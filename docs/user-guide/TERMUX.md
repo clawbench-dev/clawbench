@@ -82,3 +82,4 @@ go build -o clawbench ./cmd/server
 - **非 root 设备**：Termux 默认在 proot 环境运行，纯 Go 服务器功能正常；个别依赖系统级
   调用的功能可能受限。
 - **网络**：手机局域网 IP 需与访问设备处于同一网络；如需公网访问，参见 [PUBLIC_ACCESS.md](PUBLIC_ACCESS.md)。
+- **精简要装 Node 时可能卡住**：安装脚本在缺少 Node 时会自己下载一份自带的（国内镜像优先）。下载**之前**会先检查系统有没有 `libatomic.so.1`——少数精简系统没有它，装完一跑就报 "error while loading shared libraries"，而在下完几十 MB 之后才说这件事等于白等，所以现在缺库就直接提示并停下。真缺的话装上 `libatomic`（Debian/Ubuntu 系是 `apt install libatomic1`，Termux 是 `pkg install libatomic`）再重试。缺 `tar` 时也会直接给一句能照做的安装命令，而不是让你在下载日志里翻错。
