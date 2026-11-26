@@ -73,6 +73,8 @@
 - `auto`：优先 `APIKey`，没有则 `AuthToken`
 - `x-api-key` / `bearer`：显式要求，后端不支持该形式时报错（不回落，避免把密钥发进错误的头）
 
+除了交给后端子进程，ClawBench 自己直连提供商还有**四条路**：设置页「测试连接」、内置智能体、后台任务、AI 摘要。它们此前各拼各的请求头，遇到对请求有额外要求的端点就会「配好的提供商调不通」。现在统一由 `internal/providerhttp` 补：**opencode 端点**（`opencode.ai`，按预设 id 或域名判定）缺 `x-opencode-session` 直接回 400，并要求客户端用自己的 User-Agent，故只给这类端点补这两项——聊天会话复用 ClawBench 的会话 id，一次性调用临时生成；其它提供商的请求一字不改。opencode 命令行后端自己会带，不受影响
+
 ## ACP 连接复用门
 
 环境变量在 exec 时固定，因此编辑提供商或重新绑定必须重建进程。`ACPConn` 记录 `providerVersion`（`model.ProviderEnvVersion` = sha256(name/protocol/baseURL/apiKey/authMode)），`ensureAliveWithSession` 每轮比对：
