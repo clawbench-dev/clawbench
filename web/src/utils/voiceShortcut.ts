@@ -15,13 +15,15 @@
  * rather than silently disabling the feature, because failing to listen is a
  * failure with no visible symptom.
  *
- * Matching uses `KeyboardEvent.code` for letters and digits (layout
- * independent, the same rule the old hard-coded F9 check relied on) and
- * `KeyboardEvent.key` for every other key. Symbols are deliberately not part
- * of the syntax: whether a key press produces `_` or `?` depends on the layout
- * and Shift, so a symbol binding would only match on the machine it was typed
- * on. This module stays a plain TS module (no Vue, no i18n) so the parsing can
- * be tested on its own.
+ * A binding stores the key itself — `M`, `1`, `F9`, `Space`, `Escape` — never
+ * an internal encoding of it: the same name is what the user writes, what the
+ * capsule prints, and what the key event is reduced to before comparing.
+ * Letters and digits are read from `KeyboardEvent.code` so `Ctrl+M` still
+ * works on a non-QWERTY layout; every other key comes from `KeyboardEvent.key`.
+ * Symbols are deliberately not part of the syntax: whether a press produces
+ * `_` or `?` depends on the layout and Shift, so such a binding would only
+ * match on the machine it was typed on. This module stays a plain TS module
+ * (no Vue, no i18n) so the parsing can be tested on its own.
  */
 import { appLog } from '@/utils/appLog'
 
@@ -32,7 +34,7 @@ export interface VoiceShortcut {
   alt: boolean
   shift: boolean
   meta: boolean
-  /** Normalised key: `key-m`, `digit-1`, `f9`, `space`, `escape`, … */
+  /** The key itself: `M`, `1`, `F9`, `Space`, `Escape`, `ArrowUp`, … */
   key: string
 }
 
@@ -50,72 +52,68 @@ const MODIFIERS: Record<string, 'ctrl' | 'alt' | 'shift' | 'meta'> = {
   super: 'meta',
 }
 
-const NAMED_KEYS: Record<string, string> = {
-  ' ': 'space',
-  esc: 'escape',
-  escape: 'escape',
-  space: 'space',
-  spacebar: 'space',
-  enter: 'enter',
-  return: 'enter',
-  tab: 'tab',
-  backspace: 'backspace',
-  delete: 'delete',
-  del: 'delete',
-  insert: 'insert',
-  ins: 'insert',
-  home: 'home',
-  end: 'end',
-  pageup: 'pageup',
-  pagedown: 'pagedown',
-  up: 'arrowup',
-  arrowup: 'arrowup',
-  down: 'arrowdown',
-  arrowdown: 'arrowdown',
-  left: 'arrowleft',
-  arrowleft: 'arrowleft',
-  right: 'arrowright',
-  arrowright: 'arrowright',
-  '`': 'backquote',
+/** Every spelling people (and browsers) use for a key, mapped to one name. */
+const KEY_NAMES: Record<string, string> = {
+  ' ': 'Space',
+  space: 'Space',
+  spacebar: 'Space',
+  esc: 'Escape',
+  escape: 'Escape',
+  return: 'Enter',
+  enter: 'Enter',
+  tab: 'Tab',
+  backspace: 'Backspace',
+  delete: 'Delete',
+  del: 'Delete',
+  insert: 'Insert',
+  ins: 'Insert',
+  home: 'Home',
+  end: 'End',
+  pageup: 'PageUp',
+  pagedown: 'PageDown',
+  up: 'ArrowUp',
+  arrowup: 'ArrowUp',
+  down: 'ArrowDown',
+  arrowdown: 'ArrowDown',
+  left: 'ArrowLeft',
+  arrowleft: 'ArrowLeft',
+  right: 'ArrowRight',
+  arrowright: 'ArrowRight',
+  '`': '`',
 }
 
-/** `Ctrl+M` → `{ ctrl: true, …, key: 'key-m' }`; null if unusable. */
+/**
+ * The key a token names — `M`, `1`, `F9`, `Space` — or null when it names
+ * nothing pressable. Used for both sides: the setting the user typed, and the
+ * key the browser reports.
+ */
+function keyName(token: string): string | null {
+  const lower = token.toLowerCase()
+  if (lower in KEY_NAMES) return KEY_NAMES[lower]
+  if (/^[a-z]$/.test(lower)) return lower.toUpperCase()
+  if (/^[0-9]$/.test(lower)) return lower
+  if (/^f([1-9]|1[0-9]|2[0-4])$/.test(lower)) return lower.toUpperCase()
+  return null
+}
+
+/** `Ctrl+M` → `{ ctrl: true, …, key: 'M' }`; null if unusable. */
 export function parseVoiceShortcut(raw: string | undefined | null): VoiceShortcut | null {
   const parts = (raw ?? '').split('+').map(p => p.trim()).filter(Boolean)
   if (parts.length === 0) return null
   const out: VoiceShortcut = { ctrl: false, alt: false, shift: false, meta: false, key: '' }
   for (const part of parts) {
-    const lower = part.toLowerCase()
-    const mod = MODIFIERS[lower]
+    const mod = MODIFIERS[part.toLowerCase()]
     if (mod) {
       out[mod] = true
       continue
     }
     if (out.key) return null // two non-modifier keys
-    // Named and function keys are case/space insensitive; letters and digits
-    // must also be read from `code`, so a symbol token can never match.
-    out.key = isPlainKey(lower) ? normaliseKey(lower) : ''
-    if (!out.key) return null
+    const name = keyName(part)
+    if (!name) return null
+    out.key = name
   }
   if (!out.key) return null // modifiers only
   return out
-}
-
-/**
- * The tokens `key` can express: one letter, one digit, F1–F24, or a name from
- * `NAMED_KEYS` (including the space bar). Anything else — `+`, `_`, `?` — is
- * refused rather than bound to a character that only exists on one layout.
- */
-function isPlainKey(lower: string): boolean {
-  return /^[a-z0-9]$/.test(lower) || /^f([1-9]|1[0-9]|2[0-4])$/.test(lower) || lower in NAMED_KEYS
-}
-
-/** Both sides of the comparison go through this, so the strings match. */
-function normaliseKey(input: string): string {
-  const lower = input.toLowerCase()
-  if (/^[a-z]$/.test(lower)) return `key-${lower}`
-  if (/^[0-9]$/.test(lower)) return `digit-${lower}`
-  return NAMED_KEYS[lower] ?? lower
 }
 
 /** Whether a key event is exactly the configured binding (modifiers included). */
@@ -143,16 +141,13 @@ function activeVoiceShortcut(raw: string | undefined | null): VoiceShortcut {
   return parseVoiceShortcut(DEFAULT_VOICE_SHORTCUT) as VoiceShortcut
 }
 
-function keyOf(e: KeyboardEvent): string {
-  // Layout independence: `code` names the physical key, so Ctrl+M keeps
-  // working on a non-QWERTY layout. Named and function keys are read from
-  // `key` — `code` spells them `Space` / `NumpadEnter`, and jsdom does not
-  // build `code` reliably, so `key` is the safer side for those.
+/** The key the event stands for, in the same spelling `parseVoiceShortcut` uses. */
+function keyOf(e: KeyboardEvent): string | null {
   const code = e.code
-  if (code && code.length === 4 && code.startsWith('Key')) return `key-${code.charAt(3).toLowerCase()}`
-  if (code && code.length === 6 && code.startsWith('Digit')) return `digit-${code.charAt(5)}`
-  if (e.key === ' ') return 'space' // the space bar has its own name on both sides
-  return isPlainKey(e.key.toLowerCase()) ? normaliseKey(e.key) : ''
+  // `code` names the physical key, so the letter stays the same on any layout.
+  if (code.length === 4 && code.startsWith('Key')) return code.charAt(3)
+  if (code.length === 6 && code.startsWith('Digit')) return code.charAt(5)
+  return keyName(e.key)
 }
 
 /**
@@ -172,30 +167,14 @@ function formatParsed(sc: VoiceShortcut): string {
   if (sc.alt) mods.push('Alt')
   if (sc.shift) mods.push('Shift')
   if (sc.meta) mods.push('Meta')
-  return [...mods, displayKey(sc.key)].join('+')
+  return [...mods, DISPLAY_KEYS[sc.key] ?? sc.key].join('+')
 }
 
-function displayKey(key: string): string {
-  if (key.length === 5 && key.startsWith('key-')) return key.charAt(4).toUpperCase()
-  if (key.length === 7 && key.startsWith('digit-')) return key.charAt(6)
-  return DISPLAY_KEYS[key] ?? key.toUpperCase()
-}
-
+/** Keys whose name is not how people write them. Everything else is itself. */
 const DISPLAY_KEYS: Record<string, string> = {
-  backquote: '`',
-  arrowup: '↑',
-  arrowdown: '↓',
-  arrowleft: '←',
-  arrowright: '→',
-  space: 'Space',
-  escape: 'Esc',
-  delete: 'Delete',
-  enter: 'Enter',
-  tab: 'Tab',
-  backspace: 'Backspace',
-  insert: 'Insert',
-  home: 'Home',
-  end: 'End',
-  pageup: 'PageUp',
-  pagedown: 'PageDown',
+  ArrowUp: '↑',
+  ArrowDown: '↓',
+  ArrowLeft: '←',
+  ArrowRight: '→',
+  Escape: 'Esc',
 }

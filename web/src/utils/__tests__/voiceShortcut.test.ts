@@ -14,13 +14,13 @@ function key(init: Partial<KeyboardEvent> & { key: string }): KeyboardEvent {
 
 describe('parseVoiceShortcut', () => {
   it('parses a bare function key', () => {
-    expect(parseVoiceShortcut('F9')).toEqual({ ctrl: false, alt: false, shift: false, meta: false, key: 'f9' })
+    expect(parseVoiceShortcut('F9')).toEqual({ ctrl: false, alt: false, shift: false, meta: false, key: 'F9' })
   })
 
   it('parses modifiers case-insensitively and letter keys layout-independently', () => {
-    expect(parseVoiceShortcut('Ctrl+M')).toEqual({ ctrl: true, alt: false, shift: false, meta: false, key: 'key-m' })
-    expect(parseVoiceShortcut('ctrl+shift+F5')).toEqual({ ctrl: true, alt: false, shift: true, meta: false, key: 'f5' })
-    expect(parseVoiceShortcut('Alt+Space')?.key).toBe('space')
+    expect(parseVoiceShortcut('Ctrl+M')).toEqual({ ctrl: true, alt: false, shift: false, meta: false, key: 'M' })
+    expect(parseVoiceShortcut('ctrl+shift+F5')).toEqual({ ctrl: true, alt: false, shift: true, meta: false, key: 'F5' })
+    expect(parseVoiceShortcut('Alt+Space')?.key).toBe('Space')
   })
 
   it('treats platform aliases as Meta', () => {
