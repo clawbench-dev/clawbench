@@ -1,6 +1,7 @@
 import { ref, computed, type Ref } from 'vue'
 import { gt } from '@/composables/useLocale'
 import { useToast } from '@/composables/useToast.ts'
+import { useDialog } from '@/composables/useDialog'
 import { useSessionIdentity, refreshGroupRosterIfRegistered } from '@/composables/useSessionIdentity.ts'
 import { onAppResume } from '@/composables/useAppForeground'
 import { useAppMode } from '@/composables/useAppMode'
@@ -213,6 +214,7 @@ export function useChatSession(options: UseChatSessionOptions) {
   } = options
 
   const toast = useToast()
+  const dialog = useDialog()
 
   // HOST axis. The resume handler rebuilds the session ONLY on Android, where
   // the OS freezes the WebView while paused (see the resume listener below).
@@ -1429,10 +1431,23 @@ export function useChatSession(options: UseChatSessionOptions) {
     if (pendingSessionOps.value.has(sessionId)) return
     pendingSessionOps.value.add(sessionId)
     try {
-      const resp = await fetch(`/api/ai/session/destroy?session_id=${encodeURIComponent(sessionId)}`, {
-        method: 'DELETE',
-      })
-      const data = await resp.json()
+      const url = `/api/ai/session/destroy?session_id=${encodeURIComponent(sessionId)}`
+      let resp = await fetch(url, { method: 'DELETE' })
+      let data = await resp.json()
+      // The conversation may be the execution target of scheduled tasks. The
+      // server refuses the first attempt and names them; deleting is still the
+      // user's call, but they must know the tasks will fall back to "a new
+      // session per run".
+      if (resp.status === 409 && data.code === 'SessionUsedByTasks') {
+        const names = Array.isArray(data.taskNames) ? data.taskNames.join(', ') : ''
+        const confirmed = await dialog.confirm(
+          gt('chat.session.destroyUsedByTasks', { names }),
+          { dangerous: true, confirmText: gt('chat.session.destroyConfirm') },
+        )
+        if (!confirmed) return
+        resp = await fetch(`${url}&force=1`, { method: 'DELETE' })
+        data = await resp.json()
+      }
       if (data.ok) {
         clearUsageStateById(sessionId)
         if (sessionId === currentSessionId.value) {

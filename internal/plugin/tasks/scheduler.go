@@ -69,6 +69,10 @@ func ServeTasks(w http.ResponseWriter, r *http.Request) { //nolint:gocyclo,gocog
 			Script string `json:"script"`
 			// ScriptTimeout bounds Script in seconds; 0 means the default.
 			ScriptTimeout int `json:"script_timeout"`
+			// TargetSessionID binds the task to an existing conversation
+			// ("in-chat" mode). Empty keeps the standalone behaviour (one new
+			// session per run).
+			TargetSessionID string `json:"target_session_id"`
 			// Email trigger (trigger_mode == "email"): the watched mailbox and
 			// the substring gates. Every non-empty gate must match.
 			MailAccountID     int64  `json:"mail_account_id"`
@@ -80,6 +84,20 @@ func ServeTasks(w http.ResponseWriter, r *http.Request) { //nolint:gocyclo,gocog
 		}
 		if !httpx.DecodeJSON(w, r, &req) {
 			return
+		}
+		// Resolve the in-chat binding FIRST: the conversation owns the agent a
+		// run must use (its history can only be resumed by that agent), so the
+		// task's agent is taken from it rather than from the request. Doing this
+		// before the required-field check lets an in-chat task omit agent_id.
+		if req.TargetSessionID != "" {
+			_, sessAgent, _, err := service.InspectInChatTargetSession(req.TargetSessionID, projectPath)
+			if err != nil {
+				httpx.WriteLocalizedErrorf(w, r, http.StatusBadRequest, "TaskTargetSessionInvalid")
+				return
+			}
+			if sessAgent != "" {
+				req.AgentID = sessAgent
+			}
 		}
 		if req.Name == "" || req.AgentID == "" || req.Prompt == "" {
 			httpx.WriteLocalizedErrorf(w, r, http.StatusBadRequest, "TaskFieldsRequired")
@@ -144,6 +162,7 @@ func ServeTasks(w http.ResponseWriter, r *http.Request) { //nolint:gocyclo,gocog
 			RepeatMode:        req.RepeatMode,
 			MaxRuns:           req.MaxRuns,
 			SessionID:         req.SessionID,
+			TargetSessionID:   req.TargetSessionID,
 			TriggerMode:       req.TriggerMode,
 			EventTypes:        req.EventTypes,
 			MailAccountID:     req.MailAccountID,
@@ -289,6 +308,10 @@ func ServeTaskByID(w http.ResponseWriter, r *http.Request) { //nolint:gocognit,g
 			Prompt      string `json:"prompt"`
 			RepeatMode  string `json:"repeat_mode"`
 			MaxRuns     *int   `json:"max_runs"` // pointer to distinguish "not provided" (nil) from "set to 0" (ISS-043)
+			// TargetSessionID is a pointer for the same partial-update reason as
+			// Script: nil leaves the binding alone, "" clears it (back to one
+			// new session per run).
+			TargetSessionID *string `json:"target_session_id"`
 			// TriggerMode is "cron" or "event"; empty means "leave unchanged".
 			TriggerMode string `json:"trigger_mode"`
 			// EventTypes configures an event-triggered task. The watched
@@ -549,6 +572,24 @@ func ServeTaskByID(w http.ResponseWriter, r *http.Request) { //nolint:gocognit,g
 		if req.MaxRuns != nil {
 			task.MaxRuns = *req.MaxRuns
 		}
+		// In-chat binding. Applied AFTER agent_id so a request that carries both
+		// cannot point the task at a conversation while keeping a different
+		// agent: the conversation's agent is the only one that can resume it.
+		if req.TargetSessionID != nil {
+			if *req.TargetSessionID == "" {
+				task.TargetSessionID = ""
+			} else {
+				_, sessAgent, _, err := service.InspectInChatTargetSession(*req.TargetSessionID, projectPath)
+				if err != nil {
+					httpx.WriteLocalizedErrorf(w, r, http.StatusBadRequest, "TaskTargetSessionInvalid")
+					return
+				}
+				task.TargetSessionID = *req.TargetSessionID
+				if sessAgent != "" {
+					task.AgentID = sessAgent
+				}
+			}
+		}
 
 		// Validate the resulting configuration before persisting. A task created
 		// in event mode has no cron expression stored, so switching it back to
@@ -617,9 +658,15 @@ type ScriptResultView struct {
 
 // Execution is one row of a task's execution history.
 type Execution struct {
-	ID          int64   `json:"id"`
-	MessageID   int64   `json:"messageId"`
-	SessionID   string  `json:"sessionId"`
+	ID        int64  `json:"id"`
+	MessageID int64  `json:"messageId"`
+	SessionID string `json:"sessionId"`
+	// SessionType distinguishes an in-chat run (the target is a normal 'chat'
+	// conversation) from a standalone one (a per-run 'scheduled' session).
+	// The detail view uses it to offer "open the conversation" instead of
+	// "continue as a new session", and it stays correct after the task's
+	// binding is changed or cleared.
+	SessionType string  `json:"sessionType,omitempty"`
 	TriggerType string  `json:"triggerType"`
 	Status      string  `json:"status"`
 	Content     *string `json:"content"`
@@ -652,7 +699,7 @@ func scanExecutionRow(rows *sql.Rows) (Execution, error) {
 	var scriptStdout, scriptStderr string
 	var scriptDurationMs int64
 	if err := rows.Scan(&exec.ID, &messageID, &exec.SessionID, &exec.TriggerType, &exec.Status, &exec.CreatedAt, &readAt, &summary, &exec.EventURL, &exec.EventSummary,
-		&scriptExitCode, &scriptStdout, &scriptStderr, &scriptDurationMs, &content); err != nil {
+		&scriptExitCode, &scriptStdout, &scriptStderr, &scriptDurationMs, &content, &exec.SessionType); err != nil {
 		return exec, err
 	}
 	if messageID.Valid {
@@ -725,8 +772,9 @@ func serveTaskExecutions(w http.ResponseWriter, r *http.Request, taskID int64, p
 		SELECT te.id, ch.id, te.session_id, te.trigger_type, te.status, te.created_at,
 		       te.read_at, sm.summary, te.event_url, te.event_summary,
 		       te.script_exit_code, te.script_stdout, te.script_stderr, te.script_duration_ms,
-		       ch.content AS assistant_content
+		       ch.content AS assistant_content, COALESCE(cs.session_type, '') AS session_type
 		FROM task_executions te
+		LEFT JOIN chat_sessions cs ON cs.id = te.session_id
 		LEFT JOIN chat_history ch ON ch.id = (
 		    SELECT ch2.id FROM chat_history ch2
 		    WHERE ch2.session_id = te.session_id AND ch2.role = 'assistant'

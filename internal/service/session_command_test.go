@@ -73,6 +73,7 @@ CREATE TABLE IF NOT EXISTS chat_sessions (
 			backend TEXT NOT NULL DEFAULT 'claude',
 			agent_id TEXT DEFAULT '',
 			injected INTEGER NOT NULL DEFAULT 0,
+	source TEXT NOT NULL DEFAULT '',
 			streaming INTEGER NOT NULL DEFAULT 0,
 			indexed INTEGER NOT NULL DEFAULT 0,
 			created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
@@ -86,6 +87,7 @@ CREATE TABLE IF NOT EXISTS chat_sessions (
 			queue_id TEXT NOT NULL,
 			content TEXT NOT NULL,
 			files TEXT,
+			source       TEXT NOT NULL DEFAULT '',
 			created_at DATETIME DEFAULT CURRENT_TIMESTAMP
 		);
 		CREATE INDEX IF NOT EXISTS idx_queued_session ON queued_messages(session_id, id);

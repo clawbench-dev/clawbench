@@ -92,9 +92,9 @@
 
     <!-- Fixed bottom action bar -->
     <div class="exec-detail-actions">
-      <button v-if="showContinueBtn" class="fbtn fbtn-primary accent" :disabled="continueLoading || isRunning" @click="onContinueConversation" :title="t('task.exec.continueConversation')">
+      <button v-if="showContinueBtn" class="fbtn fbtn-primary accent" :disabled="continueLoading || isRunning" @click="onContinueConversation" :title="isInChatRun ? t('task.exec.openTargetSession') : t('task.exec.continueConversation')">
         <MessageSquare :size="14" />
-        <span class="action-text">{{ continueLoading ? t('task.exec.continueConversationLoading') : t('task.exec.continueConversation') }}</span>
+        <span class="action-text">{{ continueLoading ? t('task.exec.continueConversationLoading') : (isInChatRun ? t('task.exec.openTargetSession') : t('task.exec.continueConversation')) }}</span>
       </button>
       <span class="actions-spacer"></span>
       <button v-if="isRunning" class="fbtn fbtn-danger danger" :disabled="cancelling" @click="onTerminate" :title="t('task.exec.cancel')">
@@ -185,6 +185,10 @@ const props = defineProps({
   execDetail: Object,
   taskName: String,
   taskId: Number,
+  // Set when the task runs inside an existing conversation ("in-chat" mode).
+  // The result is already in that conversation, so there is nothing to fork:
+  // the action becomes "open it" instead of "continue as a new session".
+  inChatSessionId: { type: String, default: '' },
 })
 
 const emit = defineEmits(['close', 'open-file'])
@@ -254,6 +258,14 @@ const execStream = useTaskExecStream({
     appStore.loadGitBranch().catch(() => {})
   },
 })
+// An in-chat run's session is a normal conversation ('chat'); a standalone
+// run's is the per-run 'scheduled' session. Prefer the execution's own
+// sessionType — it stays correct after the task's binding is cleared — and fall
+// back to the task's current binding for rows loaded before the field existed.
+const isInChatRun = computed(
+  () => props.execDetail?.sessionType === 'chat' || (!props.execDetail?.sessionType && !!props.inChatSessionId),
+)
+
 const showContinueBtn = computed(() => {
   // Continuing needs a source session to fork from. Both script-phase outcomes
   // — `skipped` and `cancelled` — are recorded with an empty sessionId (the
@@ -269,9 +281,12 @@ async function onTerminate() {
   if (!props.taskId || !props.execDetail?.id || cancelling.value) return
   cancelling.value = true
   try {
-    // Backend runningExecutions map is keyed by session ID, not the DB id.
-    // Prefer sessionId for running executions; fall back to DB id.
-    const executionId = props.execDetail?.sessionId || String(props.execDetail.id)
+    // Standalone runs are keyed by their session id in the scheduler's running
+    // map; in-chat runs are keyed by the execution id, because several tasks can
+    // share one conversation and a session key would collide.
+    const executionId = isInChatRun.value
+      ? String(props.execDetail.id)
+      : (props.execDetail?.sessionId || String(props.execDetail.id))
     // terminateExecution refreshes exactly once on the success path — do NOT
     // also refresh off its return value (that would double-refresh).
     const ok = await terminateExecution({
@@ -290,6 +305,21 @@ async function onTerminate() {
 }
 
 async function onContinueConversation() {
+  // In-chat: the answer is already in the target conversation. Opening it is
+  // the whole action — forking would copy the history into a second session
+  // the task will never write to again.
+  if (isInChatRun.value) {
+    const target = props.execDetail?.sessionId || props.inChatSessionId
+    if (!target || continueLoading.value) return
+    continueLoading.value = true
+    try {
+      await identity.switchSession(target)
+      switchTab('chat')
+    } finally {
+      continueLoading.value = false
+    }
+    return
+  }
   if (!props.taskId || !props.execDetail?.id || continueLoading.value) return
   continueLoading.value = true
   try {

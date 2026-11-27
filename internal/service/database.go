@@ -519,6 +519,10 @@ func InitDB(runFromServer ...bool) error { //nolint:gocognit,gocyclo // multi-ta
 			-- reply (mid-turn steering) instead of starting its own turn; the
 			-- frontend shows a "回复已并入上一轮" hint on it.
 			injected INTEGER NOT NULL DEFAULT 0,
+			-- source names the producer of a message that was not typed by the
+			-- user here: 'scheduled' for a task run posted into this
+			-- conversation ("in-chat" mode). Empty for everything else.
+	source TEXT NOT NULL DEFAULT '',
 			streaming INTEGER NOT NULL DEFAULT 0,
 			indexed INTEGER NOT NULL DEFAULT 0,
 			external_message_id TEXT DEFAULT '',
@@ -625,6 +629,7 @@ func InitDB(runFromServer ...bool) error { //nolint:gocognit,gocyclo // multi-ta
 			script TEXT NOT NULL DEFAULT '',
 			script_timeout INTEGER NOT NULL DEFAULT 0,
 			session_id TEXT DEFAULT '',
+			target_session_id TEXT NOT NULL DEFAULT '',
 			status TEXT DEFAULT 'active',
 			repeat_mode TEXT DEFAULT 'unlimited',
 			max_runs INTEGER DEFAULT 0,
@@ -735,6 +740,7 @@ func InitDB(runFromServer ...bool) error { //nolint:gocognit,gocyclo // multi-ta
 			queue_id     TEXT NOT NULL,
 			content      TEXT NOT NULL,
 			files        TEXT,
+			source       TEXT NOT NULL DEFAULT '',
 			created_at   DATETIME DEFAULT CURRENT_TIMESTAMP
 		);
 		CREATE INDEX IF NOT EXISTS idx_queued_session ON queued_messages(session_id, id);
@@ -1445,12 +1451,33 @@ func InitDB(runFromServer ...bool) error { //nolint:gocognit,gocyclo // multi-ta
 		// Apps may only see and manage their own rows, and their tasks are
 		// limited to running their own script — see internal/handler/apps_task.go.
 		{"app_id", "ALTER TABLE scheduled_tasks ADD COLUMN app_id TEXT NOT NULL DEFAULT ''"},
+		// In-chat mode: the existing conversation the task posts into. Empty is
+		// the classic standalone behaviour, so old rows need no backfill.
+		{"target_session_id", "ALTER TABLE scheduled_tasks ADD COLUMN target_session_id TEXT NOT NULL DEFAULT ''"},
 	} {
 		var exists int
 		_ = store.ReadDB().QueryRow("SELECT COUNT(*) FROM pragma_table_info('scheduled_tasks') WHERE name=?", col.name).Scan(&exists)
 		if exists == 0 {
 			if _, err := store.WriteExec(col.ddl); err != nil {
 				return fmt.Errorf("failed to add scheduled_tasks.%s column: %w", col.name, err)
+			}
+		}
+	}
+
+	// Message source (in-chat scheduled runs). Added after the fact because the
+	// column arrived with issue #762; existing rows are user-typed, so the
+	// default '' is correct for them.
+	for _, col := range []struct{ table, name, ddl string }{
+		{"chat_history", "source", "ALTER TABLE chat_history ADD COLUMN source TEXT NOT NULL DEFAULT ''"},
+		{"queued_messages", "source", "ALTER TABLE queued_messages ADD COLUMN source TEXT NOT NULL DEFAULT ''"},
+	} {
+		var exists int
+		// Table names here are compile-time constants; pragma_table_info does not
+		// accept a bound table name on every SQLite build.
+		_ = store.ReadDB().QueryRow("SELECT COUNT(*) FROM pragma_table_info('"+col.table+"') WHERE name=?", col.name).Scan(&exists)
+		if exists == 0 {
+			if _, err := store.WriteExec(col.ddl); err != nil {
+				return fmt.Errorf("failed to add %s.%s column: %w", col.table, col.name, err)
 			}
 		}
 	}
@@ -2875,7 +2902,7 @@ func migrateChatThinkingSeq() error {
 // optional column is migrated rather than rejected.
 var chatHistoryRoleCheckMigrationCols = []string{
 	"id", "project_id", "role", contentKeyContent, "files", "session_id",
-	"backend", "agent_id", "injected", "streaming", "indexed", "external_message_id",
+	"backend", "agent_id", "injected", "source", "streaming", "indexed", "external_message_id",
 	"created_at", "completed_at",
 }
 
@@ -2894,6 +2921,7 @@ const chatHistoryRoleCheckMigrationDDL = `
 		backend TEXT NOT NULL DEFAULT 'claude',
 		agent_id TEXT DEFAULT '',
 		injected INTEGER NOT NULL DEFAULT 0,
+		source TEXT NOT NULL DEFAULT '',
 		streaming INTEGER NOT NULL DEFAULT 0,
 		indexed INTEGER NOT NULL DEFAULT 0,
 		external_message_id TEXT DEFAULT '',

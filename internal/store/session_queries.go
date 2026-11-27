@@ -639,8 +639,18 @@ func PurgeArchivedData(sessionIDs []string) (sessionsPurged int64, messagesPurge
 	}
 	messagesPurged, _ = result.RowsAffected()
 
-	// Delete task_executions for purged scheduled sessions
-	_, _ = tx.Exec("DELETE FROM task_executions WHERE session_id IN ("+placeholders+")", args...)
+	// Detach task execution history instead of deleting it (same contract as
+	// HardDeleteSession): the rows belong to the TASK, and dropping them would
+	// silently shorten a task's run log whenever a conversation it ran in is
+	// purged. They carry no message content — the detail view joins
+	// chat_history, which is deleted above.
+	_, _ = tx.Exec("UPDATE task_executions SET session_id = '' WHERE session_id IN ("+placeholders+")", args...)
+
+	// Clear in-chat bindings pointing at the purged conversations. Without
+	// this, a task keeps a target that no longer exists and fails on every
+	// tick with no way for the user to notice (the deletion never went through
+	// the API, so no confirmation was shown).
+	_, _ = tx.Exec("UPDATE scheduled_tasks SET target_session_id = '' WHERE target_session_id IN ("+placeholders+")", args...)
 
 	// Delete session tag links for purged sessions. The link table has no FK to
 	// chat_sessions, so without this the rows survive the purge forever and the

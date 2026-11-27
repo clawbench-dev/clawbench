@@ -58,8 +58,16 @@ type ScheduledTask struct {
 	// task may only run its own script — never an AI prompt. A task that fires
 	// while nobody is watching must not be able to spend money on the user's
 	// behalf (see internal/handler/apps_task.go).
-	AppID             string                 `json:"appId,omitempty"`
-	SessionID         string                 `json:"sessionId,omitempty"`
+	AppID string `json:"appId,omitempty"`
+	// SessionID is the session of the task's MOST RECENT execution. It is
+	// written by the executor and is not a configuration field.
+	SessionID string `json:"sessionId,omitempty"`
+	// TargetSessionID binds the task to an existing conversation ("in-chat"
+	// mode). When set, every run posts its prompt into that session instead of
+	// creating a "⏰ <task name>" session, so the runs share the conversation's
+	// history and the user can keep asking follow-up questions in place.
+	// Empty means the classic standalone behaviour (one new session per run).
+	TargetSessionID   string                 `json:"targetSessionId,omitempty"`
 	Status            string                 `json:"status"`     // active / paused / completed
 	RepeatMode        string                 `json:"repeatMode"` // once / limited / unlimited
 	MaxRuns           int                    `json:"maxRuns"`

@@ -88,7 +88,7 @@ func StopAndClearSession(sessionID string) (wasRunning bool, cleared int, err er
 
 	CancelSession(sessionID)
 
-	if err := ClearQueuedMessages(sessionID); err != nil {
+	if err := ClearQueuedMessagesAndNotify(sessionID); err != nil {
 		slog.Warn("push: clear queued messages failed", "session_id", sessionID, "error", err)
 		return wasRunning, 0, fmt.Errorf("%s", backgroundText("PushStopFailed"))
 	}

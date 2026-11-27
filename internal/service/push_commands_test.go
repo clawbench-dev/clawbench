@@ -60,6 +60,7 @@ func setupTestDBForPushCommands(t *testing.T) func() {
 			indexed INTEGER NOT NULL DEFAULT 0,
 			agent_id TEXT NOT NULL DEFAULT '',
 			injected INTEGER NOT NULL DEFAULT 0,
+	source TEXT NOT NULL DEFAULT '',
 			created_at DATETIME DEFAULT CURRENT_TIMESTAMP
 		);
 		CREATE TABLE IF NOT EXISTS queued_messages (
@@ -70,6 +71,7 @@ func setupTestDBForPushCommands(t *testing.T) func() {
 			queue_id TEXT NOT NULL,
 			content TEXT NOT NULL DEFAULT '',
 			files TEXT DEFAULT '',
+			source       TEXT NOT NULL DEFAULT '',
 			created_at DATETIME DEFAULT CURRENT_TIMESTAMP
 		);
 	`); err != nil {

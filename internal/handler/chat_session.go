@@ -650,6 +650,26 @@ func DestroySession(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// A conversation can be the execution target of scheduled tasks ("in-chat"
+	// mode). Deleting it is still allowed — the alternative is making the user
+	// edit every task before they may delete a conversation — but the caller
+	// must first learn which tasks will be switched back to "one new session
+	// per run". The client re-sends with force=1 after confirming.
+	if r.URL.Query().Get("force") != "1" {
+		if names, err := service.TaskNamesBoundToSession(sessionID); err != nil {
+			slog.Warn("failed to check task bindings before destroying session",
+				slog.String("session_id", sessionID), slog.String("err", err.Error()))
+		} else if len(names) > 0 {
+			writeJSON(w, http.StatusConflict, map[string]any{
+				"ok":        false,
+				"code":      "SessionUsedByTasks",
+				"taskNames": names,
+				"error":     "session is the execution target of scheduled tasks",
+			})
+			return
+		}
+	}
+
 	// Capture the owning project before the row is deleted (see ArchiveSession).
 	// The cookie is only a fallback: the session's own project is what receivers
 	// must be told about.
@@ -968,7 +988,8 @@ func thinkingEffortStateAfterModelSwitch(sessionID string) *ai.ThinkingEffortSta
 		return state
 	}
 	return ai.GetAgentCapabilityRegistry().GetThinkingEffortStateForModel(
-		service.GetSessionAgentID(sessionID), service.GetSessionModel(sessionID), "")
+		service.GetSessionAgentID(sessionID), service.GetSessionModel(sessionID), "",
+	)
 }
 
 // applyNonModelFields persists every session-scoped field EXCEPT the model.

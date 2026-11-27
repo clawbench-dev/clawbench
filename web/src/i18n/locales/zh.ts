@@ -1525,6 +1525,8 @@ export default {
       archiveFailed: '归档会话失败',
       destroyed: '会话已移除',
       destroyFailed: '移除会话失败',
+      destroyUsedByTasks: '这条会话是 {names} 的执行会话。删除后这些任务会改为每次新建会话执行，历史执行记录保留。仍要删除吗？',
+      destroyConfirm: '仍要删除',
       completed: '会话已完成',
       continueFailed: '继续对话失败',
       continued: '已继续对话 ({count}/{max})',
@@ -1628,6 +1630,7 @@ export default {
       // after the still-streaming reply with nothing following it, which reads
       // as "sent but ignored".
       mergedIntoPrev: '回复已并入上一轮',
+      fromScheduledTask: '来自定时任务',
     },
     retryNotice: {
       // Shown while the agent is retrying an upstream failure on its own
@@ -2136,6 +2139,7 @@ export default {
       dontShowAgain: '不再提示',
     },
     overview: {
+      inChat: '在会话「{name}」中执行',
       showPrompt: '展开提示词',
       hidePrompt: '收起提示词',
       showScript: '展开门控脚本',
@@ -2253,6 +2257,17 @@ export default {
       varPipelineLinkedPrs: '关联合并请求',
       varActorIsSelf: '是否自身触发',
       executeAgent: '执行 Agent',
+      executionSection: '执行位置',
+      executionStandalone: '每次新建会话',
+      executionStandaloneHint: '每次到点新建一个「⏰ 任务名」的会话，结果集中在那里，不影响日常对话。',
+      executionInChat: '在指定会话中执行',
+      executionInChatHint: '到点直接把提示词发进这条会话，沿用它的历史与上下文，你可以直接在结果上继续追问。',
+      targetSession: '执行会话',
+      targetSessionPlaceholder: '请选择会话',
+      targetSessionEmpty: '本项目还没有普通会话，先去聊一句建一个再回来选。',
+      targetSessionArchived: '已归档的会话',
+      targetSessionAgentHint: '任务使用这条会话自己的智能体执行，因为只有它能接着这条会话的历史跑。',
+      agentLockedByTarget: '已绑定执行会话，智能体跟随该会话',
       selectAgent: '选择 Agent',
       agentRequired: '请选择执行 Agent',
       repeatMode: '执行模式',
@@ -2390,6 +2405,7 @@ export default {
       tabOriginal: '原文',
       tabSummary: '摘要',
       continueConversation: '继续对话',
+      openTargetSession: '打开会话',
       continueConversationLoading: '继续中...',
     },
   },

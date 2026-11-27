@@ -862,6 +862,10 @@ type UserMessageData struct {
 	// merge-only injection (claude/codex), which the frontend annotates with a
 	// "回复已并入上一轮" hint. Mirrors chat_history.injected.
 	Injected bool `json:"injected,omitempty"`
+	// Source names a non-user producer: "scheduled" for a task run posted into
+	// this conversation ("in-chat" mode). Empty when the user typed it here.
+	// Mirrors chat_history.source so the bubble can say where it came from.
+	Source string `json:"source,omitempty"`
 }
 
 // SystemMessageData carries a role='system' timeline event (a membership change)
@@ -888,6 +892,10 @@ type QueueAddedData struct {
 	Text           string            `json:"text"`
 	Files          []model.FileEntry `json:"files,omitempty"`
 	SenderClientID string            `json:"senderClientId,omitempty"`
+	// Source mirrors chat_history.source: "scheduled" when a task queued this
+	// message into the conversation. The pending bubble can then say where it
+	// came from before it is materialized.
+	Source string `json:"source,omitempty"`
 }
 
 // AIBackend defines the interface for AI backend implementations

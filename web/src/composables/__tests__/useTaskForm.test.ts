@@ -100,6 +100,35 @@ describe('useTaskForm', () => {
       expect(Object.keys(form.errors.value).length).toBeGreaterThan(0)
     })
 
+    it('sends the in-chat target session and keeps it empty for standalone', async () => {
+      const { form } = createForm({ mode: 'create' })
+      form.form.value.name = 'Daily'
+      form.form.value.agentId = 'agent-1'
+      form.form.value.prompt = 'Report'
+      form.form.value.targetSessionId = 'sess-42'
+
+      mockApiPost.mockResolvedValue({ task: { id: 'task-13' } })
+      await form.submit()
+
+      expect(mockApiPost).toHaveBeenCalledWith('/api/tasks', expect.objectContaining({
+        target_session_id: 'sess-42',
+      }))
+    })
+
+    it('sends an empty target_session_id so clearing the binding reverts to standalone', async () => {
+      const { form } = createForm({ mode: 'edit' })
+      form.init({ id: 9, name: 'Daily', agentId: 'agent-1', prompt: 'Report', targetSessionId: 'sess-42' })
+      expect(form.form.value.targetSessionId).toBe('sess-42')
+
+      form.form.value.targetSessionId = ''
+      mockApiPut.mockResolvedValue({ task: { id: 9 } })
+      await form.submit()
+
+      expect(mockApiPut).toHaveBeenCalledWith('/api/tasks/9', expect.objectContaining({
+        target_session_id: '',
+      }))
+    })
+
     it('sends script and script_timeout in the payload', async () => {
       const { form } = createForm({ mode: 'create' })
       form.form.value.name = 'Daily'
