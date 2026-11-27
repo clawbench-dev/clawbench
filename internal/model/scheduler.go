@@ -50,8 +50,16 @@ type ScheduledTask struct {
 	// {{stderr}} / {{output}} template variables.
 	Script string `json:"script,omitempty"`
 	// ScriptTimeout bounds Script in seconds; 0 means DefaultScriptTimeout.
-	ScriptTimeout     int                    `json:"scriptTimeout,omitempty"`
-	SessionID         string                 `json:"sessionId,omitempty"`
+	ScriptTimeout int `json:"scriptTimeout,omitempty"`
+	// SessionID is the session of the task's MOST RECENT execution. It is
+	// written by the executor and is not a configuration field.
+	SessionID string `json:"sessionId,omitempty"`
+	// TargetSessionID binds the task to an existing conversation ("in-chat"
+	// mode). When set, every run posts its prompt into that session instead of
+	// creating a "⏰ <task name>" session, so the runs share the conversation's
+	// history and the user can keep asking follow-up questions in place.
+	// Empty means the classic standalone behaviour (one new session per run).
+	TargetSessionID   string                 `json:"targetSessionId,omitempty"`
 	Status            string                 `json:"status"`     // active / paused / completed
 	RepeatMode        string                 `json:"repeatMode"` // once / limited / unlimited
 	MaxRuns           int                    `json:"maxRuns"`

@@ -22,6 +22,8 @@ export interface QueuedMessage {
   queueId: string
   text: string
   files: FileEntry[]
+  /** 'scheduled' when a task queued this message into the conversation. */
+  source?: string
   createdAt: string
 }
 
@@ -31,6 +33,7 @@ export interface QueuedMessageWire {
   text?: string
   files?: FileEntry[]
   filePaths?: string[]
+  source?: string
   createdAt?: string
 }
 
@@ -118,6 +121,7 @@ function fromWire(wire: QueuedMessageWire): QueuedMessage {
     queueId: wire.queueId,
     text: wire.text || '',
     files: normalizeFiles(wire),
+    ...(wire.source ? { source: wire.source } : {}),
     createdAt: wire.createdAt || new Date().toISOString(),
   }
 }

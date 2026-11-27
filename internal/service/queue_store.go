@@ -44,7 +44,11 @@ type QueuedRow struct {
 	QueueID     string
 	Content     string
 	Files       []model.FileEntry
-	CreatedAt   time.Time
+	// Source names the producer when it is not the user typing here (see
+	// chat_history.source). Carried through the claim so the materialized row
+	// keeps it.
+	Source    string
+	CreatedAt time.Time
 }
 
 // ToModel converts a QueuedRow to the wire type used by the queue API and by
@@ -67,6 +71,7 @@ func (r QueuedRow) ToModel() model.QueuedMessage {
 		Text:      r.Content,
 		FilePaths: paths,
 		Files:     r.Files,
+		Source:    r.Source,
 		CreatedAt: createdAt,
 	}
 }
@@ -99,7 +104,13 @@ func newQueueID() string { return NewQueueID() }
 // fallback here only keeps a direct call safe from writing an empty id.
 //
 // Returns the queued_messages row id.
-func AddQueuedMessage(projectPath, backend, sessionID, content string, files []model.FileEntry, queueID, fallbackTitle string) (int64, error) {
+func AddQueuedMessage(projectPath, backend, sessionID, content string, files []model.FileEntry, queueID, fallbackTitle string, source ...string) (int64, error) {
+	// source is variadic so the many existing callers stay untouched; only a
+	// non-user producer (an in-chat scheduled run) passes one.
+	msgSource := ""
+	if len(source) > 0 {
+		msgSource = source[0]
+	}
 	if queueID == "" {
 		queueID = newQueueID()
 	}
@@ -121,8 +132,8 @@ func AddQueuedMessage(projectPath, backend, sessionID, content string, files []m
 		return 0, idErr
 	}
 	res, err := store.WriteExec(
-		"INSERT INTO queued_messages (session_id, project_id, backend, queue_id, content, files) VALUES (?, ?, ?, ?, ?, ?)",
-		sessionID, projectID, backend, queueID, content, filesJSON,
+		"INSERT INTO queued_messages (session_id, project_id, backend, queue_id, content, files, source) VALUES (?, ?, ?, ?, ?, ?, ?)",
+		sessionID, projectID, backend, queueID, content, filesJSON, msgSource,
 	)
 	if err != nil {
 		return 0, err
@@ -164,7 +175,7 @@ func AddQueuedMessage(projectPath, backend, sessionID, content string, files []m
 // Returns ok=false when nothing matched (queue empty, or the row was already
 // claimed). A real DB error is returned as err.
 func claimQueuedRowTx(tx *sql.Tx, sessionID string, where string, args ...any) (QueuedRow, bool, error) {
-	query := `SELECT q.id, q.session_id, q.project_id, COALESCE(p.path, ''), q.backend, q.queue_id, q.content, q.files, q.created_at
+	query := `SELECT q.id, q.session_id, q.project_id, COALESCE(p.path, ''), q.backend, q.queue_id, q.content, q.files, q.source, q.created_at
 		FROM queued_messages q
 		LEFT JOIN projects p ON p.id = q.project_id
 		WHERE q.session_id = ?`
@@ -181,7 +192,7 @@ func claimQueuedRowTx(tx *sql.Tx, sessionID string, where string, args ...any) (
 	var row QueuedRow
 	var filesJSON sql.NullString
 	err := tx.QueryRowContext(context.Background(), query, qargs...).Scan(
-		&row.ID, &row.SessionID, &row.ProjectID, &row.ProjectPath, &row.Backend, &row.QueueID, &row.Content, &filesJSON, &row.CreatedAt,
+		&row.ID, &row.SessionID, &row.ProjectID, &row.ProjectPath, &row.Backend, &row.QueueID, &row.Content, &filesJSON, &row.Source, &row.CreatedAt,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
 		return QueuedRow{}, false, nil
@@ -219,7 +230,7 @@ func materializeQueuedRowTx(tx *sql.Tx, row QueuedRow, injected bool) (int64, er
 	// once title_source is 'auto', so passing "" here cannot blank the title.
 	// The AI rename was likewise already scheduled at enqueue — its `titled`
 	// result is discarded here on purpose.
-	msgID, _, err := insertChatMessageTx(tx, row.ProjectID, row.Backend, row.SessionID, "user", row.Content, row.Files, 0, "", "", injected)
+	msgID, _, err := insertChatMessageTx(tx, row.ProjectID, row.Backend, row.SessionID, "user", row.Content, row.Files, 0, "", "", injected, row.Source)
 	return msgID, err
 }
 
@@ -304,9 +315,10 @@ func RequeueMaterialized(row QueuedRow, msgID int64) error {
 		data, _ := json.Marshal(row.Files)
 		filesJSON = string(data)
 	}
-	if _, err := tx.ExecContext(context.Background(),
-		"INSERT INTO queued_messages (session_id, project_id, backend, queue_id, content, files, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
-		row.SessionID, row.ProjectID, row.Backend, row.QueueID, row.Content, filesJSON, row.CreatedAt,
+	if _, err := tx.ExecContext(
+		context.Background(),
+		"INSERT INTO queued_messages (session_id, project_id, backend, queue_id, content, files, source, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+		row.SessionID, row.ProjectID, row.Backend, row.QueueID, row.Content, filesJSON, row.Source, row.CreatedAt,
 	); err != nil {
 		return err
 	}
@@ -326,10 +338,27 @@ func ClearQueuedMessages(sessionID string) error {
 	return err
 }
 
+// ClearQueuedMessagesAndNotify is ClearQueuedMessages plus the waiter wake-up.
+//
+// Every production path that drops a session's queue must use this one: a
+// producer blocked on one of those messages (an in-chat scheduled run) would
+// otherwise wait for a turn that can never happen, with no timeout. The plain
+// ClearQueuedMessages stays for callers that already hold the queue ids and
+// emit their own queue_cancel event.
+func ClearQueuedMessagesAndNotify(sessionID string) error {
+	queueIDs, _ := GetQueuedQueueIDs(sessionID)
+	if err := ClearQueuedMessages(sessionID); err != nil {
+		return err
+	}
+	notifyQueuedMessagesDropped(queueIDs)
+	return nil
+}
+
 // GetQueuedQueueIDs returns the non-empty queue_ids of a session's queued
 // messages, oldest first. Used to emit queue_cancel with the exact ids.
 func GetQueuedQueueIDs(sessionID string) ([]string, error) {
-	rows, err := store.ReadDB().QueryContext(context.Background(),
+	rows, err := store.ReadDB().QueryContext(
+		context.Background(),
 		"SELECT queue_id FROM queued_messages WHERE session_id = ? AND queue_id != '' ORDER BY id ASC",
 		sessionID,
 	)
@@ -357,8 +386,9 @@ func GetQueuedCount(sessionID string) int {
 
 // GetQueuedMessages returns the queued messages of a session, oldest first.
 func GetQueuedMessages(sessionID string) ([]model.QueuedMessage, error) {
-	rows, err := store.ReadDB().QueryContext(context.Background(),
-		`SELECT q.id, q.session_id, q.project_id, COALESCE(p.path, ''), q.backend, q.queue_id, q.content, q.files, q.created_at
+	rows, err := store.ReadDB().QueryContext(
+		context.Background(),
+		`SELECT q.id, q.session_id, q.project_id, COALESCE(p.path, ''), q.backend, q.queue_id, q.content, q.files, q.source, q.created_at
 		   FROM queued_messages q
 		   LEFT JOIN projects p ON p.id = q.project_id
 		  WHERE q.session_id = ? ORDER BY q.id ASC`,
@@ -372,7 +402,7 @@ func GetQueuedMessages(sessionID string) ([]model.QueuedMessage, error) {
 	for rows.Next() {
 		var row QueuedRow
 		var filesJSON sql.NullString
-		if err := rows.Scan(&row.ID, &row.SessionID, &row.ProjectID, &row.ProjectPath, &row.Backend, &row.QueueID, &row.Content, &filesJSON, &row.CreatedAt); err != nil {
+		if err := rows.Scan(&row.ID, &row.SessionID, &row.ProjectID, &row.ProjectPath, &row.Backend, &row.QueueID, &row.Content, &filesJSON, &row.Source, &row.CreatedAt); err != nil {
 			return nil, err
 		}
 		if filesJSON.Valid && filesJSON.String != "" {
@@ -386,8 +416,31 @@ func GetQueuedMessages(sessionID string) ([]model.QueuedMessage, error) {
 // CancelQueuedMessage deletes a single queued message by queue_id. The row is
 // truly removed so a canceled message can never resurface.
 func CancelQueuedMessage(sessionID, queueID string) error {
-	_, err := store.WriteExec("DELETE FROM queued_messages WHERE session_id = ? AND queue_id = ?", sessionID, queueID)
-	return err
+	if _, err := store.WriteExec("DELETE FROM queued_messages WHERE session_id = ? AND queue_id = ?", sessionID, queueID); err != nil {
+		return err
+	}
+	// Same reason as ClearQueuedMessagesAndNotify: a producer waiting on this
+	// exact message must be told it will never run.
+	notifyQueuedMessagesDropped([]string{queueID})
+	return nil
+}
+
+// CancelQueuedMessageIfPresent deletes one queued message and reports whether
+// the row was still queued.
+//
+// The boolean is what lets a waiter tell the two cancel cases apart: true means
+// the message never started (nothing else to do), false means it was already
+// claimed and is running (the caller must cancel the session's turn instead).
+func CancelQueuedMessageIfPresent(sessionID, queueID string) (bool, error) {
+	res, err := store.WriteExec("DELETE FROM queued_messages WHERE session_id = ? AND queue_id = ?", sessionID, queueID)
+	if err != nil {
+		return false, err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return false, err
+	}
+	return n > 0, nil
 }
 
 // GetQueuedMessage returns one queued message by its queue id.
@@ -401,7 +454,8 @@ func GetQueuedMessage(sessionID, queueID string) (model.QueuedMessage, bool, err
 	}
 	var row QueuedRow
 	var filesJSON sql.NullString
-	err := store.ReadDB().QueryRowContext(context.Background(),
+	err := store.ReadDB().QueryRowContext(
+		context.Background(),
 		`SELECT q.id, q.session_id, q.project_id, COALESCE(p.path, ''), q.backend, q.queue_id, q.content, q.files, q.created_at
 		   FROM queued_messages q
 		   LEFT JOIN projects p ON p.id = q.project_id
@@ -458,7 +512,8 @@ func UpdateQueuedMessage(sessionID, queueID, content string, files []model.FileE
 	// Reuse the claim's projection so the returned row carries the same fields
 	// the queue API serves (project path, files, created_at) without a second
 	// read after the update.
-	qErr := tx.QueryRowContext(context.Background(),
+	qErr := tx.QueryRowContext(
+		context.Background(),
 		`SELECT q.id, q.session_id, q.project_id, COALESCE(p.path, ''), q.backend, q.queue_id, q.content, q.files, q.created_at
 		   FROM queued_messages q
 		   LEFT JOIN projects p ON p.id = q.project_id
@@ -481,7 +536,8 @@ func UpdateQueuedMessage(sessionID, queueID, content string, files []model.FileE
 	// an unreadable stored blob into an empty list, i.e. a text edit would
 	// silently drop attachments.
 	if files == nil {
-		if _, uErr := tx.ExecContext(context.Background(),
+		if _, uErr := tx.ExecContext(
+			context.Background(),
 			"UPDATE queued_messages SET content = ? WHERE id = ?", content, row.ID,
 		); uErr != nil {
 			return model.QueuedMessage{}, false, uErr
@@ -496,7 +552,8 @@ func UpdateQueuedMessage(sessionID, queueID, content string, files []model.FileE
 			}
 			newFilesJSON = string(data)
 		}
-		if _, uErr := tx.ExecContext(context.Background(),
+		if _, uErr := tx.ExecContext(
+			context.Background(),
 			"UPDATE queued_messages SET content = ?, files = ? WHERE id = ?", content, newFilesJSON, row.ID,
 		); uErr != nil {
 			return model.QueuedMessage{}, false, uErr
@@ -515,7 +572,8 @@ func UpdateQueuedMessage(sessionID, queueID, content string, files []model.FileE
 // order. The caller must already hold the write mutex/transaction so no drain
 // can claim a row between this read and the delete that follows the merge.
 func loadQueuedParts(tx *sql.Tx, sessionID string) ([]QueuedRow, error) {
-	rows, err := tx.QueryContext(context.Background(),
+	rows, err := tx.QueryContext(
+		context.Background(),
 		`SELECT q.id, q.session_id, q.project_id, COALESCE(p.path, ''), q.backend, q.queue_id, q.content, q.files, q.created_at
 		   FROM queued_messages q
 		   LEFT JOIN projects p ON p.id = q.project_id
@@ -630,7 +688,8 @@ func MergeQueuedMessages(sessionID, queueID string) (merged QueuedRow, oldQueueI
 		filesJSON = string(data)
 	}
 
-	res, err := tx.ExecContext(context.Background(),
+	res, err := tx.ExecContext(
+		context.Background(),
 		"INSERT INTO queued_messages (session_id, project_id, backend, queue_id, content, files) VALUES (?, ?, ?, ?, ?, ?)",
 		sessionID, head.ProjectID, head.Backend, queueID, mergedContent, filesJSON,
 	)
@@ -693,7 +752,8 @@ func UpdateQueuedMessageQuoteNote(sessionID, queueID, quoteID, note string) ([]m
 	defer func() { _ = tx.Rollback() }()
 
 	var filesJSON sql.NullString
-	if qErr := tx.QueryRowContext(context.Background(),
+	if qErr := tx.QueryRowContext(
+		context.Background(),
 		"SELECT files FROM queued_messages WHERE session_id = ? AND queue_id = ?",
 		sessionID, queueID,
 	).Scan(&filesJSON); qErr != nil {

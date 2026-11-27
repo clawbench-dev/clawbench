@@ -104,6 +104,9 @@ export interface ChatMessage {
    * backend chat_history.injected (false for CodeBuddy, which splits the reply).
    */
   injected?: boolean
+  /** Producer of a non-user-typed message: 'scheduled' for an in-chat task run
+   *  posted into this conversation. Mirrors backend chat_history.source. */
+  source?: string
   createdAt?: string
   files?: FileEntry[]
   /**
@@ -797,7 +800,7 @@ export type ChatMessageAction =
   // A queued message started its own turn: the reply that was streaming is now
   // complete (the backend only emits `done` when the whole drain loop exits).
   | { type: 'ws_queue_drain' }
-  | { type: 'ws_user_message'; data: { messageId?: number; content?: string; files?: FileEntry[]; senderClientId?: string; queueId?: string; backend?: string; injected?: boolean } }
+  | { type: 'ws_user_message'; data: { messageId?: number; content?: string; files?: FileEntry[]; senderClientId?: string; queueId?: string; backend?: string; injected?: boolean; source?: string } }
   // A role='system' timeline row (group membership change) written by the
   // backend. Deduped by DB id so a duplicate delivery renders once.
   | { type: 'ws_system_message'; data: { messageId?: number; content?: string } }
@@ -2117,6 +2120,7 @@ export function chatMessageReducer(state: ChatMessage[], action: ChatMessageActi
         ...(data.backend ? { backend: data.backend } : {}),
         ...(remoteQueueId ? { _remoteQueueId: remoteQueueId } : {}),
         ...(data.injected ? { injected: true } : {}),
+        ...(data.source ? { source: data.source } : {}),
         seq: nextClientSeq(),
       } as ChatMessage)
       sortMessages(state)

@@ -2666,7 +2666,8 @@ paths:
       summary: 销毁会话（不可逆）
       description: |
         物理删除会话及其全部数据（chat_history、tool_calls、raw_responses、
-        task_executions、会话记录），正在运行的会话会先被取消。
+        会话记录），正在运行的会话会先被取消。执行历史（task_executions）**不删除**，
+        只把其 `session_id` 置空：这些行属于任务，删掉会让任务页凭空少一截记录。
 
         与其它会话接口一致，**要求已选定项目**（`clawbench_project` cookie
         非空），否则返回 `403` 且不删除任何数据。
@@ -2678,6 +2679,11 @@ paths:
 
         与归档一致：被销毁的是项目里最后一个会话时，服务端创建接替它的新会话，
         通过 `replacementSessionId` 返回，客户端直接切过去。
+        若该会话是定时任务的执行目标（「会话内执行」模式），首次请求会被拒绝并返回
+        409（`code=SessionUsedByTasks`，`taskNames` 为受影响的 task 名列表）——
+        删除本身仍被允许，但调用方必须先告知用户这些任务会退回「每次执行新建会话」。
+        用户确认后带 `force=1` 重新请求即可。删除时这些任务的绑定被清空，其执行历史保留
+        （`session_id` 置空，不随会话删除）。
       operationId: sessionDestroy
       parameters:
         - name: session_id
@@ -2685,9 +2691,17 @@ paths:
           required: true
           schema:
             type: string
+        - name: force
+          in: query
+          required: false
+          description: 设为 `1` 时跳过「被定时任务使用」的确认拦截，直接删除。
+          schema:
+            type: string
       responses:
         "200":
           description: 销毁结果
+        "409":
+          description: 会话是定时任务的执行目标且未带 `force=1`（`code=SessionUsedByTasks`）
 
   /api/ai/session/resume:
     post:
@@ -7798,11 +7812,20 @@ paths:
                   description: |
                     脚本超时秒数；0 表示默认 300 秒。负数为非法值，返回 400
                     `TaskScriptTimeoutInvalid`。
+                target_session_id:
+                  type: string
+                  description: |
+                    可选。绑定一条既有的普通会话作为执行目标（「会话内执行」模式）：
+                    每次执行把提示词作为一轮用户消息发进这条会话，沿用其历史与智能体。
+                    留空表示原有行为（每次执行新建一个 `⏰ <任务名>` 会话）。
+                    该会话必须存在、为 `chat` 类型且属于当前项目；其智能体会覆盖请求里的
+                    `agent_id`（会话历史只能由它接着跑）。不满足时返回 400
+                    `TaskTargetSessionInvalid`。
       responses:
         "200":
           description: 新任务
         "400":
-          description: 字段缺失 / cron 非法 / 脚本超时为负，或目标 agent 已被禁用（`AgentDisabled`）
+          description: 字段缺失 / cron 非法 / 脚本超时为负 / 目标会话不可用（`TaskTargetSessionInvalid`），或目标 agent 已被禁用（`AgentDisabled`）
         "409":
           description: 任务功能已关闭（`msgKey=TasksDisabled`）
 
@@ -7866,6 +7889,13 @@ paths:
                   description: |
                     脚本超时秒数；0 表示默认 300 秒。`action=update` 时生效。
                     省略该字段表示保持不变。负数为非法值，返回 400 `TaskScriptTimeoutInvalid`。
+                target_session_id:
+                  type: string
+                  description: |
+                    执行目标会话（「会话内执行」模式）。`action=update` 时生效。
+                    省略该字段表示保持不变；传空字符串表示解绑，回到「每次执行新建会话」。
+                    绑定时会校验会话存在、为 `chat` 类型且属于当前项目，并用其智能体覆盖
+                    `agent_id`；不满足时返回 400 `TaskTargetSessionInvalid`。
       responses:
         "200":
           description: 结果

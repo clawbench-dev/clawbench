@@ -62,6 +62,9 @@ export function useTaskForm(options: UseTaskFormOptions) {
     // treats "unset"); '' coerces to 0 in submit(), the backend's "use the
     // default" sentinel.
     scriptTimeout: '' as number | string,
+    // In-chat mode: run inside this existing conversation instead of creating
+    // a "⏰ <task name>" session per run. Empty = standalone (the default).
+    targetSessionId: '',
   })
 
   const errors = ref<Record<string, string>>({})
@@ -92,6 +95,7 @@ export function useTaskForm(options: UseTaskFormOptions) {
         // A stored 0 is the backend default, so it is shown as an empty field
         // (with the 300s placeholder) rather than a literal "0".
         scriptTimeout: (taskData.scriptTimeout as number) || '',
+        targetSessionId: (taskData.targetSessionId as string) || '',
       }
     } else {
       form.value = {
@@ -112,6 +116,7 @@ export function useTaskForm(options: UseTaskFormOptions) {
         mailHasAttachment: false,
         script: '',
         scriptTimeout: '',
+        targetSessionId: '',
       }
     }
   }
@@ -167,6 +172,9 @@ export function useTaskForm(options: UseTaskFormOptions) {
       mail_subject: isEmail ? form.value.mailSubject.trim() : '',
       mail_body: isEmail ? form.value.mailBody.trim() : '',
       mail_has_attachment: isEmail ? form.value.mailHasAttachment : false,
+      // In-chat binding. Empty is sent explicitly so clearing the field on an
+      // edit switches the task back to standalone execution.
+      target_session_id: form.value.targetSessionId || '',
     }
 
     try {

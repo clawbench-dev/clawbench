@@ -130,6 +130,15 @@
          following it, which reads as "sent but ignored". This quiet annotation
          explains it. Split-capable backends (CodeBuddy) never set msg.injected,
          so their bubble is unchanged. -->
+    <!-- Scheduled-run marker (user bubbles only). An in-chat task posts its
+         prompt into the conversation as a normal user message; without this
+         the user would read it as something they typed. Persisted on
+         chat_history.source, so it survives a reload. -->
+    <div v-if="msg.role === 'user' && msg.source === 'scheduled'" class="chat-source-mark">
+      <AlarmClock :size="12" aria-hidden="true" />
+      <span>{{ t('chat.pending.fromScheduledTask') }}</span>
+    </div>
+
     <div v-if="msg.role === 'user' && msg.injected" class="chat-injected-mark">
       <CornerDownRight :size="12" aria-hidden="true" />
       <span>{{ t('chat.pending.mergedIntoPrev') }}</span>
@@ -367,7 +376,7 @@
 <script setup>
 import { ref, inject, computed, nextTick, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { Sparkles, Pause, Volume2, Info, FileDiff, Split, Rewind, MessageSquare, ChevronDown, Lock, User, Crown, Megaphone, CornerDownRight, Check, Coins, ArrowUp, ArrowDown, BookOpen } from 'lucide-vue-next'
+import { Sparkles, Pause, Volume2, Info, FileDiff, Split, Rewind, MessageSquare, ChevronDown, Lock, User, Crown, Megaphone, CornerDownRight, Check, Coins, ArrowUp, ArrowDown, BookOpen, AlarmClock } from 'lucide-vue-next'
 import { formatDuration, formatRelativeTime } from '@/utils/format.ts'
 import { formatCompactCount, formatCompactCredit, formatTailCost } from '@/utils/usageFormat.ts'
 import { formatModelIdForDisplay } from '@/utils/modelDisplay.ts'
@@ -1014,6 +1023,16 @@ const copyPayload = quotableText
    was still streaming, so it must read as incidental metadata, not a warning.
    Same inline treatment as .chat-cancelled-mark (it sits in .msg-card, a plain
    block, so it stays content-width and left-aligned inside the card). */
+.chat-source-mark {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  font-size: var(--font-size-xs);
+  color: var(--text-muted, #999);
+  padding: 0 var(--space-2);
+  margin-top: var(--space-2);
+}
+
 .chat-injected-mark {
   display: inline-flex;
   align-items: center;

@@ -48,7 +48,10 @@
 
     <ul v-if="expanded" class="queued-bar-list">
       <li v-for="msg in messages" :key="msg.queueId" class="queued-bar-item">
-        <div class="queued-bar-text">{{ msg.text || t('chat.pending.attachment') }}</div>
+        <div class="queued-bar-text">
+          <span v-if="msg.source === 'scheduled'" class="queued-bar-source">{{ t('chat.pending.fromScheduledTask') }}</span>
+          {{ msg.text || t('chat.pending.attachment') }}
+        </div>
         <div v-if="msg.files.length > 0" class="queued-bar-files">
           <!-- Quotes render through the SAME card as the input and a sent
                bubble. They used to be a generic "file ref" pill, which lost the
@@ -306,6 +309,16 @@ function plainFiles(msg) {
   padding: var(--space-2) var(--space-3);
   border-radius: var(--radius-sm);
   background: var(--bg-tertiary, rgba(127, 127, 127, 0.08));
+}
+
+.queued-bar-source {
+  display: inline-block;
+  margin-right: var(--space-2);
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-xs);
+  background: var(--bg-tertiary, #f1f3f5);
+  color: var(--text-muted, #999);
+  font-size: var(--font-size-xs);
 }
 
 .queued-bar-text {

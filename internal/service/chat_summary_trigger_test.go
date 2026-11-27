@@ -37,6 +37,7 @@ func setupTestDBForTriggerSummary(t *testing.T) (*sql.DB, func()) {
 			backend TEXT NOT NULL DEFAULT 'claude',
 			agent_id TEXT DEFAULT '',
 			injected INTEGER NOT NULL DEFAULT 0,
+	source TEXT NOT NULL DEFAULT '',
 			streaming INTEGER NOT NULL DEFAULT 0,
 			indexed INTEGER NOT NULL DEFAULT 0,
 			queue_id TEXT DEFAULT '',

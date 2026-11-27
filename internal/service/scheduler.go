@@ -32,6 +32,12 @@ import (
 // GlobalScheduler is the singleton scheduler instance, set during startup.
 var GlobalScheduler *Scheduler
 
+// MessageSourceScheduled marks a chat_history row produced by a scheduled run
+// posted into an existing conversation ("in-chat" mode). Stored in
+// chat_history.source and carried on the user_message event so the bubble can
+// say where it came from, instead of looking like something the user typed.
+const MessageSourceScheduled = "scheduled"
+
 // Running execution phases. A task run goes through "script" (the optional
 // pre-AI shell script) before "ai" (the AI turn). Only "ai" counts as a
 // user-visible run.
@@ -1300,17 +1306,62 @@ func (s *Scheduler) executeTask(task *model.ScheduledTask, projectPath string, t
 		}
 	}
 
-	// Create a chat session for this execution, prefixed with clock emoji.
-	// The task name is a deliberately chosen title, so lock it against
-	// first-message auto-titling (otherwise the task prompt would replace it).
-	sessionID, err := CreateSessionWithLockedTitle(projectPath, backendName, "⏰ "+task.Name, task.AgentID, "", "default", "scheduled")
-	if err != nil {
-		slog.Error(
-			"failed to create session for task",
-			slog.Int64("task_id", task.ID),
-			slog.String("err", err.Error()),
-		)
-		return
+	// Where this run's conversation comes from: an existing conversation the
+	// task is bound to ("in-chat" mode) or a fresh ⏰ session per run.
+	//
+	// An in-chat run uses the CONVERSATION's backend and agent, not the task's
+	// stored ones: a turn resumes the agent-side session that conversation was
+	// created with, so running it under a different agent would fail to resume
+	// or fork the context. The task form keeps the two in sync; this is the
+	// runtime guarantee that they cannot drift.
+	inChat := task.TargetSessionID != ""
+	var sessionID string
+	if inChat {
+		sid, sessBackend, sessAgent, rerr := resolveInChatTargetSession(task, projectPath)
+		if rerr != nil {
+			// The binding is broken (conversation deleted, moved to another
+			// project, or no longer a plain conversation). Record the run so the
+			// task page shows why nothing happened, instead of leaving the user
+			// wondering whether the task fired at all.
+			slog.Error(
+				"in-chat task run aborted: target session unusable",
+				slog.Int64("task_id", task.ID),
+				slog.String("target_session_id", task.TargetSessionID),
+				slog.String("err", rerr.Error()),
+			)
+			execID, aerr := AddTaskExecutionWithStatus(task.ID, "", triggerType, statusFailed)
+			if aerr != nil {
+				slog.Error("failed to record aborted in-chat execution", slog.String("err", aerr.Error()))
+			}
+			execIDArg := ""
+			if aerr == nil {
+				execIDArg = fmt.Sprintf("%d", execID)
+			}
+			emitTaskEvent(fmt.Sprintf("%d", task.ID), statusFailed, execIDArg, "", projectPath, task.Name)
+			s.advanceTaskAfterRun(task, true)
+			return
+		}
+		sessionID = sid
+		backendName = sessBackend
+		if sessAgent != "" {
+			if a := model.GetAgent(sessAgent); a != nil {
+				agent = a
+			}
+		}
+	} else {
+		// Create a chat session for this execution, prefixed with clock emoji.
+		// The task name is a deliberately chosen title, so lock it against
+		// first-message auto-titling (otherwise the task prompt would replace it).
+		var cerr error
+		sessionID, cerr = CreateSessionWithLockedTitle(projectPath, backendName, "⏰ "+task.Name, task.AgentID, "", "default", "scheduled")
+		if cerr != nil {
+			slog.Error(
+				"failed to create session for task",
+				slog.Int64("task_id", task.ID),
+				slog.String("err", cerr.Error()),
+			)
+			return
+		}
 	}
 
 	// Panic recovery: if the task execution panics after the streaming placeholder
@@ -1361,7 +1412,12 @@ func (s *Scheduler) executeTask(task *model.ScheduledTask, projectPath string, t
 	// ACP tasks have no user present to approve permission requests.
 	// Enable auto-approve so the ACP client automatically selects the first
 	// allow option, preventing indefinite blocking on permission dialogs.
-	if agent.SupportsACP() {
+	//
+	// NOT for in-chat runs: the conversation belongs to the user, and this
+	// setting is persistent — flipping it would silently auto-approve every
+	// later manual turn too. A scheduled turn that needs permission waits for
+	// the user, which is the honest behaviour for a run inside their own chat.
+	if !inChat && agent.SupportsACP() {
 		if err := UpdateSessionAutoApprove(sessionID, true); err != nil {
 			slog.Error("failed to enable auto-approve for scheduled ACP session",
 				slog.String("session_id", sessionID),
@@ -1414,6 +1470,17 @@ func (s *Scheduler) executeTask(task *model.ScheduledTask, projectPath string, t
 					slog.Int64("execution_id", executionID), slog.String("err", err.Error()))
 			}
 		}
+	}
+
+	// In-chat mode: hand the prompt to the conversation's own run queue instead
+	// of writing it and driving a request from here. The queue is what makes
+	// this safe — it serializes the task against whatever the user is typing,
+	// resumes the conversation's agent session, and reports the turn's outcome
+	// back through EnqueueAndWait. Everything below this point is the
+	// standalone path (one session per run, no resume).
+	if inChat {
+		s.runTaskInChat(ctx, cancel, task, projectPath, backendName, sessionID, executionID, renderedPrompt, triggerType)
+		return
 	}
 
 	// Write user message (the prompt)
@@ -1528,6 +1595,205 @@ func (s *Scheduler) executeTask(task *model.ScheduledTask, projectPath string, t
 		ChatReq:     chatReq,
 		CountRun:    true,
 	})
+}
+
+// TaskNamesBoundToSession lists the tasks that run inside this conversation
+// ("in-chat" mode), for the delete-session confirmation.
+//
+// Deleting such a conversation is allowed — refusing would force the user to
+// edit every task first — but the user must be told which tasks will be
+// affected, because those tasks silently switch to the standalone behaviour
+// (one new session per run) once the binding is cleared.
+func TaskNamesBoundToSession(sessionID string) ([]string, error) {
+	rows, err := store.ReadDB().Query(
+		"SELECT name FROM scheduled_tasks WHERE target_session_id = ? ORDER BY name",
+		sessionID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+
+	var names []string
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			return nil, err
+		}
+		names = append(names, name)
+	}
+	return names, rows.Err()
+}
+
+// InspectInChatTargetSession validates that sessionID is usable as an in-chat
+// task target in projectPath and returns the conversation's backend, agent and
+// archived flag.
+//
+// Shared by the runtime path (resolveInChatTargetSession) and the task API
+// (create/edit validation) so a binding the API accepts is exactly one the
+// executor can run. The caller decides what to do with archived conversations:
+// the API rejects nothing there (restoring is a run-time action), while the
+// executor restores before writing.
+func InspectInChatTargetSession(sessionID, projectPath string) (backend, agentID string, archived bool, err error) {
+	var projectID int64
+	var sessionType string
+	var archivedInt int
+	err = store.ReadDB().QueryRow(
+		`SELECT backend, agent_id, archived, project_id, session_type FROM chat_sessions WHERE id = ?`,
+		sessionID,
+	).Scan(&backend, &agentID, &archivedInt, &projectID, &sessionType)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", "", false, fmt.Errorf("session %s does not exist", sessionID)
+	}
+	if err != nil {
+		return "", "", false, err
+	}
+	if sessionType != store.SessionTypeChat {
+		return "", "", false, fmt.Errorf("session %s is not a conversation (type %s)", sessionID, sessionType)
+	}
+	projectIDForPath, perr := store.ProjectIDForPath(projectPath)
+	if perr != nil {
+		return "", "", false, perr
+	}
+	if projectID != projectIDForPath {
+		return "", "", false, fmt.Errorf("session %s belongs to another project", sessionID)
+	}
+	return backend, agentID, archivedInt == 1, nil
+}
+
+// resolveInChatTargetSession loads and validates the conversation a task is
+// bound to ("in-chat" mode) and returns its backend and agent.
+//
+// The conversation's own identity is returned, not the task's: a turn can only
+// resume the agent-side session the conversation was created with. Binding
+// checks here are the runtime half of the form's validation — a task can
+// outlive the conversation (deleted, moved to another project) or the
+// conversation can change shape (turned into a group), and either way the run
+// must stop with a recorded reason instead of writing into the wrong place.
+//
+// An archived conversation is restored: the task is still armed and the user
+// expects its results, so hiding them in the archive would be a silent failure.
+func resolveInChatTargetSession(task *model.ScheduledTask, projectPath string) (sessionID, backend, agentID string, err error) {
+	var isArchived bool
+	backend, agentID, isArchived, err = InspectInChatTargetSession(task.TargetSessionID, projectPath)
+	if err != nil {
+		return "", "", "", err
+	}
+	if isArchived {
+		slog.Info("in-chat task: restoring archived target session",
+			slog.Int64("task_id", task.ID),
+			slog.String("session_id", task.TargetSessionID))
+		if rerr := restoreArchivedSession(task.TargetSessionID); rerr != nil {
+			return "", "", "", rerr
+		}
+	}
+	return task.TargetSessionID, backend, agentID, nil
+}
+
+// runTaskInChat runs one in-chat execution: post the prompt into the bound
+// conversation, wait for that message's turn, and record the outcome exactly
+// like the standalone path does.
+//
+// The session's "running" state and its cancel are owned by the queue/runner
+// (EnqueueAndMaybeStart), so this function deliberately does NOT register the
+// session itself — that would create the second source of truth the session
+// runner exists to prevent. It only registers the TASK's running entry, which
+// is what the task page lists and what CancelExecution cancels.
+func (s *Scheduler) runTaskInChat(
+	ctx context.Context,
+	cancel context.CancelFunc,
+	task *model.ScheduledTask,
+	projectPath, backendName, sessionID string,
+	executionID int64,
+	prompt, triggerType string,
+) {
+	// Keyed by the EXECUTION, not the session: two tasks can be bound to the
+	// same conversation, and a session key would let the second overwrite the
+	// first's cancel func (making the first uncancellable and cancelling the
+	// wrong run). The standalone path can key on the session because it gives
+	// every run its own.
+	runKey := strconv.FormatInt(executionID, 10)
+	if executionID == 0 {
+		// The execution row failed to insert; there is no id to key on. Keep it
+		// cancellable through the session id, accepting the (already degraded)
+		// collision.
+		runKey = sessionID
+	}
+	running := &RunningExecution{
+		ID:          sessionID,
+		TaskID:      task.ID,
+		CancelFunc:  cancel,
+		StartedAt:   time.Now(),
+		TriggerType: triggerType,
+		Phase:       RunningPhaseAI,
+		ExecID:      executionID,
+	}
+	s.runningExecutions.Store(runKey, running)
+	defer s.runningExecutions.Delete(runKey)
+
+	// "running" is emitted before the wait: a message queued behind the user's
+	// own turn is still a running task, and the task page must show it (and
+	// offer cancel) during that wait.
+	emitTaskEvent(fmt.Sprintf("%d", task.ID), "running", fmt.Sprintf("%d", executionID), sessionID, projectPath, task.Name)
+
+	res, err := EnqueueAndWait(ctx, EnqueueStartConfig{
+		SessionID:   sessionID,
+		ProjectPath: projectPath,
+		BackendName: backendName,
+		// AgentID is intentionally empty: ResolveAgentID then uses the
+		// conversation's agent, which is the one its history belongs to.
+		Message: prompt,
+		// Tags the bubble so the user can tell a task run from something they
+		// typed themselves (see chat_history.source).
+		Source: MessageSourceScheduled,
+	})
+	if err != nil {
+		slog.Error("in-chat task: failed to post message",
+			slog.Int64("task_id", task.ID),
+			slog.String("session_id", sessionID),
+			slog.String("err", err.Error()))
+		_ = UpdateExecutionStatusByID(executionID, statusFailed)
+		emitTaskEvent(fmt.Sprintf("%d", task.ID), statusFailed, fmt.Sprintf("%d", executionID), sessionID, projectPath, task.Name)
+		UpdateTaskStats(task)
+		return
+	}
+
+	switch {
+	case res.CancelReason == cancelReasonDropped:
+		// The queue was abandoned before this message ran (the user cancelled
+		// their own turn, or an earlier turn failed). Nothing was executed, so
+		// this is a failed run, not a cancellation the user asked for.
+		slog.Warn("in-chat task run dropped with the queue",
+			slog.Int64("task_id", task.ID),
+			slog.String("session_id", sessionID))
+		_ = UpdateExecutionStatusByID(executionID, statusFailed)
+		emitTaskEvent(fmt.Sprintf("%d", task.ID), statusFailed, fmt.Sprintf("%d", executionID), sessionID, projectPath, task.Name)
+		UpdateTaskStats(task)
+
+	case res.CancelReason != "":
+		slog.Info("in-chat task execution cancelled",
+			slog.Int64("task_id", task.ID),
+			slog.String("session_id", sessionID))
+		_ = UpdateExecutionStatusByID(executionID, statusCancelled)
+		emitTaskEvent(fmt.Sprintf("%d", task.ID), statusCancelled, fmt.Sprintf("%d", executionID), sessionID, projectPath, task.Name)
+		// Only stats, not status — do not overwrite a user-initiated pause.
+		UpdateTaskStats(task)
+
+	case res.Err != "" || res.AbnormalReason != "":
+		slog.Warn("in-chat task execution failed",
+			slog.Int64("task_id", task.ID),
+			slog.String("session_id", sessionID),
+			slog.String("err", res.Err),
+			slog.String("abnormal", res.AbnormalReason))
+		_ = UpdateExecutionStatusByID(executionID, statusFailed)
+		emitTaskEvent(fmt.Sprintf("%d", task.ID), statusFailed, fmt.Sprintf("%d", executionID), sessionID, projectPath, task.Name)
+		UpdateTaskStats(task)
+
+	default:
+		_ = UpdateExecutionStatusByID(executionID, statusCompleted)
+		emitTaskEvent(fmt.Sprintf("%d", task.ID), statusCompleted, fmt.Sprintf("%d", executionID), sessionID, projectPath, task.Name)
+		s.advanceTaskAfterRun(task, true)
+	}
 }
 
 // advanceTaskAfterRun applies the post-run bookkeeping shared by the AI
@@ -1820,7 +2086,7 @@ func GetTasks(projectPath string) ([]model.ScheduledTask, error) {
 	var args []interface{}
 
 	if projectPath == "" {
-		query = `SELECT s.id, COALESCE(p.path, ''), s.name, s.cron_expr, s.agent_id, s.prompt, s.script, s.script_timeout, s.session_id,
+		query = `SELECT s.id, COALESCE(p.path, ''), s.name, s.cron_expr, s.agent_id, s.prompt, s.script, s.script_timeout, s.session_id, s.target_session_id,
 			s.trigger_mode, s.event_types,
 			s.mail_account_id, s.mail_folder, s.mail_from, s.mail_subject, s.mail_body, s.mail_has_attachment,
 			s.status, s.repeat_mode, s.max_runs, s.last_run_at, s.next_run_at, s.run_count,
@@ -1835,7 +2101,7 @@ func GetTasks(projectPath string) ([]model.ScheduledTask, error) {
 		if idErr != nil {
 			return nil, idErr
 		}
-		query = `SELECT s.id, COALESCE(p.path, ''), s.name, s.cron_expr, s.agent_id, s.prompt, s.script, s.script_timeout, s.session_id,
+		query = `SELECT s.id, COALESCE(p.path, ''), s.name, s.cron_expr, s.agent_id, s.prompt, s.script, s.script_timeout, s.session_id, s.target_session_id,
 			s.trigger_mode, s.event_types,
 			s.mail_account_id, s.mail_folder, s.mail_from, s.mail_subject, s.mail_body, s.mail_has_attachment,
 			s.status, s.repeat_mode, s.max_runs, s.last_run_at, s.next_run_at, s.run_count,
@@ -1858,7 +2124,7 @@ func GetTasks(projectPath string) ([]model.ScheduledTask, error) {
 		var t model.ScheduledTask
 		var lastRun, nextRun, lastRead sql.NullTime
 		var hasAttachment int
-		if err := rows.Scan(&t.ID, &t.ProjectPath, &t.Name, &t.CronExpr, &t.AgentID, &t.Prompt, &t.Script, &t.ScriptTimeout, &t.SessionID, &t.TriggerMode, &t.EventTypes,
+		if err := rows.Scan(&t.ID, &t.ProjectPath, &t.Name, &t.CronExpr, &t.AgentID, &t.Prompt, &t.Script, &t.ScriptTimeout, &t.SessionID, &t.TargetSessionID, &t.TriggerMode, &t.EventTypes,
 			&t.MailAccountID, &t.MailFolder, &t.MailFrom, &t.MailSubject, &t.MailBody, &hasAttachment, &t.Status, &t.RepeatMode, &t.MaxRuns, &lastRun, &nextRun, &t.RunCount, &lastRead, &t.CreatedAt, &t.UpdatedAt, &t.UnreadCount); err != nil {
 			return nil, err
 		}
@@ -1883,7 +2149,7 @@ func GetTaskByID(id int64) (*model.ScheduledTask, error) {
 	var lastRun, nextRun, lastRead sql.NullTime
 	var hasAttachment int
 	err := store.ReadDB().QueryRow(
-		`SELECT s.id, COALESCE(p.path, ''), s.name, s.cron_expr, s.agent_id, s.prompt, s.script, s.script_timeout, s.session_id,
+		`SELECT s.id, COALESCE(p.path, ''), s.name, s.cron_expr, s.agent_id, s.prompt, s.script, s.script_timeout, s.session_id, s.target_session_id,
 		s.trigger_mode, s.event_types,
 		s.mail_account_id, s.mail_folder, s.mail_from, s.mail_subject, s.mail_body, s.mail_has_attachment,
 		s.status, s.repeat_mode, s.max_runs, s.last_run_at, s.next_run_at, s.run_count,
@@ -1894,7 +2160,7 @@ func GetTaskByID(id int64) (*model.ScheduledTask, error) {
 		LEFT JOIN projects p ON p.id = s.project_id
 		WHERE s.id = ?`,
 		id,
-	).Scan(&t.ID, &t.ProjectPath, &t.Name, &t.CronExpr, &t.AgentID, &t.Prompt, &t.Script, &t.ScriptTimeout, &t.SessionID, &t.TriggerMode, &t.EventTypes,
+	).Scan(&t.ID, &t.ProjectPath, &t.Name, &t.CronExpr, &t.AgentID, &t.Prompt, &t.Script, &t.ScriptTimeout, &t.SessionID, &t.TargetSessionID, &t.TriggerMode, &t.EventTypes,
 		&t.MailAccountID, &t.MailFolder, &t.MailFrom, &t.MailSubject, &t.MailBody, &hasAttachment, &t.Status, &t.RepeatMode, &t.MaxRuns, &lastRun, &nextRun, &t.RunCount, &lastRead, &t.CreatedAt, &t.UpdatedAt, &t.UnreadCount)
 	if err != nil {
 		return nil, err
@@ -1919,11 +2185,11 @@ func insertTask(task *model.ScheduledTask) error {
 		return idErr
 	}
 	result, err := store.WriteExec(
-		`INSERT INTO scheduled_tasks (project_id, name, cron_expr, agent_id, prompt, script, script_timeout, session_id, trigger_mode, event_types,
+		`INSERT INTO scheduled_tasks (project_id, name, cron_expr, agent_id, prompt, script, script_timeout, session_id, target_session_id, trigger_mode, event_types,
 			mail_account_id, mail_folder, mail_from, mail_subject, mail_body, mail_has_attachment,
 			status, repeat_mode, max_runs, next_run_at, run_count, created_at, updated_at)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		projectID, task.Name, task.CronExpr, task.AgentID, task.Prompt, task.Script, task.ScriptTimeout, task.SessionID, triggerModeOrDefault(task), task.EventTypes,
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		projectID, task.Name, task.CronExpr, task.AgentID, task.Prompt, task.Script, task.ScriptTimeout, task.SessionID, task.TargetSessionID, triggerModeOrDefault(task), task.EventTypes,
 		task.MailAccountID, task.MailFolder, task.MailFrom, task.MailSubject, task.MailBody, boolInt(task.MailHasAttachment),
 		task.Status, task.RepeatMode, task.MaxRuns, task.NextRunAt, task.RunCount, task.CreatedAt, task.UpdatedAt,
 	)
@@ -1941,10 +2207,10 @@ func insertTask(task *model.ScheduledTask) error {
 // updateTask updates an existing task in the database.
 func updateTask(task *model.ScheduledTask) error {
 	_, err := store.WriteExec(
-		`UPDATE scheduled_tasks SET name=?, cron_expr=?, agent_id=?, prompt=?, script=?, script_timeout=?, session_id=?, trigger_mode=?, event_types=?,
+		`UPDATE scheduled_tasks SET name=?, cron_expr=?, agent_id=?, prompt=?, script=?, script_timeout=?, session_id=?, target_session_id=?, trigger_mode=?, event_types=?,
 			mail_account_id=?, mail_folder=?, mail_from=?, mail_subject=?, mail_body=?, mail_has_attachment=?,
 			status=?, repeat_mode=?, max_runs=?, next_run_at=?, run_count=?, updated_at=CURRENT_TIMESTAMP WHERE id=?`,
-		task.Name, task.CronExpr, task.AgentID, task.Prompt, task.Script, task.ScriptTimeout, task.SessionID, triggerModeOrDefault(task), task.EventTypes,
+		task.Name, task.CronExpr, task.AgentID, task.Prompt, task.Script, task.ScriptTimeout, task.SessionID, task.TargetSessionID, triggerModeOrDefault(task), task.EventTypes,
 		task.MailAccountID, task.MailFolder, task.MailFrom, task.MailSubject, task.MailBody, boolInt(task.MailHasAttachment),
 		task.Status, task.RepeatMode, task.MaxRuns, task.NextRunAt, task.RunCount, task.ID,
 	)

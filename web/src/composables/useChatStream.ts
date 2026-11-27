@@ -1324,11 +1324,11 @@ export function useChatStream(options: UseChatStreamOptions) {
       case 'queue_added': {
         // A message was enqueued (by this device or another). It has no
         // chat_history row yet, so it goes to the queue panel, not the list.
-        const addedData = payload as { queueId?: string; text?: string; files?: FileEntry[]; senderClientId?: string }
+        const addedData = payload as { queueId?: string; text?: string; files?: FileEntry[]; senderClientId?: string; source?: string }
         const myClientId = localStorage.getItem('clawbench_client_id')
         if (addedData.senderClientId && addedData.senderClientId === myClientId) break
         if (addedData.queueId) {
-          addQueued(sessionId, { queueId: addedData.queueId, text: addedData.text || '', files: addedData.files || [] })
+          addQueued(sessionId, { queueId: addedData.queueId, text: addedData.text || '', files: addedData.files || [], source: addedData.source })
         }
         break
       }

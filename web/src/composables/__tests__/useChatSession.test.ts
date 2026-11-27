@@ -374,6 +374,14 @@ vi.mock('@/composables/useGroupChat', () => ({
 vi.mock('@/composables/useToast', () => ({
   useToast: () => ({ show: mockToastFn }),
 }))
+
+// The delete-session confirmation. Only the hard-delete path uses it: the
+// server refuses the first attempt when scheduled tasks run inside the
+// conversation, and the user decides whether to go ahead.
+const mockDialogConfirm = vi.hoisted(() => vi.fn())
+vi.mock('@/composables/useDialog', () => ({
+  useDialog: () => ({ confirm: mockDialogConfirm, prompt: vi.fn(), alert: vi.fn() }),
+}))
 vi.mock('@/composables/useAppForeground', () => ({
   useAppForeground: () => ({ appInForeground: mockAppInForeground }),
   onAppResume: mockOnAppResume,
@@ -8674,5 +8682,72 @@ describe('syncSessionState — ACP model list', () => {
     const applyOrder = mockAgentFns.applyResolvedModelList.mock.invocationCallOrder[0]
     const lookupOrder = mockAgentFns.getAgentModel.mock.invocationCallOrder[0]
     expect(applyOrder).toBeLessThan(lookupOrder)
+  })
+})
+
+// ── Destroying a conversation that scheduled tasks run in ──
+//
+// The server answers the first DELETE with 409 + the task names. The client
+// must not swallow that as a failure: it asks the user, and only then re-sends
+// with force=1. Declining must leave the conversation untouched.
+describe('destroySession when the conversation is a task execution target', () => {
+  beforeEach(() => {
+    resetMockState()
+    resetChatSessionState()
+    resetAdditionalMocks()
+    mockDialogConfirm.mockReset()
+  })
+
+  function stubDestroyFetch(status: number, body: Record<string, unknown>) {
+    const destroyCalls: string[] = []
+    const mockFetch = vi.fn(async (url: string) => {
+      const u = String(url)
+      if (u.includes('/api/ai/session/destroy')) {
+        destroyCalls.push(u)
+        const forced = u.includes('force=1')
+        return {
+          status: forced ? 200 : status,
+          json: async () => (forced ? { ok: true, sessionCount: 1 } : body),
+        }
+      }
+      return { ok: true, status: 200, json: async () => ({ sessions: [], totalCount: 0 }) }
+    })
+    vi.stubGlobal('fetch', mockFetch)
+    return { mockFetch, destroyCalls }
+  }
+
+  it('asks for confirmation and re-sends with force after the user agrees', async () => {
+    const session = createSession()
+    const { destroyCalls } = stubDestroyFetch(409, {
+      ok: false,
+      code: 'SessionUsedByTasks',
+      taskNames: ['每日 AI 要闻'],
+    })
+    mockDialogConfirm.mockResolvedValue(true)
+
+    await session.destroySession('s-bound')
+
+    expect(mockDialogConfirm).toHaveBeenCalledTimes(1)
+    // The message must name the tasks, otherwise the user cannot judge.
+    expect(String(mockDialogConfirm.mock.calls[0][0])).toContain('每日 AI 要闻')
+    expect(destroyCalls).toHaveLength(2)
+    expect(destroyCalls[1]).toContain('force=1')
+    vi.unstubAllGlobals()
+  })
+
+  it('does not delete anything when the user declines', async () => {
+    const session = createSession()
+    const { destroyCalls } = stubDestroyFetch(409, {
+      ok: false,
+      code: 'SessionUsedByTasks',
+      taskNames: ['每日 AI 要闻'],
+    })
+    mockDialogConfirm.mockResolvedValue(false)
+
+    await session.destroySession('s-bound')
+
+    expect(mockDialogConfirm).toHaveBeenCalledTimes(1)
+    expect(destroyCalls).toHaveLength(1)
+    vi.unstubAllGlobals()
   })
 })

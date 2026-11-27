@@ -179,7 +179,12 @@ type ChatMessage struct {
 	// (claude/codex); the frontend shows a "回复已并入上一轮" hint on such a
 	// bubble, since it otherwise sits after the still-streaming reply with
 	// nothing following it.
-	Injected     bool          `json:"injected,omitempty"`
+	Injected bool `json:"injected,omitempty"`
+	// Source names a non-user producer: "scheduled" for a task run posted into
+	// this conversation ("in-chat" mode). Empty when the user typed the message
+	// here. The bubble shows a badge so a task prompt does not read as the
+	// user's own message.
+	Source       string        `json:"source,omitempty"`
 	CreatedAt    time.Time     `json:"createdAt"`
 	Summary      *string       `json:"summary,omitempty"`      // reading summary (nil=not summarized, ""=too short, non-empty=summary)
 	SummaryCards *SummaryCards `json:"summaryCards,omitempty"` // structured card metadata for summary view
@@ -414,7 +419,10 @@ type QueuedMessage struct {
 	Text      string      `json:"text"`
 	FilePaths []string    `json:"filePaths,omitempty"` // legacy channel; Files is authoritative
 	Files     []FileEntry `json:"files,omitempty"`
-	CreatedAt string      `json:"createdAt"`
+	// Source mirrors chat_history.source: "scheduled" when a task queued this
+	// message into the conversation, so the pending bubble can say so.
+	Source    string `json:"source,omitempty"`
+	CreatedAt string `json:"createdAt"`
 }
 
 // ContentBlock represents a typed block within an assistant message's content.

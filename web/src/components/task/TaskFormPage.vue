@@ -24,7 +24,7 @@
         <!-- Agent -->
         <div class="form-group">
           <label class="form-label">{{ t('task.form.executeAgent') }} <span class="required">*</span></label>
-          <button class="agent-display" @click="openAgentSelector">
+          <button class="agent-display" :disabled="agentLockedByTarget" @click="openAgentSelector">
             <template v-if="form.agentId && selectedAgent">
               <AgentIcon :backend="selectedAgent.backend" :name="selectedAgent.name" :avatar="selectedAgent.avatar" size="md" />
               <div class="agent-display-detail">
@@ -41,6 +41,49 @@
             <ChevronDown class="agent-display-icon" :size="14" />
           </button>
           <div v-if="errors.agentId" class="form-error">{{ errors.agentId }}</div>
+          <div v-else-if="agentLockedByTarget" class="form-hint">{{ t('task.form.agentLockedByTarget') }}</div>
+        </div>
+      </div>
+
+      <div class="form-section">
+        <h3 class="section-title">{{ t('task.form.executionSection') }}</h3>
+        <!-- Where the run happens: a fresh session per run (the classic
+             behaviour) or the conversation chosen below. One field drives both
+             the mode and the target, so the two can never disagree. -->
+        <div class="form-group">
+          <div class="preset-buttons">
+            <button
+              class="preset-btn"
+              :class="{ active: !form.targetSessionId }"
+              @click="useStandaloneExecution"
+            >
+              {{ t('task.form.executionStandalone') }}
+            </button>
+            <button
+              class="preset-btn"
+              :class="{ active: !!form.targetSessionId }"
+              @click="useInChatExecution"
+            >
+              {{ t('task.form.executionInChat') }}
+            </button>
+          </div>
+          <div class="form-hint">
+            {{ form.targetSessionId ? t('task.form.executionInChatHint') : t('task.form.executionStandaloneHint') }}
+          </div>
+        </div>
+
+        <div v-if="form.targetSessionId" class="form-group">
+          <label class="form-label">{{ t('task.form.targetSession') }}</label>
+          <MenuSelect
+            :model-value="form.targetSessionId"
+            :options="targetSessionOptions"
+            block
+            @update:model-value="(v) => handleTargetSessionSelect(String(v))"
+          />
+          <div v-if="!chatSessions.length && !chatSessionsLoading" class="form-hint">
+            {{ t('task.form.targetSessionEmpty') }}
+          </div>
+          <div v-else class="form-hint">{{ t('task.form.targetSessionAgentHint') }}</div>
         </div>
       </div>
 
@@ -425,10 +468,64 @@ const agentSelectorRef = ref(null)
 const selectedAgent = computed(() => form.value.agentId ? getAgent(form.value.agentId) : null)
 const selectedModelName = computed(() => form.value.agentId ? getAgentDefaultModelName(form.value.agentId) : '')
 
+// ── In-chat execution target ──
+// Only plain conversations are offered: a group has its own multi-agent turn
+// pipeline, and the backend rejects it as a target anyway.
+const chatSessions = ref([])
+const chatSessionsLoading = ref(false)
+const chatSessionsLoaded = ref(false)
+
+const targetSessionOptions = computed(() => [
+  { value: '', label: t('task.form.targetSessionPlaceholder') },
+  ...chatSessions.value.map((s) => ({ value: s.id, label: s.title || s.id })),
+])
+
+async function loadChatSessions() {
+  if (chatSessionsLoaded.value || chatSessionsLoading.value) return
+  chatSessionsLoading.value = true
+  try {
+    const data = await apiGet('/api/ai/sessions')
+    chatSessions.value = (data.sessions || []).filter((s) => (s.sessionType || 'chat') === 'chat')
+    chatSessionsLoaded.value = true
+  } catch (e) {
+    appLog.w('TaskForm', 'load sessions failed', e)
+  } finally {
+    chatSessionsLoading.value = false
+  }
+}
+
+/** Switching to in-chat picks the first conversation so the field is never
+ *  "in-chat mode with no target" — a state the backend would reject. */
+function useInChatExecution() {
+  void loadChatSessions().then(() => {
+    if (!form.value.targetSessionId && chatSessions.value.length) {
+      handleTargetSessionSelect(chatSessions.value[0].id)
+    }
+  })
+}
+
+function useStandaloneExecution() {
+  form.value.targetSessionId = ''
+}
+
+/** Binding a conversation also binds its agent: only that agent can resume the
+ *  conversation's history, so the task form locks the picker to it. */
+function handleTargetSessionSelect(sessionId) {
+  form.value.targetSessionId = sessionId
+  const sess = chatSessions.value.find((s) => s.id === sessionId)
+  if (sess && sess.agentId) form.value.agentId = sess.agentId
+}
+
+// The agent picker is read-only while a conversation is bound (see above).
+const agentLockedByTarget = computed(() => !!form.value.targetSessionId)
+
 async function openAgentSelector() {
+  if (agentLockedByTarget.value) return
   await loadAgents()
   agentSelectorOpen.value = true
 }
+
+// Task form composable (ISS-011 + ISS-012)
 
 function handleAgentSelect(agentId) {
   form.value.agentId = agentId
@@ -772,6 +869,11 @@ onMounted(() => {
 
   if (agents.value.length === 0) {
     loadAgents()
+  }
+  // The conversation picker needs the project's conversations; an edit that is
+  // already bound needs them to render its title rather than a bare id.
+  if (props.mode === 'edit' && props.task?.targetSessionId) {
+    void loadChatSessions()
   }
   // Only needed when the user switches to event mode, but loading it eagerly
   // avoids a visible delay on that switch.

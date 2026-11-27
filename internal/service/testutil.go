@@ -88,6 +88,7 @@ func InitInMemoryDB() (*sql.DB, error) {
 			script TEXT NOT NULL DEFAULT '',
 			script_timeout INTEGER NOT NULL DEFAULT 0,
 			session_id TEXT NOT NULL DEFAULT '',
+			target_session_id TEXT NOT NULL DEFAULT '',
 			trigger_mode TEXT NOT NULL DEFAULT 'cron',
 			event_types TEXT NOT NULL DEFAULT '',
 			mail_account_id INTEGER NOT NULL DEFAULT 0,
