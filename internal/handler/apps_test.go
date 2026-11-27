@@ -59,7 +59,7 @@ func appReq(t *testing.T, method, target string, body string) *http.Request {
 	t.Helper()
 	var r *http.Request
 	if body == "" {
-		r = httptest.NewRequest(method, target, nil)
+		r = httptest.NewRequest(method, target, http.NoBody)
 	} else {
 		r = httptest.NewRequest(method, target, strings.NewReader(body))
 	}

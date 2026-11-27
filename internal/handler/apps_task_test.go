@@ -138,7 +138,7 @@ func TestResolveAppForTask_TokenWins(t *testing.T) {
 	putTaskApp(t, reg, "app2", true)
 
 	tok := appHost.Tokens.Issue("app1", "/tmp/proj")
-	r := httptest.NewRequest(http.MethodPost, "/api/apps/_task", nil)
+	r := httptest.NewRequest(http.MethodPost, "/api/apps/_task", http.NoBody)
 	r.Header.Set(appCapabilityHeader, tok)
 
 	got, ok := resolveAppForTask(r, "app2")
@@ -155,7 +155,7 @@ func TestResolveAppForTask_FallsBackToPath(t *testing.T) {
 	_, reg := setupAppHost(t)
 	putTaskApp(t, reg, "app1", true)
 
-	r := httptest.NewRequest(http.MethodPost, "/api/apps/_task", nil)
+	r := httptest.NewRequest(http.MethodPost, "/api/apps/_task", http.NoBody)
 	got, ok := resolveAppForTask(r, "app1")
 	if !ok || got != "app1" {
 		t.Fatalf("got %q ok=%v, want app1", got, ok)
@@ -170,7 +170,7 @@ func TestResolveAppForTask_ForgedTokenFallsBack(t *testing.T) {
 	_, reg := setupAppHost(t)
 	putTaskApp(t, reg, "app1", true)
 
-	r := httptest.NewRequest(http.MethodPost, "/api/apps/_task", nil)
+	r := httptest.NewRequest(http.MethodPost, "/api/apps/_task", http.NoBody)
 	r.Header.Set(appCapabilityHeader, "not-a-real-token")
 
 	got, ok := resolveAppForTask(r, "app1")

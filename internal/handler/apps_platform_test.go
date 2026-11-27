@@ -238,7 +238,7 @@ func TestAppRequestAllowed_RejectsWithoutLoginOrToken(t *testing.T) {
 	model.CookieToken = "test-cookie-token"
 	t.Cleanup(func() { model.CookieToken = prevToken })
 	w := httptest.NewRecorder()
-	if appRequestAllowed(w, httptest.NewRequest(http.MethodPost, "/api/apps/_ask", nil)) {
+	if appRequestAllowed(w, httptest.NewRequest(http.MethodPost, "/api/apps/_ask", http.NoBody)) {
 		t.Fatal("must not allow a request with neither a session nor an app token")
 	}
 	if w.Code != http.StatusUnauthorized {
@@ -252,7 +252,7 @@ func TestAppRequestAllowed_RejectsForgedToken(t *testing.T) {
 	prevToken := model.CookieToken
 	model.CookieToken = "test-cookie-token"
 	t.Cleanup(func() { model.CookieToken = prevToken })
-	r := httptest.NewRequest(http.MethodPost, "/api/apps/_ask", nil)
+	r := httptest.NewRequest(http.MethodPost, "/api/apps/_ask", http.NoBody)
 	r.Header.Set(appCapabilityHeader, "deadbeef.notarealsignature")
 	w := httptest.NewRecorder()
 	if appRequestAllowed(w, r) {
@@ -268,7 +268,7 @@ func TestAppRequestAllowed_TokenNeedsProject(t *testing.T) {
 	_, reg := setupAppHost(t)
 	putApp(t, reg, "app1", `{"id":"app1","name":"A","kind":"hosted","command":["./x"],"capabilities":["share.link","script.run"]}`)
 
-	r := httptest.NewRequest(http.MethodPost, "/api/apps/_ask", nil)
+	r := httptest.NewRequest(http.MethodPost, "/api/apps/_ask", http.NoBody)
 	r.Header.Set(appCapabilityHeader, appHost.Tokens.Issue("app1", ""))
 	r.Header.Set(appProjectHeader, "/tmp/somewhere") // 自报的项目不算数
 	w := httptest.NewRecorder()
@@ -285,7 +285,7 @@ func TestAppRequestAllowed_TokenWithProjectPasses(t *testing.T) {
 	_, reg := setupAppHost(t)
 	putApp(t, reg, "app1", `{"id":"app1","name":"A","kind":"hosted","command":["./x"],"capabilities":["share.link","script.run"]}`)
 
-	r := httptest.NewRequest(http.MethodPost, "/api/apps/_ask", nil)
+	r := httptest.NewRequest(http.MethodPost, "/api/apps/_ask", http.NoBody)
 	r.Header.Set(appCapabilityHeader, appHost.Tokens.Issue("app1", "/tmp/proj"))
 	w := httptest.NewRecorder()
 	if !appRequestAllowed(w, r) {
@@ -307,7 +307,7 @@ func TestAppTokenAllowed_UsesBoundProject(t *testing.T) {
 		seen = middleware.GetProjectFromCookie(r)
 	})
 
-	r := httptest.NewRequest(http.MethodPost, "/api/apps/_ask", nil)
+	r := httptest.NewRequest(http.MethodPost, "/api/apps/_ask", http.NoBody)
 	r.Header.Set(appCapabilityHeader, appHost.Tokens.Issue("app1", "/tmp/real"))
 	r.Header.Set(appProjectHeader, "/tmp/forged")
 	r.AddCookie(&http.Cookie{Name: "clawbench_project", Value: url.QueryEscape("/tmp/cookie-forged")})
