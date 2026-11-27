@@ -77,6 +77,59 @@ beforeEach(() => {
   mockGitFetch.mockResolvedValue(okJson({ isGit: true, commits: [], hasMore: false }))
 })
 
+describe('useGitHistoryView — repository', () => {
+  it('attaches the selected repository to every project-mode request', async () => {
+    const v = useGitHistoryView({
+      t,
+      mode: () => 'project',
+      repoRef: () => 'apps/web',
+    })
+    await v.loadProjectHistory()
+
+    const urls = mockGitFetch.mock.calls.map(c => String(c[0]))
+    expect(urls[0]).toBe('/api/git/project-history?repo=apps%2Fweb')
+    expect(urls).toContain('/api/git/working-tree?repo=apps%2Fweb')
+  })
+
+  it('shares the query string with the branch ref', async () => {
+    const v = useGitHistoryView({
+      t,
+      mode: () => 'project',
+      repoRef: () => 'apps/web',
+      branchRef: () => 'dev',
+    })
+    await v.loadProjectHistory()
+
+    // Browsing another branch suppresses the working-tree request, so the
+    // history URL is the one that has to carry both parameters.
+    expect(String(mockGitFetch.mock.calls[0][0]))
+      .toBe('/api/git/project-history?ref=dev&repo=apps%2Fweb')
+  })
+
+  it('omits the parameter for the project root', async () => {
+    const v = setup()
+    await v.loadProjectHistory()
+
+    const urls = mockGitFetch.mock.calls.map(c => String(c[0]))
+    expect(urls[0]).toBe('/api/git/project-history')
+    expect(urls.some(u => u.includes('repo='))).toBe(false)
+  })
+
+  it('leaves file-mode requests alone — they address a project-relative path', async () => {
+    const v = useGitHistoryView({
+      t,
+      mode: () => 'file',
+      filePath: () => 'README.md',
+      repoRef: () => 'apps/web',
+    })
+    await v.loadFileHistory('README.md')
+
+    const urls = mockGitFetch.mock.calls.map(c => String(c[0]))
+    expect(urls.length).toBeGreaterThan(0)
+    expect(urls.every(u => !u.includes('repo='))).toBe(true)
+  })
+})
+
 // ── Helpers ──────────────────────────────────────────────────
 
 describe('useGitHistoryView — helpers', () => {

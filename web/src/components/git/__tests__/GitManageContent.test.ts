@@ -412,6 +412,27 @@ describe('GitManageContent', () => {
     })
   })
 
+  describe('repository scope', () => {
+    it('reads branches, tags and worktrees of the selected repository', async () => {
+      mountContent({ repo: 'apps/web' })
+      await flushPromises()
+
+      const urls = mockApiGet.mock.calls.map(c => String(c[0]))
+      expect(urls).toContain('/api/git/worktrees?repo=apps%2Fweb')
+      expect(urls).toContain('/api/git/branches?repo=apps%2Fweb')
+      expect(urls).toContain('/api/git/tags?repo=apps%2Fweb')
+    })
+
+    it('addresses the project root when no repository is selected', async () => {
+      mountContent()
+      await flushPromises()
+
+      const urls = mockApiGet.mock.calls.map(c => String(c[0]))
+      expect(urls).toContain('/api/git/worktrees')
+      expect(urls.some(u => u.includes('repo='))).toBe(false)
+    })
+  })
+
   describe('dirty modal', () => {
     it('sets showDirtyModal to true', async () => {
       const wrapper = mountContent()
