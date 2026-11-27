@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	acp "github.com/coder/acp-go-sdk"
 
@@ -85,19 +86,92 @@ func scanCodebuddyProjectDir(home, cwd string) []codebuddyDiskSession {
 	return scanCodebuddyProjectsScoped(filepath.Join(home, "projects"), cwd)
 }
 
+// CodeBuddy derives the project directory name with compressWorkspacePathName()
+// in its CLI (dist/codebuddy-headless.js):
+//
+//	normalizeWorkspacePathBase(p) =
+//	  p.replace(/[/\\:]/g, "-").replace(/^-+/, "").replace(/-+$/, "").replace(/-+/g, "-")
+//
+// and a normalized name longer than 255 bytes is cut to 180 bytes on a code
+// point boundary, then suffixed with "-<djb2 base36 of the full name>".
+//
+// Every step matters. On Windows both the drive colon and the backslash
+// separators become "-", and the resulting run collapses: "C:\Users" →
+// "C-Users", NOT "C--Users" (which is what Claude Code uses). A Unix-only
+// "/"→"-" transform yields a directory name that does not exist at all on
+// Windows, so the resume drawer scans zero sessions.
+const (
+	codebuddySlugMaxBytes  = 255
+	codebuddySlugKeepBytes = 180
+)
+
 // cwdToCodebuddySlug derives CodeBuddy's project directory name from an
 // absolute path. CodeBuddy stores sessions under
 //
 //	~/.codebuddy/projects/<slug>/<uuid>.jsonl
 //
-// where <slug> is the path with the leading slash stripped and each "/"
-// replaced with "-" (dots are preserved). E.g.
+// E.g.
 //
-//	/home/xulongzhe/projects/clawbench
-//	→ home-xulongzhe-projects-clawbench
+//	/home/xulongzhe/projects/clawbench → home-xulongzhe-projects-clawbench
+//	C:\Users\lee\projects\demo         → C-Users-lee-projects-demo
+//
+// The caller passes an already absolute, symlink-resolved cwd
+// (model.NormalizeProjectPath), which matches the realpathSync() input the CLI
+// uses before compressing.
 func cwdToCodebuddySlug(cwd string) string {
-	trimmed := strings.TrimPrefix(cwd, "/")
-	return strings.ReplaceAll(trimmed, "/", "-")
+	slug := normalizeCodebuddySlugBase(cwd)
+	if len(slug) <= codebuddySlugMaxBytes {
+		return slug
+	}
+	return truncateToByteLimitOnCodePoint(slug, codebuddySlugKeepBytes) + "-" + djb2Base36(slug)
+}
+
+// normalizeCodebuddySlugBase mirrors the CLI's normalizeWorkspacePathBase:
+// "/", "\" and ":" become "-", then leading/trailing dashes are dropped and
+// runs of dashes collapse to a single one.
+func normalizeCodebuddySlugBase(p string) string {
+	replaced := strings.NewReplacer("/", "-", `\`, "-", ":", "-").Replace(p)
+	replaced = strings.TrimLeft(replaced, "-")
+	replaced = strings.TrimRight(replaced, "-")
+	for strings.Contains(replaced, "--") {
+		replaced = strings.ReplaceAll(replaced, "--", "-")
+	}
+	return replaced
+}
+
+// truncateToByteLimitOnCodePoint cuts s at the last code point that keeps the
+// UTF-8 byte length within limit, so a multi-byte character is never split.
+func truncateToByteLimitOnCodePoint(s string, limit int) string {
+	used, cut := 0, 0
+	for cut < len(s) {
+		_, size := utf8.DecodeRuneInString(s[cut:])
+		if used+size > limit {
+			break
+		}
+		used += size
+		cut += size
+	}
+	return s[:cut]
+}
+
+// djb2Base36 is the CLI's hash suffix for over-long directory names.
+func djb2Base36(s string) string {
+	const digits = "0123456789abcdefghijklmnopqrstuvwxyz"
+	h := uint32(5381)
+	for i := range len(s) {
+		h = 33*h ^ uint32(s[i])
+	}
+	if h == 0 {
+		return "0"
+	}
+	var buf [7]byte // uint32 in base36 is at most 7 chars
+	i := len(buf)
+	for h > 0 {
+		i--
+		buf[i] = digits[h%36]
+		h /= 36
+	}
+	return string(buf[i:])
 }
 
 // convertDiskSessions maps parsed disk sessions to acp.SessionInfo values,
