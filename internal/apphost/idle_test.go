@@ -127,7 +127,11 @@ func TestReclaimer_RunExitsOnCancel(t *testing.T) {
 		close(done)
 	}()
 
-	time.Sleep(20 * time.Millisecond)
+	// 等它真的进了循环再取消：用"sleep 20ms"是在赌调度，机器忙的时候可能
+	// 一次都没跑到，取消就变成了测"从未启动"。观测点选"回收器已经就绪"，有
+	// 超时上限，不依赖某一次睡眠的长度。
+	r.ready.Store(false)
+	waitFor(t, 2*time.Second, func() bool { return r.ready.Load() })
 	cancel()
 
 	select {

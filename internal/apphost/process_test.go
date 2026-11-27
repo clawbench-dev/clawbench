@@ -2,6 +2,7 @@ package apphost
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -161,10 +162,11 @@ func TestStartStop_HostedApp(t *testing.T) {
 	}
 
 	// 停掉之后端口应当不再响应（进程真的没了，而不是状态变了）。
-	time.Sleep(100 * time.Millisecond)
-	if _, err := http.Get(fmt.Sprintf("http://127.0.0.1:%d/healthz", rt.Port)); err == nil {
-		t.Fatal("app still answering after stop")
-	}
+	// 端口关闭有系统层面的延迟，所以轮询到它真的关掉为止，而不是睡一觉赌它关完了。
+	waitFor(t, 5*time.Second, func() bool {
+		_, err := http.Get(fmt.Sprintf("http://127.0.0.1:%d/healthz", rt.Port))
+		return err != nil
+	})
 }
 
 // TestHelperServerProcess 是上面那个假应用的进程入口。测试二进制被当成应用
@@ -408,25 +410,32 @@ func TestWatch_RestartStopsAfterCap(t *testing.T) {
 	defer cancel()
 	_, _ = s.Start(ctx, "crash") // 第一轮必然失败，这里只关心重启次数
 
-	// 等它把额度用完（每次崩溃都是一个进程，几毫秒一轮）。
-	deadline := time.Now().Add(20 * time.Second)
-	for {
+	// 等它把额度用完（每次崩溃都是一个进程，几毫秒一轮）。次数是单调上升的
+	// 可观察量，所以轮询它而不是固定睡眠。
+	var n int
+	waitFor(t, 20*time.Second, func() bool {
 		s.mu.Lock()
-		n := s.restarts["crash"]
+		n = s.restarts["crash"]
 		s.mu.Unlock()
-		if n > maxAutoRestarts {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("auto-restart never gave up: attempts = %d", n)
-		}
-		time.Sleep(20 * time.Millisecond)
-	}
+		return n > maxAutoRestarts
+	})
 
-	// 放弃之后不能再有新进程：次数停在 maxAutoRestarts+1，状态是停止。
-	time.Sleep(200 * time.Millisecond)
+	// 放弃之后不能再有新进程：等"次数稳定"这个可观察条件，而不是赌 200ms 够。
+	var lastN int
+	stable := 0
+	waitFor(t, 5*time.Second, func() bool {
+		s.mu.Lock()
+		n = s.restarts["crash"]
+		s.mu.Unlock()
+		if n == lastN {
+			stable++
+		} else {
+			stable, lastN = 0, n
+		}
+		return n >= maxAutoRestarts+1 && stable > 10
+	})
 	s.mu.Lock()
-	n := s.restarts["crash"]
+	n = s.restarts["crash"]
 	state := s.runtimeLocked("crash").State
 	s.mu.Unlock()
 	if n != maxAutoRestarts+1 {
@@ -511,4 +520,93 @@ func TestRegistry_Dir(t *testing.T) {
 	if got, want := reg.Dir("x"), filepath.Join(root, "x"); got != want {
 		t.Fatalf("Dir = %q, want %q", got, want)
 	}
+}
+
+// TestAllocatePort_PendingIsNotHandedOutTwice 确认"已分配但还没登记进实例"的
+// 端口不会被第二次分配。
+//
+// 没有这一步时，两个并发 Start 会各自探到同一个空闲端口：后起的那个进程起来
+// 之后绑不上，用户只看到一句"启动即崩"。
+func TestAllocatePort_PendingIsNotHandedOutTwice(t *testing.T) {
+	s := newTestSupervisor(t)
+
+	first, err := s.allocatePort()
+	if err != nil {
+		t.Fatalf("allocate: %v", err)
+	}
+	second, err := s.allocatePort()
+	if err != nil {
+		t.Fatalf("allocate second: %v", err)
+	}
+	if second == first {
+		t.Fatalf("the same port was allocated twice while still pending: %d", first)
+	}
+
+	// 还回去之后可以再被分到。
+	s.releasePort(first)
+	s.releasePort(second)
+	s.mu.Lock()
+	n := len(s.pending)
+	s.mu.Unlock()
+	if n != 0 {
+		t.Fatalf("pending ports not released: %d left", n)
+	}
+}
+
+// TestAllocatePort_ReleasedOnStartFailure 确认启动失败的分支把端口还回去了。
+//
+// 漏还的后果是隐性的：应用越失败、可分配端口越少，最后 30000-30999 用满，
+// 所有应用都起不来，而日志里只有一条"no free port"。
+func TestAllocatePort_ReleasedOnStartFailure(t *testing.T) {
+	appsDir := t.TempDir()
+	writeApp(t, appsDir, "ghost", `{"id":"ghost","name":"Ghost","kind":"hosted","command":["/definitely/not/here"]}`)
+	reg := NewRegistry(appsDir)
+	if err := reg.Reload(); err != nil {
+		t.Fatalf("reload: %v", err)
+	}
+	s := NewSupervisor(reg)
+
+	if _, err := s.Start(context.Background(), "ghost"); err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	s.mu.Lock()
+	n := len(s.pending)
+	s.mu.Unlock()
+	if n != 0 {
+		t.Fatalf("%d port(s) leaked after a failed start", n)
+	}
+}
+
+// TestStopAll_RefusesLaterStarts 确认关服之后不再接受启动。
+//
+// 否则 watch 的自动重启会在主服务关闭过程中拉起一个新进程——那个进程没人管，
+// 会活过主服务、一直占着端口。
+func TestStopAll_RefusesLaterStarts(t *testing.T) {
+	appsDir := t.TempDir()
+	writeApp(t, appsDir, "a", `{"id":"a","name":"A","kind":"hosted","command":["true"]}`)
+	reg := NewRegistry(appsDir)
+	if err := reg.Reload(); err != nil {
+		t.Fatalf("reload: %v", err)
+	}
+	s := NewSupervisor(reg)
+
+	s.StopAll(context.Background())
+
+	if _, err := s.Start(context.Background(), "a"); !errors.Is(err, ErrClosing) {
+		t.Fatalf("start after StopAll: err = %v, want ErrClosing", err)
+	}
+}
+
+// waitFor 轮询一个可观察条件，直到成立或超时。替代"睡一小会儿再断言"：
+// 睡眠长度决定的是运气，不是被测行为。
+func waitFor(t *testing.T, timeout time.Duration, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(timeout)
+	for time.Now().Before(deadline) {
+		if cond() {
+			return
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	t.Fatalf("condition not met within %s", timeout)
 }

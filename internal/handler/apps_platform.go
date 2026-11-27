@@ -167,9 +167,11 @@ func ServeAppShare(w http.ResponseWriter, r *http.Request) {
 
 // ServeAppScript 处理 POST /api/apps/_script：在应用的 workspace 里跑一小段脚本。
 //
-// 这不是"给应用一个 shell"：工作目录被钉死在它自己的 workspace，超时上限比任务
-// 脚本更短，输出被截断。它服务的场景是"应用要算点东西"——比如生成一份 CSV、
-// 转换一个文件——而不是让应用在整台机器上乱跑。
+// **工作目录是起点，不是沙箱**：脚本以服务进程的权限运行，一句 `cd ../..`
+// 就能离开 workspace。它划的是"默认在哪做事"与超时/输出上限，不是权限边界——
+// 能写清单的应用本来就是用户自己信任的代码，但这不改变上面这句话。
+//
+// 超时上限比任务脚本更短，输出被截断，因为用户在这里是同步等结果的。
 func ServeAppScript(w http.ResponseWriter, r *http.Request) {
 	if !requireAppHost(w, r) {
 		return
@@ -290,7 +292,7 @@ func ServeAppChatInject(w http.ResponseWriter, r *http.Request) {
 	}
 	p.Text = strings.TrimSpace(p.Text)
 	if p.Text == "" {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "text is empty"})
+		writeLocalizedErrorf(w, r, http.StatusBadRequest, "MissingText")
 		return
 	}
 	if len(p.Text) > appAskMaxPrompt {

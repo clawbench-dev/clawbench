@@ -128,6 +128,9 @@ UploadSaveFailed: "无法保存文件: {{.Error}}"
 MissingPathOrName: 缺少路径或名称
 MissingPath: 缺少路径
 MissingName: 缺少名称
+MissingPrompt: 缺少提问内容
+MissingTitle: 缺少标题
+MissingText: 缺少文本内容
 FileAlreadyExists: 文件已存在
 MissingPathOrDest: 缺少路径或目标
 ArchiveFailed: 打包失败

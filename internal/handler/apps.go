@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httputil"
@@ -13,6 +14,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"clawbench/internal/apphost"
 	"clawbench/internal/middleware"
@@ -324,6 +326,14 @@ func appProxyFor(r *http.Request, id string, port int, token string) *httputil.R
 	projectPath := middleware.GetProjectFromCookie(r)
 
 	p := &httputil.ReverseProxy{
+		// 应用可能自己写流式（SSE）响应，而 ReverseProxy 默认只在写满缓冲区时
+		// 才 flush 给客户端 ⇒ 用户看到"一屏一起出现"。100ms 足够让流看起来
+		// 是流，又不至于把每个小块都单独发一次。
+		FlushInterval: 100 * time.Millisecond,
+		// 应用挂住时不能让它一直占着这条连接：拨号 5s，等响应头 30s。
+		// 与健康检查的 2s 超时不同——这是"服务已经在跑，只是这次请求慢"，
+		// 允许用户自己的应用想一想。
+		Transport: appProxyTransport(),
 		Director: func(out *http.Request) {
 			out.URL.Scheme = target.Scheme
 			out.URL.Host = target.Host
@@ -333,6 +343,15 @@ func appProxyFor(r *http.Request, id string, port int, token string) *httputil.R
 				out.URL.Path = "/"
 			}
 			out.Host = target.Host
+
+			// 先清掉调用方带进来的平台头，再写我们自己的：这些头的语义是
+			// "平台告诉应用它被谁调用、在哪个项目里"，由调用方来写就能伪造
+			// 一个别的项目。删的是整族前缀，将来新增的头不会漏。
+			for k := range out.Header {
+				if strings.HasPrefix(k, "X-Clawbench-") {
+					out.Header.Del(k)
+				}
+			}
 
 			// 不带用户的 cookie，只带作用域令牌和来源应用 id。
 			out.Header.Del("Cookie")
@@ -354,6 +373,25 @@ func appProxyFor(r *http.Request, id string, port int, token string) *httputil.R
 		},
 	}
 	return p
+}
+
+// appProxyTransport 返回转发到应用端口用的 Transport。
+//
+// 克隆默认 Transport 而不是自己造一个：连接池、idle 连接回收、代理环境变量
+// 这些默认值的细节不值得重新决定一遍。只覆盖两个超时——默认值对"用户自己写的
+// 小服务"太长（拨号 30s、等响应头不设限），应用挂住时会一直占着 goroutine。
+func appProxyTransport() *http.Transport {
+	t, ok := http.DefaultTransport.(*http.Transport)
+	if !ok {
+		return &http.Transport{
+			DialContext:           (&net.Dialer{Timeout: 5 * time.Second}).DialContext,
+			ResponseHeaderTimeout: 30 * time.Second,
+		}
+	}
+	clone := t.Clone()
+	clone.DialContext = (&net.Dialer{Timeout: 5 * time.Second}).DialContext
+	clone.ResponseHeaderTimeout = 30 * time.Second
+	return clone
 }
 
 // invokeRequest 是纯前端应用请求平台"代发"的请求体。
@@ -379,6 +417,16 @@ func ServeAppInvoke(w http.ResponseWriter, r *http.Request) {
 	id := appIDFromPath(r, "/api/apps/", "/invoke")
 	if id == "" {
 		writeLocalizedErrorf(w, r, http.StatusBadRequest, "InvalidAppID")
+		return
+	}
+	// 这个入口的语义是"平台**以当前登录用户的身份**代发"。应用令牌只回答
+	// "哪个应用在调"，不回答"是谁在用"，所以凭令牌进来一律拒绝：否则一个
+	// 带后台的应用可以直接用 /invoke 拿到它本来拿不到的 file.read 等能力。
+	// 带后台的应用有令牌，走 /_ask、/_notify 这些平台端点是它自己的通道。
+	if _, _, ok := appTokenIdentity(r); ok {
+		writeJSON(w, http.StatusForbidden, map[string]string{
+			"error": "invoke requires a user session; app backends must call the platform endpoints directly",
+		})
 		return
 	}
 
@@ -605,7 +653,7 @@ func serveInvokeAsk(w http.ResponseWriter, r *http.Request, payload json.RawMess
 	}
 	p.Prompt = strings.TrimSpace(p.Prompt)
 	if p.Prompt == "" {
-		writeLocalizedErrorf(w, r, http.StatusBadRequest, "MissingPath")
+		writeLocalizedErrorf(w, r, http.StatusBadRequest, "MissingPrompt")
 		return
 	}
 	if len(p.Prompt) > appAskMaxPrompt {
@@ -697,7 +745,18 @@ func ServeAppDelete(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"deleted": id})
+
+	// 应用没了，它建的任务不该继续在后台跑：脚本的工作目录已经不在了，
+	// 每一轮都只会失败并留一条执行记录。清不掉不影响应用本身已经删掉这件事，
+	// 所以只记日志。
+	tasksDeleted := 0
+	n, err := service.DeleteTasksByAppID(id)
+	if err != nil {
+		slog.Warn("delete app tasks failed", "app", id, "error", err)
+	} else {
+		tasksDeleted = n
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"deleted": id, "tasksDeleted": tasksDeleted})
 }
 
 // serveInvokeChatInject 是纯前端应用对 chat.inject 的代发。
@@ -716,7 +775,7 @@ func serveInvokeChatInject(w http.ResponseWriter, r *http.Request, payload json.
 	}
 	p.Text = strings.TrimSpace(p.Text)
 	if p.Text == "" {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "text is empty"})
+		writeLocalizedErrorf(w, r, http.StatusBadRequest, "MissingText")
 		return
 	}
 	if len(p.Text) > appAskMaxPrompt {

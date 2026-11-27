@@ -58,7 +58,7 @@ func ServeAppNotify(w http.ResponseWriter, r *http.Request) {
 
 	req.Title = strings.TrimSpace(req.Title)
 	if req.Title == "" {
-		writeLocalizedErrorf(w, r, http.StatusBadRequest, "MissingPath")
+		writeLocalizedErrorf(w, r, http.StatusBadRequest, "MissingTitle")
 		return
 	}
 	if len(req.Title) > appNotifyMaxTitle || len(req.Body) > appNotifyMaxBody {

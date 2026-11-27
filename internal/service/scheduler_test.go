@@ -2192,3 +2192,45 @@ func TestMarkTaskExecutionsRead_ReadEventIsNotNotifiable(t *testing.T) {
 		&ws.TaskUpdateData{TaskID: "1", Status: "read"}),
 		"task_update read must not be a notifiable/persisted event")
 }
+
+// ---------- App-owned tasks ----------
+
+// TestDeleteTasksByAppID_RemovesOnlyThatAppsTasks 确认删应用时只删应用自己的
+// 任务，用户手建的一条不动。
+func TestDeleteTasksByAppID_RemovesOnlyThatAppsTasks(t *testing.T) {
+	s, cleanup := setupScheduler(t)
+	defer cleanup()
+
+	prev := service.GlobalScheduler
+	service.GlobalScheduler = s
+	t.Cleanup(func() { service.GlobalScheduler = prev })
+
+	appTask := helperTask(func(t2 *model.ScheduledTask) { t2.AppID = "demo-app"; t2.Name = "app" })
+	require.NoError(t, s.AddTask(appTask))
+	userTask := helperTask(func(t2 *model.ScheduledTask) { t2.Name = "user" })
+	require.NoError(t, s.AddTask(userTask))
+
+	n, err := service.DeleteTasksByAppID("demo-app")
+	require.NoError(t, err)
+	assert.Equal(t, 1, n)
+
+	_, err = service.GetTaskByID(appTask.ID)
+	assert.Error(t, err, "the app's task must be gone")
+	if _, err := service.GetTaskByID(userTask.ID); err != nil {
+		t.Fatalf("the user's task was deleted too: %v", err)
+	}
+
+	// 删完之后再也查不到它（cron 条目也随 RemoveTask 一起摘掉）。
+	again, err := service.DeleteTasksByAppID("demo-app")
+	require.NoError(t, err)
+	assert.Zero(t, again, "second delete is a no-op")
+}
+
+// TestDeleteTasksByAppID_RejectsEmpty 确认空前缀不会把全部任务删掉。
+func TestDeleteTasksByAppID_RejectsEmpty(t *testing.T) {
+	_, cleanup := setupScheduler(t)
+	defer cleanup()
+	if _, err := service.DeleteTasksByAppID(""); err == nil {
+		t.Fatal("empty app id must be refused")
+	}
+}

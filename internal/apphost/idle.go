@@ -3,6 +3,7 @@ package apphost
 import (
 	"context"
 	"log/slog"
+	"sync/atomic"
 	"time"
 )
 
@@ -30,6 +31,9 @@ type IdleReclaimer struct {
 	// tick 是检查间隔。它决定"多晚才发现"，不决定"何时算闲置"，所以不需要
 	// 和 timeout 同量级——一分钟一次足够，代价只是一次 map 遍历。
 	tick time.Duration
+	// ready 在循环第一次进入时置位。仅用于测试观测"它真的跑起来了"，
+	// 免得测试靠 sleep 猜调度。
+	ready atomic.Bool
 }
 
 // DefaultIdleTimeout 是没人用多久之后停掉应用。
@@ -56,6 +60,7 @@ func (r *IdleReclaimer) Run(ctx context.Context) {
 	}
 	ticker := time.NewTicker(r.tick)
 	defer ticker.Stop()
+	r.ready.Store(true)
 
 	for {
 		select {

@@ -53,7 +53,7 @@ func ServeAppAsk(w http.ResponseWriter, r *http.Request) {
 
 	req.Prompt = strings.TrimSpace(req.Prompt)
 	if req.Prompt == "" {
-		writeLocalizedErrorf(w, r, http.StatusBadRequest, "MissingPath")
+		writeLocalizedErrorf(w, r, http.StatusBadRequest, "MissingPrompt")
 		return
 	}
 	if len(req.Prompt) > appAskMaxPrompt {

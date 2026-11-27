@@ -243,6 +243,32 @@ paths:
         只能看见和管理自己的任务（任务表按 app_id 归属）。
         需要在清单里声明 task.write。
       operationId: appsTaskCreate
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [appId, payload]
+              properties:
+                appId:
+                  type: string
+                  description: 应用 id。带令牌调用时可省略，身份以令牌为准。
+                payload:
+                  type: object
+                  required: [name, cron, script]
+                  properties:
+                    name:
+                      type: string
+                    cron:
+                      type: string
+                      description: 标准 5 段 cron 表达式。
+                    script:
+                      type: string
+                      description: 只跑脚本；工作目录是应用 workspace（起点，不是沙箱）。
+                    timeout:
+                      type: integer
+                      description: 脚本超时秒数，0 表示用默认值。
       responses:
         "200":
           description: 已创建
@@ -256,6 +282,17 @@ paths:
       tags: [Apps]
       summary: 列出应用自己注册的定时任务
       operationId: appsTaskList
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [appId]
+              properties:
+                appId:
+                  type: string
+                  description: 应用 id。带令牌调用时可省略，身份以令牌为准。
       responses:
         "200":
           description: 任务列表
@@ -270,6 +307,25 @@ paths:
       summary: 删除应用自己注册的定时任务
       description: 只能删自己的；别人的任务一律按不存在处理。
       operationId: appsTaskDelete
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [appId, payload]
+              properties:
+                appId:
+                  type: string
+                  description: 应用 id。带令牌调用时可省略，身份以令牌为准。
+                payload:
+                  type: object
+                  required: [id]
+                  properties:
+                    id:
+                      type: integer
+                      format: int64
+                      description: 任务 id。
       responses:
         "200":
           description: 已删除
@@ -430,7 +486,7 @@ paths:
             type: string
         - name: file
           in: path
-          required: false
+          required: true
           schema:
             type: string
       responses:
@@ -468,6 +524,9 @@ paths:
     post:
       tags: [Apps]
       summary: 转发到应用后端（POST）
+      description: >
+        与 GET 同一条转发链路：平台注入作用域令牌、剥掉用户 cookie 与调用方
+        自带的 X-ClawBench-* 头。应用未运行时返回 409。
       operationId: appsProxyPost
       parameters:
         - name: id

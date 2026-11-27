@@ -577,7 +577,7 @@ demo-app 的 README，否则将来使用者一定会踩。
 | 能力名 | 接口 | 说明 |
 |---|---|---|
 | `share.link` | `POST /api/apps/_share` | 给应用 workspace 里的文件生成免登录链接，路径钉死在 workspace |
-| `script.run` | `POST /api/apps/_script` | 在应用 workspace 里跑一小段命令；超时上限 2 分钟，输出截断 |
+| `script.run` | `POST /api/apps/_script` | 在应用 workspace 里跑一小段命令；超时上限 2 分钟，输出截断。**工作目录是起点不是沙箱**：脚本以服务进程权限运行，可以 `cd` 出去 |
 | `chat.inject` | `POST /api/apps/_chat/inject` | 把文字放进聊天输入框，**不发送** |
 | `ai.ask` / `notify.write` | `_ask` / `_notify` | 第一批末尾已做；这一轮补了纯前端代发路径 |
 

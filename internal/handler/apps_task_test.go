@@ -8,6 +8,9 @@ import (
 	"testing"
 
 	"clawbench/internal/apphost"
+	"clawbench/internal/model"
+	"clawbench/internal/service"
+	"clawbench/internal/store"
 )
 
 // putTaskApp 放一个声明了 task.write 的应用。
@@ -204,3 +207,68 @@ func TestServeAppTaskCreate_RejectsNonPost(t *testing.T) {
 
 // 保证 json 包被用到（taskReq 里已经用了，这条只是防止将来删掉时漏导入）。
 var _ = json.Marshal
+
+// TestServeAppTaskList_ReturnsOnlyOwnTasks 确认列表只回应用自己的任务。
+//
+// 用真实的 service 层与内存库：这条要验的是"SQL 里带了 app_id"，用假实现
+// 等于把被测的那一句换掉了。
+func TestServeAppTaskList_ReturnsOnlyOwnTasks(t *testing.T) {
+	_, reg := setupAppHost(t)
+	putTaskApp(t, reg, "app-a", true)
+	db, err := service.InitInMemoryDB()
+	if err != nil {
+		t.Fatalf("in-memory db: %v", err)
+	}
+	cleanup := store.SetDBForTest(db, db)
+	t.Cleanup(func() {
+		cleanup()
+		_ = db.Close()
+	})
+
+	// 应用 A 一条、应用 B 一条、用户自己一条。
+	for _, row := range []struct{ appID, name string }{
+		{"app-a", "a-task"}, {"app-b", "b-task"}, {"", "user-task"},
+	} {
+		if _, err := db.Exec(
+			`INSERT INTO scheduled_tasks (project_id, name, cron_expr, agent_id, prompt, app_id, status, repeat_mode, created_at, updated_at)
+			 VALUES (1, ?, '0 * * * *', '', '', ?, 'active', 'unlimited', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`,
+			row.name, row.appID,
+		); err != nil {
+			t.Fatalf("seed %s: %v", row.name, err)
+		}
+	}
+
+	w := httptest.NewRecorder()
+	r := httptest.NewRequest(http.MethodPost, "/api/apps/_task/list", strings.NewReader(`{"appId":"app-a"}`))
+	r.Header.Set("Content-Type", "application/json")
+	ServeAppTaskList(w, r)
+	if w.Code != http.StatusOK {
+		t.Fatalf("status %d: %s", w.Code, w.Body.String())
+	}
+	var resp struct {
+		Tasks []model.ScheduledTask `json:"tasks"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if len(resp.Tasks) != 1 || resp.Tasks[0].Name != "a-task" {
+		t.Fatalf("tasks = %+v, want only app-a's", resp.Tasks)
+	}
+}
+
+// TestServeInvokeTaskWrite_FrontendHasNoWorkspace 确认纯前端代发 task.write 时
+// 给出明确原因（而不是"不认识这个能力"）。
+func TestServeInvokeTaskWrite_FrontendHasNoWorkspace(t *testing.T) {
+	_, reg := setupAppHost(t)
+	putApp(t, reg, "lite", `{"id":"lite","name":"L","kind":"frontend","capabilities":["task.write"]}`)
+
+	w := httptest.NewRecorder()
+	ServeAppInvoke(w, httptest.NewRequest(http.MethodPost, "/api/apps/lite/invoke",
+		strings.NewReader(`{"capability":"task.write","payload":{"name":"n","cron":"* * * * *","script":"true"}}`)))
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("status %d: %s", w.Code, w.Body.String())
+	}
+	if !strings.Contains(w.Body.String(), "workspace") {
+		t.Fatalf("body does not explain the missing workspace: %s", w.Body.String())
+	}
+}

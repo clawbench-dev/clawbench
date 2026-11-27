@@ -100,6 +100,15 @@ type Supervisor struct {
 
 	mu  sync.Mutex
 	run map[string]*instance
+	// pending 是已经分配出去、但进程还没起来（或刚起来还没登记）的端口。
+	//
+	// 没有它就会有两段窗口拿到同一个端口：一是"探到空闲 → 进程绑定"之间，
+	// 二是并发的两个 Start 各自探一遍都看到空闲。后者表现为后起的那个应用
+	// 起得来但绑不上，用户只看到一句"启动即崩"。
+	pending map[int]struct{}
+	// closing 在主服务开始关闭时置位：此后的 Start 一律拒绝，watch 的自动
+	// 重启也就不会再拉起一个活过主服务的孤儿进程。
+	closing bool
 	// restarts 记每个应用连续自动重启了几次。它是"连续"的：跑够久再崩算新
 	// 一轮（见 watch），用户显式停止也会清零（见 Stop）。没有它，一个启动即崩
 	// 的应用会被无限重启，机器就被一个坏应用拖垮了。
@@ -113,6 +122,7 @@ func NewSupervisor(registry *Registry, reserved ...int) *Supervisor {
 		appsDir:  registry.Root(),
 		reserved: reserved,
 		run:      make(map[string]*instance),
+		pending:  make(map[int]struct{}),
 		restarts: make(map[string]int),
 	}
 }
@@ -151,6 +161,8 @@ func (s *Supervisor) AllRuntimes() map[string]Runtime {
 var (
 	ErrAppNotFound = errors.New("app not found")
 	ErrNoProcess   = errors.New("frontend app has no process to start")
+	// ErrClosing 表示主服务正在关闭，不再接受启动请求。
+	ErrClosing = errors.New("app supervisor is shutting down")
 )
 
 // Start 启动一个应用。已经在跑时直接返回当前运行态（幂等）。
@@ -168,6 +180,10 @@ func (s *Supervisor) Start(ctx context.Context, id string) (Runtime, error) {
 	}
 
 	s.mu.Lock()
+	if s.closing {
+		s.mu.Unlock()
+		return Runtime{AppID: id}, fmt.Errorf("%w: %q", ErrClosing, id)
+	}
 	if inst := s.run[id]; inst != nil {
 		switch inst.state {
 		case StateRunning, StateStarting:
@@ -220,6 +236,14 @@ func (s *Supervisor) launch(inst *instance) {
 		s.fail(inst, fmt.Errorf("cannot allocate port: %w", err))
 		return
 	}
+	// 从这里到"登记 inst.port"之间，端口一直是 pending；任何提前退出的分支
+	// 都必须还回去，否则它会被永久占着，30000-30999 用满之后就再也起不来新应用。
+	adopted := false
+	defer func() {
+		if !adopted {
+			s.releasePort(port)
+		}
+	}()
 
 	cmd, logFile, err := s.buildCommand(inst.app, appDir, port)
 	if err != nil {
@@ -244,6 +268,10 @@ func (s *Supervisor) launch(inst *instance) {
 	}
 	inst.cmd = cmd
 	inst.port = port
+	// 同一次加锁里把 pending 换成 inst.port：先 release 再赋值，中间就会有人
+	// 拿这个端口去起另一个应用。
+	delete(s.pending, port)
+	adopted = true
 	inst.started = time.Now()
 	inst.logFile = logFile
 	s.mu.Unlock()
@@ -426,8 +454,13 @@ func (s *Supervisor) runtimeLocked(id string) Runtime {
 }
 
 // StopAll 停掉全部应用进程。主服务退出时调用，保证不留下孤儿进程。
+//
+// 先置 closing：此后 Start 一律拒绝，watch 的自动重启就不会在主服务关闭的
+// 过程中又拉起一个新进程——那种进程没人管，会活过主服务。并发停而不是一个
+// 个来：每个 Stop 最多等 stopGrace，串行时应用一多就把退出时间拖成 N×5s。
 func (s *Supervisor) StopAll(ctx context.Context) {
 	s.mu.Lock()
+	s.closing = true
 	ids := make([]string, 0, len(s.run))
 	for id, inst := range s.run {
 		if inst.cmd != nil {
@@ -436,9 +469,15 @@ func (s *Supervisor) StopAll(ctx context.Context) {
 	}
 	s.mu.Unlock()
 
+	var wg sync.WaitGroup
 	for _, id := range ids {
-		_, _ = s.Stop(ctx, id)
+		wg.Add(1)
+		go func(id string) {
+			defer wg.Done()
+			_, _ = s.Stop(ctx, id)
+		}(id)
 	}
+	wg.Wait()
 }
 
 // buildCommand 组装启动命令。
@@ -533,16 +572,22 @@ func tailHint(path string) string {
 //
 // 从 30000 往上试：避开常见服务端口，也避开主服务（20000）和 SSH（20001）。
 // 分配的端口要经过"真的能监听"验证，只看空闲列表会出现"分出去又被人抢了"。
+//
+// 找到之后立刻记进 pending **在同一把锁里**：否则两个并发 Start 会各自探到
+// 同一个空闲端口，后起的那个进程绑不上，用户看到的是"启动即崩"。
 func (s *Supervisor) allocatePort() (int, error) {
 	s.mu.Lock()
-	inUse := make(map[int]bool, len(s.run))
+	defer s.mu.Unlock()
+
+	inUse := make(map[int]bool, len(s.run)+len(s.pending))
 	for _, inst := range s.run {
 		if inst.port > 0 {
 			inUse[inst.port] = true
 		}
 	}
-	s.mu.Unlock()
-
+	for p := range s.pending {
+		inUse[p] = true
+	}
 	for _, p := range s.reserved {
 		inUse[p] = true
 	}
@@ -556,9 +601,20 @@ func (s *Supervisor) allocatePort() (int, error) {
 			continue
 		}
 		_ = ln.Close()
+		s.pending[port] = struct{}{}
 		return port, nil
 	}
 	return 0, fmt.Errorf("no free port in 30000-30999")
+}
+
+// releasePort 把一个还没被实例登记的端口还回去。重复调用无副作用。
+func (s *Supervisor) releasePort(port int) {
+	if port <= 0 {
+		return
+	}
+	s.mu.Lock()
+	delete(s.pending, port)
+	s.mu.Unlock()
 }
 
 // waitHealthy 轮询健康检查路径直到通过或超时。

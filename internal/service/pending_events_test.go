@@ -384,6 +384,9 @@ func TestIsNotifiableEvent(t *testing.T) {
 		{"session_update", map[string]any{"status": "permission_pending"}, true}, // session_update + permission_pending via map
 		{"session_update", 42, false},                                            // non-matching type
 		{"session_update", "some_string", false},                                 // string type
+		// App notifications carry no status; every one of them is notifiable.
+		{"app_notification", map[string]any{"title": "t"}, true},
+		{"app_notification", nil, true},
 	}
 	for _, tt := range tests {
 		got := IsNotifiableEvent(tt.event, tt.data)

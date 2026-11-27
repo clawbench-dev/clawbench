@@ -84,6 +84,12 @@ const (
 	NotificationKindApp = "app"
 )
 
+// AppNotificationEventType 是应用写通知时的 WS 事件名。
+//
+// 同时也是 pending_events 里的 event_type：应用通知的"弹一次"要靠客户端
+// 连上时收到这条事件。两个字面量必须一致，所以只留这一处。
+const AppNotificationEventType = "app_notification"
+
 // notificationRetentionDays / notificationMaxRows are the two retention caps.
 // Both apply: rows older than the window are dropped, and the total is capped
 // at the row limit (oldest first). The cap is a backstop against a high-frequency
@@ -201,18 +207,19 @@ func StoreNotification(rec NotificationRecord) bool {
 // 只在**应用写的**这一路广播：其它 kind（会话完成、任务、邮件）各有自己的弹窗
 // 路径，再广播一次会让它们弹两遍。应用写的通知没有"会话运行态"可跟，如果不推，
 // 用户就只能在下次打开通知中心时才知道——那样它就不算一条通知了。
+//
+// **先落 pending_events 再广播**：写入这一刻很可能一个客户端都没连着（服务刚
+// 起、用户关掉了页面），而 BroadcastEvent 只投给此刻存在的订阅槽，没人接就
+// 直接丢了，事后也无从补发。与其它四类可通知事件保持一致，走
+// StoreNotifiableEvent 也就是同一个重建入口。
 func broadcastAppNotification(rec NotificationRecord) {
 	if rec.Kind != NotificationKindApp {
 		return
 	}
-	mgr := ws.GetManager()
-	if mgr == nil {
-		return
-	}
-	mgr.BroadcastEvent(ws.ServerMessage{
+	msg := ws.ServerMessage{
 		Type:  ws.MessageTypeEvent,
 		ID:    ws.GenerateEventID(),
-		Event: "app_notification",
+		Event: AppNotificationEventType,
 		Data: map[string]any{
 			"eventId":   rec.EventID,
 			"title":     rec.Title,
@@ -220,7 +227,11 @@ func broadcastAppNotification(rec NotificationRecord) {
 			"eventType": rec.EventType,
 			"projectId": rec.ProjectID,
 		},
-	})
+	}
+	StoreNotifiableEvent(msg)
+	if mgr := ws.GetManager(); mgr != nil {
+		mgr.BroadcastEvent(msg)
+	}
 }
 
 // NotificationFilter narrows ListNotifications. Zero values mean "no filter".

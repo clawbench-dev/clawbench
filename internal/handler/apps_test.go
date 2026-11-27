@@ -11,9 +11,12 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"clawbench/internal/apphost"
 	"clawbench/internal/model"
+	"clawbench/internal/service"
+	"clawbench/internal/store"
 )
 
 // setupAppHost 装配一个临时数据目录下的应用托管，测试结束自动清理。
@@ -347,6 +350,150 @@ func TestSafeProjectPath(t *testing.T) {
 	}
 }
 
+// TestServeAppProxy_StripsCallerSuppliedPlatformHeaders 确认调用方伪造的
+// X-ClawBench-* 头不会到达应用。
+//
+// 这族的语义是"平台告诉应用它被谁调用、在哪个项目里"。调用方自己写一个
+// X-ClawBench-Project 就能让应用以为自己在另一个项目里——项目隔离从这一层破掉。
+func TestServeAppProxy_StripsCallerSuppliedPlatformHeaders(t *testing.T) {
+	setupAppHost(t)
+
+	var gotToken, gotProject string
+	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotToken = r.Header.Get(appCapabilityHeader)
+		gotProject = r.Header.Get(appProjectHeader)
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer backend.Close()
+
+	tokens, _ := apphost.NewTokens()
+	project := t.TempDir()
+	realToken := tokens.Issue("hosted", project)
+
+	r := appReq(t, http.MethodGet, "/api/apps/hosted/data", "")
+	r.Header.Set(appCapabilityHeader, "forged-token")
+	r.Header.Set(appProjectHeader, "/etc")
+	r.AddCookie(&http.Cookie{
+		Name:  model.ScopedCookieName("clawbench_project"),
+		Value: project,
+	})
+
+	proxy := appProxyFor(r, "hosted", backendPort(t, backend.URL), realToken)
+	w := httptest.NewRecorder()
+	proxy.ServeHTTP(w, r)
+
+	if w.Code != http.StatusOK {
+		t.Fatalf("proxy status %d: %s", w.Code, w.Body.String())
+	}
+	if gotToken != realToken {
+		t.Fatalf("the app saw the caller's forged token: %q", gotToken)
+	}
+	if gotProject != project {
+		t.Fatalf("the app saw a forged project %q, want %q", gotProject, project)
+	}
+}
+
+// TestServeAppInvoke_RejectsAppToken 确认应用令牌不能走 invoke。
+//
+// invoke 的语义是"平台以当前登录用户身份代发"；令牌只回答"哪个应用在调"，
+// 不回答"是谁在用"，放行等于让一个带后台的应用绕到它本来拿不到的能力。
+func TestServeAppInvoke_RejectsAppToken(t *testing.T) {
+	rt, reg := setupAppHost(t)
+	putApp(t, reg, "lite", `{"id":"lite","name":"L","kind":"frontend","capabilities":["app.self"]}`)
+	_ = rt
+
+	r := appReq(t, http.MethodPost, "/api/apps/lite/invoke", `{"capability":"app.self"}`)
+	r.Header.Set(appCapabilityHeader, appHost.Tokens.Issue("lite", t.TempDir()))
+
+	w := httptest.NewRecorder()
+	ServeAppInvoke(w, r)
+	if w.Code != http.StatusForbidden {
+		t.Fatalf("status %d, want 403: %s", w.Code, w.Body.String())
+	}
+}
+
+// TestServeAppStatus_ReportsRuntime 确认状态查询返回运行态（未启动时是 stopped）。
+func TestServeAppStatus_ReportsRuntime(t *testing.T) {
+	_, reg := setupAppHost(t)
+	putApp(t, reg, "hosted", `{"id":"hosted","name":"H","kind":"hosted","command":["true"]}`)
+
+	w := httptest.NewRecorder()
+	ServeAppStatus(w, appReq(t, http.MethodGet, "/api/apps/hosted/status", ""))
+	if w.Code != http.StatusOK {
+		t.Fatalf("status %d: %s", w.Code, w.Body.String())
+	}
+	var rt apphost.Runtime
+	if err := json.Unmarshal(w.Body.Bytes(), &rt); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if rt.AppID != "hosted" || rt.State != apphost.StateStopped {
+		t.Fatalf("runtime = %+v", rt)
+	}
+
+	// 不存在报 404，而不是一个 stopped 的假运行态。
+	w2 := httptest.NewRecorder()
+	ServeAppStatus(w2, appReq(t, http.MethodGet, "/api/apps/nope/status", ""))
+	if w2.Code != http.StatusNotFound {
+		t.Fatalf("unknown app status = %d, want 404", w2.Code)
+	}
+}
+
+// TestServeAppStop_NotRunningIsIdempotent 确认停一个没在跑的应用是成功且
+// 幂等的（界面可能重复点）。
+func TestServeAppStop_NotRunningIsIdempotent(t *testing.T) {
+	_, reg := setupAppHost(t)
+	putApp(t, reg, "hosted", `{"id":"hosted","name":"H","kind":"hosted","command":["true"]}`)
+
+	for i := 0; i < 2; i++ {
+		w := httptest.NewRecorder()
+		ServeAppStop(w, appReq(t, http.MethodPost, "/api/apps/hosted/stop", ""))
+		if w.Code != http.StatusOK {
+			t.Fatalf("attempt %d: status %d: %s", i, w.Code, w.Body.String())
+		}
+	}
+}
+
+// TestServeAppProxy_StreamsIncrementally 确认转发设了 FlushInterval：
+// 应用的流式响应要一块块到达，而不是攒到最后一起给。
+func TestServeAppProxy_StreamsIncrementally(t *testing.T) {
+	setupAppHost(t)
+
+	release := make(chan struct{})
+	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte("data: first\n\n"))
+		w.(http.Flusher).Flush()
+		<-release
+		_, _ = w.Write([]byte("data: second\n\n"))
+	}))
+	defer backend.Close()
+	defer close(release)
+
+	tokens, _ := apphost.NewTokens()
+	r := appReq(t, http.MethodGet, "/api/apps/hosted/stream", "")
+	proxy := appProxyFor(r, "hosted", backendPort(t, backend.URL), tokens.Issue("hosted", ""))
+
+	srv := httptest.NewServer(proxy)
+	defer srv.Close()
+
+	resp, err := http.Get(srv.URL + "/api/apps/hosted/stream")
+	if err != nil {
+		t.Fatalf("get: %v", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+
+	// 第一块必须在第二块产生之前就到达；读不到就说明被整体缓冲了。
+	buf := make([]byte, 64)
+	n, err := resp.Body.Read(buf)
+	if err != nil {
+		t.Fatalf("read first chunk: %v", err)
+	}
+	if !strings.Contains(string(buf[:n]), "first") {
+		t.Fatalf("first chunk = %q", buf[:n])
+	}
+}
+
 // backendPort 取 httptest 服务端的端口。
 func backendPort(t *testing.T, rawURL string) int {
 	t.Helper()
@@ -464,14 +611,20 @@ func TestServeAppNotify_RejectsOversizeBody(t *testing.T) {
 
 // TestServeAppDelete_StopsBeforeRemoving 确认删除顺序：进程先停，目录后删。
 //
-// 这条用"删完再查注册表已经没有它"来体现，同时确认返回里带的是被删的 id——
-// 界面要靠它把那一行移掉。
+// 反过来的后果是孤儿进程：目录没了，平台再也找不到它，而它继续占着端口。
 func TestServeAppDelete_StopsBeforeRemoving(t *testing.T) {
-	_, reg := setupAppHost(t)
-	putApp(t, reg, "gone", `{"id":"gone","name":"Gone","kind":"frontend","capabilities":["app.self"]}`)
+	sup, reg := setupAppHost(t)
+	putApp(t, reg, "gone", `{"id":"gone","name":"Gone","kind":"hosted","command":["sleep","60"]}`)
 
 	if _, ok := reg.Get("gone"); !ok {
 		t.Fatal("precondition: app must exist")
+	}
+	if _, err := sup.Start(context.Background(), "gone"); err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	pid := sup.Runtime("gone").PID
+	if pid == 0 {
+		t.Fatal("precondition: the app must be running")
 	}
 
 	w := httptest.NewRecorder()
@@ -482,6 +635,15 @@ func TestServeAppDelete_StopsBeforeRemoving(t *testing.T) {
 	if _, ok := reg.Get("gone"); ok {
 		t.Fatal("app must be gone from the registry after delete")
 	}
+	// 停是真的停了：运行态回到 stopped。注册表在 Reload 后已经不认这个 id，
+	// 所以用托管器的运行态判断，而不是"端口不通"（端口可能被别的进程复用）。
+	if got := sup.Runtime("gone").State; got != apphost.StateStopped {
+		t.Fatalf("runtime after delete = %q, want stopped", got)
+	}
+	// 进程也要真的没了（不只是登记表改了）。SIGKILL 之后它会短暂处于僵尸态
+	// （状态 Z），然后被 wait 回收；所以"已退出"= 文件消失或状态 Z，轮询到
+	// 这一步为止而不是立刻断言——杀掉与回收之间总有几毫秒。
+	assertProcessExits(t, pid, 5*time.Second)
 }
 
 // TestServeAppDelete_RejectsPathTraversal 确认不能借 id 删到根目录外面去。
@@ -519,4 +681,75 @@ func TestServeAppAsk_MissingSummaryModelIs400(t *testing.T) {
 	if resp["msgKey"] != "SummaryModelNotConfigured" {
 		t.Fatalf("msgKey = %v", resp["msgKey"])
 	}
+}
+
+// TestServeAppDelete_RemovesAppTasks 确认删应用时把它的任务一起清掉。
+func TestServeAppDelete_RemovesAppTasks(t *testing.T) {
+	_, reg := setupAppHost(t)
+	putApp(t, reg, "bye", `{"id":"bye","name":"Bye","kind":"frontend"}`)
+
+	db, err := service.InitInMemoryDB()
+	if err != nil {
+		t.Fatalf("in-memory db: %v", err)
+	}
+	cleanup := store.SetDBForTest(db, db)
+	t.Cleanup(func() {
+		cleanup()
+		_ = db.Close()
+	})
+	// RemoveTask 会去归档执行过的会话，所以通过真实的 AddTask 落一条任务，
+	// 而不是手写 INSERT（那条路没有 scheduler，删的时候也就没有 cron 条目可摘）。
+	prevSched := service.GlobalScheduler
+	service.GlobalScheduler = service.NewScheduler()
+	t.Cleanup(func() {
+		service.GlobalScheduler.Stop()
+		service.GlobalScheduler = prevSched
+	})
+	task := &model.ScheduledTask{
+		ProjectPath: "/nonexistent-project", Name: "left-behind", CronExpr: "0 * * * *",
+		AgentID: "", Prompt: "", Script: "true", AppID: "bye", Status: "active", RepeatMode: "unlimited",
+	}
+	if err := service.GlobalScheduler.AddTask(task); err != nil {
+		t.Fatalf("seed task: %v", err)
+	}
+	_ = db
+
+	w := httptest.NewRecorder()
+	ServeAppDelete(w, appReq(t, http.MethodDelete, "/api/apps/bye", ""))
+	if w.Code != http.StatusOK {
+		t.Fatalf("status %d: %s", w.Code, w.Body.String())
+	}
+	var resp struct {
+		TasksDeleted int `json:"tasksDeleted"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if resp.TasksDeleted != 1 {
+		t.Fatalf("tasksDeleted = %d, want 1", resp.TasksDeleted)
+	}
+	var left int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM scheduled_tasks WHERE app_id = 'bye'`).Scan(&left); err != nil {
+		t.Fatalf("count: %v", err)
+	}
+	if left != 0 {
+		t.Fatalf("%d task(s) left behind for a deleted app", left)
+	}
+}
+
+// assertProcessExits 等一个进程真的退出（/proc 消失或进入僵尸态）。
+func assertProcessExits(t *testing.T, pid int, timeout time.Duration) {
+	t.Helper()
+	deadline := time.Now().Add(timeout)
+	for time.Now().Before(deadline) {
+		st, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat")
+		if err != nil {
+			return
+		}
+		if fields := strings.Fields(string(st)); len(fields) > 2 && (fields[2] == "Z" || fields[2] == "X") {
+			return
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	t.Fatalf("process %d survived", pid)
 }

@@ -129,6 +129,9 @@ UploadSaveFailed: "Unable to save file: {{.Error}}"
 MissingPathOrName: Missing path or name
 MissingPath: Missing path
 MissingName: Missing name
+MissingPrompt: Missing prompt
+MissingTitle: Missing title
+MissingText: Missing text
 FileAlreadyExists: File already exists
 MissingPathOrDest: Missing path or dest
 ArchiveFailed: Failed to create archive

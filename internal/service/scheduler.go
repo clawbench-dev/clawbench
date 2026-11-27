@@ -2340,7 +2340,6 @@ func ListTasksByAppID(appID string) ([]*model.ScheduledTask, error) {
 }
 
 // TaskAppID 返回一个任务的归属应用（"" = 用户建的）。
-//
 // 任务不存在时返回错误——调用方要能把"没有这条任务"和"这条任务不属于你"分开
 // 处理（对外都报 404，但内部要知道是哪一种）。
 func TaskAppID(taskID int64) (string, error) {
@@ -2354,4 +2353,50 @@ func TaskAppID(taskID int64) (string, error) {
 		`SELECT app_id FROM scheduled_tasks WHERE id = ?`, taskID,
 	).Scan(&appID)
 	return appID, err
+}
+
+// DeleteTasksByAppID 删掉某个应用建的全部任务，返回删掉的数量。
+//
+// 走的是和用户点删除同一条路（Scheduler.RemoveTask）：它会摘 cron 条目、
+// 归档执行过的会话、清 task_executions。**不要**在这里另写一条裸 DELETE——
+// 那样 cron 里会留着一个指向已删行的条目，触发时报"任务不存在"。
+func DeleteTasksByAppID(appID string) (int, error) {
+	if appID == "" {
+		return 0, fmt.Errorf("app id is required")
+	}
+	if !store.DBReady() {
+		return 0, fmt.Errorf("database is not ready")
+	}
+	rows, err := store.ReadDB().Query(`SELECT id FROM scheduled_tasks WHERE app_id = ?`, appID)
+	if err != nil {
+		return 0, err
+	}
+	// 先把 id 收齐再删：SetMaxOpenConns(1) 下在遍历 rows 的同时写库会卡死。
+	var ids []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			_ = rows.Close()
+			return 0, err
+		}
+		ids = append(ids, id)
+	}
+	_ = rows.Close()
+	if err := rows.Err(); err != nil {
+		return 0, err
+	}
+
+	sched := GlobalScheduler
+	if sched == nil {
+		// 没有调度器时也要把行删掉：应用已经删了，留着任务只会被读到。
+		for _, id := range ids {
+			_, _ = store.WriteExec("DELETE FROM task_executions WHERE task_id = ?", id)
+			_, _ = store.WriteExec("DELETE FROM scheduled_tasks WHERE id = ?", id)
+		}
+		return len(ids), nil
+	}
+	for _, id := range ids {
+		sched.RemoveTask(id)
+	}
+	return len(ids), nil
 }
