@@ -316,7 +316,12 @@ const { patchConfig } = useSettingsConfig()
 const toast = useToast()
 const visible = ref(false)
 const step = ref<1 | 2>(1)
-const selectedPreset = ref<Exclude<DockPreset, 'custom'>>('standard')
+/**
+ * The card the user has chosen. `null` means "nothing chosen": the dock is on
+ * `custom`, which has no card, and picking one for the user would let a single
+ * "Start" click overwrite their hand-made layout.
+ */
+const selectedPreset = ref<Exclude<DockPreset, 'custom'> | null>(null)
 const applying = ref(false)
 const detectedBackends = ref<Set<string>>(new Set())
 const showIosSheet = ref(false)
@@ -443,10 +448,13 @@ function open() {
   // First run: offer the recommended layout. `developer` is the factory
   // default, not a choice the user made, so pre-selecting it would make the
   // whole step a no-op. Re-opened later: start from what is in force, so
-  // pressing "Start" cannot rewrite a dock the user left alone. `custom` is not
-  // a card, so the recommended preset stands in for it.
+  // pressing "Start" cannot rewrite a dock the user left alone. `custom` has no
+  // card and its actual state is a mix of the three — pre-selecting the
+  // recommended one for it would turn "Start" into a reset, so nothing is
+  // selected and pressing it changes nothing.
   const firstRun = localStorage.getItem(STORAGE_KEY) !== 'true'
-  selectedPreset.value = firstRun || currentPreset.value === 'custom' ? 'standard' : currentPreset.value
+  const current = currentPreset.value
+  selectedPreset.value = firstRun ? 'standard' : current === 'custom' ? null : current
   visible.value = true
 }
 
@@ -597,11 +605,17 @@ async function finish() {
   if (applying.value) return
   applying.value = true
   try {
-    if (selectedPreset.value !== currentPreset.value) {
-      await applyPreset(selectedPreset.value, async (changes) => {
+    const next = selectedPreset.value
+    if (next && next !== currentPreset.value) {
+      await applyPreset(next, async (changes) => {
         await patchConfig(dockFeatureChangesToConfig(changes))
       })
     }
+    // Finishing IS "seen". The wizard is a first-run guide, not a launcher:
+    // without this the only way to stop it opening on every launch was the
+    // small "don't show again" link, and each later launch then pre-selected a
+    // preset for a layout the user had already customised.
+    localStorage.setItem(STORAGE_KEY, 'true')
     visible.value = false
   } catch (err) {
     appLog.e(TAG, `failed to apply preset ${selectedPreset.value}`, err)

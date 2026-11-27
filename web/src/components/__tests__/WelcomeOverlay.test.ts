@@ -70,16 +70,18 @@ vi.mock('@/composables/dockPluginRuntime', () => {
 
 // `applyPreset` is the one write the wizard performs. The real one persists to
 // localStorage and PATCHes the server; here we only need to know which preset
-// was chosen, and that the overlay closes afterwards.
-const { applyPresetMock } = vi.hoisted(() => ({
+// was chosen, and that the overlay closes afterwards. `presetRef` is mutable so
+// a test can put the dock on `custom` (no card represents it).
+const { applyPresetMock, presetRef } = vi.hoisted(() => ({
   applyPresetMock: vi.fn().mockResolvedValue(undefined),
+  presetRef: { value: 'developer' as 'developer' | 'standard' | 'minimal' | 'custom' },
 }))
 
 vi.mock('@/composables/useDockPlugins', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/composables/useDockPlugins')>()
   return {
     ...actual,
-    useDockPlugins: () => ({ preset: { value: 'developer' }, applyPreset: applyPresetMock }),
+    useDockPlugins: () => ({ preset: presetRef, applyPreset: applyPresetMock }),
   }
 })
 
@@ -295,6 +297,7 @@ describe('WelcomeOverlay — grid, filters and install entry points', () => {
 describe('WelcomeOverlay — two-step wizard', () => {
   beforeEach(() => {
     localStorage.clear()
+    presetRef.value = 'developer'
     applyPresetMock.mockClear()
   })
 
@@ -391,6 +394,61 @@ describe('WelcomeOverlay — two-step wizard', () => {
 
     expect(applyPresetMock).not.toHaveBeenCalled()
     expect((wrapper.vm as unknown as { visible: boolean }).visible).toBe(false)
+
+    wrapper.unmount()
+  })
+
+  // The wizard is a first-run guide, not a launcher: finishing it must stop it
+  // from opening on the next launch. Before this, only the small "don't show
+  // again" link recorded that, so every launch re-opened the wizard.
+  it('counts "start" as seen, so the wizard stays closed on later launches', async () => {
+    const wrapper = await mountLoaded()
+    await wrapper.find('.btn-ok').trigger('click')
+    await wrapper.find('.btn-ok').trigger('click')
+    await flushPromises()
+
+    expect(localStorage.getItem('clawbench_welcome_dismissed')).toBe('true')
+
+    // The startup path calls show(); it must now be a no-op.
+    ;(wrapper.vm as unknown as { show: () => void }).show()
+    await nextTick()
+    expect((wrapper.vm as unknown as { visible: boolean }).visible).toBe(false)
+
+    wrapper.unmount()
+  })
+
+  // Re-opened from settings with a hand-made layout: no card is truthful, so
+  // nothing is selected and "start" must not rewrite the dock. Pre-selecting
+  // the recommended preset here was the "restart reset it" trap.
+  it('pre-selects nothing when the current profile is custom', async () => {
+    localStorage.setItem('clawbench_welcome_dismissed', 'true')
+    presetRef.value = 'custom'
+    const wrapper = await mountLoaded()
+    await wrapper.find('.btn-ok').trigger('click')
+    await nextTick()
+
+    expect(wrapper.findAll('.preset-card.is-selected')).toHaveLength(0)
+
+    await wrapper.find('.btn-ok').trigger('click')
+    await flushPromises()
+
+    expect(applyPresetMock).not.toHaveBeenCalled()
+    expect((wrapper.vm as unknown as { visible: boolean }).visible).toBe(false)
+
+    wrapper.unmount()
+  })
+
+  // Re-opened later: the card in force is the selection, so "start" is a no-op
+  // for a layout the user left alone.
+  it('pre-selects the preset in force when re-opened', async () => {
+    localStorage.setItem('clawbench_welcome_dismissed', 'true')
+    presetRef.value = 'minimal'
+    const wrapper = await mountLoaded()
+    await wrapper.find('.btn-ok').trigger('click')
+    await nextTick()
+
+    expect(wrapper.find('[data-preset="minimal"]').classes()).toContain('is-selected')
+    expect(wrapper.findAll('.preset-card.is-selected')).toHaveLength(1)
 
     wrapper.unmount()
   })
