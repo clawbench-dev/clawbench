@@ -2245,6 +2245,15 @@ async function sendMessage(text) {
        return false
      }
 
+     // The user is moving on: sending a new message means the reply being read
+     // out loud has been heard (or no longer wants to be). Without this the old
+     // reply keeps talking while the new turn runs, and the new reply is queued
+     // BEHIND it — the user hears two rounds overlapping. stopAudio drops the
+     // pending queue too, so only the forthcoming reply is spoken. Placed after
+     // the validation guards: a rejected send (empty text, uploading file) is
+     // not the user moving on and must not cut the current playback.
+     autoSpeech.stopAudio()
+
      // If AI is generating, enqueue the message instead of sending immediately
      if (loading.value) {
        // Capture file arrays before clearing (they're passed by reference)
