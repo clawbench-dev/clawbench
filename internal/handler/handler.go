@@ -372,6 +372,17 @@ func RegisterRoutes(mux *http.ServeMux) {
 		routeTable = append(routeTable, Route{Pattern: pattern, Authenticated: true})
 	}
 
+	// registerRaw 登记一条"需要登录、但进门方式不止一种"的路由。
+	//
+	// 它**不套** middleware.Auth：那个中间件在 handler 之前就把没有 cookie 的
+	// 请求拒了，而这类路由还要接受应用令牌（应用后端没有 cookie）。判断交给
+	// handler 自己（`appTokenAllowed`），路由表照旧记为 Authenticated: true——
+	// 这些接口对浏览器来说确实需要登录。
+	registerRaw := func(pattern string, handler http.HandlerFunc) {
+		registerRoute(mux, pattern, handler)
+		routeTable = append(routeTable, Route{Pattern: pattern, Authenticated: true})
+	}
+
 	// registerPublic records one of the handful of intentionally-unauthenticated
 	// routes. Each has a documented reason at its call site and a matching
 	// `security: []` in the spec.
@@ -696,6 +707,29 @@ func RegisterRoutes(mux *http.ServeMux) {
 		},
 	}
 	mountBuiltinRoutes(mount)
+
+	// 应用托管（internal/apphost）的路由。
+	//
+	// 精确路径（列表、起停、状态）走 register：它们必须是登录用户才能碰。
+	// 前缀路径（/api/apps/ 下的转发与纯前端页面）也走 register——应用页面本身
+	// 不再要求 cookie，但**页面只能由已登录的人先拿到**，所以入口这一层仍是
+	// 鉴权的；页面里发起的 /invoke 请求同样要登录，由平台以真实用户身份代发。
+	register("/api/apps", ServeAppsList)
+	// 平台能力接口：两条调用方都能来——浏览器（登录态）和**应用后端**（只有平台
+	// 发的令牌，没有 cookie，见 apps_platform.go 的 appRequestAllowed）。
+	//
+	// 单独注册成精确路径而不是从 /api/apps/ 前缀里再分：路由表是"哪些路径需要
+	// 登录"的唯一清单，让一条路径同时有两种进门方式，最清楚的写法是把它自己列
+	// 出来，而不是在前缀 handler 里开分支。
+	registerRaw("/api/apps/_ask", appTokenAllowed(ServeAppAsk))
+	registerRaw("/api/apps/_notify", appTokenAllowed(ServeAppNotify))
+	registerRaw("/api/apps/_share", appTokenAllowed(ServeAppShare))
+	registerRaw("/api/apps/_script", appTokenAllowed(ServeAppScript))
+	registerRaw("/api/apps/_chat/inject", appTokenAllowed(ServeAppChatInject))
+	registerRaw("/api/apps/_task", appTokenAllowed(ServeAppTaskCreate))
+	registerRaw("/api/apps/_task/list", appTokenAllowed(ServeAppTaskList))
+	registerRaw("/api/apps/_task/delete", appTokenAllowed(ServeAppTaskDelete))
+	register("/api/apps/", ServeAppPrefix)
 
 	// Serve static assets from frontend filesystem (disk build dir > embed fallback)
 	// http.FileServerFS internally cleans paths before Open(), preventing traversal.
