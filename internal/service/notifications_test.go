@@ -85,20 +85,26 @@ func TestStoreNotification_AppendsAndDedupes(t *testing.T) {
 	cleanup := notificationsTestDB(t)
 	defer cleanup()
 
-	StoreNotification(NotificationRecord{
+	first := StoreNotification(NotificationRecord{
 		EventID: "evt-1", Kind: NotificationKindSession, EventType: "completed",
 		Title: "Session A", Body: "done", SubjectID: "s1", AgentID: "claude",
 	})
-	StoreNotification(NotificationRecord{
+	second := StoreNotification(NotificationRecord{
 		EventID: "evt-2", Kind: NotificationKindTask, EventType: "failed",
 		Title: "Task B", SubjectID: "7",
 	})
 
 	// Same event id again — must be ignored, not duplicated.
-	StoreNotification(NotificationRecord{
+	duplicate := StoreNotification(NotificationRecord{
 		EventID: "evt-1", Kind: NotificationKindSession, EventType: "completed",
 		Title: "Session A (retry)", Body: "done", SubjectID: "s1",
 	})
+
+	// 返回值是"这次真的新增了一条"：应用据此知道是重发，用户也不会被弹第二遍
+	// （广播只在新增时发生，见 broadcastAppNotification）。
+	assert.True(t, first, "the first write is a new row")
+	assert.True(t, second, "a different event id is a new row")
+	assert.False(t, duplicate, "a repeated event id must report 'not new'")
 
 	rows, err := ListNotifications(NotificationFilter{})
 	require.NoError(t, err)

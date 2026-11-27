@@ -30,6 +30,7 @@ import (
 	// Generated: add a backend by creating its directory, then
 	// go generate ./internal/ai/backends/all
 	_ "clawbench/internal/ai/backends/all"
+	"clawbench/internal/apphost"
 	"clawbench/internal/cli"
 	"clawbench/internal/frontend"
 	"clawbench/internal/handler"
@@ -1495,6 +1496,67 @@ func main() { //nolint:gocognit,gocyclo // complex startup orchestration
 		proxyService.SetReservedPorts(reservedPortsFor(port, sshPort)...)
 		service.ProxyService = proxyService
 		defer proxyService.Stop()
+	}
+
+	// 应用托管：读 {data-dir}/apps/*/manifest.json，起停用户自己写的应用进程。
+	//
+	// 这里**不启动任何应用**。应用是用户放进去的代码，开服就全拉起会让主服务
+	// 启动时间取决于装了多少应用；而且大部分应用大多数时候根本没人用。
+	// 打开某个应用时才起（见 handler.ServeAppStart）。
+	//
+	// 关闭时必须连同子进程一起收掉：应用进程活过主服务就是孤儿，它会一直占着
+	// 端口，下次启动分到同一个端口就直接失败。
+	// 令牌签发器起不来（拿不到随机数）时整条功能不启用：没有令牌，应用就无法
+	// 证明"我是谁"，转发出去只会得到一堆 401。宁可整块关掉，也不留半个。
+	appReg := apphost.NewRegistry(filepath.Join(model.DataDir, "apps"))
+	if err := appReg.Reload(); err != nil {
+		slog.Warn("app registry load failed", slog.String("err", err.Error()))
+	}
+	if appTokens, tokErr := apphost.NewTokens(); tokErr != nil {
+		slog.Warn("app hosting disabled: cannot issue tokens", slog.String("err", tokErr.Error()))
+	} else {
+		reserved := reservedPortsFor(port, cfg.PortForward.Port)
+		appSup := apphost.NewSupervisor(appReg, reserved...)
+		handler.SetAppHost(&handler.AppHostRuntime{
+			Supervisor: appSup,
+			Registry:   appReg,
+			Tokens:     appTokens,
+		})
+
+		// 应用建的定时任务必须在它自己的私有目录里跑。
+		//
+		// 任务执行器在 service 层，拿不到托管器；这里把"应用 id → 私有目录"
+		// 注入下去，执行器就不必为了一个路径去依赖整个进程托管包。应用被删掉
+		// 后返回空串，任务直接失败——回落到项目根目录等于把应用从"只能动自己
+		// 目录"悄悄放宽成"能动整个项目"。
+		service.AppWorkspaceResolver = func(id string) string {
+			ws, err := appSup.Workspace(id)
+			if err != nil {
+				return ""
+			}
+			return ws
+		}
+
+		// 闲置回收：没人用的应用过一段时间停掉，把端口和内存收回去。
+		//
+		// 应用是"有人打开才起"的，所以必须有反方向的另一半——否则每个被点过
+		// 一次的应用都会开到主服务退出。停在这里（而不是让应用自己管）是因为
+		// 运行态只有一个归属：托管器已经握着它，回收只是它的另一个消费者。
+		//
+		// 0 分钟 = 不回收，Run 会直接返回。
+		idleCtx, cancelIdle := context.WithCancel(context.Background())
+		defer cancelIdle()
+		idleStop := time.Duration(cfg.AppIdleStopMinutes) * time.Minute
+		// 启动时打一行：回收是"看不见的后台行为"，出问题时第一个要确认的
+		// 就是它到底有没有在跑、时限是多少。
+		slog.Info("app idle reclaim started", "timeout", idleStop.String())
+		go apphost.NewIdleReclaimer(appSup, idleStop).Run(idleCtx)
+
+		defer func() {
+			stopCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+			defer cancel()
+			appSup.StopAll(stopCtx)
+		}()
 	}
 
 	// The SSH listener exists only when the server's transport is ssh. With h2

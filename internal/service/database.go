@@ -1408,6 +1408,10 @@ func InitDB(runFromServer ...bool) error { //nolint:gocognit,gocyclo // multi-ta
 		{"mail_subject", "ALTER TABLE scheduled_tasks ADD COLUMN mail_subject TEXT NOT NULL DEFAULT ''"},
 		{"mail_body", "ALTER TABLE scheduled_tasks ADD COLUMN mail_body TEXT NOT NULL DEFAULT ''"},
 		{"mail_has_attachment", "ALTER TABLE scheduled_tasks ADD COLUMN mail_has_attachment INTEGER NOT NULL DEFAULT 0"},
+		// App-owned tasks: which hosted app created this task ("" = the user).
+		// Apps may only see and manage their own rows, and their tasks are
+		// limited to running their own script — see internal/handler/apps_task.go.
+		{"app_id", "ALTER TABLE scheduled_tasks ADD COLUMN app_id TEXT NOT NULL DEFAULT ''"},
 	} {
 		var exists int
 		_ = store.ReadDB().QueryRow("SELECT COUNT(*) FROM pragma_table_info('scheduled_tasks') WHERE name=?", col.name).Scan(&exists)

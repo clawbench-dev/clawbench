@@ -110,6 +110,9 @@ var notificationSubjects = []notificationSubject{
 	// "nobody thought about it".
 	{kind: NotificationKindForge},
 	{kind: NotificationKindUsage},
+	// 应用通知同样没有本地来源：应用的清单是文件不是表，删掉应用不等于删掉它
+	// 写过的通知（那是历史，用户可能还想看）。
+	{kind: NotificationKindApp},
 }
 
 // notificationSubjectFor looks up a kind's declaration. The second result is

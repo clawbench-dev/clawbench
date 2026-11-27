@@ -2423,6 +2423,7 @@ func TestSchema_ForwardedPortsMigration_HostColumnFromOldSchema(t *testing.T) {
 			agent_id TEXT NOT NULL,
 			prompt TEXT NOT NULL,
 			session_id TEXT DEFAULT '',
+			app_id TEXT NOT NULL DEFAULT '',
 			status TEXT DEFAULT 'active',
 			repeat_mode TEXT DEFAULT 'unlimited',
 			max_runs INTEGER DEFAULT 0,

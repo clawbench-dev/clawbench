@@ -280,22 +280,28 @@ type Config struct {
 	Summarize   SummarizeConfig   `yaml:"summarize"`    // Voice reading summary: only the summary-type selection (uses AISummary for "api")
 	Meeting     MeetingConfig     `yaml:"meeting"`      // AI 听记 / meeting minutes defaults and output limits
 	PortForward PortForwardConfig `yaml:"port_forward"` // SSH tunnel server + port forwarding configuration
-	RAG         RAGConfig         `yaml:"rag"`          // RAG history memory configuration
-	KB          KBConfig          `yaml:"kb"`           // Knowledge base (collections, file indexing, auto-inject)
-	Terminal    TerminalConfig    `yaml:"terminal"`     // Interactive web terminal configuration
-	DingTalk    DingTalkConfig    `yaml:"dingtalk"`     // DingTalk enterprise bot push notifications
-	Feishu      FeishuConfig      `yaml:"feishu"`       // Feishu (飞书) enterprise bot push notifications
-	WeChat      WeChatConfig      `yaml:"wechat"`       // Personal WeChat (iLink Bot) push credentials, obtained by QR scan
-	PushMode    string            `yaml:"push_mode"`    // Push notification mode: "native" (default), "dingtalk", "feishu", "wechat", "disabled"
-	FileSearch  FileSearchConfig  `yaml:"file_search"`  // File search configuration
-	GitHistory  GitHistoryConfig  `yaml:"git_history"`  // Git history page tuning
-	Forge       ForgeConfig       `yaml:"forge"`        // GitHub / GitLab integration (read-only issue & PR browsing)
-	Mail        MailConfig        `yaml:"mail"`         // Built-in mail client master switch
-	Tasks       TasksConfig       `yaml:"tasks"`        // Scheduled-task master switch
-	Share       ShareConfig       `yaml:"share"`        // Share-link master switch
-	Skills      SkillsConfig      `yaml:"skills"`       // Cross-agent skill discovery (native dirs + custom dirs + git repos)
-	UsageMeter  UsageMeterConfig  `yaml:"usage_meter"`  // Periodic usage budget + over-plan notification
-	Drawio      DrawioConfig      `yaml:"drawio"`       // On-demand draw.io editor (downloaded, not embedded)
+	// AppIdleStopMinutes 是托管应用"没人用多久就停掉"的分钟数。0 = 永不回收
+	// （应用会一直跑到主服务退出）。
+	//
+	// 用分钟而不是秒：这是给人调的旋钮，秒级的精度没有意义，反而让人以为
+	// 需要精细设置。想验证回收是否生效请直接跑测试，不要靠调这个值。
+	AppIdleStopMinutes int              `yaml:"app_idle_stop_minutes"`
+	RAG                RAGConfig        `yaml:"rag"`         // RAG history memory configuration
+	KB                 KBConfig         `yaml:"kb"`          // Knowledge base (collections, file indexing, auto-inject)
+	Terminal           TerminalConfig   `yaml:"terminal"`    // Interactive web terminal configuration
+	DingTalk           DingTalkConfig   `yaml:"dingtalk"`    // DingTalk enterprise bot push notifications
+	Feishu             FeishuConfig     `yaml:"feishu"`      // Feishu (飞书) enterprise bot push notifications
+	WeChat             WeChatConfig     `yaml:"wechat"`      // Personal WeChat (iLink Bot) push credentials, obtained by QR scan
+	PushMode           string           `yaml:"push_mode"`   // Push notification mode: "native" (default), "dingtalk", "feishu", "wechat", "disabled"
+	FileSearch         FileSearchConfig `yaml:"file_search"` // File search configuration
+	GitHistory         GitHistoryConfig `yaml:"git_history"` // Git history page tuning
+	Forge              ForgeConfig      `yaml:"forge"`       // GitHub / GitLab integration (read-only issue & PR browsing)
+	Mail               MailConfig       `yaml:"mail"`        // Built-in mail client master switch
+	Tasks              TasksConfig      `yaml:"tasks"`       // Scheduled-task master switch
+	Share              ShareConfig      `yaml:"share"`       // Share-link master switch
+	Skills             SkillsConfig     `yaml:"skills"`      // Cross-agent skill discovery (native dirs + custom dirs + git repos)
+	UsageMeter         UsageMeterConfig `yaml:"usage_meter"` // Periodic usage budget + over-plan notification
+	Drawio             DrawioConfig     `yaml:"drawio"`      // On-demand draw.io editor (downloaded, not embedded)
 	// MCP is the global MCP server list shared by every ACP agent. Agents only
 	// store a policy (all / none / selected), never the definitions — see
 	// internal/model/mcp.go. CLI backends ignore it: they have no mcpServers

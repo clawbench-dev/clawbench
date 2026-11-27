@@ -72,6 +72,8 @@ tags:
     description: 客户端日志回传
   - name: APK
     description: Android 安装包
+  - name: Apps
+    description: 应用托管（应用列表、起停、转发、纯前端代发）
   - name: Drawio
     description: 按需下载的 draw.io 编辑器
 
@@ -115,6 +117,374 @@ paths:
           description: 登录成功，设置会话 Cookie
         "401":
           $ref: "#/components/responses/Error"
+
+  /api/apps:
+    get:
+      tags: [Apps]
+      summary: 列出已安装的应用
+      description: 包含读不起来的应用（broken 字段给出原因），不隐藏它们。
+      operationId: appsList
+      responses:
+        "200":
+          description: 应用列表
+        "503":
+          description: 应用托管未启用
+
+  /api/apps/_share:
+    post:
+      tags: [Apps]
+      summary: 给应用 workspace 里的文件生成免登录链接
+      description: 只限应用自己的 workspace；路径跑出去一律 403。应用后端可凭应用令牌调用。
+      operationId: appsShare
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                appId:
+                  type: string
+                payload:
+                  type: object
+                  properties:
+                    path:
+                      type: string
+      responses:
+        "200":
+          description: token 与访问地址
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          description: 平台关闭了文件分享（ShareAllowFiles）
+
+  /api/apps/_script:
+    post:
+      tags: [Apps]
+      summary: 在应用 workspace 里跑一小段脚本
+      description: 工作目录钉死在应用的 workspace，超时上限两分钟，输出截断。纯前端应用返回 400。
+      operationId: appsScript
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                appId:
+                  type: string
+                payload:
+                  type: object
+                  properties:
+                    script:
+                      type: string
+                    timeoutMs:
+                      type: integer
+      responses:
+        "200":
+          description: outcome / exitCode / stdout / stderr
+        "400":
+          $ref: "#/components/responses/Error"
+
+  /api/apps/_chat/inject:
+    post:
+      tags: [Apps]
+      summary: 把一段文字放进聊天输入框
+      description: 只放进输入框，不发送；返回 sent=false。
+      operationId: appsChatInject
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                appId:
+                  type: string
+                payload:
+                  type: object
+                  properties:
+                    text:
+                      type: string
+      responses:
+        "200":
+          description: queued=true, sent=false
+        "400":
+          $ref: "#/components/responses/Error"
+
+  /api/apps/{id}:
+    delete:
+      tags: [Apps]
+      summary: 删除一个应用
+      description: 先停进程再删目录。顺序是硬性的——反过来会留下占着端口的孤儿进程。
+      operationId: appsDelete
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: 已删除
+        "400":
+          $ref: "#/components/responses/Error"
+        "503":
+          description: 应用托管未启用
+
+  /api/apps/_task:
+    post:
+      tags: [Apps]
+      summary: 应用注册一个只跑脚本的定时任务
+      description: |
+        应用自建任务有两条硬约束：只能跑脚本（提交 AI 指令会被拒），
+        只能看见和管理自己的任务（任务表按 app_id 归属）。
+        需要在清单里声明 task.write。
+      operationId: appsTaskCreate
+      responses:
+        "200":
+          description: 已创建
+        "400":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+
+  /api/apps/_task/list:
+    post:
+      tags: [Apps]
+      summary: 列出应用自己注册的定时任务
+      operationId: appsTaskList
+      responses:
+        "200":
+          description: 任务列表
+        "400":
+          $ref: "#/components/responses/Error"
+        "403":
+          description: 清单里没有声明 task.write
+
+  /api/apps/_task/delete:
+    post:
+      tags: [Apps]
+      summary: 删除应用自己注册的定时任务
+      description: 只能删自己的；别人的任务一律按不存在处理。
+      operationId: appsTaskDelete
+      responses:
+        "200":
+          description: 已删除
+        "400":
+          $ref: "#/components/responses/Error"
+        "403":
+          description: 清单里没有声明 task.write
+        "404":
+          $ref: "#/components/responses/Error"
+
+  /api/apps/_ask:
+    post:
+      tags: [Apps]
+      summary: 一次性问答（不建会话）
+      description: 应用问一句、拿回一段话。不写对话历史、不建会话，响应里 sessionCreated 恒为 false。
+      operationId: appsAsk
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                prompt:
+                  type: string
+      responses:
+        "200":
+          description: 回答
+        "400":
+          $ref: "#/components/responses/Error"
+        "413":
+          $ref: "#/components/responses/Error"
+        "500":
+          $ref: "#/components/responses/Error"
+
+  /api/apps/_notify:
+    post:
+      tags: [Apps]
+      summary: 往通知中心写一条
+      description: 只能写，不能读也不能删。同一个 eventId 重复提交只留一条。
+      operationId: appsNotify
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                title:
+                  type: string
+                body:
+                  type: string
+                eventId:
+                  type: string
+                eventType:
+                  type: string
+      responses:
+        "200":
+          description: 已写入
+        "400":
+          $ref: "#/components/responses/Error"
+        "413":
+          $ref: "#/components/responses/Error"
+
+  /api/apps/{id}/start:
+    post:
+      tags: [Apps]
+      summary: 启动一个应用
+      description: 幂等。纯前端应用没有进程，返回 400。
+      operationId: appsStart
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: 运行态
+        "400":
+          description: 应用不存在或形态不支持起停
+
+  /api/apps/{id}/stop:
+    post:
+      tags: [Apps]
+      summary: 停止一个应用
+      description: 幂等。停止时连同子进程一起结束。
+      operationId: appsStop
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: 运行态
+
+  /api/apps/{id}/status:
+    get:
+      tags: [Apps]
+      summary: 某个应用的运行态
+      operationId: appsStatus
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: 运行态
+        "404":
+          description: 应用不存在
+
+  /api/apps/{id}/invoke:
+    post:
+      tags: [Apps]
+      summary: 纯前端应用的能力代发入口
+      description: >
+        纯前端应用没有自己的进程，请求由平台以当前登录用户的身份代发。
+        能力名必须在应用清单里声明过，否则 403。
+      operationId: appsInvoke
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                capability:
+                  type: string
+                payload:
+                  type: object
+      responses:
+        "200":
+          description: 能力执行结果
+        "403":
+          description: 能力未在清单中声明
+
+  /api/apps/{id}/ui/{file}:
+    get:
+      tags: [Apps]
+      summary: 纯前端应用的页面
+      description: 只能读到该应用目录内的文件，越界返回 403。
+      operationId: appsUI
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: file
+          in: path
+          required: false
+          schema:
+            type: string
+      responses:
+        "200":
+          description: 页面内容
+        "403":
+          description: 路径越界
+
+  /api/apps/{id}/proxy/{path}:
+    get:
+      tags: [Apps]
+      summary: 转发到应用后端（GET）
+      description: >
+        带后台应用的请求统一经平台转发，平台在转发时注入作用域令牌，
+        且**不带**用户的 session cookie。应用未运行时返回 409。
+        这里的 `{path}` 代表 `/api/apps/{id}` 之后的**任意子路径**（应用原样
+        收到这一段）；写成 `proxy` 只是示例，没有专门的转发前缀。
+      operationId: appsProxyGet
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: path
+          in: path
+          required: false
+          schema:
+            type: string
+      responses:
+        "409":
+          description: 应用未运行
+        "502":
+          description: 应用没有响应
+    post:
+      tags: [Apps]
+      summary: 转发到应用后端（POST）
+      operationId: appsProxyPost
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: path
+          in: path
+          required: false
+          schema:
+            type: string
+      responses:
+        "409":
+          description: 应用未运行
+        "502":
+          description: 应用没有响应
 
   /api/health:
     get:

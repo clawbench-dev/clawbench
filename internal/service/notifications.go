@@ -77,6 +77,11 @@ const (
 	// panel. Unlike forge/meeting it carries no project: a mailbox belongs to
 	// the person, not to a repository.
 	NotificationKindMail = "mail"
+	// NotificationKindApp is one entry written by a hosted app on behalf of the
+	// user (see internal/apphost). It has no local subject row: the app owns
+	// its own domain, and the notification is only a log line the user asked
+	// the app to leave. Declared like forge/usage so it is never probed.
+	NotificationKindApp = "app"
 )
 
 // notificationRetentionDays / notificationMaxRows are the two retention caps.
@@ -147,9 +152,11 @@ type NotificationRecord struct {
 // Both are correct for a PUSH (don't notify) and wrong for a LOG (still record):
 // a user who disabled push still wants to browse what happened, and nobody
 // watching a session does not mean the event should vanish from the history.
-func StoreNotification(rec NotificationRecord) {
+// 返回值表示这次是否**真的新增了一条**。重复的 event_id 返回 false——调用方
+// 据此区分"记下了"与"早就有了"，而不是一律回报成功。
+func StoreNotification(rec NotificationRecord) bool {
 	if !store.DBReady() {
-		return
+		return false
 	}
 	if rec.EventID == "" || rec.Kind == "" {
 		// Both are structural: event_id is the dedup identity and kind drives
@@ -157,7 +164,7 @@ func StoreNotification(rec NotificationRecord) {
 		// than log something the API can never show correctly.
 		slog.Warn("notifications: refusing to store record without event_id/kind",
 			slog.String("kind", rec.Kind), slog.String("event_id", rec.EventID))
-		return
+		return false
 	}
 	// A kind nobody registered is either a typo or a writer that skipped the
 	// registry entry. Store it anyway (the log must not lose a fact), but say
@@ -168,7 +175,7 @@ func StoreNotification(rec NotificationRecord) {
 		slog.Warn("notifications: unregistered kind; client will show it as 'other'",
 			slog.String("kind", rec.Kind), slog.String("event_id", rec.EventID))
 	}
-	_, err := store.WriteExec(
+	res, err := store.WriteExec(
 		`INSERT OR IGNORE INTO notifications
 			(event_id, kind, event_type, title, body, project_id, subject_id, execution_id, agent_id, created_at)
 		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -178,7 +185,42 @@ func StoreNotification(rec NotificationRecord) {
 	)
 	if err != nil {
 		slog.Warn("notifications: store failed", "error", err, "kind", rec.Kind)
+		return false
 	}
+	// 只有真的插进去了才广播：INSERT OR IGNORE 命中已有 event_id 时影响行数是 0，
+	// 那说明这是一次重复投递，再弹一次就成了用户会抱怨的"同一个东西弹两遍"。
+	if n, _ := res.RowsAffected(); n == 0 {
+		return false
+	}
+	broadcastAppNotification(rec)
+	return true
+}
+
+// broadcastAppNotification 把一条应用写的通知推给已连接的客户端。
+//
+// 只在**应用写的**这一路广播：其它 kind（会话完成、任务、邮件）各有自己的弹窗
+// 路径，再广播一次会让它们弹两遍。应用写的通知没有"会话运行态"可跟，如果不推，
+// 用户就只能在下次打开通知中心时才知道——那样它就不算一条通知了。
+func broadcastAppNotification(rec NotificationRecord) {
+	if rec.Kind != NotificationKindApp {
+		return
+	}
+	mgr := ws.GetManager()
+	if mgr == nil {
+		return
+	}
+	mgr.BroadcastEvent(ws.ServerMessage{
+		Type:  ws.MessageTypeEvent,
+		ID:    ws.GenerateEventID(),
+		Event: "app_notification",
+		Data: map[string]any{
+			"eventId":   rec.EventID,
+			"title":     rec.Title,
+			"body":      rec.Body,
+			"eventType": rec.EventType,
+			"projectId": rec.ProjectID,
+		},
+	})
 }
 
 // NotificationFilter narrows ListNotifications. Zero values mean "no filter".

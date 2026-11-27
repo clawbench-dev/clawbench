@@ -1257,8 +1257,7 @@ func (s *Scheduler) executeTask(task *model.ScheduledTask, projectPath string, t
 			Phase:       RunningPhaseScript,
 		})
 
-		res := RunTaskScript(ctx, task.Script, projectPath, scriptTimeoutDuration(task.ScriptTimeout),
-			gateScriptInput(task, mailCtx, eventCtx))
+		res := runGateScript(ctx, task, projectPath, mailCtx, eventCtx)
 		s.runningExecutions.Delete(scriptExecID)
 		scriptRes = &res
 
@@ -1822,7 +1821,7 @@ func GetTasks(projectPath string) ([]model.ScheduledTask, error) {
 	if projectPath == "" {
 		query = `SELECT s.id, COALESCE(p.path, ''), s.name, s.cron_expr, s.agent_id, s.prompt, s.script, s.script_timeout, s.session_id,
 			s.trigger_mode, s.event_types,
-			s.mail_account_id, s.mail_folder, s.mail_from, s.mail_subject, s.mail_body, s.mail_has_attachment,
+			s.mail_account_id, s.mail_folder, s.mail_from, s.mail_subject, s.mail_body, s.mail_has_attachment, s.app_id,
 			s.status, s.repeat_mode, s.max_runs, s.last_run_at, s.next_run_at, s.run_count,
 			s.last_read_at, s.created_at, s.updated_at,
 			(SELECT COUNT(*) FROM task_executions e
@@ -1837,7 +1836,7 @@ func GetTasks(projectPath string) ([]model.ScheduledTask, error) {
 		}
 		query = `SELECT s.id, COALESCE(p.path, ''), s.name, s.cron_expr, s.agent_id, s.prompt, s.script, s.script_timeout, s.session_id,
 			s.trigger_mode, s.event_types,
-			s.mail_account_id, s.mail_folder, s.mail_from, s.mail_subject, s.mail_body, s.mail_has_attachment,
+			s.mail_account_id, s.mail_folder, s.mail_from, s.mail_subject, s.mail_body, s.mail_has_attachment, s.app_id,
 			s.status, s.repeat_mode, s.max_runs, s.last_run_at, s.next_run_at, s.run_count,
 			s.last_read_at, s.created_at, s.updated_at,
 			(SELECT COUNT(*) FROM task_executions e
@@ -1859,7 +1858,7 @@ func GetTasks(projectPath string) ([]model.ScheduledTask, error) {
 		var lastRun, nextRun, lastRead sql.NullTime
 		var hasAttachment int
 		if err := rows.Scan(&t.ID, &t.ProjectPath, &t.Name, &t.CronExpr, &t.AgentID, &t.Prompt, &t.Script, &t.ScriptTimeout, &t.SessionID, &t.TriggerMode, &t.EventTypes,
-			&t.MailAccountID, &t.MailFolder, &t.MailFrom, &t.MailSubject, &t.MailBody, &hasAttachment, &t.Status, &t.RepeatMode, &t.MaxRuns, &lastRun, &nextRun, &t.RunCount, &lastRead, &t.CreatedAt, &t.UpdatedAt, &t.UnreadCount); err != nil {
+			&t.MailAccountID, &t.MailFolder, &t.MailFrom, &t.MailSubject, &t.MailBody, &hasAttachment, &t.AppID, &t.Status, &t.RepeatMode, &t.MaxRuns, &lastRun, &nextRun, &t.RunCount, &lastRead, &t.CreatedAt, &t.UpdatedAt, &t.UnreadCount); err != nil {
 			return nil, err
 		}
 		if lastRun.Valid {
@@ -1885,7 +1884,7 @@ func GetTaskByID(id int64) (*model.ScheduledTask, error) {
 	err := store.ReadDB().QueryRow(
 		`SELECT s.id, COALESCE(p.path, ''), s.name, s.cron_expr, s.agent_id, s.prompt, s.script, s.script_timeout, s.session_id,
 		s.trigger_mode, s.event_types,
-		s.mail_account_id, s.mail_folder, s.mail_from, s.mail_subject, s.mail_body, s.mail_has_attachment,
+		s.mail_account_id, s.mail_folder, s.mail_from, s.mail_subject, s.mail_body, s.mail_has_attachment, s.app_id,
 		s.status, s.repeat_mode, s.max_runs, s.last_run_at, s.next_run_at, s.run_count,
 		s.last_read_at, s.created_at, s.updated_at,
 		(SELECT COUNT(*) FROM task_executions e
@@ -1895,7 +1894,7 @@ func GetTaskByID(id int64) (*model.ScheduledTask, error) {
 		WHERE s.id = ?`,
 		id,
 	).Scan(&t.ID, &t.ProjectPath, &t.Name, &t.CronExpr, &t.AgentID, &t.Prompt, &t.Script, &t.ScriptTimeout, &t.SessionID, &t.TriggerMode, &t.EventTypes,
-		&t.MailAccountID, &t.MailFolder, &t.MailFrom, &t.MailSubject, &t.MailBody, &hasAttachment, &t.Status, &t.RepeatMode, &t.MaxRuns, &lastRun, &nextRun, &t.RunCount, &lastRead, &t.CreatedAt, &t.UpdatedAt, &t.UnreadCount)
+		&t.MailAccountID, &t.MailFolder, &t.MailFrom, &t.MailSubject, &t.MailBody, &hasAttachment, &t.AppID, &t.Status, &t.RepeatMode, &t.MaxRuns, &lastRun, &nextRun, &t.RunCount, &lastRead, &t.CreatedAt, &t.UpdatedAt, &t.UnreadCount)
 	if err != nil {
 		return nil, err
 	}
@@ -1920,11 +1919,11 @@ func insertTask(task *model.ScheduledTask) error {
 	}
 	result, err := store.WriteExec(
 		`INSERT INTO scheduled_tasks (project_id, name, cron_expr, agent_id, prompt, script, script_timeout, session_id, trigger_mode, event_types,
-			mail_account_id, mail_folder, mail_from, mail_subject, mail_body, mail_has_attachment,
+			mail_account_id, mail_folder, mail_from, mail_subject, mail_body, mail_has_attachment, app_id,
 			status, repeat_mode, max_runs, next_run_at, run_count, created_at, updated_at)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		projectID, task.Name, task.CronExpr, task.AgentID, task.Prompt, task.Script, task.ScriptTimeout, task.SessionID, triggerModeOrDefault(task), task.EventTypes,
-		task.MailAccountID, task.MailFolder, task.MailFrom, task.MailSubject, task.MailBody, boolInt(task.MailHasAttachment),
+		task.MailAccountID, task.MailFolder, task.MailFrom, task.MailSubject, task.MailBody, boolInt(task.MailHasAttachment), task.AppID,
 		task.Status, task.RepeatMode, task.MaxRuns, task.NextRunAt, task.RunCount, task.CreatedAt, task.UpdatedAt,
 	)
 	if err != nil {
@@ -2284,4 +2283,75 @@ func withKnowledgeBaseContext(prompt, projectPath, sessionID string) (string, []
 		slog.String("session_id", sessionID),
 		slog.Int("refs", len(refs)))
 	return ctxText + "\n\n" + prompt, toAIKBRefs(refs)
+}
+
+// —— 应用自建任务的按归属查询 ——
+//
+// 托管应用可以给自己注册定时任务（见 internal/handler/apps_task.go）。这些
+// 函数让应用只能看见、只能力操作自己的那张子集：每条查询都带 app_id，不依赖
+// 调用方记得先过滤。
+//
+// 用 app_id 而不是"取全部再在 handler 里筛"：过滤写在 SQL 里，漏写的可能就
+// 只有这一处，而漏在 handler 里每加一个入口就多一次机会。
+
+// ListTasksByAppID 列出某个应用建的全部任务（含已暂停的，应用要看得到自己
+// 建了什么）。按创建时间倒序，与用户在任务面板里看到的口径一致。
+func ListTasksByAppID(appID string) ([]*model.ScheduledTask, error) {
+	if !store.DBReady() {
+		return nil, fmt.Errorf("database is not ready")
+	}
+	rows, err := store.ReadDB().Query(
+		`SELECT s.id, COALESCE(p.path, ''), s.name, s.cron_expr, s.agent_id, s.prompt, s.script, s.script_timeout,
+		        s.session_id, s.trigger_mode, s.event_types, s.app_id,
+		        s.status, s.repeat_mode, s.max_runs, s.last_run_at, s.next_run_at, s.run_count,
+		        s.created_at, s.updated_at
+		 FROM scheduled_tasks s
+		 LEFT JOIN projects p ON p.id = s.project_id
+		 WHERE s.app_id = ?
+		 ORDER BY s.created_at DESC`,
+		appID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var out []*model.ScheduledTask
+	for rows.Next() {
+		var t model.ScheduledTask
+		var lastRun, nextRun sql.NullTime
+		if err := rows.Scan(
+			&t.ID, &t.ProjectPath, &t.Name, &t.CronExpr, &t.AgentID, &t.Prompt, &t.Script, &t.ScriptTimeout,
+			&t.SessionID, &t.TriggerMode, &t.EventTypes, &t.AppID,
+			&t.Status, &t.RepeatMode, &t.MaxRuns, &lastRun, &nextRun, &t.RunCount,
+			&t.CreatedAt, &t.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		if lastRun.Valid {
+			t.LastRunAt = &lastRun.Time
+		}
+		if nextRun.Valid {
+			t.NextRunAt = &nextRun.Time
+		}
+		out = append(out, &t)
+	}
+	return out, rows.Err()
+}
+
+// TaskAppID 返回一个任务的归属应用（"" = 用户建的）。
+//
+// 任务不存在时返回错误——调用方要能把"没有这条任务"和"这条任务不属于你"分开
+// 处理（对外都报 404，但内部要知道是哪一种）。
+func TaskAppID(taskID int64) (string, error) {
+	// 数据库没起来时不能说"这个任务不存在"——那是把"暂时读不到"和"真的没有"
+	// 混为一谈，调用方会据此报一个错误的原因。返回明确的错误，让上层报 500。
+	if !store.DBReady() {
+		return "", fmt.Errorf("database is not ready")
+	}
+	var appID string
+	err := store.ReadDB().QueryRow(
+		`SELECT app_id FROM scheduled_tasks WHERE id = ?`, taskID,
+	).Scan(&appID)
+	return appID, err
 }

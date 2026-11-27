@@ -1,6 +1,8 @@
 package service
 
 import (
+	"context"
+	"errors"
 	"strconv"
 
 	"clawbench/internal/forge"
@@ -272,3 +274,48 @@ func scriptBoolFlag(v bool) string {
 	}
 	return "0"
 }
+
+// AppWorkspaceResolver returns the working directory an app-created task's
+// script must run in, or "" when the app (and therefore its workspace) is gone.
+//
+// Injected at startup instead of importing internal/apphost: the scheduler sits
+// below the app host, and a direct import would drag the whole process
+// supervisor into every task test.
+var AppWorkspaceResolver func(appID string) string
+
+// taskScriptWorkDir decides where a task's gate script runs.
+//
+// A user-created task runs in the project directory — that is the place they
+// had in mind when they wrote it. An app-created task must run in that app's own
+// workspace: the app declared "run a script", not "run a script with the whole
+// project as its working directory", and `script.run` gives it exactly the
+// workspace. Falling back to the project root when the workspace is missing
+// would hand the app a far bigger grant than it ever asked for, so "" (fail the
+// run) is the only safe answer there.
+func taskScriptWorkDir(task *model.ScheduledTask, projectPath string) string {
+	if task.AppID == "" {
+		return projectPath
+	}
+	if AppWorkspaceResolver == nil {
+		return ""
+	}
+	return AppWorkspaceResolver(task.AppID)
+}
+
+// runGateScript runs a task's gate script in the directory that task is allowed
+// to touch.
+func runGateScript(ctx context.Context, task *model.ScheduledTask, projectPath string,
+	mc *MailEventContext, ec *EventContext) ScriptResult {
+	dir := taskScriptWorkDir(task, projectPath)
+	if dir == "" {
+		return ScriptResult{
+			Outcome: ScriptFailed,
+			Stderr:  "app workspace is unavailable: the app may have been removed",
+			Err:     errAppWorkspaceUnavailable,
+		}
+	}
+	return RunTaskScript(ctx, task.Script, dir, scriptTimeoutDuration(task.ScriptTimeout),
+		gateScriptInput(task, mc, ec))
+}
+
+var errAppWorkspaceUnavailable = errors.New("app workspace is unavailable")

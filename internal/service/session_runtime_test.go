@@ -1469,6 +1469,7 @@ CREATE TABLE IF NOT EXISTS scheduled_tasks (
 	script TEXT NOT NULL DEFAULT '',
 	script_timeout INTEGER NOT NULL DEFAULT 0,
 	session_id TEXT,
+			app_id TEXT NOT NULL DEFAULT '',
 	status TEXT NOT NULL DEFAULT 'active',
 	repeat_mode TEXT NOT NULL DEFAULT 'unlimited',
 	max_runs INTEGER DEFAULT 0,

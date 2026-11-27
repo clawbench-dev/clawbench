@@ -86,6 +86,7 @@ CREATE TABLE IF NOT EXISTS scheduled_tasks (
 	mail_subject TEXT NOT NULL DEFAULT '',
 	mail_body TEXT NOT NULL DEFAULT '',
 	mail_has_attachment INTEGER NOT NULL DEFAULT 0,
+			app_id TEXT NOT NULL DEFAULT '',
 	status TEXT NOT NULL DEFAULT 'active',
 	repeat_mode TEXT NOT NULL DEFAULT 'unlimited',
 	max_runs INTEGER DEFAULT 0,

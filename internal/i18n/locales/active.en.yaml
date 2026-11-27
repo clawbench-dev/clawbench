@@ -116,6 +116,9 @@ FileNotFoundShort: File not found
 BrokenSymlink: "Broken symlink: target not found ({{.Target}})"
 DirectoryNotFound: Directory not found
 InvalidFilePath: Invalid file path
+InvalidAppID: Invalid app id
+MissingCapability: Missing capability
+InvalidJSON: Invalid JSON body
 InvalidLineRange: Invalid line range
 InvalidURLAttachment: URL attachments must be an http(s) address
 FileTooLargeOrInvalid: File too large or invalid form
