@@ -6,6 +6,7 @@ import { useVoiceInput } from '@/composables/useVoiceInput'
 import { _resetPlatformForTest, _setPlatformForTest } from '@/composables/usePlatformDetect'
 import { useToast } from '@/composables/useToast'
 import { serverConfig } from '@/composables/useSettingsConfig'
+import { setShortcutCaptureActive } from '@/utils/voiceShortcut'
 
 /**
  * The global shortcut is the whole point of this feature: F9 must reach
@@ -113,9 +114,9 @@ describe('VoiceOverlay', () => {
     mountOverlay()
     const el = field('帮我', 2)
 
-    window.dispatchEvent(new KeyboardEvent('keydown', { code: 'F9' }))
+    window.dispatchEvent(new KeyboardEvent('keydown', { code: 'F9', key: 'F9' }))
     await vi.waitFor(() => expect(useVoiceInput().state.value).toBe('recording'))
-    window.dispatchEvent(new KeyboardEvent('keyup', { code: 'F9' }))
+    window.dispatchEvent(new KeyboardEvent('keyup', { code: 'F9', key: 'F9' }))
 
     await vi.waitFor(() => expect(el.value).toBe('帮我听写'))
     expect(el.selectionStart).toBe(4)
@@ -134,7 +135,7 @@ describe('VoiceOverlay', () => {
     mountOverlay()
     const el = field('帮我')
 
-    window.dispatchEvent(new KeyboardEvent('keydown', { code: 'F9' }))
+    window.dispatchEvent(new KeyboardEvent('keydown', { code: 'F9', key: 'F9' }))
     // Focus leaves before the microphone arrives; the keyup is gone for good.
     window.dispatchEvent(new Event('blur'))
     const track = { stop: vi.fn() }
@@ -150,7 +151,7 @@ describe('VoiceOverlay', () => {
     mountOverlay()
     const el = field('帮我')
 
-    window.dispatchEvent(new KeyboardEvent('keydown', { code: 'F9' }))
+    window.dispatchEvent(new KeyboardEvent('keydown', { code: 'F9', key: 'F9' }))
     await vi.waitFor(() => expect(useVoiceInput().state.value).toBe('recording'))
     // No keyup: it would have gone to whatever window took the focus.
     window.dispatchEvent(new Event('blur'))
@@ -165,7 +166,7 @@ describe('VoiceOverlay', () => {
     mountOverlay()
     const el = field('帮我')
 
-    window.dispatchEvent(new KeyboardEvent('keydown', { code: 'F9' }))
+    window.dispatchEvent(new KeyboardEvent('keydown', { code: 'F9', key: 'F9' }))
     await vi.waitFor(() => expect(useVoiceInput().state.value).toBe('recording'))
 
     Object.defineProperty(document, 'hidden', { configurable: true, get: () => true })
@@ -185,21 +186,21 @@ describe('VoiceOverlay', () => {
     document.body.appendChild(pwd)
     pwd.focus()
 
-    window.dispatchEvent(new KeyboardEvent('keydown', { code: 'F9' }))
+    window.dispatchEvent(new KeyboardEvent('keydown', { code: 'F9', key: 'F9' }))
     await vi.waitFor(() => expect(useVoiceInput().state.value).toBe('recording'))
     // The capsule path, not a field target.
     expect(useVoiceInput().mode.value).toBe('buffer')
     expect(document.querySelector('.voice-capsule')).not.toBeNull()
-    window.dispatchEvent(new KeyboardEvent('keyup', { code: 'F9' }))
+    window.dispatchEvent(new KeyboardEvent('keyup', { code: 'F9', key: 'F9' }))
     await vi.waitFor(() => expect(useVoiceInput().state.value).toBe('idle'))
   })
 
   it('keeps the finished transcript in the capsule when nothing could take it', async () => {
     mountOverlay()
     document.body.focus()
-    window.dispatchEvent(new KeyboardEvent('keydown', { code: 'F9' }))
+    window.dispatchEvent(new KeyboardEvent('keydown', { code: 'F9', key: 'F9' }))
     await vi.waitFor(() => expect(useVoiceInput().state.value).toBe('recording'))
-    window.dispatchEvent(new KeyboardEvent('keyup', { code: 'F9' }))
+    window.dispatchEvent(new KeyboardEvent('keyup', { code: 'F9', key: 'F9' }))
 
     await vi.waitFor(() => expect(useVoiceInput().draftPending.value).toBe(true))
     const capsule = document.querySelector('.voice-capsule')
@@ -224,9 +225,9 @@ describe('VoiceOverlay', () => {
     chat.setSelectionRange(2, 2)
     chat.blur()
 
-    window.dispatchEvent(new KeyboardEvent('keydown', { code: 'F9' }))
+    window.dispatchEvent(new KeyboardEvent('keydown', { code: 'F9', key: 'F9' }))
     await vi.waitFor(() => expect(useVoiceInput().state.value).toBe('recording'))
-    window.dispatchEvent(new KeyboardEvent('keyup', { code: 'F9' }))
+    window.dispatchEvent(new KeyboardEvent('keyup', { code: 'F9', key: 'F9' }))
     await vi.waitFor(() => expect(useVoiceInput().draftPending.value).toBe(true))
 
     ;(document.querySelector('.voice-cap-btn.primary') as HTMLElement).click()
@@ -237,9 +238,9 @@ describe('VoiceOverlay', () => {
   it('drops the pending draft when discarded', async () => {
     mountOverlay()
     document.body.focus()
-    window.dispatchEvent(new KeyboardEvent('keydown', { code: 'F9' }))
+    window.dispatchEvent(new KeyboardEvent('keydown', { code: 'F9', key: 'F9' }))
     await vi.waitFor(() => expect(useVoiceInput().state.value).toBe('recording'))
-    window.dispatchEvent(new KeyboardEvent('keyup', { code: 'F9' }))
+    window.dispatchEvent(new KeyboardEvent('keyup', { code: 'F9', key: 'F9' }))
     await vi.waitFor(() => expect(useVoiceInput().draftPending.value).toBe(true))
 
     ;(document.querySelector('.voice-cap-x') as HTMLElement).click()
@@ -247,11 +248,64 @@ describe('VoiceOverlay', () => {
     expect(useVoiceInput().inputText.value).toBe('')
   })
 
+  // The setting used to be persisted but never read: with anything other than
+  // F9 the shortcut was dead (the new key was rejected as "not F9", and F9 was
+  // rejected as "not the configured value").
+  it('starts and stops on the configured shortcut instead of F9', async () => {
+    serverConfig.value = { stt: { provider: 'vllm', shortcut_key: 'Ctrl+M' } }
+    mountOverlay()
+    const el = field('帮我', 2)
+
+    window.dispatchEvent(new KeyboardEvent('keydown', { code: 'F9', key: 'F9' }))
+    await new Promise((r) => setTimeout(r, 0))
+    expect(useVoiceInput().state.value).toBe('idle')
+
+    window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyM', key: 'm', ctrlKey: true }))
+    await vi.waitFor(() => expect(useVoiceInput().state.value).toBe('recording'))
+    window.dispatchEvent(new KeyboardEvent('keyup', { code: 'KeyM', key: 'm', ctrlKey: true }))
+
+    await vi.waitFor(() => expect(el.value).toBe('帮我听写'))
+  })
+
+  it('names the configured shortcut in the capsule subtitle', async () => {
+    serverConfig.value = { stt: { provider: 'vllm', shortcut_key: 'Ctrl+M' } }
+    mountOverlay()
+    document.body.focus() // nothing writable → the capsule banner
+
+    window.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyM', key: 'm', ctrlKey: true }))
+    await vi.waitFor(() => expect(useVoiceInput().state.value).toBe('recording'))
+    await vi.waitFor(() => expect(document.querySelector('.voice-capsule')?.textContent).toContain('Release Ctrl+M to finish'))
+
+    window.dispatchEvent(new KeyboardEvent('keyup', { code: 'KeyM', key: 'm', ctrlKey: true }))
+    await vi.waitFor(() => expect(useVoiceInput().state.value).toBe('idle'))
+  })
+
+  // The settings page records the new binding with the same window-level keys.
+  // Those presses belong to the recorder: they must not start a dictation, and
+  // its Esc must not cancel a take.
+  it('stays quiet while the settings page is recording a new binding', async () => {
+    mountOverlay()
+    const el = field('帮我')
+
+    setShortcutCaptureActive(true)
+    try {
+      window.dispatchEvent(new KeyboardEvent('keydown', { code: 'F9', key: 'F9' }))
+      await new Promise((r) => setTimeout(r, 0))
+      expect(useVoiceInput().state.value).toBe('idle')
+    } finally {
+      setShortcutCaptureActive(false)
+    }
+
+    window.dispatchEvent(new KeyboardEvent('keydown', { code: 'F9', key: 'F9' }))
+    await vi.waitFor(() => expect(useVoiceInput().state.value).toBe('recording'))
+    expect(el.value).toBe('帮我')
+  })
+
   it('Esc takes the dictation back out of the field', async () => {
     mountOverlay()
     const el = field('abc', 3)
 
-    window.dispatchEvent(new KeyboardEvent('keydown', { code: 'F9' }))
+    window.dispatchEvent(new KeyboardEvent('keydown', { code: 'F9', key: 'F9' }))
     await vi.waitFor(() => expect(useVoiceInput().state.value).toBe('recording'))
     // Cancel while the engine still owns the recording: nothing is inserted
     // and the field is exactly as it was.

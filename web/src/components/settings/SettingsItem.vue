@@ -90,7 +90,7 @@
       <template v-else-if="type === 'password'">
         <span class="settings-item__value">{{ displayValue }}</span>
       </template>
-      <template v-else-if="type === 'select' || type === 'number' || type === 'text' || type === 'date' || type === 'datetime'">
+      <template v-else-if="type === 'select' || type === 'number' || type === 'text' || type === 'shortcut' || type === 'date' || type === 'datetime'">
         <ProviderIcon v-if="selectedOptionModelName" :model-name="selectedOptionModelName" :size="14" />
         <span class="settings-item__value">{{ displayValue }}</span>
       </template>
@@ -204,6 +204,26 @@
           @keydown.enter="confirmEdit"
         />
         <button class="fbtn fbtn-primary settings-item__editor-confirm" @click="confirmEdit">{{ t('common.ok') }}</button>
+      </div>
+    </template>
+    <!-- Shortcut recorder: press the combination, it is saved. Typing the
+         text by hand was the old behaviour and the reason nobody could tell
+         what syntax the field accepted. The box is readonly and captures keys
+         itself, so the browser never sees Ctrl+S / F5 as its own shortcut. -->
+    <template v-else-if="type === 'shortcut'">
+      <div class="settings-item__input-row">
+        <input
+          ref="shortcutInputRef"
+          type="text"
+          readonly
+          inputmode="none"
+          class="settings-item__text-input settings-item__shortcut-input"
+          :value="shortcutPreview || t('settings.items.sttShortcutPress')"
+          :aria-label="label"
+          @keydown="onShortcutKeydown"
+          @blur="cancelShortcutEdit"
+          @click.stop
+        />
       </div>
     </template>
     <!-- Password editor -->
@@ -398,6 +418,12 @@ import ProviderIcon from '@/components/common/ProviderIcon.vue'
 import ModelRow from '@/components/common/ModelRow.vue'
 import SearchInput from '@/components/common/SearchInput.vue'
 import { useTabDrawer } from '@/composables/useTabDrawer'
+import {
+  formatVoiceShortcut,
+  isShortcutCaptureActive,
+  setShortcutCaptureActive,
+  shortcutFromEvent,
+} from '@/utils/voiceShortcut'
 import TerminalPreviewCard from '@/components/common/TerminalPreviewCard.vue'
 import { isDarkTheme, resolveThemeId } from '@/utils/themeMeta'
 import { applyThemeWithReveal, headerThemeOrigin } from '@/utils/themeReveal'
@@ -427,7 +453,7 @@ interface Props {
    *  Always visible in the row, unlike `warning` which only shows inside the
    *  open editor. Absent means no note. */
   note?: string
-  type: 'switch' | 'select' | 'multi-select' | 'number' | 'text' | 'date' | 'datetime' | 'slider' | 'action' | 'info' | 'header' | 'password' | 'textarea'
+  type: 'switch' | 'select' | 'multi-select' | 'number' | 'text' | 'shortcut' | 'date' | 'datetime' | 'slider' | 'action' | 'info' | 'header' | 'password' | 'textarea'
   modelValue?: unknown
   options?: SelectOption[]
   /** Async filter applied to options each time the select picker opens
@@ -520,6 +546,57 @@ const emit = defineEmits<{
 const editing = ref(false)
 const editValue = ref<unknown>(null)
 const showPassword = ref(false)
+// Shortcut recorder. `shortcutPreview` shows the modifiers held so far, so
+// Ctrl+M does not look like nothing happened between the two key presses.
+const shortcutInputRef = ref<HTMLInputElement | null>(null)
+const shortcutPreview = ref('')
+/** Keys that only qualify a combination; pressing one alone records nothing. */
+const MODIFIER_KEYS = new Set(['Control', 'Shift', 'Alt', 'Meta', 'AltGraph', 'CapsLock'])
+
+watch(editing, (open) => {
+  if (props.type !== 'shortcut') return
+  setShortcutCaptureActive(open)
+  shortcutPreview.value = ''
+  if (open) void nextTick(() => shortcutInputRef.value?.focus())
+})
+
+onUnmounted(() => {
+  // Leaving the page mid-recording must not leave the overlay deaf to keys.
+  if (props.type === 'shortcut' && isShortcutCaptureActive()) setShortcutCaptureActive(false)
+})
+
+/** Save what was just pressed and close the recorder. */
+function onShortcutKeydown(e: KeyboardEvent) {
+  // Keep the browser (F5, Ctrl+S, Ctrl+W) out of it. The dictation overlay
+  // listens on window in the capture phase and therefore runs first; it stays
+  // quiet because `setShortcutCaptureActive(true)` told it to.
+  e.preventDefault()
+  e.stopImmediatePropagation()
+  if (e.key === 'Escape') {
+    cancelShortcutEdit()
+    return
+  }
+  if (MODIFIER_KEYS.has(e.key)) {
+    // Only qualifiers so far: echo them, and wait for the actual key.
+    const mods: string[] = []
+    if (e.ctrlKey) mods.push('Ctrl')
+    if (e.altKey) mods.push('Alt')
+    if (e.shiftKey) mods.push('Shift')
+    if (e.metaKey) mods.push('Meta')
+    shortcutPreview.value = mods.join('+')
+    return
+  }
+  const value = shortcutFromEvent(e)
+  if (!value) return
+  emit('update:modelValue', value)
+  editing.value = false
+  emit('editToggle', false)
+}
+
+function cancelShortcutEdit() {
+  editing.value = false
+  emit('editToggle', false)
+}
 // Draft for the split date + time editor. Kept apart from `editValue` because
 // the two inputs are edited independently: the user may change the time and
 // leave the date alone, and the emitted value is only assembled on confirm.
@@ -741,6 +818,9 @@ const displayValue = computed(() => {
     // list is one tap away, and a settings row must not grow with the selection.
     const labels = values.map(v => props.options?.find(o => o.value === v)?.label ?? String(v))
     return labels.length === 1 ? labels[0] : `${labels[0]} +${labels.length - 1}`
+  }
+  if (props.type === 'shortcut') {
+    return props.modelValue ? formatVoiceShortcut(String(props.modelValue)) : props.placeholder
   }
   if (props.modelValue !== undefined && props.modelValue !== '') {
     const v = props.displayTransform ? props.displayTransform(props.modelValue) : props.modelValue
