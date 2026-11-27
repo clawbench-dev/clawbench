@@ -54,7 +54,7 @@ func ServeAppTaskList(w http.ResponseWriter, r *http.Request) {
 		writeLocalizedErrorf(w, r, http.StatusBadRequest, "InvalidAppID")
 		return
 	}
-	if !requireAppCapability(w, r, appID, apphost.CapabilityTaskWrite) {
+	if !requireAppCapability(w, appID, apphost.CapabilityTaskWrite) {
 		return
 	}
 	serveAppTaskList(w, r, appID)
@@ -90,7 +90,7 @@ func ServeAppTaskCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// 清单里没声明 task.write 就不许建任务——白名单，不是黑名单。
-	if !requireAppCapability(w, r, appID, apphost.CapabilityTaskWrite) {
+	if !requireAppCapability(w, appID, apphost.CapabilityTaskWrite) {
 		return
 	}
 	serveAppTaskCreate(w, r, appID, req.Payload)
@@ -183,7 +183,7 @@ func ServeAppTaskDelete(w http.ResponseWriter, r *http.Request) {
 		writeLocalizedErrorf(w, r, http.StatusBadRequest, "InvalidAppID")
 		return
 	}
-	if !requireAppCapability(w, r, appID, apphost.CapabilityTaskWrite) {
+	if !requireAppCapability(w, appID, apphost.CapabilityTaskWrite) {
 		return
 	}
 	serveAppTaskDelete(w, r, appID, req.Payload)

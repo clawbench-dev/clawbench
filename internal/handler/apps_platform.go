@@ -86,7 +86,7 @@ func decodePlatformRequest(w http.ResponseWriter, r *http.Request, req *appPlatf
 //
 // 白名单，不是黑名单：没声明的一律不许。两条进门方式（浏览器登录态、应用令牌）
 // 读的是同一份清单，所以都在这里查——只查其中一条，等于给另一条留了后门。
-func requireAppCapability(w http.ResponseWriter, r *http.Request, appID, capability string) bool {
+func requireAppCapability(w http.ResponseWriter, appID, capability string) bool {
 	m, ok := appHost.Registry.Get(appID)
 	if !ok {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "app not found: " + appID})
@@ -118,7 +118,7 @@ func ServeAppShare(w http.ResponseWriter, r *http.Request) {
 	if !decodePlatformRequest(w, r, &req) {
 		return
 	}
-	if !requireAppCapability(w, r, req.AppID, apphost.CapabilityShare) {
+	if !requireAppCapability(w, req.AppID, apphost.CapabilityShare) {
 		return
 	}
 
@@ -181,7 +181,7 @@ func ServeAppScript(w http.ResponseWriter, r *http.Request) {
 	if !decodePlatformRequest(w, r, &req) {
 		return
 	}
-	if !requireAppCapability(w, r, req.AppID, apphost.CapabilityScript) {
+	if !requireAppCapability(w, req.AppID, apphost.CapabilityScript) {
 		return
 	}
 
