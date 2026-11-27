@@ -1977,6 +1977,7 @@ export default {
   },
   notifications: {
     title: 'Notification Center',
+    tabHidden: 'The notification center is hidden from the left column. Turn it back on in Feature Layout.',
     // The log has no read/unread state — it answers "what happened", not
     // "what is pending". These strings are the panel's whole vocabulary.
     projectFilter: 'Project',
@@ -3490,15 +3491,16 @@ export default {
       start: 'Start',
       stop: 'Stop',
       starting: 'Starting…',
-      tabLabel: 'App',
       broken: 'installed incorrectly',
       manageTitle: 'Manage apps',
       manageDesc: 'Apps are data you drop in, not features compiled into the program. Installing one means putting its directory in the data directory; it then shows up in the left column.',
       manageEmpty: 'No apps installed yet',
+      refresh: 'Refresh',
       remove: 'Remove',
       removeConfirm: 'Remove the app "{name}"? Its directory is deleted too, including any files it wrote.',
-      removed: 'App removed',
-      removeFailed: 'Could not remove the app',
+      removeFailed: 'Could not remove the app: {error}',
+      opFailed: 'Could not complete the action: {error}',
+      opFailedGeneric: 'unknown error',
       kindHosted: 'with a backend',
       kindFrontend: 'page only',
       stateRunning: 'running',

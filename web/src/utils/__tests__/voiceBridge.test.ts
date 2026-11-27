@@ -37,6 +37,10 @@ describe('voiceBridge', () => {
   })
   afterEach(() => {
     vi.useRealTimers()
+    // 只清 DOM 不动焦点：body 被清空后 `document.activeElement` 仍指向那个被删掉的
+    // iframe，下一条用例的 `frame.focus()` 就成了空操作，`findVoiceTarget` 永远拿不到
+    // 目标——表现为"单独跑绿、整文件跑红"的顺序依赖。
+    ;(document.activeElement as HTMLElement | null)?.blur?.()
     document.body.innerHTML = ''
   })
 
@@ -140,5 +144,112 @@ describe('voiceBridge', () => {
 
     detach()
     expect(findVoiceTarget(document)).toBeNull()
+  })
+
+  it('同一 frame 重复挂载返回同一个 detach，detach 可重复调用', () => {
+    const frame = makeFrame()
+    const detach1 = attachVoiceBridge(frame)
+    const detach2 = attachVoiceBridge(frame)
+
+    // 返回同一个函数 = 没有第二份监听器。每次 iframe 重建都多一个永不消失的
+    // 监听器，正是这里刻意要避免的。
+    expect(detach2).toBe(detach1)
+    expect(() => {
+      detach1()
+      detach1()
+    }).not.toThrow()
+
+    dispatchFrom(frame, {
+      [VOICE_BRIDGE_KEY]: 'reply',
+      focused: true,
+      value: 'x', from: 1, to: 1,
+    })
+    frame.focus()
+    expect(findVoiceTarget(document)).toBeNull()
+  })
+
+  it('子页面报 focused:false 之后，宿主不再声称自己拿着光标', () => {
+    const frame = makeFrame()
+    const detach = attachVoiceBridge(frame)
+
+    dispatchFrom(frame, {
+      [VOICE_BRIDGE_KEY]: 'reply', ok: true, focused: true, value: 'abc', from: 3, to: 3,
+    })
+    frame.focus()
+    const target = findVoiceTarget(document)
+    expect(target).not.toBeNull()
+
+    // 应用这边的输入框失焦（用户点了页面别处 / 框被收起）：它如实报 focused:false。
+    dispatchFrom(frame, {
+      [VOICE_BRIDGE_KEY]: 'reply', ok: false, focused: false, value: 'abc', from: 3, to: 3,
+    })
+
+    // 注意：`createVoiceTarget` 本身不判 `focused()`（光标可能在焦点刚离开的那一瞬
+    // 被抓到），所以这里断言的是缓存——它才是"要不要把它当目标"的判据。
+    const next = findVoiceTarget(document)
+    expect(next).not.toBeNull()
+    expect(next!.host.focused()).toBe(false)
+
+    detach()
+  })
+
+  it('畸形消息不抛异常，也不改变状态', () => {
+    const frame = makeFrame()
+    const detach = attachVoiceBridge(frame)
+
+    expect(() => {
+      dispatchFrom(frame, { [VOICE_BRIDGE_KEY]: 'reply', focused: 'yes', value: 42, from: 'a', to: {}, id: 'x' })
+      dispatchFrom(frame, { [VOICE_BRIDGE_KEY]: 'reply', id: 7 })
+      dispatchFrom(frame, null as unknown as Record<string, unknown>)
+    }).not.toThrow()
+
+    expect(findVoiceTarget(document)).toBeNull()
+    detach()
+  })
+
+  it('超时不应答：探测把状态清成非聚焦，退回胶囊', () => {
+    vi.useFakeTimers()
+    const frame = makeFrame()
+    const detach = attachVoiceBridge(frame)
+    stubWindow(frame, () => { /* 从不回应 */ })
+
+    dispatchFrom(frame, {
+      [VOICE_BRIDGE_KEY]: 'reply', focused: true, value: 'abc', from: 3, to: 3,
+    })
+    frame.focus()
+    const target = findVoiceTarget(document)
+    expect(target).not.toBeNull()
+
+    // 用户说了话：宿主会发 replace 并等回执，没人回 ⇒ 300ms 后作废。
+    target!.host.replace(3, 3, '你好')
+    vi.advanceTimersByTime(400)
+    // 微任务让 timeout 回调里的状态写回生效。
+    return Promise.resolve().then(() => {
+      expect(target!.host.focused()).toBe(false)
+      detach()
+      vi.useRealTimers()
+    })
+  })
+
+  it('宿主对象在桥卸载及目标移除后仍然不会抛', () => {
+    const frame = makeFrame()
+    const detach = attachVoiceBridge(frame)
+    dispatchFrom(frame, {
+      [VOICE_BRIDGE_KEY]: 'reply', focused: true, value: 'abc', from: 3, to: 3,
+    })
+    frame.focus()
+    const target = findVoiceTarget(document)!
+    // 桥已卸、承载它的 iframe 也从文档里拿掉了（组件卸载）：此时若还有一次迟到的
+    // 听写回调碰到这个宿主，它必须安静地失败，而不是把一个已销毁的界面炸掉。
+    detach()
+    frame.remove()
+
+    expect(() => {
+      target.host.replace(0, 3, 'x')
+      target.host.select(0, 0)
+      target.host.read()
+      target.host.range()
+    }).not.toThrow()
+    expect(target.host.alive()).toBe(false)
   })
 })

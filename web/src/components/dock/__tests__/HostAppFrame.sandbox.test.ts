@@ -27,6 +27,13 @@ describe('HostAppFrame 沙箱', () => {
     expect(iframeTag).toContain('allow-scripts')
   })
 
+  it('不允许弹窗：开了它，应用就能把 opener 交给外站页面', () => {
+    // 外站页面经 opener 发回的 postMessage，其 `source` 同样是这个 iframe 的
+    // 窗口，父侧按窗口身份认人的校验便形同虚设。
+    const iframeTag = source.slice(source.indexOf('<iframe'), source.indexOf('/>', source.indexOf('<iframe')))
+    expect(iframeTag).not.toContain('allow-popups')
+  })
+
   it('页面地址走平台转发，不直连应用端口', () => {
     expect(source).toContain('hostAppURL')
     // 应用端口只在本机，浏览器不该知道它。

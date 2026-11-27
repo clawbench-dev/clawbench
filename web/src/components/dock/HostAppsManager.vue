@@ -3,7 +3,17 @@
   <div v-if="open" class="host-apps-manager" role="dialog" :aria-label="t('hostApps.manageTitle')">
     <div class="host-apps-manager-head">
       <span class="host-apps-manager-title">{{ t('hostApps.manageTitle') }}</span>
-      <button class="host-apps-manager-close" :aria-label="t('common.close')" @click="emit('close')">×</button>
+      <div class="host-apps-manager-head-actions">
+        <!-- 在数据目录里手动换了应用（加一个、改个清单）之后，不重启也要能看见。 -->
+        <button
+          class="host-apps-manager-refresh"
+          :aria-label="t('hostApps.refresh')"
+          :title="t('hostApps.refresh')"
+          :disabled="loading"
+          @click="onRefresh"
+        >{{ t('hostApps.refresh') }}</button>
+        <button class="host-apps-manager-close" :aria-label="t('common.close')" @click="emit('close')">×</button>
+      </div>
     </div>
 
     <p class="host-apps-manager-desc">{{ t('hostApps.manageDesc') }}</p>
@@ -48,12 +58,15 @@ import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
   deleteHostApp,
+  loadHostApps,
   startHostApp,
   stopHostApp,
   useHostApps,
   type HostApp,
+  type HostAppOpResult,
 } from '@/composables/useHostApps'
 import { useDialog } from '@/composables/useDialog'
+import { useToast } from '@/composables/useToast'
 
 /**
  * 应用管理：装了什么、什么状态、坏在哪、怎么删。
@@ -69,7 +82,23 @@ const emit = defineEmits<{ (e: 'close'): void }>()
 
 const { t } = useI18n()
 const dialog = useDialog()
-const { apps, broken } = useHostApps()
+const toast = useToast()
+const { apps, broken, loading, lastError } = useHostApps()
+
+/**
+ * 失败 toast 的文案。
+ *
+ * 原因取自**这一次**操作的返回值（`useHostApps` 的结果里带回原因），不读模块级
+ * `lastError`——它是共享状态，可能已被另一次操作覆盖成 null。拿不到原因也必须有
+ * 一句说明，否则半截 "失败：" 比不弹更糟。
+ */
+function opFailedToast(error: string | null): string {
+  return t('hostApps.opFailed', { error: error || t('hostApps.opFailedGeneric') })
+}
+
+function removeFailedToast(error: string | null): string {
+  return t('hostApps.removeFailed', { error: error || t('hostApps.opFailedGeneric') })
+}
 
 /** 好的在前、坏的在后：正在用的东西排在前面。 */
 const items = computed<HostApp[]>(() => [...apps.value, ...broken.value])
@@ -88,22 +117,36 @@ function metaFor(app: HostApp): string {
   }
 }
 
-async function onStart(id: string): Promise<void> {
+async function onRefresh(): Promise<void> {
+  // 以**本次**拉取的结果为准，而不是读上一次留下的值：那会让一次成功的刷新也弹出
+  // 一条假的错误。`loadHostApps` 成功会把 `lastError` 清空、失败才写入，所以
+  // 拉完读到非空就一定是这一次的错误。
+  await loadHostApps()
+  const err = lastError.value
+  if (err) toast.show(opFailedToast(err), { type: 'error', duration: 4000 })
+}
+
+/** 起停：失败要说出来，成功后整表重拉（坏应用修好清单后状态会变）。 */
+async function runOp(fn: () => Promise<HostAppOpResult>, id: string): Promise<void> {
   busy.value = id
   try {
-    await startHostApp(id)
+    const result = await fn()
+    if (!result.runtime) {
+      toast.show(opFailedToast(result.error), { type: 'error', duration: 4000 })
+      return
+    }
+    await loadHostApps()
   } finally {
     busy.value = ''
   }
 }
 
-async function onStop(id: string): Promise<void> {
-  busy.value = id
-  try {
-    await stopHostApp(id)
-  } finally {
-    busy.value = ''
-  }
+function onStart(id: string): Promise<void> {
+  return runOp(() => startHostApp(id), id)
+}
+
+function onStop(id: string): Promise<void> {
+  return runOp(() => stopHostApp(id), id)
 }
 
 async function onDelete(id: string, name: string): Promise<void> {
@@ -115,13 +158,18 @@ async function onDelete(id: string, name: string): Promise<void> {
   if (!ok) return
   busy.value = id
   try {
-    await deleteHostApp(id)
+    const removed = await deleteHostApp(id)
+    if (!removed.ok) {
+      toast.show(removeFailedToast(removed.error), { type: 'error', duration: 4000 })
+      return
+    }
+    // 别处（另一个标签页，或清单里还有它的残留）可能让本地过滤不完整，重拉一次
+    // 才是真相；它比回写单行贵一点点，但这里是人点出来的动作，不是热路径。
+    await loadHostApps()
   } finally {
     busy.value = ''
   }
 }
-
-defineExpose({ refresh: () => items.value })
 </script>
 
 <style scoped>
@@ -146,6 +194,26 @@ defineExpose({ refresh: () => items.value })
   align-items: center;
   justify-content: space-between;
   margin-bottom: 6px;
+}
+
+.host-apps-manager-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.host-apps-manager-refresh {
+  border: 0;
+  background: transparent;
+  font: inherit;
+  font-size: 0.75rem;
+  color: var(--color-text-secondary, #666);
+  cursor: pointer;
+}
+
+.host-apps-manager-refresh:disabled {
+  cursor: default;
+  opacity: 0.6;
 }
 
 .host-apps-manager-title {

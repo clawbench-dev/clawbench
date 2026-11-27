@@ -65,6 +65,15 @@ const broken = ref<BrokenHostApp[]>([])
 const loaded = ref(false)
 const loading = ref(false)
 const lastError = ref<string | null>(null)
+/**
+ * 正在进行的那一次拉取。
+ *
+ * 并发调用共享它，而不是第二个直接 return：直接 return 时，调用方拿到的
+ * Promise 会**先于**数据落地就 resolve，界面刷新看不见变化；更糟的是只要
+ * 有一次请求挂住（断网、服务端不响应），后续每次 reload 都变成 no-op，
+ * 左栏从此永远空着。
+ */
+let inFlight: Promise<void> | null = null
 
 /**
  * 拉一次应用清单。
@@ -72,44 +81,71 @@ const lastError = ref<string | null>(null)
  * 失败不抛出：应用装不上不该让整块界面炸掉，`lastError` 让调用方决定是否
  * 显示一行提示。这与服务端"一个坏应用不拖垮整台服务器"是同一条原则。
  */
-export async function loadHostApps(): Promise<void> {
-  if (loading.value) return
-  loading.value = true
-  try {
-    const data = await apiGet<{ apps?: HostApp[] }>('/api/apps')
-    const all = data.apps ?? []
-    // 好坏分开是给界面用的，但来源只有一个数组——分开存是为了渲染时不必每次
-    // 再过滤一遍，不是为了给它们两个来源。
-    apps.value = all.filter((a) => !a.broken)
-    broken.value = all.filter((a): a is BrokenHostApp => !!a.broken)
-    lastError.value = null
-    loaded.value = true
-  } catch (err) {
-    lastError.value = err instanceof Error ? err.message : String(err)
-    appLog.w(TAG, `load failed: ${lastError.value}`)
-  } finally {
-    loading.value = false
-  }
+export function loadHostApps(): Promise<void> {
+  if (inFlight) return inFlight
+  inFlight = (async () => {
+    loading.value = true
+    try {
+      const data = await apiGet<{ apps?: HostApp[] }>('/api/apps')
+      const all = data.apps ?? []
+      // 好坏分开是给界面用的，但来源只有一个数组——分开存是为了渲染时不必每次
+      // 再过滤一遍，不是为了给它们两个来源。
+      apps.value = all.filter((a) => !a.broken)
+      broken.value = all.filter((a): a is BrokenHostApp => !!a.broken)
+      lastError.value = null
+      loaded.value = true
+    } catch (err) {
+      lastError.value = err instanceof Error ? err.message : String(err)
+      appLog.w(TAG, `load failed: ${lastError.value}`)
+    } finally {
+      loading.value = false
+      inFlight = null
+    }
+  })()
+  return inFlight
+}
+
+/**
+ * 起停的结果：成功时给运行态，失败时给原因（两者必有一个）。
+ *
+ * 原因**随结果返回**而不是只写进模块级 `lastError`：调用方是 `await` 之后立刻
+ * 拼 toast 的，模块级状态可能已经被另一次操作覆盖。
+ */
+export interface HostAppOpResult {
+  runtime: HostAppRuntime | null
+  error: string | null
 }
 
 /** 显式启动一个带后台的应用。纯前端形态会被服务端 400 拒绝。 */
-export async function startHostApp(id: string): Promise<HostAppRuntime | null> {
+export async function startHostApp(id: string): Promise<HostAppOpResult> {
   return await postRuntime(`/api/apps/${encodeURIComponent(id)}/start`)
 }
 
 /** 显式停止一个带后台的应用。 */
-export async function stopHostApp(id: string): Promise<HostAppRuntime | null> {
+export async function stopHostApp(id: string): Promise<HostAppOpResult> {
   return await postRuntime(`/api/apps/${encodeURIComponent(id)}/stop`)
 }
 
-async function postRuntime(url: string): Promise<HostAppRuntime | null> {
+/**
+ * 起停请求的共享体。
+ *
+ * 失败原因除了写进 `lastError`（给整块界面用），还**原样返回**给调用方：
+ * `lastError` 是响应式值，调用方在 `await` 之后读到的可能已经是下一次操作
+ * 覆盖过的内容，靠它拼 toast 文案并不可靠。
+ */
+async function postRuntime(url: string): Promise<HostAppOpResult> {
   try {
     const runtime = await apiPost<HostAppRuntime>(url, {})
     applyRuntime(runtime)
-    return runtime
+    lastError.value = null
+    return { runtime, error: null }
   } catch (err) {
-    appLog.w(TAG, `POST ${url} failed: ${err instanceof Error ? err.message : String(err)}`)
-    return null
+    // 调用方（管理面板）据此弹 toast：只返回 null 的话，用户点了按钮什么都没发生，
+    // 会以为按钮坏了。
+    const message = err instanceof Error ? err.message : String(err)
+    lastError.value = message
+    appLog.w(TAG, `POST ${url} failed: ${message}`)
+    return { runtime: null, error: message }
   }
 }
 
@@ -155,13 +191,14 @@ export function useHostApps() {
   }
 }
 
-/** 测试用：清空模块级状态。 */
-export function resetHostAppsForTest(): void {
+/** 清空模块级状态。切项目时必须调用：应用清单随服务端当前项目变化。 */
+export function resetHostApps(): void {
   apps.value = []
   broken.value = []
   loaded.value = false
   loading.value = false
   lastError.value = null
+  inFlight = null
 }
 
 /**
@@ -170,15 +207,18 @@ export function resetHostAppsForTest(): void {
  * 成功后本地也移掉那一行，不再整表重拉：重拉会让用户看到一个短暂的"还在"，
  * 而这次操作的语义就是"它没了"。
  */
-export async function deleteHostApp(id: string): Promise<boolean> {
+export async function deleteHostApp(id: string): Promise<{ ok: boolean; error: string | null }> {
   try {
     await apiDelete(`/api/apps/${encodeURIComponent(id)}`)
     apps.value = apps.value.filter((a) => a.id !== id)
     broken.value = broken.value.filter((a) => a.id !== id)
-    return true
+    lastError.value = null
+    return { ok: true, error: null }
   } catch (err) {
-    appLog.w(TAG, `DELETE /api/apps/${id} failed: ${err instanceof Error ? err.message : String(err)}`)
-    return false
+    const message = err instanceof Error ? err.message : String(err)
+    lastError.value = message
+    appLog.w(TAG, `DELETE /api/apps/${id} failed: ${message}`)
+    return { ok: false, error: message }
   }
 }
 

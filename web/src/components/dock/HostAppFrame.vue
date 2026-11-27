@@ -29,6 +29,10 @@
 
       allow-forms 是给应用里自己的表单用的（登录别人的服务不算：那个需要联网，
       而这里没有 allow-same-origin，跨站请求会被 CORS 挡下）。
+
+      没有 allow-popups：应用不需要开新窗口，而一旦能开，它就能把 `opener` 交给
+      一个外站页面；那个页面发回来的 postMessage，其 `source` 同样是这个 iframe
+      的窗口，父侧按窗口身份认人的校验便形同虚设。要开窗先改这条。
     -->
     <iframe
       v-else
@@ -36,7 +40,7 @@
       ref="frameRef"
       class="host-app-iframe"
       :src="src"
-      sandbox="allow-scripts allow-forms allow-popups"
+      sandbox="allow-scripts allow-forms"
       :title="app.name"
       @load="onFrameLoad"
     />
@@ -49,7 +53,7 @@ import { useI18n } from 'vue-i18n'
 import type { HostApp } from '@/composables/useHostApps'
 import { hostAppURL, isHostAppOpenable, startHostApp } from '@/composables/useHostApps'
 import { attachVoiceBridge } from '@/utils/voiceBridge'
-import { ATTACH_DRAG_MIME, readAttachDragData } from '@/utils/attachDrag'
+import { ATTACH_DRAG_MIME, attachDragTargets, readAttachDragData } from '@/utils/attachDrag'
 import { QUOTE_DRAG_MIME, readQuoteDragData } from '@/utils/quoteDrag'
 
 /**
@@ -75,7 +79,7 @@ const props = defineProps<{
 }>()
 
 const emit = defineEmits<{
-  (e: 'loaded'): void
+  /** 起停成功：外层据此重拉清单（App.vue 会把新 props 传回来重建本组件）。 */
   (e: 'runtime-changed'): void
   /** 应用请求把一段文字放进聊天输入框（不发送）。 */
   (e: 'inject-chat', text: string): void
@@ -96,7 +100,7 @@ async function onStart(): Promise<void> {
   if (busy.value) return
   busy.value = true
   try {
-    const runtime = await startHostApp(props.app.id)
+    const { runtime } = await startHostApp(props.app.id)
     if (runtime?.state === 'running') {
       reloadKey.value++
       emit('runtime-changed')
@@ -113,8 +117,12 @@ async function onStart(): Promise<void> {
  * 所以走 postMessage：应用调完 `/invoke` 的 `chat.inject` 后，把返回的文字原样
  * 推过来，这里转交给 App.vue。
  *
- * 和语音桥一样按**来源窗口 identity** 认人（沙箱 iframe 的 origin 是 "null"，
- * 不能当判据）：只有正盯着的那一个 iframe 能触发。
+ * 和语音桥一样按**来源窗口 identity** 认人。为什么不能用 `event.origin`：iframe 是
+ * 不带 `allow-same-origin` 的沙箱，它文档的 origin 是 **opaque**（序列化成字符串
+ * "null"），每个沙箱 iframe 都是 "null"，既区分不了窗口也校验不了任何东西。
+ * `event.source === frame.contentWindow` 是唯一可靠的身份判据——它由浏览器在投递
+ * 时填好，页面无法伪造。**这类校验成立的前提正是没有 allow-same-origin**：加了它，
+ * 页面就与主站同源，能读登录态、能发任意请求，这个功能的安全底线也就没了。
  */
 const HOST_APP_MESSAGE_KEY = '__clawbenchHostApp'
 
@@ -144,7 +152,6 @@ function onFrameLoad(): void {
   if (frameRef.value) {
     detachBridge = attachVoiceBridge(frameRef.value)
   }
-  emit('loaded')
 }
 
 /**
@@ -173,18 +180,28 @@ function onDrop(ev: DragEvent): void {
   const types = Array.from(dt.types ?? [])
   if (!types.includes(ATTACH_DRAG_MIME) && !types.includes(QUOTE_DRAG_MIME)) return
 
-  // 用现成的读取函数解析，而不是在这里自己 JSON.parse：那两套判定（什么样算
-  // 合法的附件、什么样算合法的引用）已经写在 attachDrag / quoteDrag 里，抄一份
-  // 就多一处会和它们不一致的规则。
-  const attach = readAttachDragData(dt)
+  // 两种格式**互斥解析**：先试引用，只有它为空才试附件。
+  //
+  // 同时读两份是错的：引用载荷的 `filePath` 是**标签**（"a1b2c3d 修了导出"），
+  // 不是路径。若一次拖拽同时带两种 MIME，两边都解析成功就会把那个标签当路径去
+  // 附件，发送时整个请求 404。引用优先，因为它是更具体的那一种。
+  //
+  // 解析一律走现成的读取函数，不在这里自己 JSON.parse：什么样算合法的附件／引用
+  // 已经写在 attachDrag / quoteDrag 里，抄一份就多一处会和它们不一致的规则。
   const quote = readQuoteDragData(dt)
+  const attach = quote ? null : readAttachDragData(dt)
   ev.preventDefault()
   ev.stopPropagation()
-  if (attach || quote) {
-    window.dispatchEvent(new CustomEvent('clawbench-host-app-drop', {
-      detail: { appId: props.app.id, attach, quote },
-    }))
-  }
+  if (!quote && !attach) return
+  window.dispatchEvent(new CustomEvent('clawbench-host-app-drop', {
+    detail: {
+      appId: props.app.id,
+      // 展开成聊天区认的目标列表：多选逐项附上，带行范围的保留范围（与
+      // `onChatColDrop` 的 `attachDragTargets` 同一套判定）。
+      attach: attach ? attachDragTargets(attach) : null,
+      quote,
+    },
+  }))
 }
 
 // 切到别处再回来时，状态可能已经在后台变了（被停掉了）。重新打开就重挂一次，

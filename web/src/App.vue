@@ -288,6 +288,7 @@
                     :app="app"
                     :active="panelIsActive(hostAppTabId(app.id))"
                     @inject-chat="onHostAppInjectChat"
+                    @runtime-changed="loadHostApps"
                   />
                 </TabPanel>
               </div>
@@ -812,7 +813,7 @@ import type { ForgeTarget } from './composables/useForgeNavigation.ts'
 import { forgeTargetItemKey } from './composables/useForge.ts'
 import { useFileUpload } from './composables/useFileUpload.ts'
 import { injectChatInput } from './utils/chatInputInjection'
-import { readAttachDragData, hasAttachDragData, attachDragTargets, type AttachDragData } from './utils/attachDrag'
+import { readAttachDragData, hasAttachDragData, attachDragTargets } from './utils/attachDrag'
 import { readQuoteDragData, hasQuoteDragData, type QuoteDragPayload } from './utils/quoteDrag'
 // Side-effect import: registers the hydrators that fill in a dragged quote's
 // content (a meeting token / a mail id carries no text). Must load before any
@@ -868,6 +869,7 @@ import {
   hostAppIdFromTabId,
   hostAppTabId,
   loadHostApps,
+  resetHostApps,
   useHostApps,
   type HostApp,
 } from './composables/useHostApps'
@@ -993,6 +995,10 @@ async function hotSwitchProject(newProjectPath: string, pendingSessionId?: strin
   resetTaskTabState()
   resetTabDrawerState()
   resetAllCrudLists()
+  // The app list is project-scoped on the server (a bad app holds the project's
+  // id). Keeping it across a switch leaves the previous project's entries in the
+  // dock until the new fetch lands — and if that fetch fails, forever.
+  resetHostApps()
   completionPopover.reset()
   // Drop the live staged input now that it is snapshotted (see above).
   leaveInputDraft(leavingSessionId)
@@ -1046,6 +1052,10 @@ async function hotSwitchProject(newProjectPath: string, pendingSessionId?: strin
   switchingProject.value = false
 
   // ── Phase 6: Background data loading — all independent, fully parallel, non-blocking ──
+  // The app list is project-scoped and was cleared in Phase 3: fetch the NEW
+  // project's list here, not only at startup, or the dock stays empty after a
+  // switch. Not awaited — a slow/failing fetch must not delay the landing.
+  void loadHostApps()
   // Pass the cross-project target so identity resolves to the session the user
   // actually clicked. Without it, initSessionFromAPI() resolves the project's
   // remembered/most-recent session and Phase 7 then switches away from it —
@@ -1249,14 +1259,18 @@ function onHostAppInjectChat(text: string): void {
 function onHostAppDragDrop(ev: Event): void {
   const detail = (ev as CustomEvent<{
     appId: string
-    attach?: AttachDragData | null
+    /** 已由 HostAppFrame 用 attachDragTargets 展开（多选逐项、带行范围的保留范围）。 */
+    attach?: { path: string; isDir: boolean; startLine?: number; endLine?: number }[] | null
     quote?: QuoteDragPayload | null
   }>).detail
   if (!detail) return
   if (detail.attach) {
-    // 多选时逐个附上；单选用它那一个。两种情况 addAttachedFile 都认得。
-    const entries = detail.attach.entries?.length ? detail.attach.entries : [detail.attach]
-    for (const entry of entries) addAttachedFile(entry.path, !!entry.isDir)
+    // 展开发生在 HostAppFrame（它持有原始 dataTransfer），这里只负责逐项落进待发送区。
+    // 不要再调一次 attachDragTargets：那会对已经展开过的数组再展开一遍，
+    // 每一项的 path/isDir 都会变成 undefined。
+    for (const t of detail.attach) {
+      addAttachedFile(t.path, t.isDir, t.startLine, t.endLine)
+    }
   }
   if (detail.quote) void stageDraggedQuote(detail.quote as unknown as QuoteData)
 }

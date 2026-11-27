@@ -215,4 +215,29 @@ describe('voiceTarget', () => {
     editor.unregister()
     expect(createVoiceTarget(editor.content)).toBeNull()
   })
+
+  it('a host that reports itself dead is not a target', () => {
+    // iframe 语音桥在嵌入页面应答过之前就是这种状态：宿主存在，但此刻够不到。
+    // 把它当目标会把听写写进一个会静默丢弃的地方——比退回胶囊更糟。
+    const container = document.createElement('div')
+    const content = document.createElement('div')
+    content.setAttribute('contenteditable', 'true')
+    container.appendChild(content)
+    document.body.appendChild(container)
+
+    let alive = false
+    registerVoiceHost(container, () => ({
+      read: () => 'abc',
+      range: () => ({ from: 3, to: 3 }),
+      focused: () => true,
+      replace: () => true,
+      select: () => {},
+      alive: () => alive,
+    }))
+
+    expect(createVoiceTarget(content)).toBeNull()
+
+    alive = true
+    expect(createVoiceTarget(content)).not.toBeNull()
+  })
 })
