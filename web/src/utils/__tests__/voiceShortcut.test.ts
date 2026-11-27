@@ -1,5 +1,10 @@
 import { describe, it, expect } from 'vitest'
-import { formatVoiceShortcut, matchesVoiceShortcut, parseVoiceShortcut } from '../voiceShortcut'
+import {
+  formatVoiceShortcut,
+  matchesVoiceShortcut,
+  parseVoiceShortcut,
+  shortcutFromEvent,
+} from '../voiceShortcut'
 
 /**
  * jsdom does not fill `code` from the constructor options reliably, so it is
@@ -86,5 +91,29 @@ describe('formatVoiceShortcut', () => {
 
   it('shows a raw unusable value as configured rather than pretending it is F9', () => {
     expect(formatVoiceShortcut('Ctrl')).toBe('Ctrl')
+  })
+})
+
+
+describe('shortcutFromEvent', () => {
+  // The settings page records the combination instead of asking for text; what
+  // it saves has to be the same thing a hand-typed value would be.
+  it('records the combination in the setting\'s own notation', () => {
+    expect(shortcutFromEvent(key({ code: 'KeyM', key: 'm', ctrlKey: true }))).toBe('Ctrl+M')
+    expect(shortcutFromEvent(key({ code: 'F9', key: 'F9' }))).toBe('F9')
+    expect(shortcutFromEvent(key({ code: 'ArrowUp', key: 'ArrowUp', shiftKey: true }))).toBe('Shift+ArrowUp')
+    expect(shortcutFromEvent(key({ code: 'Space', key: ' ', altKey: true }))).toBe('Alt+Space')
+  })
+
+  it('records nothing while only modifiers are held', () => {
+    expect(shortcutFromEvent(key({ code: 'ControlLeft', key: 'Control', ctrlKey: true }))).toBeNull()
+    expect(shortcutFromEvent(key({ code: 'ShiftLeft', key: 'Shift', shiftKey: true }))).toBeNull()
+  })
+
+  it('produces a value the matcher accepts back', () => {
+    const pressed = key({ code: 'KeyM', key: 'm', ctrlKey: true, shiftKey: true })
+    const saved = shortcutFromEvent(pressed)
+    expect(saved).toBe('Ctrl+Shift+M')
+    expect(matchesVoiceShortcut(pressed, saved)).toBe(true)
   })
 })

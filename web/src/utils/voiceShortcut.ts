@@ -116,6 +116,39 @@ export function parseVoiceShortcut(raw: string | undefined | null): VoiceShortcu
   return out
 }
 
+/**
+ * The setting a key press would produce — `Ctrl+M`, `F9`, `Ctrl+ArrowUp` —
+ * or null while only modifiers are held (the main key has not been pressed
+ * yet) or when the key cannot be bound. Used by the settings page, which
+ * records the combination instead of asking the user to type it.
+ */
+export function shortcutFromEvent(e: KeyboardEvent): string | null {
+  if (MODIFIERS[e.key.toLowerCase()]) return null
+  const key = keyOf(e)
+  if (!key) return null
+  const mods: string[] = []
+  if (e.ctrlKey) mods.push('Ctrl')
+  if (e.altKey) mods.push('Alt')
+  if (e.shiftKey) mods.push('Shift')
+  if (e.metaKey) mods.push('Meta')
+  return [...mods, key].join('+')
+}
+
+/**
+ * True while the settings page is recording a new binding. The overlay skips
+ * every key during that window: pressing Ctrl+M there to configure it must
+ * not also start a dictation, and Esc must only cancel the recording.
+ */
+let captureActive = false
+
+export function setShortcutCaptureActive(active: boolean): void {
+  captureActive = active
+}
+
+export function isShortcutCaptureActive(): boolean {
+  return captureActive
+}
+
 /** Whether a key event is exactly the configured binding (modifiers included). */
 export function matchesVoiceShortcut(e: KeyboardEvent, raw: string | undefined | null): boolean {
   const sc = activeVoiceShortcut(raw)

@@ -6,6 +6,7 @@ import { useVoiceInput } from '@/composables/useVoiceInput'
 import { _resetPlatformForTest, _setPlatformForTest } from '@/composables/usePlatformDetect'
 import { useToast } from '@/composables/useToast'
 import { serverConfig } from '@/composables/useSettingsConfig'
+import { setShortcutCaptureActive } from '@/utils/voiceShortcut'
 
 /**
  * The global shortcut is the whole point of this feature: F9 must reach
@@ -277,6 +278,27 @@ describe('VoiceOverlay', () => {
 
     window.dispatchEvent(new KeyboardEvent('keyup', { code: 'KeyM', key: 'm', ctrlKey: true }))
     await vi.waitFor(() => expect(useVoiceInput().state.value).toBe('idle'))
+  })
+
+  // The settings page records the new binding with the same window-level keys.
+  // Those presses belong to the recorder: they must not start a dictation, and
+  // its Esc must not cancel a take.
+  it('stays quiet while the settings page is recording a new binding', async () => {
+    mountOverlay()
+    const el = field('帮我')
+
+    setShortcutCaptureActive(true)
+    try {
+      window.dispatchEvent(new KeyboardEvent('keydown', { code: 'F9', key: 'F9' }))
+      await new Promise((r) => setTimeout(r, 0))
+      expect(useVoiceInput().state.value).toBe('idle')
+    } finally {
+      setShortcutCaptureActive(false)
+    }
+
+    window.dispatchEvent(new KeyboardEvent('keydown', { code: 'F9', key: 'F9' }))
+    await vi.waitFor(() => expect(useVoiceInput().state.value).toBe('recording'))
+    expect(el.value).toBe('帮我')
   })
 
   it('Esc takes the dictation back out of the field', async () => {

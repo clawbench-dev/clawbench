@@ -112,7 +112,7 @@ import { useVoiceInput } from '@/composables/useVoiceInput'
 import { usePlatformDetect } from '@/composables/usePlatformDetect'
 import { useToast } from '@/composables/useToast'
 import { createVoiceTarget, writeVoiceText } from '@/utils/voiceTarget'
-import { formatVoiceShortcut, matchesVoiceShortcut } from '@/utils/voiceShortcut'
+import { formatVoiceShortcut, isShortcutCaptureActive, matchesVoiceShortcut } from '@/utils/voiceShortcut'
 import { copyText } from '@/utils/clipboard'
 
 const { t } = useI18n()
@@ -385,6 +385,9 @@ function inTerminal(): boolean {
 }
 
 function onKeyDown(e: KeyboardEvent) {
+  // The settings page is recording a new binding: those keys belong to it, and
+  // its Esc must only cancel the recording, not a take.
+  if (isShortcutCaptureActive()) return
   if (e.key === 'Escape' && (voiceState.value === 'recording' || voiceState.value === 'transcribing')) {
     // Capture phase: cancelling a dictation must not also close the dialog the
     // user happens to be typing in.
