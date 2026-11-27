@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 )
 
@@ -84,8 +83,9 @@ func ResolveExistingPath(root, rel string) (string, error) {
 	realRoot, err := filepath.EvalSymlinks(root)
 	if err != nil {
 		// 根目录本身不可解析（还没建出来）：没有可比的真实路径，按原样放行，
-		// 后续打开会自然失败。
-		return abs, nil
+		// 后续打开会自然失败。这不是"吞掉错误"——安全检查无从进行，但也没有
+		// 可越界的链接目标。
+		return abs, nil //nolint:nilerr // see comment: nothing to compare against
 	}
 	realAbs, err := filepath.EvalSymlinks(abs)
 	if err != nil {
@@ -100,9 +100,6 @@ func ResolveExistingPath(root, rel string) (string, error) {
 	}
 	return abs, nil
 }
-
-// capabilityPattern 是能力名的形状：小写、点分段，如 "file.read"。
-var capabilityPattern = regexp.MustCompile(`^[a-z]+(\.[a-z]+)+$`)
 
 // CapabilityFileRead 等是平台对外开放的能力名。
 //

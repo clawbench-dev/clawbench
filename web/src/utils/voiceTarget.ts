@@ -187,6 +187,14 @@ export function createVoiceTarget(el: Element | null): VoiceTarget | null {
     host = registered.host
   }
 
+  // A host that reports itself dead is not a target. For a plain field this is
+  // "the element left the document"; for a registered editor it can also mean
+  // "I could not be reached right now" — the iframe bridge answers this way
+  // before the embedded page has reported in. Treating a dead host as a target
+  // sends dictation into a surface that will silently drop it, which is worse
+  // than falling back to the capsule (the text is then at least visible).
+  if (!host.alive()) return null
+
   const text = host.read()
   const { from, to } = host.range()
   const start = clamp(from, text.length)

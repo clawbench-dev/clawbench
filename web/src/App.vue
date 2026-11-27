@@ -70,6 +70,33 @@
               :suppress-badge="leftTab === tab"
               @click="handleWideDockTabClick(tab)"
             />
+            <!-- 运行期装进来的应用，排在编译期页签之后。它们是数据不是代码，
+                 所以不参与排序/预设/开关那一套——那套的管理器只认识插件。 -->
+            <HostAppTabButton
+              v-for="app in hostAppEntries"
+              :key="hostAppTabId(app.id)"
+              :tab="hostAppTabId(app.id)"
+              :title="app.name"
+              variant="wide"
+              :active="leftTab === hostAppTabId(app.id) && !leftCollapsed"
+              :bad="hostAppBadReason(app)"
+              @click="handleHostAppTabClick(app.id)"
+            />
+            <!-- 应用区的"管理"：装了哪些、为什么坏了、怎么删。只在装过东西时
+                 出现——一个都没有的人不需要这个入口。 -->
+            <button
+              v-if="hostAppEntries.length"
+              class="dock-btn host-apps-manage-btn"
+              :aria-label="t('hostApps.manageTitle')"
+              :title="t('hostApps.manageTitle')"
+              @click.stop="hostAppsManagerOpen = !hostAppsManagerOpen"
+            >
+              <Settings2 />
+            </button>
+            <HostAppsManager
+              :open="hostAppsManagerOpen"
+              @close="hostAppsManagerOpen = false"
+            />
           </div>
         </div>
 
@@ -245,6 +272,22 @@
                     :active="panelIsActive(tab)"
                     :host="dockPanelHost"
                     :extras="dockPanelExtras"
+                  />
+                </TabPanel>
+
+                <!-- 运行期应用：一个应用一个 iframe，沙箱里没有 allow-same-origin。
+                     坏的也建面板：它显示坏在哪，而不是让入口点下去没反应。 -->
+                <TabPanel
+                  v-for="app in hostAppEntries"
+                  :key="hostAppTabId(app.id)"
+                  :tabId="hostAppTabId(app.id)"
+                  :activeTab="leftPanelActive"
+                  :noHeader="true"
+                >
+                  <HostAppFrame
+                    :app="app"
+                    :active="panelIsActive(hostAppTabId(app.id))"
+                    @inject-chat="onHostAppInjectChat"
                   />
                 </TabPanel>
               </div>
@@ -550,6 +593,16 @@
               :active="activeTab === singleDirectTab"
               @click="handleInlineOverflowClick(singleDirectTab)"
             />
+            <HostAppTabButton
+              v-for="app in hostAppEntries"
+              :key="hostAppTabId(app.id)"
+              :tab="hostAppTabId(app.id)"
+              :title="app.name"
+              variant="inline"
+              :active="activeTab === hostAppTabId(app.id)"
+              :bad="hostAppBadReason(app)"
+              @click="handleHostAppTabClick(app.id)"
+            />
             <!-- Overflow button (popup has >1 items) -->
             <div v-if="showOverflowButton" class="dock-overflow-wrapper">
               <button
@@ -625,7 +678,7 @@ import { maybePromptStartupUIScale } from '@/composables/useStartupUIScalePrompt
 import { readAppliedUIScale, UI_SCALE_EVENT } from '@/utils/uiScale'
 import { useAnimatedWallpaperParams } from '@/composables/useAnimatedWallpaperParams'
 import { applyFontConfig, ensureSelectedBundledFontsLoaded } from '@/utils/fontConfig'
-import { MessageSquare, FolderOpen, MoreHorizontal, Paperclip, FileText, X, PencilLine } from 'lucide-vue-next'
+import { MessageSquare, FolderOpen, MoreHorizontal, Paperclip, FileText, X, PencilLine, Settings2 } from 'lucide-vue-next'
 import AppHeader from './components/common/AppHeader.vue'
 import TabPanel from './components/common/TabPanel.vue'
 import DockPanelHost from './components/dock/DockPanelHost.vue'
@@ -758,8 +811,9 @@ import { setPendingForgeTarget, clearPendingForgeTarget, forgeTargetFromDetail }
 import type { ForgeTarget } from './composables/useForgeNavigation.ts'
 import { forgeTargetItemKey } from './composables/useForge.ts'
 import { useFileUpload } from './composables/useFileUpload.ts'
-import { readAttachDragData, hasAttachDragData, attachDragTargets } from './utils/attachDrag'
-import { readQuoteDragData, hasQuoteDragData } from './utils/quoteDrag'
+import { injectChatInput } from './utils/chatInputInjection'
+import { readAttachDragData, hasAttachDragData, attachDragTargets, type AttachDragData } from './utils/attachDrag'
+import { readQuoteDragData, hasQuoteDragData, type QuoteDragPayload } from './utils/quoteDrag'
 // Side-effect import: registers the hydrators that fill in a dragged quote's
 // content (a meeting token / a mail id carries no text). Must load before any
 // drop can happen — importing it here, at the app's root, is what guarantees
@@ -807,6 +861,16 @@ import type {
   DockPanelHostExtras as DockPanelHostExtrasContext,
 } from './composables/dockPluginTypes'
 import DockTabButton from './components/dock/DockTabButton.vue'
+import HostAppTabButton from './components/dock/HostAppTabButton.vue'
+import HostAppFrame from './components/dock/HostAppFrame.vue'
+import HostAppsManager from './components/dock/HostAppsManager.vue'
+import {
+  hostAppIdFromTabId,
+  hostAppTabId,
+  loadHostApps,
+  useHostApps,
+  type HostApp,
+} from './composables/useHostApps'
 import 'highlight.js/styles/github.css'
 import 'highlight.js/styles/github-dark.css'
 import './assets/hljs-light-override.css'
@@ -1128,37 +1192,87 @@ const panelIsActive = (tabId: string) =>
 // gets remembered per project (see useProjectPanel.ts).
 const currentPanelTab = computed(() => (isWideScreen.value ? leftTab.value : activeTab.value))
 
+// ── 运行期应用（internal/apphost 托管）──
+// 它们是数据：用户在数据目录里放一个清单就多一个。与编译期页签共用左栏，
+// 但不属于插件注册表，所以不参与预设、排序、开关那一套。
+const { apps: hostApps, broken: brokenHostApps } = useHostApps()
+
+/** 应用管理面板是否打开。 */
+const hostAppsManagerOpen = ref(false)
+
 /**
- * Show `tab` as the active panel, routing to whichever mechanism owns it:
- * the wide-screen dock, or the narrow-mode tab. Both accept the same tab ids.
+ * 左栏要画的应用条目：好的 + 坏的。
  *
- * Idempotent, but NOT side-effect-free: `switchLeftTab` early-returns when the
- * tab is unchanged, which skips its registered `sideEffects` (reloading the file
- * list / tasks). Restoring a panel therefore does not guarantee those reloads
- * ran. That is fine only because every caller restores AFTER
- * `restoreProjectWorkspace()`, which has already loaded the target directory —
- * the reload would be a duplicate request. If the file-list load is ever moved
- * out of that restore, restore the panel first and load explicitly instead of
- * relying on this call.
+ * 坏的也要出现——用户装了一个应用、它坏了，如果它从栏里静静消失，他只会以为
+ * "没装上"，而真正该看到的是"装上了但坏了"。点进去会显示原因。
  */
+const hostAppEntries = computed<HostApp[]>(() => [...hostApps.value, ...brokenHostApps.value])
+
+/**
+ * 这个应用现在打不开的原因；能打开就是空串。
+ *
+ * 三种情况要区分：清单坏了（装的问题）、进程起不来（应用的问题）、只是没启动
+ * （正常，点一下就起）。**没启动不算"坏"**——否则每次打开面板都看到一排感叹号。
+ */
+function hostAppBadReason(app: HostApp): string {
+  if (app.broken) return app.broken
+  if (app.kind === 'hosted' && app.runtime.state === 'failed') {
+    return app.runtime.lastError || 'failed to start'
+  }
+  return ''
+}
+
+/** 点左栏应用入口：复用页签切换，两条路径一个行为。 */
+function handleHostAppTabClick(appId: string): void {
+  switchTab(hostAppTabId(appId))
+}
+
+/**
+ * 应用要求把一段文字放进聊天输入框。
+ *
+ * 走 `injectChatInput`：那条通道本来就是为"别处往输入框塞文字"准备的（早就写好了、
+ * 一直没有调用方）。**只放进去、不发送**——发送是用户的动作。
+ */
+function onHostAppInjectChat(text: string): void {
+  if (!text) return
+  injectChatInput(text)
+  // 让用户看得见"文字进了输入框"：聊天面板可能不在前台，先把它亮出来。
+  switchTab('chat')
+}
+
+/**
+ * 应用从 iframe 里拖出来的东西，落到聊天区。
+ *
+ * `HostAppFrame` 接住 drop、解析好后派发这个事件（它自己够不到聊天区的落点）。
+ * 这里只负责"落进待发送区"，和文件管理器拖过来、对象引用拖过来走同一条路。
+ */
+function onHostAppDragDrop(ev: Event): void {
+  const detail = (ev as CustomEvent<{
+    appId: string
+    attach?: AttachDragData | null
+    quote?: QuoteDragPayload | null
+  }>).detail
+  if (!detail) return
+  if (detail.attach) {
+    // 多选时逐个附上；单选用它那一个。两种情况 addAttachedFile 都认得。
+    const entries = detail.attach.entries?.length ? detail.attach.entries : [detail.attach]
+    for (const entry of entries) addAttachedFile(entry.path, !!entry.isDir)
+  }
+  if (detail.quote) void stageDraggedQuote(detail.quote as unknown as QuoteData)
+}
+
+onMounted(() => {
+  window.addEventListener('clawbench-host-app-drop', onHostAppDragDrop)
+})
+onUnmounted(() => {
+  window.removeEventListener('clawbench-host-app-drop', onHostAppDragDrop)
+})
+
 function applyPanelTab(tab: string) {
   if (isWideScreen.value) switchLeftTab(tab)
   else switchTab(tab)
 }
 
-/**
- * Restore `root`'s remembered left-panel state. The single entry point for both
- * cold start and project switch, so the two paths cannot drift.
- *
- * Only the TAB is per-project. The column's collapsed state is global (see the
- * panel-state registry), so it is neither applied nor recorded here — it is
- * read once at layout init and written by `setLeftCollapsed`.
- *
- * The tab is written back explicitly because during a switch the save watcher
- * is still suppressed — without this the first visit to a project would record
- * nothing. The write-back also normalizes the record (a remembered 'view' with
- * no surviving file is stored back as 'browse').
- */
 function applyProjectPanel(root: string) {
   const resolved = resolvePanelTab(
     loadProjectPanel(root),
@@ -1387,6 +1501,13 @@ function switchTab(tab: string, force = false) {
   // A feature whose server master switch is off is not reachable either: the
   // tab is gone from the dock AND the server refuses the work behind it.
   if (isDockTabId(tab) && featureDisabledDockTabs.value.has(tab)) return
+  // 运行期应用不是插件：它没有隐藏态、没有服务器开关、没有可用性探测。上面三条
+  // 守卫对它全是空转（isDockTabId 为 false），这里只需要确认它真的还在清单里——
+  // 用户可能在另一个标签页里删掉了它，或者清单被改坏了。
+  //
+  // 坏应用也算"在清单里"：它有自己的面板（显示坏在哪），点进去才有东西可看。
+  const hostAppId = hostAppIdFromTabId(tab)
+  if (hostAppId && !hostAppEntries.value.some((a) => a.id === hostAppId)) return
   // Opening the Issues & PRs tab does NOT clear its unread badge. Read state is
   // per item now: opening a row clears that row, and the "mark all read" button
   // clears the rest. Clearing on tab open is what made the badge number
@@ -4419,6 +4540,9 @@ onMounted(async () => {
     applyEffectiveUIScale()
     applyFontConfig()
     startDockResize()
+    // 应用清单（运行期数据）。失败不阻塞启动：拉不到就只是左栏少几项，
+    // lastError 留给将来的应用管理界面用。
+    void loadHostApps()
     welcomeOverlay.value?.show()
     checkForUpgrade()
     // After the welcome panel (see offerStartupUIScale). Never awaited: it only

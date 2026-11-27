@@ -66,7 +66,7 @@ func (t *Tokens) Issue(appID, project string) string {
 	t.mu.Unlock()
 
 	c := claims{AppID: appID, Project: project, Expiry: now.Add(TokenTTL)}
-	payload := appID + "|" + url.QueryEscape(c.Project) + "|" + strconv.FormatInt(c.Expiry.UnixNano(), 10)
+	payload := c.AppID + "|" + url.QueryEscape(c.Project) + "|" + strconv.FormatInt(c.Expiry.UnixNano(), 10)
 	return base64.RawURLEncoding.EncodeToString([]byte(payload)) + "." + t.sign(payload)
 }
 

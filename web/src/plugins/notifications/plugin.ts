@@ -34,4 +34,19 @@ export default {
   panel: {
     load: () => import('@/components/notifications/NotificationsPanelContent.vue'),
   },
+  deeplinks: [
+    {
+      event: 'clawbench-open-notifications',
+      /**
+       * 点一条应用通知横幅后切到通知中心。
+       *
+       * 应用写的通知没有"具体某一条"可跳（它不对应会话或邮件），所以只需要把
+       * 用户带到日志本身。走深链而不是让调用方直接 switchTab：页签可能被用户在
+       * 管理器里藏起来、或此刻不可用，深链那套会统一处理这些拒绝。
+       */
+      handler: (_raw, ctx) => {
+        ctx.switchTab('notifications')
+      },
+    },
+  ],
 } satisfies DockPlugin

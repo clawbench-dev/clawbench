@@ -24,16 +24,6 @@ func fakeRunning(s *Supervisor, id string, lastActive time.Time) {
 	}
 }
 
-// instanceState 读一个实例的状态（测试用，走锁）。
-func instanceState(s *Supervisor, id string) State {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if inst := s.run[id]; inst != nil {
-		return inst.state
-	}
-	return StateStopped
-}
-
 // TestReclaim_Selection 直接验证"选中谁"，不经过 Stop。
 //
 // 这条是回收逻辑的核心判据：running + 超过时限 = 该停。其余（starting、

@@ -19,8 +19,6 @@ func writeApp(t *testing.T, root, dir string, manifest string) {
 	}
 }
 
-const goodHosted = `{"id":"%s","name":"%s","kind":"hosted","command":["./run"]}`
-
 func TestRegistryReloadAndList(t *testing.T) {
 	root := t.TempDir()
 	writeApp(t, root, "beta", `{"id":"beta","name":"Beta","kind":"frontend"}`)

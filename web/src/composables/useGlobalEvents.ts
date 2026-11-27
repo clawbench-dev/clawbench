@@ -1066,6 +1066,16 @@ function showEventBrowserNotification(event: string, data: ServerEvent['data'], 
                 detail: { messageId: mailMessageId },
             }))
         }
+    } else if (event === 'app_notification') {
+        // 应用写的一条提醒（/api/apps/_notify）。标题与正文都由应用给，平台原样
+        // 显示——它不该替应用改写措辞。点它只会切到通知中心，因为应用没有
+        // "某个会话/某封邮件"可跳。
+        title = String(data.title || '')
+        alert_ = String(data.body || '')
+        if (!title) return
+        onClick = () => {
+            window.dispatchEvent(new CustomEvent('clawbench-open-notifications'))
+        }
     } else {
         return
     }
