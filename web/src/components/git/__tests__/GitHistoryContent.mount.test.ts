@@ -301,6 +301,95 @@ describe('GitHistoryContent — repository selection', () => {
     wrapper.unmount()
   })
 
+  it('resets the search and pagination state of the repository that was left', async () => {
+    routeRepos([
+      { path: '.', name: 'workspace' },
+      { path: 'apps/web', name: 'web' },
+    ])
+    const wrapper = mountActive()
+    await flushPromises()
+    const vm = wrapper.vm as any
+    vm.hasLoadedMore = true
+
+    wrapper.findComponent({ name: 'GitCommitList' }).vm.$emit('change-repo', 'apps/web')
+    await flushPromises()
+
+    // The extra pages and the query belong to the previous repository; keeping
+    // them would filter the new history down to nothing.
+    expect(vm.hasLoadedMore).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('labels a nested repository with its own branch, never the project root branch', async () => {
+    Object.assign(mockGitState, { gitBranch: 'root-branch' })
+    mockGitFetch.mockImplementation((url: string) => {
+      const ok = (body: unknown) => Promise.resolve({ ok: true, json: async () => body })
+      if (url.startsWith('/api/git/repos')) return ok({ repos: [{ path: 'apps/web', name: 'web' }] })
+      // A repository with no commits reports no current branch.
+      if (url.startsWith('/api/git/branches')) return ok({ refView: true, branches: [], currentBranch: '' })
+      if (url.startsWith('/api/git/project-history')) return ok({ isGit: true, commits: [], hasMore: false })
+      return ok({})
+    })
+
+    const wrapper = mountActive()
+    await flushPromises()
+
+    expect(wrapper.findComponent({ name: 'GitCommitList' }).props('currentBranch')).toBe('')
+    wrapper.unmount()
+  })
+
+  it('refreshes a nested repository when the tab is re-entered', async () => {
+    routeRepos([{ path: 'apps/web', name: 'web' }])
+    const wrapper = mountActive()
+    await flushPromises()
+    mockGitFetch.mockClear()
+
+    // The store only tracks the project root, so a nested repository cannot be
+    // compared against it — re-entering has to reload rather than show a list
+    // that may be stale after a commit made elsewhere.
+    await wrapper.setProps({ active: false })
+    await wrapper.setProps({ active: true })
+    await flushPromises()
+
+    const urls = mockGitFetch.mock.calls.map(c => c[0] as string)
+    expect(urls).toContain('/api/git/project-history?repo=apps%2Fweb')
+    wrapper.unmount()
+  })
+
+  it('ignores a slow branch response from the repository that was left', async () => {
+    const releases: Array<(body: unknown) => void> = []
+    mockGitFetch.mockImplementation((url: string) => {
+      const ok = (body: unknown) => Promise.resolve({ ok: true, json: async () => body })
+      if (url.startsWith('/api/git/repos')) {
+        return ok({ repos: [{ path: '.', name: 'root' }, { path: 'a', name: 'a' }, { path: 'b', name: 'b' }] })
+      }
+      if (url.startsWith('/api/git/branches')) {
+        return new Promise(resolve => {
+          releases.push(body => resolve({ ok: true, json: async () => body }))
+        })
+      }
+      return ok({})
+    })
+
+    const wrapper = mountActive()
+    await flushPromises()
+    wrapper.findComponent({ name: 'GitCommitList' }).vm.$emit('change-repo', 'a')
+    await flushPromises()
+    // The skeleton replaces the list while the new repository loads, so the
+    // wrapper has to be looked up again.
+    wrapper.findComponent({ name: 'GitCommitList' }).vm.$emit('change-repo', 'b')
+    await flushPromises()
+
+    // Answer out of order: the newest request first, then the one it replaced.
+    releases[2]?.({ currentBranch: 'b-branch', refView: true, branches: [] })
+    await flushPromises()
+    releases[1]?.({ currentBranch: 'a-branch', refView: true, branches: [] })
+    await flushPromises()
+
+    expect((wrapper.vm as any).repoCurrentBranch).toBe('b-branch')
+    wrapper.unmount()
+  })
+
   it('goes back to the project root when the root entry is picked', async () => {
     routeRepos([
       { path: '.', name: 'workspace' },

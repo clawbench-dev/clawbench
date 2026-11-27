@@ -304,6 +304,10 @@ async function onChangeRepo(path) {
   if (next === gitRepo.value) return
   gitRepo.value = next
   viewBranch.value = ''
+  // The previous repository's branch is not this one's — leaving it in place
+  // would label the branch picker with another repository's branch until the
+  // new list arrives.
+  repoCurrentBranch.value = ''
   divergence.value = emptyDivergence()
   currentView.value = 'commits'
   // Clear the previous repository's rows first: loadProjectHistory decides
@@ -312,7 +316,11 @@ async function onChangeRepo(path) {
   commits.value = []
   error.value = ''
   lastGitState.value = { branch: '', head: '', dirty: false, changeCount: 0 }
-  await Promise.all([loadBranches(), loadProjectHistory(), loadDivergence()])
+  // onRefresh (not loadProjectHistory) so the search text and the "loaded more
+  // pages" flag are reset too: they describe the repository that just left the
+  // screen, and a leftover query would filter the new repository's history
+  // down to nothing.
+  await Promise.all([onRefresh(), loadBranches(), loadDivergence()])
 }
 
 // ─── Branch view (read-only browsing of other branches) ─────────────────────
@@ -323,8 +331,10 @@ async function onChangeRepo(path) {
 const viewBranch = ref('')
 const branches = ref([])
 // The branch of the repository on screen. store.state.gitBranch describes the
-// project root, which is a different repository once a nested one is selected.
-const currentBranch = computed(() => repoCurrentBranch.value || store.state.gitBranch)
+// project root, which is a different repository once a nested one is selected,
+// so it is only used as the answer for the root itself.
+const currentBranch = computed(() =>
+  gitRepo.value ? repoCurrentBranch.value : (repoCurrentBranch.value || store.state.gitBranch))
 const isOtherBranch = computed(() => !!viewBranch.value && viewBranch.value !== currentBranch.value)
 
 /** Attach the selected repository to a /api/git/* URL. */
@@ -348,9 +358,17 @@ function toProjectPath(path) {
   return `${gitRepo.value}/${path}`
 }
 
+// Rapid repository switches must not let a slow earlier response overwrite a
+// newer one — the history and the comparison have the same guard for the same
+// reason. Without it, switching A → B quickly can end with A's branch list (and
+// A's "current branch", which drives the read-only-branch check) on screen.
+const branchSeq = createSeqGuard()
+
 async function loadBranches() {
+  const token = branchSeq.token()
   try {
-    const resp = await gitFetch(withRepo('/api/git/branches'))
+    const resp = await gitFetch(withRepo('/api/git/branches'), { signal: token.signal })
+    if (!branchSeq.isCurrent(token)) return
     if (!resp || !resp.ok) return
     const data = await resp.json()
     repoCurrentBranch.value = data.currentBranch || ''
@@ -623,11 +641,15 @@ watch(() => props.active, async (nowActive) => {
   await loadBranches()
   await loadDivergence()
   const cur = { branch: store.state.gitBranch, head: store.state.gitHead, dirty: store.state.gitDirty, changeCount: store.state.gitWorkingTreeChangeCount }
-  const changed = lastGitState.value.branch &&
+  // `store` only knows the project root. For a nested repository there is
+  // nothing to compare against, and pretending "nothing changed" would leave a
+  // list that is stale after a commit made elsewhere — so a nested repository
+  // refreshes on every re-entry (still honouring the extra-pages guard below).
+  const changed = !!gitRepo.value || (lastGitState.value.branch &&
     (cur.branch !== lastGitState.value.branch ||
      cur.head !== lastGitState.value.head ||
      cur.dirty !== lastGitState.value.dirty ||
-     cur.changeCount !== lastGitState.value.changeCount)
+     cur.changeCount !== lastGitState.value.changeCount))
   if (changed) {
     if (hasLoadedMore.value) {
       // User has extra data loaded — don't auto-refresh, just hint
