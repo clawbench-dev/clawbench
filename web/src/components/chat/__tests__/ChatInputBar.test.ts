@@ -12,6 +12,7 @@ import { nextTick, ref, defineComponent, h } from 'vue'
 import { createI18n } from 'vue-i18n'
 import ChatInputBar from '../ChatInputBar.vue'
 import ChatStopMenu from '../ChatStopMenu.vue'
+import ScheduleSendPopover from '../ScheduleSendPopover.vue'
 import { apiGet } from '@/utils/api'
 import { _setPlatformForTest, _resetPlatformForTest } from '@/composables/usePlatformDetect'
 import { localConfig } from '@/composables/useSettingsConfig'
@@ -40,6 +41,17 @@ const i18n = createI18n({
   messages: {
     en: {
       chat: {
+        schedule: {
+          buttonHint: 'Pick a time',
+          title: 'Schedule send',
+          presetHour: 'In 1 hour',
+          presetNoon: 'Today 12:30',
+          presetMorning: 'Tomorrow 9:00',
+          confirm: 'Schedule',
+          invalid: 'Invalid time',
+          inPast: 'Must be later than now',
+          tooFar: 'At most one month ahead',
+        },
         actions: {
           session: 'Sessions',
           userMsgIndex: 'Index',
@@ -4917,4 +4929,43 @@ describe('ChatInputBar', () => {
       wrapper.unmount()
     })
   })
+
+  describe('schedule send', () => {
+    it('is disabled while the composer is empty', () => {
+      const wrapper = mountBar({ currentSessionId: 's1' })
+      expect(wrapper.find('.chat-schedule-btn').attributes('disabled')).toBeDefined()
+    })
+
+    it('enables once there is text and opens the picker', async () => {
+      const wrapper = mountBar({ currentSessionId: 's1' })
+      await wrapper.find('.chat-textarea').setValue('do a review')
+
+      const btn = wrapper.find('.chat-schedule-btn')
+      expect(btn.attributes('disabled')).toBeUndefined()
+
+      await btn.trigger('click')
+      expect(wrapper.findComponent(ScheduleSendPopover).props('show')).toBe(true)
+    })
+
+    it('forwards the picked instant to the panel as schedule-send', async () => {
+      const wrapper = mountBar({ currentSessionId: 's1' })
+      await wrapper.find('.chat-textarea').setValue('do a review')
+      await wrapper.find('.chat-schedule-btn').trigger('click')
+
+      const iso = new Date(Date.now() + 60 * 60 * 1000).toISOString()
+      wrapper.findComponent(ScheduleSendPopover).vm.$emit('confirm', iso)
+      await nextTick()
+
+      expect(wrapper.emitted('schedule-send')).toEqual([[iso]])
+      // The picker closes as soon as a time is chosen; the panel owns the rest.
+      expect(wrapper.findComponent(ScheduleSendPopover).props('show')).toBe(false)
+    })
+
+    it('keeps the clock disabled when only whitespace is typed', async () => {
+      const wrapper = mountBar({ currentSessionId: 's1' })
+      await wrapper.find('.chat-textarea').setValue('   ')
+      expect(wrapper.find('.chat-schedule-btn').attributes('disabled')).toBeDefined()
+    })
+  })
+
 })

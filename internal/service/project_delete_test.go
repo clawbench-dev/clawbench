@@ -113,6 +113,10 @@ func TestDeleteProjectData_RemovesAllProjectScopedRows(t *testing.T) {
 	exec("INSERT INTO chat_history (project_id, backend, session_id, role, content) VALUES (?, 'claude', 'sess-other', 'assistant', 'keep')", otherID)
 	exec("INSERT INTO recent_projects (project_id) VALUES (?)", otherID)
 	exec("INSERT INTO session_tags (name, scope, project_id) VALUES ('other-tag', 'project', ?)", otherID)
+	// A waiting timed message: it has no foreign key to chat_sessions, so only
+	// this sweep removes it.
+	exec("INSERT INTO scheduled_messages (session_id, project_id, content, send_at) VALUES ('sess-1', ?, 'later', 0)", id)
+	exec("INSERT INTO scheduled_messages (session_id, project_id, content, send_at) VALUES ('sess-other', ?, 'keep', 0)", otherID)
 
 	require.NoError(t, DeleteProjectData(id))
 
@@ -120,7 +124,7 @@ func TestDeleteProjectData_RemovesAllProjectScopedRows(t *testing.T) {
 		"chat_sessions", "chat_history", "chat_metadata", "chat_recommendations",
 		"chat_quick_send", "queued_messages", "recent_projects", "file_shares",
 		"project_forges", "btw_questions", "session_tags", "scheduled_tasks",
-		"terminal_quick_commands",
+		"terminal_quick_commands", "scheduled_messages",
 		"live_notes", "live_notes_segments", "live_notes_chat",
 		"live_notes_files", "live_notes_screen",
 	} {

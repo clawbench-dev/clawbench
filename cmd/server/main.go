@@ -1376,6 +1376,13 @@ func main() { //nolint:gocognit,gocyclo // complex startup orchestration
 	defer scheduler.Stop()
 	service.GlobalScheduler = scheduler
 
+	// Future-dated chat messages ("send at 12:30"). Deliberately independent of
+	// the task scheduler above: it delivers through the ordinary send path, not
+	// by creating a scheduled session, and must keep running even when the task
+	// master switch is off.
+	stopScheduledMessages := service.StartScheduledMessageWorker()
+	defer stopScheduledMessages()
+
 	// Stop ACP connection pool on shutdown (kills long-lived agent processes)
 	defer ai.GetACPConnManager().StopAll()
 

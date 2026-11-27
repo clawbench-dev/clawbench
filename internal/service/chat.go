@@ -2463,7 +2463,17 @@ func ArchiveSession(projectPath, backend, sessionID string) error {
 		return idErr
 	}
 	_, err := store.WriteExec("UPDATE chat_sessions SET archived = 1, updated_at = CURRENT_TIMESTAMP WHERE project_id = ? AND id = ?", projectID, sessionID)
-	return err
+	if err != nil {
+		return err
+	}
+	// An archived conversation cannot accept new messages, so its waiting timed
+	// messages are cancelled now rather than discovered at delivery time — the
+	// user is told immediately, and un-archiving does not resurrect them.
+	if cancelErr := CancelPendingScheduledMessages(sessionID, ScheduledReasonSessionArchived); cancelErr != nil {
+		slog.Warn("archive: failed to cancel scheduled messages",
+			slog.String("session", sessionID), slog.String("error", cancelErr.Error()))
+	}
+	return nil
 }
 
 // GetSessionCount returns the number of chat sessions for a given project.
@@ -3900,6 +3910,9 @@ func HardDeleteSession(sessionID string) error {
 	_, _ = tx.Exec("DELETE FROM tts_summaries WHERE message_id IN (SELECT id FROM chat_history WHERE session_id = ?)", sessionID)
 	_, _ = tx.Exec("DELETE FROM chat_history WHERE session_id = ?", sessionID)
 	_, _ = tx.Exec("DELETE FROM task_executions WHERE session_id = ?", sessionID)
+	// Future-dated messages for a conversation that no longer exists would only
+	// fail at delivery time; drop them with the session.
+	_, _ = tx.Exec("DELETE FROM scheduled_messages WHERE session_id = ?", sessionID)
 	// Revoke the conversation share link: the frozen snapshot is a copy of the
 	// messages being deleted, so leaving it readable would defeat the deletion.
 	// (Archived sessions keep their share — their messages survive.)

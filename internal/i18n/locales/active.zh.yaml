@@ -573,3 +573,8 @@ KBReasonFileTooLarge: "文件太大（{{.MaxMB}} MB），上限 {{.LimitMB}} MB"
 KBReasonNotRegular: 只能添加文件，不能添加目录
 KBReasonUnknownFormat: 无法解析这个文件（可能已损坏或已加密）
 KBReasonPrivateAddress: 这个地址属于内网（本机、局域网或云元数据地址），不能添加
+ScheduledSendAtRequired: 请选择发送时间
+ScheduledSendAtInPast: 发送时间必须晚于当前时间
+ScheduledSendAtTooFar: 发送时间最远只能设到一个月后
+ScheduledNotFound: 这条定时消息已发出或已取消
+ScheduledSending: 这条定时消息正在发送，无法取消

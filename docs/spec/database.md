@@ -334,6 +334,30 @@ UNIQUE：`(message_id)`
 
 索引：`idx_queued_session(session_id, id)`、`idx_queued_identity UNIQUE(session_id, queue_id)`
 
+### scheduled_messages（定时消息）
+
+「到点再发」的用户消息。与 `queued_messages` 是两回事：排队消息表示「会话正忙，空下来就发」，而本表的条目等自己的 `send_at`；到点后由后台 worker 交给普通发送入口（`EnqueueAndMaybeStart`），此时才可能进入 `queued_messages`。分开存的原因正是保住排队的核心保证——若一条消息在队列里等六小时才落 `chat_history`，它的 id 会晚于之后的对话，顺序保证就破了。
+
+生命周期：`pending` → `sending`（worker 已认领，不返回给客户端）→ `sent` / `failed`；`pending` 也可 → `cancelled`。取消与投递的竞争用条件更新裁决（`WHERE status='pending'`），谁先改到行谁赢。
+
+| 列名 | 类型 | 约束 | 默认值 | 说明 |
+|---|---|---|---|---|
+| id | INTEGER | PRIMARY KEY AUTOINCREMENT | — | |
+| session_id | TEXT | NOT NULL | — | 目标会话（到点发进这里） |
+| project_id | INTEGER | NOT NULL | — | 项目 id（会话移动时同步更新） |
+| backend | TEXT | NOT NULL | `''` | 创建时的后端 |
+| content | TEXT | NOT NULL | — | 消息正文 |
+| files | TEXT | | — | 附件 JSON（`FileEntry` 数组，到点原样投递） |
+| send_at | INTEGER | NOT NULL | — | 计划发送时间（Unix 秒） |
+| status | TEXT | NOT NULL | `'pending'` | `pending` / `sending` / `sent` / `cancelled` / `failed` |
+| error | TEXT | NOT NULL | `''` | 原因码：`cancelled_by_user` / `session_missing` / `session_archived` / `expired` / `deliver_failed` |
+| created_at | INTEGER | NOT NULL | `0` | 创建时间（Unix 秒） |
+| sent_at | INTEGER | NOT NULL | `0` | 投递成功时间（Unix 秒），未成功为 0 |
+
+索引：`idx_scheduled_due(status, send_at)`、`idx_scheduled_session(session_id, status, send_at)`
+
+投递规则：会话被归档/删除时取消（不投递到不存在的会话）；比计划时间晚超过 6 小时的条目直接取消（`expired`），避免服务长时间停机后把一批「谷时」消息在峰时补发。附件在 `pending` 期间计入上传清理的引用，取消后释放。
+
 ### chat_recommendations（推荐回复）
 
 | 列名 | 类型 | 约束 | 默认值 | 说明 |

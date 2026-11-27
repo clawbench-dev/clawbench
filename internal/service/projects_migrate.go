@@ -53,6 +53,7 @@ const (
 	tableProjectForges         = "project_forges"
 	tableSessionTags           = "session_tags"
 	tableQueuedMessages        = "queued_messages"
+	tableScheduledMessages     = "scheduled_messages"
 	tableChatRecommendations   = "chat_recommendations"
 	tableBtwQuestions          = "btw_questions"
 )

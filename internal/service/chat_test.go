@@ -54,6 +54,21 @@ CREATE TABLE IF NOT EXISTS queued_messages (
 );
 CREATE INDEX IF NOT EXISTS idx_queued_session ON queued_messages(session_id, id);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_queued_identity ON queued_messages(session_id, queue_id);
+CREATE TABLE IF NOT EXISTS scheduled_messages (
+	id INTEGER PRIMARY KEY AUTOINCREMENT,
+	session_id TEXT NOT NULL,
+	project_id INTEGER NOT NULL,
+	backend TEXT NOT NULL DEFAULT '',
+	content TEXT NOT NULL,
+	files TEXT,
+	send_at INTEGER NOT NULL,
+	status TEXT NOT NULL DEFAULT 'pending',
+	error TEXT NOT NULL DEFAULT '',
+	created_at INTEGER NOT NULL DEFAULT 0,
+	sent_at INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_scheduled_due ON scheduled_messages(status, send_at);
+CREATE INDEX IF NOT EXISTS idx_scheduled_session ON scheduled_messages(session_id, status, send_at);
 CREATE TABLE IF NOT EXISTS projects (
 	id INTEGER PRIMARY KEY AUTOINCREMENT,
 	path TEXT NOT NULL,

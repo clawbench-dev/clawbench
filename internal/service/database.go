@@ -740,6 +740,39 @@ func InitDB(runFromServer ...bool) error { //nolint:gocognit,gocyclo // multi-ta
 		CREATE INDEX IF NOT EXISTS idx_queued_session ON queued_messages(session_id, id);
 		CREATE UNIQUE INDEX IF NOT EXISTS idx_queued_identity ON queued_messages(session_id, queue_id);
 
+		-- Future-dated user messages ("send this at 12:30"), kept separate from
+		-- queued_messages on purpose.
+		--
+		-- queued_messages means "the session is busy, send as soon as it frees
+		-- up"; its claim path is what guarantees chat_history id order equals
+		-- conversational order. A scheduled message instead has a send_at and its
+		-- own lifecycle, and is handed to the SAME EnqueueAndMaybeStart entry as a
+		-- manual send when its time comes — so it only ever enters queued_messages
+		-- at delivery, never before.
+		--
+		-- send_at / sent_at / created_at are Unix seconds (INTEGER), not DATETIME:
+		-- the due scan compares them with a bound integer, which cannot be thrown
+		-- off by the driver's time formatting or by a mixed-zone stored string.
+		--
+		-- status: pending → sending → sent | failed; pending → cancelled. A
+		-- conditional UPDATE (… WHERE status='pending') decides the cancel-vs-
+		-- deliver race: whoever flips the row first wins, the loser sees 0 rows.
+		CREATE TABLE IF NOT EXISTS scheduled_messages (
+			id           INTEGER PRIMARY KEY AUTOINCREMENT,
+			session_id   TEXT NOT NULL,
+			project_id   INTEGER NOT NULL,
+			backend      TEXT NOT NULL DEFAULT '',
+			content      TEXT NOT NULL,
+			files        TEXT,
+			send_at      INTEGER NOT NULL,
+			status       TEXT NOT NULL DEFAULT 'pending',
+			error        TEXT NOT NULL DEFAULT '',
+			created_at   INTEGER NOT NULL DEFAULT 0,
+			sent_at      INTEGER NOT NULL DEFAULT 0
+		);
+		CREATE INDEX IF NOT EXISTS idx_scheduled_due ON scheduled_messages(status, send_at);
+		CREATE INDEX IF NOT EXISTS idx_scheduled_session ON scheduled_messages(session_id, status, send_at);
+
 		-- Tool call detail storage (input/output split from chat_history.content for performance)
 		CREATE TABLE IF NOT EXISTS chat_tool_calls (
 			id INTEGER PRIMARY KEY AUTOINCREMENT,

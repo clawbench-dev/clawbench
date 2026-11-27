@@ -417,6 +417,32 @@ type QueuedMessage struct {
 	CreatedAt string      `json:"createdAt"`
 }
 
+// ScheduledMessage is one future-dated user message ("send this at 12:30").
+//
+// It is NOT a queued message: queued_messages means "the session is busy, send
+// as soon as it frees up". A scheduled message waits for its own sendAt and
+// then enters the ordinary send path, so the client must be able to tell the
+// two apart — hence a separate table and wire type.
+type ScheduledMessage struct {
+	ID        int64       `json:"id"`
+	SessionID string      `json:"sessionId"`
+	// SessionTitle is filled by the cross-session list so the row can name its
+	// conversation without a second request per entry.
+	SessionTitle string      `json:"sessionTitle,omitempty"`
+	ProjectID    int64       `json:"projectId,omitempty"`
+	Text         string      `json:"text"`
+	Files        []FileEntry `json:"files,omitempty"`
+	SendAt       string      `json:"sendAt"` // RFC3339, UTC
+	// Status is pending / sent / cancelled / failed. Only pending entries can be
+	// edited or cancelled; the finished ones are returned briefly so a delivery
+	// that never happened (session deleted / archived) is visible instead of
+	// vanishing silently.
+	Status    string `json:"status"`
+	Error     string `json:"error,omitempty"` // reason code for cancelled/failed
+	CreatedAt string `json:"createdAt,omitempty"`
+	SentAt    string `json:"sentAt,omitempty"`
+}
+
 // ContentBlock represents a typed block within an assistant message's content.
 // Stored as JSON in the chat_history.content column.
 type ContentBlock struct {
