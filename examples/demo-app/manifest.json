@@ -1,0 +1,19 @@
+{
+  "id": "demo-app",
+  "name": "Demo App",
+  "kind": "hosted",
+  "description": "带后台的样例应用：自己是一个 Go 服务，演示起停、端口分配与转发",
+  "command": [
+    "go",
+    "run",
+    "."
+  ],
+  "healthPath": "/healthz",
+  "capabilities": [
+    "app.self",
+    "file.read",
+    "file.write",
+    "share.link",
+    "script.run"
+  ]
+}

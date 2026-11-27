@@ -1,0 +1,158 @@
+package apphost
+
+import (
+	"fmt"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"sync"
+)
+
+// ManifestFileName 是应用目录里清单的文件名。
+const ManifestFileName = "manifest.json"
+
+// Registry 是"这台机器上有哪些应用"的唯一来源。
+//
+// 它只读盘，不管运行态——运行态在 State（见 state.go），那是另一个归属。
+// 分开的理由：清单是慢变的文件，运行态是快变的内存，混在一起会让"列表"这个
+// 只读操作也要拿运行态的锁。
+type Registry struct {
+	root string
+
+	mu   sync.RWMutex
+	apps map[string]*Manifest
+	// broken 记住哪些目录的清单读不起来。不隐藏它们：用户最需要知道的恰恰是
+	// "我装了一个应用但它坏了、坏在哪"，而不是它从列表里静静消失。
+	broken map[string]error
+}
+
+// NewRegistry 以 appsDir 为根建立注册表。目录不存在不是错误——第一次运行本来
+// 就没有应用。
+func NewRegistry(appsDir string) *Registry {
+	return &Registry{
+		root:   appsDir,
+		apps:   make(map[string]*Manifest),
+		broken: make(map[string]error),
+	}
+}
+
+// Root 返回应用根目录。
+func (r *Registry) Root() string { return r.root }
+
+// Dir 返回某个应用的目录。
+func (r *Registry) Dir(id string) string { return filepath.Join(r.root, id) }
+
+// Reload 重新扫描根目录下的所有应用。
+//
+// 单个应用出错**不会**让整个扫描失败：坏的那个进 broken，好的照常可用。这跟
+// "一个应用不能拖垮整台服务器"是同一条原则。
+func (r *Registry) Reload() error {
+	entries, err := os.ReadDir(r.root)
+	if err != nil {
+		if os.IsNotExist(err) {
+			r.mu.Lock()
+			r.apps = make(map[string]*Manifest)
+			r.broken = make(map[string]error)
+			r.mu.Unlock()
+			return nil
+		}
+		return fmt.Errorf("read apps dir: %w", err)
+	}
+
+	apps := make(map[string]*Manifest, len(entries))
+	broken := make(map[string]error)
+
+	for _, e := range entries {
+		// 只认目录。根目录里可能有人放了 README，忽略它而不是报错。
+		if !e.IsDir() {
+			continue
+		}
+		id := e.Name()
+		m, err := LoadManifest(filepath.Join(r.root, id, ManifestFileName))
+		if err != nil {
+			broken[id] = err
+			continue
+		}
+		// 目录名与清单 id 不一致：以目录名为准会让人改不清，以清单为准会让
+		// 目录名变成谎言。直接判错，要求两者一致——id 本来就是目录名。
+		if m.ID != id {
+			broken[id] = fmt.Errorf("%s: id %q does not match directory name %q", ManifestFileName, m.ID, id)
+			continue
+		}
+		apps[id] = m
+	}
+
+	r.mu.Lock()
+	r.apps = apps
+	r.broken = broken
+	r.mu.Unlock()
+
+	for id, err := range broken {
+		slog.Warn("app manifest is unusable", "app", id, "error", err)
+	}
+	return nil
+}
+
+// Get 返回一个可用应用的清单。
+func (r *Registry) Get(id string) (*Manifest, bool) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	m, ok := r.apps[id]
+	return m, ok
+}
+
+// Broken 返回读不起来的应用，键是目录名。
+func (r *Registry) Broken() map[string]error {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	out := make(map[string]error, len(r.broken))
+	for id, err := range r.broken {
+		out[id] = err
+	}
+	return out
+}
+
+// List 返回全部可用应用，按显示名排序（同名按 id，保证顺序稳定）。
+func (r *Registry) List() []*Manifest {
+	r.mu.RLock()
+	out := make([]*Manifest, 0, len(r.apps))
+	for _, m := range r.apps {
+		out = append(out, m)
+	}
+	r.mu.RUnlock()
+
+	// map 遍历顺序随机，不排序会让"应用列表"每次刷新都换位置。
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Name != out[j].Name {
+			return out[i].Name < out[j].Name
+		}
+		return out[i].ID < out[j].ID
+	})
+	return out
+}
+
+// Remove 删掉一个应用的目录。
+//
+// 调用方**必须**先把它的进程停掉：这里只动磁盘。先删目录再停进程会让进程继续
+// 跑着、占着端口，而平台再也找不到它——这正是"孤儿进程"的成因，所以不在这里
+// 顺手替调用方停，而是要求它显式做过一次。
+//
+// 只删自己根目录下的那一层：id 已经在 LoadManifest 时被限制成安全字符集，
+// 这里再确认一次解析结果确实落在根目录里——用户可以在清单里写任意 id 之前，
+// 就已经有目录名来自文件系统。
+func (r *Registry) Remove(id string) error {
+	if !idPattern.MatchString(id) {
+		return fmt.Errorf("invalid app id %q", id)
+	}
+	dir := r.Dir(id)
+	rel, err := filepath.Rel(r.root, dir)
+	if err != nil || rel == "." || strings.HasPrefix(rel, "..") {
+		return fmt.Errorf("refusing to remove %q: outside the apps root", id)
+	}
+	if err := os.RemoveAll(dir); err != nil {
+		return fmt.Errorf("remove app dir: %w", err)
+	}
+	return r.Reload()
+}
