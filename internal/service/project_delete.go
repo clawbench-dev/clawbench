@@ -73,6 +73,7 @@ var sessionLinkedDeleteTables = []string{
 	tableChatRecommendations,
 	tableQueuedMessages,
 	tableBtwQuestions,
+	tableScheduledMessages,
 }
 
 // DeleteProjectData permanently removes a project and every row scoped to it.

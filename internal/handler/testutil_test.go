@@ -130,6 +130,19 @@ func setupTestEnv(t *testing.T) (*testEnv, func()) {
 		);
 		CREATE INDEX IF NOT EXISTS idx_queued_session ON queued_messages(session_id, id);
 		CREATE UNIQUE INDEX IF NOT EXISTS idx_queued_identity ON queued_messages(session_id, queue_id);
+		CREATE TABLE IF NOT EXISTS scheduled_messages (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			session_id TEXT NOT NULL,
+			project_id INTEGER NOT NULL,
+			backend TEXT NOT NULL DEFAULT '',
+			content TEXT NOT NULL,
+			files TEXT,
+			send_at INTEGER NOT NULL,
+			status TEXT NOT NULL DEFAULT 'pending',
+			error TEXT NOT NULL DEFAULT '',
+			created_at INTEGER NOT NULL DEFAULT 0,
+			sent_at INTEGER NOT NULL DEFAULT 0
+		);
 		CREATE TABLE IF NOT EXISTS chat_sessions (
 			id TEXT PRIMARY KEY,
 			project_id INTEGER NOT NULL,

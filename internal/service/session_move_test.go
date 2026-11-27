@@ -79,6 +79,19 @@ func setupMoveTest(t *testing.T) (srcPath, dstPath string, srcID, dstID int64) {
 			session_id TEXT NOT NULL,
 			project_id INTEGER NOT NULL
 		);
+		CREATE TABLE IF NOT EXISTS scheduled_messages (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			session_id TEXT NOT NULL,
+			project_id INTEGER NOT NULL,
+			backend TEXT NOT NULL DEFAULT '',
+			content TEXT NOT NULL DEFAULT '',
+			files TEXT,
+			send_at INTEGER NOT NULL DEFAULT 0,
+			status TEXT NOT NULL DEFAULT 'pending',
+			error TEXT NOT NULL DEFAULT '',
+			created_at INTEGER NOT NULL DEFAULT 0,
+			sent_at INTEGER NOT NULL DEFAULT 0
+		);
 		CREATE TABLE IF NOT EXISTS session_tags (
 			id INTEGER PRIMARY KEY AUTOINCREMENT,
 			name TEXT NOT NULL,
@@ -135,6 +148,7 @@ func TestMoveSessionToProject_MovesSessionMessagesAndLedger(t *testing.T) {
 		"INSERT INTO queued_messages (session_id, project_id) VALUES ('s1', ?)",
 		"INSERT INTO btw_questions (session_id, project_id) VALUES ('s1', ?)",
 		"INSERT INTO chat_recommendations (session_id, project_id) VALUES ('s1', ?)",
+		"INSERT INTO scheduled_messages (session_id, project_id, content, send_at) VALUES ('s1', ?, 'later', 0)",
 	} {
 		_, err = store.WriteExec(q, srcID)
 		require.NoError(t, err)
@@ -171,6 +185,10 @@ func TestMoveSessionToProject_MovesSessionMessagesAndLedger(t *testing.T) {
 	assert.Equal(t, dstID, sessionProject)
 	assert.Equal(t, dstID, historyProject, "history queries filter on project_id too — the messages must follow")
 	assert.Equal(t, dstID, metaProject, "the usage ledger is re-attributed to the new project")
+	var scheduledProject int64
+	require.NoError(t, store.ReadDB().QueryRow(
+		"SELECT project_id FROM scheduled_messages WHERE session_id = 's1'").Scan(&scheduledProject))
+	assert.Equal(t, dstID, scheduledProject, "a waiting timed message must follow its conversation, or the old project's delete would sweep it")
 	assert.Less(t, sortOrder, 0, "a moved conversation joins the target list above its existing rows")
 
 	// A queued message materializes with the id captured at enqueue time, and

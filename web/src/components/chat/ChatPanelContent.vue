@@ -117,6 +117,14 @@
 
     <!-- Queued messages — kept OUT of the conversation list; shown and managed
          here, directly above the input. -->
+    <ScheduledMessageBar
+      :messages="scheduledPending"
+      :busy="scheduledBusy"
+      @cancel="handleScheduledCancel"
+      @reschedule="handleScheduledReschedule"
+      @open-all="scheduledDrawerOpen = true"
+    />
+
     <QueuedMessageBar
       :messages="queuedMessages"
       :midTurnSupported="midTurnSupported"
@@ -165,6 +173,7 @@
       :groupParallelDefault="props.groupParallelDefault"
       :groupMode="props.groupMode"
       @send="sendMessage"
+      @schedule-send="scheduleMessage"
       @btw="handleBtw"
       @cancel="stream.cancelStream"
       @stop-member="handleStopMember"
@@ -314,6 +323,15 @@
     :static-block-cache="render.staticBlockCache"
   />
 
+  <!-- Every conversation's timed messages, for cancelling one you scheduled
+       from a session you are no longer looking at. -->
+  <ScheduledMessagesDrawer
+    :open="scheduledDrawerOpen"
+    @close="scheduledDrawerOpen = false"
+    @jump="handleScheduledJump"
+    @changed="handleScheduledChanged"
+  />
+
   <!-- Queued-message editor: text plus attachments, saved in place. -->
   <QueuedMessageEditSheet
     :open="editEntry !== null"
@@ -342,6 +360,9 @@ import ChatInputBar from './ChatInputBar.vue'
 import ChatMessageList from './ChatMessageList.vue'
 import ChatMessageRail from './ChatMessageRail.vue'
 import QueuedMessageBar from './QueuedMessageBar.vue'
+import ScheduledMessageBar from './ScheduledMessageBar.vue'
+import ScheduledMessagesDrawer from './ScheduledMessagesDrawer.vue'
+import { useScheduledMessages } from '@/composables/useScheduledMessages'
 import RetryNotice from './RetryNotice.vue'
 import QueuedMessageEditSheet from './QueuedMessageEditSheet.vue'
 import PlanPanel from './PlanPanel.vue'
@@ -1335,6 +1356,52 @@ watch(loading, (newVal, oldVal) => {
   }
 })
 
+// ── Scheduled ("send at 12:30") messages ───────────────
+//
+// The list is per session and refreshed whenever the panel points at a new one.
+// A separate bar above the queue bar (not inside it) because the two mean
+// different things: the queue is about to run, a scheduled message may wait
+// hours.
+const {
+  pending: scheduledPending,
+  refresh: refreshScheduled,
+  cancel: cancelScheduled,
+  reschedule: rescheduleScheduled,
+} = useScheduledMessages()
+const scheduledDrawerOpen = ref(false)
+const scheduledBusy = ref(false)
+
+async function handleScheduledCancel(id) {
+  scheduledBusy.value = true
+  try {
+    const ok = await cancelScheduled(id)
+    if (ok) toast.show(t('chat.schedule.cancelled'), { type: 'info' })
+    else toast.show(t('chat.schedule.cancelFailed'), { icon: 'warning', type: 'info' })
+  } finally {
+    scheduledBusy.value = false
+  }
+}
+
+async function handleScheduledReschedule(id, sendAtISO) {
+  scheduledBusy.value = true
+  try {
+    const ok = await rescheduleScheduled(id, sendAtISO)
+    if (ok) toast.show(t('chat.schedule.rescheduled'), { type: 'info' })
+    else toast.show(t('chat.schedule.rescheduleFailed'), { icon: 'warning', type: 'info' })
+  } finally {
+    scheduledBusy.value = false
+  }
+}
+
+function handleScheduledJump(sid) {
+  scheduledDrawerOpen.value = false
+  if (sid && sid !== identity.currentSessionId.value) void identity.switchSession(sid)
+}
+
+function handleScheduledChanged(sid) {
+  if (sid === identity.currentSessionId.value) void refreshScheduled(sid)
+}
+
 // The queue panel reads from a module-level store keyed by session; point it at
 // the session this panel is showing. Immediate so a remount (project switch,
 // drawer reopen) restores the right queue without waiting for a change.
@@ -1348,6 +1415,7 @@ watch(
   () => identity.currentSessionId.value,
   (sid) => {
     setActiveQueueSession(sid || '')
+    void refreshScheduled(sid || '')
     editEntry.value = null
     editBusy.value = ''
     mergeBusy.value = false
@@ -2208,6 +2276,61 @@ function removePendingBtw(pendingId) {
 
 // Anchors must be reloaded whenever the session changes (and on first mount).
 watch(() => identity.currentSessionId.value, (sid) => { loadBtwRecords(sid) }, { immediate: true })
+
+/**
+ * Schedule the composer's current content instead of sending it.
+ *
+ * The assembly is the same as a manual send (quotes materialised into entries,
+ * @ cards serialized into the text, uploads resolved to absolute paths) — the
+ * server stores the finished payload and hands it to the ordinary send path
+ * hours later, so anything dropped here would be dropped at delivery time with
+ * no way for the user to notice.
+ */
+async function scheduleMessage(sendAtISO) {
+  const rawText = inputBarRef.value?.inputText?.trim() || ''
+
+  const quoteEntries = materializeQuotes(stagedQuotes.value)
+  const mentionText = serializeMentionCards(stagedMentions.value)
+  const inputText = mentionText
+    ? (rawText ? rawText + ' ' + mentionText : mentionText)
+    : rawText
+
+  const hasFiles = pendingFiles.value.length > 0 || attachedFiles.value.length > 0 || quoteEntries.length > 0
+  if ((!inputText && !hasFiles) || inputDisabled.value) return false
+
+  if (pendingFiles.value.some(file => file.uploading)) {
+    toast.show(t('chat.attach.uploading'), { icon: 'warning', type: 'info' })
+    return false
+  }
+
+  const sid = identity.currentSessionId.value
+  if (!sid) return false
+
+  const { allFiles, filePaths } = buildSendPayload(pendingFiles.value, [...attachedFiles.value, ...quoteEntries])
+  try {
+    await apiPost(`/api/ai/scheduled?session_id=${encodeURIComponent(sid)}`, {
+      message: inputText,
+      filePaths,
+      files: allFiles,
+      sendAt: sendAtISO,
+    })
+  } catch (err) {
+    // Nothing was cleared yet, so the user's draft is intact — they can retry
+    // or send immediately.
+    appLog.w(TAG, 'schedule failed', err)
+    toast.show(t('chat.schedule.createFailed'), { icon: 'warning', type: 'info' })
+    return false
+  }
+
+  clearAll()
+  resetQuotePin()
+  inputBarRef.value?.clearInput()
+  clearPendingFiles()
+  discardAttachmentDraft(sid)
+  toast.show(t('chat.schedule.created'), { type: 'info' })
+  await refreshScheduled(sid)
+  return true
+}
 
 async function sendMessage(text) {
     const rawText = text !== undefined ? text : (inputBarRef.value?.inputText?.trim() || '')

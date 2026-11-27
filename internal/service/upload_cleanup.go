@@ -327,7 +327,8 @@ func listProjectsForUploadCleanup() ([]uploadCleanupProject, error) {
 // carried it), queued_messages (a message typed but not yet answered — its
 // files are already on disk), and file_shares (a share link pointing at an
 // uploaded file). Missing any one of them would delete a file that is still
-// reachable.
+// reachable. A fourth, scheduled_messages, holds attachments for a message that
+// has not been sent yet (only while pending).
 //
 // The LIKE prefilter keeps this cheap on a project with a long history; the
 // parse below is what actually decides.
@@ -356,6 +357,16 @@ func referencedUploadsForProject(projectID int64, _ string) (map[string]struct{}
 			`SELECT files FROM queued_messages
 			  WHERE project_id = ? AND files IS NOT NULL
 			    AND files LIKE ?`,
+			[]any{projectID, like},
+		},
+		{
+			// A scheduled message's attachments sit on disk from the moment it is
+			// created, possibly for weeks. Only pending rows count as references:
+			// once delivered the files live in chat_history, and once cancelled
+			// they are free to be swept.
+			`SELECT files FROM scheduled_messages
+			  WHERE project_id = ? AND status = 'pending'
+			    AND files IS NOT NULL AND files LIKE ?`,
 			[]any{projectID, like},
 		},
 		{

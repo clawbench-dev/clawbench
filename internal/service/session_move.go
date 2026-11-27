@@ -321,7 +321,7 @@ func moveSessionRowsTx(tx *sql.Tx, sessionIDs []string, targetProjectID int64) e
 		// behind would strand that message under the old project (invisible in the
 		// moved conversation). /btw records render their stored project path, and
 		// recommendations are written with the project that produced them.
-		for _, table := range []string{tableQueuedMessages, tableBtwQuestions, tableChatRecommendations} {
+		for _, table := range []string{tableQueuedMessages, tableBtwQuestions, tableChatRecommendations, tableScheduledMessages} {
 			if _, err := tx.ExecContext(context.Background(),
 				"UPDATE "+table+" SET project_id = ? WHERE session_id = ?",
 				targetProjectID, sessionID,

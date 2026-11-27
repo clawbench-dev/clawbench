@@ -291,6 +291,12 @@ CREATE TABLE IF NOT EXISTS file_shares (
 	path TEXT NOT NULL,
 	project_id INTEGER NOT NULL DEFAULT 0
 );
+CREATE TABLE IF NOT EXISTS scheduled_messages (
+	id INTEGER PRIMARY KEY AUTOINCREMENT,
+	project_id INTEGER NOT NULL,
+	files TEXT,
+	status TEXT NOT NULL DEFAULT 'pending'
+);
 `
 
 func setupReferencedUploadsDB(t *testing.T) *sql.DB {
@@ -324,15 +330,22 @@ func TestReferencedUploadsForProject_CollectsAllThreeTables(t *testing.T) {
 	_, err = db.Exec(`INSERT INTO file_shares (token, path, project_id) VALUES
 		('t1', '/p/.clawbench/uploads/shared.png', 1)`)
 	require.NoError(t, err)
+	// A timed message's attachment is on disk from the moment it is created,
+	// possibly for weeks. Pending protects it; a cancelled entry does not.
+	_, err = db.Exec(`INSERT INTO scheduled_messages (project_id, files, status) VALUES
+		(1, '[{"path":".clawbench/uploads/scheduled.png","isDir":false}]', 'pending'),
+		(1, '[{"path":".clawbench/uploads/dropped.png","isDir":false}]', 'cancelled')`)
+	require.NoError(t, err)
 
 	refs, err := referencedUploadsForProject(1, "/p")
 	require.NoError(t, err)
 
 	assert.Equal(t, map[string]struct{}{
-		"history.png": {},
-		"queued.png":  {},
-		"shared.png":  {},
-	}, refs, "chat_history, queued_messages and file_shares must all protect their uploads")
+		"history.png":   {},
+		"queued.png":    {},
+		"shared.png":    {},
+		"scheduled.png": {},
+	}, refs, "chat_history, queued_messages, file_shares and PENDING scheduled messages must protect their uploads")
 }
 
 func TestReferencedUploadsForProject_IgnoresOtherProjects(t *testing.T) {

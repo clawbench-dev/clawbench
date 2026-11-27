@@ -591,3 +591,8 @@ KBReasonFileTooLarge: "The file is too large ({{.MaxMB}} MB); the limit is {{.Li
 KBReasonNotRegular: Only files can be added, not directories
 KBReasonUnknownFormat: Could not parse this file (it may be damaged or encrypted)
 KBReasonPrivateAddress: This address is on a private network (loopback, LAN or metadata service) and cannot be added
+ScheduledSendAtRequired: Pick a send time
+ScheduledSendAtInPast: The send time must be later than now
+ScheduledSendAtTooFar: The send time can be at most one month ahead
+ScheduledNotFound: This scheduled message was already sent or cancelled
+ScheduledSending: This scheduled message is being sent right now and cannot be cancelled

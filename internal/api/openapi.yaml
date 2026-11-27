@@ -36,6 +36,8 @@ tags:
     description: 会话生命周期
   - name: Queue
     description: 排队消息
+  - name: Scheduled
+    description: 定时发送（到点自动发进会话的消息）
   - name: Events
     description: 事件推送与离线补偿
   - name: Git
@@ -3498,6 +3500,173 @@ paths:
           $ref: "#/components/responses/Error"
         "404":
           $ref: "#/components/responses/Error"
+
+  /api/ai/scheduled:
+    get:
+      tags: [Scheduled]
+      summary: 列出定时消息
+      description: |
+        返回尚未发送的定时消息（`scheduled_messages` 表，`status = pending`），
+        以及最近 7 天内已结束的条目（已发送 / 已取消 / 发送失败），供前端提示
+        「这条没有发出去」而不是让它静默消失。
+
+        按 `session_id` 查询时返回该会话的条目；带 `all=1` 时返回整个项目的条目
+        （跨会话视图，条目带 `sessionTitle`）。
+
+        定时消息**不是**排队消息：排队消息表示「会话正忙，空下来就发」，本接口表示
+        「等到指定时间再发」。到点后由服务端投递到普通发送路径，行为与手动发送一致。
+      operationId: scheduledList
+      parameters:
+        - name: session_id
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: all
+          in: query
+          required: false
+          description: 传 `1` 返回整个项目的定时消息（跨会话）。
+          schema:
+            type: string
+      responses:
+        "200":
+          description: |
+            定时消息列表，`{"items": [...]}`。`status` 为 `pending` / `sent` /
+            `cancelled` / `failed`；非 pending 条目的 `error` 是原因码
+            （`cancelled_by_user` / `session_missing` / `session_archived` /
+            `expired` / `deliver_failed`）。
+        "400":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+    post:
+      tags: [Scheduled]
+      summary: 定时发送一条消息
+      description: |
+        把一条消息存为待发送，到 `sendAt` 时自动发进 `session_id` 指定的会话。
+
+        附件与排队/发送接口走同一套校验（路径必须存在于项目内、`quote`/`url` 条目
+        不做路径解析），因此到点投递时无需重新解析。`sendAt` 必须晚于当前时间
+        （允许一分钟内的时钟误差），最远一个月。
+
+        创建后不会立刻发给 AI；`GET /api/ai/scheduled?session_id=` 可查看，`DELETE`
+        可取消。
+      operationId: scheduledCreate
+      parameters:
+        - name: session_id
+          in: query
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [sendAt]
+              properties:
+                message:
+                  type: string
+                filePaths:
+                  type: array
+                  items:
+                    type: string
+                files:
+                  type: array
+                  items:
+                    $ref: "#/components/schemas/FileEntry"
+                sendAt:
+                  type: string
+                  description: RFC3339 时间，例如 `2026-11-27T12:30:00+08:00`。
+      responses:
+        "200":
+          description: '`{"ok": true, "id": <scheduled_messages.id>}`'
+        "400":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+    patch:
+      tags: [Scheduled]
+      summary: 修改定时消息的发送时间
+      description: |
+        只改时间，不改内容（想改内容请取消后重新输入）。仅 `pending` 条目可改；
+        已发出或已取消返回 **409**（`msgKey` 为 `ScheduledNotFound`）。
+      operationId: scheduledUpdate
+      parameters:
+        - name: session_id
+          in: query
+          required: true
+          schema:
+            type: string
+        - name: id
+          in: query
+          required: true
+          schema:
+            type: integer
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [sendAt]
+              properties:
+                sendAt:
+                  type: string
+                  description: RFC3339 时间。
+      responses:
+        "200":
+          description: '`{"ok": true}`'
+        "400":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          description: 该条目已发出或已取消，无法修改。`msgKey` 为 `ScheduledNotFound`。
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+    delete:
+      tags: [Scheduled]
+      summary: 取消定时消息
+      description: |
+        把一条 `pending` 条目置为 `cancelled`。与投递的并发由条件更新裁决：
+        谁先改到这一行谁赢，取消成功后到点不会再发。
+        已发出或已取消返回 **409**（`msgKey` 为 `ScheduledNotFound`）——此时用户的
+        意图（不要发送）同样已满足，客户端刷新列表即可。
+      operationId: scheduledCancel
+      parameters:
+        - name: session_id
+          in: query
+          required: true
+          schema:
+            type: string
+        - name: id
+          in: query
+          required: true
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: '`{"ok": true}`'
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          description: 该条目已发出或已取消。`msgKey` 为 `ScheduledNotFound`。
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
 
   /api/ai/queue/inject:
     post:
