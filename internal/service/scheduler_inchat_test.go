@@ -309,14 +309,32 @@ func TestRunTaskInChat_ErrorMarksFailedButStillCounts(t *testing.T) {
 	require.EqualValues(t, 1, taskRunCountOf(t, task.ID))
 }
 
-func TestRunTaskInChat_CancelledMarksCancelledAndCounts(t *testing.T) {
+// A cancel that comes from the task's own context is the user pressing cancel
+// on the task: recorded as cancelled.
+func TestRunTaskInChat_CancelledByTaskContext(t *testing.T) {
 	s, task, execID := newInChatRunFixture(t)
 	stubTurn(t, DrainResult{CancelReason: "user"})
 
 	ctx, cancel := context.WithCancel(context.Background())
+	cancel() // the task's own context was cancelled (CancelExecution / shutdown)
 	s.runTaskInChat(ctx, cancel, task, "/proj", "claude", "s-inchat", execID, "prompt", "auto")
 
 	require.Equal(t, statusCancelled, executionStatusOf(t, execID))
+	require.EqualValues(t, 1, taskRunCountOf(t, task.ID))
+}
+
+// A cancel from the CONVERSATION's side (the user stopped their own turn, or
+// the conversation was deleted) is NOT a task cancellation: the run produced
+// nothing, so it must be recorded as failed.
+func TestRunTaskInChat_CancelledFromConversationIsFailed(t *testing.T) {
+	s, task, execID := newInChatRunFixture(t)
+	stubTurn(t, DrainResult{CancelReason: "user"})
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel() // task context stays live
+	s.runTaskInChat(ctx, cancel, task, "/proj", "claude", "s-inchat", execID, "prompt", "auto")
+
+	require.Equal(t, statusFailed, executionStatusOf(t, execID))
 	require.EqualValues(t, 1, taskRunCountOf(t, task.ID))
 }
 

@@ -475,13 +475,26 @@ const chatSessions = ref([])
 const chatSessionsLoading = ref(false)
 const chatSessionsLoaded = ref(false)
 
-const targetSessionOptions = computed(() => [
-  { value: '', label: t('task.form.targetSessionPlaceholder') },
-  ...chatSessions.value.map((s) => ({ value: s.id, label: s.title || s.id })),
-])
+const targetSessionOptions = computed(() => {
+  const opts = [
+    { value: '', label: t('task.form.targetSessionPlaceholder') },
+    ...chatSessions.value.map((s) => ({ value: s.id, label: s.title || s.id })),
+  ]
+  // An edit can be bound to a conversation that has since been archived; the
+  // list only carries live ones, so the picker would otherwise render blank and
+  // the binding would look lost. Keep a named placeholder instead.
+  if (form.value.targetSessionId && !chatSessions.value.some((s) => s.id === form.value.targetSessionId)) {
+    opts.push({ value: form.value.targetSessionId, label: t('task.form.targetSessionArchived') })
+  }
+  return opts
+})
 
-async function loadChatSessions() {
-  if (chatSessionsLoaded.value || chatSessionsLoading.value) return
+/** force=true re-fetches. The list is cached for the first paint, but a
+ *  conversation created while this form is open must be selectable, so entering
+ *  in-chat mode always refreshes. */
+async function loadChatSessions(force = false) {
+  if (chatSessionsLoading.value) return
+  if (!force && chatSessionsLoaded.value) return
   chatSessionsLoading.value = true
   try {
     const data = await apiGet('/api/ai/sessions')
@@ -494,18 +507,31 @@ async function loadChatSessions() {
   }
 }
 
+// The agent the user had before binding a conversation. Binding overwrites it
+// with the conversation's agent (the only one that can resume that history), so
+// switching back to standalone must restore the user's own pick instead of
+// silently leaving the task on an agent they never chose.
+const agentBeforeBinding = ref('')
+
 /** Switching to in-chat picks the first conversation so the field is never
  *  "in-chat mode with no target" — a state the backend would reject. */
 function useInChatExecution() {
-  void loadChatSessions().then(() => {
-    if (!form.value.targetSessionId && chatSessions.value.length) {
-      handleTargetSessionSelect(chatSessions.value[0].id)
+  void loadChatSessions(true).then(() => {
+    if (!form.value.targetSessionId) {
+      agentBeforeBinding.value = form.value.agentId
+      if (chatSessions.value.length) {
+        handleTargetSessionSelect(chatSessions.value[0].id)
+      }
     }
   })
 }
 
 function useStandaloneExecution() {
   form.value.targetSessionId = ''
+  if (agentBeforeBinding.value) {
+    form.value.agentId = agentBeforeBinding.value
+    agentBeforeBinding.value = ''
+  }
 }
 
 /** Binding a conversation also binds its agent: only that agent can resume the

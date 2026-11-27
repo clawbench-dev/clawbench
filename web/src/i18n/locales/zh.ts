@@ -2231,6 +2231,7 @@ export default {
       targetSession: '执行会话',
       targetSessionPlaceholder: '请选择会话',
       targetSessionEmpty: '本项目还没有普通会话，先去聊一句建一个再回来选。',
+      targetSessionArchived: '已归档的会话',
       targetSessionAgentHint: '任务使用这条会话自己的智能体执行，因为只有它能接着这条会话的历史跑。',
       agentLockedByTarget: '已绑定执行会话，智能体跟随该会话',
       selectAgent: '选择 Agent',

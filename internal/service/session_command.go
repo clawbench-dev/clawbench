@@ -1001,6 +1001,18 @@ func EnqueueAndWait(ctx context.Context, cfg EnqueueStartConfig) (DrainResult, e
 	case res := <-done:
 		return res, nil
 	case <-ctx.Done():
+		// The turn and the cancel can land together (deleting the conversation
+		// cancels it while the queue clearing wakes this waiter). Take the
+		// reported outcome when it is already there, instead of letting Go pick
+		// randomly between the two ready cases — otherwise the same deletion
+		// would sometimes be recorded as cancelled and sometimes as a plain
+		// cancel request.
+		select {
+		case res := <-done:
+			return res, nil
+		default:
+		}
+
 		// Which cancel applies depends on whether this message's own turn had
 		// started. The queue row's absence is NOT a reliable signal: it also
 		// disappears when the drain loop clears the queue, and cancelling the

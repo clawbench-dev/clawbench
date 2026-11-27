@@ -1770,13 +1770,28 @@ func (s *Scheduler) runTaskInChat(
 		emitTaskEvent(fmt.Sprintf("%d", task.ID), statusFailed, fmt.Sprintf("%d", executionID), sessionID, projectPath, task.Name)
 		UpdateTaskStats(task)
 
-	case res.CancelReason != "":
+	case res.CancelReason != "" && ctx.Err() != nil:
+		// OUR context was cancelled: the user pressed cancel on this task (or
+		// the server is shutting down). That is a cancellation by request.
 		slog.Info("in-chat task execution cancelled",
 			slog.Int64("task_id", task.ID),
 			slog.String("session_id", sessionID))
 		_ = UpdateExecutionStatusByID(executionID, statusCancelled)
 		emitTaskEvent(fmt.Sprintf("%d", task.ID), statusCancelled, fmt.Sprintf("%d", executionID), sessionID, projectPath, task.Name)
 		// Only stats, not status — do not overwrite a user-initiated pause.
+		UpdateTaskStats(task)
+
+	case res.CancelReason != "":
+		// The turn was stopped from the CONVERSATION's side: the user pressed
+		// stop on their own turn, or the conversation was deleted/archived.
+		// The task never produced its answer, so this is a failed run, not a
+		// cancellation the user asked for from the task page.
+		slog.Warn("in-chat task turn was cancelled from the conversation",
+			slog.Int64("task_id", task.ID),
+			slog.String("session_id", sessionID),
+			slog.String("reason", res.CancelReason))
+		_ = UpdateExecutionStatusByID(executionID, statusFailed)
+		emitTaskEvent(fmt.Sprintf("%d", task.ID), statusFailed, fmt.Sprintf("%d", executionID), sessionID, projectPath, task.Name)
 		UpdateTaskStats(task)
 
 	case res.Err != "" || res.AbnormalReason != "":

@@ -2229,6 +2229,7 @@ export default {
       targetSession: 'Target conversation',
       targetSessionPlaceholder: 'Choose a conversation',
       targetSessionEmpty: 'This project has no conversations yet. Start one, then come back to pick it.',
+      targetSessionArchived: 'Archived conversation',
       targetSessionAgentHint: 'The task runs with this conversation\'s own agent — only that agent can continue its history.',
       agentLockedByTarget: 'A target conversation is bound, so the agent follows it',
       selectAgent: 'Select agent',
