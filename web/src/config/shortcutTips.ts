@@ -4,6 +4,7 @@
  * Data-driven: adding a new tip only requires appending an entry here (and
  * adding its context/action text to the i18n locales). No component changes.
  */
+import { formatVoiceShortcut } from '@/utils/voiceShortcut'
 
 export type ShortcutContext =
   | 'common'   // 公共/全局，任何 tab 都显示
@@ -96,14 +97,30 @@ export const SHORTCUT_TIPS: ShortcutTipDef[] = [
   { context: 'proxy', contextKey: 'appHeader.shortcutTip.contextProxySave', keys: ['Enter'], actionKey: 'appHeader.shortcutTip.actionProxySave' },
 ]
 
+/**
+ * Tips with the voice shortcut filled in from the settings. The table itself
+ * can only hold literals, so a customised 录音快捷键 would otherwise be shown
+ * as F9 — the key that no longer works.
+ */
+export function withLiveBindings(tip: ShortcutTipDef, voiceShortcut: string): ShortcutTipDef {
+  if (tip.contextKey !== 'appHeader.shortcutTip.contextVoice') return tip
+  return { ...tip, keys: [formatVoiceShortcut(voiceShortcut)] }
+}
+
 /** 轮播列表：common 恒包含 + chat 常驻恒包含 + 指定 context 自身的提示。 */
 export function getShortcutTipsForContext(ctx: ShortcutContext): ShortcutTipDef[] {
-  return SHORTCUT_TIPS.filter(tip => tip.context === ctx || tip.context === 'common' || tip.context === 'chat')
+  const voice = currentVoiceShortcut()
+  return SHORTCUT_TIPS
+    .filter(tip => tip.context === ctx || tip.context === 'common' || tip.context === 'chat')
+    .map(tip => withLiveBindings(tip, voice))
 }
 
 /** 对话框全部提示，按 SHORTCUT_CONTEXT_ORDER 排序。 */
 export function getAllShortcutTips(): ShortcutTipDef[] {
-  return SHORTCUT_CONTEXT_ORDER.flatMap(ctx => SHORTCUT_TIPS.filter(tip => tip.context === ctx))
+  const voice = currentVoiceShortcut()
+  return SHORTCUT_CONTEXT_ORDER
+    .flatMap(ctx => SHORTCUT_TIPS.filter(tip => tip.context === ctx))
+    .map(tip => withLiveBindings(tip, voice))
 }
 
 /**
@@ -121,4 +138,19 @@ export function resolveShortcutContext(opts: {
     return opts.activePane === 'right' ? 'chat' : (opts.leftTab as ShortcutContext)
   }
   return opts.activeTab as ShortcutContext
+}
+
+/**
+ * Live values for the tips. `AppHeader` pushes the configured 录音快捷键 in
+ * whenever the settings load; this module stays free of store imports so it
+ * can be loaded (and tested) on its own.
+ */
+let voiceShortcutRaw = ''
+
+export function currentVoiceShortcut(): string {
+  return formatVoiceShortcut(voiceShortcutRaw)
+}
+
+export function setVoiceShortcutForTips(raw: string | null | undefined): void {
+  voiceShortcutRaw = raw ?? ''
 }

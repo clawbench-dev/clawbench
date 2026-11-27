@@ -45,7 +45,7 @@
           </div>
           <div class="voice-capsule-sub">
             <template v-if="voiceState === 'recording'">
-              {{ elapsedText }} · {{ t('chat.voice.releaseToStop') }} · {{ t('chat.voice.escToCancel') }}
+              {{ elapsedText }} · {{ t('chat.voice.releaseToStop', { key: shortcutLabel }) }} · {{ t('chat.voice.escToCancel') }}
             </template>
             <template v-else-if="voiceState === 'transcribing'">{{ t('chat.voice.transcribing') }}</template>
             <template v-else>{{ t('chat.voice.capsuleDoneHint') }}</template>
@@ -97,10 +97,11 @@
  *   - nothing writable owns the caret → the capsule banner collects the text
  *     and offers copy / send to chat / discard (the `buffer` mode).
  *   - touch devices → a mic button floats next to the focused field, because
- *     there is no F9 to hold.
+ *     there is no keyboard shortcut to hold.
  *
- * The F9 shortcut lives here rather than in the chat composer: it has to work
- * with focus anywhere in the app, and only one place may own it.
+ * The shortcut (设置 → 语音识别 → 录音快捷键, F9 by default) lives here rather
+ * than in the chat composer: it has to work with focus anywhere in the app,
+ * and only one place may own it.
  */
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -111,6 +112,7 @@ import { useVoiceInput } from '@/composables/useVoiceInput'
 import { usePlatformDetect } from '@/composables/usePlatformDetect'
 import { useToast } from '@/composables/useToast'
 import { createVoiceTarget, writeVoiceText } from '@/utils/voiceTarget'
+import { formatVoiceShortcut, matchesVoiceShortcut } from '@/utils/voiceShortcut'
 import { copyText } from '@/utils/clipboard'
 
 const { t } = useI18n()
@@ -132,6 +134,9 @@ const {
   shortcutKey,
   targetRect,
 } = useVoiceInput()
+
+/** The configured binding, as shown in the capsule subtitle. */
+const shortcutLabel = computed(() => formatVoiceShortcut(shortcutKey()))
 
 /* ── elapsed timer (only while recording) ─────────────────────────── */
 const elapsed = ref(0)
@@ -388,9 +393,8 @@ function onKeyDown(e: KeyboardEvent) {
     cancel()
     return
   }
-  if (e.code !== 'F9' || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return
-  // Only the F9 binding is supported (see useVoiceInput.shortcutKey).
-  if (shortcutKey() !== 'F9') return
+  // The binding comes from 设置 → 语音识别 → 录音快捷键; F9 is only the default.
+  if (!matchesVoiceShortcut(e, shortcutKey())) return
   // The terminal consumes function keys itself; F9 there belongs to the shell.
   if (inTerminal()) return
   e.preventDefault()
@@ -399,8 +403,7 @@ function onKeyDown(e: KeyboardEvent) {
 }
 
 function onKeyUp(e: KeyboardEvent) {
-  if (e.code !== 'F9' || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return
-  if (shortcutKey() !== 'F9' || inTerminal()) return
+  if (!matchesVoiceShortcut(e, shortcutKey()) || inTerminal()) return
   e.preventDefault()
   void stop()
 }

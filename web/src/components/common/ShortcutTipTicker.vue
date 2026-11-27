@@ -15,7 +15,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { getShortcutTipsForContext, type ShortcutContext, type ShortcutTipDef } from '@/config/shortcutTips'
+import { getShortcutTipsForContext, withLiveBindings, currentVoiceShortcut, type ShortcutContext, type ShortcutTipDef } from '@/config/shortcutTips'
 
 const props = withDefaults(defineProps<{
   tips?: ShortcutTipDef[]
@@ -45,7 +45,10 @@ const overflowPx = ref(0)
 const horizDurationMs = ref(0)
 const vertPhase = ref<'out' | 'in' | ''>('')
 
-const effectiveTips = computed(() => props.tips ?? getShortcutTipsForContext(props.context))
+const effectiveTips = computed(() =>
+  // Caller-provided tips go through the same live-binding fill-in as the table.
+  (props.tips ?? getShortcutTipsForContext(props.context)).map(tip => withLiveBindings(tip, currentVoiceShortcut())),
+)
 const tip = computed(() => effectiveTips.value[currentIndex.value] ?? null)
 
 const hscrollStyle = computed(() => {
