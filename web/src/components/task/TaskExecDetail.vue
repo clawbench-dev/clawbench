@@ -71,9 +71,23 @@
         @task-card-click="() => {}"
         @render-flush="scrollToBottom"
       />
-      <div v-else-if="execDetail?.status === 'cancelled'" class="exec-cancelled-notice">{{ t('task.exec.cancelledNotice') }}</div>
+      <div v-if="execDetail?.status === 'cancelled'" class="exec-cancelled-notice">{{ t('task.exec.cancelledNotice') }}</div>
       <div v-else-if="execDetail?.status === 'skipped'" class="exec-skipped-notice">{{ t('task.exec.skippedNotice') }}</div>
-      <div v-else class="exec-detail-empty">{{ isRunning ? t('task.exec.startingPreview') : t('task.exec.noTextOutput') }}</div>
+      <div v-else-if="!isRunning" class="exec-detail-empty">{{ t('task.exec.noTextOutput') }}</div>
+      <!-- A running run that has not produced anything visible yet: the reply is
+           coming, so preview the SHAPE it will take instead of a lone sentence.
+           The wording survives as the skeleton's announced label — its blocks
+           are decorative (aria-hidden), so that label is all a screen reader
+           gets, and dropping it would leave the waiting state silent.
+
+           Deliberately its own `v-if`, NOT part of the chain above: Vue resolves
+           a `v-else-if` against the nearest preceding `v-if` whatever sits in
+           between, so it would attach to the message card's `v-if="activeMsgData"`
+           — always true for a running run, which carries a synthetic empty
+           placeholder message — and never render. -->
+      <div v-if="showLoadingSkeleton" class="exec-detail-skeleton">
+        <PanelSkeleton variant="text" :rows="8" :label="t('task.exec.startingPreview')" />
+      </div>
     </div>
 
     <!-- Fixed bottom action bar -->
@@ -141,6 +155,7 @@ import { MessageSquare, Square, Zap, ExternalLink, ChevronDown } from 'lucide-vu
 import TaskBreadcrumb from '@/components/task/TaskBreadcrumb.vue'
 import TaskScriptResultCard from '@/components/task/TaskScriptResultCard.vue'
 import RefreshButton from '@/components/common/RefreshButton.vue'
+import PanelSkeleton from '@/components/common/PanelSkeleton.vue'
 import ChatMessageItem from '@/components/chat/ChatMessageItem.vue'
 import { mergeDbBlocksWithLive } from '@/utils/chatBlocks'
 import ToolDetailDrawer from '@/components/chat/ToolDetailDrawer.vue'
@@ -437,6 +452,70 @@ const activeMsgData = computed(() => {
   if (activeTab.value === 'summary' && summaryMsgData.value && !isRunning.value) return summaryMsgData.value
   return msgData.value
 })
+
+/**
+ * Does the reply have anything for the user to look at?
+ *
+ * A running run ALWAYS gets a message object — an empty one when nothing has
+ * arrived (see `msgData`), so the live indicator can draw — so the presence of
+ * `activeMsgData` says nothing about whether there is content. Blocks can also
+ * render as nothing: `{type:'text'}` with no text at all (Go's `Text` field is
+ * `omitempty`, so an unfilled text block round-trips without the key). Only a
+ * text block with real characters, or any non-text block (a tool call already
+ * IS output), counts.
+ */
+function isVisibleBlock(b) {
+  if (!b) return false
+  if (b.type === 'text') return typeof b.text === 'string' && b.text.trim() !== ''
+  return true
+}
+
+function hasVisibleBlocks(msg) {
+  return (msg?.blocks || []).some(isVisibleBlock)
+}
+
+// Every run lives in the same chat session, and the live stream of that session
+// is exactly the reply being viewed — live blocks ARE this run's content.
+function hasLiveBlocks(sm) {
+  return (sm?.blocks || []).some(isVisibleBlock)
+}
+
+/**
+ * Has this run ever shown something? Once it has, the loading placeholder must
+ * never come back: the parent refreshes the row while it runs and the API can
+ * answer with a null content (the LEFT JOIN has no chat_history row yet), which
+ * would otherwise flash the whole page back to "connecting".
+ *
+ * Tracked with a watcher rather than inside a computed on purpose — a computed
+ * would be writing state during render.
+ */
+let shownRunId
+const runShowedContent = ref(false)
+watch(
+  [() => props.execDetail?.id, activeMsgData, () => execStream.streamingMsg.value],
+  () => {
+    const has = hasVisibleBlocks(activeMsgData.value) || hasLiveBlocks(execStream.streamingMsg.value)
+    if (has && !runShowedContent.value) runShowedContent.value = true
+    if (props.execDetail?.id !== shownRunId) {
+      shownRunId = props.execDetail?.id
+      runShowedContent.value = has
+    }
+  },
+  { immediate: true },
+)
+
+/**
+ * Show the placeholder only while a run is going AND has produced nothing yet.
+ * A finished run with no text is a real "no output", and a cancelled run is a
+ * deliberate outcome — an animation there would promise content that is never
+ * arriving.
+ */
+const showLoadingSkeleton = computed(() =>
+  isRunning.value
+  && !hasVisibleBlocks(activeMsgData.value)
+  && !hasLiveBlocks(execStream.streamingMsg.value)
+  && !runShowedContent.value,
+)
 
 // ── Expanded tools state ──
 const expandedTools = ref({})
@@ -921,6 +1000,14 @@ onUnmounted(() => {
   padding: calc(40 * var(--dp)) var(--space-6);
   color: var(--text-muted, #999);
   font-size: var(--font-size-lg);
+}
+
+/* The loading placeholder must sit on the same left edge the real reply text
+   will: the message column is inset --space-6 horizontally. Without this the
+   skeleton starts flush against the viewport and the text jumps sideways the
+   moment the first token lands. The container already pads vertically. */
+.exec-detail-skeleton {
+  --panel-skeleton-inset: var(--space-6);
 }
 
 .exec-cancelled-notice {
