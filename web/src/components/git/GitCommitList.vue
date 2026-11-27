@@ -22,7 +22,42 @@
       </div>
       <button class="search-cancel" @click.stop="closeSearch">{{ t('common.cancel') }}</button>
     </div>
-    <div v-else-if="!(commits.length === 0 && untracked) && isGit" class="drilldown-header git-toolbar">
+    <div v-else-if="((isGit && !(commits.length === 0 && untracked)) || showRepoPicker)" class="drilldown-header git-toolbar">
+      <!-- Which repository is being read. Only present when the project holds
+           more than one: a single-repository project has nothing to choose and
+           keeps its previous toolbar. Placed before the branch picker because
+           it is the wider scope — the branch belongs to the repository. -->
+      <div v-if="showRepoPicker" class="branch-picker repo-picker">
+        <button
+          class="branch-chip repo-chip"
+          :class="{ 'is-open': repoMenuOpen }"
+          :title="t('git.repoPicker.hint')"
+          data-action="repo-picker"
+          @click.stop="toggleRepoMenu"
+        >
+          <FolderGit2 :size="12" />
+          <span class="branch-chip-name">{{ repoLabel }}</span>
+          <ChevronDown :size="10" />
+        </button>
+
+        <div v-if="repoMenuOpen" class="branch-menu repo-menu" @click.stop>
+          <div class="branch-menu-label">{{ t('git.repoPicker.count', { count: repos.length }) }}</div>
+          <button
+            v-for="r in repos"
+            :key="r.path"
+            class="branch-menu-item"
+            :class="{ active: r.path === selectedRepoPath }"
+            @click="pickRepo(r.path)"
+          >
+            <FolderGit2 :size="12" />
+            <span class="branch-menu-name">{{ r.name }}</span>
+            <span v-if="r.path !== '.'" class="repo-menu-path">{{ r.path }}</span>
+            <span v-else class="branch-menu-tag">{{ t('git.repoPicker.root') }}</span>
+            <Check v-if="r.path === selectedRepoPath" :size="12" class="branch-menu-check" />
+          </button>
+        </div>
+      </div>
+
       <div v-if="showBranchBar" class="branch-picker">
         <button
           class="branch-chip"
@@ -345,7 +380,7 @@
 </template>
 
 <script setup>
-import { FileText, GitBranch, GitCommitHorizontal, GitMerge, CloudDownload, Info, MessageSquare, Search, ChevronDown, Check, Eye, Settings } from 'lucide-vue-next'
+import { FileText, GitBranch, GitCommitHorizontal, GitMerge, CloudDownload, FolderGit2, Info, MessageSquare, Search, ChevronDown, Check, Eye, Settings } from 'lucide-vue-next'
 import { ref, computed, watch, onMounted, onUnmounted, nextTick } from 'vue'
 import { useI18n } from 'vue-i18n'
 import GitGraph from './GitGraph.vue'
@@ -412,6 +447,14 @@ const props = defineProps({
   currentBranch: { type: String, default: '' },
   /** Branch whose history is on screen ('' = the checked-out branch). */
   viewBranch: { type: String, default: '' },
+  /**
+   * Repositories the project contains (see /api/git/repos), each
+   * `{ path, name }` with `path` project-relative and `.` for the root.
+   * Empty or a single root entry hides the repository picker.
+   */
+  repos: { type: Array, default: () => [] },
+  /** Repository on screen, project-relative ('' = project root). */
+  repo: { type: String, default: '' },
   /** True while a fetch is in flight (drives the button's spinner + disabled state). */
   fetching: { type: Boolean, default: false },
   /**
@@ -426,7 +469,7 @@ const props = defineProps({
   },
 })
 
-const emit = defineEmits(['select', 'search', 'load-more', 'refresh', 'manage', 'change-branch', 'fetch'])
+const emit = defineEmits(['select', 'search', 'load-more', 'refresh', 'manage', 'change-branch', 'change-repo', 'fetch'])
 
 const isOtherBranch = computed(() => !!props.viewBranch && props.viewBranch !== props.currentBranch)
 const shownBranch = computed(() => props.viewBranch || props.currentBranch)
@@ -520,11 +563,49 @@ function jumpToFirstUnpushed() {
 }
 const showBranchBar = computed(() => props.mode !== 'file' && props.branches.length > 0)
 
+// ── Repository picker ──
+// Shown when the project holds more than one repository, or when it holds
+// exactly one but the project root is not itself a repository (the panel then
+// opens on that repository instead of an empty "not a git repo" page).
+const showRepoPicker = computed(() =>
+  props.repos.length > 1 || (props.repos.length === 1 && props.repos[0].path !== '.'))
+/** The chip's text: the repository's directory name, or "project root". */
+const selectedRepoPath = computed(() => props.repo || '.')
+const repoLabel = computed(() =>
+  props.repos.find(r => r.path === selectedRepoPath.value)?.name || t('git.repoPicker.root'))
+const repoMenuOpen = ref(false)
+
+function toggleRepoMenu() {
+  repoMenuOpen.value = !repoMenuOpen.value
+  // Both menus are anchored to the same row and the clicks stop propagation,
+  // so neither document listener can close the other one.
+  if (repoMenuOpen.value) closeBranchMenu()
+}
+
+function pickRepo(path) {
+  repoMenuOpen.value = false
+  emit('change-repo', path)
+}
+
+function onRepoDocumentClick() {
+  repoMenuOpen.value = false
+}
+
+watch(repoMenuOpen, (open) => {
+  if (open) document.addEventListener('click', onRepoDocumentClick)
+  else document.removeEventListener('click', onRepoDocumentClick)
+})
+
+// A project switch replaces the list; a menu left open would show the previous
+// project's repositories.
+watch(() => props.repos, () => { repoMenuOpen.value = false })
+
 // ── Branch picker ──
 const branchMenuOpen = ref(false)
 
 function toggleBranchMenu() {
   branchMenuOpen.value = !branchMenuOpen.value
+  if (branchMenuOpen.value) repoMenuOpen.value = false
 }
 
 function closeBranchMenu() {
@@ -828,6 +909,7 @@ onMounted(() => {
 onUnmounted(() => {
   unobserveList()
   document.removeEventListener('click', onDocumentClick)
+  document.removeEventListener('click', onRepoDocumentClick)
   clearTimeout(searchTimer)
   if (refreshTimer) { clearTimeout(refreshTimer); refreshTimer = null }
   if (flashTimer) { clearTimeout(flashTimer); flashTimer = null }
@@ -1222,6 +1304,23 @@ defineExpose({ observeList, unobserveList, commitSearch })
 .branch-menu-check {
   flex: none;
   color: var(--accent-color);
+}
+
+/* ─── Repository picker ──────────────────────────────────────────────────
+   Same chip and menu as the branch picker — same row, same interaction,
+   wider scope — so it reuses those classes and only adds the path column. */
+.repo-menu {
+  width: calc(292 * var(--dp));
+}
+
+.repo-menu-path {
+  flex: none;
+  max-width: calc(118 * var(--dp));
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-muted);
+  font-size: var(--font-size-2xs);
 }
 
 .branch-menu-sep {

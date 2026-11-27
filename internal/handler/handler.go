@@ -489,6 +489,7 @@ func RegisterRoutes(mux *http.ServeMux) {
 	register("/api/file/list-tree", ServeListTree)
 	register("/api/fs/thumb", FileThumb)
 	register("/api/fs/file/", GetFile)
+	register("/api/git/repos", ServeGitRepos)
 	register("/api/git/branch", ServeGitBranch)
 	register("/api/git/branches", ServeGitBranches)
 	register("/api/git/project-history", ServeGitProjectHistory)

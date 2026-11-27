@@ -99,6 +99,22 @@ const { t } = useI18n()
 const dialog = useDialog()
 const hotSwitchProject = inject('hotSwitchProject', null) as ((path: string, pendingSessionId?: string) => Promise<void>) | null
 
+const props = defineProps({
+  /** Repository on screen (project-relative, '' = the project root). */
+  repo: { type: String, default: '' },
+})
+
+/**
+ * Attach the selected repository to a /api/git/* URL.
+ *
+ * The manage panel is reached from the history toolbar, so it must look at the
+ * same repository the history is showing — branches, tags and worktrees of a
+ * different repository would be the wrong list entirely.
+ */
+function gitUrl(path: string): string {
+  return props.repo ? `${path}?repo=${encodeURIComponent(props.repo)}` : path
+}
+
 interface GitWorktree {
   path: string
   branch?: string
@@ -233,7 +249,7 @@ async function loadWorktrees() {
   worktreesLoading.value = true
   worktreesError.value = false
   try {
-    const data = await apiGet<{ isGit: boolean; worktrees: GitWorktree[] }>('/api/git/worktrees')
+    const data = await apiGet<{ isGit: boolean; worktrees: GitWorktree[] }>(gitUrl('/api/git/worktrees'))
     worktrees.value = data.worktrees || []
   } catch {
     worktreesError.value = true
@@ -246,7 +262,7 @@ async function loadBranches() {
   branchesLoading.value = true
   branchesError.value = false
   try {
-    const data = await apiGet<{ isGit: boolean; branches: GitBranchItem[]; stashCount?: number }>('/api/git/branches')
+    const data = await apiGet<{ isGit: boolean; branches: GitBranchItem[]; stashCount?: number }>(gitUrl('/api/git/branches'))
     branches.value = data.branches || []
     stashCount.value = data.stashCount || 0
   } catch {
@@ -260,7 +276,7 @@ async function loadTags() {
   tagsLoading.value = true
   tagsError.value = false
   try {
-    const data = await apiGet<{ isGit: boolean; tags: GitTag[] }>('/api/git/tags')
+    const data = await apiGet<{ isGit: boolean; tags: GitTag[] }>(gitUrl('/api/git/tags'))
     tags.value = data.tags || []
   } catch {
     tagsError.value = true
@@ -297,7 +313,7 @@ async function doDirtyCheckout(mode: 'stash' | 'force') {
   showDirtyModal.value = false
   checkoutInProgress.value = true
   try {
-    await apiPost('/api/git/checkout', {
+    await apiPost(gitUrl('/api/git/checkout'), {
       branch: pendingRef.value,
       stash: mode === 'stash',
       force: mode === 'force',
@@ -316,7 +332,7 @@ async function doDirtyCheckout(mode: 'stash' | 'force') {
 async function onSwitchBranch(branch: GitBranchItem) {
   checkoutInProgress.value = true
   try {
-    const result = await apiPost<{ success: boolean; error?: string; untrackedCount?: number; errorDetail?: string }>('/api/git/checkout', { branch: branch.name })
+    const result = await apiPost<{ success: boolean; error?: string; untrackedCount?: number; errorDetail?: string }>(gitUrl('/api/git/checkout'), { branch: branch.name })
     if (result.success) {
       await store.loadGitBranch()
       await store.loadFiles(store.state.currentDir, false, 0, true)
@@ -346,7 +362,7 @@ async function onSwitchBranch(branch: GitBranchItem) {
 async function onSwitchTag(tag: GitTag) {
   checkoutInProgress.value = true
   try {
-    const result = await apiPost<{ success: boolean; error?: string; untrackedCount?: number; errorDetail?: string }>('/api/git/checkout', { branch: tag.name })
+    const result = await apiPost<{ success: boolean; error?: string; untrackedCount?: number; errorDetail?: string }>(gitUrl('/api/git/checkout'), { branch: tag.name })
     if (result.success) {
       await store.loadGitBranch()
       await store.loadFiles(store.state.currentDir, false, 0, true)
@@ -380,7 +396,7 @@ async function onDeleteBranch(branch: GitBranchItem) {
   )
   if (!confirmed) return
   try {
-    const result = await apiDelete<{ success: boolean; error?: string; errorDetail?: string }>('/api/git/branch', { body: { name: branch.name } })
+    const result = await apiDelete<{ success: boolean; error?: string; errorDetail?: string }>(gitUrl('/api/git/branch'), { body: { name: branch.name } })
     if (result.success) {
       await Promise.all([loadBranches(), loadWorktrees()])
     } else if (result.error) {
@@ -404,7 +420,7 @@ async function onDeleteWorktree(wt: GitWorktree) {
   )
   if (!confirmed) return
   try {
-    const result = await apiDelete<{ success: boolean; error?: string; errorDetail?: string }>('/api/git/worktrees', { body: { path: wt.path } })
+    const result = await apiDelete<{ success: boolean; error?: string; errorDetail?: string }>(gitUrl('/api/git/worktrees'), { body: { path: wt.path } })
     if (result.success) {
       await Promise.all([loadWorktrees(), loadBranches()])
     } else if (result.error === 'dirty_worktree') {
@@ -418,7 +434,7 @@ async function onDeleteWorktree(wt: GitWorktree) {
         },
       )
       if (!forceConfirmed) return
-      const forceResult = await apiDelete<{ success: boolean; error?: string; errorDetail?: string }>('/api/git/worktrees', { body: { path: wt.path, force: true } })
+      const forceResult = await apiDelete<{ success: boolean; error?: string; errorDetail?: string }>(gitUrl('/api/git/worktrees'), { body: { path: wt.path, force: true } })
       if (forceResult.success) {
         await Promise.all([loadWorktrees(), loadBranches()])
       } else if (forceResult.error) {
@@ -447,7 +463,7 @@ async function onDeleteTag(tag: GitTag) {
   )
   if (!confirmed) return
   try {
-    const result = await apiDelete<{ success: boolean; error?: string; errorDetail?: string }>('/api/git/tags', { body: { name: tag.name } })
+    const result = await apiDelete<{ success: boolean; error?: string; errorDetail?: string }>(gitUrl('/api/git/tags'), { body: { name: tag.name } })
     if (result.success) {
       await loadTags()
     } else if (result.error) {

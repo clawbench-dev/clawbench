@@ -3340,11 +3340,27 @@ paths:
                     type: integer
 
   # ── Git ───────────────────────────────────────────────────────────────────
+  /api/git/repos:
+    get:
+      tags: [Git]
+      summary: 项目内的 Git 仓库
+      description: |
+        列出项目根目录及其下（最多 3 层，跳过隐藏目录、依赖与构建目录）
+        所有 Git 仓库。`path` 为项目相对路径，`.` 表示项目根目录本身；
+        把它作为 `repo` 参数传给其他 `/api/git/*` 接口即可切换查看该仓库。
+        项目里只有一个仓库时不显示选择器。
+      operationId: gitRepos
+      responses:
+        "200":
+          description: "仓库列表（repos: [{path, name}]）"
+
   /api/git/branch:
     get:
       tags: [Git]
       summary: 当前分支
       operationId: gitBranch
+      parameters:
+        - $ref: "#/components/parameters/GitRepo"
       responses:
         "200":
           description: 分支信息
@@ -3352,6 +3368,8 @@ paths:
       tags: [Git]
       summary: 删除本地分支
       operationId: gitBranchDelete
+      parameters:
+        - $ref: "#/components/parameters/GitRepo"
       requestBody:
         required: true
         content:
@@ -3370,6 +3388,8 @@ paths:
       tags: [Git]
       summary: 分支列表
       operationId: gitBranches
+      parameters:
+        - $ref: "#/components/parameters/GitRepo"
       responses:
         "200":
           description: 分支列表
@@ -3380,6 +3400,7 @@ paths:
       summary: 项目提交历史
       operationId: gitProjectHistory
       parameters:
+        - $ref: "#/components/parameters/GitRepo"
         - name: skip
           in: query
           schema:
@@ -3401,6 +3422,7 @@ paths:
       summary: 文件提交历史
       operationId: gitHistory
       parameters:
+        - $ref: "#/components/parameters/GitRepo"
         - name: path
           in: query
           required: true
@@ -3416,6 +3438,7 @@ paths:
       summary: 单文件差异
       operationId: gitFileDiff
       parameters:
+        - $ref: "#/components/parameters/GitRepo"
         - name: path
           in: query
           required: true
@@ -3437,6 +3460,7 @@ paths:
       summary: 差异
       operationId: gitDiff
       parameters:
+        - $ref: "#/components/parameters/GitRepo"
         - name: path
           in: query
           required: true
@@ -3457,6 +3481,7 @@ paths:
       summary: 提交涉及的文件
       operationId: gitCommitFiles
       parameters:
+        - $ref: "#/components/parameters/GitRepo"
         - name: sha
           in: query
           required: true
@@ -3473,6 +3498,7 @@ paths:
       description: 返回是否 git 仓库、是否有未提交改动及文件列表。取代已移除的 `/api/git/status`。
       operationId: gitWorkingTree
       parameters:
+        - $ref: "#/components/parameters/GitRepo"
         - name: path
           in: query
           schema:
@@ -3486,6 +3512,8 @@ paths:
       tags: [Git]
       summary: 校验提交哈希
       operationId: gitVerifyCommits
+      parameters:
+        - $ref: "#/components/parameters/GitRepo"
       requestBody:
         required: true
         content:
@@ -3507,6 +3535,8 @@ paths:
       tags: [Git]
       summary: 列出 worktree
       operationId: gitWorktrees
+      parameters:
+        - $ref: "#/components/parameters/GitRepo"
       responses:
         "200":
           description: worktree 列表
@@ -3514,6 +3544,8 @@ paths:
       tags: [Git]
       summary: 删除 worktree
       operationId: gitWorktreeDelete
+      parameters:
+        - $ref: "#/components/parameters/GitRepo"
       requestBody:
         required: true
         content:
@@ -3535,6 +3567,8 @@ paths:
       tags: [Git]
       summary: 切换分支 / 检出
       operationId: gitCheckout
+      parameters:
+        - $ref: "#/components/parameters/GitRepo"
       requestBody:
         required: true
         content:
@@ -3562,6 +3596,8 @@ paths:
         不改工作区里的任何文件；获取之后提交列表旁的「领先 / 落后」数字即为最新。
         需要真正把分支往前挪时用 `git pull`，本接口刻意不做。
       operationId: gitFetch
+      parameters:
+        - $ref: "#/components/parameters/GitRepo"
       responses:
         "200":
           description: >
@@ -3583,6 +3619,7 @@ paths:
         结果基于上次获取时的远端记录，不代表实时远端。
       operationId: gitDivergence
       parameters:
+        - $ref: "#/components/parameters/GitRepo"
         - name: ref
           in: query
           required: false
@@ -3602,6 +3639,8 @@ paths:
       tags: [Git]
       summary: 标签列表
       operationId: gitTags
+      parameters:
+        - $ref: "#/components/parameters/GitRepo"
       responses:
         "200":
           description: 标签列表
@@ -3609,6 +3648,8 @@ paths:
       tags: [Git]
       summary: 删除标签
       operationId: gitTagDelete
+      parameters:
+        - $ref: "#/components/parameters/GitRepo"
       requestBody:
         required: true
         content:
@@ -10615,6 +10656,16 @@ components:
       in: path
       required: true
       description: 项目相对路径（可含 `/`）。
+      schema:
+        type: string
+    GitRepo:
+      name: repo
+      in: query
+      required: false
+      description: |
+        项目内的 Git 仓库，取 `/api/git/repos` 返回的 `path`（如 `sub/lib`）。
+        省略或 `.` 表示项目根目录。所有 `/api/git/*` 接口都接受它，
+        使面板能切换查看项目下嵌套的另一个仓库。
       schema:
         type: string
 

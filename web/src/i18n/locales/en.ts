@@ -3108,6 +3108,11 @@ export default {
       busy: 'Another fetch is already running — try again in a moment',
       changed: 'Fetched · {ahead} ahead, {behind} behind',
     },
+    repoPicker: {
+      hint: 'Switch the git project being viewed (another repository in this project)',
+      count: 'Git projects · {count}',
+      root: 'Project root',
+    },
     branchView: {
       branches: 'Local branches',
       localCount: 'Local branches · {count}',

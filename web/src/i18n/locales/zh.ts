@@ -3107,6 +3107,11 @@ export default {
       busy: '已有另一次获取正在进行，请稍后再试',
       changed: '已获取 · 领先 {ahead}，落后 {behind}',
     },
+    repoPicker: {
+      hint: '切换要查看的 Git 项目（项目里的另一个仓库）',
+      count: '项目内 Git 项目 · {count}',
+      root: '项目根目录',
+    },
     branchView: {
       branches: '本地分支',
       localCount: '本地分支 · {count}',

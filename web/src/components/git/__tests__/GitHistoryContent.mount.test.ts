@@ -70,8 +70,8 @@ vi.mock('@/stores/app', () => ({
 vi.mock('@/components/git/GitCommitList.vue', () => ({
   default: defineComponent({
     name: 'GitCommitList',
-    props: ['branches', 'currentBranch', 'viewBranch', 'mode', 'fetching', 'divergence'],
-    emits: ['change-branch', 'select', 'search', 'load-more', 'refresh', 'manage', 'fetch'],
+    props: ['branches', 'currentBranch', 'viewBranch', 'mode', 'fetching', 'divergence', 'repos', 'repo'],
+    emits: ['change-branch', 'change-repo', 'select', 'search', 'load-more', 'refresh', 'manage', 'fetch'],
     template: '<div class="commit-list-stub"><slot /></div>',
   }),
 }))
@@ -220,6 +220,110 @@ describe('GitHistoryContent dock badge refresh', () => {
     await wrapper.setProps({ active: true })
     await flushPromises()
     expect(mockLoadGitBranch).toHaveBeenCalledTimes(1)
+    wrapper.unmount()
+  })
+})
+
+describe('GitHistoryContent — repository selection', () => {
+  /** Serve the repo listing plus a minimal history for every repository. */
+  function routeRepos(repos: Array<{ path: string; name: string }>) {
+    mockGitFetch.mockImplementation((url: string) => {
+      const ok = (body: unknown) => Promise.resolve({ ok: true, json: async () => body })
+      if (url.startsWith('/api/git/repos')) return ok({ repos })
+      if (url.startsWith('/api/git/project-history')) {
+        return ok({
+          isGit: true,
+          commits: [{ sha: 'c0ffee1', msg: 'first', date: '2026-01-01T00:00:00Z', author: 'a' }],
+          hasMore: false,
+        })
+      }
+      if (url.startsWith('/api/git/working-tree')) return ok({ files: [] })
+      return Promise.resolve({ ok: false, json: async () => ({}) })
+    })
+  }
+
+  function mountActive() {
+    return mount(GitHistoryContent, {
+      props: { mode: 'project', active: true },
+      global: { stubs: { Teleport: { template: '<div><slot /></div>' } } },
+    })
+  }
+
+  it('opens the first nested repository when the project root is not a repository', async () => {
+    routeRepos([
+      { path: 'apps/web', name: 'web' },
+      { path: 'apps/api', name: 'api' },
+    ])
+    const wrapper = mountActive()
+    await flushPromises()
+
+    const list = wrapper.findComponent({ name: 'GitCommitList' })
+    expect(list.props('repo')).toBe('apps/web')
+    expect(list.props('repos')).toHaveLength(2)
+
+    // The history request has to address that repository, not the project root.
+    const urls = mockGitFetch.mock.calls.map(c => c[0] as string)
+    expect(urls).toContain('/api/git/project-history?repo=apps%2Fweb')
+    wrapper.unmount()
+  })
+
+  it('keeps the project root when the root itself is a repository', async () => {
+    routeRepos([
+      { path: '.', name: 'workspace' },
+      { path: 'apps/web', name: 'web' },
+    ])
+    const wrapper = mountActive()
+    await flushPromises()
+
+    expect(wrapper.findComponent({ name: 'GitCommitList' }).props('repo')).toBe('')
+    const urls = mockGitFetch.mock.calls.map(c => c[0] as string)
+    expect(urls).toContain('/api/git/project-history')
+    expect(urls.some(u => u.includes('repo='))).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('reloads the history, branches and comparison for the picked repository', async () => {
+    routeRepos([
+      { path: '.', name: 'workspace' },
+      { path: 'apps/web', name: 'web' },
+    ])
+    const wrapper = mountActive()
+    await flushPromises()
+    mockGitFetch.mockClear()
+
+    wrapper.findComponent({ name: 'GitCommitList' }).vm.$emit('change-repo', 'apps/web')
+    await flushPromises()
+
+    const urls = mockGitFetch.mock.calls.map(c => c[0] as string)
+    expect(urls).toContain('/api/git/project-history?repo=apps%2Fweb')
+    expect(urls).toContain('/api/git/branches?repo=apps%2Fweb')
+    expect(urls).toContain('/api/git/divergence?repo=apps%2Fweb')
+    wrapper.unmount()
+  })
+
+  it('goes back to the project root when the root entry is picked', async () => {
+    routeRepos([
+      { path: '.', name: 'workspace' },
+      { path: 'apps/web', name: 'web' },
+    ])
+    const wrapper = mountActive()
+    await flushPromises()
+
+    const list = wrapper.findComponent({ name: 'GitCommitList' })
+    list.vm.$emit('change-repo', 'apps/web')
+    await flushPromises()
+    mockGitFetch.mockClear()
+
+    // The listing spells the root ".", the requests spell it as "no parameter".
+    // Re-find the list: the full-screen skeleton replaces it while the new
+    // repository's history loads, so the wrapper above now points at a
+    // destroyed instance.
+    wrapper.findComponent({ name: 'GitCommitList' }).vm.$emit('change-repo', '.')
+    await flushPromises()
+
+    const urls = mockGitFetch.mock.calls.map(c => c[0] as string)
+    expect(urls).toContain('/api/git/project-history')
+    expect(urls.some(u => u.includes('repo='))).toBe(false)
     wrapper.unmount()
   })
 })
@@ -463,6 +567,46 @@ describe('GitHistoryContent — commit meta file annotation', () => {
     // it Back would walk up the directory tree instead of returning here.
     expect(mockRevealInFileManager).toHaveBeenCalledTimes(1)
     expect(mockRevealInFileManager).toHaveBeenCalledWith('a.ts', 'history')
+    wrapper.unmount()
+  })
+
+  it('prefixes the repository path when opening and revealing a nested file', async () => {
+    // The panel shows paths relative to the repository it reads, but the file
+    // viewer resolves them against the project root — an unprefixed path would
+    // open a different file (or nothing) at the same relative location.
+    mockGitFetch.mockImplementation((url: string) => {
+      const ok = (body: unknown) => Promise.resolve({ ok: true, json: async () => body })
+      if (url.startsWith('/api/git/repos')) return ok({ repos: [{ path: 'apps/web', name: 'web' }] })
+      if (url.startsWith('/api/git/project-history')) {
+        return ok({
+          isGit: true,
+          commits: [{ sha: 'c0ffee1', msg: 'first', date: '2026-01-01T00:00:00Z', author: 'a' }],
+          hasMore: false,
+        })
+      }
+      if (url.startsWith('/api/git/working-tree')) {
+        return ok({ files: [{ path: 'src/a.ts', type: 'M' }] })
+      }
+      return Promise.resolve({ ok: false, json: async () => ({}) })
+    })
+
+    const wrapper = mount(GitHistoryContent, {
+      props: { mode: 'project', active: true },
+      global: { stubs: { Teleport: { template: '<div><slot /></div>' } } },
+    })
+    await flushPromises()
+    const vm = wrapper.vm as any
+    // Root is not a repository, so the nested one is selected automatically.
+    expect(vm.gitRepo).toBe('apps/web')
+
+    vm.drillToFile({ path: 'src/a.ts', type: 'M', staged: false })
+    await flushPromises()
+
+    await wrapper.find('.commit-meta-stub .meta-open-file').trigger('click')
+    expect(wrapper.emitted('open-file')).toEqual([['apps/web/src/a.ts']])
+
+    await wrapper.find('.commit-meta-stub .meta-reveal-file').trigger('click')
+    expect(mockRevealInFileManager).toHaveBeenCalledWith('apps/web/src/a.ts', 'history')
     wrapper.unmount()
   })
 })
