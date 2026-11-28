@@ -47,28 +47,31 @@
 
       <div class="form-section">
         <h3 class="section-title">{{ t('task.form.executionSection') }}</h3>
-        <!-- Where the run happens: a fresh session per run (the classic
-             behaviour) or the conversation chosen below. One field drives both
-             the mode and the target, so the two can never disagree. -->
+        <!-- Where the run happens. Both cards carry their own explanation:
+             "a new session each run" reads like a visible conversation in the
+             chat area, while it is really a task-only session that never shows
+             up in the list. The explanation has to be on the card, not in a
+             hint that only appears after selecting. -->
         <div class="form-group">
-          <div class="preset-buttons">
+          <div class="execution-mode-cards">
             <button
-              class="preset-btn"
+              type="button"
+              class="execution-mode-card"
               :class="{ active: !form.targetSessionId }"
               @click="useStandaloneExecution"
             >
-              {{ t('task.form.executionStandalone') }}
+              <span class="execution-mode-title">{{ t('task.form.executionStandalone') }}</span>
+              <span class="execution-mode-desc">{{ t('task.form.executionStandaloneDesc') }}</span>
             </button>
             <button
-              class="preset-btn"
+              type="button"
+              class="execution-mode-card"
               :class="{ active: !!form.targetSessionId }"
               @click="useInChatExecution"
             >
-              {{ t('task.form.executionInChat') }}
+              <span class="execution-mode-title">{{ t('task.form.executionInChat') }}</span>
+              <span class="execution-mode-desc">{{ t('task.form.executionInChatDesc') }}</span>
             </button>
-          </div>
-          <div class="form-hint">
-            {{ form.targetSessionId ? t('task.form.executionInChatHint') : t('task.form.executionStandaloneHint') }}
           </div>
         </div>
 
@@ -1386,6 +1389,61 @@ onMounted(() => {
   background: var(--accent-color, #0066cc);
   color: #fff;
   border-color: var(--accent-color, #0066cc);
+}
+
+/* Execution mode: two cards instead of two buttons. The explanation has to sit
+   on the card — "a new session each run" was read as a visible conversation in
+   the chat area, while it is a task-only session that never appears there. */
+.execution-mode-cards {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--space-3);
+}
+
+.execution-mode-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--border-color, #d1d5db);
+  border-radius: var(--radius-lg);
+  background: var(--bg-primary, #fff);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color var(--duration-slow) ease, background var(--duration-slow) ease;
+}
+
+.execution-mode-title {
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-medium);
+  color: var(--text-primary, #111827);
+}
+
+.execution-mode-desc {
+  font-size: var(--font-size-xs);
+  line-height: var(--line-height-snug);
+  color: var(--text-muted, #6b7280);
+}
+
+.execution-mode-card.active {
+  border-color: var(--accent-color, #0066cc);
+  background: color-mix(in srgb, var(--accent-color, #0066cc) 8%, var(--bg-primary, #fff));
+}
+
+.execution-mode-card.active .execution-mode-title {
+  color: var(--accent-color, #0066cc);
+}
+
+@media (hover: hover) {
+  .execution-mode-card:hover {
+    border-color: var(--accent-color, #0066cc);
+  }
+}
+
+@media (max-width: 640px) {
+  .execution-mode-cards {
+    grid-template-columns: 1fr;
+  }
 }
 
 /* Time selectors */

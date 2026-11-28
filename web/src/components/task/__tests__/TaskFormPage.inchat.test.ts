@@ -71,10 +71,12 @@ const SESSIONS = {
   ],
 }
 
-/** Click the preset button whose label is the given i18n key. */
+/** Click the execution-mode card whose title is the given i18n key. */
 function clickModeButton(wrapper: ReturnType<typeof mount>, labelKey: string) {
-  const btn = wrapper.findAll('button.preset-btn').find((b) => b.text() === labelKey)
-  if (!btn) throw new Error(`preset button ${labelKey} not found`)
+  const btn = wrapper
+    .findAll('button.execution-mode-card')
+    .find((b) => b.find('.execution-mode-title').text() === labelKey)
+  if (!btn) throw new Error(`execution mode card ${labelKey} not found`)
   return btn.trigger('click')
 }
 

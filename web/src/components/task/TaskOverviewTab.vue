@@ -19,6 +19,7 @@
           <span v-if="targetSessionId" class="target-session-name">
             {{ t('task.overview.inChat', { name: targetSessionTitle || targetSessionId }) }}
           </span>
+          <span v-else class="target-session-name">{{ t('task.overview.standalone') }}</span>
         </div>
       </div>
 
