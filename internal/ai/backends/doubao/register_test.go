@@ -32,6 +32,10 @@ func TestDoubaoBackendPlugin_SpecFields(t *testing.T) {
 	assert.Equal(t, "doubao login", spec.LoginCmd)
 	assert.Equal(t, "doubao login --qr=png", spec.QRLoginCmd)
 	assert.NotZero(t, spec.SortOrder)
+	// Measured on 2.38.4: any stdio MCP server makes session/new fail, so the
+	// backend must not receive the user's MCP list at all.
+	assert.True(t, spec.MCPUnsupported,
+		"MCP servers cannot start in this CLI; injecting them fails every session/new")
 	assert.Empty(t, spec.NativeSkillsDirs,
 		"no home-level skill directory was verified; declaring one would stop ClawBench from injecting skills")
 }

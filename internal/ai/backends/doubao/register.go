@@ -48,6 +48,21 @@ func init() {
 			LoginCmd:   "doubao login",
 			QRLoginCmd: "doubao login --qr=png",
 			SortOrder:  27,
+			// MCP is measured-broken in this CLI: any stdio server makes
+			// session/new fail, so the whole agent is unusable.
+			//
+			//   relative command → -32602 "MCP command must be an absolute
+			//                      executable path"
+			//   absolute command → -32603 "mcp_server_start_failed",
+			//                      errorCode HELPER_UNAVAILABLE (the bundled
+			//                      doubao_mcp_helper never comes up)
+			//
+			// The helper is what starts a server, so this is not something a
+			// different command line can work around. Declaring the backend
+			// MCP-less keeps the user's MCP servers off the wire (they stay
+			// configured for every other agent) instead of failing every
+			// session.
+			MCPUnsupported: true,
 			// NativeSkillsDirs intentionally empty. The CLI advertises skills as
 			// ACP slash commands, but the only paths observed in its bundle are a
 			// project-level `.doubao/skills` and service-provided personal/official
