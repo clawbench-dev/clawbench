@@ -74,9 +74,16 @@
       />
 
       <!-- Always show the concrete instant: "90 分钟" is easy to misread, the
-           resolved clock time is not. -->
+           resolved clock time is not. In the absolute tab the reverse is true —
+           "11月28日 09:30" does not tell you how far away that is at a glance,
+           so the delay goes in parentheses. -->
       <div v-if="preview" class="schedule-preview">
-        {{ t('chat.schedule.preview', { time: preview }) }}
+        <template v-if="relativeLabel">
+          {{ t('chat.schedule.previewRelative', { time: preview, relative: relativeLabel }) }}
+        </template>
+        <template v-else>
+          {{ t('chat.schedule.preview', { time: preview }) }}
+        </template>
       </div>
 
       <div v-if="error" class="schedule-error">{{ error }}</div>
@@ -153,6 +160,31 @@ const target = computed(() => {
 })
 
 const preview = computed(() => (target.value ? formatDateTimeWithYear(target.value) : ''))
+
+/**
+ * "3 小时 20 分钟后" for the absolute tab.
+ *
+ * Only two units, largest first, and minutes are dropped once a day is shown:
+ * "2 天 5 小时 13 分钟后" reads worse than "2 天 5 小时后" and the exact time is
+ * already on the line. Empty when the time is in the past — the error on
+ * confirm says what is wrong, a negative delay would be noise.
+ */
+const relativeLabel = computed(() => {
+  const picked = target.value
+  if (!picked || mode.value !== 'absolute') return ''
+  const diff = picked.getTime() - Date.now()
+  if (diff <= 0) return ''
+  const totalMinutes = Math.max(1, Math.round(diff / 60_000))
+  const days = Math.floor(totalMinutes / 1440)
+  const hours = Math.floor((totalMinutes % 1440) / 60)
+  const minutes = totalMinutes % 60
+
+  const parts = []
+  if (days > 0) parts.push(t('chat.schedule.durDay', { n: days }))
+  if (hours > 0) parts.push(t('chat.schedule.durHour', { n: hours }))
+  if (days === 0 && minutes > 0) parts.push(t('chat.schedule.durMinute', { n: minutes }))
+  return parts.join(' ')
+})
 
 const canConfirm = computed(() => target.value !== null)
 

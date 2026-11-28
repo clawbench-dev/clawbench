@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { mount } from '@vue/test-utils'
 import { nextTick } from 'vue'
 import { createI18n } from 'vue-i18n'
@@ -161,6 +161,44 @@ describe('ScheduleSendPopover', () => {
     expect(document.body.querySelector('.schedule-amount')).toBeNull()
     expect(absoluteInput().value).toBe('2026-12-05T09:30')
     wrapper.unmount()
+  })
+
+
+  it('adds a humanised delay beside an absolute time', async () => {
+    // Pinned clock: the delay is derived from "now", so a real clock would make
+    // the expected string drift across the minute boundary.
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-11-28T09:00:00'))
+    try {
+      const { wrapper } = mountPopover({ mode: 'absolute', absolute: '2026-11-28T12:20' })
+      await nextTick()
+      await nextTick()
+
+      // "11月28日 12:20" alone does not say how far away that is; the parenthetical
+      // does, and it is what the user actually reasons about.
+      expect(el('.schedule-preview').textContent).toContain('12:20')
+      expect(el('.schedule-preview').textContent).toContain('(3h 20m from now)')
+      wrapper.unmount()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('omits minutes once a day is shown', async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date('2026-11-28T09:00:00'))
+    try {
+      const { wrapper } = mountPopover({ mode: 'absolute', absolute: '2026-11-30T14:30' })
+      await nextTick()
+      await nextTick()
+
+      // "2 天 5 小时 30 分后" is harder to read than "2 天 5 小时后", and the
+      // exact instant is already on the line.
+      expect(el('.schedule-preview').textContent).toContain('(2d 5h from now)')
+      wrapper.unmount()
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
 })
