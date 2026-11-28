@@ -302,6 +302,7 @@ type Config struct {
 	Skills             SkillsConfig     `yaml:"skills"`      // Cross-agent skill discovery (native dirs + custom dirs + git repos)
 	UsageMeter         UsageMeterConfig `yaml:"usage_meter"` // Periodic usage budget + over-plan notification
 	Drawio             DrawioConfig     `yaml:"drawio"`      // On-demand draw.io editor (downloaded, not embedded)
+	WebDAV             WebDAVConfig     `yaml:"webdav"`      // WebDAV share of one server-side directory
 	// MCP is the global MCP server list shared by every ACP agent. Agents only
 	// store a policy (all / none / selected), never the definitions — see
 	// internal/model/mcp.go. CLI backends ignore it: they have no mcpServers
@@ -562,6 +563,49 @@ type ShareConfig struct {
 	// page (link previews and the injected discovery block).
 	ShowProjectName bool `yaml:"show_project_name"`
 }
+
+// WebDAVConfig is the WebDAV share: one server-side directory, mounted by an
+// external file manager (Finder, Explorer, a phone app) as a network drive.
+//
+// Every default here is CLOSED, which is the opposite of the other features.
+// A share exposes the server's own filesystem, so an install that never wrote
+// this section must serve nothing at all: Enabled false, Root empty (and an
+// empty Root means "not configured", not "the filesystem root").
+type WebDAVConfig struct {
+	// Enabled is the feature switch. Defaults to FALSE — see the note above.
+	Enabled bool `yaml:"enabled"`
+
+	// Root is the absolute path of the directory being shared. Empty = nothing
+	// is served even when Enabled is true, so enabling the feature cannot by
+	// itself publish the filesystem.
+	Root string `yaml:"root"`
+
+	// Username / Password authenticate the WebDAV client. This is deliberately
+	// NOT the app's login password: the app has no username at all, and its
+	// credential lives only in memory (see model.PasswordHash), so a restarted
+	// server would silently start rejecting a mount that had been working.
+	//
+	// The pair is stored in cleartext in config.yaml (mode 0600) because
+	// WebDAV Digest-free Basic auth needs the value itself — a hash cannot be
+	// sent to the client. An empty either half means every request is refused.
+	Username string `yaml:"username"`
+	Password string `yaml:"password"`
+
+	// ReadOnly refuses every mutating verb (PUT, DELETE, MKCOL, MOVE, COPY,
+	// PROPPATCH). Defaults to TRUE: mounting a drive should not be one typo
+	// away from deleting the source tree.
+	ReadOnly bool `yaml:"read_only"`
+
+	// Hide is a list of path-component names never listed and never served at
+	// any depth: secrets and dependency dumps that sit inside a shared project
+	// but must not travel with it.
+	Hide []string `yaml:"hide"`
+}
+
+// DefaultWebDAVHide is the built-in hide list. It matches by path component at
+// any depth, so sharing a project does not publish its .env, its keys, or a
+// node_modules dump.
+var DefaultWebDAVHide = []string{".git", "node_modules", ".env", ".ssh", "config"}
 
 // FeaturePolicyConfig mirrors the sub-switches of the tasks and share features
 // that default to true. See FeaturePolicy.

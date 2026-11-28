@@ -63,6 +63,7 @@ var all = []*Feature{
 	Share,
 	Tasks,
 	Terminal,
+	WebDAV,
 }
 
 // All 返回全部功能的配置声明，顺序与 all 一致。

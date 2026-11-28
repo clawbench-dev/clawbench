@@ -8206,6 +8206,41 @@ paths:
         "101":
           description: Switching Protocols
 
+  /api/webdav/status:
+    get:
+      tags: [WebDAV]
+      summary: WebDAV 共享状态
+      description: |
+        返回 `enabled`、`root`、`read_only`、`url_path`。
+
+        `root` 是**服务端解析后**真正在共享的目录：空表示没配（此时即使
+        `enabled` 为真也一个字节都不提供），相对路径同样按未配置处理——那种
+        值的落点取决于进程的工作目录，换个启动方式就换了个目录。
+
+        这条接口在功能关闭时仍然可读（`GateExempt`），设置页要靠它显示
+        「现在共享的是哪个目录」，才能在用户打开开关前给出提示。凭据不会
+        出现在响应里。
+
+        挂载入口 `/dav/` 不是 `/api/` 路由，用 HTTP Basic 认证而不是会话
+        Cookie（文件管理器不会带 Cookie），因此不在本文档的鉴权模型内。
+      operationId: webdavStatus
+      responses:
+        "200":
+          description: 状态
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  enabled:
+                    type: boolean
+                  root:
+                    type: string
+                  read_only:
+                    type: boolean
+                  url_path:
+                    type: string
+
   /api/terminal/status:
     get:
       tags: [Terminal]

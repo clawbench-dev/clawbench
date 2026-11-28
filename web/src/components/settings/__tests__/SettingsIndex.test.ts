@@ -133,11 +133,11 @@ const SearchInputStub = {
 }
 
 describe('SettingsIndex', () => {
-  it('renders 33 category rows', () => {
+  it('renders 34 category rows', () => {
     const wrapper = mountIndex()
 
     const rows = wrapper.findAll('.settings-index__row')
-    expect(rows.length).toBe(33)
+    expect(rows.length).toBe(34)
   })
 
   it('renders category labels', () => {
@@ -191,8 +191,8 @@ describe('SettingsIndex', () => {
     //   会话列表, 会话索引), then one page per dock plugin in DOCK order,
     //   then 消息推送 and 用量监控 (features with a page but no dock entry).
     // 系统 (3): 调试, 安全, 关于.
-    expect(perCard).toEqual([2, 4, 4, 20, 3])
-    expect(perCard.reduce((a, b) => a + b, 0)).toBe(33)
+    expect(perCard).toEqual([2, 4, 4, 21, 3])
+    expect(perCard.reduce((a, b) => a + b, 0)).toBe(34)
   })
 
   // The dock tab, the meeting list header and the quote chip all draw
@@ -235,7 +235,8 @@ describe('SettingsIndex', () => {
       'identity', 'agents', 'skills', 'mcp',
       // 功能
       'dockPlugins', 'chat', 'sessions', 'rag', 'files', 'fileView', 'gitHistory', 'forgeIntegration', 'tasks',
-      'terminal', 'stats', 'mail', 'kb', 'meeting', 'share', 'portForward',
+      'terminal', 'stats', 'mail', 'kb', 'meeting', 'share',
+      'webdav', 'portForward',
       'notifications', 'appcenter', 'notification', 'usageMeter',
       // 系统
       'debug', 'security', 'about',
@@ -413,7 +414,7 @@ describe('SettingsIndex search', () => {
     await typeQuery(wrapper, '邮件')
     await typeQuery(wrapper, '')
 
-    expect(wrapper.findAll('.settings-index__row').length).toBe(33)
+    expect(wrapper.findAll('.settings-index__row').length).toBe(34)
   })
 })
 

@@ -1,0 +1,248 @@
+package webdav
+
+import (
+	"context"
+	"log/slog"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"golang.org/x/net/webdav"
+)
+
+// handler 是挂载到 /dav/ 上的入口。
+//
+// 顺序是硬性的，每一步都在挡一类越权：
+//
+//	开关 → 有没有配 root → 认证 → 只读方法过滤 → 路径规范化 → 隐藏清单 → 协议
+//
+// 认证必须在任何"这个路径存在不存在"的判断之前：否则匿名访客能靠 404 与
+// 403 的差别探出目录结构。
+func handler(w http.ResponseWriter, r *http.Request) {
+	cfg := current()
+	if !cfg.Enabled {
+		writeDAVError(w, http.StatusForbidden, "webdav disabled")
+		return
+	}
+	root := configuredRoot(cfg)
+	if root == "" {
+		writeDAVError(w, http.StatusForbidden, "webdav root not configured")
+		return
+	}
+	if !authorized(r, cfg) {
+		// realm 不能省：没有它 Finder 不会弹出输入框，只报一次匿名失败。
+		w.Header().Set("WWW-Authenticate", `Basic realm="ClawBench WebDAV", charset="UTF-8"`)
+		writeDAVError(w, http.StatusUnauthorized, "authentication required")
+		return
+	}
+	if cfg.ReadOnly && !readOnlyAllowed(r.Method) {
+		// 403 而不是 405：客户端要能分清"这台不让写"与"这个动作不存在"。
+		writeDAVError(w, http.StatusForbidden, "webdav is read-only")
+		return
+	}
+
+	reqPath := strings.TrimPrefix(r.URL.Path, davPrefix)
+	if reqPath == "" {
+		reqPath = "/"
+	}
+	rel, ok := cleanRequestPath(reqPath)
+	if !ok {
+		writeDAVError(w, http.StatusForbidden, "invalid path")
+		return
+	}
+	hidden := hiddenNames(cfg)
+	if isHiddenPath(rel, hidden) {
+		writeDAVError(w, http.StatusNotFound, "not found")
+		return
+	}
+
+	inner := &webdav.Handler{
+		Prefix:     davPrefix,
+		FileSystem: &rootedFS{root: root, hidden: hidden},
+		LockSystem: lockSystem,
+		// 协议层的异常（"invalid memory lock request" 这类）走 slog，与全项目
+		// 的日志口径一致；裸 fmt 会让这些行绕过日志文件。
+		//
+		// 两个参数都可能是 nil：x/net 在成功路径上也会调 Logger(nil, nil)，
+		// 直接解引用会让一个正常请求把进程打崩（这条是实测撞出来的）。
+		Logger: func(req *http.Request, err error) {
+			if err == nil {
+				return
+			}
+			attrs := []slog.Attr{slog.String("err", err.Error())}
+			if req != nil {
+				attrs = append(attrs,
+					slog.String("method", req.Method),
+					slog.String("path", req.URL.Path))
+			}
+			slog.LogAttrs(context.Background(), slog.LevelWarn, "webdav: protocol error", attrs...)
+		},
+	}
+	inner.ServeHTTP(w, r)
+}
+
+// davPrefix 是挂载点。用常量而不是字面量，是因为它同时出现在路由注册、
+// TrimPrefix 和 webdav.Handler.Prefix 三处，任一处写错都表现为"挂上了但
+// 所有请求 404"。
+const davPrefix = "/dav/"
+
+// rootedFS 把 webdav.FileSystem 钉在一个固定根目录上，并在每次访问时再过
+// 一遍隐藏清单。
+//
+// 隐藏要判两层：handler 里那一层挡"客户端直接点进来"，这一层挡"目录列表
+// 里点开它的子项"以及协议层内部的重定向——漏一处，隐藏就只是视觉上的。
+// 符号链接单独处理：webdav.Dir 本身不阻止通过链接触达根外，这里照
+// platform.IsPathUnderRoot 的口径先解链再比较。
+type rootedFS struct {
+	root   string
+	hidden map[string]bool
+}
+
+// resolve 把 WebDAV 的相对路径翻成根下的真实路径。
+//
+// 它同时负责三件事：拒绝向上跳、拒绝隐藏项、拒绝经符号链接指到根外的目标。
+// 任何一项不过都返回 os.ErrNotExist —— 对客户端而言"不存在"，不要用
+// os.ErrPermission（403 等于确认了它在那儿）。
+func (fs *rootedFS) resolve(name string) (string, error) {
+	rel, ok := cleanRequestPath(name)
+	if !ok {
+		return "", os.ErrNotExist
+	}
+	if isHiddenPath(rel, fs.hidden) {
+		return "", os.ErrNotExist
+	}
+	full := fs.root
+	if rel != "" {
+		full = filepath.Join(fs.root, filepath.FromSlash(rel))
+	}
+	// 解符号链接：os.Open 会跟随链接，不解链则一个指向 /etc 的链接就把整个
+	// 共享变成了整机可见。
+	resolved, err := filepath.EvalSymlinks(full)
+	if err != nil {
+		// 目标还不存在（PUT 新建、MKCOL）时没有链接可解，用原路径继续。
+		if os.IsNotExist(err) {
+			return fs.checkPrefix(full)
+		}
+		return "", err
+	}
+	return fs.checkPrefix(resolved)
+}
+
+// checkPrefix 确认 p 落在 root 之内。
+//
+// 比前缀字符串比较多做一步：解掉 root 自身的链接，否则 root 本身经过符号
+// 链接时（比如 /home 是 /data/home 的链接）合法的子路径会被误判为越界。
+func (fs *rootedFS) checkPrefix(p string) (string, error) {
+	root := fs.root
+	if resolved, err := filepath.EvalSymlinks(root); err == nil {
+		root = resolved
+	}
+	root = filepath.Clean(root)
+	target := filepath.Clean(p)
+	if target == root {
+		return target, nil
+	}
+	if !strings.HasPrefix(target, root+string(filepath.Separator)) {
+		return "", os.ErrNotExist
+	}
+	return target, nil
+}
+
+func (fs *rootedFS) Mkdir(_ context.Context, name string, perm os.FileMode) error {
+	full, err := fs.resolve(name)
+	if err != nil {
+		return err
+	}
+	return os.Mkdir(full, perm)
+}
+
+func (fs *rootedFS) OpenFile(_ context.Context, name string, flag int, perm os.FileMode) (webdav.File, error) {
+	full, err := fs.resolve(name)
+	if err != nil {
+		return nil, err
+	}
+	file, err := os.OpenFile(full, flag, perm)
+	if err != nil {
+		return nil, err
+	}
+	info, err := file.Stat()
+	if err != nil {
+		_ = file.Close()
+		return nil, err
+	}
+	if info.IsDir() {
+		return &rootedDir{File: file, hidden: fs.hidden}, nil
+	}
+	return &rootedFile{File: file}, nil
+}
+
+func (fs *rootedFS) RemoveAll(_ context.Context, name string) error {
+	full, err := fs.resolve(name)
+	if err != nil {
+		return err
+	}
+	// 根目录本身不可删：删掉它整个共享指向一个不存在的路径，之后每个请求
+	// 都是 500，而不是一句清楚的"目录没了"。
+	if full == filepath.Clean(fs.root) {
+		return os.ErrPermission
+	}
+	return os.RemoveAll(full)
+}
+
+func (fs *rootedFS) Rename(_ context.Context, oldName, newName string) error {
+	oldFull, err := fs.resolve(oldName)
+	if err != nil {
+		return err
+	}
+	newFull, err := fs.resolve(newName)
+	if err != nil {
+		return err
+	}
+	if oldFull == filepath.Clean(fs.root) || newFull == filepath.Clean(fs.root) {
+		return os.ErrPermission
+	}
+	return os.Rename(oldFull, newFull)
+}
+
+func (fs *rootedFS) Stat(_ context.Context, name string) (os.FileInfo, error) {
+	full, err := fs.resolve(name)
+	if err != nil {
+		return nil, err
+	}
+	return os.Stat(full)
+}
+
+// rootedDir 在 Readdir 里滤掉隐藏项，否则客户端只要列一次目录就看见它们。
+type rootedDir struct {
+	*os.File
+	hidden map[string]bool
+}
+
+func (d *rootedDir) Readdir(count int) ([]os.FileInfo, error) {
+	// 不能直接把 count 透传下去：滤掉隐藏项后返回的条数会少于 count，客户端
+	// 会误以为读完了。count <= 0 表示"全都要"，那一种照原样透传。
+	if count > 0 && len(d.hidden) > 0 {
+		count = 0
+	}
+	infos, err := d.File.Readdir(count)
+	if len(d.hidden) == 0 {
+		return infos, err
+	}
+	kept := infos[:0]
+	for _, info := range infos {
+		if !d.hidden[strings.ToLower(info.Name())] {
+			kept = append(kept, info)
+		}
+	}
+	return kept, err
+}
+
+// rootedFile 是普通文件，不需要额外处理：隐藏项在 open 之前就挡掉了。
+type rootedFile struct {
+	*os.File
+}
+
+// lockSystem 只建一次：锁表是跨请求状态，每次请求新建等于让客户端刚办的锁
+// 立刻失效，Windows 资源管理器会因此反复重连。
+var lockSystem = webdav.NewMemLS()

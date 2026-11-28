@@ -157,13 +157,13 @@ describe('DockPluginSetting', () => {
     toastShow.mockReset()
   })
 
-  it('renders the three presets and all 15 rows', () => {
+  it('renders the three presets and all 16 rows', () => {
     const wrapper = mountSetting()
     expect(wrapper.findAll('.preset-card')).toHaveLength(3)
     for (const tab of DOCK_TABS) {
       expect(row(wrapper, tab.id).exists(), `${tab.id} row missing`).toBe(true)
     }
-    expect(DOCK_TABS).toHaveLength(15)
+    expect(DOCK_TABS).toHaveLength(16)
   })
 
   it('gives every preset card an icon, and calls the middle one 标准', () => {
@@ -342,6 +342,10 @@ describe('DockPluginSetting', () => {
       kb: { enabled: true },
       tasks: { enabled: true },
       share: { enabled: true },
+      // webdav declares a master switch, so the preset writes it too. It is not
+      // in `disableFeatures`, so the standard preset leaves it ON — unlike
+      // forge/terminal, sharing files is not a developer-only concern.
+      webdav: { enabled: true },
     })
     expect(useDockPlugins().preset.value).toBe('standard')
     expect(isDockTabHidden('forge')).toBe(true)
