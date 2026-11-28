@@ -155,10 +155,6 @@ func AddScheduledMessage(projectPath, backend, sessionID, content string, files 
 	return res.LastInsertId()
 }
 
-// ListScheduledMessages returns the pending entries of one session (sessionID
-// set) or of one project (projectID set), plus entries that finished within the
-// recent window so a cancelled/failed delivery is visible.
-//
 // ListScheduledMessages returns the entries of one conversation that are still
 // waiting to send, oldest first. Finished entries (sent, failed) are not listed:
 // a sent message is already in the conversation's history, and a cancelled one

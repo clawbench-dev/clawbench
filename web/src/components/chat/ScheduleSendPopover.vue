@@ -139,6 +139,14 @@ const unit = ref('minute')
 const absolute = ref('')
 const error = ref('')
 
+// The instant the form was last opened (or confirmed). `target` is a computed,
+// so a bare Date.now() inside it would be frozen at the moment Vue last
+// re-evaluated it: with the default "30 minutes" already in the box, opening
+// the panel an hour after the app started reused that hour-old instant and
+// "30 minutes later" resolved to the past. Refreshing this ref on open and on
+// confirm forces the recompute.
+const nowMs = ref(Date.now())
+
 const pad = n => String(n).padStart(2, '0')
 
 /** `YYYY-MM-DDTHH:mm` in LOCAL time — the format datetime-local expects. */
@@ -152,7 +160,7 @@ const target = computed(() => {
   if (mode.value === 'relative') {
     const n = Number(amount.value)
     if (!Number.isFinite(n) || n <= 0) return null
-    return new Date(Date.now() + n * UNIT_MS[unit.value])
+    return new Date(nowMs.value + n * UNIT_MS[unit.value])
   }
   if (!absolute.value) return null
   const d = new Date(absolute.value)
@@ -172,7 +180,7 @@ const preview = computed(() => (target.value ? formatDateTimeWithYear(target.val
 const relativeLabel = computed(() => {
   const picked = target.value
   if (!picked || mode.value !== 'absolute') return ''
-  const diff = picked.getTime() - Date.now()
+  const diff = picked.getTime() - nowMs.value
   if (diff <= 0) return ''
   const totalMinutes = Math.max(1, Math.round(diff / 60_000))
   const days = Math.floor(totalMinutes / 1440)
@@ -188,8 +196,8 @@ const relativeLabel = computed(() => {
 
 const canConfirm = computed(() => target.value !== null)
 
-const minValue = computed(() => toInputValue(new Date(Date.now() + 60 * 1000)))
-const maxValue = computed(() => toInputValue(new Date(Date.now() + MAX_LEAD_MS)))
+const minValue = computed(() => toInputValue(new Date(nowMs.value + 60 * 1000)))
+const maxValue = computed(() => toInputValue(new Date(nowMs.value + MAX_LEAD_MS)))
 
 /** Strip everything that is not a digit, and keep it to a sane length. */
 function onAmountInput(e) {
@@ -227,6 +235,7 @@ async function focusAmount() {
 watch(() => props.show, async (open) => {
   if (!open) return
   error.value = ''
+  nowMs.value = Date.now()
 
   const init = props.initial
   if (init && init.mode === 'absolute' && init.absolute) {
@@ -240,7 +249,7 @@ watch(() => props.show, async (open) => {
     mode.value = 'relative'
     amount.value = String(init.amount)
     unit.value = init.unit || 'minute'
-    absolute.value = toInputValue(new Date(Date.now() + Number(amount.value) * UNIT_MS[unit.value]))
+    absolute.value = toInputValue(new Date(nowMs.value + Number(amount.value) * UNIT_MS[unit.value]))
     await focusAmount()
     return
   }
@@ -248,12 +257,15 @@ watch(() => props.show, async (open) => {
   mode.value = 'relative'
   amount.value = '30'
   unit.value = 'minute'
-  absolute.value = toInputValue(new Date(Date.now() + 30 * 60 * 1000))
+  absolute.value = toInputValue(new Date(nowMs.value + 30 * 60 * 1000))
   await focusAmount()
 }, { immediate: true })
 
 function confirm() {
   error.value = ''
+  // Re-read the clock: the panel may have been open for a while, and the
+  // resolved instant must be "now + delay", not "opened + delay".
+  nowMs.value = Date.now()
   const picked = target.value
   if (!picked) {
     error.value = mode.value === 'relative'

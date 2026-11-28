@@ -202,3 +202,39 @@ describe('ScheduleSendPopover', () => {
   })
 
 })
+
+// The panel is mounted long before it is opened. The "30 minutes" default is
+// already in the box, so the resolved instant must be recomputed against the
+// clock at open/confirm time — otherwise "30 minutes later" means "30 minutes
+// after the app started" and is already in the past by the time the user
+// confirms.
+describe('ScheduleSendPopover clock freshness', () => {
+  it('resolves the delay against the current time, not the mount time', async () => {
+    vi.useFakeTimers()
+    try {
+      const opened = new Date('2026-11-28T09:00:00Z')
+      vi.setSystemTime(opened)
+      const { wrapper } = mountPopover()
+      await wrapper.vm.$nextTick()
+
+      // An hour passes with the panel mounted and closed, then it opens.
+      vi.setSystemTime(new Date(opened.getTime() + 60 * 60 * 1000))
+      await wrapper.setProps({ show: false })
+      await wrapper.setProps({ show: true })
+      await wrapper.vm.$nextTick()
+
+      confirmBtn().click()
+      await nextTick()
+
+      const emitted = wrapper.emitted('confirm')
+      expect(emitted, 'confirm must be accepted, not rejected as past').toBeTruthy()
+      const iso = emitted![0][0] as string
+      const delay = new Date(iso).getTime() - Date.now()
+      expect(delay).toBeGreaterThan(29 * 60 * 1000)
+      expect(delay).toBeLessThan(31 * 60 * 1000)
+      wrapper.unmount()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+})
