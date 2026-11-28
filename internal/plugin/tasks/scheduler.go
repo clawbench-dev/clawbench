@@ -775,10 +775,14 @@ func serveTaskExecutions(w http.ResponseWriter, r *http.Request, taskID int64, p
 		       ch.content AS assistant_content, COALESCE(cs.session_type, '') AS session_type
 		FROM task_executions te
 		LEFT JOIN chat_sessions cs ON cs.id = te.session_id
-		LEFT JOIN chat_history ch ON ch.id = (
-		    SELECT ch2.id FROM chat_history ch2
-		    WHERE ch2.session_id = te.session_id AND ch2.role = 'assistant'
-		    ORDER BY ch2.streaming ASC, ch2.id DESC LIMIT 1
+		LEFT JOIN chat_history ch ON ch.id = COALESCE(
+		    -- Prefer the exact reply this run produced: several runs in the
+		    -- same conversation share a session_id, so the "latest message"
+		    -- fallback would show the newest answer on every history row.
+		    (SELECT ch3.id FROM chat_history ch3 WHERE ch3.id = te.message_id),
+		    (SELECT ch2.id FROM chat_history ch2
+		     WHERE ch2.session_id = te.session_id AND ch2.role = 'assistant'
+		     ORDER BY ch2.streaming ASC, ch2.id DESC LIMIT 1)
 		)
 		LEFT JOIN summaries sm ON sm.target_type = 'chat_message' AND sm.target_id = ch.id
 		WHERE te.task_id = ?`

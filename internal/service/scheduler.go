@@ -1757,6 +1757,11 @@ func (s *Scheduler) runTaskInChat(
 		return
 	}
 
+	// Pin the reply this run produced before settling the status: every run in
+	// this conversation shares a session_id, so the history query can only tell
+	// them apart by message id.
+	_ = SetExecutionMessageID(executionID, res.MsgID)
+
 	switch {
 	case res.CancelReason == cancelReasonDropped:
 		// The queue was abandoned before this message ran (the user cancelled
@@ -2284,6 +2289,24 @@ func UpdateExecutionStatusByID(execID int64, status string) error {
 	_, err := store.WriteExec(
 		"UPDATE task_executions SET status = ? WHERE id = ?",
 		status, execID,
+	)
+	return err
+}
+
+// SetExecutionMessageID pins an execution to the assistant reply it produced.
+//
+// In-chat runs share one conversation, so "the session's latest assistant
+// message" is the same row for every run: without this pin the whole history of
+// such a task renders the newest answer. Standalone runs get one session each
+// and do not need it, but recording it there too keeps the history view on one
+// code path.
+func SetExecutionMessageID(execID, messageID int64) error {
+	if execID <= 0 || messageID <= 0 {
+		return nil
+	}
+	_, err := store.WriteExec(
+		"UPDATE task_executions SET message_id = ? WHERE id = ?",
+		messageID, execID,
 	)
 	return err
 }

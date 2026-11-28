@@ -654,6 +654,12 @@ func InitDB(runFromServer ...bool) error { //nolint:gocognit,gocyclo // multi-ta
 			script_stderr TEXT NOT NULL DEFAULT '',
 			script_duration_ms INTEGER NOT NULL DEFAULT 0,
 			restart_interrupted INTEGER NOT NULL DEFAULT 0,
+			-- message_id pins this run to the assistant reply it produced. Without
+			-- it, every run in the same conversation resolves to the LATEST
+			-- assistant message, so an in-chat task's whole history shows the
+			-- newest answer. 0 means "not recorded" (older rows, script-only
+			-- runs); the query falls back to the latest message for those.
+			message_id INTEGER NOT NULL DEFAULT 0,
 			created_at DATETIME DEFAULT CURRENT_TIMESTAMP
 		);
 
@@ -1552,6 +1558,7 @@ func InitDB(runFromServer ...bool) error { //nolint:gocognit,gocyclo // multi-ta
 		{"script_stderr", "ALTER TABLE task_executions ADD COLUMN script_stderr TEXT NOT NULL DEFAULT ''"},
 		{"script_duration_ms", "ALTER TABLE task_executions ADD COLUMN script_duration_ms INTEGER NOT NULL DEFAULT 0"},
 		{"restart_interrupted", "ALTER TABLE task_executions ADD COLUMN restart_interrupted INTEGER NOT NULL DEFAULT 0"},
+		{"message_id", "ALTER TABLE task_executions ADD COLUMN message_id INTEGER NOT NULL DEFAULT 0"},
 	} {
 		var exists int
 		_ = store.ReadDB().QueryRow("SELECT COUNT(*) FROM pragma_table_info('task_executions') WHERE name=?", col.name).Scan(&exists)
