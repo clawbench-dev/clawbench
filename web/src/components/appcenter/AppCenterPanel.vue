@@ -43,23 +43,23 @@
             <div class="appcenter-actions">
               <button
                 v-if="item.kind === 'hosted' && item.runtime.state !== 'running'"
-                class="appcenter-btn"
+                class="fbtn"
                 :disabled="busy === item.id"
                 @click="onStart(item.id)"
               >{{ t('hostApps.start') }}</button>
               <button
                 v-if="item.kind === 'hosted' && item.runtime.state === 'running'"
-                class="appcenter-btn"
+                class="fbtn"
                 :disabled="busy === item.id"
                 @click="onStop(item.id)"
               >{{ t('hostApps.stop') }}</button>
               <button
                 v-if="!item.broken"
-                class="appcenter-btn"
+                class="fbtn"
                 @click="toggleHidden(item.id)"
               >{{ isHidden(item.id) ? t('appCenter.showInDock') : t('appCenter.hideInDock') }}</button>
               <button
-                class="appcenter-btn is-danger"
+                class="fbtn fbtn-danger"
                 :disabled="busy === item.id"
                 @click="onDelete(item.id, item.name)"
               >{{ t('hostApps.remove') }}</button>
@@ -85,6 +85,7 @@ import { Boxes } from 'lucide-vue-next'
 import ActionBar from '@/components/common/ActionBar.vue'
 import RefreshButton from '@/components/common/RefreshButton.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
+import '@/assets/modal-footer-btn.css'
 import { useDialog } from '@/composables/useDialog'
 import { useToast } from '@/composables/useToast'
 import {
@@ -182,65 +183,101 @@ async function onDelete(id: string, name: string): Promise<void> {
 </script>
 
 <style scoped>
+/* 面板骨架沿用通知/任务面板：占满高度、头固定、内容自己滚。 */
 .appcenter-panel {
+  height: 100%;
   display: flex;
   flex-direction: column;
-  height: 100%;
-  min-height: 0;
+  overflow: hidden;
+  background: var(--panel-page-bg);
+}
+
+/* 头部与通知/任务面板一致（高度、左右内边距、底部分隔线）。 */
+.list-header {
+  display: flex;
+  align-items: center;
+  height: var(--header-height);
+  padding: 0 var(--space-2) 0 var(--space-6);
+  flex-shrink: 0;
+  background: var(--bg-primary);
+  border-bottom: 1px solid var(--border-color);
+  gap: var(--space-3);
 }
 
 .appcenter-breadcrumb {
   display: flex;
   align-items: center;
-  gap: 6px;
-  font-weight: 600;
+  gap: var(--space-3);
+  flex: 1;
+  min-width: 0;
+  font-size: var(--font-size-md);
+  color: var(--text-primary);
+  font-weight: var(--font-weight-semibold);
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+/* 头按钮的尺寸/圆角/悬停来自 ActionBar 的 size="header"，这里只补它没有的。 */
+.header-btn {
+  border: none;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: background var(--duration-base) ease, color var(--duration-base) ease;
+}
+.header-btn:disabled {
+  opacity: var(--opacity-muted);
+  cursor: not-allowed;
 }
 
 .appcenter-body {
   flex: 1;
   min-height: 0;
   overflow: auto;
-  padding: 10px 12px 16px;
+  padding: var(--space-4) var(--space-6) var(--space-8);
 }
 
 .appcenter-desc {
-  margin: 0 0 10px;
-  color: var(--color-text-secondary, #666);
-  font-size: 0.8125rem;
+  margin: 0 0 var(--space-4);
+  color: var(--text-secondary);
+  font-size: var(--font-size-sm);
   line-height: 1.5;
 }
 
 .appcenter-list {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: var(--space-3);
   margin: 0;
   padding: 0;
   list-style: none;
 }
 
+/* 行卡片与任务列表同一套：次级底色 + 细边框 + 中号圆角。 */
 .appcenter-row {
   display: flex;
-  gap: 10px;
-  padding: 10px;
-  border: 1px solid var(--color-border, #ddd);
-  border-radius: 8px;
+  gap: var(--space-4);
+  padding: var(--space-5);
+  background: var(--bg-secondary);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
 }
 
 .appcenter-row.is-broken {
-  border-color: var(--color-text-danger, #c0392b);
+  border-color: color-mix(in srgb, #ef4444 55%, var(--border-color));
 }
 
 .appcenter-icon {
-  width: 26px;
-  height: 26px;
+  width: calc(32 * var(--dp));
+  height: calc(32 * var(--dp));
   object-fit: contain;
-  border-radius: 4px;
+  border-radius: var(--radius-sm, 6px);
   flex: none;
 }
 
 .appcenter-icon-default {
-  color: var(--color-text-secondary, #666);
+  color: var(--text-secondary);
 }
 
 .appcenter-main {
@@ -251,61 +288,46 @@ async function onDelete(id: string, name: string): Promise<void> {
 .appcenter-line {
   display: flex;
   align-items: baseline;
-  gap: 6px;
+  gap: var(--space-3);
   flex-wrap: wrap;
 }
 
 .appcenter-name {
-  font-weight: 600;
+  font-size: var(--font-size-md);
+  font-weight: var(--font-weight-semibold);
+  color: var(--text-primary);
 }
 
-.appcenter-meta,
-.appcenter-bad,
-.appcenter-hidden-tag {
-  color: var(--color-text-secondary, #666);
-  font-size: 0.75rem;
+.appcenter-meta {
+  font-size: var(--font-size-sm);
+  color: var(--text-secondary);
 }
 
 .appcenter-bad {
-  color: var(--color-text-danger, #c0392b);
+  font-size: var(--font-size-sm);
+  color: #ef4444;
 }
 
 .appcenter-hidden-tag {
-  padding: 0 5px;
-  border: 1px solid var(--color-border, #ddd);
-  border-radius: 999px;
+  padding: 0 var(--space-3);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-full);
+  font-size: var(--font-size-2xs, 11px);
+  color: var(--text-muted);
 }
 
 .appcenter-reason {
-  margin: 4px 0 0;
-  font-size: 0.75rem;
-  color: var(--color-text-danger, #c0392b);
+  margin: var(--space-2) 0 0;
+  font-size: var(--font-size-sm);
+  color: #ef4444;
   word-break: break-all;
 }
 
+/* 按钮沿用全站 .fbtn（30dp 高、胶囊圆角），不再自己造一套。 */
 .appcenter-actions {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
-  margin-top: 8px;
-}
-
-.appcenter-btn {
-  padding: 3px 10px;
-  border: 1px solid var(--color-border, #ddd);
-  border-radius: 6px;
-  background: var(--color-bg-secondary, #f5f5f5);
-  font: inherit;
-  font-size: 0.75rem;
-  cursor: pointer;
-}
-
-.appcenter-btn:disabled {
-  cursor: default;
-  opacity: 0.6;
-}
-
-.appcenter-btn.is-danger {
-  color: var(--color-text-danger, #c0392b);
+  gap: var(--space-3);
+  margin-top: var(--space-4);
 }
 </style>

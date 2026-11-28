@@ -70,7 +70,7 @@ onMounted(() => {
 
 .appcenter-note {
   margin: 0 0 8px;
-  color: var(--color-text-secondary, #666);
+  color: var(--text-secondary);
   font-size: 0.8125rem;
   line-height: 1.6;
 }
@@ -90,7 +90,7 @@ onMounted(() => {
   justify-content: space-between;
   gap: 10px;
   padding: 6px 0;
-  border-bottom: 1px solid var(--color-border, #eee);
+  border-bottom: 1px solid var(--border-color);
 }
 
 .appcenter-toggle-row:last-child {
@@ -112,7 +112,7 @@ onMounted(() => {
 }
 
 .appcenter-toggle-meta {
-  color: var(--color-text-secondary, #666);
+  color: var(--text-secondary);
   font-size: 0.75rem;
 }
 </style>
