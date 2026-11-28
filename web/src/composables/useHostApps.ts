@@ -154,9 +154,20 @@ function applyRuntime(runtime: HostAppRuntime): void {
   apps.value = apps.value.map((a) => (a.id === runtime.appId ? { ...a, runtime } : a))
 }
 
-/** 应用页面的地址。走平台转发，浏览器永远不直连应用端口。 */
-export function hostAppURL(id: string): string {
-  return `/api/apps/${encodeURIComponent(id)}/ui/`
+/**
+ * 应用页面的地址。走平台转发，浏览器永远不直连应用端口。
+ *
+ * 两种形态的页面**不是同一个地址**：
+ *
+ *   - 纯前端：页面在平台这边，走 `/ui/`，由平台从应用目录里读文件发出去；
+ *   - 带后台：页面在应用自己的进程里，走 `/`，整段转发过去。
+ *
+ * 以前两种都拼 `/ui/`，带后台的一律 400（`app is not a frontend app`）——
+ * 用户看到的是"装好了、启动了，点进去什么都没有"。
+ */
+export function hostAppURL(app: Pick<HostApp, 'id' | 'kind'>): string {
+  const base = `/api/apps/${encodeURIComponent(app.id)}/`
+  return app.kind === 'frontend' ? `${base}ui/` : base
 }
 
 /**

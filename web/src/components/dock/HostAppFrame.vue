@@ -93,7 +93,7 @@ const reloadKey = ref(0)
 const frameRef = ref<HTMLIFrameElement | null>(null)
 let detachBridge: (() => void) | null = null
 
-const src = computed(() => hostAppURL(props.app.id))
+const src = computed(() => hostAppURL(props.app))
 const needsStart = computed(() => props.app.kind === 'hosted' && !isHostAppOpenable(props.app))
 
 async function onStart(): Promise<void> {

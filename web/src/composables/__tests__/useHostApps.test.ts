@@ -204,10 +204,14 @@ describe('useHostApps', () => {
     expect(isHostAppOpenable(app({ kind: 'frontend' }))).toBe(true)
   })
 
-  it('页面地址走平台转发，浏览器不直连应用端口', () => {
-    expect(hostAppURL('demo')).toBe('/api/apps/demo/ui/')
+  it('页面地址按形态分开：纯前端走 /ui/，带后台走根路径', () => {
+    // 带后台的页面在它自己的进程里，平台只转发；拼成 /ui/ 会被平台拒成 400
+    // （"app is not a frontend app"），用户看到的是"启动了但点开什么都没有"。
+    expect(hostAppURL(app({ kind: 'frontend' }))).toBe('/api/apps/demo/ui/')
+    expect(hostAppURL(app({ kind: 'hosted' }))).toBe('/api/apps/demo/')
     // 应用 id 里的特殊字符必须编码，否则会拼出别的路径。
-    expect(hostAppURL('a/b')).toBe('/api/apps/a%2Fb/ui/')
+    expect(hostAppURL(app({ id: 'a/b', kind: 'frontend' }))).toBe('/api/apps/a%2Fb/ui/')
+    expect(hostAppURL(app({ id: 'a/b', kind: 'hosted' }))).toBe('/api/apps/a%2Fb/')
   })
 
   it('重启后 loading 与 loaded 一致：失败也结束 loading', async () => {
