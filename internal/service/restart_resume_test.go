@@ -1343,3 +1343,61 @@ func TestRestartResumePrompt_IsLocalized(t *testing.T) {
 		t.Fatalf("the notice should tell the user the agent was notified: %q", enNotice)
 	}
 }
+
+// A conversation an interrupted in-chat task run was using must be resumed by
+// the TASK worker only.
+//
+// The task worker re-claims the session and posts "the run was interrupted,
+// check the state and carry on" while also settling the execution row. If the
+// interactive worker also resumes it, the two race for the claim: whichever
+// wins, the other either starts a second turn or defers to the next boot and
+// repeats the same instruction.
+func TestInitDB_TaskResumedSessionIsNotAlsoResumedInteractively(t *testing.T) {
+	prevWindow := model.ChatRestartResumeWindowMinutes
+	model.ChatRestartResumeWindowMinutes = model.DefaultRestartResumeWindowMinutes
+	defer func() { model.ChatRestartResumeWindowMinutes = prevWindow }()
+
+	tmpDir := t.TempDir()
+	origBinDir, origDataDir := model.BinDir, model.DataDir
+	model.BinDir = filepath.Join(tmpDir, "bin")
+	model.DataDir = filepath.Join(tmpDir, ".clawbench")
+	defer func() { model.BinDir, model.DataDir = origBinDir, origDataDir }()
+
+	restoreDB := store.SnapshotDBForTest()
+	defer restoreDB()
+	defer store.Close()
+	cleanupAllSessionState()
+	defer cleanupAllSessionState()
+
+	if err := InitDB(true); err != nil {
+		t.Fatalf("InitDB: %v", err)
+	}
+
+	insertStreaming := func(sessionID string) {
+		if _, err := store.WriteExec(
+			`INSERT INTO chat_history (project_id, role, content, session_id, backend, streaming)
+			 VALUES (1, 'assistant', '{"blocks":[]}', ?, 'claude', 1)`,
+			sessionID,
+		); err != nil {
+			t.Fatalf("insert row: %v", err)
+		}
+	}
+	insertStreaming("sess-task")
+	insertStreaming("sess-plain")
+
+	// The task worker's marker: this run was cut short by a graceful shutdown.
+	if _, err := store.WriteExec(
+		"INSERT INTO task_executions (task_id, session_id, trigger_type, status, restart_interrupted) VALUES (1, 'sess-task', 'auto', 'cancelled', 1)",
+	); err != nil {
+		t.Fatalf("insert execution: %v", err)
+	}
+
+	if err := InitDB(true); err != nil {
+		t.Fatalf("InitDB (second): %v", err)
+	}
+
+	got := takeInterruptedSessions()
+	if len(got) != 1 || got[0] != "sess-plain" {
+		t.Fatalf("expected only sess-plain to be resumed interactively, got %+v", got)
+	}
+}

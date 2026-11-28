@@ -2182,17 +2182,23 @@ func InitDB(runFromServer ...bool) error { //nolint:gocognit,gocyclo // multi-ta
 		// streaming=0, or the client keeps rendering a "working" bubble for a
 		// session the user put away. Only the resume decision is skipped.
 		archived := archivedSessionSet(orphans)
+		// An in-chat task run posts into a NORMAL conversation, so this scan
+		// would also pick that conversation up and resume it interactively while
+		// the task worker resumes the same run — two turns, or the same
+		// instruction written again on the next boot. The task worker owns it
+		// (it also settles the execution row); skip those here.
+		taskOwned := sessionsOwnedByTaskResume()
 		seenInterrupted := make(map[string]bool, len(orphans))
 		interrupted := make([]string, 0, len(orphans))
 		for _, m := range orphans {
-			if m.sessionID == "" || seenInterrupted[m.sessionID] || archived[m.sessionID] {
+			if m.sessionID == "" || seenInterrupted[m.sessionID] || archived[m.sessionID] || taskOwned[m.sessionID] {
 				continue
 			}
 			seenInterrupted[m.sessionID] = true
 			interrupted = append(interrupted, m.sessionID)
 		}
 		for _, sessionID := range sessionsEndingOnRestartWarning() {
-			if sessionID == "" || seenInterrupted[sessionID] {
+			if sessionID == "" || seenInterrupted[sessionID] || taskOwned[sessionID] {
 				continue
 			}
 			seenInterrupted[sessionID] = true
