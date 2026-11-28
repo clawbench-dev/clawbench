@@ -63,11 +63,10 @@ const emit = defineEmits<{ (e: 'click', ev: MouseEvent): void }>()
 </script>
 
 <style scoped>
-/* 自定义图标要和默认的 lucide 图标占同样大：图标大小由按钮定，这里只负责
-   缩放到 1em 见方并保持比例，避免不同尺寸的图把按钮撑变形。 */
+/* 自定义图标要和默认的 lucide 图标占同样大。尺寸由 dock.css 统一给
+   （16dp，宽栏 20dp）——那里和 `.dock-btn svg` 的规则放在一起，避免两套尺寸
+   各改各的。这里只负责缩放方式和形状。 */
 .dock-app-icon {
-  width: 1em;
-  height: 1em;
   object-fit: contain;
   display: block;
   border-radius: 3px;
