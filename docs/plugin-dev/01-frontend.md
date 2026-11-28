@@ -56,12 +56,13 @@ export default {
 | `capability` | 可选 | 依赖的宿主能力：`'terminal'` / `'portForward'` |
 | `settingsCategory` | 可选 | 自己的设置页分类 id，默认等于 `id` |
 | `settingsPage` | 可选 | 往设置首页贡献一个入口，见 §4 |
+| `dockTab` | 可选 | 缺省 `true`。`false` ＝**纯后台功能**：它不占左栏页签，`order` 不参与排序，也没有 `panel`。但它在「功能编排」里仍占一行（标「仅后台」）——那是它总开关的入口——并照常贡献设置页。这类功能的 `closable` 不起作用：没有页签可隐藏，开关就是总开关 |
 
 ### 运行时部分（都是可选的）
 
 | 字段 | 说明 |
 |---|---|
-| `panel` | 左栏面板。`load()` 动态导入，或 `component` 同步组件（仅核心页签） |
+| `panel` | 左栏面板。`load()` 动态导入，或 `component` 同步组件（仅核心页签）。`dockTab: false` 的纯后台功能不写它 |
 | `badge()` | 角标。`{ count: 0, live: true }` 表示只有小圆点（进行中的会议） |
 | `available()` | 这台机器现在能不能用。`false` ⇒ 页签隐藏，管理器里显示 `unavailableReasonKey` |
 | `unavailableReasonKey` | 为什么不可用，文案在 `i18n.ts` |

@@ -31,8 +31,10 @@
 
     <SettingsCard :title="t('settings.dockPlugins.listTitle')">
       <div class="plugin-intro">{{ t('settings.dockPlugins.description') }}</div>
-      <!-- EVERY row carries a drag handle, permanent tabs included: order is
-           independent of whether an entry can be hidden. -->
+      <!-- EVERY TAB row carries a drag handle, permanent tabs included: order is
+           independent of whether an entry can be hidden. A backend-only row
+           gets none: it has no tab and no slot in `order`, so a grip there
+           would only snap back after the drop. -->
       <VueDraggable
         v-model="localPlugins"
         handle=".plugin-drag-handle"
@@ -47,10 +49,12 @@
           :data-dock-plugin="plugin.id"
         >
           <span
+            v-if="plugin.dockTab !== false"
             class="plugin-drag-handle"
             :title="t('settings.dockPlugins.dragHandle')"
             aria-hidden="true"
           ><GripVertical :size="16" /></span>
+          <span v-else class="plugin-drag-handle plugin-drag-handle--placeholder" aria-hidden="true"></span>
 
           <div class="plugin-row__main">
             <div class="plugin-row__text">
@@ -211,8 +215,9 @@ const {
  * Hidden and switched-off rows stay listed. Backend-only features have a switch
  * here but no tab, so they are not part of `order` (that list is the left
  * column's vocabulary). They are appended in default order after the tabs and
- * carry no drag handle's meaning — dragging a row that has no tab would be a
- * promise the product cannot keep.
+ * get a spacer instead of a drag handle (see the template) — a row with no slot
+ * in `order` would be dropped on the floor by the merge and snap back after the
+ * drop, which is a promise the product cannot keep.
  */
 const tabRows = computed<DockTabDescriptor[]>(() =>
   order.value
@@ -286,6 +291,10 @@ function isEnabled(plugin: DockTabDescriptor): boolean {
  * inert switch still needs its reason on hover.
  */
 function switchLabel(plugin: DockTabDescriptor): string {
+  // 仅后台功能没有页签，「在 Dock 中显示 / 隐藏」无从谈起：这个开关就是它的
+  // 总开关。写「显示」会误导——`setDockTabVisible` 对非页签 id 直接返回，
+  // 隐藏那一半永远写不进去。
+  if (plugin.dockTab === false) return t('settings.dockPlugins.switchEnable')
   if (!plugin.closable) return t('settings.dockPlugins.switchPermanent')
   if (plugin.feature) return t('settings.dockPlugins.switchEnable')
   return t('settings.dockPlugins.switchVisible')
@@ -617,6 +626,13 @@ async function onPreset(next: Exclude<DockPreset, 'custom'>): Promise<void> {
 
 .plugin-drag-handle:active {
   cursor: grabbing;
+}
+
+/* 仅后台行没有页签、没有槽位，拖它只会被弹回，所以占位而不是手柄：宽度照旧，
+   否则同一列里图标会错位。 */
+.plugin-drag-handle--placeholder,
+.plugin-drag-handle--placeholder:active {
+  cursor: default;
 }
 
 .plugin-row__main {

@@ -3513,18 +3513,6 @@ export default {
     stateStopped: 'stopped',
     stateFailed: 'failed to start',
   },
-  webdav: {
-    panelDisabled: 'WebDAV sharing is off. Turn it on in Feature Layout, then pick a directory in settings.',
-    panelNoRoot: 'No directory has been chosen, so nothing is reachable right now.',
-    panelAddress: 'Mount address',
-    panelRoot: 'Shared directory',
-    panelRootUnset: 'Not set',
-    panelPermission: 'Permission',
-    panelReadOnly: 'Read-only: others can browse and download',
-    panelWritable: 'Writable: others can upload, edit and delete',
-    panelCredentialHint: 'Sign in with the username and password from settings. Windows Explorer only accepts HTTPS addresses.',
-    panelOpenSettings: 'Open settings',
-  },
   appCenter: {
     desc: 'Every installed app lives here: start, stop, show or hide it in the left column, remove it.',
     hiddenTag: 'Hidden from the dock',

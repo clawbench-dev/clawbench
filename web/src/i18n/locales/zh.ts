@@ -3506,18 +3506,6 @@ export default {
     stateStopped: '未启动',
     stateFailed: '启动失败',
   },
-  webdav: {
-    panelDisabled: 'WebDAV 共享现在是关的。到「功能编排」里打开它，再到设置里选一个目录。',
-    panelNoRoot: '还没有选择要共享的目录，所以现在什么都访问不到。',
-    panelAddress: '挂载地址',
-    panelRoot: '共享的目录',
-    panelRootUnset: '未设置',
-    panelPermission: '权限',
-    panelReadOnly: '只读：对方只能浏览和下载',
-    panelWritable: '可写：对方能上传、修改、删除',
-    panelCredentialHint: '用设置里填的用户名和密码登录。Windows 资源管理器只接受 HTTPS 地址。',
-    panelOpenSettings: '打开设置',
-  },
   appCenter: {
     desc: '装进来的应用都在这里：启动、停止、在左栏显示或收起、删除。',
     hiddenTag: '已从左栏收起',

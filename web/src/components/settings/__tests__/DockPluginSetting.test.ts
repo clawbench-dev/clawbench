@@ -189,6 +189,41 @@ describe('DockPluginSetting', () => {
     }
   })
 
+  // A backend-only feature has no tab, so the visibility half of the switch
+  // cannot apply to it: `setDockTabVisible` rejects a non-tab id outright. The
+  // row must therefore present the one thing it CAN do — the master switch —
+  // and must never look like it hides anything.
+  it('offers only the master switch on a backend-only row, never a hide action', async () => {
+    setServerConfig({ webdav: { enabled: true } })
+    const wrapper = mountSetting()
+    const webdavRow = row(wrapper, 'webdav')
+    const box = webdavRow.find('input[type="checkbox"]')
+    expect(box.exists()).toBe(true)
+    // Tooltip says 启用, not 在 Dock 中显示 — there is no dock entry to show.
+    expect(webdavRow.find('.plugin-switch').attributes('title')).toBe('启用')
+
+    await box.trigger('change')
+    expect(mocks.setServerValue).toHaveBeenCalledWith('webdav.enabled', false)
+    // Nothing was written to the hidden set: hiding a feature that has no tab
+    // is not a thing the product can do.
+    expect(isDockTabHidden('webdav')).toBe(false)
+  })
+
+  // Only a tab has a slot in `order`, so only a tab may carry a drag handle.
+  // A handle on the backend-only row would be dropped on the floor: the merge
+  // ignores its id and the row snaps back to the end.
+  it('gives a drag handle to tab rows only', () => {
+    const wrapper = mountSetting()
+    for (const tab of DOCK_TABS) {
+      expect(row(wrapper, tab.id).find('.plugin-drag-handle:not(.plugin-drag-handle--placeholder)').exists(), `${tab.id} should be draggable`).toBe(true)
+    }
+    for (const tab of DOCK_BACKEND_ONLY_TABS) {
+      const handle = row(wrapper, tab.id).find('.plugin-drag-handle')
+      expect(handle.exists(), `${tab.id} still needs the spacer cell`).toBe(true)
+      expect(handle.classes(), `${tab.id} must not be draggable`).toContain('plugin-drag-handle--placeholder')
+    }
+  })
+
   it('gives every preset card an icon, and calls the middle one 标准', () => {
     const wrapper = mountSetting()
     const cards = wrapper.findAll('.preset-card')

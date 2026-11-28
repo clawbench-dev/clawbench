@@ -196,8 +196,12 @@ function isBackendOnly(t: DockTabDescriptor): boolean {
   return t.dockTab === false
 }
 
-/** Tabs whose switch writes a server master switch. */
-export const DOCK_FEATURE_TABS: readonly DockTabId[] = assembled
+/**
+ * Every plugin whose switch writes a server master switch — tabs AND
+ * backend-only features alike. The name says "plugins", not "tabs": a feature
+ * need not own a left-dock entry to own a switch (WebDAV is the first).
+ */
+export const DOCK_FEATURE_PLUGINS: readonly DockTabId[] = assembled
   .filter((t) => t.feature)
   .map((t) => t.id)
 

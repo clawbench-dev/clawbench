@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { dockTabIdsInDefaultOrder, isDockTabId, mergeDockOrder, type DockTabId } from '@/composables/dockTabs'
 import {
-  DOCK_FEATURE_TABS,
+  DOCK_FEATURE_PLUGINS,
   DOCK_TABS,
   DOCK_TAB_BY_ID,
   dockTabs,
@@ -122,9 +122,9 @@ describe('dockTabs gates', () => {
     expect(result).toEqual(dockTabIdsInDefaultOrder().filter((id) => id !== 'forge' && id !== 'share'))
   })
 
-  it('declares the six server-switch tabs', () => {
-    expect(new Set(DOCK_FEATURE_TABS)).toEqual(
-      new Set(['forge', 'mail', 'terminal', 'kb', 'tasks', 'share']),
+  it('declares every server-switch plugin, tabs and backend-only alike', () => {
+    expect(new Set(DOCK_FEATURE_PLUGINS)).toEqual(
+      new Set(['forge', 'mail', 'terminal', 'kb', 'tasks', 'share', 'webdav']),
     )
   })
 
