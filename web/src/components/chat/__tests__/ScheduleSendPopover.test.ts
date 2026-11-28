@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from 'vitest'
+import { describe, expect, it } from 'vitest'
 import { mount } from '@vue/test-utils'
 import { createI18n } from 'vue-i18n'
 import enLocale from '@/i18n/locales/en'
@@ -17,86 +17,122 @@ function mountPopover() {
   return { wrapper, target }
 }
 
-/** The native picker is the one input inside the teleported menu. */
-function pickerInput() {
-  return document.body.querySelector('.schedule-input') as HTMLInputElement
+const el = (sel: string) => document.body.querySelector(sel) as HTMLElement
+const amountInput = () => el('.schedule-amount') as HTMLInputElement
+const unitSelect = () => el('.schedule-unit') as HTMLSelectElement
+const absoluteInput = () => el('.schedule-input') as HTMLInputElement
+const confirmBtn = () => el('.schedule-btn.primary') as HTMLButtonElement
+
+function typeAmount(value: string) {
+  const input = amountInput()
+  input.value = value
+  input.dispatchEvent(new Event('input'))
+}
+
+function setAbsolute(date: Date) {
+  const pad = (n: number) => String(n).padStart(2, '0')
+  const input = absoluteInput()
+  input.value = `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`
+    + `T${pad(date.getHours())}:${pad(date.getMinutes())}`
+  input.dispatchEvent(new Event('input'))
 }
 
 describe('ScheduleSendPopover', () => {
-  it('offers the three quick presets', async () => {
+  it('opens on the relative mode with a 30-minute default', async () => {
     const { wrapper } = mountPopover()
     await wrapper.vm.$nextTick()
 
-    const labels = Array.from(document.body.querySelectorAll('.schedule-quick-btn'))
-      .map(el => el.textContent?.trim())
-    expect(labels).toEqual([
-      i18n.global.t('chat.schedule.presetHour'),
-      i18n.global.t('chat.schedule.presetNoon'),
-      i18n.global.t('chat.schedule.presetMorning'),
-    ])
+    expect(amountInput().value).toBe('30')
+    expect(unitSelect().value).toBe('minute')
+    // The absolute picker is not on screen at all in this mode.
+    expect(document.body.querySelector('.schedule-input')).toBeNull()
+    // The resolved clock time is always shown, so "30 分钟" is never ambiguous.
+    expect(el('.schedule-preview').textContent).toMatch(/\d{1,2}:\d{2}/)
     wrapper.unmount()
   })
 
-  it('fills the picker from a preset without sending on its own', async () => {
+  it('accepts digits only', async () => {
     const { wrapper } = mountPopover()
     await wrapper.vm.$nextTick()
 
-    const before = pickerInput().value
-    const noon = document.body.querySelectorAll('.schedule-quick-btn')[1] as HTMLButtonElement
-    noon.click()
+    typeAmount('1a2.-e3')
     await wrapper.vm.$nextTick()
 
-    expect(pickerInput().value).not.toBe(before)
-    // Picking a shortcut is not a confirmation: the user still sees the exact
-    // time in the picker and presses 定时发送.
+    expect(amountInput().value).toBe('123')
+    wrapper.unmount()
+  })
+
+  it('confirms the delay in the chosen unit', async () => {
+    const { wrapper } = mountPopover()
+    await wrapper.vm.$nextTick()
+
+    typeAmount('2')
+    unitSelect().value = 'hour'
+    unitSelect().dispatchEvent(new Event('change'))
+    await wrapper.vm.$nextTick()
+
+    const before = Date.now()
+    confirmBtn().click()
+    await wrapper.vm.$nextTick()
+
+    const iso = wrapper.emitted('confirm')?.[0]?.[0] as string
+    const picked = new Date(iso).getTime()
+    // Two hours from now, give or take the test's own runtime.
+    expect(picked - before).toBeGreaterThan(2 * 60 * 60 * 1000 - 5_000)
+    expect(picked - before).toBeLessThan(2 * 60 * 60 * 1000 + 60_000)
+    wrapper.unmount()
+  })
+
+  it('switches to an absolute time and carries the delay over', async () => {
+    const { wrapper } = mountPopover()
+    await wrapper.vm.$nextTick()
+
+    typeAmount('3')
+    unitSelect().value = 'day'
+    unitSelect().dispatchEvent(new Event('change'))
+    await wrapper.vm.$nextTick()
+
+    const tabs = document.body.querySelectorAll('.schedule-tab')
+    ;(tabs[1] as HTMLButtonElement).click()
+    await wrapper.vm.$nextTick()
+
+    expect(document.body.querySelector('.schedule-amount')).toBeNull()
+    const carried = new Date(absoluteInput().value).getTime()
+    // Switching modes is not a reset: the 3-day delay is already filled in.
+    expect(carried - Date.now()).toBeGreaterThan(3 * 24 * 60 * 60 * 1000 - 60_000)
+    wrapper.unmount()
+  })
+
+  it('refuses a zero or empty amount', async () => {
+    const { wrapper } = mountPopover()
+    await wrapper.vm.$nextTick()
+
+    typeAmount('0')
+    await wrapper.vm.$nextTick()
+    expect(confirmBtn().disabled).toBe(true)
+
+    typeAmount('')
+    await wrapper.vm.$nextTick()
+    expect(confirmBtn().disabled).toBe(true)
+    wrapper.unmount()
+  })
+
+  it('refuses an absolute time in the past', async () => {
+    const { wrapper } = mountPopover()
+    await wrapper.vm.$nextTick()
+
+    const tabs = document.body.querySelectorAll('.schedule-tab')
+    ;(tabs[1] as HTMLButtonElement).click()
+    await wrapper.vm.$nextTick()
+
+    setAbsolute(new Date(Date.now() - 2 * 60 * 60 * 1000))
+    await wrapper.vm.$nextTick()
+
+    confirmBtn().click()
+    await wrapper.vm.$nextTick()
+
     expect(wrapper.emitted('confirm')).toBeUndefined()
-    wrapper.unmount()
-  })
-
-  it('confirms the picked instant as an ISO string and closes', async () => {
-    const { wrapper } = mountPopover()
-    await wrapper.vm.$nextTick()
-
-    const picked = new Date(Date.now() + 2 * 60 * 60 * 1000)
-    picked.setSeconds(0, 0)
-    const pad = (n: number) => String(n).padStart(2, '0')
-    pickerInput().value = `${picked.getFullYear()}-${pad(picked.getMonth() + 1)}-${pad(picked.getDate())}`
-      + `T${pad(picked.getHours())}:${pad(picked.getMinutes())}`
-    pickerInput().dispatchEvent(new Event('input'))
-    await wrapper.vm.$nextTick()
-
-    const confirmBtn = document.body.querySelector('.schedule-btn.primary') as HTMLButtonElement
-    confirmBtn.click()
-    await wrapper.vm.$nextTick()
-
-    const emitted = wrapper.emitted('confirm')
-    expect(emitted).toHaveLength(1)
-    const iso = emitted![0][0] as string
-    // Must be the exact instant, not a zone-shifted wall clock.
-    expect(Math.abs(new Date(iso).getTime() - picked.getTime())).toBeLessThan(60 * 1000)
-    expect(wrapper.emitted('update:show')?.at(-1)).toEqual([false])
-    wrapper.unmount()
-  })
-
-  it('refuses a time in the past and keeps the panel open', async () => {
-    const { wrapper } = mountPopover()
-    await wrapper.vm.$nextTick()
-
-    const past = new Date(Date.now() - 2 * 60 * 60 * 1000)
-    const pad = (n: number) => String(n).padStart(2, '0')
-    pickerInput().value = `${past.getFullYear()}-${pad(past.getMonth() + 1)}-${pad(past.getDate())}`
-      + `T${pad(past.getHours())}:${pad(past.getMinutes())}`
-    pickerInput().dispatchEvent(new Event('input'))
-    await wrapper.vm.$nextTick()
-
-    const confirmBtn = document.body.querySelector('.schedule-btn.primary') as HTMLButtonElement
-    confirmBtn.click()
-    await wrapper.vm.$nextTick()
-
-    expect(wrapper.emitted('confirm')).toBeUndefined()
-    expect(document.body.querySelector('.schedule-error')?.textContent).toContain(
-      i18n.global.t('chat.schedule.inPast'),
-    )
+    expect(el('.schedule-error').textContent).toBe(i18n.global.t('chat.schedule.inPast'))
     wrapper.unmount()
   })
 })

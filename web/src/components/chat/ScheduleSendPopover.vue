@@ -5,37 +5,78 @@
     :max-width="300"
     :min-width="260"
     :max-height="420"
-    :menu-items-count="5"
+    :menu-items-count="6"
     :close-on-click="false"
     @update:show="emit('update:show', $event)"
   >
     <div class="schedule-menu">
       <div class="schedule-menu-title">{{ t('chat.schedule.title') }}</div>
 
-      <div class="schedule-quick">
+      <!-- Two ways to say "when", never both at once: a delay ("30 分钟后") is
+           what people usually mean, an absolute time is for "今晚 8 点". Mixing
+           them in one form would leave the user unsure which one wins. -->
+      <div class="schedule-tabs" role="tablist">
         <button
-          v-for="preset in presets"
-          :key="preset.key"
           type="button"
-          class="schedule-quick-btn"
-          :class="{ active: value === preset.value }"
-          @click="value = preset.value"
+          role="tab"
+          class="schedule-tab"
+          :class="{ active: mode === 'relative' }"
+          :aria-selected="mode === 'relative'"
+          @click="mode = 'relative'"
         >
-          {{ preset.label }}
+          {{ t('chat.schedule.modeRelative') }}
         </button>
+        <button
+          type="button"
+          role="tab"
+          class="schedule-tab"
+          :class="{ active: mode === 'absolute' }"
+          :aria-selected="mode === 'absolute'"
+          @click="switchToAbsolute"
+        >
+          {{ t('chat.schedule.modeAbsolute') }}
+        </button>
+      </div>
+
+      <div v-if="mode === 'relative'" class="schedule-relative">
+        <!-- Digits only, by construction: `inputmode=numeric` gives the phone a
+             number pad, and the handler strips anything that is not a digit
+             (type=number would still accept e / + / -). -->
+        <input
+          :value="amount"
+          type="text"
+          inputmode="numeric"
+          pattern="[0-9]*"
+          autocomplete="off"
+          class="schedule-amount"
+          :aria-label="t('chat.schedule.amountLabel')"
+          @input="onAmountInput"
+        />
+        <select v-model="unit" class="schedule-unit" :aria-label="t('chat.schedule.unitLabel')">
+          <option value="minute">{{ t('chat.schedule.unitMinute') }}</option>
+          <option value="hour">{{ t('chat.schedule.unitHour') }}</option>
+          <option value="day">{{ t('chat.schedule.unitDay') }}</option>
+        </select>
       </div>
 
       <!-- Native picker on purpose: the browser/WebView already ships a
            localized date-time UI, and re-implementing a calendar would add a
            second interaction language for the same choice. -->
       <input
-        v-model="value"
+        v-else
+        v-model="absolute"
         type="datetime-local"
         class="schedule-input"
         :min="minValue"
         :max="maxValue"
-        :aria-label="t('chat.schedule.title')"
+        :aria-label="t('chat.schedule.modeAbsolute')"
       />
+
+      <!-- Always show the concrete instant: "90 分钟" is easy to misread, the
+           resolved clock time is not. -->
+      <div v-if="preview" class="schedule-preview">
+        {{ t('chat.schedule.preview', { time: preview }) }}
+      </div>
 
       <div v-if="error" class="schedule-error">{{ error }}</div>
 
@@ -43,7 +84,7 @@
         <button type="button" class="schedule-btn" @click="emit('update:show', false)">
           {{ t('common.cancel') }}
         </button>
-        <button type="button" class="schedule-btn primary" :disabled="!value" @click="confirm">
+        <button type="button" class="schedule-btn primary" :disabled="!canConfirm" @click="confirm">
           {{ t('chat.schedule.confirm') }}
         </button>
       </div>
@@ -55,6 +96,7 @@
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import PopupMenu from '@/components/common/PopupMenu.vue'
+import { formatDateTimeWithYear } from '@/utils/format'
 
 const props = defineProps({
   show: Boolean,
@@ -68,7 +110,16 @@ const { t } = useI18n()
 /** Max lead time, matching the server's limit (31 days). */
 const MAX_LEAD_MS = 31 * 24 * 60 * 60 * 1000
 
-const value = ref('')
+const UNIT_MS = {
+  minute: 60 * 1000,
+  hour: 60 * 60 * 1000,
+  day: 24 * 60 * 60 * 1000,
+}
+
+const mode = ref('relative')
+const amount = ref('30')
+const unit = ref('minute')
+const absolute = ref('')
 const error = ref('')
 
 const pad = n => String(n).padStart(2, '0')
@@ -79,61 +130,69 @@ function toInputValue(date) {
     + `T${pad(date.getHours())}:${pad(date.getMinutes())}`
 }
 
-function atTime(dayOffset, hours, minutes) {
-  const d = new Date()
-  d.setDate(d.getDate() + dayOffset)
-  d.setHours(hours, minutes, 0, 0)
-  return d
-}
-
-/** The next occurrence of a wall-clock time: today if still ahead, else tomorrow. */
-function nextAt(hours, minutes) {
-  const today = atTime(0, hours, minutes)
-  if (today.getTime() > Date.now()) return today
-  return atTime(1, hours, minutes)
-}
-
-const presets = computed(() => {
-  const inHour = new Date(Date.now() + 60 * 60 * 1000)
-  inHour.setSeconds(0, 0)
-  const noon = nextAt(12, 30)
-  const morning = nextAt(9, 0)
-  return [
-    { key: 'hour', label: t('chat.schedule.presetHour'), value: toInputValue(inHour) },
-    { key: 'noon', label: t('chat.schedule.presetNoon'), value: toInputValue(noon) },
-    { key: 'morning', label: t('chat.schedule.presetMorning'), value: toInputValue(morning) },
-  ]
+/** The instant this form currently points at, or null while it is incomplete. */
+const target = computed(() => {
+  if (mode.value === 'relative') {
+    const n = Number(amount.value)
+    if (!Number.isFinite(n) || n <= 0) return null
+    return new Date(Date.now() + n * UNIT_MS[unit.value])
+  }
+  if (!absolute.value) return null
+  const d = new Date(absolute.value)
+  return Number.isFinite(d.getTime()) ? d : null
 })
+
+const preview = computed(() => (target.value ? formatDateTimeWithYear(target.value) : ''))
+
+const canConfirm = computed(() => target.value !== null)
 
 const minValue = computed(() => toInputValue(new Date(Date.now() + 60 * 1000)))
 const maxValue = computed(() => toInputValue(new Date(Date.now() + MAX_LEAD_MS)))
 
-// Each opening starts from a sensible default instead of whatever was picked
-// last time: a stale value from yesterday would fail the "must be in the
-// future" check and look like a bug.
+/** Strip everything that is not a digit, and keep it to a sane length. */
+function onAmountInput(e) {
+  const digits = String(e.target.value || '').replace(/\D/g, '').slice(0, 6)
+  amount.value = digits
+  // Re-assign so a rejected character disappears immediately instead of
+  // waiting for the next render.
+  e.target.value = digits
+  error.value = ''
+}
+
+/** Carry the delay over when switching tabs, so the switch is not a reset. */
+function switchToAbsolute() {
+  if (target.value) absolute.value = toInputValue(target.value)
+  mode.value = 'absolute'
+  error.value = ''
+}
+
+// Each opening starts from the default ("30 分钟后") instead of whatever was
+// picked last time: a stale absolute time from yesterday would fail the
+// "must be in the future" check and look like a bug.
 watch(() => props.show, (open) => {
   if (!open) return
   error.value = ''
-  const inHour = new Date(Date.now() + 60 * 60 * 1000)
-  inHour.setSeconds(0, 0)
-  value.value = toInputValue(inHour)
+  mode.value = 'relative'
+  amount.value = '30'
+  unit.value = 'minute'
+  absolute.value = toInputValue(new Date(Date.now() + 30 * 60 * 1000))
 })
 
 function confirm() {
-  if (!value.value) return
-  // datetime-local carries no zone: the browser parses it as LOCAL time, which
-  // is what the user saw when they picked it. toISOString then sends the exact
-  // instant, so the server never has to guess a zone.
-  const picked = new Date(value.value)
-  if (!Number.isFinite(picked.getTime())) {
-    error.value = t('chat.schedule.invalid')
+  error.value = ''
+  const picked = target.value
+  if (!picked) {
+    error.value = mode.value === 'relative'
+      ? t('chat.schedule.amountRequired')
+      : t('chat.schedule.invalid')
     return
   }
-  if (picked.getTime() < Date.now() - 60 * 1000) {
+  const now = Date.now()
+  if (picked.getTime() < now - 60 * 1000) {
     error.value = t('chat.schedule.inPast')
     return
   }
-  if (picked.getTime() > Date.now() + MAX_LEAD_MS) {
+  if (picked.getTime() > now + MAX_LEAD_MS) {
     error.value = t('chat.schedule.tooFar')
     return
   }
@@ -156,27 +215,81 @@ function confirm() {
   color: var(--text-primary);
 }
 
-.schedule-quick {
+/* Two-tab switch. Equal halves so neither reads as the "more important" one;
+   the active side is the accent colour, matching the primary button. */
+.schedule-tabs {
   display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2);
+  padding: 2px;
+  border-radius: var(--radius-full);
+  background: rgba(127, 127, 127, 0.14);
 }
 
-.schedule-quick-btn {
+.schedule-tab {
+  flex: 1;
   border: none;
+  background: none;
   cursor: pointer;
-  padding: 2px calc(9 * var(--dp));
+  padding: calc(4 * var(--dp)) var(--space-2);
   border-radius: var(--radius-full);
-  background: rgba(127, 127, 127, 0.16);
   color: var(--text-secondary);
   font-size: var(--font-size-xs);
   line-height: var(--line-height-relaxed);
   transition: background var(--duration-base), color var(--duration-base);
 }
 
-.schedule-quick-btn.active {
-  background: var(--accent-color, #0066cc);
-  color: #fff;
+.schedule-tab.active {
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+  font-weight: var(--font-weight-medium);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+}
+
+.schedule-relative {
+  display: flex;
+  gap: var(--space-2);
+}
+
+.schedule-amount {
+  /* Narrow enough that the number and the unit read as one control.
+     width + min-width are load-bearing: an <input> is a flex item with
+     min-width:auto, so its intrinsic size (size=20) would win over flex-basis
+     and squeeze the unit select down to its arrow. */
+  flex: 0 0 calc(72 * var(--dp));
+  width: calc(72 * var(--dp));
+  min-width: 0;
+  box-sizing: border-box;
+  padding: calc(6 * var(--dp)) var(--space-2);
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-color, rgba(127, 127, 127, 0.28));
+  background: var(--bg-tertiary, rgba(127, 127, 127, 0.08));
+  color: var(--text-primary);
+  font-size: var(--font-size-sm);
+  font-family: inherit;
+  text-align: center;
+  min-height: calc(30 * var(--dp));
+  /* Numbers only — no spinner arrows even if a browser decides to render them. */
+  -moz-appearance: textfield;
+}
+
+.schedule-amount:focus,
+.schedule-input:focus,
+.schedule-unit:focus {
+  outline: none;
+  border-color: var(--accent-color, #0066cc);
+}
+
+.schedule-unit {
+  flex: 1;
+  min-width: 0;
+  box-sizing: border-box;
+  padding: calc(6 * var(--dp)) var(--space-2);
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-color, rgba(127, 127, 127, 0.28));
+  background: var(--bg-tertiary, rgba(127, 127, 127, 0.08));
+  color: var(--text-primary);
+  font-size: var(--font-size-sm);
+  font-family: inherit;
+  min-height: calc(30 * var(--dp));
 }
 
 .schedule-input {
@@ -192,6 +305,14 @@ function confirm() {
   /* iOS renders the native control with its own inner padding; without this the
      text sits slightly above the box's vertical centre. */
   min-height: calc(30 * var(--dp));
+}
+
+.schedule-preview {
+  font-size: var(--font-size-xs);
+  color: var(--text-secondary);
+  /* Reserve the line even while the input is empty, so the panel does not jump
+     when a number is typed. */
+  min-height: var(--line-height-relaxed);
 }
 
 .schedule-error {
@@ -226,8 +347,8 @@ function confirm() {
 }
 
 @media (hover: hover) {
-  .schedule-quick-btn:not(.active):hover {
-    background: rgba(127, 127, 127, 0.28);
+  .schedule-tab:not(.active):hover {
+    color: var(--text-primary);
   }
   .schedule-btn:not(:disabled):hover {
     filter: brightness(1.08);
