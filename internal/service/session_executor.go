@@ -990,16 +990,31 @@ func (e *SessionExecutor) handleTerminalEvent(event ai.StreamEvent) {
 		// Forwarded BEFORE buildResult/finalize, so it lands on the
 		// still-streaming placeholder (the terminal event that
 		// closes it is sent later by the drain loop / handler).
-		e.forwardEvent(ai.StreamEvent{
-			Type:        blockTypeWarning,
-			Content:     event.Error,
-			Reason:      event.Reason,
-			ErrorCode:   event.ErrorCode,
-			HTTPStatus:  event.HTTPStatus,
-			ErrorSource: event.ErrorSource,
-			ErrorDetail: event.ErrorDetail,
-		})
+		e.forwardEvent(warningFromTerminalError(event))
 	}
+}
+
+// warningFromTerminalError turns a terminal error event into the non-terminal
+// warning that is forwarded to clients.
+//
+// It COPIES the event instead of re-listing the fields it thinks a banner
+// needs. The hand-written copy that used to live at the call site silently
+// dropped LoginCmd, and later Backend/LoginQR: an auth_required banner then
+// arrived live with no buttons at all and only gained them after a reload
+// rebuilt the block from the DB ("switch away and back and it appears"). Any
+// new field on the error event must survive this hop, and a copy cannot forget
+// one.
+func warningFromTerminalError(event ai.StreamEvent) ai.StreamEvent {
+	warn := event
+	warn.Type = blockTypeWarning
+	warn.Content = event.Error
+	warn.Error = ""
+	// These belong to other event kinds; carrying them on a warning would make
+	// the payload describe two things at once.
+	warn.Meta = nil
+	warn.Tool = nil
+	warn.QueueEvent = nil
+	return warn
 }
 
 // postProcessBlocks applies finalize post-processing on blocks:

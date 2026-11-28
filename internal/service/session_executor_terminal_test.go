@@ -133,3 +133,51 @@ func TestSessionExecutor_SystemMessageWithoutContentIsIgnored(t *testing.T) {
 		t.Fatalf("an empty notice must not be persisted, got %d rows", count)
 	}
 }
+
+// TestWarningFromTerminalError_KeepsEveryErrorField pins the live half of the
+// "auth_required banner has no buttons until I switch away and back" defect.
+//
+// The warning forwarded to clients used to be rebuilt field by field, so
+// LoginCmd (and later Backend/LoginQR) never reached the live bubble — the
+// buttons only appeared after loadHistory rebuilt the block from the DB, which
+// already had them. Copying the event is what makes that class of omission
+// impossible; this test fails if the hop goes back to hand-picking fields.
+func TestWarningFromTerminalError_KeepsEveryErrorField(t *testing.T) {
+	event := ai.StreamEvent{
+		Type:        "error",
+		Error:       "The agent is not signed in.",
+		Reason:      ai.ReasonAuthRequired,
+		ErrorCode:   -32000,
+		HTTPStatus:  401,
+		ErrorSource: "agent",
+		ErrorDetail: "account missing",
+		LoginCmd:    "doubao login",
+		Backend:     "doubao",
+		LoginQR:     true,
+		Meta:        &ai.Metadata{InputTokens: 1},
+		Tool:        &ai.ToolCall{},
+	}
+
+	warn := warningFromTerminalError(event)
+
+	if warn.Type != blockTypeWarning {
+		t.Fatalf("type = %q, want %q", warn.Type, blockTypeWarning)
+	}
+	if warn.Content != event.Error {
+		t.Fatalf("content = %q, want the error text", warn.Content)
+	}
+	if warn.Error != "" {
+		t.Fatalf("a warning must not carry the terminal error field, got %q", warn.Error)
+	}
+	if warn.LoginCmd != "doubao login" || warn.Backend != "doubao" || !warn.LoginQR {
+		t.Fatalf("login fields dropped: cmd=%q backend=%q qr=%v",
+			warn.LoginCmd, warn.Backend, warn.LoginQR)
+	}
+	if warn.Reason != ai.ReasonAuthRequired || warn.ErrorCode != -32000 ||
+		warn.HTTPStatus != 401 || warn.ErrorSource != "agent" || warn.ErrorDetail != "account missing" {
+		t.Fatalf("structured error fields dropped: %+v", warn)
+	}
+	if warn.Meta != nil || warn.Tool != nil {
+		t.Fatal("metadata/tool payloads must not ride a warning event")
+	}
+}
