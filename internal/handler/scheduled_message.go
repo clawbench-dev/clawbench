@@ -117,18 +117,41 @@ func handleScheduledUpdate(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	// Every field is optional: the editor saves text/attachments, the
+	// "change time" control saves sendAt, and neither should have to resend the
+	// other (re-validating untouched attachments can fail on a file deleted
+	// from disk in the meantime).
 	var req struct {
-		SendAt string `json:"sendAt"`
+		SendAt    string            `json:"sendAt"`
+		Message   *string           `json:"message"`
+		FilePaths []string          `json:"filePaths"`
+		Files     []model.FileEntry `json:"files"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeLocalizedErrorf(w, r, http.StatusBadRequest, "InvalidRequestBody")
 		return
 	}
-	sendAt, ok := parseScheduledSendAt(w, r, req.SendAt)
-	if !ok {
+	update := service.ScheduledUpdate{Content: req.Message}
+	if req.Message != nil {
+		validatedFiles, filesOK := validateQueueFiles(w, r, projectPath, req.FilePaths, req.Files)
+		if !filesOK {
+			return
+		}
+		update.Files = validatedFiles
+		update.FilesSet = true
+	}
+	if req.SendAt != "" {
+		sendAt, sendOK := parseScheduledSendAt(w, r, req.SendAt)
+		if !sendOK {
+			return
+		}
+		update.SendAt = &sendAt
+	}
+	if update.Content == nil && update.SendAt == nil {
+		writeLocalizedErrorf(w, r, http.StatusBadRequest, "InvalidRequestBody")
 		return
 	}
-	found, err := service.UpdateScheduledSendAt(sessionID, id, sendAt)
+	found, err := service.UpdateScheduledMessage(sessionID, id, update)
 	if err != nil {
 		writeScheduledError(w, r, err)
 		return

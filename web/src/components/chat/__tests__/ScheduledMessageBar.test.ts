@@ -50,7 +50,7 @@ describe('ScheduledMessageBar', () => {
 
     await wrapper.find('.scheduled-bar-header').trigger('click')
 
-    const texts = wrapper.findAll('.scheduled-item-text').map(el => el.text())
+    const texts = wrapper.findAll('.scheduled-bar-text').map(el => el.text())
     expect(texts).toEqual(['sooner one', 'later one'])
     // The count badge is only informative with more than one entry.
     expect(wrapper.find('.scheduled-bar-count').text()).toBe('2')
@@ -60,7 +60,7 @@ describe('ScheduledMessageBar', () => {
     const wrapper = mountBar([row()])
     await wrapper.find('.scheduled-bar-header').trigger('click')
 
-    const cancelBtn = wrapper.findAll('.scheduled-action').find(b => b.text().includes(i18n.global.t('chat.schedule.cancelSend')))!
+    const cancelBtn = wrapper.find('.scheduled-bar-remove')
     await cancelBtn.trigger('click')
 
     expect(wrapper.emitted('cancel')).toEqual([[1]])
@@ -72,7 +72,7 @@ describe('ScheduledMessageBar', () => {
     const wrapper = mountBar([row({ createdAt: created.toISOString(), sendAt: sendAt.toISOString() })])
     await wrapper.find('.scheduled-bar-header').trigger('click')
 
-    const changeBtn = wrapper.findAll('.scheduled-action').find(b => b.text().includes(i18n.global.t('chat.schedule.changeTime')))!
+    const changeBtn = wrapper.findAll('.scheduled-bar-action').find(b => b.text().includes(i18n.global.t('chat.schedule.changeTime')))!
     await changeBtn.trigger('click')
     await nextTick()
     await nextTick()
@@ -91,7 +91,7 @@ describe('ScheduledMessageBar', () => {
     const wrapper = mountBar([row({ createdAt: created.toISOString(), sendAt: sendAt.toISOString() })])
     await wrapper.find('.scheduled-bar-header').trigger('click')
 
-    const changeBtn = wrapper.findAll('.scheduled-action').find(b => b.text().includes(i18n.global.t('chat.schedule.changeTime')))!
+    const changeBtn = wrapper.findAll('.scheduled-bar-action').find(b => b.text().includes(i18n.global.t('chat.schedule.changeTime')))!
     await changeBtn.trigger('click')
     await nextTick()
     await nextTick()
@@ -121,7 +121,7 @@ describe('ScheduledMessageBar', () => {
     const wrapper = mountBar([row({ createdAt: created.toISOString(), sendAt: sendAt.toISOString() })])
     await wrapper.find('.scheduled-bar-header').trigger('click')
 
-    const changeBtn = wrapper.findAll('.scheduled-action').find(b => b.text().includes(i18n.global.t('chat.schedule.changeTime')))!
+    const changeBtn = wrapper.findAll('.scheduled-bar-action').find(b => b.text().includes(i18n.global.t('chat.schedule.changeTime')))!
     await changeBtn.trigger('click')
     await nextTick()
     await nextTick()
@@ -134,7 +134,7 @@ describe('ScheduledMessageBar', () => {
     const wrapper = mountBar([row()])
     await wrapper.find('.scheduled-bar-header').trigger('click')
 
-    const changeBtn = wrapper.findAll('.scheduled-action').find(b => b.text().includes(i18n.global.t('chat.schedule.changeTime')))!
+    const changeBtn = wrapper.findAll('.scheduled-bar-action').find(b => b.text().includes(i18n.global.t('chat.schedule.changeTime')))!
     await changeBtn.trigger('click')
     await nextTick()
     await nextTick()
@@ -158,12 +158,22 @@ describe('ScheduledMessageBar', () => {
     expect(bodyEl('.schedule-error')?.textContent).toBe(i18n.global.t('chat.schedule.inPast'))
   })
 
-  it('shows how many attachments will be sent with it', async () => {
+  it('renders the stored attachments on the row', async () => {
     const wrapper = mountBar([row({ files: [{ path: '/p/a.png' }, { path: '/p/b.png' }] })])
     await wrapper.find('.scheduled-bar-header').trigger('click')
 
-    // The files are stored server-side, so this count is the user's only
+    // The files are stored server-side, so seeing them is the user's only
     // confirmation that they survived until the send time.
-    expect(wrapper.find('.scheduled-item-files').text()).toContain('2')
+    const tags = wrapper.find('.scheduled-bar-files .chat-attachment-tags')
+    expect(tags.exists()).toBe(true)
+    expect(tags.element.children.length).toBe(2)
+  })
+
+  it('opens the editor when the row text is clicked', async () => {
+    const wrapper = mountBar([row()])
+    await wrapper.find('.scheduled-bar-header').trigger('click')
+
+    await wrapper.find('.scheduled-bar-text').trigger('click')
+    expect(wrapper.emitted('edit')).toEqual([[1]])
   })
 })

@@ -3615,11 +3615,25 @@ paths:
           application/json:
             schema:
               type: object
-              required: [sendAt]
+              description: |
+                字段都可选，传什么改什么：编辑文字/附件时不传 `sendAt`，改时间时
+                不传 `message`（重新校验没动过的附件，可能因文件已被删除而失败）。
               properties:
                 sendAt:
                   type: string
                   description: RFC3339 时间。
+                message:
+                  type: string
+                  description: 新的正文。与 `files` 不能同时为空。
+                filePaths:
+                  type: array
+                  items:
+                    type: string
+                  description: 附件路径，与 `files` 一起传。
+                files:
+                  type: array
+                  items:
+                    $ref: "#/components/schemas/FileEntry"
       responses:
         "200":
           description: '`{"ok": true}`'
@@ -3630,7 +3644,7 @@ paths:
         "404":
           $ref: "#/components/responses/Error"
         "409":
-          description: 该条目已发出或已取消，无法修改。`msgKey` 为 `ScheduledNotFound`。
+          description: 该条目已发出或不存在，无法修改。`msgKey` 为 `ScheduledNotFound`。
           content:
             application/json:
               schema:

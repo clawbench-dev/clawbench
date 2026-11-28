@@ -241,13 +241,64 @@ func CancelScheduledMessage(sessionID string, id int64) (bool, error) {
 
 // UpdateScheduledSendAt moves a pending entry to a new time.
 func UpdateScheduledSendAt(sessionID string, id int64, sendAt time.Time) (bool, error) {
-	if err := validateScheduledSendAt(sendAt, time.Now()); err != nil {
-		return false, err
+	return UpdateScheduledMessage(sessionID, id, ScheduledUpdate{SendAt: &sendAt})
+}
+
+// ScheduledUpdate is the editable part of a pending entry. Nil means "leave
+// this field alone", so the editor can save text and attachments without
+// re-sending a time it did not touch (and vice versa).
+type ScheduledUpdate struct {
+	Content *string
+	// Files is applied only when FilesSet is true: an empty slice is a real
+	// edit (the user removed every attachment), which nil cannot express.
+	Files    []model.FileEntry
+	FilesSet bool
+	SendAt   *time.Time
+}
+
+// UpdateScheduledMessage applies an edit to a pending entry. Returns found=false
+// when the row is no longer pending (already delivered), same arbitration as
+// cancel and reschedule.
+func UpdateScheduledMessage(sessionID string, id int64, u ScheduledUpdate) (bool, error) {
+	if u.Content != nil && strings.TrimSpace(*u.Content) == "" && !(u.FilesSet && len(u.Files) > 0) {
+		return false, ErrScheduledEmpty
 	}
+	if u.SendAt != nil {
+		if err := validateScheduledSendAt(*u.SendAt, time.Now()); err != nil {
+			return false, err
+		}
+	}
+
+	sets := []string{}
+	args := []any{}
+	if u.Content != nil {
+		sets = append(sets, "content = ?")
+		args = append(args, *u.Content)
+	}
+	if u.FilesSet {
+		filesJSON := ""
+		if len(u.Files) > 0 {
+			data, err := json.Marshal(u.Files)
+			if err != nil {
+				return false, err
+			}
+			filesJSON = string(data)
+		}
+		sets = append(sets, "files = ?")
+		args = append(args, filesJSON)
+	}
+	if u.SendAt != nil {
+		sets = append(sets, "send_at = ?")
+		args = append(args, u.SendAt.UTC().Unix())
+	}
+	if len(sets) == 0 {
+		return false, nil
+	}
+	args = append(args, id, sessionID, ScheduledStatusPending)
 	res, err := store.WriteExec(
-		`UPDATE scheduled_messages SET send_at = ?
-		  WHERE id = ? AND session_id = ? AND status = ?`,
-		sendAt.UTC().Unix(), id, sessionID, ScheduledStatusPending,
+		"UPDATE scheduled_messages SET "+strings.Join(sets, ", ")+
+			" WHERE id = ? AND session_id = ? AND status = ?",
+		args...,
 	)
 	if err != nil {
 		return false, err

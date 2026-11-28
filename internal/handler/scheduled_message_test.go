@@ -81,6 +81,21 @@ func TestScheduledMessageHandler_Lifecycle(t *testing.T) {
 	require.NoError(t, err)
 	assert.WithinDuration(t, newTime, parsed, time.Second)
 
+	// Edit the text: the send time must stay where it was.
+	editReq := newRequest(t, http.MethodPatch, "/api/ai/scheduled?session_id="+sessionID+"&id="+strconv.FormatInt(created.ID, 10), map[string]any{
+		"message": "edited at off-peak",
+	})
+	editReq = withProjectCookie(editReq, env.ProjectDir)
+	assertOK(t, callHandler(ScheduledMessageHandler, editReq))
+	listResp = callHandler(ScheduledMessageHandler, withProjectCookie(
+		newRequest(t, http.MethodGet, "/api/ai/scheduled?session_id="+sessionID, nil), env.ProjectDir))
+	items = decodeScheduledItems(t, listResp)
+	require.Len(t, items, 1)
+	assert.Equal(t, "edited at off-peak", items[0].Text)
+	parsed, err = time.Parse(time.RFC3339, items[0].SendAt)
+	require.NoError(t, err)
+	assert.WithinDuration(t, newTime, parsed, time.Second)
+
 	// Cancel.
 	delReq := newRequest(t, http.MethodDelete, "/api/ai/scheduled?session_id="+sessionID+"&id="+strconv.FormatInt(created.ID, 10), nil)
 	delReq = withProjectCookie(delReq, env.ProjectDir)

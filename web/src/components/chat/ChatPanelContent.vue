@@ -122,6 +122,7 @@
       :busy="scheduledBusy"
       @cancel="handleScheduledCancel"
       @reschedule="handleScheduledReschedule"
+      @edit="handleScheduledEdit"
     />
 
     <QueuedMessageBar
@@ -330,6 +331,19 @@
     @close="closeEditPending"
     @save="handleEditSave"
   />
+
+  <!-- The same sheet, retitled, for a scheduled message: editing text and
+       attachments is the same job in both cases, and a second copy of the
+       editor would drift. -->
+  <QueuedMessageEditSheet
+    :open="scheduledEdit !== null"
+    :entry="scheduledEdit ? scheduledEdit.entry : null"
+    :saving="scheduledEditBusy"
+    :title="t('chat.schedule.editTitle')"
+    :hint="t('chat.schedule.editPrompt')"
+    @close="closeScheduledEdit"
+    @save="handleScheduledEditSave"
+  />
 </template>
 
 <script setup>
@@ -488,6 +502,8 @@ const editBusy = ref('')
  * link, notification) must not retarget the request at whatever is on screen.
  */
 const editEntry = ref(null)
+const scheduledEdit = ref(null)
+const scheduledEditBusy = ref(false)
 const messages = ref([])
 const messageStore = createChatMessageStore(messages)
 /** Rendered messages = persisted messages (pending messages already in messages.value with pending: true) */
@@ -1379,6 +1395,55 @@ async function handleScheduledReschedule(id, sendAtISO) {
   } finally {
     scheduledBusy.value = false
   }
+}
+
+/** Open the shared editor on a scheduled entry. The session travels with the
+ *  entry so a session switch cannot misaddress the save. */
+function handleScheduledEdit(id) {
+    if (!id || scheduledEditBusy.value) return
+    const sessionId = identity.currentSessionId.value
+    const entry = scheduledPending.value.find(m => m.id === id)
+    if (!entry) return
+    scheduledEdit.value = { sessionId, entry }
+}
+
+function closeScheduledEdit() {
+    if (scheduledEditBusy.value) return
+    scheduledEdit.value = null
+}
+
+/** Save text and (when changed) attachments through the same PATCH the time
+ *  control uses — only the fields the user touched are sent. */
+async function handleScheduledEditSave({ text, files }) {
+    const target = scheduledEdit.value
+    if (!target || scheduledEditBusy.value) return
+    const { sessionId, entry } = target
+    const textChanged = text !== (entry.text || '')
+    const currentFiles = entry.files || []
+    const filesChanged = files.length !== currentFiles.length
+        || files.some((f, i) => fileEntryKey(f) !== fileEntryKey(currentFiles[i]))
+    if (!textChanged && !filesChanged) {
+        scheduledEdit.value = null
+        return
+    }
+    scheduledEditBusy.value = true
+    try {
+        const body = { message: text }
+        if (filesChanged) {
+            const { allFiles, filePaths } = buildSendPayload([], files)
+            body.filePaths = filePaths
+            body.files = allFiles
+        }
+        await apiPatch(`/api/ai/scheduled?session_id=${encodeURIComponent(sessionId)}&id=${entry.id}`, body)
+        scheduledEdit.value = null
+        toast.show(t('chat.schedule.edited'), { type: 'info' })
+        if (sessionId === identity.currentSessionId.value) await refreshScheduled(sessionId)
+    } catch (err) {
+        appLog.w(TAG, 'scheduled edit failed', err)
+        toast.show(t('chat.schedule.editFailed'), { icon: 'warning', type: 'info' })
+    } finally {
+        scheduledEditBusy.value = false
+    }
 }
 
 

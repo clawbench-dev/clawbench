@@ -1,7 +1,7 @@
 <template>
-  <BottomSheet :open="open" :title="t('chat.pending.editTitle')" auto @close="requestClose">
+  <BottomSheet :open="open" :title="title || t('chat.pending.editTitle')" auto @close="requestClose">
     <div class="qme">
-      <p class="qme-hint">{{ t('chat.pending.editPrompt') }}</p>
+      <p class="qme-hint">{{ hint || t('chat.pending.editPrompt') }}</p>
 
       <textarea
         ref="textareaRef"
@@ -9,7 +9,7 @@
         class="qme-textarea"
         rows="4"
         :placeholder="t('chat.pending.editPlaceholder')"
-        :aria-label="t('chat.pending.editTitle')"
+        :aria-label="title || t('chat.pending.editTitle')"
         @keydown.ctrl.enter.prevent="save"
         @keydown.meta.enter.prevent="save"
       />
@@ -102,10 +102,22 @@ import type { QueuedMessage } from '@/composables/useMessageQueue'
 const props = defineProps<{
   open: boolean
   /** The entry being edited. Its text/files seed the draft when the sheet opens. */
-  entry: QueuedMessage | null
+  entry: QueuedMessage | ScheduledMessageDraft | null
   /** Whether a save request is in flight (owned by the caller). */
   saving: boolean
+  /** Overrides the sheet title. Defaults to the queued-message wording, which
+   *  is what every existing caller means; a scheduled message passes its own. */
+  title?: string
+  /** Same for the line above the textarea. */
+  hint?: string
 }>()
+
+/** The minimum shape the sheet reads. Both a queued message and a scheduled
+ *  one satisfy it, so the editor is shared rather than duplicated. */
+interface ScheduledMessageDraft {
+  text: string
+  files?: FileEntry[]
+}
 
 const emit = defineEmits<{
   close: []

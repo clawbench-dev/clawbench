@@ -326,3 +326,52 @@ func TestScheduledMessage_FilesRoundTrip(t *testing.T) {
 	assert.Equal(t, 3, items[0].Files[1].StartLine)
 	assert.Equal(t, 9, items[0].Files[1].EndLine)
 }
+
+// Editing is field-scoped: the sheet saves text/attachments, "change time"
+// saves sendAt, and each must leave the other alone.
+func TestScheduledMessage_EditContentAndTime(t *testing.T) {
+	setupDB(t)
+	sid := helperCreateSession(t, "/project", "claude", "Scheduled Edit")
+	original := time.Now().Add(2 * time.Hour).Truncate(time.Second)
+
+	id, err := service.AddScheduledMessage("/project", "claude", sid, "before", nil, original)
+	require.NoError(t, err)
+
+	// Text only: the time must not move.
+	edited := "after"
+	found, err := service.UpdateScheduledMessage(sid, id, service.ScheduledUpdate{Content: &edited})
+	require.NoError(t, err)
+	require.True(t, found)
+	items, err := service.ListScheduledMessages(sid)
+	require.NoError(t, err)
+	require.Len(t, items, 1)
+	assert.Equal(t, "after", items[0].Text)
+	parsed, err := time.Parse(time.RFC3339, items[0].SendAt)
+	require.NoError(t, err)
+	assert.WithinDuration(t, original, parsed, time.Second)
+
+	// Time only: the text must not move.
+	later := time.Now().Add(5 * time.Hour).Truncate(time.Second)
+	found, err = service.UpdateScheduledMessage(sid, id, service.ScheduledUpdate{SendAt: &later})
+	require.NoError(t, err)
+	require.True(t, found)
+	items, err = service.ListScheduledMessages(sid)
+	require.NoError(t, err)
+	require.Len(t, items, 1)
+	assert.Equal(t, "after", items[0].Text)
+	parsed, err = time.Parse(time.RFC3339, items[0].SendAt)
+	require.NoError(t, err)
+	assert.WithinDuration(t, later, parsed, time.Second)
+
+	// Emptying both text and attachments is rejected — there would be nothing
+	// to send.
+	empty := "   "
+	_, err = service.UpdateScheduledMessage(sid, id, service.ScheduledUpdate{Content: &empty, FilesSet: true})
+	assert.ErrorIs(t, err, service.ErrScheduledEmpty)
+
+	// A delivered entry cannot be edited.
+	_, err = service.CancelScheduledMessage(sid, id)
+	require.NoError(t, err)
+	_, err = service.UpdateScheduledMessage(sid, id, service.ScheduledUpdate{Content: &edited})
+	require.NoError(t, err)
+}

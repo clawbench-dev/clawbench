@@ -1,9 +1,10 @@
 <template>
   <div v-if="messages.length > 0" class="scheduled-bar" :class="{ expanded }">
-    <!-- Deliberately NOT the queued bar: "waiting in the queue" and "waiting for
-         a clock time" look alike at a glance but mean opposite things (one is
-         about to run, the other may be hours away). The clock icon plus the
-         explicit send time is what keeps them apart. -->
+    <!-- Same shell as the queued-message bar on purpose: both are "something
+         waiting to happen" cards stacked above the input, so they must share
+         the gutter, the corner radius and the row rhythm. Only the icon (clock
+         instead of spinner) and the actions differ — a timed message is hours
+         away, a queued one is about to run. -->
     <div class="scheduled-bar-banner">
       <button
         class="scheduled-bar-header"
@@ -12,8 +13,13 @@
         @click="expanded = !expanded"
       >
         <Clock class="scheduled-bar-icon" :size="13" />
-        <span class="scheduled-bar-title">{{ t('chat.schedule.barTitle') }}</span>
-        <span v-if="expanded || messages.length > 1" class="count-badge scheduled-bar-count">{{ messages.length }}</span>
+        <span class="scheduled-bar-status">
+          <span class="scheduled-bar-title">{{ t('chat.schedule.barTitle') }}</span>
+          <span
+            v-if="expanded || messages.length > 1"
+            class="scheduled-bar-count count-badge"
+          >{{ messages.length }}</span>
+        </span>
         <span v-if="!expanded" class="scheduled-bar-preview">{{ headLabel }}</span>
         <ChevronDown class="scheduled-bar-chevron" :size="14" />
       </button>
@@ -21,28 +27,56 @@
 
     <ul v-if="expanded" class="scheduled-bar-list">
       <li v-for="msg in sorted" :key="msg.id" class="scheduled-bar-item">
-        <div class="scheduled-item-time">
-          <Clock :size="11" />
-          <span>{{ formatDateTimeWithYear(msg.sendAt) }}</span>
-        </div>
-        <div class="scheduled-item-text">{{ msg.text || t('chat.schedule.attachmentOnly') }}</div>
-        <!-- Attachments are stored with the message and sent with it; showing
-             the count is what stops "did my file survive until 12:30?" from
-             becoming a guess. -->
-        <div v-if="msg.files && msg.files.length" class="scheduled-item-files">
-          {{ t('chat.schedule.fileCount', { n: msg.files.length }) }}
+        <!-- The text itself opens the editor: the whole row is the thing being
+             edited, and hunting for a small button is the interaction the
+             queued bar already avoids. -->
+        <button
+          class="scheduled-bar-text"
+          type="button"
+          :title="t('chat.schedule.editHint')"
+          @click="emit('edit', msg.id)"
+        >{{ msg.text || t('chat.schedule.attachmentOnly') }}</button>
+
+        <div v-if="msg.files && msg.files.length" class="scheduled-bar-files">
+          <QuoteCard
+            v-for="(q, qi) in quoteFiles(msg)"
+            :key="q.id || ('q' + qi)"
+            :quote="fromFileEntry(normalizeFileEntry(q))"
+          />
+          <AttachmentTags :files="plainFiles(msg)" readonly />
         </div>
 
-        <div class="scheduled-item-actions">
-          <button type="button" class="scheduled-action" :disabled="busy" @click="startEdit(msg, $event)">
+        <div class="scheduled-bar-actions">
+          <button
+            type="button"
+            class="scheduled-bar-action"
+            :disabled="busy"
+            @click="startEdit(msg, $event)"
+          >
             {{ t('chat.schedule.changeTime') }}
           </button>
-          <button type="button" class="scheduled-action danger" :disabled="busy" @click="emit('cancel', msg.id)">
-            {{ t('chat.schedule.cancelSend') }}
+          <button
+            type="button"
+            class="scheduled-bar-action"
+            data-action="scheduled-edit"
+            :disabled="busy"
+            :title="t('chat.schedule.editHint')"
+            @click="emit('edit', msg.id)"
+          >
+            <Pencil :size="11" />
+            {{ t('chat.schedule.edit') }}
           </button>
+          <button
+            class="scheduled-bar-remove"
+            type="button"
+            :disabled="busy"
+            :title="t('chat.schedule.cancelSend')"
+            @click="emit('cancel', msg.id)"
+          >×</button>
         </div>
       </li>
     </ul>
+
     <!-- The same picker the composer uses, anchored to the row's button. One
          component means "改时间" and "定时发送" cannot drift apart. -->
     <ScheduleSendPopover
@@ -57,40 +91,45 @@
 <script setup>
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { ChevronDown, Clock } from 'lucide-vue-next'
-import { formatDateTimeWithYear } from '@/utils/format'
+import { ChevronDown, Clock, Pencil } from 'lucide-vue-next'
 import ScheduleSendPopover from './ScheduleSendPopover.vue'
+import AttachmentTags from './AttachmentTags.vue'
+import QuoteCard from './QuoteCard.vue'
+import { formatDateTimeWithYear } from '@/utils/format'
+import { isQuoteEntry, normalizeFileEntry } from '@/utils/fileAttachmentUtils'
+import { fromFileEntry } from '@/utils/quoteItem'
 
 const props = defineProps({
   messages: { type: Array, default: () => [] },
   busy: Boolean,
 })
-
-const emit = defineEmits(['cancel', 'reschedule', 'open-all'])
+const emit = defineEmits(['cancel', 'reschedule', 'edit'])
 
 const { t } = useI18n()
 
 const expanded = ref(false)
 const editOpen = ref(false)
+const editingMsg = ref(null)
 const editAnchor = ref(null)
 const editInitial = ref(null)
-const editingMsg = ref(null)
 
-const sorted = computed(() => [...props.messages].sort(
-  (a, b) => new Date(a.sendAt).getTime() - new Date(b.sendAt).getTime(),
-))
+/** Oldest first: the next one to go out is the one you most likely want. */
+const sorted = computed(() =>
+  [...props.messages].sort((a, b) => new Date(a.sendAt).getTime() - new Date(b.sendAt).getTime()),
+)
 
-/** Collapsed summary: the time of the next message to go out. */
 const headLabel = computed(() => {
-  const next = sorted.value[0]
-  if (!next) return ''
-  return `${formatDateTimeWithYear(next.sendAt)} · ${next.text || t('chat.schedule.attachmentOnly')}`
+  const head = sorted.value[0]
+  if (!head) return ''
+  return `${formatDateTimeWithYear(head.sendAt)} · ${head.text || t('chat.schedule.attachmentOnly')}`
 })
 
-const pad = n => String(n).padStart(2, '0')
-function toInputValue(date) {
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`
-    + `T${pad(date.getHours())}:${pad(date.getMinutes())}`
+function quoteFiles(msg) {
+  return (msg.files || []).filter((f) => isQuoteEntry(f))
+}
+
+function plainFiles(msg) {
+  return (msg.files || []).filter((f) => !isQuoteEntry(f))
 }
 
 const UNIT_MS = [
@@ -98,6 +137,13 @@ const UNIT_MS = [
   { unit: 'hour', ms: 60 * 60 * 1000 },
   { unit: 'minute', ms: 60 * 1000 },
 ]
+
+const pad = (n) => String(n).padStart(2, '0')
+
+function toInputValue(date) {
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`
+    + `T${pad(date.getHours())}:${pad(date.getMinutes())}`
+}
 
 /**
  * What the picker should open with.
@@ -141,7 +187,7 @@ function onEditConfirm(sendAtISO) {
 // it then keeps the panel from editing a row that is no longer there.
 watch(() => props.messages, (list) => {
   if (!editOpen.value || !editingMsg.value) return
-  if (!list.some(m => m.id === editingMsg.value.id)) {
+  if (!list.some((m) => m.id === editingMsg.value.id)) {
     editOpen.value = false
     editingMsg.value = null
   }
@@ -149,17 +195,21 @@ watch(() => props.messages, (list) => {
 </script>
 
 <style scoped>
+/* Geometry is copied from .queued-bar verbatim — same gutter, radius and
+   rhythm — because the two cards stack above the input and must read as one
+   column. The only intentional difference is the border colour token fallback. */
 .scheduled-bar {
-  margin: 0 var(--space-4) var(--space-2);
+  flex-shrink: 0;
+  margin: 0 var(--chat-content-card-gutter) var(--space-4);
+  border: 1px solid var(--border-color);
   border-radius: var(--radius-lg);
   background: var(--bg-secondary);
-  border: 1px solid var(--border-color, rgba(127, 127, 127, 0.18));
   overflow: hidden;
 }
 
 .scheduled-bar-banner {
   display: flex;
-  align-items: stretch;
+  align-items: center;
 }
 
 .scheduled-bar-header {
@@ -167,14 +217,15 @@ watch(() => props.messages, (list) => {
   min-width: 0;
   display: flex;
   align-items: center;
-  gap: var(--space-2);
-  padding: var(--space-2) var(--space-4);
+  gap: var(--space-3);
+  width: 100%;
+  padding: var(--space-2) var(--space-5);
   background: none;
   border: none;
   cursor: pointer;
   color: var(--text-secondary);
-  font-size: var(--font-size-sm);
   text-align: left;
+  font-size: var(--font-size-sm);
 }
 
 .scheduled-bar-icon {
@@ -182,10 +233,16 @@ watch(() => props.messages, (list) => {
   color: var(--text-secondary);
 }
 
-.scheduled-bar-title {
+.scheduled-bar-status {
   flex-shrink: 0;
-  font-weight: var(--font-weight-medium);
-  color: var(--text-primary);
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  text-align: left;
+}
+
+.scheduled-bar-title {
+  white-space: nowrap;
 }
 
 .scheduled-bar-count {
@@ -205,9 +262,9 @@ watch(() => props.messages, (list) => {
 }
 
 .scheduled-bar-chevron {
+  transition: transform var(--duration-base);
   flex-shrink: 0;
   margin-left: auto;
-  transition: transform var(--duration-base);
 }
 
 .scheduled-bar.expanded .scheduled-bar-chevron {
@@ -217,7 +274,7 @@ watch(() => props.messages, (list) => {
 .scheduled-bar-list {
   list-style: none;
   margin: 0;
-  padding: 0 var(--space-4) var(--space-3);
+  padding: 0 var(--space-5) var(--space-4);
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
@@ -231,18 +288,18 @@ watch(() => props.messages, (list) => {
   background: var(--bg-tertiary, rgba(127, 127, 127, 0.08));
 }
 
-/* Cross-session entry point. Kept OUTSIDE the bounded list so it stays visible
-   when the list is scrolled to its cap. */
-.scheduled-item-time {
-  display: flex;
-  align-items: center;
-  gap: calc(4 * var(--dp));
-  font-size: var(--font-size-xs);
-  color: var(--text-secondary);
-}
-
-.scheduled-item-text {
-  margin-top: var(--space-1);
+/* The row text is a <button> so clicking it opens the editor, but it must read
+   as plain text: no chrome, no padding, the same wrapping rules as a queued
+   row. */
+.scheduled-bar-text {
+  display: block;
+  width: 100%;
+  padding: 0;
+  background: none;
+  border: none;
+  cursor: pointer;
+  text-align: left;
+  font-family: inherit;
   font-size: var(--font-size-sm);
   color: var(--text-primary);
   line-height: var(--line-height-snug);
@@ -250,51 +307,71 @@ watch(() => props.messages, (list) => {
   overflow-wrap: anywhere;
 }
 
-.scheduled-item-files {
-  margin-top: calc(2 * var(--dp));
-  font-size: var(--font-size-xs);
-  color: var(--text-secondary);
+.scheduled-bar-files {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1);
+  margin-top: var(--space-1);
+  min-width: 0;
 }
 
-.scheduled-item-actions {
+.scheduled-bar-files :deep(.chat-attachment-tags) {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 0;
+  gap: var(--space-2);
+}
+
+.scheduled-bar-actions {
   display: flex;
   align-items: center;
   gap: var(--space-2);
   margin-top: var(--space-2);
 }
 
-.scheduled-action {
-  border: none;
-  cursor: pointer;
-  padding: 1px calc(7 * var(--dp));
-  border-radius: var(--radius-full);
+.scheduled-bar-action {
+  display: inline-flex;
+  align-items: center;
+  gap: calc(3 * var(--dp));
   background: rgba(127, 127, 127, 0.16);
+  border: none;
+  border-radius: var(--radius-full);
+  cursor: pointer;
   color: var(--text-secondary);
+  padding: 1px calc(7 * var(--dp));
   font-size: var(--font-size-xs);
   line-height: var(--line-height-relaxed);
   transition: background var(--duration-base), color var(--duration-base);
 }
 
-.scheduled-action.primary {
-  background: var(--accent-color, #0066cc);
-  color: #fff;
-}
-
-.scheduled-action.danger {
-  color: #e08a8a;
-}
-
-.scheduled-action:disabled {
+.scheduled-bar-action:disabled,
+.scheduled-bar-remove:disabled {
   opacity: var(--opacity-muted);
   cursor: default;
 }
 
 @media (hover: hover) {
-  .scheduled-action:not(:disabled):hover {
+  .scheduled-bar-action:not(:disabled):hover {
     background: rgba(127, 127, 127, 0.28);
   }
-  .scheduled-action.primary:not(:disabled):hover {
-    filter: brightness(1.08);
+}
+
+.scheduled-bar-remove {
+  background: none;
+  border: none;
+  cursor: pointer;
+  color: var(--text-secondary);
+  padding: 0 var(--space-1);
+  font-size: var(--font-size-md);
+  line-height: 1;
+  transition: color var(--duration-base);
+  margin-left: auto;
+}
+
+@media (hover: hover) {
+  .scheduled-bar-remove:not(:disabled):hover {
+    color: var(--text-primary);
   }
 }
 </style>
