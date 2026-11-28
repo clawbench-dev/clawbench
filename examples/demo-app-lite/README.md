@@ -40,6 +40,12 @@ cp -r examples/demo-app-lite ~/.clawbench/apps/demo-app-lite
 父页面带着你的登录态发出去，再把结果原样送回来。页面自己拿不到 cookie，也
 不能指定别的路径——纯前端应用只允许 `invoke`，清单里没声明的能力一律 403。
 
+## 用 SDK 写自己的页面
+
+页面里那几行 `window.clawbench...` 就是 npm 包 `clawbench-app-sdk` 的内容。真实
+应用可以直接 `npm install clawbench-app-sdk` 并 `import { invoke } from 'clawbench-app-sdk'`，
+类型声明也在包里；说明见 [`sdk/README.md`](../../sdk/README.md)。
+
 ## 自定义图标
 
 清单里加一行 `"icon": "icon.svg"`（相对应用目录），左栏按钮就用它。支持

@@ -76,6 +76,22 @@ GET  /api/apps/demo-app/api/self
 带后台的应用可以请求自己前缀下的任意路径（也就是它自己的接口）；平台那几条
 能力接口仍然按清单校验。
 
+## 用 SDK 写自己的应用
+
+这个示例刻意保留了裸协议（直接拼 HTTP 请求），方便你看清"平台没有魔法"。
+真实应用建议用 SDK，省掉拼头、拼路径、拼请求体这些事：
+
+```bash
+go get github.com/clawbench-dev/clawbench/sdk/go@latest
+```
+
+```go
+client, err := app.FromRequest(r)
+result, err := client.Ask(r.Context(), "总结一下")
+```
+
+页面侧用 npm 包 `clawbench-app-sdk`，说明见 [`sdk/README.md`](../../sdk/README.md)。
+
 ## 自定义图标
 
 清单里 `"icon": "icon.svg"`，支持 svg / png / jpg / webp / gif，上限 64KB。

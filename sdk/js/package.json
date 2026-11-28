@@ -1,0 +1,35 @@
+{
+  "name": "clawbench-app-sdk",
+  "version": "0.1.0",
+  "description": "Browser SDK for pages running inside a ClawBench app frame: call platform capabilities through the host page instead of fetching directly.",
+  "license": "MIT",
+  "type": "module",
+  "main": "./index.mjs",
+  "types": "./index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./index.d.ts",
+      "import": "./index.mjs"
+    },
+    "./client.js": "./client.js",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "client.js",
+    "index.mjs",
+    "index.d.ts",
+    "README.md"
+  ],
+  "scripts": {
+    "test": "node --test client.test.mjs"
+  },
+  "keywords": [
+    "clawbench",
+    "app",
+    "sandbox",
+    "postMessage"
+  ],
+  "engines": {
+    "node": ">=18"
+  }
+}
