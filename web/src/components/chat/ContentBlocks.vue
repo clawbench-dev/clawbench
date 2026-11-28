@@ -3095,6 +3095,10 @@ onUnmounted(() => {
 
 .chat-error-card {
   display: flex;
+  /* On a phone the text, the source chip and two buttons cannot share one row:
+     the buttons refuse to shrink, so the text used to collapse to a one-character
+     column. Wrapping puts the text on its own row and the actions below it. */
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--space-3);
   padding: var(--space-3) var(--space-5);
@@ -3109,6 +3113,11 @@ onUnmounted(() => {
 }
 
 .chat-error-card .error-text {
+  /* 12em is the point where a readable line no longer fits beside the actions;
+     below it the text takes the whole row instead of shrinking to nothing. */
+  flex: 1 1 12em;
+  min-width: 0;
+  overflow-wrap: anywhere;
   font-size: var(--font-size-sm);
   font-weight: var(--font-weight-medium);
   color: var(--color-red, #dc2626);
@@ -3129,6 +3138,7 @@ onUnmounted(() => {
 
 .chat-warning-card {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--space-3);
   padding: var(--space-3) var(--space-5);
@@ -3143,6 +3153,8 @@ onUnmounted(() => {
 }
 
 .chat-warning-card .warning-text {
+  flex: 1 1 12em;
+  min-width: 0;
   font-size: var(--font-size-sm);
   font-weight: var(--font-weight-medium);
   color: var(--color-yellow, #d97706);
