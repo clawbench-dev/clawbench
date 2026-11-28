@@ -11,7 +11,8 @@
       :title="variant === 'wide' ? undefined : title"
       @click.stop="emit('click', $event as MouseEvent)"
     >
-      <Boxes />
+      <img v-if="icon" class="dock-app-icon" :src="icon" alt="" aria-hidden="true" />
+      <Boxes v-else />
     </button>
     <!-- 起不来的应用要有个一眼可见的标记：入口点进去只会看到一个错误页，
          先说"它坏了"比让用户自己去试要省事。 -->
@@ -25,7 +26,8 @@
     :class="{ active }"
     @click.stop="emit('click', $event as MouseEvent)"
   >
-    <Boxes :size="16" />
+    <img v-if="icon" class="dock-app-icon" :src="icon" alt="" aria-hidden="true" />
+    <Boxes v-else :size="16" />
     <span>{{ title }}</span>
     <span v-if="bad" class="app-badge-bad-text" :title="bad">!</span>
   </button>
@@ -51,9 +53,23 @@ withDefaults(
     active?: boolean
     /** 非空表示这个应用现在打不开，内容是原因（清单坏了 / 进程起不来）。 */
     bad?: string
+    /** 应用自定义图标（data URL）。空则用默认图标。 */
+    icon?: string
   }>(),
-  { active: false, bad: '' },
+  { active: false, bad: '', icon: '' },
 )
 
 const emit = defineEmits<{ (e: 'click', ev: MouseEvent): void }>()
 </script>
+
+<style scoped>
+/* 自定义图标要和默认的 lucide 图标占同样大：图标大小由按钮定，这里只负责
+   缩放到 1em 见方并保持比例，避免不同尺寸的图把按钮撑变形。 */
+.dock-app-icon {
+  width: 1em;
+  height: 1em;
+  object-fit: contain;
+  display: block;
+  border-radius: 3px;
+}
+</style>

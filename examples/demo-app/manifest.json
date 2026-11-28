@@ -3,6 +3,7 @@
   "name": "Demo App",
   "kind": "hosted",
   "description": "带后台的样例应用：自己是一个 Go 服务，演示起停、端口分配与转发",
+  "icon": "icon.svg",
   "command": [
     "go",
     "run",

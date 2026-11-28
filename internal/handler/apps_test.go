@@ -789,3 +789,53 @@ func assertProcessExits(t *testing.T, pid int, timeout time.Duration) {
 	}
 	t.Fatalf("process %d survived", pid)
 }
+
+// TestServeAppClientJS 确认客户端脚本是公开的 JS，且带着 request/invoke 协议。
+//
+// 这段脚本被沙箱页面用 <script src> 加载；如果它需要登录，opaque origin 的页面
+// 很可能拿不到 cookie，脚本 401 ⇒ 页面里所有能力静默失效。
+func TestServeAppClientJS(t *testing.T) {
+	w := httptest.NewRecorder()
+	ServeAppClientJS(w, httptest.NewRequest(http.MethodGet, "/clawbench-app-client.js", http.NoBody))
+
+	if w.Code != http.StatusOK {
+		t.Fatalf("status %d", w.Code)
+	}
+	if ct := w.Header().Get("Content-Type"); !strings.Contains(ct, "javascript") {
+		t.Fatalf("content type %q", ct)
+	}
+	body := w.Body.String()
+	for _, want := range []string{"clawbench", "invoke", "request", "postMessage"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("client script is missing %q", want)
+		}
+	}
+}
+
+// TestServeAppsList_IncludesIcon 确认图标随列表下发（data URL），前端不用再
+// 发一次可能被沙箱拦掉的图片请求。
+func TestServeAppsList_IncludesIcon(t *testing.T) {
+	_, reg := setupAppHost(t)
+	putApp(t, reg, "iconed", `{"id":"iconed","name":"Iconed","kind":"frontend","icon":"icon.svg"}`)
+	if err := os.WriteFile(filepath.Join(reg.Root(), "iconed", "icon.svg"), []byte(`<svg xmlns="http://www.w3.org/2000/svg"></svg>`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	w := httptest.NewRecorder()
+	ServeAppsList(w, appReq(t, http.MethodGet, "/api/apps", ""))
+	if w.Code != http.StatusOK {
+		t.Fatalf("status %d", w.Code)
+	}
+	var resp struct {
+		Apps []appEntry `json:"apps"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+		t.Fatal(err)
+	}
+	if len(resp.Apps) != 1 {
+		t.Fatalf("apps: %d", len(resp.Apps))
+	}
+	if !strings.HasPrefix(resp.Apps[0].Icon, "data:image/svg+xml;base64,") {
+		t.Fatalf("icon not inlined: %q", resp.Apps[0].Icon)
+	}
+}

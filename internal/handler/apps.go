@@ -75,7 +75,9 @@ type appEntry struct {
 	Kind         apphost.Kind    `json:"kind"`
 	Runtime      apphost.Runtime `json:"runtime"`
 	Capabilities []string        `json:"capabilities,omitempty"`
-	Broken       string          `json:"broken,omitempty"`
+	// Icon 是应用自定义图标的 data URL；没配就是空串，前端退回默认图标。
+	Icon   string `json:"icon,omitempty"`
+	Broken string `json:"broken,omitempty"`
 }
 
 // ServeAppsList 列出全部应用（可用 + 坏的）。
@@ -105,6 +107,7 @@ func ServeAppsList(w http.ResponseWriter, r *http.Request) {
 			Kind:         m.Kind,
 			Runtime:      appHost.Supervisor.Runtime(m.ID),
 			Capabilities: m.Capabilities,
+			Icon:         appHost.Registry.IconDataURL(m.ID),
 		})
 	}
 

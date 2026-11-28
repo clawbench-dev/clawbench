@@ -55,6 +55,8 @@ export interface HostApp {
   capabilities: string[]
   /** 非空表示清单读不起来，内容是原因。 */
   broken?: string
+  /** 应用自定义图标（data URL）。没配就是空，界面退回默认图标。 */
+  icon?: string
 }
 
 /** 读不起来的应用。它就是 `HostApp` 里 `broken` 有值的那些。 */

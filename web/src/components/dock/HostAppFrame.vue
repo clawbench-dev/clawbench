@@ -85,7 +85,7 @@ const emit = defineEmits<{
   (e: 'inject-chat', text: string): void
 }>()
 
-const { t } = useI18n()
+const { t, locale } = useI18n()
 
 const busy = ref(false)
 /** 起停后换 key 强制重建 iframe，否则页面还停在启动前的失败态。 */
@@ -129,9 +129,107 @@ const HOST_APP_MESSAGE_KEY = '__clawbenchHostApp'
 function onWindowMessage(ev: MessageEvent): void {
   if (!frameRef.value || ev.source !== frameRef.value.contentWindow) return
   const data = ev.data as Record<string, unknown> | null
-  if (!data || data[HOST_APP_MESSAGE_KEY] !== 'injectChat') return
+  if (!data) return
+  const kind = data[HOST_APP_MESSAGE_KEY]
+  if (kind === 'request') {
+    void handleAppRequest(ev.source as Window, data)
+    return
+  }
+  if (kind !== 'injectChat') return
   const text = typeof data.text === 'string' ? data.text : ''
   if (text) emit('inject-chat', text)
+}
+
+/** 应用请求的默认上限：60 秒，够一次 AI 问答，又不会永远挂着。 */
+const APP_REQUEST_TIMEOUT_MS = 60_000
+/** 请求体上限，防止应用把主页面内存撑爆。 */
+const APP_REQUEST_MAX_BODY = 1 << 20
+const APP_REQUEST_METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE']
+
+/**
+ * 校验应用要访问的路径。
+ *
+ * 返回 null 表示拒绝。规则：
+ *   - 只能是相对路径（不能以 `/` 开头、不能有 `..`、不能有 `//`），否则可以
+ *     拼出 `/api/apps/别的应用/...` 甚至平台其它接口；
+ *   - **纯前端应用只允许 `invoke`**。它是平台代发的唯一入口，能力白名单在那
+ *     里校验；放开别的路径等于让页面绕过清单直接打 `_share`/`_script`。
+ *     带后台的应用可以访问自己前缀下的任意路径（平台接口仍会校验能力）。
+ */
+function normalizeAppRequestPath(raw: unknown, kind: HostApp['kind']): string | null {
+  if (typeof raw !== 'string') return null
+  const path = raw.trim()
+  if (!path || path.length > 2048) return null
+  if (path.startsWith('/') || path.includes('\\') || path.includes('..') || path.includes('//')) return null
+  if (kind === 'frontend') return path === 'invoke' ? path : null
+  return path
+}
+
+/**
+ * 替应用页面发一次请求。
+ *
+ * 应用页面在沙箱里是 opaque origin，自己 fetch 一定是跨站、一定被拦（表现为
+ * "Failed to fetch"）。这里用平台自己的同源身份发出去，再把结果原样送回。
+ * 应用看不到 cookie，也拿不到登录态，只能拿到这一次请求的响应。
+ */
+async function handleAppRequest(target: Window, data: Record<string, unknown>): Promise<void> {
+  const id = typeof data.id === 'string' ? data.id : ''
+  if (!id) return
+  const reply = (payload: Record<string, unknown>): void => {
+    target.postMessage({ [HOST_APP_MESSAGE_KEY]: 'response', id, ...payload }, '*')
+  }
+
+  const path = normalizeAppRequestPath(data.path, props.app.kind)
+  if (!path) {
+    reply({ ok: false, status: 0, error: 'invalid request path' })
+    return
+  }
+  const method = typeof data.method === 'string' ? data.method.toUpperCase() : 'GET'
+  if (!APP_REQUEST_METHODS.includes(method)) {
+    reply({ ok: false, status: 0, error: 'invalid request method' })
+    return
+  }
+
+  let body: string | undefined
+  if (data.body !== undefined && data.body !== null) {
+    try {
+      body = JSON.stringify(data.body)
+    } catch {
+      reply({ ok: false, status: 0, error: 'request body is not serializable' })
+      return
+    }
+    if (body.length > APP_REQUEST_MAX_BODY) {
+      reply({ ok: false, status: 0, error: 'request body is too large' })
+      return
+    }
+  }
+
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), APP_REQUEST_TIMEOUT_MS)
+  try {
+    const resp = await fetch(`/api/apps/${encodeURIComponent(props.app.id)}/${path}`, {
+      method,
+      credentials: 'same-origin',
+      headers: {
+        ...(body ? { 'Content-Type': 'application/json' } : {}),
+        'X-Locale': locale.value,
+      },
+      body,
+      signal: controller.signal,
+    })
+    const text = await resp.text()
+    let parsed: unknown = text
+    try {
+      parsed = JSON.parse(text)
+    } catch {
+      // 不是 JSON 就原样给回文本（应用自己的后端可能就返回纯文本）。
+    }
+    reply({ ok: resp.ok, status: resp.status, body: parsed })
+  } catch (err) {
+    reply({ ok: false, status: 0, error: err instanceof Error ? err.message : String(err) })
+  } finally {
+    clearTimeout(timer)
+  }
 }
 
 onMounted(() => window.addEventListener('message', onWindowMessage))

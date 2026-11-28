@@ -22,19 +22,29 @@ cp -r examples/demo-app-lite ~/.clawbench/apps/demo-app-lite
 
 没有 `command`（纯前端写了 command 会直接报错），也没有 `healthPath`。
 
-## 页面怎么走
+## 页面怎么发请求
 
-页面在 `/api/apps/demo-app-lite/ui/`，所有调用都走一个口：
+页面跑在不带同源权限的沙箱里，**它自己 fetch 一定会失败**（浏览器报
+`TypeError: Failed to fetch`）：在浏览器看来那是跨站请求，平台不会也不能给它
+开跨站许可。
 
+所以页面加载平台提供的一小段脚本，把请求交给**父页面**（平台界面）代发：
+
+```html
+<script src="/clawbench-app-client.js"></script>
+<script>
+  const result = await window.clawbench.invoke('file.read', { path: 'README.md' })
+</script>
 ```
-POST /api/apps/demo-app-lite/invoke
-{"capability": "file.read", "payload": {"path": "README.md"}}
-```
 
-页面自己**不能发任何请求**（它跑在沙箱里，没有登录态）。它把"我要用哪项能力"
-告诉平台，平台先查这份清单有没有声明，再以你的身份去执行。
+父页面带着你的登录态发出去，再把结果原样送回来。页面自己拿不到 cookie，也
+不能指定别的路径——纯前端应用只允许 `invoke`，清单里没声明的能力一律 403。
 
-清单里没声明的能力一律 403——按钮上那个"试写文件"就是干这个的。
+## 自定义图标
+
+清单里加一行 `"icon": "icon.svg"`（相对应用目录），左栏按钮就用它。支持
+svg / png / jpg / webp / gif，上限 64KB；读不到或格式不认就退回默认图标，
+不会因此把应用判坏。
 
 ## 跟 demo-app 的差别
 

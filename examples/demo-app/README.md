@@ -20,6 +20,7 @@ cp -r examples/demo-app ~/.clawbench/apps/demo-app
   "id": "demo-app",              ← 同时是目录名，必须一致
   "name": "Demo App",
   "kind": "hosted",              ← 有后台
+  "icon": "icon.svg",            ← 可选：左栏按钮的图标
   "command": ["go", "run", "main.go"], ← 平台怎么起它
   "healthPath": "/healthz",      ← 返回 2xx 才算启动成功
   "capabilities": ["app.self", "file.read", "file.write"]
@@ -58,6 +59,27 @@ GET  /api/apps/demo-app/api/self
 
 1. **不带**用户的 session cookie —— 应用看不到任何能冒充用户的凭证。
 2. 注入作用域令牌 `X-ClawBench-App-Token`，应用拿它去回调平台接口。
+
+## 页面里怎么发请求
+
+页面同样跑在沙箱里（没有同源权限），**自己 fetch 一定会失败**。它加载平台
+提供的 `/clawbench-app-client.js`，把请求交给父页面代发：
+
+```html
+<script src="/clawbench-app-client.js"></script>
+<script>
+  // 路径相对于本应用的前缀：这里实际请求 /api/apps/demo-app/api/self
+  const data = await window.clawbench.request('GET', 'api/self')
+</script>
+```
+
+带后台的应用可以请求自己前缀下的任意路径（也就是它自己的接口）；平台那几条
+能力接口仍然按清单校验。
+
+## 自定义图标
+
+清单里 `"icon": "icon.svg"`，支持 svg / png / jpg / webp / gif，上限 64KB。
+读不到或格式不认只退回默认图标，不影响应用可用。
 
 这就是"登录态与应用隔离"的实现方式：应用永远拿不到你的身份，只拿到一张写清
 能做什么的纸。

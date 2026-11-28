@@ -3,6 +3,7 @@
   "name": "Demo App Lite",
   "kind": "frontend",
   "description": "纯前端的样例应用：没有进程也没有自己的目录，请求由平台代发",
+  "icon": "icon.svg",
   "capabilities": [
     "app.self",
     "file.read",

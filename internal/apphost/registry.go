@@ -1,6 +1,7 @@
 package apphost
 
 import (
+	"encoding/base64"
 	"fmt"
 	"log/slog"
 	"os"
@@ -101,6 +102,54 @@ func (r *Registry) Get(id string) (*Manifest, bool) {
 	defer r.mu.RUnlock()
 	m, ok := r.apps[id]
 	return m, ok
+}
+
+// maxIconBytes 是允许内联的图标上限。图标是给左栏小按钮用的，不需要大图；
+// 设上限是为了不让一份几百 KB 的图把整个应用列表的响应撑大。
+const maxIconBytes = 64 << 10
+
+// iconContentTypes 只认浏览器能直接当图片显示的几种。
+//
+// 不收 .ico/.bmp：它们要么不被 <img> 接受，要么体积大而收益低。未知扩展名
+// 一律当"没有图标"——猜一个类型比不显示更糟（浏览器会按嗅探规则处理，可能
+// 把一段 HTML 当图片解析）。
+var iconContentTypes = map[string]string{
+	".svg":  "image/svg+xml",
+	".png":  "image/png",
+	".jpg":  "image/jpeg",
+	".jpeg": "image/jpeg",
+	".webp": "image/webp",
+	".gif":  "image/gif",
+}
+
+// IconDataURL 返回应用图标的 data URL；没有图标、路径越界、格式不认或太大时
+// 返回空串（调用方退回默认图标）。
+//
+// 用 data URL 而不是给图标单开一个 HTTP 端点：应用页面跑在 opaque origin 的
+// 沙箱里，图片请求的 cookie 行为不可靠；而应用列表本来就是登录后才拿得到的，
+// 把图标随列表一起下发，前端不需要再发一次可能被拦的请求。
+func (r *Registry) IconDataURL(id string) string {
+	m, ok := r.Get(id)
+	if !ok || m.Icon == "" {
+		return ""
+	}
+	path, err := ResolveExistingPath(r.Dir(id), m.Icon)
+	if err != nil {
+		return ""
+	}
+	ct, ok := iconContentTypes[strings.ToLower(filepath.Ext(path))]
+	if !ok {
+		return ""
+	}
+	st, err := os.Stat(path)
+	if err != nil || st.IsDir() || st.Size() > maxIconBytes {
+		return ""
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return ""
+	}
+	return "data:" + ct + ";base64," + base64.StdEncoding.EncodeToString(raw)
 }
 
 // Broken 返回读不起来的应用，键是目录名。

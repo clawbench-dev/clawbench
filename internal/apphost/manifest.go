@@ -64,6 +64,12 @@ type Manifest struct {
 	// Description 一句话说明，显示在应用列表里。
 	Description string `json:"description,omitempty"`
 
+	// Icon 是应用自己的图标，相对应用目录的路径（如 "icon.svg"）。
+	//
+	// 读不起来或格式不认时**不影响应用可用**，只是退回默认图标：图标是装饰，
+	// 不该因为它写错就整条应用被判坏。
+	Icon string `json:"icon,omitempty"`
+
 	// —— 以下字段只有 KindHosted 有意义 ——
 
 	// Command 是启动命令，第一个元素是可执行文件，其余是参数。

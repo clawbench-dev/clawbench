@@ -4,7 +4,7 @@ import { createI18n } from 'vue-i18n'
 
 const startMock = vi.fn()
 vi.mock('@/composables/useHostApps', () => ({
-  hostAppURL: (id: string) => `/api/apps/${id}/ui/`,
+  hostAppURL: (app: { id: string; kind: string }) => app.kind === 'frontend' ? `/api/apps/${app.id}/ui/` : `/api/apps/${app.id}/`,
   isHostAppOpenable: (app: { kind: string; runtime: { state: string } }) =>
     app.kind === 'frontend' || app.runtime.state === 'running',
   startHostApp: (...a: unknown[]) => startMock(...a),

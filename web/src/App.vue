@@ -577,33 +577,45 @@
             />
             <!-- Left-column tabs: ONE ordered list, same source as the wide
                  dock. The overflow split only decides how many of them fit
-                 inline; it never reorders them. -->
-            <DockTabButton
-              v-for="tab in inlineOverflowTabs"
-              :key="tab"
-              :tab="tab"
-              variant="inline"
-              :active="activeTab === tab"
-              @click="handleInlineOverflowClick(tab)"
-            />
+                 inline; it never reorders them. Host apps are part of the same
+                 list now, so they get promoted into the overflow menu instead
+                 of overflowing the bar. -->
+            <template v-for="entry in inlineOverflowEntries" :key="entry.tab">
+              <HostAppTabButton
+                v-if="entry.app"
+                :tab="entry.tab"
+                :title="entry.app.name"
+                :icon="entry.app.icon"
+                variant="inline"
+                :active="activeTab === entry.tab"
+                :bad="hostAppBadReason(entry.app)"
+                @click="handleInlineOverflowClick(entry.tab)"
+              />
+              <DockTabButton
+                v-else
+                :tab="entry.tab"
+                variant="inline"
+                :active="activeTab === entry.tab"
+                @click="handleInlineOverflowClick(entry.tab)"
+              />
+            </template>
             <!-- Single remaining popup item shown directly (no overflow menu) -->
-            <DockTabButton
-              v-if="singleDirectTab"
-              :key="'single-' + singleDirectTab"
-              :tab="singleDirectTab"
-              variant="inline"
-              :active="activeTab === singleDirectTab"
-              @click="handleInlineOverflowClick(singleDirectTab)"
-            />
             <HostAppTabButton
-              v-for="app in hostAppEntries"
-              :key="hostAppTabId(app.id)"
-              :tab="hostAppTabId(app.id)"
-              :title="app.name"
+              v-if="singleDirectEntry?.app"
+              :tab="singleDirectEntry.tab"
+              :title="singleDirectEntry.app.name"
+              :icon="singleDirectEntry.app.icon"
               variant="inline"
-              :active="activeTab === hostAppTabId(app.id)"
-              :bad="hostAppBadReason(app)"
-              @click="handleHostAppTabClick(app.id)"
+              :active="activeTab === singleDirectEntry.tab"
+              :bad="hostAppBadReason(singleDirectEntry.app)"
+              @click="handleInlineOverflowClick(singleDirectEntry.tab)"
+            />
+            <DockTabButton
+              v-else-if="singleDirectEntry"
+              :tab="singleDirectEntry.tab"
+              variant="inline"
+              :active="activeTab === singleDirectEntry.tab"
+              @click="handleInlineOverflowClick(singleDirectEntry.tab)"
             />
             <!-- Overflow button (popup has >1 items) -->
             <div v-if="showOverflowButton" class="dock-overflow-wrapper">
@@ -629,14 +641,25 @@
     <Teleport to="body">
       <Transition name="dock-popup">
         <div v-if="overflowMenuOpen" class="dock-overflow-popup" :style="overflowPopupStyle" @keydown.escape="overflowMenuOpen = false">
-          <DockTabButton
-            v-for="tab in popupOverflowTabs"
-            :key="tab"
-            :tab="tab"
-            variant="popup"
-            :active="activeTab === tab"
-            @click="handleOverflowSelect(tab)"
-          />
+          <template v-for="entry in popupOverflowEntries" :key="entry.tab">
+            <HostAppTabButton
+              v-if="entry.app"
+              :tab="entry.tab"
+              :title="entry.app.name"
+              :icon="entry.app.icon"
+              variant="popup"
+              :active="activeTab === entry.tab"
+              :bad="hostAppBadReason(entry.app)"
+              @click="handleOverflowSelect(entry.tab)"
+            />
+            <DockTabButton
+              v-else
+              :tab="entry.tab"
+              variant="popup"
+              :active="activeTab === entry.tab"
+              @click="handleOverflowSelect(entry.tab)"
+            />
+          </template>
         </div>
       </Transition>
     </Teleport>
@@ -1218,6 +1241,16 @@ const hostAppsManagerOpen = ref(false)
  * "没装上"，而真正该看到的是"装上了但坏了"。点进去会显示原因。
  */
 const hostAppEntries = computed<HostApp[]>(() => [...hostApps.value, ...brokenHostApps.value])
+
+/**
+ * 按左栏条目 id 找回应用（不是应用条目时返回 undefined）。
+ *
+ * 溢出菜单里现在混着编译期页签和运行期应用，渲染时要按 id 决定用哪个组件。
+ */
+function hostAppByTabId(tab: string): HostApp | undefined {
+  const appId = hostAppIdFromTabId(tab)
+  return appId ? hostAppEntries.value.find((a) => a.id === appId) : undefined
+}
 
 /**
  * 这个应用现在打不开的原因；能打开就是空串。
@@ -3662,10 +3695,24 @@ const {
   stopObserving: stopDockResize,
 } = useDockOverflow(
   () => dockRef.value,
-  () => visibleDockTabs.value,
+  // 运行期应用和编译期页签进同一条列表：溢出是按"能不能放下"算的，应用如果
+  // 不参与这个计算，就会一直挤在栏里把整条 Dock 撑出去（实测就是这样）。
+  () => [...visibleDockTabs.value, ...hostAppEntries.value.map((a) => hostAppTabId(a.id))],
   // Only chat is pinned before the overflow area now; every left-column tab
   // takes part in the measured split.
   { primaryCount: 1 },
+)
+
+// 溢出集合里混着编译期页签和运行期应用。渲染时按 tab id 查一下有没有对应的
+// 应用：有就用 HostAppTabButton（图标/标题来自清单），没有就用 DockTabButton。
+const inlineOverflowEntries = computed(() =>
+  inlineOverflowTabs.value.map((tab) => ({ tab, app: hostAppByTabId(tab) })),
+)
+const popupOverflowEntries = computed(() =>
+  popupOverflowTabs.value.map((tab) => ({ tab, app: hostAppByTabId(tab) })),
+)
+const singleDirectEntry = computed(() =>
+  singleDirectTab.value ? { tab: singleDirectTab.value, app: hostAppByTabId(singleDirectTab.value) } : null,
 )
 
 // Wide-screen vertical dock: all tabs are always shown inline (the ordered

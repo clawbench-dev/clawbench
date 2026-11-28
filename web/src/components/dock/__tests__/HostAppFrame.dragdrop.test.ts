@@ -3,7 +3,7 @@ import { mount } from '@vue/test-utils'
 import { createI18n } from 'vue-i18n'
 
 vi.mock('@/composables/useHostApps', () => ({
-  hostAppURL: (id: string) => `/api/apps/${id}/ui/`,
+  hostAppURL: (app: { id: string; kind: string }) => app.kind === 'frontend' ? `/api/apps/${app.id}/ui/` : `/api/apps/${app.id}/`,
   isHostAppOpenable: () => true,
   startHostApp: vi.fn(),
 }))

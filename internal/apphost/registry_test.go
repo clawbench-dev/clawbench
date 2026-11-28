@@ -127,3 +127,43 @@ func TestRegistryReloadReplacesStaleEntries(t *testing.T) {
 		t.Fatal("removed app must disappear after reload")
 	}
 }
+
+// TestRegistry_IconDataURL 确认自定义图标能变成 data URL，且坏路径/坏格式
+// 只是"没有图标"，不会让应用不可用。
+func TestRegistry_IconDataURL(t *testing.T) {
+	root := t.TempDir()
+	writeApp(t, root, "withicon", `{"id":"withicon","name":"W","kind":"frontend","icon":"icon.svg"}`)
+	svg := `<svg xmlns="http://www.w3.org/2000/svg"></svg>`
+	if err := os.WriteFile(filepath.Join(root, "withicon", "icon.svg"), []byte(svg), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	writeApp(t, root, "noicon", `{"id":"noicon","name":"N","kind":"frontend"}`)
+	writeApp(t, root, "escape", `{"id":"escape","name":"E","kind":"frontend","icon":"../secret.svg"}`)
+	writeApp(t, root, "weird", `{"id":"weird","name":"X","kind":"frontend","icon":"icon.html"}`)
+	if err := os.WriteFile(filepath.Join(root, "weird", "icon.html"), []byte("<html></html>"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	r := NewRegistry(root)
+	if err := r.Reload(); err != nil {
+		t.Fatal(err)
+	}
+
+	got := r.IconDataURL("withicon")
+	if !strings.HasPrefix(got, "data:image/svg+xml;base64,") {
+		t.Fatalf("expected an svg data URL, got %q", got)
+	}
+	if r.IconDataURL("noicon") != "" {
+		t.Error("app without an icon must return an empty string")
+	}
+	if r.IconDataURL("escape") != "" {
+		t.Error("icon path escaping the app dir must be ignored")
+	}
+	if r.IconDataURL("weird") != "" {
+		t.Error("unknown icon extension must be ignored, not guessed")
+	}
+	// 坏图标不影响应用本身可用。
+	if _, ok := r.Get("escape"); !ok {
+		t.Error("a bad icon must not make the app unusable")
+	}
+}

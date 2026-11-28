@@ -366,6 +366,7 @@ const indexHTML = `<!DOCTYPE html>
   <div class="meta" id="meta">未调用</div>
   <pre id="out">点上面任意一个按钮。</pre>
 
+<script src="/clawbench-app-client.js"></script>
 <script>
   const out = document.getElementById('out')
   const meta = document.getElementById('meta')
@@ -397,20 +398,20 @@ const indexHTML = `<!DOCTYPE html>
     meta.textContent = '调用中…'
     out.textContent = ''
     try {
-      const resp = await fetch(path, {
-        method: method || 'POST',
-        headers: body ? { 'Content-Type': 'application/json' } : {},
-        body: body ? JSON.stringify(body) : undefined,
-      })
-      const raw = await resp.text()
-      meta.textContent = (method || 'POST') + ' ' + path + '  ·  ' + resp.status +
-        '  ·  ' + Math.round(performance.now() - started) + 'ms'
-      let pretty = raw
-      try { pretty = JSON.stringify(JSON.parse(raw), null, 2) } catch (_) {}
-      out.textContent = pretty
+      // 页面在沙箱里是 opaque origin，自己 fetch 一定是跨站、一定被拦
+      // （"Failed to fetch"）。所以走父页面代发：它和平台同源，带登录态
+      // 请求，再把这边的结果送回来。路径相对于本应用的前缀。
+      const data = await window.clawbench.request(
+        method || 'POST',
+        String(path).replace(/^\/+/, ''),
+        body,
+      )
+      meta.textContent = (method || 'POST') + ' ' + path +
+        '  ·  ok  ·  ' + Math.round(performance.now() - started) + 'ms'
+      out.textContent = typeof data === 'string' ? data : JSON.stringify(data, null, 2)
     } catch (err) {
       meta.textContent = '请求失败'
-      out.textContent = String(err)
+      out.textContent = String(err && err.message ? err.message : err)
     }
   }
 </script></body></html>`
