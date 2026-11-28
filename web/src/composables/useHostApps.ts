@@ -67,6 +67,43 @@ const broken = ref<BrokenHostApp[]>([])
 const loaded = ref(false)
 const loading = ref(false)
 const lastError = ref<string | null>(null)
+
+/**
+ * 哪些应用不在左栏显示。
+ *
+ * 这是**这台设备上的偏好**，不是应用自身的属性：同一个应用在手机上可以收起来，
+ * 在电脑上仍然显示。所以它存在 localStorage，不写服务端，也不随项目切换重置。
+ */
+const HOST_APPS_HIDDEN_KEY = 'clawbench-hostapps-hidden'
+
+function readHiddenAppIds(): string[] {
+  try {
+    const raw = localStorage.getItem(HOST_APPS_HIDDEN_KEY)
+    const parsed: unknown = raw ? JSON.parse(raw) : []
+    return Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === 'string') : []
+  } catch {
+    // 存储被禁用或内容坏了：当成"都显示"，而不是让整块界面炸掉。
+    return []
+  }
+}
+
+const hiddenAppIds = ref<string[]>(readHiddenAppIds())
+
+/** 这个应用现在是否被用户收进了"不显示"。 */
+export function isHostAppHidden(id: string): boolean {
+  return hiddenAppIds.value.includes(id)
+}
+
+/** 显示/隐藏一个应用。隐藏只影响左栏入口，应用本身仍然装着、还能从这里管理。 */
+export function setHostAppHidden(id: string, hidden: boolean): void {
+  const next = hidden ? [...new Set([...hiddenAppIds.value, id])] : hiddenAppIds.value.filter((x) => x !== id)
+  hiddenAppIds.value = next
+  try {
+    localStorage.setItem(HOST_APPS_HIDDEN_KEY, JSON.stringify(next))
+  } catch {
+    // 存不了就只在本次会话生效；不值得为此弹错误。
+  }
+}
 /**
  * 正在进行的那一次拉取。
  *
@@ -200,6 +237,9 @@ export function useHostApps() {
     loaded: computed(() => loaded.value),
     loading: computed(() => loading.value),
     lastError: computed(() => lastError.value),
+    hidden: computed(() => hiddenAppIds.value),
+    isHidden: isHostAppHidden,
+    setHidden: setHostAppHidden,
     reload: loadHostApps,
   }
 }

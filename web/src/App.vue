@@ -73,30 +73,15 @@
             <!-- 运行期装进来的应用，排在编译期页签之后。它们是数据不是代码，
                  所以不参与排序/预设/开关那一套——那套的管理器只认识插件。 -->
             <HostAppTabButton
-              v-for="app in hostAppEntries"
+              v-for="app in dockHostAppEntries"
               :key="hostAppTabId(app.id)"
               :tab="hostAppTabId(app.id)"
               :title="app.name"
+              :icon="app.icon"
               variant="wide"
               :active="leftTab === hostAppTabId(app.id) && !leftCollapsed"
               :bad="hostAppBadReason(app)"
               @click="handleHostAppTabClick(app.id)"
-            />
-            <!-- 应用中心：**总是**显示，包括一个应用都没装的时候。
-                 空着时把它藏起来，用户就永远找不到"应用是放进去的"这件事，
-                 只会以为功能没做。点开是一个空列表 + 怎么装的说明。 -->
-            <button
-              class="dock-btn host-apps-manage-btn"
-              :class="{ active: hostAppsManagerOpen }"
-              v-dock-tip="t('hostApps.entry')"
-              :aria-label="t('hostApps.entry')"
-              @click.stop="hostAppsManagerOpen = !hostAppsManagerOpen"
-            >
-              <Boxes />
-            </button>
-            <HostAppsManager
-              :open="hostAppsManagerOpen"
-              @close="hostAppsManagerOpen = false"
             />
           </div>
         </div>
@@ -279,7 +264,7 @@
                 <!-- 运行期应用：一个应用一个 iframe，沙箱里没有 allow-same-origin。
                      坏的也建面板：它显示坏在哪，而不是让入口点下去没反应。 -->
                 <TabPanel
-                  v-for="app in hostAppEntries"
+                  v-for="app in dockHostAppEntries"
                   :key="hostAppTabId(app.id)"
                   :tabId="hostAppTabId(app.id)"
                   :activeTab="leftPanelActive"
@@ -703,7 +688,7 @@ import { maybePromptStartupUIScale } from '@/composables/useStartupUIScalePrompt
 import { readAppliedUIScale, UI_SCALE_EVENT } from '@/utils/uiScale'
 import { useAnimatedWallpaperParams } from '@/composables/useAnimatedWallpaperParams'
 import { applyFontConfig, ensureSelectedBundledFontsLoaded } from '@/utils/fontConfig'
-import { MessageSquare, FolderOpen, MoreHorizontal, Paperclip, FileText, X, PencilLine, Boxes } from 'lucide-vue-next'
+import { MessageSquare, FolderOpen, MoreHorizontal, Paperclip, FileText, X, PencilLine } from 'lucide-vue-next'
 import AppHeader from './components/common/AppHeader.vue'
 import TabPanel from './components/common/TabPanel.vue'
 import DockPanelHost from './components/dock/DockPanelHost.vue'
@@ -888,10 +873,10 @@ import type {
 import DockTabButton from './components/dock/DockTabButton.vue'
 import HostAppTabButton from './components/dock/HostAppTabButton.vue'
 import HostAppFrame from './components/dock/HostAppFrame.vue'
-import HostAppsManager from './components/dock/HostAppsManager.vue'
 import {
   hostAppIdFromTabId,
   hostAppTabId,
+  isHostAppHidden,
   loadHostApps,
   resetHostApps,
   useHostApps,
@@ -1231,9 +1216,6 @@ const currentPanelTab = computed(() => (isWideScreen.value ? leftTab.value : act
 // 但不属于插件注册表，所以不参与预设、排序、开关那一套。
 const { apps: hostApps, broken: brokenHostApps } = useHostApps()
 
-/** 应用管理面板是否打开。 */
-const hostAppsManagerOpen = ref(false)
-
 /**
  * 左栏要画的应用条目：好的 + 坏的。
  *
@@ -1243,13 +1225,23 @@ const hostAppsManagerOpen = ref(false)
 const hostAppEntries = computed<HostApp[]>(() => [...hostApps.value, ...brokenHostApps.value])
 
 /**
+ * 真正要出现在左栏的应用：再按"用户把它收起来了"过滤一次。
+ *
+ * 收起来只影响入口，不影响应用本身——它仍然装着、能在应用中心里看到和管理。
+ * 这个偏好是本机的，不随项目切换重置。
+ */
+const dockHostAppEntries = computed<HostApp[]>(() =>
+  hostAppEntries.value.filter((a) => !isHostAppHidden(a.id)),
+)
+
+/**
  * 按左栏条目 id 找回应用（不是应用条目时返回 undefined）。
  *
  * 溢出菜单里现在混着编译期页签和运行期应用，渲染时要按 id 决定用哪个组件。
  */
 function hostAppByTabId(tab: string): HostApp | undefined {
   const appId = hostAppIdFromTabId(tab)
-  return appId ? hostAppEntries.value.find((a) => a.id === appId) : undefined
+  return appId ? dockHostAppEntries.value.find((a) => a.id === appId) : undefined
 }
 
 /**
@@ -1555,7 +1547,7 @@ function switchTab(tab: string, force = false) {
   //
   // 坏应用也算"在清单里"：它有自己的面板（显示坏在哪），点进去才有东西可看。
   const hostAppId = hostAppIdFromTabId(tab)
-  if (hostAppId && !hostAppEntries.value.some((a) => a.id === hostAppId)) return
+  if (hostAppId && !dockHostAppEntries.value.some((a) => a.id === hostAppId)) return
   // Opening the Issues & PRs tab does NOT clear its unread badge. Read state is
   // per item now: opening a row clears that row, and the "mark all read" button
   // clears the rest. Clearing on tab open is what made the badge number
@@ -3697,7 +3689,7 @@ const {
   () => dockRef.value,
   // 运行期应用和编译期页签进同一条列表：溢出是按"能不能放下"算的，应用如果
   // 不参与这个计算，就会一直挤在栏里把整条 Dock 撑出去（实测就是这样）。
-  () => [...visibleDockTabs.value, ...hostAppEntries.value.map((a) => hostAppTabId(a.id))],
+  () => [...visibleDockTabs.value, ...dockHostAppEntries.value.map((a) => hostAppTabId(a.id))],
   // Only chat is pinned before the overflow area now; every left-column tab
   // takes part in the measured split.
   { primaryCount: 1 },

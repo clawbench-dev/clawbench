@@ -244,6 +244,9 @@ export const categoryItems: Record<string, CategoryEntry[]> = {
   // empty entry keeps the "every SettingsIndex category exists here" contract
   // without pretending it is a flat item list.
   dockPlugins: [],
+  // 应用中心自己的一页（AppCenterSetting.vue）：哪些应用出现在左栏。同样是
+  // 自定义页，用空表占位，满足"每个设置分类都在这张表里"的契约。
+  appcenter: [],
   // The human user's identity. A first-class category rather than a row under
   // 群聊: the nickname is also the meeting display name, and the profile is
   // injected into every agent's system prompt — neither is group-chat-specific.

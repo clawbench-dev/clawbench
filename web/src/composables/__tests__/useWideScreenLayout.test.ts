@@ -442,14 +442,15 @@ describe('dock tab registry (single source of truth)', () => {
     expect(dockTabs({ order })).toEqual(order)
   })
 
-  it('places notifications immediately before settings in the DEFAULT order', () => {
+  it('keeps notifications and app center immediately before settings in the DEFAULT order', () => {
     // The dock order is a product decision, not an implementation detail:
-    // notifications is the last stop before leaving the tool tabs, while
-    // settings is the "exit" affordance at the end. This is the default only —
-    // both can be dragged elsewhere.
+    // notifications and the app center are the last stops before leaving the
+    // tool tabs, while settings is the "exit" affordance at the end. This is
+    // the default only — all of them can be dragged elsewhere.
     const ids = DOCK_TABS.map((t) => t.id)
     expect(ids[ids.length - 1]).toBe('settings')
-    expect(ids[ids.length - 2]).toBe('notifications')
+    expect(ids[ids.length - 2]).toBe('appcenter')
+    expect(ids[ids.length - 3]).toBe('notifications')
   })
 
   it('keeps port mapping before notifications in the rendered list', () => {

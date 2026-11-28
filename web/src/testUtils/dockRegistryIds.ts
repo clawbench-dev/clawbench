@@ -29,6 +29,7 @@ export const TEST_DOCK_TAB_IDS: readonly string[] = [
   'share',
   'proxy',
   'notifications',
+  'appcenter',
   'settings',
 ]
 

@@ -19,6 +19,7 @@ const i18n = createI18n({
         fileView: '文件浏览',
         tasks: '自动化任务',
         notifications: '通知中心',
+        appCenter: '应用中心',
         meeting: '视频会议',
         share: '分享中心',
         mail: '邮件',
@@ -55,6 +56,7 @@ const i18n = createI18n({
           share: '分享中心',
           notification: '消息推送',
           notifications: '通知中心',
+          appcenter: '应用中心',
           usageMeter: '用量监控',
           security: '安全',
           debug: '调试',
@@ -131,11 +133,11 @@ const SearchInputStub = {
 }
 
 describe('SettingsIndex', () => {
-  it('renders 32 category rows', () => {
+  it('renders 33 category rows', () => {
     const wrapper = mountIndex()
 
     const rows = wrapper.findAll('.settings-index__row')
-    expect(rows.length).toBe(32)
+    expect(rows.length).toBe(33)
   })
 
   it('renders category labels', () => {
@@ -185,12 +187,12 @@ describe('SettingsIndex', () => {
     // 项目与外观 (2): 项目, 外观.
     // 模型 (4): 模型提供商, 文本嵌入, 语音朗读, 语音识别.
     // 智能体 (4): 身份, 智能体, 技能, MCP.
-    // 功能 (19): 功能编排, then the right-pane chat's three pages (聊天会话,
+    // 功能 (20): 功能编排, then the right-pane chat's three pages (聊天会话,
     //   会话列表, 会话索引), then one page per dock plugin in DOCK order,
     //   then 消息推送 and 用量监控 (features with a page but no dock entry).
     // 系统 (3): 调试, 安全, 关于.
-    expect(perCard).toEqual([2, 4, 4, 19, 3])
-    expect(perCard.reduce((a, b) => a + b, 0)).toBe(32)
+    expect(perCard).toEqual([2, 4, 4, 20, 3])
+    expect(perCard.reduce((a, b) => a + b, 0)).toBe(33)
   })
 
   // The dock tab, the meeting list header and the quote chip all draw
@@ -234,7 +236,7 @@ describe('SettingsIndex', () => {
       // 功能
       'dockPlugins', 'chat', 'sessions', 'rag', 'files', 'fileView', 'gitHistory', 'forgeIntegration', 'tasks',
       'terminal', 'stats', 'mail', 'kb', 'meeting', 'share', 'portForward',
-      'notifications', 'notification', 'usageMeter',
+      'notifications', 'appcenter', 'notification', 'usageMeter',
       // 系统
       'debug', 'security', 'about',
     ]
@@ -411,7 +413,7 @@ describe('SettingsIndex search', () => {
     await typeQuery(wrapper, '邮件')
     await typeQuery(wrapper, '')
 
-    expect(wrapper.findAll('.settings-index__row').length).toBe(32)
+    expect(wrapper.findAll('.settings-index__row').length).toBe(33)
   })
 })
 

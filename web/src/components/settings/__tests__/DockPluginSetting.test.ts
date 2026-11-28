@@ -157,13 +157,13 @@ describe('DockPluginSetting', () => {
     toastShow.mockReset()
   })
 
-  it('renders the three presets and all 14 rows', () => {
+  it('renders the three presets and all 15 rows', () => {
     const wrapper = mountSetting()
     expect(wrapper.findAll('.preset-card')).toHaveLength(3)
     for (const tab of DOCK_TABS) {
       expect(row(wrapper, tab.id).exists(), `${tab.id} row missing`).toBe(true)
     }
-    expect(DOCK_TABS).toHaveLength(14)
+    expect(DOCK_TABS).toHaveLength(15)
   })
 
   it('gives every preset card an icon, and calls the middle one 标准', () => {

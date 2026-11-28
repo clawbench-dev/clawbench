@@ -67,7 +67,7 @@ describe('mergeDockOrder', () => {
   it('reproduces a complete stored order', () => {
     const stored: DockTabId[] = [
       'settings', 'browse', 'view', 'history', 'forge', 'tasks', 'terminal',
-      'stats', 'mail', 'kb', 'live', 'share', 'proxy', 'notifications',
+      'stats', 'mail', 'kb', 'live', 'share', 'proxy', 'notifications', 'appcenter',
     ]
     expect(mergeDockOrder(stored)).toEqual(stored)
   })
@@ -81,7 +81,8 @@ describe('mergeDockOrder', () => {
     ]
     const merged = mergeDockOrder(legacy)
     expect(merged.slice(0, 3)).toEqual(['browse', 'view', 'history'])
-    expect(merged.at(-2)).toBe('notifications')
+    expect(merged.at(-3)).toBe('notifications')
+    expect(merged.at(-2)).toBe('appcenter')
     expect(merged.at(-1)).toBe('settings')
     // The nine movable ids keep their slots but take the stored sequence.
     expect(merged.slice(3, 12)).toEqual(legacy)
