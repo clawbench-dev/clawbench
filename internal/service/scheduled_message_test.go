@@ -48,7 +48,7 @@ func TestScheduledMessage_CreateListCancel(t *testing.T) {
 	require.NoError(t, err)
 	require.Positive(t, id)
 
-	items, err := service.ListScheduledMessages(sid, 0, time.Now())
+	items, err := service.ListScheduledMessages(sid)
 	require.NoError(t, err)
 	require.Len(t, items, 1)
 	assert.Equal(t, "review the diff", items[0].Text)
@@ -68,13 +68,12 @@ func TestScheduledMessage_CreateListCancel(t *testing.T) {
 	require.NoError(t, err)
 	assert.False(t, found)
 
-	// The row survives as a finished entry so the user can see it was cancelled
-	// rather than wonder where it went.
-	items, err = service.ListScheduledMessages(sid, 0, time.Now())
+	// Cancelling removes the entry outright: a message that was never sent is
+	// not worth keeping as a record, and a lingering "已取消" row would only
+	// clutter the pending list.
+	items, err = service.ListScheduledMessages(sid)
 	require.NoError(t, err)
-	require.Len(t, items, 1)
-	assert.Equal(t, service.ScheduledStatusCancelled, items[0].Status)
-	assert.Equal(t, service.ScheduledReasonCancelledByUser, items[0].Error)
+	assert.Empty(t, items)
 }
 
 // TestScheduledMessage_SendAtValidation pins the product limits: the time must
@@ -112,7 +111,7 @@ func TestScheduledMessage_UpdateSendAt(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, found)
 
-	items, err := service.ListScheduledMessages(sid, 0, time.Now())
+	items, err := service.ListScheduledMessages(sid)
 	require.NoError(t, err)
 	require.Len(t, items, 1)
 	parsed, err := time.Parse(time.RFC3339, items[0].SendAt)
@@ -192,10 +191,7 @@ func TestScheduledMessage_CancelBeatsDelivery(t *testing.T) {
 	service.DeliverDueScheduledMessages(time.Now().Add(2 * time.Minute))
 
 	assert.Equal(t, 0, service.GetQueuedCount(sid), "a cancelled message must never reach the send path")
-	rows := scheduledRows(t, sid)
-	require.Len(t, rows, 1)
-	assert.Equal(t, service.ScheduledStatusCancelled, rows[0].Status)
-	assert.Equal(t, service.ScheduledReasonCancelledByUser, rows[0].Error)
+	assert.Empty(t, scheduledRows(t, sid), "cancelling deletes the entry")
 }
 
 // TestScheduledMessage_ArchivedSessionCancelled verifies the session-lifecycle
@@ -293,35 +289,10 @@ func TestScheduledMessage_DeletedSessionCleaned(t *testing.T) {
 // session_move_test.go: both exercise paths that touch the real schema, which
 // this package's hand-written test schema does not carry.
 
-// TestScheduledMessage_ListFiltersByProject pins the cross-session view: it must
-// return every conversation's entries in the project and nothing from another
-// project.
-func TestScheduledMessage_ListFiltersByProject(t *testing.T) {
-	setupDB(t)
-	first := helperCreateSession(t, "/project", "claude", "First")
-	second := helperCreateSession(t, "/project", "claude", "Second")
-	other := helperCreateSession(t, "/other", "claude", "Other")
-
-	_, err := service.AddScheduledMessage("/project", "claude", first, "a", nil, time.Now().Add(time.Hour))
-	require.NoError(t, err)
-	_, err = service.AddScheduledMessage("/project", "claude", second, "b", nil, time.Now().Add(2*time.Hour))
-	require.NoError(t, err)
-	_, err = service.AddScheduledMessage("/other", "claude", other, "c", nil, time.Now().Add(3*time.Hour))
-	require.NoError(t, err)
-
-	items, err := service.ListScheduledMessagesForProject("/project", time.Now())
-	require.NoError(t, err)
-	require.Len(t, items, 2)
-	assert.Equal(t, "a", items[0].Text)
-	assert.Equal(t, "b", items[1].Text)
-	// The title comes along so the cross-session list can name its conversation.
-	assert.Equal(t, "First", items[0].SessionTitle)
-}
-
-// TestScheduledMessage_FinishedRowStaysVisible pins the window rule: a message
-// scheduled long ago that only just finished (a delivery failure) must still be
-// listed, even though its send_at is older than the window.
-func TestScheduledMessage_FinishedRowStaysVisible(t *testing.T) {
+// TestScheduledMessage_FinishedRowsAreNotListed: the list feeds the "waiting to
+// send" bar, so a delivered or failed entry must not appear there. The message
+// itself (or its failure) is visible in the conversation and the toast.
+func TestScheduledMessage_FinishedRowsAreNotListed(t *testing.T) {
 	setupDB(t)
 	sid := helperCreateSession(t, "/project", "claude", "Scheduled Window")
 
@@ -332,11 +303,9 @@ func TestScheduledMessage_FinishedRowStaysVisible(t *testing.T) {
 	)
 	require.NoError(t, err)
 
-	items, err := service.ListScheduledMessages(sid, 0, time.Now())
+	items, err := service.ListScheduledMessages(sid)
 	require.NoError(t, err)
-	require.Len(t, items, 1)
-	assert.Equal(t, service.ScheduledStatusFailed, items[0].Status)
-	assert.Equal(t, service.ScheduledReasonDeliverFailed, items[0].Error)
+	assert.Empty(t, items)
 }
 
 // TestScheduledMessage_FilesRoundTrip verifies attachments survive the wait: the
@@ -349,7 +318,7 @@ func TestScheduledMessage_FilesRoundTrip(t *testing.T) {
 	_, err := service.AddScheduledMessage("/project", "claude", sid, "with files", files, time.Now().Add(time.Hour))
 	require.NoError(t, err)
 
-	items, err := service.ListScheduledMessages(sid, 0, time.Now())
+	items, err := service.ListScheduledMessages(sid)
 	require.NoError(t, err)
 	require.Len(t, items, 1)
 	require.Len(t, items[0].Files, 2)

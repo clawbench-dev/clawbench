@@ -166,12 +166,4 @@ describe('ScheduledMessageBar', () => {
     // confirmation that they survived until the send time.
     expect(wrapper.find('.scheduled-item-files').text()).toContain('2')
   })
-
-  it('offers the cross-session list while expanded', async () => {
-    const wrapper = mountBar([row()])
-    await wrapper.find('.scheduled-bar-header').trigger('click')
-
-    await wrapper.find('.scheduled-bar-all').trigger('click')
-    expect(wrapper.emitted('open-all')).toHaveLength(1)
-  })
 })

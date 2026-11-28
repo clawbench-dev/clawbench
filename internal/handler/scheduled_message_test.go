@@ -86,14 +86,11 @@ func TestScheduledMessageHandler_Lifecycle(t *testing.T) {
 	delReq = withProjectCookie(delReq, env.ProjectDir)
 	assertOK(t, callHandler(ScheduledMessageHandler, delReq))
 
-	// The finished entry is still listed (status cancelled) so the user can see
-	// it will not be sent.
+	// Cancelling removes it: the list only carries what is still waiting to send.
 	listResp = callHandler(ScheduledMessageHandler, withProjectCookie(
 		newRequest(t, http.MethodGet, "/api/ai/scheduled?session_id="+sessionID, nil), env.ProjectDir))
 	items = decodeScheduledItems(t, listResp)
-	require.Len(t, items, 1)
-	assert.Equal(t, service.ScheduledStatusCancelled, items[0].Status)
-	assert.Equal(t, service.ScheduledReasonCancelledByUser, items[0].Error)
+	assert.Empty(t, items)
 
 	// Cancelling again is a 409 decline, not a 500: the row is no longer pending.
 	delReq = newRequest(t, http.MethodDelete, "/api/ai/scheduled?session_id="+sessionID+"&id="+strconv.FormatInt(created.ID, 10), nil)
@@ -146,4 +143,3 @@ func TestScheduledMessageHandler_RejectsArchivedSession(t *testing.T) {
 	req = withProjectCookie(req, env.ProjectDir)
 	assert.Equal(t, http.StatusNotFound, callHandler(ScheduledMessageHandler, req).Code)
 }
-

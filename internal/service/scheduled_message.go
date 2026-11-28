@@ -54,9 +54,6 @@ const (
 	// scheduledMessageTick is how often the worker looks for due rows. Ten
 	// seconds keeps the delivery close to the chosen minute without a busy loop.
 	scheduledMessageTick = 10 * time.Second
-	// scheduledMessageRecentWindow is how long a finished entry stays in the
-	// list, so a delivery that did not happen is visible instead of vanishing.
-	scheduledMessageRecentWindow = 7 * 24 * time.Hour
 )
 
 // Errors returned to the handler, which maps them to HTTP status codes.
@@ -162,32 +159,23 @@ func AddScheduledMessage(projectPath, backend, sessionID, content string, files 
 // set) or of one project (projectID set), plus entries that finished within the
 // recent window so a cancelled/failed delivery is visible.
 //
-// Pending rows come first, ordered by send time; finished rows follow in the
-// same order. A finished row stays visible for a week by EITHER its send time
-// or its finish time: a message scheduled long ago that only just failed would
-// otherwise be filtered out the moment it became interesting.
-func ListScheduledMessages(sessionID string, projectID int64, now time.Time) ([]model.ScheduledMessage, error) {
-	if sessionID == "" && projectID <= 0 {
+// ListScheduledMessages returns the entries of one conversation that are still
+// waiting to send, oldest first. Finished entries (sent, failed) are not listed:
+// a sent message is already in the conversation's history, and a cancelled one
+// is deleted outright.
+func ListScheduledMessages(sessionID string) ([]model.ScheduledMessage, error) {
+	if sessionID == "" {
 		return []model.ScheduledMessage{}, nil
 	}
-	scope := "s.project_id = ?"
-	args := []any{projectID}
-	if sessionID != "" {
-		scope = "s.session_id = ?"
-		args = []any{sessionID}
-	}
-	window := now.Add(-scheduledMessageRecentWindow).Unix()
-	args = append(args, ScheduledStatusPending, window, window, ScheduledStatusPending)
 	rows, err := store.ReadDB().QueryContext(context.Background(),
 		`SELECT s.id, s.session_id, COALESCE(cs.title, ''), s.project_id, s.backend,
 		        s.content, s.files, s.send_at, s.status, s.error, s.created_at, s.sent_at
 		   FROM scheduled_messages s
 		   LEFT JOIN chat_sessions cs ON cs.id = s.session_id
-		  WHERE `+scope+`
-		    AND (s.status = ? OR s.send_at >= ? OR s.sent_at >= ?)
-		  ORDER BY CASE WHEN s.status = ? THEN 0 ELSE 1 END, s.send_at ASC
+		  WHERE s.session_id = ? AND s.status = ?
+		  ORDER BY s.send_at ASC
 		  LIMIT 200`,
-		args...,
+		sessionID, ScheduledStatusPending,
 	)
 	if err != nil {
 		return nil, err
@@ -203,16 +191,6 @@ func ListScheduledMessages(sessionID string, projectID int64, now time.Time) ([]
 		out = append(out, row.ToModel())
 	}
 	return out, rows.Err()
-}
-
-// ListScheduledMessagesForProject is the cross-session view: every pending
-// entry of the project, regardless of which conversation it belongs to.
-func ListScheduledMessagesForProject(projectPath string, now time.Time) ([]model.ScheduledMessage, error) {
-	projectID, err := store.ProjectIDForPath(projectPath)
-	if err != nil {
-		return nil, err
-	}
-	return ListScheduledMessages("", projectID, now)
 }
 
 // scanScheduledRow reads one row in the column order used by every query here.
@@ -240,17 +218,20 @@ func scanScheduledRow(rows *sql.Rows) (ScheduledMessageRow, error) {
 	return row, nil
 }
 
-// CancelScheduledMessage flips a still-pending entry to cancelled.
+// CancelScheduledMessage deletes a still-pending entry.
 //
-// Returns found=false when the row was already delivered or cancelled. That is
-// the whole race resolution: the worker claims a due row with the same
+// A cancelled message is not a record worth keeping: the user asked for it to
+// disappear, and the send was never attempted. Deleting also keeps the pending
+// list free of "已取消" rows that nobody asked to see again.
+//
+// Returns found=false when the row was already delivered (or never existed).
+// That is the whole race resolution: the worker claims a due row with a
 // conditional UPDATE, so exactly one of "cancel" and "deliver" wins, and the
 // loser sees zero affected rows instead of acting on a stale read.
 func CancelScheduledMessage(sessionID string, id int64) (bool, error) {
 	res, err := store.WriteExec(
-		`UPDATE scheduled_messages SET status = ?, error = ?
-		  WHERE id = ? AND session_id = ? AND status = ?`,
-		ScheduledStatusCancelled, ScheduledReasonCancelledByUser, id, sessionID, ScheduledStatusPending,
+		"DELETE FROM scheduled_messages WHERE id = ? AND session_id = ? AND status = ?",
+		id, sessionID, ScheduledStatusPending,
 	)
 	if err != nil {
 		return false, err

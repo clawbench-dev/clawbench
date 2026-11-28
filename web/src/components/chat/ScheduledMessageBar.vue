@@ -43,10 +43,6 @@
         </div>
       </li>
     </ul>
-    <button v-if="expanded" type="button" class="scheduled-bar-all" @click="emit('open-all')">
-      {{ t('chat.schedule.viewAll') }}
-    </button>
-
     <!-- The same picker the composer uses, anchored to the row's button. One
          component means "改时间" and "定时发送" cannot drift apart. -->
     <ScheduleSendPopover
@@ -237,18 +233,6 @@ watch(() => props.messages, (list) => {
 
 /* Cross-session entry point. Kept OUTSIDE the bounded list so it stays visible
    when the list is scrolled to its cap. */
-.scheduled-bar-all {
-  display: block;
-  width: 100%;
-  padding: var(--space-2) var(--space-4) var(--space-3);
-  background: none;
-  border: none;
-  cursor: pointer;
-  color: var(--accent-color, #0066cc);
-  font-size: var(--font-size-xs);
-  text-align: left;
-}
-
 .scheduled-item-time {
   display: flex;
   align-items: center;

@@ -101,8 +101,8 @@ async function cancel(id: number): Promise<boolean> {
     return true
   } catch (err) {
     appLog.w(TAG, 'cancel failed', err)
-    // 409 means it is no longer pending (already sent or cancelled). Refresh so
-    // the bar shows the real state instead of a stale row.
+    // 409 means it is no longer pending (already sent). Refresh so the bar shows
+    // the real state instead of a stale row.
     await refresh(sid)
     return false
   }

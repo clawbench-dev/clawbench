@@ -122,7 +122,6 @@
       :busy="scheduledBusy"
       @cancel="handleScheduledCancel"
       @reschedule="handleScheduledReschedule"
-      @open-all="scheduledDrawerOpen = true"
     />
 
     <QueuedMessageBar
@@ -323,15 +322,6 @@
     :static-block-cache="render.staticBlockCache"
   />
 
-  <!-- Every conversation's timed messages, for cancelling one you scheduled
-       from a session you are no longer looking at. -->
-  <ScheduledMessagesDrawer
-    :open="scheduledDrawerOpen"
-    @close="scheduledDrawerOpen = false"
-    @jump="handleScheduledJump"
-    @changed="handleScheduledChanged"
-  />
-
   <!-- Queued-message editor: text plus attachments, saved in place. -->
   <QueuedMessageEditSheet
     :open="editEntry !== null"
@@ -361,7 +351,6 @@ import ChatMessageList from './ChatMessageList.vue'
 import ChatMessageRail from './ChatMessageRail.vue'
 import QueuedMessageBar from './QueuedMessageBar.vue'
 import ScheduledMessageBar from './ScheduledMessageBar.vue'
-import ScheduledMessagesDrawer from './ScheduledMessagesDrawer.vue'
 import { useScheduledMessages } from '@/composables/useScheduledMessages'
 import RetryNotice from './RetryNotice.vue'
 import QueuedMessageEditSheet from './QueuedMessageEditSheet.vue'
@@ -1368,7 +1357,6 @@ const {
   cancel: cancelScheduled,
   reschedule: rescheduleScheduled,
 } = useScheduledMessages()
-const scheduledDrawerOpen = ref(false)
 const scheduledBusy = ref(false)
 
 async function handleScheduledCancel(id) {
@@ -1393,14 +1381,6 @@ async function handleScheduledReschedule(id, sendAtISO) {
   }
 }
 
-function handleScheduledJump(sid) {
-  scheduledDrawerOpen.value = false
-  if (sid && sid !== identity.currentSessionId.value) void identity.switchSession(sid)
-}
-
-function handleScheduledChanged(sid) {
-  if (sid === identity.currentSessionId.value) void refreshScheduled(sid)
-}
 
 // The queue panel reads from a module-level store keyed by session; point it at
 // the session this panel is showing. Immediate so a remount (project switch,

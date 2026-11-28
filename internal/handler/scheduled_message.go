@@ -14,7 +14,7 @@ import (
 // ScheduledMessageHandler manages future-dated user messages ("send at 12:30").
 //
 //	POST   /api/ai/scheduled?session_id=xxx — schedule a message
-//	GET    /api/ai/scheduled[?session_id=xxx | ?all=1] — list pending entries
+//	GET    /api/ai/scheduled?session_id=xxx — list pending entries of a conversation
 //	PATCH  /api/ai/scheduled?session_id=xxx&id=N — move an entry to a new time
 //	DELETE /api/ai/scheduled?session_id=xxx&id=N — cancel an entry
 //
@@ -92,17 +92,6 @@ func handleScheduledList(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	now := time.Now()
-	if r.URL.Query().Get("all") == "1" {
-		items, err := service.ListScheduledMessagesForProject(projectPath, now)
-		if err != nil {
-			writeLocalizedErrorf(w, r, http.StatusInternalServerError, "InternalError")
-			return
-		}
-		writeJSON(w, http.StatusOK, map[string]any{"items": items})
-		return
-	}
-
 	sessionID := r.URL.Query().Get("session_id")
 	if sessionID == "" {
 		writeLocalizedErrorf(w, r, http.StatusBadRequest, "SessionIdRequired")
@@ -111,7 +100,7 @@ func handleScheduledList(w http.ResponseWriter, r *http.Request) {
 	if !requireSessionOwnership(w, r, sessionID, projectPath) {
 		return
 	}
-	items, err := service.ListScheduledMessages(sessionID, 0, now)
+	items, err := service.ListScheduledMessages(sessionID)
 	if err != nil {
 		writeLocalizedErrorf(w, r, http.StatusInternalServerError, "InternalError")
 		return

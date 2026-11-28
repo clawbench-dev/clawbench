@@ -3520,12 +3520,8 @@ paths:
       tags: [Scheduled]
       summary: 列出定时消息
       description: |
-        返回尚未发送的定时消息（`scheduled_messages` 表，`status = pending`），
-        以及最近 7 天内已结束的条目（已发送 / 已取消 / 发送失败），供前端提示
-        「这条没有发出去」而不是让它静默消失。
-
-        按 `session_id` 查询时返回该会话的条目；带 `all=1` 时返回整个项目的条目
-        （跨会话视图，条目带 `sessionTitle`）。
+        返回该会话尚未发送的定时消息（`scheduled_messages` 表，`status = pending`）。
+        已发送、已取消、发送失败都不在这里：已发送的已经进了聊天记录，取消的直接删除。
 
         定时消息**不是**排队消息：排队消息表示「会话正忙，空下来就发」，本接口表示
         「等到指定时间再发」。到点后由服务端投递到普通发送路径，行为与手动发送一致。
@@ -3533,22 +3529,13 @@ paths:
       parameters:
         - name: session_id
           in: query
-          required: false
-          schema:
-            type: string
-        - name: all
-          in: query
-          required: false
-          description: 传 `1` 返回整个项目的定时消息（跨会话）。
+          required: true
           schema:
             type: string
       responses:
         "200":
           description: |
-            定时消息列表，`{"items": [...]}`。`status` 为 `pending` / `sent` /
-            `cancelled` / `failed`；非 pending 条目的 `error` 是原因码
-            （`cancelled_by_user` / `session_missing` / `session_archived` /
-            `expired` / `deliver_failed`）。
+            待发送的定时消息，`{"items": [...]}`，`status` 恒为 `pending`。
         "400":
           $ref: "#/components/responses/Error"
         "403":
@@ -3652,9 +3639,9 @@ paths:
       tags: [Scheduled]
       summary: 取消定时消息
       description: |
-        把一条 `pending` 条目置为 `cancelled`。与投递的并发由条件更新裁决：
-        谁先改到这一行谁赢，取消成功后到点不会再发。
-        已发出或已取消返回 **409**（`msgKey` 为 `ScheduledNotFound`）——此时用户的
+        删除一条 `pending` 条目（取消即删除，不留记录）。与投递的并发由条件删除
+        裁决：谁先动到这一行谁赢，删除成功后到点不会再发。
+        已发出或已不存在返回 **409**（`msgKey` 为 `ScheduledNotFound`）——此时用户的
         意图（不要发送）同样已满足，客户端刷新列表即可。
       operationId: scheduledCancel
       parameters:
@@ -3676,7 +3663,7 @@ paths:
         "404":
           $ref: "#/components/responses/Error"
         "409":
-          description: 该条目已发出或已取消。`msgKey` 为 `ScheduledNotFound`。
+          description: 该条目已发出或不存在。`msgKey` 为 `ScheduledNotFound`。
           content:
             application/json:
               schema:
