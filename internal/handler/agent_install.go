@@ -92,6 +92,22 @@ func npmInstallPackage(installCmd string) string {
 	return ""
 }
 
+// ServeBackendSubRoutes dispatches the subresources under /api/backends/{id}/.
+//
+// One handler per prefix because net/http's ServeMux only allows a single
+// registration for a subtree: adding the QR sign-in as a second
+// `register("/api/backends/", …)` would panic at startup.
+func ServeBackendSubRoutes(w http.ResponseWriter, r *http.Request) {
+	switch {
+	case strings.HasSuffix(r.URL.Path, "/install"):
+		ServeBackendInstall(w, r)
+	case strings.HasSuffix(r.URL.Path, "/login/qr"):
+		ServeBackendLoginQR(w, r)
+	default:
+		writeLocalizedErrorf(w, r, http.StatusNotFound, "NotFound")
+	}
+}
+
 // ServeBackendInstall handles POST /api/backends/{id}/install — runs a
 // backend's built-in install command on this machine.
 //

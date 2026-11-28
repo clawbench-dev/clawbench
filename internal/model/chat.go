@@ -244,8 +244,11 @@ type SummaryWarning struct {
 	ErrorDetail string `json:"error_detail,omitempty"` // agent's own failure reason when the code alone is uninformative (e.g. CodeBuddy reports -32603 for every internal error)
 	// LoginCmd mirrors ContentBlock.LoginCmd: the banner survives the summary
 	// view through this struct, so an auth_required banner must keep its copy
-	// action there too.
+	// action there too. Backend / LoginQR travel with it for the same reason:
+	// dropping them in the summary view would hide the in-app sign-in button.
 	LoginCmd string `json:"login_cmd,omitempty"`
+	Backend  string `json:"backend,omitempty"`
+	LoginQR  bool   `json:"login_qr,omitempty"`
 }
 
 // UnmarshalJSON accepts both the current object format
@@ -441,7 +444,13 @@ type ContentBlock struct {
 	// (e.g. "cmdc login"). Carried so the banner can offer "copy the command":
 	// re-authenticating is the ONLY fix, and retyping it from localized prose is
 	// error-prone. Empty for every other reason.
-	LoginCmd    string         `json:"login_cmd,omitempty"`
+	LoginCmd string `json:"login_cmd,omitempty"`
+	// Backend is the failing agent's backend id, set together with LoginCmd.
+	// The in-app sign-in is keyed by backend (one CLI account per machine), so
+	// the banner needs the id to call it.
+	Backend string `json:"backend,omitempty"`
+	// LoginQR is true when that backend also offers an in-app QR sign-in.
+	LoginQR     bool           `json:"login_qr,omitempty"`
 	Name        string         `json:"name,omitempty"`         // tool name (tool_use)
 	ID          string         `json:"id,omitempty"`           // tool call ID (tool_use)
 	Input       map[string]any `json:"input"`                  // tool input (tool_use) — no omitempty: must serialize {} so frontend distinguishes "no data" from "empty input"

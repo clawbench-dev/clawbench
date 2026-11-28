@@ -193,6 +193,7 @@ ModelSwitchFailed: Could not switch model
 ModelSwitchFailedDetail: "Could not switch model: {{.Detail}}"
 CLINotFound: CLI tool not found, please install it first
 BackendNotFound: No such agent backend
+QRLoginUnavailable: This agent has no in-app QR sign-in; run its login command in a terminal on the server
 InstallCommandUnavailable: This agent has no built-in install command; install it manually following the official docs
 NodeRuntimeMissing: "{{.Tool}} was not found, and installing Node.js automatically failed: {{.Error}}. Check the server's network and try again; you can also install Node.js 20+ manually, or use the one-line installer: https://clawbench.pages.dev/install.sh"
 AgentInstallBusy: Another install is already running; wait for it to finish

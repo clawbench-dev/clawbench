@@ -18,6 +18,7 @@ import (
 	_ "clawbench/internal/ai/backends/copilot"
 	_ "clawbench/internal/ai/backends/cursor"
 	_ "clawbench/internal/ai/backends/deepseek"
+	_ "clawbench/internal/ai/backends/doubao"
 	_ "clawbench/internal/ai/backends/dsh"
 	_ "clawbench/internal/ai/backends/grok"
 	_ "clawbench/internal/ai/backends/hermes"

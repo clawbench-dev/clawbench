@@ -23,6 +23,7 @@ import qwenIcon from '@lobehub/icons-static-svg/icons/qwen-color.svg?raw'
 import minimaxIcon from '@lobehub/icons-static-svg/icons/minimax-color.svg?raw'
 import kiroIcon from '@lobehub/icons-static-svg/icons/kiro-color.svg?raw'
 import traeIcon from '@lobehub/icons-static-svg/icons/trae-color.svg?raw'
+import doubaoIcon from '@lobehub/icons-static-svg/icons/doubao-color.svg?raw'
 
 // Monochrome icons (fill="currentColor" — inherit CSS `color`, theme-aware)
 import opencodeIcon from '@lobehub/icons-static-svg/icons/opencode.svg?raw'
@@ -90,6 +91,9 @@ const agentSvgMap: Record<string, AgentSvgData> = {
     minimax: { svg: extractSvgInner(minimaxIcon), viewBox: extractViewBox(minimaxIcon) },
     kiro: { svg: extractSvgInner(kiroIcon), viewBox: extractViewBox(kiroIcon) },
     trae: { svg: extractSvgInner(traeIcon), viewBox: extractViewBox(traeIcon) },
+    // Doubao ships a full-colour mark (blue/teal/purple) that reads on both
+    // theme bases, so it needs no contrasting backdrop and no mono class.
+    doubao: { svg: extractSvgInner(doubaoIcon), viewBox: extractViewBox(doubaoIcon) },
 
     // Monochrome icons (currentColor — CSS `color` controls theme adaptation)
     opencode: { svg: extractSvgInner(opencodeIcon), viewBox: extractViewBox(opencodeIcon), needsBg: true, monoCssClass: 'mono-opencode' },

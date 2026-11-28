@@ -65,6 +65,12 @@ var skillAwareBackends = map[string]bool{
 
 	"trae": true, // <TRAE_HOME>/.trae/skills (the shipped binary resolves "${TRAE_HOME:-$HOME/.trae}/skills")
 
+	// doubao: skills surface as ACP slash commands, but the only paths seen in
+	// its bundle are a project-level `.doubao/skills` and service-provided
+	// personal/official skills — no home-level directory was verified. Injection
+	// is the safe side of that unknown: declaring a directory it does not read
+	// would silently remove the skill table from the prompt.
+	"doubao": false,
 }
 
 // pluginsForSkillCheck snapshots the registry at package init.

@@ -30,6 +30,7 @@ const backendDisplayNames: Record<string, string> = {
   minimax: 'MiniMax Code',
   kiro: 'Kiro',
   trae: 'TRAE',
+  doubao: 'Doubao',
   // The built-in agent's tools live inside ClawBench itself (no external CLI).
   // Named after the product rather than "Builtin", which described the
   // implementation instead of the agent.
