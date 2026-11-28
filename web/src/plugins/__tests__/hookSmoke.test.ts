@@ -59,13 +59,16 @@ describe('every plugin manifest answers its host', () => {
   // The three built-in surfaces whose (large) prop surfaces still live in
   // App.vue instead of a plugin panel. They are the only manifests allowed to
   // declare no panel; a NEW tab must bring its own, or it would open nothing.
+  // A backend-only feature (`dockTab: false`) is exempt for the opposite
+  // reason: it owns no tab at all, so there is nothing to open.
   const HOST_RENDERED = new Set(['browse', 'view', 'chat'])
 
   it.each(entries)('%s is renderable by some channel', (dir, manifest) => {
     const hasPanel = typeof manifest.panel === 'object' && manifest.panel !== null
     const hasOnClick = typeof manifest.onClick === 'function'
+    const backendOnly = manifest.dockTab === false
     expect(
-      hasPanel || hasOnClick || HOST_RENDERED.has(dir),
+      hasPanel || hasOnClick || backendOnly || HOST_RENDERED.has(dir),
       `${dir} declares no panel and is not one of the App.vue-rendered surfaces`,
     ).toBe(true)
   })

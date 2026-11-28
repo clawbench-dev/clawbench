@@ -3605,6 +3605,7 @@ export default {
       switchVisible: 'Show in Dock',
       dragHandle: 'Drag to reorder',
       openSettings: 'Feature settings',
+      surfaceBackend: 'Background only',
       saveFailed: 'Could not save. The previous setting was restored.',
       saving: 'Saving…',
       unknownTab: 'Missing plugin definition: {id}',

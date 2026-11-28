@@ -95,6 +95,12 @@ export interface DockTabDescriptor {
   capability?: DockCapability
   /** Settings category that owns this plugin's own configuration. */
   settingsCategory?: string
+  /**
+   * Whether this plugin owns a left-dock tab. Absent = it does (every plugin
+   * used to be a tab). `false` marks a backend-only feature: the manager keeps
+   * its switch and labels the row 「仅后台」, because there is no tab to find.
+   */
+  dockTab?: boolean
 }
 
 /**

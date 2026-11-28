@@ -3601,6 +3601,10 @@ export default {
       switchVisible: '在 Dock 中显示',
       dragHandle: '拖动排序',
       openSettings: '功能设置',
+      // 这一项在左栏有没有页签。功能编排管的就是左栏入口，但有些功能只有
+      // 后台能力（WebDAV 共享），开关在这儿、页签没有，不标出来会被当成
+      // "页签丢了"。
+      surfaceBackend: '仅后台',
       saveFailed: '保存失败，已恢复原来的设置。',
       saving: '保存中…',
       unknownTab: '缺少插件定义：{id}',

@@ -124,7 +124,7 @@ describe('presets', () => {
     // Display-only: the log keeps being written, so the tab must carry no
     // feature key and the plan must not try to switch one off.
     expect(DOCK_TAB_BY_ID.get('notifications')?.feature).toBeUndefined()
-    expect(dockPresetPlan('minimal').features).toHaveLength(6)
+    expect(dockPresetPlan('minimal').features).toHaveLength(7)
   })
 
   it('parks the hidden tabs before settings so a re-enabled one lands in a stable slot', async () => {

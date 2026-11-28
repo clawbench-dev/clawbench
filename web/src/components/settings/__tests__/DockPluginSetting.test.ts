@@ -3,7 +3,7 @@ import { mount } from '@vue/test-utils'
 import { createI18n } from 'vue-i18n'
 import { defineComponent } from 'vue'
 import DockPluginSetting from '@/components/settings/DockPluginSetting.vue'
-import { DOCK_TABS } from '@/composables/dockPluginRuntime'
+import { DOCK_BACKEND_ONLY_TABS, DOCK_TABS } from '@/composables/dockPluginRuntime'
 import {
   _resetDockPluginsForTest,
   isDockTabHidden,
@@ -157,13 +157,36 @@ describe('DockPluginSetting', () => {
     toastShow.mockReset()
   })
 
-  it('renders the three presets and all 16 rows', () => {
+  it('renders the three presets and a row for every feature, tabs and backend-only alike', () => {
     const wrapper = mountSetting()
     expect(wrapper.findAll('.preset-card')).toHaveLength(3)
-    for (const tab of DOCK_TABS) {
+    // 15 left-dock tabs + the backend-only features (WebDAV), which have a
+    // switch here but no tab. Both are features, so both get a row.
+    for (const tab of [...DOCK_TABS, ...DOCK_BACKEND_ONLY_TABS]) {
       expect(row(wrapper, tab.id).exists(), `${tab.id} row missing`).toBe(true)
     }
-    expect(DOCK_TABS).toHaveLength(16)
+    expect(DOCK_TABS).toHaveLength(15)
+    expect(DOCK_BACKEND_ONLY_TABS.map((t) => t.id)).toEqual(['webdav'])
+    expect(wrapper.findAll('[data-dock-plugin]')).toHaveLength(16)
+  })
+
+  // A backend-only feature (WebDAV) keeps its switch here but owns no left-dock
+  // tab, so its row is the only one carrying the 「仅后台」 label. Labelling the
+  // others would repeat an entry the user can already see in the left column.
+  it('labels only backend-only features, and labels every one of them', () => {
+    const wrapper = mountSetting()
+    const expected = DOCK_BACKEND_ONLY_TABS.map((tab) => tab.id)
+    expect(expected, 'webdav is the only backend-only feature').toEqual(['webdav'])
+
+    for (const tab of [...DOCK_TABS, ...DOCK_BACKEND_ONLY_TABS]) {
+      const chip = row(wrapper, tab.id).find('[data-dock-surface="backend"]')
+      if (expected.includes(tab.id)) {
+        expect(chip.exists(), `${tab.id} should be labelled 仅后台`).toBe(true)
+        expect(chip.text()).toBe('仅后台')
+      } else {
+        expect(chip.exists(), `${tab.id} must NOT carry the 仅后台 label`).toBe(false)
+      }
+    }
   })
 
   it('gives every preset card an icon, and calls the middle one 标准', () => {
