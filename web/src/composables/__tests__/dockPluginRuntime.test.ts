@@ -96,6 +96,7 @@ vi.mock('@/i18n', () => ({
 import {
   DOCK_TABS,
   dockCategoryTitleKey,
+  dockIdForSettingsCategory,
   dockTabTitleKey,
   isDockPluginAvailable,
   resolveDockBadge,
@@ -218,6 +219,18 @@ describe('feature title keys', () => {
 
   it('leaves categories without a dock plugin on their own label', () => {
     expect(dockCategoryTitleKey('appearance')).toBeUndefined()
+  })
+
+  it('maps a settings category back to the dock entry that owns it', () => {
+    // The settings home page hides the row of any feature whose dock entry the
+    // user hid, so it needs the reverse lookup — and it must agree with the
+    // forward one, or a feature could be hidden in the dock yet still listed.
+    for (const tab of DOCK_TABS) {
+      if (!tab.settingsCategory) continue
+      expect(dockIdForSettingsCategory(tab.settingsCategory), tab.id).toBe(tab.id)
+    }
+    expect(dockIdForSettingsCategory('appearance')).toBeUndefined()
+    expect(dockIdForSettingsCategory('stats')).toBe('stats')
   })
 
   it('resolves forge through the bound-platform key', () => {

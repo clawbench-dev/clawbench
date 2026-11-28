@@ -351,6 +351,18 @@ export function dockCategoryTitleKey(categoryId: string): string | undefined {
   return id ? dockTabTitleKey(id) : undefined
 }
 
+/**
+ * The dock entry that owns a settings category, or `undefined` for a page that
+ * is not a dock feature at all (appearance, providers, the agent settings).
+ *
+ * Used by the settings home page to apply the SAME visibility rule the left
+ * column does: a feature the user hid there must not keep an entry here, or the
+ * settings page becomes the back door to an entry they switched off.
+ */
+export function dockIdForSettingsCategory(categoryId: string): DockTabId | undefined {
+  return SETTINGS_CATEGORY_OWNER.get(categoryId)
+}
+
 /** True when the plugin is usable now; plugins without a check are usable. */
 export function isDockPluginAvailable(id: string): boolean {
   return resolveDockPlugin(id)?.available?.() ?? true

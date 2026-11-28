@@ -1,10 +1,14 @@
-import { beforeEach, describe, expect, it } from 'vitest'
+import { beforeEach, afterEach, describe, expect, it } from 'vitest'
 import { mount } from '@vue/test-utils'
+import { nextTick } from 'vue'
 import { createI18n } from 'vue-i18n'
 import SettingsIndex from '@/components/settings/SettingsIndex.vue'
 import SearchInput from '@/components/common/SearchInput.vue'
 import { categoryItems, subPagePanelMap } from '@/components/settings/settingsFieldMap'
 import { MEETING_ICON } from '@/utils/meetingIcon'
+import { syncServerFeatures } from '@/composables/useFeatureFlags'
+import { setDockTabVisible } from '@/composables/useDockPlugins'
+import type { DockTabId } from '@/composables/dockTabs'
 
 const i18n = createI18n({
   legacy: false,
@@ -30,6 +34,7 @@ const i18n = createI18n({
       },
       git: { history: { projectHistory: '项目历史' } },
       terminal: { title: '终端' },
+      feature: { disabled: '功能已关闭，去功能编排打开' },
       settings: {
         categories: {
           appearance: '外观',
@@ -248,6 +253,204 @@ describe('SettingsIndex', () => {
       await rows[i].trigger('click')
       expect(wrapper.emitted('navigate')![i]).toEqual([expectedIds[i]])
     }
+  })
+})
+
+/**
+ * A feature switched off in 功能编排 has no settings row on the home page at
+ * all: the page behind it only holds controls for a feature the server is not
+ * running, and 功能编排 itself (an ordinary row right above) is how the user
+ * turns it back on. The page's own fields stay untouched on the server, so
+ * switching the feature back on restores the row exactly as it was.
+ */
+describe('SettingsIndex — features switched off in 功能编排', () => {
+  // The search cases below read the REAL app locale tree (`settingsSearch` imports
+  // `@/i18n`), so pin it to Chinese before searching by a production label.
+  beforeEach(async () => {
+    const appI18n = (await import('@/i18n')).default
+    appI18n.global.locale.value = 'zh'
+    syncServerFeatures([])
+  })
+
+  afterEach(() => {
+    syncServerFeatures([])
+    // Hiding is module-level state shared by the whole app; leaving a tab hidden
+    // would leak into the next file's expectations.
+    for (const id of ['notifications', 'stats', 'appcenter', 'live'] as const) {
+      setDockTabVisible(id as DockTabId, true)
+    }
+  })
+
+  async function typeQuery(wrapper: ReturnType<typeof mountIndex>, text: string) {
+    await wrapper.find('.search-input-stub').setValue(text)
+  }
+
+  it('drops the row of a switched-off feature from the list', () => {
+    syncServerFeatures([
+      { id: 'terminal', enabled: false, available: true, reason: 'disabled', defaultOn: true },
+    ])
+    const wrapper = mountIndex()
+
+    expect(wrapper.find('[data-category="terminal"]').exists()).toBe(false)
+    // Gone, not merely hidden: it does not count towards the row total either.
+    expect(wrapper.findAll('.settings-index__row')).toHaveLength(33)
+    expect(wrapper.findAll('.settings-index__label').map(el => el.text())).not.toContain('终端')
+  })
+
+  it('keeps the other categories — and the manager itself — listed', async () => {
+    syncServerFeatures([
+      { id: 'terminal', enabled: false, available: true, reason: 'disabled', defaultOn: true },
+      { id: 'kb', enabled: false, available: true, reason: 'disabled', defaultOn: true },
+    ])
+    const wrapper = mountIndex()
+
+    for (const id of ['forgeIntegration', 'mail', 'share', 'stats', 'appcenter', 'dockPlugins']) {
+      const row = wrapper.find(`[data-category="${id}"]`)
+      expect(row.exists(), id).toBe(true)
+      await row.trigger('click')
+    }
+    expect(wrapper.emitted('navigate')!.map(e => e[0])).toEqual([
+      'forgeIntegration', 'mail', 'share', 'stats', 'appcenter', 'dockPlugins',
+    ])
+    expect(wrapper.find('[data-category="kb"]').exists()).toBe(false)
+  })
+
+  it('brings the row back when the feature is switched on again', async () => {
+    syncServerFeatures([
+      { id: 'terminal', enabled: false, available: true, reason: 'disabled', defaultOn: true },
+    ])
+    const wrapper = mountIndex()
+    expect(wrapper.find('[data-category="terminal"]').exists()).toBe(false)
+
+    syncServerFeatures([
+      { id: 'terminal', enabled: true, available: true, reason: '', defaultOn: true },
+    ])
+    await wrapper.vm.$nextTick()
+
+    const row = wrapper.find('[data-category="terminal"]')
+    expect(row.exists()).toBe(true)
+    await row.trigger('click')
+    expect(wrapper.emitted('navigate')).toEqual([['terminal']])
+  })
+
+  it('does not hide a feature the server merely cannot run here', () => {
+    // Capability is the OTHER axis: unavailable says the host cannot run it,
+    // enabled=false is the switch. Only the switch removes the row.
+    syncServerFeatures([
+      { id: 'terminal', enabled: true, available: false, reason: 'capability', defaultOn: true },
+    ])
+    const wrapper = mountIndex()
+
+    expect(wrapper.find('[data-category="terminal"]').exists()).toBe(true)
+  })
+
+  it('never lets a feature without a server switch be removed by the server state alone', () => {
+    // stats / notifications / appcenter are always enabled server-side; the
+    // registry reports them enabled, so their rows must stay unless the user
+    // hid the entry (that path is covered below).
+    syncServerFeatures([
+      { id: 'stats', enabled: true, available: true, reason: '', defaultOn: true },
+      { id: 'notifications', enabled: true, available: true, reason: '', defaultOn: true },
+    ])
+    const wrapper = mountIndex()
+
+    expect(wrapper.find('[data-category="stats"]').exists()).toBe(true)
+    expect(wrapper.find('[data-category="notifications"]').exists()).toBe(true)
+  })
+
+  it('removes the row of a feature the user hid in 功能编排', () => {
+    // These four have no server switch at all — hiding the dock entry is the
+    // only way to turn them off, and the settings home page must follow it or
+    // it becomes the back door to an entry the user closed.
+    const hidden = ['notifications', 'stats', 'appcenter', 'live'] as const
+    for (const id of hidden) setDockTabVisible(id, false)
+    const wrapper = mountIndex()
+
+    for (const id of hidden) {
+      expect(wrapper.find(`[data-category="${id}"]`).exists(), id).toBe(false)
+    }
+    // The rest of the page is untouched, manager included.
+    for (const id of ['dockPlugins', 'mail', 'kb', 'terminal']) {
+      expect(wrapper.find(`[data-category="${id}"]`).exists(), id).toBe(true)
+    }
+  })
+
+  it('brings the row back when the entry is shown again', async () => {
+    setDockTabVisible('stats', false)
+    const wrapper = mountIndex()
+    expect(wrapper.find('[data-category="stats"]').exists()).toBe(false)
+
+    setDockTabVisible('stats', true)
+    await nextTick()
+
+    expect(wrapper.find('[data-category="stats"]').exists()).toBe(true)
+  })
+
+  it('never hides a category that is not a dock feature', () => {
+    // appearance / providers / agents have no dock entry, so no hide switch can
+    // reach them: they must stay reachable whatever is off.
+    for (const id of ['notifications', 'stats', 'appcenter', 'live'] as const) {
+      setDockTabVisible(id, false)
+    }
+    const wrapper = mountIndex()
+
+    for (const id of ['appearance', 'providers', 'agents', 'identity']) {
+      expect(wrapper.find(`[data-category="${id}"]`).exists(), id).toBe(true)
+    }
+  })
+
+  it('does not surface search hits of a hidden feature', async () => {
+    setDockTabVisible('stats', false)
+    const wrapper = mountIndex()
+
+    // Only the stats page carries these.
+    await typeQuery(wrapper, '数据统计')
+    expect(wrapper.find('[data-settings-hit]').exists()).toBe(false)
+  })
+
+  it('does not surface search hits of a switched-off feature', async () => {
+    syncServerFeatures([
+      { id: 'mail', enabled: false, available: true, reason: 'disabled', defaultOn: true },
+    ])
+    const wrapper = mountIndex()
+
+    // 「每多少分钟」 only exists on the mail page.
+    await typeQuery(wrapper, '每多少分钟')
+
+    expect(wrapper.find('[data-settings-hit="mail.sync_interval_minutes"]').exists()).toBe(false)
+    // No card for that page either — an empty titled card would name it anyway.
+    expect(wrapper.findAll('.settings-card__header').map(el => el.text())).not.toContain('邮件')
+    expect(wrapper.find('.settings-index__empty').exists()).toBe(true)
+  })
+
+  it('Enter with nothing else matching stays silent', async () => {
+    syncServerFeatures([
+      { id: 'mail', enabled: false, available: true, reason: 'disabled', defaultOn: true },
+    ])
+    const wrapper = mountIndex()
+
+    await typeQuery(wrapper, '每多少分钟')
+    await wrapper.find('.search-input-stub').trigger('keydown.enter')
+
+    expect(wrapper.emitted('openSetting')).toBeUndefined()
+    expect(wrapper.emitted('navigate')).toBeUndefined()
+  })
+
+  it('Enter still opens the best match when that match is unaffected', async () => {
+    syncServerFeatures([
+      { id: 'tasks', enabled: false, available: true, reason: 'disabled', defaultOn: true },
+    ])
+    const wrapper = mountIndex()
+
+    // 通知 matches both pages; only 消息推送's hits survive the filter.
+    await typeQuery(wrapper, '通知')
+    expect(wrapper.find('[data-feature-off]').exists()).toBe(false)
+
+    await wrapper.find('.search-input-stub').trigger('keydown.enter')
+
+    const opened = (wrapper.emitted('openSetting') ?? wrapper.emitted('navigate'))!
+    expect(opened).toBeTruthy()
+    expect((opened[0] as unknown[])[0]).not.toBe('tasks')
   })
 })
 
