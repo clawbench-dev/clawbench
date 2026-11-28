@@ -105,6 +105,42 @@ func TestServeAppsList_IncludesBroken(t *testing.T) {
 	}
 }
 
+// TestServeAppsList_RescansDisk 确认"把目录放进去"之后不需要重启服务就能看见。
+//
+// 这里刻意**不**调 reg.Reload：装应用的用户不会去碰注册表，他只会在数据目录里
+// 放一个文件夹，然后刷新界面。
+func TestServeAppsList_RescansDisk(t *testing.T) {
+	_, reg := setupAppHost(t)
+
+	// 先确认初始是空的。
+	w := httptest.NewRecorder()
+	ServeAppsList(w, appReq(t, http.MethodGet, "/api/apps", ""))
+	if w.Code != http.StatusOK {
+		t.Fatalf("status %d", w.Code)
+	}
+	if got := w.Body.String(); !strings.Contains(got, `"apps":[]`) {
+		t.Fatalf("expected an empty list, got %s", got)
+	}
+
+	dir := filepath.Join(reg.Root(), "late")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	manifest := `{"id":"late","name":"Late","kind":"frontend"}`
+	if err := os.WriteFile(filepath.Join(dir, apphost.ManifestFileName), []byte(manifest), 0o644); err != nil {
+		t.Fatalf("write manifest: %v", err)
+	}
+
+	w = httptest.NewRecorder()
+	ServeAppsList(w, appReq(t, http.MethodGet, "/api/apps", ""))
+	if w.Code != http.StatusOK {
+		t.Fatalf("status %d", w.Code)
+	}
+	if !strings.Contains(w.Body.String(), `"id":"late"`) {
+		t.Fatalf("app added on disk did not appear without a restart: %s", w.Body.String())
+	}
+}
+
 // TestServeAppStart_FrontendRejected 确认纯前端应用起停报 400。
 func TestServeAppStart_FrontendRejected(t *testing.T) {
 	_, reg := setupAppHost(t)

@@ -49,12 +49,15 @@
       </li>
     </ul>
 
-    <p v-else class="host-apps-manager-empty">{{ t('hostApps.manageEmpty') }}</p>
+    <template v-else>
+      <p class="host-apps-manager-empty">{{ t('hostApps.manageEmpty') }}</p>
+      <p class="host-apps-manager-hint">{{ t('hostApps.manageEmptyHint') }}</p>
+    </template>
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
   deleteHostApp,
@@ -77,7 +80,7 @@ import { useToast } from '@/composables/useToast'
  * 为什么没有"安装"按钮：装应用就是把一个目录放进数据目录。这里不提供上传，
  * 也不做假的安装流程——给一个按不动的按钮比不给更糟。
  */
-defineProps<{ open: boolean }>()
+const props = defineProps<{ open: boolean }>()
 const emit = defineEmits<{ (e: 'close'): void }>()
 
 const { t } = useI18n()
@@ -102,6 +105,19 @@ function removeFailedToast(error: string | null): string {
 
 /** 好的在前、坏的在后：正在用的东西排在前面。 */
 const items = computed<HostApp[]>(() => [...apps.value, ...broken.value])
+
+/**
+ * 打开面板时重拉一次。
+ *
+ * 用户点这个入口，多半就是刚把应用目录拷进数据目录、想确认装上了没有。不重拉
+ * 的话他看到的是打开前那份列表，还得自己再点"刷新"——那一步没有道理要他做。
+ */
+watch(
+  () => props.open,
+  (open) => {
+    if (open) void loadHostApps()
+  },
+)
 
 const busy = ref('')
 
@@ -233,6 +249,13 @@ async function onDelete(id: string, name: string): Promise<void> {
 .host-apps-manager-empty {
   margin: 0 0 8px;
   color: var(--color-text-secondary, #666);
+}
+
+.host-apps-manager-hint {
+  margin: 0 0 8px;
+  color: var(--color-text-secondary, #666);
+  font-size: 0.75rem;
+  line-height: 1.5;
 }
 
 .host-apps-manager-list {

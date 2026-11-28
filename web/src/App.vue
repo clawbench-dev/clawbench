@@ -82,16 +82,17 @@
               :bad="hostAppBadReason(app)"
               @click="handleHostAppTabClick(app.id)"
             />
-            <!-- 应用区的"管理"：装了哪些、为什么坏了、怎么删。只在装过东西时
-                 出现——一个都没有的人不需要这个入口。 -->
+            <!-- 应用中心：**总是**显示，包括一个应用都没装的时候。
+                 空着时把它藏起来，用户就永远找不到"应用是放进去的"这件事，
+                 只会以为功能没做。点开是一个空列表 + 怎么装的说明。 -->
             <button
-              v-if="hostAppEntries.length"
               class="dock-btn host-apps-manage-btn"
-              :aria-label="t('hostApps.manageTitle')"
-              :title="t('hostApps.manageTitle')"
+              :class="{ active: hostAppsManagerOpen }"
+              v-dock-tip="t('hostApps.entry')"
+              :aria-label="t('hostApps.entry')"
               @click.stop="hostAppsManagerOpen = !hostAppsManagerOpen"
             >
-              <Settings2 />
+              <Boxes />
             </button>
             <HostAppsManager
               :open="hostAppsManagerOpen"
@@ -679,7 +680,7 @@ import { maybePromptStartupUIScale } from '@/composables/useStartupUIScalePrompt
 import { readAppliedUIScale, UI_SCALE_EVENT } from '@/utils/uiScale'
 import { useAnimatedWallpaperParams } from '@/composables/useAnimatedWallpaperParams'
 import { applyFontConfig, ensureSelectedBundledFontsLoaded } from '@/utils/fontConfig'
-import { MessageSquare, FolderOpen, MoreHorizontal, Paperclip, FileText, X, PencilLine, Settings2 } from 'lucide-vue-next'
+import { MessageSquare, FolderOpen, MoreHorizontal, Paperclip, FileText, X, PencilLine, Boxes } from 'lucide-vue-next'
 import AppHeader from './components/common/AppHeader.vue'
 import TabPanel from './components/common/TabPanel.vue'
 import DockPanelHost from './components/dock/DockPanelHost.vue'

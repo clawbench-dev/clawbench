@@ -90,6 +90,11 @@ func ServeAppsList(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// 每次列表都重新扫一遍盘：装应用就是把目录放进去，不该要求用户重启服务
+	// 才能看见。扫盘只读 manifest（数量是个位数到几十），比"改了目录却不知道
+	// 为什么没生效"便宜得多。坏清单不会让整次扫描失败，它照旧进 broken 列表。
+	_ = appHost.Registry.Reload()
+
 	list := appHost.Registry.List()
 	entries := make([]appEntry, 0, len(list))
 	for _, m := range list {
