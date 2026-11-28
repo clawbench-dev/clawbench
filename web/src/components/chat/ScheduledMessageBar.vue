@@ -200,7 +200,10 @@ watch(() => props.messages, (list) => {
    column. The only intentional difference is the border colour token fallback. */
 .scheduled-bar {
   flex-shrink: 0;
-  margin: 0 var(--chat-content-card-gutter) var(--space-4);
+  /* This card sits directly under the transcript (the queued bar, when it is
+     there, sits below it), so it needs a top inset of its own — the queued bar
+     never shows one because a scheduled bar is usually above it. */
+  margin: var(--space-2) var(--chat-content-card-gutter) var(--space-4);
   border: 1px solid var(--border-color);
   border-radius: var(--radius-lg);
   background: var(--bg-secondary);
