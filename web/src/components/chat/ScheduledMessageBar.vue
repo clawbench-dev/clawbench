@@ -33,24 +33,8 @@
           {{ t('chat.schedule.fileCount', { n: msg.files.length }) }}
         </div>
 
-        <div v-if="editingId === msg.id" class="scheduled-edit">
-          <input
-            v-model="editValue"
-            type="datetime-local"
-            class="scheduled-edit-input"
-            :min="minValue"
-            :max="maxValue"
-          />
-          <button type="button" class="scheduled-action primary" :disabled="busy" @click="saveEdit(msg)">
-            {{ t('chat.schedule.save') }}
-          </button>
-          <button type="button" class="scheduled-action" @click="editingId = null">
-            {{ t('common.cancel') }}
-          </button>
-          <div v-if="editError" class="scheduled-edit-error">{{ editError }}</div>
-        </div>
-        <div v-else class="scheduled-item-actions">
-          <button type="button" class="scheduled-action" :disabled="busy" @click="startEdit(msg)">
+        <div class="scheduled-item-actions">
+          <button type="button" class="scheduled-action" :disabled="busy" @click="startEdit(msg, $event)">
             {{ t('chat.schedule.changeTime') }}
           </button>
           <button type="button" class="scheduled-action danger" :disabled="busy" @click="emit('cancel', msg.id)">
@@ -62,6 +46,15 @@
     <button v-if="expanded" type="button" class="scheduled-bar-all" @click="emit('open-all')">
       {{ t('chat.schedule.viewAll') }}
     </button>
+
+    <!-- The same picker the composer uses, anchored to the row's button. One
+         component means "改时间" and "定时发送" cannot drift apart. -->
+    <ScheduleSendPopover
+      v-model:show="editOpen"
+      :target-element="editAnchor"
+      :initial="editInitial"
+      @confirm="onEditConfirm"
+    />
   </div>
 </template>
 
@@ -70,6 +63,7 @@ import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ChevronDown, Clock } from 'lucide-vue-next'
 import { formatDateTimeWithYear } from '@/utils/format'
+import ScheduleSendPopover from './ScheduleSendPopover.vue'
 
 const props = defineProps({
   messages: { type: Array, default: () => [] },
@@ -81,11 +75,10 @@ const emit = defineEmits(['cancel', 'reschedule', 'open-all'])
 const { t } = useI18n()
 
 const expanded = ref(false)
-const editingId = ref(null)
-const editValue = ref('')
-const editError = ref('')
-
-const MAX_LEAD_MS = 31 * 24 * 60 * 60 * 1000
+const editOpen = ref(false)
+const editAnchor = ref(null)
+const editInitial = ref(null)
+const editingMsg = ref(null)
 
 const sorted = computed(() => [...props.messages].sort(
   (a, b) => new Date(a.sendAt).getTime() - new Date(b.sendAt).getTime(),
@@ -103,45 +96,59 @@ function toInputValue(date) {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`
     + `T${pad(date.getHours())}:${pad(date.getMinutes())}`
 }
-const minValue = computed(() => toInputValue(new Date(Date.now() + 60 * 1000)))
-const maxValue = computed(() => toInputValue(new Date(Date.now() + MAX_LEAD_MS)))
 
-function startEdit(msg) {
-  editingId.value = msg.id
-  editValue.value = toInputValue(new Date(msg.sendAt))
-  editError.value = ''
+const UNIT_MS = [
+  { unit: 'day', ms: 24 * 60 * 60 * 1000 },
+  { unit: 'hour', ms: 60 * 60 * 1000 },
+  { unit: 'minute', ms: 60 * 1000 },
+]
+
+/**
+ * What the picker should open with.
+ *
+ * The delay the message was created with is `sendAt - createdAt`, which is what
+ * the user typed the first time — reopening on "30 分钟" is what makes a small
+ * adjustment a single edit instead of retyping the whole thing. When that
+ * difference does not divide evenly by a day/hour/minute (the message was set
+ * to an absolute time), fall back to that exact time so the picker does not
+ * show something like "4640 分钟".
+ */
+function initialFor(msg) {
+  const send = new Date(msg.sendAt).getTime()
+  const created = msg.createdAt ? new Date(msg.createdAt).getTime() : NaN
+  const total = send - created
+  if (Number.isFinite(total) && total >= 60 * 1000) {
+    for (const u of UNIT_MS) {
+      if (total % u.ms === 0) {
+        return { mode: 'relative', amount: String(total / u.ms), unit: u.unit }
+      }
+    }
+  }
+  return { mode: 'absolute', absolute: toInputValue(new Date(send)) }
 }
 
-function saveEdit(msg) {
-  editError.value = ''
-  if (!editValue.value) {
-    editError.value = t('chat.schedule.invalid')
-    return
-  }
-  const picked = new Date(editValue.value)
-  if (!Number.isFinite(picked.getTime())) {
-    editError.value = t('chat.schedule.invalid')
-    return
-  }
-  // A silent return here would look like the save button does nothing.
-  if (picked.getTime() < Date.now() - 60 * 1000) {
-    editError.value = t('chat.schedule.inPast')
-    return
-  }
-  if (picked.getTime() > Date.now() + MAX_LEAD_MS) {
-    editError.value = t('chat.schedule.tooFar')
-    return
-  }
-  emit('reschedule', msg.id, picked.toISOString())
-  editingId.value = null
+function startEdit(msg, event) {
+  editingMsg.value = msg
+  editAnchor.value = event?.currentTarget || null
+  editInitial.value = initialFor(msg)
+  editOpen.value = true
 }
 
-// A cancelled/rescheduled row can disappear while its inline editor is open;
-// dropping the editor then keeps the list from rendering an editor for a row
-// that is no longer there.
+function onEditConfirm(sendAtISO) {
+  const msg = editingMsg.value
+  editOpen.value = false
+  if (msg) emit('reschedule', msg.id, sendAtISO)
+  editingMsg.value = null
+}
+
+// A cancelled/rescheduled row can disappear while the picker is open; closing
+// it then keeps the panel from editing a row that is no longer there.
 watch(() => props.messages, (list) => {
-  if (editingId.value === null) return
-  if (!list.some(m => m.id === editingId.value)) editingId.value = null
+  if (!editOpen.value || !editingMsg.value) return
+  if (!list.some(m => m.id === editingMsg.value.id)) {
+    editOpen.value = false
+    editingMsg.value = null
+  }
 })
 </script>
 
@@ -265,37 +272,11 @@ watch(() => props.messages, (list) => {
   color: var(--text-secondary);
 }
 
-.scheduled-edit-error {
-  flex-basis: 100%;
-  font-size: var(--font-size-xs);
-  color: #e08a8a;
-}
-
 .scheduled-item-actions {
   display: flex;
   align-items: center;
   gap: var(--space-2);
   margin-top: var(--space-2);
-}
-
-.scheduled-edit {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-2);
-  margin-top: var(--space-2);
-}
-
-.scheduled-edit-input {
-  flex: 1 1 auto;
-  min-width: 0;
-  padding: calc(4 * var(--dp)) var(--space-2);
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--border-color, rgba(127, 127, 127, 0.28));
-  background: var(--bg-secondary);
-  color: var(--text-primary);
-  font-size: var(--font-size-sm);
-  font-family: inherit;
 }
 
 .scheduled-action {

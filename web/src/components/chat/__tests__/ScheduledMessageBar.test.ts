@@ -1,10 +1,18 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
 import { mount } from '@vue/test-utils'
+import { nextTick } from 'vue'
 import { createI18n } from 'vue-i18n'
 import enLocale from '@/i18n/locales/en'
 import ScheduledMessageBar from '../ScheduledMessageBar.vue'
 
 const i18n = createI18n({ legacy: false, locale: 'en', messages: { en: enLocale } })
+
+/** The picker is teleported to <body>, so it is not inside the wrapper. */
+const bodyEl = (sel: string) => document.body.querySelector(sel) as HTMLElement | null
+
+// Teleported panels survive an unmounted wrapper, so a leftover picker from the
+// previous case would answer the next case's querySelector.
+afterEach(() => { document.body.innerHTML = '' })
 
 const row = (overrides = {}) => ({
   id: 1,
@@ -58,48 +66,96 @@ describe('ScheduledMessageBar', () => {
     expect(wrapper.emitted('cancel')).toEqual([[1]])
   })
 
-  it('emits reschedule with the picked instant', async () => {
-    const wrapper = mountBar([row()])
+  it('opens the picker with the delay the message was created with', async () => {
+    const created = new Date(Date.now() - 5 * 60 * 1000)
+    const sendAt = new Date(created.getTime() + 30 * 60 * 1000)
+    const wrapper = mountBar([row({ createdAt: created.toISOString(), sendAt: sendAt.toISOString() })])
     await wrapper.find('.scheduled-bar-header').trigger('click')
 
     const changeBtn = wrapper.findAll('.scheduled-action').find(b => b.text().includes(i18n.global.t('chat.schedule.changeTime')))!
     await changeBtn.trigger('click')
+    await nextTick()
+    await nextTick()
 
-    const input = wrapper.find('.scheduled-edit-input')
-    expect(input.exists()).toBe(true)
+    // "30 分钟" is what the user typed the first time, so a small adjustment is
+    // one edit rather than retyping the whole thing.
+    const amount = bodyEl('.schedule-amount') as HTMLInputElement
+    expect(amount).not.toBeNull()
+    expect(amount.value).toBe('30')
+    expect((bodyEl('.schedule-unit') as HTMLSelectElement).value).toBe('minute')
+  })
 
-    const picked = new Date(Date.now() + 3 * 60 * 60 * 1000)
-    picked.setSeconds(0, 0)
-    const pad = (n: number) => String(n).padStart(2, '0')
-    await input.setValue(`${picked.getFullYear()}-${pad(picked.getMonth() + 1)}-${pad(picked.getDate())}`
-      + `T${pad(picked.getHours())}:${pad(picked.getMinutes())}`)
+  it('reschedules from the picker', async () => {
+    const created = new Date(Date.now() - 5 * 60 * 1000)
+    const sendAt = new Date(created.getTime() + 30 * 60 * 1000)
+    const wrapper = mountBar([row({ createdAt: created.toISOString(), sendAt: sendAt.toISOString() })])
+    await wrapper.find('.scheduled-bar-header').trigger('click')
 
-    const saveBtn = wrapper.findAll('.scheduled-action').find(b => b.text().includes(i18n.global.t('chat.schedule.save')))!
-    await saveBtn.trigger('click')
+    const changeBtn = wrapper.findAll('.scheduled-action').find(b => b.text().includes(i18n.global.t('chat.schedule.changeTime')))!
+    await changeBtn.trigger('click')
+    await nextTick()
+    await nextTick()
+
+    const amount = bodyEl('.schedule-amount') as HTMLInputElement
+    amount.value = '45'
+    amount.dispatchEvent(new Event('input'))
+    await nextTick()
+
+    const before = Date.now()
+    ;(bodyEl('.schedule-btn.primary') as HTMLButtonElement).click()
+    await nextTick()
 
     const emitted = wrapper.emitted('reschedule')!
     expect(emitted).toHaveLength(1)
     expect(emitted[0][0]).toBe(1)
-    expect(Math.abs(new Date(emitted[0][1] as string).getTime() - picked.getTime())).toBeLessThan(60 * 1000)
+    const picked = new Date(emitted[0][1] as string).getTime()
+    expect(picked - before).toBeGreaterThan(44 * 60 * 1000)
+    expect(picked - before).toBeLessThan(46 * 60 * 1000)
   })
 
-  it('does not reschedule to a time in the past', async () => {
+  it('falls back to the absolute time when the delay does not divide evenly', async () => {
+    // 3 天 5 小时 20 分: no day/hour/minute divides it, so "4640 分钟" would be
+    // nonsense — the picker must open on the exact instant instead.
+    const sendAt = new Date(Date.now() + (3 * 24 * 60 + 5 * 60 + 20) * 60 * 1000)
+    const created = new Date(sendAt.getTime() - (3 * 24 * 60 + 5 * 60 + 20) * 60 * 1000 + 7 * 1000)
+    const wrapper = mountBar([row({ createdAt: created.toISOString(), sendAt: sendAt.toISOString() })])
+    await wrapper.find('.scheduled-bar-header').trigger('click')
+
+    const changeBtn = wrapper.findAll('.scheduled-action').find(b => b.text().includes(i18n.global.t('chat.schedule.changeTime')))!
+    await changeBtn.trigger('click')
+    await nextTick()
+    await nextTick()
+
+    expect(bodyEl('.schedule-amount')).toBeNull()
+    expect(bodyEl('.schedule-input')).not.toBeNull()
+  })
+
+  it('refuses a past absolute time in the picker', async () => {
     const wrapper = mountBar([row()])
     await wrapper.find('.scheduled-bar-header').trigger('click')
 
     const changeBtn = wrapper.findAll('.scheduled-action').find(b => b.text().includes(i18n.global.t('chat.schedule.changeTime')))!
     await changeBtn.trigger('click')
+    await nextTick()
+    await nextTick()
 
-    const past = new Date(Date.now() - 3 * 60 * 60 * 1000)
+    const tabs = document.body.querySelectorAll('.schedule-tab')
+    ;(tabs[1] as HTMLButtonElement).click()
+    await nextTick()
+
+    const past = new Date(Date.now() - 2 * 60 * 60 * 1000)
     const pad = (n: number) => String(n).padStart(2, '0')
-    await wrapper.find('.scheduled-edit-input').setValue(
-      `${past.getFullYear()}-${pad(past.getMonth() + 1)}-${pad(past.getDate())}`
-      + `T${pad(past.getHours())}:${pad(past.getMinutes())}`,
-    )
-    const saveBtn = wrapper.findAll('.scheduled-action').find(b => b.text().includes(i18n.global.t('chat.schedule.save')))!
-    await saveBtn.trigger('click')
+    const input = bodyEl('.schedule-input') as HTMLInputElement
+    input.value = `${past.getFullYear()}-${pad(past.getMonth() + 1)}-${pad(past.getDate())}`
+      + `T${pad(past.getHours())}:${pad(past.getMinutes())}`
+    input.dispatchEvent(new Event('input'))
+    await nextTick()
+
+    ;(bodyEl('.schedule-btn.primary') as HTMLButtonElement).click()
+    await nextTick()
 
     expect(wrapper.emitted('reschedule')).toBeUndefined()
+    expect(bodyEl('.schedule-error')?.textContent).toBe(i18n.global.t('chat.schedule.inPast'))
   })
 
   it('shows how many attachments will be sent with it', async () => {
@@ -109,25 +165,6 @@ describe('ScheduledMessageBar', () => {
     // The files are stored server-side, so this count is the user's only
     // confirmation that they survived until the send time.
     expect(wrapper.find('.scheduled-item-files').text()).toContain('2')
-  })
-
-  it('explains why a past time was refused instead of silently ignoring it', async () => {
-    const wrapper = mountBar([row()])
-    await wrapper.find('.scheduled-bar-header').trigger('click')
-
-    const changeBtn = wrapper.findAll('.scheduled-action').find(b => b.text().includes(i18n.global.t('chat.schedule.changeTime')))!
-    await changeBtn.trigger('click')
-
-    const past = new Date(Date.now() - 3 * 60 * 60 * 1000)
-    const pad = (n: number) => String(n).padStart(2, '0')
-    await wrapper.find('.scheduled-edit-input').setValue(
-      `${past.getFullYear()}-${pad(past.getMonth() + 1)}-${pad(past.getDate())}`
-      + `T${pad(past.getHours())}:${pad(past.getMinutes())}`,
-    )
-    const saveBtn = wrapper.findAll('.scheduled-action').find(b => b.text().includes(i18n.global.t('chat.schedule.save')))!
-    await saveBtn.trigger('click')
-
-    expect(wrapper.find('.scheduled-edit-error').text()).toBe(i18n.global.t('chat.schedule.inPast'))
   })
 
   it('offers the cross-session list while expanded', async () => {

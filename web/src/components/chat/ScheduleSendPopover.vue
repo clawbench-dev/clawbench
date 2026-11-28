@@ -43,6 +43,7 @@
              number pad, and the handler strips anything that is not a digit
              (type=number would still accept e / + / -). -->
         <input
+          ref="amountRef"
           :value="amount"
           type="text"
           inputmode="numeric"
@@ -93,7 +94,7 @@
 </template>
 
 <script setup>
-import { computed, ref, watch } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import PopupMenu from '@/components/common/PopupMenu.vue'
 import { formatDateTimeWithYear } from '@/utils/format'
@@ -101,6 +102,15 @@ import { formatDateTimeWithYear } from '@/utils/format'
 const props = defineProps({
   show: Boolean,
   targetElement: { type: Object, default: null },
+  /**
+   * Where the form should start. Editing an existing message passes the delay
+   * it was created with, so the number the user picked last time is already in
+   * the box and selected — retyping it is the common case.
+   *
+   * { mode: 'relative', amount: '30', unit: 'minute' }
+   * { mode: 'absolute', absolute: '2026-11-28T09:30' }
+   */
+  initial: { type: Object, default: null },
 })
 
 const emit = defineEmits(['update:show', 'confirm'])
@@ -166,17 +176,49 @@ function switchToAbsolute() {
   error.value = ''
 }
 
-// Each opening starts from the default ("30 分钟后") instead of whatever was
-// picked last time: a stale absolute time from yesterday would fail the
-// "must be in the future" check and look like a bug.
-watch(() => props.show, (open) => {
+const amountRef = ref(null)
+
+/** Put the caret in the number box with the whole value selected. */
+async function focusAmount() {
+  await nextTick()
+  const el = amountRef.value
+  if (!el) return
+  el.focus()
+  // Select rather than place the caret: the value is already the delay the
+  // user wants, and typing should replace it in one go.
+  el.select()
+}
+
+// Each opening starts from a known state instead of whatever was left behind: a
+// stale absolute time from yesterday would fail the "must be in the future"
+// check and look like a bug.
+watch(() => props.show, async (open) => {
   if (!open) return
   error.value = ''
+
+  const init = props.initial
+  if (init && init.mode === 'absolute' && init.absolute) {
+    mode.value = 'absolute'
+    absolute.value = init.absolute
+    amount.value = '30'
+    unit.value = 'minute'
+    return
+  }
+  if (init && init.mode === 'relative' && init.amount) {
+    mode.value = 'relative'
+    amount.value = String(init.amount)
+    unit.value = init.unit || 'minute'
+    absolute.value = toInputValue(new Date(Date.now() + Number(amount.value) * UNIT_MS[unit.value]))
+    await focusAmount()
+    return
+  }
+
   mode.value = 'relative'
   amount.value = '30'
   unit.value = 'minute'
   absolute.value = toInputValue(new Date(Date.now() + 30 * 60 * 1000))
-})
+  await focusAmount()
+}, { immediate: true })
 
 function confirm() {
   error.value = ''

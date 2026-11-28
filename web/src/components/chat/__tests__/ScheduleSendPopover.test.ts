@@ -1,16 +1,17 @@
 import { describe, expect, it } from 'vitest'
 import { mount } from '@vue/test-utils'
+import { nextTick } from 'vue'
 import { createI18n } from 'vue-i18n'
 import enLocale from '@/i18n/locales/en'
 import ScheduleSendPopover from '../ScheduleSendPopover.vue'
 
 const i18n = createI18n({ legacy: false, locale: 'en', messages: { en: enLocale } })
 
-function mountPopover() {
+function mountPopover(initial: Record<string, string> | null = null) {
   const target = document.createElement('button')
   document.body.appendChild(target)
   const wrapper = mount(ScheduleSendPopover, {
-    props: { show: true, targetElement: target },
+    props: { show: true, targetElement: target, initial },
     global: { plugins: [i18n] },
     attachTo: document.body,
   })
@@ -135,4 +136,31 @@ describe('ScheduleSendPopover', () => {
     expect(el('.schedule-error').textContent).toBe(i18n.global.t('chat.schedule.inPast'))
     wrapper.unmount()
   })
+
+  it('starts from the delay it was given, with the number selected', async () => {
+    const { wrapper } = mountPopover({ mode: 'relative', amount: '45', unit: 'hour' })
+    await nextTick()
+    await nextTick()
+
+    const amount = amountInput()
+    expect(amount.value).toBe('45')
+    expect(unitSelect().value).toBe('hour')
+    // Selected, not just filled: retyping is the common case, and one keystroke
+    // should replace the whole value.
+    expect(document.activeElement).toBe(amount)
+    expect(amount.selectionStart).toBe(0)
+    expect(amount.selectionEnd).toBe(2)
+    wrapper.unmount()
+  })
+
+  it('starts on the absolute tab when the original time was not a round delay', async () => {
+    const { wrapper } = mountPopover({ mode: 'absolute', absolute: '2026-12-05T09:30' })
+    await nextTick()
+    await nextTick()
+
+    expect(document.body.querySelector('.schedule-amount')).toBeNull()
+    expect(absoluteInput().value).toBe('2026-12-05T09:30')
+    wrapper.unmount()
+  })
+
 })
