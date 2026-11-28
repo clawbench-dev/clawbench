@@ -20,7 +20,7 @@ cp -r examples/demo-app ~/.clawbench/apps/demo-app
   "id": "demo-app",              ← 同时是目录名，必须一致
   "name": "Demo App",
   "kind": "hosted",              ← 有后台
-  "command": ["go", "run", "."], ← 平台怎么起它
+  "command": ["go", "run", "main.go"], ← 平台怎么起它
   "healthPath": "/healthz",      ← 返回 2xx 才算启动成功
   "capabilities": ["app.self", "file.read", "file.write"]
 }
@@ -30,8 +30,11 @@ cp -r examples/demo-app ~/.clawbench/apps/demo-app
 
 - **APP_PORT 不要自己写**。平台分配端口后通过环境变量注入，写死会撞车。
 - **APP_WORKSPACE** 是平台给的私有目录，应用只能往这里写自己的东西。
-- 启动方式随便：`go run .`、编译好的二进制、`node server.js`、`python app.py`
+- 启动方式随便：`go run main.go`、编译好的二进制、`node server.js`、`python app.py`
   都行——平台不关心你用的是什么。
+  这里特意写成 `go run main.go` 而不是 `go run .`：这个目录**没有 go.mod**，是
+  一个单文件示例；拷到数据目录后它不在任何模块里，`go run .` 会报 "go.mod file
+  not found"。单文件形式不需要模块。你自己的应用如果有 go.mod，用 `go run .` 没问题。
 
 ## 接口
 
