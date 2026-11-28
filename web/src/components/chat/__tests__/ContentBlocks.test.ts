@@ -973,6 +973,56 @@ describe('ContentBlocks', () => {
       expect(wrapper.find('.warning-reset-btn').exists()).toBe(false)
       expect(wrapper.find('.warning-login-btn').exists()).toBe(true)
     })
+
+    // A backend that can sign in from the app carries `login_qr` + its backend
+    // id, and the banner then offers the QR action next to the copy command.
+    it('offers the in-app QR sign-in when the backend supports it', () => {
+      const wrapper = mountBlocks({
+        blocks: [{
+          type: 'error',
+          reason: 'auth_required',
+          text: 'The agent is not signed in.',
+          login_cmd: 'doubao login',
+          backend: 'doubao',
+          login_qr: true,
+        }],
+      })
+      expect(wrapper.find('.warning-login-btn').exists()).toBe(true)
+      expect(wrapper.find('.warning-qr-btn').exists()).toBe(true)
+    })
+
+    it('omits the QR sign-in for a backend without one', () => {
+      const wrapper = mountBlocks({
+        blocks: [{
+          type: 'error',
+          reason: 'auth_required',
+          text: 'The agent is not signed in.',
+          login_cmd: 'cmdc login',
+          backend: 'commandcode',
+        }],
+      })
+      expect(wrapper.find('.warning-login-btn').exists()).toBe(true)
+      expect(wrapper.find('.warning-qr-btn').exists()).toBe(false)
+    })
+
+    it('offers the in-app QR sign-in in the summary view as well', () => {
+      const wrapper = mountBlocks({
+        blocks: [],
+        summary: 'Summary text',
+        showingSummary: true,
+        summaryCards: {
+          warnings: [{
+            type: 'error',
+            reason: 'auth_required',
+            text: 'Not signed in',
+            login_cmd: 'doubao login',
+            backend: 'doubao',
+            login_qr: true,
+          }],
+        },
+      })
+      expect(wrapper.find('.warning-qr-btn').exists()).toBe(true)
+    })
   })
 
   // ── Read-only host: session actions must not render ──
@@ -1013,6 +1063,25 @@ describe('ContentBlocks', () => {
       })
       expect(wrapper.find('.chat-error-card').exists()).toBe(true)
       expect(wrapper.find('.warning-reset-btn').exists()).toBe(false)
+    })
+
+    // 扫码登录会在服务器上起一个登录进程，并把二维码展示给当前看页面的人；
+    // 公开分享页的读者不是这台机器的主人，不能给这个入口。
+    it('hides the in-app QR sign-in on an auth_required banner', () => {
+      const wrapper = mountBlocks({
+        readOnly: true,
+        blocks: [{
+          type: 'error',
+          reason: 'auth_required',
+          text: 'Not signed in',
+          login_cmd: 'doubao login',
+          backend: 'doubao',
+          login_qr: true,
+        }],
+      })
+      expect(wrapper.find('.chat-error-card').exists()).toBe(true)
+      expect(wrapper.find('.warning-login-btn').exists()).toBe(true)
+      expect(wrapper.find('.warning-qr-btn').exists()).toBe(false)
     })
 
     it('hides both actions in the summary view (summaryCards.warnings path)', () => {

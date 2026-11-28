@@ -1261,6 +1261,9 @@ func main() { //nolint:gocognit,gocyclo // complex startup orchestration
 	defer service.StopQueueReaper()
 	defer service.StopBingWallpaperWorker()
 	defer service.StopMetricsPusher()
+	// A pending in-app QR sign-in owns a child process; stop it with the server
+	// so it does not outlive the state that describes it.
+	defer service.ShutdownAgentQRLogins()
 
 	// Determine port before loading skills/agents (skills and agents need {{PORT}})
 	port := cfg.Port

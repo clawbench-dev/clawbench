@@ -641,7 +641,14 @@ type StreamEvent struct {
 	// (e.g. "cmdc login"). Set only on ReasonAuthRequired, so the client can
 	// offer a "copy the command" action instead of making the user retype it
 	// out of the prose message. Empty when the backend declares no LoginCmd.
-	LoginCmd       string
+	LoginCmd string
+	// Backend is the agent's backend id (e.g. "doubao"). Carried on the
+	// auth_required event so the client can act on the backend's own sign-in
+	// flow without knowing which agent produced the error.
+	Backend string
+	// LoginQR is true when that backend also declares an in-app QR sign-in
+	// (BackendSpec.QRLoginCmd). Only set together with LoginCmd.
+	LoginQR        bool
 	Meta           *Metadata              // Metadata (Type=metadata)
 	Error          string                 // Error message (Type=error)
 	Tool           *ToolCall              // Tool call info (Type=tool_use, Type=tool_result)

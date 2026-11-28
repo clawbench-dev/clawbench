@@ -19,6 +19,7 @@ describe('getBackendDisplayName', () => {
     expect(getBackendDisplayName('minimax')).toBe('MiniMax Code')
     expect(getBackendDisplayName('kiro')).toBe('Kiro')
     expect(getBackendDisplayName('trae')).toBe('TRAE')
+    expect(getBackendDisplayName('doubao')).toBe('Doubao')
     expect(getBackendDisplayName('builtin')).toBe('ClawBench Agent')
   })
 

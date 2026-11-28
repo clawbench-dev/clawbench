@@ -86,6 +86,8 @@ func extractSummaryCards(blocks []model.ContentBlock) *model.SummaryCards {
 				ErrorSource: b.ErrorSource,
 				ErrorDetail: b.ErrorDetail,
 				LoginCmd:    b.LoginCmd,
+				Backend:     b.Backend,
+				LoginQR:     b.LoginQR,
 			})
 		}
 	}

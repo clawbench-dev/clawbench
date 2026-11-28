@@ -7966,6 +7966,64 @@ paths:
         "500":
           description: 安装命令失败（`AgentInstallFailed` / `AgentInstallFailedNoOutput`）
 
+  /api/backends/{id}/login/qr:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    get:
+      tags: [Agents]
+      summary: 查询扫码登录状态
+      description: |
+        返回该后端当前这次站内扫码登录的状态。从未发起过时返回
+        `{ backend, state: "idle" }`（而不是 404，客户端无需把 404 翻译成空闲态）。
+
+        `state`：`starting`（进程已起，二维码还没读出来）、`waiting`（二维码已就绪）、
+        `success`、`failed`、`cancelled`、`expired`。`image` 是
+        `data:image/png;base64,…`，只在 `waiting` 之后出现；`message` 是失败原因或
+        取消/过期的说明。
+
+        登录态属于**这台机器上的这个系统用户**：同后端的全部智能体共用一个账号。
+      operationId: backendLoginQRStatus
+      responses:
+        "200":
+          description: 当前状态
+        "400":
+          description: 该后端没有扫码登录命令（`QRLoginUnavailable`）
+        "404":
+          description: 未注册的后端（`BackendNotFound`）
+    post:
+      tags: [Agents]
+      summary: 发起扫码登录
+      description: |
+        在本机启动 `BackendSpec.QRLoginCmd`（例如 `doubao login --qr=png`），读它
+        打印的 `QR_IMAGE=<path>` 并转成图片返回。进程随后阻塞等待手机扫码，用 GET
+        轮询结果。
+
+        **命令只来自服务端注册表，请求体被忽略**（同安装接口，否则就是任意远程执行）。
+        已在运行时重复 POST 返回当前状态，不会再起第二个进程。5 分钟未扫码按
+        `expired` 收尾并结束进程。
+      operationId: backendLoginQRStart
+      responses:
+        "200":
+          description: 当前状态（通常先 `starting`，随后 GET 拿到 `waiting` + 图片）
+        "400":
+          description: 该后端没有扫码登录命令（`QRLoginUnavailable`）
+        "404":
+          description: 未注册的后端（`BackendNotFound`）
+    delete:
+      tags: [Agents]
+      summary: 取消扫码登录
+      description: |
+        结束正在等待的登录进程并置为 `cancelled`。没有进行中的登录时原样返回当前状态。
+        关闭弹层时必须调用，否则进程会一直等到超时。
+      operationId: backendLoginQRCancel
+      responses:
+        "200":
+          description: 当前状态
+        "400":
+          description: 该后端没有扫码登录命令（`QRLoginUnavailable`）
+        "404":
+          description: 未注册的后端（`BackendNotFound`）
+
   # ── TTS ───────────────────────────────────────────────────────────────────
   /api/tts/generate:
     post:

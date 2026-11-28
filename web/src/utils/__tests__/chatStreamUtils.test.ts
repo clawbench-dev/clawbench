@@ -2881,6 +2881,37 @@ describe('ws_error / ws_warning structured error fields', () => {
     })
     expect(s[0].blocks[0].login_cmd).toBe('cmdc login')
   })
+
+  // The in-app sign-in button needs both the backend id (which endpoint to
+  // call) and the capability bit. Losing either in the reducer leaves the live
+  // banner without the button until the message is reloaded from the DB.
+  it('ws_error carries the backend and QR-login flag', () => {
+    let s: any[] = [{ role: 'assistant', id: 1, content: '', blocks: [], streaming: true }]
+    s = chatMessageReducer(s, {
+      type: 'ws_error',
+      text: 'Not signed in',
+      reason: 'auth_required',
+      loginCmd: 'doubao login',
+      backend: 'doubao',
+      loginQR: true,
+    })
+    expect(s[0].blocks[0].backend).toBe('doubao')
+    expect(s[0].blocks[0].login_qr).toBe(true)
+  })
+
+  it('ws_warning carries the backend and QR-login flag', () => {
+    let s: any[] = [{ role: 'assistant', id: 1, content: '', blocks: [], streaming: true }]
+    s = chatMessageReducer(s, {
+      type: 'ws_warning',
+      text: 'Not signed in',
+      reason: 'auth_required',
+      loginCmd: 'doubao login',
+      backend: 'doubao',
+      loginQR: true,
+    })
+    expect(s[0].blocks[0].backend).toBe('doubao')
+    expect(s[0].blocks[0].login_qr).toBe(true)
+  })
 })
 
 // ── Conversation ordering after refresh ──
