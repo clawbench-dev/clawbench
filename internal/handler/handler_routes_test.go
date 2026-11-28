@@ -81,6 +81,16 @@ func TestRegisteredRoutes_AuthFlagMatchesSpec(t *testing.T) {
 		// observable from a HEAD request on that path. The share page needs it
 		// to decide whether a shared .drawio file can render at all.
 		"/api/drawio/status",
+		// WebDAV: file managers (Finder, Explorer, phone apps) cannot carry a
+		// session cookie, so this endpoint authenticates with HTTP Basic inside
+		// the handler. The feature gate still runs in front of it, so a disabled
+		// share refuses before the handler is reached.
+		"/dav/",
+		// The app-client protocol script: app pages run in a sandboxed, opaque
+		// origin and may load it without cookies. The script only relays calls
+		// to the parent page and holds no secret; gating it would 401 the script
+		// and silently disable every capability the app uses.
+		"/clawbench-app-client.js",
 	}
 	for _, p := range publicPatterns {
 		auth, ok := got[p]
@@ -101,7 +111,7 @@ func isPublicPattern(p string) bool {
 	switch p {
 	case "/", "/login", "/api/health", "/api/me", "/api/share/", "/share/",
 		"/api/apk", "/api/desktop/latest", "/api/ssh/info", "/livekit/",
-		"/api/drawio/status":
+		"/api/drawio/status", "/dav/", "/clawbench-app-client.js":
 		return true
 	}
 	return false
