@@ -26,6 +26,34 @@
       {{ t('settings.items.webdavMountHint', { url: mountUrl }) }}
     </div>
 
+    <!-- Credentials, read from the server rather than the config form: a
+         generated password never round-trips through an input the user could
+         blank out, and "has_password" is the server's own answer to whether a
+         mount can succeed at all. -->
+    <div class="webdav-cred">
+      <div class="webdav-cred-row">
+        <span class="webdav-cred-label">{{ t('settings.items.webdavMountUsername') }}</span>
+        <code class="webdav-cred-value">{{ credUsername || t('settings.items.webdavRootUnset') }}</code>
+      </div>
+      <div class="webdav-cred-row">
+        <span class="webdav-cred-label">{{ t('settings.items.webdavMountPassword') }}</span>
+        <template v-if="autoPassword">
+          <code class="webdav-cred-value">{{ autoPassword }}</code>
+          <button class="fbtn" @click="copyPassword">
+            <Copy :size="13" />
+            {{ t('settings.items.webdavCopyPassword') }}
+          </button>
+        </template>
+        <span v-else-if="hasPassword" class="webdav-cred-value webdav-cred-muted">
+          {{ t('settings.items.webdavPasswordCustom') }}
+        </span>
+        <span v-else class="webdav-cred-value webdav-cred-warn">
+          {{ t('settings.items.webdavPasswordMissing') }}
+        </span>
+      </div>
+      <div class="webdav-hint">{{ t('settings.items.webdavAutoPasswordHint') }}</div>
+    </div>
+
     <div v-if="savingError" class="webdav-error">
       <AlertCircle :size="13" />
       <span>{{ savingError }}</span>
@@ -45,16 +73,19 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { AlertCircle, FolderOpen } from 'lucide-vue-next'
+import { AlertCircle, Copy, FolderOpen } from 'lucide-vue-next'
 import '@/assets/modal-footer-btn.css'
 import ProjectDialog from '@/components/ProjectDialog.vue'
 import { useSettingsConfig } from '@/composables/useSettingsConfig'
+import { useToast } from '@/composables/useToast'
+import { copyText } from '@/utils/clipboard'
 import { appLog } from '@/utils/appLog'
 
 const TAG = 'WebDAVRootSetting'
 
 const { t } = useI18n()
 const { getServerValueWithDefault, setServerValue } = useSettingsConfig()
+const toast = useToast()
 
 const pickerOpen = ref(false)
 const saving = ref(false)
@@ -67,6 +98,12 @@ const savingError = ref('')
  */
 const sharedRoot = ref('')
 
+// Credentials come from the same status call, for the same reason: the form
+// shows what was typed, the server shows what will actually be checked.
+const credUsername = ref('')
+const autoPassword = ref('')
+const hasPassword = ref(false)
+
 // Built from the address the page was loaded from: that is the address the user
 // is actually reaching this server on, which is exactly what they will type into
 // the mount dialog.
@@ -78,9 +115,21 @@ async function loadStatus() {
     if (!resp.ok) return
     const data = await resp.json()
     sharedRoot.value = typeof data.root === 'string' ? data.root : ''
+    credUsername.value = typeof data.username === 'string' ? data.username : ''
+    autoPassword.value = typeof data.auto_password === 'string' ? data.auto_password : ''
+    hasPassword.value = data.has_password === true
   } catch (err) {
     appLog.w(TAG, 'failed to load status', err)
   }
+}
+
+function copyPassword() {
+  if (!autoPassword.value) return
+  copyText(
+    autoPassword.value,
+    () => toast.show(t('settings.items.webdavPasswordCopied'), { icon: 'success', type: 'success', duration: 2500 }),
+    () => toast.show(t('settings.saveFailed'), { icon: 'warning', type: 'error', duration: 3000 }),
+  )
 }
 
 async function saveRoot(next: string) {
@@ -150,5 +199,41 @@ onMounted(loadStatus)
   gap: var(--space-3);
   color: var(--color-red);
   font-size: var(--font-size-sm);
+}
+/* 凭据块：用户名与密码各占一行，标签在左、值在右。密码用等宽字体，抄写时
+   形近字符（0/O、1/l）的差别更清楚。 */
+.webdav-cred {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-4);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+}
+.webdav-cred-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  flex-wrap: wrap;
+}
+.webdav-cred-label {
+  min-width: calc(56 * var(--dp));
+  color: var(--text-muted);
+  font-size: var(--font-size-md);
+}
+.webdav-cred-value {
+  font-family: var(--font-mono, monospace);
+  font-size: var(--font-size-md);
+  color: var(--text-primary);
+  word-break: break-all;
+  user-select: all;
+}
+.webdav-cred-muted {
+  color: var(--text-muted);
+  font-family: inherit;
+}
+.webdav-cred-warn {
+  color: var(--color-orange, var(--text-muted));
+  font-family: inherit;
 }
 </style>

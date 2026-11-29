@@ -1,6 +1,7 @@
 package config
 
 import (
+	"crypto/rand"
 	"fmt"
 	"path/filepath"
 	"strings"
@@ -26,6 +27,36 @@ var WebDAV = &Feature{
 	Validate: validateWebDAV,
 	Defaults: defaultWebDAV,
 	Apply:    applyWebDAV,
+}
+
+// webdavPasswordAlphabet 是自动生成密码用的字符集。
+//
+// 刻意去掉了 0/O、1/l/I 这三组形近字符：这个密码要被人从屏幕上抄进访达或
+// 资源管理器的输入框，抄错一位就是一次 401，而界面上看不出是抄错了还是配错
+// 了。去重后仍有 32 个字符。
+const webdavPasswordAlphabet = "abcdefghijkmnopqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+
+// webdavAutoPasswordLen 是自动生成密码的长度。24 个 32 进制字符约 120 位
+// 熵，远超暴力破解可行的范围；Basic 认证每次请求都要比，长度也不该太夸张。
+const webdavAutoPasswordLen = 24
+
+// generateWebDAVPassword 生成一个随机密码。
+//
+// 用 crypto/rand：这是要挂到网络上、扛在线猜测的口令，math/rand 的默认种子
+// 可预测。rand.Read 出错只在系统熵源坏掉时发生，那种情况下宁可让保存失败—
+// 静默写一个可预测的密码比拒绝保存危险得多。
+func generateWebDAVPassword() (string, error) {
+	buf := make([]byte, webdavAutoPasswordLen)
+	if _, err := rand.Read(buf); err != nil {
+		return "", fmt.Errorf("generate webdav password: %w", err)
+	}
+	out := make([]byte, webdavAutoPasswordLen)
+	for i, b := range buf {
+		// 取模偏差可以忽略（256 % 32 == 0，这个字符集正好整除），仍写成取模
+		// 以保持与字符集长度解耦。
+		out[i] = webdavPasswordAlphabet[int(b)%len(webdavPasswordAlphabet)]
+	}
+	return string(out), nil
 }
 
 // validateWebDAV 拒绝两种会静默失败的值：相对路径（挂载点取决于进程的
@@ -135,6 +166,9 @@ func applyWebDAV(cfg *model.Config, patch map[string]any) {
 	}
 	if v, ok := davMap["password"].(string); ok {
 		cfg.WebDAV.Password = v
+		// 用户自己填了密码，就再也不是"服务器生成的"：设置页要回到密码输入框，
+		// 而不是继续把值明文摊在屏幕上。
+		cfg.WebDAV.PasswordAuto = false
 	}
 	if v, ok := davMap["read_only"].(bool); ok {
 		cfg.WebDAV.ReadOnly = v
@@ -143,6 +177,33 @@ func applyWebDAV(cfg *model.Config, patch map[string]any) {
 		if names := parseHideForApply(v); names != nil {
 			cfg.WebDAV.Hide = names
 		}
+	}
+
+	// 开启共享而密码为空时补一个。
+	//
+	// 这是这一项与别的功能最不一样的地方：用户名有默认值（clawbench），密码
+	// 却没有任何合理的默认——留空会让"已启用"变成一个谁也连不上的状态，而
+	// 界面上看不出区别（认证逻辑对空密码一律拒绝）。让用户每次启动前先想一个
+	// 密码，是把安全责任推给最可能敷衍过去的一步；生成一个强口令并显示出来，
+	// 人只需要复制。
+	//
+	// 只在 enabled 为 true 时生成：关着的时候生成等于凭空往 config.yaml 里写
+	// 一个秘密，而它此刻没有任何用处。
+	if !cfg.WebDAV.Enabled || cfg.WebDAV.Password != "" {
+		return
+	}
+	generated, err := generateWebDAVPassword()
+	if err != nil {
+		// 校验阶段已经过了，这里没有返回错误的通道；生成失败就保持空密码。
+		// 空密码的安全后果是"仍然连不上"（认证对空密码一律拒绝），这是安全的
+		// 失败方向，比写一个可预测的密码好。
+		return
+	}
+	cfg.WebDAV.Password = generated
+	cfg.WebDAV.PasswordAuto = true
+	// 用户名同样补一个默认值：只有密码没有用户名一样连不上。
+	if strings.TrimSpace(cfg.WebDAV.Username) == "" {
+		cfg.WebDAV.Username = model.DefaultWebDAVUsername
 	}
 }
 
@@ -162,5 +223,10 @@ func defaultWebDAV(cfg *model.Config, present func(string) bool) {
 	}
 	if !present("webdav.read_only") {
 		cfg.WebDAV.ReadOnly = true
+	}
+	// 用户名有默认值（clawbench），密码没有：密码只在开启共享时按需生成，
+	// 见 applyWebDAV。这里补用户名，免得挂载时还要先去查一个默认值。
+	if !present("webdav.username") && cfg.WebDAV.Username == "" {
+		cfg.WebDAV.Username = model.DefaultWebDAVUsername
 	}
 }

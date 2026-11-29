@@ -1838,6 +1838,14 @@ func serveConfigPatch(w http.ResponseWriter, r *http.Request) {
 	if _, ok := patch["usage_meter"].(map[string]any); ok {
 		writePatch = mergeUsageMeterStateIntoPatch(patch)
 	}
+	// The WebDAV password generated during applyConfigPatch has the same shape
+	// of problem: it exists only in ConfigInstance (and in the patch that
+	// triggered it, not at all). writeConfigYAML merges only the keys present in
+	// the patch, so a generated password would live in memory until the next
+	// restart and then silently change — breaking a mount the user had already
+	// configured. Merge it into the same atomic write.
+	writePatch = mergeGeneratedWebDAVPasswordIntoPatch(writePatch)
+	writePatch = mergeWebDAVAutoFlagIntoPatch(writePatch)
 
 	if err := writeConfigYAML(writePatch); err != nil {
 		// Rollback memory state — disk write failed
@@ -4136,5 +4144,99 @@ func mergeUsageMeterStateIntoPatch(patch map[string]any) map[string]any {
 		out[k] = v
 	}
 	out["usage_meter"] = merged
+	return out
+}
+
+// mergeGeneratedWebDAVPasswordIntoPatch 把"刚刚自动生成的 WebDAV 密码"并进
+// 将要写盘的那份 patch。
+//
+// 为什么需要这一步：applyConfigPatch 会在开启共享且密码为空时生成一个密码，
+// 但它生成的是 ConfigInstance 里的值，而 writeConfigYAML 只合并 patch 里出现过
+// 的键。不补这一下，密码只活在内存里——服务一重启就换一个，而用户已经把它填
+// 进了访达/资源管理器，于是挂载毫无征兆地开始 401。
+//
+// 只在确实是服务器生成的时候补：用户自己填的密码本来就在 patch 里，重复写一遍
+// 无害但也无意义；而把一个用户密码塞进一份本来没动密码的 patch 会污染
+// changedFields 的语义。
+func mergeGeneratedWebDAVPasswordIntoPatch(patch map[string]any) map[string]any {
+	return mergeGeneratedWebDAVPassword(patch, model.ConfigInstance.WebDAV)
+}
+
+func mergeGeneratedWebDAVPassword(patch map[string]any, dav model.WebDAVConfig) map[string]any {
+	if !dav.PasswordAuto || dav.Password == "" {
+		return patch
+	}
+	// 用户在这份 patch 里显式给了密码（那 applyWebDAV 会把 PasswordAuto 清掉，
+	// 上面已经返回），或这份 patch 根本没碰 webdav 段，都不该改写别人的写法。
+	davMap, ok := patch["webdav"].(map[string]any)
+	if !ok {
+		// patch 里没有 webdav 段，但密码是刚生成的——只有当这次 patch 打开了
+		// 共享才可能发生，此时补一个只含凭据的最小段。
+		return withWebDAVCredentials(patch, nil, dav.Password, dav.Username)
+	}
+	if _, hasPassword := davMap["password"]; hasPassword {
+		return patch
+	}
+	return withWebDAVCredentials(patch, davMap, dav.Password, dav.Username)
+}
+
+// withWebDAVCredentials 复制 patch（不改调用方的那份，它还要用于热更新与
+// changedFields 判定）并补上 generated 的密码与用户名。
+func withWebDAVCredentials(patch map[string]any, davMap map[string]any, password, username string) map[string]any {
+	merged := make(map[string]any, len(davMap)+2)
+	for k, v := range davMap {
+		merged[k] = v
+	}
+	merged["password"] = password
+	merged["password_auto"] = true
+	if strings.TrimSpace(username) != "" {
+		merged["username"] = username
+	}
+
+	out := make(map[string]any, len(patch))
+	for k, v := range patch {
+		out[k] = v
+	}
+	out["webdav"] = merged
+	return out
+}
+
+// mergeWebDAVAutoFlagIntoPatch 让 config.yaml 里的 password_auto 与内存一致。
+//
+// 用户改成自己的密码时，applyWebDAV 会把 ConfigInstance 里的 PasswordAuto
+// 清掉，但那个键并不在 patch 里（用户只发了 password），于是文件里会留下上一次
+// 生成的 true。下次启动把它读回来，设置页就会把用户自己的密码当成"服务器生成
+// 的"明文摊在屏幕上——正是这个标记本来要避免的事。
+//
+// 只在 patch 碰了 webdav 段时动它：别的段保存时顺手改写 webdav，会让一次无关
+// 的保存出现在 changedFields 里。
+func mergeWebDAVAutoFlagIntoPatch(patch map[string]any) map[string]any {
+	return mergeWebDAVAutoFlag(patch, model.ConfigInstance.WebDAV)
+}
+
+func mergeWebDAVAutoFlag(patch map[string]any, dav model.WebDAVConfig) map[string]any {
+	davMap, ok := patch["webdav"].(map[string]any)
+	if !ok {
+		return patch
+	}
+	if _, has := davMap["password"]; !has {
+		return patch
+	}
+	// 上面那个合并函数已经把生成场景写全了（password + password_auto: true），
+	// 这里只需处理"用户自己给了密码"这一支。
+	if _, has := davMap["password_auto"]; has {
+		return patch
+	}
+	merged := make(map[string]any, len(davMap)+1)
+	for k, v := range davMap {
+		merged[k] = v
+	}
+	merged["password_auto"] = dav.PasswordAuto
+
+	out := make(map[string]any, len(patch))
+	for k, v := range patch {
+		out[k] = v
+	}
+	out["webdav"] = merged
 	return out
 }

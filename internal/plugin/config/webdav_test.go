@@ -17,8 +17,10 @@ func TestDefaultWebDAV_ClosedByDefault(t *testing.T) {
 	assert.False(t, cfg.WebDAV.Enabled, "webdav must default to OFF")
 	assert.True(t, cfg.WebDAV.ReadOnly, "webdav must default to read-only")
 	assert.Empty(t, cfg.WebDAV.Root, "root must default to empty (unconfigured)")
-	assert.Empty(t, cfg.WebDAV.Username)
-	assert.Empty(t, cfg.WebDAV.Password)
+	// 用户名有默认值、密码没有：密码是秘密，不该凭空出现在一个从没开启过
+	// 共享的安装里；它只在开启时按需生成（见 TestApplyWebDAV_Generates...）。
+	assert.Equal(t, model.DefaultWebDAVUsername, cfg.WebDAV.Username)
+	assert.Empty(t, cfg.WebDAV.Password, "a password must not exist until sharing is enabled")
 	assert.Equal(t, model.DefaultWebDAVHide, cfg.WebDAV.Hide)
 }
 
@@ -161,4 +163,83 @@ func TestValidateWebDAV_HideShapes(t *testing.T) {
 	assert.Error(t, validateWebDAV(map[string]any{
 		"webdav": map[string]any{"hide": 42},
 	}))
+}
+
+// ---------- 自动生成密码 ----------
+
+// 开启共享而密码为空时必须补一个能用的密码。留空的后果不是"不安全"，而是
+// "已启用却谁也连不上"——认证对空密码一律拒绝，界面上却显示已开启。
+func TestApplyWebDAV_GeneratesPasswordWhenEnabledWithoutOne(t *testing.T) {
+	cfg := &model.Config{}
+	applyWebDAV(cfg, map[string]any{"webdav": map[string]any{"enabled": true}})
+
+	require.NotEmpty(t, cfg.WebDAV.Password, "enabling without a password must generate one")
+	assert.True(t, cfg.WebDAV.PasswordAuto, "the settings page shows it only when it is server-generated")
+	assert.Len(t, cfg.WebDAV.Password, webdavAutoPasswordLen)
+	// 生成的密码要能直接进 Basic 认证头：冒号和换行都会把凭据解析弄坏。
+	assert.NotContains(t, cfg.WebDAV.Password, ":")
+	assert.NotContains(t, cfg.WebDAV.Password, "\n")
+	// 用户名为空时同样补默认值：只有密码没有用户名还是连不上。
+	assert.Equal(t, model.DefaultWebDAVUsername, cfg.WebDAV.Username)
+}
+
+// 关着的时候不生成：那等于凭空往 config.yaml 里写一个此刻毫无用处的秘密。
+func TestApplyWebDAV_DoesNotGenerateWhileDisabled(t *testing.T) {
+	cfg := &model.Config{}
+	applyWebDAV(cfg, map[string]any{"webdav": map[string]any{"enabled": false}})
+
+	assert.Empty(t, cfg.WebDAV.Password)
+	assert.False(t, cfg.WebDAV.PasswordAuto)
+}
+
+// 用户自己填的密码绝不能被覆盖，自动标记也必须清掉——否则设置页会把他自己
+// 的密码当成"服务器生成的"摊在屏幕上。
+func TestApplyWebDAV_KeepsUserPasswordAndClearsAutoFlag(t *testing.T) {
+	cfg := &model.Config{WebDAV: model.WebDAVConfig{PasswordAuto: true, Password: "old-generated"}}
+	applyWebDAV(cfg, map[string]any{"webdav": map[string]any{
+		"enabled":  true,
+		"password": "my-own-secret",
+	}})
+
+	assert.Equal(t, "my-own-secret", cfg.WebDAV.Password)
+	assert.False(t, cfg.WebDAV.PasswordAuto)
+}
+
+// 已经生成过的密码不该在每次保存时重新生成：用户可能已经把它填进了访达。
+func TestApplyWebDAV_DoesNotRegenerateExistingPassword(t *testing.T) {
+	cfg := &model.Config{WebDAV: model.WebDAVConfig{Password: "already-there", PasswordAuto: true}}
+	applyWebDAV(cfg, map[string]any{"webdav": map[string]any{"enabled": true}})
+
+	assert.Equal(t, "already-there", cfg.WebDAV.Password)
+	assert.True(t, cfg.WebDAV.PasswordAuto)
+}
+
+// 两次生成必须给出不同的值。用 math/rand 或固定种子会让这条立刻红。
+func TestGenerateWebDAVPassword_IsRandomAndUsesSafeAlphabet(t *testing.T) {
+	seen := make(map[string]bool, 64)
+	for range 64 {
+		pass, err := generateWebDAVPassword()
+		require.NoError(t, err)
+		assert.Len(t, pass, webdavAutoPasswordLen)
+		assert.False(t, seen[pass], "generated password repeated within 64 draws")
+		seen[pass] = true
+		for _, c := range pass {
+			assert.Contains(t, webdavPasswordAlphabet, string(c))
+		}
+	}
+}
+
+// 形近字符必须不在字符集里：这个密码要被人从屏幕上抄进挂载对话框。
+func TestWebDAVPasswordAlphabet_OmitsLookalikes(t *testing.T) {
+	for _, c := range "0O1lI" {
+		assert.NotContains(t, webdavPasswordAlphabet, string(c),
+			"%q reads as another character when copied by hand", c)
+	}
+}
+
+// 默认用户名。
+func TestDefaultWebDAV_SeedsUsername(t *testing.T) {
+	cfg := &model.Config{}
+	defaultWebDAV(cfg, func(string) bool { return false })
+	assert.Equal(t, model.DefaultWebDAVUsername, cfg.WebDAV.Username)
 }

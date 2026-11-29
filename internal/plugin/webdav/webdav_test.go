@@ -1,6 +1,7 @@
 package webdav
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -317,8 +318,77 @@ func TestServeStatus(t *testing.T) {
 	if !strings.Contains(body, "dav/") {
 		t.Fatalf("body is missing the mount path: %s", body)
 	}
-	// 密码绝不能出现在响应里。
+	// 用户名是公开信息（要填进挂载对话框），必须在响应里。
+	if !strings.Contains(body, `"username":"dav"`) {
+		t.Fatalf("status must report the username to mount with: %s", body)
+	}
+	// 用户自己设的密码绝不能出现在响应里：那个值对用户没有信息量，发出去只是
+	// 多一处泄露面。只有服务器自动生成的才回显（下一条测试）。
 	if strings.Contains(body, "s3cret") {
-		t.Fatalf("status leaked the password: %s", body)
+		t.Fatalf("status leaked the user's own password: %s", body)
+	}
+}
+
+// 服务器自动生成的密码必须能从状态接口读到。
+//
+// 否则这个功能等于没开：密码是随机的，用户无法猜出它，也就没法把它填进访达 /
+// 资源管理器的挂载对话框。这条测试钉住"自动生成 ⇒ 可读取"这一对关系。
+func TestServeStatus_ExposesGeneratedPasswordOnly(t *testing.T) {
+	root := tempRoot(t)
+	cfg := enabledConfig(root)
+	cfg.Password = "generated-by-server"
+	cfg.PasswordAuto = true
+	setConfig(t, cfg)
+
+	req := httptest.NewRequest(http.MethodGet, "/api/webdav/status", nil)
+	rec := httptest.NewRecorder()
+	serveStatus(rec, req)
+
+	var resp statusResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("decode: %v (body=%s)", err, rec.Body.String())
+	}
+	if resp.AutoPassword != "generated-by-server" {
+		t.Fatalf("auto-generated password must be readable, got %q", resp.AutoPassword)
+	}
+	if !resp.HasPassword {
+		t.Fatal("has_password must be true when both halves are set")
+	}
+}
+
+// 用户改成自己的密码后，那个自动标记必须消失，值必须不再回显。
+func TestServeStatus_HidesPasswordOnceUserSetsIt(t *testing.T) {
+	root := tempRoot(t)
+	cfg := enabledConfig(root)
+	cfg.Password = "mine"
+	cfg.PasswordAuto = false
+	setConfig(t, cfg)
+
+	req := httptest.NewRequest(http.MethodGet, "/api/webdav/status", nil)
+	rec := httptest.NewRecorder()
+	serveStatus(rec, req)
+
+	if strings.Contains(rec.Body.String(), "mine") {
+		t.Fatalf("a user-set password must never be echoed: %s", rec.Body.String())
+	}
+}
+
+// 凭据不全时 has_password 为 false：界面靠它显示"开了但连不上"。
+func TestServeStatus_ReportsMissingCredentials(t *testing.T) {
+	root := tempRoot(t)
+	cfg := enabledConfig(root)
+	cfg.Password = ""
+	setConfig(t, cfg)
+
+	req := httptest.NewRequest(http.MethodGet, "/api/webdav/status", nil)
+	rec := httptest.NewRecorder()
+	serveStatus(rec, req)
+
+	var resp statusResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if resp.HasPassword {
+		t.Fatal("has_password must be false without a password")
 	}
 }

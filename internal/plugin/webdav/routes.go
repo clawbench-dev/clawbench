@@ -3,6 +3,7 @@ package webdav
 import (
 	"encoding/json"
 	"net/http"
+	"strings"
 
 	"clawbench/internal/plugins"
 )
@@ -33,6 +34,18 @@ type statusResponse struct {
 	ReadOnly bool `json:"read_only"`
 	// URLPath 是挂载用的地址，前端把它拼上 origin 显示给用户。
 	URLPath string `json:"url_path"`
+	// Username 是当前生效的用户名（默认 clawbench，可改）。
+	Username string `json:"username"`
+	// AutoPassword 只在密码是服务器生成的时候才有值，内容就是那个密码。
+	//
+	// 为什么这里肯把明文发出去：服务器生成的密码如果永远看不见，用户就没法
+	// 把它填进访达，这个功能等于没开。它已由登录会话保护（这条路由要 Auth），
+	// 与设置页能读到别的服务端密码是同一层信任。用户自己设的密码不在这里返回
+	// ——那个值对用户没有信息量，暴露它只是多一处泄露面。
+	AutoPassword string `json:"auto_password,omitempty"`
+	// HasPassword 表示凭据是否齐全（用户名与密码都非空）。两者缺一，任何
+	// 请求都会被拒，界面上要能看出"开了但连不上"。
+	HasPassword bool `json:"has_password"`
 }
 
 func serveStatus(w http.ResponseWriter, r *http.Request) {
@@ -42,12 +55,18 @@ func serveStatus(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	cfg := current()
-	writeJSON(w, http.StatusOK, statusResponse{
-		Enabled:  cfg.Enabled,
-		Root:     WebDAVRoot(),
-		ReadOnly: cfg.ReadOnly,
-		URLPath:  davPrefix,
-	})
+	resp := statusResponse{
+		Enabled:     cfg.Enabled,
+		Root:        WebDAVRoot(),
+		ReadOnly:    cfg.ReadOnly,
+		URLPath:     davPrefix,
+		Username:    cfg.Username,
+		HasPassword: strings.TrimSpace(cfg.Username) != "" && cfg.Password != "",
+	}
+	if cfg.PasswordAuto {
+		resp.AutoPassword = cfg.Password
+	}
+	writeJSON(w, http.StatusOK, resp)
 }
 
 func writeJSON(w http.ResponseWriter, status int, body any) {
