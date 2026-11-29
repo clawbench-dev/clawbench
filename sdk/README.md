@@ -130,25 +130,44 @@ getClient(): ClawbenchClient
 
 ---
 
-## 发布
+## 版本号与发布
 
-### Go
+**SDK 的版本号永远等于本体版本号。** 平台 v0.150.0 发布时，Go 模块是
+`sdk/go/v0.150.0`，npm 包是 `clawbench-app-sdk@0.150.0`。这样「这个 SDK 配哪个
+平台」不需要再查一张表。
 
-Go 的子模块用目录前缀打标签：
+版本号只有一处需要人工维护：`sdk/js/package.json` 的 `version`（Go 模块的版本
+由标签本身决定）。发布流水线在打 tag 时会用**标签里的版本**覆盖它，所以仓库里
+写的是上一个已发布版本，属于正常现象。
+
+### 自动发布（正常路径）
+
+推一个本体标签 `vX.Y.Z`，`.github/workflows/release.yml` 的 `publish-sdk` 任务会：
+
+1. 跑两个 SDK 的测试；
+2. 把 `sdk/js/package.json` 的版本改成 `X.Y.Z`，发布 npm 包（已发布则跳过）；
+3. 给同一个提交打上 `sdk/go/vX.Y.Z` 标签并推送（已存在则跳过）。
+
+两个 SDK 都不依赖二进制产物，所以这一步和桌面/Android 构建并行，互不阻塞。
+
+### 手动发布（补发或调试）
+
+Go：
 
 ```bash
-git tag sdk/go/v0.1.0
-git push origin sdk/go/v0.1.0
+git tag sdk/go/v0.150.0
+git push origin sdk/go/v0.150.0
 ```
 
-之后 `go get github.com/clawbench-dev/clawbench/sdk/go@v0.1.0` 可用。
+之后 `go get github.com/clawbench-dev/clawbench/sdk/go@v0.150.0` 可用。
 
-### npm
+npm：
 
 ```bash
 cd sdk/js
-npm test          # node --test，不需要装依赖
-npm publish
+npm version 0.150.0 --no-git-tag-version
+npm test
+npm publish --access public
 ```
 
 包名在 `sdk/js/package.json` 里；如果要换 scope（例如 `@your-scope/app-sdk`），

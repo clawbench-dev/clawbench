@@ -1749,6 +1749,74 @@ jobs:
         # carrying 0.121.0 anyway — a red job for a release that shipped.
         run: ./scripts/npm-publish-idempotent.sh ./npm/main --access public
 
+  publish-sdk:
+    name: Publish SDKs
+    # SDK 与本体同版本：Go 模块打 `sdk/go/vX.Y.Z`，npm 包发 X.Y.Z。
+    # 不依赖任何二进制产物，所以只等测试通过，和桌面/Android 构建并行。
+    needs: [test]
+    continue-on-error: true
+    runs-on: ubuntu-latest
+    permissions:
+      # 推 sdk/go/vX.Y.Z 标签需要写权限。
+      contents: write
+      # npm trusted publishing（与 publish-npm 同一套 OIDC，不配 token）。
+      #
+      # 首次发布前要先在 npm 后台给 `clawbench-app-sdk` 配好 trusted publisher：
+      # 新包必须先存在才能配，所以第一次要么手动用 token 发一个版本，要么先发
+      # 0.0.0 占位。配好之后这条流水线就不再需要任何 npm 密钥。
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.25'
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          # 与 publish-npm 一致：不设 registry-url，避免 setup-node 写出
+          # `_authToken=${NODE_AUTH_TOKEN}` 占位行，把 OIDC 发布顶掉。
+
+      - name: Extract version from tag
+        id: version
+        run: |
+          VERSION="${GITHUB_REF#refs/tags/}"
+          VERSION="${VERSION#v}"
+          echo "VERSION=$VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Test Go SDK
+        run: cd sdk/go && go test ./...
+
+      - name: Set npm SDK version and test
+        run: |
+          cd sdk/js
+          npm version "${{ steps.version.outputs.VERSION }}" --no-git-tag-version --allow-same-version
+          npm test
+
+      - name: Configure npm registry for publishing
+        # 项目 .npmrc 指向 npmmirror（只读镜像）。改写成官方源，且不写任何
+        # token——npm 先看 token 再看 OIDC，占位行会让 trusted publishing 失效。
+        run: printf 'registry=https://registry.npmjs.org/\n' > .npmrc
+
+      - name: Publish clawbench-app-sdk
+        run: ./scripts/npm-publish-idempotent.sh ./sdk/js --access public
+
+      - name: Tag the Go module
+        # 标签必须叫 sdk/go/vX.Y.Z（Go 子模块的目录前缀），指向本次发布的提交。
+        # 重跑同一个 tag 时跳过；标签已存在说明上次已经打过，不必再动。
+        run: |
+          VERSION="${{ steps.version.outputs.VERSION }}"
+          TAG="sdk/go/v$VERSION"
+          if git ls-remote --tags origin "refs/tags/$TAG" | grep -q .; then
+            echo "$TAG already exists, skipping"
+            exit 0
+          fi
+          # 轻量标签：CI 里没有配置 git 身份，带 -a 会因 "Committer identity
+          # unknown" 失败；Go 对两种标签一视同仁。
+          git tag "$TAG" "$GITHUB_SHA"
+          git push origin "refs/tags/$TAG"
+
   sync-npmmirror:
     name: Sync npmmirror
     # 国内用户默认走 npmmirror，而镜像并不总是自己跟上：v0.132.0 发布后，
@@ -1762,7 +1830,7 @@ jobs:
     # 脚本现在会在超时后重新提交再等，最多 3 轮（见 NPMMIRROR_ATTEMPTS）。
     # 单独成 job：失败只标红这一段，已经发出去的包和整条流水线的结论都不受
     # 影响，重跑这一个 job 就能补齐（脚本本身幂等）。
-    needs: [publish-npm]
+    needs: [publish-npm, publish-sdk]
     continue-on-error: true
     runs-on: ubuntu-latest
     # 3 轮 × 5 分钟 = 15 分钟的等待，加上每轮 7 个包的 tarball 探测余量，
@@ -1794,7 +1862,8 @@ jobs:
             @xulongzhe/clawbench-android-arm64 \
             @xulongzhe/clawbench-darwin-x64 \
             @xulongzhe/clawbench-darwin-arm64 \
-            @xulongzhe/clawbench-win32-x64
+            @xulongzhe/clawbench-win32-x64 \
+            clawbench-app-sdk
 
   release-notes:
     name: Generate Release Notes

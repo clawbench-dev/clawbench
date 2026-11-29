@@ -22,7 +22,6 @@
 ;(function () {
   'use strict'
 
-  var VERSION = '0.1.0'
   var KEY = '__clawbenchHostApp'
   var TIMEOUT_MS = 60000
   var seq = 0
@@ -97,8 +96,6 @@
   }
 
   window.clawbench = {
-    version: VERSION,
-
     /** 调平台代发的能力（清单里声明过才放行）。 */
     invoke: function (capability, payload) {
       return request('POST', 'invoke', { capability: capability, payload: payload })

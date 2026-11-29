@@ -14,7 +14,6 @@ export interface ClawbenchRequestError extends Error {
 }
 
 export interface ClawbenchClient {
-  readonly version: string
   /**
    * 调应用自己的接口。路径相对于本应用的前缀：
    * 例如 `'api/self'` 实际请求 `/api/apps/<你的应用 id>/api/self`。

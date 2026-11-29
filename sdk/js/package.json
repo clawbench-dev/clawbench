@@ -1,6 +1,6 @@
 {
   "name": "clawbench-app-sdk",
-  "version": "0.1.0",
+  "version": "0.149.0",
   "description": "Browser SDK for pages running inside a ClawBench app frame: call platform capabilities through the host page instead of fetching directly.",
   "license": "MIT",
   "author": "xulongzhe",

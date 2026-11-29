@@ -110,8 +110,3 @@ test('injectChat 只推文字，不等待回应', () => {
   assert.equal(posted[0].text, '放进输入框的话')
 })
 
-test('暴露版本号，方便页面判断协议是否可用', () => {
-  const { client } = setup()
-  assert.equal(typeof client.version, 'string')
-  assert.match(client.version, /^\d+\.\d+\.\d+$/)
-})
