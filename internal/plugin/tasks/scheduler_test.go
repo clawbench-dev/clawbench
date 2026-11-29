@@ -1656,6 +1656,7 @@ func TestServeTaskExecutions_UnpinnedRunDoesNotBorrowAnotherReply(t *testing.T) 
 
 	var shown string
 	require.NoError(t, store.ReadDB().QueryRow(
-		"SELECT COALESCE(content, '') FROM chat_history WHERE id = ?", otherReplyID).Scan(&shown))
+		"SELECT COALESCE(content, '') FROM chat_history WHERE id = ?", otherReplyID,
+	).Scan(&shown))
 	assert.Equal(t, "别的运行给的结论", shown, "the other run's reply must be left untouched")
 }

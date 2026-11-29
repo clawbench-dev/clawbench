@@ -3617,3 +3617,105 @@ func TestEffectiveThinkingEffortForModel_ACPUsesRegistry(t *testing.T) {
 	agent.PreferredThinkingEffort = "max"
 	assert.Equal(t, "max", EffectiveThinkingEffortForModel(agent, "glm-5.3", true))
 }
+
+// gatedTextBackend holds its FIRST turn until the test releases it, so a second
+// message can be enqueued while that turn is still running — the only way to
+// make the drain loop (rather than the launcher) run it.
+type gatedTextBackend struct {
+	gate    chan struct{}
+	entered chan struct{}
+	mu      sync.Mutex
+	calls   int
+}
+
+func (b *gatedTextBackend) Name() string { return "gated-text" }
+
+func (b *gatedTextBackend) ExecuteStream(_ context.Context, _ ai.ChatRequest) (<-chan ai.StreamEvent, error) {
+	b.mu.Lock()
+	n := b.calls
+	b.calls++
+	b.mu.Unlock()
+	if n == 0 {
+		close(b.entered)
+		<-b.gate
+	}
+	ch := make(chan ai.StreamEvent, 2)
+	ch <- ai.StreamEvent{Type: "content", Content: fmt.Sprintf("第 %d 轮", n+1)}
+	ch <- ai.StreamEvent{Type: "done"}
+	close(ch)
+	return ch, nil
+}
+
+// A scheduled message that queues behind the user's own turn still pins its
+// reply to its own execution: that turn is started by the drain loop, which has
+// nothing but the claimed row. The id must therefore come from the row being
+// drained — carrying the previous turn's id forward would pin one run's reply to
+// another run.
+func TestDrainLoop_CarriesEachRowsExecutionID(t *testing.T) {
+	backendName := fmt.Sprintf("gated-text-%d", replyPinBackendSeq.Add(1))
+	backend := &gatedTextBackend{gate: make(chan struct{}), entered: make(chan struct{})}
+	ai.RegisterBackend(backendName, func() ai.AIBackend { return backend })
+
+	db := setupTestDBForSessionCommand(t)
+	defer func() { _ = db.Close() }()
+	_, err := db.Exec(`CREATE TABLE IF NOT EXISTS task_executions (
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		task_id INTEGER NOT NULL,
+		session_id TEXT NOT NULL,
+		trigger_type TEXT NOT NULL DEFAULT 'auto',
+		status TEXT NOT NULL DEFAULT 'running',
+		message_id INTEGER NOT NULL DEFAULT 0
+	)`)
+	require.NoError(t, err)
+
+	origAgents := model.Agents
+	model.Agents = map[string]*model.Agent{
+		"gated-agent": {ID: "gated-agent", Backend: backendName},
+	}
+	defer func() { model.Agents = origAgents }()
+
+	const sid = "drain-exec-id"
+	_, err = db.Exec(
+		"INSERT INTO chat_sessions (id, project_id, backend, title, agent_id) VALUES (?, 1, ?, 'D', 'gated-agent')",
+		sid, backendName,
+	)
+	require.NoError(t, err)
+
+	firstExec, err := AddTaskExecution(1, sid, "auto")
+	require.NoError(t, err)
+
+	// Turn 1 starts directly and blocks inside the backend.
+	started, _, err := EnqueueAndMaybeStart(EnqueueStartConfig{
+		SessionID:   sid,
+		ProjectPath: "/test",
+		BackendName: backendName,
+		AgentID:     "gated-agent",
+		Message:     "第一轮",
+		QueueID:     "drain-1",
+		ExecutionID: firstExec,
+	})
+	require.NoError(t, err)
+	require.True(t, started)
+	select {
+	case <-backend.entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the first turn never reached the backend")
+	}
+
+	// Turn 2 is a scheduled message posted while turn 1 runs: it can only be
+	// executed by the drain loop.
+	secondExec, err := AddTaskExecution(1, sid, "auto")
+	require.NoError(t, err)
+	_, err = AddQueuedMessageForExecution("/test", backendName, sid, "第二轮", nil, "drain-2", "", MessageSourceScheduled, secondExec)
+	require.NoError(t, err)
+
+	close(backend.gate)
+	require.Eventually(t, func() bool { return !IsSessionRunning(sid) }, 10*time.Second, 20*time.Millisecond)
+
+	firstPin := pinnedMessageIDOf(t, firstExec)
+	secondPin := pinnedMessageIDOf(t, secondExec)
+	require.NotZero(t, firstPin, "the directly launched turn must pin its own reply")
+	require.NotZero(t, secondPin, "the drained turn must pin its reply to its own execution")
+	assert.NotEqual(t, firstPin, secondPin,
+		"each run must keep its own reply — a drained turn must not inherit the previous execution")
+}

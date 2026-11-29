@@ -91,3 +91,14 @@ func TestMigrateTaskExecutionMessageIDs_IsIdempotent(t *testing.T) {
 	require.True(t, MigrateTaskExecutionMessageIDs())
 	assert.Equal(t, reply, pinnedMessageIDOf(t, execID))
 }
+
+// Content that is not JSON still counts as a reply: the user can see it, so the
+// migration must pin it rather than treat the row as empty. An empty string is
+// the only "nothing to show" case.
+func TestMessageContentHasBlocks(t *testing.T) {
+	assert.True(t, messageContentHasBlocks(`{"blocks":[{"type":"text","text":"结论"}]}`))
+	assert.False(t, messageContentHasBlocks(`{"blocks":[]}`))
+	assert.True(t, messageContentHasBlocks("不是 JSON 的历史内容"),
+		"unparseable content is still a visible reply")
+	assert.False(t, messageContentHasBlocks(""))
+}
