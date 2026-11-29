@@ -112,21 +112,42 @@ func (fs *rootedFS) resolve(name string) (string, error) {
 	if isHiddenPath(rel, fs.hidden) {
 		return "", os.ErrNotExist
 	}
-	full := fs.root
+	// 从**解过链接的根**拼路径：macOS 上 t.TempDir() 给的是 /var/...，而真实
+	// 路径是 /private/var/...。若拿未解析的根拼、再与解析后的根比前缀，目标
+	// 一不存在（PUT 新建 / MKCOL）就会被误判为越界。
+	root := fs.cleanRoot()
+	full := root
 	if rel != "" {
-		full = filepath.Join(fs.root, filepath.FromSlash(rel))
+		full = filepath.Join(root, filepath.FromSlash(rel))
 	}
 	// 解符号链接：os.Open 会跟随链接，不解链则一个指向 /etc 的链接就把整个
 	// 共享变成了整机可见。
 	resolved, err := filepath.EvalSymlinks(full)
 	if err != nil {
 		// 目标还不存在（PUT 新建、MKCOL）时没有链接可解，用原路径继续。
-		if os.IsNotExist(err) {
-			return fs.checkPrefix(full)
+		if !os.IsNotExist(err) {
+			return "", err
 		}
-		return "", err
+		// 但"最后一段本身是悬空链接"不能放行：写入会顺着它落到根外，建出一个
+		// 共享之外的路径。
+		if fi, lerr := os.Lstat(full); lerr == nil && fi.Mode()&os.ModeSymlink != 0 {
+			return "", os.ErrNotExist
+		}
+		return fs.checkPrefix(full)
 	}
 	return fs.checkPrefix(resolved)
+}
+
+// cleanRoot 返回解过符号链接的根。
+//
+// 前缀比较与"根不可删/不可改名"都必须用同一个形态：一边解析、一边不解析，
+// 在 /var → /private/var 这类系统链接上会得出"这个路径不在根里"或"这不是
+// 根"的错误结论。
+func (fs *rootedFS) cleanRoot() string {
+	if resolved, err := filepath.EvalSymlinks(fs.root); err == nil {
+		return filepath.Clean(resolved)
+	}
+	return filepath.Clean(fs.root)
 }
 
 // checkPrefix 确认 p 落在 root 之内。
@@ -134,11 +155,7 @@ func (fs *rootedFS) resolve(name string) (string, error) {
 // 比前缀字符串比较多做一步：解掉 root 自身的链接，否则 root 本身经过符号
 // 链接时（比如 /home 是 /data/home 的链接）合法的子路径会被误判为越界。
 func (fs *rootedFS) checkPrefix(p string) (string, error) {
-	root := fs.root
-	if resolved, err := filepath.EvalSymlinks(root); err == nil {
-		root = resolved
-	}
-	root = filepath.Clean(root)
+	root := fs.cleanRoot()
 	target := filepath.Clean(p)
 	if target == root {
 		return target, nil
@@ -184,7 +201,7 @@ func (fs *rootedFS) RemoveAll(_ context.Context, name string) error {
 	}
 	// 根目录本身不可删：删掉它整个共享指向一个不存在的路径，之后每个请求
 	// 都是 500，而不是一句清楚的"目录没了"。
-	if full == filepath.Clean(fs.root) {
+	if full == fs.cleanRoot() {
 		return os.ErrPermission
 	}
 	return os.RemoveAll(full)
@@ -199,7 +216,7 @@ func (fs *rootedFS) Rename(_ context.Context, oldName, newName string) error {
 	if err != nil {
 		return err
 	}
-	if oldFull == filepath.Clean(fs.root) || newFull == filepath.Clean(fs.root) {
+	if oldFull == fs.cleanRoot() || newFull == fs.cleanRoot() {
 		return os.ErrPermission
 	}
 	return os.Rename(oldFull, newFull)

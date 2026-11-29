@@ -181,3 +181,36 @@ func TestServeStatus_RejectsNonGet(t *testing.T) {
 		t.Fatalf("Allow = %q", w.Header().Get("Allow"))
 	}
 }
+
+// TestRootedFS_SymlinkedRootStillWorks 钉住 macOS 的经典形状：临时目录在
+// /var 下，而 /var 是指向 /private/var 的链接。
+//
+// 根没解析、目标又还不存在（PUT 新建 / MKCOL）时，前缀比较会拿"未解析的
+// 目标"去比"解析过的根"，于是合法路径被误判成越界——症状是新建文件 409、
+// 建目录"file does not exist"，只在 macOS 上出现。
+func TestRootedFS_SymlinkedRootStillWorks(t *testing.T) {
+	realRoot := t.TempDir()
+	link := filepath.Join(t.TempDir(), "link-root")
+	if err := os.Symlink(realRoot, link); err != nil {
+		t.Skipf("cannot create a symlinked root here: %v", err)
+	}
+	fs := &rootedFS{root: link}
+	ctx := context.Background()
+
+	if err := fs.Mkdir(ctx, "sub", 0o755); err != nil {
+		t.Fatalf("mkdir under a symlinked root: %v", err)
+	}
+	f, err := fs.OpenFile(ctx, "new.txt", os.O_CREATE|os.O_RDWR, 0o644)
+	if err != nil {
+		t.Fatalf("create a file under a symlinked root: %v", err)
+	}
+	_ = f.Close()
+
+	// 根本身仍然不可删、不可改名。
+	if err := fs.RemoveAll(ctx, ""); err == nil {
+		t.Fatal("the symlinked root must not be removable")
+	}
+	if err := fs.Rename(ctx, "", "elsewhere"); err == nil {
+		t.Fatal("the symlinked root must not be renamable")
+	}
+}

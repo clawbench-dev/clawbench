@@ -117,6 +117,10 @@ export default defineConfig({
       // URL under vite-node, so every file fails at import with "The URL must
       // be of scheme file".
       '**/harmony/tests/**',
+      // The app SDK ships its own node:test suite (`npm test` inside sdk/js,
+      // run by the release job). Vitest cannot load it: the cases are
+      // registered through node:test, so vitest reports "No test suite found".
+      '**/sdk/js/**',
       '**/.worktrees/**',
       '**/.codebuddy/worktrees/**',
       '**/node_modules/**',

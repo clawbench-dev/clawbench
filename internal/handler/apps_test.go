@@ -424,8 +424,13 @@ func TestServeAppProxy_StripsCallerSuppliedPlatformHeaders(t *testing.T) {
 	if gotToken != realToken {
 		t.Fatalf("the app saw the caller's forged token: %q", gotToken)
 	}
-	if gotProject != project {
-		t.Fatalf("the app saw a forged project %q, want %q", gotProject, project)
+	// 项目路径会被归一化（macOS 上 /var 是 /private/var 的链接），比较解析后的值。
+	wantProject, err := filepath.EvalSymlinks(project)
+	if err != nil {
+		t.Fatalf("resolve project dir: %v", err)
+	}
+	if gotProject != wantProject {
+		t.Fatalf("the app saw a forged project %q, want %q", gotProject, wantProject)
 	}
 }
 
