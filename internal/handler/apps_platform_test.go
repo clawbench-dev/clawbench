@@ -374,3 +374,18 @@ func TestServeAppShare_RequiresCapability(t *testing.T) {
 		t.Fatalf("status %d, want 403 (%s)", w.Code, w.Body.String())
 	}
 }
+
+// TestDecodePlatformRequest_RejectsOversizedBody 确认能力接口有请求体上限：
+// 一个写坏的应用不能把整段大文件塞进 payload、让解码器按需读进内存。
+func TestDecodePlatformRequest_RejectsOversizedBody(t *testing.T) {
+	setupAppHost(t)
+	body := `{"appId":"app1","payload":"` + strings.Repeat("a", appPlatformMaxBody) + `"}`
+	w := httptest.NewRecorder()
+	var req appPlatformRequest
+	if decodePlatformRequest(w, appPlatformReq(t, http.MethodPost, "/api/apps/_script", body), &req) {
+		t.Fatal("oversized body must be rejected")
+	}
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("status %d, want 400 (%s)", w.Code, w.Body.String())
+	}
+}

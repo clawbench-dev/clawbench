@@ -112,6 +112,27 @@ describe('HostAppFrame 请求桥', () => {
     wrapper.unmount()
   })
 
+  it('拒绝百分号编码的点段：URL 解析器会把 %2e%2e 还原成 ..', async () => {
+    const wrapper = mountFrame('hosted')
+    for (const [id, path] of [
+      ['r2a', '%2e%2e/_script'],
+      ['r2b', '%2E%2E/_script'],
+      ['r2c', 'a%2f..%2fb'],
+    ]) {
+      const post = sendFromFrame(wrapper, {
+        __clawbenchHostApp: 'request',
+        id,
+        method: 'POST',
+        path,
+        body: {},
+      })
+      await flush()
+      expect(post).toHaveBeenCalledWith(expect.objectContaining({ id, ok: false }), '*')
+    }
+    expect(fetch).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
   it('纯前端应用只允许 invoke：别的路径绕过能力白名单', async () => {
     const wrapper = mountFrame('frontend')
     const rejected = sendFromFrame(wrapper, {

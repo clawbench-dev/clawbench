@@ -42,6 +42,10 @@ const (
 	// appScriptMaxScript 是一段脚本本身的长度上限。设限是为了让"我把它整个
 	// 项目的代码贴进来了"在边界上失败，而不是变成一个巨大的数据库行。
 	appScriptMaxScript = 64 * 1024
+	// appPlatformMaxBody 是这几条能力接口的请求体上限。它们都要求登录态或应用
+	// 令牌，但一个写坏的应用可以把整个项目目录塞进 payload：解码器不设限时会
+	// 按需把整段读进内存。给得比页面桥（1MB）宽，够放脚本与任务提示词。
+	appPlatformMaxBody = 4 << 20
 )
 
 type appPlatformRequest struct {
@@ -59,6 +63,9 @@ type appPlatformRequest struct {
 // 脚本、给 B 的 workspace 建分享链接——同一台机器上应用之间的隔离就没了。
 // 浏览器（登录态）没有令牌，appId 由调用方指定，这是允许的：它读的是同一份清单。
 func decodePlatformRequest(w http.ResponseWriter, r *http.Request, req *appPlatformRequest) bool {
+	if r.Body != nil {
+		r.Body = http.MaxBytesReader(w, r.Body, appPlatformMaxBody)
+	}
 	if !decodeJSON(w, r, req) {
 		return false
 	}

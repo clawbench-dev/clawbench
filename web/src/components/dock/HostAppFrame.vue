@@ -161,6 +161,12 @@ function normalizeAppRequestPath(raw: unknown, kind: HostApp['kind']): string | 
   const path = raw.trim()
   if (!path || path.length > 2048) return null
   if (path.startsWith('/') || path.includes('\\') || path.includes('..') || path.includes('//')) return null
+  // 百分号编码的 `.` / `/` / `\` 会被 URL 解析器还原成点段（`%2e%2e` → `..`），
+  // 上面那几项字面检查就形同虚设：`%2e%2e/_script` 会被拼成 `/api/apps/_script`，
+  // 直接打到平台能力接口。只看路径部分（查询串里的编码是应用自己的事），
+  // 相对路径不需要编码这些字符，一律拒绝。
+  const pathname = path.split(/[?#]/, 1)[0]
+  if (/%2e|%2f|%5c/i.test(pathname)) return null
   if (kind === 'frontend') return path === 'invoke' ? path : null
   return path
 }
