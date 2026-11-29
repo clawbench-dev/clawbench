@@ -4150,3 +4150,45 @@ func TestServeConfigRestart_RefusedWhenManaged(t *testing.T) {
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
 	assert.Equal(t, "ManagedByEmbedder", resp["msgKey"])
 }
+
+// TestServeConfig_Patch_WebDAVRoundTrip covers every WebDAV field except the
+// switch: they land in ConfigInstance and are reported as HOT.
+//
+// Reported as hot because the endpoint reads them per request (see `current()`
+// in internal/plugin/webdav). Telling the user to restart there would be wrong
+// twice over: nothing about the running process caches them, and a mounted
+// drive would drop for no reason.
+//
+// The switch is covered separately by the feature-switch derivation, so this
+// patch deliberately leaves `enabled` out. The assertions check BOTH halves:
+// the values really land, and no cold field is reported.
+func TestServeConfig_Patch_WebDAVRoundTrip(t *testing.T) {
+	_, teardown := setupTestEnv(t)
+	defer teardown()
+
+	model.ConfigInstance = model.Config{
+		WebDAV: model.WebDAVConfig{Enabled: true, Root: "/srv/old", Username: "u", Password: "p", ReadOnly: true},
+	}
+
+	body := `{"webdav":{"root":"/srv/new","username":"davuser","password":"davpass","read_only":false,"hide":["private"]}}`
+	req := httptest.NewRequest(http.MethodPatch, "/api/config", strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	withAuthCookie(req, model.SessionToken)
+	w := callHandler(ServeConfig, req)
+
+	assert.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	assert.Equal(t, "/srv/new", model.ConfigInstance.WebDAV.Root)
+	assert.Equal(t, "davuser", model.ConfigInstance.WebDAV.Username)
+	assert.Equal(t, "davpass", model.ConfigInstance.WebDAV.Password)
+	assert.False(t, model.ConfigInstance.WebDAV.ReadOnly, "read_only must reach ConfigInstance")
+	assert.Equal(t, []string{"private"}, model.ConfigInstance.WebDAV.Hide)
+
+	var patchResp struct {
+		NeedsRestart      bool     `json:"needs_restart"`
+		ChangedColdFields []string `json:"changed_cold_fields"`
+	}
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &patchResp))
+	assert.False(t, patchResp.NeedsRestart,
+		"every webdav field is read per request; a restart prompt would be wrong")
+	assert.Empty(t, patchResp.ChangedColdFields)
+}

@@ -247,19 +247,34 @@ var hotReloadFields = map[string]bool{
 	// Tasks / Share — the PATCH path stops or restarts the scheduler and
 	// revokes links immediately, so neither needs a restart. The sub-switches
 	// are read at use time (worker tick, request, cron registration).
-	"tasks.enabled":             true,
-	"tasks.retention_enabled":   true,
-	"tasks.retention_days":      true,
-	"tasks.notify_on_success":   true,
-	"tasks.notify_on_failure":   true,
-	"tasks.timezone":            true,
-	"share.enabled":             true,
-	"share.allow_files":         true,
-	"share.allow_sessions":      true,
-	"share.allow_meetings":      true,
-	"share.allow_download":      true,
-	"share.link_ttl_days":       true,
-	"share.show_project_name":   true,
+	"tasks.enabled":           true,
+	"tasks.retention_enabled": true,
+	"tasks.retention_days":    true,
+	"tasks.notify_on_success": true,
+	"tasks.notify_on_failure": true,
+	"tasks.timezone":          true,
+	"share.enabled":           true,
+	"share.allow_files":       true,
+	"share.allow_sessions":    true,
+	"share.allow_meetings":    true,
+	"share.allow_download":    true,
+	"share.link_ttl_days":     true,
+	"share.show_project_name": true,
+	// WebDAV — every field is read per request (handler.go's `current()`), never
+	// from a startup snapshot: the endpoint re-reads the switch, the root, the
+	// credentials, the read-only flag and the hide list on each call. Reporting
+	// them as cold would tell the user to restart a share that has already
+	// switched over.
+	//
+	// `webdav.enabled` is absent on purpose: a registered feature's
+	// `<section>.enabled` is already hot by construction (see the derivation in
+	// serveConfigPatch), and listing it here would read as "the others need a
+	// restart".
+	"webdav.root":               true,
+	"webdav.username":           true,
+	"webdav.password":           true,
+	"webdav.read_only":          true,
+	"webdav.hide":               true,
 	"git_history.page_size":     true,
 	"file_search.display_limit": true,
 	// Fonts — custom font directory, read at request time by the fonts handlers
