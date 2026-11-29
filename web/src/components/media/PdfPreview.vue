@@ -994,6 +994,26 @@ defineExpose({
   cursor: default;
 }
 
+/* Keep the layer's glyphs invisible while selected.
+ *
+ * The text layer is a fallback-font approximation of the canvas: its letter
+ * advances drift from the rendered page, more so the longer the line. Browsers
+ * repaint selected text with the highlight colour, so a selection used to paint
+ * those drifted glyphs ON TOP of the canvas ones — invisible where the
+ * highlight is opaque (desktop), but a visible doubled/offset copy on Android,
+ * whose highlight is translucent and whose selected text stays dark.
+ *
+ * Forcing the selected text transparent leaves only the tint, so the user sees
+ * the crisp canvas glyphs they were reading. The background must be stated
+ * explicitly: an author `::selection` rule replaces the platform highlight
+ * entirely, and without it the selection would not be visible at all.
+ */
+.pdf-text-layer ::selection {
+  color: transparent;
+  -webkit-text-fill-color: transparent;
+  background: var(--selection-bg, rgba(31, 111, 235, 0.2));
+}
+
 /* Search marks. Same colours as `.markdown-body mark.md-search-match` (see
    PreviewSearchBar) so both find bars look identical; the text stays
    transparent so the canvas glyphs remain the visible ones. */
