@@ -148,10 +148,20 @@ getClient(): ClawbenchClient
 推一个本体标签 `vX.Y.Z`，`.github/workflows/release.yml` 的 `publish-sdk` 任务会：
 
 1. 跑两个 SDK 的测试；
-2. 把 `sdk/js/package.json` 的版本改成 `X.Y.Z`，发布 npm 包（已发布则跳过）；
-3. 给同一个提交打上 `sdk/go/vX.Y.Z` 标签并推送（已存在则跳过）。
+2. 给同一个提交打上 `sdk/go/vX.Y.Z` 标签并推送（已存在则跳过）；
+3. 把 `sdk/js/package.json` 的版本改成 `X.Y.Z`，发布 npm 包（已发布则跳过）。
+
+**先打 Go 标签再发 npm**：Go 模块不依赖 npm，两边互不牵连——重跑时各自跳过
+已完成的那一步，任何一边失败都不会拖住另一边。
 
 两个 SDK 都不依赖二进制产物，所以这一步和桌面/Android 构建并行，互不阻塞。
+
+包名是 `@xulongzhe/clawbench-app-sdk`（scoped 包默认私有，`publishConfig` 已设
+`access: public`）。旧的未加 scope 的 `clawbench-app-sdk` 已标记废弃，指向新名字。
+
+**版本号只认本体标签**：Go 子模块标签 `sdk/go/vX.Y.Z` 落在本体标签之后，取版本
+的命令必须带 `--match 'v[0-9]*'` 才不会被它带偏。这条已落在 `build.sh`、两个
+CI 工作流、`android/app/build.gradle` 与 `desktop/scripts/build-server.mjs` 里。
 
 ### 手动发布（补发或调试）
 
