@@ -1794,14 +1794,6 @@ jobs:
           npm version "${{ steps.version.outputs.VERSION }}" --no-git-tag-version --allow-same-version
           npm test
 
-      - name: Configure npm registry for publishing
-        # 项目 .npmrc 指向 npmmirror（只读镜像）。改写成官方源，且不写任何
-        # token——npm 先看 token 再看 OIDC，占位行会让 trusted publishing 失效。
-        run: printf 'registry=https://registry.npmjs.org/\n' > .npmrc
-
-      - name: Publish @xulongzhe/clawbench-app-sdk
-        run: ./scripts/npm-publish-idempotent.sh ./sdk/js --access public
-
       - name: Tag the Go module
         # 标签必须叫 sdk/go/vX.Y.Z（Go 子模块的目录前缀），指向本次发布的提交。
         # 重跑同一个 tag 时跳过；标签已存在说明上次已经打过，不必再动。
@@ -1816,6 +1808,14 @@ jobs:
           # unknown" 失败；Go 对两种标签一视同仁。
           git tag "$TAG" "$GITHUB_SHA"
           git push origin "refs/tags/$TAG"
+
+      - name: Configure npm registry for publishing
+        # 项目 .npmrc 指向 npmmirror（只读镜像）。改写成官方源，且不写任何
+        # token——npm 先看 token 再看 OIDC，占位行会让 trusted publishing 失效。
+        run: printf 'registry=https://registry.npmjs.org/\n' > .npmrc
+
+      - name: Publish @xulongzhe/clawbench-app-sdk
+        run: ./scripts/npm-publish-idempotent.sh ./sdk/js --access public
 
   sync-npmmirror:
     name: Sync npmmirror
@@ -1833,7 +1833,7 @@ jobs:
     needs: [publish-npm, publish-sdk]
     continue-on-error: true
     runs-on: ubuntu-latest
-    # 3 轮 × 5 分钟 = 15 分钟的等待，加上每轮 7 个包的 tarball 探测余量，
+    # 3 轮 × 5 分钟 = 15 分钟的等待，加上每轮 8 个包的 tarball 探测余量，
     # 这里留 30 分钟兜底防止卡死。
     timeout-minutes: 30
     steps:
