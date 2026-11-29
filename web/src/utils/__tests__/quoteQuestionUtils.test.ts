@@ -301,6 +301,15 @@ describe('getFileInfo', () => {
     expect(getFileInfo(container)).toEqual({ filePath: '/docs/report.docx', language: '' })
   })
 
+  it('returns filePath from the PDF text layer the selection lives in', () => {
+    const layer = document.createElement('div')
+    layer.classList.add('pdf-text-layer')
+    layer.setAttribute('data-file-path', '/docs/manual.pdf')
+    const span = document.createElement('span')
+    layer.appendChild(span)
+    expect(getFileInfo(span)).toEqual({ filePath: '/docs/manual.pdf', language: '' })
+  })
+
   it('defaults to empty string when data-file-path is missing on .office-preview-body', () => {
     const wrapper = document.createElement('div')
     wrapper.classList.add('office-preview-body')

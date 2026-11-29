@@ -237,6 +237,21 @@ describe('TaskExecDetail loading skeleton', () => {
     expect(wrapper.find('.exec-detail-empty').text()).toBe('task.exec.noTextOutput')
   })
 
+  it('does not show "no text output" under a finished run that has a reply', async () => {
+    // The empty state must be the MESSAGE CARD's fallback, not the notices'.
+    // Chained off the cancelled/skipped notices instead, its condition ("not
+    // cancelled, not skipped, not running") held for every completed run, so
+    // the reply rendered with "无文本输出" printed underneath it.
+    const wrapper = await mountWith({
+      ...emptyRun('completed'),
+      messageId: 902,
+      content: JSON.stringify({ blocks: [{ type: 'text', text: '有内容的回复' }] }),
+    })
+
+    expect(wrapper.find('.msg-stub').exists()).toBe(true)
+    expect(wrapper.find('.exec-detail-empty').exists()).toBe(false)
+  })
+
   it('never shimmers for a cancelled run, even when its reply is empty', async () => {
     const wrapper = await mountWith(emptyRun('cancelled'))
 

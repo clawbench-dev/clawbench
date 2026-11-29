@@ -118,6 +118,7 @@
 | 邮件正文（iframe / pre） | 富文本正文走 `utils/iframeSelectionQuote.ts` 的桥（沙箱保留 `allow-same-origin`，宿主可读其选区；`identity` 给出 `sourceKind: 'mail'` + `locators.mail`）；纯文本正文是宿主里的 `<pre>`，由带 `data-quote-*` 的外层区域识别 |
 | 终端 | `TerminalPanelContent.vue`（`sourceKind: 'terminal'`） |
 | 会议中的转写 / 会议聊天 | 白名单里的 `.transcript` / `.live-chat`，身份来自会议面板的 `data-quote-*` |
+| PDF 预览 | pdf.js 文本层（`PdfPreview.vue` 的 `.pdf-text-layer`，标 `data-quotable` + `data-file-path`）。画布上没有文字，选区只落在这一层；无行号，`startLine/endLine` 恒为 0 |
 | 议题 / PR 详情、CI 详情、Git diff、任务执行详情、会议正文 | 标 `data-quote-*` 属性，由 `quoteQuestionUtils.getQuoteSource` 统一读取 |
 | **任意插件面板** | 容器标 `data-quotable`（+ `data-quote-*` 给身份），见下 |
 

@@ -392,9 +392,12 @@ const canWysiwygEdit = computed(
 // preview it opens the SearchDrawer bottom sheet; for CodeMirror-rendered
 // views (code, markdown raw/editing, HTML/OpenAPI raw) it opens CodeMirror's
 // own search panel. Media/binary files without content have no search.
+// A PDF has no text `content` (the preview renders the raw file), but it does
+// build a selectable text layer, so its own find bar is reachable.
 const hasSearch = computed(() => {
     if (!props.file) return false
-    if (props.file.isPdf || props.file.isOffice || props.file.isExcalidraw || props.file.isDrawio) return false
+    if (props.file.isPdf) return true
+    if (props.file.isOffice || props.file.isExcalidraw || props.file.isDrawio) return false
     return hasTextContent.value
 })
 

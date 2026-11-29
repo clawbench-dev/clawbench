@@ -775,15 +775,18 @@ func serveTaskExecutions(w http.ResponseWriter, r *http.Request, taskID int64, p
 		       ch.content AS assistant_content, COALESCE(cs.session_type, '') AS session_type
 		FROM task_executions te
 		LEFT JOIN chat_sessions cs ON cs.id = te.session_id
-		LEFT JOIN chat_history ch ON ch.id = COALESCE(
-		    -- Prefer the exact reply this run produced: several runs in the
-		    -- same conversation share a session_id, so the "latest message"
-		    -- fallback would show the newest answer on every history row.
-		    (SELECT ch3.id FROM chat_history ch3 WHERE ch3.id = te.message_id),
-		    (SELECT ch2.id FROM chat_history ch2
-		     WHERE ch2.session_id = te.session_id AND ch2.role = 'assistant'
-		     ORDER BY ch2.streaming ASC, ch2.id DESC LIMIT 1)
-		)
+		-- Only the reply this run pinned (see service.pinExecutionReply). There
+		-- is deliberately NO fallback to "the session's latest assistant
+		-- message": one session can hold several replies — several runs in one
+		-- conversation, a retry's attempts, or messages the user typed into the
+		-- run's own ⏰ session — so "latest" is another message's answer, or an
+		-- empty row, which is what rendered a bare "no text output" over a run
+		-- that had answered. A row with no pin joins to nothing.
+		--
+		-- Rows written before every path recorded the pin are resolved by the
+		-- one-shot backfill (MigrateTaskExecutionMessageIDs); the ones that
+		-- cannot be resolved without guessing stay empty on purpose.
+		LEFT JOIN chat_history ch ON ch.id = te.message_id
 		LEFT JOIN summaries sm ON sm.target_type = 'chat_message' AND sm.target_id = ch.id
 		WHERE te.task_id = ?`
 	args := []any{taskID}

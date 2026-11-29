@@ -3311,6 +3311,10 @@ const isTableRenderedView = computed(() => {
     const ft = getFileType(f.name || '')
     return !!ft.isTable && markdownViewMode.value === 'rendered' && !fileEditor.isEditing()
 })
+// PDF preview. It has no text `content` (it renders the raw file), so every
+// content-based branch above excludes it; its find bar lives inside the
+// preview and searches the page text layers.
+const isPdfFileView = computed(() => !!currentFile.value?.isPdf)
 const { entries: recentFileEntries } = useRecentFiles()
 const recentFilesCount = computed(() => recentFileEntries.value.length)
 const projectRoot = computed(() => store.state.projectRoot)
@@ -3361,12 +3365,12 @@ watch(() => currentFile.value, (file, prevFile) => {
 // CodeMirror panel starts closed, so a previously-active search state would
 // otherwise leave the header button stuck highlighted.
 watch(
-  () => [isCodeMirrorFileView.value, isMarkdownRenderedView.value, isHtmlRenderedView.value, isTableRenderedView.value, markdownViewMode.value],
-  ([cmNow, mdNow, htmlNow, tableNow, _mode], [cmBefore, mdBefore, htmlBefore, tableBefore, modeBefore]) => {
+  () => [isCodeMirrorFileView.value, isMarkdownRenderedView.value, isHtmlRenderedView.value, isTableRenderedView.value, isPdfFileView.value, markdownViewMode.value],
+  ([cmNow, mdNow, htmlNow, tableNow, pdfNow, _mode], [cmBefore, mdBefore, htmlBefore, tableBefore, pdfBefore, modeBefore]) => {
     // Ignore the initial run and same-view transitions (e.g. raw->edit of the
     // same CodeMirror view keeps its panel state).
     if (modeBefore === undefined) return
-    if (cmNow === cmBefore && mdNow === mdBefore && htmlNow === htmlBefore && tableNow === tableBefore) return
+    if (cmNow === cmBefore && mdNow === mdBefore && htmlNow === htmlBefore && tableNow === tableBefore && pdfNow === pdfBefore) return
     viewSearchActive.value = false
     searchDrawer.close()
   },
@@ -4770,7 +4774,7 @@ function openFileViewSearchDrawer() {
 // search button via viewSearchActive without opening the SearchDrawer; the
 // SearchDrawer bottom sheet is only used as a fallback.
 function openFileSearch() {
-  if (isCodeMirrorFileView.value || isMarkdownRenderedView.value || isHtmlRenderedView.value || isTableRenderedView.value) {
+  if (isCodeMirrorFileView.value || isMarkdownRenderedView.value || isHtmlRenderedView.value || isTableRenderedView.value || isPdfFileView.value) {
     viewSearchActive.value = true
     fileOverlayRef.value?.focusSearchInput()
   } else {

@@ -1048,7 +1048,7 @@ func emitTaskEvent(taskID, status, executionID, sessionID, projectPath, taskName
 			data.SessionTitle = taskName
 		}
 		if sessionID != "" {
-			responsePreviewRaw, messageID = getSessionResponsePreviewRawWithMessageID(sessionID)
+			responsePreviewRaw, messageID = getExecutionResponsePreviewWithMessageID(executionID, sessionID)
 			data.ResponsePreview = responsePreviewRaw
 			data.MessageID = messageID
 			if responsePreviewRaw != "" {
@@ -1106,6 +1106,44 @@ func emitTaskEvent(taskID, status, executionID, sessionID, projectPath, taskName
 	}
 }
 
+// getExecutionResponsePreviewWithMessageID reads the preview of the reply the
+// execution is pinned to.
+//
+// Deliberately NOT the session's newest assistant message: an in-chat run shares
+// the conversation with the user's own turns, so "newest" can be a message this
+// run never produced — the same mismatch that made a history row render another
+// run's answer. The history query reads this same pin, which is what keeps the
+// notification and the history row describing one reply.
+//
+// No fallback when the pin is absent: an execution with no pin produced no reply
+// this system can name, and falling back to the session would reintroduce the
+// mismatch (a failed run's notification would quote the user's last chat reply).
+func getExecutionResponsePreviewWithMessageID(executionID, sessionID string) (string, int64) {
+	execID, err := strconv.ParseInt(executionID, 10, 64)
+	if err != nil || execID <= 0 {
+		return "", 0
+	}
+	var messageID int64
+	if err := store.ReadDB().QueryRow(
+		"SELECT message_id FROM task_executions WHERE id = ?", execID,
+	).Scan(&messageID); err != nil || messageID <= 0 {
+		return "", 0
+	}
+	var content string
+	if err := store.ReadDB().QueryRow(
+		"SELECT content FROM chat_history WHERE id = ?", messageID,
+	).Scan(&content); err != nil {
+		return "", messageID
+	}
+	var stored struct {
+		Blocks []model.ContentBlock `json:"blocks"`
+	}
+	if err := json.Unmarshal([]byte(content), &stored); err != nil {
+		return "", messageID
+	}
+	return extractPreviewFromBlocksRaw(sessionID, stored.Blocks), messageID
+}
+
 // taskNotificationsAllowed reports whether this task status may produce a
 // notification. Only success and failure are configurable; every other status
 // (running, cancelled) keeps its existing behavior.
@@ -1149,10 +1187,16 @@ func pushTaskEventToIM(eventID, taskID, status, taskName, responsePreviewRaw, pr
 // response may be incomplete" warning block, because that truncation was
 // intentional rather than a DB failure.
 //
+// produced is the turn's accumulated blocks. The orphan finalize below persists
+// them into the streaming placeholder, and this is the only chance to pin the
+// execution to that row: Finalize never ran, so its MsgID is still 0. Without
+// the pin a cancelled or crashed run shows "no text output" in the history
+// while the conversation plainly holds its partial answer.
+//
 // The background drain is not optional: parser sends are not context-aware, so
 // a producer that fills the channel with no consumer would block forever and
 // leak the goroutine along with the agent process.
-func abandonTurn(executor *SessionExecutor, eventCh <-chan ai.StreamEvent, sessionID, cancelReason string) {
+func abandonTurn(executor *SessionExecutor, eventCh <-chan ai.StreamEvent, sessionID, cancelReason string, produced []model.ContentBlock) {
 	executor.flushStreamingMessage()
 	// Drain BEFORE finalizing so the turn's last metadata (usage/credit) is
 	// captured, then persist it. The producer emits a metadata event for a
@@ -1167,6 +1211,9 @@ func abandonTurn(executor *SessionExecutor, eventCh <-chan ai.StreamEvent, sessi
 	executor.drainAndPersistCancelledMetadata(eventCh)
 	FinalizeOrphanedMessages(sessionID, cancelReason)
 	executor.unregisterActiveStream()
+	// The placeholder is where the partial reply was just written; it is also
+	// the row id the turn would have reported had it reached Finalize.
+	pinExecutionReply(executor.cfg.ExecutionID, executor.cfg.StreamingMessageID, produced)
 }
 
 // executeTask runs a task by invoking the AI backend and inserting
@@ -1745,6 +1792,12 @@ func (s *Scheduler) runTaskInChat(
 		// Tags the bubble so the user can tell a task run from something they
 		// typed themselves (see chat_history.source).
 		Source: MessageSourceScheduled,
+		// The execution id rides on the queued row so the turn that eventually
+		// runs this message pins its reply to this execution. The turn may be
+		// started much later by the drain loop (this message can queue behind the
+		// user's own turn) or by the reaper after a restart, and neither has
+		// anything but the row.
+		ExecutionID: executionID,
 	})
 	if err != nil {
 		slog.Error("in-chat task: failed to post message",
@@ -1757,10 +1810,8 @@ func (s *Scheduler) runTaskInChat(
 		return
 	}
 
-	// Pin the reply this run produced before settling the status: every run in
-	// this conversation shares a session_id, so the history query can only tell
-	// them apart by message id.
-	_ = SetExecutionMessageID(executionID, res.MsgID)
+	// The reply is pinned by the turn itself (see pinExecutionReply), which
+	// covers this path and every other one. Nothing to record here.
 
 	switch {
 	case res.CancelReason == cancelReasonDropped:
@@ -2293,13 +2344,9 @@ func UpdateExecutionStatusByID(execID int64, status string) error {
 	return err
 }
 
-// SetExecutionMessageID pins an execution to the assistant reply it produced.
-//
-// In-chat runs share one conversation, so "the session's latest assistant
-// message" is the same row for every run: without this pin the whole history of
-// such a task renders the newest answer. Standalone runs get one session each
-// and do not need it, but recording it there too keeps the history view on one
-// code path.
+// SetExecutionMessageID writes the pin. Callers should use pinExecutionReply,
+// which owns the "only when the run actually produced a reply" rule; this stays
+// exported for tests that need a pin without a live run.
 func SetExecutionMessageID(execID, messageID int64) error {
 	if execID <= 0 || messageID <= 0 {
 		return nil
@@ -2309,6 +2356,33 @@ func SetExecutionMessageID(execID, messageID int64) error {
 		messageID, execID,
 	)
 	return err
+}
+
+// pinExecutionReply records which assistant row a scheduled run's reply landed
+// in. It is the only place task_executions.message_id is written during a run.
+//
+// It runs where the reply CONTENT lands, never at the end of a path: the reply
+// row's id is fixed when the streaming placeholder is created
+// (RunConfig.StreamingMessageID) and every flush/finalize writes into that same
+// row, so the id is already final when the content arrives. Deciding it later —
+// asking the session for its newest assistant message — is what let one run
+// render another run's reply, and let a run with an answer render "no text
+// output" because the newest row happened to be empty.
+//
+// An attempt that produced no content blocks does NOT overwrite the pin: a
+// retry that dies without saying anything must not hide the answer an earlier
+// attempt produced. So the pin means "the last reply this run actually
+// produced", not "the last attempt".
+func pinExecutionReply(executionID, messageID int64, blocks []model.ContentBlock) {
+	if executionID <= 0 || messageID <= 0 || len(blocks) == 0 {
+		return
+	}
+	if err := SetExecutionMessageID(executionID, messageID); err != nil {
+		slog.Warn("failed to pin task execution to its reply",
+			slog.Int64("execution_id", executionID),
+			slog.Int64("message_id", messageID),
+			slog.String("err", err.Error()))
+	}
 }
 
 // SetTaskExecutionEventPayload records the forge event that triggered an

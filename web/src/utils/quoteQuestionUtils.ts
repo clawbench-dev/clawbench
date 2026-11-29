@@ -75,6 +75,12 @@ export function getFileInfo(container: HTMLElement): { filePath: string; languag
     const filePath = officeBody.getAttribute('data-file-path') || ''
     return { filePath, language: '' }
   }
+  // PDF: the selection lives in the text layer overlaid on the page canvas.
+  const pdfTextLayer = container.closest('.pdf-text-layer')
+  if (pdfTextLayer) {
+    const filePath = pdfTextLayer.getAttribute('data-file-path') || ''
+    return { filePath, language: '' }
+  }
   return { filePath: '', language: '' }
 }
 

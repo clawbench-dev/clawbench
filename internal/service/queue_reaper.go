@@ -335,6 +335,10 @@ func EnsureConsumer(sessionID string) bool {
 		Message:     row.Content,
 		Files:       row.Files,
 		RunCtx:      runCtx,
+		// Carried so the recovered turn still pins its reply to the execution
+		// that queued the message, even though the process that queued it may be
+		// long gone.
+		ExecutionID: row.ExecutionID,
 	})
 	return true
 }

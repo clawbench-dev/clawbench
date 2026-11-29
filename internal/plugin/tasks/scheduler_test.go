@@ -1588,3 +1588,75 @@ func TestServeTaskExecutions_InChatRunsKeepTheirOwnReply(t *testing.T) {
 	assert.True(t, byContent["第一次的结论"], "first run must keep its own reply")
 	assert.True(t, byContent["第二次的结论"], "second run must keep its own reply")
 }
+
+// A run with no pinned reply must NOT inherit the conversation's newest answer.
+//
+// The removed fallback ("latest assistant message in this session") made an
+// unpinned row render another run's reply — and when that reply had no visible
+// text, the detail view showed a bare "no text output" on a run that had in fact
+// answered. Rows written before the pin existed, and runs that share a session,
+// both hit it. An unpinned row now resolves to no message at all.
+func TestServeTaskExecutions_UnpinnedRunDoesNotBorrowAnotherReply(t *testing.T) {
+	env, teardown := setupTestEnv(t)
+	defer teardown()
+
+	model.Agents = map[string]*model.Agent{
+		"coder": {ID: "coder", Name: "Coder", Backend: "claude"},
+	}
+	defer func() { model.Agents = nil }()
+
+	s := service.NewScheduler()
+	defer s.Stop()
+	service.GlobalScheduler = s
+	defer func() { service.GlobalScheduler = nil }()
+
+	task := &model.ScheduledTask{
+		ProjectPath: env.ProjectDir,
+		Name:        "UnpinnedHistory",
+		CronExpr:    "0 * * * *",
+		AgentID:     "coder",
+		Prompt:      "Test",
+		RepeatMode:  "unlimited",
+	}
+	require.NoError(t, s.AddTask(task))
+
+	sessionID, err := service.CreateSession(env.ProjectDir, "claude", "每日简报", "coder", "", "default", "chat")
+	require.NoError(t, err)
+
+	projectID, err := store.ProjectIDForPath(env.ProjectDir)
+	require.NoError(t, err)
+
+	// A later run in the same session DID answer. An unpinned row must not
+	// resolve to this content.
+	otherReply, err := store.WriteExec(
+		"INSERT INTO chat_history (project_id, role, content, session_id, backend) VALUES (?, 'assistant', ?, ?, 'claude')",
+		projectID, "别的运行给的结论", sessionID,
+	)
+	require.NoError(t, err)
+	otherReplyID, err := otherReply.LastInsertId()
+	require.NoError(t, err)
+
+	unpinnedExec, err := service.AddTaskExecution(task.ID, sessionID, "auto")
+	require.NoError(t, err)
+	require.NoError(t, service.UpdateExecutionStatusByID(unpinnedExec, "completed"))
+
+	req := newRequest(t, http.MethodGet, fmt.Sprintf("/api/tasks/%d/executions", task.ID), nil)
+	req = withProjectCookie(req, env.ProjectDir)
+	w := callHandler(ServeTaskByID, req)
+	assertOK(t, w)
+
+	var result map[string]any
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &result))
+	rows, _ := result["executions"].([]any)
+	require.Len(t, rows, 1)
+
+	row, _ := rows[0].(map[string]any)
+	assert.Nil(t, row["content"], "an unpinned run must show no reply, not another run's")
+	assert.Equal(t, float64(0), row["messageId"], "an unpinned run must not borrow another run's message id")
+
+	var shown string
+	require.NoError(t, store.ReadDB().QueryRow(
+		"SELECT COALESCE(content, '') FROM chat_history WHERE id = ?", otherReplyID,
+	).Scan(&shown))
+	assert.Equal(t, "别的运行给的结论", shown, "the other run's reply must be left untouched")
+}

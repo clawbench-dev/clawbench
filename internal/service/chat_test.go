@@ -52,6 +52,7 @@ CREATE TABLE IF NOT EXISTS queued_messages (
 	content TEXT NOT NULL,
 	files TEXT,
 	source       TEXT NOT NULL DEFAULT '',
+	execution_id INTEGER NOT NULL DEFAULT 0,
 	created_at DATETIME DEFAULT CURRENT_TIMESTAMP
 );
 CREATE INDEX IF NOT EXISTS idx_queued_session ON queued_messages(session_id, id);
@@ -5353,6 +5354,29 @@ func TestClaimNextAndMaterialize_FIFO(t *testing.T) {
 	require.Len(t, msgs, 2)
 	assert.Equal(t, "first", msgs[0].Content)
 	assert.Equal(t, "second", msgs[1].Content)
+}
+
+// The execution a queued message belongs to must survive the claim: the turn
+// that runs it may be launched by the drain loop or the reaper, which only have
+// the row, and the reply's pin depends on it.
+func TestClaimNextAndMaterialize_CarriesExecutionID(t *testing.T) {
+	setupDB(t)
+	sid := helperCreateSession(t, "/project", "claude", "Queue Exec")
+
+	_, err := service.AddQueuedMessageForExecution("/project", "claude", sid, "task msg", nil, "q-exec", "", "scheduled", 77)
+	require.NoError(t, err)
+	_, err = service.AddQueuedMessage("/project", "claude", sid, "user msg", nil, "q-user", "")
+	require.NoError(t, err)
+
+	row, _, ok, err := service.ClaimNextAndMaterialize(sid)
+	require.NoError(t, err)
+	require.True(t, ok)
+	assert.Equal(t, int64(77), row.ExecutionID)
+
+	row, _, ok, err = service.ClaimNextAndMaterialize(sid)
+	require.NoError(t, err)
+	require.True(t, ok)
+	assert.Zero(t, row.ExecutionID, "a user message must not inherit the task's execution")
 }
 
 // TestClaimNextAndMaterialize_Empty verifies an empty queue returns ok=false

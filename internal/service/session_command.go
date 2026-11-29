@@ -289,6 +289,12 @@ type LaunchConfig struct {
 	// never passes through the queue), so every launcher sees exactly one call
 	// per message. It must not block: it runs on the execution goroutine.
 	OnTurnDone func(queueID string, msgID int64, res DrainResult)
+
+	// ExecutionID is the task execution this message belongs to (0 for a message
+	// the user typed). The turn reports it to the executor, which pins the reply
+	// to that execution — the only way a run's history can name its own reply
+	// when several runs share one conversation.
+	ExecutionID int64
 }
 
 // launchSessionExecution is an indirection over LaunchSessionExecution so tests
@@ -382,6 +388,11 @@ func LaunchSessionExecution(cfg LaunchConfig) {
 				// previous turn carried — otherwise turn N's files would be
 				// re-prefixed onto turn N+1's prompt.
 				cfg.Files = row.Files
+				// Same per-row replacement for the execution the message belongs
+				// to: the loop serves every message in the session, so a task's
+				// message must not inherit the previous (or next) row's execution
+				// id, and a user message must carry none.
+				cfg.ExecutionID = row.ExecutionID
 				if cfg.OnTurnStart != nil {
 					cfg.OnTurnStart(row.QueueID)
 				}
@@ -487,6 +498,12 @@ type EnqueueStartConfig struct {
 	// Source tags the queued message (see chat_history.source). Empty for a
 	// message the user typed; "scheduled" for an in-chat task run.
 	Source string
+
+	// ExecutionID identifies the task execution posting this message (0 for a
+	// message the user typed). Stored on the queued row so the turn that runs it
+	// — possibly minutes later, from the drain loop or the reaper — can still
+	// pin its reply to that execution.
+	ExecutionID int64
 }
 
 // EnqueueAndMaybeStart is the unified enqueue entry point (POST /api/ai/queue
@@ -536,7 +553,7 @@ func EnqueueAndMaybeStart(cfg EnqueueStartConfig) (started bool, msgID int64, er
 		effectiveQueueID = NewQueueID()
 	}
 
-	queueRowID, err := AddQueuedMessage(cfg.ProjectPath, cfg.BackendName, cfg.SessionID, cfg.Message, cfg.Files, effectiveQueueID, "", cfg.Source)
+	queueRowID, err := AddQueuedMessageForExecution(cfg.ProjectPath, cfg.BackendName, cfg.SessionID, cfg.Message, cfg.Files, effectiveQueueID, "", cfg.Source, cfg.ExecutionID)
 	if err != nil {
 		return false, 0, err
 	}
@@ -585,6 +602,7 @@ func EnqueueAndMaybeStart(cfg EnqueueStartConfig) (started bool, msgID int64, er
 			QueueID:     effectiveQueueID,
 			OnTurnDone:  cfg.OnTurnDone,
 			OnTurnStart: cfg.OnTurnStart,
+			ExecutionID: cfg.ExecutionID,
 		})
 		return true, matMsgID, nil
 	}
@@ -896,6 +914,9 @@ func executeStreamRunShared(ctx context.Context, cfg LaunchConfig) streamRunResu
 		FileDir:         fileDir,
 		DrainOnFinalize: true,
 		LocalizeError:   serviceLocalizeError,
+		// Carried so the executor can pin this turn's reply to the scheduled
+		// execution that posted the message (0 for the user's own turns).
+		ExecutionID: cfg.ExecutionID,
 	})
 	return streamRunResultShared{
 		cancelReason:   res.CancelReason,
@@ -941,6 +962,37 @@ func notifyQueuedMessagesDropped(queueIDs []string) {
 	}
 }
 
+// inChatCancelSettleTimeout bounds how long a cancelled in-chat turn is given to
+// settle (finalize the reply row, pin it to the execution) before the cancel is
+// reported anyway. Long enough for a normal finalize, short enough that a
+// backend ignoring the cancel cannot keep the task "running" forever.
+const inChatCancelSettleTimeout = 10 * time.Second
+
+// settleCancelledInChatTurn cancels the running turn of an in-chat task message
+// and waits (bounded) for it to report.
+//
+// The wait is the point: the caller records the run's outcome and emits its task
+// event, and both read back what the turn persisted — the reply row and the
+// execution's message id, which is written during Finalize on the turn's own
+// goroutine. Returning as soon as the cancel was signaled made a cancelled
+// in-chat run's notification carry no preview and message id 0, while the
+// history row (same pin) described the reply: the "describe it before it is
+// stamped" mistake the standalone cancel path avoids by finalizing first (see
+// finishCancelledTask).
+//
+// Bounded so a backend that ignores the cancel cannot keep the task "running"
+// forever; the caller's synthesized result is unchanged either way.
+func settleCancelledInChatTurn(sessionID, queueID string, done <-chan DrainResult) {
+	CancelSession(sessionID)
+	select {
+	case <-done:
+	case <-time.After(inChatCancelSettleTimeout):
+		slog.Warn("in-chat task: turn did not settle after cancel",
+			slog.String("session", sessionID),
+			slog.String("queue_id", queueID))
+	}
+}
+
 // EnqueueAndWait posts a message into an existing session and blocks until THAT
 // message's own turn has finished, returning its outcome.
 //
@@ -952,7 +1004,9 @@ func notifyQueuedMessagesDropped(queueIDs []string) {
 //
 // Waiting on ctx: a cancel before the turn starts removes the queued row; a
 // cancel after it started cancels the session's turn (that turn IS this
-// message, since a session runs one turn at a time).
+// message, since a session runs one turn at a time) and then waits for that
+// turn to settle before returning — the caller's bookkeeping reads back what
+// the turn persisted, and the turn writes its execution pin during finalize.
 func EnqueueAndWait(ctx context.Context, cfg EnqueueStartConfig) (DrainResult, error) {
 	queueID := cfg.QueueID
 	if queueID == "" {
@@ -1018,7 +1072,7 @@ func EnqueueAndWait(ctx context.Context, cfg EnqueueStartConfig) (DrainResult, e
 		// disappears when the drain loop clears the queue, and cancelling the
 		// session then would kill whatever the USER is running.
 		if started.Load() {
-			CancelSession(cfg.SessionID)
+			settleCancelledInChatTurn(cfg.SessionID, queueID, done)
 		} else if removed, err := CancelQueuedMessageIfPresent(cfg.SessionID, queueID); err != nil {
 			slog.Warn("in-chat task: failed to cancel queued message",
 				slog.String("session", cfg.SessionID),

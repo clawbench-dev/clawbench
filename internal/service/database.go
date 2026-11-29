@@ -48,6 +48,7 @@ const (
 	migTransportSinglePath  = "2026-11-22_transport_single_path_v2"
 	migGroupMemberDisabled  = "2026-10-28_group_member_disabled"
 	migBlankThinking        = "2026-11-13_drop_blank_thinking_blocks"
+	migTaskExecMessageID    = "2026-11-29_backfill_task_execution_message_id"
 )
 
 // dataMigrationNames 是上表的名字集合，供测试遍历。
@@ -64,6 +65,7 @@ var dataMigrationNames = []string{
 	migTransportSinglePath + "_sessions",
 	migGroupMemberDisabled,
 	migBlankThinking,
+	migTaskExecMessageID,
 }
 
 // ensureSchemaMigrationsTable 幂等建台账表。必须在任何 runOnce 之前调用。
@@ -750,6 +752,7 @@ func InitDB(runFromServer ...bool) error { //nolint:gocognit,gocyclo // multi-ta
 			content      TEXT NOT NULL,
 			files        TEXT,
 			source       TEXT NOT NULL DEFAULT '',
+			execution_id INTEGER NOT NULL DEFAULT 0,
 			created_at   DATETIME DEFAULT CURRENT_TIMESTAMP
 		);
 		CREATE INDEX IF NOT EXISTS idx_queued_session ON queued_messages(session_id, id);
@@ -1473,12 +1476,13 @@ func InitDB(runFromServer ...bool) error { //nolint:gocognit,gocyclo // multi-ta
 		}
 	}
 
-	// Message source (in-chat scheduled runs). Added after the fact because the
-	// column arrived with issue #762; existing rows are user-typed, so the
-	// default '' is correct for them.
+	// Message source (in-chat scheduled runs) and the execution that posted the
+	// message. Added after the fact because both arrived later; existing rows
+	// are user-typed, so the defaults are correct for them.
 	for _, col := range []struct{ table, name, ddl string }{
 		{"chat_history", "source", "ALTER TABLE chat_history ADD COLUMN source TEXT NOT NULL DEFAULT ''"},
 		{"queued_messages", "source", "ALTER TABLE queued_messages ADD COLUMN source TEXT NOT NULL DEFAULT ''"},
+		{"queued_messages", "execution_id", "ALTER TABLE queued_messages ADD COLUMN execution_id INTEGER NOT NULL DEFAULT 0"},
 	} {
 		var exists int
 		// Table names here are compile-time constants; pragma_table_info does not
@@ -2672,6 +2676,13 @@ func InitDB(runFromServer ...bool) error { //nolint:gocognit,gocyclo // multi-ta
 	// inside. The writer is fixed, but finalized messages are never re-saved, so
 	// the existing ones must be cleaned here.
 	runOnce(migBlankThinking, MigrateBlankThinkingBlocks)
+
+	// Migrate: pin already-written task executions to the reply they produced.
+	// The history query used to fall back to "the session's newest assistant
+	// message" for unpinned rows; that guess is gone, so every row that can be
+	// resolved without guessing must be resolved here or its history entry shows
+	// nothing. Runs last: it reads the final shape of chat_history.
+	runOnce(migTaskExecMessageID, MigrateTaskExecutionMessageIDs)
 
 	return nil
 }

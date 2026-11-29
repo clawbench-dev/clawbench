@@ -63,6 +63,8 @@
         v-else-if="file.isPdf"
         ref="pdfPreviewRef"
         :file="file"
+        :search-open="searchOpen"
+        @close-search="emit('closeSearch')"
       />
 
       <!-- Image -->
@@ -761,6 +763,10 @@ function focusSearchInput() {
         htmlSearchBarRef.value?.focus?.()
     } else if (isTableRenderedView.value) {
         tablePreviewRef.value?.focusSearch?.()
+    } else if (props.file?.isPdf) {
+        // PDF keeps its find bar inside the preview: matches are counted from
+        // the document text index and highlighted in the page text layers.
+        pdfPreviewRef.value?.focusSearch?.()
     }
 }
 
@@ -775,6 +781,8 @@ function closeSearchInput() {
         cmEditorRef.value?.closeSearch?.()
     } else if (isTableRenderedView.value) {
         tablePreviewRef.value?.closeSearch?.()
+    } else if (props.file?.isPdf) {
+        pdfPreviewRef.value?.closeSearch?.()
     }
 }
 
