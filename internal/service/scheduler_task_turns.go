@@ -67,7 +67,7 @@ func settleTaskAttempt(at *activeTurn, taskID int64, sessionID string,
 		slog.Int64("task_id", taskID),
 		slog.String("session_id", sessionID),
 	)
-	abandonTurn(executor, eventCh, sessionID, "")
+	abandonTurn(executor, eventCh, sessionID, "", at.runResult.Blocks)
 	r := at.runResult
 	return classifyTurnAbnormality(r.CancelReason, r.ReceivedTerminal, r.Empty, r.Blocks)
 }
@@ -108,7 +108,7 @@ func (s *Scheduler) finishCancelledTask(spec taskTurnSpec, at *activeTurn) {
 	// preview query filters out) once this has stamped it. Emitting first
 	// made the notification describe the interrupted reply as if it had
 	// finished normally.
-	abandonTurn(executor, eventCh, sessionID, cancelReasonUser)
+	abandonTurn(executor, eventCh, sessionID, cancelReasonUser, at.runResult.Blocks)
 	emitTaskEvent(fmt.Sprintf("%d", task.ID), statusCancelled, fmt.Sprintf("%d", executionID), sessionID, projectPath, task.Name)
 	// Only update stats, not status — don't overwrite user-initiated pauses (ISS-013)
 	UpdateTaskStats(task)

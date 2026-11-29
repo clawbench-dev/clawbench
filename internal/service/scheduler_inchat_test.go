@@ -3,11 +3,13 @@ package service
 import (
 	"context"
 	"database/sql"
+	"sync"
 	"testing"
 	"time"
 
 	"clawbench/internal/model"
 	"clawbench/internal/store"
+	"clawbench/internal/ws"
 
 	"github.com/stretchr/testify/require"
 )
@@ -367,6 +369,101 @@ func TestRunTaskInChat_QueueDroppedIsFailed(t *testing.T) {
 
 	require.Equal(t, statusFailed, executionStatusOf(t, execID))
 	require.EqualValues(t, 1, taskRunCountOf(t, task.ID))
+}
+
+// The execution id must reach the turn that runs the message, or the reply is
+// never pinned and the run's history shows nothing. The turn can start long
+// after the enqueue (the message queues behind the user's own turn, or the
+// reaper picks it up after a restart), so the id rides on the queued row.
+func TestRunTaskInChat_HandsTheExecutionIDToTheTurn(t *testing.T) {
+	s, task, execID := newInChatRunFixture(t)
+
+	var handed int64
+	restore := SetLaunchSessionExecutionForTest(func(cfg LaunchConfig) {
+		handed = cfg.ExecutionID
+		cfg.OnTurnStart(cfg.QueueID)
+		cfg.OnTurnDone(cfg.QueueID, 1, DrainResult{MsgID: 5})
+	})
+	t.Cleanup(func() { SetLaunchSessionExecutionForTest(restore) })
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	s.runTaskInChat(ctx, cancel, task, "/proj", "claude", "s-inchat", execID, "prompt", "auto")
+
+	require.Equal(t, execID, handed, "the turn must know which execution its reply belongs to")
+}
+
+// A cancelled in-chat run must report the cancel only AFTER its turn settled.
+//
+// The pin is written during finalize, on the turn's own goroutine. Emitting the
+// task event as soon as the cancel was signaled made the notification carry no
+// preview and message id 0, while the history row (same pin) described the reply
+// — two surfaces telling different stories about one run.
+func TestRunTaskInChat_WaitsForTheTurnToSettleBeforeReportingCancel(t *testing.T) {
+	s, task, execID := newInChatRunFixture(t)
+
+	origMgr := ws.GetManager()
+	mgr := ws.NewManagerForTest()
+	ws.SetManagerForTest(mgr)
+	t.Cleanup(func() { ws.SetManagerForTest(origMgr) })
+	var writeMu sync.Mutex
+	sub := mgr.Subscribe(nil, &writeMu, "sched-inchat-cancel", "")
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	started := make(chan struct{})
+	var pinned int64
+	restore := SetLaunchSessionExecutionForTest(func(cfg LaunchConfig) {
+		cfg.OnTurnStart(cfg.QueueID)
+		close(started)
+		go func() {
+			// Stand in for the executor: the cancel stops the turn, which then
+			// persists its partial reply, pins it, and reports the outcome. The
+			// delay makes "report before the turn settled" observable — without
+			// it the two orderings would race and the test could pass either way.
+			<-ctx.Done()
+			time.Sleep(50 * time.Millisecond)
+			res, err := store.WriteExec(
+				"INSERT INTO chat_history (project_id, role, content, session_id, backend) VALUES (1, 'assistant', ?, 's-inchat', 'claude')",
+				`{"blocks":[{"type":"text","text":"取消前已经写出的内容"}]}`,
+			)
+			if err != nil {
+				return
+			}
+			pinned, _ = res.LastInsertId()
+			_ = SetExecutionMessageID(execID, pinned)
+			cfg.OnTurnDone(cfg.QueueID, 1, DrainResult{MsgID: pinned})
+		}()
+	})
+	t.Cleanup(func() { SetLaunchSessionExecutionForTest(restore) })
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		s.runTaskInChat(ctx, cancel, task, "/proj", "claude", "s-inchat", execID, "prompt", "auto")
+	}()
+
+	<-started // the turn is running, so the cancel takes the "settle first" branch
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the run did not terminate after cancelling the turn")
+	}
+
+	require.NotZero(t, pinned, "the fake turn must have pinned its reply")
+
+	var cancelled *ws.TaskUpdateData
+	for _, ev := range sub.GetBufferedEvents() {
+		if data, ok := ev.Data.(*ws.TaskUpdateData); ok && data.Status == "cancelled" {
+			cancelled = data
+		}
+	}
+	require.NotNil(t, cancelled, "the cancel path must emit a cancelled task_update")
+	require.Equal(t, pinned, cancelled.MessageID,
+		"the event must be emitted after the turn pinned its reply, not before")
+	require.Contains(t, cancelled.ResponsePreview, "取消前已经写出的内容")
 }
 
 func executionStatusOf(t *testing.T, execID int64) string {

@@ -127,4 +127,22 @@ func TestScheduler_CancelExecution_StampsMessageBeforeTaskEvent(t *testing.T) {
 	assert.Greater(t, cancelled.MessageID, int64(0), "the event must point at the message it describes")
 	assert.True(t, strings.Contains(cancelled.ResponsePreviewPlain, "partial answer"),
 		"the plain preview must be derived from the same finalized row")
+
+	// The execution must be PINNED to that row. Finalize never ran on this path
+	// (the turn was abandoned), so the run's history has no other way to name its
+	// reply — without the pin it showed "no text output" over a reply the
+	// conversation plainly holds.
+	var pinnedID int64
+	require.NoError(t, store.ReadDB().QueryRow(
+		"SELECT message_id FROM task_executions WHERE session_id = ?", sessionID,
+	).Scan(&pinnedID))
+	require.NotZero(t, pinnedID, "a cancelled run must be pinned to the partial reply it produced")
+	var pinnedContent string
+	require.NoError(t, store.ReadDB().QueryRow(
+		"SELECT content FROM chat_history WHERE id = ?", pinnedID,
+	).Scan(&pinnedContent))
+	assert.Contains(t, pinnedContent, "partial answer",
+		"the pin must name the row the partial reply was written into")
+	assert.Equal(t, cancelled.MessageID, pinnedID,
+		"the notification and the history row must describe the same reply")
 }

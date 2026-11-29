@@ -2170,6 +2170,12 @@ func (e *SessionExecutor) Finalize(result RunResult, eventCh <-chan ai.StreamEve
 	}
 	doneMeta()
 
+	// Pin the execution to the row this reply just landed in. Deliberately
+	// BEFORE the final blocks are swapped in: the decision is "did the turn
+	// produce anything", and the final slice may carry only a warning block
+	// buildContentJSON appended for a stalled/truncated answer.
+	pinExecutionReply(e.cfg.ExecutionID, msgID, result.Blocks)
+
 	// Update result with finalized blocks and metadata
 	result.Blocks = blocks
 	result.Metadata = responseMetadata

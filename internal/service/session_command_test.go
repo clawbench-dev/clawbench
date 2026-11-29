@@ -88,6 +88,7 @@ CREATE TABLE IF NOT EXISTS chat_sessions (
 			content TEXT NOT NULL,
 			files TEXT,
 			source       TEXT NOT NULL DEFAULT '',
+			execution_id INTEGER NOT NULL DEFAULT 0,
 			created_at DATETIME DEFAULT CURRENT_TIMESTAMP
 		);
 		CREATE INDEX IF NOT EXISTS idx_queued_session ON queued_messages(session_id, id);

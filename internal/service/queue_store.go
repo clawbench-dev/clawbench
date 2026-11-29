@@ -47,8 +47,13 @@ type QueuedRow struct {
 	// Source names the producer when it is not the user typing here (see
 	// chat_history.source). Carried through the claim so the materialized row
 	// keeps it.
-	Source    string
-	CreatedAt time.Time
+	Source string
+	// ExecutionID is the scheduled execution that posted this message (0 for a
+	// message the user typed). Carried through the claim so the turn can pin its
+	// reply to that execution, even when the drain loop or the reaper launches
+	// it long after the enqueue.
+	ExecutionID int64
+	CreatedAt   time.Time
 }
 
 // ToModel converts a QueuedRow to the wire type used by the queue API and by
@@ -111,6 +116,20 @@ func AddQueuedMessage(projectPath, backend, sessionID, content string, files []m
 	if len(source) > 0 {
 		msgSource = source[0]
 	}
+	return addQueuedMessage(projectPath, backend, sessionID, content, files, queueID, fallbackTitle, msgSource, 0)
+}
+
+// AddQueuedMessageForExecution is AddQueuedMessage for a message a scheduled
+// execution is posting into someone else's conversation. The execution id is
+// stored on the queued row because the turn that eventually runs the message
+// may be started much later — by the drain loop, after the user's own turn, or
+// by the reaper after a restart — and neither has anything but the row. The
+// turn pins its reply to that execution (see pinExecutionReply).
+func AddQueuedMessageForExecution(projectPath, backend, sessionID, content string, files []model.FileEntry, queueID, fallbackTitle, source string, executionID int64) (int64, error) {
+	return addQueuedMessage(projectPath, backend, sessionID, content, files, queueID, fallbackTitle, source, executionID)
+}
+
+func addQueuedMessage(projectPath, backend, sessionID, content string, files []model.FileEntry, queueID, fallbackTitle, msgSource string, executionID int64) (int64, error) {
 	if queueID == "" {
 		queueID = newQueueID()
 	}
@@ -132,8 +151,8 @@ func AddQueuedMessage(projectPath, backend, sessionID, content string, files []m
 		return 0, idErr
 	}
 	res, err := store.WriteExec(
-		"INSERT INTO queued_messages (session_id, project_id, backend, queue_id, content, files, source) VALUES (?, ?, ?, ?, ?, ?, ?)",
-		sessionID, projectID, backend, queueID, content, filesJSON, msgSource,
+		"INSERT INTO queued_messages (session_id, project_id, backend, queue_id, content, files, source, execution_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+		sessionID, projectID, backend, queueID, content, filesJSON, msgSource, executionID,
 	)
 	if err != nil {
 		return 0, err
@@ -175,7 +194,7 @@ func AddQueuedMessage(projectPath, backend, sessionID, content string, files []m
 // Returns ok=false when nothing matched (queue empty, or the row was already
 // claimed). A real DB error is returned as err.
 func claimQueuedRowTx(tx *sql.Tx, sessionID string, where string, args ...any) (QueuedRow, bool, error) {
-	query := `SELECT q.id, q.session_id, q.project_id, COALESCE(p.path, ''), q.backend, q.queue_id, q.content, q.files, q.source, q.created_at
+	query := `SELECT q.id, q.session_id, q.project_id, COALESCE(p.path, ''), q.backend, q.queue_id, q.content, q.files, q.source, q.execution_id, q.created_at
 		FROM queued_messages q
 		LEFT JOIN projects p ON p.id = q.project_id
 		WHERE q.session_id = ?`
@@ -192,7 +211,7 @@ func claimQueuedRowTx(tx *sql.Tx, sessionID string, where string, args ...any) (
 	var row QueuedRow
 	var filesJSON sql.NullString
 	err := tx.QueryRowContext(context.Background(), query, qargs...).Scan(
-		&row.ID, &row.SessionID, &row.ProjectID, &row.ProjectPath, &row.Backend, &row.QueueID, &row.Content, &filesJSON, &row.Source, &row.CreatedAt,
+		&row.ID, &row.SessionID, &row.ProjectID, &row.ProjectPath, &row.Backend, &row.QueueID, &row.Content, &filesJSON, &row.Source, &row.ExecutionID, &row.CreatedAt,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
 		return QueuedRow{}, false, nil

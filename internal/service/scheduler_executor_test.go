@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -693,6 +694,33 @@ func TestScheduler_ExecuteTask_AutoContinuesCrashedTurn(t *testing.T) {
 	if userContinueCount != 0 {
 		t.Errorf("user continue messages = %d, want 0 (the prompt must not be persisted)", userContinueCount)
 	}
+
+	// The execution must be pinned to the reply the run FINISHED with. The
+	// crashed first attempt also wrote an assistant row, so a stale pin (or no
+	// pin at all) is indistinguishable from a correct one by session alone —
+	// which is exactly how an unpinned row ended up rendering another attempt's
+	// reply, or a bare "no text output" over a reply that did exist.
+	var pinnedID int64
+	if err := store.ReadDB().QueryRow(
+		"SELECT message_id FROM task_executions WHERE session_id = ?", sessionID,
+	).Scan(&pinnedID); err != nil {
+		t.Fatalf("query pinned message id: %v", err)
+	}
+	if pinnedID == 0 {
+		t.Fatal("standalone run was not pinned to its reply (message_id = 0)")
+	}
+	var pinnedRole, pinnedContent string
+	if err := store.ReadDB().QueryRow(
+		"SELECT role, content FROM chat_history WHERE id = ?", pinnedID,
+	).Scan(&pinnedRole, &pinnedContent); err != nil {
+		t.Fatalf("query pinned message: %v", err)
+	}
+	if pinnedRole != "assistant" {
+		t.Errorf("pinned message role = %q, want assistant", pinnedRole)
+	}
+	if !strings.Contains(pinnedContent, "resumed ok") {
+		t.Errorf("pinned message = %q, want the reply the run finished with (the resumed attempt)", pinnedContent)
+	}
 }
 
 // alwaysCrashBackend never emits a terminal event, so every attempt fails
@@ -795,6 +823,29 @@ func TestScheduler_ExecuteTask_NoAutoContinueWhenDisabled(t *testing.T) {
 	}
 	if status != "failed" {
 		t.Errorf("execution status = %q, want %q", status, "failed")
+	}
+
+	// A crashed attempt (no terminal event) still wrote its partial reply via the
+	// orphan finalize, so the execution must be pinned to that row. Finalize never
+	// ran here, which is exactly the case the old pin (read from Finalize's MsgID)
+	// silently skipped.
+	var pinnedID int64
+	if err := store.ReadDB().QueryRow(
+		"SELECT message_id FROM task_executions WHERE session_id = ?", sessionID,
+	).Scan(&pinnedID); err != nil {
+		t.Fatalf("query pinned message id: %v", err)
+	}
+	if pinnedID == 0 {
+		t.Fatal("crashed run was not pinned to its partial reply (message_id = 0)")
+	}
+	var pinnedContent string
+	if err := store.ReadDB().QueryRow(
+		"SELECT content FROM chat_history WHERE id = ?", pinnedID,
+	).Scan(&pinnedContent); err != nil {
+		t.Fatalf("query pinned message: %v", err)
+	}
+	if !strings.Contains(pinnedContent, "working on it") {
+		t.Errorf("pinned message = %q, want the partial reply the crashed attempt produced", pinnedContent)
 	}
 }
 

@@ -73,6 +73,7 @@ func setupTestDBForChatSummary(t *testing.T) (*sql.DB, func()) {
 			content TEXT NOT NULL,
 			files TEXT,
 			source       TEXT NOT NULL DEFAULT '',
+			execution_id INTEGER NOT NULL DEFAULT 0,
 			created_at DATETIME DEFAULT CURRENT_TIMESTAMP
 		);
 	`)
