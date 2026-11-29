@@ -343,8 +343,19 @@ function openFirst() {
   margin-bottom: 0;
 }
 
+/* Pinned to the top of the scrolling page body: the category list is long, and
+   the search box is the fast path into it — scrolling away from it meant
+   scrolling back up to search. The negative margins cancel the page padding so
+   the opaque band reaches both edges of the scrollport (a card sliding under a
+   band that stopped at the padding edge would peek through the 8dp gutter),
+   while its own padding keeps the pill exactly where it sat before. */
 .settings-index__search {
-  margin-bottom: var(--space-4);
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  margin: calc(-1 * var(--space-4)) calc(-1 * var(--space-4)) 0;
+  padding: var(--space-4) var(--space-4);
+  background: var(--panel-page-bg);
 }
 
 .settings-index__empty {
