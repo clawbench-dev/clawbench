@@ -328,7 +328,7 @@ func ServeGitProjectHistory(w http.ResponseWriter, r *http.Request) {
 	if !requireMethod(w, r, http.MethodGet) {
 		return
 	}
-	projectPath, ok := requireProject(w, r)
+	projectPath, ok := requireGitRoot(w, r)
 	if !ok {
 		return
 	}
@@ -380,7 +380,7 @@ func ServeGitBranch(w http.ResponseWriter, r *http.Request) {
 	if !requireMethod(w, r, http.MethodGet) {
 		return
 	}
-	projectPath, ok := requireProject(w, r)
+	projectPath, ok := requireGitRoot(w, r)
 	if !ok {
 		return
 	}
@@ -549,7 +549,7 @@ func ServeGitFileDiff(w http.ResponseWriter, r *http.Request) {
 	if !requireMethod(w, r, http.MethodGet) {
 		return
 	}
-	projectPath, ok := requireProject(w, r)
+	projectPath, ok := requireGitRoot(w, r)
 	if !ok {
 		return
 	}
@@ -582,7 +582,7 @@ func ServeGitCommitFiles(w http.ResponseWriter, r *http.Request) {
 	if !requireMethod(w, r, http.MethodGet) {
 		return
 	}
-	projectPath, ok := requireProject(w, r)
+	projectPath, ok := requireGitRoot(w, r)
 	if !ok {
 		return
 	}
@@ -891,7 +891,7 @@ func ServeGitHistory(w http.ResponseWriter, r *http.Request) {
 	if !requireMethod(w, r, http.MethodGet) {
 		return
 	}
-	projectPath, ok := requireProject(w, r)
+	projectPath, ok := requireGitRoot(w, r)
 	if !ok {
 		return
 	}
@@ -937,7 +937,7 @@ func ServeGitDiff(w http.ResponseWriter, r *http.Request) {
 	if !requireMethod(w, r, http.MethodGet) {
 		return
 	}
-	projectPath, ok := requireProject(w, r)
+	projectPath, ok := requireGitRoot(w, r)
 	if !ok {
 		return
 	}
@@ -1033,7 +1033,7 @@ func ServeGitVerifyCommits(w http.ResponseWriter, r *http.Request) { //nolint:go
 	if !requireMethod(w, r, http.MethodPost) {
 		return
 	}
-	projectPath, ok := requireProject(w, r)
+	projectPath, ok := requireGitRoot(w, r)
 	if !ok {
 		return
 	}
@@ -1134,7 +1134,7 @@ func ServeGitWorkingTreeFiles(w http.ResponseWriter, r *http.Request) {
 	if !requireMethod(w, r, http.MethodGet) {
 		return
 	}
-	projectPath, ok := requireProject(w, r)
+	projectPath, ok := requireGitRoot(w, r)
 	if !ok {
 		return
 	}
@@ -1367,7 +1367,7 @@ func ServeGitBranches(w http.ResponseWriter, r *http.Request) {
 	if !requireMethod(w, r, http.MethodGet) {
 		return
 	}
-	projectPath, ok := requireProject(w, r)
+	projectPath, ok := requireGitRoot(w, r)
 	if !ok {
 		return
 	}
@@ -1447,7 +1447,7 @@ func ServeGitWorktrees(w http.ResponseWriter, r *http.Request) {
 	if !requireMethod(w, r, http.MethodGet) {
 		return
 	}
-	projectPath, ok := requireProject(w, r)
+	projectPath, ok := requireGitRoot(w, r)
 	if !ok {
 		return
 	}
@@ -1531,7 +1531,7 @@ func ServeGitCheckout(w http.ResponseWriter, r *http.Request) { //nolint:gocyclo
 	if !requireMethod(w, r, http.MethodPost) {
 		return
 	}
-	projectPath, ok := requireProject(w, r)
+	projectPath, ok := requireGitRoot(w, r)
 	if !ok {
 		return
 	}
@@ -1678,7 +1678,7 @@ func ServeGitFetch(w http.ResponseWriter, r *http.Request) {
 	if !requireMethod(w, r, http.MethodPost) {
 		return
 	}
-	projectPath, ok := requireProject(w, r)
+	projectPath, ok := requireGitRoot(w, r)
 	if !ok {
 		return
 	}
@@ -1799,7 +1799,7 @@ func ServeGitDivergence(w http.ResponseWriter, r *http.Request) {
 	if !requireMethod(w, r, http.MethodGet) {
 		return
 	}
-	projectPath, ok := requireProject(w, r)
+	projectPath, ok := requireGitRoot(w, r)
 	if !ok {
 		return
 	}
@@ -1939,7 +1939,7 @@ func ServeGitTags(w http.ResponseWriter, r *http.Request) {
 	if !requireMethod(w, r, http.MethodGet) {
 		return
 	}
-	projectPath, ok := requireProject(w, r)
+	projectPath, ok := requireGitRoot(w, r)
 	if !ok {
 		return
 	}
@@ -2019,7 +2019,7 @@ func ServeGitTags(w http.ResponseWriter, r *http.Request) {
 
 // serveGitDeleteBranch deletes a local branch.
 func serveGitDeleteBranch(w http.ResponseWriter, r *http.Request) {
-	projectPath, ok := requireProject(w, r)
+	projectPath, ok := requireGitRoot(w, r)
 	if !ok {
 		return
 	}
@@ -2108,7 +2108,7 @@ func serveGitDeleteBranch(w http.ResponseWriter, r *http.Request) {
 
 // serveGitDeleteWorktree removes a git worktree.
 func serveGitDeleteWorktree(w http.ResponseWriter, r *http.Request) {
-	projectPath, ok := requireProject(w, r)
+	projectPath, ok := requireGitRoot(w, r)
 	if !ok {
 		return
 	}
@@ -2246,7 +2246,7 @@ func forceRemoveWorktree(w http.ResponseWriter, projectPath, deletePath string) 
 
 // serveGitDeleteTag deletes a local tag.
 func serveGitDeleteTag(w http.ResponseWriter, r *http.Request) {
-	projectPath, ok := requireProject(w, r)
+	projectPath, ok := requireGitRoot(w, r)
 	if !ok {
 		return
 	}

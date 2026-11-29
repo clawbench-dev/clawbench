@@ -280,22 +280,29 @@ type Config struct {
 	Summarize   SummarizeConfig   `yaml:"summarize"`    // Voice reading summary: only the summary-type selection (uses AISummary for "api")
 	Meeting     MeetingConfig     `yaml:"meeting"`      // AI 听记 / meeting minutes defaults and output limits
 	PortForward PortForwardConfig `yaml:"port_forward"` // SSH tunnel server + port forwarding configuration
-	RAG         RAGConfig         `yaml:"rag"`          // RAG history memory configuration
-	KB          KBConfig          `yaml:"kb"`           // Knowledge base (collections, file indexing, auto-inject)
-	Terminal    TerminalConfig    `yaml:"terminal"`     // Interactive web terminal configuration
-	DingTalk    DingTalkConfig    `yaml:"dingtalk"`     // DingTalk enterprise bot push notifications
-	Feishu      FeishuConfig      `yaml:"feishu"`       // Feishu (飞书) enterprise bot push notifications
-	WeChat      WeChatConfig      `yaml:"wechat"`       // Personal WeChat (iLink Bot) push credentials, obtained by QR scan
-	PushMode    string            `yaml:"push_mode"`    // Push notification mode: "native" (default), "dingtalk", "feishu", "wechat", "disabled"
-	FileSearch  FileSearchConfig  `yaml:"file_search"`  // File search configuration
-	GitHistory  GitHistoryConfig  `yaml:"git_history"`  // Git history page tuning
-	Forge       ForgeConfig       `yaml:"forge"`        // GitHub / GitLab integration (read-only issue & PR browsing)
-	Mail        MailConfig        `yaml:"mail"`         // Built-in mail client master switch
-	Tasks       TasksConfig       `yaml:"tasks"`        // Scheduled-task master switch
-	Share       ShareConfig       `yaml:"share"`        // Share-link master switch
-	Skills      SkillsConfig      `yaml:"skills"`       // Cross-agent skill discovery (native dirs + custom dirs + git repos)
-	UsageMeter  UsageMeterConfig  `yaml:"usage_meter"`  // Periodic usage budget + over-plan notification
-	Drawio      DrawioConfig      `yaml:"drawio"`       // On-demand draw.io editor (downloaded, not embedded)
+	// AppIdleStopMinutes 是托管应用"没人用多久就停掉"的分钟数。0 = 永不回收
+	// （应用会一直跑到主服务退出）。
+	//
+	// 用分钟而不是秒：这是给人调的旋钮，秒级的精度没有意义，反而让人以为
+	// 需要精细设置。想验证回收是否生效请直接跑测试，不要靠调这个值。
+	AppIdleStopMinutes int              `yaml:"app_idle_stop_minutes"`
+	RAG                RAGConfig        `yaml:"rag"`         // RAG history memory configuration
+	KB                 KBConfig         `yaml:"kb"`          // Knowledge base (collections, file indexing, auto-inject)
+	Terminal           TerminalConfig   `yaml:"terminal"`    // Interactive web terminal configuration
+	DingTalk           DingTalkConfig   `yaml:"dingtalk"`    // DingTalk enterprise bot push notifications
+	Feishu             FeishuConfig     `yaml:"feishu"`      // Feishu (飞书) enterprise bot push notifications
+	WeChat             WeChatConfig     `yaml:"wechat"`      // Personal WeChat (iLink Bot) push credentials, obtained by QR scan
+	PushMode           string           `yaml:"push_mode"`   // Push notification mode: "native" (default), "dingtalk", "feishu", "wechat", "disabled"
+	FileSearch         FileSearchConfig `yaml:"file_search"` // File search configuration
+	GitHistory         GitHistoryConfig `yaml:"git_history"` // Git history page tuning
+	Forge              ForgeConfig      `yaml:"forge"`       // GitHub / GitLab integration (read-only issue & PR browsing)
+	Mail               MailConfig       `yaml:"mail"`        // Built-in mail client master switch
+	Tasks              TasksConfig      `yaml:"tasks"`       // Scheduled-task master switch
+	Share              ShareConfig      `yaml:"share"`       // Share-link master switch
+	Skills             SkillsConfig     `yaml:"skills"`      // Cross-agent skill discovery (native dirs + custom dirs + git repos)
+	UsageMeter         UsageMeterConfig `yaml:"usage_meter"` // Periodic usage budget + over-plan notification
+	Drawio             DrawioConfig     `yaml:"drawio"`      // On-demand draw.io editor (downloaded, not embedded)
+	WebDAV             WebDAVConfig     `yaml:"webdav"`      // WebDAV share of one server-side directory
 	// MCP is the global MCP server list shared by every ACP agent. Agents only
 	// store a policy (all / none / selected), never the definitions — see
 	// internal/model/mcp.go. CLI backends ignore it: they have no mcpServers
@@ -556,6 +563,62 @@ type ShareConfig struct {
 	// page (link previews and the injected discovery block).
 	ShowProjectName bool `yaml:"show_project_name"`
 }
+
+// WebDAVConfig is the WebDAV share: one server-side directory, mounted by an
+// external file manager (Finder, Explorer, a phone app) as a network drive.
+//
+// Every default here is CLOSED, which is the opposite of the other features.
+// A share exposes the server's own filesystem, so an install that never wrote
+// this section must serve nothing at all: Enabled false, Root empty (and an
+// empty Root means "not configured", not "the filesystem root").
+type WebDAVConfig struct {
+	// Enabled is the feature switch. Defaults to FALSE — see the note above.
+	Enabled bool `yaml:"enabled"`
+
+	// Root is the absolute path of the directory being shared. Empty = nothing
+	// is served even when Enabled is true, so enabling the feature cannot by
+	// itself publish the filesystem.
+	Root string `yaml:"root"`
+
+	// Username / Password authenticate the WebDAV client. This is deliberately
+	// NOT the app's login password: the app has no username at all, and its
+	// credential lives only in memory (see model.PasswordHash), so a restarted
+	// server would silently start rejecting a mount that had been working.
+	//
+	// The pair is stored in cleartext in config.yaml (mode 0600) because
+	// WebDAV Digest-free Basic auth needs the value itself — a hash cannot be
+	// sent to the client. An empty either half means every request is refused.
+	Username string `yaml:"username"`
+	Password string `yaml:"password"`
+
+	// PasswordAuto records that Password was generated by the server rather than
+	// typed by the user. It exists so the settings page can show the value
+	// instead of hiding it behind a "password" input: a generated secret nobody
+	// can read is a secret nobody can use, and the mount dialog needs the exact
+	// string. Cleared the moment the user sets their own password.
+	PasswordAuto bool `yaml:"password_auto"`
+
+	// ReadOnly refuses every mutating verb (PUT, DELETE, MKCOL, MOVE, COPY,
+	// PROPPATCH). Defaults to TRUE: mounting a drive should not be one typo
+	// away from deleting the source tree.
+	ReadOnly bool `yaml:"read_only"`
+
+	// Hide is a list of path-component names never listed and never served at
+	// any depth: secrets and dependency dumps that sit inside a shared project
+	// but must not travel with it.
+	Hide []string `yaml:"hide"`
+}
+
+// DefaultWebDAVHide is the built-in hide list. It matches by path component at
+// any depth, so sharing a project does not publish its .env, its keys, or a
+// node_modules dump.
+var DefaultWebDAVHide = []string{".git", "node_modules", ".env", ".ssh", "config"}
+
+// DefaultWebDAVUsername is the WebDAV username used when none is configured.
+// It is the application's own name, not the OS user: the mount dialog is filled
+// in by a human, and "clawbench" is the one string that is the same on every
+// install. The user may change it.
+const DefaultWebDAVUsername = "clawbench"
 
 // FeaturePolicyConfig mirrors the sub-switches of the tasks and share features
 // that default to true. See FeaturePolicy.

@@ -1164,6 +1164,7 @@ func setupUsageSchema(t *testing.T, db *sql.DB) {
 			id INTEGER PRIMARY KEY AUTOINCREMENT, project_id INTEGER NOT NULL DEFAULT 0,
 			name TEXT NOT NULL DEFAULT '', cron_expr TEXT NOT NULL DEFAULT '',
 			agent_id TEXT NOT NULL DEFAULT '', prompt TEXT NOT NULL DEFAULT '',
+			app_id TEXT NOT NULL DEFAULT '',
 			status TEXT NOT NULL DEFAULT 'active'
 		);
 	`)

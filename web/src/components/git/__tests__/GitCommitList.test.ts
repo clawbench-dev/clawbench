@@ -640,6 +640,96 @@ describe('GitCommitList', () => {
   })
 })
 
+// ── Repository picker ────────────────────────────────────────
+// A project directory can hold several repositories. The picker sits before
+// the branch picker because the branch belongs to the repository.
+describe('repository picker', () => {
+  const repos = [
+    { path: '.', name: 'workspace' },
+    { path: 'apps/web', name: 'web' },
+    { path: 'apps/api', name: 'api' },
+  ]
+
+  it('is absent for a single-repository project', () => {
+    const wrapper = mountList({ repos: [{ path: '.', name: 'workspace' }] })
+    expect(wrapper.find('.repo-picker').exists()).toBe(false)
+  })
+
+  it('is absent when the host passes no repositories', () => {
+    const wrapper = mountList()
+    expect(wrapper.find('.repo-picker').exists()).toBe(false)
+  })
+
+  it('shows the selected repository before the branch picker', () => {
+    const wrapper = mountList({
+      repos,
+      repo: 'apps/web',
+      branches: [{ name: 'main' }],
+      currentBranch: 'main',
+    })
+
+    const picker = wrapper.find('.repo-picker')
+    expect(picker.exists()).toBe(true)
+    expect(picker.find('.branch-chip-name').text()).toBe('web')
+
+    // Order in the row: repository, then branch.
+    const chips = wrapper.findAll('.git-toolbar .branch-chip')
+    expect(chips[0].element.closest('.repo-picker')).toBeTruthy()
+    expect(chips[1].element.closest('.repo-picker')).toBeFalsy()
+  })
+
+  it('labels the root repository with the project name from the listing', () => {
+    const wrapper = mountList({ repos, repo: '.' })
+    expect(wrapper.find('.repo-picker .branch-chip-name').text()).toBe('workspace')
+  })
+
+  it('lists every repository and emits change-repo on pick', async () => {
+    const wrapper = mountList({ repos, repo: '.' })
+    await wrapper.find('.repo-picker .branch-chip').trigger('click')
+
+    const items = wrapper.findAll('.repo-menu .branch-menu-item')
+    expect(items).toHaveLength(3)
+    expect(items.map(i => i.find('.branch-menu-name').text())).toEqual(['workspace', 'web', 'api'])
+    // The path is what tells two same-named repositories apart.
+    expect(items[1].find('.repo-menu-path').text()).toBe('apps/web')
+
+    await items[2].trigger('click')
+    expect(wrapper.emitted('change-repo')?.[0]).toEqual(['apps/api'])
+    expect(wrapper.find('.repo-menu').exists()).toBe(false)
+  })
+
+  it('still renders the toolbar when the project root is not a repository', () => {
+    // A workspace folder with repositories below it: without this the page
+    // would be a "not a git repo" dead end with no way to reach them.
+    const nested = [
+      { path: 'apps/web', name: 'web' },
+      { path: 'apps/api', name: 'api' },
+    ]
+    const wrapper = mountList({ commits: [], isGit: false, repos: nested, repo: 'apps/web' })
+
+    expect(wrapper.find('.git-toolbar .repo-picker').exists()).toBe(true)
+    expect(wrapper.find('.git-history-empty').text()).toContain('git.commitList.notGitRepo')
+  })
+
+  it('keeps only one of the two menus open at a time', async () => {
+    const wrapper = mountList({
+      repos,
+      repo: '.',
+      branches: [{ name: 'main' }],
+      currentBranch: 'main',
+    })
+
+    await wrapper.find('.repo-picker .branch-chip').trigger('click')
+    expect(wrapper.find('.repo-menu').exists()).toBe(true)
+
+    // The clicks stop propagation, so neither document listener closes the
+    // other menu — the toggles have to.
+    await wrapper.find('.branch-picker:not(.repo-picker) .branch-chip').trigger('click')
+    expect(wrapper.find('.repo-menu').exists()).toBe(false)
+    expect(wrapper.findAll('.branch-menu').length).toBe(1)
+  })
+})
+
 // ── Toolbar ──────────────────────────────────────────────────
 // The branch picker, the count and the buttons share ONE row. These cover the
 // picker's two states, the count badge, and the search field's collapse.

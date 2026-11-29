@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest'
-import { SHORTCUT_TIPS, SHORTCUT_CONTEXT_ORDER, getShortcutTipsForContext, getAllShortcutTips, resolveShortcutContext } from '@/config/shortcutTips'
+import { afterEach, describe, expect, it } from 'vitest'
+import { SHORTCUT_TIPS, SHORTCUT_CONTEXT_ORDER, getShortcutTipsForContext, getAllShortcutTips, resolveShortcutContext, setVoiceShortcutForTips } from '@/config/shortcutTips'
 import zh from '@/i18n/locales/zh'
 import en from '@/i18n/locales/en'
 
@@ -151,5 +151,30 @@ describe('SHORTCUT_TIPS', () => {
 
   it('resolveShortcutContext: wide + left pane uses leftTab', () => {
     expect(resolveShortcutContext({ isWideScreen: true, activePane: 'left', leftTab: 'history', activeTab: 'chat' })).toBe('history')
+  })
+})
+
+describe('voice shortcut in the tips', () => {
+  afterEach(() => setVoiceShortcutForTips(null))
+
+  const voiceTip = (tips: { contextKey: string; keys?: string[] }[]) =>
+    tips.find(tip => tip.contextKey === 'appHeader.shortcutTip.contextVoice')
+
+  it('shows the configured 录音快捷键 instead of the hard-coded F9', () => {
+    setVoiceShortcutForTips('Ctrl+M')
+    expect(voiceTip(getShortcutTipsForContext('chat'))?.keys).toEqual(['Ctrl+M'])
+    expect(voiceTip(getAllShortcutTips())?.keys).toEqual(['Ctrl+M'])
+  })
+
+  it('falls back to F9 so the old default still reads correctly', () => {
+    expect(voiceTip(getShortcutTipsForContext('chat'))?.keys).toEqual(['F9'])
+  })
+
+  it('leaves every other tip untouched', () => {
+    setVoiceShortcutForTips('Ctrl+M')
+    const send = getAllShortcutTips().find(tip => tip.contextKey === 'appHeader.shortcutTip.contextSend')
+    expect(send?.keys).toEqual(['Enter', 'Shift+Enter'])
+    // The static table itself is never mutated.
+    expect(SHORTCUT_TIPS.find(tip => tip.contextKey === 'appHeader.shortcutTip.contextVoice')?.keys).toEqual(['F9'])
   })
 })

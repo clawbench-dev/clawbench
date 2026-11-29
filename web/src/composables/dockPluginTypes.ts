@@ -241,6 +241,21 @@ export interface DockTabPluginManifest {
    */
   closable: boolean
   /**
+   * Whether this plugin actually owns a left-dock tab.
+   *
+   * Defaults to true, because every plugin used to be a tab. Set it to false for
+   * a plugin that is pure backend (a feature switch plus a settings page, with
+   * nothing to render in the dock): the settings manager then labels the row so
+   * users can tell "this has an entry in the left column" from "this only runs
+   * behind the scenes".
+   *
+   * Deliberately declared rather than derived from `closable` or `panel`: a
+   * closable tab still has a tab, and App.vue-rendered surfaces (browse / view /
+   * chat) have no `panel` while owning a tab. Deriving it would make the label
+   * wrong for exactly the plugins that need it explained.
+   */
+  dockTab?: boolean
+  /**
    * Server master switch this plugin depends on. Present ⇒ the manager's
    * switch writes the server config and the tab disappears when it is off.
    */

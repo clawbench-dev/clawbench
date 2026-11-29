@@ -1,9 +1,11 @@
 package codebuddy
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -154,21 +156,70 @@ func TestCodebuddyListSessionsFromDisk_UsesHomeDir(t *testing.T) {
 	assert.Equal(t, "标题", sessions[0].Title)
 }
 
-// TestCwdToCodebuddySlug verifies the project-directory slug derivation from a
-// cwd (path with leading slash stripped, "/" → "-", dots preserved).
+// TestCwdToCodebuddySlug pins CodeBuddy's own compressWorkspacePathName rules:
+// "/", "\" and ":" all become "-", leading/trailing dashes are dropped, and
+// runs of dashes collapse. The Windows cases are the ones the old Unix-only
+// implementation got wrong (it produced "C:-Users-..." / a literal backslash
+// path, so the scan found zero sessions).
 func TestCwdToCodebuddySlug(t *testing.T) {
 	cases := []struct {
 		cwd, want string
 	}{
+		// Unix
 		{"/home/user/proj", "home-user-proj"},
 		{"/home/xulongzhe/projects/clawbench", "home-xulongzhe-projects-clawbench"},
 		{"/home/xulongzhe/projects/clawbench/internal/ai", "home-xulongzhe-projects-clawbench-internal-ai"},
 		{"/home/xulongzhe/projects/clawbench/.codebuddy/worktrees/fix", "home-xulongzhe-projects-clawbench-.codebuddy-worktrees-fix"},
 		{"/home/user/.codebuddy/skills", "home-user-.codebuddy-skills"},
+		// Windows: drive colon and separators become "-", the run collapses.
+		{`C:\Users\user\project`, "C-Users-user-project"},
+		{`C:/Users/user/project`, "C-Users-user-project"},
+		{`D:\work\repo with spaces`, "D-work-repo with spaces"},
+		{`C:\`, "C"},
+		// UNC share
+		{`\\server\share\proj`, "server-share-proj"},
+		// Dash edge cases
+		{"/home/user/my--proj", "home-user-my-proj"},
+		{"/home/user/proj-", "home-user-proj"},
+		{"/", ""},
 	}
 	for _, c := range cases {
 		assert.Equal(t, c.want, cwdToCodebuddySlug(c.cwd), "cwdToCodebuddySlug(%q)", c.cwd)
 	}
+}
+
+// TestCwdToCodebuddySlug_LongNameGetsTruncatedAndHashed pins the >255-byte
+// branch: cut to 180 bytes on a code point boundary, then "-<djb2 base36>".
+// Expected values were produced by running the CLI's own
+// compressWorkspacePathName in Node.
+func TestCwdToCodebuddySlug_LongNameGetsTruncatedAndHashed(t *testing.T) {
+	cwd := "/home/user/" + strings.Repeat("项目目录", 30) + "/src"
+	want := "home-user-" + strings.Repeat("项目目录", 14) + "-20cdw4"
+	assert.Equal(t, want, cwdToCodebuddySlug(cwd))
+}
+
+// TestScanCodebuddyProjectDir_WindowsCwd is the end-to-end regression for the
+// Windows bug: the session lives in the directory CodeBuddy actually creates
+// ("C-Users-lee-proj"), and scanning by the Windows cwd must find it.
+func TestScanCodebuddyProjectDir_WindowsCwd(t *testing.T) {
+	home := t.TempDir()
+	dir := filepath.Join(home, "projects", "C-Users-lee-proj")
+	require.NoError(t, os.MkdirAll(dir, 0o755))
+
+	record, err := json.Marshal(map[string]any{
+		"type":      "message",
+		"role":      "user",
+		"cwd":       `C:\Users\lee\proj`,
+		"timestamp": 1780000200000,
+	})
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(
+		filepath.Join(dir, "11111111-1111-4111-8111-111111111111.jsonl"),
+		append(record, '\n'), 0o644))
+
+	got := scanCodebuddyProjectDir(home, `C:\Users\lee\proj`)
+	require.Len(t, got, 1)
+	assert.Equal(t, `C:\Users\lee\proj`, got[0].Cwd)
 }
 
 // TestListCodebuddySessionsFromDisk_ScopedToCwd verifies that when a cwd is

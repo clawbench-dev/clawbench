@@ -113,6 +113,7 @@ const chatSessionsDDL = `
 			backend TEXT NOT NULL DEFAULT 'claude',
 			agent_id TEXT DEFAULT '',
 			injected INTEGER NOT NULL DEFAULT 0,
+	source TEXT NOT NULL DEFAULT '',
 			streaming INTEGER NOT NULL DEFAULT 0,
 			indexed INTEGER NOT NULL DEFAULT 0,
 			external_message_id TEXT DEFAULT '',
@@ -127,6 +128,7 @@ const chatSessionsDDL = `
 			queue_id TEXT NOT NULL,
 			content TEXT NOT NULL,
 			files TEXT,
+			source       TEXT NOT NULL DEFAULT '',
 			created_at DATETIME DEFAULT CURRENT_TIMESTAMP
 		);
 		CREATE INDEX IF NOT EXISTS idx_queued_session ON queued_messages(session_id, id);
@@ -180,6 +182,7 @@ const chatSessionsDDL = `
 			script TEXT NOT NULL DEFAULT '',
 			script_timeout INTEGER NOT NULL DEFAULT 0,
 			session_id TEXT,
+			target_session_id TEXT NOT NULL DEFAULT '',
 			trigger_mode TEXT NOT NULL DEFAULT 'cron',
 			event_types TEXT NOT NULL DEFAULT '',
 			mail_account_id INTEGER NOT NULL DEFAULT 0,
@@ -188,6 +191,7 @@ const chatSessionsDDL = `
 			mail_subject TEXT NOT NULL DEFAULT '',
 			mail_body TEXT NOT NULL DEFAULT '',
 			mail_has_attachment INTEGER NOT NULL DEFAULT 0,
+			app_id TEXT NOT NULL DEFAULT '',
 			status TEXT NOT NULL DEFAULT 'active',
 			repeat_mode TEXT NOT NULL DEFAULT 'unlimited',
 			max_runs INTEGER DEFAULT 0,
@@ -213,6 +217,7 @@ const chatSessionsDDL = `
 			script_stdout TEXT NOT NULL DEFAULT '',
 			script_stderr TEXT NOT NULL DEFAULT '',
 			script_duration_ms INTEGER NOT NULL DEFAULT 0,
+			message_id INTEGER NOT NULL DEFAULT 0,
 			created_at DATETIME DEFAULT CURRENT_TIMESTAMP
 		);
 		CREATE INDEX IF NOT EXISTS idx_executions_task ON task_executions(task_id, created_at DESC);

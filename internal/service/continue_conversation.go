@@ -988,7 +988,7 @@ func TruncateSessionAfterMessage(sessionID string, anchorID int64) (RewindResult
 			return res, nil
 		}
 		res.RestoredText = ExtractPlainText(queued[0].Text)
-		if err := ClearQueuedMessages(sessionID); err != nil {
+		if err := ClearQueuedMessagesAndNotify(sessionID); err != nil {
 			return res, err
 		}
 		// Reported so the handler knows a real rewind happened (it must not

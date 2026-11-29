@@ -98,7 +98,13 @@ import SettingsCard from './SettingsCard.vue'
 import SearchInput from '@/components/common/SearchInput.vue'
 import SettingsHighlight from './SettingsHighlight.vue'
 import { searchSettings, groupHitsByCategory, type SettingsHit } from './settingsSearch'
-import { DOCK_SETTINGS_PAGES, dockCategoryTitleKey } from '@/composables/dockPluginRuntime'
+import {
+  DOCK_SETTINGS_PAGES,
+  dockCategoryTitleKey,
+  dockIdForSettingsCategory,
+} from '@/composables/dockPluginRuntime'
+import { isFeatureEnabled, type FeatureFlagKey } from '@/composables/useFeatureFlags'
+import { isDockTabHidden } from '@/composables/useDockPlugins'
 
 const emit = defineEmits<{
   navigate: [categoryId: string]
@@ -204,17 +210,68 @@ const groupDefs = [
   },
 ]
 
+/**
+ * A settings category whose master switch lives in 功能编排.
+ *
+ * Listed here instead of read off the plugin manifests because the switch key is
+ * what decides the row and the manifest's `feature` field is optional: webdav
+ * leaves it out while still owning `webdav.enabled`. Features WITHOUT a server
+ * switch (stats, the notification log, app center) are deliberately absent —
+ * there is nothing to switch off, so greying them would claim a state the server
+ * never reports.
+ *
+ * Categories not in this table can never be disabled: appearance, providers,
+ * the agent settings and the manager itself must stay reachable whatever is off.
+ */
+const CATEGORY_FEATURE: Record<string, FeatureFlagKey> = {
+  forgeIntegration: 'forge.enabled',
+  terminal: 'terminal.enabled',
+  kb: 'kb.enabled',
+  tasks: 'tasks.enabled',
+  share: 'share.enabled',
+  mail: 'mail.enabled',
+  webdav: 'webdav.enabled',
+}
+
+/**
+ * Whether `categoryId`'s row must not be listed.
+ *
+ * Two independent reasons, both owned by 功能编排:
+ *  - the server master switch is off (the page configures work the server is
+ *    not running), or
+ *  - the user hid the feature's dock entry, which is how a feature with no
+ *    server switch at all (notifications, stats, app center, meeting) gets
+ *    turned off — the manager shows ONE switch per tab, so hiding it is the
+ *    user's way of saying "I don't want this".
+ *
+ * Hiding is read reactively, so flipping the switch in the manager removes the
+ * row without a reload. Nothing is deleted: showing the entry again brings the
+ * row and every value back.
+ */
+function isOff(categoryId: string): boolean {
+  const key = CATEGORY_FEATURE[categoryId]
+  if (key && !isFeatureEnabled(key)) return true
+  const dockId = dockIdForSettingsCategory(categoryId)
+  return !!dockId && isDockTabHidden(dockId)
+}
+
 const groups = computed(() =>
   groupDefs
     .map(group => ({
       ...group,
-      items: group.items.map(cat => ({
-        ...cat,
-        // Dock features take their name from the plugin manifest, so the
-        // manager, the dock tab and this row can never disagree. Categories
-        // without a dock plugin keep their own `settings.categories.*` label.
-        label: t(dockCategoryTitleKey(cat.id) ?? `settings.categories.${cat.id}`),
-      })),
+      items: group.items
+        // A switched-off feature has no entry here at all: the page it leads to
+        // configures a feature the server is not running. The settings are kept
+        // intact on the server, so switching it back on in 功能编排 brings the
+        // row (and every value) back unchanged.
+        .filter(cat => !isOff(cat.id))
+        .map(cat => ({
+          ...cat,
+          // Dock features take their name from the plugin manifest, so the
+          // manager, the dock tab and this row can never disagree. Categories
+          // without a dock plugin keep their own `settings.categories.*` label.
+          label: t(dockCategoryTitleKey(cat.id) ?? `settings.categories.${cat.id}`),
+        })),
     }))
     // Dropping the only item of a group would leave an empty titled card.
     .filter(group => group.items.length > 0)
@@ -236,12 +293,19 @@ const searching = computed(() => results.value !== null)
  * is the card title instead of a repeated trail on every row. A category hit
  * and its rows land in the same card; the category row is first (its own page
  * is the broader answer to the query) and its `rows` counts both.
+ *
+ * Hits of a switched-off feature are dropped for the same reason its row is
+ * absent above: search must not become the back door to a page the home list
+ * deliberately stopped offering. `results` stays unfiltered because "no
+ * settings matched" and "the one match is off" need the same answer — nothing
+ * to show.
  */
 const resultGroups = computed(() => {
   const hits = results.value
   if (!hits) return []
   const groups: { categoryId: string; label: string; rows: SettingsHit[] }[] = []
   for (const [categoryId, rows] of groupHitsByCategory(hits)) {
+    if (isOff(categoryId)) continue
     groups.push({ categoryId, label: rows[0].categoryLabel, rows })
   }
   return groups
@@ -260,7 +324,7 @@ function openHit(hit: SettingsHit) {
 
 /** Enter in the box opens the best match, so a confident query is one key away. */
 function openFirst() {
-  const first = results.value?.[0]
+  const first = resultGroups.value[0]?.rows[0]
   if (first) openHit(first)
 }
 </script>

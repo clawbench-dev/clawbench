@@ -85,24 +85,95 @@ func TestStoreNotification_AppendsAndDedupes(t *testing.T) {
 	cleanup := notificationsTestDB(t)
 	defer cleanup()
 
-	StoreNotification(NotificationRecord{
+	first := StoreNotification(NotificationRecord{
 		EventID: "evt-1", Kind: NotificationKindSession, EventType: "completed",
 		Title: "Session A", Body: "done", SubjectID: "s1", AgentID: "claude",
 	})
-	StoreNotification(NotificationRecord{
+	second := StoreNotification(NotificationRecord{
 		EventID: "evt-2", Kind: NotificationKindTask, EventType: "failed",
 		Title: "Task B", SubjectID: "7",
 	})
 
 	// Same event id again — must be ignored, not duplicated.
-	StoreNotification(NotificationRecord{
+	duplicate := StoreNotification(NotificationRecord{
 		EventID: "evt-1", Kind: NotificationKindSession, EventType: "completed",
 		Title: "Session A (retry)", Body: "done", SubjectID: "s1",
 	})
 
+	// 返回值是"这次真的新增了一条"：应用据此知道是重发，用户也不会被弹第二遍
+	// （广播只在新增时发生，见 broadcastAppNotification）。
+	assert.True(t, first, "the first write is a new row")
+	assert.True(t, second, "a different event id is a new row")
+	assert.False(t, duplicate, "a repeated event id must report 'not new'")
+
 	rows, err := ListNotifications(NotificationFilter{})
 	require.NoError(t, err)
 	require.Len(t, rows, 2, "duplicate event_id must not create a second row")
+}
+
+func TestStoreNotification_AppNotificationReachesPendingEvents(t *testing.T) {
+	// 应用通知只能靠"推"到达用户，而推送那一刻可能一个客户端都没连着。
+	// 没有 pending_events 这一行，那条通知就永久丢了——用户下次打开通知中心
+	// 之前不会再有任何动静。这里断言落库与广播走的是同一条消息。
+	db, teardown := setupNotificationsDB(t)
+	defer teardown()
+	if _, err := db.Exec(`CREATE TABLE IF NOT EXISTS pending_events (
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		event_id TEXT NOT NULL UNIQUE,
+		event_type TEXT NOT NULL,
+		payload TEXT NOT NULL,
+		expires_at DATETIME NOT NULL,
+		created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+	)`); err != nil {
+		t.Fatalf("pending_events ddl: %v", err)
+	}
+	cleanup := store.SetDBForTest(db, db)
+	defer cleanup()
+	store.SeedTestProjectsForTest(t)
+
+	ok := StoreNotification(NotificationRecord{
+		EventID: "app-evt-1", Kind: NotificationKindApp, EventType: "deploy_ok",
+		Title: "部署完成", Body: "v1.2.3 已上线",
+	})
+	require.True(t, ok)
+
+	var eventType, payload string
+	err := db.QueryRow(`SELECT event_type, payload FROM pending_events WHERE event_type = ?`,
+		AppNotificationEventType).Scan(&eventType, &payload)
+	require.NoError(t, err, "app notification must be persisted for replay")
+	assert.Equal(t, AppNotificationEventType, eventType)
+	assert.Contains(t, payload, "部署完成")
+
+	// 事件名与广播用的常量必须一致，否则前端收不到（它按 msg.event 分发）。
+	assert.Equal(t, "app_notification", AppNotificationEventType)
+}
+
+func TestStoreNotification_NonAppKindsAreNotBroadcast(t *testing.T) {
+	// 其它 kind 各有自己的弹窗路径，如果它们也走 broadcastAppNotification，
+	// 用户会收到两遍。这里用"没有 pending_events 行"来证明它没走那条路。
+	db, teardown := setupNotificationsDB(t)
+	defer teardown()
+	if _, err := db.Exec(`CREATE TABLE IF NOT EXISTS pending_events (
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		event_id TEXT NOT NULL UNIQUE,
+		event_type TEXT NOT NULL,
+		payload TEXT NOT NULL,
+		expires_at DATETIME NOT NULL,
+		created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+	)`); err != nil {
+		t.Fatalf("pending_events ddl: %v", err)
+	}
+	cleanup := store.SetDBForTest(db, db)
+	defer cleanup()
+	store.SeedTestProjectsForTest(t)
+
+	StoreNotification(NotificationRecord{
+		EventID: "task-evt", Kind: NotificationKindTask, EventType: "failed", Title: "t",
+	})
+	var n int
+	require.NoError(t, db.QueryRow(`SELECT COUNT(*) FROM pending_events WHERE event_type = ?`,
+		AppNotificationEventType).Scan(&n))
+	assert.Zero(t, n)
 }
 
 func TestStoreNotification_RefusesMissingIdentity(t *testing.T) {

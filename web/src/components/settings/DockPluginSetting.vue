@@ -31,8 +31,10 @@
 
     <SettingsCard :title="t('settings.dockPlugins.listTitle')">
       <div class="plugin-intro">{{ t('settings.dockPlugins.description') }}</div>
-      <!-- EVERY row carries a drag handle, permanent tabs included: order is
-           independent of whether an entry can be hidden. -->
+      <!-- EVERY TAB row carries a drag handle, permanent tabs included: order is
+           independent of whether an entry can be hidden. A backend-only row
+           gets none: it has no tab and no slot in `order`, so a grip there
+           would only snap back after the drop. -->
       <VueDraggable
         v-model="localPlugins"
         handle=".plugin-drag-handle"
@@ -47,10 +49,12 @@
           :data-dock-plugin="plugin.id"
         >
           <span
+            v-if="plugin.dockTab !== false"
             class="plugin-drag-handle"
             :title="t('settings.dockPlugins.dragHandle')"
             aria-hidden="true"
           ><GripVertical :size="16" /></span>
+          <span v-else class="plugin-drag-handle plugin-drag-handle--placeholder" aria-hidden="true"></span>
 
           <div class="plugin-row__main">
             <div class="plugin-row__text">
@@ -60,6 +64,15 @@
                 <component :is="iconFor(plugin.id)" :size="16" class="plugin-row__icon" />
                 <span class="plugin-row__name">{{ t(dockTabTitleKey(plugin.id) ?? plugin.titleKey) }}</span>
                 <span class="plugin-chip">{{ t(`settings.dockPlugins.groups.${plugin.group}`) }}</span>
+                <!-- Only backend-only features are labelled. A tab has its own
+                     visible entry in the left column, so marking it "has a tab"
+                     would repeat what the user already sees; what needs saying
+                     is the row that has a switch here but NO tab (WebDAV). -->
+                <span
+                  v-if="plugin.dockTab === false"
+                  class="plugin-chip plugin-chip--backend-chip"
+                  data-dock-surface="backend"
+                >{{ t('settings.dockPlugins.surfaceBackend') }}</span>
               </div>
               <div class="plugin-row__desc">{{ t(plugin.descriptionKey) }}</div>
               <div v-if="blockedReason(plugin)" class="plugin-row__reason">
@@ -130,7 +143,7 @@ import {
 } from 'lucide-vue-next'
 import { VueDraggable } from 'vue-draggable-plus'
 import SettingsCard from './SettingsCard.vue'
-import { DOCK_TAB_BY_ID, dockTabTitleKey, dockTabWithIcon, dockUnavailableReasonKey, isDockPluginAvailable } from '@/composables/dockPluginRuntime'
+import { DOCK_BACKEND_ONLY_TABS, DOCK_TAB_BY_ID, dockTabTitleKey, dockTabWithIcon, dockUnavailableReasonKey, isDockPluginAvailable } from '@/composables/dockPluginRuntime'
 import type { DockTabDescriptor, DockTabId, DockFeature } from '@/composables/dockTabs'
 import {
   APPLICABLE_DOCK_PRESETS,
@@ -196,12 +209,33 @@ const {
   markCustom,
 } = useDockPlugins()
 
-/** Every tab, in the user's order. Hidden and switched-off rows stay listed. */
-const orderedPlugins = computed<DockTabDescriptor[]>(() =>
+/**
+ * Every tab, in the user's order, and then the backend-only features.
+ *
+ * Hidden and switched-off rows stay listed. Backend-only features have a switch
+ * here but no tab, so they are not part of `order` (that list is the left
+ * column's vocabulary). They are appended in default order after the tabs and
+ * get a spacer instead of a drag handle (see the template) — a row with no slot
+ * in `order` would be dropped on the floor by the merge and snap back after the
+ * drop, which is a promise the product cannot keep.
+ */
+const tabRows = computed<DockTabDescriptor[]>(() =>
   order.value
     .map((id) => DOCK_TAB_BY_ID.get(id))
     .filter((tab): tab is DockTabDescriptor => !!tab),
 )
+
+/**
+ * Everything the manager renders: the tabs in the user's order, then the
+ * backend-only features.
+ *
+ * Kept as a SEPARATE value from `tabRows` because `order` / `setOrder` /
+ * `writeOrder` speak the left column's vocabulary. Feeding a backend-only id
+ * into them would persist it as a tab id — it would then be merged as unknown,
+ * show up as an orphan, and (worst case) the reset action would silently drop
+ * nothing while claiming success.
+ */
+const orderedPlugins = computed<DockTabDescriptor[]>(() => [...tabRows.value, ...DOCK_BACKEND_ONLY_TABS])
 
 /**
  * Ids that are in the stored order but have no plugin definition in this build.
@@ -257,6 +291,10 @@ function isEnabled(plugin: DockTabDescriptor): boolean {
  * inert switch still needs its reason on hover.
  */
 function switchLabel(plugin: DockTabDescriptor): string {
+  // 仅后台功能没有页签，「在 Dock 中显示 / 隐藏」无从谈起：这个开关就是它的
+  // 总开关。写「显示」会误导——`setDockTabVisible` 对非页签 id 直接返回，
+  // 隐藏那一半永远写不进去。
+  if (plugin.dockTab === false) return t('settings.dockPlugins.switchEnable')
   if (!plugin.closable) return t('settings.dockPlugins.switchPermanent')
   if (plugin.feature) return t('settings.dockPlugins.switchEnable')
   return t('settings.dockPlugins.switchVisible')
@@ -294,7 +332,9 @@ function openSettings(category: string | undefined): void {
 }
 
 function onDragEnd(): void {
-  setOrder(localPlugins.value.map((p) => p.id))
+  // Only the TAB rows are an order (`tabRows`, not `localPlugins`): the
+  // backend-only rows that `localPlugins` also holds have no tab and no slot.
+  setOrder(tabRows.value.map((p) => p.id))
   // Re-sync from the store so the rendered order is the merged one (the
   // draggable's local array is authoritative only for this gesture).
   localPlugins.value = [...orderedPlugins.value]
@@ -376,12 +416,12 @@ function onResetOrder(): void {
   // Everything the manager can see, in the order it shows. `setOrder` merges
   // against the registry, which is what reinserts a tab the local array never
   // held — and what decides the saved value.
-  setOrder(localPlugins.value.map((p) => p.id))
+  setOrder(tabRows.value.map((p) => p.id))
   // …but that merge compares against the VISIBLE order and short-circuits when
   // they are equal, while the stored value still carries the orphan. Write the
   // visible order itself so the stale id is really gone.
-  if (storedOrder.value.length !== orderedPlugins.value.length) {
-    writeOrder(orderedPlugins.value.map((p) => p.id))
+  if (storedOrder.value.length !== tabRows.value.length) {
+    writeOrder(tabRows.value.map((p) => p.id))
   }
   localPlugins.value = [...orderedPlugins.value]
 }
@@ -588,6 +628,13 @@ async function onPreset(next: Exclude<DockPreset, 'custom'>): Promise<void> {
   cursor: grabbing;
 }
 
+/* 仅后台行没有页签、没有槽位，拖它只会被弹回，所以占位而不是手柄：宽度照旧，
+   否则同一列里图标会错位。 */
+.plugin-drag-handle--placeholder,
+.plugin-drag-handle--placeholder:active {
+  cursor: default;
+}
+
 .plugin-row__main {
   display: flex;
   align-items: center;
@@ -647,6 +694,13 @@ async function onPreset(next: Exclude<DockPreset, 'custom'>): Promise<void> {
   color: var(--text-secondary);
   font-size: var(--font-size-xs);
   line-height: 1.5;
+}
+
+/* 仅后台标记。不是警告，只是说明"开关在这儿、左栏没有它"，所以用描边而不是
+   第二种底色，抢眼会被读成一个问题。 */
+.plugin-chip--backend-chip {
+  border: 1px dashed var(--border-color);
+  background: transparent;
 }
 
 .plugin-row__actions {

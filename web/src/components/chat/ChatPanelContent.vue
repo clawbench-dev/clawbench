@@ -117,6 +117,14 @@
 
     <!-- Queued messages — kept OUT of the conversation list; shown and managed
          here, directly above the input. -->
+    <ScheduledMessageBar
+      :messages="scheduledPending"
+      :busy="scheduledBusy"
+      @cancel="handleScheduledCancel"
+      @reschedule="handleScheduledReschedule"
+      @edit="handleScheduledEdit"
+    />
+
     <QueuedMessageBar
       :messages="queuedMessages"
       :midTurnSupported="midTurnSupported"
@@ -165,6 +173,7 @@
       :groupParallelDefault="props.groupParallelDefault"
       :groupMode="props.groupMode"
       @send="sendMessage"
+      @schedule-send="scheduleMessage"
       @btw="handleBtw"
       @cancel="stream.cancelStream"
       @stop-member="handleStopMember"
@@ -322,6 +331,19 @@
     @close="closeEditPending"
     @save="handleEditSave"
   />
+
+  <!-- The same sheet, retitled, for a scheduled message: editing text and
+       attachments is the same job in both cases, and a second copy of the
+       editor would drift. -->
+  <QueuedMessageEditSheet
+    :open="scheduledEdit !== null"
+    :entry="scheduledEdit ? scheduledEdit.entry : null"
+    :saving="scheduledEditBusy"
+    :title="t('chat.schedule.editTitle')"
+    :hint="t('chat.schedule.editPrompt')"
+    @close="closeScheduledEdit"
+    @save="handleScheduledEditSave"
+  />
 </template>
 
 <script setup>
@@ -342,6 +364,8 @@ import ChatInputBar from './ChatInputBar.vue'
 import ChatMessageList from './ChatMessageList.vue'
 import ChatMessageRail from './ChatMessageRail.vue'
 import QueuedMessageBar from './QueuedMessageBar.vue'
+import ScheduledMessageBar from './ScheduledMessageBar.vue'
+import { useScheduledMessages } from '@/composables/useScheduledMessages'
 import RetryNotice from './RetryNotice.vue'
 import QueuedMessageEditSheet from './QueuedMessageEditSheet.vue'
 import PlanPanel from './PlanPanel.vue'
@@ -478,6 +502,8 @@ const editBusy = ref('')
  * link, notification) must not retarget the request at whatever is on screen.
  */
 const editEntry = ref(null)
+const scheduledEdit = ref(null)
+const scheduledEditBusy = ref(false)
 const messages = ref([])
 const messageStore = createChatMessageStore(messages)
 /** Rendered messages = persisted messages (pending messages already in messages.value with pending: true) */
@@ -1335,6 +1361,92 @@ watch(loading, (newVal, oldVal) => {
   }
 })
 
+// ── Scheduled ("send at 12:30") messages ───────────────
+//
+// The list is per session and refreshed whenever the panel points at a new one.
+// A separate bar above the queue bar (not inside it) because the two mean
+// different things: the queue is about to run, a scheduled message may wait
+// hours.
+const {
+  pending: scheduledPending,
+  refresh: refreshScheduled,
+  cancel: cancelScheduled,
+  reschedule: rescheduleScheduled,
+} = useScheduledMessages()
+const scheduledBusy = ref(false)
+
+async function handleScheduledCancel(id) {
+  scheduledBusy.value = true
+  try {
+    const ok = await cancelScheduled(id)
+    if (ok) toast.show(t('chat.schedule.cancelled'), { type: 'info' })
+    else toast.show(t('chat.schedule.cancelFailed'), { icon: 'warning', type: 'info' })
+  } finally {
+    scheduledBusy.value = false
+  }
+}
+
+async function handleScheduledReschedule(id, sendAtISO) {
+  scheduledBusy.value = true
+  try {
+    const ok = await rescheduleScheduled(id, sendAtISO)
+    if (ok) toast.show(t('chat.schedule.rescheduled'), { type: 'info' })
+    else toast.show(t('chat.schedule.rescheduleFailed'), { icon: 'warning', type: 'info' })
+  } finally {
+    scheduledBusy.value = false
+  }
+}
+
+/** Open the shared editor on a scheduled entry. The session travels with the
+ *  entry so a session switch cannot misaddress the save. */
+function handleScheduledEdit(id) {
+    if (!id || scheduledEditBusy.value) return
+    const sessionId = identity.currentSessionId.value
+    const entry = scheduledPending.value.find(m => m.id === id)
+    if (!entry) return
+    scheduledEdit.value = { sessionId, entry }
+}
+
+function closeScheduledEdit() {
+    if (scheduledEditBusy.value) return
+    scheduledEdit.value = null
+}
+
+/** Save text and (when changed) attachments through the same PATCH the time
+ *  control uses — only the fields the user touched are sent. */
+async function handleScheduledEditSave({ text, files }) {
+    const target = scheduledEdit.value
+    if (!target || scheduledEditBusy.value) return
+    const { sessionId, entry } = target
+    const textChanged = text !== (entry.text || '')
+    const currentFiles = entry.files || []
+    const filesChanged = files.length !== currentFiles.length
+        || files.some((f, i) => fileEntryKey(f) !== fileEntryKey(currentFiles[i]))
+    if (!textChanged && !filesChanged) {
+        scheduledEdit.value = null
+        return
+    }
+    scheduledEditBusy.value = true
+    try {
+        const body = { message: text }
+        if (filesChanged) {
+            const { allFiles, filePaths } = buildSendPayload([], files)
+            body.filePaths = filePaths
+            body.files = allFiles
+        }
+        await apiPatch(`/api/ai/scheduled?session_id=${encodeURIComponent(sessionId)}&id=${entry.id}`, body)
+        scheduledEdit.value = null
+        toast.show(t('chat.schedule.edited'), { type: 'info' })
+        if (sessionId === identity.currentSessionId.value) await refreshScheduled(sessionId)
+    } catch (err) {
+        appLog.w(TAG, 'scheduled edit failed', err)
+        toast.show(t('chat.schedule.editFailed'), { icon: 'warning', type: 'info' })
+    } finally {
+        scheduledEditBusy.value = false
+    }
+}
+
+
 // The queue panel reads from a module-level store keyed by session; point it at
 // the session this panel is showing. Immediate so a remount (project switch,
 // drawer reopen) restores the right queue without waiting for a change.
@@ -1348,6 +1460,7 @@ watch(
   () => identity.currentSessionId.value,
   (sid) => {
     setActiveQueueSession(sid || '')
+    void refreshScheduled(sid || '')
     editEntry.value = null
     editBusy.value = ''
     mergeBusy.value = false
@@ -2209,6 +2322,61 @@ function removePendingBtw(pendingId) {
 // Anchors must be reloaded whenever the session changes (and on first mount).
 watch(() => identity.currentSessionId.value, (sid) => { loadBtwRecords(sid) }, { immediate: true })
 
+/**
+ * Schedule the composer's current content instead of sending it.
+ *
+ * The assembly is the same as a manual send (quotes materialised into entries,
+ * @ cards serialized into the text, uploads resolved to absolute paths) — the
+ * server stores the finished payload and hands it to the ordinary send path
+ * hours later, so anything dropped here would be dropped at delivery time with
+ * no way for the user to notice.
+ */
+async function scheduleMessage(sendAtISO) {
+  const rawText = inputBarRef.value?.inputText?.trim() || ''
+
+  const quoteEntries = materializeQuotes(stagedQuotes.value)
+  const mentionText = serializeMentionCards(stagedMentions.value)
+  const inputText = mentionText
+    ? (rawText ? rawText + ' ' + mentionText : mentionText)
+    : rawText
+
+  const hasFiles = pendingFiles.value.length > 0 || attachedFiles.value.length > 0 || quoteEntries.length > 0
+  if ((!inputText && !hasFiles) || inputDisabled.value) return false
+
+  if (pendingFiles.value.some(file => file.uploading)) {
+    toast.show(t('chat.attach.uploading'), { icon: 'warning', type: 'info' })
+    return false
+  }
+
+  const sid = identity.currentSessionId.value
+  if (!sid) return false
+
+  const { allFiles, filePaths } = buildSendPayload(pendingFiles.value, [...attachedFiles.value, ...quoteEntries])
+  try {
+    await apiPost(`/api/ai/scheduled?session_id=${encodeURIComponent(sid)}`, {
+      message: inputText,
+      filePaths,
+      files: allFiles,
+      sendAt: sendAtISO,
+    })
+  } catch (err) {
+    // Nothing was cleared yet, so the user's draft is intact — they can retry
+    // or send immediately.
+    appLog.w(TAG, 'schedule failed', err)
+    toast.show(t('chat.schedule.createFailed'), { icon: 'warning', type: 'info' })
+    return false
+  }
+
+  clearAll()
+  resetQuotePin()
+  inputBarRef.value?.clearInput()
+  clearPendingFiles()
+  discardAttachmentDraft(sid)
+  toast.show(t('chat.schedule.created'), { type: 'info' })
+  await refreshScheduled(sid)
+  return true
+}
+
 async function sendMessage(text) {
     const rawText = text !== undefined ? text : (inputBarRef.value?.inputText?.trim() || '')
 
@@ -2244,6 +2412,15 @@ async function sendMessage(text) {
        toast.show(t('chat.attach.uploading'), { icon: 'warning', type: 'info' })
        return false
      }
+
+     // The user is moving on: sending a new message means the reply being read
+     // out loud has been heard (or no longer wants to be). Without this the old
+     // reply keeps talking while the new turn runs, and the new reply is queued
+     // BEHIND it — the user hears two rounds overlapping. stopAudio drops the
+     // pending queue too, so only the forthcoming reply is spoken. Placed after
+     // the validation guards: a rejected send (empty text, uploading file) is
+     // not the user moving on and must not cut the current playback.
+     autoSpeech.stopAudio()
 
      // If AI is generating, enqueue the message instead of sending immediately
      if (loading.value) {

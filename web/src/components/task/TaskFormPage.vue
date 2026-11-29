@@ -24,7 +24,7 @@
         <!-- Agent -->
         <div class="form-group">
           <label class="form-label">{{ t('task.form.executeAgent') }} <span class="required">*</span></label>
-          <button class="agent-display" @click="openAgentSelector">
+          <button class="agent-display" :disabled="agentLockedByTarget" @click="openAgentSelector">
             <template v-if="form.agentId && selectedAgent">
               <AgentIcon :backend="selectedAgent.backend" :name="selectedAgent.name" :avatar="selectedAgent.avatar" size="md" />
               <div class="agent-display-detail">
@@ -41,6 +41,52 @@
             <ChevronDown class="agent-display-icon" :size="14" />
           </button>
           <div v-if="errors.agentId" class="form-error">{{ errors.agentId }}</div>
+          <div v-else-if="agentLockedByTarget" class="form-hint">{{ t('task.form.agentLockedByTarget') }}</div>
+        </div>
+      </div>
+
+      <div class="form-section">
+        <h3 class="section-title">{{ t('task.form.executionSection') }}</h3>
+        <!-- Where the run happens. Both cards carry their own explanation:
+             "a new session each run" reads like a visible conversation in the
+             chat area, while it is really a task-only session that never shows
+             up in the list. The explanation has to be on the card, not in a
+             hint that only appears after selecting. -->
+        <div class="form-group">
+          <div class="execution-mode-cards">
+            <button
+              type="button"
+              class="execution-mode-card"
+              :class="{ active: !form.targetSessionId }"
+              @click="useStandaloneExecution"
+            >
+              <span class="execution-mode-title">{{ t('task.form.executionStandalone') }}</span>
+              <span class="execution-mode-desc">{{ t('task.form.executionStandaloneDesc') }}</span>
+            </button>
+            <button
+              type="button"
+              class="execution-mode-card"
+              :class="{ active: !!form.targetSessionId }"
+              @click="useInChatExecution"
+            >
+              <span class="execution-mode-title">{{ t('task.form.executionInChat') }}</span>
+              <span class="execution-mode-desc">{{ t('task.form.executionInChatDesc') }}</span>
+            </button>
+          </div>
+        </div>
+
+        <div v-if="form.targetSessionId" class="form-group">
+          <label class="form-label">{{ t('task.form.targetSession') }}</label>
+          <MenuSelect
+            :model-value="form.targetSessionId"
+            :options="targetSessionOptions"
+            block
+            @update:model-value="(v) => handleTargetSessionSelect(String(v))"
+          />
+          <div v-if="!chatSessions.length && !chatSessionsLoading" class="form-hint">
+            {{ t('task.form.targetSessionEmpty') }}
+          </div>
+          <div v-else class="form-hint">{{ t('task.form.targetSessionAgentHint') }}</div>
         </div>
       </div>
 
@@ -425,10 +471,90 @@ const agentSelectorRef = ref(null)
 const selectedAgent = computed(() => form.value.agentId ? getAgent(form.value.agentId) : null)
 const selectedModelName = computed(() => form.value.agentId ? getAgentDefaultModelName(form.value.agentId) : '')
 
+// ── In-chat execution target ──
+// Only plain conversations are offered: a group has its own multi-agent turn
+// pipeline, and the backend rejects it as a target anyway.
+const chatSessions = ref([])
+const chatSessionsLoading = ref(false)
+const chatSessionsLoaded = ref(false)
+
+const targetSessionOptions = computed(() => {
+  const opts = [
+    { value: '', label: t('task.form.targetSessionPlaceholder') },
+    ...chatSessions.value.map((s) => ({ value: s.id, label: s.title || s.id })),
+  ]
+  // An edit can be bound to a conversation that has since been archived; the
+  // list only carries live ones, so the picker would otherwise render blank and
+  // the binding would look lost. Keep a named placeholder instead.
+  if (form.value.targetSessionId && !chatSessions.value.some((s) => s.id === form.value.targetSessionId)) {
+    opts.push({ value: form.value.targetSessionId, label: t('task.form.targetSessionArchived') })
+  }
+  return opts
+})
+
+/** force=true re-fetches. The list is cached for the first paint, but a
+ *  conversation created while this form is open must be selectable, so entering
+ *  in-chat mode always refreshes. */
+async function loadChatSessions(force = false) {
+  if (chatSessionsLoading.value) return
+  if (!force && chatSessionsLoaded.value) return
+  chatSessionsLoading.value = true
+  try {
+    const data = await apiGet('/api/ai/sessions')
+    chatSessions.value = (data.sessions || []).filter((s) => (s.sessionType || 'chat') === 'chat')
+    chatSessionsLoaded.value = true
+  } catch (e) {
+    appLog.w('TaskForm', 'load sessions failed', e)
+  } finally {
+    chatSessionsLoading.value = false
+  }
+}
+
+// The agent the user had before binding a conversation. Binding overwrites it
+// with the conversation's agent (the only one that can resume that history), so
+// switching back to standalone must restore the user's own pick instead of
+// silently leaving the task on an agent they never chose.
+const agentBeforeBinding = ref('')
+
+/** Switching to in-chat picks the first conversation so the field is never
+ *  "in-chat mode with no target" — a state the backend would reject. */
+function useInChatExecution() {
+  void loadChatSessions(true).then(() => {
+    if (!form.value.targetSessionId) {
+      agentBeforeBinding.value = form.value.agentId
+      if (chatSessions.value.length) {
+        handleTargetSessionSelect(chatSessions.value[0].id)
+      }
+    }
+  })
+}
+
+function useStandaloneExecution() {
+  form.value.targetSessionId = ''
+  if (agentBeforeBinding.value) {
+    form.value.agentId = agentBeforeBinding.value
+    agentBeforeBinding.value = ''
+  }
+}
+
+/** Binding a conversation also binds its agent: only that agent can resume the
+ *  conversation's history, so the task form locks the picker to it. */
+function handleTargetSessionSelect(sessionId) {
+  form.value.targetSessionId = sessionId
+  const sess = chatSessions.value.find((s) => s.id === sessionId)
+  if (sess && sess.agentId) form.value.agentId = sess.agentId
+}
+
+// The agent picker is read-only while a conversation is bound (see above).
+const agentLockedByTarget = computed(() => !!form.value.targetSessionId)
+
 async function openAgentSelector() {
+  if (agentLockedByTarget.value) return
   await loadAgents()
   agentSelectorOpen.value = true
 }
+
+// Task form composable (ISS-011 + ISS-012)
 
 function handleAgentSelect(agentId) {
   form.value.agentId = agentId
@@ -772,6 +898,11 @@ onMounted(() => {
 
   if (agents.value.length === 0) {
     loadAgents()
+  }
+  // The conversation picker needs the project's conversations; an edit that is
+  // already bound needs them to render its title rather than a bare id.
+  if (props.mode === 'edit' && props.task?.targetSessionId) {
+    void loadChatSessions()
   }
   // Only needed when the user switches to event mode, but loading it eagerly
   // avoids a visible delay on that switch.
@@ -1258,6 +1389,61 @@ onMounted(() => {
   background: var(--accent-color, #0066cc);
   color: #fff;
   border-color: var(--accent-color, #0066cc);
+}
+
+/* Execution mode: two cards instead of two buttons. The explanation has to sit
+   on the card — "a new session each run" was read as a visible conversation in
+   the chat area, while it is a task-only session that never appears there. */
+.execution-mode-cards {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--space-3);
+}
+
+.execution-mode-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--border-color, #d1d5db);
+  border-radius: var(--radius-lg);
+  background: var(--bg-primary, #fff);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color var(--duration-slow) ease, background var(--duration-slow) ease;
+}
+
+.execution-mode-title {
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-medium);
+  color: var(--text-primary, #111827);
+}
+
+.execution-mode-desc {
+  font-size: var(--font-size-xs);
+  line-height: var(--line-height-snug);
+  color: var(--text-muted, #6b7280);
+}
+
+.execution-mode-card.active {
+  border-color: var(--accent-color, #0066cc);
+  background: color-mix(in srgb, var(--accent-color, #0066cc) 8%, var(--bg-primary, #fff));
+}
+
+.execution-mode-card.active .execution-mode-title {
+  color: var(--accent-color, #0066cc);
+}
+
+@media (hover: hover) {
+  .execution-mode-card:hover {
+    border-color: var(--accent-color, #0066cc);
+  }
+}
+
+@media (max-width: 640px) {
+  .execution-mode-cards {
+    grid-template-columns: 1fr;
+  }
 }
 
 /* Time selectors */

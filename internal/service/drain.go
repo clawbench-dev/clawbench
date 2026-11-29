@@ -141,6 +141,7 @@ func emitUserMessage(sessionID string, msgID int64, row QueuedRow, injected bool
 			Files:     row.Files,
 			QueueID:   row.QueueID,
 			Injected:  injected,
+			Source:    row.Source,
 		},
 	})
 }
@@ -152,7 +153,7 @@ func emitUserMessage(sessionID string, msgID int64, row QueuedRow, injected bool
 // leaves the loading state with a visible failure instead of hanging.
 func abortDrain(cfg DrainConfig, cause error) {
 	queueIDs, _ := GetQueuedQueueIDs(cfg.SessionID)
-	_ = ClearQueuedMessages(cfg.SessionID)
+	_ = ClearQueuedMessagesAndNotify(cfg.SessionID)
 	if len(queueIDs) > 0 {
 		emitDrainEvent(cfg.SessionID, ai.StreamEvent{
 			Type: eventTypeQueueCancel,
@@ -181,7 +182,7 @@ func abortDrain(cfg DrainConfig, cause error) {
 func clearQueueAndEmitCancel(cfg DrainConfig) {
 	// Collect queue IDs before clearing for queue_cancel event
 	queueIDs, _ := GetQueuedQueueIDs(cfg.SessionID)
-	_ = ClearQueuedMessages(cfg.SessionID)
+	_ = ClearQueuedMessagesAndNotify(cfg.SessionID)
 
 	// Emit queue_cancel so frontend can immediately remove pending messages
 	if len(queueIDs) > 0 {

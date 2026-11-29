@@ -128,7 +128,7 @@ export interface ItemSpec {
   labelKey: string
   descriptionKey?: string
   key: string
-  type: 'switch' | 'select' | 'multi-select' | 'number' | 'text' | 'date' | 'datetime' | 'slider' | 'action' | 'info' | 'header' | 'password' | 'textarea' | 'summaryModel'
+  type: 'switch' | 'select' | 'multi-select' | 'number' | 'text' | 'shortcut' | 'date' | 'datetime' | 'slider' | 'action' | 'info' | 'header' | 'password' | 'textarea' | 'summaryModel'
   source: 'server' | 'local'
   needsRestart?: boolean
   options?: { labelKey: string; value: unknown; modelName?: string; groupKey?: string; badgeKey?: string }[]
@@ -244,6 +244,9 @@ export const categoryItems: Record<string, CategoryEntry[]> = {
   // empty entry keeps the "every SettingsIndex category exists here" contract
   // without pretending it is a flat item list.
   dockPlugins: [],
+  // 应用中心自己的一页（AppCenterSetting.vue）：哪些应用出现在左栏。同样是
+  // 自定义页，用空表占位，满足"每个设置分类都在这张表里"的契约。
+  appcenter: [],
   // The human user's identity. A first-class category rather than a row under
   // 群聊: the nickname is also the meeting display name, and the profile is
   // injected into every agent's system prompt — neither is group-chat-specific.
@@ -870,7 +873,9 @@ export const categoryItems: Record<string, CategoryEntry[]> = {
         { labelKey: 'settings.items.sttEnableDdc', descriptionKey: 'settings.items.sttEnableDdcDesc', key: 'stt.tencent.enable_ddc', type: 'switch', source: 'server', dependsOn: { key: 'stt.provider', value: 'tencent' } },
         { labelKey: 'settings.items.sttTencentEndWindowSize', descriptionKey: 'settings.items.sttTencentEndWindowSizeDesc', key: 'stt.tencent.end_window_size', type: 'number', source: 'server', min: 500, max: 2000, step: 100, dependsOn: { key: 'stt.provider', value: 'tencent' } },
 
-        { labelKey: 'settings.items.sttShortcutKey', descriptionKey: 'settings.items.sttShortcutKeyDesc', key: 'stt.shortcut_key', type: 'text', source: 'server' },
+        // Recorded, not typed: click the row and press the combination. The
+        // stored value is still `Ctrl+M`-style text, so old configs keep working.
+        { labelKey: 'settings.items.sttShortcutKey', descriptionKey: 'settings.items.sttShortcutKeyDesc', key: 'stt.shortcut_key', type: 'shortcut', source: 'server' },
 
         // Microphone processing. Shared with meetings (the echo/noise/gain trio
         // is applied when the device is opened, so a meeting audience hears the

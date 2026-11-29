@@ -34,6 +34,9 @@ CREATE TABLE IF NOT EXISTS schema_migrations (
 // 数据转换类迁移的台账名。名字里带日期是为了可读；一旦发布就不得再改，
 // 改了等于让所有已升级的库重跑一次全表扫描。
 const (
+	// tableChatHistory 是会话消息表名：迁移与删除都按它清表，写错一处
+	// 就会静默漏掉历史。
+	tableChatHistory        = "chat_history"
 	migMetadataFromContent  = "2026-09-29_migrate_metadata_from_content"
 	migTaskExecSummaries    = "2026-09-29_migrate_task_execution_summaries"
 	migToolCallsFromContent = "2026-09-29_migrate_tool_calls_from_content"
@@ -519,6 +522,10 @@ func InitDB(runFromServer ...bool) error { //nolint:gocognit,gocyclo // multi-ta
 			-- reply (mid-turn steering) instead of starting its own turn; the
 			-- frontend shows a "回复已并入上一轮" hint on it.
 			injected INTEGER NOT NULL DEFAULT 0,
+			-- source names the producer of a message that was not typed by the
+			-- user here: 'scheduled' for a task run posted into this
+			-- conversation ("in-chat" mode). Empty for everything else.
+	source TEXT NOT NULL DEFAULT '',
 			streaming INTEGER NOT NULL DEFAULT 0,
 			indexed INTEGER NOT NULL DEFAULT 0,
 			external_message_id TEXT DEFAULT '',
@@ -625,6 +632,7 @@ func InitDB(runFromServer ...bool) error { //nolint:gocognit,gocyclo // multi-ta
 			script TEXT NOT NULL DEFAULT '',
 			script_timeout INTEGER NOT NULL DEFAULT 0,
 			session_id TEXT DEFAULT '',
+			target_session_id TEXT NOT NULL DEFAULT '',
 			status TEXT DEFAULT 'active',
 			repeat_mode TEXT DEFAULT 'unlimited',
 			max_runs INTEGER DEFAULT 0,
@@ -649,6 +657,12 @@ func InitDB(runFromServer ...bool) error { //nolint:gocognit,gocyclo // multi-ta
 			script_stderr TEXT NOT NULL DEFAULT '',
 			script_duration_ms INTEGER NOT NULL DEFAULT 0,
 			restart_interrupted INTEGER NOT NULL DEFAULT 0,
+			-- message_id pins this run to the assistant reply it produced. Without
+			-- it, every run in the same conversation resolves to the LATEST
+			-- assistant message, so an in-chat task's whole history shows the
+			-- newest answer. 0 means "not recorded" (older rows, script-only
+			-- runs); the query falls back to the latest message for those.
+			message_id INTEGER NOT NULL DEFAULT 0,
 			created_at DATETIME DEFAULT CURRENT_TIMESTAMP
 		);
 
@@ -735,10 +749,44 @@ func InitDB(runFromServer ...bool) error { //nolint:gocognit,gocyclo // multi-ta
 			queue_id     TEXT NOT NULL,
 			content      TEXT NOT NULL,
 			files        TEXT,
+			source       TEXT NOT NULL DEFAULT '',
 			created_at   DATETIME DEFAULT CURRENT_TIMESTAMP
 		);
 		CREATE INDEX IF NOT EXISTS idx_queued_session ON queued_messages(session_id, id);
 		CREATE UNIQUE INDEX IF NOT EXISTS idx_queued_identity ON queued_messages(session_id, queue_id);
+
+		-- Future-dated user messages ("send this at 12:30"), kept separate from
+		-- queued_messages on purpose.
+		--
+		-- queued_messages means "the session is busy, send as soon as it frees
+		-- up"; its claim path is what guarantees chat_history id order equals
+		-- conversational order. A scheduled message instead has a send_at and its
+		-- own lifecycle, and is handed to the SAME EnqueueAndMaybeStart entry as a
+		-- manual send when its time comes — so it only ever enters queued_messages
+		-- at delivery, never before.
+		--
+		-- send_at / sent_at / created_at are Unix seconds (INTEGER), not DATETIME:
+		-- the due scan compares them with a bound integer, which cannot be thrown
+		-- off by the driver's time formatting or by a mixed-zone stored string.
+		--
+		-- status: pending → sending → sent | failed; pending → cancelled. A
+		-- conditional UPDATE (… WHERE status='pending') decides the cancel-vs-
+		-- deliver race: whoever flips the row first wins, the loser sees 0 rows.
+		CREATE TABLE IF NOT EXISTS scheduled_messages (
+			id           INTEGER PRIMARY KEY AUTOINCREMENT,
+			session_id   TEXT NOT NULL,
+			project_id   INTEGER NOT NULL,
+			backend      TEXT NOT NULL DEFAULT '',
+			content      TEXT NOT NULL,
+			files        TEXT,
+			send_at      INTEGER NOT NULL,
+			status       TEXT NOT NULL DEFAULT 'pending',
+			error        TEXT NOT NULL DEFAULT '',
+			created_at   INTEGER NOT NULL DEFAULT 0,
+			sent_at      INTEGER NOT NULL DEFAULT 0
+		);
+		CREATE INDEX IF NOT EXISTS idx_scheduled_due ON scheduled_messages(status, send_at);
+		CREATE INDEX IF NOT EXISTS idx_scheduled_session ON scheduled_messages(session_id, status, send_at);
 
 		-- Tool call detail storage (input/output split from chat_history.content for performance)
 		CREATE TABLE IF NOT EXISTS chat_tool_calls (
@@ -1408,12 +1456,37 @@ func InitDB(runFromServer ...bool) error { //nolint:gocognit,gocyclo // multi-ta
 		{"mail_subject", "ALTER TABLE scheduled_tasks ADD COLUMN mail_subject TEXT NOT NULL DEFAULT ''"},
 		{"mail_body", "ALTER TABLE scheduled_tasks ADD COLUMN mail_body TEXT NOT NULL DEFAULT ''"},
 		{"mail_has_attachment", "ALTER TABLE scheduled_tasks ADD COLUMN mail_has_attachment INTEGER NOT NULL DEFAULT 0"},
+		// App-owned tasks: which hosted app created this task ("" = the user).
+		// Apps may only see and manage their own rows, and their tasks are
+		// limited to running their own script — see internal/handler/apps_task.go.
+		{"app_id", "ALTER TABLE scheduled_tasks ADD COLUMN app_id TEXT NOT NULL DEFAULT ''"},
+		// In-chat mode: the existing conversation the task posts into. Empty is
+		// the classic standalone behavior, so old rows need no backfill.
+		{"target_session_id", "ALTER TABLE scheduled_tasks ADD COLUMN target_session_id TEXT NOT NULL DEFAULT ''"},
 	} {
 		var exists int
 		_ = store.ReadDB().QueryRow("SELECT COUNT(*) FROM pragma_table_info('scheduled_tasks') WHERE name=?", col.name).Scan(&exists)
 		if exists == 0 {
 			if _, err := store.WriteExec(col.ddl); err != nil {
 				return fmt.Errorf("failed to add scheduled_tasks.%s column: %w", col.name, err)
+			}
+		}
+	}
+
+	// Message source (in-chat scheduled runs). Added after the fact because the
+	// column arrived with issue #762; existing rows are user-typed, so the
+	// default '' is correct for them.
+	for _, col := range []struct{ table, name, ddl string }{
+		{"chat_history", "source", "ALTER TABLE chat_history ADD COLUMN source TEXT NOT NULL DEFAULT ''"},
+		{"queued_messages", "source", "ALTER TABLE queued_messages ADD COLUMN source TEXT NOT NULL DEFAULT ''"},
+	} {
+		var exists int
+		// Table names here are compile-time constants; pragma_table_info does not
+		// accept a bound table name on every SQLite build.
+		_ = store.ReadDB().QueryRow("SELECT COUNT(*) FROM pragma_table_info('"+col.table+"') WHERE name=?", col.name).Scan(&exists)
+		if exists == 0 {
+			if _, err := store.WriteExec(col.ddl); err != nil {
+				return fmt.Errorf("failed to add %s.%s column: %w", col.table, col.name, err)
 			}
 		}
 	}
@@ -1488,6 +1561,7 @@ func InitDB(runFromServer ...bool) error { //nolint:gocognit,gocyclo // multi-ta
 		{"script_stderr", "ALTER TABLE task_executions ADD COLUMN script_stderr TEXT NOT NULL DEFAULT ''"},
 		{"script_duration_ms", "ALTER TABLE task_executions ADD COLUMN script_duration_ms INTEGER NOT NULL DEFAULT 0"},
 		{"restart_interrupted", "ALTER TABLE task_executions ADD COLUMN restart_interrupted INTEGER NOT NULL DEFAULT 0"},
+		{"message_id", "ALTER TABLE task_executions ADD COLUMN message_id INTEGER NOT NULL DEFAULT 0"},
 	} {
 		var exists int
 		_ = store.ReadDB().QueryRow("SELECT COUNT(*) FROM pragma_table_info('task_executions') WHERE name=?", col.name).Scan(&exists)
@@ -2111,17 +2185,23 @@ func InitDB(runFromServer ...bool) error { //nolint:gocognit,gocyclo // multi-ta
 		// streaming=0, or the client keeps rendering a "working" bubble for a
 		// session the user put away. Only the resume decision is skipped.
 		archived := archivedSessionSet(orphans)
+		// An in-chat task run posts into a NORMAL conversation, so this scan
+		// would also pick that conversation up and resume it interactively while
+		// the task worker resumes the same run — two turns, or the same
+		// instruction written again on the next boot. The task worker owns it
+		// (it also settles the execution row); skip those here.
+		taskOwned := sessionsOwnedByTaskResume()
 		seenInterrupted := make(map[string]bool, len(orphans))
 		interrupted := make([]string, 0, len(orphans))
 		for _, m := range orphans {
-			if m.sessionID == "" || seenInterrupted[m.sessionID] || archived[m.sessionID] {
+			if m.sessionID == "" || seenInterrupted[m.sessionID] || archived[m.sessionID] || taskOwned[m.sessionID] {
 				continue
 			}
 			seenInterrupted[m.sessionID] = true
 			interrupted = append(interrupted, m.sessionID)
 		}
 		for _, sessionID := range sessionsEndingOnRestartWarning() {
-			if sessionID == "" || seenInterrupted[sessionID] {
+			if sessionID == "" || seenInterrupted[sessionID] || taskOwned[sessionID] {
 				continue
 			}
 			seenInterrupted[sessionID] = true
@@ -2838,7 +2918,7 @@ func migrateChatThinkingSeq() error {
 // optional column is migrated rather than rejected.
 var chatHistoryRoleCheckMigrationCols = []string{
 	"id", "project_id", "role", contentKeyContent, "files", "session_id",
-	"backend", "agent_id", "injected", "streaming", "indexed", "external_message_id",
+	"backend", "agent_id", "injected", "source", "streaming", "indexed", "external_message_id",
 	"created_at", "completed_at",
 }
 
@@ -2857,6 +2937,7 @@ const chatHistoryRoleCheckMigrationDDL = `
 		backend TEXT NOT NULL DEFAULT 'claude',
 		agent_id TEXT DEFAULT '',
 		injected INTEGER NOT NULL DEFAULT 0,
+		source TEXT NOT NULL DEFAULT '',
 		streaming INTEGER NOT NULL DEFAULT 0,
 		indexed INTEGER NOT NULL DEFAULT 0,
 		external_message_id TEXT DEFAULT '',

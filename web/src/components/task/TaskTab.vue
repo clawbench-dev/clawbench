@@ -22,7 +22,7 @@
         <span class="action-text">{{ t('task.backToList') }}</span>
       </button>
     </div>
-    <TaskExecDetail v-else-if="execDetailOpen && !formViewOpen" :execDetail="selectedExecData" :taskName="selectedTaskData?.name" :taskId="selectedTaskId" @close="closeExecDetail" @open-file="onOpenFile" />
+    <TaskExecDetail v-else-if="execDetailOpen && !formViewOpen" :execDetail="selectedExecData" :taskName="selectedTaskData?.name" :taskId="selectedTaskId" :in-chat-session-id="selectedTaskData?.targetSessionId || ''" @close="closeExecDetail" @open-file="onOpenFile" />
     <TaskFormPage v-else-if="formViewOpen" :mode="formMode" :task="(formMode === 'edit' ? selectedTaskData : null) as Record<string, unknown> | null" @close="closeForm" @saved="onFormSaved" />
     <!-- Last resort: the settings view was requested but the list has not been
          fetched yet, so the task's existence is still unknown. Showing the

@@ -68,11 +68,12 @@ var projectTokenScopedDeleteTables = []string{
 // idx_history_sess_unread), so a project_id-only match would leave rows behind
 // while deleting their session. Matching both sides covers either attribution.
 var sessionLinkedDeleteTables = []string{
-	"chat_history",
+	tableChatHistory,
 	"chat_metadata",
 	tableChatRecommendations,
 	tableQueuedMessages,
 	tableBtwQuestions,
+	tableScheduledMessages,
 }
 
 // DeleteProjectData permanently removes a project and every row scoped to it.

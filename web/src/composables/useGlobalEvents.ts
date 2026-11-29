@@ -382,6 +382,22 @@ async function fetchPendingEvents() {
                 // service won't replay the 24h backlog after a restart.
                 syncNativeCursor(latest.event_id)
             }
+            // App notifications are the exception to "a fresh client gets no
+            // replay": they are reminders the user asked an app to leave, and
+            // `StoreNotification` already wrote them to the notification log, so
+            // dropping them here means they never surface until the user opens
+            // the notification center by hand. Dispatch ONLY the handlers (the
+            // log store / in-page indicator) and deliberately NOT
+            // `showEventBrowserNotification` — a cold start must not fire system
+            // notifications for a backlog. The cursor above is still advanced so
+            // the next `after=` does not pull this batch again.
+            for (const event of events) {
+                const msg: ServerEvent = JSON.parse(event.payload)
+                if (msg?.event !== 'app_notification' || !msg.data) continue
+                for (const handler of handlers) {
+                    handler(msg.event, msg.data)
+                }
+            }
             return
         }
 
@@ -1065,6 +1081,16 @@ function showEventBrowserNotification(event: string, data: ServerEvent['data'], 
             window.dispatchEvent(new CustomEvent('clawbench-open-mail', {
                 detail: { messageId: mailMessageId },
             }))
+        }
+    } else if (event === 'app_notification') {
+        // 应用写的一条提醒（/api/apps/_notify）。标题与正文都由应用给，平台原样
+        // 显示——它不该替应用改写措辞。点它只会切到通知中心，因为应用没有
+        // "某个会话/某封邮件"可跳。
+        title = String(data.title || '')
+        alert_ = String(data.body || '')
+        if (!title) return
+        onClick = () => {
+            window.dispatchEvent(new CustomEvent('clawbench-open-notifications'))
         }
     } else {
         return

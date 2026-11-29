@@ -514,7 +514,7 @@ jobs:
           # $GITHUB_WORKSPACE because this step runs with working-directory=android.
           # See scripts/lib/version-code.sh.
           VERSION_CODE=$("$GITHUB_WORKSPACE/scripts/lib/version-code.sh" --tag-only)
-          VERSION_NAME=$(git describe --tags --always 2>/dev/null || echo "dev")
+          VERSION_NAME=$(git describe --tags --match 'v[0-9]*' --always 2>/dev/null || echo "dev")
           ./gradlew assembleDebug -PversionCode=$VERSION_CODE -PversionName=$VERSION_NAME
 
       - name: Upload APK artifact
@@ -887,7 +887,7 @@ jobs:
         working-directory: android
         run: |
           VERSION_CODE=$("$GITHUB_WORKSPACE/scripts/lib/version-code.sh" --tag-only)
-          VERSION_NAME=$(git describe --tags --always 2>/dev/null || echo "dev")
+          VERSION_NAME=$(git describe --tags --match 'v[0-9]*' --always 2>/dev/null || echo "dev")
           ./gradlew assembleDebug -PversionCode="$VERSION_CODE" -PversionName="$VERSION_NAME"
 
       - name: Build frontend (Tier 2 real server needs the SPA shell)

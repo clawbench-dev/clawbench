@@ -1,0 +1,125 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>Demo App Lite</title>
+<style>
+  :root { color-scheme: light dark; }
+  body {
+    font: 13px/1.6 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+    margin: 0; padding: 12px; background: Canvas; color: CanvasText;
+  }
+  h1 { font-size: 14px; margin: 0 0 4px; }
+  .sub { opacity: .65; margin-bottom: 12px; }
+  .row { display: flex; gap: 8px; margin-bottom: 12px; flex-wrap: wrap; }
+  button {
+    font: inherit; padding: 4px 10px; border-radius: 6px;
+    border: 1px solid color-mix(in oklab, CanvasText 25%, transparent);
+    background: transparent; color: inherit; cursor: pointer;
+  }
+  button:hover { background: color-mix(in oklab, CanvasText 8%, transparent); }
+  pre {
+    margin: 0; padding: 10px; border-radius: 8px; overflow: auto;
+    background: color-mix(in oklab, CanvasText 6%, transparent);
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 12px; white-space: pre-wrap; word-break: break-word;
+  }
+  .meta { font-size: 11px; opacity: .6; margin-bottom: 6px; }
+  input[type=text] {
+    font: inherit; padding: 4px 8px; border-radius: 6px; min-width: 220px;
+    border: 1px solid color-mix(in oklab, CanvasText 25%, transparent);
+    background: transparent; color: inherit;
+  }
+</style>
+</head>
+<body>
+  <h1>Demo App Lite</h1>
+  <div class="sub">
+    没有后台、没有进程、没有自己的目录。下面每一次调用都是<b>平台替它发的</b>，
+    以正在看这个页面的你的身份。
+  </div>
+
+  <div class="row">
+    <button data-cap="app.self">我是谁（app.self）</button>
+    <input type="text" id="filePath" value="README.md" aria-label="要读的项目文件">
+    <button data-cap="file.read">读一个项目文件（file.read）</button>
+    <button data-cap="file.write">试写文件（清单里没声明，应被拒）</button>
+  </div>
+
+  <div class="row">
+    <input type="text" id="prompt" value="用一句话说明这个应用在做什么" aria-label="要问 AI 的问题">
+    <button data-cap="ai.ask">问一句（ai.ask，不建会话）</button>
+    <button data-cap="notify.write">写一条通知（notify.write，会弹系统横幅）</button>
+    <button data-cap="chat.inject">放进聊天输入框（chat.inject，不发送）</button>
+  </div>
+
+  <div class="row">
+    <span class="sub" style="margin:0">语音：点下面这个框，然后按 F9 说话——文字会进到这里。</span>
+  </div>
+  <div class="row">
+    <input type="text" id="voiceDemo" placeholder="按住 F9 说话，文字会进这个框" aria-label="语音演示输入框">
+  </div>
+
+  <div class="meta" id="meta">未调用</div>
+  <pre id="out">点上面任意一个按钮。</pre>
+
+<script src="/clawbench-app-client.js"></script>
+<script>
+  // 这个页面跑在沙箱里，**不能自己发请求**——它既没有登录态，也不打算有。
+  // 所有能力都交给平台代发，由父页面（平台界面）用同源身份发出去。
+  // 具体的调用写法是 window.clawbench.invoke(capability, payload)，
+  // 协议代码在 /clawbench-app-client.js 里。
+
+  const out = document.getElementById('out')
+  const meta = document.getElementById('meta')
+
+  document.querySelectorAll('button[data-cap]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const capability = btn.dataset.cap
+      let payload
+      if (capability === 'file.read') {
+        payload = { path: document.getElementById('filePath').value }
+      } else if (capability === 'ai.ask') {
+        payload = { prompt: document.getElementById('prompt').value }
+      } else if (capability === 'chat.inject') {
+        payload = {
+          text: '这段文字是 demo-app-lite 通过平台放进聊天输入框的。它**没有**被自动发送。',
+        }
+      } else if (capability === 'notify.write') {
+        // eventId 留空由平台生成：这个按钮每点一次就该多一条，
+        // 它不是"同一件事重发"，而是用户主动留的一条提醒。
+        payload = {
+          title: '来自 demo-app-lite',
+          body: '这条通知是这个页面通过平台代发写进来的。',
+          eventType: 'demo',
+        }
+      }
+
+      const started = performance.now()
+      meta.textContent = '调用中…'
+      out.textContent = ''
+
+      try {
+        // 页面在沙箱里是 opaque origin，自己 fetch 一定是跨站、一定被浏览器
+        // 拦掉（表现为 "Failed to fetch"）。所以统一走父页面代发：它和平台
+        // 同源，带着登录态发出去，再把结果送回来。见 /clawbench-app-client.js。
+        const data = await window.clawbench.invoke(capability, payload)
+        const ms = Math.round(performance.now() - started)
+        meta.textContent = 'invoke ' + capability + '  ·  ok  ·  ' + ms + 'ms'
+        out.textContent = JSON.stringify(data, null, 2)
+
+        // 平台代发只把文字**交回给应用**，真正把它放进聊天输入框要靠父文档：
+        // 沙箱里的页面够不到聊天区。所以这里再让父页面转交一次。
+        if (capability === 'chat.inject') {
+          window.clawbench.injectChat((data && data.text) || payload.text)
+        }
+      } catch (err) {
+        meta.textContent = '请求失败'
+        out.textContent = String(err && err.message ? err.message : err)
+      }
+    })
+  })
+</script>
+<script type="module" src="./clawbench-voice.js"></script>
+</body>
+</html>

@@ -275,10 +275,10 @@ func QueueMergeHandler(w http.ResponseWriter, r *http.Request) {
 	})
 
 	writeJSON(w, http.StatusOK, map[string]any{
-		"merged":  true,
-		"queueId": merged.QueueID,
-		"text":    merged.Content,
-		"files":   merged.Files,
+		"merged":        true,
+		"queueId":       merged.QueueID,
+		liveNoteTextKey: merged.Content,
+		"files":         merged.Files,
 	})
 }
 
@@ -722,7 +722,7 @@ func handleQueueDelete(w http.ResponseWriter, r *http.Request) {
 	// Collect queue IDs before clearing so other devices can remove their
 	// pending/_remote bubbles.
 	queueIDs, _ := service.GetQueuedQueueIDs(sessionID)
-	if err := service.ClearQueuedMessages(sessionID); err != nil {
+	if err := service.ClearQueuedMessagesAndNotify(sessionID); err != nil {
 		writeLocalizedErrorf(w, r, http.StatusInternalServerError, "QueueClearFailed")
 		return
 	}

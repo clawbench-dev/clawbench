@@ -63,6 +63,7 @@ var mcpProbeBackends = []mcpProbeBackend{
 	{ID: "minimax", Args: []string{"mcode", "acp"}, CLI: "mcode"},
 	{ID: "kiro", Args: []string{"kiro-cli", "acp", "--agent-engine=v3"}, CLI: "kiro-cli"},
 	{ID: "trae", Args: []string{"traecli", "acp", "serve"}, CLI: "traecli"},
+	{ID: "doubao", Args: []string{"doubao", "--acp"}, CLI: "doubao"},
 }
 
 // TestMCPProbeBackendTable 是源码守卫：探针表里每个后端的 spawn 命令必须与

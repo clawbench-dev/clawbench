@@ -47,10 +47,14 @@ describe('dock renders a single ordered list', () => {
   it('feeds the narrow overflow from the same list, with only chat pinned', () => {
     const start = app.indexOf('} = useDockOverflow(')
     expect(start, 'useDockOverflow call not found').toBeGreaterThan(-1)
-    const body = app.slice(start, start + 240)
+    const body = app.slice(start, start + 900)
     expect(body).toContain('visibleDockTabs.value')
     expect(body).toContain('primaryCount: 1')
-    expect(template).toContain('v-for="tab in inlineOverflowTabs"')
+    // The overflow row renders the same ids, resolved through the host-app map
+    // so a runtime app gets its own button instead of a generic tab.
+    expect(template).toContain('v-for="entry in inlineOverflowEntries"')
+    expect(template).toContain('<HostAppTabButton')
+    expect(template).toContain('<DockTabButton')
   })
 
   it('positions both active indicators from the rendered order', () => {

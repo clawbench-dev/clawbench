@@ -33,7 +33,7 @@ func GetChatHistory(projectPath, backend, sessionID string) ([]model.ChatMessage
 		return nil, err
 	}
 	rows, err := store.ReadDB().Query(
-		"SELECT id, role, content, files, backend, streaming, created_at, indexed, agent_id, injected FROM chat_history WHERE project_id = ? AND session_id = ? ORDER BY id ASC",
+		"SELECT id, role, content, files, backend, streaming, created_at, indexed, agent_id, injected, source FROM chat_history WHERE project_id = ? AND session_id = ? ORDER BY id ASC",
 		projectID, sessionID,
 	)
 	if err != nil {
@@ -47,7 +47,7 @@ func GetChatHistory(projectPath, backend, sessionID string) ([]model.ChatMessage
 		var streaming int
 		var indexed int
 		var injected int
-		if err := rows.Scan(&msg.ID, &msg.Role, &msg.Content, &filesJSON, &msg.Backend, &streaming, &msg.CreatedAt, &indexed, &msg.AgentID, &injected); err != nil {
+		if err := rows.Scan(&msg.ID, &msg.Role, &msg.Content, &filesJSON, &msg.Backend, &streaming, &msg.CreatedAt, &indexed, &msg.AgentID, &injected, &msg.Source); err != nil {
 			return nil, err
 		}
 		msg.Streaming = streaming != 0
@@ -89,8 +89,8 @@ func GetChatHistoryPaged(projectPath, backend, sessionID string, limit int, befo
 
 	if limit > 0 && beforeID > 0 {
 		// Cursor-based: load messages older than beforeID
-		query := `SELECT id, role, content, files, backend, streaming, created_at, indexed, agent_id, injected FROM (
-			SELECT id, role, content, files, backend, streaming, created_at, indexed, agent_id, injected FROM chat_history
+		query := `SELECT id, role, content, files, backend, streaming, created_at, indexed, agent_id, injected, source FROM (
+			SELECT id, role, content, files, backend, streaming, created_at, indexed, agent_id, injected, source FROM chat_history
 			WHERE project_id = ? AND session_id = ? AND id < ?
 			ORDER BY id DESC LIMIT ?
 		) sub ORDER BY id ASC`
@@ -105,8 +105,8 @@ func GetChatHistoryPaged(projectPath, backend, sessionID string, limit int, befo
 
 	if limit > 0 {
 		// Initial load: get the most recent (limit) messages
-		query := `SELECT id, role, content, files, backend, streaming, created_at, indexed, agent_id, injected FROM (
-			SELECT id, role, content, files, backend, streaming, created_at, indexed, agent_id, injected FROM chat_history
+		query := `SELECT id, role, content, files, backend, streaming, created_at, indexed, agent_id, injected, source FROM (
+			SELECT id, role, content, files, backend, streaming, created_at, indexed, agent_id, injected, source FROM chat_history
 			WHERE project_id = ? AND session_id = ?
 			ORDER BY id DESC LIMIT ?
 		) sub ORDER BY id ASC`
@@ -120,7 +120,7 @@ func GetChatHistoryPaged(projectPath, backend, sessionID string, limit int, befo
 	}
 
 	// No limit: return all messages in chronological order
-	query := `SELECT id, role, content, files, backend, streaming, created_at, indexed, agent_id, injected FROM chat_history WHERE project_id = ? AND session_id = ? ORDER BY id ASC`
+	query := `SELECT id, role, content, files, backend, streaming, created_at, indexed, agent_id, injected, source FROM chat_history WHERE project_id = ? AND session_id = ? ORDER BY id ASC`
 	rows, err := store.ReadDB().Query(query, projectID, sessionID)
 	if err != nil {
 		return messages, totalCount, err
@@ -140,7 +140,7 @@ func scanMessages(rows *sql.Rows, sessionID string) ([]model.ChatMessage, error)
 		var streaming int
 		var indexed int
 		var injected int
-		if err := rows.Scan(&msg.ID, &msg.Role, &msg.Content, &filesJSON, &msg.Backend, &streaming, &msg.CreatedAt, &indexed, &msg.AgentID, &injected); err != nil {
+		if err := rows.Scan(&msg.ID, &msg.Role, &msg.Content, &filesJSON, &msg.Backend, &streaming, &msg.CreatedAt, &indexed, &msg.AgentID, &injected, &msg.Source); err != nil {
 			return nil, err
 		}
 		msg.Streaming = streaming != 0
@@ -321,7 +321,7 @@ func GetMessageByID(id int64) (*model.ChatMessage, error) {
 // until dequeued), so no queued filter is needed.
 func GetMessagesBySessionID(sessionID string) ([]model.ChatMessage, error) {
 	rows, err := store.ReadDB().Query(
-		"SELECT id, role, content, files, backend, streaming, created_at, indexed, agent_id, injected FROM chat_history WHERE session_id = ? AND streaming = 0 ORDER BY id ASC",
+		"SELECT id, role, content, files, backend, streaming, created_at, indexed, agent_id, injected, source FROM chat_history WHERE session_id = ? AND streaming = 0 ORDER BY id ASC",
 		sessionID,
 	)
 	if err != nil {
@@ -355,7 +355,7 @@ func GetMessagesBySessionIDRawIncludingStreaming(sessionID string) ([]model.Chat
 }
 
 func getMessagesBySessionIDRaw(sessionID string, includeStreaming bool) ([]model.ChatMessage, error) {
-	const base = "SELECT id, role, content, files, backend, streaming, created_at, indexed, agent_id, injected FROM chat_history WHERE session_id = ?"
+	const base = "SELECT id, role, content, files, backend, streaming, created_at, indexed, agent_id, injected, source FROM chat_history WHERE session_id = ?"
 	query := base + " AND streaming = 0 ORDER BY id ASC"
 	if includeStreaming {
 		query = base + " ORDER BY id ASC"
@@ -372,7 +372,7 @@ func getMessagesBySessionIDRaw(sessionID string, includeStreaming bool) ([]model
 		var streaming int
 		var indexed int
 		var injected int
-		if err := rows.Scan(&msg.ID, &msg.Role, &msg.Content, &filesJSON, &msg.Backend, &streaming, &msg.CreatedAt, &indexed, &msg.AgentID, &injected); err != nil {
+		if err := rows.Scan(&msg.ID, &msg.Role, &msg.Content, &filesJSON, &msg.Backend, &streaming, &msg.CreatedAt, &indexed, &msg.AgentID, &injected, &msg.Source); err != nil {
 			return nil, err
 		}
 		msg.Streaming = streaming != 0
@@ -432,7 +432,7 @@ func GetMessagesByIDsInSession(sessionID string, messageIDs []int64) ([]model.Ch
 		end := min(start+shareIDChunk, len(messageIDs))
 		chunk := messageIDs[start:end]
 
-		query := "SELECT id, role, content, files, backend, streaming, created_at, indexed, agent_id, injected" +
+		query := "SELECT id, role, content, files, backend, streaming, created_at, indexed, agent_id, injected, source" +
 			" FROM chat_history WHERE session_id = ? AND streaming = 0 AND id IN (" + sqlPlaceholders(len(chunk)) + ")" +
 			" ORDER BY id ASC"
 		args := make([]any, 0, len(chunk)+1)
@@ -469,7 +469,7 @@ func scanRawMessages(rows *sql.Rows, queryErr error, sessionID string) ([]model.
 		var filesJSON sql.NullString
 		var streaming, indexed, injected int
 		if err := rows.Scan(&msg.ID, &msg.Role, &msg.Content, &filesJSON, &msg.Backend, &streaming,
-			&msg.CreatedAt, &indexed, &msg.AgentID, &injected); err != nil {
+			&msg.CreatedAt, &indexed, &msg.AgentID, &injected, &msg.Source); err != nil {
 			return nil, err
 		}
 		msg.Streaming = streaming != 0
@@ -500,7 +500,7 @@ func scanRawMessages(rows *sql.Rows, queryErr error, sessionID string) ([]model.
 // must keep using GetMessagesBySessionIDRaw.
 func GetMessagesBySessionIDRawAfter(sessionID string, afterID int64) ([]model.ChatMessage, error) {
 	rows, err := store.ReadDB().Query(
-		"SELECT id, role, content, files, backend, streaming, created_at, indexed, agent_id, injected FROM chat_history WHERE session_id = ? AND streaming = 0 AND id > ? ORDER BY id ASC",
+		"SELECT id, role, content, files, backend, streaming, created_at, indexed, agent_id, injected, source FROM chat_history WHERE session_id = ? AND streaming = 0 AND id > ? ORDER BY id ASC",
 		sessionID, afterID,
 	)
 	if err != nil {
@@ -514,7 +514,7 @@ func GetMessagesBySessionIDRawAfter(sessionID string, afterID int64) ([]model.Ch
 		var streaming int
 		var indexed int
 		var injected int
-		if err := rows.Scan(&msg.ID, &msg.Role, &msg.Content, &filesJSON, &msg.Backend, &streaming, &msg.CreatedAt, &indexed, &msg.AgentID, &injected); err != nil {
+		if err := rows.Scan(&msg.ID, &msg.Role, &msg.Content, &filesJSON, &msg.Backend, &streaming, &msg.CreatedAt, &indexed, &msg.AgentID, &injected, &msg.Source); err != nil {
 			return nil, err
 		}
 		msg.Streaming = streaming != 0
@@ -953,7 +953,7 @@ func UpdateChatQuoteNote(sessionID string, messageID int64, quoteID, note string
 // It returns the LastInsertId (msgID) and whether this call wrote the session's
 // local title (titled), so the caller can schedule the AI rename for exactly the
 // message that earned the title. The caller owns Commit/Rollback.
-func insertChatMessageTx(tx *sql.Tx, projectID int64, backend, sessionID, role, content string, files []model.FileEntry, streamingInt int, fallbackTitle, agentID string, injected bool) (int64, bool, error) {
+func insertChatMessageTx(tx *sql.Tx, projectID int64, backend, sessionID, role, content string, files []model.FileEntry, streamingInt int, fallbackTitle, agentID string, injected bool, source ...string) (int64, bool, error) {
 	var filesJSON string
 	if len(files) > 0 {
 		data, _ := json.Marshal(files)
@@ -964,9 +964,15 @@ func insertChatMessageTx(tx *sql.Tx, projectID int64, backend, sessionID, role, 
 	if injected {
 		injectedInt = 1
 	}
+	// Variadic for the same reason as AddQueuedMessage: only the in-chat
+	// scheduled path tags its message, every other caller leaves it empty.
+	msgSource := ""
+	if len(source) > 0 {
+		msgSource = source[0]
+	}
 	result, txErr := tx.Exec(
-		"INSERT INTO chat_history (project_id, backend, session_id, role, content, files, streaming, indexed, agent_id, injected) VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?)",
-		projectID, backend, sessionID, role, content, filesJSON, streamingInt, agentID, injectedInt,
+		"INSERT INTO chat_history (project_id, backend, session_id, role, content, files, streaming, indexed, agent_id, injected, source) VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?)",
+		projectID, backend, sessionID, role, content, filesJSON, streamingInt, agentID, injectedInt, msgSource,
 	)
 	if txErr != nil {
 		return 0, false, txErr
@@ -2463,7 +2469,17 @@ func ArchiveSession(projectPath, backend, sessionID string) error {
 		return idErr
 	}
 	_, err := store.WriteExec("UPDATE chat_sessions SET archived = 1, updated_at = CURRENT_TIMESTAMP WHERE project_id = ? AND id = ?", projectID, sessionID)
-	return err
+	if err != nil {
+		return err
+	}
+	// An archived conversation cannot accept new messages, so its waiting timed
+	// messages are cancelled now rather than discovered at delivery time — the
+	// user is told immediately, and un-archiving does not resurrect them.
+	if cancelErr := CancelPendingScheduledMessages(sessionID, ScheduledReasonSessionArchived); cancelErr != nil {
+		slog.Warn("archive: failed to cancel scheduled messages",
+			slog.String("session", sessionID), slog.String("error", cancelErr.Error()))
+	}
+	return nil
 }
 
 // GetSessionCount returns the number of chat sessions for a given project.
@@ -3899,7 +3915,19 @@ func HardDeleteSession(sessionID string) error {
 	_, _ = tx.Exec("DELETE FROM summaries WHERE target_type = 'chat_message' AND target_id IN (SELECT id FROM chat_history WHERE session_id = ?)", sessionID)
 	_, _ = tx.Exec("DELETE FROM tts_summaries WHERE message_id IN (SELECT id FROM chat_history WHERE session_id = ?)", sessionID)
 	_, _ = tx.Exec("DELETE FROM chat_history WHERE session_id = ?", sessionID)
-	_, _ = tx.Exec("DELETE FROM task_executions WHERE session_id = ?", sessionID)
+	// A task bound to this conversation ("in-chat" mode) must not keep a
+	// dangling binding: clear it so the next run falls back to the standalone
+	// behavior (one new session) instead of failing on every tick.
+	_, _ = tx.Exec("UPDATE scheduled_tasks SET target_session_id = '' WHERE target_session_id = ?", sessionID)
+	// Execution history belongs to the TASK, not to the conversation: detach the
+	// rows instead of deleting them, so a task's run log does not silently lose
+	// an entry every time a bound conversation is removed. The rows carry no
+	// message content (the detail view joins chat_history, which is gone), so
+	// this keeps the log without keeping the conversation's data.
+	_, _ = tx.Exec("UPDATE task_executions SET session_id = '' WHERE session_id = ?", sessionID)
+	// Future-dated messages for a conversation that no longer exists would only
+	// fail at delivery time; drop them with the session.
+	_, _ = tx.Exec("DELETE FROM scheduled_messages WHERE session_id = ?", sessionID)
 	// Revoke the conversation share link: the frozen snapshot is a copy of the
 	// messages being deleted, so leaving it readable would defeat the deletion.
 	// (Archived sessions keep their share — their messages survive.)

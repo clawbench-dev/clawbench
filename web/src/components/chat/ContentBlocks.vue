@@ -27,6 +27,7 @@
           <span class="error-text">{{ getWarningText(w) }}</span>
           <span v-if="errorSourceLabel(w)" class="error-source-chip" :class="'src-' + (w.error_source || '')">{{ errorSourceLabel(w) }}</span>
           <LoginCommandButton v-if="w.login_cmd" :command="w.login_cmd" />
+          <LoginQRButton v-if="w.login_qr && w.backend && !readOnly" :backend="w.backend" />
           <!-- 只读宿主（公开会话分享页 / btw 抽屉）不绑定 reset-session，渲染出来就是个死按钮 -->
           <button v-else-if="isResetableReason(w.reason) && !isGroupSession && !readOnly" class="warning-reset-btn" @click.stop="$emit('reset-session', { reason: w.reason })">
             {{ t('chat.contentBlocks.resetSession') }}
@@ -38,6 +39,7 @@
           <span class="error-text">{{ getWarningText(w) }}</span>
           <span v-if="errorSourceLabel(w)" class="error-source-chip" :class="'src-' + (w.error_source || '')">{{ errorSourceLabel(w) }}</span>
           <LoginCommandButton v-if="w.login_cmd" :command="w.login_cmd" />
+          <LoginQRButton v-if="w.login_qr && w.backend && !readOnly" :backend="w.backend" />
           <!-- 只读宿主（公开会话分享页 / btw 抽屉）不绑定 reset-session，渲染出来就是个死按钮 -->
           <button v-else-if="isResetableReason(w.reason) && !isGroupSession && !readOnly" class="warning-reset-btn" @click.stop="$emit('reset-session', { reason: w.reason })">
             {{ t('chat.contentBlocks.resetSession') }}
@@ -53,6 +55,7 @@
             {{ t('chat.contentBlocks.continue') }}
           </button>
           <LoginCommandButton v-if="w.login_cmd" :command="w.login_cmd" />
+          <LoginQRButton v-if="w.login_qr && w.backend && !readOnly" :backend="w.backend" />
           <!-- 只读宿主（公开会话分享页 / btw 抽屉）不绑定 reset-session，渲染出来就是个死按钮 -->
           <button v-else-if="isResetableReason(w.reason) && !isGroupSession && !readOnly" class="warning-reset-btn" @click.stop="$emit('reset-session', { reason: w.reason })">
             {{ t('chat.contentBlocks.resetSession') }}
@@ -556,6 +559,7 @@
         <span class="error-text">{{ getWarningText(block) }}</span>
         <span v-if="errorSourceLabel(block)" class="error-source-chip" :class="'src-' + (block.error_source || '')">{{ errorSourceLabel(block) }}</span>
         <LoginCommandButton v-if="block.login_cmd" :command="block.login_cmd" />
+        <LoginQRButton v-if="block.login_qr && block.backend && !readOnly" :backend="block.backend" />
         <!-- 同上：只读宿主没有 reset-session 监听者，按钮必须一起藏掉 -->
         <button v-else-if="isResetableReason(block.reason) && !isGroupSession && !readOnly" class="warning-reset-btn" @click.stop="$emit('reset-session', { reason: block.reason })">
           {{ t('chat.contentBlocks.resetSession') }}
@@ -567,6 +571,7 @@
         <span class="error-text">{{ getWarningText(block) }}</span>
         <span v-if="errorSourceLabel(block)" class="error-source-chip" :class="'src-' + (block.error_source || '')">{{ errorSourceLabel(block) }}</span>
         <LoginCommandButton v-if="block.login_cmd" :command="block.login_cmd" />
+        <LoginQRButton v-if="block.login_qr && block.backend && !readOnly" :backend="block.backend" />
         <!-- 同上：只读宿主没有 reset-session 监听者，按钮必须一起藏掉 -->
         <button v-else-if="isResetableReason(block.reason) && !isGroupSession && !readOnly" class="warning-reset-btn" @click.stop="$emit('reset-session', { reason: block.reason })">
           {{ t('chat.contentBlocks.resetSession') }}
@@ -581,6 +586,7 @@
           {{ t('chat.contentBlocks.continue') }}
         </button>
         <LoginCommandButton v-if="block.login_cmd" :command="block.login_cmd" />
+        <LoginQRButton v-if="block.login_qr && block.backend && !readOnly" :backend="block.backend" />
         <!-- 同上：只读宿主没有 reset-session 监听者，按钮必须一起藏掉 -->
         <button v-else-if="isResetableReason(block.reason) && !isGroupSession && !readOnly" class="warning-reset-btn" @click.stop="$emit('reset-session', { reason: block.reason })">
           {{ t('chat.contentBlocks.resetSession') }}
@@ -683,6 +689,7 @@ import { Brain, ChevronDown, ChevronUp, AlertCircle, AlertTriangle, XCircle, Che
 import RichTextBlock from '@/components/chat/RichTextBlock.vue'
 import TaskChatCard from '@/components/chat/TaskChatCard.vue'
 import LoginCommandButton from '@/components/chat/LoginCommandButton.vue'
+import LoginQRButton from '@/components/chat/LoginQRButton.vue'
 import LoadingIndicator from '@/components/common/LoadingIndicator.vue'
 import RollingText from '@/components/common/RollingText.vue'
 import { renderMarkdownHtml, renderMermaidInElement } from '@/composables/useMarkdownRenderer.ts'
@@ -3088,6 +3095,10 @@ onUnmounted(() => {
 
 .chat-error-card {
   display: flex;
+  /* On a phone the text, the source chip and two buttons cannot share one row:
+     the buttons refuse to shrink, so the text used to collapse to a one-character
+     column. Wrapping puts the text on its own row and the actions below it. */
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--space-3);
   padding: var(--space-3) var(--space-5);
@@ -3102,6 +3113,11 @@ onUnmounted(() => {
 }
 
 .chat-error-card .error-text {
+  /* 12em is the point where a readable line no longer fits beside the actions;
+     below it the text takes the whole row instead of shrinking to nothing. */
+  flex: 1 1 12em;
+  min-width: 0;
+  overflow-wrap: anywhere;
   font-size: var(--font-size-sm);
   font-weight: var(--font-weight-medium);
   color: var(--color-red, #dc2626);
@@ -3122,6 +3138,7 @@ onUnmounted(() => {
 
 .chat-warning-card {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--space-3);
   padding: var(--space-3) var(--space-5);
@@ -3136,6 +3153,8 @@ onUnmounted(() => {
 }
 
 .chat-warning-card .warning-text {
+  flex: 1 1 12em;
+  min-width: 0;
   font-size: var(--font-size-sm);
   font-weight: var(--font-weight-medium);
   color: var(--color-yellow, #d97706);

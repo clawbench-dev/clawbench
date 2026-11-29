@@ -641,7 +641,14 @@ type StreamEvent struct {
 	// (e.g. "cmdc login"). Set only on ReasonAuthRequired, so the client can
 	// offer a "copy the command" action instead of making the user retype it
 	// out of the prose message. Empty when the backend declares no LoginCmd.
-	LoginCmd       string
+	LoginCmd string
+	// Backend is the agent's backend id (e.g. "doubao"). Carried on the
+	// auth_required event so the client can act on the backend's own sign-in
+	// flow without knowing which agent produced the error.
+	Backend string
+	// LoginQR is true when that backend also declares an in-app QR sign-in
+	// (BackendSpec.QRLoginCmd). Only set together with LoginCmd.
+	LoginQR        bool
 	Meta           *Metadata              // Metadata (Type=metadata)
 	Error          string                 // Error message (Type=error)
 	Tool           *ToolCall              // Tool call info (Type=tool_use, Type=tool_result)
@@ -862,6 +869,10 @@ type UserMessageData struct {
 	// merge-only injection (claude/codex), which the frontend annotates with a
 	// "回复已并入上一轮" hint. Mirrors chat_history.injected.
 	Injected bool `json:"injected,omitempty"`
+	// Source names a non-user producer: "scheduled" for a task run posted into
+	// this conversation ("in-chat" mode). Empty when the user typed it here.
+	// Mirrors chat_history.source so the bubble can say where it came from.
+	Source string `json:"source,omitempty"`
 }
 
 // SystemMessageData carries a role='system' timeline event (a membership change)
@@ -888,6 +899,10 @@ type QueueAddedData struct {
 	Text           string            `json:"text"`
 	Files          []model.FileEntry `json:"files,omitempty"`
 	SenderClientID string            `json:"senderClientId,omitempty"`
+	// Source mirrors chat_history.source: "scheduled" when a task queued this
+	// message into the conversation. The pending bubble can then say where it
+	// came from before it is materialized.
+	Source string `json:"source,omitempty"`
 }
 
 // AIBackend defines the interface for AI backend implementations

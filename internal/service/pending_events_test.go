@@ -384,6 +384,9 @@ func TestIsNotifiableEvent(t *testing.T) {
 		{"session_update", map[string]any{"status": "permission_pending"}, true}, // session_update + permission_pending via map
 		{"session_update", 42, false},                                            // non-matching type
 		{"session_update", "some_string", false},                                 // string type
+		// App notifications carry no status; every one of them is notifiable.
+		{"app_notification", map[string]any{"title": "t"}, true},
+		{"app_notification", nil, true},
 	}
 	for _, tt := range tests {
 		got := IsNotifiableEvent(tt.event, tt.data)
@@ -1065,6 +1068,7 @@ CREATE TABLE IF NOT EXISTS chat_sessions (
 			backend TEXT NOT NULL DEFAULT 'claude',
 			agent_id TEXT DEFAULT '',
 			injected INTEGER NOT NULL DEFAULT 0,
+	source TEXT NOT NULL DEFAULT '',
 			streaming INTEGER NOT NULL DEFAULT 0,
 			created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
 			completed_at DATETIME
@@ -1075,6 +1079,7 @@ CREATE TABLE IF NOT EXISTS chat_sessions (
 			session_id TEXT NOT NULL,
 			status TEXT NOT NULL DEFAULT 'running',
 			read_at DATETIME,
+			message_id INTEGER NOT NULL DEFAULT 0,
 			created_at DATETIME DEFAULT CURRENT_TIMESTAMP
 		);
 	`)

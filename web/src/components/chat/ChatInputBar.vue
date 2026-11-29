@@ -174,6 +174,19 @@
             <Paperclip :size="15" />
           </button>
         </div>
+        <!-- Schedule send: next to the paperclip, where DingTalk puts it. It
+             needs content to schedule, so it stays disabled while the box is
+             empty instead of opening a picker that cannot do anything. -->
+        <button
+          class="chat-schedule-btn"
+          ref="scheduleBtnRef"
+          type="button"
+          :disabled="inputDisabled || !hasInputContent"
+          :title="t('chat.schedule.buttonHint')"
+          @click.stop="showScheduleMenu = !showScheduleMenu"
+        >
+          <Clock :size="15" />
+        </button>
         <textarea class="chat-textarea"
           :key="inputEpoch"
           ref="textareaRef"
@@ -249,6 +262,12 @@
           <Settings :size="14" /> {{ t('chat.quickSend.edit') }}
         </button>
       </PopupMenu>
+      <!-- Schedule-send picker. Anchored to the clock button in the input row. -->
+      <ScheduleSendPopover
+        v-model:show="showScheduleMenu"
+        :target-element="scheduleBtnRef"
+        @confirm="handleScheduleConfirm"
+      />
       <!-- Session settings drawer -->
       <SessionDrawer
         :open="settingsDrawer.effectiveOpen.value"
@@ -379,7 +398,7 @@
 import { ref, computed, nextTick, watch, onBeforeUnmount, onMounted, defineAsyncComponent } from 'vue'
 import { pendingChatInput as pendingChatInputRef, consumePendingChatInput } from '@/utils/chatInputInjection'
 import { useI18n } from 'vue-i18n'
-import { List, Plus, Search, Archive, Volume2, Paperclip, Inbox, Send, Square, Zap, Activity, MessagesSquare, Sparkles, ArrowRightLeft, Settings, TextCursorInput, MessageSquareShare, Check, Users, Navigation, ShieldAlert, Mic, MessageCircleMore, AudioLines, Timer } from 'lucide-vue-next'
+import { List, Plus, Search, Archive, Volume2, Paperclip, Inbox, Send, Square, Zap, Activity, MessagesSquare, Sparkles, ArrowRightLeft, Settings, TextCursorInput, MessageSquareShare, Check, Users, Navigation, ShieldAlert, Mic, MessageCircleMore, AudioLines, Timer, Clock } from 'lucide-vue-next'
 import { computeRecentReferencedFiles, isImeCompositionEvent } from '@/utils/chatInputUtils.ts'
 import { measureCaretVisualRows } from '@/utils/textareaVisualRows.ts'
 import { fuzzyMatch, parseAtQuery, parseHashQuery, parseSlashQuery, buildFileCandidates } from '@/utils/completionMatch.ts'
@@ -407,6 +426,7 @@ const QuickSendDrawer = defineAsyncComponent(
   buildAsyncComponentOptions({ loader: () => import('@/components/chat/QuickSendDrawer.vue') }),
 )
 import SessionDrawer from '@/components/chat/SessionDrawer.vue'
+import ScheduleSendPopover from '@/components/chat/ScheduleSendPopover.vue'
 import { createStopButtonMachine } from '@/utils/stopButtonMachine.ts'
 import { useDialog } from '@/composables/useDialog.ts'
 import { useQuickSend } from '@/composables/useQuickSend'
@@ -786,6 +806,7 @@ watch(() => props.freeDialogTranscript, () => {
 
 const emit = defineEmits([
   'send',
+  'schedule-send',
   'btw',
   'cancel',
   'stop-member',
@@ -1068,6 +1089,16 @@ const attachDrawerRef = ref(null)
 const attachMenuRef = ref(null) // kept for ref stability, no longer used for PopupMenu
 const showQuickMenu = ref(false)
 const sendBtnRef = ref(null)
+// Schedule-send: the picker is anchored to the clock button and hands the
+// chosen instant up to the panel, which owns the attachment/mention assembly
+// and the request (exactly like `send`).
+const showScheduleMenu = ref(false)
+const scheduleBtnRef = ref(null)
+
+function handleScheduleConfirm(sendAtISO) {
+  showScheduleMenu.value = false
+  emit('schedule-send', sendAtISO)
+}
 
 function openSettingsDrawer(tab) {
   settingsDrawerInitialTab.value = tab
@@ -2392,7 +2423,8 @@ function handleSwitchConfigOption(payload) {
 
 // Menu mutual exclusion: opening one closes the others
 watch(() => attachDrawer.isOpen.value, (v) => { if (v) { showQuickMenu.value = false; settingsDrawer.close(); closeCompletionMenus(); usageDrawer.close() } })
-watch(showQuickMenu, (v) => { if (v) { attachDrawer.close(); settingsDrawer.close(); closeCompletionMenus(); usageDrawer.close() } })
+watch(showQuickMenu, (v) => { if (v) { attachDrawer.close(); settingsDrawer.close(); closeCompletionMenus(); usageDrawer.close(); showScheduleMenu.value = false } })
+watch(showScheduleMenu, (v) => { if (v) { showQuickMenu.value = false; attachDrawer.close(); settingsDrawer.close(); closeCompletionMenus(); usageDrawer.close() } })
 watch(() => settingsDrawer.isOpen.value, (v) => { if (v) { attachDrawer.close(); showQuickMenu.value = false; closeCompletionMenus(); usageDrawer.close() } })
 watch(showCommandMenu, (v) => { if (v) { attachDrawer.close(); showQuickMenu.value = false; settingsDrawer.close(); usageDrawer.close(); fileMenu.close(); skillMenu.close() } })
 watch(showFileMenu, (v) => { if (v) { attachDrawer.close(); showQuickMenu.value = false; settingsDrawer.close(); usageDrawer.close(); commandMenu.close(); skillMenu.close() } })
@@ -2950,6 +2982,38 @@ defineExpose({
 }
 
 .chat-attach-btn:disabled {
+  opacity: var(--opacity-muted);
+  cursor: not-allowed;
+}
+
+/* Schedule button — same square box and resting tone as the paperclip it sits
+   next to, so the two read as one quiet group before the textarea. Disabled
+   (not hidden) while the box is empty: a control that appears and disappears
+   as you type makes the row jump. */
+.chat-schedule-btn {
+  background: none;
+  border: none;
+  cursor: pointer;
+  color: var(--text-muted);
+  width: calc(26 * var(--dp));
+  height: calc(26 * var(--dp));
+  padding: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--radius-xs);
+  transition: color var(--duration-base), background var(--duration-base);
+  flex-shrink: 0;
+}
+
+@media (hover: hover) {
+  .chat-schedule-btn:hover:not(:disabled) {
+    color: var(--accent-color, #0066cc);
+    background: var(--bg-tertiary, #f0f0f0);
+  }
+}
+
+.chat-schedule-btn:disabled {
   opacity: var(--opacity-muted);
   cursor: not-allowed;
 }

@@ -74,6 +74,12 @@ func IsNotifiableEvent(event string, data any) bool {
 	if event == MailEventType {
 		return true
 	}
+	// An app-written notification carries no status either: the app calls the
+	// platform only when it wants to tell the user something, so every one of
+	// them is a notification.
+	if event == AppNotificationEventType {
+		return true
+	}
 	// A user message carries no status but is always notifiable: it is what an
 	// offline client must replay to show what was asked.
 	if isUserMessageEvent(data) {

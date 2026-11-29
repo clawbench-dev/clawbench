@@ -97,6 +97,10 @@ export function assemblePluginModules(modules: PluginModuleMap): AssembledPlugin
   // `chat` is excluded by the type guard: it has no manifest (`order`,
   // description, group, closable) because it is the right-hand pane, not a
   // left-dock entry.
+  // `dockTab: false` marks a backend-only feature. It KEEPS its descriptor
+  // (the feature manager renders a row from it, and the row is how its switch
+  // is reached) but must not appear as a tab — so it is filtered further down,
+  // where the left column's own list is built, not here.
   const dockPlugins = (Object.keys(runtime) as TabId[])
     .map((id) => runtime[id])
     .filter(
@@ -113,7 +117,11 @@ export function assemblePluginModules(modules: PluginModuleMap): AssembledPlugin
       return diff !== 0 ? diff : a.id < b.id ? -1 : a.id > b.id ? 1 : 0
     })
 
-  const dockIds: DockTabId[] = dockPlugins.map((p) => p.id)
+  // The dock-tab id set is the left column's vocabulary: a backend-only feature
+  // must not be a valid tab id, or `switchLeftTab` would accept it and then have
+  // nothing to render. Its DESCRIPTOR still ships (see `assembled`), because the
+  // feature manager draws its switch row from it.
+  const dockIds: DockTabId[] = dockPlugins.filter((p) => p.dockTab !== false).map((p) => p.id)
 
   const tabs: (DockTabDescriptor & { icon: Component })[] = []
   for (const plugin of dockPlugins) {
@@ -128,6 +136,7 @@ export function assemblePluginModules(modules: PluginModuleMap): AssembledPlugin
       capability: plugin.capability,
       settingsCategory: plugin.settingsCategory,
       icon: plugin.icon,
+      ...(plugin.dockTab === false ? { dockTab: false } : {}),
     })
   }
 
@@ -147,19 +156,52 @@ installDockTabIds(defaultOrder)
 // plugin that fails to assemble simply vanishes from this list.
 appLog.i(TAG, `installed ${defaultOrder.length} dock tabs: ${defaultOrder.join(', ')}`)
 
-/** Every left-dock tab, in default order, with its manifest resolved. */
-export const DOCK_TABS: readonly DockTabDescriptor[] = assembled
+/**
+ * Every plugin that owns a left-dock tab, in default order.
+ *
+ * This is the ONE list the rail, the overflow menu and the order list read, so
+ * a backend-only feature (`dockTab: false`) can never be rendered as a tab in
+ * one place and missing from another.
+ */
+export const DOCK_TABS: readonly DockTabDescriptor[] = assembled.filter((t) => !isBackendOnly(t))
 
-/** Manifest + static icon, in default order. */
-export const DOCK_TABS_WITH_ICONS: readonly (DockTabDescriptor & { icon: Component })[] = assembled
+/** Manifest + static icon, in default order (left-dock tabs only). */
+export const DOCK_TABS_WITH_ICONS: readonly (DockTabDescriptor & { icon: Component })[] = assembled.filter(
+  (t) => !isBackendOnly(t),
+)
 
-/** Descriptor lookup by id. */
+/**
+ * Descriptor lookup by id, INCLUDING backend-only features.
+ *
+ * The feature manager renders one row per descriptor — including the ones with
+ * no tab, because that row is the only place their master switch can be
+ * reached. `DOCK_TABS` above is what a tab list should use.
+ */
 export const DOCK_TAB_BY_ID: ReadonlyMap<DockTabId, DockTabDescriptor> = new Map(
   assembled.map((t) => [t.id, t]),
 )
 
-/** Tabs whose switch writes a server master switch. */
-export const DOCK_FEATURE_TABS: readonly DockTabId[] = assembled
+/**
+ * Plugins that have a master switch and a settings page but NO left-dock tab,
+ * in default order.
+ *
+ * The feature manager appends these after the tabs: they are feature switches
+ * like any other (so they belong in 功能编排), but they are not part of `order`
+ * — that list only holds tabs.
+ */
+export const DOCK_BACKEND_ONLY_TABS: readonly DockTabDescriptor[] = assembled.filter(isBackendOnly)
+
+/** True for a plugin that declares no left-dock tab (`dockTab: false`). */
+function isBackendOnly(t: DockTabDescriptor): boolean {
+  return t.dockTab === false
+}
+
+/**
+ * Every plugin whose switch writes a server master switch — tabs AND
+ * backend-only features alike. The name says "plugins", not "tabs": a feature
+ * need not own a left-dock entry to own a switch (WebDAV is the first).
+ */
+export const DOCK_FEATURE_PLUGINS: readonly DockTabId[] = assembled
   .filter((t) => t.feature)
   .map((t) => t.id)
 
@@ -200,8 +242,23 @@ export interface DockSettingsPageEntry {
  * This is what lets the settings index and the category dispatcher stop naming
  * plugins: adding a page means declaring `settingsPage` in `plugin.ts`, not
  * editing `SettingsIndex.vue` / `SettingsCategory.vue`.
+ *
+ * Derived from the REGISTRY, not from the dock list: a backend-only feature
+ * (`dockTab: false`) contributes no tab but does contribute a settings page —
+ * it is the only place its own settings can live. Reading the dock list here
+ * would silently hide WebDAV's page.
  */
-export const DOCK_SETTINGS_PAGES: readonly DockSettingsPageEntry[] = assembled.flatMap((tab) => {
+export const DOCK_SETTINGS_PAGES: readonly DockSettingsPageEntry[] = (
+  // Ordered by the plugin's own `order`, so a backend-only feature lands where
+  // its manifest says instead of at the end. `RUNTIME`'s key order is the glob's
+  // (filesystem) order — deriving the settings index from it would make the rows
+  // reshuffle whenever a file is renamed.
+  assembled.sort((a, b) => {
+    const oa = (RUNTIME[a.id] as Partial<DockTabPluginManifest> | undefined)?.order ?? 0
+    const ob = (RUNTIME[b.id] as Partial<DockTabPluginManifest> | undefined)?.order ?? 0
+    return oa !== ob ? oa - ob : a.id < b.id ? -1 : a.id > b.id ? 1 : 0
+  })
+).flatMap((tab) => {
   const plugin = RUNTIME[tab.id] as DockPluginWithManifest | undefined
   if (!plugin || !plugin.settingsPage) return []
   const page = plugin.settingsPage
@@ -292,6 +349,18 @@ const SETTINGS_CATEGORY_OWNER: ReadonlyMap<string, DockTabId> = new Map(
 export function dockCategoryTitleKey(categoryId: string): string | undefined {
   const id = SETTINGS_CATEGORY_OWNER.get(categoryId)
   return id ? dockTabTitleKey(id) : undefined
+}
+
+/**
+ * The dock entry that owns a settings category, or `undefined` for a page that
+ * is not a dock feature at all (appearance, providers, the agent settings).
+ *
+ * Used by the settings home page to apply the SAME visibility rule the left
+ * column does: a feature the user hid there must not keep an entry here, or the
+ * settings page becomes the back door to an entry they switched off.
+ */
+export function dockIdForSettingsCategory(categoryId: string): DockTabId | undefined {
+  return SETTINGS_CATEGORY_OWNER.get(categoryId)
 }
 
 /** True when the plugin is usable now; plugins without a check are usable. */

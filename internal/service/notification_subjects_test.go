@@ -26,6 +26,7 @@ func TestNotificationSubjects_EveryKindRegisteredOnce(t *testing.T) {
 		NotificationKindUsage,
 		NotificationKindMeeting,
 		NotificationKindMail,
+		NotificationKindApp,
 	}
 
 	seen := map[string]bool{}
@@ -46,7 +47,7 @@ func TestNotificationSubjects_EveryKindRegisteredOnce(t *testing.T) {
 // Forge items live upstream and a usage threshold is an aggregate, so neither
 // may acquire a probe by accident.
 func TestNotificationSubjects_SourceDeclaration(t *testing.T) {
-	for _, kind := range []string{NotificationKindForge, NotificationKindUsage} {
+	for _, kind := range []string{NotificationKindForge, NotificationKindUsage, NotificationKindApp} {
 		spec, ok := notificationSubjectFor(kind)
 		assert.True(t, ok, "%q must be registered", kind)
 		assert.False(t, spec.hasSource(), "%q must declare no local source", kind)

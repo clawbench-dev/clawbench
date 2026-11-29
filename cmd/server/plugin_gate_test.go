@@ -88,6 +88,8 @@ func switchOff(t *testing.T, id string) {
 		model.TasksEnabled = false
 	case "terminal":
 		model.ConfigInstance.Terminal.Enabled = false
+	case "webdav":
+		model.ConfigInstance.WebDAV.Enabled = false
 	default:
 		t.Fatalf("plugin %q has an Enabled func but no switch here — add it to switchOff", id)
 	}

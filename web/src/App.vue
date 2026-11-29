@@ -70,6 +70,19 @@
               :suppress-badge="leftTab === tab"
               @click="handleWideDockTabClick(tab)"
             />
+            <!-- 运行期装进来的应用，排在编译期页签之后。它们是数据不是代码，
+                 所以不参与排序/预设/开关那一套——那套的管理器只认识插件。 -->
+            <HostAppTabButton
+              v-for="app in dockHostAppEntries"
+              :key="hostAppTabId(app.id)"
+              :tab="hostAppTabId(app.id)"
+              :title="app.name"
+              :icon="app.icon"
+              variant="wide"
+              :active="leftTab === hostAppTabId(app.id) && !leftCollapsed"
+              :bad="hostAppBadReason(app)"
+              @click="handleHostAppTabClick(app.id)"
+            />
           </div>
         </div>
 
@@ -245,6 +258,23 @@
                     :active="panelIsActive(tab)"
                     :host="dockPanelHost"
                     :extras="dockPanelExtras"
+                  />
+                </TabPanel>
+
+                <!-- 运行期应用：一个应用一个 iframe，沙箱里没有 allow-same-origin。
+                     坏的也建面板：它显示坏在哪，而不是让入口点下去没反应。 -->
+                <TabPanel
+                  v-for="app in dockHostAppEntries"
+                  :key="hostAppTabId(app.id)"
+                  :tabId="hostAppTabId(app.id)"
+                  :activeTab="leftPanelActive"
+                  :noHeader="true"
+                >
+                  <HostAppFrame
+                    :app="app"
+                    :active="panelIsActive(hostAppTabId(app.id))"
+                    @inject-chat="onHostAppInjectChat"
+                    @runtime-changed="loadHostApps"
                   />
                 </TabPanel>
               </div>
@@ -532,23 +562,45 @@
             />
             <!-- Left-column tabs: ONE ordered list, same source as the wide
                  dock. The overflow split only decides how many of them fit
-                 inline; it never reorders them. -->
-            <DockTabButton
-              v-for="tab in inlineOverflowTabs"
-              :key="tab"
-              :tab="tab"
-              variant="inline"
-              :active="activeTab === tab"
-              @click="handleInlineOverflowClick(tab)"
-            />
+                 inline; it never reorders them. Host apps are part of the same
+                 list now, so they get promoted into the overflow menu instead
+                 of overflowing the bar. -->
+            <template v-for="entry in inlineOverflowEntries" :key="entry.tab">
+              <HostAppTabButton
+                v-if="entry.app"
+                :tab="entry.tab"
+                :title="entry.app.name"
+                :icon="entry.app.icon"
+                variant="inline"
+                :active="activeTab === entry.tab"
+                :bad="hostAppBadReason(entry.app)"
+                @click="handleInlineOverflowClick(entry.tab)"
+              />
+              <DockTabButton
+                v-else
+                :tab="entry.tab"
+                variant="inline"
+                :active="activeTab === entry.tab"
+                @click="handleInlineOverflowClick(entry.tab)"
+              />
+            </template>
             <!-- Single remaining popup item shown directly (no overflow menu) -->
-            <DockTabButton
-              v-if="singleDirectTab"
-              :key="'single-' + singleDirectTab"
-              :tab="singleDirectTab"
+            <HostAppTabButton
+              v-if="singleDirectEntry?.app"
+              :tab="singleDirectEntry.tab"
+              :title="singleDirectEntry.app.name"
+              :icon="singleDirectEntry.app.icon"
               variant="inline"
-              :active="activeTab === singleDirectTab"
-              @click="handleInlineOverflowClick(singleDirectTab)"
+              :active="activeTab === singleDirectEntry.tab"
+              :bad="hostAppBadReason(singleDirectEntry.app)"
+              @click="handleInlineOverflowClick(singleDirectEntry.tab)"
+            />
+            <DockTabButton
+              v-else-if="singleDirectEntry"
+              :tab="singleDirectEntry.tab"
+              variant="inline"
+              :active="activeTab === singleDirectEntry.tab"
+              @click="handleInlineOverflowClick(singleDirectEntry.tab)"
             />
             <!-- Overflow button (popup has >1 items) -->
             <div v-if="showOverflowButton" class="dock-overflow-wrapper">
@@ -574,14 +626,25 @@
     <Teleport to="body">
       <Transition name="dock-popup">
         <div v-if="overflowMenuOpen" class="dock-overflow-popup" :style="overflowPopupStyle" @keydown.escape="overflowMenuOpen = false">
-          <DockTabButton
-            v-for="tab in popupOverflowTabs"
-            :key="tab"
-            :tab="tab"
-            variant="popup"
-            :active="activeTab === tab"
-            @click="handleOverflowSelect(tab)"
-          />
+          <template v-for="entry in popupOverflowEntries" :key="entry.tab">
+            <HostAppTabButton
+              v-if="entry.app"
+              :tab="entry.tab"
+              :title="entry.app.name"
+              :icon="entry.app.icon"
+              variant="popup"
+              :active="activeTab === entry.tab"
+              :bad="hostAppBadReason(entry.app)"
+              @click="handleOverflowSelect(entry.tab)"
+            />
+            <DockTabButton
+              v-else
+              :tab="entry.tab"
+              variant="popup"
+              :active="activeTab === entry.tab"
+              @click="handleOverflowSelect(entry.tab)"
+            />
+          </template>
         </div>
       </Transition>
     </Teleport>
@@ -758,8 +821,9 @@ import { setPendingForgeTarget, clearPendingForgeTarget, forgeTargetFromDetail }
 import type { ForgeTarget } from './composables/useForgeNavigation.ts'
 import { forgeTargetItemKey } from './composables/useForge.ts'
 import { useFileUpload } from './composables/useFileUpload.ts'
+import { injectChatInput } from './utils/chatInputInjection'
 import { readAttachDragData, hasAttachDragData, attachDragTargets } from './utils/attachDrag'
-import { readQuoteDragData, hasQuoteDragData } from './utils/quoteDrag'
+import { readQuoteDragData, hasQuoteDragData, type QuoteDragPayload } from './utils/quoteDrag'
 // Side-effect import: registers the hydrators that fill in a dragged quote's
 // content (a meeting token / a mail id carries no text). Must load before any
 // drop can happen — importing it here, at the app's root, is what guarantees
@@ -807,6 +871,17 @@ import type {
   DockPanelHostExtras as DockPanelHostExtrasContext,
 } from './composables/dockPluginTypes'
 import DockTabButton from './components/dock/DockTabButton.vue'
+import HostAppTabButton from './components/dock/HostAppTabButton.vue'
+import HostAppFrame from './components/dock/HostAppFrame.vue'
+import {
+  hostAppIdFromTabId,
+  hostAppTabId,
+  isHostAppHidden,
+  loadHostApps,
+  resetHostApps,
+  useHostApps,
+  type HostApp,
+} from './composables/useHostApps'
 import 'highlight.js/styles/github.css'
 import 'highlight.js/styles/github-dark.css'
 import './assets/hljs-light-override.css'
@@ -929,6 +1004,10 @@ async function hotSwitchProject(newProjectPath: string, pendingSessionId?: strin
   resetTaskTabState()
   resetTabDrawerState()
   resetAllCrudLists()
+  // The app list is project-scoped on the server (a bad app holds the project's
+  // id). Keeping it across a switch leaves the previous project's entries in the
+  // dock until the new fetch lands — and if that fetch fails, forever.
+  resetHostApps()
   completionPopover.reset()
   // Drop the live staged input now that it is snapshotted (see above).
   leaveInputDraft(leavingSessionId)
@@ -982,6 +1061,10 @@ async function hotSwitchProject(newProjectPath: string, pendingSessionId?: strin
   switchingProject.value = false
 
   // ── Phase 6: Background data loading — all independent, fully parallel, non-blocking ──
+  // The app list is project-scoped and was cleared in Phase 3: fetch the NEW
+  // project's list here, not only at startup, or the dock stays empty after a
+  // switch. Not awaited — a slow/failing fetch must not delay the landing.
+  void loadHostApps()
   // Pass the cross-project target so identity resolves to the session the user
   // actually clicked. Without it, initSessionFromAPI() resolves the project's
   // remembered/most-recent session and Phase 7 then switches away from it —
@@ -1128,37 +1211,108 @@ const panelIsActive = (tabId: string) =>
 // gets remembered per project (see useProjectPanel.ts).
 const currentPanelTab = computed(() => (isWideScreen.value ? leftTab.value : activeTab.value))
 
+// ── 运行期应用（internal/apphost 托管）──
+// 它们是数据：用户在数据目录里放一个清单就多一个。与编译期页签共用左栏，
+// 但不属于插件注册表，所以不参与预设、排序、开关那一套。
+const { apps: hostApps, broken: brokenHostApps } = useHostApps()
+
 /**
- * Show `tab` as the active panel, routing to whichever mechanism owns it:
- * the wide-screen dock, or the narrow-mode tab. Both accept the same tab ids.
+ * 左栏要画的应用条目：好的 + 坏的。
  *
- * Idempotent, but NOT side-effect-free: `switchLeftTab` early-returns when the
- * tab is unchanged, which skips its registered `sideEffects` (reloading the file
- * list / tasks). Restoring a panel therefore does not guarantee those reloads
- * ran. That is fine only because every caller restores AFTER
- * `restoreProjectWorkspace()`, which has already loaded the target directory —
- * the reload would be a duplicate request. If the file-list load is ever moved
- * out of that restore, restore the panel first and load explicitly instead of
- * relying on this call.
+ * 坏的也要出现——用户装了一个应用、它坏了，如果它从栏里静静消失，他只会以为
+ * "没装上"，而真正该看到的是"装上了但坏了"。点进去会显示原因。
  */
+const hostAppEntries = computed<HostApp[]>(() => [...hostApps.value, ...brokenHostApps.value])
+
+/**
+ * 真正要出现在左栏的应用：再按"用户把它收起来了"过滤一次。
+ *
+ * 收起来只影响入口，不影响应用本身——它仍然装着、能在应用中心里看到和管理。
+ * 这个偏好是本机的，不随项目切换重置。
+ */
+const dockHostAppEntries = computed<HostApp[]>(() =>
+  hostAppEntries.value.filter((a) => !isHostAppHidden(a.id)),
+)
+
+/**
+ * 按左栏条目 id 找回应用（不是应用条目时返回 undefined）。
+ *
+ * 溢出菜单里现在混着编译期页签和运行期应用，渲染时要按 id 决定用哪个组件。
+ */
+function hostAppByTabId(tab: string): HostApp | undefined {
+  const appId = hostAppIdFromTabId(tab)
+  return appId ? dockHostAppEntries.value.find((a) => a.id === appId) : undefined
+}
+
+/**
+ * 这个应用现在打不开的原因；能打开就是空串。
+ *
+ * 三种情况要区分：清单坏了（装的问题）、进程起不来（应用的问题）、只是没启动
+ * （正常，点一下就起）。**没启动不算"坏"**——否则每次打开面板都看到一排感叹号。
+ */
+function hostAppBadReason(app: HostApp): string {
+  if (app.broken) return app.broken
+  if (app.kind === 'hosted' && app.runtime.state === 'failed') {
+    return app.runtime.lastError || 'failed to start'
+  }
+  return ''
+}
+
+/** 点左栏应用入口：复用页签切换，两条路径一个行为。 */
+function handleHostAppTabClick(appId: string): void {
+  switchTab(hostAppTabId(appId))
+}
+
+/**
+ * 应用要求把一段文字放进聊天输入框。
+ *
+ * 走 `injectChatInput`：那条通道本来就是为"别处往输入框塞文字"准备的（早就写好了、
+ * 一直没有调用方）。**只放进去、不发送**——发送是用户的动作。
+ */
+function onHostAppInjectChat(text: string): void {
+  if (!text) return
+  injectChatInput(text)
+  // 让用户看得见"文字进了输入框"：聊天面板可能不在前台，先把它亮出来。
+  switchTab('chat')
+}
+
+/**
+ * 应用从 iframe 里拖出来的东西，落到聊天区。
+ *
+ * `HostAppFrame` 接住 drop、解析好后派发这个事件（它自己够不到聊天区的落点）。
+ * 这里只负责"落进待发送区"，和文件管理器拖过来、对象引用拖过来走同一条路。
+ */
+function onHostAppDragDrop(ev: Event): void {
+  const detail = (ev as CustomEvent<{
+    appId: string
+    /** 已由 HostAppFrame 用 attachDragTargets 展开（多选逐项、带行范围的保留范围）。 */
+    attach?: { path: string; isDir: boolean; startLine?: number; endLine?: number }[] | null
+    quote?: QuoteDragPayload | null
+  }>).detail
+  if (!detail) return
+  if (detail.attach) {
+    // 展开发生在 HostAppFrame（它持有原始 dataTransfer），这里只负责逐项落进待发送区。
+    // 不要再调一次 attachDragTargets：那会对已经展开过的数组再展开一遍，
+    // 每一项的 path/isDir 都会变成 undefined。
+    for (const t of detail.attach) {
+      addAttachedFile(t.path, t.isDir, t.startLine, t.endLine)
+    }
+  }
+  if (detail.quote) void stageDraggedQuote(detail.quote as unknown as QuoteData)
+}
+
+onMounted(() => {
+  window.addEventListener('clawbench-host-app-drop', onHostAppDragDrop)
+})
+onUnmounted(() => {
+  window.removeEventListener('clawbench-host-app-drop', onHostAppDragDrop)
+})
+
 function applyPanelTab(tab: string) {
   if (isWideScreen.value) switchLeftTab(tab)
   else switchTab(tab)
 }
 
-/**
- * Restore `root`'s remembered left-panel state. The single entry point for both
- * cold start and project switch, so the two paths cannot drift.
- *
- * Only the TAB is per-project. The column's collapsed state is global (see the
- * panel-state registry), so it is neither applied nor recorded here — it is
- * read once at layout init and written by `setLeftCollapsed`.
- *
- * The tab is written back explicitly because during a switch the save watcher
- * is still suppressed — without this the first visit to a project would record
- * nothing. The write-back also normalizes the record (a remembered 'view' with
- * no surviving file is stored back as 'browse').
- */
 function applyProjectPanel(root: string) {
   const resolved = resolvePanelTab(
     loadProjectPanel(root),
@@ -1387,6 +1541,13 @@ function switchTab(tab: string, force = false) {
   // A feature whose server master switch is off is not reachable either: the
   // tab is gone from the dock AND the server refuses the work behind it.
   if (isDockTabId(tab) && featureDisabledDockTabs.value.has(tab)) return
+  // 运行期应用不是插件：它没有隐藏态、没有服务器开关、没有可用性探测。上面三条
+  // 守卫对它全是空转（isDockTabId 为 false），这里只需要确认它真的还在清单里——
+  // 用户可能在另一个标签页里删掉了它，或者清单被改坏了。
+  //
+  // 坏应用也算"在清单里"：它有自己的面板（显示坏在哪），点进去才有东西可看。
+  const hostAppId = hostAppIdFromTabId(tab)
+  if (hostAppId && !dockHostAppEntries.value.some((a) => a.id === hostAppId)) return
   // Opening the Issues & PRs tab does NOT clear its unread badge. Read state is
   // per item now: opening a row clears that row, and the "mark all read" button
   // clears the rest. Clearing on tab open is what made the badge number
@@ -3526,10 +3687,24 @@ const {
   stopObserving: stopDockResize,
 } = useDockOverflow(
   () => dockRef.value,
-  () => visibleDockTabs.value,
+  // 运行期应用和编译期页签进同一条列表：溢出是按"能不能放下"算的，应用如果
+  // 不参与这个计算，就会一直挤在栏里把整条 Dock 撑出去（实测就是这样）。
+  () => [...visibleDockTabs.value, ...dockHostAppEntries.value.map((a) => hostAppTabId(a.id))],
   // Only chat is pinned before the overflow area now; every left-column tab
   // takes part in the measured split.
   { primaryCount: 1 },
+)
+
+// 溢出集合里混着编译期页签和运行期应用。渲染时按 tab id 查一下有没有对应的
+// 应用：有就用 HostAppTabButton（图标/标题来自清单），没有就用 DockTabButton。
+const inlineOverflowEntries = computed(() =>
+  inlineOverflowTabs.value.map((tab) => ({ tab, app: hostAppByTabId(tab) })),
+)
+const popupOverflowEntries = computed(() =>
+  popupOverflowTabs.value.map((tab) => ({ tab, app: hostAppByTabId(tab) })),
+)
+const singleDirectEntry = computed(() =>
+  singleDirectTab.value ? { tab: singleDirectTab.value, app: hostAppByTabId(singleDirectTab.value) } : null,
 )
 
 // Wide-screen vertical dock: all tabs are always shown inline (the ordered
@@ -4419,6 +4594,9 @@ onMounted(async () => {
     applyEffectiveUIScale()
     applyFontConfig()
     startDockResize()
+    // 应用清单（运行期数据）。失败不阻塞启动：拉不到就只是左栏少几项，
+    // lastError 留给将来的应用管理界面用。
+    void loadHostApps()
     welcomeOverlay.value?.show()
     checkForUpgrade()
     // After the welcome panel (see offerStartupUIScale). Never awaited: it only

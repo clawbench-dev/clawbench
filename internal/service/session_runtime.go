@@ -928,7 +928,7 @@ func CancelSession(sessionID string) bool {
 		slog.Warn("CancelSession: runner had no cancel func, cleared",
 			slog.String("session_id", sessionID))
 		queueIDs, _ := GetQueuedQueueIDs(sessionID)
-		_ = ClearQueuedMessages(sessionID)
+		_ = ClearQueuedMessagesAndNotify(sessionID)
 		if len(queueIDs) > 0 {
 			ws.EmitToSession(sessionID, ai.StreamEvent{
 				Type: eventTypeQueueCancel,
@@ -1000,7 +1000,7 @@ func ForceCancelSession(sessionID string) {
 		return
 	}
 	sessionCancelReasons.Store(sessionID, "disconnect")
-	if err := ClearQueuedMessages(sessionID); err != nil {
+	if err := ClearQueuedMessagesAndNotify(sessionID); err != nil {
 		slog.Warn("forceCancel: failed to clear queued messages",
 			slog.String("session", sessionID), slog.String("error", err.Error()))
 	}

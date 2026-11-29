@@ -115,6 +115,9 @@ FileNotFoundShort: 文件未找到
 BrokenSymlink: "符号链接损坏：目标未找到 ({{.Target}})"
 DirectoryNotFound: 目录未找到
 InvalidFilePath: 无效的文件路径
+InvalidAppID: 无效的应用 ID
+MissingCapability: 缺少能力名
+InvalidJSON: JSON 格式无效
 InvalidLineRange: 无效的行范围
 InvalidURLAttachment: URL 附件必须是 http(s) 地址
 FileTooLargeOrInvalid: 文件过大或格式无效
@@ -125,6 +128,9 @@ UploadSaveFailed: "无法保存文件: {{.Error}}"
 MissingPathOrName: 缺少路径或名称
 MissingPath: 缺少路径
 MissingName: 缺少名称
+MissingPrompt: 缺少提问内容
+MissingTitle: 缺少标题
+MissingText: 缺少文本内容
 FileAlreadyExists: 文件已存在
 MissingPathOrDest: 缺少路径或目标
 ArchiveFailed: 打包失败
@@ -140,6 +146,7 @@ TaskFieldsRequired: 名称、cron表达式、智能体ID和提示词为必填项
 TaskEventTypesInvalid: 按事件触发时至少需订阅一个有效事件类型
 TaskCronRequired: 任务需提供 cron 表达式
 TaskScriptTimeoutInvalid: 脚本超时时间不能为负数
+TaskTargetSessionInvalid: 指定的执行会话不存在、不是普通会话，或不属于当前项目
 TaskAlreadyRunning: 任务正在执行中，请等待完成后再触发
 TaskEventTriggerUnsupported: 事件触发的任务无法手动执行，需等待匹配的事件触发
 TaskExecutionIdRequired: 执行实例ID为必填项
@@ -194,6 +201,7 @@ CLINotFound: 未找到CLI工具，请先安装
 # 一键安装（POST /api/backends/{id}/install）。三类失败要给三种不同的话：
 # 没有可执行命令、缺 Node 运行时、命令自己失败（后者必须带上输出尾巴）。
 BackendNotFound: 未找到该智能体后端
+QRLoginUnavailable: 该智能体不支持站内扫码登录，请在服务器终端执行登录命令
 InstallCommandUnavailable: 该智能体没有内置的安装命令，请按官方文档手动安装
 NodeRuntimeMissing: 未检测到 {{.Tool}}，自动安装 Node.js 也失败了：{{.Error}}。请检查服务器网络后重试；也可以手动安装 Node.js 20 及以上，或跑一键安装脚本：https://clawbench.pages.dev/install.sh
 AgentInstallBusy: 已有一个安装任务正在运行，请等它结束再试
@@ -421,6 +429,7 @@ ForgeEventLabelAuthor: 作者
 ForgeEventViewDetail: 查看详情
 ForgeDisabled: 代码托管集成已关闭
 MailDisabled: 邮件功能已关闭
+WebDAVDisabled: WebDAV 共享已关闭
 KbDisabled: 知识库功能已关闭
 TasksDisabled: 任务功能已关闭
 ShareDisabled: 分享功能已关闭
@@ -573,3 +582,8 @@ KBReasonFileTooLarge: "文件太大（{{.MaxMB}} MB），上限 {{.LimitMB}} MB"
 KBReasonNotRegular: 只能添加文件，不能添加目录
 KBReasonUnknownFormat: 无法解析这个文件（可能已损坏或已加密）
 KBReasonPrivateAddress: 这个地址属于内网（本机、局域网或云元数据地址），不能添加
+ScheduledSendAtRequired: 请选择发送时间
+ScheduledSendAtInPast: 发送时间必须晚于当前时间
+ScheduledSendAtTooFar: 发送时间最远只能设到一个月后
+ScheduledNotFound: 这条定时消息已发出或已取消
+ScheduledSending: 这条定时消息正在发送，无法取消

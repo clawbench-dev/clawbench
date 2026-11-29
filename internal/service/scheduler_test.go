@@ -32,6 +32,7 @@ CREATE TABLE IF NOT EXISTS chat_history (
 	backend TEXT NOT NULL DEFAULT 'claude',
 	agent_id TEXT DEFAULT '',
 	injected INTEGER NOT NULL DEFAULT 0,
+	source TEXT NOT NULL DEFAULT '',
 	streaming INTEGER NOT NULL DEFAULT 0,
 	indexed INTEGER NOT NULL DEFAULT 0,
 	queue_id TEXT DEFAULT '',
@@ -79,6 +80,7 @@ CREATE TABLE IF NOT EXISTS scheduled_tasks (
 	script TEXT NOT NULL DEFAULT '',
 	script_timeout INTEGER NOT NULL DEFAULT 0,
 	session_id TEXT,
+	target_session_id TEXT NOT NULL DEFAULT '',
 	trigger_mode TEXT NOT NULL DEFAULT 'cron',
 	event_types TEXT NOT NULL DEFAULT '',
 	mail_account_id INTEGER NOT NULL DEFAULT 0,
@@ -87,6 +89,7 @@ CREATE TABLE IF NOT EXISTS scheduled_tasks (
 	mail_subject TEXT NOT NULL DEFAULT '',
 	mail_body TEXT NOT NULL DEFAULT '',
 	mail_has_attachment INTEGER NOT NULL DEFAULT 0,
+			app_id TEXT NOT NULL DEFAULT '',
 	status TEXT NOT NULL DEFAULT 'active',
 	repeat_mode TEXT NOT NULL DEFAULT 'unlimited',
 	max_runs INTEGER DEFAULT 0,
@@ -104,6 +107,7 @@ CREATE TABLE IF NOT EXISTS task_executions (
 	trigger_type TEXT NOT NULL DEFAULT 'auto',
 	status TEXT NOT NULL DEFAULT 'running',
 	read_at DATETIME,
+	message_id INTEGER NOT NULL DEFAULT 0,
 	created_at DATETIME DEFAULT CURRENT_TIMESTAMP
 );
 CREATE INDEX IF NOT EXISTS idx_executions_task ON task_executions(task_id, created_at DESC);
@@ -2190,4 +2194,46 @@ func TestMarkTaskExecutionsRead_ReadEventIsNotNotifiable(t *testing.T) {
 	assert.False(t, service.IsNotifiableEvent("task_update",
 		&ws.TaskUpdateData{TaskID: "1", Status: "read"}),
 		"task_update read must not be a notifiable/persisted event")
+}
+
+// ---------- App-owned tasks ----------
+
+// TestDeleteTasksByAppID_RemovesOnlyThatAppsTasks 确认删应用时只删应用自己的
+// 任务，用户手建的一条不动。
+func TestDeleteTasksByAppID_RemovesOnlyThatAppsTasks(t *testing.T) {
+	s, cleanup := setupScheduler(t)
+	defer cleanup()
+
+	prev := service.GlobalScheduler
+	service.GlobalScheduler = s
+	t.Cleanup(func() { service.GlobalScheduler = prev })
+
+	appTask := helperTask(func(t2 *model.ScheduledTask) { t2.AppID = "demo-app"; t2.Name = "app" })
+	require.NoError(t, s.AddTask(appTask))
+	userTask := helperTask(func(t2 *model.ScheduledTask) { t2.Name = "user" })
+	require.NoError(t, s.AddTask(userTask))
+
+	n, err := service.DeleteTasksByAppID("demo-app")
+	require.NoError(t, err)
+	assert.Equal(t, 1, n)
+
+	_, err = service.GetTaskByID(appTask.ID)
+	assert.Error(t, err, "the app's task must be gone")
+	if _, err := service.GetTaskByID(userTask.ID); err != nil {
+		t.Fatalf("the user's task was deleted too: %v", err)
+	}
+
+	// 删完之后再也查不到它（cron 条目也随 RemoveTask 一起摘掉）。
+	again, err := service.DeleteTasksByAppID("demo-app")
+	require.NoError(t, err)
+	assert.Zero(t, again, "second delete is a no-op")
+}
+
+// TestDeleteTasksByAppID_RejectsEmpty 确认空前缀不会把全部任务删掉。
+func TestDeleteTasksByAppID_RejectsEmpty(t *testing.T) {
+	_, cleanup := setupScheduler(t)
+	defer cleanup()
+	if _, err := service.DeleteTasksByAppID(""); err == nil {
+		t.Fatal("empty app id must be refused")
+	}
 }

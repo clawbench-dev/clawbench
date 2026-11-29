@@ -179,7 +179,12 @@ type ChatMessage struct {
 	// (claude/codex); the frontend shows a "回复已并入上一轮" hint on such a
 	// bubble, since it otherwise sits after the still-streaming reply with
 	// nothing following it.
-	Injected     bool          `json:"injected,omitempty"`
+	Injected bool `json:"injected,omitempty"`
+	// Source names a non-user producer: "scheduled" for a task run posted into
+	// this conversation ("in-chat" mode). Empty when the user typed the message
+	// here. The bubble shows a badge so a task prompt does not read as the
+	// user's own message.
+	Source       string        `json:"source,omitempty"`
 	CreatedAt    time.Time     `json:"createdAt"`
 	Summary      *string       `json:"summary,omitempty"`      // reading summary (nil=not summarized, ""=too short, non-empty=summary)
 	SummaryCards *SummaryCards `json:"summaryCards,omitempty"` // structured card metadata for summary view
@@ -244,8 +249,11 @@ type SummaryWarning struct {
 	ErrorDetail string `json:"error_detail,omitempty"` // agent's own failure reason when the code alone is uninformative (e.g. CodeBuddy reports -32603 for every internal error)
 	// LoginCmd mirrors ContentBlock.LoginCmd: the banner survives the summary
 	// view through this struct, so an auth_required banner must keep its copy
-	// action there too.
+	// action there too. Backend / LoginQR travel with it for the same reason:
+	// dropping them in the summary view would hide the in-app sign-in button.
 	LoginCmd string `json:"login_cmd,omitempty"`
+	Backend  string `json:"backend,omitempty"`
+	LoginQR  bool   `json:"login_qr,omitempty"`
 }
 
 // UnmarshalJSON accepts both the current object format
@@ -414,7 +422,36 @@ type QueuedMessage struct {
 	Text      string      `json:"text"`
 	FilePaths []string    `json:"filePaths,omitempty"` // legacy channel; Files is authoritative
 	Files     []FileEntry `json:"files,omitempty"`
-	CreatedAt string      `json:"createdAt"`
+	// Source mirrors chat_history.source: "scheduled" when a task queued this
+	// message into the conversation, so the pending bubble can say so.
+	Source    string `json:"source,omitempty"`
+	CreatedAt string `json:"createdAt"`
+}
+
+// ScheduledMessage is one future-dated user message ("send this at 12:30").
+//
+// It is NOT a queued message: queued_messages means "the session is busy, send
+// as soon as it frees up". A scheduled message waits for its own sendAt and
+// then enters the ordinary send path, so the client must be able to tell the
+// two apart — hence a separate table and wire type.
+type ScheduledMessage struct {
+	ID        int64  `json:"id"`
+	SessionID string `json:"sessionId"`
+	// SessionTitle is filled by the cross-session list so the row can name its
+	// conversation without a second request per entry.
+	SessionTitle string      `json:"sessionTitle,omitempty"`
+	ProjectID    int64       `json:"projectId,omitempty"`
+	Text         string      `json:"text"`
+	Files        []FileEntry `json:"files,omitempty"`
+	SendAt       string      `json:"sendAt"` // RFC3339, UTC
+	// Status is pending / sent / cancelled / failed. Only pending entries can be
+	// edited or cancelled; the finished ones are returned briefly so a delivery
+	// that never happened (session deleted / archived) is visible instead of
+	// vanishing silently.
+	Status    string `json:"status"`
+	Error     string `json:"error,omitempty"` // reason code for cancelled/failed
+	CreatedAt string `json:"createdAt,omitempty"`
+	SentAt    string `json:"sentAt,omitempty"`
 }
 
 // ContentBlock represents a typed block within an assistant message's content.
@@ -441,7 +478,13 @@ type ContentBlock struct {
 	// (e.g. "cmdc login"). Carried so the banner can offer "copy the command":
 	// re-authenticating is the ONLY fix, and retyping it from localized prose is
 	// error-prone. Empty for every other reason.
-	LoginCmd    string         `json:"login_cmd,omitempty"`
+	LoginCmd string `json:"login_cmd,omitempty"`
+	// Backend is the failing agent's backend id, set together with LoginCmd.
+	// The in-app sign-in is keyed by backend (one CLI account per machine), so
+	// the banner needs the id to call it.
+	Backend string `json:"backend,omitempty"`
+	// LoginQR is true when that backend also offers an in-app QR sign-in.
+	LoginQR     bool           `json:"login_qr,omitempty"`
 	Name        string         `json:"name,omitempty"`         // tool name (tool_use)
 	ID          string         `json:"id,omitempty"`           // tool call ID (tool_use)
 	Input       map[string]any `json:"input"`                  // tool input (tool_use) — no omitempty: must serialize {} so frontend distinguishes "no data" from "empty input"

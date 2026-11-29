@@ -18,6 +18,7 @@ import (
 	"clawbench/internal/plugin/stats"
 	"clawbench/internal/plugin/tasks"
 	"clawbench/internal/plugin/terminal"
+	"clawbench/internal/plugin/webdav"
 )
 
 // RegisterAll 把全部内置功能登记进注册表。
@@ -33,4 +34,5 @@ func RegisterAll(port int) {
 	live.Register()
 	notifications.Register()
 	stats.Register()
+	webdav.Register()
 }

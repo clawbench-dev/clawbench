@@ -61,9 +61,14 @@ describe('plugin modules and dock order', () => {
 
   it('registers every plugin directory as a dock tab, and nothing else', () => {
     // `chat` is the right-pane surface: it shares the runtime contract but is
-    // deliberately not a left-dock entry. Everything else must be registered —
-    // a module whose `order` is missing would drop out of the list silently.
-    const dockPluginIds = PLUGIN_DIRS.filter((id) => id !== 'chat')
+    // deliberately not a left-dock entry. A plugin that declares `dockTab: false`
+    // is a backend-only feature (webdav): it still has a manifest and a switch,
+    // but nothing to render in the left column. Everything else must be
+    // registered — a module whose `order` is missing would drop out silently.
+    const dockPluginIds = PLUGIN_DIRS.filter((id) => id !== 'chat').filter((id) => {
+      const mod = Object.entries(PLUGIN_MODULES).find(([path]) => path.includes(`/plugins/${id}/`))?.[1]
+      return (mod?.default as { dockTab?: boolean } | undefined)?.dockTab !== false
+    })
     expect([...dockTabIdsInDefaultOrder()].sort()).toEqual([...dockPluginIds].sort())
   })
 
@@ -259,7 +264,12 @@ describe('feature switches', () => {
     // everything off without importing the plugin graph. It is derived from the
     // manifests, so this pins the derivation — a plugin whose `feature` never
     // reaches the list would be one a preset cannot turn off.
-    const declared = DOCK_TABS.filter((t) => t.feature).map((t) => t.feature) as DockFeature[]
+    // Derived from EVERY manifest, not just the dock tabs: a backend-only plugin
+    // (webdav) declares a switch without owning a tab, and a preset must still
+    // be able to turn it off.
+    const declared = Object.values(PLUGIN_MODULES)
+      .map((mod) => (mod.default as { feature?: DockFeature }).feature)
+      .filter((f): f is DockFeature => !!f)
     expect([...dockFeatures()].sort()).toEqual([...new Set(declared)].sort())
   })
 })

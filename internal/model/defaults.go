@@ -36,6 +36,11 @@ func walkPresenceMap(m map[string]any, prefix string, presence map[string]bool) 
 	}
 }
 
+// DefaultAppIdleStopMinutes 是托管应用闲置多久后被停掉的默认值。
+//
+// 30 分钟：短到能真正收回端口和内存，长到用户切走再切回来时应用还在。
+const DefaultAppIdleStopMinutes = 30
+
 // ApplyDefaults fills zero-value fields in cfg with sensible defaults.
 // presence indicates which keys were explicitly set in the config file,
 // used to distinguish "user wrote enabled: false" from "user omitted the section".
@@ -361,6 +366,16 @@ func ApplyDefaults(cfg *Config, presence map[string]bool) string { //nolint:goco
 	// standalone validator on the load path, so garbage would otherwise survive
 	// until the first PATCH.
 	cfg.PortForward.Transport = NormalizePortForwardTransport(cfg.PortForward.Transport)
+
+	// --- App hosting (internal/apphost) ---
+	// 没写这个键时给 30 分钟。**写 0 是"关掉回收"的意思，不能当成没写**：
+	// 用 presence 区分两者，否则用户明确想关掉却会被默认值覆盖回来。
+	if !presence["app_idle_stop_minutes"] && cfg.AppIdleStopMinutes == 0 {
+		cfg.AppIdleStopMinutes = DefaultAppIdleStopMinutes
+	}
+	if cfg.AppIdleStopMinutes < 0 {
+		cfg.AppIdleStopMinutes = 0
+	}
 
 	// --- TTS ---
 	if cfg.TTS.Engine == "" {

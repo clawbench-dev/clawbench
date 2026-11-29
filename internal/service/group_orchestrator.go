@@ -2929,7 +2929,7 @@ func recoverGroupDrainPanic(groupID string) {
 		FinishSessionRun(groupID)
 		emitDrainEvent(groupID, ai.StreamEvent{
 			Type:   eventTypeError,
-			Error:  "AI internal error, please retry",
+			Error:  aiInternalErrorMessage,
 			Reason: ai.ReasonPanic,
 		})
 		EmitSessionPushNotification(groupID, statusCancelled)

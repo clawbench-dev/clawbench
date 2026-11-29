@@ -134,6 +134,8 @@ func (b *ACPBackend) ExecuteStream(ctx context.Context, req ChatRequest) (<-chan
 					ErrorCode:   authErr.Code,
 					ErrorSource: "agent",
 					LoginCmd:    acpLoginCommand(b.agent),
+					Backend:     b.agent.Backend,
+					LoginQR:     acpLoginQRSupported(b.agent),
 				})
 				return
 			}
@@ -654,4 +656,16 @@ func acpLoginCommand(agent *model.Agent) string {
 		return spec.LoginCmd
 	}
 	return ""
+}
+
+// acpLoginQRSupported reports whether the backend can sign in from inside the
+// app (a QR the client can render) rather than only through a terminal command.
+// It is a separate field on the event because the two answers come from
+// different spec fields and the client renders different actions for them.
+func acpLoginQRSupported(agent *model.Agent) bool {
+	if agent == nil {
+		return false
+	}
+	spec := model.FindSpecByBackend(agent.Backend)
+	return spec != nil && spec.QRLoginCmd != ""
 }

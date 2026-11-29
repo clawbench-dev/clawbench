@@ -66,6 +66,25 @@
     height: calc(16 * var(--dp));
 }
 
+/* 应用自定义图标要占和 lucide 图标**同一个盒子**。
+   之前用的是 1em（跟着字号走，13–16px 不等），在宽栏里比 20px 的插件图标小一圈，
+   看起来像"没加载完整"。这里和上面的 svg 规则一一对应，宽栏同步放大。 */
+.dock-btn img.dock-app-icon {
+    width: calc(16 * var(--dp));
+    height: calc(16 * var(--dp));
+}
+
+.wide-dock .dock-btn img.dock-app-icon {
+    width: calc(20 * var(--dp));
+    height: calc(20 * var(--dp));
+}
+
+/* 溢出菜单里的应用行：和 popup 里 16px 的 lucide 图标同尺寸。 */
+.dock-overflow-item img.dock-app-icon {
+    width: calc(16 * var(--dp));
+    height: calc(16 * var(--dp));
+}
+
 .dock-btn.disabled {
     opacity: var(--opacity-disabled);
     cursor: default;

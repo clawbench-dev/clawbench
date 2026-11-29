@@ -734,7 +734,7 @@ func AIChat(w http.ResponseWriter, r *http.Request) {
 				service.EmitSessionPushNotification(sessionID, "cancelled")
 				// Persist error to database
 				errMsg := "AI internal error, please retry"
-				errContent, _ := json.Marshal(map[string]any{"blocks": []any{map[string]string{"type": "error", "text": errMsg, "reason": ai.ReasonPanic}}})
+				errContent, _ := json.Marshal(map[string]any{"blocks": []any{map[string]string{"type": "error", liveNoteTextKey: errMsg, "reason": ai.ReasonPanic}}})
 				service.FinalizeStreamingMessage(projectPath, backendName, sessionID, string(errContent))
 			}
 		}()
@@ -1517,7 +1517,7 @@ func isSafeExternalURL(raw string) bool {
 		return false
 	}
 	scheme := strings.ToLower(u.Scheme)
-	return (scheme == "http" || scheme == "https") && u.Host != ""
+	return (scheme == relayProxySchemeHTTP || scheme == "https") && u.Host != ""
 }
 
 // validatedURLEntry normalizes one URL attachment, writing the error response

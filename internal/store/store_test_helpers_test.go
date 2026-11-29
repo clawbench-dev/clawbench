@@ -137,6 +137,7 @@ CREATE TABLE IF NOT EXISTS task_executions (
 	status TEXT NOT NULL DEFAULT 'completed',
 	read_at DATETIME,
 	summary TEXT,
+	message_id INTEGER NOT NULL DEFAULT 0,
 	created_at DATETIME DEFAULT CURRENT_TIMESTAMP
 );
 CREATE TABLE IF NOT EXISTS btw_questions (

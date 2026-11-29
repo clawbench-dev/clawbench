@@ -1792,3 +1792,28 @@ func TestApplyDefaults_GitHistoryPageSize(t *testing.T) {
 		t.Errorf("GitHistory.PageSize = %d, want 30", cfg.GitHistory.PageSize)
 	}
 }
+
+// TestApplyDefaults_AppIdleStopMinutes 确认"没写"与"写 0"是两件事：
+// 没写给 30 分钟，写 0 是用户明确要关掉回收，不能被默认值覆盖。
+func TestApplyDefaults_AppIdleStopMinutes(t *testing.T) {
+	cases := []struct {
+		name     string
+		value    int
+		presence map[string]bool
+		want     int
+	}{
+		{"omitted", 0, map[string]bool{}, DefaultAppIdleStopMinutes},
+		{"explicit zero disables", 0, map[string]bool{"app_idle_stop_minutes": true}, 0},
+		{"negative clamps to zero", -5, map[string]bool{"app_idle_stop_minutes": true}, 0},
+		{"explicit value kept", 10, map[string]bool{"app_idle_stop_minutes": true}, 10},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			cfg := &Config{AppIdleStopMinutes: c.value}
+			ApplyDefaults(cfg, c.presence)
+			if cfg.AppIdleStopMinutes != c.want {
+				t.Fatalf("AppIdleStopMinutes = %d, want %d", cfg.AppIdleStopMinutes, c.want)
+			}
+		})
+	}
+}

@@ -415,7 +415,7 @@ func transcriptContentText(content json.RawMessage) string {
 	}
 	raw := ""
 	for _, b := range blocks {
-		if b.Type == "text" {
+		if b.Type == liveNoteTextKey {
 			raw += b.Text
 		}
 	}

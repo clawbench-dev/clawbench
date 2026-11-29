@@ -68,8 +68,14 @@ type BackendSpec struct {
 	// a sign-in, or it advertises its own instruction. Used only to render the
 	// AUTH_REQUIRED error (JSON-RPC -32000) as actionable text instead of a raw
 	// JSON-RPC blob.
-	LoginCmd  string
-	SortOrder int // display/registration order for deterministic BackendRegistry ordering
+	LoginCmd string
+	// QRLoginCmd starts an interactive sign-in that prints a line of the form
+	// `QR_IMAGE=<path>` and then blocks until the user scans the code. Empty =
+	// this backend has no in-app QR sign-in and the client may only show
+	// LoginCmd. The command is looked up in the registry by the server and is
+	// never accepted from a request body.
+	QRLoginCmd string
+	SortOrder  int // display/registration order for deterministic BackendRegistry ordering
 	// HideTerminalCapability suppresses the ACP Terminal capability for agents
 	// whose own background-task registry cannot see host-created terminals
 	// (CodeBuddy: every TaskOutput would answer "Background task not found").

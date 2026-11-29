@@ -366,7 +366,7 @@ import { useRecentFiles } from '@/composables/useRecentFiles'
 import { useMenuKeyboard } from '@/composables/useMenuKeyboard'
 import { useDialog } from '@/composables/useDialog.ts'
 import { apiGet, apiPost } from '@/utils/api'
-import { localConfig } from '@/composables/useSettingsConfig'
+import { localConfig, serverConfig } from '@/composables/useSettingsConfig'
 import { useSystemResources } from '@/composables/useSystemResources'
 import { useUsageMeter } from '@/composables/useUsageMeter'
 import UsageMeterPopover from '@/components/common/UsageMeterPopover.vue'
@@ -381,7 +381,7 @@ import { useThemePicker } from '@/composables/useThemePicker'
 import ShortcutTipsDialog from '@/components/common/ShortcutTipsDialog.vue'
 import AppMenuPanel from '@/components/common/AppMenuPanel.vue'
 import type { ShortcutContext } from '@/config/shortcutTips'
-import { resolveShortcutContext } from '@/config/shortcutTips'
+import { resolveShortcutContext, setVoiceShortcutForTips } from '@/config/shortcutTips'
 import type { Ref } from 'vue'
 
 const { t } = useI18n()
@@ -415,6 +415,13 @@ const shortcutContext = computed<ShortcutContext>(() =>
   }),
 )
 const shortcutTipsOpen = ref(false)
+// The tips show the configured 录音快捷键, so hand them the live value; F9 is
+// only the default and would be the wrong key once it is customised.
+watch(
+  () => (serverConfig.value.stt as Record<string, unknown> | undefined)?.shortcut_key,
+  (v) => setVoiceShortcutForTips(typeof v === 'string' ? v : null),
+  { immediate: true },
+)
 
 // Quick theme picker. The state machine (deferred reveal, persistence, origin)
 // lives in useThemePicker so the public share topbar shares it verbatim — see

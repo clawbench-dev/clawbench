@@ -62,6 +62,14 @@ export interface UseGitHistoryViewOptions {
   /** Reads the host's `file.path` (only meaningful when mode === 'file'). */
   filePath?: () => string | undefined
   /**
+   * Repository the host is looking at, project-relative ('' = project root).
+   *
+   * Only project mode uses it: every request then carries `?repo=` so the
+   * server reads that nested repository instead of the project root. File mode
+   * addresses a file by its project-relative path and must stay on the root.
+   */
+  repoRef?: () => string
+  /**
    * Whether to pass an AbortSignal to gitFetch. GitHistoryContent does (tab
    * re-activation can supersede an in-flight load); GitHistoryDrawer does not.
    */
@@ -161,11 +169,27 @@ export interface UseGitHistoryViewReturn {
  * state it uses to decide whether a tab re-entry needs a reload.
  */
 export function useGitHistoryView(options: UseGitHistoryViewOptions): UseGitHistoryViewReturn {
-  const { t, mode: readMode, filePath, branchRef, useAbortSignal = false, onProjectHistoryLoaded } = options
+  const { t, mode: readMode, filePath, branchRef, repoRef, useAbortSignal = false, onProjectHistoryLoaded } = options
 
   /** True when the host is showing a branch other than the checked-out one. */
   function isOtherBranch(): boolean {
     return !!branchRef?.()
+  }
+
+  /**
+   * Attach the selected repository to a /api/git/* URL.
+   *
+   * Project mode only — see `repoRef`. Kept in one place so every request the
+   * history view makes (history, working tree, commit files, diffs) addresses
+   * the same repository; missing one would silently mix two repositories'
+   * data in one screen.
+   */
+  function withRepo(url: string): string {
+    if (readMode() !== 'project') return url
+    const repo = repoRef?.()
+    if (!repo) return url
+    const sep = url.includes('?') ? '&' : '?'
+    return `${url}${sep}repo=${encodeURIComponent(repo)}`
   }
 
   /** `/api/git/project-history` URL with the paging and branch parameters. */
@@ -175,7 +199,7 @@ export function useGitHistoryView(options: UseGitHistoryViewOptions): UseGitHist
     const ref = branchRef?.()
     if (ref) params.set('ref', ref)
     const qs = params.toString()
-    return '/api/git/project-history' + (qs ? '?' + qs : '')
+    return withRepo('/api/git/project-history' + (qs ? '?' + qs : ''))
   }
 
   // Sequence guard to suppress stale concurrent loads. A refresh, re-entry, or
@@ -365,7 +389,7 @@ export function useGitHistoryView(options: UseGitHistoryViewOptions): UseGitHist
       // user is looking at.
       let loadedWtFiles: GitFile[] = []
       if (!isOtherBranch()) {
-        const wtResp = await req('/api/git/working-tree', seq)
+        const wtResp = await req(withRepo('/api/git/working-tree'), seq)
         if (wtResp.ok) {
           const wt = await wtResp.json()
           loadedWtFiles = wt.files || []
@@ -591,7 +615,7 @@ export function useGitHistoryView(options: UseGitHistoryViewOptions): UseGitHist
     files.value = []
     mergeGroups.value = []
     try {
-      const resp = await gitFetch(`/api/git/commit-files?sha=${encodeURIComponent(sha)}`)
+      const resp = await gitFetch(withRepo(`/api/git/commit-files?sha=${encodeURIComponent(sha)}`))
       if (!resp.ok) { files.value = []; return }
       const data = await resp.json()
       if (data && data.merge === true && Array.isArray(data.groups)) {
@@ -619,7 +643,7 @@ export function useGitHistoryView(options: UseGitHistoryViewOptions): UseGitHist
       let resp: Response
       if (readMode() === 'project') {
         resp = await gitFetch(
-          `/api/git/file-diff?sha=${encodeURIComponent(selectedSHA.value as string)}&path=${encodeURIComponent(selectedFilePath.value as string)}`
+          withRepo(`/api/git/file-diff?sha=${encodeURIComponent(selectedSHA.value as string)}&path=${encodeURIComponent(selectedFilePath.value as string)}`)
         )
       } else {
         resp = await gitFetch(
@@ -655,7 +679,7 @@ export function useGitHistoryView(options: UseGitHistoryViewOptions): UseGitHist
     filesLoading.value = showSpinner
     filesRefreshing.value = !showSpinner
     try {
-      const resp = await req('/api/git/working-tree', seq)
+      const resp = await req(withRepo('/api/git/working-tree'), seq)
       if (!historySeq.isCurrent(seq)) return
       if (!resp.ok) {
         if (showSpinner) files.value = []

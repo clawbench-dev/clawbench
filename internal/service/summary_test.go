@@ -250,6 +250,7 @@ func setupTestDBForMigration(t *testing.T) func() {
 			task_id INTEGER NOT NULL,
 			session_id TEXT NOT NULL,
 			status TEXT NOT NULL DEFAULT 'completed',
+			message_id INTEGER NOT NULL DEFAULT 0,
 			created_at DATETIME DEFAULT CURRENT_TIMESTAMP
 		);
 		CREATE TABLE IF NOT EXISTS chat_history (
@@ -261,6 +262,7 @@ func setupTestDBForMigration(t *testing.T) func() {
 			backend TEXT NOT NULL DEFAULT 'claude',
 			agent_id TEXT DEFAULT '',
 			injected INTEGER NOT NULL DEFAULT 0,
+	source TEXT NOT NULL DEFAULT '',
 			streaming INTEGER NOT NULL DEFAULT 0,
 			queue_id TEXT DEFAULT '',
 			queued INTEGER NOT NULL DEFAULT 0,

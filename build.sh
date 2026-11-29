@@ -74,10 +74,10 @@ _resolve_port() {
 echo "=== Building $NAME ==="
 
 # Derive version from git (e.g. v1.0.0, v0.30.0-30-g830bb6c, or short SHA)
-VERSION=$(git describe --tags --always 2>/dev/null || echo "dev")
+VERSION=$(git describe --tags --match 'v[0-9]*' --always 2>/dev/null || echo "dev")
 # Detect release: git describe --exact-match succeeds only when HEAD is on a tag
 IS_RELEASE=false
-if git describe --tags --exact-match HEAD >/dev/null 2>&1; then
+if git describe --tags --match 'v[0-9]*' --exact-match HEAD >/dev/null 2>&1; then
     IS_RELEASE=true
 fi
 # Build time suffix for dev builds: -mmddHHMM (e.g. -07291030)

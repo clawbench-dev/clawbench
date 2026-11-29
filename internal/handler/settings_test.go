@@ -4150,3 +4150,109 @@ func TestServeConfigRestart_RefusedWhenManaged(t *testing.T) {
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
 	assert.Equal(t, "ManagedByEmbedder", resp["msgKey"])
 }
+
+// TestServeConfig_Patch_WebDAVRoundTrip covers every WebDAV field except the
+// switch: they land in ConfigInstance and are reported as HOT.
+//
+// Reported as hot because the endpoint reads them per request (see `current()`
+// in internal/plugin/webdav). Telling the user to restart there would be wrong
+// twice over: nothing about the running process caches them, and a mounted
+// drive would drop for no reason.
+//
+// The switch is covered separately by the feature-switch derivation, so this
+// patch deliberately leaves `enabled` out. The assertions check BOTH halves:
+// the values really land, and no cold field is reported.
+func TestServeConfig_Patch_WebDAVRoundTrip(t *testing.T) {
+	_, teardown := setupTestEnv(t)
+	defer teardown()
+
+	// 根目录必须是平台意义上的绝对路径：Windows 上 "/srv/old" 不算绝对路径，
+	// 校验会（正确地）拒掉它。
+	oldRoot := t.TempDir()
+	newRoot := t.TempDir()
+	model.ConfigInstance = model.Config{
+		WebDAV: model.WebDAVConfig{Enabled: true, Root: oldRoot, Username: "u", Password: "p", ReadOnly: true},
+	}
+
+	body := `{"webdav":{"root":` + strconv.Quote(newRoot) + `,"username":"davuser","password":"davpass","read_only":false,"hide":["private"]}}`
+	req := httptest.NewRequest(http.MethodPatch, "/api/config", strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	withAuthCookie(req, model.SessionToken)
+	w := callHandler(ServeConfig, req)
+
+	assert.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	assert.Equal(t, newRoot, model.ConfigInstance.WebDAV.Root)
+	assert.Equal(t, "davuser", model.ConfigInstance.WebDAV.Username)
+	assert.Equal(t, "davpass", model.ConfigInstance.WebDAV.Password)
+	assert.False(t, model.ConfigInstance.WebDAV.ReadOnly, "read_only must reach ConfigInstance")
+	assert.Equal(t, []string{"private"}, model.ConfigInstance.WebDAV.Hide)
+
+	var patchResp struct {
+		NeedsRestart      bool     `json:"needs_restart"`
+		ChangedColdFields []string `json:"changed_cold_fields"`
+	}
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &patchResp))
+	assert.False(t, patchResp.NeedsRestart,
+		"every webdav field is read per request; a restart prompt would be wrong")
+	assert.Empty(t, patchResp.ChangedColdFields)
+}
+
+// ---------- WebDAV 自动生成密码的落盘 ----------
+
+// 自动生成的密码必须进到将被写盘的那份 patch 里。
+//
+// 这条对应的是一次实测抓到的真 bug：applyWebDAV 生成密码后，值只存在
+// ConfigInstance，而 writeConfigYAML 只合并 patch 里出现过的键——密码没落盘，
+// 服务一重启就换一个，用户已经填进访达的挂载点会毫无征兆地开始 401。
+func TestMergeGeneratedWebDAVPassword_ReachesTheWrite(t *testing.T) {
+	patch := map[string]any{"webdav": map[string]any{"enabled": true}}
+	dav := model.WebDAVConfig{
+		Enabled:      true,
+		Username:     model.DefaultWebDAVUsername,
+		Password:     "generated-value",
+		PasswordAuto: true,
+	}
+
+	writePatch := mergeGeneratedWebDAVPassword(patch, dav)
+	davMap, ok := writePatch["webdav"].(map[string]any)
+	require.True(t, ok)
+	assert.Equal(t, "generated-value", davMap["password"], "generated password must reach the YAML write")
+	assert.Equal(t, true, davMap["password_auto"])
+	assert.Equal(t, model.DefaultWebDAVUsername, davMap["username"])
+
+	// 调用方的 patch 不能被就地改写：它还要用于热更新与 changedFields 判定。
+	_, originalHasPassword := patch["webdav"].(map[string]any)["password"]
+	assert.False(t, originalHasPassword, "the caller's patch must not be mutated")
+}
+
+// 用户自己给了密码时，不该再补一个生成值盖掉它。
+func TestMergeGeneratedWebDAVPassword_SkipsUserPassword(t *testing.T) {
+	patch := map[string]any{"webdav": map[string]any{"enabled": true, "password": "mine"}}
+	dav := model.WebDAVConfig{Enabled: true, Username: "u", Password: "mine"}
+
+	writePatch := mergeGeneratedWebDAVPassword(patch, dav)
+	assert.Equal(t, "mine", writePatch["webdav"].(map[string]any)["password"])
+}
+
+// 用户设了自己的密码之后，password_auto 必须跟着落盘为 false。
+//
+// 否则文件里留着上一次的 true，下次启动读回来会把用户自己的密码当成"服务器
+// 生成的"明文显示在设置页——正是这个标记要避免的事。（第二个实测 bug。）
+func TestMergeWebDAVAutoFlag_ClearsAfterUserPassword(t *testing.T) {
+	patch := map[string]any{"webdav": map[string]any{"password": "mine"}}
+	dav := model.WebDAVConfig{Password: "mine", PasswordAuto: false}
+
+	writePatch := mergeWebDAVAutoFlag(patch, dav)
+	assert.Equal(t, false, writePatch["webdav"].(map[string]any)["password_auto"])
+}
+
+// 没碰 webdav 段的 patch 不该被塞进 webdav 键：那会让一次无关的保存出现在
+// changedFields 里。
+func TestMergeWebDAVAutoFlag_LeavesUnrelatedPatchAlone(t *testing.T) {
+	patch := map[string]any{"mail": map[string]any{"notify": false}}
+	dav := model.WebDAVConfig{Password: "mine", PasswordAuto: true}
+
+	writePatch := mergeWebDAVAutoFlag(patch, dav)
+	_, has := writePatch["webdav"]
+	assert.False(t, has)
+}

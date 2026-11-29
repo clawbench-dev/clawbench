@@ -315,6 +315,8 @@ func AccumulateBlock(blocks *[]model.ContentBlock, event StreamEvent) (thinkID s
 			ErrorSource: event.ErrorSource,
 			ErrorDetail: event.ErrorDetail,
 			LoginCmd:    event.LoginCmd,
+			Backend:     event.Backend,
+			LoginQR:     event.LoginQR,
 		})
 	case "error":
 		*blocks = append(*blocks, model.ContentBlock{
@@ -326,6 +328,8 @@ func AccumulateBlock(blocks *[]model.ContentBlock, event StreamEvent) (thinkID s
 			ErrorSource: event.ErrorSource,
 			ErrorDetail: event.ErrorDetail,
 			LoginCmd:    event.LoginCmd,
+			Backend:     event.Backend,
+			LoginQR:     event.LoginQR,
 		})
 	}
 	return ""

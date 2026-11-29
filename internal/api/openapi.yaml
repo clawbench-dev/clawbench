@@ -36,6 +36,8 @@ tags:
     description: 会话生命周期
   - name: Queue
     description: 排队消息
+  - name: Scheduled
+    description: 定时发送（到点自动发进会话的消息）
   - name: Events
     description: 事件推送与离线补偿
   - name: Git
@@ -72,6 +74,8 @@ tags:
     description: 客户端日志回传
   - name: APK
     description: Android 安装包
+  - name: Apps
+    description: 应用托管（应用列表、起停、转发、纯前端代发）
   - name: Drawio
     description: 按需下载的 draw.io 编辑器
 
@@ -115,6 +119,433 @@ paths:
           description: 登录成功，设置会话 Cookie
         "401":
           $ref: "#/components/responses/Error"
+
+  /api/apps:
+    get:
+      tags: [Apps]
+      summary: 列出已安装的应用
+      description: 包含读不起来的应用（broken 字段给出原因），不隐藏它们。
+      operationId: appsList
+      responses:
+        "200":
+          description: 应用列表
+        "503":
+          description: 应用托管未启用
+
+  /api/apps/_share:
+    post:
+      tags: [Apps]
+      summary: 给应用 workspace 里的文件生成免登录链接
+      description: 只限应用自己的 workspace；路径跑出去一律 403。应用后端可凭应用令牌调用。
+      operationId: appsShare
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                appId:
+                  type: string
+                payload:
+                  type: object
+                  properties:
+                    path:
+                      type: string
+      responses:
+        "200":
+          description: token 与访问地址
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          description: 平台关闭了文件分享（ShareAllowFiles）
+
+  /api/apps/_script:
+    post:
+      tags: [Apps]
+      summary: 在应用 workspace 里跑一小段脚本
+      description: 工作目录钉死在应用的 workspace，超时上限两分钟，输出截断。纯前端应用返回 400。
+      operationId: appsScript
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                appId:
+                  type: string
+                payload:
+                  type: object
+                  properties:
+                    script:
+                      type: string
+                    timeoutMs:
+                      type: integer
+      responses:
+        "200":
+          description: outcome / exitCode / stdout / stderr
+        "400":
+          $ref: "#/components/responses/Error"
+
+  /api/apps/_chat/inject:
+    post:
+      tags: [Apps]
+      summary: 把一段文字放进聊天输入框
+      description: 只放进输入框，不发送；返回 sent=false。
+      operationId: appsChatInject
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                appId:
+                  type: string
+                payload:
+                  type: object
+                  properties:
+                    text:
+                      type: string
+      responses:
+        "200":
+          description: queued=true, sent=false
+        "400":
+          $ref: "#/components/responses/Error"
+
+  /api/apps/{id}:
+    delete:
+      tags: [Apps]
+      summary: 删除一个应用
+      description: 先停进程再删目录。顺序是硬性的——反过来会留下占着端口的孤儿进程。
+      operationId: appsDelete
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: 已删除
+        "400":
+          $ref: "#/components/responses/Error"
+        "503":
+          description: 应用托管未启用
+
+  /api/apps/_task:
+    post:
+      tags: [Apps]
+      summary: 应用注册一个只跑脚本的定时任务
+      description: |
+        应用自建任务有两条硬约束：只能跑脚本（提交 AI 指令会被拒），
+        只能看见和管理自己的任务（任务表按 app_id 归属）。
+        需要在清单里声明 task.write。
+      operationId: appsTaskCreate
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [appId, payload]
+              properties:
+                appId:
+                  type: string
+                  description: 应用 id。带令牌调用时可省略，身份以令牌为准。
+                payload:
+                  type: object
+                  required: [name, cron, script]
+                  properties:
+                    name:
+                      type: string
+                    cron:
+                      type: string
+                      description: 标准 5 段 cron 表达式。
+                    script:
+                      type: string
+                      description: 只跑脚本；工作目录是应用 workspace（起点，不是沙箱）。
+                    timeout:
+                      type: integer
+                      description: 脚本超时秒数，0 表示用默认值。
+      responses:
+        "200":
+          description: 已创建
+        "400":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+
+  /api/apps/_task/list:
+    post:
+      tags: [Apps]
+      summary: 列出应用自己注册的定时任务
+      operationId: appsTaskList
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [appId]
+              properties:
+                appId:
+                  type: string
+                  description: 应用 id。带令牌调用时可省略，身份以令牌为准。
+      responses:
+        "200":
+          description: 任务列表
+        "400":
+          $ref: "#/components/responses/Error"
+        "403":
+          description: 清单里没有声明 task.write
+
+  /api/apps/_task/delete:
+    post:
+      tags: [Apps]
+      summary: 删除应用自己注册的定时任务
+      description: 只能删自己的；别人的任务一律按不存在处理。
+      operationId: appsTaskDelete
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [appId, payload]
+              properties:
+                appId:
+                  type: string
+                  description: 应用 id。带令牌调用时可省略，身份以令牌为准。
+                payload:
+                  type: object
+                  required: [id]
+                  properties:
+                    id:
+                      type: integer
+                      format: int64
+                      description: 任务 id。
+      responses:
+        "200":
+          description: 已删除
+        "400":
+          $ref: "#/components/responses/Error"
+        "403":
+          description: 清单里没有声明 task.write
+        "404":
+          $ref: "#/components/responses/Error"
+
+  /api/apps/_ask:
+    post:
+      tags: [Apps]
+      summary: 一次性问答（不建会话）
+      description: 应用问一句、拿回一段话。不写对话历史、不建会话，响应里 sessionCreated 恒为 false。
+      operationId: appsAsk
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                prompt:
+                  type: string
+      responses:
+        "200":
+          description: 回答
+        "400":
+          $ref: "#/components/responses/Error"
+        "413":
+          $ref: "#/components/responses/Error"
+        "500":
+          $ref: "#/components/responses/Error"
+
+  /api/apps/_notify:
+    post:
+      tags: [Apps]
+      summary: 往通知中心写一条
+      description: 只能写，不能读也不能删。同一个 eventId 重复提交只留一条。
+      operationId: appsNotify
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                title:
+                  type: string
+                body:
+                  type: string
+                eventId:
+                  type: string
+                eventType:
+                  type: string
+      responses:
+        "200":
+          description: 已写入
+        "400":
+          $ref: "#/components/responses/Error"
+        "413":
+          $ref: "#/components/responses/Error"
+
+  /api/apps/{id}/start:
+    post:
+      tags: [Apps]
+      summary: 启动一个应用
+      description: 幂等。纯前端应用没有进程，返回 400。
+      operationId: appsStart
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: 运行态
+        "400":
+          description: 应用不存在或形态不支持起停
+
+  /api/apps/{id}/stop:
+    post:
+      tags: [Apps]
+      summary: 停止一个应用
+      description: 幂等。停止时连同子进程一起结束。
+      operationId: appsStop
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: 运行态
+
+  /api/apps/{id}/status:
+    get:
+      tags: [Apps]
+      summary: 某个应用的运行态
+      operationId: appsStatus
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: 运行态
+        "404":
+          description: 应用不存在
+
+  /api/apps/{id}/invoke:
+    post:
+      tags: [Apps]
+      summary: 纯前端应用的能力代发入口
+      description: >
+        纯前端应用没有自己的进程，请求由平台以当前登录用户的身份代发。
+        能力名必须在应用清单里声明过，否则 403。
+      operationId: appsInvoke
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                capability:
+                  type: string
+                payload:
+                  type: object
+      responses:
+        "200":
+          description: 能力执行结果
+        "403":
+          description: 能力未在清单中声明
+
+  /api/apps/{id}/ui/{file}:
+    get:
+      tags: [Apps]
+      summary: 纯前端应用的页面
+      description: 只能读到该应用目录内的文件，越界返回 403。
+      operationId: appsUI
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: file
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: 页面内容
+        "403":
+          description: 路径越界
+
+  /api/apps/{id}/proxy/{path}:
+    get:
+      tags: [Apps]
+      summary: 转发到应用后端（GET）
+      description: >
+        带后台应用的请求统一经平台转发，平台在转发时注入作用域令牌，
+        且**不带**用户的 session cookie。应用未运行时返回 409。
+        这里的 `{path}` 代表 `/api/apps/{id}` 之后的**任意子路径**（应用原样
+        收到这一段）；写成 `proxy` 只是示例，没有专门的转发前缀。
+      operationId: appsProxyGet
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: path
+          in: path
+          required: false
+          schema:
+            type: string
+      responses:
+        "409":
+          description: 应用未运行
+        "502":
+          description: 应用没有响应
+    post:
+      tags: [Apps]
+      summary: 转发到应用后端（POST）
+      description: >
+        与 GET 同一条转发链路：平台注入作用域令牌、剥掉用户 cookie 与调用方
+        自带的 X-ClawBench-* 头。应用未运行时返回 409。
+      operationId: appsProxyPost
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: path
+          in: path
+          required: false
+          schema:
+            type: string
+      responses:
+        "409":
+          description: 应用未运行
+        "502":
+          description: 应用没有响应
 
   /api/health:
     get:
@@ -2666,7 +3097,8 @@ paths:
       summary: 销毁会话（不可逆）
       description: |
         物理删除会话及其全部数据（chat_history、tool_calls、raw_responses、
-        task_executions、会话记录），正在运行的会话会先被取消。
+        会话记录），正在运行的会话会先被取消。执行历史（task_executions）**不删除**，
+        只把其 `session_id` 置空：这些行属于任务，删掉会让任务页凭空少一截记录。
 
         与其它会话接口一致，**要求已选定项目**（`clawbench_project` cookie
         非空），否则返回 `403` 且不删除任何数据。
@@ -2678,6 +3110,11 @@ paths:
 
         与归档一致：被销毁的是项目里最后一个会话时，服务端创建接替它的新会话，
         通过 `replacementSessionId` 返回，客户端直接切过去。
+        若该会话是定时任务的执行目标（「会话内执行」模式），首次请求会被拒绝并返回
+        409（`code=SessionUsedByTasks`，`taskNames` 为受影响的 task 名列表）——
+        删除本身仍被允许，但调用方必须先告知用户这些任务会退回「每次执行新建会话」。
+        用户确认后带 `force=1` 重新请求即可。删除时这些任务的绑定被清空，其执行历史保留
+        （`session_id` 置空，不随会话删除）。
       operationId: sessionDestroy
       parameters:
         - name: session_id
@@ -2685,9 +3122,17 @@ paths:
           required: true
           schema:
             type: string
+        - name: force
+          in: query
+          required: false
+          description: 设为 `1` 时跳过「被定时任务使用」的确认拦截，直接删除。
+          schema:
+            type: string
       responses:
         "200":
           description: 销毁结果
+        "409":
+          description: 会话是定时任务的执行目标且未带 `force=1`（`code=SessionUsedByTasks`）
 
   /api/ai/session/resume:
     post:
@@ -3070,6 +3515,174 @@ paths:
         "404":
           $ref: "#/components/responses/Error"
 
+  /api/ai/scheduled:
+    get:
+      tags: [Scheduled]
+      summary: 列出定时消息
+      description: |
+        返回该会话尚未发送的定时消息（`scheduled_messages` 表，`status = pending`）。
+        已发送、已取消、发送失败都不在这里：已发送的已经进了聊天记录，取消的直接删除。
+
+        定时消息**不是**排队消息：排队消息表示「会话正忙，空下来就发」，本接口表示
+        「等到指定时间再发」。到点后由服务端投递到普通发送路径，行为与手动发送一致。
+      operationId: scheduledList
+      parameters:
+        - name: session_id
+          in: query
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: |
+            待发送的定时消息，`{"items": [...]}`，`status` 恒为 `pending`。
+        "400":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+    post:
+      tags: [Scheduled]
+      summary: 定时发送一条消息
+      description: |
+        把一条消息存为待发送，到 `sendAt` 时自动发进 `session_id` 指定的会话。
+
+        附件与排队/发送接口走同一套校验（路径必须存在于项目内、`quote`/`url` 条目
+        不做路径解析），因此到点投递时无需重新解析。`sendAt` 必须晚于当前时间
+        （允许一分钟内的时钟误差），最远一个月。
+
+        创建后不会立刻发给 AI；`GET /api/ai/scheduled?session_id=` 可查看，`DELETE`
+        可取消。
+      operationId: scheduledCreate
+      parameters:
+        - name: session_id
+          in: query
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [sendAt]
+              properties:
+                message:
+                  type: string
+                filePaths:
+                  type: array
+                  items:
+                    type: string
+                files:
+                  type: array
+                  items:
+                    $ref: "#/components/schemas/FileEntry"
+                sendAt:
+                  type: string
+                  description: RFC3339 时间，例如 `2026-11-27T12:30:00+08:00`。
+      responses:
+        "200":
+          description: '`{"ok": true, "id": <scheduled_messages.id>}`'
+        "400":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+    patch:
+      tags: [Scheduled]
+      summary: 修改定时消息的发送时间
+      description: |
+        只改时间，不改内容（想改内容请取消后重新输入）。仅 `pending` 条目可改；
+        已发出或已取消返回 **409**（`msgKey` 为 `ScheduledNotFound`）。
+      operationId: scheduledUpdate
+      parameters:
+        - name: session_id
+          in: query
+          required: true
+          schema:
+            type: string
+        - name: id
+          in: query
+          required: true
+          schema:
+            type: integer
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              description: |
+                字段都可选，传什么改什么：编辑文字/附件时不传 `sendAt`，改时间时
+                不传 `message`（重新校验没动过的附件，可能因文件已被删除而失败）。
+              properties:
+                sendAt:
+                  type: string
+                  description: RFC3339 时间。
+                message:
+                  type: string
+                  description: 新的正文。与 `files` 不能同时为空。
+                filePaths:
+                  type: array
+                  items:
+                    type: string
+                  description: 附件路径，与 `files` 一起传。
+                files:
+                  type: array
+                  items:
+                    $ref: "#/components/schemas/FileEntry"
+      responses:
+        "200":
+          description: '`{"ok": true}`'
+        "400":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          description: 该条目已发出或不存在，无法修改。`msgKey` 为 `ScheduledNotFound`。
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+    delete:
+      tags: [Scheduled]
+      summary: 取消定时消息
+      description: |
+        删除一条 `pending` 条目（取消即删除，不留记录）。与投递的并发由条件删除
+        裁决：谁先动到这一行谁赢，删除成功后到点不会再发。
+        已发出或已不存在返回 **409**（`msgKey` 为 `ScheduledNotFound`）——此时用户的
+        意图（不要发送）同样已满足，客户端刷新列表即可。
+      operationId: scheduledCancel
+      parameters:
+        - name: session_id
+          in: query
+          required: true
+          schema:
+            type: string
+        - name: id
+          in: query
+          required: true
+          schema:
+            type: integer
+      responses:
+        "200":
+          description: '`{"ok": true}`'
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          description: 该条目已发出或不存在。`msgKey` 为 `ScheduledNotFound`。
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+
   /api/ai/queue/inject:
     post:
       tags: [Queue]
@@ -3340,11 +3953,27 @@ paths:
                     type: integer
 
   # ── Git ───────────────────────────────────────────────────────────────────
+  /api/git/repos:
+    get:
+      tags: [Git]
+      summary: 项目内的 Git 仓库
+      description: |
+        列出项目根目录及其下（最多 3 层，跳过隐藏目录、依赖与构建目录）
+        所有 Git 仓库。`path` 为项目相对路径，`.` 表示项目根目录本身；
+        把它作为 `repo` 参数传给其他 `/api/git/*` 接口即可切换查看该仓库。
+        项目里只有一个仓库时不显示选择器。
+      operationId: gitRepos
+      responses:
+        "200":
+          description: "仓库列表（repos: [{path, name}]）"
+
   /api/git/branch:
     get:
       tags: [Git]
       summary: 当前分支
       operationId: gitBranch
+      parameters:
+        - $ref: "#/components/parameters/GitRepo"
       responses:
         "200":
           description: 分支信息
@@ -3352,6 +3981,8 @@ paths:
       tags: [Git]
       summary: 删除本地分支
       operationId: gitBranchDelete
+      parameters:
+        - $ref: "#/components/parameters/GitRepo"
       requestBody:
         required: true
         content:
@@ -3370,6 +4001,8 @@ paths:
       tags: [Git]
       summary: 分支列表
       operationId: gitBranches
+      parameters:
+        - $ref: "#/components/parameters/GitRepo"
       responses:
         "200":
           description: 分支列表
@@ -3380,6 +4013,7 @@ paths:
       summary: 项目提交历史
       operationId: gitProjectHistory
       parameters:
+        - $ref: "#/components/parameters/GitRepo"
         - name: skip
           in: query
           schema:
@@ -3401,6 +4035,7 @@ paths:
       summary: 文件提交历史
       operationId: gitHistory
       parameters:
+        - $ref: "#/components/parameters/GitRepo"
         - name: path
           in: query
           required: true
@@ -3416,6 +4051,7 @@ paths:
       summary: 单文件差异
       operationId: gitFileDiff
       parameters:
+        - $ref: "#/components/parameters/GitRepo"
         - name: path
           in: query
           required: true
@@ -3437,6 +4073,7 @@ paths:
       summary: 差异
       operationId: gitDiff
       parameters:
+        - $ref: "#/components/parameters/GitRepo"
         - name: path
           in: query
           required: true
@@ -3457,6 +4094,7 @@ paths:
       summary: 提交涉及的文件
       operationId: gitCommitFiles
       parameters:
+        - $ref: "#/components/parameters/GitRepo"
         - name: sha
           in: query
           required: true
@@ -3473,6 +4111,7 @@ paths:
       description: 返回是否 git 仓库、是否有未提交改动及文件列表。取代已移除的 `/api/git/status`。
       operationId: gitWorkingTree
       parameters:
+        - $ref: "#/components/parameters/GitRepo"
         - name: path
           in: query
           schema:
@@ -3486,6 +4125,8 @@ paths:
       tags: [Git]
       summary: 校验提交哈希
       operationId: gitVerifyCommits
+      parameters:
+        - $ref: "#/components/parameters/GitRepo"
       requestBody:
         required: true
         content:
@@ -3507,6 +4148,8 @@ paths:
       tags: [Git]
       summary: 列出 worktree
       operationId: gitWorktrees
+      parameters:
+        - $ref: "#/components/parameters/GitRepo"
       responses:
         "200":
           description: worktree 列表
@@ -3514,6 +4157,8 @@ paths:
       tags: [Git]
       summary: 删除 worktree
       operationId: gitWorktreeDelete
+      parameters:
+        - $ref: "#/components/parameters/GitRepo"
       requestBody:
         required: true
         content:
@@ -3535,6 +4180,8 @@ paths:
       tags: [Git]
       summary: 切换分支 / 检出
       operationId: gitCheckout
+      parameters:
+        - $ref: "#/components/parameters/GitRepo"
       requestBody:
         required: true
         content:
@@ -3562,6 +4209,8 @@ paths:
         不改工作区里的任何文件；获取之后提交列表旁的「领先 / 落后」数字即为最新。
         需要真正把分支往前挪时用 `git pull`，本接口刻意不做。
       operationId: gitFetch
+      parameters:
+        - $ref: "#/components/parameters/GitRepo"
       responses:
         "200":
           description: >
@@ -3583,6 +4232,7 @@ paths:
         结果基于上次获取时的远端记录，不代表实时远端。
       operationId: gitDivergence
       parameters:
+        - $ref: "#/components/parameters/GitRepo"
         - name: ref
           in: query
           required: false
@@ -3602,6 +4252,8 @@ paths:
       tags: [Git]
       summary: 标签列表
       operationId: gitTags
+      parameters:
+        - $ref: "#/components/parameters/GitRepo"
       responses:
         "200":
           description: 标签列表
@@ -3609,6 +4261,8 @@ paths:
       tags: [Git]
       summary: 删除标签
       operationId: gitTagDelete
+      parameters:
+        - $ref: "#/components/parameters/GitRepo"
       requestBody:
         required: true
         content:
@@ -7312,6 +7966,64 @@ paths:
         "500":
           description: 安装命令失败（`AgentInstallFailed` / `AgentInstallFailedNoOutput`）
 
+  /api/backends/{id}/login/qr:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    get:
+      tags: [Agents]
+      summary: 查询扫码登录状态
+      description: |
+        返回该后端当前这次站内扫码登录的状态。从未发起过时返回
+        `{ backend, state: "idle" }`（而不是 404，客户端无需把 404 翻译成空闲态）。
+
+        `state`：`starting`（进程已起，二维码还没读出来）、`waiting`（二维码已就绪）、
+        `success`、`failed`、`cancelled`、`expired`。`image` 是
+        `data:image/png;base64,…`，只在 `waiting` 之后出现；`message` 是失败原因或
+        取消/过期的说明。
+
+        登录态属于**这台机器上的这个系统用户**：同后端的全部智能体共用一个账号。
+      operationId: backendLoginQRStatus
+      responses:
+        "200":
+          description: 当前状态
+        "400":
+          description: 该后端没有扫码登录命令（`QRLoginUnavailable`）
+        "404":
+          description: 未注册的后端（`BackendNotFound`）
+    post:
+      tags: [Agents]
+      summary: 发起扫码登录
+      description: |
+        在本机启动 `BackendSpec.QRLoginCmd`（例如 `doubao login --qr=png`），读它
+        打印的 `QR_IMAGE=<path>` 并转成图片返回。进程随后阻塞等待手机扫码，用 GET
+        轮询结果。
+
+        **命令只来自服务端注册表，请求体被忽略**（同安装接口，否则就是任意远程执行）。
+        已在运行时重复 POST 返回当前状态，不会再起第二个进程。5 分钟未扫码按
+        `expired` 收尾并结束进程。
+      operationId: backendLoginQRStart
+      responses:
+        "200":
+          description: 当前状态（通常先 `starting`，随后 GET 拿到 `waiting` + 图片）
+        "400":
+          description: 该后端没有扫码登录命令（`QRLoginUnavailable`）
+        "404":
+          description: 未注册的后端（`BackendNotFound`）
+    delete:
+      tags: [Agents]
+      summary: 取消扫码登录
+      description: |
+        结束正在等待的登录进程并置为 `cancelled`。没有进行中的登录时原样返回当前状态。
+        关闭弹层时必须调用，否则进程会一直等到超时。
+      operationId: backendLoginQRCancel
+      responses:
+        "200":
+          description: 当前状态
+        "400":
+          description: 该后端没有扫码登录命令（`QRLoginUnavailable`）
+        "404":
+          description: 未注册的后端（`BackendNotFound`）
+
   # ── TTS ───────────────────────────────────────────────────────────────────
   /api/tts/generate:
     post:
@@ -7493,6 +8205,51 @@ paths:
       responses:
         "101":
           description: Switching Protocols
+
+  /api/webdav/status:
+    get:
+      tags: [WebDAV]
+      summary: WebDAV 共享状态
+      description: |
+        返回 `enabled`、`root`、`read_only`、`url_path`、`username`、
+        `has_password`，以及**仅当密码由服务端自动生成时**才有的 `auto_password`。
+
+        `root` 是**服务端解析后**真正在共享的目录：空表示没配（此时即使
+        `enabled` 为真也一个字节都不提供），相对路径同样按未配置处理——那种
+        值的落点取决于进程的工作目录，换个启动方式就换了个目录。
+
+        `username` 缺省为 `clawbench`，可改。`has_password` 表示用户名与密码
+        是否都非空——缺任一半，`/dav/` 上的每个请求都会被拒，设置页靠它显示
+        「开了但连不上」。
+
+        `auto_password` 只在密码是**服务端生成**时出现，内容就是那个密码。
+        服务器生成的随机口令如果永远看不见，用户就没法把它填进访达 / 资源
+        管理器的挂载对话框，这个功能等于没开；所在层已有登录会话保护。用户
+        自己设的密码**不在此返回**——那个值对用户没有信息量，回显只是多一处
+        泄露面，此时只会看到 `has_password: true`。
+
+        这条接口在功能关闭时仍然可读（`GateExempt`），设置页要靠它显示
+        「现在共享的是哪个目录」，才能在用户打开开关前给出提示。
+
+        挂载入口 `/dav/` 不是 `/api/` 路由，用 HTTP Basic 认证而不是会话
+        Cookie（文件管理器不会带 Cookie），因此不在本文档的鉴权模型内。
+      operationId: webdavStatus
+      responses:
+        "200":
+          description: 状态
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  enabled:
+                    type: boolean
+                  root:
+                    type: string
+                  read_only:
+                    type: boolean
+                  url_path:
+                    type: string
 
   /api/terminal/status:
     get:
@@ -7798,11 +8555,20 @@ paths:
                   description: |
                     脚本超时秒数；0 表示默认 300 秒。负数为非法值，返回 400
                     `TaskScriptTimeoutInvalid`。
+                target_session_id:
+                  type: string
+                  description: |
+                    可选。绑定一条既有的普通会话作为执行目标（「会话内执行」模式）：
+                    每次执行把提示词作为一轮用户消息发进这条会话，沿用其历史与智能体。
+                    留空表示原有行为（每次执行新建一个 `⏰ <任务名>` 会话）。
+                    该会话必须存在、为 `chat` 类型且属于当前项目；其智能体会覆盖请求里的
+                    `agent_id`（会话历史只能由它接着跑）。不满足时返回 400
+                    `TaskTargetSessionInvalid`。
       responses:
         "200":
           description: 新任务
         "400":
-          description: 字段缺失 / cron 非法 / 脚本超时为负，或目标 agent 已被禁用（`AgentDisabled`）
+          description: 字段缺失 / cron 非法 / 脚本超时为负 / 目标会话不可用（`TaskTargetSessionInvalid`），或目标 agent 已被禁用（`AgentDisabled`）
         "409":
           description: 任务功能已关闭（`msgKey=TasksDisabled`）
 
@@ -7866,6 +8632,13 @@ paths:
                   description: |
                     脚本超时秒数；0 表示默认 300 秒。`action=update` 时生效。
                     省略该字段表示保持不变。负数为非法值，返回 400 `TaskScriptTimeoutInvalid`。
+                target_session_id:
+                  type: string
+                  description: |
+                    执行目标会话（「会话内执行」模式）。`action=update` 时生效。
+                    省略该字段表示保持不变；传空字符串表示解绑，回到「每次执行新建会话」。
+                    绑定时会校验会话存在、为 `chat` 类型且属于当前项目，并用其智能体覆盖
+                    `agent_id`；不满足时返回 400 `TaskTargetSessionInvalid`。
       responses:
         "200":
           description: 结果
@@ -10615,6 +11388,16 @@ components:
       in: path
       required: true
       description: 项目相对路径（可含 `/`）。
+      schema:
+        type: string
+    GitRepo:
+      name: repo
+      in: query
+      required: false
+      description: |
+        项目内的 Git 仓库，取 `/api/git/repos` 返回的 `path`（如 `sub/lib`）。
+        省略或 `.` 表示项目根目录。所有 `/api/git/*` 接口都接受它，
+        使面板能切换查看项目下嵌套的另一个仓库。
       schema:
         type: string
 

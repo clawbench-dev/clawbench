@@ -65,6 +65,44 @@ func recordInterruptedSessions(sessionIDs []string) {
 
 // takeInterruptedSessions drains the recorded set, so a session is resumed at
 // most once per process start.
+// sessionsOwnedByTaskResume returns the conversations an interrupted in-chat
+// task run will resume.
+//
+// Without this both workers pick the same conversation: the interactive one
+// writes "the service restarted, continue" and starts a turn, then the task
+// worker finds the session claimed and defers to the next boot — where it
+// writes the same instruction again. Whichever goroutine ran first won the
+// claim, so the outcome depended on timing. The task worker knows what the run
+// was doing and updates its execution row, so it owns the conversation; the
+// interactive worker skips it.
+//
+// Only GRACEFUL shutdowns set restart_interrupted, so a hard kill leaves the
+// conversation to the interactive worker (the task row is marked failed at
+// startup and nothing re-runs it).
+func sessionsOwnedByTaskResume() map[string]bool {
+	rows, err := store.ReadDB().Query(
+		"SELECT DISTINCT session_id FROM task_executions WHERE restart_interrupted = 1 AND session_id != ''",
+	)
+	if err != nil {
+		slog.Warn("restart resume: could not read interrupted task executions",
+			slog.String("err", err.Error()))
+		return nil
+	}
+	defer func() { _ = rows.Close() }()
+	out := map[string]bool{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err == nil && id != "" {
+			out[id] = true
+		}
+	}
+	if err := rows.Err(); err != nil {
+		slog.Warn("restart resume: interrupted task execution scan failed",
+			slog.String("err", err.Error()))
+	}
+	return out
+}
+
 func takeInterruptedSessions() []string {
 	interruptedMu.Lock()
 	defer interruptedMu.Unlock()

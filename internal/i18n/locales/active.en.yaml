@@ -116,6 +116,9 @@ FileNotFoundShort: File not found
 BrokenSymlink: "Broken symlink: target not found ({{.Target}})"
 DirectoryNotFound: Directory not found
 InvalidFilePath: Invalid file path
+InvalidAppID: Invalid app id
+MissingCapability: Missing capability
+InvalidJSON: Invalid JSON body
 InvalidLineRange: Invalid line range
 InvalidURLAttachment: URL attachments must be an http(s) address
 FileTooLargeOrInvalid: File too large or invalid form
@@ -126,6 +129,9 @@ UploadSaveFailed: "Unable to save file: {{.Error}}"
 MissingPathOrName: Missing path or name
 MissingPath: Missing path
 MissingName: Missing name
+MissingPrompt: Missing prompt
+MissingTitle: Missing title
+MissingText: Missing text
 FileAlreadyExists: File already exists
 MissingPathOrDest: Missing path or dest
 ArchiveFailed: Failed to create archive
@@ -141,6 +147,7 @@ TaskFieldsRequired: name, cronExpr, agentId, and prompt are required
 TaskEventTypesInvalid: an event task must subscribe to at least one valid event type
 TaskCronRequired: a cron expression is required for a task
 TaskScriptTimeoutInvalid: script timeout must not be negative
+TaskTargetSessionInvalid: the target conversation does not exist, is not a regular conversation, or belongs to another project
 TaskAlreadyRunning: Task is already running, please wait for it to finish
 TaskEventTriggerUnsupported: An event-triggered task cannot be run manually; it runs when a matching event occurs
 TaskExecutionIdRequired: Execution ID is required
@@ -193,6 +200,7 @@ ModelSwitchFailed: Could not switch model
 ModelSwitchFailedDetail: "Could not switch model: {{.Detail}}"
 CLINotFound: CLI tool not found, please install it first
 BackendNotFound: No such agent backend
+QRLoginUnavailable: This agent has no in-app QR sign-in; run its login command in a terminal on the server
 InstallCommandUnavailable: This agent has no built-in install command; install it manually following the official docs
 NodeRuntimeMissing: "{{.Tool}} was not found, and installing Node.js automatically failed: {{.Error}}. Check the server's network and try again; you can also install Node.js 20+ manually, or use the one-line installer: https://clawbench.pages.dev/install.sh"
 AgentInstallBusy: Another install is already running; wait for it to finish
@@ -429,6 +437,7 @@ ForgeEventLabelAuthor: Author
 ForgeEventViewDetail: View details
 ForgeDisabled: the Software Forge integration is disabled
 MailDisabled: the mail client is disabled
+WebDAVDisabled: the WebDAV share is disabled
 KbDisabled: the knowledge base is disabled
 TasksDisabled: scheduled tasks are disabled
 ShareDisabled: sharing is disabled
@@ -585,3 +594,8 @@ KBReasonFileTooLarge: "The file is too large ({{.MaxMB}} MB); the limit is {{.Li
 KBReasonNotRegular: Only files can be added, not directories
 KBReasonUnknownFormat: Could not parse this file (it may be damaged or encrypted)
 KBReasonPrivateAddress: This address is on a private network (loopback, LAN or metadata service) and cannot be added
+ScheduledSendAtRequired: Pick a send time
+ScheduledSendAtInPast: The send time must be later than now
+ScheduledSendAtTooFar: The send time can be at most one month ahead
+ScheduledNotFound: This scheduled message was already sent or cancelled
+ScheduledSending: This scheduled message is being sent right now and cannot be cancelled

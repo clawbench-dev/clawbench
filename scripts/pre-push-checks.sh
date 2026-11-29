@@ -82,6 +82,15 @@ fi
 # machine into a red build. See the note on the `Go test` step in ci.yml.
 run_check "Test (Go)" go test -timeout 20m ./...
 
+# SDK 是独立的 Go 模块 / npm 包：根目录的 `go test ./...` 和 vitest 都不会进去，
+# 不单独跑就等于没有测试。
+if [ -f "$ROOT_DIR/sdk/go/go.mod" ]; then
+    run_check "Test (Go SDK)" bash -c 'cd "$1" && go test -count=1 ./...' _ "$ROOT_DIR/sdk/go"
+fi
+if [ -f "$ROOT_DIR/sdk/js/package.json" ]; then
+    run_check "Test (JS SDK)" npm --prefix "$ROOT_DIR/sdk/js" test
+fi
+
 # ─── 3. Go build ───
 run_check "Build (Go)" go build ./cmd/server
 

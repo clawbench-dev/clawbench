@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"runtime/debug"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -265,6 +266,29 @@ type LaunchConfig struct {
 	// one a cancel reaches. Nil falls back to a registry lookup (see
 	// LaunchSessionExecution).
 	RunCtx context.Context
+
+	// QueueID identifies the queued row this launch belongs to. Empty for
+	// launchers that never enqueue (restart resume, reaper). It is echoed on
+	// OnTurnDone so a caller that posted a specific message can tell its own
+	// turn apart from the rest of the session's queue.
+	QueueID string
+
+	// OnTurnStart, when set, is called as soon as this launch's message has been
+	// claimed out of the queue and its turn is about to run. A waiter uses it to
+	// tell "my message is running" (cancel the session's turn) apart from "my
+	// message is still queued" (remove the row).
+	OnTurnStart func(queueID string)
+
+	// OnTurnDone, when set, is called once the turn for this launch's message
+	// has finished, with that message's queue id, the chat_history user row id
+	// and the turn's outcome. It is the only completion signal a caller outside
+	// the drain loop gets, so a producer that must know "did MY message finish,
+	// and how" (scheduled in-chat runs) can wait on it without polling.
+	//
+	// It is called for the FIRST turn too (the one launched directly, which
+	// never passes through the queue), so every launcher sees exactly one call
+	// per message. It must not block: it runs on the execution goroutine.
+	OnTurnDone func(queueID string, msgID int64, res DrainResult)
 }
 
 // launchSessionExecution is an indirection over LaunchSessionExecution so tests
@@ -338,26 +362,37 @@ func LaunchSessionExecution(cfg LaunchConfig) {
 			}
 		}
 
+		if cfg.OnTurnStart != nil {
+			cfg.OnTurnStart(cfg.QueueID)
+		}
 		result := executeStreamRunShared(ctx, cfg)
+		// The first turn never passes through the queue, so its completion is
+		// reported here (see LaunchConfig.OnTurnDone). Guarded so a caller that
+		// does not care pays nothing.
+		if cfg.OnTurnDone != nil {
+			cfg.OnTurnDone(cfg.QueueID, cfg.MessageID, drainResultOf(result))
+		}
 		RunDrainLoop(DrainConfig{
 			SessionID:   sessionID,
 			ProjectPath: cfg.ProjectPath,
 			BackendName: cfg.BackendName,
-			ExecuteRunWithMessage: func(_ int64, row QueuedRow) DrainResult {
+			ExecuteRunWithMessage: func(msgID int64, row QueuedRow) DrainResult {
 				cfg.Message = row.Content
 				// Carry the drained row's own attachments, replacing whatever the
 				// previous turn carried — otherwise turn N's files would be
 				// re-prefixed onto turn N+1's prompt.
 				cfg.Files = row.Files
-				nextResult := executeStreamRunShared(ctx, cfg)
-				return DrainResult{
-					CancelReason:   nextResult.cancelReason,
-					Err:            nextResult.err,
-					Empty:          nextResult.empty,
-					AbnormalReason: nextResult.abnormalReason,
-					MsgID:          nextResult.msgID,
-					GoalSatisfied:  nextResult.goalSatisfied,
+				if cfg.OnTurnStart != nil {
+					cfg.OnTurnStart(row.QueueID)
 				}
+				nextResult := executeStreamRunShared(ctx, cfg)
+				res := drainResultOf(nextResult)
+				// Report the drained turn before returning: the drain loop may go
+				// on to other messages, and the caller only cares about its own.
+				if cfg.OnTurnDone != nil {
+					cfg.OnTurnDone(row.QueueID, msgID, res)
+				}
+				return res
 			},
 			// Resume an abnormally terminated turn by sending a localized
 			// "continue" and running one more turn. The prompt/queueID come from
@@ -440,6 +475,18 @@ type EnqueueStartConfig struct {
 	// SenderClientID is the WS client id of the sending device, echoed on the
 	// queue_added event so the sender can skip its own optimistic entry.
 	SenderClientID string
+
+	// OnTurnDone is forwarded to the execution that ends up running this
+	// message (see LaunchConfig.OnTurnDone). Nil for every UI caller: only a
+	// producer that has to observe its own message's outcome passes one.
+	OnTurnDone func(queueID string, msgID int64, res DrainResult)
+
+	// OnTurnStart is forwarded to the execution (see LaunchConfig.OnTurnStart).
+	OnTurnStart func(queueID string)
+
+	// Source tags the queued message (see chat_history.source). Empty for a
+	// message the user typed; "scheduled" for an in-chat task run.
+	Source string
 }
 
 // EnqueueAndMaybeStart is the unified enqueue entry point (POST /api/ai/queue
@@ -489,7 +536,7 @@ func EnqueueAndMaybeStart(cfg EnqueueStartConfig) (started bool, msgID int64, er
 		effectiveQueueID = NewQueueID()
 	}
 
-	queueRowID, err := AddQueuedMessage(cfg.ProjectPath, cfg.BackendName, cfg.SessionID, cfg.Message, cfg.Files, effectiveQueueID, "")
+	queueRowID, err := AddQueuedMessage(cfg.ProjectPath, cfg.BackendName, cfg.SessionID, cfg.Message, cfg.Files, effectiveQueueID, "", cfg.Source)
 	if err != nil {
 		return false, 0, err
 	}
@@ -535,6 +582,9 @@ func EnqueueAndMaybeStart(cfg EnqueueStartConfig) (started bool, msgID int64, er
 			Files:       cfg.Files,
 			MessageID:   matMsgID,
 			RunCtx:      runCtx,
+			QueueID:     effectiveQueueID,
+			OnTurnDone:  cfg.OnTurnDone,
+			OnTurnStart: cfg.OnTurnStart,
 		})
 		return true, matMsgID, nil
 	}
@@ -553,6 +603,7 @@ func EnqueueAndMaybeStart(cfg EnqueueStartConfig) (started bool, msgID int64, er
 			Text:           cfg.Message,
 			Files:          cfg.Files,
 			SenderClientID: cfg.SenderClientID,
+			Source:         cfg.Source,
 		},
 	})
 	return false, 0, nil
@@ -670,10 +721,16 @@ func handleSessionPanic(cfg LaunchConfig, sessionID string) {
 		// Retire the runner and cancel its context together, so the session is
 		// not left running with nothing to cancel it.
 		FinishSessionRun(sessionID)
-		emitDrainEvent(sessionID, ai.StreamEvent{Type: eventTypeError, Error: "AI internal error, please retry", Reason: ai.ReasonPanic})
+		emitDrainEvent(sessionID, ai.StreamEvent{Type: eventTypeError, Error: aiInternalErrorMessage, Reason: ai.ReasonPanic})
+		// A producer waiting on this message's outcome (an in-chat scheduled
+		// run) would otherwise block forever: the panic skips the normal
+		// per-turn report. Report the launch's own message as failed.
+		if cfg.OnTurnDone != nil {
+			cfg.OnTurnDone(cfg.QueueID, cfg.MessageID, DrainResult{Err: aiInternalErrorMessage})
+		}
 		// Push cancelled notification — panic is a terminal state
 		EmitSessionPushNotification(sessionID, statusCancelled)
-		errMsg := "AI internal error, please retry"
+		errMsg := aiInternalErrorMessage
 		errContent, _ := json.Marshal(map[string]any{contentKeyBlocks: []any{map[string]string{contentKeyType: blockTypeWarning, contentKeyText: errMsg, contentKeyReason: ai.ReasonPanic}}})
 		_, _ = FinalizeStreamingMessage(cfg.ProjectPath, cfg.BackendName, sessionID, string(errContent))
 	}
@@ -759,6 +816,20 @@ type streamRunResultShared struct {
 	goalSatisfied  bool
 }
 
+// drainResultOf adapts one shared run result to the drain loop's result type.
+// Extracted because the launch path now reports the same outcome to both the
+// drain loop and OnTurnDone; two hand-written copies could drift.
+func drainResultOf(r streamRunResultShared) DrainResult {
+	return DrainResult{
+		CancelReason:   r.cancelReason,
+		Err:            r.err,
+		Empty:          r.empty,
+		AbnormalReason: r.abnormalReason,
+		MsgID:          r.msgID,
+		GoalSatisfied:  r.goalSatisfied,
+	}
+}
+
 // executeStreamRunShared runs one AI backend execution.
 // Uses the correct SessionExecutor API: NewSessionExecutor(ctx, RunConfig) -> RunWithChannel(eventCh) -> Finalize(result, eventCh)
 func executeStreamRunShared(ctx context.Context, cfg LaunchConfig) streamRunResultShared {
@@ -833,5 +904,138 @@ func executeStreamRunShared(ctx context.Context, cfg LaunchConfig) streamRunResu
 		abnormalReason: res.AbnormalReason,
 		msgID:          res.MsgID,
 		goalSatisfied:  res.GoalSatisfied,
+	}
+}
+
+// cancelReasonDropped is reported to a waiter whose queued message was removed
+// without being run — the drain loop abandons the queue when a turn fails or
+// the user cancels (see clearQueueAndEmitCancel). It is deliberately distinct
+// from "user": the user cancelled THEIR turn, not this task, and the task's
+// execution must be recorded as not-run rather than as cancelled by request.
+const cancelReasonDropped = "dropped"
+
+// queuedWaiters maps a queue id to the channel its EnqueueAndWait is blocked on.
+//
+// The drain loop clears the queue on every abandoning terminal branch. A waiter
+// whose message was in that queue would then never see OnTurnDone and would
+// block until the task is cancelled by hand — so the clearing paths notify it
+// here.
+var queuedWaiters sync.Map // map[string]chan DrainResult
+
+// notifyQueuedMessagesDropped wakes every waiter whose message was removed
+// without running.
+func notifyQueuedMessagesDropped(queueIDs []string) {
+	for _, qid := range queueIDs {
+		v, ok := queuedWaiters.LoadAndDelete(qid)
+		if !ok {
+			continue
+		}
+		ch, ok := v.(chan DrainResult)
+		if !ok {
+			continue
+		}
+		select {
+		case ch <- DrainResult{CancelReason: cancelReasonDropped}:
+		default:
+		}
+	}
+}
+
+// EnqueueAndWait posts a message into an existing session and blocks until THAT
+// message's own turn has finished, returning its outcome.
+//
+// It is the in-chat scheduled-run primitive: the task must run inside the
+// user's conversation (sharing its history, its agent and its run state) and
+// still know whether the run succeeded, so it goes through the normal queue —
+// which already serializes against the user's own messages — instead of the
+// standalone "build a request and run it" path.
+//
+// Waiting on ctx: a cancel before the turn starts removes the queued row; a
+// cancel after it started cancels the session's turn (that turn IS this
+// message, since a session runs one turn at a time).
+func EnqueueAndWait(ctx context.Context, cfg EnqueueStartConfig) (DrainResult, error) {
+	queueID := cfg.QueueID
+	if queueID == "" {
+		queueID = NewQueueID()
+		cfg.QueueID = queueID
+	}
+
+	done := make(chan DrainResult, 1)
+	// Registered BEFORE the enqueue so a queue cleared during the enqueue
+	// cannot slip past the notification.
+	queuedWaiters.Store(queueID, done)
+	defer queuedWaiters.Delete(queueID)
+
+	var started atomic.Bool
+	// Chained, not replaced: a caller that set its own hooks keeps them.
+	prevOnTurnStart := cfg.OnTurnStart
+	cfg.OnTurnStart = func(qid string) {
+		if prevOnTurnStart != nil {
+			prevOnTurnStart(qid)
+		}
+		if qid == queueID {
+			started.Store(true)
+		}
+	}
+	prevOnTurnDone := cfg.OnTurnDone
+	cfg.OnTurnDone = func(qid string, msgID int64, res DrainResult) {
+		if prevOnTurnDone != nil {
+			prevOnTurnDone(qid, msgID, res)
+		}
+		if qid != queueID {
+			return
+		}
+		// Non-blocking: the producer must never stall the execution goroutine,
+		// and a duplicate terminal report (drain + terminal event) is ignored.
+		select {
+		case done <- res:
+		default:
+		}
+	}
+
+	if _, _, err := EnqueueAndMaybeStart(cfg); err != nil {
+		return DrainResult{}, err
+	}
+
+	select {
+	case res := <-done:
+		return res, nil
+	case <-ctx.Done():
+		// The turn and the cancel can land together (deleting the conversation
+		// cancels it while the queue clearing wakes this waiter). Take the
+		// reported outcome when it is already there, instead of letting Go pick
+		// randomly between the two ready cases — otherwise the same deletion
+		// would sometimes be recorded as cancelled and sometimes as a plain
+		// cancel request.
+		select {
+		case res := <-done:
+			return res, nil
+		default:
+		}
+
+		// Which cancel applies depends on whether this message's own turn had
+		// started. The queue row's absence is NOT a reliable signal: it also
+		// disappears when the drain loop clears the queue, and cancelling the
+		// session then would kill whatever the USER is running.
+		if started.Load() {
+			CancelSession(cfg.SessionID)
+		} else if removed, err := CancelQueuedMessageIfPresent(cfg.SessionID, queueID); err != nil {
+			slog.Warn("in-chat task: failed to cancel queued message",
+				slog.String("session", cfg.SessionID),
+				slog.String("queue_id", queueID),
+				slog.String("error", err.Error()))
+		} else if removed {
+			// Tell every device to drop the pending bubble it rendered from
+			// queue_added — the row is gone and would otherwise linger until the
+			// next loadHistory (same contract as DELETE /api/ai/queue?queueId=).
+			ws.EmitToSession(cfg.SessionID, ai.StreamEvent{
+				Type: "queue_cancel",
+				QueueEvent: &ai.QueueEventData{
+					SessionID: cfg.SessionID,
+					QueueIDs:  []string{queueID},
+				},
+			})
+		}
+		return DrainResult{CancelReason: bccRoleUser}, nil
 	}
 }

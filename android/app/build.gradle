@@ -5,7 +5,7 @@ plugins {
 
 /**
  * Auto-generate versionName when not provided via -PversionName.
- * Uses `git describe --tags --always` to match the format used by build.sh
+ * Uses `git describe --tags --match 'v[0-9]*' --always` to match the format used by build.sh
  * for the Go backend, so APK and server versions are directly comparable.
  * Examples: v1.0.0, v0.30.0-30-g830bb6c, a0f87a96
  *
@@ -18,7 +18,7 @@ plugins {
 def autoVersionName() {
     if (project.hasProperty('versionName')) return project.property('versionName')
     try {
-        def version = 'git describe --tags --always'.execute([], rootDir).text.trim()
+        def version = 'git describe --tags --match 'v[0-9]*' --always'.execute([], rootDir).text.trim()
         return version ?: "dev"
     } catch (Exception e) {
         return "dev"

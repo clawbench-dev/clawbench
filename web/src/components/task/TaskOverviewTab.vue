@@ -16,6 +16,10 @@
         <div class="task-meta-row">
           <span class="task-id-value" @click="copyId" :title="t('common.copy')">#{{ taskId }}</span>
           <span class="agent-name">{{ getAgentName(taskAgentId) }}</span>
+          <span v-if="targetSessionId" class="target-session-name">
+            {{ t('task.overview.inChat', { name: targetSessionTitle || targetSessionId }) }}
+          </span>
+          <span v-else class="target-session-name">{{ t('task.overview.standalone') }}</span>
         </div>
       </div>
 
@@ -70,6 +74,7 @@ import { useLocalhostUrlClickHandler } from '@/composables/useLocalhostAnnotatio
 import { handleCodeBlockClick, handleTableBlockClick } from '@/composables/useCodeBlockHeader.ts'
 import CodeLinkPreview from '@/components/file/CodeLinkPreview.vue'
 import { copyText } from '@/utils/clipboard.ts'
+import { apiGet } from '@/utils/api'
 import { store } from '@/stores/app.ts'
 import '@/assets/task-overview-card.css'
 import RichTextBlock from '@/components/chat/RichTextBlock.vue'
@@ -100,6 +105,26 @@ const taskHasScript = computed(() => !!((task.value.script as string) || '').tri
 // (the pre-event-task default the backend also assumes).
 const isEventTriggered = computed(() => (task.value.triggerMode as string) === 'event')
 const isEmailTriggered = computed(() => (task.value.triggerMode as string) === 'email')
+
+// In-chat mode: show which conversation the runs land in, so the task page
+// answers "where will the result appear" without opening the form.
+const targetSessionId = computed(() => (task.value.targetSessionId as string) || '')
+const targetSessionTitle = ref('')
+watch(targetSessionId, async (id) => {
+  if (!id) {
+    targetSessionTitle.value = ''
+    return
+  }
+  try {
+    const data = (await apiGet('/api/ai/sessions')) as {
+      sessions?: Array<{ id: string; title?: string }>
+    }
+    const found = (data.sessions || []).find((s) => s.id === id)
+    targetSessionTitle.value = found?.title || ''
+  } catch {
+    targetSessionTitle.value = ''
+  }
+}, { immediate: true })
 
 const promptCollapsed = ref(true)
 
@@ -345,6 +370,15 @@ async function handlePromptClick(event: MouseEvent) {
 
 .task-id-value:active {
   background: var(--bg-tertiary, rgba(0, 0, 0, 0.06));
+}
+
+/* Where an in-chat task runs. Truncates instead of widening the header: a
+   conversation title can be arbitrarily long. */
+.target-session-name {
+  max-width: 40%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* Card chrome (.overview-card / .card-title / .card-toggle-btn / .card-chevron)

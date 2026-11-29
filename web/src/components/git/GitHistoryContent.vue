@@ -28,8 +28,10 @@
       :mode="mode"
       :wt-file-count="workingTreeFileCount"
       :branches="branches"
-      :current-branch="store.state.gitBranch"
+      :current-branch="currentBranch"
       :view-branch="viewBranch"
+      :repos="repos"
+      :repo="gitRepo"
       :fetching="fetching"
       :divergence="divergence"
       @select="onCommitSelect"
@@ -39,6 +41,7 @@
       @fetch="onFetch"
       @manage="navigateToManage"
       @change-branch="onChangeBranch"
+      @change-repo="onChangeRepo"
     />
 
     <!-- View: file list for selected commit (project mode only) -->
@@ -179,7 +182,7 @@
           :empty="diffState.empty"
           :html="diffState.html"
           :no-wrap="mode === 'project'"
-          :file-path="mode === 'project' ? selectedFilePath : file?.path"
+          :file-path="mode === 'project' ? toProjectPath(selectedFilePath) : file?.path"
           :commit-sha="selectedSHA || ''"
         />
       </div>
@@ -190,7 +193,7 @@
       <div class="drilldown-header">
         <GitBreadcrumb mode="project" current-view="manage" @navigate="drillBack" />
       </div>
-      <GitManageContent />
+      <GitManageContent :repo="gitRepo" />
     </div>
   </div>
 </template>
@@ -235,7 +238,7 @@ const emit = defineEmits(['open-file'])
 
 function onOpenFile(path) {
   // App.vue's handleSelectFile switches to the file-view tab.
-  emit('open-file', path)
+  emit('open-file', toProjectPath(path))
 }
 
 /**
@@ -245,7 +248,7 @@ function onOpenFile(path) {
  * rather than walking up the directory tree.
  */
 function onRevealFile(path) {
-  void revealInFileManager(path, 'history')
+  void revealInFileManager(toProjectPath(path), 'history')
 }
 
 // ─── Shared git-history logic ───────────────────────────────────────────────
@@ -259,6 +262,67 @@ const lastGitState = ref({ branch: '', head: '', dirty: false, changeCount: 0 })
 const lastProjectRoot = ref(null)
 const lastFilePath = ref(null)
 
+// ─── Repository view (which nested git project is on screen) ────────────────
+// A project directory may hold several repositories (a workspace folder, a
+// repo with submodules). `gitRepo` is the project-relative path of the one
+// being read — '' means the project root itself. Every git request made from
+// this panel carries it, so the whole panel (history, branches, manage) stays
+// on the same repository.
+const gitRepo = ref('')
+const repos = ref([])
+
+/** The checked-out branch of the repository on screen (not of the project). */
+const repoCurrentBranch = ref('')
+
+async function loadRepos() {
+  try {
+    const resp = await gitFetch('/api/git/repos')
+    if (!resp || !resp.ok) return
+    const data = await resp.json()
+    const list = Array.isArray(data.repos) ? data.repos : []
+    repos.value = list
+    // The root is not a repository but something below it is: open the first
+    // one instead of showing "not a git repo" for a folder that only groups
+    // repositories. A root repository always stays the default.
+    if (!list.some(r => r.path === '.')) {
+      if (!list.some(r => r.path === gitRepo.value)) {
+        gitRepo.value = list[0]?.path || ''
+      }
+    } else if (gitRepo.value && !list.some(r => r.path === gitRepo.value)) {
+      // The selected repository disappeared (deleted, or the project changed).
+      gitRepo.value = ''
+    }
+  } catch {
+    // No picker; the panel still works against the project root.
+  }
+}
+
+/** Switch the panel to another repository and reload everything it shows. */
+async function onChangeRepo(path) {
+  // The picker speaks in listing paths; the requests speak in "empty = root".
+  const next = path === '.' ? '' : path
+  if (next === gitRepo.value) return
+  gitRepo.value = next
+  viewBranch.value = ''
+  // The previous repository's branch is not this one's — leaving it in place
+  // would label the branch picker with another repository's branch until the
+  // new list arrives.
+  repoCurrentBranch.value = ''
+  divergence.value = emptyDivergence()
+  currentView.value = 'commits'
+  // Clear the previous repository's rows first: loadProjectHistory decides
+  // between the full spinner and a background refresh from what is already on
+  // screen, and another repository's commits are not something to keep.
+  commits.value = []
+  error.value = ''
+  lastGitState.value = { branch: '', head: '', dirty: false, changeCount: 0 }
+  // onRefresh (not loadProjectHistory) so the search text and the "loaded more
+  // pages" flag are reset too: they describe the repository that just left the
+  // screen, and a leftover query would filter the new repository's history
+  // down to nothing.
+  await Promise.all([onRefresh(), loadBranches(), loadDivergence()])
+}
+
 // ─── Branch view (read-only browsing of other branches) ─────────────────────
 // '' means "the checked-out branch". Any other value is a read-only view of
 // that branch: the history request carries ?ref=, the working-tree row is
@@ -266,13 +330,48 @@ const lastFilePath = ref(null)
 // actions are disabled because the workspace does not hold those files.
 const viewBranch = ref('')
 const branches = ref([])
-const isOtherBranch = computed(() => !!viewBranch.value && viewBranch.value !== store.state.gitBranch)
+// The branch of the repository on screen. store.state.gitBranch describes the
+// project root, which is a different repository once a nested one is selected,
+// so it is only used as the answer for the root itself.
+const currentBranch = computed(() =>
+  gitRepo.value ? repoCurrentBranch.value : (repoCurrentBranch.value || store.state.gitBranch))
+const isOtherBranch = computed(() => !!viewBranch.value && viewBranch.value !== currentBranch.value)
+
+/** Attach the selected repository to a /api/git/* URL. */
+function withRepo(url) {
+  if (!gitRepo.value) return url
+  const sep = url.includes('?') ? '&' : '?'
+  return `${url}${sep}repo=${encodeURIComponent(gitRepo.value)}`
+}
+
+/**
+ * Turn a path inside the repository on screen into a project-relative path.
+ *
+ * Everything the git panel shows (commit files, diffs) is relative to the
+ * repository being read. Opening or revealing a file hands the path to the
+ * project-level file viewer, which resolves it against the project root — so
+ * a nested repository's path has to be prefixed, or the viewer opens a
+ * different file (or nothing) at the same relative path.
+ */
+function toProjectPath(path) {
+  if (!path || !gitRepo.value) return path
+  return `${gitRepo.value}/${path}`
+}
+
+// Rapid repository switches must not let a slow earlier response overwrite a
+// newer one — the history and the comparison have the same guard for the same
+// reason. Without it, switching A → B quickly can end with A's branch list (and
+// A's "current branch", which drives the read-only-branch check) on screen.
+const branchSeq = createSeqGuard()
 
 async function loadBranches() {
+  const token = branchSeq.token()
   try {
-    const resp = await gitFetch('/api/git/branches')
+    const resp = await gitFetch(withRepo('/api/git/branches'), { signal: token.signal })
+    if (!branchSeq.isCurrent(token)) return
     if (!resp || !resp.ok) return
     const data = await resp.json()
+    repoCurrentBranch.value = data.currentBranch || ''
     // Only offer the picker when the server understands ?ref=. A newer web
     // bundle can be served by an older binary, and a picker that silently
     // returns the current branch's commits would mislabel them.
@@ -316,7 +415,7 @@ async function loadDivergence() {
   const token = divergenceSeq.token()
   try {
     const q = viewBranch.value ? `?ref=${encodeURIComponent(viewBranch.value)}` : ''
-    const resp = await gitFetch(`/api/git/divergence${q}`, { signal: token.signal })
+    const resp = await gitFetch(withRepo(`/api/git/divergence${q}`), { signal: token.signal })
     if (!divergenceSeq.isCurrent(token)) return false
     if (!resp || !resp.ok) {
       // Reset rather than keep the old value: after a branch switch, stale
@@ -365,7 +464,7 @@ async function onFetch() {
     // A fetch waits on the network, so it gets a much longer budget than the
     // 10s default used by the read-only history requests (the server gives up
     // at 60s).
-    const resp = await gitFetch('/api/git/fetch', { method: 'POST', timeoutMs: 90_000 })
+    const resp = await gitFetch(withRepo('/api/git/fetch'), { method: 'POST', timeoutMs: 90_000 })
     const data = await resp.json().catch(() => ({}))
     const before = { ahead: divergence.value.aheadCount, behind: divergence.value.behindCount }
     // Always refresh: the branch list is where ahead/behind comes from, and a
@@ -429,6 +528,7 @@ const {
   mode: () => props.mode,
   filePath: () => props.file?.path,
   branchRef: () => viewBranch.value,
+  repoRef: () => gitRepo.value,
   useAbortSignal: true,
   // Remote-only commits are listed above the history, not in it, so selecting
   // one has to be resolved from the divergence payload.
@@ -449,6 +549,9 @@ const {
 function resetState() {
   resetListState()
   viewBranch.value = ''
+  gitRepo.value = ''
+  repoCurrentBranch.value = ''
+  repos.value = []
   divergence.value = emptyDivergence()
   lastProjectRoot.value = null
   lastFilePath.value = null
@@ -517,6 +620,10 @@ watch(pendingManageView, async (pending) => {
 watch(() => props.active, async (nowActive) => {
   if (!nowActive || props.mode !== 'project') return
 
+  // Resolve which repository is on screen before anything is read from git —
+  // the history, branch and comparison requests all carry it.
+  await loadRepos()
+
   // Check for pending manage-view navigation (from branch badge click)
   if (consumePendingManageNavigation()) {
     currentView.value = 'manage'
@@ -534,11 +641,15 @@ watch(() => props.active, async (nowActive) => {
   await loadBranches()
   await loadDivergence()
   const cur = { branch: store.state.gitBranch, head: store.state.gitHead, dirty: store.state.gitDirty, changeCount: store.state.gitWorkingTreeChangeCount }
-  const changed = lastGitState.value.branch &&
+  // `store` only knows the project root. For a nested repository there is
+  // nothing to compare against, and pretending "nothing changed" would leave a
+  // list that is stale after a commit made elsewhere — so a nested repository
+  // refreshes on every re-entry (still honouring the extra-pages guard below).
+  const changed = !!gitRepo.value || (lastGitState.value.branch &&
     (cur.branch !== lastGitState.value.branch ||
      cur.head !== lastGitState.value.head ||
      cur.dirty !== lastGitState.value.dirty ||
-     cur.changeCount !== lastGitState.value.changeCount)
+     cur.changeCount !== lastGitState.value.changeCount))
   if (changed) {
     if (hasLoadedMore.value) {
       // User has extra data loaded — don't auto-refresh, just hint
@@ -565,12 +676,6 @@ onMounted(async () => {
   // the mount-time refresh would be a redundant duplicate of App.vue's own
   // state sync (the props.active watch picks it up when the user later enters
   // the tab).
-  if (props.active) {
-    store.loadGitBranch().catch(() => {})
-    loadBranches()
-    loadDivergence()
-  }
-
   const currentProject = store.state.projectRoot
   const currentFile = props.file?.path
   const identityChanged =
@@ -581,6 +686,16 @@ onMounted(async () => {
     resetState()
     lastProjectRoot.value = currentProject
     lastFilePath.value = currentFile
+  }
+
+  // The repository list decides which repository the initial history request
+  // addresses, so it has to land before anything below.
+  await loadRepos()
+
+  if (props.active) {
+    store.loadGitBranch().catch(() => {})
+    loadBranches()
+    loadDivergence()
   }
 
   // If navigating from branch badge click, go directly to manage view

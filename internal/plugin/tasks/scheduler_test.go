@@ -1509,3 +1509,82 @@ func TestServeTaskByID_PutRejectsNegativeScriptTimeout(t *testing.T) {
 	assert.Equal(t, 0, persisted.ScriptTimeout, "a rejected update must not change the stored value")
 	assert.NotEqual(t, "printf done", persisted.Script, "a rejected update must not persist any field")
 }
+
+// In-chat runs share one conversation, so a history row cannot identify its own
+// reply by session alone — every row would resolve to the newest assistant
+// message. Each run must be pinned to the reply it produced.
+func TestServeTaskExecutions_InChatRunsKeepTheirOwnReply(t *testing.T) {
+	env, teardown := setupTestEnv(t)
+	defer teardown()
+
+	model.Agents = map[string]*model.Agent{
+		"coder": {ID: "coder", Name: "Coder", Backend: "claude"},
+	}
+	defer func() { model.Agents = nil }()
+
+	s := service.NewScheduler()
+	defer s.Stop()
+	service.GlobalScheduler = s
+	defer func() { service.GlobalScheduler = nil }()
+
+	task := &model.ScheduledTask{
+		ProjectPath: env.ProjectDir,
+		Name:        "InChatHistory",
+		CronExpr:    "0 * * * *",
+		AgentID:     "coder",
+		Prompt:      "Test",
+		RepeatMode:  "unlimited",
+	}
+	require.NoError(t, s.AddTask(task))
+
+	sessionID, err := service.CreateSession(env.ProjectDir, "claude", "每日简报", "coder", "", "default", "chat")
+	require.NoError(t, err)
+
+	projectID, err := store.ProjectIDForPath(env.ProjectDir)
+	require.NoError(t, err)
+
+	insertReply := func(content string) int64 {
+		res, execErr := store.WriteExec(
+			"INSERT INTO chat_history (project_id, role, content, session_id, backend) VALUES (?, 'assistant', ?, ?, 'claude')",
+			projectID, content, sessionID,
+		)
+		require.NoError(t, execErr)
+		id, idErr := res.LastInsertId()
+		require.NoError(t, idErr)
+		return id
+	}
+
+	firstReply := insertReply("第一次的结论")
+	secondReply := insertReply("第二次的结论")
+
+	firstExec, err := service.AddTaskExecution(task.ID, sessionID, "auto")
+	require.NoError(t, err)
+	require.NoError(t, service.SetExecutionMessageID(firstExec, firstReply))
+	require.NoError(t, service.UpdateExecutionStatusByID(firstExec, "completed"))
+
+	secondExec, err := service.AddTaskExecution(task.ID, sessionID, "auto")
+	require.NoError(t, err)
+	require.NoError(t, service.SetExecutionMessageID(secondExec, secondReply))
+	require.NoError(t, service.UpdateExecutionStatusByID(secondExec, "completed"))
+
+	req := newRequest(t, http.MethodGet, fmt.Sprintf("/api/tasks/%d/executions", task.ID), nil)
+	req = withProjectCookie(req, env.ProjectDir)
+	w := callHandler(ServeTaskByID, req)
+	assertOK(t, w)
+
+	var result map[string]any
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &result))
+	rows, _ := result["executions"].([]any)
+	require.Len(t, rows, 2)
+
+	// Rows come newest-first.
+	byContent := map[string]bool{}
+	for _, raw := range rows {
+		row, _ := raw.(map[string]any)
+		if content, ok := row["content"].(string); ok {
+			byContent[content] = true
+		}
+	}
+	assert.True(t, byContent["第一次的结论"], "first run must keep its own reply")
+	assert.True(t, byContent["第二次的结论"], "second run must keep its own reply")
+}
