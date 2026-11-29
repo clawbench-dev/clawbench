@@ -90,7 +90,7 @@ client, err := app.FromRequest(r)
 result, err := client.Ask(r.Context(), "总结一下")
 ```
 
-页面侧用 npm 包 `clawbench-app-sdk`，说明见 [`sdk/README.md`](../../sdk/README.md)。
+页面侧用 npm 包 `@xulongzhe/clawbench-app-sdk`，说明见 [`sdk/README.md`](../../sdk/README.md)。
 
 ## 自定义图标
 

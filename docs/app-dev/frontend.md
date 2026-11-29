@@ -5,7 +5,7 @@
 ## 1. 装包
 
 ```bash
-npm install clawbench-app-sdk
+npm install @xulongzhe/clawbench-app-sdk
 ```
 
 版本跟平台一致（平台 v0.150.0 → 包 `0.150.0`）。
@@ -36,7 +36,7 @@ npm install clawbench-app-sdk
 ### 方式二：用打包器
 
 ```js
-import { invoke } from 'clawbench-app-sdk'
+import { invoke } from '@xulongzhe/clawbench-app-sdk'
 
 const result = await invoke('ai.ask', { prompt: '用一句话介绍你自己' })
 ```

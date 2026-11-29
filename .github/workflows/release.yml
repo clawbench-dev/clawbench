@@ -1761,7 +1761,7 @@ jobs:
       contents: write
       # npm trusted publishing（与 publish-npm 同一套 OIDC，不配 token）。
       #
-      # 首次发布前要先在 npm 后台给 `clawbench-app-sdk` 配好 trusted publisher：
+      # 首次发布前要先在 npm 后台给 `@xulongzhe/clawbench-app-sdk` 配好 trusted publisher：
       # 新包必须先存在才能配，所以第一次要么手动用 token 发一个版本，要么先发
       # 0.0.0 占位。配好之后这条流水线就不再需要任何 npm 密钥。
       id-token: write
@@ -1799,7 +1799,7 @@ jobs:
         # token——npm 先看 token 再看 OIDC，占位行会让 trusted publishing 失效。
         run: printf 'registry=https://registry.npmjs.org/\n' > .npmrc
 
-      - name: Publish clawbench-app-sdk
+      - name: Publish @xulongzhe/clawbench-app-sdk
         run: ./scripts/npm-publish-idempotent.sh ./sdk/js --access public
 
       - name: Tag the Go module
@@ -1863,7 +1863,7 @@ jobs:
             @xulongzhe/clawbench-darwin-x64 \
             @xulongzhe/clawbench-darwin-arm64 \
             @xulongzhe/clawbench-win32-x64 \
-            clawbench-app-sdk
+            @xulongzhe/clawbench-app-sdk
 
   release-notes:
     name: Generate Release Notes

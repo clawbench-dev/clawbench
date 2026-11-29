@@ -5,7 +5,7 @@
 | SDK | 给谁用 | 包 |
 |---|---|---|
 | Go SDK | 带后台的应用（自己的 HTTP 服务） | `github.com/clawbench-dev/clawbench/sdk/go` |
-| 前端 SDK | 应用页面（跑在平台的沙箱 iframe 里） | npm `clawbench-app-sdk` |
+| 前端 SDK | 应用页面（跑在平台的沙箱 iframe 里） | npm `@xulongzhe/clawbench-app-sdk` |
 
 > 完整的应用开发教程（从建目录、写清单，到打包安装）见 [`docs/app-dev/`](../docs/app-dev/README.md)。这里只讲两个包本身。
 
@@ -83,7 +83,7 @@ func main() {
 ### 安装
 
 ```bash
-npm install clawbench-app-sdk
+npm install @xulongzhe/clawbench-app-sdk
 ```
 
 页面里先加载平台提供的客户端脚本，再用 SDK：
@@ -91,7 +91,7 @@ npm install clawbench-app-sdk
 ```html
 <script src="/clawbench-app-client.js"></script>
 <script type="module">
-  import { invoke } from 'clawbench-app-sdk'
+  import { invoke } from '@xulongzhe/clawbench-app-sdk'
 
   const files = await invoke('file.read', { path: 'README.md' })
 </script>
@@ -135,7 +135,7 @@ getClient(): ClawbenchClient
 ## 版本号与发布
 
 **SDK 的版本号永远等于本体版本号。** 平台 v0.150.0 发布时，Go 模块是
-`sdk/go/v0.150.0`，npm 包是 `clawbench-app-sdk@0.150.0`。这样「这个 SDK 配哪个
+`sdk/go/v0.150.0`，npm 包是 `@xulongzhe/clawbench-app-sdk@0.150.0`。这样「这个 SDK 配哪个
 平台」不需要再查一张表。
 
 版本号只有一处需要人工维护：`sdk/js/package.json` 的 `version`（Go 模块的版本

@@ -42,8 +42,8 @@ cp -r examples/demo-app-lite ~/.clawbench/apps/demo-app-lite
 
 ## 用 SDK 写自己的页面
 
-页面里那几行 `window.clawbench...` 就是 npm 包 `clawbench-app-sdk` 的内容。真实
-应用可以直接 `npm install clawbench-app-sdk` 并 `import { invoke } from 'clawbench-app-sdk'`，
+页面里那几行 `window.clawbench...` 就是 npm 包 `@xulongzhe/clawbench-app-sdk` 的内容。真实
+应用可以直接 `npm install @xulongzhe/clawbench-app-sdk` 并 `import { invoke } from '@xulongzhe/clawbench-app-sdk'`，
 类型声明也在包里；说明见 [`sdk/README.md`](../../sdk/README.md)。
 
 ## 自定义图标

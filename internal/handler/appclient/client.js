@@ -16,7 +16,7 @@
  * 所以页面把"我要请求这个路径"交给父页面（平台界面），父页面用平台自己的同源
  * 身份发出去，再把结果原样送回来。这段脚本就是协议的另一半。
  *
- * 这段文件同时是 npm 包 `clawbench-app-sdk` 的浏览器入口，和平台内置的那份
+ * 这段文件同时是 npm 包 `@xulongzhe/clawbench-app-sdk` 的浏览器入口，和平台内置的那份
  * 逐字节相同（仓库里有测试盯着，见 internal/handler/appclient）。
  */
 ;(function () {

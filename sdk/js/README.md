@@ -1,4 +1,4 @@
-# clawbench-app-sdk
+# @xulongzhe/clawbench-app-sdk
 
 ClawBench 应用页面用的浏览器 SDK：让跑在沙箱 iframe 里的页面能调用平台能力。
 
@@ -15,7 +15,7 @@ ClawBench 应用页面用的浏览器 SDK：让跑在沙箱 iframe 里的页面�
 ```html
 <script src="/clawbench-app-client.js"></script>
 <script type="module">
-  import { invoke } from 'clawbench-app-sdk'
+  import { invoke } from '@xulongzhe/clawbench-app-sdk'
 
   const files = await invoke('file.read', { path: 'README.md' })
 </script>

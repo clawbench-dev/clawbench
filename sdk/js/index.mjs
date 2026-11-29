@@ -4,7 +4,7 @@
  * 浏览器里用 `<script src=".../client.js">` 之后，`window.clawbench` 就绪；这个
  * 模块只是给打包器（Vite/webpack）一个正常的 import 入口，不重复实现协议。
  *
- *   import { invoke } from 'clawbench-app-sdk'
+ *   import { invoke } from '@xulongzhe/clawbench-app-sdk'
  *   const files = await invoke('file.list', {})
  */
 
@@ -17,7 +17,7 @@
 export function getClient() {
   if (typeof window === 'undefined' || !window.clawbench) {
     throw new Error(
-      'clawbench-app-sdk: window.clawbench is missing — load the client script (<script src="/clawbench-app-client.js">) before calling the SDK',
+      '@xulongzhe/clawbench-app-sdk: window.clawbench is missing — load the client script (<script src="/clawbench-app-client.js">) before calling the SDK',
     )
   }
   return window.clawbench

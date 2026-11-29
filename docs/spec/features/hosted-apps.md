@@ -148,7 +148,7 @@ await window.clawbench.request(method, path, body)   // 带后台：访问自己
 | SDK | 位置 | 包 |
 |---|---|---|
 | Go（应用后端） | `sdk/go` | `github.com/clawbench-dev/clawbench/sdk/go` |
-| 前端（应用页面） | `sdk/js` | npm `clawbench-app-sdk` |
+| 前端（应用页面） | `sdk/js` | npm `@xulongzhe/clawbench-app-sdk` |
 
 - Go SDK 只依赖标准库：读 `APP_PORT` / `APP_WORKSPACE`、从请求头取平台地址与令牌、封装 `_ask` / `_notify` / `_share` / `_script` / `_chat/inject` / `_task*`；失败是 `*Error`（状态码 + 文案 + MsgKey，403 = 清单没声明）。
 - 前端 SDK 的 `client.js` 就是平台发出的那份脚本；`index.mjs` + `index.d.ts` 给打包器用。
