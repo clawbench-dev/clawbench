@@ -1153,6 +1153,25 @@ describe('useQuoteQuestion', () => {
       wrapper.unmount()
     })
 
+    it('shows bar when text is selected inside a PDF text layer', () => {
+      const wrapper = mountWithComposable()
+      // The layer is both the quotable opt-in and the source of the file path.
+      createSelectionInContainer('pdf-text-layer', {
+        'data-quotable': '',
+        'data-file-path': '/docs/manual.pdf',
+      })
+
+      document.dispatchEvent(new Event('selectionchange'))
+      vi.advanceTimersByTime(150)
+
+      const qq = useQuoteQuestion()
+      expect(qq.visible.value).toBe(true)
+      expect(ctx.quoteData.value?.text).toBe('selected code text')
+      expect(ctx.quoteData.value?.filePath).toBe('/docs/manual.pdf')
+
+      wrapper.unmount()
+    })
+
     it('shows bar when text is selected inside .markdown-body', () => {
       const wrapper = mountWithComposable()
       createSelectionInContainer('markdown-body', {

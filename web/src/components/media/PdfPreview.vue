@@ -8,11 +8,42 @@
           :key="page"
           class="pdf-page-wrapper"
           :data-page="page"
+          :style="pageScaleStyle"
         >
           <canvas :ref="el => setCanvasRef(page, el)" class="pdf-page-canvas" />
+          <!-- Transparent, selectable text over the canvas. This is the ONLY
+               selectable content in a PDF preview: without it a drag selects
+               nothing, so neither the quote bar nor find could ever trigger. -->
+          <div
+            :ref="el => setTextLayerRef(page, el)"
+            class="pdf-text-layer"
+            data-quotable
+            :data-file-path="file.path"
+          />
         </div>
       </div>
     </div>
+
+    <SearchBar
+      ref="searchBarRef"
+      :open="!!searchOpen"
+      :can-nav="searchTotal > 0"
+      :match-text="searchCountText"
+      :model-value="searchQuery"
+      :case-sensitive="searchCaseSensitive"
+      :regexp="searchRegexp"
+      :whole-word="searchWholeWord"
+      :labels="searchLabels"
+      @input="onSearchInput"
+      @prev="goPrevMatch"
+      @next="goNextMatch"
+      @close="closeSearch"
+      @enter="onSearchEnter"
+      @escape="closeSearch"
+      @case-change="(v) => setSearchOption('caseSensitive', v)"
+      @regexp-change="(v) => setSearchOption('regexp', v)"
+      @word-change="(v) => setSearchOption('wholeWord', v)"
+    />
 
     <!-- Global loading overlay. The PDF is a page, so the placeholder mimics a
          page of text on the viewer's own dark backdrop. -->
@@ -38,9 +69,20 @@ import {
   Download, FileX,
 } from 'lucide-vue-next'
 import PanelSkeleton from '@/components/common/PanelSkeleton.vue'
+import SearchBar from '@/components/common/SearchBar.vue'
 import { ref, computed, watch, onMounted, onUnmounted, nextTick } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { buildLocalFileUrl, downloadFileByPath } from '@/utils/download.ts'
+import { flashElement } from '@/utils/domFlash'
+import {
+  SEARCH_MARK_ACTIVE_CLASS,
+  SEARCH_MARK_CLASS,
+  buildSearchRegex,
+  collectTextMatches,
+  unwrapSearchMarks,
+  wrapTextMatch,
+} from '@/utils/documentSearch.ts'
+import { countItemMatches, locatePageMatch } from '@/utils/pdfTextSearch.ts'
 
 const MIN_SCALE = 0.25
 const MAX_SCALE = 5.0
@@ -50,7 +92,11 @@ const { t } = useI18n()
 
 const props = defineProps({
   file: Object,
+  /** Inline find bar open state (owned by the file overlay, like the
+      markdown/HTML previews). */
+  searchOpen: Boolean,
 })
+const emit = defineEmits(['closeSearch'])
 
 // PDF outline (bookmarks) for TOC
 const outline = ref([])
@@ -114,6 +160,9 @@ async function resolveOutlinePages(items) {
 
 // PDF.js state
 let pdfDoc = null
+// Loaded module, kept so the text-layer / text-index paths can use it without
+// re-importing per call.
+let pdfjsLib = null
 const pageCount = ref(0)
 const currentPage = ref(1)
 const scale = ref(1.0)
@@ -123,6 +172,14 @@ const error = ref('')
 // DOM refs
 const scrollRef = ref(null)
 const canvasRefs = {}
+const searchBarRef = ref(null)
+
+// Text layer per page. Built once per page (positions are percentages, so a
+// zoom only needs the CSS scale variable to change) — rebuilding would drop
+// any search marks and lose the user's selection.
+const textLayerRefs = {}
+const textLayers = {}
+const textLayerTasks = {}
 
 // Per-page render bookkeeping to avoid concurrent renders of the same page.
 // Both the scale watcher (renderVisiblePages) and the IntersectionObserver can
@@ -138,6 +195,43 @@ const renderedPages = new Set()
 // Viewport info per page (from pdf.getPage at scale=1)
 const pageViewports = ref([])
 
+// ── Find in document ────────────────────────────────────────────────────────
+// The text layer is the only searchable text, but it exists only for rendered
+// pages. Counting therefore runs against a per-page text index built from
+// getTextContent() (no DOM), while the <mark> highlights are applied to every
+// page whose text layer happens to be built.
+const searchQuery = ref('')
+const searchCaseSensitive = ref(false)
+const searchRegexp = ref(false)
+const searchWholeWord = ref(false)
+/** Per-page match counts, 1-based (`counts[0]` unused). */
+const searchCounts = ref([])
+const searchActive = ref(0)
+/** Per-page text items (index 0 unused). */
+const pageTextItems = ref([])
+let searchIndexPromise = null
+let currentSearchRegex = null
+/** page -> marks wrapped in that page's text layer. */
+let marksByPage = {}
+
+const searchTotal = computed(() => searchCounts.value.reduce((sum, n) => sum + (n || 0), 0))
+
+const searchCountText = computed(() => {
+  if (!searchQuery.value.trim()) return ''
+  if (searchTotal.value === 0) return '0/0'
+  return `${searchActive.value + 1}/${searchTotal.value}`
+})
+
+const searchLabels = computed(() => ({
+  find: t('file.editor.searchPanel.find'),
+  previous: t('file.editor.searchPanel.previous'),
+  next: t('file.editor.searchPanel.next'),
+  matchCase: t('file.editor.searchPanel.matchCase'),
+  regexp: t('file.editor.searchPanel.regexp'),
+  byWord: t('file.editor.searchPanel.byWord'),
+  close: t('file.editor.searchPanel.close'),
+}))
+
 // Computed
 const mediaUrl = computed(() =>
   buildLocalFileUrl(props.file.path)
@@ -152,16 +246,28 @@ const pagesInnerStyle = computed(() => {
   return maxW ? { minWidth: maxW + 'px' } : {}
 })
 
+// The text layer is laid out at scale 1 (positions are percentages of the
+// page, font sizes are in PDF units), so zoom only has to publish the current
+// scale as a CSS variable — see the .pdf-text-layer rules below.
+const pageScaleStyle = computed(() => ({ '--total-scale-factor': String(scale.value) }))
+
 // Methods
 function setCanvasRef(page, el) {
   if (el) canvasRefs[page] = el
   else delete canvasRefs[page]
 }
 
+function setTextLayerRef(page, el) {
+  if (el) textLayerRefs[page] = el
+  else delete textLayerRefs[page]
+}
+
 async function loadPdf() {
   loading.value = true
   error.value = ''
   renderedPages.clear()
+  resetTextLayers()
+  resetSearchState()
 
   try {
     // Use pdfjs-dist's *legacy* builds which bundle core-js polyfills for
@@ -173,7 +279,7 @@ async function loadPdf() {
     // 改用 legacy 构建（内嵌 core-js），兼容旧引擎。现代构建硬依赖
     // toHex/URL.parse/Promise.try，旧引擎上报错或永久转圈。主模块与 worker
     // 必须来自同一 legacy 树，否则握手中途失败。代价：worker +50KB。
-    const pdfjsLib = await import('pdfjs-dist/legacy/build/pdf.mjs')
+    pdfjsLib = await import('pdfjs-dist/legacy/build/pdf.mjs')
     const workerUrl = await import('pdfjs-dist/legacy/build/pdf.worker.min.mjs?url')
     pdfjsLib.GlobalWorkerOptions.workerSrc = workerUrl.default || workerUrl
 
@@ -209,6 +315,9 @@ async function loadPdf() {
 
     fitWidth()
     setupObserver()
+    // Switching files resets the index/counts but keeps the query, so a bar
+    // that is already open must be re-run against the new document.
+    if (props.searchOpen && searchQuery.value) void runSearch()
   } catch (e) {
     loading.value = false
     error.value = e.message || t('upload.unknownError')
@@ -247,6 +356,12 @@ async function renderPage(pageNum, force = false) {
     const task = page.render({ canvasContext: ctx, viewport })
     renderTasks[pageNum] = task
     await task.promise
+    if (renderGen[pageNum] !== gen) return
+    await ensureTextLayer(pageNum, page)
+    if (currentSearchRegex) {
+      applyPageHighlights(pageNum)
+      applyActiveMark()
+    }
   } catch {
     if (renderGen[pageNum] === gen) renderedPages.delete(pageNum)
   } finally {
@@ -254,6 +369,212 @@ async function renderPage(pageNum, force = false) {
       renderTasks[pageNum] = null
     }
   }
+}
+
+/**
+ * Build the selectable text overlay for a page (once per page).
+ *
+ * `getViewport({scale: 1})` on purpose: every geometry the text layer emits is
+ * either a percentage of the page or a font size in PDF units, so the current
+ * zoom is applied purely through `--total-scale-factor` (see pageScaleStyle).
+ * That keeps the layer valid across zoom changes instead of rebuilding it.
+ */
+async function ensureTextLayer(pageNum, page) {
+  if (textLayerTasks[pageNum]) return textLayerTasks[pageNum]
+  const container = textLayerRefs[pageNum]
+  if (!container || !pdfjsLib) return
+  const task = (async () => {
+    const layer = new pdfjsLib.TextLayer({
+      textContentSource: page.streamTextContent(),
+      container,
+      viewport: page.getViewport({ scale: 1 }),
+    })
+    textLayers[pageNum] = layer
+    await layer.render()
+  })()
+  textLayerTasks[pageNum] = task
+  try {
+    await task
+  } catch {
+    // Allow a retry on the next render request.
+    delete textLayerTasks[pageNum]
+    delete textLayers[pageNum]
+  }
+}
+
+/** Drop every built text layer (file switch / teardown). */
+function resetTextLayers() {
+  for (const key of Object.keys(textLayerTasks)) {
+    textLayers[key]?.cancel?.()
+    delete textLayerTasks[key]
+    delete textLayers[key]
+  }
+  for (const key of Object.keys(textLayerRefs)) {
+    if (textLayerRefs[key]) textLayerRefs[key].textContent = ''
+  }
+  marksByPage = {}
+}
+
+// ── Find: index, counting, highlighting ─────────────────────────────────────
+
+function resetSearchState() {
+  searchIndexPromise = null
+  pageTextItems.value = []
+  searchCounts.value = []
+  searchActive.value = 0
+  currentSearchRegex = null
+  marksByPage = {}
+}
+
+/**
+ * Per-page text items, built once per document.
+ *
+ * `getTextContent()` runs in the pdf.js worker and never touches the DOM, so
+ * this stays cheap for documents whose pages are far from the viewport — the
+ * alternative (building every text layer up front) would cost a span + canvas
+ * measurement per text item on every page.
+ */
+function buildSearchIndex() {
+  if (searchIndexPromise) return searchIndexPromise
+  searchIndexPromise = (async () => {
+    const items = []
+    for (let i = 1; i <= pageCount.value; i++) {
+      try {
+        const page = await pdfDoc.getPage(i)
+        const content = await page.getTextContent()
+        items[i] = content.items
+          .map((it) => (typeof it.str === 'string' ? it.str : ''))
+          .filter((s) => s.length > 0)
+      } catch {
+        items[i] = []
+      }
+    }
+    pageTextItems.value = items
+  })()
+  return searchIndexPromise
+}
+
+async function runSearch() {
+  clearSearchMarks()
+  searchCounts.value = []
+  searchActive.value = 0
+  const query = searchQuery.value
+  if (!query.trim() || !pdfDoc) {
+    currentSearchRegex = null
+    return
+  }
+  await buildSearchIndex()
+  // A newer keystroke superseded this run while the index was building.
+  if (searchQuery.value !== query) return
+
+  const re = buildSearchRegex(query, {
+    caseSensitive: searchCaseSensitive.value,
+    regexp: searchRegexp.value,
+    wholeWord: searchWholeWord.value,
+  })
+  currentSearchRegex = re
+  const counts = []
+  for (let i = 1; i <= pageCount.value; i++) {
+    counts[i] = countItemMatches(pageTextItems.value[i], re)
+  }
+  searchCounts.value = counts
+  for (const pageNum of renderedPages) applyPageHighlights(pageNum)
+  applyActiveMark()
+}
+
+/** Wrap every match inside one page's text layer. */
+function applyPageHighlights(pageNum) {
+  const container = textLayerRefs[pageNum]
+  if (!container || !currentSearchRegex) return
+  unwrapSearchMarks(container, SEARCH_MARK_CLASS)
+  const matches = collectTextMatches(container, currentSearchRegex)
+  const marks = []
+  // Reverse order: wrapping splits text nodes, so earlier offsets stay valid
+  // only when later matches are wrapped first.
+  for (let i = matches.length - 1; i >= 0; i--) {
+    const mark = wrapTextMatch(matches[i], SEARCH_MARK_CLASS)
+    if (mark) marks.unshift(mark)
+  }
+  marksByPage[pageNum] = marks
+}
+
+function clearSearchMarks() {
+  for (const key of Object.keys(marksByPage)) {
+    const container = textLayerRefs[Number(key)]
+    if (container) unwrapSearchMarks(container, SEARCH_MARK_CLASS)
+  }
+  marksByPage = {}
+}
+
+/** Mark the active match; returns its page/local location (null when none). */
+function applyActiveMark() {
+  const loc = locatePageMatch(searchCounts.value, searchActive.value)
+  for (const [key, marks] of Object.entries(marksByPage)) {
+    const page = Number(key)
+    marks.forEach((mark, i) => {
+      mark.classList.toggle(
+        SEARCH_MARK_ACTIVE_CLASS,
+        !!loc && loc.page === page && loc.localIndex === i,
+      )
+    })
+  }
+  return loc
+}
+
+/** Scroll to the active match, rendering its page first if it is cold. */
+async function jumpToActiveMatch() {
+  const loc = locatePageMatch(searchCounts.value, searchActive.value)
+  if (!loc || !pdfDoc) return
+  // A never-rendered page has no canvas size yet, so its wrapper is 300x150 and
+  // the mark's position would be measured against that box. Render it first.
+  if (!renderedPages.has(loc.page)) await renderPage(loc.page)
+  const page = await pdfDoc.getPage(loc.page)
+  await ensureTextLayer(loc.page, page)
+  applyPageHighlights(loc.page)
+  const active = applyActiveMark()
+  const mark = active ? marksByPage[loc.page]?.[loc.localIndex] : null
+  if (mark) {
+    mark.scrollIntoView({ behavior: 'auto', block: 'center' })
+    flashElement(mark, { className: 'search-match-flash' })
+  } else {
+    scrollToPage(loc.page)
+  }
+}
+
+function onSearchInput(value) {
+  searchQuery.value = value
+  searchActive.value = 0
+  void runSearch()
+}
+
+function setSearchOption(key, value) {
+  if (key === 'caseSensitive') searchCaseSensitive.value = value
+  else if (key === 'regexp') searchRegexp.value = value
+  else searchWholeWord.value = value
+  searchActive.value = 0
+  void runSearch()
+}
+
+function onSearchEnter(shiftKey) {
+  if (shiftKey) goPrevMatch()
+  else goNextMatch()
+}
+
+function goNextMatch() {
+  if (searchTotal.value === 0) return
+  searchActive.value = (searchActive.value + 1) % searchTotal.value
+  void jumpToActiveMatch()
+}
+
+function goPrevMatch() {
+  if (searchTotal.value === 0) return
+  searchActive.value = (searchActive.value - 1 + searchTotal.value) % searchTotal.value
+  void jumpToActiveMatch()
+}
+
+function closeSearch() {
+  clearSearchMarks()
+  emit('closeSearch')
 }
 
 // Update CSS dimensions of all page canvases for instant visual scaling
@@ -433,6 +754,7 @@ onMounted(() => {
 onUnmounted(() => {
   if (observer) { observer.disconnect(); observer = null }
   cancelAllRenders()
+  resetTextLayers()
   if (pdfDoc) { pdfDoc.destroy(); pdfDoc = null }
   if (scrollRafId) { cancelAnimationFrame(scrollRafId); scrollRafId = 0 }
 })
@@ -453,12 +775,30 @@ watch(scale, () => {
   invalidateAndRerender()
 })
 
+// The find bar is owned by the overlay (like the markdown/HTML previews), so
+// opening it must re-run whatever query was left from a previous open, and
+// closing it must drop every mark it wrapped.
+watch(() => props.searchOpen, (open) => {
+  if (open) {
+    if (searchQuery.value) void runSearch()
+  } else {
+    clearSearchMarks()
+    searchCounts.value = []
+    searchActive.value = 0
+    currentSearchRegex = null
+  }
+})
+
 // Expose outline and scrollToPage for TOC integration
 defineExpose({
   outline,
   scrollToPage,
   fitWidth,
   renderPage,
+  focusSearch() {
+    searchBarRef.value?.focus()
+  },
+  closeSearch,
 })
 </script>
 
@@ -594,5 +934,76 @@ defineExpose({
 
 :global([data-theme-base="dark"]) .pdf-loading-overlay {
   background: #2a2d30;
+}
+</style>
+
+<style>
+/* Selectable text overlay.
+ *
+ * Copied from pdfjs-dist's `.textLayer` block (web/pdf_viewer.css) rather than
+ * importing that stylesheet, which would also restyle the app. Every position
+ * the layer emits is a percentage of the page and every font size is in PDF
+ * units, so the layer itself is scale-independent: the current zoom arrives as
+ * `--total-scale-factor`, set inline on .pdf-page-wrapper.
+ *
+ * Text is transparent (the canvas paints the glyphs); only the selection
+ * background and search marks are visible.
+ */
+.pdf-text-layer {
+  position: absolute;
+  inset: 0;
+  overflow: clip;
+  opacity: 1;
+  line-height: 1;
+  text-align: initial;
+  -webkit-text-size-adjust: none;
+  text-size-adjust: none;
+  forced-color-adjust: none;
+  transform-origin: 0 0;
+  caret-color: CanvasText;
+  z-index: 1;
+  --min-font-size: 1;
+  --text-scale-factor: calc(var(--total-scale-factor) * var(--min-font-size));
+  --min-font-size-inv: calc(1 / var(--min-font-size));
+}
+
+.pdf-text-layer :is(span, br) {
+  color: transparent;
+  position: absolute;
+  white-space: pre;
+  cursor: text;
+  transform-origin: 0% 0%;
+}
+
+.pdf-text-layer > :not(.markedContent),
+.pdf-text-layer .markedContent span:not(.markedContent) {
+  z-index: 1;
+  --font-height: 0;
+  font-size: calc(var(--text-scale-factor) * var(--font-height));
+  --scale-x: 1;
+  --rotate: 0deg;
+  transform: rotate(var(--rotate)) scaleX(var(--scale-x)) scale(var(--min-font-size-inv));
+}
+
+.pdf-text-layer .markedContent {
+  display: contents;
+}
+
+.pdf-text-layer span[role="img"] {
+  user-select: none;
+  cursor: default;
+}
+
+/* Search marks. Same colours as `.markdown-body mark.md-search-match` (see
+   PreviewSearchBar) so both find bars look identical; the text stays
+   transparent so the canvas glyphs remain the visible ones. */
+.pdf-text-layer mark.md-search-match {
+  background: color-mix(in srgb, var(--accent-color, #4a90d9) 28%, transparent);
+  color: transparent;
+  padding: 0;
+}
+
+.pdf-text-layer mark.md-search-match-active {
+  background: color-mix(in srgb, var(--accent-color, #4a90d9) 55%, transparent);
 }
 </style>

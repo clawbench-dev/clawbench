@@ -20,9 +20,29 @@ vi.mock('@/utils/download.ts', () => ({
 
 // Mock pdfjs-dist. getDocument's return value is set per-test so existing
 // tests (which never resolve a document) keep failing over to the error path.
+// TextLayer is emulated with real DOM: one absolutely-positioned span per text
+// item, which is what makes the text selectable/searchable in production.
 vi.mock('pdfjs-dist/legacy/build/pdf.mjs', () => ({
   GlobalWorkerOptions: {},
   getDocument: vi.fn(),
+  TextLayer: class {
+    textContentSource: any
+    container: HTMLElement
+    constructor({ textContentSource, container }: any) {
+      this.textContentSource = textContentSource
+      this.container = container
+    }
+    async render() {
+      const content = await this.textContentSource
+      for (const item of content.items) {
+        if (!item.str) continue
+        const span = document.createElement('span')
+        span.textContent = item.str
+        this.container.append(span)
+      }
+    }
+    cancel() {}
+  },
 }))
 
 vi.mock('pdfjs-dist/legacy/build/pdf.worker.min.mjs?url', () => ({
@@ -42,6 +62,8 @@ beforeEach(() => {
     disconnect() {}
   } as unknown as typeof IntersectionObserver
   HTMLCanvasElement.prototype.getContext = vi.fn(() => ctxStub as any) as any
+  // jsdom has no scrollIntoView; the find bar centers the active match with it.
+  Element.prototype.scrollIntoView = vi.fn()
 })
 
 afterEach(() => {
@@ -201,4 +223,73 @@ describe('PdfPreview', () => {
   })
 
   // Zoom label removed with toolbar redesign
+
+  /** A pdf.js page fake whose text is `pageTexts[pageNum - 1]`. */
+  function makePage(pageTexts: string[][]) {
+    return (pageNum: number) => ({
+      getViewport: vi.fn(() => ({ width: 100, height: 100 })),
+      render: vi.fn(() => ({ promise: Promise.resolve(), cancel: vi.fn() })),
+      getTextContent: vi.fn(async () => ({
+        items: (pageTexts[pageNum - 1] || []).map((str) => ({ str })),
+      })),
+      streamTextContent: vi.fn(async () => ({
+        items: (pageTexts[pageNum - 1] || []).map((str) => ({ str })),
+      })),
+    })
+  }
+
+  async function mountWithPages(pageTexts: string[][], props = {}) {
+    const page = makePage(pageTexts)
+    const fakeDoc = {
+      numPages: pageTexts.length,
+      getPage: vi.fn(async (n: number) => page(n)),
+      getOutline: vi.fn(async () => null),
+      destroy: vi.fn(),
+    }
+    const pdfjs = await import('pdfjs-dist/legacy/build/pdf.mjs')
+    ;(pdfjs.getDocument as any).mockReturnValue({ promise: Promise.resolve(fakeDoc) })
+    const wrapper = mountPdf(props)
+    await flushPromises()
+    return wrapper
+  }
+
+  it('overlays a selectable text layer carrying the quote identity', async () => {
+    const wrapper = await mountWithPages([['Hello world']])
+    await (wrapper.vm as any).renderPage(1, true)
+    await flushPromises()
+
+    const layer = wrapper.find('.pdf-text-layer')
+    expect(layer.exists()).toBe(true)
+    // `data-quotable` is what lets the quote bar surface on a selection; the
+    // path is what the quote card needs to reopen the file.
+    expect(layer.attributes('data-quotable')).toBeDefined()
+    expect(layer.attributes('data-file-path')).toBe('doc.pdf')
+    expect(layer.text()).toContain('Hello world')
+  })
+
+  it('counts matches across every page and moves the active mark between pages', async () => {
+    const wrapper = await mountWithPages([['Alpha beta'], ['beta gamma'], ['nothing here']], { searchOpen: true })
+
+    await wrapper.find('input[name="search"]').setValue('beta')
+    await flushPromises()
+    // The count comes from the per-page text index, so it covers the whole
+    // document even when a page is not on screen.
+    expect(wrapper.find('.cm-search-match-info').text()).toBe('1/2')
+
+    const layers = wrapper.findAll('.pdf-text-layer')
+    expect(layers[0].findAll('mark.md-search-match')).toHaveLength(1)
+    expect(layers[1].findAll('mark.md-search-match')).toHaveLength(1)
+    expect(layers[2].findAll('mark.md-search-match')).toHaveLength(0)
+    expect(layers[0].find('mark').classes()).toContain('md-search-match-active')
+    expect(layers[1].find('mark').classes()).not.toContain('md-search-match-active')
+
+    // Next match lives on page 2: the active mark moves with the counter.
+    const vm = wrapper.vm as any
+    vm.goNextMatch()
+    await flushPromises()
+    expect(wrapper.find('.cm-search-match-info').text()).toBe('2/2')
+    const after = wrapper.findAll('.pdf-text-layer')
+    expect(after[0].find('mark').classes()).not.toContain('md-search-match-active')
+    expect(after[1].find('mark').classes()).toContain('md-search-match-active')
+  })
 })
