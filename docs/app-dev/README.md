@@ -28,7 +28,7 @@
 - [`examples/demo-app`](../../examples/demo-app)：带后台，Go 写的，演示全部能力
 - [`examples/demo-app-lite`](../../examples/demo-app-lite)：只有页面，演示平台代发
 
-示例刻意保留了「裸协议」写法，方便你看清平台没有魔法。真实项目建议用 SDK，下面两篇分别讲。
+两个示例都用 SDK 写成：后端用 Go SDK，页面用前端 SDK。想看清每一步实际发了什么，SDK 源码和平台规格里都有。
 
 ## 版本对应关系
 

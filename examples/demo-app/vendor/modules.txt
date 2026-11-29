@@ -1,0 +1,4 @@
+# github.com/clawbench-dev/clawbench/sdk/go v0.0.0 => ../../sdk/go
+## explicit; go 1.25.0
+github.com/clawbench-dev/clawbench/sdk/go
+# github.com/clawbench-dev/clawbench/sdk/go => ../../sdk/go

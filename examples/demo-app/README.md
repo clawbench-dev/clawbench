@@ -1,7 +1,7 @@
 # demo-app（带后台）
 
-一个**普通 Go 服务**，跟平台没有任何编译期关系。平台只做三件事：起停它、分一个
-端口给它、在它前面套一层转发。
+一个**普通 Go 服务**，跟平台本体没有编译期关系——它只依赖独立的 Go SDK。平台只做
+三件事：起停它、分一个端口给它、在它前面套一层转发。
 
 ## 怎么装
 
@@ -33,9 +33,8 @@ cp -r examples/demo-app ~/.clawbench/apps/demo-app
 - **APP_WORKSPACE** 是平台给的私有目录，应用只能往这里写自己的东西。
 - 启动方式随便：`go run main.go`、编译好的二进制、`node server.js`、`python app.py`
   都行——平台不关心你用的是什么。
-  这里特意写成 `go run main.go` 而不是 `go run .`：这个目录**没有 go.mod**，是
-  一个单文件示例；拷到数据目录后它不在任何模块里，`go run .` 会报 "go.mod file
-  not found"。单文件形式不需要模块。你自己的应用如果有 go.mod，用 `go run .` 没问题。
+- 这个示例目录带 `go.mod` 和 `vendor/`：SDK 已经打进 vendor，拷到数据目录后
+  **不需要联网也不需要仓库里的其它文件**就能编译运行。
 
 ## 接口
 
@@ -76,18 +75,20 @@ GET  /api/apps/demo-app/api/self
 带后台的应用可以请求自己前缀下的任意路径（也就是它自己的接口）；平台那几条
 能力接口仍然按清单校验。
 
-## 用 SDK 写自己的应用
+## 这个示例用的就是 SDK
 
-这个示例刻意保留了裸协议（直接拼 HTTP 请求），方便你看清"平台没有魔法"。
-真实应用建议用 SDK，省掉拼头、拼路径、拼请求体这些事：
-
-```bash
-go get github.com/clawbench-dev/clawbench/sdk/go@latest
-```
+后端每一步平台调用都走 Go SDK，页面走前端 SDK：
 
 ```go
 client, err := app.FromRequest(r)
 result, err := client.Ask(r.Context(), "总结一下")
+```
+
+`go.mod` 里的 `replace` 指向仓库内的 `sdk/go`，方便在仓库里改 SDK 时立刻生效；
+拷到数据目录后走的是 `vendor/`，不需要那个路径。真实项目不用 vendor，直接：
+
+```bash
+go get github.com/clawbench-dev/clawbench/sdk/go@<平台版本>
 ```
 
 页面侧用 npm 包 `@xulongzhe/clawbench-app-sdk`，说明见 [`sdk/README.md`](../../sdk/README.md)。

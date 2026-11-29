@@ -91,6 +91,12 @@ if [ -f "$ROOT_DIR/sdk/js/package.json" ]; then
     run_check "Test (JS SDK)" npm --prefix "$ROOT_DIR/sdk/js" test
 fi
 
+# 示例应用也是独立模块：根目录的 go test 不会进去，但它是 SDK 的唯一端到端
+# 使用者，坏了说明 SDK 的接口或文档已经对不上。
+if [ -f "$ROOT_DIR/examples/demo-app/go.mod" ]; then
+    run_check "Test (demo app)" bash -c 'cd "$1" && go test -count=1 ./...' _ "$ROOT_DIR/examples/demo-app"
+fi
+
 # ─── 3. Go build ───
 run_check "Build (Go)" go build ./cmd/server
 

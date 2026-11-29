@@ -23,8 +23,11 @@ clawbench.exe
 /clawbench-*
 # Release artifact downloaded for the desktop build (desktop/scripts/build-server.mjs).
 /clawbench-server/
-clawbench-dev
-dev-clawbench
+# 锚定根目录：不带 `/` 会匹配任意层级的同名目录，把
+# `examples/demo-app/vendor/github.com/clawbench-dev/...` 一起吞掉，
+# 导致 vendor 只剩 modules.txt、干净检出编译失败。
+/clawbench-dev
+/dev-clawbench
 coverage.out
 coverage/
 # Per-shard coverage from `check-frontend-coverage.sh --shard=i/n`

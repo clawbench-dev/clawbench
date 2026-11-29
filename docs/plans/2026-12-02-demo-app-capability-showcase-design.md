@@ -85,8 +85,10 @@ iframe 语音桥（`clawbench-voice.js`）、拖拽与文字注入、前端左�
 4. **前后端 SDK**：`sdk/go`（独立 Go 模块）与 `sdk/js`（npm 包），平台发出的脚本就是
    SDK 那份，有逐字节比对测试。
 
-仍未做：应用商店 / 在线安装、逐应用权限 UI、平台设计令牌下发（应用自己决定外观）、
-把 `examples/demo-app` 后端切到 Go SDK（等 SDK 发布后再做，否则拷贝出去无法编译）。
+仍未做：应用商店 / 在线安装、逐应用权限 UI、平台设计令牌下发（应用自己决定外观）。
+
+`examples/demo-app` 的后端已经切到 Go SDK；目录带 `go.mod` + `vendor/`，SDK 打进
+vendor，拷贝出去仍能离线编译。
 
 规格见 [`docs/spec/features/apps.md`](../spec/features/apps.md)。
 
