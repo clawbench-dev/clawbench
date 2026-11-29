@@ -268,7 +268,7 @@ jobs:
           # the binary is a single static file with no libc requirement.
           CGO_ENABLED: 0
         run: |
-          VERSION=$(git describe --tags --always 2>/dev/null || echo "dev")
+          VERSION=$(git describe --tags --match 'v[0-9]*' --always 2>/dev/null || echo "dev")
           go build -ldflags="-s -w -X clawbench/internal/version.Version=$VERSION -X clawbench/internal/version.ClientBuildVersion=${{ needs.client-guard.outputs.desktop_source }}" -o clawbench-linux ./cmd/server
           echo "Built with CGO_ENABLED=0: static, SQLite FTS5/RAG from the pure-Go driver"
 
@@ -357,7 +357,7 @@ jobs:
           # the binary is a single static file with no libc requirement.
           CGO_ENABLED: 0
         run: |
-          VERSION=$(git describe --tags --always 2>/dev/null || echo "dev")
+          VERSION=$(git describe --tags --match 'v[0-9]*' --always 2>/dev/null || echo "dev")
           go build -ldflags="-s -w -X clawbench/internal/version.Version=$VERSION -X clawbench/internal/version.ClientBuildVersion=${{ needs.client-guard.outputs.desktop_source }}" -o clawbench-linux-arm64 ./cmd/server
           echo "Built with CGO_ENABLED=0: static, SQLite FTS5/RAG from the pure-Go driver"
 
@@ -431,7 +431,7 @@ jobs:
         env:
           CGO_ENABLED: 0
         run: |
-          VERSION=$(git describe --tags --always 2>/dev/null || echo "dev")
+          VERSION=$(git describe --tags --match 'v[0-9]*' --always 2>/dev/null || echo "dev")
           GOOS=android GOARCH=arm64 go build -ldflags="-s -w -X clawbench/internal/version.Version=$VERSION -X clawbench/internal/version.ClientBuildVersion=${{ needs.client-guard.outputs.desktop_source }}" -o clawbench-android-arm64 ./cmd/server
 
       - name: Verify Android arm64 binary
@@ -499,7 +499,7 @@ jobs:
           # the binary is a single static file with no libc requirement.
           CGO_ENABLED: 0
         run: |
-          $VERSION = if (git describe --tags --always 2>$null) { git describe --tags --always } else { "dev" }
+          $VERSION = if (git describe --tags --match 'v[0-9]*' --always 2>$null) { git describe --tags --match 'v[0-9]*' --always } else { "dev" }
           go build -ldflags="-s -w -X clawbench/internal/version.Version=$VERSION -X clawbench/internal/version.ClientBuildVersion=${{ needs.client-guard.outputs.desktop_source }}" -o clawbench.exe ./cmd/server
 
       - name: Package Windows
@@ -571,7 +571,7 @@ jobs:
           # the binary is a single static file with no libc requirement.
           CGO_ENABLED: 0
         run: |
-          VERSION=$(git describe --tags --always 2>/dev/null || echo "dev")
+          VERSION=$(git describe --tags --match 'v[0-9]*' --always 2>/dev/null || echo "dev")
           go build -ldflags="-s -w -X clawbench/internal/version.Version=$VERSION -X clawbench/internal/version.ClientBuildVersion=${{ needs.client-guard.outputs.desktop_source }}" -o clawbench-darwin-arm64 ./cmd/server
 
       - name: Package macOS arm64
@@ -641,7 +641,7 @@ jobs:
           CGO_ENABLED: 0
           GOARCH: amd64
         run: |
-          VERSION=$(git describe --tags --always 2>/dev/null || echo "dev")
+          VERSION=$(git describe --tags --match 'v[0-9]*' --always 2>/dev/null || echo "dev")
           go build -ldflags="-s -w -X clawbench/internal/version.Version=$VERSION -X clawbench/internal/version.ClientBuildVersion=${{ needs.client-guard.outputs.desktop_source }}" -o clawbench-darwin-amd64 ./cmd/server
 
       - name: Package macOS amd64
@@ -756,7 +756,7 @@ jobs:
           # working-directory=android.
           # See scripts/lib/version-code.sh.
           VERSION_CODE=$("$GITHUB_WORKSPACE/scripts/lib/version-code.sh" --tag-only --assert)
-          VERSION_NAME=$(git describe --tags --always 2>/dev/null || echo "dev")
+          VERSION_NAME=$(git describe --tags --match 'v[0-9]*' --always 2>/dev/null || echo "dev")
           ./gradlew assembleRelease -PversionCode=$VERSION_CODE -PversionName=$VERSION_NAME
 
       - name: Upload APK artifact (for inclusion in platform packages)

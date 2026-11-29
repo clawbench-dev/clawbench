@@ -76,7 +76,7 @@ if (platform !== process.platform || arch !== process.arch) {
 //    so the embedded server reports the release it belongs to.
 function describe() {
   try {
-    return execFileSync('git', ['describe', '--tags', '--always'], { cwd: repoRoot, encoding: 'utf8' }).trim()
+    return execFileSync('git', ['describe', '--tags', '--match', 'v[0-9]*', '--always'], { cwd: repoRoot, encoding: 'utf8' }).trim()
   } catch {
     // A source tarball with no .git: keep the build working, as release.yml
     // does for the standalone binaries.
