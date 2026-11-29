@@ -155,6 +155,6 @@ await window.clawbench.request(method, path, body)   // 带后台：访问自己
 - **依赖方向单向**：平台内嵌 SDK 的脚本，SDK 不引用平台代码。平台内嵌副本在 `internal/handler/appclient/client.js`，与 `sdk/js/client.js` 逐字节比对。
 - 发布方式见 [`sdk/README.md`](../../sdk/README.md)。
 
-示例 `examples/demo-app` 的后端仍手写协议：它要保证「拷到数据目录就能跑」，而 Go SDK 尚未发布，加依赖会让拷贝出去无法编译。SDK 发布后再切换；示例页面已经在用前端 SDK。
+示例 `examples/demo-app` 的后端和页面都已经用 SDK。目录带 `go.mod` + `vendor/`：SDK 打进 vendor，拷到数据目录后不需要联网也能编译；`replace` 只在仓库内开发时指向 `sdk/go`。
 
 开发教程（建目录、清单、两个 SDK、打包安装）见 [`docs/app-dev/`](../../app-dev/README.md)。

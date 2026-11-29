@@ -8,13 +8,15 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	app "github.com/clawbench-dev/clawbench/sdk/go"
 )
 
 // withWorkspace 给用例一个临时的私有目录，模拟平台注入的 APP_WORKSPACE。
 func withWorkspace(t *testing.T) string {
 	t.Helper()
 	ws := t.TempDir()
-	t.Setenv(envWorkspace, ws)
+	t.Setenv(app.EnvWorkspace, ws)
 	return ws
 }
 
@@ -96,7 +98,7 @@ func TestSafeJoin(t *testing.T) {
 }
 
 func TestWorkspaceRequiresEnv(t *testing.T) {
-	t.Setenv(envWorkspace, "")
+	t.Setenv(app.EnvWorkspace, "")
 	if _, err := workspace(); err == nil {
 		t.Fatal("workspace() should fail without APP_WORKSPACE")
 	}
@@ -157,7 +159,7 @@ func TestHandleListMarksDirectories(t *testing.T) {
 }
 
 func TestHandleListWithoutWorkspaceFails(t *testing.T) {
-	t.Setenv(envWorkspace, "")
+	t.Setenv(app.EnvWorkspace, "")
 	w := httptest.NewRecorder()
 	handleList(w, httptest.NewRequest(http.MethodGet, "/api/files/list", http.NoBody))
 	if w.Code != http.StatusInternalServerError {
@@ -241,14 +243,19 @@ func TestHandleIndex(t *testing.T) {
 	}
 }
 
-func TestPlatformBaseFallsBackToDefaultPort(t *testing.T) {
+// 平台地址由转发注入，SDK 不做默认值兜底：写死地址会在平台换端口时静默失效。
+func TestFromRequestRequiresPlatformHeader(t *testing.T) {
 	r := httptest.NewRequest(http.MethodGet, "/", http.NoBody)
-	if got := platformBase(r); got != "http://127.0.0.1:20000" {
-		t.Fatalf("platformBase = %q", got)
+	if _, err := app.FromRequest(r); err == nil {
+		t.Fatal("missing platform header should fail")
 	}
-	r.Header.Set("X-ClawBench-Platform", "http://example.test")
-	if got := platformBase(r); got != "http://example.test" {
-		t.Fatalf("platformBase = %q", got)
+	r.Header.Set(app.HeaderPlatform, "http://example.test")
+	if _, err := app.FromRequest(r); err == nil {
+		t.Fatal("missing token should fail")
+	}
+	r.Header.Set(app.HeaderToken, "tok")
+	if _, err := app.FromRequest(r); err != nil {
+		t.Fatalf("FromRequest: %v", err)
 	}
 }
 
@@ -467,7 +474,7 @@ func TestWorkspacePathThatIsAFileFails(t *testing.T) {
 	if err := os.WriteFile(path, []byte("x"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv(envWorkspace, path)
+	t.Setenv(app.EnvWorkspace, path)
 
 	w := httptest.NewRecorder()
 	handleList(w, httptest.NewRequest(http.MethodGet, "/api/files/list", http.NoBody))
@@ -476,19 +483,15 @@ func TestWorkspacePathThatIsAFileFails(t *testing.T) {
 	}
 }
 
-func TestCallPlatformRejectsUnserializableBody(t *testing.T) {
-	r := httptest.NewRequest(http.MethodPost, "/", http.NoBody)
-	_, _, err := callPlatform(r, http.MethodPost, "/x", make(chan int))
-	if err == nil {
-		t.Fatal("unserializable body should fail")
-	}
-}
+// 平台地址非法时，SDK 在发请求前就失败，处理器按 502 返回。
+func TestBadPlatformURLIsBadGateway(t *testing.T) {
+	r := httptest.NewRequest(http.MethodPost, "/api/ask", strings.NewReader(`{"prompt":"x"}`))
+	r.Header.Set(app.HeaderPlatform, "://bad-url")
+	r.Header.Set(app.HeaderToken, "tok")
 
-func TestCallPlatformRejectsBadPlatformURL(t *testing.T) {
-	r := httptest.NewRequest(http.MethodPost, "/", http.NoBody)
-	r.Header.Set("X-ClawBench-Platform", "://bad-url")
-	_, _, err := callPlatform(r, http.MethodPost, "/x", nil)
-	if err == nil {
-		t.Fatal("invalid platform URL should fail")
+	w := httptest.NewRecorder()
+	handleAsk(w, r)
+	if w.Code != http.StatusBadGateway {
+		t.Fatalf("status %d, want 502", w.Code)
 	}
 }
