@@ -313,8 +313,10 @@ func TestAppTokenAllowed_UsesBoundProject(t *testing.T) {
 	r.AddCookie(&http.Cookie{Name: "clawbench_project", Value: url.QueryEscape("/tmp/cookie-forged")})
 	h(httptest.NewRecorder(), r)
 
-	if seen != "/tmp/real" {
-		t.Fatalf("project = %q, want the token's /tmp/real", seen)
+	// 生产路径会归一化（Windows 换盘符/分隔符、macOS 解 /var 链接），比较
+	// 归一化后的值而不是字面量。
+	if want := model.NormalizeProjectPath("/tmp/real"); seen != want {
+		t.Fatalf("project = %q, want the token's %q", seen, want)
 	}
 }
 

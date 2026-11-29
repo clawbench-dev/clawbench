@@ -252,6 +252,9 @@ func (s *Supervisor) launch(inst *instance) {
 	}
 
 	if err := cmd.Start(); err != nil {
+		// 进程没起来，日志文件也就没人会关：Windows 上这会占住句柄，临时目录
+		// 在测试清理时删不掉（"The process cannot access the file"）。
+		_ = logFile.Close()
 		s.fail(inst, fmt.Errorf("start process: %w", err))
 		return
 	}

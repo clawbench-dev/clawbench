@@ -73,12 +73,18 @@ func TestInspectInChatTargetSession_Valid(t *testing.T) {
 	defer func() { _ = db.Close() }()
 	setupInChatTaskTables(t, db)
 
-	_, err := db.Exec(
-		"INSERT INTO chat_sessions (id, project_id, backend, title, agent_id, session_type) VALUES ('s-chat', 1, 'claude', 'T', 'agent-1', 'chat')",
+	// 项目 id 由路径决定，而路径的写法随平台变（Windows 的盘符/分隔符），
+	// 所以先按生产口径取一次 id，再拿它造会话。
+	projectDir := t.TempDir()
+	projectID, err := store.ProjectIDForPath(projectDir)
+	require.NoError(t, err)
+	_, err = db.Exec(
+		"INSERT INTO chat_sessions (id, project_id, backend, title, agent_id, session_type) VALUES ('s-chat', ?, 'claude', 'T', 'agent-1', 'chat')",
+		projectID,
 	)
 	require.NoError(t, err)
 
-	backend, agentID, archived, err := InspectInChatTargetSession("s-chat", "/proj")
+	backend, agentID, archived, err := InspectInChatTargetSession("s-chat", projectDir)
 	require.NoError(t, err)
 	require.Equal(t, "claude", backend)
 	require.Equal(t, "agent-1", agentID)
@@ -90,20 +96,26 @@ func TestInspectInChatTargetSession_RejectsMissingGroupAndOtherProject(t *testin
 	defer func() { _ = db.Close() }()
 	setupInChatTaskTables(t, db)
 
-	_, err := db.Exec(`
+	projectDir := t.TempDir()
+	projectID, err := store.ProjectIDForPath(projectDir)
+	require.NoError(t, err)
+	otherDir := t.TempDir()
+	otherID, err := store.ProjectIDForPath(otherDir)
+	require.NoError(t, err)
+	_, err = db.Exec(`
 		INSERT INTO chat_sessions (id, project_id, backend, title, session_type) VALUES
-			('s-group', 1, 'claude', 'G', 'group'),
-			('s-other', 2, 'claude', 'O', 'chat')
-	`)
+			('s-group', ?, 'claude', 'G', 'group'),
+			('s-other', ?, 'claude', 'O', 'chat')
+	`, projectID, otherID)
 	require.NoError(t, err)
 
-	_, _, _, err = InspectInChatTargetSession("nope", "/proj")
+	_, _, _, err = InspectInChatTargetSession("nope", projectDir)
 	require.Error(t, err, "a missing session must be rejected")
 
-	_, _, _, err = InspectInChatTargetSession("s-group", "/proj")
+	_, _, _, err = InspectInChatTargetSession("s-group", projectDir)
 	require.Error(t, err, "a group is not a conversation and must be rejected")
 
-	_, _, _, err = InspectInChatTargetSession("s-other", "/proj")
+	_, _, _, err = InspectInChatTargetSession("s-other", projectDir)
 	require.Error(t, err, "a conversation from another project must be rejected")
 }
 
@@ -114,13 +126,17 @@ func TestResolveInChatTargetSession_RestoresArchived(t *testing.T) {
 	defer func() { _ = db.Close() }()
 	setupInChatTaskTables(t, db)
 
-	_, err := db.Exec(
-		"INSERT INTO chat_sessions (id, project_id, backend, title, agent_id, archived, session_type) VALUES ('s-arch', 1, 'claude', 'T', 'agent-1', 1, 'chat')",
+	projectDir := t.TempDir()
+	projectID, err := store.ProjectIDForPath(projectDir)
+	require.NoError(t, err)
+	_, err = db.Exec(
+		"INSERT INTO chat_sessions (id, project_id, backend, title, agent_id, archived, session_type) VALUES ('s-arch', ?, 'claude', 'T', 'agent-1', 1, 'chat')",
+		projectID,
 	)
 	require.NoError(t, err)
 
 	task := &model.ScheduledTask{ID: 7, TargetSessionID: "s-arch"}
-	sid, backend, agentID, err := resolveInChatTargetSession(task, "/proj")
+	sid, backend, agentID, err := resolveInChatTargetSession(task, projectDir)
 	require.NoError(t, err)
 	require.Equal(t, "s-arch", sid)
 	require.Equal(t, "claude", backend)

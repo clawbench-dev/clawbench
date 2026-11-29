@@ -4166,18 +4166,22 @@ func TestServeConfig_Patch_WebDAVRoundTrip(t *testing.T) {
 	_, teardown := setupTestEnv(t)
 	defer teardown()
 
+	// 根目录必须是平台意义上的绝对路径：Windows 上 "/srv/old" 不算绝对路径，
+	// 校验会（正确地）拒掉它。
+	oldRoot := t.TempDir()
+	newRoot := t.TempDir()
 	model.ConfigInstance = model.Config{
-		WebDAV: model.WebDAVConfig{Enabled: true, Root: "/srv/old", Username: "u", Password: "p", ReadOnly: true},
+		WebDAV: model.WebDAVConfig{Enabled: true, Root: oldRoot, Username: "u", Password: "p", ReadOnly: true},
 	}
 
-	body := `{"webdav":{"root":"/srv/new","username":"davuser","password":"davpass","read_only":false,"hide":["private"]}}`
+	body := `{"webdav":{"root":` + strconv.Quote(newRoot) + `,"username":"davuser","password":"davpass","read_only":false,"hide":["private"]}}`
 	req := httptest.NewRequest(http.MethodPatch, "/api/config", strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	withAuthCookie(req, model.SessionToken)
 	w := callHandler(ServeConfig, req)
 
 	assert.Equal(t, http.StatusOK, w.Code, w.Body.String())
-	assert.Equal(t, "/srv/new", model.ConfigInstance.WebDAV.Root)
+	assert.Equal(t, newRoot, model.ConfigInstance.WebDAV.Root)
 	assert.Equal(t, "davuser", model.ConfigInstance.WebDAV.Username)
 	assert.Equal(t, "davpass", model.ConfigInstance.WebDAV.Password)
 	assert.False(t, model.ConfigInstance.WebDAV.ReadOnly, "read_only must reach ConfigInstance")

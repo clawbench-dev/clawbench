@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 )
@@ -263,9 +264,12 @@ func TestResolveWorkspacePath(t *testing.T) {
 		t.Fatalf("resolved %q", ok)
 	}
 
-	for _, bad := range []string{"../x", "a/../../x", "/etc/passwd", `..\x`, `a\..\..\x`} {
-		if _, err := ResolveWorkspacePath(ws, bad); err == nil {
-			t.Fatalf("path %q should have been rejected", bad)
+	// 绝对路径的写法随平台变：Windows 上 "/etc/passwd" 是"当前盘下的路径"，
+	// 拼进 workspace 仍然是里面，拒绝它反而是错的。
+	bad := []string{"../x", "a/../../x", `..\x`, `a\..\..\x`, platformAbsolutePath()}
+	for _, p := range bad {
+		if _, err := ResolveWorkspacePath(ws, p); err == nil {
+			t.Fatalf("path %q should have been rejected", p)
 		}
 	}
 
@@ -609,4 +613,13 @@ func waitFor(t *testing.T, timeout time.Duration, cond func() bool) {
 		time.Sleep(5 * time.Millisecond)
 	}
 	t.Fatalf("condition not met within %s", timeout)
+}
+
+// platformAbsolutePath 返回一个在当前平台上一定被判定为绝对路径、且在
+// workspace 之外的路径。
+func platformAbsolutePath() string {
+	if runtime.GOOS == "windows" {
+		return `C:\Windows\win.ini`
+	}
+	return "/etc/passwd"
 }

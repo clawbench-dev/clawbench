@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -282,10 +283,7 @@ func TestServeAppInvoke_FileRead(t *testing.T) {
 	do := func(rel string) *httptest.ResponseRecorder {
 		r := appReq(t, http.MethodPost, "/api/apps/lite/invoke",
 			`{"capability":"file.read","payload":{"path":"`+rel+`"}}`)
-		r.AddCookie(&http.Cookie{
-			Name:  model.ScopedCookieName("clawbench_project"),
-			Value: projectDir,
-		})
+		withProjectCookie(r, projectDir)
 		w := httptest.NewRecorder()
 		ServeAppInvoke(w, r)
 		return w
@@ -379,7 +377,9 @@ func TestSafeProjectPath(t *testing.T) {
 	if _, ok := safeProjectPath(base, "a/b.txt"); !ok {
 		t.Fatal("a normal relative path was rejected")
 	}
-	for _, bad := range []string{"../x", "a/../../x", "/etc/passwd", `..\x`} {
+	// 绝对路径的写法随平台变：Windows 上 "/etc/passwd" 是"当前盘下的路径"，
+	// 拼进 base 仍然在里面，拒绝它反而是错的。
+	for _, bad := range []string{"../x", "a/../../x", `..\x`, handlerAbsolutePath()} {
 		if _, ok := safeProjectPath(base, bad); ok {
 			t.Fatalf("path %q should have been rejected", bad)
 		}
@@ -409,10 +409,7 @@ func TestServeAppProxy_StripsCallerSuppliedPlatformHeaders(t *testing.T) {
 	r := appReq(t, http.MethodGet, "/api/apps/hosted/data", "")
 	r.Header.Set(appCapabilityHeader, "forged-token")
 	r.Header.Set(appProjectHeader, "/etc")
-	r.AddCookie(&http.Cookie{
-		Name:  model.ScopedCookieName("clawbench_project"),
-		Value: project,
-	})
+	withProjectCookie(r, project)
 
 	proxy := appProxyFor(r, "hosted", backendPort(t, backend.URL), realToken)
 	w := httptest.NewRecorder()
@@ -424,11 +421,9 @@ func TestServeAppProxy_StripsCallerSuppliedPlatformHeaders(t *testing.T) {
 	if gotToken != realToken {
 		t.Fatalf("the app saw the caller's forged token: %q", gotToken)
 	}
-	// 项目路径会被归一化（macOS 上 /var 是 /private/var 的链接），比较解析后的值。
-	wantProject, err := filepath.EvalSymlinks(project)
-	if err != nil {
-		t.Fatalf("resolve project dir: %v", err)
-	}
+	// 项目路径会经过 NormalizeProjectPath（macOS 解 /var 链接、Windows 换盘符
+	// 与分隔符），比较生产口径归一化后的值。
+	wantProject := model.NormalizeProjectPath(project)
 	if gotProject != wantProject {
 		t.Fatalf("the app saw a forged project %q, want %q", gotProject, wantProject)
 	}
@@ -843,4 +838,12 @@ func TestServeAppsList_IncludesIcon(t *testing.T) {
 	if !strings.HasPrefix(resp.Apps[0].Icon, "data:image/svg+xml;base64,") {
 		t.Fatalf("icon not inlined: %q", resp.Apps[0].Icon)
 	}
+}
+
+// handlerAbsolutePath 返回一个在当前平台上一定算绝对路径的"根外"路径。
+func handlerAbsolutePath() string {
+	if runtime.GOOS == "windows" {
+		return `C:\Windows\win.ini`
+	}
+	return "/etc/passwd"
 }

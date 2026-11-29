@@ -257,7 +257,7 @@ func TestServeAppInvoke_FileReadErrors(t *testing.T) {
 	// 项目内越界路径。
 	r := httptest.NewRequest(http.MethodPost, "/api/apps/lite/invoke",
 		strings.NewReader(`{"capability":"file.read","payload":{"path":"../etc/passwd"}}`))
-	r.AddCookie(&http.Cookie{Name: "clawbench_project", Value: t.TempDir()})
+	withProjectCookie(r, t.TempDir())
 	w = httptest.NewRecorder()
 	ServeAppInvoke(w, r)
 	if w.Code != http.StatusForbidden {
@@ -268,7 +268,7 @@ func TestServeAppInvoke_FileReadErrors(t *testing.T) {
 	projectDir := t.TempDir()
 	r = httptest.NewRequest(http.MethodPost, "/api/apps/lite/invoke",
 		strings.NewReader(`{"capability":"file.read","payload":{"path":"missing.txt"}}`))
-	r.AddCookie(&http.Cookie{Name: "clawbench_project", Value: projectDir})
+	withProjectCookie(r, projectDir)
 	w = httptest.NewRecorder()
 	ServeAppInvoke(w, r)
 	if w.Code != http.StatusNotFound {
@@ -278,7 +278,7 @@ func TestServeAppInvoke_FileReadErrors(t *testing.T) {
 	// 缺 path 字段。
 	r = httptest.NewRequest(http.MethodPost, "/api/apps/lite/invoke",
 		strings.NewReader(`{"capability":"file.read","payload":{}}`))
-	r.AddCookie(&http.Cookie{Name: "clawbench_project", Value: projectDir})
+	withProjectCookie(r, projectDir)
 	w = httptest.NewRecorder()
 	ServeAppInvoke(w, r)
 	if w.Code != http.StatusBadRequest {
@@ -291,7 +291,7 @@ func TestServeAppInvoke_FileReadErrors(t *testing.T) {
 	}
 	r = httptest.NewRequest(http.MethodPost, "/api/apps/lite/invoke",
 		strings.NewReader(`{"capability":"file.read","payload":{"path":"a.txt"}}`))
-	r.AddCookie(&http.Cookie{Name: "clawbench_project", Value: projectDir})
+	withProjectCookie(r, projectDir)
 	w = httptest.NewRecorder()
 	ServeAppInvoke(w, r)
 	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "hello") {
@@ -423,7 +423,7 @@ func TestServeAppTaskCreate_Success(t *testing.T) {
 	projectDir := t.TempDir()
 	r := taskReq(http.MethodPost, "/api/apps/_task", "app1",
 		`{"name":"nightly","cron":"0 3 * * *","script":"echo hi"}`)
-	r.AddCookie(&http.Cookie{Name: "clawbench_project", Value: projectDir})
+	withProjectCookie(r, projectDir)
 
 	w := httptest.NewRecorder()
 	ServeAppTaskCreate(w, r)
@@ -583,7 +583,7 @@ func TestServeAppInvoke_NotifyAndChatInject(t *testing.T) {
 	projectDir := t.TempDir()
 	r := httptest.NewRequest(http.MethodPost, "/api/apps/lite/invoke",
 		strings.NewReader(`{"capability":"notify.write","payload":{"title":"t","body":"b","eventId":"e-1"}}`))
-	r.AddCookie(&http.Cookie{Name: "clawbench_project", Value: projectDir})
+	withProjectCookie(r, projectDir)
 	w := httptest.NewRecorder()
 	ServeAppInvoke(w, r)
 	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"stored":true`) {
