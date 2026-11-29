@@ -73,7 +73,14 @@
       />
       <div v-if="execDetail?.status === 'cancelled'" class="exec-cancelled-notice">{{ t('task.exec.cancelledNotice') }}</div>
       <div v-else-if="execDetail?.status === 'skipped'" class="exec-skipped-notice">{{ t('task.exec.skippedNotice') }}</div>
-      <div v-else-if="!isRunning" class="exec-detail-empty">{{ t('task.exec.noTextOutput') }}</div>
+      <!-- The empty state is the tail of the MESSAGE CARD's chain, not of the
+           notices: it means "this run has nothing to read", which is only true
+           when no message object could be built at all. Detached from the card
+           (as it was between the script-gate commit and 2026-11-29) it rendered
+           "无文本输出" under every finished run that had a perfectly good reply,
+           because its condition — not cancelled, not skipped, not running — is
+           true for all of them. -->
+      <div v-else-if="!isRunning && !activeMsgData" class="exec-detail-empty">{{ t('task.exec.noTextOutput') }}</div>
       <!-- A running run that has not produced anything visible yet: the reply is
            coming, so preview the SHAPE it will take instead of a lone sentence.
            The wording survives as the skeleton's announced label — its blocks
