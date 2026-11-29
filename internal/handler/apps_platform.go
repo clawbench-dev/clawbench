@@ -307,8 +307,8 @@ func ServeAppChatInject(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"queued": true,
-		"text":   p.Text,
+		"queued":        true,
+		liveNoteTextKey: p.Text,
 		// 说明这不是"已发送"：前端把它塞进输入框后，用户还要自己按发送。
 		"sent": false,
 	})

@@ -37,7 +37,7 @@ var legacyProjectPathIndexes = []string{
 // column, for the migration's "does this database need converting?" probe. It is
 // the union of the in-place and rebuild sets.
 var legacyProjectPathTables = []string{
-	"chat_history", "chat_sessions", "recent_projects", "project_meta",
+	tableChatHistory, "chat_sessions", "recent_projects", "project_meta",
 	"scheduled_tasks", "queued_messages", tableTerminalQuickCommands,
 	tableChatQuickSend, "chat_metadata", "chat_recommendations", "session_tags",
 	"btw_questions", "project_forges", "rag_chunks",
@@ -69,7 +69,7 @@ var legacyPathTables = []struct {
 	name     string
 	nullable bool
 }{
-	{"chat_history", false},
+	{tableChatHistory, false},
 	{"scheduled_tasks", false},
 	{tableQueuedMessages, false},
 	{"chat_metadata", false},

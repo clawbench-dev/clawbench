@@ -34,6 +34,9 @@ CREATE TABLE IF NOT EXISTS schema_migrations (
 // 数据转换类迁移的台账名。名字里带日期是为了可读；一旦发布就不得再改，
 // 改了等于让所有已升级的库重跑一次全表扫描。
 const (
+	// tableChatHistory 是会话消息表名：迁移与删除都按它清表，写错一处
+	// 就会静默漏掉历史。
+	tableChatHistory        = "chat_history"
 	migMetadataFromContent  = "2026-09-29_migrate_metadata_from_content"
 	migTaskExecSummaries    = "2026-09-29_migrate_task_execution_summaries"
 	migToolCallsFromContent = "2026-09-29_migrate_tool_calls_from_content"

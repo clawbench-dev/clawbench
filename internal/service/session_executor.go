@@ -76,6 +76,10 @@ const (
 	// eventTypeDone is the stream event type for stream completion.
 	eventTypeDone = "done"
 
+	// aiInternalErrorMessage is the fallback shown to the user when a turn
+	// panics; the emitter and the test that pins the message share one copy so
+	// the wording cannot drift.
+	aiInternalErrorMessage = "AI internal error, please retry"
 	// eventTypeError is the stream event type for errors.
 	eventTypeError = "error"
 	// eventTypeSessionUpdate is the stream event type for session updates.

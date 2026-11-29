@@ -73,7 +73,7 @@ func ServeAppAsk(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"text": text,
+		liveNoteTextKey: text,
 		// 显式告诉调用方这次调用没有产生会话记录。应用界面上应该把这句话显示
 		// 出来，否则用户会以为自己的对话历史被污染了。
 		"sessionCreated": false,

@@ -275,10 +275,10 @@ func QueueMergeHandler(w http.ResponseWriter, r *http.Request) {
 	})
 
 	writeJSON(w, http.StatusOK, map[string]any{
-		"merged":  true,
-		"queueId": merged.QueueID,
-		"text":    merged.Content,
-		"files":   merged.Files,
+		"merged":        true,
+		"queueId":       merged.QueueID,
+		liveNoteTextKey: merged.Content,
+		"files":         merged.Files,
 	})
 }
 

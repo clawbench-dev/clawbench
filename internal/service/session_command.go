@@ -721,16 +721,16 @@ func handleSessionPanic(cfg LaunchConfig, sessionID string) {
 		// Retire the runner and cancel its context together, so the session is
 		// not left running with nothing to cancel it.
 		FinishSessionRun(sessionID)
-		emitDrainEvent(sessionID, ai.StreamEvent{Type: eventTypeError, Error: "AI internal error, please retry", Reason: ai.ReasonPanic})
+		emitDrainEvent(sessionID, ai.StreamEvent{Type: eventTypeError, Error: aiInternalErrorMessage, Reason: ai.ReasonPanic})
 		// A producer waiting on this message's outcome (an in-chat scheduled
 		// run) would otherwise block forever: the panic skips the normal
 		// per-turn report. Report the launch's own message as failed.
 		if cfg.OnTurnDone != nil {
-			cfg.OnTurnDone(cfg.QueueID, cfg.MessageID, DrainResult{Err: "AI internal error, please retry"})
+			cfg.OnTurnDone(cfg.QueueID, cfg.MessageID, DrainResult{Err: aiInternalErrorMessage})
 		}
 		// Push cancelled notification — panic is a terminal state
 		EmitSessionPushNotification(sessionID, statusCancelled)
-		errMsg := "AI internal error, please retry"
+		errMsg := aiInternalErrorMessage
 		errContent, _ := json.Marshal(map[string]any{contentKeyBlocks: []any{map[string]string{contentKeyType: blockTypeWarning, contentKeyText: errMsg, contentKeyReason: ai.ReasonPanic}}})
 		_, _ = FinalizeStreamingMessage(cfg.ProjectPath, cfg.BackendName, sessionID, string(errContent))
 	}

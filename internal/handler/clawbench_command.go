@@ -319,7 +319,7 @@ func clawbenchNow() string {
 // is one of the two conditions IsAITokenRequest checks. The token itself (see
 // applyAuthPlaceholders) is what authorizes the call.
 func clawbenchBaseURL() string {
-	scheme := "http"
+	scheme := relayProxySchemeHTTP
 	if model.ConfigInstance.ResolveTLSActive() {
 		scheme = "https"
 	}

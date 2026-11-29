@@ -92,7 +92,7 @@ func VoiceTurnWS(w http.ResponseWriter, r *http.Request) {
 		if err := writeSpeechFrame(ctx, conn, map[string]any{ttsWSType: voiceTurnFinalType, sttWSText: text}); err != nil {
 			return
 		}
-		slog.Info("voice turn ws: transcribed", slog.String("text", text), slog.Int("runes", len([]rune(text))))
+		slog.Info("voice turn ws: transcribed", slog.String(liveNoteTextKey, text), slog.Int("runes", len([]rune(text))))
 
 		if !voiceTurnHandleSay(ctx, conn, sessionID, text, lang, projectPath) {
 			return // the connection can no longer be written to

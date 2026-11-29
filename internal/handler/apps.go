@@ -322,13 +322,13 @@ func ServeAppProxy(w http.ResponseWriter, r *http.Request) {
 
 // appProxyFor 构造指向应用端口的反向代理。
 func appProxyFor(r *http.Request, id string, port int, token string) *httputil.ReverseProxy {
-	target := &url.URL{Scheme: "http", Host: net.JoinHostPort("127.0.0.1", strconv.Itoa(port))}
+	target := &url.URL{Scheme: relayProxySchemeHTTP, Host: net.JoinHostPort("127.0.0.1", strconv.Itoa(port))}
 
 	// 这两样来自**用户那次请求**，不是改写后的出站请求，所以在进闭包前先算好：
 	// 进去之后能拿到的 `out` 已经是给应用看的版本，Host 被改成了应用自己的地址。
 	platformURL := ""
 	if r.Host != "" {
-		scheme := "http"
+		scheme := relayProxySchemeHTTP
 		if r.TLS != nil {
 			scheme = "https"
 		}
@@ -702,7 +702,7 @@ func serveInvokeAsk(w http.ResponseWriter, r *http.Request, payload json.RawMess
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"text":           text,
+		liveNoteTextKey:  text,
 		"sessionCreated": false,
 	})
 }
@@ -814,7 +814,7 @@ func serveInvokeChatInject(w http.ResponseWriter, r *http.Request, payload json.
 		writeLocalizedErrorf(w, r, http.StatusRequestEntityTooLarge, "FileTooLargeOrInvalid")
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"queued": true, "text": p.Text, "sent": false})
+	writeJSON(w, http.StatusOK, map[string]any{"queued": true, liveNoteTextKey: p.Text, "sent": false})
 }
 
 // serveInvokeTaskWrite 是纯前端应用对 task.write 的代发。
