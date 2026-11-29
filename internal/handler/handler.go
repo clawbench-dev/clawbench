@@ -496,6 +496,7 @@ func RegisterRoutes(mux *http.ServeMux) {
 	register("/api/skills", ServeSkills)
 	register("/api/skills/refresh", ServeSkillsRefresh)
 	register("/api/skills/rescan", ServeSkillsRescan)
+	register("/api/skills/project-repos", ServeSkillsProjectRepos)
 
 	register("/api/dir", ListDir)
 	register("/api/file/list-tree", ServeListTree)

@@ -98,7 +98,9 @@ type SkillsConfig struct {
 	// RefreshHours is the periodic git pull interval. 0 disables periodic
 	// refresh (the startup pull still runs).
 	RefreshHours int `yaml:"refresh_hours"`
-	// Repos are the remote git repositories to clone and scan.
+	// Repos are the remote git repositories to clone and scan. A repo carries
+	// its own scope: ProjectID 0 is global (visible to every project), a
+	// positive id scopes it to that one project.
 	Repos []SkillRepo `yaml:"repos"`
 	// LastError / LastSyncAt are server-owned sync state, mirroring
 	// BingWallpaperConfig — a failed sync keeps the previous checkout and
@@ -114,11 +116,42 @@ type SkillRepo struct {
 	// optional: when empty, the per-host forge credential is used instead.
 	// Never rendered back to the client.
 	Token string `yaml:"token,omitempty"`
-	// Slug is the local checkout directory name under {DataDir}/skills.
+	// Slug is the local checkout directory name under {DataDir}/skills (global)
+	// or {DataDir}/skills/projects/<project id> (project-scoped).
 	// Derived from URL when the user did not set one.
 	Slug string `yaml:"slug"`
+	// ProjectID scopes this repository to one project: its skills are listed
+	// and injected only for that project's sessions. 0 means global — the same
+	// sentinel the rest of the codebase uses for "not project-scoped".
+	ProjectID int64 `yaml:"project_id,omitempty"`
 	// LastError records the most recent sync failure for this repo only.
 	LastError string `yaml:"last_error,omitempty"`
+}
+
+// GlobalSkillRepos returns the repositories visible to every project.
+func (c *Config) GlobalSkillRepos() []SkillRepo {
+	var out []SkillRepo
+	for _, r := range c.Skills.Repos {
+		if r.ProjectID == 0 {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+// ProjectSkillRepos returns the repositories scoped to one project. A
+// non-positive id yields nothing: global repos are not "owned" by a project.
+func (c *Config) ProjectSkillRepos(projectID int64) []SkillRepo {
+	if projectID <= 0 {
+		return nil
+	}
+	var out []SkillRepo
+	for _, r := range c.Skills.Repos {
+		if r.ProjectID == projectID {
+			out = append(out, r)
+		}
+	}
+	return out
 }
 
 // ResolveSkillsDirs returns the user's configured skill directories. Call this

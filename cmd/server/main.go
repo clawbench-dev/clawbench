@@ -1786,6 +1786,13 @@ func main() { //nolint:gocognit,gocyclo // complex startup orchestration
 	// for one agent is visible to all of them. The handler owns the config
 	// mutex + YAML writer, so it persists the sync outcome.
 	skill.SetPersistSyncStateFn(handler.PersistSkillSyncState)
+	// Project-scoped skill repos are found by project id, so the skill package
+	// needs a path→id lookup. Injected here to keep that package free of the
+	// store dependency.
+	skill.SetProjectIDResolver(func(path string) (int64, bool) {
+		id, ok, err := store.ProjectIDByPath(path)
+		return id, ok && err == nil
+	})
 	skill.StartGitSyncWorker()
 
 	// Protocols is assigned below, once `scheme` is known: it must enable

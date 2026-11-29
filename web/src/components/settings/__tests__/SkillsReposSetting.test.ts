@@ -37,6 +37,12 @@ const i18n = createI18n({
           skillsDirsDesc: 'desc',
           skillsDirPlaceholder: 'Absolute path',
           skillsRepos: 'Git skill repositories',
+          skillsReposGlobal: 'Global',
+          skillsReposGlobalDesc: 'Applies to every project.',
+          skillsReposProject: 'This project',
+          skillsReposProjectDesc: 'Current project only.',
+          skillsReposProjectHint: 'Select a project first.',
+          skillsReposProjectName: 'Current project: {path}',
           skillsRepoUrlPlaceholder: 'Repo URL',
           skillsRepoTokenPlaceholder: 'Token',
           skillsRepoTokenSet: 'Token set',
@@ -60,7 +66,12 @@ const i18n = createI18n({
   },
 })
 
-function skillsResponse(repos: unknown[] = [], skills: unknown[] = [], lastSyncAt = 0) {
+function skillsResponse(
+  repos: unknown[] = [],
+  skills: unknown[] = [],
+  lastSyncAt = 0,
+  project?: { id: number; path: string; repos: unknown[] },
+) {
   return {
     ok: true,
     json: async () => ({
@@ -69,6 +80,9 @@ function skillsResponse(repos: unknown[] = [], skills: unknown[] = [], lastSyncA
       refresh_hours: 6,
       last_sync_at: lastSyncAt,
       repos,
+      project_id: project?.id,
+      project_path: project?.path,
+      project_repos: project?.repos ?? [],
       skills,
     }),
   } as unknown as Response
@@ -224,6 +238,72 @@ describe('SkillsReposSetting', () => {
 
     expect(fetchMock).toHaveBeenCalledWith('/api/skills/refresh', { method: 'POST' })
     expect(wrapper.text()).toContain('clone failed')
+  })
+
+  // Without a selected project there is nothing to scope a repo to, so the
+  // section explains itself instead of offering a dead add button.
+  it('explains that a project must be selected before showing the project section', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => skillsResponse()))
+
+    const wrapper = mountSetting()
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('Select a project first.')
+    expect(wrapper.findAll('.skills-repo-add')).toHaveLength(1)
+  })
+
+  it('renders the current project repos under their own heading', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => skillsResponse(
+      [{ url: 'https://github.com/org/global.git', slug: 'global-1', has_token: false }],
+      [],
+      0,
+      {
+        id: 7,
+        path: '/work/alpha',
+        repos: [{ url: 'https://github.com/org/project.git', slug: 'project-2', has_token: false }],
+      },
+    )))
+
+    const wrapper = mountSetting()
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('https://github.com/org/project.git')
+    expect(wrapper.text()).toContain('Current project: alpha')
+    expect(wrapper.text()).not.toContain('Select a project first.')
+  })
+
+  // The project list is written through its own endpoint: the config PATCH only
+  // owns the global array, and sending a project's repos there would need every
+  // other project's list in the payload.
+  it('saves a project repo through the scoped endpoint and syncs that scope', async () => {
+    const fetchMock = vi.fn(async (url: string) => {
+      if (url === '/api/skills/project-repos') {
+        return { ok: true, json: async () => ({ ok: true, repos: [] }) } as unknown as Response
+      }
+      if (url === '/api/skills/refresh?scope=project') {
+        return { ok: true, json: async () => ({ ok: true, skill_count: 1, errors: {} }) } as unknown as Response
+      }
+      return skillsResponse([], [], 0, { id: 7, path: '/work/alpha', repos: [] })
+    })
+    vi.stubGlobal('fetch', fetchMock)
+
+    const wrapper = mountSetting()
+    await flushPromises()
+
+    const projectAdd = wrapper.findAll('.skills-repo-add')[1]
+    await projectAdd.find('input').setValue('https://github.com/b/two.git')
+    await projectAdd.find('.fbtn-primary').trigger('click')
+    await flushPromises()
+
+    const put = fetchMock.mock.calls.find(c => c[0] === '/api/skills/project-repos')
+    expect(put).toBeTruthy()
+    expect((put![1] as RequestInit).method).toBe('PUT')
+    expect(JSON.parse(String((put![1] as RequestInit).body))).toEqual({
+      repos: [{ url: 'https://github.com/b/two.git', slug: '', token: '' }],
+    })
+    // setServerValue writes the GLOBAL array; a project repo must never go there.
+    expect(setServerValue).not.toHaveBeenCalledWith('skills.repos', expect.anything())
+    expect(fetchMock).toHaveBeenCalledWith('/api/skills/refresh?scope=project', { method: 'POST' })
   })
 
   // Isolated from the directory card's error state (they used to share one ref).

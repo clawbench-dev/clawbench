@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -25,9 +26,9 @@ func (r *Registry) ScanAll() {
 	r.bySource = bySource
 	r.skippedBySource = skipped
 	r.sourceStamps = stamps
-	r.projectSources = make(map[string][]Skill)
+	r.projectSources = make(map[string]projectScan)
 	r.projectSkipped = make(map[string][]Skipped)
-	r.projectStamps = make(map[string]dirStamp)
+	r.projectStamps = make(map[string]map[string]dirStamp)
 	r.injectedProject = make(map[string][]Skill)
 	r.mu.Unlock()
 }
@@ -53,9 +54,12 @@ func (r *Registry) scanSources() (map[string][]Skill, map[string][]Skipped, map[
 		}
 	}
 
-	// 2. Git repositories, each cloned to {DataDir}/skills/<slug>.
-	for _, repo := range model.ConfigInstance.Skills.Repos {
-		dir := RepoDir(repo.Slug)
+	// 2. Git repositories, each cloned to {DataDir}/skills/<slug> (global) or
+	// {DataDir}/skills/projects/<project id>/<slug> (project-scoped). Only the
+	// global ones are scanned here; a project's repos are scanned by
+	// scanProject so another project's sessions never see them.
+	for _, repo := range model.ConfigInstance.GlobalSkillRepos() {
+		dir := RepoDirFor(repo)
 		if dir == "" {
 			continue
 		}
@@ -117,8 +121,8 @@ func nativeDirsByAgent() map[string][]string {
 func (r *Registry) sourceRoots() []string {
 	var dirs []string
 	dirs = append(dirs, model.ConfigInstance.ResolveSkillsDirs()...)
-	for _, repo := range model.ConfigInstance.Skills.Repos {
-		if dir := RepoDir(repo.Slug); dir != "" {
+	for _, repo := range model.ConfigInstance.GlobalSkillRepos() {
+		if dir := RepoDirFor(repo); dir != "" {
 			dirs = append(dirs, dir)
 		}
 	}
@@ -260,42 +264,123 @@ func (r *Registry) Invalidate() {
 	r.mu.Unlock()
 }
 
-// scanProject returns the project-scoped skills for projectPath, scanning
-// <projectPath>/.agents/skills and caching the result until the directory's
-// stamp changes.
+// projectScan is one project's cached scan result.
 //
-// It is the same convention qoder and codewhale read when their cwd is the
-// project root: skills committed alongside the project, visible only to that
-// project's sessions. An empty projectPath scans nothing.
+// The two halves are kept apart because they are gated differently: dirSkills
+// come from the project's working tree and are only injected automatically
+// when skills.project_auto_inject is on, while repoSkills come from a
+// repository the user configured for this project explicitly — the same
+// deliberate act as adding a global repo, so they are injected like one.
+type projectScan struct {
+	dirSkills  []Skill
+	repoSkills []Skill
+	skipped    []Skipped
+}
+
+// projectIDFor resolves a project directory to its stable id.
 //
-// The cache is validated by a directory stamp rather than kept forever: a skill
-// committed (or deleted) while the session is open must show up without the
-// user clicking "rescan". A missing directory stamps as zero, so a directory
-// created later is detected the same way.
-func (r *Registry) scanProject(projectPath string) []Skill {
-	if projectPath == "" {
-		return nil
+// It is a hook rather than a direct store call so this package keeps its
+// dependency surface (model only) and stays testable without a database.
+// main.go wires it to store.ProjectIDByPath.
+var projectIDForPathFn func(path string) (int64, bool)
+
+// SetProjectIDResolver wires the project path → id lookup used to find the
+// repositories scoped to a project. Called from main.go during startup.
+func SetProjectIDResolver(fn func(path string) (int64, bool)) {
+	projectIDForPathFn = fn
+}
+
+// projectIDFor returns the id for projectPath, or ok=false when the path is
+// empty, unknown, or the resolver is not wired. An unknown path simply means
+// "no project-scoped repos": the global view stays intact.
+func projectIDFor(projectPath string) (int64, bool) {
+	if projectPath == "" || projectIDForPathFn == nil {
+		return 0, false
 	}
-	dir := filepath.Join(projectPath, ".agents", "skills")
-	stamp := stampDir(dir)
+	id, ok := projectIDForPathFn(projectPath)
+	if !ok || id <= 0 {
+		return 0, false
+	}
+	return id, true
+}
+
+// projectRoots lists the directories whose contents decide whether a project's
+// cached scan is stale: the working-tree skill directory plus one directory
+// per repository scoped to the project.
+func projectRoots(projectPath string) []string {
+	roots := []string{filepath.Join(projectPath, ".agents", "skills")}
+	if id, ok := projectIDFor(projectPath); ok {
+		for _, repo := range model.ConfigInstance.ProjectSkillRepos(id) {
+			if dir := RepoDirFor(repo); dir != "" {
+				roots = append(roots, dir)
+			}
+		}
+	}
+	sort.Strings(roots)
+	return roots
+}
+
+// scanProject returns the project-scoped skills for projectPath, scanning
+// <projectPath>/.agents/skills plus every repository scoped to that project,
+// and caching the result until one of those directories' stamps changes.
+//
+// The working-tree half follows the same convention qoder and codewhale read
+// when their cwd is the project root: skills committed alongside the project,
+// visible only to that project's sessions. The repository half is the
+// per-project git source the settings page manages. An empty projectPath scans
+// nothing.
+//
+// The cache is validated by directory stamps rather than kept forever: a skill
+// committed (or deleted) while the session is open must show up without the
+// user clicking "rescan", and a repo pulled by hand must not stay hidden. A
+// missing directory stamps as zero, so a directory created later is detected
+// the same way.
+func (r *Registry) scanProject(projectPath string) projectScan {
+	if projectPath == "" {
+		return projectScan{}
+	}
+	roots := projectRoots(projectPath)
+	stamps := make(map[string]dirStamp, len(roots))
+	for _, root := range roots {
+		stamps[root] = stampDir(root)
+	}
 
 	r.mu.RLock()
 	cached, ok := r.projectSources[projectPath]
-	cachedStamp := r.projectStamps[projectPath]
+	cachedStamps := r.projectStamps[projectPath]
 	r.mu.RUnlock()
-	if ok && cachedStamp == stamp {
+	if ok && stampsEqual(cachedStamps, stamps) {
 		return cached
 	}
 
+	var out projectScan
+	dir := filepath.Join(projectPath, ".agents", "skills")
 	src := Source{Kind: SourceProject, Label: "project", Dir: dir}
-	skills, skipped := ScanDirReport(dir, src)
+	out.dirSkills, out.skipped = ScanDirReport(dir, src)
+
+	if id, ok := projectIDFor(projectPath); ok {
+		for _, repo := range model.ConfigInstance.ProjectSkillRepos(id) {
+			repoDir := RepoDirFor(repo)
+			if repoDir == "" {
+				continue
+			}
+			label := repo.Slug
+			if label == "" {
+				label = repo.URL
+			}
+			rsrc := Source{Kind: SourceGit, Label: label, Dir: repoDir}
+			skills, sk := ScanDirReport(repoDir, rsrc)
+			out.repoSkills = append(out.repoSkills, skills...)
+			out.skipped = append(out.skipped, sk...)
+		}
+	}
 
 	suffix := "\x00" + projectPath
 	r.mu.Lock()
-	r.projectSources[projectPath] = skills
-	r.projectStamps[projectPath] = stamp
-	if len(skipped) > 0 {
-		r.projectSkipped[projectPath] = skipped
+	r.projectSources[projectPath] = out
+	r.projectStamps[projectPath] = stamps
+	if len(out.skipped) > 0 {
+		r.projectSkipped[projectPath] = out.skipped
 	} else {
 		delete(r.projectSkipped, projectPath)
 	}
@@ -308,7 +393,21 @@ func (r *Registry) scanProject(projectPath string) []Skill {
 		}
 	}
 	r.mu.Unlock()
-	return skills
+	return out
+}
+
+// stampsEqual reports whether two directory-stamp sets are identical. Used to
+// validate a cached project scan across several source roots.
+func stampsEqual(a, b map[string]dirStamp) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for dir, stamp := range b {
+		if a[dir] != stamp {
+			return false
+		}
+	}
+	return true
 }
 
 // InjectedFor returns the deduplicated list of skills to inject into the given
@@ -331,12 +430,16 @@ func (r *Registry) InjectedFor(agentID string) []Skill {
 
 // InjectedForProject is InjectedFor with project scope: the session's project
 // root contributes its <projectPath>/.agents/skills entries at SourceProject
-// priority (below the agent's own native dirs and the user's configured dirs).
+// priority (below the agent's own native dirs and the user's configured dirs),
+// and the repositories scoped to that project contribute at SourceGit
+// priority.
 //
-// Project entries are injected only when skills.project_auto_inject is on. The
-// working directory may be a repository the user never read, and a skill's
-// description is copied verbatim into the system prompt on every turn, so this
-// is opt-in. The listing and "#name" resolution are unaffected.
+// Working-tree project entries are injected only when
+// skills.project_auto_inject is on. The working directory may be a repository
+// the user never read, and a skill's description is copied verbatim into the
+// system prompt on every turn, so this is opt-in. The listing and "#name"
+// resolution are unaffected. Project-scoped REPOS are not gated: adding one is
+// an explicit configuration, exactly like adding a global repo.
 //
 // When enabled, a project skill is injected even for a backend that loads the
 // directory itself: unlike the shared ~/.agents/skills (whose ownership is
@@ -362,14 +465,15 @@ func (r *Registry) InjectedForProject(agentID, projectPath string) []Skill {
 	enabled := model.ConfigInstance.Skills.Enabled
 	projectInject := model.ConfigInstance.Skills.ProjectAutoInject
 
-	// Scan the project directory before reading the injection cache: the scan is
-	// stamp-validated (steady state: one stat + one readdir) and is what drops
-	// this project's cached tables when a skill appears or disappears
-	// mid-session. Only needed when project skills can actually be injected —
-	// otherwise a project change cannot affect the table.
-	var projectSkills []Skill
-	if enabled && projectInject {
-		projectSkills = r.scanProject(projectPath)
+	// Scan the project directories before reading the injection cache: the scan
+	// is stamp-validated (steady state: a stat + readdir per root) and is what
+	// drops this project's cached tables when a skill appears or disappears
+	// mid-session. Project-scoped repos are scanned whenever skills are on
+	// (they are an explicit user configuration, like a global repo); the
+	// working-tree directory only matters when it can be injected.
+	var project projectScan
+	if enabled {
+		project = r.scanProject(projectPath)
 	}
 
 	cacheKey := agentID + "\x00" + projectPath
@@ -385,13 +489,17 @@ func (r *Registry) InjectedForProject(agentID, projectPath string) []Skill {
 	}
 
 	candidates := r.candidatesFor(ownDirs)
-	// Project-scoped skills are opt-in for AUTOMATIC injection: their
-	// description is copied verbatim into the system prompt on every turn, and
-	// the working directory may be a repository the user never read. The
-	// listing and "#name" resolution are unaffected (see AllForProject and
+	// A repo the user configured FOR THIS PROJECT is an explicit act, so it is
+	// injected like a global repo — the ProjectAutoInject switch exists for
+	// working-tree skills the user never read, not for these.
+	candidates = append(candidates, project.repoSkills...)
+	// Project-scoped working-tree skills are opt-in for AUTOMATIC injection:
+	// their description is copied verbatim into the system prompt on every
+	// turn, and the working directory may be a repository the user never read.
+	// The listing and "#name" resolution are unaffected (see AllForProject and
 	// ResolveForProject).
 	if projectInject {
-		candidates = append(candidates, projectSkills...)
+		candidates = append(candidates, project.dirSkills...)
 	}
 	injected := dedupe(candidates, ownDirs, autoLoads, model.ConfigInstance.DisabledSkillSet())
 
@@ -569,9 +677,15 @@ func (r *Registry) AllForProject(projectPath string) []Skill {
 		for _, s := range out {
 			seen[s.Path] = true
 		}
-		for _, s := range r.scanProject(projectPath) {
-			if !seen[s.Path] {
-				out = append(out, s)
+		project := r.scanProject(projectPath)
+		// dirSkills and repoSkills are appended separately: append() onto one
+		// cached slice would write into the registry's own backing array.
+		for _, list := range [][]Skill{project.dirSkills, project.repoSkills} {
+			for _, s := range list {
+				if !seen[s.Path] {
+					seen[s.Path] = true
+					out = append(out, s)
+				}
 			}
 		}
 	}
@@ -689,7 +803,7 @@ func sortSkills(skills []Skill) {
 	})
 }
 
-// RepoDir returns the local checkout directory for a repo slug:
+// RepoDir returns the global checkout directory for a repo slug:
 // {DataDir}/skills/<slug>. Returns "" when DataDir or slug is unset, or when
 // the slug is not a single safe path segment.
 //
@@ -697,14 +811,30 @@ func sortSkills(skills []Skill) {
 // hand-edited config.yaml can carry anything, so the shape is re-checked here:
 // the checkout path must stay a direct child of the skills root.
 func RepoDir(slug string) string {
-	if model.DataDir == "" || slug == "" {
+	return RepoDirFor(model.SkillRepo{Slug: slug})
+}
+
+// RepoDirFor returns the checkout directory for a repo, honoring its scope:
+// {DataDir}/skills/<slug> for a global repo, and
+// {DataDir}/skills/projects/<project id>/<slug> for a project-scoped one.
+//
+// The two roots are separate so the same URL can be configured globally and
+// for one project without the two checkouts fighting over one directory.
+// Returns "" when DataDir or the slug is unusable, or when the slug is not a
+// single safe path segment.
+func RepoDirFor(repo model.SkillRepo) string {
+	if model.DataDir == "" || repo.Slug == "" {
 		return ""
 	}
-	if slug == "." || slug == ".." || strings.ContainsAny(slug, `/\`) {
-		slog.Warn("skill: rejecting repo slug that is not a single path segment", "slug", slug)
+	if repo.Slug == "." || repo.Slug == ".." || strings.ContainsAny(repo.Slug, `/\`) {
+		slog.Warn("skill: rejecting repo slug that is not a single path segment", "slug", repo.Slug)
 		return ""
 	}
-	return filepath.Join(model.DataDir, "skills", slug)
+	if repo.ProjectID > 0 {
+		return filepath.Join(model.DataDir, "skills", "projects",
+			strconv.FormatInt(repo.ProjectID, 10), repo.Slug)
+	}
+	return filepath.Join(model.DataDir, "skills", repo.Slug)
 }
 
 // ResetForTest clears the global registry. For testing only.
@@ -716,8 +846,8 @@ func ResetForTest() {
 	r.skippedBySource = make(map[string][]Skipped)
 	r.sourceStamps = make(map[string]dirStamp)
 	r.lastFreshCheck = time.Time{}
-	r.projectSources = make(map[string][]Skill)
+	r.projectSources = make(map[string]projectScan)
 	r.projectSkipped = make(map[string][]Skipped)
-	r.projectStamps = make(map[string]dirStamp)
+	r.projectStamps = make(map[string]map[string]dirStamp)
 	r.injectedProject = make(map[string][]Skill)
 }
