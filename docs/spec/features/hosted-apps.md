@@ -156,3 +156,5 @@ await window.clawbench.request(method, path, body)   // 带后台：访问自己
 - 发布方式见 [`sdk/README.md`](../../sdk/README.md)。
 
 示例 `examples/demo-app` 的后端仍手写协议：它要保证「拷到数据目录就能跑」，而 Go SDK 尚未发布，加依赖会让拷贝出去无法编译。SDK 发布后再切换；示例页面已经在用前端 SDK。
+
+开发教程（建目录、清单、两个 SDK、打包安装）见 [`docs/app-dev/`](../../app-dev/README.md)。

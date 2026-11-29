@@ -7,6 +7,8 @@
 | Go SDK | 带后台的应用（自己的 HTTP 服务） | `github.com/clawbench-dev/clawbench/sdk/go` |
 | 前端 SDK | 应用页面（跑在平台的沙箱 iframe 里） | npm `clawbench-app-sdk` |
 
+> 完整的应用开发教程（从建目录、写清单，到打包安装）见 [`docs/app-dev/`](../docs/app-dev/README.md)。这里只讲两个包本身。
+
 两者都**不依赖 ClawBench 本体**：一个是纯 Go 包，一个是纯浏览器脚本 + 类型声明。
 它们只描述"应用怎么和平台说话"，可以独立发版。
 
