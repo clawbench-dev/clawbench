@@ -260,7 +260,7 @@ type ScheduledUpdate struct {
 // when the row is no longer pending (already delivered), same arbitration as
 // cancel and reschedule.
 func UpdateScheduledMessage(sessionID string, id int64, u ScheduledUpdate) (bool, error) {
-	if u.Content != nil && strings.TrimSpace(*u.Content) == "" && !(u.FilesSet && len(u.Files) > 0) {
+	if u.Content != nil && strings.TrimSpace(*u.Content) == "" && (!u.FilesSet || len(u.Files) == 0) {
 		return false, ErrScheduledEmpty
 	}
 	if u.SendAt != nil {

@@ -480,7 +480,7 @@ func TestServeAppStop_NotRunningIsIdempotent(t *testing.T) {
 	_, reg := setupAppHost(t)
 	putApp(t, reg, "hosted", `{"id":"hosted","name":"H","kind":"hosted","command":["true"]}`)
 
-	for i := 0; i < 2; i++ {
+	for i := range 2 {
 		w := httptest.NewRecorder()
 		ServeAppStop(w, appReq(t, http.MethodPost, "/api/apps/hosted/stop", ""))
 		if w.Code != http.StatusOK {

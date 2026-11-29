@@ -343,7 +343,7 @@ defineExpose({
   width: 100%;
   min-height: 0;
   border: 0;
-  background: var(--color-bg-primary, #fff);
+  background: var(--bg-primary, #fff);
 }
 
 .host-app-notice {
@@ -357,20 +357,20 @@ defineExpose({
 
 .host-app-notice-title {
   margin: 0;
-  color: var(--color-text-secondary, #666);
+  color: var(--text-secondary, #666);
 }
 
 .host-app-notice-detail {
   margin: 0;
-  color: var(--color-text-danger, #c0392b);
+  color: var(--color-red, #c0392b);
   word-break: break-all;
 }
 
 .host-app-btn {
   padding: 6px 14px;
-  border: 1px solid var(--color-border, #ddd);
+  border: 1px solid var(--border-color, #ddd);
   border-radius: 6px;
-  background: var(--color-bg-secondary, #f5f5f5);
+  background: var(--bg-secondary, #f5f5f5);
   cursor: pointer;
 }
 

@@ -1458,7 +1458,7 @@ func InitDB(runFromServer ...bool) error { //nolint:gocognit,gocyclo // multi-ta
 		// limited to running their own script — see internal/handler/apps_task.go.
 		{"app_id", "ALTER TABLE scheduled_tasks ADD COLUMN app_id TEXT NOT NULL DEFAULT ''"},
 		// In-chat mode: the existing conversation the task posts into. Empty is
-		// the classic standalone behaviour, so old rows need no backfill.
+		// the classic standalone behavior, so old rows need no backfill.
 		{"target_session_id", "ALTER TABLE scheduled_tasks ADD COLUMN target_session_id TEXT NOT NULL DEFAULT ''"},
 	} {
 		var exists int

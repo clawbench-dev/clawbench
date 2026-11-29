@@ -105,7 +105,7 @@ func handleScheduledList(w http.ResponseWriter, r *http.Request) {
 		writeLocalizedErrorf(w, r, http.StatusInternalServerError, "InternalError")
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"items": items})
+	writeJSON(w, http.StatusOK, map[string]any{jsonItems: items})
 }
 
 func handleScheduledUpdate(w http.ResponseWriter, r *http.Request) {

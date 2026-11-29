@@ -305,7 +305,8 @@ func taskScriptWorkDir(task *model.ScheduledTask, projectPath string) string {
 // runGateScript runs a task's gate script in the directory that task is allowed
 // to touch.
 func runGateScript(ctx context.Context, task *model.ScheduledTask, projectPath string,
-	mc *MailEventContext, ec *EventContext) ScriptResult {
+	mc *MailEventContext, ec *EventContext,
+) ScriptResult {
 	dir := taskScriptWorkDir(task, projectPath)
 	if dir == "" {
 		return ScriptResult{

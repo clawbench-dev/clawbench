@@ -135,11 +135,11 @@ onMounted(() => {
 }
 
 .qr-login__status--ok {
-  color: var(--success-color, #18a058);
+  color: var(--color-success, #18a058);
 }
 
 .qr-login__status--error {
-  color: var(--danger-color, #d03050);
+  color: var(--color-red, #d03050);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   max-height: calc(120 * var(--dp));

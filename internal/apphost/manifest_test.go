@@ -49,7 +49,7 @@ func TestManifestValidate(t *testing.T) {
 
 		// 端口由平台分配，清单里写死会让两个应用抢同一个端口。
 		{"hosted env 不许自带 APP_PORT", func(m *Manifest) {
-			m.Env = map[string]string{envKeyAppPort: "8080"}
+			m.Env = map[string]string{envAppPort: "8080"}
 		}, "the platform provides it"},
 
 		// 纯前端的启动配置是误配，报错比默默忽略好。

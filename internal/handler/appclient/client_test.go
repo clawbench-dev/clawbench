@@ -1,6 +1,7 @@
 package appclient
 
 import (
+	"bytes"
 	"os"
 	"path/filepath"
 	"testing"
@@ -18,7 +19,7 @@ func TestScriptMatchesSDK(t *testing.T) {
 		t.Fatalf("read sdk/js/client.js: %v", err)
 	}
 	got := Script()
-	if string(got) != string(want) {
+	if !bytes.Equal(got, want) {
 		t.Fatalf("internal/handler/appclient/client.js drifted from sdk/js/client.js: copy the SDK file over (cp sdk/js/client.js internal/handler/appclient/client.js)")
 	}
 }

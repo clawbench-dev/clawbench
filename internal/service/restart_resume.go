@@ -81,7 +81,8 @@ func recordInterruptedSessions(sessionIDs []string) {
 // startup and nothing re-runs it).
 func sessionsOwnedByTaskResume() map[string]bool {
 	rows, err := store.ReadDB().Query(
-		"SELECT DISTINCT session_id FROM task_executions WHERE restart_interrupted = 1 AND session_id != ''")
+		"SELECT DISTINCT session_id FROM task_executions WHERE restart_interrupted = 1 AND session_id != ''",
+	)
 	if err != nil {
 		slog.Warn("restart resume: could not read interrupted task executions",
 			slog.String("err", err.Error()))
@@ -94,6 +95,10 @@ func sessionsOwnedByTaskResume() map[string]bool {
 		if err := rows.Scan(&id); err == nil && id != "" {
 			out[id] = true
 		}
+	}
+	if err := rows.Err(); err != nil {
+		slog.Warn("restart resume: interrupted task execution scan failed",
+			slog.String("err", err.Error()))
 	}
 	return out
 }

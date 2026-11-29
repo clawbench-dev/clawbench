@@ -44,6 +44,7 @@ var nonPatchableByDesign = map[string]string{
 	"forge.platforms":         "与凭据同源：在绑定仓库或写入该 host 的凭据时记录（setForgePlatformHint）",
 	"terminal.max_line_bytes": "内部防爆上限，不暴露给设置页",
 	"terminal.max_buffer_mb":  "内部内存上限，不暴露给设置页",
+	"webdav.password_auto":    "由服务端在自动生成密码时写入，设置页只回显，不直接 PATCH",
 }
 
 func TestPluginRegistry_IDsAreUniqueAndLowercase(t *testing.T) {

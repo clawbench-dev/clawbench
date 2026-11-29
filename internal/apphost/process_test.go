@@ -175,7 +175,7 @@ func TestHelperServerProcess(t *testing.T) {
 	if os.Getenv("CLAWBENCH_APP_TEST_HELPER") != "1" {
 		t.Skip("not the helper process")
 	}
-	port := os.Getenv(envKeyAppPort)
+	port := os.Getenv(envAppPort)
 	if port == "" {
 		t.Fatal("APP_PORT not injected")
 	}
@@ -432,7 +432,7 @@ func TestWatch_RestartStopsAfterCap(t *testing.T) {
 		} else {
 			stable, lastN = 0, n
 		}
-		return n >= maxAutoRestarts+1 && stable > 10
+		return n > maxAutoRestarts && stable > 10
 	})
 	s.mu.Lock()
 	n = s.restarts["crash"]

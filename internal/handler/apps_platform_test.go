@@ -14,10 +14,10 @@ import (
 	"clawbench/internal/model"
 )
 
-// appPlatformReq 构造一个平台级能力请求（带 appId 的 body）。
-func appPlatformReq(t *testing.T, method, path, body string) *http.Request {
+// appPlatformReq 构造一个平台级能力 POST 请求（带 appId 的 body）。
+func appPlatformReq(t *testing.T, path, body string) *http.Request {
 	t.Helper()
-	r := httptest.NewRequest(method, path, strings.NewReader(body))
+	r := httptest.NewRequest(http.MethodPost, path, strings.NewReader(body))
 	r.Header.Set("Content-Type", "application/json")
 	return r
 }
@@ -31,7 +31,7 @@ func TestServeAppShare_RejectsEscape(t *testing.T) {
 
 	for _, bad := range []string{"../../etc/passwd", "../other/file.txt", `..\\x`} {
 		w := httptest.NewRecorder()
-		ServeAppShare(w, appPlatformReq(t, http.MethodPost, "/api/apps/_share",
+		ServeAppShare(w, appPlatformReq(t, "/api/apps/_share",
 			`{"appId":"app1","payload":{"path":"`+bad+`"}}`))
 		if w.Code != http.StatusForbidden {
 			t.Fatalf("path %q: status %d, want 403 (%s)", bad, w.Code, w.Body.String())
@@ -45,7 +45,7 @@ func TestServeAppShare_MissingFile(t *testing.T) {
 	putApp(t, reg, "app1", `{"id":"app1","name":"A","kind":"hosted","command":["./x"],"capabilities":["share.link","script.run"]}`)
 
 	w := httptest.NewRecorder()
-	ServeAppShare(w, appPlatformReq(t, http.MethodPost, "/api/apps/_share",
+	ServeAppShare(w, appPlatformReq(t, "/api/apps/_share",
 		`{"appId":"app1","payload":{"path":"nope.txt"}}`))
 	if w.Code != http.StatusNotFound {
 		t.Fatalf("status %d, want 404 (%s)", w.Code, w.Body.String())
@@ -56,7 +56,7 @@ func TestServeAppShare_MissingFile(t *testing.T) {
 func TestServeAppShare_UnknownApp(t *testing.T) {
 	setupAppHost(t)
 	w := httptest.NewRecorder()
-	ServeAppShare(w, appPlatformReq(t, http.MethodPost, "/api/apps/_share",
+	ServeAppShare(w, appPlatformReq(t, "/api/apps/_share",
 		`{"appId":"ghost","payload":{"path":"a.txt"}}`))
 	if w.Code != http.StatusNotFound {
 		t.Fatalf("status %d, want 404 (%s)", w.Code, w.Body.String())
@@ -67,7 +67,7 @@ func TestServeAppShare_UnknownApp(t *testing.T) {
 func TestServeAppShare_EmptyAppID(t *testing.T) {
 	setupAppHost(t)
 	w := httptest.NewRecorder()
-	ServeAppShare(w, appPlatformReq(t, http.MethodPost, "/api/apps/_share",
+	ServeAppShare(w, appPlatformReq(t, "/api/apps/_share",
 		`{"payload":{"path":"a.txt"}}`))
 	if w.Code != http.StatusBadRequest {
 		t.Fatalf("status %d, want 400 (%s)", w.Code, w.Body.String())
@@ -82,7 +82,7 @@ func TestServeAppScript_FrontendHasNoWorkspace(t *testing.T) {
 	putApp(t, reg, "lite", `{"id":"lite","name":"L","kind":"frontend","capabilities":["script.run"]}`)
 
 	w := httptest.NewRecorder()
-	ServeAppScript(w, appPlatformReq(t, http.MethodPost, "/api/apps/_script",
+	ServeAppScript(w, appPlatformReq(t, "/api/apps/_script",
 		`{"appId":"lite","payload":{"script":"echo hi"}}`))
 	if w.Code != http.StatusBadRequest {
 		t.Fatalf("status %d, want 400 (%s)", w.Code, w.Body.String())
@@ -101,7 +101,7 @@ func TestServeAppScript_RejectsEmpty(t *testing.T) {
 	}
 
 	w := httptest.NewRecorder()
-	ServeAppScript(w, appPlatformReq(t, http.MethodPost, "/api/apps/_script",
+	ServeAppScript(w, appPlatformReq(t, "/api/apps/_script",
 		`{"appId":"app1","payload":{"script":"   "}}`))
 	if w.Code != http.StatusBadRequest {
 		t.Fatalf("status %d, want 400 (%s)", w.Code, w.Body.String())
@@ -119,7 +119,7 @@ func TestServeAppScript_RunsInWorkspace(t *testing.T) {
 	}
 
 	w := httptest.NewRecorder()
-	ServeAppScript(w, appPlatformReq(t, http.MethodPost, "/api/apps/_script",
+	ServeAppScript(w, appPlatformReq(t, "/api/apps/_script",
 		`{"appId":"app1","payload":{"script":"pwd"}}`))
 	if w.Code != http.StatusOK {
 		t.Fatalf("status %d: %s", w.Code, w.Body.String())
@@ -161,7 +161,7 @@ func TestServeAppChatInject_QueuesWithoutSending(t *testing.T) {
 	putApp(t, reg, "app1", `{"id":"app1","name":"A","kind":"hosted","command":["./x"],"capabilities":["share.link","script.run"]}`)
 
 	w := httptest.NewRecorder()
-	ServeAppChatInject(w, appPlatformReq(t, http.MethodPost, "/api/apps/_chat/inject",
+	ServeAppChatInject(w, appPlatformReq(t, "/api/apps/_chat/inject",
 		`{"appId":"app1","payload":{"text":"一段要被放进输入框的话"}}`))
 	if w.Code != http.StatusOK {
 		t.Fatalf("status %d: %s", w.Code, w.Body.String())
@@ -185,7 +185,7 @@ func TestServeAppChatInject_RejectsEmpty(t *testing.T) {
 	putApp(t, reg, "app1", `{"id":"app1","name":"A","kind":"hosted","command":["./x"],"capabilities":["share.link","script.run"]}`)
 
 	w := httptest.NewRecorder()
-	ServeAppChatInject(w, appPlatformReq(t, http.MethodPost, "/api/apps/_chat/inject",
+	ServeAppChatInject(w, appPlatformReq(t, "/api/apps/_chat/inject",
 		`{"appId":"app1","payload":{"text":"  "}}`))
 	if w.Code != http.StatusBadRequest {
 		t.Fatalf("status %d, want 400 (%s)", w.Code, w.Body.String())
@@ -200,7 +200,7 @@ func TestServeAppInvoke_ChatInject(t *testing.T) {
 	putApp(t, reg, "lite", `{"id":"lite","name":"L","kind":"frontend","capabilities":["chat.inject"]}`)
 
 	w := httptest.NewRecorder()
-	ServeAppInvoke(w, appPlatformReq(t, http.MethodPost, "/api/apps/lite/invoke",
+	ServeAppInvoke(w, appPlatformReq(t, "/api/apps/lite/invoke",
 		`{"capability":"chat.inject","payload":{"text":"放进输入框"}}`))
 	if w.Code != http.StatusOK {
 		t.Fatalf("status %d: %s", w.Code, w.Body.String())
@@ -220,7 +220,7 @@ func TestServeAppInvoke_ChatInjectEmpty(t *testing.T) {
 	putApp(t, reg, "lite", `{"id":"lite","name":"L","kind":"frontend","capabilities":["chat.inject"]}`)
 
 	w := httptest.NewRecorder()
-	ServeAppInvoke(w, appPlatformReq(t, http.MethodPost, "/api/apps/lite/invoke",
+	ServeAppInvoke(w, appPlatformReq(t, "/api/apps/lite/invoke",
 		`{"capability":"chat.inject","payload":{"text":""}}`))
 	if w.Code != http.StatusBadRequest {
 		t.Fatalf("status %d, want 400 (%s)", w.Code, w.Body.String())
@@ -324,7 +324,7 @@ func TestDecodePlatformRequest_TokenAppIDMismatch(t *testing.T) {
 	putApp(t, reg, "app1", `{"id":"app1","name":"A","kind":"hosted","command":["./x"],"capabilities":["script.run"]}`)
 	putApp(t, reg, "app2", `{"id":"app2","name":"B","kind":"hosted","command":["./x"],"capabilities":["script.run"]}`)
 
-	r := appPlatformReq(t, http.MethodPost, "/api/apps/_script",
+	r := appPlatformReq(t, "/api/apps/_script",
 		`{"appId":"app2","payload":{"script":"echo hi"}}`)
 	r.Header.Set(appCapabilityHeader, appHost.Tokens.Issue("app1", "/tmp/proj"))
 	w := httptest.NewRecorder()
@@ -348,7 +348,7 @@ func TestServeAppScript_RequiresCapability(t *testing.T) {
 	}
 
 	w := httptest.NewRecorder()
-	ServeAppScript(w, appPlatformReq(t, http.MethodPost, "/api/apps/_script",
+	ServeAppScript(w, appPlatformReq(t, "/api/apps/_script",
 		`{"appId":"plain","payload":{"script":"echo hi"}}`))
 	if w.Code != http.StatusForbidden {
 		t.Fatalf("status %d, want 403 (%s)", w.Code, w.Body.String())
@@ -368,7 +368,7 @@ func TestServeAppShare_RequiresCapability(t *testing.T) {
 	}
 
 	w := httptest.NewRecorder()
-	ServeAppShare(w, appPlatformReq(t, http.MethodPost, "/api/apps/_share",
+	ServeAppShare(w, appPlatformReq(t, "/api/apps/_share",
 		`{"appId":"plain","payload":{"path":"a.txt"}}`))
 	if w.Code != http.StatusForbidden {
 		t.Fatalf("status %d, want 403 (%s)", w.Code, w.Body.String())
@@ -382,7 +382,7 @@ func TestDecodePlatformRequest_RejectsOversizedBody(t *testing.T) {
 	body := `{"appId":"app1","payload":"` + strings.Repeat("a", appPlatformMaxBody) + `"}`
 	w := httptest.NewRecorder()
 	var req appPlatformRequest
-	if decodePlatformRequest(w, appPlatformReq(t, http.MethodPost, "/api/apps/_script", body), &req) {
+	if decodePlatformRequest(w, appPlatformReq(t, "/api/apps/_script", body), &req) {
 		t.Fatal("oversized body must be rejected")
 	}
 	if w.Code != http.StatusBadRequest {

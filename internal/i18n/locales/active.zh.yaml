@@ -429,6 +429,7 @@ ForgeEventLabelAuthor: 作者
 ForgeEventViewDetail: 查看详情
 ForgeDisabled: 代码托管集成已关闭
 MailDisabled: 邮件功能已关闭
+WebDAVDisabled: WebDAV 共享已关闭
 KbDisabled: 知识库功能已关闭
 TasksDisabled: 任务功能已关闭
 ShareDisabled: 分享功能已关闭

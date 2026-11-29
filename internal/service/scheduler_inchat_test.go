@@ -154,7 +154,7 @@ func TestTaskNamesBoundToSession(t *testing.T) {
 }
 
 // HardDeleteSession must clear the binding (so the task falls back to the
-// standalone behaviour) and detach — not delete — the run history.
+// standalone behavior) and detach — not delete — the run history.
 func TestHardDeleteSession_ClearsInChatBindingAndKeepsHistory(t *testing.T) {
 	db := setupTestDBForSessionCommand(t)
 	defer func() { _ = db.Close() }()

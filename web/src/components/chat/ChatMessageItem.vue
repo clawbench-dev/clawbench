@@ -1051,9 +1051,9 @@ const copyPayload = quotableText
     width: 100%;
     padding: var(--space-3) var(--space-5);
     margin-top: var(--space-3);
-    border: 1px solid color-mix(in srgb, var(--accent-color, #0066cc) 40%, transparent); border: rgb(222, 226, 230); border: 1px solid color-mix(in srgb, var(--accent-color, #0066cc) 40%, transparent);
+    border: 1px solid color-mix(in srgb, var(--accent-color, #0066cc) 40%, transparent);
     border-radius: var(--radius-xs);
-    background: color-mix(in srgb, var(--accent-color, #0066cc) 10%, transparent); background: rgb(248, 249, 250); background: color-mix(in srgb, var(--accent-color, #0066cc) 10%, transparent);
+    background: color-mix(in srgb, var(--accent-color, #0066cc) 10%, transparent);
     color: var(--accent-color, #0066cc);
     font-size: var(--font-size-sm);
     font-weight: var(--font-weight-medium);
@@ -1076,7 +1076,7 @@ const copyPayload = quotableText
 .chat-file-changes-count {
     margin-left: auto;
     font-weight: var(--font-weight-semibold);
-    background: color-mix(in srgb, var(--accent-color, #0066cc) 18%, transparent); background: rgb(248, 249, 250); background: color-mix(in srgb, var(--accent-color, #0066cc) 18%, transparent);
+    background: color-mix(in srgb, var(--accent-color, #0066cc) 18%, transparent);
 }
 
 /* Chat Meta Bar — the message's footer: duration/timestamp on the left, actions
@@ -1114,7 +1114,7 @@ const copyPayload = quotableText
     flex-wrap: wrap;
     row-gap: var(--space-1);
     font-size: var(--font-size-xs);
-    color: color-mix(in srgb, var(--text-secondary) 70%, transparent); color: rgb(33, 37, 41); color: color-mix(in srgb, var(--text-secondary) 70%, transparent);
+    color: color-mix(in srgb, var(--text-secondary) 70%, transparent);
     min-width: 0;
     overflow: hidden;
 }
@@ -1134,7 +1134,7 @@ const copyPayload = quotableText
     gap: var(--space-3);
     margin-top: var(--space-3);
     font-size: var(--font-size-xs);
-    color: color-mix(in srgb, var(--text-secondary) 85%, transparent); color: rgb(33, 37, 41); color: color-mix(in srgb, var(--text-secondary) 85%, transparent);
+    color: color-mix(in srgb, var(--text-secondary) 85%, transparent);
     font-variant-numeric: tabular-nums;
     white-space: nowrap;
     user-select: none;
@@ -1232,7 +1232,7 @@ const copyPayload = quotableText
 
 @media (hover: hover) {
   .chat-action-btn.active:hover {
-    background: color-mix(in srgb, var(--accent-color, #0066cc) 10%, transparent); background: rgb(248, 249, 250); background: color-mix(in srgb, var(--accent-color, #0066cc) 10%, transparent);
+    background: color-mix(in srgb, var(--accent-color, #0066cc) 10%, transparent);
   }
 }
 
@@ -1290,7 +1290,7 @@ const copyPayload = quotableText
 /* ── Host private notes (密送), inside the bubble at its bottom ── */
 .msg-bcc {
   margin-top: var(--space-3);
-  border-top: 1px solid color-mix(in srgb, var(--border-color) 60%, transparent); border-top: rgb(222, 226, 230); border-top: 1px solid color-mix(in srgb, var(--border-color) 60%, transparent);
+  border-top: 1px solid color-mix(in srgb, var(--border-color) 60%, transparent);
   padding-top: var(--space-2);
 }
 /* <button> defaults to text-align:center — force left so the row reads as a
@@ -1330,7 +1330,7 @@ const copyPayload = quotableText
   padding: var(--space-2) var(--space-3);
   border-radius: var(--radius-sm);
   border-left: 3px solid var(--accent-color);
-  background: color-mix(in srgb, var(--accent-color) 10%, transparent); background: rgb(248, 249, 250); background: color-mix(in srgb, var(--accent-color) 10%, transparent);
+  background: color-mix(in srgb, var(--accent-color) 10%, transparent);
 }
 .msg-bcc-user .msg-bcc-header.is-static {
   cursor: default;
@@ -2008,7 +2008,7 @@ const copyPayload = quotableText
   gap: var(--space-1);
   padding: 0 var(--space-2);
   border-radius: var(--radius-xs);
-  background: color-mix(in srgb, var(--accent-color, #0066cc) 15%, transparent); background: rgb(248, 249, 250); background: color-mix(in srgb, var(--accent-color, #0066cc) 15%, transparent);
+  background: color-mix(in srgb, var(--accent-color, #0066cc) 15%, transparent);
   color: var(--accent-color, #0066cc);
   font-size: var(--font-size-xs);
 }
@@ -2025,7 +2025,7 @@ const copyPayload = quotableText
   gap: var(--space-1);
   padding: 0 var(--space-2);
   border-radius: var(--radius-xs);
-  background: color-mix(in srgb, var(--color-success, #16a34a) 15%, transparent); background: rgb(248, 249, 250); background: color-mix(in srgb, var(--color-success, #16a34a) 15%, transparent);
+  background: color-mix(in srgb, var(--color-success, #16a34a) 15%, transparent);
   color: var(--color-success, #16a34a);
   font-size: var(--font-size-xs);
   flex-shrink: 0;
@@ -2068,7 +2068,7 @@ const copyPayload = quotableText
   display: inline-block;
   padding: 0 var(--space-2);
   border-radius: var(--radius-full, 999px);
-  background: color-mix(in srgb, var(--accent-color, #0066cc) 12%, transparent); background: rgb(248, 249, 250); background: color-mix(in srgb, var(--accent-color, #0066cc) 12%, transparent);
+  background: color-mix(in srgb, var(--accent-color, #0066cc) 12%, transparent);
   color: var(--accent-color, #0066cc);
   font-size: var(--font-size-sm);
   font-weight: var(--font-weight-medium);
@@ -2087,7 +2087,7 @@ const copyPayload = quotableText
   margin: var(--space-2) auto;
   padding: var(--space-1) var(--space-4);
   border-radius: var(--radius-full, 999px);
-  background: color-mix(in srgb, var(--text-muted) 12%, transparent); background: rgb(248, 249, 250); background: color-mix(in srgb, var(--text-muted) 12%, transparent);
+  background: color-mix(in srgb, var(--text-muted) 12%, transparent);
   color: var(--text-muted);
   font-size: var(--font-size-xs);
   line-height: var(--line-height-snug);

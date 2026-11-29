@@ -1415,7 +1415,7 @@ func (s *Scheduler) executeTask(task *model.ScheduledTask, projectPath string, t
 	// NOT for in-chat runs: the conversation belongs to the user, and this
 	// setting is persistent — flipping it would silently auto-approve every
 	// later manual turn too. A scheduled turn that needs permission waits for
-	// the user, which is the honest behaviour for a run inside their own chat.
+	// the user, which is the honest behavior for a run inside their own chat.
 	if !inChat && agent.SupportsACP() {
 		if err := UpdateSessionAutoApprove(sessionID, true); err != nil {
 			slog.Error("failed to enable auto-approve for scheduled ACP session",
@@ -1601,7 +1601,7 @@ func (s *Scheduler) executeTask(task *model.ScheduledTask, projectPath string, t
 //
 // Deleting such a conversation is allowed — refusing would force the user to
 // edit every task first — but the user must be told which tasks will be
-// affected, because those tasks silently switch to the standalone behaviour
+// affected, because those tasks silently switch to the standalone behavior
 // (one new session per run) once the binding is cleared.
 func TaskNamesBoundToSession(sessionID string) ([]string, error) {
 	rows, err := store.ReadDB().Query(
@@ -2618,7 +2618,7 @@ func ListTasksByAppID(appID string) ([]*model.ScheduledTask, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 
 	var out []*model.ScheduledTask
 	for rows.Next() {
@@ -2664,6 +2664,28 @@ func TaskAppID(taskID int64) (string, error) {
 // 走的是和用户点删除同一条路（Scheduler.RemoveTask）：它会摘 cron 条目、
 // 归档执行过的会话、清 task_executions。**不要**在这里另写一条裸 DELETE——
 // 那样 cron 里会留着一个指向已删行的条目，触发时报"任务不存在"。
+// taskIDsByApp 收齐某个应用建的全部任务 id。
+// 先把 id 收齐再删：SetMaxOpenConns(1) 下在遍历 rows 的同时写库会卡死。
+func taskIDsByApp(appID string) ([]int64, error) {
+	rows, err := store.ReadDB().Query(`SELECT id FROM scheduled_tasks WHERE app_id = ?`, appID)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var ids []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return ids, nil
+}
+
 func DeleteTasksByAppID(appID string) (int, error) {
 	if appID == "" {
 		return 0, fmt.Errorf("app id is required")
@@ -2671,22 +2693,8 @@ func DeleteTasksByAppID(appID string) (int, error) {
 	if !store.DBReady() {
 		return 0, fmt.Errorf("database is not ready")
 	}
-	rows, err := store.ReadDB().Query(`SELECT id FROM scheduled_tasks WHERE app_id = ?`, appID)
+	ids, err := taskIDsByApp(appID)
 	if err != nil {
-		return 0, err
-	}
-	// 先把 id 收齐再删：SetMaxOpenConns(1) 下在遍历 rows 的同时写库会卡死。
-	var ids []int64
-	for rows.Next() {
-		var id int64
-		if err := rows.Scan(&id); err != nil {
-			_ = rows.Close()
-			return 0, err
-		}
-		ids = append(ids, id)
-	}
-	_ = rows.Close()
-	if err := rows.Err(); err != nil {
 		return 0, err
 	}
 

@@ -43,7 +43,7 @@ const appTaskMaxScript = appScriptMaxScript
 
 // ServeAppTaskList 处理 POST /api/apps/_task/list：只列这个应用自己的任务。
 func ServeAppTaskList(w http.ResponseWriter, r *http.Request) {
-	if !requireAppHost(w, r) {
+	if !requireAppHost(w) {
 		return
 	}
 	if !requireMethod(w, r, http.MethodPost) {
@@ -61,10 +61,10 @@ func ServeAppTaskList(w http.ResponseWriter, r *http.Request) {
 	if !requireAppCapability(w, appID, apphost.CapabilityTaskWrite) {
 		return
 	}
-	serveAppTaskList(w, r, appID)
+	serveAppTaskList(w, appID)
 }
 
-func serveAppTaskList(w http.ResponseWriter, r *http.Request, appID string) {
+func serveAppTaskList(w http.ResponseWriter, appID string) {
 	tasks, err := service.ListTasksByAppID(appID)
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "cannot list tasks"})
@@ -78,7 +78,7 @@ func serveAppTaskList(w http.ResponseWriter, r *http.Request, appID string) {
 
 // ServeAppTaskCreate 处理 POST /api/apps/_task：注册一个只跑脚本的定时任务。
 func ServeAppTaskCreate(w http.ResponseWriter, r *http.Request) {
-	if !requireAppHost(w, r) {
+	if !requireAppHost(w) {
 		return
 	}
 	if !requireMethod(w, r, http.MethodPost) {
@@ -172,7 +172,7 @@ func serveAppTaskCreate(w http.ResponseWriter, r *http.Request, appID string, pa
 
 // ServeAppTaskDelete 处理 POST /api/apps/_task/delete：只删自己的任务。
 func ServeAppTaskDelete(w http.ResponseWriter, r *http.Request) {
-	if !requireAppHost(w, r) {
+	if !requireAppHost(w) {
 		return
 	}
 	if !requireMethod(w, r, http.MethodPost) {

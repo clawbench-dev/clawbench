@@ -70,7 +70,7 @@ func ServeTasks(w http.ResponseWriter, r *http.Request) { //nolint:gocyclo,gocog
 			// ScriptTimeout bounds Script in seconds; 0 means the default.
 			ScriptTimeout int `json:"script_timeout"`
 			// TargetSessionID binds the task to an existing conversation
-			// ("in-chat" mode). Empty keeps the standalone behaviour (one new
+			// ("in-chat" mode). Empty keeps the standalone behavior (one new
 			// session per run).
 			TargetSessionID string `json:"target_session_id"`
 			// Email trigger (trigger_mode == "email"): the watched mailbox and

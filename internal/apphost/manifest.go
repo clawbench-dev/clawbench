@@ -136,7 +136,7 @@ func (m *Manifest) Validate() error {
 		}
 		// 这两个变量都是平台注进去的事实，写进清单只会与平台打架：应用
 		// 照着一个假端口起服务，症状是"起来了但打不通"。
-		for _, reserved := range []string{envKeyAppPort, envKeyAppWorkspace} {
+		for _, reserved := range []string{envAppPort, envAppWorkspace} {
 			if _, ok := m.Env[reserved]; ok {
 				return fmt.Errorf("env must not set %s: the platform provides it", reserved)
 			}
@@ -154,11 +154,11 @@ func (m *Manifest) Validate() error {
 	return nil
 }
 
-// envKeyAppPort 是平台分配给应用进程的端口变量名。
-const envKeyAppPort = "APP_PORT"
+// envAppPort 是平台分配给应用进程的端口变量名。
+const envAppPort = "APP_PORT"
 
-// envKeyAppWorkspace 是平台告诉应用"你的私有目录在哪"的变量名。
-const envKeyAppWorkspace = "APP_WORKSPACE"
+// envAppWorkspace 是平台告诉应用"你的私有目录在哪"的变量名。
+const envAppWorkspace = "APP_WORKSPACE" //nolint:gosec // 环境变量名，不是凭据
 
 // EntryFile 返回纯前端形态的入口文件名。
 func (m *Manifest) EntryFile() string {

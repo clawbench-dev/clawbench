@@ -491,7 +491,9 @@ func (s *Supervisor) buildCommand(m *Manifest, appDir string, port int) (*exec.C
 		dir = filepath.Join(appDir, m.WorkingDir)
 	}
 
-	cmd := exec.Command(m.Command[0], m.Command[1:]...)
+	// 应用进程的生命周期由 Supervisor 管理，不跟随启动请求的 context：
+	// 请求结束就杀掉应用会让"启动后立刻退出"变成常态。
+	cmd := exec.Command(m.Command[0], m.Command[1:]...) //nolint:noctx // 见上
 	cmd.Dir = dir
 
 	// 环境变量：继承主服务的，再叠加清单里的，最后写死 APP_PORT。
@@ -501,7 +503,7 @@ func (s *Supervisor) buildCommand(m *Manifest, appDir string, port int) (*exec.C
 	for k, v := range m.Env {
 		cmd.Env = append(cmd.Env, k+"="+v)
 	}
-	cmd.Env = append(cmd.Env, envKeyAppPort+"="+strconv.Itoa(port))
+	cmd.Env = append(cmd.Env, envAppPort+"="+strconv.Itoa(port))
 
 	// 私有目录：只有带后台的应用有，且由平台建好再告诉它。让应用自己拼
 	// "../workspace" 等于把目录布局这个实现细节写进每个应用里。
@@ -512,7 +514,7 @@ func (s *Supervisor) buildCommand(m *Manifest, appDir string, port int) (*exec.C
 			// 否则应用第一次写文件失败会变成"不知道为什么"。
 			slog.Warn("app workspace unavailable", "app", m.ID, "dir", ws, "error", err)
 		}
-		cmd.Env = append(cmd.Env, envKeyAppWorkspace+"="+ws)
+		cmd.Env = append(cmd.Env, envAppWorkspace+"="+ws)
 	}
 
 	logFile, err := openLog(filepath.Join(appDir, "app.log"))
@@ -536,7 +538,7 @@ func openLog(path string) (*os.File, error) {
 			return nil, err
 		}
 	}
-	return os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
+	return os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
 }
 
 // tailHint 读日志文件末尾，拼成一段可读的补充说明。读不到就返回空串——
@@ -596,7 +598,8 @@ func (s *Supervisor) allocatePort() (int, error) {
 		if inUse[port] {
 			continue
 		}
-		ln, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", port))
+		var lc net.ListenConfig
+		ln, err := lc.Listen(context.Background(), "tcp", fmt.Sprintf("127.0.0.1:%d", port))
 		if err != nil {
 			continue
 		}
@@ -638,8 +641,10 @@ func waitHealthy(port int, path string, timeout time.Duration, exited <-chan str
 		default:
 		}
 
-		resp, err := client.Get(url)
-		if err == nil {
+		req, reqErr := http.NewRequestWithContext(context.Background(), http.MethodGet, url, http.NoBody)
+		if reqErr != nil {
+			lastErr = reqErr
+		} else if resp, err := client.Do(req); err == nil {
 			code := resp.StatusCode
 			_ = resp.Body.Close()
 			if code >= 200 && code < 300 {

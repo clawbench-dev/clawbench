@@ -115,7 +115,7 @@ func requireAppCapability(w http.ResponseWriter, appID, capability string) bool 
 // **只允许应用自己的 workspace**：路径从 workspace 解析，绝不接受任意绝对路径。
 // 否则一个应用能给别人项目里的文件建链接，等于绕过了项目隔离。
 func ServeAppShare(w http.ResponseWriter, r *http.Request) {
-	if !requireAppHost(w, r) {
+	if !requireAppHost(w) {
 		return
 	}
 	if !requireMethod(w, r, http.MethodPost) {
@@ -156,7 +156,7 @@ func ServeAppShare(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
-	if st, err := os.Stat(abs); err != nil || st.IsDir() {
+	if st, statErr := os.Stat(abs); statErr != nil || st.IsDir() {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "not a shareable file"})
 		return
 	}
@@ -180,7 +180,7 @@ func ServeAppShare(w http.ResponseWriter, r *http.Request) {
 //
 // 超时上限比任务脚本更短，输出被截断，因为用户在这里是同步等结果的。
 func ServeAppScript(w http.ResponseWriter, r *http.Request) {
-	if !requireAppHost(w, r) {
+	if !requireAppHost(w) {
 		return
 	}
 	if !requireMethod(w, r, http.MethodPost) {

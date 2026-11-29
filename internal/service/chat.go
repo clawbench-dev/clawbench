@@ -3917,7 +3917,7 @@ func HardDeleteSession(sessionID string) error {
 	_, _ = tx.Exec("DELETE FROM chat_history WHERE session_id = ?", sessionID)
 	// A task bound to this conversation ("in-chat" mode) must not keep a
 	// dangling binding: clear it so the next run falls back to the standalone
-	// behaviour (one new session) instead of failing on every tick.
+	// behavior (one new session) instead of failing on every tick.
 	_, _ = tx.Exec("UPDATE scheduled_tasks SET target_session_id = '' WHERE target_session_id = ?", sessionID)
 	// Execution history belongs to the TASK, not to the conversation: detach the
 	// rows instead of deleting them, so a task's run log does not silently lose

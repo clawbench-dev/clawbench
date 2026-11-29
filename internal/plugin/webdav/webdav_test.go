@@ -53,7 +53,7 @@ func mkdir(t *testing.T, path string) {
 // doRequest 发一个请求给 handler，带可选凭据。
 func doRequest(t *testing.T, method, target, user, pass string) *httptest.ResponseRecorder {
 	t.Helper()
-	req := httptest.NewRequest(method, target, nil)
+	req := httptest.NewRequest(method, target, http.NoBody)
 	if user != "" || pass != "" {
 		req.SetBasicAuth(user, pass)
 	}
@@ -263,7 +263,7 @@ func TestReadOnlyAllowed(t *testing.T) {
 
 // 半套凭据（只有用户名）时任何请求都进不来。
 func TestAuthorized_RequiresBothHalves(t *testing.T) {
-	req := httptest.NewRequest("PROPFIND", "/dav/", nil)
+	req := httptest.NewRequest("PROPFIND", "/dav/", http.NoBody)
 	req.SetBasicAuth("", "")
 	cfg := model.WebDAVConfig{Enabled: true, Username: "dav", Password: ""}
 	if authorized(req, cfg) {
@@ -304,7 +304,7 @@ func TestServeStatus(t *testing.T) {
 	root := tempRoot(t)
 	setConfig(t, enabledConfig(root))
 
-	req := httptest.NewRequest(http.MethodGet, "/api/webdav/status", nil)
+	req := httptest.NewRequest(http.MethodGet, "/api/webdav/status", http.NoBody)
 	rec := httptest.NewRecorder()
 	serveStatus(rec, req)
 
@@ -340,7 +340,7 @@ func TestServeStatus_ExposesGeneratedPasswordOnly(t *testing.T) {
 	cfg.PasswordAuto = true
 	setConfig(t, cfg)
 
-	req := httptest.NewRequest(http.MethodGet, "/api/webdav/status", nil)
+	req := httptest.NewRequest(http.MethodGet, "/api/webdav/status", http.NoBody)
 	rec := httptest.NewRecorder()
 	serveStatus(rec, req)
 
@@ -364,7 +364,7 @@ func TestServeStatus_HidesPasswordOnceUserSetsIt(t *testing.T) {
 	cfg.PasswordAuto = false
 	setConfig(t, cfg)
 
-	req := httptest.NewRequest(http.MethodGet, "/api/webdav/status", nil)
+	req := httptest.NewRequest(http.MethodGet, "/api/webdav/status", http.NoBody)
 	rec := httptest.NewRecorder()
 	serveStatus(rec, req)
 
@@ -380,7 +380,7 @@ func TestServeStatus_ReportsMissingCredentials(t *testing.T) {
 	cfg.Password = ""
 	setConfig(t, cfg)
 
-	req := httptest.NewRequest(http.MethodGet, "/api/webdav/status", nil)
+	req := httptest.NewRequest(http.MethodGet, "/api/webdav/status", http.NoBody)
 	rec := httptest.NewRecorder()
 	serveStatus(rec, req)
 

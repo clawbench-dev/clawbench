@@ -56,8 +56,11 @@ const appPlatformHeader = "X-ClawBench-Platform"
 // 应用不该自己去猜用户打开了哪个项目：那个决定属于平台（cookie），不属于应用。
 const appProjectHeader = "X-ClawBench-Project"
 
+// appPrefixPath 是应用相关路由的共同前缀，也是 appIDFromPath 的解析起点。
+const appPrefixPath = "/api/apps/"
+
 // requireAppHost 在托管未装配时写 503 并返回 false。
-func requireAppHost(w http.ResponseWriter, r *http.Request) bool {
+func requireAppHost(w http.ResponseWriter) bool {
 	if appHost == nil {
 		writeJSON(w, http.StatusServiceUnavailable, map[string]string{
 			"error": "app hosting is not enabled",
@@ -85,7 +88,7 @@ type appEntry struct {
 // 坏的应用也列出来：用户最需要知道的是"我装了一个但它坏了、坏在哪"，
 // 而不是它从列表里静静消失。
 func ServeAppsList(w http.ResponseWriter, r *http.Request) {
-	if !requireAppHost(w, r) {
+	if !requireAppHost(w) {
 		return
 	}
 	if !requireMethod(w, r, http.MethodGet) {
@@ -127,13 +130,13 @@ func ServeAppsList(w http.ResponseWriter, r *http.Request) {
 
 // ServeAppStart 启动一个应用（幂等）。
 func ServeAppStart(w http.ResponseWriter, r *http.Request) {
-	if !requireAppHost(w, r) {
+	if !requireAppHost(w) {
 		return
 	}
 	if !requireMethod(w, r, http.MethodPost) {
 		return
 	}
-	id := appIDFromPath(r, "/api/apps/", "/start")
+	id := appIDFromPath(r, "/start")
 	if id == "" {
 		writeLocalizedErrorf(w, r, http.StatusBadRequest, "InvalidAppID")
 		return
@@ -160,13 +163,13 @@ func ServeAppStart(w http.ResponseWriter, r *http.Request) {
 
 // ServeAppStop 停止一个应用（幂等）。
 func ServeAppStop(w http.ResponseWriter, r *http.Request) {
-	if !requireAppHost(w, r) {
+	if !requireAppHost(w) {
 		return
 	}
 	if !requireMethod(w, r, http.MethodPost) {
 		return
 	}
-	id := appIDFromPath(r, "/api/apps/", "/stop")
+	id := appIDFromPath(r, "/stop")
 	if id == "" {
 		writeLocalizedErrorf(w, r, http.StatusBadRequest, "InvalidAppID")
 		return
@@ -181,13 +184,13 @@ func ServeAppStop(w http.ResponseWriter, r *http.Request) {
 
 // ServeAppStatus 返回一个应用的运行态。
 func ServeAppStatus(w http.ResponseWriter, r *http.Request) {
-	if !requireAppHost(w, r) {
+	if !requireAppHost(w) {
 		return
 	}
 	if !requireMethod(w, r, http.MethodGet) {
 		return
 	}
-	id := appIDFromPath(r, "/api/apps/", "/status")
+	id := appIDFromPath(r, "/status")
 	if id == "" {
 		writeLocalizedErrorf(w, r, http.StatusBadRequest, "InvalidAppID")
 		return
@@ -203,7 +206,7 @@ func ServeAppStatus(w http.ResponseWriter, r *http.Request) {
 //
 // 路径形态：/api/apps/<id>/ui/<相对路径>。只允许读应用目录里的文件，越界一律拒。
 func ServeAppUI(w http.ResponseWriter, r *http.Request) {
-	if !requireAppHost(w, r) {
+	if !requireAppHost(w) {
 		return
 	}
 	if !requireMethod(w, r, http.MethodGet) {
@@ -270,7 +273,7 @@ func ServeAppUI(w http.ResponseWriter, r *http.Request) {
 //   - 应用还没在跑时返回 409，而不是替它自动起：启动是显式动作，让人能看见
 //     "它刚起来"和"它起不来"，而不是把 30 秒的启动时间藏进一次请求里。
 func ServeAppProxy(w http.ResponseWriter, r *http.Request) {
-	if !requireAppHost(w, r) {
+	if !requireAppHost(w) {
 		return
 	}
 
@@ -416,37 +419,8 @@ type invokeRequest struct {
 // 身份**代发。所以这里做的不是"替应用调用"，而是"先确认这个应用被允许用这项
 // 能力，再以当前登录用户的身份去执行"。
 func ServeAppInvoke(w http.ResponseWriter, r *http.Request) {
-	if !requireAppHost(w, r) {
-		return
-	}
-	if !requireMethod(w, r, http.MethodPost) {
-		return
-	}
-	id := appIDFromPath(r, "/api/apps/", "/invoke")
-	if id == "" {
-		writeLocalizedErrorf(w, r, http.StatusBadRequest, "InvalidAppID")
-		return
-	}
-	// 这个入口的语义是"平台**以当前登录用户的身份**代发"。应用令牌只回答
-	// "哪个应用在调"，不回答"是谁在用"，所以凭令牌进来一律拒绝：否则一个
-	// 带后台的应用可以直接用 /invoke 拿到它本来拿不到的 file.read 等能力。
-	// 带后台的应用有令牌，走 /_ask、/_notify 这些平台端点是它自己的通道。
-	if _, _, ok := appTokenIdentity(r); ok {
-		writeJSON(w, http.StatusForbidden, map[string]string{
-			"error": "invoke requires a user session; app backends must call the platform endpoints directly",
-		})
-		return
-	}
-
-	m, ok := appHost.Registry.Get(id)
+	m, id, ok := resolveInvokeApp(w, r)
 	if !ok {
-		writeJSON(w, http.StatusNotFound, map[string]string{"error": "app not found"})
-		return
-	}
-	if m.Kind != apphost.KindFrontend {
-		writeJSON(w, http.StatusBadRequest, map[string]string{
-			"error": "only frontend apps use invoke; hosted apps call the API directly",
-		})
 		return
 	}
 
@@ -466,6 +440,49 @@ func ServeAppInvoke(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	dispatchInvoke(w, r, id, m, req)
+}
+
+// resolveInvokeApp 校验代发请求指向的应用，返回它的清单与 id。
+func resolveInvokeApp(w http.ResponseWriter, r *http.Request) (*apphost.Manifest, string, bool) {
+	if !requireAppHost(w) {
+		return nil, "", false
+	}
+	if !requireMethod(w, r, http.MethodPost) {
+		return nil, "", false
+	}
+	id := appIDFromPath(r, "/invoke")
+	if id == "" {
+		writeLocalizedErrorf(w, r, http.StatusBadRequest, "InvalidAppID")
+		return nil, "", false
+	}
+	// 这个入口的语义是"平台**以当前登录用户的身份**代发"。应用令牌只回答
+	// "哪个应用在调"，不回答"是谁在用"，所以凭令牌进来一律拒绝：否则一个
+	// 带后台的应用可以直接用 /invoke 拿到它本来拿不到的 file.read 等能力。
+	// 带后台的应用有令牌，走 /_ask、/_notify 这些平台端点是它自己的通道。
+	if _, _, ok := appTokenIdentity(r); ok {
+		writeJSON(w, http.StatusForbidden, map[string]string{
+			"error": "invoke requires a user session; app backends must call the platform endpoints directly",
+		})
+		return nil, "", false
+	}
+
+	m, ok := appHost.Registry.Get(id)
+	if !ok {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "app not found"})
+		return nil, "", false
+	}
+	if m.Kind != apphost.KindFrontend {
+		writeJSON(w, http.StatusBadRequest, map[string]string{
+			"error": "only frontend apps use invoke; hosted apps call the API directly",
+		})
+		return nil, "", false
+	}
+	return m, id, true
+}
+
+// dispatchInvoke 把一次已校验的能力调用分派给对应的实现。
+func dispatchInvoke(w http.ResponseWriter, r *http.Request, id string, m *apphost.Manifest, req invokeRequest) {
 	switch strings.ToLower(req.Capability) {
 	case apphost.CapabilityAppSelf:
 		serveInvokeSelf(w, r, id, m)
@@ -481,7 +498,7 @@ func ServeAppInvoke(w http.ResponseWriter, r *http.Request) {
 		// 纯前端也能注册定时任务：任务跑的是平台这边存的脚本，与"应用有没有
 		// 自己的进程"无关。脚本的工作目录仍限定在这个应用的 workspace——
 		// 而纯前端没有 workspace，所以这里会像 script.run 一样被拒。
-		serveInvokeTaskWrite(w, r, id, req.Payload)
+		serveInvokeTaskWrite(w, id, req.Payload)
 	case apphost.CapabilityFileWrite:
 		writeJSON(w, http.StatusForbidden, map[string]string{
 			"error": "frontend apps have no workspace: they cannot write files",
@@ -571,8 +588,8 @@ func safeProjectPath(projectPath, rel string) (string, bool) {
 }
 
 // appIDFromPath 从 /api/apps/<id><suffix> 里取出 id。
-func appIDFromPath(r *http.Request, prefix, suffix string) string {
-	p := strings.TrimPrefix(r.URL.Path, prefix)
+func appIDFromPath(r *http.Request, suffix string) string {
+	p := strings.TrimPrefix(r.URL.Path, appPrefixPath)
 	if p == r.URL.Path {
 		return ""
 	}
@@ -591,34 +608,8 @@ func appIDFromPath(r *http.Request, prefix, suffix string) string {
 // 用一个前缀处理而不是逐个注册，是因为应用 id 是运行期数据：路由表在编译期
 // 固定，应用在运行期才被装进来，逐个注册就得在每次装应用后重建路由表。
 func ServeAppPrefix(w http.ResponseWriter, r *http.Request) {
-	path := strings.TrimPrefix(r.URL.Path, "/api/apps/")
-
-	// 平台级的两项能力挂在应用前缀下，但用 "_" 开头避开应用 id：应用 id 只允许
-	// 小写字母、数字、连字符，所以 "_ask" 永远不可能是某个应用的名字。
-	switch path {
-	case "_ask":
-		ServeAppAsk(w, r)
-		return
-	case "_notify":
-		ServeAppNotify(w, r)
-		return
-	case "_share":
-		ServeAppShare(w, r)
-		return
-	case "_script":
-		ServeAppScript(w, r)
-		return
-	case "_chat/inject":
-		ServeAppChatInject(w, r)
-		return
-	case "_task/list":
-		ServeAppTaskList(w, r)
-		return
-	case "_task":
-		ServeAppTaskCreate(w, r)
-		return
-	case "_task/delete":
-		ServeAppTaskDelete(w, r)
+	path := strings.TrimPrefix(r.URL.Path, appPrefixPath)
+	if serveAppPlatformRoute(w, r, path) {
 		return
 	}
 
@@ -628,6 +619,39 @@ func ServeAppPrefix(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	serveAppSuffixRoute(w, r, path)
+}
+
+// serveAppPlatformRoute 处理挂在应用前缀下的平台级能力。
+//
+// 它们用 "_" 开头避开应用 id：应用 id 只允许小写字母、数字、连字符，所以
+// "_ask" 永远不可能是某个应用的名字。返回 true 表示已经处理并写了响应。
+func serveAppPlatformRoute(w http.ResponseWriter, r *http.Request, path string) bool {
+	switch path {
+	case "_ask":
+		ServeAppAsk(w, r)
+	case "_notify":
+		ServeAppNotify(w, r)
+	case "_share":
+		ServeAppShare(w, r)
+	case "_script":
+		ServeAppScript(w, r)
+	case "_chat/inject":
+		ServeAppChatInject(w, r)
+	case "_task/list":
+		ServeAppTaskList(w, r)
+	case "_task":
+		ServeAppTaskCreate(w, r)
+	case "_task/delete":
+		ServeAppTaskDelete(w, r)
+	default:
+		return false
+	}
+	return true
+}
+
+// serveAppSuffixRoute 按路径后缀把请求交给对应的应用操作。
+func serveAppSuffixRoute(w http.ResponseWriter, r *http.Request, path string) {
 	switch {
 	case strings.HasSuffix(path, "/start"):
 		ServeAppStart(w, r)
@@ -732,13 +756,13 @@ func serveInvokeNotify(w http.ResponseWriter, r *http.Request, payload json.RawM
 // 那就是孤儿进程。所以这里不提供"只删目录"的选项，哪怕调用方觉得自己已经停过了：
 // Stop 本身是幂等的，多停一次没有代价，漏停一次却要人工去清。
 func ServeAppDelete(w http.ResponseWriter, r *http.Request) {
-	if !requireAppHost(w, r) {
+	if !requireAppHost(w) {
 		return
 	}
 	if !requireMethod(w, r, http.MethodDelete) {
 		return
 	}
-	id := appIDFromPath(r, "/api/apps/", "")
+	id := appIDFromPath(r, "")
 	if id == "" || strings.Contains(id, "/") {
 		writeLocalizedErrorf(w, r, http.StatusBadRequest, "InvalidAppID")
 		return
@@ -798,7 +822,7 @@ func serveInvokeChatInject(w http.ResponseWriter, r *http.Request, payload json.
 // 纯前端没有 workspace，任务脚本因此无处可跑——这条路径对它没有实际用处，
 // 但入口仍然存在并给出明确原因，而不是"不认识这个能力"。用户看不出两者的
 // 区别，而后者会让人以为清单写错了。
-func serveInvokeTaskWrite(w http.ResponseWriter, r *http.Request, id string, payload json.RawMessage) {
+func serveInvokeTaskWrite(w http.ResponseWriter, id string, payload json.RawMessage) {
 	if _, ok := appHost.Registry.Get(id); !ok {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "app not found"})
 		return

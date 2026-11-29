@@ -47,4 +47,7 @@ export const TEST_DOCK_FEATURES: readonly string[] = [
   'share.enabled',
   'tasks.enabled',
   'terminal.enabled',
+  // webdav is backend-only (no dock tab) but still declares a master switch:
+  // the feature manager has to be able to turn the share off.
+  'webdav.enabled',
 ]

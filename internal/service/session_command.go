@@ -1036,6 +1036,6 @@ func EnqueueAndWait(ctx context.Context, cfg EnqueueStartConfig) (DrainResult, e
 				},
 			})
 		}
-		return DrainResult{CancelReason: "user"}, nil
+		return DrainResult{CancelReason: bccRoleUser}, nil
 	}
 }

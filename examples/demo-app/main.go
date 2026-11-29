@@ -54,8 +54,13 @@ func main() {
 	mux.HandleFunc("/api/task/list", handleTaskList)
 
 	addr := "127.0.0.1:" + port
-	log.Printf("demo-app listening on %s", addr)
-	if err := http.ListenAndServe(addr, mux); err != nil {
+	log.Printf("demo-app listening on %s", addr) //nolint:gosec // addr 只来自平台注入的端口
+	srv := &http.Server{
+		Addr:              addr,
+		Handler:           mux,
+		ReadHeaderTimeout: 5 * time.Second,
+	}
+	if err := srv.ListenAndServe(); err != nil {
 		log.Fatal(err)
 	}
 }
@@ -219,7 +224,7 @@ func platformBase(r *http.Request) string {
 //
 // 令牌来自转发注入的头，**不是**用户的登录态：应用拿到的是一张写明"这个应用
 // 能做什么"的凭证，而不是"你就是这个人"。这就是两者最大的差别。
-func callPlatform(r *http.Request, method, path string, body any) (int, []byte, error) {
+func callPlatform(r *http.Request, method, path string, body any) (int, []byte, error) { //nolint:unparam // 样例保留 method 参数，读者照抄成其它方法时不用改签名
 	var reader io.Reader
 	if body != nil {
 		raw, err := json.Marshal(body)
@@ -245,7 +250,7 @@ func callPlatform(r *http.Request, method, path string, body any) (int, []byte, 
 	if err != nil {
 		return 0, nil, err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	data, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	return resp.StatusCode, data, err
 }

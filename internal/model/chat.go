@@ -435,8 +435,8 @@ type QueuedMessage struct {
 // then enters the ordinary send path, so the client must be able to tell the
 // two apart — hence a separate table and wire type.
 type ScheduledMessage struct {
-	ID        int64       `json:"id"`
-	SessionID string      `json:"sessionId"`
+	ID        int64  `json:"id"`
+	SessionID string `json:"sessionId"`
 	// SessionTitle is filled by the cross-session list so the row can name its
 	// conversation without a second request per entry.
 	SessionTitle string      `json:"sessionTitle,omitempty"`

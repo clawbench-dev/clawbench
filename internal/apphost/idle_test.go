@@ -149,7 +149,7 @@ func TestReclaimer_DisabledReturnsImmediately(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		// ctx 永不取消：只有"关掉"这一条能让它返回。
-		r.Run(context.Background()) //nolint:staticcheck // intentional: no cancel
+		r.Run(context.Background())
 		close(done)
 	}()
 

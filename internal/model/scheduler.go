@@ -66,7 +66,7 @@ type ScheduledTask struct {
 	// mode). When set, every run posts its prompt into that session instead of
 	// creating a "⏰ <task name>" session, so the runs share the conversation's
 	// history and the user can keep asking follow-up questions in place.
-	// Empty means the classic standalone behaviour (one new session per run).
+	// Empty means the classic standalone behavior (one new session per run).
 	TargetSessionID   string                 `json:"targetSessionId,omitempty"`
 	Status            string                 `json:"status"`     // active / paused / completed
 	RepeatMode        string                 `json:"repeatMode"` // once / limited / unlimited

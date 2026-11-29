@@ -437,6 +437,7 @@ ForgeEventLabelAuthor: Author
 ForgeEventViewDetail: View details
 ForgeDisabled: the Software Forge integration is disabled
 MailDisabled: the mail client is disabled
+WebDAVDisabled: the WebDAV share is disabled
 KbDisabled: the knowledge base is disabled
 TasksDisabled: scheduled tasks are disabled
 ShareDisabled: sharing is disabled
