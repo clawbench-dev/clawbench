@@ -58,14 +58,35 @@ describe('dock renders a single ordered list', () => {
   })
 
   it('positions both active indicators from the rendered order', () => {
-    const wideStart = app.indexOf('const wideDockActiveIndex')
-    expect(wideStart).toBeGreaterThan(-1)
-    expect(app.slice(wideStart, wideStart + 260)).toContain(
-      'visibleDockTabs.value.indexOf(leftTab.value)',
+    const wideStart = app.indexOf('const wideDockTabIds')
+    expect(wideStart, 'wide dock render list not found').toBeGreaterThan(-1)
+    // Runtime apps are drawn after the plugin tabs by the same column, so the
+    // indicator's list must include them or `indexOf(leftTab)` is -1 and the
+    // highlight jumps to the first entry when an app is active.
+    const wideList = app.slice(wideStart, wideStart + 400)
+    expect(wideList).toContain('visibleDockTabs.value')
+    expect(wideList).toContain('dockHostAppEntries.value.map((a) => hostAppTabId(a.id))')
+
+    const wideIndex = app.indexOf('const wideDockActiveIndex')
+    expect(wideIndex).toBeGreaterThan(-1)
+    expect(app.slice(wideIndex, wideIndex + 260)).toContain(
+      'wideDockTabIds.value.indexOf(leftTab.value)',
     )
 
     const narrowStart = app.indexOf('const dockActiveIndex')
     expect(narrowStart).toBeGreaterThan(-1)
     expect(app.slice(narrowStart, narrowStart + 260)).toContain('allInlineOverflowTabs.value')
+  })
+
+  it('registers runtime app ids so the wide dock can switch to them', () => {
+    // The wide dock renders HostAppTabButton next to the plugin tabs, but those
+    // ids (`app:<id>`) are not in the plugin registry. Without `isKnownTab`,
+    // switchLeftTab logs "ignored unknown tab" and the click does nothing.
+    const start = app.indexOf('registerWideScreenCallbacks({')
+    expect(start, 'registerWideScreenCallbacks call not found').toBeGreaterThan(-1)
+    const body = app.slice(start, start + 900)
+    expect(body).toContain('isKnownTab')
+    expect(body).toContain('hostAppIdFromTabId(tab)')
+    expect(body).toContain('dockHostAppEntries.value.some')
   })
 })

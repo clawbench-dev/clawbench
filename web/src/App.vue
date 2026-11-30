@@ -3859,6 +3859,13 @@ registerWideScreenCallbacks({
     // Browse/tasks/chat "load on open" work now lives in their plugin.ts.
     dockLifecycle.enter(tab)
   },
+  // 宽栏里除了编译期页签还画着运行期装的应用（`app:<id>`）。它们不是插件，
+  // isDockTabId 为 false，不在这里登记的话 switchLeftTab 会把点击当成未知
+  // 页签丢掉——表现为"点应用没反应"。应用清单是 App.vue 的，所以由这里回答。
+  isKnownTab: (tab) => {
+    const appId = hostAppIdFromTabId(tab)
+    return !!appId && dockHostAppEntries.value.some((a) => a.id === appId)
+  },
 })
 
 // ── Wide-screen vertical dock helpers ──
@@ -4123,9 +4130,16 @@ function onChatColDrop(e: DragEvent) {
   }
 }
 
+// 宽栏实际渲染的顺序：先插件页签，再运行期应用（与模板里的两个 v-for 一致）。
+// 指示器要按这条列表定位，否则切到应用时 indexOf 返回 -1、高亮跳回第一项。
+const wideDockTabIds = computed(() => [
+  ...visibleDockTabs.value,
+  ...dockHostAppEntries.value.map((a) => hostAppTabId(a.id)),
+])
+
 const wideDockActiveIndex = computed(() => {
   // The rendered dock IS the ordered list — no head/tail concatenation.
-  const i = visibleDockTabs.value.indexOf(leftTab.value)
+  const i = wideDockTabIds.value.indexOf(leftTab.value)
   return i >= 0 ? i : 0
 })
 const wideDockIndicatorStyle = computed(() => ({
