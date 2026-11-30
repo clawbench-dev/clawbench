@@ -138,6 +138,14 @@
              `CornerUpRight` because it reads as "leave here and land somewhere
              else"; the previous `FolderSearch` was read as a second search (the
              row already has content search and the filename filter). -->
+        <button
+          class="dir-fav-btn jump-btn"
+          data-action="favorite-menu"
+          :title="t('file.favorite.menu')"
+          @click.stop="toggleFavoriteMenu"
+        >
+          <Star :size="14" :fill="starredDirCount ? 'currentColor' : 'none'" />
+        </button>
         <button class="dir-jump-btn jump-btn" @click="jumpOpen = true" :title="t('jump.button')">
           <CornerUpRight :size="14" />
         </button>
@@ -503,6 +511,56 @@
       </div>
     </Transition>
 
+    <!-- Favorite-directories menu. Anchored to the star button in the nav row
+         rather than to a cursor position, so it opens the same way from mouse
+         and touch. -->
+    <Teleport to="body">
+      <div
+        v-if="favMenu.visible"
+        class="context-menu fav-menu visible"
+        :style="{ left: favMenu.x + 'px', top: favMenu.y + 'px' }"
+        @click.stop
+        @contextmenu.prevent.stop
+      >
+        <div class="context-menu-item fav-menu-title">{{ t('file.favorite.title') }}</div>
+        <div class="context-menu-divider" />
+        <template v-if="favoriteDirList.length">
+          <div
+            v-for="fav in favoriteDirList"
+            :key="fav"
+            class="context-menu-item fav-menu-row"
+            data-menu-item="fav-go"
+            :data-fav-path="fav"
+            :title="fav"
+            @click.stop="goToFavorite(fav)"
+          >
+            <FolderOpen :size="14" />
+            <span class="fav-menu-label">{{ favoriteDirLabel(fav) }}</span>
+            <button
+              class="fav-menu-remove"
+              data-menu-item="fav-remove"
+              :title="t('file.favorite.remove')"
+              @click.stop="removeFavorite(fav)"
+            >
+              <X :size="12" />
+            </button>
+          </div>
+        </template>
+        <div v-else class="context-menu-item disabled fav-menu-empty">{{ t('file.favorite.empty') }}</div>
+        <div class="context-menu-divider" />
+        <div
+          class="context-menu-item"
+          :class="{ 'fav-starred': currentDirStarred }"
+          data-menu-item="fav-toggle"
+          @click.stop="toggleCurrentFavorite"
+        >
+          <Star :size="14" :fill="currentDirStarred ? 'currentColor' : 'none'" />
+          {{ currentDirStarred ? t('file.favorite.removeCurrent') : t('file.favorite.addCurrent') }}
+        </div>
+      </div>
+      <div v-if="favMenu.visible" class="ctx-overlay" @click="closeFavoriteMenu" @contextmenu.prevent="closeFavoriteMenu" />
+    </Teleport>
+
     <!-- Context menu -->
     <Teleport to="body">
       <div v-if="ctxMenu.visible" class="context-menu visible" :style="{ left: ctxMenu.x + 'px', top: ctxMenu.y + 'px' }" @click.stop @contextmenu.prevent.stop>
@@ -519,6 +577,16 @@
           <div class="context-menu-item" @click.stop="doCopyPath">
             <Link2 :size="14" />
             {{ t('file.context.copyPath') }}
+          </div>
+          <!-- Folders only: a bookmark names a location, not a file. -->
+          <div
+            v-if="ctxMenu.entry.type === 'dir'"
+            class="context-menu-item"
+            data-menu-item="favorite-dir"
+            @click.stop="starContextDir"
+          >
+            <Star :size="14" :fill="ctxMenuDirStarred ? 'currentColor' : 'none'" />
+            {{ ctxMenuDirStarred ? t('file.favorite.removeTitle') : t('file.favorite.add') }}
           </div>
         </template>
         <div class="context-menu-item" :class="{ disabled: !clipboard.entries.length }" data-menu-item="paste" @click.stop="clipboard.entries.length && doPaste()">
@@ -653,7 +721,7 @@ import { skipReasonHint } from '@/utils/kbFormat'
 import { readPanelState, writePanelState, layoutEpoch, DEFAULT_FM_PREVIEW_RATIO } from '@/utils/panelState'
 import { useDirPreview } from '@/composables/useDirPreview'
 import { mediaVersionFor } from '@/composables/useMediaWatch.ts'
-import { FileText, ArrowDownAz, ArrowUpZa, ChevronDown, ChevronUp, Clock, HardDrive, Eye, EyeOff, Copy, Scissors, ClipboardPaste, FilePlus, FolderPlus, FolderUp, Pencil, Download, Trash2, FolderOpen, Terminal as TerminalIcon, CheckSquare, X, LayoutList, LayoutGrid, Package, Upload, Paperclip, Share2, ScreenShare, FileX, LocateFixed, FolderDown, FolderSearch, Link2, ScanEye, ArrowLeft, SearchCode, Mail, BookOpen, Globe, CornerUpRight } from 'lucide-vue-next'
+import { FileText, ArrowDownAz, ArrowUpZa, ChevronDown, ChevronUp, Clock, HardDrive, Eye, EyeOff, Copy, Scissors, ClipboardPaste, FilePlus, FolderPlus, FolderUp, Pencil, Download, Trash2, FolderOpen, Terminal as TerminalIcon, CheckSquare, X, LayoutList, LayoutGrid, Package, Upload, Paperclip, Share2, ScreenShare, FileX, LocateFixed, FolderDown, FolderSearch, Link2, ScanEye, ArrowLeft, SearchCode, Mail, BookOpen, Globe, CornerUpRight, Star } from 'lucide-vue-next'
 import KBCollectionPickerDialog from '@/components/kb/KBCollectionPickerDialog.vue'
 import { kbAddByPath, kbImportDirectory, kbPreviewDirectory } from '@/composables/useKnowledgeBase'
 import { startKBIndexWatch } from '@/composables/useKBIndexStatus'
@@ -662,6 +730,7 @@ import {
   isThumbable as isThumbableEntry, isThumbableExt, formatSize as formatFileSize,
   createMultiSelect as _createMultiSelect, createClipboard as _createClipboard,
   numberedName,
+  loadFavoriteDirs, saveFavoriteDirs, favoriteDirLabel, MAX_FAVORITE_DIRS,
 } from '@/utils/fileManager.ts'
 import { store } from '@/stores/app.ts'
 import { navToFileInManager, openFilePath } from '@/composables/useFilePathAnnotation.ts'
@@ -933,6 +1002,7 @@ async function handleJumpConfirm(path) {
   // navToFileInManager handles normalization and the existence check.
   await navToFileInManager(path)
 }
+
 // Public share-link dialog, driven from the entry context menu.
 const shareDialogOpen = ref(false)
 const shareTarget = ref(null)
@@ -1354,12 +1424,23 @@ function onSortSelect(field) {
 
 function closeDropdowns(e) {
   const target = e.target
+  // Clicks inside the favorite menu are not "outside". An event dispatched on a
+  // DETACHED node (test harnesses, or a row clicked in the same tick it
+  // re-rendered) reaches document with target = the detached element or null,
+  // which `closest` cannot resolve — the path check still catches it.
+  const inFavoriteMenu = isInsideFavoriteMenu(e.composedPath?.() || [])
+    || !!target?.closest?.('[data-action="favorite-menu"], .fav-menu')
   // The trigger is a direct child of the toolbar now (no wrapper to match), and
   // this runs on the document AFTER the button's own click — without the guard
   // the menu would open and immediately close again.
-  if (sortBtnRef.value?.contains(target)) return
-  if (target?.closest('.toolbar-dropdown')) return
-  sortMenuOpen.value = false
+  if (!sortBtnRef.value?.contains(target) && !target?.closest('.toolbar-dropdown')) {
+    // Any click outside the sort menu closes it — including one on the favorite
+    // button/menu (those only exempt themselves from the favorite-menu close).
+    sortMenuOpen.value = false
+  }
+  // Favorite menu uses the same trigger/closer split; without this guard the
+  // star button's click would close the menu that click just opened.
+  if (!inFavoriteMenu) closeFavoriteMenu()
 }
 
 // ── Highlight file item (from navToFileInManager calls in FileHeader/highlight-file-item) ──
@@ -1970,7 +2051,140 @@ watch(() => props.currentDir, () => {
     scrollToEntryAndSelect(pending.path)
 }, { flush: 'post' })
 
+// ── Favorite directories ──
+//
+// The star button in the nav row opens a menu of bookmarked folders (newest on
+// top) plus an add/remove row for the current directory. A folder can also be
+// starred from its context menu. Bookmarks store the path string the manager
+// is navigating by (project-relative in-project, absolute when external), so a
+// jump enters the same normalization + existence check as the jump dialog.
+/**
+ * The directory identity used for bookmarking. The project root itself has an
+ * empty `currentDir`, which is a valid target (the backend resolves ""), but a
+ * bare "" is a poor key — use the absolute project root so starring the root
+ * yields a meaningful menu label and a path the jump dialog can re-enter.
+ */
+const favoriteTargetPath = computed(() => {
+    const dir = props.currentDir || ''
+    if (dir !== '') return dir
+    return normalizeSlashes(store.state.projectRoot || '')
+})
+
+const favoriteDirs = ref(loadFavoriteDirs())
+/** Newest first: the row the user just starred is the one they want on top. */
+const favoriteDirList = computed(() => [...favoriteDirs.value].reverse())
+const starredDirCount = computed(() => favoriteDirs.value.length)
+const currentDirStarred = computed(() => favoriteDirs.value.some(isFavoritePath(favoriteTargetPath.value)))
+
+const favMenu = reactive({ visible: false, x: 0, y: 0 })
+
+function toggleFavoriteMenu(e) {
+    if (favMenu.visible) { closeFavoriteMenu(); return }
+    // Re-read on every open: bookmarks are a browser-level list, so another tab
+    // may have changed them, and the read itself must never throw here (a
+    // throwing storage layer keeps the current in-memory list).
+    try { favoriteDirs.value = loadFavoriteDirs() }
+    catch { appLog.w('fileManager', 'favorite dirs unreadable', true) }
+    const rect = e?.currentTarget?.getBoundingClientRect?.()
+    const vp = getZoomedViewport()
+    favMenu.x = toFixedCSS(rect ? rect.left : vp.width / 2)
+    // Below the button; the menu is clamped to the viewport once mounted.
+    favMenu.y = toFixedCSS(rect ? rect.bottom + 4 : vp.height / 2)
+    favMenu.visible = true
+    nextTick(() => {
+        const menu = document.querySelector('.fav-menu.visible')
+        if (!menu) return
+        const pad = 8
+        const vpW = toFixedCSS(vp.width)
+        const vpH = toFixedCSS(vp.height)
+        // Right-align to the button when it would run off the right edge,
+        // since the button itself sits at the end of the row.
+        if (favMenu.x + menu.offsetWidth > vpW - pad) {
+            favMenu.x = Math.max(pad, vpW - menu.offsetWidth - pad)
+        }
+        if (favMenu.y + menu.offsetHeight > vpH - pad) {
+            favMenu.y = Math.max(pad, vpH - menu.offsetHeight - pad)
+        }
+    })
+}
+
+function closeFavoriteMenu() {
+    favMenu.visible = false
+}
+
+function isInsideFavoriteMenu(path) {
+    for (const node of path) {
+        if (node?.nodeType !== 1) continue
+        const el = node
+        if (el.matches?.('[data-action="favorite-menu"], .fav-menu')) return true
+    }
+    return false
+}
+
+function addDirFavorite(path) {
+    if (!path || favoriteDirs.value.some(isFavoritePath(path))) return
+    // Oldest first; the menu reverses for display so the newest sits on top.
+    // Past the cap exactly one (the oldest) is dropped, never a batch.
+    const next = [...favoriteDirs.value, path]
+    if (next.length > MAX_FAVORITE_DIRS) next.splice(0, next.length - MAX_FAVORITE_DIRS)
+    favoriteDirs.value = saveFavoriteDirs(next)
+}
+
+function removeDirFavorite(path) {
+    const next = favoriteDirs.value.filter(p => !isFavoritePath(path)(p))
+    if (next.length === favoriteDirs.value.length) return
+    favoriteDirs.value = saveFavoriteDirs(next)
+}
+
+function starContextDir() {
+    const entry = ctxMenu.entry
+    if (!entry || entry.type !== 'dir') return
+    const path = entry.path
+    const starred = favoriteDirs.value.some(isFavoritePath(path))
+    closeCtxMenu()
+    if (starred) removeDirFavorite(path)
+    else addDirFavorite(path)
+}
+
+function toggleCurrentFavorite() {
+    const path = favoriteTargetPath.value
+    if (!path) return
+    if (favoriteDirs.value.some(isFavoritePath(path))) removeDirFavorite(path)
+    else addDirFavorite(path)
+}
+
+function removeFavorite(path) {
+    removeDirFavorite(path)
+}
+
+async function goToFavorite(path) {
+    closeFavoriteMenu()
+    if ((path || '') === (props.currentDir || '')) return
+    await navToFileInManager(path)
+}
+
 const ctxMenu = reactive({ visible: false, x: 0, y: 0, entry: null })
+
+/** Whether the directory the context menu was opened on is bookmarked. */
+const ctxMenuDirStarred = computed(() => (
+    ctxMenu.entry?.type === 'dir' && favoriteDirs.value.some(isFavoritePath(ctxMenu.entry.path))
+))
+
+/**
+ * Normalize a path for bookmark comparison only (never for storage or
+ * navigation): one separator style, no trailing slash, case-folded (Windows and
+ * macOS file systems are case-insensitive by default, so `/Home` and `/home`
+ * are the same folder there).
+ */
+function favoriteKey(path) {
+    let p = (path || '').replace(/\\/g, '/')
+    if (p.length > 1) p = p.replace(/\/+$/, '')
+    return p.toLowerCase()
+}
+
+function isFavoritePath(path) {
+    return (fav) => favoriteKey(fav) === favoriteKey(path)
+}
 
 function closeCtxMenu() {
     ctxMenu.visible = false
@@ -3451,6 +3665,7 @@ function scrollSelectedIntoView(path) {
    when a deep path overflows. Same geometry as the up-one-level button on the
    left, so the two ends of the row read as a pair. */
 .dir-up-btn,
+.dir-fav-btn,
 .dir-jump-btn {
     display: inline-flex;
     align-items: center;
@@ -3472,8 +3687,86 @@ function scrollSelectedIntoView(path) {
     margin-left: auto;
 }
 
+/* The bookmark button precedes the jump button at the end of the row: the
+   jump button's `margin-left:auto` already pushes both over as a pair, so once
+   it has consumed the free space this must not add its own gap. */
+.dir-fav-btn {
+    color: var(--color-orange, #d9730d);
+}
+
+/* Favorite menu: fixed width so the label truncates instead of the menu
+   stretching to the longest bookmark path. */
+.fav-menu {
+    min-width: calc(180 * var(--dp));
+    max-width: calc(320 * var(--dp));
+}
+
+.fav-menu-title {
+    font-size: var(--font-size-sm);
+    color: var(--text-muted, #999);
+    cursor: default;
+}
+
+.fav-menu-title:hover {
+    background: transparent;
+}
+
+.fav-menu-label {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+/* Removal lives on the row instead of a second "unstar" page, so the list
+   stays a one-click jump list. The × only surfaces on hover, but stays laid
+   out (visibility, not display) so the label width does not jump. */
+.fav-menu-remove {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    margin-left: auto;
+    padding: calc(2 * var(--dp));
+    border: none;
+    border-radius: var(--radius-xs);
+    background: transparent;
+    color: var(--text-muted, #999);
+    cursor: pointer;
+    visibility: hidden;
+    flex-shrink: 0;
+}
+
+.fav-menu-row:hover .fav-menu-remove,
+.fav-menu-remove:focus-visible {
+    visibility: visible;
+}
+
+@media (hover: hover) {
+    .fav-menu-remove:hover {
+        background: var(--bg-tertiary);
+        color: var(--text-primary);
+    }
+}
+
+/* Touch devices have no hover: the × would never appear. */
+@media (hover: none) {
+    .fav-menu-remove {
+        visibility: visible;
+    }
+}
+
+.fav-menu-empty {
+    font-size: var(--font-size-sm);
+}
+
+.fav-starred {
+    color: var(--color-orange, #d9730d);
+}
+
 @media (hover: hover) {
     .dir-up-btn:hover,
+    .dir-fav-btn:hover,
     .dir-jump-btn:hover {
         background: var(--bg-secondary, #e0e0e0);
         color: var(--accent-color, #4a90d9);

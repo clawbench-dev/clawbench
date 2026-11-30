@@ -22,7 +22,56 @@ export function saveViewMode(mode: ViewMode): void {
   localStorage.setItem(VIEW_MODE_KEY, mode)
 }
 
-export { VIEW_MODE_KEY }
+// ── Favorite directories ──
+//
+// Bookmarked folders a user jumps back to often. A browser-level convenience
+// list in localStorage (same place as the view mode): it survives reloads and
+// follows the device, not the project. Paths are stored verbatim in the form the
+// manager navigates by — project-relative inside the project, absolute when
+// browsing outside it — so a bookmark enters the exact same resolve/normalize
+// path as the breadcrumb and the jump dialog.
+
+const FAVORITE_DIRS_KEY = 'clawbench-file-favorite-dirs'
+const MAX_FAVORITE_DIRS = 50
+
+/** Read the stored list; corrupt or missing data yields an empty list. */
+export function loadFavoriteDirs(): string[] {
+  let raw: string | null
+  try {
+    raw = localStorage.getItem(FAVORITE_DIRS_KEY)
+  } catch {
+    // Private-mode / storage-disabled browsers throw on access.
+    return []
+  }
+  if (!raw) return []
+  try {
+    const parsed = JSON.parse(raw)
+    if (!Array.isArray(parsed)) return []
+    return parsed.filter((p): p is string => typeof p === 'string' && p !== '')
+  } catch {
+    return []
+  }
+}
+
+/** Persist `paths` (oldest first) and return them, for `list = save(...)`. */
+export function saveFavoriteDirs(paths: string[]): string[] {
+  try {
+    localStorage.setItem(FAVORITE_DIRS_KEY, JSON.stringify(paths))
+  } catch {
+    // Storage full / disabled: the in-memory list still drives this session.
+  }
+  return paths
+}
+
+/** Display name for a bookmark: the last segment, "/" for a filesystem root. */
+export function favoriteDirLabel(path: string): string {
+  const p = (path || '').replace(/\\/g, '/').replace(/\/+$/, '')
+  if (!p) return '/'
+  const idx = p.lastIndexOf('/')
+  return (idx >= 0 ? p.slice(idx + 1) : p) || '/'
+}
+
+export { FAVORITE_DIRS_KEY, MAX_FAVORITE_DIRS }
 
 // ── Thumbnail URL generation ──
 
