@@ -132,6 +132,31 @@ describe('useWideScreenLayout', () => {
     expect(leftTab.value).toBe('terminal')
   })
 
+  it('switchLeftTab accepts ids the host registered (runtime apps) and only those', () => {
+    const { leftTab } = useWideScreenLayout()
+    const sideEffects = vi.fn()
+    registerWideScreenCallbacks({
+      sideEffects,
+      isKnownTab: (tab) => tab === 'app:demo',
+    })
+
+    switchLeftTab('app:demo')
+    expect(leftTab.value).toBe('app:demo')
+    expect(sideEffects).toHaveBeenCalledWith('app:demo')
+
+    // Anything the host does not claim is still a dead button caught loudly.
+    switchLeftTab('app:other')
+    expect(leftTab.value).toBe('app:demo')
+  })
+
+  it('switchLeftTab rejects runtime app ids when no host registered them', () => {
+    // The wide dock renders these entries, so a missing registration must be
+    // visible as a rejection here rather than as a silently dead click.
+    const { leftTab } = useWideScreenLayout()
+    switchLeftTab('app:demo')
+    expect(leftTab.value).toBe('browse')
+  })
+
   it('view is a wide-screen dock tab and can be switched to', () => {
     expect(dockTabIdsInDefaultOrder()).toContain('view')
     switchLeftTab('view')
