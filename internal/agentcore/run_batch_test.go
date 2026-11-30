@@ -244,43 +244,57 @@ func TestExecuteTools_SequentialWhenAnyToolMutates(t *testing.T) {
 	}
 }
 
-// TestExecuteTools_StopsAfterTerminate pins the early-termination rule: once a
-// result ends the batch, the rest are answered without running.
-func TestExecuteTools_StopsAfterTerminate(t *testing.T) {
+// TestExecuteTools_StopsBatchWhenBudgetIsSpent pins the early-termination rule
+// at its only real producer: the tool budget.
+//
+// When the first call spends the last slot, the rest of the batch must be
+// answered without running — each still needs a result, or the protocol loses
+// its call/result pairing. This replaces a version that built the Terminate
+// flag by hand: that test stayed green after the budget path stopped setting it,
+// which is exactly the kind of tautology a mutation check catches.
+func TestExecuteTools_StopsBatchWhenBudgetIsSpent(t *testing.T) {
 	var ran atomic.Int32
-	stop := &stubTool{name: "a", run: func(tools.Env) tools.Result {
-		ran.Add(1)
-		return tools.Result{Text: "budget gone", Terminate: true}
-	}}
-	next := &stubTool{name: "b", run: func(tools.Env) tools.Result {
-		ran.Add(1)
-		return tools.Result{Text: "ran"}
-	}}
-	r, ch := batchRunner(stop, next)
+	tool := func(name string) *stubTool {
+		return &stubTool{name: name, run: func(tools.Env) tools.Result {
+			ran.Add(1)
+			return tools.Result{Text: name}
+		}}
+	}
+	r, ch := batchRunner(tool("a"), tool("b"), tool("c"))
+	r.spec.Policy = model.ToolPolicy{MaxToolCalls: 1}
 
 	results := r.executeTools(tools.Env{}, roundOutput{calls: []llm.ToolCall{
 		{ID: "1", Name: "a"},
 		{ID: "2", Name: "b"},
+		{ID: "3", Name: "c"},
 	}})
 
 	if ran.Load() != 1 {
-		t.Fatalf("only the terminating call may run, ran = %d", ran.Load())
+		t.Fatalf("only the call the budget could pay for may run, ran = %d", ran.Load())
 	}
-	if len(results) != 2 {
+	if len(results) != 3 {
 		t.Fatalf("every call needs a result, got %d", len(results))
 	}
-	if !strings.Contains(resultText(results[1]), "ended the batch") {
-		t.Fatalf("the skipped call must say why, got %q", resultText(results[1]))
+	// The call that finds the budget spent reports that, and ends the batch.
+	if !results[1].Terminate {
+		t.Fatal("the refused call must end the batch, or every remaining call repeats the refusal")
 	}
-	// The skipped call's card must close too, or it spins forever.
+	if !strings.Contains(resultText(results[1]), "budget") {
+		t.Fatalf("the refused call must name the budget, got %q", resultText(results[1]))
+	}
+	// Everything after it is skipped with a shorter explanation.
+	if !strings.Contains(resultText(results[2]), "ended the batch") {
+		t.Fatalf("the skipped call must say why, got %q", resultText(results[2]))
+	}
+	// Both refused calls still close their cards, or they spin forever.
 	var ended int
 	for _, ev := range drainEvents(ch) {
 		if ev.Kind == EventToolEnd {
 			ended++
 		}
 	}
-	if ended != 2 {
-		t.Fatalf("expected two tool_end events, got %d", ended)
+	if ended != 3 {
+		t.Fatalf("expected three tool_end events, got %d", ended)
 	}
 }
 

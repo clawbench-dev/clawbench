@@ -1329,8 +1329,11 @@ func mergeSummaries(previous, next string) string {
 //     parallel-safe (read-only tools). One mutating call makes the whole batch
 //     sequential: two edits to the same file interleave, and a command's effect
 //     is invisible to a read that runs beside it.
-//   - A result may ask the batch to stop. The remaining calls still get a
-//     result — the protocol requires one per call — but they do not run.
+//   - Once the tool budget is spent, the rest of the batch is answered without
+//     running: every remaining call would be refused for the same reason, and N
+//     copies of that refusal is noise the model has to read back. Each call
+//     still gets a result — the protocol requires one per call — and its card
+//     closes.
 func (r *runner) executeTools(env tools.Env, out roundOutput) []*llm.ToolResult {
 	if out.truncated {
 		return r.rejectTruncatedCalls(out.calls)
@@ -1432,7 +1435,8 @@ func (r *runner) runBatchConcurrently(env tools.Env, calls []llm.ToolCall) []*ll
 	return results
 }
 
-// batchTerminated reports whether a result already ended the batch.
+// batchTerminated reports whether a result already ended the batch: the tool
+// budget is spent, so nothing further in this batch can run.
 func batchTerminated(results []*llm.ToolResult) bool {
 	return len(results) > 0 && results[len(results)-1].Terminate
 }
@@ -1503,7 +1507,7 @@ func (r *runner) executeTool(env tools.Env, c llm.ToolCall) *llm.ToolResult {
 	if res.Image != nil {
 		parts = append(parts, llm.Part{Image: &llm.Image{MediaType: res.Image.MediaType, Data: res.Image.Data}})
 	}
-	return &llm.ToolResult{CallID: c.ID, Parts: parts, IsError: res.IsError, Terminate: res.Terminate}
+	return &llm.ToolResult{CallID: c.ID, Parts: parts, IsError: res.IsError}
 }
 
 func (r *runner) availableToolNames() string {

@@ -97,9 +97,6 @@ type Result struct {
 	// Display is a short one-line summary for the tool card, e.g. the path.
 	// Empty means "derive from the input".
 	Display string
-	// Terminate asks the loop to stop after this batch: the call answered the
-	// user or made further calls pointless.
-	Terminate bool
 }
 
 // Image is an inline image result.
