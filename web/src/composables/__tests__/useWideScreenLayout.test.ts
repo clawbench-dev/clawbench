@@ -265,8 +265,8 @@ describe('leftCollapsed (dock tab toggle)', () => {
   it('does NOT expand the collapsed pane on a tab switch', () => {
     // Deliberate: switchLeftTab is also the programmatic restore path (cold
     // start / project switch), so expanding here would override a column the
-    // user had hidden. Callers that represent a user switching tabs expand
-    // explicitly (switchTab's wide branch, handleWideDockTabClick).
+    // user had hidden. The user-navigation path (switchTab's wide branch)
+    // expands explicitly.
     const { leftCollapsed } = useWideScreenLayout()
     switchLeftTab('history')
     setLeftCollapsed(true)
