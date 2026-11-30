@@ -2504,6 +2504,8 @@ export default {
       addCurrent: '收藏当前目录',
       remove: '取消收藏',
       removeTitle: '取消收藏此目录',
+      addFile: '收藏此文件',
+      removeFile: '取消收藏此文件',
       removeCurrent: '取消收藏当前目录',
     },
     symlink: '符号链接',

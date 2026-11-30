@@ -368,22 +368,30 @@ vi.mock('@/utils/fileManager', () => ({
   resolveClickAction: vi.fn(),
   // Favorites persistence. The real helpers have their own unit tests; here the
   // suites that drive the menu only need the key and a working load/save pair.
-  FAVORITE_DIRS_KEY: 'clawbench-file-favorite-dirs',
-  MAX_FAVORITE_DIRS: 50,
-  loadFavoriteDirs: () => {
+  FAVORITES_KEY: 'clawbench-file-favorites',
+  MAX_FAVORITES: 50,
+  loadFavorites: () => {
     try {
-      const parsed = JSON.parse(localStorage.getItem('clawbench-file-favorite-dirs') || '[]')
-      return Array.isArray(parsed) ? parsed.filter((v: unknown) => typeof v === 'string' && v !== '') : []
+      const parsed = JSON.parse(localStorage.getItem('clawbench-file-favorites') || '[]')
+      if (!Array.isArray(parsed)) return []
+      return parsed
+        .filter((v: unknown) => v && typeof v === 'object' && typeof (v as { path?: unknown }).path === 'string')
+        .map((v: { path: string; type?: string }) => ({ path: v.path, type: v.type === 'file' ? 'file' : 'dir' }))
     } catch {
       return []
     }
   },
-  saveFavoriteDirs: (paths: string[]) => {
-    localStorage.setItem('clawbench-file-favorite-dirs', JSON.stringify(paths))
-    return paths
+  saveFavorites: (entries: unknown[]) => {
+    localStorage.setItem('clawbench-file-favorites', JSON.stringify(entries))
+    return entries
+  },
+  favoriteKey: (path: string) => {
+    let p = (path || '').replace(/\\/g, '/')
+    if (p.length > 1) p = p.replace(/\/+$/, '')
+    return p.toLowerCase()
   },
   // Display name for a bookmark: last path segment.
-  favoriteDirLabel: (path: string) => {
+  favoriteLabel: (path: string) => {
     const p = (path || '').replace(/\\/g, '/').replace(/\/+$/, '')
     if (!p) return '/'
     const idx = p.lastIndexOf('/')

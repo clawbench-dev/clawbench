@@ -22,23 +22,31 @@ export function saveViewMode(mode: ViewMode): void {
   localStorage.setItem(VIEW_MODE_KEY, mode)
 }
 
-// ── Favorite directories ──
+// ── Favorites (folders and files) ──
 //
-// Bookmarked folders a user jumps back to often. A browser-level convenience
-// list in localStorage (same place as the view mode): it survives reloads and
-// follows the device, not the project. Paths are stored verbatim in the form the
-// manager navigates by — project-relative inside the project, absolute when
-// browsing outside it — so a bookmark enters the exact same resolve/normalize
-// path as the breadcrumb and the jump dialog.
+// Paths the user jumps back to often, kept in localStorage (same place as the
+// view mode): the list survives reloads and follows the device, not the project.
+// A path is stored verbatim in the form the manager navigates by — project
+// relative inside the project, absolute when browsing outside it — so a jump
+// enters the exact same resolve/normalize path as the breadcrumb and the jump
+// dialog. `type` only drives the menu icon (a file jump reveals the file in its
+// folder; a folder jump opens it), never the path itself.
 
-const FAVORITE_DIRS_KEY = 'clawbench-file-favorite-dirs'
-const MAX_FAVORITE_DIRS = 50
+export type FavoriteType = 'file' | 'dir'
+
+export interface FavoriteEntry {
+  path: string
+  type: FavoriteType
+}
+
+const FAVORITES_KEY = 'clawbench-file-favorites'
+const MAX_FAVORITES = 50
 
 /** Read the stored list; corrupt or missing data yields an empty list. */
-export function loadFavoriteDirs(): string[] {
+export function loadFavorites(): FavoriteEntry[] {
   let raw: string | null
   try {
-    raw = localStorage.getItem(FAVORITE_DIRS_KEY)
+    raw = localStorage.getItem(FAVORITES_KEY)
   } catch {
     // Private-mode / storage-disabled browsers throw on access.
     return []
@@ -47,31 +55,56 @@ export function loadFavoriteDirs(): string[] {
   try {
     const parsed = JSON.parse(raw)
     if (!Array.isArray(parsed)) return []
-    return parsed.filter((p): p is string => typeof p === 'string' && p !== '')
+    const out: FavoriteEntry[] = []
+    for (const item of parsed) {
+      // Legacy shape: a bare path string was always a folder.
+      if (typeof item === 'string') {
+        if (item) out.push({ path: item, type: 'dir' })
+        continue
+      }
+      if (!item || typeof item !== 'object') continue
+      const path = (item as { path?: unknown }).path
+      if (typeof path !== 'string' || !path) continue
+      const type = (item as { type?: unknown }).type === 'file' ? 'file' : 'dir'
+      out.push({ path, type })
+    }
+    return out
   } catch {
     return []
   }
 }
 
-/** Persist `paths` (oldest first) and return them, for `list = save(...)`. */
-export function saveFavoriteDirs(paths: string[]): string[] {
+/** Persist `entries` (oldest first) and return them, for `list = save(...)`. */
+export function saveFavorites(entries: FavoriteEntry[]): FavoriteEntry[] {
   try {
-    localStorage.setItem(FAVORITE_DIRS_KEY, JSON.stringify(paths))
+    localStorage.setItem(FAVORITES_KEY, JSON.stringify(entries))
   } catch {
     // Storage full / disabled: the in-memory list still drives this session.
   }
-  return paths
+  return entries
+}
+
+/**
+ * Normalize a path for bookmark COMPARISON only, never for storage or
+ * navigation: one separator style, no trailing slash, case-folded (Windows and
+ * macOS file systems are case-insensitive by default, so `/Home` and `/home`
+ * are the same folder there).
+ */
+export function favoriteKey(path: string): string {
+  let p = (path || '').replace(/\\/g, '/')
+  if (p.length > 1) p = p.replace(/\/+$/, '')
+  return p.toLowerCase()
 }
 
 /** Display name for a bookmark: the last segment, "/" for a filesystem root. */
-export function favoriteDirLabel(path: string): string {
+export function favoriteLabel(path: string): string {
   const p = (path || '').replace(/\\/g, '/').replace(/\/+$/, '')
   if (!p) return '/'
   const idx = p.lastIndexOf('/')
   return (idx >= 0 ? p.slice(idx + 1) : p) || '/'
 }
 
-export { FAVORITE_DIRS_KEY, MAX_FAVORITE_DIRS }
+export { FAVORITES_KEY, MAX_FAVORITES }
 
 // ── Thumbnail URL generation ──
 

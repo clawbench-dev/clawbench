@@ -144,7 +144,7 @@
           :title="t('file.favorite.menu')"
           @click.stop="toggleFavoriteMenu"
         >
-          <Star :size="14" :fill="starredDirCount ? 'currentColor' : 'none'" />
+          <Star :size="14" :fill="starredCount ? 'currentColor' : 'none'" />
         </button>
         <button class="dir-jump-btn jump-btn" @click="jumpOpen = true" :title="t('jump.button')">
           <CornerUpRight :size="14" />
@@ -524,23 +524,27 @@
       >
         <div class="context-menu-item fav-menu-title">{{ t('file.favorite.title') }}</div>
         <div class="context-menu-divider" />
-        <template v-if="favoriteDirList.length">
+        <template v-if="favoriteEntryList.length">
           <div
-            v-for="fav in favoriteDirList"
-            :key="fav"
+            v-for="fav in favoriteEntryList"
+            :key="fav.path"
             class="context-menu-item fav-menu-row"
             data-menu-item="fav-go"
-            :data-fav-path="fav"
-            :title="fav"
+            :data-fav-path="fav.path"
+            :data-fav-type="fav.type"
+            :title="fav.path"
             @click.stop="goToFavorite(fav)"
           >
-            <FolderOpen :size="14" />
-            <span class="fav-menu-label">{{ favoriteDirLabel(fav) }}</span>
+            <!-- A file bookmark reveals the file in its folder; the icon is the
+                 only thing telling the two apart, so it must not be shared. -->
+            <FileText v-if="fav.type === 'file'" :size="14" />
+            <FolderOpen v-else :size="14" />
+            <span class="fav-menu-label">{{ favoriteLabel(fav.path) }}</span>
             <button
               class="fav-menu-remove"
               data-menu-item="fav-remove"
               :title="t('file.favorite.remove')"
-              @click.stop="removeFavorite(fav)"
+              @click.stop="removeFavorite(fav.path)"
             >
               <X :size="12" />
             </button>
@@ -578,15 +582,18 @@
             <Link2 :size="14" />
             {{ t('file.context.copyPath') }}
           </div>
-          <!-- Folders only: a bookmark names a location, not a file. -->
+          <!-- Files and folders alike: a file bookmark reveals the file in its
+               folder, a folder bookmark opens it. -->
           <div
-            v-if="ctxMenu.entry.type === 'dir'"
             class="context-menu-item"
-            data-menu-item="favorite-dir"
-            @click.stop="starContextDir"
+            data-menu-item="favorite"
+            :data-favorite-kind="ctxMenu.entry.type"
+            @click.stop="toggleContextFavorite"
           >
-            <Star :size="14" :fill="ctxMenuDirStarred ? 'currentColor' : 'none'" />
-            {{ ctxMenuDirStarred ? t('file.favorite.removeTitle') : t('file.favorite.add') }}
+            <Star :size="14" :fill="ctxMenuStarred ? 'currentColor' : 'none'" />
+            {{ ctxMenuStarred
+              ? t(ctxMenu.entry.type === 'file' ? 'file.favorite.removeFile' : 'file.favorite.removeTitle')
+              : t(ctxMenu.entry.type === 'file' ? 'file.favorite.addFile' : 'file.favorite.add') }}
           </div>
         </template>
         <div class="context-menu-item" :class="{ disabled: !clipboard.entries.length }" data-menu-item="paste" @click.stop="clipboard.entries.length && doPaste()">
@@ -730,7 +737,7 @@ import {
   isThumbable as isThumbableEntry, isThumbableExt, formatSize as formatFileSize,
   createMultiSelect as _createMultiSelect, createClipboard as _createClipboard,
   numberedName,
-  loadFavoriteDirs, saveFavoriteDirs, favoriteDirLabel, MAX_FAVORITE_DIRS,
+  loadFavorites, saveFavorites, favoriteKey, favoriteLabel, MAX_FAVORITES,
 } from '@/utils/fileManager.ts'
 import { store } from '@/stores/app.ts'
 import { navToFileInManager, openFilePath } from '@/composables/useFilePathAnnotation.ts'
@@ -2051,13 +2058,14 @@ watch(() => props.currentDir, () => {
     scrollToEntryAndSelect(pending.path)
 }, { flush: 'post' })
 
-// ── Favorite directories ──
+// ── Favorites (folders and files) ──
 //
-// The star button in the nav row opens a menu of bookmarked folders (newest on
-// top) plus an add/remove row for the current directory. A folder can also be
-// starred from its context menu. Bookmarks store the path string the manager
-// is navigating by (project-relative in-project, absolute when external), so a
-// jump enters the same normalization + existence check as the jump dialog.
+// The star button in the nav row opens a menu of bookmarked paths (newest on
+// top) plus an add/remove row for the current directory. A file OR folder can
+// also be starred from its context menu. Bookmarks store the path string the
+// manager is navigating by (project-relative in-project, absolute when
+// external) plus the kind, so a jump enters the same normalization + existence
+// check as the jump dialog — for a file that means revealing it in its folder.
 /**
  * The directory identity used for bookmarking. The project root itself has an
  * empty `currentDir`, which is a valid target (the backend resolves ""), but a
@@ -2070,11 +2078,11 @@ const favoriteTargetPath = computed(() => {
     return normalizeSlashes(store.state.projectRoot || '')
 })
 
-const favoriteDirs = ref(loadFavoriteDirs())
+const favoriteEntries = ref(loadFavorites())
 /** Newest first: the row the user just starred is the one they want on top. */
-const favoriteDirList = computed(() => [...favoriteDirs.value].reverse())
-const starredDirCount = computed(() => favoriteDirs.value.length)
-const currentDirStarred = computed(() => favoriteDirs.value.some(isFavoritePath(favoriteTargetPath.value)))
+const favoriteEntryList = computed(() => [...favoriteEntries.value].reverse())
+const starredCount = computed(() => favoriteEntries.value.length)
+const currentDirStarred = computed(() => isFavorited(favoriteTargetPath.value))
 
 const favMenu = reactive({ visible: false, x: 0, y: 0 })
 
@@ -2083,8 +2091,8 @@ function toggleFavoriteMenu(e) {
     // Re-read on every open: bookmarks are a browser-level list, so another tab
     // may have changed them, and the read itself must never throw here (a
     // throwing storage layer keeps the current in-memory list).
-    try { favoriteDirs.value = loadFavoriteDirs() }
-    catch { appLog.w('fileManager', 'favorite dirs unreadable', true) }
+    try { favoriteEntries.value = loadFavorites() }
+    catch { appLog.w('fileManager', 'favorites unreadable', true) }
     const rect = e?.currentTarget?.getBoundingClientRect?.()
     const vp = getZoomedViewport()
     favMenu.x = toFixedCSS(rect ? rect.left : vp.width / 2)
@@ -2121,69 +2129,57 @@ function isInsideFavoriteMenu(path) {
     return false
 }
 
-function addDirFavorite(path) {
-    if (!path || favoriteDirs.value.some(isFavoritePath(path))) return
+function addFavorite(path, type) {
+    if (!path || isFavorited(path)) return
     // Oldest first; the menu reverses for display so the newest sits on top.
     // Past the cap exactly one (the oldest) is dropped, never a batch.
-    const next = [...favoriteDirs.value, path]
-    if (next.length > MAX_FAVORITE_DIRS) next.splice(0, next.length - MAX_FAVORITE_DIRS)
-    favoriteDirs.value = saveFavoriteDirs(next)
+    const next = [...favoriteEntries.value, { path, type: type === 'file' ? 'file' : 'dir' }]
+    if (next.length > MAX_FAVORITES) next.splice(0, next.length - MAX_FAVORITES)
+    favoriteEntries.value = saveFavorites(next)
 }
 
-function removeDirFavorite(path) {
-    const next = favoriteDirs.value.filter(p => !isFavoritePath(path)(p))
-    if (next.length === favoriteDirs.value.length) return
-    favoriteDirs.value = saveFavoriteDirs(next)
+function removeFavorite(path) {
+    const next = favoriteEntries.value.filter(e => favoriteKey(e.path) !== favoriteKey(path))
+    if (next.length === favoriteEntries.value.length) return
+    favoriteEntries.value = saveFavorites(next)
 }
 
-function starContextDir() {
+/** Star/unstar the entry the context menu was opened on (file or folder). */
+function toggleContextFavorite() {
     const entry = ctxMenu.entry
-    if (!entry || entry.type !== 'dir') return
+    if (!entry) return
     const path = entry.path
-    const starred = favoriteDirs.value.some(isFavoritePath(path))
+    const starred = isFavorited(path)
     closeCtxMenu()
-    if (starred) removeDirFavorite(path)
-    else addDirFavorite(path)
+    if (starred) removeFavorite(path)
+    else addFavorite(path, entry.type)
 }
 
 function toggleCurrentFavorite() {
     const path = favoriteTargetPath.value
     if (!path) return
-    if (favoriteDirs.value.some(isFavoritePath(path))) removeDirFavorite(path)
-    else addDirFavorite(path)
+    if (isFavorited(path)) removeFavorite(path)
+    else addFavorite(path, 'dir')
 }
 
-function removeFavorite(path) {
-    removeDirFavorite(path)
-}
-
-async function goToFavorite(path) {
+async function goToFavorite(entry) {
     closeFavoriteMenu()
-    if ((path || '') === (props.currentDir || '')) return
-    await navToFileInManager(path)
+    // A folder that is already on screen needs no jump; a file's target is its
+    // parent directory, so it always goes through the reveal path.
+    if (entry.type !== 'file' && (entry.path || '') === (props.currentDir || '')) return
+    await navToFileInManager(entry.path)
 }
 
 const ctxMenu = reactive({ visible: false, x: 0, y: 0, entry: null })
 
-/** Whether the directory the context menu was opened on is bookmarked. */
-const ctxMenuDirStarred = computed(() => (
-    ctxMenu.entry?.type === 'dir' && favoriteDirs.value.some(isFavoritePath(ctxMenu.entry.path))
+/** Whether the entry the context menu was opened on is bookmarked. */
+const ctxMenuStarred = computed(() => (
+    !!ctxMenu.entry && isFavorited(ctxMenu.entry.path)
 ))
 
-/**
- * Normalize a path for bookmark comparison only (never for storage or
- * navigation): one separator style, no trailing slash, case-folded (Windows and
- * macOS file systems are case-insensitive by default, so `/Home` and `/home`
- * are the same folder there).
- */
-function favoriteKey(path) {
-    let p = (path || '').replace(/\\/g, '/')
-    if (p.length > 1) p = p.replace(/\/+$/, '')
-    return p.toLowerCase()
-}
-
-function isFavoritePath(path) {
-    return (fav) => favoriteKey(fav) === favoriteKey(path)
+function isFavorited(path) {
+    const key = favoriteKey(path)
+    return favoriteEntries.value.some(e => favoriteKey(e.path) === key)
 }
 
 function closeCtxMenu() {

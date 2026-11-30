@@ -2502,6 +2502,8 @@ export default {
       addCurrent: 'Favorite this folder',
       remove: 'Remove from favorites',
       removeTitle: 'Remove this folder from favorites',
+      addFile: 'Add this file to favorites',
+      removeFile: 'Remove this file from favorites',
       removeCurrent: 'Remove this folder from favorites',
     },
     symlink: 'Symbolic link',
