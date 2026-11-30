@@ -424,3 +424,24 @@ func TestDeleteProjectData_ForgetsProjectSkillRepos(t *testing.T) {
 	_, statErr := os.Stat(skill.RepoDirFor(mine))
 	assert.True(t, os.IsNotExist(statErr), "the deleted project's checkout is removed")
 }
+
+// TestDeleteProjectData_SkillConfigWriteFailureIsNotFatal 确认配置文件写不进去
+// 时删除仍然成功。项目的行已经删掉了，这时报失败只会让用户重试一次空操作，
+// 而真正要留下的信息（技能源没清干净）应该进日志。
+func TestDeleteProjectData_SkillConfigWriteFailureIsNotFatal(t *testing.T) {
+	setupProjectDeleteDB(t)
+	id := seedProjectRow(t, "/proj/skill-cfg-fail")
+
+	origSkills := model.ConfigInstance.Skills
+	t.Cleanup(func() { model.ConfigInstance.Skills = origSkills })
+	model.ConfigInstance.Skills = origSkills
+	model.ConfigInstance.Skills.Repos = append([]model.SkillRepo(nil), origSkills.Repos...)
+	model.ConfigInstance.Skills.Repos = append(model.ConfigInstance.Skills.Repos,
+		model.SkillRepo{URL: "https://example.invalid/mine.git", Slug: "mine", ProjectID: id})
+
+	// 用一个普通文件占住 config 目录名，cfgwrite.Patch 的 MkdirAll 必然失败。
+	require.NoError(t, os.MkdirAll(model.DataDir, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(model.DataDir, "config"), []byte("x"), 0o644))
+
+	require.NoError(t, DeleteProjectData(id), "a config write failure must not fail the delete")
+}

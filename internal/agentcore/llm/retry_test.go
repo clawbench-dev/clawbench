@@ -250,3 +250,77 @@ func TestNew_WrapsWithRetry(t *testing.T) {
 		t.Fatalf("attempts = %d, want %d", rc.attempts, defaultAttempts)
 	}
 }
+
+// A negative attempt count is a configuration mistake; it must clamp to one
+// attempt instead of looping forever (attempt >= attempts is never true).
+func TestNewRetryClient_AttemptsFloor(t *testing.T) {
+	rc := newRetryClient(&fakeClient{replies: []fakeReply{okReply("x")}}, Config{RetryAttempts: -5})
+	if rc.attempts != 1 {
+		t.Fatalf("attempts = %d, want 1", rc.attempts)
+	}
+}
+
+// The decorator must forward the wrapped client's identity and vision flag —
+// the backend reads them to pick models and to decide whether to send images.
+func TestRetryClient_DelegatesIdentity(t *testing.T) {
+	rc := newRetryClient(&fakeClient{replies: []fakeReply{okReply("x")}}, Config{})
+	if rc.Model() != "fake" {
+		t.Fatalf("Model() = %q, want the inner client's", rc.Model())
+	}
+	if rc.SupportsVision() {
+		t.Fatal("SupportsVision() must mirror the inner client (false)")
+	}
+}
+
+// A stream that closes before any event violates the Client contract; the
+// caller must still get a terminal event instead of a silent empty channel.
+func TestRetry_EmptyStreamIsReported(t *testing.T) {
+	inner := &fakeClient{replies: []fakeReply{{}}}
+	c := newTestRetry(inner, 1)
+	ch, err := c.Stream(context.Background(), Request{})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	got := collect(t, ch)
+	if len(got) != 1 || got[0].Kind != KindError || !errors.Is(got[0].Err, errEmptyStream) {
+		t.Fatalf("events = %+v, want a single errEmptyStream terminal", got)
+	}
+}
+
+// silentClient accepts the request and never streams. That is the case the
+// cancellable first read exists for: a cancelled turn must not wedge here.
+type silentClient struct{}
+
+func (silentClient) Stream(context.Context, Request) (<-chan Event, error) {
+	return make(chan Event), nil
+}
+func (silentClient) Model() string        { return "silent" }
+func (silentClient) SupportsVision() bool { return false }
+
+func TestRetry_CtxCancelledBeforeFirstEvent(t *testing.T) {
+	c := newTestRetry(silentClient{}, 3)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	_, err := c.Stream(ctx, Request{})
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("err = %v, want context.Canceled", err)
+	}
+}
+
+func TestSleepCtx_ReturnsWhenTimerFires(t *testing.T) {
+	if err := sleepCtx(context.Background(), time.Millisecond); err != nil {
+		t.Fatalf("sleepCtx = %v, want nil", err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := sleepCtx(ctx, time.Hour); !errors.Is(err, context.Canceled) {
+		t.Fatalf("sleepCtx on a cancelled ctx = %v, want context.Canceled", err)
+	}
+}
+
+func TestRetryAfter_NonHTTPErrorHasNoDelay(t *testing.T) {
+	if d := retryAfter(errors.New("plain")); d != 0 {
+		t.Fatalf("retryAfter(plain error) = %v, want 0", d)
+	}
+}
