@@ -430,6 +430,12 @@ ForgeEventViewDetail: 查看详情
 ForgeDisabled: 代码托管集成已关闭
 MailDisabled: 邮件功能已关闭
 WebDAVDisabled: WebDAV 共享已关闭
+WebDAVListingHint: 浏览器里只能浏览和下载。要挂载成网络磁盘，请用访达、资源管理器或手机上的 WebDAV 应用。
+WebDAVListingName: 名称
+WebDAVListingSize: 大小
+WebDAVListingModified: 修改时间
+WebDAVListingParent: 上一级
+WebDAVListingEmpty: 这个目录是空的
 KbDisabled: 知识库功能已关闭
 TasksDisabled: 任务功能已关闭
 ShareDisabled: 分享功能已关闭
