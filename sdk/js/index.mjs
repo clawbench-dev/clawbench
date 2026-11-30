@@ -31,8 +31,12 @@ export function request(method, path, body) {
   return getClient().request(method, path, body)
 }
 
-export function injectChat(text) {
-  return getClient().injectChat(text)
+export function injectChat(text, files) {
+  return getClient().injectChat(text, files)
 }
 
-export default { getClient, invoke, request, injectChat }
+export function upload(file, filename) {
+  return getClient().upload(file, filename)
+}
+
+export default { getClient, invoke, request, injectChat, upload }

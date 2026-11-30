@@ -193,8 +193,10 @@ paths:
   /api/apps/_chat/inject:
     post:
       tags: [Apps]
-      summary: 把一段文字放进聊天输入框
-      description: 只放进输入框，不发送；返回 sent=false。
+      summary: 把一段文字（可带图片）放进聊天输入框
+      description: >
+        只放进输入框，不发送；返回 sent=false。`files` 只接受平台 upload
+        接口返回的、位于 `.clawbench/uploads/` 下的图片路径，最多 4 个。
       operationId: appsChatInject
       requestBody:
         required: true
@@ -210,10 +212,52 @@ paths:
                   properties:
                     text:
                       type: string
+                    files:
+                      type: array
+                      maxItems: 4
+                      items:
+                        type: object
+                        properties:
+                          path:
+                            type: string
       responses:
         "200":
-          description: queued=true, sent=false
+          description: queued=true, sent=false, files 为规范化后的路径
         "400":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+
+  /api/apps/_upload:
+    post:
+      tags: [Apps]
+      summary: 应用上传一张图片
+      description: >
+        multipart，字段 `file`；appId 由应用令牌决定，或写在表单里。
+        只接受 PNG / JPEG / GIF / WebP（按内容判断），单张上限 2MB。
+        按内容哈希命名落到项目的 `.clawbench/uploads/`，返回平台分配的相对路径。
+        应用后端可凭应用令牌调用。
+      operationId: appsUpload
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              properties:
+                appId:
+                  type: string
+                file:
+                  type: string
+                  format: binary
+      responses:
+        "200":
+          description: path / name / size / deduped
+        "400":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
           $ref: "#/components/responses/Error"
 
   /api/apps/{id}:
@@ -473,6 +517,41 @@ paths:
           description: 能力执行结果
         "403":
           description: 能力未在清单中声明
+
+  /api/apps/{id}/_upload:
+    post:
+      tags: [Apps]
+      summary: 应用页面通过父页面桥上传一张图片
+      description: >
+        纯前端应用没有自己的进程，带后台应用的页面也在沙箱里，都通过父页面的
+        桥发到这里。校验与 `/api/apps/_upload` 相同（能力 `file.upload`、
+        图片白名单、2MB 上限、按内容哈希去重）。
+      operationId: appsUploadByID
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              properties:
+                file:
+                  type: string
+                  format: binary
+      responses:
+        "200":
+          description: path / name / size / deduped
+        "400":
+          $ref: "#/components/responses/Error"
+        "403":
+          description: 能力未在清单中声明
+        "404":
+          description: 应用不存在
 
   /api/apps/{id}/ui/{file}:
     get:

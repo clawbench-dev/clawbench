@@ -62,7 +62,8 @@ func main() {
 | `Notify` | `notify.write` | 往通知中心写一条 |
 | `Share` | `share.link` | 给 workspace 里的文件生成只读链接 |
 | `RunScript` | `script.run` | 在 workspace 里跑脚本（**不是沙箱**） |
-| `InjectChat` | `chat.inject` | 把文字放进聊天输入框，不发送 |
+| `UploadImage` | `file.upload` | 上传一张图片（2MB、图片白名单、按内容哈希去重） |
+| `InjectChat` / `InjectChatWithFiles` | `chat.inject` | 把文字（可带图片）放进聊天输入框，不发送 |
 | `CreateTask` / `ListTasks` / `DeleteTask` | `task.write` | 只跑脚本的定时任务 |
 | `Call` | — | 兜底：自己拼路径和请求体 |
 
