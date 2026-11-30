@@ -76,8 +76,11 @@
           </RefreshButton>
           <!-- Favorites sits beside refresh: both act on the directory that is
                currently open, not on a file row. -->
-          <button class="toolbar-btn fav-toolbar-btn" data-action="favorites" :title="t('file.favorite.title')" @click="openFavorites">
-            <Star :size="16" :fill="starredCount ? 'currentColor' : 'none'" />
+          <!-- Always a hollow star: a filled one would read as "this folder is
+               bookmarked", but the button opens a list, it does not show the
+               current state. -->
+          <button class="toolbar-btn" data-action="favorites" :title="t('file.favorite.title')" @click="openFavorites">
+            <Star :size="16" />
             <span class="action-label">{{ t('file.favorite.title') }}</span>
           </button>
           <button class="toolbar-btn" @click="doNewFile()" :title="t('file.context.newFile')">
@@ -2089,7 +2092,6 @@ const favoriteTargetPath = computed(() => {
 const { favorites: favoriteEntries, refresh: refreshFavorites, isFavorited, addFavorite, removeFavorite } = useFavorites()
 /** Newest first: the row the user just starred is the one they want on top. */
 const favoriteEntryList = computed(() => [...favoriteEntries.value].reverse())
-const starredCount = computed(() => favoriteEntries.value.length)
 const currentDirStarred = computed(() => isFavorited(favoriteTargetPath.value))
 
 const favoritesOpen = ref(false)
@@ -3669,10 +3671,6 @@ function scrollSelectedIntoView(path) {
 .fav-empty-hint {
     font-size: var(--font-size-sm);
     color: var(--text-muted);
-}
-
-.fav-toolbar-btn svg[fill="currentColor"] {
-    color: var(--color-orange, #d9730d);
 }
 
 /* ── Empty folder: shortcuts under the empty state ──
