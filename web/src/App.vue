@@ -189,10 +189,7 @@
                            empty state's title floated with no baseline and no
                            bottom border. -->
                       <div class="view-empty-header">
-                        <!-- Section glyph follows the active list, so the header
-                             still names the surface when the tab strip is the
-                             only other thing in it. -->
-                        <component :is="viewEmptyTab === 'recent' ? FileText : Star" :size="14" class="panel-header-icon" />
+                        <FileText :size="14" class="panel-header-icon" />
                         <div class="view-empty-tabs" role="tablist">
                           <button
                             type="button"
@@ -202,7 +199,10 @@
                             :aria-selected="viewEmptyTab === 'recent'"
                             data-role="view-tab-recent"
                             @click="viewEmptyTab = 'recent'"
-                          >{{ t('appHeader.tabRecent') }}</button>
+                          >
+                            <Clock :size="13" />
+                            <span>{{ t('appHeader.tabRecent') }}</span>
+                          </button>
                           <button
                             type="button"
                             role="tab"
@@ -211,7 +211,10 @@
                             :aria-selected="viewEmptyTab === 'favorites'"
                             data-role="view-tab-favorites"
                             @click="switchViewEmptyTab('favorites')"
-                          >{{ t('appHeader.tabFavorites') }}</button>
+                          >
+                            <Star :size="13" />
+                            <span>{{ t('appHeader.tabFavorites') }}</span>
+                          </button>
                         </div>
                       </div>
                       <div class="view-empty-body">
@@ -748,7 +751,7 @@ import { maybePromptStartupUIScale } from '@/composables/useStartupUIScalePrompt
 import { readAppliedUIScale, UI_SCALE_EVENT } from '@/utils/uiScale'
 import { useAnimatedWallpaperParams } from '@/composables/useAnimatedWallpaperParams'
 import { applyFontConfig, ensureSelectedBundledFontsLoaded } from '@/utils/fontConfig'
-import { MessageSquare, FolderOpen, MoreHorizontal, Paperclip, FileText, X, PencilLine, Star } from 'lucide-vue-next'
+import { MessageSquare, FolderOpen, MoreHorizontal, Paperclip, FileText, X, PencilLine, Star, Clock } from 'lucide-vue-next'
 import AppHeader from './components/common/AppHeader.vue'
 import TabPanel from './components/common/TabPanel.vue'
 import DockPanelHost from './components/dock/DockPanelHost.vue'
@@ -5206,40 +5209,62 @@ onUnmounted(() => {
   padding: var(--space-8);
 }
 
-/* Two lists in one pane: 最近 / 收藏. Underlined tabs rather than pills — the
-   header already carries a tinted band and a bottom border, so a second filled
-   shape would read as a button. */
+/* Two lists in one pane: 最近 / 收藏. Same rectangular page-tabs as the stats
+   panel (StatsTabHost): natural-width labels, a faint fill plus a bottom accent
+   line on the active one, and hover only on pointer devices. */
+.view-empty-header > .panel-header-icon {
+  margin-right: var(--space-3);
+}
+
 .view-empty-tabs {
   display: flex;
   align-items: stretch;
-  gap: var(--space-5);
+  gap: 0;
   height: 100%;
-  padding-left: var(--space-2);
+  min-width: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+}
+
+.view-empty-tabs::-webkit-scrollbar {
+  display: none;
 }
 
 .view-empty-tab {
   position: relative;
   display: inline-flex;
   align-items: center;
-  padding: 0 var(--space-1);
+  justify-content: center;
+  gap: calc(5 * var(--dp));
+  padding: 0 var(--space-7);
   border: none;
   background: transparent;
-  color: var(--text-muted);
+  color: var(--text-secondary);
   font-size: var(--font-size-md);
   font-weight: var(--font-weight-medium);
+  white-space: nowrap;
   cursor: pointer;
-  transition: color var(--duration-base);
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+  transition: background var(--duration-base), color var(--duration-base);
+}
+
+.view-empty-tab > svg {
+  flex-shrink: 0;
 }
 
 @media (hover: hover) {
   .view-empty-tab:hover {
+    background: var(--bg-tertiary);
     color: var(--text-primary);
   }
 }
 
 .view-empty-tab.active {
   color: var(--text-primary);
-  font-weight: var(--font-weight-semibold);
+  background: color-mix(in srgb, var(--text-primary) 8%, transparent);
 }
 
 .view-empty-tab.active::after {
@@ -5249,7 +5274,6 @@ onUnmounted(() => {
   right: 0;
   bottom: 0;
   height: calc(2 * var(--dp));
-  border-radius: calc(1 * var(--dp));
   background: var(--accent-color);
 }
 
