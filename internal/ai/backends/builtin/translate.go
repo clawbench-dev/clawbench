@@ -102,6 +102,8 @@ func (t *translator) translate(ev agentcore.Event) []ai.StreamEvent {
 		// Arguments are final but the tool has not run yet. Carrying them here
 		// is what lets the card show the command / file while it executes —
 		// the start event had none, and the end event arrives minutes later.
+		// Queued says the call is still waiting for an earlier call of the same
+		// batch: its card shows what it WILL run, without pretending to run.
 		out = append(out, ai.StreamEvent{
 			Type:             "tool_use",
 			ParentToolCallID: ev.ParentToolCallID,
@@ -110,6 +112,7 @@ func (t *translator) translate(ev agentcore.Event) []ai.StreamEvent {
 				Name:             ev.ToolName,
 				Input:            toolInputJSON(ev.ToolInput),
 				ParentToolCallID: ev.ParentToolCallID,
+				Queued:           ev.ToolQueued,
 				Done:             false,
 			},
 		})

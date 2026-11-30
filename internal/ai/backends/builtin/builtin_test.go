@@ -161,6 +161,30 @@ func TestTranslate_ToolArgsCarriesInputBeforeRun(t *testing.T) {
 	}
 }
 
+// TestTranslate_QueuedToolArgsAreMarked pins that a call announced ahead of its
+// turn is forwarded as queued, so the card shows the command it will run
+// without pretending to run. Dropping the flag made a sequential batch look
+// like several tools running at once.
+func TestTranslate_QueuedToolArgsAreMarked(t *testing.T) {
+	tr := &translator{}
+	got := tr.translate(agentcore.Event{
+		Kind:       agentcore.EventToolArgs,
+		ToolCallID: "c2",
+		ToolName:   "bash",
+		ToolInput:  `{"command":"npm run build"}`,
+		ToolQueued: true,
+	})
+	if len(got) != 1 || got[0].Tool == nil {
+		t.Fatalf("expected one tool_use event, got %+v", got)
+	}
+	if !got[0].Tool.Queued {
+		t.Fatal("the queued flag must survive translation")
+	}
+	if got[0].Tool.Done {
+		t.Fatal("a queued call has not run, so it cannot be done")
+	}
+}
+
 // TestTranslate_InvalidToolInputIsStillReadable pins that a malformed argument
 // blob does not silently disappear from the card.
 func TestTranslate_InvalidToolInputIsStillReadable(t *testing.T) {

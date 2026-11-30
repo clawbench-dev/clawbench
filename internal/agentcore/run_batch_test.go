@@ -165,6 +165,86 @@ func TestExecuteTools_TruncatedBatchClosesCards(t *testing.T) {
 	}
 }
 
+// TestExecuteTools_SequentialBatchAnnouncesEveryCall pins that a sequential
+// batch tells the UI what each waiting call will run BEFORE the first one
+// starts.
+//
+// The streaming phase opens a card per call with no arguments, and only the
+// first call of a sequential batch runs immediately, so the other cards used to
+// sit blank (no command, no file) until their turn came. They must be announced
+// as queued instead — and each call's own args event (queued false) must follow,
+// or a card that has started running would still say it is waiting.
+func TestExecuteTools_SequentialBatchAnnouncesEveryCall(t *testing.T) {
+	tool := func(name string) *stubTool {
+		return &stubTool{name: name, run: func(tools.Env) tools.Result {
+			return tools.Result{Text: name}
+		}}
+	}
+	r, ch := batchRunner(tool("a"), tool("b"), tool("c"))
+
+	r.executeTools(tools.Env{}, roundOutput{calls: []llm.ToolCall{
+		{ID: "1", Name: "a", Arguments: `{"command":"one"}`},
+		{ID: "2", Name: "b", Arguments: `{"command":"two"}`},
+		{ID: "3", Name: "c", Arguments: `{"command":"three"}`},
+	}})
+
+	events := drainEvents(ch)
+
+	firstEnd := -1
+	for i, ev := range events {
+		if ev.Kind == EventToolEnd {
+			firstEnd = i
+			break
+		}
+	}
+	if firstEnd < 0 {
+		t.Fatal("no tool ended")
+	}
+
+	queuedAt := map[string]int{}
+	for i, ev := range events {
+		if ev.Kind != EventToolArgs || !ev.ToolQueued {
+			continue
+		}
+		if i > firstEnd {
+			t.Fatalf("call %q was announced as queued only after a call had already finished", ev.ToolCallID)
+		}
+		queuedAt[ev.ToolCallID] = i
+	}
+	for _, id := range []string{"1", "2", "3"} {
+		if _, ok := queuedAt[id]; !ok {
+			t.Fatalf("call %q was never announced as queued: its card stays blank while it waits", id)
+		}
+	}
+
+	// Every call must also report the transition to running, before its result.
+	for _, id := range []string{"1", "2", "3"} {
+		started, ended := -1, -1
+		for i, ev := range events {
+			if ev.ToolCallID != id {
+				continue
+			}
+			if ev.Kind == EventToolArgs && !ev.ToolQueued {
+				started = i
+			}
+			if ev.Kind == EventToolEnd {
+				ended = i
+			}
+		}
+		if started < 0 {
+			t.Fatalf("call %q never reported that it started; its card would still read as waiting", id)
+		}
+		if ended < 0 || started > ended {
+			t.Fatalf("call %q started after it ended (start=%d end=%d)", id, started, ended)
+		}
+	}
+
+	// The whole point: the LAST call is announced before the FIRST one finishes.
+	if queuedAt["3"] > firstEnd {
+		t.Fatal("a waiting call was announced after an earlier call had already ended")
+	}
+}
+
 // TestExecuteTools_ParallelBatchRunsConcurrently proves the batch actually runs
 // at once rather than merely being classified as safe.
 //

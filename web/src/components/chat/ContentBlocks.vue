@@ -235,7 +235,9 @@
             <!-- Running: the ring sits in the same right-hand slot as every
                  other verdict, so the row's left and right edges stay put as it
                  moves between running and settled. -->
-            <LoadingIndicator v-if="isGroupRunning(group)" class="tool-spinner" size="sm" inline />
+            <LoadingIndicator v-if="isGroupRunning(group) && !group.runningQueued" class="tool-spinner" size="sm" inline />
+            <!-- Waiting its turn in a sequential batch: same slot, no ring. -->
+            <Clock v-else-if="isGroupRunning(group)" :size="14" class="tool-queued-icon" :title="t('chat.contentBlocks.toolQueued')" />
             <CheckCircle2 v-else-if="group.failedCount === 0 && !(group.interruptedCount || 0)" :size="14" color="#22c55e" class="tool-check" />
             <!-- The chevron is always there, running or settled: the row is
                  unfoldable at any time, so the affordance must not flicker in
@@ -476,8 +478,12 @@
               </button>
             </template>
             <template v-else>
-              <!-- Loading: spinner -->
-              <LoadingIndicator v-if="!block.done" class="tool-spinner" size="sm" inline />
+              <!-- Loading: spinner — unless the call is only QUEUED (announced,
+                   waiting for an earlier call of the same batch). A ring there
+                   claimed it was running, so a sequential batch showed several
+                   rings while one command ran. -->
+              <LoadingIndicator v-if="!block.done && !block.queued" class="tool-spinner" size="sm" inline />
+              <Clock v-else-if="!block.done" :size="14" class="tool-queued-icon" :title="t('chat.contentBlocks.toolQueued')" />
               <!-- Done with error: red X -->
               <XCircle v-else-if="block.status === 'error'" :size="14" color="#ef4444" class="tool-error-icon" />
               <!-- Closed without a result (turn cancelled / agent crash / stall):
@@ -685,7 +691,7 @@ import { getToolIcon, toolDisplayName } from '@/utils/icons'
 import { backgroundTaskLabels } from '@/utils/backgroundTaskLabels'
 import { toolCardSummary } from '@/utils/toolCardSummary'
 import { teamMemberColorVar } from '@/utils/teamMemberColor'
-import { Brain, ChevronDown, ChevronUp, AlertCircle, AlertTriangle, XCircle, CheckCircle2, CircleSlash, Bot, Wrench, Sparkles, Users, Layers } from 'lucide-vue-next'
+import { Brain, ChevronDown, ChevronUp, AlertCircle, AlertTriangle, XCircle, CheckCircle2, CircleSlash, Bot, Wrench, Sparkles, Users, Layers, Clock } from 'lucide-vue-next'
 import RichTextBlock from '@/components/chat/RichTextBlock.vue'
 import TaskChatCard from '@/components/chat/TaskChatCard.vue'
 import LoginCommandButton from '@/components/chat/LoginCommandButton.vue'
@@ -2069,6 +2075,7 @@ function toolGroupAriaLabel(group: ToolCallGroup): string {
   const parts: string[] = []
   const head = groupHead(group)
   if (isGroupHeaderSummary(isToolGroupOpen(group), isGroupRunning(group))) parts.push(head.title)
+  else if (group.runningIndex && group.runningQueued) parts.push(t('chat.contentBlocks.toolGroupQueued', { count: group.runningIndex, name: head.title }))
   else if (group.runningIndex) parts.push(t('chat.contentBlocks.toolGroupRunning', { count: group.runningIndex, name: head.title }))
   else parts.push(head.title)
   if (group.failedCount > 0) {
@@ -3834,12 +3841,21 @@ onUnmounted(() => {
   margin-left: auto;
 }
 
+/* Announced but not started — same slot as the ring, muted so it never reads as
+   progress. */
+.chat-tool-call .tool-queued-icon {
+  flex-shrink: 0;
+  margin-left: auto;
+  color: var(--text-muted);
+}
+
 /* Inside the tail the shared `margin-left: auto` (meant for a pill's trailing
    status icon) has nothing left to distribute — the tail itself owns the free
    space. Two `auto` margins would split it and park an icon in the middle. */
 .chat-tool-group-tail .tool-spinner,
 .chat-tool-group-tail .tool-check,
 .chat-tool-group-tail .tool-warn,
+.chat-tool-group-tail .tool-queued-icon,
 .chat-tool-group-tail .tool-error-icon,
 .chat-tool-group-tail .tool-group-chevron,
 .chat-tool-group-tail .chat-cancelled-mark-inline {

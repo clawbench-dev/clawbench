@@ -94,6 +94,23 @@ describe('buildToolCallGroups', () => {
     expect(groups[0]).toMatchObject({ runningIndex: 2, runningName: 'second', runningSummary: '第二条命令在跑' })
   })
 
+  it('marks a running step that is only queued, and clears it once it starts', () => {
+    // A sequential batch announces every call up front. The step the row stands
+    // in for is then WAITING, not running: painting a ring there made the run
+    // look like several commands executing at once.
+    const waiting = buildToolCallGroups(
+      [tool('a', { done: false, status: '', queued: true }), tool('b', { done: false, status: '', queued: true })],
+      opts,
+    )
+    expect(waiting.groups[0]).toMatchObject({ runningIndex: 1, runningQueued: true })
+
+    const running = buildToolCallGroups(
+      [tool('a', { done: false, status: '' }), tool('b', { done: false, status: '', queued: true })],
+      opts,
+    )
+    expect(running.groups[0]).toMatchObject({ runningIndex: 1, runningQueued: false })
+  })
+
   it('carries the running tool category, and none once the run settles', () => {
     // The summary row wears the running tool's accent, so the category has to
     // travel with the group — and it must be empty when nothing runs, otherwise

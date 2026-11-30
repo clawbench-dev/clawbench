@@ -60,6 +60,13 @@ export interface ToolCallGroup {
   runningToolName: string
   /** Display name of the running tool, e.g. "Bash". */
   runningName: string
+  /**
+   * Whether the step the row is standing in for is only QUEUED (announced with
+   * its arguments, still waiting for an earlier call of the same batch). The
+   * row then shows a waiting glyph instead of a spinner: a sequential batch
+   * would otherwise paint several rings at once, as if every call ran together.
+   */
+  runningQueued: boolean
   /** One-line summary of the running tool, e.g. "npm test". */
   runningSummary: string
   /**
@@ -172,6 +179,7 @@ export function buildToolCallGroups(blocks: any[], opts: ToolCallGroupOptions): 
       failedCount,
       interruptedCount,
       runningIndex,
+      runningQueued: !!runningBlock?.queued,
       runningThinking: thinkingIndices.some((idx) => list[idx] && !list[idx].done),
       runningCategory: described.category,
       runningToolName: described.toolName,

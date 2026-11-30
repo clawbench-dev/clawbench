@@ -1697,9 +1697,11 @@ export default {
       toolGroupSteps: '已完成 {count} 步',
       toolGroupStepIndex: '第 {count} 步',
       toolGroupRunning: '正在执行 {name}（第 {count} 步）',
+      toolGroupQueued: '等待执行 {name}（第 {count} 步）',
       toolGroupFailed: '{count} 次失败',
       toolGroupInterrupted: '{count} 次中断',
       toolInterrupted: '已中断',
+      toolQueued: '等待执行',
       toolGroupCollapse: '收起',
       toolGroupExpand: '展开工具调用',
       warningReasons: {

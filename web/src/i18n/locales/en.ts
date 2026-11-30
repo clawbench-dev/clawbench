@@ -1688,9 +1688,11 @@ export default {
       toolGroupSteps: 'Completed {count} step | Completed {count} steps',
       toolGroupStepIndex: 'Step {count}',
       toolGroupRunning: 'Running {name} (step {count})',
+      toolGroupQueued: 'Waiting to run {name} (step {count})',
       toolGroupFailed: '{count} failed',
       toolGroupInterrupted: '{count} interrupted',
       toolInterrupted: 'Interrupted',
+      toolQueued: 'Waiting to run',
       toolGroupCollapse: 'Collapse',
       toolGroupExpand: 'Expand tool calls',
       warningReasons: {

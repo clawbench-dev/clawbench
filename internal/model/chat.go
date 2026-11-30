@@ -514,6 +514,11 @@ type ContentBlock struct {
 	// may collide with a real card name like AskUserQuestion. RemoveRejectedToolBlocks
 	// drops these so the invented call does not render as a duplicate card.
 	NotFoundThisRun bool `json:"not_found_this_run,omitempty"`
+	// Queued marks a tool call that is announced (arguments known) but still
+	// waiting for an earlier call of the same batch to finish. Set only by the
+	// built-in agent, which runs batches sequentially; the card is painted as
+	// waiting, not as running. Cleared by the frame that starts the call.
+	Queued bool `json:"queued,omitempty"`
 }
 
 // randRead is the entropy source for GenerateThinkingID, as a package-level

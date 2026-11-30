@@ -3285,6 +3285,18 @@ describe('sub-agent parent grouping (reducer)', () => {
     expect(thinks[1]).toMatchObject({ text: 'ct', parent_tool_call_id: 'call_p' })
   })
 
+  it('ws_tool_use marks a waiting call queued, and clears it when it starts', () => {
+    // A sequential batch announces every call with its arguments. The waiting
+    // cards must read as waiting, and the frame that starts a call must clear
+    // the flag — otherwise the running card keeps claiming it is queued.
+    let s = [streamingMsg()]
+    s = chatMessageReducer(s, { type: 'ws_tool_use', data: { id: 't1', name: 'Bash', input: { command: 'make' }, done: false, queued: true } as any })
+    expect(s[0].blocks![0]).toMatchObject({ type: 'tool_use', id: 't1', queued: true, done: false })
+
+    s = chatMessageReducer(s, { type: 'ws_tool_use', data: { id: 't1', name: 'Bash', input: { command: 'make' }, done: false, queued: false } as any })
+    expect(s[0].blocks![0].queued).toBe(false)
+  })
+
   it('ws_tool_use records parent_tool_call_id', () => {
     let s = [streamingMsg()]
     s = chatMessageReducer(s, { type: 'ws_tool_use', data: { id: 't1', name: 'Read', parent_tool_call_id: 'call_p' } as any })

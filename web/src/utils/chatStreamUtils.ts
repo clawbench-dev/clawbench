@@ -41,6 +41,14 @@ export interface ContentBlock {
   input?: Record<string, unknown>
   output?: string
   summary?: string
+  /**
+   * A tool call that is announced (its command / file is known) but has NOT
+   * started: it waits for an earlier call of the same batch to finish. Only the
+   * built-in agent reports this, because only it knows the batch order. The card
+   * paints it as waiting — a spinner on a card that is not running made a
+   * sequential batch look like several tools running at once.
+   */
+  queued?: boolean
   display_name?: string
   file_path?: string
   duration_ms?: number
@@ -213,6 +221,8 @@ export interface ToolUseEventData {
   input?: Record<string, unknown>
   done?: boolean
   status?: string
+  /** Announced but not started — see ContentBlock.queued. */
+  queued?: boolean
   summary?: string
   display_name?: string
   file_path?: string
@@ -2316,6 +2326,10 @@ export function chatMessageReducer(state: ChatMessage[], action: ChatMessageActi
         if (data.input && Object.keys(data.input).length > 0) existing.input = data.input
         if (data.name) existing.name = data.name
         if (data.status !== undefined) existing.status = data.status
+        // Assigned, never only raised: the frame that starts a queued call
+        // carries queued=false and must clear it. Only tool_use frames touch
+        // this — a progress frame cannot un-queue a call that never started.
+        if (data.queued !== undefined) existing.queued = data.queued
         if (data.summary !== undefined) existing.summary = data.summary
         if (data.display_name !== undefined) existing.display_name = data.display_name
         if (data.file_path !== undefined) existing.file_path = data.file_path
@@ -2331,6 +2345,7 @@ export function chatMessageReducer(state: ChatMessage[], action: ChatMessageActi
           id: data.id,
           input: data.input,
           done: data.done ?? false,
+          ...(data.queued ? { queued: true } : {}),
           ...(data.status ? { status: data.status } : {}),
           ...(data.summary ? { summary: data.summary } : {}),
           ...(data.display_name ? { display_name: data.display_name } : {}),

@@ -181,6 +181,18 @@ type Event struct {
 	// differently.
 	ToolNotFound bool
 	ToolDuration time.Duration
+	// ToolQueued marks an EventToolArgs for a call that is WAITING for an
+	// earlier call in the same batch to finish.
+	//
+	// A round can request several calls at once, and the UI opens a card for
+	// each while the arguments are still streaming. Only the first call of a
+	// sequential batch starts immediately, so without this flag the other cards
+	// either sat blank (no command, no file) until their turn came or, once
+	// their arguments were announced, all looked like they were running at the
+	// same time. The flag says "announced, not started": the UI paints a
+	// waiting state, and the call's own args event (ToolQueued false, emitted
+	// right before it runs) clears it.
+	ToolQueued bool
 
 	Usage *llm.Usage
 	Err   error
@@ -1334,12 +1346,19 @@ func mergeSummaries(previous, next string) string {
 //     copies of that refusal is noise the model has to read back. Each call
 //     still gets a result — the protocol requires one per call — and its card
 //     closes.
+//
+// A sequential batch announces every call's arguments up front (marked queued)
+// so the cards of the calls still waiting their turn are not blank; see
+// announceQueuedCalls.
 func (r *runner) executeTools(env tools.Env, out roundOutput) []*llm.ToolResult {
 	if out.truncated {
 		return r.rejectTruncatedCalls(out.calls)
 	}
-	if len(out.calls) > 1 && r.batchParallelSafe(out.calls) {
-		return r.runBatchConcurrently(env, out.calls)
+	if len(out.calls) > 1 {
+		if r.batchParallelSafe(out.calls) {
+			return r.runBatchConcurrently(env, out.calls)
+		}
+		r.announceQueuedCalls(out.calls)
 	}
 
 	results := make([]*llm.ToolResult, 0, len(out.calls))
@@ -1415,6 +1434,28 @@ func (r *runner) batchParallelSafe(calls []llm.ToolCall) bool {
 	return true
 }
 
+// announceQueuedCalls tells the UI what every call of a sequential batch is
+// going to run, before the first one starts.
+//
+// The streaming phase already opened a card per call, but with no arguments:
+// they only arrive with the round's completion. Announcing them all here means
+// every waiting card shows its command / file immediately instead of sitting
+// blank until its turn comes — the arguments are final at this point, so there
+// is nothing to wait for. Each call is marked queued; its own args event (from
+// executeTool) clears the flag the moment it actually starts, which is what
+// keeps "waiting" from looking like "running".
+func (r *runner) announceQueuedCalls(calls []llm.ToolCall) {
+	for _, c := range calls {
+		r.emit(Event{
+			Kind:       EventToolArgs,
+			ToolCallID: c.ID,
+			ToolName:   c.Name,
+			ToolInput:  c.Arguments,
+			ToolQueued: true,
+		})
+	}
+}
+
 // runBatchConcurrently executes a batch of read-only calls at once.
 //
 // Results keep the model's order — the next model round must see one result per
@@ -1455,7 +1496,8 @@ func (r *runner) executeTool(env tools.Env, c llm.ToolCall) *llm.ToolResult {
 
 	// Arguments are complete now — tell the UI before running, so the tool
 	// card can show WHAT is running (the command, the file) instead of a
-	// bare tool name for the whole execution.
+	// bare tool name for the whole execution. This frame also clears the
+	// "queued" state announceQueuedCalls set on a sequential batch.
 	r.emit(Event{Kind: EventToolArgs, ToolCallID: c.ID, ToolName: c.Name, ToolInput: c.Arguments})
 
 	start := time.Now()

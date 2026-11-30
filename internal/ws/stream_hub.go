@@ -525,6 +525,10 @@ func toolUsePayload(event ai.StreamEvent) any {
 		"name": event.Tool.Name,
 		"id":   event.Tool.ID,
 		"done": event.Tool.Done,
+		// Always present, like done: the frame that starts a queued call omits
+		// it, and an absent key must not be read as "still queued" by a client
+		// that merges frames in place.
+		"queued": event.Tool.Queued,
 	}
 	if event.Tool.Status != "" {
 		payload["status"] = event.Tool.Status
