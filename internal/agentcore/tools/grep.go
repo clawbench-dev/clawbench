@@ -11,6 +11,7 @@ import (
 	"sort"
 	"strings"
 
+	"clawbench/internal/gitignore"
 	"clawbench/internal/symwalk"
 )
 
@@ -129,14 +130,19 @@ func (GrepTool) Run(env Env, raw json.RawMessage) Result {
 // Symlinks are followed (see symwalk), so content that only exists on the other
 // side of a project symlink is searchable. Whether a linked directory may be
 // entered is the turn's confinement rule, carried by env.walkOptions.
+//
+// A file named explicitly is always searched, even when .gitignore excludes it:
+// the user pointed at it, so its content is what was asked for. The filter
+// applies only to what a directory walk discovers.
 func grepTargets(env Env, target string, info os.FileInfo, include string) ([]string, error) {
 	if !info.IsDir() {
 		return []string{target}, nil
 	}
+	ignore := ignoreMatcher(target)
 	var files []string
 	outcome := symwalk.Walk(context.Background(), target, env.walkOptions(target),
 		func(e symwalk.Entry) symwalk.Result {
-			return collectGrepFile(e, include, &files)
+			return collectGrepFile(e, include, ignore, &files)
 		})
 	if outcome.RootError != nil {
 		return nil, fmt.Errorf("cannot search: %w", outcome.RootError)
@@ -145,11 +151,12 @@ func grepTargets(env Env, target string, info os.FileInfo, include string) ([]st
 }
 
 // collectGrepFile is the walk visitor behind grepTargets: it adds the entry to
-// files when it passes the directory skip list and the include filter.
+// files when it passes the directory skip list, .gitignore and the include
+// filter.
 //
 // A malformed include pattern matches nothing rather than failing: answering
 // nothing at all would be worse than answering nothing for that pattern.
-func collectGrepFile(e symwalk.Entry, include string, files *[]string) symwalk.Result {
+func collectGrepFile(e symwalk.Entry, include string, ignore *gitignore.Matcher, files *[]string) symwalk.Result {
 	if e.Blocked {
 		// A directory the turn is not allowed to enter. Adding it as a "file"
 		// would only produce a read error dressed up as a scanned file.
@@ -159,6 +166,12 @@ func collectGrepFile(e symwalk.Entry, include string, files *[]string) symwalk.R
 		if globSkipDirs[e.Name] {
 			return symwalk.SkipDir
 		}
+		if ignored, _ := skipIgnored(ignore, e); ignored {
+			return symwalk.SkipDir
+		}
+		return symwalk.Continue
+	}
+	if ignored, _ := skipIgnored(ignore, e); ignored {
 		return symwalk.Continue
 	}
 	if include != "" {

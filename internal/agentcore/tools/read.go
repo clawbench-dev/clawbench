@@ -88,22 +88,43 @@ func (ReadTool) Run(env Env, raw json.RawMessage) Result {
 	return readText(abs, args.Path, args.Offset, args.Limit)
 }
 
-// readImage returns the bytes as an image part.
+// readImage returns the bytes as an image part, downscaling when the file is
+// over the byte cap or the long-edge limit (phone screenshots routinely are).
 //
-// The size cap is a hard rejection rather than a truncation: half a PNG decodes
-// to nothing, so a truncated image would reach the model as a corrupt picture
-// and produce a confidently wrong description.
+// The size cap stays a hard rejection for anything that cannot be brought
+// under it: half a PNG decodes to nothing, so a truncated image would reach the
+// model as a corrupt picture and produce a confidently wrong description.
 func readImage(abs, display, mediaType string, size int64) Result {
 	if size > MaxImageBytes {
-		return Result{
-			Text: fmt.Sprintf("%s is %d bytes, larger than the %d-byte limit for images.",
-				display, size, MaxImageBytes),
-			IsError: true,
+		data, err := os.ReadFile(abs)
+		if err != nil {
+			return Result{Text: fmt.Sprintf("cannot read %s: %v", display, err), IsError: true}
 		}
+		return imageResult(data, display, mediaType, fmt.Sprintf(
+			"%s is %d bytes, larger than the %d-byte limit for images.",
+			display, size, MaxImageBytes))
 	}
 	data, err := os.ReadFile(abs)
 	if err != nil {
 		return Result{Text: fmt.Sprintf("cannot read %s: %v", display, err), IsError: true}
+	}
+	return imageResult(data, display, mediaType, "")
+}
+
+// imageResult builds the Result for image bytes, downscaling when needed.
+// tooLarge is the rejection text to use when the bytes cannot be brought under
+// the limits; empty means the original was already within them.
+func imageResult(data []byte, display, mediaType, tooLarge string) Result {
+	out, outType, note, ok := shrinkImage(data, display, mediaType)
+	if ok {
+		return Result{
+			Text:    note,
+			Image:   &Image{MediaType: outType, Data: out},
+			Display: display,
+		}
+	}
+	if tooLarge != "" {
+		return Result{Text: tooLarge, IsError: true}
 	}
 	return Result{
 		Text:    fmt.Sprintf("[image: %s, %s, %d bytes]", display, mediaType, len(data)),
