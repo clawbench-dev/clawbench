@@ -45,6 +45,7 @@ var nonPatchableByDesign = map[string]string{
 	"terminal.max_line_bytes": "内部防爆上限，不暴露给设置页",
 	"terminal.max_buffer_mb":  "内部内存上限，不暴露给设置页",
 	"webdav.password_auto":    "由服务端在自动生成密码时写入，设置页只回显，不直接 PATCH",
+	"webdav.username":         "用户名固定为 clawbench，patch 里带着也会被 applyWebDAV 覆盖",
 }
 
 func TestPluginRegistry_IDsAreUniqueAndLowercase(t *testing.T) {
