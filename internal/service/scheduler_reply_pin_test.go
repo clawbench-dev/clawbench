@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"clawbench/internal/ai"
 	"clawbench/internal/model"
@@ -163,6 +164,112 @@ func TestExecuteStreamRunShared_PinsReplyToTheExecution(t *testing.T) {
 	require.NotZero(t, res.msgID, "the turn must have persisted its reply")
 	assert.Equal(t, res.msgID, pinnedMessageIDOf(t, execID),
 		"the in-chat turn must pin its reply to the execution that posted the message")
+}
+
+// A run that is still writing must already be pinned to the row it is writing
+// into. The execution history joins chat_history on this pin, so an unpinned
+// run shows nothing for the part produced before the detail page opened — only
+// the events that arrive after it subscribes.
+func TestPinExecutionStart_FillsOnlyAnEmptyPin(t *testing.T) {
+	setupSchedulerExecDB(t)
+
+	execID, err := AddTaskExecution(1, "s-start-pin", "auto")
+	require.NoError(t, err)
+
+	pinExecutionStart(execID, 51)
+	assert.Equal(t, int64(51), pinnedMessageIDOf(t, execID),
+		"the streaming row must be pinned before it has any content")
+
+	// A retry opens a new row; it must not take the pin from the attempt that
+	// already answered, because it may die without producing anything.
+	pinExecutionStart(execID, 52)
+	assert.Equal(t, int64(51), pinnedMessageIDOf(t, execID),
+		"a later attempt must not steal the pin while it has no content")
+
+	// No execution id (interactive turn) is a no-op, not an error.
+	pinExecutionStart(0, 53)
+	assert.Equal(t, int64(51), pinnedMessageIDOf(t, execID))
+}
+
+// The wiring that matters: the pin exists while the turn is still running, not
+// only once it finalizes.
+func TestRunTurn_PinsTheStreamingRowBeforeAnyContent(t *testing.T) {
+	backendName := fmt.Sprintf("test-run-turn-early-pin-%d", replyPinBackendSeq.Add(1))
+	gate := make(chan struct{})
+	ai.RegisterBackend(backendName, func() ai.AIBackend { return &gatedFirstEventBackend{gate: gate, text: "迟到的结论"} })
+
+	setupSchedulerExecDB(t)
+	origAgents := model.Agents
+	model.Agents = map[string]*model.Agent{
+		"early-pin-agent": {ID: "early-pin-agent", Name: "Early Pin Agent", Backend: backendName},
+	}
+	t.Cleanup(func() { model.Agents = origAgents })
+
+	origMgr := ws.GetManager()
+	ws.SetManagerForTest(ws.NewManagerForTest())
+	t.Cleanup(func() { ws.SetManagerForTest(origMgr) })
+
+	_, err := store.WriteExec(
+		"INSERT INTO chat_sessions (id, project_id, backend, title, agent_id, session_type) VALUES ('s-early-pin', 1, ?, 'T', 'early-pin-agent', 'scheduled')",
+		backendName,
+	)
+	require.NoError(t, err)
+	execID, err := AddTaskExecution(1, "s-early-pin", "auto")
+	require.NoError(t, err)
+
+	done := make(chan TurnResult, 1)
+	go func() {
+		done <- runTurn(TurnSpec{
+			Ctx:                   context.Background(),
+			Mode:                  ModeScheduled,
+			ProjectPath:           "/tmp",
+			BackendName:           backendName,
+			SessionID:             "s-early-pin",
+			AgentID:               "early-pin-agent",
+			ChatReq:               ai.ChatRequest{Prompt: "hi"},
+			DrainOnFinalize:       true,
+			SuppressSummarization: true,
+			ExecutionID:           execID,
+		})
+	}()
+
+	// The backend is holding its first event back, so the turn is running with
+	// nothing produced yet. The pin must already be there.
+	require.Eventually(t, func() bool {
+		var id int64
+		if err := store.ReadDB().QueryRow(
+			"SELECT message_id FROM task_executions WHERE id = ?", execID,
+		).Scan(&id); err != nil {
+			return false
+		}
+		return id != 0
+	}, 2*time.Second, 10*time.Millisecond,
+		"a running execution must be pinned before it produces any content")
+
+	close(gate)
+	res := <-done
+	require.Zero(t, res.Err)
+	assert.Equal(t, res.MsgID, pinnedMessageIDOf(t, execID))
+}
+
+// gatedFirstEventBackend holds its events until the test releases the gate, so the
+// turn can be observed while it is genuinely still running.
+type gatedFirstEventBackend struct {
+	gate chan struct{}
+	text string
+}
+
+func (b *gatedFirstEventBackend) Name() string { return "test-gated-text" }
+
+func (b *gatedFirstEventBackend) ExecuteStream(_ context.Context, _ ai.ChatRequest) (<-chan ai.StreamEvent, error) {
+	ch := make(chan ai.StreamEvent, 2)
+	go func() {
+		<-b.gate
+		ch <- ai.StreamEvent{Type: "content", Content: b.text}
+		ch <- ai.StreamEvent{Type: "done"}
+		close(ch)
+	}()
+	return ch, nil
 }
 
 func pinnedMessageIDOf(t *testing.T, execID int64) int64 {
