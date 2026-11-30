@@ -4318,7 +4318,6 @@ export default {
       webdavConnPassword: 'Password',
       webdavFixed: 'Fixed',
       webdavCopyAddress: 'Copy address',
-      webdavOpen: 'Open',
       webdavOpenInBrowser: 'Open in browser',
       webdavOpenNeedsRoot: 'No shared directory yet',
       webdavCopyUsername: 'Copy username',

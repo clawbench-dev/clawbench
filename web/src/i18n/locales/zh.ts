@@ -4317,7 +4317,6 @@ export default {
       webdavConnPassword: '密码',
       webdavFixed: '固定',
       webdavCopyAddress: '复制挂载地址',
-      webdavOpen: '打开',
       webdavOpenInBrowser: '在浏览器里打开',
       webdavOpenNeedsRoot: '还没有选择共享目录',
       webdavCopyUsername: '复制用户名',

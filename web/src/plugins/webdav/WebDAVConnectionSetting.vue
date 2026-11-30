@@ -22,15 +22,15 @@
              published. Disabled while no directory is shared — the endpoint
              answers 403 and the click would look broken. -->
         <button
-          class="fbtn webdav-text-btn"
+          class="webdav-icon-btn"
           type="button"
           data-webdav-open
           :disabled="!sharedRoot"
           :title="sharedRoot ? t('settings.items.webdavOpenInBrowser') : t('settings.items.webdavOpenNeedsRoot')"
+          :aria-label="sharedRoot ? t('settings.items.webdavOpenInBrowser') : t('settings.items.webdavOpenNeedsRoot')"
           @click="openMountUrl"
         >
-          <ExternalLink :size="13" />
-          {{ t('settings.items.webdavOpen') }}
+          <ExternalLink :size="14" />
         </button>
         <button
           class="webdav-icon-btn"
@@ -104,8 +104,15 @@
         >
           <Copy :size="14" />
         </button>
-        <button class="fbtn webdav-text-btn" type="button" data-webdav-edit @click="openEditor">
-          {{ t('settings.items.webdavEditPassword') }}
+        <button
+          class="webdav-icon-btn"
+          type="button"
+          data-webdav-edit
+          :title="t('settings.items.webdavEditPassword')"
+          :aria-label="t('settings.items.webdavEditPassword')"
+          @click="openEditor"
+        >
+          <Pencil :size="14" />
         </button>
       </div>
     </div>
@@ -155,7 +162,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { AlertCircle, Copy, ExternalLink, Eye, EyeOff, RefreshCw } from 'lucide-vue-next'
+import { AlertCircle, Copy, ExternalLink, Eye, EyeOff, Pencil, RefreshCw } from 'lucide-vue-next'
 import '@/assets/modal-footer-btn.css'
 import { useSettingsConfig } from '@/composables/useSettingsConfig'
 import { useToast } from '@/composables/useToast'
@@ -365,6 +372,8 @@ onMounted(loadStatus)
   color: var(--text-hint);
 }
 
+/* Compact icon button used by 打开 and 修改: same footprint as the copy button
+   so the three value rows stay the same height. */
 .webdav-icon-btn {
   display: inline-flex;
   align-items: center;
@@ -380,22 +389,18 @@ onMounted(loadStatus)
   transition: background-color var(--duration-base), color var(--duration-base);
 }
 @media (hover: hover) {
-  .webdav-icon-btn:hover {
+  .webdav-icon-btn:hover:not(:disabled) {
     background: var(--bg-hover);
     color: var(--text-primary);
   }
 }
+.webdav-icon-btn:disabled {
+  opacity: var(--opacity-muted);
+  cursor: not-allowed;
+}
 .webdav-icon-btn:focus-visible {
   outline: 2px solid var(--accent-color);
   outline-offset: 1px;
-}
-
-/* Compact text button used by 打开 and 修改: shorter than the dialog-sized
-   .fbtn pill so it sits inside a value row without making it taller. */
-.webdav-text-btn {
-  height: calc(26 * var(--dp));
-  padding: 0 var(--space-5);
-  background: transparent;
 }
 
 .webdav-chip {
