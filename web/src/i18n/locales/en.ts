@@ -830,6 +830,8 @@ export default {
     switchProjectFailed: 'Switch project failed: {error}',
     switchProjectNetworkError: 'Switch project failed: network error',
     recentFiles: 'Recent files',
+    tabRecent: 'Recent',
+    tabFavorites: 'Favorites',
     noFileOpen: 'Recent files',
     noRecentFiles: 'No recently opened files',
     noRecentFilesDesc: 'Files you open from the file manager stay here for quick access.',

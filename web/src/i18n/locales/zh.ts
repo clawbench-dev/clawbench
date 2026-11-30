@@ -834,6 +834,8 @@ export default {
     switchProjectFailed: '切换项目失败: {error}',
     switchProjectNetworkError: '切换项目失败: 网络错误',
     recentFiles: '最近文件',
+    tabRecent: '最近',
+    tabFavorites: '收藏',
     noFileOpen: '最近文件',
     noRecentFiles: '暂无最近打开的文件',
     noRecentFilesDesc: '从文件管理器打开文件后，这里会保留最近记录。',

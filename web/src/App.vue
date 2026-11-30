@@ -182,54 +182,76 @@
                       @set-as-background="handleSetAsBackground"
                       @open-search="openFileSearch"
                     />
-                    <div v-else class="view-panel-empty" :class="{ 'has-recent': recentFileEntries.length }">
+                    <div v-else class="view-panel-empty" :class="{ 'has-recent': viewEmptyTab === 'recent' ? recentFileEntries.length : favoriteEntryList.length }">
                       <!-- Same one-row header as every other tab: the section
                            glyph lives in this header, then the title, with the
                            window controls overlaid at the right. Without it the
                            empty state's title floated with no baseline and no
                            bottom border. -->
                       <div class="view-empty-header">
-                        <FileText :size="14" class="panel-header-icon" />
-                        <span class="view-empty-header-title">{{ t('appHeader.recentFiles') }}</span>
+                        <!-- Section glyph follows the active list, so the header
+                             still names the surface when the tab strip is the
+                             only other thing in it. -->
+                        <component :is="viewEmptyTab === 'recent' ? FileText : Star" :size="14" class="panel-header-icon" />
+                        <div class="view-empty-tabs" role="tablist">
+                          <button
+                            type="button"
+                            role="tab"
+                            class="view-empty-tab"
+                            :class="{ active: viewEmptyTab === 'recent' }"
+                            :aria-selected="viewEmptyTab === 'recent'"
+                            data-role="view-tab-recent"
+                            @click="viewEmptyTab = 'recent'"
+                          >{{ t('appHeader.tabRecent') }}</button>
+                          <button
+                            type="button"
+                            role="tab"
+                            class="view-empty-tab"
+                            :class="{ active: viewEmptyTab === 'favorites' }"
+                            :aria-selected="viewEmptyTab === 'favorites'"
+                            data-role="view-tab-favorites"
+                            @click="switchViewEmptyTab('favorites')"
+                          >{{ t('appHeader.tabFavorites') }}</button>
+                        </div>
                       </div>
                       <div class="view-empty-body">
-                      <template v-if="recentFileEntries.length">
-                        <div class="view-empty-recent">
-                          <div class="view-empty-recent-list">
-                            <div
-                              v-for="entry in recentFileEntries"
-                              :key="entry.path"
-                              class="view-empty-recent-item"
-                              @click="handleAppHeaderRecentFileSelect(entry.path)"
-                            >
-                              <FileIcon :path="entry.path" :size="16" />
-                              <div class="view-empty-recent-text">
-                                <span class="view-empty-recent-name">{{ baseName(entry.path) }}</span>
-                                <span class="view-empty-recent-dir">{{ dirName(entry.path) }}</span>
-                              </div>
-                              <button
-                                class="view-empty-recent-remove"
-                                type="button"
-                                :title="t('appHeader.removeRecentFile')"
-                                :aria-label="t('appHeader.removeRecentFile')"
-                                @click.stop="removeRecentFile(entry.path)"
+                      <template v-if="viewEmptyTab === 'recent'">
+                        <template v-if="recentFileEntries.length">
+                          <div class="view-empty-recent">
+                            <div class="view-empty-recent-list">
+                              <div
+                                v-for="entry in recentFileEntries"
+                                :key="entry.path"
+                                class="view-empty-recent-item"
+                                @click="handleAppHeaderRecentFileSelect(entry.path)"
                               >
-                                <X :size="14" />
-                              </button>
+                                <FileIcon :path="entry.path" :size="16" />
+                                <div class="view-empty-recent-text">
+                                  <span class="view-empty-recent-name">{{ baseName(entry.path) }}</span>
+                                  <span class="view-empty-recent-dir">{{ dirName(entry.path) }}</span>
+                                </div>
+                                <button
+                                  class="view-empty-recent-remove"
+                                  type="button"
+                                  :title="t('appHeader.removeRecentFile')"
+                                  :aria-label="t('appHeader.removeRecentFile')"
+                                  @click.stop="removeRecentFile(entry.path)"
+                                >
+                                  <X :size="14" />
+                                </button>
+                              </div>
                             </div>
                           </div>
-                        </div>
-                        <button class="fbtn fbtn-primary view-empty-manager-btn" @click="switchTab('browse')">
-                          <FolderOpen :size="16" />
-                          <span>{{ t('nav.fileManager') }}</span>
-                        </button>
-                      </template>
-                      <template v-else>
+                          <button class="fbtn fbtn-primary view-empty-manager-btn" @click="switchTab('browse')">
+                            <FolderOpen :size="16" />
+                            <span>{{ t('nav.fileManager') }}</span>
+                          </button>
+                        </template>
                         <EmptyState
+                          v-else
                           :icon="FileText"
                           :title="t('appHeader.noRecentFiles')"
                           :desc="t('appHeader.noRecentFilesDesc')"
-                          :fill="!favoriteEntryList.length"
                         >
                           <template #action>
                             <button class="fbtn fbtn-primary" @click="switchTab('browse')">
@@ -238,22 +260,40 @@
                             </button>
                           </template>
                         </EmptyState>
-                        <!-- No recent files is the emptiest this pane gets; the
-                             bookmarks give it something to click instead of
-                             sending the user straight to the file manager. -->
-                        <div v-if="favoriteEntryList.length" class="view-empty-favorites" data-role="view-empty-favorites">
-                          <div class="view-empty-favorites-title">{{ t('file.favorite.title') }}</div>
-                          <div class="view-empty-favorites-list">
-                            <FavoriteRow
-                              v-for="fav in favoriteEntryList"
-                              :key="fav.path"
-                              :path="fav.path"
-                              :type="fav.type"
-                              @go="openFavoriteFromRecent(fav)"
-                              @remove="removeFavoriteEntry(fav.path)"
-                            />
+                      </template>
+                      <template v-else>
+                        <template v-if="favoriteEntryList.length">
+                          <div class="view-empty-recent">
+                            <div class="view-empty-recent-list">
+                              <FavoriteRow
+                                v-for="fav in favoriteEntryList"
+                                :key="fav.path"
+                                :path="fav.path"
+                                :type="fav.type"
+                                @go="openFavoriteFromRecent(fav)"
+                                @remove="removeFavoriteEntry(fav.path)"
+                              />
+                            </div>
                           </div>
-                        </div>
+                          <button class="fbtn fbtn-primary view-empty-manager-btn" @click="switchTab('browse')">
+                            <FolderOpen :size="16" />
+                            <span>{{ t('nav.fileManager') }}</span>
+                          </button>
+                        </template>
+                        <EmptyState
+                          v-else
+                          :icon="Star"
+                          :title="t('file.favorite.empty')"
+                          :desc="t('file.favorite.emptyHint')"
+                          data-role="view-favorites-empty"
+                        >
+                          <template #action>
+                            <button class="fbtn fbtn-primary" @click="switchTab('browse')">
+                              <FolderOpen :size="16" />
+                              <span>{{ t('nav.fileManager') }}</span>
+                            </button>
+                          </template>
+                        </EmptyState>
                       </template>
                       </div>
                     </div>
@@ -708,7 +748,7 @@ import { maybePromptStartupUIScale } from '@/composables/useStartupUIScalePrompt
 import { readAppliedUIScale, UI_SCALE_EVENT } from '@/utils/uiScale'
 import { useAnimatedWallpaperParams } from '@/composables/useAnimatedWallpaperParams'
 import { applyFontConfig, ensureSelectedBundledFontsLoaded } from '@/utils/fontConfig'
-import { MessageSquare, FolderOpen, MoreHorizontal, Paperclip, FileText, X, PencilLine } from 'lucide-vue-next'
+import { MessageSquare, FolderOpen, MoreHorizontal, Paperclip, FileText, X, PencilLine, Star } from 'lucide-vue-next'
 import AppHeader from './components/common/AppHeader.vue'
 import TabPanel from './components/common/TabPanel.vue'
 import DockPanelHost from './components/dock/DockPanelHost.vue'
@@ -3449,6 +3489,15 @@ function handleToggleSort(field: string) {
 }
 
 const { favorites: favoriteEntries, refresh: refreshFavorites, removeFavorite: removeFavoriteEntry } = useFavorites()
+/** Which of the two lists the empty view pane shows. */
+const viewEmptyTab = ref<'recent' | 'favorites'>('recent')
+
+function switchViewEmptyTab(tab: 'recent' | 'favorites'): void {
+  viewEmptyTab.value = tab
+  // Bookmarks are browser state; re-read when the tab is shown so a star made
+  // in the file manager (or another tab) is there immediately.
+  if (tab === 'favorites') refreshFavorites()
+}
 /** Newest first: the row the user just starred is the one they want on top. */
 const favoriteEntryList = computed(() => [...favoriteEntries.value].reverse())
 
@@ -5157,29 +5206,51 @@ onUnmounted(() => {
   padding: var(--space-8);
 }
 
-/* Bookmarks under the empty state: the pane would otherwise offer nothing to
-   click. Capped in width so a long path truncates instead of stretching the
-   row across a wide pane. */
-.view-empty-favorites {
-  width: 100%;
-  max-width: calc(420 * var(--dp));
-  flex-shrink: 0;
+/* Two lists in one pane: 最近 / 收藏. Underlined tabs rather than pills — the
+   header already carries a tinted band and a bottom border, so a second filled
+   shape would read as a button. */
+.view-empty-tabs {
   display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
+  align-items: stretch;
+  gap: var(--space-5);
+  height: 100%;
+  padding-left: var(--space-2);
 }
 
-.view-empty-favorites-title {
-  font-size: var(--font-size-xs);
+.view-empty-tab {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  padding: 0 var(--space-1);
+  border: none;
+  background: transparent;
   color: var(--text-muted);
-  padding: 0 var(--space-4) var(--space-1);
-  text-align: left;
+  font-size: var(--font-size-md);
+  font-weight: var(--font-weight-medium);
+  cursor: pointer;
+  transition: color var(--duration-base);
 }
 
-.view-empty-favorites-list {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
+@media (hover: hover) {
+  .view-empty-tab:hover {
+    color: var(--text-primary);
+  }
+}
+
+.view-empty-tab.active {
+  color: var(--text-primary);
+  font-weight: var(--font-weight-semibold);
+}
+
+.view-empty-tab.active::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: calc(2 * var(--dp));
+  border-radius: calc(1 * var(--dp));
+  background: var(--accent-color);
 }
 
 /* With recent files: list fills available space, manager button pinned to bottom */
