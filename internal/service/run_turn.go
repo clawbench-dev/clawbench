@@ -339,6 +339,15 @@ func runTurnStart(spec TurnSpec) *activeTurn {
 		slog.String("session", spec.SessionID),
 		slog.Int64("streamingMsgID", streamingMsgID))
 
+	// A scheduled run is readable while it is still writing: the execution
+	// history joins chat_history on this pin, so it must exist as soon as the
+	// row does. Waiting for Finalize left message_id 0 for the whole run, and
+	// the detail page — which only receives events from the moment it
+	// subscribes — showed nothing that had already been produced. Fills an
+	// empty pin only: a retry must not take it from an attempt that answered
+	// (see pinExecutionStart).
+	pinExecutionStart(spec.ExecutionID, streamingMsgID)
+
 	// Broadcast stream_start so subscribed clients (including ones that opened
 	// the session mid-stream) learn the streaming message id and can create a
 	// placeholder if none exists yet. This makes the assistant bubble purely

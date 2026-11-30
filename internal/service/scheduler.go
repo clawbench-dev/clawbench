@@ -2358,8 +2358,34 @@ func SetExecutionMessageID(execID, messageID int64) error {
 	return err
 }
 
+// pinExecutionStart records the row a scheduled run is writing into the moment
+// that row exists, before any content arrives. The execution history joins
+// chat_history on this pin, so a run viewed while it is still going can only
+// show what it produced before the page opened if the pin is already set —
+// waiting for Finalize left message_id 0 for the entire run.
+//
+// Fills an EMPTY pin only. A retry creates a new row, and taking the pin then
+// would point the history at an attempt that may die silently, hiding the
+// answer an earlier attempt already produced (pinExecutionReply's rule). Once
+// the retry actually produces content, pinExecutionReply moves the pin there.
+func pinExecutionStart(executionID, messageID int64) {
+	if executionID <= 0 || messageID <= 0 {
+		return
+	}
+	if _, err := store.WriteExec(
+		"UPDATE task_executions SET message_id = ? WHERE id = ? AND message_id = 0",
+		messageID, executionID,
+	); err != nil {
+		slog.Warn("failed to pin task execution to its streaming reply",
+			slog.Int64("execution_id", executionID),
+			slog.Int64("message_id", messageID),
+			slog.String("err", err.Error()))
+	}
+}
+
 // pinExecutionReply records which assistant row a scheduled run's reply landed
-// in. It is the only place task_executions.message_id is written during a run.
+// in. Together with pinExecutionStart it is the only writer of
+// task_executions.message_id during a run.
 //
 // It runs where the reply CONTENT lands, never at the end of a path: the reply
 // row's id is fixed when the streaming placeholder is created
