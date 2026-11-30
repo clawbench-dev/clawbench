@@ -59,6 +59,8 @@ CI 构建的就是 release tag，distance 本就是 0，所以两条路径在 re
 
 必须用 `git tag --sort=-v:refname`（版本序）。**字典序会把 `v0.99.1` 排在 `v0.100.0` 之后**，让前者拿到更大的 versionCode。
 
+**只认本体标签**：Go 子模块的 SDK 用 `sdk/go/vX.Y.Z` 打标签，同样是 `v` 开头。`git describe` 只看"最近的标签"不分前缀，SDK 标签一旦落在本体标签之后的提交上，版本号就会变成 `sdk/go/v0.149.0-64-g…`，构建、发布与 Android 的 versionName 一起错。因此所有取版本的地方都带 `--match 'v[0-9]*'`（`build.sh`、两个工作流、`android/app/build.gradle`、`desktop` 的打包脚本）；`version-code.sh` 本来就带。
+
 ### 失败行为
 
 - **无可用 tag** → fail-open 到 `1`（历史值），不阻塞构建
