@@ -1063,8 +1063,10 @@ async function hotSwitchProject(newProjectPath: string, pendingSessionId?: strin
   // ── Phase 6: Background data loading — all independent, fully parallel, non-blocking ──
   // The app list is project-scoped and was cleared in Phase 3: fetch the NEW
   // project's list here, not only at startup, or the dock stays empty after a
-  // switch. Not awaited — a slow/failing fetch must not delay the landing.
-  void loadHostApps()
+  // switch. Not awaited here — a slow/failing fetch must not delay the landing —
+  // but `appList` is awaited right before the remembered panel is applied, which
+  // needs it to recognize a remembered runtime app.
+  const appList = loadHostApps()
   // Pass the cross-project target so identity resolves to the session the user
   // actually clicked. Without it, initSessionFromAPI() resolves the project's
   // remembered/most-recent session and Phase 7 then switches away from it —
@@ -1092,8 +1094,11 @@ async function hotSwitchProject(newProjectPath: string, pendingSessionId?: strin
   await restoreProjectWorkspace()
   if (isAppMode.value) syncToNative().catch(() => {})
 
-  // Apply this project's remembered panel. Ordering matters twice over:
+  // Apply this project's remembered panel. Ordering matters three times over:
   //   - after restore, so `currentFile` is already set (see above);
+  //   - after the app list, so a remembered runtime app (`app:<id>`) is still
+  //     recognizable — it was cleared in Phase 3, and an unknown app id would
+  //     fall back to 'browse' AND be written back as 'browse';
   //   - before releasePanelSwitch(), so the read sees THIS project's record and
   //     not anything the switching watchers might have written.
   // The write-back is explicit because the save watcher is still suppressed: it
@@ -1107,7 +1112,9 @@ async function hotSwitchProject(newProjectPath: string, pendingSessionId?: strin
   // panel under this one's key. The latest completed switch owns the landing
   // state, so this one stands down.
   if (store.state.projectRoot === resolvedProjectPath) {
-    applyProjectPanel(resolvedProjectPath)
+    await appList
+    // 等清单期间可能又完成了一次切换（见上面的重入守卫），重判一次再落地。
+    if (store.state.projectRoot === resolvedProjectPath) applyProjectPanel(resolvedProjectPath)
   }
   // Re-enable panel persistence before Phase 7: a pending navigation switches to
   // tasks or opens a session, and THAT landing panel is what the user should come
@@ -1309,17 +1316,26 @@ onUnmounted(() => {
 })
 
 function applyPanelTab(tab: string) {
-  if (isWideScreen.value) switchLeftTab(tab)
+  // 宽屏下运行期应用（`app:<id>`）不是编译期页签，resolvePanelTab 只认后者，
+  // 所以在进入 switchLeftTab 之前就承认它们：应用清单已加载完（调用方保证），
+  // 并且这个应用真的还挂在左栏上。
+  if (isWideScreen.value && (isDockTabId(tab) || hostAppByTabId(tab))) switchLeftTab(tab)
   else switchTab(tab)
 }
 
 function applyProjectPanel(root: string) {
-  const resolved = resolvePanelTab(
-    loadProjectPanel(root),
-    isWideScreen.value,
-    !!store.state.currentFile,
-    dockAvailability.value,
-  )
+  const remembered = loadProjectPanel(root)
+  // 记住的是运行期应用时直接还原它：resolvePanelTab 只认编译期页签，对它一律
+  // 回落 browse，而下面会把结果写回记录——重开项目就再也回不到该应用。应用已被
+  // 删/被收起（hostAppByTabId 已按收起过滤）才走回落。
+  const resolved = hostAppByTabId(remembered ?? '')
+    ? (remembered as string)
+    : resolvePanelTab(
+        remembered,
+        isWideScreen.value,
+        !!store.state.currentFile,
+        dockAvailability.value,
+      )
   // A remembered tab with no dock entry must fall back to the layout default,
   // not restore a panel nothing points at: it may have been hidden by the user,
   // switched off on the server, or become unavailable here.
@@ -3097,6 +3113,14 @@ async function initializeApp() {
   // Restore last browsed directory + last opened file (per-project), falling
   // back to the project root if the saved dir/file no longer exists.
   await restoreProjectWorkspace()
+  // The remembered panel may be a runtime app (`app:<id>`), and the app list is
+  // project-scoped data that startup used to fetch only after `isAuthenticated`
+  // flipped. Await it here instead — the call after the flip stays and joins
+  // this same request — because `applyProjectPanel` below needs it to recognize
+  // such an id. Without the list the id is unknown, the restore falls back to
+  // 'browse', and since the result is written back, the user's choice is gone
+  // for good rather than just for this start.
+  await loadHostApps()
   // Then restore the panel this project was last on. Done as state (not via a
   // component ref) because the app subtree is not mounted yet — isAuthenticated
   // only flips after this function resolves, so the dock/file manager do not

@@ -104,4 +104,59 @@ describe('dock renders a single ordered list', () => {
     expect(body).toContain('activateDockTab(tab)')
     expect(body, 'wide dock bypasses the shared switch path').not.toContain('switchLeftTab(tab)')
   })
+
+  it('restores a remembered runtime app instead of falling back to browse', () => {
+    // resolvePanelTab only knows compile-time dock tabs and returns 'browse' for
+    // anything else, so a project left on an app came back on the file manager —
+    // AND applyProjectPanel writes the result back, so the choice was lost
+    // permanently. The remembered id must be recognized as an app before that.
+    const start = app.indexOf('function applyProjectPanel')
+    expect(start, 'applyProjectPanel not found').toBeGreaterThan(-1)
+    const body = app.slice(start, start + 900)
+    expect(body).toContain('hostAppByTabId(remembered')
+    // The app test must run BEFORE resolvePanelTab, not after it.
+    expect(body.indexOf('hostAppByTabId(remembered')).toBeLessThan(
+      body.indexOf('resolvePanelTab('),
+    )
+  })
+
+  it('recognizes runtime apps when the remembered panel is applied', () => {
+    // applyPanelTab is the shared landing path (cold start + project switch).
+    // Routing an app straight into switchLeftTab without this check made it an
+    // unknown tab: logged and dropped, so the column stayed where it was.
+    const start = app.indexOf('function applyPanelTab')
+    expect(start, 'applyPanelTab not found').toBeGreaterThan(-1)
+    const body = app.slice(start, start + 500)
+    expect(body).toContain('isDockTabId(tab) || hostAppByTabId(tab)')
+  })
+
+  it('has the app list when the remembered panel is restored', () => {
+    // Both landing paths must reach applyProjectPanel with the project-scoped
+    // app list already loaded, or a remembered app id is unrecognizable and the
+    // 'browse' fallback is written back over the user's choice.
+    //
+    // Project switch: the list is cleared when leaving the old project, so the
+    // restore has to await the fetch instead of only firing it.
+    const switchStart = app.indexOf('const appList = loadHostApps()')
+    expect(switchStart, 'project switch no longer keeps the app-list promise').toBeGreaterThan(-1)
+    const switchBody = app.slice(switchStart, switchStart + 3000)
+    const applyAt = switchBody.indexOf('applyProjectPanel(resolvedProjectPath)')
+    expect(applyAt, 'applyProjectPanel call not found after app-list fetch').toBeGreaterThan(-1)
+    expect(
+      switchBody.slice(0, applyAt),
+      'project switch applies the panel before the app list lands',
+    ).toContain('await appList')
+
+    // Cold start: the fetch used to happen only after `isAuthenticated` flipped,
+    // i.e. after this whole function had already restored the panel.
+    const initStart = app.indexOf('async function initializeApp()')
+    expect(initStart, 'initializeApp not found').toBeGreaterThan(-1)
+    const initBody = app.slice(initStart, initStart + 8000)
+    const initApplyAt = initBody.indexOf('applyProjectPanel(store.state.projectRoot)')
+    expect(initApplyAt, 'cold-start applyProjectPanel not found').toBeGreaterThan(-1)
+    expect(
+      initBody.slice(0, initApplyAt),
+      'cold start restores the panel before the app list lands',
+    ).toContain('await loadHostApps()')
+  })
 })
