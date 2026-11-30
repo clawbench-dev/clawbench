@@ -14,12 +14,15 @@ import (
 // 默认值全部指向"关闭"，与其他功能相反：这一项开放的是服务器自己的文件
 // 系统，没写过这段配置的安装必须什么都不提供。所以这里三个默认值分别是
 // enabled=false、root 留空、read_only=true。
+//
+// 用户名不在 Fields 里：它是固定的（model.DefaultWebDAVUsername）。允许
+// PATCH 只会让设置页多一个改不动的输入框，或者让手改 config.yaml 的人以为
+// 自己换掉了用户名，而挂载端仍在用另一个。
 var WebDAV = &Feature{
 	ID: "webdav",
 	Fields: map[string]bool{
 		"webdav.enabled":   true,
 		"webdav.root":      true,
-		"webdav.username":  true,
 		"webdav.password":  true,
 		"webdav.read_only": true,
 		"webdav.hide":      true,
@@ -59,9 +62,10 @@ func generateWebDAVPassword() (string, error) {
 	return string(out), nil
 }
 
-// validateWebDAV 拒绝两种会静默失败的值：相对路径（挂载点取决于进程的
-// CWD，换个启动方式就换了个目录）和半套凭据（只有用户名没有密码时每个
-// 请求都会被拒，界面上却显示"已启用"）。
+// validateWebDAV 拒绝会静默失败的值：相对路径（挂载点取决于进程的 CWD，
+// 换个启动方式就换了个目录），以及进 Basic 认证头就会破坏凭据解析的密码。
+//
+// 用户名不在这里检查：它是固定的，PATCH 根本改不到（见 Fields）。
 func validateWebDAV(patch map[string]any) error {
 	davCfg, ok := patch["webdav"].(map[string]any)
 	if !ok {
@@ -72,15 +76,9 @@ func validateWebDAV(patch map[string]any) error {
 			return fmt.Errorf("webdav.root must be an absolute path")
 		}
 	}
-	// 只有在同一份 patch 里同时给了两半时才做配对检查。单独改用户名（密码
-	// 沿用已存的值）是合法操作——这里看不到已存的那一半，据此报错会把正常的
-	// "改个用户名"变成保存失败。
-	user, hasUser := davCfg["username"].(string)
+	// 空密码是合法的：开启共享时服务器会补一个（见 applyWebDAV）。这里只挡
+	// 那些会让认证头解析出错的字符。
 	pass, hasPass := davCfg["password"].(string)
-	if hasUser && hasPass && (strings.TrimSpace(user) == "") != (pass == "") {
-		return fmt.Errorf("webdav.username and webdav.password must be set together")
-	}
-	// 密码进 Basic 认证头，含换行或冒号会让凭据解析出错。
 	if hasPass && strings.ContainsAny(pass, "\r\n:") {
 		return fmt.Errorf("webdav.password must not contain ':' or line breaks")
 	}
@@ -161,9 +159,9 @@ func applyWebDAV(cfg *model.Config, patch map[string]any) {
 	if v, ok := davMap["root"].(string); ok {
 		cfg.WebDAV.Root = v
 	}
-	if v, ok := davMap["username"].(string); ok {
-		cfg.WebDAV.Username = v
-	}
+	// 用户名固定：patch 里就算带着 username 也丢掉。旧版本允许改，文件里可能
+	// 还留着别的值——这里统一覆盖，否则挂载端要填的用户名会和界面显示的不一致。
+	cfg.WebDAV.Username = model.DefaultWebDAVUsername
 	if v, ok := davMap["password"].(string); ok {
 		cfg.WebDAV.Password = v
 		// 用户自己填了密码，就再也不是"服务器生成的"：设置页要回到密码输入框，
@@ -181,11 +179,10 @@ func applyWebDAV(cfg *model.Config, patch map[string]any) {
 
 	// 开启共享而密码为空时补一个。
 	//
-	// 这是这一项与别的功能最不一样的地方：用户名有默认值（clawbench），密码
-	// 却没有任何合理的默认——留空会让"已启用"变成一个谁也连不上的状态，而
-	// 界面上看不出区别（认证逻辑对空密码一律拒绝）。让用户每次启动前先想一个
-	// 密码，是把安全责任推给最可能敷衍过去的一步；生成一个强口令并显示出来，
-	// 人只需要复制。
+	// 这是这一项与别的功能最不一样的地方：用户名是固定的，密码却没有任何合理
+	// 的默认——留空会让"已启用"变成一个谁也连不上的状态，而界面上看不出区别
+	// （认证逻辑对空密码一律拒绝）。让用户每次启动前先想一个密码，是把安全
+	// 责任推给最可能敷衍过去的一步；生成一个强口令并显示出来，人只需要复制。
 	//
 	// 只在 enabled 为 true 时生成：关着的时候生成等于凭空往 config.yaml 里写
 	// 一个秘密，而它此刻没有任何用处。
@@ -201,10 +198,6 @@ func applyWebDAV(cfg *model.Config, patch map[string]any) {
 	}
 	cfg.WebDAV.Password = generated
 	cfg.WebDAV.PasswordAuto = true
-	// 用户名同样补一个默认值：只有密码没有用户名一样连不上。
-	if strings.TrimSpace(cfg.WebDAV.Username) == "" {
-		cfg.WebDAV.Username = model.DefaultWebDAVUsername
-	}
 }
 
 // WebDAV 的默认值：整段关闭，只读，隐藏清单用内置那份。
@@ -224,9 +217,8 @@ func defaultWebDAV(cfg *model.Config, present func(string) bool) {
 	if !present("webdav.read_only") {
 		cfg.WebDAV.ReadOnly = true
 	}
-	// 用户名有默认值（clawbench），密码没有：密码只在开启共享时按需生成，
-	// 见 applyWebDAV。这里补用户名，免得挂载时还要先去查一个默认值。
-	if !present("webdav.username") && cfg.WebDAV.Username == "" {
-		cfg.WebDAV.Username = model.DefaultWebDAVUsername
-	}
+	// 用户名是固定的，不看 present、也不看文件里写了什么：旧版本允许改，
+	// 那些安装的 config.yaml 里可能还留着别的值，启动时统一覆盖掉。
+	cfg.WebDAV.Username = model.DefaultWebDAVUsername
+	// 密码没有默认值：只在开启共享时按需生成，见 applyWebDAV。
 }

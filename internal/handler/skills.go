@@ -2,13 +2,18 @@ package handler
 
 import (
 	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 	"time"
 
 	"clawbench/internal/middleware"
 	"clawbench/internal/model"
+	"clawbench/internal/platform"
 	"clawbench/internal/skill"
+	"clawbench/internal/store"
 )
 
 // skills.go exposes the cross-agent skill discovery state and a manual sync
@@ -33,12 +38,27 @@ type skillsListResponse struct {
 	// Disabled lists canonical skill names the user switched off. Like
 	// Enabled, it only affects automatic injection: an explicit "#name"
 	// reference still resolves them.
-	Disabled     []string          `json:"disabled"`
-	RefreshHours int               `json:"refresh_hours"`
-	LastError    string            `json:"last_error"`
-	LastSyncAt   int64             `json:"last_sync_at"`
-	Repos        []configSkillRepo `json:"repos"`
-	Skills       []skillInfoJSON   `json:"skills"`
+	Disabled     []string `json:"disabled"`
+	RefreshHours int      `json:"refresh_hours"`
+	LastError    string   `json:"last_error"`
+	LastSyncAt   int64    `json:"last_sync_at"`
+	// Repos are the GLOBAL git sources (visible to every project).
+	Repos []configSkillRepo `json:"repos"`
+	// ProjectRepos are the git sources scoped to the requesting project. They
+	// are reported separately because they only exist inside a project: the
+	// settings page shows them under their own heading, and a client without a
+	// project cookie never receives them.
+	ProjectRepos []configSkillRepo `json:"project_repos"`
+	// ProjectDirs are the user skill directories scoped to the requesting
+	// project (skills.project_dirs). Empty without a project cookie. Written
+	// through PUT /api/skills/project-dirs, like ProjectRepos.
+	ProjectDirs []string `json:"project_dirs,omitempty"`
+	// ProjectID / ProjectPath name the project the listing is scoped to.
+	// ProjectID is 0 when no project is selected or the path is not registered
+	// yet, which is what tells the UI to hide the per-project repo section.
+	ProjectID   int64           `json:"project_id,omitempty"`
+	ProjectPath string          `json:"project_path,omitempty"`
+	Skills      []skillInfoJSON `json:"skills"`
 	// Skipped lists directories that contain a SKILL.md but could not be
 	// loaded, so "I installed it and it is not in the list" has an answer.
 	Skipped []skippedSkillJSON `json:"skipped"`
@@ -150,6 +170,7 @@ func ServeSkills(w http.ResponseWriter, r *http.Request) {
 	// without one this is the global view (the endpoint is authenticated, but a
 	// client may not have selected a project yet).
 	projectPath := middleware.GetProjectFromCookie(r)
+	projectID, projectKnown := projectIDForPath(projectPath)
 
 	found := skill.Global().AllForProject(projectPath)
 	// The same source priority dedupe()/ResolveForProject use, so the row the
@@ -187,7 +208,14 @@ func ServeSkills(w http.ResponseWriter, r *http.Request) {
 		skipped = append(skipped, skippedSkillJSON{Path: s.Path, Reason: s.Reason})
 	}
 
-	writeJSON(w, http.StatusOK, skillsListResponse{
+	projectRepos := make([]configSkillRepo, 0, len(cfg.Skills.Repos))
+	var projectDirs []string
+	if projectKnown {
+		projectRepos = buildConfigSkillRepos(cfg.ProjectSkillRepos(projectID))
+		projectDirs = cfg.ProjectSkillDirs(projectID)
+	}
+
+	resp := skillsListResponse{
 		Enabled:           cfg.Skills.Enabled,
 		Dirs:              cfg.ResolveSkillsDirs(),
 		ProjectAutoInject: cfg.Skills.ProjectAutoInject,
@@ -195,10 +223,17 @@ func ServeSkills(w http.ResponseWriter, r *http.Request) {
 		RefreshHours:      cfg.Skills.RefreshHours,
 		LastError:         cfg.Skills.LastError,
 		LastSyncAt:        cfg.Skills.LastSyncAt,
-		Repos:             buildConfigSkills(cfg).Repos,
+		Repos:             buildConfigSkillRepos(cfg.GlobalSkillRepos()),
+		ProjectRepos:      projectRepos,
+		ProjectDirs:       projectDirs,
 		Skills:            skills,
 		Skipped:           skipped,
-	})
+	}
+	if projectKnown {
+		resp.ProjectID = projectID
+		resp.ProjectPath = projectPath
+	}
+	writeJSON(w, http.StatusOK, resp)
 }
 
 // skillsRefreshResponse is the payload of POST /api/skills/refresh.
@@ -219,12 +254,31 @@ func ServeSkillsRefresh(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Which repositories to pull. The default is the global ones: the settings
+	// page's global card must not pull — or report failures from — repos that
+	// belong to some other project. `scope=project` adds the requesting
+	// project's repos on top of the global ones.
+	var projectID int64
+	if r.URL.Query().Get("scope") == "project" {
+		projectPath, ok := requireProject(w, r)
+		if !ok {
+			return
+		}
+		id, err := store.ProjectIDForPath(projectPath)
+		if err != nil || id <= 0 {
+			writeLocalizedErrorf(w, r, http.StatusBadRequest, "InvalidRequest")
+			return
+		}
+		projectID = id
+	}
+
 	// Bound the wait so a slow remote cannot hold the request open forever.
-	// TriggerGitSync joins an in-flight pass rather than starting a second one.
+	// The trigger joins an in-flight pass of the same scope rather than
+	// starting a second concurrent one.
 	type outcome struct{ res skill.SyncResult }
 	ch := make(chan outcome, 1)
 	go func() {
-		ch <- outcome{res: skill.TriggerGitSync()}
+		ch <- outcome{res: skill.TriggerGitSyncScoped(projectID)}
 	}()
 
 	select {
@@ -281,21 +335,11 @@ func PersistSkillSyncState(res skill.SyncResult) error {
 
 	snapshot := model.ConfigInstance
 
-	repos := make([]any, 0, len(model.ConfigInstance.Skills.Repos))
-	for _, r := range model.ConfigInstance.Skills.Repos {
-		repos = append(repos, map[string]any{
-			jsonURL:       r.URL,
-			jsonSlug:      r.Slug,
-			"token":       r.Token,
-			jsonLastError: r.LastError,
-		})
-	}
-
 	patch := map[string]any{
 		"skills": map[string]any{
 			jsonLastError:  model.ConfigInstance.Skills.LastError,
 			"last_sync_at": model.ConfigInstance.Skills.LastSyncAt,
-			"repos":        repos,
+			"repos":        skillReposPatch(model.ConfigInstance.Skills.Repos),
 		},
 	}
 	if err := writeConfigYAML(patch); err != nil {
@@ -303,4 +347,306 @@ func PersistSkillSyncState(res skill.SyncResult) error {
 		return err
 	}
 	return nil
+}
+
+// skillReposPatch renders the repository list for a config.yaml write.
+//
+// Project scope must survive every write: a writer that dropped project_id
+// would silently turn every project repo into a global one.
+func skillReposPatch(repos []model.SkillRepo) []any {
+	out := make([]any, 0, len(repos))
+	for _, r := range repos {
+		entry := map[string]any{
+			jsonURL:       r.URL,
+			jsonSlug:      r.Slug,
+			"token":       r.Token,
+			jsonLastError: r.LastError,
+		}
+		if r.ProjectID > 0 {
+			entry["project_id"] = r.ProjectID
+		}
+		out = append(out, entry)
+	}
+	return out
+}
+
+// projectIDForPath resolves the project cookie's path to its stable id.
+//
+// ok is false when no project is selected or the path is not registered yet;
+// callers then fall back to the global view rather than failing the request.
+// It is read-only on purpose (ProjectIDByPath): a GET must not create rows.
+func projectIDForPath(projectPath string) (int64, bool) {
+	if projectPath == "" || !store.ReadDBReady() {
+		return 0, false
+	}
+	id, known, err := store.ProjectIDByPath(projectPath)
+	if err != nil || !known || id <= 0 {
+		return 0, false
+	}
+	return id, true
+}
+
+// skillsProjectReposRequest is the body of PUT /api/skills/project-repos.
+type skillsProjectReposRequest struct {
+	Repos []skillsProjectRepoInput `json:"repos"`
+}
+
+// skillsProjectRepoInput is one repo as SENT by the client. The token is
+// write-only: an empty value keeps the stored one.
+type skillsProjectRepoInput struct {
+	URL   string `json:"url"`
+	Slug  string `json:"slug"`
+	Token string `json:"token"`
+}
+
+// skillsProjectReposResponse echoes the project's list after the write, so the
+// UI can render it without a second GET.
+type skillsProjectReposResponse struct {
+	OK    bool              `json:"ok"`
+	Repos []configSkillRepo `json:"repos"`
+}
+
+// ServeSkillsProjectRepos handles PUT /api/skills/project-repos: it replaces
+// the repository list of the REQUESTING project only.
+//
+// Scope comes from the project cookie, not from the payload — that is what
+// makes a wholesale replacement safe: the client can only ever rewrite its own
+// project's slice, while the global repos and every other project's repos are
+// kept as they are. The global list stays under PATCH /api/config
+// (skills.repos).
+//
+// No network IO: adding a repo only persists it; the client then calls
+// POST /api/skills/refresh?scope=project to clone it (the same two-step as the
+// global card, which persists first and syncs after).
+func ServeSkillsProjectRepos(w http.ResponseWriter, r *http.Request) {
+	if !requireMethod(w, r, http.MethodPut) {
+		return
+	}
+	projectPath, ok := requireProject(w, r)
+	if !ok {
+		return
+	}
+	// Registering on demand is deliberate: this is a write, and an
+	// unregistered path would otherwise make the feature silently unusable.
+	projectID, err := store.ProjectIDForPath(projectPath)
+	if err != nil || projectID <= 0 {
+		writeLocalizedErrorf(w, r, http.StatusBadRequest, "InvalidRequest")
+		return
+	}
+
+	var req skillsProjectReposRequest
+	if !decodeJSON(w, r, &req) {
+		return
+	}
+	if !validSkillRepoURLs(req.Repos) {
+		writeLocalizedErrorf(w, r, http.StatusBadRequest, "InvalidRequest")
+		return
+	}
+
+	configMutex.Lock()
+	defer configMutex.Unlock()
+
+	snapshot := model.ConfigInstance
+	merged := mergeProjectRepos(model.ConfigInstance.Skills.Repos, projectID, req.Repos)
+
+	model.ConfigInstance.Skills.Repos = merged
+	if err := writeConfigYAML(map[string]any{
+		"skills": map[string]any{"repos": skillReposPatch(merged)},
+	}); err != nil {
+		model.ConfigInstance = snapshot
+		writeLocalizedErrorf(w, r, http.StatusInternalServerError, "InternalError")
+		return
+	}
+
+	// No git IO here, but the scan result is stale: a removed repo's skills must
+	// disappear and a re-added one must appear without waiting for a restart.
+	skill.Global().Invalidate()
+	skill.Global().ScanAll()
+
+	writeJSON(w, http.StatusOK, skillsProjectReposResponse{
+		OK:    true,
+		Repos: buildConfigSkillRepos(model.ConfigInstance.ProjectSkillRepos(projectID)),
+	})
+}
+
+// skillsProjectDirsRequest is the body of PUT /api/skills/project-dirs.
+type skillsProjectDirsRequest struct {
+	Dirs []string `json:"dirs"`
+}
+
+// skillsProjectDirsResponse echoes the project's directory list after the
+// write, so the UI can render it without a second GET.
+type skillsProjectDirsResponse struct {
+	OK   bool     `json:"ok"`
+	Dirs []string `json:"dirs"`
+}
+
+// ServeSkillsProjectDirs handles PUT /api/skills/project-dirs: it replaces the
+// user skill directories of the REQUESTING project only.
+//
+// Same shape as ServeSkillsProjectRepos: scope comes from the project cookie,
+// so a wholesale replacement can only ever rewrite this project's slice — the
+// global list (skills.dirs) and every other project's directories are kept.
+//
+// A relative entry is resolved against the requesting PROJECT's root (not the
+// server's CWD, not rejected): the settings field reads "directory", and the
+// natural reading of a bare name is "inside this project". normalizeSkillDir
+// owns the rule.
+func ServeSkillsProjectDirs(w http.ResponseWriter, r *http.Request) {
+	if !requireMethod(w, r, http.MethodPut) {
+		return
+	}
+	projectPath, ok := requireProject(w, r)
+	if !ok {
+		return
+	}
+	projectID, err := store.ProjectIDForPath(projectPath)
+	if err != nil || projectID <= 0 {
+		writeLocalizedErrorf(w, r, http.StatusBadRequest, "InvalidRequest")
+		return
+	}
+
+	var req skillsProjectDirsRequest
+	if !decodeJSON(w, r, &req) {
+		return
+	}
+	// Normalize (relative → project-rooted) and validate in one pass, before
+	// anything touches config: a directory that does not exist would otherwise
+	// scan as empty forever and look like a silent no-op.
+	dirs := make([]string, 0, len(req.Dirs))
+	for _, d := range req.Dirs {
+		norm := normalizeSkillDir(d, projectPath)
+		if norm == "" {
+			writeLocalizedErrorf(w, r, http.StatusBadRequest, "SkillDirEmpty")
+			return
+		}
+		if info, statErr := os.Stat(norm); statErr != nil || !info.IsDir() {
+			writeLocalizedErrorf(w, r, http.StatusBadRequest, "SkillDirNotDirectory",
+				map[string]any{i18nParamPath: norm})
+			return
+		}
+		dirs = append(dirs, norm)
+	}
+
+	configMutex.Lock()
+	defer configMutex.Unlock()
+
+	snapshot := model.ConfigInstance
+	merged := mergeProjectDirs(model.ConfigInstance.Skills.ProjectDirs, projectID, dirs)
+
+	model.ConfigInstance.Skills.ProjectDirs = merged
+	if err := writeConfigYAML(map[string]any{
+		"skills": map[string]any{"project_dirs": merged},
+	}); err != nil {
+		model.ConfigInstance = snapshot
+		writeLocalizedErrorf(w, r, http.StatusInternalServerError, "InternalError")
+		return
+	}
+
+	// A removed directory's skills must disappear and an added one must appear
+	// without waiting for a restart. Project scans are stamp-validated, so the
+	// rescan also drops this project's cached view.
+	skill.Global().Invalidate()
+	skill.Global().ScanAll()
+
+	writeJSON(w, http.StatusOK, skillsProjectDirsResponse{
+		OK:   true,
+		Dirs: model.ConfigInstance.ProjectSkillDirs(projectID),
+	})
+}
+
+// normalizeSkillDir turns one directory entry into an absolute path. An
+// absolute entry is canonicalized as-is; a RELATIVE one is resolved against
+// base (the requesting project's root) — the natural reading of a bare name in
+// the per-project settings is "inside this project", not the server's CWD.
+// Returns "" for a blank entry.
+func normalizeSkillDir(d, base string) string {
+	if d == "" {
+		return ""
+	}
+	if filepath.IsAbs(d) {
+		return model.NormalizeProjectPath(d)
+	}
+	if base == "" {
+		if home := platform.UserHomeDir(); home != "" {
+			base = home
+		}
+	}
+	return model.NormalizeProjectPath(filepath.Join(base, d))
+}
+
+// mergeProjectDirs returns all project-scoped directories with projectID's
+// slice replaced by dirs. Blank entries are dropped; global directories are
+// not part of this list at all.
+func mergeProjectDirs(all []model.SkillDir, projectID int64, dirs []string) []model.SkillDir {
+	merged := make([]model.SkillDir, 0, len(all)+len(dirs))
+	for _, d := range all {
+		if d.ProjectID != projectID {
+			merged = append(merged, d)
+		}
+	}
+	for _, d := range dirs {
+		if d == "" {
+			continue
+		}
+		merged = append(merged, model.SkillDir{Path: d, ProjectID: projectID})
+	}
+	return merged
+}
+
+// validSkillRepoURLs applies the same rule as the global list (PATCH
+// /api/config, skills.repos): a malformed value must not reach `git clone`.
+// Empty entries are allowed — mergeProjectRepos drops them, matching the
+// global parser.
+func validSkillRepoURLs(repos []skillsProjectRepoInput) bool {
+	for _, in := range repos {
+		u := strings.TrimSpace(in.URL)
+		if u == "" {
+			continue
+		}
+		if _, err := url.ParseRequestURI(u); err != nil {
+			return false
+		}
+	}
+	return true
+}
+
+// mergeProjectRepos returns all repos with projectID's slice replaced by req.
+//
+// Tokens are write-only, so an entry without one inherits the token stored for
+// the same URL in THIS project (see parseSkillRepos for the rationale).
+func mergeProjectRepos(all []model.SkillRepo, projectID int64, req []skillsProjectRepoInput) []model.SkillRepo {
+	existing := make(map[string]model.SkillRepo, len(req))
+	for _, repo := range all {
+		if repo.ProjectID == projectID {
+			existing[repo.URL] = repo
+		}
+	}
+	merged := make([]model.SkillRepo, 0, len(all)+len(req))
+	for _, repo := range all {
+		if repo.ProjectID != projectID {
+			merged = append(merged, repo)
+		}
+	}
+	for _, in := range req {
+		u := strings.TrimSpace(in.URL)
+		if u == "" {
+			continue
+		}
+		slug := strings.TrimSpace(in.Slug)
+		if slug == "" {
+			slug = model.SkillSlug(u)
+		}
+		token := in.Token
+		if token == "" {
+			token = existing[u].Token
+		}
+		merged = append(merged, model.SkillRepo{
+			URL:       u,
+			Slug:      slug,
+			Token:     token,
+			ProjectID: projectID,
+		})
+	}
+	return merged
 }

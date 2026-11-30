@@ -95,6 +95,8 @@ const chatCollapsed = ref(false)
 let initialized = false
 let sideEffects: ((tab: DockTabId) => void) | null = null
 let setActiveTab: ((tab: DockTabId) => void) | null = null
+/** Host-registered extra left-column ids (runtime apps) — see registerWideScreenCallbacks. */
+let isKnownTab: ((tab: string) => boolean) | null = null
 
 // Listener handles kept so re-init (test reset) can remove old listeners
 // instead of accumulating duplicates on window / matchMedia.
@@ -239,9 +241,23 @@ export function isChatPanelVisible(state: {
   return !state.chatCollapsed
 }
 
-export function registerWideScreenCallbacks(opts: { sideEffects?: (tab: DockTabId) => void; setActiveTab?: (tab: DockTabId) => void }) {
+export function registerWideScreenCallbacks(opts: {
+  sideEffects?: (tab: DockTabId) => void
+  setActiveTab?: (tab: DockTabId) => void
+  /**
+   * Extra left-column ids the host renders but this module cannot know about.
+   *
+   * The wide dock draws two sources in one column: the compile-time plugin tabs
+   * (`isDockTabId`) and the runtime-installed apps (`app:<id>`, see
+   * useHostApps). Only the first set is installed here, so without this hook a
+   * click on an app entry reached `switchLeftTab` and was rejected as an unknown
+   * tab — the entry looked dead. The host owns the second set, so it answers.
+   */
+  isKnownTab?: (tab: string) => boolean
+}) {
   sideEffects = opts.sideEffects ?? null
   setActiveTab = opts.setActiveTab ?? null
+  isKnownTab = opts.isKnownTab ?? null
 }
 
 /**
@@ -250,9 +266,9 @@ export function registerWideScreenCallbacks(opts: { sideEffects?: (tab: DockTabI
  *
  * Does NOT touch `leftCollapsed`. It used to expand the column unconditionally,
  * which broke "the user hid the column": restoring a tab programmatically (cold
- * start, project switch) ran through here and un-hid it. Callers that represent
- * a user switching tabs must expand explicitly — see `switchTab`'s wide branch
- * and `handleWideDockTabClick`.
+ * start, project switch) ran through here and un-hid it. The ONE user-navigation
+ * path (`switchTab`'s wide branch) expands explicitly; a dock click goes through
+ * it rather than calling this function directly.
  *
  * Does not persist: the tab is remembered per project via the panel-state
  * registry, driven from App.vue's watcher on the active panel tab.
@@ -260,13 +276,13 @@ export function registerWideScreenCallbacks(opts: { sideEffects?: (tab: DockTabI
  * Rejects unknown tabs loudly: a tab that the dock renders but that is not in
  * DOCK_TABS would otherwise be a silently dead button (the original forge bug
  * — click did nothing, with no state change, error or log). The id set is the
- * one the plugin runtime installed, i.e. the same set the dock renders from, so
- * this should be unreachable in practice; the log exists to make any future
- * divergence visible on the first click instead of being reported as "nothing
- * happens".
+ * one the plugin runtime installed plus whatever the host registered through
+ * `isKnownTab` (runtime apps), i.e. the same set the dock renders from; the log
+ * exists to make any future divergence visible on the first click instead of
+ * being reported as "nothing happens".
  */
 export function switchLeftTab(tab: string) {
-  if (!isDockTabId(tab)) {
+  if (!isDockTabId(tab) && !isKnownTab?.(tab)) {
     appLog.w(TAG, `switchLeftTab ignored unknown tab "${tab}" — is it missing from DOCK_TABS?`)
     return
   }
@@ -348,6 +364,7 @@ export function resetWideScreenState() {
   chatCollapsed.value = false
   sideEffects = null
   setActiveTab = null
+  isKnownTab = null
 }
 
 /** Test hooks — do not use in production code. */

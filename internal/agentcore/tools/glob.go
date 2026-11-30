@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strings"
 
+	"clawbench/internal/gitignore"
 	"clawbench/internal/symwalk"
 )
 
@@ -89,9 +90,10 @@ func (GlobTool) Run(env Env, raw json.RawMessage) Result {
 	base := globWalkBase(env, absRoot, pattern)
 
 	var matches []string
+	ignore := ignoreMatcher(base)
 	outcome := symwalk.Walk(context.Background(), base, env.walkOptions(absRoot),
 		func(e symwalk.Entry) symwalk.Result {
-			return collectGlobMatch(pattern, absRoot, e, &matches)
+			return collectGlobMatch(pattern, absRoot, ignore, e, &matches)
 		})
 	if outcome.RootError != nil {
 		return Result{Text: fmt.Sprintf("cannot list files: %v", outcome.RootError), IsError: true}
@@ -142,11 +144,11 @@ func globWalkBase(env Env, absRoot, pattern string) string {
 // collectGlobMatch is the walk visitor: it appends path's display form to matches
 // when the pattern matches, and stops the walk once the result cap is reached.
 //
-// Directories are pruned before any matching, so globSkipDirs never contributes
-// its own paths. Symlinks are followed (see symwalk), which is what makes a file
-// behind a linked-in directory reachable by pattern instead of invisible here
-// while the file manager shows it.
-func collectGlobMatch(pattern, absRoot string, e symwalk.Entry, matches *[]string) symwalk.Result {
+// Directories are pruned before any matching, so neither globSkipDirs nor the
+// .gitignore rules contribute their own paths. Symlinks are followed (see
+// symwalk), which is what makes a file behind a linked-in directory reachable by
+// pattern instead of invisible here while the file manager shows it.
+func collectGlobMatch(pattern, absRoot string, ignore *gitignore.Matcher, e symwalk.Entry, matches *[]string) symwalk.Result {
 	if e.Blocked {
 		// A directory the turn is not allowed to enter: listing it would invite a
 		// read of a path that read itself refuses.
@@ -156,6 +158,12 @@ func collectGlobMatch(pattern, absRoot string, e symwalk.Entry, matches *[]strin
 		if globSkipDirs[e.Name] {
 			return symwalk.SkipDir
 		}
+		if skipIgnored(ignore, e) {
+			return symwalk.SkipDir
+		}
+		return symwalk.Continue
+	}
+	if skipIgnored(ignore, e) {
 		return symwalk.Continue
 	}
 	display, ok := globDisplayPath(pattern, absRoot, e.Path)

@@ -643,7 +643,7 @@ func TestNew_CompletesNamespaceBaseURL(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := a.(*anthropicClient).url; got != "https://api.minimax.cn/anthropic/v1/messages" {
+	if got := a.(*retryClient).inner.(*anthropicClient).url; got != "https://api.minimax.cn/anthropic/v1/messages" {
 		t.Fatalf("anthropic client posts to %q", got)
 	}
 
@@ -651,7 +651,7 @@ func TestNew_CompletesNamespaceBaseURL(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := o.(*openAIClient).url; got != "https://gateway.example.com/openai/v1/chat/completions" {
+	if got := o.(*retryClient).inner.(*openAIClient).url; got != "https://gateway.example.com/openai/v1/chat/completions" {
 		t.Fatalf("openai client posts to %q", got)
 	}
 }
@@ -668,7 +668,7 @@ func TestOpenAI_ToolDeclarationsUseWireKeys(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	body, err := c.(*openAIClient).buildBody(Request{
+	body, err := c.(*retryClient).inner.(*openAIClient).buildBody(Request{
 		Messages: []Message{TextMessage(RoleUser, "hi")},
 		Tools: []ToolSpec{{
 			Name:        "read",

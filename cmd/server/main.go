@@ -1278,11 +1278,6 @@ func main() { //nolint:gocognit,gocyclo // complex startup orchestration
 		port = cliPort
 	}
 
-	// If port was overridden and DevPort was auto-calculated from the original port,
-	// recalculate DevPort to match the new port.
-	if port != cfg.Port && cfg.DevPort == cfg.Port+2 {
-		cfg.DevPort = port + 2
-	}
 	cfg.Port = port
 
 	// Set global port for cookie name scoping (multi-instance on same hostname)
@@ -1420,10 +1415,6 @@ func main() { //nolint:gocognit,gocyclo // complex startup orchestration
 		slog.String("roots", strings.Join(model.RootPaths, ", ")),
 		slog.Bool("auth_enabled", model.SessionToken != ""),
 	)
-	if cfg.DevPort > 0 {
-		slog.Info("dev HTTP listener enabled", slog.Int("port", cfg.DevPort))
-	}
-
 	// Initialize RAG indexer (needs final port number)
 	if rag.GlobalStore != nil {
 		rag.StartIndexer(cfg.RAG)
@@ -1786,21 +1777,19 @@ func main() { //nolint:gocognit,gocyclo // complex startup orchestration
 	// for one agent is visible to all of them. The handler owns the config
 	// mutex + YAML writer, so it persists the sync outcome.
 	skill.SetPersistSyncStateFn(handler.PersistSkillSyncState)
+	// Project-scoped skill repos are found by project id, so the skill package
+	// needs a path→id lookup. Injected here to keep that package free of the
+	// store dependency.
+	skill.SetProjectIDResolver(func(path string) (int64, bool) {
+		id, ok, err := store.ProjectIDByPath(path)
+		return id, ok && err == nil
+	})
 	skill.StartGitSyncWorker()
 
 	// Protocols is assigned below, once `scheme` is known: it must enable
 	// HTTP/1.1 explicitly (the WebSocket endpoints need http.Hijacker, which
 	// h2 lacks) alongside the h2 variant matching this deployment.
 	srv := &http.Server{Handler: mux}
-
-	// Optional localhost-only HTTP dev listener (for Vite dev proxy)
-	var devSrv *http.Server
-	if cfg.DevPort > 0 {
-		devSrv = &http.Server{
-			Addr:    fmt.Sprintf("127.0.0.1:%d", cfg.DevPort),
-			Handler: mux,
-		}
-	}
 
 	// Resolve TLS config and scheme before banner.
 	// This also logs the HTTP/TLS mode so those slog lines appear
@@ -1851,24 +1840,6 @@ func main() { //nolint:gocognit,gocyclo // complex startup orchestration
 	if scheme == schemeHTTPS {
 		redirect, mainLn = newRedirectMux(rawLn, port)
 		slog.Info("http→https redirect enabled on the same port", slog.Int("port", port))
-	}
-
-	// Start dev HTTP listener before banner (so its slog doesn't disrupt the banner)
-	var devLn net.Listener
-	if devSrv != nil {
-		devLn, err = (&net.ListenConfig{}).Listen(context.Background(), "tcp", devSrv.Addr)
-		if err != nil {
-			_ = mainLn.Close()
-			slog.Error("failed to listen on dev port", slog.String("addr", devSrv.Addr), slog.String("err", err.Error()))
-			os.Exit(1)
-		}
-		if scheme == schemeHTTPS {
-			go func() {
-				if err := devSrv.Serve(devLn); err != nil && err != http.ErrServerClosed {
-					slog.Error("dev listener failed", slog.String("err", err.Error()))
-				}
-			}()
-		}
 	}
 
 	// --- Print startup banner (MUST be the last output before HTTP server starts) ---
@@ -2040,12 +2011,6 @@ func main() { //nolint:gocognit,gocyclo // complex startup orchestration
 				slog.Warn("redirect mux close failed", slog.String("err", err.Error()))
 			}
 		}
-		if devSrv != nil {
-			if err := devSrv.Shutdown(shutdownCtx); err != nil {
-				slog.Error("dev listener shutdown error", slog.String("err", err.Error()))
-			}
-		}
-
 		// 5. Cancel any remaining in-flight prompts so their executors exit the
 		//    event loop and run Finalize (streaming=0). Do this AFTER the HTTP
 		//    drain so no new prompt can start while we reap.

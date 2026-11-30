@@ -53,6 +53,15 @@ export interface RepoRow {
   last_error?: string
 }
 
+/**
+ * One row of the skill-directory list: the path plus its scope. `projectOnly`
+ * true means the entry lives in `skills.project_dirs` (this project only);
+ * false means it is a global entry in `skills.dirs`.
+ */
+export interface SkillDirRow {
+  dir: string
+  projectOnly: boolean
+}
 // ── Module-level singleton ──
 //
 // The skills page renders the settings card and the discovered-skills card as
@@ -74,7 +83,24 @@ const projectAutoInject = ref(false)
 /** Canonical names the user switched off (automatic injection only). */
 const disabled = ref<string[]>([])
 const dirs = ref<string[]>([])
+/**
+ * Skill directories scoped to the CURRENT project. Kept apart from `dirs` for
+ * the same reason as `projectRepos`: they are written through their own
+ * endpoint (which scopes by the project cookie) and mean nothing without a
+ * project.
+ */
+const projectDirs = ref<string[]>([])
+/** Global git sources: visible to every project. */
 const repos = ref<RepoRow[]>([])
+/**
+ * Git sources scoped to the CURRENT project. Kept apart from `repos` because
+ * they are written through their own endpoint (which scopes by project cookie)
+ * and are meaningless without a selected project.
+ */
+const projectRepos = ref<RepoRow[]>([])
+/** Id of the project the response is scoped to; 0 = no project selected. */
+const projectID = ref(0)
+const projectPath = ref('')
 const skills = ref<SkillRow[]>([])
 const skipped = ref<SkippedRow[]>([])
 const lastSyncAt = ref(0)
@@ -82,8 +108,14 @@ const refreshing = ref(false)
 // Pure-local rescan (no git IO) — separate from `refreshing` so the two buttons
 // in the two cards spin independently.
 const rescanning = ref(false)
+// Per-project sync. Separate from `refreshing` so the global card's button does
+// not spin while a project sync runs (and vice versa).
+const projectRefreshing = ref(false)
 // Sync (the button lives in the git-repos card, so its error belongs there).
 const syncError = ref('')
+// Project sync errors stay in the project section: a failure on one project's
+// remote must not appear under the global list.
+const projectSyncError = ref('')
 const loaded = ref(false)
 
 // Per-card error state. These used to be one shared `error` ref, but the cards
@@ -93,6 +125,10 @@ const dirsError = ref('')
 const reposError = ref('')
 const dirsSaving = ref(false)
 const reposSaving = ref(false)
+const projectReposError = ref('')
+const projectReposSaving = ref(false)
+const projectDirsError = ref('')
+const projectDirsSaving = ref(false)
 /** When the list was last loaded, for the `#` menu's staleness check. */
 let loadedAt = 0
 /**
@@ -159,7 +195,11 @@ export async function loadSkills(enabledFallback: boolean): Promise<void> {
     projectAutoInject.value = data?.project_auto_inject === true
     disabled.value = Array.isArray(data?.disabled) ? data.disabled.map(String) : []
     dirs.value = Array.isArray(data?.dirs) ? data.dirs : []
+    projectDirs.value = Array.isArray(data?.project_dirs) ? data.project_dirs : []
     repos.value = Array.isArray(data?.repos) ? data.repos : []
+    projectRepos.value = Array.isArray(data?.project_repos) ? data.project_repos : []
+    projectID.value = Number(data?.project_id) || 0
+    projectPath.value = typeof data?.project_path === 'string' ? data.project_path : ''
     skills.value = Array.isArray(data?.skills) ? data.skills : []
     skipped.value = Array.isArray(data?.skipped) ? data.skipped : []
     lastSyncAt.value = Number(data?.last_sync_at) || 0
@@ -205,14 +245,23 @@ export function isSkillInjected(name: string): boolean {
   return !disabled.value.includes(canonicalSkillName(name))
 }
 
-/** Force a git sync, then reload. Per-repo failures surface as `last_error`. */
-export async function refreshSkills(): Promise<void> {
-  refreshing.value = true
-  syncError.value = ''
+/**
+ * Force a git sync, then reload. Per-repo failures surface as `last_error`.
+ *
+ * `scope: 'project'` adds the current project's repos to the pass; without it
+ * only the global repos are pulled (the global card must not report failures
+ * from repos that belong to some project).
+ */
+export async function refreshSkills(scope?: 'project'): Promise<void> {
+  const spinner = scope === 'project' ? projectRefreshing : refreshing
+  const errorRef = scope === 'project' ? projectSyncError : syncError
+  spinner.value = true
+  errorRef.value = ''
   try {
-    const res = await fetch('/api/skills/refresh', { method: 'POST' })
+    const url = scope === 'project' ? '/api/skills/refresh?scope=project' : '/api/skills/refresh'
+    const res = await fetch(url, { method: 'POST' })
     if (!res.ok) {
-      syncError.value = `HTTP ${res.status}`
+      errorRef.value = `HTTP ${res.status}`
       return
     }
     const data = await res.json().catch(() => null)
@@ -221,12 +270,78 @@ export async function refreshSkills(): Promise<void> {
     // it so the user can tell a partial sync from a clean one.
     const errs = data?.errors && typeof data.errors === 'object' ? Object.values(data.errors) : []
     if (errs.length > 0) {
-      syncError.value = errs.map(String).join('; ')
+      errorRef.value = errs.map(String).join('; ')
     }
   } catch (err) {
-    syncError.value = err instanceof Error ? err.message : String(err)
+    errorRef.value = err instanceof Error ? err.message : String(err)
   } finally {
-    refreshing.value = false
+    spinner.value = false
+  }
+}
+
+/**
+ * Replace the CURRENT project's repository list.
+ *
+ * The endpoint scopes by the project cookie, so a wholesale replacement can
+ * only ever rewrite this project's slice — global repos and other projects'
+ * repos are untouched. Tokens are write-only, so an empty one keeps the stored
+ * value (the server matches it by URL within the same project).
+ */
+export async function saveProjectRepos(next: RepoRow[], tokens: Record<number, string>): Promise<boolean> {
+  projectReposSaving.value = true
+  projectReposError.value = ''
+  try {
+    const payload = next.map((r, idx) => ({
+      url: r.url,
+      slug: r.slug,
+      token: tokens[idx] || '',
+    }))
+    const res = await fetch('/api/skills/project-repos', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ repos: payload }),
+    })
+    if (!res.ok) {
+      const body = await res.json().catch(() => null)
+      throw new Error(body?.error || `HTTP ${res.status}`)
+    }
+    // The caller reloads the shared state (see SkillsReposSetting): reloading
+    // here would need `enabledFallback`, which only the component knows.
+    return true
+  } catch (err) {
+    projectReposError.value = err instanceof Error ? err.message : String(err)
+    return false
+  } finally {
+    projectReposSaving.value = false
+  }
+}
+
+/**
+ * Replace the CURRENT project's skill directory list.
+ *
+ * Mirrors saveProjectRepos: the endpoint scopes by the project cookie, so a
+ * wholesale replacement can only ever rewrite this project's entries. Paths are
+ * validated server-side (absolute, non-blank).
+ */
+export async function saveProjectDirs(next: string[]): Promise<boolean> {
+  projectDirsSaving.value = true
+  projectDirsError.value = ''
+  try {
+    const res = await fetch('/api/skills/project-dirs', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ dirs: next }),
+    })
+    if (!res.ok) {
+      const body = await res.json().catch(() => null)
+      throw new Error(body?.error || `HTTP ${res.status}`)
+    }
+    return true
+  } catch (err) {
+    projectDirsError.value = err instanceof Error ? err.message : String(err)
+    return false
+  } finally {
+    projectDirsSaving.value = false
   }
 }
 
@@ -264,6 +379,12 @@ export async function rescanSkills(enabledFallback: boolean): Promise<void> {
 export function resetSkillsCache(): void {
   skills.value = []
   skipped.value = []
+  // Project scope travels with the listing: a stale project id would make the
+  // settings card offer to write the PREVIOUS project's repos or dirs.
+  projectRepos.value = []
+  projectDirs.value = []
+  projectID.value = 0
+  projectPath.value = ''
   loaded.value = false
   loadedAt = 0
 }
@@ -362,17 +483,27 @@ export function useSkillsState() {
     projectAutoInject,
     disabled,
     dirs,
+    projectDirs,
     repos,
+    projectRepos,
+    projectID,
+    projectPath,
     skills,
     skipped,
     lastSyncAt,
     refreshing,
+    projectRefreshing,
     rescanning,
     syncError,
+    projectSyncError,
     dirsError,
     reposError,
     dirsSaving,
     reposSaving,
+    projectReposError,
+    projectReposSaving,
+    projectDirsError,
+    projectDirsSaving,
     loaded,
     resetSkillsCache,
     skillCount: computed(() => skills.value.length),

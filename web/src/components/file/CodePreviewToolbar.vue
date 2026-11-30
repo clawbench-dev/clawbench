@@ -36,6 +36,24 @@
       <Eye :size="12" />
       <span class="action-label">{{ isRenderedView ? t('file.codePreview.sourceView') : t('file.codePreview.renderedView') }}</span>
     </button>
+    <!-- Element inspect mode (rendered HTML only): hover to outline, click to
+         quote the element. Sits beside the render toggle because it only means
+         anything while the rendered page is showing. -->
+    <button
+      v-if="showInspectToggle"
+      class="code-preview-btn"
+      :class="{ active: isInspecting }"
+      :aria-pressed="isInspecting"
+      :title="t('file.header.inspectElement')"
+      :aria-label="t('file.header.inspectElement')"
+      :data-tooltip="t('file.header.inspectElement')"
+      @pointerenter="showTooltip($event, t('file.header.inspectElement'))"
+      @pointerleave="hideTooltip()"
+      @click="$emit('toggle-inspect')"
+    >
+      <ScanSearch :size="12" />
+      <span class="action-label">{{ t('file.header.inspectElement') }}</span>
+    </button>
     <!-- Viewer Tools: Find, Wrap, Line Numbers, Refresh (code-slice view only) -->
     <button
       v-if="showTextTools && !isRenderedView"
@@ -196,7 +214,7 @@
 <script setup lang="ts">
 import { ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { ExternalLink, Eye, Folder, Hash, Link, Maximize2, MessageSquare, RefreshCw, Search, TextWrap } from 'lucide-vue-next'
+import { ExternalLink, Eye, Folder, Hash, Link, Maximize2, MessageSquare, RefreshCw, ScanSearch, Search, TextWrap } from 'lucide-vue-next'
 import CopyButton from '@/components/common/CopyButton.vue'
 import ActionBar from '@/components/common/ActionBar.vue'
 
@@ -211,6 +229,9 @@ withDefaults(defineProps<{
   showTextTools?: boolean
   showRenderToggle?: boolean
   isRenderedView?: boolean
+  /** Element inspect toggle (rendered HTML only). */
+  showInspectToggle?: boolean
+  isInspecting?: boolean
   isDirView?: boolean
   isImageTarget?: boolean
   /** The open control's tooltip becomes "view details / download". */
@@ -232,6 +253,8 @@ withDefaults(defineProps<{
   showTextTools: false,
   showRenderToggle: false,
   isRenderedView: false,
+  showInspectToggle: false,
+  isInspecting: false,
   isDirView: false,
   isImageTarget: false,
   tooLarge: false,
@@ -247,6 +270,7 @@ withDefaults(defineProps<{
 
 defineEmits<{
   (e: 'toggle-render-view'): void
+  (e: 'toggle-inspect'): void
   (e: 'toggle-search'): void
   (e: 'toggle-word-wrap'): void
   (e: 'toggle-line-numbers'): void

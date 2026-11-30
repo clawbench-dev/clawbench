@@ -182,7 +182,7 @@
                       @set-as-background="handleSetAsBackground"
                       @open-search="openFileSearch"
                     />
-                    <div v-else class="view-panel-empty" :class="{ 'has-recent': recentFileEntries.length }">
+                    <div v-else class="view-panel-empty" :class="{ 'has-recent': viewEmptyTab === 'recent' ? recentFileEntries.length : favoriteEntryList.length }">
                       <!-- Same one-row header as every other tab: the section
                            glyph lives in this header, then the title, with the
                            window controls overlaid at the right. Without it the
@@ -190,53 +190,114 @@
                            bottom border. -->
                       <div class="view-empty-header">
                         <FileText :size="14" class="panel-header-icon" />
-                        <span class="view-empty-header-title">{{ t('appHeader.recentFiles') }}</span>
+                        <div class="view-empty-tabs" role="tablist">
+                          <button
+                            type="button"
+                            role="tab"
+                            class="view-empty-tab"
+                            :class="{ active: viewEmptyTab === 'recent' }"
+                            :aria-selected="viewEmptyTab === 'recent'"
+                            data-role="view-tab-recent"
+                            @click="viewEmptyTab = 'recent'"
+                          >
+                            <Clock :size="13" />
+                            <span>{{ t('appHeader.tabRecent') }}</span>
+                          </button>
+                          <button
+                            type="button"
+                            role="tab"
+                            class="view-empty-tab"
+                            :class="{ active: viewEmptyTab === 'favorites' }"
+                            :aria-selected="viewEmptyTab === 'favorites'"
+                            data-role="view-tab-favorites"
+                            @click="switchViewEmptyTab('favorites')"
+                          >
+                            <Star :size="13" />
+                            <span>{{ t('appHeader.tabFavorites') }}</span>
+                          </button>
+                        </div>
                       </div>
                       <div class="view-empty-body">
-                      <template v-if="recentFileEntries.length">
-                        <div class="view-empty-recent">
-                          <div class="view-empty-recent-list">
-                            <div
-                              v-for="entry in recentFileEntries"
-                              :key="entry.path"
-                              class="view-empty-recent-item"
-                              @click="handleAppHeaderRecentFileSelect(entry.path)"
-                            >
-                              <FileIcon :path="entry.path" :size="16" />
-                              <div class="view-empty-recent-text">
-                                <span class="view-empty-recent-name">{{ baseName(entry.path) }}</span>
-                                <span class="view-empty-recent-dir">{{ dirName(entry.path) }}</span>
-                              </div>
-                              <button
-                                class="view-empty-recent-remove"
-                                type="button"
-                                :title="t('appHeader.removeRecentFile')"
-                                :aria-label="t('appHeader.removeRecentFile')"
-                                @click.stop="removeRecentFile(entry.path)"
+                      <template v-if="viewEmptyTab === 'recent'">
+                        <template v-if="recentFileEntries.length">
+                          <div class="view-empty-recent">
+                            <div class="view-empty-recent-list">
+                              <div
+                                v-for="entry in recentFileEntries"
+                                :key="entry.path"
+                                class="view-empty-recent-item"
+                                @click="handleAppHeaderRecentFileSelect(entry.path)"
                               >
-                                <X :size="14" />
-                              </button>
+                                <FileIcon :path="entry.path" :size="16" />
+                                <div class="view-empty-recent-text">
+                                  <span class="view-empty-recent-name">{{ baseName(entry.path) }}</span>
+                                  <span class="view-empty-recent-dir">{{ dirName(entry.path) }}</span>
+                                </div>
+                                <button
+                                  class="view-empty-recent-remove"
+                                  type="button"
+                                  :title="t('appHeader.removeRecentFile')"
+                                  :aria-label="t('appHeader.removeRecentFile')"
+                                  @click.stop="removeRecentFile(entry.path)"
+                                >
+                                  <X :size="14" />
+                                </button>
+                              </div>
                             </div>
                           </div>
-                        </div>
-                        <button class="fbtn fbtn-primary view-empty-manager-btn" @click="switchTab('browse')">
-                          <FolderOpen :size="16" />
-                          <span>{{ t('nav.fileManager') }}</span>
-                        </button>
-                      </template>
-                      <EmptyState
-                        v-else
-                        :icon="FileText"
-                        :title="t('appHeader.noRecentFiles')"
-                        :desc="t('appHeader.noRecentFilesDesc')"
-                      >
-                        <template #action>
-                          <button class="fbtn fbtn-primary" @click="switchTab('browse')">
+                          <button class="fbtn fbtn-primary view-empty-manager-btn" @click="switchTab('browse')">
                             <FolderOpen :size="16" />
                             <span>{{ t('nav.fileManager') }}</span>
                           </button>
                         </template>
-                      </EmptyState>
+                        <EmptyState
+                          v-else
+                          :icon="FileText"
+                          :title="t('appHeader.noRecentFiles')"
+                          :desc="t('appHeader.noRecentFilesDesc')"
+                        >
+                          <template #action>
+                            <button class="fbtn fbtn-primary" @click="switchTab('browse')">
+                              <FolderOpen :size="16" />
+                              <span>{{ t('nav.fileManager') }}</span>
+                            </button>
+                          </template>
+                        </EmptyState>
+                      </template>
+                      <template v-else>
+                        <template v-if="favoriteEntryList.length">
+                          <div class="view-empty-recent">
+                            <div class="view-empty-recent-list">
+                              <FavoriteRow
+                                v-for="fav in favoriteEntryList"
+                                :key="fav.path"
+                                :path="fav.path"
+                                :type="fav.type"
+                                @go="openFavoriteFromRecent(fav)"
+                                @remove="removeFavoriteEntry(fav.path)"
+                              />
+                            </div>
+                          </div>
+                          <button class="fbtn fbtn-primary view-empty-manager-btn" @click="switchTab('browse')">
+                            <FolderOpen :size="16" />
+                            <span>{{ t('nav.fileManager') }}</span>
+                          </button>
+                        </template>
+                        <EmptyState
+                          v-else
+                          :icon="Star"
+                          :title="t('file.favorite.empty')"
+                          :desc="t('file.favorite.emptyHint')"
+                          data-role="view-favorites-empty"
+                        >
+                          <template #action>
+                            <button class="fbtn fbtn-primary" @click="switchTab('browse')">
+                              <FolderOpen :size="16" />
+                              <span>{{ t('nav.fileManager') }}</span>
+                            </button>
+                          </template>
+                        </EmptyState>
+                      </template>
                       </div>
                     </div>
                   </div>
@@ -489,8 +550,10 @@
           :composerMode="quoteQuestion.composerMode.value"
           :composerAttachment="quoteQuestion.composerAttachment.value"
           :expandRequest="quoteQuestion.expandRequest.value"
+          :context-label="quoteQuestion.inspectContext.value || ''"
           @add="onQuoteBarAdd"
           @send="onQuoteBarSend"
+          @select-parent="quoteQuestion.selectInspectParent()"
           @close="quoteQuestion.closeSheet()"
           @pin="quoteQuestion.pinBar()"
           @unpin="quoteQuestion.unpinBar()"
@@ -574,14 +637,14 @@
                 variant="inline"
                 :active="activeTab === entry.tab"
                 :bad="hostAppBadReason(entry.app)"
-                @click="handleInlineOverflowClick(entry.tab)"
+                @click="activateDockTab(entry.tab)"
               />
               <DockTabButton
                 v-else
                 :tab="entry.tab"
                 variant="inline"
                 :active="activeTab === entry.tab"
-                @click="handleInlineOverflowClick(entry.tab)"
+                @click="activateDockTab(entry.tab)"
               />
             </template>
             <!-- Single remaining popup item shown directly (no overflow menu) -->
@@ -593,14 +656,14 @@
               variant="inline"
               :active="activeTab === singleDirectEntry.tab"
               :bad="hostAppBadReason(singleDirectEntry.app)"
-              @click="handleInlineOverflowClick(singleDirectEntry.tab)"
+              @click="activateDockTab(singleDirectEntry.tab)"
             />
             <DockTabButton
               v-else-if="singleDirectEntry"
               :tab="singleDirectEntry.tab"
               variant="inline"
               :active="activeTab === singleDirectEntry.tab"
-              @click="handleInlineOverflowClick(singleDirectEntry.tab)"
+              @click="activateDockTab(singleDirectEntry.tab)"
             />
             <!-- Overflow button (popup has >1 items) -->
             <div v-if="showOverflowButton" class="dock-overflow-wrapper">
@@ -688,7 +751,7 @@ import { maybePromptStartupUIScale } from '@/composables/useStartupUIScalePrompt
 import { readAppliedUIScale, UI_SCALE_EVENT } from '@/utils/uiScale'
 import { useAnimatedWallpaperParams } from '@/composables/useAnimatedWallpaperParams'
 import { applyFontConfig, ensureSelectedBundledFontsLoaded } from '@/utils/fontConfig'
-import { MessageSquare, FolderOpen, MoreHorizontal, Paperclip, FileText, X, PencilLine } from 'lucide-vue-next'
+import { MessageSquare, FolderOpen, MoreHorizontal, Paperclip, FileText, X, PencilLine, Star, Clock } from 'lucide-vue-next'
 import AppHeader from './components/common/AppHeader.vue'
 import TabPanel from './components/common/TabPanel.vue'
 import DockPanelHost from './components/dock/DockPanelHost.vue'
@@ -700,6 +763,8 @@ import Lightbox from './components/media/Lightbox.vue'
 import BlockLandscape from './components/common/BlockLandscape.vue'
 import ChatPanelContent from './components/chat/ChatPanelContent.vue'
 import FileManagerContent from './components/file/FileManagerContent.vue'
+import FavoriteRow from './components/file/FavoriteRow.vue'
+import { useFavorites } from './composables/useFavorites'
 import FileIcon from './components/common/FileIcon.vue'
 import { baseName, dirName } from '@/utils/path.ts'
 import AnimatedWallpaper from './components/AnimatedWallpaper.vue'
@@ -1063,8 +1128,10 @@ async function hotSwitchProject(newProjectPath: string, pendingSessionId?: strin
   // ── Phase 6: Background data loading — all independent, fully parallel, non-blocking ──
   // The app list is project-scoped and was cleared in Phase 3: fetch the NEW
   // project's list here, not only at startup, or the dock stays empty after a
-  // switch. Not awaited — a slow/failing fetch must not delay the landing.
-  void loadHostApps()
+  // switch. Not awaited here — a slow/failing fetch must not delay the landing —
+  // but `appList` is awaited right before the remembered panel is applied, which
+  // needs it to recognize a remembered runtime app.
+  const appList = loadHostApps()
   // Pass the cross-project target so identity resolves to the session the user
   // actually clicked. Without it, initSessionFromAPI() resolves the project's
   // remembered/most-recent session and Phase 7 then switches away from it —
@@ -1092,8 +1159,11 @@ async function hotSwitchProject(newProjectPath: string, pendingSessionId?: strin
   await restoreProjectWorkspace()
   if (isAppMode.value) syncToNative().catch(() => {})
 
-  // Apply this project's remembered panel. Ordering matters twice over:
+  // Apply this project's remembered panel. Ordering matters three times over:
   //   - after restore, so `currentFile` is already set (see above);
+  //   - after the app list, so a remembered runtime app (`app:<id>`) is still
+  //     recognizable — it was cleared in Phase 3, and an unknown app id would
+  //     fall back to 'browse' AND be written back as 'browse';
   //   - before releasePanelSwitch(), so the read sees THIS project's record and
   //     not anything the switching watchers might have written.
   // The write-back is explicit because the save watcher is still suppressed: it
@@ -1107,7 +1177,9 @@ async function hotSwitchProject(newProjectPath: string, pendingSessionId?: strin
   // panel under this one's key. The latest completed switch owns the landing
   // state, so this one stands down.
   if (store.state.projectRoot === resolvedProjectPath) {
-    applyProjectPanel(resolvedProjectPath)
+    await appList
+    // 等清单期间可能又完成了一次切换（见上面的重入守卫），重判一次再落地。
+    if (store.state.projectRoot === resolvedProjectPath) applyProjectPanel(resolvedProjectPath)
   }
   // Re-enable panel persistence before Phase 7: a pending navigation switches to
   // tasks or opens a session, and THAT landing panel is what the user should come
@@ -1264,15 +1336,19 @@ function handleHostAppTabClick(appId: string): void {
 }
 
 /**
- * 应用要求把一段文字放进聊天输入框。
+ * 应用要求把文字/图片放进聊天输入框。
  *
- * 走 `injectChatInput`：那条通道本来就是为"别处往输入框塞文字"准备的（早就写好了、
- * 一直没有调用方）。**只放进去、不发送**——发送是用户的动作。
+ * 走 `injectChatInput`：那条通道本来就是为"别处往输入框塞内容"准备的。
+ * **只放进去、不发送**——发送是用户的动作，附件也只是先挂到待发送区。
  */
-function onHostAppInjectChat(text: string): void {
-  if (!text) return
-  injectChatInput(text)
-  // 让用户看得见"文字进了输入框"：聊天面板可能不在前台，先把它亮出来。
+function onHostAppInjectChat(payload: { text?: string; files?: string[] } | null): void {
+  const text = typeof payload?.text === 'string' ? payload.text : ''
+  const files = Array.isArray(payload?.files)
+    ? payload.files.filter((f): f is string => typeof f === 'string' && f.length > 0)
+    : []
+  if (!text && files.length === 0) return
+  injectChatInput(text, files)
+  // 让用户看得见"内容进了输入框"：聊天面板可能不在前台，先把它亮出来。
   switchTab('chat')
 }
 
@@ -1309,17 +1385,26 @@ onUnmounted(() => {
 })
 
 function applyPanelTab(tab: string) {
-  if (isWideScreen.value) switchLeftTab(tab)
+  // 宽屏下运行期应用（`app:<id>`）不是编译期页签，resolvePanelTab 只认后者，
+  // 所以在进入 switchLeftTab 之前就承认它们：应用清单已加载完（调用方保证），
+  // 并且这个应用真的还挂在左栏上。
+  if (isWideScreen.value && (isDockTabId(tab) || hostAppByTabId(tab))) switchLeftTab(tab)
   else switchTab(tab)
 }
 
 function applyProjectPanel(root: string) {
-  const resolved = resolvePanelTab(
-    loadProjectPanel(root),
-    isWideScreen.value,
-    !!store.state.currentFile,
-    dockAvailability.value,
-  )
+  const remembered = loadProjectPanel(root)
+  // 记住的是运行期应用时直接还原它：resolvePanelTab 只认编译期页签，对它一律
+  // 回落 browse，而下面会把结果写回记录——重开项目就再也回不到该应用。应用已被
+  // 删/被收起（hostAppByTabId 已按收起过滤）才走回落。
+  const resolved = hostAppByTabId(remembered ?? '')
+    ? (remembered as string)
+    : resolvePanelTab(
+        remembered,
+        isWideScreen.value,
+        !!store.state.currentFile,
+        dockAvailability.value,
+      )
   // A remembered tab with no dock entry must fall back to the layout default,
   // not restore a panel nothing points at: it may have been hidden by the user,
   // switched off on the server, or become unavailable here.
@@ -3097,6 +3182,14 @@ async function initializeApp() {
   // Restore last browsed directory + last opened file (per-project), falling
   // back to the project root if the saved dir/file no longer exists.
   await restoreProjectWorkspace()
+  // The remembered panel may be a runtime app (`app:<id>`), and the app list is
+  // project-scoped data that startup used to fetch only after `isAuthenticated`
+  // flipped. Await it here instead — the call after the flip stays and joins
+  // this same request — because `applyProjectPanel` below needs it to recognize
+  // such an id. Without the list the id is unknown, the restore falls back to
+  // 'browse', and since the result is written back, the user's choice is gone
+  // for good rather than just for this start.
+  await loadHostApps()
   // Then restore the panel this project was last on. Done as state (not via a
   // component ref) because the app subtree is not mounted yet — isAuthenticated
   // only flips after this function resolves, so the dock/file manager do not
@@ -3396,6 +3489,36 @@ function handleToggleSort(field: string) {
     }
     setSetting('sortField', sortField.value)
     setSetting('sortDir', sortDir.value)
+}
+
+const { favorites: favoriteEntries, refresh: refreshFavorites, removeFavorite: removeFavoriteEntry } = useFavorites()
+/** Which of the two lists the empty view pane shows. */
+const viewEmptyTab = ref<'recent' | 'favorites'>('recent')
+
+function switchViewEmptyTab(tab: 'recent' | 'favorites'): void {
+  viewEmptyTab.value = tab
+  // Bookmarks are browser state; re-read when the tab is shown so a star made
+  // in the file manager (or another tab) is there immediately.
+  if (tab === 'favorites') refreshFavorites()
+}
+/** Newest first: the row the user just starred is the one they want on top. */
+const favoriteEntryList = computed(() => [...favoriteEntries.value].reverse())
+
+// Bookmarks live in browser storage, so a surface about to show them re-reads
+// once: starring in the file manager must be visible the moment the user
+// switches to this pane.
+watch(leftPanelActive, (tab) => {
+  if (tab === 'view') refreshFavorites()
+})
+
+/** A file bookmark opens in the viewer; a folder bookmark opens the manager on it. */
+async function openFavoriteFromRecent(fav: { path: string; type: 'file' | 'dir' }): Promise<void> {
+  if (fav.type === 'file') {
+    await handleAppHeaderRecentFileSelect(fav.path)
+    return
+  }
+  switchTab('browse')
+  await handleNavigateDir(fav.path)
 }
 
 async function handleNavigateDir(path: string) {
@@ -3785,9 +3908,25 @@ function dockTabTitle(tab: string) {
   return key ? t(key) : ''
 }
 
-function handleInlineOverflowClick(tab: string) {
-  // A plugin may contribute work beyond switching (terminal clears the pending
-  // directory request). Runs first: the panel reads that request on activation.
+/**
+ * The ONE thing a dock entry click does, on every layout.
+ *
+ * Both docks draw the same list, so a click on an entry must mean the same
+ * thing whether it came from the bottom bar or the wide column: run the
+ * plugin's click hook (terminal clears its pending directory request), then
+ * navigate through `switchTab` — the single entry point that applies the
+ * hidden / switched-off / unavailable / deleted-app guards, records the
+ * navigation origin and switches the layout.
+ *
+ * The wide dock used to call `switchLeftTab` directly, so none of that ran
+ * there: a runtime app was rejected as an unknown tab (dead button), and a
+ * plugin's click hook never fired. Layout-specific behaviour is the caller's
+ * job — today that is only "clicking the active entry collapses the wide
+ * column", which is about the layout, not about the tab.
+ */
+function activateDockTab(tab: string) {
+  // A plugin may contribute work beyond switching. Runs first: the panel reads
+  // that request on activation.
   runDockOnClick(tab, dockPanelHost, dockPanelExtras)
   switchTab(tab)
 }
@@ -3859,12 +3998,22 @@ registerWideScreenCallbacks({
     // Browse/tasks/chat "load on open" work now lives in their plugin.ts.
     dockLifecycle.enter(tab)
   },
+  // 宽栏里除了编译期页签还画着运行期装的应用（`app:<id>`）。它们不是插件，
+  // isDockTabId 为 false，不在这里登记的话 switchLeftTab 会把点击当成未知
+  // 页签丢掉——表现为"点应用没反应"。应用清单是 App.vue 的，所以由这里回答。
+  isKnownTab: (tab) => {
+    const appId = hostAppIdFromTabId(tab)
+    return !!appId && dockHostAppEntries.value.some((a) => a.id === appId)
+  },
 })
 
 // ── Wide-screen vertical dock helpers ──
 function handleWideDockTabClick(tab: string) {
   // Clicking the already-active tab toggles the left pane collapsed (VS Code-style).
-  // Clicking a different tab expands (if needed) and switches to it.
+  // Clicking a different tab switches to it. This collapse gesture is the ONLY
+  // layout-specific part: the switch itself goes through the same
+  // activateDockTab as the bottom dock, so guards, plugin click hooks and
+  // runtime apps behave identically in both layouts.
   if (tab === leftTab.value) {
     const collapsing = !leftCollapsed.value
     setLeftCollapsed(collapsing)
@@ -3875,8 +4024,7 @@ function handleWideDockTabClick(tab: string) {
   }
   // Clicking a dock item means the user intends to work in the left pane.
   setActivePane(PANE_LEFT)
-  setLeftCollapsed(false)
-  switchLeftTab(tab)
+  activateDockTab(tab)
 }
 
 // ── Drag file/dir onto the chat panel → show the panel-wide overlay and attach/upload ──
@@ -4123,9 +4271,16 @@ function onChatColDrop(e: DragEvent) {
   }
 }
 
+// 宽栏实际渲染的顺序：先插件页签，再运行期应用（与模板里的两个 v-for 一致）。
+// 指示器要按这条列表定位，否则切到应用时 indexOf 返回 -1、高亮跳回第一项。
+const wideDockTabIds = computed(() => [
+  ...visibleDockTabs.value,
+  ...dockHostAppEntries.value.map((a) => hostAppTabId(a.id)),
+])
+
 const wideDockActiveIndex = computed(() => {
   // The rendered dock IS the ordered list — no head/tail concatenation.
-  const i = visibleDockTabs.value.indexOf(leftTab.value)
+  const i = wideDockTabIds.value.indexOf(leftTab.value)
   return i >= 0 ? i : 0
 })
 const wideDockIndicatorStyle = computed(() => ({
@@ -4192,10 +4347,7 @@ function handleOverflowSelect(tab: string) {
     return
   }
   overflowMenuOpen.value = false
-  // Same contract as the inline row: the plugin may contribute work beyond
-  // switching, and it runs before the switch.
-  runDockOnClick(tab, dockPanelHost, dockPanelExtras)
-  switchTab(tab)
+  activateDockTab(tab)
 }
 
 // Close overflow menu on outside click
@@ -5053,7 +5205,76 @@ onUnmounted(() => {
 .view-panel-empty:not(.has-recent) .view-empty-body {
   align-items: center;
   justify-content: center;
+  gap: var(--space-6);
   padding: var(--space-8);
+}
+
+/* Two lists in one pane: 最近 / 收藏. Same rectangular page-tabs as the stats
+   panel (StatsTabHost): natural-width labels, a faint fill plus a bottom accent
+   line on the active one, and hover only on pointer devices. */
+.view-empty-header > .panel-header-icon {
+  margin-right: var(--space-3);
+}
+
+.view-empty-tabs {
+  display: flex;
+  align-items: stretch;
+  gap: 0;
+  height: 100%;
+  min-width: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+}
+
+.view-empty-tabs::-webkit-scrollbar {
+  display: none;
+}
+
+.view-empty-tab {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: calc(5 * var(--dp));
+  padding: 0 var(--space-7);
+  border: none;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: var(--font-size-md);
+  font-weight: var(--font-weight-medium);
+  white-space: nowrap;
+  cursor: pointer;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+  transition: background var(--duration-base), color var(--duration-base);
+}
+
+.view-empty-tab > svg {
+  flex-shrink: 0;
+}
+
+@media (hover: hover) {
+  .view-empty-tab:hover {
+    background: var(--bg-tertiary);
+    color: var(--text-primary);
+  }
+}
+
+.view-empty-tab.active {
+  color: var(--text-primary);
+  background: color-mix(in srgb, var(--text-primary) 8%, transparent);
+}
+
+.view-empty-tab.active::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: calc(2 * var(--dp));
+  background: var(--accent-color);
 }
 
 /* With recent files: list fills available space, manager button pinned to bottom */

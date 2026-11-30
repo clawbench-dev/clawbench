@@ -39,7 +39,6 @@ func TestApplyWebDAV(t *testing.T) {
 		"webdav": map[string]any{
 			"enabled":   true,
 			"root":      "/srv/share",
-			"username":  "dav",
 			"password":  "pw",
 			"read_only": false,
 			"hide":      []any{".env", "secrets"},
@@ -48,10 +47,19 @@ func TestApplyWebDAV(t *testing.T) {
 
 	assert.True(t, cfg.WebDAV.Enabled)
 	assert.Equal(t, "/srv/share", cfg.WebDAV.Root)
-	assert.Equal(t, "dav", cfg.WebDAV.Username)
 	assert.Equal(t, "pw", cfg.WebDAV.Password)
 	assert.False(t, cfg.WebDAV.ReadOnly)
 	assert.Equal(t, []string{".env", "secrets"}, cfg.WebDAV.Hide)
+}
+
+// 用户名是固定的：即使 patch 里带着（旧客户端、手改的 config.yaml），也一律
+// 覆盖成默认值。否则界面上写着 clawbench，挂载端却要填另一个。
+func TestApplyWebDAV_ForcesFixedUsername(t *testing.T) {
+	cfg := model.Config{WebDAV: model.WebDAVConfig{Username: "legacy-user"}}
+	applyWebDAV(&cfg, map[string]any{
+		"webdav": map[string]any{"username": "someone-else"},
+	})
+	assert.Equal(t, model.DefaultWebDAVUsername, cfg.WebDAV.Username)
 }
 
 // 相对路径必须被拒：它的落点取决于进程 CWD，换个启动方式就换了个目录。
@@ -70,23 +78,22 @@ func TestValidateWebDAV_AllowsEmptyRoot(t *testing.T) {
 	}))
 }
 
-// 只改用户名（密码已有值）是合法的：这里看不到已存的那一半。
-func TestValidateWebDAV_UsernameOnly(t *testing.T) {
-	assert.NoError(t, validateWebDAV(map[string]any{
-		"webdav": map[string]any{"username": "dav"},
-	}))
+// 用户名不可 PATCH：它不在 Fields 里，写进来会被 400 拒掉，而不是"保存成功
+// 但没生效"。
+func TestValidateWebDAV_UsernameIsNotPatchable(t *testing.T) {
+	assert.False(t, WebDAV.Fields["webdav.username"], "the username must not be a patchable field")
+	assert.False(t, Owns("webdav.username"), "nothing may claim ownership of webdav.username")
 }
 
-// 同一份 patch 里只给密码不给用户名 = 半套凭据，界面上会显示"已启用"却谁也
-// 进不来，必须在保存时拒绝。
-func TestValidateWebDAV_RejectsHalfCredentials(t *testing.T) {
-	assert.Error(t, validateWebDAV(map[string]any{
-		"webdav": map[string]any{"username": "dav", "password": ""},
-	}), "empty password with a username must be rejected")
-
-	assert.Error(t, validateWebDAV(map[string]any{
-		"webdav": map[string]any{"username": "", "password": "pw"},
-	}), "empty username with a password must be rejected")
+// 密码可以单独给（用户名固定，不需要配对）；空密码也合法——它表示"下次开启
+// 共享时生成一个"。
+func TestValidateWebDAV_PasswordOnly(t *testing.T) {
+	assert.NoError(t, validateWebDAV(map[string]any{
+		"webdav": map[string]any{"password": "pw"},
+	}))
+	assert.NoError(t, validateWebDAV(map[string]any{
+		"webdav": map[string]any{"password": ""},
+	}))
 }
 
 // 密码进 Basic 认证头，冒号和换行会破坏凭据解析。
@@ -118,7 +125,6 @@ func TestWebDAVFeature_DeclaresEveryField(t *testing.T) {
 	for _, path := range []string{
 		"webdav.enabled",
 		"webdav.root",
-		"webdav.username",
 		"webdav.password",
 		"webdav.read_only",
 		"webdav.hide",

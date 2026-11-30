@@ -271,7 +271,6 @@ var hotReloadFields = map[string]bool{
 	// serveConfigPatch), and listing it here would read as "the others need a
 	// restart".
 	"webdav.root":               true,
-	"webdav.username":           true,
 	"webdav.password":           true,
 	"webdav.read_only":          true,
 	"webdav.hide":               true,
@@ -427,6 +426,7 @@ type configResponse struct {
 	Tasks          configTasks          `json:"tasks"`
 	Share          configShare          `json:"share"`
 	KB             configKB             `json:"kb"`
+	WebDAV         configWebDAV         `json:"webdav"`
 	GitHistory     configGitHistory     `json:"git_history"`
 	UsageMeter     configUsageMeter     `json:"usage_meter"`
 	MCP            configMCP            `json:"mcp"`
@@ -877,6 +877,28 @@ type configKB struct {
 	EmbedBatchSize      int     `json:"embed_batch_size"`
 }
 
+// configWebDAV is the WebDAV share as sent to the client.
+//
+// Every field here is also the settings page's source of truth, including the
+// feature switch: the module's status row reads `webdav.enabled` from this
+// snapshot, so leaving the section out made an enabled share report 已停用
+// while the dock manager (which reads the server registry) showed it on.
+//
+// The password is returned in plaintext for the same reason as the STT / RAG /
+// MCP credentials: the endpoint is authenticated, config.yaml is 0600, and the
+// settings row needs the current value to show and edit it. `password_auto`
+// tells the page whether that value was generated (show it read-only, with a
+// copy button) or typed by the user (plain password input).
+type configWebDAV struct {
+	Enabled      bool     `json:"enabled"`
+	Root         string   `json:"root"`
+	Username     string   `json:"username"`
+	Password     string   `json:"password"`
+	PasswordAuto bool     `json:"password_auto"`
+	ReadOnly     bool     `json:"read_only"`
+	Hide         []string `json:"hide"`
+}
+
 // configGitHistory exposes the Git history page tuning.
 type configGitHistory struct {
 	PageSize int `json:"page_size"`
@@ -926,26 +948,37 @@ type configSkillRepo struct {
 }
 
 // buildConfigSkills renders the skills section of GET /api/config.
+//
+// Only GLOBAL repos are reported: /api/config is the project-independent
+// settings view, and a project's own repos are scoped by cookie through
+// GET /api/skills. Sending every project's repos here would show other
+// projects' configuration in the settings page.
 func buildConfigSkills(cfg model.Config) configSkills {
-	repos := make([]configSkillRepo, 0, len(cfg.Skills.Repos))
-	for _, r := range cfg.Skills.Repos {
-		repos = append(repos, configSkillRepo{
-			URL:       r.URL,
-			Slug:      r.Slug,
-			HasToken:  r.Token != "",
-			LastError: r.LastError,
-		})
-	}
 	return configSkills{
 		Enabled:           cfg.Skills.Enabled,
 		Dirs:              cfg.ResolveSkillsDirs(),
 		ProjectAutoInject: cfg.Skills.ProjectAutoInject,
 		Disabled:          cfg.Skills.Disabled,
 		RefreshHours:      cfg.Skills.RefreshHours,
-		Repos:             repos,
+		Repos:             buildConfigSkillRepos(cfg.GlobalSkillRepos()),
 		LastError:         cfg.Skills.LastError,
 		LastSyncAt:        cfg.Skills.LastSyncAt,
 	}
+}
+
+// buildConfigSkillRepos renders repos for the client. Tokens are never sent —
+// only whether one is stored.
+func buildConfigSkillRepos(repos []model.SkillRepo) []configSkillRepo {
+	out := make([]configSkillRepo, 0, len(repos))
+	for _, r := range repos {
+		out = append(out, configSkillRepo{
+			URL:       r.URL,
+			Slug:      r.Slug,
+			HasToken:  r.Token != "",
+			LastError: r.LastError,
+		})
+	}
+	return out
 }
 
 // configAppearance exposes the shared wallpaper resources to the settings panel.
@@ -1083,11 +1116,15 @@ func buildConfigForge(cfg model.Config) configForge {
 // parseSkillDirs converts the PATCH payload's skills.dirs array into a typed
 // list, dropping non-string and blank entries. A blank entry would otherwise
 // resolve to the scan root itself and treat a whole tree as skills.
+//
+// Every entry is absolute by the time it gets here: validatePatchValues rejects
+// a relative one before applyConfigPatch runs. Canonicalizing an absolute path
+// is all that is left to do.
 func parseSkillDirs(raw []any) []string {
 	dirs := make([]string, 0, len(raw))
 	for _, item := range raw {
 		if d, ok := item.(string); ok && d != "" {
-			dirs = append(dirs, d)
+			dirs = append(dirs, model.NormalizeProjectPath(d))
 		}
 	}
 	return dirs
@@ -1118,6 +1155,34 @@ func parseSkillNames(raw []any) []string {
 		names = append(names, key)
 	}
 	return names
+}
+
+// mergeSkillReposIntoPatch rewrites the patch's skills.repos to the merged
+// in-memory list.
+//
+// writeConfigYAML writes only the keys present in the patch, so a global save
+// would otherwise persist the client's global-only array and drop every
+// project-scoped repo from config.yaml. The in-memory list is the truth after
+// applyConfigPatch; the file must agree with it.
+func mergeSkillReposIntoPatch(patch map[string]any) map[string]any {
+	skillsMap, ok := patch["skills"].(map[string]any)
+	if !ok {
+		return patch
+	}
+	if _, ok := skillsMap["repos"]; !ok {
+		return patch
+	}
+	out := make(map[string]any, len(patch))
+	for k, v := range patch {
+		out[k] = v
+	}
+	inner := make(map[string]any, len(skillsMap))
+	for k, v := range skillsMap {
+		inner[k] = v
+	}
+	inner["repos"] = skillReposPatch(model.ConfigInstance.Skills.Repos)
+	out["skills"] = inner
+	return out
 }
 
 // parseSkillRepos converts the PATCH payload's skills.repos array into typed
@@ -1156,6 +1221,15 @@ func parseSkillRepos(raw []any) []model.SkillRepo {
 			}
 		}
 		repos = append(repos, model.SkillRepo{URL: u, Slug: slug, Token: token})
+	}
+	// This path owns the GLOBAL list only. Project-scoped repos are written
+	// through PUT /api/skills/project-repos, which knows the requesting
+	// project; dropping them here would silently turn every project repo into
+	// a global one the next time the settings page saves.
+	for _, r := range model.ConfigInstance.Skills.Repos {
+		if r.ProjectID > 0 {
+			repos = append(repos, r)
+		}
 	}
 	return repos
 }
@@ -1718,6 +1792,15 @@ func serveConfigGet(w http.ResponseWriter, _ *http.Request) {
 			PollInterval:        cfg.KB.PollInterval,
 			EmbedBatchSize:      cfg.KB.EmbedBatchSize,
 		},
+		WebDAV: configWebDAV{
+			Enabled:      cfg.WebDAV.Enabled,
+			Root:         cfg.WebDAV.Root,
+			Username:     cfg.WebDAV.Username,
+			Password:     cfg.WebDAV.Password,
+			PasswordAuto: cfg.WebDAV.PasswordAuto,
+			ReadOnly:     cfg.WebDAV.ReadOnly,
+			Hide:         cfg.WebDAV.Hide,
+		},
 		GitHistory: configGitHistory{PageSize: cfg.GitHistory.PageSize},
 		UsageMeter: configUsageMeter{
 			Enabled:    cfg.UsageMeter.Enabled,
@@ -1846,6 +1929,10 @@ func serveConfigPatch(w http.ResponseWriter, r *http.Request) {
 	// configured. Merge it into the same atomic write.
 	writePatch = mergeGeneratedWebDAVPasswordIntoPatch(writePatch)
 	writePatch = mergeWebDAVAutoFlagIntoPatch(writePatch)
+	// Same shape again, for scope: applyConfigPatch keeps the project-scoped
+	// skill repos the client never sent, but the raw patch would write the
+	// client's global-only array to disk and erase them on the next restart.
+	writePatch = mergeSkillReposIntoPatch(writePatch)
 
 	if err := writeConfigYAML(writePatch); err != nil {
 		// Rollback memory state — disk write failed
@@ -2597,10 +2684,23 @@ func validatePatchValues(patch map[string]any) error { //nolint:gocognit,gocyclo
 			for i, raw := range dirs {
 				d, _ := raw.(string)
 				if d == "" {
-					return fmt.Errorf("skills.dirs[%d] must not be empty", i)
+					return &configValueError{
+						MsgKey: "SkillDirEmpty",
+						Field:  fmt.Sprintf("skills.dirs[%d]", i),
+					}
 				}
+				// Global directories must be absolute. A bare name used to be
+				// joined onto the user's home, which silently made "skills" mean
+				// "~/skills" — a place the user never picked and could not see
+				// in the field afterwards. Only the per-project list (written
+				// through PUT /api/skills/project-dirs) resolves a relative
+				// entry against the project, where "inside this project" is the
+				// natural reading.
 				if !filepath.IsAbs(d) {
-					return fmt.Errorf("skills.dirs[%d] must be an absolute path", i)
+					return &configValueError{
+						MsgKey: "SkillDirNotAbsolute",
+						Field:  fmt.Sprintf("skills.dirs[%d]", i),
+					}
 				}
 			}
 		}
@@ -4166,32 +4266,38 @@ func mergeGeneratedWebDAVPassword(patch map[string]any, dav model.WebDAVConfig) 
 	if !dav.PasswordAuto || dav.Password == "" {
 		return patch
 	}
-	// 用户在这份 patch 里显式给了密码（那 applyWebDAV 会把 PasswordAuto 清掉，
-	// 上面已经返回），或这份 patch 根本没碰 webdav 段，都不该改写别人的写法。
+	// 用户在这份 patch 里显式给了一个非空密码（那 applyWebDAV 会把 PasswordAuto
+	// 清掉，上面已经返回），或这份 patch 根本没碰 webdav 段，都不该改写别人的
+	// 写法。
+	//
+	// 空字符串不算"显式给了密码"：认证对空密码一律拒绝，它只能是"给我生成一个"
+	// 的意思（设置页的编辑框留空保存就走这条路），所以继续往下补生成值。
 	davMap, ok := patch["webdav"].(map[string]any)
 	if !ok {
 		// patch 里没有 webdav 段，但密码是刚生成的——只有当这次 patch 打开了
-		// 共享才可能发生，此时补一个只含凭据的最小段。
-		return withWebDAVCredentials(patch, nil, dav.Password, dav.Username)
+		// 共享才可能发生，此时补一个只含密码的最小段。
+		return withWebDAVCredentials(patch, nil, dav.Password)
 	}
-	if _, hasPassword := davMap["password"]; hasPassword {
-		return patch
+	if v, hasPassword := davMap["password"]; hasPassword {
+		if s, _ := v.(string); s != "" {
+			return patch
+		}
 	}
-	return withWebDAVCredentials(patch, davMap, dav.Password, dav.Username)
+	return withWebDAVCredentials(patch, davMap, dav.Password)
 }
 
 // withWebDAVCredentials 复制 patch（不改调用方的那份，它还要用于热更新与
-// changedFields 判定）并补上 generated 的密码与用户名。
-func withWebDAVCredentials(patch map[string]any, davMap map[string]any, password, username string) map[string]any {
+// changedFields 判定）并补上 generated 的密码。
+//
+// 用户名不写：它是固定的，读的时候由 ApplyDefaults 统一填，没必要在文件里
+// 留一份可能与代码不一致的副本。
+func withWebDAVCredentials(patch map[string]any, davMap map[string]any, password string) map[string]any {
 	merged := make(map[string]any, len(davMap)+2)
 	for k, v := range davMap {
 		merged[k] = v
 	}
 	merged["password"] = password
 	merged["password_auto"] = true
-	if strings.TrimSpace(username) != "" {
-		merged["username"] = username
-	}
 
 	out := make(map[string]any, len(patch))
 	for k, v := range patch {

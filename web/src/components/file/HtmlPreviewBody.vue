@@ -41,6 +41,8 @@ import {
   installIframeSearchShortcut,
   resolveIframeWindow,
 } from '@/utils/iframeSelectionQuote.ts'
+import { useHtmlInspect, type HtmlInspectBar } from '@/composables/useHtmlInspect.ts'
+import { useToast } from '@/composables/useToast.ts'
 
 /**
  * Rendered-HTML sibling of CodePreviewBody / MarkdownPreviewBody.
@@ -91,10 +93,18 @@ const props = defineProps<{
    * quote bar nothing can receive.
    */
   chatQuote?: boolean
+  /**
+   * Element inspect mode (hover to outline, click to quote an element).
+   * Owned by the host's toolbar; this body attaches/detaches the in-document
+   * inspector and reports when the mode ends on its own (bar closed, Esc,
+   * document reloaded).
+   */
+  inspectActive?: boolean
 }>()
 
 const emit = defineEmits<{
   (e: 'refresh'): void
+  (e: 'update:inspectActive', value: boolean): void
 }>()
 
 const { t } = useI18n()
@@ -275,11 +285,51 @@ async function getQuoteQuestion(): Promise<QuoteBar> {
   return quoteQuestion
 }
 
+/**
+ * Element inspect mode, owned by the host's toolbar.
+ *
+ * The bar is resolved lazily for the same reason the quote bridge is (see
+ * `loadQuoteQuestion`): this body's default path must not pull that module
+ * graph in. Nothing is imported until the user actually turns the mode on.
+ */
+const inspectActive = computed({
+  get: () => props.inspectActive === true,
+  set: (value: boolean) => emit('update:inspectActive', value),
+})
+
+const toast = useToast()
+
+const inspect = useHtmlInspect({
+  active: inspectActive,
+  iframe: () => iframeRef.value,
+  filePath: () => props.filePath,
+  bar: async () => (await getQuoteQuestion()) as unknown as HtmlInspectBar,
+  onHint: () => toast.show(t('file.header.inspectHint'), { type: 'info', icon: 'eye' }),
+})
+
 let disposeSearchShortcut: (() => void) | null = null
 let disposeQuoteBridge: (() => void) | null = null
 let disposeThemeWatcher: (() => void) | null = null
 /** Takes over outbound-link clicks the sandbox would otherwise swallow. */
 let disposeLinkHandler: (() => void) | null = null
+
+/**
+ * Inspect mode replaces text-selection quoting for the duration.
+ *
+ * The selection bridge hides the shared bar whenever a pointer press ends with
+ * an empty selection — and in inspect mode every click IS an empty selection,
+ * so leaving it attached would dismiss the element bar ~120ms after it opened.
+ * Detaching it also keeps a drag from producing a text quote the user did not
+ * ask for. Re-attached on exit so ordinary selection quoting returns.
+ */
+watch(inspectActive, (on) => {
+  if (on) {
+    disposeQuoteBridge?.()
+    disposeQuoteBridge = null
+    return
+  }
+  if (props.chatQuote && iframeRef.value) void attachQuoteBridge()
+})
 
 /**
  * Give the previewed document the app's scrollbar bar, the search-match
@@ -295,6 +345,10 @@ let disposeLinkHandler: (() => void) | null = null
  */
 function onLoad() {
   const iframe = iframeRef.value
+  // A real reload replaces the document under the inspector (the selected
+  // element no longer exists), so inspect mode ends here. The FIRST load has no
+  // inspector yet, so this is a no-op then.
+  inspect.onDocumentLoad()
   installPreviewScrollbar(iframe)
   installPreviewSearchStyles(iframe)
   measureDocHeight()

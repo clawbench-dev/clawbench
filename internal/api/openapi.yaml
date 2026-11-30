@@ -193,8 +193,10 @@ paths:
   /api/apps/_chat/inject:
     post:
       tags: [Apps]
-      summary: 把一段文字放进聊天输入框
-      description: 只放进输入框，不发送；返回 sent=false。
+      summary: 把一段文字（可带图片）放进聊天输入框
+      description: >
+        只放进输入框，不发送；返回 sent=false。`files` 只接受平台 upload
+        接口返回的、位于 `.clawbench/uploads/` 下的图片路径，最多 4 个。
       operationId: appsChatInject
       requestBody:
         required: true
@@ -210,10 +212,52 @@ paths:
                   properties:
                     text:
                       type: string
+                    files:
+                      type: array
+                      maxItems: 4
+                      items:
+                        type: object
+                        properties:
+                          path:
+                            type: string
       responses:
         "200":
-          description: queued=true, sent=false
+          description: queued=true, sent=false, files 为规范化后的路径
         "400":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+
+  /api/apps/_upload:
+    post:
+      tags: [Apps]
+      summary: 应用上传一张图片
+      description: >
+        multipart，字段 `file`；appId 由应用令牌决定，或写在表单里。
+        只接受 PNG / JPEG / GIF / WebP（按内容判断），单张上限 2MB。
+        按内容哈希命名落到项目的 `.clawbench/uploads/`，返回平台分配的相对路径。
+        应用后端可凭应用令牌调用。
+      operationId: appsUpload
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              properties:
+                appId:
+                  type: string
+                file:
+                  type: string
+                  format: binary
+      responses:
+        "200":
+          description: path / name / size / deduped
+        "400":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
           $ref: "#/components/responses/Error"
 
   /api/apps/{id}:
@@ -473,6 +517,41 @@ paths:
           description: 能力执行结果
         "403":
           description: 能力未在清单中声明
+
+  /api/apps/{id}/_upload:
+    post:
+      tags: [Apps]
+      summary: 应用页面通过父页面桥上传一张图片
+      description: >
+        纯前端应用没有自己的进程，带后台应用的页面也在沙箱里，都通过父页面的
+        桥发到这里。校验与 `/api/apps/_upload` 相同（能力 `file.upload`、
+        图片白名单、2MB 上限、按内容哈希去重）。
+      operationId: appsUploadByID
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              properties:
+                file:
+                  type: string
+                  format: binary
+      responses:
+        "200":
+          description: path / name / size / deduped
+        "400":
+          $ref: "#/components/responses/Error"
+        "403":
+          description: 能力未在清单中声明
+        "404":
+          description: 应用不存在
 
   /api/apps/{id}/ui/{file}:
     get:
@@ -1216,6 +1295,13 @@ paths:
         `share.enabled` 是分享链接的总开关（默认 `true`）：关闭即**撤销**所有已发出的
         文件 / 会话 / 会议链接（行被删除、会议记录的公开标记清零），旧链接 404、新建返回
         `409` `ShareDisabled`，重新打开**不会**恢复。同级子键见 `PATCH` 段。
+
+        `webdav` 段是 WebDAV 共享（把一个服务端目录挂成网络盘）：`enabled` 是总开关
+        （默认 `false`，与其他功能相反）、`root` 是共享目录的绝对路径（空 = 不共享）、
+        `username` / `password` 是挂载凭据（明文返回，与 `stt` / `rag` / `mcp` 的密钥一致）、
+        `password_auto` 表示密码由服务端生成、`read_only` 默认 `true`、`hide` 是按路径分量
+        匹配的隐藏名单。`enabled` 必须出现在这里：设置页的功能状态行读的是本端点，不是
+        `/api/features`。
 
         `git_history.page_size` 是 Git 历史页每次加载的提交数（默认 `30`）。
 
@@ -6692,6 +6778,7 @@ paths:
                     description: 上次同步完成时间（Unix 秒）
                   repos:
                     type: array
+                    description: 全局 git 仓库（对所有项目生效）
                     items:
                       type: object
                       properties:
@@ -6699,11 +6786,41 @@ paths:
                           type: string
                         slug:
                           type: string
-                          description: 本地检出目录名（{DataDir}/skills/<slug>）
+                          description: 本地检出目录名（全局仓库为 {DataDir}/skills/<slug>）
                         has_token:
                           type: boolean
                         last_error:
                           type: string
+                  project_repos:
+                    type: array
+                    description: |
+                      只对**当前项目**生效的 git 仓库（检出在
+                      `{DataDir}/skills/projects/<项目 id>/<slug>`）。没有选择项目时为空数组。
+                      写入走 `PUT /api/skills/project-repos`，与全局 `repos` 互不影响。
+                    items:
+                      type: object
+                      properties:
+                        url:
+                          type: string
+                        slug:
+                          type: string
+                        has_token:
+                          type: boolean
+                        last_error:
+                          type: string
+                  project_dirs:
+                    type: array
+                    description: |
+                      只对**当前项目**生效的自定义 Skill 目录（绝对路径）。没有选择项目时为空数组。
+                      写入走 `PUT /api/skills/project-dirs`，与全局 `dirs` 互不影响。
+                    items:
+                      type: string
+                  project_id:
+                    type: integer
+                    description: 清单所属项目的 id；0（省略）表示没有选择项目或项目尚未登记
+                  project_path:
+                    type: string
+                    description: 清单所属项目的目录；与 `project_id` 同时出现
                   skills:
                     type: array
                     items:
@@ -6774,13 +6891,26 @@ paths:
       summary: 立即同步 git Skill 仓库
       operationId: skillsRefresh
       description: |
-        立即对全部已配置的 git 仓库执行 clone/pull，然后重新扫描所有来源。
+        立即对 git 仓库执行 clone/pull，然后重新扫描所有来源。
+
+        默认只同步**全局**仓库；`scope=project` 时再加上当前项目（Cookie 指定）的仓库。
+        全局卡片不该因为别的项目仓库拉取失败而报错，所以两个范围分开。
 
         单个仓库失败不会让请求失败：错误按仓库 slug 在 `errors` 中逐个返回，其余仓库
         照常同步（`ok` 为 `errors` 是否为空）。同步耗时较长时返回 202，表示已受理。
 
-        若已有同步在进行，本请求会等待该次同步完成，而不会并发启动第二次（并发 clone
-        同一目录会互相破坏检出）。
+        若已有同范围的同步在进行，本请求会等待该次同步完成，而不会并发启动第二次（并发
+        clone 同一目录会互相破坏检出）。
+      parameters:
+        - name: scope
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [project]
+          description: |
+            `project` 表示同时同步当前项目（Cookie 指定）的仓库；省略时只同步全局仓库。
+            指定 `project` 但没有项目 Cookie 时返回 403。
       responses:
         "200":
           description: 同步结果
@@ -6799,6 +6929,114 @@ paths:
                       type: string
         "202":
           description: 同步耗时较长，已受理
+
+  /api/skills/project-repos:
+    put:
+      tags: [Skills]
+      summary: 替换当前项目的 git Skill 仓库列表
+      operationId: skillsProjectReposPut
+      description: |
+        用请求体里的列表整体替换**当前项目**（由项目 Cookie 指定）的仓库列表。
+
+        作用域来自 Cookie 而不是请求体，所以整体替换是安全的：只能改写本项目那一段，
+        全局仓库与其他项目的仓库原样保留。全局列表仍走 `PATCH /api/config` 的
+        `skills.repos`。
+
+        不联网：新增的仓库只是写入配置，前端随后调用
+        `POST /api/skills/refresh?scope=project` 完成 clone（与全局卡片一致的两步）。
+
+        仓库令牌只写不读：`token` 为空表示沿用同一项目里相同 URL 已存的令牌。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                repos:
+                  type: array
+                  items:
+                    type: object
+                    properties:
+                      url:
+                        type: string
+                      slug:
+                        type: string
+                        description: 省略时由 URL 推导
+                      token:
+                        type: string
+                        description: 只写；空值表示保留已存令牌
+      responses:
+        "200":
+          description: 写入后的本项目仓库列表
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                  repos:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        url:
+                          type: string
+                        slug:
+                          type: string
+                        has_token:
+                          type: boolean
+                        last_error:
+                          type: string
+        "400":
+          description: 请求体不合法
+        "403":
+          description: 没有选择项目
+
+  /api/skills/project-dirs:
+    put:
+      tags: [Skills]
+      summary: 替换当前项目的自定义 Skill 目录列表
+      operationId: skillsProjectDirsPut
+      description: |
+        用请求体里的列表整体替换**当前项目**（由项目 Cookie 指定）的自定义目录列表。
+
+        与 `/api/skills/project-repos` 同一套作用域规则：作用域来自 Cookie 而不是请求体，
+        所以整体替换只能改写本项目那一段，全局目录（`PATCH /api/config` 的 `skills.dirs`）
+        与其他项目的目录原样保留。
+
+        每个路径必须是绝对路径：相对路径会按服务端的工作目录解析，悄悄扫错目录。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                dirs:
+                  type: array
+                  items:
+                    type: string
+                    description: 绝对路径
+      responses:
+        "200":
+          description: 写入后的本项目目录列表
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                  dirs:
+                    type: array
+                    items:
+                      type: string
+        "400":
+          description: 请求体不合法（含非绝对路径）
+        "403":
+          description: 没有选择项目
 
   /api/skills/rescan:
     post:
@@ -8211,22 +8449,22 @@ paths:
       tags: [WebDAV]
       summary: WebDAV 共享状态
       description: |
-        返回 `enabled`、`root`、`read_only`、`url_path`、`username`、
-        `has_password`，以及**仅当密码由服务端自动生成时**才有的 `auto_password`。
+        返回 `enabled`、`root`、`read_only`、`url_path`、`username`、`password`、
+        `password_auto`、`has_password`。
 
         `root` 是**服务端解析后**真正在共享的目录：空表示没配（此时即使
         `enabled` 为真也一个字节都不提供），相对路径同样按未配置处理——那种
         值的落点取决于进程的工作目录，换个启动方式就换了个目录。
 
-        `username` 缺省为 `clawbench`，可改。`has_password` 表示用户名与密码
-        是否都非空——缺任一半，`/dav/` 上的每个请求都会被拒，设置页靠它显示
-        「开了但连不上」。
+        `username` 固定为 `clawbench`，不可修改（`webdav.username` 不再是可
+        PATCH 的字段）。`has_password` 表示密码是否非空——为空时 `/dav/` 上的
+        每个请求都会被拒，设置页靠它显示「开了但连不上」。
 
-        `auto_password` 只在密码是**服务端生成**时出现，内容就是那个密码。
-        服务器生成的随机口令如果永远看不见，用户就没法把它填进访达 / 资源
-        管理器的挂载对话框，这个功能等于没开；所在层已有登录会话保护。用户
-        自己设的密码**不在此返回**——那个值对用户没有信息量，回显只是多一处
-        泄露面，此时只会看到 `has_password: true`。
+        `password` 是当前生效的密码，**明文返回**：设置页的用途就是把地址、
+        用户名、密码抄进访达 / 资源管理器的挂载对话框，看不见的值没法复制。
+        这块共享的密码本来就以明文存在 config.yaml 里（Basic 认证需要原值），
+        且本接口要登录会话。`password_auto` 表示该密码是开启共享时服务端生成
+        的，而不是用户自己设的，界面只拿它显示来源标签。
 
         这条接口在功能关闭时仍然可读（`GateExempt`），设置页要靠它显示
         「现在共享的是哪个目录」，才能在用户打开开关前给出提示。
@@ -8250,6 +8488,14 @@ paths:
                     type: boolean
                   url_path:
                     type: string
+                  username:
+                    type: string
+                  password:
+                    type: string
+                  password_auto:
+                    type: boolean
+                  has_password:
+                    type: boolean
 
   /api/terminal/status:
     get:

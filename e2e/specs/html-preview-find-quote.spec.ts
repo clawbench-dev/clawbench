@@ -151,6 +151,69 @@ test.describe('HTML preview: find and quote', () => {
   })
 
   /**
+   * Inspect mode: hover outlines the element inside the previewed document,
+   * clicking opens the shared quote bar with an identity line, and 引用 stages
+   * the element (not a text range) into the chat input.
+   *
+   * The box and label live in the FRAME's document — that is what makes them
+   * follow the pointer without any coordinate mapping — so the assertions read
+   * them through the frame locator. The bar is the host's normal quote bar, so
+   * its identity line and actions are asserted in the host.
+   */
+  test('inspect mode outlines an element and quotes it', async ({ page }) => {
+    const frame = await openHtmlPreview(page)
+
+    // The header folds its tail into the More menu on a narrow window; the
+    // toggle is late in the row, so both shapes must be handled.
+    // ActionBar keeps folded buttons in the DOM (hidden), so visibility — not
+    // presence — decides which shape is on screen.
+    const inspectBtn = page.locator('[data-toolbar-id="inspectHtml"]:visible')
+    if (await inspectBtn.count()) {
+      await inspectBtn.first().click()
+    } else {
+      await page.locator('.file-header-bar [data-ab-more]').click()
+      await page.locator('.ab-menu-item').filter({ hasText: /检查元素|Inspect element/ }).click()
+    }
+
+    const heading = frame.locator('h1')
+    await heading.scrollIntoViewIfNeeded()
+    await heading.hover()
+
+    const box = frame.locator('[data-clawbench-inspect-box]')
+    await expect(box).toBeVisible({ timeout: 5000 })
+    await expect(frame.locator('[data-clawbench-inspect-label]')).toContainText('h1')
+
+    // Clicking the element must not navigate/activate the page — it only locks
+    // the selection and opens the bar.
+    await heading.click()
+
+    const quoteBar = page.locator('.quote-question-bar')
+    await expect(quoteBar).toBeVisible({ timeout: 5000 })
+    await expect(quoteBar.locator('.qq-context')).toContainText('h1')
+
+    // The bar floats next to the element it belongs to, not at the pinned top.
+    const headingBox = await heading.boundingBox()
+    const barBox = await quoteBar.boundingBox()
+    expect(headingBox).not.toBeNull()
+    expect(barBox).not.toBeNull()
+    expect(Math.abs((barBox!.y + barBox!.height / 2) - (headingBox!.y + headingBox!.height / 2))).toBeLessThan(120)
+
+    // 选父级 climbs one level; the identity line follows, so the user can see
+    // what the next 引用 will be about.
+    await quoteBar.locator('.quote-bar-action').filter({ hasText: /选父级|Select parent/ }).click()
+    await expect(quoteBar.locator('.qq-context')).toContainText('body')
+
+    // Quote it: the element payload lands in the chat input as a quote card.
+    await quoteBar.locator('.quote-bar-action').filter({ hasText: /引用|Quote/ }).click()
+    const quoteCard = page.locator('.chat-file-attachment.attachment-quote').first()
+    await expect(quoteCard).toBeVisible({ timeout: 5000 })
+    await expect(quoteCard).toContainText(HTML_FILE)
+
+    // The mode ended with the quote: no stray outline left in the preview.
+    await expect(frame.locator('[data-clawbench-inspect-box]')).toHaveCount(0)
+  })
+
+  /**
    * The bar's position is expressed in HOST viewport coordinates, so a scroll
    * inside the PREVIEWED document moves the selected text out from under it.
    * The host document never sees that scroll (different document), so nothing

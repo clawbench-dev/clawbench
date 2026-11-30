@@ -228,6 +228,9 @@ func AccumulateBlock(blocks *[]model.ContentBlock, event StreamEvent) (thinkID s
 					(*blocks)[i].MemberColor = event.MemberColor
 				}
 				(*blocks)[i].Done = event.Tool.Done
+				// Assigned, never only set: a queued call's card is cleared by
+				// the frame that starts it, and that frame carries Queued=false.
+				(*blocks)[i].Queued = event.Tool.Queued
 				if event.Tool.DurationMs > 0 {
 					(*blocks)[i].DurationMs = event.Tool.DurationMs
 				}
@@ -254,6 +257,7 @@ func AccumulateBlock(blocks *[]model.ContentBlock, event StreamEvent) (thinkID s
 					ID:               event.Tool.ID,
 					Input:            input,
 					Done:             event.Tool.Done,
+					Queued:           event.Tool.Queued,
 					Output:           event.Tool.Output,
 					Status:           event.Tool.Status,
 					NotFoundThisRun:  event.Tool.NotFoundThisRun,
@@ -297,6 +301,7 @@ func AccumulateBlock(blocks *[]model.ContentBlock, event StreamEvent) (thinkID s
 					(*blocks)[i].Output = event.Tool.Output
 					(*blocks)[i].Status = event.Tool.Status
 					(*blocks)[i].Done = true
+					(*blocks)[i].Queued = false
 					if event.Tool.DurationMs > 0 {
 						(*blocks)[i].DurationMs = event.Tool.DurationMs
 					}

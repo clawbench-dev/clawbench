@@ -885,9 +885,34 @@ func TestBuildSystemPrompt_OnlyGrantedToolsAreListed(t *testing.T) {
 		"Use bash for commands",
 		"old_string",
 		"Read the file first",
+		"read this turn",
 	} {
 		if strings.Contains(got, forbidden) {
 			t.Fatalf("a read-only prompt must not carry advice for an ungranted tool (%q), got:\n%s", forbidden, got)
+		}
+	}
+}
+
+// TestBuildSystemPrompt_EvidenceRulesAppearOnce pins where the "do not answer
+// from memory" rule lives: inside the write/edit guidelines, so it is part of
+// the ONE system prompt a run declares.
+//
+// It is deliberately not a per-round reminder appended to every model request.
+// pi does the same (see its edit/write promptGuidelines): a habit re-sent on
+// every round is paid for on every round, and a sentence the model sees
+// repeatedly stops reading as an instruction. What actually catches an
+// unverified claim is the tool result carrying isError — the model is told what
+// failed rather than asked to remember to check.
+func TestBuildSystemPrompt_EvidenceRulesAppearOnce(t *testing.T) {
+	list := tools.All(true, true, true)
+	got := buildSystemPrompt("", "/tmp/x", list, model.ToolPolicy{Allow: []string{model.CapFSRead, model.CapFSWrite}}, nil)
+
+	for _, want := range []string{
+		"must come from text you actually read this turn",
+		"based on its current content, read this turn",
+	} {
+		if n := strings.Count(got, want); n != 1 {
+			t.Fatalf("the evidence rule %q must appear exactly once in the system prompt, found %d:\n%s", want, n, got)
 		}
 	}
 }

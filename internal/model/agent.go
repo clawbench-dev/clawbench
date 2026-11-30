@@ -790,7 +790,7 @@ Rules:
 If the payload is malformed the tag is stripped and its text is rendered as
 Markdown, so ALWAYS keep the question readable as plain Markdown.
 
-NEVER call the AskUserQuestion tool — it fails in headless CLI. Always use <clawbench-ask-question> tags.
+An ask-question card is NOT a tool call: write the tags above in your reply. Never call a tool for a question.
 
 Exception: pure informational statements needing zero user response may be plain text.
 
@@ -806,6 +806,17 @@ When you produce a media file (image / audio / video):
    Replace both the description and the path with your real ones. Never copy the literal words "desc" or "relative_path" into the output.
 3. The image form ![alt](src) renders ONLY for real image files (.png .jpg .jpeg .gif .webp .svg). To point at anything else — an .html page, a .pdf, a directory — use a normal link [label](path). An image embed aimed at a non-image file renders as a "failed to load" placeholder.
 4. A path relative to the project root is preferred; an absolute path also works. No external URLs. No spaces or special characters in paths.`
+
+// acpAskToolGuardTemplate is appended to the shared prompt for EXTERNAL (ACP)
+// agents only. Those backends really do expose an AskUserQuestion tool, and
+// calling it in headless mode fails — so they need the warning by name.
+//
+// It must stay OUT of commonRulesTemplate: the in-process agent has no question
+// tool at all, so naming one there only taught the model to call a tool that
+// cannot exist. Production evidence: 42 hallucinated AskUserQuestion calls and
+// 33 calls to the tag name `clawbench-ask-question`, all of which rendered as a
+// failed "提问 ✕" card before the model corrected itself.
+var acpAskToolGuardTemplate = `NEVER call the AskUserQuestion tool — it fails in headless CLI. Always use <clawbench-ask-question> tags.`
 
 // builtinRulesTemplate is the base prompt for the in-process agent only.
 //
@@ -869,6 +880,13 @@ func bt(s string) string {
 // from the built-in rules template.
 func BuildCommonPrompt() string {
 	return strings.TrimSpace(bt(commonRulesTemplate))
+}
+
+// BuildACPAskToolGuard generates the warning that only external agents get:
+// their backends expose a real AskUserQuestion tool, and the in-process agent
+// must never be told that name (see acpAskToolGuardTemplate).
+func BuildACPAskToolGuard() string {
+	return strings.TrimSpace(bt(acpAskToolGuardTemplate))
 }
 
 // BuildBuiltinPrompt generates the base prompt that only the in-process agent

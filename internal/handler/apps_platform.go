@@ -291,14 +291,19 @@ func ServeAppChatInject(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var p struct {
-		Text string `json:"text"`
+		Text  string          `json:"text"`
+		Files []appInjectFile `json:"files"`
 	}
 	if err := json.Unmarshal(req.Payload, &p); err != nil {
 		writeLocalizedErrorf(w, r, http.StatusBadRequest, "InvalidJSON")
 		return
 	}
 	p.Text = strings.TrimSpace(p.Text)
-	if p.Text == "" {
+	files, ok := normalizeInjectedFiles(w, r, p.Files)
+	if !ok {
+		return
+	}
+	if p.Text == "" && len(files) == 0 {
 		writeLocalizedErrorf(w, r, http.StatusBadRequest, "MissingText")
 		return
 	}
@@ -309,6 +314,7 @@ func ServeAppChatInject(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"queued":        true,
 		liveNoteTextKey: p.Text,
+		"files":         files,
 		// 说明这不是"已发送"：前端把它塞进输入框后，用户还要自己按发送。
 		"sent": false,
 	})

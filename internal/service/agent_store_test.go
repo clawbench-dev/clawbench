@@ -552,7 +552,7 @@ func TestPatchAgentFields_CustomSystemPrompt(t *testing.T) {
 	require.NoError(t, service.LoadAgentsIntoMemory())
 	commonPrompt := model.BuildCommonPrompt()
 	require.NotEmpty(t, commonPrompt)
-	assert.Equal(t, commonPrompt+"\n\n"+custom, model.Agents["pi"].RuntimeSystemPrompt)
+	assert.Equal(t, commonPrompt+"\n\n"+model.BuildACPAskToolGuard()+"\n\n"+custom, model.Agents["pi"].RuntimeSystemPrompt)
 }
 
 func TestPatchAgentFields_SortOrder(t *testing.T) {
@@ -813,7 +813,7 @@ func TestLoadAgentsIntoMemory_ComposesFromCurrentSharedPrompt(t *testing.T) {
 
 	commonPrompt := model.BuildCommonPrompt()
 	require.NotEmpty(t, commonPrompt)
-	assert.Equal(t, commonPrompt+"\n\nmy own instructions", model.Agents["pi"].RuntimeSystemPrompt)
+	assert.Equal(t, commonPrompt+"\n\n"+model.BuildACPAskToolGuard()+"\n\nmy own instructions", model.Agents["pi"].RuntimeSystemPrompt)
 
 	// The shared prompt appears exactly once — no frozen copy can be appended.
 	assert.Equal(t, 1, strings.Count(model.Agents["pi"].RuntimeSystemPrompt, commonPrompt))
@@ -825,7 +825,7 @@ func TestLoadAgentsIntoMemory_NoCustomPrompt(t *testing.T) {
 	require.NoError(t, service.SaveAgent(db, &model.Agent{ID: "pi", Name: "Pi", Backend: "pi"}))
 	require.NoError(t, service.LoadAgentsIntoMemory())
 
-	assert.Equal(t, model.BuildCommonPrompt(), model.Agents["pi"].RuntimeSystemPrompt)
+	assert.Equal(t, model.BuildCommonPrompt()+"\n\n"+model.BuildACPAskToolGuard(), model.Agents["pi"].RuntimeSystemPrompt)
 }
 
 func TestDuplicateAgent_NotFound(t *testing.T) {
@@ -1007,7 +1007,7 @@ func TestDuplicateAgent_ComposesRuntimePrompt(t *testing.T) {
 
 	commonPrompt := model.BuildCommonPrompt()
 	require.NotEmpty(t, commonPrompt)
-	assert.Equal(t, commonPrompt+"\n\nbe terse", clone.RuntimeSystemPrompt)
+	assert.Equal(t, commonPrompt+"\n\n"+model.BuildACPAskToolGuard()+"\n\nbe terse", clone.RuntimeSystemPrompt)
 }
 
 // Prompts configured under the old scheme are discarded, not guessed at: the

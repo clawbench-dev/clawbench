@@ -81,8 +81,8 @@ const props = defineProps<{
 const emit = defineEmits<{
   /** 起停成功：外层据此重拉清单（App.vue 会把新 props 传回来重建本组件）。 */
   (e: 'runtime-changed'): void
-  /** 应用请求把一段文字放进聊天输入框（不发送）。 */
-  (e: 'inject-chat', text: string): void
+  /** 应用请求把文字/图片放进聊天输入框（不发送）。 */
+  (e: 'inject-chat', payload: { text: string; files: string[] }): void
 }>()
 
 const { t, locale } = useI18n()
@@ -137,13 +137,49 @@ function onWindowMessage(ev: MessageEvent): void {
   }
   if (kind !== 'injectChat') return
   const text = typeof data.text === 'string' ? data.text : ''
-  if (text) emit('inject-chat', text)
+  const files = normalizeInjectFiles(data.files)
+  if (text || files.length > 0) emit('inject-chat', { text, files })
+}
+
+/**
+ * 应用带上来的附件路径。接受 `'a/b.png'` 或 `{ path: 'a/b.png' }` 两种形态，
+ * 与 SDK 的 `injectChat(text, files)` 保持一致。
+ *
+ * **必须在这里再挡一次**：纯前端应用的注入是页面直接 postMessage 过来的，不经过
+ * 服务端的 `chat.inject` 校验。应用是外来代码，不能让它把项目里的任意文件
+ * （私钥、配置）塞进待发送区——用户只看到"应用要发消息"，看不到夹带了什么。
+ * 只放行平台上传接口分配的那种路径：`.clawbench/uploads/<64 位内容哈希>.<图片扩展名>`。
+ * 不能放宽成"uploads 目录下的任意文件名"：那里还有用户自己粘贴上传的文件。
+ */
+const INJECT_FILE_RE = /^\.clawbench\/uploads\/[0-9a-f]{64}\.(?:png|jpe?g|gif|webp)$/
+const INJECT_MAX_FILES = 4
+
+function normalizeInjectFiles(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return []
+  const out: string[] = []
+  for (const item of raw) {
+    const path = typeof item === 'string'
+      ? item
+      : item && typeof item === 'object' && typeof (item as { path?: unknown }).path === 'string'
+        ? (item as { path: string }).path
+        : ''
+    if (!path || !INJECT_FILE_RE.test(path)) continue
+    if (out.includes(path)) continue
+    out.push(path)
+    if (out.length >= INJECT_MAX_FILES) break
+  }
+  return out
 }
 
 /** 应用请求的默认上限：60 秒，够一次 AI 问答，又不会永远挂着。 */
 const APP_REQUEST_TIMEOUT_MS = 60_000
 /** 请求体上限，防止应用把主页面内存撑爆。 */
 const APP_REQUEST_MAX_BODY = 1 << 20
+/**
+ * 图片上传的上限。与服务端单张 2MB 对齐，多出来的余量留给 multipart 头部。
+ * 上传走 FormData 而不是 JSON，所以不受 APP_REQUEST_MAX_BODY 约束。
+ */
+const APP_UPLOAD_MAX_BYTES = 2 << 20
 const APP_REQUEST_METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE']
 
 /**
@@ -167,7 +203,9 @@ function normalizeAppRequestPath(raw: unknown, kind: HostApp['kind']): string | 
   // 相对路径不需要编码这些字符，一律拒绝。
   const pathname = path.split(/[?#]/, 1)[0]
   if (/%2e|%2f|%5c/i.test(pathname)) return null
-  if (kind === 'frontend') return path === 'invoke' ? path : null
+  // 纯前端应用只放开两个平台代发入口：`invoke`（能力调用）和 `_upload`
+  // （图片上传，能力白名单在服务端校验）。其余路径仍然一律拒绝。
+  if (kind === 'frontend') return path === 'invoke' || path === '_upload' ? path : null
   return path
 }
 
@@ -196,18 +234,37 @@ async function handleAppRequest(target: Window, data: Record<string, unknown>): 
     return
   }
 
-  let body: string | undefined
-  if (data.body !== undefined && data.body !== null) {
+  // 上传走 multipart：应用把 File/Blob 放进 `file`，父页面负责拼表单。
+  // 不把图片转成 base64 塞 JSON——那会膨胀三分之一，还会被 1MB 的桥上限挡住。
+  let body: string | FormData | undefined
+  let contentType: string | undefined
+  if (data.file instanceof Blob) {
+    if (path !== '_upload' || method !== 'POST') {
+      reply({ ok: false, status: 0, error: 'file payloads are only accepted on POST _upload' })
+      return
+    }
+    if (data.file.size > APP_UPLOAD_MAX_BYTES) {
+      reply({ ok: false, status: 0, error: 'file is too large' })
+      return
+    }
+    const form = new FormData()
+    const filename = typeof data.filename === 'string' && data.filename ? data.filename : 'image'
+    form.append('file', data.file, filename)
+    body = form
+  } else if (data.body !== undefined && data.body !== null) {
+    let json: string
     try {
-      body = JSON.stringify(data.body)
+      json = JSON.stringify(data.body)
     } catch {
       reply({ ok: false, status: 0, error: 'request body is not serializable' })
       return
     }
-    if (body.length > APP_REQUEST_MAX_BODY) {
+    if (json.length > APP_REQUEST_MAX_BODY) {
       reply({ ok: false, status: 0, error: 'request body is too large' })
       return
     }
+    body = json
+    contentType = 'application/json'
   }
 
   const controller = new AbortController()
@@ -217,7 +274,7 @@ async function handleAppRequest(target: Window, data: Record<string, unknown>): 
       method,
       credentials: 'same-origin',
       headers: {
-        ...(body ? { 'Content-Type': 'application/json' } : {}),
+        ...(contentType ? { 'Content-Type': contentType } : {}),
         'X-Locale': locale.value,
       },
       body,
@@ -324,8 +381,9 @@ onBeforeUnmount(() => {
 
 defineExpose({
   reload: () => { reloadKey.value++ },
-  /** 供 App.vue 转交"应用要求把这段文字放进聊天框"。 */
-  injectChat: (text: string) => emit('inject-chat', text),
+  /** 供 App.vue 转交"应用要求把文字/图片放进聊天框"。 */
+  injectChat: (text: string, files: string[] = []) =>
+    emit('inject-chat', { text, files: normalizeInjectFiles(files) }),
 })
 </script>
 

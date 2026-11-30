@@ -45,6 +45,10 @@ var configReferenceExempt = map[string]string{
 	"skills.last_error":       "server-owned sync state, not user configuration",
 	"skills.last_sync_at":     "server-owned sync state, not user configuration",
 	"skills.repos.last_error": "server-owned per-repo sync error",
+	// Written by the per-project settings card through PUT
+	// /api/skills/project-repos (documented in internal/api/openapi.yaml), not
+	// a value a user types into config.yaml.
+	"skills.repos.project_id": "repo scope, written by the per-project settings UI",
 
 	"usage_meter.notified_cycle_start": "server-owned reminder state",
 	"usage_meter.notified_stage":       "server-owned reminder state",

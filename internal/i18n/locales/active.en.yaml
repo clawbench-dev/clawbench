@@ -438,6 +438,12 @@ ForgeEventViewDetail: View details
 ForgeDisabled: the Software Forge integration is disabled
 MailDisabled: the mail client is disabled
 WebDAVDisabled: the WebDAV share is disabled
+WebDAVListingHint: Browse and download only. To mount it as a network drive, use Finder, Explorer, or a WebDAV app on your phone.
+WebDAVListingName: Name
+WebDAVListingSize: Size
+WebDAVListingModified: Modified
+WebDAVListingParent: Parent directory
+WebDAVListingEmpty: This folder is empty.
 KbDisabled: the knowledge base is disabled
 TasksDisabled: scheduled tasks are disabled
 ShareDisabled: sharing is disabled
@@ -469,6 +475,11 @@ UsageMeterMetricNotString: "The metric must be one of: tokens, credit, cost"
 UsageMeterCycleModeInvalid: "The cycle type must be fixed (a set number of days) or monthly (calendar month)"
 UsageMeterAgentsInvalid: The agent scope must be a list of non-empty agent ids
 UsageMeterAgentsTooMany: The agent scope accepts at most {{.Max}} agents
+# Config PATCH rejections for the skill settings (skills.*). The field path
+# travels separately in `detail.field`.
+SkillDirEmpty: A skill directory cannot be empty
+SkillDirNotAbsolute: A skill directory must be a full path, e.g. /home/me/skills
+SkillDirNotDirectory: "{{.Path}} does not exist or is not a folder"
 MeetingMinutesMaxTokensRange: "The minutes output limit must be between {{.Min}} and {{.Max}} tokens"
 RestartFailed: "Restart failed: {{.Error}}"
 RestartUnavailable: Restart is not wired up on this server, cannot restart

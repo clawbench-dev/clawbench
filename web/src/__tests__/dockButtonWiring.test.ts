@@ -45,11 +45,13 @@ describe('dock button wiring', () => {
     expect(button).toContain('appearance.value?.liveDot?.()')
   })
 
-  it('runs a plugin click hook before switching tabs, on both narrow paths', () => {
+  it('runs a plugin click hook exactly once, from the shared entry point', () => {
     expect(app).not.toContain('function handleDockTerminal')
+    // ONE call site: activateDockTab, which both docks route through. A second
+    // copy is how the wide dock used to skip the hook entirely (terminal's
+    // pending directory request was only cleared from the bottom bar).
     const calls = app.match(/runDockOnClick\(tab, dockPanelHost, dockPanelExtras\)/g) ?? []
-    // inline overflow row + overflow popup row
-    expect(calls.length).toBe(2)
+    expect(calls.length).toBe(1)
     expect(resolveDockPlugin('terminal')?.onClick).toBeTypeOf('function')
   })
 

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os/exec"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -120,10 +121,27 @@ func (BashTool) Run(env Env, raw json.RawMessage) Result {
 	// as long as the background process lives, which is the bug this bounds.
 	outW := newBoundedOutput(MaxBashOutputBytes)
 	errW := newBoundedOutput(MaxBashOutputBytes)
+
+	// Progress to the caller while the command runs. The callback gets the
+	// merged view, assembled exactly like the final text below, so the live
+	// display and the result cannot disagree about where stderr starts.
+	progress := newProgressReporter(env.OnUpdate)
+	snapshot := func() string { return bashOutputText(outW, errW) }
+	if progress != nil {
+		outW.onWrite = func() { progress.update(snapshot()) }
+		errW.onWrite = func() { progress.update(snapshot()) }
+	}
 	cmd.Stdout = outW
 	cmd.Stderr = errW
 
 	runErr := cmd.Run()
+
+	// Nothing may be delivered after Run returns: the reporter's final call
+	// closes it, so a stray write after this point is dropped, not delivered.
+	// The notes appended below (timeout, exit status) are deliberately not part
+	// of progress: the live view shows what the command printed.
+	finalText := bashOutputText(outW, errW)
+	progress.final(finalText)
 
 	// What actually happened, now that Wait has returned. The three outcomes are
 	// distinct and were previously conflated:
@@ -135,19 +153,7 @@ func (BashTool) Run(env Env, raw json.RawMessage) Result {
 	leftBackground := errors.Is(runErr, exec.ErrWaitDelay) && !timedOut
 
 	var b strings.Builder
-	if outW.Len() > 0 {
-		b.WriteString(outW.String())
-	}
-	if errW.Len() > 0 {
-		if b.Len() > 0 {
-			b.WriteString("\n")
-		}
-		b.WriteString("[stderr]\n")
-		b.WriteString(errW.String())
-	}
-	if b.Len() == 0 {
-		b.WriteString("(no output)")
-	}
+	b.WriteString(finalText)
 
 	if timedOut {
 		fmt.Fprintf(&b, "\n[command timed out after %d seconds and was killed]", timeout)
@@ -166,6 +172,27 @@ func (BashTool) Run(env Env, raw json.RawMessage) Result {
 		return Result{Text: b.String(), IsError: true, Display: firstLine(args.Command)}
 	}
 	return Result{Text: b.String(), Display: firstLine(args.Command)}
+}
+
+// bashOutputText assembles the merged stdout/stderr view. Both the progress
+// snapshot and the result text go through it, so the live display and the
+// final text agree on ordering and the "[stderr]" label.
+func bashOutputText(outW, errW *boundedOutput) string {
+	var b strings.Builder
+	if outW.Len() > 0 {
+		b.WriteString(outW.String())
+	}
+	if errW.Len() > 0 {
+		if b.Len() > 0 {
+			b.WriteString("\n")
+		}
+		b.WriteString("[stderr]\n")
+		b.WriteString(errW.String())
+	}
+	if b.Len() == 0 {
+		b.WriteString("(no output)")
+	}
+	return b.String()
 }
 
 // exitSuffix renders the exit status part of a "left a background process"
@@ -229,6 +256,12 @@ type boundedOutput struct {
 	head  []byte
 	tail  []byte
 	total int
+
+	// mu serializes Write, Len and String: the progress snapshot reads them
+	// while exec's pipe copier is still writing. It is an ordinary
+	// (non-reentrant) mutex, so onWrite must not call back into the buffer.
+	mu      sync.Mutex
+	onWrite func()
 }
 
 func newBoundedOutput(limit int) *boundedOutput {
@@ -237,12 +270,27 @@ func newBoundedOutput(limit int) *boundedOutput {
 
 func (b *boundedOutput) Write(p []byte) (int, error) {
 	written := len(p)
+	// The progress hook renders this same buffer, so it runs AFTER the lock is
+	// released: the mutex is not reentrant, and calling it under the lock
+	// deadlocks on the first write (Len/String would re-lock).
+	if hook := b.append(p); hook != nil {
+		hook()
+	}
+	return written, nil
+}
+
+// append stores the bytes and returns the progress hook, if any, for the caller
+// to run once the lock is gone.
+func (b *boundedOutput) append(p []byte) func() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	written := len(p)
 	half := b.limit / 2
 	if half <= 0 {
 		// A non-positive budget keeps nothing, but the command still runs:
 		// returning an error here would make exec kill it.
 		b.total += written
-		return written, nil
+		return b.onWrite
 	}
 	for len(p) > 0 {
 		if len(b.head) < half {
@@ -267,20 +315,27 @@ func (b *boundedOutput) Write(p []byte) (int, error) {
 		p = p[n:]
 	}
 	b.total += written
-	return written, nil
+	return b.onWrite
 }
 
 // Len reports how many bytes the command produced, not how many were kept.
-func (b *boundedOutput) Len() int { return b.total }
+func (b *boundedOutput) Len() int {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.total
+}
 
 func (b *boundedOutput) String() string {
-	if b.total <= b.limit {
-		return string(b.head) + string(b.tail)
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	// Copied under the lock: the underlying values are re-sliced by Write, so
+	// reading them unlocked races.
+	head, tail, total := string(b.head), string(b.tail), b.total
+	if total <= b.limit {
+		return head + tail
 	}
-	omitted := b.total - len(b.head) - len(b.tail)
-	return string(b.head) +
-		fmt.Sprintf("\n[... %d bytes omitted ...]\n", omitted) +
-		string(b.tail)
+	omitted := total - len(head) - len(tail)
+	return head + fmt.Sprintf("\n[... %d bytes omitted ...]\n", omitted) + tail
 }
 
 // firstLine renders a command's first line for the tool card.

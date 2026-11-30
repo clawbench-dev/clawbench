@@ -138,6 +138,26 @@ func TestAccumulateBlock_ToolUseStart(t *testing.T) {
 	assert.Equal(t, "/a.go", blocks[0].Input["file_path"])
 }
 
+// TestAccumulateBlock_QueuedClearedWhenCallStarts pins the queued flag's
+// lifecycle: announced → queued, started → not queued. Only raising it would
+// leave a running call's card claiming it is still waiting.
+func TestAccumulateBlock_QueuedClearedWhenCallStarts(t *testing.T) {
+	blocks := []model.ContentBlock{}
+	AccumulateBlock(&blocks, StreamEvent{
+		Type: "tool_use",
+		Tool: &ToolCall{Name: "Bash", ID: "t1", Input: `{"command":"make"}`, Done: false, Queued: true},
+	})
+	assert.Len(t, blocks, 1)
+	assert.True(t, blocks[0].Queued, "the announced call must be marked queued")
+
+	AccumulateBlock(&blocks, StreamEvent{
+		Type: "tool_use",
+		Tool: &ToolCall{Name: "Bash", ID: "t1", Input: `{"command":"make"}`, Done: false},
+	})
+	assert.Len(t, blocks, 1)
+	assert.False(t, blocks[0].Queued, "the frame that starts the call must clear the flag")
+}
+
 func TestAccumulateBlock_ToolUseDone(t *testing.T) {
 	blocks := []model.ContentBlock{}
 	// Start event

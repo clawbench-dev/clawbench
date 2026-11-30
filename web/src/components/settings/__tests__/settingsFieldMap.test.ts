@@ -1847,7 +1847,7 @@ describe('new configuration pages', () => {
   })
 
   it('every module page with a master switch shows a status row instead', () => {
-    const modules = ['mail', 'forgeIntegration', 'terminal', 'tasks', 'share', 'kb']
+    const modules = ['mail', 'forgeIntegration', 'terminal', 'tasks', 'share', 'kb', 'webdav']
     for (const category of modules) {
       const status = specs(category).find(s => !!s.statusFeature)
       expect(status, `${category} must have a status row`).toBeDefined()

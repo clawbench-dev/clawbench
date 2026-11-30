@@ -37,13 +37,15 @@ ClawBench 应用页面用的浏览器 SDK：让跑在沙箱 iframe 里的页面�
 ```ts
 invoke<T>(capability: string, payload?: unknown): Promise<T>
 request<T>(method: string, path: string, body?: unknown): Promise<T>
-injectChat(text: string): void
+upload<T>(file: Blob, filename?: string): Promise<T>
+injectChat(text: string, files?: Array<string | { path: string }>): void
 getClient(): ClawbenchClient
 ```
 
 - `invoke`：调平台代发的能力。应用清单里没声明会失败。
 - `request`：调应用自己的接口。`path` 相对于应用前缀，例如 `request('GET', 'api/self')` 实际请求 `/api/apps/<你的应用 id>/api/self`。纯前端应用只允许 `invoke`。
-- `injectChat`：把一段文字放进聊天输入框，**不发送**。
+- `upload`：把一张图片传给平台（需要 `file.upload` 能力）。按内容哈希命名、落到项目的 `.clawbench/uploads/`，返回 `{ path, name, size, deduped }`；只接受 PNG / JPEG / GIF / WebP，单张上限 2MB。
+- `injectChat`：把文字和/或图片放进聊天输入框，**不发送**。`files` 是 `upload` 返回的路径。
 
 失败会抛出 `Error`，带 `status`（HTTP 状态码，父页面没拿到响应时为 0）和 `body`。
 

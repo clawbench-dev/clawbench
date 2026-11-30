@@ -42,6 +42,22 @@ func (b *TurnBudget) AddToolCall() {
 	b.toolCalls++
 }
 
+// TakeToolCall reserves one tool invocation and reports whether the budget
+// allowed it. A limit of zero means unlimited.
+//
+// The check and the increment share one lock because a parallel batch calls
+// this from several goroutines at once: separate "is it spent?" and "count it"
+// steps would let every call in the batch pass the check and overshoot the cap.
+func (b *TurnBudget) TakeToolCall(limit int) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if limit > 0 && b.toolCalls >= limit {
+		return false
+	}
+	b.toolCalls++
+	return true
+}
+
 // TakeSubagent reserves one sub-agent slot and returns its 1-based ordinal.
 //
 // It reports false when the cap is reached. A limit of zero means unlimited,

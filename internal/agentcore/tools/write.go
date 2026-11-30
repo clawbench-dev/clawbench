@@ -15,7 +15,11 @@ func (WriteTool) Name() string { return toolWriteName }
 func (WriteTool) Snippet() string { return "Create or overwrite a file" }
 
 func (WriteTool) Guidelines() []string {
-	return []string{"Use write only for new files or complete rewrites.", "To change part of an existing file, use edit instead: a rewrite loses everything you did not reproduce and re-sends the whole file."}
+	return []string{
+		"Use write only for new files or complete rewrites.",
+		"To change part of an existing file, use edit instead: a rewrite loses everything you did not reproduce and re-sends the whole file.",
+		"A full rewrite of an existing file must be based on its current content, read this turn.",
+	}
 }
 
 func (WriteTool) Spec() Spec {

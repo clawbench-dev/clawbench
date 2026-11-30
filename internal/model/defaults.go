@@ -84,14 +84,6 @@ func ApplyDefaults(cfg *Config, presence map[string]bool) string { //nolint:goco
 		cfg.Fonts.Dir = DefaultFontsDir()
 	}
 
-	// --- DevPort ---
-	// -1 = explicitly disabled; 0 = auto (Port+2 when TLS active, disabled otherwise)
-	if cfg.DevPort == 0 {
-		if cfg.ResolveTLSActive() {
-			cfg.DevPort = cfg.Port + 2
-		}
-	}
-
 	// --- LogLevel ---
 	if cfg.LogLevel == "" {
 		cfg.LogLevel = "info"

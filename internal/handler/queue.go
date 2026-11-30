@@ -432,7 +432,7 @@ func validateQueueFiles(w http.ResponseWriter, r *http.Request, projectPath stri
 		}
 		info, err := os.Stat(fAbsPath)
 		if err != nil {
-			writeLocalizedErrorf(w, r, http.StatusNotFound, "FileNotFound", map[string]any{"Path": fp})
+			writeLocalizedErrorf(w, r, http.StatusNotFound, "FileNotFound", map[string]any{i18nParamPath: fp})
 			return nil, false
 		}
 		validated = append(validated, model.FileEntry{Path: fAbsPath, IsDir: info.IsDir()})
@@ -464,7 +464,7 @@ func validateQueueFiles(w http.ResponseWriter, r *http.Request, projectPath stri
 		}
 		info, err := os.Stat(fAbsPath)
 		if err != nil {
-			writeLocalizedErrorf(w, r, http.StatusNotFound, "FileNotFound", map[string]any{"Path": fEntry.Path})
+			writeLocalizedErrorf(w, r, http.StatusNotFound, "FileNotFound", map[string]any{i18nParamPath: fEntry.Path})
 			return nil, false
 		}
 		validated = append(validated, model.FileEntry{

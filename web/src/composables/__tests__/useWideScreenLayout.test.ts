@@ -132,6 +132,31 @@ describe('useWideScreenLayout', () => {
     expect(leftTab.value).toBe('terminal')
   })
 
+  it('switchLeftTab accepts ids the host registered (runtime apps) and only those', () => {
+    const { leftTab } = useWideScreenLayout()
+    const sideEffects = vi.fn()
+    registerWideScreenCallbacks({
+      sideEffects,
+      isKnownTab: (tab) => tab === 'app:demo',
+    })
+
+    switchLeftTab('app:demo')
+    expect(leftTab.value).toBe('app:demo')
+    expect(sideEffects).toHaveBeenCalledWith('app:demo')
+
+    // Anything the host does not claim is still a dead button caught loudly.
+    switchLeftTab('app:other')
+    expect(leftTab.value).toBe('app:demo')
+  })
+
+  it('switchLeftTab rejects runtime app ids when no host registered them', () => {
+    // The wide dock renders these entries, so a missing registration must be
+    // visible as a rejection here rather than as a silently dead click.
+    const { leftTab } = useWideScreenLayout()
+    switchLeftTab('app:demo')
+    expect(leftTab.value).toBe('browse')
+  })
+
   it('view is a wide-screen dock tab and can be switched to', () => {
     expect(dockTabIdsInDefaultOrder()).toContain('view')
     switchLeftTab('view')
@@ -240,8 +265,8 @@ describe('leftCollapsed (dock tab toggle)', () => {
   it('does NOT expand the collapsed pane on a tab switch', () => {
     // Deliberate: switchLeftTab is also the programmatic restore path (cold
     // start / project switch), so expanding here would override a column the
-    // user had hidden. Callers that represent a user switching tabs expand
-    // explicitly (switchTab's wide branch, handleWideDockTabClick).
+    // user had hidden. The user-navigation path (switchTab's wide branch)
+    // expands explicitly.
     const { leftCollapsed } = useWideScreenLayout()
     switchLeftTab('history')
     setLeftCollapsed(true)

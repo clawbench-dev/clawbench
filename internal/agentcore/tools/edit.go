@@ -21,7 +21,16 @@ func (EditTool) Name() string { return toolEditName }
 func (EditTool) Snippet() string { return "Replace exact text in a file" }
 
 func (EditTool) Guidelines() []string {
-	return []string{"Use edit for targeted changes; keep old_string short but unique.", "Batch several changes to one file into one edit call rather than one call per change."}
+	return []string{
+		"Use edit for targeted changes; keep old_string short but unique.",
+		"Batch several changes to one file into one edit call rather than one call per change.",
+		// The one place in the prompt where "do not go from memory" is said at
+		// all, and it says it once. An edit is written from whatever the model
+		// believes the file says, and a wrong belief produces a call that fails
+		// loudly (old_string not found) at best, and a plausible wrong change at
+		// worst. Reading first is the only thing that distinguishes the two.
+		"Every old_string must come from text you actually read this turn. If you have not read the file recently, read it first — do not reconstruct it from memory or from what you said earlier.",
+	}
 }
 
 func (EditTool) Spec() Spec {

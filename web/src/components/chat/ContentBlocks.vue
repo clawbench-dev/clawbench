@@ -235,7 +235,9 @@
             <!-- Running: the ring sits in the same right-hand slot as every
                  other verdict, so the row's left and right edges stay put as it
                  moves between running and settled. -->
-            <LoadingIndicator v-if="isGroupRunning(group)" class="tool-spinner" size="sm" inline />
+            <LoadingIndicator v-if="isGroupRunning(group) && !group.runningQueued" class="tool-spinner" size="sm" inline />
+            <!-- Waiting its turn in a sequential batch: same slot, no ring. -->
+            <Clock v-else-if="isGroupRunning(group)" :size="14" class="tool-queued-icon" :title="t('chat.contentBlocks.toolQueued')" />
             <CheckCircle2 v-else-if="group.failedCount === 0 && !(group.interruptedCount || 0)" :size="14" color="#22c55e" class="tool-check" />
             <!-- The chevron is always there, running or settled: the row is
                  unfoldable at any time, so the affordance must not flicker in
@@ -453,7 +455,7 @@
             <Users v-if="isAgentCardWithMembers(block)" :size="12" class="tool-icon" />
             <component v-else :is="getToolIcon(block.name).icon" :size="12" class="tool-icon" />
             <span class="tool-name">{{ isAgentCardWithMembers(block) ? agentPillTitle(block) : toolDisplayName(block.name, block.input, block.display_name) }}</span>
-            <span v-if="cardSummary(block)" class="tool-summary">{{ cardSummary(block) }}</span>
+            <span v-if="pillSummary(block)" class="tool-summary">{{ pillSummary(block) }}</span>
             <!-- Sub-agent: step count + expand/collapse toggle live IN the pill,
                  so the Agent call and its sub-agent work are one row instead of
                  two stacked bars showing the same name. -->
@@ -476,8 +478,12 @@
               </button>
             </template>
             <template v-else>
-              <!-- Loading: spinner -->
-              <LoadingIndicator v-if="!block.done" class="tool-spinner" size="sm" inline />
+              <!-- Loading: spinner — unless the call is only QUEUED (announced,
+                   waiting for an earlier call of the same batch). A ring there
+                   claimed it was running, so a sequential batch showed several
+                   rings while one command ran. -->
+              <LoadingIndicator v-if="!block.done && !block.queued" class="tool-spinner" size="sm" inline />
+              <Clock v-else-if="!block.done" :size="14" class="tool-queued-icon" :title="t('chat.contentBlocks.toolQueued')" />
               <!-- Done with error: red X -->
               <XCircle v-else-if="block.status === 'error'" :size="14" color="#ef4444" class="tool-error-icon" />
               <!-- Closed without a result (turn cancelled / agent crash / stall):
@@ -685,7 +691,7 @@ import { getToolIcon, toolDisplayName } from '@/utils/icons'
 import { backgroundTaskLabels } from '@/utils/backgroundTaskLabels'
 import { toolCardSummary } from '@/utils/toolCardSummary'
 import { teamMemberColorVar } from '@/utils/teamMemberColor'
-import { Brain, ChevronDown, ChevronUp, AlertCircle, AlertTriangle, XCircle, CheckCircle2, CircleSlash, Bot, Wrench, Sparkles, Users, Layers } from 'lucide-vue-next'
+import { Brain, ChevronDown, ChevronUp, AlertCircle, AlertTriangle, XCircle, CheckCircle2, CircleSlash, Bot, Wrench, Sparkles, Users, Layers, Clock } from 'lucide-vue-next'
 import RichTextBlock from '@/components/chat/RichTextBlock.vue'
 import TaskChatCard from '@/components/chat/TaskChatCard.vue'
 import LoginCommandButton from '@/components/chat/LoginCommandButton.vue'
@@ -732,6 +738,32 @@ const { t } = useI18n()
 /** Card summary with the background-task label applied (see toolCardSummary). */
 function cardSummary(block: any): string {
   return toolCardSummary(block, props.toolCallSummary, backgroundTaskLabelByCallId.value)
+}
+
+/**
+ * The pill's one-line summary.
+ *
+ * While a tool is still running its latest output line rides along after the
+ * usual summary, so a three-minute build shows movement instead of a frozen
+ * row. One span (not two) keeps the existing ellipsis behaviour: on a narrow
+ * screen the tail is what gets cut, and the command — the stable part — stays
+ * readable. The full log is one click away in the drawer.
+ */
+function pillSummary(block: any): string {
+  const base = cardSummary(block)
+  const tail = runningTail(block)
+  if (!tail) return base
+  return base ? `${base} · ${tail}` : tail
+}
+
+/** Last non-empty line of a running tool's output, or '' when there is none. */
+function runningTail(block: any): string {
+  if (!block || block.done !== false) return ''
+  const output = String(block.output || '').replace(/\s+$/, '')
+  if (!output) return ''
+  const lines = output.split('\n')
+  const last = (lines[lines.length - 1] || '').trim()
+  return last.length > 120 ? `${last.slice(0, 120)}…` : last
 }
 
 const thinkingContent = useThinkingContent()
@@ -2043,6 +2075,7 @@ function toolGroupAriaLabel(group: ToolCallGroup): string {
   const parts: string[] = []
   const head = groupHead(group)
   if (isGroupHeaderSummary(isToolGroupOpen(group), isGroupRunning(group))) parts.push(head.title)
+  else if (group.runningIndex && group.runningQueued) parts.push(t('chat.contentBlocks.toolGroupQueued', { count: group.runningIndex, name: head.title }))
   else if (group.runningIndex) parts.push(t('chat.contentBlocks.toolGroupRunning', { count: group.runningIndex, name: head.title }))
   else parts.push(head.title)
   if (group.failedCount > 0) {
@@ -3808,12 +3841,21 @@ onUnmounted(() => {
   margin-left: auto;
 }
 
+/* Announced but not started — same slot as the ring, muted so it never reads as
+   progress. */
+.chat-tool-call .tool-queued-icon {
+  flex-shrink: 0;
+  margin-left: auto;
+  color: var(--text-muted);
+}
+
 /* Inside the tail the shared `margin-left: auto` (meant for a pill's trailing
    status icon) has nothing left to distribute — the tail itself owns the free
    space. Two `auto` margins would split it and park an icon in the middle. */
 .chat-tool-group-tail .tool-spinner,
 .chat-tool-group-tail .tool-check,
 .chat-tool-group-tail .tool-warn,
+.chat-tool-group-tail .tool-queued-icon,
 .chat-tool-group-tail .tool-error-icon,
 .chat-tool-group-tail .tool-group-chevron,
 .chat-tool-group-tail .chat-cancelled-mark-inline {

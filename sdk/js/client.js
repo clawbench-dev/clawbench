@@ -104,11 +104,54 @@
     /** 调应用自己的后端（带后台的应用才需要）。 */
     request: request,
 
-    /** 把一段文字放进聊天输入框（不发送）。 */
-    injectChat: function (text) {
+    /**
+     * 上传一张图片，返回平台分配的路径（如 `.clawbench/uploads/<哈希>.png`）。
+     *
+     * 需要清单里声明 `file.upload`。传上来的图只用于 `injectChat` 的 files：
+     * 平台按内容哈希去重，落在项目的 `.clawbench/uploads/` 下。单张上限 2MB，
+     * 只接受 PNG / JPEG / GIF / WebP（按内容判断，不看文件名）。
+     */
+    upload: function (file, filename) {
+      if (typeof Blob === 'undefined' || !(file instanceof Blob)) {
+        return Promise.reject(new Error('clawbench: upload expects a File or Blob'))
+      }
+      return send({
+        method: 'POST',
+        path: '_upload',
+        file: file,
+        filename: filename || file.name || 'image',
+      }).then(function (msg) {
+        if (!msg.ok) {
+          var err = new Error(msg.error || 'HTTP ' + msg.status)
+          err.status = msg.status
+          err.body = msg.body
+          throw err
+        }
+        return msg.body
+      })
+    },
+
+    /**
+     * 把文字和/或图片放进聊天输入框（不发送）。
+     *
+     * `files` 是 `upload` 返回的路径数组（也可以传 `{ path }`）。只挂到待发送区，
+     * 用户确认后才发。
+     */
+    injectChat: function (text, files) {
       var target = host()
       if (!target) return
-      target.postMessage({ __clawbenchHostApp: 'injectChat', text: String(text || '') }, '*')
+      var list = []
+      if (Object.prototype.toString.call(files) === '[object Array]') {
+        for (var i = 0; i < files.length; i++) {
+          var f = files[i]
+          if (typeof f === 'string' && f) list.push({ path: f })
+          else if (f && typeof f === 'object' && typeof f.path === 'string' && f.path) list.push({ path: f.path })
+        }
+      }
+      target.postMessage(
+        { __clawbenchHostApp: 'injectChat', text: String(text || ''), files: list },
+        '*',
+      )
     },
   }
 })()

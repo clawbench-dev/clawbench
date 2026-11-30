@@ -387,7 +387,7 @@ func AIChat(w http.ResponseWriter, r *http.Request) {
 		}
 		info, err := os.Stat(fAbsPath)
 		if err != nil {
-			writeLocalizedErrorf(w, r, http.StatusNotFound, "FileNotFound", map[string]any{"Path": fp})
+			writeLocalizedErrorf(w, r, http.StatusNotFound, "FileNotFound", map[string]any{i18nParamPath: fp})
 			return
 		}
 		if info.IsDir() {
@@ -421,7 +421,7 @@ func AIChat(w http.ResponseWriter, r *http.Request) {
 		}
 		info, err := os.Stat(fAbsPath)
 		if err != nil {
-			writeLocalizedErrorf(w, r, http.StatusNotFound, "FileNotFound", map[string]any{"Path": fEntry.Path})
+			writeLocalizedErrorf(w, r, http.StatusNotFound, "FileNotFound", map[string]any{i18nParamPath: fEntry.Path})
 			return
 		}
 		validatedFileEntries = append(validatedFileEntries, model.FileEntry{

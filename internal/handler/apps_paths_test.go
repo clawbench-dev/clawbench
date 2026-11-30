@@ -42,6 +42,7 @@ func TestServeAppPrefix_DispatchesEveryPlatformRoute(t *testing.T) {
 		{"/api/apps/_share", http.StatusBadRequest},
 		{"/api/apps/_script", http.StatusBadRequest},
 		{"/api/apps/_chat/inject", http.StatusBadRequest},
+		{"/api/apps/_upload", http.StatusBadRequest},
 		{"/api/apps/_task/list", http.StatusBadRequest},
 		{"/api/apps/_task", http.StatusBadRequest},
 		{"/api/apps/_task/delete", http.StatusBadRequest},
@@ -69,6 +70,9 @@ func TestServeAppPrefix_DispatchesSuffixRoutes(t *testing.T) {
 		{http.MethodPost, "/api/apps/ghost/stop", http.StatusOK},
 		{http.MethodGet, "/api/apps/ghost/status", http.StatusNotFound},
 		{http.MethodPost, "/api/apps/ghost/invoke", http.StatusNotFound},
+		{http.MethodPost, "/api/apps/ghost/_upload", http.StatusNotFound},
+		// 应用自己的嵌套 `_upload` 不是平台保留路径，仍走转发（这里应用不存在 → 404）。
+		{http.MethodPost, "/api/apps/ghost/api/_upload", http.StatusNotFound},
 		{http.MethodGet, "/api/apps/ghost/ui/index.html", http.StatusNotFound},
 		{http.MethodGet, "/api/apps/ghost/anything", http.StatusNotFound},
 		{http.MethodDelete, "/api/apps/ghost", http.StatusOK},

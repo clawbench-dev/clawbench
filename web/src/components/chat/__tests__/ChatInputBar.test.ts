@@ -20,6 +20,7 @@ import enLocale from '@/i18n/locales/en'
 import zhLocale from '@/i18n/locales/zh'
 import { _resetChatDraftsForTesting } from '@/utils/chatDraftStore.ts'
 import { syncFeatureConfig } from '@/composables/useFeatureFlags'
+import { injectChatInput, _resetChatInputInjectionForTesting } from '@/utils/chatInputInjection'
 
 // `isAndroidUA` is a module-level constant read from navigator.userAgent, so
 // the real `_setPlatformForTest` hook cannot drive it. Override only that export
@@ -177,10 +178,11 @@ vi.mock('@/composables/useToast.ts', () => ({
 }))
 
 const mockAttachedFilesValue = { value: [] }
+const mockAddAttachedFile = vi.hoisted(() => vi.fn())
 vi.mock('@/composables/useChatContext.ts', () => ({
   useChatContext: () => ({
     attachedFiles: mockAttachedFilesValue,
-    addAttachedFile: vi.fn(),
+    addAttachedFile: mockAddAttachedFile,
     removeAttachedFile: vi.fn(),
     hasAttachedFile: () => false,
   }),
@@ -627,6 +629,23 @@ describe('ChatInputBar', () => {
       .find((c) => (c.props('items') as Array<{ key: string }>).some((i) => i.key.startsWith('#')))
     return menu ? menu.props('show') === true : false
   }
+
+  // 注入通道是模块级单值：同一时刻只能有一个 ChatInputBar 在监听（真实界面也
+  // 只有一个）。所以这条必须排在最前——排在别的用例后面时，先前没卸载的实例
+  // 会先消费掉待注入值，测到的就是"另一个输入框收到了"。
+  it('drains injected text and attachments into the pending-send area', async () => {
+    const wrapper = mountBar()
+    mockAddAttachedFile.mockClear()
+    injectChatInput('look at this', ['.clawbench/uploads/a.png', '.clawbench/uploads/b.png'])
+    await nextTick()
+
+    expect(mockAddAttachedFile).toHaveBeenCalledTimes(2)
+    expect(mockAddAttachedFile).toHaveBeenNthCalledWith(1, '.clawbench/uploads/a.png', false)
+    expect(mockAddAttachedFile).toHaveBeenNthCalledWith(2, '.clawbench/uploads/b.png', false)
+    expect(wrapper.vm.inputText).toContain('look at this')
+    wrapper.unmount()
+    _resetChatInputInjectionForTesting()
+  })
 
   it('renders the input wrapper', () => {
     const wrapper = mountBar()

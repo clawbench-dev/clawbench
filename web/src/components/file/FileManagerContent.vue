@@ -74,6 +74,15 @@
           <RefreshButton icon="RotateCw" :size="16" class="toolbar-btn" :loading="dirRefreshing" :disabled="dirRefreshing" :title="t('nav.refresh')" @click="triggerRefresh()">
             <span class="action-label">{{ t('nav.refresh') }}</span>
           </RefreshButton>
+          <!-- Favorites sits beside refresh: both act on the directory that is
+               currently open, not on a file row. -->
+          <!-- Always a hollow star: a filled one would read as "this folder is
+               bookmarked", but the button opens a list, it does not show the
+               current state. -->
+          <button class="toolbar-btn" data-action="favorites" :title="t('file.favorite.title')" @click="openFavorites">
+            <Star :size="16" />
+            <span class="action-label">{{ t('file.favorite.title') }}</span>
+          </button>
           <button class="toolbar-btn" @click="doNewFile()" :title="t('file.context.newFile')">
             <FilePlus :size="16" />
             <span class="action-label">{{ t('file.context.newFile') }}</span>
@@ -237,25 +246,42 @@
            screen keeps the overlay below (the old rows must stay put, and
            swapping them for grey blocks would read as a navigation). -->
       <PanelSkeleton v-else-if="dirLoading && displayEntries.length === 0" variant="list" :rows="8" :meta="true" :label="t('common.loading')" />
-      <EmptyState
-        v-else-if="filteredEntries.length === 0 && !dirLoading"
-        :icon="FolderOpen"
-        :title="currentDir ? t('file.emptyDir') : t('file.noFiles')"
-        :desc="currentDir ? t('file.emptyDirDesc') : t('file.noFilesDesc')"
-      >
-        <template #action>
-          <div class="fs-empty-actions">
-            <button class="fbtn fbtn-primary" @click="createFileInCurrentDir">
-              <FilePlus :size="14" />
-              <span>{{ t('file.context.newFile') }}</span>
-            </button>
-            <button class="fbtn" @click="createFolderInCurrentDir">
-              <FolderPlus :size="14" />
-              <span>{{ t('actionLabels.newFolder') }}</span>
-            </button>
+      <div v-else-if="filteredEntries.length === 0 && !dirLoading" class="empty-shell">
+        <EmptyState
+          :icon="FolderOpen"
+          :title="currentDir ? t('file.emptyDir') : t('file.noFiles')"
+          :desc="currentDir ? t('file.emptyDirDesc') : t('file.noFilesDesc')"
+          :fill="!favoriteEntryList.length"
+        >
+          <template #action>
+            <div class="fs-empty-actions">
+              <button class="fbtn fbtn-primary" @click="createFileInCurrentDir">
+                <FilePlus :size="14" />
+                <span>{{ t('file.context.newFile') }}</span>
+              </button>
+              <button class="fbtn" @click="createFolderInCurrentDir">
+                <FolderPlus :size="14" />
+                <span>{{ t('actionLabels.newFolder') }}</span>
+              </button>
+            </div>
+          </template>
+        </EmptyState>
+        <!-- An empty folder is exactly where a bookmark is most useful: the
+             listing offers nothing to click, so the shortcuts take over. -->
+        <div v-if="favoriteEntryList.length" class="empty-favorites" data-role="empty-favorites">
+          <div class="empty-favorites-title">{{ t('file.favorite.title') }}</div>
+          <div class="empty-favorites-list">
+            <FavoriteRow
+              v-for="fav in favoriteEntryList"
+              :key="fav.path"
+              :path="fav.path"
+              :type="fav.type"
+              @go="goToFavorite(fav)"
+              @remove="removeFavorite(fav.path)"
+            />
           </div>
-        </template>
-      </EmptyState>
+        </div>
+      </div>
 
       <template v-for="entry in displayEntries" :key="keyOf(entry)">
         <div
@@ -290,6 +316,20 @@
             <span v-if="showResultPath && entry.parentDir" class="file-parent-dir">{{ entry.parentDir }}</span>
           </div>
           <span class="file-meta">{{ metaText(entry) }}</span>
+          <!-- Star lives at the row's trailing edge: bookmarking is a per-row
+               action, and hunting for the context menu to do it was the slow
+               path. `stop` so the click never selects/navigates the row. -->
+          <button
+            class="file-fav-btn"
+            :class="{ active: isFavorited(pathOf(entry)) }"
+            :data-fav-path="pathOf(entry)"
+            :title="isFavorited(pathOf(entry))
+              ? t(entry.type === 'file' ? 'file.favorite.removeFile' : 'file.favorite.removeTitle')
+              : t(entry.type === 'file' ? 'file.favorite.addFile' : 'file.favorite.add')"
+            @click.stop="toggleRowFavorite(entry)"
+          >
+            <Star :size="14" :fill="isFavorited(pathOf(entry)) ? 'currentColor' : 'none'" />
+          </button>
           <button
             v-if="searchHasQuery"
             class="fs-result-dir-btn"
@@ -350,25 +390,40 @@
         </EmptyState>
       </template>
       <PanelSkeleton v-else-if="dirLoading && displayEntries.length === 0" class="file-grid-skeleton" variant="grid" :rows="12" :label="t('common.loading')" />
-      <EmptyState
-        v-else-if="filteredEntries.length === 0 && !dirLoading"
-        :icon="FolderOpen"
-        :title="currentDir ? t('file.emptyDir') : t('file.noFiles')"
-        :desc="currentDir ? t('file.emptyDirDesc') : t('file.noFilesDesc')"
-      >
-        <template #action>
-          <div class="fs-empty-actions">
-            <button class="fbtn fbtn-primary" @click="createFileInCurrentDir">
-              <FilePlus :size="14" />
-              <span>{{ t('file.context.newFile') }}</span>
-            </button>
-            <button class="fbtn" @click="createFolderInCurrentDir">
-              <FolderPlus :size="14" />
-              <span>{{ t('actionLabels.newFolder') }}</span>
-            </button>
+      <div v-else-if="filteredEntries.length === 0 && !dirLoading" class="empty-shell">
+        <EmptyState
+          :icon="FolderOpen"
+          :title="currentDir ? t('file.emptyDir') : t('file.noFiles')"
+          :desc="currentDir ? t('file.emptyDirDesc') : t('file.noFilesDesc')"
+          :fill="!favoriteEntryList.length"
+        >
+          <template #action>
+            <div class="fs-empty-actions">
+              <button class="fbtn fbtn-primary" @click="createFileInCurrentDir">
+                <FilePlus :size="14" />
+                <span>{{ t('file.context.newFile') }}</span>
+              </button>
+              <button class="fbtn" @click="createFolderInCurrentDir">
+                <FolderPlus :size="14" />
+                <span>{{ t('actionLabels.newFolder') }}</span>
+              </button>
+            </div>
+          </template>
+        </EmptyState>
+        <div v-if="favoriteEntryList.length" class="empty-favorites" data-role="empty-favorites">
+          <div class="empty-favorites-title">{{ t('file.favorite.title') }}</div>
+          <div class="empty-favorites-list">
+            <FavoriteRow
+              v-for="fav in favoriteEntryList"
+              :key="fav.path"
+              :path="fav.path"
+              :type="fav.type"
+              @go="goToFavorite(fav)"
+              @remove="removeFavorite(fav.path)"
+            />
           </div>
-        </template>
-      </EmptyState>
+        </div>
+      </div>
 
       <div v-for="entry in displayEntries" :key="keyOf(entry)"
         v-long-press="(e) => onLongPress(entry, e)"
@@ -394,6 +449,17 @@
             <Link2 :size="12" />
           </span>
         </div>
+        <button
+          class="grid-fav-btn"
+          :class="{ active: isFavorited(pathOf(entry)) }"
+          :data-fav-path="pathOf(entry)"
+          :title="isFavorited(pathOf(entry))
+            ? t(entry.type === 'file' ? 'file.favorite.removeFile' : 'file.favorite.removeTitle')
+            : t(entry.type === 'file' ? 'file.favorite.addFile' : 'file.favorite.add')"
+          @click.stop="toggleRowFavorite(entry)"
+        >
+          <Star :size="13" :fill="isFavorited(pathOf(entry)) ? 'currentColor' : 'none'" />
+        </button>
         <div class="grid-name" v-if="searchHasQuery" v-html="highlightName(entry.name, entry.matchedIndices)"></div>
         <div class="grid-name" v-else>{{ entry.name }}</div>
         <div v-if="showResultPath && entry.parentDir" class="grid-parent-dir" :title="entry.parentDir">{{ entry.parentDir }}</div>
@@ -503,6 +569,47 @@
       </div>
     </Transition>
 
+    <!-- Favorites list. A centered dialog rather than a popover: the rows carry
+         a full path (two files can share a name), and the list is worth scanning
+         rather than glancing at. -->
+    <ModalDialog
+      :open="favoritesOpen"
+      :title="t('file.favorite.title')"
+      :z-index="2600"
+      @close="favoritesOpen = false"
+    >
+      <template #header>
+        <Star :size="16" class="modal-header-icon" />
+        <span class="modal-title">{{ t('file.favorite.title') }}</span>
+      </template>
+
+      <div class="fav-dialog-body">
+        <div v-if="favoriteEntryList.length" class="fav-list">
+          <FavoriteRow
+            v-for="fav in favoriteEntryList"
+            :key="fav.path"
+            :path="fav.path"
+            :type="fav.type"
+            @go="goToFavorite(fav)"
+            @remove="removeFavorite(fav.path)"
+          />
+        </div>
+        <div v-else class="fav-empty" data-role="fav-empty">
+          <Star :size="28" :stroke-width="1.5" class="fav-empty-icon" />
+          <span class="fav-empty-title">{{ t('file.favorite.empty') }}</span>
+          <span class="fav-empty-hint">{{ t('file.favorite.emptyHint') }}</span>
+        </div>
+      </div>
+
+      <template #footer>
+        <button class="fbtn" data-menu-item="fav-toggle" @click="toggleCurrentFavorite">
+          <Star :size="14" :fill="currentDirStarred ? 'currentColor' : 'none'" />
+          {{ currentDirStarred ? t('file.favorite.removeCurrent') : t('file.favorite.addCurrent') }}
+        </button>
+        <button class="fbtn fbtn-primary" @click="favoritesOpen = false">{{ t('file.favorite.close') }}</button>
+      </template>
+    </ModalDialog>
+
     <!-- Context menu -->
     <Teleport to="body">
       <div v-if="ctxMenu.visible" class="context-menu visible" :style="{ left: ctxMenu.x + 'px', top: ctxMenu.y + 'px' }" @click.stop @contextmenu.prevent.stop>
@@ -519,6 +626,19 @@
           <div class="context-menu-item" @click.stop="doCopyPath">
             <Link2 :size="14" />
             {{ t('file.context.copyPath') }}
+          </div>
+          <!-- Files and folders alike: a file bookmark reveals the file in its
+               folder, a folder bookmark opens it. -->
+          <div
+            class="context-menu-item"
+            data-menu-item="favorite"
+            :data-favorite-kind="ctxMenu.entry.type"
+            @click.stop="toggleContextFavorite"
+          >
+            <Star :size="14" :fill="ctxMenuStarred ? 'currentColor' : 'none'" />
+            {{ ctxMenuStarred
+              ? t(ctxMenu.entry.type === 'file' ? 'file.favorite.removeFile' : 'file.favorite.removeTitle')
+              : t(ctxMenu.entry.type === 'file' ? 'file.favorite.addFile' : 'file.favorite.add') }}
           </div>
         </template>
         <div class="context-menu-item" :class="{ disabled: !clipboard.entries.length }" data-menu-item="paste" @click.stop="clipboard.entries.length && doPaste()">
@@ -653,7 +773,7 @@ import { skipReasonHint } from '@/utils/kbFormat'
 import { readPanelState, writePanelState, layoutEpoch, DEFAULT_FM_PREVIEW_RATIO } from '@/utils/panelState'
 import { useDirPreview } from '@/composables/useDirPreview'
 import { mediaVersionFor } from '@/composables/useMediaWatch.ts'
-import { FileText, ArrowDownAz, ArrowUpZa, ChevronDown, ChevronUp, Clock, HardDrive, Eye, EyeOff, Copy, Scissors, ClipboardPaste, FilePlus, FolderPlus, FolderUp, Pencil, Download, Trash2, FolderOpen, Terminal as TerminalIcon, CheckSquare, X, LayoutList, LayoutGrid, Package, Upload, Paperclip, Share2, ScreenShare, FileX, LocateFixed, FolderDown, FolderSearch, Link2, ScanEye, ArrowLeft, SearchCode, Mail, BookOpen, Globe, CornerUpRight } from 'lucide-vue-next'
+import { FileText, ArrowDownAz, ArrowUpZa, ChevronDown, ChevronUp, Clock, HardDrive, Eye, EyeOff, Copy, Scissors, ClipboardPaste, FilePlus, FolderPlus, FolderUp, Pencil, Download, Trash2, FolderOpen, Terminal as TerminalIcon, CheckSquare, X, LayoutList, LayoutGrid, Package, Upload, Paperclip, Share2, ScreenShare, FileX, LocateFixed, FolderDown, FolderSearch, Link2, ScanEye, ArrowLeft, SearchCode, Mail, BookOpen, Globe, CornerUpRight, Star } from 'lucide-vue-next'
 import KBCollectionPickerDialog from '@/components/kb/KBCollectionPickerDialog.vue'
 import { kbAddByPath, kbImportDirectory, kbPreviewDirectory } from '@/composables/useKnowledgeBase'
 import { startKBIndexWatch } from '@/composables/useKBIndexStatus'
@@ -683,6 +803,9 @@ import DirBreadcrumb from './DirBreadcrumb.vue'
 import ExternalBadge from './ExternalBadge.vue'
 import FileIcon from '@/components/common/FileIcon.vue'
 import JumpDirDialog from './JumpDirDialog.vue'
+import ModalDialog from '@/components/common/ModalDialog.vue'
+import FavoriteRow from './FavoriteRow.vue'
+import { useFavorites } from '@/composables/useFavorites.ts'
 import FileSearchDock from './FileSearchDock.vue'
 import ContentSearchDialog from './ContentSearchDialog.vue'
 import ShareLinkDialog from './ShareLinkDialog.vue'
@@ -933,6 +1056,7 @@ async function handleJumpConfirm(path) {
   // navToFileInManager handles normalization and the existence check.
   await navToFileInManager(path)
 }
+
 // Public share-link dialog, driven from the entry context menu.
 const shareDialogOpen = ref(false)
 const shareTarget = ref(null)
@@ -1670,7 +1794,13 @@ function scrollToEntryAndSelect(path, { openFile = false } = {}) {
   const GRACE_MS = 2000      // window for the render tick after the listing lands
   const MAX_WAIT_MS = 15000  // cap on waiting for the listing itself
   const tryHighlight = () => {
-    const item = container.querySelector(`.file-item[data-path="${CSS.escape(path)}"], .grid-item[data-path="${CSS.escape(path)}"]`)
+    // Compare data-path directly instead of interpolating it into a selector:
+    // CSS.escape is missing in jsdom (and old WebViews), and a path containing
+    // a quote or bracket would break the selector.
+    let item = null
+    for (const el of container.querySelectorAll('.file-item, .grid-item')) {
+      if (el.getAttribute('data-path') === path) { item = el; break }
+    }
     if (!item) {
       const elapsed = Date.now() - start
       const listingArrived = props.entries !== initialEntries
@@ -1970,7 +2100,80 @@ watch(() => props.currentDir, () => {
     scrollToEntryAndSelect(pending.path)
 }, { flush: 'post' })
 
+// ── Favorites (folders and files) ──
+//
+// The star button in the nav row opens a menu of bookmarked paths (newest on
+// top) plus an add/remove row for the current directory. A file OR folder can
+// also be starred from its context menu. Bookmarks store the path string the
+// manager is navigating by (project-relative in-project, absolute when
+// external) plus the kind, so a jump enters the same normalization + existence
+// check as the jump dialog — for a file that means revealing it in its folder.
+/**
+ * The directory identity used for bookmarking. The project root itself has an
+ * empty `currentDir`, which is a valid target (the backend resolves ""), but a
+ * bare "" is a poor key — use the absolute project root so starring the root
+ * yields a meaningful menu label and a path the jump dialog can re-enter.
+ */
+const favoriteTargetPath = computed(() => {
+    const dir = props.currentDir || ''
+    if (dir !== '') return dir
+    return normalizeSlashes(store.state.projectRoot || '')
+})
+
+const { favorites: favoriteEntries, refresh: refreshFavorites, isFavorited, addFavorite, removeFavorite } = useFavorites()
+/** Newest first: the row the user just starred is the one they want on top. */
+const favoriteEntryList = computed(() => [...favoriteEntries.value].reverse())
+const currentDirStarred = computed(() => isFavorited(favoriteTargetPath.value))
+
+const favoritesOpen = ref(false)
+
+function openFavorites() {
+    // Re-read on every open: bookmarks are a browser-level list, so another tab
+    // may have changed them.
+    refreshFavorites()
+    favoritesOpen.value = true
+}
+
+/** Star/unstar the entry the context menu was opened on (file or folder). */
+function toggleContextFavorite() {
+    const entry = ctxMenu.entry
+    if (!entry) return
+    const path = entry.path
+    const starred = isFavorited(path)
+    closeCtxMenu()
+    if (starred) removeFavorite(path)
+    else addFavorite(path, entry.type)
+}
+
+/** Star/unstar a row straight from the listing (file or folder). */
+function toggleRowFavorite(entry) {
+    const path = pathOf(entry)
+    if (!path) return
+    if (isFavorited(path)) removeFavorite(path)
+    else addFavorite(path, entry.type)
+}
+
+function toggleCurrentFavorite() {
+    const path = favoriteTargetPath.value
+    if (!path) return
+    if (isFavorited(path)) removeFavorite(path)
+    else addFavorite(path, 'dir')
+}
+
+async function goToFavorite(entry) {
+    favoritesOpen.value = false
+    // A folder that is already on screen needs no jump; a file's target is its
+    // parent directory, so it always goes through the reveal path.
+    if (entry.type !== 'file' && (entry.path || '') === (props.currentDir || '')) return
+    await navToFileInManager(entry.path)
+}
+
 const ctxMenu = reactive({ visible: false, x: 0, y: 0, entry: null })
+
+/** Whether the entry the context menu was opened on is bookmarked. */
+const ctxMenuStarred = computed(() => (
+    !!ctxMenu.entry && isFavorited(ctxMenu.entry.path)
+))
 
 function closeCtxMenu() {
     ctxMenu.visible = false
@@ -3472,6 +3675,81 @@ function scrollSelectedIntoView(path) {
     margin-left: auto;
 }
 
+/* Favorites dialog body. The row itself lives in FavoriteRow.vue (shared with
+   the empty-folder shortcut list). */
+.fav-dialog-body {
+    padding: var(--space-4) var(--space-5) var(--space-5);
+}
+
+.fav-list {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-1);
+}
+
+.fav-empty {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: var(--space-2);
+    padding: calc(26 * var(--dp)) var(--space-4);
+    text-align: center;
+}
+
+.fav-empty-icon {
+    color: var(--text-muted);
+    opacity: 0.4;
+    margin-bottom: var(--space-2);
+}
+
+.fav-empty-title {
+    font-size: var(--font-size-md);
+    color: var(--text-primary);
+}
+
+.fav-empty-hint {
+    font-size: var(--font-size-sm);
+    color: var(--text-muted);
+}
+
+/* ── Empty folder: shortcuts under the empty state ──
+   The listing has nothing to click, so the bookmarks take the space the rows
+   would have used. Capped in height: a long list must not push the empty state
+   (and its create buttons) off screen. */
+.empty-shell {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: var(--space-6);
+    flex: 1;
+    min-height: 0;
+    width: 100%;
+    padding: var(--space-5) 0;
+    overflow-y: auto;
+}
+
+.empty-favorites {
+    width: 100%;
+    max-width: calc(420 * var(--dp));
+    flex-shrink: 0;
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-1);
+}
+
+.empty-favorites-title {
+    font-size: var(--font-size-xs);
+    color: var(--text-muted);
+    padding: 0 var(--space-4) var(--space-1);
+}
+
+.empty-favorites-list {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-1);
+}
+
 @media (hover: hover) {
     .dir-up-btn:hover,
     .dir-jump-btn:hover {
@@ -3682,8 +3960,11 @@ function scrollSelectedIntoView(path) {
 }
 
 .file-item.active {
-    background: var(--accent-color, #4a90d9);
-    color: white;
+    /* A tint, not a solid fill: the solid accent block competed with the
+       starred row's filled orange star (and with any accent-coloured glyph).
+       Same recipe as the grid tile's selected state, so list and grid agree. */
+    background: color-mix(in srgb, var(--accent-color, #4a90d9) 14%, transparent);
+    color: var(--text-primary, #1a1a1a);
 }
 .file-item.dir-item {
     color: var(--text-primary, #1a1a1a);
@@ -3706,21 +3987,103 @@ function scrollSelectedIntoView(path) {
 }
 
 .file-item.dir-item.active {
-    color: white;
+    color: var(--text-primary, #1a1a1a);
 }
 
 .file-item.dir-item.active .file-icon {
-    color: white;
+    color: var(--accent-color, #4a90d9);
 }
 
 @media (hover: hover) {
     .file-item.dir-item.active:hover {
-        background: var(--accent-color, #4a90d9);
+        background: color-mix(in srgb, var(--accent-color, #4a90d9) 20%, transparent);
     }
 }
 
 .file-item.dir-item .file-meta {
     margin-left: auto;
+}
+
+/* Row bookmark. Always present but muted until hovered or starred: a full-tone
+   star on every row would compete with the file names, and the starred state
+   is the only one worth emphasising. */
+.file-fav-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: calc(24 * var(--dp));
+    height: calc(24 * var(--dp));
+    padding: 0;
+    border: none;
+    border-radius: var(--radius-xs);
+    background: transparent;
+    color: var(--text-muted, #999);
+    opacity: 0.4;
+    cursor: pointer;
+    flex-shrink: 0;
+    transition: opacity var(--duration-base), color var(--duration-base), background var(--duration-base);
+}
+
+/* Hover only recolours the glyph — no tile behind it. A filled square made
+   the star read as a button pressed into the row; the outline turning accent
+   is enough of an affordance, and the fill stays empty until it is starred. */
+@media (hover: hover) {
+    .file-fav-btn:hover {
+        opacity: 1;
+        color: var(--accent-color, #4a90d9);
+    }
+}
+
+/* Starred rows keep the star lit at rest — that is the whole point of the
+   column. Touch devices never hover, so they show it at full strength too. */
+.file-fav-btn.active {
+    opacity: 1;
+    color: var(--color-orange, #d9730d);
+}
+
+@media (hover: none) {
+    .file-fav-btn {
+        opacity: 1;
+    }
+}
+
+/* Grid tile: the same star in the thumb's top-right corner. */
+.grid-fav-btn {
+    position: absolute;
+    top: calc(2 * var(--dp));
+    right: calc(2 * var(--dp));
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: calc(22 * var(--dp));
+    height: calc(22 * var(--dp));
+    padding: 0;
+    border: none;
+    border-radius: var(--radius-xs);
+    background: transparent;
+    color: var(--text-muted, #999);
+    opacity: 0.4;
+    cursor: pointer;
+    z-index: 1;
+    transition: opacity var(--duration-base), color var(--duration-base);
+}
+
+@media (hover: hover) {
+    .grid-fav-btn:hover {
+        opacity: 1;
+        color: var(--accent-color, #4a90d9);
+    }
+}
+
+.grid-fav-btn.active {
+    opacity: 1;
+    color: var(--color-orange, #d9730d);
+}
+
+@media (hover: none) {
+    .grid-fav-btn {
+        opacity: 1;
+    }
 }
 
 .file-item.active .file-icon-wrap,
@@ -3736,7 +4099,7 @@ function scrollSelectedIntoView(path) {
 }
 
 .file-item.active .file-icon-wrap {
-    background: color-mix(in srgb, white 50%, var(--accent-color, #4a90d9));
+    background: color-mix(in srgb, var(--accent-color, #4a90d9) 10%, transparent);
 }
 
 .file-item.ctx-highlight .file-icon-wrap {
@@ -3837,7 +4200,7 @@ function scrollSelectedIntoView(path) {
 }
 
 .file-item.active .file-parent-dir {
-    color: rgba(255,255,255,0.7);
+    color: var(--text-muted, #999);
 }
 
 .file-meta {
@@ -3847,7 +4210,7 @@ function scrollSelectedIntoView(path) {
 }
 
 .file-item.active .file-meta {
-    color: rgba(255,255,255,0.7);
+    color: var(--text-muted, #999);
 }
 
 /* Empty-state actions: two peer pills (new file / new folder). They wrap on a
@@ -4156,7 +4519,7 @@ function scrollSelectedIntoView(path) {
 }
 
 [data-theme-base="dark"] .file-item.active .file-icon-wrap {
-    background: color-mix(in srgb, white 30%, var(--accent-color, #4a90d9));
+    background: color-mix(in srgb, var(--accent-color, #4a90d9) 12%, transparent);
 }
 
 [data-theme-base="dark"] .file-item.ctx-highlight .file-icon-wrap {

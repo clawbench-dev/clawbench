@@ -17,7 +17,13 @@
            `pointerdown` pins before the click lands: the global selection
            handler re-evaluates on pointerup and would otherwise hide the bar —
            taking the button being pressed with it — out from under the click. -->
-      <div v-if="showCollapsed" class="quote-bar-toolbar" @pointerdown="onRowPointerDown">
+      <div v-if="showCollapsed" class="quote-bar-collapsed">
+        <!-- Identity of the inspected element (HTML preview inspect mode).
+             A text selection needs no such line — its snippet is the identity —
+             so this is empty for every other quote and the row keeps its old
+             three actions. -->
+        <div v-if="contextLabel" class="qq-context" :title="contextLabel">{{ contextLabel }}</div>
+        <div class="quote-bar-toolbar" @pointerdown="onRowPointerDown">
         <CopyButton
           :text="quoteData?.text || ''"
           class="quote-bar-action"
@@ -48,6 +54,19 @@
           <Quote :size="14" />
           <span>{{ t('quoteBar.quoteSelection') }}</span>
         </button>
+        <!-- Inspect mode only: the pointer always lands on the innermost
+             element, so quoting a card's shell needs a way up. -->
+        <button
+          v-if="contextLabel"
+          class="quote-bar-action"
+          @click.stop="emit('select-parent')"
+          :title="t('quoteBar.selectParent')"
+          :aria-label="t('quoteBar.selectParent')"
+        >
+          <ArrowUp :size="14" />
+          <span>{{ t('quoteBar.selectParent') }}</span>
+        </button>
+        </div>
       </div>
 
       <!-- Expanded: quoted snippet (full, when there is one) + input. -->
@@ -171,7 +190,7 @@
 </template>
 
 <script setup>
-import { Plus, Send, Link, MessageSquare, Quote, ChevronRight, X } from 'lucide-vue-next'
+import { Plus, Send, Link, MessageSquare, Quote, ChevronRight, X, ArrowUp } from 'lucide-vue-next'
 import { ref, computed, watch, onMounted, onUnmounted, nextTick } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { canSendInput } from '@/utils/quoteQuestionUtils'
@@ -238,8 +257,11 @@ const props = defineProps({
   // Counter bumped by the Android native selection menu's 评论 action. The
   // component watches it and opens the input (see the watcher below).
   expandRequest: Number,
+  // Identity line above the collapsed actions, set only by the HTML preview's
+  // element inspector. Non-empty also enables the "select parent" action.
+  contextLabel: { type: String, default: '' },
 })
-const emit = defineEmits(['add', 'send', 'close', 'pin', 'unpin'])
+const emit = defineEmits(['add', 'send', 'close', 'pin', 'unpin', 'select-parent'])
 
 const expanded = ref(false)
 const inputText = ref('')
@@ -712,6 +734,25 @@ defineExpose({ expanded, showCollapsed, expand, displayQuoteText, onVisibleChang
 }
 
 /* ===== Collapsed: floating selection toolbar ===== */
+/* Element-inspect mode adds a one-line identity above the actions. The wrapper
+   exists so the toolbar keeps its own flex row (and its pointerdown pin). */
+.quote-bar-collapsed {
+  display: flex;
+  flex-direction: column;
+}
+
+.qq-context {
+  padding: var(--space-2) var(--space-6) 0;
+  font-size: var(--font-size-xs);
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  /* The bar is `max-content`; without a cap a long selector would stretch it
+     across the preview. The full path is in the quote itself. */
+  max-width: calc(320 * var(--dp));
+}
+
 .quote-bar-toolbar {
   display: flex;
   align-items: center;

@@ -159,6 +159,45 @@ describe('HostAppFrame 请求桥', () => {
     wrapper.unmount()
   })
 
+  it('图片上传：File 走 multipart，纯前端应用也能用', async () => {
+    const wrapper = mountFrame('frontend')
+    const file = new Blob([new Uint8Array([1, 2, 3])], { type: 'image/png' })
+    const post = sendFromFrame(wrapper, {
+      __clawbenchHostApp: 'request',
+      id: 'u1',
+      method: 'POST',
+      path: '_upload',
+      file,
+      filename: 'shot.png',
+    })
+    await flush()
+
+    expect(fetch).toHaveBeenCalledTimes(1)
+    const [url, init] = (fetch as unknown as ReturnType<typeof vi.fn>).mock.calls[0]
+    expect(url).toBe('/api/apps/demo/_upload')
+    expect(init.body).toBeInstanceOf(FormData)
+    // 不能手写 Content-Type：boundary 由浏览器填，写死会让服务端解析失败。
+    expect(init.headers['Content-Type']).toBeUndefined()
+    expect(post).toHaveBeenCalledWith(expect.objectContaining({ id: 'u1', ok: true }), '*')
+    wrapper.unmount()
+  })
+
+  it('File 只允许走上传路径，别的路径一律拒绝', async () => {
+    const wrapper = mountFrame('hosted')
+    const post = sendFromFrame(wrapper, {
+      __clawbenchHostApp: 'request',
+      id: 'u2',
+      method: 'POST',
+      path: 'api/ask',
+      file: new Blob([new Uint8Array([1])], { type: 'image/png' }),
+    })
+    await flush()
+
+    expect(fetch).not.toHaveBeenCalled()
+    expect(post).toHaveBeenCalledWith(expect.objectContaining({ id: 'u2', ok: false }), '*')
+    wrapper.unmount()
+  })
+
   it('不是自己 iframe 发来的消息一律不理', async () => {
     const wrapper = mountFrame('hosted')
     fakeContentWindow(wrapper) // 让组件有一个"自己的窗口"

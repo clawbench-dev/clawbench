@@ -10,7 +10,7 @@ import { joinPath } from './path'
 // ── View mode persistence ──
 
 export type ViewMode = 'list' | 'grid'
-const VIEW_MODE_KEY = 'clawbench-file-view'
+export const VIEW_MODE_KEY = 'clawbench-file-view'
 
 export function loadViewMode(): ViewMode {
   const stored = localStorage.getItem(VIEW_MODE_KEY)
@@ -22,7 +22,89 @@ export function saveViewMode(mode: ViewMode): void {
   localStorage.setItem(VIEW_MODE_KEY, mode)
 }
 
-export { VIEW_MODE_KEY }
+// ── Favorites (folders and files) ──
+//
+// Paths the user jumps back to often, kept in localStorage (same place as the
+// view mode): the list survives reloads and follows the device, not the project.
+// A path is stored verbatim in the form the manager navigates by — project
+// relative inside the project, absolute when browsing outside it — so a jump
+// enters the exact same resolve/normalize path as the breadcrumb and the jump
+// dialog. `type` only drives the menu icon (a file jump reveals the file in its
+// folder; a folder jump opens it), never the path itself.
+
+export type FavoriteType = 'file' | 'dir'
+
+export interface FavoriteEntry {
+  path: string
+  type: FavoriteType
+}
+
+const FAVORITES_KEY = 'clawbench-file-favorites'
+const MAX_FAVORITES = 50
+
+/** Read the stored list; corrupt or missing data yields an empty list. */
+export function loadFavorites(): FavoriteEntry[] {
+  let raw: string | null
+  try {
+    raw = localStorage.getItem(FAVORITES_KEY)
+  } catch {
+    // Private-mode / storage-disabled browsers throw on access.
+    return []
+  }
+  if (!raw) return []
+  try {
+    const parsed = JSON.parse(raw)
+    if (!Array.isArray(parsed)) return []
+    const out: FavoriteEntry[] = []
+    for (const item of parsed) {
+      // Legacy shape: a bare path string was always a folder.
+      if (typeof item === 'string') {
+        if (item) out.push({ path: item, type: 'dir' })
+        continue
+      }
+      if (!item || typeof item !== 'object') continue
+      const path = (item as { path?: unknown }).path
+      if (typeof path !== 'string' || !path) continue
+      const type = (item as { type?: unknown }).type === 'file' ? 'file' : 'dir'
+      out.push({ path, type })
+    }
+    return out
+  } catch {
+    return []
+  }
+}
+
+/** Persist `entries` (oldest first) and return them, for `list = save(...)`. */
+export function saveFavorites(entries: FavoriteEntry[]): FavoriteEntry[] {
+  try {
+    localStorage.setItem(FAVORITES_KEY, JSON.stringify(entries))
+  } catch {
+    // Storage full / disabled: the in-memory list still drives this session.
+  }
+  return entries
+}
+
+/**
+ * Normalize a path for bookmark COMPARISON only, never for storage or
+ * navigation: one separator style, no trailing slash, case-folded (Windows and
+ * macOS file systems are case-insensitive by default, so `/Home` and `/home`
+ * are the same folder there).
+ */
+export function favoriteKey(path: string): string {
+  let p = (path || '').replace(/\\/g, '/')
+  if (p.length > 1) p = p.replace(/\/+$/, '')
+  return p.toLowerCase()
+}
+
+/** Display name for a bookmark: the last segment, "/" for a filesystem root. */
+export function favoriteLabel(path: string): string {
+  const p = (path || '').replace(/\\/g, '/').replace(/\/+$/, '')
+  if (!p) return '/'
+  const idx = p.lastIndexOf('/')
+  return (idx >= 0 ? p.slice(idx + 1) : p) || '/'
+}
+
+export { FAVORITES_KEY, MAX_FAVORITES }
 
 // ── Thumbnail URL generation ──
 

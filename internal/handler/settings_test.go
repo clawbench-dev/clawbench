@@ -62,6 +62,15 @@ func TestServeConfig_Get(t *testing.T) {
 	cfg.PortForward.Port = 20001
 	cfg.Summarize.TTSBackend = "simple"
 	cfg.AISummary.Model = ""
+	cfg.WebDAV = model.WebDAVConfig{
+		Enabled:      true,
+		Root:         "/srv/share",
+		Username:     "davuser",
+		Password:     "davpass",
+		PasswordAuto: true,
+		ReadOnly:     true,
+		Hide:         []string{".git", ".env"},
+	}
 	model.ConfigInstance = cfg
 
 	req := newRequest(t, http.MethodGet, "/api/config", nil)
@@ -122,7 +131,6 @@ func TestServeConfig_Get(t *testing.T) {
 	assert.NotContains(t, resp, "log_level")
 	assert.NotContains(t, resp, "log_dir")
 	assert.NotContains(t, resp, "watch_dir")
-	assert.NotContains(t, resp, "dev_port")
 
 	// TLS exposes only the cert directory path and active state — never the
 	// legacy private key path or PEM contents.
@@ -136,6 +144,20 @@ func TestServeConfig_Get(t *testing.T) {
 	// Verify port_forward doesn't expose host_key
 	pf, _ := resp["port_forward"].(map[string]any)
 	assert.NotContains(t, pf, "host_key")
+
+	// WebDAV must be present: the settings page's status row and its credential
+	// / read-only / hide rows all read this snapshot. Omitting the section made
+	// an enabled share report 已停用 while 功能编排 (which reads /api/features)
+	// showed it on.
+	webdav, _ := resp["webdav"].(map[string]any)
+	require.NotNil(t, webdav, "GET /api/config must include the webdav section")
+	assert.Equal(t, true, webdav["enabled"])
+	assert.Equal(t, "/srv/share", webdav["root"])
+	assert.Equal(t, "davuser", webdav["username"])
+	assert.Equal(t, "davpass", webdav["password"])
+	assert.Equal(t, true, webdav["password_auto"])
+	assert.Equal(t, true, webdav["read_only"])
+	assert.Equal(t, []any{".git", ".env"}, webdav["hide"])
 }
 
 func TestServeConfig_Get_MethodNotAllowed(t *testing.T) {
@@ -4174,7 +4196,7 @@ func TestServeConfig_Patch_WebDAVRoundTrip(t *testing.T) {
 		WebDAV: model.WebDAVConfig{Enabled: true, Root: oldRoot, Username: "u", Password: "p", ReadOnly: true},
 	}
 
-	body := `{"webdav":{"root":` + strconv.Quote(newRoot) + `,"username":"davuser","password":"davpass","read_only":false,"hide":["private"]}}`
+	body := `{"webdav":{"root":` + strconv.Quote(newRoot) + `,"password":"davpass","read_only":false,"hide":["private"]}}`
 	req := httptest.NewRequest(http.MethodPatch, "/api/config", strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	withAuthCookie(req, model.SessionToken)
@@ -4182,7 +4204,8 @@ func TestServeConfig_Patch_WebDAVRoundTrip(t *testing.T) {
 
 	assert.Equal(t, http.StatusOK, w.Code, w.Body.String())
 	assert.Equal(t, newRoot, model.ConfigInstance.WebDAV.Root)
-	assert.Equal(t, "davuser", model.ConfigInstance.WebDAV.Username)
+	assert.Equal(t, model.DefaultWebDAVUsername, model.ConfigInstance.WebDAV.Username,
+		"the username is fixed regardless of what the file said")
 	assert.Equal(t, "davpass", model.ConfigInstance.WebDAV.Password)
 	assert.False(t, model.ConfigInstance.WebDAV.ReadOnly, "read_only must reach ConfigInstance")
 	assert.Equal(t, []string{"private"}, model.ConfigInstance.WebDAV.Hide)
@@ -4218,7 +4241,9 @@ func TestMergeGeneratedWebDAVPassword_ReachesTheWrite(t *testing.T) {
 	require.True(t, ok)
 	assert.Equal(t, "generated-value", davMap["password"], "generated password must reach the YAML write")
 	assert.Equal(t, true, davMap["password_auto"])
-	assert.Equal(t, model.DefaultWebDAVUsername, davMap["username"])
+	// 用户名不写进文件：它是固定的，读的时候统一填，留副本只会和代码漂移。
+	_, hasUsername := davMap["username"]
+	assert.False(t, hasUsername, "the fixed username must not be written to config.yaml")
 
 	// 调用方的 patch 不能被就地改写：它还要用于热更新与 changedFields 判定。
 	_, originalHasPassword := patch["webdav"].(map[string]any)["password"]
@@ -4232,6 +4257,25 @@ func TestMergeGeneratedWebDAVPassword_SkipsUserPassword(t *testing.T) {
 
 	writePatch := mergeGeneratedWebDAVPassword(patch, dav)
 	assert.Equal(t, "mine", writePatch["webdav"].(map[string]any)["password"])
+}
+
+// 设置页留空保存 = "重新生成一个"：patch 里的空密码不能挡住刚生成的值。
+//
+// 空密码不可能是有效凭据（认证对它一律拒绝），所以它只能表示"给我生成一个"。
+func TestMergeGeneratedWebDAVPassword_EmptyMeansGenerate(t *testing.T) {
+	patch := map[string]any{"webdav": map[string]any{"password": ""}}
+	dav := model.WebDAVConfig{
+		Enabled:      true,
+		Username:     model.DefaultWebDAVUsername,
+		Password:     "freshly-generated",
+		PasswordAuto: true,
+	}
+
+	writePatch := mergeGeneratedWebDAVPassword(patch, dav)
+	davMap := writePatch["webdav"].(map[string]any)
+	assert.Equal(t, "freshly-generated", davMap["password"],
+		"an empty password in the patch must not erase the generated one")
+	assert.Equal(t, true, davMap["password_auto"])
 }
 
 // 用户设了自己的密码之后，password_auto 必须跟着落盘为 false。

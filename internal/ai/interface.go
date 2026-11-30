@@ -812,6 +812,12 @@ type ToolCall struct {
 	Output string // Tool execution output text (populated when available)
 	Status string // Tool execution status: "success", "error", "" (unknown)
 	Done   bool   // Whether the tool call input is complete
+	// Queued marks a call that has been announced with its final arguments but
+	// has NOT started: it is waiting for an earlier call of the same batch to
+	// finish. Only the built-in agent runs batches sequentially and can know
+	// this; ACP backends report a call when it is already running, so they
+	// leave it false. The UI paints such a card as waiting rather than running.
+	Queued bool
 	// DurationMs is the wall-clock execution time in milliseconds.
 	// Injected by SessionExecutor when the tool completes; backend parsers
 	// leave it 0 (unknown).

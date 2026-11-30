@@ -638,6 +638,8 @@ func serveAppPlatformRoute(w http.ResponseWriter, r *http.Request, path string) 
 		ServeAppScript(w, r)
 	case "_chat/inject":
 		ServeAppChatInject(w, r)
+	case "_upload":
+		ServeAppUpload(w, r)
 	case "_task/list":
 		ServeAppTaskList(w, r)
 	case "_task":
@@ -661,6 +663,15 @@ func serveAppSuffixRoute(w http.ResponseWriter, r *http.Request, path string) {
 		ServeAppStatus(w, r)
 	case strings.HasSuffix(path, "/invoke"):
 		ServeAppInvoke(w, r)
+	// `_upload` 是平台保留路径：应用页面（沙箱里的纯前端，或带后台应用的页面）
+	// 通过父页面桥把图片传上来。以 `_` 开头，与平台其它保留路径同一约定，
+	// 带后台应用自己的 `/_upload` 接口会因此被占用——这是刻意的：上传必须由
+	// 平台分配路径并做类型校验，不能绕过去直写项目目录。
+	//
+	// 只在 `<id>/_upload` 这一层拦截（id 不含斜杠）；`api/_upload` 这种应用
+	// 自己的嵌套路径仍走转发，否则会把别人的接口吃掉。
+	case strings.HasSuffix(path, "/_upload") && appIDFromPath(r, "/_upload") != "":
+		ServeAppUploadByID(w, r)
 	case strings.Contains(path, "/ui/"):
 		ServeAppUI(w, r)
 	default:
@@ -797,7 +808,8 @@ func ServeAppDelete(w http.ResponseWriter, r *http.Request) {
 // 差别只在于入口——纯前端的页面自己发不了请求，得由平台代发。
 func serveInvokeChatInject(w http.ResponseWriter, r *http.Request, payload json.RawMessage) {
 	var p struct {
-		Text string `json:"text"`
+		Text  string          `json:"text"`
+		Files []appInjectFile `json:"files"`
 	}
 	if len(payload) > 0 {
 		if err := json.Unmarshal(payload, &p); err != nil {
@@ -806,7 +818,11 @@ func serveInvokeChatInject(w http.ResponseWriter, r *http.Request, payload json.
 		}
 	}
 	p.Text = strings.TrimSpace(p.Text)
-	if p.Text == "" {
+	files, ok := normalizeInjectedFiles(w, r, p.Files)
+	if !ok {
+		return
+	}
+	if p.Text == "" && len(files) == 0 {
 		writeLocalizedErrorf(w, r, http.StatusBadRequest, "MissingText")
 		return
 	}
@@ -814,7 +830,7 @@ func serveInvokeChatInject(w http.ResponseWriter, r *http.Request, payload json.
 		writeLocalizedErrorf(w, r, http.StatusRequestEntityTooLarge, "FileTooLargeOrInvalid")
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"queued": true, liveNoteTextKey: p.Text, "sent": false})
+	writeJSON(w, http.StatusOK, map[string]any{"queued": true, liveNoteTextKey: p.Text, "files": files, "sent": false})
 }
 
 // serveInvokeTaskWrite 是纯前端应用对 task.write 的代发。

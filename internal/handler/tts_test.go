@@ -351,6 +351,12 @@ func TestTTSGenerate_TruncatedAudioIsDiscarded(t *testing.T) {
 	assert.NoError(t, json.Unmarshal(w2.Body.Bytes(), &resp2))
 	assert.NotContains(t, resp2, "cached", "a discarded fragment must not count as a cache hit")
 	assert.Contains(t, resp2, "jobId")
+
+	// Let this second job finish before the test returns. It writes the audio
+	// file in the background, and t.TempDir's cleanup then races with that
+	// write — on a slow runner the removal fails with "directory not empty",
+	// which is a cleanup failure, not a failed assertion.
+	waitTTSJobDone(t, cacheKey)
 }
 
 // Same for the streaming path (Edge TTS): the player must be told it failed,

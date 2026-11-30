@@ -430,6 +430,12 @@ ForgeEventViewDetail: 查看详情
 ForgeDisabled: 代码托管集成已关闭
 MailDisabled: 邮件功能已关闭
 WebDAVDisabled: WebDAV 共享已关闭
+WebDAVListingHint: 浏览器里只能浏览和下载。要挂载成网络磁盘，请用访达、资源管理器或手机上的 WebDAV 应用。
+WebDAVListingName: 名称
+WebDAVListingSize: 大小
+WebDAVListingModified: 修改时间
+WebDAVListingParent: 上一级
+WebDAVListingEmpty: 这个目录是空的
 KbDisabled: 知识库功能已关闭
 TasksDisabled: 任务功能已关闭
 ShareDisabled: 分享功能已关闭
@@ -460,6 +466,10 @@ UsageMeterMetricNotString: 统计口径必须是 tokens、credit 或 cost 之一
 UsageMeterCycleModeInvalid: 周期类型必须是 fixed（固定天数）或 monthly（自然月）
 UsageMeterAgentsInvalid: 智能体范围必须是非空的智能体 ID 列表
 UsageMeterAgentsTooMany: 智能体范围最多 {{.Max}} 个
+# 技能设置（PATCH /api/config 的 skills.*）校验失败文案。字段路径在 detail.field 中下发。
+SkillDirEmpty: 技能目录不能为空
+SkillDirNotAbsolute: 技能目录必须填完整路径，如 /home/me/skills
+SkillDirNotDirectory: 目录 {{.Path}} 不存在或不是文件夹
 MeetingMinutesMaxTokensRange: 纪要输出上限必须在 {{.Min}} 到 {{.Max}} tokens 之间
 RestartFailed: 重启失败：{{.Error}}
 RestartUnavailable: 重启功能未初始化，无法重启服务端

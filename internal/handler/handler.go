@@ -42,6 +42,9 @@ const (
 	// jsonAudioPath is where a synthesized TTS clip landed, relative to the
 	// project root. Emitted by both the WS and the HTTP job responses.
 	jsonAudioPath = "audioPath"
+	// i18nParamPath is the template parameter name used by localized errors
+	// that quote a filesystem path ({{.Path}} in the locale files).
+	i18nParamPath = "Path"
 )
 
 // sessionOwnership describes the outcome of an ownership check.
@@ -496,6 +499,8 @@ func RegisterRoutes(mux *http.ServeMux) {
 	register("/api/skills", ServeSkills)
 	register("/api/skills/refresh", ServeSkillsRefresh)
 	register("/api/skills/rescan", ServeSkillsRescan)
+	register("/api/skills/project-repos", ServeSkillsProjectRepos)
+	register("/api/skills/project-dirs", ServeSkillsProjectDirs)
 
 	register("/api/dir", ListDir)
 	register("/api/file/list-tree", ServeListTree)
@@ -728,6 +733,7 @@ func RegisterRoutes(mux *http.ServeMux) {
 	registerRaw("/api/apps/_share", appTokenAllowed(ServeAppShare))
 	registerRaw("/api/apps/_script", appTokenAllowed(ServeAppScript))
 	registerRaw("/api/apps/_chat/inject", appTokenAllowed(ServeAppChatInject))
+	registerRaw("/api/apps/_upload", appTokenAllowed(ServeAppUpload))
 	registerRaw("/api/apps/_task", appTokenAllowed(ServeAppTaskCreate))
 	registerRaw("/api/apps/_task/list", appTokenAllowed(ServeAppTaskList))
 	registerRaw("/api/apps/_task/delete", appTokenAllowed(ServeAppTaskDelete))

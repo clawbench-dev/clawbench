@@ -757,6 +757,26 @@ func TestStreamEventToPayload_ToolUseEmptyStatus(t *testing.T) {
 	assert.False(t, hasStatus, "status should be omitted when empty")
 }
 
+// TestStreamEventToPayload_ToolUseQueued pins that the waiting flag reaches the
+// client, and that it is ALWAYS present: the frame that starts a queued call
+// carries false, and the client merges frames in place — an omitted key would
+// leave the card reading as "waiting" for the whole run.
+func TestStreamEventToPayload_ToolUseQueued(t *testing.T) {
+	queued := StreamEventToPayload(ai.StreamEvent{
+		Type: "tool_use",
+		Tool: &ai.ToolCall{Name: "Bash", ID: "t6", Done: false, Queued: true},
+	}).(map[string]any)
+	assert.Equal(t, true, queued["queued"])
+
+	running := StreamEventToPayload(ai.StreamEvent{
+		Type: "tool_use",
+		Tool: &ai.ToolCall{Name: "Bash", ID: "t6", Done: false},
+	}).(map[string]any)
+	value, present := running["queued"]
+	assert.True(t, present, "queued must always be present, even when false")
+	assert.Equal(t, false, value)
+}
+
 func TestStreamEventToPayload_ToolUseInteractive(t *testing.T) {
 	payload := StreamEventToPayload(ai.StreamEvent{
 		Type: "tool_use",

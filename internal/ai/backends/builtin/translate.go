@@ -102,6 +102,8 @@ func (t *translator) translate(ev agentcore.Event) []ai.StreamEvent {
 		// Arguments are final but the tool has not run yet. Carrying them here
 		// is what lets the card show the command / file while it executes —
 		// the start event had none, and the end event arrives minutes later.
+		// Queued says the call is still waiting for an earlier call of the same
+		// batch: its card shows what it WILL run, without pretending to run.
 		out = append(out, ai.StreamEvent{
 			Type:             "tool_use",
 			ParentToolCallID: ev.ParentToolCallID,
@@ -110,15 +112,16 @@ func (t *translator) translate(ev agentcore.Event) []ai.StreamEvent {
 				Name:             ev.ToolName,
 				Input:            toolInputJSON(ev.ToolInput),
 				ParentToolCallID: ev.ParentToolCallID,
+				Queued:           ev.ToolQueued,
 				Done:             false,
 			},
 		})
 
-	case agentcore.EventToolEnd:
-		status := "success"
-		if ev.ToolIsError {
-			status = "error"
-		}
+	case agentcore.EventToolUpdate:
+		// A running tool's output so far. It rides the same tool_use frame as
+		// the final result, with Done still false: the block is updated in
+		// place (AccumulateBlock replaces Output), so the card grows instead of
+		// gaining a second block.
 		out = append(out, ai.StreamEvent{
 			Type:             "tool_use",
 			ParentToolCallID: ev.ParentToolCallID,
@@ -127,7 +130,21 @@ func (t *translator) translate(ev agentcore.Event) []ai.StreamEvent {
 				Name:             ev.ToolName,
 				Input:            toolInputJSON(ev.ToolInput),
 				Output:           ev.ToolOutput,
-				Status:           status,
+				Done:             false,
+				ParentToolCallID: ev.ParentToolCallID,
+			},
+		})
+
+	case agentcore.EventToolEnd:
+		out = append(out, ai.StreamEvent{
+			Type:             "tool_use",
+			ParentToolCallID: ev.ParentToolCallID,
+			Tool: &ai.ToolCall{
+				ID:               ev.ToolCallID,
+				Name:             ev.ToolName,
+				Input:            toolInputJSON(ev.ToolInput),
+				Output:           ev.ToolOutput,
+				Status:           toolStatus(ev.ToolIsError),
 				Done:             true,
 				NotFoundThisRun:  ev.ToolNotFound,
 				DurationMs:       int(ev.ToolDuration / time.Millisecond),
@@ -182,15 +199,26 @@ func (t *translator) translate(ev agentcore.Event) []ai.StreamEvent {
 	return out
 }
 
+// toolStatus renders the completion status of a tool call.
+//
+// Split out of translate so the mapping lives in one place; the switch there
+// was one branch over the gocyclo limit with it inline.
+func toolStatus(isError bool) string {
+	if isError {
+		return "error"
+	}
+	return "success"
+}
+
 // closeReasoningBefore closes an open reasoning block for any event that
 // appends visible content, ends the turn, or splits the reply. An
 // EventReasoningDone from a sub-agent closes its own parent's block even
 // though it appends nothing.
 func (t *translator) closeReasoningBefore(ev agentcore.Event, out *[]ai.StreamEvent) {
 	switch ev.Kind {
-	case agentcore.EventText, agentcore.EventToolStart, agentcore.EventToolEnd,
-		agentcore.EventDone, agentcore.EventError, agentcore.EventReasoningDone,
-		agentcore.EventInjected:
+	case agentcore.EventText, agentcore.EventToolStart, agentcore.EventToolUpdate,
+		agentcore.EventToolEnd, agentcore.EventDone, agentcore.EventError,
+		agentcore.EventReasoningDone, agentcore.EventInjected:
 		t.closeReasoning(ev.ParentToolCallID, out)
 	}
 }
