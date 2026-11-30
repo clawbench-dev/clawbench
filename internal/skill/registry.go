@@ -315,9 +315,7 @@ func projectIDFor(projectPath string) (int64, bool) {
 func projectRoots(projectPath string) []string {
 	roots := []string{filepath.Join(projectPath, ".agents", "skills")}
 	if id, ok := projectIDFor(projectPath); ok {
-		for _, dir := range model.ConfigInstance.ProjectSkillDirs(id) {
-			roots = append(roots, dir)
-		}
+		roots = append(roots, model.ConfigInstance.ProjectSkillDirs(id)...)
 		for _, repo := range model.ConfigInstance.ProjectSkillRepos(id) {
 			if dir := RepoDirFor(repo); dir != "" {
 				roots = append(roots, dir)

@@ -522,7 +522,7 @@ func ServeSkillsProjectDirs(w http.ResponseWriter, r *http.Request) {
 		}
 		if info, statErr := os.Stat(norm); statErr != nil || !info.IsDir() {
 			writeLocalizedErrorf(w, r, http.StatusBadRequest, "SkillDirNotDirectory",
-				map[string]any{"Path": norm})
+				map[string]any{i18nParamPath: norm})
 			return
 		}
 		dirs = append(dirs, norm)

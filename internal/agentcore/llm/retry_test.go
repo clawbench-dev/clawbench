@@ -8,7 +8,7 @@ import (
 	"time"
 )
 
-// fakeClient is a Client whose Stream behaviour is scripted per attempt. Each
+// fakeClient is a Client whose Stream behavior is scripted per attempt. Each
 // call to Stream pops the next scripted reply; the last one repeats.
 type fakeClient struct {
 	// replies is consumed in order: attempt 1 gets replies[0], and so on.
@@ -146,7 +146,7 @@ func TestRetry_NoRetryAfterContentStarted(t *testing.T) {
 	if len(got) != 2 || got[0].Text != "partial" {
 		t.Fatalf("events = %+v", got)
 	}
-	if got[1].Kind != KindError || got[1].Err != boom {
+	if got[1].Kind != KindError || !errors.Is(got[1].Err, boom) {
 		t.Fatalf("expected the original error to pass through, got %+v", got[1])
 	}
 }
@@ -202,7 +202,7 @@ func TestRetry_ExhaustedReturnsLastError(t *testing.T) {
 	inner := &fakeClient{replies: []fakeReply{errReply(first), errReply(first), errReply(last)}}
 	c := newTestRetry(inner, 3)
 	_, err := c.Stream(context.Background(), Request{})
-	if err != last {
+	if !errors.Is(err, last) {
 		t.Fatalf("err = %v, want the last error", err)
 	}
 	if inner.calls != 3 {

@@ -166,12 +166,12 @@ func collectGrepFile(e symwalk.Entry, include string, ignore *gitignore.Matcher,
 		if globSkipDirs[e.Name] {
 			return symwalk.SkipDir
 		}
-		if ignored, _ := skipIgnored(ignore, e); ignored {
+		if skipIgnored(ignore, e) {
 			return symwalk.SkipDir
 		}
 		return symwalk.Continue
 	}
-	if ignored, _ := skipIgnored(ignore, e); ignored {
+	if skipIgnored(ignore, e) {
 		return symwalk.Continue
 	}
 	if include != "" {

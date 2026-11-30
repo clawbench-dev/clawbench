@@ -18,8 +18,8 @@ import (
 func writePNG(t *testing.T, path string, w, h int, fill func(x, y int) color.Color) {
 	t.Helper()
 	img := image.NewRGBA(image.Rect(0, 0, w, h))
-	for y := 0; y < h; y++ {
-		for x := 0; x < w; x++ {
+	for y := range h {
+		for x := range w {
 			img.Set(x, y, fill(x, y))
 		}
 	}
@@ -161,8 +161,8 @@ func TestReadTool_DownscaledMediaTypeMatchesEncoding(t *testing.T) {
 	env, root := newEnv(t)
 	// A JPEG source may be re-encoded as JPEG; a PNG source as PNG.
 	src := image.NewRGBA(image.Rect(0, 0, 4000, 3000))
-	for y := 0; y < 3000; y++ {
-		for x := 0; x < 4000; x++ {
+	for y := range 3000 {
+		for x := range 4000 {
 			src.Set(x, y, color.RGBA{uint8(x % 251), uint8(y % 241), 90, 255})
 		}
 	}
@@ -195,8 +195,8 @@ func TestReadTool_DownscaledMediaTypeMatchesEncoding(t *testing.T) {
 func TestReadTool_AnimatedGIFKeepsFirstFrame(t *testing.T) {
 	env, root := newEnv(t)
 	pal := color.Palette{color.RGBA{255, 0, 0, 255}, color.RGBA{0, 255, 0, 255}}
-	var frames []*image.Paletted
-	for i := 0; i < 3; i++ {
+	frames := make([]*image.Paletted, 0, 3)
+	for i := range 3 {
 		p := image.NewPaletted(image.Rect(0, 0, 2000, 1500), pal)
 		for j := range p.Pix {
 			p.Pix[j] = uint8(i % 2)

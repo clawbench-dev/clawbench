@@ -257,7 +257,7 @@ type boundedOutput struct {
 	tail  []byte
 	total int
 
-	// mu serialises Write, Len and String: the progress snapshot reads them
+	// mu serializes Write, Len and String: the progress snapshot reads them
 	// while exec's pipe copier is still writing. It is an ordinary
 	// (non-reentrant) mutex, so onWrite must not call back into the buffer.
 	mu      sync.Mutex

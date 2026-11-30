@@ -42,6 +42,9 @@ const (
 	// jsonAudioPath is where a synthesized TTS clip landed, relative to the
 	// project root. Emitted by both the WS and the HTTP job responses.
 	jsonAudioPath = "audioPath"
+	// i18nParamPath is the template parameter name used by localized errors
+	// that quote a filesystem path ({{.Path}} in the locale files).
+	i18nParamPath = "Path"
 )
 
 // sessionOwnership describes the outcome of an ownership check.

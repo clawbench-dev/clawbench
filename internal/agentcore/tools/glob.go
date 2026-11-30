@@ -158,12 +158,12 @@ func collectGlobMatch(pattern, absRoot string, ignore *gitignore.Matcher, e symw
 		if globSkipDirs[e.Name] {
 			return symwalk.SkipDir
 		}
-		if ignored, _ := skipIgnored(ignore, e); ignored {
+		if skipIgnored(ignore, e) {
 			return symwalk.SkipDir
 		}
 		return symwalk.Continue
 	}
-	if ignored, _ := skipIgnored(ignore, e); ignored {
+	if skipIgnored(ignore, e) {
 		return symwalk.Continue
 	}
 	display, ok := globDisplayPath(pattern, absRoot, e.Path)

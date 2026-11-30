@@ -96,7 +96,7 @@ func (c *retryClient) Stream(ctx context.Context, req Request) (<-chan Event, er
 			continue
 		}
 		// Forward whatever we read, including the last attempt's failure, so
-		// the caller sees the provider's own error rather than a synthesised
+		// the caller sees the provider's own error rather than a synthesized
 		// one. A stream that closed empty without a terminal event is the
 		// producer's bug; give the caller a terminal so it cannot hang.
 		go c.forward(ctx, ch, first, ok, out, !ok)
@@ -149,6 +149,7 @@ func (c *retryClient) backoff(ctx context.Context, attempt int, cause error) err
 		}
 	}
 	// Jitter is added on top so a burst of clients does not retry in lockstep.
+	//nolint:gosec // G404: jitter only spreads retries out; it is not a secret.
 	if j := time.Duration(rand.Int63n(int64(float64(d)*jitterFraction) + 1)); j > 0 {
 		d += j
 	}

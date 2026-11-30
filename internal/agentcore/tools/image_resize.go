@@ -9,6 +9,7 @@ import (
 	"image/png"
 
 	"golang.org/x/image/draw"
+	// Blank import registers the WebP decoder with image.Decode.
 	_ "golang.org/x/image/webp"
 )
 
@@ -62,7 +63,7 @@ func shrinkImage(data []byte, display, mediaType string) (out []byte, outMediaTy
 	if target > maxImageEdge {
 		target = maxImageEdge
 	}
-	for attempt := 0; attempt < 4; attempt++ {
+	for range 4 {
 		resized := resizeImage(img, target)
 		var buf bytes.Buffer
 		if outMediaType == "image/jpeg" {
@@ -104,13 +105,11 @@ func resizeImage(img image.Image, edge int) image.Image {
 	if w <= edge && h <= edge {
 		return img
 	}
-	dw, dh := w, h
+	var dw, dh int
 	if w >= h {
-		dw = edge
-		dh = max(1, h*edge/w)
+		dw, dh = edge, max(1, h*edge/w)
 	} else {
-		dh = edge
-		dw = max(1, w*edge/h)
+		dw, dh = max(1, w*edge/h), edge
 	}
 	dst := image.NewRGBA(image.Rect(0, 0, dw, dh))
 	draw.CatmullRom.Scale(dst, dst.Bounds(), img, b, draw.Src, nil)
