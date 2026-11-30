@@ -77,6 +77,19 @@ const {
 const barVisible = ref(false)
 const barPinned = ref(false)  // When pinned, selection loss won't auto-hide the bar
 const sheetOpen = ref(false)
+/**
+ * Identity line the collapsed bar shows above its actions.
+ *
+ * Only the HTML element inspector sets it (`section.hero > h2.title · 640×48`).
+ * A text selection has no such line — its snippet is the identity — so the line
+ * stays null for every other quote.
+ */
+const inspectContext = ref<string | null>(null)
+/**
+ * "Select parent" for the element inspector, installed by whichever preview
+ * owns the inspected document. Null outside inspect mode.
+ */
+let inspectParentHandler: (() => void) | null = null
 // Bounding rect of the selection the bar is currently about, used to float the
 // toolbar next to the text (issue #544). Null when there is no DOM selection
 // behind the bar — entry-point composers, terminal/CodeMirror selections that
@@ -821,6 +834,7 @@ export function useQuoteQuestion() {
     anchorRect.value = null
     followAnchorEl.value = null
     lastSelectionQuote.value = null
+    resetInspectContext()
   }
 
   /**
@@ -963,6 +977,66 @@ export function useQuoteQuestion() {
     anchorRect.value = null
     followAnchorEl.value = null
     lastSelectionQuote.value = null
+    resetInspectContext()
+  }
+
+  /** Drop the element-inspector identity line and its parent handler. */
+  function resetInspectContext() {
+    inspectContext.value = null
+    inspectParentHandler = null
+  }
+
+  /**
+   * Show the bar for an element picked in the HTML preview's inspect mode.
+   *
+   * Differs from a text selection in two ways:
+   *   - there is no DOM selection to lose, so the bar is PINNED. Without that
+   *     the very next selectionchange (the user clicking the bar itself) would
+   *     hide it;
+   *   - it carries an identity line (`section.hero > h2.title · 640×48`) and a
+   *     "select parent" action, both driven by the inspector that owns the
+   *     document.
+   *
+   * `onSelectParent` is called when that action is pressed; the inspector then
+   * climbs one level and calls back into this same path with the parent's
+   * payload, so the bar and the highlighted box always agree.
+   */
+  function showInspectBar(
+    data: QuoteData,
+    opts: {
+      anchor: DOMRect | null
+      anchorEl: Element | null
+      contextLabel: string
+      onSelectParent: () => void
+    },
+  ) {
+    inspectContext.value = opts.contextLabel
+    inspectParentHandler = opts.onSelectParent
+    showBar(data, { delay: 0, anchor: opts.anchor, anchorEl: opts.anchorEl })
+    pinBar()
+  }
+
+  /** Move a pinned element bar when the inspected element moves. */
+  function updateInspectAnchor(rect: DOMRect | null) {
+    if (!barVisible.value) return
+    anchorRect.value = rect
+  }
+
+  /** The bar's "select parent" action (no-op outside inspect mode). */
+  function selectInspectParent() {
+    inspectParentHandler?.()
+  }
+
+  /**
+   * Tear down the element bar.
+   *
+   * Called when inspect mode ends (toggle off, Esc, file switch) and when the
+   * bar closes by any of its own paths. `hideBar` also drops the pin and the
+   * payload, so nothing is left for the next quote to inherit.
+   */
+  function clearInspect() {
+    resetInspectContext()
+    if (barVisible.value) hideBar()
   }
 
   /**
@@ -1308,6 +1382,13 @@ export function useQuoteQuestion() {
     unpinBar,
     showBar,
     hideBar,
+    // Element inspector (HTML preview): identity line, parent action, anchor
+    // updates while the preview scrolls.
+    inspectContext,
+    showInspectBar,
+    updateInspectAnchor,
+    selectInspectParent,
+    clearInspect,
     addToConversation,
     sendMessage,
     // Entry point for window.__clawbenchSelectionAction (installed in App.vue).

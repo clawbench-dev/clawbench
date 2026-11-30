@@ -473,3 +473,30 @@ describe('QuoteQuestionBar', () => {
     })
   })
 })
+
+describe('QuoteQuestionBar — element inspect mode', () => {
+  it('shows the identity line and adds a select-parent action', async () => {
+    const wrapper = mountBar({
+      quoteData: QUOTE,
+      contextLabel: 'section.hero > h2.title · 640×48',
+    })
+
+    expect(wrapper.find('.qq-context').text()).toBe('section.hero > h2.title · 640×48')
+
+    const actions = wrapper.findAll('.quote-bar-action')
+    expect(actions).toHaveLength(4)
+    expect(actions[3].text()).toBe('quoteBar.selectParent')
+
+    await actions[3].trigger('click')
+    expect(wrapper.emitted('select-parent')).toHaveLength(1)
+    // Selecting a parent must not commit anything: the bar stays up.
+    expect(wrapper.emitted('add')).toBeUndefined()
+    expect(wrapper.emitted('send')).toBeUndefined()
+  })
+
+  it('keeps the original three actions when there is no identity line', () => {
+    const wrapper = mountBar({ quoteData: QUOTE })
+    expect(wrapper.find('.qq-context').exists()).toBe(false)
+    expect(wrapper.findAll('.quote-bar-action')).toHaveLength(3)
+  })
+})

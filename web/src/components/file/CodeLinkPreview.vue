@@ -43,6 +43,8 @@
         :show-text-tools="showTextTools"
         :show-render-toggle="showRenderToggle"
         :is-rendered-view="isRenderedView"
+        :show-inspect-toggle="isHtmlView && isRenderedView"
+        :is-inspecting="htmlInspectActive"
         :is-dir-view="isDirView"
         :is-image-target="isImageTarget"
         :too-large="tooLarge"
@@ -52,6 +54,7 @@
         :copied="copied"
         :is-path-copied="isPathCopied"
         @toggle-render-view="toggleRenderView"
+        @toggle-inspect="htmlInspectActive = !htmlInspectActive"
         @toggle-search="toggleSearch"
         @toggle-word-wrap="toggleWordWrap"
         @toggle-line-numbers="toggleLineNumbers"
@@ -178,6 +181,7 @@
         :file-path="targetFilePath"
         :on-open-search="openSearch"
         :chat-quote="true"
+        v-model:inspect-active="htmlInspectActive"
         @refresh="preview.refresh()"
       />
       <MarkdownPreviewBody
@@ -323,6 +327,8 @@
         :show-text-tools="showTextTools"
         :show-render-toggle="showRenderToggle"
         :is-rendered-view="isRenderedView"
+        :show-inspect-toggle="isHtmlView && isRenderedView"
+        :is-inspecting="htmlInspectActive"
         :is-dir-view="isDirView"
         :is-image-target="isImageTarget"
         :too-large="tooLarge"
@@ -335,6 +341,7 @@
         :show-tooltip="showTooltip"
         :hide-tooltip="hideTooltip"
         @toggle-render-view="toggleRenderView"
+        @toggle-inspect="htmlInspectActive = !htmlInspectActive"
         @toggle-search="toggleSearch"
         @toggle-word-wrap="toggleWordWrap"
         @toggle-line-numbers="toggleLineNumbers"
@@ -483,6 +490,7 @@
         :file-path="targetFilePath"
         :on-open-search="openSearch"
         :chat-quote="true"
+        v-model:inspect-active="htmlInspectActive"
         @refresh="preview.refresh()"
       />
       <MarkdownPreviewBody
@@ -822,6 +830,16 @@ watch(
 // document.
 const htmlPreviewTimestamp = ref(Date.now())
 
+/**
+ * Element inspect mode for the rendered HTML body.
+ *
+ * The toggle lives in the shared tool row; the body (this component's child)
+ * owns the in-document inspector and reports when the mode ends on its own
+ * (bar closed, Esc, document reloaded). A different file or a switch out of the
+ * rendered view must not carry the mode over.
+ */
+const htmlInspectActive = ref(false)
+
 watch(
   () => [
     props.preview.target.value?.filePath,
@@ -829,8 +847,13 @@ watch(
   ],
   () => {
     htmlPreviewTimestamp.value = Date.now()
+    htmlInspectActive.value = false
   }
 )
+
+watch(isRenderedView, (rendered) => {
+  if (!rendered) htmlInspectActive.value = false
+})
 
 // A refresh must re-run the document even when the file's BYTES did not change:
 // the page can pick up a new external stylesheet / script / image, which is

@@ -59,6 +59,15 @@
         <span class="action-label">{{ t('file.header.search') }}</span>
       </button>
 
+      <!-- Element inspect mode (rendered HTML only): hover to outline, click to
+           quote the element. Placed with the other view tools (search / fit)
+           rather than at the tail, so a narrow header does not fold it away —
+           it is the only entry point to the mode. -->
+      <button v-if="isHtml && isMarkdownRendered" data-toolbar-id="inspectHtml" class="file-header-btn" :class="{ active: htmlInspectActive }" :aria-pressed="htmlInspectActive" @click.stop="$emit('toggleHtmlInspect')" :title="t('file.header.inspectElement')" :aria-label="t('file.header.inspectElement')">
+        <ScanSearch :size="14" />
+        <span class="action-label">{{ t('file.header.inspectElement') }}</span>
+      </button>
+
       <!-- Fit-width / reset zoom button (for PDF) -->
       <button v-if="hasFitWidth" data-toolbar-id="fitWidth" class="file-header-btn" @click.stop="handleFitWidth" :title="t('file.header.fitWidth')">
         <MoveHorizontal :size="14" />
@@ -224,7 +233,7 @@ import ActionBar from '@/components/common/ActionBar.vue'
 import ExternalBadge from '@/components/file/ExternalBadge.vue'
 import { isAbsolutePath } from '@/utils/path.ts'
 import { useI18n } from 'vue-i18n'
-import { List, Search, Download, Trash2, GitBranch, TextWrap, Hash, Pin, X, MessageSquare, Share2, ScreenShare, FileOutput, Eye, MoveHorizontal, FolderOpen, Pencil, PenLine, Code2, Info, Image, ArrowLeft, ArrowRight, Maximize2, Mail, FileText } from 'lucide-vue-next'
+import { List, Search, Download, Trash2, GitBranch, TextWrap, Hash, Pin, X, MessageSquare, Share2, ScreenShare, FileOutput, Eye, MoveHorizontal, FolderOpen, Pencil, PenLine, Code2, Info, Image, ArrowLeft, ArrowRight, Maximize2, Mail, FileText, ScanSearch } from 'lucide-vue-next'
 import { getFileType } from '@/utils/fileType.ts'
 import { fileSupportsToc } from '@/utils/tocSupport.ts'
 import { useAppMode } from '@/composables/useAppMode.ts'
@@ -259,8 +268,10 @@ const props = defineProps({
     canGoBackFile: Boolean,
     canGoForwardFile: Boolean,
     backLabel: String,
+    /** Element inspect mode is on (HTML rendered preview only). */
+    htmlInspectActive: Boolean,
 })
-const emit = defineEmits(['delete', 'toggleView', 'showDetails', 'openGitHistory', 'toggleToc', 'toggleSearch', 'openAsText', 'toggleWordWrap', 'toggleLineNumbers', 'toggleStickyScroll', 'refresh', 'overlayClose', 'shareExternal', 'shareLink', 'exportHtml', 'exportDrawio', 'fitWidth', 'toggleEdit', 'editWysiwyg', 'setAsBackground', 'navigateBack', 'navigateForward', 'quoteInChat'])
+const emit = defineEmits(['delete', 'toggleView', 'showDetails', 'openGitHistory', 'toggleToc', 'toggleSearch', 'openAsText', 'toggleWordWrap', 'toggleLineNumbers', 'toggleStickyScroll', 'refresh', 'overlayClose', 'shareExternal', 'shareLink', 'exportHtml', 'exportDrawio', 'fitWidth', 'toggleEdit', 'editWysiwyg', 'setAsBackground', 'navigateBack', 'navigateForward', 'quoteInChat', 'toggleHtmlInspect'])
 
 const { isAppMode } = useAppMode()
 const { t } = useI18n()

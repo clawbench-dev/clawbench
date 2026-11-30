@@ -17,6 +17,7 @@
       :can-go-back-file="fileNav.canGoBack.value"
       :can-go-forward-file="fileNav.canGoForward.value"
       :back-label="backLabel"
+      :html-inspect-active="htmlInspectActive"
       @delete="handleDeleteRequest(file.path)"
       @toggle-view="handleToggleViewRequest"
       @toggle-edit="handleToggleEdit"
@@ -40,6 +41,7 @@
       @set-as-background="(path) => emit('setAsBackground', path)"
       @quote-in-chat="(path) => emit('quoteInChat', path)"
       @export-drawio="handleExportDrawio"
+      @toggle-html-inspect="htmlInspectActive = !htmlInspectActive"
     />
 
     <!-- Content row: file content + (wide-screen) inline TOC dock -->
@@ -376,6 +378,7 @@ import { downloadBlob, downloadFileByPath } from '@/utils/download.ts'
 import { buildHtmlPreviewSrc, installPreviewLinkHandler, installPreviewScrollbar, installPreviewSearchStyles, watchPreviewTheme } from '@/utils/htmlPreview.ts'
 import { attachIframeSelectionQuoteBridge, installIframeSearchShortcut, resolveIframeWindow } from '@/utils/iframeSelectionQuote.ts'
 import { makeIframeQuoteShowHandler, useQuoteQuestion } from '@/composables/useQuoteQuestion.ts'
+import { useHtmlInspect } from '@/composables/useHtmlInspect.ts'
 import { useToast } from '@/composables/useToast.ts'
 import { useCodeEditorSave } from '@/composables/useCodeEditorSave.ts'
 import { wysiwygBlockReason } from '@/utils/markdownWysiwyg.ts'
@@ -477,6 +480,9 @@ const htmlPreviewSrc = computed(() =>
  *  (re)registered here too: a theme switch while the preview is open must
  *  repaint it, and a reload must not stack listeners. */
 function onHtmlPreviewLoad() {
+    // A real reload replaces the document under the inspector, so the selected
+    // element no longer exists. The first load has no inspector yet (no-op).
+    htmlInspect.onDocumentLoad()
     installPreviewScrollbar(htmlPreviewRef.value)
     installPreviewSearchStyles(htmlPreviewRef.value)
     disposeHtmlThemeWatcher?.()
@@ -598,6 +604,42 @@ function detachHtmlQuoteBridge() {
 const fileEditor = useFileEditor()
 const editing = fileEditor.editing
 const isUntitled = computed(() => !!props.file?.untitled)
+
+/**
+ * Element inspect mode for the rendered HTML preview.
+ *
+ * The iframe is inline in this component, so the mode lives here too. The bar
+ * is the shared host-level quote bar: an inspected element produces the same
+ * 讨论/引用 card as a text selection, only with an identity line and a
+ * "select parent" action.
+ */
+const htmlInspectActive = ref(false)
+const htmlInspect = useHtmlInspect({
+    active: htmlInspectActive,
+    iframe: () => htmlPreviewRef.value,
+    filePath: () => props.file?.path || '',
+    bar: () => quoteQuestion,
+    onHint: () => toast.show(t('file.header.inspectHint'), { type: 'info', icon: 'eye' }),
+})
+// Leaving the rendered view (source mode, editing) removes the frame the
+// inspector is attached to; the mode must not come back with the next document.
+watch([editing, () => props.markdownViewMode], () => { htmlInspectActive.value = false })
+
+/**
+ * Inspect mode replaces text-selection quoting for the duration.
+ *
+ * The selection bridge dismisses the shared bar whenever a press ends with an
+ * empty selection — which in inspect mode is EVERY click — so it would close
+ * the element bar moments after it appeared. Detached on enter, re-attached on
+ * exit so ordinary selection quoting returns.
+ */
+watch(htmlInspectActive, (on) => {
+    if (on) {
+        disposeHtmlQuoteBridge()
+        return
+    }
+    if (props.chatQuote && htmlPreviewRef.value) void attachHtmlQuoteBridge()
+})
 const { saving, saveFile } = useCodeEditorSave()
 const cmEditorRef = ref(null)
 const excalidrawViewerRef = ref(null)

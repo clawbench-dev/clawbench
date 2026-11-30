@@ -2725,6 +2725,8 @@ export default {
       fileHistory: '文件历史',
       shareExternal: '分享',
       quoteInChat: '引用对话',
+      inspectElement: '检查元素',
+      inspectHint: '点击页面元素以引用，Esc 退出',
       shareLink: '分享链接',
       sendByMail: '用邮件发送',
       details: '文件详情',
@@ -3062,6 +3064,8 @@ export default {
     // the protocol for no user-visible gain.
     comment: '讨论',
     quoteSelection: '引用',
+    // 检查元素模式：指针永远落在最里层元素上，引用整张卡片的外壳需要往上选。
+    selectParent: '选父级',
     // 次级手势（issue #560）：轻点直接进当前对话；长按才弹会话选择器，
     // 留给少数「引用到别的会话」的场景。提示文字是唯一能教会这个手势的地方。
     quoteSelectionHint: '引用到当前对话（长按可换个会话）',

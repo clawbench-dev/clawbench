@@ -195,6 +195,68 @@ describe('useQuoteQuestion', () => {
     })
   })
 
+  describe('element inspect bar', () => {
+    const INSPECT_QUOTE: QuoteData = {
+      text: '来源：web/index.html\n元素：body > section.hero > h2.title',
+      filePath: 'web/index.html',
+      language: 'html',
+      startLine: 0,
+      endLine: 0,
+      sourceKind: 'file',
+    }
+
+    it('shows a pinned bar with the identity line and routes select-parent', () => {
+      const TestComponent = defineComponent({
+        setup() { useQuoteQuestion(); return () => h('div') },
+      })
+      const wrapper = mount(TestComponent)
+      const qq = useQuoteQuestion()
+      const onParent = vi.fn()
+
+      qq.showInspectBar(INSPECT_QUOTE, {
+        anchor: new DOMRect(0, 0, 100, 1),
+        anchorEl: document.body,
+        contextLabel: 'h2.title · 640×48',
+        onSelectParent: onParent,
+      })
+      vi.advanceTimersByTime(0)
+
+      expect(qq.visible.value).toBe(true)
+      expect(qq.quoteData.value?.text).toBe(INSPECT_QUOTE.text)
+      expect(qq.inspectContext.value).toBe('h2.title · 640×48')
+
+      // Pinned: an empty selection must not dismiss it (that is exactly what a
+      // click inside the previewed document produces).
+      document.dispatchEvent(new Event('selectionchange'))
+      vi.advanceTimersByTime(150)
+      expect(qq.visible.value).toBe(true)
+
+      qq.selectInspectParent()
+      expect(onParent).toHaveBeenCalledTimes(1)
+
+      // The bar follows the element while the preview (or its frame) scrolls.
+      const next = new DOMRect(0, 50, 100, 1)
+      qq.updateInspectAnchor(next)
+      expect(qq.anchorRect.value).toBe(next)
+
+      qq.clearInspect()
+      expect(qq.visible.value).toBe(false)
+      expect(qq.inspectContext.value).toBeNull()
+      // A second clear is harmless.
+      qq.clearInspect()
+
+      wrapper.unmount()
+    })
+
+    it('ignores anchor updates while the bar is hidden', () => {
+      const qq = useQuoteQuestion()
+      qq.updateInspectAnchor(new DOMRect(0, 10, 10, 1))
+      expect(qq.anchorRect.value).toBeNull()
+      // No parent handler installed: the action is a no-op, not a crash.
+      expect(() => qq.selectInspectParent()).not.toThrow()
+    })
+  })
+
   describe('showBar', () => {
     it('sets quoteData and makes bar visible after 400ms delay', () => {
       const qq = useQuoteQuestion()

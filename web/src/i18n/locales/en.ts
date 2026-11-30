@@ -2725,6 +2725,8 @@ export default {
       fileHistory: 'File history',
       shareExternal: 'Share',
       quoteInChat: 'Quote in chat',
+      inspectElement: 'Inspect element',
+      inspectHint: 'Click an element to quote it. Esc to exit',
       shareLink: 'Share link',
       sendByMail: 'Send by email',
       details: 'Details',
@@ -3065,6 +3067,9 @@ export default {
     // churn the protocol for no user-visible gain.
     comment: 'Discuss',
     quoteSelection: 'Quote',
+    // Inspect mode: the pointer always lands on the innermost element, so
+    // quoting a card's shell needs a way up.
+    selectParent: 'Select parent',
     // Secondary gesture (issue #560): a plain tap commits to the active
     // conversation; holding the button opens the session picker for the rare
     // cross-conversation case. The tooltip is the only place that can teach it.
