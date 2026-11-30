@@ -62,6 +62,15 @@ func TestServeConfig_Get(t *testing.T) {
 	cfg.PortForward.Port = 20001
 	cfg.Summarize.TTSBackend = "simple"
 	cfg.AISummary.Model = ""
+	cfg.WebDAV = model.WebDAVConfig{
+		Enabled:      true,
+		Root:         "/srv/share",
+		Username:     "davuser",
+		Password:     "davpass",
+		PasswordAuto: true,
+		ReadOnly:     true,
+		Hide:         []string{".git", ".env"},
+	}
 	model.ConfigInstance = cfg
 
 	req := newRequest(t, http.MethodGet, "/api/config", nil)
@@ -136,6 +145,20 @@ func TestServeConfig_Get(t *testing.T) {
 	// Verify port_forward doesn't expose host_key
 	pf, _ := resp["port_forward"].(map[string]any)
 	assert.NotContains(t, pf, "host_key")
+
+	// WebDAV must be present: the settings page's status row and its credential
+	// / read-only / hide rows all read this snapshot. Omitting the section made
+	// an enabled share report 已停用 while 功能编排 (which reads /api/features)
+	// showed it on.
+	webdav, _ := resp["webdav"].(map[string]any)
+	require.NotNil(t, webdav, "GET /api/config must include the webdav section")
+	assert.Equal(t, true, webdav["enabled"])
+	assert.Equal(t, "/srv/share", webdav["root"])
+	assert.Equal(t, "davuser", webdav["username"])
+	assert.Equal(t, "davpass", webdav["password"])
+	assert.Equal(t, true, webdav["password_auto"])
+	assert.Equal(t, true, webdav["read_only"])
+	assert.Equal(t, []any{".git", ".env"}, webdav["hide"])
 }
 
 func TestServeConfig_Get_MethodNotAllowed(t *testing.T) {

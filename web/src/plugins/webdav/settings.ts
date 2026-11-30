@@ -92,6 +92,9 @@ export default [
       key: 'webdav.hide',
       type: 'text',
       source: 'server',
+      // The server stores a real list; the row is a single comma-separated
+      // text field (see the comment above). Render it the way it is edited.
+      displayTransform: (value: unknown) => (Array.isArray(value) ? value.join(', ') : value),
       sectionHeader: 'settings.items.webdavHideSection',
     },
   },

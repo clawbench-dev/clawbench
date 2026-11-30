@@ -426,6 +426,7 @@ type configResponse struct {
 	Tasks          configTasks          `json:"tasks"`
 	Share          configShare          `json:"share"`
 	KB             configKB             `json:"kb"`
+	WebDAV         configWebDAV         `json:"webdav"`
 	GitHistory     configGitHistory     `json:"git_history"`
 	UsageMeter     configUsageMeter     `json:"usage_meter"`
 	MCP            configMCP            `json:"mcp"`
@@ -874,6 +875,28 @@ type configKB struct {
 	MaxTextMB           int     `json:"max_text_mb"`
 	PollInterval        string  `json:"poll_interval"`
 	EmbedBatchSize      int     `json:"embed_batch_size"`
+}
+
+// configWebDAV is the WebDAV share as sent to the client.
+//
+// Every field here is also the settings page's source of truth, including the
+// feature switch: the module's status row reads `webdav.enabled` from this
+// snapshot, so leaving the section out made an enabled share report 已停用
+// while the dock manager (which reads the server registry) showed it on.
+//
+// The password is returned in plaintext for the same reason as the STT / RAG /
+// MCP credentials: the endpoint is authenticated, config.yaml is 0600, and the
+// settings row needs the current value to show and edit it. `password_auto`
+// tells the page whether that value was generated (show it read-only, with a
+// copy button) or typed by the user (plain password input).
+type configWebDAV struct {
+	Enabled      bool     `json:"enabled"`
+	Root         string   `json:"root"`
+	Username     string   `json:"username"`
+	Password     string   `json:"password"`
+	PasswordAuto bool     `json:"password_auto"`
+	ReadOnly     bool     `json:"read_only"`
+	Hide         []string `json:"hide"`
 }
 
 // configGitHistory exposes the Git history page tuning.
@@ -1716,6 +1739,15 @@ func serveConfigGet(w http.ResponseWriter, _ *http.Request) {
 			MaxTextMB:           cfg.KB.MaxTextMB,
 			PollInterval:        cfg.KB.PollInterval,
 			EmbedBatchSize:      cfg.KB.EmbedBatchSize,
+		},
+		WebDAV: configWebDAV{
+			Enabled:      cfg.WebDAV.Enabled,
+			Root:         cfg.WebDAV.Root,
+			Username:     cfg.WebDAV.Username,
+			Password:     cfg.WebDAV.Password,
+			PasswordAuto: cfg.WebDAV.PasswordAuto,
+			ReadOnly:     cfg.WebDAV.ReadOnly,
+			Hide:         cfg.WebDAV.Hide,
 		},
 		GitHistory: configGitHistory{PageSize: cfg.GitHistory.PageSize},
 		UsageMeter: configUsageMeter{

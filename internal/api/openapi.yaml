@@ -1217,6 +1217,13 @@ paths:
         文件 / 会话 / 会议链接（行被删除、会议记录的公开标记清零），旧链接 404、新建返回
         `409` `ShareDisabled`，重新打开**不会**恢复。同级子键见 `PATCH` 段。
 
+        `webdav` 段是 WebDAV 共享（把一个服务端目录挂成网络盘）：`enabled` 是总开关
+        （默认 `false`，与其他功能相反）、`root` 是共享目录的绝对路径（空 = 不共享）、
+        `username` / `password` 是挂载凭据（明文返回，与 `stt` / `rag` / `mcp` 的密钥一致）、
+        `password_auto` 表示密码由服务端生成、`read_only` 默认 `true`、`hide` 是按路径分量
+        匹配的隐藏名单。`enabled` 必须出现在这里：设置页的功能状态行读的是本端点，不是
+        `/api/features`。
+
         `git_history.page_size` 是 Git 历史页每次加载的提交数（默认 `30`）。
 
         `user` 是用户本人的身份配置：`user.nickname` 是智能体称呼你的名字（留空回退
