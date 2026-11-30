@@ -4018,11 +4018,13 @@ function scrollSelectedIntoView(path) {
     transition: opacity var(--duration-base), color var(--duration-base), background var(--duration-base);
 }
 
+/* Hover only recolours the glyph — no tile behind it. A filled square made
+   the star read as a button pressed into the row; the outline turning accent
+   is enough of an affordance, and the fill stays empty until it is starred. */
 @media (hover: hover) {
     .file-fav-btn:hover {
         opacity: 1;
-        background: var(--bg-secondary);
-        color: var(--text-primary);
+        color: var(--accent-color, #4a90d9);
     }
 }
 
@@ -4057,14 +4059,13 @@ function scrollSelectedIntoView(path) {
     opacity: 0.4;
     cursor: pointer;
     z-index: 1;
-    transition: opacity var(--duration-base), color var(--duration-base), background var(--duration-base);
+    transition: opacity var(--duration-base), color var(--duration-base);
 }
 
 @media (hover: hover) {
     .grid-fav-btn:hover {
         opacity: 1;
-        background: var(--bg-secondary);
-        color: var(--text-primary);
+        color: var(--accent-color, #4a90d9);
     }
 }
 
