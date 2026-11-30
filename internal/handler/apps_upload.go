@@ -82,6 +82,15 @@ func ServeAppUpload(w http.ResponseWriter, r *http.Request) {
 
 	id := ""
 	if tokenID, _, ok := appTokenIdentity(r); ok {
+		// Same rule as the other platform endpoints (decodePlatformRequest): a
+		// token may not act for a different app, so a mismatched appId is a
+		// 403 rather than being silently ignored.
+		if formID := strings.TrimSpace(r.FormValue("appId")); formID != "" && formID != tokenID {
+			writeJSON(w, http.StatusForbidden, map[string]string{
+				"error": "app token does not match appId",
+			})
+			return
+		}
 		id = tokenID
 	}
 	if id == "" {

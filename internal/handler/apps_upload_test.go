@@ -300,3 +300,44 @@ func TestServeAppInvokeChatInject_WithFiles(t *testing.T) {
 		t.Fatalf("response does not echo the file: %s", w.Body.String())
 	}
 }
+
+// TestServeAppUpload_TokenRejectsMismatchedAppID 确认应用 A 的令牌不能替应用 B 上传。
+//
+// 与 decodePlatformRequest 的规则一致：令牌决定身份，表单里的 appId 只能
+// 与它相同，不能覆盖它。
+func TestServeAppUpload_TokenRejectsMismatchedAppID(t *testing.T) {
+	_, reg := setupAppHost(t)
+	putApp(t, reg, "app1", `{"id":"app1","name":"A","kind":"hosted","command":["./x"],"capabilities":["file.upload"]}`)
+	putApp(t, reg, "app2", `{"id":"app2","name":"B","kind":"hosted","command":["./x"],"capabilities":["file.upload"]}`)
+
+	r := multipartUploadRequest(t, "/api/apps/_upload", "app2", testPNG(t), "a.png")
+	r.Header.Set(appCapabilityHeader, appHost.Tokens.Issue("app1", "/tmp/proj"))
+	w := httptest.NewRecorder()
+	ServeAppUpload(w, r)
+	if w.Code != http.StatusForbidden {
+		t.Fatalf("status %d, want 403 (%s)", w.Code, w.Body.String())
+	}
+	if !strings.Contains(w.Body.String(), "does not match") {
+		t.Fatalf("body %q does not explain the mismatch", w.Body.String())
+	}
+}
+
+// TestServeAppUpload_TokenWithMatchingAppID 确认令牌与表单 appId 一致时照常上传，
+// 且落盘用的是令牌里绑定的项目（不是请求头自报的）。
+func TestServeAppUpload_TokenWithMatchingAppID(t *testing.T) {
+	_, reg := setupAppHost(t)
+	putApp(t, reg, "app1", `{"id":"app1","name":"A","kind":"hosted","command":["./x"],"capabilities":["file.upload"]}`)
+	projectDir := t.TempDir()
+
+	r := multipartUploadRequest(t, "/api/apps/_upload", "app1", testPNG(t), "a.png")
+	r.Header.Set(appCapabilityHeader, appHost.Tokens.Issue("app1", projectDir))
+	w := httptest.NewRecorder()
+	appTokenAllowed(ServeAppUpload)(w, r)
+	if w.Code != http.StatusOK {
+		t.Fatalf("status %d, want 200 (%s)", w.Code, w.Body.String())
+	}
+	entries, err := os.ReadDir(filepath.Join(projectDir, ".clawbench", "uploads"))
+	if err != nil || len(entries) != 1 {
+		t.Fatalf("uploads = %v, err = %v; want exactly one stored file", entries, err)
+	}
+}
