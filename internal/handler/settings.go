@@ -271,7 +271,6 @@ var hotReloadFields = map[string]bool{
 	// serveConfigPatch), and listing it here would read as "the others need a
 	// restart".
 	"webdav.root":               true,
-	"webdav.username":           true,
 	"webdav.password":           true,
 	"webdav.read_only":          true,
 	"webdav.hide":               true,
@@ -4166,32 +4165,38 @@ func mergeGeneratedWebDAVPassword(patch map[string]any, dav model.WebDAVConfig) 
 	if !dav.PasswordAuto || dav.Password == "" {
 		return patch
 	}
-	// 用户在这份 patch 里显式给了密码（那 applyWebDAV 会把 PasswordAuto 清掉，
-	// 上面已经返回），或这份 patch 根本没碰 webdav 段，都不该改写别人的写法。
+	// 用户在这份 patch 里显式给了一个非空密码（那 applyWebDAV 会把 PasswordAuto
+	// 清掉，上面已经返回），或这份 patch 根本没碰 webdav 段，都不该改写别人的
+	// 写法。
+	//
+	// 空字符串不算"显式给了密码"：认证对空密码一律拒绝，它只能是"给我生成一个"
+	// 的意思（设置页的编辑框留空保存就走这条路），所以继续往下补生成值。
 	davMap, ok := patch["webdav"].(map[string]any)
 	if !ok {
 		// patch 里没有 webdav 段，但密码是刚生成的——只有当这次 patch 打开了
-		// 共享才可能发生，此时补一个只含凭据的最小段。
-		return withWebDAVCredentials(patch, nil, dav.Password, dav.Username)
+		// 共享才可能发生，此时补一个只含密码的最小段。
+		return withWebDAVCredentials(patch, nil, dav.Password)
 	}
-	if _, hasPassword := davMap["password"]; hasPassword {
-		return patch
+	if v, hasPassword := davMap["password"]; hasPassword {
+		if s, _ := v.(string); s != "" {
+			return patch
+		}
 	}
-	return withWebDAVCredentials(patch, davMap, dav.Password, dav.Username)
+	return withWebDAVCredentials(patch, davMap, dav.Password)
 }
 
 // withWebDAVCredentials 复制 patch（不改调用方的那份，它还要用于热更新与
-// changedFields 判定）并补上 generated 的密码与用户名。
-func withWebDAVCredentials(patch map[string]any, davMap map[string]any, password, username string) map[string]any {
+// changedFields 判定）并补上 generated 的密码。
+//
+// 用户名不写：它是固定的，读的时候由 ApplyDefaults 统一填，没必要在文件里
+// 留一份可能与代码不一致的副本。
+func withWebDAVCredentials(patch map[string]any, davMap map[string]any, password string) map[string]any {
 	merged := make(map[string]any, len(davMap)+2)
 	for k, v := range davMap {
 		merged[k] = v
 	}
 	merged["password"] = password
 	merged["password_auto"] = true
-	if strings.TrimSpace(username) != "" {
-		merged["username"] = username
-	}
 
 	out := make(map[string]any, len(patch))
 	for k, v := range patch {

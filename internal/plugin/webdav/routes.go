@@ -34,17 +34,21 @@ type statusResponse struct {
 	ReadOnly bool `json:"read_only"`
 	// URLPath 是挂载用的地址，前端把它拼上 origin 显示给用户。
 	URLPath string `json:"url_path"`
-	// Username 是当前生效的用户名（默认 clawbench，可改）。
+	// Username 是当前生效的用户名。固定为 clawbench，设置页只展示不编辑。
 	Username string `json:"username"`
-	// AutoPassword 只在密码是服务器生成的时候才有值，内容就是那个密码。
+	// Password 是当前生效的密码，明文返回。
 	//
-	// 为什么这里肯把明文发出去：服务器生成的密码如果永远看不见，用户就没法
-	// 把它填进访达，这个功能等于没开。它已由登录会话保护（这条路由要 Auth），
-	// 与设置页能读到别的服务端密码是同一层信任。用户自己设的密码不在这里返回
-	// ——那个值对用户没有信息量，暴露它只是多一处泄露面。
-	AutoPassword string `json:"auto_password,omitempty"`
-	// HasPassword 表示凭据是否齐全（用户名与密码都非空）。两者缺一，任何
-	// 请求都会被拒，界面上要能看出"开了但连不上"。
+	// 为什么肯把明文发出去：设置页的用途就是"把地址、用户名、密码抄进访达 /
+	// 资源管理器"，而用户自己设的密码如果永远看不见，下次挂载时只能靠记忆或
+	// 重设——这块共享的密码本来就以明文存在 config.yaml 里（Basic 认证需要
+	// 原值，哈希没法发给客户端）。这条路由要登录，与设置页能读到别的服务端
+	// 密码是同一层信任。
+	Password string `json:"password"`
+	// PasswordAuto 表示这个密码是服务器在开启共享时生成的，而不是用户自己
+	// 设的。界面只拿它显示一个来源标签。
+	PasswordAuto bool `json:"password_auto"`
+	// HasPassword 表示密码是否非空。为空时任何请求都会被拒，界面上要能看出
+	// "开了但连不上"。
 	HasPassword bool `json:"has_password"`
 }
 
@@ -56,15 +60,14 @@ func serveStatus(w http.ResponseWriter, r *http.Request) {
 	}
 	cfg := current()
 	resp := statusResponse{
-		Enabled:     cfg.Enabled,
-		Root:        WebDAVRoot(),
-		ReadOnly:    cfg.ReadOnly,
-		URLPath:     davPrefix,
-		Username:    cfg.Username,
-		HasPassword: strings.TrimSpace(cfg.Username) != "" && cfg.Password != "",
-	}
-	if cfg.PasswordAuto {
-		resp.AutoPassword = cfg.Password
+		Enabled:      cfg.Enabled,
+		Root:         WebDAVRoot(),
+		ReadOnly:     cfg.ReadOnly,
+		URLPath:      davPrefix,
+		Username:     cfg.Username,
+		Password:     cfg.Password,
+		PasswordAuto: cfg.PasswordAuto,
+		HasPassword:  strings.TrimSpace(cfg.Username) != "" && cfg.Password != "",
 	}
 	writeJSON(w, http.StatusOK, resp)
 }

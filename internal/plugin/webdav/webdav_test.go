@@ -67,7 +67,7 @@ func enabledConfig(root string) model.WebDAVConfig {
 	return model.WebDAVConfig{
 		Enabled:  true,
 		Root:     root,
-		Username: "dav",
+		Username: model.DefaultWebDAVUsername,
 		Password: "s3cret",
 		ReadOnly: true,
 		Hide:     []string{".git", "node_modules", ".env", ".ssh", "config"},
@@ -81,7 +81,7 @@ func TestHandler_DisabledRefusesEvenWithCredentials(t *testing.T) {
 	cfg.Enabled = false
 	setConfig(t, cfg)
 
-	rec := doRequest(t, "PROPFIND", "/dav/", "dav", "s3cret")
+	rec := doRequest(t, "PROPFIND", "/dav/", model.DefaultWebDAVUsername, "s3cret")
 	if rec.Code != http.StatusForbidden {
 		t.Fatalf("got %d, want 403", rec.Code)
 	}
@@ -92,7 +92,7 @@ func TestHandler_EmptyRootServesNothing(t *testing.T) {
 	cfg := enabledConfig("")
 	setConfig(t, cfg)
 
-	rec := doRequest(t, "PROPFIND", "/dav/", "dav", "s3cret")
+	rec := doRequest(t, "PROPFIND", "/dav/", model.DefaultWebDAVUsername, "s3cret")
 	if rec.Code != http.StatusForbidden {
 		t.Fatalf("got %d, want 403", rec.Code)
 	}
@@ -103,7 +103,7 @@ func TestHandler_RelativeRootIsRefused(t *testing.T) {
 	cfg := enabledConfig("some/relative/dir")
 	setConfig(t, cfg)
 
-	rec := doRequest(t, "PROPFIND", "/dav/", "dav", "s3cret")
+	rec := doRequest(t, "PROPFIND", "/dav/", model.DefaultWebDAVUsername, "s3cret")
 	if rec.Code != http.StatusForbidden {
 		t.Fatalf("got %d, want 403", rec.Code)
 	}
@@ -128,7 +128,7 @@ func TestHandler_WrongPasswordRejected(t *testing.T) {
 	root := tempRoot(t)
 	setConfig(t, enabledConfig(root))
 
-	rec := doRequest(t, "PROPFIND", "/dav/", "dav", "wrong")
+	rec := doRequest(t, "PROPFIND", "/dav/", model.DefaultWebDAVUsername, "wrong")
 	if rec.Code != http.StatusUnauthorized {
 		t.Fatalf("got %d, want 401", rec.Code)
 	}
@@ -140,7 +140,7 @@ func TestHandler_ReadOnlyRefusesPut(t *testing.T) {
 	setConfig(t, enabledConfig(root))
 
 	req := httptest.NewRequest(http.MethodPut, "/dav/new.txt", strings.NewReader("data"))
-	req.SetBasicAuth("dav", "s3cret")
+	req.SetBasicAuth(model.DefaultWebDAVUsername, "s3cret")
 	rec := httptest.NewRecorder()
 	handler(rec, req)
 
@@ -160,7 +160,7 @@ func TestHandler_WritableAllowsPut(t *testing.T) {
 	setConfig(t, cfg)
 
 	req := httptest.NewRequest(http.MethodPut, "/dav/new.txt", strings.NewReader("data"))
-	req.SetBasicAuth("dav", "s3cret")
+	req.SetBasicAuth(model.DefaultWebDAVUsername, "s3cret")
 	rec := httptest.NewRecorder()
 	handler(rec, req)
 
@@ -182,7 +182,7 @@ func TestHandler_HiddenReturnsNotFound(t *testing.T) {
 	setConfig(t, enabledConfig(root))
 
 	for _, target := range []string{"/dav/.env", "/dav/.git/config"} {
-		rec := doRequest(t, http.MethodGet, target, "dav", "s3cret")
+		rec := doRequest(t, http.MethodGet, target, model.DefaultWebDAVUsername, "s3cret")
 		if rec.Code != http.StatusNotFound {
 			t.Fatalf("%s: got %d, want 404", target, rec.Code)
 		}
@@ -194,7 +194,7 @@ func TestHandler_ListingOmitsHidden(t *testing.T) {
 	root := tempRoot(t)
 	setConfig(t, enabledConfig(root))
 
-	rec := doRequest(t, "PROPFIND", "/dav/", "dav", "s3cret")
+	rec := doRequest(t, "PROPFIND", "/dav/", model.DefaultWebDAVUsername, "s3cret")
 	body := rec.Body.String()
 	for _, hidden := range []string{".git", ".env"} {
 		if strings.Contains(body, hidden) {
@@ -265,7 +265,7 @@ func TestReadOnlyAllowed(t *testing.T) {
 func TestAuthorized_RequiresBothHalves(t *testing.T) {
 	req := httptest.NewRequest("PROPFIND", "/dav/", http.NoBody)
 	req.SetBasicAuth("", "")
-	cfg := model.WebDAVConfig{Enabled: true, Username: "dav", Password: ""}
+	cfg := model.WebDAVConfig{Enabled: true, Username: model.DefaultWebDAVUsername, Password: ""}
 	if authorized(req, cfg) {
 		t.Fatal("empty password must not authenticate")
 	}
@@ -299,7 +299,7 @@ func TestIsHiddenPath(t *testing.T) {
 	}
 }
 
-// 状态接口给出前端要显示的信息。
+// 状态接口给出前端要显示的信息：挂载地址、固定的用户名、当前密码。
 func TestServeStatus(t *testing.T) {
 	root := tempRoot(t)
 	setConfig(t, enabledConfig(root))
@@ -318,22 +318,21 @@ func TestServeStatus(t *testing.T) {
 	if !strings.Contains(body, "dav/") {
 		t.Fatalf("body is missing the mount path: %s", body)
 	}
-	// 用户名是公开信息（要填进挂载对话框），必须在响应里。
-	if !strings.Contains(body, `"username":"dav"`) {
-		t.Fatalf("status must report the username to mount with: %s", body)
+	// 用户名要填进挂载对话框，必须在响应里；它是固定的，不随配置变化。
+	if !strings.Contains(body, `"username":"`+model.DefaultWebDAVUsername+`"`) {
+		t.Fatalf("status must report the fixed username: %s", body)
 	}
-	// 用户自己设的密码绝不能出现在响应里：那个值对用户没有信息量，发出去只是
-	// 多一处泄露面。只有服务器自动生成的才回显（下一条测试）。
-	if strings.Contains(body, "s3cret") {
-		t.Fatalf("status leaked the user's own password: %s", body)
+	// 密码也要在响应里：设置页的用途就是让用户把它复制到挂载对话框。
+	if !strings.Contains(body, `"password":"s3cret"`) {
+		t.Fatalf("status must report the password to copy: %s", body)
 	}
 }
 
-// 服务器自动生成的密码必须能从状态接口读到。
+// 自动生成的密码必须能被读到，并带上来源标记。
 //
 // 否则这个功能等于没开：密码是随机的，用户无法猜出它，也就没法把它填进访达 /
-// 资源管理器的挂载对话框。这条测试钉住"自动生成 ⇒ 可读取"这一对关系。
-func TestServeStatus_ExposesGeneratedPasswordOnly(t *testing.T) {
+// 资源管理器的挂载对话框。
+func TestServeStatus_ReportsGeneratedPasswordAndSource(t *testing.T) {
 	root := tempRoot(t)
 	cfg := enabledConfig(root)
 	cfg.Password = "generated-by-server"
@@ -348,16 +347,20 @@ func TestServeStatus_ExposesGeneratedPasswordOnly(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
 		t.Fatalf("decode: %v (body=%s)", err, rec.Body.String())
 	}
-	if resp.AutoPassword != "generated-by-server" {
-		t.Fatalf("auto-generated password must be readable, got %q", resp.AutoPassword)
+	if resp.Password != "generated-by-server" {
+		t.Fatalf("generated password must be readable, got %q", resp.Password)
+	}
+	if !resp.PasswordAuto {
+		t.Fatal("password_auto must be true for a server-generated password")
 	}
 	if !resp.HasPassword {
-		t.Fatal("has_password must be true when both halves are set")
+		t.Fatal("has_password must be true when a password is set")
 	}
 }
 
-// 用户改成自己的密码后，那个自动标记必须消失，值必须不再回显。
-func TestServeStatus_HidesPasswordOnceUserSetsIt(t *testing.T) {
+// 用户自己设的密码同样要能复制，但来源标记必须是 false（界面靠它显示
+// 「我自己设的」而不是「自动生成」）。
+func TestServeStatus_ReportsUserPasswordWithoutAutoFlag(t *testing.T) {
 	root := tempRoot(t)
 	cfg := enabledConfig(root)
 	cfg.Password = "mine"
@@ -368,8 +371,15 @@ func TestServeStatus_HidesPasswordOnceUserSetsIt(t *testing.T) {
 	rec := httptest.NewRecorder()
 	serveStatus(rec, req)
 
-	if strings.Contains(rec.Body.String(), "mine") {
-		t.Fatalf("a user-set password must never be echoed: %s", rec.Body.String())
+	var resp statusResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("decode: %v (body=%s)", err, rec.Body.String())
+	}
+	if resp.Password != "mine" {
+		t.Fatalf("a user-set password must be copyable, got %q", resp.Password)
+	}
+	if resp.PasswordAuto {
+		t.Fatal("password_auto must be false for a user-set password")
 	}
 }
 

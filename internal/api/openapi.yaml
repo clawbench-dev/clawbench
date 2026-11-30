@@ -8211,22 +8211,22 @@ paths:
       tags: [WebDAV]
       summary: WebDAV 共享状态
       description: |
-        返回 `enabled`、`root`、`read_only`、`url_path`、`username`、
-        `has_password`，以及**仅当密码由服务端自动生成时**才有的 `auto_password`。
+        返回 `enabled`、`root`、`read_only`、`url_path`、`username`、`password`、
+        `password_auto`、`has_password`。
 
         `root` 是**服务端解析后**真正在共享的目录：空表示没配（此时即使
         `enabled` 为真也一个字节都不提供），相对路径同样按未配置处理——那种
         值的落点取决于进程的工作目录，换个启动方式就换了个目录。
 
-        `username` 缺省为 `clawbench`，可改。`has_password` 表示用户名与密码
-        是否都非空——缺任一半，`/dav/` 上的每个请求都会被拒，设置页靠它显示
-        「开了但连不上」。
+        `username` 固定为 `clawbench`，不可修改（`webdav.username` 不再是可
+        PATCH 的字段）。`has_password` 表示密码是否非空——为空时 `/dav/` 上的
+        每个请求都会被拒，设置页靠它显示「开了但连不上」。
 
-        `auto_password` 只在密码是**服务端生成**时出现，内容就是那个密码。
-        服务器生成的随机口令如果永远看不见，用户就没法把它填进访达 / 资源
-        管理器的挂载对话框，这个功能等于没开；所在层已有登录会话保护。用户
-        自己设的密码**不在此返回**——那个值对用户没有信息量，回显只是多一处
-        泄露面，此时只会看到 `has_password: true`。
+        `password` 是当前生效的密码，**明文返回**：设置页的用途就是把地址、
+        用户名、密码抄进访达 / 资源管理器的挂载对话框，看不见的值没法复制。
+        这块共享的密码本来就以明文存在 config.yaml 里（Basic 认证需要原值），
+        且本接口要登录会话。`password_auto` 表示该密码是开启共享时服务端生成
+        的，而不是用户自己设的，界面只拿它显示来源标签。
 
         这条接口在功能关闭时仍然可读（`GateExempt`），设置页要靠它显示
         「现在共享的是哪个目录」，才能在用户打开开关前给出提示。
@@ -8250,6 +8250,14 @@ paths:
                     type: boolean
                   url_path:
                     type: string
+                  username:
+                    type: string
+                  password:
+                    type: string
+                  password_auto:
+                    type: boolean
+                  has_password:
+                    type: boolean
 
   /api/terminal/status:
     get:

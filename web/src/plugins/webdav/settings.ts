@@ -50,28 +50,20 @@ export default [
     },
   },
   {
+    // Address, username and password in ONE card: the three values a user copies
+    // into Finder / Explorer, and the only place a password can be changed.
+    // They used to be split (credentials echoed inside the root card, an editable
+    // username + password under a separate section), which made the same password
+    // appear in two places with different rules.
     type: 'item',
     spec: {
-      labelKey: 'settings.items.webdavUsername',
-      descriptionKey: 'settings.items.webdavUsernameDesc',
-      key: 'webdav.username',
-      type: 'text',
+      labelKey: 'settings.items.webdavConnection',
+      descriptionKey: 'settings.items.webdavConnectionDesc',
+      key: 'webdavConnection',
+      type: 'info',
       source: 'server',
-      sectionHeader: 'settings.items.webdavAuthSection',
-    },
-  },
-  {
-    // type 'password': this is what the mount dialog asks for, and it is stored
-    // as-is in config.yaml (Basic auth needs the value itself). Showing it in
-    // plain text on a page that may be screen-shared is not worth it.
-    type: 'item',
-    spec: {
-      labelKey: 'settings.items.webdavPassword',
-      descriptionKey: 'settings.items.webdavPasswordDesc',
-      key: 'webdav.password',
-      type: 'password',
-      source: 'server',
-      sectionHeader: 'settings.items.webdavAuthSection',
+      sectionHeader: 'settings.items.webdavConnSection',
+      cardBody: { load: () => import('./WebDAVConnectionSetting.vue') },
     },
   },
   {

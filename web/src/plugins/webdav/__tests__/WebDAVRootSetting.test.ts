@@ -40,7 +40,6 @@ const i18n = createI18n({
           webdavRootPick: '选择目录',
           webdavRootClear: '取消共享',
           webdavRootPickTitle: '选择要共享的目录',
-          webdavMountHint: '挂载地址：{url}',
         },
       },
     },
@@ -128,16 +127,6 @@ describe('WebDAVRootSetting', () => {
     await flushPromises()
 
     expect(setServerValue).toHaveBeenCalledWith('webdav.root', '')
-  })
-
-  it('builds the mount URL from the origin the page was loaded from', async () => {
-    const fetchMock = vi.fn(async () => statusResponse(''))
-    const wrapper = mountCard(fetchMock)
-    await flushPromises()
-
-    // jsdom serves from http://localhost:3000. The point of the assertion is that
-    // the URL is ABSOLUTE and ends at /dav/ — the user types it into Finder.
-    expect(wrapper.text()).toContain(`${window.location.origin}/dav/`)
   })
 
   it('surfaces a save failure instead of silently dropping it', async () => {
