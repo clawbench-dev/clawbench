@@ -18,7 +18,8 @@ import (
 //	开关 → 有没有配 root → 认证 → 只读方法过滤 → 路径规范化 → 隐藏清单 → 协议
 //
 // 认证必须在任何"这个路径存在不存在"的判断之前：否则匿名访客能靠 404 与
-// 403 的差别探出目录结构。
+// 403 的差别探出目录结构。唯一的例外是 OPTIONS（见下面的注释）：它是能力
+// 探测，不读文件，而 Windows 的客户端在它上面拿到 401 就直接放弃。
 func handler(w http.ResponseWriter, r *http.Request) {
 	cfg := current()
 	if !cfg.Enabled {
@@ -30,9 +31,17 @@ func handler(w http.ResponseWriter, r *http.Request) {
 		writeDAVError(w, http.StatusForbidden, "webdav root not configured")
 		return
 	}
-	if !authorized(r, cfg) {
+	// OPTIONS 不要求认证：Windows 的 WebDAV 客户端（资源管理器「映射网络驱动器」
+	// 和「添加网络位置向导」）第一步就是匿名 OPTIONS，拿到 401 后不会带着凭据
+	// 重试，直接报「输入的文件夹似乎无效」。放行它只暴露能力（Allow / DAV
+	// 级别），不碰任何文件内容；真正的读写仍然要 Basic 认证。
+	if r.Method != http.MethodOptions && !authorized(r, cfg) {
 		// realm 不能省：没有它 Finder 不会弹出输入框，只报一次匿名失败。
-		w.Header().Set("WWW-Authenticate", `Basic realm="ClawBench WebDAV", charset="UTF-8"`)
+		//
+		// 不要加 charset="UTF-8"：RFC 7617 允许，但 Windows 的 WebDAV 客户端
+		// 解析不了这个参数，会当成没有可用的认证方式而放弃（实测：匿名
+		// OPTIONS 收到带 charset 的 401 后不再重试，向导报「文件夹无效」）。
+		w.Header().Set("WWW-Authenticate", `Basic realm="ClawBench WebDAV"`)
 		writeDAVError(w, http.StatusUnauthorized, "authentication required")
 		return
 	}

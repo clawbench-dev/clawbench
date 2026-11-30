@@ -110,6 +110,9 @@ func TestHandler_RelativeRootIsRefused(t *testing.T) {
 }
 
 // 没带凭据必须是 401 且带 realm，否则客户端不会弹输入框。
+//
+// realm 后面不能跟 charset：Windows 的 WebDAV 客户端解析不了它，会把整个
+// 挑战当成不可用，直接报「文件夹无效」（实测）。
 func TestHandler_UnauthorizedHasRealm(t *testing.T) {
 	root := tempRoot(t)
 	setConfig(t, enabledConfig(root))
@@ -118,8 +121,38 @@ func TestHandler_UnauthorizedHasRealm(t *testing.T) {
 	if rec.Code != http.StatusUnauthorized {
 		t.Fatalf("got %d, want 401", rec.Code)
 	}
-	if realm := rec.Header().Get("WWW-Authenticate"); !strings.Contains(realm, "Basic") {
-		t.Fatalf("WWW-Authenticate = %q, want a Basic challenge", realm)
+	want := `Basic realm="ClawBench WebDAV"`
+	if got := rec.Header().Get("WWW-Authenticate"); got != want {
+		t.Fatalf("WWW-Authenticate = %q, want %q", got, want)
+	}
+}
+
+// OPTIONS 必须允许匿名：Windows 的资源管理器先匿名探测能力，拿到 401 就不再
+// 带着凭据重试，于是挂载失败。匿名 OPTIONS 只暴露 Allow / DAV 级别。
+func TestHandler_OptionsIsAnonymous(t *testing.T) {
+	root := tempRoot(t)
+	setConfig(t, enabledConfig(root))
+
+	rec := doRequest(t, http.MethodOptions, "/dav/", "", "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("got %d, want 200", rec.Code)
+	}
+	if dav := rec.Header().Get("DAV"); !strings.Contains(dav, "1") {
+		t.Fatalf("DAV = %q, want a WebDAV capability advert", dav)
+	}
+	if via := rec.Header().Get("MS-Author-Via"); via != "DAV" {
+		t.Fatalf("MS-Author-Via = %q, want DAV", via)
+	}
+}
+
+// 放行 OPTIONS 不等于放行读取：PROPFIND 仍然要凭据。
+func TestHandler_OptionsExemptionDoesNotLeakContent(t *testing.T) {
+	root := tempRoot(t)
+	setConfig(t, enabledConfig(root))
+
+	rec := doRequest(t, "PROPFIND", "/dav/", "", "")
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("PROPFIND without credentials: got %d, want 401", rec.Code)
 	}
 }
 
