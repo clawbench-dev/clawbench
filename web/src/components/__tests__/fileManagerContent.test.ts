@@ -108,7 +108,11 @@ vi.mock('@/utils/fileType', () => ({
   }),
 }))
 
-vi.mock('@/utils/fileManager', () => ({
+// Spread the real module: FileManagerContent now reads favourite helpers too,
+// and a hand-written whitelist silently turns every new export into a runtime
+// "No X export is defined on the mock" failure.
+vi.mock('@/utils/fileManager', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/utils/fileManager')>()),
   buildThumbUrl: (dir: string, name: string) => `/api/fs/thumb?target=${dir}/${name}`,
   isImage: () => false,
   isAudio: () => false,

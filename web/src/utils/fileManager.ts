@@ -10,7 +10,7 @@ import { joinPath } from './path'
 // ── View mode persistence ──
 
 export type ViewMode = 'list' | 'grid'
-const VIEW_MODE_KEY = 'clawbench-file-view'
+export const VIEW_MODE_KEY = 'clawbench-file-view'
 
 export function loadViewMode(): ViewMode {
   const stored = localStorage.getItem(VIEW_MODE_KEY)

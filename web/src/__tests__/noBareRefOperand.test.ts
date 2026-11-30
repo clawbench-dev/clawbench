@@ -199,7 +199,12 @@ describe('refs are not used bare in boolean context (<script setup>)', () => {
     expect(listFiles('src', '.vue').length).toBeGreaterThan(50)
   })
 
-  it('no ref is tested for truthiness without .value', () => {
+  // This case reads and scans every .vue file in the tree, so its runtime grows
+  // with the repo and with machine load (it is ~2 s idle but crossed the 5 s
+  // default while the full suite ran in parallel). The work is proportional to
+  // the tree, not to a bug: give it room instead of letting a loaded runner
+  // turn a passing guard into a timeout.
+  it('no ref is tested for truthiness without .value', { timeout: 30_000 }, () => {
     const offenders: string[] = []
     for (const full of listFiles('src', '.vue')) {
       const rel = webRel(full)

@@ -136,10 +136,6 @@ func (t *translator) translate(ev agentcore.Event) []ai.StreamEvent {
 		})
 
 	case agentcore.EventToolEnd:
-		status := "success"
-		if ev.ToolIsError {
-			status = "error"
-		}
 		out = append(out, ai.StreamEvent{
 			Type:             "tool_use",
 			ParentToolCallID: ev.ParentToolCallID,
@@ -148,7 +144,7 @@ func (t *translator) translate(ev agentcore.Event) []ai.StreamEvent {
 				Name:             ev.ToolName,
 				Input:            toolInputJSON(ev.ToolInput),
 				Output:           ev.ToolOutput,
-				Status:           status,
+				Status:           toolStatus(ev.ToolIsError),
 				Done:             true,
 				NotFoundThisRun:  ev.ToolNotFound,
 				DurationMs:       int(ev.ToolDuration / time.Millisecond),
@@ -201,6 +197,17 @@ func (t *translator) translate(ev agentcore.Event) []ai.StreamEvent {
 		})
 	}
 	return out
+}
+
+// toolStatus renders the completion status of a tool call.
+//
+// Split out of translate so the mapping lives in one place; the switch there
+// was one branch over the gocyclo limit with it inline.
+func toolStatus(isError bool) string {
+	if isError {
+		return "error"
+	}
+	return "success"
 }
 
 // closeReasoningBefore closes an open reasoning block for any event that
