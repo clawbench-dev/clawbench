@@ -131,7 +131,6 @@ func TestServeConfig_Get(t *testing.T) {
 	assert.NotContains(t, resp, "log_level")
 	assert.NotContains(t, resp, "log_dir")
 	assert.NotContains(t, resp, "watch_dir")
-	assert.NotContains(t, resp, "dev_port")
 
 	// TLS exposes only the cert directory path and active state — never the
 	// legacy private key path or PEM contents.

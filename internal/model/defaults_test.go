@@ -707,48 +707,6 @@ func TestApplyDefaults_UnreadableAutoPasswordFileUntouched(t *testing.T) {
 	}
 }
 
-func TestApplyDefaults_DevPortWithTLS(t *testing.T) {
-	setupTestBinDir(t)
-	dir := writeTLSCertDir(t)
-
-	// When DevPort is 0 and TLS is active (valid cert found), DevPort should be Port+2
-	cfg := Config{TLS: struct {
-		CertDir  string `yaml:"cert_dir"`
-		Enabled  bool   `yaml:"enabled"`
-		CertFile string `yaml:"cert_file"`
-		KeyFile  string `yaml:"key_file"`
-	}{CertDir: dir}}
-	ApplyDefaults(&cfg, nil)
-
-	if cfg.DevPort != cfg.Port+2 {
-		t.Errorf("DevPort = %d, want %d (Port+2 when TLS active)", cfg.DevPort, cfg.Port+2)
-	}
-}
-
-func TestApplyDefaults_DevPortNegative1Disables(t *testing.T) {
-	setupTestBinDir(t)
-
-	// DevPort = -1 should be preserved (explicitly disabled)
-	cfg := Config{DevPort: -1}
-	ApplyDefaults(&cfg, nil)
-
-	if cfg.DevPort != -1 {
-		t.Errorf("DevPort = %d, want -1 (explicitly disabled)", cfg.DevPort)
-	}
-}
-
-func TestApplyDefaults_DevPortZeroNoTLS(t *testing.T) {
-	setupTestBinDir(t)
-
-	// DevPort = 0 without a valid cert dir should stay 0 (disabled)
-	cfg := Config{}
-	ApplyDefaults(&cfg, nil)
-
-	if cfg.DevPort != 0 {
-		t.Errorf("DevPort = %d, want 0 (disabled without TLS)", cfg.DevPort)
-	}
-}
-
 func TestApplyDefaults_RAGDefaults(t *testing.T) {
 	setupTestBinDir(t)
 

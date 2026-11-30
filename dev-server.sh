@@ -3,15 +3,15 @@
 # ClawBench 开发调试启动脚本
 #
 # 用法:
-#   ./dev-server.sh              # 后台启动 Vite HMR（代理到生产后端的 dev HTTP 端口）
+#   ./dev-server.sh              # 后台启动 Vite HMR（代理到生产后端的主端口 https）
 #   ./dev-server.sh --fg         # 前台启动
 #   ./dev-server.sh --stop       # 停止 Vite
 #   ./dev-server.sh --restart    # 重启 Vite
 #
 # 原理:
-#   生产后端（./clawbench）在 TLS 模式下会额外监听一个 localhost-only 的 HTTP 端口
-#   （dev_port，默认 Port+2，如 20002）。本脚本只启动 Vite HMR，代理到该端口，
-#   与生产服务共享同一套数据，无需独立的后端实例。
+#   本脚本只启动 Vite HMR，直接把请求代理到生产后端的主端口（https），并与生产
+#   服务共享同一套数据，无需独立的后端实例。证书不信任的问题由 Vite 的
+#   `secure: false` 代理选项解决，不需要额外开明文端口。
 #
 
 set -e
@@ -30,23 +30,21 @@ _resolve_port() {
 }
 
 PROD_PORT=$(_resolve_port)
-DEV_HTTP_PORT=$((PROD_PORT + 2))
 FRONTEND_PORT=$((PROD_PORT + 3))
 
 # Load shared shell utilities
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$SCRIPT_DIR/scripts/common.sh"
 
-# Check that the production backend's dev HTTP port is reachable
-check_dev_port() {
+# Check that the production backend is reachable
+check_backend() {
     local listening=""
     if command -v ss >/dev/null 2>&1; then
-        listening=$(ss -tlnp 2>/dev/null | grep "127.0.0.1:${DEV_HTTP_PORT}" | head -1)
+        listening=$(ss -tlnp 2>/dev/null | grep ":${PROD_PORT} " | head -1)
     fi
     if [[ -z "$listening" ]]; then
-        echo "WARNING: Production dev HTTP port $DEV_HTTP_PORT not detected." >&2
+        echo "WARNING: Production backend port $PROD_PORT not detected." >&2
         echo "  Make sure the production server is running: ./clawbench" >&2
-        echo "  (dev_port auto-enables when TLS is on, default: port+2)" >&2
         echo "" >&2
         read -p "  Start production server now? [y/N] " -r
         if [[ $REPLY =~ ^[Yy]$ ]]; then
@@ -99,16 +97,16 @@ start_dev() {
     sleep 0.3
 
     mkdir -p .clawbench
-    check_dev_port
+    check_backend
 
     echo "=== Starting $NAME (dev mode) ==="
-    echo "  Backend:  http://localhost:$DEV_HTTP_PORT (production dev port)"
+    echo "  Backend:  https://localhost:$PROD_PORT (production server)"
     echo "  Frontend: http://localhost:$FRONTEND_PORT (Vite HMR)"
     echo ""
 
-    # Start Vite dev server — proxy to production backend's dev HTTP port
+    # Start Vite dev server — proxy to the production backend's main port
     # Use setsid to create new session so Vite survives parent shell exit
-    VITE_BACKEND_PORT=$DEV_HTTP_PORT VITE_BACKEND_PROTO=http VITE_FRONTEND_PORT=$FRONTEND_PORT setsid npx vite --port $FRONTEND_PORT > "$VITE_LOG" 2>&1 &
+    VITE_BACKEND_PORT=$PROD_PORT VITE_BACKEND_PROTO=https VITE_FRONTEND_PORT=$FRONTEND_PORT setsid npx vite --port $FRONTEND_PORT > "$VITE_LOG" 2>&1 &
     VITE_PID=$!
     # setsid spawns a new process; find the actual Vite node process
     sleep 1
@@ -176,12 +174,12 @@ case "$ACTION" in
         ;;
     start)
         if [[ -n "$FOREGROUND" ]]; then
-            check_dev_port
+            check_backend
             echo "=== Starting $NAME (dev mode, foreground) ==="
-            echo "  Backend:  http://localhost:$DEV_HTTP_PORT (production dev port)"
+            echo "  Backend:  https://localhost:$PROD_PORT (production server)"
             echo "  Frontend: http://localhost:$FRONTEND_PORT (Vite HMR)"
             echo ""
-            VITE_BACKEND_PORT=$DEV_HTTP_PORT VITE_BACKEND_PROTO=http VITE_FRONTEND_PORT=$FRONTEND_PORT exec npx vite --port $FRONTEND_PORT
+            VITE_BACKEND_PORT=$PROD_PORT VITE_BACKEND_PROTO=https VITE_FRONTEND_PORT=$FRONTEND_PORT exec npx vite --port $FRONTEND_PORT
         else
             start_dev
         fi
