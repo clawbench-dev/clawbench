@@ -316,6 +316,20 @@
             <span v-if="showResultPath && entry.parentDir" class="file-parent-dir">{{ entry.parentDir }}</span>
           </div>
           <span class="file-meta">{{ metaText(entry) }}</span>
+          <!-- Star lives at the row's trailing edge: bookmarking is a per-row
+               action, and hunting for the context menu to do it was the slow
+               path. `stop` so the click never selects/navigates the row. -->
+          <button
+            class="file-fav-btn"
+            :class="{ active: isFavorited(pathOf(entry)) }"
+            :data-fav-path="pathOf(entry)"
+            :title="isFavorited(pathOf(entry))
+              ? t(entry.type === 'file' ? 'file.favorite.removeFile' : 'file.favorite.removeTitle')
+              : t(entry.type === 'file' ? 'file.favorite.addFile' : 'file.favorite.add')"
+            @click.stop="toggleRowFavorite(entry)"
+          >
+            <Star :size="14" :fill="isFavorited(pathOf(entry)) ? 'currentColor' : 'none'" />
+          </button>
           <button
             v-if="searchHasQuery"
             class="fs-result-dir-btn"
@@ -435,6 +449,17 @@
             <Link2 :size="12" />
           </span>
         </div>
+        <button
+          class="grid-fav-btn"
+          :class="{ active: isFavorited(pathOf(entry)) }"
+          :data-fav-path="pathOf(entry)"
+          :title="isFavorited(pathOf(entry))
+            ? t(entry.type === 'file' ? 'file.favorite.removeFile' : 'file.favorite.removeTitle')
+            : t(entry.type === 'file' ? 'file.favorite.addFile' : 'file.favorite.add')"
+          @click.stop="toggleRowFavorite(entry)"
+        >
+          <Star :size="13" :fill="isFavorited(pathOf(entry)) ? 'currentColor' : 'none'" />
+        </button>
         <div class="grid-name" v-if="searchHasQuery" v-html="highlightName(entry.name, entry.matchedIndices)"></div>
         <div class="grid-name" v-else>{{ entry.name }}</div>
         <div v-if="showResultPath && entry.parentDir" class="grid-parent-dir" :title="entry.parentDir">{{ entry.parentDir }}</div>
@@ -2111,6 +2136,14 @@ function toggleContextFavorite() {
     const starred = isFavorited(path)
     closeCtxMenu()
     if (starred) removeFavorite(path)
+    else addFavorite(path, entry.type)
+}
+
+/** Star/unstar a row straight from the listing (file or folder). */
+function toggleRowFavorite(entry) {
+    const path = pathOf(entry)
+    if (!path) return
+    if (isFavorited(path)) removeFavorite(path)
     else addFavorite(path, entry.type)
 }
 
@@ -3960,6 +3993,87 @@ function scrollSelectedIntoView(path) {
 
 .file-item.dir-item .file-meta {
     margin-left: auto;
+}
+
+/* Row bookmark. Always present but muted until hovered or starred: a full-tone
+   star on every row would compete with the file names, and the starred state
+   is the only one worth emphasising. */
+.file-fav-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: calc(24 * var(--dp));
+    height: calc(24 * var(--dp));
+    padding: 0;
+    border: none;
+    border-radius: var(--radius-xs);
+    background: transparent;
+    color: var(--text-muted, #999);
+    opacity: 0.4;
+    cursor: pointer;
+    flex-shrink: 0;
+    transition: opacity var(--duration-base), color var(--duration-base), background var(--duration-base);
+}
+
+@media (hover: hover) {
+    .file-fav-btn:hover {
+        opacity: 1;
+        background: var(--bg-secondary);
+        color: var(--text-primary);
+    }
+}
+
+/* Starred rows keep the star lit at rest — that is the whole point of the
+   column. Touch devices never hover, so they show it at full strength too. */
+.file-fav-btn.active {
+    opacity: 1;
+    color: var(--color-orange, #d9730d);
+}
+
+@media (hover: none) {
+    .file-fav-btn {
+        opacity: 1;
+    }
+}
+
+/* Grid tile: the same star in the thumb's top-right corner. */
+.grid-fav-btn {
+    position: absolute;
+    top: calc(2 * var(--dp));
+    right: calc(2 * var(--dp));
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: calc(22 * var(--dp));
+    height: calc(22 * var(--dp));
+    padding: 0;
+    border: none;
+    border-radius: var(--radius-xs);
+    background: transparent;
+    color: var(--text-muted, #999);
+    opacity: 0.4;
+    cursor: pointer;
+    z-index: 1;
+    transition: opacity var(--duration-base), color var(--duration-base), background var(--duration-base);
+}
+
+@media (hover: hover) {
+    .grid-fav-btn:hover {
+        opacity: 1;
+        background: var(--bg-secondary);
+        color: var(--text-primary);
+    }
+}
+
+.grid-fav-btn.active {
+    opacity: 1;
+    color: var(--color-orange, #d9730d);
+}
+
+@media (hover: none) {
+    .grid-fav-btn {
+        opacity: 1;
+    }
 }
 
 .file-item.active .file-icon-wrap,

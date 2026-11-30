@@ -334,6 +334,52 @@ describe('FileManagerContent — favorite folders', () => {
     expect(stored()).toEqual([])
   })
 
+  it('stars a row from the list without selecting or opening it', async () => {
+    const wrapper = mountContent({
+      currentDir: 'src',
+      entries: reactive([
+        { name: 'a.ts', type: 'file' },
+        { name: 'docs', type: 'dir' },
+      ]),
+    })
+    const star = wrapper.find('.file-item [data-fav-path="src/a.ts"]')
+    expect(star.exists()).toBe(true)
+    // Hollow at rest.
+    expect(star.find('svg').attributes('fill')).toBe('none')
+
+    await star.trigger('click')
+
+    expect(stored()).toEqual([{ path: 'src/a.ts', type: 'file' }])
+    // The row itself was not selected and nothing was opened.
+    expect(store.loadFiles).not.toHaveBeenCalled()
+    expect(wrapper.emitted('selectFile')).toBeFalsy()
+    expect(star.classes()).toContain('active')
+    expect(star.find('svg').attributes('fill')).toBe('currentColor')
+  })
+
+  it('clicking the row star again removes the bookmark', async () => {
+    const wrapper = mountContent({
+      currentDir: 'src',
+      entries: reactive([{ name: 'a.ts', type: 'file' }]),
+    })
+    const star = wrapper.find('.file-item [data-fav-path="src/a.ts"]')
+    await star.trigger('click')
+    expect(stored()).toHaveLength(1)
+
+    await star.trigger('click')
+    expect(stored()).toEqual([])
+    expect(star.classes()).not.toContain('active')
+  })
+
+  it('a folder row star records the folder kind', async () => {
+    const wrapper = mountContent({
+      currentDir: 'src',
+      entries: reactive([{ name: 'docs', type: 'dir' }]),
+    })
+    await wrapper.find('.file-item [data-fav-path="src/docs"]').trigger('click')
+    expect(stored()).toEqual([{ path: 'src/docs', type: 'dir' }])
+  })
+
   it('shows the favorites list inside the empty-directory state', async () => {
     seed(['docs', 'dir'], ['src/a.ts', 'file'])
     const wrapper = mountContent({ entries: [], currentDir: 'empty-dir' })
