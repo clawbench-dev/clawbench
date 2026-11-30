@@ -557,10 +557,12 @@ func TestServeConfig_Patch_SkillsDirsTriggersScan(t *testing.T) {
 		"a directory added via PATCH must be scanned before the response returns")
 }
 
-// A relative directory is ACCEPTED and resolved against the project root —
-// the field reads "directory", so a bare name means "inside the project", and
-// rejecting it only produced an unexplained "invalid_value" in the UI.
-func TestServeConfig_Patch_SkillsResolvesRelativeDir(t *testing.T) {
+// A relative directory is REJECTED for the global list. It used to be rooted at
+// the user's home, so "my-skills" silently meant "~/my-skills" — a directory the
+// user never picked, and one the field did not show afterwards. Only the
+// per-project list (PUT /api/skills/project-dirs) resolves a bare name, where
+// "inside this project" is the natural reading.
+func TestServeConfig_Patch_SkillsRejectsRelativeDir(t *testing.T) {
 	_, teardown := setupTestEnv(t)
 	defer teardown()
 	isolateSkillGlobals(t)
@@ -573,13 +575,12 @@ func TestServeConfig_Patch_SkillsResolvesRelativeDir(t *testing.T) {
 	req.Header.Set("Content-Type", "application/json")
 	withAuthCookie(req, model.SessionToken)
 	w := callHandler(ServeConfig, req)
-	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 
-	require.Len(t, model.ConfigInstance.Skills.Dirs, 1)
-	home, err := os.UserHomeDir()
-	require.NoError(t, err)
-	assert.Equal(t, filepath.Join(home, "my-skills"), model.ConfigInstance.Skills.Dirs[0],
-		"a relative entry is rooted at the user's home, not '/' and not the server CWD")
+	require.Equal(t, http.StatusBadRequest, w.Code, w.Body.String())
+	assert.Contains(t, w.Body.String(), "SkillDirNotAbsolute")
+	assert.Contains(t, w.Body.String(), "skills.dirs[0]")
+	assert.Empty(t, model.ConfigInstance.Skills.Dirs,
+		"a rejected patch must not be applied")
 }
 
 func TestServeConfig_Patch_SkillsRejectsBadInput(t *testing.T) {
@@ -588,6 +589,7 @@ func TestServeConfig_Patch_SkillsRejectsBadInput(t *testing.T) {
 		body string
 	}{
 		{"empty dir entry", `{"skills":{"dirs":[""]}}`},
+		{"relative dir entry", `{"skills":{"dirs":["my-skills"]}}`},
 		{"empty repo url", `{"skills":{"repos":[{"url":""}]}}`},
 		{"malformed repo url", `{"skills":{"repos":[{"url":"::not a url::"}]}}`},
 		{"negative refresh hours", `{"skills":{"refresh_hours":-1}}`},

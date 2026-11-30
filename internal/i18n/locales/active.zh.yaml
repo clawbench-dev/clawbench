@@ -468,6 +468,7 @@ UsageMeterAgentsInvalid: 智能体范围必须是非空的智能体 ID 列表
 UsageMeterAgentsTooMany: 智能体范围最多 {{.Max}} 个
 # 技能设置（PATCH /api/config 的 skills.*）校验失败文案。字段路径在 detail.field 中下发。
 SkillDirEmpty: 技能目录不能为空
+SkillDirNotAbsolute: 技能目录必须填完整路径，如 /home/me/skills
 SkillDirNotDirectory: 目录 {{.Path}} 不存在或不是文件夹
 MeetingMinutesMaxTokensRange: 纪要输出上限必须在 {{.Min}} 到 {{.Max}} tokens 之间
 RestartFailed: 重启失败：{{.Error}}

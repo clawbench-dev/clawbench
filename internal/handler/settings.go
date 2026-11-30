@@ -1116,36 +1116,18 @@ func buildConfigForge(cfg model.Config) configForge {
 // parseSkillDirs converts the PATCH payload's skills.dirs array into a typed
 // list, dropping non-string and blank entries. A blank entry would otherwise
 // resolve to the scan root itself and treat a whole tree as skills.
+//
+// Every entry is absolute by the time it gets here: validatePatchValues rejects
+// a relative one before applyConfigPatch runs. Canonicalizing an absolute path
+// is all that is left to do.
 func parseSkillDirs(raw []any) []string {
 	dirs := make([]string, 0, len(raw))
 	for _, item := range raw {
 		if d, ok := item.(string); ok && d != "" {
-			// A relative path is resolved against the SERVER's own project root
-			// (normalizeProjectDir), not rejected: the settings field reads
-			// "directory", and a relative entry from the UI is far more likely
-			// meant as "inside the project" than as an error.
-			dirs = append(dirs, normalizeProjectDir(d))
+			dirs = append(dirs, model.NormalizeProjectPath(d))
 		}
 	}
 	return dirs
-}
-
-// normalizeProjectDir turns a possibly relative directory into an absolute one,
-// then canonicalizes it the same way project paths are. A blank result must not
-// happen (the caller filters blanks first).
-//
-// The base is the USER's home, not the first configured root path: on
-// Linux/macOS rootPaths is just "/", so joining there would turn a bare folder
-// name into a path at the filesystem root ("/my-skills") — a place the user
-// never meant and probably cannot write to.
-func normalizeProjectDir(d string) string {
-	if filepath.IsAbs(d) {
-		return model.NormalizeProjectPath(d)
-	}
-	if home := platform.UserHomeDir(); home != "" {
-		return model.NormalizeProjectPath(filepath.Join(home, d))
-	}
-	return model.NormalizeProjectPath(d)
 }
 
 // maxDisabledSkills bounds the per-skill opt-out list. The list is small by
@@ -2704,6 +2686,19 @@ func validatePatchValues(patch map[string]any) error { //nolint:gocognit,gocyclo
 				if d == "" {
 					return &configValueError{
 						MsgKey: "SkillDirEmpty",
+						Field:  fmt.Sprintf("skills.dirs[%d]", i),
+					}
+				}
+				// Global directories must be absolute. A bare name used to be
+				// joined onto the user's home, which silently made "skills" mean
+				// "~/skills" — a place the user never picked and could not see
+				// in the field afterwards. Only the per-project list (written
+				// through PUT /api/skills/project-dirs) resolves a relative
+				// entry against the project, where "inside this project" is the
+				// natural reading.
+				if !filepath.IsAbs(d) {
+					return &configValueError{
+						MsgKey: "SkillDirNotAbsolute",
 						Field:  fmt.Sprintf("skills.dirs[%d]", i),
 					}
 				}

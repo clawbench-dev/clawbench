@@ -478,6 +478,7 @@ UsageMeterAgentsTooMany: The agent scope accepts at most {{.Max}} agents
 # Config PATCH rejections for the skill settings (skills.*). The field path
 # travels separately in `detail.field`.
 SkillDirEmpty: A skill directory cannot be empty
+SkillDirNotAbsolute: A skill directory must be a full path, e.g. /home/me/skills
 SkillDirNotDirectory: "{{.Path}} does not exist or is not a folder"
 MeetingMinutesMaxTokensRange: "The minutes output limit must be between {{.Min}} and {{.Max}} tokens"
 RestartFailed: "Restart failed: {{.Error}}"
