@@ -2500,6 +2500,13 @@ export default {
     dropToAttach: '松开添加到会话',
     pasteToUpload: '粘贴上传文件...',
     truncateHint: '仅展示前 {max} 项（共 {total} 项），请使用搜索精确定位',
+    inspect: {
+      quoteSource: '来源：{path}',
+      quoteElement: '元素：{selector}',
+      quoteSize: '尺寸：{width} × {height}',
+      quoteText: '文本：{text}',
+      quoteHtml: 'HTML：{html}',
+    },
     favorite: {
       title: '收藏',
       added: '已收藏',

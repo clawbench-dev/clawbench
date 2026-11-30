@@ -1,4 +1,5 @@
-import { describe, expect, it, vi } from 'vitest'
+import { beforeAll, describe, expect, it, vi } from 'vitest'
+import i18n from '@/i18n'
 import {
   attachHtmlInspector,
   buildElementQuote,
@@ -6,6 +7,10 @@ import {
   describeElement,
   elementAnchorInHost,
 } from '@/utils/htmlInspect'
+
+// The quote labels are localized; pin Chinese so the assertions below read as
+// the shipped zh copy.
+beforeAll(() => { i18n.global.locale.value = 'zh' })
 
 /** A detached document with real element semantics (no layout in jsdom). */
 function makeDocument(html: string): Document {

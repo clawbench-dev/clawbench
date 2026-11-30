@@ -2498,6 +2498,13 @@ export default {
     dropToAttach: 'Drop to attach to chat',
     pasteToUpload: 'Pasting files...',
     truncateHint: 'Showing first {max} of {total} items, use search to narrow down',
+    inspect: {
+      quoteSource: 'Source: {path}',
+      quoteElement: 'Element: {selector}',
+      quoteSize: 'Size: {width} × {height}',
+      quoteText: 'Text: {text}',
+      quoteHtml: 'HTML: {html}',
+    },
     favorite: {
       title: 'Favorites',
       added: 'Added to favorites',

@@ -19,6 +19,7 @@
  * elementFromPoint never returns them.
  */
 
+import i18n from '@/i18n'
 import type { QuoteData } from '@/composables/useChatContext.ts'
 import { mapIframeRectToHost } from '@/utils/iframeSelectionQuote.ts'
 
@@ -175,13 +176,14 @@ export function elementIdentity(el: Element): Omit<ElementIdentity, 'text' | 'ht
 
 /** Build the quote text from an already-computed identity. */
 function quoteTextFor(filePath: string, identity: ElementIdentity): string {
+  const t = i18n.global.t
   const lines = [
-    `来源：${filePath}`,
-    `元素：${identity.selector}`,
-    `尺寸：${identity.width} × ${identity.height}`,
+    t('file.inspect.quoteSource', { path: filePath }),
+    t('file.inspect.quoteElement', { selector: identity.selector }),
+    t('file.inspect.quoteSize', { width: identity.width, height: identity.height }),
   ]
-  if (identity.text) lines.push(`文本：${identity.text}`)
-  lines.push(`HTML：${identity.html}`)
+  if (identity.text) lines.push(t('file.inspect.quoteText', { text: identity.text }))
+  lines.push(t('file.inspect.quoteHtml', { html: identity.html }))
   return lines.join('\n')
 }
 

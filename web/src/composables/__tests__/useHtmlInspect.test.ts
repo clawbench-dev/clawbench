@@ -1,8 +1,13 @@
-import { describe, expect, it, vi } from 'vitest'
+import { beforeAll, describe, expect, it, vi } from 'vitest'
+import i18n from '@/i18n'
 import { defineComponent, nextTick, ref, type Ref } from 'vue'
 import { flushPromises, mount } from '@vue/test-utils'
 import { useHtmlInspect } from '@/composables/useHtmlInspect'
 import type { HtmlInspectBar } from '@/composables/useHtmlInspect'
+
+// The quote labels are localized; pin Chinese so the assertions below read as
+// the shipped zh copy.
+beforeAll(() => { i18n.global.locale.value = 'zh' })
 
 /**
  * A preview document without a real frame: the inspector only needs a window

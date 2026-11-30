@@ -1794,7 +1794,13 @@ function scrollToEntryAndSelect(path, { openFile = false } = {}) {
   const GRACE_MS = 2000      // window for the render tick after the listing lands
   const MAX_WAIT_MS = 15000  // cap on waiting for the listing itself
   const tryHighlight = () => {
-    const item = container.querySelector(`.file-item[data-path="${CSS.escape(path)}"], .grid-item[data-path="${CSS.escape(path)}"]`)
+    // Compare data-path directly instead of interpolating it into a selector:
+    // CSS.escape is missing in jsdom (and old WebViews), and a path containing
+    // a quote or bracket would break the selector.
+    let item = null
+    for (const el of container.querySelectorAll('.file-item, .grid-item')) {
+      if (el.getAttribute('data-path') === path) { item = el; break }
+    }
     if (!item) {
       const elapsed = Date.now() - start
       const listingArrived = props.entries !== initialEntries
