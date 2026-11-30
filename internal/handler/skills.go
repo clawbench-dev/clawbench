@@ -3,12 +3,15 @@ package handler
 import (
 	"net/http"
 	"net/url"
+	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 	"time"
 
 	"clawbench/internal/middleware"
 	"clawbench/internal/model"
+	"clawbench/internal/platform"
 	"clawbench/internal/skill"
 	"clawbench/internal/store"
 )
@@ -46,6 +49,10 @@ type skillsListResponse struct {
 	// settings page shows them under their own heading, and a client without a
 	// project cookie never receives them.
 	ProjectRepos []configSkillRepo `json:"project_repos"`
+	// ProjectDirs are the user skill directories scoped to the requesting
+	// project (skills.project_dirs). Empty without a project cookie. Written
+	// through PUT /api/skills/project-dirs, like ProjectRepos.
+	ProjectDirs []string `json:"project_dirs,omitempty"`
 	// ProjectID / ProjectPath name the project the listing is scoped to.
 	// ProjectID is 0 when no project is selected or the path is not registered
 	// yet, which is what tells the UI to hide the per-project repo section.
@@ -202,8 +209,10 @@ func ServeSkills(w http.ResponseWriter, r *http.Request) {
 	}
 
 	projectRepos := make([]configSkillRepo, 0, len(cfg.Skills.Repos))
+	var projectDirs []string
 	if projectKnown {
 		projectRepos = buildConfigSkillRepos(cfg.ProjectSkillRepos(projectID))
+		projectDirs = cfg.ProjectSkillDirs(projectID)
 	}
 
 	resp := skillsListResponse{
@@ -216,6 +225,7 @@ func ServeSkills(w http.ResponseWriter, r *http.Request) {
 		LastSyncAt:        cfg.Skills.LastSyncAt,
 		Repos:             buildConfigSkillRepos(cfg.GlobalSkillRepos()),
 		ProjectRepos:      projectRepos,
+		ProjectDirs:       projectDirs,
 		Skills:            skills,
 		Skipped:           skipped,
 	}
@@ -457,6 +467,131 @@ func ServeSkillsProjectRepos(w http.ResponseWriter, r *http.Request) {
 		OK:    true,
 		Repos: buildConfigSkillRepos(model.ConfigInstance.ProjectSkillRepos(projectID)),
 	})
+}
+
+// skillsProjectDirsRequest is the body of PUT /api/skills/project-dirs.
+type skillsProjectDirsRequest struct {
+	Dirs []string `json:"dirs"`
+}
+
+// skillsProjectDirsResponse echoes the project's directory list after the
+// write, so the UI can render it without a second GET.
+type skillsProjectDirsResponse struct {
+	OK   bool     `json:"ok"`
+	Dirs []string `json:"dirs"`
+}
+
+// ServeSkillsProjectDirs handles PUT /api/skills/project-dirs: it replaces the
+// user skill directories of the REQUESTING project only.
+//
+// Same shape as ServeSkillsProjectRepos: scope comes from the project cookie,
+// so a wholesale replacement can only ever rewrite this project's slice — the
+// global list (skills.dirs) and every other project's directories are kept.
+//
+// A relative entry is resolved against the requesting PROJECT's root (not the
+// server's CWD, not rejected): the settings field reads "directory", and the
+// natural reading of a bare name is "inside this project". normalizeSkillDir
+// owns the rule.
+func ServeSkillsProjectDirs(w http.ResponseWriter, r *http.Request) {
+	if !requireMethod(w, r, http.MethodPut) {
+		return
+	}
+	projectPath, ok := requireProject(w, r)
+	if !ok {
+		return
+	}
+	projectID, err := store.ProjectIDForPath(projectPath)
+	if err != nil || projectID <= 0 {
+		writeLocalizedErrorf(w, r, http.StatusBadRequest, "InvalidRequest")
+		return
+	}
+
+	var req skillsProjectDirsRequest
+	if !decodeJSON(w, r, &req) {
+		return
+	}
+	// Normalize (relative → project-rooted) and validate in one pass, before
+	// anything touches config: a directory that does not exist would otherwise
+	// scan as empty forever and look like a silent no-op.
+	dirs := make([]string, 0, len(req.Dirs))
+	for _, d := range req.Dirs {
+		norm := normalizeSkillDir(d, projectPath)
+		if norm == "" {
+			writeLocalizedErrorf(w, r, http.StatusBadRequest, "SkillDirEmpty")
+			return
+		}
+		if info, statErr := os.Stat(norm); statErr != nil || !info.IsDir() {
+			writeLocalizedErrorf(w, r, http.StatusBadRequest, "SkillDirNotDirectory",
+				map[string]any{"Path": norm})
+			return
+		}
+		dirs = append(dirs, norm)
+	}
+
+	configMutex.Lock()
+	defer configMutex.Unlock()
+
+	snapshot := model.ConfigInstance
+	merged := mergeProjectDirs(model.ConfigInstance.Skills.ProjectDirs, projectID, dirs)
+
+	model.ConfigInstance.Skills.ProjectDirs = merged
+	if err := writeConfigYAML(map[string]any{
+		"skills": map[string]any{"project_dirs": merged},
+	}); err != nil {
+		model.ConfigInstance = snapshot
+		writeLocalizedErrorf(w, r, http.StatusInternalServerError, "InternalError")
+		return
+	}
+
+	// A removed directory's skills must disappear and an added one must appear
+	// without waiting for a restart. Project scans are stamp-validated, so the
+	// rescan also drops this project's cached view.
+	skill.Global().Invalidate()
+	skill.Global().ScanAll()
+
+	writeJSON(w, http.StatusOK, skillsProjectDirsResponse{
+		OK:   true,
+		Dirs: model.ConfigInstance.ProjectSkillDirs(projectID),
+	})
+}
+
+// normalizeSkillDir turns one directory entry into an absolute path. An
+// absolute entry is canonicalized as-is; a RELATIVE one is resolved against
+// base (the requesting project's root) — the natural reading of a bare name in
+// the per-project settings is "inside this project", not the server's CWD.
+// Returns "" for a blank entry.
+func normalizeSkillDir(d, base string) string {
+	if d == "" {
+		return ""
+	}
+	if filepath.IsAbs(d) {
+		return model.NormalizeProjectPath(d)
+	}
+	if base == "" {
+		if home := platform.UserHomeDir(); home != "" {
+			base = home
+		}
+	}
+	return model.NormalizeProjectPath(filepath.Join(base, d))
+}
+
+// mergeProjectDirs returns all project-scoped directories with projectID's
+// slice replaced by dirs. Blank entries are dropped; global directories are
+// not part of this list at all.
+func mergeProjectDirs(all []model.SkillDir, projectID int64, dirs []string) []model.SkillDir {
+	merged := make([]model.SkillDir, 0, len(all)+len(dirs))
+	for _, d := range all {
+		if d.ProjectID != projectID {
+			merged = append(merged, d)
+		}
+	}
+	for _, d := range dirs {
+		if d == "" {
+			continue
+		}
+		merged = append(merged, model.SkillDir{Path: d, ProjectID: projectID})
+	}
+	return merged
 }
 
 // validSkillRepoURLs applies the same rule as the global list (PATCH

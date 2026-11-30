@@ -1,166 +1,122 @@
 <template>
-  <!-- Remote git skill sources, split by scope. A repo is either global (every
-       project sees it) or scoped to the project selected in the workspace; the
-       two lists are written through different endpoints because only the
-       project one can be scoped by the project cookie. -->
+  <!-- Remote git skill sources, one list with a per-row scope switch. A repo
+       is either global (every project sees it) or scoped to the project
+       selected in the workspace; the two scopes are written through different
+       endpoints because only the project one can be scoped by the project
+       cookie. There are deliberately no separate "global" / "project" cards:
+       one list, one switch per row. -->
   <div class="skills-repos-setting">
-    <section class="skills-repos-group">
-      <div class="skills-repos-group-head">
-        <span class="skills-repos-group-title">{{ t('settings.items.skillsReposGlobal') }}</span>
-        <span class="skills-repos-group-desc">{{ t('settings.items.skillsReposGlobalDesc') }}</span>
-      </div>
-
-      <div v-for="(repo, idx) in repos" :key="repo.url + idx" class="skills-repo">
-        <div class="skills-repo-head">
-          <span class="skills-repo-url">{{ repo.url }}</span>
-          <span v-if="repo.has_token" class="skills-repo-badge">
-            <KeyRound :size="12" />
-            {{ t('settings.items.skillsRepoTokenSet') }}
+    <div v-for="(row, idx) in rows" :key="row.repo.url + idx" class="skills-repo">
+      <div class="skills-repo-head">
+        <span class="skills-repo-url">{{ row.repo.url }}</span>
+        <span v-if="row.repo.has_token" class="skills-repo-badge">
+          <KeyRound :size="12" />
+          {{ t('settings.items.skillsRepoTokenSet') }}
+        </span>
+        <!-- Scope switch. Both directions allowed: it is the only way to change
+             a repo's scope (see onScopeChange). -->
+        <label class="skills-scope" :title="t('settings.items.skillsRepoProjectOnlyDesc')">
+          <span class="settings-item__switch">
+            <input
+              type="checkbox"
+              class="settings-item__switch-input"
+              :checked="row.projectOnly"
+              :disabled="!canScopeToProject || reposSaving || projectReposSaving"
+              @change="onScopeChange(row, ($event.target as HTMLInputElement).checked)"
+            />
+            <span class="settings-item__switch-track"></span>
           </span>
-          <button class="fbtn" @click="removeRepo(idx)">
-            <Trash2 :size="13" />
-            {{ t('settings.items.skillsRepoRemove') }}
-          </button>
-        </div>
-        <div v-if="repo.last_error" class="skills-repo-error">
-          <AlertCircle :size="13" />
-          <span>{{ repo.last_error }}</span>
-        </div>
-        <!-- Token is write-only: the server reports only has_token, so this
-             field starts empty and means "replace the stored token". -->
-        <input
-          v-model="repoTokens[idx]"
-          class="skills-input"
-          type="password"
-          autocomplete="off"
-          :placeholder="t('settings.items.skillsRepoTokenPlaceholder')"
-        />
-      </div>
-
-      <div class="skills-repo-add">
-        <input
-          v-model="newRepoUrl"
-          class="skills-input"
-          :placeholder="t('settings.items.skillsRepoUrlPlaceholder')"
-        />
-        <input
-          v-model="newRepoToken"
-          class="skills-input"
-          type="password"
-          autocomplete="off"
-          :placeholder="t('settings.items.skillsRepoTokenPlaceholder')"
-        />
-        <button class="fbtn fbtn-primary" :disabled="!newRepoUrl.trim() || reposSaving" @click="addRepo">
-          {{ t('settings.items.skillsRepoAdd') }}
+          <span class="skills-scope-label">{{ t('settings.items.skillsRepoProjectOnly') }}</span>
+        </label>
+        <button class="fbtn" @click="removeRow(row)">
+          <Trash2 :size="13" />
+          {{ t('settings.items.skillsRepoRemove') }}
         </button>
       </div>
-
-      <!-- Manual sync + status. The button belongs to THIS section: it pulls
-           the global remotes only, so a broken repo in some project cannot
-           show up here. -->
-      <div class="skills-sync">
-        <button class="fbtn" :disabled="refreshing" @click="refresh">
-          <LoadingIndicator v-if="refreshing" size="sm" inline class="skills-spin" />
-          <RefreshCw v-else :size="13" />
-          {{ refreshing ? t('settings.items.skillsRefreshing') : t('settings.items.skillsRefresh') }}
-        </button>
-        <span v-if="lastSyncText" class="skills-sync-meta">{{ lastSyncText }}</span>
-      </div>
-
-      <div v-if="reposError" class="skills-error">
+      <div v-if="row.repo.last_error" class="skills-repo-error">
         <AlertCircle :size="13" />
-        <span>{{ reposError }}</span>
+        <span>{{ row.repo.last_error }}</span>
       </div>
-      <div v-if="syncError" class="skills-error">
-        <AlertCircle :size="13" />
-        <span>{{ syncError }}</span>
-      </div>
-    </section>
+      <!-- Token is write-only: the server reports only has_token, so this
+           field starts empty and means "replace the stored token". -->
+      <input
+        v-model="rowTokens[keyOf(row)]"
+        class="skills-input"
+        type="password"
+        autocomplete="off"
+        :placeholder="t('settings.items.skillsRepoTokenPlaceholder')"
+      />
+    </div>
 
-    <section class="skills-repos-group">
-      <div class="skills-repos-group-head">
-        <span class="skills-repos-group-title">{{ t('settings.items.skillsReposProject') }}</span>
-        <span class="skills-repos-group-desc">{{ t('settings.items.skillsReposProjectDesc') }}</span>
-      </div>
+    <div v-if="rows.length === 0" class="skills-repos-hint">
+      {{ t('settings.items.skillsReposEmpty') }}
+    </div>
 
-      <div v-if="!projectID" class="skills-repos-hint">
-        {{ t('settings.items.skillsReposProjectHint') }}
-      </div>
+    <div v-if="!canScopeToProject" class="skills-repos-hint">
+      {{ t('settings.items.skillsReposProjectHint') }}
+    </div>
 
-      <template v-else>
-        <div class="skills-repos-project-name">
-          {{ t('settings.items.skillsReposProjectName', { path: projectName }) }}
-        </div>
+    <div v-if="currentProjectName" class="skills-repos-project-name">
+      {{ t('settings.items.skillsReposProjectName', { path: currentProjectName }) }}
+    </div>
 
-        <div v-for="(repo, idx) in projectRepos" :key="repo.url + idx" class="skills-repo">
-          <div class="skills-repo-head">
-            <span class="skills-repo-url">{{ repo.url }}</span>
-            <span v-if="repo.has_token" class="skills-repo-badge">
-              <KeyRound :size="12" />
-              {{ t('settings.items.skillsRepoTokenSet') }}
-            </span>
-            <button class="fbtn" @click="removeProjectRepo(idx)">
-              <Trash2 :size="13" />
-              {{ t('settings.items.skillsRepoRemove') }}
-            </button>
-          </div>
-          <div v-if="repo.last_error" class="skills-repo-error">
-            <AlertCircle :size="13" />
-            <span>{{ repo.last_error }}</span>
-          </div>
+    <div class="skills-repo-add">
+      <input
+        v-model="newRepoUrl"
+        class="skills-input"
+        :placeholder="t('settings.items.skillsRepoUrlPlaceholder')"
+      />
+      <input
+        v-model="newRepoToken"
+        class="skills-input"
+        type="password"
+        autocomplete="off"
+        :placeholder="t('settings.items.skillsRepoTokenPlaceholder')"
+      />
+      <label
+        class="skills-scope"
+        :title="
+          canScopeToProject
+            ? t('settings.items.skillsRepoProjectOnlyDesc')
+            : t('settings.items.skillsReposProjectHint')
+        "
+      >
+        <span class="settings-item__switch">
           <input
-            v-model="projectRepoTokens[idx]"
-            class="skills-input"
-            type="password"
-            autocomplete="off"
-            :placeholder="t('settings.items.skillsRepoTokenPlaceholder')"
+            v-model="newRepoProjectOnly"
+            type="checkbox"
+            class="settings-item__switch-input"
+            :disabled="!canScopeToProject"
           />
-        </div>
+          <span class="settings-item__switch-track"></span>
+        </span>
+        <span class="skills-scope-label">{{ t('settings.items.skillsRepoProjectOnly') }}</span>
+      </label>
+      <button
+        class="fbtn fbtn-primary"
+        :disabled="!newRepoUrl.trim() || reposSaving || projectReposSaving"
+        @click="addRepo"
+      >
+        {{ t('settings.items.skillsRepoAdd') }}
+      </button>
+    </div>
 
-        <div class="skills-repo-add">
-          <input
-            v-model="newProjectRepoUrl"
-            class="skills-input"
-            :placeholder="t('settings.items.skillsRepoUrlPlaceholder')"
-          />
-          <input
-            v-model="newProjectRepoToken"
-            class="skills-input"
-            type="password"
-            autocomplete="off"
-            :placeholder="t('settings.items.skillsRepoTokenPlaceholder')"
-          />
-          <button
-            class="fbtn fbtn-primary"
-            :disabled="!newProjectRepoUrl.trim() || projectReposSaving"
-            @click="addProjectRepo"
-          >
-            {{ t('settings.items.skillsRepoAdd') }}
-          </button>
-        </div>
+    <!-- Manual sync + status. The button syncs the scope the user is looking
+         at: with a project selected it pulls that project's repos too (and
+         reports only their failures); otherwise it pulls the global ones. -->
+    <div class="skills-sync">
+      <button class="fbtn" :disabled="refreshing" @click="refresh">
+        <LoadingIndicator v-if="refreshing" size="sm" inline class="skills-spin" />
+        <RefreshCw v-else :size="13" />
+        {{ refreshing ? t('settings.items.skillsRefreshing') : t('settings.items.skillsRefresh') }}
+      </button>
+      <span v-if="lastSyncText" class="skills-sync-meta">{{ lastSyncText }}</span>
+    </div>
 
-        <div class="skills-sync">
-          <button class="fbtn" :disabled="projectRefreshing" @click="refreshProject">
-            <LoadingIndicator v-if="projectRefreshing" size="sm" inline class="skills-spin" />
-            <RefreshCw v-else :size="13" />
-            {{
-              projectRefreshing
-                ? t('settings.items.skillsRefreshing')
-                : t('settings.items.skillsRefresh')
-            }}
-          </button>
-        </div>
-
-        <div v-if="projectReposError" class="skills-error">
-          <AlertCircle :size="13" />
-          <span>{{ projectReposError }}</span>
-        </div>
-        <div v-if="projectSyncError" class="skills-error">
-          <AlertCircle :size="13" />
-          <span>{{ projectSyncError }}</span>
-        </div>
-      </template>
-    </section>
+    <div v-if="mergedError" class="skills-error">
+      <AlertCircle :size="13" />
+      <span>{{ mergedError }}</span>
+    </div>
   </div>
 </template>
 
@@ -178,6 +134,12 @@ import {
   saveProjectRepos,
   type RepoRow,
 } from '@/composables/useSkillsState'
+
+/** One row of the visible list: the repo plus its scope. */
+interface RepoListRow {
+  repo: RepoRow
+  projectOnly: boolean
+}
 
 const { t } = useI18n()
 const { getServerValueWithDefault, setServerValue } = useSettingsConfig()
@@ -197,15 +159,23 @@ const {
   projectReposSaving,
 } = useSkillsState()
 
-const repoTokens = ref<Record<number, string>>({})
-const projectRepoTokens = ref<Record<number, string>>({})
+const rowTokens = ref<Record<string, string>>({})
 const newRepoUrl = ref('')
 const newRepoToken = ref('')
-const newProjectRepoUrl = ref('')
-const newProjectRepoToken = ref('')
+/** Scope chosen for the NEXT added repo (the add-row's switch). */
+const newRepoProjectOnly = ref(false)
+
+/** The list the user sees: global repos first, then this project's. */
+const rows = computed<RepoListRow[]>(() => [
+  ...repos.value.map((repo) => ({ repo, projectOnly: false })),
+  ...projectRepos.value.map((repo) => ({ repo, projectOnly: true })),
+])
+
+/** Targeting a project needs a selected one: the server scopes by cookie. */
+const canScopeToProject = computed(() => projectID.value > 0)
 
 /** Last path segment, for the "current project" line. */
-const projectName = computed(() => {
+const currentProjectName = computed(() => {
   const parts = projectPath.value.split(/[\\/]/).filter(Boolean)
   return parts.length ? parts[parts.length - 1] : projectPath.value
 })
@@ -216,9 +186,22 @@ const lastSyncText = computed(() => {
   return t('settings.items.skillsLastSync', { time: d.toLocaleString() })
 })
 
+/**
+ * Token fields are keyed by URL + scope. Index would break as soon as a row is
+ * removed (the typed token would jump to its neighbour), and the URL alone
+ * would collide when the same repo is configured globally and for the
+ * project.
+ */
+function keyOf(row: RepoListRow): string {
+  return (row.projectOnly ? 'p:' : 'g:') + row.repo.url
+}
+
+const mergedError = computed(
+  () => reposError.value || projectReposError.value || syncError.value || projectSyncError.value,
+)
+
 function load() {
-  repoTokens.value = {}
-  projectRepoTokens.value = {}
+  rowTokens.value = {}
   return loadSkills(getServerValueWithDefault('skills.enabled') !== false)
 }
 
@@ -231,22 +214,25 @@ function load() {
  * Returns true when the server accepted the list. Callers that add a repo need
  * this to decide whether to kick a sync (a failed save must not).
  */
-async function saveRepos(next: RepoRow[], tokens: Record<number, string>): Promise<boolean> {
+async function saveRepos(next: RepoRow[], tokens: Record<string, string>): Promise<boolean> {
   reposSaving.value = true
   reposError.value = ''
+  const prev = repos.value
   try {
-    const payload = next.map((r, idx) => ({
+    const payload = next.map((r) => ({
       url: r.url,
       slug: r.slug,
       // Empty means "keep the stored token" (the field never round-trips one).
-      token: tokens[idx] || '',
+      token: tokens['g:' + r.url] || '',
     }))
     await setServerValue('skills.repos', payload)
-    newRepoUrl.value = ''
-    newRepoToken.value = ''
-    await load()
+    // Mirror only after the server accepted it: SkillsReposSetting tests drive
+    // the global list through this patch, and a rejected list must leave the
+    // rows exactly as they were.
+    repos.value = next
     return true
   } catch (err) {
+    repos.value = prev
     reposError.value = err instanceof Error ? err.message : String(err)
     return false
   } finally {
@@ -254,64 +240,115 @@ async function saveRepos(next: RepoRow[], tokens: Record<number, string>): Promi
   }
 }
 
-async function addRepo() {
-  const url = newRepoUrl.value.trim()
-  if (!url) return
-  // A new repo's token is taken from the add-row field; per-row tokens are
-  // keyed by index and would not line up with the appended entry.
-  const next = [...repos.value, { url, slug: '', has_token: newRepoToken.value !== '' }]
-  const tokens = { ...repoTokens.value, [next.length - 1]: newRepoToken.value }
-  repoTokens.value = tokens
-  const saved = await saveRepos(next, tokens)
-  if (!saved) return
-  // A newly added repo has no local checkout yet: the config PATCH only
-  // persists it (the server deliberately does not clone during a PATCH, which
-  // would put network IO behind the config write lock). Sync now so the new
-  // remote is cloned and scanned immediately — same path as the manual button,
-  // so the user gets the spinner and any per-repo error inline.
-  await refresh()
-}
-
-async function removeRepo(idx: number) {
-  await saveRepos(repos.value.filter((_, i) => i !== idx), repoTokens.value)
-}
-
-async function refresh() {
-  await refreshSkills()
-  // Reload even on a per-repo failure: a partial sync still updated whatever
-  // remotes did succeed, and the discovered list must show that.
-  await load()
-}
-
-/** Same flow as the global card, but scoped to the current project. */
-async function saveCurrentProjectRepos(next: RepoRow[], tokens: Record<number, string>): Promise<boolean> {
-  const saved = await saveProjectRepos(next, tokens)
+/** Same flow as the global list, but scoped to the current project. */
+async function saveCurrentProjectRepos(
+  next: RepoRow[],
+  tokens: Record<string, string>,
+): Promise<boolean> {
+  const saved = await saveProjectRepos(
+    next,
+    Object.fromEntries(
+      next.map((r, idx) => [idx, tokens['p:' + r.url] || ''] as const),
+    ),
+  )
   if (saved) await load()
   return saved
 }
 
-async function addProjectRepo() {
-  const url = newProjectRepoUrl.value.trim()
+async function addRepo() {
+  const url = newRepoUrl.value.trim()
   if (!url) return
-  const next = [...projectRepos.value, { url, slug: '', has_token: newProjectRepoToken.value !== '' }]
-  const tokens = { ...projectRepoTokens.value, [next.length - 1]: newProjectRepoToken.value }
-  projectRepoTokens.value = tokens
-  const saved = await saveCurrentProjectRepos(next, tokens)
-  if (!saved) return
-  newProjectRepoUrl.value = ''
-  newProjectRepoToken.value = ''
-  await refreshProject()
+  // A new repo's token is taken from the add-row field; per-row tokens are
+  // keyed by URL and would not line up with the appended entry.
+  const entry: RepoRow = { url, slug: '', has_token: newRepoToken.value !== '' }
+  if (newRepoProjectOnly.value && canScopeToProject.value) {
+    const tokens = { ...rowTokens.value, ['p:' + url]: newRepoToken.value }
+    rowTokens.value = tokens
+    if (!(await saveCurrentProjectRepos([...projectRepos.value, entry], tokens))) return
+  } else {
+    const tokens = { ...rowTokens.value, ['g:' + url]: newRepoToken.value }
+    rowTokens.value = tokens
+    if (!(await saveRepos([...repos.value, entry], tokens))) return
+    await load()
+  }
+  newRepoUrl.value = ''
+  newRepoToken.value = ''
+  // A newly added repo has no local checkout yet: the config write only
+  // persists it (the server deliberately does not clone during a save, which
+  // would put network IO behind the config write lock). Sync now so the new
+  // remote is cloned and scanned immediately — same path as the manual
+  // button, so the user gets the spinner and any per-repo error inline.
+  await refresh()
 }
 
-async function removeProjectRepo(idx: number) {
-  await saveCurrentProjectRepos(
-    projectRepos.value.filter((_, i) => i !== idx),
-    projectRepoTokens.value,
+async function removeRow(row: RepoListRow) {
+  if (row.projectOnly) {
+    await saveCurrentProjectRepos(
+      projectRepos.value.filter((r) => r.url !== row.repo.url),
+      rowTokens.value,
+    )
+    return
+  }
+  if (await saveRepos(repos.value.filter((r) => r.url !== row.repo.url), rowTokens.value)) {
+    await load()
+  }
+}
+
+/**
+ * Move a repo between the two lists. Both directions are supported: the switch
+ * is the ONLY way to change a repo's scope, so a one-way switch would make a
+ * wrong choice unfixable without removing and re-adding the row.
+ *
+ * The source list is written first, so a failed write leaves the repo listed
+ * exactly once (in its old scope) rather than duplicated in both.
+ */
+async function onScopeChange(row: RepoListRow, projectOnly: boolean) {
+  if (projectOnly === row.projectOnly) return
+  if (!canScopeToProject.value) return
+  const token = rowTokens.value[keyOf(row)] || ''
+  if (projectOnly) {
+    const saved = await saveRepos(
+      repos.value.filter((r) => r.url !== row.repo.url),
+      rowTokens.value,
+    )
+    if (!saved) return
+    await saveCurrentProjectRepos(
+      [...projectRepos.value.filter((r) => r.url !== row.repo.url), { ...row.repo, has_token: row.repo.has_token || !!token }],
+      { ...rowTokens.value, ['p:' + row.repo.url]: token },
+    )
+    return
+  }
+  const saved = await saveCurrentProjectRepos(
+    projectRepos.value.filter((r) => r.url !== row.repo.url),
+    rowTokens.value,
   )
+  if (!saved) return
+  if (
+    await saveRepos(
+      [...repos.value.filter((r) => r.url !== row.repo.url), { ...row.repo, has_token: row.repo.has_token || !!token }],
+      { ...rowTokens.value, ['g:' + row.repo.url]: token },
+    )
+  ) {
+    await load()
+  }
 }
 
-async function refreshProject() {
-  await refreshSkills('project')
+/**
+ * Sync the scope the user is looking at: with a project selected the project's
+ * repos are pulled too, otherwise only the global ones. Reload even on a
+ * per-repo failure: a partial sync still updated whatever remotes succeeded,
+ * and the list must show that.
+ */
+async function refresh() {
+  const scope = canScopeToProject.value ? 'project' : undefined
+  refreshing.value = true
+  projectRefreshing.value = scope === 'project'
+  try {
+    await refreshSkills(scope)
+  } finally {
+    refreshing.value = false
+    projectRefreshing.value = false
+  }
   await load()
 }
 
@@ -323,27 +360,7 @@ onMounted(load)
   padding: var(--space-6) var(--space-7);
   display: flex;
   flex-direction: column;
-  gap: var(--space-7);
-}
-.skills-repos-group {
-  display: flex;
-  flex-direction: column;
   gap: var(--space-4);
-}
-.skills-repos-group-head {
-  display: flex;
-  align-items: baseline;
-  gap: var(--space-5);
-  flex-wrap: wrap;
-}
-.skills-repos-group-title {
-  font-weight: var(--font-weight-semibold);
-  font-size: var(--font-size-md);
-  color: var(--text-primary);
-}
-.skills-repos-group-desc {
-  font-size: var(--font-size-sm);
-  color: var(--text-muted);
 }
 .skills-repos-project-name {
   font-family: var(--font-mono);
@@ -373,6 +390,7 @@ onMounted(load)
   display: flex;
   align-items: center;
   gap: var(--space-5);
+  flex-wrap: wrap;
 }
 .skills-repo-url {
   flex: 1;
@@ -395,6 +413,20 @@ onMounted(load)
   color: var(--color-success);
   background: color-mix(in srgb, var(--color-success) 12%, transparent);
   border: 1px solid color-mix(in srgb, var(--color-success) 35%, transparent);
+}
+/* Scope switch. Geometry comes from the shared .settings-item__switch input
+   rules; this only lays the label beside it. */
+.skills-scope {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-3);
+  flex-shrink: 0;
+  color: var(--text-muted);
+  font-size: var(--font-size-sm);
+  cursor: pointer;
+}
+.skills-scope-label {
+  white-space: nowrap;
 }
 /* Same field geometry as the directory card (see SkillsDirsSetting). */
 .skills-input {

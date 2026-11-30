@@ -53,6 +53,15 @@ export interface RepoRow {
   last_error?: string
 }
 
+/**
+ * One row of the skill-directory list: the path plus its scope. `projectOnly`
+ * true means the entry lives in `skills.project_dirs` (this project only);
+ * false means it is a global entry in `skills.dirs`.
+ */
+export interface SkillDirRow {
+  dir: string
+  projectOnly: boolean
+}
 // ── Module-level singleton ──
 //
 // The skills page renders the settings card and the discovered-skills card as
@@ -74,6 +83,13 @@ const projectAutoInject = ref(false)
 /** Canonical names the user switched off (automatic injection only). */
 const disabled = ref<string[]>([])
 const dirs = ref<string[]>([])
+/**
+ * Skill directories scoped to the CURRENT project. Kept apart from `dirs` for
+ * the same reason as `projectRepos`: they are written through their own
+ * endpoint (which scopes by the project cookie) and mean nothing without a
+ * project.
+ */
+const projectDirs = ref<string[]>([])
 /** Global git sources: visible to every project. */
 const repos = ref<RepoRow[]>([])
 /**
@@ -111,6 +127,8 @@ const dirsSaving = ref(false)
 const reposSaving = ref(false)
 const projectReposError = ref('')
 const projectReposSaving = ref(false)
+const projectDirsError = ref('')
+const projectDirsSaving = ref(false)
 /** When the list was last loaded, for the `#` menu's staleness check. */
 let loadedAt = 0
 /**
@@ -177,6 +195,7 @@ export async function loadSkills(enabledFallback: boolean): Promise<void> {
     projectAutoInject.value = data?.project_auto_inject === true
     disabled.value = Array.isArray(data?.disabled) ? data.disabled.map(String) : []
     dirs.value = Array.isArray(data?.dirs) ? data.dirs : []
+    projectDirs.value = Array.isArray(data?.project_dirs) ? data.project_dirs : []
     repos.value = Array.isArray(data?.repos) ? data.repos : []
     projectRepos.value = Array.isArray(data?.project_repos) ? data.project_repos : []
     projectID.value = Number(data?.project_id) || 0
@@ -298,6 +317,35 @@ export async function saveProjectRepos(next: RepoRow[], tokens: Record<number, s
 }
 
 /**
+ * Replace the CURRENT project's skill directory list.
+ *
+ * Mirrors saveProjectRepos: the endpoint scopes by the project cookie, so a
+ * wholesale replacement can only ever rewrite this project's entries. Paths are
+ * validated server-side (absolute, non-blank).
+ */
+export async function saveProjectDirs(next: string[]): Promise<boolean> {
+  projectDirsSaving.value = true
+  projectDirsError.value = ''
+  try {
+    const res = await fetch('/api/skills/project-dirs', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ dirs: next }),
+    })
+    if (!res.ok) {
+      const body = await res.json().catch(() => null)
+      throw new Error(body?.error || `HTTP ${res.status}`)
+    }
+    return true
+  } catch (err) {
+    projectDirsError.value = err instanceof Error ? err.message : String(err)
+    return false
+  } finally {
+    projectDirsSaving.value = false
+  }
+}
+
+/**
  * Re-read every local source WITHOUT any network IO, then reload the list.
  * Backed by POST /api/skills/rescan; use `refreshSkills` to also pull git
  * remotes. Returns normally on failure — the reload keeps the last good list.
@@ -332,8 +380,9 @@ export function resetSkillsCache(): void {
   skills.value = []
   skipped.value = []
   // Project scope travels with the listing: a stale project id would make the
-  // settings card offer to write the PREVIOUS project's repos.
+  // settings card offer to write the PREVIOUS project's repos or dirs.
   projectRepos.value = []
+  projectDirs.value = []
   projectID.value = 0
   projectPath.value = ''
   loaded.value = false
@@ -434,6 +483,7 @@ export function useSkillsState() {
     projectAutoInject,
     disabled,
     dirs,
+    projectDirs,
     repos,
     projectRepos,
     projectID,
@@ -452,6 +502,8 @@ export function useSkillsState() {
     reposSaving,
     projectReposError,
     projectReposSaving,
+    projectDirsError,
+    projectDirsSaving,
     loaded,
     resetSkillsCache,
     skillCount: computed(() => skills.value.length),

@@ -6808,6 +6808,13 @@ paths:
                           type: boolean
                         last_error:
                           type: string
+                  project_dirs:
+                    type: array
+                    description: |
+                      只对**当前项目**生效的自定义 Skill 目录（绝对路径）。没有选择项目时为空数组。
+                      写入走 `PUT /api/skills/project-dirs`，与全局 `dirs` 互不影响。
+                    items:
+                      type: string
                   project_id:
                     type: integer
                     description: 清单所属项目的 id；0（省略）表示没有选择项目或项目尚未登记
@@ -6984,6 +6991,50 @@ paths:
                           type: string
         "400":
           description: 请求体不合法
+        "403":
+          description: 没有选择项目
+
+  /api/skills/project-dirs:
+    put:
+      tags: [Skills]
+      summary: 替换当前项目的自定义 Skill 目录列表
+      operationId: skillsProjectDirsPut
+      description: |
+        用请求体里的列表整体替换**当前项目**（由项目 Cookie 指定）的自定义目录列表。
+
+        与 `/api/skills/project-repos` 同一套作用域规则：作用域来自 Cookie 而不是请求体，
+        所以整体替换只能改写本项目那一段，全局目录（`PATCH /api/config` 的 `skills.dirs`）
+        与其他项目的目录原样保留。
+
+        每个路径必须是绝对路径：相对路径会按服务端的工作目录解析，悄悄扫错目录。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                dirs:
+                  type: array
+                  items:
+                    type: string
+                    description: 绝对路径
+      responses:
+        "200":
+          description: 写入后的本项目目录列表
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                  dirs:
+                    type: array
+                    items:
+                      type: string
+        "400":
+          description: 请求体不合法（含非绝对路径）
         "403":
           description: 没有选择项目
 

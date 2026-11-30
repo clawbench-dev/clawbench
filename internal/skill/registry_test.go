@@ -1055,3 +1055,69 @@ func TestInjectedForProject_ProjectRepoIgnoresAutoInject(t *testing.T) {
 	assert.NotContains(t, names, "from-tree",
 		"working-tree skills stay opt-in while project_auto_inject is off")
 }
+
+// TestAllForProject_ProjectDirIsScoped pins the directory twin of the repo
+// rule: a skills.project_dirs entry is listed for its own project only and
+// resolves for "#name" there, never in the global view or another project.
+func TestAllForProject_ProjectDirIsScoped(t *testing.T) {
+	_, _, reg := setupRegistry(t)
+
+	projA := t.TempDir()
+	projB := t.TempDir()
+	stubProjectIDs(t, map[string]int64{projA: 11, projB: 22})
+
+	userDir := t.TempDir()
+	model.ConfigInstance.Skills.ProjectDirs = []model.SkillDir{{Path: userDir, ProjectID: 11}}
+	writeSkill(t, userDir, "alpha", "---\nname: alpha\ndescription: Alpha\n---\nBody")
+	reg.ScanAll()
+
+	names := func(skills []Skill) []string {
+		out := make([]string, 0, len(skills))
+		for _, s := range skills {
+			out = append(out, s.Name)
+		}
+		return out
+	}
+
+	assert.Contains(t, names(reg.AllForProject(projA)), "alpha",
+		"the owning project must see its own directory's skills")
+	assert.NotContains(t, names(reg.AllForProject(projB)), "alpha",
+		"another project must never see it")
+	assert.NotContains(t, names(reg.All()), "alpha",
+		"the global listing must not include project-scoped directories")
+
+	s, ok := reg.ResolveForProject("alpha", projA)
+	require.True(t, ok, "the owning project resolves the skill for #name")
+	assert.Equal(t, SourceUserDir, s.Source.Kind,
+		"a user-configured directory keeps user-dir priority even when scoped")
+	_, ok = reg.ResolveForProject("alpha", projB)
+	assert.False(t, ok)
+}
+
+// TestInjectedForProject_ProjectDirIgnoresAutoInject pins the gating: a
+// directory the user configured for a project is an explicit act (like a
+// project repo), so it is injected even when working-tree project skills are
+// switched off.
+func TestInjectedForProject_ProjectDirIgnoresAutoInject(t *testing.T) {
+	_, _, reg := setupRegistry(t)
+	model.ConfigInstance.Skills.ProjectAutoInject = false
+
+	proj := t.TempDir()
+	stubProjectIDs(t, map[string]int64{proj: 11})
+
+	userDir := t.TempDir()
+	model.ConfigInstance.Skills.ProjectDirs = []model.SkillDir{{Path: userDir, ProjectID: 11}}
+	writeSkill(t, userDir, "from-dir", "---\nname: from-dir\ndescription: Dir\n---\nBody")
+	writeSkill(t, filepath.Join(proj, ".agents", "skills"), "from-tree",
+		"---\nname: from-tree\ndescription: Tree\n---\nBody")
+	reg.ScanAll()
+
+	injected := reg.InjectedForProject("me", proj)
+	names := make([]string, 0, len(injected))
+	for _, s := range injected {
+		names = append(names, s.Name)
+	}
+	assert.Contains(t, names, "from-dir", "an explicitly configured directory is injected")
+	assert.NotContains(t, names, "from-tree",
+		"working-tree skills stay opt-in while project_auto_inject is off")
+}

@@ -11,10 +11,10 @@ import (
 	"clawbench/internal/model"
 )
 
-// TestForgetProjectRepos_RemovesOnlyThatProject pins the cleanup a project
+// TestForgetProjectSkills_RemovesOnlyThatProject pins the cleanup a project
 // deletion needs: the config entry goes, the checkout goes, and neither a
 // global repo nor another project's repo is touched.
-func TestForgetProjectRepos_RemovesOnlyThatProject(t *testing.T) {
+func TestForgetProjectSkills_RemovesOnlyThatProject(t *testing.T) {
 	setupWorkerEnv(t)
 
 	global := model.SkillRepo{URL: "https://example.invalid/global.git", Slug: "global-repo"}
@@ -24,7 +24,7 @@ func TestForgetProjectRepos_RemovesOnlyThatProject(t *testing.T) {
 	writeSkill(t, RepoDirFor(mine), "alpha", "---\nname: alpha\ndescription: A\n---\nBody")
 	writeSkill(t, RepoDirFor(theirs), "beta", "---\nname: beta\ndescription: B\n---\nBody")
 
-	require.NoError(t, ForgetProjectRepos(11))
+	require.NoError(t, ForgetProjectSkills(11))
 
 	slugs := make([]string, 0, len(model.ConfigInstance.Skills.Repos))
 	for _, r := range model.ConfigInstance.Skills.Repos {
@@ -48,10 +48,10 @@ func TestForgetProjectRepos_RemovesOnlyThatProject(t *testing.T) {
 	assert.Contains(t, string(data), "keep-me", "another project's token must survive the rewrite")
 }
 
-// TestForgetProjectRepos_NoopWhenNothingScoped pins the guards: the global
+// TestForgetProjectSkills_NoopWhenNothingScoped pins the guards: the global
 // sentinel and an unknown id must never touch the global list or the shared
 // skills root.
-func TestForgetProjectRepos_NoopWhenNothingScoped(t *testing.T) {
+func TestForgetProjectSkills_NoopWhenNothingScoped(t *testing.T) {
 	setupWorkerEnv(t)
 
 	model.ConfigInstance.Skills.Repos = []model.SkillRepo{
@@ -60,11 +60,41 @@ func TestForgetProjectRepos_NoopWhenNothingScoped(t *testing.T) {
 	shared := filepath.Join(model.DataDir, "skills")
 	require.NoError(t, os.MkdirAll(shared, 0o755))
 
-	require.NoError(t, ForgetProjectRepos(0), "the global sentinel is not a project")
-	require.NoError(t, ForgetProjectRepos(99), "an id with no repos is a no-op")
+	require.NoError(t, ForgetProjectSkills(0), "the global sentinel is not a project")
+	require.NoError(t, ForgetProjectSkills(99), "an id with no repos is a no-op")
 
 	require.Len(t, model.ConfigInstance.Skills.Repos, 1)
 	assert.Equal(t, "global-repo", model.ConfigInstance.Skills.Repos[0].Slug)
 	_, err := os.Stat(shared)
 	assert.NoError(t, err, "the shared skills root must survive")
+}
+
+// TestForgetProjectSkills_RemovesProjectDirs pins the directory half: a
+// project's skills.project_dirs entries go with it, a global dir (in Dirs)
+// and another project's entry are untouched, and a config that only carried
+// dirs is left alone entirely.
+func TestForgetProjectSkills_RemovesProjectDirs(t *testing.T) {
+	setupWorkerEnv(t)
+
+	t.Run("only the deleted project's dirs are removed", func(t *testing.T) {
+		model.ConfigInstance.Skills.Dirs = []string{"/global/skills"}
+		model.ConfigInstance.Skills.ProjectDirs = []model.SkillDir{
+			{Path: "/mine/skills", ProjectID: 11},
+			{Path: "/theirs/skills", ProjectID: 22},
+		}
+		require.NoError(t, ForgetProjectSkills(11))
+		assert.Equal(t, []string{"/global/skills"}, model.ConfigInstance.Skills.Dirs,
+			"the global directory list must be untouched")
+		assert.Equal(t, []model.SkillDir{{Path: "/theirs/skills", ProjectID: 22}},
+			model.ConfigInstance.Skills.ProjectDirs)
+	})
+
+	t.Run("an id with no scoped dirs is a no-op", func(t *testing.T) {
+		model.ConfigInstance.Skills.Dirs = []string{"/global/skills"}
+		model.ConfigInstance.Skills.ProjectDirs = []model.SkillDir{
+			{Path: "/theirs/skills", ProjectID: 22},
+		}
+		require.NoError(t, ForgetProjectSkills(99))
+		assert.Len(t, model.ConfigInstance.Skills.ProjectDirs, 1)
+	})
 }

@@ -270,12 +270,15 @@ func (r *Registry) Invalidate() {
 //
 // The two halves are kept apart because they are gated differently: dirSkills
 // come from the project's working tree and are only injected automatically
-// when skills.project_auto_inject is on, while repoSkills come from a
-// repository the user configured for this project explicitly — the same
-// deliberate act as adding a global repo, so they are injected like one.
+// when skills.project_auto_inject is on, while repoSkills and userSkills come
+// from a directory/repository the user configured for this project
+// explicitly — the same deliberate act as adding a global one, so they are
+// injected like one.
 type projectScan struct {
 	dirSkills  []Skill
 	repoSkills []Skill
+	// userSkills are the project-scoped entries of skills.project_dirs.
+	userSkills []Skill
 	skipped    []Skipped
 }
 
@@ -308,10 +311,13 @@ func projectIDFor(projectPath string) (int64, bool) {
 
 // projectRoots lists the directories whose contents decide whether a project's
 // cached scan is stale: the working-tree skill directory plus one directory
-// per repository scoped to the project.
+// per skill directory and per repository scoped to the project.
 func projectRoots(projectPath string) []string {
 	roots := []string{filepath.Join(projectPath, ".agents", "skills")}
 	if id, ok := projectIDFor(projectPath); ok {
+		for _, dir := range model.ConfigInstance.ProjectSkillDirs(id) {
+			roots = append(roots, dir)
+		}
 		for _, repo := range model.ConfigInstance.ProjectSkillRepos(id) {
 			if dir := RepoDirFor(repo); dir != "" {
 				roots = append(roots, dir)
@@ -323,14 +329,15 @@ func projectRoots(projectPath string) []string {
 }
 
 // scanProject returns the project-scoped skills for projectPath, scanning
-// <projectPath>/.agents/skills plus every repository scoped to that project,
-// and caching the result until one of those directories' stamps changes.
+// <projectPath>/.agents/skills plus every directory and repository scoped to
+// that project, and caching the result until one of those directories' stamps
+// changes.
 //
 // The working-tree half follows the same convention qoder and codewhale read
 // when their cwd is the project root: skills committed alongside the project,
-// visible only to that project's sessions. The repository half is the
-// per-project git source the settings page manages. An empty projectPath scans
-// nothing.
+// visible only to that project's sessions. The other halves are the
+// per-project sources the settings page manages (skills.project_dirs and
+// skills.repos). An empty projectPath scans nothing.
 //
 // The cache is validated by directory stamps rather than kept forever: a skill
 // committed (or deleted) while the session is open must show up without the
@@ -361,6 +368,15 @@ func (r *Registry) scanProject(projectPath string) projectScan {
 	out.dirSkills, out.skipped = ScanDirReport(dir, src)
 
 	if id, ok := projectIDFor(projectPath); ok {
+		// User-configured directories scoped to this project. They keep
+		// SourceUserDir priority: the user configured them themselves, exactly
+		// like a global entry, so they must not sink to working-tree rank.
+		for _, userDir := range model.ConfigInstance.ProjectSkillDirs(id) {
+			usrc := Source{Kind: SourceUserDir, Label: "user dir", Dir: userDir}
+			skills, sk := ScanDirReport(userDir, usrc)
+			out.userSkills = append(out.userSkills, skills...)
+			out.skipped = append(out.skipped, sk...)
+		}
 		for _, repo := range model.ConfigInstance.ProjectSkillRepos(id) {
 			repoDir := RepoDirFor(repo)
 			if repoDir == "" {
@@ -491,9 +507,10 @@ func (r *Registry) InjectedForProject(agentID, projectPath string) []Skill {
 	}
 
 	candidates := r.candidatesFor(ownDirs)
-	// A repo the user configured FOR THIS PROJECT is an explicit act, so it is
-	// injected like a global repo — the ProjectAutoInject switch exists for
-	// working-tree skills the user never read, not for these.
+	// A repo or directory the user configured FOR THIS PROJECT is an explicit
+	// act, so it is injected like a global one — the ProjectAutoInject switch
+	// exists for working-tree skills the user never read, not for these.
+	candidates = append(candidates, project.userSkills...)
 	candidates = append(candidates, project.repoSkills...)
 	// Project-scoped working-tree skills are opt-in for AUTOMATIC injection:
 	// their description is copied verbatim into the system prompt on every
@@ -680,9 +697,10 @@ func (r *Registry) AllForProject(projectPath string) []Skill {
 			seen[s.Path] = true
 		}
 		project := r.scanProject(projectPath)
-		// dirSkills and repoSkills are appended separately: append() onto one
-		// cached slice would write into the registry's own backing array.
-		for _, list := range [][]Skill{project.dirSkills, project.repoSkills} {
+		// userSkills, dirSkills and repoSkills are appended separately:
+		// append() onto one cached slice would write into the registry's own
+		// backing array.
+		for _, list := range [][]Skill{project.userSkills, project.dirSkills, project.repoSkills} {
 			for _, s := range list {
 				if !seen[s.Path] {
 					seen[s.Path] = true
@@ -839,18 +857,19 @@ func RepoDirFor(repo model.SkillRepo) string {
 	return filepath.Join(model.DataDir, "skills", repo.Slug)
 }
 
-// ForgetProjectRepos removes every repository scoped to projectID and deletes
-// its checkouts. Called after a project is deleted.
+// ForgetProjectSkills removes every skill source scoped to projectID (git
+// repositories and user directories) and deletes its repo checkouts. Called
+// after a project is deleted.
 //
 // The entries live in config.yaml, not in a table, so they survive the row
 // deletions. They must go with the project: the settings page only lists the
-// CURRENT project's repos, so a leftover entry could never be removed through
+// CURRENT project's sources, so a leftover entry could never be removed through
 // the UI, and the background sync — whose full pass does not check whether a
 // project still exists — would keep cloning/pulling it forever.
 //
 // Best-effort at the call site (the project rows are already gone); the error
 // is returned so the caller can log it.
-func ForgetProjectRepos(projectID int64) error {
+func ForgetProjectSkills(projectID int64) error {
 	if projectID <= 0 {
 		return nil
 	}
@@ -863,16 +882,24 @@ func ForgetProjectRepos(projectID int64) error {
 			kept = append(kept, r)
 		}
 	}
-	if len(kept) == len(repos) {
+	dirs := model.ConfigInstance.Skills.ProjectDirs
+	keptDirs := make([]model.SkillDir, 0, len(dirs))
+	for _, d := range dirs {
+		if d.ProjectID != projectID {
+			keptDirs = append(keptDirs, d)
+		}
+	}
+	if len(kept) == len(repos) && len(keptDirs) == len(dirs) {
 		cfgwrite.Mu.Unlock()
 		return nil
 	}
 	snapshot := model.ConfigInstance
 	model.ConfigInstance.Skills.Repos = kept
+	model.ConfigInstance.Skills.ProjectDirs = keptDirs
 	// A typed slice is fine here: cfgwrite assigns it to the raw YAML map and
-	// yaml.Marshal encodes it with SkillRepo's tags, project_id included.
+	// yaml.Marshal encodes it with the struct tags, project_id included.
 	err := cfgwrite.Patch(map[string]any{
-		"skills": map[string]any{"repos": kept},
+		"skills": map[string]any{"repos": kept, "project_dirs": keptDirs},
 	})
 	if err != nil {
 		model.ConfigInstance = snapshot

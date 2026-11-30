@@ -37,10 +37,9 @@ const i18n = createI18n({
           skillsDirsDesc: 'desc',
           skillsDirPlaceholder: 'Absolute path',
           skillsRepos: 'Git skill repositories',
-          skillsReposGlobal: 'Global',
-          skillsReposGlobalDesc: 'Applies to every project.',
-          skillsReposProject: 'This project',
-          skillsReposProjectDesc: 'Current project only.',
+          skillsReposEmpty: 'No repositories configured yet.',
+          skillsRepoProjectOnly: 'This project only',
+          skillsRepoProjectOnlyDesc: 'Only the current project sees it.',
           skillsReposProjectHint: 'Select a project first.',
           skillsReposProjectName: 'Current project: {path}',
           skillsRepoUrlPlaceholder: 'Repo URL',
@@ -241,8 +240,9 @@ describe('SkillsReposSetting', () => {
   })
 
   // Without a selected project there is nothing to scope a repo to, so the
-  // section explains itself instead of offering a dead add button.
-  it('explains that a project must be selected before showing the project section', async () => {
+  // scope switch is inert and the card explains why. There is only ONE list and
+  // ONE add row now — no separate global/project sections.
+  it('explains that a project must be selected before a repo can be scoped to it', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => skillsResponse()))
 
     const wrapper = mountSetting()
@@ -250,9 +250,11 @@ describe('SkillsReposSetting', () => {
 
     expect(wrapper.text()).toContain('Select a project first.')
     expect(wrapper.findAll('.skills-repo-add')).toHaveLength(1)
+    const scopeSwitch = wrapper.find('.skills-repo-add .skills-scope input')
+    expect((scopeSwitch.element as HTMLInputElement).disabled).toBe(true)
   })
 
-  it('renders the current project repos under their own heading', async () => {
+  it('renders global and project repos in one list, with the scope switch on', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => skillsResponse(
       [{ url: 'https://github.com/org/global.git', slug: 'global-1', has_token: false }],
       [],
@@ -270,6 +272,88 @@ describe('SkillsReposSetting', () => {
     expect(wrapper.text()).toContain('https://github.com/org/project.git')
     expect(wrapper.text()).toContain('Current project: alpha')
     expect(wrapper.text()).not.toContain('Select a project first.')
+    // One flat list: two rows, the project one's switch on and STILL usable —
+    // flipping back to global is the only way to change a row's scope.
+    const rows = wrapper.findAll('.skills-repo')
+    expect(rows).toHaveLength(2)
+    const inputs = rows.map(r => r.find('.skills-scope input').element as HTMLInputElement)
+    expect(inputs[0].checked).toBe(false)
+    expect(inputs[0].disabled).toBe(false)
+    expect(inputs[1].checked).toBe(true)
+    expect(inputs[1].disabled).toBe(false)
+  })
+
+  // The switch must LOOK like a switch: only the hidden checkbox was rendered
+  // before, so the row showed a bare label instead of a control.
+  it('renders a visible switch track for every scope toggle', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => skillsResponse(
+      [{ url: 'https://github.com/org/global.git', slug: 'global-1', has_token: false }],
+      [],
+      0,
+      { id: 7, path: '/work/alpha', repos: [] },
+    )))
+    const wrapper = mountSetting()
+    await flushPromises()
+
+    expect(wrapper.findAll('.skills-scope .settings-item__switch-track')).toHaveLength(2)
+    for (const label of wrapper.findAll('.skills-scope')) {
+      expect(label.find('.settings-item__switch').exists()).toBe(true)
+    }
+  })
+
+  // Flipping the switch on the add row is how a repo joins the current
+  // project: the entry must go to the scoped endpoint, never into the global
+  // skills.repos array.
+  it('adds a project-scoped repo when the add-row switch is on', async () => {
+    const fetchMock = vi.fn(async (url: string) => {
+      if (url === '/api/skills/project-repos') {
+        return { ok: true, json: async () => ({ ok: true, repos: [] }) } as unknown as Response
+      }
+      if (url === '/api/skills/refresh?scope=project') {
+        return { ok: true, json: async () => ({ ok: true, skill_count: 1, errors: {} }) } as unknown as Response
+      }
+      return skillsResponse([], [], 0, { id: 7, path: '/work/alpha', repos: [] })
+    })
+    vi.stubGlobal('fetch', fetchMock)
+
+    const wrapper = mountSetting()
+    await flushPromises()
+
+    const addRow = wrapper.find('.skills-repo-add')
+    await addRow.findAll('input')[0].setValue('https://github.com/b/two.git')
+    await addRow.findAll('input')[1].setValue('secret')
+    await addRow.find('.skills-scope input').setValue(true)
+    await addRow.find('.fbtn-primary').trigger('click')
+    await flushPromises()
+
+    const put = fetchMock.mock.calls.find(c => c[0] === '/api/skills/project-repos')
+    expect(put).toBeTruthy()
+    expect(JSON.parse(String((put![1] as RequestInit).body))).toEqual({
+      repos: [{ url: 'https://github.com/b/two.git', slug: '', token: 'secret' }],
+    })
+    expect(setServerValue).not.toHaveBeenCalledWith('skills.repos', expect.anything())
+    expect(fetchMock).toHaveBeenCalledWith('/api/skills/refresh?scope=project', { method: 'POST' })
+  })
+
+  // Sync follows what the user is looking at: with a project selected the
+  // project's repos are pulled too, so a repo they just added there is cloned
+  // without a second click.
+  it('syncs the project scope when a project is selected', async () => {
+    const fetchMock = vi.fn(async (url: string) => {
+      if (url === '/api/skills/refresh?scope=project') {
+        return { ok: true, json: async () => ({ ok: true, skill_count: 1, errors: {} }) } as unknown as Response
+      }
+      return skillsResponse([], [], 0, { id: 7, path: '/work/alpha', repos: [] })
+    })
+    vi.stubGlobal('fetch', fetchMock)
+
+    const wrapper = mountSetting()
+    await flushPromises()
+
+    await wrapper.findAll('.skills-sync .fbtn')[0].trigger('click')
+    await flushPromises()
+
+    expect(fetchMock).toHaveBeenCalledWith('/api/skills/refresh?scope=project', { method: 'POST' })
   })
 
   // The project list is written through its own endpoint: the config PATCH only
@@ -290,8 +374,9 @@ describe('SkillsReposSetting', () => {
     const wrapper = mountSetting()
     await flushPromises()
 
-    const projectAdd = wrapper.findAll('.skills-repo-add')[1]
-    await projectAdd.find('input').setValue('https://github.com/b/two.git')
+    const projectAdd = wrapper.find('.skills-repo-add')
+    await projectAdd.findAll('input')[0].setValue('https://github.com/b/two.git')
+    await projectAdd.find('.skills-scope input').setValue(true)
     await projectAdd.find('.fbtn-primary').trigger('click')
     await flushPromises()
 

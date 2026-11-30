@@ -557,12 +557,36 @@ func TestServeConfig_Patch_SkillsDirsTriggersScan(t *testing.T) {
 		"a directory added via PATCH must be scanned before the response returns")
 }
 
+// A relative directory is ACCEPTED and resolved against the project root —
+// the field reads "directory", so a bare name means "inside the project", and
+// rejecting it only produced an unexplained "invalid_value" in the UI.
+func TestServeConfig_Patch_SkillsResolvesRelativeDir(t *testing.T) {
+	_, teardown := setupTestEnv(t)
+	defer teardown()
+	isolateSkillGlobals(t)
+
+	model.ConfigInstance = model.Config{}
+	model.DataDir = t.TempDir()
+
+	req := httptest.NewRequest(http.MethodPatch, "/api/config",
+		strings.NewReader(`{"skills":{"dirs":["my-skills"]}}`))
+	req.Header.Set("Content-Type", "application/json")
+	withAuthCookie(req, model.SessionToken)
+	w := callHandler(ServeConfig, req)
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+
+	require.Len(t, model.ConfigInstance.Skills.Dirs, 1)
+	home, err := os.UserHomeDir()
+	require.NoError(t, err)
+	assert.Equal(t, filepath.Join(home, "my-skills"), model.ConfigInstance.Skills.Dirs[0],
+		"a relative entry is rooted at the user's home, not '/' and not the server CWD")
+}
+
 func TestServeConfig_Patch_SkillsRejectsBadInput(t *testing.T) {
 	cases := []struct {
 		name string
 		body string
 	}{
-		{"relative dir", `{"skills":{"dirs":["relative/path"]}}`},
 		{"empty dir entry", `{"skills":{"dirs":[""]}}`},
 		{"empty repo url", `{"skills":{"repos":[{"url":""}]}}`},
 		{"malformed repo url", `{"skills":{"repos":[{"url":"::not a url::"}]}}`},
@@ -936,6 +960,141 @@ func TestServeSkillsProjectRepos_RequiresProject(t *testing.T) {
 	w := callHandler(ServeSkillsProjectRepos, req)
 	assert.GreaterOrEqual(t, w.Code, http.StatusBadRequest)
 	assert.Empty(t, model.ConfigInstance.Skills.Repos)
+}
+
+// A project directory is reported under project_dirs for its own project only;
+// the global dirs list stays global and another project's entry never leaks.
+func TestServeSkills_ProjectDirsScoped(t *testing.T) {
+	setupSkillsEnv(t)
+	setupSkillRepoDB(t)
+
+	projA := t.TempDir()
+	idA, err := store.ProjectIDForPath(projA)
+	require.NoError(t, err)
+
+	model.ConfigInstance.Skills.Dirs = []string{"/global/skills"}
+	model.ConfigInstance.Skills.ProjectDirs = []model.SkillDir{
+		{Path: "/a/skills", ProjectID: idA},
+		{Path: "/b/skills", ProjectID: 999},
+	}
+
+	req := httptest.NewRequest(http.MethodGet, "/api/skills", http.NoBody)
+	withAuthCookie(req, model.SessionToken)
+	withProjectCookie(req, projA)
+	w := callHandler(ServeSkills, req)
+	require.Equal(t, http.StatusOK, w.Code)
+
+	var resp skillsListResponse
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
+	assert.Equal(t, []string{"/global/skills"}, resp.Dirs, "the global list holds global dirs only")
+	assert.Equal(t, []string{"/a/skills"}, resp.ProjectDirs,
+		"only the requesting project's dirs are reported")
+}
+
+// PUT replaces the requesting project's directory list wholesale while keeping
+// the global dirs and every other project's entries.
+func TestServeSkillsProjectDirs_ReplacesOnlyThisProject(t *testing.T) {
+	setupSkillsEnv(t)
+	setupSkillRepoDB(t)
+
+	projA := t.TempDir()
+	projB := t.TempDir()
+	// The replacement targets must exist: the endpoint refuses a directory
+	// that is not there (it would scan as empty forever).
+	require.NoError(t, os.MkdirAll(filepath.Join(projA, "new1"), 0o755))
+	require.NoError(t, os.MkdirAll(filepath.Join(projA, "new2"), 0o755))
+	idA, err := store.ProjectIDForPath(projA)
+	require.NoError(t, err)
+	idB, err := store.ProjectIDForPath(projB)
+	require.NoError(t, err)
+
+	model.ConfigInstance.Skills.Dirs = []string{"/global/skills"}
+	model.ConfigInstance.Skills.ProjectDirs = []model.SkillDir{
+		{Path: filepath.Join(projA, "old"), ProjectID: idA},
+		{Path: filepath.Join(projB, "kept"), ProjectID: idB},
+	}
+
+	body := `{"dirs":["` + filepath.Join(projA, "new1") + `","` + filepath.Join(projA, "new2") + `"]}`
+	req := httptest.NewRequest(http.MethodPut, "/api/skills/project-dirs", strings.NewReader(body))
+	withAuthCookie(req, model.SessionToken)
+	withProjectCookie(req, projA)
+	w := callHandler(ServeSkillsProjectDirs, req)
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+
+	assert.Equal(t, []string{"/global/skills"}, model.ConfigInstance.Skills.Dirs,
+		"global dirs are untouched")
+	require.Len(t, model.ConfigInstance.Skills.ProjectDirs, 3)
+	assert.Equal(t, filepath.Join(projB, "kept"), model.ConfigInstance.Skills.ProjectDirs[0].Path,
+		"another project's entry is untouched")
+	assert.Equal(t, idB, model.ConfigInstance.Skills.ProjectDirs[0].ProjectID)
+	assert.Equal(t, filepath.Join(projA, "new1"), model.ConfigInstance.Skills.ProjectDirs[1].Path)
+	assert.Equal(t, idA, model.ConfigInstance.Skills.ProjectDirs[1].ProjectID,
+		"the new entries are scoped to the requesting project")
+
+	// The change must reach config.yaml, or it would be lost on restart.
+	data, err := os.ReadFile(filepath.Join(model.DataDir, "config", "config.yaml"))
+	require.NoError(t, err)
+	assert.Contains(t, string(data), "project_dirs")
+	assert.Contains(t, string(data), filepath.Join(projA, "new1"))
+}
+
+// A relative path is resolved against the PROJECT root (the natural reading of
+// a bare name in the per-project card), not rejected with an unactionable
+// "invalid_value". A blank entry is still refused — it has no meaning.
+func TestServeSkillsProjectDirs_ResolvesRelativeAgainstProjectRoot(t *testing.T) {
+	setupSkillsEnv(t)
+	setupSkillRepoDB(t)
+
+	proj := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(proj, "skills"), 0o755))
+	if _, err := store.ProjectIDForPath(proj); err != nil {
+		require.NoError(t, err)
+	}
+
+	req := httptest.NewRequest(http.MethodPut, "/api/skills/project-dirs",
+		strings.NewReader(`{"dirs":["skills"]}`))
+	withAuthCookie(req, model.SessionToken)
+	withProjectCookie(req, proj)
+	w := callHandler(ServeSkillsProjectDirs, req)
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+
+	require.Len(t, model.ConfigInstance.Skills.ProjectDirs, 1)
+	assert.Equal(t, filepath.Join(proj, "skills"),
+		model.ConfigInstance.Skills.ProjectDirs[0].Path,
+		"a bare name means the project's own directory, never the server CWD")
+}
+
+// A directory that does not exist would scan as empty forever and look like a
+// silent no-op. It is rejected with a localized, named reason.
+func TestServeSkillsProjectDirs_RejectsMissingDir(t *testing.T) {
+	setupSkillsEnv(t)
+	setupSkillRepoDB(t)
+
+	for _, body := range []string{
+		`{"dirs":["/definitely/not/here"]}`,
+		`{"dirs":[""]}`,
+	} {
+		req := httptest.NewRequest(http.MethodPut, "/api/skills/project-dirs", strings.NewReader(body))
+		withAuthCookie(req, model.SessionToken)
+		withProjectCookie(req, t.TempDir())
+		w := callHandler(ServeSkillsProjectDirs, req)
+		assert.Equal(t, http.StatusBadRequest, w.Code, body)
+		assert.NotContains(t, w.Body.String(), "invalid_value",
+			"the reason must be named and localizable, not the generic fallback")
+	}
+	assert.Empty(t, model.ConfigInstance.Skills.ProjectDirs)
+}
+
+// Without a project there is nothing to scope to: the endpoint refuses.
+func TestServeSkillsProjectDirs_RequiresProject(t *testing.T) {
+	setupSkillsEnv(t)
+	setupSkillRepoDB(t)
+
+	req := httptest.NewRequest(http.MethodPut, "/api/skills/project-dirs", strings.NewReader(`{"dirs":[]}`))
+	withAuthCookie(req, model.SessionToken)
+	w := callHandler(ServeSkillsProjectDirs, req)
+	assert.GreaterOrEqual(t, w.Code, http.StatusBadRequest)
+	assert.Empty(t, model.ConfigInstance.Skills.ProjectDirs)
 }
 
 // The global settings path owns only the global list: saving it must not

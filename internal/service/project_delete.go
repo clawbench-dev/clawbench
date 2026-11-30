@@ -130,13 +130,13 @@ func DeleteProjectData(id int64) error {
 	// Knowledge base collections scoped to this project, plus their stored
 	// copies. Best-effort for the same reason as RAG: the rows are already gone.
 	kb.DeleteProjectData(id)
-	// Skill repositories scoped to this project live in config.yaml and on disk
-	// (their checkouts), not in a table, so the row deletions above do not
-	// touch them. Left behind they would be unreachable — the settings page
-	// lists only the current project's repos — while the background sync kept
-	// cloning/pulling them forever.
-	if err := skill.ForgetProjectRepos(id); err != nil {
-		slog.Warn("failed to forget project skill repos",
+	// Skill sources scoped to this project (git repositories and user
+	// directories) live in config.yaml and on disk, not in a table, so the row
+	// deletions above do not touch them. Left behind they would be unreachable —
+	// the settings page lists only the current project's own — while the
+	// background sync kept cloning/pulling them forever.
+	if err := skill.ForgetProjectSkills(id); err != nil {
+		slog.Warn("failed to forget project skill sources",
 			slog.Int64("project_id", id), slog.String("err", err.Error()))
 	}
 	if rs := rag.StoreForCleanup(); rs != nil {

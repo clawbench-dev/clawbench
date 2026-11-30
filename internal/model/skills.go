@@ -91,6 +91,14 @@ type SkillsConfig struct {
 	// default. The legacy single-directory key (`dir`) is migrated into this
 	// list on load — see main.go.
 	Dirs []string `yaml:"dirs"`
+	// ProjectDirs are skill directories scoped to one project, like Repos: a
+	// ProjectID of 0 is global (i.e. an entry of Dirs), a positive id makes the
+	// directory visible only to that project's sessions.
+	//
+	// Same absolute-path rule as Dirs. An entry whose ProjectID is invalid or
+	// whose project no longer exists is dropped at scan time — a leftover must
+	// not leak another project's skills into every session.
+	ProjectDirs []SkillDir `yaml:"project_dirs,omitempty"`
 	// LegacyDir is the pre-multi-directory key, kept ONLY so a config written
 	// by an older build still parses. Never read at runtime: main.go moves a
 	// non-empty value into Dirs on load, and the next save drops the key.
@@ -107,6 +115,45 @@ type SkillsConfig struct {
 	// records why.
 	LastError  string `yaml:"last_error"`
 	LastSyncAt int64  `yaml:"last_sync_at"`
+}
+
+// SkillDir is one user skill directory with a scope, the directory twin of
+// SkillRepo.
+//
+// Global directories keep living in SkillsConfig.Dirs; this type exists only
+// for project-scoped ones, but it carries ProjectID so the same "0 means
+// global" sentinel applies everywhere in the skills config.
+type SkillDir struct {
+	Path string `yaml:"path"`
+	// ProjectID scopes this directory to one project. 0 means global.
+	ProjectID int64 `yaml:"project_id,omitempty"`
+}
+
+// ProjectSkillDirs returns the directories scoped to one project. A
+// non-positive id yields nothing.
+func (c *Config) ProjectSkillDirs(projectID int64) []string {
+	dirs := c.projectSkillDirs(projectID)
+	if len(dirs) == 0 {
+		return nil
+	}
+	out := make([]string, len(dirs))
+	for i, d := range dirs {
+		out[i] = d.Path
+	}
+	return out
+}
+
+func (c *Config) projectSkillDirs(projectID int64) []SkillDir {
+	if projectID <= 0 {
+		return nil
+	}
+	var out []SkillDir
+	for _, d := range c.Skills.ProjectDirs {
+		if d.ProjectID == projectID && d.Path != "" {
+			out = append(out, d)
+		}
+	}
+	return out
 }
 
 // SkillRepo is one remote git skill source.

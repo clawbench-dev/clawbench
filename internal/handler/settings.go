@@ -1120,10 +1120,32 @@ func parseSkillDirs(raw []any) []string {
 	dirs := make([]string, 0, len(raw))
 	for _, item := range raw {
 		if d, ok := item.(string); ok && d != "" {
-			dirs = append(dirs, d)
+			// A relative path is resolved against the SERVER's own project root
+			// (normalizeProjectDir), not rejected: the settings field reads
+			// "directory", and a relative entry from the UI is far more likely
+			// meant as "inside the project" than as an error.
+			dirs = append(dirs, normalizeProjectDir(d))
 		}
 	}
 	return dirs
+}
+
+// normalizeProjectDir turns a possibly relative directory into an absolute one,
+// then canonicalizes it the same way project paths are. A blank result must not
+// happen (the caller filters blanks first).
+//
+// The base is the USER's home, not the first configured root path: on
+// Linux/macOS rootPaths is just "/", so joining there would turn a bare folder
+// name into a path at the filesystem root ("/my-skills") — a place the user
+// never meant and probably cannot write to.
+func normalizeProjectDir(d string) string {
+	if filepath.IsAbs(d) {
+		return model.NormalizeProjectPath(d)
+	}
+	if home := platform.UserHomeDir(); home != "" {
+		return model.NormalizeProjectPath(filepath.Join(home, d))
+	}
+	return model.NormalizeProjectPath(d)
 }
 
 // maxDisabledSkills bounds the per-skill opt-out list. The list is small by
@@ -2680,10 +2702,10 @@ func validatePatchValues(patch map[string]any) error { //nolint:gocognit,gocyclo
 			for i, raw := range dirs {
 				d, _ := raw.(string)
 				if d == "" {
-					return fmt.Errorf("skills.dirs[%d] must not be empty", i)
-				}
-				if !filepath.IsAbs(d) {
-					return fmt.Errorf("skills.dirs[%d] must be an absolute path", i)
+					return &configValueError{
+						MsgKey: "SkillDirEmpty",
+						Field:  fmt.Sprintf("skills.dirs[%d]", i),
+					}
 				}
 			}
 		}
