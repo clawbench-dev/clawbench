@@ -327,6 +327,40 @@ describe('FileManagerContent — favorite folders', () => {
     expect(stored()).toEqual([])
   })
 
+  it('shows the favorites list inside the empty-directory state', async () => {
+    seed(['docs', 'dir'], ['src/a.ts', 'file'])
+    const wrapper = mountContent({ entries: [], currentDir: 'empty-dir' })
+    await wrapper.vm.$nextTick()
+
+    const block = wrapper.find('[data-role="empty-favorites"]')
+    expect(block.exists()).toBe(true)
+    const rows = block.findAll('[data-menu-item="fav-go"]')
+    expect(rows.map(r => r.attributes('data-fav-path'))).toEqual(['src/a.ts', 'docs'])
+    expect(rows.map(r => r.attributes('data-fav-type'))).toEqual(['file', 'dir'])
+  })
+
+  it('a row in the empty-state list jumps without opening the dialog', async () => {
+    seed(['docs', 'dir'])
+    const wrapper = mountContent({ entries: [], currentDir: 'empty-dir' })
+    await wrapper.vm.$nextTick()
+
+    await wrapper.find('[data-role="empty-favorites"] [data-menu-item="fav-go"]').trigger('click')
+    await vi.waitFor(() => expect(store.loadFiles).toHaveBeenCalledWith('', false, 0, true))
+  })
+
+  it('keeps the plain empty state when nothing is bookmarked', async () => {
+    const wrapper = mountContent({ entries: [], currentDir: 'empty-dir' })
+    await wrapper.vm.$nextTick()
+    expect(wrapper.find('[data-role="empty-favorites"]').exists()).toBe(false)
+  })
+
+  it('does not show the shortcut list while the directory has entries', async () => {
+    seed(['docs', 'dir'])
+    const wrapper = mountContent({ currentDir: 'src' })
+    await wrapper.vm.$nextTick()
+    expect(wrapper.find('[data-role="empty-favorites"]').exists()).toBe(false)
+  })
+
   it('an external (absolute) bookmark jumps to that absolute path', async () => {
     seed(['/ext/dir', 'dir'])
     const wrapper = mountContent({ currentDir: 'src' })

@@ -243,25 +243,42 @@
            screen keeps the overlay below (the old rows must stay put, and
            swapping them for grey blocks would read as a navigation). -->
       <PanelSkeleton v-else-if="dirLoading && displayEntries.length === 0" variant="list" :rows="8" :meta="true" :label="t('common.loading')" />
-      <EmptyState
-        v-else-if="filteredEntries.length === 0 && !dirLoading"
-        :icon="FolderOpen"
-        :title="currentDir ? t('file.emptyDir') : t('file.noFiles')"
-        :desc="currentDir ? t('file.emptyDirDesc') : t('file.noFilesDesc')"
-      >
-        <template #action>
-          <div class="fs-empty-actions">
-            <button class="fbtn fbtn-primary" @click="createFileInCurrentDir">
-              <FilePlus :size="14" />
-              <span>{{ t('file.context.newFile') }}</span>
-            </button>
-            <button class="fbtn" @click="createFolderInCurrentDir">
-              <FolderPlus :size="14" />
-              <span>{{ t('actionLabels.newFolder') }}</span>
-            </button>
+      <div v-else-if="filteredEntries.length === 0 && !dirLoading" class="empty-shell">
+        <EmptyState
+          :icon="FolderOpen"
+          :title="currentDir ? t('file.emptyDir') : t('file.noFiles')"
+          :desc="currentDir ? t('file.emptyDirDesc') : t('file.noFilesDesc')"
+          :fill="!favoriteEntryList.length"
+        >
+          <template #action>
+            <div class="fs-empty-actions">
+              <button class="fbtn fbtn-primary" @click="createFileInCurrentDir">
+                <FilePlus :size="14" />
+                <span>{{ t('file.context.newFile') }}</span>
+              </button>
+              <button class="fbtn" @click="createFolderInCurrentDir">
+                <FolderPlus :size="14" />
+                <span>{{ t('actionLabels.newFolder') }}</span>
+              </button>
+            </div>
+          </template>
+        </EmptyState>
+        <!-- An empty folder is exactly where a bookmark is most useful: the
+             listing offers nothing to click, so the shortcuts take over. -->
+        <div v-if="favoriteEntryList.length" class="empty-favorites" data-role="empty-favorites">
+          <div class="empty-favorites-title">{{ t('file.favorite.title') }}</div>
+          <div class="empty-favorites-list">
+            <FavoriteRow
+              v-for="fav in favoriteEntryList"
+              :key="fav.path"
+              :path="fav.path"
+              :type="fav.type"
+              @go="goToFavorite(fav)"
+              @remove="removeFavorite(fav.path)"
+            />
           </div>
-        </template>
-      </EmptyState>
+        </div>
+      </div>
 
       <template v-for="entry in displayEntries" :key="keyOf(entry)">
         <div
@@ -356,25 +373,40 @@
         </EmptyState>
       </template>
       <PanelSkeleton v-else-if="dirLoading && displayEntries.length === 0" class="file-grid-skeleton" variant="grid" :rows="12" :label="t('common.loading')" />
-      <EmptyState
-        v-else-if="filteredEntries.length === 0 && !dirLoading"
-        :icon="FolderOpen"
-        :title="currentDir ? t('file.emptyDir') : t('file.noFiles')"
-        :desc="currentDir ? t('file.emptyDirDesc') : t('file.noFilesDesc')"
-      >
-        <template #action>
-          <div class="fs-empty-actions">
-            <button class="fbtn fbtn-primary" @click="createFileInCurrentDir">
-              <FilePlus :size="14" />
-              <span>{{ t('file.context.newFile') }}</span>
-            </button>
-            <button class="fbtn" @click="createFolderInCurrentDir">
-              <FolderPlus :size="14" />
-              <span>{{ t('actionLabels.newFolder') }}</span>
-            </button>
+      <div v-else-if="filteredEntries.length === 0 && !dirLoading" class="empty-shell">
+        <EmptyState
+          :icon="FolderOpen"
+          :title="currentDir ? t('file.emptyDir') : t('file.noFiles')"
+          :desc="currentDir ? t('file.emptyDirDesc') : t('file.noFilesDesc')"
+          :fill="!favoriteEntryList.length"
+        >
+          <template #action>
+            <div class="fs-empty-actions">
+              <button class="fbtn fbtn-primary" @click="createFileInCurrentDir">
+                <FilePlus :size="14" />
+                <span>{{ t('file.context.newFile') }}</span>
+              </button>
+              <button class="fbtn" @click="createFolderInCurrentDir">
+                <FolderPlus :size="14" />
+                <span>{{ t('actionLabels.newFolder') }}</span>
+              </button>
+            </div>
+          </template>
+        </EmptyState>
+        <div v-if="favoriteEntryList.length" class="empty-favorites" data-role="empty-favorites">
+          <div class="empty-favorites-title">{{ t('file.favorite.title') }}</div>
+          <div class="empty-favorites-list">
+            <FavoriteRow
+              v-for="fav in favoriteEntryList"
+              :key="fav.path"
+              :path="fav.path"
+              :type="fav.type"
+              @go="goToFavorite(fav)"
+              @remove="removeFavorite(fav.path)"
+            />
           </div>
-        </template>
-      </EmptyState>
+        </div>
+      </div>
 
       <div v-for="entry in displayEntries" :key="keyOf(entry)"
         v-long-press="(e) => onLongPress(entry, e)"
@@ -525,33 +557,14 @@
 
       <div class="fav-dialog-body">
         <div v-if="favoriteEntryList.length" class="fav-list">
-          <button
+          <FavoriteRow
             v-for="fav in favoriteEntryList"
             :key="fav.path"
-            type="button"
-            class="fav-row"
-            data-menu-item="fav-go"
-            :data-fav-path="fav.path"
-            :data-fav-type="fav.type"
-            :title="fav.path"
-            @click="goToFavorite(fav)"
-          >
-            <FileText v-if="fav.type === 'file'" :size="15" class="fav-row-icon" />
-            <FolderOpen v-else :size="15" class="fav-row-icon" />
-            <span class="fav-row-text">
-              <span class="fav-row-name">{{ favoriteLabel(fav.path) }}</span>
-              <span class="fav-row-path">{{ fav.path }}</span>
-            </span>
-            <span
-              class="fav-row-remove"
-              role="button"
-              data-menu-item="fav-remove"
-              :title="t('file.favorite.remove')"
-              @click.stop="removeFavorite(fav.path)"
-            >
-              <X :size="13" />
-            </span>
-          </button>
+            :path="fav.path"
+            :type="fav.type"
+            @go="goToFavorite(fav)"
+            @remove="removeFavorite(fav.path)"
+          />
         </div>
         <div v-else class="fav-empty" data-role="fav-empty">
           <Star :size="28" :stroke-width="1.5" class="fav-empty-icon" />
@@ -741,7 +754,7 @@ import {
   isThumbable as isThumbableEntry, isThumbableExt, formatSize as formatFileSize,
   createMultiSelect as _createMultiSelect, createClipboard as _createClipboard,
   numberedName,
-  loadFavorites, saveFavorites, favoriteKey, favoriteLabel, MAX_FAVORITES,
+  loadFavorites, saveFavorites, favoriteKey, MAX_FAVORITES,
 } from '@/utils/fileManager.ts'
 import { store } from '@/stores/app.ts'
 import { navToFileInManager, openFilePath } from '@/composables/useFilePathAnnotation.ts'
@@ -764,6 +777,7 @@ import ExternalBadge from './ExternalBadge.vue'
 import FileIcon from '@/components/common/FileIcon.vue'
 import JumpDirDialog from './JumpDirDialog.vue'
 import ModalDialog from '@/components/common/ModalDialog.vue'
+import FavoriteRow from './FavoriteRow.vue'
 import FileSearchDock from './FileSearchDock.vue'
 import ContentSearchDialog from './ContentSearchDialog.vue'
 import ShareLinkDialog from './ShareLinkDialog.vue'
@@ -3642,8 +3656,8 @@ function scrollSelectedIntoView(path) {
     margin-left: auto;
 }
 
-/* Favorites dialog. Rows carry the full path under the name: two files can
-   share a name across folders, and the path is what tells them apart. */
+/* Favorites dialog body. The row itself lives in FavoriteRow.vue (shared with
+   the empty-folder shortcut list). */
 .fav-dialog-body {
     padding: var(--space-4) var(--space-5) var(--space-5);
 }
@@ -3652,90 +3666,6 @@ function scrollSelectedIntoView(path) {
     display: flex;
     flex-direction: column;
     gap: var(--space-1);
-}
-
-.fav-row {
-    display: flex;
-    align-items: center;
-    gap: var(--space-4);
-    width: 100%;
-    padding: var(--space-3) var(--space-4);
-    border: none;
-    border-radius: var(--radius-sm);
-    background: transparent;
-    color: var(--text-primary);
-    text-align: left;
-    cursor: pointer;
-    font: inherit;
-}
-
-@media (hover: hover) {
-    .fav-row:hover {
-        background: var(--bg-tertiary);
-    }
-}
-
-.fav-row-icon {
-    flex-shrink: 0;
-    color: var(--text-muted);
-}
-
-.fav-row-text {
-    flex: 1;
-    min-width: 0;
-    display: flex;
-    flex-direction: column;
-    gap: 1px;
-}
-
-.fav-row-name,
-.fav-row-path {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-}
-
-.fav-row-name {
-    font-size: var(--font-size-md);
-}
-
-.fav-row-path {
-    font-size: var(--font-size-xs);
-    color: var(--text-muted);
-}
-
-/* Removal stays in the row: it is the only destructive action, and a separate
-   "edit" mode would double the clicks. Hidden until hover on pointer devices
-   (the row itself is the primary action); always shown on touch. */
-.fav-row-remove {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: calc(24 * var(--dp));
-    height: calc(24 * var(--dp));
-    border-radius: var(--radius-xs);
-    color: var(--text-muted);
-    flex-shrink: 0;
-    opacity: 0;
-    transition: opacity var(--duration-base), background var(--duration-base);
-}
-
-.fav-row:hover .fav-row-remove,
-.fav-row-remove:focus-visible {
-    opacity: 1;
-}
-
-@media (hover: hover) {
-    .fav-row-remove:hover {
-        background: var(--bg-secondary);
-        color: var(--text-primary);
-    }
-}
-
-@media (hover: none) {
-    .fav-row-remove {
-        opacity: 1;
-    }
 }
 
 .fav-empty {
@@ -3765,6 +3695,44 @@ function scrollSelectedIntoView(path) {
 
 .fav-toolbar-btn svg[fill="currentColor"] {
     color: var(--color-orange, #d9730d);
+}
+
+/* ── Empty folder: shortcuts under the empty state ──
+   The listing has nothing to click, so the bookmarks take the space the rows
+   would have used. Capped in height: a long list must not push the empty state
+   (and its create buttons) off screen. */
+.empty-shell {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: var(--space-6);
+    flex: 1;
+    min-height: 0;
+    width: 100%;
+    padding: var(--space-5) 0;
+    overflow-y: auto;
+}
+
+.empty-favorites {
+    width: 100%;
+    max-width: calc(420 * var(--dp));
+    flex-shrink: 0;
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-1);
+}
+
+.empty-favorites-title {
+    font-size: var(--font-size-xs);
+    color: var(--text-muted);
+    padding: 0 var(--space-4) var(--space-1);
+}
+
+.empty-favorites-list {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-1);
 }
 
 @media (hover: hover) {
