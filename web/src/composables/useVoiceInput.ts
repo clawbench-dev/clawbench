@@ -21,6 +21,7 @@
  */
 import { computed, ref, shallowRef } from 'vue'
 import { useSettingsConfig } from './useSettingsConfig'
+import { useAutoSpeech } from './useAutoSpeech'
 import { useToast } from './useToast'
 import { useDialog } from './useDialog'
 import { appLog } from '@/utils/appLog'
@@ -351,6 +352,16 @@ export function useVoiceInput() {
       stopMediaStream()
       return
     }
+
+    // Talking over read-aloud is a barge-in, the same rule as sending a text
+    // message (#761, ChatPanelContent) and speaking in free-dialog mode. The
+    // reply being read out has been interrupted, so stop it and drop its queue
+    // rather than play under the user's own voice and into the microphone.
+    // Done only once the microphone is actually open: a key pressed and
+    // released without recording must not cut the playback. Free-dialog
+    // records through its own loop, never through `begin()`, so its VAD
+    // barge-in stays the only stop on that path.
+    useAutoSpeech().stopAudio()
 
     // A new recording starts fresh — never echo transcriptions from earlier
     // recordings (appendText would otherwise pile them up). `prefix` carries
