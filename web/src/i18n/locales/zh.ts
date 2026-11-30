@@ -2500,6 +2500,7 @@ export default {
     truncateHint: '仅展示前 {max} 项（共 {total} 项），请使用搜索精确定位',
     favorite: {
       title: '收藏',
+      added: '已收藏',
       empty: '还没有收藏的文件夹或文件',
       emptyHint: '把常用的文件夹或文件收藏起来，下次一点就到',
       close: '关闭',

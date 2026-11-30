@@ -2498,6 +2498,7 @@ export default {
     truncateHint: 'Showing first {max} of {total} items, use search to narrow down',
     favorite: {
       title: 'Favorites',
+      added: 'Added to favorites',
       empty: 'No favorite folders or files yet',
       emptyHint: 'Bookmark folders and files you open often to reach them in one click',
       close: 'Close',

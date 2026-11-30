@@ -11,6 +11,8 @@
  * that is about to show it should not display yesterday's copy.
  */
 import { ref } from 'vue'
+import i18n from '@/i18n'
+import { useToast } from '@/composables/useToast'
 import {
   loadFavorites,
   saveFavorites,
@@ -43,6 +45,11 @@ function addFavorite(path: string, type: FavoriteType): void {
   const next: FavoriteEntry[] = [...favorites.value, entry]
   if (next.length > MAX_FAVORITES) next.splice(0, next.length - MAX_FAVORITES)
   favorites.value = saveFavorites(next)
+  // Confirmation lives here rather than at each call site: starring happens
+  // from the row, the context menu and the dialog, and one of them would
+  // otherwise stay silent. Removal needs no toast — the row/star visibly
+  // changes.
+  useToast().show(i18n.global.t('file.favorite.added'), { icon: 'star', type: 'success', duration: 1500 })
 }
 
 function removeFavorite(path: string): void {

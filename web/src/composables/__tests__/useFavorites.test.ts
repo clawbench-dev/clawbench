@@ -8,6 +8,7 @@
  */
 import { describe, it, expect, beforeEach } from 'vitest'
 import { useFavorites } from '@/composables/useFavorites'
+import { useToast } from '@/composables/useToast'
 import { FAVORITES_KEY } from '@/utils/fileManager'
 
 describe('useFavorites (shared state)', () => {
@@ -56,6 +57,31 @@ describe('useFavorites (shared state)', () => {
     localStorage.setItem(FAVORITES_KEY, JSON.stringify([{ path: 'docs', type: 'dir' }]))
     useFavorites().refresh()
     expect(favorites.value).toEqual([{ path: 'docs', type: 'dir' }])
+  })
+
+  it('confirms an add with a toast, and stays quiet on removal', () => {
+    const { addFavorite, removeFavorite } = useFavorites()
+    const toast = useToast()
+    toast.dismiss()
+
+    addFavorite('docs', 'dir')
+    expect(toast.visible.value).toBe(true)
+    // Locale-dependent wording: assert it is the favorites message, not empty.
+    expect(toast.message.value).not.toBe('')
+
+    toast.dismiss()
+    removeFavorite('docs')
+    expect(toast.visible.value).toBe(false)
+  })
+
+  it('does not toast when the same path is starred twice', () => {
+    const { addFavorite } = useFavorites()
+    const toast = useToast()
+    addFavorite('docs', 'dir')
+    toast.dismiss()
+
+    addFavorite('docs', 'dir')
+    expect(toast.visible.value).toBe(false)
   })
 
   it('caps the list, dropping exactly one (the oldest)', () => {
