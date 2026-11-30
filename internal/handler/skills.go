@@ -428,62 +428,16 @@ func ServeSkillsProjectRepos(w http.ResponseWriter, r *http.Request) {
 	if !decodeJSON(w, r, &req) {
 		return
 	}
-	// Same URL rule as the global list (PATCH /api/config, skills.repos): a
-	// malformed value must not reach `git clone`. Empty entries are dropped by
-	// the loop below, matching the global parser.
-	for _, in := range req.Repos {
-		u := strings.TrimSpace(in.URL)
-		if u == "" {
-			continue
-		}
-		if _, err := url.ParseRequestURI(u); err != nil {
-			writeLocalizedErrorf(w, r, http.StatusBadRequest, "InvalidRequest")
-			return
-		}
+	if !validSkillRepoURLs(req.Repos) {
+		writeLocalizedErrorf(w, r, http.StatusBadRequest, "InvalidRequest")
+		return
 	}
 
 	configMutex.Lock()
 	defer configMutex.Unlock()
 
 	snapshot := model.ConfigInstance
-
-	// Tokens are write-only, so an entry without one inherits the token stored
-	// for the same URL in THIS project (see parseSkillRepos for the rationale).
-	existing := make(map[string]model.SkillRepo, len(req.Repos))
-	for _, repo := range model.ConfigInstance.Skills.Repos {
-		if repo.ProjectID == projectID {
-			existing[repo.URL] = repo
-		}
-	}
-
-	merged := make([]model.SkillRepo, 0, len(model.ConfigInstance.Skills.Repos)+len(req.Repos))
-	for _, repo := range model.ConfigInstance.Skills.Repos {
-		if repo.ProjectID != projectID {
-			merged = append(merged, repo)
-		}
-	}
-	for _, in := range req.Repos {
-		url := strings.TrimSpace(in.URL)
-		if url == "" {
-			continue
-		}
-		slug := strings.TrimSpace(in.Slug)
-		if slug == "" {
-			slug = model.SkillSlug(url)
-		}
-		token := in.Token
-		if token == "" {
-			if prev, ok := existing[url]; ok {
-				token = prev.Token
-			}
-		}
-		merged = append(merged, model.SkillRepo{
-			URL:       url,
-			Slug:      slug,
-			Token:     token,
-			ProjectID: projectID,
-		})
-	}
+	merged := mergeProjectRepos(model.ConfigInstance.Skills.Repos, projectID, req.Repos)
 
 	model.ConfigInstance.Skills.Repos = merged
 	if err := writeConfigYAML(map[string]any{
@@ -503,4 +457,61 @@ func ServeSkillsProjectRepos(w http.ResponseWriter, r *http.Request) {
 		OK:    true,
 		Repos: buildConfigSkillRepos(model.ConfigInstance.ProjectSkillRepos(projectID)),
 	})
+}
+
+// validSkillRepoURLs applies the same rule as the global list (PATCH
+// /api/config, skills.repos): a malformed value must not reach `git clone`.
+// Empty entries are allowed — mergeProjectRepos drops them, matching the
+// global parser.
+func validSkillRepoURLs(repos []skillsProjectRepoInput) bool {
+	for _, in := range repos {
+		u := strings.TrimSpace(in.URL)
+		if u == "" {
+			continue
+		}
+		if _, err := url.ParseRequestURI(u); err != nil {
+			return false
+		}
+	}
+	return true
+}
+
+// mergeProjectRepos returns all repos with projectID's slice replaced by req.
+//
+// Tokens are write-only, so an entry without one inherits the token stored for
+// the same URL in THIS project (see parseSkillRepos for the rationale).
+func mergeProjectRepos(all []model.SkillRepo, projectID int64, req []skillsProjectRepoInput) []model.SkillRepo {
+	existing := make(map[string]model.SkillRepo, len(req))
+	for _, repo := range all {
+		if repo.ProjectID == projectID {
+			existing[repo.URL] = repo
+		}
+	}
+	merged := make([]model.SkillRepo, 0, len(all)+len(req))
+	for _, repo := range all {
+		if repo.ProjectID != projectID {
+			merged = append(merged, repo)
+		}
+	}
+	for _, in := range req {
+		u := strings.TrimSpace(in.URL)
+		if u == "" {
+			continue
+		}
+		slug := strings.TrimSpace(in.Slug)
+		if slug == "" {
+			slug = model.SkillSlug(u)
+		}
+		token := in.Token
+		if token == "" {
+			token = existing[u].Token
+		}
+		merged = append(merged, model.SkillRepo{
+			URL:       u,
+			Slug:      slug,
+			Token:     token,
+			ProjectID: projectID,
+		})
+	}
+	return merged
 }

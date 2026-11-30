@@ -1,6 +1,7 @@
 package skill
 
 import (
+	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -9,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"clawbench/internal/cfgwrite"
 	"clawbench/internal/model"
 )
 
@@ -835,6 +837,64 @@ func RepoDirFor(repo model.SkillRepo) string {
 			strconv.FormatInt(repo.ProjectID, 10), repo.Slug)
 	}
 	return filepath.Join(model.DataDir, "skills", repo.Slug)
+}
+
+// ForgetProjectRepos removes every repository scoped to projectID and deletes
+// its checkouts. Called after a project is deleted.
+//
+// The entries live in config.yaml, not in a table, so they survive the row
+// deletions. They must go with the project: the settings page only lists the
+// CURRENT project's repos, so a leftover entry could never be removed through
+// the UI, and the background sync — whose full pass does not check whether a
+// project still exists — would keep cloning/pulling it forever.
+//
+// Best-effort at the call site (the project rows are already gone); the error
+// is returned so the caller can log it.
+func ForgetProjectRepos(projectID int64) error {
+	if projectID <= 0 {
+		return nil
+	}
+
+	cfgwrite.Mu.Lock()
+	repos := model.ConfigInstance.Skills.Repos
+	kept := make([]model.SkillRepo, 0, len(repos))
+	for _, r := range repos {
+		if r.ProjectID != projectID {
+			kept = append(kept, r)
+		}
+	}
+	if len(kept) == len(repos) {
+		cfgwrite.Mu.Unlock()
+		return nil
+	}
+	snapshot := model.ConfigInstance
+	model.ConfigInstance.Skills.Repos = kept
+	// A typed slice is fine here: cfgwrite assigns it to the raw YAML map and
+	// yaml.Marshal encodes it with SkillRepo's tags, project_id included.
+	err := cfgwrite.Patch(map[string]any{
+		"skills": map[string]any{"repos": kept},
+	})
+	if err != nil {
+		model.ConfigInstance = snapshot
+	}
+	cfgwrite.Mu.Unlock()
+	if err != nil {
+		return fmt.Errorf("skill: forget project repos: %w", err)
+	}
+
+	// Every checkout this project had lives under one id-keyed directory. The
+	// projectID > 0 guard above is what keeps this from resolving to the shared
+	// skills root.
+	if model.DataDir != "" {
+		dir := filepath.Join(model.DataDir, "skills", "projects", strconv.FormatInt(projectID, 10))
+		if rmErr := os.RemoveAll(dir); rmErr != nil {
+			slog.Warn("skill: remove project checkouts failed", "project_id", projectID, "error", rmErr)
+		}
+	}
+	// Drop the cached scans so the project's skills disappear from every view
+	// without waiting for the next sync.
+	Global().ScanAll()
+	return nil
 }
 
 // ResetForTest clears the global registry. For testing only.

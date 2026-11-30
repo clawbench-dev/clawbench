@@ -2,12 +2,14 @@ package service
 
 import (
 	"database/sql"
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
 
 	"clawbench/internal/model"
 	"clawbench/internal/rag"
+	"clawbench/internal/skill"
 	"clawbench/internal/store"
 
 	_ "modernc.org/sqlite"
@@ -383,4 +385,42 @@ func TestDeleteProjectData_RAGPurgeDoesNotDeadlock(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("DeleteProjectData deadlocked: the RAG purge ran while the write lock was still held")
 	}
+}
+
+// TestDeleteProjectData_ForgetsProjectSkillRepos pins the config/disk half of a
+// project deletion. A project's skill repositories live in config.yaml and on
+// disk, not in a table, so the row deletions cannot reach them — and a leftover
+// entry is unreachable afterwards (the settings page lists only the CURRENT
+// project's repos) while the background sync keeps pulling it forever.
+func TestDeleteProjectData_ForgetsProjectSkillRepos(t *testing.T) {
+	setupProjectDeleteDB(t)
+	id := seedProjectRow(t, "/proj/with-skills")
+	otherID := seedProjectRow(t, "/proj/other-skills")
+
+	origCfg := model.ConfigInstance
+	t.Cleanup(func() {
+		model.ConfigInstance = origCfg
+		skill.ResetForTest()
+	})
+
+	mine := model.SkillRepo{URL: "https://example.invalid/mine.git", Slug: "mine-repo", ProjectID: id}
+	theirs := model.SkillRepo{URL: "https://example.invalid/theirs.git", Slug: "theirs-repo", ProjectID: otherID}
+	model.ConfigInstance.Skills.Repos = []model.SkillRepo{
+		{URL: "https://example.invalid/global.git", Slug: "global-repo"},
+		mine,
+		theirs,
+	}
+	require.NoError(t, os.MkdirAll(skill.RepoDirFor(mine), 0o755))
+
+	require.NoError(t, DeleteProjectData(id))
+
+	slugs := make([]string, 0, len(model.ConfigInstance.Skills.Repos))
+	for _, r := range model.ConfigInstance.Skills.Repos {
+		slugs = append(slugs, r.Slug)
+	}
+	assert.Equal(t, []string{"global-repo", "theirs-repo"}, slugs,
+		"the deleted project's repos are dropped, everyone else's survive")
+
+	_, statErr := os.Stat(skill.RepoDirFor(mine))
+	assert.True(t, os.IsNotExist(statErr), "the deleted project's checkout is removed")
 }
