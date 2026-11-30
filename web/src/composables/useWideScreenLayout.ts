@@ -266,9 +266,9 @@ export function registerWideScreenCallbacks(opts: {
  *
  * Does NOT touch `leftCollapsed`. It used to expand the column unconditionally,
  * which broke "the user hid the column": restoring a tab programmatically (cold
- * start, project switch) ran through here and un-hid it. Callers that represent
- * a user switching tabs must expand explicitly — see `switchTab`'s wide branch
- * and `handleWideDockTabClick`.
+ * start, project switch) ran through here and un-hid it. The ONE user-navigation
+ * path (`switchTab`'s wide branch) expands explicitly; a dock click goes through
+ * it rather than calling this function directly.
  *
  * Does not persist: the tab is remembered per project via the panel-state
  * registry, driven from App.vue's watcher on the active panel tab.

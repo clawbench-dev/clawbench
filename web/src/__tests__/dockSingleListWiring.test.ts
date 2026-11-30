@@ -89,4 +89,19 @@ describe('dock renders a single ordered list', () => {
     expect(body).toContain('hostAppIdFromTabId(tab)')
     expect(body).toContain('dockHostAppEntries.value.some')
   })
+
+  it('routes every dock click through one shared entry point', () => {
+    // Both layouts draw the same list, so a click must mean the same thing:
+    // plugin click hook + switchTab (guards, navigation origin, runtime apps).
+    // The wide dock used to call switchLeftTab directly and skipped all of it.
+    const clicks = app.match(/@click="activateDockTab\(/g) ?? []
+    // narrow inline row (app + plugin), single-direct item (app + plugin), popup
+    expect(clicks.length).toBeGreaterThanOrEqual(4)
+
+    const start = app.indexOf('function handleWideDockTabClick')
+    expect(start, 'wide dock click handler not found').toBeGreaterThan(-1)
+    const body = app.slice(start, start + 1200)
+    expect(body).toContain('activateDockTab(tab)')
+    expect(body, 'wide dock bypasses the shared switch path').not.toContain('switchLeftTab(tab)')
+  })
 })

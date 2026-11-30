@@ -574,14 +574,14 @@
                 variant="inline"
                 :active="activeTab === entry.tab"
                 :bad="hostAppBadReason(entry.app)"
-                @click="handleInlineOverflowClick(entry.tab)"
+                @click="activateDockTab(entry.tab)"
               />
               <DockTabButton
                 v-else
                 :tab="entry.tab"
                 variant="inline"
                 :active="activeTab === entry.tab"
-                @click="handleInlineOverflowClick(entry.tab)"
+                @click="activateDockTab(entry.tab)"
               />
             </template>
             <!-- Single remaining popup item shown directly (no overflow menu) -->
@@ -593,14 +593,14 @@
               variant="inline"
               :active="activeTab === singleDirectEntry.tab"
               :bad="hostAppBadReason(singleDirectEntry.app)"
-              @click="handleInlineOverflowClick(singleDirectEntry.tab)"
+              @click="activateDockTab(singleDirectEntry.tab)"
             />
             <DockTabButton
               v-else-if="singleDirectEntry"
               :tab="singleDirectEntry.tab"
               variant="inline"
               :active="activeTab === singleDirectEntry.tab"
-              @click="handleInlineOverflowClick(singleDirectEntry.tab)"
+              @click="activateDockTab(singleDirectEntry.tab)"
             />
             <!-- Overflow button (popup has >1 items) -->
             <div v-if="showOverflowButton" class="dock-overflow-wrapper">
@@ -3785,9 +3785,25 @@ function dockTabTitle(tab: string) {
   return key ? t(key) : ''
 }
 
-function handleInlineOverflowClick(tab: string) {
-  // A plugin may contribute work beyond switching (terminal clears the pending
-  // directory request). Runs first: the panel reads that request on activation.
+/**
+ * The ONE thing a dock entry click does, on every layout.
+ *
+ * Both docks draw the same list, so a click on an entry must mean the same
+ * thing whether it came from the bottom bar or the wide column: run the
+ * plugin's click hook (terminal clears its pending directory request), then
+ * navigate through `switchTab` — the single entry point that applies the
+ * hidden / switched-off / unavailable / deleted-app guards, records the
+ * navigation origin and switches the layout.
+ *
+ * The wide dock used to call `switchLeftTab` directly, so none of that ran
+ * there: a runtime app was rejected as an unknown tab (dead button), and a
+ * plugin's click hook never fired. Layout-specific behaviour is the caller's
+ * job — today that is only "clicking the active entry collapses the wide
+ * column", which is about the layout, not about the tab.
+ */
+function activateDockTab(tab: string) {
+  // A plugin may contribute work beyond switching. Runs first: the panel reads
+  // that request on activation.
   runDockOnClick(tab, dockPanelHost, dockPanelExtras)
   switchTab(tab)
 }
@@ -3871,7 +3887,10 @@ registerWideScreenCallbacks({
 // ── Wide-screen vertical dock helpers ──
 function handleWideDockTabClick(tab: string) {
   // Clicking the already-active tab toggles the left pane collapsed (VS Code-style).
-  // Clicking a different tab expands (if needed) and switches to it.
+  // Clicking a different tab switches to it. This collapse gesture is the ONLY
+  // layout-specific part: the switch itself goes through the same
+  // activateDockTab as the bottom dock, so guards, plugin click hooks and
+  // runtime apps behave identically in both layouts.
   if (tab === leftTab.value) {
     const collapsing = !leftCollapsed.value
     setLeftCollapsed(collapsing)
@@ -3882,8 +3901,7 @@ function handleWideDockTabClick(tab: string) {
   }
   // Clicking a dock item means the user intends to work in the left pane.
   setActivePane(PANE_LEFT)
-  setLeftCollapsed(false)
-  switchLeftTab(tab)
+  activateDockTab(tab)
 }
 
 // ── Drag file/dir onto the chat panel → show the panel-wide overlay and attach/upload ──
@@ -4206,10 +4224,7 @@ function handleOverflowSelect(tab: string) {
     return
   }
   overflowMenuOpen.value = false
-  // Same contract as the inline row: the plugin may contribute work beyond
-  // switching, and it runs before the switch.
-  runDockOnClick(tab, dockPanelHost, dockPanelExtras)
-  switchTab(tab)
+  activateDockTab(tab)
 }
 
 // Close overflow menu on outside click
