@@ -101,18 +101,23 @@ func TestHandler_GETMissingDirectoryIs404(t *testing.T) {
 }
 
 // 文件名不可信：列表页里必须转义，且链接要 URL 编码。
+//
+// The name has to be legal on Windows too: `<` and `>` are reserved there, so a
+// file called `<b>bold.txt` cannot even be created and the test died before it
+// reached the assertion. `&` and `'` are legal everywhere and still need HTML
+// escaping.
 func TestHandler_ListingEscapesNames(t *testing.T) {
 	root := tempRoot(t)
 	setConfig(t, enabledConfig(root))
-	writeFile(t, filepath.Join(root, "<b>bold.txt"), "x")
+	writeFile(t, filepath.Join(root, "rock&roll's.txt"), "x")
 	writeFile(t, filepath.Join(root, "a b#c.txt"), "x")
 
 	rec := doRequest(t, http.MethodGet, "/dav/", model.DefaultWebDAVUsername, "s3cret")
 	body := rec.Body.String()
-	if strings.Contains(body, "<b>bold") {
+	if strings.Contains(body, "rock&roll") {
 		t.Fatalf("file name was not HTML-escaped:\n%s", body)
 	}
-	if !strings.Contains(body, "&lt;b&gt;bold.txt") {
+	if !strings.Contains(body, "rock&amp;roll&#39;s.txt") {
 		t.Fatalf("escaped file name is missing:\n%s", body)
 	}
 	if !strings.Contains(body, `href="/dav/a%20b%23c.txt"`) {

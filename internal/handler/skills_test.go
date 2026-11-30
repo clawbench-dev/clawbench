@@ -1016,8 +1016,13 @@ func TestServeSkillsProjectDirs_ReplacesOnlyThisProject(t *testing.T) {
 		{Path: filepath.Join(projB, "kept"), ProjectID: idB},
 	}
 
-	body := `{"dirs":["` + filepath.Join(projA, "new1") + `","` + filepath.Join(projA, "new2") + `"]}`
-	req := httptest.NewRequest(http.MethodPut, "/api/skills/project-dirs", strings.NewReader(body))
+	// Marshal, never concatenate: a Windows path is full of backslashes and a
+	// hand-built JSON string turns them into invalid escapes (400 InvalidRequestBody).
+	payload, err := json.Marshal(map[string][]string{
+		"dirs": {filepath.Join(projA, "new1"), filepath.Join(projA, "new2")},
+	})
+	require.NoError(t, err)
+	req := httptest.NewRequest(http.MethodPut, "/api/skills/project-dirs", strings.NewReader(string(payload)))
 	withAuthCookie(req, model.SessionToken)
 	withProjectCookie(req, projA)
 	w := callHandler(ServeSkillsProjectDirs, req)
@@ -1029,7 +1034,11 @@ func TestServeSkillsProjectDirs_ReplacesOnlyThisProject(t *testing.T) {
 	assert.Equal(t, filepath.Join(projB, "kept"), model.ConfigInstance.Skills.ProjectDirs[0].Path,
 		"another project's entry is untouched")
 	assert.Equal(t, idB, model.ConfigInstance.Skills.ProjectDirs[0].ProjectID)
-	assert.Equal(t, filepath.Join(projA, "new1"), model.ConfigInstance.Skills.ProjectDirs[1].Path)
+	// The handler normalizes what it stores (Abs + EvalSymlinks), and on Windows
+	// t.TempDir() hands out the 8.3 short form while resolution returns the long
+	// one — compare against the same normalization instead of the raw temp path.
+	newPath := model.NormalizeProjectPath(filepath.Join(projA, "new1"))
+	assert.Equal(t, newPath, model.ConfigInstance.Skills.ProjectDirs[1].Path)
 	assert.Equal(t, idA, model.ConfigInstance.Skills.ProjectDirs[1].ProjectID,
 		"the new entries are scoped to the requesting project")
 
@@ -1037,7 +1046,7 @@ func TestServeSkillsProjectDirs_ReplacesOnlyThisProject(t *testing.T) {
 	data, err := os.ReadFile(filepath.Join(model.DataDir, "config", "config.yaml"))
 	require.NoError(t, err)
 	assert.Contains(t, string(data), "project_dirs")
-	assert.Contains(t, string(data), filepath.Join(projA, "new1"))
+	assert.Contains(t, string(data), newPath)
 }
 
 // A relative path is resolved against the PROJECT root (the natural reading of
@@ -1061,7 +1070,7 @@ func TestServeSkillsProjectDirs_ResolvesRelativeAgainstProjectRoot(t *testing.T)
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 
 	require.Len(t, model.ConfigInstance.Skills.ProjectDirs, 1)
-	assert.Equal(t, filepath.Join(proj, "skills"),
+	assert.Equal(t, model.NormalizeProjectPath(filepath.Join(proj, "skills")),
 		model.ConfigInstance.Skills.ProjectDirs[0].Path,
 		"a bare name means the project's own directory, never the server CWD")
 }

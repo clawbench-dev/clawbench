@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -304,6 +305,11 @@ func TestServeAppUploadByID_MissingAppID(t *testing.T) {
 // TestServeAppUpload_UnwritableUploadDir 确认落盘失败时报 500 并带上原因，
 // 而不是回一个不存在的路径。
 func TestServeAppUpload_UnwritableUploadDir(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		// chmod only toggles the read-only attribute there; it does not deny
+		// creating files inside the directory, so this path cannot be reached.
+		t.Skip("POSIX directory permissions do not apply on Windows")
+	}
 	uploadCapApp(t, `["file.upload"]`)
 	projectDir := t.TempDir()
 	uploads := filepath.Join(projectDir, ".clawbench", "uploads")
