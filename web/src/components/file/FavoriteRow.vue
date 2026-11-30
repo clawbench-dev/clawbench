@@ -8,10 +8,10 @@
     :title="path"
     @click="$emit('go')"
   >
-    <!-- A file bookmark reveals the file in its folder; the icon is the only
-         thing telling the two apart, so it must not be shared. -->
-    <FileText v-if="type === 'file'" :size="15" class="fav-row-icon" />
-    <FolderOpen v-else :size="15" class="fav-row-icon" />
+    <!-- Same glyph language as the recent-files list (FileIcon picks by
+         extension), so the two tabs read as one list of files rather than two
+         different widgets. -->
+    <FileIcon :path="path" :is-dir="type === 'dir'" :size="16" class="fav-row-icon" />
     <span class="fav-row-text">
       <span class="fav-row-name">{{ label }}</span>
       <!-- Full path under the name: two files can share a name across
@@ -40,7 +40,8 @@
  */
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { FileText, FolderOpen, X } from 'lucide-vue-next'
+import { X } from 'lucide-vue-next'
+import FileIcon from '@/components/common/FileIcon.vue'
 import { favoriteLabel, type FavoriteType } from '@/utils/fileManager'
 
 const props = withDefaults(defineProps<{
