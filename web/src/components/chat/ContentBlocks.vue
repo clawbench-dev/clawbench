@@ -453,7 +453,7 @@
             <Users v-if="isAgentCardWithMembers(block)" :size="12" class="tool-icon" />
             <component v-else :is="getToolIcon(block.name).icon" :size="12" class="tool-icon" />
             <span class="tool-name">{{ isAgentCardWithMembers(block) ? agentPillTitle(block) : toolDisplayName(block.name, block.input, block.display_name) }}</span>
-            <span v-if="cardSummary(block)" class="tool-summary">{{ cardSummary(block) }}</span>
+            <span v-if="pillSummary(block)" class="tool-summary">{{ pillSummary(block) }}</span>
             <!-- Sub-agent: step count + expand/collapse toggle live IN the pill,
                  so the Agent call and its sub-agent work are one row instead of
                  two stacked bars showing the same name. -->
@@ -732,6 +732,32 @@ const { t } = useI18n()
 /** Card summary with the background-task label applied (see toolCardSummary). */
 function cardSummary(block: any): string {
   return toolCardSummary(block, props.toolCallSummary, backgroundTaskLabelByCallId.value)
+}
+
+/**
+ * The pill's one-line summary.
+ *
+ * While a tool is still running its latest output line rides along after the
+ * usual summary, so a three-minute build shows movement instead of a frozen
+ * row. One span (not two) keeps the existing ellipsis behaviour: on a narrow
+ * screen the tail is what gets cut, and the command — the stable part — stays
+ * readable. The full log is one click away in the drawer.
+ */
+function pillSummary(block: any): string {
+  const base = cardSummary(block)
+  const tail = runningTail(block)
+  if (!tail) return base
+  return base ? `${base} · ${tail}` : tail
+}
+
+/** Last non-empty line of a running tool's output, or '' when there is none. */
+function runningTail(block: any): string {
+  if (!block || block.done !== false) return ''
+  const output = String(block.output || '').replace(/\s+$/, '')
+  if (!output) return ''
+  const lines = output.split('\n')
+  const last = (lines[lines.length - 1] || '').trim()
+  return last.length > 120 ? `${last.slice(0, 120)}…` : last
 }
 
 const thinkingContent = useThinkingContent()

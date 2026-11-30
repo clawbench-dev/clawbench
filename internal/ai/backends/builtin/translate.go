@@ -114,6 +114,24 @@ func (t *translator) translate(ev agentcore.Event) []ai.StreamEvent {
 			},
 		})
 
+	case agentcore.EventToolUpdate:
+		// A running tool's output so far. It rides the same tool_use frame as
+		// the final result, with Done still false: the block is updated in
+		// place (AccumulateBlock replaces Output), so the card grows instead of
+		// gaining a second block.
+		out = append(out, ai.StreamEvent{
+			Type:             "tool_use",
+			ParentToolCallID: ev.ParentToolCallID,
+			Tool: &ai.ToolCall{
+				ID:               ev.ToolCallID,
+				Name:             ev.ToolName,
+				Input:            toolInputJSON(ev.ToolInput),
+				Output:           ev.ToolOutput,
+				Done:             false,
+				ParentToolCallID: ev.ParentToolCallID,
+			},
+		})
+
 	case agentcore.EventToolEnd:
 		status := "success"
 		if ev.ToolIsError {
@@ -188,9 +206,9 @@ func (t *translator) translate(ev agentcore.Event) []ai.StreamEvent {
 // though it appends nothing.
 func (t *translator) closeReasoningBefore(ev agentcore.Event, out *[]ai.StreamEvent) {
 	switch ev.Kind {
-	case agentcore.EventText, agentcore.EventToolStart, agentcore.EventToolEnd,
-		agentcore.EventDone, agentcore.EventError, agentcore.EventReasoningDone,
-		agentcore.EventInjected:
+	case agentcore.EventText, agentcore.EventToolStart, agentcore.EventToolUpdate,
+		agentcore.EventToolEnd, agentcore.EventDone, agentcore.EventError,
+		agentcore.EventReasoningDone, agentcore.EventInjected:
 		t.closeReasoning(ev.ParentToolCallID, out)
 	}
 }

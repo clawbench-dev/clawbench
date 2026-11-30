@@ -494,3 +494,33 @@ func TestStaticCapability_ReachesRegistryForCopiedAgents(t *testing.T) {
 		t.Fatalf("GetThinkingEffortStateForModel = %+v, want four levels", es)
 	}
 }
+
+// TestTranslate_ToolUpdateKeepsCardOpen pins the progress frame's shape: it
+// carries the output captured so far, and it must NOT claim the call finished —
+// a done frame would make the card stop updating and show a truncated log as if
+// it were the result.
+func TestTranslate_ToolUpdateKeepsCardOpen(t *testing.T) {
+	tr := &translator{}
+	got := tr.translate(agentcore.Event{
+		Kind:       agentcore.EventToolUpdate,
+		ToolCallID: "c1",
+		ToolName:   "bash",
+		ToolInput:  `{"command":"npm test"}`,
+		ToolOutput: "building...\n",
+	})
+	if len(got) != 1 || got[0].Tool == nil {
+		t.Fatalf("expected one tool_use event, got %+v", got)
+	}
+	if got[0].Type != "tool_use" {
+		t.Fatalf("event type = %q, want tool_use", got[0].Type)
+	}
+	if got[0].Tool.Done {
+		t.Fatal("a progress frame must not mark the call done")
+	}
+	if got[0].Tool.Output != "building...\n" {
+		t.Fatalf("output = %q, want the partial text", got[0].Tool.Output)
+	}
+	if got[0].Tool.ID != "c1" {
+		t.Fatalf("id = %q, want c1 (the frame must update the existing block)", got[0].Tool.ID)
+	}
+}
