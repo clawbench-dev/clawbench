@@ -16,6 +16,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 )
 
 // Protocol names the wire format of an endpoint. The values match
@@ -121,6 +122,10 @@ type ToolResult struct {
 	// IsError marks a tool failure. It is advisory: the loop already reports
 	// the failure in the text, but some providers render errors differently.
 	IsError bool
+	// Terminate asks the loop to stop running the rest of the batch. It is set
+	// when further calls cannot change anything — the tool budget is spent, so
+	// every remaining call would be refused the same way.
+	Terminate bool
 }
 
 // ToolSpec declares one tool to the model.
@@ -309,6 +314,13 @@ type Config struct {
 	// routing header when the endpoint wants one. Empty means "one-off call":
 	// the client generates one id and reuses it for its own lifetime.
 	SessionID string
+	// RetryAttempts caps how many times one Stream call may reach the endpoint
+	// before an error is final. Zero means the default (see defaultAttempts);
+	// one disables retries.
+	RetryAttempts int
+	// RetryBaseDelay is the first backoff step; each retry doubles it. Zero
+	// means the default. It exists mainly so tests do not wait 300ms.
+	RetryBaseDelay time.Duration
 }
 
 // Auth modes, mirroring model.ProviderAuth*.
@@ -329,9 +341,9 @@ var ErrUnsupportedProtocol = errors.New("llm: unsupported protocol")
 func New(cfg Config) (Client, error) {
 	switch strings.ToLower(strings.TrimSpace(cfg.Protocol)) {
 	case ProtocolOpenAI:
-		return newOpenAIClient(cfg), nil
+		return newRetryClient(newOpenAIClient(cfg), cfg), nil
 	case ProtocolAnthropic:
-		return newAnthropicClient(cfg), nil
+		return newRetryClient(newAnthropicClient(cfg), cfg), nil
 	case "":
 		return nil, fmt.Errorf("%w: empty protocol", ErrUnsupportedProtocol)
 	default:

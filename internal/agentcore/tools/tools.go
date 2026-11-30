@@ -97,6 +97,9 @@ type Result struct {
 	// Display is a short one-line summary for the tool card, e.g. the path.
 	// Empty means "derive from the input".
 	Display string
+	// Terminate asks the loop to stop after this batch: the call answered the
+	// user or made further calls pointless.
+	Terminate bool
 }
 
 // Image is an inline image result.
@@ -132,6 +135,15 @@ type Env struct {
 	// CallID is the id of the call being executed. Most tools ignore it; a
 	// tool that spawns sub-work uses it to attribute that work to this call.
 	CallID string
+	// OnUpdate, when set, receives the output captured SO FAR while the tool is
+	// still running. Nil is the normal case: only tools with long output (bash
+	// today) call it, and the caller is free to leave it unset.
+	//
+	// The argument is the COMPLETE output so far, not a delta — the receiver
+	// replaces what it shows. Calls are throttled, and one final call is
+	// guaranteed before Run returns; nothing is delivered after that. A tool
+	// must therefore never invoke it from a goroutine that outlives Run.
+	OnUpdate func(string)
 }
 
 // Tool is one callable tool.

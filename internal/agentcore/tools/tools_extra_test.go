@@ -991,7 +991,7 @@ func TestCollectGlobMatch_ResultCap(t *testing.T) {
 	for i := range full[:len(full)-1] {
 		matches = append(matches, full[i])
 	}
-	if got := collectGlobMatch("**/*.txt", root, entry, &matches); got != symwalk.Stop {
+	if got := collectGlobMatch("**/*.txt", root, nil, entry, &matches); got != symwalk.Stop {
 		t.Fatalf("reaching the cap must stop the walk with Stop, got %v", got)
 	}
 	if len(matches) != maxGlobResults {

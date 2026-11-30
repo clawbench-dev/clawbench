@@ -18,6 +18,7 @@ import (
 	"log/slog"
 	"runtime/debug"
 	"strings"
+	"sync"
 	"time"
 
 	"clawbench/internal/agentcore/compaction"
@@ -128,6 +129,11 @@ const (
 	// it, so a tool that runs for minutes had no summary — no command, no file —
 	// until its result arrived.
 	EventToolArgs EventKind = "tool_args"
+	// EventToolUpdate reports a running tool's output SO FAR. It is not a
+	// result: the call is still going, and the text is a prefix that may be
+	// revised (a tool that keeps only the tail drops earlier bytes). The final
+	// EventToolEnd carries the authoritative output.
+	EventToolUpdate EventKind = "tool_update"
 	// EventToolEnd reports a finished tool call.
 	EventToolEnd EventKind = "tool_end"
 	// EventUsage reports token accounting for one model round.
@@ -523,7 +529,7 @@ func (r *runner) run(ctx context.Context) {
 			continue
 		}
 
-		results := r.executeTools(env, out.calls)
+		results := r.executeTools(env, out)
 		if runCtx.Err() != nil {
 			r.finishCancelled()
 			return
@@ -1311,23 +1317,135 @@ func mergeSummaries(previous, next string) string {
 	return note + string(runes[len(runes)-keep:])
 }
 
-// executeTools runs every call in order and returns the results.
-func (r *runner) executeTools(env tools.Env, calls []llm.ToolCall) []*llm.ToolResult {
-	results := make([]*llm.ToolResult, 0, len(calls))
-	for _, c := range calls {
+// executeTools runs one model round's calls and returns one result per call, in
+// the order the model asked for them.
+//
+// Three policies meet here:
+//
+//   - A round cut off at the output cap executes NOTHING. Its arguments are a
+//     prefix that may still parse as valid JSON, so a tool would happily write
+//     half a file and report success. See rejectTruncatedCalls.
+//   - Calls run concurrently only when EVERY call in the batch declares itself
+//     parallel-safe (read-only tools). One mutating call makes the whole batch
+//     sequential: two edits to the same file interleave, and a command's effect
+//     is invisible to a read that runs beside it.
+//   - A result may ask the batch to stop. The remaining calls still get a
+//     result — the protocol requires one per call — but they do not run.
+func (r *runner) executeTools(env tools.Env, out roundOutput) []*llm.ToolResult {
+	if out.truncated {
+		return r.rejectTruncatedCalls(out.calls)
+	}
+	if len(out.calls) > 1 && r.batchParallelSafe(out.calls) {
+		return r.runBatchConcurrently(env, out.calls)
+	}
+
+	results := make([]*llm.ToolResult, 0, len(out.calls))
+	for _, c := range out.calls {
+		if batchTerminated(results) {
+			results = append(results, r.refuseTool(c, skippedCallRefusal))
+			continue
+		}
 		results = append(results, r.executeTool(env, c))
 	}
 	return results
 }
 
+// truncatedCallRefusal is what the model reads instead of a tool result when the
+// round that asked for the call was cut off at the output cap.
+const truncatedCallRefusal = "Tool call %q was not executed: the reply hit the output-token " +
+	"limit, so its arguments may be truncated. Re-issue the call with complete arguments."
+
+// skippedCallRefusal is the result for a call left over after an earlier call
+// in the same batch ended it.
+const skippedCallRefusal = "This call was not executed: an earlier call in the same batch " +
+	"ended the batch. Re-issue it if it is still needed."
+
+// budgetExhaustedRefusal is the result for a call the turn cannot pay for.
+const budgetExhaustedRefusal = "Tool call budget for this turn is exhausted; no further tools will run."
+
+// rejectTruncatedCalls answers every call of a truncated round with an error
+// instead of running it.
+//
+// The calls are NOT dropped silently: the assistant turn that requested them is
+// already in the conversation, and every protocol requires one tool result per
+// call. Emitting the pair (args, end) also closes the cards the streaming phase
+// opened, which would otherwise spin forever.
+func (r *runner) rejectTruncatedCalls(calls []llm.ToolCall) []*llm.ToolResult {
+	results := make([]*llm.ToolResult, 0, len(calls))
+	for _, c := range calls {
+		results = append(results, r.refuseTool(c, fmt.Sprintf(truncatedCallRefusal, c.Name)))
+	}
+	return results
+}
+
+// refuseTool reports a call that will not run, closing its card the same way a
+// real execution does.
+func (r *runner) refuseTool(c llm.ToolCall, text string) *llm.ToolResult {
+	r.emit(Event{Kind: EventToolArgs, ToolCallID: c.ID, ToolName: c.Name, ToolInput: c.Arguments})
+	r.emit(Event{
+		Kind:        EventToolEnd,
+		ToolCallID:  c.ID,
+		ToolName:    c.Name,
+		ToolInput:   c.Arguments,
+		ToolOutput:  text,
+		ToolIsError: true,
+	})
+	return &llm.ToolResult{CallID: c.ID, IsError: true, Parts: []llm.Part{{Text: text}}}
+}
+
+// batchParallelSafe reports whether every call in the batch may run at once.
+//
+// It fails closed twice over: an unknown tool name (a hallucinated call, which
+// executeTool turns into an error) and a tool that does not declare itself
+// parallel-safe both force a sequential batch.
+func (r *runner) batchParallelSafe(calls []llm.ToolCall) bool {
+	for _, c := range calls {
+		tool, ok := r.toolIndex[c.Name]
+		if !ok {
+			return false
+		}
+		safe, ok := tool.(tools.ParallelSafe)
+		if !ok || !safe.ParallelSafe() {
+			return false
+		}
+	}
+	return true
+}
+
+// runBatchConcurrently executes a batch of read-only calls at once.
+//
+// Results keep the model's order — the next model round must see one result per
+// call, and the clients pair them by id but the conversation reads better in
+// request order. Each call emits its own events as it runs, so the UI shows the
+// calls finishing out of order, which is what actually happened.
+func (r *runner) runBatchConcurrently(env tools.Env, calls []llm.ToolCall) []*llm.ToolResult {
+	results := make([]*llm.ToolResult, len(calls))
+	var wg sync.WaitGroup
+	for i, c := range calls {
+		wg.Add(1)
+		go func(i int, c llm.ToolCall) {
+			defer wg.Done()
+			results[i] = r.executeTool(env, c)
+		}(i, c)
+	}
+	wg.Wait()
+	return results
+}
+
+// batchTerminated reports whether a result already ended the batch.
+func batchTerminated(results []*llm.ToolResult) bool {
+	return len(results) > 0 && results[len(results)-1].Terminate
+}
+
 // executeTool runs one call and reports it to the UI before and after.
 func (r *runner) executeTool(env tools.Env, c llm.ToolCall) *llm.ToolResult {
 	if r.toolCallsExhausted() {
-		return &llm.ToolResult{
-			CallID:  c.ID,
-			IsError: true,
-			Parts:   []llm.Part{{Text: "Tool call budget for this turn is exhausted; no further tools will run."}},
-		}
+		// Terminate so the rest of this batch is answered without running: the
+		// budget cannot pay for any of it, and N copies of the same refusal is
+		// noise the model has to read back.
+		res := r.refuseTool(c, budgetExhaustedRefusal)
+		res.Terminate = true
+		return res
 	}
 	r.spec.Budget.AddToolCall()
 
@@ -1351,6 +1469,18 @@ func (r *runner) executeTool(env tools.Env, c llm.ToolCall) *llm.ToolResult {
 		// under, so the sub-work's events can be attributed to this card.
 		callEnv := env
 		callEnv.CallID = c.ID
+		// Progress for long commands. The tool reports what it has captured so
+		// far; this turns each report into an event the UI can paint, so a
+		// three-minute build is not a card that sits still and then jumps.
+		callEnv.OnUpdate = func(partial string) {
+			r.emitUpdate(Event{
+				Kind:       EventToolUpdate,
+				ToolCallID: c.ID,
+				ToolName:   c.Name,
+				ToolInput:  c.Arguments,
+				ToolOutput: partial,
+			})
+		}
 		res = tool.Run(callEnv, []byte(c.Arguments))
 	}
 	elapsed := time.Since(start)
@@ -1373,7 +1503,7 @@ func (r *runner) executeTool(env tools.Env, c llm.ToolCall) *llm.ToolResult {
 	if res.Image != nil {
 		parts = append(parts, llm.Part{Image: &llm.Image{MediaType: res.Image.MediaType, Data: res.Image.Data}})
 	}
-	return &llm.ToolResult{CallID: c.ID, Parts: parts, IsError: res.IsError}
+	return &llm.ToolResult{CallID: c.ID, Parts: parts, IsError: res.IsError, Terminate: res.Terminate}
 }
 
 func (r *runner) availableToolNames() string {
@@ -1385,6 +1515,19 @@ func (r *runner) availableToolNames() string {
 		return "none"
 	}
 	return strings.Join(names, ", ")
+}
+
+// emitUpdate sends a progress event WITHOUT waiting.
+//
+// A progress report comes from the goroutine copying the command's output, so
+// blocking here would stall the command itself: a full pipe stops the child
+// process. Dropping a frame is harmless — the next update, and the final
+// result, supersede it.
+func (r *runner) emitUpdate(ev Event) {
+	select {
+	case r.ch <- ev:
+	default:
+	}
 }
 
 // emit sends an event, giving up if the consumer went away.
