@@ -242,7 +242,7 @@
         @file-open="(entry) => emit('file-tag-click', entry)"
       />
       <!-- Teleported quick-send menu -->
-      <PopupMenu v-model:show="showQuickMenu" :target-element="sendBtnRef" :max-width="260" :max-height="440" :menu-items-count="quickSendItems.length + 1">
+      <PopupMenu v-model:show="showQuickMenu" :target-element="sendBtnRef" :max-width="quickMenuMaxWidth" :max-height="440" :menu-items-count="quickSendItems.length + 1">
         <div class="quick-send-title">{{ t('chat.quickSend.title') }}</div>
         <button v-for="item in quickSendItems" :key="item.id"
           class="quick-send-item"
@@ -438,6 +438,7 @@ import { useFileUpload } from '@/composables/useFileUpload'
 import { useVoiceInput } from '@/composables/useVoiceInput'
 import { useChatRecommendation } from '@/composables/useChatRecommendation'
 import { usePlatformDetect } from '@/composables/usePlatformDetect'
+import { useAppMode } from '@/composables/useAppMode'
 import { localConfig } from '@/composables/useSettingsConfig'
 import { useShareKindAllowed, notifyFeatureDisabled } from '@/composables/useFeatureFlags'
 import { ensureSkillsLoaded, skillMenuRows } from '@/composables/useSkillsState'
@@ -1088,6 +1089,11 @@ const attachDrawer = useTabDrawer('chat')
 const attachDrawerRef = ref(null)
 const attachMenuRef = ref(null) // kept for ref stability, no longer used for PopupMenu
 const showQuickMenu = ref(false)
+// 快捷发送面板的宽度上限。桌面端窗口宽、可用横向空间大，260 会把「命令」那一列
+// 挤成省略号；手机端保持原值，窄屏本来就没有多余空间（computeMenuStyle 还会按
+// 视口再收一次，所以这里加大不会溢出屏幕）。
+const { isDesktopApp } = useAppMode()
+const quickMenuMaxWidth = computed(() => (isDesktopApp.value ? 420 : 260))
 const sendBtnRef = ref(null)
 // Schedule-send: the picker is anchored to the clock button and hands the
 // chosen instant up to the panel, which owns the attachment/mention assembly
@@ -3621,10 +3627,13 @@ defineExpose({
 }
 
 /* Label (flex-shrink 0) + command (ellipsis) + trailing inject icon */
+/* The label cap is a percentage of the popup, not a fixed dp width: the popup is
+   420 wide on desktop and 260 everywhere else, so a fixed cap would hand the
+   whole extra width to the command column and keep truncating the label. */
 .qs-label {
   flex-shrink: 0;
   font-weight: var(--font-weight-medium);
-  max-width: calc(110 * var(--dp));
+  max-width: 45%;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

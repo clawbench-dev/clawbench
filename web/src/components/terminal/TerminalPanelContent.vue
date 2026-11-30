@@ -220,7 +220,7 @@
     </template>
 
     <!-- Quick commands popup -->
-    <PopupMenu v-model:show="showCommands" :target-element="isTouchPrimary ? cmdBtnRef : cmdBtnTopRef" :max-width="260" :max-height="440" :menu-items-count="visibleCommands.length + 1">
+    <PopupMenu v-model:show="showCommands" :target-element="isTouchPrimary ? cmdBtnRef : cmdBtnTopRef" :max-width="commandsMenuMaxWidth" :max-height="440" :menu-items-count="visibleCommands.length + 1">
       <div class="quick-send-title">{{ t('terminal.quickCommands') }}</div>
       <button v-for="cmd in visibleCommands" :key="cmd.id" class="quick-send-item" @click="executeCommand(cmd)">
         <span class="qs-label">{{ cmd.label }}</span>
@@ -477,6 +477,9 @@ function applyFontSize(size: number) {
 const gestureHint = ref('')
 let gestureHintTimer: ReturnType<typeof setTimeout> | null = null
 const showCommands = ref(false)
+// 桌面端窗口宽，260 会把命令那一列挤成省略号；手机端保持原值。
+const { isDesktopApp } = useAppMode()
+const commandsMenuMaxWidth = computed(() => (isDesktopApp.value ? 420 : 260))
 const cmdBtnRef = ref<HTMLElement | null>(null)
 const cmdBtnTopRef = ref<HTMLElement | null>(null)
 const clipboardBtnRef = ref<HTMLElement | null>(null)
@@ -2367,7 +2370,7 @@ defineExpose({ activate: () => {}, deactivate: () => {} })
 .quick-send-item .qs-label {
   flex-shrink: 0;
   font-weight: var(--font-weight-medium);
-  max-width: calc(110 * var(--dp));
+  max-width: 45%;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
