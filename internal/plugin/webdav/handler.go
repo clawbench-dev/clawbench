@@ -57,9 +57,16 @@ func handler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	fs := &rootedFS{root: root, hidden: hidden}
+	// 浏览器直接打开目录时给一个可点的列表；协议请求原样落到下面的
+	// webdav.Handler（挂载行为不受影响）。
+	if serveListing(w, r, fs, rel) {
+		return
+	}
+
 	inner := &webdav.Handler{
 		Prefix:     davPrefix,
-		FileSystem: &rootedFS{root: root, hidden: hidden},
+		FileSystem: fs,
 		LockSystem: lockSystem,
 		// 协议层的异常（"invalid memory lock request" 这类）走 slog，与全项目
 		// 的日志口径一致；裸 fmt 会让这些行绕过日志文件。
