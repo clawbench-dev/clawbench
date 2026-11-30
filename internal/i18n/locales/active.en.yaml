@@ -438,6 +438,12 @@ ForgeEventViewDetail: View details
 ForgeDisabled: the Software Forge integration is disabled
 MailDisabled: the mail client is disabled
 WebDAVDisabled: the WebDAV share is disabled
+WebDAVListingHint: Browse and download only. To mount it as a network drive, use Finder, Explorer, or a WebDAV app on your phone.
+WebDAVListingName: Name
+WebDAVListingSize: Size
+WebDAVListingModified: Modified
+WebDAVListingParent: Parent directory
+WebDAVListingEmpty: This folder is empty.
 KbDisabled: the knowledge base is disabled
 TasksDisabled: scheduled tasks are disabled
 ShareDisabled: sharing is disabled
