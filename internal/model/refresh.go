@@ -692,13 +692,17 @@ func LoadAgentsIntoMemoryFromDB(db dbutil.Reader) error {
 // an ACP agent brings its own prompt and a second set of behavioral rules
 // would fight it.
 //
+// The AskUserQuestion warning is the mirror image: only EXTERNAL agents get it,
+// because only their backends have that tool. Telling the in-process agent the
+// name made it call a tool that does not exist (see acpAskToolGuardTemplate).
+//
 // The stored prompt column is deliberately ignored. It used to hold a composed
 // prompt from an earlier scheme, which meant a frozen copy of the shared prompt
 // was appended after the freshly composed one and silently overrode it. Only
 // custom_system_prompt holds user text now, and the shared prefix is always
 // applied here, so a change to the built-in prompt takes effect on every read.
 func ComposeSystemPrompt(customPrompt string, builtin bool) string {
-	parts := make([]string, 0, 3)
+	parts := make([]string, 0, 4)
 	if builtin {
 		if s := BuildBuiltinPrompt(); s != "" {
 			parts = append(parts, s)
@@ -706,6 +710,11 @@ func ComposeSystemPrompt(customPrompt string, builtin bool) string {
 	}
 	if s := BuildCommonPrompt(); s != "" {
 		parts = append(parts, s)
+	}
+	if !builtin {
+		if s := BuildACPAskToolGuard(); s != "" {
+			parts = append(parts, s)
+		}
 	}
 	if customPrompt != "" {
 		parts = append(parts, customPrompt)

@@ -586,10 +586,12 @@ func TestRegisteredBackend_CommandIsOverwrittenByDiscoverySync(t *testing.T) {
 // existing installs.
 func TestComposeSystemPrompt(t *testing.T) {
 	common := BuildCommonPrompt()
+	guard := BuildACPAskToolGuard()
 	require.NotEmpty(t, common)
+	require.NotEmpty(t, guard)
 
-	assert.Equal(t, common, ComposeSystemPrompt("", false), "no custom text yields the shared prompt alone")
-	assert.Equal(t, common+"\n\nmy instructions", ComposeSystemPrompt("my instructions", false))
+	assert.Equal(t, common+"\n\n"+guard, ComposeSystemPrompt("", false), "no custom text yields the shared prompt plus the external-agent guard")
+	assert.Equal(t, common+"\n\n"+guard+"\n\nmy instructions", ComposeSystemPrompt("my instructions", false))
 
 	// The shared prompt appears exactly once — no frozen copy can be appended.
 	assert.Equal(t, 1, strings.Count(ComposeSystemPrompt("my instructions", false), common))
@@ -604,10 +606,14 @@ func TestComposeSystemPrompt(t *testing.T) {
 // which made every built-in prompt change a no-op on existing installs.
 func TestComposeSystemPrompt_SharedPromptIsAlwaysFresh(t *testing.T) {
 	commonPrompt := BuildCommonPrompt()
+	guard := BuildACPAskToolGuard()
 	require.NotEmpty(t, commonPrompt)
+	require.NotEmpty(t, guard)
 
-	// A user with no custom text gets exactly the current shared prompt.
-	assert.Equal(t, commonPrompt, ComposeSystemPrompt("", false))
+	// A user with no custom text gets exactly the current shared prompt (plus
+	// the external-agent guard, which is part of the composed prompt, not of
+	// the shared block itself).
+	assert.Equal(t, commonPrompt+"\n\n"+guard, ComposeSystemPrompt("", false))
 
 	// A user with custom text gets the current shared prompt plus their text —
 	// never a previously stored composition.
@@ -633,7 +639,26 @@ func TestComposeSystemPrompt_BuiltinBasePrompt(t *testing.T) {
 
 	acp := ComposeSystemPrompt("my instructions", false)
 	assert.NotContains(t, acp, "ClawBench built-in agent")
-	assert.Equal(t, common+"\n\nmy instructions", acp)
+	assert.Equal(t, common+"\n\n"+BuildACPAskToolGuard()+"\n\nmy instructions", acp)
+}
+
+// The in-process agent has no question tool at all, so its prompt must never
+// name one: telling it "NEVER call the AskUserQuestion tool" taught the model
+// that such a tool exists, and it then called it (42 AskUserQuestion + 33
+// `clawbench-ask-question` hallucinated calls in production, each rendering as
+// a failed "提问 ✕" card). External agents DO have the tool, so they keep the
+// warning by name.
+func TestComposeSystemPrompt_AskToolNameOnlyForExternalAgents(t *testing.T) {
+	builtinPrompt := ComposeSystemPrompt("", true)
+	assert.NotContains(t, builtinPrompt, "AskUserQuestion",
+		"naming the tool in the in-process prompt is what made the model call it")
+	assert.Contains(t, builtinPrompt, "An ask-question card is NOT a tool call")
+	assert.Contains(t, builtinPrompt, "<clawbench-ask-question>",
+		"the tag is still the only correct way to ask")
+
+	externalPrompt := ComposeSystemPrompt("", false)
+	assert.Contains(t, externalPrompt, "NEVER call the AskUserQuestion tool",
+		"external backends expose that tool and still need the warning")
 }
 
 // ---------------------------------------------------------------------------
