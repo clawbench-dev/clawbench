@@ -152,8 +152,11 @@ const TAG = 'WebDAVConnectionSetting'
 /** Same alphabet and length as the server generator (no 0/O, 1/l/I). */
 const PASSWORD_ALPHABET = 'abcdefghijkmnopqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789'
 const PASSWORD_LENGTH = 24
-/** Cap the mask: a long custom password must not push the row out of shape. */
-const MAX_MASK = 24
+/** Cap the mask: a long custom password must not push the row out of shape.
+ *  Twelve dots is already "there is a password here"; a longer mask wraps the
+ *  row onto a second line in a narrow settings panel, which makes the three
+ *  rows different heights for no reason. */
+const MAX_MASK = 12
 
 const { t } = useI18n()
 const { setServerValue } = useSettingsConfig()
