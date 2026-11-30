@@ -20,6 +20,11 @@ vi.mock('@/composables/useToast', () => ({
 const copyText = vi.fn((_text: string, ok?: () => void) => ok?.())
 vi.mock('@/utils/clipboard', () => ({ copyText: (...a: unknown[]) => copyText(...(a as [string, () => void])) }))
 
+const openExternalUrl = vi.fn()
+vi.mock('@/utils/externalLink', () => ({
+  openExternalUrl: (...a: unknown[]) => openExternalUrl(...(a as [string])),
+}))
+
 const i18n = createI18n({
   legacy: false,
   locale: 'zh',
@@ -34,6 +39,9 @@ const i18n = createI18n({
           webdavConnPassword: '密码',
           webdavFixed: '固定',
           webdavCopyAddress: '复制挂载地址',
+          webdavOpen: '打开',
+          webdavOpenInBrowser: '在浏览器里打开',
+          webdavOpenNeedsRoot: '还没有选择共享目录',
           webdavCopyUsername: '复制用户名',
           webdavCopyPassword: '复制密码',
           webdavCopied: '已复制',
@@ -57,6 +65,7 @@ const i18n = createI18n({
 })
 
 type Status = {
+  root?: string
   username?: string
   password?: string
   password_auto?: boolean
@@ -96,6 +105,24 @@ describe('WebDAVConnectionSetting', () => {
     const { wrapper } = mountCard()
     await flushPromises()
     expect(wrapper.find('[data-webdav-address]').text()).toBe(`${window.location.origin}/dav/`)
+  })
+
+  it('opens the mount address in a browser', async () => {
+    const { wrapper } = mountCard()
+    await flushPromises()
+
+    await wrapper.find('[data-webdav-open]').trigger('click')
+    expect(openExternalUrl).toHaveBeenCalledWith(`${window.location.origin}/dav/`)
+  })
+
+  it('disables the open button while no directory is shared', async () => {
+    const { wrapper } = mountCard({ root: '' })
+    await flushPromises()
+
+    const btn = wrapper.find('[data-webdav-open]')
+    expect(btn.attributes('disabled')).toBeDefined()
+    await btn.trigger('click')
+    expect(openExternalUrl).not.toHaveBeenCalled()
   })
 
   it('shows the fixed username without any way to edit it', async () => {

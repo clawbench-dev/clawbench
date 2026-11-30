@@ -17,6 +17,21 @@
       <span class="webdav-field-label">{{ t('settings.items.webdavConnAddress') }}</span>
       <code class="webdav-field-value" data-webdav-address>{{ mountUrl }}</code>
       <div class="webdav-field-actions">
+        <!-- Opens the share in a browser: /dav/ now renders a clickable file
+             list, so this is the quickest way to check what is actually
+             published. Disabled while no directory is shared — the endpoint
+             answers 403 and the click would look broken. -->
+        <button
+          class="fbtn webdav-text-btn"
+          type="button"
+          data-webdav-open
+          :disabled="!sharedRoot"
+          :title="sharedRoot ? t('settings.items.webdavOpenInBrowser') : t('settings.items.webdavOpenNeedsRoot')"
+          @click="openMountUrl"
+        >
+          <ExternalLink :size="13" />
+          {{ t('settings.items.webdavOpen') }}
+        </button>
         <button
           class="webdav-icon-btn"
           type="button"
@@ -89,7 +104,7 @@
         >
           <Copy :size="14" />
         </button>
-        <button class="fbtn webdav-edit-btn" type="button" data-webdav-edit @click="openEditor">
+        <button class="fbtn webdav-text-btn" type="button" data-webdav-edit @click="openEditor">
           {{ t('settings.items.webdavEditPassword') }}
         </button>
       </div>
@@ -140,11 +155,12 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { AlertCircle, Copy, Eye, EyeOff, RefreshCw } from 'lucide-vue-next'
+import { AlertCircle, Copy, ExternalLink, Eye, EyeOff, RefreshCw } from 'lucide-vue-next'
 import '@/assets/modal-footer-btn.css'
 import { useSettingsConfig } from '@/composables/useSettingsConfig'
 import { useToast } from '@/composables/useToast'
 import { copyText } from '@/utils/clipboard'
+import { openExternalUrl } from '@/utils/externalLink'
 import { appLog } from '@/utils/appLog'
 
 const TAG = 'WebDAVConnectionSetting'
@@ -167,6 +183,8 @@ const password = ref('')
 const passwordAuto = ref(false)
 const hasPassword = ref(false)
 const urlPath = ref('/dav/')
+/** Resolved share root; empty means nothing is served (open button disabled). */
+const sharedRoot = ref('')
 
 const revealed = ref(false)
 const editing = ref(false)
@@ -194,6 +212,7 @@ async function loadStatus() {
     passwordAuto.value = data.password_auto === true
     hasPassword.value = data.has_password === true
     urlPath.value = typeof data.url_path === 'string' && data.url_path ? data.url_path : '/dav/'
+    sharedRoot.value = typeof data.root === 'string' ? data.root : ''
   } catch (err) {
     appLog.w(TAG, 'failed to load status', err)
   }
@@ -206,6 +225,15 @@ function copyValue(value: string) {
     () => toast.show(t('settings.items.webdavCopied'), { icon: 'success', type: 'success', duration: 2000 }),
     () => toast.show(t('settings.items.webdavCopyFailed'), { icon: 'warning', type: 'error', duration: 3000 }),
   )
+}
+
+/**
+ * Open the share in a browser. Goes through the shared external-link helper:
+ * a bare `window.open` is silently swallowed by the Android WebView.
+ */
+function openMountUrl() {
+  if (!sharedRoot.value) return
+  openExternalUrl(mountUrl.value)
 }
 
 function randomPassword(): string {
@@ -362,7 +390,9 @@ onMounted(loadStatus)
   outline-offset: 1px;
 }
 
-.webdav-edit-btn {
+/* Compact text button used by 打开 and 修改: shorter than the dialog-sized
+   .fbtn pill so it sits inside a value row without making it taller. */
+.webdav-text-btn {
   height: calc(26 * var(--dp));
   padding: 0 var(--space-5);
   background: transparent;
