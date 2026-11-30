@@ -16,6 +16,7 @@ import { reactive } from 'vue'
 import FileManagerContent from '@/components/file/FileManagerContent.vue'
 import { FAVORITES_KEY, MAX_FAVORITES } from '@/utils/fileManager'
 import { store } from '@/stores/app'
+import { useFavorites } from '@/composables/useFavorites'
 
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 })
 
@@ -83,6 +84,9 @@ function stored(): StoredFav[] {
 
 function seed(...entries: Array<[string, 'file' | 'dir']>) {
   localStorage.setItem(FAVORITES_KEY, JSON.stringify(entries.map(([path, type]) => ({ path, type }))))
+  // The list is module-level: push the seeded rows into the shared ref too, so
+  // a component mounted before the seed still sees them.
+  useFavorites().refresh()
 }
 
 function mountContent(props: Record<string, unknown> = {}) {
@@ -113,6 +117,9 @@ describe('FileManagerContent — favorite folders', () => {
   beforeEach(() => {
     vi.restoreAllMocks()
     localStorage.clear()
+    // The favorites list is module-level (shared by the dialog and the
+    // recent-files view), so clearing storage is not enough between cases.
+    useFavorites().refresh()
     const st = store.state as unknown as Record<string, unknown>
     st.projectRoot = '/project'
     st.dirLoading = false

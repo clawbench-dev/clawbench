@@ -1,0 +1,69 @@
+/**
+ * Shared favorites state (composables/useFavorites).
+ *
+ * The storage helpers have their own tests (favorites.test.ts); this file pins
+ * the behaviour the UI depends on: the list is module-level (two surfaces see
+ * the same rows), the newest lands last for display-reversing callers, and
+ * refresh() picks up changes another tab wrote to storage.
+ */
+import { describe, it, expect, beforeEach } from 'vitest'
+import { useFavorites } from '@/composables/useFavorites'
+import { FAVORITES_KEY } from '@/utils/fileManager'
+
+describe('useFavorites (shared state)', () => {
+  beforeEach(() => {
+    localStorage.clear()
+    useFavorites().refresh()
+  })
+
+  it('starts empty with no storage', () => {
+    const { favorites } = useFavorites()
+    expect(favorites.value).toEqual([])
+  })
+
+  it('appends with the given kind; two surfaces see the same ref', () => {
+    const a = useFavorites()
+    const b = useFavorites()
+    a.addFavorite('docs', 'dir')
+    b.addFavorite('src/a.ts', 'file')
+    expect(b.favorites.value).toEqual([
+      { path: 'docs', type: 'dir' },
+      { path: 'src/a.ts', type: 'file' },
+    ])
+  })
+
+  it('isFavorited folds case and separators, and rejects a second add', () => {
+    const { addFavorite, isFavorited, favorites } = useFavorites()
+    addFavorite('src/components', 'dir')
+    expect(isFavorited('SRC/COMPONENTS/')).toBe(true)
+    addFavorite('src/components', 'dir')
+    expect(favorites.value).toHaveLength(1)
+  })
+
+  it('remove deletes by key and leaves an absent path untouched', () => {
+    const { addFavorite, removeFavorite, favorites } = useFavorites()
+    addFavorite('docs', 'dir')
+    addFavorite('src/a.ts', 'file')
+    removeFavorite('DOCS')
+    expect(favorites.value).toEqual([{ path: 'src/a.ts', type: 'file' }])
+    removeFavorite('never-added')
+    expect(favorites.value).toEqual([{ path: 'src/a.ts', type: 'file' }])
+  })
+
+  it('refresh picks up rows written to storage after mount', () => {
+    const { favorites } = useFavorites()
+    expect(favorites.value).toEqual([])
+    localStorage.setItem(FAVORITES_KEY, JSON.stringify([{ path: 'docs', type: 'dir' }]))
+    useFavorites().refresh()
+    expect(favorites.value).toEqual([{ path: 'docs', type: 'dir' }])
+  })
+
+  it('caps the list, dropping exactly one (the oldest)', () => {
+    const { addFavorite, favorites } = useFavorites()
+    for (let i = 0; i < 50; i++) addFavorite(`/d${i}`, 'dir')
+    addFavorite('latest', 'dir')
+    expect(favorites.value).toHaveLength(50)
+    expect(favorites.value[0]).toEqual({ path: '/d1', type: 'dir' })
+    expect(favorites.value[49]).toEqual({ path: 'latest', type: 'dir' })
+  })
+})

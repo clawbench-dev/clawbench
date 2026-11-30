@@ -224,19 +224,37 @@
                           <span>{{ t('nav.fileManager') }}</span>
                         </button>
                       </template>
-                      <EmptyState
-                        v-else
-                        :icon="FileText"
-                        :title="t('appHeader.noRecentFiles')"
-                        :desc="t('appHeader.noRecentFilesDesc')"
-                      >
-                        <template #action>
-                          <button class="fbtn fbtn-primary" @click="switchTab('browse')">
-                            <FolderOpen :size="16" />
-                            <span>{{ t('nav.fileManager') }}</span>
-                          </button>
-                        </template>
-                      </EmptyState>
+                      <template v-else>
+                        <EmptyState
+                          :icon="FileText"
+                          :title="t('appHeader.noRecentFiles')"
+                          :desc="t('appHeader.noRecentFilesDesc')"
+                          :fill="!favoriteEntryList.length"
+                        >
+                          <template #action>
+                            <button class="fbtn fbtn-primary" @click="switchTab('browse')">
+                              <FolderOpen :size="16" />
+                              <span>{{ t('nav.fileManager') }}</span>
+                            </button>
+                          </template>
+                        </EmptyState>
+                        <!-- No recent files is the emptiest this pane gets; the
+                             bookmarks give it something to click instead of
+                             sending the user straight to the file manager. -->
+                        <div v-if="favoriteEntryList.length" class="view-empty-favorites" data-role="view-empty-favorites">
+                          <div class="view-empty-favorites-title">{{ t('file.favorite.title') }}</div>
+                          <div class="view-empty-favorites-list">
+                            <FavoriteRow
+                              v-for="fav in favoriteEntryList"
+                              :key="fav.path"
+                              :path="fav.path"
+                              :type="fav.type"
+                              @go="openFavoriteFromRecent(fav)"
+                              @remove="removeFavoriteEntry(fav.path)"
+                            />
+                          </div>
+                        </div>
+                      </template>
                       </div>
                     </div>
                   </div>
@@ -702,6 +720,8 @@ import Lightbox from './components/media/Lightbox.vue'
 import BlockLandscape from './components/common/BlockLandscape.vue'
 import ChatPanelContent from './components/chat/ChatPanelContent.vue'
 import FileManagerContent from './components/file/FileManagerContent.vue'
+import FavoriteRow from './components/file/FavoriteRow.vue'
+import { useFavorites } from './composables/useFavorites'
 import FileIcon from './components/common/FileIcon.vue'
 import { baseName, dirName } from '@/utils/path.ts'
 import AnimatedWallpaper from './components/AnimatedWallpaper.vue'
@@ -3428,6 +3448,27 @@ function handleToggleSort(field: string) {
     setSetting('sortDir', sortDir.value)
 }
 
+const { favorites: favoriteEntries, refresh: refreshFavorites, removeFavorite: removeFavoriteEntry } = useFavorites()
+/** Newest first: the row the user just starred is the one they want on top. */
+const favoriteEntryList = computed(() => [...favoriteEntries.value].reverse())
+
+// Bookmarks live in browser storage, so a surface about to show them re-reads
+// once: starring in the file manager must be visible the moment the user
+// switches to this pane.
+watch(leftPanelActive, (tab) => {
+  if (tab === 'view') refreshFavorites()
+})
+
+/** A file bookmark opens in the viewer; a folder bookmark opens the manager on it. */
+async function openFavoriteFromRecent(fav: { path: string; type: 'file' | 'dir' }): Promise<void> {
+  if (fav.type === 'file') {
+    await handleAppHeaderRecentFileSelect(fav.path)
+    return
+  }
+  switchTab('browse')
+  await handleNavigateDir(fav.path)
+}
+
 async function handleNavigateDir(path: string) {
     await store.navigateToDir(path)
 }
@@ -5112,7 +5153,33 @@ onUnmounted(() => {
 .view-panel-empty:not(.has-recent) .view-empty-body {
   align-items: center;
   justify-content: center;
+  gap: var(--space-6);
   padding: var(--space-8);
+}
+
+/* Bookmarks under the empty state: the pane would otherwise offer nothing to
+   click. Capped in width so a long path truncates instead of stretching the
+   row across a wide pane. */
+.view-empty-favorites {
+  width: 100%;
+  max-width: calc(420 * var(--dp));
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.view-empty-favorites-title {
+  font-size: var(--font-size-xs);
+  color: var(--text-muted);
+  padding: 0 var(--space-4) var(--space-1);
+  text-align: left;
+}
+
+.view-empty-favorites-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
 }
 
 /* With recent files: list fills available space, manager button pinned to bottom */

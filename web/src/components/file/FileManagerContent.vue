@@ -754,7 +754,6 @@ import {
   isThumbable as isThumbableEntry, isThumbableExt, formatSize as formatFileSize,
   createMultiSelect as _createMultiSelect, createClipboard as _createClipboard,
   numberedName,
-  loadFavorites, saveFavorites, favoriteKey, MAX_FAVORITES,
 } from '@/utils/fileManager.ts'
 import { store } from '@/stores/app.ts'
 import { navToFileInManager, openFilePath } from '@/composables/useFilePathAnnotation.ts'
@@ -778,6 +777,7 @@ import FileIcon from '@/components/common/FileIcon.vue'
 import JumpDirDialog from './JumpDirDialog.vue'
 import ModalDialog from '@/components/common/ModalDialog.vue'
 import FavoriteRow from './FavoriteRow.vue'
+import { useFavorites } from '@/composables/useFavorites.ts'
 import FileSearchDock from './FileSearchDock.vue'
 import ContentSearchDialog from './ContentSearchDialog.vue'
 import ShareLinkDialog from './ShareLinkDialog.vue'
@@ -2086,7 +2086,7 @@ const favoriteTargetPath = computed(() => {
     return normalizeSlashes(store.state.projectRoot || '')
 })
 
-const favoriteEntries = ref(loadFavorites())
+const { favorites: favoriteEntries, refresh: refreshFavorites, isFavorited, addFavorite, removeFavorite } = useFavorites()
 /** Newest first: the row the user just starred is the one they want on top. */
 const favoriteEntryList = computed(() => [...favoriteEntries.value].reverse())
 const starredCount = computed(() => favoriteEntries.value.length)
@@ -2096,26 +2096,9 @@ const favoritesOpen = ref(false)
 
 function openFavorites() {
     // Re-read on every open: bookmarks are a browser-level list, so another tab
-    // may have changed them, and the read itself must never throw here (a
-    // throwing storage layer keeps the current in-memory list).
-    try { favoriteEntries.value = loadFavorites() }
-    catch { appLog.w('fileManager', 'favorites unreadable', true) }
+    // may have changed them.
+    refreshFavorites()
     favoritesOpen.value = true
-}
-
-function addFavorite(path, type) {
-    if (!path || isFavorited(path)) return
-    // Oldest first; the menu reverses for display so the newest sits on top.
-    // Past the cap exactly one (the oldest) is dropped, never a batch.
-    const next = [...favoriteEntries.value, { path, type: type === 'file' ? 'file' : 'dir' }]
-    if (next.length > MAX_FAVORITES) next.splice(0, next.length - MAX_FAVORITES)
-    favoriteEntries.value = saveFavorites(next)
-}
-
-function removeFavorite(path) {
-    const next = favoriteEntries.value.filter(e => favoriteKey(e.path) !== favoriteKey(path))
-    if (next.length === favoriteEntries.value.length) return
-    favoriteEntries.value = saveFavorites(next)
 }
 
 /** Star/unstar the entry the context menu was opened on (file or folder). */
@@ -2150,11 +2133,6 @@ const ctxMenu = reactive({ visible: false, x: 0, y: 0, entry: null })
 const ctxMenuStarred = computed(() => (
     !!ctxMenu.entry && isFavorited(ctxMenu.entry.path)
 ))
-
-function isFavorited(path) {
-    const key = favoriteKey(path)
-    return favoriteEntries.value.some(e => favoriteKey(e.path) === key)
-}
 
 function closeCtxMenu() {
     ctxMenu.visible = false
