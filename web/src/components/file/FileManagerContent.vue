@@ -3954,8 +3954,11 @@ function scrollSelectedIntoView(path) {
 }
 
 .file-item.active {
-    background: var(--accent-color, #4a90d9);
-    color: white;
+    /* A tint, not a solid fill: the solid accent block competed with the
+       starred row's filled orange star (and with any accent-coloured glyph).
+       Same recipe as the grid tile's selected state, so list and grid agree. */
+    background: color-mix(in srgb, var(--accent-color, #4a90d9) 14%, transparent);
+    color: var(--text-primary, #1a1a1a);
 }
 .file-item.dir-item {
     color: var(--text-primary, #1a1a1a);
@@ -3978,16 +3981,16 @@ function scrollSelectedIntoView(path) {
 }
 
 .file-item.dir-item.active {
-    color: white;
+    color: var(--text-primary, #1a1a1a);
 }
 
 .file-item.dir-item.active .file-icon {
-    color: white;
+    color: var(--accent-color, #4a90d9);
 }
 
 @media (hover: hover) {
     .file-item.dir-item.active:hover {
-        background: var(--accent-color, #4a90d9);
+        background: color-mix(in srgb, var(--accent-color, #4a90d9) 20%, transparent);
     }
 }
 
@@ -4089,7 +4092,7 @@ function scrollSelectedIntoView(path) {
 }
 
 .file-item.active .file-icon-wrap {
-    background: color-mix(in srgb, white 50%, var(--accent-color, #4a90d9));
+    background: color-mix(in srgb, var(--accent-color, #4a90d9) 10%, transparent);
 }
 
 .file-item.ctx-highlight .file-icon-wrap {
@@ -4190,7 +4193,7 @@ function scrollSelectedIntoView(path) {
 }
 
 .file-item.active .file-parent-dir {
-    color: rgba(255,255,255,0.7);
+    color: var(--text-muted, #999);
 }
 
 .file-meta {
@@ -4200,7 +4203,7 @@ function scrollSelectedIntoView(path) {
 }
 
 .file-item.active .file-meta {
-    color: rgba(255,255,255,0.7);
+    color: var(--text-muted, #999);
 }
 
 /* Empty-state actions: two peer pills (new file / new folder). They wrap on a
@@ -4509,7 +4512,7 @@ function scrollSelectedIntoView(path) {
 }
 
 [data-theme-base="dark"] .file-item.active .file-icon-wrap {
-    background: color-mix(in srgb, white 30%, var(--accent-color, #4a90d9));
+    background: color-mix(in srgb, var(--accent-color, #4a90d9) 12%, transparent);
 }
 
 [data-theme-base="dark"] .file-item.ctx-highlight .file-icon-wrap {
