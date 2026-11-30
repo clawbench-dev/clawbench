@@ -16,7 +16,7 @@ import (
 	"clawbench/internal/model"
 )
 
-// stubTool is a tool whose behaviour one test scripts.
+// stubTool is a tool whose behavior one test scripts.
 //
 // It exists because the real tool set cannot express the shapes these tests
 // need: a call that blocks until another call has started (to prove the batch is
@@ -272,7 +272,7 @@ func TestExecuteTools_ParallelBatchRunsConcurrently(t *testing.T) {
 		}})
 	}()
 
-	for i := 0; i < 2; i++ {
+	for range 2 {
 		select {
 		case <-started:
 		case <-time.After(5 * time.Second):
@@ -421,5 +421,49 @@ func TestEmitUpdate_DoesNotBlock(t *testing.T) {
 	case <-done:
 	case <-time.After(2 * time.Second):
 		t.Fatal("emitUpdate blocked on a full channel")
+	}
+}
+
+// TestExecuteTools_ParallelBatchCannotOverspendBudget pins that the cap holds
+// when the whole batch checks it at once. A separate "is it spent?" read and
+// "count it" write would let every call of the batch through with one slot
+// left.
+func TestExecuteTools_ParallelBatchCannotOverspendBudget(t *testing.T) {
+	var ran atomic.Int32
+	// A start barrier makes every call reach the budget check before any of
+	// them returns, so the batch genuinely overlaps.
+	started := make(chan struct{}, 8)
+	release := make(chan struct{})
+	tool := func(name string) *safeStub {
+		return &safeStub{&stubTool{name: name, run: func(tools.Env) tools.Result {
+			ran.Add(1)
+			started <- struct{}{}
+			<-release
+			return tools.Result{Text: name}
+		}}}
+	}
+	r, _ := batchRunner(tool("a"), tool("b"), tool("c"))
+	r.spec.Policy = model.ToolPolicy{MaxToolCalls: 1}
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		r.executeTools(tools.Env{}, roundOutput{calls: []llm.ToolCall{
+			{ID: "1", Name: "a"},
+			{ID: "2", Name: "b"},
+			{ID: "3", Name: "c"},
+		}})
+	}()
+
+	// Give the three goroutines a moment to pass (or fail) the reservation.
+	time.Sleep(50 * time.Millisecond)
+	close(release)
+	<-done
+
+	if got := ran.Load(); got != 1 {
+		t.Fatalf("budget 1 must buy exactly one call, ran = %d", got)
+	}
+	if got := r.spec.Budget.ToolCalls(); got != 1 {
+		t.Fatalf("ledger = %d, want 1", got)
 	}
 }

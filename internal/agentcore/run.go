@@ -1484,7 +1484,10 @@ func batchTerminated(results []*llm.ToolResult) bool {
 
 // executeTool runs one call and reports it to the UI before and after.
 func (r *runner) executeTool(env tools.Env, c llm.ToolCall) *llm.ToolResult {
-	if r.toolCallsExhausted() {
+	// Reserve atomically: a parallel batch reaches this line from several
+	// goroutines, and a separate check-then-count would let the whole batch
+	// through with one slot left.
+	if !r.spec.Budget.TakeToolCall(r.spec.Policy.ToolCalls()) {
 		// Terminate so the rest of this batch is answered without running: the
 		// budget cannot pay for any of it, and N copies of the same refusal is
 		// noise the model has to read back.
@@ -1492,7 +1495,6 @@ func (r *runner) executeTool(env tools.Env, c llm.ToolCall) *llm.ToolResult {
 		res.Terminate = true
 		return res
 	}
-	r.spec.Budget.AddToolCall()
 
 	// Arguments are complete now — tell the UI before running, so the tool
 	// card can show WHAT is running (the command, the file) instead of a
