@@ -2495,9 +2495,10 @@ export default {
     pasteToUpload: 'Pasting files...',
     truncateHint: 'Showing first {max} of {total} items, use search to narrow down',
     favorite: {
-      menu: 'Favorite folders',
-      title: 'Favorite folders',
-      empty: 'No favorite folders yet',
+      title: 'Favorites',
+      empty: 'No favorite folders or files yet',
+      emptyHint: 'Bookmark folders and files you open often to reach them in one click',
+      close: 'Close',
       add: 'Add to favorites',
       addCurrent: 'Favorite this folder',
       remove: 'Remove from favorites',

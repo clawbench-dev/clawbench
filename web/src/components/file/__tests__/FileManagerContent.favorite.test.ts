@@ -39,7 +39,8 @@ const i18n = createI18n({
     zh: {
       file: {
         favorite: {
-          menu: '收藏的目录', title: '收藏的目录', empty: '还没有收藏的目录',
+          title: '收藏', empty: '还没有收藏的文件夹或文件',
+          emptyHint: '把常用的文件夹或文件收藏起来，下次一点就到', close: '关闭',
           add: '收藏此目录', removeTitle: '取消收藏此目录',
           addFile: '收藏此文件', removeFile: '取消收藏此文件',
           addCurrent: '收藏当前目录', remove: '取消收藏', removeCurrent: '取消收藏当前目录',
@@ -105,7 +106,7 @@ function mountContent(props: Record<string, unknown> = {}) {
 }
 
 async function openMenu(wrapper: ReturnType<typeof mountContent>) {
-  await wrapper.find('[data-action="favorite-menu"]').trigger('click')
+  await wrapper.find('[data-action="favorites"]').trigger('click')
 }
 
 describe('FileManagerContent — favorite folders', () => {
@@ -161,7 +162,7 @@ describe('FileManagerContent — favorite folders', () => {
     // its parent directory, i.e. the project root ('').
     await rows[1].trigger('click')
     await vi.waitFor(() => expect(store.loadFiles).toHaveBeenCalledWith('', false, 0, true))
-    expect(wrapper.find('.fav-menu').exists()).toBe(false)
+    expect((wrapper.vm as unknown as { favoritesOpen: boolean }).favoritesOpen).toBe(false)
   })
 
   it('does not re-navigate when the bookmark is where you already are', async () => {
@@ -170,7 +171,7 @@ describe('FileManagerContent — favorite folders', () => {
     await openMenu(wrapper)
 
     await wrapper.find('[data-menu-item="fav-go"]').trigger('click')
-    expect(wrapper.find('.fav-menu').exists()).toBe(false)
+    expect((wrapper.vm as unknown as { favoritesOpen: boolean }).favoritesOpen).toBe(false)
     expect(store.loadFiles).not.toHaveBeenCalled()
   })
 
@@ -190,10 +191,10 @@ describe('FileManagerContent — favorite folders', () => {
   it('shows an empty state, then the first bookmark, in the same open menu', async () => {
     const wrapper = mountContent()
     await openMenu(wrapper)
-    expect(wrapper.find('.fav-menu-empty').exists()).toBe(true)
+    expect(wrapper.find('[data-role="fav-empty"]').exists()).toBe(true)
 
     await wrapper.find('[data-menu-item="fav-toggle"]').trigger('click')
-    expect(wrapper.find('.fav-menu-empty').exists()).toBe(false)
+    expect(wrapper.find('[data-role="fav-empty"]').exists()).toBe(false)
     expect(wrapper.findAll('[data-menu-item="fav-go"]')).toHaveLength(1)
   })
 
@@ -257,17 +258,26 @@ describe('FileManagerContent — favorite folders', () => {
   })
 
 
-  it('closes on an outside click and toggles from its own button', async () => {
+  it('closes on an outside click (overlay), not from the toolbar button again', async () => {
     const wrapper = mountContent()
     await openMenu(wrapper)
-    expect(wrapper.find('.fav-menu').exists()).toBe(true)
-    await openMenu(wrapper)
-    expect(wrapper.find('.fav-menu').exists()).toBe(false)
+    expect(wrapper.find('.modal-dialog').exists()).toBe(true)
 
+    // The overlay covers the toolbar, so the button is unreachable while open;
+    // clicking the backdrop is the way out. ModalDialog plays a 250ms leave
+    // animation before it emits `close`.
+    await wrapper.find('.modal-overlay').trigger('click')
+    await new Promise(r => setTimeout(r, 300))
+    expect((wrapper.vm as unknown as { favoritesOpen: boolean }).favoritesOpen).toBe(false)
+  })
+
+  it('closes with the footer Close button', async () => {
+    const wrapper = mountContent()
     await openMenu(wrapper)
-    document.body.click()
-    await wrapper.vm.$nextTick()
-    expect(wrapper.find('.fav-menu').exists()).toBe(false)
+    const closeBtn = wrapper.findAll('.fbtn').find(b => b.text() === '关闭')
+    expect(closeBtn).toBeTruthy()
+    await closeBtn!.trigger('click')
+    expect((wrapper.vm as unknown as { favoritesOpen: boolean }).favoritesOpen).toBe(false)
   })
 
   it('stars a file from its context menu and marks it as a file', async () => {
@@ -295,7 +305,7 @@ describe('FileManagerContent — favorite folders', () => {
     const rows = wrapper.findAll('[data-menu-item="fav-go"]')
     // Newest first: the file was seeded first, so it sits at the bottom.
     expect(rows.map(r => r.attributes('data-fav-type'))).toEqual(['dir', 'file'])
-    expect(rows[1].find('.fav-menu-label').text()).toBe('a.ts')
+    expect(rows[1].find('.fav-row-name').text()).toBe('a.ts')
 
     await rows[1].trigger('click')
     // A file's jump target is its parent directory (the file is then revealed).

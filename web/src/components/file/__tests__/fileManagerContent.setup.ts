@@ -532,7 +532,7 @@ export const i18n = createI18n({
         toast: { fileCreated: '已创建', folderCreated: '已创建', cutDone: '已剪切', moved: '已移动', createFailed: '创建失败', createFailedDetail: '创建失败', archiving: '归档中', archiveDone: '归档完成', archiveFailed: '归档失败', archiveFailedDetail: '归档失败', switchProjectFailed: '切换失败', switchProjectFailedShort: '切换失败', operationFailedDetail: '操作失败: {error}', mailNotConfigured: '还没有配置邮箱账号', mailSendFailed: '准备邮件附件失败' },
         search: { placeholder: '搜索文件名...', recursive: '递归搜索', exact: '精确匹配', scopeGlobal: '全局搜索', scopeCurrent: '当前目录', wordExact: '精确', wordRecursive: '递归', wordCurrent: '在当前目录', wordGlobal: '在当前项目下', wordVerb: '搜索', reset: '重置', noResults: '未找到文件', noResultsDesc: '换个关键词', noResultsTitle: '没有找到“{q}”', noResultsHere: '只在当前目录「{dir}」里搜过了', noResultsDeep: '在「{dir}」及子目录里搜过了', noResultsProject: '在整个项目里搜过了', noResultsHereRoot: '只在当前目录里搜过了', noResultsDeepRoot: '在当前目录及子目录里搜过了', widenRecursive: '搜索子目录', widenGlobal: '在整个项目中搜索', clearSearch: '清空搜索', searching: '搜索中...', resultCount: '找到 {count} 个文件', resultCountPlus: '找到 {limit}+ 个文件', truncated: '如需找到更多文件，请输入更精确的关键词', searchFrom: '搜索范围: {path}' },
         nav: { parentDir: '返回上一级', fsRoot: '文件系统根目录', projectRoot: '项目根目录' },
-        favorite: { menu: '收藏的目录', title: '收藏的目录', empty: '还没有收藏的目录', add: '收藏此目录', addCurrent: '收藏当前目录', remove: '取消收藏', removeTitle: '取消收藏此目录', removeCurrent: '取消收藏当前目录' },
+        favorite: { title: '收藏', empty: '还没有收藏的文件夹或文件', emptyHint: '把常用的文件夹或文件收藏起来，下次一点就到', close: '关闭', add: '收藏此目录', addCurrent: '收藏当前目录', remove: '取消收藏', removeTitle: '取消收藏此目录', addFile: '收藏此文件', removeFile: '取消收藏此文件', removeCurrent: '取消收藏当前目录' },
       },
       kb: {
         added: '已加入',

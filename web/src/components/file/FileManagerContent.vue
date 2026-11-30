@@ -74,6 +74,12 @@
           <RefreshButton icon="RotateCw" :size="16" class="toolbar-btn" :loading="dirRefreshing" :disabled="dirRefreshing" :title="t('nav.refresh')" @click="triggerRefresh()">
             <span class="action-label">{{ t('nav.refresh') }}</span>
           </RefreshButton>
+          <!-- Favorites sits beside refresh: both act on the directory that is
+               currently open, not on a file row. -->
+          <button class="toolbar-btn fav-toolbar-btn" data-action="favorites" :title="t('file.favorite.title')" @click="openFavorites">
+            <Star :size="16" :fill="starredCount ? 'currentColor' : 'none'" />
+            <span class="action-label">{{ t('file.favorite.title') }}</span>
+          </button>
           <button class="toolbar-btn" @click="doNewFile()" :title="t('file.context.newFile')">
             <FilePlus :size="16" />
             <span class="action-label">{{ t('file.context.newFile') }}</span>
@@ -138,14 +144,6 @@
              `CornerUpRight` because it reads as "leave here and land somewhere
              else"; the previous `FolderSearch` was read as a second search (the
              row already has content search and the filename filter). -->
-        <button
-          class="dir-fav-btn jump-btn"
-          data-action="favorite-menu"
-          :title="t('file.favorite.menu')"
-          @click.stop="toggleFavoriteMenu"
-        >
-          <Star :size="14" :fill="starredCount ? 'currentColor' : 'none'" />
-        </button>
         <button class="dir-jump-btn jump-btn" @click="jumpOpen = true" :title="t('jump.button')">
           <CornerUpRight :size="14" />
         </button>
@@ -511,59 +509,65 @@
       </div>
     </Transition>
 
-    <!-- Favorite-directories menu. Anchored to the star button in the nav row
-         rather than to a cursor position, so it opens the same way from mouse
-         and touch. -->
-    <Teleport to="body">
-      <div
-        v-if="favMenu.visible"
-        class="context-menu fav-menu visible"
-        :style="{ left: favMenu.x + 'px', top: favMenu.y + 'px' }"
-        @click.stop
-        @contextmenu.prevent.stop
-      >
-        <div class="context-menu-item fav-menu-title">{{ t('file.favorite.title') }}</div>
-        <div class="context-menu-divider" />
-        <template v-if="favoriteEntryList.length">
-          <div
+    <!-- Favorites list. A centered dialog rather than a popover: the rows carry
+         a full path (two files can share a name), and the list is worth scanning
+         rather than glancing at. -->
+    <ModalDialog
+      :open="favoritesOpen"
+      :title="t('file.favorite.title')"
+      :z-index="2600"
+      @close="favoritesOpen = false"
+    >
+      <template #header>
+        <Star :size="16" class="modal-header-icon" />
+        <span class="modal-title">{{ t('file.favorite.title') }}</span>
+      </template>
+
+      <div class="fav-dialog-body">
+        <div v-if="favoriteEntryList.length" class="fav-list">
+          <button
             v-for="fav in favoriteEntryList"
             :key="fav.path"
-            class="context-menu-item fav-menu-row"
+            type="button"
+            class="fav-row"
             data-menu-item="fav-go"
             :data-fav-path="fav.path"
             :data-fav-type="fav.type"
             :title="fav.path"
-            @click.stop="goToFavorite(fav)"
+            @click="goToFavorite(fav)"
           >
-            <!-- A file bookmark reveals the file in its folder; the icon is the
-                 only thing telling the two apart, so it must not be shared. -->
-            <FileText v-if="fav.type === 'file'" :size="14" />
-            <FolderOpen v-else :size="14" />
-            <span class="fav-menu-label">{{ favoriteLabel(fav.path) }}</span>
-            <button
-              class="fav-menu-remove"
+            <FileText v-if="fav.type === 'file'" :size="15" class="fav-row-icon" />
+            <FolderOpen v-else :size="15" class="fav-row-icon" />
+            <span class="fav-row-text">
+              <span class="fav-row-name">{{ favoriteLabel(fav.path) }}</span>
+              <span class="fav-row-path">{{ fav.path }}</span>
+            </span>
+            <span
+              class="fav-row-remove"
+              role="button"
               data-menu-item="fav-remove"
               :title="t('file.favorite.remove')"
               @click.stop="removeFavorite(fav.path)"
             >
-              <X :size="12" />
-            </button>
-          </div>
-        </template>
-        <div v-else class="context-menu-item disabled fav-menu-empty">{{ t('file.favorite.empty') }}</div>
-        <div class="context-menu-divider" />
-        <div
-          class="context-menu-item"
-          :class="{ 'fav-starred': currentDirStarred }"
-          data-menu-item="fav-toggle"
-          @click.stop="toggleCurrentFavorite"
-        >
-          <Star :size="14" :fill="currentDirStarred ? 'currentColor' : 'none'" />
-          {{ currentDirStarred ? t('file.favorite.removeCurrent') : t('file.favorite.addCurrent') }}
+              <X :size="13" />
+            </span>
+          </button>
+        </div>
+        <div v-else class="fav-empty" data-role="fav-empty">
+          <Star :size="28" :stroke-width="1.5" class="fav-empty-icon" />
+          <span class="fav-empty-title">{{ t('file.favorite.empty') }}</span>
+          <span class="fav-empty-hint">{{ t('file.favorite.emptyHint') }}</span>
         </div>
       </div>
-      <div v-if="favMenu.visible" class="ctx-overlay" @click="closeFavoriteMenu" @contextmenu.prevent="closeFavoriteMenu" />
-    </Teleport>
+
+      <template #footer>
+        <button class="fbtn" data-menu-item="fav-toggle" @click="toggleCurrentFavorite">
+          <Star :size="14" :fill="currentDirStarred ? 'currentColor' : 'none'" />
+          {{ currentDirStarred ? t('file.favorite.removeCurrent') : t('file.favorite.addCurrent') }}
+        </button>
+        <button class="fbtn fbtn-primary" @click="favoritesOpen = false">{{ t('file.favorite.close') }}</button>
+      </template>
+    </ModalDialog>
 
     <!-- Context menu -->
     <Teleport to="body">
@@ -759,6 +763,7 @@ import DirBreadcrumb from './DirBreadcrumb.vue'
 import ExternalBadge from './ExternalBadge.vue'
 import FileIcon from '@/components/common/FileIcon.vue'
 import JumpDirDialog from './JumpDirDialog.vue'
+import ModalDialog from '@/components/common/ModalDialog.vue'
 import FileSearchDock from './FileSearchDock.vue'
 import ContentSearchDialog from './ContentSearchDialog.vue'
 import ShareLinkDialog from './ShareLinkDialog.vue'
@@ -1431,23 +1436,12 @@ function onSortSelect(field) {
 
 function closeDropdowns(e) {
   const target = e.target
-  // Clicks inside the favorite menu are not "outside". An event dispatched on a
-  // DETACHED node (test harnesses, or a row clicked in the same tick it
-  // re-rendered) reaches document with target = the detached element or null,
-  // which `closest` cannot resolve — the path check still catches it.
-  const inFavoriteMenu = isInsideFavoriteMenu(e.composedPath?.() || [])
-    || !!target?.closest?.('[data-action="favorite-menu"], .fav-menu')
   // The trigger is a direct child of the toolbar now (no wrapper to match), and
   // this runs on the document AFTER the button's own click — without the guard
   // the menu would open and immediately close again.
-  if (!sortBtnRef.value?.contains(target) && !target?.closest('.toolbar-dropdown')) {
-    // Any click outside the sort menu closes it — including one on the favorite
-    // button/menu (those only exempt themselves from the favorite-menu close).
-    sortMenuOpen.value = false
-  }
-  // Favorite menu uses the same trigger/closer split; without this guard the
-  // star button's click would close the menu that click just opened.
-  if (!inFavoriteMenu) closeFavoriteMenu()
+  if (sortBtnRef.value?.contains(target)) return
+  if (target?.closest('.toolbar-dropdown')) return
+  sortMenuOpen.value = false
 }
 
 // ── Highlight file item (from navToFileInManager calls in FileHeader/highlight-file-item) ──
@@ -2084,49 +2078,15 @@ const favoriteEntryList = computed(() => [...favoriteEntries.value].reverse())
 const starredCount = computed(() => favoriteEntries.value.length)
 const currentDirStarred = computed(() => isFavorited(favoriteTargetPath.value))
 
-const favMenu = reactive({ visible: false, x: 0, y: 0 })
+const favoritesOpen = ref(false)
 
-function toggleFavoriteMenu(e) {
-    if (favMenu.visible) { closeFavoriteMenu(); return }
+function openFavorites() {
     // Re-read on every open: bookmarks are a browser-level list, so another tab
     // may have changed them, and the read itself must never throw here (a
     // throwing storage layer keeps the current in-memory list).
     try { favoriteEntries.value = loadFavorites() }
     catch { appLog.w('fileManager', 'favorites unreadable', true) }
-    const rect = e?.currentTarget?.getBoundingClientRect?.()
-    const vp = getZoomedViewport()
-    favMenu.x = toFixedCSS(rect ? rect.left : vp.width / 2)
-    // Below the button; the menu is clamped to the viewport once mounted.
-    favMenu.y = toFixedCSS(rect ? rect.bottom + 4 : vp.height / 2)
-    favMenu.visible = true
-    nextTick(() => {
-        const menu = document.querySelector('.fav-menu.visible')
-        if (!menu) return
-        const pad = 8
-        const vpW = toFixedCSS(vp.width)
-        const vpH = toFixedCSS(vp.height)
-        // Right-align to the button when it would run off the right edge,
-        // since the button itself sits at the end of the row.
-        if (favMenu.x + menu.offsetWidth > vpW - pad) {
-            favMenu.x = Math.max(pad, vpW - menu.offsetWidth - pad)
-        }
-        if (favMenu.y + menu.offsetHeight > vpH - pad) {
-            favMenu.y = Math.max(pad, vpH - menu.offsetHeight - pad)
-        }
-    })
-}
-
-function closeFavoriteMenu() {
-    favMenu.visible = false
-}
-
-function isInsideFavoriteMenu(path) {
-    for (const node of path) {
-        if (node?.nodeType !== 1) continue
-        const el = node
-        if (el.matches?.('[data-action="favorite-menu"], .fav-menu')) return true
-    }
-    return false
+    favoritesOpen.value = true
 }
 
 function addFavorite(path, type) {
@@ -2163,7 +2123,7 @@ function toggleCurrentFavorite() {
 }
 
 async function goToFavorite(entry) {
-    closeFavoriteMenu()
+    favoritesOpen.value = false
     // A folder that is already on screen needs no jump; a file's target is its
     // parent directory, so it always goes through the reveal path.
     if (entry.type !== 'file' && (entry.path || '') === (props.currentDir || '')) return
@@ -3661,7 +3621,6 @@ function scrollSelectedIntoView(path) {
    when a deep path overflows. Same geometry as the up-one-level button on the
    left, so the two ends of the row read as a pair. */
 .dir-up-btn,
-.dir-fav-btn,
 .dir-jump-btn {
     display: inline-flex;
     align-items: center;
@@ -3683,86 +3642,133 @@ function scrollSelectedIntoView(path) {
     margin-left: auto;
 }
 
-/* The bookmark button precedes the jump button at the end of the row: the
-   jump button's `margin-left:auto` already pushes both over as a pair, so once
-   it has consumed the free space this must not add its own gap. */
-.dir-fav-btn {
-    color: var(--color-orange, #d9730d);
+/* Favorites dialog. Rows carry the full path under the name: two files can
+   share a name across folders, and the path is what tells them apart. */
+.fav-dialog-body {
+    padding: var(--space-4) var(--space-5) var(--space-5);
 }
 
-/* Favorite menu: fixed width so the label truncates instead of the menu
-   stretching to the longest bookmark path. */
-.fav-menu {
-    min-width: calc(180 * var(--dp));
-    max-width: calc(320 * var(--dp));
+.fav-list {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-1);
 }
 
-.fav-menu-title {
-    font-size: var(--font-size-sm);
-    color: var(--text-muted, #999);
-    cursor: default;
-}
-
-.fav-menu-title:hover {
+.fav-row {
+    display: flex;
+    align-items: center;
+    gap: var(--space-4);
+    width: 100%;
+    padding: var(--space-3) var(--space-4);
+    border: none;
+    border-radius: var(--radius-sm);
     background: transparent;
+    color: var(--text-primary);
+    text-align: left;
+    cursor: pointer;
+    font: inherit;
 }
 
-.fav-menu-label {
+@media (hover: hover) {
+    .fav-row:hover {
+        background: var(--bg-tertiary);
+    }
+}
+
+.fav-row-icon {
+    flex-shrink: 0;
+    color: var(--text-muted);
+}
+
+.fav-row-text {
     flex: 1;
     min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+}
+
+.fav-row-name,
+.fav-row-path {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
 }
 
-/* Removal lives on the row instead of a second "unstar" page, so the list
-   stays a one-click jump list. The × only surfaces on hover, but stays laid
-   out (visibility, not display) so the label width does not jump. */
-.fav-menu-remove {
+.fav-row-name {
+    font-size: var(--font-size-md);
+}
+
+.fav-row-path {
+    font-size: var(--font-size-xs);
+    color: var(--text-muted);
+}
+
+/* Removal stays in the row: it is the only destructive action, and a separate
+   "edit" mode would double the clicks. Hidden until hover on pointer devices
+   (the row itself is the primary action); always shown on touch. */
+.fav-row-remove {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    margin-left: auto;
-    padding: calc(2 * var(--dp));
-    border: none;
+    width: calc(24 * var(--dp));
+    height: calc(24 * var(--dp));
     border-radius: var(--radius-xs);
-    background: transparent;
-    color: var(--text-muted, #999);
-    cursor: pointer;
-    visibility: hidden;
+    color: var(--text-muted);
     flex-shrink: 0;
+    opacity: 0;
+    transition: opacity var(--duration-base), background var(--duration-base);
 }
 
-.fav-menu-row:hover .fav-menu-remove,
-.fav-menu-remove:focus-visible {
-    visibility: visible;
+.fav-row:hover .fav-row-remove,
+.fav-row-remove:focus-visible {
+    opacity: 1;
 }
 
 @media (hover: hover) {
-    .fav-menu-remove:hover {
-        background: var(--bg-tertiary);
+    .fav-row-remove:hover {
+        background: var(--bg-secondary);
         color: var(--text-primary);
     }
 }
 
-/* Touch devices have no hover: the × would never appear. */
 @media (hover: none) {
-    .fav-menu-remove {
-        visibility: visible;
+    .fav-row-remove {
+        opacity: 1;
     }
 }
 
-.fav-menu-empty {
-    font-size: var(--font-size-sm);
+.fav-empty {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: var(--space-2);
+    padding: calc(26 * var(--dp)) var(--space-4);
+    text-align: center;
 }
 
-.fav-starred {
+.fav-empty-icon {
+    color: var(--text-muted);
+    opacity: 0.4;
+    margin-bottom: var(--space-2);
+}
+
+.fav-empty-title {
+    font-size: var(--font-size-md);
+    color: var(--text-primary);
+}
+
+.fav-empty-hint {
+    font-size: var(--font-size-sm);
+    color: var(--text-muted);
+}
+
+.fav-toolbar-btn svg[fill="currentColor"] {
     color: var(--color-orange, #d9730d);
 }
 
 @media (hover: hover) {
     .dir-up-btn:hover,
-    .dir-fav-btn:hover,
     .dir-jump-btn:hover {
         background: var(--bg-secondary, #e0e0e0);
         color: var(--accent-color, #4a90d9);
