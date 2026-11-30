@@ -171,14 +171,15 @@ type Registry struct {
 	// lastFreshCheck throttles EnsureFresh.
 	lastFreshCheck time.Time
 	// projectSources caches project-scoped scans keyed by project path. A
-	// project's directory does not change between global rescans, so a scan is
+	// project's directories do not change between global rescans, so a scan is
 	// reused until the next ScanAll. Cleared by ScanAll.
-	projectSources map[string][]Skill
-	// projectSkipped mirrors skippedBySource for the project directory.
+	projectSources map[string]projectScan
+	// projectSkipped mirrors skippedBySource for the project directories.
 	projectSkipped map[string][]Skipped
-	// projectStamps records the stamp each cached project scan was taken at, so
-	// a project directory that changes mid-session is rescanned.
-	projectStamps map[string]dirStamp
+	// projectStamps records the stamps each cached project scan was taken at,
+	// keyed by project path then source root, so a directory that changes
+	// mid-session (including a project repo pulled by hand) is rescanned.
+	projectStamps map[string]map[string]dirStamp
 	// injectedProject caches injected results, keyed by
 	// agentID + "\x00" + projectPath (the NUL cannot occur in either). An empty
 	// project path is the global (project-less) view. Cleared by Invalidate and
@@ -206,9 +207,9 @@ func newRegistry() *Registry {
 		bySource:        make(map[string][]Skill),
 		skippedBySource: make(map[string][]Skipped),
 		sourceStamps:    make(map[string]dirStamp),
-		projectSources:  make(map[string][]Skill),
+		projectSources:  make(map[string]projectScan),
 		projectSkipped:  make(map[string][]Skipped),
-		projectStamps:   make(map[string]dirStamp),
+		projectStamps:   make(map[string]map[string]dirStamp),
 		injectedProject: make(map[string][]Skill),
 	}
 }

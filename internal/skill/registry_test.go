@@ -967,3 +967,91 @@ func TestAllSkipped_ScopesToTheRequestedProject(t *testing.T) {
 	assert.Contains(t, a[0].Path, projA)
 	assert.NotContains(t, a[0].Path, projB)
 }
+
+// A project repo's checkout lives under its own root so the same URL can be
+// configured globally and per project without the two checkouts colliding.
+func TestRepoDirFor_ScopesProjectCheckouts(t *testing.T) {
+	orig := model.DataDir
+	model.DataDir = t.TempDir()
+	t.Cleanup(func() { model.DataDir = orig })
+
+	global := RepoDirFor(model.SkillRepo{Slug: "team-1234"})
+	assert.Equal(t, filepath.Join(model.DataDir, "skills", "team-1234"), global)
+
+	project := RepoDirFor(model.SkillRepo{Slug: "team-1234", ProjectID: 7})
+	assert.Equal(t, filepath.Join(model.DataDir, "skills", "projects", "7", "team-1234"), project)
+	assert.NotEqual(t, global, project, "the same slug in two scopes must not share a checkout")
+
+	assert.Equal(t, "", RepoDirFor(model.SkillRepo{Slug: "../escape", ProjectID: 7}),
+		"a slug that is not one path segment is still rejected for project repos")
+}
+
+// stubProjectIDs installs a path→id resolver for the duration of a test.
+func stubProjectIDs(t *testing.T, byPath map[string]int64) {
+	t.Helper()
+	SetProjectIDResolver(func(path string) (int64, bool) {
+		id, ok := byPath[path]
+		return id, ok
+	})
+	t.Cleanup(func() { SetProjectIDResolver(nil) })
+}
+
+// TestAllForProject_ProjectRepoIsScoped pins the core of the feature: a repo
+// scoped to one project is listed for that project only — never in the global
+// view, never for another project.
+func TestAllForProject_ProjectRepoIsScoped(t *testing.T) {
+	_, _, reg := setupRegistry(t)
+
+	projA := t.TempDir()
+	projB := t.TempDir()
+	stubProjectIDs(t, map[string]int64{projA: 11, projB: 22})
+
+	repo := model.SkillRepo{URL: "https://example.invalid/skills.git", Slug: "proj-repo", ProjectID: 11}
+	model.ConfigInstance.Skills.Repos = []model.SkillRepo{repo}
+	writeSkill(t, RepoDirFor(repo), "alpha", "---\nname: alpha\ndescription: Alpha\n---\nBody")
+	reg.ScanAll()
+
+	names := func(skills []Skill) []string {
+		out := make([]string, 0, len(skills))
+		for _, s := range skills {
+			out = append(out, s.Name)
+		}
+		return out
+	}
+
+	assert.Contains(t, names(reg.AllForProject(projA)), "alpha",
+		"the owning project must see its own repo's skills")
+	assert.NotContains(t, names(reg.AllForProject(projB)), "alpha",
+		"another project must never see it")
+	assert.NotContains(t, names(reg.All()), "alpha",
+		"the global listing must not include project-scoped repos")
+	assert.NotContains(t, names(reg.AllForProject("")), "alpha")
+}
+
+// TestInjectedForProject_ProjectRepoIgnoresAutoInject pins the gating: a repo
+// the user configured for a project is an explicit act, so it is injected even
+// when working-tree project skills are switched off.
+func TestInjectedForProject_ProjectRepoIgnoresAutoInject(t *testing.T) {
+	_, _, reg := setupRegistry(t)
+	model.ConfigInstance.Skills.ProjectAutoInject = false
+
+	proj := t.TempDir()
+	stubProjectIDs(t, map[string]int64{proj: 11})
+
+	// A working-tree skill (gated) and a project-repo skill (not gated).
+	writeSkill(t, filepath.Join(proj, ".agents", "skills"), "from-tree",
+		"---\nname: from-tree\ndescription: Tree\n---\nBody")
+	repo := model.SkillRepo{URL: "https://example.invalid/skills.git", Slug: "proj-repo", ProjectID: 11}
+	model.ConfigInstance.Skills.Repos = []model.SkillRepo{repo}
+	writeSkill(t, RepoDirFor(repo), "from-repo", "---\nname: from-repo\ndescription: Repo\n---\nBody")
+	reg.ScanAll()
+
+	injected := reg.InjectedForProject("me", proj)
+	names := make([]string, 0, len(injected))
+	for _, s := range injected {
+		names = append(names, s.Name)
+	}
+	assert.Contains(t, names, "from-repo", "an explicitly configured repo is injected")
+	assert.NotContains(t, names, "from-tree",
+		"working-tree skills stay opt-in while project_auto_inject is off")
+}

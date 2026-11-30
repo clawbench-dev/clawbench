@@ -2,6 +2,7 @@ package skill
 
 import (
 	"log/slog"
+	"strconv"
 	"sync"
 	"time"
 
@@ -35,6 +36,11 @@ var (
 	syncDone    chan struct{}
 	syncRunning bool
 	syncResult  SyncResult
+	// syncScopeKey identifies the scope of the pass currently in flight ("" when
+	// none). A caller asking for the SAME scope joins it; a caller asking for a
+	// different one waits for it to finish and then runs its own pass, because
+	// the in-flight result covers a different set of repositories.
+	syncScopeKey string
 )
 
 // StartGitSyncWorker starts the background skill sync loop. It performs an
@@ -56,7 +62,7 @@ func StartGitSyncWorker() {
 		// Initial scan makes the current directories visible immediately,
 		// before any network work.
 		Global().ScanAll()
-		syncNow()
+		syncNow(syncScope{All: true})
 		runSyncLoop(cancel)
 	}()
 }
@@ -91,7 +97,7 @@ func runSyncLoop(cancel <-chan struct{}) {
 		case <-cancel:
 			return
 		case <-time.After(time.Duration(hours) * time.Hour):
-			syncNow()
+			syncNow(syncScope{All: true})
 		}
 	}
 }
@@ -115,23 +121,55 @@ func GitSyncRunning() bool {
 	return syncRunning
 }
 
-// TriggerGitSync runs a sync immediately and blocks until it finishes. When a
-// sync is already in flight it waits for that one rather than starting a second
-// concurrent pass (concurrent clones of the same repo would race on the
-// checkout directory).
-func TriggerGitSync() SyncResult {
-	syncMu.Lock()
-	if syncDone != nil {
-		done := syncDone
-		syncMu.Unlock()
-		<-done
-		syncMu.Lock()
-		res := syncResult
-		syncMu.Unlock()
-		return res
+// syncScope selects which repositories one pass touches.
+//
+//   - All: every repository, including ones scoped to any project. Only the
+//     background worker runs this.
+//   - ProjectID > 0: the global repositories plus that project's.
+//   - zero value: the global repositories only.
+//
+// The distinction matters for the settings page: its global card must not pull
+// — or report failures from — remotes that belong to some project.
+type syncScope struct {
+	ProjectID int64
+	All       bool
+}
+
+func (s syncScope) key() string {
+	switch {
+	case s.All:
+		return "all"
+	case s.ProjectID > 0:
+		return "p" + strconv.FormatInt(s.ProjectID, 10)
+	default:
+		return "global"
 	}
-	syncMu.Unlock()
-	return syncNow()
+}
+
+func (s syncScope) matches(repo model.SkillRepo) bool {
+	switch {
+	case s.All:
+		return true
+	case s.ProjectID > 0:
+		return repo.ProjectID == 0 || repo.ProjectID == s.ProjectID
+	default:
+		return repo.ProjectID == 0
+	}
+}
+
+// TriggerGitSync runs a FULL sync (every repo, every project) immediately and
+// blocks until it finishes.
+// When a pass of the same scope is already in flight it waits for that one
+// rather than starting a second concurrent pass (concurrent clones of the same
+// repo would race on the checkout directory).
+func TriggerGitSync() SyncResult {
+	return syncNow(syncScope{All: true})
+}
+
+// TriggerGitSyncScoped syncs the global repositories plus the ones scoped to
+// projectID. A non-positive id syncs the global repositories only.
+func TriggerGitSyncScoped(projectID int64) SyncResult {
+	return syncNow(syncScope{ProjectID: projectID})
 }
 
 // RescanFilesystem invalidates the injection cache and rescans every source
@@ -149,52 +187,62 @@ func RescanFilesystem() int {
 }
 
 // syncNow performs one sync pass and returns its result.
-func syncNow() SyncResult {
-	syncMu.Lock()
-	if syncDone != nil {
-		// Another pass is running; join it.
-		done := syncDone
-		syncMu.Unlock()
-		<-done
+func syncNow(scope syncScope) SyncResult {
+	for {
 		syncMu.Lock()
-		res := syncResult
+		if syncDone != nil {
+			done := syncDone
+			sameScope := syncScopeKey == scope.key()
+			syncMu.Unlock()
+			<-done
+			if sameScope {
+				syncMu.Lock()
+				res := syncResult
+				syncMu.Unlock()
+				return res
+			}
+			// A pass over a different set of repos just finished; run ours so
+			// its result actually covers what the caller asked for.
+			continue
+		}
+		done := make(chan struct{})
+		syncDone = done
+		syncScopeKey = scope.key()
 		syncMu.Unlock()
-		return res
+
+		result := doSync(scope)
+
+		syncMu.Lock()
+		syncResult = result
+		syncDone = nil
+		syncScopeKey = ""
+		close(done)
+		syncMu.Unlock()
+
+		return result
 	}
-	done := make(chan struct{})
-	syncDone = done
-	syncMu.Unlock()
-
-	result := doSync()
-
-	syncMu.Lock()
-	syncResult = result
-	syncDone = nil
-	close(done)
-	syncMu.Unlock()
-
-	return result
 }
 
-// doSync clones or pulls every configured repo, then rescans all sources.
-func doSync() SyncResult {
+// doSync clones or pulls every repo in scope, then rescans all sources.
+func doSync(scope syncScope) SyncResult {
 	res := SyncResult{Errors: make(map[string]string)}
 
 	repos := model.ConfigInstance.Skills.Repos
 	for i := range repos {
 		repo := repos[i]
-		if repo.URL == "" {
+		if repo.URL == "" || !scope.matches(repo) {
 			continue
 		}
 		if _, err := EnsureRepo(repo); err != nil {
-			slog.Warn("skill sync: repo failed", "url", repo.URL, "slug", repo.Slug, "error", err)
-			res.Errors[repo.Slug] = err.Error()
+			slog.Warn("skill sync: repo failed", "url", repo.URL, "slug", repo.Slug,
+				"project_id", repo.ProjectID, "error", err)
+			res.Errors[repoSyncKey(repo)] = err.Error()
 		}
 	}
 
 	Global().ScanAll()
 	res.SkillCount = len(Global().All())
-	recordSyncResult(res)
+	recordSyncResult(res, scope)
 	return res
 }
 
@@ -202,15 +250,20 @@ func doSync() SyncResult {
 // "last synced" / "last error" across restarts. The in-memory config is the
 // source of truth; persistence is best-effort (a read-only config.yaml must not
 // break syncing).
-func recordSyncResult(res SyncResult) {
+func recordSyncResult(res SyncResult, scope syncScope) {
 	model.ConfigInstance.Skills.LastSyncAt = time.Now().Unix()
 	model.ConfigInstance.Skills.LastError = firstError(res.Errors)
 	// Per-repo errors are cleared each pass so a stale message cannot outlive
-	// its fix.
+	// its fix — but only for repos the pass actually touched: a global-only
+	// sync must not wipe a project repo's error it never retried.
 	for i := range model.ConfigInstance.Skills.Repos {
-		model.ConfigInstance.Skills.Repos[i].LastError = ""
-		if msg, ok := res.Errors[model.ConfigInstance.Skills.Repos[i].Slug]; ok {
-			model.ConfigInstance.Skills.Repos[i].LastError = msg
+		repo := &model.ConfigInstance.Skills.Repos[i]
+		if !scope.matches(*repo) {
+			continue
+		}
+		repo.LastError = ""
+		if msg, ok := res.Errors[repoSyncKey(*repo)]; ok {
+			repo.LastError = msg
 		}
 	}
 	if persistSyncStateFn != nil {
@@ -218,6 +271,16 @@ func recordSyncResult(res SyncResult) {
 			slog.Warn("skill sync: persisting sync state failed", "error", err)
 		}
 	}
+}
+
+// repoSyncKey identifies a repository in SyncResult.Errors. The same slug can
+// exist in two scopes — the same URL added globally and for one project — and
+// their checkouts are different directories, so the key must carry the scope.
+func repoSyncKey(repo model.SkillRepo) string {
+	if repo.ProjectID > 0 {
+		return "p" + strconv.FormatInt(repo.ProjectID, 10) + "/" + repo.Slug
+	}
+	return repo.Slug
 }
 
 // firstError returns any one error message, or "" when the map is empty. Map
@@ -241,4 +304,5 @@ func ResetSyncForTest() {
 	syncDone = nil
 	syncRunning = false
 	syncResult = SyncResult{}
+	syncScopeKey = ""
 }

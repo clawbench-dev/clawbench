@@ -30,7 +30,7 @@ const maxRepoBytes = 5 << 30 // 5 GiB
 // A failed pull leaves the previous checkout untouched, so the last good
 // revision keeps serving.
 func EnsureRepo(repo model.SkillRepo) (string, error) {
-	dir := RepoDir(repo.Slug)
+	dir := RepoDirFor(repo)
 	if dir == "" {
 		return "", fmt.Errorf("skill: repo has no usable slug (url=%q)", repo.URL)
 	}
@@ -43,7 +43,10 @@ func EnsureRepo(repo model.SkillRepo) (string, error) {
 // cloneRepo clones into a sibling temp directory and renames it into place, so
 // a failed or partial clone never appears as a valid checkout.
 func cloneRepo(repo model.SkillRepo, dir string) error {
-	root := filepath.Join(model.DataDir, "skills")
+	// Stage the clone next to its destination so the final rename stays within
+	// one directory tree (a project checkout lives under skills/projects/<id>/,
+	// not directly under the skills root).
+	root := filepath.Dir(dir)
 	if err := os.MkdirAll(root, 0o755); err != nil {
 		return fmt.Errorf("skill: create skills root: %w", err)
 	}
@@ -91,7 +94,7 @@ func cloneRepo(repo model.SkillRepo, dir string) error {
 // runs after a successful fetch, so a network failure cannot corrupt the
 // working tree.
 func PullRepo(repo model.SkillRepo) error {
-	dir := RepoDir(repo.Slug)
+	dir := RepoDirFor(repo)
 	if dir == "" {
 		return fmt.Errorf("skill: repo has no usable slug (url=%q)", repo.URL)
 	}

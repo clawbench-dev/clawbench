@@ -62,7 +62,7 @@ func TestDoSync_NoReposScansAndRecords(t *testing.T) {
 
 	model.ConfigInstance.Skills.Dirs = []string{userDir}
 
-	res := doSync()
+	res := doSync(syncScope{})
 	assert.Empty(t, res.Errors)
 	assert.GreaterOrEqual(t, res.SkillCount, 1)
 	assert.NotZero(t, model.ConfigInstance.Skills.LastSyncAt)
@@ -79,7 +79,7 @@ func TestDoSync_PerRepoErrorIsRecorded(t *testing.T) {
 		{URL: "file:///nonexistent/repo.git", Slug: "broken-repo"},
 	}
 
-	res := doSync()
+	res := doSync(syncScope{})
 	require.Contains(t, res.Errors, "broken-repo")
 	assert.NotEmpty(t, model.ConfigInstance.Skills.LastError)
 	require.Len(t, model.ConfigInstance.Skills.Repos, 1)
@@ -121,7 +121,7 @@ func TestRecordSyncResult_ClearsStalePerRepoError(t *testing.T) {
 		{URL: "https://example.invalid/skills.git", Slug: "ok-repo", LastError: "old failure"},
 	}
 
-	recordSyncResult(SyncResult{Errors: map[string]string{}})
+	recordSyncResult(SyncResult{Errors: map[string]string{}}, syncScope{})
 
 	assert.Empty(t, model.ConfigInstance.Skills.Repos[0].LastError,
 		"a clean pass must clear the repo's previous error")
@@ -140,7 +140,7 @@ func TestRecordSyncResult_InvokesPersistCallback(t *testing.T) {
 		return nil
 	}
 
-	recordSyncResult(SyncResult{SkillCount: 7})
+	recordSyncResult(SyncResult{SkillCount: 7}, syncScope{})
 
 	assert.Equal(t, 7, captured.SkillCount)
 }
@@ -156,6 +156,9 @@ func TestSyncNow_JoinsInFlightPass(t *testing.T) {
 	syncMu.Lock()
 	done := make(chan struct{})
 	syncDone = done
+	// The simulated pass is a full one; the scope key must match or the caller
+	// would (correctly) wait for it and then run its own pass.
+	syncScopeKey = syncScope{All: true}.key()
 	syncResult = SyncResult{SkillCount: 42}
 	syncMu.Unlock()
 
@@ -324,7 +327,7 @@ func TestSetPersistSyncStateFn_WiresCallback(t *testing.T) {
 		called = true
 		return nil
 	})
-	recordSyncResult(SyncResult{})
+	recordSyncResult(SyncResult{}, syncScope{})
 	assert.True(t, called, "the wired callback must be invoked by recordSyncResult")
 }
 
@@ -336,7 +339,7 @@ func TestRecordSyncResult_PersistErrorIsNonFatal(t *testing.T) {
 
 	persistSyncStateFn = func(SyncResult) error { return errors.New("read-only config") }
 
-	assert.NotPanics(t, func() { recordSyncResult(SyncResult{SkillCount: 3}) })
+	assert.NotPanics(t, func() { recordSyncResult(SyncResult{SkillCount: 3}, syncScope{}) })
 	assert.NotZero(t, model.ConfigInstance.Skills.LastSyncAt,
 		"the in-memory state must still be updated")
 }
@@ -350,7 +353,52 @@ func TestDoSync_SkipsRepoWithoutURL(t *testing.T) {
 		{URL: "", Slug: "no-url"},
 	}
 
-	res := doSync()
+	res := doSync(syncScope{})
 	assert.Empty(t, res.Errors, "an empty URL is skipped, not recorded as an error")
 	assert.Empty(t, model.ConfigInstance.Skills.Repos[0].LastError)
+}
+
+// TestDoSync_ScopeFiltersRepos pins the per-project sync boundary: a project
+// pass pulls the global repos plus its own, and a global pass never touches
+// another project's remotes (so its failures cannot leak into that card).
+func TestDoSync_ScopeFiltersRepos(t *testing.T) {
+	setupWorkerEnv(t)
+
+	model.ConfigInstance.Skills.Repos = []model.SkillRepo{
+		{URL: "file:///nonexistent/global.git", Slug: "global-repo"},
+		{URL: "file:///nonexistent/mine.git", Slug: "mine-repo", ProjectID: 11},
+		{URL: "file:///nonexistent/theirs.git", Slug: "theirs-repo", ProjectID: 22},
+	}
+
+	globalRes := doSync(syncScope{})
+	assert.Contains(t, globalRes.Errors, "global-repo")
+	assert.NotContains(t, globalRes.Errors, "p11/mine-repo",
+		"a global sync must not pull a project's repo")
+	assert.NotContains(t, globalRes.Errors, "p22/theirs-repo")
+
+	projectRes := doSync(syncScope{ProjectID: 11})
+	assert.Contains(t, projectRes.Errors, "global-repo",
+		"a project sync also refreshes the shared repos")
+	assert.Contains(t, projectRes.Errors, "p11/mine-repo")
+	assert.NotContains(t, projectRes.Errors, "p22/theirs-repo",
+		"another project's repo must not be pulled")
+}
+
+// TestRecordSyncResult_KeepsOutOfScopeErrors pins that a pass only rewrites
+// the error state of the repos it actually tried: a global sync must not erase
+// a project repo's failure it never retried.
+func TestRecordSyncResult_KeepsOutOfScopeErrors(t *testing.T) {
+	setupWorkerEnv(t)
+
+	model.ConfigInstance.Skills.Repos = []model.SkillRepo{
+		{URL: "https://example.invalid/g.git", Slug: "g", LastError: "old global"},
+		{URL: "https://example.invalid/p.git", Slug: "p", ProjectID: 11, LastError: "old project"},
+	}
+
+	recordSyncResult(SyncResult{Errors: map[string]string{}}, syncScope{})
+
+	assert.Empty(t, model.ConfigInstance.Skills.Repos[0].LastError,
+		"a repo in scope has its stale error cleared by a clean pass")
+	assert.Equal(t, "old project", model.ConfigInstance.Skills.Repos[1].LastError,
+		"a repo outside the pass keeps its last error")
 }

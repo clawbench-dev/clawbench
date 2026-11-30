@@ -948,26 +948,37 @@ type configSkillRepo struct {
 }
 
 // buildConfigSkills renders the skills section of GET /api/config.
+//
+// Only GLOBAL repos are reported: /api/config is the project-independent
+// settings view, and a project's own repos are scoped by cookie through
+// GET /api/skills. Sending every project's repos here would show other
+// projects' configuration in the settings page.
 func buildConfigSkills(cfg model.Config) configSkills {
-	repos := make([]configSkillRepo, 0, len(cfg.Skills.Repos))
-	for _, r := range cfg.Skills.Repos {
-		repos = append(repos, configSkillRepo{
-			URL:       r.URL,
-			Slug:      r.Slug,
-			HasToken:  r.Token != "",
-			LastError: r.LastError,
-		})
-	}
 	return configSkills{
 		Enabled:           cfg.Skills.Enabled,
 		Dirs:              cfg.ResolveSkillsDirs(),
 		ProjectAutoInject: cfg.Skills.ProjectAutoInject,
 		Disabled:          cfg.Skills.Disabled,
 		RefreshHours:      cfg.Skills.RefreshHours,
-		Repos:             repos,
+		Repos:             buildConfigSkillRepos(cfg.GlobalSkillRepos()),
 		LastError:         cfg.Skills.LastError,
 		LastSyncAt:        cfg.Skills.LastSyncAt,
 	}
+}
+
+// buildConfigSkillRepos renders repos for the client. Tokens are never sent —
+// only whether one is stored.
+func buildConfigSkillRepos(repos []model.SkillRepo) []configSkillRepo {
+	out := make([]configSkillRepo, 0, len(repos))
+	for _, r := range repos {
+		out = append(out, configSkillRepo{
+			URL:       r.URL,
+			Slug:      r.Slug,
+			HasToken:  r.Token != "",
+			LastError: r.LastError,
+		})
+	}
+	return out
 }
 
 // configAppearance exposes the shared wallpaper resources to the settings panel.
@@ -1142,6 +1153,34 @@ func parseSkillNames(raw []any) []string {
 	return names
 }
 
+// mergeSkillReposIntoPatch rewrites the patch's skills.repos to the merged
+// in-memory list.
+//
+// writeConfigYAML writes only the keys present in the patch, so a global save
+// would otherwise persist the client's global-only array and drop every
+// project-scoped repo from config.yaml. The in-memory list is the truth after
+// applyConfigPatch; the file must agree with it.
+func mergeSkillReposIntoPatch(patch map[string]any) map[string]any {
+	skillsMap, ok := patch["skills"].(map[string]any)
+	if !ok {
+		return patch
+	}
+	if _, ok := skillsMap["repos"]; !ok {
+		return patch
+	}
+	out := make(map[string]any, len(patch))
+	for k, v := range patch {
+		out[k] = v
+	}
+	inner := make(map[string]any, len(skillsMap))
+	for k, v := range skillsMap {
+		inner[k] = v
+	}
+	inner["repos"] = skillReposPatch(model.ConfigInstance.Skills.Repos)
+	out["skills"] = inner
+	return out
+}
+
 // parseSkillRepos converts the PATCH payload's skills.repos array into typed
 // entries.
 //
@@ -1178,6 +1217,15 @@ func parseSkillRepos(raw []any) []model.SkillRepo {
 			}
 		}
 		repos = append(repos, model.SkillRepo{URL: u, Slug: slug, Token: token})
+	}
+	// This path owns the GLOBAL list only. Project-scoped repos are written
+	// through PUT /api/skills/project-repos, which knows the requesting
+	// project; dropping them here would silently turn every project repo into
+	// a global one the next time the settings page saves.
+	for _, r := range model.ConfigInstance.Skills.Repos {
+		if r.ProjectID > 0 {
+			repos = append(repos, r)
+		}
 	}
 	return repos
 }
@@ -1877,6 +1925,10 @@ func serveConfigPatch(w http.ResponseWriter, r *http.Request) {
 	// configured. Merge it into the same atomic write.
 	writePatch = mergeGeneratedWebDAVPasswordIntoPatch(writePatch)
 	writePatch = mergeWebDAVAutoFlagIntoPatch(writePatch)
+	// Same shape again, for scope: applyConfigPatch keeps the project-scoped
+	// skill repos the client never sent, but the raw patch would write the
+	// client's global-only array to disk and erase them on the next restart.
+	writePatch = mergeSkillReposIntoPatch(writePatch)
 
 	if err := writeConfigYAML(writePatch); err != nil {
 		// Rollback memory state — disk write failed

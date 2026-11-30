@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -14,7 +15,9 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"clawbench/internal/model"
+	"clawbench/internal/service"
 	"clawbench/internal/skill"
+	"clawbench/internal/store"
 )
 
 // isolateSkillGlobals saves the process-global state the skill endpoints read
@@ -824,4 +827,261 @@ func TestServeConfig_Patch_SkillsRejectsEmptyDisabled(t *testing.T) {
 	withAuthCookie(req, model.SessionToken)
 	w := callHandler(ServeConfig, req)
 	assert.Equal(t, http.StatusBadRequest, w.Code)
+}
+
+// setupSkillRepoDB gives the test an in-memory projects table, which is what
+// scopes a project repo to a stable id.
+func setupSkillRepoDB(t *testing.T) {
+	t.Helper()
+	db, err := service.InitInMemoryDB()
+	require.NoError(t, err)
+	cleanup := store.SetDBForTest(db, db)
+	t.Cleanup(cleanup)
+}
+
+// A project repo is reported under project_repos for its own project only; the
+// global list stays global and another project's repos never leak in.
+func TestServeSkills_ProjectReposScoped(t *testing.T) {
+	setupSkillsEnv(t)
+	setupSkillRepoDB(t)
+
+	projA := t.TempDir()
+	projB := t.TempDir()
+	idA, err := store.ProjectIDForPath(projA)
+	require.NoError(t, err)
+	idB, err := store.ProjectIDForPath(projB)
+	require.NoError(t, err)
+
+	model.ConfigInstance.Skills.Repos = []model.SkillRepo{
+		{URL: "https://example.invalid/global.git", Slug: "global-repo"},
+		{URL: "https://example.invalid/a.git", Slug: "a-repo", ProjectID: idA},
+		{URL: "https://example.invalid/b.git", Slug: "b-repo", ProjectID: idB},
+	}
+
+	req := httptest.NewRequest(http.MethodGet, "/api/skills", http.NoBody)
+	withAuthCookie(req, model.SessionToken)
+	withProjectCookie(req, projA)
+	w := callHandler(ServeSkills, req)
+	require.Equal(t, http.StatusOK, w.Code)
+
+	var resp skillsListResponse
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
+	assert.Equal(t, idA, resp.ProjectID)
+	require.Len(t, resp.Repos, 1, "the global list holds global repos only")
+	assert.Equal(t, "global-repo", resp.Repos[0].Slug)
+	require.Len(t, resp.ProjectRepos, 1, "only the requesting project's repos are reported")
+	assert.Equal(t, "a-repo", resp.ProjectRepos[0].Slug)
+}
+
+// PUT replaces the requesting project's list wholesale while keeping the global
+// list and every other project's repos byte for byte.
+func TestServeSkillsProjectRepos_ReplacesOnlyThisProject(t *testing.T) {
+	setupSkillsEnv(t)
+	setupSkillRepoDB(t)
+
+	projA := t.TempDir()
+	projB := t.TempDir()
+	idA, err := store.ProjectIDForPath(projA)
+	require.NoError(t, err)
+	idB, err := store.ProjectIDForPath(projB)
+	require.NoError(t, err)
+
+	model.ConfigInstance.Skills.Repos = []model.SkillRepo{
+		{URL: "https://example.invalid/global.git", Slug: "global-repo"},
+		{URL: "https://example.invalid/a0.git", Slug: "a0", ProjectID: idA},
+		{URL: "https://example.invalid/a1.git", Slug: "a1", ProjectID: idA, Token: "keep-me"},
+		{URL: "https://example.invalid/b1.git", Slug: "b1", ProjectID: idB},
+	}
+
+	// a0 is dropped from the payload, a1 is kept without a token (must inherit),
+	// a2 is new.
+	body := `{"repos":[{"url":"https://example.invalid/a1.git"},{"url":"https://example.invalid/a2.git"}]}`
+	req := httptest.NewRequest(http.MethodPut, "/api/skills/project-repos", strings.NewReader(body))
+	withAuthCookie(req, model.SessionToken)
+	withProjectCookie(req, projA)
+	w := callHandler(ServeSkillsProjectRepos, req)
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+
+	// Slugs are derived from the URL when the client omits them, so match on URL.
+	byURL := map[string]model.SkillRepo{}
+	for _, r := range model.ConfigInstance.Skills.Repos {
+		byURL[r.URL] = r
+	}
+	require.Contains(t, byURL, "https://example.invalid/global.git", "global repos are untouched")
+	assert.Equal(t, int64(0), byURL["https://example.invalid/global.git"].ProjectID)
+	require.Contains(t, byURL, "https://example.invalid/b1.git", "another project's repos are untouched")
+	assert.Equal(t, idB, byURL["https://example.invalid/b1.git"].ProjectID)
+	assert.NotContains(t, byURL, "https://example.invalid/a0.git", "a repo removed from this project is gone")
+	require.Contains(t, byURL, "https://example.invalid/a1.git")
+	assert.Equal(t, "keep-me", byURL["https://example.invalid/a1.git"].Token,
+		"an entry without a token inherits the stored one for the same URL")
+	require.Contains(t, byURL, "https://example.invalid/a2.git")
+	assert.Equal(t, idA, byURL["https://example.invalid/a2.git"].ProjectID,
+		"the new entry is scoped to the project")
+
+	// The scope must survive the config write, or the next sync would turn
+	// every project repo into a global one.
+	data, err := os.ReadFile(filepath.Join(model.DataDir, "config", "config.yaml"))
+	require.NoError(t, err)
+	assert.Contains(t, string(data), "project_id")
+}
+
+// Without a project there is nothing to scope to: the endpoint refuses.
+func TestServeSkillsProjectRepos_RequiresProject(t *testing.T) {
+	setupSkillsEnv(t)
+	setupSkillRepoDB(t)
+
+	req := httptest.NewRequest(http.MethodPut, "/api/skills/project-repos", strings.NewReader(`{"repos":[]}`))
+	withAuthCookie(req, model.SessionToken)
+	w := callHandler(ServeSkillsProjectRepos, req)
+	assert.GreaterOrEqual(t, w.Code, http.StatusBadRequest)
+	assert.Empty(t, model.ConfigInstance.Skills.Repos)
+}
+
+// The global settings path owns only the global list: saving it must not
+// unscoped the project repos it never saw.
+func TestParseSkillRepos_KeepsProjectEntries(t *testing.T) {
+	orig := model.ConfigInstance
+	t.Cleanup(func() { model.ConfigInstance = orig })
+	model.ConfigInstance.Skills.Repos = []model.SkillRepo{
+		{URL: "https://example.invalid/g.git", Slug: "g"},
+		{URL: "https://example.invalid/p.git", Slug: "p", ProjectID: 5, Token: "tok"},
+	}
+
+	got := parseSkillRepos([]any{map[string]any{"url": "https://example.invalid/g2.git"}})
+	require.Len(t, got, 2)
+	assert.Equal(t, "https://example.invalid/g2.git", got[0].URL)
+	assert.Equal(t, int64(0), got[0].ProjectID)
+	assert.Equal(t, "p", got[1].Slug)
+	assert.Equal(t, int64(5), got[1].ProjectID)
+	assert.Equal(t, "tok", got[1].Token)
+}
+
+// The config write must persist the MERGED repo list, not the client's
+// global-only payload — otherwise a global save erases every project repo from
+// config.yaml and they vanish on the next restart.
+func TestMergeSkillReposIntoPatch_KeepsProjectEntries(t *testing.T) {
+	orig := model.ConfigInstance
+	t.Cleanup(func() { model.ConfigInstance = orig })
+	model.ConfigInstance.Skills.Repos = []model.SkillRepo{
+		{URL: "https://example.invalid/g.git", Slug: "g"},
+		{URL: "https://example.invalid/p.git", Slug: "p", ProjectID: 5},
+	}
+
+	patch := map[string]any{
+		"skills": map[string]any{
+			"repos": []any{map[string]any{"url": "https://example.invalid/g.git"}},
+		},
+	}
+	merged := mergeSkillReposIntoPatch(patch)
+
+	skillsMap, ok := merged["skills"].(map[string]any)
+	require.True(t, ok)
+	entries, ok := skillsMap["repos"].([]any)
+	require.True(t, ok)
+	require.Len(t, entries, 2, "the project repo must survive the global write")
+	last, ok := entries[1].(map[string]any)
+	require.True(t, ok)
+	assert.Equal(t, int64(5), last["project_id"])
+}
+
+// A malformed URL must not reach `git clone`: the project endpoint applies the
+// same rule as the global list.
+func TestServeSkillsProjectRepos_RejectsInvalidURL(t *testing.T) {
+	setupSkillsEnv(t)
+	setupSkillRepoDB(t)
+
+	proj := t.TempDir()
+	_, err := store.ProjectIDForPath(proj)
+	require.NoError(t, err)
+
+	body := `{"repos":[{"url":"not a url"}]}`
+	req := httptest.NewRequest(http.MethodPut, "/api/skills/project-repos", strings.NewReader(body))
+	withAuthCookie(req, model.SessionToken)
+	withProjectCookie(req, proj)
+	w := callHandler(ServeSkillsProjectRepos, req)
+
+	assert.Equal(t, http.StatusBadRequest, w.Code)
+	assert.Empty(t, model.ConfigInstance.Skills.Repos, "nothing is persisted")
+}
+
+// The refresh endpoint defaults to the GLOBAL repos: the settings page's global
+// card must not pull — or report failures from — a repo that belongs to some
+// project. `scope=project` opts the requesting project's list in on top.
+func TestServeSkillsRefresh_DefaultScopeSkipsProjectRepos(t *testing.T) {
+	setupSkillsEnv(t)
+	setupSkillRepoDB(t)
+
+	projA := t.TempDir()
+	idA, err := store.ProjectIDForPath(projA)
+	require.NoError(t, err)
+	model.ConfigInstance.Skills.Repos = []model.SkillRepo{
+		{URL: "file:///nonexistent/global.git", Slug: "global-repo"},
+		{URL: "file:///nonexistent/a.git", Slug: "a-repo", ProjectID: idA},
+	}
+
+	req := httptest.NewRequest(http.MethodPost, "/api/skills/refresh", http.NoBody)
+	withAuthCookie(req, model.SessionToken)
+	withProjectCookie(req, projA)
+	w := callHandler(ServeSkillsRefresh, req)
+
+	require.Equal(t, http.StatusOK, w.Code)
+	var resp skillsRefreshResponse
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
+	assert.Contains(t, resp.Errors, "global-repo")
+	assert.NotContains(t, resp.Errors, repoSyncKeyForTest(idA, "a-repo"),
+		"a default refresh must not touch a project's repo")
+}
+
+// `scope=project` adds the requesting project's repos to the pass — and only
+// that project's, so another project's failures cannot show up in this card.
+func TestServeSkillsRefresh_ProjectScopeSyncsThatProjectOnly(t *testing.T) {
+	setupSkillsEnv(t)
+	setupSkillRepoDB(t)
+
+	projA := t.TempDir()
+	projB := t.TempDir()
+	idA, err := store.ProjectIDForPath(projA)
+	require.NoError(t, err)
+	idB, err := store.ProjectIDForPath(projB)
+	require.NoError(t, err)
+	model.ConfigInstance.Skills.Repos = []model.SkillRepo{
+		{URL: "file:///nonexistent/global.git", Slug: "global-repo"},
+		{URL: "file:///nonexistent/a.git", Slug: "a-repo", ProjectID: idA},
+		{URL: "file:///nonexistent/b.git", Slug: "b-repo", ProjectID: idB},
+	}
+
+	req := httptest.NewRequest(http.MethodPost, "/api/skills/refresh?scope=project", http.NoBody)
+	withAuthCookie(req, model.SessionToken)
+	withProjectCookie(req, projA)
+	w := callHandler(ServeSkillsRefresh, req)
+
+	require.Equal(t, http.StatusOK, w.Code)
+	var resp skillsRefreshResponse
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
+	assert.Contains(t, resp.Errors, "global-repo",
+		"a project pass also refreshes the shared repos")
+	assert.Contains(t, resp.Errors, repoSyncKeyForTest(idA, "a-repo"))
+	assert.NotContains(t, resp.Errors, repoSyncKeyForTest(idB, "b-repo"),
+		"another project's repo must not be pulled")
+}
+
+// Without a project there is nothing to scope to; the endpoint must refuse
+// rather than silently falling back to the global list.
+func TestServeSkillsRefresh_ProjectScopeRequiresProject(t *testing.T) {
+	setupSkillsEnv(t)
+	setupSkillRepoDB(t)
+
+	req := httptest.NewRequest(http.MethodPost, "/api/skills/refresh?scope=project", http.NoBody)
+	withAuthCookie(req, model.SessionToken)
+	w := callHandler(ServeSkillsRefresh, req)
+
+	assert.Equal(t, http.StatusForbidden, w.Code)
+}
+
+// repoSyncKeyForTest mirrors the worker's error key for a project repo. The
+// format is part of the API surface (per-repo errors are keyed by scope+slug),
+// so the test spells it out instead of importing the unexported helper.
+func repoSyncKeyForTest(projectID int64, slug string) string {
+	return "p" + strconv.FormatInt(projectID, 10) + "/" + slug
 }

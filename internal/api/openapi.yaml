@@ -6699,6 +6699,7 @@ paths:
                     description: 上次同步完成时间（Unix 秒）
                   repos:
                     type: array
+                    description: 全局 git 仓库（对所有项目生效）
                     items:
                       type: object
                       properties:
@@ -6706,11 +6707,34 @@ paths:
                           type: string
                         slug:
                           type: string
-                          description: 本地检出目录名（{DataDir}/skills/<slug>）
+                          description: 本地检出目录名（全局仓库为 {DataDir}/skills/<slug>）
                         has_token:
                           type: boolean
                         last_error:
                           type: string
+                  project_repos:
+                    type: array
+                    description: |
+                      只对**当前项目**生效的 git 仓库（检出在
+                      `{DataDir}/skills/projects/<项目 id>/<slug>`）。没有选择项目时为空数组。
+                      写入走 `PUT /api/skills/project-repos`，与全局 `repos` 互不影响。
+                    items:
+                      type: object
+                      properties:
+                        url:
+                          type: string
+                        slug:
+                          type: string
+                        has_token:
+                          type: boolean
+                        last_error:
+                          type: string
+                  project_id:
+                    type: integer
+                    description: 清单所属项目的 id；0（省略）表示没有选择项目或项目尚未登记
+                  project_path:
+                    type: string
+                    description: 清单所属项目的目录；与 `project_id` 同时出现
                   skills:
                     type: array
                     items:
@@ -6781,13 +6805,26 @@ paths:
       summary: 立即同步 git Skill 仓库
       operationId: skillsRefresh
       description: |
-        立即对全部已配置的 git 仓库执行 clone/pull，然后重新扫描所有来源。
+        立即对 git 仓库执行 clone/pull，然后重新扫描所有来源。
+
+        默认只同步**全局**仓库；`scope=project` 时再加上当前项目（Cookie 指定）的仓库。
+        全局卡片不该因为别的项目仓库拉取失败而报错，所以两个范围分开。
 
         单个仓库失败不会让请求失败：错误按仓库 slug 在 `errors` 中逐个返回，其余仓库
         照常同步（`ok` 为 `errors` 是否为空）。同步耗时较长时返回 202，表示已受理。
 
-        若已有同步在进行，本请求会等待该次同步完成，而不会并发启动第二次（并发 clone
-        同一目录会互相破坏检出）。
+        若已有同范围的同步在进行，本请求会等待该次同步完成，而不会并发启动第二次（并发
+        clone 同一目录会互相破坏检出）。
+      parameters:
+        - name: scope
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [project]
+          description: |
+            `project` 表示同时同步当前项目（Cookie 指定）的仓库；省略时只同步全局仓库。
+            指定 `project` 但没有项目 Cookie 时返回 403。
       responses:
         "200":
           description: 同步结果
@@ -6806,6 +6843,70 @@ paths:
                       type: string
         "202":
           description: 同步耗时较长，已受理
+
+  /api/skills/project-repos:
+    put:
+      tags: [Skills]
+      summary: 替换当前项目的 git Skill 仓库列表
+      operationId: skillsProjectReposPut
+      description: |
+        用请求体里的列表整体替换**当前项目**（由项目 Cookie 指定）的仓库列表。
+
+        作用域来自 Cookie 而不是请求体，所以整体替换是安全的：只能改写本项目那一段，
+        全局仓库与其他项目的仓库原样保留。全局列表仍走 `PATCH /api/config` 的
+        `skills.repos`。
+
+        不联网：新增的仓库只是写入配置，前端随后调用
+        `POST /api/skills/refresh?scope=project` 完成 clone（与全局卡片一致的两步）。
+
+        仓库令牌只写不读：`token` 为空表示沿用同一项目里相同 URL 已存的令牌。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                repos:
+                  type: array
+                  items:
+                    type: object
+                    properties:
+                      url:
+                        type: string
+                      slug:
+                        type: string
+                        description: 省略时由 URL 推导
+                      token:
+                        type: string
+                        description: 只写；空值表示保留已存令牌
+      responses:
+        "200":
+          description: 写入后的本项目仓库列表
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                  repos:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        url:
+                          type: string
+                        slug:
+                          type: string
+                        has_token:
+                          type: boolean
+                        last_error:
+                          type: string
+        "400":
+          description: 请求体不合法
+        "403":
+          description: 没有选择项目
 
   /api/skills/rescan:
     post:
