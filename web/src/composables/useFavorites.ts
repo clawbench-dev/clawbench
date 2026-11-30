@@ -47,8 +47,7 @@ function addFavorite(path: string, type: FavoriteType): void {
   favorites.value = saveFavorites(next)
   // Confirmation lives here rather than at each call site: starring happens
   // from the row, the context menu and the dialog, and one of them would
-  // otherwise stay silent. Removal needs no toast — the row/star visibly
-  // changes.
+  // otherwise stay silent.
   useToast().show(i18n.global.t('file.favorite.added'), { icon: 'star', type: 'success', duration: 1500 })
 }
 
@@ -57,6 +56,9 @@ function removeFavorite(path: string): void {
   const next = favorites.value.filter(e => favoriteKey(e.path) !== key)
   if (next.length === favorites.value.length) return
   favorites.value = saveFavorites(next)
+  // Same rule as adding: one toast for every entry point. Removing something
+  // that was not bookmarked stays silent (nothing changed).
+  useToast().show(i18n.global.t('file.favorite.removed'), { icon: 'star', type: 'info', duration: 1500 })
 }
 
 export function useFavorites() {

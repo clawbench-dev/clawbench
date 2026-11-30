@@ -2499,6 +2499,7 @@ export default {
     favorite: {
       title: 'Favorites',
       added: 'Added to favorites',
+      removed: 'Removed from favorites',
       empty: 'No favorite folders or files yet',
       emptyHint: 'Bookmark folders and files you open often to reach them in one click',
       close: 'Close',

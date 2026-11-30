@@ -59,18 +59,28 @@ describe('useFavorites (shared state)', () => {
     expect(favorites.value).toEqual([{ path: 'docs', type: 'dir' }])
   })
 
-  it('confirms an add with a toast, and stays quiet on removal', () => {
+  it('confirms both adding and removing with a toast', () => {
     const { addFavorite, removeFavorite } = useFavorites()
     const toast = useToast()
     toast.dismiss()
 
     addFavorite('docs', 'dir')
     expect(toast.visible.value).toBe(true)
-    // Locale-dependent wording: assert it is the favorites message, not empty.
+    // Locale-dependent wording: assert it is a real message, not empty.
     expect(toast.message.value).not.toBe('')
+    const addedMessage = toast.message.value
 
     toast.dismiss()
     removeFavorite('docs')
+    expect(toast.visible.value).toBe(true)
+    expect(toast.message.value).not.toBe('')
+    expect(toast.message.value).not.toBe(addedMessage)
+  })
+
+  it('stays silent when removing something that is not bookmarked', () => {
+    const toast = useToast()
+    toast.dismiss()
+    useFavorites().removeFavorite('never-added')
     expect(toast.visible.value).toBe(false)
   })
 
