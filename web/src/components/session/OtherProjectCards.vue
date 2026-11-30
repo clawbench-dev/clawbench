@@ -87,6 +87,11 @@
           />
         </span>
         <span class="pcard-row-title">{{ session.title }}</span>
+        <!-- When the session was last touched, in the same relative form the
+             current project's rows use. A card can hold several unread rows;
+             without this the reader has to open each one to tell which was
+             touched most recently. Muted and small so it trails the title. -->
+        <span v-if="rowTime(session)" class="pcard-row-time">{{ rowTime(session) }}</span>
       </div>
     </div>
   </div>
@@ -116,6 +121,16 @@ const rootRef = ref(null)
 /** Tooltip for a card row's status slot. */
 function statusLabel(session) {
   return t(statusLabelKey(rowStatus(session)))
+}
+
+/**
+ * Relative last-activity label for a row, '' when there is no usable stamp.
+ * `formatRelativeTime` already maps the Go zero-value time and invalid input to
+ * '', so the slot is gated on ITS result rather than on the raw field — an
+ * empty span would still spend the row's gap and leave a hole before the edge.
+ */
+function rowTime(session) {
+  return formatRelativeTime(session.updatedAt)
 }
 
 // ── Expanding a project card in place ──────────────────────────────────────
@@ -246,6 +261,10 @@ watch(() => store.state.projectRoot, () => collapseProject())
      (the next card's top border), so a column of projects reads as one block
      rather than a pile of floating boxes. */
   gap: 0;
+  /* The card sits in a sidebar the user can drag between 220 and 480px, so the
+     room a row has is the CARD's width, not the viewport's. A media query
+     would fire on the wrong signal (a wide window with a narrow sidebar). */
+  container-type: inline-size;
 }
 
 /* One card per project, in a seamless stack: no outer border, only the top
@@ -412,6 +431,28 @@ watch(() => store.state.projectRoot, () => collapseProject())
   white-space: nowrap;
   font-size: var(--font-size-sm);
   color: var(--text-secondary, #495057);
+}
+
+/* Trails the title at a lower visual weight: the title and the status slot
+   still lead, the time is a footnote. `tabular-nums` keeps the digits from
+   re-shaping as the relative label changes ("3 分钟前" → "23 小时前"), so a
+   refreshed row does not twitch. */
+.pcard-row-time {
+  flex: 0 0 auto;
+  color: var(--text-hint, #8c959f);
+  font-size: var(--font-size-2xs);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* Below this width the title and the time fight for the same few pixels and
+   the title loses its tail. Drop the time first — it is the lesser fact — and
+   keep the row's single line intact. Threshold in rem so it follows the UI
+   scale (16rem = 240 design px at the default 15px root). */
+@container (max-width: 16rem) {
+  .pcard-row-time {
+    display: none;
+  }
 }
 
 .pcard-row-ring {
