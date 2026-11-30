@@ -43,6 +43,8 @@ function setup(options = {}) {
     clearTimeout,
     Error,
     String,
+    Object,
+    Blob,
   })
   return { client: fakeWindow.clawbench, posted, listeners }
 }
@@ -100,13 +102,37 @@ test('不在应用框架里时给出可读的错误，而不是挂 60 秒', asyn
   await assert.rejects(client.request('GET', 'api/self'), /not running inside the ClawBench app frame/)
 })
 
-test('injectChat 只推文字，不等待回应', () => {
+test('injectChat 只推内容，不等待回应', () => {
   const { client, posted } = setup()
 
-  client.injectChat('放进输入框的话')
+  client.injectChat('放进输入框的话', ['.clawbench/uploads/a.png', { path: '.clawbench/uploads/b.jpg' }])
 
   assert.equal(posted.length, 1)
   assert.equal(posted[0].__clawbenchHostApp, 'injectChat')
   assert.equal(posted[0].text, '放进输入框的话')
+  // 对象来自 VM 里另一个 realm，deepEqual 会因原型不同而失败，比 JSON 形态。
+  assert.deepEqual(JSON.parse(JSON.stringify(posted[0].files)), [
+    { path: '.clawbench/uploads/a.png' },
+    { path: '.clawbench/uploads/b.jpg' },
+  ])
+})
+
+test('upload 把图片交给父页面，路径走 _upload', async () => {
+  const { client, posted } = setup({ respond: okReply({ path: '.clawbench/uploads/x.png' }) })
+
+  const blob = new Blob([new Uint8Array([1, 2, 3])], { type: 'image/png' })
+  const result = await client.upload(blob, 'shot.png')
+
+  assert.equal(result.path, '.clawbench/uploads/x.png')
+  assert.equal(posted.length, 1)
+  assert.equal(posted[0].path, '_upload')
+  assert.equal(posted[0].method, 'POST')
+  assert.equal(posted[0].filename, 'shot.png')
+  assert.equal(posted[0].file, blob)
+})
+
+test('upload 拒绝非 Blob 参数', async () => {
+  const { client } = setup()
+  await assert.rejects(client.upload('not a file'), /expects a File or Blob/)
 })
 

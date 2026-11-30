@@ -2128,12 +2128,23 @@ function onTextareaBlur() {
 // to ensure textarea height stays in sync with content
 watch(inputText, () => nextTick(() => autoResizeTextarea()))
 
-// Drain text queued by other features (e.g. "analyze this issue/PR"). The
-// producer may run before this component is mounted, so the value is polled
-// reactively rather than delivered via an event.
+// Drain text and attachments queued by other features (e.g. "analyze this
+// issue/PR", an app referencing a screenshot). The producer may run before this
+// component is mounted, so the value is polled reactively rather than delivered
+// via an event.
+//
+// Attachments go through the same pending-send list as pasted files: the user
+// still sees the chips and presses send themselves. Paths are already validated
+// by the platform (inside `.clawbench/uploads/`), so there is nothing to upload
+// here.
 watch(pendingChatInputRef, () => {
   const pending = consumePendingChatInput()
-  if (pending) injectToInput(pending)
+  if (!pending) return
+  if (pending.text) injectToInput(pending.text)
+  if (pending.files.length > 0) {
+    const chatContext = useChatContext()
+    for (const path of pending.files) chatContext.addAttachedFile(path, false)
+  }
 }, { immediate: true })
 
 function onPaste(e) {

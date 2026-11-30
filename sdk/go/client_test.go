@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -260,5 +261,76 @@ func TestErrorFromNonJSONBody(t *testing.T) {
 	}
 	if appErr.Message == "" {
 		t.Fatal("non-JSON error bodies must still surface something readable")
+	}
+}
+
+func TestUploadImage_SendsMultipart(t *testing.T) {
+	var (
+		gotPath, gotToken, gotProject, gotName string
+		gotData                                []byte
+	)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotPath = r.URL.Path
+		gotToken = r.Header.Get(HeaderToken)
+		gotProject = r.Header.Get(HeaderProject)
+		if err := r.ParseMultipartForm(4 << 20); err != nil {
+			t.Errorf("parse multipart: %v", err)
+			return
+		}
+		f, hdr, err := r.FormFile("file")
+		if err != nil {
+			t.Errorf("form file: %v", err)
+			return
+		}
+		defer func() { _ = f.Close() }()
+		gotName = hdr.Filename
+		gotData, _ = io.ReadAll(f)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"path":".clawbench/uploads/abc.png","size":3,"deduped":false}`))
+	}))
+	t.Cleanup(srv.Close)
+
+	out, err := New(srv.URL, "tok", "/proj").UploadImage(context.Background(), "shot.png", []byte{1, 2, 3})
+	if err != nil {
+		t.Fatalf("UploadImage: %v", err)
+	}
+	if gotPath != "/api/apps/_upload" || gotToken != "tok" || gotProject != "/proj" {
+		t.Fatalf("request = %s token=%q project=%q", gotPath, gotToken, gotProject)
+	}
+	if gotName != "shot.png" || len(gotData) != 3 {
+		t.Fatalf("file = %q (%d bytes)", gotName, len(gotData))
+	}
+	if out.Path != ".clawbench/uploads/abc.png" || out.Deduped {
+		t.Fatalf("result = %+v", out)
+	}
+}
+
+func TestInjectChatWithFiles_WrapsPaths(t *testing.T) {
+	rec := &recorder{}
+	srv := newPlatform(t, rec)
+	if err := New(srv.URL, "tok", "").InjectChatWithFiles(context.Background(), "look", []string{
+		".clawbench/uploads/a.png",
+		"",
+		".clawbench/uploads/b.jpg",
+	}); err != nil {
+		t.Fatalf("InjectChatWithFiles: %v", err)
+	}
+	if rec.path != "/api/apps/_chat/inject" {
+		t.Fatalf("path %q", rec.path)
+	}
+	wrapped, ok := rec.body["payload"].(map[string]any)
+	if !ok {
+		t.Fatalf("body not wrapped: %v", rec.body)
+	}
+	if wrapped["text"] != "look" {
+		t.Fatalf("text = %v", wrapped["text"])
+	}
+	files, ok := wrapped["files"].([]any)
+	if !ok || len(files) != 2 {
+		t.Fatalf("files = %v", wrapped["files"])
+	}
+	first, _ := files[0].(map[string]any)
+	if first["path"] != ".clawbench/uploads/a.png" {
+		t.Fatalf("first file = %v", first)
 	}
 }

@@ -121,8 +121,11 @@ const (
 	// CapabilityScript 在应用 workspace 里跑一小段脚本（有超时与输出上限）。
 	// 只对带后台的应用有效：纯前端没有 workspace，没有可运行的地方。
 	CapabilityScript = "script.run"
-	// CapabilityChatInject 把一段文字放进聊天输入框（不发送）。
+	// CapabilityChatInject 把一段文字（可带图片）放进聊天输入框（不发送）。
 	CapabilityChatInject = "chat.inject"
+	// CapabilityFileUpload 把一张图片上传到项目的 `.clawbench/uploads/`，
+	// 拿回平台分配的相对路径。路径只能用于 `chat.inject` 的 files。
+	CapabilityFileUpload = "file.upload"
 	// CapabilityTaskWrite 让应用注册**只跑脚本**的定时任务。
 	//
 	// 它不能提交 AI 指令：定时任务在没人看着的时候触发，能调 AI 就等于替用户
@@ -140,6 +143,7 @@ var KnownCapabilities = []string{
 	CapabilityShare,
 	CapabilityScript,
 	CapabilityChatInject,
+	CapabilityFileUpload,
 	CapabilityTaskWrite,
 }
 

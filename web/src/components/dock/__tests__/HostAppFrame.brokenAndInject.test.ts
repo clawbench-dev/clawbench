@@ -160,7 +160,38 @@ describe('HostAppFrame chat.inject', () => {
       source: win,
     }))
 
-    expect(wrapper.emitted('inject-chat')?.[0]).toEqual(['放进输入框的话'])
+    expect(wrapper.emitted('inject-chat')?.[0]).toEqual([{ text: '放进输入框的话', files: [] }])
+    wrapper.unmount()
+  })
+
+  it('把附件路径一起转交出去（字符串与 {path} 两种形态都认）', () => {
+    const wrapper = mountFrame({})
+    const win = wrapper.find('iframe').element.contentWindow
+
+    window.dispatchEvent(new MessageEvent('message', {
+      data: {
+        __clawbenchHostApp: 'injectChat',
+        text: '',
+        files: [
+          `.clawbench/uploads/${'a'.repeat(64)}.png`,
+          { path: `.clawbench/uploads/${'b'.repeat(64)}.jpg` },
+          '',
+          7,
+          // 不在上传目录 / 不是图片 / 不是平台分配的哈希名：纯前端注入不经过
+          // 服务端，必须在这里挡掉。`image_1.png` 是用户粘贴上传的旧文件。
+          'secret.png',
+          '.clawbench/uploads/../../secret.png',
+          '.clawbench/uploads/a.svg',
+          '.clawbench/uploads/image_1.png',
+        ],
+      },
+      source: win,
+    }))
+
+    expect(wrapper.emitted('inject-chat')?.[0]).toEqual([{
+      text: '',
+      files: [`.clawbench/uploads/${'a'.repeat(64)}.png`, `.clawbench/uploads/${'b'.repeat(64)}.jpg`],
+    }])
     wrapper.unmount()
   })
 

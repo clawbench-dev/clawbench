@@ -1,7 +1,11 @@
 package app
 
 import (
+	"bytes"
 	"context"
+	"fmt"
+	"mime/multipart"
+	"net/http"
 	"time"
 )
 
@@ -86,7 +90,80 @@ func (c *Client) RunScript(ctx context.Context, script string, timeout time.Dura
 //
 // 发送是用户的动作；平台只负责把文字放到他面前。
 func (c *Client) InjectChat(ctx context.Context, text string) error {
-	return c.post(ctx, "/api/apps/_chat/inject", payload(map[string]string{"text": text}), nil)
+	return c.InjectChatWithFiles(ctx, text, nil)
+}
+
+// UploadedImage 是平台分配的一张上传图片。
+type UploadedImage struct {
+	// Path 是项目内的相对路径（.clawbench/uploads/<哈希>.<扩展名>），
+	// 只用于 InjectChatWithFiles。
+	Path string `json:"path"`
+	// Name 是上传时的原始文件名。
+	Name string `json:"name"`
+	// Size 是字节数。
+	Size int `json:"size"`
+	// Deduped 表示同样内容的文件此前已经传过，这次没有重新落盘。
+	Deduped bool `json:"deduped"`
+}
+
+// UploadImage 把一张图片传给平台（需要 file.upload 能力）。
+//
+// 平台按内容哈希命名，落到项目的 .clawbench/uploads/（与用户粘贴上传同一个
+// 目录），重复内容自动去重。只接受 PNG / JPEG / GIF / WebP，单张上限 2MB。
+// 返回的 Path 交给 InjectChatWithFiles 引用。
+func (c *Client) UploadImage(ctx context.Context, filename string, data []byte) (UploadedImage, error) {
+	var out UploadedImage
+	if c == nil || c.BaseURL == "" {
+		return out, fmt.Errorf("app: platform base URL is empty")
+	}
+
+	var buf bytes.Buffer
+	mw := multipart.NewWriter(&buf)
+	part, err := mw.CreateFormFile("file", filename)
+	if err != nil {
+		return out, fmt.Errorf("app: build upload: %w", err)
+	}
+	if _, err = part.Write(data); err != nil {
+		return out, fmt.Errorf("app: write upload: %w", err)
+	}
+	if err = mw.Close(); err != nil {
+		return out, fmt.Errorf("app: finish upload: %w", err)
+	}
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.BaseURL+"/api/apps/_upload", &buf)
+	if err != nil {
+		return out, fmt.Errorf("app: build request: %w", err)
+	}
+	req.Header.Set("Accept", "application/json")
+	req.Header.Set("Content-Type", mw.FormDataContentType())
+	if c.Token != "" {
+		req.Header.Set(HeaderToken, c.Token)
+	}
+	if c.Project != "" {
+		req.Header.Set(HeaderProject, c.Project)
+	}
+	if err := c.do(req, &out); err != nil {
+		return out, err
+	}
+	return out, nil
+}
+
+// InjectChatWithFiles 把文字和图片一起放进聊天输入框，**不发送**（需要
+// chat.inject 与 file.upload 能力）。files 是 UploadImage 返回的路径。
+func (c *Client) InjectChatWithFiles(ctx context.Context, text string, files []string) error {
+	type injectFile struct {
+		Path string `json:"path"`
+	}
+	list := make([]injectFile, 0, len(files))
+	for _, p := range files {
+		if p != "" {
+			list = append(list, injectFile{Path: p})
+		}
+	}
+	return c.post(ctx, "/api/apps/_chat/inject", payload(map[string]any{
+		"text":  text,
+		"files": list,
+	}), nil)
 }
 
 // TaskSpec 描述一个由应用创建的定时任务。

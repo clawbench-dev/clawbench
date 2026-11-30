@@ -23,8 +23,16 @@ export interface ClawbenchClient {
   request<T = unknown>(method: string, path: string, body?: unknown): Promise<T>
   /** 调平台代发的能力；清单里没声明会失败。 */
   invoke<T = unknown>(capability: string, payload?: unknown): Promise<T>
-  /** 把一段文字放进聊天输入框（只放进去，不发送）。 */
-  injectChat(text: string): void
+  /**
+   * 上传一张图片，返回平台分配的路径（如 `.clawbench/uploads/<哈希>.png`）。
+   * 需要清单里声明 `file.upload`；单张上限 2MB，只接受图片。
+   */
+  upload<T = { path: string; name: string; size: number; deduped: boolean }>(
+    file: Blob,
+    filename?: string,
+  ): Promise<T>
+  /** 把文字和/或图片放进聊天输入框（只放进去，不发送）。 */
+  injectChat(text: string, files?: Array<string | { path: string }>): void
 }
 
 declare global {
@@ -38,12 +46,17 @@ declare global {
 export declare function getClient(): ClawbenchClient
 export declare function invoke<T = unknown>(capability: string, payload?: unknown): Promise<T>
 export declare function request<T = unknown>(method: string, path: string, body?: unknown): Promise<T>
-export declare function injectChat(text: string): void
+export declare function injectChat(text: string, files?: Array<string | { path: string }>): void
+export declare function upload<T = { path: string; name: string; size: number; deduped: boolean }>(
+  file: Blob,
+  filename?: string,
+): Promise<T>
 
 declare const _default: {
   getClient: typeof getClient
   invoke: typeof invoke
   request: typeof request
   injectChat: typeof injectChat
+  upload: typeof upload
 }
 export default _default

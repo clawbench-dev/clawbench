@@ -729,6 +729,7 @@ func RegisterRoutes(mux *http.ServeMux) {
 	registerRaw("/api/apps/_share", appTokenAllowed(ServeAppShare))
 	registerRaw("/api/apps/_script", appTokenAllowed(ServeAppScript))
 	registerRaw("/api/apps/_chat/inject", appTokenAllowed(ServeAppChatInject))
+	registerRaw("/api/apps/_upload", appTokenAllowed(ServeAppUpload))
 	registerRaw("/api/apps/_task", appTokenAllowed(ServeAppTaskCreate))
 	registerRaw("/api/apps/_task/list", appTokenAllowed(ServeAppTaskList))
 	registerRaw("/api/apps/_task/delete", appTokenAllowed(ServeAppTaskDelete))

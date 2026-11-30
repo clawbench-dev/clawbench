@@ -1271,15 +1271,19 @@ function handleHostAppTabClick(appId: string): void {
 }
 
 /**
- * 应用要求把一段文字放进聊天输入框。
+ * 应用要求把文字/图片放进聊天输入框。
  *
- * 走 `injectChatInput`：那条通道本来就是为"别处往输入框塞文字"准备的（早就写好了、
- * 一直没有调用方）。**只放进去、不发送**——发送是用户的动作。
+ * 走 `injectChatInput`：那条通道本来就是为"别处往输入框塞内容"准备的。
+ * **只放进去、不发送**——发送是用户的动作，附件也只是先挂到待发送区。
  */
-function onHostAppInjectChat(text: string): void {
-  if (!text) return
-  injectChatInput(text)
-  // 让用户看得见"文字进了输入框"：聊天面板可能不在前台，先把它亮出来。
+function onHostAppInjectChat(payload: { text?: string; files?: string[] } | null): void {
+  const text = typeof payload?.text === 'string' ? payload.text : ''
+  const files = Array.isArray(payload?.files)
+    ? payload.files.filter((f): f is string => typeof f === 'string' && f.length > 0)
+    : []
+  if (!text && files.length === 0) return
+  injectChatInput(text, files)
+  // 让用户看得见"内容进了输入框"：聊天面板可能不在前台，先把它亮出来。
   switchTab('chat')
 }
 
