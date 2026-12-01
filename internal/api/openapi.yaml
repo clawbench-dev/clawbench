@@ -8074,17 +8074,28 @@ paths:
     delete:
       tags: [Providers]
       summary: 删除模型提供商
-      description: 仍被智能体引用时拒绝删除（`409` + `ProviderInUse`）。
+      description: |
+        默认仍被智能体引用时拒绝删除（`409` + `ProviderInUse`）。
+        `detachAgents=1` 表示用户在确认框里看过这些智能体并同意解除引用：
+        绑定在同一事务里清空（`provider_id = NULL`，智能体回落到自己的默认配置），
+        随后删除提供商。摘要模型仍在使用时一律拒绝（`ProviderUsedBySummary`）。
       operationId: providersDelete
       parameters:
         - $ref: "#/components/parameters/Id"
+        - name: detachAgents
+          in: query
+          required: false
+          description: 传 `1` 时先解除引用该提供商的智能体绑定，再删除
+          schema:
+            type: string
+            enum: ["1"]
       responses:
         "204":
           description: 已删除
         "404":
           description: 不存在（`ProviderNotFound`）
         "409":
-          description: 仍被引用（`ProviderInUse`）
+          description: 仍被引用（`ProviderInUse`）或被摘要模型使用（`ProviderUsedBySummary`）
 
   /api/providers/{id}/models:
     get:

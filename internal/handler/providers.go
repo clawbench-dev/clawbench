@@ -265,7 +265,11 @@ func serveProviderUpdate(w http.ResponseWriter, r *http.Request, id int64) {
 }
 
 func serveProviderDelete(w http.ResponseWriter, r *http.Request, id int64) {
-	if err := service.DeleteProvider(id); err != nil {
+	// `detachAgents=1` is the settings page's "delete anyway": it has already
+	// listed the bound agents in a confirmation dialog, so the references are
+	// cleared in the same transaction instead of refusing the delete.
+	detachAgents := r.URL.Query().Get("detachAgents") == "1"
+	if err := service.DeleteProvider(id, detachAgents); err != nil {
 		writeProviderError(w, r, err)
 		return
 	}

@@ -67,7 +67,7 @@ func TestProviderCRUDRoundTrip(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, updated.APIKey)
 
-	require.NoError(t, service.DeleteProvider(created.ID))
+	require.NoError(t, service.DeleteProvider(created.ID, false))
 	assert.Nil(t, model.GetProvider(created.ID))
 	_, err = service.GetProvider(created.ID)
 	assert.ErrorIs(t, err, service.ErrProviderNotFound)
@@ -109,7 +109,7 @@ func TestDeleteProviderRefusedWhileReferenced(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 1, count)
 
-	err = service.DeleteProvider(p.ID)
+	err = service.DeleteProvider(p.ID, false)
 	assert.ErrorIs(t, err, service.ErrProviderInUse)
 
 	names, err := service.ProviderAgentNames(p.ID)
@@ -118,7 +118,34 @@ func TestDeleteProviderRefusedWhileReferenced(t *testing.T) {
 
 	// Unbinding makes it deletable again.
 	require.NoError(t, service.PatchAgentFields("a1", service.AgentPatch{ClearProviderID: true}))
-	require.NoError(t, service.DeleteProvider(p.ID))
+	require.NoError(t, service.DeleteProvider(p.ID, false))
+}
+
+// detachAgents is the confirmed delete from the settings page: the provider row
+// and every binding pointing at it go away in one step, and the agent falls back
+// to its own CLI config instead of keeping a dangling provider id.
+func TestDeleteProviderDetachesAgentsWhenAsked(t *testing.T) {
+	setupProvidersDB(t)
+
+	p, err := service.CreateProvider(model.Provider{Name: "Detach", Protocol: model.ProviderProtocolAnthropic})
+	require.NoError(t, err)
+	require.NoError(t, service.SaveAgent(store.WriteDB(), &model.Agent{
+		ID: "a1", Name: "Agent One", Backend: "claude", ProviderID: &p.ID,
+	}))
+	require.NoError(t, service.LoadAgentsIntoMemory())
+
+	require.NoError(t, service.DeleteProvider(p.ID, true))
+
+	_, err = service.GetProvider(p.ID)
+	assert.ErrorIs(t, err, service.ErrProviderNotFound)
+
+	agent := model.GetAgent("a1")
+	require.NotNil(t, agent, "detaching must keep the agent, only its binding goes away")
+	assert.Nil(t, agent.ProviderID)
+
+	count, err := service.CountAgentsByProvider(p.ID)
+	require.NoError(t, err)
+	assert.Zero(t, count)
 }
 
 func TestUpdateProviderProtocolRejectsIncompatibleAgents(t *testing.T) {
@@ -205,12 +232,12 @@ func TestDeleteProviderRefusedWhenSummaryUsesIt(t *testing.T) {
 	model.ConfigInstance.AISummary.ProviderID = &pid
 	t.Cleanup(func() { model.ConfigInstance.AISummary.ProviderID = nil })
 
-	err = service.DeleteProvider(p.ID)
+	err = service.DeleteProvider(p.ID, false)
 	assert.ErrorIs(t, err, service.ErrProviderUsedBySummary)
 
 	// Switching the summary provider away makes it deletable again.
 	model.ConfigInstance.AISummary.ProviderID = nil
-	require.NoError(t, service.DeleteProvider(p.ID))
+	require.NoError(t, service.DeleteProvider(p.ID, false))
 }
 
 func TestUpdateProviderRejectsEmptyBaseURLWhenSummaryUsesIt(t *testing.T) {
@@ -558,7 +585,7 @@ func TestUpdateProvider_RenameOntoExistingName(t *testing.T) {
 
 func TestDeleteProvider_UnknownID(t *testing.T) {
 	setupProvidersDB(t)
-	assert.ErrorIs(t, service.DeleteProvider(999), service.ErrProviderNotFound)
+	assert.ErrorIs(t, service.DeleteProvider(999, false), service.ErrProviderNotFound)
 }
 
 // presetId links a row back to the catalog and is editable independently of the
@@ -682,7 +709,7 @@ func TestProviderAgentQueries_ReportSchemaFailures(t *testing.T) {
 	assert.Error(t, err)
 
 	// Deleting cannot prove the provider is unused, so it must refuse.
-	assert.Error(t, service.DeleteProvider(p.ID))
+	assert.Error(t, service.DeleteProvider(p.ID, false))
 }
 
 // A protocol change consults the bound agents; if that query fails the change
@@ -737,7 +764,7 @@ func TestProviderWrites_ReportStatementFailures(t *testing.T) {
 	_, err = store.WriteExec(`CREATE TRIGGER reject_provider_delete BEFORE DELETE ON providers
 		BEGIN SELECT RAISE(ABORT, 'delete blocked'); END`)
 	require.NoError(t, err)
-	err = service.DeleteProvider(1)
+	err = service.DeleteProvider(1, false)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "delete provider")
 

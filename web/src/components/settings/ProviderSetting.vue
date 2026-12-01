@@ -483,13 +483,30 @@ function providerSaveErrorText(err: unknown, value: ProviderFormValue): string {
 }
 
 async function removeProvider(p: ProviderRow) {
-  const ok = await confirm(t('settings.items.providerDeleteConfirm', { name: p.name }), { dangerous: true })
+  // A referenced provider is deletable, not blocked: the confirmation names the
+  // agents that will lose their binding, so the user decides once instead of
+  // being sent to each agent's page to unbind by hand.
+  const bound = p.agentCount > 0
+  const names = p.agents ?? []
+  const message = !bound
+    ? t('settings.items.providerDeleteConfirm', { name: p.name })
+    : names.length > 0
+      ? t('settings.items.providerDeleteConfirmDetach', {
+          name: p.name,
+          count: p.agentCount,
+          agents: names.join('\n'),
+        })
+      : t('settings.items.providerDeleteConfirmDetachUnnamed', { name: p.name, count: p.agentCount })
+  const ok = await confirm(message, { dangerous: true })
   if (!ok) return
   error.value = ''
   try {
-    await apiDelete(`/api/providers/${p.id}`)
+    await apiDelete(`/api/providers/${p.id}${bound ? '?detachAgents=1' : ''}`)
     if (editingProvider.value?.id === p.id) closeForm()
     delete testResults.value[p.id]
+    // A detach cleared provider_id on the bound agents; every agent picker and
+    // the "used by N agents" line read these two lists.
+    if (bound) await loadAgents(true)
     await loadProviders()
   } catch (err) {
     error.value = err instanceof Error ? err.message : String(err)

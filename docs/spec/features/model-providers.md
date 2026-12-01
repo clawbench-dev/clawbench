@@ -6,6 +6,11 @@
 
 与 MCP 服务同一取舍：**定义集中一处，智能体只存引用**（`agents.provider_id`）。轮换密钥只改一行，所有引用它的智能体下一轮生效。
 
+删除时若仍有智能体引用，设置页先弹确认框列出这些智能体；确认后带 `detachAgents=1` 删除，
+绑定与提供商在同一事务里清掉（`provider_id = NULL`，智能体回落到 CLI 自身配置），
+配置文件 / 私有配置目录随后由 `ReconcileProviderConfigs` 还原，明文密钥不留在磁盘上。
+不带该参数的 DELETE 仍返回 `409 ProviderInUse`；摘要模型（`ai_summary.provider_id`）的引用不自动解除。
+
 **模型列表不切换**：提供商只替换端点与密钥，可选模型仍由该智能体后端的自身发现决定。
 
 ## 数据模型
@@ -209,7 +214,7 @@ Codex 的 provider 是全局 `model_provider` 键，无法用环境变量表达�
 | POST | `/api/providers` | 新建 |
 | GET | `/api/providers/presets` | 内置预设（models.dev 快照，209 家） |
 | POST | `/api/providers/test` | 不带 `model`：`GET {base}/models` 探活；带 `model`：按协议真实发一次最小对话请求（诊断，不改状态） |
-| GET/PUT/DELETE | `/api/providers/{id}` | 详情 / 更新（`apiKey` 空=不变，`clearApiKey`）/ 删除（被引用 409） |
+| GET/PUT/DELETE | `/api/providers/{id}` | 详情 / 更新（`apiKey` 空=不变，`clearApiKey`）/ 删除（被引用 409，`detachAgents=1` 时先解绑再删） |
 | PATCH | `/api/agents` | 新增 `provider_id`（null 清除） |
 
 ## 自有服务账号（私有协议）
