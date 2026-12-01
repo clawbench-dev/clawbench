@@ -1723,6 +1723,12 @@ func main() { //nolint:gocognit,gocyclo // complex startup orchestration
 	// broadcast so offline clients can recover them after reconnect.
 	ws.GetManager().StreamHub().SetEventStoreFunc(service.StoreNotifiableEvent)
 
+	// Per-session ordered stream delivery + the integrity hooks internal/ai asks
+	// for (must-deliver classification, subscriber presence). Must be installed
+	// before any turn starts: once a session has a sender, EVERY event of that
+	// session goes through it, so the frames and their stream_seq stay in order.
+	ws.ActivateStreamIntegrity(ws.GetManager().StreamHub())
+
 	// Push system-resource metrics over WS while (and only while) a client
 	// declares interest. Started after ws.InitManager so GetManager is non-nil.
 	service.StartMetricsPusher()

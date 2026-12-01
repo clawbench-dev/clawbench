@@ -28,11 +28,15 @@ import "clawbench/internal/ai"
 // call-site analysis. No locks, no timers, no IO here — the flush timer lives
 // in the executor so this stays independently testable.
 type streamCoalescer struct {
-	// pending is the buffered delta, or nil when empty. Content accumulates
-	// into it in place.
-	pending *ai.StreamEvent
-	// pendingBytes is the accumulated len(Content) of pending, used to bound a
-	// single frame. The payload is a JSON string that has to survive both a WS
+	// queue holds the buffered deltas, in arrival order. It is a FIFO of ONE
+	// frame per contiguous run of same-block deltas, NOT a single slot: thinking
+	// deltas used to be appended straight to the previous frame's text, which is
+	// harmless for one run but not for a tool-only reply (hundreds of tiny
+	// re-evaluating frames) and made the retry story impossible. Flushing keeps
+	// the whole queue, so a stalled consumer can have its frames resent.
+	queue []*ai.StreamEvent
+	// pendingBytes is the accumulated len(Content) of queue[last], used to bound
+	// a single frame. The payload is a JSON string that has to survive both a WS
 	// frame and a frontend JSON.parse, so an unbounded merge would eventually
 	// produce a multi-megabyte frame — worse than the many small ones it
 	// replaced.
@@ -40,6 +44,16 @@ type streamCoalescer struct {
 	// emit forwards one event downstream (the real WS fan-out). Injected so the
 	// coalescer itself has no dependency on executor state.
 	emit func(ai.StreamEvent)
+	// deliver is the delivery-aware sink. When set, emit hands events to it with
+	// the whole flushed queue and reports how many frames the client did not
+	// get; the sink is responsible for resending them. When nil, emit is used
+	// directly and nothing is resent.
+	deliver func(sessionID string, events []ai.StreamEvent) (undelivered int)
+	// sessionID is the timeline session the events belong to (for deliver).
+	sessionID string
+	// lost counts flushed frames the sink could not deliver. Exposed so the turn
+	// finalizer can log one line per turn instead of one per frame.
+	lost int
 }
 
 // maxCoalescedBytes caps a single merged frame. A long delta burst (a large
@@ -107,20 +121,21 @@ func (c *streamCoalescer) add(event ai.StreamEvent) {
 		return
 	}
 
-	if c.pending == nil {
+	if len(c.queue) == 0 {
 		// Copy: the caller may reuse the value, and we hold a pointer to it.
 		pending := event
-		c.pending = &pending
+		c.queue = append(c.queue, &pending)
 		c.pendingBytes = len(event.Content)
 		return
 	}
 
-	// A different type or a different parent block starts a new buffer — the
+	tail := c.queue[len(c.queue)-1]
+	// A different type or a different parent block starts a new frame — the
 	// buffered delta belongs to another block and must go out before this one.
-	if !canMerge(c.pending, &event) {
+	if !canMerge(tail, &event) {
 		c.flush()
 		pending := event
-		c.pending = &pending
+		c.queue = append(c.queue, &pending)
 		c.pendingBytes = len(event.Content)
 		return
 	}
@@ -130,29 +145,38 @@ func (c *streamCoalescer) add(event ai.StreamEvent) {
 	if c.pendingBytes+len(event.Content) > maxCoalescedBytes {
 		c.flush()
 		pending := event
-		c.pending = &pending
+		c.queue = append(c.queue, &pending)
 		c.pendingBytes = len(event.Content)
 		return
 	}
 
 	// Safe: pending was copied on first buffer, so += does not alias caller's memory.
-	c.pending.Content += event.Content
+	tail.Content += event.Content
 	c.pendingBytes += len(event.Content)
 }
 
-// flush emits the buffered delta, if any. Safe to call when empty.
+// flush emits every buffered frame, in order. Safe to call when empty.
 func (c *streamCoalescer) flush() {
-	if c.pending == nil {
+	if len(c.queue) == 0 {
 		return
 	}
-	event := *c.pending
-	c.pending = nil
+	events := make([]ai.StreamEvent, 0, len(c.queue))
+	for _, p := range c.queue {
+		events = append(events, *p)
+	}
+	c.queue = c.queue[:0]
 	c.pendingBytes = 0
-	c.emit(event)
+	if c.deliver != nil {
+		c.lost += c.deliver(c.sessionID, events)
+		return
+	}
+	for _, ev := range events {
+		c.emit(ev)
+	}
 }
 
 // hasPending reports whether a delta is currently buffered. Used by tests and
 // by the ticker to skip an empty flush.
 func (c *streamCoalescer) hasPending() bool {
-	return c.pending != nil
+	return len(c.queue) > 0
 }

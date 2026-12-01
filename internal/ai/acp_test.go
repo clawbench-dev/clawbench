@@ -964,14 +964,27 @@ func TestMapACPSessionUpdate_AgentMessageChunk(t *testing.T) {
 		},
 	}
 
-	mapACPSessionUpdate(update, ch, ctx, nil, nil)
+	// A connection that never saw a thought chunk keeps the historical
+	// behaviour: one thinking_done, then the prose. A SECOND chunk announces
+	// nothing (see TestMapACPSessionUpdate_ProseClosesReasoningOnce).
+	conn := &ACPConn{clawbenchSID: "sess-x"}
+	mapACPSessionUpdate(update, ch, ctx, conn, nil)
 
-	// Should emit thinking_done + content (2 events)
 	events := drainACPEvents(ch, 2)
-
 	assert.Equal(t, "thinking_done", events[0].Type)
 	assert.Equal(t, "content", events[1].Type)
 	assert.Equal(t, "hello world", events[1].Content)
+
+	// The same turn's next chunk is prose only — the flood the old
+	// per-chunk emission caused (one event per token toward a 512-slot
+	// channel) is what dropped real content.
+	next := update
+	next.AgentMessageChunk.Content.Text.Text = " again"
+	mapACPSessionUpdate(next, ch, ctx, conn, nil)
+	more := drainACPEvents(ch, 1)
+	require.Len(t, more, 1)
+	assert.Equal(t, "content", more[0].Type)
+	assert.Equal(t, " again", more[0].Content)
 
 	assertNoMoreACPEvents(ch, t)
 }
@@ -986,11 +999,14 @@ func TestMapACPSessionUpdate_AgentMessageChunk_NilText(t *testing.T) {
 		},
 	}
 
-	mapACPSessionUpdate(update, ch, ctx, nil, nil)
+	conn := &ACPConn{clawbenchSID: "sess-nil"}
+	mapACPSessionUpdate(update, ch, ctx, conn, nil)
+	_ = drainACPEvents(ch, 1) // the one-per-turn thinking_done
 
-	// Should emit thinking_done only (no content event when Text is nil)
-	events := drainACPEvents(ch, 1)
-	assert.Equal(t, "thinking_done", events[0].Type)
+	// A second text-less chunk emits nothing at all: no content (there is
+	// none), and no second thinking_done (reasoning is not open).
+	mapACPSessionUpdate(update, ch, ctx, conn, nil)
+	assertNoMoreACPEvents(ch, t)
 
 	assertNoMoreACPEvents(ch, t)
 }

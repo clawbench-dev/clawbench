@@ -125,6 +125,13 @@ type ChatStreamData struct {
 	// several streams run concurrently on one timeline (parallel group
 	// speaking); it falls back to single-stream resolution when absent.
 	MessageID int64 `json:"message_id,omitempty"`
+	// StreamSeq is the event's place in this session's stream (ai.StreamEvent.
+	// StreamSeq). A sibling of payload for the same reason as MessageID: every
+	// event type carries it, including the internal ones whose payload is empty.
+	// The client notices a missing stretch from it (a gap between two received
+	// events) and fetches history instead of rendering a reply whose middle is
+	// silently absent.
+	StreamSeq int64 `json:"stream_seq,omitempty"`
 }
 
 // SummaryUpdateData is the data payload for "summary_update" events.

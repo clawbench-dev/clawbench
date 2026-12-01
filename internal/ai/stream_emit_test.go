@@ -52,7 +52,10 @@ func TestEmitStreamEvent_DropsAndWarnsOnFullChannel(t *testing.T) {
 	// Must return immediately (non-blocking) despite the full buffer.
 	done := make(chan struct{})
 	go func() {
-		emitStreamEvent(ch, "test-src", StreamEvent{Type: "thinking", Content: "dropped"})
+		// "metadata": a delta class that is still droppable. "thinking" is now
+		// critical (losing a batched reasoning delta left a hole in the block
+		// with nothing to recover it), so it would take the blocking path here.
+		emitStreamEvent(ch, "test-src", StreamEvent{Type: "metadata", Content: "dropped"})
 		close(done)
 	}()
 
@@ -73,7 +76,7 @@ func TestEmitStreamEvent_DropsAndWarnsOnFullChannel(t *testing.T) {
 
 	// WARN must be logged with type + source.
 	assert.Contains(t, buf.String(), "stream channel full, dropping event")
-	assert.Contains(t, buf.String(), "thinking")
+	assert.Contains(t, buf.String(), "metadata")
 	assert.Contains(t, buf.String(), "test-src")
 }
 
@@ -121,10 +124,14 @@ func TestIsCriticalStreamEvent(t *testing.T) {
 	for _, ev := range []string{
 		"stream_start", "done", "cancelled", "error", "content_reset",
 		"user_message", "queue_drain", "queue_cancel", "stream_split",
+		// Reasoning: the executor batches thinking deltas every 50ms, so a
+		// dropped "thinking" loses a whole batch of reasoning, and a dropped
+		// "thinking_done" is the client's only cue to fetch the finished text.
+		"thinking", "thinking_done",
 	} {
 		assert.True(t, IsCriticalStreamEvent(ev), "%s must be critical", ev)
 	}
-	for _, ev := range []string{"content", "thinking", "thinking_done", "tool_use", "tool_result", "metadata"} {
+	for _, ev := range []string{"content", "tool_use", "tool_result", "metadata"} {
 		assert.False(t, IsCriticalStreamEvent(ev), "%s must not be critical", ev)
 	}
 }

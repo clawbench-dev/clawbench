@@ -34,6 +34,15 @@ func mapACPSessionUpdate(update acp.SessionUpdate, ch chan<- StreamEvent, ctx co
 		backendID = conn.BackendID()
 	}
 
+	// One destination for every event this frame produces, so each one carries
+	// this session's next stream_seq before it leaves the ACP layer. The number
+	// has to be stamped HERE: the event takes several routes on the way to the
+	// WebSocket (the executor's forward gate, the thinking-delta batch, the
+	// coalescer), and stamping later would only record the order those routes
+	// happened to reach the wire in. See stream_seq.go.
+	mux := eventMux{ch: ch, conn: conn}
+	send := mux.send
+
 	// OpenCode v2 runs sub-agents in child sessions and projects the child's
 	// updates into the PARENT session's stream, tagged only with
 	// `_meta["opencode/child-session"]` and carrying no parent tool-call link.
@@ -93,7 +102,7 @@ func mapACPSessionUpdate(update acp.SessionUpdate, ch chan<- StreamEvent, ctx co
 				slog.Info("acp: steer boundary observed",
 					slog.String("client_user_message_id", id),
 					slog.String("clawbench_sid", conn.clawbenchSID))
-				forwardACPEvent(ch, StreamEvent{
+				send(StreamEvent{
 					Type:          "steer_boundary",
 					SteerBoundary: &SteerBoundaryData{ClientUserMessageID: id},
 				})
@@ -113,24 +122,16 @@ func mapACPSessionUpdate(update acp.SessionUpdate, ch chan<- StreamEvent, ctx co
 		// row is the same fragment five times), so the wire is left untouched
 		// and duplicates are handled where they can be told apart.
 		// See docs/dev/acp_dup_chunk_port.md for the three failed iterations.
-		// When the agent transitions from thinking to content output, emit
-		// thinking_done so the frontend can stop the thinking spinner immediately.
-		// Carry the chunk's parent so a sub-agent's completion marks ITS OWN
-		// thinking block — with concurrent sub-agents an unfiltered done lands on
-		// whichever block happens to be last. For Agent Team members the parent
-		// is resolved via the member-name join (they carry no parentToolCallId).
+		// When the agent transitions from thinking to prose, the reasoning's
+		// completion is announced once (completeThinking) so the frontend can
+		// stop the spinner and fetch the finished reasoning. It is emitted just
+		// BEFORE the first text chunk, not per chunk: see the "content" branch.
 		chunkMeta := MetaAny(update.AgentMessageChunk.Meta)
 		chunkAttr := frameAttribution(backendID, conn, chunkMeta)
 		memberName := ""
 		if chunkAttr != nil {
 			memberName = chunkAttr.MemberName
 		}
-		forwardACPEvent(ch, StreamEvent{
-			Type:             "thinking_done",
-			ParentToolCallID: frameParentToolCallID(backendID, conn, chunkMeta),
-			MemberName:       memberName,
-			MemberColor:      frameMemberColor(backendID, conn, chunkMeta),
-		})
 		// Defensive filter against a codebuddy CLI resume defect: when an ACP
 		// session is reused across prompts, codebuddy occasionally re-emits the
 		// final agent_message_chunk of the PREVIOUS turn at the start of the NEW
@@ -166,11 +167,32 @@ func mapACPSessionUpdate(update acp.SessionUpdate, ch chan<- StreamEvent, ctx co
 				conn.noteCompactionReported()
 			}
 		}
-		if !replayed {
-			parentID := frameParentToolCallID(backendID, conn, chunkMeta)
-			if content.Text != nil {
-				forwardACPEvent(ch, StreamEvent{Type: "content", Content: content.Text.Text, ParentToolCallID: parentID, MemberName: memberName, MemberColor: frameMemberColor(backendID, conn, chunkMeta)})
+		parentID := frameParentToolCallID(backendID, conn, chunkMeta)
+		chunkText := ""
+		if content.Text != nil {
+			chunkText = content.Text.Text
+		}
+		if !replayed && chunkText != "" {
+			// The first prose of a turn closes the reasoning that preceded it, so
+			// that event must arrive BEFORE the prose: the client uses it to fetch
+			// the finished reasoning and stop the thinking spinner, and a client
+			// told "thinking done" after the text already started would briefly
+			// hold a stale prefix. Only the FIRST text chunk sends it (the old
+			// code sent one per chunk, which is what flooded this channel); a
+			// retry after a drop is handled by the executor, which keeps its own
+			// copy of every event and resends whatever did not arrive (see
+			// session_executor stream delivery).
+			if conn != nil && conn.completeThinking(parentID) {
+				mux.send(StreamEvent{
+					Type:             "thinking_done",
+					ParentToolCallID: parentID,
+					MemberName:       memberName,
+					MemberColor:      frameMemberColor(backendID, conn, chunkMeta),
+				})
 			}
+			mux.send(StreamEvent{Type: "content", Content: chunkText, ParentToolCallID: parentID, MemberName: memberName, MemberColor: frameMemberColor(backendID, conn, chunkMeta)})
+		}
+		if !replayed {
 			// Per-agent _meta on the chunk (e.g. CodeBuddy OpenAI-style usage +
 			// codebuddy.ai/* trace) — accumulate onto the connection so the
 			// turn-final metadata reflects the richest observed values.
@@ -188,8 +210,13 @@ func mapACPSessionUpdate(update acp.SessionUpdate, ch chan<- StreamEvent, ctx co
 		if content.Text != nil {
 			thinkMeta := MetaAny(update.AgentThoughtChunk.Meta)
 			parentID := frameParentToolCallID(backendID, conn, thinkMeta)
+			if conn != nil {
+				// A new reasoning block: its completion must be announced again
+				// with the next text chunk (see completeThinking).
+				conn.noteReasoningOpened(parentID)
+			}
 			thinkMember := frameMemberName(backendID, conn, thinkMeta)
-			forwardACPEvent(ch, StreamEvent{Type: "thinking", Content: content.Text.Text, ParentToolCallID: parentID, MemberName: thinkMember, MemberColor: frameMemberColor(backendID, conn, thinkMeta)})
+			send(StreamEvent{Type: "thinking", Content: content.Text.Text, ParentToolCallID: parentID, MemberName: thinkMember, MemberColor: frameMemberColor(backendID, conn, thinkMeta)})
 			if conn != nil {
 				conn.RecordTurnOutput()
 			}
@@ -235,7 +262,7 @@ func mapACPSessionUpdate(update acp.SessionUpdate, ch chan<- StreamEvent, ctx co
 		// sub-agent's thinking block, not another agent's.
 		toolMeta := MetaAny(tc.Meta)
 		toolMember := frameMemberName(backendID, conn, toolMeta)
-		forwardACPEvent(ch, StreamEvent{
+		send(StreamEvent{
 			Type:             "thinking_done",
 			ParentToolCallID: frameParentToolCallID(backendID, conn, toolMeta),
 			MemberName:       toolMember,
@@ -252,7 +279,7 @@ func mapACPSessionUpdate(update acp.SessionUpdate, ch chan<- StreamEvent, ctx co
 			deb.handleToolCall(*tc)
 		}
 		event := mapACPToolCall(*tc, backendID, conn)
-		forwardACPEvent(ch, event)
+		send(event)
 
 	case update.ToolCallUpdate != nil:
 		tcu := update.ToolCallUpdate
@@ -337,7 +364,7 @@ func mapACPSessionUpdate(update acp.SessionUpdate, ch chan<- StreamEvent, ctx co
 				if hasKind && tcuKind == acp.ToolKindThink && hasStatus {
 					switch tcuStatus {
 					case acp.ToolCallStatusCompleted, acp.ToolCallStatusFailed:
-						forwardACPEvent(ch, StreamEvent{
+						send(StreamEvent{
 							Type:             "thinking_done",
 							ParentToolCallID: extractParentToolCallID(backendID, tcuMeta),
 						})
@@ -350,7 +377,7 @@ func mapACPSessionUpdate(update acp.SessionUpdate, ch chan<- StreamEvent, ctx co
 			if hasKind && tcuKind == acp.ToolKindThink && hasStatus {
 				switch tcuStatus {
 				case acp.ToolCallStatusCompleted, acp.ToolCallStatusFailed:
-					forwardACPEvent(ch, StreamEvent{
+					send(StreamEvent{
 						Type:             "thinking_done",
 						ParentToolCallID: extractParentToolCallID(backendID, tcuMeta),
 					})
@@ -361,7 +388,7 @@ func mapACPSessionUpdate(update acp.SessionUpdate, ch chan<- StreamEvent, ctx co
 
 		// Fallback: no debouncer, forward directly (original behavior).
 		event := mapACPToolCallUpdate(*tcu, backendID, conn)
-		forwardACPEvent(ch, event)
+		send(event)
 
 		// When a think tool completes, also emit thinking_done so the frontend
 		// can stop the thinking spinner immediately — without this, the spinner
@@ -370,7 +397,7 @@ func mapACPSessionUpdate(update acp.SessionUpdate, ch chan<- StreamEvent, ctx co
 		if hasKind && tcuKind == acp.ToolKindThink && hasStatus {
 			switch tcuStatus {
 			case acp.ToolCallStatusCompleted, acp.ToolCallStatusFailed:
-				forwardACPEvent(ch, StreamEvent{
+				send(StreamEvent{
 					Type:             "thinking_done",
 					ParentToolCallID: extractParentToolCallID(backendID, tcuMeta),
 				})
@@ -378,7 +405,7 @@ func mapACPSessionUpdate(update acp.SessionUpdate, ch chan<- StreamEvent, ctx co
 		}
 	case update.Plan != nil:
 		planState := &PlanState{Entries: planEntriesFromACP(update.Plan.Entries)}
-		forwardACPEvent(ch, StreamEvent{Type: "plan_update", Plan: planState})
+		send(StreamEvent{Type: "plan_update", Plan: planState})
 		if conn != nil {
 			conn.SetCachedPlanState(planState)
 		}
@@ -400,7 +427,7 @@ func mapACPSessionUpdate(update acp.SessionUpdate, ch chan<- StreamEvent, ctx co
 			break
 		}
 		planState := &PlanState{Entries: planEntriesFromACP(plan.Items.Entries)}
-		forwardACPEvent(ch, StreamEvent{Type: "plan_update", Plan: planState})
+		send(StreamEvent{Type: "plan_update", Plan: planState})
 		if conn != nil {
 			conn.SetCachedPlanState(planState)
 		}
@@ -413,7 +440,7 @@ func mapACPSessionUpdate(update acp.SessionUpdate, ch chan<- StreamEvent, ctx co
 			slog.Debug("acp: ignoring auxiliary plan removal", "plan_id", string(update.PlanRemoved.PlanId))
 			break
 		}
-		forwardACPEvent(ch, StreamEvent{Type: "plan_update", Plan: &PlanState{Entries: []PlanEntry{}}})
+		send(StreamEvent{Type: "plan_update", Plan: &PlanState{Entries: []PlanEntry{}}})
 		if conn != nil {
 			conn.SetCachedPlanState(nil)
 		}
@@ -452,7 +479,7 @@ func mapACPSessionUpdate(update acp.SessionUpdate, ch chan<- StreamEvent, ctx co
 				GetAgentCapabilityRegistry().UpdateCommands(agentID, infos)
 			}
 		}
-		forwardACPEvent(ch, StreamEvent{
+		send(StreamEvent{
 			Type:     "commands_update",
 			Commands: infos,
 		})
@@ -485,14 +512,14 @@ func mapACPSessionUpdate(update acp.SessionUpdate, ch chan<- StreamEvent, ctx co
 					conn.UpdateCachedCurrent("mode", modeID)
 					// Build mode state from registry + session current value
 					if ms := GetAgentCapabilityRegistry().GetModeState(conn.AgentID(), modeID); ms != nil {
-						forwardACPEvent(ch, StreamEvent{Type: "mode_update", Mode: ms})
+						send(StreamEvent{Type: "mode_update", Mode: ms})
 					}
 				} else {
 					conn.UpdateCachedCurrent("mode", modeID)
 				}
 			}
 		} else {
-			forwardACPEvent(ch, StreamEvent{
+			send(StreamEvent{
 				Type: "mode_update",
 				Mode: &ModeState{CurrentModeID: modeID},
 			})
@@ -541,7 +568,7 @@ func mapACPSessionUpdate(update acp.SessionUpdate, ch chan<- StreamEvent, ctx co
 						if reg.HasNewAvailableModels(agentID, modelList.Models) {
 							// Update agent-level models in registry
 							reg.UpdateModels(agentID, modelList.Models)
-							forwardACPEvent(ch, StreamEvent{Type: "model_list_update", ModelList: enrichModelList(conn, modelList)})
+							send(StreamEvent{Type: "model_list_update", ModelList: enrichModelList(conn, modelList)})
 						}
 						conn.SetCachedModelListState(modelList)
 						// The notification states what the agent is actually
@@ -560,7 +587,7 @@ func mapACPSessionUpdate(update acp.SessionUpdate, ch chan<- StreamEvent, ctx co
 						// its picker from this event) would drop every tag.
 						priced := *modelList
 						priced.Models = model.WithPrices(modelList.Models)
-						forwardACPEvent(ch, StreamEvent{Type: "model_list_update", ModelList: &priced})
+						send(StreamEvent{Type: "model_list_update", ModelList: &priced})
 					}
 				}
 
@@ -581,7 +608,7 @@ func mapACPSessionUpdate(update acp.SessionUpdate, ch chan<- StreamEvent, ctx co
 				}
 				if extras := extractExtraConfigOptions([]acp.SessionConfigOption{opt}); len(extras) == 1 {
 					conn.UpsertExtraConfigOption(extras[0])
-					forwardACPEvent(ch, StreamEvent{Type: "config_options_update", ConfigOptions: conn.GetExtraConfigOptions()})
+					send(StreamEvent{Type: "config_options_update", ConfigOptions: conn.GetExtraConfigOptions()})
 				}
 			}
 		}
@@ -678,7 +705,7 @@ func mapACPSessionUpdate(update acp.SessionUpdate, ch chan<- StreamEvent, ctx co
 		if conn != nil {
 			usageState.Credit = conn.peekMetaAccumCredit()
 		}
-		forwardACPEvent(ch, StreamEvent{Type: "usage_update", Usage: usageState})
+		send(StreamEvent{Type: "usage_update", Usage: usageState})
 		if conn != nil {
 			// Merge, don't overwrite: a usage_update notification is a partial
 			// update, not a full snapshot (CodeBuddy sends naked used=0/size=0
@@ -787,7 +814,7 @@ func handleConfigOptionSelect(sel SelectState, conn *ACPConn, ch chan<- StreamEv
 
 	if conn == nil {
 		// No connection → always forward
-		forwardACPEvent(ch, buildStreamEventFromSelectState(sel))
+		muxSend(ch, conn, buildStreamEventFromSelectState(sel))
 		return []string{streamEventTypeFromCategory(sel.Category)}
 	}
 
@@ -811,7 +838,7 @@ func handleConfigOptionSelect(sel SelectState, conn *ACPConn, ch chan<- StreamEv
 	forward, updateCache := configSelectDisposition(conn, sel.Category)
 	if forward {
 		evt := buildStreamEventFromSelectState(sel)
-		forwardACPEvent(ch, evt)
+		muxSend(ch, conn, evt)
 		forwarded = append(forwarded, streamEventTypeFromCategory(sel.Category))
 	}
 	if updateCache {
@@ -1352,6 +1379,40 @@ func mapACPError(code int, message string) StreamEvent {
 // so a panic from sending to a closed channel is safe to ignore.
 func forwardACPEvent(ch chan<- StreamEvent, event StreamEvent) {
 	emitStreamEvent(ch, "acp", event)
+}
+
+// eventMux is the single destination for every event one ACP frame produces.
+//
+// It exists so the stream_seq stamp cannot be forgotten at one of the two dozen
+// emit sites: they all call send, which numbers the event for the connection
+// and then hands it to the same non-blocking channel path as before.
+type eventMux struct {
+	ch   chan<- StreamEvent
+	conn *ACPConn
+}
+
+// send numbers the event and forwards it.
+func (m eventMux) send(ev StreamEvent) {
+	muxSend(m.ch, m.conn, ev)
+}
+
+// sendRelayed is for events that travel over the session ROUTE (the WebSocket
+// hub is reached directly, not through this channel). They still get a number,
+// so the client's ordering never sees an unnumbered event between two numbered
+// ones.
+func (m eventMux) sendRelayed(ev StreamEvent) {
+	if m.conn != nil {
+		NumberStreamEventForSession(&ev, m.conn.clawbenchSID)
+	}
+	forwardACPEvent(m.ch, ev)
+}
+
+// muxSend stamps the stream sequence (when a connection is known) and emits.
+func muxSend(ch chan<- StreamEvent, conn *ACPConn, ev StreamEvent) {
+	if conn != nil {
+		NumberStreamEventForSession(&ev, conn.clawbenchSID)
+	}
+	emitStreamEvent(ch, "acp", ev)
 }
 
 // reportCompactionToolCall emits the internal compact_detected signal when a

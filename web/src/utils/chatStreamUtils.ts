@@ -246,6 +246,12 @@ export interface ChatStreamEventData {
    * block-level events to the correct bubble under concurrent streams.
    */
   message_id?: number
+  /**
+   * The event's place in this session's stream (server-side stream_seq).
+   * Numbers are contiguous unless the server lost a stretch; `eventSeqGap`
+   * decides which jumps mean a loss.
+   */
+  stream_seq?: number
 }
 
 /** Queue event data (queue_drain / queue_inject). */

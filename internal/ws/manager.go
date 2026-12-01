@@ -309,8 +309,29 @@ var (
 
 // SendToClient sends a ServerMessage to a specific client by clientID.
 // If the client is connected, sends via WS. If disconnected, buffers for replay.
-func (m *Manager) SendToClient(clientID string, msg ServerMessage) {
-	m.broadcastToSubscription(clientID, msg)
+// CanAccept reports whether a client has room for n more frames in its send
+// queue right now (true when it has no queue: buffered events are not counted
+// against a live connection).
+func (m *Manager) CanAccept(clientID string, n int) bool {
+	m.mu.Lock()
+	sub, ok := m.subscriptions[clientID]
+	m.mu.Unlock()
+	if !ok {
+		return true
+	}
+	sub.mu.Lock()
+	defer sub.mu.Unlock()
+	if sub.sendQueue == nil {
+		return true
+	}
+	return cap(sub.sendQueue)-len(sub.sendQueue) >= n
+}
+
+// SendToClient delivers one message to a client's subscription and reports
+// whether it reached the send queue (false: queue full / no connection / no
+// subscription — the caller may retry, see ws/stream_integrity.go).
+func (m *Manager) SendToClient(clientID string, msg ServerMessage) bool {
+	return m.broadcastToSubscription(clientID, msg)
 }
 
 // BroadcastEvent sends an event to all connected clients, or buffers for replay.
@@ -357,8 +378,8 @@ func (m *Manager) BroadcastToMetricsWatchers(msg ServerMessage) int {
 
 // broadcastToSubscription handles event delivery for a single subscription
 // using the replayable-event semantics.
-func (m *Manager) broadcastToSubscription(key string, msg ServerMessage) {
-	m.deliverToSubscription(key, msg, replayableDelivery)
+func (m *Manager) broadcastToSubscription(key string, msg ServerMessage) bool {
+	return m.deliverToSubscription(key, msg, replayableDelivery)
 }
 
 // deliverToSubscription is the single delivery path. It reports whether the

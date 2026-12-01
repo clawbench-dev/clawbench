@@ -1,52 +1,54 @@
-import { appLog, flushLogNow } from './appLog'
-
 /**
- * Recovery from a Vue component whose update keeps throwing.
+ * 界面重绘卡死后自动恢复。
  *
- * Why this exists
- * ---------------
- * Vue runs component updates through a queue. The update function is wrapped in
- * `callWithErrorHandling`, so a throw is reported to `app.config.errorHandler`
- * and the queue moves on — but the component's `subTree` was already replaced
- * with the new (half-patched) tree before the throw. From then on every re-render
- * of that component patches a tree containing child vnodes that were never
- * mounted, and Vue's own update bookkeeping throws again (typically
- * `Cannot read properties of null (reading 'emitsOptions')` in
- * `shouldUpdateComponent`). The subtree can never recover by itself: each
- * interaction produces the same error and the visible UI never changes, which
- * the user experiences as "the whole panel is dead, every tab click does
- * nothing".
+ * 为什么需要
+ * ----------
+ * Vue 的组件更新在队列里执行，单次更新抛错只会被上报给 `errorHandler`，队列
+ * 继续跑；但该组件的 `subTree` 在抛错前已经被换成了半成品 —— 里面有从未挂载
+ * 过的子 vnode。此后每次重绘都会在同一处再抛一次（典型报错
+ * `Cannot read properties of null (reading 'nextSibling')`，也可能读
+ * `emitsOptions`）。子树自己永远恢复不了：用户每次操作都是同一个报错、界面纹
+ * 丝不动，体验就是「整块面板死了，点哪都没反应」。
  *
- * There is no way to repair a half-patched tree from outside, so the only real
- * recovery is reloading the page — the thing the user ends up doing by hand.
- * This module decides when that is warranted: a single render error is normal
- * (and already handled by whatever component threw), but the SAME error
- * recurring means the app is stuck, so reload once instead of leaving the user
- * with a dead UI.
+ * 半成品树没有从外部修复的办法，唯一真正的恢复是刷新页面 —— 也就是用户最后
+ * 手动去做的那件事。本模块决定什么时候值得自动刷新：偶发一次渲染报错是正常
+ * 的（抛错的组件自己会处理），同一个报错反复出现才说明界面已经卡死。
  *
- * Guards: a reload budget per tab session plus a cool-down, so a page that
- * crashes deterministically on load cannot reload itself in a loop.
+ * 防循环：每个标签页有刷新次数预算 + 冷却时间，所以「一加载就必崩」的页面不
+ * 会自己刷个不停。
  */
+
+import { appLog, flushLogNow } from './appLog'
 
 const TAG = 'RenderCrash'
 
-/** Same (component, message) this many times inside the window = stuck. */
+/** 同一 (组件, 报错) 在这个窗口内出现这么多次 = 卡死。 */
 const REPEAT_THRESHOLD = 2
 const REPEAT_WINDOW_MS = 10_000
-/** Minimum gap between two automatic reloads. */
+/** 两次自动刷新之间的最短间隔。 */
 const RELOAD_COOLDOWN_MS = 60_000
-/** Hard cap per tab session, even if the cool-down has passed. */
+/** 每个标签页会话的硬上限，即使冷却时间已过。 */
 const MAX_RELOADS = 2
-/** Give the log flush a beat to leave before the page unloads. */
+/** 留一点时间让日志发送出去，再离开页面。 */
 const RELOAD_DELAY_MS = 200
 
 /**
- * Messages that can only come from Vue's own patcher walking a tree it no
- * longer understands (a child vnode that was never mounted, so `component` is
- * null). There is nothing to wait for: the subtree is already corrupt and the
- * very next render of that ancestor throws again — reload on the first one.
+ * 只可能来自 Vue 自身补丁器「遍历一棵它已经看不懂的树」的报错。
+ *
+ * - `emitsOptions`：读到从未挂载的组件对象上的字段。
+ * - `Cannot read properties of null (reading 'nextSibling' | 'insertBefore' |
+ *   'removeChild' | 'nodeType')`：补丁器要参考的节点已经不在树里了。
+ *
+ * 这些都不用等第二次：子树在抛错的那一刻就已经坏了，下一次重绘必然在同一个
+ * 位置再抛一次。
+ *
+ * 注意不要再往里加泛泛的 `Cannot read properties of null`：`store.ts` 里
+ * `find(...).type` 这种取值的 TypeError 也被 `errorHandler` 报成
+ * `component update`，却不会破坏任何一棵树 —— 按「立即刷新」处理就会把用户
+ * 正在输入的内容无故刷掉。
  */
-const CORRUPTION_RE = /emitsOptions|Cannot read properties of null/
+const CORRUPTION_RE =
+    /emitsOptions|Cannot read properties of null \(reading '(?:nextSibling|insertBefore|removeChild|nodeType)'\)/
 
 const RELOAD_COUNT_KEY = 'renderCrash:reloads'
 const RELOAD_AT_KEY = 'renderCrash:reloadAt'
@@ -123,8 +125,8 @@ export function createRenderCrashRecovery(options: RenderCrashOptions = {}): Ren
             firstSeenAt = at
             count = 1
             if (corrupt) {
-                // The tree is already unusable; the repeat would only come from
-                // the user's next click. Reload now.
+                // 树已经坏了。提前把计数记成「已到阈值」，下面的预算/冷却判断
+                // 才不会被 `count < REPEAT_THRESHOLD` 提前 return 掉。
                 count = REPEAT_THRESHOLD
             } else {
                 appLog.w(

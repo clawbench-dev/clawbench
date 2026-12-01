@@ -194,9 +194,11 @@ func TestMapACPSessionUpdate_AgentMessageChunk_AccumulatesMeta(t *testing.T) {
 	}
 	mapACPSessionUpdate(update, ch, context.Background(), conn, nil)
 
-	// Content events emitted (thinking_done + content).
+	// Content event emitted (no reasoning was open, so no thinking_done).
 	var types []string
 collectLoop:
+	// Two events for a fresh connection: the historical one-per-turn
+	// thinking_done fallback, then the prose (completeThinking).
 	for range 2 {
 		select {
 		case evt := <-ch:
