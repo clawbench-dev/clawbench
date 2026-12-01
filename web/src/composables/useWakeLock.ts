@@ -52,6 +52,15 @@ let webWakeLock: WakeLockSentinel | null = null
 let acquireGen = 0
 
 /**
+ * A denied wake lock is the browser's normal answer when the page is hidden,
+ * the OS is in power-save mode, or the site permission is blocked. Nothing
+ * broke — the screen just won't stay on — so it must not look like a failure.
+ */
+function isWakeLockDenied(e: unknown): boolean {
+  return !!e && typeof e === 'object' && (e as { name?: unknown }).name === 'NotAllowedError'
+}
+
+/**
  * Internal: actually acquire the wake lock via Web API and/or Android bridge.
  * Does NOT check shouldHold — callers must handle that.
  */
@@ -80,7 +89,11 @@ async function _doAcquire() {
       held.value = true
       appLog.i(TAG, 'Web Wake Lock acquired')
     } catch (e) {
-      appLog.w(TAG, 'Web Wake Lock acquire failed:', e)
+      if (isWakeLockDenied(e)) {
+        appLog.i(TAG, 'Web Wake Lock denied — page hidden, power saving, or permission blocked; screen may sleep')
+      } else {
+        appLog.w(TAG, 'Web Wake Lock acquire failed:', e)
+      }
     }
   }
 
