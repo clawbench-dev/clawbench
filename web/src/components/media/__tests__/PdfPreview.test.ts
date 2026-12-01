@@ -293,3 +293,181 @@ describe('PdfPreview', () => {
     expect(after[1].find('mark').classes()).toContain('md-search-match-active')
   })
 })
+
+// ── Render budget: drag and pinch on touch hosts ─────────────────────────────
+// Phones (Android, HarmonyOS) paint pages on the main thread at ~3x, so the
+// preview must not redraw pages it already shows, must not re-layout on every
+// pinch move, and must not keep every visited page's bitmap alive.
+describe('PdfPreview render budget', () => {
+  type RenderCall = { page: number; canvas: HTMLCanvasElement }
+  let renders: RenderCall[]
+  let ioCallback: ((entries: Array<{ target: Element; isIntersecting: boolean }>) => void) | null
+  let rafQueue: FrameRequestCallback[]
+  const contexts = new WeakMap<HTMLCanvasElement, any>()
+
+  function contextFor(canvas: HTMLCanvasElement) {
+    let ctx = contexts.get(canvas)
+    if (!ctx) {
+      ctx = { canvas, setTransform: vi.fn(), drawImage: vi.fn() }
+      contexts.set(canvas, ctx)
+    }
+    return ctx
+  }
+
+  beforeEach(() => {
+    renders = []
+    ioCallback = null
+    rafQueue = []
+    globalThis.IntersectionObserver = class {
+      constructor(cb: any) { ioCallback = cb }
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    } as unknown as typeof IntersectionObserver
+    HTMLCanvasElement.prototype.getContext = vi.fn(function (this: HTMLCanvasElement) {
+      return contextFor(this)
+    }) as any
+    vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => {
+      rafQueue.push(cb)
+      return rafQueue.length
+    })
+    vi.spyOn(window, 'cancelAnimationFrame').mockImplementation(() => {})
+  })
+
+  function flushFrames() {
+    const queue = rafQueue
+    rafQueue = []
+    for (const cb of queue) cb(0)
+  }
+
+  async function mountDoc(numPages: number) {
+    const page = (n: number) => ({
+      getViewport: vi.fn(({ scale }: { scale: number }) => ({ width: 100 * scale, height: 100 * scale })),
+      render: vi.fn(({ canvasContext }: any) => {
+        renders.push({ page: n, canvas: canvasContext.canvas })
+        return { promise: Promise.resolve(), cancel: vi.fn() }
+      }),
+      getTextContent: vi.fn(async () => ({ items: [] })),
+      streamTextContent: vi.fn(async () => ({ items: [] })),
+    })
+    const fakeDoc = {
+      numPages,
+      getPage: vi.fn(async (n: number) => page(n)),
+      getOutline: vi.fn(async () => null),
+      destroy: vi.fn(),
+    }
+    const pdfjs = await import('pdfjs-dist/legacy/build/pdf.mjs')
+    ;(pdfjs.getDocument as any).mockReturnValue({ promise: Promise.resolve(fakeDoc) })
+    const wrapper = mount(PdfPreview, {
+      props: { file: { name: 'doc.pdf', path: 'doc.pdf' } },
+      global: { stubs, plugins: [i18n] },
+      attachTo: document.body,
+    })
+    await flushPromises()
+    return wrapper
+  }
+
+  const settle = async () => {
+    await new Promise((r) => setTimeout(r, 160))
+    await flushPromises()
+  }
+
+  function touch(target: Element, type: string, points: Array<[number, number]>) {
+    const event = new Event(type, { bubbles: true, cancelable: true })
+    const touches = points.map(([clientX, clientY]) => ({ clientX, clientY }))
+    Object.defineProperty(event, 'touches', { value: touches })
+    target.dispatchEvent(event)
+    return event
+  }
+
+  it('does not redraw a page the observer reports again', async () => {
+    const wrapper = await mountDoc(3)
+    const before = renders.length
+    expect(before).toBe(3)
+
+    const first = wrapper.find('[data-page="1"]').element
+    ioCallback!([{ target: first, isIntersecting: true }])
+    await flushPromises()
+    ioCallback!([{ target: first, isIntersecting: false }])
+    ioCallback!([{ target: first, isIntersecting: true }])
+    await flushPromises()
+    // Forced redraws here (page + neighbours on every intersection) were the
+    // main cost of dragging through a document.
+    expect(renders.length).toBe(before)
+    wrapper.unmount()
+  })
+
+  it('previews a pinch with a transform and commits the scale once on release', async () => {
+    const wrapper = await mountDoc(3)
+    const scroller = wrapper.find('.pdf-pages-scroll').element
+    const inner = wrapper.find('.pdf-pages-inner').element as HTMLElement
+    const canvas = wrapper.find('[data-page="1"] canvas').element as HTMLCanvasElement
+    const widthBefore = canvas.style.width
+    const before = renders.length
+
+    touch(scroller, 'touchstart', [[100, 100], [200, 100]])
+    for (const spread of [120, 160, 200]) {
+      const move = touch(scroller, 'touchmove', [[150 - spread / 2, 100], [150 + spread / 2, 100]])
+      // Two fingers zoom; they must not also pan the scroller.
+      expect(move.defaultPrevented).toBe(true)
+    }
+    flushFrames()
+
+    // Mid-gesture: only the transform changes. No canvas resize, no render.
+    expect(inner.style.transform).toBe('translate(0px, 0px) scale(2)')
+    expect(canvas.style.width).toBe(widthBefore)
+    expect(renders.length).toBe(before)
+
+    touch(scroller, 'touchend', [])
+    await flushPromises()
+    expect(inner.style.transform).toBe('')
+    expect(inner.style.willChange).toBe('')
+    // Committed: fit-to-width in jsdom is the 0.25 floor, doubled by the pinch.
+    expect(canvas.style.width).toBe('50px')
+
+    // One settled re-render of the stale pages after the gesture.
+    await settle()
+    expect(renders.length).toBe(before + 3)
+    wrapper.unmount()
+  })
+
+  it('ignores single-finger moves so the scroller pans natively', async () => {
+    const wrapper = await mountDoc(2)
+    const scroller = wrapper.find('.pdf-pages-scroll').element
+    touch(scroller, 'touchstart', [[100, 100]])
+    const move = touch(scroller, 'touchmove', [[100, 140]])
+    expect(move.defaultPrevented).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('keeps the old bitmap on screen while a zoom re-render draws off-screen', async () => {
+    const wrapper = await mountDoc(1)
+    const scroller = wrapper.find('.pdf-pages-scroll').element
+    const canvas = wrapper.find('[data-page="1"] canvas').element as HTMLCanvasElement
+    expect(renders[0].canvas).toBe(canvas)
+
+    scroller.dispatchEvent(new WheelEvent('wheel', { deltaY: -100, bubbles: true, cancelable: true, ctrlKey: true }))
+    await settle()
+
+    const rerender = renders[renders.length - 1]
+    expect(rerender.page).toBe(1)
+    // Drawn into a detached canvas, then copied in one step.
+    expect(rerender.canvas).not.toBe(canvas)
+    expect(contextFor(canvas).drawImage).toHaveBeenCalledWith(rerender.canvas, 0, 0)
+    wrapper.unmount()
+  })
+
+  it('releases the bitmaps of far pages beyond the render budget', async () => {
+    const wrapper = await mountDoc(14)
+    await flushPromises()
+    const canvases = wrapper.findAll('canvas').map((c) => c.element as HTMLCanvasElement)
+    const painted = canvases.filter((c) => c.width > 0)
+    expect(painted.length).toBeLessThanOrEqual(10)
+    // The current page (1) keeps its bitmap; the farthest page lost it but
+    // keeps its CSS size, so the layout does not move.
+    expect(canvases[0].width).toBeGreaterThan(0)
+    expect(canvases[13].width).toBe(0)
+    expect(canvases[13].style.width).toBe('25px')
+    wrapper.unmount()
+  })
+})

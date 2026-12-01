@@ -2,13 +2,13 @@
   <div class="pdf-preview-container">
     <!-- Pages -->
     <div class="pdf-pages-scroll" ref="scrollRef" @scroll="onScroll" @touchstart.passive="onTouchStart" @touchmove="onTouchMove" @touchend="onTouchEnd" @touchcancel="onTouchEnd" @wheel="onWheel">
-      <div class="pdf-pages-inner" :style="pagesInnerStyle">
+      <div ref="innerRef" class="pdf-pages-inner" :style="pagesInnerStyle">
         <div
           v-for="page in pageCount"
           :key="page"
           class="pdf-page-wrapper"
           :data-page="page"
-          :style="pageScaleStyle"
+          :style="pageStyle(page)"
         >
           <canvas :ref="el => setCanvasRef(page, el)" class="pdf-page-canvas" />
           <!-- Transparent, selectable text over the canvas. This is the ONLY
@@ -83,10 +83,39 @@ import {
   wrapTextMatch,
 } from '@/utils/documentSearch.ts'
 import { countItemMatches, locatePageMatch } from '@/utils/pdfTextSearch.ts'
+import {
+  MAX_CANVAS_PIXELS,
+  MAX_CANVAS_PIXELS_TOUCH,
+  canvasOutputScale,
+  pickPagesToRelease,
+  pinchPreviewTransform,
+} from '@/utils/pdfRenderBudget.ts'
 
 const MIN_SCALE = 0.25
 const MAX_SCALE = 5.0
 const RENDER_PADDING = 1
+/** Re-render the visible pages this long after the last zoom step, so a run
+ *  of Ctrl+wheel ticks costs one render instead of one per tick. */
+const RERENDER_DELAY_MS = 120
+/** Canvases kept painted; farther pages drop their bitmap (pdf.js's own viewer
+ *  keeps a similar buffer). Visible pages are never dropped. */
+const MAX_RENDERED_PAGES = 10
+
+function clampScale(value) {
+  return Math.max(MIN_SCALE, Math.min(value, MAX_SCALE))
+}
+
+function maxCanvasPixels() {
+  const coarse = typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches
+  return coarse ? MAX_CANVAS_PIXELS_TOUCH : MAX_CANVAS_PIXELS
+}
+
+/** Resolve when the main thread is idle, so text layers (one measured span
+ *  per text run) are not built in the middle of a drag. */
+function whenIdle() {
+  if (typeof window.requestIdleCallback !== 'function') return Promise.resolve()
+  return new Promise((resolve) => window.requestIdleCallback(() => resolve(), { timeout: 300 }))
+}
 
 const { t } = useI18n()
 
@@ -171,6 +200,7 @@ const error = ref('')
 
 // DOM refs
 const scrollRef = ref(null)
+const innerRef = ref(null)
 const canvasRefs = {}
 const searchBarRef = ref(null)
 
@@ -190,7 +220,15 @@ const renderGen = {} // pageNum -> generation counter
 
 // Observer for lazy rendering
 let observer = null
-const renderedPages = new Set()
+/** pageNum -> scale the page was (or is being) rendered at. A page is stale,
+ *  not missing, after a zoom: its old bitmap stays on screen, stretched by CSS,
+ *  until the new one is ready. */
+const renderedPages = new Map()
+/** Pages whose canvas currently holds a bitmap (drawn and not released). */
+const paintedPages = new Set()
+/** Pages intersecting the observer's root margin, kept by the observer. */
+const visiblePages = new Set()
+let rerenderTimer = 0
 
 // Viewport info per page (from pdf.getPage at scale=1)
 const pageViewports = ref([])
@@ -249,7 +287,20 @@ const pagesInnerStyle = computed(() => {
 // The text layer is laid out at scale 1 (positions are percentages of the
 // page, font sizes are in PDF units), so zoom only has to publish the current
 // scale as a CSS variable — see the .pdf-text-layer rules below.
-const pageScaleStyle = computed(() => ({ '--total-scale-factor': String(scale.value) }))
+//
+// `contain-intrinsic-size` pairs with `content-visibility: auto` on the
+// wrapper: off-screen pages skip style, layout and paint (including the
+// text-layer spans a zoom would otherwise restyle on every visited page) while
+// still reserving their exact size, so scroll positions do not shift.
+function pageStyle(page) {
+  const style = { '--total-scale-factor': String(scale.value) }
+  const vp = pageViewports.value[page - 1]
+  if (vp) {
+    style['contain-intrinsic-size'] =
+      `${Math.floor(vp.width * scale.value)}px ${Math.floor(vp.height * scale.value)}px`
+  }
+  return style
+}
 
 // Methods
 function setCanvasRef(page, el) {
@@ -266,6 +317,8 @@ async function loadPdf() {
   loading.value = true
   error.value = ''
   renderedPages.clear()
+  paintedPages.clear()
+  visiblePages.clear()
   resetTextLayers()
   resetSearchState()
 
@@ -288,13 +341,13 @@ async function loadPdf() {
     pageCount.value = pdfDoc.numPages
     currentPage.value = 1
 
-    // Cache viewports at scale=1 for all pages
-    const vps = []
-    for (let i = 1; i <= pdfDoc.numPages; i++) {
-      const page = await pdfDoc.getPage(i)
-      vps.push(page.getViewport({ scale: 1 }))
-    }
-    pageViewports.value = vps
+    // Cache viewports at scale=1 for all pages. Requested together so a long
+    // document pays one worker round trip of latency, not one per page.
+    const doc = pdfDoc
+    const pages = await Promise.all(
+      Array.from({ length: doc.numPages }, (_, i) => doc.getPage(i + 1)),
+    )
+    pageViewports.value = pages.map((page) => page.getViewport({ scale: 1 }))
 
     loading.value = false
     await nextTick()
@@ -325,7 +378,7 @@ async function loadPdf() {
 }
 
 async function renderPage(pageNum, force = false) {
-  if (!pdfDoc || (renderedPages.has(pageNum) && !force)) return
+  if (!pdfDoc || (renderedPages.get(pageNum) === scale.value && !force)) return
   const canvas = canvasRefs[pageNum]
   if (!canvas) return
 
@@ -338,24 +391,46 @@ async function renderPage(pageNum, force = false) {
     renderTasks[pageNum] = null
   }
 
-  renderedPages.add(pageNum)
+  const renderScale = scale.value
+  renderedPages.set(pageNum, renderScale)
+  let offscreen = null
 
   try {
     const page = await pdfDoc.getPage(pageNum)
     if (renderGen[pageNum] !== gen) return
-    const viewport = page.getViewport({ scale: scale.value })
-    const ctx = canvas.getContext('2d')
-
-    const dpr = window.devicePixelRatio || 1
-    canvas.width = Math.floor(viewport.width * dpr)
-    canvas.height = Math.floor(viewport.height * dpr)
+    const viewport = page.getViewport({ scale: renderScale })
     canvas.style.width = Math.floor(viewport.width) + 'px'
     canvas.style.height = Math.floor(viewport.height) + 'px'
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
+
+    // Backing store at the device pixel ratio, capped by a pixel budget: an
+    // uncapped zoomed page on a ~3x phone asks for tens of megapixels.
+    const outputScale = canvasOutputScale(
+      viewport.width, viewport.height, window.devicePixelRatio || 1, maxCanvasPixels(),
+    )
+    // A page that already shows a bitmap (zoom re-render) is drawn off-screen
+    // and swapped in when done. Resizing the visible canvas would blank it
+    // for the whole render, which reads as flicker while zooming.
+    if (paintedPages.has(pageNum)) offscreen = document.createElement('canvas')
+    const target = offscreen || canvas
+    target.width = Math.floor(viewport.width * outputScale)
+    target.height = Math.floor(viewport.height * outputScale)
+    // pdf.js fills the page background itself, so the canvas can be opaque.
+    const ctx = target.getContext('2d', { alpha: false })
+    ctx.setTransform(outputScale, 0, 0, outputScale, 0, 0)
 
     const task = page.render({ canvasContext: ctx, viewport })
     renderTasks[pageNum] = task
     await task.promise
+    if (renderGen[pageNum] !== gen) return
+    if (offscreen) {
+      canvas.width = offscreen.width
+      canvas.height = offscreen.height
+      canvas.getContext('2d', { alpha: false }).drawImage(offscreen, 0, 0)
+    }
+    paintedPages.add(pageNum)
+    trimRenderedPages()
+
+    await whenIdle()
     if (renderGen[pageNum] !== gen) return
     await ensureTextLayer(pageNum, page)
     if (currentSearchRegex) {
@@ -365,6 +440,10 @@ async function renderPage(pageNum, force = false) {
   } catch {
     if (renderGen[pageNum] === gen) renderedPages.delete(pageNum)
   } finally {
+    if (offscreen) {
+      offscreen.width = 0
+      offscreen.height = 0
+    }
     if (renderGen[pageNum] === gen && renderTasks[pageNum]) {
       renderTasks[pageNum] = null
     }
@@ -372,11 +451,38 @@ async function renderPage(pageNum, force = false) {
 }
 
 /**
+ * Drop a page's bitmap. The canvas keeps its CSS size, so layout and scroll
+ * position are unchanged; the page repaints when it scrolls back into range.
+ */
+function releasePage(pageNum) {
+  renderGen[pageNum] = (renderGen[pageNum] || 0) + 1
+  if (renderTasks[pageNum]) {
+    renderTasks[pageNum].cancel()
+    renderTasks[pageNum] = null
+  }
+  renderedPages.delete(pageNum)
+  paintedPages.delete(pageNum)
+  const canvas = canvasRefs[pageNum]
+  if (canvas) {
+    canvas.width = 0
+    canvas.height = 0
+  }
+}
+
+/** Keep at most MAX_RENDERED_PAGES painted, releasing the farthest first. */
+function trimRenderedPages() {
+  const release = pickPagesToRelease(
+    renderedPages.keys(), visiblePages, currentPage.value, MAX_RENDERED_PAGES, RENDER_PADDING,
+  )
+  for (const pageNum of release) releasePage(pageNum)
+}
+
+/**
  * Build the selectable text overlay for a page (once per page).
  *
  * `getViewport({scale: 1})` on purpose: every geometry the text layer emits is
  * either a percentage of the page or a font size in PDF units, so the current
- * zoom is applied purely through `--total-scale-factor` (see pageScaleStyle).
+ * zoom is applied purely through `--total-scale-factor` (see pageStyle).
  * That keeps the layer valid across zoom changes instead of rebuilding it.
  */
 async function ensureTextLayer(pageNum, page) {
@@ -478,7 +584,9 @@ async function runSearch() {
     counts[i] = countItemMatches(pageTextItems.value[i], re)
   }
   searchCounts.value = counts
-  for (const pageNum of renderedPages) applyPageHighlights(pageNum)
+  // Every built text layer, including pages whose canvas was released: their
+  // text stays selectable, so their matches must stay marked.
+  for (const key of Object.keys(textLayers)) applyPageHighlights(Number(key))
   applyActiveMark()
 }
 
@@ -589,26 +697,90 @@ function updateCanvasCssSizes() {
   }
 }
 
-// Mark all pages as needing re-render, then re-render visible ones
-function invalidateAndRerender() {
-  renderedPages.clear()
-  // Re-render visible pages with new scale
-  renderVisiblePages()
+// After a zoom, re-render the pages on screen at the new scale. Pages that
+// are rendered at another scale are stale, and renderPage redraws them; pages
+// that come into view later render at the current scale through the observer.
+function scheduleRerender() {
+  if (rerenderTimer) clearTimeout(rerenderTimer)
+  // Nothing painted yet (first fit-to-width): no stale bitmap to look at, so
+  // render right away instead of showing empty pages for the delay.
+  if (paintedPages.size === 0) {
+    rerenderTimer = 0
+    renderVisiblePages()
+    return
+  }
+  rerenderTimer = setTimeout(() => {
+    rerenderTimer = 0
+    renderVisiblePages()
+  }, RERENDER_DELAY_MS)
 }
 
 function renderVisiblePages() {
   if (!scrollRef.value || pageCount.value === 0) return
+  // The observer already knows what is on screen; asking every wrapper for
+  // its rect would force a layout per page.
+  if (visiblePages.size > 0) {
+    for (const pageNum of visiblePages) renderPage(pageNum)
+    return
+  }
+  // Before the observer's first report (initial fit-to-width), measure.
   const containerTop = scrollRef.value.getBoundingClientRect().top
   const containerH = scrollRef.value.clientHeight
   for (let i = 1; i <= pageCount.value; i++) {
-    const wrapper = scrollRef.value.querySelector(`[data-page="${i}"]`)
+    const wrapper = canvasRefs[i]?.parentElement
     if (!wrapper) continue
     const rect = wrapper.getBoundingClientRect()
     // Render pages within viewport + generous padding
     if (rect.bottom >= containerTop - 500 && rect.top <= containerTop + containerH + 500) {
-      renderPage(i, true)
+      renderPage(i)
     }
   }
+}
+
+/**
+ * The page under a client point, as fractions of that page's box. Captured
+ * before a zoom and restored after it, so the content under the fingers (or
+ * the mouse) stays put instead of the zoom pivoting on the top-left corner.
+ */
+function captureAnchor(clientX, clientY) {
+  const pages = visiblePages.size > 0
+    ? [...visiblePages]
+    : Array.from({ length: pageCount.value }, (_, i) => i + 1)
+  let best = null
+  let bestDistance = Infinity
+  for (const pageNum of pages) {
+    const wrapper = canvasRefs[pageNum]?.parentElement
+    if (!wrapper) continue
+    const rect = wrapper.getBoundingClientRect()
+    if (!rect.width || !rect.height) continue
+    const distance = clientY < rect.top ? rect.top - clientY : clientY > rect.bottom ? clientY - rect.bottom : 0
+    if (distance < bestDistance) {
+      bestDistance = distance
+      best = {
+        page: pageNum,
+        fx: (clientX - rect.left) / rect.width,
+        fy: (clientY - rect.top) / rect.height,
+      }
+      if (distance === 0) break
+    }
+  }
+  return best
+}
+
+function restoreAnchor(anchor, clientX, clientY) {
+  const el = scrollRef.value
+  const wrapper = anchor && canvasRefs[anchor.page]?.parentElement
+  if (!el || !wrapper) return
+  const rect = wrapper.getBoundingClientRect()
+  el.scrollLeft += rect.left + anchor.fx * rect.width - clientX
+  el.scrollTop += rect.top + anchor.fy * rect.height - clientY
+}
+
+/** Zoom to `nextScale`, keeping the content at (clientX, clientY) in place. */
+async function zoomAt(nextScale, clientX, clientY, anchor = captureAnchor(clientX, clientY)) {
+  scale.value = clampScale(nextScale)
+  await nextTick()
+  restoreAnchor(anchor, clientX, clientY)
 }
 
 // Navigation
@@ -630,37 +802,99 @@ function fitWidth() {
   }
 }
 
-// Pinch-to-zoom (touch)
-const pinchStartDist = ref(0)
-const pinchStartScale = ref(1)
+// Pinch-to-zoom (touch).
+//
+// While the fingers move, the whole page column is only CSS-transformed (a
+// compositor-friendly scale + translate around the fingers); the real scale is
+// committed once, when the pinch ends. Committing on every touchmove resized
+// every canvas, restyled every text span and restarted the page renders 60+
+// times a second, which is what made pinching stutter on phones.
+let pinch = null
+let pinchRafId = 0
+
+function touchMidpoint(touches) {
+  return {
+    x: (touches[0].clientX + touches[1].clientX) / 2,
+    y: (touches[0].clientY + touches[1].clientY) / 2,
+  }
+}
+
+function touchDistance(touches) {
+  return Math.hypot(
+    touches[0].clientX - touches[1].clientX,
+    touches[0].clientY - touches[1].clientY,
+  )
+}
 
 function onTouchStart(e) {
-  if (e.touches.length === 2) {
-    pinchStartDist.value = Math.hypot(
-      e.touches[0].clientX - e.touches[1].clientX,
-      e.touches[0].clientY - e.touches[1].clientY,
-    )
-    pinchStartScale.value = scale.value
+  if (e.touches.length !== 2 || pinch || !innerRef.value) return
+  const distance = touchDistance(e.touches)
+  if (!(distance > 0)) return
+  const mid = touchMidpoint(e.touches)
+  const rect = innerRef.value.getBoundingClientRect()
+  pinch = {
+    startDistance: distance,
+    startScale: scale.value,
+    startX: mid.x,
+    startY: mid.y,
+    x: mid.x,
+    y: mid.y,
+    ratio: 1,
   }
+  const style = innerRef.value.style
+  style.transformOrigin = `${mid.x - rect.left}px ${mid.y - rect.top}px`
+  style.willChange = 'transform'
 }
 
 function onTouchMove(e) {
-  if (e.touches.length === 2 && pinchStartDist.value > 0) {
-    e.preventDefault()
-    const dist = Math.hypot(
-      e.touches[0].clientX - e.touches[1].clientX,
-      e.touches[0].clientY - e.touches[1].clientY,
-    )
-    const ratio = dist / pinchStartDist.value
-    const newScale = Math.max(MIN_SCALE, Math.min(pinchStartScale.value * ratio, MAX_SCALE))
-    scale.value = newScale
-  }
+  if (!pinch || e.touches.length !== 2) return
+  // Two fingers belong to the zoom; do not let them also pan the scroller.
+  e.preventDefault()
+  const mid = touchMidpoint(e.touches)
+  const target = clampScale(pinch.startScale * touchDistance(e.touches) / pinch.startDistance)
+  pinch.ratio = target / pinch.startScale
+  pinch.x = mid.x
+  pinch.y = mid.y
+  if (!pinchRafId) pinchRafId = requestAnimationFrame(applyPinchPreview)
+}
+
+function applyPinchPreview() {
+  pinchRafId = 0
+  if (pinch) showPinchPreview(pinch)
+}
+
+function showPinchPreview(p) {
+  if (innerRef.value) innerRef.value.style.transform = pinchPreviewTransform(p)
 }
 
 function onTouchEnd(e) {
-  if (e.touches.length < 2) {
-    pinchStartDist.value = 0
+  if (!pinch || e.touches.length >= 2) return
+  void finishPinch()
+}
+
+function clearPinchPreview() {
+  if (pinchRafId) {
+    cancelAnimationFrame(pinchRafId)
+    pinchRafId = 0
   }
+  const style = innerRef.value?.style
+  if (style) {
+    style.transform = ''
+    style.transformOrigin = ''
+    style.willChange = ''
+  }
+}
+
+async function finishPinch() {
+  const p = pinch
+  pinch = null
+  if (!p) return
+  // Measure the anchor on the previewed (transformed) layout, i.e. what the
+  // user sees under their fingers right now, then commit the real scale.
+  showPinchPreview(p)
+  const anchor = captureAnchor(p.x, p.y)
+  clearPinchPreview()
+  await zoomAt(p.startScale * p.ratio, p.x, p.y, anchor)
 }
 
 // Ctrl+scroll-to-zoom (desktop)
@@ -669,7 +903,7 @@ function onWheel(e) {
     // Prevent browser page zoom while we zoom the PDF instead.
     e.preventDefault()
     const delta = e.deltaY > 0 ? -0.1 : 0.1
-    scale.value = Math.max(MIN_SCALE, Math.min(scale.value + delta, MAX_SCALE))
+    void zoomAt(scale.value + delta, e.clientX, e.clientY)
   }
 }
 
@@ -687,19 +921,25 @@ function updateCurrentPage() {
   if (!scrollRef.value || pageCount.value === 0) return
   const containerTop = scrollRef.value.getBoundingClientRect().top
   const containerH = scrollRef.value.clientHeight
-  let bestPage = 1
+  let bestPage = currentPage.value
   let bestOverlap = 0
-  const wrappers = scrollRef.value.querySelectorAll('.pdf-page-wrapper')
-  wrappers.forEach(wrapper => {
+  // Only the pages near the viewport can overlap it; measuring every wrapper
+  // on every scroll frame grows with the document.
+  const pages = visiblePages.size > 0
+    ? visiblePages
+    : Array.from({ length: pageCount.value }, (_, i) => i + 1)
+  for (const pageNum of pages) {
+    const wrapper = canvasRefs[pageNum]?.parentElement
+    if (!wrapper) continue
     const rect = wrapper.getBoundingClientRect()
     const overlapTop = Math.max(rect.top, containerTop)
     const overlapBottom = Math.min(rect.bottom, containerTop + containerH)
     const overlap = Math.max(0, overlapBottom - overlapTop)
     if (overlap > bestOverlap) {
       bestOverlap = overlap
-      bestPage = parseInt(wrapper.dataset.page, 10)
+      bestPage = pageNum
     }
-  })
+  }
   if (bestPage !== currentPage.value) {
     currentPage.value = bestPage
   }
@@ -708,16 +948,22 @@ function updateCurrentPage() {
 // IntersectionObserver for lazy rendering
 function setupObserver() {
   if (observer) observer.disconnect()
+  visiblePages.clear()
   observer = new IntersectionObserver((entries) => {
     for (const entry of entries) {
-      if (entry.isIntersecting) {
-        const pageNum = parseInt(entry.target.dataset.page, 10)
-        if (pageNum >= 1 && pageNum <= pageCount.value) {
-          renderPage(pageNum, true)
-          for (let i = Math.max(1, pageNum - RENDER_PADDING); i <= Math.min(pageCount.value, pageNum + RENDER_PADDING); i++) {
-            renderPage(i, true)
-          }
-        }
+      const pageNum = parseInt(entry.target.dataset.page, 10)
+      if (!(pageNum >= 1 && pageNum <= pageCount.value)) continue
+      if (!entry.isIntersecting) {
+        visiblePages.delete(pageNum)
+        continue
+      }
+      visiblePages.add(pageNum)
+      // Not forced: a page already rendered at this scale keeps its bitmap.
+      // Forcing here redrew the page and both neighbours every time any page
+      // entered the margin, which is most of what made dragging stutter.
+      renderPage(pageNum)
+      for (let i = Math.max(1, pageNum - RENDER_PADDING); i <= Math.min(pageCount.value, pageNum + RENDER_PADDING); i++) {
+        if (i !== pageNum) renderPage(i)
       }
     }
   }, {
@@ -757,6 +1003,9 @@ onUnmounted(() => {
   resetTextLayers()
   if (pdfDoc) { pdfDoc.destroy(); pdfDoc = null }
   if (scrollRafId) { cancelAnimationFrame(scrollRafId); scrollRafId = 0 }
+  if (rerenderTimer) { clearTimeout(rerenderTimer); rerenderTimer = 0 }
+  pinch = null
+  clearPinchPreview()
 })
 
 // Re-load when file changes
@@ -764,15 +1013,17 @@ watch(() => props.file?.path, (newPath, oldPath) => {
   if (newPath && newPath !== oldPath) {
     if (observer) { observer.disconnect(); observer = null }
     cancelAllRenders()
+    if (rerenderTimer) { clearTimeout(rerenderTimer); rerenderTimer = 0 }
     if (pdfDoc) { pdfDoc.destroy(); pdfDoc = null }
     loadPdf()
   }
 })
 
-// Re-render when scale changes: instant CSS resize, then async high-res render
+// Re-render when scale changes: instant CSS resize (the old bitmap stretches),
+// then one settled high-res render of the visible pages.
 watch(scale, () => {
   updateCanvasCssSizes()
-  invalidateAndRerender()
+  scheduleRerender()
 })
 
 // The find bar is owned by the overlay (like the markdown/HTML previews), so
@@ -835,6 +1086,9 @@ defineExpose({
   box-shadow: 0 1px calc(4 * var(--dp)) rgba(0, 0, 0, 0.2);
   border-radius: var(--radius-xs);
   flex-shrink: 0;
+  /* Skip style/layout/paint of off-screen pages; their size is reserved by
+     the inline contain-intrinsic-size (see pageStyle). */
+  content-visibility: auto;
 }
 
 .pdf-page-canvas {
