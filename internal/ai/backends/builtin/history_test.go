@@ -159,6 +159,47 @@ func TestHistoryReplay_EmptyToolOutputIsPlaceholder(t *testing.T) {
 	}
 }
 
+// A cancelled turn leaves its last steps unanswered. One step is one assistant
+// message plus one tool message, so several pairs can trail the transcript —
+// and every one of them must go. Stopping after the first would leave the pair
+// before it bare, which is the exact shape Anthropic rejects.
+func TestTrimIncompleteTail_DropsEveryTrailingStep(t *testing.T) {
+	step := func(id string) []llm.Message {
+		return []llm.Message{
+			{Role: llm.RoleAssistant, Parts: []llm.Part{{ToolCall: &llm.ToolCall{ID: id, Name: "bash", Arguments: "{}"}}}},
+			{Role: llm.RoleTool, Parts: []llm.Part{{ToolResult: &llm.ToolResult{CallID: id}}}},
+		}
+	}
+	msgs := append([]llm.Message{llm.TextMessage(llm.RoleUser, "q")}, step("c1")...)
+	msgs = append(msgs, step("c2")...)
+
+	got := trimIncompleteTail(historyReplay{Messages: msgs, IDs: []int64{1, 2, 2, 2, 2}})
+	if len(got.Messages) != 1 || len(got.IDs) != 1 {
+		t.Fatalf("every unanswered trailing step must be dropped, got %d messages / %d ids", len(got.Messages), len(got.IDs))
+	}
+}
+
+// A step that DOES say something ends the trim: the model narrated before
+// calling, so that message is a real answer and must survive with its result.
+func TestTrimIncompleteTail_StopsAtAStepThatSaysSomething(t *testing.T) {
+	got := trimIncompleteTail(historyReplay{
+		Messages: []llm.Message{
+			llm.TextMessage(llm.RoleUser, "q"),
+			{Role: llm.RoleAssistant, Parts: []llm.Part{
+				{Text: "先看一眼"},
+				{ToolCall: &llm.ToolCall{ID: "c1", Name: "bash", Arguments: "{}"}},
+			}},
+			{Role: llm.RoleTool, Parts: []llm.Part{{ToolResult: &llm.ToolResult{CallID: "c1"}}}},
+			{Role: llm.RoleAssistant, Parts: []llm.Part{{ToolCall: &llm.ToolCall{ID: "c2", Name: "bash", Arguments: "{}"}}}},
+			{Role: llm.RoleTool, Parts: []llm.Part{{ToolResult: &llm.ToolResult{CallID: "c2"}}}},
+		},
+		IDs: []int64{1, 2, 2, 2, 2},
+	})
+	if len(got.Messages) != 3 || got.Messages[2].Role != llm.RoleTool {
+		t.Fatalf("the narrated step must be kept with its result, got %+v", got.Messages)
+	}
+}
+
 // The trimmer only removes a trailing tool round that answers an ASSISTANT
 // turn. A trailing tool message with anything else in front of it is not the
 // shape it exists for, so it must be left alone.

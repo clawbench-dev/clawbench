@@ -488,7 +488,7 @@ func builtinHistoryStart(turns []builtinTurn, budgetTokens int) int {
 		n := builtinTurnTokens(turns[i])
 		if n > budget {
 			if start == len(turns) {
-				turns[i].text = truncateRunes(turns[i].text, budget)
+				truncateTurnText(&turns[i], budget)
 				start = i
 			}
 			break
@@ -499,7 +499,46 @@ func builtinHistoryStart(turns []builtinTurn, budgetTokens int) int {
 	return start
 }
 
+// truncateTurnText shrinks one turn in place so its narration fits budgetTokens.
+//
+// It is the last resort for a single turn larger than the whole budget: the
+// turn is kept (it is the one the user is most likely asking about) and its
+// text is cut instead. Assistant turns carry their text per segment, so a
+// single top-level truncation would be a no-op there — the steps are walked in
+// order and the tail that no longer fits is emptied.
+//
+// Tool calls are left alone on purpose: they are the evidence the model must
+// not invent, and dropping them would bring back the prose-only transcript this
+// whole file exists to avoid.
+func truncateTurnText(t *builtinTurn, budgetTokens int) {
+	if budgetTokens <= 0 {
+		return
+	}
+	if t.role != roleAssistant {
+		t.text = truncateRunes(t.text, budgetTokens)
+		return
+	}
+	remaining := budgetTokens
+	for i := range t.segments {
+		t.segments[i].Text = truncateRunes(t.segments[i].Text, remaining)
+		remaining -= compaction.EstimateTokens(t.segments[i].Text)
+		if remaining <= 0 {
+			for j := i + 1; j < len(t.segments); j++ {
+				t.segments[j].Text = ""
+			}
+			return
+		}
+	}
+}
+
 // builtinTurnTokens estimates one turn's size, tool evidence included.
+//
+// The estimate covers the payload only. Each replayed assistant/tool message
+// also costs a small fixed overhead on the wire (see compaction.MessageTokens),
+// and one turn now expands into several of them, so this undercounts a
+// many-step turn slightly. Undercounting here is the safe direction: this
+// budget is a last-resort cap, and the engine's own compaction is what bounds
+// a known window.
 func builtinTurnTokens(t builtinTurn) int {
 	n := compaction.EstimateTokens(t.text)
 	for _, seg := range t.segments {

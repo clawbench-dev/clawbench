@@ -117,30 +117,44 @@ func buildHistoryReplay(req ai.ChatRequest) historyReplay {
 	return trimIncompleteTail(out)
 }
 
-// trimIncompleteTail drops a trailing tool round that never produced an answer.
+// trimIncompleteTail drops trailing tool rounds that never produced an answer.
 //
 // Such a turn only exists when the previous turn was cancelled after a tool
 // call. It carries no answer the next turn needs, and replaying it makes the
 // last assistant message a bare tool_use — which Anthropic rejects when
 // extended thinking is on, because we cannot replay the thinking signature that
 // must lead it (signatures are not stored).
+//
+// A turn with several steps expands into one assistant + one tool message PER
+// STEP, so a cancelled turn can leave SEVERAL trailing pairs. Stripping only
+// the last one would leave the one before it bare, which is the exact shape
+// this exists to remove — hence the loop.
 func trimIncompleteTail(r historyReplay) historyReplay {
-	n := len(r.Messages)
-	if n < 2 || r.Messages[n-1].Role != llm.RoleTool {
-		return r
+	for len(r.Messages) >= 2 {
+		n := len(r.Messages)
+		if r.Messages[n-1].Role != llm.RoleTool {
+			break
+		}
+		prev := r.Messages[n-2]
+		if prev.Role != llm.RoleAssistant || messageHasText(prev) {
+			break
+		}
+		r.Messages = r.Messages[:n-2]
+		r.IDs = r.IDs[:n-2]
 	}
-	prev := r.Messages[n-2]
-	if prev.Role != llm.RoleAssistant {
-		return r
-	}
-	for _, p := range prev.Parts {
+	return r
+}
+
+// messageHasText reports whether an assistant message says anything. A step
+// that only called tools carries no text; one that narrates before calling has
+// both, and is a real answer the model should see.
+func messageHasText(m llm.Message) bool {
+	for _, p := range m.Parts {
 		if p.Text != "" {
-			return r
+			return true
 		}
 	}
-	r.Messages = r.Messages[:n-2]
-	r.IDs = r.IDs[:n-2]
-	return r
+	return false
 }
 
 // toolArguments guarantees the object both protocols require.

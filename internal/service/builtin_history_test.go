@@ -395,6 +395,119 @@ func TestBuildBuiltinHistory_CutsStepsInOrder(t *testing.T) {
 	}
 }
 
+// TestBuildBuiltinHistory_UnansweredCallDoesNotSplitNarration pins that a step
+// is only cut at a call the model actually made. A call that was cancelled (or
+// belongs to a sub-agent) is dropped, and the narration on both sides of it
+// must stay in ONE step — otherwise the model sees a bare "said something, did
+// nothing" message, which is the shape this replay exists to stop teaching.
+func TestBuildBuiltinHistory_UnansweredCallDoesNotSplitNarration(t *testing.T) {
+	setupTestDBForBuiltinHistory(t)
+
+	content, _ := json.Marshal(map[string]any{
+		"blocks": []map[string]any{
+			{"type": "text", "text": "第一段"},
+			{"type": "tool_use", "name": "read", "id": "c1"},
+			{"type": "text", "text": "第二段"},
+			{"type": "tool_use", "name": "read", "id": "c2"}, // cancelled
+			{"type": "text", "text": "第三段"},
+			{"type": "tool_use", "name": "bash", "id": "c3"},
+			{"type": "text", "text": "收尾"},
+		},
+	})
+	msgID, err := AddChatMessage("/tmp/p", "builtin", "s-split", roleAssistant, string(content), nil, false, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		id, name string
+		done     bool
+	}{{"c1", "read", true}, {"c2", "read", false}, {"c3", "bash", true}} {
+		status := "success"
+		if !c.done {
+			status = "cancelled"
+		}
+		if err := UpsertToolCall(msgID, "s-split", c.id, c.name,
+			json.RawMessage(`{}`), "ok", status, "", c.done, 0); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	got := buildBuiltinHistory("s-split", 0, builtinSummary{})
+	if len(got) != 1 {
+		t.Fatalf("expected one turn, got %d: %+v", len(got), got)
+	}
+	segs := got[0].Segments
+	if len(segs) != 3 {
+		t.Fatalf("expected three steps, got %d: %+v", len(segs), segs)
+	}
+	if segs[1].Text != "第二段\n\n第三段" || len(segs[1].Tools) != 1 || segs[1].Tools[0].ID != "c3" {
+		t.Fatalf("narration around a dropped call must stay one step, got %+v", segs[1])
+	}
+	// The invariant the flattening bug taught the model to break: only the
+	// closing step may exist without a call.
+	for i, s := range segs[:len(segs)-1] {
+		if len(s.Tools) == 0 {
+			t.Fatalf("step %d says %q but calls nothing; only the closing step may do that", i, s.Text)
+		}
+	}
+}
+
+// TestBuildBuiltinHistory_TruncatesOversizedTurn pins the last-resort budget:
+// when one turn alone exceeds the whole budget it is kept and cut, not dropped.
+// Assistant turns carry their text per step, so the cut has to reach the steps
+// — a top-level truncation would silently do nothing.
+func TestBuildBuiltinHistory_TruncatesOversizedTurn(t *testing.T) {
+	setupTestDBForBuiltinHistory(t)
+
+	long := strings.Repeat("长", 200)
+	content, _ := json.Marshal(map[string]any{
+		"blocks": []map[string]any{
+			{"type": "text", "text": long},
+			{"type": "tool_use", "name": "bash", "id": "c1"},
+			{"type": "text", "text": long},
+			{"type": "tool_use", "name": "bash", "id": "c2"},
+		},
+	})
+	msgID, err := AddChatMessage("/tmp/p", "builtin", "s-big", roleAssistant, string(content), nil, false, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"c1", "c2"} {
+		if err := UpsertToolCall(msgID, "s-big", id, "bash",
+			json.RawMessage(`{}`), "ok", "success", "", true, 0); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	got := buildBuiltinHistoryWithBudget("s-big", 0, builtinSummary{}, 30)
+	if len(got) != 1 {
+		t.Fatalf("an oversized newest turn must be kept, got %d turns", len(got))
+	}
+	segs := got[0].Segments
+	if len(segs) != 2 {
+		t.Fatalf("expected two steps, got %d: %+v", len(segs), segs)
+	}
+	if !strings.Contains(segs[0].Text, "(truncated)") {
+		t.Fatalf("the first step must be cut to the budget, got %q", segs[0].Text)
+	}
+	if segs[1].Text != "" {
+		t.Fatalf("the tail that no longer fits must be emptied, got %q", segs[1].Text)
+	}
+	// The calls stay: they are the evidence, and the pairing must remain valid.
+	if len(segs[0].Tools) != 1 || len(segs[1].Tools) != 1 {
+		t.Fatalf("calls must survive truncation, got %+v", segs)
+	}
+}
+
+// A user turn keeps a single body of text, so the cut is a plain prefix.
+func TestTruncateTurnText_UserTurnKeepsItsHead(t *testing.T) {
+	turn := builtinTurn{role: roleUser, text: strings.Repeat("长", 100)}
+	truncateTurnText(&turn, 10)
+	if !strings.HasPrefix(turn.text, strings.Repeat("长", 10)) || !strings.HasSuffix(turn.text, "(truncated)") {
+		t.Fatalf("a user turn must be cut to the budget, got %q", turn.text)
+	}
+}
+
 // TestBuildBuiltinHistory_ReplaysQuestionCardsAsText pins the fix for the
 // repeated "提问 ✕" card: the card is stored as a done tool call named
 // AskUserQuestion, but this backend has no such tool. Replaying it taught the
