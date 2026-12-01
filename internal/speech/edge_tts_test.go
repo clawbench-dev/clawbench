@@ -237,13 +237,13 @@ func TestSynthesizeSegments_StopsWhenCallerCancels(t *testing.T) {
 
 // ── Truncated segments ─────────────────────────────────────────────────────
 
-// A segment the service reported covering only part of is a fragment: the
-// sentence was cut off, so it must fail the job before it is written out.
+// A segment the service cut off partway is a fragment: the sentence was cut
+// off, so it must fail the job before it is written out.
 func TestSynthesizeText_ReportedPartialSpeechIsRejected(t *testing.T) {
 	p := NewEdgeTTSProvider()
 	p.synthHook = func(_ context.Context, ssml string, w io.Writer) (int, error) {
-		if n := edgeSSMLText(ssml); n != 7 {
-			t.Fatalf("segment text = %d runes, want 7", n)
+		if n := edgeSSMLText(ssml); n != "完整的一句话。" {
+			t.Fatalf("segment text = %q, want 完整的一句话。", n)
 		}
 		// Audio for the whole sentence arrived, but the service only reported
 		// speaking the first half: the listener would hear it cut off.
@@ -264,9 +264,9 @@ func TestSynthesizeText_ReportedPartialSpeechIsRejected(t *testing.T) {
 func TestSynthesizeText_CompleteSegmentIsWritten(t *testing.T) {
 	p := NewEdgeTTSProvider()
 	p.synthHook = func(_ context.Context, ssml string, w io.Writer) (int, error) {
-		audio := make([]byte, edgeSSMLText(ssml)*edgeMinBytesPerRune)
+		audio := make([]byte, len([]rune(edgeSSMLText(ssml)))*edgeMinBytesPerRune)
 		_, _ = w.Write(audio)
-		return edgeSSMLText(ssml), nil
+		return edgeSpeakableRunes(edgeSSMLText(ssml)), nil
 	}
 	var out bytes.Buffer
 	if err := p.synthesizeText(context.Background(), "完整的一句话。", &out); err != nil {
@@ -277,26 +277,76 @@ func TestSynthesizeText_CompleteSegmentIsWritten(t *testing.T) {
 	}
 }
 
+// Punctuation is spoken but never reported by word boundaries: a sentence with
+// it, read in full, must pass. This is the regression of issue #784 — comparing
+// the reported count against every rune rejected almost every message.
+func TestCheckSegmentAudio_PunctuatedTextIsNotTruncated(t *testing.T) {
+	cases := []struct {
+		name string
+		text string
+	}{
+		{"no punctuation", "今天天气很好我们出去走走"},
+		{"with punctuation", "今天天气很好，我们出去走走。"},
+		{"summary-length", strings.Repeat("今天天气很好，我们出去走走。", 31)},
+		{"english", "This is a full sentence, read in full."},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			// The service reports only the letters and digits, which is all it
+			// counts; real speech runs well above the byte floor.
+			bytes := len([]rune(tc.text)) * edgeMinBytesPerRune * 2
+			if err := checkSegmentAudio(tc.text, bytes, edgeSpeakableRunes(tc.text)); err != nil {
+				t.Fatalf("full reading rejected: %v", err)
+			}
+		})
+	}
+}
+
+// A half-spoken sentence is still rejected: the words at its end are missing.
+func TestCheckSegmentAudio_HalfSentenceStillRejected(t *testing.T) {
+	text := "今天天气很好，我们出去走走。"
+	bytes := len([]rune(text)) * edgeMinBytesPerRune * 2
+	if err := checkSegmentAudio(text, bytes, 6); err == nil {
+		t.Fatal("half-spoken sentence must be rejected")
+	}
+}
+
+func TestEdgeSpeakableRunes(t *testing.T) {
+	cases := map[string]int{
+		"今天天气很好，我们出去走走。":   12,
+		"  你好，世界！\n":       4,
+		"TTS 2026：加速 20%。": 11, // TTS(3) 2 0 2 6(4) 加 速(2) 20(2) = 11
+		"“”，。！？；：()（）":     0,
+		"":                 0,
+	}
+	for text, want := range cases {
+		if got := edgeSpeakableRunes(text); got != want {
+			t.Fatalf("edgeSpeakableRunes(%q) = %d, want %d", text, got, want)
+		}
+	}
+}
+
 // Even when the service reports nothing, audio far below what the text needs is
 // a fragment (the reading was cut mid-sentence), not a short narration.
 func TestCheckSegmentAudio_ByteFloor(t *testing.T) {
+	full := strings.Repeat("好", 100) // 100 speakable runes, no punctuation
 	cases := []struct {
 		name  string
-		runes int
+		text  string
 		bytes int
 		heard int
 		ok    bool
 	}{
-		{"full speech passes", 100, 100 * edgeMinBytesPerRune, 0, true},
-		{"heard equals text passes", 100, 100 * edgeMinBytesPerRune, 100, true},
-		{"heard shorter than text fails", 100, 100 * edgeMinBytesPerRune, 40, false},
-		{"fragment below floor fails", 100, 20, 0, false},
-		{"no audio fails", 100, 0, 0, false},
-		{"no text fails", 0, 1200, 0, false},
+		{"full speech passes", full, 100 * edgeMinBytesPerRune, 0, true},
+		{"heard covers all words passes", full, 100 * edgeMinBytesPerRune, 100, true},
+		{"heard far short fails", full, 100 * edgeMinBytesPerRune, 40, false},
+		{"fragment below floor fails", full, 20, 0, false},
+		{"no audio fails", full, 0, 0, false},
+		{"no text fails", "", 1200, 0, false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			err := checkSegmentAudio(tc.runes, tc.bytes, tc.heard)
+			err := checkSegmentAudio(tc.text, tc.bytes, tc.heard)
 			if tc.ok && err != nil {
 				t.Fatalf("unexpected error: %v", err)
 			}
@@ -326,10 +376,10 @@ func TestEdgeBoundaryRunes(t *testing.T) {
 // compared with the audio length.
 func TestEdgeSSMLText(t *testing.T) {
 	ssml := buildSSML(edgeDefaultVoice, "+0%", "甲乙丙丁。")
-	if got := edgeSSMLText(ssml); got != 5 {
-		t.Fatalf("text runes = %d, want 5", got)
+	if got := edgeSSMLText(ssml); got != "甲乙丙丁。" {
+		t.Fatalf("text = %q, want 甲乙丙丁。", got)
 	}
-	if got := edgeSSMLText("no prosody here"); got != 0 {
-		t.Fatalf("text runes = %d, want 0", got)
+	if got := edgeSSMLText("no prosody here"); got != "" {
+		t.Fatalf("text = %q, want empty", got)
 	}
 }
