@@ -96,8 +96,16 @@ func TestServeAppInvoke_FileListRejectsFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	w := invokeFileList(t, projectDir, `{"path":"a.md"}`)
-	if w.Code != http.StatusBadRequest {
-		t.Fatalf("status %d, want 400: %s", w.Code, w.Body.String())
+	// A file can never be listed AS a directory, and both statuses say so:
+	// Unix reports the read as "not a directory" (400), Windows reports the
+	// open as "no such directory" (404). Pinning one of them makes the case red
+	// on the other OS while the behaviour is identical.
+	if w.Code != http.StatusBadRequest && w.Code != http.StatusNotFound {
+		t.Fatalf("status %d, want 400 or 404: %s", w.Code, w.Body.String())
+	}
+	// What must NOT happen is a directory listing of the file's parent.
+	if strings.Contains(w.Body.String(), `"items"`) {
+		t.Fatalf("a file must not be listed as a directory: %s", w.Body.String())
 	}
 }
 
