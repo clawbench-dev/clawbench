@@ -17,6 +17,7 @@
     "share.link",
     "script.run",
     "ai.ask",
-    "notify.write"
+    "notify.write",
+    "task.write"
   ]
 }

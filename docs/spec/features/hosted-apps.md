@@ -130,7 +130,7 @@ await window.clawbench.request(method, path, body)   // 带后台：访问自己
 - **纯前端应用只允许 `invoke`**（能力白名单在平台侧校验），放开别的路径等于绕过清单；
 - 请求体上限 1MB、超时 60 秒；只认自己 iframe 发来的消息（按来源窗口身份，不按 origin——origin 是 `"null"`）。
 
-带后台应用的页面如果要用平台语音输入，还要额外引一行 `clawbench-voice.js`（父侧问、子侧答，见 `web/src/utils/voiceBridge.ts`）。不引就没有语音，其他能力照常。
+带后台应用的页面如果要用平台语音输入，还要额外引一行 `/clawbench-voice.js`（平台公开资源；父侧问、子侧答，见 `web/src/utils/voiceBridge.ts`）。**不能由应用自己托管**：沙箱 iframe 加载应用目录里的脚本时不带登录 cookie，会被鉴权挡成 401、再被 ORB 拦掉。不引就没有语音，其他能力照常。
 
 ### 2. 应用中心是一个插件
 

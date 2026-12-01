@@ -6,6 +6,7 @@
 package main
 
 import (
+	_ "embed"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -335,125 +336,8 @@ func handleIndex(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write([]byte(indexHTML))
 }
 
-const indexHTML = `<!DOCTYPE html>
-<html lang="zh-CN"><head><meta charset="utf-8"><title>Demo App</title>
-<style>
-  :root { color-scheme: light dark; }
-  body { font: 13px/1.6 ui-sans-serif, system-ui, sans-serif; margin:0; padding:12px;
-         background:Canvas; color:CanvasText; }
-  h1 { font-size:14px; margin:0 0 4px; }
-  .sub { opacity:.65; margin-bottom:12px; }
-  .row { display:flex; gap:8px; margin-bottom:10px; flex-wrap:wrap; }
-  button { font:inherit; padding:4px 10px; border-radius:6px; cursor:pointer;
-           border:1px solid color-mix(in oklab, CanvasText 25%, transparent);
-           background:transparent; color:inherit; }
-  button:hover { background: color-mix(in oklab, CanvasText 8%, transparent); }
-  input[type=text] { font:inherit; padding:4px 8px; border-radius:6px; min-width:220px;
-           border:1px solid color-mix(in oklab, CanvasText 25%, transparent);
-           background:transparent; color:inherit; }
-  pre { margin:0; padding:10px; border-radius:8px; overflow:auto; white-space:pre-wrap;
-        word-break:break-word; background: color-mix(in oklab, CanvasText 6%, transparent);
-        font-family:ui-monospace, Menlo, monospace; font-size:12px; }
-  .meta { font-size:11px; opacity:.6; margin-bottom:6px; }
-</style></head><body>
-  <h1>Demo App</h1>
-  <div class="sub">带后台：有进程、有端口、有私有目录。下面每次调用都<b>先到它自己的后端</b>，
-    需要平台的能力时再由后端拿令牌去调平台。</div>
-
-  <div class="row">
-    <button data-p="/api/self">我是谁</button>
-    <button data-p="/api/files/list">列我的目录</button>
-  </div>
-  <div class="row">
-    <input type="text" id="name" value="note.txt" aria-label="文件名">
-    <button data-p="/api/files/write">写这个文件</button>
-    <input type="text" id="readName" value="note.txt" aria-label="要读的文件名">
-    <button data-p="/api/files/read">读回来</button>
-  </div>
-  <div class="row">
-    <input type="text" id="shareName" value="note.txt" aria-label="要生成链接的文件名">
-    <button data-p="/api/share" data-body="shareName">生成免登录链接（只限我的目录）</button>
-  </div>
-  <div class="row">
-    <input type="text" id="script" value="pwd && ls -1" aria-label="要跑的脚本">
-    <button data-p="/api/script" data-body="script">跑一小段命令（在我的目录里）</button>
-  </div>
-  <div class="row">
-    <input type="text" id="prompt" value="用一句话说明这个应用在做什么" aria-label="问题">
-    <button data-p="/api/ask">问一句（后端调平台）</button>
-    <button id="streamAsk">流式问一句（后端转发 SSE）</button>
-    <button data-p="/api/notify">写一条通知（后端调平台）</button>
-  </div>
-
-  <div class="meta" id="meta">未调用</div>
-  <pre id="out">点上面任意一个按钮。</pre>
-
-<script src="/clawbench-app-client.js"></script>
-<script>
-  const out = document.getElementById('out')
-  const meta = document.getElementById('meta')
-
-  document.querySelectorAll('button[data-p]').forEach((btn) => {
-    btn.addEventListener('click', async () => {
-      const path = btn.dataset.p
-      let body
-      if (path === '/api/files/write') {
-        body = { name: document.getElementById('name').value, content: 'hello from demo-app' }
-      } else if (path === '/api/files/read') {
-        const n = encodeURIComponent(document.getElementById('readName').value)
-        return run(path + '?name=' + n, null, 'GET')
-      } else if (path === '/api/ask') {
-        body = { prompt: document.getElementById('prompt').value }
-      } else if (path === '/api/notify') {
-        body = { title: '来自 demo-app', body: '这条通知由应用后端写进来。' }
-      } else if (path === '/api/share') {
-        body = { path: document.getElementById('shareName').value }
-      } else if (path === '/api/script') {
-        body = { script: document.getElementById('script').value }
-      }
-      return run(path, body, 'POST')
-    })
-  })
-
-  document.getElementById('streamAsk').addEventListener('click', async () => {
-    out.textContent = ''
-    meta.textContent = '流式中…'
-    try {
-      const result = await window.clawbench.requestStream(
-        'POST',
-        'api/ask/stream',
-        { prompt: document.getElementById('prompt').value },
-        (delta) => { out.textContent += delta },
-      )
-      meta.textContent = '流式完成' + (result.truncated ? '（被截断）' : '')
-    } catch (err) {
-      meta.textContent = '流式失败'
-      out.textContent = String(err && err.message ? err.message : err)
-    }
-  })
-
-  async function run(path, body, method) {
-    const started = performance.now()
-    meta.textContent = '调用中…'
-    out.textContent = ''
-    try {
-      // 页面在沙箱里是 opaque origin，自己 fetch 一定是跨站、一定被拦
-      // （"Failed to fetch"）。所以走父页面代发：它和平台同源，带登录态
-      // 请求，再把这边的结果送回来。路径相对于本应用的前缀。
-      const data = await window.clawbench.request(
-        method || 'POST',
-        String(path).replace(/^\/+/, ''),
-        body,
-      )
-      meta.textContent = (method || 'POST') + ' ' + path +
-        '  ·  ok  ·  ' + Math.round(performance.now() - started) + 'ms'
-      out.textContent = typeof data === 'string' ? data : JSON.stringify(data, null, 2)
-    } catch (err) {
-      meta.textContent = '请求失败'
-      out.textContent = String(err && err.message ? err.message : err)
-    }
-  }
-</script></body></html>`
+//go:embed index.html
+var indexHTML string
 
 // handleShare 给 workspace 里的一个文件生成免登录只读链接。
 //

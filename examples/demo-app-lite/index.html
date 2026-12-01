@@ -2,155 +2,492 @@
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
-<title>Demo App Lite</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Project Lens · Demo App Lite</title>
 <style>
-  :root { color-scheme: light dark; }
+  :root {
+    color-scheme: light;
+    --bg: #f3f5fa;
+    --surface: #ffffff;
+    --surface-2: #f7f8fc;
+    --text: #1a1d26;
+    --muted: #6b7280;
+    --border: #e3e7ef;
+    --accent: #4f6ef7;
+    --accent-strong: #3b55d9;
+    --danger: #c53b3b;
+    --ok: #16a34a;
+    --shadow: 0 1px 2px rgba(16, 24, 40, .04), 0 10px 28px rgba(16, 24, 40, .07);
+    --radius: 14px;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  }
+  html[data-theme="dark"] {
+    color-scheme: dark;
+    --bg: #0d1017;
+    --surface: #151a23;
+    --surface-2: #1b212c;
+    --text: #e6eaf2;
+    --muted: #94a0b4;
+    --border: #262d3a;
+    --accent: #7c93ff;
+    --accent-strong: #6b82f0;
+    --danger: #ff7b7b;
+    --ok: #4ade80;
+    --shadow: 0 1px 2px rgba(0, 0, 0, .3), 0 12px 32px rgba(0, 0, 0, .28);
+  }
+  * { box-sizing: border-box; }
   body {
-    font: 13px/1.6 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
-    margin: 0; padding: 12px; background: Canvas; color: CanvasText;
+    margin: 0;
+    padding: 26px 20px 40px;
+    background: var(--bg);
+    color: var(--text);
+    font: 14px/1.55 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
   }
-  h1 { font-size: 14px; margin: 0 0 4px; }
-  .sub { opacity: .65; margin-bottom: 12px; }
-  .row { display: flex; gap: 8px; margin-bottom: 12px; flex-wrap: wrap; }
+  .app { max-width: 1080px; margin: 0 auto; display: flex; flex-direction: column; gap: 16px; }
+
+  .top { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+  .brand { display: flex; align-items: center; gap: 12px; }
+  .logo {
+    width: 42px; height: 42px; border-radius: 12px; flex: none;
+    display: grid; place-items: center;
+    background: linear-gradient(135deg, var(--accent), #8b5cf6);
+    color: #fff; font-weight: 700; letter-spacing: .5px;
+    box-shadow: 0 6px 18px color-mix(in oklab, var(--accent) 35%, transparent);
+  }
+  h1 { font-size: 18px; margin: 0; letter-spacing: -.2px; }
+  .tagline { margin: 2px 0 0; color: var(--muted); font-size: 12.5px; }
+  .status { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: 12.5px; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--ok); box-shadow: 0 0 0 3px color-mix(in oklab, var(--ok) 18%, transparent); }
+  .dot.busy { background: var(--accent); box-shadow: 0 0 0 3px color-mix(in oklab, var(--accent) 18%, transparent); }
+  .dot.error { background: var(--danger); box-shadow: 0 0 0 3px color-mix(in oklab, var(--danger) 18%, transparent); }
+  .pill {
+    border: 1px solid var(--border); background: var(--surface); border-radius: 999px;
+    padding: 2px 9px; font-size: 11.5px; color: var(--muted);
+  }
+
+  .card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    box-shadow: var(--shadow);
+    padding: 18px 20px;
+  }
+  .card h2 { font-size: 14.5px; margin: 0 0 4px; }
+  .card p { margin: 0 0 14px; color: var(--muted); font-size: 12.5px; }
+  .grid { display: grid; grid-template-columns: 1.05fr .95fr; gap: 16px; }
+  @media (max-width: 860px) { .grid { grid-template-columns: 1fr; } }
+
+  .pathbar { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; }
+  .pathbar code {
+    flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    font-family: var(--mono); font-size: 12px; color: var(--muted);
+    background: var(--surface-2); border: 1px solid var(--border); border-radius: 8px; padding: 6px 10px;
+  }
+  .split { display: grid; grid-template-columns: 290px 1fr; gap: 14px; }
+  @media (max-width: 720px) { .split { grid-template-columns: 1fr; } }
+
+  .filelist {
+    list-style: none; margin: 0; padding: 4px; max-height: 340px; overflow: auto;
+    background: var(--surface-2); border: 1px solid var(--border); border-radius: 10px;
+  }
+  .filelist button {
+    width: 100%; display: flex; align-items: center; gap: 8px;
+    padding: 7px 8px; border: 0; border-radius: 7px; background: transparent;
+    color: inherit; font: inherit; text-align: left; cursor: pointer;
+  }
+  .filelist button:hover { background: color-mix(in oklab, var(--accent) 9%, transparent); }
+  .filelist .icon { width: 18px; text-align: center; flex: none; }
+  .filelist .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .filelist .size { color: var(--muted); font-size: 11px; flex: none; }
+  .filelist .empty { padding: 18px 10px; text-align: center; color: var(--muted); font-size: 12.5px; }
+
+  .preview { min-width: 0; display: flex; flex-direction: column; border: 1px solid var(--border); border-radius: 10px; overflow: hidden; }
+  .preview-head {
+    display: flex; justify-content: space-between; gap: 10px; padding: 8px 11px;
+    background: var(--surface-2); border-bottom: 1px solid var(--border); font-size: 12px;
+  }
+  .preview-head span:first-child { font-family: var(--mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .preview-head span:last-child { color: var(--muted); flex: none; }
+  .preview pre {
+    margin: 0; padding: 12px; min-height: 180px; max-height: 300px; overflow: auto;
+    font-family: var(--mono); font-size: 12px; line-height: 1.55; white-space: pre-wrap; word-break: break-word;
+  }
+
+  textarea, input[type="text"] {
+    width: 100%; font: inherit; color: inherit;
+    background: var(--surface-2); border: 1px solid var(--border); border-radius: 9px;
+    padding: 9px 11px; outline: none; resize: vertical;
+  }
+  textarea:focus, input[type="text"]:focus {
+    border-color: color-mix(in oklab, var(--accent) 60%, var(--border));
+    box-shadow: 0 0 0 3px color-mix(in oklab, var(--accent) 16%, transparent);
+  }
+
+  .actions { display: flex; gap: 8px; flex-wrap: wrap; margin: 10px 0; }
   button {
-    font: inherit; padding: 4px 10px; border-radius: 6px;
-    border: 1px solid color-mix(in oklab, CanvasText 25%, transparent);
-    background: transparent; color: inherit; cursor: pointer;
+    font: inherit; font-size: 12.5px; padding: 7px 13px; border-radius: 8px;
+    border: 1px solid var(--border); background: var(--surface); color: var(--text);
+    cursor: pointer; transition: background .12s, border-color .12s, transform .06s;
   }
-  button:hover { background: color-mix(in oklab, CanvasText 8%, transparent); }
-  pre {
-    margin: 0; padding: 10px; border-radius: 8px; overflow: auto;
-    background: color-mix(in oklab, CanvasText 6%, transparent);
-    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-    font-size: 12px; white-space: pre-wrap; word-break: break-word;
+  button:hover:not(:disabled) { background: var(--surface-2); border-color: color-mix(in oklab, var(--accent) 35%, var(--border)); }
+  button:active:not(:disabled) { transform: translateY(1px); }
+  button:disabled { opacity: .5; cursor: default; }
+  button.primary {
+    background: var(--accent); border-color: var(--accent); color: #fff;
+    box-shadow: 0 4px 12px color-mix(in oklab, var(--accent) 28%, transparent);
   }
-  .meta { font-size: 11px; opacity: .6; margin-bottom: 6px; }
-  input[type=text] {
-    font: inherit; padding: 4px 8px; border-radius: 6px; min-width: 220px;
-    border: 1px solid color-mix(in oklab, CanvasText 25%, transparent);
-    background: transparent; color: inherit;
+  button.primary:hover:not(:disabled) { background: var(--accent-strong); border-color: var(--accent-strong); }
+  button.ghost { background: transparent; }
+  button.danger { color: var(--danger); }
+  button.icon { padding: 6px 9px; }
+
+  .answer {
+    min-height: 130px; max-height: 300px; overflow: auto;
+    background: var(--surface-2); border: 1px solid var(--border); border-radius: 10px;
+    padding: 12px; white-space: pre-wrap; word-break: break-word; font-size: 13px;
   }
+  .answer .placeholder { color: var(--muted); }
+  .answer.streaming::after { content: "▍"; color: var(--accent); animation: blink 1s steps(1) infinite; }
+  @keyframes blink { 50% { opacity: 0; } }
+  .hint { min-height: 18px; margin-top: 8px; color: var(--muted); font-size: 11.5px; }
+  .hint.error { color: var(--danger); }
+
+  .code {
+    margin: 0; padding: 11px; max-height: 210px; overflow: auto;
+    background: var(--surface-2); border: 1px solid var(--border); border-radius: 10px;
+    font-family: var(--mono); font-size: 11.5px; line-height: 1.5; white-space: pre-wrap; word-break: break-word;
+  }
+
+  .voice-row { display: flex; gap: 10px; align-items: center; }
+  .kbd {
+    display: inline-block; padding: 1px 6px; border: 1px solid var(--border); border-bottom-width: 2px;
+    border-radius: 5px; background: var(--surface-2); font-family: var(--mono); font-size: 11px;
+  }
+
+  .foot {
+    display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+    color: var(--muted); font-size: 11.5px; padding: 2px 4px 0;
+  }
+  .foot code { font-family: var(--mono); }
 </style>
 </head>
 <body>
-  <h1>Demo App Lite</h1>
-  <div class="sub">
-    没有后台、没有进程、没有自己的目录。下面每一次调用都是<b>平台替它发的</b>，
-    以正在看这个页面的你的身份。
+<div class="app">
+  <header class="top">
+    <div class="brand">
+      <div class="logo">PL</div>
+      <div>
+        <h1>Project Lens</h1>
+        <p class="tagline">纯前端托管应用 · 所有请求由平台以你的身份代发</p>
+      </div>
+    </div>
+    <div class="status">
+      <span class="dot" id="statusDot"></span>
+      <span id="statusText">就绪</span>
+      <span class="pill" id="themePill">light</span>
+    </div>
+  </header>
+
+  <section class="card">
+    <h2>项目浏览器</h2>
+    <p>点文件夹进入，点文件预览。读取范围由平台限制在当前项目内。</p>
+    <div class="pathbar">
+      <button class="ghost icon" id="upBtn" title="上一级" aria-label="上一级">↑</button>
+      <code id="cwd">.</code>
+      <button class="ghost" id="refreshBtn">刷新</button>
+    </div>
+    <div class="split">
+      <ul class="filelist" id="fileList" aria-label="目录内容"></ul>
+      <div class="preview">
+        <div class="preview-head"><span id="previewName">选择文件</span><span id="previewMeta"></span></div>
+        <pre id="previewBody">左侧选一个文件，内容会显示在这里。</pre>
+      </div>
+    </div>
+  </section>
+
+  <div class="grid">
+    <section class="card">
+      <h2>AI 问答</h2>
+      <p>流式输出，随时可以停。不建会话，也不写进对话历史。</p>
+      <textarea id="prompt" rows="3" aria-label="问题">用三句话介绍这个项目，并给出一个可以马上尝试的改进点。</textarea>
+      <div class="actions">
+        <button class="primary" id="askBtn">开始回答</button>
+        <button class="ghost" id="stopBtn" disabled>停止</button>
+        <button class="ghost" id="copyBtn">复制</button>
+      </div>
+      <div class="answer" id="answer" aria-live="polite"><span class="placeholder">回答会显示在这里。</span></div>
+      <div class="hint" id="askMeta"></div>
+    </section>
+
+    <section class="card">
+      <h2>平台能力</h2>
+      <p>点一下，看平台按清单代发的结果。没声明的能力会被拒绝。</p>
+      <div class="actions">
+        <button class="ghost" data-cap="app.self">我是谁</button>
+        <button class="ghost" data-cap="notify.write">发一条通知</button>
+        <button class="ghost" data-cap="chat.inject">放进聊天框</button>
+        <button class="ghost danger" data-cap="file.write">试写文件（应被拒）</button>
+      </div>
+      <div class="hint" id="capMeta"></div>
+      <pre class="code" id="capOut">点一个按钮。</pre>
+    </section>
   </div>
 
-  <div class="row">
-    <button data-cap="app.self">我是谁（app.self）</button>
-    <input type="text" id="filePath" value="README.md" aria-label="要读的项目文件">
-    <button data-cap="file.read">读一个项目文件（file.read）</button>
-    <input type="text" id="dirPath" value="." aria-label="要列出的项目目录">
-    <button data-cap="file.list">列目录（file.list）</button>
-    <button data-cap="file.write">试写文件（清单里没声明，应被拒）</button>
-  </div>
+  <section class="card">
+    <h2>语音输入</h2>
+    <p>点下面的输入框，按住 <span class="kbd">F9</span> 说话。识别结果会写进光标位置；松开结束。</p>
+    <div class="voice-row">
+      <input id="voiceDemo" type="text" placeholder="点这里，然后按住 F9 说话…" aria-label="语音演示输入框">
+    </div>
+  </section>
 
-  <div class="row">
-    <input type="text" id="prompt" value="用一句话说明这个应用在做什么" aria-label="要问 AI 的问题">
-    <button data-cap="ai.ask">问一句（ai.ask，不建会话）</button>
-    <button id="streamAsk">流式问一句（ai.ask + stream）</button>
-    <button data-cap="notify.write">写一条通知（notify.write，会弹系统横幅）</button>
-    <button data-cap="chat.inject">放进聊天输入框（chat.inject，不发送）</button>
-  </div>
-
-  <div class="row">
-    <span class="sub" style="margin:0">语音：点下面这个框，然后按 F9 说话——文字会进到这里。</span>
-  </div>
-  <div class="row">
-    <input type="text" id="voiceDemo" placeholder="按住 F9 说话，文字会进这个框" aria-label="语音演示输入框">
-  </div>
-
-  <div class="meta" id="ctx">宿主环境：等待…</div>
-  <div class="meta" id="meta">未调用</div>
-  <pre id="out">点上面任意一个按钮。</pre>
+  <footer class="foot">
+    <span id="ctx">宿主环境：等待平台推送…</span>
+    <span>Demo App Lite · 没有后台进程，也没有自己的目录</span>
+  </footer>
+</div>
 
 <script src="/clawbench-app-client.js"></script>
 <script>
-  // 这个页面跑在沙箱里，**不能自己发请求**——它既没有登录态，也不打算有。
-  // 所有能力都交给平台代发，由父页面（平台界面）用同源身份发出去。
-  // 具体的调用写法是 window.clawbench.invoke(capability, payload)，
-  // 协议代码在 /clawbench-app-client.js 里。
+  // 这个页面跑在沙箱里，不能自己发请求：既没有登录态，也不打算有。
+  // 所有能力都交给平台代发，由父页面用同源身份发出去。
+  const out = document.getElementById('capOut')
+  const capMeta = document.getElementById('capMeta')
+  const askMeta = document.getElementById('askMeta')
+  const answer = document.getElementById('answer')
+  const fileList = document.getElementById('fileList')
+  const cwdEl = document.getElementById('cwd')
+  const previewName = document.getElementById('previewName')
+  const previewMeta = document.getElementById('previewMeta')
+  const previewBody = document.getElementById('previewBody')
+  const statusDot = document.getElementById('statusDot')
+  const statusText = document.getElementById('statusText')
 
-  const out = document.getElementById('out')
-  const meta = document.getElementById('meta')
+  let cwd = '.'
+  let controller = null
 
-  // 主题/语言/缩放由平台推送；页面自己决定怎么用。这里只把深浅色接上
-  // （页面用的是 Canvas/CanvasText 系统色，color-scheme 一改就跟着变）。
-  window.clawbench.onContext((ctx) => {
-    document.getElementById('ctx').textContent =
-      '宿主环境：' + ctx.themeBase + ' · ' + ctx.locale + ' · ' + ctx.uiScale + 'x（' + ctx.theme + '）'
-    document.documentElement.style.colorScheme = ctx.themeBase
+  function setStatus(text, kind) {
+    statusText.textContent = text
+    statusDot.className = 'dot' + (kind ? ' ' + kind : '')
+  }
+
+  function setHint(el, text, isError) {
+    el.textContent = text || ''
+    el.className = 'hint' + (isError ? ' error' : '')
+  }
+
+  function joinPath(base, name) {
+    if (!base || base === '.') return name
+    return base.replace(/\/+$/, '') + '/' + name
+  }
+
+  function parentPath(path) {
+    const parts = path.split('/').filter(Boolean)
+    parts.pop()
+    return parts.length ? parts.join('/') : '.'
+  }
+
+  function formatSize(size) {
+    if (!size) return ''
+    if (size < 1024) return size + ' B'
+    if (size < 1024 * 1024) return (size / 1024).toFixed(1) + ' KB'
+    return (size / 1024 / 1024).toFixed(1) + ' MB'
+  }
+
+  function iconFor(entry) {
+    if (entry.type === 'dir') return '📁'
+    if (entry.type === 'image') return '🖼️'
+    return '📄'
+  }
+
+  function renderEntries(items) {
+    fileList.textContent = ''
+    if (!items.length) {
+      const li = document.createElement('li')
+      li.className = 'empty'
+      li.textContent = '这个目录是空的。'
+      fileList.appendChild(li)
+      return
+    }
+    for (const entry of items) {
+      const li = document.createElement('li')
+      const btn = document.createElement('button')
+      btn.type = 'button'
+      btn.title = entry.name
+
+      const icon = document.createElement('span')
+      icon.className = 'icon'
+      icon.textContent = iconFor(entry)
+
+      const name = document.createElement('span')
+      name.className = 'name'
+      name.textContent = entry.name + (entry.type === 'dir' ? '/' : '')
+
+      const size = document.createElement('span')
+      size.className = 'size'
+      size.textContent = entry.type === 'dir' ? '' : formatSize(entry.size)
+
+      btn.appendChild(icon)
+      btn.appendChild(name)
+      btn.appendChild(size)
+      btn.addEventListener('click', () => {
+        const path = joinPath(cwd, entry.name)
+        if (entry.type === 'dir') {
+          void loadDir(path)
+        } else {
+          void previewFile(path, entry)
+        }
+      })
+      li.appendChild(btn)
+      fileList.appendChild(li)
+    }
+  }
+
+  async function loadDir(path) {
+    setStatus('读取目录…', 'busy')
+    try {
+      const data = await window.clawbench.list(path)
+      cwd = data.path || '.'
+      cwdEl.textContent = cwd
+      renderEntries(data.items || [])
+      setStatus(data.truncated ? '目录已截断（只显示前 ' + (data.items || []).length + ' 项）' : '就绪')
+    } catch (err) {
+      setStatus('目录读取失败', 'error')
+      fileList.textContent = ''
+      const li = document.createElement('li')
+      li.className = 'empty'
+      li.textContent = String(err && err.message ? err.message : err)
+      fileList.appendChild(li)
+    }
+  }
+
+  async function previewFile(path, entry) {
+    previewName.textContent = path
+    previewMeta.textContent = '读取中…'
+    previewBody.textContent = ''
+    try {
+      const data = await window.clawbench.invoke('file.read', { path })
+      previewMeta.textContent = data.truncated ? '已截断' : formatSize(entry && entry.size)
+      previewBody.textContent = data.content || '（空文件）'
+      setStatus('已读取 ' + path)
+    } catch (err) {
+      previewMeta.textContent = ''
+      previewBody.textContent = String(err && err.message ? err.message : err)
+      setStatus('文件读取失败', 'error')
+    }
+  }
+
+  document.getElementById('upBtn').addEventListener('click', () => {
+    if (cwd && cwd !== '.') void loadDir(parentPath(cwd))
+  })
+  document.getElementById('refreshBtn').addEventListener('click', () => {
+    void loadDir(cwd || '.')
   })
 
+  // 主题 / 语言 / 缩放：平台推送，页面自己决定怎么用。
+  window.clawbench.onContext((ctx) => {
+    document.documentElement.dataset.theme = ctx.themeBase
+    document.documentElement.style.colorScheme = ctx.themeBase
+    document.getElementById('themePill').textContent = ctx.themeBase
+    document.getElementById('ctx').textContent =
+      '宿主环境：' + ctx.themeBase + ' · ' + ctx.locale + ' · ' + ctx.uiScale + 'x（' + ctx.theme + '）'
+  })
+
+  // 普通能力按钮：结果统一显示在右侧。
   document.querySelectorAll('button[data-cap]').forEach((btn) => {
     btn.addEventListener('click', async () => {
       const capability = btn.dataset.cap
-      let payload
-      if (capability === 'file.read') {
-        payload = { path: document.getElementById('filePath').value }
-      } else if (capability === 'file.list') {
-        payload = { path: document.getElementById('dirPath').value }
-      } else if (capability === 'ai.ask') {
-        payload = { prompt: document.getElementById('prompt').value }
-      } else if (capability === 'chat.inject') {
-        payload = {
-          text: '这段文字是 demo-app-lite 通过平台放进聊天输入框的。它**没有**被自动发送。',
-        }
+      let payload = {}
+      if (capability === 'chat.inject') {
+        payload = { text: '这段文字由 Project Lens 通过平台放进聊天输入框，还没有发送。' }
       } else if (capability === 'notify.write') {
-        // eventId 留空由平台生成：这个按钮每点一次就该多一条，
-        // 它不是"同一件事重发"，而是用户主动留的一条提醒。
         payload = {
-          title: '来自 demo-app-lite',
-          body: '这条通知是这个页面通过平台代发写进来的。',
+          title: '来自 Project Lens',
+          body: '这条通知是页面通过平台代发写进来的。',
           eventType: 'demo',
         }
       }
 
-      const started = performance.now()
-      meta.textContent = '调用中…'
+      setHint(capMeta, '调用 ' + capability + ' …')
       out.textContent = ''
-
       try {
-        // 页面在沙箱里是 opaque origin，自己 fetch 一定是跨站、一定被浏览器
-        // 拦掉（表现为 "Failed to fetch"）。所以统一走父页面代发：它和平台
-        // 同源，带着登录态发出去，再把结果送回来。见 /clawbench-app-client.js。
         const data = await window.clawbench.invoke(capability, payload)
-        const ms = Math.round(performance.now() - started)
-        meta.textContent = 'invoke ' + capability + '  ·  ok  ·  ' + ms + 'ms'
+        setHint(capMeta, 'invoke ' + capability + ' · 成功')
         out.textContent = JSON.stringify(data, null, 2)
-
-        // 平台代发只把文字**交回给应用**，真正把它放进聊天输入框要靠父文档：
-        // 沙箱里的页面够不到聊天区。所以这里再让父页面转交一次。
         if (capability === 'chat.inject') {
           window.clawbench.injectChat((data && data.text) || payload.text)
         }
       } catch (err) {
-        meta.textContent = '请求失败'
+        setHint(capMeta, 'invoke ' + capability + ' · 被拒绝', true)
         out.textContent = String(err && err.message ? err.message : err)
       }
     })
   })
 
-  // 流式问答：平台逐段把文本推回来，页面边收边显示。
-  document.getElementById('streamAsk').addEventListener('click', async () => {
-    out.textContent = ''
-    meta.textContent = '流式中…'
+  // 流式问答：边收边显示，可随时停止。
+  const askBtn = document.getElementById('askBtn')
+  const stopBtn = document.getElementById('stopBtn')
+  const copyBtn = document.getElementById('copyBtn')
+
+  function setStreaming(on) {
+    askBtn.disabled = on
+    stopBtn.disabled = !on
+    answer.classList.toggle('streaming', on)
+  }
+
+  askBtn.addEventListener('click', async () => {
+    const prompt = document.getElementById('prompt').value.trim()
+    if (!prompt) {
+      setHint(askMeta, '先写一个问题。', true)
+      return
+    }
+    controller = new AbortController()
+    answer.textContent = ''
+    setStreaming(true)
+    setHint(askMeta, '正在生成…')
+    setStatus('AI 生成中', 'busy')
+    const started = performance.now()
     try {
       const result = await window.clawbench.invokeStream(
         'ai.ask',
-        { prompt: document.getElementById('prompt').value },
-        (delta) => { out.textContent += delta },
+        { prompt },
+        (delta) => {
+          answer.textContent += delta
+          answer.scrollTop = answer.scrollHeight
+        },
+        { signal: controller.signal },
       )
-      meta.textContent = '流式完成' + (result.truncated ? '（被截断）' : '')
+      const ms = Math.round(performance.now() - started)
+      setHint(askMeta, '完成 · ' + ms + 'ms' + (result.truncated ? ' · 输出被截断' : ''))
+      setStatus('就绪')
     } catch (err) {
-      meta.textContent = '流式失败'
-      out.textContent = String(err && err.message ? err.message : err)
+      const aborted = err && err.aborted
+      setHint(askMeta, aborted ? '已停止' : '生成失败', !aborted)
+      setStatus(aborted ? '已停止' : 'AI 生成失败', aborted ? '' : 'error')
+    } finally {
+      setStreaming(false)
+      controller = null
     }
   })
+
+  stopBtn.addEventListener('click', () => {
+    if (controller) controller.abort()
+  })
+
+  copyBtn.addEventListener('click', async () => {
+    const text = answer.textContent.trim()
+    if (!text) return
+    try {
+      await navigator.clipboard.writeText(text)
+      setHint(askMeta, '已复制到剪贴板')
+    } catch {
+      setHint(askMeta, '复制失败，请手动选中', true)
+    }
+  })
+
+  // 首次进入：列项目根目录。
+  void loadDir('.')
 </script>
-<script type="module" src="./clawbench-voice.js"></script>
+<script src="/clawbench-voice.js"></script>
 </body>
 </html>

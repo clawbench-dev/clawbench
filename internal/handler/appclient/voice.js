@@ -1,13 +1,15 @@
 /**
  * 应用页面（iframe 里）这一侧的语音桥代码。
  *
- * 应用把这段脚本引进去（或者抄进去，它没有依赖），父文档才知道"这个框里有人在
- * 写字、写的什么、光标在哪"。没有它，语音输入进不了应用的输入框——会掉进父文档
- * 的胶囊缓冲。这**不是必须的**：不引就没有语音，其他能力照常。
+ * 平台在 `/clawbench-voice.js` 公开它。**应用不要再自己存一份**：沙箱 iframe 的
+ * origin 是 opaque（"null"），它加载自己目录里的脚本时请求不带登录 cookie，会被
+ * 鉴权挡成 401、再被浏览器的 ORB 拦掉（表现是脚本 401、页面里所有能力静默失效）。
+ * 平台自己发这份脚本就没有这个问题——它是公开资源，不需要 cookie。
  *
- * 用法：
+ * 页面里这样引（普通脚本，不要写 type="module"：模块脚本按跨站请求处理，没有
+ * CORS 头会直接加载失败；这段代码也没有 import/export）：
  *
- *   <script type="module" src="/api/apps/<id>/ui/clawbench-voice.js"></script>
+ *   <script src="/clawbench-voice.js"></script>
  *
  * 它自动接管页面里所有 `input` / `textarea`，不需要逐个绑定。要排除某个框，给它
  * 加 `data-voice-ignore`。
@@ -20,10 +22,17 @@
  *   1. 焦点进来 / 光标移动 / 内容变化时，**主动推**一条状态给父窗口；
  *   2. 父窗口发来 probe / read / replace / select 时**如实回答或执行**。
  *
+ * 另外，父文档也收不到 iframe 里的按键（焦点在这个文档里）。所以功能键和带
+ * Ctrl / Alt / Meta 的组合键会转给父窗口，由它按设置里的录音快捷键判断——否则
+ * 用户在应用输入框里按 F9 是呼不出语音的。
+ *
  * # 安全
  *
  * 只认 `window.parent`；只写用户正在写的那个框。收到的 replace 会先夹到当前内容
  * 长度内，越界参数一律当拒绝——不能因为外面发来一对非法下标就把页面搞崩。
+ *
+ * 注意：这个文件是**直接给浏览器加载的**，必须是普通 JavaScript，不能写
+ * TypeScript 的类型标注（写 `el: Element` 之类会让整个脚本语法错误、一句都不执行）。
  */
 
 const VOICE_KEY = '__clawbenchVoice'
@@ -37,14 +46,7 @@ const TEXT_TYPES = new Set(['text', 'search', 'email', 'url', 'tel', ''])
 /** 最近一次主动通知的距离上限：内容变化很快时不至于把消息刷爆。 */
 const NOTIFY_THROTTLE_MS = 80
 
-interface VoiceState {
-  focused: boolean
-  value: string
-  from: number
-  to: number
-}
-
-function isTarget(el: Element | null): el is HTMLInputElement | HTMLTextAreaElement {
+function isTarget(el) {
   if (!el) return false
   if (el.closest(`[${IGNORE_ATTR}]`)) return false
   if (el instanceof HTMLTextAreaElement) return !el.disabled && !el.readOnly
@@ -56,29 +58,29 @@ function isTarget(el: Element | null): el is HTMLInputElement | HTMLTextAreaElem
 }
 
 /** 当前拿着光标的可写框（含 shadow DOM 内部的）。 */
-function activeTarget(): HTMLInputElement | HTMLTextAreaElement | null {
-  let el: Element | null = document.activeElement
+function activeTarget() {
+  let el = document.activeElement
   // 一路钻进 shadow root：页面可能把输入框包在自定义元素里。
-  while (el?.shadowRoot?.activeElement) el = el.shadowRoot.activeElement
+  while (el && el.shadowRoot && el.shadowRoot.activeElement) el = el.shadowRoot.activeElement
   return isTarget(el) ? el : null
 }
 
-function snapshot(): VoiceState {
+function snapshot() {
   const el = activeTarget()
   if (!el) return { focused: false, value: '', from: 0, to: 0 }
-  const from = el.selectionStart ?? el.value.length
-  return { focused: true, value: el.value, from, to: el.selectionEnd ?? from }
+  const from = el.selectionStart == null ? el.value.length : el.selectionStart
+  return { focused: true, value: el.value, from, to: el.selectionEnd == null ? from : el.selectionEnd }
 }
 
-function reply(id: unknown, payload: Record<string, unknown>): void {
+function reply(id, payload) {
   // 没有 parent 说明这个页面被单独打开了，正常使用它即可。
   if (window.parent === window) return
-  window.parent.postMessage({ [VOICE_KEY]: 'reply', id, ...payload }, '*')
+  window.parent.postMessage(Object.assign({ [VOICE_KEY]: 'reply', id }, payload), '*')
 }
 
 /** 把当前状态推给父窗口（没有 id 的那条是"主动通知"）。 */
 let lastNotify = 0
-function notify(force = false): void {
+function notify(force) {
   const now = Date.now()
   if (!force && now - lastNotify < NOTIFY_THROTTLE_MS) return
   lastNotify = now
@@ -87,7 +89,7 @@ function notify(force = false): void {
   reply(undefined, { ok: true, focused: s.focused, value: s.value, from: s.from, to: s.to })
 }
 
-function clampRange(el: HTMLInputElement | HTMLTextAreaElement, from: number, to: number): [number, number] | null {
+function clampRange(el, from, to) {
   const len = el.value.length
   if (!Number.isFinite(from) || !Number.isFinite(to)) return null
   const f = Math.max(0, Math.min(Math.trunc(from), len))
@@ -95,8 +97,8 @@ function clampRange(el: HTMLInputElement | HTMLTextAreaElement, from: number, to
   return [f, t]
 }
 
-function onRequest(ev: MessageEvent): void {
-  const data = ev.data as Record<string, unknown> | null
+function onRequest(ev) {
+  const data = ev.data
   if (!data || typeof data[VOICE_KEY] !== 'string') return
   const kind = data[VOICE_KEY]
   if (kind === 'reply') return // 自己发出去的那种，忽略
@@ -153,8 +155,65 @@ function onRequest(ev: MessageEvent): void {
   reply(id, { ok: false })
 }
 
-function install(): void {
+/* ── 快捷键转发 ─────────────────────────────────────────────────────── */
+
+/**
+ * 父文档的 window 收不到 iframe 里的按键：焦点在 iframe 里时，keydown 只发给
+ * 这个文档。语音的录音快捷键（默认 F9）注册在父文档，所以这里把"可能是快捷键"
+ * 的按键转给父窗口，由它按设置里的真实绑定判断。
+ *
+ * 只转两类：功能键（F1–F24）和带 Ctrl / Alt / Meta 的组合键。普通字符不转——
+ * 那是用户在打字，平台没必要看到。
+ */
+function isShortcutCandidate(e) {
+  if (e.ctrlKey || e.altKey || e.metaKey) return true
+  return /^F([1-9]|1[0-9]|2[0-4])$/.test(e.key)
+}
+
+function sendShortcut(e, phase) {
+  if (window.parent === window) return
+  window.parent.postMessage({
+    [VOICE_KEY]: 'shortcut',
+    phase,
+    key: e.key,
+    code: e.code,
+    ctrl: e.ctrlKey === true,
+    alt: e.altKey === true,
+    shift: e.shiftKey === true,
+    meta: e.metaKey === true,
+    repeat: e.repeat === true,
+  }, '*')
+}
+
+/** 按下但还没抬起的键；页面失焦时用它补一个 up，免得录音一直不停。 */
+let heldShortcut = null
+
+function releaseShortcut() {
+  if (!heldShortcut) return
+  sendShortcut(heldShortcut, 'up')
+  heldShortcut = null
+}
+
+function installShortcutForwarding() {
+  window.addEventListener('keydown', (e) => {
+    if (!isShortcutCandidate(e) || e.repeat) return
+    heldShortcut = e
+    sendShortcut(e, 'down')
+  }, true)
+  window.addEventListener('keyup', (e) => {
+    if (!isShortcutCandidate(e)) return
+    heldShortcut = null
+    sendShortcut(e, 'up')
+  }, true)
+  window.addEventListener('blur', releaseShortcut)
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) releaseShortcut()
+  })
+}
+
+function install() {
   window.addEventListener('message', onRequest)
+  installShortcutForwarding()
   // 焦点变化、光标移动、内容变化都推一次。用捕获阶段：这些事件不一定冒泡到
   // document，但捕获一定收得到。
   document.addEventListener('focusin', () => notify(true), true)

@@ -113,6 +113,7 @@ import { usePlatformDetect } from '@/composables/usePlatformDetect'
 import { useToast } from '@/composables/useToast'
 import { createVoiceTarget, writeVoiceText } from '@/utils/voiceTarget'
 import { formatVoiceShortcut, isShortcutCaptureActive, matchesVoiceShortcut } from '@/utils/voiceShortcut'
+import { VOICE_SHORTCUT_EVENT, type VoiceShortcutPress } from '@/utils/voiceBridge'
 import { copyText } from '@/utils/clipboard'
 
 const { t } = useI18n()
@@ -412,6 +413,34 @@ function onKeyUp(e: KeyboardEvent) {
 }
 
 /**
+ * 焦点在托管应用的 iframe 里时，父文档收不到 keydown。子页面把候选快捷键转上来，
+ * 这里按同一套绑定规则处理——否则用户在应用输入框里按 F9 是呼不出语音的。
+ *
+ * 不合成 KeyboardEvent 再 dispatch：那会让平台上其它窗口级快捷键也跟着响应。
+ */
+function onBridgeShortcut(ev: Event) {
+  if (isShortcutCaptureActive()) return
+  const press = (ev as CustomEvent<VoiceShortcutPress>).detail
+  if (!press) return
+  // matchesVoiceShortcut 只看 code/key 与四个修饰键，给一个同形对象即可。
+  const synthetic = {
+    key: press.key,
+    code: press.code,
+    ctrlKey: press.ctrl,
+    altKey: press.alt,
+    shiftKey: press.shift,
+    metaKey: press.meta,
+  } as KeyboardEvent
+  if (!matchesVoiceShortcut(synthetic, shortcutKey())) return
+  if (press.phase === 'down') {
+    if (press.repeat) return
+    void startGlobal()
+    return
+  }
+  void stop()
+}
+
+/**
  * Losing the window ends the take, whatever the state says.
  *
  * The gesture that started it (a held key, a held finger) cannot be released
@@ -496,6 +525,7 @@ onMounted(() => {
   window.addEventListener('touchstart', onWindowTouchStart, { capture: true, passive: false })
   window.addEventListener('keydown', onKeyDown, true)
   window.addEventListener('keyup', onKeyUp, true)
+  window.addEventListener(VOICE_SHORTCUT_EVENT, onBridgeShortcut)
   window.addEventListener('blur', onWindowBlur)
   document.addEventListener('visibilitychange', onVisibilityChange)
   window.addEventListener('resize', reposition)
@@ -512,6 +542,7 @@ onBeforeUnmount(() => {
   window.removeEventListener('touchstart', onWindowTouchStart, true)
   window.removeEventListener('keydown', onKeyDown, true)
   window.removeEventListener('keyup', onKeyUp, true)
+  window.removeEventListener(VOICE_SHORTCUT_EVENT, onBridgeShortcut)
   window.removeEventListener('blur', onWindowBlur)
   document.removeEventListener('visibilitychange', onVisibilityChange)
   window.removeEventListener('resize', reposition)

@@ -144,15 +144,19 @@ try {
 
 ## 9. 语音输入（可选）
 
-页面里的输入框要接平台语音，需要额外引一行脚本（它不在 SDK 里，是一个独立的小文件）：
+页面里的输入框要接平台语音，引一行平台公开的脚本（它不在 SDK 里）：
 
 ```html
-<script type="module" src="./clawbench-voice.js"></script>
+<script src="/clawbench-voice.js"></script>
 ```
 
 它自动接管页面里所有 `input` / `textarea`；要排除某个框，加 `data-voice-ignore`。不引就没有语音，其他能力照常。
 
-这个文件的用法见示例 [`examples/demo-app-lite`](../../examples/demo-app-lite)。
+**不要自己存一份、也不要写成 `type="module"`**：
+- 沙箱 iframe 加载自己目录里的脚本时**不带登录 cookie**，会被 `/api/apps/` 的鉴权挡成 401、再被浏览器拦掉；
+- 模块脚本按跨站请求处理，没有 CORS 头也会加载失败。
+
+平台这份脚本是公开资源，普通 `<script>` 直接引即可；它也没有 import/export。
 
 ## 10. 页面地址
 

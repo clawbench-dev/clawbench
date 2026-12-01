@@ -226,7 +226,7 @@ func TestHandleReadMissingFile(t *testing.T) {
 func TestHandleIndex(t *testing.T) {
 	w := httptest.NewRecorder()
 	handleIndex(w, httptest.NewRequest(http.MethodGet, "/", http.NoBody))
-	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "Demo App") {
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "Demo Workbench") {
 		t.Fatalf("index: status %d", w.Code)
 	}
 
