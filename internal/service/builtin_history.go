@@ -207,7 +207,8 @@ func countReplayableTurns(sessionID string, anchorID int64) int {
 	if err != nil || len(messages) == 0 {
 		return 0
 	}
-	return len(collectBuiltinTurns(messages, anchorID+1, builtinSummary{}, builtinToolCalls(messages)))
+	calls, cards := builtinToolCalls(messages)
+	return len(collectBuiltinTurns(messages, anchorID+1, builtinSummary{}, calls, cards))
 }
 
 // builtinToolCalls loads the completed tool calls of every assistant message,
