@@ -256,7 +256,7 @@ func TestCompaction_ExecutorIgnoresAMidTurnFold(t *testing.T) {
 func texts(history []ai.HistoryMessage) []string {
 	out := make([]string, 0, len(history))
 	for _, m := range history {
-		out = append(out, m.Text)
+		out = append(out, segmentText(m))
 	}
 	return out
 }

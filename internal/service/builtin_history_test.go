@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"clawbench/internal/agentcore/compaction"
+	"clawbench/internal/ai"
 	"clawbench/internal/model"
 	"clawbench/internal/store"
 
@@ -100,6 +101,30 @@ func setupTestDBForBuiltinHistory(t *testing.T) {
 	})
 }
 
+// segmentText joins an assistant turn's text for assertions. A user turn keeps
+// its body in Text; an assistant turn carries it per step.
+func segmentText(m ai.HistoryMessage) string {
+	if m.Role == roleUser {
+		return m.Text
+	}
+	parts := make([]string, 0, len(m.Segments))
+	for _, s := range m.Segments {
+		if s.Text != "" {
+			parts = append(parts, s.Text)
+		}
+	}
+	return strings.Join(parts, "\n\n")
+}
+
+// segmentTools flattens an assistant turn's calls across its steps.
+func segmentTools(m ai.HistoryMessage) []ai.HistoryToolCall {
+	var out []ai.HistoryToolCall
+	for _, s := range m.Segments {
+		out = append(out, s.Tools...)
+	}
+	return out
+}
+
 // seedHistory inserts finalized messages into the fixture DB.
 //
 // It also creates the chat_sessions row, because the compaction state
@@ -157,7 +182,7 @@ func TestBuildBuiltinHistory_ReplaysTurnsInOrder(t *testing.T) {
 	if got[0].Role != roleUser || got[0].Text != "what is this repo" {
 		t.Fatalf("first turn wrong: %+v", got[0])
 	}
-	if got[3].Role != roleAssistant || got[3].Text != "cmd/server/main.go" {
+	if got[3].Role != roleAssistant || segmentText(got[3]) != "cmd/server/main.go" {
 		t.Fatalf("last turn wrong: %+v", got[3])
 	}
 }
@@ -308,12 +333,65 @@ func TestBuildBuiltinHistory_KeepsToolEvidence(t *testing.T) {
 	if len(got) != 1 {
 		t.Fatalf("expected one turn, got %d: %+v", len(got), got)
 	}
-	if len(got[0].Tools) != 1 {
-		t.Fatalf("the tool call must ride the turn, got %+v", got[0].Tools)
+	tools := segmentTools(got[0])
+	if len(tools) != 1 {
+		t.Fatalf("the tool call must ride the turn, got %+v", tools)
 	}
-	tool := got[0].Tools[0]
+	tool := tools[0]
 	if tool.ID != "c1" || tool.Name != "read" || tool.Output != "package a" {
 		t.Fatalf("the call must keep id/name/output, got %+v", tool)
+	}
+}
+
+// TestBuildBuiltinHistory_CutsStepsInOrder pins that a stored turn is cut where
+// its blocks say, not into "text first, calls after": the order is the only
+// record of what the model did when, and flattening it taught the model to write
+// a whole turn before acting.
+func TestBuildBuiltinHistory_CutsStepsInOrder(t *testing.T) {
+	setupTestDBForBuiltinHistory(t)
+
+	content, _ := json.Marshal(map[string]any{
+		"blocks": []map[string]any{
+			{"type": "text", "text": "先看现状"},
+			{"type": "tool_use", "name": "read", "id": "c1"},
+			{"type": "text", "text": "改好了"},
+			{"type": "tool_use", "name": "bash", "id": "c2"},
+			{"type": "text", "text": "全部完成"},
+		},
+	})
+	msgID, err := AddChatMessage("/tmp/p", "builtin", "s-steps", roleAssistant, string(content), nil, false, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct{ id, name string }{{"c1", "read"}, {"c2", "bash"}} {
+		if err := UpsertToolCall(msgID, "s-steps", c.id, c.name,
+			json.RawMessage(`{}`), "ok", "success", "", true, 0); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	got := buildBuiltinHistory("s-steps", 0, builtinSummary{})
+	if len(got) != 1 {
+		t.Fatalf("expected one turn, got %d: %+v", len(got), got)
+	}
+	segs := got[0].Segments
+	if len(segs) != 3 {
+		t.Fatalf("expected three steps, got %d: %+v", len(segs), segs)
+	}
+	for i, want := range []struct{ text, tool string }{
+		{"先看现状", "c1"},
+		{"改好了", "c2"},
+		{"全部完成", ""},
+	} {
+		if segs[i].Text != want.text {
+			t.Fatalf("step %d text = %q, want %q", i, segs[i].Text, want.text)
+		}
+		switch {
+		case want.tool == "" && len(segs[i].Tools) != 0:
+			t.Fatalf("step %d must have no call, got %+v", i, segs[i].Tools)
+		case want.tool != "" && (len(segs[i].Tools) != 1 || segs[i].Tools[0].ID != want.tool):
+			t.Fatalf("step %d must carry %q, got %+v", i, want.tool, segs[i].Tools)
+		}
 	}
 }
 
@@ -345,15 +423,16 @@ func TestBuildBuiltinHistory_ReplaysQuestionCardsAsText(t *testing.T) {
 	if len(got) != 1 {
 		t.Fatalf("expected one turn, got %d: %+v", len(got), got)
 	}
-	if len(got[0].Tools) != 0 {
-		t.Fatalf("a card must not be replayed as a tool call, got %+v", got[0].Tools)
+	if tools := segmentTools(got[0]); len(tools) != 0 {
+		t.Fatalf("a card must not be replayed as a tool call, got %+v", tools)
 	}
-	if strings.Contains(got[0].Text, "AskUserQuestion") {
-		t.Fatalf("the tool name must not reach the model, got %q", got[0].Text)
+	text := segmentText(got[0])
+	if strings.Contains(text, "AskUserQuestion") {
+		t.Fatalf("the tool name must not reach the model, got %q", text)
 	}
 	for _, want := range []string{"这条得你先定", "这份 PPT 给谁看", "你自己讲课用", "发给学员"} {
-		if !strings.Contains(got[0].Text, want) {
-			t.Fatalf("the card's context must survive as text, missing %q in %q", want, got[0].Text)
+		if !strings.Contains(text, want) {
+			t.Fatalf("the card's context must survive as text, missing %q in %q", want, text)
 		}
 	}
 }
@@ -456,11 +535,11 @@ func TestBuildBuiltinHistory_SkipsMessagesTheSummaryCovers(t *testing.T) {
 		t.Fatalf("only the messages after the summary must be replayed, got %d: %+v", len(got), got)
 	}
 	for _, m := range got {
-		if strings.Contains(m.Text, "old ") {
-			t.Fatalf("a covered message must not be replayed, got %q", m.Text)
+		if strings.Contains(segmentText(m), "old ") {
+			t.Fatalf("a covered message must not be replayed, got %q", segmentText(m))
 		}
 	}
-	if !strings.Contains(got[0].Text, "new question") {
+	if !strings.Contains(segmentText(got[0]), "new question") {
 		t.Fatalf("the newest turns must survive, got %+v", got)
 	}
 }

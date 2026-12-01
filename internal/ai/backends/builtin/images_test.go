@@ -226,7 +226,7 @@ func TestBuildSpec_ImageInsideWorkDirIsPointedAt(t *testing.T) {
 		Files:   []model.FileEntry{{Path: path}},
 		History: []ai.HistoryMessage{
 			{Role: "user", Text: "earlier", ID: 11},
-			{Role: "assistant", Text: "ok", ID: 12},
+			{Role: "assistant", ID: 12, Segments: []ai.HistorySegment{{Text: "ok"}}},
 		},
 	})
 	if err != nil {

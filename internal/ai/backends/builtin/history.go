@@ -65,44 +65,53 @@ func buildHistoryReplay(req ai.ChatRequest) historyReplay {
 			out.IDs = append(out.IDs, m.ID)
 
 		case "assistant":
-			parts := make([]llm.Part, 0, len(m.Tools)+1)
-			if m.Text != "" {
-				parts = append(parts, llm.Part{Text: m.Text})
-			}
-			for _, t := range m.Tools {
-				parts = append(parts, llm.Part{ToolCall: &llm.ToolCall{
-					ID:        t.ID,
-					Name:      t.Name,
-					Arguments: toolArguments(t.Input),
-				}})
-			}
-			if len(parts) == 0 {
-				continue
-			}
-			out.Messages = append(out.Messages, llm.Message{Role: llm.RoleAssistant, Parts: parts})
-			out.IDs = append(out.IDs, m.ID)
-			if len(m.Tools) == 0 {
-				continue
-			}
-			// The results answer the calls in the same order. A separate message
-			// is what both protocols expect (Anthropic merges it into a user
-			// turn; OpenAI emits one role="tool" message per result).
-			results := make([]llm.Part, 0, len(m.Tools))
-			for _, t := range m.Tools {
-				text := t.Output
-				if text == "" {
-					text = "(no output)"
+			// One stored turn is several wire messages: the text of each step
+			// rides with the calls it introduced, and the results answer them
+			// before the next step begins. Collapsing this into "all text, then
+			// all calls" is what taught the model to narrate an entire turn —
+			// final answer included — before making its first call.
+			for _, seg := range m.Segments {
+				parts := make([]llm.Part, 0, len(seg.Tools)+1)
+				if seg.Text != "" {
+					parts = append(parts, llm.Part{Text: seg.Text})
 				}
-				results = append(results, llm.Part{ToolResult: &llm.ToolResult{
-					CallID:  t.ID,
-					Parts:   []llm.Part{{Text: text}},
-					IsError: t.IsError,
-				}})
+				for _, t := range seg.Tools {
+					parts = append(parts, llm.Part{ToolCall: &llm.ToolCall{
+						ID:        t.ID,
+						Name:      t.Name,
+						Arguments: toolArguments(t.Input),
+					}})
+				}
+				if len(parts) == 0 {
+					continue
+				}
+				out.Messages = append(out.Messages, llm.Message{Role: llm.RoleAssistant, Parts: parts})
+				out.IDs = append(out.IDs, m.ID)
+				if len(seg.Tools) == 0 {
+					continue
+				}
+				// The results answer the calls in the same order. A separate
+				// message is what both protocols expect (Anthropic merges it
+				// into a user turn; OpenAI emits one role="tool" message per
+				// result).
+				results := make([]llm.Part, 0, len(seg.Tools))
+				for _, t := range seg.Tools {
+					text := t.Output
+					if text == "" {
+						text = "(no output)"
+					}
+					results = append(results, llm.Part{ToolResult: &llm.ToolResult{
+						CallID:  t.ID,
+						Parts:   []llm.Part{{Text: text}},
+						IsError: t.IsError,
+					}})
+				}
+				out.Messages = append(out.Messages, llm.Message{Role: llm.RoleTool, Parts: results})
+				// The result message belongs to the same stored turn, so it
+				// carries the same id. Duplicating it keeps the index/id pairing
+				// intact.
+				out.IDs = append(out.IDs, m.ID)
 			}
-			out.Messages = append(out.Messages, llm.Message{Role: llm.RoleTool, Parts: results})
-			// The result message belongs to the same stored turn, so it carries
-			// the same id. Duplicating it keeps the index/id pairing intact.
-			out.IDs = append(out.IDs, m.ID)
 		}
 	}
 	return trimIncompleteTail(out)

@@ -51,12 +51,12 @@ func TestCompactionThenNextTurnReplaysTheKeptTurns(t *testing.T) {
 	if len(next) != 2 {
 		t.Fatalf("the two kept turns must be replayed, got %d: %+v", len(next), next)
 	}
-	if next[0].Text != "recent question" || next[1].Text != "recent answer" {
+	if next[0].Text != "recent question" || segmentText(next[1]) != "recent answer" {
 		t.Fatalf("the kept turns must survive compaction, got %+v", next)
 	}
 	for _, m := range next {
-		if strings.Contains(m.Text, "old ") {
-			t.Fatalf("a folded turn must not be replayed, got %q", m.Text)
+		if strings.Contains(segmentText(m), "old ") {
+			t.Fatalf("a folded turn must not be replayed, got %q", segmentText(m))
 		}
 	}
 }
@@ -85,7 +85,7 @@ func TestBuildBuiltinHistory_RewindKeepsTheSummaryBoundary(t *testing.T) {
 	if len(got) != 2 {
 		t.Fatalf("expected the two turns after the summary, got %d: %+v", len(got), got)
 	}
-	if got[0].Text != "q2" || got[1].Text != "a2" {
+	if got[0].Text != "q2" || segmentText(got[1]) != "a2" {
 		t.Fatalf("expected the turns after the boundary, got %+v", got)
 	}
 }

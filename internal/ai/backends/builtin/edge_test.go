@@ -147,7 +147,7 @@ func TestBuildSpec_CarriesTheRequestIntoTheRun(t *testing.T) {
 		WorkDir:      "/tmp/project",
 		History: []ai.HistoryMessage{
 			{Role: "user", Text: "earlier question", ID: 11},
-			{Role: "assistant", Text: "earlier answer", ID: 12},
+			{Role: "assistant", ID: 12, Segments: []ai.HistorySegment{{Text: "earlier answer"}}},
 		},
 		PriorSummary:   "- fact one",
 		ThinkingEffort: llm.EffortHigh,
