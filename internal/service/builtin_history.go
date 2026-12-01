@@ -68,7 +68,8 @@ func buildBuiltinHistoryWithBudget(sessionID string, beforeMessageID int64, summ
 		return nil
 	}
 
-	turns := collectBuiltinTurns(messages, beforeMessageID, summary, builtinToolCalls(messages))
+	calls, cards := builtinToolCalls(messages)
+	turns := collectBuiltinTurns(messages, beforeMessageID, summary, calls, cards)
 	if len(turns) == 0 {
 		return nil
 	}
@@ -134,7 +135,7 @@ type builtinTurn struct {
 // half is new and matters: an assistant turn that only called tools has no
 // text, and skipping it was what left the model with a prose-only record of its
 // own work.
-func collectBuiltinTurns(messages []model.ChatMessage, beforeMessageID int64, summary builtinSummary, tools map[int64][]ai.HistoryToolCall) []builtinTurn {
+func collectBuiltinTurns(messages []model.ChatMessage, beforeMessageID int64, summary builtinSummary, tools map[int64][]ai.HistoryToolCall, cards map[int64][]string) []builtinTurn {
 	var turns []builtinTurn
 	keptTurns := 0
 	for _, m := range messages {
@@ -159,6 +160,15 @@ func collectBuiltinTurns(messages []model.ChatMessage, beforeMessageID int64, su
 		var calls []ai.HistoryToolCall
 		if role == roleAssistant {
 			calls = tools[m.ID]
+			// Cards ride the turn as text, not as a tool call: see
+			// builtinToolCalls for why the call form is dropped.
+			if note := strings.Join(cards[m.ID], "\n"); note != "" {
+				if text == "" {
+					text = note
+				} else {
+					text += "\n\n" + note
+				}
+			}
 		}
 		if text == "" && len(calls) == 0 {
 			continue
@@ -216,10 +226,22 @@ func countReplayableTurns(sessionID string, anchorID int64) int {
 // keyed by message id and ordered as they were requested.
 //
 // Only rows marked done are included: an unanswered tool_use is rejected by both
-// wire protocols, and a cancelled call has no result to replay. Synthetic blocks
-// (the AskUserQuestion card is built from a text tag after the turn) have no row
-// here, so they are naturally excluded.
-func builtinToolCalls(messages []model.ChatMessage) map[int64][]ai.HistoryToolCall {
+// wire protocols, and a cancelled call has no result to replay.
+//
+// Cards are the exception. A question card is built from a text tag after the
+// turn, but persistToolCalls then writes it to chat_tool_calls like any other
+// tool_use — under the name "AskUserQuestion", which this backend does not have.
+// Replaying that row put a successful call to a nonexistent tool into the
+// model's own history, and the model copied it: production had 407 such rows and
+// 45 failed calls that the user saw as a red error card before the model
+// corrected itself into a tag. Removing the name from the prompt (2026-11-30)
+// did not help, because the example lives in the data, not the prompt.
+//
+// So a card is replayed as TEXT — the question and its options, in the
+// assistant's own voice — and never as a tool call. The text form keeps the
+// context (what was asked, and therefore what the user's answer refers to)
+// without showing the model a tool it could call.
+func builtinToolCalls(messages []model.ChatMessage) (map[int64][]ai.HistoryToolCall, map[int64][]string) {
 	ids := make([]int64, 0, len(messages))
 	for _, m := range messages {
 		if m.Role == roleAssistant {
@@ -228,7 +250,7 @@ func builtinToolCalls(messages []model.ChatMessage) map[int64][]ai.HistoryToolCa
 	}
 	records, err := GetToolCallsByMessageIDs(ids)
 	if err != nil || len(records) == 0 {
-		return nil
+		return nil, nil
 	}
 	// Child tool calls are stored in the same table (it has no parent column),
 	// so the message content blocks are the only place that says which calls
@@ -237,11 +259,18 @@ func builtinToolCalls(messages []model.ChatMessage) map[int64][]ai.HistoryToolCa
 	// meant to avoid.
 	childCalls := childToolCallIDs(messages)
 	out := make(map[int64][]ai.HistoryToolCall, len(records))
+	cards := make(map[int64][]string)
 	for _, r := range records {
 		if !r.Done || strings.TrimSpace(r.Name) == "" {
 			continue
 		}
 		if childCalls[r.ToolID] {
+			continue
+		}
+		if isCardToolName(r.Name) {
+			if note := cardAsText(r.Input); note != "" {
+				cards[r.MessageID] = append(cards[r.MessageID], note)
+			}
 			continue
 		}
 		out[r.MessageID] = append(out[r.MessageID], ai.HistoryToolCall{
@@ -254,7 +283,59 @@ func builtinToolCalls(messages []model.ChatMessage) map[int64][]ai.HistoryToolCa
 			IsError: strings.EqualFold(r.Status, "error"),
 		})
 	}
-	return out
+	return out, cards
+}
+
+// isCardToolName reports whether a stored "tool call" is really an interactive
+// card this backend renders from text. The in-process agent has no such tools,
+// so replaying one teaches it to call something that cannot exist.
+func isCardToolName(name string) bool {
+	return strings.EqualFold(name, "AskUserQuestion") || strings.EqualFold(name, "PermissionApproval")
+}
+
+// cardAsText renders a question card's input as one line of assistant text.
+//
+// PermissionApproval carries another tool's request rather than a question, so
+// it degrades to nothing: the surrounding prose already says what was approved.
+func cardAsText(input []byte) string {
+	var payload struct {
+		Questions []struct {
+			Header   string `json:"header"`
+			Question string `json:"question"`
+			Options  []struct {
+				Label string `json:"label"`
+			} `json:"options"`
+		} `json:"questions"`
+	}
+	if err := json.Unmarshal(input, &payload); err != nil || len(payload.Questions) == 0 {
+		return ""
+	}
+	lines := make([]string, 0, len(payload.Questions))
+	for _, q := range payload.Questions {
+		title := strings.TrimSpace(q.Header)
+		if s := strings.TrimSpace(q.Question); s != "" && s != title {
+			if title == "" {
+				title = s
+			} else {
+				title += ": " + s
+			}
+		}
+		if title == "" {
+			continue
+		}
+		line := "(I asked the user via question card: " + title
+		labels := make([]string, 0, len(q.Options))
+		for _, o := range q.Options {
+			if label := strings.TrimSpace(o.Label); label != "" {
+				labels = append(labels, label)
+			}
+		}
+		if len(labels) > 0 {
+			line += "; options: " + strings.Join(labels, " / ")
+		}
+		lines = append(lines, line+")")
+	}
+	return strings.Join(lines, "\n")
 }
 
 // extractTopLevelText renders the assistant's own text, excluding blocks

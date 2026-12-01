@@ -86,7 +86,7 @@ func TestBuiltinToolCalls_TaskReportKeepsItsOwnCap(t *testing.T) {
 		t.Fatalf("seed read call: %v", err)
 	}
 
-	calls := builtinToolCalls([]model.ChatMessage{{ID: msgID, Role: "assistant", Content: content}})
+	calls, _ := builtinToolCalls([]model.ChatMessage{{ID: msgID, Role: "assistant", Content: content}})
 	outputs := map[string]string{}
 	for _, c := range calls[msgID] {
 		outputs[c.Name] = c.Output

@@ -317,6 +317,70 @@ func TestBuildBuiltinHistory_KeepsToolEvidence(t *testing.T) {
 	}
 }
 
+// TestBuildBuiltinHistory_ReplaysQuestionCardsAsText pins the fix for the
+// repeated "提问 ✕" card: the card is stored as a done tool call named
+// AskUserQuestion, but this backend has no such tool. Replaying it taught the
+// model to call it, so the card must come back as text and never as a call.
+func TestBuildBuiltinHistory_ReplaysQuestionCardsAsText(t *testing.T) {
+	setupTestDBForBuiltinHistory(t)
+
+	content, _ := json.Marshal(map[string]any{
+		"blocks": []map[string]any{
+			{"type": "text", "text": "这条得你先定。"},
+			{"type": "tool_use", "name": "AskUserQuestion", "id": "ask-1"},
+		},
+	})
+	msgID, err := AddChatMessage("/tmp/p", "builtin", "s-card", roleAssistant, string(content), nil, false, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cardInput := `{"questions":[{"header":"这份 PPT 给谁看","multiSelect":false,` +
+		`"options":[{"label":"你自己讲课用"},{"label":"发给学员"}]}]}`
+	if err := UpsertToolCall(msgID, "s-card", "ask-1", "AskUserQuestion",
+		json.RawMessage(cardInput), "", "", "", true, 0); err != nil {
+		t.Fatal(err)
+	}
+
+	got := buildBuiltinHistory("s-card", 0, builtinSummary{})
+	if len(got) != 1 {
+		t.Fatalf("expected one turn, got %d: %+v", len(got), got)
+	}
+	if len(got[0].Tools) != 0 {
+		t.Fatalf("a card must not be replayed as a tool call, got %+v", got[0].Tools)
+	}
+	if strings.Contains(got[0].Text, "AskUserQuestion") {
+		t.Fatalf("the tool name must not reach the model, got %q", got[0].Text)
+	}
+	for _, want := range []string{"这条得你先定", "这份 PPT 给谁看", "你自己讲课用", "发给学员"} {
+		if !strings.Contains(got[0].Text, want) {
+			t.Fatalf("the card's context must survive as text, missing %q in %q", want, got[0].Text)
+		}
+	}
+}
+
+// TestBuildBuiltinHistory_DropsPermissionCards pins that an approval card,
+// whose input is another tool's request rather than a question, is dropped
+// without leaving an empty turn behind.
+func TestBuildBuiltinHistory_DropsPermissionCards(t *testing.T) {
+	setupTestDBForBuiltinHistory(t)
+
+	content, _ := json.Marshal(map[string]any{
+		"blocks": []map[string]any{{"type": "tool_use", "name": "PermissionApproval", "id": "ask-2"}},
+	})
+	msgID, err := AddChatMessage("/tmp/p", "builtin", "s-perm", roleAssistant, string(content), nil, false, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := UpsertToolCall(msgID, "s-perm", "ask-2", "PermissionApproval",
+		json.RawMessage(`{"tool":"bash"}`), "", "success", "", true, 0); err != nil {
+		t.Fatal(err)
+	}
+
+	if got := buildBuiltinHistory("s-perm", 0, builtinSummary{}); len(got) != 0 {
+		t.Fatalf("a bare approval card must not become a turn, got %+v", got)
+	}
+}
+
 // TestBuildBuiltinHistory_SkipsUnansweredTools pins the pairing rule: a
 // tool_use with no completed result is dropped, because both wire protocols
 // reject an unanswered call.
