@@ -1109,6 +1109,12 @@ func TruncateSessionAfterMessage(sessionID string, anchorID int64) (RewindResult
 	store.WriteUnlock()
 	unlocked = true
 
+	// The stored compaction summary is a boundary into the history that was just
+	// cut. When it covered rows after the anchor, keeping it would make the next
+	// turn replay ONLY the summary — describing work the user just discarded —
+	// while skipping the surviving turns it also stands for.
+	invalidateBuiltinSummaryAfterCut(sessionID, anchorID)
+
 	// 5. Best-effort RAG chunk cleanup (separate store, after the DB transaction
 	//    commits). Failures are logged, never fatal. A range predicate
 	//    (session_id + message_id > anchor) is used rather than a pre-captured id

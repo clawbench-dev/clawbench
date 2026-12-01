@@ -3013,6 +3013,64 @@ func GetBuiltinSummary(sessionID string) builtinSummary {
 	return s
 }
 
+// clearBuiltinSummarySQL drops the compaction state from context_state.
+//
+// The CASE guard mirrors PatchContextStateMerge: json_extract/json_remove reject
+// an empty or NULL column, and the WHERE clause keeps an untouched row from
+// being rewritten (a pointless UPDATE would still touch updated_at and reorder
+// the session list).
+const clearBuiltinSummarySQL = `UPDATE chat_sessions
+   SET context_state = json_remove(CASE WHEN context_state = '' OR context_state IS NULL THEN '{}' ELSE context_state END, '$."` + builtinSummaryKey + `"')
+ WHERE id = ? AND json_extract(CASE WHEN context_state = '' OR context_state IS NULL THEN '{}' ELSE context_state END, '$."` + builtinSummaryKey + `"') IS NOT NULL`
+
+// ClearBuiltinSummary removes a session's compaction state.
+//
+// Called when history is rewritten underneath it. A summary is a boundary into
+// one specific history: once the turns it stood for are gone (a rewind, a
+// replaced transcript) it describes work that no longer exists, and replaying
+// it makes the model believe the user's discarded turns still happened — the
+// mirror image of the "claims work it never did" defect this state exists to
+// prevent. Dropping it costs one redundant summary later, never a wrong answer.
+func ClearBuiltinSummary(sessionID string) {
+	if sessionID == "" {
+		return
+	}
+	if _, err := store.WriteExec(clearBuiltinSummarySQL, sessionID); err != nil {
+		slog.Warn("clearBuiltinSummary: write failed", "err", err, "sid", sessionID)
+	}
+}
+
+// invalidateBuiltinSummaryAfterCut drops the compaction state when the boundary
+// it covers was cut away: history was truncated at anchorID (every row after it
+// deleted) and the summary stood for rows at or after that point.
+//
+// The id boundary is checked first because it is exact. A summary written before
+// the position field existed carries only CoversThroughTurn, so the surviving
+// turns are counted and compared against it; a summary that claims more turns
+// than still exist covers ones that are gone.
+func invalidateBuiltinSummaryAfterCut(sessionID string, anchorID int64) {
+	s := GetBuiltinSummary(sessionID)
+	if s.Text == "" {
+		return
+	}
+	var stale bool
+	switch {
+	case s.UpToMessageID > 0:
+		stale = s.UpToMessageID > anchorID
+	case s.CoversThroughTurn > 0:
+		stale = s.CoversThroughTurn > countReplayableTurns(sessionID, anchorID)
+	}
+	if !stale {
+		return
+	}
+	ClearBuiltinSummary(sessionID)
+	slog.Info("builtin: dropped compaction summary that covered the truncated turns",
+		slog.String("session", sessionID),
+		slog.Int64("anchor_message", anchorID),
+		slog.Int64("summary_up_to", s.UpToMessageID),
+		slog.Int("summary_covers_turns", s.CoversThroughTurn))
+}
+
 // SetForkContext stores the rendered background a fork injects into a session.
 //
 // It lives in chat_sessions.context_state rather than a dedicated column for the
@@ -3995,6 +4053,10 @@ func ReplaceSessionHistory(sessionID, projectPath, backend string, messages []Re
 	// The replayed history replaces the whole conversation, so the /btw markers
 	// anchored into the old message ids no longer point at anything.
 	_, _ = tx.Exec("DELETE FROM btw_questions WHERE session_id = ?", sessionID)
+	// Same reason: the compaction boundary described the transcript being
+	// deleted. Left behind, it would suppress turns of the NEW history by
+	// position and hand the model a summary of work that no longer exists.
+	_, _ = tx.Exec(clearBuiltinSummarySQL, sessionID)
 	if _, err := tx.Exec("DELETE FROM chat_history WHERE session_id = ?", sessionID); err != nil {
 		return 0, err
 	}

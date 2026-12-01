@@ -197,6 +197,21 @@ func collectBuiltinTurns(messages []model.ChatMessage, beforeMessageID int64, su
 	return turns
 }
 
+// countReplayableTurns reports how many turns a session still replays when its
+// history is cut at anchorID (every row after it removed).
+//
+// It exists for the boundary check in invalidateBuiltinSummaryAfterCut: a
+// summary that claims more turns than remain covers turns that are gone. The
+// count uses the same rule as the replay itself, so the two cannot disagree
+// about what "a turn" is.
+func countReplayableTurns(sessionID string, anchorID int64) int {
+	messages, err := GetMessagesBySessionIDRaw(sessionID)
+	if err != nil || len(messages) == 0 {
+		return 0
+	}
+	return len(collectBuiltinTurns(messages, anchorID+1, builtinSummary{}, builtinToolCalls(messages)))
+}
+
 // builtinToolCalls loads the completed tool calls of every assistant message,
 // keyed by message id and ordered as they were requested.
 //
