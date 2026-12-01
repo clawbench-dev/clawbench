@@ -296,6 +296,17 @@ describe('presets', () => {
       }
     }
   })
+
+  it('turns WebDAV on in the developer preset', () => {
+    // The 开发 profile promises "every server switch on"; WebDAV is the one
+    // backend-only feature whose server default used to be off, so it is the
+    // switch that silently disagreed with the card. Pin it: the card must write
+    // `webdav.enabled: true` like every other switch.
+    const plan = dockPresetPlan('developer')
+    const webdav = plan.features.find((f) => f.key === 'webdav.enabled')
+    expect(webdav, 'developer preset must write webdav.enabled').toBeTruthy()
+    expect(webdav?.value).toBe(true)
+  })
 })
 
 describe('settings pages', () => {

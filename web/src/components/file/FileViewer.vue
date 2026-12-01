@@ -375,7 +375,7 @@ import { useTocDockPreference } from '@/composables/useTocDockPreference.ts'
 import { exportMarkdownToHtml, imageIssueReasonKey } from '@/utils/exportMarkdownHtml.ts'
 import { DRAWIO_EXPORT_FORMATS, downloadExport, exportedFileName, saveExportToProject } from '@/utils/drawioExport.ts'
 import { downloadBlob, downloadFileByPath } from '@/utils/download.ts'
-import { buildHtmlPreviewSrc, installPreviewLinkHandler, installPreviewScrollbar, installPreviewSearchStyles, watchPreviewTheme } from '@/utils/htmlPreview.ts'
+import { buildHtmlPreviewSrc, installPreviewFocusGuard, installPreviewLinkHandler, installPreviewScrollbar, installPreviewSearchStyles, watchPreviewTheme } from '@/utils/htmlPreview.ts'
 import { attachIframeSelectionQuoteBridge, installIframeSearchShortcut, resolveIframeWindow } from '@/utils/iframeSelectionQuote.ts'
 import { makeIframeQuoteShowHandler, useQuoteQuestion } from '@/composables/useQuoteQuestion.ts'
 import { useHtmlInspect } from '@/composables/useHtmlInspect.ts'
@@ -459,6 +459,8 @@ let disposeHtmlSearchShortcut = null
 let disposeHtmlThemeWatcher = null
 /** Takes over outbound-link clicks the sandbox would otherwise swallow. */
 let disposeHtmlLinkHandler = null
+/** Keeps the previewed document from taking focus out of the app. */
+let disposeHtmlFocusGuard = null
 
 // HTML preview loads the document through /api/fs/raw/ rather than inlining it
 // via srcdoc, so the browser resolves the document's own relative references
@@ -491,6 +493,10 @@ function onHtmlPreviewLoad() {
     // links are dead taps; hand them to the system browser instead.
     disposeHtmlLinkHandler?.()
     disposeHtmlLinkHandler = installPreviewLinkHandler(htmlPreviewRef.value)
+    // A previewed page that focuses itself on blur/timer would otherwise pull
+    // the caret out of the chat box (see installPreviewFocusGuard).
+    disposeHtmlFocusGuard?.()
+    disposeHtmlFocusGuard = installPreviewFocusGuard(htmlPreviewRef.value)
     void attachHtmlQuoteBridge()
     attachHtmlSearchShortcut()
 }
@@ -1034,6 +1040,8 @@ onBeforeUnmount(() => {
     disposeHtmlThemeWatcher = null
     disposeHtmlLinkHandler?.()
     disposeHtmlLinkHandler = null
+    disposeHtmlFocusGuard?.()
+    disposeHtmlFocusGuard = null
 })
 
 // Save/restore scroll position when switching files. The watcher keeps the

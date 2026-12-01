@@ -9,9 +9,6 @@ import (
 	"clawbench/internal/i18n"
 	"clawbench/internal/mail"
 	"clawbench/internal/model"
-	"clawbench/internal/push/dingtalk"
-	"clawbench/internal/push/feishu"
-	"clawbench/internal/push/wechat"
 	"clawbench/internal/ws"
 )
 
@@ -110,7 +107,7 @@ func notifyNewInboxMail(accountID int64, folder mail.Folder, inserted []MailMess
 		}
 	}
 
-	pushMailToIM(eventID, title, body)
+	pushMessageToIM(eventID, title, body)
 }
 
 // mailEventMessage builds the mail_event frame. Split out so tests can assert
@@ -128,26 +125,6 @@ func mailEventMessage(eventID string, accountID, messageID int64, title, body st
 			AccountID:     accountID,
 			Count:         count,
 		},
-	}
-}
-
-// pushMailToIM forwards the notification to the configured IM channel.
-//
-// PushForgeEvent-style: the backends own only the transport; the wording is
-// rendered here from the user's configured language. A successful push deletes
-// the pending event so an Android reconnect does not raise a second
-// notification for the same batch.
-func pushMailToIM(eventID, title, body string) {
-	if dingtalk.IsStarted() && dingtalk.PushMailEvent(title, body) {
-		_ = DeletePendingEvent(eventID)
-		return
-	}
-	if feishu.IsStarted() && feishu.PushMailEvent(title, body) {
-		_ = DeletePendingEvent(eventID)
-		return
-	}
-	if wechat.IsStarted() && wechat.PushMailEvent(title, body) {
-		_ = DeletePendingEvent(eventID)
 	}
 }
 

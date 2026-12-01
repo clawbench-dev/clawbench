@@ -3,9 +3,13 @@ package app
 import (
 	"bytes"
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"mime/multipart"
 	"net/http"
+	"strings"
 	"time"
 )
 
@@ -28,6 +32,126 @@ func (c *Client) Ask(ctx context.Context, prompt string) (AskResult, error) {
 	var out AskResult
 	err := c.post(ctx, "/api/apps/_ask", map[string]string{"prompt": prompt}, &out)
 	return out, err
+}
+
+// AskStreamResult 是流式问答的最终结果。
+type AskStreamResult struct {
+	// Text 是完整答案（不是最后一段增量）。
+	Text string
+	// Truncated 表示模型在输出上限处被截断。
+	Truncated bool
+	// FinishReason 是提供方的结束原因（如 stop / length / end_turn）。
+	FinishReason string
+}
+
+// AskStream 是 Ask 的流式版本：每收到一段文本调用一次 onDelta，返回完整结果。
+//
+// 需要 ai.ask 能力。取消用 ctx：它同时中止平台侧的模型请求。注意它**忽略**
+// Client.HTTP 的总超时（流式回答不该被一个固定时长截断），但保留 Transport、
+// 代理等设置。
+func (c *Client) AskStream(ctx context.Context, prompt string, onDelta func(string)) (AskStreamResult, error) {
+	var result AskStreamResult
+	if c == nil {
+		return result, errors.New("app: nil client")
+	}
+	if c.BaseURL == "" {
+		return result, errors.New("app: platform base URL is empty")
+	}
+
+	raw, err := json.Marshal(map[string]any{"prompt": prompt, "stream": true})
+	if err != nil {
+		return result, fmt.Errorf("app: encode request: %w", err)
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.BaseURL+"/api/apps/_ask", bytes.NewReader(raw))
+	if err != nil {
+		return result, fmt.Errorf("app: build request: %w", err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "text/event-stream")
+	if c.Token != "" {
+		req.Header.Set(HeaderToken, c.Token)
+	}
+	if c.Project != "" {
+		req.Header.Set(HeaderProject, c.Project)
+	}
+
+	base := c.httpClient()
+	client := *base
+	client.Timeout = 0
+	resp, err := client.Do(req)
+	if err != nil {
+		return result, fmt.Errorf("app: ask stream: %w", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
+		return result, decodeError(resp.StatusCode, body)
+	}
+
+	// 上游忽略 stream:true、直接回整段 JSON：合法降级，整段当一个增量。
+	if !strings.HasPrefix(strings.ToLower(strings.TrimSpace(resp.Header.Get("Content-Type"))), "text/event-stream") {
+		var out AskResult
+		if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+			return result, fmt.Errorf("app: decode ask stream: %w", err)
+		}
+		result.Text = out.Text
+		if onDelta != nil && out.Text != "" {
+			onDelta(out.Text)
+		}
+		return result, nil
+	}
+
+	err = scanSSE(resp.Body, func(event string, data []byte) error {
+		switch event {
+		case "delta":
+			var p struct {
+				Text string `json:"text"`
+			}
+			if err := json.Unmarshal(data, &p); err != nil {
+				return fmt.Errorf("app: decode ask delta: %w", err)
+			}
+			if p.Text == "" {
+				return nil
+			}
+			result.Text += p.Text
+			if onDelta != nil {
+				onDelta(p.Text)
+			}
+		case "done":
+			var p struct {
+				Text         string `json:"text"`
+				Truncated    bool   `json:"truncated"`
+				FinishReason string `json:"finishReason"`
+			}
+			if err := json.Unmarshal(data, &p); err != nil {
+				return fmt.Errorf("app: decode ask done: %w", err)
+			}
+			if p.Text != "" {
+				result.Text = p.Text
+			}
+			result.Truncated = p.Truncated
+			result.FinishReason = p.FinishReason
+		case "error":
+			var p struct {
+				Error  string `json:"error"`
+				Status int    `json:"status"`
+			}
+			if err := json.Unmarshal(data, &p); err != nil {
+				return fmt.Errorf("app: decode ask error: %w", err)
+			}
+			status := p.Status
+			if status == 0 {
+				status = http.StatusBadGateway
+			}
+			return &Error{Status: status, Message: p.Error}
+		}
+		return nil
+	})
+	if err != nil {
+		return result, err
+	}
+	return result, nil
 }
 
 // Notification 是写进通知中心的一条记录。

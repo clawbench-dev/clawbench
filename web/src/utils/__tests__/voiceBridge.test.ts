@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { attachVoiceBridge, VOICE_BRIDGE_KEY } from '../voiceBridge'
+import { attachVoiceBridge, VOICE_BRIDGE_KEY, VOICE_SHORTCUT_EVENT } from '../voiceBridge'
 import { findVoiceTarget } from '../voiceTarget'
 
 /**
@@ -42,6 +42,60 @@ describe('voiceBridge', () => {
     // 目标——表现为"单独跑绿、整文件跑红"的顺序依赖。
     ;(document.activeElement as HTMLElement | null)?.blur?.()
     document.body.innerHTML = ''
+  })
+
+  it('子页面转发的快捷键会变成自定义事件，别的窗口伪造不了', () => {
+    const frame = makeFrame()
+    const detach = attachVoiceBridge(frame)
+    const seen: unknown[] = []
+    const onShortcut = (e: Event) => seen.push((e as CustomEvent).detail)
+    window.addEventListener(VOICE_SHORTCUT_EVENT, onShortcut)
+
+    const press = {
+      [VOICE_BRIDGE_KEY]: 'shortcut',
+      phase: 'down',
+      key: 'F9',
+      code: 'F9',
+      ctrl: false,
+      alt: false,
+      shift: false,
+      meta: false,
+      repeat: false,
+    }
+    dispatchFrom(frame, press)
+    expect(seen).toEqual([{
+      phase: 'down',
+      key: 'F9',
+      code: 'F9',
+      ctrl: false,
+      alt: false,
+      shift: false,
+      meta: false,
+      repeat: false,
+    }])
+
+    // 另一个窗口发同一条消息：不是这座桥的 iframe，不认。
+    const other = makeFrame()
+    window.dispatchEvent(new MessageEvent('message', { data: press, source: other.contentWindow }))
+    expect(seen).toHaveLength(1)
+
+    window.removeEventListener(VOICE_SHORTCUT_EVENT, onShortcut)
+    detach()
+  })
+
+  it('畸形的快捷键消息被忽略', () => {
+    const frame = makeFrame()
+    const detach = attachVoiceBridge(frame)
+    const seen: unknown[] = []
+    const onShortcut = (e: Event) => seen.push((e as CustomEvent).detail)
+    window.addEventListener(VOICE_SHORTCUT_EVENT, onShortcut)
+
+    dispatchFrom(frame, { [VOICE_BRIDGE_KEY]: 'shortcut', phase: 'sideways', key: 'F9' })
+    dispatchFrom(frame, { [VOICE_BRIDGE_KEY]: 'shortcut', phase: 'down' })
+    expect(seen).toHaveLength(0)
+
+    window.removeEventListener(VOICE_SHORTCUT_EVENT, onShortcut)
+    detach()
   })
 
   it('没应答过的 iframe 不是语音目标', () => {

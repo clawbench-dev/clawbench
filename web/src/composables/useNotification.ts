@@ -12,12 +12,18 @@ const permission = ref<NotificationPermission>('default')
 // Track active notifications for cleanup
 const activeNotifications = new Set<Notification>()
 
+/** Capability checks run on every notify attempt; explain the miss once. */
+let unsupportedLogged = false
+
 /**
  * Request notification permission
  */
 export async function requestNotificationPermission(): Promise<NotificationPermission> {
   if (!('Notification' in window)) {
-    appLog.w(TAG, 'This browser does not support desktop notifications')
+    if (!unsupportedLogged) {
+      unsupportedLogged = true
+      appLog.w(TAG, 'This browser does not support desktop notifications')
+    }
     return 'denied'
   }
 

@@ -61,13 +61,13 @@ APP_PORT=30001 APP_WORKSPACE=/tmp/ws go run main.go
 
 ## 语音输入没有麦克风按钮
 
-页面里要额外引一行（它不在 SDK 里）：
+页面里要额外引一行平台公开的脚本：
 
 ```html
-<script type="module" src="./clawbench-voice.js"></script>
+<script src="/clawbench-voice.js"></script>
 ```
 
-只有页面聚焦在输入框里时才会出现麦克风按钮；手机上还需要系统允许麦克风权限。
+不要写 `type="module"`（沙箱里模块脚本按跨站请求处理，会加载失败），也不要把脚本放进应用目录（沙箱加载它时不带 cookie，会被鉴权挡掉）。只有页面聚焦在输入框里时才会出现麦克风按钮；手机上还需要系统允许麦克风权限。
 
 ## `script.run` 安全吗
 

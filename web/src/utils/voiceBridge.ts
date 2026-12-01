@@ -15,8 +15,8 @@
  *
  * 为什么不能让 iframe 自己跟父页面说"我这里有焦点"：父文档的
  * `document.activeElement` 对 iframe 内部一无所知，这是浏览器的硬边界。所以只有
- * 一条路——父侧主动问，子侧如实回答。子侧的应答代码在 `hostAppVoiceAgent.ts`，
- * 由应用自己在页面里引一行。
+ * 一条路——父侧主动问，子侧如实回答。子侧的应答代码是平台公开的
+ * `/clawbench-voice.js`，由应用自己在页面里引一行。
  *
  * # 同步接口 vs 异步消息
  *
@@ -45,6 +45,26 @@ const REPLY_TIMEOUT_MS = 300
 
 /** 父 → 子消息的标记字段。子页面用它区分自己的消息。 */
 export const VOICE_BRIDGE_KEY = '__clawbenchVoice'
+
+/**
+ * 子页面转发上来的录音快捷键。
+ *
+ * 焦点在 iframe 里时，父文档收不到 keydown。子页面把功能键 / 组合键转过来，
+ * 这里再以自定义事件广播给语音浮层；**不合成 KeyboardEvent 再 dispatch**——
+ * 那会让平台上其它窗口级快捷键也跟着响应。
+ */
+export const VOICE_SHORTCUT_EVENT = 'clawbench-voice-shortcut'
+
+export interface VoiceShortcutPress {
+  phase: 'down' | 'up'
+  key: string
+  code: string
+  ctrl: boolean
+  alt: boolean
+  shift: boolean
+  meta: boolean
+  repeat: boolean
+}
 
 type Kind = 'probe' | 'read' | 'replace' | 'select'
 
@@ -90,7 +110,16 @@ export function attachVoiceBridge(frame: HTMLIFrameElement): () => void {
     // origin 在沙箱里是 "null"，不能作判据；按来源窗口 identity 认人。
     if (ev.source !== frame.contentWindow) return
     const data = ev.data as Record<string, unknown> | null
-    if (!data || data[VOICE_BRIDGE_KEY] !== 'reply') return
+    if (!data) return
+
+    if (data[VOICE_BRIDGE_KEY] === 'shortcut') {
+      const press = normalizeShortcut(data)
+      if (press) {
+        window.dispatchEvent(new CustomEvent<VoiceShortcutPress>(VOICE_SHORTCUT_EVENT, { detail: press }))
+      }
+      return
+    }
+    if (data[VOICE_BRIDGE_KEY] !== 'reply') return
 
     const reply = normalize(data)
     // 主动推送（没有 id）直接更新状态缓存；对问询的应答也更新。
@@ -134,6 +163,21 @@ function normalize(data: Record<string, unknown>): Reply {
     from: typeof data.from === 'number' ? data.from : undefined,
     to: typeof data.to === 'number' ? data.to : undefined,
     focused: typeof data.focused === 'boolean' ? data.focused : undefined,
+  }
+}
+
+function normalizeShortcut(data: Record<string, unknown>): VoiceShortcutPress | null {
+  const phase = data.phase === 'down' ? 'down' : data.phase === 'up' ? 'up' : null
+  if (!phase || typeof data.key !== 'string' || !data.key) return null
+  return {
+    phase,
+    key: data.key,
+    code: typeof data.code === 'string' ? data.code : '',
+    ctrl: data.ctrl === true,
+    alt: data.alt === true,
+    shift: data.shift === true,
+    meta: data.meta === true,
+    repeat: data.repeat === true,
   }
 }
 

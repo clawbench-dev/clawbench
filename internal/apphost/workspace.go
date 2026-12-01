@@ -109,6 +109,9 @@ const (
 	CapabilityAppSelf   = "app.self"
 	CapabilityFileRead  = "file.read"
 	CapabilityFileWrite = "file.write"
+	// CapabilityFileList 列项目里的**一层**目录。页面要“选一个文件夹里的文件”
+	// 就得先看见目录里有什么；`file.read` 只能按具体路径读，做不到这件事。
+	CapabilityFileList = "file.list"
 	// CapabilityAIAsk 是一次不带上下文的模型问答：问一句、拿回一段话、
 	// 不建会话、不写对话历史。应用最想要的就是这一条。
 	CapabilityAIAsk = "ai.ask"
@@ -138,6 +141,7 @@ var KnownCapabilities = []string{
 	CapabilityAppSelf,
 	CapabilityFileRead,
 	CapabilityFileWrite,
+	CapabilityFileList,
 	CapabilityAIAsk,
 	CapabilityNotify,
 	CapabilityShare,

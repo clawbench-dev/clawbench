@@ -30,6 +30,27 @@ func askOnce(ctx context.Context, prompt string) (string, error) {
 	return strings.TrimSpace(answer), nil
 }
 
+// askOnceStream 与 askOnce 是同一次调用，只是把文本增量交给 onDelta。
+//
+// 两条入口（带后台应用的 /_ask、纯前端应用的 /invoke）共用它，避免流式与非
+// 流式在“用哪个模型、系统提示词、输出上限”上各写一份。
+func askOnceStream(ctx context.Context, prompt string, onDelta func(string) error) (string, bool, string, error) {
+	if service.ConfigSummaryModelMissing() {
+		return "", false, "", service.ErrSummaryModelNotConfigured
+	}
+	summarizer := summarize.NewAISummarizer(model.ConfigInstance.AISummary)
+	if summarizer == nil {
+		return "", false, "", service.ErrSummaryModelNotConfigured
+	}
+	answer, truncated, finishReason, err := summarize.AskAboutContextStream(
+		ctx, summarizer, appAskSystemPrompt, "", prompt, appAskMaxTokens, onDelta,
+	)
+	if err != nil {
+		return "", false, "", err
+	}
+	return strings.TrimSpace(answer), truncated, finishReason, nil
+}
+
 const (
 	// appAskMaxTokens bounds the answer. Enough for a summary or an explanation,
 	// not enough for one runaway call to drain the budget.

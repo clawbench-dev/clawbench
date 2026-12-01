@@ -46,7 +46,13 @@ function setup(options = {}) {
     Object,
     Blob,
   })
-  return { client: fakeWindow.clawbench, posted, listeners }
+  // 脚本加载时会主动要一次宿主环境。它不算业务请求，从 posted 里摘掉，
+  // 免得既有用例的 posted[0] 全部错位。
+  const contextRequests = posted.filter((m) => m.__clawbenchHostApp === 'contextRequest')
+  for (let i = posted.length - 1; i >= 0; i--) {
+    if (posted[i].__clawbenchHostApp === 'contextRequest') posted.splice(i, 1)
+  }
+  return { client: fakeWindow.clawbench, posted, listeners, contextRequests }
 }
 
 function okReply(body) {
@@ -66,6 +72,123 @@ test('invoke 把能力和参数交给父页面，并拿到结果', async () => {
   assert.equal(posted[0].body.capability, 'file.list')
   assert.equal(posted[0].body.payload.path, '.')
   assert.match(posted[0].id, /^r\d+$/)
+})
+
+test('list 是 file.list 的简写', async () => {
+  const { client, posted } = setup({ respond: okReply({ items: [] }) })
+
+  const result = await client.list('src')
+
+  assert.deepEqual(result, { items: [] })
+  assert.equal(posted[0].path, 'invoke')
+  assert.equal(posted[0].body.capability, 'file.list')
+  assert.equal(posted[0].body.payload.path, 'src')
+})
+
+test('加载后主动要一次宿主环境', () => {
+  const { contextRequests } = setup()
+
+  assert.equal(contextRequests.length, 1)
+  assert.equal(contextRequests[0].__clawbenchHostApp, 'contextRequest')
+})
+
+test('getContext / onContext 拿到推送，注册即回调，取消后不再收到', () => {
+  const { client, listeners } = setup()
+
+  assert.equal(client.getContext(), null)
+  const seen = []
+  const off = client.onContext((ctx) => seen.push(ctx))
+
+  const ctx = { theme: 'gruvbox-dark', themeBase: 'dark', themeValue: 'auto', locale: 'zh', uiScale: 1.1 }
+  for (const listener of listeners) {
+    listener({ data: { __clawbenchHostApp: 'context', context: ctx } })
+  }
+  assert.deepEqual(client.getContext(), ctx)
+  assert.deepEqual(seen, [ctx])
+
+  // 注册时已经有值：立刻回调一次，页面不用等下一次变化。
+  const late = []
+  client.onContext((value) => late.push(value))
+  assert.deepEqual(late, [ctx])
+
+  off()
+  for (const listener of listeners) {
+    listener({ data: { __clawbenchHostApp: 'context', context: { ...ctx, themeBase: 'light' } } })
+  }
+  assert.equal(seen.length, 1)
+})
+
+test('invokeStream 把增量交给 onDelta，并用 done 收尾', async () => {
+  const { client, posted, listeners } = setup()
+
+  const deltas = []
+  const promise = client.invokeStream('ai.ask', { prompt: 'hi' }, (text) => deltas.push(text))
+
+  assert.equal(posted[0].__clawbenchHostApp, 'stream')
+  assert.equal(posted[0].method, 'POST')
+  assert.equal(posted[0].path, 'invoke')
+  assert.equal(posted[0].body.capability, 'ai.ask')
+  assert.equal(posted[0].body.payload.stream, true)
+
+  const id = posted[0].id
+  for (const listener of listeners) {
+    listener({ data: { __clawbenchHostApp: 'streamChunk', id, text: '你' } })
+  }
+  for (const listener of listeners) {
+    listener({ data: { __clawbenchHostApp: 'streamChunk', id, text: '好' } })
+  }
+  for (const listener of listeners) {
+    listener({
+      data: {
+        __clawbenchHostApp: 'streamEnd',
+        id,
+        ok: true,
+        status: 200,
+        text: '你好',
+        truncated: false,
+        finishReason: 'stop',
+      },
+    })
+  }
+
+  const result = await promise
+  // 对象来自 vm 里的另一个 realm，deepEqual 会因原型不同失败；逐字段断言。
+  assert.equal(result.text, '你好')
+  assert.equal(result.truncated, false)
+  assert.equal(result.finishReason, 'stop')
+  assert.deepEqual(deltas, ['你', '好'])
+})
+
+test('invokeStream 的 signal 取消会通知父页面，并让 Promise 失败', async () => {
+  const { client, posted, listeners } = setup()
+
+  const controller = new AbortController()
+  const promise = client.invokeStream('ai.ask', { prompt: 'hi' }, () => {}, { signal: controller.signal })
+  const id = posted[0].id
+
+  controller.abort()
+  const cancel = posted.find((m) => m.__clawbenchHostApp === 'streamCancel')
+  assert.equal(cancel.id, id)
+
+  for (const listener of listeners) {
+    listener({
+      data: { __clawbenchHostApp: 'streamEnd', id, ok: false, status: 0, error: 'stream aborted', aborted: true },
+    })
+  }
+  await assert.rejects(promise, (err) => err.aborted === true)
+})
+
+test('streamEnd 的失败变成带状态码的错误', async () => {
+  const { client, posted, listeners } = setup()
+
+  const promise = client.invokeStream('ai.ask', { prompt: 'hi' }, () => {})
+  const id = posted[0].id
+  for (const listener of listeners) {
+    listener({
+      data: { __clawbenchHostApp: 'streamEnd', id, ok: false, status: 502, error: 'upstream exploded' },
+    })
+  }
+  await assert.rejects(promise, (err) => err.status === 502 && /upstream exploded/.test(err.message))
 })
 
 test('request 保留方法、路径与请求体', async () => {

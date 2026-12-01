@@ -103,12 +103,30 @@ type HistoryMessage struct {
 	// Turn is the zero-based position of this turn in the caller's replayable
 	// list. The engine does not read it; the caller uses it to map a compaction
 	// boundary (an index into the EXPANDED message list, where one assistant
-	// turn with tool calls becomes two messages) back to the stored turn it
+	// turn with tool calls becomes several messages) back to the stored turn it
 	// stands for.
 	Turn int `json:"turn,omitempty"`
-	// Tools are the completed tool calls this assistant turn made, in request
-	// order. A call with no stored result is deliberately absent: both wire
+	// Segments is an assistant turn in the order it happened: what the model
+	// said, then the tool calls it made, then what it said after their results,
+	// and so on. A call with no stored result is deliberately absent: both wire
 	// protocols reject an unanswered tool_use.
+	//
+	// It replaced a flat Text + Tools pair. Flattening was not merely lossy, it
+	// taught the wrong shape: every past turn reached the model as one long
+	// narration followed by every call, so the model copied that — it wrote a
+	// whole turn's story (final answer included) before making its first call.
+	// Segments are replayed as the alternating assistant/tool messages they
+	// really were.
+	Segments []HistorySegment `json:"segments,omitempty"`
+}
+
+// HistorySegment is one step of an assistant turn: the text written at that
+// point and the tool calls it introduced. Tools are empty for a final answer;
+// Text is empty when the model went straight to a call.
+type HistorySegment struct {
+	// Text is what the model said in this step.
+	Text string `json:"text,omitempty"`
+	// Tools are the calls made at the end of this step, in request order.
 	Tools []HistoryToolCall `json:"tools,omitempty"`
 }
 

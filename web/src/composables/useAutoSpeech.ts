@@ -128,7 +128,6 @@ if (typeof window !== 'undefined') {
     if (!detail?.id || detail.id !== nativeTtsId) return
 
     if (detail.state === 'start') {
-      appLog.i(TAG, 'native tts started: ' + detail.id)
       clearNativeTtsWatchdog()
       state.value = 'playing'
       return
@@ -289,7 +288,6 @@ let stopForSessionSwitch: (() => void) | null = null
 
 watch(currentSessionIdRef, () => {
   if (!stopForSessionSwitch) return
-  appLog.i(TAG, 'session switched; stopping read-aloud of the previous session')
   // The QUEUE belongs to the session being left too, so it is cleared rather
   // than drained into the new one.
   stopForSessionSwitch()
@@ -446,7 +444,6 @@ export function useAutoSpeech() {
     state.value = 'playing'
 
     audio.onended = () => {
-      appLog.i(TAG, 'playAudio: onended fired')
       advancePlayback()
     }
     audio.onerror = () => {
@@ -457,7 +454,6 @@ export function useAutoSpeech() {
 
     // Fallback: detect playback end via polling if 'ended' event is missed
     startPlaybackEndTimer(audio, () => {
-      appLog.i(TAG, 'playAudio: fallback timer triggered advancePlayback')
       advancePlayback()
     })
 
@@ -480,7 +476,6 @@ export function useAutoSpeech() {
     state.value = 'synthesizing'
 
     audio.onended = () => {
-      appLog.i(TAG, 'playStreamingAudio: onended fired')
       advancePlayback()
     }
     audio.onerror = () => {
@@ -492,7 +487,6 @@ export function useAutoSpeech() {
     // Fallback: some browsers (notably Android WebView) may not fire 'ended'
     // after MSE endOfStream(). Use timeupdate + polling to detect completion.
     startPlaybackEndTimer(audio, () => {
-      appLog.i(TAG, 'playStreamingAudio: fallback timer triggered advancePlayback')
       advancePlayback()
     })
 
@@ -730,7 +724,6 @@ export function useAutoSpeech() {
     // never starts and only the watchdog fires. Normalize at the boundary.
     const utteranceId = String(id)
     const accepted = native.ttsSpeak(spoken, utteranceId)
-    appLog.i(TAG, 'native tts speak id=' + utteranceId + ' len=' + spoken.length + ' accepted=' + accepted)
     if (accepted !== 'ready' && accepted !== 'initializing') {
       // The engine went away after the probe, or refused the request. Do not
       // switch voices silently.
@@ -903,7 +896,6 @@ export function useAutoSpeech() {
     if (screenLockSuppressed) return
     wakeLock.acquire()
     screenLockSuppressed = true
-    appLog.i(TAG, 'Screen lock suppressed for output')
   }
 
   /**
@@ -918,7 +910,6 @@ export function useAutoSpeech() {
     if (screenLockSuppressed && state.value === 'idle' && autoQueue.length === 0) {
       wakeLock.release()
       screenLockSuppressed = false
-      appLog.i(TAG, 'Screen lock restored: output ended without TTS')
     }
   }
 

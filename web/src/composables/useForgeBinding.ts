@@ -160,7 +160,10 @@ export function useForgeBinding() {
                 // would otherwise be served as "confirmed unbound" for the
                 // whole TTL, showing a bound project as unbound with no retry.
                 // `resolved` still flips so consumers leave the loading state.
-                appLog.w(TAG, 'refresh failed', err)
+                // 401/403 = no bound repository (the common case); this lookup
+                // runs per project and would otherwise repeat forever.
+                const status = (err as { status?: number } | null)?.status
+                if (status !== 401 && status !== 403) appLog.w(TAG, 'refresh failed', err)
                 if (seq === requestSeq) {
                     binding.value = null
                     resolved.value = true

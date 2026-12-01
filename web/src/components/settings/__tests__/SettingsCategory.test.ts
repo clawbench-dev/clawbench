@@ -1965,6 +1965,28 @@ describe('SettingsCategory search filter', () => {
     expect(wrapper.find('.settings-search-filter').exists()).toBe(false)
   })
 
+  // 功能编排 is a custom page: its rows come from the plugin registry, so the
+  // filter has to travel INTO it instead of being applied by the field table.
+  it('passes the filter into the dock manager page and keeps the banner', () => {
+    const wrapper = mount(SettingsCategory, {
+      props: { categoryId: 'dockPlugins', searchKeys: ['webdav'], searchQuery: 'WebDAV' },
+      global: {
+        plugins: [i18n],
+        stubs: {
+          DockPluginSetting: {
+            name: 'DockPluginSetting',
+            props: ['searchKeys'],
+            template: '<div data-dock-page />',
+          },
+        },
+      },
+    })
+
+    expect(wrapper.find('.settings-search-filter').exists()).toBe(true)
+    expect(wrapper.find('[data-dock-page]').exists()).toBe(true)
+    expect(wrapper.findComponent({ name: 'DockPluginSetting' }).props('searchKeys')).toEqual(['webdav'])
+  })
+
   it('emits clearSearch when the banner button is pressed', async () => {
     const wrapper = mountFiltered('mail', ['mail.notify'], '通知')
     await wrapper.find('.settings-search-filter__clear').trigger('click')

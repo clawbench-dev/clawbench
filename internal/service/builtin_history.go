@@ -68,7 +68,8 @@ func buildBuiltinHistoryWithBudget(sessionID string, beforeMessageID int64, summ
 		return nil
 	}
 
-	turns := collectBuiltinTurns(messages, beforeMessageID, summary, builtinToolCalls(messages))
+	calls, cards := builtinToolCalls(messages)
+	turns := collectBuiltinTurns(messages, beforeMessageID, summary, calls, cards)
 	if len(turns) == 0 {
 		return nil
 	}
@@ -86,23 +87,26 @@ func buildBuiltinHistoryWithBudget(sessionID string, beforeMessageID int64, summ
 	}
 	for _, t := range turns[start:] {
 		out = append(out, ai.HistoryMessage{
-			Role:  t.role,
-			Text:  t.text,
-			ID:    t.id,
-			Turn:  t.turn,
-			Tools: t.tools,
+			Role:     t.role,
+			Text:     t.text,
+			ID:       t.id,
+			Turn:     t.turn,
+			Segments: t.segments,
 		})
 	}
 	return out
 }
 
-// builtinTurn is one replayable turn: its role, its flattened text, the
-// completed tool calls it made, and the chat_history row id it came from.
+// builtinTurn is one replayable turn: its role, the text of a user turn, the
+// ordered segments of an assistant turn, and the chat_history row id it came
+// from.
 type builtinTurn struct {
 	role string
+	// text is the body of a USER turn. Assistant turns carry segments instead,
+	// because their text and tool calls alternate and the order is the point.
 	text string
-	// tools are the completed calls this assistant turn made, in request order.
-	tools []ai.HistoryToolCall
+	// segments are an assistant turn's steps, in the order they happened.
+	segments []ai.HistorySegment
 	// id is the chat_history row id, carried so a compaction can report WHICH
 	// stored turn it folded (see builtinSummaryFromCompaction).
 	id int64
@@ -134,7 +138,7 @@ type builtinTurn struct {
 // half is new and matters: an assistant turn that only called tools has no
 // text, and skipping it was what left the model with a prose-only record of its
 // own work.
-func collectBuiltinTurns(messages []model.ChatMessage, beforeMessageID int64, summary builtinSummary, tools map[int64][]ai.HistoryToolCall) []builtinTurn {
+func collectBuiltinTurns(messages []model.ChatMessage, beforeMessageID int64, summary builtinSummary, calls map[int64]map[string]ai.HistoryToolCall, cards map[int64]map[string]string) []builtinTurn {
 	var turns []builtinTurn
 	keptTurns := 0
 	for _, m := range messages {
@@ -147,20 +151,14 @@ func collectBuiltinTurns(messages []model.ChatMessage, beforeMessageID int64, su
 		if role != roleUser && role != roleAssistant {
 			continue
 		}
-		text := strings.TrimSpace(ExtractPlainText(m.Content))
-		if role == roleAssistant {
-			// A sub-agent's text lives in the same message with
-			// parent_tool_call_id set. Flattening it into the assistant's text
-			// would put it back into the parent's context — and duplicate the
-			// report, which also rides the task tool result. The child's work
-			// belongs to the task card, not to the parent's voice.
-			text = strings.TrimSpace(extractTopLevelText(m.Content))
+		text := ""
+		var segments []ai.HistorySegment
+		if role == roleUser {
+			text = strings.TrimSpace(ExtractPlainText(m.Content))
+		} else {
+			segments = assistantSegments(m.Content, calls[m.ID], cards[m.ID])
 		}
-		var calls []ai.HistoryToolCall
-		if role == roleAssistant {
-			calls = tools[m.ID]
-		}
-		if text == "" && len(calls) == 0 {
+		if text == "" && len(segments) == 0 {
 			continue
 		}
 
@@ -187,24 +185,52 @@ func collectBuiltinTurns(messages []model.ChatMessage, beforeMessageID int64, su
 		}
 
 		turns = append(turns, builtinTurn{
-			role:  role,
-			text:  text,
-			tools: calls,
-			id:    m.ID,
-			turn:  position,
+			role:     role,
+			text:     text,
+			segments: segments,
+			id:       m.ID,
+			turn:     position,
 		})
 	}
 	return turns
+}
+
+// countReplayableTurns reports how many turns a session still replays when its
+// history is cut at anchorID (every row after it removed).
+//
+// It exists for the boundary check in invalidateBuiltinSummaryAfterCut: a
+// summary that claims more turns than remain covers turns that are gone. The
+// count uses the same rule as the replay itself, so the two cannot disagree
+// about what "a turn" is.
+func countReplayableTurns(sessionID string, anchorID int64) int {
+	messages, err := GetMessagesBySessionIDRaw(sessionID)
+	if err != nil || len(messages) == 0 {
+		return 0
+	}
+	calls, cards := builtinToolCalls(messages)
+	return len(collectBuiltinTurns(messages, anchorID+1, builtinSummary{}, calls, cards))
 }
 
 // builtinToolCalls loads the completed tool calls of every assistant message,
 // keyed by message id and ordered as they were requested.
 //
 // Only rows marked done are included: an unanswered tool_use is rejected by both
-// wire protocols, and a cancelled call has no result to replay. Synthetic blocks
-// (the AskUserQuestion card is built from a text tag after the turn) have no row
-// here, so they are naturally excluded.
-func builtinToolCalls(messages []model.ChatMessage) map[int64][]ai.HistoryToolCall {
+// wire protocols, and a cancelled call has no result to replay.
+//
+// Cards are the exception. A question card is built from a text tag after the
+// turn, but persistToolCalls then writes it to chat_tool_calls like any other
+// tool_use — under the name "AskUserQuestion", which this backend does not have.
+// Replaying that row put a successful call to a nonexistent tool into the
+// model's own history, and the model copied it: production had 407 such rows and
+// 45 failed calls that the user saw as a red error card before the model
+// corrected itself into a tag. Removing the name from the prompt (2026-11-30)
+// did not help, because the example lives in the data, not the prompt.
+//
+// So a card is replayed as TEXT — the question and its options, in the
+// assistant's own voice — and never as a tool call. The text form keeps the
+// context (what was asked, and therefore what the user's answer refers to)
+// without showing the model a tool it could call.
+func builtinToolCalls(messages []model.ChatMessage) (map[int64]map[string]ai.HistoryToolCall, map[int64]map[string]string) {
 	ids := make([]int64, 0, len(messages))
 	for _, m := range messages {
 		if m.Role == roleAssistant {
@@ -213,7 +239,7 @@ func builtinToolCalls(messages []model.ChatMessage) map[int64][]ai.HistoryToolCa
 	}
 	records, err := GetToolCallsByMessageIDs(ids)
 	if err != nil || len(records) == 0 {
-		return nil
+		return nil, nil
 	}
 	// Child tool calls are stored in the same table (it has no parent column),
 	// so the message content blocks are the only place that says which calls
@@ -221,7 +247,8 @@ func builtinToolCalls(messages []model.ChatMessage) map[int64][]ai.HistoryToolCa
 	// child's reads back into the parent's context — exactly what delegation is
 	// meant to avoid.
 	childCalls := childToolCallIDs(messages)
-	out := make(map[int64][]ai.HistoryToolCall, len(records))
+	out := make(map[int64]map[string]ai.HistoryToolCall, len(records))
+	cards := make(map[int64]map[string]string)
 	for _, r := range records {
 		if !r.Done || strings.TrimSpace(r.Name) == "" {
 			continue
@@ -229,7 +256,21 @@ func builtinToolCalls(messages []model.ChatMessage) map[int64][]ai.HistoryToolCa
 		if childCalls[r.ToolID] {
 			continue
 		}
-		out[r.MessageID] = append(out[r.MessageID], ai.HistoryToolCall{
+		if isCardToolName(r.Name) {
+			if note := cardAsText(r.Input); note != "" {
+				if cards[r.MessageID] == nil {
+					cards[r.MessageID] = make(map[string]string)
+				}
+				cards[r.MessageID][r.ToolID] = note
+			}
+			continue
+		}
+		if out[r.MessageID] == nil {
+			out[r.MessageID] = make(map[string]ai.HistoryToolCall)
+		}
+		// Keyed by call id, not by position: the segments are cut from the
+		// stored blocks, so the block's own id is what places a call.
+		out[r.MessageID][r.ToolID] = ai.HistoryToolCall{
 			ID:    r.ToolID,
 			Name:  r.Name,
 			Input: truncateRunes(string(r.Input), builtinToolInputMaxRunes),
@@ -237,32 +278,138 @@ func builtinToolCalls(messages []model.ChatMessage) map[int64][]ai.HistoryToolCa
 			// not a file body — so it keeps the larger cap.
 			Output:  truncateRunes(r.Output, builtinOutputCap(r.Name)),
 			IsError: strings.EqualFold(r.Status, "error"),
-		})
+		}
 	}
-	return out
+	return out, cards
 }
 
-// extractTopLevelText renders the assistant's own text, excluding blocks
-// produced by a sub-agent.
+// assistantSegments cuts a stored assistant turn into the steps it really was:
+// text, then the calls it introduced, then the text after their results, and so
+// on.
 //
-// It falls back to the legacy extractor for content that is not the
-// {"blocks":[...]} shape: those rows predate block storage and have no parent
-// attribution to honor.
-func extractTopLevelText(content string) string {
+// The order comes from the content blocks, which is the only place that records
+// it; the tool-call table is a flat list with no position. Replaying the flat
+// form (all text, then all calls) is what taught the model to narrate a whole
+// turn before acting.
+//
+// Sub-agent blocks are skipped: the child's voice is not the parent's, and its
+// report already rides the task result.
+func assistantSegments(content string, calls map[string]ai.HistoryToolCall, cards map[string]string) []ai.HistorySegment {
 	blocks, ok := parseContentBlocks(content)
 	if !ok {
-		return ExtractPlainText(content)
+		// Legacy row: plain text, no blocks, no order to preserve.
+		if text := strings.TrimSpace(ExtractPlainText(content)); text != "" {
+			return []ai.HistorySegment{{Text: text}}
+		}
+		return nil
 	}
-	texts := make([]string, 0, len(blocks))
+
+	var segments []ai.HistorySegment
+	var cur ai.HistorySegment
+	var texts []string
+	flush := func() {
+		if len(texts) > 0 {
+			cur.Text = strings.Join(texts, "\n\n")
+			texts = nil
+		}
+		if cur.Text != "" || len(cur.Tools) > 0 {
+			segments = append(segments, cur)
+		}
+		cur = ai.HistorySegment{}
+	}
+
+	// addText appends a text run, starting a new segment when a call already
+	// sits in the current one: both wire protocols require an assistant
+	// message's text to precede its calls, so text after a call begins the
+	// next step.
+	addText := func(t string) {
+		if len(cur.Tools) > 0 {
+			flush()
+		}
+		texts = append(texts, t)
+	}
+
 	for _, b := range blocks {
-		if b.Type != contentKeyText || b.ParentToolCallID != "" {
+		if b.ParentToolCallID != "" {
 			continue
 		}
-		if s := strings.TrimSpace(b.Text); s != "" {
-			texts = append(texts, s)
+		switch b.Type {
+		case contentKeyText:
+			if t := strings.TrimSpace(b.Text); t != "" {
+				addText(t)
+			}
+		case eventTypeToolUse:
+			if note, isCard := cards[b.ID]; isCard {
+				// A card is not a callable tool here (see builtinToolCalls); it
+				// replays as the question, at the point it was asked.
+				if note != "" {
+					addText(note)
+				}
+				continue
+			}
+			call, found := calls[b.ID]
+			if !found {
+				// Unanswered or filtered (sub-agent, cancelled): dropping it
+				// keeps the call/result pairing valid.
+				continue
+			}
+			cur.Tools = append(cur.Tools, call)
 		}
 	}
-	return strings.Join(texts, "\n\n")
+	flush()
+	return segments
+}
+
+// isCardToolName reports whether a stored "tool call" is really an interactive
+// card this backend renders from text. The in-process agent has no such tools,
+// so replaying one teaches it to call something that cannot exist.
+func isCardToolName(name string) bool {
+	return strings.EqualFold(name, "AskUserQuestion") || strings.EqualFold(name, "PermissionApproval")
+}
+
+// cardAsText renders a question card's input as one line of assistant text.
+//
+// PermissionApproval carries another tool's request rather than a question, so
+// it degrades to nothing: the surrounding prose already says what was approved.
+func cardAsText(input []byte) string {
+	var payload struct {
+		Questions []struct {
+			Header   string `json:"header"`
+			Question string `json:"question"`
+			Options  []struct {
+				Label string `json:"label"`
+			} `json:"options"`
+		} `json:"questions"`
+	}
+	if err := json.Unmarshal(input, &payload); err != nil || len(payload.Questions) == 0 {
+		return ""
+	}
+	lines := make([]string, 0, len(payload.Questions))
+	for _, q := range payload.Questions {
+		title := strings.TrimSpace(q.Header)
+		if s := strings.TrimSpace(q.Question); s != "" && s != title {
+			if title == "" {
+				title = s
+			} else {
+				title += ": " + s
+			}
+		}
+		if title == "" {
+			continue
+		}
+		line := "(I asked the user via question card: " + title
+		labels := make([]string, 0, len(q.Options))
+		for _, o := range q.Options {
+			if label := strings.TrimSpace(o.Label); label != "" {
+				labels = append(labels, label)
+			}
+		}
+		if len(labels) > 0 {
+			line += "; options: " + strings.Join(labels, " / ")
+		}
+		lines = append(lines, line+")")
+	}
+	return strings.Join(lines, "\n")
 }
 
 // childToolCallIDs collects the ids of tool calls that belong to a sub-agent,
@@ -345,7 +492,7 @@ func builtinHistoryStart(turns []builtinTurn, budgetTokens int) int {
 		n := builtinTurnTokens(turns[i])
 		if n > budget {
 			if start == len(turns) {
-				turns[i].text = truncateRunes(turns[i].text, budget)
+				truncateTurnText(&turns[i], budget)
 				start = i
 			}
 			break
@@ -356,11 +503,53 @@ func builtinHistoryStart(turns []builtinTurn, budgetTokens int) int {
 	return start
 }
 
+// truncateTurnText shrinks one turn in place so its narration fits budgetTokens.
+//
+// It is the last resort for a single turn larger than the whole budget: the
+// turn is kept (it is the one the user is most likely asking about) and its
+// text is cut instead. Assistant turns carry their text per segment, so a
+// single top-level truncation would be a no-op there — the steps are walked in
+// order and the tail that no longer fits is emptied.
+//
+// Tool calls are left alone on purpose: they are the evidence the model must
+// not invent, and dropping them would bring back the prose-only transcript this
+// whole file exists to avoid.
+func truncateTurnText(t *builtinTurn, budgetTokens int) {
+	if budgetTokens <= 0 {
+		return
+	}
+	if t.role != roleAssistant {
+		t.text = truncateRunes(t.text, budgetTokens)
+		return
+	}
+	remaining := budgetTokens
+	for i := range t.segments {
+		t.segments[i].Text = truncateRunes(t.segments[i].Text, remaining)
+		remaining -= compaction.EstimateTokens(t.segments[i].Text)
+		if remaining <= 0 {
+			for j := i + 1; j < len(t.segments); j++ {
+				t.segments[j].Text = ""
+			}
+			return
+		}
+	}
+}
+
 // builtinTurnTokens estimates one turn's size, tool evidence included.
+//
+// The estimate covers the payload only. Each replayed assistant/tool message
+// also costs a small fixed overhead on the wire (see compaction.MessageTokens),
+// and one turn now expands into several of them, so this undercounts a
+// many-step turn slightly. Undercounting here is the safe direction: this
+// budget is a last-resort cap, and the engine's own compaction is what bounds
+// a known window.
 func builtinTurnTokens(t builtinTurn) int {
 	n := compaction.EstimateTokens(t.text)
-	for _, c := range t.tools {
-		n += compaction.EstimateTokens(c.Name) + compaction.EstimateTokens(c.Input) + compaction.EstimateTokens(c.Output)
+	for _, seg := range t.segments {
+		n += compaction.EstimateTokens(seg.Text)
+		for _, c := range seg.Tools {
+			n += compaction.EstimateTokens(c.Name) + compaction.EstimateTokens(c.Input) + compaction.EstimateTokens(c.Output)
+		}
 	}
 	return n
 }

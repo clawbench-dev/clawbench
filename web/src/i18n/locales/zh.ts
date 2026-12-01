@@ -1513,6 +1513,7 @@ export default {
       openSession: '打开会话',
       openTask: '打开任务',
       openForge: '打开议题与合并',
+      openNotifications: '打开通知中心',
       close: '关闭',
       mergedCount: '{count} 条新变化',
       untitledSession: '未命名会话',
@@ -1520,6 +1521,8 @@ export default {
       categorySession: '会话',
       categoryTask: '任务',
       categoryForge: '议题与合并',
+      categoryApp: '应用',
+      appNotification: '新通知',
     },
     session: {
       refresh: '刷新会话列表',
@@ -2049,6 +2052,7 @@ export default {
       usage: '用量',
       meeting: '会议',
       mail: '邮件',
+      app: '应用',
       // 未知类型（来自更新版本的功能）。绝不冒充某个已知类型——贴错标签比留空更糟。
       other: '其他',
     },

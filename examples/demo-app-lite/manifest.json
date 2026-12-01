@@ -7,6 +7,7 @@
   "capabilities": [
     "app.self",
     "file.read",
+    "file.list",
     "ai.ask",
     "notify.write",
     "chat.inject"

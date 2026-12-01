@@ -9,19 +9,38 @@ import (
 	"clawbench/internal/model"
 )
 
-// 没写过 webdav 段的安装必须什么都不提供：开关关、只读开、隐藏清单是内置那份。
-func TestDefaultWebDAV_ClosedByDefault(t *testing.T) {
+// 没写过 webdav 段的安装：开关跟着功能编排的「开发」档案默认开，但目录为空、
+// 只读、隐藏清单是内置那份——默认开不等于默认共享（root 空时 handler 直接 403）。
+func TestDefaultWebDAV_EnabledButNotSharing(t *testing.T) {
 	var cfg model.Config
 	defaultWebDAV(&cfg, func(string) bool { return false })
 
-	assert.False(t, cfg.WebDAV.Enabled, "webdav must default to OFF")
+	assert.True(t, cfg.WebDAV.Enabled, "webdav must default to ON, matching the developer profile")
 	assert.True(t, cfg.WebDAV.ReadOnly, "webdav must default to read-only")
 	assert.Empty(t, cfg.WebDAV.Root, "root must default to empty (unconfigured)")
-	// 用户名有默认值、密码没有：密码是秘密，不该凭空出现在一个从没开启过
-	// 共享的安装里；它只在开启时按需生成（见 TestApplyWebDAV_Generates...）。
+	// 用户名有默认值、密码没有：密码是秘密，不该凭空出现在一个还没选目录的
+	// 安装里；它只在开启共享时按需生成（见 TestApplyWebDAV_Generates...）。
 	assert.Equal(t, model.DefaultWebDAVUsername, cfg.WebDAV.Username)
 	assert.Empty(t, cfg.WebDAV.Password, "a password must not exist until sharing is enabled")
 	assert.Equal(t, model.DefaultWebDAVHide, cfg.WebDAV.Hide)
+}
+
+// 已经配过目录、却没写过 enabled 的老配置保持关闭：升级不能把一个本来没开的
+// 共享悄悄打开。
+func TestDefaultWebDAV_ConfiguredRootStaysOffWithoutSwitch(t *testing.T) {
+	cfg := model.Config{WebDAV: model.WebDAVConfig{Root: "/srv/share"}}
+	defaultWebDAV(&cfg, func(key string) bool { return key == "webdav.root" })
+
+	assert.False(t, cfg.WebDAV.Enabled, "a configured-but-never-enabled share must stay off")
+	assert.Equal(t, "/srv/share", cfg.WebDAV.Root)
+}
+
+// 文件里显式写了 enabled: false 就是用户关掉了，不能被默认值翻回开。
+func TestDefaultWebDAV_ExplicitFalseIsHonoured(t *testing.T) {
+	var cfg model.Config
+	defaultWebDAV(&cfg, func(key string) bool { return key == "webdav.enabled" })
+
+	assert.False(t, cfg.WebDAV.Enabled)
 }
 
 // 用户显式写了 hide: [] 就是"什么都想看见"，不能被默认值覆盖回去。

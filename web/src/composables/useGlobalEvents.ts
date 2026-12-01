@@ -81,6 +81,14 @@ export interface ServerEvent {
         // `count` (unread total) reuses the field declared above.
         mail_message_id?: number
         account_id?: number
+        // app_notification body (a hosted app wrote a notification): the app's
+        // own title/body (reusing the fields above) plus the app-chosen dedup
+        // key and event type. `projectPath` is resolved server-side so the
+        // in-app card can mark a reminder that belongs to another project.
+        eventId?: string
+        eventType?: string
+        projectId?: number
+        projectPath?: string
     }
 }
 
@@ -391,12 +399,22 @@ async function fetchPendingEvents() {
             // `showEventBrowserNotification` — a cold start must not fire system
             // notifications for a backlog. The cursor above is still advanced so
             // the next `after=` does not pull this batch again.
-            for (const event of events) {
-                const msg: ServerEvent = JSON.parse(event.payload)
-                if (msg?.event !== 'app_notification' || !msg.data) continue
-                for (const handler of handlers) {
-                    handler(msg.event, msg.data)
+            //
+            // The replay flag is raised for the same reason: the handlers run,
+            // but consumers that raise a LIVE popup (App.vue's completion card)
+            // must stay quiet — this batch is a backlog, not something that just
+            // happened.
+            isReplayingEvents.value = true
+            try {
+                for (const event of events) {
+                    const msg: ServerEvent = JSON.parse(event.payload)
+                    if (msg?.event !== 'app_notification' || !msg.data) continue
+                    for (const handler of handlers) {
+                        handler(msg.event, msg.data)
+                    }
                 }
+            } finally {
+                isReplayingEvents.value = false
             }
             return
         }

@@ -1,4 +1,5 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest'
+import { appLog } from '@/utils/appLog'
 
 // Reset module state between tests
 vi.mock('@/utils/appLog', () => ({
@@ -16,6 +17,7 @@ describe('useWakeLock', () => {
 
   beforeEach(() => {
     vi.resetModules()
+    vi.clearAllMocks()
     mockWakeLockRequest = vi.fn()
     mockSentinel = {
       release: vi.fn(() => { mockSentinel.released = true }),
@@ -180,6 +182,38 @@ describe('useWakeLock', () => {
     await acquire()
     // Should not throw; held stays false if no Android bridge
     expect(held.value).toBe(false)
+  })
+
+  it('logs a denied request as info instead of a failure', async () => {
+    // The browser answers NotAllowedError whenever the page is hidden, the OS is
+    // power saving, or the permission is blocked — expected, not broken.
+    mockWakeLockRequest.mockRejectedValue(
+      new DOMException('Wake Lock permission request denied', 'NotAllowedError'),
+    )
+
+    const { acquire } = await importUseWakeLock()
+    await acquire()
+    expect(appLog.i).toHaveBeenCalledWith('WakeLock', expect.stringContaining('denied'))
+    expect(appLog.w).not.toHaveBeenCalled()
+  })
+
+  it('still warns on unexpected acquire failures', async () => {
+    mockWakeLockRequest.mockRejectedValue(new Error('boom'))
+
+    const { acquire } = await importUseWakeLock()
+    await acquire()
+    expect(appLog.w).toHaveBeenCalledWith('WakeLock', 'Web Wake Lock acquire failed:', expect.any(Error))
+    expect(appLog.i).not.toHaveBeenCalledWith('WakeLock', expect.stringContaining('denied'))
+  })
+
+  it('explains a denial only once per page', async () => {
+    mockWakeLockRequest.mockRejectedValue(new DOMException('denied', 'NotAllowedError'))
+
+    const { acquire, release } = await importUseWakeLock()
+    await acquire('first')
+    release('first')
+    await acquire('second')
+    expect(appLog.i).toHaveBeenCalledTimes(1)
   })
 
   it('sets held to true when Web API succeeds even without Android bridge', async () => {

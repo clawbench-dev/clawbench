@@ -11,6 +11,7 @@ import type { ForgeTarget } from '@/composables/useForgeNavigation'
  * - kind === 'session': 会话事件，跳转到该会话
  * - kind === 'task':    任务执行事件，跳转到任务执行详情
  * - kind === 'forge':   仓库事件（议题/合并请求/流水线），跳转到该条目的详情
+ * - kind === 'app':     托管应用写的通知，跳转到通知中心（应用没有会话/条目可跳）
  */
 export interface CompletionPopoverItem {
     /** 合并键：同键的 forge 条目会合并成一条"N 条新变化"，避免一次轮询刷屏 */
@@ -35,7 +36,7 @@ export interface CompletionPopoverItem {
     kindLabel?: string
     /** 单行纯文本正文（超长由 CSS 省略号截断） */
     body: string
-    kind: 'session' | 'task' | 'forge'
+    kind: 'session' | 'task' | 'forge' | 'app'
     /** 合并条数。>1 时 chip 改为「N 条新变化」（仅 forge 会出现） */
     count?: number
     /** 会话 id（kind === 'session'） */

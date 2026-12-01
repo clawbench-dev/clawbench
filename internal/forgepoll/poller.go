@@ -9,9 +9,7 @@ package forgepoll
 import (
 	"clawbench/internal/forge"
 	"clawbench/internal/model"
-	"clawbench/internal/push/dingtalk"
-	"clawbench/internal/push/feishu"
-	"clawbench/internal/push/wechat"
+	"clawbench/internal/push"
 	"clawbench/internal/service"
 	"clawbench/internal/ws"
 )
@@ -22,16 +20,7 @@ type notifierAdapter struct{}
 // PushForgeEvent renders the event and sends it to the active IM backend.
 func (notifierAdapter) PushForgeEvent(event service.ForgeEvent, item forge.Item) bool {
 	title, body := service.FormatForgeEventMessage(event, item)
-	switch {
-	case dingtalk.IsStarted():
-		return dingtalk.PushForgeEvent(title, body)
-	case feishu.IsStarted():
-		return feishu.PushForgeEvent(title, body)
-	case wechat.IsStarted():
-		return wechat.PushForgeEvent(title, body)
-	default:
-		return false
-	}
+	return push.Message(title, body)
 }
 
 // Start wires the GitHub/GitLab change poller: event broadcasting over WS, the

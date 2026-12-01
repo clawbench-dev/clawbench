@@ -812,6 +812,32 @@ func TestServeAppClientJS(t *testing.T) {
 	}
 }
 
+// TestServeAppVoiceJS 确认语音桥是公开的 JS，且带着语音协议与快捷键转发。
+//
+// 与客户端脚本同样的约束：沙箱页面加载它时没有 cookie，走鉴权会 401，F9 在
+// 应用输入框里就会毫无反应。
+func TestServeAppVoiceJS(t *testing.T) {
+	w := httptest.NewRecorder()
+	ServeAppVoiceJS(w, httptest.NewRequest(http.MethodGet, "/clawbench-voice.js", http.NoBody))
+
+	if w.Code != http.StatusOK {
+		t.Fatalf("status %d", w.Code)
+	}
+	if ct := w.Header().Get("Content-Type"); !strings.Contains(ct, "javascript") {
+		t.Fatalf("content type %q", ct)
+	}
+	body := w.Body.String()
+	for _, want := range []string{"__clawbenchVoice", "shortcut", "replace", "postMessage"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("voice script is missing %q", want)
+		}
+	}
+	// 这份文件必须能被浏览器直接当普通脚本执行：类型标注会让它整段语法错误。
+	if strings.Contains(body, "interface ") || strings.Contains(body, ": KeyboardEvent") {
+		t.Error("voice script still contains TypeScript syntax")
+	}
+}
+
 // TestServeAppsList_IncludesIcon 确认图标随列表下发（data URL），前端不用再
 // 发一次可能被沙箱拦掉的图片请求。
 func TestServeAppsList_IncludesIcon(t *testing.T) {
@@ -846,4 +872,30 @@ func handlerAbsolutePath() string {
 		return `C:\Windows\win.ini`
 	}
 	return "/etc/passwd"
+}
+
+// The voice bridge is a static asset: anything but GET/HEAD gets a 405 with the
+// allowed methods, and HEAD must answer the headers without a body.
+func TestServeAppVoiceJS_MethodAndHead(t *testing.T) {
+	w := httptest.NewRecorder()
+	ServeAppVoiceJS(w, httptest.NewRequest(http.MethodPost, "/clawbench-voice.js", http.NoBody))
+	if w.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("status = %d, want 405", w.Code)
+	}
+	if allow := w.Header().Get("Allow"); allow != "GET, HEAD" {
+		t.Fatalf("Allow = %q", allow)
+	}
+
+	w = httptest.NewRecorder()
+	ServeAppVoiceJS(w, httptest.NewRequest(http.MethodHead, "/clawbench-voice.js", http.NoBody))
+	if w.Code != http.StatusOK {
+		t.Fatalf("HEAD status = %d", w.Code)
+	}
+	if w.Body.Len() != 0 {
+		t.Fatalf("HEAD must not send a body, got %d bytes", w.Body.Len())
+	}
+	if w.Header().Get("Cache-Control") != "no-cache" {
+		// The URL carries no fingerprint, so a cached copy would survive an upgrade.
+		t.Fatalf("Cache-Control = %q", w.Header().Get("Cache-Control"))
+	}
 }

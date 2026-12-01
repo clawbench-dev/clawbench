@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"clawbench/internal/apphost"
 	"clawbench/internal/service"
 )
 
@@ -46,6 +47,7 @@ func ServeAppAsk(w http.ResponseWriter, r *http.Request) {
 
 	var req struct {
 		Prompt string `json:"prompt"`
+		Stream bool   `json:"stream"`
 	}
 	if !decodeJSON(w, r, &req) {
 		return
@@ -58,6 +60,19 @@ func ServeAppAsk(w http.ResponseWriter, r *http.Request) {
 	}
 	if len(req.Prompt) > appAskMaxPrompt {
 		writeLocalizedErrorf(w, r, http.StatusRequestEntityTooLarge, "FileTooLargeOrInvalid")
+		return
+	}
+
+	// 带后台应用凭令牌调用时必须声明 ai.ask。浏览器（登录态）请求不查：
+	// 它可能是平台自己或用户在调，不是“某个应用在用能力”。
+	if id, _, ok := appTokenIdentity(r); ok {
+		if !requireAppCapability(w, id, apphost.CapabilityAIAsk) {
+			return
+		}
+	}
+
+	if req.Stream {
+		serveAskStream(w, r, req.Prompt)
 		return
 	}
 

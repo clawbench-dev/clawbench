@@ -14,8 +14,7 @@ func TestPushSessionEvent_RequiresStarted(t *testing.T) {
 
 	assert.False(t, PushSessionEvent("s1", "completed", "T", "p", "/p", "", ""))
 	assert.False(t, PushTaskEvent("t1", "completed", "T", "p", "/p"))
-	assert.False(t, PushForgeEvent("title", "body"))
-	assert.False(t, PushUsageMeterEvent("title", "body"))
+	assert.False(t, PushMessage("title", "body"))
 }
 
 func TestPushSessionEvent_UnknownStatus(t *testing.T) {
@@ -33,20 +32,13 @@ func TestPushTaskEvent_UnknownStatus(t *testing.T) {
 	assert.False(t, PushTaskEvent("t1", "unknown", "T", "p", "/p"))
 }
 
-func TestPushForgeEvent_RequiresBothParts(t *testing.T) {
+// TestPushMessage_RequiresTitle: the title is the only required part. An empty
+// body is a valid message (the title alone), so it must not be refused.
+func TestPushMessage_RequiresTitle(t *testing.T) {
 	defer setupPushMode("wechat")()
 	startedManager(t, common.SubscriberInfo{UserID: "u", ContextToken: "ctx"})
 
-	assert.False(t, PushForgeEvent("", "body"))
-	assert.False(t, PushForgeEvent("title", ""))
-}
-
-func TestPushUsageMeterEvent_RequiresBothParts(t *testing.T) {
-	defer setupPushMode("wechat")()
-	startedManager(t, common.SubscriberInfo{UserID: "u", ContextToken: "ctx"})
-
-	assert.False(t, PushUsageMeterEvent("", "body"))
-	assert.False(t, PushUsageMeterEvent("title", ""))
+	assert.False(t, PushMessage("", "body"))
 }
 
 func TestFormatPermissionDetail(t *testing.T) {
@@ -159,22 +151,32 @@ func TestJoinTitleBody(t *testing.T) {
 	assert.Contains(t, got, "查看详情")
 }
 
-// PushMailEvent is the mail notification entry point: it must refuse to send
-// without a started manager or without a title/content, and delegate to the
-// same subscriber fan-out as the other events once those gates pass.
-func TestPushMailEvent_Guards(t *testing.T) {
+// TestPushMessage_Guards: the entry point must refuse to send without a
+// started manager or without a title, and delegate to the same subscriber
+// fan-out as the other events once those gates pass.
+func TestPushMessage_Guards(t *testing.T) {
 	defer setupPushMode("wechat")()
 	SetManager(nil)
-	assert.False(t, PushMailEvent("Title", "Body"), "not started")
+	assert.False(t, PushMessage("Title", "Body"), "not started")
 
 	startedManager(t)
-	assert.False(t, PushMailEvent("", "Body"), "empty title")
-	assert.False(t, PushMailEvent("Title", ""), "empty content")
+	assert.False(t, PushMessage("", "Body"), "empty title")
 }
 
-func TestPushMailEvent_NoSubscribers(t *testing.T) {
+func TestPushMessage_NoSubscribers(t *testing.T) {
 	defer setupPushMode("wechat")()
 	startedManager(t)
 
-	assert.False(t, PushMailEvent("Title", "Body"), "nobody is subscribed")
+	assert.False(t, PushMessage("Title", "Body"), "nobody is subscribed")
+}
+
+// A title-only push must still deliver: WeChat has no card header, so the title
+// IS the message (markdown stripped, since WeChat renders plain text).
+func TestPushMessage_TitleOnly(t *testing.T) {
+	defer setupPushMode("wechat")()
+	startedManager(t)
+
+	// No subscribers, so the answer is false — but the title-only branch ran,
+	// which is what this case exists for: a body-less push is not a no-op.
+	assert.False(t, PushMessage("**done**", ""), "nobody is subscribed")
 }

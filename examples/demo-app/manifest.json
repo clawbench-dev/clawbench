@@ -15,6 +15,9 @@
     "file.read",
     "file.write",
     "share.link",
-    "script.run"
+    "script.run",
+    "ai.ask",
+    "notify.write",
+    "task.write"
   ]
 }

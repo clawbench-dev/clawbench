@@ -11,9 +11,10 @@ import (
 
 // WebDAV 的配置声明。
 //
-// 默认值全部指向"关闭"，与其他功能相反：这一项开放的是服务器自己的文件
-// 系统，没写过这段配置的安装必须什么都不提供。所以这里三个默认值分别是
-// enabled=false、root 留空、read_only=true。
+// 默认值是"开关开、目录空、只读"：开关跟着功能编排的「开发」档案（出厂档案
+// 就是它，其余功能也都默认开），但 root 留空意味着一个字节都不提供——默认开
+// 不等于默认共享，共享要用户自己选目录。read_only=true 是同样的道理：写权限
+// 必须显式打开。
 //
 // 用户名不在 Fields 里：它是固定的（model.DefaultWebDAVUsername）。允许
 // PATCH 只会让设置页多一个改不动的输入框，或者让手改 config.yaml 的人以为
@@ -200,14 +201,16 @@ func applyWebDAV(cfg *model.Config, patch map[string]any) {
 	cfg.WebDAV.PasswordAuto = true
 }
 
-// WebDAV 的默认值：整段关闭，只读，隐藏清单用内置那份。
+// WebDAV 的默认值：开关开、只读、隐藏清单用内置那份。
 //
-// enabled 必须用 present 判断：bool 零值是 false，这里恰好与期望一致，但
-// "没写过"和"用户显式关掉"在以后加"缺键即开"的迁移时是两件事，所以照
-// 其他功能的口径一律走 present。
+// enabled 必须用 present 判断：bool 零值是 false，而这里的期望是 true，所以
+// "没写过"必须显式置开；"用户显式关掉"（写 false）则保留。
+//
+// 唯一的例外是"已经配过目录、却没写过 enabled"的老配置：那种安装保持关闭。
+// 升级时把一个本来没开的共享悄悄打开，是这一项唯一不能接受的默认值变化。
 func defaultWebDAV(cfg *model.Config, present func(string) bool) {
 	if !present("webdav.enabled") {
-		cfg.WebDAV.Enabled = false
+		cfg.WebDAV.Enabled = cfg.WebDAV.Root == ""
 	}
 	// 隐藏清单只在完全没写过时才填内置值：用户显式写 `hide: []` 的意思是
 	// "我什么都想看见"，用 len==0 判断会把它覆盖回默认值。

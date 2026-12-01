@@ -17,9 +17,23 @@
   <div v-else class="settings-agent-detail">
     <SettingsCard
       v-for="group in groups"
-      :key="group.title"
+      :key="group.key"
       :title="group.title"
     >
+      <!-- Refresh-all for the lists this page picks from (models, thinking
+           levels, modes). Lives on the preference card's header — the same
+           place and the same behaviour as the chat session sheet's refresh,
+           because it refreshes every list that card shows. -->
+      <template v-if="group.key === 'header-preference'" #actions>
+        <RefreshButton
+          v-if="canRefresh"
+          class="refresh-btn"
+          :loading="refreshing"
+          :disabled="refreshing"
+          :title="t('chat.sessionSetting.refresh')"
+          @click.stop="refresh"
+        />
+      </template>
       <template v-for="item in group.items" :key="item.key">
         <!-- Custom avatar: a dedicated row (SettingsItem has no image control).
              It leads the Identity card so the avatar sits with the name. -->
@@ -230,8 +244,10 @@ import CopyAgentDialog from './CopyAgentDialog.vue'
 import AgentAvatarPicker from './AgentAvatarPicker.vue'
 import AgentInstallDialog from '@/components/AgentInstallDialog.vue'
 import AgentIcon from '@/components/common/AgentIcon.vue'
+import RefreshButton from '@/components/common/RefreshButton.vue'
 import { bareModelId } from '@/utils/modelSelection'
 import { useAgents, populateACPStateFromCache } from '@/composables/useAgents'
+import { useAgentRefresh } from '@/composables/useAgentRefresh'
 import { patchAgentField, patchAgentFields } from '@/composables/useSettingsConfig'
 import type { AvatarSaveSpec } from '@/utils/avatarPolicy'
 import { apiGet, apiPatch } from '@/utils/api'
@@ -268,6 +284,10 @@ const { t } = useI18n()
 const toast = useToast()
 const dialog = useDialog()
 const selfTest = useAgentSelfTest()
+// Same refresh action the chat session sheet uses: the agent is asked for its
+// current models / thinking levels / modes, and the answer is written into the
+// shared agent cache this page's pickers read.
+const { refreshing, canRefresh, refresh } = useAgentRefresh(() => props.agentId)
 const { loadAgents, getAgent, agentsLoaded, deleteAgent, duplicateAgent, defaultAgentId, setDefaultAgent, getAgentAvailableModes, getAgentAvailableConfigOptions } = useAgents()
 const activeKey = ref<string | null>(null)
 const copying = ref(false)
@@ -732,15 +752,15 @@ const items = computed<AgentItem[]>(() => {
 })
 
 // Group the agent items into cards by header items.
-const groups = computed<{ title: string; items: AgentItem[] }[]>(() => {
-  const out: { title: string; items: AgentItem[] }[] = []
-  let cur: { title: string; items: AgentItem[] } | null = null
+const groups = computed<{ key: string; title: string; items: AgentItem[] }[]>(() => {
+  const out: { key: string; title: string; items: AgentItem[] }[] = []
+  let cur: { key: string; title: string; items: AgentItem[] } | null = null
   for (const item of items.value) {
     if (item.type === 'header') {
       if (cur) out.push(cur)
-      cur = { title: item.label, items: [] }
+      cur = { key: item.key, title: item.label, items: [] }
     } else {
-      if (!cur) cur = { title: t('settings.items.agentSectionPreference'), items: [] }
+      if (!cur) cur = { key: 'header-preference', title: t('settings.items.agentSectionPreference'), items: [] }
       cur.items.push(item)
     }
   }

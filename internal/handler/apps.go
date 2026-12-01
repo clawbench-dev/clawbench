@@ -488,6 +488,8 @@ func dispatchInvoke(w http.ResponseWriter, r *http.Request, id string, m *apphos
 		serveInvokeSelf(w, r, id, m)
 	case apphost.CapabilityFileRead:
 		serveInvokeFileRead(w, r, req.Payload)
+	case apphost.CapabilityFileList:
+		serveInvokeFileList(w, r, req.Payload)
 	case apphost.CapabilityAIAsk:
 		serveInvokeAsk(w, r, req.Payload)
 	case apphost.CapabilityNotify:
@@ -687,6 +689,7 @@ func serveAppSuffixRoute(w http.ResponseWriter, r *http.Request, path string) {
 func serveInvokeAsk(w http.ResponseWriter, r *http.Request, payload json.RawMessage) {
 	var p struct {
 		Prompt string `json:"prompt"`
+		Stream bool   `json:"stream"`
 	}
 	if len(payload) > 0 {
 		if err := json.Unmarshal(payload, &p); err != nil {
@@ -701,6 +704,10 @@ func serveInvokeAsk(w http.ResponseWriter, r *http.Request, payload json.RawMess
 	}
 	if len(p.Prompt) > appAskMaxPrompt {
 		writeLocalizedErrorf(w, r, http.StatusRequestEntityTooLarge, "FileTooLargeOrInvalid")
+		return
+	}
+	if p.Stream {
+		serveAskStream(w, r, p.Prompt)
 		return
 	}
 

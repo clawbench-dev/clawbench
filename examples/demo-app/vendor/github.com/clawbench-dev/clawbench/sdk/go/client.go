@@ -109,23 +109,27 @@ func (c *Client) Call(ctx context.Context, method, path string, body, out any) e
 	if c.Project != "" {
 		req.Header.Set(HeaderProject, c.Project)
 	}
+	return c.do(req, out)
+}
 
+// do 发送请求并按状态码解码响应。JSON 与 multipart 两条路径共用。
+func (c *Client) do(req *http.Request, out any) error {
 	resp, err := c.httpClient().Do(req)
 	if err != nil {
-		return fmt.Errorf("app: call %s: %w", path, err)
+		return fmt.Errorf("app: call %s: %w", req.URL.Path, err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 
 	data, err := io.ReadAll(io.LimitReader(resp.Body, maxResponseBytes))
 	if err != nil {
-		return fmt.Errorf("app: read %s: %w", path, err)
+		return fmt.Errorf("app: read %s: %w", req.URL.Path, err)
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return decodeError(resp.StatusCode, data)
 	}
 	if out != nil && len(data) > 0 {
 		if err := json.Unmarshal(data, out); err != nil {
-			return fmt.Errorf("app: decode %s: %w", path, err)
+			return fmt.Errorf("app: decode %s: %w", req.URL.Path, err)
 		}
 	}
 	return nil

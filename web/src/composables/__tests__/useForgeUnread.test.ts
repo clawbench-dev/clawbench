@@ -8,6 +8,11 @@ vi.mock('@/utils/forgeApi', () => ({
   markForgeRead: (...a: unknown[]) => mockMarkRead(...a),
 }))
 
+vi.mock('@/utils/appLog', () => ({
+  appLog: { d: vi.fn(), i: vi.fn(), w: vi.fn(), e: vi.fn() },
+}))
+
+import { appLog } from '@/utils/appLog'
 import { useForgeUnread } from '@/composables/useForgeUnread'
 
 describe('useForgeUnread', () => {
@@ -34,6 +39,19 @@ describe('useForgeUnread', () => {
     await refresh()
     // A failed poll must not clear the badge.
     expect(forgeUnreadCount.value).toBe(3)
+  })
+
+  it('stays quiet when the project simply has no bound repository', async () => {
+    // 401/403 is the answer for every project without a forge binding, and this
+    // poll runs on every forge event — logging it would repeat all session.
+    mockFetchUnread.mockRejectedValue(Object.assign(new Error('forbidden'), { status: 403 }))
+    const { refresh } = useForgeUnread()
+    await refresh()
+    expect(appLog.w).not.toHaveBeenCalled()
+
+    mockFetchUnread.mockRejectedValue(new Error('network'))
+    await refresh()
+    expect(appLog.w).toHaveBeenCalled()
   })
 
   it('onForgeEvent refetches the authoritative count (debounced)', async () => {

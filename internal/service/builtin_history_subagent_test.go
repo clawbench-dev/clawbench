@@ -49,14 +49,15 @@ func TestBuildBuiltinHistory_ExcludesSubagentContent(t *testing.T) {
 	if len(got) != 1 {
 		t.Fatalf("expected one replayed turn, got %d: %+v", len(got), got)
 	}
-	if got[0].Text != "parent answer" {
-		t.Fatalf("the parent's text must exclude the child's report, got %q", got[0].Text)
+	if text := segmentText(got[0]); text != "parent answer" {
+		t.Fatalf("the parent's text must exclude the child's report, got %q", text)
 	}
-	if len(got[0].Tools) != 1 {
-		t.Fatalf("only the top-level task call may be replayed, got %+v", got[0].Tools)
+	tools := segmentTools(got[0])
+	if len(tools) != 1 {
+		t.Fatalf("only the top-level task call may be replayed, got %+v", tools)
 	}
-	if got[0].Tools[0].Name != "task" || got[0].Tools[0].Output != "child report" {
-		t.Fatalf("the task call and its report must be replayed, got %+v", got[0].Tools[0])
+	if tools[0].Name != "task" || tools[0].Output != "child report" {
+		t.Fatalf("the task call and its report must be replayed, got %+v", tools[0])
 	}
 }
 
@@ -86,7 +87,7 @@ func TestBuiltinToolCalls_TaskReportKeepsItsOwnCap(t *testing.T) {
 		t.Fatalf("seed read call: %v", err)
 	}
 
-	calls := builtinToolCalls([]model.ChatMessage{{ID: msgID, Role: "assistant", Content: content}})
+	calls, _ := builtinToolCalls([]model.ChatMessage{{ID: msgID, Role: "assistant", Content: content}})
 	outputs := map[string]string{}
 	for _, c := range calls[msgID] {
 		outputs[c.Name] = c.Output
@@ -109,7 +110,7 @@ func TestBuildBuiltinHistory_KeepsLegacyPlainText(t *testing.T) {
 	})
 
 	got := buildBuiltinHistory("s-legacy", 0, builtinSummary{})
-	if len(got) != 2 || got[1].Text != "plain answer" {
+	if len(got) != 2 || segmentText(got[1]) != "plain answer" {
 		t.Fatalf("legacy plain text must still replay, got %+v", got)
 	}
 }

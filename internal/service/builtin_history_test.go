@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"clawbench/internal/agentcore/compaction"
+	"clawbench/internal/ai"
 	"clawbench/internal/model"
 	"clawbench/internal/store"
 
@@ -100,6 +101,30 @@ func setupTestDBForBuiltinHistory(t *testing.T) {
 	})
 }
 
+// segmentText joins an assistant turn's text for assertions. A user turn keeps
+// its body in Text; an assistant turn carries it per step.
+func segmentText(m ai.HistoryMessage) string {
+	if m.Role == roleUser {
+		return m.Text
+	}
+	parts := make([]string, 0, len(m.Segments))
+	for _, s := range m.Segments {
+		if s.Text != "" {
+			parts = append(parts, s.Text)
+		}
+	}
+	return strings.Join(parts, "\n\n")
+}
+
+// segmentTools flattens an assistant turn's calls across its steps.
+func segmentTools(m ai.HistoryMessage) []ai.HistoryToolCall {
+	var out []ai.HistoryToolCall
+	for _, s := range m.Segments {
+		out = append(out, s.Tools...)
+	}
+	return out
+}
+
 // seedHistory inserts finalized messages into the fixture DB.
 //
 // It also creates the chat_sessions row, because the compaction state
@@ -157,7 +182,7 @@ func TestBuildBuiltinHistory_ReplaysTurnsInOrder(t *testing.T) {
 	if got[0].Role != roleUser || got[0].Text != "what is this repo" {
 		t.Fatalf("first turn wrong: %+v", got[0])
 	}
-	if got[3].Role != roleAssistant || got[3].Text != "cmd/server/main.go" {
+	if got[3].Role != roleAssistant || segmentText(got[3]) != "cmd/server/main.go" {
 		t.Fatalf("last turn wrong: %+v", got[3])
 	}
 }
@@ -308,12 +333,243 @@ func TestBuildBuiltinHistory_KeepsToolEvidence(t *testing.T) {
 	if len(got) != 1 {
 		t.Fatalf("expected one turn, got %d: %+v", len(got), got)
 	}
-	if len(got[0].Tools) != 1 {
-		t.Fatalf("the tool call must ride the turn, got %+v", got[0].Tools)
+	tools := segmentTools(got[0])
+	if len(tools) != 1 {
+		t.Fatalf("the tool call must ride the turn, got %+v", tools)
 	}
-	tool := got[0].Tools[0]
+	tool := tools[0]
 	if tool.ID != "c1" || tool.Name != "read" || tool.Output != "package a" {
 		t.Fatalf("the call must keep id/name/output, got %+v", tool)
+	}
+}
+
+// TestBuildBuiltinHistory_CutsStepsInOrder pins that a stored turn is cut where
+// its blocks say, not into "text first, calls after": the order is the only
+// record of what the model did when, and flattening it taught the model to write
+// a whole turn before acting.
+func TestBuildBuiltinHistory_CutsStepsInOrder(t *testing.T) {
+	setupTestDBForBuiltinHistory(t)
+
+	content, _ := json.Marshal(map[string]any{
+		"blocks": []map[string]any{
+			{"type": "text", "text": "先看现状"},
+			{"type": "tool_use", "name": "read", "id": "c1"},
+			{"type": "text", "text": "改好了"},
+			{"type": "tool_use", "name": "bash", "id": "c2"},
+			{"type": "text", "text": "全部完成"},
+		},
+	})
+	msgID, err := AddChatMessage("/tmp/p", "builtin", "s-steps", roleAssistant, string(content), nil, false, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct{ id, name string }{{"c1", "read"}, {"c2", "bash"}} {
+		if err := UpsertToolCall(msgID, "s-steps", c.id, c.name,
+			json.RawMessage(`{}`), "ok", "success", "", true, 0); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	got := buildBuiltinHistory("s-steps", 0, builtinSummary{})
+	if len(got) != 1 {
+		t.Fatalf("expected one turn, got %d: %+v", len(got), got)
+	}
+	segs := got[0].Segments
+	if len(segs) != 3 {
+		t.Fatalf("expected three steps, got %d: %+v", len(segs), segs)
+	}
+	for i, want := range []struct{ text, tool string }{
+		{"先看现状", "c1"},
+		{"改好了", "c2"},
+		{"全部完成", ""},
+	} {
+		if segs[i].Text != want.text {
+			t.Fatalf("step %d text = %q, want %q", i, segs[i].Text, want.text)
+		}
+		switch {
+		case want.tool == "" && len(segs[i].Tools) != 0:
+			t.Fatalf("step %d must have no call, got %+v", i, segs[i].Tools)
+		case want.tool != "" && (len(segs[i].Tools) != 1 || segs[i].Tools[0].ID != want.tool):
+			t.Fatalf("step %d must carry %q, got %+v", i, want.tool, segs[i].Tools)
+		}
+	}
+}
+
+// TestBuildBuiltinHistory_UnansweredCallDoesNotSplitNarration pins that a step
+// is only cut at a call the model actually made. A call that was cancelled (or
+// belongs to a sub-agent) is dropped, and the narration on both sides of it
+// must stay in ONE step — otherwise the model sees a bare "said something, did
+// nothing" message, which is the shape this replay exists to stop teaching.
+func TestBuildBuiltinHistory_UnansweredCallDoesNotSplitNarration(t *testing.T) {
+	setupTestDBForBuiltinHistory(t)
+
+	content, _ := json.Marshal(map[string]any{
+		"blocks": []map[string]any{
+			{"type": "text", "text": "第一段"},
+			{"type": "tool_use", "name": "read", "id": "c1"},
+			{"type": "text", "text": "第二段"},
+			{"type": "tool_use", "name": "read", "id": "c2"}, // cancelled
+			{"type": "text", "text": "第三段"},
+			{"type": "tool_use", "name": "bash", "id": "c3"},
+			{"type": "text", "text": "收尾"},
+		},
+	})
+	msgID, err := AddChatMessage("/tmp/p", "builtin", "s-split", roleAssistant, string(content), nil, false, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		id, name string
+		done     bool
+	}{{"c1", "read", true}, {"c2", "read", false}, {"c3", "bash", true}} {
+		status := "success"
+		if !c.done {
+			status = "cancelled"
+		}
+		if err := UpsertToolCall(msgID, "s-split", c.id, c.name,
+			json.RawMessage(`{}`), "ok", status, "", c.done, 0); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	got := buildBuiltinHistory("s-split", 0, builtinSummary{})
+	if len(got) != 1 {
+		t.Fatalf("expected one turn, got %d: %+v", len(got), got)
+	}
+	segs := got[0].Segments
+	if len(segs) != 3 {
+		t.Fatalf("expected three steps, got %d: %+v", len(segs), segs)
+	}
+	if segs[1].Text != "第二段\n\n第三段" || len(segs[1].Tools) != 1 || segs[1].Tools[0].ID != "c3" {
+		t.Fatalf("narration around a dropped call must stay one step, got %+v", segs[1])
+	}
+	// The invariant the flattening bug taught the model to break: only the
+	// closing step may exist without a call.
+	for i, s := range segs[:len(segs)-1] {
+		if len(s.Tools) == 0 {
+			t.Fatalf("step %d says %q but calls nothing; only the closing step may do that", i, s.Text)
+		}
+	}
+}
+
+// TestBuildBuiltinHistory_TruncatesOversizedTurn pins the last-resort budget:
+// when one turn alone exceeds the whole budget it is kept and cut, not dropped.
+// Assistant turns carry their text per step, so the cut has to reach the steps
+// — a top-level truncation would silently do nothing.
+func TestBuildBuiltinHistory_TruncatesOversizedTurn(t *testing.T) {
+	setupTestDBForBuiltinHistory(t)
+
+	long := strings.Repeat("长", 200)
+	content, _ := json.Marshal(map[string]any{
+		"blocks": []map[string]any{
+			{"type": "text", "text": long},
+			{"type": "tool_use", "name": "bash", "id": "c1"},
+			{"type": "text", "text": long},
+			{"type": "tool_use", "name": "bash", "id": "c2"},
+		},
+	})
+	msgID, err := AddChatMessage("/tmp/p", "builtin", "s-big", roleAssistant, string(content), nil, false, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"c1", "c2"} {
+		if err := UpsertToolCall(msgID, "s-big", id, "bash",
+			json.RawMessage(`{}`), "ok", "success", "", true, 0); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	got := buildBuiltinHistoryWithBudget("s-big", 0, builtinSummary{}, 30)
+	if len(got) != 1 {
+		t.Fatalf("an oversized newest turn must be kept, got %d turns", len(got))
+	}
+	segs := got[0].Segments
+	if len(segs) != 2 {
+		t.Fatalf("expected two steps, got %d: %+v", len(segs), segs)
+	}
+	if !strings.Contains(segs[0].Text, "(truncated)") {
+		t.Fatalf("the first step must be cut to the budget, got %q", segs[0].Text)
+	}
+	if segs[1].Text != "" {
+		t.Fatalf("the tail that no longer fits must be emptied, got %q", segs[1].Text)
+	}
+	// The calls stay: they are the evidence, and the pairing must remain valid.
+	if len(segs[0].Tools) != 1 || len(segs[1].Tools) != 1 {
+		t.Fatalf("calls must survive truncation, got %+v", segs)
+	}
+}
+
+// A user turn keeps a single body of text, so the cut is a plain prefix.
+func TestTruncateTurnText_UserTurnKeepsItsHead(t *testing.T) {
+	turn := builtinTurn{role: roleUser, text: strings.Repeat("长", 100)}
+	truncateTurnText(&turn, 10)
+	if !strings.HasPrefix(turn.text, strings.Repeat("长", 10)) || !strings.HasSuffix(turn.text, "(truncated)") {
+		t.Fatalf("a user turn must be cut to the budget, got %q", turn.text)
+	}
+}
+
+// TestBuildBuiltinHistory_ReplaysQuestionCardsAsText pins the fix for the
+// repeated "提问 ✕" card: the card is stored as a done tool call named
+// AskUserQuestion, but this backend has no such tool. Replaying it taught the
+// model to call it, so the card must come back as text and never as a call.
+func TestBuildBuiltinHistory_ReplaysQuestionCardsAsText(t *testing.T) {
+	setupTestDBForBuiltinHistory(t)
+
+	content, _ := json.Marshal(map[string]any{
+		"blocks": []map[string]any{
+			{"type": "text", "text": "这条得你先定。"},
+			{"type": "tool_use", "name": "AskUserQuestion", "id": "ask-1"},
+		},
+	})
+	msgID, err := AddChatMessage("/tmp/p", "builtin", "s-card", roleAssistant, string(content), nil, false, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cardInput := `{"questions":[{"header":"这份 PPT 给谁看","multiSelect":false,` +
+		`"options":[{"label":"你自己讲课用"},{"label":"发给学员"}]}]}`
+	if err := UpsertToolCall(msgID, "s-card", "ask-1", "AskUserQuestion",
+		json.RawMessage(cardInput), "", "", "", true, 0); err != nil {
+		t.Fatal(err)
+	}
+
+	got := buildBuiltinHistory("s-card", 0, builtinSummary{})
+	if len(got) != 1 {
+		t.Fatalf("expected one turn, got %d: %+v", len(got), got)
+	}
+	if tools := segmentTools(got[0]); len(tools) != 0 {
+		t.Fatalf("a card must not be replayed as a tool call, got %+v", tools)
+	}
+	text := segmentText(got[0])
+	if strings.Contains(text, "AskUserQuestion") {
+		t.Fatalf("the tool name must not reach the model, got %q", text)
+	}
+	for _, want := range []string{"这条得你先定", "这份 PPT 给谁看", "你自己讲课用", "发给学员"} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("the card's context must survive as text, missing %q in %q", want, text)
+		}
+	}
+}
+
+// TestBuildBuiltinHistory_DropsPermissionCards pins that an approval card,
+// whose input is another tool's request rather than a question, is dropped
+// without leaving an empty turn behind.
+func TestBuildBuiltinHistory_DropsPermissionCards(t *testing.T) {
+	setupTestDBForBuiltinHistory(t)
+
+	content, _ := json.Marshal(map[string]any{
+		"blocks": []map[string]any{{"type": "tool_use", "name": "PermissionApproval", "id": "ask-2"}},
+	})
+	msgID, err := AddChatMessage("/tmp/p", "builtin", "s-perm", roleAssistant, string(content), nil, false, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := UpsertToolCall(msgID, "s-perm", "ask-2", "PermissionApproval",
+		json.RawMessage(`{"tool":"bash"}`), "", "success", "", true, 0); err != nil {
+		t.Fatal(err)
+	}
+
+	if got := buildBuiltinHistory("s-perm", 0, builtinSummary{}); len(got) != 0 {
+		t.Fatalf("a bare approval card must not become a turn, got %+v", got)
 	}
 }
 
@@ -392,11 +648,11 @@ func TestBuildBuiltinHistory_SkipsMessagesTheSummaryCovers(t *testing.T) {
 		t.Fatalf("only the messages after the summary must be replayed, got %d: %+v", len(got), got)
 	}
 	for _, m := range got {
-		if strings.Contains(m.Text, "old ") {
-			t.Fatalf("a covered message must not be replayed, got %q", m.Text)
+		if strings.Contains(segmentText(m), "old ") {
+			t.Fatalf("a covered message must not be replayed, got %q", segmentText(m))
 		}
 	}
-	if !strings.Contains(got[0].Text, "new question") {
+	if !strings.Contains(segmentText(got[0]), "new question") {
 		t.Fatalf("the newest turns must survive, got %+v", got)
 	}
 }

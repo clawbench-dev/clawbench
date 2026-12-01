@@ -294,6 +294,30 @@ describe('CompletionPopover', () => {
         expect(mockState.dismiss).toHaveBeenCalledTimes(1)
     })
 
+    it('clicking an app notification opens the notification center', () => {
+        // A hosted app's reminder has no session/item to jump to: the log is its
+        // only destination, and the card must still be clickable.
+        mockState.active = ref(makeItem({
+            kind: 'app',
+            groupKey: 'app:0:app-1',
+            kindLabel: '应用',
+            eventLabel: '新通知',
+            eventTone: 'info',
+            title: '导出完成',
+            body: '文件已就绪',
+            sessionId: undefined,
+        }))
+        mountPopover()
+
+        const events = captureEvents(['clawbench-open-notifications'])
+        document.querySelector('.completion-notify')!.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+        events.stop()
+
+        expect(events.captured).toHaveLength(1)
+        expect(events.captured[0].type).toBe('clawbench-open-notifications')
+        expect(mockState.dismiss).toHaveBeenCalledTimes(1)
+    })
+
     it('refuses the task jump while 任务 is off (card stays, jump does not happen)', () => {
         syncFeatureConfig({ tasks: { enabled: false } })
         mockState.active = ref(makeItem({ kind: 'task', taskId: '7', executionId: 'e9' }))

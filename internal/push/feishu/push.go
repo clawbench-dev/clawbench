@@ -181,41 +181,21 @@ func sendToAllSubscribers(title, content string) bool {
 	return sent > 0
 }
 
-// PushForgeEvent sends a Feishu notification for a GitHub/GitLab event.
-// title/body are provided by the service layer, which owns the event wording;
-// this function only owns the transport and the push-mode gate.
-func PushForgeEvent(title, content string) bool {
+// PushMessage sends a Feishu notification whose wording the caller rendered.
+//
+// Feishu's interactive card carries the title in its own header, so the body
+// must not repeat it. An empty body is allowed (the title alone is the
+// message); the shared fan-out refuses empty content, so it is filled in here.
+func PushMessage(title, body string) bool {
 	if !IsStarted() || db == nil {
 		return false
 	}
-	if title == "" || content == "" {
+	if title == "" {
 		return false
 	}
-	return sendToAllSubscribers(title, content)
-}
-
-// PushUsageMeterEvent sends a Feishu notification for a usage-meter threshold
-// crossing. Like PushForgeEvent, the wording is owned by the service layer;
-// this function only owns the transport and the push-mode gate.
-func PushUsageMeterEvent(title, content string) bool {
-	if !IsStarted() || db == nil {
-		return false
-	}
-	if title == "" || content == "" {
-		return false
-	}
-	return sendToAllSubscribers(title, content)
-}
-
-// PushMailEvent sends a Feishu notification for newly arrived inbox mail. Like
-// PushForgeEvent, the wording is owned by the service layer; this function only
-// owns the transport and the push-mode gate.
-func PushMailEvent(title, content string) bool {
-	if !IsStarted() || db == nil {
-		return false
-	}
-	if title == "" || content == "" {
-		return false
+	content := body
+	if content == "" {
+		content = title
 	}
 	return sendToAllSubscribers(title, content)
 }

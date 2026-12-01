@@ -32,15 +32,16 @@ globalThis.setInterval = ((fn: TimerHandler, ms?: number, ...args: any[]) => {
 // vi.mock is hoisted above this module's body, so the factory cannot close over
 // a plain `const` declared below it. vi.hoisted runs before the mock and gives
 // the factory something initialised to reference.
-const { mockAppLogW } = vi.hoisted(() => ({
+const { mockAppLogW, mockAppLogI } = vi.hoisted(() => ({
   mockAppLogW: vi.fn(),
+  mockAppLogI: vi.fn(),
 }))
 vi.mock('@/utils/appLog', async (importOriginal) => ({
   // Spread the real module so a NEW export is not undefined here (a hand-listed
   // mock silently breaks every caller that uses one the list forgot), then stub
   // diagLog: the real one POSTs, which would consume this file's fetch mocks.
   ...(await importOriginal<typeof import('@/utils/appLog')>()),
-  appLog: { d: vi.fn(), i: vi.fn(), w: (...args: unknown[]) => mockAppLogW(...args), e: vi.fn() },
+  appLog: { d: vi.fn(), i: (...args: unknown[]) => mockAppLogI(...args), w: (...args: unknown[]) => mockAppLogW(...args), e: vi.fn() },
   diagLog: vi.fn(),
 }))
 
@@ -160,6 +161,7 @@ describe('useChatStream', () => {
     mockConnected = ref(true)
     mockIsReplayingEvents = ref(false)
     mockAppLogW.mockClear()
+    mockAppLogI.mockClear()
     resetQueuesForTest()
     clearRetryNotice()
   })
@@ -3814,27 +3816,42 @@ describe('useChatStream', () => {
       expect(options.onStreamEnd).toHaveBeenCalledWith('cancelled', { replayed: false })
     })
 
-    it('logs events for another session while the current one is loading', () => {
+    it('reports a foreign session once instead of once per event', () => {
+      // A background task execution shares this connection: its frames arrive
+      // here on every delta while the user reads another chat. Dropping them is
+      // correct, so this must be one line per foreign session — not a warning
+      // per frame (measured: 2243 identical lines for one task).
       const options = createOptions()
       const { connectStream } = useChatStream(options)
       connectStream('test-session-1')
 
       options.loading.value = true
       simulateWsEvent('content', { text: 'elsewhere' }, 'OTHER-SESSION')
+      simulateWsEvent('thinking', { text: 'elsewhere' }, 'OTHER-SESSION')
+      simulateWsEvent('content', { text: 'elsewhere' }, 'OTHER-SESSION')
 
-      const logged = mockAppLogW.mock.calls.map(c => String(c[1])).join('\n')
-      expect(logged).toContain('session mismatch')
+      const reported = mockAppLogI.mock.calls
+        .map(c => String(c[1]))
+        .filter(m => m.includes('another session'))
+      expect(reported).toHaveLength(1)
+      expect(reported[0]).toContain('OTHER-SESSION')
+      expect(mockAppLogW).not.toHaveBeenCalled()
     })
 
-    it('does not log another session\'s events while idle', () => {
+    it('reports each distinct foreign session once', () => {
       const options = createOptions()
       const { connectStream } = useChatStream(options)
       connectStream('test-session-1')
 
       options.loading.value = false
-      simulateWsEvent('content', { text: 'elsewhere' }, 'OTHER-SESSION')
+      simulateWsEvent('content', { text: 'elsewhere' }, 'OTHER-A')
+      simulateWsEvent('content', { text: 'elsewhere' }, 'OTHER-B')
+      simulateWsEvent('content', { text: 'elsewhere' }, 'OTHER-A')
 
-      expect(mockAppLogW).not.toHaveBeenCalled()
+      const reported = mockAppLogI.mock.calls
+        .map(c => String(c[1]))
+        .filter(m => m.includes('another session'))
+      expect(reported).toHaveLength(2)
     })
   })
 

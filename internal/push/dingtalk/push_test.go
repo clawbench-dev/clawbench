@@ -511,90 +511,14 @@ func TestGetPushMode_Dingtalk(t *testing.T) {
 	}
 }
 
-// TestPushForgeEvent_NotStarted covers the gate: without a running manager the
-// event is dropped rather than queued.
-func TestPushForgeEvent_NotStarted(t *testing.T) {
+// TestPushMessage_Gates covers the whole of PushMessage's local logic: no
+// running manager, no DB adapter, empty title. An empty body is deliberately
+// allowed (the title alone is the message), so it is not a gate here.
+func TestPushMessage_Gates(t *testing.T) {
 	origMgr := GetManager()
 	SetManager(nil)
-	defer SetManager(origMgr)
-
-	if PushForgeEvent("Title", "Body") {
-		t.Error("expected false when the manager is not started")
-	}
-}
-
-// TestPushForgeEvent_NilDB covers the second gate: a started manager with no DB
-// adapter has nowhere to read subscribers from.
-func TestPushForgeEvent_NilDB(t *testing.T) {
-	origDB := db
-	db = nil
-	defer func() { db = origDB }()
-
-	mgr := NewManager(&model.DingTalkConfig{AppKey: "k", AppSecret: "s"})
-	mgr.started = true
-	origMgr := GetManager()
-	SetManager(mgr)
-	defer SetManager(origMgr)
-
-	if PushForgeEvent("Title", "Body") {
-		t.Error("expected false with a nil DB")
-	}
-}
-
-// TestPushForgeEvent_EmptyContent covers the content guard: an empty title or
-// body would render an unusable notification, so it is dropped before send.
-func TestPushForgeEvent_EmptyContent(t *testing.T) {
-	origDB := db
-	defer func() { db = origDB }()
-	db = &mockDB{subscribers: []common.SubscriberInfo{{UserID: "u"}}}
-
-	mgr := NewManager(&model.DingTalkConfig{AppKey: "k", AppSecret: "s"})
-	mgr.started = true
-	origMgr := GetManager()
-	SetManager(mgr)
-	defer SetManager(origMgr)
-
-	if PushForgeEvent("", "Body") {
-		t.Error("expected false for an empty title")
-	}
-	if PushForgeEvent("Title", "") {
-		t.Error("expected false for an empty body")
-	}
-}
-
-// TestPushForgeEvent_NoSubscribers covers the delegation to
-// sendToAllSubscribers when the gates pass but nobody is subscribed.
-func TestPushForgeEvent_NoSubscribers(t *testing.T) {
-	defer setupPushMode("dingtalk")()
-
-	origDB := db
-	defer func() { db = origDB }()
-	db = &mockDB{subscribers: []common.SubscriberInfo{}}
-
-	origChecker := clientChecker
-	defer func() { clientChecker = origChecker }()
-	RegisterClientChecker(&mockClientChecker{hasConnected: false})
-
-	mgr := NewManager(&model.DingTalkConfig{AppKey: "k", AppSecret: "s"})
-	mgr.started = true
-	origMgr := GetManager()
-	SetManager(mgr)
-	defer SetManager(origMgr)
-
-	if PushForgeEvent("Title", "Body") {
-		t.Error("expected false with no subscribers")
-	}
-}
-
-// TestPushUsageMeterEvent_Gates covers the four early exits of the usage-meter
-// transport: not started, nil DB, empty title, empty body. The function owns no
-// wording (the service layer renders it), so these gates are the whole of its
-// local logic.
-func TestPushUsageMeterEvent_Gates(t *testing.T) {
-	origMgr := GetManager()
-	SetManager(nil)
-	if PushUsageMeterEvent("Title", "Body") {
-		t.Error("expected false when the manager is not started")
+	if PushMessage("Title", "Body") {
+		t.Error("expected false when not started")
 	}
 	SetManager(origMgr)
 
@@ -606,22 +530,19 @@ func TestPushUsageMeterEvent_Gates(t *testing.T) {
 	mgr.started = true
 	SetManager(mgr)
 	defer SetManager(origMgr)
-	if PushUsageMeterEvent("Title", "Body") {
+	if PushMessage("Title", "Body") {
 		t.Error("expected false with a nil DB")
 	}
 
 	db = &mockDB{subscribers: []common.SubscriberInfo{{UserID: "u"}}}
-	if PushUsageMeterEvent("", "Body") {
+	if PushMessage("", "Body") {
 		t.Error("expected false for an empty title")
-	}
-	if PushUsageMeterEvent("Title", "") {
-		t.Error("expected false for an empty body")
 	}
 }
 
-// TestPushUsageMeterEvent_NoSubscribers covers the delegation when the gates
-// pass but nobody is subscribed.
-func TestPushUsageMeterEvent_NoSubscribers(t *testing.T) {
+// TestPushMessage_NoSubscribers covers the delegation to sendToAllSubscribers
+// when the gates pass but nobody is subscribed.
+func TestPushMessage_NoSubscribers(t *testing.T) {
 	defer setupPushMode("dingtalk")()
 
 	origDB := db
@@ -638,56 +559,7 @@ func TestPushUsageMeterEvent_NoSubscribers(t *testing.T) {
 	SetManager(mgr)
 	defer SetManager(origMgr)
 
-	if PushUsageMeterEvent("Title", "Body") {
-		t.Error("expected false with no subscribers")
-	}
-}
-
-// PushMailEvent is the mail notification entry point: it must refuse to send
-// without a started manager or without a title/body, and delegate to the same
-// subscriber fan-out as the other events once those gates pass.
-func TestPushMailEvent_Guards(t *testing.T) {
-	SetManager(nil)
-	if PushMailEvent("Title", "Body") {
-		t.Error("expected false when not started")
-	}
-
-	mgr := NewManager(&model.DingTalkConfig{AppKey: "k", AppSecret: "s"})
-	mgr.started = true
-	origMgr := GetManager()
-	SetManager(mgr)
-	defer SetManager(origMgr)
-
-	origDB := db
-	defer func() { db = origDB }()
-	db = &mockDB{subscribers: []common.SubscriberInfo{}}
-
-	if PushMailEvent("", "Body") {
-		t.Error("expected false for an empty title")
-	}
-	if PushMailEvent("Title", "") {
-		t.Error("expected false for an empty body")
-	}
-}
-
-func TestPushMailEvent_NoSubscribers(t *testing.T) {
-	defer setupPushMode("dingtalk")()
-
-	origDB := db
-	defer func() { db = origDB }()
-	db = &mockDB{subscribers: []common.SubscriberInfo{}}
-
-	origChecker := clientChecker
-	defer func() { clientChecker = origChecker }()
-	RegisterClientChecker(&mockClientChecker{hasConnected: false})
-
-	mgr := NewManager(&model.DingTalkConfig{AppKey: "k", AppSecret: "s"})
-	mgr.started = true
-	origMgr := GetManager()
-	SetManager(mgr)
-	defer SetManager(origMgr)
-
-	if PushMailEvent("Title", "Body") {
+	if PushMessage("Title", "Body") {
 		t.Error("expected false with no subscribers")
 	}
 }
@@ -701,12 +573,17 @@ func TestPushEvents_CardBodyCarriesTitle(t *testing.T) {
 
 	cases := []struct {
 		name  string
-		push  func(title, body string) bool
 		title string
 		body  string
+		// wantText overrides the default "### title\n\nbody" card body. Used by
+		// the empty-body case, which must leave no trailing blank section.
+		wantText string
 	}{
-		{"mail", PushMailEvent, "收到 2 封新邮件", "- 周报\n- 报价单"},
-		{"usage", PushUsageMeterEvent, "用量超出计划", "本周期已用 80%，应花 60%"},
+		{"mail", "收到 2 封新邮件", "- 周报\n- 报价单", ""},
+		{"usage", "用量超出计划", "本周期已用 80%，应花 60%", ""},
+		{"app", "部署完成", "v1.2.3 已上线", ""},
+		{"app-without-body", "导出完成", "", "### 导出完成"},
+		{"forge", "acme/widgets 合并请求 #42 已合并", "**仓库**: acme/widgets", ""},
 	}
 
 	for _, tc := range cases {
@@ -744,7 +621,7 @@ func TestPushEvents_CardBodyCarriesTitle(t *testing.T) {
 			defer SetManager(origMgr)
 			defer resetTokenCache(mgr)
 
-			if !tc.push(tc.title, tc.body) {
+			if !PushMessage(tc.title, tc.body) {
 				t.Fatal("expected the push to reach the subscriber")
 			}
 
@@ -755,7 +632,11 @@ func TestPushEvents_CardBodyCarriesTitle(t *testing.T) {
 			if param.Title != tc.title {
 				t.Errorf("title = %q, want %q", param.Title, tc.title)
 			}
-			if want := "### " + tc.title + "\n\n" + tc.body; param.Text != want {
+			want := tc.wantText
+			if want == "" {
+				want = "### " + tc.title + "\n\n" + tc.body
+			}
+			if param.Text != want {
 				t.Errorf("text = %q, want %q", param.Text, want)
 			}
 		})

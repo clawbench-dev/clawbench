@@ -1,5 +1,5 @@
 import type { Component } from 'vue'
-import { Bot, Check, Clock, Gauge, GitMerge, Hand, Mail, ShieldAlert, X } from 'lucide-vue-next'
+import { Bot, Boxes, Check, Clock, Gauge, GitMerge, Hand, Mail, ShieldAlert, X } from 'lucide-vue-next'
 import { MEETING_ICON } from '@/utils/meetingIcon'
 import type { FeatureFlagKey } from '@/composables/useFeatureFlags'
 import type { NotificationItem, NotificationKind } from '@/utils/notificationsApi'
@@ -257,6 +257,19 @@ export const NOTIFICATION_SPECS = {
       jump('clawbench-open-mail', { messageId })
       return true
     },
+  },
+  app: {
+    id: 'app',
+    icon: Boxes,
+    labelKey: 'notifications.kind.app',
+    // A hosted app's reminder has no local subject to open: the app owns its
+    // own domain, and the row is only the log line it asked us to keep.
+    // Returning false makes the panel say so instead of opening a dead target.
+    // The live popup for this kind opens the log itself (see CompletionPopover).
+    eventLabels: {},
+    tone: 'info',
+    eventIcon: Boxes,
+    open: () => false,
   },
 } satisfies Record<NotificationKind, NotificationKindSpec>
 

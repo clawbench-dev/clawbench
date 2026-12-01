@@ -51,6 +51,18 @@ let webWakeLock: WakeLockSentinel | null = null
  */
 let acquireGen = 0
 
+/** A denial repeats on every turn; keep the explanation to one line per page. */
+let deniedLogged = false
+
+/**
+ * A denied wake lock is the browser's normal answer when the page is hidden,
+ * the OS is in power-save mode, or the site permission is blocked. Nothing
+ * broke — the screen just won't stay on — so it must not look like a failure.
+ */
+function isWakeLockDenied(e: unknown): boolean {
+  return !!e && typeof e === 'object' && (e as { name?: unknown }).name === 'NotAllowedError'
+}
+
 /**
  * Internal: actually acquire the wake lock via Web API and/or Android bridge.
  * Does NOT check shouldHold — callers must handle that.
@@ -69,7 +81,6 @@ async function _doAcquire() {
       }
       webWakeLock = sentinel
       sentinel.onrelease = () => {
-        appLog.i(TAG, 'Web Wake Lock released by browser')
         webWakeLock = null
         // If we still want the lock (e.g. browser auto-released on visibility change),
         // don't clear held — the visibilitychange handler will re-acquire.
@@ -78,9 +89,17 @@ async function _doAcquire() {
         }
       }
       held.value = true
-      appLog.i(TAG, 'Web Wake Lock acquired')
     } catch (e) {
-      appLog.w(TAG, 'Web Wake Lock acquire failed:', e)
+      if (isWakeLockDenied(e)) {
+        // Once per page: this repeats on every turn (each output re-requests the
+        // lock), and the same line 2000 times a day says nothing new.
+        if (!deniedLogged) {
+          deniedLogged = true
+          appLog.i(TAG, 'Web Wake Lock denied — page hidden, power saving, or permission blocked; screen may sleep')
+        }
+      } else {
+        appLog.w(TAG, 'Web Wake Lock acquire failed:', e)
+      }
     }
   }
 
@@ -89,7 +108,6 @@ async function _doAcquire() {
     const native = getNative()
     if (native?.setKeepScreenOn) {
       native.setKeepScreenOn(true)
-      appLog.i(TAG, 'Native setKeepScreenOn(true)')
       if (!held.value) held.value = true
     } else if (native) {
       appLog.w(TAG, 'Native bridge exists but setKeepScreenOn method missing — host needs update')
@@ -132,13 +150,9 @@ function release(reason = 'default') {
     const native = getNative()
     if (native?.setKeepScreenOn) {
       native.setKeepScreenOn(false)
-      appLog.i(TAG, 'Native setKeepScreenOn(false)')
     }
   } catch { /* not in app mode */ }
 
-  if (held.value) {
-    appLog.i(TAG, 'Wake lock released')
-  }
   held.value = false
 }
 
@@ -163,4 +177,5 @@ export function _resetWakeLockForTest() {
   shouldHold = false
   webWakeLock = null
   held.value = false
+  deniedLogged = false
 }

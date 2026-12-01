@@ -35,12 +35,25 @@ if (process.env.CLAWBENCH_BINARY_PATH) {
   }
 }
 
+// The server sees only node as its parent process. When `clawbench service
+// install` runs through this launcher it has to name the real binary in the
+// systemd unit (not this shim — the server detects supervision by being the
+// unit's MainPID, and a wrapper breaks that), so pass the resolved path down.
+// Only when the caller did not set them: an explicit value wins.
+const childEnv = { ...process.env };
+if (!childEnv.CLAWBENCH_BINARY_PATH) {
+  childEnv.CLAWBENCH_BINARY_PATH = binPath;
+}
+if (!childEnv.CLAWBENCH_PLATFORM_BIN_DIR) {
+  childEnv.CLAWBENCH_PLATFORM_BIN_DIR = dirname(binPath);
+}
+
 // detached: true (POSIX only — see resolveSpawnOptions) makes the server a
 // session leader in its own process group, so a terminal hangup cannot reach
 // it. Windows deliberately opts out: there detached means DETACHED_PROCESS,
 // which strips the console and silently swallowed all server output. Signals
 // are forwarded explicitly below, so Ctrl+C still stops it.
-const child = spawn(binPath, process.argv.slice(2), resolveSpawnOptions({ ...process.env }));
+const child = spawn(binPath, process.argv.slice(2), resolveSpawnOptions(childEnv));
 
 // 转发信号到子进程
 process.on("SIGINT", () => child.kill("SIGINT"));

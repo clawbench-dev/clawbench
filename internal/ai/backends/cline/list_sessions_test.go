@@ -105,13 +105,21 @@ func TestRunClineHistory_MissingBinaryIsReported(t *testing.T) {
 // The production runner works against the real CLI: `cline history --json` needs
 // no TTY and prints a JSON array, and the scanner reads it back through the
 // same path the drawer uses. Skipped when cline is not installed.
+//
+// A binary that exists but fails is a skip, not a failure: the case exists to
+// pin the SHAPE of the real output, and its outcome depends on whether the
+// machine's cline is logged in and able to reach its backend — neither of which
+// this repo controls. Asserting on it made the suite red for anyone who happened
+// to have cline installed but not authenticated.
 func TestRunClineHistory_RealCLI(t *testing.T) {
 	bin, err := exec.LookPath("cline")
 	if err != nil {
 		t.Skip("cline not installed")
 	}
 	raw, err := runClineHistory(&model.Agent{AcpCommand: bin + " --acp"})
-	require.NoError(t, err)
+	if err != nil {
+		t.Skipf("installed cline cannot answer `history --json` here: %v", err)
+	}
 	records, err := parseClineHistory(raw)
 	require.NoError(t, err)
 	// The count depends on the machine, so only the decode is asserted.

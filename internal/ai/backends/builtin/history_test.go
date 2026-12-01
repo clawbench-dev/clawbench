@@ -18,7 +18,7 @@ func TestHistoryIDsAreParallelToHistory(t *testing.T) {
 		History: []ai.HistoryMessage{
 			{Role: "user", Text: "q1", ID: 11},
 			{Role: "assistant", Text: "", ID: 12}, // not replayable: no text, no tools
-			{Role: "assistant", Text: "a1", ID: 13},
+			{Role: "assistant", ID: 13, Segments: []ai.HistorySegment{{Text: "a1"}}},
 			{Role: "tool", Text: "tool output", ID: 14}, // not replayable: role
 			{Role: "user", Text: "q2", ID: 15},
 		},
@@ -50,13 +50,15 @@ func TestHistoryIDsAreParallelToHistory(t *testing.T) {
 func TestHistoryReplay_ExpandsToolTurns(t *testing.T) {
 	req := ai.ChatRequest{History: []ai.HistoryMessage{{
 		Role: "assistant",
-		Text: "let me look",
 		ID:   21,
 		Turn: 3,
-		Tools: []ai.HistoryToolCall{
-			{ID: "c1", Name: "read", Input: `{"file_path":"a.go"}`, Output: "package a"},
-			{ID: "c2", Name: "bash", Input: `{"command":"go test"}`, Output: "FAIL", IsError: true},
-		},
+		Segments: []ai.HistorySegment{{
+			Text: "let me look",
+			Tools: []ai.HistoryToolCall{
+				{ID: "c1", Name: "read", Input: `{"file_path":"a.go"}`, Output: "package a"},
+				{ID: "c2", Name: "bash", Input: `{"command":"go test"}`, Output: "FAIL", IsError: true},
+			},
+		}},
 	}}}
 	replay := buildHistoryReplay(req)
 	if len(replay.Messages) != 2 {
@@ -82,13 +84,50 @@ func TestHistoryReplay_ExpandsToolTurns(t *testing.T) {
 	}
 }
 
+// TestHistoryReplay_KeepsStepsInOrder pins that a stored turn with several
+// steps replays as several assistant/tool pairs, not as "all text, then all
+// calls". The flattened form taught the model to narrate a whole turn — final
+// answer included — before making its first call, which is exactly what users
+// saw as "it says it is done before doing anything".
+func TestHistoryReplay_KeepsStepsInOrder(t *testing.T) {
+	req := ai.ChatRequest{History: []ai.HistoryMessage{{
+		Role: "assistant",
+		ID:   61,
+		Turn: 0,
+		Segments: []ai.HistorySegment{
+			{Text: "先看现状", Tools: []ai.HistoryToolCall{{ID: "c1", Name: "read", Input: `{}`, Output: "body"}}},
+			{Text: "改好了", Tools: []ai.HistoryToolCall{{ID: "c2", Name: "bash", Input: `{}`, Output: "ok"}}},
+			{Text: "全部完成"},
+		},
+	}}}
+	got := buildHistoryReplay(req).Messages
+	wantRoles := []llm.Role{llm.RoleAssistant, llm.RoleTool, llm.RoleAssistant, llm.RoleTool, llm.RoleAssistant}
+	if len(got) != len(wantRoles) {
+		t.Fatalf("expected one message per step, got %d: %+v", len(got), got)
+	}
+	for i, role := range wantRoles {
+		if got[i].Role != role {
+			t.Fatalf("message %d role = %v, want %v", i, got[i].Role, role)
+		}
+	}
+	if got[0].Parts[0].Text != "先看现状" || got[0].Parts[1].ToolCall.ID != "c1" {
+		t.Fatalf("the first step must carry its own text and call, got %+v", got[0])
+	}
+	if got[2].Parts[0].Text != "改好了" || got[2].Parts[1].ToolCall.ID != "c2" {
+		t.Fatalf("the second step must not be merged into the first, got %+v", got[2])
+	}
+	if got[4].Parts[0].Text != "全部完成" {
+		t.Fatalf("the closing answer must stand alone, got %+v", got[4])
+	}
+}
+
 // TestHistoryReplay_ToolOnlyTurnIsReplayed pins that a turn with no text is
 // still replayed when it called tools: skipping it was how the model lost the
 // record of its own work. A trailing one is dropped separately (it never
 // answered), so this fixture puts a user turn after it.
 func TestHistoryReplay_ToolOnlyTurnIsReplayed(t *testing.T) {
 	req := ai.ChatRequest{History: []ai.HistoryMessage{
-		{Role: "assistant", ID: 31, Turn: 0, Tools: []ai.HistoryToolCall{{ID: "c1", Name: "bash", Input: `{}`, Output: "ok"}}},
+		{Role: "assistant", ID: 31, Turn: 0, Segments: []ai.HistorySegment{{Tools: []ai.HistoryToolCall{{ID: "c1", Name: "bash", Input: `{}`, Output: "ok"}}}}},
 		{Role: "user", Text: "next", ID: 32, Turn: 1},
 	}}
 	got := buildHistoryReplay(req).Messages
@@ -105,9 +144,10 @@ func TestHistoryReplay_ToolOnlyTurnIsReplayed(t *testing.T) {
 // call/result pairing looking broken.
 func TestHistoryReplay_EmptyToolOutputIsPlaceholder(t *testing.T) {
 	req := ai.ChatRequest{History: []ai.HistoryMessage{
-		{Role: "assistant", Text: "ran it", ID: 51, Tools: []ai.HistoryToolCall{
-			{ID: "c1", Name: "bash", Input: `{}`, Output: ""},
-		}},
+		{Role: "assistant", ID: 51, Segments: []ai.HistorySegment{{
+			Text:  "ran it",
+			Tools: []ai.HistoryToolCall{{ID: "c1", Name: "bash", Input: `{}`, Output: ""}},
+		}}},
 		{Role: "user", Text: "next", ID: 52},
 	}}
 	got := buildHistoryReplay(req).Messages
@@ -116,6 +156,47 @@ func TestHistoryReplay_EmptyToolOutputIsPlaceholder(t *testing.T) {
 	}
 	if text := got[1].Parts[0].ToolResult.Parts[0].Text; text != "(no output)" {
 		t.Fatalf("an empty tool output must become a readable placeholder, got %q", text)
+	}
+}
+
+// A cancelled turn leaves its last steps unanswered. One step is one assistant
+// message plus one tool message, so several pairs can trail the transcript —
+// and every one of them must go. Stopping after the first would leave the pair
+// before it bare, which is the exact shape Anthropic rejects.
+func TestTrimIncompleteTail_DropsEveryTrailingStep(t *testing.T) {
+	step := func(id string) []llm.Message {
+		return []llm.Message{
+			{Role: llm.RoleAssistant, Parts: []llm.Part{{ToolCall: &llm.ToolCall{ID: id, Name: "bash", Arguments: "{}"}}}},
+			{Role: llm.RoleTool, Parts: []llm.Part{{ToolResult: &llm.ToolResult{CallID: id}}}},
+		}
+	}
+	msgs := append([]llm.Message{llm.TextMessage(llm.RoleUser, "q")}, step("c1")...)
+	msgs = append(msgs, step("c2")...)
+
+	got := trimIncompleteTail(historyReplay{Messages: msgs, IDs: []int64{1, 2, 2, 2, 2}})
+	if len(got.Messages) != 1 || len(got.IDs) != 1 {
+		t.Fatalf("every unanswered trailing step must be dropped, got %d messages / %d ids", len(got.Messages), len(got.IDs))
+	}
+}
+
+// A step that DOES say something ends the trim: the model narrated before
+// calling, so that message is a real answer and must survive with its result.
+func TestTrimIncompleteTail_StopsAtAStepThatSaysSomething(t *testing.T) {
+	got := trimIncompleteTail(historyReplay{
+		Messages: []llm.Message{
+			llm.TextMessage(llm.RoleUser, "q"),
+			{Role: llm.RoleAssistant, Parts: []llm.Part{
+				{Text: "先看一眼"},
+				{ToolCall: &llm.ToolCall{ID: "c1", Name: "bash", Arguments: "{}"}},
+			}},
+			{Role: llm.RoleTool, Parts: []llm.Part{{ToolResult: &llm.ToolResult{CallID: "c1"}}}},
+			{Role: llm.RoleAssistant, Parts: []llm.Part{{ToolCall: &llm.ToolCall{ID: "c2", Name: "bash", Arguments: "{}"}}}},
+			{Role: llm.RoleTool, Parts: []llm.Part{{ToolResult: &llm.ToolResult{CallID: "c2"}}}},
+		},
+		IDs: []int64{1, 2, 2, 2, 2},
+	})
+	if len(got.Messages) != 3 || got.Messages[2].Role != llm.RoleTool {
+		t.Fatalf("the narrated step must be kept with its result, got %+v", got.Messages)
 	}
 }
 
@@ -272,9 +353,9 @@ func TestTranslate_DoneCarriesTheCacheSplit(t *testing.T) {
 func TestHistoryReplay_DropsIncompleteTrailingToolRound(t *testing.T) {
 	req := ai.ChatRequest{History: []ai.HistoryMessage{
 		{Role: "user", Text: "do it", ID: 41, Turn: 0},
-		{Role: "assistant", ID: 42, Turn: 1, Tools: []ai.HistoryToolCall{
+		{Role: "assistant", ID: 42, Turn: 1, Segments: []ai.HistorySegment{{Tools: []ai.HistoryToolCall{
 			{ID: "c1", Name: "bash", Input: `{}`, Output: "started"},
-		}},
+		}}}},
 	}}
 	replay := buildHistoryReplay(req)
 	if len(replay.Messages) != 1 || replay.Messages[0].Role != llm.RoleUser {
@@ -285,7 +366,7 @@ func TestHistoryReplay_DropsIncompleteTrailingToolRound(t *testing.T) {
 	}
 
 	// A completed turn (it has text) is kept even though it called tools.
-	req.History[1].Text = "done"
+	req.History[1].Segments[0].Text = "done"
 	if got := buildHistoryReplay(req).Messages; len(got) != 3 {
 		t.Fatalf("a completed tool turn must be kept, got %d messages", len(got))
 	}

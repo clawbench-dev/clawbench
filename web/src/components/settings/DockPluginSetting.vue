@@ -2,8 +2,10 @@
   <div class="dock-plugins">
     <!-- Presets first: they are the one-step choice; the list below is the
          fine-grained override. A preset sets visibility, ORDER and the server
-         switches together, in one request. -->
-    <SettingsCard :title="t('settings.dockPlugins.presetTitle')">
+         switches together, in one request. Hidden while a settings-search hit
+         narrows the page to one row: the banner already says "只显示匹配项",
+         and the preset cards are not rows. -->
+    <SettingsCard v-if="!searchActive" :title="t('settings.dockPlugins.presetTitle')">
       <div class="preset-grid">
         <button
           v-for="p in APPLICABLE_DOCK_PRESETS"
@@ -30,7 +32,7 @@
     </SettingsCard>
 
     <SettingsCard :title="t('settings.dockPlugins.listTitle')">
-      <div class="plugin-intro">{{ t('settings.dockPlugins.description') }}</div>
+      <div v-if="!searchActive" class="plugin-intro">{{ t('settings.dockPlugins.description') }}</div>
       <!-- EVERY TAB row carries a drag handle, permanent tabs included: order is
            independent of whether an entry can be hidden. A backend-only row
            gets none: it has no tab and no slot in `order`, so a grip there
@@ -47,9 +49,10 @@
           class="plugin-row"
           :class="{ 'is-hidden': !isEnabled(plugin), 'is-first': index === 0, 'is-busy': isSaving(plugin.id) }"
           :data-dock-plugin="plugin.id"
+          :data-settings-key="plugin.id"
         >
           <span
-            v-if="plugin.dockTab !== false"
+            v-if="!searchActive && plugin.dockTab !== false"
             class="plugin-drag-handle"
             :title="t('settings.dockPlugins.dragHandle')"
             aria-hidden="true"
@@ -115,7 +118,7 @@
            the left column would show a tab whose switch can never be reached —
            the only fix used to be clearing localStorage. Shown as a plain,
            non-draggable notice with the one action that removes them. -->
-      <div v-if="unknownTabIds.length > 0" class="plugin-orphans" data-plugin-orphans>
+      <div v-if="!searchActive && unknownTabIds.length > 0" class="plugin-orphans" data-plugin-orphans>
         <p class="plugin-orphans__hint">{{ t('settings.dockPlugins.unknownTabHint') }}</p>
         <ul class="plugin-orphans__list">
           <li v-for="id in unknownTabIds" :key="id" class="plugin-orphans__item" :data-unknown-tab="id">
@@ -188,6 +191,15 @@ const PRESET_ICONS: Record<Exclude<DockPreset, 'custom'>, Component> = {
 
 const emit = defineEmits<{ navigate: [categoryId: string] }>()
 
+/**
+ * Settings-search filter (issue #691): the plugin ids a hit pointed at.
+ *
+ * Undefined means "no filter". The manager's rows are generated from the
+ * plugin registry, so the settings index cannot narrow them the way it narrows
+ * `categoryItems` rows — it hands the ids over and this page applies them.
+ */
+const props = defineProps<{ searchKeys?: string[] }>()
+
 const { t } = useI18n()
 const { confirm } = useDialog()
 const toast = useToast()
@@ -234,8 +246,18 @@ const tabRows = computed<DockTabDescriptor[]>(() =>
  * into them would persist it as a tab id — it would then be merged as unknown,
  * show up as an orphan, and (worst case) the reset action would silently drop
  * nothing while claiming success.
+ *
+ * While a settings search is narrowing the page, only the hit rows survive.
  */
-const orderedPlugins = computed<DockTabDescriptor[]>(() => [...tabRows.value, ...DOCK_BACKEND_ONLY_TABS])
+const searchActive = computed(() => props.searchKeys !== undefined)
+const searchKeySet = computed<ReadonlySet<string> | null>(() =>
+  props.searchKeys ? new Set(props.searchKeys) : null,
+)
+const orderedPlugins = computed<DockTabDescriptor[]>(() => {
+  const all = [...tabRows.value, ...DOCK_BACKEND_ONLY_TABS]
+  const wanted = searchKeySet.value
+  return wanted ? all.filter((plugin) => wanted.has(plugin.id)) : all
+})
 
 /**
  * Ids that are in the stored order but have no plugin definition in this build.
@@ -332,6 +354,9 @@ function openSettings(category: string | undefined): void {
 }
 
 function onDragEnd(): void {
+  // A filtered page is not an order: `localPlugins` holds a subset, so writing
+  // it back would collapse every other tab into its default slot.
+  if (searchActive.value) return
   // Only the TAB rows are an order (`tabRows`, not `localPlugins`): the
   // backend-only rows that `localPlugins` also holds have no tab and no slot.
   setOrder(tabRows.value.map((p) => p.id))

@@ -12,9 +12,6 @@ import (
 
 	"clawbench/internal/i18n"
 	"clawbench/internal/model"
-	"clawbench/internal/push/dingtalk"
-	"clawbench/internal/push/feishu"
-	"clawbench/internal/push/wechat"
 	"clawbench/internal/store"
 	"clawbench/internal/ws"
 )
@@ -862,7 +859,7 @@ func CheckUsageMeter(ctx context.Context) string {
 		broadcastUsageMeterStage(eventID, stage, title, body, st)
 	}
 
-	pushUsageMeterToIM(eventID, title, body)
+	pushMessageToIM(eventID, title, body)
 
 	// Update the in-memory rule FIRST: memory is the authority for "already
 	// told you", and the next check reads it. Relying on the saver alone would
@@ -885,25 +882,6 @@ func CheckUsageMeter(ctx context.Context) string {
 		}
 	}
 	return stage
-}
-
-// pushUsageMeterToIM forwards the notification to the configured IM channels.
-//
-// PushForgeEvent-style: transport only, wording comes from here. A successful IM
-// push deletes the pending event so a later Android reconnect does not raise a
-// second notification for the same crossing.
-func pushUsageMeterToIM(eventID, title, body string) {
-	if dingtalk.IsStarted() && dingtalk.PushUsageMeterEvent(title, body) {
-		_ = DeletePendingEvent(eventID)
-		return
-	}
-	if feishu.IsStarted() && feishu.PushUsageMeterEvent(title, body) {
-		_ = DeletePendingEvent(eventID)
-		return
-	}
-	if wechat.IsStarted() && wechat.PushUsageMeterEvent(title, body) {
-		_ = DeletePendingEvent(eventID)
-	}
 }
 
 // broadcastUsageMeterStage pushes the crossing to connected clients and to the

@@ -4,7 +4,9 @@
 // 它是本仓库里唯一一个"把服务器自己的文件系统递到外部"的功能，所以三件事
 // 与别的插件相反：
 //
-//   - 默认全关：开关关、root 空、只读。没写过这段配置的安装什么都提供不了。
+//   - 缺键默认开、但默认不共享：开关与功能编排的「开发」档案一致（其余功能
+//     也都默认开），而 root 为空时 handler 直接 403、密码为空时所有请求 401，
+//     所以"开着"在用户选目录之前什么都不提供。
 //   - root 为空不等于根目录：空字符串表示"没配"，不是 "/"。
 //   - 认证不用登录密码：那是全应用共享的一个密码，且只以内存哈希存在
 //     （model.PasswordHash），服务一重启它就没了——挂载会毫无征兆地开始
@@ -32,7 +34,7 @@ func Register() {
 		ID:        PluginID,
 		Section:   PluginID,
 		Enabled:   func() bool { return model.ConfigInstance.WebDAV.Enabled },
-		DefaultOn: false,
+		DefaultOn: true,
 		// 设置接口归本插件，这样功能关着时保存它自己的配置也会被拦；
 		// 放行的只有那一条只读的"现在共享到哪里"。
 		APIPrefixes:    []string{"/dav/", "/api/webdav/"},

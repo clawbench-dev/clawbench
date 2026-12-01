@@ -23,3 +23,28 @@ func TestScriptMatchesSDK(t *testing.T) {
 		t.Fatalf("internal/handler/appclient/client.js drifted from sdk/js/client.js: copy the SDK file over (cp sdk/js/client.js internal/handler/appclient/client.js)")
 	}
 }
+
+// VoiceScript is served to a sandboxed page on a hot path, so it must hand out a
+// COPY: the caller writes straight into the returned slice, and sharing the
+// embedded bytes would corrupt every later response in the process.
+func TestVoiceScript_ReturnsACopy(t *testing.T) {
+	first := VoiceScript()
+	if len(first) == 0 {
+		t.Fatal("voice script is empty")
+	}
+	if !bytes.Contains(first, []byte("__clawbenchVoice")) {
+		t.Fatal("voice script does not define the bridge the page looks for")
+	}
+
+	first[0] = 'X'
+	if again := VoiceScript(); again[0] == 'X' {
+		t.Fatal("VoiceScript handed out its internal slice")
+	}
+
+	// Same contract for the client script.
+	client := Script()
+	client[0] = 'X'
+	if again := Script(); again[0] == 'X' {
+		t.Fatal("Script handed out its internal slice")
+	}
+}

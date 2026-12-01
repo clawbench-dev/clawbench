@@ -91,6 +91,9 @@ func TestRegisteredRoutes_AuthFlagMatchesSpec(t *testing.T) {
 		// to the parent page and holds no secret; gating it would 401 the script
 		// and silently disable every capability the app uses.
 		"/clawbench-app-client.js",
+		// The voice bridge has the same constraint: the sandboxed page loads it
+		// without cookies, and a 401 would silently disable F9 in app inputs.
+		"/clawbench-voice.js",
 	}
 	for _, p := range publicPatterns {
 		auth, ok := got[p]
@@ -111,7 +114,7 @@ func isPublicPattern(p string) bool {
 	switch p {
 	case "/", "/login", "/api/health", "/api/me", "/api/share/", "/share/",
 		"/api/apk", "/api/desktop/latest", "/api/ssh/info", "/livekit/",
-		"/api/drawio/status", "/dav/", "/clawbench-app-client.js":
+		"/api/drawio/status", "/dav/", "/clawbench-app-client.js", "/clawbench-voice.js":
 		return true
 	}
 	return false

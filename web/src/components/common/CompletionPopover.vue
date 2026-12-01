@@ -102,6 +102,7 @@ const navigateLabel = computed(() => {
     const kind = active.value?.kind
     if (kind === 'task') return gt('chat.popover.openTask')
     if (kind === 'forge') return gt('chat.popover.openForge')
+    if (kind === 'app') return gt('chat.popover.openNotifications')
     return gt('chat.popover.openSession')
 })
 
@@ -123,6 +124,13 @@ function activate(): void {
     // either. The card dismisses so the refusal is visible as a toast.
     if ((item.kind === 'task' && !tasksEnabled.value) || (item.kind === 'forge' && !forgeEnabled.value)) {
         notifyFeatureDisabled()
+        dismiss()
+        return
+    }
+    // An app notification has no session/item to jump to: its destination is
+    // the log itself, so the click only switches to the notification center.
+    if (item.kind === 'app') {
+        window.dispatchEvent(new CustomEvent('clawbench-open-notifications'))
         dismiss()
         return
     }

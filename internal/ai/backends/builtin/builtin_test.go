@@ -395,7 +395,7 @@ func TestHistoryFor_ReplaysUserAndAssistantOnly(t *testing.T) {
 		ForkContext: "[earlier]",
 		History: []ai.HistoryMessage{
 			{Role: "user", Text: "first"},
-			{Role: "assistant", Text: "reply"},
+			{Role: "assistant", Segments: []ai.HistorySegment{{Text: "reply"}}},
 			{Role: "user", Text: ""}, // empty turns are skipped
 			{Role: "system", Text: "ignored"},
 		},

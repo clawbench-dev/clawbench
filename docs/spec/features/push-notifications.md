@@ -118,6 +118,15 @@ sequenceDiagram
 - **前端**：`processedEventIds` Set（cap 100），WS 回放和 pending fetch 共享同一去重集合
 - **Android**：`processedEventIds` LinkedHashSet（cap 100），防止 WS 回放 + pending fetch 产生重复通知
 
+## 统一分发（`internal/push`）
+
+所有 IM 通知都经 `internal/push` 的三个入口选当前渠道：`push.Message`、`push.SessionEvent`、`push.TaskEvent`。`push_mode` 只让一个后端在跑，所以调用方不再各写一遍「试钉钉、再试飞书、再试微信」——这张渠道表只在一处维护。
+
+- 渠道包只负责传输、标题排版和「有客户端连着就不推」的抑制；服务层负责渲染文案。
+- 推送成功后删掉对应的 pending event，避免离线 Android 重连时再弹一次（`pushMessageToIM`）。
+- `Message(title, body)`：标题+正文由调用方渲染（forge / 用量 / 邮件 / 应用）。正文**不带标题**，标题由渠道自己放：钉钉进卡片正文、飞书进卡片头、微信作首行。
+- `SessionEvent` / `TaskEvent`：会话与任务的通知文案随状态变化（回复提示、审批详情、失败原因），由各渠道渲染。
+
 ## 钉钉企业推送
 
 当配置 `push_mode: "dingtalk"` 时，系统通过钉钉企业机器人将事件推送到用户钉钉单聊。适用于企业内网部署场景——用户可能无法直接访问 ClawBench Web 界面，但钉钉始终在线。钉钉、飞书与微信推送共享 `internal/push/common/` 包的接口（`PushDB`、`SessionMessenger`、`SubscriberInfo`）和会话命令解析逻辑（`ParseSessionCommand`、`ResolveShortSessionID`），保证三个平台的交互行为一致。
@@ -126,7 +135,7 @@ sequenceDiagram
 
 - **Stream API 长连接**：`Manager`（`internal/push/dingtalk/manager.go`）通过钉钉 Stream SDK（`open-dingtalk/dingtalk-stream-sdk-go`）建立长轮询连接，注册 ChatBot 回调处理单聊消息
 - **Markdown 单聊消息**：`SendMarkdownMessage()`（`internal/push/dingtalk/sender.go`）调用 `/v1.0/robot/oToMessages/batchSend` API，以 `sampleMarkdown` 格式发送，4000 字符截断（`truncateForDingTalk`）
-- **标题必须同时写进正文**：钉钉的 `msgParam.title` 只用于会话列表预览，卡片本身只渲染 `msgParam.text`。所以正文顶部要自带 `### <标题>`（会话/任务推送由各自的正文构造器写，forge 正文本来就带；新邮件与用量提醒的正文只有列表/一句话，由 `PushMailEvent()` / `PushUsageMeterEvent()` 补），否则用户看到的卡片没有「收到 N 封新邮件」「用量超出计划」这类事件标题
+- **标题必须同时写进正文**：钉钉的 `msgParam.title` 只用于会话列表预览，卡片本身只渲染 `msgParam.text`。所以正文顶部要自带 `### <标题>`：会话/任务由各自的正文构造器写，其余（forge / 用量 / 邮件 / 应用）由 `PushMessage()` 统一补。服务层传下来的正文**不得**自己再带标题——飞书的卡片头和微信的首行都会再放一次，重复就成了两个标题
 - **文案本地化**：推送后端跑在各自 goroutine（IM 回调 / 终态钩子）里，没有 HTTP 请求上下文，故与 `AutoContinue` 一样走 `common.T()` → `i18n.LocalizerForLocale(model.Language)`——语言取前端持久化到服务端的值，默认中文。**此前所有文案硬编码中文**，英文界面用户收到的机器人消息也是中文。缺键回退到键本身（可见而非空白）
 - **DB Outbox 可靠投递**：`PushSessionEvent()` / `PushTaskEvent()`（`internal/push/dingtalk/push.go`）遍历 DB 订阅者列表逐个发送。**当 WS 客户端在线时抑制推送**——避免重复通知。订阅者数据由 `internal/service/dingtalk_subscribers.go` 管理
 - **交互式命令**：用户在钉钉单聊中发 `@{短ID} 消息内容` 即可向对应会话发送消息。`handleSessionCommand()`（`internal/push/dingtalk/session_command.go`）解析短 ID、匹配运行中会话、入队消息。`handleSessionList()` 列出最近会话按项目分组。消息正文**保留多行**——解析正则使用 `(?s)` 内联标志使 `.` 匹配换行，否则 `@会话ID` 后的多行消息会被截断为第一行；钉钉与飞书共用 `ParseSessionCommand`，一处修复两边生效

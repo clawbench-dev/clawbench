@@ -144,6 +144,23 @@ func TestStoreNotification_AppNotificationReachesPendingEvents(t *testing.T) {
 	assert.Equal(t, AppNotificationEventType, eventType)
 	assert.Contains(t, payload, "部署完成")
 
+	// The in-app card marks a reminder that belongs to another project, so the
+	// event must carry the resolved path — the app only knows its project id.
+	paths := store.SeedTestProjectPathsForTest()
+	require.NotEmpty(t, paths)
+	projectID, err := store.ProjectIDForPath(paths[0])
+	require.NoError(t, err)
+	require.True(t, StoreNotification(NotificationRecord{
+		EventID: "app-evt-2", Kind: NotificationKindApp, EventType: "export_done",
+		Title: "导出完成", ProjectID: projectID,
+	}))
+	var projectPayload string
+	require.NoError(t, db.QueryRow(
+		`SELECT payload FROM pending_events WHERE event_type = ? ORDER BY id DESC LIMIT 1`,
+		AppNotificationEventType,
+	).Scan(&projectPayload))
+	assert.Contains(t, projectPayload, `"projectPath"`)
+
 	// 事件名与广播用的常量必须一致，否则前端收不到（它按 msg.event 分发）。
 	assert.Equal(t, "app_notification", AppNotificationEventType)
 }

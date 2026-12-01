@@ -26,6 +26,7 @@ describe('notification kind table', () => {
       'usage',
       'meeting',
       'mail',
+      'app',
     ])
     for (const kind of NOTIFICATION_KINDS) {
       expect(notificationKindSpec(kind.id)).toBe(kind)

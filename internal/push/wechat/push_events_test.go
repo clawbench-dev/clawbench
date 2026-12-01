@@ -102,19 +102,19 @@ func TestPushTaskEvent_CoversEveryStatus(t *testing.T) {
 	}
 }
 
-// The forge/usage wording is owned by the service layer; this layer only strips
-// Markdown and delivers. Both must actually reach the wire when complete.
-func TestPushForgeAndUsageMeter_DeliverCompleteEvents(t *testing.T) {
+// The wording is owned by the service layer; this layer only strips Markdown
+// and delivers. A complete message must actually reach the wire.
+func TestPushMessage_DeliversCompleteEvents(t *testing.T) {
 	defer setupPushMode("wechat")()
 	startedManager(t, common.SubscriberInfo{UserID: "u", ContextToken: "ctx"})
 	mgr, bodies := newSendServer(t, `{"ret":0}`)
 	SetManager(mgr)
 
-	if !PushForgeEvent("**标题**", "正文") {
-		t.Fatal("a complete forge event must be delivered")
+	if !PushMessage("**标题**", "正文") {
+		t.Fatal("a complete message must be delivered")
 	}
-	if !PushUsageMeterEvent("额度提醒", "已用 80%") {
-		t.Fatal("a complete usage event must be delivered")
+	if !PushMessage("额度提醒", "已用 80%") {
+		t.Fatal("a second complete message must be delivered")
 	}
 
 	texts := pushedTexts(*bodies)

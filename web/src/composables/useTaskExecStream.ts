@@ -38,6 +38,8 @@ export function useTaskExecStream(options: UseTaskExecStreamOptions) {
 
   const streamingMsg = ref<StreamingMsg | null>(null)
   const isStreaming = ref(false)
+  /** Session this instance currently holds a subscription for. */
+  let subscribedSid: string | null = null
 
   const ASK_CARD_FALLBACK_MS = 30000
   // Fallback for a native AskUserQuestion card only — see shouldArmAskFallback.
@@ -78,6 +80,7 @@ export function useTaskExecStream(options: UseTaskExecStreamOptions) {
   function stopPreview() {
     const sid = sessionId.value
     if (sid) sendWsMessage({ type: 'unsubscribe', session_id: sid })
+    subscribedSid = null
     clearToolUseTimeouts()
     isStreaming.value = false
     if (streamingMsg.value) {
@@ -266,6 +269,7 @@ export function useTaskExecStream(options: UseTaskExecStreamOptions) {
   const stopConnectedWatch = watch(connected, (isConnected) => {
     if (isConnected && isStreaming.value && sessionId.value) {
       appLog.i(TAG, 'WS reconnected, re-subscribing to session stream')
+      subscribedSid = sessionId.value
       sendWsMessage({ type: 'subscribe', session_id: sessionId.value })
     }
   })
@@ -276,9 +280,13 @@ export function useTaskExecStream(options: UseTaskExecStreamOptions) {
     const sid = sessionId.value
     if (!sid || status.value !== 'running') return
     ensureStreamingMsg()
+    // The detail view re-fires this on every polled refresh (the execution
+    // object is replaced every ~1.5s), which used to send a subscribe frame
+    // each time — 966 in one day for a single execution.
+    if (isStreaming.value && subscribedSid === sid) return
     isStreaming.value = true
+    subscribedSid = sid
     sendWsMessage({ type: 'subscribe', session_id: sid })
-    appLog.i(TAG, `Subscribing to WS stream for session: ${sid.slice(0, 8)}`)
   }
 
   // ── Cleanup ──

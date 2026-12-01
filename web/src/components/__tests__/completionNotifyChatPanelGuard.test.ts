@@ -82,3 +82,30 @@ describe('in-app completion notification: chat-panel visibility guard', () => {
     expect(body).toMatch(/sessionId\s*===\s*sessionIdentity\.currentSessionId\.value/)
   })
 })
+
+/**
+ * Hosted apps write notifications through the platform, and those reminders
+ * must reach the user the same way a session completion does. The card has no
+ * session/task to navigate to, but the POP is the whole point: without it the
+ * notification only exists in the log, which the user has to open by hand.
+ */
+describe('in-app completion notification: hosted app notifications', () => {
+  const body = completionHandlerBody(code)
+
+  it('raises an app card for app_notification', () => {
+    expect(body).toMatch(/event\s*===\s*['"]app_notification['"]/)
+    expect(body).toMatch(/kind:\s*['"]app['"]/)
+  })
+
+  it('handles app_notification BEFORE the session/task status switch', () => {
+    // The switch below rejects every event that is not session_update or
+    // task_update, and app_notification carries no status at all. A branch
+    // placed after it would compile, pass a naive presence check, and never
+    // run — the exact shape of this bug.
+    const appAt = body.indexOf("event === 'app_notification'")
+    const statusAt = body.indexOf('const status = data.status')
+    expect(appAt).toBeGreaterThan(-1)
+    expect(statusAt).toBeGreaterThan(-1)
+    expect(appAt).toBeLessThan(statusAt)
+  })
+})

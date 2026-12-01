@@ -11,7 +11,7 @@ vi.mock('lucide-vue-next', () => {
   const stub = (name: string) => ({ name, render: () => h('span', { class: `icon-${name}` }) })
   const names = [
     'Inbox', 'Folder', 'Unlink', 'Trash2', 'AlertCircle', 'Layers',
-    'Bot', 'Clock', 'GitMerge', 'Check', 'X', 'ShieldAlert', 'Gauge',
+    'Bot', 'Boxes', 'Clock', 'GitMerge', 'Check', 'X', 'ShieldAlert', 'Gauge',
     'MonitorUp', 'Hand', 'Mail',
   ]
   return Object.fromEntries(names.map(n => [n, stub(n)]))

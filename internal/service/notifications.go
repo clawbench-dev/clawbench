@@ -212,26 +212,39 @@ func StoreNotification(rec NotificationRecord) bool {
 // 起、用户关掉了页面），而 BroadcastEvent 只投给此刻存在的订阅槽，没人接就
 // 直接丢了，事后也无从补发。与其它四类可通知事件保持一致，走
 // StoreNotifiableEvent 也就是同一个重建入口。
+//
+// 与其它通知一样再走一遍 IM 渠道（钉钉/飞书/微信）：页面开着时那条路会被
+// "有客户端连着就抑制"挡掉，于是只有界面上的卡片；页面关掉时它才会真正发出去。
+// 少了这一步，应用通知就成了唯一一种"界面关着就彻底收不到"的通知。
 func broadcastAppNotification(rec NotificationRecord) {
 	if rec.Kind != NotificationKindApp {
 		return
+	}
+	data := map[string]any{
+		"eventId":   rec.EventID,
+		"title":     rec.Title,
+		"body":      rec.Body,
+		"eventType": rec.EventType,
+		"projectId": rec.ProjectID,
+	}
+	// 跨项目的卡片要显示"这不是本项目"，所以带上路径；取不到就留空，
+	// 客户端按本项目处理。项目 id 0 是全局哨兵，不去查。
+	if rec.ProjectID > 0 {
+		if path, ok, err := store.ProjectPathForID(rec.ProjectID); err == nil && ok {
+			data["projectPath"] = path
+		}
 	}
 	msg := ws.ServerMessage{
 		Type:  ws.MessageTypeEvent,
 		ID:    ws.GenerateEventID(),
 		Event: AppNotificationEventType,
-		Data: map[string]any{
-			"eventId":   rec.EventID,
-			"title":     rec.Title,
-			"body":      rec.Body,
-			"eventType": rec.EventType,
-			"projectId": rec.ProjectID,
-		},
+		Data:  data,
 	}
 	StoreNotifiableEvent(msg)
 	if mgr := ws.GetManager(); mgr != nil {
 		mgr.BroadcastEvent(msg)
 	}
+	pushMessageToIM(msg.ID, rec.Title, rec.Body)
 }
 
 // NotificationFilter narrows ListNotifications. Zero values mean "no filter".

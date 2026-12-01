@@ -2063,6 +2063,20 @@ describe('useGlobalEvents', () => {
             }
         }
 
+        /** Build a pending_events row for a hosted app's notification. */
+        function appNotificationRow(eventId: string, title = '导出完成') {
+            return {
+                event_id: eventId,
+                event_type: 'app_notification',
+                payload: JSON.stringify({
+                    type: 'event',
+                    id: eventId,
+                    event: 'app_notification',
+                    data: { eventId: 'app-1', title, body: '文件已就绪', eventType: 'export_done', projectId: 0 },
+                }),
+            }
+        }
+
         it('dispatches chat_stream user_message to registered handlers', async () => {
             const handler = vi.fn()
             events.onEvent(handler)
@@ -2244,6 +2258,30 @@ describe('useGlobalEvents', () => {
             // ...and the cursor is now at the newest event so future reconnects
             // pull from here instead of replaying the whole history.
             expect(handler).toHaveBeenCalledTimes(0)
+        })
+
+        it('冷启动补发的应用通知只派发处理器，并标记为重放（不弹实时卡片）', async () => {
+            // App notifications are the one kind replayed on a cold start (they
+            // are reminders the user asked an app to leave). The handler still
+            // runs, but the replay flag must be raised while it does: App.vue's
+            // completion card treats a flagged event as caught-up history and
+            // must not pop a live card for a backlog.
+            _seedLastSeenEventIdForTesting('')
+            const handler = vi.fn()
+            const flags: boolean[] = []
+            events.onEvent((event, data) => {
+                handler(event, data)
+                flags.push(events.isReplayingEvents.value)
+            })
+
+            mockPendingFetch([appNotificationRow('evt_app_1')])
+            connectAndGetWs()
+
+            await vi.waitFor(() => expect(handler).toHaveBeenCalledTimes(1))
+            expect(handler).toHaveBeenCalledWith('app_notification', expect.objectContaining({ title: '导出完成' }))
+            expect(flags).toEqual([true])
+            expect(events.isReplayingEvents.value).toBe(false)
+            expect(_getLastSeenEventIdForTesting()).toBe('evt_app_1')
         })
 
         it('整批 pending 事件分发期间 isReplayingEvents 全程为 true，结束后复位', async () => {

@@ -58,11 +58,26 @@ func ListDir(w http.ResponseWriter, r *http.Request) {
 	within := func(absPath string) bool { return isPathUnderBase(absPath, basePath) }
 	items := buildDirEntries(absPath, entries, within, gitignore.ForDir(absPath))
 
-	relFromBase, _ := filepath.Rel(basePath, absPath)
-	relFromBase = filepath.ToSlash(relFromBase)
+	relFromBase, parent := projectDirMeta(basePath, absPath)
+
+	writeJSON(w, http.StatusOK, map[string]interface{}{
+		"path":   relFromBase,
+		"parent": parent,
+		"items":  items,
+	})
+}
+
+// projectDirMeta 把绝对目录换算成“相对项目根的路径 + 上一级”。
+//
+// 抽出来是为了让文件管理器（ListDir）和托管应用的 file.list 给出同一套
+// path/parent；两边各写一遍，迟早会在“根目录的 parent 是空串还是 nil”这种
+// 细节上分叉。
+func projectDirMeta(basePath, absPath string) (string, *string) {
+	rel, _ := filepath.Rel(basePath, absPath)
+	rel = filepath.ToSlash(rel)
 	var parent *string
-	if relFromBase != "." {
-		parentDir := path.Dir(relFromBase)
+	if rel != "." {
+		parentDir := path.Dir(rel)
 		if parentDir != "." {
 			parent = &parentDir
 		} else {
@@ -70,12 +85,7 @@ func ListDir(w http.ResponseWriter, r *http.Request) {
 			parent = &empty
 		}
 	}
-
-	writeJSON(w, http.StatusOK, map[string]interface{}{
-		"path":   relFromBase,
-		"parent": parent,
-		"items":  items,
-	})
+	return rel, parent
 }
 
 // FileTreeEntry is a single file in a directory-tree listing, with a path

@@ -65,73 +65,113 @@ func buildHistoryReplay(req ai.ChatRequest) historyReplay {
 			out.IDs = append(out.IDs, m.ID)
 
 		case "assistant":
-			parts := make([]llm.Part, 0, len(m.Tools)+1)
-			if m.Text != "" {
-				parts = append(parts, llm.Part{Text: m.Text})
-			}
-			for _, t := range m.Tools {
-				parts = append(parts, llm.Part{ToolCall: &llm.ToolCall{
-					ID:        t.ID,
-					Name:      t.Name,
-					Arguments: toolArguments(t.Input),
-				}})
-			}
-			if len(parts) == 0 {
-				continue
-			}
-			out.Messages = append(out.Messages, llm.Message{Role: llm.RoleAssistant, Parts: parts})
-			out.IDs = append(out.IDs, m.ID)
-			if len(m.Tools) == 0 {
-				continue
-			}
-			// The results answer the calls in the same order. A separate message
-			// is what both protocols expect (Anthropic merges it into a user
-			// turn; OpenAI emits one role="tool" message per result).
-			results := make([]llm.Part, 0, len(m.Tools))
-			for _, t := range m.Tools {
-				text := t.Output
-				if text == "" {
-					text = "(no output)"
-				}
-				results = append(results, llm.Part{ToolResult: &llm.ToolResult{
-					CallID:  t.ID,
-					Parts:   []llm.Part{{Text: text}},
-					IsError: t.IsError,
-				}})
-			}
-			out.Messages = append(out.Messages, llm.Message{Role: llm.RoleTool, Parts: results})
-			// The result message belongs to the same stored turn, so it carries
-			// the same id. Duplicating it keeps the index/id pairing intact.
-			out.IDs = append(out.IDs, m.ID)
+			// One stored turn is several wire messages: the text of each step
+			// rides with the calls it introduced, and the results answer them
+			// before the next step begins. Collapsing this into "all text, then
+			// all calls" is what taught the model to narrate an entire turn —
+			// final answer included — before making its first call.
+			out = appendAssistantSegments(out, m)
 		}
 	}
 	return trimIncompleteTail(out)
 }
 
-// trimIncompleteTail drops a trailing tool round that never produced an answer.
+// appendAssistantSegments expands ONE stored assistant turn into the wire
+// messages it represents, appending to out: per step, an assistant message
+// carrying that step's text and calls, then (when the step made calls) one
+// message with the results answering them in the same order.
+//
+// A separate results message is what both protocols expect (Anthropic merges it
+// into a user turn; OpenAI emits one role="tool" message per result).
+//
+// Every appended message carries the SAME stored id: they all belong to one
+// stored turn, so the index/id pairing a compaction boundary relies on stays
+// intact.
+func appendAssistantSegments(out historyReplay, m ai.HistoryMessage) historyReplay {
+	for _, seg := range m.Segments {
+		parts := make([]llm.Part, 0, len(seg.Tools)+1)
+		if seg.Text != "" {
+			parts = append(parts, llm.Part{Text: seg.Text})
+		}
+		for _, t := range seg.Tools {
+			parts = append(parts, llm.Part{ToolCall: &llm.ToolCall{
+				ID:        t.ID,
+				Name:      t.Name,
+				Arguments: toolArguments(t.Input),
+			}})
+		}
+		if len(parts) == 0 {
+			continue
+		}
+		out.Messages = append(out.Messages, llm.Message{Role: llm.RoleAssistant, Parts: parts})
+		out.IDs = append(out.IDs, m.ID)
+		if len(seg.Tools) == 0 {
+			continue
+		}
+		out.Messages = append(out.Messages, llm.Message{Role: llm.RoleTool, Parts: toolResultParts(seg.Tools)})
+		out.IDs = append(out.IDs, m.ID)
+	}
+	return out
+}
+
+// toolResultParts renders one step's tool outputs as result blocks, in the order
+// the calls were made. An empty output becomes "(no output)" rather than an
+// empty block: the model reads a blank result as "the tool said nothing", which
+// is a different claim from "it produced nothing".
+func toolResultParts(tools []ai.HistoryToolCall) []llm.Part {
+	results := make([]llm.Part, 0, len(tools))
+	for _, t := range tools {
+		text := t.Output
+		if text == "" {
+			text = "(no output)"
+		}
+		results = append(results, llm.Part{ToolResult: &llm.ToolResult{
+			CallID:  t.ID,
+			Parts:   []llm.Part{{Text: text}},
+			IsError: t.IsError,
+		}})
+	}
+	return results
+}
+
+// trimIncompleteTail drops trailing tool rounds that never produced an answer.
 //
 // Such a turn only exists when the previous turn was cancelled after a tool
 // call. It carries no answer the next turn needs, and replaying it makes the
 // last assistant message a bare tool_use — which Anthropic rejects when
 // extended thinking is on, because we cannot replay the thinking signature that
 // must lead it (signatures are not stored).
+//
+// A turn with several steps expands into one assistant + one tool message PER
+// STEP, so a cancelled turn can leave SEVERAL trailing pairs. Stripping only
+// the last one would leave the one before it bare, which is the exact shape
+// this exists to remove — hence the loop.
 func trimIncompleteTail(r historyReplay) historyReplay {
-	n := len(r.Messages)
-	if n < 2 || r.Messages[n-1].Role != llm.RoleTool {
-		return r
+	for len(r.Messages) >= 2 {
+		n := len(r.Messages)
+		if r.Messages[n-1].Role != llm.RoleTool {
+			break
+		}
+		prev := r.Messages[n-2]
+		if prev.Role != llm.RoleAssistant || messageHasText(prev) {
+			break
+		}
+		r.Messages = r.Messages[:n-2]
+		r.IDs = r.IDs[:n-2]
 	}
-	prev := r.Messages[n-2]
-	if prev.Role != llm.RoleAssistant {
-		return r
-	}
-	for _, p := range prev.Parts {
+	return r
+}
+
+// messageHasText reports whether an assistant message says anything. A step
+// that only called tools carries no text; one that narrates before calling has
+// both, and is a real answer the model should see.
+func messageHasText(m llm.Message) bool {
+	for _, p := range m.Parts {
 		if p.Text != "" {
-			return r
+			return true
 		}
 	}
-	r.Messages = r.Messages[:n-2]
-	r.IDs = r.IDs[:n-2]
-	return r
+	return false
 }
 
 // toolArguments guarantees the object both protocols require.
