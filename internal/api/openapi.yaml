@@ -8188,7 +8188,8 @@ paths:
           description: |
             后端列表，每项含 `id/name/specialty/default_cmd/thinking_effort_levels?/
             install_cmd?`。`install_cmd` 是后端注册表里内置的安装命令（国内会自动追加
-            npm 镜像源），与 `POST /api/backends/{id}/install` 实际执行的命令**同源**。
+            npm 镜像源；全局 npm 安装还带 `--prefix`，装进 ClawBench 自己的前缀，
+            不需要 root），与 `POST /api/backends/{id}/install` 实际执行的命令**同源**。
 
   /api/backends/{id}/install:
     post:

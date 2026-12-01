@@ -8,12 +8,14 @@
         </div>
 
         <!-- Command row: always visible. It is the fallback when an automatic
-             install cannot work (no permission to the global npm prefix, an
-             air-gapped network, a container the user cannot install into).
-             The string carries no source on purpose: the registry is picked by
-             the server's probe when the install runs, so naming one here would
-             be a guess. The note below says so, and the outcome shows the
-             command that actually ran. -->
+             install cannot work (an air-gapped network, a container the user
+             cannot install into). The string carries no source on purpose: the
+             registry is picked by the server's probe when the install runs, so
+             naming one here would be a guess. It DOES carry the server's
+             `--prefix` (ClawBench's own npm directory), which is why copying it
+             into a terminal also needs no sudo. The note below says the source
+             is chosen at install time, and the outcome shows the command that
+             actually ran. -->
         <div class="install-hint">{{ t('welcomeInfo.manualInstallHint') }}</div>
         <div class="install-cmd-row">
           <code class="install-cmd">{{ installCmd }}</code>

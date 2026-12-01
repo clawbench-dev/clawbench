@@ -25,6 +25,7 @@ import (
 	"clawbench/internal/avatar"
 	"clawbench/internal/middleware"
 	"clawbench/internal/model"
+	"clawbench/internal/platform"
 	"clawbench/internal/platform/source"
 	"clawbench/internal/service"
 )
@@ -485,22 +486,28 @@ func applyModelPrices(agents []*model.Agent, states map[string]*acpState) {
 	}
 }
 
-// backendInstallCmd returns the backend's built-in install command as-is, or ""
-// when it has none.
+// backendInstallCmd returns the backend's built-in install command with the
+// managed npm prefix applied, or "" when it has none.
 //
 // Deliberately no source: the registry is chosen by probing at install time
 // (resolveInstallCmd), so a command shown now cannot name it. Appending the
 // first candidate would be wrong whenever that candidate is unreachable.
 //
-// One implementation for both surfaces that show it: GET /api/backends (the
-// welcome panel's per-backend row) and GET /api/agents (an agent's settings
-// page), so the two cannot disagree.
+// The --prefix IS part of the string: it is known up front, and the row is also
+// the manual fallback the user can copy into a terminal. Without it that copy
+// would install into npm's system-wide prefix and need sudo, which is exactly
+// what the one-click path avoids.
+//
+// One transformation for both surfaces that show it — this function for
+// GET /api/agents (an agent's settings page) and platform.WithManagedNpmPrefix
+// directly in GET /api/backends (the welcome panel's per-backend row) — so the
+// two cannot disagree.
 func backendInstallCmd(backend string) string {
 	spec := model.FindSpecByBackend(backend)
 	if spec == nil {
 		return ""
 	}
-	return spec.InstallCmd
+	return platform.WithManagedNpmPrefix(spec.InstallCmd)
 }
 
 func serveAgentsGet(w http.ResponseWriter, r *http.Request) {
@@ -2613,7 +2620,7 @@ func ServeBackends(w http.ResponseWriter, r *http.Request) {
 			Specialty:            spec.Specialty,
 			DefaultCmd:           spec.DefaultCmd,
 			ThinkingEffortLevels: spec.ThinkingEffortLevels,
-			InstallCmd:           spec.InstallCmd,
+			InstallCmd:           platform.WithManagedNpmPrefix(spec.InstallCmd),
 		})
 	}
 

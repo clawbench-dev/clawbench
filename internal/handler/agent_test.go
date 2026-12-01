@@ -27,6 +27,7 @@ import (
 	_ "clawbench/internal/ai/backends/pi"
 	"clawbench/internal/avatar"
 	"clawbench/internal/model"
+	"clawbench/internal/platform"
 	"clawbench/internal/platform/source"
 	"clawbench/internal/service"
 
@@ -304,6 +305,10 @@ func TestAgentPatch_PreferredModel_ACPReportedModel(t *testing.T) {
 // probe at install time, so a source baked into the string would be a guess —
 // and wrong whenever that source is down. The install dialog tells the user the
 // source is picked at install time and shows the command that actually ran.
+//
+// It MUST carry the managed npm prefix, though: the row doubles as the manual
+// fallback, and a bare `npm install -g` would land in npm's root-owned global
+// prefix and need sudo.
 func TestBackendInstallCmd_DoesNotNameASource(t *testing.T) {
 	withInstallSources(t, []source.Candidate{
 		{Name: "user", Base: "https://npm.corp.example"},
@@ -313,8 +318,9 @@ func TestBackendInstallCmd_DoesNotNameASource(t *testing.T) {
 	spec := model.FindSpecByBackend("claude")
 	require.NotNil(t, spec)
 	got := backendInstallCmd("claude")
-	assert.Equal(t, spec.InstallCmd, got)
+	assert.Equal(t, platform.WithManagedNpmPrefix(spec.InstallCmd), got)
 	assert.NotContains(t, got, "--registry")
+	assert.Contains(t, got, "--prefix")
 }
 
 func TestBackendInstallCmd_UnknownBackendIsEmpty(t *testing.T) {

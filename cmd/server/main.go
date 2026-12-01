@@ -1002,6 +1002,13 @@ func main() { //nolint:gocognit,gocyclo // complex startup orchestration
 	// 必须在 InheritUserPath 之前：那个函数按「当前 PATH 里有没有」去重。
 	platform.PrependManagedNodePath()
 
+	// 智能体装进 ClawBench 自己的 npm 前缀（$CLAWBENCH_HOME/npm），不走系统
+	// 全局前缀——那是 root 拥有的目录，普通用户 npm install -g 直接 EACCES。
+	// 这里把它放到 PATH 更前面（后调用的 prepend 排在最前），因为老版本把智能体
+	// 装进了私有 Node 的 bin 目录：重装到新前缀后必须让新的一份赢，否则用户
+	// 升级了却还在跑旧二进制。目录不存在时什么也不做。
+	platform.PrependManagedNpmPath()
+
 	// 把用户 shell 的 PATH 目录补到本进程 PATH 后面。
 	//
 	// 服务端经常不是从终端启动的（桌面图标、systemd、容器外的守护进程），
