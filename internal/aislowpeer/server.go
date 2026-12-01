@@ -17,7 +17,7 @@ import (
 )
 
 // Items is how many numbered lines the reply has.
-const Items = 400
+const Items = 2000
 
 // Server is an acp.Agent whose Prompt bursts a numbered reply.
 type Server struct {
@@ -34,16 +34,10 @@ func New(in *os.File, out *os.File) (*Server, func()) {
 	// assigned: the first call it can receive is Initialize, which happens after
 	// the assignment below has completed (the client is only started by the
 	// backend after it spawned this process).
+	// The connection owns stdin from here on: reading it anywhere else would
+	// steal protocol frames (that is what made an earlier version of this peer
+	// never answer Initialize).
 	s.conn = acp.NewAgentSideConnection(s, out, in)
-	go func() {
-		// Drain stdin forever: the backend closes it when the process should go.
-		buf := make([]byte, 512)
-		for {
-			if _, err := in.Read(buf); err != nil {
-				os.Exit(0)
-			}
-		}
-	}()
 	return s, func() { _ = out.Close() }
 }
 
@@ -75,6 +69,10 @@ func (s *Server) ListSessions(context.Context, acp.ListSessionsRequest) (acp.Lis
 
 func (s *Server) ResumeSession(context.Context, acp.ResumeSessionRequest) (acp.ResumeSessionResponse, error) {
 	return acp.ResumeSessionResponse{}, nil
+}
+
+func (s *Server) DeleteSession(context.Context, acp.DeleteSessionRequest) (acp.DeleteSessionResponse, error) {
+	return acp.DeleteSessionResponse{}, nil
 }
 
 func (s *Server) SetSessionMode(context.Context, acp.SetSessionModeRequest) (acp.SetSessionModeResponse, error) {

@@ -17,8 +17,7 @@ import (
 )
 
 // TestMain doubles as the test peer: the backend spawns this same binary with
-// -peer, and it then serves stdio as an ACP agent (the trick go test's own
-// helper-process pattern uses).
+// -peer, and it then serves stdio as an ACP agent.
 func TestMain(m *testing.M) {
 	if len(os.Args) > 1 && os.Args[1] == "-peer" {
 		aislowpeer.Main()
@@ -28,12 +27,14 @@ func TestMain(m *testing.M) {
 }
 
 // TestACPBackend_NoStretchOfTheReplyIsLost is the regression guard for "the
-// reply arrived with a few list items missing".
+// reply arrived with a few list items missing, and the database was missing them
+// too".
 //
-// The agent streams its numbered reply as fast as the wire allows and the test
-// consumer stalls long enough that every buffer between the agent and here
-// overflows, so anything the producer treats as droppable really is dropped.
-// The assertion is on what this consumer RECEIVED: all 400 items, in order.
+// The agent bursts its numbered reply faster than any buffer can hold and the
+// consumer stalls long enough that the 512-slot stream channel overflows, so any
+// event the producer treats as droppable really is dropped. The assertion is on
+// what this consumer RECEIVED — the same stream the executor accumulates into
+// the DB — so it fails if a single item is missing.
 func TestACPBackend_NoStretchOfTheReplyIsLost(t *testing.T) {
 	self, err := os.Executable()
 	require.NoError(t, err)
@@ -52,18 +53,18 @@ func TestACPBackend_NoStretchOfTheReplyIsLost(t *testing.T) {
 		Prompt:    "give me the list",
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
 	defer cancel()
 
 	stream, err := backend.ExecuteStream(ctx, req)
 	require.NoError(t, err)
 
-	// Stall past every buffer: the client's 512-slot channel fills and the
-	// agent keeps writing, which is exactly the production burst.
+	// Stall past every buffer: the client's channel fills and the agent keeps
+	// writing, which is exactly the production burst.
 	time.Sleep(4 * time.Second)
 
 	var text string
-	deadline := time.After(60 * time.Second)
+	deadline := time.After(90 * time.Second)
 collect:
 	for {
 		select {
