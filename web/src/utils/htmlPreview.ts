@@ -361,6 +361,81 @@ export function installPreviewLinkHandler(
 }
 
 /**
+ * Stop the previewed document from pulling focus out of the app.
+ *
+ * A previewed page is arbitrary content, and pages routinely focus themselves:
+ * a presentation deck that reclaims focus after a click, a page that focuses
+ * its own input on a timer, a carousel that steals focus back. Inside this
+ * iframe that is not a local matter — the frame is same-origin (required, see
+ * the module header), so `window.focus()` / `el.focus()` from the preview moves
+ * the HOST's focus into the frame. The reported symptom: open a deck in the
+ * file browser, click the chat box, and the caret is yanked back into the
+ * preview ~100ms later, every time — the deck's own `blur` handler doing what
+ * it was written to do for a standalone page.
+ *
+ * The gate: focus may only move while the frame ALREADY has focus. A user
+ * clicking inside the preview focuses it first, so everything the page does in
+ * response still works (including focusing its own inputs); a frame that lost
+ * focus to the app can no longer take it back.
+ *
+ * Both entry points are wrapped because both steal: `window.focus()` and
+ * `HTMLElement.prototype.focus()` were each verified to move host focus into a
+ * same-origin frame. Not covered: `SVGElement.focus` (rare) and anything the
+ * page re-assigns after this runs.
+ *
+ * The declarative alternative — `allow="focus-without-user-activation 'none'"`
+ * on the iframe — was tested and does NOT work: Chromium parses the policy
+ * (`featurePolicy.allowsFeature` reports false) yet still honours the frame's
+ * `window.focus()`, so this has to be done in the frame.
+ *
+ * Re-install on every `load`: a reload is a new realm, so both the patched
+ * window and the prototype are gone. The disposer restores only what is still
+ * ours — after a reload the old patched function is no longer in place, and
+ * writing a dead realm's native `focus` back would break the live document.
+ */
+export function installPreviewFocusGuard(iframe: HTMLIFrameElement | null): () => void {
+  let frameWin: Window
+  let frameDoc: Document
+  try {
+    const win = iframe?.contentWindow
+    const doc = iframe?.contentDocument
+    if (!win || !doc) return () => {}
+    frameWin = win
+    frameDoc = doc
+  } catch {
+    // Cross-origin (sandbox lost allow-same-origin) — nothing we can do.
+    return () => {}
+  }
+
+  const originalWindowFocus = frameWin.focus
+  const guardedWindowFocus = function () {
+    if (frameDoc.hasFocus()) originalWindowFocus.call(frameWin)
+  }
+  frameWin.focus = guardedWindowFocus
+
+  // The frame's realm exposes the global constructors; `Window` alone does not
+  // declare them. Same-origin is guaranteed by the sandbox, so this is reachable.
+  const realm = frameWin as Window & typeof globalThis
+  const proto = realm.HTMLElement?.prototype
+  const originalElementFocus = proto?.focus
+  let guardedElementFocus: ((this: HTMLElement, options?: FocusOptions) => void) | null = null
+  if (proto && originalElementFocus) {
+    guardedElementFocus = function (this: HTMLElement, options?: FocusOptions) {
+      if (!frameDoc.hasFocus()) return
+      originalElementFocus.call(this, options)
+    }
+    proto.focus = guardedElementFocus
+  }
+
+  return () => {
+    if (frameWin.focus === guardedWindowFocus) frameWin.focus = originalWindowFocus
+    if (proto && guardedElementFocus && proto.focus === guardedElementFocus) {
+      proto.focus = originalElementFocus
+    }
+  }
+}
+
+/**
  * The URL an activation should be opened externally with, or null when the
  * frame's own default handling is correct.
  *

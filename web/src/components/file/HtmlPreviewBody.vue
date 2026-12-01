@@ -35,7 +35,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { installPreviewLinkHandler, installPreviewScrollbar, installPreviewSearchStyles, watchPreviewTheme } from '@/utils/htmlPreview.ts'
+import { installPreviewFocusGuard, installPreviewLinkHandler, installPreviewScrollbar, installPreviewSearchStyles, watchPreviewTheme } from '@/utils/htmlPreview.ts'
 import {
   attachIframeSelectionQuoteBridge,
   installIframeSearchShortcut,
@@ -312,6 +312,8 @@ let disposeQuoteBridge: (() => void) | null = null
 let disposeThemeWatcher: (() => void) | null = null
 /** Takes over outbound-link clicks the sandbox would otherwise swallow. */
 let disposeLinkHandler: (() => void) | null = null
+/** Keeps the previewed document from taking focus out of the app. */
+let disposeFocusGuard: (() => void) | null = null
 
 /**
  * Inspect mode replaces text-selection quoting for the duration.
@@ -366,6 +368,11 @@ function onLoad() {
   disposeLinkHandler?.()
   disposeLinkHandler = installPreviewLinkHandler(iframe)
 
+  // A previewed page that focuses itself on blur/timer would otherwise pull the
+  // caret out of the chat box (see installPreviewFocusGuard).
+  disposeFocusGuard?.()
+  disposeFocusGuard = installPreviewFocusGuard(iframe)
+
   disposeSearchShortcut?.()
   disposeSearchShortcut = null
   if (props.onOpenSearch && iframe?.contentWindow) {
@@ -404,6 +411,8 @@ function disposeAll() {
   disposeThemeWatcher = null
   disposeLinkHandler?.()
   disposeLinkHandler = null
+  disposeFocusGuard?.()
+  disposeFocusGuard = null
 }
 
 onBeforeUnmount(disposeAll)
