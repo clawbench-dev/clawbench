@@ -706,6 +706,7 @@ import { appLog } from '@/utils/appLog'
 import { StreamFrameScheduler } from '@/utils/streamFrameScheduler'
 import { useThinkingContent } from '@/composables/useThinkingContent.ts'
 import { thinkingRenderSource } from '@/utils/chatStreamUtils.ts'
+import { thinkingAutoLoadIds, type ThinkingAutoLoadBlock } from '@/utils/thinkingAutoLoad'
 import { isThinkingUserAwayFromBottom } from '@/utils/thinkingScroll'
 import { verifyFilePaths, invalidateNegativePathCache } from '@/composables/useFilePathAnnotation.ts'
 import { verifyCommitHashes } from '@/composables/useCommitHashAnnotation.ts'
@@ -2967,53 +2968,13 @@ watch(() => props.active, (active) => {
 // path (a user expanding a FAILED block to retry must not silently receive the
 // cached failure). Everything else keeps lazy-load-on-click.
 watch(
-  () => {
-    const blocks = props.blocks || []
-    const turnOver = !props.streaming
-    const tailStart = props.streaming ? Math.max(0, blocks.length - DONE_AUTOLOAD_TAIL) : blocks.length
-    const ids: string[] = []
-    for (let bi = 0; bi < blocks.length; bi++) {
-      const b = blocks[bi] as any
-      if (b?.type !== 'thinking' || !b.think_id) continue
-      if (thinkingContent.errors.value[b.think_id]) continue
-      // A block with live deltas still needs its prefix fetched: the render
-      // path stitches prefix+text, so without the prefix the front half is
-      // missing. (A block with text but no think_id has nothing to fetch.)
-      const cached = thinkingContent.cachedText(b.think_id)
-      const provisional = thinkingContent.isProvisional(b.think_id)
-
-      // Still streaming: always (re)load. loadThinking is idempotent for a
-      // provisional entry, so re-firing on every blocks change is cheap.
-      if (b.in_progress) { ids.push(`p:${b.think_id}`); continue }
-      if (!b.done) continue
-
-      // Finished. Reload when the cached text is a stale mid-stream snapshot
-      // (nothing else would replace it), or when nothing was ever loaded AND
-      // the block is in the streaming tail the live view renders open.
-      //
-      // `done` does NOT mean the text is final, so the final fetch waits for the
-      // turn to end. The backend flushes before forwarding thinking_done, so the
-      // text is complete AS OF that event — but the accumulator keeps appending
-      // later deltas to the SAME block (it has no done check: a thinking →
-      // thinking_done → content → thinking sequence yields one block whose text
-      // grows after done). A "final" fetch on done would therefore cache a
-      // prefix and clear the provisional flag, after which `cached !== undefined`
-      // skipped it forever — the reported truncated reasoning (cached 760 of
-      // final 844; another case 17124 of 18887). At turn end the row is complete
-      // (the terminal `done` is sent after Finalize), so that is when we refetch.
-      if (provisional) { if (turnOver) ids.push(`f:${b.think_id}`); continue }
-      if (cached !== undefined) continue
-      // NOT for merely-expanded blocks: expanding one goes through
-      // handleThinkingClick, which loads it itself. Auto-loading it here would
-      // fire a second request that races the click's own — and on a FAILED
-      // block it would swallow the retry's fresh request.
-      //
-      // Mid-turn the snapshot is provisional (the block may still grow), so the
-      // refetch above can replace it with the final text once the turn ends.
-      if (bi >= tailStart) ids.push(`${turnOver ? 'f' : 'p'}:${b.think_id}`)
-    }
-    return ids.join('|')
-  },
+  () => thinkingAutoLoadIds(props.blocks as ThinkingAutoLoadBlock[] | undefined, {
+    streaming: props.streaming,
+    cachedText: (id) => thinkingContent.cachedText(id),
+    isProvisional: (id) => thinkingContent.isProvisional(id),
+    hasError: (id) => !!thinkingContent.errors.value[id],
+    tailCount: DONE_AUTOLOAD_TAIL,
+  }).join('|'),
   (joined: string) => {
     if (!joined) return
     for (const entry of joined.split('|')) {

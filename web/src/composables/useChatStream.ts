@@ -539,6 +539,9 @@ export function useChatStream(options: UseChatStreamOptions) {
     appLog.w(TAG, `dropped ${eventType} while loading (${reason}) session=${currentSessionId.value}`)
   }
 
+  /** Foreign session ids already reported — see handleChatStreamEvent. */
+  const foreignSessionsSeen = new Set<string>()
+
   // Content events that arrived before their placeholder existed.
   //
   // `content` / `thinking` / tool events carry no message id, so the only way to
@@ -658,10 +661,18 @@ export function useChatStream(options: UseChatStreamOptions) {
     if (event !== 'chat_stream') return
     const csData = data as ChatStreamEventData
     if (csData.session_id !== currentSessionId.value) {
-      // Not our session: dropping is correct, but record it when this session
-      // is mid-stream — that combination is what a lost/mismatched subscription
-      // looks like from here.
-      noteDroppedEvent(String(csData.event_type), `session mismatch (got ${csData.session_id})`)
+      // Not our session: dropping is correct and routine. A background task
+      // execution (TaskExecStream) shares this WS connection, so every frame of
+      // a running task lands here while the user reads a different chat. The
+      // old gate (`loading`) did not help — it describes the VIEWED session, so
+      // a background task plus any turn in flight here produced thousands of
+      // identical warnings. One line per foreign session still leaves a trace
+      // of a genuinely wrong subscription.
+      const foreign = String(csData.session_id ?? '')
+      if (foreign && !foreignSessionsSeen.has(foreign)) {
+        foreignSessionsSeen.add(foreign)
+        appLog.i(TAG, `ignoring stream events for another session (${foreign})`)
+      }
       return
     }
 

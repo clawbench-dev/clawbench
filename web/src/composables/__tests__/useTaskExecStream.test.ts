@@ -101,6 +101,28 @@ describe('useTaskExecStream', () => {
       expect(mockSendWsMessage).not.toHaveBeenCalled()
       expect(stream.isStreaming.value).toBe(false)
     })
+
+    it('does not re-subscribe when the view re-fires it for the same session', () => {
+      // The detail view calls startPreview on every polled refresh (the exec
+      // object is replaced every ~1.5s), which sent a subscribe frame each time.
+      const { stream } = createStream()
+      stream.startPreview()
+      stream.startPreview()
+      stream.startPreview()
+
+      expect(mockSendWsMessage).toHaveBeenCalledTimes(1)
+    })
+
+    it('subscribes again after the preview was stopped', () => {
+      const { stream } = createStream()
+      stream.startPreview()
+      stream.stopPreview()
+      mockSendWsMessage.mockClear()
+
+      stream.startPreview()
+
+      expect(mockSendWsMessage).toHaveBeenCalledWith({ type: 'subscribe', session_id: 'test-session-123' })
+    })
   })
 
   describe('stopPreview', () => {
