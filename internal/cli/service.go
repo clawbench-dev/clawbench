@@ -277,13 +277,53 @@ var runCommand = func(name string, args ...string) (string, error) {
 	return strings.TrimSpace(string(out)), err
 }
 
+// runCommandWithEnv is runCommand plus extra environment entries. Only the
+// user-scope systemctl probe needs it: `systemctl --user` reaches the user's
+// manager through $XDG_RUNTIME_DIR/bus.
+var runCommandWithEnv = func(env []string, name string, args ...string) (string, error) {
+	if len(env) == 0 {
+		return runCommand(name, args...)
+	}
+	cmd := exec.Command(name, args...)
+	cmd.Env = append(os.Environ(), env...)
+	out, err := cmd.CombinedOutput()
+	return strings.TrimSpace(string(out)), err
+}
+
+// userManagerBus is the user manager's private socket. A seam so the probe can
+// be tested on a machine that has no user session.
+var userManagerBus = func() string {
+	return fmt.Sprintf("/run/user/%d/bus", geteuid())
+}
+
+// userManagerEnv supplies XDG_RUNTIME_DIR when this shell has none.
+//
+// A non-login shell (ssh host cmd, cron, a script run by another tool) inherits
+// no session environment, so `systemctl --user` fails with "Failed to connect
+// to bus" even though the user's manager is running. Reading that failure as
+// "no user-level systemd" sends the install down the system-scope path, which
+// writes /etc/systemd/system — the opposite of what an unprivileged user asked
+// for. The bus socket is at a known location, so point systemctl at it.
+func userManagerEnv() []string {
+	if os.Getenv("XDG_RUNTIME_DIR") != "" {
+		return nil
+	}
+	bus := userManagerBus()
+	if _, err := os.Stat(bus); err != nil {
+		return nil
+	}
+	return []string{"XDG_RUNTIME_DIR=" + filepath.Dir(bus)}
+}
+
 // hasSystemd reports whether systemctl exists and a manager answers.
 func hasSystemd(system bool) bool {
-	args := []string{"show-environment"}
-	if !system {
-		args = append([]string{"--user"}, args...)
+	if system {
+		if _, err := runCommand("systemctl", "show-environment"); err != nil {
+			return false
+		}
+		return true
 	}
-	if _, err := runCommand("systemctl", args...); err != nil {
+	if _, err := runCommandWithEnv(userManagerEnv(), "systemctl", "--user", "show-environment"); err != nil {
 		return false
 	}
 	return true
@@ -372,21 +412,42 @@ func pickServiceScope(isRoot bool) (system bool, code int) {
 	case systemdUser && systemdSystem:
 		return promptBool("装成系统级服务（开机就启动，需要 sudo）吗？选否则装成当前用户的服务（登录后启动）", isRoot), 0
 	case systemdSystem:
+		// 用户级走不通却要装系统级，得说清楚：这不是「顺手装一下」，
+		// 而是要把文件写进 /etc、还要 sudo，用户有权先知道。
+		if !isRoot {
+			fmt.Fprintln(os.Stderr, "提示：这个 shell 里连不上用户级 systemd（普通登录终端里才有），")
+			fmt.Fprintln(os.Stderr, "      只能装成系统级服务，需要 sudo 权限。")
+		}
 		return true, 0
 	default:
 		return false, 0
 	}
 }
 
+// serviceHome is the home directory of the account the unit will run as.
+//
+// It is NOT always this process's HOME: under sudo, HOME is /root while the
+// unit runs as SUDO_USER. Using /root here pins the data directory (and the
+// copied binary) to a place that account cannot even write.
+func serviceHome() string {
+	if u := os.Getenv("SUDO_USER"); u != "" && u != "root" {
+		if h := lookupHome(u); h != "" {
+			return h
+		}
+	}
+	home, _ := userHomeDir()
+	return home
+}
+
 // resolveServiceIdentity answers which HOME and User= the unit gets.
 func resolveServiceIdentity(system bool) (home, user string, code int) {
-	home, homeErr := userHomeDir()
-	if homeErr != nil || home == "" {
-		fmt.Fprintln(os.Stderr, "读不到 HOME，无法写服务文件。")
-		return "", "", 1
-	}
 	if !system {
-		return home, "", 0
+		h, homeErr := userHomeDir()
+		if homeErr != nil || h == "" {
+			fmt.Fprintln(os.Stderr, "读不到 HOME，无法写服务文件。")
+			return "", "", 1
+		}
+		return h, "", 0
 	}
 	user = os.Getenv("SUDO_USER")
 	if user == "" {
@@ -397,9 +458,19 @@ func resolveServiceIdentity(system bool) (home, user string, code int) {
 	}
 	// 用 sudo 跑：HOME 现在是 /root，真实用户的家目录要另算。
 	if user != "root" {
-		if h := lookupHome(user); h != "" {
-			home = h
+		h := lookupHome(user)
+		if h == "" {
+			// 猜成 /root 会让服务以这个用户身份去读写 root 的家目录，
+			// 起不来还查不出原因；宁可在这里停下来说清楚。
+			fmt.Fprintf(os.Stderr, "读不到用户 %s 的家目录（getent 不可用？），无法确定服务的 HOME 和数据目录。\n", user)
+			return "", "", 1
 		}
+		return h, user, 0
+	}
+	home, homeErr := userHomeDir()
+	if homeErr != nil || home == "" {
+		fmt.Fprintln(os.Stderr, "读不到 HOME，无法写服务文件。")
+		return "", "", 1
 	}
 	return home, user, 0
 }
@@ -409,17 +480,16 @@ func runServiceInstall(args []string) int {
 	if code != 0 {
 		return code
 	}
-	dataDir := model.DataDir
-	if dataDir == "" {
-		home, _ := userHomeDir()
-		dataDir = filepath.Join(home, ".clawbench")
-	}
 	isRoot := geteuid() == 0
 
+	// Everything path-like is derived from the account the unit will run as,
+	// not from this process: under sudo those differ, and using /root would
+	// leave the service with a data directory (and a copied binary) its own
+	// user cannot touch.
+	runAsHome := serviceHome()
 	stableCopy := ""
 	if versioned {
-		home, _ := userHomeDir()
-		stableCopy = servicePinnedBinary(home)
+		stableCopy = servicePinnedBinary(runAsHome)
 	}
 	exeResolved, outcome := decideServiceInstall(exe, versioned, stableCopy, isContainer(), model.ManagedByEmbedder)
 	if !outcome.ok {
@@ -437,9 +507,17 @@ func runServiceInstall(args []string) int {
 		return code
 	}
 
+	// An explicit --data-dir wins; otherwise the service uses the standard
+	// location under ITS user's home, which is what that account's existing
+	// data lives in.
+	dataDir := model.DataDir
+	if dataDir == "" {
+		dataDir = filepath.Join(home, ".clawbench")
+	}
+
 	unitDir := filepath.Join(home, ".config", "systemd", "user")
 	if system {
-		unitDir = "/etc/systemd/system"
+		unitDir = systemUnitDir
 	}
 
 	unit := buildUnitFile(exeResolved, dataDir, user, home)
@@ -550,51 +628,72 @@ func enableServiceUnit(system bool) int {
 	return runSystemctl(prefix, "enable", "--now", serviceUnitName)
 }
 
+// serviceUnitScopes lists every place a unit for this install may live, in the
+// order they are checked. Uninstall and status both walk it: a machine can end
+// up with both a user and a system unit (an install that fell back to the
+// system scope, then a proper user-scope one), and removing only one leaves the
+// other enabled and running.
+func serviceUnitScopes(home string) []struct {
+	label    string
+	unitPath string
+	prefix   []string
+} {
+	return []struct {
+		label    string
+		unitPath string
+		prefix   []string
+	}{
+		{"用户级", filepath.Join(home, ".config", "systemd", "user", serviceUnitName), []string{"--user"}},
+		{"系统级", filepath.Join(systemUnitDir, serviceUnitName), nil},
+	}
+}
+
+// systemUnitDir is where system-scope units live. A seam so tests can exercise
+// both scopes without writing under /etc.
+var systemUnitDir = "/etc/systemd/system"
+
 func runServiceUninstall() int {
-	system := false
-	if geteuid() == 0 {
-		system = true
-	} else if _, err := os.Stat("/etc/systemd/system/" + serviceUnitName); err == nil {
-		system = true
-	}
 	home, _ := userHomeDir()
-	unitPath := filepath.Join(home, ".config", "systemd", "user", serviceUnitName)
-	prefix := []string{"--user"}
-	if system {
-		unitPath = "/etc/systemd/system/" + serviceUnitName
-		prefix = nil
+	removed := 0
+	failed := false
+	for _, u := range serviceUnitScopes(home) {
+		if _, err := os.Stat(u.unitPath); err != nil {
+			continue
+		}
+		runSystemctl(u.prefix, "disable", "--now", serviceUnitName)
+		if err := os.Remove(u.unitPath); err != nil {
+			fmt.Fprintf(os.Stderr, "删除%s服务文件 %s 失败: %v\n", u.label, u.unitPath, err)
+			if os.IsPermission(err) {
+				fmt.Fprintf(os.Stderr, "  用 sudo 重试：sudo rm %s\n", u.unitPath)
+			}
+			failed = true
+			continue
+		}
+		runSystemctl(u.prefix, "daemon-reload")
+		fmt.Printf("已移除%s服务（%s）。\n", u.label, u.unitPath)
+		removed++
 	}
-	if _, err := os.Stat(unitPath); err != nil {
-		fmt.Printf("没有找到服务文件（%s），可能本来就没装。\n", unitPath)
+	if removed == 0 && !failed {
+		fmt.Println("没有找到服务文件，可能本来就没装。")
 		return 0
 	}
-	runSystemctl(prefix, "disable", "--now", serviceUnitName)
-	if err := os.Remove(unitPath); err != nil {
-		fmt.Fprintf(os.Stderr, "删除 %s 失败: %v\n", unitPath, err)
+	if failed {
 		return 1
 	}
-	runSystemctl(prefix, "daemon-reload")
-	fmt.Println("已卸载。数据目录没有动。")
+	fmt.Println("数据目录没有动。")
 	return 0
 }
 
 func runServiceStatus() int {
 	home, _ := userHomeDir()
 	found := false
-	for _, u := range []struct {
-		label    string
-		unitPath string
-		prefix   []string
-	}{
-		{"用户级", filepath.Join(home, ".config", "systemd", "user", serviceUnitName), []string{"--user"}},
-		{"系统级", "/etc/systemd/system/" + serviceUnitName, nil},
-	} {
+	for _, u := range serviceUnitScopes(home) {
 		if _, err := os.Stat(u.unitPath); err != nil {
 			continue
 		}
 		found = true
 		fmt.Printf("%s服务：已注册（%s）\n", u.label, u.unitPath)
-		out, err := runCommand("systemctl", append(append([]string{}, u.prefix...), "is-active", serviceUnitName)...)
+		out, err := systemctlOut(u.prefix, "is-active", serviceUnitName)
 		if err != nil && out == "" {
 			fmt.Println("  状态：查询失败（systemctl 不可用或没有权限）")
 			continue
@@ -604,7 +703,7 @@ func runServiceStatus() int {
 		} else {
 			fmt.Printf("  状态：%s\n", out)
 		}
-		if detail, dErr := runCommand("systemctl", append(append([]string{}, u.prefix...), "show", "-p", "MainPID", serviceUnitName)...); dErr == nil && detail != "" {
+		if detail, dErr := systemctlOut(u.prefix, "show", "-p", "MainPID", serviceUnitName); dErr == nil && detail != "" {
 			fmt.Println("  " + detail)
 		}
 	}
@@ -616,9 +715,21 @@ func runServiceStatus() int {
 
 // --- helpers ----------------------------------------------------------------
 
+// systemctlOut runs systemctl in the given scope, supplying the user-manager
+// environment for --user: without it every user-scope call fails in a shell
+// that has no session (ssh host cmd, cron), which reads as "not installed" or
+// "not running" even when it is.
+func systemctlOut(prefix []string, args ...string) (string, error) {
+	full := append(append([]string{}, prefix...), args...)
+	if len(prefix) > 0 && prefix[0] == "--user" {
+		return runCommandWithEnv(userManagerEnv(), "systemctl", full...)
+	}
+	return runCommand("systemctl", full...)
+}
+
 func runSystemctl(prefix []string, args ...string) int {
 	full := append(append([]string{}, prefix...), args...)
-	if out, err := runCommand("systemctl", full...); err != nil {
+	if out, err := systemctlOut(prefix, args...); err != nil {
 		fmt.Fprintf(os.Stderr, "systemctl %s 失败: %v\n%s\n", strings.Join(full, " "), err, out)
 		return 1
 	}
