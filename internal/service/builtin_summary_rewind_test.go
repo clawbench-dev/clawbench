@@ -44,9 +44,12 @@ func TestRewind_DropsSummaryThatCoveredTheDiscardedTurns(t *testing.T) {
 	const session = "rw-stale"
 
 	ids := seedHistoryWithIDs(t, session, [][2]string{
-		{"user", "q1"}, {"assistant", "a1"},
-		{"user", "q2"}, {"assistant", "a2"},
-		{"user", "q3"}, {"assistant", "a3"},
+		{"user", "q1"},
+		{"assistant", "a1"},
+		{"user", "q2"},
+		{"assistant", "a2"},
+		{"user", "q3"},
+		{"assistant", "a3"},
 	})
 	// Compaction folded everything up to a2.
 	SetBuiltinSummary(session, builtinSummary{
@@ -67,7 +70,9 @@ func TestRewind_DropsSummaryThatCoveredTheDiscardedTurns(t *testing.T) {
 	if len(got) != 2 {
 		t.Fatalf("the surviving turns must be replayed verbatim, got %d: %+v", len(got), got)
 	}
-	if got[0].Text != "q1" || got[1].Text != "a1" {
+	// A user turn carries its body in Text; an assistant turn carries it in
+	// Segments, so the answer's text is asserted where it actually lives.
+	if got[0].Text != "q1" || len(got[1].Segments) != 1 || got[1].Segments[0].Text != "a1" {
 		t.Fatalf("wrong surviving turns: %+v", got)
 	}
 }
@@ -80,9 +85,12 @@ func TestRewind_KeepsSummaryThatStillDescribesTheRemainingTurns(t *testing.T) {
 	const session = "rw-keep"
 
 	ids := seedHistoryWithIDs(t, session, [][2]string{
-		{"user", "q1"}, {"assistant", "a1"},
-		{"user", "q2"}, {"assistant", "a2"},
-		{"user", "q3"}, {"assistant", "a3"},
+		{"user", "q1"},
+		{"assistant", "a1"},
+		{"user", "q2"},
+		{"assistant", "a2"},
+		{"user", "q3"},
+		{"assistant", "a3"},
 	})
 	// Compaction folded only q1/a1.
 	SetBuiltinSummary(session, builtinSummary{
@@ -100,7 +108,7 @@ func TestRewind_KeepsSummaryThatStillDescribesTheRemainingTurns(t *testing.T) {
 		t.Fatal("a summary that still describes surviving history must be kept")
 	}
 	got := buildBuiltinHistory(session, 0, GetBuiltinSummary(session))
-	if len(got) != 2 || got[0].Text != "q2" || got[1].Text != "a2" {
+	if len(got) != 2 || got[0].Text != "q2" || len(got[1].Segments) != 1 || got[1].Segments[0].Text != "a2" {
 		t.Fatalf("only the turns after the boundary must replay, got %+v", got)
 	}
 }

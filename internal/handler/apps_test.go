@@ -873,3 +873,29 @@ func handlerAbsolutePath() string {
 	}
 	return "/etc/passwd"
 }
+
+// The voice bridge is a static asset: anything but GET/HEAD gets a 405 with the
+// allowed methods, and HEAD must answer the headers without a body.
+func TestServeAppVoiceJS_MethodAndHead(t *testing.T) {
+	w := httptest.NewRecorder()
+	ServeAppVoiceJS(w, httptest.NewRequest(http.MethodPost, "/clawbench-voice.js", http.NoBody))
+	if w.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("status = %d, want 405", w.Code)
+	}
+	if allow := w.Header().Get("Allow"); allow != "GET, HEAD" {
+		t.Fatalf("Allow = %q", allow)
+	}
+
+	w = httptest.NewRecorder()
+	ServeAppVoiceJS(w, httptest.NewRequest(http.MethodHead, "/clawbench-voice.js", http.NoBody))
+	if w.Code != http.StatusOK {
+		t.Fatalf("HEAD status = %d", w.Code)
+	}
+	if w.Body.Len() != 0 {
+		t.Fatalf("HEAD must not send a body, got %d bytes", w.Body.Len())
+	}
+	if w.Header().Get("Cache-Control") != "no-cache" {
+		// The URL carries no fingerprint, so a cached copy would survive an upgrade.
+		t.Fatalf("Cache-Control = %q", w.Header().Get("Cache-Control"))
+	}
+}

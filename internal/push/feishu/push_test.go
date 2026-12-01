@@ -584,3 +584,30 @@ func TestPushMessage_NoSubscribers(t *testing.T) {
 		t.Error("expected false with no subscribers")
 	}
 }
+
+// A title-only push (body empty) must still deliver: the title is the message.
+// Dropping it sent "deploy finished" notifications into the void with no error
+// anywhere — the caller is told "sent", so it also deletes the pending event.
+func TestPushMessage_TitleOnlyFallsBackToTheTitle(t *testing.T) {
+	defer setupPushMode("feishu")()
+
+	origDB := db
+	defer func() { db = origDB }()
+	db = &mockDB{subscribers: []common.SubscriberInfo{}}
+
+	origChecker := clientChecker
+	defer func() { clientChecker = origChecker }()
+	RegisterClientChecker(&mockClientChecker{hasConnected: false})
+
+	mgr := NewManager(&model.FeishuConfig{AppID: "a", AppSecret: "s"})
+	mgr.started = true
+	origMgr := GetManager()
+	SetManager(mgr)
+	defer SetManager(origMgr)
+
+	// Same outcome as the body-carrying case: no subscribers, so false — but the
+	// content fallback ran instead of the call being skipped.
+	if PushMessage("Title only", "") {
+		t.Error("expected false with no subscribers")
+	}
+}

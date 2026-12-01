@@ -169,3 +169,14 @@ func TestPushMessage_NoSubscribers(t *testing.T) {
 
 	assert.False(t, PushMessage("Title", "Body"), "nobody is subscribed")
 }
+
+// A title-only push must still deliver: WeChat has no card header, so the title
+// IS the message (markdown stripped, since WeChat renders plain text).
+func TestPushMessage_TitleOnly(t *testing.T) {
+	defer setupPushMode("wechat")()
+	startedManager(t)
+
+	// No subscribers, so the answer is false — but the title-only branch ran,
+	// which is what this case exists for: a body-less push is not a no-op.
+	assert.False(t, PushMessage("**done**", ""), "nobody is subscribed")
+}

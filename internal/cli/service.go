@@ -280,7 +280,9 @@ var runCommand = func(name string, args ...string) (string, error) {
 // runCommandWithEnv is runCommand plus extra environment entries. Only the
 // user-scope systemctl probe needs it: `systemctl --user` reaches the user's
 // manager through $XDG_RUNTIME_DIR/bus.
-var runCommandWithEnv = func(env []string, name string, args ...string) (string, error) {
+var runCommandWithEnv = defaultRunCommandWithEnv
+
+func defaultRunCommandWithEnv(env []string, name string, args ...string) (string, error) {
 	if len(env) == 0 {
 		return runCommand(name, args...)
 	}

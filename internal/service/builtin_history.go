@@ -318,29 +318,32 @@ func assistantSegments(content string, calls map[string]ai.HistoryToolCall, card
 		cur = ai.HistorySegment{}
 	}
 
+	// addText appends a text run, starting a new segment when a call already
+	// sits in the current one: both wire protocols require an assistant
+	// message's text to precede its calls, so text after a call begins the
+	// next step.
+	addText := func(t string) {
+		if len(cur.Tools) > 0 {
+			flush()
+		}
+		texts = append(texts, t)
+	}
+
 	for _, b := range blocks {
 		if b.ParentToolCallID != "" {
 			continue
 		}
 		switch b.Type {
 		case contentKeyText:
-			if s := strings.TrimSpace(b.Text); s != "" {
-				// Text after a call starts the next step: both wire protocols
-				// require an assistant message's text to precede its calls.
-				if len(cur.Tools) > 0 {
-					flush()
-				}
-				texts = append(texts, s)
+			if t := strings.TrimSpace(b.Text); t != "" {
+				addText(t)
 			}
 		case eventTypeToolUse:
 			if note, isCard := cards[b.ID]; isCard {
 				// A card is not a callable tool here (see builtinToolCalls); it
 				// replays as the question, at the point it was asked.
 				if note != "" {
-					if len(cur.Tools) > 0 {
-						flush()
-					}
-					texts = append(texts, note)
+					addText(note)
 				}
 				continue
 			}

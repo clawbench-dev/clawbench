@@ -230,13 +230,29 @@ func (s *AnthropicSummarizer) DoAskPassStream(ctx context.Context, systemPrompt,
 	reqBody := s.buildAskRequest(systemPrompt, stable, rolling, maxTokens)
 	reqBody.Stream = true
 
+	resp, err := s.postAskStream(ctx, reqBody)
+	if err != nil {
+		return "", false, "", err
+	}
+	defer func() { _ = resp.Body.Close() }()
+
+	if !isEventStream(resp.Header.Get("Content-Type")) {
+		return serveWholeAnthropicReply(resp, onDelta)
+	}
+	return collectAnthropicStream(resp, onDelta)
+}
+
+// postAskStream sends a streaming ask request and returns the response, whose
+// body the caller closes. Status is checked here so neither reply shape has to
+// repeat it.
+func (s *AnthropicSummarizer) postAskStream(ctx context.Context, reqBody anthropicRecommendRequest) (*http.Response, error) {
 	jsonBody, err := json.Marshal(reqBody)
 	if err != nil {
-		return "", false, "", fmt.Errorf("anthropic ask stream request marshal: %w", err)
+		return nil, fmt.Errorf("anthropic ask stream request marshal: %w", err)
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.BaseURL, bytes.NewReader(jsonBody))
 	if err != nil {
-		return "", false, "", fmt.Errorf("anthropic ask stream request create: %w", err)
+		return nil, fmt.Errorf("anthropic ask stream request create: %w", err)
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "text/event-stream")
@@ -248,45 +264,53 @@ func (s *AnthropicSummarizer) DoAskPassStream(ctx context.Context, systemPrompt,
 
 	resp, err := s.HTTPClient.Do(req)
 	if err != nil {
-		return "", false, "", fmt.Errorf("anthropic ask stream request: %w", err)
+		return nil, fmt.Errorf("anthropic ask stream request: %w", err)
 	}
-	defer func() { _ = resp.Body.Close() }()
-
 	if resp.StatusCode != http.StatusOK {
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
-		return "", false, "", fmt.Errorf("anthropic API returned status %d: %s", resp.StatusCode, string(body))
+		_ = resp.Body.Close()
+		return nil, fmt.Errorf("anthropic API returned status %d: %s", resp.StatusCode, string(body))
 	}
+	return resp, nil
+}
 
-	if !isEventStream(resp.Header.Get("Content-Type")) {
-		var chatResp anthropicResponse
-		if err := json.NewDecoder(resp.Body).Decode(&chatResp); err != nil {
-			return "", false, "", fmt.Errorf("anthropic response decode: %w", err)
-		}
-		var resultBuilder, thinkingBuilder strings.Builder
-		for _, block := range chatResp.Content {
-			switch block.Type {
-			case blockTypeText:
-				resultBuilder.WriteString(block.Text)
-			case blockTypeThinking:
-				thinkingBuilder.WriteString(block.Thinking)
-			}
-		}
-		result := strings.TrimSpace(resultBuilder.String())
-		if result == "" {
-			return "", false, "", fmt.Errorf("anthropic returned empty recommendation output%s",
-				reasoningOnlyHint(chatResp.StopReason, thinkingBuilder.String()))
-		}
-		if onDelta != nil {
-			if err := onDelta(result); err != nil {
-				return "", false, "", err
-			}
-		}
-		return result, isTruncated(chatResp.StopReason), chatResp.StopReason, nil
+// serveWholeAnthropicReply handles a gateway that ignored `stream:true` and
+// answered with one JSON body: the whole answer is delivered as a single delta.
+//
+// The thinking blocks are only kept to explain an EMPTY result: a model that
+// spent the whole budget thinking produces no answer text.
+func serveWholeAnthropicReply(resp *http.Response, onDelta func(string) error) (string, bool, string, error) {
+	var chatResp anthropicResponse
+	if err := json.NewDecoder(resp.Body).Decode(&chatResp); err != nil {
+		return "", false, "", fmt.Errorf("anthropic response decode: %w", err)
 	}
+	var resultBuilder, thinkingBuilder strings.Builder
+	for _, block := range chatResp.Content {
+		switch block.Type {
+		case blockTypeText:
+			resultBuilder.WriteString(block.Text)
+		case blockTypeThinking:
+			thinkingBuilder.WriteString(block.Thinking)
+		}
+	}
+	result := strings.TrimSpace(resultBuilder.String())
+	if result == "" {
+		return "", false, "", fmt.Errorf("anthropic returned empty recommendation output%s",
+			reasoningOnlyHint(chatResp.StopReason, thinkingBuilder.String()))
+	}
+	if onDelta != nil {
+		if dErr := onDelta(result); dErr != nil {
+			return "", false, "", dErr
+		}
+	}
+	return result, isTruncated(chatResp.StopReason), chatResp.StopReason, nil
+}
 
+// collectAnthropicStream drains an SSE reply, forwarding each text delta.
+func collectAnthropicStream(resp *http.Response, onDelta func(string) error) (string, bool, string, error) {
 	var text strings.Builder
 	stopReason := ""
-	err = scanSSE(resp.Body, func(data []byte) error {
+	err := scanSSE(resp.Body, func(data []byte) error {
 		var ev anthropicStreamEvent
 		if err := json.Unmarshal(data, &ev); err != nil {
 			return fmt.Errorf("anthropic stream decode: %w", err)
@@ -298,8 +322,8 @@ func (s *AnthropicSummarizer) DoAskPassStream(ctx context.Context, systemPrompt,
 			}
 			text.WriteString(ev.Delta.Text)
 			if onDelta != nil {
-				if err := onDelta(ev.Delta.Text); err != nil {
-					return err
+				if dErr := onDelta(ev.Delta.Text); dErr != nil {
+					return dErr
 				}
 			}
 		case "message_delta":

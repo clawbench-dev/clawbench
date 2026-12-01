@@ -181,13 +181,29 @@ func (s *OpenAISummarizer) DoAskPassStream(ctx context.Context, systemPrompt, st
 	reqBody := s.buildAskRequest(systemPrompt, stable, rolling, maxTokens)
 	reqBody.Stream = true
 
+	resp, err := s.postAskStream(ctx, reqBody)
+	if err != nil {
+		return "", false, "", err
+	}
+	defer func() { _ = resp.Body.Close() }()
+
+	if !isEventStream(resp.Header.Get("Content-Type")) {
+		return serveWholeOpenAIReply(resp, onDelta)
+	}
+	return collectOpenAIStream(resp, onDelta)
+}
+
+// postAskStream sends a streaming ask request and returns the response, whose
+// body the caller closes. Status is checked here so neither reply shape has to
+// repeat it.
+func (s *OpenAISummarizer) postAskStream(ctx context.Context, reqBody openaiChatRequest) (*http.Response, error) {
 	jsonBody, err := json.Marshal(reqBody)
 	if err != nil {
-		return "", false, "", fmt.Errorf("openai ask stream request marshal: %w", err)
+		return nil, fmt.Errorf("openai ask stream request marshal: %w", err)
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.BaseURL, bytes.NewReader(jsonBody))
 	if err != nil {
-		return "", false, "", fmt.Errorf("openai ask stream request create: %w", err)
+		return nil, fmt.Errorf("openai ask stream request create: %w", err)
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "text/event-stream")
@@ -196,39 +212,49 @@ func (s *OpenAISummarizer) DoAskPassStream(ctx context.Context, systemPrompt, st
 
 	resp, err := s.HTTPClient.Do(req)
 	if err != nil {
-		return "", false, "", fmt.Errorf("openai ask stream request: %w", err)
+		return nil, fmt.Errorf("openai ask stream request: %w", err)
 	}
-	defer func() { _ = resp.Body.Close() }()
-
 	if resp.StatusCode != http.StatusOK {
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
-		return "", false, "", fmt.Errorf("openai API returned status %d: %s", resp.StatusCode, string(body))
+		_ = resp.Body.Close()
+		return nil, fmt.Errorf("openai API returned status %d: %s", resp.StatusCode, string(body))
 	}
+	return resp, nil
+}
 
-	if !isEventStream(resp.Header.Get("Content-Type")) {
-		var chatResp openaiChatResponse
-		if err := json.NewDecoder(resp.Body).Decode(&chatResp); err != nil {
-			return "", false, "", fmt.Errorf("openai response decode: %w", err)
-		}
-		if len(chatResp.Choices) == 0 {
-			return "", false, "", fmt.Errorf("openai returned no choices")
-		}
-		choice := chatResp.Choices[0]
-		result := strings.TrimSpace(choice.Message.Content)
-		if result == "" {
-			return "", false, "", fmt.Errorf("openai returned empty recommendation output%s", reasoningOnlyHint(choice.FinishReason, choice.Message.thinking()))
-		}
-		if onDelta != nil {
-			if err := onDelta(result); err != nil {
-				return "", false, "", err
-			}
-		}
-		return result, isTruncated(choice.FinishReason), choice.FinishReason, nil
+// serveWholeOpenAIReply handles a gateway that ignored `stream:true` and answered
+// with one JSON body: the whole answer is delivered as a single delta.
+func serveWholeOpenAIReply(resp *http.Response, onDelta func(string) error) (string, bool, string, error) {
+	var chatResp openaiChatResponse
+	if err := json.NewDecoder(resp.Body).Decode(&chatResp); err != nil {
+		return "", false, "", fmt.Errorf("openai response decode: %w", err)
 	}
+	if len(chatResp.Choices) == 0 {
+		return "", false, "", fmt.Errorf("openai returned no choices")
+	}
+	choice := chatResp.Choices[0]
+	result := strings.TrimSpace(choice.Message.Content)
+	if result == "" {
+		return "", false, "", fmt.Errorf("openai returned empty recommendation output%s",
+			reasoningOnlyHint(choice.FinishReason, choice.Message.thinking()))
+	}
+	if onDelta != nil {
+		if dErr := onDelta(result); dErr != nil {
+			return "", false, "", dErr
+		}
+	}
+	return result, isTruncated(choice.FinishReason), choice.FinishReason, nil
+}
 
+// collectOpenAIStream drains an SSE reply, forwarding each content delta.
+//
+// The reasoning text is only accumulated to explain an EMPTY result (see
+// reasoningOnlyHint): a model that spent the whole budget thinking produces no
+// answer, and the caller deserves to know that rather than seeing "empty".
+func collectOpenAIStream(resp *http.Response, onDelta func(string) error) (string, bool, string, error) {
 	var text, reasoning strings.Builder
 	finishReason := ""
-	err = scanSSE(resp.Body, func(data []byte) error {
+	err := scanSSE(resp.Body, func(data []byte) error {
 		if string(data) == "[DONE]" {
 			return nil
 		}
@@ -240,8 +266,8 @@ func (s *OpenAISummarizer) DoAskPassStream(ctx context.Context, systemPrompt, st
 			if choice.Delta.Content != "" {
 				text.WriteString(choice.Delta.Content)
 				if onDelta != nil {
-					if err := onDelta(choice.Delta.Content); err != nil {
-						return err
+					if dErr := onDelta(choice.Delta.Content); dErr != nil {
+						return dErr
 					}
 				}
 			}
@@ -258,7 +284,8 @@ func (s *OpenAISummarizer) DoAskPassStream(ctx context.Context, systemPrompt, st
 	}
 	result := strings.TrimSpace(text.String())
 	if result == "" {
-		return "", false, "", fmt.Errorf("openai returned empty recommendation output%s", reasoningOnlyHint(finishReason, reasoning.String()))
+		return "", false, "", fmt.Errorf("openai returned empty recommendation output%s",
+			reasoningOnlyHint(finishReason, reasoning.String()))
 	}
 	return result, isTruncated(finishReason), finishReason, nil
 }

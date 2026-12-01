@@ -41,27 +41,27 @@ func serveInvokeFileList(w http.ResponseWriter, r *http.Request, payload json.Ra
 
 	projectPath := middleware.GetProjectFromCookie(r)
 	if projectPath == "" {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "no project selected"})
+		writeJSON(w, http.StatusBadRequest, map[string]string{strReqError: "no project selected"})
 		return
 	}
 	baseAbs, err := filepath.Abs(projectPath)
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "cannot resolve project path"})
+		writeJSON(w, http.StatusInternalServerError, map[string]string{strReqError: "cannot resolve project path"})
 		return
 	}
 
 	abs, ok := safeProjectPath(baseAbs, p.Path)
 	if !ok {
-		writeJSON(w, http.StatusForbidden, map[string]string{"error": "path escapes the project"})
+		writeJSON(w, http.StatusForbidden, map[string]string{strReqError: "path escapes the project"})
 		return
 	}
 	entries, err := os.ReadDir(abs)
 	if err != nil {
 		if os.IsNotExist(err) {
-			writeJSON(w, http.StatusNotFound, map[string]string{"error": "directory not found"})
+			writeJSON(w, http.StatusNotFound, map[string]string{strReqError: "directory not found"})
 			return
 		}
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "cannot read directory"})
+		writeJSON(w, http.StatusBadRequest, map[string]string{strReqError: "cannot read directory"})
 		return
 	}
 
@@ -98,10 +98,10 @@ func serveInvokeFileList(w http.ResponseWriter, r *http.Request, payload json.Ra
 
 	rel, parent := projectDirMeta(baseAbs, abs)
 	writeJSON(w, http.StatusOK, map[string]any{
-		"path":      rel,
-		"parent":    parent,
-		"items":     items,
-		"total":     total,
-		"truncated": truncated,
+		jsonPath:      rel,
+		jsonParent:    parent,
+		jsonItems:     items,
+		jsonTotal:     total,
+		jsonTruncated: truncated,
 	})
 }

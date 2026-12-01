@@ -14,12 +14,12 @@ import (
 	"clawbench/internal/model"
 )
 
-func configureSummary(t *testing.T, baseURL, format string) {
+func configureSummary(t *testing.T, baseURL string) {
 	t.Helper()
 	prev := model.ConfigInstance.AISummary
 	model.ConfigInstance.AISummary = model.AISummaryConfig{
 		API:    model.APIConfig{BaseURL: baseURL, Key: "test-key"},
-		Format: format,
+		Format: "openai",
 		Model:  "test-model",
 	}
 	t.Cleanup(func() { model.ConfigInstance.AISummary = prev })
@@ -64,7 +64,7 @@ func TestServeAppAskStream_EmitsSSEFrames(t *testing.T) {
 		_, _ = io.WriteString(w, "data: [DONE]\n\n")
 	}))
 	defer upstream.Close()
-	configureSummary(t, upstream.URL, "openai")
+	configureSummary(t, upstream.URL)
 
 	srv := httptest.NewServer(http.HandlerFunc(ServeAppAsk))
 	defer srv.Close()
@@ -123,7 +123,7 @@ func TestServeAppAsk_NonStreamingUnchanged(t *testing.T) {
 		_, _ = io.WriteString(w, `{"choices":[{"message":{"content":"整段答案"},"finish_reason":"stop"}]}`)
 	}))
 	defer upstream.Close()
-	configureSummary(t, upstream.URL, "openai")
+	configureSummary(t, upstream.URL)
 
 	w := httptest.NewRecorder()
 	ServeAppAsk(w, httptest.NewRequest(http.MethodPost, "/api/apps/_ask",
@@ -192,7 +192,7 @@ func TestServeAppAskStream_ClientCancelStopsUpstream(t *testing.T) {
 		close(upstreamDone)
 	}))
 	defer upstream.Close()
-	configureSummary(t, upstream.URL, "openai")
+	configureSummary(t, upstream.URL)
 
 	srv := httptest.NewServer(http.HandlerFunc(ServeAppAsk))
 	defer srv.Close()
@@ -233,7 +233,7 @@ func TestServeAppInvoke_AskStream(t *testing.T) {
 		_, _ = io.WriteString(w, "data: [DONE]\n\n")
 	}))
 	defer upstream.Close()
-	configureSummary(t, upstream.URL, "openai")
+	configureSummary(t, upstream.URL)
 
 	srv := httptest.NewServer(http.HandlerFunc(ServeAppInvoke))
 	defer srv.Close()

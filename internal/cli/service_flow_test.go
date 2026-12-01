@@ -4,6 +4,7 @@ package cli
 
 import (
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -1216,5 +1217,121 @@ func TestUserOrFallback(t *testing.T) {
 	t.Setenv("USER", "")
 	if got := userOrFallback(); got != "$(id -un)" {
 		t.Errorf("fallback = %q", got)
+	}
+}
+
+// ---------- seams exercised for real ----------
+
+// pinServiceBinary is replaced by a stub everywhere else, so the real copy is
+// only ever exercised in production. It must land an executable file at dest
+// (the unit's ExecStart points there) and leave no .tmp behind.
+func TestPinServiceBinary_CopiesAnExecutable(t *testing.T) {
+	src := filepath.Join(t.TempDir(), "clawbench")
+	if err := os.WriteFile(src, []byte("#!/bin/sh\necho hi\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	dest := filepath.Join(t.TempDir(), "bin", "clawbench")
+
+	// The seam is a package var; call the closure it was initialized with by
+	// going through a temporary copy so a stubbed suite cannot mask this.
+	realPin := pinServiceBinary
+	stubServiceSeams(t)
+	pinServiceBinary = realPin
+	if err := pinServiceBinary(src, dest); err != nil {
+		t.Fatalf("pin: %v", err)
+	}
+	info, err := os.Stat(dest)
+	if err != nil {
+		t.Fatalf("dest missing: %v", err)
+	}
+	if info.Mode()&0o111 == 0 {
+		t.Fatalf("dest is not executable: %v", info.Mode())
+	}
+	if _, err := os.Stat(dest + ".tmp"); !os.IsNotExist(err) {
+		t.Fatalf("a .tmp was left behind: %v", err)
+	}
+
+	// A missing source is an error, not a silent no-op.
+	if err := pinServiceBinary(filepath.Join(t.TempDir(), "nope"), dest); err == nil {
+		t.Fatal("want an error for a missing source")
+	}
+}
+
+// runCommandWithEnv must honor the env it is given, and fall back to plain
+// runCommand when there is none (the two must not drift).
+func TestRunCommandWithEnv(t *testing.T) {
+	// Exercised through the named default, not the package var: the var is a
+	// seam and pointing it back at itself would recurse.
+	out, err := defaultRunCommandWithEnv([]string{"CLAWBENCH_PROBE=1"}, "sh", "-c", "printf %s \"$CLAWBENCH_PROBE\"")
+	if err != nil {
+		t.Fatalf("run: %v", err)
+	}
+	if out != "1" {
+		t.Fatalf("out = %q, want the injected env to be visible", out)
+	}
+
+	// No env: the call still runs (and reaches the same binary).
+	out, err = defaultRunCommandWithEnv(nil, "sh", "-c", "printf ok")
+	if err != nil || out != "ok" {
+		t.Fatalf("out = %q, err = %v", out, err)
+	}
+}
+
+// The user manager's bus path is derived from the effective uid: a wrong path
+// makes the user-scope probe fail on every machine, so `service install`
+// silently picks (or refuses) the wrong scope.
+func TestUserManagerBusPath(t *testing.T) {
+	if got := userManagerBus(); got != fmt.Sprintf("/run/user/%d/bus", geteuid()) {
+		t.Fatalf("bus = %q", got)
+	}
+}
+
+// The --binary override is a user decision, but an unusable path must stop the
+// install with a message naming the problem instead of writing a broken unit.
+func TestResolveServiceBinary_OverrideErrors(t *testing.T) {
+	stubServiceSeams(t)
+	executablePath = func() (string, error) { return "/usr/local/bin/clawbench", nil }
+
+	t.Run("missing file", func(t *testing.T) {
+		var code int
+		out := captureStd(t, func() {
+			_, _, _, code = resolveServiceBinary([]string{"--binary", filepath.Join(t.TempDir(), "nope")})
+		})
+		if code != 1 || !strings.Contains(out, "不存在") {
+			t.Fatalf("code = %d, out = %q", code, out)
+		}
+	})
+
+	t.Run("not executable", func(t *testing.T) {
+		plain := filepath.Join(t.TempDir(), "plain")
+		if err := os.WriteFile(plain, []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		var code int
+		out := captureStd(t, func() { _, _, _, code = resolveServiceBinary([]string{"--binary=" + plain}) })
+		if code != 1 || !strings.Contains(out, "chmod +x") {
+			t.Fatalf("code = %d, out = %q", code, out)
+		}
+	})
+}
+
+// A user-scope unit with no resolvable HOME cannot be written: the service
+// would start against an unknown directory. Same for the root branch of the
+// system scope.
+func TestResolveServiceIdentity_NoHome(t *testing.T) {
+	stubServiceSeams(t)
+	userHomeDir = func() (string, error) { return "", errors.New("no home") }
+
+	var code int
+	captureStd(t, func() { _, _, code = resolveServiceIdentity(false) })
+	if code != 1 {
+		t.Fatalf("user scope: code = %d, want 1", code)
+	}
+
+	t.Setenv("SUDO_USER", "")
+	t.Setenv("USER", "")
+	captureStd(t, func() { _, _, code = resolveServiceIdentity(true) })
+	if code != 1 {
+		t.Fatalf("root branch: code = %d, want 1", code)
 	}
 }

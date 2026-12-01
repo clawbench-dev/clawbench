@@ -76,7 +76,7 @@ func (s *appAskStreamWriter) done(text string, truncated bool, finishReason stri
 	}
 	err := s.send("done", map[string]any{
 		"text":         text,
-		"truncated":    truncated,
+		jsonTruncated:  truncated,
 		"finishReason": finishReason,
 	})
 	s.closed = true
@@ -90,7 +90,7 @@ func (s *appAskStreamWriter) fail(r *http.Request, err error) {
 	}
 	// 流已经开始了，HTTP 状态码改不了；把状态码放进帧里，调用方按同一套
 	// 错误语义处理（400 去设置里配模型，504 重试，其余看服务端）。
-	_ = s.send("error", map[string]any{"error": msg, "status": appAskErrorStatus(err)})
+	_ = s.send("error", map[string]any{strReqError: msg, jsonKeyStatus: appAskErrorStatus(err)})
 	s.closed = true
 }
 
@@ -113,7 +113,7 @@ func serveAskStream(w http.ResponseWriter, r *http.Request, prompt string) {
 	sw, ok := newAppAskStreamWriter(w)
 	if !ok {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{
-			"error": "this connection does not support streaming",
+			strReqError: "this connection does not support streaming",
 		})
 		return
 	}

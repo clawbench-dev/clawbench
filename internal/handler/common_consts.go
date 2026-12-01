@@ -13,6 +13,11 @@ const (
 	jsonHasMore = "hasMore"
 	jsonTotal   = "total"
 
+	// 目录列举用的键名（文件管理器的 /api/dir 与应用代发的 file.list 共用）。
+	jsonPath      = "path"
+	jsonParent    = "parent"
+	jsonTruncated = "truncated"
+
 	// detailKey 是「被拒绝的查询参数」在 detail 对象里的键名（group / 统计
 	// 接口都用它）。小写 reason，前端按 detail.reason 读。
 	detailKey = "reason"

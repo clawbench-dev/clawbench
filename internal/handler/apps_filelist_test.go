@@ -110,7 +110,7 @@ func TestServeAppInvoke_FileListTruncatesAfterSort(t *testing.T) {
 	if err := os.Mkdir(filepath.Join(projectDir, "zzz-dir"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	for i := 0; i < 600; i++ {
+	for i := range 600 {
 		name := filepath.Join(projectDir, fmt.Sprintf("f%04d.txt", i))
 		if err := os.WriteFile(name, []byte("x"), 0o644); err != nil {
 			t.Fatal(err)
@@ -140,5 +140,38 @@ func TestServeAppInvoke_FileListRequiresCapability(t *testing.T) {
 	w := invokeFileList(t, t.TempDir(), `{}`)
 	if w.Code != http.StatusForbidden {
 		t.Fatalf("status %d, want 403 without file.list declared: %s", w.Code, w.Body.String())
+	}
+}
+
+// The代发 must fail closed on every input it cannot serve: no project, an
+// unreadable directory, and a malformed JSON payload each get their own status,
+// because the page shows the status and a generic 500 tells the user nothing.
+func TestServeAppInvoke_FileListErrors(t *testing.T) {
+	_, reg := setupAppHost(t)
+	frontendApp(t, reg, `["file.list"]`)
+
+	// No project cookie at all.
+	r := httptest.NewRequest(http.MethodPost, "/api/apps/lite/invoke",
+		strings.NewReader(`{"capability":"file.list","payload":{}}`))
+	w := httptest.NewRecorder()
+	ServeAppInvoke(w, r)
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("no project: status %d, want 400 (%s)", w.Code, w.Body.String())
+	}
+
+	projectDir := t.TempDir()
+	// A directory that does not exist.
+	if w := invokeFileList(t, projectDir, `{"path":"nope"}`); w.Code != http.StatusNotFound {
+		t.Fatalf("missing dir: status %d, want 404 (%s)", w.Code, w.Body.String())
+	}
+
+	// A payload that is not JSON at all.
+	r = httptest.NewRequest(http.MethodPost, "/api/apps/lite/invoke",
+		strings.NewReader(`{"capability":"file.list","payload":{bad}}`))
+	withProjectCookie(r, projectDir)
+	w = httptest.NewRecorder()
+	ServeAppInvoke(w, r)
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("bad payload: status %d, want 400 (%s)", w.Code, w.Body.String())
 	}
 }
