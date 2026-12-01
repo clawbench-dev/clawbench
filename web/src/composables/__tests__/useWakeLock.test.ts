@@ -206,6 +206,16 @@ describe('useWakeLock', () => {
     expect(appLog.i).not.toHaveBeenCalledWith('WakeLock', expect.stringContaining('denied'))
   })
 
+  it('explains a denial only once per page', async () => {
+    mockWakeLockRequest.mockRejectedValue(new DOMException('denied', 'NotAllowedError'))
+
+    const { acquire, release } = await importUseWakeLock()
+    await acquire('first')
+    release('first')
+    await acquire('second')
+    expect(appLog.i).toHaveBeenCalledTimes(1)
+  })
+
   it('sets held to true when Web API succeeds even without Android bridge', async () => {
     const { held, acquire } = await importUseWakeLock()
     await acquire()

@@ -278,7 +278,6 @@ export function useTaskExecStream(options: UseTaskExecStreamOptions) {
     ensureStreamingMsg()
     isStreaming.value = true
     sendWsMessage({ type: 'subscribe', session_id: sid })
-    appLog.i(TAG, `Subscribing to WS stream for session: ${sid.slice(0, 8)}`)
   }
 
   // ── Cleanup ──

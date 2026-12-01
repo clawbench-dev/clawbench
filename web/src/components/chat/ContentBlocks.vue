@@ -702,7 +702,7 @@ import { renderMarkdownHtml, renderMermaidInElement } from '@/composables/useMar
 import { store } from '@/stores/app.ts'
 import { getShareToolCall } from '@/share/shareMode'
 import { apiGet } from '@/utils/api'
-import { appLog, diagLog } from '@/utils/appLog'
+import { appLog } from '@/utils/appLog'
 import { StreamFrameScheduler } from '@/utils/streamFrameScheduler'
 import { useThinkingContent } from '@/composables/useThinkingContent.ts'
 import { thinkingRenderSource } from '@/utils/chatStreamUtils.ts'
@@ -3021,11 +3021,10 @@ watch(
       const provisional = entry.startsWith('p:')
       const thinkId = entry.slice(2)
       thinkingContent.loadThinking(thinkId, props.msgId, props.sessionId, provisional)
-        .then((text) => {
-          diagLog(TAG, `thinking auto-load ok: msgId=${props.msgId} think_id=${thinkId} len=${text.length} provisional=${provisional}`)
+        .then(() => {
           invalidateBlockHtml()
         })
-        .catch((e) => { diagLog(TAG, `thinking auto-load FAILED: msgId=${props.msgId} think_id=${thinkId} err=${e?.message || e}`) })
+        .catch((e) => { appLog.w(TAG, `thinking auto-load failed: msgId=${props.msgId} think_id=${thinkId}`, e) })
     }
   },
   { immediate: true },

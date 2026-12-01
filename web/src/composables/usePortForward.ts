@@ -11,7 +11,7 @@ import { useSessionIdentity } from './useSessionIdentity'
 import { useSettingsConfig } from './useSettingsConfig'
 import { getNative, reconnectTunnel as nativeReconnectTunnel } from '@/utils/clawbenchNative'
 import type { ClawBenchNative } from '@/utils/clawbenchNative'
-import { appLog, diagLog } from '@/utils/appLog'
+import { appLog } from '@/utils/appLog'
 
 const TAG = 'PortForward'
 
@@ -192,7 +192,6 @@ function ensurePortForwardListener() {
   portForwardListenerInitialized = true
 
   window.addEventListener('clawbench-port-forward-result', ((e: CustomEvent) => {
-    diagLog('PortForward', `event received: ${JSON.stringify(e.detail)}`)
     if (onPortForwardResult) {
       const { localPort, success, reason, requestedLocalPort } = e.detail
       onPortForwardResult(localPort, success, reason, requestedLocalPort)
@@ -214,7 +213,6 @@ function ensurePortReboundListener() {
 
   window.addEventListener('clawbench-port-rebound', ((e: CustomEvent) => {
     const { requested, actual } = e.detail || {}
-    diagLog('PortForward', `port rebound event: requested=${requested} actual=${actual}`)
     if (onPortRebound && typeof requested === 'number' && typeof actual === 'number') {
       onPortRebound(requested, actual)
     }
@@ -309,7 +307,6 @@ export function usePortForward() {
       requestedLocalPort?: number,
     ) => {
       const requested = requestedLocalPort ?? localPort
-      diagLog('PortForward', `native result: localPort=${localPort} requested=${requested} success=${success} reason=${reason ?? ''}`)
       // The native verdict landed — the watchdog has nothing left to decide.
       clearPendingBindTimer(requested)
       clearPendingBindTimer(localPort)
@@ -348,7 +345,6 @@ export function usePortForward() {
   // delete and enable all follow the port that is actually listening.
   if (!onPortRebound) {
     onPortRebound = (requested: number, actual: number) => {
-      diagLog('PortForward', `port rebound: ${requested} -> ${actual}`)
       clearPendingBindTimer(requested)
       clearPendingBindTimer(actual)
       void (async () => {
@@ -375,7 +371,6 @@ export function usePortForward() {
     try {
       const data = await apiGet<{ ports: ForwardedPort[] }>('/api/proxy/ports')
       ports.value = data.ports || []
-      diagLog('PortForward', `loadPorts: ${(data.ports || []).map(p => `${p.localPort}(active=${p.active},enabled=${p.enabled},dir=${p.direction || 'forward'})`).join(' ') || '(none)'}`)
       // Clear connectingPorts when backend reports a port as active.
       // In web mode this is the ONLY path (no native callback).
       // In app mode this is a safety net: the native clawbench-port-forward-result
@@ -448,11 +443,6 @@ export function usePortForward() {
           }
         }
         localReachable.value = next
-        diagLog(
-          'PortForward',
-          `probe round: ${[...next.entries()].map(([k, v]) => `${k}=${v}`).join(',') || '(empty)'}` +
-            ` | ports=${ports.value.filter(p => p.enabled && !isReversePort(p)).map(p => p.localPort).join(',') || '(none)'}`,
-        )
       } while (reprobeRequested)
     } finally {
       probingReachability = false
@@ -697,7 +687,6 @@ export function usePortForward() {
     ensurePortReboundListener()
     connectingPorts.value.add(localPort)
     connectingPorts.value = new Set(connectingPorts.value)
-    diagLog('PortForward', `registerPort: localPort=${localPort} target=${port} host=${host || ''} dir=${direction || 'forward'} appMode=${isAppMode.value}`)
     // Register with the native layer: pass localPort, targetPort, host.
     // Await it so we can return the port the listener ACTUALLY bound: when the
     // requested port is taken on this machine the desktop shell binds the next

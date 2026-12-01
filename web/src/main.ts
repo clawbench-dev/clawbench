@@ -206,8 +206,12 @@ async function bootstrap() {
   }
 
   // Capture uncaught JS errors (non-Vue). Guard e.message to skip resource errors.
+  // "ResizeObserver loop completed with undelivered notifications" is a benign
+  // browser notice: the observation is simply retried next frame. Our own layout
+  // triggers it constantly while a reply streams (thousands per session), which
+  // would bury the real errors in this same channel.
   window.addEventListener('error', (e) => {
-    if (e.message) {
+    if (e.message && !e.message.startsWith('ResizeObserver loop')) {
       const s = e.error?.stack ? e.error.stack : `${e.message} at ${e.filename}:${e.lineno}`
       appLog.e('JS.Uncaught', s)
     }

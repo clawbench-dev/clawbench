@@ -47,8 +47,12 @@ export function useForgeUnread() {
             forgeUnreadCount.value = res.count ?? 0
         } catch (err) {
             // A failed poll must not clear the badge or surface an error; the
-            // count simply stays at its last known value.
-            appLog.w(TAG, 'refresh failed', err)
+            // count simply stays at its last known value. 401/403 is the normal
+            // answer for a project with no bound repository, and this poll runs
+            // on every forge event — logging it would repeat the same line all
+            // session.
+            const status = (err as { status?: number } | null)?.status
+            if (status !== 401 && status !== 403) appLog.w(TAG, 'refresh failed', err)
         }
     }
 

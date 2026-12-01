@@ -20,7 +20,6 @@
  * the panel-opacity slider's disabled state) must not flash a wrong value.
  */
 
-import { appLog } from '@/utils/appLog'
 import { buildLocalFileUrl } from '@/utils/download'
 import { isDarkTheme, resolveThemeId } from '@/utils/themeMeta'
 import { DEFAULT_ANIMATED_STYLE, isKnownAnimatedStyle } from '@/utils/animatedWallpapers'
@@ -193,7 +192,6 @@ export function applyWallpaper(
   el.style.setProperty('--panel-alpha', `${Math.round(alpha * 1000) / 10}%`)
 
   el.classList.toggle('wallpaper-active', active)
-  appLog.d('ThemeBg', `applyWallpaper file=${wallpaperFile || '(none)'} wave=${waveActive} alpha=${alpha} dark=${dark} url=${url || 'none'}`)
 }
 
 /** Reset the cached image URL/file state (used when the wallpaper is removed). */

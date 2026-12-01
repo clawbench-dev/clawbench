@@ -308,7 +308,6 @@ import { StreamFrameScheduler } from '@/utils/streamFrameScheduler'
 import { isUserScrolling, shouldPin, isUserAwayFromBottom, shouldLoadOlderHistory, shouldShowStreamPill, SCROLL_STOP_MS, NEAR_BOTTOM_PX, RESUME_FOLLOW_PX, STREAM_PILL_FAREWELL_MS } from '@/utils/scrollState'
 import { saveChatScrollPosition, clearChatScrollPosition, getChatScrollPosition, hasChatScrollPosition } from '@/utils/chatScrollMemory'
 import { runningSessions } from '@/composables/useSessionIdentity'
-import { appLog } from '@/utils/appLog'
 import { isLastAssistantMessage } from '@/utils/chatSessionUtils'
 import { flashElement } from '@/utils/domFlash'
 
@@ -1247,8 +1246,6 @@ function scrollToBottom(force = false) {
     // message but the reply is never followed" bug.
     if (shouldPin(buildScrollState(), force)) {
       followToBottom(force)
-    } else {
-      appLog.d('ChatScroll', `scrollToBottom REJECTED force=${force} userLeftBottom=${userLeftBottom} touching=${userTouching} wheel=${wheelActive} mouse=${mouseDownActive}`)
     }
   })
 }
@@ -1893,7 +1890,6 @@ function applyRestore(sid, entry) {
     // Writing scrollTop now would yank them from wherever they just scrolled
     // to back to the saved position. Their gesture is the newer intent.
     if (isUserScrolling(buildScrollState())) {
-      appLog.d('ChatScroll', `restore abandoned: user took over (tries=${tries})`)
       return
     }
     const max = el.scrollHeight - el.clientHeight

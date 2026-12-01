@@ -1,4 +1,3 @@
-import { appLog } from '@/utils/appLog'
 import { useNavigationContext } from './useNavigationContext'
 
 export type BackReason = 'header' | 'android' | 'edge-swipe' | 'close'
@@ -123,7 +122,6 @@ export function useNavigationStateMachine(hooks: BackStateMachineHooks) {
       return true
     }
     const step = resolveStep(reason)
-    appLog.i('Navigation', `navigateBack: reason=${reason} step=${step ?? 'none'}`)
     if (step === null) {
       // 无可处理状态时返回 false，交给 Android/浏览器默认退出行为
       return false

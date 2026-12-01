@@ -287,7 +287,6 @@ export function useFileWatch(options: UseFileWatchOptions) {
     if (!shouldWatch()) return
     const mobileApp = isAppMode.value && !isDesktopApp.value
     if (mobileApp) {
-      appLog.i('FileWatch', 'resume: rebuilding the watch socket')
       rebuild()
       return
     }
@@ -295,10 +294,11 @@ export function useFileWatch(options: UseFileWatchOptions) {
     const silentMs = Date.now() - lastMessageAt
     if (!socketGone && silentMs <= EVENT_STALE_MS) return
 
-    appLog.w(
-      'FileWatch',
-      socketGone ? 'resume: socket gone, reconnecting' : `resume: no message for ${silentMs}ms, reconnecting`,
-    )
+    // A socket that is plainly closed on resume is routine; only the "still
+    // looks open but has been silent" case is worth a line.
+    if (!socketGone) {
+      appLog.w('FileWatch', `resume: no message for ${silentMs}ms, reconnecting`)
+    }
     rebuild()
   }
 
