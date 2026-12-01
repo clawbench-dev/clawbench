@@ -41,6 +41,7 @@ func main() {
 	// 这两条演示"应用后端自己拿令牌去调平台"——与纯前端那两条走的是完全
 	// 不同的路：那边是平台代发，这边是应用主动发起。同一个能力、两种身份。
 	mux.HandleFunc("/api/ask", handleAsk)
+	mux.HandleFunc("/api/ask/stream", handleAskStream)
 	mux.HandleFunc("/api/notify", handleNotify)
 	mux.HandleFunc("/api/share", handleShare)
 	mux.HandleFunc("/api/script", handleScript)
@@ -242,6 +243,57 @@ func handleAsk(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, result)
 }
 
+// handleAskStream 演示带后台应用的页面怎么拿到流式回答：
+// 页面 → 应用后端 → 平台 _ask（令牌）→ SSE 原样回传给页面。
+//
+// 应用后端不需要理解模型，只把平台的 delta 帧转成页面桥认的格式。
+func handleAskStream(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeErr(w, http.StatusMethodNotAllowed, fmt.Errorf("POST only"))
+		return
+	}
+	var req struct {
+		Prompt string `json:"prompt"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	client, err := app.FromRequest(r)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	flusher, ok := w.(http.Flusher)
+	if !ok {
+		writeErr(w, http.StatusInternalServerError, fmt.Errorf("streaming unsupported"))
+		return
+	}
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.WriteHeader(http.StatusOK)
+	flusher.Flush()
+
+	result, err := client.AskStream(r.Context(), req.Prompt, func(delta string) {
+		payload, _ := json.Marshal(map[string]string{"text": delta})
+		_, _ = fmt.Fprintf(w, "event: delta\ndata: %s\n\n", payload)
+		flusher.Flush()
+	})
+	if err != nil {
+		payload, _ := json.Marshal(map[string]string{"error": err.Error()})
+		_, _ = fmt.Fprintf(w, "event: error\ndata: %s\n\n", payload)
+		flusher.Flush()
+		return
+	}
+	payload, _ := json.Marshal(map[string]any{
+		"text":         result.Text,
+		"truncated":    result.Truncated,
+		"finishReason": result.FinishReason,
+	})
+	_, _ = fmt.Fprintf(w, "event: done\ndata: %s\n\n", payload)
+	flusher.Flush()
+}
+
 // handleNotify 让应用后端往通知中心写一条。
 func handleNotify(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
@@ -329,6 +381,7 @@ const indexHTML = `<!DOCTYPE html>
   <div class="row">
     <input type="text" id="prompt" value="用一句话说明这个应用在做什么" aria-label="问题">
     <button data-p="/api/ask">问一句（后端调平台）</button>
+    <button id="streamAsk">流式问一句（后端转发 SSE）</button>
     <button data-p="/api/notify">写一条通知（后端调平台）</button>
   </div>
 
@@ -360,6 +413,23 @@ const indexHTML = `<!DOCTYPE html>
       }
       return run(path, body, 'POST')
     })
+  })
+
+  document.getElementById('streamAsk').addEventListener('click', async () => {
+    out.textContent = ''
+    meta.textContent = '流式中…'
+    try {
+      const result = await window.clawbench.requestStream(
+        'POST',
+        'api/ask/stream',
+        { prompt: document.getElementById('prompt').value },
+        (delta) => { out.textContent += delta },
+      )
+      meta.textContent = '流式完成' + (result.truncated ? '（被截断）' : '')
+    } catch (err) {
+      meta.textContent = '流式失败'
+      out.textContent = String(err && err.message ? err.message : err)
+    }
   })
 
   async function run(path, body, method) {

@@ -43,12 +43,15 @@
     <button data-cap="app.self">我是谁（app.self）</button>
     <input type="text" id="filePath" value="README.md" aria-label="要读的项目文件">
     <button data-cap="file.read">读一个项目文件（file.read）</button>
+    <input type="text" id="dirPath" value="." aria-label="要列出的项目目录">
+    <button data-cap="file.list">列目录（file.list）</button>
     <button data-cap="file.write">试写文件（清单里没声明，应被拒）</button>
   </div>
 
   <div class="row">
     <input type="text" id="prompt" value="用一句话说明这个应用在做什么" aria-label="要问 AI 的问题">
     <button data-cap="ai.ask">问一句（ai.ask，不建会话）</button>
+    <button id="streamAsk">流式问一句（ai.ask + stream）</button>
     <button data-cap="notify.write">写一条通知（notify.write，会弹系统横幅）</button>
     <button data-cap="chat.inject">放进聊天输入框（chat.inject，不发送）</button>
   </div>
@@ -60,6 +63,7 @@
     <input type="text" id="voiceDemo" placeholder="按住 F9 说话，文字会进这个框" aria-label="语音演示输入框">
   </div>
 
+  <div class="meta" id="ctx">宿主环境：等待…</div>
   <div class="meta" id="meta">未调用</div>
   <pre id="out">点上面任意一个按钮。</pre>
 
@@ -73,12 +77,22 @@
   const out = document.getElementById('out')
   const meta = document.getElementById('meta')
 
+  // 主题/语言/缩放由平台推送；页面自己决定怎么用。这里只把深浅色接上
+  // （页面用的是 Canvas/CanvasText 系统色，color-scheme 一改就跟着变）。
+  window.clawbench.onContext((ctx) => {
+    document.getElementById('ctx').textContent =
+      '宿主环境：' + ctx.themeBase + ' · ' + ctx.locale + ' · ' + ctx.uiScale + 'x（' + ctx.theme + '）'
+    document.documentElement.style.colorScheme = ctx.themeBase
+  })
+
   document.querySelectorAll('button[data-cap]').forEach((btn) => {
     btn.addEventListener('click', async () => {
       const capability = btn.dataset.cap
       let payload
       if (capability === 'file.read') {
         payload = { path: document.getElementById('filePath').value }
+      } else if (capability === 'file.list') {
+        payload = { path: document.getElementById('dirPath').value }
       } else if (capability === 'ai.ask') {
         payload = { prompt: document.getElementById('prompt').value }
       } else if (capability === 'chat.inject') {
@@ -118,6 +132,23 @@
         out.textContent = String(err && err.message ? err.message : err)
       }
     })
+  })
+
+  // 流式问答：平台逐段把文本推回来，页面边收边显示。
+  document.getElementById('streamAsk').addEventListener('click', async () => {
+    out.textContent = ''
+    meta.textContent = '流式中…'
+    try {
+      const result = await window.clawbench.invokeStream(
+        'ai.ask',
+        { prompt: document.getElementById('prompt').value },
+        (delta) => { out.textContent += delta },
+      )
+      meta.textContent = '流式完成' + (result.truncated ? '（被截断）' : '')
+    } catch (err) {
+      meta.textContent = '流式失败'
+      out.textContent = String(err && err.message ? err.message : err)
+    }
   })
 </script>
 <script type="module" src="./clawbench-voice.js"></script>

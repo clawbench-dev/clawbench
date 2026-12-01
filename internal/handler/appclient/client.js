@@ -26,6 +26,11 @@
   var TIMEOUT_MS = 60000
   var seq = 0
   var pending = {}
+  /** 正在进行的流式请求：id → { onDelta, finish }。 */
+  var streams = {}
+  /** 最近一次从父页面收到的宿主环境（主题/语言/缩放）。 */
+  var contextValue = null
+  var contextHandlers = []
 
   /** 父页面；被当普通网页直接打开时返回 null。 */
   function host() {
@@ -67,7 +72,23 @@
 
   window.addEventListener('message', function (ev) {
     var data = ev.data
-    if (!data || data[KEY] !== 'response' || typeof data.id !== 'string') return
+    if (!data) return
+    if (data[KEY] === 'context') {
+      contextValue = data.context || null
+      for (var i = 0; i < contextHandlers.length; i++) contextHandlers[i](contextValue)
+      return
+    }
+    if (data[KEY] === 'streamChunk') {
+      var stream = streams[data.id]
+      if (stream && stream.onDelta && typeof data.text === 'string' && data.text) stream.onDelta(data.text)
+      return
+    }
+    if (data[KEY] === 'streamEnd') {
+      var ending = streams[data.id]
+      if (ending) ending.finish(data)
+      return
+    }
+    if (data[KEY] !== 'response' || typeof data.id !== 'string') return
     var done = pending[data.id]
     if (!done) return
     delete pending[data.id]
@@ -95,10 +116,135 @@
     })
   }
 
+  function abortError() {
+    var err = new Error('clawbench: request aborted')
+    err.name = 'AbortError'
+    return err
+  }
+
+  /**
+   * 发一次流式请求。onDelta 每收到一段文本调用一次，Promise 用完整结果收尾。
+   *
+   * 不设总超时：流式回答的时长由服务端预算控制，客户端只用 options.signal
+   * 取消。取消会同时通知父页面中止上游请求，不是“只是不再听了”。
+   */
+  function requestStream(method, path, body, onDelta, options) {
+    var target = host()
+    if (!target) return Promise.reject(noHostError())
+
+    var id = 's' + ++seq
+    var signal = options && options.signal
+    return new Promise(function (resolve, reject) {
+      var settled = false
+      function cleanup() {
+        delete streams[id]
+        if (signal && signal.removeEventListener) signal.removeEventListener('abort', onAbort)
+      }
+      function onAbort() {
+        if (settled) return
+        target.postMessage({ __clawbenchHostApp: 'streamCancel', id: id }, '*')
+      }
+      streams[id] = {
+        onDelta: typeof onDelta === 'function' ? onDelta : null,
+        finish: function (msg) {
+          if (settled) return
+          settled = true
+          cleanup()
+          if (msg.ok) {
+            resolve({
+              text: msg.text || '',
+              truncated: !!msg.truncated,
+              finishReason: msg.finishReason || '',
+            })
+            return
+          }
+          var err = new Error(msg.error || 'HTTP ' + msg.status)
+          err.status = msg.status
+          err.aborted = !!msg.aborted
+          reject(err)
+        },
+      }
+      if (signal) {
+        if (signal.aborted) {
+          cleanup()
+          reject(abortError())
+          return
+        }
+        signal.addEventListener('abort', onAbort)
+      }
+      try {
+        target.postMessage({
+          __clawbenchHostApp: 'stream',
+          id: id,
+          method: method || 'POST',
+          path: String(path || ''),
+          body: body,
+        }, '*')
+      } catch (err) {
+        cleanup()
+        reject(err)
+      }
+    })
+  }
+
   window.clawbench = {
     /** 调平台代发的能力（清单里声明过才放行）。 */
     invoke: function (capability, payload) {
       return request('POST', 'invoke', { capability: capability, payload: payload })
+    },
+
+    /**
+     * 列项目里的一层目录。需要清单里声明 `file.list`。
+     *
+     * path 相对项目根，空串表示根目录。返回 `{path, parent, items, total,
+     * truncated}`；`truncated` 为 true 时 items 只是前 500 条（目录优先）。
+     */
+    list: function (path) {
+      return request('POST', 'invoke', { capability: 'file.list', payload: { path: path || '' } })
+    },
+
+    /**
+     * 流式调平台代发的能力。onDelta 每收到一段文本调用一次，返回
+     * `{text, truncated, finishReason}`。目前只有 `ai.ask` 支持流式。
+     *
+     * options.signal 可取消；取消会同时中止服务端的模型请求。
+     */
+    invokeStream: function (capability, payload, onDelta, options) {
+      var merged = {}
+      if (payload && typeof payload === 'object') {
+        for (var key in payload) {
+          if (Object.prototype.hasOwnProperty.call(payload, key)) merged[key] = payload[key]
+        }
+      }
+      merged.stream = true
+      return requestStream('POST', 'invoke', { capability: capability, payload: merged }, onDelta, options)
+    },
+
+    /** 流式调应用自己的后端（带后台的应用才需要）。 */
+    requestStream: requestStream,
+
+    /**
+     * 最近一次收到的宿主环境：`{theme, themeBase, themeValue, locale, uiScale}`。
+     * 还没收到时返回 null。同步返回，不需要 await。
+     */
+    getContext: function () {
+      return contextValue
+    },
+
+    /**
+     * 订阅宿主环境变化。注册时如果已经有值，会立刻回调一次；返回取消订阅的函数。
+     *
+     * 主题切换、语言切换、界面缩放调整都会触发；页面通常只需要
+     * `document.documentElement.dataset.theme = ctx.themeBase`。
+     */
+    onContext: function (fn) {
+      if (typeof fn !== 'function') return function () {}
+      contextHandlers.push(fn)
+      if (contextValue) fn(contextValue)
+      return function () {
+        var i = contextHandlers.indexOf(fn)
+        if (i >= 0) contextHandlers.splice(i, 1)
+      }
     },
 
     /** 调应用自己的后端（带后台的应用才需要）。 */
@@ -154,4 +300,11 @@
       )
     },
   }
+
+  // 主动要一次宿主环境。父页面在 iframe load 时也会推，但脚本可能晚于 load
+  // 执行（带后台应用的页面常常异步插脚本），这条请求把那个时间窗补上。
+  ;(function () {
+    var target = host()
+    if (target) target.postMessage({ __clawbenchHostApp: 'contextRequest' }, '*')
+  })()
 })()

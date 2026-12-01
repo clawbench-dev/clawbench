@@ -134,6 +134,12 @@ func handleSummarize(w http.ResponseWriter, r *http.Request) {
 // 问 AI，不建会话、不写历史
 result, err := client.Ask(ctx, "用一句话总结这段文字")
 
+// 流式问 AI：每段文本回调一次，返回完整结果
+res, err := client.AskStream(ctx, "写一段介绍", func(delta string) {
+	fmt.Print(delta)
+})
+// res.Text 是完整答案；res.Truncated 表示被输出上限截断
+
 // 往通知中心写一条
 err = client.Notify(ctx, app.Notification{
 	Title: "导出完成",
@@ -162,6 +168,8 @@ task, err := client.CreateTask(ctx, app.TaskSpec{
 ```
 
 这些能力都要先在清单里声明，否则会返回 403。
+
+`AskStream` 忽略 `Client.HTTP` 的总超时（流式回答不该被一个固定时长截断），取消用 `ctx`。如果要把增量转给页面，把每个 delta 写成 `event: delta` 的 SSE 帧即可，页面用 `requestStream` 读（见 [前端 SDK](frontend.md)）。示例见 [`examples/demo-app`](../../examples/demo-app) 的 `/api/ask/stream`。
 
 失败返回 `*app.Error`，带状态码和平台给的文案：
 

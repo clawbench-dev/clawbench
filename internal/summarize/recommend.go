@@ -41,6 +41,13 @@ type askPassProvider interface {
 	DoAskPass(ctx context.Context, systemPrompt, stable, rolling string, maxTokens int) (string, error)
 }
 
+// askPassStreamProvider is implemented by backends that can deliver a one-shot
+// answer incrementally. onDelta is called for each text fragment; returning an
+// error aborts the upstream read (used when the caller's client disconnected).
+type askPassStreamProvider interface {
+	DoAskPassStream(ctx context.Context, systemPrompt, stable, rolling string, maxTokens int, onDelta func(string) error) (text string, truncated bool, finishReason string, err error)
+}
+
 // ErrOneShotUnsupported is returned by AskAboutContext when the summarizer
 // backend cannot answer one-shot questions (e.g. the "simple" extract-only
 // summarizer). Callers map it to a user-facing "summary model not usable"
@@ -159,6 +166,23 @@ func AskAboutContext(ctx context.Context, s Summarizer, systemPrompt, contextBlo
 		maxTokens = recommendMaxTokens
 	}
 	return ap.DoAskPass(ctx, systemPrompt, contextBlock, question, maxTokens)
+}
+
+// AskAboutContextStream is AskAboutContext with incremental delivery.
+//
+// It returns the same complete answer (trimmed) plus whether it was cut off at
+// max_tokens and the provider's finish reason. Callers that need to push deltas
+// to a UI use onDelta; the returned text is authoritative (it is what the
+// buffered path would have returned).
+func AskAboutContextStream(ctx context.Context, s Summarizer, systemPrompt, contextBlock, question string, maxTokens int, onDelta func(string) error) (string, bool, string, error) {
+	sp, ok := s.(askPassStreamProvider)
+	if !ok {
+		return "", false, "", ErrOneShotUnsupported
+	}
+	if maxTokens <= 0 {
+		maxTokens = recommendMaxTokens
+	}
+	return sp.DoAskPassStream(ctx, systemPrompt, contextBlock, question, maxTokens, onDelta)
 }
 
 // NewAISummarizer builds an LLM summarizer from the shared AISummaryConfig.

@@ -27,6 +27,31 @@ export function invoke(capability, payload) {
   return getClient().invoke(capability, payload)
 }
 
+/** 列项目里的一层目录（需要清单声明 `file.list`）。 */
+export function list(path) {
+  return getClient().list(path)
+}
+
+/** 最近一次收到的宿主环境（主题/语言/缩放）。 */
+export function getContext() {
+  return getClient().getContext()
+}
+
+/** 订阅宿主环境变化；返回取消订阅函数。 */
+export function onContext(fn) {
+  return getClient().onContext(fn)
+}
+
+/** 流式调平台代发的能力（目前只有 `ai.ask` 支持）。 */
+export function invokeStream(capability, payload, onDelta, options) {
+  return getClient().invokeStream(capability, payload, onDelta, options)
+}
+
+/** 流式调应用自己的后端（带后台的应用才需要）。 */
+export function requestStream(method, path, body, onDelta, options) {
+  return getClient().requestStream(method, path, body, onDelta, options)
+}
+
 export function request(method, path, body) {
   return getClient().request(method, path, body)
 }
@@ -39,4 +64,4 @@ export function upload(file, filename) {
   return getClient().upload(file, filename)
 }
 
-export default { getClient, invoke, request, injectChat, upload }
+export default { getClient, invoke, list, getContext, onContext, invokeStream, requestStream, request, injectChat, upload }

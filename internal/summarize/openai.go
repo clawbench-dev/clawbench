@@ -62,6 +62,10 @@ type openaiChatRequest struct {
 	// short line, so a reasoning model spends the whole max_tokens thinking and
 	// finishes with no content at all.
 	ReasoningEffort string `json:"reasoning_effort,omitempty"`
+	// Stream asks the endpoint for SSE deltas instead of one JSON body. Only the
+	// app-facing one-shot question path sets it; everything else keeps the
+	// original non-streaming shape byte for byte.
+	Stream bool `json:"stream,omitempty"`
 }
 
 type openaiChatMessage struct {
@@ -100,10 +104,10 @@ func (s *OpenAISummarizer) DoAskPass(ctx context.Context, systemPrompt, stable, 
 	return text, err
 }
 
-// DoAskPassDetailed is DoAskPass plus whether the reply was cut off at
-// max_tokens. A caller that needs lossless output turns that into an error
-// instead of keeping the first half.
-func (s *OpenAISummarizer) DoAskPassDetailed(ctx context.Context, systemPrompt, stable, rolling string, maxTokens int) (string, bool, error) {
+// buildAskRequest is the single request shape behind both the buffered and the
+// streaming one-shot question. Keeping them on one builder is what stops the
+// two paths from drifting on temperature / reasoning / message order.
+func (s *OpenAISummarizer) buildAskRequest(systemPrompt, stable, rolling string, maxTokens int) openaiChatRequest {
 	maxTokens, effort := reasoningBudget(s.Model, maxTokens)
 	messages := make([]openaiChatMessage, 0, 3)
 	messages = append(messages, openaiChatMessage{Role: "system", Content: systemPrompt})
@@ -111,14 +115,20 @@ func (s *OpenAISummarizer) DoAskPassDetailed(ctx context.Context, systemPrompt, 
 		messages = append(messages, openaiChatMessage{Role: roleUser, Content: stable})
 	}
 	messages = append(messages, openaiChatMessage{Role: roleUser, Content: rolling})
-
-	reqBody := openaiChatRequest{
+	return openaiChatRequest{
 		Model:           s.Model,
 		Messages:        messages,
 		Temperature:     0.3,
 		MaxTokens:       maxTokens,
 		ReasoningEffort: effort,
 	}
+}
+
+// DoAskPassDetailed is DoAskPass plus whether the reply was cut off at
+// max_tokens. A caller that needs lossless output turns that into an error
+// instead of keeping the first half.
+func (s *OpenAISummarizer) DoAskPassDetailed(ctx context.Context, systemPrompt, stable, rolling string, maxTokens int) (string, bool, error) {
+	reqBody := s.buildAskRequest(systemPrompt, stable, rolling, maxTokens)
 
 	jsonBody, err := json.Marshal(reqBody)
 	if err != nil {
@@ -159,6 +169,106 @@ func (s *OpenAISummarizer) DoAskPassDetailed(ctx context.Context, systemPrompt, 
 		return "", false, fmt.Errorf("openai returned empty recommendation output%s", reasoningOnlyHint(choice.FinishReason, choice.Message.thinking()))
 	}
 	return result, isTruncated(choice.FinishReason), nil
+}
+
+// DoAskPassStream is DoAskPassDetailed with incremental delivery.
+//
+// It sends the same request body plus `stream:true`, so the answer is produced
+// under exactly the same temperature / token budget / reasoning setting as the
+// buffered call. A gateway that ignores `stream:true` and returns one JSON body
+// is accepted: the whole answer is emitted as a single delta.
+func (s *OpenAISummarizer) DoAskPassStream(ctx context.Context, systemPrompt, stable, rolling string, maxTokens int, onDelta func(string) error) (string, bool, string, error) {
+	reqBody := s.buildAskRequest(systemPrompt, stable, rolling, maxTokens)
+	reqBody.Stream = true
+
+	jsonBody, err := json.Marshal(reqBody)
+	if err != nil {
+		return "", false, "", fmt.Errorf("openai ask stream request marshal: %w", err)
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, s.BaseURL, bytes.NewReader(jsonBody))
+	if err != nil {
+		return "", false, "", fmt.Errorf("openai ask stream request create: %w", err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "text/event-stream")
+	req.Header.Set("Authorization", "Bearer "+s.Key)
+	providerhttp.Apply(req, s.BaseURL, "", s.sessionID)
+
+	resp, err := s.HTTPClient.Do(req)
+	if err != nil {
+		return "", false, "", fmt.Errorf("openai ask stream request: %w", err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+
+	if resp.StatusCode != http.StatusOK {
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
+		return "", false, "", fmt.Errorf("openai API returned status %d: %s", resp.StatusCode, string(body))
+	}
+
+	if !isEventStream(resp.Header.Get("Content-Type")) {
+		var chatResp openaiChatResponse
+		if err := json.NewDecoder(resp.Body).Decode(&chatResp); err != nil {
+			return "", false, "", fmt.Errorf("openai response decode: %w", err)
+		}
+		if len(chatResp.Choices) == 0 {
+			return "", false, "", fmt.Errorf("openai returned no choices")
+		}
+		choice := chatResp.Choices[0]
+		result := strings.TrimSpace(choice.Message.Content)
+		if result == "" {
+			return "", false, "", fmt.Errorf("openai returned empty recommendation output%s", reasoningOnlyHint(choice.FinishReason, choice.Message.thinking()))
+		}
+		if onDelta != nil {
+			if err := onDelta(result); err != nil {
+				return "", false, "", err
+			}
+		}
+		return result, isTruncated(choice.FinishReason), choice.FinishReason, nil
+	}
+
+	var text, reasoning strings.Builder
+	finishReason := ""
+	err = scanSSE(resp.Body, func(data []byte) error {
+		if string(data) == "[DONE]" {
+			return nil
+		}
+		var chunk openaiStreamChunk
+		if err := json.Unmarshal(data, &chunk); err != nil {
+			return fmt.Errorf("openai stream decode: %w", err)
+		}
+		for _, choice := range chunk.Choices {
+			if choice.Delta.Content != "" {
+				text.WriteString(choice.Delta.Content)
+				if onDelta != nil {
+					if err := onDelta(choice.Delta.Content); err != nil {
+						return err
+					}
+				}
+			}
+			reasoning.WriteString(choice.Delta.ReasoningContent)
+			reasoning.WriteString(choice.Delta.Reasoning)
+			if choice.FinishReason != "" {
+				finishReason = choice.FinishReason
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return "", false, "", err
+	}
+	result := strings.TrimSpace(text.String())
+	if result == "" {
+		return "", false, "", fmt.Errorf("openai returned empty recommendation output%s", reasoningOnlyHint(finishReason, reasoning.String()))
+	}
+	return result, isTruncated(finishReason), finishReason, nil
+}
+
+// openaiStreamChunk is one `data:` frame of a streamed Chat Completions reply.
+type openaiStreamChunk struct {
+	Choices []struct {
+		Delta        openaiChatMessage `json:"delta"`
+		FinishReason string            `json:"finish_reason"`
+	} `json:"choices"`
 }
 
 // openaiChatResponse is the response body for OpenAI Chat Completions API.

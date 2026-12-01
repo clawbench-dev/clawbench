@@ -49,10 +49,13 @@ const result = await invoke('ai.ask', { prompt: '用一句话介绍你自己' })
 
 ```js
 await invoke('file.read', { path: 'README.md' })
+await invoke('file.list', { path: 'src' })
 await invoke('notify.write', { title: '完成', body: '导出好了' })
 ```
 
 清单里没声明的能力会失败（403）。**纯前端应用只能用这个**。
+
+`file.list` 列项目里的一层目录，返回 `{ path, parent, items, total, truncated }`；`items` 的形状和文件管理器一致（`name`、`type: 'dir' | 'file' | 'image'`、`size`、`modified` 等）。默认最多 500 条，`truncated: true` 表示后面还有。
 
 ### `request`：调应用自己的接口
 
@@ -66,7 +69,55 @@ const data = await request('POST', 'api/summarize', { text: '...' })
 
 平台对路径有约束：不能以 `/` 开头、不能有 `..`、不能有 `//`，**百分号编码写成的点段 / 斜杠 / 反斜杠（`%2e`、`%2f`、`%5c`）也一样拒绝**——浏览器地址解析会把它们还原成 `..`，只挡字面写法的检查挡不住。这是为了防止页面借平台的身份去打别的接口。请求体有大小上限（转发 1MB，平台能力接口 4MB），超时 60 秒。
 
-## 4. 错误处理
+## 4. 流式调用
+
+`ai.ask` 支持边生成边显示。`onDelta` 每收到一段文本调用一次，Promise 最后给完整结果：
+
+```js
+const result = await invokeStream('ai.ask', { prompt: '写一段介绍' }, (delta) => {
+  output.textContent += delta
+})
+console.log(result.text, result.truncated)
+```
+
+带后台应用的页面可以从自己的后端流式读（后端用 Go SDK 的 `AskStream` 把平台 SSE 转出来）：
+
+```js
+await requestStream('POST', 'api/ask/stream', { prompt }, (delta) => {
+  output.textContent += delta
+})
+```
+
+流式调用**没有固定总超时**（服务端有自己的预算），要取消就传 `AbortSignal`：
+
+```js
+const controller = new AbortController()
+const promise = invokeStream('ai.ask', { prompt }, onDelta, { signal: controller.signal })
+controller.abort() // 同时中止服务端的模型请求
+```
+
+流开始前被拒绝（prompt 为空、能力没声明）会走普通 HTTP 错误；没配模型、上游失败、超时都会用带 `status` 的错误收尾。
+
+## 5. 宿主环境（主题 / 语言 / 缩放）
+
+iframe 不继承平台的 CSS，但平台会把当前环境推给页面：
+
+```js
+// 同步拿最近一次的值；还没收到时是 null
+const ctx = window.clawbench.getContext()
+
+// 订阅变化；注册时如果已经有值会立刻回调一次
+const off = window.clawbench.onContext((ctx) => {
+  document.documentElement.style.colorScheme = ctx.themeBase // 'dark' | 'light'
+  console.log(ctx.theme, ctx.themeValue, ctx.locale, ctx.uiScale)
+})
+```
+
+- `theme`：解析后的主题 id（如 `gruvbox-dark`）；`themeBase`：`dark` / `light`；`themeValue`：用户原始设置，可能是 `auto`。
+- 平台只在值变化时推，不会重复轰炸。
+- 页面仍然应该用 `@media (prefers-color-scheme: dark)` 做首屏兜底：脚本加载前的那一瞬间还没有 `ctx`。
+
+## 6. 错误处理
 
 失败会抛 `Error`，带两个额外字段：
 
@@ -79,19 +130,19 @@ try {
 }
 ```
 
-## 5. 类型
+## 7. 类型
 
 包里自带 `index.d.ts`，`window.clawbench` 也有全局声明。用 TypeScript 不需要额外配置。
 
-## 6. 样式
+## 8. 样式
 
 平台**不管**应用页面长什么样，也不会把自己的颜色、间距注入进来。这是有意的：应用可以有自己的品牌。
 
 - 用你自己的 CSS。
-- 深色模式自己处理：`@media (prefers-color-scheme: dark)`。
+- 深色模式：用上面的 `onContext` 跟随平台；首屏兜底用 `@media (prefers-color-scheme: dark)`。
 - 不要指望引用平台的 CSS 变量——它们在沙箱里不可用。
 
-## 7. 语音输入（可选）
+## 9. 语音输入（可选）
 
 页面里的输入框要接平台语音，需要额外引一行脚本（它不在 SDK 里，是一个独立的小文件）：
 
@@ -103,7 +154,7 @@ try {
 
 这个文件的用法见示例 [`examples/demo-app-lite`](../../examples/demo-app-lite)。
 
-## 8. 页面地址
+## 10. 页面地址
 
 | 应用类型 | 页面地址 |
 |---|---|

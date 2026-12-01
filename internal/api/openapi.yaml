@@ -386,7 +386,10 @@ paths:
     post:
       tags: [Apps]
       summary: 一次性问答（不建会话）
-      description: 应用问一句、拿回一段话。不写对话历史、不建会话，响应里 sessionCreated 恒为 false。
+      description: >
+        应用问一句、拿回一段话。不写对话历史、不建会话，响应里 sessionCreated 恒为 false。
+        `stream: true` 时改回 `text/event-stream`：先 `start`，再若干 `delta`，
+        最后 `done`（带完整答案与 truncated）或 `error`。
       operationId: appsAsk
       requestBody:
         required: true
@@ -397,9 +400,23 @@ paths:
               properties:
                 prompt:
                   type: string
+                stream:
+                  type: boolean
       responses:
         "200":
-          description: 回答
+          description: 回答；stream=true 时是 text/event-stream
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  text:
+                    type: string
+                  sessionCreated:
+                    type: boolean
+            text/event-stream:
+              schema:
+                type: string
         "400":
           $ref: "#/components/responses/Error"
         "413":
@@ -494,6 +511,7 @@ paths:
       description: >
         纯前端应用没有自己的进程，请求由平台以当前登录用户的身份代发。
         能力名必须在应用清单里声明过，否则 403。
+        `ai.ask` 的 payload 可带 `stream: true`，此时响应是 `text/event-stream`。
       operationId: appsInvoke
       parameters:
         - name: id
@@ -514,7 +532,14 @@ paths:
                   type: object
       responses:
         "200":
-          description: 能力执行结果
+          description: 能力执行结果；ai.ask + stream 时是 text/event-stream
+          content:
+            application/json:
+              schema:
+                type: object
+            text/event-stream:
+              schema:
+                type: string
         "403":
           description: 能力未在清单中声明
 

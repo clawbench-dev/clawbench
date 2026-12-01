@@ -52,7 +52,10 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import type { HostApp } from '@/composables/useHostApps'
 import { hostAppURL, isHostAppOpenable, startHostApp } from '@/composables/useHostApps'
+import { localConfig } from '@/composables/useSettingsConfig'
+import { useUiScale } from '@/composables/useUiScale'
 import { attachVoiceBridge } from '@/utils/voiceBridge'
+import { isDarkTheme } from '@/utils/themeMeta'
 import { ATTACH_DRAG_MIME, attachDragTargets, readAttachDragData } from '@/utils/attachDrag'
 import { QUOTE_DRAG_MIME, readQuoteDragData } from '@/utils/quoteDrag'
 
@@ -72,6 +75,8 @@ import { QUOTE_DRAG_MIME, readQuoteDragData } from '@/utils/quoteDrag'
  *   - **拖拽**：站在 iframe 外面接住拖动，把路径/引用转成聊天区认的格式。
  *     应用内部可以有拖拽，但跨出 iframe 边界必须有外面帮忙。
  *   - **往聊天区塞文字**：由容器转交给 App.vue。
+ *   - **宿主环境**：主题、语言、界面缩放。iframe 是独立文档，不继承主站的
+ *     `data-theme` 和根字号；不主动告诉它，应用界面就会和平台两张皮。
  */
 const props = defineProps<{
   app: HostApp
@@ -86,6 +91,7 @@ const emit = defineEmits<{
 }>()
 
 const { t, locale } = useI18n()
+const uiScale = useUiScale()
 
 const busy = ref(false)
 /** 起停后换 key 强制重建 iframe，否则页面还停在启动前的失败态。 */
@@ -126,13 +132,75 @@ async function onStart(): Promise<void> {
  */
 const HOST_APP_MESSAGE_KEY = '__clawbenchHostApp'
 
+/**
+ * 当前生效的主题 id。
+ *
+ * 不自己调 `resolveThemeId`：`'auto'` 要跟随系统，而系统偏好变化时这里没有
+ * 任何东西会重新计算。`useSettingsConfig` 每次应用主题都会派发
+ * `clawbench-theme-change`（detail 是**解析后**的 id，系统深色切换也会走这条），
+ * 订阅它比在组件里复制一套解析规则可靠。
+ */
+const themeId = ref<string>(
+  typeof document === 'undefined' ? 'light' : document.documentElement.dataset.theme || 'light',
+)
+const themeValue = computed(() => String(localConfig.theme ?? 'auto'))
+
+/** 页面能拿到的宿主环境。字段名就是页面里 `onContext` 收到的键。 */
+interface HostAppContext {
+  /** 解析后的主题 id，如 `gruvbox-dark`。 */
+  theme: string
+  /** 深色还是浅色，页面通常只需要这个。 */
+  themeBase: 'dark' | 'light'
+  /** 用户的原始设置，可能是 `auto`。 */
+  themeValue: string
+  locale: string
+  uiScale: number
+}
+
+const hostAppContext = computed<HostAppContext>(() => ({
+  theme: themeId.value,
+  themeBase: isDarkTheme(themeId.value) ? 'dark' : 'light',
+  themeValue: themeValue.value,
+  locale: locale.value,
+  uiScale: uiScale.value,
+}))
+
+/** 把当前上下文推给页面；iframe 还没加载时什么也不做。 */
+function postContext(): void {
+  const win = frameRef.value?.contentWindow
+  if (!win) return
+  win.postMessage({ [HOST_APP_MESSAGE_KEY]: 'context', context: hostAppContext.value }, '*')
+}
+
+function onThemeChange(ev: Event): void {
+  const detail = (ev as CustomEvent<string>).detail
+  themeId.value = typeof detail === 'string' && detail
+    ? detail
+    : document.documentElement.dataset.theme || 'light'
+}
+
+watch(hostAppContext, () => postContext())
+
 function onWindowMessage(ev: MessageEvent): void {
   if (!frameRef.value || ev.source !== frameRef.value.contentWindow) return
   const data = ev.data as Record<string, unknown> | null
   if (!data) return
   const kind = data[HOST_APP_MESSAGE_KEY]
+  if (kind === 'contextRequest') {
+    postContext()
+    return
+  }
   if (kind === 'request') {
     void handleAppRequest(ev.source as Window, data)
+    return
+  }
+  if (kind === 'stream') {
+    void handleAppStream(ev.source as Window, data)
+    return
+  }
+  if (kind === 'streamCancel') {
+    const id = typeof data.id === 'string' ? data.id : ''
+    if (id) activeStreams.get(id)?.abort()
     return
   }
   if (kind !== 'injectChat') return
@@ -183,6 +251,16 @@ const APP_UPLOAD_MAX_BYTES = 2 << 20
 const APP_REQUEST_METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE']
 
 /**
+ * 流式响应的空闲超时：不是“总共只能跑 120 秒”，而是“120 秒没有任何新帧
+ * 才断开”。长答案可以一直流；卡死的上游不会永远占着这条连接。
+ */
+const STREAM_IDLE_TIMEOUT_MS = 120_000
+/** 单次流式回答的累计文本上限，防止上游失控把主页面内存撑爆。 */
+const STREAM_MAX_TEXT = 256 * 1024
+/** 正在进行的流：id → 取消句柄。页面发 streamCancel 时按 id 找。 */
+const activeStreams = new Map<string, AbortController>()
+
+/**
  * 校验应用要访问的路径。
  *
  * 返回 null 表示拒绝。规则：
@@ -209,30 +287,34 @@ function normalizeAppRequestPath(raw: unknown, kind: HostApp['kind']): string | 
   return path
 }
 
+/** 应用请求里与“怎么发”无关的部分：路径、方法、请求体。 */
+interface PreparedBridgeRequest {
+  id: string
+  path: string
+  method: string
+  body: string | FormData | undefined
+  contentType: string | undefined
+}
+
+/** 准备失败时返回的原因；id 为空表示连回包都不该发（畸形消息）。 */
+interface BridgePrepareError {
+  id: string
+  error: string
+}
+
 /**
- * 替应用页面发一次请求。
- *
- * 应用页面在沙箱里是 opaque origin，自己 fetch 一定是跨站、一定被拦（表现为
- * "Failed to fetch"）。这里用平台自己的同源身份发出去，再把结果原样送回。
- * 应用看不到 cookie，也拿不到登录态，只能拿到这一次请求的响应。
+ * 校验并组装一次应用请求。普通请求与流式请求共用它，避免两边在路径白名单、
+ * 方法白名单、1MB 请求体上限上各写一份、迟早分叉。
  */
-async function handleAppRequest(target: Window, data: Record<string, unknown>): Promise<void> {
+function prepareBridgeRequest(data: Record<string, unknown>): PreparedBridgeRequest | BridgePrepareError {
   const id = typeof data.id === 'string' ? data.id : ''
-  if (!id) return
-  const reply = (payload: Record<string, unknown>): void => {
-    target.postMessage({ [HOST_APP_MESSAGE_KEY]: 'response', id, ...payload }, '*')
-  }
+  if (!id) return { id: '', error: 'missing request id' }
 
   const path = normalizeAppRequestPath(data.path, props.app.kind)
-  if (!path) {
-    reply({ ok: false, status: 0, error: 'invalid request path' })
-    return
-  }
+  if (!path) return { id, error: 'invalid request path' }
+
   const method = typeof data.method === 'string' ? data.method.toUpperCase() : 'GET'
-  if (!APP_REQUEST_METHODS.includes(method)) {
-    reply({ ok: false, status: 0, error: 'invalid request method' })
-    return
-  }
+  if (!APP_REQUEST_METHODS.includes(method)) return { id, error: 'invalid request method' }
 
   // 上传走 multipart：应用把 File/Blob 放进 `file`，父页面负责拼表单。
   // 不把图片转成 base64 塞 JSON——那会膨胀三分之一，还会被 1MB 的桥上限挡住。
@@ -240,12 +322,10 @@ async function handleAppRequest(target: Window, data: Record<string, unknown>): 
   let contentType: string | undefined
   if (data.file instanceof Blob) {
     if (path !== '_upload' || method !== 'POST') {
-      reply({ ok: false, status: 0, error: 'file payloads are only accepted on POST _upload' })
-      return
+      return { id, error: 'file payloads are only accepted on POST _upload' }
     }
     if (data.file.size > APP_UPLOAD_MAX_BYTES) {
-      reply({ ok: false, status: 0, error: 'file is too large' })
-      return
+      return { id, error: 'file is too large' }
     }
     const form = new FormData()
     const filename = typeof data.filename === 'string' && data.filename ? data.filename : 'image'
@@ -256,21 +336,56 @@ async function handleAppRequest(target: Window, data: Record<string, unknown>): 
     try {
       json = JSON.stringify(data.body)
     } catch {
-      reply({ ok: false, status: 0, error: 'request body is not serializable' })
-      return
+      return { id, error: 'request body is not serializable' }
     }
     if (json.length > APP_REQUEST_MAX_BODY) {
-      reply({ ok: false, status: 0, error: 'request body is too large' })
-      return
+      return { id, error: 'request body is too large' }
     }
     body = json
     contentType = 'application/json'
   }
+  return { id, path, method, body, contentType }
+}
+
+function isBridgePrepareError(
+  value: PreparedBridgeRequest | BridgePrepareError,
+): value is BridgePrepareError {
+  return 'error' in value
+}
+
+function appFetchURL(path: string): string {
+  return `/api/apps/${encodeURIComponent(props.app.id)}/${path}`
+}
+
+function postBridge(target: Window, kind: string, payload: Record<string, unknown>): void {
+  target.postMessage({ ...payload, [HOST_APP_MESSAGE_KEY]: kind }, '*')
+}
+
+function isEventStream(contentType: string | null): boolean {
+  return !!contentType && contentType.toLowerCase().startsWith('text/event-stream')
+}
+
+/**
+ * 替应用页面发一次请求。
+ *
+ * 应用页面在沙箱里是 opaque origin，自己 fetch 一定是跨站、一定被拦（表现为
+ * "Failed to fetch"）。这里用平台自己的同源身份发出去，再把结果原样送回。
+ * 应用看不到 cookie，也拿不到登录态，只能拿到这一次请求的响应。
+ */
+async function handleAppRequest(target: Window, data: Record<string, unknown>): Promise<void> {
+  const prepared = prepareBridgeRequest(data)
+  if (isBridgePrepareError(prepared)) {
+    if (prepared.id) {
+      postBridge(target, 'response', { id: prepared.id, ok: false, status: 0, error: prepared.error })
+    }
+    return
+  }
+  const { id, path, method, body, contentType } = prepared
 
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), APP_REQUEST_TIMEOUT_MS)
   try {
-    const resp = await fetch(`/api/apps/${encodeURIComponent(props.app.id)}/${path}`, {
+    const resp = await fetch(appFetchURL(path), {
       method,
       credentials: 'same-origin',
       headers: {
@@ -287,18 +402,213 @@ async function handleAppRequest(target: Window, data: Record<string, unknown>): 
     } catch {
       // 不是 JSON 就原样给回文本（应用自己的后端可能就返回纯文本）。
     }
-    reply({ ok: resp.ok, status: resp.status, body: parsed })
+    postBridge(target, 'response', { id, ok: resp.ok, status: resp.status, body: parsed })
   } catch (err) {
-    reply({ ok: false, status: 0, error: err instanceof Error ? err.message : String(err) })
+    postBridge(target, 'response', {
+      id,
+      ok: false,
+      status: 0,
+      error: err instanceof Error ? err.message : String(err),
+    })
   } finally {
     clearTimeout(timer)
   }
 }
 
-onMounted(() => window.addEventListener('message', onWindowMessage))
+/**
+ * 替应用页面发一次**流式**请求。
+ *
+ * 父页面自己解析 SSE，只把 delta 文本转发给页面：页面不该知道 SSE 的帧格式，
+ * 也不该自己维护“半行”缓冲。done 帧带完整答案，页面可以用它校正中途丢弃的块。
+ *
+ * 帧边界与网络 chunk 边界无关：一个 data 行可能被劈成两个 chunk，一个 chunk
+ * 里也可能有好几个完整帧。所以这里按行缓冲、空行分帧；TextDecoder 必须带
+ * `{stream:true}` 并在结束时 flush，否则中文尾巴会丢。
+ */
+async function handleAppStream(target: Window, data: Record<string, unknown>): Promise<void> {
+  const prepared = prepareBridgeRequest(data)
+  if (isBridgePrepareError(prepared)) {
+    if (prepared.id) {
+      postBridge(target, 'streamEnd', {
+        id: prepared.id,
+        ok: false,
+        status: 0,
+        error: prepared.error,
+      })
+    }
+    return
+  }
+  const { id, path, method, body, contentType } = prepared
+
+  const controller = new AbortController()
+  activeStreams.set(id, controller)
+  let idleTimer: ReturnType<typeof setTimeout> | undefined
+  const armIdleTimer = (): void => {
+    if (idleTimer) clearTimeout(idleTimer)
+    idleTimer = setTimeout(() => controller.abort(), STREAM_IDLE_TIMEOUT_MS)
+  }
+  armIdleTimer()
+
+  let text = ''
+  try {
+    const resp = await fetch(appFetchURL(path), {
+      method,
+      credentials: 'same-origin',
+      headers: {
+        ...(contentType ? { 'Content-Type': contentType } : {}),
+        'X-Locale': locale.value,
+        Accept: 'text/event-stream',
+      },
+      body,
+      signal: controller.signal,
+    })
+
+    // 服务端在流开始前就能拒绝（400/403/409），此时响应是普通 JSON。
+    if (!resp.ok || !isEventStream(resp.headers.get('content-type'))) {
+      const raw = await resp.text()
+      let message = raw
+      try {
+        const parsed = JSON.parse(raw) as { error?: unknown }
+        if (parsed && typeof parsed.error === 'string') message = parsed.error
+      } catch {
+        // 非 JSON 错误体（反代 HTML、空响应）原样带回去。
+      }
+      postBridge(target, 'streamEnd', {
+        id,
+        ok: false,
+        status: resp.status,
+        error: message || `HTTP ${resp.status}`,
+      })
+      return
+    }
+
+    const reader = resp.body?.getReader()
+    if (!reader) throw new Error('response has no body')
+
+    const decoder = new TextDecoder()
+    let buffer = ''
+    let event = ''
+    let payload = ''
+    let finished = false
+
+    const dispatch = (): boolean => {
+      if (!event && !payload) return true
+      const frameEvent = event
+      const frameData = payload
+      event = ''
+      payload = ''
+
+      if (frameEvent === 'delta') {
+        const parsed = JSON.parse(frameData) as { text?: unknown }
+        const delta = typeof parsed.text === 'string' ? parsed.text : ''
+        if (!delta) return true
+        text += delta
+        if (text.length > STREAM_MAX_TEXT) throw new Error('stream text is too large')
+        postBridge(target, 'streamChunk', { id, text: delta })
+        return true
+      }
+      if (frameEvent === 'done') {
+        const parsed = JSON.parse(frameData) as {
+          text?: unknown
+          truncated?: unknown
+          finishReason?: unknown
+        }
+        if (typeof parsed.text === 'string' && parsed.text) text = parsed.text
+        postBridge(target, 'streamEnd', {
+          id,
+          ok: true,
+          status: resp.status,
+          text,
+          truncated: parsed.truncated === true,
+          finishReason: typeof parsed.finishReason === 'string' ? parsed.finishReason : '',
+        })
+        finished = true
+        return false
+      }
+      if (frameEvent === 'error') {
+        const parsed = JSON.parse(frameData) as { error?: unknown; status?: unknown }
+        postBridge(target, 'streamEnd', {
+          id,
+          ok: false,
+          status: typeof parsed.status === 'number' ? parsed.status : 0,
+          error: typeof parsed.error === 'string' ? parsed.error : 'stream failed',
+        })
+        finished = true
+        return false
+      }
+      // start 以及未知事件：忽略。
+      return true
+    }
+
+    const consumeLines = (): void => {
+      let newline = buffer.indexOf('\n')
+      while (newline >= 0) {
+        const line = buffer.slice(0, newline).replace(/\r$/, '')
+        buffer = buffer.slice(newline + 1)
+        if (line === '') {
+          if (!dispatch()) return
+        } else if (line.startsWith('event:')) {
+          event = line.slice('event:'.length).trim()
+        } else if (line.startsWith('data:')) {
+          const chunk = line.slice('data:'.length).trimStart()
+          payload += payload ? `\n${chunk}` : chunk
+        }
+        newline = buffer.indexOf('\n')
+      }
+    }
+
+    for (;;) {
+      const { done, value } = await reader.read()
+      if (done) break
+      armIdleTimer()
+      buffer += decoder.decode(value, { stream: true })
+      consumeLines()
+      if (finished) break
+    }
+
+    if (!finished) {
+      buffer += decoder.decode()
+      // 流结束时最后一帧可能没有换行结尾：补一个，让它走同一套分帧逻辑。
+      if (buffer && !buffer.endsWith('\n')) buffer += '\n'
+      consumeLines()
+      // 没有空行结尾的帧还留在 event/payload 里，最后再收一次。
+      if (!finished && !dispatch()) finished = true
+      if (!finished) {
+        postBridge(target, 'streamEnd', {
+          id,
+          ok: false,
+          status: 0,
+          error: 'stream ended without a final frame',
+        })
+      }
+    }
+  } catch (err) {
+    postBridge(target, 'streamEnd', {
+      id,
+      ok: false,
+      status: 0,
+      error: controller.signal.aborted
+        ? 'stream aborted'
+        : err instanceof Error ? err.message : String(err),
+      aborted: controller.signal.aborted,
+    })
+  } finally {
+    if (idleTimer) clearTimeout(idleTimer)
+    activeStreams.delete(id)
+  }
+}
+
+onMounted(() => {
+  window.addEventListener('message', onWindowMessage)
+  window.addEventListener('clawbench-theme-change', onThemeChange)
+})
 
 onBeforeUnmount(() => {
   window.removeEventListener('message', onWindowMessage)
+  window.removeEventListener('clawbench-theme-change', onThemeChange)
+  // 组件没了，没人收流了：把还在跑的请求一起掐掉，别让它在后台继续烧模型。
+  for (const controller of activeStreams.values()) controller.abort()
+  activeStreams.clear()
 })
 
 /**
@@ -310,8 +620,14 @@ onBeforeUnmount(() => {
 function onFrameLoad(): void {
   detachBridge?.()
   detachBridge = null
+  // 页面被重建了：旧页面收不到任何东西，继续跑只是白烧模型。
+  for (const controller of activeStreams.values()) controller.abort()
+  activeStreams.clear()
   if (frameRef.value) {
     detachBridge = attachVoiceBridge(frameRef.value)
+    // 页面刚加载完就把宿主环境给它；SDK 也会自己发一次 contextRequest，
+    // 两条路互为兜底（脚本可能比 load 晚执行）。
+    postContext()
   }
 }
 

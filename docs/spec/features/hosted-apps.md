@@ -82,6 +82,7 @@ sequenceDiagram
 |---|---|---|
 | `app.self` | 我是谁：当前用户、项目、已开功能 | 是 |
 | `file.read` | 读项目里的文件 | 是（平台代读） |
+| `file.list` | 列项目里的一层目录 | 是（平台代列） |
 | `file.write` | 写自己私有目录里的文件 | 否（没有目录） |
 | `ai.ask` | 问一句 AI，**不建会话、不写对话历史** | 是 |
 | `notify.write` | 写一条通知：进通知中心，界面开着时右下角弹卡片，界面关着时走已配置的 IM 渠道 | 是 |
@@ -160,3 +161,44 @@ await window.clawbench.request(method, path, body)   // 带后台：访问自己
 `sdk/README.md` 还写了发布方式：**SDK 版本永远等于本体版本**，推本体标签 `vX.Y.Z` 时流水线先打 `sdk/go/vX.Y.Z` 再发 npm `@xulongzhe/clawbench-app-sdk@X.Y.Z`，各有一步可单独重跑。因为 Go 子模块标签也以 `v` 开头，所有取版本号的地方都要限定只认本体标签（见 [版本号策略](../infra/versioning.md)），否则构建出来的版本号会变成 `sdk/go/...`。
 
 开发教程（建目录、清单、两个 SDK、打包安装）见 [`docs/app-dev/`](../../app-dev/README.md)。
+
+## 后续补充（2026-12-01）
+
+### 1. `file.list`
+
+页面要“选一个文件夹里的文件”，就得先看见目录里有什么。新增能力 `file.list`，只列**一层**：
+
+- 入参 `{path, limit}`；`path` 相对项目根，空串表示根目录；`limit` 默认 500、最多 1000。
+- 返回 `{path, parent, items, total, truncated}`，`items` 与文件管理器的 `DirEntry` 同形。
+- 截断发生在**排序之后**（目录优先），否则会出现“刷新一次换一批”。
+- 越界符号链接保留 `symlink/broken` 标记，但清空 `target` 绝对路径——页面看得见，但拿不到服务器目录结构。
+- 只走 `/invoke`：带后台应用有自己的进程，能直接读；不新增 `_dir` 端点。
+
+### 2. 宿主环境
+
+iframe 不继承主站 CSS。父页面通过 `__clawbenchHostApp: 'context'` 把 `{theme, themeBase, themeValue, locale, uiScale}` 推给页面，并在主题/语言/缩放变化时重推；页面加载后也可以发 `contextRequest` 主动要一次（脚本可能晚于 load 执行）。SDK 暴露 `getContext()`（同步）与 `onContext(fn)`（注册即回调）。
+
+**不塞进 `app.self`**：那是“应用身份”，而主题/语言/缩放是会变的宿主环境，两个来源会打架。
+
+### 3. 流式 `ai.ask`
+
+`/_ask` 与 `/invoke` 的 `ai.ask` 都接受 `stream: true`，返回 `text/event-stream`：
+
+```
+event: start   data: {"sessionCreated":false}
+event: delta   data: {"text":"增量"}
+event: done    data: {"text":"完整答案","truncated":false,"finishReason":"stop"}
+event: error   data: {"error":"...","status":504}
+```
+
+- `start` 必须首帧，`done` / `error` 互斥且必须末帧。
+- 流开始**之前**的拒绝（prompt 为空、能力没声明）仍是普通 JSON 状态码；没配模型、上游失败、超时只能放进 `error` 帧（此时 HTTP 200 已经发出去了）。
+- 传输走 SSE over POST，不复用平台 WS：两个入口本来就是“一次请求 = 一次能力调用”，鉴权与取消（断开连接）都已就位。
+- 父页面桥负责解析 SSE，只把 `delta` 文本转发给 iframe；`done` 带完整答案。页面不需要理解帧格式。
+- 前端 SDK：`invokeStream(capability, payload, onDelta, {signal})`、`requestStream(method, path, body, onDelta, {signal})`。流式调用没有固定总超时，取消用 `AbortSignal`。
+- Go SDK：`AskStream(ctx, prompt, onDelta)`，忽略 `Client.HTTP` 的总超时。带后台应用的页面走“页面 → 自己的后端 → 平台 `_ask`（令牌）→ SSE 回传”。
+- `stream` 缺省 false，老应用/老 SDK 行为不变。
+
+### 4. 令牌路径的能力校验
+
+`_ask` / `_notify` / `_chat/inject` 之前没有校验清单能力位，与“白名单”的承诺不符。现在**凭令牌调用**时必须声明对应能力（浏览器登录态请求保持原状）；`examples/demo-app` 的清单已补上 `ai.ask` / `notify.write`。

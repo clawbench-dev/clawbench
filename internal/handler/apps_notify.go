@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"clawbench/internal/apphost"
 	"clawbench/internal/middleware"
 	"clawbench/internal/service"
 	"clawbench/internal/store"
@@ -41,6 +42,13 @@ const (
 func ServeAppNotify(w http.ResponseWriter, r *http.Request) {
 	if !requireMethod(w, r, http.MethodPost) {
 		return
+	}
+	// 带后台应用凭令牌调用时必须声明 notify.write。浏览器（登录态）请求不查：
+	// 它可能是平台自己或用户在调，不是“某个应用在用能力”。
+	if id, _, ok := appTokenIdentity(r); ok {
+		if !requireAppCapability(w, id, apphost.CapabilityNotify) {
+			return
+		}
 	}
 
 	var req struct {
