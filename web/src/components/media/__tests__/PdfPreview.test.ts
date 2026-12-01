@@ -299,10 +299,11 @@ describe('PdfPreview', () => {
 // preview must not redraw pages it already shows, must not re-layout on every
 // pinch move, and must not keep every visited page's bitmap alive.
 describe('PdfPreview render budget', () => {
-  type RenderCall = { page: number; canvas: HTMLCanvasElement }
+  type RenderCall = { page: number; canvas: HTMLCanvasElement; transform: number[] }
   let renders: RenderCall[]
   let ioCallback: ((entries: Array<{ target: Element; isIntersecting: boolean }>) => void) | null
   let rafQueue: FrameRequestCallback[]
+  let rejectDetail = false
   const contexts = new WeakMap<HTMLCanvasElement, any>()
 
   function contextFor(canvas: HTMLCanvasElement) {
@@ -318,6 +319,7 @@ describe('PdfPreview render budget', () => {
     renders = []
     ioCallback = null
     rafQueue = []
+    rejectDetail = false
     globalThis.IntersectionObserver = class {
       constructor(cb: any) { ioCallback = cb }
       observe() {}
@@ -340,12 +342,13 @@ describe('PdfPreview render budget', () => {
     for (const cb of queue) cb(0)
   }
 
-  async function mountDoc(numPages: number) {
+  async function mountDoc(numPages: number, size = 100, viewportWidth = 0, viewportHeight = 0) {
     const page = (n: number) => ({
-      getViewport: vi.fn(({ scale }: { scale: number }) => ({ width: 100 * scale, height: 100 * scale })),
-      render: vi.fn(({ canvasContext }: any) => {
-        renders.push({ page: n, canvas: canvasContext.canvas })
-        return { promise: Promise.resolve(), cancel: vi.fn() }
+      getViewport: vi.fn(({ scale }: { scale: number }) => ({ width: size * scale, height: size * scale })),
+      render: vi.fn(({ canvasContext, transform }: any) => {
+        renders.push({ page: n, canvas: canvasContext.canvas, transform })
+        const fail = rejectDetail && transform[4] < 0
+        return { promise: fail ? Promise.reject(new Error('Detail render failed')) : Promise.resolve(), cancel: vi.fn() }
       }),
       getTextContent: vi.fn(async () => ({ items: [] })),
       streamTextContent: vi.fn(async () => ({ items: [] })),
@@ -362,6 +365,10 @@ describe('PdfPreview render budget', () => {
       props: { file: { name: 'doc.pdf', path: 'doc.pdf' } },
       global: { stubs, plugins: [i18n] },
       attachTo: document.body,
+    })
+    Object.defineProperties(wrapper.find('.pdf-pages-scroll').element, {
+      clientWidth: { value: viewportWidth },
+      clientHeight: { value: viewportHeight },
     })
     await flushPromises()
     return wrapper
@@ -401,8 +408,8 @@ describe('PdfPreview render budget', () => {
     const wrapper = await mountDoc(3)
     const scroller = wrapper.find('.pdf-pages-scroll').element
     const inner = wrapper.find('.pdf-pages-inner').element as HTMLElement
-    const canvas = wrapper.find('[data-page="1"] canvas').element as HTMLCanvasElement
-    const widthBefore = canvas.style.width
+    const page = wrapper.find('[data-page="1"]').element as HTMLElement
+    const widthBefore = page.style.width
     const before = renders.length
 
     touch(scroller, 'touchstart', [[100, 100], [200, 100]])
@@ -415,7 +422,7 @@ describe('PdfPreview render budget', () => {
 
     // Mid-gesture: only the transform changes. No canvas resize, no render.
     expect(inner.style.transform).toBe('translate(0px, 0px) scale(2)')
-    expect(canvas.style.width).toBe(widthBefore)
+    expect(page.style.width).toBe(widthBefore)
     expect(renders.length).toBe(before)
 
     touch(scroller, 'touchend', [])
@@ -423,7 +430,7 @@ describe('PdfPreview render budget', () => {
     expect(inner.style.transform).toBe('')
     expect(inner.style.willChange).toBe('')
     // Committed: fit-to-width in jsdom is the 0.25 floor, doubled by the pinch.
-    expect(canvas.style.width).toBe('50px')
+    expect(page.style.width).toBe('50px')
 
     // One settled re-render of the stale pages after the gesture.
     await settle()
@@ -467,7 +474,64 @@ describe('PdfPreview render budget', () => {
     // keeps its CSS size, so the layout does not move.
     expect(canvases[0].width).toBeGreaterThan(0)
     expect(canvases[13].width).toBe(0)
-    expect(canvases[13].style.width).toBe('25px')
+    expect(canvases[13].parentElement?.style.width).toBe('25px')
     wrapper.unmount()
+  })
+
+  it('draws and replaces a bounded full-DPR detail after horizontal panning', async () => {
+    vi.spyOn(window, 'devicePixelRatio', 'get').mockReturnValue(3.5)
+    vi.stubGlobal('matchMedia', () => ({ matches: true }))
+    try {
+      const wrapper = await mountDoc(1, 700, 360, 550)
+      const scroller = wrapper.find('.pdf-pages-scroll').element
+      const page = wrapper.find('[data-page="1"]').element as HTMLElement
+      let left = -400
+      vi.spyOn(page, 'getBoundingClientRect').mockImplementation(
+        () => new DOMRect(left, -500, parseFloat(page.style.width), parseFloat(page.style.height)),
+      )
+
+      ioCallback!([{ target: page, isIntersecting: true }])
+      await settle()
+      expect(wrapper.find('.pdf-detail-layer canvas').exists()).toBe(false)
+
+      touch(scroller, 'touchstart', [[130, 200], [230, 200]])
+      touch(scroller, 'touchmove', [[-320, 200], [680, 200]])
+      touch(scroller, 'touchend', [])
+      await settle()
+      const detail = wrapper.find<HTMLCanvasElement>('.pdf-detail-layer canvas').element
+      const base = renders.findLast((render) => render.transform[4] === 0)!
+      expect(base.transform[0]).toBeLessThan(1)
+      expect(contextFor(base.canvas).setTransform).not.toHaveBeenCalled()
+      expect(renders.find((render) => render.canvas === detail)?.transform[0]).toBe(3.5)
+      expect(detail.width * detail.height).toBeLessThanOrEqual(5_242_880)
+
+      left -= 20
+      scroller.dispatchEvent(new Event('scroll'))
+      await settle()
+      expect(wrapper.find('.pdf-detail-layer canvas').element).toBe(detail)
+
+      left -= 850
+      rejectDetail = true
+      scroller.dispatchEvent(new Event('scroll'))
+      await settle()
+      expect(wrapper.find('.pdf-detail-layer canvas').element).toBe(detail)
+      expect(detail.width).toBeGreaterThan(0)
+
+      rejectDetail = false
+      scroller.dispatchEvent(new Event('scroll'))
+      await settle()
+      const next = wrapper.find<HTMLCanvasElement>('.pdf-detail-layer canvas').element
+      expect(next).not.toBe(detail)
+      expect(parseFloat(next.style.left)).toBeGreaterThan(1000)
+      expect(detail.width).toBe(0)
+
+      left -= 4000
+      ioCallback!([{ target: page, isIntersecting: false }])
+      await settle()
+      expect(wrapper.find('.pdf-detail-layer canvas').exists()).toBe(false)
+      wrapper.unmount()
+    } finally {
+      vi.unstubAllGlobals()
+    }
   })
 })

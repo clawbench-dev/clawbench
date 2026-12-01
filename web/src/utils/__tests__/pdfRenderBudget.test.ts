@@ -2,8 +2,11 @@ import { describe, expect, it } from 'vitest'
 import {
   MAX_CANVAS_PIXELS_TOUCH,
   canvasOutputScale,
+  containsPdfRegion,
+  paddedPdfRegion,
   pickPagesToRelease,
   pinchPreviewTransform,
+  visiblePdfRegion,
 } from '../pdfRenderBudget'
 
 describe('canvasOutputScale', () => {
@@ -25,6 +28,23 @@ describe('canvasOutputScale', () => {
   it('falls back to 1 for a missing pixel ratio and tolerates empty pages', () => {
     expect(canvasOutputScale(100, 100, 0, MAX_CANVAS_PIXELS_TOUCH)).toBe(1)
     expect(canvasOutputScale(0, 0, 2, MAX_CANVAS_PIXELS_TOUCH)).toBe(2)
+  })
+
+  it('limits the backing-store edge even for a thin page under the pixel budget', () => {
+    expect(canvasOutputScale(500, 10_000, 1, MAX_CANVAS_PIXELS_TOUCH)).toBe(0.4096)
+  })
+})
+
+describe('PDF detail regions', () => {
+  it('clips both axes in page coordinates and leaves enough room for a small pan at full DPR', () => {
+    const page = { left: -1100, top: -400, right: 1900, bottom: 3800 }
+    const view = { left: 0, top: 0, right: 360, bottom: 700 }
+    const visible = visiblePdfRegion(page, view)!
+    expect(visible).toEqual({ left: 1100, top: 400, right: 1460, bottom: 1100 })
+    const padded = paddedPdfRegion(visible, 3000, 4200, 3.5, MAX_CANVAS_PIXELS_TOUCH)
+    expect(canvasOutputScale(padded.right - padded.left, padded.bottom - padded.top, 3.5, MAX_CANVAS_PIXELS_TOUCH)).toBe(3.5)
+    expect(containsPdfRegion(padded, { ...visible, right: visible.right + 20 })).toBe(true)
+    expect(visiblePdfRegion(page, { ...view, left: 2100, right: 2400 })).toBeNull()
   })
 })
 

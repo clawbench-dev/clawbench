@@ -16,6 +16,7 @@ export const MAX_CANVAS_PIXELS_TOUCH = 5242880
 
 /** Canvas pixel cap per page elsewhere (pdf.js viewer default, 32 MP). */
 export const MAX_CANVAS_PIXELS = 2 ** 25
+export const MAX_CANVAS_EDGE = 4096
 
 /**
  * Backing-store scale for a page drawn at `width` x `height` CSS pixels.
@@ -27,8 +28,49 @@ export const MAX_CANVAS_PIXELS = 2 ** 25
 export function canvasOutputScale(width: number, height: number, dpr: number, maxPixels: number): number {
   const ratio = dpr > 0 ? dpr : 1
   const area = width * height
-  if (!(area > 0) || area * ratio * ratio <= maxPixels) return ratio
-  return Math.sqrt(maxPixels / area)
+  if (!(area > 0)) return ratio
+  return Math.min(ratio, Math.sqrt(maxPixels / area), MAX_CANVAS_EDGE / Math.max(width, height))
+}
+
+export interface PdfRegion {
+  left: number
+  top: number
+  right: number
+  bottom: number
+}
+
+export function visiblePdfRegion(page: PdfRegion, view: PdfRegion): PdfRegion | null {
+  const left = Math.max(0, Math.floor(view.left - page.left))
+  const top = Math.max(0, Math.floor(view.top - page.top))
+  const right = Math.min(page.right - page.left, Math.ceil(view.right - page.left))
+  const bottom = Math.min(page.bottom - page.top, Math.ceil(view.bottom - page.top))
+  return right > left && bottom > top ? { left, top, right, bottom } : null
+}
+
+export function containsPdfRegion(outer: PdfRegion, inner: PdfRegion): boolean {
+  return outer.left <= inner.left && outer.top <= inner.top &&
+    outer.right >= inner.right && outer.bottom >= inner.bottom
+}
+
+/** Leave room to pan and reduce the padding first if it would cost sharpness. */
+export function paddedPdfRegion(
+  visible: PdfRegion, width: number, height: number, dpr: number, maxPixels: number,
+): PdfRegion {
+  const viewWidth = visible.right - visible.left
+  const viewHeight = visible.bottom - visible.top
+  const growth = Math.min(
+    1.4,
+    Math.sqrt(maxPixels / (viewWidth * viewHeight)) / dpr,
+    MAX_CANVAS_EDGE / (Math.max(viewWidth, viewHeight) * dpr),
+  )
+  const padX = Math.max(0, Math.floor(viewWidth * (growth - 1) / 2))
+  const padY = Math.max(0, Math.floor(viewHeight * (growth - 1) / 2))
+  return {
+    left: Math.max(0, visible.left - padX),
+    top: Math.max(0, visible.top - padY),
+    right: Math.min(width, visible.right + padX),
+    bottom: Math.min(height, visible.bottom + padY),
+  }
 }
 
 /**
