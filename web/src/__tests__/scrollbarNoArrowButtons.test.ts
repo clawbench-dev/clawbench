@@ -311,7 +311,7 @@ describe('the width is uniform and has no token', () => {
     }
   })
 
-  it('the only webkit scrollbar widths in the sources are the shared pair', () => {
+  it('the only webkit scrollbar widths in the sources are the shared set', () => {
     // Any width outside the shared sheet means the copies are back. `display:
     // none` rules (hidden scrollbars) are not widths and are fine. The
     // lookbehind keeps `scrollbar-width` (the Firefox property) from matching
@@ -329,10 +329,28 @@ describe('the width is uniform and has no token', () => {
         widths.push([rel, m[1].trim()])
       }
     }
-    // Desktop base + coarse-pointer override, both in the shared sheet.
+    // Desktop base + coarse-pointer override + the floating-popup thin bar,
+    // all in the shared sheet. The popup width is a token so every popup
+    // surface (menus, dropdowns, dialog bodies) stays the same thickness.
     expect(widths, 'only the shared sheet may declare the webkit scrollbar width').toEqual([
       [SHARED, '10px'],
       [SHARED, '4px'],
+      [SHARED, 'var(--scrollbar-popup-width, 4px)'],
     ])
+  })
+
+  it('the floating-popup thin bar has exactly one token and one rule', () => {
+    // The popup bar must come from ONE token declared ONCE in variables.css
+    // and consumed ONCE in the shared sheet. A second copy of the width in a
+    // component is exactly how the popups would drift apart again.
+    const vars = stripComments(readWebFile('css/variables.css'))
+    expect(vars.match(/--scrollbar-popup-width:/g) || []).toHaveLength(1)
+    const shared = stripComments(readWebFile(SHARED))
+    expect(shared.match(/--scrollbar-popup-width/g) || []).toHaveLength(2) // width + height
+    expect(shared).toContain('--scrollbar-popup-width, 4px')
+    // Every popup shell the token covers, and no per-component width rule.
+    for (const shell of ['.popup-menu', '.app-menu', '.context-menu', '.toolbar-dropdown', '.modal-body', '.bs-body', '.dlg-msg']) {
+      expect(shared, `the popup rule must cover ${shell}`).toContain(`${shell}::-webkit-scrollbar`)
+    }
   })
 })

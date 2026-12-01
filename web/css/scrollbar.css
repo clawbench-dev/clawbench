@@ -20,9 +20,11 @@
      --scrollbar-thumb   thumb fill
      --scrollbar-track   track fill (defaults to transparent)
 
-   TWO WIDTHS, by input device (not by host or viewport):
+   THREE WIDTHS:
      - touch / pen (`pointer: coarse`)  → 4px, the original mobile width
      - mouse / trackpad (`pointer: fine`) → 10px, easier to grab on desktop
+     - floating popups → 4px, one token (`--scrollbar-popup-width`), see the
+       popup rule below
    `(pointer: coarse)` is the discriminator because it is the only one that
    travels with the stylesheet: the OpenAPI iframe and the file:// export carry
    no host information and no reliable viewport width, but the media feature is
@@ -50,6 +52,38 @@
         width: 4px;
         height: 4px;
     }
+}
+
+/* ── Floating popups paint the THIN bar ────────────────────────────────────
+   Menus, dropdowns and dialog bodies sit on top of content, so their gutter
+   is overlay chrome rather than borrowed layout width — a 10px slab there
+   reads as chunky. They all take the thin bar from ONE token
+   (`--scrollbar-popup-width` in css/variables.css) so every popup surface
+   stays the same thickness; the fallback keeps standalone documents (which
+   never see the app's :root) resolving, exactly like the colour tokens above.
+
+   Scope is the popup SHELL plus everything inside it, because the actual
+   scrollport is sometimes the shell itself (PopupMenu writes inline
+   overflow-y) and sometimes an inner list (`.app-menu-scroll`, `.fp-list`,
+   …) — enumerating inner classes would drift as pickers are added. Shells:
+     .popup-menu      every teleported menu/picker (ActionBar "more",
+                      quick-send, MenuSelect, `#` completion, …)
+     .app-menu        the header's project / files / branch dropdowns
+     .context-menu    right-click menus
+     .toolbar-dropdown  floating dropdowns in toolbars (file-manager sort)
+     .modal-body / .bs-body  dialog and bottom-sheet bodies (their inner
+                      scroll areas are descendants)
+     .dlg-msg         the confirm dialog's long-message area
+   Side drawers and dock panels are NOT popups and keep the regular bar. */
+.popup-menu::-webkit-scrollbar, .popup-menu ::-webkit-scrollbar,
+.app-menu::-webkit-scrollbar, .app-menu ::-webkit-scrollbar,
+.context-menu::-webkit-scrollbar, .context-menu ::-webkit-scrollbar,
+.toolbar-dropdown::-webkit-scrollbar, .toolbar-dropdown ::-webkit-scrollbar,
+.modal-body::-webkit-scrollbar, .modal-body ::-webkit-scrollbar,
+.bs-body::-webkit-scrollbar, .bs-body ::-webkit-scrollbar,
+.dlg-msg::-webkit-scrollbar, .dlg-msg ::-webkit-scrollbar {
+    width: var(--scrollbar-popup-width, 4px);
+    height: var(--scrollbar-popup-width, 4px);
 }
 ::-webkit-scrollbar-track {
     background: var(--scrollbar-track, transparent);
