@@ -402,6 +402,138 @@ describe('exportMarkdownToHtml', () => {
     expect(result.html).toContain('.share-toc-item:hover')
   })
 
+  it('adds a search box above the TOC list (mirrors TocPanel)', async () => {
+    const result = await exportMarkdownToHtml(opts({ content: '# Intro\n\n## Setup' }))
+    expect(result.html).toContain('id="share-toc-search"')
+    expect(result.html).toContain('placeholder="Search headings"')
+    // The list lives in its own scroll container so the search box stays put
+    // while long outlines scroll.
+    expect(result.html).toContain('id="share-toc-list"')
+    // Empty state for a query that matches nothing.
+    expect(result.html).toContain('id="share-toc-empty"')
+    expect(result.html).toContain('No matching headings')
+    // Filtering is case-insensitive substring matching on the row text, and
+    // hides rows via a class — .share-toc-item is display:block, which
+    // outranks the UA [hidden] rule.
+    expect(result.html).toContain(`var query = (search.value || '').toLowerCase().trim();`)
+    expect(result.html).toContain(`text.indexOf(query) === -1`)
+    expect(result.html).toContain('.share-toc-item.is-hidden { display: none !important; }')
+    // Same trap for the clear button: it is inline-flex, so [hidden] needs an
+    // explicit rule or the × shows on an empty query.
+    expect(result.html).toContain('.share-toc-search-clear[hidden] { display: none; }')
+    // ↑/↓ wrap around the visible rows; Enter jumps to the highlighted one.
+    expect(result.html).toContain(`(navIndex + 1) % visible.length`)
+    expect(result.html).toContain(`(navIndex - 1 + visible.length) % visible.length`)
+    expect(result.html).toContain(`if (target) target.click();`)
+    // IME composition must not be committed as a jump.
+    expect(result.html).toContain('if (e.isComposing) return;')
+  })
+
+  it('localizes the TOC search and empty-state labels for zh', async () => {
+    const result = await exportMarkdownToHtml(opts({ content: '# A', locale: 'zh' }))
+    expect(result.html).toContain('placeholder="搜索目录"')
+    expect(result.html).toContain('没有匹配的标题')
+    expect(result.html).toContain('拖动调整目录宽度')
+  })
+
+  it('docks the TOC left/right from the topbar, defaulting to the right', async () => {
+    const result = await exportMarkdownToHtml(opts({ content: '# T' }))
+    // Default stays right so existing exports look unchanged.
+    expect(result.html).toContain('data-toc-side="right"')
+    expect(result.html).toContain('id="toc-side-toggle"')
+    // Reversing the body row moves the rail (and its border) to the left edge.
+    expect(result.html).toContain('.share-body[data-toc-side="left"] { flex-direction: row-reverse; }')
+    expect(result.html).toContain('.share-body[data-toc-side="left"] .share-toc {')
+    expect(result.html).toContain('border-right: 1px solid var(--border-color')
+    // The choice is remembered (guarded — file:// can block localStorage).
+    expect(result.html).toContain(`body.setAttribute('data-toc-side', left ? 'left' : 'right')`)
+    expect(result.html).toContain(`writeStore(STORE_SIDE, next);`)
+    expect(result.html).toContain('try { return window.localStorage.getItem(key); } catch (e) { return null; }')
+  })
+
+  it('resizes the TOC rail by dragging, clamped to 200–400dp', async () => {
+    const result = await exportMarkdownToHtml(opts({ content: '# T' }))
+    expect(result.html).toContain('id="share-toc-divider"')
+    expect(result.html).toContain('role="separator"')
+    // The shared chrome measures in --dp; the export never defined it, so
+    // every calc(N * var(--dp)) was invalid and the rail fell back to auto
+    // width (the "fixed 240dp" never held). It must be defined now.
+    expect(result.html).toContain(':root { --dp: calc(1rem / 15); }')
+    // Width is driven by a CSS variable instead of the fixed 240dp of the
+    // shared stylesheet.
+    expect(result.html).toContain('--share-toc-width: calc(240 * var(--dp))')
+    expect(result.html).toContain('flex: 0 0 var(--share-toc-width)')
+    expect(result.html).toContain('min-width: calc(200 * var(--dp))')
+    expect(result.html).toContain('max-width: calc(400 * var(--dp))')
+    // Drag direction follows the dock side: the divider is always on the
+    // content-side edge, so left-docked widens with +delta and right-docked
+    // with -delta.
+    expect(result.html).toContain(`body.getAttribute('data-toc-side') === 'left' ? startWidth + delta : startWidth - delta`)
+    expect(result.html).toContain(`writeStore(STORE_WIDTH, String(Math.round(appliedWidth)));`)
+    // Narrow viewports keep the current behaviour: rail collapsed, divider
+    // gone (it would be a dead 1px strip next to the revealed rail).
+    expect(result.html).toContain('.share-toc-divider { display: none; }')
+  })
+
+  it('emits syntactically valid interaction JS (string-built, so typos would ship)', async () => {
+    const result = await exportMarkdownToHtml(opts({ content: '# T\n\n## S' }))
+    const script = result.html.match(/<script>([\s\S]*?)<\/script>/)
+    expect(script, 'exported document must carry its interaction script').not.toBeNull()
+    // Constructing the function parses (but does not run) the script — the
+    // only way a template-literal typo in the TOC/搜索 handlers surfaces here.
+    expect(() => new Function(script![1])).not.toThrow()
+  })
+
+  it('runs the exported TOC script: filter, side toggle and drag are wired', async () => {
+    const result = await exportMarkdownToHtml(opts({ content: '# Intro\n\n## Setup\n\n### Deep' }))
+    const parsed = new DOMParser().parseFromString(result.html, 'text/html')
+    const script = parsed.querySelector('script')?.textContent ?? ''
+    document.body.innerHTML = parsed.body.innerHTML
+
+    // jsdom has no scrollIntoView; the script calls it on jumps.
+    const hadScrollIntoView = 'scrollIntoView' in Element.prototype
+    const originalScroll = Element.prototype.scrollIntoView
+    Element.prototype.scrollIntoView = vi.fn() as never
+    try {
+      new Function(script)()
+
+      // Search: case-insensitive substring filter hides non-matching rows.
+      const search = document.getElementById('share-toc-search') as HTMLInputElement
+      search.value = 'SETUP'
+      search.dispatchEvent(new Event('input', { bubbles: true }))
+      const visible = Array.from(document.querySelectorAll('.share-toc-item'))
+        .filter(el => !el.classList.contains('is-hidden'))
+        .map(el => el.textContent)
+      expect(visible).toEqual(['Setup'])
+
+      // Whitespace-only query must not show the clear button (and must not filter).
+      search.value = '   '
+      search.dispatchEvent(new Event('input', { bubbles: true }))
+      expect(document.getElementById('share-toc-search-clear')!.hidden).toBe(true)
+      expect(document.querySelectorAll('.share-toc-item.is-hidden')).toHaveLength(0)
+
+      // Side toggle flips the dock and persists the choice.
+      localStorage.clear()
+      ;(document.getElementById('toc-side-toggle') as HTMLButtonElement).click()
+      expect(document.querySelector('.share-body')!.getAttribute('data-toc-side')).toBe('left')
+      expect(localStorage.getItem('clawbench-export-toc-side')).toBe('left')
+
+      // Dragging the divider writes the clamped width variable + persists it.
+      const divider = document.getElementById('share-toc-divider')!
+      divider.dispatchEvent(new MouseEvent('pointerdown', { clientX: 300, button: 0, bubbles: true }))
+      divider.dispatchEvent(new MouseEvent('pointermove', { clientX: 100, bubbles: true }))
+      divider.dispatchEvent(new MouseEvent('pointerup', { clientX: 100, bubbles: true }))
+      // jsdom reports a 0px rail, so the clamp floor (200) is what lands.
+      expect((document.querySelector('.share-body') as HTMLElement).style.getPropertyValue('--share-toc-width')).toBe('200px')
+      expect(localStorage.getItem('clawbench-export-toc-width')).toBe('200')
+    } finally {
+      if (hadScrollIntoView) Element.prototype.scrollIntoView = originalScroll
+      else delete (Element.prototype as Partial<Element>).scrollIntoView
+      document.body.innerHTML = ''
+      localStorage.clear()
+    }
+  })
+
   it('flips the topbar TOC toggle state on click (open ⇄ collapsed)', async () => {
     const result = await exportMarkdownToHtml(opts({ content: '# T' }))
     // Toggling updates the body attribute that hides/shows the rail.
