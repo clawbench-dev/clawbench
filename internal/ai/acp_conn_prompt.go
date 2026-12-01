@@ -57,6 +57,7 @@ func (c *ACPConn) Prompt(ctx context.Context, prompt []acp.ContentBlock, streamC
 	// THIS turn only, since it becomes the replay baseline when the turn
 	// completes (see ACPConn.turnRequestIDs).
 	c.resetTurnRequestIDs()
+	c.resetThinkingCloseState()
 
 	c.mu.Lock()
 	client := c.client

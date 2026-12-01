@@ -365,6 +365,11 @@ type SessionExecutor struct {
 	// the ticker in RunWithChannel), so it needs no lock of its own.
 	coalescer *streamCoalescer
 
+	// connKey is the session id the stream_seq numbers are keyed by (set at
+	// construction; timelineSID() needs the executor to be complete, so it is
+	// cached rather than recomputed per event).
+	connKey string
+
 	// steerSplit records that this turn's reply was split at a mid-turn
 	// injection. The injection could only have been made from this session's own
 	// UI, so the user is provably looking at it: Finalize must re-anchor
@@ -410,7 +415,16 @@ func NewSessionExecutor(ctx context.Context, cfg RunConfig) *SessionExecutor {
 	// The coalescer forwards merged deltas through the real WS fan-out. Injected
 	// as a callback so the coalescer stays free of executor state and can be
 	// unit-tested on its own.
-	e.coalescer = &streamCoalescer{emit: e.emitStreamEvent}
+	// Coalesced deltas go through the delivery-aware sink when the WS layer is
+	// activated: a frame whose subscriber queue was full is then resent in place
+	// instead of vanishing ("a few list items are missing"). Without activation
+	// the plain emit path is used, exactly as before.
+	e.coalescer = &streamCoalescer{emit: e.emitStreamEvent, sessionID: e.timelineSID(), deliver: e.deliverCoalesced}
+	// Every event this executor forwards carries the timeline's stream_seq, so
+	// that a stretch of content that never reached the client (a full channel on
+	// the ACP notification goroutine, a WebSocket queue that was full) is
+	// detectable instead of silently absent from the reply.
+	e.connKey = e.timelineSID()
 	// Resolve the streaming row ONCE when the caller did not supply one. The
 	// production caller (run_turn.go) always passes the placeholder id it just
 	// created, because content writes must target THAT row even when several
@@ -444,6 +458,32 @@ func (e *SessionExecutor) timelineSID() string {
 // transport are separable (and so emit never re-enters the coalescer).
 func (e *SessionExecutor) emitStreamEvent(event ai.StreamEvent) {
 	ws.EmitToSession(e.timelineSID(), event)
+}
+
+// deliverCoalesced hands one flushed batch to the WS delivery layer.
+//
+// Returns the number of frames the client did not receive. Only the frame-level
+// queue is involved here: the batch has already been numbered at creation, so a
+// resend carries the same numbers and the client sees a continuous stream.
+// Without an activated delivery layer this is a no-op and emitStreamEvent (the
+// coalescer's own emit) does the fan-out.
+func (e *SessionExecutor) deliverCoalesced(sessionID string, events []ai.StreamEvent) int {
+	if !ai.SessionHasSubscriber(sessionID) {
+		// Nobody subscribed: the client loads history when it subscribes, so this
+		// is not a loss a user ever saw.
+		for _, ev := range events {
+			_ = ai.DeliverSessionEvent(sessionID, ev)
+		}
+		return 0
+	}
+	for _, ev := range events {
+		if !ai.DeliverSessionEvent(sessionID, ev) {
+			// No delivery layer wired (tests): fall back to the plain fan-out,
+			// which is what the coalescer's own emit did.
+			e.emitStreamEvent(ev)
+		}
+	}
+	return 0
 }
 
 // flushCoalesced pushes any buffered delta to WS clients immediately.
@@ -845,6 +885,12 @@ func (e *SessionExecutor) handleNonTerminalEvent(event ai.StreamEvent) {
 // flush window via persistContextStateToPending — see handleNonTerminalEvent.
 func (e *SessionExecutor) forwardEvent(event ai.StreamEvent) {
 	forwardEvent := event
+	if forwardEvent.StreamSeq == 0 {
+		// Numbered here when the backend did not (the built-in agent, CLI
+		// parsers): a numbered stretch after an unnumbered one is what lets the
+		// delivery layer, and the client, tell that something is missing.
+		ai.NumberStreamEventForSession(&forwardEvent, e.connKey)
+	}
 	if (event.Type == eventTypeToolUse || event.Type == eventTypeToolResult) && event.Tool != nil {
 		meta := ai.ExtractToolCallMeta(event)
 		forwardEvent.ToolMeta = &meta

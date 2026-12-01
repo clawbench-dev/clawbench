@@ -747,6 +747,12 @@ type StreamEvent struct {
 	// 0 means "not stamped" (e.g. session-level events with no owning row), and
 	// the frontend then falls back to single-stream resolution.
 	StreamingMessageID int64 `json:"streaming_message_id,omitempty"`
+	// StreamSeq is this event's place in its session's stream, stamped once when
+	// the event is CREATED (see stream_seq.go). The delivery layer uses it to
+	// notice a missing stretch of a reply and resend it, and ships it to the
+	// client so a gap is visible instead of silently rendered as "that text
+	// never existed". Zero when the producer does not number its events.
+	StreamSeq int64 `json:"stream_seq,omitempty"`
 }
 
 // StreamStartData carries the streaming message DB id for the stream_start event.

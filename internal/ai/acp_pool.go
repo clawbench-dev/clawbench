@@ -1215,6 +1215,10 @@ type ACPConn struct {
 	// completed before it.
 	adoptedTurnRequestID string
 
+	// thinkingClose remembers which parents have already had their reasoning
+	// announced as done this turn (see completeThinking in stream_seq.go).
+	thinkingClose thinkingCloseState
+
 	// compactReported is set once this connection has emitted its
 	// compact_detected signal for the current compaction. CodeBuddy stamps the
 	// compaction flag onto EVERY session update emitted while it compacts, so

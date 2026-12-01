@@ -1,5 +1,6 @@
 import { onUnmounted, watch, type Ref } from 'vue'
 import { appLog, diagLog } from '@/utils/appLog'
+import { isStreamSeqGap } from '@/utils/chatStreamSeq'
 import { StreamFrameScheduler } from '@/utils/streamFrameScheduler'
 import { useGlobalEvents } from './useGlobalEvents'
 import { gt } from '@/composables/useLocale'
@@ -542,6 +543,22 @@ export function useChatStream(options: UseChatStreamOptions) {
   /** Foreign session ids already reported — see handleChatStreamEvent. */
   const foreignSessionsSeen = new Set<string>()
 
+  /** Last stream_seq seen per session (see the gap check in handleChatStreamEvent). */
+  const sessionSeq = new Map<string, number>()
+  let streamGapReloadAt = 0
+  const STREAM_GAP_RELOAD_COOLDOWN_MS = 3000
+
+  /** Fetch history once per burst after a detected hole in the stream. */
+  function noteStreamGap(sessionId: string) {
+    const now = Date.now()
+    if (now - streamGapReloadAt < STREAM_GAP_RELOAD_COOLDOWN_MS) return
+    streamGapReloadAt = now
+    appLog.w(TAG, `stream gap detected (session ${sessionId}) — reloading history to recover the missing stretch`)
+    Promise.resolve()
+      .then(() => onLoadHistory())
+      .catch(() => { /* the re-render from DB is best-effort */ })
+  }
+
   // Content events that arrived before their placeholder existed.
   //
   // `content` / `thinking` / tool events carry no message id, so the only way to
@@ -685,6 +702,18 @@ export function useChatStream(options: UseChatStreamOptions) {
     // not the payload, so every event type carries it uniformly.
     const streamMsgId = csData.message_id || undefined
     const sessionChanged = () => currentSessionId.value !== sessionId
+
+    // A stretch of this stream never arrived. The server numbers every event of
+    // a session and resends what a queue refused, so a hole that still reaches
+    // here means the live path cannot hand over the rest: fetch history, which
+    // holds the authoritative text, instead of leaving the reply looking
+    // complete with its middle missing (the "a few list items are gone" report).
+    // Debounced: one hole usually means the whole tail is missing, and every
+    // event after it would read as another hole.
+    if (isStreamSeqGap(sessionSeq.get(sessionId), csData.stream_seq)) {
+      noteStreamGap(sessionId)
+    }
+    if (csData.stream_seq) sessionSeq.set(sessionId, csData.stream_seq)
 
     // Any event for OUR session proves the subscription is alive — including one
     // we end up discarding (e.g. a tool event for a placeholder that is gone).
