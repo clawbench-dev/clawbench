@@ -3,6 +3,7 @@
 package cli
 
 import (
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -11,14 +12,16 @@ import (
 
 func TestDecideServiceInstall_Refusals(t *testing.T) {
 	cases := []struct {
-		name      string
-		exe       string
-		stable    string
-		container bool
-		managed   bool
-		wantOK    bool
-		wantIn    string
-		wantExe   string
+		name       string
+		exe        string
+		versioned  bool
+		stableCopy string
+		container  bool
+		managed    bool
+		wantOK     bool
+		wantIn     string
+		wantExe    string
+		wantNoteIn string
 	}{
 		{
 			name:      "container is refused even with systemd present",
@@ -33,46 +36,33 @@ func TestDecideServiceInstall_Refusals(t *testing.T) {
 			wantIn:  "客户端托管",
 		},
 		{
-			// The regression this whole check exists for: an npm install's
-			// directory carries the version and is replaced on upgrade, so a
-			// unit pinned to it dies at the first upgrade.
-			name:   "npm versioned path is refused",
-			exe:    "/home/u/.local/share/clawbench/npm/lib/node_modules/@xulongzhe/clawbench-linux-x64/bin/clawbench",
-			wantIn: "带版本号",
-		},
-		{
-			name:   "node_modules anywhere is refused",
-			exe:    "/srv/app/node_modules/clawbench/bin/clawbench",
-			wantIn: "带版本号",
-		},
-		{
-			name:    "stable binary path is accepted",
+			name:    "stable binary path is accepted as-is",
 			exe:     "/usr/local/bin/clawbench",
 			wantOK:  true,
 			wantExe: "/usr/local/bin/clawbench",
 		},
 		{
-			// The npm layout the unit must be pinned to: the real binary is
-			// versioned, but the shim on PATH is not, and npm rewrites the shim
-			// on upgrade — so the service follows upgrades instead of breaking.
-			name:    "versioned binary with a stable PATH entry pins the entry",
-			exe:     "/home/u/.local/share/clawbench/npm/lib/node_modules/@xulongzhe/clawbench-linux-x64/bin/clawbench",
-			stable:  "/usr/local/bin/clawbench",
-			wantOK:  true,
-			wantExe: "/usr/local/bin/clawbench",
+			// The regression this whole check exists for: an npm install's
+			// directory is replaced on upgrade, so the unit must not pin it —
+			// the binary is copied to a fixed location instead.
+			name:       "versioned binary is pinned to the stable copy",
+			exe:        "/home/u/.local/share/clawbench/npm/lib/node_modules/@xulongzhe/clawbench-linux-x64/bin/clawbench",
+			versioned:  true,
+			stableCopy: "/home/u/.clawbench-bin/clawbench",
+			wantOK:     true,
+			wantExe:    "/home/u/.clawbench-bin/clawbench",
+			wantNoteIn: "升级",
 		},
 		{
-			// A "stable" entry that is itself versioned is no better than the
-			// binary path; the upgrade would break it the same way.
-			name:   "versioned PATH entry does not count as stable",
-			exe:    "/home/u/.local/share/clawbench/npm/lib/node_modules/@xulongzhe/clawbench-linux-x64/bin/clawbench",
-			stable: "/srv/node_modules/clawbench/bin/clawbench",
-			wantIn: "带版本号",
+			name:      "versioned binary without a HOME is refused",
+			exe:       "/home/u/.local/share/clawbench/npm/lib/node_modules/@xulongzhe/clawbench-linux-x64/bin/clawbench",
+			versioned: true,
+			wantIn:    "HOME",
 		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			gotExe, out := decideServiceInstall(tc.exe, tc.stable, tc.container, tc.managed)
+			gotExe, out := decideServiceInstall(tc.exe, tc.versioned, tc.stableCopy, tc.container, tc.managed)
 			if out.ok != tc.wantOK {
 				t.Fatalf("ok = %v, want %v (reason: %s)", out.ok, tc.wantOK, out.reason)
 			}
@@ -82,12 +72,15 @@ func TestDecideServiceInstall_Refusals(t *testing.T) {
 			if tc.wantIn != "" && !strings.Contains(out.reason, tc.wantIn) {
 				t.Errorf("reason %q does not mention %q", out.reason, tc.wantIn)
 			}
+			if tc.wantNoteIn != "" && !strings.Contains(out.note, tc.wantNoteIn) {
+				t.Errorf("note %q does not mention %q", out.note, tc.wantNoteIn)
+			}
 		})
 	}
 }
 
 func TestDecideServiceInstall_EmptyExe(t *testing.T) {
-	_, out := decideServiceInstall("", "", false, false)
+	_, out := decideServiceInstall("", false, "", false, false)
 	if out.ok {
 		t.Fatal("empty executable path must be refused")
 	}
@@ -102,15 +95,16 @@ func TestDecideServiceInstall_EmptyExe(t *testing.T) {
 // ---------- buildUnitFile ----------
 
 // The unit must run the binary directly. If ExecStart ever becomes a shell
-// wrapper, the server stops being the unit's MainPID, IsRunningUnderSupervisor
-// goes false, and a restart launches a sentinel that fights systemd for the
-// data-directory lock.
+// wrapper — or the npm launcher, which starts the server as a child — the
+// server stops being the unit's MainPID, IsRunningUnderSupervisor goes false,
+// and a restart launches a sentinel that fights systemd for the data-directory
+// lock.
 func TestBuildUnitFile_ExecStartRunsBinaryDirectly(t *testing.T) {
 	unit := buildUnitFile("/usr/local/bin/clawbench", "/home/u/.clawbench", "u", "/home/u")
 	if !strings.Contains(unit, "ExecStart=/usr/local/bin/clawbench --data-dir /home/u/.clawbench") {
 		t.Fatalf("ExecStart missing or not direct:\n%s", unit)
 	}
-	for _, bad := range []string{"bash -c", "sh -c", "node ", "/bin/sh"} {
+	for _, bad := range []string{"bash -c", "sh -c", "node ", ".js", "/bin/sh"} {
 		if strings.Contains(unit, bad) {
 			t.Errorf("ExecStart must not go through %q:\n%s", bad, unit)
 		}
@@ -195,11 +189,30 @@ func TestIsVersionedInstallPath(t *testing.T) {
 		"/usr/local/bin/clawbench",
 		"/home/u/clawbench",
 		"/opt/clawbench/clawbench",
+		"/home/u/.clawbench-bin/clawbench",
 	}
 	for _, p := range no {
 		if isVersionedInstallPath(p) {
 			t.Errorf("%q should NOT be treated as a versioned install path", p)
 		}
+	}
+}
+
+// The pinned copy must live outside the data directory: `--data-dir` governs
+// ~/.clawbench, and a binary dropped in there would be treated as data and
+// wiped by an experiment.
+func TestServicePinnedBinary_OutsideDataDir(t *testing.T) {
+	home := "/home/u"
+	got := servicePinnedBinary(home)
+	want := "/home/u/.clawbench-bin/clawbench"
+	if got != want {
+		t.Fatalf("pinned binary = %q, want %q", got, want)
+	}
+	if strings.HasPrefix(got, filepath.Join(home, ".clawbench")+string(filepath.Separator)) {
+		t.Errorf("pinned binary %q must not sit inside the data directory", got)
+	}
+	if isVersionedInstallPath(got) {
+		t.Errorf("pinned binary %q must not look versioned", got)
 	}
 }
 

@@ -18,7 +18,7 @@ import (
 // The few OS calls this command depends on are indirected here so the
 // install/uninstall/status flows can be exercised without root, without a real
 // systemd and without touching /etc. Same idea as runCommand and
-// findStableEntry below.
+// pinServiceBinary below.
 var (
 	geteuid                  = os.Geteuid
 	executablePath           = os.Executable
@@ -75,6 +75,9 @@ const serviceUnitName = "clawbench.service"
 type serviceOutcome struct {
 	ok     bool
 	reason string
+	// note is a non-fatal remark printed after a successful install (e.g. the
+	// stable entry is a launcher that systemd cannot supervise directly).
+	note string
 }
 
 // decideServiceInstall reports whether this install can be registered as a
@@ -84,18 +87,24 @@ type serviceOutcome struct {
 // tell the user/system scopes apart, and it probes both before writing
 // anything. This function answers the one question that depends on the paths.
 //
-// The unit must pin a path that SURVIVES an upgrade. An npm install keeps the
-// real binary under a version-numbered directory that is replaced wholesale on
-// upgrade, so pinning that path kills the service at the first upgrade. The npm
-// global prefix does have a stable entry point on PATH (a shim that resolves
-// the current package and execs it), and that entry point is what gets pinned:
-// it is a fixed location whose contents npm rewrites on upgrade, so the running
-// service picks up the new version on its next restart.
+// ExecStart must be the REAL server binary. The server decides whether it is
+// supervised by checking that it IS the unit's MainPID (settings.go
+// IsRunningUnderSupervisor). Pinning the npm launcher (`<prefix>/bin/clawbench`,
+// a node script that spawns the platform binary as a CHILD, detached) breaks
+// that: systemd's MainPID is node, the server is not, and every path that
+// restarts by "exec self / spawn a replacement" launches a second server that
+// then fights systemd for the data-directory lock.
 //
-// The extra process layer a shim adds does not matter here — systemd tracks the
-// unit's MainPID, and the server's own "am I supervised?" check only asks
-// whether this process is that MainPID.
-func decideServiceInstall(exePath, stableEntry string, isContainer, managed bool) (string, serviceOutcome) {
+// The real binary still has to survive an upgrade. npm installs each version
+// into its own directory inside node_modules and deletes the old one on
+// upgrade, so the path is only safe once it is COPIED out to a fixed location
+// (stableCopy). On the next install the copy is refreshed from the new version.
+//
+//	exePath      real server binary; the npm launcher is resolved away by
+//	             resolveRealExecutable
+//	isVersioned  exePath lives inside node_modules
+//	stableCopy   fixed destination, only considered when isVersioned
+func decideServiceInstall(exePath string, isVersioned bool, stableCopy string, isContainer, managed bool) (string, serviceOutcome) {
 	if isContainer {
 		return "", serviceOutcome{reason: "当前在容器里运行，服务的启停由容器来管（docker --restart / k8s），不需要也不应该再装一层 systemd。"}
 	}
@@ -105,31 +114,50 @@ func decideServiceInstall(exePath, stableEntry string, isContainer, managed bool
 	if exePath == "" {
 		return "", serviceOutcome{reason: "解析不到当前二进制的路径，无法写服务文件。"}
 	}
-	// A stable entry point wins even when the binary itself lives in a
-	// versioned directory: the entry point is the path that stays put.
-	if stableEntry != "" && !isVersionedInstallPath(stableEntry) {
-		return stableEntry, serviceOutcome{ok: true}
-	}
-	if isVersionedInstallPath(exePath) {
-		return "", serviceOutcome{reason: fmt.Sprintf(
-			"当前是从 npm 装的，二进制在带版本号的目录里，而 PATH 上找不到 clawbench 这个固定入口：\n  %s\n升级一次这个目录就变了，服务会起不来。\n请先用 `npm -g` 安装（或把 clawbench 放进 PATH），再执行本命令；也可以用 --binary 指定一个固定路径。", exePath)}
+	if isVersioned {
+		if stableCopy == "" {
+			return "", serviceOutcome{reason: fmt.Sprintf(
+				"读不到 HOME，无法给 npm 装的二进制选一个固定的存放位置：\n  %s", exePath)}
+		}
+		return stableCopy, serviceOutcome{ok: true, note: fmt.Sprintf(
+			"当前是从 npm 装的，二进制在会被升级覆盖的目录里：\n  %s\n已改成一个固定位置，服务从这里启动：\n  %s\n升级后重新执行一次 clawbench service install 即可换成新版本。", exePath, stableCopy)}
 	}
 	return exePath, serviceOutcome{ok: true}
 }
 
-// isVersionedInstallPath reports whether path looks like an npm package
-// directory, where the real binary sits under a directory that carries the
-// version and is replaced wholesale on upgrade.
-func isVersionedInstallPath(path string) bool {
-	norm := filepath.ToSlash(path)
-	if strings.Contains(norm, "node_modules/") {
-		return true
+// servicePinnedDir is where an npm-installed binary is copied to before being
+// pinned into the unit: $HOME/.clawbench-bin, deliberately OUTSIDE the data
+// directory (~/.clawbench) so it is never mistaken for data and never touched
+// by `--data-dir` experiments. A fixed path with no version in it.
+func servicePinnedDir(home string) string {
+	return filepath.Join(home, ".clawbench-bin")
+}
+
+func servicePinnedBinary(home string) string {
+	return filepath.Join(servicePinnedDir(home), "clawbench")
+}
+
+// pinServiceBinary is a seam: replaceable in tests, it lands in an unwritable
+// /usr/local/bin when run for real.
+var pinServiceBinary = func(src, dest string) error {
+	if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
+		return err
 	}
-	// npm 前缀布局：<prefix>/lib/node_modules/@scope/pkg/bin/clawbench
-	if strings.Contains(norm, "/lib/node_modules/") {
-		return true
+	data, err := os.ReadFile(src)
+	if err != nil {
+		return err
 	}
-	return false
+	tmp := dest + ".tmp"
+	// WriteFile only applies the mode when it CREATES the file; a leftover
+	// .tmp from an interrupted run keeps its old bits, so the Chmod is needed.
+	if err := os.WriteFile(tmp, data, 0o755); err != nil {
+		return err
+	}
+	if err := os.Chmod(tmp, 0o755); err != nil { //nolint:gosec // G302: an executable binary, not a secret
+		_ = os.Remove(tmp)
+		return err
+	}
+	return os.Rename(tmp, dest)
 }
 
 // buildUnitFile renders the systemd unit for this installation.
@@ -212,21 +240,34 @@ func systemdQuote(s string) string {
 
 // --- systemctl plumbing -----------------------------------------------------
 
-// findStableEntry looks for the `clawbench` command on PATH: the npm global
-// prefix installs a shim there whose location is fixed even though the package
-// it points at is versioned. Returns "" when there is none.
+// resolveRealExecutable answers "which file on disk is the server binary that
+// is running right now", even when started through the npm launcher.
 //
-// A PATH entry may be relative, and systemd resolves ExecStart against its own
-// idea of the filesystem, so the absolute form is what gets pinned.
-var findStableEntry = func() string {
-	p, err := exec.LookPath("clawbench")
-	if err != nil {
-		return ""
+// The npm shim spawns the platform binary as a child, so os.Executable only
+// sees node. The child inherits the shim's environment, and the launcher passes
+// CLAWBENCH_BINARY_PATH plus the resolved platform bin directory down whenever
+// it is not already set, so the server can read its own path back off the
+// environment. CLAWBENCH_BINARY_PATH wins because an explicit override is what
+// the launcher itself would have run.
+//
+// A path taken from the environment is only trusted if it is an executable
+// file; anything else falls back to os.Executable, so a stale variable in some
+// shell cannot make the unit pin a path that does not exist.
+func resolveRealExecutable() (string, error) {
+	for _, key := range []string{"CLAWBENCH_BINARY_PATH", "CLAWBENCH_PLATFORM_BIN_DIR"} {
+		v := os.Getenv(key)
+		if v == "" {
+			continue
+		}
+		candidate := v
+		if key == "CLAWBENCH_PLATFORM_BIN_DIR" {
+			candidate = filepath.Join(v, "clawbench")
+		}
+		if info, err := os.Stat(candidate); err == nil && !info.IsDir() && info.Mode()&0o111 != 0 {
+			return candidate, nil
+		}
 	}
-	if abs, absErr := filepath.Abs(p); absErr == nil {
-		return abs
-	}
-	return p
+	return executablePath()
 }
 
 // runCommand is the single shell-out point, so tests can stub it.
@@ -254,10 +295,16 @@ func hasSystemd(system bool) bool {
 // --binary that would not survive an upgrade.
 //
 // --binary overrides the path pinned into the unit. Ordinary installs do not
-// need it: the `clawbench` entry on PATH is already a stable location. It is
-// the escape hatch for a binary that was put somewhere deliberately outside
-// PATH.
-func resolveServiceBinary(args []string) (exe, stableEntry string, code int) {
+// need it: the running binary (or the npm binary it was launched from, see
+// resolveRealExecutable) is already known. It is the escape hatch for a binary
+// that was put somewhere deliberately outside PATH.
+//
+// It returns three things:
+//
+//	exe          the real server binary (the refusal message quotes it)
+//	pinTarget    the path written into ExecStart when it is not versioned
+//	isVersioned  pinTarget lives inside node_modules and needs a stable copy
+func resolveServiceBinary(args []string) (exe, pinTarget string, isVersioned bool, code int) {
 	overrideBin := ""
 	for i := range args {
 		if (args[i] == "--binary" || args[i] == "-b") && i+1 < len(args) {
@@ -266,36 +313,44 @@ func resolveServiceBinary(args []string) (exe, stableEntry string, code int) {
 			overrideBin = strings.TrimPrefix(args[i], "--binary=")
 		}
 	}
-	exe, err := executablePath()
+	exe, err := resolveRealExecutable()
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "读不到当前程序路径: %v\n", err)
-		return "", "", 1
+		return "", "", false, 1
 	}
-	// The pin target: an explicit --binary, else the fixed entry point on PATH.
 	if overrideBin == "" {
-		return exe, findStableEntry(), 0
+		return exe, exe, isVersionedInstallPath(exe), 0
 	}
 	abs, absErr := filepath.Abs(overrideBin)
 	if absErr != nil {
 		fmt.Fprintf(os.Stderr, "--binary 路径无效: %v\n", absErr)
-		return "", "", 1
+		return "", "", false, 1
 	}
 	info, statErr := os.Stat(abs)
 	if statErr != nil {
 		fmt.Fprintf(os.Stderr, "--binary 指向的文件不存在: %v\n", statErr)
-		return "", "", 1
+		return "", "", false, 1
 	}
 	if info.Mode()&0o111 == 0 {
 		fmt.Fprintf(os.Stderr, "--binary 指向的文件没有执行权限: %s\n  chmod +x %s\n", abs, abs)
-		return "", "", 1
+		return "", "", false, 1
 	}
-	if isVersionedInstallPath(abs) {
-		fmt.Fprintln(os.Stderr, "--binary 指向的是 npm 的版本目录，升级后会失效。")
-		fmt.Fprintln(os.Stderr, "不指定 --binary 时会自动改用 PATH 上那个固定入口；")
-		fmt.Fprintf(os.Stderr, "或者换成一个固定路径：sudo cp %s /usr/local/bin/clawbench\n", abs)
-		return "", "", 1
+	return exe, abs, isVersionedInstallPath(abs), 0
+}
+
+// isVersionedInstallPath reports whether path looks like an npm package
+// directory, where the real binary sits under a directory that carries the
+// version and is replaced wholesale on upgrade.
+func isVersionedInstallPath(path string) bool {
+	norm := filepath.ToSlash(path)
+	if strings.Contains(norm, "node_modules/") {
+		return true
 	}
-	return exe, abs, 0
+	// npm 前缀布局：<prefix>/lib/node_modules/@scope/pkg/bin/clawbench
+	if strings.Contains(norm, "/lib/node_modules/") {
+		return true
+	}
+	return false
 }
 
 // pickServiceScope probes both systemd scopes and decides which one to install
@@ -350,7 +405,7 @@ func resolveServiceIdentity(system bool) (home, user string, code int) {
 }
 
 func runServiceInstall(args []string) int {
-	exe, stableEntry, code := resolveServiceBinary(args)
+	exe, _, versioned, code := resolveServiceBinary(args)
 	if code != 0 {
 		return code
 	}
@@ -361,7 +416,12 @@ func runServiceInstall(args []string) int {
 	}
 	isRoot := geteuid() == 0
 
-	exeResolved, outcome := decideServiceInstall(exe, stableEntry, isContainer(), model.ManagedByEmbedder)
+	stableCopy := ""
+	if versioned {
+		home, _ := userHomeDir()
+		stableCopy = servicePinnedBinary(home)
+	}
+	exeResolved, outcome := decideServiceInstall(exe, versioned, stableCopy, isContainer(), model.ManagedByEmbedder)
 	if !outcome.ok {
 		fmt.Fprintln(os.Stderr, "无法注册为服务：")
 		fmt.Fprintln(os.Stderr, outcome.reason)
@@ -385,28 +445,23 @@ func runServiceInstall(args []string) int {
 	unit := buildUnitFile(exeResolved, dataDir, user, home)
 	unitPath := filepath.Join(unitDir, serviceUnitName)
 
-	fmt.Println("即将写入服务文件：")
-	fmt.Println("  " + unitPath)
-	fmt.Println()
-	fmt.Println(unit)
-
+	printUnitPreview(unitPath, outcome.note, unit)
 	if !promptBool("继续吗", true) {
 		fmt.Println("已取消。")
 		return 1
 	}
 
-	if err := writeUnitFile(unitPath, unit); err != nil {
-		if system && os.IsPermission(err) {
-			// Not root: we cannot write /etc and we cannot ask for a sudo
-			// password (no controlling terminal). Hand the two steps over
-			// instead of failing with a bare permission error.
-			fmt.Fprintln(os.Stderr, "没有写 /etc/systemd/system 的权限。请用 sudo 执行下面两条命令完成注册：")
-			fmt.Fprintln(os.Stderr)
-			fmt.Fprintf(os.Stderr, "  sudo tee %s >/dev/null <<'EOF'\n%sEOF\n\n", unitPath, unit)
-			fmt.Fprintf(os.Stderr, "  sudo systemctl daemon-reload && sudo systemctl enable --now %s\n", serviceUnitName)
+	if versioned {
+		// Copy the running version out to the fixed path BEFORE the unit
+		// points at it: a unit that names a file which does not exist fails
+		// with status=203/EXEC and crash-loops for ten minutes.
+		if err := pinServiceBinary(exe, exeResolved); err != nil {
+			fmt.Fprintf(os.Stderr, "把二进制复制到 %s 失败: %v\n", exeResolved, err)
 			return 1
 		}
-		fmt.Fprintf(os.Stderr, "写服务文件失败: %v\n", err)
+	}
+
+	if !commitUnitFile(unitPath, unit, system) {
 		return 1
 	}
 
@@ -414,8 +469,52 @@ func runServiceInstall(args []string) int {
 		return code
 	}
 
+	printInstallSummary(system, versioned)
+	return 0
+}
+
+// printUnitPreview shows the unit that is about to be written, and the note
+// explaining a non-obvious choice (the npm copy), before asking to continue.
+func printUnitPreview(unitPath, note, unit string) {
+	fmt.Println("即将写入服务文件：")
+	fmt.Println("  " + unitPath)
+	if note != "" {
+		fmt.Println()
+		fmt.Println(note)
+	}
+	fmt.Println()
+	fmt.Println(unit)
+}
+
+// commitUnitFile writes the unit, or — for a system-scope install without
+// root — prints the two sudo commands the user has to run themselves.
+// Returns false when nothing usable was written.
+func commitUnitFile(unitPath, unit string, system bool) bool {
+	err := writeUnitFile(unitPath, unit)
+	if err == nil {
+		return true
+	}
+	if system && os.IsPermission(err) {
+		// Not root: we cannot write /etc and we cannot ask for a sudo
+		// password (no controlling terminal). Hand the two steps over
+		// instead of failing with a bare permission error.
+		fmt.Fprintln(os.Stderr, "没有写 /etc/systemd/system 的权限。请用 sudo 执行下面两条命令完成注册：")
+		fmt.Fprintln(os.Stderr)
+		fmt.Fprintf(os.Stderr, "  sudo tee %s >/dev/null <<'EOF'\n%sEOF\n\n", unitPath, unit)
+		fmt.Fprintf(os.Stderr, "  sudo systemctl daemon-reload && sudo systemctl enable --now %s\n", serviceUnitName)
+		return false
+	}
+	fmt.Fprintf(os.Stderr, "写服务文件失败: %v\n", err)
+	return false
+}
+
+func printInstallSummary(system, versioned bool) {
 	fmt.Println()
 	fmt.Println("已注册。查看状态：clawbench service status")
+	if versioned {
+		fmt.Println()
+		fmt.Println("注意：升级 ClawBench 后，再执行一次 clawbench service install，服务才会用上新版本。")
+	}
 	if !system {
 		fmt.Println()
 		fmt.Println("提示：用户级服务跟随登录，注销后就停了。想让它没登录时也跑，执行一次：")
@@ -423,7 +522,6 @@ func runServiceInstall(args []string) int {
 	}
 	fmt.Println()
 	fmt.Println("注意：当前这个手动启动的进程还占着数据目录和端口，请把它停掉，systemd 才能接管。")
-	return 0
 }
 
 // enableServiceUnit runs the two systemctl steps, or hands them to the user
