@@ -93,3 +93,14 @@ func ACPConnIsCompletedTurnRequestID(conn *ACPConn, rid string) bool {
 	}
 	return conn.isCompletedTurnRequestID(rid)
 }
+
+// ACPConnIsCurrentTurnRequestID reports whether rid has already been observed
+// during the CURRENT turn. A backend's replay hook must return false for such
+// an id: it is this turn's own output, however much it looks like the previous
+// turn's (see isCurrentTurnRequestID).
+func ACPConnIsCurrentTurnRequestID(conn *ACPConn, rid string) bool {
+	if conn == nil {
+		return false
+	}
+	return conn.isCurrentTurnRequestID(rid)
+}

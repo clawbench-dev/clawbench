@@ -27,6 +27,17 @@ import (
 // atomic operations (SetToolInFlight, TouchSessionUpdate), or dedicated locks
 // (metaMu, ClawBenchACPClient.mu).
 func mapACPSessionUpdate(update acp.SessionUpdate, ch chan<- StreamEvent, ctx context.Context, conn *ACPConn, deb *toolCallDebouncer) { //nolint:gocognit,gocyclo,revive,unparam // ACP protocol has many event types, each branch is simple; ctx position follows ACP SDK convention; ctx reserved for future use
+	mapACPSessionUpdateTo(update, ch, func(ev StreamEvent) { emitStreamEvent(ch, "acp", ev) }, ctx, conn, deb)
+}
+
+// mapACPSessionUpdateTo is mapACPSessionUpdate with an explicit destination.
+//
+// The live path passes the session's event pump here (see acp_pump.go). That is
+// what makes a burst harmless: the pump queues in memory and drains in order, so
+// no content delta is dropped, and the DB copy (written by the same consumer)
+// stays complete. Everything else — tests, replay parsing — keeps the plain
+// channel through mapACPSessionUpdate.
+func mapACPSessionUpdateTo(update acp.SessionUpdate, ch chan<- StreamEvent, emit func(StreamEvent), ctx context.Context, conn *ACPConn, deb *toolCallDebouncer) { //nolint:gocognit,gocyclo,revive,unparam
 	// Extract backendID once for all downstream ACP event mapping.
 	// conn.agent.Backend provides the backend identifier (e.g. "kimi", "claude").
 	backendID := ""
@@ -40,7 +51,7 @@ func mapACPSessionUpdate(update acp.SessionUpdate, ch chan<- StreamEvent, ctx co
 	// WebSocket (the executor's forward gate, the thinking-delta batch, the
 	// coalescer), and stamping later would only record the order those routes
 	// happened to reach the wire in. See stream_seq.go.
-	mux := eventMux{ch: ch, conn: conn}
+	mux := eventMux{conn: conn, emit: emit}
 	send := mux.send
 
 	// OpenCode v2 runs sub-agents in child sessions and projects the child's
@@ -1387,27 +1398,24 @@ func forwardACPEvent(ch chan<- StreamEvent, event StreamEvent) {
 // emit sites: they all call send, which numbers the event for the connection
 // and then hands it to the same non-blocking channel path as before.
 type eventMux struct {
-	ch   chan<- StreamEvent
 	conn *ACPConn
+	// emit is the destination. It is the stream channel for the plain path, and
+	// the session's event pump when one is installed (see acp_pump.go): the
+	// pump is what keeps a burst from dropping content, which used to leave the
+	// same hole in the DB and on screen.
+	emit func(StreamEvent)
 }
 
 // send numbers the event and forwards it.
 func (m eventMux) send(ev StreamEvent) {
-	muxSend(m.ch, m.conn, ev)
-}
-
-// sendRelayed is for events that travel over the session ROUTE (the WebSocket
-// hub is reached directly, not through this channel). They still get a number,
-// so the client's ordering never sees an unnumbered event between two numbered
-// ones.
-func (m eventMux) sendRelayed(ev StreamEvent) {
 	if m.conn != nil {
 		NumberStreamEventForSession(&ev, m.conn.clawbenchSID)
 	}
-	forwardACPEvent(m.ch, ev)
+	m.emit(ev)
 }
 
-// muxSend stamps the stream sequence (when a connection is known) and emits.
+// muxSend stamps the stream sequence (when a connection is known) and emits to
+// the plain channel path.
 func muxSend(ch chan<- StreamEvent, conn *ACPConn, ev StreamEvent) {
 	if conn != nil {
 		NumberStreamEventForSession(&ev, conn.clawbenchSID)

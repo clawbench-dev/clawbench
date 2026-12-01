@@ -36,8 +36,12 @@ type pendingPermission struct {
 // all sessions on a connection. It uses sessionRoutes to demultiplex
 // SessionUpdate notifications to the correct StreamEvent channel.
 type ClawBenchACPClient struct {
-	mu                  sync.Mutex
-	sessionRoutes       map[string]chan<- StreamEvent // acpSessionID → streamCh
+	mu            sync.Mutex
+	sessionRoutes map[string]chan<- StreamEvent // acpSessionID → streamCh
+	// pumps holds each live route's event pump (see acp_pump.go). It is what
+	// keeps a burst of ACP frames from overflowing the stream channel: the
+	// notification goroutine enqueues, one goroutine drains in order.
+	pumps               map[string]*sessionPump
 	backgroundWork      map[string]*promptBackgroundWork
 	expectTaskFollowup  bool
 	trackFiniteCommands bool                          // enabled by the native Antigravity handshake
@@ -125,6 +129,7 @@ func NewClawBenchACPClient() *ClawBenchACPClient {
 	return &ClawBenchACPClient{
 		backgroundWork:      make(map[string]*promptBackgroundWork),
 		sessionRoutes:       make(map[string]chan<- StreamEvent),
+		pumps:               make(map[string]*sessionPump),
 		pendingPermission:   make(map[string]*pendingPermission),
 		pendingElicitations: make(map[string]*pendingElicitation),
 		debouncers:          make(map[string]*toolCallDebouncer),
@@ -166,6 +171,28 @@ func (c *ClawBenchACPClient) RegisterSession(acpSessionID string, ch chan<- Stre
 		deliverBackgroundTurnEnd(turn, "")
 	}
 	c.sessionRoutes[acpSessionID] = ch
+	// The event pump sits between the ACP notification goroutine and the turn's
+	// channel: the notification goroutine only enqueues (never blocks, never
+	// drops), one goroutine drains in order. Without it a burst of content
+	// deltas overflows the 512-slot channel and the tail of the reply is lost —
+	// from the screen AND from the DB, which is written by the same consumer.
+	pump := newEventPump(ch)
+	// Low-frequency events (compaction signals, plugin hooks, config selects)
+	// still write a channel; this relay feeds them into the same pump so they
+	// cannot overtake queued content.
+	relay := make(chan StreamEvent, streamChanSize)
+	done := make(chan struct{})
+	go func() {
+		for {
+			select {
+			case ev := <-relay:
+				pump.push(ev)
+			case <-done:
+				return
+			}
+		}
+	}()
+	c.pumps[acpSessionID] = &sessionPump{pump: pump, relay: relay, done: done}
 	work := newPromptBackgroundWork()
 	work.expectFollowup = c.expectTaskFollowup
 	if c.trackFiniteCommands {
@@ -173,7 +200,7 @@ func (c *ClawBenchACPClient) RegisterSession(acpSessionID string, ch chan<- Stre
 	}
 	c.backgroundWork[acpSessionID] = work
 	c.activeSessionID = acpSessionID
-	c.debouncers[acpSessionID] = newToolCallDebouncer(ch, c.connRef)
+	c.debouncers[acpSessionID] = newToolCallDebouncerWithSink(ch, pump.push, c.connRef)
 	// Reset the tool-input cache for this session at the start of each turn: a
 	// tool_call always precedes its permission request within the same turn, so
 	// stale entries from earlier turns are dead weight on a long-lived
@@ -199,16 +226,38 @@ func (c *ClawBenchACPClient) RegisterSession(acpSessionID string, ch chan<- Stre
 // cleaned up automatically when the agent connection dies (RequestPermission's
 // ctx is the SDK inboundCtx, which is cancelled on connection shutdown).
 func (c *ClawBenchACPClient) UnregisterSession(acpSessionID string) {
+	// The pump is drained OUTSIDE the client lock: draining can wait for the
+	// consumer, and holding c.mu through that would block every other session's
+	// SessionUpdate on the same connection.
+	var sp *sessionPump
 	c.mu.Lock()
-	defer c.mu.Unlock()
 	// An adopted turn (agent-initiated, see acp_background_turn.go) never went
 	// through Prompt, so the Prompt that owns this call must not take its route
 	// away. The consumer releases it when the turn ends.
 	if _, adopted := c.backgroundTurns[acpSessionID]; adopted {
+		c.mu.Unlock()
 		return
 	}
 	delete(c.sessionRoutes, acpSessionID)
 	delete(c.backgroundWork, acpSessionID)
+	if p, ok := c.pumps[acpSessionID]; ok {
+		sp = p
+		delete(c.pumps, acpSessionID)
+	}
+	c.mu.Unlock()
+
+	if sp != nil {
+		// Drain what is queued, then stop. This waits for the turn's consumer:
+		// the channel is closed right after this returns, and a frame still in
+		// the queue would hit that closed channel and be lost — the very
+		// tail-of-reply loss the pump exists to prevent.
+		sp.pump.close()
+		// relay is NOT closed: a frame already past the route lookup may still
+		// write it. Its goroutine exits on done, and the buffer is far larger
+		// than the handful of low-frequency events a turn produces.
+		close(sp.done)
+	}
+	c.mu.Lock()
 	if c.connRef != nil {
 		c.connRef.backgroundTasksRunning.Store(false)
 	}
@@ -224,6 +273,7 @@ func (c *ClawBenchACPClient) UnregisterSession(acpSessionID string) {
 		deb.flushAll()
 		delete(c.debouncers, acpSessionID)
 	}
+	c.mu.Unlock()
 }
 
 // GetCommands returns the cached available commands from the last session/new.
@@ -462,7 +512,17 @@ func (c *ClawBenchACPClient) SessionUpdate(ctx context.Context, n acp.SessionNot
 	// historical inputs.
 	c.cacheToolInput(n.SessionId, n.Update)
 
-	mapACPSessionUpdate(n.Update, ch, ctx, c.connRef, deb)
+	var relay chan<- StreamEvent
+	var emit func(StreamEvent)
+	if sp, ok := c.pumps[string(n.SessionId)]; ok {
+		relay, emit = sp.relay, sp.pump.push
+	}
+	if emit == nil {
+		// No pump (tests, or a route without one): the original path.
+		mapACPSessionUpdate(n.Update, ch, ctx, c.connRef, deb)
+	} else {
+		mapACPSessionUpdateTo(n.Update, relay, emit, ctx, c.connRef, deb)
+	}
 	// Signal only after the final frame has been forwarded to the stream.
 	if work != nil && work.commands != nil {
 		work.commands.observe(n.Update)
