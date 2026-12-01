@@ -313,3 +313,53 @@ func stripAskTags(s string) string {
 }
 
 var reAskWrapperTags = regexp.MustCompile(`(?i)</?clawbench-ask-question\b[^>]*>`)
+
+// Markdown renders items back into the payload shape the system prompt asks the
+// model to emit: one <clawbench-ask-question> block per question, native
+// Markdown inside.
+//
+// It exists for replaying a stored card into the model's own history. A card is
+// stored as structured fields (the tag is parsed and stripped when the turn is
+// finalized), so the transcript has to be rebuilt — and it must be rebuilt in
+// the format the model is TOLD to write. Rendering it as prose instead ("I
+// asked the user via question card: …") gave the model a second, conflicting
+// example of what a card looks like, and it imitated that one.
+//
+// The output parses back to the same items (see the round-trip test): a bold
+// line is the header, the remaining lines are the question, and each list item
+// is an option. An item without options cannot be expressed as a card — the
+// parser only accepts a payload that carries a list — so callers that have one
+// should fall back to plain text.
+func Markdown(items []Item) string {
+	var b strings.Builder
+	for i, it := range items {
+		if i > 0 {
+			b.WriteString("\n")
+		}
+		b.WriteString("<clawbench-ask-question>\n")
+		header := trimListSpace(it.Header)
+		if header != "" {
+			b.WriteString("**" + header + "**\n")
+		}
+		if q := trimListSpace(it.Question); q != "" && q != header {
+			b.WriteString(q + "\n")
+		}
+		bullet := "- "
+		if it.MultiSelect {
+			bullet = "- [ ] "
+		}
+		for _, o := range it.Options {
+			label := trimListSpace(o.Label)
+			if label == "" {
+				continue
+			}
+			b.WriteString(bullet + label)
+			if d := trimListSpace(o.Description); d != "" && d != label {
+				b.WriteString(" — " + d)
+			}
+			b.WriteString("\n")
+		}
+		b.WriteString("</clawbench-ask-question>")
+	}
+	return b.String()
+}

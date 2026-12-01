@@ -7,6 +7,7 @@ import (
 	"clawbench/internal/agentcore"
 	"clawbench/internal/agentcore/compaction"
 	"clawbench/internal/ai"
+	"clawbench/internal/askquestion"
 	"clawbench/internal/model"
 	"clawbench/internal/store"
 )
@@ -226,10 +227,13 @@ func countReplayableTurns(sessionID string, anchorID int64) int {
 // corrected itself into a tag. Removing the name from the prompt (2026-11-30)
 // did not help, because the example lives in the data, not the prompt.
 //
-// So a card is replayed as TEXT — the question and its options, in the
-// assistant's own voice — and never as a tool call. The text form keeps the
-// context (what was asked, and therefore what the user's answer refers to)
-// without showing the model a tool it could call.
+// So a card is replayed as TEXT — never as a tool call, because this backend
+// has no such tool — but in the exact shape the system prompt tells the model
+// to write: a <clawbench-ask-question> block with Markdown inside. Rendering it
+// as prose instead ("I asked the user via question card: …") handed the model a
+// second, conflicting example of what a card looks like, and it imitated that
+// one. The stored fields are complete (header, question, options, descriptions,
+// multi-select), so the block can be rebuilt exactly.
 func builtinToolCalls(messages []model.ChatMessage) (map[int64]map[string]ai.HistoryToolCall, map[int64]map[string]string) {
 	ids := make([]int64, 0, len(messages))
 	for _, m := range messages {
@@ -367,47 +371,48 @@ func isCardToolName(name string) bool {
 	return strings.EqualFold(name, "AskUserQuestion") || strings.EqualFold(name, "PermissionApproval")
 }
 
-// cardAsText renders a question card's input as one line of assistant text.
+// cardAsText renders a stored question card as the <clawbench-ask-question>
+// block the model is told to emit.
 //
 // PermissionApproval carries another tool's request rather than a question, so
 // it degrades to nothing: the surrounding prose already says what was approved.
+//
+// A card whose stored fields do not describe a question (no options at all)
+// cannot be expressed as a tag — the parser only accepts a payload that carries
+// a list — so it falls back to a plain line rather than emitting a block the
+// model could never legally produce.
 func cardAsText(input []byte) string {
-	var payload struct {
-		Questions []struct {
-			Header   string `json:"header"`
-			Question string `json:"question"`
-			Options  []struct {
-				Label string `json:"label"`
-			} `json:"options"`
-		} `json:"questions"`
-	}
-	if err := json.Unmarshal(input, &payload); err != nil || len(payload.Questions) == 0 {
+	var payload map[string]any
+	if err := json.Unmarshal(input, &payload); err != nil {
 		return ""
 	}
-	lines := make([]string, 0, len(payload.Questions))
-	for _, q := range payload.Questions {
-		title := strings.TrimSpace(q.Header)
-		if s := strings.TrimSpace(q.Question); s != "" && s != title {
-			if title == "" {
-				title = s
+	items := askquestion.NormalizeInput(payload)
+	if len(items) == 0 {
+		return ""
+	}
+	renderable := true
+	for _, it := range items {
+		if len(it.Options) == 0 {
+			renderable = false
+			break
+		}
+	}
+	if renderable {
+		return askquestion.Markdown(items)
+	}
+	lines := make([]string, 0, len(items))
+	for _, it := range items {
+		text := strings.TrimSpace(it.Question)
+		if h := strings.TrimSpace(it.Header); h != "" {
+			if text == "" || text == h {
+				text = h
 			} else {
-				title += ": " + s
+				text = h + ": " + text
 			}
 		}
-		if title == "" {
-			continue
+		if text != "" {
+			lines = append(lines, text)
 		}
-		line := "(I asked the user via question card: " + title
-		labels := make([]string, 0, len(q.Options))
-		for _, o := range q.Options {
-			if label := strings.TrimSpace(o.Label); label != "" {
-				labels = append(labels, label)
-			}
-		}
-		if len(labels) > 0 {
-			line += "; options: " + strings.Join(labels, " / ")
-		}
-		lines = append(lines, line+")")
 	}
 	return strings.Join(lines, "\n")
 }
