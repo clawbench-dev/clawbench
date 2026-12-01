@@ -438,7 +438,6 @@ import { useFileUpload } from '@/composables/useFileUpload'
 import { useVoiceInput } from '@/composables/useVoiceInput'
 import { useChatRecommendation } from '@/composables/useChatRecommendation'
 import { usePlatformDetect } from '@/composables/usePlatformDetect'
-import { useAppMode } from '@/composables/useAppMode'
 import { useWideScreenLayout } from '@/composables/useWideScreenLayout'
 import { localConfig } from '@/composables/useSettingsConfig'
 import { useShareKindAllowed, notifyFeatureDisabled } from '@/composables/useFeatureFlags'
@@ -1090,15 +1089,12 @@ const attachDrawer = useTabDrawer('chat')
 const attachDrawerRef = ref(null)
 const attachMenuRef = ref(null) // kept for ref stability, no longer used for PopupMenu
 const showQuickMenu = ref(false)
-// 快捷发送面板的宽度上限。窗口宽、可用横向空间大时，260 会把「命令」那一列挤成
-// 省略号；手机端保持原值，窄屏本来就没有多余空间（computeMenuStyle 还会按视口再
-// 收一次，所以这里加大不会溢出屏幕）。
-// 判「宽屏」而不是 isDesktopApp：后者只在 Electron 原生壳里为 true，普通桌面浏览器
-// （窗口同样 ≥ 760px）也会一直停在 260。复用 useWideScreenLayout 的既有门槛（含
-// UI 缩放折算），不另造断点。
-const { isDesktopApp } = useAppMode()
+// 快捷发送面板的宽度上限。窗口够宽、可用横向空间大时，260 会把「命令」那一列挤成
+// 省略号；窄屏保持原值，本来就没有多余空间（computeMenuStyle 还会按视口再收一次，
+// 所以这里加大不会溢出屏幕）。门槛直接复用 useWideScreenLayout 的 isWideScreen
+// （760 设计像素，含 UI 缩放折算），不另造断点。
 const { isWideScreen } = useWideScreenLayout()
-const quickMenuMaxWidth = computed(() => (isDesktopApp.value || isWideScreen.value ? 420 : 260))
+const quickMenuMaxWidth = computed(() => (isWideScreen.value ? 420 : 260))
 const sendBtnRef = ref(null)
 // Schedule-send: the picker is anchored to the clock button and hands the
 // chosen instant up to the panel, which owns the attachment/mention assembly

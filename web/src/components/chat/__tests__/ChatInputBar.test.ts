@@ -1501,8 +1501,8 @@ describe('ChatInputBar', () => {
 
   // #780: the #772 fix gated the wider popup on `isDesktopApp`, which is true only
   // inside the Electron shell — a desktop BROWSER window (≥ 760px) still got 260.
-  // Drive the shared wide-screen ref directly: useAppMode is mocked to a non-app
-  // environment here, exactly the browser case.
+  // Drive the shared wide-screen ref directly: that is the browser case, and it is
+  // the only signal the popup reads now.
   it('quick-send popup widens to 420 on a wide (browser) window but stays 260 when narrow', async () => {
     mockQuickSendItems.value = []
     const wrapper = mountBar()

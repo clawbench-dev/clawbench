@@ -478,12 +478,10 @@ function applyFontSize(size: number) {
 const gestureHint = ref('')
 let gestureHintTimer: ReturnType<typeof setTimeout> | null = null
 const showCommands = ref(false)
-// 窗口宽时 260 会把命令那一列挤成省略号；手机端保持原值。
-// 同 ChatInputBar：isDesktopApp 只在 Electron 壳里为 true，桌面浏览器宽屏须用
-// isWideScreen 才覆盖得到。
-const { isDesktopApp } = useAppMode()
+// 窗口够宽时 260 会把命令那一列挤成省略号；窄屏保持原值。门槛复用
+// useWideScreenLayout 的 isWideScreen（与 ChatInputBar 一致）。
 const { isWideScreen } = useWideScreenLayout()
-const commandsMenuMaxWidth = computed(() => (isDesktopApp.value || isWideScreen.value ? 420 : 260))
+const commandsMenuMaxWidth = computed(() => (isWideScreen.value ? 420 : 260))
 const cmdBtnRef = ref<HTMLElement | null>(null)
 const cmdBtnTopRef = ref<HTMLElement | null>(null)
 const clipboardBtnRef = ref<HTMLElement | null>(null)
