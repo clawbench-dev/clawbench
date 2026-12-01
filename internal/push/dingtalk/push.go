@@ -204,69 +204,21 @@ func sendToAllSubscribers(title, markdown string) bool {
 	return sent > 0
 }
 
-// PushForgeEvent sends a DingTalk notification for a GitHub/GitLab event.
-// title/body are provided by the service layer, which owns the event wording;
-// this function only owns the transport and the push-mode gate.
-func PushForgeEvent(title, markdown string) bool {
-	if !IsStarted() || db == nil {
-		return false
-	}
-	if title == "" || markdown == "" {
-		return false
-	}
-	return sendToAllSubscribers(title, markdown)
-}
-
-// PushUsageMeterEvent sends a DingTalk notification for a usage-meter threshold
-// crossing. Like PushForgeEvent, the wording is owned by the service layer;
-// this function only owns the transport and the push-mode gate.
+// PushMessage sends a DingTalk notification whose wording the caller rendered.
 //
-// The title is repeated as a heading in the card body for the same reason as
-// PushMailEvent: msgParam.title only reaches the conversation-list preview.
-func PushUsageMeterEvent(title, markdown string) bool {
-	if !IsStarted() || db == nil {
-		return false
-	}
-	if title == "" || markdown == "" {
-		return false
-	}
-	return sendToAllSubscribers(title, "### "+title+"\n\n"+markdown)
-}
-
-// PushMailEvent sends a DingTalk notification for newly arrived inbox mail.
-// Like PushForgeEvent, the wording is owned by the service layer; this function
-// only owns the transport and the push-mode gate.
-//
-// The title is repeated as a heading at the top of the card body. DingTalk only
-// uses msgParam.title for the conversation-list preview; the card itself
-// renders msgParam.text alone. A mail body is a bare "- subject" list, so
-// without this the card never says "收到 N 封新邮件". Session/task pushes get
-// the same heading from their own body builders; forge already includes one.
-func PushMailEvent(title, markdown string) bool {
-	if !IsStarted() || db == nil {
-		return false
-	}
-	if title == "" || markdown == "" {
-		return false
-	}
-	return sendToAllSubscribers(title, "### "+title+"\n\n"+markdown)
-}
-
-// PushAppNotification sends a DingTalk notification written by a hosted app.
-//
-// The app owns the wording (title/body are passed through verbatim); this
-// function only owns the transport and the push-mode gate. Unlike the mail and
-// usage entry points an empty body is allowed — the app contract only requires
-// a title, and the title alone is then the whole message.
-func PushAppNotification(title, body string) bool {
+// title/body come from the service layer (or from a hosted app, passed through
+// verbatim); this function owns only the transport, the push-mode gate and the
+// one channel-specific rule: DingTalk's msgParam.title only reaches the
+// conversation-list preview, while the card renders msgParam.text alone, so the
+// title must also head the body. body is therefore expected NOT to repeat the
+// title as a heading; an empty body is allowed (the heading is the message).
+func PushMessage(title, body string) bool {
 	if !IsStarted() || db == nil {
 		return false
 	}
 	if title == "" {
 		return false
 	}
-	// The heading repeats the title: DingTalk's msgParam.title only reaches the
-	// conversation-list preview, the card renders msgParam.text alone.
 	card := "### " + title
 	if body != "" {
 		card += "\n\n" + body

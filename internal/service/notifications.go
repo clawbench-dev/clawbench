@@ -5,9 +5,6 @@ import (
 	"strings"
 	"time"
 
-	"clawbench/internal/push/dingtalk"
-	"clawbench/internal/push/feishu"
-	"clawbench/internal/push/wechat"
 	"clawbench/internal/store"
 
 	"clawbench/internal/ws"
@@ -247,29 +244,7 @@ func broadcastAppNotification(rec NotificationRecord) {
 	if mgr := ws.GetManager(); mgr != nil {
 		mgr.BroadcastEvent(msg)
 	}
-	pushAppNotificationToIM(msg.ID, rec.Title, rec.Body)
-}
-
-// pushAppNotificationToIM forwards an app-written notification to the
-// configured IM channel.
-//
-// Same shape as pushMailToIM: the backends own only the transport, and a
-// successful push deletes the pending event so an Android reconnect does not
-// raise the same reminder a second time. The IM fan-out itself suppresses the
-// send while a WS client is connected — that is exactly the "page open ⇒ card,
-// page closed ⇒ IM" split, so it must not be re-implemented here.
-func pushAppNotificationToIM(eventID, title, body string) {
-	if dingtalk.IsStarted() && dingtalk.PushAppNotification(title, body) {
-		_ = DeletePendingEvent(eventID)
-		return
-	}
-	if feishu.IsStarted() && feishu.PushAppNotification(title, body) {
-		_ = DeletePendingEvent(eventID)
-		return
-	}
-	if wechat.IsStarted() && wechat.PushAppNotification(title, body) {
-		_ = DeletePendingEvent(eventID)
-	}
+	pushMessageToIM(msg.ID, rec.Title, rec.Body)
 }
 
 // NotificationFilter narrows ListNotifications. Zero values mean "no filter".

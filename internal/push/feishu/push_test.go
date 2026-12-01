@@ -532,90 +532,14 @@ func TestPushTaskEvent_NilDB(t *testing.T) {
 	}
 }
 
-// TestPushForgeEvent_NotStarted covers the gate: without a running manager the
-// event is dropped rather than queued.
-func TestPushForgeEvent_NotStarted(t *testing.T) {
+// TestPushMessage_Gates covers the whole of PushMessage's local logic: no
+// running manager, no DB adapter, empty title. An empty body is filled in from
+// the title (the card header carries it), so it is not a gate here.
+func TestPushMessage_Gates(t *testing.T) {
 	origMgr := GetManager()
 	SetManager(nil)
-	defer SetManager(origMgr)
-
-	if PushForgeEvent("Title", "Body") {
-		t.Error("expected false when the manager is not started")
-	}
-}
-
-// TestPushForgeEvent_NilDB covers the second gate: a started manager with no DB
-// adapter has nowhere to read subscribers from.
-func TestPushForgeEvent_NilDB(t *testing.T) {
-	origDB := db
-	db = nil
-	defer func() { db = origDB }()
-
-	mgr := NewManager(&model.FeishuConfig{AppID: "a", AppSecret: "s"})
-	mgr.started = true
-	origMgr := GetManager()
-	SetManager(mgr)
-	defer SetManager(origMgr)
-
-	if PushForgeEvent("Title", "Body") {
-		t.Error("expected false with a nil DB")
-	}
-}
-
-// TestPushForgeEvent_EmptyContent covers the content guard: an empty title or
-// body would render an unusable notification, so it is dropped before send.
-func TestPushForgeEvent_EmptyContent(t *testing.T) {
-	origDB := db
-	defer func() { db = origDB }()
-	db = &mockDB{subscribers: []common.SubscriberInfo{{UserID: "u"}}}
-
-	mgr := NewManager(&model.FeishuConfig{AppID: "a", AppSecret: "s"})
-	mgr.started = true
-	origMgr := GetManager()
-	SetManager(mgr)
-	defer SetManager(origMgr)
-
-	if PushForgeEvent("", "Body") {
-		t.Error("expected false for an empty title")
-	}
-	if PushForgeEvent("Title", "") {
-		t.Error("expected false for an empty body")
-	}
-}
-
-// TestPushForgeEvent_NoSubscribers covers the delegation to
-// sendToAllSubscribers when the gates pass but nobody is subscribed.
-func TestPushForgeEvent_NoSubscribers(t *testing.T) {
-	defer setupPushMode("feishu")()
-
-	origDB := db
-	defer func() { db = origDB }()
-	db = &mockDB{subscribers: []common.SubscriberInfo{}}
-
-	origChecker := clientChecker
-	defer func() { clientChecker = origChecker }()
-	RegisterClientChecker(&mockClientChecker{hasConnected: false})
-
-	mgr := NewManager(&model.FeishuConfig{AppID: "a", AppSecret: "s"})
-	mgr.started = true
-	origMgr := GetManager()
-	SetManager(mgr)
-	defer SetManager(origMgr)
-
-	if PushForgeEvent("Title", "Body") {
-		t.Error("expected false with no subscribers")
-	}
-}
-
-// TestPushUsageMeterEvent_Gates covers the four early exits of the usage-meter
-// transport: not started, nil DB, empty title, empty content. The function owns
-// no wording (the service layer renders it), so these gates are the whole of
-// its local logic.
-func TestPushUsageMeterEvent_Gates(t *testing.T) {
-	origMgr := GetManager()
-	SetManager(nil)
-	if PushUsageMeterEvent("Title", "Body") {
-		t.Error("expected false when the manager is not started")
+	if PushMessage("Title", "Body") {
+		t.Error("expected false when not started")
 	}
 	SetManager(origMgr)
 
@@ -627,22 +551,19 @@ func TestPushUsageMeterEvent_Gates(t *testing.T) {
 	mgr.started = true
 	SetManager(mgr)
 	defer SetManager(origMgr)
-	if PushUsageMeterEvent("Title", "Body") {
+	if PushMessage("Title", "Body") {
 		t.Error("expected false with a nil DB")
 	}
 
 	db = &mockDB{subscribers: []common.SubscriberInfo{{UserID: "u"}}}
-	if PushUsageMeterEvent("", "Body") {
+	if PushMessage("", "Body") {
 		t.Error("expected false for an empty title")
-	}
-	if PushUsageMeterEvent("Title", "") {
-		t.Error("expected false for an empty content")
 	}
 }
 
-// TestPushUsageMeterEvent_NoSubscribers covers the delegation when the gates
-// pass but nobody is subscribed.
-func TestPushUsageMeterEvent_NoSubscribers(t *testing.T) {
+// TestPushMessage_NoSubscribers covers the delegation to sendToAllSubscribers
+// when the gates pass but nobody is subscribed.
+func TestPushMessage_NoSubscribers(t *testing.T) {
 	defer setupPushMode("feishu")()
 
 	origDB := db
@@ -659,80 +580,7 @@ func TestPushUsageMeterEvent_NoSubscribers(t *testing.T) {
 	SetManager(mgr)
 	defer SetManager(origMgr)
 
-	if PushUsageMeterEvent("Title", "Body") {
-		t.Error("expected false with no subscribers")
-	}
-}
-
-// PushMailEvent is the mail notification entry point: it must refuse to send
-// without a started manager or without a title/content, and delegate to the
-// same subscriber fan-out as the other events once those gates pass.
-func TestPushMailEvent_Guards(t *testing.T) {
-	SetManager(nil)
-	if PushMailEvent("Title", "Body") {
-		t.Error("expected false when not started")
-	}
-
-	mgr := NewManager(&model.FeishuConfig{AppID: "a", AppSecret: "s"})
-	mgr.started = true
-	origMgr := GetManager()
-	SetManager(mgr)
-	defer SetManager(origMgr)
-
-	origDB := db
-	defer func() { db = origDB }()
-	db = &mockDB{subscribers: []common.SubscriberInfo{}}
-
-	if PushMailEvent("", "Body") {
-		t.Error("expected false for an empty title")
-	}
-	if PushMailEvent("Title", "") {
-		t.Error("expected false for an empty content")
-	}
-}
-
-// PushAppNotification is the hosted-app entry point. Unlike mail/usage it only
-// requires a title: an empty body is filled in from the title so the reminder
-// still goes out when the app left the body blank.
-func TestPushAppNotification_Guards(t *testing.T) {
-	SetManager(nil)
-	if PushAppNotification("Title", "Body") {
-		t.Error("expected false when not started")
-	}
-
-	mgr := NewManager(&model.FeishuConfig{AppID: "a", AppSecret: "s"})
-	mgr.started = true
-	origMgr := GetManager()
-	SetManager(mgr)
-	defer SetManager(origMgr)
-
-	origDB := db
-	defer func() { db = origDB }()
-	db = &mockDB{subscribers: []common.SubscriberInfo{{UserID: "u"}}}
-
-	if PushAppNotification("", "Body") {
-		t.Error("expected false for an empty title")
-	}
-}
-
-func TestPushMailEvent_NoSubscribers(t *testing.T) {
-	defer setupPushMode("feishu")()
-
-	origDB := db
-	defer func() { db = origDB }()
-	db = &mockDB{subscribers: []common.SubscriberInfo{}}
-
-	origChecker := clientChecker
-	defer func() { clientChecker = origChecker }()
-	RegisterClientChecker(&mockClientChecker{hasConnected: false})
-
-	mgr := NewManager(&model.FeishuConfig{AppID: "a", AppSecret: "s"})
-	mgr.started = true
-	origMgr := GetManager()
-	SetManager(mgr)
-	defer SetManager(origMgr)
-
-	if PushMailEvent("Title", "Body") {
+	if PushMessage("Title", "Body") {
 		t.Error("expected false with no subscribers")
 	}
 }

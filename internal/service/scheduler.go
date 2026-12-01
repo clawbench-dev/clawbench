@@ -20,9 +20,7 @@ import (
 	"clawbench/internal/ai"
 	"clawbench/internal/kb"
 	"clawbench/internal/model"
-	"clawbench/internal/push/dingtalk"
-	"clawbench/internal/push/feishu"
-	"clawbench/internal/push/wechat"
+	"clawbench/internal/push"
 	"clawbench/internal/summarize"
 	"clawbench/internal/ws"
 
@@ -1167,12 +1165,7 @@ func pushTaskEventToIM(eventID, taskID, status, taskName, responsePreviewRaw, pr
 	// Pass raw (untruncated) preview — each backend applies its own limit.
 	// If push succeeds, remove from pending_events to avoid duplicate
 	// Android notification when the app comes back online.
-	switch {
-	case dingtalk.IsStarted() && dingtalk.PushTaskEvent(taskID, status, taskName, responsePreviewRaw, projectPath):
-		_ = DeletePendingEvent(eventID)
-	case feishu.IsStarted() && feishu.PushTaskEvent(taskID, status, taskName, responsePreviewRaw, projectPath):
-		_ = DeletePendingEvent(eventID)
-	case wechat.IsStarted() && wechat.PushTaskEvent(taskID, status, taskName, responsePreviewRaw, projectPath):
+	if push.TaskEvent(taskID, status, taskName, responsePreviewRaw, projectPath) {
 		_ = DeletePendingEvent(eventID)
 	}
 }

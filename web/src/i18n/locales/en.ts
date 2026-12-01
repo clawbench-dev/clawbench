@@ -2044,6 +2044,7 @@ export default {
       usage: 'Usage',
       meeting: 'Meeting',
       mail: 'Mail',
+      app: 'App',
       // A kind this build does not know yet. Never impersonate a known kind —
       // a wrong label is worse than a generic one.
       other: 'Other',

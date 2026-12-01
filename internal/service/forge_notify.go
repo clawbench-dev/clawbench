@@ -153,16 +153,21 @@ func FormatForgeEventMessage(event ForgeEvent, item forge.Item) (title, body str
 	labelEvent := eventContextText("ForgeEventLabelEvent")
 	sep := eventContextSeparator()
 
+	// The body deliberately does NOT repeat the title as a heading: the IM
+	// backends place the title themselves (DingTalk in the card text, Feishu in
+	// the card header, WeChat as the first line). Repeating it here made Feishu
+	// and WeChat show it twice.
+	//
 	// A pipeline has no item number, so its heading omits the "#0" that would
 	// otherwise be rendered.
 	if event.ItemType == string(forge.ItemTypePipeline) {
 		title = fmt.Sprintf("%s %s %s", event.Owner+"/"+event.Repo, kind, verb)
-		body = fmt.Sprintf("### %s\n\n**%s**%s%s/%s\n\n**%s**%s%s\n\n**%s**%s%s",
-			title, labelRepo, sep, event.Owner, event.Repo, kind, sep, item.Title, labelEvent, sep, verb)
+		body = fmt.Sprintf("**%s**%s%s/%s\n\n**%s**%s%s\n\n**%s**%s%s",
+			labelRepo, sep, event.Owner, event.Repo, kind, sep, item.Title, labelEvent, sep, verb)
 	} else {
 		title = fmt.Sprintf("%s %s #%d %s", event.Owner+"/"+event.Repo, kind, event.Number, verb)
-		body = fmt.Sprintf("### %s\n\n**%s**%s%s/%s\n\n**%s**%s#%d %s\n\n**%s**%s%s",
-			title, labelRepo, sep, event.Owner, event.Repo, kind, sep, event.Number, item.Title, labelEvent, sep, verb)
+		body = fmt.Sprintf("**%s**%s%s/%s\n\n**%s**%s#%d %s\n\n**%s**%s%s",
+			labelRepo, sep, event.Owner, event.Repo, kind, sep, event.Number, item.Title, labelEvent, sep, verb)
 	}
 
 	if item.Author.Login != "" {

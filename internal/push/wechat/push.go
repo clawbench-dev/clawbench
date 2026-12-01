@@ -118,49 +118,12 @@ func PushTaskEvent(taskID, status, taskName, responsePreview, projectPath string
 	return sendToAllSubscribers(body)
 }
 
-// PushForgeEvent sends a WeChat notification for a GitHub/GitLab event.
-// The wording is owned by the service layer; this function owns the transport
-// and the push-mode gate.
-func PushForgeEvent(title, content string) bool {
-	if !IsStarted() || db == nil {
-		return false
-	}
-	if title == "" || content == "" {
-		return false
-	}
-	return sendToAllSubscribers(joinTitleBody(title, content))
-}
-
-// PushUsageMeterEvent sends a WeChat notification for a usage-meter threshold
-// crossing.
-func PushUsageMeterEvent(title, content string) bool {
-	if !IsStarted() || db == nil {
-		return false
-	}
-	if title == "" || content == "" {
-		return false
-	}
-	return sendToAllSubscribers(joinTitleBody(title, content))
-}
-
-// PushMailEvent sends a WeChat notification for newly arrived inbox mail. Like
-// PushForgeEvent, the wording is owned by the service layer; this function only
-// owns the transport and the push-mode gate.
-func PushMailEvent(title, content string) bool {
-	if !IsStarted() || db == nil {
-		return false
-	}
-	if title == "" || content == "" {
-		return false
-	}
-	return sendToAllSubscribers(joinTitleBody(title, content))
-}
-
-// PushAppNotification sends a WeChat notification written by a hosted app. The
-// app owns the wording; this function only owns the transport and the
-// push-mode gate. An empty body is allowed, and must not leave the trailing
-// blank line joinTitleBody would produce, so it is handled separately.
-func PushAppNotification(title, body string) bool {
+// PushMessage sends a WeChat notification whose wording the caller rendered.
+//
+// WeChat has no card header, so the title is prepended to the plain-text body.
+// An empty body is allowed and must not leave the trailing blank line
+// joinTitleBody would produce, so it is sent as the title alone.
+func PushMessage(title, body string) bool {
 	if !IsStarted() || db == nil {
 		return false
 	}

@@ -20,9 +20,7 @@ import (
 	"clawbench/internal/ai"
 	"clawbench/internal/askquestion"
 	"clawbench/internal/model"
-	"clawbench/internal/push/dingtalk"
-	"clawbench/internal/push/feishu"
-	"clawbench/internal/push/wechat"
+	"clawbench/internal/push"
 	"clawbench/internal/summarize"
 	"clawbench/internal/ws"
 )
@@ -183,11 +181,7 @@ func buildSessionEventData(sessionID, status string, hasNewMessages bool, toolNa
 // If the push succeeds, the pending event is removed to avoid a duplicate
 // Android notification when the app comes back online.
 func pushSessionEvent(sessionID, status string, msg ws.ServerMessage, data *ws.SessionUpdateData, responsePreviewRaw string) {
-	if dingtalk.IsStarted() && dingtalk.PushSessionEvent(sessionID, status, data.SessionTitle, responsePreviewRaw, data.ProjectPath, data.ToolName, data.ToolInput) {
-		_ = DeletePendingEvent(msg.ID)
-	} else if feishu.IsStarted() && feishu.PushSessionEvent(sessionID, status, data.SessionTitle, responsePreviewRaw, data.ProjectPath, data.ToolName, data.ToolInput) {
-		_ = DeletePendingEvent(msg.ID)
-	} else if wechat.IsStarted() && wechat.PushSessionEvent(sessionID, status, data.SessionTitle, responsePreviewRaw, data.ProjectPath, data.ToolName, data.ToolInput) {
+	if push.SessionEvent(sessionID, status, data.SessionTitle, responsePreviewRaw, data.ProjectPath, data.ToolName, data.ToolInput) {
 		_ = DeletePendingEvent(msg.ID)
 	}
 }
@@ -325,11 +319,7 @@ func pushSessionTerminal(sessionID, status string) {
 		}
 		StoreNotifiableEvent(msg)
 
-		if dingtalk.IsStarted() && dingtalk.PushSessionEvent(sessionID, status, title, responsePreviewRaw, projectPath, "", "") {
-			_ = DeletePendingEvent(msg.ID)
-		} else if feishu.IsStarted() && feishu.PushSessionEvent(sessionID, status, title, responsePreviewRaw, projectPath, "", "") {
-			_ = DeletePendingEvent(msg.ID)
-		} else if wechat.IsStarted() && wechat.PushSessionEvent(sessionID, status, title, responsePreviewRaw, projectPath, "", "") {
+		if push.SessionEvent(sessionID, status, title, responsePreviewRaw, projectPath, "", "") {
 			_ = DeletePendingEvent(msg.ID)
 		}
 	}
