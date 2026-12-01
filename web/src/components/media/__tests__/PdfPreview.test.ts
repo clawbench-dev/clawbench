@@ -447,6 +447,41 @@ describe('PdfPreview render budget', () => {
     wrapper.unmount()
   })
 
+  it('keeps the content under the cursor fixed when Ctrl+wheel zooms', async () => {
+    const wrapper = await mountDoc(1)
+    const scroller = wrapper.find('.pdf-pages-scroll').element as HTMLElement
+    const page = wrapper.find('[data-page="1"]').element as HTMLElement
+    let scrollLeft = 0
+    let scrollTop = 0
+    Object.defineProperty(scroller, 'scrollLeft', {
+      configurable: true,
+      get: () => scrollLeft,
+      set: (v: number) => { scrollLeft = v },
+    })
+    Object.defineProperty(scroller, 'scrollTop', {
+      configurable: true,
+      get: () => scrollTop,
+      set: (v: number) => { scrollTop = v },
+    })
+    // The page box moves with the zoom, like a real layout would.
+    vi.spyOn(page, 'getBoundingClientRect').mockImplementation(
+      () => new DOMRect(10, 20, parseFloat(page.style.width), parseFloat(page.style.height)),
+    )
+    expect(page.style.width).toBe('25px')
+
+    scroller.dispatchEvent(new WheelEvent('wheel', {
+      deltaY: -100, clientX: 20, clientY: 30, bubbles: true, cancelable: true, ctrlKey: true,
+    }))
+    await flushPromises()
+
+    expect(page.style.width).toBe('35px')
+    // The cursor sits at 40% of the page on both axes; that point must not
+    // move, so the scroller shifts by (0.4 * newSize - oldOffset).
+    expect(scrollLeft).toBeCloseTo(4, 6)
+    expect(scrollTop).toBeCloseTo(4, 6)
+    wrapper.unmount()
+  })
+
   it('keeps the old bitmap on screen while a zoom re-render draws off-screen', async () => {
     const wrapper = await mountDoc(1)
     const scroller = wrapper.find('.pdf-pages-scroll').element

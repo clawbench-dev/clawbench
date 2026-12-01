@@ -105,6 +105,8 @@ const DETAIL_SCROLL_DELAY_MS = 80
 /** Canvases kept painted; farther pages drop their bitmap (pdf.js's own viewer
  *  keeps a similar buffer). Visible pages are never dropped. */
 const MAX_RENDERED_PAGES = 10
+/** Page proxies requested per worker round trip when caching viewports. */
+const VIEWPORT_BATCH = 32
 
 function clampScale(value) {
   return Math.max(MIN_SCALE, Math.min(value, MAX_SCALE))
@@ -348,13 +350,22 @@ async function loadPdf() {
     pageCount.value = pdfDoc.numPages
     currentPage.value = 1
 
-    // Cache viewports at scale=1 for all pages. Requested together so a long
-    // document pays one worker round trip of latency, not one per page.
+    // Cache viewports at scale=1 for all pages. Fetched in batches: a single
+    // Promise.all over a 1000-page document holds every page proxy at once,
+    // while one round trip per page wastes the worker's batching. The batch
+    // size keeps both bounded.
     const doc = pdfDoc
-    const pages = await Promise.all(
-      Array.from({ length: doc.numPages }, (_, i) => doc.getPage(i + 1)),
-    )
-    pageViewports.value = pages.map((page) => page.getViewport({ scale: 1 }))
+    const viewports = new Array(doc.numPages)
+    for (let start = 1; start <= doc.numPages; start += VIEWPORT_BATCH) {
+      const end = Math.min(doc.numPages, start + VIEWPORT_BATCH - 1)
+      await Promise.all(Array.from({ length: end - start + 1 }, async (_, i) => {
+        const page = await doc.getPage(start + i)
+        viewports[start + i - 1] = page.getViewport({ scale: 1 })
+      }))
+      // Another file replaced this document while the batch was in flight.
+      if (pdfDoc !== doc) return
+    }
+    pageViewports.value = viewports
 
     loading.value = false
     await nextTick()
