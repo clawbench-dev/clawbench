@@ -329,14 +329,15 @@ import RefreshButton from '@/components/common/RefreshButton.vue'
 import ModelRow from '@/components/common/ModelRow.vue'
 import SearchInput from '@/components/common/SearchInput.vue'
 import ContextUsageDetail from '@/components/chat/ContextUsageDetail.vue'
-import { apiGet, apiPatch, apiPost } from '@/utils/api'
+import { apiGet, apiPatch } from '@/utils/api'
 import { normalizeTokenRate } from '@/utils/usageDisplay'
 import { attachDragScroll, canDragScroll } from '@/utils/dragScroll'
 import { onHorizontalWheel } from '@/utils/horizontalWheelScroll'
 import { appLog } from '@/utils/appLog'
 import { bareModelId } from '@/utils/modelSelection'
 import { compactGroupMember } from '@/composables/useGroupChat'
-import { useAgents, applyRefreshedModelList, applyRefreshedACPState } from '@/composables/useAgents'
+import { useAgents } from '@/composables/useAgents'
+import { useAgentRefresh } from '@/composables/useAgentRefresh'
 import { useListNav } from '@/composables/useListNav'
 import { useListKeys } from '@/composables/useListKeys'
 import { useSessionIdentity } from '@/composables/useSessionIdentity'
@@ -374,17 +375,9 @@ const props = defineProps({
 
 const emit = defineEmits(['close', 'switch-model', 'switch-thinking-effort', 'switch-mode', 'switch-config-option', 'changed'])
 
-/**
- * Client-side budget for one refresh. It covers the agent process starting, the
- * session handshake (which starts MCP servers) and the window in which the agent
- * pushes its command list — far beyond the 10s default, which would abort a
- * probe that is still working and show a failure for a healthy agent.
- */
-const REFRESH_TIMEOUT_MS = 180_000
-
 const { t } = useI18n()
 const toast = useToast()
-const { getAgentModels, getAgentThinkingEffortLevels, getAgent, updateAgentField, canRefreshAgentState, isBuiltinAgent, supportsACP } = useAgents()
+const { getAgentModels, getAgentThinkingEffortLevels, getAgent, updateAgentField, isBuiltinAgent, supportsACP } = useAgents()
 const identity = useSessionIdentity()
 const { currentModelId, currentThinkingEffort, currentModeId, availableThinkingEfforts, availableModes, autoApprove, toggleAutoApprove, cruise, toggleCruise } = identity
 
@@ -571,7 +564,9 @@ async function onCruiseToggle(enabled) {
 
 const activeTab = ref('model')
 const searchQuery = ref('')
-const refreshing = ref(false)
+// Refresh-all is shared with the agent settings page (same endpoint, same
+// apply/toast behaviour) so the two entry points cannot drift.
+const { refreshing, canRefresh, refresh: handleRefresh } = useAgentRefresh(() => props.agentId)
 const showDefaultPopupMenu = ref(false)
 const longPressTarget = ref(null)
 const pendingDefaultModel = ref(null)
@@ -611,7 +606,6 @@ const thinkingLevels = computed(() => {
   // CLI mode: agent BackendSpec static levels
   return getAgentThinkingEffortLevels(props.agentId || '').map(id => ({ id, name: id }))
 })
-const canRefresh = computed(() => canRefreshAgentState(props.agentId || ''))
 
 // The agent's ACP command IS the answer: it decides whether this drawer shows
 // the ACP-only tabs (mode, thinking effort, slash-command-driven controls). No
@@ -918,64 +912,6 @@ function selectMode(mode) {
   emit('close')
 }
 
-// --- Refresh (all lists, from the header) ---
-
-/**
- * Refresh EVERYTHING this sheet lists: models, thinking levels, modes and slash
- * commands.
- *
- * For an ACP agent the backend asks the agent itself (one throwaway session that
- * it deletes afterwards), so the response also carries the mode/effort/command
- * lists — `acpState` — and those must be applied too, not just the models.
- * For a CLI agent only the model list can change, and `acpState` is absent.
- *
- * The request can take several seconds (process start + the agent's delayed
- * command push), so the timeout is raised well above the 10s default; otherwise
- * the client would abort a probe that is still working and report a failure.
- */
-async function handleRefresh() {
-  if (refreshing.value) return
-  refreshing.value = true
-  try {
-    const data = await apiPost(`/api/agents/${props.agentId}/refresh-models`, {}, { timeoutMs: REFRESH_TIMEOUT_MS })
-    // Apply even an empty list: the backend resolves it against the agent's own
-    // report, and "the agent offers nothing" is a real answer (a model the user
-    // picked may have been removed). The old `if (data?.models)` guard silently
-    // ignored that case.
-    if (data && Array.isArray(data.models)) {
-      // The backend answers with the resolved list (same shape as GET
-      // /api/agents), so the ACP view is not downgraded to the raw discovered
-      // list.
-      applyRefreshedModelList(props.agentId, data.models)
-    }
-    if (data?.acpState) {
-      applyRefreshedACPState(props.agentId, data.acpState)
-    }
-    toast.show(t('chat.sessionSetting.refreshSuccess'), { icon: 'success', type: 'success', duration: 2000 })
-  } catch (err) {
-    const msgKey = err?.msgKey
-    if (msgKey === 'CLINotFound') {
-      toast.show(t('chat.sessionSetting.cliNotFound'), { icon: 'warning', type: 'error', duration: 4000 })
-    } else if (msgKey === 'ModelDiscoveryNotSupported') {
-      toast.show(t('chat.sessionSetting.discoveryNotSupported'), { icon: 'warning', type: 'error', duration: 4000 })
-    } else if (msgKey === 'ModelDiscoveryFailed') {
-      // Show the backend's reason (e.g. which paths were probed) when available,
-      // so users can tell an unsupported install layout from a transient failure.
-      const detail = err?.detail?.detail
-      toast.show(
-        detail
-          ? t('chat.sessionSetting.discoveryFailedWithDetail', { detail })
-          : t('chat.sessionSetting.discoveryFailed'),
-        { icon: 'warning', type: 'error', duration: 6000 },
-      )
-    } else {
-      toast.show(t('chat.sessionSetting.refreshFailed'), { icon: 'warning', type: 'error', duration: 3000 })
-    }
-  } finally {
-    refreshing.value = false
-  }
-}
-
 // --- Set default model/thinking directly via set-as-default button ---
 // Setting an item as default also selects it as the current session choice.
 
@@ -1236,34 +1172,6 @@ defineExpose({
   display: flex;
   align-items: center;
   gap: var(--space-2);
-}
-
-/* Sized as a header icon button (24dp), not as the 30dp pill it used to be next
-   to the model search box: in the header it sits among 24dp affordances. */
-.refresh-btn {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: calc(24 * var(--dp));
-  height: calc(24 * var(--dp));
-  border: none;
-  border-radius: var(--radius-xs);
-  background: none;
-  color: var(--accent-color, #0066cc);
-  cursor: pointer;
-  flex-shrink: 0;
-  transition: background var(--duration-base), color var(--duration-base);
-}
-
-@media (hover: hover) {
-  .refresh-btn:hover:not(:disabled) {
-    background: color-mix(in srgb, var(--accent-color, #0066cc) 12%, transparent);
-  }
-}
-
-.refresh-btn:disabled {
-  opacity: var(--opacity-muted);
-  cursor: not-allowed;
 }
 
 .model-list {

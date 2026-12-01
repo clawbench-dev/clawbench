@@ -2,7 +2,7 @@ import { describe, expect, it, vi, beforeEach } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import { ref } from 'vue'
 
-const { mockApiPatch, mockApiGet } = vi.hoisted(() => ({ mockApiPatch: vi.fn(), mockApiGet: vi.fn() }))
+const { mockApiPatch, mockApiGet, mockApiPost } = vi.hoisted(() => ({ mockApiPatch: vi.fn(), mockApiGet: vi.fn(), mockApiPost: vi.fn() }))
 
 // The provider-binding path calls the real HTTP helper directly (it is the one
 // save that must carry confirm_config_write in the same request), so the module
@@ -15,10 +15,12 @@ vi.mock('@/utils/api', async (importOriginal) => {
     // The page loads the provider list on mount; stub it so the picker options
     // are deterministic instead of depending on jsdom's fetch.
     apiGet: (...args: unknown[]) => mockApiGet(...args),
+    // The shared refresh action posts through this helper.
+    apiPost: (...args: unknown[]) => mockApiPost(...args),
   }
 })
 
-const { mockGetAgent, mockLoadAgents, mockPatchAgentField, mockPatchAgentFields, mockToastShow, mockDeleteAgent, mockDuplicateAgent, mockDefaultAgentId, mockPopulateACPStateFromCache, mockAgentsLoaded, mockGetServerValue, mockConfigOptions } = vi.hoisted(() => ({
+const { mockGetAgent, mockLoadAgents, mockPatchAgentField, mockPatchAgentFields, mockToastShow, mockDeleteAgent, mockDuplicateAgent, mockDefaultAgentId, mockPopulateACPStateFromCache, mockAgentsLoaded, mockGetServerValue, mockConfigOptions, mockCanRefreshAgentState, mockApplyRefreshedModelList, mockApplyRefreshedACPState } = vi.hoisted(() => ({
   mockGetAgent: vi.fn(),
   mockLoadAgents: vi.fn().mockResolvedValue(undefined),
   mockPatchAgentField: vi.fn().mockResolvedValue(undefined),
@@ -35,6 +37,10 @@ const { mockGetAgent, mockLoadAgents, mockPatchAgentField, mockPatchAgentFields,
   // Agent-declared config options for the default model (issue #746). Mutable
   // per test; the factory below reads through the holder.
   mockConfigOptions: { value: [] as Array<Record<string, unknown>> },
+  // Shared refresh action (useAgentRefresh).
+  mockCanRefreshAgentState: vi.fn(() => false),
+  mockApplyRefreshedModelList: vi.fn(),
+  mockApplyRefreshedACPState: vi.fn(),
 }))
 
 vi.mock('vue-i18n', async (importOriginal) => {
@@ -105,6 +111,8 @@ vi.mock('vue-i18n', async (importOriginal) => {
         'settings.items.agentCopyFailed': 'Duplicate failed',
         'settings.items.agentCopyNameTaken': 'An agent with this name already exists',
         'settings.items.providerNoKey': 'No key',
+        'chat.sessionSetting.refresh': 'Refresh models, thinking levels, modes and slash commands',
+        'chat.sessionSetting.refreshSuccess': 'Refreshed models, thinking levels, modes and slash commands',
       }
       if (key === 'settings.items.agentSelfTestDeepReply' && params) return `Reply: ${params.reply}`
       if (key === 'settings.items.agentSelfTestDeepMeta' && params) {
@@ -141,8 +149,14 @@ vi.mock('@/composables/useAgents', async () => {
       // the row is simply absent (the tests that need it can override).
       getAgentAvailableModes: () => [],
       getAgentAvailableConfigOptions: () => mockConfigOptions.value,
+      // The shared refresh action (useAgentRefresh) reads this off the
+      // useAgents() return value; tests opt in per case.
+      canRefreshAgentState: mockCanRefreshAgentState,
     }),
     populateACPStateFromCache: mockPopulateACPStateFromCache,
+    // The shared refresh action applies the answer through these two.
+    applyRefreshedModelList: mockApplyRefreshedModelList,
+    applyRefreshedACPState: mockApplyRefreshedACPState,
     // The tool-policy section (rendered for the built-in agent) imports these
     // capability ids at module scope; the mock must expose them or the import
     // throws before any assertion runs.
@@ -262,6 +276,10 @@ describe('SettingsAgentDetail', () => {
     mockAgentsLoaded.value = true
     mockDuplicateAgent.mockResolvedValue(undefined)
     mockApiGet.mockResolvedValue({ providers: [] })
+    // The refresh button is hidden unless the agent can refresh; each test that
+    // needs it opts in explicitly.
+    mockCanRefreshAgentState.mockReturnValue(false)
+    mockApiPost.mockReset()
   })
 
   it('renders SettingsItem children for a basic CLI agent', () => {
@@ -1495,5 +1513,61 @@ describe('SettingsAgentDetail — agent config option defaults', () => {
       'other-opt': 'x',
       'fast-toggle': 'true',
     })
+  })
+})
+
+// The preference card's header carries the same refresh action as the chat
+// session sheet: it refreshes every list the card picks from (models, thinking
+// levels, modes, agent config options), so it belongs to the card, not to one
+// row.
+describe('SettingsAgentDetail — preference refresh', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    mockGetAgent.mockReturnValue(baseAgent)
+    mockAgentsLoaded.value = true
+    mockConfigOptions.value = []
+    mockApiGet.mockResolvedValue({ providers: [] })
+    mockCanRefreshAgentState.mockReturnValue(false)
+    mockApiPost.mockReset()
+  })
+
+  it('shows the refresh button on the preference card for a refreshable agent', () => {
+    mockCanRefreshAgentState.mockReturnValue(true)
+    const wrapper = mountDetail()
+
+    const prefCard = wrapper.findAll('.settings-card')
+      .find(card => card.find('.settings-card__header').text() === 'Preference')
+    expect(prefCard, 'preference card must exist').toBeTruthy()
+    expect(prefCard!.find('.settings-card__header-actions .refresh-btn').exists()).toBe(true)
+  })
+
+  it('hides the refresh button when the agent cannot refresh its state', () => {
+    const wrapper = mountDetail()
+    expect(wrapper.find('.refresh-btn').exists()).toBe(false)
+  })
+
+  it('refreshes through the shared action and applies the resolved model list', async () => {
+    mockCanRefreshAgentState.mockReturnValue(true)
+    const models = [{ id: 'model-2', name: 'Model 2', default: true }]
+    mockApiPost.mockResolvedValue({ models })
+
+    const wrapper = mountDetail()
+    await wrapper.find('.refresh-btn').trigger('click')
+    await flushPromises()
+
+    expect(mockApiPost).toHaveBeenCalledWith('/api/agents/test-agent/refresh-models', {}, { timeoutMs: 180000 })
+    expect(mockApplyRefreshedModelList).toHaveBeenCalledWith('test-agent', models)
+    expect(mockToastShow).toHaveBeenCalledWith('Refreshed models, thinking levels, modes and slash commands', expect.any(Object))
+  })
+
+  it('reports a failed refresh instead of silently doing nothing', async () => {
+    mockCanRefreshAgentState.mockReturnValue(true)
+    mockApiPost.mockRejectedValue(new Error('probe failed'))
+
+    const wrapper = mountDetail()
+    await wrapper.find('.refresh-btn').trigger('click')
+    await flushPromises()
+
+    expect(mockToastShow).toHaveBeenCalledWith('chat.sessionSetting.refreshFailed', expect.any(Object))
   })
 })
