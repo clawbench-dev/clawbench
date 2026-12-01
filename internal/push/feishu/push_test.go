@@ -691,6 +691,30 @@ func TestPushMailEvent_Guards(t *testing.T) {
 	}
 }
 
+// PushAppNotification is the hosted-app entry point. Unlike mail/usage it only
+// requires a title: an empty body is filled in from the title so the reminder
+// still goes out when the app left the body blank.
+func TestPushAppNotification_Guards(t *testing.T) {
+	SetManager(nil)
+	if PushAppNotification("Title", "Body") {
+		t.Error("expected false when not started")
+	}
+
+	mgr := NewManager(&model.FeishuConfig{AppID: "a", AppSecret: "s"})
+	mgr.started = true
+	origMgr := GetManager()
+	SetManager(mgr)
+	defer SetManager(origMgr)
+
+	origDB := db
+	defer func() { db = origDB }()
+	db = &mockDB{subscribers: []common.SubscriberInfo{{UserID: "u"}}}
+
+	if PushAppNotification("", "Body") {
+		t.Error("expected false for an empty title")
+	}
+}
+
 func TestPushMailEvent_NoSubscribers(t *testing.T) {
 	defer setupPushMode("feishu")()
 

@@ -670,6 +670,30 @@ func TestPushMailEvent_Guards(t *testing.T) {
 	}
 }
 
+// PushAppNotification is the hosted-app entry point. Unlike mail/usage it only
+// requires a title: the app contract allows an empty body, and dropping the
+// push over that would make "page closed" silently swallow the reminder.
+func TestPushAppNotification_Guards(t *testing.T) {
+	SetManager(nil)
+	if PushAppNotification("Title", "Body") {
+		t.Error("expected false when not started")
+	}
+
+	mgr := NewManager(&model.DingTalkConfig{AppKey: "k", AppSecret: "s"})
+	mgr.started = true
+	origMgr := GetManager()
+	SetManager(mgr)
+	defer SetManager(origMgr)
+
+	origDB := db
+	defer func() { db = origDB }()
+	db = &mockDB{subscribers: []common.SubscriberInfo{{UserID: "u"}}}
+
+	if PushAppNotification("", "Body") {
+		t.Error("expected false for an empty title")
+	}
+}
+
 func TestPushMailEvent_NoSubscribers(t *testing.T) {
 	defer setupPushMode("dingtalk")()
 
@@ -704,9 +728,15 @@ func TestPushEvents_CardBodyCarriesTitle(t *testing.T) {
 		push  func(title, body string) bool
 		title string
 		body  string
+		// wantText overrides the default "### title\n\nbody" card body. Used by
+		// the app-notification case where an empty body must leave no trailing
+		// blank section.
+		wantText string
 	}{
-		{"mail", PushMailEvent, "收到 2 封新邮件", "- 周报\n- 报价单"},
-		{"usage", PushUsageMeterEvent, "用量超出计划", "本周期已用 80%，应花 60%"},
+		{"mail", PushMailEvent, "收到 2 封新邮件", "- 周报\n- 报价单", ""},
+		{"usage", PushUsageMeterEvent, "用量超出计划", "本周期已用 80%，应花 60%", ""},
+		{"app", PushAppNotification, "部署完成", "v1.2.3 已上线", ""},
+		{"app-without-body", PushAppNotification, "导出完成", "", "### 导出完成"},
 	}
 
 	for _, tc := range cases {
@@ -755,7 +785,11 @@ func TestPushEvents_CardBodyCarriesTitle(t *testing.T) {
 			if param.Title != tc.title {
 				t.Errorf("title = %q, want %q", param.Title, tc.title)
 			}
-			if want := "### " + tc.title + "\n\n" + tc.body; param.Text != want {
+			want := tc.wantText
+			if want == "" {
+				want = "### " + tc.title + "\n\n" + tc.body
+			}
+			if param.Text != want {
 				t.Errorf("text = %q, want %q", param.Text, want)
 			}
 		})

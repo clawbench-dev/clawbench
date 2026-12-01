@@ -172,6 +172,18 @@ func TestPushMailEvent_Guards(t *testing.T) {
 	assert.False(t, PushMailEvent("Title", ""), "empty content")
 }
 
+// PushAppNotification is the hosted-app entry point. Unlike mail/usage it only
+// requires a title: an empty body is sent as the title alone, without the
+// trailing blank section joinTitleBody would produce.
+func TestPushAppNotification_Guards(t *testing.T) {
+	defer setupPushMode("wechat")()
+	SetManager(nil)
+	assert.False(t, PushAppNotification("Title", "Body"), "not started")
+
+	startedManager(t)
+	assert.False(t, PushAppNotification("", "Body"), "empty title")
+}
+
 func TestPushMailEvent_NoSubscribers(t *testing.T) {
 	defer setupPushMode("wechat")()
 	startedManager(t)

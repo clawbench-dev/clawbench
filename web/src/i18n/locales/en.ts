@@ -1510,6 +1510,7 @@ export default {
       openSession: 'Open session',
       openTask: 'Open task',
       openForge: 'Open issues & PRs',
+      openNotifications: 'Open notification center',
       close: 'Close',
       mergedCount: '{count} new changes',
       untitledSession: 'Untitled session',
@@ -1517,6 +1518,8 @@ export default {
       categorySession: 'Session',
       categoryTask: 'Task',
       categoryForge: 'Issues & PRs',
+      categoryApp: 'App',
+      appNotification: 'New notification',
     },
     session: {
       refresh: 'Refresh session list',

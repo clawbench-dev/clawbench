@@ -2318,6 +2318,7 @@ const removeTaskHandler = onEvent((event, data) => {
 //   session_update  completed / cancelled / permission_pending
 //   task_update     running / completed / failed / cancelled
 //   forge_event     opened / closed / merged / reopened / commented / pipeline_done
+//   app_notification  托管应用写的一条通知（标题与正文由应用提供）
 // 唯一不对齐的是焦点条件——系统通知要求页面失焦才弹，而应用内卡片保留
 // 「用户没在看该会话就弹」。否则两者场景完全重合，卡片就失去存在意义了。
 //
@@ -2388,6 +2389,31 @@ function handleCompletionEvent(event: string, data: ServerEventData, skipReplay 
     // 关开关不该把正在看的内容突然抽走）。提示音与系统/IM 推送各有自己的
     // 开关，不受这里影响。
     if (localConfig.inAppNotification === false) return
+
+    if (event === 'app_notification') {
+        // 托管应用写的一条提醒（/api/apps/_notify）。标题与正文都由应用给，
+        // 平台原样展示——它不该替应用改写措辞。它没有会话/任务可跳，点卡片
+        // 只会切到通知中心（与系统通知的点击行为一致）。
+        const appTitle = String(data.title || '').trim()
+        if (!appTitle) return
+        const appProjectPath = data.projectPath || ''
+        const appSameProject = !appProjectPath || appProjectPath === store.state.projectRoot
+        const appProject = appSameProject ? '' : appProjectPath
+        completionPopover.push({
+            // eventId 是应用给这条通知的去重键，平台已经用它挡住了重发，
+            // 所以同一次广播的 groupKey 唯一，不会被误合并成"N 条新变化"。
+            groupKey: `app:${data.projectId || 0}:${data.eventId || appTitle}`,
+            kind: 'app',
+            kindLabel: gt('chat.popover.categoryApp'),
+            eventLabel: gt('chat.popover.appNotification'),
+            eventTone: 'info',
+            title: appTitle,
+            body: String(data.body || ''),
+            projectPath: appProject,
+            projectName: appProject ? baseName(appProject) : '',
+        })
+        return
+    }
 
     if (event === 'forge_event') {
         // forge 事件没有会话概念，只受上面的开关门控。

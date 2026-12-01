@@ -219,3 +219,21 @@ func PushMailEvent(title, content string) bool {
 	}
 	return sendToAllSubscribers(title, content)
 }
+
+// PushAppNotification sends a Feishu notification written by a hosted app. The
+// app owns the wording; this function only owns the transport and the
+// push-mode gate. An empty body is allowed (the title alone is the message),
+// which the shared fan-out does not accept, so it is filled in here.
+func PushAppNotification(title, body string) bool {
+	if !IsStarted() || db == nil {
+		return false
+	}
+	if title == "" {
+		return false
+	}
+	content := body
+	if content == "" {
+		content = title
+	}
+	return sendToAllSubscribers(title, content)
+}

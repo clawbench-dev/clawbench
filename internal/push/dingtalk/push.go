@@ -251,3 +251,25 @@ func PushMailEvent(title, markdown string) bool {
 	}
 	return sendToAllSubscribers(title, "### "+title+"\n\n"+markdown)
 }
+
+// PushAppNotification sends a DingTalk notification written by a hosted app.
+//
+// The app owns the wording (title/body are passed through verbatim); this
+// function only owns the transport and the push-mode gate. Unlike the mail and
+// usage entry points an empty body is allowed — the app contract only requires
+// a title, and the title alone is then the whole message.
+func PushAppNotification(title, body string) bool {
+	if !IsStarted() || db == nil {
+		return false
+	}
+	if title == "" {
+		return false
+	}
+	// The heading repeats the title: DingTalk's msgParam.title only reaches the
+	// conversation-list preview, the card renders msgParam.text alone.
+	card := "### " + title
+	if body != "" {
+		card += "\n\n" + body
+	}
+	return sendToAllSubscribers(title, card)
+}

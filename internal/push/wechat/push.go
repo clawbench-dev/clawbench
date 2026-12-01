@@ -156,6 +156,23 @@ func PushMailEvent(title, content string) bool {
 	return sendToAllSubscribers(joinTitleBody(title, content))
 }
 
+// PushAppNotification sends a WeChat notification written by a hosted app. The
+// app owns the wording; this function only owns the transport and the
+// push-mode gate. An empty body is allowed, and must not leave the trailing
+// blank line joinTitleBody would produce, so it is handled separately.
+func PushAppNotification(title, body string) bool {
+	if !IsStarted() || db == nil {
+		return false
+	}
+	if title == "" {
+		return false
+	}
+	if body == "" {
+		return sendToAllSubscribers(stripMarkdownForWeChat(title))
+	}
+	return sendToAllSubscribers(joinTitleBody(title, body))
+}
+
 // joinTitleBody composes a plain-text message from a service-provided title and
 // body. WeChat has no card header to carry the title separately.
 func joinTitleBody(title, content string) string {
