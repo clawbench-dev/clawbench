@@ -368,6 +368,7 @@ import { useToast } from '@/composables/useToast'
 import { useQuickCommands } from '@/composables/useQuickCommands'
 import { usePlatformDetect, isMacDesktopUA } from '@/composables/usePlatformDetect'
 import { useAppMode } from '@/composables/useAppMode'
+import { useWideScreenLayout } from '@/composables/useWideScreenLayout'
 import { getNative, supportsNativeVolumeKeys } from '@/utils/clawbenchNative'
 import { useKeyConfig } from '@/composables/useKeyConfig'
 import { useDialog } from '@/composables/useDialog'
@@ -477,9 +478,12 @@ function applyFontSize(size: number) {
 const gestureHint = ref('')
 let gestureHintTimer: ReturnType<typeof setTimeout> | null = null
 const showCommands = ref(false)
-// 桌面端窗口宽，260 会把命令那一列挤成省略号；手机端保持原值。
+// 窗口宽时 260 会把命令那一列挤成省略号；手机端保持原值。
+// 同 ChatInputBar：isDesktopApp 只在 Electron 壳里为 true，桌面浏览器宽屏须用
+// isWideScreen 才覆盖得到。
 const { isDesktopApp } = useAppMode()
-const commandsMenuMaxWidth = computed(() => (isDesktopApp.value ? 420 : 260))
+const { isWideScreen } = useWideScreenLayout()
+const commandsMenuMaxWidth = computed(() => (isDesktopApp.value || isWideScreen.value ? 420 : 260))
 const cmdBtnRef = ref<HTMLElement | null>(null)
 const cmdBtnTopRef = ref<HTMLElement | null>(null)
 const clipboardBtnRef = ref<HTMLElement | null>(null)

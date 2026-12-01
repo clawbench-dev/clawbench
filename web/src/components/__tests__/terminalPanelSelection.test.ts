@@ -38,6 +38,19 @@ describe('TerminalPanel xterm selection defaults', () => {
     expect(source).toContain('class="gesture-hint"')
   })
 
+  // #780: the #772 widening was gated on `isDesktopApp`, true only in the Electron
+  // shell. A desktop browser window (≥ 760px) stayed at 260, which was exactly
+  // the #772 scenario. The gate must be the shared wide-screen signal instead.
+  it('widens the quick-commands popup on a wide screen, not only in the desktop app', () => {
+    const source = readTerminalComponent('../terminal/TerminalPanelContent.vue')
+
+    expect(source).toContain('useWideScreenLayout')
+    // Format-tolerant: any line that reads both flags and picks 420/260 passes.
+    expect(source).toMatch(
+      /commandsMenuMaxWidth\s*=\s*computed\([\s\S]{0,200}?isDesktopApp\.value\s*\|\|\s*isWideScreen\.value[\s\S]{0,80}?420[\s\S]{0,40}?260/,
+    )
+  })
+
   it('shows the gesture method hint when clicking a gesture-backed key in gesture mode', () => {    const source = readTerminalComponent('../terminal/TerminalPanelContent.vue')
 
     // Gesture-backed keys map to i18n gesture-method labels (how to do it by gesture)

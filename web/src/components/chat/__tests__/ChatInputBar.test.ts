@@ -19,6 +19,7 @@ import { localConfig } from '@/composables/useSettingsConfig'
 import enLocale from '@/i18n/locales/en'
 import zhLocale from '@/i18n/locales/zh'
 import { _resetChatDraftsForTesting } from '@/utils/chatDraftStore.ts'
+import { _setWideScreenForTest } from '@/composables/useWideScreenLayout'
 import { syncFeatureConfig } from '@/composables/useFeatureFlags'
 import { injectChatInput, _resetChatInputInjectionForTesting } from '@/utils/chatInputInjection'
 
@@ -560,7 +561,7 @@ afterEach(() => {
 const stubs = {
   // `show` is declared so tests can assert which ref a popup's visibility is
   // bound to (an undeclared prop would fall through to $attrs instead).
-  PopupMenu: { name: 'PopupMenu', props: ['show'], template: '<div><slot /></div>' },
+  PopupMenu: { name: 'PopupMenu', props: ['show', 'maxWidth'], template: '<div><slot /></div>' },
   SessionDrawer: true,
   AttachmentPicker: true,
   QuickSendDrawer: true,
@@ -1496,6 +1497,31 @@ describe('ChatInputBar', () => {
     expect(wrapper.find('.chat-send-btn').attributes('disabled')).toBeUndefined()
     // The mechanism itself is gone: no setBtwLoading is exposed any more.
     expect((wrapper.vm as any).setBtwLoading).toBeUndefined()
+  })
+
+  // #780: the #772 fix gated the wider popup on `isDesktopApp`, which is true only
+  // inside the Electron shell — a desktop BROWSER window (≥ 760px) still got 260.
+  // Drive the shared wide-screen ref directly: useAppMode is mocked to a non-app
+  // environment here, exactly the browser case.
+  it('quick-send popup widens to 420 on a wide (browser) window but stays 260 when narrow', async () => {
+    mockQuickSendItems.value = []
+    const wrapper = mountBar()
+    await nextTick()
+    const popup = wrapper
+      .findAllComponents({ name: 'PopupMenu' })
+      .find((c) => c.html().includes('quick-send-title'))
+    expect(popup).toBeTruthy()
+
+    _setWideScreenForTest(false)
+    await nextTick()
+    expect(popup!.props('maxWidth')).toBe(260)
+
+    _setWideScreenForTest(true)
+    await nextTick()
+    expect(popup!.props('maxWidth')).toBe(420)
+
+    _setWideScreenForTest(false)
+    wrapper.unmount()
   })
 
   it('quick-send menu items disable text selection', async () => {
