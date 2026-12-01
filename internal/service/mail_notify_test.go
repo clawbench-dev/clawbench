@@ -39,17 +39,23 @@ func mailNotifications(t *testing.T) []Notification {
 }
 
 // waitForFires polls until the email-trigger hook has recorded `want` fires.
-// FireMailTaskTriggers evaluates in a goroutine, so a sync that correctly
-// fires would otherwise pass a "nothing fired" test by racing ahead of it.
-// With want == 0 it waits a short settling window instead.
-func waitForFires(t *testing.T, fired *[]firedMail, want int) {
+//
+// FireMailTaskTriggers evaluates in a goroutine, so a sync that correctly fires
+// would otherwise pass a "nothing fired" test by racing ahead of it. With
+// want == 0 the wait is driven by the in-flight counter, not by a fixed sleep:
+// "no evaluation is running any more" is the fact being asserted, and a sleep
+// would only be a guess at how long one takes (this failed on a loaded CI
+// runner while passing locally).
+func waitForFires(t *testing.T, fired *firedList, want int) {
 	t.Helper()
 	if want == 0 {
-		time.Sleep(50 * time.Millisecond)
+		if !waitMailTriggersIdle(5 * time.Second) {
+			t.Fatal("a trigger evaluation never finished")
+		}
 		return
 	}
-	deadline := time.Now().Add(2 * time.Second)
-	for len(*fired) < want && time.Now().Before(deadline) {
+	deadline := time.Now().Add(5 * time.Second)
+	for fired.len() < want && time.Now().Before(deadline) {
 		time.Sleep(5 * time.Millisecond)
 	}
 }
@@ -197,7 +203,7 @@ func TestSyncMailAccount_UIDValidityResetDoesNotNotify(t *testing.T) {
 	// FireMailTaskTriggers evaluates in a goroutine, so wait until it has
 	// settled before asserting nothing reached the trigger hook.
 	waitForFires(t, fired, 0)
-	if n := len(*fired); n != 0 {
+	if n := fired.len(); n != 0 {
 		t.Fatalf("a UIDVALIDITY reset must not fire email tasks, got %d", n)
 	}
 
@@ -225,7 +231,7 @@ func TestSyncMailAccount_UIDValidityResetDoesNotNotify(t *testing.T) {
 		t.Fatalf("third sync: %v", err)
 	}
 	waitForFires(t, fired, 1)
-	if n := len(*fired); n != 1 {
+	if n := fired.len(); n != 1 {
 		t.Fatalf("a genuinely new message must fire the email task once, got %d", n)
 	}
 }

@@ -1,6 +1,7 @@
 package service
 
 import (
+	"sync"
 	"testing"
 	"time"
 
@@ -37,16 +38,51 @@ type firedMail struct {
 }
 
 // captureMailFires swaps the scheduler hook for the duration of a test.
-func captureMailFires(t *testing.T) *[]firedMail {
+//
+// The hook runs on the trigger's own goroutine while the test goroutine reads
+// the result, so the slice is guarded: an unguarded append raced with the read
+// under -race, and a torn read is exactly how a "nothing fired" assertion turns
+// flaky.
+func captureMailFires(t *testing.T) *firedList {
 	t.Helper()
-	var fired []firedMail
+	got := &firedList{}
 	prev := mailTaskFire
 	mailTaskFire = func(taskID int64, mc MailEventContext) bool {
-		fired = append(fired, firedMail{taskID: taskID, ctx: mc})
+		got.add(firedMail{taskID: taskID, ctx: mc})
 		return true
 	}
-	t.Cleanup(func() { mailTaskFire = prev })
-	return &fired
+	t.Cleanup(func() {
+		// Let any in-flight evaluation finish before the hook is swapped back,
+		// or it would write through the restored (production) hook.
+		waitMailTriggersIdle(5 * time.Second)
+		mailTaskFire = prev
+	})
+	return got
+}
+
+// firedList is the hook's recorder: appended by the trigger goroutine, read by
+// the test goroutine.
+type firedList struct {
+	mu sync.Mutex
+	v  []firedMail
+}
+
+func (f *firedList) add(m firedMail) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.v = append(f.v, m)
+}
+
+func (f *firedList) len() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return len(f.v)
+}
+
+func (f *firedList) at(i int) firedMail {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.v[i]
 }
 
 func insertCachedMail(t *testing.T, accountID int64, uid uint32, subject, from string) MailMessage {
@@ -79,10 +115,10 @@ func TestMailTriggerFiresOncePerMessage(t *testing.T) {
 	msg := insertCachedMail(t, acc.ID, 1, "本周项目周报", "boss@corp.com")
 	evaluateMailTaskTriggers(acc.ID, "INBOX", []MailMessage{msg})
 
-	if len(*fired) != 1 {
-		t.Fatalf("expected 1 fire, got %d", len(*fired))
+	if fired.len() != 1 {
+		t.Fatalf("expected 1 fire, got %d", fired.len())
 	}
-	got := (*fired)[0]
+	got := fired.at(0)
 	if got.taskID != taskID {
 		t.Fatalf("task id = %d, want %d", got.taskID, taskID)
 	}
@@ -93,8 +129,8 @@ func TestMailTriggerFiresOncePerMessage(t *testing.T) {
 	// The same message must not fire again, even if it is evaluated again
 	// (every sync re-reads the newest 100 headers).
 	evaluateMailTaskTriggers(acc.ID, "INBOX", []MailMessage{msg})
-	if len(*fired) != 1 {
-		t.Fatalf("message fired twice: %d", len(*fired))
+	if fired.len() != 1 {
+		t.Fatalf("message fired twice: %d", fired.len())
 	}
 }
 
@@ -107,22 +143,22 @@ func TestMailTriggerRequiresEveryGate(t *testing.T) {
 	// Right subject, wrong sender → no fire (conditions are AND).
 	msg := insertCachedMail(t, acc.ID, 1, "本周项目周报", "someone@else.com")
 	evaluateMailTaskTriggers(acc.ID, "INBOX", []MailMessage{msg})
-	if len(*fired) != 0 {
-		t.Fatalf("expected no fire on sender mismatch, got %d", len(*fired))
+	if fired.len() != 0 {
+		t.Fatalf("expected no fire on sender mismatch, got %d", fired.len())
 	}
 
 	// Right sender, wrong subject → still no fire.
 	msg2 := insertCachedMail(t, acc.ID, 2, "广告：买一送一", "boss@corp.com")
 	evaluateMailTaskTriggers(acc.ID, "INBOX", []MailMessage{msg2})
-	if len(*fired) != 0 {
-		t.Fatalf("expected no fire on subject mismatch, got %d", len(*fired))
+	if fired.len() != 0 {
+		t.Fatalf("expected no fire on subject mismatch, got %d", fired.len())
 	}
 
 	// Both match → fire.
 	msg3 := insertCachedMail(t, acc.ID, 3, "本周项目周报", "boss@corp.com")
 	evaluateMailTaskTriggers(acc.ID, "INBOX", []MailMessage{msg3})
-	if len(*fired) != 1 {
-		t.Fatalf("expected one fire when all gates match, got %d", len(*fired))
+	if fired.len() != 1 {
+		t.Fatalf("expected one fire when all gates match, got %d", fired.len())
 	}
 }
 
@@ -139,8 +175,8 @@ func TestMailTriggerBodyGate(t *testing.T) {
 	msg.BodyFetched = true
 
 	evaluateMailTaskTriggers(acc.ID, "INBOX", []MailMessage{msg})
-	if len(*fired) != 1 {
-		t.Fatalf("expected body gate to match, got %d fires", len(*fired))
+	if fired.len() != 1 {
+		t.Fatalf("expected body gate to match, got %d fires", fired.len())
 	}
 
 	msg2 := insertCachedMail(t, acc.ID, 2, "另一封", "c@d.com")
@@ -149,8 +185,8 @@ func TestMailTriggerBodyGate(t *testing.T) {
 	}
 	msg2.BodyFetched = true
 	evaluateMailTaskTriggers(acc.ID, "INBOX", []MailMessage{msg2})
-	if len(*fired) != 1 {
-		t.Fatalf("body gate matched a message it should not have: %d", len(*fired))
+	if fired.len() != 1 {
+		t.Fatalf("body gate matched a message it should not have: %d", fired.len())
 	}
 }
 
@@ -162,7 +198,7 @@ func TestMailTriggerAttachmentGate(t *testing.T) {
 
 	plain := insertCachedMail(t, acc.ID, 1, "没有附件", "a@b.com")
 	evaluateMailTaskTriggers(acc.ID, "INBOX", []MailMessage{plain})
-	if len(*fired) != 0 {
+	if fired.len() != 0 {
 		t.Fatalf("attachment gate should skip a plain message")
 	}
 
@@ -175,8 +211,8 @@ func TestMailTriggerAttachmentGate(t *testing.T) {
 		t.Fatalf("upsert: %v %d", err, len(inserted))
 	}
 	evaluateMailTaskTriggers(acc.ID, "INBOX", inserted)
-	if len(*fired) != 1 {
-		t.Fatalf("expected attachment match, got %d", len(*fired))
+	if fired.len() != 1 {
+		t.Fatalf("expected attachment match, got %d", fired.len())
 	}
 }
 
@@ -192,8 +228,8 @@ func TestMailTriggerCapsPerPass(t *testing.T) {
 	}
 	evaluateMailTaskTriggers(acc.ID, "INBOX", batch)
 
-	if len(*fired) != mailTriggerMaxPerTask {
-		t.Fatalf("expected the per-pass cap (%d), got %d", mailTriggerMaxPerTask, len(*fired))
+	if fired.len() != mailTriggerMaxPerTask {
+		t.Fatalf("expected the per-pass cap (%d), got %d", mailTriggerMaxPerTask, fired.len())
 	}
 }
 
@@ -206,7 +242,7 @@ func TestMailTriggerIgnoresOtherAccountsAndFolders(t *testing.T) {
 
 	msg := insertCachedMail(t, other.ID, 1, "别人的邮件", "a@b.com")
 	evaluateMailTaskTriggers(other.ID, "INBOX", []MailMessage{msg})
-	if len(*fired) != 0 {
+	if fired.len() != 0 {
 		t.Fatalf("task fired for a different account")
 	}
 }

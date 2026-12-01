@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"clawbench/internal/model"
@@ -138,7 +139,32 @@ func FireMailTaskTriggers(accountID int64, folderPath string, messages []MailMes
 	if len(messages) == 0 {
 		return
 	}
-	go evaluateMailTaskTriggers(accountID, folderPath, messages)
+	// Counted while the evaluation is in flight so a test can wait for "nothing
+	// fired" to become a fact instead of sleeping and hoping: a fixed window is
+	// a wall-clock assumption, and it fails on a loaded runner.
+	pendingMailTriggerEvals.Add(1)
+	go func() {
+		defer pendingMailTriggerEvals.Add(-1)
+		evaluateMailTaskTriggers(accountID, folderPath, messages)
+	}()
+}
+
+// pendingMailTriggerEvals counts trigger evaluations that have been started but
+// not finished (see waitMailTriggersIdle).
+var pendingMailTriggerEvals atomic.Int64
+
+// waitMailTriggersIdle blocks until no trigger evaluation is in flight, or the
+// deadline passes. Production never calls it — it exists so tests can assert
+// what did NOT happen without depending on how fast the machine is.
+func waitMailTriggersIdle(timeout time.Duration) bool {
+	deadline := time.Now().Add(timeout)
+	for time.Now().Before(deadline) {
+		if pendingMailTriggerEvals.Load() == 0 {
+			return true
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
+	return pendingMailTriggerEvals.Load() == 0
 }
 
 func evaluateMailTaskTriggers(accountID int64, folderPath string, messages []MailMessage) {
