@@ -1,11 +1,23 @@
 <template>
-  <!-- Category-specific pages (agents, the dock manager, a plugin's own custom
-       settings page, a project's detail route) are looked up in a table in the
-       script below instead of a hand-written if-chain: a plugin contributes its
-       page through `settingsPage` in `plugin.ts`. -->
+  <!-- The dock manager (功能编排). It is a custom page, but a settings-search
+       hit can point INSIDE it: its rows are generated from the plugin registry
+       rather than `categoryItems`, so the generic field filter cannot see them.
+       The filter therefore travels into the page itself, and the banner is
+       rendered here so it sits above it like on every other page. -->
+  <div v-if="categoryId === 'dockPlugins'" class="settings-category">
+    <SettingsSearchFilter v-if="searchActive" :query="searchQuery!" @clear="$emit('clearSearch')" />
+    <DockPluginSetting
+      :search-keys="searchKeys"
+      @navigate="(cid: string) => $emit('navigate', cid)"
+    />
+  </div>
+  <!-- Category-specific pages (agents, a plugin's own custom settings page, a
+       project's detail route) are looked up in a table in the script below
+       instead of a hand-written if-chain: a plugin contributes its page through
+       `settingsPage` in `plugin.ts`. -->
   <component
     :is="specialPage.component"
-    v-if="specialPage"
+    v-else-if="specialPage"
     :key="categoryId"
     v-bind="specialPage.props"
     v-on="specialPage.on"
@@ -379,15 +391,9 @@ const specialPage = computed<SpecialSettingsPage | null>(() => {
       props: { agentId: id.slice('agentSessions:'.length) },
     } as SpecialSettingsPage
   }
-  // The dock manager: a custom page (presets + visibility + order), not a flat
-  // settings list. It emits `navigate` so its "feature settings" links can
-  // drill into the plugin's own settings category.
-  if (id === 'dockPlugins') {
-    return {
-      component: DockPluginSetting,
-      on: { navigate: ((cid: string) => emit('navigate', cid)) },
-    } as SpecialSettingsPage
-  }
+  // The dock manager (功能编排) is rendered by its own branch in the template:
+  // it is the one custom page whose rows a settings search can point at, so it
+  // needs the search filter, which this table cannot express.
   // Project detail route (project:<id>): a read-only stats page, not a
   // batch-save panel. No back button — the breadcrumb is the way back — and on
   // delete it emits `deleted` so the parent pops the entry instead of pushing.

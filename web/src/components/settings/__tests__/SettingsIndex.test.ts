@@ -405,7 +405,13 @@ describe('SettingsIndex — features switched off in 功能编排', () => {
 
     // Only the stats page carries these.
     await typeQuery(wrapper, '数据统计')
-    expect(wrapper.find('[data-settings-hit]').exists()).toBe(false)
+    // The hidden PAGE must not come back as a hit…
+    expect(wrapper.find('[data-category="stats"]').exists()).toBe(false)
+    // …but its 功能编排 row must: that row is the switch that brings the
+    // feature back, so hiding it from search would make it unreachable.
+    expect(wrapper.find('[data-settings-hit="stats"]').exists()).toBe(true)
+    const titles = wrapper.findAll('.settings-card__header').map((h) => h.text())
+    expect(titles).toEqual(['功能编排'])
   })
 
   it('does not surface search hits of a switched-off feature', async () => {

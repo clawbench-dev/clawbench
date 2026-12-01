@@ -170,6 +170,29 @@ describe('DockPluginSetting', () => {
     expect(wrapper.findAll('[data-dock-plugin]')).toHaveLength(16)
   })
 
+  // A settings-search hit hands over the plugin ids to narrow to (issue #691:
+  // these rows are generated from the registry, so the index cannot filter them
+  // the way it filters `categoryItems`).
+  it('narrows to the rows a settings search hit pointed at', () => {
+    const wrapper = mount(DockPluginSetting, {
+      props: { searchKeys: ['webdav'] },
+      global: {
+        plugins: [i18n],
+        stubs: { SettingsCard: { template: '<section><slot /></section>' } },
+      },
+    })
+
+    expect(wrapper.findAll('[data-dock-plugin]')).toHaveLength(1)
+    const hit = row(wrapper, 'webdav')
+    expect(hit.exists()).toBe(true)
+    // The page scrolls to the hit by this attribute (see SettingsPage).
+    expect(hit.attributes('data-settings-key')).toBe('webdav')
+    // Presets are not rows: a filtered page must not show them.
+    expect(wrapper.find('.preset-grid').exists()).toBe(false)
+    // No drag handles either — reordering a subset would collapse the rest.
+    expect(wrapper.find('.plugin-drag-handle:not(.plugin-drag-handle--placeholder)').exists()).toBe(false)
+  })
+
   // A backend-only feature (WebDAV) keeps its switch here but owns no left-dock
   // tab, so its row is the only one carrying the 「仅后台」 label. Labelling the
   // others would repeat an entry the user can already see in the left column.

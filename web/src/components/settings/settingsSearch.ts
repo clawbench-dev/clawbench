@@ -16,11 +16,24 @@
  * under 推送通知 → 推送方式). A record's `id` is what the page later looks up
  * in the DOM, so rendering uses the same scheme (`data-settings-key`,
  * `data-search-key`, `data-category`).
+ *
+ * The 功能编排 rows are the exception to "from `categoryItems`": that page is a
+ * custom component whose rows are generated from the plugin registry, so they
+ * are read from the SAME registry here (see `dockPluginHits`). Otherwise the
+ * feature switches would be the one set of settings the box cannot find.
  */
 
 import i18n from '@/i18n'
 import { categoryItems, type GroupPanelConfig, type ItemSpec } from './settingsFieldMap'
-import { dockCategoryTitleKey } from '@/composables/dockPluginRuntime'
+import {
+  DOCK_BACKEND_ONLY_TABS,
+  DOCK_TABS,
+  dockCategoryTitleKey,
+  dockTabTitleKey,
+} from '@/composables/dockPluginRuntime'
+
+/** The category that owns the feature switches (the dock plugin manager). */
+const DOCK_MANAGER_CATEGORY = 'dockPlugins'
 
 /**
  * Categories that exist only to give a sub-page its own panel config
@@ -64,21 +77,25 @@ function localeString(locale: Dict, key: string): string | undefined {
 }
 
 /**
- * Searchable text of one i18n key in both locales.
+ * Searchable text of one i18n key, in EVERY shipped locale.
+ *
+ * The active locale alone would make 「邮件」 unfindable while the UI is in
+ * English (and 「mail」 unfindable in Chinese), which is exactly the case the
+ * issue calls out. Labels still render in the active locale; only the match
+ * text is widened.
  *
  * vue-i18n answers a missing key with the key itself, and that renders as the
  * active label too — neither is text worth matching, so both are dropped.
  */
-function textOfKey(locale: Dict, key: string | undefined): string[] {
+function textOfKey(dicts: Dict[], key: string | undefined): string[] {
   if (!key) return []
-  const active = i18n.global.t(key)
-  return [active, localeString(locale, key)]
-    .filter((v): v is string => !!v && v !== key)
+  const words = [i18n.global.t(key), ...dicts.map(d => localeString(d, key))]
+  return [...new Set(words.filter((v): v is string => !!v && v !== key))]
 }
 
 /** The config-key fallback lets a user paste `rag.chunk_size` and find the row. */
-function haystackOf(locale: Dict, keys: (string | undefined)[], fallback: string[]): string {
-  const words = keys.flatMap(k => textOfKey(locale, k))
+function haystackOf(dicts: Dict[], keys: (string | undefined)[], fallback: string[]): string {
+  const words = keys.flatMap(k => textOfKey(dicts, k))
   return [...words, ...fallback].join('\n').toLowerCase()
 }
 
@@ -92,7 +109,7 @@ function categoryLabelOf(categoryId: string): string {
 
 /** Build a row hit for one `ItemSpec`, or null for dividers. */
 function itemHit(
-  locale: Dict,
+  dicts: Dict[],
   spec: ItemSpec,
   categoryId: string,
   extraKeys: (string | undefined)[],
@@ -107,15 +124,43 @@ function itemHit(
     label: activeLabel(spec.labelKey),
     description: spec.descriptionKey ? activeLabel(spec.descriptionKey) : '',
     haystack: haystackOf(
-      locale,
+      dicts,
       [spec.labelKey, spec.descriptionKey, ...extraKeys, ...(spec.options ?? []).map(o => o.labelKey)],
       [spec.key, categoryLabel],
     ),
   }
 }
 
+/**
+ * Rows of 功能编排, read from the plugin registry.
+ *
+ * That page is a custom component: its rows are generated from the plugins
+ * (one switch per feature), so `categoryItems.dockPlugins` is empty and the
+ * generic walk below would index the category page and nothing inside it. A
+ * hit's `id` is the plugin id — the same value the row carries as
+ * `data-settings-key`, which is what the page later narrows and scrolls to.
+ */
+function dockPluginHits(dicts: Dict[], categoryId: string): SettingsHit[] {
+  const categoryLabel = categoryLabelOf(categoryId)
+  return [...DOCK_TABS, ...DOCK_BACKEND_ONLY_TABS].map(plugin => ({
+    id: plugin.id,
+    kind: 'item' as const,
+    categoryId,
+    categoryLabel,
+    // The dynamic key (Forge's platform name) is what the manager row shows,
+    // so the hit must say the same thing.
+    label: activeLabel(dockTabTitleKey(plugin.id) ?? plugin.titleKey),
+    description: activeLabel(plugin.descriptionKey),
+    haystack: haystackOf(
+      dicts,
+      [plugin.titleKey, dockTabTitleKey(plugin.id), plugin.descriptionKey],
+      [plugin.id, plugin.feature ?? '', categoryLabel],
+    ),
+  }))
+}
+
 /** Category hit + every row hit of that category, in page order. */
-function collectCategory(locale: Dict, categoryId: string): SettingsHit[] {
+function collectCategory(dicts: Dict[], categoryId: string): SettingsHit[] {
   const titleKey = dockCategoryTitleKey(categoryId) ?? `settings.categories.${categoryId}`
   const hits: SettingsHit[] = [{
     id: categoryId,
@@ -124,18 +169,18 @@ function collectCategory(locale: Dict, categoryId: string): SettingsHit[] {
     categoryLabel: activeLabel(titleKey),
     label: '',
     description: '',
-    haystack: haystackOf(locale, [titleKey], [categoryId]),
+    haystack: haystackOf(dicts, [titleKey], [categoryId]),
   }]
   for (const entry of categoryItems[categoryId] ?? []) {
     if (entry.type === 'item') {
-      const hit = itemHit(locale, entry.spec, categoryId, [])
+      const hit = itemHit(dicts, entry.spec, categoryId, [])
       if (hit) hits.push(hit)
       continue
     }
     const cfg = entry.config
     const panelKeys = [cfg.titleKey]
     if (cfg.enableKey && cfg.enableLabelKey) {
-      const hit = itemHit(locale, { labelKey: cfg.enableLabelKey, key: cfg.enableKey, type: 'switch', source: 'local' }, categoryId, panelKeys)
+      const hit = itemHit(dicts, { labelKey: cfg.enableLabelKey, key: cfg.enableKey, type: 'switch', source: 'local' }, categoryId, panelKeys)
       if (hit) hits.push(hit)
     }
     const specs: ItemSpec[] = [
@@ -144,16 +189,22 @@ function collectCategory(locale: Dict, categoryId: string): SettingsHit[] {
       ...(cfg.optionSubFields ?? []).flatMap(o => o.fields),
     ]
     for (const spec of specs) {
-      const hit = itemHit(locale, spec, categoryId, panelKeys)
+      const hit = itemHit(dicts, spec, categoryId, panelKeys)
       if (hit) hits.push(hit)
     }
   }
+  if (categoryId === DOCK_MANAGER_CATEGORY) hits.push(...dockPluginHits(dicts, categoryId))
   return hits
 }
 
-/** The message tree of the ACTIVE locale, for matching its labels. */
-function activeMessages(): Dict {
-  return i18n.global.getLocaleMessage(i18n.global.locale.value) as Dict
+/** The message trees of every shipped locale, for matching their labels. */
+function searchDicts(): Dict[] {
+  const out: Dict[] = []
+  for (const locale of ['zh', 'en']) {
+    const messages = i18n.global.getLocaleMessage(locale) as Dict | undefined
+    if (messages) out.push(messages)
+  }
+  return out
 }
 
 const cache = new Map<string, SettingsHit[]>()
@@ -163,11 +214,11 @@ export function settingsHits(): SettingsHit[] {
   const locale = String(i18n.global.locale.value)
   const cached = cache.get(locale)
   if (cached) return cached
-  const messages = activeMessages()
+  const dicts = searchDicts()
   const hits: SettingsHit[] = []
   for (const categoryId of Object.keys(categoryItems)) {
     if (SUB_PAGE_ONLY_CATEGORIES.has(categoryId)) continue
-    hits.push(...collectCategory(messages, categoryId))
+    hits.push(...collectCategory(dicts, categoryId))
   }
   cache.set(locale, hits)
   return hits

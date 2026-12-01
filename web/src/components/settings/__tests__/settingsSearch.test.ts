@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it } from 'vitest'
 import i18n from '@/i18n'
 import { categoryItems } from '@/components/settings/settingsFieldMap'
 import { highlightParts, searchSettings, settingsHits, groupHitsByCategory } from '@/components/settings/settingsSearch'
+import { DOCK_BACKEND_ONLY_TABS, DOCK_TABS } from '@/composables/dockPluginRuntime'
 
 /**
  * The search index behind the settings home page's box (issue #691).
@@ -46,6 +47,33 @@ describe('settings search index', () => {
     i18n.global.locale.value = 'zh'
     const hits = searchSettings('continue')
     expect(hits.some(h => h.id === 'chat.auto_continue_enabled')).toBe(true)
+  })
+
+  it('finds a row by Chinese text while the UI is English', () => {
+    // The mirror of the case above. Without indexing BOTH message trees this
+    // is empty: the active locale alone holds no Chinese label.
+    i18n.global.locale.value = 'en'
+    expect(searchSettings('自动继续').some(h => h.id === 'chat.auto_continue_enabled')).toBe(true)
+    expect(searchSettings('功能编排').some(h => h.categoryId === 'dockPlugins')).toBe(true)
+  })
+
+  it('indexes the 功能编排 rows, which are generated from the plugin registry', () => {
+    // That page is a custom component, so `categoryItems.dockPlugins` is empty.
+    // The rows have to come from the same registry the page renders, or the
+    // feature switches are the one set of settings the box cannot find.
+    const expected = [...DOCK_TABS, ...DOCK_BACKEND_ONLY_TABS].map(p => p.id).sort()
+    const indexed = settingsHits()
+      .filter(h => h.kind === 'item' && h.categoryId === 'dockPlugins')
+      .map(h => h.id)
+      .sort()
+    expect(indexed).toEqual(expected)
+
+    expect(
+      searchSettings('webdav').some(h => h.categoryId === 'dockPlugins' && h.id === 'webdav'),
+    ).toBe(true)
+    expect(
+      searchSettings('终端').some(h => h.categoryId === 'dockPlugins' && h.id === 'terminal'),
+    ).toBe(true)
   })
 
   it('finds a row by a word from its description', () => {
