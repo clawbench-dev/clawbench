@@ -198,13 +198,17 @@ func TestRenderForSummary_OmitsFullToolOutput(t *testing.T) {
 	}
 
 	rendered := RenderForSummary(msgs)
-	if len(rendered) > 2000 {
+	// pi's cap: 2000 characters of the result plus the labels around it.
+	if len(rendered) > 2400 {
 		t.Fatalf("rendered summary input must be bounded, got %d chars", len(rendered))
 	}
 	if !strings.Contains(rendered, "read") {
 		t.Fatal("the tool NAME must survive so the summary records what was done")
 	}
-	if strings.Count(rendered, "FILE-CONTENT-") > 40 {
+	if !strings.Contains(rendered, "more characters truncated") {
+		t.Fatal("a cut result must say how much was removed")
+	}
+	if strings.Count(rendered, "FILE-CONTENT-") > 160 {
 		t.Fatal("the tool output must be truncated, not sent in full")
 	}
 }
@@ -369,7 +373,8 @@ func TestToolResultSplitPoint_KeepsExactlyKResults(t *testing.T) {
 	msgs = append(msgs, userMsg("read four files"))
 	for i := range 4 {
 		id := string(rune('a' + i))
-		msgs = append(msgs,
+		msgs = append(
+			msgs,
 			llm.Message{Role: llm.RoleAssistant, Parts: []llm.Part{
 				{ToolCall: &llm.ToolCall{ID: id, Name: "read", Arguments: `{}`}},
 			}},
@@ -396,5 +401,81 @@ func TestToolResultSplitPoint_KeepsExactlyKResults(t *testing.T) {
 	}
 	if kept != KeepRecentToolRounds {
 		t.Fatalf("expected the last %d results verbatim, got %d (cut=%d)", KeepRecentToolRounds, kept, cut)
+	}
+}
+
+// TestSummaryTokenBudget_FollowsPiButShrinksForSmallWindows pins the ceiling:
+// pi's 0.8 * reserveTokens is 13107, but a 13k summary cannot fit a small
+// window, so the budget is capped at a quarter of it.
+func TestSummaryTokenBudget_FollowsPiButShrinksForSmallWindows(t *testing.T) {
+	if got := SummaryTokenBudget(0); got != MaxSummaryTokens {
+		t.Fatalf("unknown window must use the full budget, got %d", got)
+	}
+	if got := SummaryTokenBudget(65536); got != MaxSummaryTokens {
+		t.Fatalf("a large window must use pi's ceiling, got %d", got)
+	}
+	if got := SummaryTokenBudget(4000); got != 1000 {
+		t.Fatalf("a 4k window must cap the summary at a quarter, got %d", got)
+	}
+}
+
+// TestSummaryMessage_RoundTrips pins the marker used to split the previous
+// summary out of the messages before the update prompt.
+func TestSummaryMessage_RoundTrips(t *testing.T) {
+	msg := SummaryMessage("## Goal\nship it")
+	text, ok := SummaryText(msg)
+	if !ok || text != "## Goal\nship it" {
+		t.Fatalf("summary text = %q, ok=%v", text, ok)
+	}
+	previous, rest := SplitSummary([]llm.Message{msg, userMsg("next")})
+	if previous != "## Goal\nship it" || len(rest) != 1 || rest[0].Parts[0].Text != "next" {
+		t.Fatalf("split = %q, %+v", previous, rest)
+	}
+	if _, ok := SummaryText(userMsg("just a user message")); ok {
+		t.Fatal("a normal user message must not look like a summary")
+	}
+}
+
+// TestSplitPoint_IgnoresTheSummaryAsAnExchange pins the fix that lets a turn
+// fold its own tool results: the synthetic summary is context, not a user turn.
+func TestSplitPoint_IgnoresTheSummaryAsAnExchange(t *testing.T) {
+	msgs := []llm.Message{
+		SummaryMessage("old context"),
+		userMsg("do the thing"),
+		assistantMsg("working"),
+	}
+	if got := SplitPoint(msgs, 1000); got != 0 {
+		t.Fatalf("one real exchange must not be split at the summary, got %d", got)
+	}
+}
+
+// TestRemoveSummary_DropsOnlySyntheticSummaries pins that a stale summary is
+// removed when the new one replaces it, while a user message that merely looks
+// like one is left alone.
+func TestRemoveSummary_DropsOnlySyntheticSummaries(t *testing.T) {
+	msgs := []llm.Message{SummaryMessage("old"), userMsg("hi"), SummaryMessage("second")}
+	out := RemoveSummary(msgs)
+	if len(out) != 1 || out[0].Parts[0].Text != "hi" {
+		t.Fatalf("only the plain user message must survive, got %+v", out)
+	}
+}
+
+// TestSplitSummary_EmptyAndPlain covers the two "no summary here" shapes.
+func TestSplitSummary_EmptyAndPlain(t *testing.T) {
+	if prev, rest := SplitSummary(nil); prev != "" || len(rest) != 0 {
+		t.Fatalf("nil = %q, %+v", prev, rest)
+	}
+	if prev, rest := SplitSummary([]llm.Message{userMsg("hi")}); prev != "" || len(rest) != 1 {
+		t.Fatalf("plain message = %q, %+v", prev, rest)
+	}
+}
+
+// TestSummaryText_ToleratesAMissingCloseMarker pins the fallback: a stored
+// summary written before the marker existed must still yield its body.
+func TestSummaryText_ToleratesAMissingCloseMarker(t *testing.T) {
+	m := llm.TextMessage(llm.RoleUser, summaryOpenMarker+"\n\nbody only")
+	text, ok := SummaryText(m)
+	if !ok || text != "body only" {
+		t.Fatalf("text = %q, ok=%v", text, ok)
 	}
 }

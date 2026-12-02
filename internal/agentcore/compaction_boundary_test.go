@@ -280,20 +280,17 @@ func TestCompacted_NoHistoryReportsNoBoundary(t *testing.T) {
 //
 // Once a conversation is down to [summary, one exchange, prompt], SplitPoint
 // measures the keep budget from the newest exchange — which always fits on its
-// own — so it hands back the index of the PREVIOUS summary. The pass then
-// summarizes that single message and puts a summary of the same size back:
-// tokens_after == tokens_before, ShouldCompact still holds, and the old loop did
-// it four times in a row. Each pass is a real summarizer call that spends the
-// user's quota, and because every turn starts in this shape the user paid for all
-// four after EVERY message.
+// own. The old code counted the summary as an exchange, so it handed back the
+// summary itself as the "older part" and summarized it into a summary of the
+// same size: tokens_after == tokens_before, ShouldCompact still held, and the
+// loop did it four times in a row. Each pass was a real summarizer call that
+// spent the user's quota, and because every turn starts in this shape the user
+// paid for all four after EVERY message.
 //
-// The fixture makes the split land on the summary on the very first pass (a
-// window too small for even one exchange), so the guard is exercised immediately.
-// Two passes are therefore expected: the one that folds the history, and the one
-// degenerate pass it cannot know in advance is degenerate (only its own outcome
-// says so). What must NOT happen is a third: after a pass removes nothing the
-// loop has the fact it needs, and before the guard it ignored that fact and ran
-// to its cap.
+// Now the summary is not an exchange start, and a pass whose only older message
+// is that summary returns false without calling the model at all. So the fixture
+// must produce exactly ONE pass: the one that folds the stored turns. A second
+// summary call would be the degenerate one coming back.
 func TestCompaction_StopsWhenOnlyTheSummaryIsLeftToFold(t *testing.T) {
 	client := &summaryClient{
 		rounds:         []func(llm.Request) []llm.Event{textRound("ok")},
@@ -314,21 +311,20 @@ func TestCompaction_StopsWhenOnlyTheSummaryIsLeftToFold(t *testing.T) {
 		ContextWindow:     2000,
 		Summarize:         withSummary(client),
 	})
-	if len(compacted) != 2 {
-		t.Fatalf("expected the folding pass plus the degenerate pass that ends the loop, got %d passes (%v)",
+	if len(compacted) != 1 {
+		t.Fatalf("expected only the pass that folds the stored turns, got %d passes (%v)",
 			len(compacted), compactedSizes(compacted))
 	}
-	// The first pass must have folded the stored turns rather than spun in
+	// The one pass must have folded the stored turns rather than spun in
 	// place: a guard that also blocked it would leave the conversation
 	// unsummarised, which is its own regression (the model then sees a
 	// conversation that does not fit).
 	if compacted[0].Dropped == 0 {
-		t.Fatalf("the first pass must fold the stored turns, got %d dropped", compacted[0].Dropped)
+		t.Fatalf("the pass must fold the stored turns, got %d dropped", compacted[0].Dropped)
 	}
-	// The second pass is the one the guard is about: it removed nothing, and it
-	// is the LAST one.
-	if compacted[1].SummaryTokens != compacted[0].SummaryTokens {
-		t.Fatalf("the stopping pass must be the one that removed nothing, got %v", compactedSizes(compacted))
+	// The degenerate pass must not even reach the model: one summary call.
+	if len(client.summaryInputs) != 1 {
+		t.Fatalf("expected one summarizer call, got %d", len(client.summaryInputs))
 	}
 }
 

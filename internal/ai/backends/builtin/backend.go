@@ -396,6 +396,7 @@ func buildSpec(req ai.ChatRequest) (agentcore.Spec, error) {
 		}
 	}
 
+	window := model.ModelContextWindow(modelID)
 	return agentcore.Spec{
 		Client:       client,
 		SystemPrompt: req.SystemPrompt,
@@ -419,12 +420,12 @@ func buildSpec(req ai.ChatRequest) (agentcore.Spec, error) {
 		// The window comes from the model catalog. Zero means "unknown", which
 		// disables compaction rather than guessing: compacting a conversation
 		// that fits loses information for nothing.
-		ContextWindow: model.ModelContextWindow(modelID),
+		ContextWindow: window,
 		// A summary stored by an earlier turn replaces the turns it stood for,
 		// so a long session compacts once instead of re-summarizing the same
 		// history on every turn.
 		PriorSummary: req.PriorSummary,
-		Summarize:    summarizer(client),
+		Summarize:    summarizer(client, window),
 	}, nil
 }
 
@@ -437,16 +438,46 @@ func buildSpec(req ai.ChatRequest) (agentcore.Spec, error) {
 //
 // The system prompt is fixed and separate from the agent's own: compaction is a
 // mechanical transcription task, and handing it the agent's persona would make
-// it answer the conversation instead of summarizing it.
+// it answer the conversation instead of summarizing it. It explicitly says
+// "do not continue the conversation", because a summary request looks exactly
+// like a chat turn to the model.
+//
+// The layout follows pi: the conversation comes first inside <conversation>
+// tags, the previous summary (when there is one) inside <previous-summary>,
+// and the instruction LAST. The instruction begins with "The messages above",
+// so putting it first would point at nothing.
 //
 // The model is the client's own: buildClient already resolved the turn's model
 // into its Config, so there is no separate override to apply here.
-func summarizer(client llm.Client) func(context.Context, string) (string, error) {
-	return func(ctx context.Context, text string) (string, error) {
+func summarizer(client llm.Client, windowTokens int) func(context.Context, string, string) (string, error) {
+	return func(ctx context.Context, conversation, previousSummary string) (string, error) {
+		prompt := compaction.SummaryPrompt
+		if previousSummary != "" {
+			prompt = compaction.UpdateSummaryPrompt
+		}
+		var request strings.Builder
+		request.WriteString("<conversation>\n")
+		request.WriteString(conversation)
+		request.WriteString("\n</conversation>\n\n")
+		if previousSummary != "" {
+			request.WriteString("<previous-summary>\n")
+			request.WriteString(previousSummary)
+			request.WriteString("\n</previous-summary>\n\n")
+		}
+		request.WriteString(prompt)
+
+		// The summary is an output, so it also has to fit the model's own
+		// output ceiling. A 13k request against a model that caps at 4k is a
+		// rejected call, and compaction would then fail every turn.
+		maxTokens := compaction.SummaryTokenBudget(windowTokens)
+		if out := model.OutputTokenBudget(client.Model()); out > 0 && out < maxTokens {
+			maxTokens = out
+		}
+
 		stream, err := client.Stream(ctx, llm.Request{
-			System:          compaction.SummaryPrompt,
-			Messages:        []llm.Message{llm.TextMessage(llm.RoleUser, text)},
-			MaxOutputTokens: compaction.MaxSummaryTokens,
+			System:          compaction.SummarySystemPrompt,
+			Messages:        []llm.Message{llm.TextMessage(llm.RoleUser, request.String())},
+			MaxOutputTokens: maxTokens,
 			// Summarizing is transcription, not composition: a low temperature
 			// keeps it from embellishing facts a later turn will rely on.
 			Temperature: 0.1,

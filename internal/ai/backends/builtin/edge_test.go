@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"clawbench/internal/agentcore"
+	"clawbench/internal/agentcore/compaction"
 	"clawbench/internal/agentcore/llm"
 	"clawbench/internal/agentcore/tools"
 	"clawbench/internal/ai"
@@ -436,7 +437,7 @@ func TestSummarizer_ReturnsTheStreamedText(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sum, err := summarizer(client)(context.Background(), "USER: tell me about X")
+	sum, err := summarizer(client, 65536)(context.Background(), "USER: tell me about X", "")
 	if err != nil {
 		t.Fatalf("summarizer: %v", err)
 	}
@@ -454,6 +455,59 @@ func TestSummarizer_ReturnsTheStreamedText(t *testing.T) {
 	if first["role"] != "system" {
 		t.Fatalf("the transcription prompt must be the system message, got %v", first["role"])
 	}
+	system, _ := first["content"].(string)
+	if !strings.Contains(system, "Do NOT continue the conversation") {
+		t.Fatalf("the system prompt must forbid continuing the chat, got %q", system)
+	}
+	if len(msgs) < 2 {
+		t.Fatal("the conversation must be the user message")
+	}
+	user, _ := msgs[1].(map[string]any)
+	userText, _ := user["content"].(string)
+	if !strings.Contains(userText, "<conversation>\nUSER: tell me about X\n</conversation>") {
+		t.Fatalf("the conversation must be wrapped in tags, got %q", userText)
+	}
+	// pi puts the instruction LAST because it opens with "The messages above".
+	if !strings.HasSuffix(userText, compaction.SummaryPrompt) {
+		t.Fatal("the instruction must follow the conversation")
+	}
+}
+
+// TestSummarizer_UsesTheUpdatePromptWhenASummaryExists pins pi's second prompt:
+// with a previous summary the model is told to UPDATE it, not to write a fresh
+// one that knows nothing about everything folded earlier.
+func TestSummarizer_UsesTheUpdatePromptWhenASummaryExists(t *testing.T) {
+	var gotBody map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		_ = jsonUnmarshal(raw, &gotBody)
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = io.WriteString(w, "data: {\"choices\":[{\"delta\":{\"content\":\"ok\"}}]}\n\ndata: [DONE]\n\n")
+	}))
+	defer srv.Close()
+
+	client, err := llm.New(llm.Config{Protocol: llm.ProtocolOpenAI, BaseURL: srv.URL, Model: "m"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := summarizer(client, 65536)(context.Background(), "NEW TURNS", "OLD SUMMARY"); err != nil {
+		t.Fatalf("summarizer: %v", err)
+	}
+	msgs, _ := gotBody["messages"].([]any)
+	if len(msgs) < 2 {
+		t.Fatal("missing user message")
+	}
+	user, _ := msgs[1].(map[string]any)
+	text, _ := user["content"].(string)
+	if !strings.Contains(text, "<previous-summary>\nOLD SUMMARY\n</previous-summary>") {
+		t.Fatalf("the previous summary must be carried in its own tag, got %q", text)
+	}
+	if !strings.Contains(text, "Update the existing structured summary") {
+		t.Fatal("the update prompt must be used")
+	}
+	if strings.Contains(text, "Create a structured context checkpoint summary") {
+		t.Fatal("the first-compaction prompt must not be used when a summary exists")
+	}
 }
 
 // TestSummarizer_RequestFailureIsReturned pins that a dead endpoint surfaces the
@@ -461,7 +515,7 @@ func TestSummarizer_ReturnsTheStreamedText(t *testing.T) {
 // conversation).
 func TestSummarizer_RequestFailureIsReturned(t *testing.T) {
 	client, _ := llm.New(llm.Config{Protocol: llm.ProtocolOpenAI, BaseURL: "http://127.0.0.1:1", Model: "m"})
-	sum, err := summarizer(client)(context.Background(), "text")
+	sum, err := summarizer(client, 65536)(context.Background(), "text", "")
 	if err == nil {
 		t.Fatalf("a failed request must be an error, got summary %q", sum)
 	}
@@ -478,7 +532,7 @@ func TestSummarizer_StreamErrorIsReturned(t *testing.T) {
 	defer srv.Close()
 
 	client, _ := llm.New(llm.Config{Protocol: llm.ProtocolOpenAI, BaseURL: srv.URL, Model: "m"})
-	_, err := summarizer(client)(context.Background(), "text")
+	_, err := summarizer(client, 65536)(context.Background(), "text", "")
 	if err == nil || !strings.Contains(err.Error(), "overloaded") {
 		t.Fatalf("the provider's error must reach the caller, got %v", err)
 	}
