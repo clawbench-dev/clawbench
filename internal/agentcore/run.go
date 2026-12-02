@@ -887,8 +887,11 @@ type roundAccumulator struct {
 	// allowTools is false for the closing round: tool calls are dropped instead
 	// of announced.
 	allowTools bool
-	texts      []string
-	calls      []llm.ToolCall
+	// texts holds the round's text runs, one entry per contiguous run — NOT one
+	// per stream delta. See the KindText case in apply for why the distinction
+	// matters on the wire.
+	texts []string
+	calls []llm.ToolCall
 	// partial holds each call's argument fragments by SLOT (the position of the
 	// call in calls), not by the provider's index: a provider may number its
 	// slots however it likes.
@@ -920,7 +923,24 @@ func newRoundAccumulator(allowTools bool) *roundAccumulator {
 func (a *roundAccumulator) apply(ev llm.Event, r *runner) error {
 	switch ev.Kind {
 	case llm.KindText:
-		a.texts = append(a.texts, ev.Text)
+		// One text DELTA is not one text BLOCK.
+		//
+		// Deltas arrive per token ("构建", "和", "重启"), and recording each as
+		// its own entry made recordAssistantTurn hand the provider one message
+		// part per token. The Anthropic wire renders each part as its own
+		// content block, so from the second round on the model was sent its own
+		// reply as dozens of two-character blocks. Gateways concatenate them
+		// today, but a model that reads block boundaries as paragraph breaks
+		// sees a fragmented transcript and can imitate that formatting.
+		//
+		// A round's text runs are contiguous, so merging into the last entry
+		// loses nothing: recordAssistantTurn already places all text before all
+		// calls of the round.
+		if n := len(a.texts); n > 0 {
+			a.texts[n-1] += ev.Text
+		} else {
+			a.texts = append(a.texts, ev.Text)
+		}
 		r.emit(Event{Kind: EventText, Text: ev.Text})
 
 	case llm.KindReasoning:
