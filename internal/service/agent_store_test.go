@@ -299,6 +299,10 @@ func TestAgentSchemaMatchesProduction(t *testing.T) {
 		// different level set per model, so the list is keyed by model id.
 		"acp_thinking_efforts_by_model": true,
 		"acp_available_models":          true,
+		// Whether the runtime has ever ANSWERED a capability probe (set on
+		// success only, including a success with zero models). Persisted so a
+		// restart cannot re-lock an agent that already answered.
+		"acp_initialized": true,
 		// Per-model generic config option lists (issue #746): the "advanced" tab
 		// must be renderable before a session's first message.
 		"acp_extra_config_options": true,

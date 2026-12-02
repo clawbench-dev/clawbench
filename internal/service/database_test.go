@@ -3691,6 +3691,17 @@ func TestSchema_AgentDisabledMigration_FromOldSchema(t *testing.T) {
 		QueryRow("SELECT disabled FROM agents WHERE id = 'legacy'").Scan(&disabled))
 	assert.Equal(t, 0, disabled, "pre-existing agents must default to enabled after migration")
 
+	// acp_initialized is added to an already-populated table by its own ALTER, and
+	// this is the only test that starts from a schema WITHOUT that column — so it
+	// is the only thing proving the migration runs at all. Keeping the column in
+	// the fixture above would make the pragma check pass and skip the ALTER.
+	assert.Contains(t, columns, "acp_initialized", "acp_initialized column should exist after migration")
+	var acpInitialized int
+	require.NoError(t, store.UnsafeDBForTest().
+		QueryRow("SELECT acp_initialized FROM agents WHERE id = 'legacy'").Scan(&acpInitialized))
+	assert.Equal(t, 0, acpInitialized,
+		"an existing agent must default to NOT initialized, so it gets probed once")
+
 	// Idempotent: a second InitDB must not error on the already-present column.
 	assert.NoError(t, InitDB())
 }

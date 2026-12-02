@@ -2277,6 +2277,17 @@ func InitDB(runFromServer ...bool) error { //nolint:gocognit,gocyclo // multi-ta
 		}
 	}
 
+	// Migrate: whether the runtime has ever answered a capability probe. This is
+	// the persisted "already set up?" answer, replacing an in-memory map that
+	// reset on every restart and re-locked agents that had already answered.
+	var hasACPInitialized int
+	_ = store.ReadDB().QueryRow("SELECT COUNT(*) FROM pragma_table_info('agents') WHERE name='acp_initialized'").Scan(&hasACPInitialized)
+	if hasACPInitialized == 0 {
+		if _, err := store.WriteExec("ALTER TABLE agents ADD COLUMN acp_initialized INTEGER NOT NULL DEFAULT 0"); err != nil {
+			return fmt.Errorf("failed to add acp_initialized column: %w", err)
+		}
+	}
+
 	// Migrate: add ACP LoadSession/ListSessions capability columns to agents table.
 	var hasLoadSessionCol int
 	_ = store.ReadDB().QueryRow("SELECT COUNT(*) FROM pragma_table_info('agents') WHERE name='acp_load_session'").Scan(&hasLoadSessionCol)

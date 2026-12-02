@@ -80,7 +80,7 @@ describe('useAgents', () => {
     getAgent, getAgentModel, getAgentDefaultModelName, agentHeaderTitle,
     syncModelFromAgent, getAgentThinkingEffortLevels, hasThinkingEffortLevels,
     updateAgentField, canRefreshModels, getEffectiveThinkingEffort,
-    agentCanResume, supportsACP,
+    agentCanResume, supportsACP, isAgentModelInitPending, agentModelSyncError,
     setDefaultAgent, duplicateAgent, createAcpAgent, deleteAgent, rescanAgents, reorderAgents, hasPreferredMode, applyRefreshedModelList, selectableAgents, resolveModelSelection, getAgentAvailableConfigOptions } = useAgents()
 
   const mockReconcileModelSelection = vi.fn()
@@ -1471,6 +1471,42 @@ describe('useAgents', () => {
     })
   })
 
+  // --- out-of-order /api/agents responses ---
+
+  describe('loadAgents response ordering', () => {
+    it('ignores a stale response that lands after a newer one', async () => {
+      resetAgents()
+      registerMocks()
+
+      // Two forced reads in flight at once (a probe broadcasts start and finish,
+      // and force bypasses the in-flight dedupe). Both promises are resolved BY
+      // HAND so the older one can be made to land last — a mockResolvedValue
+      // pair would answer in call order and never exercise the race.
+      const stale = testAgents.map(a => a.id === 'claude' ? { ...a, modelsSyncing: true } : a)
+      const fresh = testAgents.map(a => a.id === 'claude' ? { ...a, modelsSyncing: false } : a)
+      let resolveFirst: (v: unknown) => void = () => {}
+      let resolveSecond: (v: unknown) => void = () => {}
+      mockApiGet
+        .mockImplementationOnce(() => new Promise(r => { resolveFirst = r }))
+        .mockImplementationOnce(() => new Promise(r => { resolveSecond = r }))
+
+      const first = loadAgents(true)
+      const second = loadAgents(true)
+      await flushPromises()
+
+      // The NEWER request answers first...
+      resolveSecond({ agents: fresh, defaultAgent: 'claude' })
+      await flushPromises()
+      // ...then the older one arrives late with the pre-probe snapshot.
+      resolveFirst({ agents: stale, defaultAgent: 'claude' })
+      await Promise.all([first, second])
+
+      // The newer read must win regardless of arrival order, or the waiting mask
+      // would sit there until its fallback timer expires.
+      expect(isAgentModelInitPending('claude')).toBe(false)
+    })
+  })
+
   // --- supportsACP ---
 
   describe('supportsACP', () => {
@@ -1489,6 +1525,122 @@ describe('useAgents', () => {
 
     it('returns false for unknown agent', () => {
       expect(supportsACP('nonexistent')).toBe(false)
+    })
+  })
+
+  // --- isAgentModelInitPending ---
+  //
+  // The chat surface locks its input on this. It must track the SERVER's
+  // modelsSyncing flag and nothing else — NOT modelsUnconfirmed.
+  //
+  // Those are two different facts, and conflating them was the bug: opening an
+  // EXISTING session starts no probe, so "never asked" would put a "syncing…"
+  // mask in front of a session where nothing is syncing.
+  // Paired with the mask: the mask says "a sync is running", this says "the last
+  // one failed and here is why". A surface that watched only the first let the
+  // wait vanish without a word, leaving an empty picker and no explanation.
+  describe('agentModelSyncError', () => {
+    it('returns the verbatim reason the server recorded', async () => {
+      resetAgents()
+      registerMocks()
+      const failed = testAgents.map(a => a.id === 'claude'
+        ? { ...a, modelsSyncError: 'Authentication required: Run `mcode login` and try again.' }
+        : a)
+      mockApiGet.mockResolvedValue({ agents: failed, defaultAgent: 'claude' })
+      await loadAgents()
+      expect(agentModelSyncError('claude')).toContain('mcode login')
+    })
+
+    it('is empty when nothing failed', async () => {
+      resetAgents()
+      registerMocks()
+      mockApiGet.mockResolvedValue({ agents: testAgents, defaultAgent: 'claude' })
+      await loadAgents()
+      expect(agentModelSyncError('claude')).toBe('')
+    })
+
+    it('is empty for an unknown agent instead of throwing', () => {
+      expect(agentModelSyncError('')).toBe('')
+      expect(agentModelSyncError('nope')).toBe('')
+    })
+
+    it('clears once a later sync succeeds (agents_updated path)', async () => {
+      resetAgents()
+      registerMocks()
+      const failed = testAgents.map(a => a.id === 'claude' ? { ...a, modelsSyncError: 'boom' } : a)
+      mockApiGet.mockResolvedValueOnce({ agents: failed, defaultAgent: 'claude' })
+      await loadAgents()
+      expect(agentModelSyncError('claude')).toBe('boom')
+
+      // The retry landed; the server no longer reports an error.
+      mockApiGet.mockResolvedValueOnce({ agents: testAgents, defaultAgent: 'claude' })
+      await loadAgents(true)
+      expect(agentModelSyncError('claude')).toBe('')
+    })
+  })
+
+  describe('isAgentModelInitPending', () => {
+    it('is true while the server reports modelsSyncing', async () => {
+      resetAgents()
+      registerMocks()
+      const withFlag = testAgents.map(a => a.id === 'claude' ? { ...a, modelsSyncing: true } : a)
+      mockApiGet.mockResolvedValue({ agents: withFlag, defaultAgent: 'claude' })
+      await loadAgents()
+      expect(isAgentModelInitPending('claude')).toBe(true)
+    })
+
+    it('is false once the flag is gone', async () => {
+      resetAgents()
+      registerMocks()
+      mockApiGet.mockResolvedValue({ agents: testAgents, defaultAgent: 'claude' })
+      await loadAgents()
+      expect(isAgentModelInitPending('claude')).toBe(false)
+    })
+
+    // The reported bug: a session opened for an agent that has never been
+    // probed showed the waiting mask while nothing was syncing — the user sat
+    // out the whole fallback budget for an operation nobody had started.
+    it('is false for a never-probed agent that is NOT being synced right now', async () => {
+      resetAgents()
+      registerMocks()
+      const neverAsked = testAgents.map(a =>
+        a.id === 'claude' ? { ...a, modelsUnconfirmed: true, modelsSyncing: false, models: [] } : a)
+      mockApiGet.mockResolvedValue({ agents: neverAsked, defaultAgent: 'claude' })
+      await loadAgents()
+      expect(isAgentModelInitPending('claude')).toBe(false)
+    })
+
+    it('does NOT infer pending from an empty model list', async () => {
+      resetAgents()
+      registerMocks()
+      // No modelsSyncing flag, but no models either — a genuinely model-less
+      // agent must stay usable instead of locking the input.
+      const noModels = testAgents.map(a => a.id === 'claude' ? { ...a, models: [] } : a)
+      mockApiGet.mockResolvedValue({ agents: noModels, defaultAgent: 'claude' })
+      await loadAgents()
+      expect(isAgentModelInitPending('claude')).toBe(false)
+    })
+
+    it('lifts after a reload that clears the flag (agents_updated path)', async () => {
+      resetAgents()
+      registerMocks()
+      const pending = testAgents.map(a => a.id === 'claude' ? { ...a, modelsSyncing: true } : a)
+      mockApiGet.mockResolvedValueOnce({ agents: pending, defaultAgent: 'claude' })
+      await loadAgents()
+      expect(isAgentModelInitPending('claude')).toBe(true)
+
+      // The handshake landed; the server now serves a confirmed record.
+      mockApiGet.mockResolvedValueOnce({
+        agents: testAgents.map(a => a.id === 'claude' ? { ...a, models: [{ id: 'm1', name: 'M1', default: true }] } : a),
+        defaultAgent: 'claude',
+      })
+      await loadAgents(true)
+      expect(isAgentModelInitPending('claude')).toBe(false)
+    })
+
+    it('is false for an unknown or empty agent id', () => {
+      expect(isAgentModelInitPending('')).toBe(false)
+      expect(isAgentModelInitPending('nope')).toBe(false)
     })
   })
 

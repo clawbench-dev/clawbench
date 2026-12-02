@@ -55,6 +55,7 @@ func setupTestDBForDiscovery(t *testing.T) *sql.DB {
 			acp_available_thinking_efforts TEXT NOT NULL DEFAULT '[]',
 			acp_available_commands TEXT NOT NULL DEFAULT '[]',
 			acp_available_models TEXT NOT NULL DEFAULT '[]',
+			acp_initialized INTEGER NOT NULL DEFAULT 0,
 			acp_config_options TEXT NOT NULL DEFAULT '',
 			acp_extra_config_options TEXT NOT NULL DEFAULT '{}',
 			auto_approve INTEGER NOT NULL DEFAULT 0,

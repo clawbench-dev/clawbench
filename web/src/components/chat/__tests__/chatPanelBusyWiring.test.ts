@@ -74,3 +74,143 @@ describe('chat panel busy wiring', () => {
     expect(PANEL).toMatch(/:forkingMessageId="forkingMessageId"/)
   })
 })
+
+/**
+ * Wiring contract for the first-handshake lock.
+ *
+ * The panel is too heavy to mount (see the header), so this guards the two
+ * connections that would otherwise fail silently — exactly the way a wiring bug
+ * does here: the input simply stays usable, nothing throws, and no behavioural
+ * test notices.
+ *
+ *   1. ChatInputBar must bind the COMBINED lock. Binding `inputDisabled` alone
+ *      was the previous shape; it would leave the box usable while the agent has
+ *      no reported models, letting a turn ride on a guessed model.
+ *   2. The waiting notice must be driven by the same condition, so the box is
+ *      never locked without saying why.
+ */
+describe('chat panel model-init lock wiring', () => {
+  it('binds the combined lock to the input bar', () => {
+    expect(PANEL).toMatch(/:inputDisabled="effectiveInputDisabled"/)
+  })
+
+  it('derives the lock from both the UI flag and the server condition', () => {
+    // effectiveInputDisabled is a ONE-LINE declaration, so slicing to the next
+    // blank line yields exactly that line — a toMatch on it would still pass if
+    // the expression were replaced by `false`. Assert the whole line instead:
+    // both operands must be there, wired together, and nothing else.
+    const line = PANEL.split('\n').find(l => l.includes('const effectiveInputDisabled'))
+    expect(line, 'effectiveInputDisabled must exist').toBeTruthy()
+    expect(line!.trim()).toBe(
+      'const effectiveInputDisabled = computed(() => inputDisabled.value || modelInitPending.value)',
+    )
+  })
+
+  it('shows the waiting state as a mask, driven by the same condition', () => {
+    // A mask OVER the pane, not a block that replaces part of it: the layout
+    // underneath must keep its geometry so the pane does not reflow when the
+    // wait lifts.
+    expect(PANEL).toMatch(/v-if="modelInitPending"\s+class="model-init-mask"/)
+    // Both strings must be INSIDE that block, not merely present in the file —
+    // dropping one would otherwise leave the assertion green. Bound the slice by
+    // the mask's own closing tag at the SAME indent level.
+    const start = PANEL.indexOf('class="model-init-mask"')
+    expect(start, 'the waiting mask must exist').toBeGreaterThanOrEqual(0)
+    const end = PANEL.indexOf('\n    </div>', start)
+    expect(end, 'the waiting mask must be closed').toBeGreaterThan(start)
+    const block = PANEL.slice(start, end + 1)
+    expect(block).toMatch(/t\('chat\.modelInit\.pendingTitle'\)/)
+  })
+
+  it('never hides the transcript behind the waiting mask', () => {
+    // Hiding or replacing the message list was the previous shape and is the bug
+    // this guards: the pane reflowed the moment the wait lifted, and the same
+    // session looked different before and after its first handshake. The mask
+    // must sit ON TOP of an unmodified layout.
+    expect(PANEL).not.toMatch(/<ChatMessageList\s[^>]*v-if=/)
+  })
+
+  it('never infers the lock from an empty model list', () => {
+    // An agent with genuinely no models (built-in, before a provider is bound)
+    // must stay usable; only the server flag may lock the input.
+    //
+    // Assert on the SERVER-pending derivation, which is where the source of the
+    // fact lives; modelInitPending is only that value AND the local budget.
+    const body = PANEL.slice(
+      PANEL.indexOf('const modelInitServerPending = computed('),
+      PANEL.indexOf('const modelInitPending = computed('),
+    )
+    expect(body, 'the pending flag must come from the server marker').toMatch(/isAgentModelInitPending\(aid\)/)
+    expect(body, 'the lock must not be derived from the model list length').not.toMatch(/models\.length/)
+  })
+
+  it('stops waiting on its own after the local budget', () => {
+    // The mask has no exit of its own: it lifts only when an agents_updated
+    // arrives, and that broadcast can be dropped (closed socket, reload racing
+    // it). Without a local cap the user sits behind a mask that never clears.
+    const cap = PANEL.split('\n').find(l => l.includes('const MODEL_INIT_MAX_WAIT_MS'))
+    expect(cap, 'the wait must be bounded').toBeTruthy()
+    expect(cap!.trim()).toBe('const MODEL_INIT_MAX_WAIT_MS = 30_000')
+
+    // And the budget must actually gate the mask, not just be declared.
+    const decl = PANEL.split('\n').find(l => l.includes('const modelInitPending = computed'))
+    expect(decl, 'modelInitPending must exist').toBeTruthy()
+    expect(decl!.trim()).toBe(
+      'const modelInitPending = computed(() => modelInitServerPending.value && !modelInitTimedOut.value)',
+    )
+  })
+})
+
+/**
+ * A failed wait must SAY WHY, and when the reason is "not signed in" it must say
+ * what to do about it.
+ *
+ * Guarded here (source wiring) rather than by mounting: the panel pulls in the
+ * whole chat tree. The failure mode this catches is the silent kind — the banner
+ * never renders, or renders the raw English without the sign-in title, and no
+ * behavioural test notices.
+ */
+describe('model-init failure reporting', () => {
+  it('renders the agent\'s own reason, not a generic one', () => {
+    expect(PANEL).toMatch(/class="model-init-error-desc">\{\{ modelInitFailure \}\}/)
+  })
+
+  it('swaps in the sign-in title when the reason is an auth failure', () => {
+    expect(PANEL).toMatch(/const modelInitFailureNeedsLogin = computed\(\(\) => looksLikeAgentAuthError\(modelInitFailure\.value\)\)/)
+    expect(PANEL).toMatch(/modelInitFailureNeedsLogin\s*\n?\s*\?\s*t\('chat\.modelInit\.failedNeedsLogin'/)
+    // ...and keeps the fallback title for every other failure.
+    expect(PANEL).toMatch(/t\('chat\.modelInit\.failedTitle'\)/)
+  })
+
+  it('reports the reason from SETTLED state, not from an edge', () => {
+    // Edge-driven reporting silently skipped the case this notice exists for: a
+    // probe that fails in milliseconds can finish before the client's first
+    // /api/agents response lands, so `syncing` is never observed as true and no
+    // falling edge occurs. The reason must therefore be derived from "not
+    // syncing AND an error is reported".
+    expect(PANEL, 'must not gate reporting on observing a transition').not.toMatch(/if \(!wasSyncing\) return/)
+    expect(PANEL, 'must read the settled reason').toMatch(/agentModelSyncError\(aid\)/)
+    expect(PANEL, 'a new attempt supersedes the old verdict').toMatch(
+      /if \(modelInitServerPending\.value\) \{/,
+    )
+    // Dismissal has to be remembered, or the derived watch would re-show the same
+    // verdict on its next tick.
+    expect(PANEL, 'dismissal must be keyed so it does not bounce back').toMatch(
+      /modelInitFailureDismissed/,
+    )
+  })
+
+  it('never blocks the composer for a failure', () => {
+    // The lock is keyed on the WAIT (modelInitPending) only. A failure means the
+    // attempt is over, so the box must be usable — locking it would repeat the
+    // "stuck" feeling the wait itself has to avoid.
+    //
+    // Distinct from the test above (which pins the expression): this one guards
+    // the failure path specifically, so the two are not the same assertion twice.
+    const line = PANEL.split('\n').find(l => l.includes('const effectiveInputDisabled'))
+    expect(line, 'the lock expression must exist').toBeTruthy()
+    expect(line, 'a FAILURE must never feed the lock').not.toMatch(/modelInitFailure/)
+    // The failure notice is rendered from its own state, independently of the lock.
+    expect(PANEL).toMatch(/v-if="modelInitFailure"/)
+  })
+})

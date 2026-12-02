@@ -16,6 +16,7 @@ import { clearPlanState, updatePlanEntries } from '@/composables/usePlanProgress
 import { discardPendingMessageNavigation } from '@/composables/useMessageNavigation'
 import { clearTeamState, updateTeamState } from '@/composables/useTeamState'
 import { useAgents, restoreACPModelView, getAgentThinkingEffortLevels, populateACPStateFromCache, updateACPModelList, applyResolvedModelList } from '@/composables/useAgents'
+import { looksLikeAgentAuthError } from '@/utils/agentAuthError'
 import { resolveModelSelection } from '@/utils/modelSelection'
 import { store } from '@/stores/app.ts'
 import { buildMessageSnapshot, parseMessages } from '@/utils/chatSessionUtils.ts'
@@ -1313,7 +1314,25 @@ export function useChatSession(options: UseChatSessionOptions) {
     } catch (err: unknown) {
       appLog.e(TAG, 'Failed to create session:', err)
       const _msg = err instanceof Error ? err.message : ''
-      toast.show(_msg ? gt('chat.session.createSessionFailedDetail', { error: _msg }) : gt('chat.session.createSessionFailed'), { icon: 'warning', type: 'error' })
+      // An agent that has never been signed in answers with its own English
+      // prose ("Authentication required: Run `mcode login` and try again.").
+      // Showing that verbatim says WHAT broke but not what to DO, and the action
+      // is always the same: sign that agent in. Every other failure keeps its
+      // original text, where the prose IS the useful part.
+      if (looksLikeAgentAuthError(_msg)) {
+        // Name the agent when one is known, so the user knows WHICH CLI to sign
+        // in. A bare "not signed in" with several installed agents leaves them
+        // guessing.
+        const who = agentId || currentAgentId.value
+        toast.show(
+          who
+            ? gt('chat.session.createSessionNeedsLogin', { agent: getAgentName(who) })
+            : gt('chat.session.createSessionNeedsLoginGeneric'),
+          { icon: 'warning', type: 'error', duration: 6000 },
+        )
+      } else {
+        toast.show(_msg ? gt('chat.session.createSessionFailedDetail', { error: _msg }) : gt('chat.session.createSessionFailed'), { icon: 'warning', type: 'error' })
+      }
       // Reset switching/input state on failure — switchSession won't run so
       // its finally block won't fire. On success, switchSession's finally
       // handles the reset.

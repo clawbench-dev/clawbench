@@ -120,6 +120,57 @@ type Agent struct {
 	// has model discovery capability (registered via RegisterModelSource).
 	CanRefreshModels bool `json:"canRefreshModels"`
 
+	// ModelsUnconfirmed reports that this agent runs over ACP but its runtime has
+	// never reported a model list, so Models is withheld and the CLI-discovered
+	// skeleton is moved to CatalogModels (see handler.gateUnconfirmedACPModels).
+	//
+	// It answers "is this list runnable?", NOT "should the user wait?" — the
+	// waiting mask is driven by ModelsSyncing. The two are deliberately separate:
+	// an agent that answered with an empty list still has an unconfirmed list
+	// (the guess must stay hidden), but nothing is left to wait for.
+	//
+	// Distinct from "this agent has no models": rendering an unconfirmed agent as
+	// "empty" would invite a turn on a session whose model is still unknown.
+	ModelsUnconfirmed bool `json:"modelsUnconfirmed,omitempty"`
+
+	// ModelsSyncing reports that a capability probe is running for this agent
+	// right now, i.e. the model / mode / thinking lists are being fetched.
+	//
+	// This is what the chat surface draws its waiting mask from. It is NOT the
+	// same as ModelsUnconfirmed (which means "never asked yet"): opening an
+	// EXISTING session starts no probe, so a mask keyed on "never asked" would
+	// show "syncing…" for something that is not syncing and leave the user
+	// waiting out a timer. Runtime-only, never persisted, never marshalled on
+	// its own — handler.gateUnconfirmedACPModels fills it in per request.
+	ModelsSyncing bool `json:"modelsSyncing,omitempty"`
+
+	// ModelsSyncError carries the reason the most recent capability probe FAILED,
+	// verbatim from the agent (many name the exact login command to run).
+	//
+	// Empty means the last attempt succeeded or none has run. The chat surface
+	// shows this when a wait ends badly: a mask that simply vanished left the
+	// user with an empty picker and no idea why.
+	//
+	// Runtime-only, like ModelsSyncing — it describes the last ATTEMPT, not the
+	// agent, so it is never persisted.
+	ModelsSyncError string `json:"modelsSyncError,omitempty"`
+
+	// ACPInitialized is TRUE once the agent's runtime has answered a capability
+	// probe (session/new succeeded), regardless of whether it returned any
+	// models. It is the persisted answer to "have we asked this agent yet?".
+	//
+	// Distinct from a successful probe that found nothing: an agent that simply
+	// publishes no model list (openclaw, kimi, qodercn) is initialized after the
+	// first answer and must never be treated as "still setting up" again.
+	//
+	// A FAILED probe (no login, no network, timeout) deliberately does NOT set
+	// it — that failure says nothing about the agent's shape, and the user may
+	// fix the login and expect the list to arrive on the next attempt.
+	//
+	// Persisted so it survives a restart; the in-memory variant this replaced
+	// reset on every boot and re-locked agents that had already answered.
+	ACPInitialized bool `json:"-"`
+
 	// BackendHasSpec reports whether this agent's backend has a BackendSpec
 	// registry entry, i.e. whether auto-discovery owns its `acp_command`
 	// (RefreshAgents rewrites that column by backend on every rescan/startup).

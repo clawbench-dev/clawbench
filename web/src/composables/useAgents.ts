@@ -110,6 +110,35 @@ interface AgentRecord {
   avatarSeed?: string
   canRefreshModels?: boolean
   /**
+   * The server withheld `models` because this ACP agent has never confirmed a
+   * list — what is left is a CLI-side guess, so a turn must not ride on it.
+   *
+   * This answers "is the list runnable?", NOT "should the user wait?" — the
+   * waiting mask and the input lock read `modelsSyncing` instead. An agent that
+   * answered with an EMPTY list keeps this true (guess stays hidden) while
+   * `modelsSyncing` is false (nothing left to wait for).
+   */
+  modelsUnconfirmed?: boolean
+  /**
+   * A capability probe is running for this agent right now, so its model / mode
+   * / thinking lists are on their way.
+   *
+   * This — not `modelsUnconfirmed` — is what the chat surface's waiting mask is
+   * keyed on. The two are different facts: an agent that has never been asked
+   * but is not being asked right now (any EXISTING session) satisfies the first
+   * and not the second, and must render as a normal session instead of a mask
+   * that waits for a sync nobody started.
+   */
+  modelsSyncing?: boolean
+  /**
+   * Why the most recent sync FAILED, verbatim from the agent (many name the exact
+   * login command to run). Empty when the last attempt succeeded or none ran.
+   *
+   * Shown when a wait ends badly — a mask that just vanished left the user with
+   * an empty model picker and no explanation.
+   */
+  modelsSyncError?: string
+  /**
    * Whether this agent's backend has a registry spec, i.e. whether auto-discovery
    * owns its `acp_command` (rewritten on every rescan/startup). The settings UI
    * uses it to decide whether the command field is editable; the server applies
@@ -262,13 +291,26 @@ export function resetAgents(): void {
     // after a project switch.
 }
 
+// Monotonic counter for in-flight /api/agents reads.
+//
+// `force` deliberately bypasses loadPromise, so a probe's start/finish broadcasts
+// can have TWO requests in flight at once. Without this guard the responses are
+// applied in ARRIVAL order, and a stale `modelsSyncing: true` landing after the
+// fresh `false` leaves the waiting mask up until its fallback timer expires —
+// the exact "stuck on syncing" symptom the mask must never produce.
+let agentsRequestSeq = 0
+
 async function loadAgents(force = false): Promise<void> {
     if (!force && agents.value.length > 0) return // already loaded
     if (!force && loadPromise) return loadPromise  // load in progress
+    const seq = ++agentsRequestSeq
 
     loadPromise = (async () => {
         try {
             const data = await apiGet<{ agents: AgentRecord[]; defaultAgent?: string; acpStates?: Record<string, Record<string, unknown>> }>('/api/agents')
+            // A newer read has already landed (or been started) — applying this
+            // one would regress the record to an older snapshot.
+            if (seq !== agentsRequestSeq) return
             // The backend resolves the model list (discovery order/names with
             // ACP membership applied). The client renders what it is given and
             // keeps no baseline of its own.
@@ -758,6 +800,41 @@ function canRefreshModels(agentId: string): boolean {
 }
 
 /**
+ * Whether this agent is being synced RIGHT NOW — a capability probe is running
+ * and its model / mode / thinking lists have not arrived yet
+ * (see AgentRecord.modelsSyncing).
+ *
+ * While true the chat surface shows its waiting mask and locks the input. It is
+ * deliberately NOT keyed on modelsUnconfirmed ("never asked"): opening an
+ * EXISTING session starts no probe, so that flag would put a "syncing…" mask in
+ * front of a session where nothing is syncing, and the user would sit out the
+ * timer for no reason.
+ *
+ * The mask lifts by itself: the server emits agents_updated when the probe
+ * starts and when it finishes, and loadAgents re-reads the record each time.
+ */
+function isAgentModelInitPending(agentId: string): boolean {
+    if (!agentId) return false
+    const agent = agents.value.find(a => a.id === agentId)
+    return !!agent?.modelsSyncing
+}
+
+/**
+ * The reason this agent's last model sync failed, or '' when it succeeded (or
+ * has not run).
+ *
+ * Paired with isAgentModelInitPending: that one says "a sync is running", this
+ * one says "the last one ended badly and here is why". A surface that only
+ * watched the first would let the wait vanish without a word, leaving an empty
+ * model picker and no explanation.
+ */
+function agentModelSyncError(agentId: string): string {
+    if (!agentId) return ''
+    const agent = agents.value.find(a => a.id === agentId)
+    return agent?.modelsSyncError || ''
+}
+
+/**
  * Whether a manual "refresh all" can produce anything for this agent.
  *
  * Mirrors the backend's strategy split exactly (see agentUsesACP in
@@ -998,6 +1075,8 @@ export function useAgents() {
         setDefaultAgent,
         canRefreshModels,
         canRefreshAgentState,
+        isAgentModelInitPending,
+        agentModelSyncError,
         agentCanResume,
         supportsACP,
         supportsMidTurn,

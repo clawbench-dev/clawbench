@@ -759,6 +759,7 @@ func setupCapabilityDB(t *testing.T) *sql.DB {
 		acp_thinking_efforts_by_model TEXT NOT NULL DEFAULT '{}',
 		acp_available_commands TEXT NOT NULL DEFAULT '[]',
 		acp_available_models TEXT NOT NULL DEFAULT '[]',
+			acp_initialized INTEGER NOT NULL DEFAULT 0,
 		acp_extra_config_options TEXT NOT NULL DEFAULT '{}',
 		acp_config_options TEXT NOT NULL DEFAULT '',
 		acp_load_session BOOLEAN NOT NULL DEFAULT false,

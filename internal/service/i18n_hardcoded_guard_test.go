@@ -378,6 +378,12 @@ func TestNoNewHardcodedUserVisibleCJKFrontend(t *testing.T) {
 		// Frontend mirrors of backend parser regexes / probes.
 		"utils/askQuestion.ts":      "ordered-list marker regex (mirrors internal/askquestion)",
 		"utils/groupRouting.ts":     "mention-tag parser (mirrors internal/grouprouting)",
+		// Not copy: these are PATTERNS matched against an agent CLI's own error
+		// prose to decide whether the failure means "sign in". The Chinese
+		// alternatives exist because a backend or proxy may answer in Chinese; no
+		// branch of this file renders a string to the user (the toast itself is
+		// chat.session.createSessionNeedsLogin).
+		"utils/agentAuthError.ts": "auth-error recognition regexes (zh + en), nothing rendered",
 		"utils/fontConfig.ts":       "CJK font-availability probe text",
 		"utils/doubleClickUtils.ts": "leading-marker stripper regex (CJK numerals/punctuation)",
 		// Not copy: the punctuation a dictation fragment may start with, used to

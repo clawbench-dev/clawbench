@@ -235,6 +235,19 @@ func visibleDefaultAgent(defaultAgent string, agents []*model.Agent, projectPath
 // An unconfirmed ACP agent has no trustworthy model list yet, so a pick from
 // it could hand the turn a model the agent will reject.
 func acpModelsUnconfirmed(a *model.Agent) bool {
+	// Deliberately NOT `!a.ACPInitialized`: that answers "have we asked yet",
+	// which is a different question from "is this list one the runtime can run".
+	//
+	// A probe that SUCCEEDS with zero models (kimi, openclaw, qodercn) sets
+	// ACPInitialized but leaves HasConfirmedACPModels false. Treating that as
+	// confirmed served the CLI-discovered guess as if the runtime had vouched
+	// for it, and the next turn then sent a model id the agent may reject —
+	// the exact failure this gate exists to prevent. The wait is over, but the
+	// list is still a guess.
+	//
+	// The chat surface no longer reads this flag for its waiting mask; that is
+	// ModelsSyncing. So keeping the narrow predicate here cannot resurrect the
+	// permanent lock this change set out to remove.
 	return a != nil && a.SupportsACP() && !ai.HasConfirmedACPModels(a.ID)
 }
 
@@ -250,6 +263,16 @@ func gateUnconfirmedACPModels(a *model.Agent) *model.Agent {
 	clone := *a
 	clone.Models = []model.AgentModel{}
 	clone.CatalogModels = catalogModelsForAgent(a)
+	clone.ModelsUnconfirmed = true
+	// Separate fact, separate field: "never asked" keeps the guessed list hidden,
+	// "asking right now" is what draws the waiting mask. Opening an existing
+	// session starts no probe, so it satisfies the first and not the second —
+	// the user then gets the normal surface immediately instead of watching
+	// "syncing…" for something that is not running.
+	clone.ModelsSyncing = autoProbeRunning(a.ID)
+	// The reason the last attempt failed, so the mask can say what went wrong
+	// instead of just disappearing. Empty once an attempt succeeds.
+	clone.ModelsSyncError = autoProbeFailure(a.ID)
 	return &clone
 }
 
@@ -1848,8 +1871,9 @@ func refreshViaACPProbe(w http.ResponseWriter, r *http.Request, agent *model.Age
 	// The probe spawns an agent process and waits for its command push, which is
 	// far longer than the 10s default client budget. The request context is the
 	// right cancellation source (closing the drawer aborts the probe and its
-	// process).
-	ctx, cancel := context.WithTimeout(r.Context(), acpProbeTimeout)
+	// process). This is the MANUAL budget — the user asked for it and is watching
+	// a spinner, so it may legitimately outlast the automatic one.
+	ctx, cancel := context.WithTimeout(r.Context(), acpManualProbeTimeout)
 	defer cancel()
 
 	start := time.Now()
@@ -1864,6 +1888,13 @@ func refreshViaACPProbe(w http.ResponseWriter, r *http.Request, agent *model.Age
 	// the capability registry, which persists them on its own. The agent row is
 	// deliberately left alone: `agents.models` is the last list the agent
 	// reported, and resolution happens per read, exactly like GET /api/agents.
+	//
+	// Record "we asked and it answered" here too. This runs the SAME probe as
+	// the automatic one, so leaving it unmarked made a manual refresh advance
+	// nothing: the next new session probed AGAIN and flashed the mask for an
+	// agent the user had just refreshed by hand.
+	markACPInitialized(agent.ID)
+
 	current := model.GetAgent(agent.ID)
 	if current == nil {
 		writeLocalizedErrorf(w, r, http.StatusNotFound, "AgentNotFound")
@@ -1921,11 +1952,33 @@ func refreshViaACPProbe(w http.ResponseWriter, r *http.Request, agent *model.Age
 	})
 }
 
-// acpProbeTimeout bounds one refresh probe. It has to cover process start,
-// session/new (which starts MCP servers) and the command settle window
-// (codebuddyPluginLoadDelay for CodeBuddy), so it is well above the per-RPC
-// deadlines; the per-RPC timeouts still fire first and surface a real reason.
-const acpProbeTimeout = 150 * time.Second
+// acpProbeTimeout bounds ONE automatic probe, i.e. the one the user did not ask
+// for.
+//
+// 30s, not the old 150s: this probe runs while the user is looking at a "syncing
+// models" overlay, so a two-and-a-half-minute worst case is the user staring at
+// nothing. Measured probes land between 1s and 12s, and a backend that has not
+// answered in half a minute is not going to: the ones that hang do so
+// indefinitely (doubao, qwen) rather than slowly.
+//
+// There is deliberately NO per-RPC timeout on session/new, so this is the only
+// deadline on the handshake — a backend that accepts the connection and then
+// goes quiet is cut off here and nowhere else. (The 10s bound on the closing
+// session/delete probe is the one exception, and it fires only afterwards, so a
+// timed-out automatic probe can occupy its in-flight slot slightly longer than
+// this constant.)
+const acpProbeTimeout = 30 * time.Second
+
+// acpManualProbeTimeout bounds the probe behind the manual "refresh models"
+// button.
+//
+// Longer than the automatic one on purpose: the user asked for this and is
+// watching a spinner, so the cost of waiting is theirs to choose — while the cost
+// of giving up early is a refresh that WOULD have succeeded. Cold starts that
+// legitimately exceed 30s exist: the ACP adapter may be a `npx -y …@latest`
+// download on its first run, and session/new itself starts MCP servers plus
+// CodeBuddy's plugin load.
+const acpManualProbeTimeout = 150 * time.Second
 
 // resolveRefreshedModels turns a freshly discovered CLI list into the list the
 // refresh endpoint should report.

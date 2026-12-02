@@ -109,6 +109,70 @@
       @changed="$emit('refresh-group-members')"
     />
 
+    <!-- First-handshake wait — an OVERLAY, drawn on top of the untouched chat
+         surface.
+
+         Deliberately not an empty state and not a notice strip inside the
+         layout: the conversation underneath is real (its header, its history,
+         its composer) and must keep its geometry. Replacing or hiding any of it
+         would make the pane jump when the wait ends and would change how the
+         same session looks before and after its first handshake. A mask that
+         covers the pane in place says "you cannot act yet" without altering
+         what lies under it.
+
+         The lock itself is `effectiveInputDisabled`; this only explains it. -->
+    <div
+      v-if="modelInitPending"
+      class="model-init-mask"
+      data-role="model-init-pending"
+      role="status"
+      aria-live="polite"
+    >
+      <div class="model-init-card">
+        <LoadingIndicator size="md" inline />
+        <div class="model-init-title">{{ t('chat.modelInit.pendingTitle') }}</div>
+        <div v-if="t('chat.modelInit.pendingDesc')" class="model-init-desc">
+          {{ t('chat.modelInit.pendingDesc') }}
+        </div>
+      </div>
+    </div>
+
+    <!-- Sync failure. The wait ended without a model list, and this says WHY.
+         Deliberately NOT the mask: by the time this appears the composer is
+         usable again, so covering the pane would repeat exactly the "stuck"
+         feeling the wait itself must avoid. It sits in the notice slot above the
+         queue, carries the agent's OWN words (many name the login command to
+         run), and withdraws itself.
+
+         The reason is not re-worded or summarised: it is the only part the user
+         can act on. -->
+    <div
+      v-if="modelInitFailure"
+      class="model-init-error"
+      data-role="model-init-error"
+      role="alert"
+    >
+      <span class="model-init-error-mark" aria-hidden="true">!</span>
+      <div class="model-init-error-body">
+        <div class="model-init-error-title">
+          {{ modelInitFailureNeedsLogin
+            ? t('chat.modelInit.failedNeedsLogin', { agent: getAgentName(identity.currentAgentId.value) })
+            : t('chat.modelInit.failedTitle') }}
+        </div>
+        <!-- The agent's own words stay visible even in the sign-in case: they
+             usually name the exact command to run, which is the part the user
+             needs. The title only adds the "what to do about it". -->
+        <div class="model-init-error-desc">{{ modelInitFailure }}</div>
+      </div>
+      <button
+        type="button"
+        class="model-init-error-close"
+        :title="t('common.close')"
+        :aria-label="t('common.close')"
+        @click="dismissModelInitFailure"
+      >×</button>
+    </div>
+
     <!-- Upstream retry notice — transient, never part of the transcript. Sits
          above the queue so a long silent retry explains itself. -->
     <RetryNotice :sessionId="identity.currentSessionId.value" :active="loading" />
@@ -139,7 +203,7 @@
     <ChatInputBar
       v-if="agentsList.length > 0"
       ref="inputBarRef"
-      :inputDisabled="inputDisabled"
+      :inputDisabled="effectiveInputDisabled"
       :loading="loading"
       :currentFile="currentFile"
       :currentDir="currentDir"
@@ -348,6 +412,7 @@
 import { ref, computed, watch, onUnmounted, onMounted, inject, provide, toRef, nextTick } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { appLog } from '@/utils/appLog'
+import { looksLikeAgentAuthError } from '@/utils/agentAuthError'
 import { NEAR_BOTTOM_PX } from '@/utils/scrollState'
 import { groupBtwRecords, currentAnchorKey } from '@/utils/btwAnchors.ts'
 import { resolveMentionDisplayName, GROUP_USER_TARGET_NAME } from '@/utils/groupRouting.ts'
@@ -370,6 +435,7 @@ import PlanPanel from './PlanPanel.vue'
 import TeamPanel from './TeamPanel.vue'
 import GroupMemberPanel from './GroupMemberPanel.vue'
 import BusyBar from '@/components/common/BusyBar.vue'
+import LoadingIndicator from '@/components/common/LoadingIndicator.vue'
 import { usePlanProgress } from '@/composables/usePlanProgress'
 import { useChatRender } from '@/composables/useChatRender.ts'
 import { formatToolOutput, revertAskSubmission } from '@/utils/renderToolDetail.ts'
@@ -459,7 +525,7 @@ const emit = defineEmits(['open', 'message', 'task-card-click', 'open-session-se
 // ── Singletons ──
 const identity = useSessionIdentity()
 const agentsComposable = useAgents()
-const { agents: agentsList, getAgent, getAgentBackend, getAgentName, getAgentAvatar } = agentsComposable
+const { agents: agentsList, getAgent, getAgentBackend, getAgentName, getAgentAvatar, isAgentModelInitPending, agentModelSyncError } = agentsComposable
 
 /** Whether the current agent's backend can join a running turn. Drives the
  *  queued bubble's single action: "insert into the current reply" vs
@@ -509,6 +575,164 @@ const renderedMessages = computed(() => messages.value)
 const inputDisabled = ref(false)
 const loading = ref(false)
 const currentAgent = computed(() => getAgent(identity.currentAgentId.value) || null)
+
+/**
+ * The current session is waiting for its FIRST handshake.
+ *
+ * An agent that runs over ACP but has never reported a model list has no
+ * trustworthy model/mode/thinking yet — the server withholds its models
+ * (modelsUnconfirmed). Creating a session is what makes the runtime speak, so
+ * between "session created" and "list arrived" the surface must not accept
+ * work: a turn sent now would ride on a guessed model. Kept separate from
+ * `inputDisabled` because they are different facts — that one is transient UI
+ * state owned by switching/replay, this one is server-derived and lifts when
+ * agents_updated replaces the agent record.
+ */
+/**
+ * How long the mask may stay up before the UI stops waiting on its own.
+ *
+ * The server's AUTOMATIC probe budget is 30s, but that is not the true worst
+ * case: after the deadline the probe still runs its closing session/delete step
+ * under a further 10s bound, so an in-flight probe can outlive this timer. That
+ * is why this is a fallback rather than a mirror — the mask may lift slightly
+ * before the server has finished, and the probe then completes in the
+ * background (its `agents_updated` still refreshes the record).
+ *
+ * It exists because the mask otherwise has NO exit of its own: it lifts only
+ * when an `agents_updated` arrives, and that event can be dropped (a closed
+ * WebSocket, a reload racing the broadcast). Without this the user would sit
+ * behind a mask that never clears, with no way out.
+ *
+ * On expiry the input opens and the probe keeps running in the background — a
+ * late answer still fills the picker, it just no longer blocks the user.
+ */
+const MODEL_INIT_MAX_WAIT_MS = 30_000
+
+/** Set once the local budget expires for this agent; cleared when it changes. */
+const modelInitTimedOut = ref(false)
+let modelInitTimer = null
+
+function clearModelInitTimer() {
+  if (modelInitTimer !== null) {
+    clearTimeout(modelInitTimer)
+    modelInitTimer = null
+  }
+}
+
+/** True while the server says this agent has not been initialized yet. */
+const modelInitServerPending = computed(() => {
+  const aid = identity.currentAgentId.value
+  if (!aid) return false
+  return isAgentModelInitPending(aid)
+})
+
+const modelInitPending = computed(() => modelInitServerPending.value && !modelInitTimedOut.value)
+
+// Arm/clear the local budget as the state flips. A new agent (or a fresh
+// pending episode for the same one) starts its own 30s window.
+watch(
+  () => `${identity.currentAgentId.value}|${modelInitServerPending.value}`,
+  () => {
+    clearModelInitTimer()
+    modelInitTimedOut.value = false
+    if (!modelInitServerPending.value) return
+    modelInitTimer = setTimeout(() => {
+      modelInitTimer = null
+      modelInitTimedOut.value = true
+    }, MODEL_INIT_MAX_WAIT_MS)
+  },
+  { immediate: true },
+)
+
+onUnmounted(clearModelInitTimer)
+
+/**
+ * The failure to report after a sync ends badly; '' when there is nothing to
+ * say.
+ *
+ * A separate piece of state from the mask on purpose. The mask means "you
+ * cannot act yet" and locks the composer; this means "it tried, it failed, here
+ * is what the agent said" and must NOT lock anything — the user can already
+ * type by then. Collapsing the two would either keep the box locked for an
+ * error, or let the error vanish with the mask.
+ */
+const modelInitFailure = ref('')
+/** Whether that failure is really "sign this agent in", so the title can say so. */
+const modelInitFailureNeedsLogin = computed(() => looksLikeAgentAuthError(modelInitFailure.value))
+let modelInitFailureTimer = null
+/** `<agent>|<reason>` the user (or the auto-withdraw timer) already dismissed. */
+const modelInitFailureDismissed = ref('')
+
+/** How long the failure stays up before it withdraws itself. */
+const MODEL_INIT_FAILURE_MS = 6000
+
+function currentModelInitFailureKey() {
+  const aid = identity.currentAgentId.value
+  if (!aid) return ''
+  const reason = agentModelSyncError(aid)
+  return reason ? `${aid}|${reason}` : ''
+}
+
+function clearModelInitFailureTimer() {
+  if (modelInitFailureTimer !== null) {
+    clearTimeout(modelInitFailureTimer)
+    modelInitFailureTimer = null
+  }
+}
+
+function dismissModelInitFailure() {
+  clearModelInitFailureTimer()
+  // Remember WHICH verdict was dismissed. Without this the derived watch below
+  // would immediately re-show it, since "settled with an error" stays true.
+  modelInitFailureDismissed.value = currentModelInitFailureKey()
+  modelInitFailure.value = ''
+}
+
+// Report the reason whenever a sync is SETTLED with an error — deliberately not
+// on the falling edge of the syncing flag.
+//
+// A probe that fails on a missing binary finishes in milliseconds, often before
+// the client's first /api/agents response lands. The falling edge is then never
+// observed (the first sight is already `false`), and edge-driven reporting
+// skipped the one case this notice exists for: a picker that is empty with no
+// explanation of any kind.
+watch(
+  () => `${identity.currentAgentId.value}|${modelInitServerPending.value}|${agentModelSyncError(identity.currentAgentId.value) || ''}`,
+  () => {
+    const aid = identity.currentAgentId.value
+    if (!aid) return
+    if (modelInitServerPending.value) {
+      // A new attempt supersedes whatever the previous one concluded.
+      clearModelInitFailureTimer()
+      modelInitFailure.value = ''
+      return
+    }
+    const reason = agentModelSyncError(aid)
+    if (!reason) {
+      // Settled cleanly, or switched to an agent with nothing to report: the
+      // previous agent's failure must not linger on this one.
+      clearModelInitFailureTimer()
+      modelInitFailure.value = ''
+      return
+    }
+    if (`${aid}|${reason}` === modelInitFailureDismissed.value) return
+    clearModelInitFailureTimer()
+    modelInitFailure.value = reason
+    modelInitFailureTimer = setTimeout(dismissModelInitFailure, MODEL_INIT_FAILURE_MS)
+  },
+  { immediate: true },
+)
+
+// (Switching agents is handled inside the watch above: its key includes the
+// agent id, and an agent with nothing to report clears the text. A separate
+// dismiss-on-switch handler would mark the NEW agent's failure as dismissed
+// before it could ever be shown.)
+
+onUnmounted(dismissModelInitFailure)
+
+/** What ChatInputBar binds: either reason locks the box. */
+const effectiveInputDisabled = computed(() => inputDisabled.value || modelInitPending.value)
+
 /** A group-chat session (multiple agents). Derived from the session's stored
  *  TYPE, not the member roster: useGroupMembers clears the roster on any fetch
  *  failure, so a network blip used to make a group render as a single chat
@@ -1192,6 +1416,10 @@ function toggleFreeDialog() {
     freeDialog.stop()
     return
   }
+  // The lock covers EVERY send path, not just the composer. Free dialog starts
+  // a microphone session that POSTs on its own, so opening it here would let a
+  // spoken sentence deliver a turn for an agent whose model is still unknown.
+  if (effectiveInputDisabled.value) return
   if (!identity.currentSessionId.value) return
   void freeDialog.start({
     sessionId: identity.currentSessionId.value,
@@ -1228,6 +1456,10 @@ function toggleFreeDialog() {
 async function sendVoiceMessage(text) {
   const clean = text.trim()
   if (!clean) return false
+  // Same reason as toggleFreeDialog: the voice path bypasses the composer, so
+  // the lock has to be re-checked at the moment of sending (a dialog already
+  // open when the session switched to a model-locked agent stays open).
+  if (effectiveInputDisabled.value) return false
   if (loading.value) {
     // Session busy: queue it, same as the composer path, but leave the composer
     // alone. The queue panel is the feedback.
@@ -2339,7 +2571,7 @@ async function scheduleMessage(sendAtISO) {
     : rawText
 
   const hasFiles = pendingFiles.value.length > 0 || attachedFiles.value.length > 0 || quoteEntries.length > 0
-  if ((!inputText && !hasFiles) || inputDisabled.value) return false
+  if ((!inputText && !hasFiles) || effectiveInputDisabled.value) return false
 
   if (pendingFiles.value.some(file => file.uploading)) {
     toast.show(t('chat.attach.uploading'), { icon: 'warning', type: 'info' })
@@ -2402,7 +2634,7 @@ async function sendMessage(text) {
 
      const hasFiles = pendingFiles.value.length > 0 || attachedFiles.value.length > 0 || quoteEntries.length > 0
 
-     if ((!inputText && !hasFiles) || inputDisabled.value) return false
+     if ((!inputText && !hasFiles) || effectiveInputDisabled.value) return false
 
      // A pending upload has no server path yet. Sending it would silently submit
      // an empty attachment and let the request complete against the next draft.
@@ -2478,7 +2710,15 @@ async function sendMessage(text) {
     clearPendingFiles()
 
     try {
-      await sendMessageNow(inputText, filePaths, allFiles)
+      // A false return means nothing was sent (the model-init lock came up
+      // between the check above and here). The input was already cleared just
+      // above, so this must take the SAME restore path as a delivery failure —
+      // otherwise the user's text vanishes with no message and no explanation.
+      if (await sendMessageNow(inputText, filePaths, allFiles) === false) {
+        inputBarRef.value?.restoreInput(rawText)
+        restoreStagedCards(capturedMentions, capturedQuotes)
+        return false
+      }
       // The attachment/quotes were consumed by this message — drop the
       // snapshot so switching away and back doesn't resurrect them
       // (mirrors clearInput() deleting the text draft on send).
@@ -2506,8 +2746,18 @@ async function sendMessage(text) {
     return true
 }
 
-/** Actually send a message to the backend (no queue check). */
+/** Actually send a message to the backend (no queue check).
+ *
+ *  Returns false when the message was NOT sent (the model-init lock was up), and
+ *  throws on a delivery failure. Callers must treat false as "nothing happened":
+ *  the input has already been cleared by then, so a caller that ignores it loses
+ *  the user's text without a word. */
 async function sendMessageNow(text, filePaths, files) {
+    // The single exit for every send path (composer, voice, free dialog, task
+    // continue). Guarding here too makes the lock independent of which caller
+    // forgot it — a turn carrying an unknown model is the one thing the lock
+    // exists to prevent.
+    if (effectiveInputDisabled.value) return false
     // Pre-generate a pending- ID in case the session is already running and
     // the message gets enqueued. This avoids in-place ID mutation (v-for key
     // instability) and ensures the backend receives queueId for precise matching.
@@ -2628,6 +2878,7 @@ async function sendMessageNow(text, filePaths, files) {
         // failed send must not silently swallow the user's typed text.
         throw err
     }
+    return true
 }
 
 /** Handle a tool-triggered message send (e.g. AskUserQuestion answer).
@@ -2974,7 +3225,12 @@ async function handleResetSession() {
         // identical to a first send. Returns null when there is nothing to send.
         const retry = buildRetryPayload(lastUserMsg.content, lastUserMsg.files)
         if (!retry) return
-        await sendMessageNow(retry.text, retry.filePaths, retry.allFiles)
+        // The session has ALREADY been reset by the POST above, so a silent
+        // no-op here would leave the user with a killed session and no message
+        // on screen, wondering what happened.
+        if (await sendMessageNow(retry.text, retry.filePaths, retry.allFiles) === false) {
+          toast.show(t('chat.contentBlocks.resetSessionBlocked'), { icon: 'warning', type: 'info' })
+        }
     } catch {
         toast.show(t('chat.contentBlocks.resetSessionFailed'), { icon: 'warning', type: 'error' })
     }
@@ -3357,6 +3613,159 @@ defineExpose({
   opacity: 0;
   transform: scale(0.95);
 }
+
+/* ── First-handshake wait ──
+   A MASK over the pane, not a replacement inside it.
+
+   Everything under it keeps its exact geometry: the transcript, the header, the
+   composer. That matters because the wait ends seconds later — if the waiting
+   state had its own layout, the pane would reflow the moment it lifted, and the
+   same session would look different before and after its first handshake.
+
+   It blocks POINTER events too, so the lock is not merely advisory: the masked
+   area cannot be clicked through to a composer, a queue row or a message
+   action while the model list is still unknown. `effectiveInputDisabled` remains
+   the source of truth for keyboard/voice paths, which a mask cannot reach. */
+.model-init-mask {
+  position: absolute;
+  inset: 0;
+  z-index: 30;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: calc(24 * var(--dp));
+  /* Tinted rather than fully opaque: the conversation underneath stays legible,
+     so the user can read where they are while they wait.
+     NO backdrop-filter here — the chat pane is the app's one compositing
+     boundary, and a blur inside it produces GPU ghosting on Android WebView
+     (guarded by chatCompositingBoundary.css.test.ts). A denser tint does the
+     same job without leaving the boundary. */
+  background: color-mix(in srgb, var(--bg-primary) 88%, transparent);
+}
+
+.model-init-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: calc(14 * var(--dp));
+  max-width: calc(320 * var(--dp));
+  padding: calc(24 * var(--dp)) calc(28 * var(--dp));
+  border-radius: calc(14 * var(--dp));
+  border: 1px solid var(--border-color);
+  background: var(--bg-secondary);
+  box-shadow: var(--shadow-lg, 0 8px 24px rgba(0, 0, 0, 0.12));
+  text-align: center;
+}
+
+.model-init-title {
+  font-size: var(--font-size-md);
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.model-init-desc {
+  font-size: var(--font-size-sm);
+  line-height: 1.55;
+  color: var(--text-secondary);
+}
+
+/* The ring is the shared .li-spinner; on the card's fill its default track
+   blends into the background, so it is pinned to the border tone. */
+.model-init-card .li-spinner {
+  --li-track-color: var(--border-color);
+}
+
+/* An endless rotation is exactly what this preference exists to stop, and this
+   state can stay up for a whole cold start. The shared ring has no reduced-motion
+   branch of its own, so freeze it here only. */
+@media (prefers-reduced-motion: reduce) {
+  .model-init-card .li-spinner {
+    animation: none;
+  }
+}
+
+/* ── Sync failure notice ──
+   Sits in the same slot as RetryNotice (above the queue, never inside the
+   transcript). A banner rather than a mask: the composer is usable by the time
+   this appears, so it must not cover the pane. The agent's own words are the
+   only line the user can act on, so they get the readable text colour while the
+   heading stays muted. */
+.model-init-error {
+  display: flex;
+  align-items: flex-start;
+  gap: calc(10 * var(--dp));
+  margin: calc(8 * var(--dp)) calc(12 * var(--dp)) 0;
+  padding: calc(11 * var(--dp)) calc(12 * var(--dp)) calc(11 * var(--dp)) calc(13 * var(--dp));
+  border-radius: calc(10 * var(--dp));
+  border: 1px solid color-mix(in srgb, var(--color-yellow) 35%, var(--border-color));
+  background: color-mix(in srgb, var(--color-yellow) 8%, var(--bg-secondary));
+  flex: 0 0 auto;
+}
+
+.model-init-error-mark {
+  flex: 0 0 auto;
+  width: calc(16 * var(--dp));
+  height: calc(16 * var(--dp));
+  margin-top: calc(1 * var(--dp));
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--color-yellow) 18%, transparent);
+  color: var(--color-yellow);
+  font-size: var(--font-size-2xs);
+  font-weight: 700;
+  line-height: calc(16 * var(--dp));
+  text-align: center;
+}
+
+.model-init-error-body {
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.model-init-error-title {
+  font-size: var(--font-size-sm);
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+/* The agent's verbatim reason: monospaced-free, but selectable and allowed to
+   wrap — it often contains a command the user needs to copy.
+   `overflow-wrap` rather than `word-break: break-word`, which stylelint reports
+   as deprecated and which also breaks CJK wrapping rules. */
+.model-init-error-desc {
+  margin-top: calc(3 * var(--dp));
+  font-size: var(--font-size-sm);
+  line-height: 1.5;
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.model-init-error-close {
+  flex: 0 0 auto;
+  width: calc(20 * var(--dp));
+  height: calc(20 * var(--dp));
+  padding: 0;
+  border: none;
+  border-radius: calc(6 * var(--dp));
+  background: transparent;
+  color: var(--text-muted);
+  font-size: var(--font-size-md);
+  line-height: 1;
+  cursor: pointer;
+  transition: background var(--duration-base), color var(--duration-base);
+}
+
+@media (hover: hover) {
+  .model-init-error-close:hover {
+    background: var(--bg-hover, rgba(0, 0, 0, 0.06));
+    color: var(--text-primary);
+  }
+}
+
+.model-init-error-close:active {
+  opacity: 0.7;
+}
+
 </style>
 
 <style>

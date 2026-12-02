@@ -310,11 +310,17 @@ func resetAutoProbeState(t *testing.T) {
 	t.Helper()
 	autoProbeMu.Lock()
 	prev := autoProbeInFlight
+	prevErrors := autoProbeLastError
 	autoProbeInFlight = map[string]bool{}
+	// The recorded failure reason must be reset too: without it a test that makes
+	// an agent fail leaves the reason behind for the NEXT test reusing that id,
+	// turning a clean assertion into an order-dependent one.
+	autoProbeLastError = map[string]string{}
 	autoProbeMu.Unlock()
 	t.Cleanup(func() {
 		autoProbeMu.Lock()
 		autoProbeInFlight = prev
+		autoProbeLastError = prevErrors
 		autoProbeMu.Unlock()
 	})
 }

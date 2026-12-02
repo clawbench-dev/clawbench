@@ -2997,3 +2997,421 @@ func TestIsValidThinkingEffort_UsesTheSessionsModel(t *testing.T) {
 	assert.True(t, isValidThinkingEffort(agent, "low", ""))
 	assert.False(t, isValidThinkingEffort(agent, "max", ""))
 }
+
+// ── modelsUnconfirmed: the flag the chat surface locks on ──────────────────
+//
+// An agent whose ACP runtime has never reported models is WAITING, not empty:
+// the chat surface keeps its input locked until the first handshake arrives.
+// The client can only tell those two apart by this flag, so it has to be on
+// exactly when the models are withheld.
+
+func TestGateUnconfirmedACPModels_SetsFlagAndWithholdsModels(t *testing.T) {
+	defer setupAgentTestEnv(t)()
+
+	agent := &model.Agent{
+		ID: "unconfirmed-flag", Name: "Unconfirmed", Backend: "claude",
+		AcpCommand: "acp-server", Transport: "acp-stdio",
+		Models: []model.AgentModel{{ID: "guessed", Name: "Guessed", Default: true}},
+	}
+	require.False(t, ai.HasConfirmedACPModels(agent.ID), "precondition: nothing reported yet")
+
+	gated := gateUnconfirmedACPModels(agent)
+	require.NotNil(t, gated)
+	assert.True(t, gated.ModelsUnconfirmed,
+		"the client locks its input on this flag — withholding models without it reads as 'no models'")
+	assert.Empty(t, gated.Models, "a guessed list must not reach the client")
+	assert.NotNil(t, gated.Models, "empty slice, not nil: the JSON field stays [] rather than null")
+}
+
+// The lock must lift by itself once the runtime reports, with no extra request
+// from the client: the same agent record that was flagged a moment ago is simply
+// no longer flagged.
+func TestGateUnconfirmedACPModels_LockLiftsAfterReport(t *testing.T) {
+	defer setupAgentTestEnv(t)()
+
+	agent := &model.Agent{
+		ID: "lifts-after-report", Name: "Lifts", Backend: "claude",
+		AcpCommand: "acp-server", Transport: "acp-stdio",
+	}
+
+	// 1. Nothing reported yet — the box is locked and the list is withheld.
+	locked := gateUnconfirmedACPModels(agent)
+	require.True(t, locked.ModelsUnconfirmed, "precondition: locked before the handshake")
+
+	// 2. The runtime speaks.
+	ai.GetAgentCapabilityRegistry().Update(agent.ID, &ai.AgentCapability{
+		AvailableModels: []model.AgentModel{{ID: "real", Name: "Real", Default: true}},
+	})
+
+	// 3. Same record, served again — the flag is gone, and the gate no longer
+	// STRIPS the list. Filling it is resolveAgentModelLists' job (it merges the
+	// registry list in); this function only decides whether to withhold.
+	gated := gateUnconfirmedACPModels(agent)
+	require.NotNil(t, gated)
+	assert.False(t, gated.ModelsUnconfirmed, "the lock must lift once the runtime has reported")
+	assert.Equal(t, agent.Models, gated.Models,
+		"a confirmed agent's own list must pass through untouched instead of being emptied")
+}
+
+// The built-in agent has no handshake to wait for: its list comes from the
+// provider the user bound, so it is never "initializing" — and, crucially, its
+// own models are never stripped by the gate.
+func TestGateUnconfirmedACPModels_NonACPAgentNeverFlagged(t *testing.T) {
+	defer setupAgentTestEnv(t)()
+
+	builtin := &model.Agent{
+		ID: "builtin-flag", Name: "Built-in", Backend: "builtin",
+		BuiltinBackend: true,
+		Models:         []model.AgentModel{{ID: "provider-model", Name: "Provider Model", Default: true}},
+	}
+
+	gated := gateUnconfirmedACPModels(builtin)
+	require.NotNil(t, gated)
+	assert.False(t, gated.ModelsUnconfirmed, "a non-ACP agent has no handshake to wait for")
+	assert.Equal(t, builtin.Models, gated.Models,
+		"the gate must not touch a non-ACP agent's models — that would erase a built-in agent's only list")
+}
+
+// Guards the premise the two tests above depend on: registering capabilities
+// really does flip HasConfirmedACPModels. If this ever fails, those tests are
+// asserting against the wrong state rather than a real behaviour.
+func TestGateUnconfirmed_RegistryUpdateFlipsConfirmed(t *testing.T) {
+	defer setupAgentTestEnv(t)()
+
+	agent := &model.Agent{
+		ID: "flip-check", Name: "Flip", Backend: "claude",
+		AcpCommand: "acp-server", Transport: "acp-stdio",
+	}
+	require.True(t, acpModelsUnconfirmed(agent), "precondition: nothing reported yet")
+
+	// Modes alone must NOT satisfy the gate — only a MODEL list confirms.
+	ai.GetAgentCapabilityRegistry().Update(agent.ID, &ai.AgentCapability{
+		AvailableModes: []ai.ModeDef{{ID: "default"}},
+	})
+	assert.True(t, acpModelsUnconfirmed(agent),
+		"a mode list is not a model list; the agent is still waiting")
+
+	ai.GetAgentCapabilityRegistry().Update(agent.ID, &ai.AgentCapability{
+		AvailableModels: []model.AgentModel{{ID: "real", Name: "Real"}},
+	})
+	assert.False(t, acpModelsUnconfirmed(agent),
+		"registering a model list must confirm the agent")
+}
+
+// ── model-init lock: the give-up counter ───────────────────────────────────
+//
+// The lock must never be permanent. These exercise the REAL probe goroutine
+// (only the probe call is stubbed) because the release path lives in its
+// completion handler, and a hand-poked map would not prove it runs.
+
+// waitForProbeFinish blocks until the agent's in-flight slot is released, i.e.
+// the probe goroutine reached its end. Deterministic: the slot is cleared in the
+// goroutine's defer, after the counter write.
+func waitForProbeFinish(t *testing.T, agentID string) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		autoProbeMu.Lock()
+		running := autoProbeInFlight[agentID]
+		autoProbeMu.Unlock()
+		if !running {
+			return
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	t.Fatalf("probe for %s did not finish within 5s", agentID)
+}
+
+// registerProbeTestAgent puts a real row in the test DB and in the in-memory
+// agent map, then returns the pointer the probe should be started with.
+//
+// A bare &model.Agent{} is not enough for these tests: the probe marks the agent
+// initialized with an UPDATE ... WHERE id = ?, which silently affects zero rows
+// for an agent that was never inserted, and the assertion would then read an
+// empty result instead of a real value.
+func registerProbeTestAgent(t *testing.T, id string) *model.Agent {
+	t.Helper()
+	agent := &model.Agent{
+		ID: id, Name: id, Backend: "claude", AcpCommand: "claude --acp",
+	}
+	require.NoError(t, service.SaveAgent(store.WriteDB(), agent))
+
+	// The map and the ordered list are replaced together, exactly like the real
+	// loader does, so GetAgent/UpdateAgent find the record afterwards.
+	next := map[string]*model.Agent{}
+	for k, v := range model.Agents {
+		next[k] = v
+	}
+	next[id] = agent
+	model.ReplaceAgents(next, append(append([]*model.Agent{}, model.AgentList...), agent))
+
+	stored := model.GetAgent(id)
+	require.NotNil(t, stored, "agent %s must be in the in-memory map", id)
+	return stored
+}
+
+// waitForInitialized blocks until the persisted flag flips (or the deadline
+// passes). The probe writes it from its own goroutine, after runACPStateProbe
+// returns but before the in-flight slot is released — so waiting on the flag is
+// the only reliable ordering for assertions that read the column.
+func waitForInitialized(t *testing.T, agentID string) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		var n int
+		if err := store.ReadDB().QueryRow(
+			"SELECT acp_initialized FROM agents WHERE id = ?", agentID).Scan(&n); err == nil && n == 1 {
+			return
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	t.Fatalf("agent %s was never marked initialized within 5s", agentID)
+}
+
+// waitForConfirmedModels blocks until the registry actually holds a model list
+// for the agent. waitForProbeFinish only proves the goroutine released its
+// in-flight slot, which can happen before the registry write is observable, so a
+// test that flips the probe's behaviour needs to wait for the RESULT.
+func waitForConfirmedModels(t *testing.T, agentID string) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		if ai.HasConfirmedACPModels(agentID) {
+			return
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	t.Fatalf("agent %s never reported models within 5s", agentID)
+}
+
+// A FAILED probe must NOT mark the agent initialized.
+//
+// "Initialized" means "we asked and it answered". A failure (not signed in, no
+// network, timeout) is evidence about that ATTEMPT only: the user is about to
+// fix the login, and if the failure counted as done the automatic sync would
+// never run again and their model list would stay empty forever.
+//
+// The user is not left waiting on it either — the chat surface caps its mask at
+// 30s locally and keeps the probe running in the background.
+func TestAutoProbe_FailedProbeDoesNotMarkInitialized(t *testing.T) {
+	defer setupAgentTestEnv(t)()
+	resetAutoProbeState(t)
+	reg := ai.GetAgentCapabilityRegistry()
+	agent := registerProbeTestAgent(t, "probe-fails")
+	t.Cleanup(func() { reg.UpdateModels(agent.ID, nil) })
+
+	restore := ai.SetACPStateProbeForTest(func(context.Context, *model.Agent, string) (*ai.ACPStateProbeResult, error) {
+		return nil, errors.New("not signed in")
+	})
+	defer restore()
+
+	require.True(t, acpModelsUnconfirmed(agent), "precondition: unconfirmed before the probe")
+
+	maybeAutoProbeAgentState(agent, t.TempDir())
+	waitForProbeFinish(t, agent.ID)
+
+	var initialized int
+	require.NoError(t, store.ReadDB().QueryRow(
+		"SELECT acp_initialized FROM agents WHERE id = ?", agent.ID).Scan(&initialized))
+	assert.Equal(t, 0, initialized,
+		"a failed probe must leave the agent uninitialized so the next session asks again")
+}
+
+// A probe that SUCCEEDS — even with zero models — marks the agent initialized.
+// Several backends (openclaw, kimi, qodercn) never publish a list; "we asked and
+// it answered nothing" is still an answer, and asking again on every session
+// would show the mask forever.
+func TestAutoProbe_EmptySuccessMarksInitialized(t *testing.T) {
+	defer setupAgentTestEnv(t)()
+	resetAutoProbeState(t)
+	reg := ai.GetAgentCapabilityRegistry()
+	agent := registerProbeTestAgent(t, "probe-empty")
+	t.Cleanup(func() { reg.UpdateModels(agent.ID, nil) })
+
+	restore := ai.SetACPStateProbeForTest(func(context.Context, *model.Agent, string) (*ai.ACPStateProbeResult, error) {
+		return &ai.ACPStateProbeResult{}, nil // succeeds, but reports no models
+	})
+	defer restore()
+
+	maybeAutoProbeAgentState(agent, t.TempDir())
+	waitForProbeFinish(t, agent.ID)
+	waitForInitialized(t, agent.ID)
+
+	var initialized int
+	require.NoError(t, store.ReadDB().QueryRow(
+		"SELECT acp_initialized FROM agents WHERE id = ?", agent.ID).Scan(&initialized))
+	assert.Equal(t, 1, initialized,
+		"an answer with no models is still an answer — do not ask again")
+
+	stored := model.GetAgent(agent.ID)
+	require.NotNil(t, stored)
+	assert.True(t, stored.ACPInitialized, "the in-memory record must carry it too")
+	// The MASK is what must not come back — and it is driven by "is a probe
+	// running", not by whether the list is confirmed. An agent that answered with
+	// nothing is still an agent whose CLI list is a guess, so
+	// acpModelsUnconfirmed stays true (that keeps the guessed list hidden); what
+	// must be false is the syncing flag, or the user would wait forever.
+	assert.False(t, autoProbeRunning(agent.ID), "no probe is running once it finished")
+	gated := gateUnconfirmedACPModels(stored)
+	require.NotNil(t, gated)
+	assert.False(t, gated.ModelsSyncing, "the mask must not come back for an agent that already answered")
+}
+
+// A successful probe that DOES report models records both facts: the list and
+// the initialized flag. The lock never returns afterwards.
+func TestAutoProbe_ConfirmedModelsMarkInitializedAndUnlock(t *testing.T) {
+	defer setupAgentTestEnv(t)()
+	resetAutoProbeState(t)
+	reg := ai.GetAgentCapabilityRegistry()
+	agent := registerProbeTestAgent(t, "probe-confirms")
+	t.Cleanup(func() { reg.UpdateModels(agent.ID, nil) })
+
+	models := []model.AgentModel{{ID: "real", Name: "Real"}}
+	restore := ai.SetACPStateProbeForTest(func(context.Context, *model.Agent, string) (*ai.ACPStateProbeResult, error) {
+		reg.UpdateModels(agent.ID, models)
+		return &ai.ACPStateProbeResult{Models: models}, nil
+	})
+	defer restore()
+
+	require.True(t, acpModelsUnconfirmed(agent), "precondition: unconfirmed before the probe")
+	maybeAutoProbeAgentState(agent, t.TempDir())
+	waitForProbeFinish(t, agent.ID)
+	waitForInitialized(t, agent.ID)
+
+	stored := model.GetAgent(agent.ID)
+	require.NotNil(t, stored)
+	assert.False(t, acpModelsUnconfirmed(stored), "a confirmed agent is never locked")
+}
+
+// A failed probe must leave its REASON behind, not just lift the lock. Without
+// it the mask simply vanished, leaving an empty model picker and nothing to act
+// on — while the agent's own message often names the exact login command.
+func TestAutoProbe_FailureReasonIsReported(t *testing.T) {
+	defer setupAgentTestEnv(t)()
+	resetAutoProbeState(t)
+	reg := ai.GetAgentCapabilityRegistry()
+	agent := registerProbeTestAgent(t, "probe-reason")
+	t.Cleanup(func() { reg.UpdateModels(agent.ID, nil) })
+
+	const reason = "Authentication required: Run `mcode login` and try again."
+	restore := ai.SetACPStateProbeForTest(func(context.Context, *model.Agent, string) (*ai.ACPStateProbeResult, error) {
+		return nil, errors.New(reason)
+	})
+	defer restore()
+
+	require.Empty(t, autoProbeFailure(agent.ID), "precondition: nothing recorded yet")
+
+	maybeAutoProbeAgentState(agent, t.TempDir())
+	waitForProbeFinish(t, agent.ID)
+
+	assert.Equal(t, reason, autoProbeFailure(agent.ID),
+		"the agent's own words must survive verbatim — they are the only actionable part")
+	assert.Equal(t, reason, gateUnconfirmedACPModels(model.GetAgent(agent.ID)).ModelsSyncError,
+		"and they must reach the client through the gate")
+}
+
+// A success clears a previous failure, so a stale reason cannot outlive the
+// problem it described.
+func TestAutoProbe_SuccessClearsPreviousFailure(t *testing.T) {
+	defer setupAgentTestEnv(t)()
+	resetAutoProbeState(t)
+	reg := ai.GetAgentCapabilityRegistry()
+	agent := registerProbeTestAgent(t, "probe-recover-reason")
+	t.Cleanup(func() { reg.UpdateModels(agent.ID, nil) })
+
+	failing := true
+	restore := ai.SetACPStateProbeForTest(func(context.Context, *model.Agent, string) (*ai.ACPStateProbeResult, error) {
+		if failing {
+			return nil, errors.New("not signed in")
+		}
+		return &ai.ACPStateProbeResult{Models: []model.AgentModel{{ID: "real", Name: "Real"}}}, nil
+	})
+	defer restore()
+
+	maybeAutoProbeAgentState(agent, t.TempDir())
+	waitForProbeFinish(t, agent.ID)
+	require.Equal(t, "not signed in", autoProbeFailure(agent.ID))
+
+	failing = false
+	maybeAutoProbeAgentState(model.GetAgent(agent.ID), t.TempDir())
+	waitForProbeFinish(t, agent.ID)
+
+	// Deliberately not assertWaitForModels here: the injected probe returns a
+	// result instead of writing the capability registry, so HasConfirmedACPModels
+	// never flips. What this test is about is the recorded REASON, which is
+	// cleared from the probe's own outcome.
+	assert.Empty(t, autoProbeFailure(agent.ID), "a success must wipe the old reason")
+}
+
+// A successful probe that returned NO models must not un-gate the CLI list.
+//
+// "We already asked" (ACPInitialized) answers a different question from "this
+// list is what the runtime can run" (HasConfirmedACPModels). Conflating them
+// served the CLI-discovered guess as if the runtime had confirmed it, so the
+// first turn sent a model id the agent may reject — exactly what the gate
+// exists to prevent. kimi / openclaw / qodercn are the three that answer with
+// an empty list, so they are the ones this protects.
+func TestGateUnconfirmed_InitializedWithZeroModelsStillHidesGuessedList(t *testing.T) {
+	defer setupAgentTestEnv(t)()
+
+	agent := &model.Agent{
+		ID: "zero-model-initialized", Name: "Zero", Backend: "kimi",
+		AcpCommand: "kimi acp",
+		// The CLI skeleton discovery produced; NOT confirmed by the runtime.
+		Models: []model.AgentModel{{ID: "kimi-k3", Name: "Kimi K3", Default: true}},
+		// The probe ran and the runtime answered — with nothing.
+		ACPInitialized: true,
+	}
+	require.False(t, ai.HasConfirmedACPModels(agent.ID),
+		"precondition: the runtime reported no models")
+
+	gated := gateUnconfirmedACPModels(agent)
+	require.NotNil(t, gated)
+	assert.Empty(t, gated.Models,
+		"an empty answer must not make the CLI guess look runnable")
+	assert.NotEmpty(t, gated.CatalogModels,
+		"the catalog fallback is what the picker may show instead")
+}
+
+// The waiting mask is drawn from ModelsSyncing, and nothing else proves the
+// server actually sets it: every other probe test waits for the probe to FINISH
+// before asserting, so they would all still pass if that field were never
+// filled in. This holds a probe open and inspects the API's view mid-flight.
+func TestGateUnconfirmed_ModelsSyncingIsTrueWhileProbeRuns(t *testing.T) {
+	defer setupAgentTestEnv(t)()
+	resetAutoProbeState(t)
+	agent := registerProbeTestAgent(t, "syncing-flag")
+
+	release := make(chan struct{})
+	started := make(chan struct{}, 1)
+	restore := ai.SetACPStateProbeForTest(func(context.Context, *model.Agent, string) (*ai.ACPStateProbeResult, error) {
+		started <- struct{}{}
+		<-release // hold the probe open so the in-flight state is observable
+		return &ai.ACPStateProbeResult{}, nil
+	})
+	defer restore()
+
+	assert.False(t, gateUnconfirmedACPModels(agent).ModelsSyncing,
+		"nothing is syncing before the probe starts")
+
+	maybeAutoProbeAgentState(agent, t.TempDir())
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the probe never started")
+	}
+
+	assert.True(t, autoProbeRunning(agent.ID), "in flight once the goroutine is inside the probe")
+	assert.True(t, gateUnconfirmedACPModels(model.GetAgent(agent.ID)).ModelsSyncing,
+		"GET /api/agents must report syncing so the mask appears")
+
+	// A second session creation must not spawn a second process.
+	maybeAutoProbeAgentState(agent, t.TempDir())
+	// The channel was drained above, so an EMPTY one proves no second probe ran.
+	assert.Empty(t, started, "the in-flight guard must drop a concurrent request")
+
+	close(release)
+	waitForProbeFinish(t, agent.ID)
+	assert.False(t, gateUnconfirmedACPModels(model.GetAgent(agent.ID)).ModelsSyncing,
+		"and it must clear once the probe returns, or the mask never lifts")
+}

@@ -8,6 +8,7 @@ import (
 
 	"clawbench/internal/ai"
 	"clawbench/internal/model"
+	"clawbench/internal/service"
 	"clawbench/internal/ws"
 )
 
@@ -33,9 +34,9 @@ import (
 // and cannot act on.
 
 const (
-	// autoProbeTimeout bounds one automatic probe. It matches the manual
-	// refresh budget (acpProbeTimeout) — the work is identical; only the trigger
-	// differs.
+	// autoProbeTimeout bounds one automatic probe. It reuses the automatic
+	// budget (not the longer manual one): nobody asked for this probe, so a slow
+	// answer is abandoned rather than kept alive at the user's expense.
 	autoProbeTimeout = acpProbeTimeout
 )
 
@@ -44,7 +45,36 @@ const (
 var (
 	autoProbeMu       sync.Mutex
 	autoProbeInFlight = map[string]bool{}
+	// autoProbeLastError holds the reason the most recent probe failed, per
+	// agent, so the UI can say WHY instead of silently letting the mask vanish.
+	//
+	// Memory-only on purpose: it describes the LAST ATTEMPT, not the agent. A
+	// restart starts a fresh attempt anyway, so an error from a previous run
+	// would be stale rather than useful. Cleared as soon as a probe succeeds.
+	autoProbeLastError = map[string]string{}
 )
+
+// autoProbeFailure returns the reason the last probe for this agent failed, or
+// "" when the last attempt succeeded (or none has run).
+func autoProbeFailure(agentID string) string {
+	autoProbeMu.Lock()
+	defer autoProbeMu.Unlock()
+	return autoProbeLastError[agentID]
+}
+
+// autoProbeRunning reports whether a capability probe is running RIGHT NOW for
+// this agent.
+//
+// This — not "has it ever been asked" — is what the chat surface's waiting mask
+// is drawn from. The two used to be the same flag, which made the mask appear on
+// every session of an agent that had never been probed: opening an EXISTING
+// session does not start a probe, so the user watched "syncing…" while nothing
+// was syncing and had to sit out the frontend's fallback budget for no reason.
+func autoProbeRunning(agentID string) bool {
+	autoProbeMu.Lock()
+	defer autoProbeMu.Unlock()
+	return autoProbeInFlight[agentID]
+}
 
 // maybeAutoProbeAgentState starts a background capability probe when the agent
 // has never reported anything, and returns immediately.
@@ -61,12 +91,16 @@ func maybeAutoProbeAgentState(agent *model.Agent, projectPath string) {
 	if !agentUsesACP(agent) {
 		return
 	}
-	// "Nothing reported yet" is the same predicate GET /api/agents uses to
-	// decide whether to gate the CLI list (see resolveAgentModelLists). Using it
-	// here keeps the two in step: an agent that shows the catalog fallback is
-	// exactly an agent whose probe would still help.
-	reg := ai.GetAgentCapabilityRegistry()
-	if caps := reg.Get(agent.ID); caps != nil && caps.HasData() {
+	// Skip agents that already answered. ACPInitialized is the persisted record of
+	// "the runtime has been asked" — set on success only, including a success
+	// with zero models — so an agent that publishes no list is asked once, not on
+	// every new session.
+	//
+	// Deliberately NOT caps.HasData(): that also counts modes / thinking efforts /
+	// slash commands, so a backend that reports those but never a model list
+	// would stop being probed while still counting as "no models confirmed" —
+	// exactly the gap that left the chat surface waiting with nothing to lift it.
+	if agent.ACPInitialized || ai.HasConfirmedACPModels(agent.ID) {
 		return
 	}
 
@@ -77,6 +111,13 @@ func maybeAutoProbeAgentState(agent *model.Agent, projectPath string) {
 	}
 	autoProbeInFlight[agent.ID] = true
 	autoProbeMu.Unlock()
+
+	// Tell clients the probe STARTED. Without this the mask has no way to learn
+	// that a sync is in flight: the handle returned by POST /api/ai/sessions is
+	// fire-and-forget (the response does not wait for a process to spawn), so the
+	// client's next /api/agents may land before this map was set. The completion
+	// broadcast further down covers the other end.
+	broadcastAgentsUpdated()
 
 	// Snapshot: the probe runs a real process, and the shared pointer may be
 	// replaced by a concurrent reload meanwhile (same reason the manual refresh
@@ -100,25 +141,82 @@ func maybeAutoProbeAgentState(agent *model.Agent, projectPath string) {
 				"agent", snapshot.ID,
 				"elapsed", time.Since(start),
 				"error", err)
-			return
+		} else {
+			slog.Info("auto probe of agent state done",
+				"agent", snapshot.ID,
+				"models", len(res.Models),
+				"modes", len(res.Modes),
+				"efforts", len(res.Efforts),
+				"commands", len(res.Commands),
+				"elapsed", time.Since(start))
 		}
-		slog.Info("auto probe of agent state done",
-			"agent", snapshot.ID,
-			"models", len(res.Models),
-			"modes", len(res.Modes),
-			"efforts", len(res.Efforts),
-			"commands", len(res.Commands),
-			"elapsed", time.Since(start))
 
-		// Tell every client the agent list changed: loadAgents re-reads
-		// /api/agents, which now carries the freshly reported lists. Same event
-		// the background model discovery broadcasts, so no new client wiring.
-		if mgr := ws.GetManager(); mgr != nil {
-			mgr.BroadcastEvent(ws.ServerMessage{
-				Type:  ws.MessageTypeEvent,
-				ID:    ws.GenerateEventID(),
-				Event: "agents_updated",
-			})
+		// Broadcast on SUCCESS AND FAILURE.
+		//
+		// The chat surface locks its input while the agent is model-unconfirmed
+		// (see modelsUnconfirmed in agent.go) and lifts that lock when
+		// /api/agents stops saying so. A failed probe changes nothing in the
+		// registry, so it looks redundant — but clients have no other signal that
+		// the attempt is OVER. The re-fetch this triggers is what lets the UI
+		// stop saying "initializing" and let the user type.
+		//
+		// Mark the agent initialized ONLY on success. "Success" includes a probe
+		// that came back with zero models: we asked, it answered, so there is
+		// nothing left to wait for.
+		//
+		// A failure must not mark it. That failure is evidence about the attempt
+		// (no login, no network, cold-start timeout), not about the agent's
+		// shape — and marking it would silently stop the automatic sync right
+		// where the user is about to fix the cause.
+		//
+		// Persisted (not in-memory) because this is a long-lived fact: an agent
+		// that answered once must not be re-locked by a restart.
+		// Record WHY it failed, so the waiting mask can turn into an explanation
+		// instead of disappearing without a word. The message is the agent's own
+		// (many of them name the exact login command to run), which is far more
+		// actionable than anything we could phrase generically.
+		autoProbeMu.Lock()
+		if err != nil {
+			autoProbeLastError[snapshot.ID] = err.Error()
+		} else {
+			delete(autoProbeLastError, snapshot.ID)
 		}
+		autoProbeMu.Unlock()
+
+		if err == nil {
+			markACPInitialized(snapshot.ID)
+		}
+		broadcastAgentsUpdated()
 	}()
+}
+
+// markACPInitialized records that the runtime ANSWERED a capability probe —
+// whether or not it returned any models — in both the persistent row and the
+// in-memory record.
+//
+// One helper because both probe paths (automatic on session creation, manual
+// "refresh models") reach the same conclusion and must not drift: the memory
+// half is easy to forget, and forgetting it leaves /api/agents reporting
+// "unconfirmed" until a restart reloads the row.
+func markACPInitialized(agentID string) {
+	if err := service.MarkAgentACPInitialized(agentID); err != nil {
+		slog.Warn("failed to record acp_initialized", "agent", agentID, "error", err)
+	}
+	// The API answers from memory, not from a per-request DB read.
+	model.UpdateAgent(agentID, func(a *model.Agent) {
+		a.ACPInitialized = true
+	})
+}
+
+// broadcastAgentsUpdated tells every client the agent list changed, so they
+// re-read /api/agents. Used at both ends of a capability probe: the start so the
+// waiting mask can appear, and the finish so it can lift.
+func broadcastAgentsUpdated() {
+	if mgr := ws.GetManager(); mgr != nil {
+		mgr.BroadcastEvent(ws.ServerMessage{
+			Type:  ws.MessageTypeEvent,
+			ID:    ws.GenerateEventID(),
+			Event: "agents_updated",
+		})
+	}
 }
