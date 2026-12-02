@@ -592,7 +592,10 @@ func finalizeOrphanedStreamingMessages(sessionID string, cancelReason string) {
 		if cancelReason == cancelReasonUser {
 			completedAtSet = "completed_at = NULL"
 		}
-		if _, err := store.WriteExec("UPDATE chat_history SET content = ?, streaming = 0, "+completedAtSet+" WHERE id = ?", string(updatedContent), m.id); err != nil {
+		if _, err := store.WriteExec(
+			"UPDATE chat_history SET content = ?, preview = ?, streaming = 0, "+completedAtSet+" WHERE id = ?",
+			string(updatedContent), chatMessagePreviewForSession(sessionID, string(updatedContent)), m.id,
+		); err != nil {
 			slog.Error("failed to finalize orphaned streaming message on session stop",
 				slog.Int64("id", m.id),
 				slog.String("session", sessionID),

@@ -47,6 +47,7 @@ const (
 	migGroupMemberDisabled  = "2026-10-28_group_member_disabled"
 	migBlankThinking        = "2026-11-13_drop_blank_thinking_blocks"
 	migTaskExecMessageID    = "2026-11-29_backfill_task_execution_message_id"
+	migChatPreviews         = "2026-12-02_backfill_chat_message_previews"
 	migDropChatSummaries    = "2026-12-02_drop_chat_summaries"
 )
 
@@ -63,6 +64,7 @@ var dataMigrationNames = []string{
 	migGroupMemberDisabled,
 	migBlankThinking,
 	migTaskExecMessageID,
+	migChatPreviews,
 	migDropChatSummaries,
 }
 
@@ -514,6 +516,10 @@ func InitDB(runFromServer ...bool) error { //nolint:gocognit,gocyclo // multi-ta
 			-- role='assistant', so system events never register as unread.
 			role TEXT NOT NULL CHECK(role IN ('user', 'assistant', 'system')),
 			content TEXT NOT NULL,
+			-- preview is the conversation-index line for an assistant reply,
+			-- derived from its conclusion at write time so reading the index
+			-- never parses every message body. Empty for user/system rows.
+			preview TEXT NOT NULL DEFAULT '',
 			files TEXT,
 			session_id TEXT,
 			backend TEXT NOT NULL DEFAULT 'claude',
@@ -1469,6 +1475,7 @@ func InitDB(runFromServer ...bool) error { //nolint:gocognit,gocyclo // multi-ta
 	// are user-typed, so the defaults are correct for them.
 	for _, col := range []struct{ table, name, ddl string }{
 		{"chat_history", "source", "ALTER TABLE chat_history ADD COLUMN source TEXT NOT NULL DEFAULT ''"},
+		{"chat_history", "preview", "ALTER TABLE chat_history ADD COLUMN preview TEXT NOT NULL DEFAULT ''"},
 		{"queued_messages", "source", "ALTER TABLE queued_messages ADD COLUMN source TEXT NOT NULL DEFAULT ''"},
 		{"queued_messages", "execution_id", "ALTER TABLE queued_messages ADD COLUMN execution_id INTEGER NOT NULL DEFAULT 0"},
 	} {
@@ -2640,6 +2647,11 @@ func InitDB(runFromServer ...bool) error { //nolint:gocognit,gocyclo // multi-ta
 	// nothing. Runs last: it reads the final shape of chat_history.
 	runOnce(migTaskExecMessageID, MigrateTaskExecutionMessageIDs)
 
+	// Migrate: fill chat_history.preview for assistant rows written before the
+	// column existed, so the conversation index can read the stored line
+	// instead of parsing every message body on every open.
+	runOnce(migChatPreviews, MigrateChatMessagePreviews)
+
 	// Migrate: drop the reading-summary table. The feature was removed: the UI
 	// always renders full text and read-aloud condenses from the message blocks
 	// with its own cache (tts_summaries). Rows are derived data, so dropping the
@@ -2900,7 +2912,7 @@ func migrateChatThinkingSeq() error {
 // rebuildChatHistoryRoleCheckIfNeeded), so a legacy database that predates an
 // optional column is migrated rather than rejected.
 var chatHistoryRoleCheckMigrationCols = []string{
-	"id", "project_id", "role", contentKeyContent, "files", "session_id",
+	"id", "project_id", "role", contentKeyContent, "preview", "files", "session_id",
 	"backend", "agent_id", "injected", "source", "streaming", "indexed", "external_message_id",
 	"created_at", "completed_at",
 }
@@ -2915,6 +2927,7 @@ const chatHistoryRoleCheckMigrationDDL = `
 		project_id INTEGER NOT NULL,
 		role TEXT NOT NULL CHECK(role IN ('user', 'assistant', 'system')),
 		content TEXT NOT NULL,
+		preview TEXT NOT NULL DEFAULT '',
 		files TEXT,
 		session_id TEXT,
 		backend TEXT NOT NULL DEFAULT 'claude',

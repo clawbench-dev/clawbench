@@ -60,6 +60,7 @@ CREATE TABLE IF NOT EXISTS chat_sessions (
 			project_id INTEGER NOT NULL DEFAULT 0,
 			role TEXT NOT NULL,
 			content TEXT NOT NULL DEFAULT '',
+			preview TEXT NOT NULL DEFAULT '',
 			files TEXT,
 			session_id TEXT NOT NULL DEFAULT '',
 			backend TEXT NOT NULL DEFAULT '',

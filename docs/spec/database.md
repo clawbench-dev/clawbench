@@ -58,6 +58,7 @@ UNIQUE：`(backend, id)`
 | project_id | INTEGER | NOT NULL | — | 项目 id（逻辑关联 `projects.id`） |
 | role | TEXT | NOT NULL, CHECK(role IN ('user','assistant','system')) | — | 消息角色（`system` 用于群成员增删的系统事件，**不是 AI 回复**，未读子查询只数 `assistant`） |
 | content | TEXT | NOT NULL | — | 消息内容 |
+| preview | TEXT | NOT NULL | `''` | 助手回复的一行预览（会话索引用，写入时从结论抽取并截断；用户/系统消息为空） |
 | files | TEXT | | — | 附件 JSON |
 | session_id | TEXT | | — | 逻辑关联 `chat_sessions.id`（**无 DB 外键**，见下） |
 | backend | TEXT | NOT NULL | `'claude'` | AI 后端名称 |

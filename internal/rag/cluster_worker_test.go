@@ -58,6 +58,7 @@ func setupTestDBForClusterWorker(t *testing.T) func() {
 			project_id INTEGER NOT NULL,
 			role TEXT NOT NULL CHECK(role IN ('user', 'assistant', 'system')),
 			content TEXT NOT NULL,
+			preview TEXT NOT NULL DEFAULT '',
 			files TEXT,
 			session_id TEXT,
 			backend TEXT NOT NULL DEFAULT 'claude',

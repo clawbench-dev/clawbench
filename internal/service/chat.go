@@ -202,7 +202,9 @@ func GetConversationIndex(sessionID string) ([]model.ChatMessage, error) {
 	// first (deadlock on the 1-connection test pool, needless contention in prod).
 	isGroup := IsGroupSession(sessionID)
 	rows, err := store.ReadDB().Query(
-		`SELECT h.id, h.role, h.content, h.files, h.created_at, COALESCE(h.agent_id, '')
+		`SELECT h.id, h.role,
+		        CASE WHEN h.role = 'assistant' AND COALESCE(h.preview, '') <> '' THEN '' ELSE h.content END,
+		        h.files, h.created_at, COALESCE(h.agent_id, ''), COALESCE(h.preview, '')
 		 FROM chat_history h
 		 WHERE h.session_id = ? AND h.streaming = 0
 		 ORDER BY h.id ASC`,
@@ -216,22 +218,28 @@ func GetConversationIndex(sessionID string) ([]model.ChatMessage, error) {
 	for rows.Next() {
 		var msg model.ChatMessage
 		var filesJSON sql.NullString
-		if err := rows.Scan(&msg.ID, &msg.Role, &msg.Content, &filesJSON, &msg.CreatedAt, &msg.AgentID); err != nil {
+		var storedPreview string
+		if err := rows.Scan(&msg.ID, &msg.Role, &msg.Content, &filesJSON, &msg.CreatedAt, &msg.AgentID, &storedPreview); err != nil {
 			return nil, err
 		}
 		if msg.Role == roleAssistant {
 			// The assistant's content column is the heavy one (full block JSON);
-			// replace it with a bounded preview of the reply's conclusion before
-			// it leaves this function so the response stays lightweight.
-			text := ""
-			if blocks, perr := parseMessageBlocks(msg.Content); perr == nil && len(blocks) > 0 {
-				text = assistantConclusionWithPolicy(isGroup, blocks)
-			} else {
-				// Plain-text assistant content (no block JSON) — use it as-is.
-				text = ExtractPlainText(msg.Content)
+			// replace it with the stored preview line before it leaves this
+			// function so the response stays lightweight. Rows written before
+			// the preview column (or by a path that does not fill it) fall back
+			// to deriving the line here.
+			text := storedPreview
+			if text == "" {
+				if blocks, perr := parseMessageBlocks(msg.Content); perr == nil && len(blocks) > 0 {
+					text = assistantConclusionWithPolicy(isGroup, blocks)
+				} else {
+					// Plain-text assistant content (no block JSON) — use it as-is.
+					text = ExtractPlainText(msg.Content)
+				}
+				text = truncateIndexText(text, indexSummaryMaxRunes)
 			}
 			msg.Content = ""
-			msg.Preview = truncateIndexText(text, indexSummaryMaxRunes)
+			msg.Preview = text
 		} else if filesJSON.Valid && filesJSON.String != "" {
 			msg.Files = unmarshalFilesJSON(filesJSON.String)
 		}
@@ -950,9 +958,18 @@ func insertChatMessageTx(tx *sql.Tx, projectID int64, backend, sessionID, role, 
 	if len(source) > 0 {
 		msgSource = source[0]
 	}
+	// The conversation index reads this line instead of parsing the message
+	// body. Only assistant replies need it; resolve the group policy from the
+	// session row inside the same transaction.
+	preview := ""
+	if role == "assistant" {
+		var sessionType string
+		_ = tx.QueryRow("SELECT COALESCE(session_type, '') FROM chat_sessions WHERE id = ?", sessionID).Scan(&sessionType)
+		preview = chatMessagePreview(content, IsGroupSessionType(sessionType))
+	}
 	result, txErr := tx.Exec(
-		"INSERT INTO chat_history (project_id, backend, session_id, role, content, files, streaming, indexed, agent_id, injected, source) VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?)",
-		projectID, backend, sessionID, role, content, filesJSON, streamingInt, agentID, injectedInt, msgSource,
+		"INSERT INTO chat_history (project_id, backend, session_id, role, content, preview, files, streaming, indexed, agent_id, injected, source) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?)",
+		projectID, backend, sessionID, role, content, preview, filesJSON, streamingInt, agentID, injectedInt, msgSource,
 	)
 	if txErr != nil {
 		return 0, false, txErr
@@ -3590,10 +3607,11 @@ func finalizeStreamingMessageByID(sessionID string, messageID int64, content str
 	if !stampCompletedAt {
 		completedAtSet = "completed_at = NULL"
 	}
+	preview := chatMessagePreviewForSession(sessionID, content)
 	result, err := store.WriteExec(
-		"UPDATE chat_history SET content = ?, streaming = 0, indexed = 0, "+completedAtSet+
+		"UPDATE chat_history SET content = ?, preview = ?, streaming = 0, indexed = 0, "+completedAtSet+
 			" WHERE id = ? AND session_id = ? AND streaming = 1",
-		content, messageID, sessionID,
+		content, preview, messageID, sessionID,
 	)
 	if err != nil {
 		return 0, err
@@ -3661,13 +3679,14 @@ func finalizeStreamingMessage(projectPath, backend, sessionID, content string, s
 	if idErr != nil {
 		return 0, idErr
 	}
+	preview := chatMessagePreviewForSession(sessionID, content)
 	result, err := store.WriteExec(
-		`UPDATE chat_history SET content = ?, streaming = 0, indexed = 0, `+completedAtSet+` WHERE id = (
+		`UPDATE chat_history SET content = ?, preview = ?, streaming = 0, indexed = 0, `+completedAtSet+` WHERE id = (
 			SELECT id FROM chat_history
 			WHERE project_id = ? AND backend = ? AND session_id = ? AND role = 'assistant' AND streaming = 1
 			ORDER BY id DESC LIMIT 1
 		)`,
-		content, projectID, backend, sessionID,
+		content, preview, projectID, backend, sessionID,
 	)
 	if err != nil {
 		return 0, err
@@ -4039,10 +4058,17 @@ func ReplaceSessionHistory(sessionID, projectPath, backend string, messages []Re
 		return 0, err
 	}
 
+	var replaySessionType string
+	_ = tx.QueryRow("SELECT COALESCE(session_type, '') FROM chat_sessions WHERE id = ?", sessionID).Scan(&replaySessionType)
+	replayIsGroup := IsGroupSessionType(replaySessionType)
 	for _, m := range messages {
+		preview := ""
+		if m.Role == "assistant" {
+			preview = chatMessagePreview(m.Content, replayIsGroup)
+		}
 		res, err := tx.Exec(
-			"INSERT INTO chat_history (project_id, backend, session_id, role, content, streaming, indexed, external_message_id) VALUES (?, ?, ?, ?, ?, 0, 0, ?)",
-			projectID, backend, sessionID, m.Role, m.Content, m.ExtMsgID,
+			"INSERT INTO chat_history (project_id, backend, session_id, role, content, preview, streaming, indexed, external_message_id) VALUES (?, ?, ?, ?, ?, ?, 0, 0, ?)",
+			projectID, backend, sessionID, m.Role, m.Content, preview, m.ExtMsgID,
 		)
 		if err != nil {
 			return 0, err

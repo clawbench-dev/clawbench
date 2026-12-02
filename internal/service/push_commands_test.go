@@ -54,6 +54,7 @@ func setupTestDBForPushCommands(t *testing.T) func() {
 			session_id TEXT NOT NULL,
 			role TEXT NOT NULL,
 			content TEXT NOT NULL DEFAULT '',
+			preview TEXT NOT NULL DEFAULT '',
 			files TEXT DEFAULT '',
 			backend TEXT NOT NULL DEFAULT '',
 			streaming INTEGER NOT NULL DEFAULT 0,

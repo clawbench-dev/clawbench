@@ -187,8 +187,9 @@ type ChatMessage struct {
 	Source    string    `json:"source,omitempty"`
 	CreatedAt time.Time `json:"createdAt"`
 	// Preview is the one-line text the conversation index (message rail) shows
-	// for an assistant reply. It is derived on read from the reply's own
-	// conclusion; it is NOT a stored reading summary (that feature was removed).
+	// for an assistant reply. It is stored on chat_history.preview when the
+	// reply is finalized; it is NOT a stored reading summary (that feature was
+	// removed).
 	Preview string `json:"preview,omitempty"`
 }
 

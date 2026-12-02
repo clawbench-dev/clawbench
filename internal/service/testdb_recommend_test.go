@@ -31,7 +31,8 @@ func setupTestDBForRecommend(t *testing.T) (*sql.DB, func()) {
 			agent_name TEXT NOT NULL DEFAULT '',
 			title_source TEXT NOT NULL DEFAULT '',
 			archived INTEGER NOT NULL DEFAULT 0,
-			session_type TEXT NOT NULL DEFAULT 'chat'
+			session_type TEXT NOT NULL DEFAULT 'chat',
+			updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
 		);
 	`)
 	_, _ = db.Exec(`
@@ -40,6 +41,7 @@ func setupTestDBForRecommend(t *testing.T) (*sql.DB, func()) {
 			project_id INTEGER NOT NULL,
 			role TEXT NOT NULL,
 			content TEXT NOT NULL,
+			preview TEXT NOT NULL DEFAULT '',
 			files TEXT,
 			session_id TEXT,
 			backend TEXT NOT NULL DEFAULT 'claude',
