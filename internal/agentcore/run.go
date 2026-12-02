@@ -111,7 +111,12 @@ type Spec struct {
 	// Summarize produces a summary of the given conversation text. When nil,
 	// compaction still runs but falls back to a deterministic digest that
 	// records what happened without asking a model — worse prose, same facts.
-	Summarize func(ctx context.Context, text string) (string, error)
+	//
+	// previousSummary is the summary this pass replaces ("" on the first
+	// compaction). The backend uses it to UPDATE the existing summary instead
+	// of writing a new one, which is what keeps facts from earlier compactions
+	// from being re-derived or lost.
+	Summarize func(ctx context.Context, conversation, previousSummary string) (string, error)
 }
 
 // EventKind discriminates a run Event.
@@ -1140,25 +1145,47 @@ func (r *runner) compactOnce(ctx context.Context, system string) bool {
 		recent = append(recent, r.messages[cut:]...)
 	}
 
-	summary, err := r.summarize(ctx, older)
+	// The previous summary is the ONLY record of everything folded by earlier
+	// compactions. Split it out of the messages being summarized so the backend
+	// can UPDATE it (pi's update prompt) instead of writing a fresh summary
+	// that knows nothing about the earlier part of the session. Passing it both
+	// as a message AND as previous-summary would show it twice.
+	dropped := len(older)
+	previous, older := compaction.SplitSummary(older)
+
+	summary, err := r.summarize(ctx, older, previous)
 	if err != nil {
 		slog.Warn("agentcore: compaction failed, continuing without it",
-			"err", err, "dropped", len(older))
+			"err", err, "dropped", dropped)
 		return false
 	}
 	if strings.TrimSpace(summary) == "" {
 		slog.Warn("agentcore: compaction produced an empty summary, continuing without it",
-			"dropped", len(older))
+			"dropped", dropped)
 		return false
 	}
 
-	// A second pass must not lose the first pass's summary: it is the only
-	// record of everything folded before this call. Folding it into the new
-	// summary keeps the record complete instead of summarizing only the tail of
-	// what was already summarized.
-	if r.summary != "" && r.summary != summary {
-		summary = mergeSummaries(r.summary, summary)
+	// The deterministic digest cannot update a previous summary — it only
+	// rewrites the text it was given. Merge the old one in so a session without
+	// a summarizer still accumulates instead of forgetting each compaction.
+	// With a model the update prompt already carried the old summary, and
+	// merging again would duplicate it.
+	if r.spec.Summarize == nil {
+		base := previous
+		if base == "" {
+			base = r.summary
+		}
+		if base != "" && base != summary {
+			summary = mergeSummaries(base, summary, compaction.SummaryTokenBudget(r.spec.ContextWindow))
+		}
 	}
+
+	// File lists are code-appended, never model-appended: a forgotten path is
+	// silent context loss. They are cumulative across compactions — the
+	// previous summary's tags are the only record of the files folded earlier.
+	ops := compaction.ParseFileOps(previous)
+	ops.Merge(compaction.ExtractFileOps(older))
+	summary = compaction.AppendFileOps(compaction.StripFileOps(summary), ops)
 
 	// HOW MUCH HISTORY the summary now stands for. Measured HERE, before the
 	// conversation is rewritten: the kept tail is assembled from copies below, so
@@ -1166,12 +1193,19 @@ func (r *runner) compactOnce(ctx context.Context, system string) bool {
 	// position.
 	through, throughID := r.historyBoundary(historySnapshot, folded)
 
+	// The new summary replaces the old one. In the tool-results-only path the
+	// old summary sits at the front of `recent` as well, and leaving it there
+	// would give the model two summaries — the stale one still claiming to be
+	// current context.
+	if previous != "" {
+		recent = compaction.RemoveSummary(recent)
+	}
 	r.messages = append([]llm.Message{compaction.SummaryMessage(summary)}, recent...)
 	r.summary = summary
 
 	after := compaction.ConversationTokens(system, r.messages)
 	slog.Info("agentcore: compacted conversation",
-		"dropped", len(older), "kept", len(recent),
+		"dropped", dropped, "kept", len(recent),
 		"tokens_before", before, "tokens_after", after,
 		"window", r.spec.ContextWindow, "tool_results_folded", folded,
 		"history_through", through)
@@ -1179,7 +1213,7 @@ func (r *runner) compactOnce(ctx context.Context, system string) bool {
 	r.emit(Event{
 		Kind:                      EventCompacted,
 		Summary:                   summary,
-		Dropped:                   len(older),
+		Dropped:                   dropped,
 		CompactedThroughHistory:   through,
 		CompactedThroughMessageID: throughID,
 		SummaryTokens:             after,
@@ -1287,13 +1321,13 @@ func (r *runner) historyIDAt(i int) int64 {
 // dedicated prompt). Without one the deterministic digest below is used: it is
 // worse prose but it is not worse INFORMATION, and a background task that never
 // configured a summarizer still gets compaction instead of a hard failure.
-func (r *runner) summarize(ctx context.Context, messages []llm.Message) (string, error) {
+func (r *runner) summarize(ctx context.Context, messages []llm.Message, previousSummary string) (string, error) {
 	text := compaction.RenderForSummary(messages)
 	if strings.TrimSpace(text) == "" {
 		return "", nil
 	}
 	if r.spec.Summarize != nil {
-		return r.spec.Summarize(ctx, text)
+		return r.spec.Summarize(ctx, text, previousSummary)
 	}
 	return compaction.DigestSummary(text), nil
 }
@@ -1312,9 +1346,9 @@ func (r *runner) summarize(ctx context.Context, messages []llm.Message) (string,
 // summary itself overflow the window — the compaction would then be the thing
 // that does not fit. Past the cap the OLDER half is dropped with a note, which
 // loses the distant past while keeping the recent past and the boundary honest.
-func mergeSummaries(previous, next string) string {
+func mergeSummaries(previous, next string, limitTokens int) string {
 	combined := strings.TrimSpace(previous) + "\n\n" + strings.TrimSpace(next)
-	limit := compaction.MaxSummaryTokens * 4 // rough runes-per-token, biased high
+	limit := limitTokens * 4 // rough runes-per-token, biased high
 	if len([]rune(combined)) <= limit {
 		return combined
 	}
