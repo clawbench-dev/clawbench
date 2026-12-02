@@ -3697,6 +3697,57 @@ describe('compact tool calls', () => {
     expect(strip.find('.tool-group-chevron').exists()).toBe(true)
   })
 
+  it('streams a live thought\'s reasoning under the folded row', async () => {
+    // The row IS that chip's header, so folding the reasoning away hides
+    // exactly what the reader is watching. It streams directly under the row
+    // (same look as a standalone thinking chip), while the chevron still
+    // unfolds the WHOLE run.
+    const wrapper = mountBlocks({
+      streaming: true,
+      blocks: [
+        tool('Read', 't1'),
+        { type: 'thinking', text: 'considering the next move', done: false },
+      ],
+    })
+    await nextTick()
+    const live = wrapper.find('.chat-tool-group-live-thinking')
+    expect(live.exists()).toBe(true)
+    expect(live.classes()).toContain('thinking-streaming')
+    expect(live.find('.thinking-inline-content').text()).toContain('considering the next move')
+    // The row stays the chip's header — no duplicate header inside the body.
+    expect(live.find('.thinking-header').exists()).toBe(false)
+    expect(wrapper.find('.chat-tool-group-strip .tool-group-chevron').exists()).toBe(true)
+  })
+
+  it('drops the live reasoning once the thought finishes', async () => {
+    const wrapper = mountBlocks({
+      streaming: true,
+      blocks: [tool('Read', 't1'), { type: 'thinking', text: 'thinking…', done: false }],
+    })
+    await nextTick()
+    expect(wrapper.find('.chat-tool-group-live-thinking').exists()).toBe(true)
+    await wrapper.setProps({
+      blocks: [tool('Read', 't1'), { type: 'thinking', text: 'thinking…', done: true }],
+    })
+    await nextTick()
+    expect(wrapper.find('.chat-tool-group-live-thinking').exists()).toBe(false)
+  })
+
+  it('hands the reasoning back to the body once the run is unfolded', async () => {
+    const wrapper = mountBlocks({
+      streaming: true,
+      blocks: [tool('Read', 't1'), { type: 'thinking', text: 'thinking…', done: false }],
+    })
+    await nextTick()
+    expect(wrapper.find('.chat-tool-group-live-thinking').exists()).toBe(true)
+    await wrapper.find('.chat-tool-group-strip').trigger('click')
+    await nextTick()
+    // The unfolded body renders the chip normally (with its own header); the
+    // under-row preview must not double it.
+    expect(wrapper.find('.chat-tool-group-live-thinking').exists()).toBe(false)
+    expect(wrapper.find('.chat-run-body .chat-thinking').exists()).toBe(true)
+  })
+
   it('rolls ONE label through the state switches instead of snapping', async () => {
     // The label goes Bash → 深度思考 → counts as a run moves on. Each switch is
     // a text change on the same RollingText, which holds the old line for its

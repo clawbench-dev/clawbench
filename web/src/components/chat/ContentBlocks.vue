@@ -1,14 +1,14 @@
 <template>
   <div class="content-blocks" :class="{ 'content-blocks-nested': nested }" ref="contentRootRef">
     <!-- Original content mode -->
-    <template v-for="{ block, bi, kind, group, itemKey } in renderItems" :key="itemKey">
+    <template v-for="{ block, bi, kind, group, liveThinking, itemKey } in renderItems" :key="itemKey">
       <!-- Compact tool calls: one row replaces a whole run of tool pills.
            Clicking it unfolds the run in place — the member blocks then render
            through the exact same branches as before, so nothing else changes. -->
       <div
         v-if="kind === 'group' && group"
         class="chat-tool-group chat-run-group"
-        :class="{ 'is-open': isToolGroupOpen(group) }"
+        :class="{ 'is-open': isToolGroupOpen(group), 'is-thinking-live': !isToolGroupOpen(group) && !!liveThinking }"
         data-tool-group="1"
         :data-tool-count="group.toolCount"
         :data-thinking-count="group.thinkingCount"
@@ -116,6 +116,25 @@
             <ChevronUp v-if="isToolGroupOpen(group)" :size="12" class="tool-group-chevron" />
             <ChevronDown v-else :size="12" class="tool-group-chevron" />
           </span>
+        </div>
+        <!-- A live thought inside a folded run streams its reasoning right
+             under the row. The row already IS that chip's header (brain +
+             深度思考 + ring), so only the content is added here — reusing the
+             chip's own content wrapper/scroll so it looks and follows exactly
+             like a standalone streaming thought. The chevron above still
+             unfolds the WHOLE run (the tools too). -->
+        <div
+          v-if="!isToolGroupOpen(group) && liveThinking"
+          class="chat-thinking thinking-streaming chat-tool-group-live-thinking"
+        >
+          <div class="thinking-content-wrapper thinking-content-open">
+            <div
+              class="thinking-inline-content"
+              :ref="(el) => setThinkingInlineRef('tg-live-' + liveThinking!.bi, el)"
+              @scroll="handleThinkingInlineScroll('tg-live-' + liveThinking!.bi, $event)"
+              v-html="getThinkingHtml(liveThinking!.bi, liveThinking!.block)"
+            ></div>
+          </div>
         </div>
         <!-- The run's content is rendered by a nested ContentBlocks instance,
              exactly like a sub-agent group: one real container, so the rail is a
@@ -1930,6 +1949,26 @@ function groupHidesTailThinking(group: ToolCallGroup): boolean {
   return group.end === props.blocks.length - 1 && props.blocks[group.end]?.type === 'thinking'
 }
 
+/** The thinking chip inside this run that is streaming right now, if any.
+ *
+ *  A folded run hides its body, so a live thought would leave nothing but the
+ *  row's ring — the reasoning disappears exactly while it is being produced.
+ *  The row therefore streams that chip's content underneath itself (the row
+ *  already IS the chip's header), and the chevron still unfolds the whole run.
+ *
+ *  Only when NO tool runs: a live thought between steps is the run's current
+ *  step, but once a tool takes over the row is that tool's pill and the
+ *  reasoning is no longer what the reader is watching. */
+function liveThinkingOf(group: ToolCallGroup): { bi: number; block: any } | null {
+  if (!props.streaming) return null
+  if (group.runningIndex) return null
+  for (let bi = group.end; bi >= group.start; bi--) {
+    const block = props.blocks[bi]
+    if (block?.type === 'thinking' && !block.done) return { bi, block }
+  }
+  return null
+}
+
 // Open state lives on the component, not in `expandedTools`: it is a reading
 // preference for this transcript, and it must not collide with tool-detail keys.
 const openToolGroups = ref<Record<string, boolean>>({})
@@ -1971,6 +2010,7 @@ const renderItems = computed(() => {
     block: any
     bi: number
     group?: ToolCallGroup
+    liveThinking?: { bi: number; block: any } | null
     itemKey: string
   }> = []
   const { byIndex } = toolGroups.value
@@ -1987,6 +2027,10 @@ const renderItems = computed(() => {
         block,
         bi,
         group,
+        // Resolved here, once per rebuild, for the same reason as the head
+        // parts: the row re-renders per streamed frame and the template has no
+        // local to hold it.
+        liveThinking: liveThinkingOf(group),
         itemKey: 'tg-' + stableBlockKey(bi, block),
       })
     }
@@ -3433,6 +3477,35 @@ onUnmounted(() => {
   border-bottom-color: transparent;
   border-left-width: 2px;
   border-left-color: var(--run-rail);
+}
+
+/* A live thought inside a FOLDED run: the row already IS that chip's header
+   (brain + 深度思考 + ring), so it squares its bottom and the reasoning streams
+   directly under it, reading as ONE callout — exactly like a standalone
+   streaming thinking chip. The chevron stays in the row's tail: that is the
+   "unfold the whole run" affordance, not a per-chip collapse. */
+.chat-tool-group.is-thinking-live > .chat-tool-group-strip {
+  border-radius: var(--radius-sm) var(--radius-sm) 0 0;
+  margin-bottom: 0;
+  border-bottom-color: transparent;
+}
+
+.chat-tool-group-live-thinking {
+  /* The row already paints the violet tint/border for the thinking category
+     (`data-category="thinking"` → 6% / 15% of #8b5cf6), so this is the SAME
+     box continued: same accent, no second top border, bottom corners only.
+     Literal #8b5cf6 (not --thinking-accent) on purpose — the seam has to match
+     the row above, which uses that fixed hue in every theme. */
+  margin: 0 0 var(--space-3);
+  background: color-mix(in srgb, #8b5cf6 6%, var(--bg-secondary));
+  border: 1px solid color-mix(in srgb, #8b5cf6 15%, var(--border-color));
+  border-top: none;
+  border-radius: 0 0 var(--radius-sm) var(--radius-sm);
+}
+
+/* The shared wrapper's own top spacing would leave a gap under the row. */
+.chat-tool-group-live-thinking .thinking-content-wrapper.thinking-content-open {
+  padding-top: calc(1 * var(--dp));
 }
 
 /* ── A "run": a foldable sequence of steps ──
