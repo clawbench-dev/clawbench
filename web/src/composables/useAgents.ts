@@ -461,8 +461,8 @@ function isDefaultAgent(agentId: string): boolean {
 function getDefaultModelId(agentId: string): string {
     const agent = agents.value.find(a => a.id === agentId)
     if (!agent) return ''
-    // A preferred model that a refresh removed from the list can no longer
-    // run; pickDefaultModelId falls through to the list's own default there.
+    // An explicit preference is a pin: it wins even when the list does not
+    // advertise it (enterprise catalogue / BYOK — see pickDefaultModelId).
     return pickDefaultModelId(agent.models || [], agent.preferredModel || '')
 }
 
@@ -532,6 +532,8 @@ function getAgentModel(agentId: string, modelId: string) {
  * The single place that decides what the chip shows and what the next request
  * carries:
  *  - a candidate the list still offers wins (its display name is refreshed);
+ *  - an explicit agent-level preference is a PIN and survives a populated list
+ *    that does not advertise it (enterprise catalogue / BYOK);
  *  - a candidate a POPULATED list no longer offers is retired — fall back to
  *    the agent's default so the UI never claims a model the runtime cannot
  *    run (ACP would silently keep its own model, CLI would get a dead id);

@@ -1019,7 +1019,7 @@ describe('useSessionIdentity', () => {
             vi.stubGlobal('fetch', mockFetch)
 
             mockGetAgent.mockReturnValue({
-                preferredModel: 'stale-model',
+                preferredModel: '',
                 // A populated list that no longer offers the saved model: the
                 // preference is genuinely retired, so the default wins.
                 models: [{ id: 'default-model', name: 'Default', default: true }],
@@ -1030,6 +1030,34 @@ describe('useSessionIdentity', () => {
 
             expect(identity.currentModelId.value).toBe('default-model')
             expect(identity.currentModelName.value).toBe('Default')
+
+            vi.unstubAllGlobals()
+        })
+
+        it('keeps an explicit preferred model the list does not advertise', async () => {
+            // Enterprise / BYOK: the agent's manual default is a pin even when
+            // the account-scoped catalogue cannot express it. The backend
+            // keeps it (keepUnlistedModel), so the chip must not drop it.
+            const identity = useSessionIdentity()
+
+            const mockFetch = vi.fn().mockResolvedValue({
+                ok: true,
+                json: () => Promise.resolve({
+                    sessionId: 'api-session',
+                    agentId: 'agent-1',
+                }),
+            })
+            vi.stubGlobal('fetch', mockFetch)
+
+            mockGetAgent.mockReturnValue({
+                preferredModel: 'enterprise-model',
+                models: [{ id: 'default-model', name: 'Default', default: true }],
+            })
+            mockGetAgentModel.mockReturnValue(null)
+
+            await initSessionFromAPI()
+
+            expect(identity.currentModelId.value).toBe('enterprise-model')
 
             vi.unstubAllGlobals()
         })

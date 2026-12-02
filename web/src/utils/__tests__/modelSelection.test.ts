@@ -11,8 +11,17 @@ describe('pickDefaultModelId', () => {
     expect(pickDefaultModelId(list, 'claude-3-haiku')).toBe('claude-3-haiku')
   })
 
-  it('ignores a preferred model the list no longer offers', () => {
-    expect(pickDefaultModelId(list, 'claude-3-5-sonnet')).toBe('claude-4')
+  it('keeps an explicit preferred model the list does not advertise', () => {
+    // An explicit agent-level default is a pin, not a stale session pick. The
+    // list can be narrower than what the CLI is logged in with (enterprise
+    // catalogue / BYOK), and the backend already refuses to push such a value
+    // over ACP. Falling back here is what reverted a manually chosen default.
+    expect(pickDefaultModelId(list, 'claude-3-5-sonnet')).toBe('claude-3-5-sonnet')
+  })
+
+  it('drops a scoped preferred model whose provider is gone', () => {
+    // `pN:…` only exists while provider N is bound, so a missing one is dead.
+    expect(pickDefaultModelId(list, 'p9:gone')).toBe('claude-4')
   })
 
   it('keeps the preferred model while the list is empty (not discovered yet)', () => {
@@ -49,6 +58,26 @@ describe('resolveModelSelection', () => {
     expect(resolveModelSelection(list, 'claude-3-haiku', 'claude-3-5-sonnet')).toEqual({
       modelId: 'claude-3-haiku',
       modelName: 'Claude 3 Haiku',
+      retired: true,
+    })
+  })
+
+  it('keeps an explicit preferred model the list does not advertise', () => {
+    // Same rule as pickDefaultModelId: a manual default survives a list that
+    // cannot express it, so a model_list_update cannot move the chip off it.
+    expect(resolveModelSelection(list, 'enterprise-model', 'enterprise-model', () => 'Enterprise')).toEqual({
+      modelId: 'enterprise-model',
+      modelName: 'Enterprise',
+      retired: false,
+    })
+  })
+
+  it('moves a stale session pick to an unlisted explicit default', () => {
+    // The session was on a model the list dropped; the user's manual default
+    // is the right fallback even though the list does not advertise it either.
+    expect(resolveModelSelection(list, 'enterprise-model', 'claude-3-5-sonnet')).toEqual({
+      modelId: 'enterprise-model',
+      modelName: 'enterprise-model',
       retired: true,
     })
   })

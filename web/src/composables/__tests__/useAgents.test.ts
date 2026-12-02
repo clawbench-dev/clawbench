@@ -308,11 +308,23 @@ describe('useAgents', () => {
       expect(getDefaultModelId('nonexistent')).toBe('')
     })
 
-    it('falls back to the list default when preferredModel is no longer offered', () => {
+    it('keeps an explicit preferredModel the list no longer offers', () => {
       // Replace the entry instead of mutating it: `testAgents` is a module-level
       // fixture shared with every other test in this file.
       agents.value = agents.value.map(a =>
         a.id === 'claude' ? { ...a, preferredModel: 'claude-retired' } : a,
+      )
+
+      // An explicit default is a pin (enterprise catalogue / BYOK): the
+      // backend refuses to push it over ACP, so the chip must not silently
+      // move to the list default either.
+      expect(getDefaultModelId('claude')).toBe('claude-retired')
+      expect(getAgentDefaultModelName('claude')).toBe('claude-retired')
+    })
+
+    it('drops a scoped preferredModel whose provider is gone', () => {
+      agents.value = agents.value.map(a =>
+        a.id === 'claude' ? { ...a, preferredModel: 'p9:claude-retired' } : a,
       )
 
       expect(getDefaultModelId('claude')).toBe('claude-3.5')
