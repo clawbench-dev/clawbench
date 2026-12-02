@@ -3750,6 +3750,56 @@ describe('ChatInputBar', () => {
       wrapper.unmount()
     })
 
+    it('Shift+ArrowUp extends the selection instead of replacing the input with history', async () => {
+      // Regression: with the selection collapsed at the very first row (e.g. after
+      // Shift+Home on the top line), Shift+ArrowUp must keep extending the
+      // selection. Taking the key for history navigation wiped the whole draft.
+      const wrapper = mountBar({ currentSessionId: 's1', messages: HISTORY })
+      const draft = 'line one\nline two'
+      wrapper.vm.inputText = draft
+      await wrapper.vm.$nextTick()
+      const el = wrapper.find('.chat-textarea').element as HTMLTextAreaElement
+      el.setSelectionRange(0, 0)
+      const ev = new KeyboardEvent('keydown', {
+        key: 'ArrowUp',
+        shiftKey: true,
+        bubbles: true,
+        cancelable: true,
+      })
+      el.dispatchEvent(ev)
+      await flushPromises()
+      await wrapper.vm.$nextTick()
+      // History must not run and the key must stay available to the browser, which
+      // is what performs the selection extension.
+      expect(wrapper.vm.inputText).toBe(draft)
+      expect(ev.defaultPrevented).toBe(false)
+      wrapper.unmount()
+    })
+
+    it('Shift+ArrowDown stays in the loaded history entry instead of stepping back out', async () => {
+      // Same rule in the other direction: Shift+ArrowDown shrinks the selection,
+      // so it must not be mistaken for "leave history".
+      const wrapper = mountBar({ currentSessionId: 's1', messages: HISTORY })
+      wrapper.vm.inputText = 'draft in progress'
+      await wrapper.vm.$nextTick()
+      await pressArrow(wrapper, 'ArrowUp')
+      expect(wrapper.vm.inputText).toBe('padded message')
+      const el = wrapper.find('.chat-textarea').element as HTMLTextAreaElement
+      el.setSelectionRange(0, 0)
+      const ev = new KeyboardEvent('keydown', {
+        key: 'ArrowDown',
+        shiftKey: true,
+        bubbles: true,
+        cancelable: true,
+      })
+      el.dispatchEvent(ev)
+      await flushPromises()
+      await wrapper.vm.$nextTick()
+      expect(wrapper.vm.inputText).toBe('padded message')
+      expect(ev.defaultPrevented).toBe(false)
+      wrapper.unmount()
+    })
+
     it('does not navigate history while the caret has soft-wrapped rows above it', async () => {
       // A long single line with NO newline still wraps onto several visual rows.
       // Counting newlines would call this a one-row draft and steal ArrowUp for
