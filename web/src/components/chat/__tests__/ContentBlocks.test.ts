@@ -195,7 +195,12 @@ const i18n = createI18n({
     },
     tool: {
       askUser: { name: 'Ask' },
-      permission: { title: 'Permission Request' },
+      permission: {
+        title: 'Permission Request',
+        approved: 'Approved',
+        denied: 'Denied',
+        autoApproved: 'Auto-approved',
+      },
     },
     task: {
       form: {
@@ -528,6 +533,150 @@ describe('ContentBlocks', () => {
       })
       expect(done.find('.tool-spinner').exists()).toBe(false)
       expect(done.find('.tool-check').exists()).toBe(true)
+    })
+
+    it('collapses an approved PermissionApproval into a normal tool pill', async () => {
+      // Once approved, the request is settled work, not a question: it must read
+      // like every other tool call — one pill with the name and the requested
+      // command, not the big interactive card.
+      const wrapper = mountBlocks({
+        toolCallSummary: (b: any) => b?.summary || '',
+        blocks: [{
+          type: 'tool_use', name: 'PermissionApproval', done: true, status: 'success', id: 'perm-ok',
+          output: 'Approved', summary: 'npm test',
+          input: { toolName: 'Bash', toolInput: '{"command":"npm test"}', options: [{ name: 'Allow', kind: 'allow_once', optionId: 'a1' }] },
+        }],
+      })
+      await nextTick()
+      expect(wrapper.find('.tool-detail.chat-inline-card').exists()).toBe(false)
+      const pill = wrapper.find('.chat-tool-call')
+      expect(pill.exists()).toBe(true)
+      expect(pill.find('.tool-name').text()).toBe('PermissionApproval')
+      // The requested detail rides along in the pill; CSS ellipsises overflow.
+      expect(pill.find('.tool-summary').text()).toBe('npm test')
+      // Approved vs denied must read differently: a green badge vs a red one.
+      expect(pill.attributes('data-permission-result')).toBe('approved')
+      expect(pill.find('.permission-pill-result').classes()).toContain('is-approved')
+      expect(pill.find('.permission-pill-result').text()).toBe('Approved')
+    })
+
+    it('opens the detail drawer when an approved permission pill is clicked', async () => {
+      const wrapper = mountBlocks({
+        blocks: [{
+          type: 'tool_use', name: 'PermissionApproval', done: true, status: 'success', id: 'perm-ok',
+          output: 'Approved',
+          input: { toolName: 'Bash', options: [{ name: 'Allow', kind: 'allow_once', optionId: 'a1' }] },
+        }],
+      })
+      await nextTick()
+      await wrapper.find('.chat-tool-call').trigger('click')
+      // An approved permission is not an interactive card any more, so the
+      // click opens the drawer instead of the (no-op) inline toggle.
+      expect(wrapper.emitted('toggle-tool')).toBeFalsy()
+      const events = wrapper.emitted('show-tool-detail')
+      expect(events).toBeTruthy()
+      expect((events!.at(-1)![0] as any).tool_id).toBe('perm-ok')
+    })
+
+    it('collapses the card immediately after the user allows it (no reload)', async () => {
+      // The live block never receives the result output from the server, so the
+      // click itself must settle it — otherwise the card would stay until a
+      // reload re-read the DB block. Reactive array: a real message's blocks are
+      // reactive, and the collapse relies on the mutation re-rendering.
+      const blocks = reactive([{
+        type: 'tool_use', name: 'PermissionApproval', done: false, status: '', id: 'perm-click',
+        input: { toolName: 'Bash', options: [{ name: 'Allow', kind: 'allow_once', optionId: 'a1' }] },
+      }])
+      vi.mocked(handleToolAction).mockReturnValue(true)
+      try {
+        const wrapper = mountBlocks({
+          blocks,
+          formatToolInput: () => '<div class="permission-approval-view"><button class="permission-btn" data-kind="allow_once" data-option-id="a1">Allow</button></div>',
+        })
+        await nextTick()
+        expect(wrapper.find('.tool-detail.chat-inline-card').exists()).toBe(true)
+        await wrapper.find('.permission-btn').trigger('click')
+        await nextTick()
+        expect((blocks[0] as any).done).toBe(true)
+        expect((blocks[0] as any).status).toBe('success')
+        expect((blocks[0] as any).output).toBe('Approved')
+        expect(wrapper.find('.tool-detail.chat-inline-card').exists()).toBe(false)
+        const pill = wrapper.find('.chat-tool-call')
+        expect(pill.exists()).toBe(true)
+        expect(pill.find('.permission-pill-result').classes()).toContain('is-approved')
+      } finally {
+        vi.mocked(handleToolAction).mockReturnValue(false)
+      }
+    })
+
+    it('collapses the card immediately after the user denies it (no reload)', async () => {
+      const blocks = reactive([{
+        type: 'tool_use', name: 'PermissionApproval', done: false, status: '', id: 'perm-click-no',
+        input: { toolName: 'Bash', options: [{ name: 'Deny', kind: 'reject_once', optionId: 'r1' }] },
+      }])
+      vi.mocked(handleToolAction).mockReturnValue(true)
+      try {
+        const wrapper = mountBlocks({
+          blocks,
+          formatToolInput: () => '<div class="permission-approval-view"><button class="permission-btn" data-kind="reject_once" data-option-id="r1">Deny</button></div>',
+        })
+        await nextTick()
+        await wrapper.find('.permission-btn').trigger('click')
+        await nextTick()
+        expect((blocks[0] as any).done).toBe(true)
+        expect((blocks[0] as any).status).toBe('error')
+        expect((blocks[0] as any).output).toBe('Cancelled')
+        expect(wrapper.find('.tool-detail.chat-inline-card').exists()).toBe(false)
+        const pill = wrapper.find('.chat-tool-call')
+        expect(pill.find('.permission-pill-result').classes()).toContain('is-denied')
+      } finally {
+        vi.mocked(handleToolAction).mockReturnValue(false)
+      }
+    })
+
+    it('collapses a DENIED request into a pill with a distinct "denied" badge', () => {
+      // A denial settles the block (done + output) with status "error". It
+      // collapses like an approval, but must read differently: a red "denied"
+      // badge (and red status glyph), not the green approved one.
+      const wrapper = mountBlocks({
+        blocks: [{
+          type: 'tool_use', name: 'PermissionApproval', done: true, status: 'error', id: 'perm-no',
+          output: 'Cancelled',
+          input: { toolName: 'Bash', options: [{ name: 'Deny', kind: 'reject_once', optionId: 'r1' }] },
+        }],
+      })
+      expect(wrapper.find('.tool-detail.chat-inline-card').exists()).toBe(false)
+      const pill = wrapper.find('.chat-tool-call')
+      expect(pill.exists()).toBe(true)
+      expect(pill.attributes('data-permission-result')).toBe('denied')
+      expect(pill.find('.permission-pill-result').classes()).toContain('is-denied')
+      expect(pill.find('.permission-pill-result').text()).toBe('Denied')
+      expect(pill.find('.tool-error-icon').exists()).toBe(true)
+    })
+
+    it('keeps the card (not a pill) for a request that still needs an answer', () => {
+      const wrapper = mountBlocks({
+        blocks: [{
+          type: 'tool_use', name: 'PermissionApproval', done: false, status: '', id: 'perm-wait',
+          input: { toolName: 'Bash', options: [{ name: 'Allow', kind: 'allow_once', optionId: 'a1' }] },
+        }],
+      })
+      expect(wrapper.find('.tool-detail.chat-inline-card').exists()).toBe(true)
+      expect(wrapper.find('.chat-tool-call').exists()).toBe(false)
+    })
+
+    it('keeps the card when done was set without a real answer (cleanup, no output)', () => {
+      // Cleanup/timeout marks the block done without a response; the request is
+      // still unanswered, so it must keep its buttons rather than collapse into
+      // a pill that implies it was approved.
+      const wrapper = mountBlocks({
+        blocks: [{
+          type: 'tool_use', name: 'PermissionApproval', done: true, status: 'success', id: 'perm-cleanup',
+          input: { toolName: 'Bash', options: [{ name: 'Allow', kind: 'allow_once', optionId: 'a1' }] },
+        }],
+      })
+      expect(wrapper.find('.tool-detail.chat-inline-card').exists()).toBe(true)
+      expect(wrapper.find('.chat-tool-call').exists()).toBe(false)
     })
 
     it('sets data-category on tool call', () => {
@@ -4156,6 +4305,59 @@ describe('compact tool calls', () => {
     await nextTick()
     // The two plain tools fold; the ask card renders on its own.
     expect(wrapper.find('[data-tool-group]').attributes('data-tool-count')).toBe('2')
+    expect(wrapper.find('.tool-detail.chat-inline-card').exists()).toBe(true)
+  })
+
+  it('folds an approved permission request into the run, like any other tool call', async () => {
+    // An approved (or auto-approved) request is settled work. It must join the
+    // compact run; only a request still waiting for an answer stays out as a
+    // standalone card.
+    const approved = {
+      type: 'tool_use', name: 'PermissionApproval', id: 'perm1', done: true, status: 'success',
+      output: 'Approved', summary: 'npm test',
+      input: { toolName: 'Bash', toolInput: '{"command":"npm test"}', options: [{ name: 'Allow', kind: 'allow_once', optionId: 'a1' }] },
+    }
+    const wrapper = mountBlocks({
+      toolCallSummary: (b: any) => b?.summary || '',
+      blocks: [tool('Read', 't1'), approved],
+    })
+    await nextTick()
+    expect(wrapper.find('[data-tool-group]').attributes('data-tool-count')).toBe('2')
+    expect(wrapper.find('.tool-detail.chat-inline-card').exists()).toBe(false)
+  })
+
+  it('folds a DENIED permission request into the run without counting it as failed', async () => {
+    // A denial is a decision, not a failed step — the command never ran because
+    // the user said no. It folds like an approval, but must not make the row
+    // claim "1 failed".
+    const denied = {
+      type: 'tool_use', name: 'PermissionApproval', id: 'perm1', done: true, status: 'error',
+      output: 'Cancelled',
+      input: { toolName: 'Bash', options: [{ name: 'Deny', kind: 'reject_once', optionId: 'r1' }] },
+    }
+    const wrapper = mountBlocks({
+      blocks: [tool('Read', 't1'), denied],
+    })
+    await nextTick()
+    const row = wrapper.find('[data-tool-group]')
+    expect(row.exists()).toBe(true)
+    expect(row.attributes('data-tool-count')).toBe('2')
+    expect(row.attributes('data-tool-failed')).toBe('0')
+    // No red "failed" verdict on the row.
+    expect(row.find('.tool-group-failed').exists()).toBe(false)
+  })
+
+  it('keeps an unanswered permission request out of the run', async () => {
+    const pending = {
+      type: 'tool_use', name: 'PermissionApproval', id: 'perm1', done: false, status: '',
+      input: { toolName: 'Bash', options: [{ name: 'Allow', kind: 'allow_once', optionId: 'a1' }] },
+    }
+    const wrapper = mountBlocks({
+      blocks: [tool('Read', 't1'), pending],
+    })
+    await nextTick()
+    // Only the plain Read call is foldable, and a one-step run is left alone.
+    expect(wrapper.find('[data-tool-group]').exists()).toBe(false)
     expect(wrapper.find('.tool-detail.chat-inline-card').exists()).toBe(true)
   })
 })

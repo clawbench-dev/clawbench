@@ -96,6 +96,15 @@ export interface ToolCallGroupOptions {
   displayName?: (block: any) => string
   /** One-line summary of an arbitrary tool block (the row's own summariser). */
   summarize?: (block: any) => string
+  /**
+   * Whether a block counts as a FAILED step. Defaults to `status === 'error'`.
+   *
+   * A denied PermissionApproval also carries `status: 'error'` (the command
+   * never ran because the user said no), but it is a decision, not a failure —
+   * folding it must not make the row claim "N failed". The caller overrides
+   * this to keep those out of the count.
+   */
+  isFailure?: (block: any) => boolean
 }
 
 export interface ToolCallGroups {
@@ -143,7 +152,8 @@ export function buildToolCallGroups(blocks: any[], opts: ToolCallGroupOptions): 
     let runningBlock: any = null
     toolIndices.forEach((idx, order) => {
       const block = list[idx]
-      if (block?.status === 'error') failedCount++
+      const failed = opts.isFailure ? opts.isFailure(block) : block?.status === 'error'
+      if (failed) failedCount++
       if (block?.status === TOOL_STATUS_INTERRUPTED) interruptedCount++
       // The FIRST unfinished tool is the one executing. A round may announce
       // several calls at once and they run in order, so every later call is
