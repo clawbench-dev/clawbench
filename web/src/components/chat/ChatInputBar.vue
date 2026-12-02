@@ -1734,6 +1734,11 @@ function stepHistory(isUp, isGesture = false) {
 
 function handleHistoryKeydown(e) {
   if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return false
+  // Shift+ArrowUp/Down extends or shrinks the selection, and that belongs to the
+  // browser: letting the key through keeps the caret inside the draft, whereas
+  // taking it would replace the whole input with a history entry the moment the
+  // selection reaches the first row.
+  if (e.shiftKey) return false
   // Vertical swipe style: single step per gesture, but keyboard arrows must not
   // accidentally trigger on a repeat-held key while navigating within a
   // multiline textarea — the multiline guard in stepHistory handles that.
