@@ -1,6 +1,7 @@
 package compaction
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
@@ -449,14 +450,18 @@ func TestSplitPoint_IgnoresTheSummaryAsAnExchange(t *testing.T) {
 	}
 }
 
-// TestRemoveSummary_DropsOnlySyntheticSummaries pins that a stale summary is
-// removed when the new one replaces it, while a user message that merely looks
-// like one is left alone.
-func TestRemoveSummary_DropsOnlySyntheticSummaries(t *testing.T) {
-	msgs := []llm.Message{SummaryMessage("old"), userMsg("hi"), SummaryMessage("second")}
+// TestRemoveSummary_DropsOnlyTheFrontSummary pins that a stale summary is
+// removed when the new one replaces it, while a later message that merely looks
+// like one (a user quoting the marker) is left alone.
+func TestRemoveSummary_DropsOnlyTheFrontSummary(t *testing.T) {
+	second := SummaryMessage("second")
+	msgs := []llm.Message{SummaryMessage("old"), userMsg("hi"), second}
 	out := RemoveSummary(msgs)
-	if len(out) != 1 || out[0].Parts[0].Text != "hi" {
-		t.Fatalf("only the plain user message must survive, got %+v", out)
+	if len(out) != 2 || out[0].Parts[0].Text != "hi" {
+		t.Fatalf("only the front summary may be removed, got %+v", out)
+	}
+	if out[1].Parts[0].Text != second.Parts[0].Text {
+		t.Fatalf("a later marker-looking message must survive, got %+v", out)
 	}
 }
 
@@ -477,5 +482,57 @@ func TestSummaryText_ToleratesAMissingCloseMarker(t *testing.T) {
 	text, ok := SummaryText(m)
 	if !ok || text != "body only" {
 		t.Fatalf("text = %q, ok=%v", text, ok)
+	}
+}
+
+// TestSummaryText_RejectsAQuotedMarker pins the exact shape: the marker alone,
+// without the blank line SummaryMessage writes, is not a summary.
+func TestSummaryText_RejectsAQuotedMarker(t *testing.T) {
+	m := llm.TextMessage(llm.RoleUser, summaryOpenMarker+" but not a summary")
+	if _, ok := SummaryText(m); ok {
+		t.Fatal("a quoted marker without the blank line must not be treated as a summary")
+	}
+}
+
+// TestToolResultSplitPoint_KeptTailKeepsCallsAndResultsTogether pins the wire
+// invariant of the tool-results path: every kept result still has the assistant
+// call that issued it in the same tail. Cutting between them is what the API
+// rejects.
+func TestToolResultSplitPoint_KeptTailKeepsCallsAndResultsTogether(t *testing.T) {
+	var msgs []llm.Message
+	for i := range 4 {
+		id := fmt.Sprintf("c%d", i)
+		msgs = append(
+			msgs,
+			llm.Message{Role: llm.RoleAssistant, Parts: []llm.Part{
+				{ToolCall: &llm.ToolCall{ID: id, Name: "read", Arguments: `{"path":"f"}`}},
+			}},
+			llm.Message{Role: llm.RoleTool, Parts: []llm.Part{
+				{ToolResult: &llm.ToolResult{CallID: id, Parts: []llm.Part{{Text: strings.Repeat("x", 100)}}}},
+			}},
+		)
+	}
+	cut := ToolResultSplitPoint(msgs)
+	if cut <= 0 {
+		t.Fatal("expected a cut with more results than KeepRecentToolRounds")
+	}
+	// Mirrors compactOnce's tool-results path.
+	prefix := append([]llm.Message{}, msgs[:cut]...)
+	recent := append(FoldToolResults(prefix, cut), msgs[cut:]...)
+
+	calls := map[string]bool{}
+	for _, m := range recent {
+		for _, p := range m.Parts {
+			if p.ToolCall != nil {
+				calls[p.ToolCall.ID] = true
+			}
+		}
+	}
+	for _, m := range recent {
+		for _, p := range m.Parts {
+			if p.ToolResult != nil && !calls[p.ToolResult.CallID] {
+				t.Fatalf("kept result %q has no matching call in the tail", p.ToolResult.CallID)
+			}
+		}
 	}
 }

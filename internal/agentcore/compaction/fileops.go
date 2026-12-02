@@ -135,9 +135,12 @@ func stripFileBlock(text, open, close string) string {
 		rest := text[start+len(open):]
 		end := strings.Index(rest, close)
 		if end < 0 {
-			// Malformed: leave it alone rather than eating the rest of the
-			// summary.
-			return text
+			// An unclosed block can only be model output: the blocks this code
+			// appends are always closed. Leaving it would make the newly
+			// appended block the SECOND <read-files> in the text, and the next
+			// parse would read the wrong (unterminated) region. Cut it to the
+			// end; the authoritative lists are re-appended below.
+			return strings.TrimRight(text[:start], "\n")
 		}
 		text = text[:start] + rest[end+len(close):]
 	}

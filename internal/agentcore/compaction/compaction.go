@@ -300,8 +300,13 @@ func SplitPoint(messages []llm.Message, keepBudgetTokens int) int {
 		// turn was large: the "older part" became just that summary, which has
 		// nothing new to summarize, so the turn's own tool results were never
 		// folded and compaction could not make progress.
-		if _, isSummary := SummaryText(messages[i]); isSummary {
-			continue
+		//
+		// Only the FIRST message can be the summary (it is always prepended).
+		// Skipping a later marker-looking message would drop a real user turn.
+		if i == 0 {
+			if _, isSummary := SummaryText(messages[i]); isSummary {
+				continue
+			}
 		}
 		starts = append(starts, i)
 	}
@@ -539,15 +544,20 @@ const (
 )
 
 // SummaryText returns the body carried by a synthetic summary message.
+//
+// The match requires the marker line AND the blank line after it, which is the
+// exact shape SummaryMessage writes. A user message that merely quotes the
+// marker is not a summary; treating it as one would drop real content.
 func SummaryText(m llm.Message) (string, bool) {
 	if m.Role != llm.RoleUser || len(m.Parts) != 1 {
 		return "", false
 	}
 	text := m.Parts[0].Text
-	if !strings.HasPrefix(text, summaryOpenMarker) {
+	prefix := summaryOpenMarker + "\n\n"
+	if !strings.HasPrefix(text, prefix) {
 		return "", false
 	}
-	body := strings.TrimPrefix(text, summaryOpenMarker)
+	body := strings.TrimPrefix(text, prefix)
 	if i := strings.LastIndex(body, summaryCloseMarker); i >= 0 {
 		body = body[:i]
 	}
@@ -570,18 +580,19 @@ func SplitSummary(messages []llm.Message) (string, []llm.Message) {
 	return "", messages
 }
 
-// RemoveSummary drops synthetic summary messages from anywhere in messages.
+// RemoveSummary drops the synthetic summary at the FRONT of messages.
 //
 // It is used after a compaction prepends the NEW summary: the old one it just
 // folded must not stay behind, or the model would see two summaries and treat
-// the stale one as context.
+// the stale one as context. Only the front is considered — a summary is always
+// prepended, and scanning the whole slice would delete a user message that
+// happens to quote the marker.
 func RemoveSummary(messages []llm.Message) []llm.Message {
-	out := make([]llm.Message, 0, len(messages))
-	for _, m := range messages {
-		if _, ok := SummaryText(m); ok {
-			continue
-		}
-		out = append(out, m)
+	if len(messages) == 0 {
+		return messages
 	}
-	return out
+	if _, ok := SummaryText(messages[0]); ok {
+		return messages[1:]
+	}
+	return messages
 }

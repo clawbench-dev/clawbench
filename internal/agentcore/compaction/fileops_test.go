@@ -63,15 +63,20 @@ func TestParseAndAppendFileOps_AreCumulative(t *testing.T) {
 	}
 }
 
-// TestParseFileOps_IgnoresMalformedTags pins the safe failure: an unterminated
-// tag must not eat the rest of the summary.
-func TestParseFileOps_IgnoresMalformedTags(t *testing.T) {
+// TestParseFileOps_CutsAnUnclosedBlock pins the safe failure: an unterminated
+// tag can only be model output (the code's own blocks are always closed), and
+// leaving it would make the newly appended block the second opening tag.
+func TestParseFileOps_CutsAnUnclosedBlock(t *testing.T) {
 	text := "body\n<read-files>\na.txt\nno close tag"
 	if ops := ParseFileOps(text); len(ops.Read) != 0 || len(ops.Modified) != 0 {
 		t.Fatalf("a malformed block must yield no ops, got %+v", ops)
 	}
-	if got := StripFileOps(text); got != text {
-		t.Fatalf("a malformed block must be left alone, got %q", got)
+	got := StripFileOps(text)
+	if strings.Contains(got, "<read-files>") {
+		t.Fatalf("the unclosed block must be cut, got %q", got)
+	}
+	if !strings.Contains(got, "body") {
+		t.Fatalf("the text before the block must survive, got %q", got)
 	}
 }
 
