@@ -965,7 +965,7 @@ func insertChatMessageTx(tx *sql.Tx, projectID int64, backend, sessionID, role, 
 	if role == "assistant" {
 		var sessionType string
 		_ = tx.QueryRow("SELECT COALESCE(session_type, '') FROM chat_sessions WHERE id = ?", sessionID).Scan(&sessionType)
-		preview = chatMessagePreview(content, IsGroupSessionType(sessionType))
+		preview = ChatMessagePreview(content, IsGroupSessionType(sessionType))
 	}
 	result, txErr := tx.Exec(
 		"INSERT INTO chat_history (project_id, backend, session_id, role, content, preview, files, streaming, indexed, agent_id, injected, source) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?)",
@@ -4064,7 +4064,7 @@ func ReplaceSessionHistory(sessionID, projectPath, backend string, messages []Re
 	for _, m := range messages {
 		preview := ""
 		if m.Role == "assistant" {
-			preview = chatMessagePreview(m.Content, replayIsGroup)
+			preview = ChatMessagePreview(m.Content, replayIsGroup)
 		}
 		res, err := tx.Exec(
 			"INSERT INTO chat_history (project_id, backend, session_id, role, content, preview, streaming, indexed, external_message_id) VALUES (?, ?, ?, ?, ?, ?, 0, 0, ?)",

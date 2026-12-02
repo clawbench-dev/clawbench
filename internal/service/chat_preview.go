@@ -7,14 +7,14 @@ import (
 	"clawbench/internal/store"
 )
 
-// chatMessagePreview derives the one-line preview shown by the conversation
+// ChatMessagePreview derives the one-line preview shown by the conversation
 // index (the left rail / drawer). It is stored on chat_history.preview at write
 // time so reading the index never has to parse every assistant reply's JSON.
 //
 // The preview is the assistant's conclusion, capped at indexSummaryMaxRunes.
 // Group sessions apply the same protocol policy as the chat renderer, so a
 // private mention never leaks into the index.
-func chatMessagePreview(content string, isGroup bool) string {
+func ChatMessagePreview(content string, isGroup bool) string {
 	if content == "" {
 		return ""
 	}
@@ -28,7 +28,7 @@ func chatMessagePreview(content string, isGroup bool) string {
 // chatMessagePreviewForSession resolves the group policy from the session row.
 // Used by finalize paths, which have a session id but no session type at hand.
 func chatMessagePreviewForSession(sessionID, content string) string {
-	return chatMessagePreview(content, IsGroupSession(sessionID))
+	return ChatMessagePreview(content, IsGroupSession(sessionID))
 }
 
 // MigrateChatMessagePreviews backfills chat_history.preview for assistant rows
@@ -116,7 +116,15 @@ func MigrateChatMessagePreviews() bool {
 		}
 		ok := true
 		for _, c := range batch {
-			preview := chatMessagePreview(c.content, groupBySession[c.sessionID])
+			group, known := groupBySession[c.sessionID]
+			if !known {
+				// The session row is gone. Caching a preview under a guessed
+				// policy could later leak a group-private mention if the row is
+				// re-associated; leave it empty and let the index fall back to
+				// parsing with the same policy it would use today.
+				continue
+			}
+			preview := ChatMessagePreview(c.content, group)
 			if preview == "" {
 				continue
 			}

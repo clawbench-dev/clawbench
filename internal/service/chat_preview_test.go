@@ -100,3 +100,52 @@ func TestMigrateChatMessagePreviews_BackfillsLegacyRows(t *testing.T) {
 	require.NoError(t, db.QueryRow("SELECT preview FROM chat_history WHERE id = ?", msgID).Scan(&preview))
 	assert.Equal(t, "迁移出来的结论", preview)
 }
+
+func TestGetConversationIndex_FallsBackWhenPreviewMissing(t *testing.T) {
+	db, teardown := setupTestDBForRecommend(t)
+	defer teardown()
+
+	sessionID := "sess-preview-fallback"
+	_, err := db.Exec("INSERT INTO chat_sessions (id, project_id, backend, title) VALUES (?, 1, 'claude', 't')", sessionID)
+	require.NoError(t, err)
+	_, err = db.Exec(
+		"INSERT INTO chat_history (project_id, role, content, session_id, backend, streaming) VALUES (1, 'assistant', ?, ?, 'claude', 0)",
+		`{"blocks":[{"type":"text","text":"回退解析出来的结论"}]}`,
+		sessionID,
+	)
+	require.NoError(t, err)
+
+	msgs, err := GetConversationIndex(sessionID)
+	require.NoError(t, err)
+	require.Len(t, msgs, 1)
+	assert.Equal(t, "回退解析出来的结论", msgs[0].Preview, "rows without a stored preview must still render")
+}
+
+func TestChatMessagePreview_GroupStripsPrivateMentions(t *testing.T) {
+	content := `{"blocks":[{"type":"text","text":"公开内容 <clawbench-mention targets=\"A\" private>SECRET</clawbench-mention>"}]}`
+
+	groupPreview := ChatMessagePreview(content, true)
+	assert.Contains(t, groupPreview, "公开内容")
+	assert.NotContains(t, groupPreview, "SECRET", "a group preview must not leak a private mention")
+
+	singlePreview := ChatMessagePreview(content, false)
+	assert.Contains(t, singlePreview, "SECRET", "single-chat previews keep the literal text")
+}
+
+func TestMigrateChatMessagePreviews_SkipsOrphanRows(t *testing.T) {
+	db, teardown := setupTestDBForRecommend(t)
+	defer teardown()
+
+	res, err := db.Exec(
+		"INSERT INTO chat_history (project_id, role, content, session_id, backend, streaming) VALUES (1, 'assistant', ?, 'ghost-session', 'claude', 0)",
+		`{"blocks":[{"type":"text","text":"孤儿行的结论"}]}`,
+	)
+	require.NoError(t, err)
+	msgID, _ := res.LastInsertId()
+
+	require.True(t, MigrateChatMessagePreviews())
+
+	var preview string
+	require.NoError(t, db.QueryRow("SELECT preview FROM chat_history WHERE id = ?", msgID).Scan(&preview))
+	assert.Empty(t, preview, "a row without a session has no trusted policy; leave it for read-time fallback")
+}

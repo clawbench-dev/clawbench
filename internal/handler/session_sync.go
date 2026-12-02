@@ -183,11 +183,17 @@ func persistReplayMessages(sessionID, projectPath, backend string, messages []re
 		slog.Error("handler: cannot resolve project for replay messages", "error", err)
 		return 0
 	}
+	// Resolve the group policy once: replay can carry many assistant messages.
+	isGroup := service.IsGroupSession(sessionID)
 	inserted := 0
 	for _, msg := range messages {
+		preview := ""
+		if msg.role == "assistant" {
+			preview = service.ChatMessagePreview(msg.content, isGroup)
+		}
 		res, err := store.WriteExec(
-			"INSERT INTO chat_history (project_id, backend, session_id, role, content, streaming, indexed, external_message_id) VALUES (?, ?, ?, ?, ?, 0, 0, ?)",
-			projectID, backend, sessionID, msg.role, msg.content, msg.extMsgID,
+			"INSERT INTO chat_history (project_id, backend, session_id, role, content, preview, streaming, indexed, external_message_id) VALUES (?, ?, ?, ?, ?, ?, 0, 0, ?)",
+			projectID, backend, sessionID, msg.role, msg.content, preview, msg.extMsgID,
 		)
 		if err != nil {
 			slog.Error("handler: failed to save LoadSession replay message", "error", err)
