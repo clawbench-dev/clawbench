@@ -349,8 +349,13 @@ describe('the width is uniform and has no token', () => {
     expect(shared.match(/--scrollbar-popup-width/g) || []).toHaveLength(2) // width + height
     expect(shared).toContain('--scrollbar-popup-width, 4px')
     // Every popup shell the token covers, and no per-component width rule.
-    for (const shell of ['.popup-menu', '.app-menu', '.context-menu', '.toolbar-dropdown', '.modal-body', '.bs-body', '.dlg-msg']) {
+    for (const shell of ['.popup-menu', '.app-menu', '.context-menu', '.toolbar-dropdown']) {
       expect(shared, `the popup rule must cover ${shell}`).toContain(`${shell}::-webkit-scrollbar`)
+    }
+    // Dialog / sheet bodies are NOT popups here: `.bs-body` is also TabPanel's
+    // body, so styling it thinned the left dock panels' bar (regression).
+    for (const shell of ['.modal-body', '.bs-body', '.dlg-msg']) {
+      expect(shared, `${shell} must keep the regular bar`).not.toContain(`${shell}::-webkit-scrollbar`)
     }
   })
 })
