@@ -67,7 +67,7 @@ const props = defineProps({
   blocks: { type: Array, default: () => [] },
   /** Message ID — required to fetch diff content by tool_id from the tool-call API. */
   msgId: { type: [String, Number], default: '' },
-  /** Write/Edit tool call IDs for this file (from summaryCards when blocks are stripped). */
+  /** Write/Edit tool call IDs for this file (collected from the message blocks). */
   toolIds: { type: Array, default: () => [] },
   /** Session ID — optional fallback for tool-call API when tool_id + message_id lookup fails. */
   sessionId: { type: String, default: '' },
@@ -155,7 +155,7 @@ function buildItems() {
     }
   }
 
-  // Loaded/summary view: slim blocks (id only) + summaryCards tool IDs → fetch.
+  // Blocks without inline input (reloaded history): fetch the diff by tool id.
   for (const b of matchingBlocks.value) {
     if (!hasInlineInput(b)) pushFetch(b.id)
   }

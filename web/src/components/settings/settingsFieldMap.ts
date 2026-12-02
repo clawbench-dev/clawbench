@@ -340,11 +340,6 @@ export const categoryItems: Record<string, CategoryEntry[]> = {
   chat: [
     { type: 'item', spec: { labelKey: 'settings.items.autoSpeech', descriptionKey: 'settings.items.autoSpeechDesc', key: 'autoSpeech', type: 'switch', source: 'local', sectionHeader: 'settings.items.chatInteractionSection' } },
     { type: 'item', spec: { labelKey: 'settings.items.preventScreenLock', descriptionKey: 'settings.items.preventScreenLockDesc', key: 'preventScreenLock', type: 'switch', source: 'local', sectionHeader: 'settings.items.chatInteractionSection' } },
-    { type: 'item', spec: { labelKey: 'settings.items.messageDisplayMode', descriptionKey: 'settings.items.messageDisplayModeDesc', key: 'messageDisplayMode', type: 'select', source: 'local', sectionHeader: 'settings.items.chatMessageSection', options: [
-      { labelKey: 'settings.items.messageDisplayModeMixed', value: 'mixed' },
-      { labelKey: 'settings.items.messageDisplayModeSummary', value: 'summary' },
-      { labelKey: 'settings.items.messageDisplayModeOriginal', value: 'original' },
-    ]}},
     // Fold a run of tool calls into one "ran N operations" row. On by default:
     // a long turn otherwise becomes a wall of full-width pills. The per-tool
     // detail is one click away (the row unfolds in place).

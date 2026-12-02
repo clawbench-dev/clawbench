@@ -51,7 +51,6 @@
           :agents="[]"
           :static-block-cache="staticBlockCache"
           :active="false"
-          :is-last-assistant="true"
           :is-last-message="true"
           :read-only="true"
           :hide-session-actions="true"

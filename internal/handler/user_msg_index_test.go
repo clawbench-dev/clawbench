@@ -46,11 +46,11 @@ func TestServeConversationIndex_Basic(t *testing.T) {
 	assert.Equal(t, "user", first["role"])
 	assert.Equal(t, "Hello", first["content"])
 
-	// The assistant row carries the reply text as its summary, and its heavy
+	// The assistant row carries the reply text as its preview, and its heavy
 	// content column is emptied so it does not cross the wire.
 	second := messages[1].(map[string]any)
 	assert.Equal(t, "assistant", second["role"])
-	assert.Equal(t, "Hi there", second["summary"])
+	assert.Equal(t, "Hi there", second["preview"])
 	assert.Equal(t, "", second["content"])
 }
 

@@ -172,15 +172,6 @@ CREATE INDEX IF NOT EXISTS idx_tasks_project ON scheduled_tasks(project_id, crea
 CREATE INDEX IF NOT EXISTS idx_history_session_id ON chat_history(session_id, role, streaming, created_at);
 CREATE INDEX IF NOT EXISTS idx_history_unread ON chat_history(project_id, role, streaming, created_at);
 CREATE INDEX IF NOT EXISTS idx_sessions_order ON chat_sessions(session_type, project_id, archived, pinned DESC, sort_order ASC, created_at DESC, id DESC);
-CREATE TABLE IF NOT EXISTS summaries (
-	id INTEGER PRIMARY KEY AUTOINCREMENT,
-	target_type TEXT NOT NULL,
-	target_id   INTEGER NOT NULL,
-	summary     TEXT NOT NULL,
-	summary_cards TEXT NOT NULL DEFAULT '',
-	created_at  DATETIME DEFAULT CURRENT_TIMESTAMP,
-	UNIQUE(target_type, target_id)
-);
 CREATE INDEX IF NOT EXISTS idx_sessions_source_session ON chat_sessions(source_session_id) WHERE source_session_id IS NOT NULL;
 CREATE TABLE IF NOT EXISTS chat_metadata (
 	message_id INTEGER PRIMARY KEY,
@@ -5663,40 +5654,16 @@ func TestGetConversationIndex_Basic(t *testing.T) {
 
 	assert.Equal(t, "user", msgs[0].Role)
 	assert.Equal(t, "First question", msgs[0].Content)
-	assert.Nil(t, msgs[0].Summary)
+	assert.Empty(t, msgs[0].Preview)
 
-	// Assistant row: content is emptied, the fallback preview lands in Summary.
+	// Assistant row: content is emptied, the derived preview lands in Preview.
 	assert.Equal(t, "assistant", msgs[1].Role)
 	assert.Empty(t, msgs[1].Content)
-	require.NotNil(t, msgs[1].Summary)
-	assert.Equal(t, "Answer", *msgs[1].Summary)
+	assert.Equal(t, "Answer", msgs[1].Preview)
 
 	assert.Equal(t, "user", msgs[2].Role)
 	assert.Equal(t, "Second question", msgs[2].Content)
 	assert.Equal(t, []model.FileEntry{{Path: "file1.go"}}, msgs[2].Files)
-}
-
-func TestGetConversationIndex_PrefersStoredSummary(t *testing.T) {
-	setupDB(t)
-
-	sid := helperCreateSession(t, "/project", "claude", "Stored Summary")
-
-	_, err := service.AddChatMessage("/project", "claude", sid, "assistant", `{"blocks":[{"type":"text","text":"raw reply text"}]}`, nil, false, "NewSession")
-	require.NoError(t, err)
-
-	// Give it a reading summary — that must win over the reply text.
-	var asstID int64
-	require.NoError(t, store.UnsafeDBForTest().QueryRow(
-		"SELECT id FROM chat_history WHERE session_id = ? AND role = 'assistant'", sid,
-	).Scan(&asstID))
-	require.NoError(t, service.SaveSummary("chat_message", asstID, "stored summary"))
-
-	msgs, err := service.GetConversationIndex(sid)
-	require.NoError(t, err)
-	require.Len(t, msgs, 1)
-	require.NotNil(t, msgs[0].Summary)
-	assert.Equal(t, "stored summary", *msgs[0].Summary)
-	assert.Empty(t, msgs[0].Content, "assistant content must not cross the wire")
 }
 
 func TestGetConversationIndex_AssistantFallbackUsesLastAnswer(t *testing.T) {
@@ -5717,8 +5684,7 @@ func TestGetConversationIndex_AssistantFallbackUsesLastAnswer(t *testing.T) {
 	msgs, err := service.GetConversationIndex(sid)
 	require.NoError(t, err)
 	require.Len(t, msgs, 1)
-	require.NotNil(t, msgs[0].Summary)
-	assert.Equal(t, "The build passes.", *msgs[0].Summary)
+	assert.Equal(t, "The build passes.", msgs[0].Preview)
 }
 
 func TestGetConversationIndex_AssistantFallbackTruncates(t *testing.T) {
@@ -5734,9 +5700,8 @@ func TestGetConversationIndex_AssistantFallbackTruncates(t *testing.T) {
 	msgs, err := service.GetConversationIndex(sid)
 	require.NoError(t, err)
 	require.Len(t, msgs, 1)
-	require.NotNil(t, msgs[0].Summary)
-	assert.Equal(t, indexSummaryMaxRunesForTest+1, utf8.RuneCountInString(*msgs[0].Summary)) // + ellipsis
-	assert.True(t, strings.HasSuffix(*msgs[0].Summary, "…"))
+	assert.Equal(t, indexSummaryMaxRunesForTest+1, utf8.RuneCountInString(msgs[0].Preview)) // + ellipsis
+	assert.True(t, strings.HasSuffix(msgs[0].Preview, "…"))
 }
 
 // indexSummaryMaxRunesForTest mirrors the unexported cap in chat.go so the
@@ -5756,8 +5721,7 @@ func TestGetConversationIndex_AssistantNoText(t *testing.T) {
 	msgs, err := service.GetConversationIndex(sid)
 	require.NoError(t, err)
 	require.Len(t, msgs, 1)
-	require.NotNil(t, msgs[0].Summary, "an assistant row must always carry a (possibly empty) summary")
-	assert.Empty(t, *msgs[0].Summary)
+	assert.Empty(t, msgs[0].Preview, "an assistant row with no answer text carries an empty preview")
 }
 
 func TestGetConversationIndex_AssistantPlainTextContent(t *testing.T) {
@@ -5772,8 +5736,7 @@ func TestGetConversationIndex_AssistantPlainTextContent(t *testing.T) {
 	msgs, err := service.GetConversationIndex(sid)
 	require.NoError(t, err)
 	require.Len(t, msgs, 1)
-	require.NotNil(t, msgs[0].Summary)
-	assert.Equal(t, "plain answer", *msgs[0].Summary)
+	assert.Equal(t, "plain answer", msgs[0].Preview)
 }
 
 func TestGetConversationIndex_Empty(t *testing.T) {
@@ -5860,8 +5823,7 @@ func TestGetConversationIndex_OrderPreserved(t *testing.T) {
 		assert.Equal(t, "user", msgs[i*2].Role)
 		assert.Equal(t, fmt.Sprintf("Question %d", i+1), msgs[i*2].Content)
 		assert.Equal(t, "assistant", msgs[i*2+1].Role)
-		require.NotNil(t, msgs[i*2+1].Summary)
-		assert.Equal(t, fmt.Sprintf("Answer %d", i+1), *msgs[i*2+1].Summary)
+		assert.Equal(t, fmt.Sprintf("Answer %d", i+1), msgs[i*2+1].Preview)
 	}
 }
 
@@ -6259,129 +6221,6 @@ func TestHardDeleteSession_RemovesThinking(t *testing.T) {
 	err = store.UnsafeDBForTest().QueryRow("SELECT COUNT(*) FROM chat_thinking WHERE session_id = ?", sid).Scan(&count)
 	assert.NoError(t, err)
 	assert.Equal(t, 0, count, "thinking rows must be purged with the session")
-}
-
-// ---------- GetChatHistoryPaged: summary content stripping ----------
-
-func TestGetChatHistoryPaged_SummaryStripsContent(t *testing.T) {
-	setupDB(t)
-
-	sid := helperCreateSession(t, "/project", "claude", "Summary View")
-
-	// An OLDER summarized reply: this is the one the view still strips.
-	olderID, err := service.AddChatMessage("/project", "claude", sid, "assistant",
-		`{"blocks":[{"type":"text","text":"older assistant answer"}]}`, nil, false, "")
-	require.NoError(t, err)
-
-	cards := &model.SummaryCards{
-		Tools: []model.SummaryTool{{Name: "Bash", ID: "tool_bash"}},
-	}
-	assert.NoError(t, service.SaveSummaryWithCards("chat_message", olderID, "reading summary", cards))
-
-	// The NEWEST reply is never stripped, even when summarized: it is what the
-	// client renders as original text and the only row it can reconcile a live
-	// bubble against.
-	newestID, err := service.AddChatMessage("/project", "claude", sid, "assistant",
-		`{"blocks":[{"type":"text","text":"long assistant answer"}]}`, nil, false, "")
-	require.NoError(t, err)
-	assert.NoError(t, service.SaveSummaryWithCards("chat_message", newestID, "reading summary 2", nil))
-
-	msgs, _, err := service.GetChatHistoryPaged("/project", "claude", sid, 0, 0)
-	require.NoError(t, err)
-	require.Len(t, msgs, 2)
-
-	older := msgs[0]
-	require.Equal(t, olderID, older.ID)
-	assert.Equal(t, "assistant", older.Role)
-	assert.Equal(t, `{"blocks":[]}`, older.Content, "summarized OLDER messages must strip blocks")
-	require.NotNil(t, older.Summary)
-	assert.Equal(t, "reading summary", *older.Summary)
-	require.NotNil(t, older.SummaryCards)
-	require.Len(t, older.SummaryCards.Tools, 1)
-	assert.Equal(t, "Bash", older.SummaryCards.Tools[0].Name)
-
-	newest := msgs[1]
-	require.Equal(t, newestID, newest.ID)
-	assert.Contains(t, newest.Content, "long assistant answer", "the newest reply must arrive whole")
-}
-
-func TestGetChatHistoryPaged_SummaryPreservesMetadata(t *testing.T) {
-	setupDB(t)
-
-	sid := helperCreateSession(t, "/project", "claude", "Summary View Metadata")
-
-	// Stripping only applies to OLDER replies now, so the metadata-preserving
-	// view is exercised on one of those.
-	olderID, err := service.AddChatMessage("/project", "claude", sid, "assistant",
-		`{"blocks":[{"type":"text","text":"answer"}],"metadata":{"transport":"cli","model":"glm-5.1","inputTokens":54494,"outputTokens":16,"durationMs":2965,"wallMs":7890,"sessionId":"ext-123"},"cancelled":true}`, nil, false, "")
-	require.NoError(t, err)
-	assert.NoError(t, service.SaveSummaryWithCards("chat_message", olderID, "reading summary", nil))
-
-	_, err = service.AddChatMessage("/project", "claude", sid, "assistant",
-		`{"blocks":[{"type":"text","text":"newest answer"}]}`, nil, false, "")
-	require.NoError(t, err)
-
-	msgs, _, err := service.GetChatHistoryPaged("/project", "claude", sid, 0, 0)
-	assert.NoError(t, err)
-	require.Len(t, msgs, 2)
-	require.Equal(t, olderID, msgs[0].ID)
-
-	var parsed struct {
-		Blocks    []any          `json:"blocks"`
-		Metadata  map[string]any `json:"metadata"`
-		Cancelled bool           `json:"cancelled"`
-	}
-	assert.NoError(t, json.Unmarshal([]byte(msgs[0].Content), &parsed))
-	assert.Empty(t, parsed.Blocks, "blocks must be stripped for summarized messages")
-	assert.True(t, parsed.Cancelled, "cancelled flag must be preserved")
-
-	require.NotNil(t, parsed.Metadata, "metadata must be preserved for summarized messages")
-	assert.Equal(t, "cli", parsed.Metadata["transport"])
-	assert.Equal(t, "glm-5.1", parsed.Metadata["model"])
-	assert.Equal(t, float64(54494), parsed.Metadata["inputTokens"])
-	assert.Equal(t, float64(16), parsed.Metadata["outputTokens"])
-	assert.Equal(t, float64(7890), parsed.Metadata["wallMs"])
-	assert.Equal(t, "ext-123", parsed.Metadata["sessionId"])
-}
-
-func TestGetChatHistoryPaged_SummaryKeepsStreamingContent(t *testing.T) {
-	setupDB(t)
-
-	sid := helperCreateSession(t, "/project", "claude", "Summary View Streaming")
-
-	asstID, err := service.AddChatMessage("/project", "claude", sid, "assistant",
-		`{"blocks":[{"type":"text","text":"in-flight streaming answer"}]}`, nil, true, "")
-	assert.NoError(t, err)
-
-	cards := &model.SummaryCards{TaskIDs: []int64{7}}
-	assert.NoError(t, service.SaveSummaryWithCards("chat_message", asstID, "reading summary", cards))
-
-	msgs, _, err := service.GetChatHistoryPaged("/project", "claude", sid, 0, 0)
-	assert.NoError(t, err)
-	require.Len(t, msgs, 1)
-	assert.True(t, msgs[0].Streaming)
-	assert.NotEqual(t, "", msgs[0].Content, "streaming messages must keep content even when summarized")
-	assert.NotNil(t, msgs[0].Summary)
-}
-
-func TestGetChatHistoryPaged_SummaryKeepsEmptySummaryContent(t *testing.T) {
-	setupDB(t)
-
-	sid := helperCreateSession(t, "/project", "claude", "Summary View Empty Summary")
-
-	asstID, err := service.AddChatMessage("/project", "claude", sid, "assistant",
-		`{"blocks":[{"type":"text","text":"too short to summarize"}]}`, nil, false, "")
-	assert.NoError(t, err)
-
-	// Empty summary — the frontend omits content for summarized messages.
-	assert.NoError(t, service.SaveSummaryWithCards("chat_message", asstID, "", nil))
-
-	msgs, _, err := service.GetChatHistoryPaged("/project", "claude", sid, 0, 0)
-	assert.NoError(t, err)
-	require.Len(t, msgs, 1)
-	assert.NotEqual(t, "", msgs[0].Content, "messages with an empty summary must keep content so they remain visible")
-	require.NotNil(t, msgs[0].Summary)
-	assert.Equal(t, "", *msgs[0].Summary)
 }
 
 func TestReplaceSessionHistory_ReplacesMessages(t *testing.T) {

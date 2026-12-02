@@ -448,22 +448,20 @@ func renderGroupCommandForHost(rawMsg, projectPath, groupID string) string {
 //   - finalizeGroupOrphans closes a streaming row left open by a Finalize that
 //     itself failed. Without it a reload after the turn renders a phantom
 //     streaming bubble that never ends (decision #71).
-//   - triggerChatSummarization summarizes the discussion ONCE. Member turns
-//     deliberately skip summarization (their Finalize writes to the GROUP
-//     timeline, so running it per member would summarize every member's reply —
-//     decision #55), which makes this the only place it happens. It is also the
-//     only caller of triggerChatRecommendation, so skipping it here means a
-//     group never produces a recommendation chip.
+//   - triggerPostTurnRecommendation fires the discussion's recommendation ONCE.
+//     Member turns deliberately skip it (their Finalize writes to the GROUP
+//     timeline, so running it per member would emit one per reply — decision
+//     #55), which makes this the only place it happens. Skipping it here means
+//     a group never produces a recommendation chip.
 //
-// Summarizing on the CANCEL path too is deliberate and matches single chat: its
+// Firing on the CANCEL path too is deliberate and matches single chat: its
 // Finalize still finalizes the partial reply (FinalizeCancelledStreamingMessage
-// returns a non-zero id), so `if msgID > 0` still calls triggerChatSummarization.
+// returns a non-zero id), so `if msgID > 0` still calls the hook.
 // (Verified against TestSessionExecutor_Finalize_UserCancelLeavesCompletedAtNull.)
 //
-// The summarizer is synchronous and DB-only — its sole LLM call (the
-// recommendation) is already detached into a goroutine — so it runs after the
-// rounds return but before the caller can send "done", matching single chat
-// where Finalize summarizes before the terminal event.
+// The hook is synchronous and DB-only — its sole LLM call (the recommendation)
+// is already detached into a goroutine — so it runs after the rounds return but
+// before the caller can send "done", matching single chat.
 func (o *GroupOrchestrator) runLoop(groupCtx context.Context, groupID string) DrainResult {
 	var res DrainResult
 	if GetGroupMode(groupID) == GroupModeFree {
@@ -528,7 +526,7 @@ func (o *GroupOrchestrator) runLoop(groupCtx context.Context, groupID string) Dr
 		markGroupUserTurn(groupID)
 	}
 	finalizeGroupOrphans(groupID)
-	triggerChatSummarization(context.Background(), groupID)
+	triggerPostTurnRecommendation(context.Background(), groupID)
 	return res
 }
 
@@ -2423,13 +2421,13 @@ func (o *GroupOrchestrator) buildMemberTurnSpec(ctx context.Context, groupID str
 		TimelineSessionID: groupID,
 		SpeakerID:         turn.MemberRowID,
 		// Member turns write to the GROUP timeline, so the executor must NOT
-		// summarize per member (N LLM calls per round). The orchestrator
-		// summarizes once at the end of the turn (runLoop → triggerChatSummarization).
-		SuppressSummarization: true,
-		AgentID:               agentID,
-		ChatReq:               req,
-		FileDir:               resolveFileDir(project),
-		DrainOnFinalize:       true,
+		// fire a recommendation per member. The orchestrator fires once at the
+		// end of the turn (runLoop → triggerPostTurnRecommendation).
+		SuppressRecommendation: true,
+		AgentID:                agentID,
+		ChatReq:                req,
+		FileDir:                resolveFileDir(project),
+		DrainOnFinalize:        true,
 	}
 }
 

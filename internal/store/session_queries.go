@@ -586,7 +586,7 @@ func GetExpiredArchivedSessions(cutoff time.Time) ([]string, error) {
 }
 
 // PurgeArchivedData hard-deletes archived sessions and their associated data.
-// Deletes in order: chat_tool_calls → summaries → tts_summaries →
+// Deletes in order: chat_tool_calls → tts_summaries →
 // chat_history → task_executions → chat_sessions.
 // Returns counts of purged sessions and messages.
 //
@@ -628,8 +628,7 @@ func PurgeArchivedData(sessionIDs []string) (sessionsPurged int64, messagesPurge
 	// Delete chat_thinking for these sessions
 	_, _ = tx.Exec("DELETE FROM chat_thinking WHERE session_id IN ("+placeholders+")", args...)
 
-	// Delete summaries and tts_summaries before chat_history (they reference chat_history.id)
-	_, _ = tx.Exec("DELETE FROM summaries WHERE target_type = 'chat_message' AND target_id IN (SELECT id FROM chat_history WHERE session_id IN ("+placeholders+"))", args...)
+	// Delete tts_summaries before chat_history (it references chat_history.id)
 	_, _ = tx.Exec("DELETE FROM tts_summaries WHERE message_id IN (SELECT id FROM chat_history WHERE session_id IN ("+placeholders+"))", args...)
 
 	// Delete chat_history for these sessions (includes archived sessions' messages)

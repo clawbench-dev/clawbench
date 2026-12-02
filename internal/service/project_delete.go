@@ -202,9 +202,9 @@ func deleteProjectRows(id int64) error {
 // project_id says so. The two can disagree (historic rows persisted under the
 // request cookie's project — see the ISS-420 note on idx_history_sess_unread),
 // so both sides are matched. This predicate is reused verbatim for the
-// summaries / tts_summaries deletes below: they key on chat_history.id, so they
-// must cover EXACTLY the same row set or a mis-attributed message leaves its
-// summary/TTS behind.
+// tts_summaries delete below: it keys on chat_history.id, so it must cover
+// EXACTLY the same row set or a mis-attributed message leaves its TTS cache
+// behind.
 const historyPredicate = "session_id IN (SELECT id FROM chat_sessions WHERE project_id = ?) OR project_id = ?"
 
 // deleteSessionOwnedRows removes every child row of the project's sessions.
@@ -219,7 +219,6 @@ func deleteSessionOwnedRows(ctx context.Context, tx *sql.Tx, id int64) error {
 	}{
 		{"DELETE FROM chat_tool_calls WHERE session_id IN (SELECT id FROM chat_sessions WHERE project_id = ?)", []any{id}},
 		{"DELETE FROM chat_thinking WHERE session_id IN (SELECT id FROM chat_sessions WHERE project_id = ?)", []any{id}},
-		{"DELETE FROM summaries WHERE target_type = 'chat_message' AND target_id IN (SELECT id FROM chat_history WHERE " + historyPredicate + ")", []any{id, id}},
 		{"DELETE FROM tts_summaries WHERE message_id IN (SELECT id FROM chat_history WHERE " + historyPredicate + ")", []any{id, id}},
 		{"DELETE FROM task_executions WHERE task_id IN (SELECT id FROM scheduled_tasks WHERE project_id = ?)", []any{id}},
 		{"DELETE FROM session_shares WHERE session_id IN (SELECT id FROM chat_sessions WHERE project_id = ?)", []any{id}},

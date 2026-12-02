@@ -107,7 +107,6 @@ vi.mock('@/components/common/RefreshButton.vue', () => ({ default: { template: '
 vi.mock('@/components/chat/ChatMessageItem.vue', () => ({ default: { template: '<div class="msg-stub" />' } }))
 vi.mock('@/components/chat/ToolDetailDrawer.vue', () => ({ default: { template: '<div />' } }))
 vi.mock('@/components/chat/ChatMetadataModal.vue', () => ({ default: { template: '<div />' } }))
-vi.mock('@/components/common/SummaryToggle.vue', () => ({ default: { template: '<div />' } }))
 vi.mock('@/components/common/TableRowModal.vue', () => ({ default: { template: '<div />' } }))
 vi.mock('@/components/file/CodeLinkPreview.vue', () => ({ default: { template: '<div />' } }))
 

@@ -1,5 +1,5 @@
 /* Shared action button style for chat meta bar — icon + label.
-   Used by: SummaryToggle, file changes button, speak button, info button, etc. */
+   Used by: file changes button, speak button, info button, etc. */
 .chat-action-btn {
   flex-shrink: 0;
   min-width: calc(22 * var(--dp));

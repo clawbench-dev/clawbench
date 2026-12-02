@@ -120,59 +120,6 @@ func TestSessionExecutor_Finalize_TransportFromAgentCommand(t *testing.T) {
 	}
 }
 
-func TestSessionExecutor_Finalize_TriggerChatSummarization(t *testing.T) {
-	// Finalize should trigger triggerChatSummarization after FinalizeStreamingMessage
-	// succeeds (msgID > 0), so that assistant messages get reading summaries.
-	setupExecutorDB(t)
-	model.Agents = map[string]*model.Agent{
-		"test-agent": {ID: "test-agent", Name: "Test", Backend: "test"},
-	}
-	defer func() { model.Agents = nil }()
-
-	sid := setupExecutorSession(t, "test-agent")
-
-	// Look up the streaming message ID created by setupExecutorSession
-	streamMsgID := GetStreamingMessageID(sid)
-	if streamMsgID == 0 {
-		t.Fatal("expected streaming message placeholder to exist")
-	}
-
-	ctx := context.Background()
-	cfg := RunConfig{
-		Mode:               ModeInteractive,
-		ProjectPath:        "/test",
-		BackendName:        "test",
-		SessionID:          sid,
-		AgentID:            "test-agent",
-		ChatRequest:        ai.ChatRequest{Prompt: "hello"},
-		StreamingMessageID: streamMsgID,
-	}
-	executor := NewSessionExecutor(ctx, cfg)
-	// Simulate blocks accumulated during the event loop (Finalize reads e.blocks)
-	executor.blocks = []model.ContentBlock{{Type: "text", Text: "The answer is 42."}}
-
-	result := RunResult{
-		ReceivedTerminal: true,
-		Blocks:           executor.blocks,
-		Metadata:         &ai.Metadata{},
-	}
-	finalized := executor.Finalize(result, nil)
-
-	if finalized.MsgID == 0 {
-		t.Fatal("expected non-zero MsgID after Finalize")
-	}
-
-	// After Finalize, triggerChatSummarization should have been called,
-	// so the message should have a summary in the DB.
-	summary, found := GetSummary("chat_message", finalized.MsgID)
-	if !found {
-		t.Fatalf("expected summary to be generated for msgID=%d after Finalize", finalized.MsgID)
-	}
-	if summary == "" {
-		t.Fatal("expected non-empty summary after Finalize")
-	}
-}
-
 func TestSessionExecutor_Finalize_ModelFromSession(t *testing.T) {
 	// Cover line 360-362: model from session model.
 	setupExecutorDB(t)
@@ -2210,8 +2157,8 @@ func TestSessionExecutor_Finalize_SaveMetadataError(t *testing.T) {
 		Metadata:         &ai.Metadata{},
 	}
 
-	// Drop summaries table to make SaveMetadata fail
-	_, _ = store.WriteExec("DROP TABLE summaries")
+	// Drop the metadata table to make SaveMetadata fail
+	_, _ = store.WriteExec("DROP TABLE chat_metadata")
 
 	// Should not panic
 	finalized := executor.Finalize(result, nil)
@@ -3234,129 +3181,6 @@ func TestBuildContentJSON_Interrupt_EmptyGetsExplanation(t *testing.T) {
 	}
 	if strings.Contains(contentJSON, `"cancelled":true`) {
 		t.Error("an interrupt is not a cancellation")
-	}
-}
-
-// A group member's turn must NOT trigger summarization/recommendation: the
-// member's Finalize writes to the GROUP timeline, so running it per member
-// would summarize (and recommend on) every member's reply — N LLM calls per
-// round, and a recommendation chip for each. The group turn summarizes once at
-// the end instead (decision #55).
-func TestSessionExecutor_Finalize_GroupMemberSkipsSummarization(t *testing.T) {
-	setupExecutorDB(t)
-	model.Agents = map[string]*model.Agent{
-		"test-agent": {ID: "test-agent", Name: "Test", Backend: "test"},
-	}
-	defer func() { model.Agents = nil }()
-
-	project := "/test"
-	if _, err := store.ProjectIDForPath(project); err != nil {
-		t.Fatalf("ProjectIDForPath: %v", err)
-	}
-	groupID, hostID, err := CreateGroup(project, "G", "test", "test-agent", "Host")
-	if err != nil {
-		t.Fatalf("CreateGroup: %v", err)
-	}
-	// A member row whose TIMELINE is the group (this is what a member turn uses).
-	memberID, err := AddGroupMember(project, groupID, "test", "test-agent", "A")
-	if err != nil {
-		t.Fatalf("AddGroupMember: %v", err)
-	}
-	_ = hostID
-
-	// Streaming placeholder on the GROUP timeline, attributed to the member.
-	emptyContent, _ := json.Marshal(map[string]any{"blocks": []any{}})
-	if _, err := AddChatMessageWithAgent(project, "test", groupID, "assistant", string(emptyContent), nil, true, "", memberID); err != nil {
-		t.Fatalf("seed streaming row: %v", err)
-	}
-	streamMsgID := GetStreamingMessageID(groupID)
-	if streamMsgID == 0 {
-		t.Fatal("expected a streaming placeholder on the group timeline")
-	}
-
-	ctx := context.Background()
-	cfg := RunConfig{
-		Mode:               ModeInteractive,
-		ProjectPath:        project,
-		BackendName:        "test",
-		SessionID:          memberID, // connection session = member row
-		TimelineSessionID:  groupID,  // timeline = group
-		AgentID:            "test-agent",
-		ChatRequest:        ai.ChatRequest{Prompt: "hello"},
-		StreamingMessageID: streamMsgID,
-		// Production sets this via buildMemberTurnSpec; the executor no longer
-		// infers "group" from the timeline (it must stay free of group
-		// knowledge), so the flag is the ONLY signal.
-		SuppressSummarization: true,
-	}
-	executor := NewSessionExecutor(ctx, cfg)
-	executor.blocks = []model.ContentBlock{{Type: "text", Text: "member reply"}}
-	result := RunResult{ReceivedTerminal: true, Blocks: executor.blocks, Metadata: &ai.Metadata{}}
-	finalized := executor.Finalize(result, nil)
-	if finalized.MsgID == 0 {
-		t.Fatal("expected a finalized message id")
-	}
-
-	if _, found := GetSummary("chat_message", finalized.MsgID); found {
-		t.Fatal("a group member turn must NOT summarize its own reply")
-	}
-}
-
-// TestSessionExecutor_Finalize_GroupTimelineWithoutFlagStillSummarizes pins the
-// decoupling: the executor decides summarization SOLELY from
-// SuppressSummarization, never from the timeline's session_type. Under the old
-// implementation a group timeline was auto-detected and summarization skipped;
-// here the same group timeline WITHOUT the flag must summarize, which fails if
-// anyone reintroduces a GetSessionType check inside the executor.
-func TestSessionExecutor_Finalize_GroupTimelineWithoutFlagStillSummarizes(t *testing.T) {
-	setupExecutorDB(t)
-	model.Agents = map[string]*model.Agent{
-		"test-agent": {ID: "test-agent", Name: "Test", Backend: "test"},
-	}
-	defer func() { model.Agents = nil }()
-
-	project := "/test"
-	if _, err := store.ProjectIDForPath(project); err != nil {
-		t.Fatalf("ProjectIDForPath: %v", err)
-	}
-	groupID, _, err := CreateGroup(project, "G", "test", "test-agent", "Host")
-	if err != nil {
-		t.Fatalf("CreateGroup: %v", err)
-	}
-	memberID, err := AddGroupMember(project, groupID, "test", "test-agent", "A")
-	if err != nil {
-		t.Fatalf("AddGroupMember: %v", err)
-	}
-
-	emptyContent, _ := json.Marshal(map[string]any{"blocks": []any{}})
-	if _, err := AddChatMessageWithAgent(project, "test", groupID, "assistant", string(emptyContent), nil, true, "", memberID); err != nil {
-		t.Fatalf("seed streaming row: %v", err)
-	}
-	streamMsgID := GetStreamingMessageID(groupID)
-	if streamMsgID == 0 {
-		t.Fatal("expected a streaming placeholder on the group timeline")
-	}
-
-	cfg := RunConfig{
-		Mode:               ModeInteractive,
-		ProjectPath:        project,
-		BackendName:        "test",
-		SessionID:          memberID,
-		TimelineSessionID:  groupID,
-		AgentID:            "test-agent",
-		ChatRequest:        ai.ChatRequest{Prompt: "hello"},
-		StreamingMessageID: streamMsgID,
-		// SuppressSummarization deliberately FALSE: a group timeline alone must
-		// not suppress summarization — only the flag does.
-	}
-	executor := NewSessionExecutor(context.Background(), cfg)
-	executor.blocks = []model.ContentBlock{{Type: "text", Text: "member reply"}}
-	finalized := executor.Finalize(RunResult{ReceivedTerminal: true, Blocks: executor.blocks, Metadata: &ai.Metadata{}}, nil)
-	if finalized.MsgID == 0 {
-		t.Fatal("expected a finalized message id")
-	}
-	if _, found := GetSummary("chat_message", finalized.MsgID); !found {
-		t.Fatal("executor must summarize when SuppressSummarization is false, even on a group timeline")
 	}
 }
 

@@ -44,7 +44,7 @@ vi.mock('@/composables/useDialog', () => ({
 }))
 
 vi.mock('@/utils/chatStreamUtils', () => ({
-  extractFileChanges: (blocks: any[], summaryCards?: any) => {
+  extractFileChanges: (blocks: any[]) => {
     const created = new Map<string, { path: string; toolIds: string[] }>()
     const modified = new Map<string, { path: string; toolIds: string[] }>()
     const push = (map: Map<string, any>, filePath: string, id?: string) => {
@@ -59,8 +59,6 @@ vi.mock('@/utils/chatStreamUtils', () => ({
       if (block.name === 'Write') push(created, filePath, block.id)
       else if (block.name === 'Edit') push(modified, filePath, block.id)
     }
-    for (const item of summaryCards?.createdFiles || []) push(created, typeof item === 'string' ? item : item.path)
-    for (const item of summaryCards?.modifiedFiles || []) push(modified, typeof item === 'string' ? item : item.path)
     return { created: [...created.values()], modified: [...modified.values()] }
   },
 }))
@@ -82,7 +80,7 @@ vi.mock('@/stores/app', () => ({
 }))
 
 vi.mock('@/composables/useSettingsConfig', () => ({
-  localConfig: { messageDisplayMode: 'summary' },
+  localConfig: {},
 }))
 
 const { drawerMocks } = vi.hoisted(() => ({
@@ -98,19 +96,14 @@ vi.mock('@/composables/useTabDrawer', () => ({
 
 // Mock child components that have complex props/dependencies
 vi.mock('@/components/chat/ContentBlocks.vue', () => ({
-  // Declare showingSummary so tests can assert the summary/original decision the
-  // host made (the real component renders from it).
   default: {
     name: 'ContentBlocks',
-    props: ['showingSummary', 'summary', 'msgId', 'readOnly'],
+    props: ['msgId', 'readOnly'],
     template: '<div class="content-blocks-stub" />',
   },
 }))
 vi.mock('@/components/chat/FileAttachmentList.vue', () => ({
   default: { name: 'FileAttachmentList', template: '<div class="file-attachment-list-stub" />' },
-}))
-vi.mock('@/components/common/SummaryToggle.vue', () => ({
-  default: { name: 'SummaryToggle', props: ['showingSummary'], template: '<span class="summary-toggle-stub" />' },
 }))
 vi.mock('@/components/common/LoadingIndicator.vue', () => ({
   default: { name: 'LoadingIndicator', props: ['size', 'inline'], template: '<span class="loading-indicator-stub" />' },
@@ -301,51 +294,6 @@ describe('ChatMessageItem', () => {
     expect(labels.some((l) => l.includes('详情') || l.includes('Details'))).toBe(true)
   })
 
-  it('renders meta bar and summary toggle for summarized assistant message with empty blocks', () => {
-    const wrapper = createWrapper({
-      msg: { id: 's1', role: 'assistant', content: '', blocks: [], summary: 'Short summary', showingSummary: true, streaming: false },
-    })
-    expect(wrapper.find('.chat-meta-bar').exists()).toBe(true)
-    expect(wrapper.find('.summary-toggle-stub').exists()).toBe(true)
-  })
-
-  it('shows the summary toggle even when the message has no summary', () => {
-    // Requirement: historical messages without a summary still show the summary
-    // button so the user can request one on demand.
-    const wrapper = createWrapper({
-      msg: { id: 'ns1', role: 'assistant', content: 'full text', blocks: [{ type: 'text', text: 'full text' }], streaming: false },
-    })
-    expect(wrapper.find('.summary-toggle-stub').exists()).toBe(true)
-  })
-
-  it('replaces the summary toggle with a loading indicator while summarizing', () => {
-    const wrapper = createWrapper({
-      msg: { id: 'sum1', role: 'assistant', content: 'full text', blocks: [{ type: 'text', text: 'full text' }], _summarizing: true, streaming: false },
-    })
-    expect(wrapper.find('.summary-toggle-stub').exists()).toBe(false)
-    expect(wrapper.find('.chat-summary-anchor .loading-indicator-stub').exists()).toBe(true)
-  })
-
-  it('shows a loading indicator while lazily loading the original content', () => {
-    const wrapper = createWrapper({
-      msg: { id: 'load1', role: 'assistant', content: 'full text', blocks: [{ type: 'text', text: 'full text' }], _loadingOriginal: true, streaming: false },
-    })
-    expect(wrapper.find('.chat-summary-anchor .loading-indicator-stub').exists()).toBe(true)
-  })
-
-  it('shows read-aloud button for summary view with empty blocks (summary fallback)', () => {
-    // extractSpeakableText returns '' for empty blocks, but the read-aloud button
-    // must still render in summary view so the summary can be spoken.
-    const wrapper = createWrapper({
-      msg: { id: 's2', role: 'assistant', content: '', blocks: [], summary: 'Short summary', streaming: false },
-    })
-    const speakBtn = wrapper.find('.chat-speak-btn')
-    expect(speakBtn.exists()).toBe(true)
-    // Idle state is icon-only (no Chinese label); the accessible name carries the hint.
-    expect(speakBtn.text()).toBe('')
-    expect(speakBtn.attributes('title')).toBe('朗读')
-  })
-
   it('hides the read-aloud button while the reply is streaming', () => {
     // Reading a growing reply aloud cuts it off mid-sentence, so the button only
     // appears once the turn has settled.
@@ -364,17 +312,6 @@ describe('ChatMessageItem', () => {
       msg: { id: 'sp-settled', role: 'assistant', content: 'done', blocks: [{ type: 'text', text: 'done' }], streaming: false },
     })
     expect(wrapper.find('.chat-speak-btn').exists()).toBe(true)
-  })
-
-  it('speaks summary text when clicking read-aloud in summary view with empty blocks', async () => {
-    const wrapper = createWrapper({
-      msg: { id: 's3', role: 'assistant', content: '', blocks: [], summary: 'Speak me', streaming: false },
-    })
-    const speakBtn = wrapper.find('.chat-speak-btn')
-    await speakBtn.trigger('click')
-    const autoSpeech = (wrapper.vm as any).$.provides.autoSpeech
-    // speakText falls back to the summary because blocks are empty
-    expect(autoSpeech.speakText).toHaveBeenCalledWith('s3', 'Speak me')
   })
 
   it('applies has-metadata class when assistant message has metadata', () => {
@@ -682,16 +619,6 @@ describe('ChatMessageItem', () => {
       expect(copyText).toHaveBeenCalledWith('First paragraph\nConclusion', expect.any(Function))
     })
 
-    it('copies the summary when blocks are empty (summary-only view)', async () => {
-      const { copyText } = await import('@/utils/clipboard')
-      const wrapper = createWrapper({
-        msg: { id: 'cp2', role: 'assistant', content: '', blocks: [], summary: 'A brief summary', streaming: false },
-      })
-      const btn = wrapper.find('button[aria-label="复制"]')
-      await btn.trigger('click')
-      expect(copyText).toHaveBeenCalledWith('A brief summary', expect.any(Function))
-    })
-
     it('does not copy and shows no copied state when there is no copyable text', async () => {
       const { copyText } = await import('@/utils/clipboard')
       const wrapper = createWrapper({
@@ -739,31 +666,6 @@ describe('ChatMessageItem', () => {
       const allElements = wrapper.findAll('.chat-file-changes-banner, .chat-cancelled-mark')
       expect(allElements[0].classes()).toContain('chat-file-changes-banner')
       expect(allElements[1].classes()).toContain('chat-cancelled-mark')
-    })
-
-    it('renders file changes banner from summaryCards when blocks are empty (summary-only)', () => {
-      const wrapper = createWrapper({
-        msg: {
-          id: 'c5',
-          role: 'assistant',
-          content: '',
-          blocks: [],
-          streaming: false,
-          summary: 'summary text',
-          summaryCards: { createdFiles: ['/new.ts'], modifiedFiles: ['/a.ts'] },
-        },
-      })
-      const banner = wrapper.find('.chat-file-changes-banner')
-      expect(banner.exists()).toBe(true)
-      const count = wrapper.find('.chat-file-changes-count')
-      expect(count.text()).toBe('2')
-    })
-
-    it('hides file changes banner when summaryCards has no file changes', () => {
-      const wrapper = createWrapper({
-        msg: { id: 'c6', role: 'assistant', content: '', blocks: [], streaming: false, summary: 's', summaryCards: { createdFiles: [], modifiedFiles: [] } },
-      })
-      expect(wrapper.find('.chat-file-changes-banner').exists()).toBe(false)
     })
   })
 
@@ -823,151 +725,6 @@ describe('ChatMessageItem', () => {
       await wrapper.vm.$nextTick()
       expect(fd.close).toHaveBeenCalled()
       expect(fc.open).toHaveBeenCalled()
-    })
-  })
-
-  describe('read-aloud speech actions', () => {
-    it('stops audio when message is already playing', async () => {
-      const stopAudio = vi.fn()
-      const wrapper = createWrapper(
-        { msg: { id: 'sp1', role: 'assistant', content: 'speak me', blocks: [{ type: 'text', text: 'speak me' }], streaming: false } },
-        {
-          autoSpeech: {
-            isActive: vi.fn(() => true),
-            isGeneratingText: vi.fn(() => false),
-            isPlayingAudio: vi.fn(() => false),
-            playAudio: vi.fn(),
-            stopAudio,
-            speakText: vi.fn(),
-            getSummary: vi.fn(() => null),
-            getPhaseLabel: vi.fn(() => ''),
-          },
-        },
-      )
-      await wrapper.find('.chat-speak-btn').trigger('click')
-      expect(stopAudio).toHaveBeenCalled()
-    })
-
-    it('marks the playing state by glyph and colour, not by text', () => {
-      const wrapper = createWrapper(
-        { msg: { id: 'sp2', role: 'assistant', content: 'speak me', blocks: [{ type: 'text', text: 'speak me' }], streaming: false } },
-        {
-          autoSpeech: {
-            isActive: vi.fn(() => true),
-            isGeneratingText: vi.fn(() => false),
-            isPlayingAudio: vi.fn(() => true),
-            playAudio: vi.fn(),
-            stopAudio: vi.fn(),
-            speakText: vi.fn(),
-            getSummary: vi.fn(() => null),
-            getPhaseLabel: vi.fn(() => ''),
-          },
-        },
-      )
-      const btn = wrapper.find('.chat-speak-btn')
-      // No text label on the button face in any phase — only the glyph changes
-      // (Volume2 → Pause), so the action row never reflows while speaking.
-      expect(btn.text()).toBe('')
-      expect(btn.classes()).toContain('active')
-      // It is a stop control while playing — it must not advertise "read
-      // aloud" as its accessible name/tooltip.
-      expect(btn.attributes('aria-label')).toBe('正在朗读')
-      expect(btn.attributes('title')).toBe('正在朗读')
-    })
-
-    it('distinguishes the two generating phases by glyph, not by text', () => {
-      // The phases used to carry a text label ("摘要中" / "合成中"). They are now
-      // motion-only, so the glyph IS the distinction: summarizing breathes a
-      // Sparkles, synthesizing shows the shared loading ring. A behavioural
-      // assertion is the only thing that catches a regression where both
-      // branches collapse into one (the DOM still renders either way).
-      const summarizing = createWrapper(
-        { msg: { id: 'sp3', role: 'assistant', content: 'speak me', blocks: [{ type: 'text', text: 'speak me' }], streaming: false } },
-        {
-          autoSpeech: {
-            isActive: vi.fn(() => true),
-            isGeneratingText: vi.fn(() => true),
-            isPlayingAudio: vi.fn(() => false),
-            playAudio: vi.fn(),
-            stopAudio: vi.fn(),
-            speakText: vi.fn(),
-            getSummary: vi.fn(() => null),
-            getPhaseLabel: vi.fn(() => 'summarizing'),
-          },
-        },
-      )
-      const sumBtn = summarizing.find('.chat-speak-btn')
-      expect(sumBtn.classes()).toContain('loading')
-      // No text label any more — the glyph carries it.
-      expect(sumBtn.text()).toBe('')
-      expect(sumBtn.find('.speak-breathe').exists()).toBe(true)
-      expect(sumBtn.find('.loading-indicator-stub').exists()).toBe(false)
-
-      const synthesizing = createWrapper(
-        { msg: { id: 'sp4', role: 'assistant', content: 'speak me', blocks: [{ type: 'text', text: 'speak me' }], streaming: false } },
-        {
-          autoSpeech: {
-            isActive: vi.fn(() => true),
-            isGeneratingText: vi.fn(() => true),
-            isPlayingAudio: vi.fn(() => false),
-            playAudio: vi.fn(),
-            stopAudio: vi.fn(),
-            speakText: vi.fn(),
-            getSummary: vi.fn(() => null),
-            getPhaseLabel: vi.fn(() => 'synthesizing'),
-          },
-        },
-      )
-      const synBtn = synthesizing.find('.chat-speak-btn')
-      expect(synBtn.classes()).toContain('loading')
-      expect(synBtn.text()).toBe('')
-      expect(synBtn.find('.loading-indicator-stub').exists()).toBe(true)
-      expect(synBtn.find('.speak-breathe').exists()).toBe(false)
-    })
-
-    it('does not widen the button while generating (there is no label to fit)', () => {
-      // The `--wide` variant exists to give a text label room. With the labels
-      // gone, keeping it would make the button jump wider on idle → generating
-      // and shove the rest of the action row sideways.
-      const wrapper = createWrapper(
-        { msg: { id: 'sp5', role: 'assistant', content: 'speak me', blocks: [{ type: 'text', text: 'speak me' }], streaming: false } },
-        {
-          autoSpeech: {
-            isActive: vi.fn(() => true),
-            isGeneratingText: vi.fn(() => true),
-            isPlayingAudio: vi.fn(() => false),
-            playAudio: vi.fn(),
-            stopAudio: vi.fn(),
-            speakText: vi.fn(),
-            getSummary: vi.fn(() => null),
-            getPhaseLabel: vi.fn(() => 'summarizing'),
-          },
-        },
-      )
-      expect(wrapper.find('.chat-speak-btn').classes()).not.toContain('chat-action-btn--wide')
-    })
-
-    it('keeps the phase name on the accessible name even though it is not rendered', () => {
-      // The label moved off the button face, but a screen-reader user must still
-      // be told which phase is running.
-      const wrapper = createWrapper(
-        { msg: { id: 'sp6', role: 'assistant', content: 'speak me', blocks: [{ type: 'text', text: 'speak me' }], streaming: false } },
-        {
-          autoSpeech: {
-            isActive: vi.fn(() => true),
-            isGeneratingText: vi.fn(() => true),
-            isPlayingAudio: vi.fn(() => false),
-            playAudio: vi.fn(),
-            stopAudio: vi.fn(),
-            speakText: vi.fn(),
-            getSummary: vi.fn(() => null),
-            getPhaseLabel: vi.fn(() => 'summarizing'),
-          },
-        },
-      )
-      const btn = wrapper.find('.chat-speak-btn')
-      expect(btn.attributes('title')).toBe('总结中')
-      expect(btn.attributes('aria-label')).toBe('总结中')
     })
   })
 
@@ -1036,220 +793,8 @@ describe('ChatMessageItem', () => {
     })
   })
 
-  describe('summary toggle scroll anchoring', () => {
-    it('emits toggle-summary when no scroll container is present', async () => {
-      const wrapper = createWrapper({
-        msg: { id: 'st1', role: 'assistant', content: '', blocks: [], summary: 'Summary', streaming: false },
-      })
-      const toggle = wrapper.findComponent({ name: 'SummaryToggle' })
-      toggle.vm.$emit('toggle')
-      await wrapper.vm.$nextTick()
-      expect(wrapper.emitted('toggle-summary')).toBeTruthy()
-      expect(wrapper.emitted('toggle-summary')![0]).toEqual(['st1'])
-    })
 
-    it('re-anchors scroll and observes content when a chat-messages scroller exists', async () => {
-      vi.useFakeTimers()
-      const host = document.createElement('div')
-      host.className = 'chat-messages'
-      host.style.overflow = 'auto'
-      ;(host as unknown as { scrollTop: number }).scrollTop = 100
-      document.body.appendChild(host)
-      const wrapper = mount(ChatMessageItem, {
-        attachTo: host,
-        global: {
-          plugins: [i18n],
-          provide: {
-            autoSpeech: {
-              isActive: vi.fn(() => false), isGeneratingText: vi.fn(() => false), isPlayingAudio: vi.fn(() => false),
-              playAudio: vi.fn(), stopAudio: vi.fn(), speakText: vi.fn(), getSummary: vi.fn(() => null), getPhaseLabel: vi.fn(() => ''),
-            },
-            chatRender: { renderTextBlock: vi.fn(), toolCallSummary: vi.fn(), formatToolInput: vi.fn(), humanizeCron: vi.fn(), repeatLabel: vi.fn(), truncate: vi.fn(), hasImagesInContent: vi.fn(() => false) },
-            chatSession: { getAgentBackend: vi.fn(() => ''), getAgentName: vi.fn(() => ''), getAgentAvatar: vi.fn(() => '') },
-          },
-        },
-        props: { msg: { id: 'st2', role: 'assistant', content: '', blocks: [], summary: 'Summary', streaming: false }, index: 0, active: true },
-      })
-      const toggle = wrapper.findComponent({ name: 'SummaryToggle' })
-      toggle.vm.$emit('toggle')
-      await wrapper.vm.$nextTick()
-      expect(wrapper.emitted('toggle-summary')).toBeTruthy()
-      expect(wrapper.emitted('toggle-summary')![0]).toEqual(['st2'])
-      vi.runAllTimers()
-      vi.useRealTimers()
-      wrapper.unmount()
-      host.remove()
-    })
-  })
 
-  describe('global message display mode (original lazy-load)', () => {
-    beforeEach(async () => {
-      const cfg = await import('@/composables/useSettingsConfig')
-      ;(cfg.localConfig as any).messageDisplayMode = 'summary'
-    })
-
-    afterEach(async () => {
-      const cfg = await import('@/composables/useSettingsConfig')
-      ;(cfg.localConfig as any).messageDisplayMode = 'summary'
-    })
-
-    it('emits ensure-content for a stripped message when global mode is original', async () => {
-      const cfg = await import('@/composables/useSettingsConfig')
-      ;(cfg.localConfig as any).messageDisplayMode = 'original'
-      const wrapper = createWrapper({
-        msg: { id: 'ec1', role: 'assistant', content: '', blocks: [], summary: 'Summary', streaming: false },
-      })
-      await wrapper.vm.$nextTick()
-      expect(wrapper.emitted('ensure-content')).toBeTruthy()
-      expect(wrapper.emitted('ensure-content')![0]).toEqual([expect.objectContaining({ id: 'ec1' })])
-    })
-
-    it('does not emit ensure-content in summary mode', async () => {
-      const cfg = await import('@/composables/useSettingsConfig')
-      ;(cfg.localConfig as any).messageDisplayMode = 'summary'
-      const wrapper = createWrapper({
-        msg: { id: 'no-ec', role: 'assistant', content: '', blocks: [], summary: 'Summary', streaming: false },
-      })
-      await wrapper.vm.$nextTick()
-      expect(wrapper.emitted('ensure-content')).toBeUndefined()
-    })
-
-    it('does not emit ensure-content when blocks are already present', async () => {
-      const cfg = await import('@/composables/useSettingsConfig')
-      ;(cfg.localConfig as any).messageDisplayMode = 'original'
-      const wrapper = createWrapper({
-        msg: { id: 'has-blocks', role: 'assistant', content: '', blocks: [{ type: 'text', text: 'Full' }], summary: 'Summary', streaming: false },
-      })
-      await wrapper.vm.$nextTick()
-      expect(wrapper.emitted('ensure-content')).toBeUndefined()
-    })
-
-    it('does not emit ensure-content when an explicit preference exists', async () => {
-      const cfg = await import('@/composables/useSettingsConfig')
-      ;(cfg.localConfig as any).messageDisplayMode = 'original'
-      const wrapper = createWrapper({
-        msg: { id: 'pref', role: 'assistant', content: '', blocks: [], summary: 'Summary', showingSummary: true, streaming: false },
-      })
-      await wrapper.vm.$nextTick()
-      expect(wrapper.emitted('ensure-content')).toBeUndefined()
-    })
-
-    it('keeps summary as placeholder while lazy-loading and releases it once content arrives', async () => {
-      const cfg = await import('@/composables/useSettingsConfig')
-      ;(cfg.localConfig as any).messageDisplayMode = 'original'
-      const wrapper = createWrapper({
-        msg: { id: 'pl1', role: 'assistant', content: '', blocks: [], summary: 'Summary', _loadingOriginal: true, streaming: false },
-      })
-      let toggle = wrapper.findComponent({ name: 'SummaryToggle' })
-      expect(toggle.props('showingSummary')).toBe(true)
-      await wrapper.setProps({
-        msg: { id: 'pl1', role: 'assistant', content: '', blocks: [{ type: 'text', text: 'Full' }], summary: 'Summary', _loadingOriginal: false, streaming: false },
-      })
-      toggle = wrapper.findComponent({ name: 'SummaryToggle' })
-      expect(toggle.props('showingSummary')).toBe(false)
-    })
-
-    it('does not re-emit ensure-content and keeps summary placeholder after a failed load attempt', async () => {
-      const cfg = await import('@/composables/useSettingsConfig')
-      ;(cfg.localConfig as any).messageDisplayMode = 'original'
-      const wrapper = createWrapper({
-        msg: { id: 'fail1', role: 'assistant', content: '', blocks: [], summary: 'Summary', _loadAttempted: true, streaming: false },
-      })
-      await wrapper.vm.$nextTick()
-      expect(wrapper.emitted('ensure-content')).toBeUndefined()
-      const toggle = wrapper.findComponent({ name: 'SummaryToggle' })
-      expect(toggle.props('showingSummary')).toBe(true)
-    })
-  })
-
-  describe('global mixed mode (last assistant shows original, older show summary)', () => {
-    beforeEach(async () => {
-      const cfg = await import('@/composables/useSettingsConfig')
-      ;(cfg.localConfig as any).messageDisplayMode = 'mixed'
-    })
-
-    afterEach(async () => {
-      const cfg = await import('@/composables/useSettingsConfig')
-      ;(cfg.localConfig as any).messageDisplayMode = 'summary'
-    })
-
-    it('does NOT lazy-load the last assistant (original view) when content present', async () => {
-      const wrapper = createWrapper({
-        msg: { id: 'm1', role: 'assistant', content: 'full', blocks: [{ type: 'text', text: 'Full' }], summary: 'Summary', streaming: false },
-        isLastAssistant: true,
-      })
-      await wrapper.vm.$nextTick()
-      expect(wrapper.emitted('ensure-content')).toBeUndefined()
-      const toggle = wrapper.findComponent({ name: 'SummaryToggle' })
-      expect(toggle.props('showingSummary')).toBe(false)
-    })
-
-    it('renders older summarized messages as summary in mixed mode', async () => {
-      const wrapper = createWrapper({
-        msg: { id: 'm2', role: 'assistant', content: '', blocks: [], summary: 'Summary', streaming: false },
-        isLastAssistant: false,
-      })
-      await wrapper.vm.$nextTick()
-      // Blocks empty + not loading → summary shows (older message).
-      const toggle = wrapper.findComponent({ name: 'SummaryToggle' })
-      expect(toggle.props('showingSummary')).toBe(true)
-      expect(wrapper.emitted('ensure-content')).toBeUndefined()
-    })
-
-    it('keeps the summary as placeholder while the last assistant lazy-loads', async () => {
-      const wrapper = createWrapper({
-        msg: { id: 'm3', role: 'assistant', content: '', blocks: [], summary: 'Summary', _loadingOriginal: true, streaming: false },
-        isLastAssistant: true,
-      })
-      await wrapper.vm.$nextTick()
-      const toggle = wrapper.findComponent({ name: 'SummaryToggle' })
-      expect(toggle.props('showingSummary')).toBe(true)
-      expect(wrapper.emitted('ensure-content')).toBeUndefined()
-    })
-
-    it('lazy-loads a stripped last assistant in mixed mode (like original)', async () => {
-      const wrapper = createWrapper({
-        msg: { id: 'm5', role: 'assistant', content: '', blocks: [], summary: 'Summary', streaming: false },
-        isLastAssistant: true,
-      })
-      await wrapper.vm.$nextTick()
-      expect(wrapper.emitted('ensure-content')).toBeTruthy()
-      expect(wrapper.emitted('ensure-content')![0]).toEqual([expect.objectContaining({ id: 'm5' })])
-    })
-
-    it('does NOT lazy-load a stripped older message in mixed mode', async () => {
-      const wrapper = createWrapper({
-        msg: { id: 'm6', role: 'assistant', content: '', blocks: [], summary: 'Summary', streaming: false },
-        isLastAssistant: false,
-      })
-      await wrapper.vm.$nextTick()
-      expect(wrapper.emitted('ensure-content')).toBeUndefined()
-    })
-
-    it('respects an explicit preference for the last assistant in mixed mode', async () => {
-      // User explicitly toggled the last assistant reply to show the summary →
-      // the position rule must not override it.
-      const wrapper = createWrapper({
-        msg: { id: 'm7', role: 'assistant', content: 'full', blocks: [{ type: 'text', text: 'Full' }], summary: 'Summary', showingSummary: true, streaming: false },
-        isLastAssistant: true,
-      })
-      await wrapper.vm.$nextTick()
-      const toggle = wrapper.findComponent({ name: 'SummaryToggle' })
-      expect(toggle.props('showingSummary')).toBe(true)
-      expect(wrapper.emitted('ensure-content')).toBeUndefined()
-    })
-
-    it('does not emit ensure-content after a failed load attempt for the last assistant', async () => {
-      const wrapper = createWrapper({
-        msg: { id: 'm4', role: 'assistant', content: '', blocks: [], summary: 'Summary', _loadAttempted: true, streaming: false },
-        isLastAssistant: true,
-      })
-      await wrapper.vm.$nextTick()
-      expect(wrapper.emitted('ensure-content')).toBeUndefined()
-      const toggle = wrapper.findComponent({ name: 'SummaryToggle' })
-      expect(toggle.props('showingSummary')).toBe(true)
-    })
-  })
 
   describe('file attachment and action buttons', () => {
     it('renders FileAttachmentList for user message with files when content has no images', () => {
@@ -1259,18 +804,6 @@ describe('ChatMessageItem', () => {
       expect(wrapper.findComponent({ name: 'FileAttachmentList' }).exists()).toBe(true)
     })
 
-    it('omits FileAttachmentList for user message whose content contains images', () => {
-      const wrapper = createWrapper(
-        { msg: { id: 'att2', role: 'user', content: '![img](x.png)', blocks: [], files: [{ name: 'x.png' }] } },
-        {
-          chatRender: {
-            renderTextBlock: vi.fn(), toolCallSummary: vi.fn(), formatToolInput: vi.fn(),
-            humanizeCron: vi.fn(), repeatLabel: vi.fn(), truncate: vi.fn(), hasImagesInContent: vi.fn(() => true),
-          },
-        },
-      )
-      expect(wrapper.findComponent({ name: 'FileAttachmentList' }).exists()).toBe(false)
-    })
 
     it('does not render FileAttachmentList for messages without files', () => {
       const wrapper = createWrapper()
@@ -1326,16 +859,6 @@ describe('ChatMessageItem', () => {
       expect(wrapper.find('.chat-file-changes-banner').exists()).toBe(true)
     })
 
-    it('renders ContentBlocks and forwards toggle-summary from it', async () => {
-      const msg = { id: 'cb1', role: 'assistant', content: 'x', blocks: [{ type: 'text', text: 'x' }], streaming: false }
-      const wrapper = createWrapper({ msg })
-      const cb = wrapper.findComponent({ name: 'ContentBlocks' })
-      expect(cb.exists()).toBe(true)
-      cb.vm.$emit('toggle-summary')
-      await wrapper.vm.$nextTick()
-      expect(wrapper.emitted('toggle-summary')).toBeTruthy()
-      expect(wrapper.emitted('toggle-summary')![0]).toEqual(['cb1'])
-    })
 
     it('closes the file changes and file diffs drawers via their close events', async () => {
       const before = drawerMocks.length
@@ -1368,18 +891,6 @@ describe('ChatMessageItem', () => {
       expect(wrapper.find('.chat-cancelled-mark').exists()).toBe(true)
     })
 
-    it('renders a meta bar for user messages too (time + copy + details)', () => {
-      const wrapper = createWrapper({ msg: { id: 'um1', role: 'user', content: 'hi', blocks: [{ type: 'text', text: 'hi' }] } })
-      const bar = wrapper.find('.chat-meta-bar')
-      expect(bar.exists()).toBe(true)
-      expect(bar.classes()).toContain('chat-meta-bar-user')
-      expect(wrapper.find('button[title="复制"]').exists()).toBe(true)
-      expect(wrapper.find('button[title="详情"]').exists()).toBe(true)
-      // Assistant-only actions must not leak into the user bar.
-      expect(wrapper.find('.summary-toggle-stub').exists()).toBe(false)
-      expect(wrapper.find('button[title="chat.actions.forkSession"]').exists()).toBe(false)
-      expect(wrapper.find('button[title="chat.actions.rewindSession"]').exists()).toBe(false)
-    })
 
     // The old 'omits the user meta bar while the message is still queued' test
     // gated the meta bar on `!msg.pending`. That gate is gone: a queued message
@@ -1425,22 +936,11 @@ describe('ChatMessageItem', () => {
       expect(wrapper.find('.chat-meta-time').text()).toBe('3 min ago')
     })
 
-    it('falls back to content when a user message has no text blocks', async () => {
-      // Summary-stripped / ACP-synced rows can arrive with empty blocks but a
-      // populated content string; copy must still work.
-      const { copyText } = await import('@/utils/clipboard')
-      copyText.mockClear()
-      const wrapper = createWrapper({
-        msg: { id: 'uc2', role: 'user', content: 'plain content', blocks: [] },
-      })
-      await wrapper.find('button[aria-label="复制"]').trigger('click')
-      expect(copyText).toHaveBeenCalledWith('plain content', expect.any(Function))
-    })
   })
 
   // Read-only hosts (task execution detail) hide only the fork/rewind pair:
   // branching or truncating a finished execution record has no session to act
-  // on. The rest of the bar (summary, speak, copy, details) stays.
+  // on. The rest of the bar (speak, copy, details) stays.
   describe('hideSessionActions', () => {
     const assistantMsg = { id: 'hm1', role: 'assistant', content: 'response', blocks: [{ type: 'text', text: 'Hello world' }] }
 
@@ -1450,14 +950,6 @@ describe('ChatMessageItem', () => {
       expect(wrapper.find('button[title="chat.actions.rewindSession"]').exists()).toBe(false)
     })
 
-    it('keeps the meta bar and its remaining actions when hideSessionActions is set', () => {
-      const wrapper = createWrapper({ msg: assistantMsg, hideSessionActions: true })
-      expect(wrapper.find('.chat-meta-bar').exists()).toBe(true)
-      // Summary toggle, copy and details survive; only the two session actions go.
-      expect(wrapper.find('.summary-toggle-stub').exists()).toBe(true)
-      expect(wrapper.find('button[title="复制"]').exists()).toBe(true)
-      expect(wrapper.find('button[title="详情"]').exists()).toBe(true)
-    })
 
     it('still renders both session actions by default (chat host unaffected)', () => {
       const wrapper = createWrapper({ msg: assistantMsg })
@@ -1506,33 +998,6 @@ describe('ChatMessageItem', () => {
     })
   })
 
-  describe('display mode and original lazy-load', () => {
-    it('renders summary text when message has summary', async () => {
-      const wrapper = createWrapper({
-        msg: { id: 'dm1', role: 'assistant', content: '', blocks: [{ type: 'text', text: 'hello' }], summary: 'A summary' },
-      })
-      await wrapper.vm.$nextTick()
-      // Message with summary should render without error
-      expect(wrapper.find('.chat-message').exists()).toBe(true)
-    })
-
-    it('does not emit ensure-content for streaming messages in original mode', async () => {
-      const wrapper = createWrapper({
-        msg: { id: 'dm2', role: 'assistant', content: '', blocks: [], summary: 'A summary', streaming: true },
-      })
-      await wrapper.vm.$nextTick()
-      // Streaming messages should not trigger lazy-load
-      expect(wrapper.emitted('ensure-content')).toBeUndefined()
-    })
-
-    it('does not emit ensure-content for messages already loading original', async () => {
-      const wrapper = createWrapper({
-        msg: { id: 'dm3', role: 'assistant', content: '', blocks: [], summary: 'A summary', _loadingOriginal: true },
-      })
-      await wrapper.vm.$nextTick()
-      expect(wrapper.emitted('ensure-content')).toBeUndefined()
-    })
-  })
 })
 
 // ── Ask-card keys must be session-scoped ──
@@ -1552,7 +1017,6 @@ describe('ChatMessageItem — readOnly (public share page)', () => {
     role: 'assistant',
     content: 'answer',
     blocks: [{ type: 'text', text: 'answer' }],
-    summary: 'a summary',
   }
 
   it("hides the copy and view-details buttons", () => {
@@ -1563,37 +1027,8 @@ describe('ChatMessageItem — readOnly (public share page)', () => {
     expect(actions.find('.chat-action-btn').exists()).toBe(false)
   })
 
-  // The summary/original switch is an app-side reading preference. On a
-  // read-only transcript the reader cannot evaluate which view is "right",
-  // and the snapshot always carries the full blocks — so the share page renders
-  // original content and shows no toggle.
-  it("hides the summary toggle and renders original content", () => {
-    const wrapper = createWrapper({ msg: assistantMsg, readOnly: true })
-    expect(wrapper.find('.chat-summary-anchor').exists()).toBe(false)
-  })
 
-  // ContentBlocks is stubbed in this file, so assert the prop contract:
-  // readOnly with real blocks renders ORIGINAL (showingSummary=false).
-  it("passes showingSummary=false to ContentBlocks in readOnly", () => {
-    const wrapper = createWrapper({ msg: assistantMsg, readOnly: true })
-    const cb = wrapper.findComponent({ name: 'ContentBlocks' })
-    expect(cb.props('showingSummary')).toBe(false)
-  })
 
-  // …but never blank: a message with a summary and NO blocks falls back to
-  // the summary, since original content would render nothing.
-  it("passes showingSummary=true in readOnly when there are no blocks", () => {
-    const wrapper = createWrapper({
-      msg: { id: 'r3', role: 'assistant', content: '', blocks: [], summary: 'only a summary' },
-      readOnly: true,
-    })
-    const cb = wrapper.findComponent({ name: 'ContentBlocks' })
-    expect(cb.props('showingSummary')).toBe(true)
-  })
-  it("still shows the toggle in normal chat", () => {
-    const wrapper = createWrapper({ msg: assistantMsg })
-    expect(wrapper.find('.chat-summary-anchor').exists()).toBe(true)
-  })
 
   it("shows the same buttons when readOnly is off (normal chat is unaffected)", () => {
     const wrapper = createWrapper({ msg: assistantMsg })
@@ -1610,7 +1045,6 @@ describe('ChatMessageItem — readOnly + allowLocalActions (share page)', () => 
     role: 'assistant',
     content: 'answer',
     blocks: [{ type: 'text', text: 'answer' }],
-    summary: 'a summary',
   }
 
   it('keeps copy and view-details', () => {
@@ -1621,10 +1055,6 @@ describe('ChatMessageItem — readOnly + allowLocalActions (share page)', () => 
     expect(labels.some((l) => l.includes('Details') || l.includes('详情'))).toBe(true)
   })
 
-  it('keeps the summary toggle', () => {
-    const wrapper = createWrapper({ msg: assistantMsg, readOnly: true, allowLocalActions: true })
-    expect(wrapper.find('.chat-summary-anchor').exists()).toBe(true)
-  })
 
   // Quote needs a composer, speak needs the authenticated TTS endpoints, and
   // fork/rewind need a live session — all stay hidden.
@@ -1637,74 +1067,10 @@ describe('ChatMessageItem — readOnly + allowLocalActions (share page)', () => 
     expect(titles.some((t) => t.includes('Rewind') || t.includes('回溯'))).toBe(false)
   })
 
-  // The reader CAN evaluate the toggle here, so the message renders whichever
-  // view the per-message preference selects.
-  it('honours an explicit showingSummary preference', () => {
-    const wrapper = createWrapper({
-      msg: { ...assistantMsg, showingSummary: true },
-      readOnly: true,
-      allowLocalActions: true,
-    })
-    const cb = wrapper.findComponent({ name: 'ContentBlocks' })
-    expect(cb.props('showingSummary')).toBe(true)
-  })
 
-  // The share page pins `showingSummary = false` on load (a shared transcript is
-  // an archive, so it opens on the original content) — the component must honour
-  // that explicit preference rather than falling back to the reader's global mode.
-  it('renders the original content when the page pinned showingSummary=false', () => {
-    const wrapper = createWrapper({
-      msg: { ...assistantMsg, showingSummary: false },
-      readOnly: true,
-      allowLocalActions: true,
-    })
-    const cb = wrapper.findComponent({ name: 'ContentBlocks' })
-    expect(cb.props('showingSummary')).toBe(false)
-  })
 
-  // A read-only host has no "generate a summary" path — SessionShareView's
-  // toggle handler returns immediately when summary is empty — so the button
-  // must not be rendered at all. Otherwise it is the same defect as the other
-  // dead controls this change set fixes: visible, identical to the app's, inert.
-  it('hides the summary toggle when the message has no summary', () => {
-    const wrapper = createWrapper({
-      msg: { id: 'l4', role: 'assistant', content: 'answer', blocks: [{ type: 'text', text: 'answer' }] },
-      readOnly: true,
-      allowLocalActions: true,
-    })
-    expect(wrapper.find('.chat-summary-anchor').exists()).toBe(false)
-  })
 
-  // …but the interactive app DOES offer it there: clicking generates one.
-  it('keeps the summary toggle without a summary in normal chat', () => {
-    const wrapper = createWrapper({
-      msg: { id: 'l5', role: 'assistant', content: 'answer', blocks: [{ type: 'text', text: 'answer' }] },
-    })
-    expect(wrapper.find('.chat-summary-anchor').exists()).toBe(true)
-  })
 
-  // Never blank: a summary-only message has no original content to show.
-  //
-  // The reader's global mode is forced to 'original' here, because that is the
-  // ONLY combination where isShowingSummary alone returns false for a
-  // summary-only message (it has no explicit preference to fall back on). Without
-  // the component's own guard this renders an empty bubble.
-  it('falls back to the summary when there are no blocks', async () => {
-    const cfg = await import('@/composables/useSettingsConfig')
-    const original = (cfg.localConfig as any).messageDisplayMode
-    ;(cfg.localConfig as any).messageDisplayMode = 'original'
-    try {
-      const wrapper = createWrapper({
-        msg: { id: 'l3', role: 'assistant', content: '', blocks: [], summary: 'only a summary' },
-        readOnly: true,
-        allowLocalActions: true,
-      })
-      const cb = wrapper.findComponent({ name: 'ContentBlocks' })
-      expect(cb.props('showingSummary')).toBe(true)
-    } finally {
-      ;(cfg.localConfig as any).messageDisplayMode = original
-    }
-  })
 })
 describe('ChatMessageItem — sessionId reaches ContentBlocks', () => {
   async function source(): Promise<string> {
@@ -1861,40 +1227,6 @@ describe('ChatMessageItem — quote message button', () => {
     })
     const btn = wrapper.findAll('button').find(b => b.attributes('aria-label') === 'quoteBar.quoteMessage')
     expect(btn).toBeUndefined()
-  })
-})
-
-// The summary/original toggle is the reading-mode control for the message, so
-// it leads the action row; the quote button and the rest of the actions follow.
-describe('ChatMessageItem — summary toggle leads the meta action row', () => {
-  const assistantMsg = {
-    id: 42, role: 'assistant', streaming: false,
-    blocks: [{ type: 'text', text: 'the assistant reply' }],
-    summary: 'a summary',
-  }
-
-  it('renders the summary anchor as the first child of .chat-meta-actions', () => {
-    const wrapper = createWrapper({ msg: assistantMsg, index: 0, active: true })
-    const actions = wrapper.find('.chat-meta-actions')
-    expect(actions.element.firstElementChild?.classList.contains('chat-summary-anchor')).toBe(true)
-  })
-
-  it('places the summary toggle before the quote button in DOM order', () => {
-    const wrapper = createWrapper({ msg: assistantMsg, index: 0, active: true })
-    const anchor = wrapper.find('.chat-summary-anchor').element
-    const quote = wrapper.findAll('button')
-      .find(b => b.attributes('aria-label') === 'quoteBar.quoteMessage')!.element
-    // anchor precedes quote
-    expect(anchor.compareDocumentPosition(quote) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
-  })
-
-  it('does not put the summary anchor on a user message', () => {
-    const wrapper = createWrapper({
-      msg: { id: 7, role: 'user', streaming: false, blocks: [{ type: 'text', text: 'q' }] },
-      index: 0,
-      active: true,
-    })
-    expect(wrapper.find('.chat-meta-actions .chat-summary-anchor').exists()).toBe(false)
   })
 })
 

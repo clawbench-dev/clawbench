@@ -1,135 +1,6 @@
 <template>
   <div class="content-blocks" :class="{ 'content-blocks-nested': nested }" ref="contentRootRef">
-    <!-- Summary mode: render summary as a single text block.
-         Using v-show for summary to avoid Vue Fragment patching issues when
-         switching between v-if/v-else branches with nested template v-for.
-         Previously, v-if/v-else with template wrappers caused the v-else
-         branch to render as an empty comment node because Vue 3's patch
-         algorithm fails to correctly transition between different Fragment
-         structures (summary div vs blocks template v-for). -->
-    <div v-if="!nested" v-show="showingSummary && summary">
-      <!-- 摘要正文也要走 RichTextBlock：默认的「混合」模式下除最后一条回复外
-           都显示摘要，而摘要里的 markdown 表格和原文是同一份 HTML。裸 v-html
-           会让这些表格停在旧表头（没有「简单表 / 数据表」切换）。 -->
-      <RichTextBlock :html="renderTextBlock(summary || '', msgId, 0, false)" />
-    </div>
-    <!-- Summary mode: render structured cards (tools / tasks / ask-questions)
-         directly from summaryCards — NOT by traversing blocks (which may be empty in
-         summary-first loading). -->
-    <template v-if="!nested && showingSummary && summary">
-      <!-- Warning/error banners from summaryCards.warnings — the summary view
-           renders with stripped content blocks ({"blocks":[]}), so warning/error
-           banners are carried here to stay visible (mirrors file-changes cards). -->
-      <template v-for="(w, wi) in summaryWarnings" :key="'sum-warn-' + wi">
-        <!-- Error block -->
-        <div v-if="w.type === 'error'" class="chat-error-card">
-          <AlertTriangle :size="14" class="error-icon" />
-          <span class="error-text">{{ getWarningText(w) }}</span>
-          <span v-if="errorSourceLabel(w)" class="error-source-chip" :class="'src-' + (w.error_source || '')">{{ errorSourceLabel(w) }}</span>
-          <LoginCommandButton v-if="w.login_cmd" :command="w.login_cmd" />
-          <LoginQRButton v-if="w.login_qr && w.backend && !readOnly" :backend="w.backend" />
-          <!-- 只读宿主（公开会话分享页 / btw 抽屉）不绑定 reset-session，渲染出来就是个死按钮 -->
-          <button v-else-if="isResetableReason(w.reason) && !isGroupSession && !readOnly" class="warning-reset-btn" @click.stop="$emit('reset-session', { reason: w.reason })">
-            {{ t('chat.contentBlocks.resetSession') }}
-          </button>
-        </div>
-        <!-- Warning block: severe (disconnect/timeout/restart) renders as error-level red -->
-        <div v-else-if="w.type === 'warning' && isSevereWarning(w)" class="chat-error-card">
-          <AlertTriangle :size="14" class="error-icon" />
-          <span class="error-text">{{ getWarningText(w) }}</span>
-          <span v-if="errorSourceLabel(w)" class="error-source-chip" :class="'src-' + (w.error_source || '')">{{ errorSourceLabel(w) }}</span>
-          <LoginCommandButton v-if="w.login_cmd" :command="w.login_cmd" />
-          <LoginQRButton v-if="w.login_qr && w.backend && !readOnly" :backend="w.backend" />
-          <!-- 只读宿主（公开会话分享页 / btw 抽屉）不绑定 reset-session，渲染出来就是个死按钮 -->
-          <button v-else-if="isResetableReason(w.reason) && !isGroupSession && !readOnly" class="warning-reset-btn" @click.stop="$emit('reset-session', { reason: w.reason })">
-            {{ t('chat.contentBlocks.resetSession') }}
-          </button>
-        </div>
-        <!-- Warning block: normal (parse errors, stderr) renders as amber -->
-        <div v-else-if="w.type === 'warning'" class="chat-warning-card">
-          <AlertCircle :size="14" class="warning-icon" />
-          <span class="warning-text">{{ getWarningText(w) }}</span>
-          <span v-if="errorSourceLabel(w)" class="error-source-chip" :class="'src-' + (w.error_source || '')">{{ errorSourceLabel(w) }}</span>
-          <!-- 继续 = 往会话里发一条消息；只读宿主（分享页）没有 send-message 监听者 -->
-          <button v-if="w.reason === 'restart' && !readOnly" class="warning-continue-btn" @click.stop="$emit('send-message', t('chat.contentBlocks.continue'))">
-            {{ t('chat.contentBlocks.continue') }}
-          </button>
-          <LoginCommandButton v-if="w.login_cmd" :command="w.login_cmd" />
-          <LoginQRButton v-if="w.login_qr && w.backend && !readOnly" :backend="w.backend" />
-          <!-- 只读宿主（公开会话分享页 / btw 抽屉）不绑定 reset-session，渲染出来就是个死按钮 -->
-          <button v-else-if="isResetableReason(w.reason) && !isGroupSession && !readOnly" class="warning-reset-btn" @click.stop="$emit('reset-session', { reason: w.reason })">
-            {{ t('chat.contentBlocks.resetSession') }}
-          </button>
-        </div>
-      </template>
-      <!-- Tool cards from summaryCards.tools (AskUserQuestion only —
-           PermissionApproval is filtered out upstream in summaryTools) -->
-      <template v-for="(tool, ti) in summaryTools" :key="'sum-tool-' + ti">
-        <!-- Ask tool absorbed into the merged summary ask card below (only when it
-             actually contributed questions; a malformed ask tool keeps its own card).
-             A live elicitation never contributes to the merged card (see
-             summaryAskSources), so absorbing it would hide it entirely. -->
-        <template v-if="isAskQuestion(tool.name || '') && !tool.input?.elicitationId && shouldMergeSummaryAskCards && extractAskQuestions(tool.input).length > 0"></template>
-        <!-- Answerable interactive tool: unified card
-             (header strip + body in one box). -->
-        <div v-else-if="shouldAutoExpandTool(tool.name || '') && isUnifiedCardTool(tool.name)" class="tool-detail chat-inline-card" :class="!tool.done ? 'is-pending' : ''" :data-tool-name="tool.name" :data-category="getToolIcon(tool.name).category" @click="handleToolDetailClick" @input="handleToolDetailInput" @keydown="handleToolDetailKeydown">
-          <div class="chat-card-strip" @click.stop="handleSummaryToolClick(tool, ti)">
-            <component :is="getToolIcon(tool.name).icon" :size="12" class="tool-icon" />
-            <span class="tool-name">{{ unifiedCardTitle(tool.name, tool.input, tool.display_name) }}</span>
-            <span v-if="toolCallSummary(tool)" class="tool-summary">{{ toolCallSummary(tool) }}</span>
-            <!-- Pending spinner: only meaningful when the tool is actually answerable. -->
-            <LoadingIndicator v-if="showAskPending(tool)" class="tool-spinner" size="sm" inline />
-            <!-- Done: green check -->
-            <CheckCircle2 v-else :size="14" color="#22c55e" class="tool-check" />
-          </div>
-          <div class="chat-card-body">
-            <div v-html="formatToolInput(tool.input || {}, tool.name, { done: tool.done, status: tool.status, output: tool.output, askKey: askKeyForSummaryTool(tool) })"></div>
-          </div>
-        </div>
-        <template v-else>
-          <!-- All auto-expand tools render as unified cards above, so this
-               branch only sees click-to-open pills (opens the detail drawer). -->
-          <div class="chat-tool-call done" :data-category="getToolIcon(tool.name).category" @click.stop="handleSummaryToolClick(tool, ti)">
-            <component :is="getToolIcon(tool.name).icon" :size="12" class="tool-icon" />
-            <span class="tool-name">{{ toolDisplayName(tool.name, tool.input, tool.display_name) }}</span>
-            <span v-if="toolCallSummary(tool)" class="tool-summary">{{ toolCallSummary(tool) }}</span>
-            <XCircle v-if="tool.status === 'error'" :size="14" color="#ef4444" class="tool-error-icon" />
-            <CircleSlash v-else-if="isToolInterrupted(tool)" :size="14" color="#f59e0b" class="tool-interrupted-icon" :title="t('chat.contentBlocks.toolInterrupted')" />
-            <CheckCircle2 v-else :size="14" color="#22c55e" class="tool-check" />
-          </div>
-        </template>
-      </template>
-      <!-- Task cards from summaryCards.taskIDs (task data fetched in real time) -->
-      <template v-for="tid in summaryTaskIDs" :key="'sum-task-' + tid">
-        <TaskChatCard
-          :task="summaryTaskData[tid]?.task"
-          :loading="!!summaryTaskData[tid]?.loading"
-          :deleted="!!summaryTaskData[tid]?.deleted"
-          :get-agent-backend="getAgentBackend"
-          :get-agent-name="getAgentName"
-          :get-agent-avatar="getAgentAvatar"
-          @select="$emit('task-card-click', tid)"
-        />
-      </template>
-      <!-- Ask-question card. Sources: summaryCards.askQuestions (<clawbench-ask-question>
-           cards, already aggregated into one array) and AskUserQuestion tool cards
-           whose input carries questions. When more than one source exists they are
-           merged into this single card so every question is answered with one submit. -->
-      <template v-if="summaryAskQuestions.length || shouldMergeSummaryAskCards">
-        <div class="tool-detail chat-inline-card done" data-category="ask" data-tool-name="AskUserQuestion" @click="handleToolDetailClick" @input="handleToolDetailInput" @keydown="handleToolDetailKeydown">
-          <div class="chat-card-strip" @click.stop="$emit('toggle-tool', 'summary-ask')">
-            <component :is="getToolIcon('AskUserQuestion').icon" :size="12" class="tool-icon" />
-            <span class="tool-name">{{ t('tool.askUser.name') }}</span>
-            <CheckCircle2 :size="14" color="#f59e0b" class="tool-warn" />
-          </div>
-          <div class="chat-card-body">
-            <div v-html="formatToolInput({ questions: mergedSummaryAskQuestions }, 'AskUserQuestion', { askKey: summaryAskKey })"></div>
-          </div>
-        </div>
-      </template>
-    </template>
     <!-- Original content mode -->
-    <template v-if="nested || !showingSummary || !summary">
     <template v-for="{ block, bi, kind, group, itemKey } in renderItems" :key="itemKey">
       <!-- Compact tool calls: one row replaces a whole run of tool pills.
            Clicking it unfolds the run in place — the member blocks then render
@@ -668,9 +539,8 @@
       <!-- 数字表换成 DataTable（和 CSV 预览同一个控件），其余 HTML 原样渲染 -->
       <RichTextBlock v-else-if="block.type === 'text'" :html="getBlockHtml(bi, block)" :streaming="streaming" />
     </template>
-    </template>
-    <!-- Loading dots while AI is still streaming (not when cancelled, and not when showing summary) -->
-    <div v-if="!nested && streaming && !cancelled && !(showingSummary && summary)" class="streaming-status">
+    <!-- Loading dots while AI is still streaming (not when cancelled) -->
+    <div v-if="!nested && streaming && !cancelled" class="streaming-status">
       <div class="placeholder-dots"><span></span><span></span><span></span></div>
       <span class="streaming-elapsed" role="timer">{{ elapsedLabel }}</span>
     </div>
@@ -701,7 +571,6 @@ import RollingText from '@/components/common/RollingText.vue'
 import { renderMarkdownHtml, renderMermaidInElement } from '@/composables/useMarkdownRenderer.ts'
 import { store } from '@/stores/app.ts'
 import { getShareToolCall } from '@/share/shareMode'
-import { apiGet } from '@/utils/api'
 import { appLog } from '@/utils/appLog'
 import { StreamFrameScheduler } from '@/utils/streamFrameScheduler'
 import { useThinkingContent } from '@/composables/useThinkingContent.ts'
@@ -1022,9 +891,6 @@ const props = defineProps({
   // A group-chat member's speech was stopped on purpose (distinct from a
   // cancelled turn). Only used when the tail block is folded into a run.
   stopped: { type: Boolean, default: false },
-  summary: { type: String as () => string | null, default: null },
-  summaryCards: { type: Object as () => Record<string, any> | null, default: null },
-  showingSummary: { type: Boolean, default: false },
   // Render functions
   renderTextBlock: { type: Function as any, required: true },
   formatToolInput: { type: Function as any, required: true },
@@ -1365,13 +1231,6 @@ function scheduledTaskKeys(bi: number) {
   return scheduledTaskKeysUtil(taskKeyIndex.value, bi)
 }
 
-// ── Summary-mode structured cards (rendered from summaryCards, no block traversal) ──
-// PermissionApproval is filtered out: it is an actionable-only card (its buttons
-// need the live session ID + tool call ID, which the read-only summary view does
-// not carry), so in summary mode it would only render dead buttons. Older
-// persisted summaries may still contain it, hence the defensive filter.
-const summaryTools = computed(() => (props.summaryCards?.tools || []).filter((t: any) => !isPermissionApproval(t?.name || '')))
-
 /**
  * TaskOutput / TaskStop summaries, borrowed from the Bash block of THIS message
  * that launched the same background task (issue #682). The lookup blocks carry
@@ -1391,52 +1250,6 @@ const summaryTools = computed(() => (props.summaryCards?.tools || []).filter((t:
  * change, not a render-side guess.
  */
 const backgroundTaskLabelByCallId = computed(() => backgroundTaskLabels(rootBlocksResolved.value))
-const summaryTaskIDs = computed(() => props.summaryCards?.taskIDs || [])
-const summaryAskQuestions = computed(() => props.summaryCards?.askQuestions || [])
-const summaryWarnings = computed(() => props.summaryCards?.warnings || [])
-
-// Summary mode has no content blocks, so its ask cards come from two places:
-// summaryCards.askQuestions (<clawbench-ask-question> cards) and summaryCards.tools
-// entries whose input carries a questions array (AskUserQuestion tool calls).
-// When a message has more than one such card, merge them into ONE card so the
-// user can answer every question with a single submit (mirrors block mode).
-//
-// A question present in BOTH sources is one card described twice: the backend
-// converts a text card into an AskUserQuestion tool block at Finalize, and a
-// summary written from the pre-conversion blocks keeps the text-card copy
-// alongside it. Both sources stay counted (that is what suppresses the separate
-// tool card in favour of the merged one), but the merged body lists each
-// question once — the tool block's copy wins, being the durable form.
-const summaryAskSources = computed<Array<Record<string, unknown>>>(() => {
-  const sources: Array<Record<string, unknown>> = []
-  if (summaryAskQuestions.value.length > 0) {
-    sources.push({ questions: summaryAskQuestions.value })
-  }
-  for (const tool of summaryTools.value) {
-    if (!isAskQuestion(tool?.name || '')) continue
-    // Same reason as answerableAskIndices: a live elicitation is answered by
-    // its own card, never by the merged one.
-    if (tool?.input?.elicitationId) continue
-    const questions = extractAskQuestions(tool.input)
-    if (questions.length > 0) sources.push({ questions })
-  }
-  return sources
-})
-const shouldMergeSummaryAskCards = computed(() => summaryAskSources.value.length > 1)
-const mergedSummaryAskQuestions = computed(() => {
-  const out: Array<Record<string, unknown>> = []
-  const seen = new Set<string>()
-  for (const src of summaryAskSources.value) {
-    for (const q of src.questions as Array<Record<string, unknown>>) {
-      const sig = askQuestionSignature(q)
-      if (seen.has(sig)) continue
-      seen.add(sig)
-      out.push(q)
-    }
-  }
-  return out
-})
-
 // ── Ask-card identity for the answer-state store ──
 //
 // The card body is rendered through `v-html`, so its selection / note /
@@ -1460,10 +1273,6 @@ function mergedAskKey(bi: number): string {
 function askKeyForTextBlock(bi: number): string {
   return askCardKey(props.sessionId, 'text', String(blockTaskKey(bi)))
 }
-function askKeyForSummaryTool(tool: any): string {
-  return askCardKey(props.sessionId, 'tool', String(tool?.id || tool?.name || 'unknown'))
-}
-const summaryAskKey = computed(() => askCardKey(props.sessionId, 'summary', String(props.msgId || 'summary')))
 
 // ── Sub-agent grouping (recursive) ──
 // Blocks carrying a `parent_tool_call_id` were produced by a sub-agent spawned
@@ -1873,90 +1682,6 @@ function forwardSubagentToolDetail(payload: any) {
 
 
 
-// Local map of scheduled-task data keyed by task id, fetched in real time when the
-// summary is visible with taskIDs. Unlike blockTasks (which scans text blocks), summary
-// mode has empty blocks, so we fetch directly from the /api/tasks list API.
-const summaryTaskData: Record<string, any> = reactive({})
-
-async function fetchSummaryTaskData() {
-  const ids = summaryTaskIDs.value
-  if (!ids || ids.length === 0) return
-  const pending = ids.filter((id: string) => !summaryTaskData[id]?.task && !summaryTaskData[id]?.loading && !summaryTaskData[id]?.deleted)
-  if (pending.length === 0) return
-  for (const id of pending) {
-    summaryTaskData[id] = { taskId: id, task: null, loading: true, deleted: false }
-  }
-  try {
-    const data: any = await apiGet('/api/tasks')
-    const taskMap = new Map((data.tasks || []).map((t: any) => [t.id, t]))
-    for (const id of pending) {
-      const entry = summaryTaskData[id]
-      entry.loading = false
-      const task = taskMap.get(id)
-      if (task) entry.task = task
-      else entry.deleted = true
-    }
-  } catch (error) {
-    appLog.e(TAG, '[ContentBlocks] fetchSummaryTaskData failed', error)
-    for (const id of pending) summaryTaskData[id].loading = false
-  }
-}
-
-watch(summaryTaskIDs, fetchSummaryTaskData, { immediate: true })
-
-// Keep summary task cards in sync with store.state.tasks (global polling) so status
-// changes refresh in real time. Deletion is owned by fetchSummaryTaskData (which uses
-// the authoritative /api/tasks list); the store watch only syncs status. It must NOT
-// mark tasks deleted when the store list is empty — an empty list can be an app reset
-// or a not-yet-populated store, not an actual deletion.
-watch(
-  () => store.state.tasks,
-  (tasks: any[]) => {
-    const ids = summaryTaskIDs.value
-    if (!ids || ids.length === 0) return
-    const taskMap = new Map((tasks || []).map((t: any) => [t.id, t]))
-    for (const id of ids) {
-      const entry = summaryTaskData[id]
-      if (!entry || entry.deleted) continue
-      const updated = taskMap.get(id)
-      if (updated) {
-        entry.task = updated
-        entry.loading = false
-      }
-    }
-  },
-  { deep: true },
-)
-
-function handleSummaryToolClick(tool: any, ti: number) {
-  const name = tool.name || ''
-  if (shouldAutoExpandTool(name)) {
-    emit('toggle-tool', `summary-tool-${ti}`)
-    return
-  }
-  emit('show-tool-detail', {
-    name,
-    input: tool.input,
-    output: tool.output,
-    // The card's own verdict, not a blanket "success": the drawer paints its
-    // header from this before the detail fetch lands.
-    status: tool.status || '',
-    done: true,
-    display_name: tool.display_name,
-    tool_id: tool.id,
-    // Same reason as handleToolClick: the summary card's payload must carry the
-    // elapsed time itself, not rely on a watcher that only some hosts install.
-    duration_ms: tool.duration_ms,
-    msgId: props.msgId,
-    // Deliberately NO blockIdx: `ti` indexes summaryCards.tools, not the
-    // message's blocks, so handing it over made the drawer's live-block watcher
-    // read whatever block happened to sit at that position and copy ITS
-    // done/status/duration onto this tool. A summary card has no live block by
-    // definition (it is built after the turn ended), so the watcher must stay
-    // inert here.
-  })
-}
-
 /** Generate a stable key for a block, used for v-for :key and animation state.
  *  tool_use: block.id (unique tool call ID from backend)
  *  thinking: block.think_id (the identity the backend mints when the block
@@ -2041,9 +1766,6 @@ function isFoldableThinking(block: any): boolean {
 const toolGroups = computed(() => {
   if (props.disableToolGroups) return { groups: [], byIndex: new Map<number, ToolCallGroup>() }
   if (!localConfig.compactToolCalls) return { groups: [], byIndex: new Map<number, ToolCallGroup>() }
-  if (props.showingSummary && props.summary && !props.nested) {
-    return { groups: [], byIndex: new Map<number, ToolCallGroup>() }
-  }
   return buildToolCallGroups(props.blocks, {
     isTool: isFoldableTool,
     isThinking: isFoldableThinking,

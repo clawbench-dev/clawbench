@@ -96,35 +96,6 @@ func TestSharePublic_SessionPayloadOverridesNoStore(t *testing.T) {
 	assert.Equal(t, "private, no-cache, max-age=0", w.Header().Get("Cache-Control"))
 }
 
-// A summary that lands after the share was created changes the assembled body,
-// so the ETag must change with it. This is the case a cheap SQL fingerprint
-// would miss (summaries are written asynchronously, with second-granularity
-// timestamps).
-func TestSharePublic_SessionPayloadETagTracksLateSummary(t *testing.T) {
-	env, teardown := setupTestEnv(t)
-	defer teardown()
-
-	sessionID, ids := seedShareSession(t, env, "sess-1")
-	token := createSessionShareViaAPI(t, env, sessionID, ids)
-
-	before := callHandler(ServeSharePublic, newRequest(t, http.MethodGet, "/api/share/"+token+"/session", nil))
-	assertOK(t, before)
-
-	_, err := env.DB().Exec(
-		`INSERT INTO summaries (target_type, target_id, summary) VALUES ('chat_message', ?, 'a late summary')`,
-		ids[1],
-	)
-	require.NoError(t, err)
-
-	req := newRequest(t, http.MethodGet, "/api/share/"+token+"/session", nil)
-	req.Header.Set("If-None-Match", before.Header().Get("ETag"))
-	after := callHandler(ServeSharePublic, req)
-
-	assertOK(t, after)
-	assert.NotEqual(t, before.Header().Get("ETag"), after.Header().Get("ETag"))
-	assert.Contains(t, after.Body.String(), "a late summary")
-}
-
 // Revocation must beat the conditional request: a caller holding a valid ETag
 // still gets 404 once the link is gone.
 func TestSharePublic_RevokedTokenBeatsConditionalRequest(t *testing.T) {

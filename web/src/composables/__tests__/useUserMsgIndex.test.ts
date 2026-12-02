@@ -236,12 +236,12 @@ describe('useUserMsgIndex — formatIndexLabel', () => {
     expect(vm.formatIndexLabel({ role: 'user', content: '', files: ['file.ts'] })).toBe('[附件]')
   })
 
-  it('formats an assistant message from its summary', () => {
+  it('formats an assistant message from its preview', () => {
     const { vm } = createComposable()
-    expect(vm.formatIndexLabel({ role: 'assistant', summary: 'the summary' })).toBe('the summary')
+    expect(vm.formatIndexLabel({ role: 'assistant', preview: 'the preview' })).toBe('the preview')
   })
 
-  it('falls back to the assistant reply content when there is no summary', () => {
+  it('falls back to the assistant reply content when there is no preview', () => {
     const { vm } = createComposable()
     expect(vm.formatIndexLabel({ role: 'assistant', content: 'the reply' })).toBe('the reply')
   })

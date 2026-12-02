@@ -163,11 +163,6 @@ func (s *Scheduler) runTaskTurns(ctx context.Context, spec taskTurnSpec) {
 	// the execution row stays "running" across attempts: marking it failed
 	// mid-retry would count the run as finished in the unread query and push a
 	// notification for a task that is still going.
-	// finalRunResult carries the last attempt's finalized result out of the
-	// loop so the post-completion summarization below still has the assistant
-	// message id and blocks (it used to read the single turn's result).
-	var finalRunResult RunResult
-
 	attempt := 0
 	for {
 		attempt++
@@ -243,7 +238,6 @@ func (s *Scheduler) runTaskTurns(ctx context.Context, spec taskTurnSpec) {
 		// The attempt is over. Persist what it produced, then classify the
 		// outcome to decide whether to resume.
 		abnormal := settleTaskAttempt(at, task.ID, sessionID, executor, eventCh)
-		finalRunResult = at.runResult
 		at.release()
 
 		// Clean finish — fall through to the completion bookkeeping below.
@@ -330,14 +324,4 @@ func (s *Scheduler) runTaskTurns(ctx context.Context, spec taskTurnSpec) {
 		slog.String("session_id", sessionID),
 		slog.String("status", newStatus),
 	)
-
-	// Generate summary asynchronously — use the shared summarizeMessage so that
-	// tasks follow the exact same strategy as interactive chat
-	// (respecting chatSummaryMode, AI with simple fallback). Keyed by the
-	// assistant message ID (runResult.MsgID), same as interactive chat sessions.
-	// This unifies the summary storage model so ContinueFromExecution no longer
-	// needs to convert between target_types.
-	if finalRunResult.MsgID > 0 {
-		_ = summarizeMessage(finalRunResult.MsgID, finalRunResult.Blocks, task.ProjectPath, sessionID)
-	}
 }

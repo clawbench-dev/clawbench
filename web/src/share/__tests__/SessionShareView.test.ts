@@ -16,8 +16,8 @@ vi.mock('@/components/common/LoadingIndicator.vue', () => ({
 }))
 
 // ChatMessageItem is stubbed with a template that exercises the two injected
-// dependencies SessionShareView must provide (chatRender + autoSpeech), plus the
-// summary toggle path. It deliberately does NOT reimplement the component.
+// dependencies SessionShareView must provide (chatRender + autoSpeech). It
+// deliberately does NOT reimplement the component.
 vi.mock('@/components/chat/ChatMessageItem.vue', () => ({
   default: {
     name: 'ChatMessageItem',
@@ -27,9 +27,9 @@ vi.mock('@/components/chat/ChatMessageItem.vue', () => ({
       'hideSessionActions', 'readOnly', 'allowLocalActions', 'isGroupSession',
     ],
     inject: ['chatRender', 'autoSpeech', 'chatSession'],
-    emits: ['toggle-tool', 'show-tool-detail', 'show-metadata', 'toggle-summary'],
+    emits: ['toggle-tool', 'show-tool-detail', 'show-metadata'],
     template: `
-      <div class="chat-message-stub" :data-msg-id="msg.id" :data-msg-key="msg.id ? 'db-' + msg.id : null" :data-role="msg.role" :data-read-only="readOnly" :data-allow-local-actions="allowLocalActions" :data-is-group-session="isGroupSession" :data-showing-summary="msg.showingSummary">
+      <div class="chat-message-stub" :data-msg-id="msg.id" :data-msg-key="msg.id ? 'db-' + msg.id : null" :data-role="msg.role" :data-read-only="readOnly" :data-allow-local-actions="allowLocalActions" :data-is-group-session="isGroupSession">
         <span class="block-count">{{ (msg.blocks || []).length }}</span>
         <span class="thinking-text">{{ (msg.blocks || []).filter(b => b.type === 'thinking').map(b => b.text).join('|') }}</span>
         <span class="tool-output">{{ (msg.blocks || []).filter(b => b.type === 'tool_use').map(b => b.output).join('|') }}</span>
@@ -38,7 +38,6 @@ vi.mock('@/components/chat/ChatMessageItem.vue', () => ({
         <span class="auto-speech-active">{{ autoSpeech.isActive(1) }}</span>
         <span class="agent-backend">{{ chatSession.getAgentBackend() }}</span>
         <span class="agent-avatar">[{{ chatSession.getAgentAvatar() }}]</span>
-        <button class="emit-toggle-summary" type="button" @click="$emit('toggle-summary', msg.id)">summary</button>
         <button class="emit-show-metadata" type="button" @click="$emit('show-metadata', msg)">meta</button>
         <button class="emit-toggle-tool" type="button" @click="$emit('toggle-tool', 'tool-key-1')">tool</button>
         <button class="emit-show-tool-detail" type="button" @click="$emit('show-tool-detail', { key: 'tool-key-1' })">tool detail</button>
@@ -193,8 +192,7 @@ function makePayload() {
           ],
           metadata: { model: 'claude-sonnet-4', wallMs: 1234 },
         }),
-        summary: 'A short summary.',
-        summaryCards: { tools: [{ name: 'Read', id: 'toolu_1' }] },
+        preview: 'A short summary.',
         createdAt: '2026-09-22T09:01:00Z',
       },
     ],
@@ -531,7 +529,7 @@ describe('SessionShareView', () => {
   //   readOnly         — suppresses everything that needs auth or a live session
   //                      (quote, speak, fork, rewind) and the tool POST actions.
   //   allowLocalActions — re-enables the local-only bar (copy, details, the
-  //                      summary/original toggle) that plain readOnly hides.
+  //                      local actions) that plain readOnly hides.
   // Asserting both is what makes this a real guard: a missing
   // allowLocalActions would leave the share page with no buttons at all.
   it('passes readOnly and allowLocalActions down to every message', async () => {
@@ -671,29 +669,6 @@ describe('SessionShareView', () => {
     })
   })
 
-  // A shared transcript OPENS ON THE SUMMARY. That is what the author chose to
-  // publish, and it is what a reader of someone else's thread can digest — the
-  // original content of a long agent turn is hundreds of tool calls.
-  //
-  // Pinned per message (showingSummary=true) rather than delegated to the
-  // global messageDisplayMode, because that setting lives in localStorage: an
-  // anonymous reader has never set it, so it falls back to 'mixed' — and 'mixed'
-  // renders the LAST assistant reply as full original text, i.e. the one message
-  // that dominates a two-message share.
-  it('pins every summarized message to the summary view on load', async () => {
-    const wrapper = await mountView()
-    const assistant = wrapper.findAll('.chat-message-stub')[1]
-    expect(assistant.attributes('data-showing-summary')).toBe('true')
-  })
-
-  // …and the toggle still works: clicking it flips the per-message preference.
-  it('toggles a message to the original view on request', async () => {
-    const wrapper = await mountView()
-    const assistant = wrapper.findAll('.chat-message-stub')[1]
-    await assistant.find('.emit-toggle-summary').trigger('click')
-    expect(wrapper.findAll('.chat-message-stub')[1].attributes('data-showing-summary')).toBe('false')
-  })
-
   it('provides the injected dependencies the render chain requires', async () => {
     const wrapper = await mountView()
     const assistant = wrapper.findAll('.chat-message-stub')[1]
@@ -830,7 +805,7 @@ describe('SessionShareView', () => {
       const wrapper = await mountView()
       const rows = wrapper.findAll('.share-toc .msg-item')
       expect(rows[0].find('.msg-text').text()).toContain('please fix it')
-      // The assistant row uses its stored summary when one exists.
+      // The assistant row uses its derived preview.
       expect(rows[1].find('.msg-text').text()).toContain('A short summary.')
     })
 
@@ -1042,7 +1017,7 @@ describe('SessionShareView', () => {
   // property is that it is NOT the parsed/mutated state: parseMessages assigns
   // `blocks`/`metadata` onto the payload's own message objects, so exporting
   // the live payload would duplicate every message's content (original JSON
-  // string + derived blocks) and leak the viewer's summary-toggle state.
+  // string + derived blocks).
   describe('snapshot JSON export', () => {
     it('downloads the payload verbatim, without the parsed blocks', async () => {
       const wrapper = await mountView()
@@ -1065,25 +1040,9 @@ describe('SessionShareView', () => {
       const assistant = exported.messages.find((m: { role: string }) => m.role === 'assistant')
       expect(assistant.blocks).toBeUndefined()
       expect(assistant.metadata).toBeUndefined()
-      expect(assistant.showingSummary).toBeUndefined()
       // …but keeps the original content string the API sent.
       expect(typeof assistant.content).toBe('string')
       expect(JSON.parse(assistant.content).blocks).toHaveLength(3)
-    })
-
-    it('exports the same snapshot regardless of summary toggling', async () => {
-      const wrapper = await mountView()
-      // Toggle a message between summary and original — this writes
-      // showingSummary onto the live (mutated) message object.
-      const vm = wrapper.vm as unknown as { onToggleSummary: (id: number) => void }
-      vm.onToggleSummary(12)
-      await nextTick()
-
-      await wrapper.find('.session-share-export').trigger('click')
-      const [content] = downloadBlobMock.mock.calls[0] as [string]
-      const exported = JSON.parse(content)
-      const assistant = exported.messages.find((m: { role: string }) => m.role === 'assistant')
-      expect(assistant.showingSummary).toBeUndefined()
     })
 
     it('sanitizes the filename derived from the session title', async () => {
@@ -1177,57 +1136,10 @@ describe('SessionShareView', () => {
 
   // ── Child event forwarding ──
   //
-  // ChatMessageItem owns the affordances (summary toggle, metadata modal, tool
-  // detail); the share host must forward each to its own handler. A dropped
-  // event silently disables the control on the share page.
+  // ChatMessageItem owns the affordances (metadata modal, tool detail); the
+  // share host must forward each to its own handler. A dropped event silently
+  // disables the control on the share page.
   describe('child event forwarding', () => {
-    it('forwards toggle-summary from the child to the message state', async () => {
-      const wrapper = await mountView()
-      const vm = wrapper.vm as unknown as {
-        messages: Array<{ id: number; showingSummary?: boolean }>
-      }
-      const assistant = vm.messages.find((m) => m.id === 12)
-      const before = assistant!.showingSummary
-      // Click the child's emit button — this must reach onToggleSummary, whose
-      // observable effect is the flipped flag (script-setup functions are not
-      // exposed on the vm, so assert the effect rather than a spy).
-      await wrapper.findAll('.emit-toggle-summary')[1].trigger('click')
-      expect(assistant!.showingSummary).not.toBe(before)
-    })
-
-    it('toggling summary flips showingSummary on the message', async () => {
-      const wrapper = await mountView()
-      const vm = wrapper.vm as unknown as {
-        onToggleSummary: (id: number) => void
-        messages: Array<{ id: number; showingSummary?: boolean }>
-      }
-      const assistant = vm.messages.find((m) => m.id === 12)
-      expect(assistant).toBeTruthy()
-      const before = assistant!.showingSummary
-      vm.onToggleSummary(12)
-      await nextTick()
-      expect(assistant!.showingSummary).not.toBe(before)
-    })
-
-    it('toggle-summary is a no-op for a message with no summary', async () => {
-      const wrapper = await mountView()
-      const vm = wrapper.vm as unknown as {
-        onToggleSummary: (id: number) => void
-        messages: Array<{ id: number; showingSummary?: boolean }>
-      }
-      // The user message (id 11) has no summary in the snapshot.
-      const user = vm.messages.find((m) => m.id === 11)
-      expect(user!.showingSummary).toBeUndefined()
-      vm.onToggleSummary(11)
-      await nextTick()
-      expect(user!.showingSummary).toBeUndefined()
-    })
-
-    it('toggle-summary ignores an unknown message id', async () => {
-      const wrapper = await mountView()
-      const vm = wrapper.vm as unknown as { onToggleSummary: (id: number) => void }
-      expect(() => vm.onToggleSummary(9999)).not.toThrow()
-    })
 
     it('forwards show-metadata to open the metadata drawer', async () => {
       const wrapper = await mountView()

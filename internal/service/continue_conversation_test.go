@@ -223,44 +223,6 @@ func TestContinueFromExecution_SkipsStreamingMessages(t *testing.T) {
 	assert.Equal(t, "final", msgs[1].Content)
 }
 
-// ---------- ContinueFromExecution: summaries copy ----------
-
-func TestContinueFromExecution_CopiesChatMessageSummaries(t *testing.T) {
-	setupDB(t)
-
-	taskID := helperCreateScheduledTask(t, "/project", "Task", "claude")
-	sessID := helperCreateScheduledSession(t, "/project", "claude", "Task")
-	execID := helperCreateTaskExecution(t, taskID, sessID, "completed")
-
-	// Add messages
-	_, err := service.AddChatMessage("/project", "claude", sessID, "user", "prompt", nil, false, "")
-	assert.NoError(t, err)
-	asstID, err := service.AddChatMessage("/project", "claude", sessID, "assistant", "reply", nil, false, "")
-	assert.NoError(t, err)
-
-	// Add a chat_message summary
-	err = service.SaveSummary("chat_message", asstID, "AI replied with details")
-	assert.NoError(t, err)
-
-	// Add a task_execution summary (should NOT be copied)
-	err = service.SaveSummary("task_execution", execID, "Task completed successfully")
-	assert.NoError(t, err)
-
-	newSessID, _, err := service.ContinueFromExecution(execID, "/project")
-	assert.NoError(t, err)
-
-	// The new assistant message should have a summary
-	newMsgs, err := service.GetChatHistory("/project", "claude", newSessID)
-	assert.NoError(t, err)
-	assert.Len(t, newMsgs, 2)
-
-	// Look up summary for the new assistant message
-	newAsstID := newMsgs[1].ID
-	summary, found := service.GetSummary("chat_message", newAsstID)
-	assert.True(t, found)
-	assert.Equal(t, "AI replied with details", summary)
-}
-
 // ---------- ContinueFromExecution: archived source session ----------
 
 func TestContinueFromExecution_ArchivedSource(t *testing.T) {
@@ -534,48 +496,6 @@ func helperCreateScheduledSessionWithDetails(t *testing.T, projectPath, backend,
 	assert.NotEmpty(t, id)
 	// ThinkingEffort is no longer persisted to DB; parameter kept for API compatibility
 	return id
-}
-
-func TestContinueFromExecution_CopiesChatMessageSummary(t *testing.T) {
-	// Since the scheduler now stores summaries as target_type='chat_message'
-	// (keyed by the assistant message ID), ContinueFromExecution simply copies
-	// these chat_message summaries from the source session to the new session,
-	// just like interactive chat sessions.
-	setupDB(t)
-	projectPath := "/test/project"
-
-	// Create task + session + assistant message + execution
-	taskID := helperCreateScheduledTask(t, projectPath, "Summary Test", "agent1")
-	sessionID := helperCreateScheduledSessionWithDetails(t, projectPath, "claude", "Summary Test", "agent1", "", "")
-	_, err := store.UnsafeDBForTest().Exec("INSERT INTO chat_history (session_id, project_id, role, content, backend) VALUES (?, ?, 'user', 'hello', 'claude')", sessionID, store.ProjectIDForTest(t, projectPath))
-	assert.NoError(t, err)
-	_, err = store.UnsafeDBForTest().Exec("INSERT INTO chat_history (session_id, project_id, role, content, backend) VALUES (?, ?, 'assistant', '{\"blocks\":[{\"type\":\"text\",\"text\":\"response\"}]}', 'claude')", sessionID, store.ProjectIDForTest(t, projectPath))
-	assert.NoError(t, err)
-	execID := helperCreateTaskExecution(t, taskID, sessionID, "completed")
-
-	// Add chat_message type summary on the source assistant message (this is
-	// what the scheduler now creates — same as interactive sessions)
-	var sourceAssistantID int64
-	err = store.UnsafeDBForTest().QueryRow("SELECT id FROM chat_history WHERE session_id = ? AND role = 'assistant' ORDER BY id DESC LIMIT 1", sessionID).Scan(&sourceAssistantID)
-	assert.NoError(t, err)
-	_, err = store.UnsafeDBForTest().Exec("INSERT INTO summaries (target_type, target_id, summary, created_at) VALUES ('chat_message', ?, 'Task summary', CURRENT_TIMESTAMP)", sourceAssistantID)
-	assert.NoError(t, err)
-
-	// Continue
-	newSessionID, alreadyExists, err := service.ContinueFromExecution(execID, projectPath)
-	assert.NoError(t, err)
-	assert.False(t, alreadyExists)
-	assert.NotEmpty(t, newSessionID)
-
-	// Verify: chat_message summary is copied to the corresponding new message
-	var lastAssistantID int64
-	err = store.UnsafeDBForTest().QueryRow("SELECT id FROM chat_history WHERE session_id = ? AND role = 'assistant' ORDER BY id DESC LIMIT 1", newSessionID).Scan(&lastAssistantID)
-	assert.NoError(t, err)
-
-	var copiedSummary string
-	err = store.UnsafeDBForTest().QueryRow("SELECT summary FROM summaries WHERE target_type = 'chat_message' AND target_id = ?", lastAssistantID).Scan(&copiedSummary)
-	assert.NoError(t, err)
-	assert.Equal(t, "Task summary", copiedSummary)
 }
 
 // ========== ContinueFromExecution: copies chat_tool_calls and chat_thinking ==========

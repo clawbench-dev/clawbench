@@ -46,15 +46,6 @@ func setupTestDBForTTS(t *testing.T) (*sql.DB, func()) {
 			created_at   DATETIME DEFAULT CURRENT_TIMESTAMP,
 			UNIQUE(message_id)
 		);
-		CREATE TABLE IF NOT EXISTS summaries (
-			id INTEGER PRIMARY KEY AUTOINCREMENT,
-			target_type TEXT NOT NULL,
-			target_id   INTEGER NOT NULL,
-			summary     TEXT NOT NULL,
-			summary_cards TEXT NOT NULL DEFAULT '',
-			created_at  DATETIME DEFAULT CURRENT_TIMESTAMP,
-			UNIQUE(target_type, target_id)
-		);
 		CREATE TABLE IF NOT EXISTS chat_history (
 			id INTEGER PRIMARY KEY AUTOINCREMENT,
 			project_id INTEGER NOT NULL,
@@ -990,7 +981,7 @@ func getTableColumns(t *testing.T, db *sql.DB, table string) map[string]bool {
 	return cols
 }
 
-func TestSchema_SummariesTable(t *testing.T) {
+func TestSchema_SummariesTableIsGone(t *testing.T) {
 	tmpDir := t.TempDir()
 	origBinDir := model.BinDir
 	origDataDir := model.DataDir
@@ -1006,9 +997,26 @@ func TestSchema_SummariesTable(t *testing.T) {
 	defer store.Close()
 
 	columns := getTableColumns(t, store.UnsafeDBForTest(), "summaries")
-	assert.Contains(t, columns, "target_type", "summaries should have target_type column")
-	assert.Contains(t, columns, "target_id", "summaries should have target_id column")
-	assert.Contains(t, columns, "summary", "summaries should have summary column")
+	assert.Empty(t, columns, "the reading-summary table must not exist (feature removed)")
+}
+
+func TestDropChatSummariesTable(t *testing.T) {
+	db, err := sql.Open("sqlite", ":memory:")
+	if err != nil {
+		t.Fatalf("failed to open in-memory db: %v", err)
+	}
+	defer db.Close()
+	cleanup := store.SetDBForTest(db, db)
+	defer cleanup()
+
+	if _, err := db.Exec(`CREATE TABLE summaries (id INTEGER PRIMARY KEY, summary TEXT)`); err != nil {
+		t.Fatalf("create legacy summaries table: %v", err)
+	}
+	if !dropChatSummariesTable() {
+		t.Fatal("dropChatSummariesTable returned false")
+	}
+	columns := getTableColumns(t, db, "summaries")
+	assert.Empty(t, columns, "the legacy summaries table must be dropped")
 }
 
 func TestSchema_TTSSummariesNewSchema(t *testing.T) {
@@ -2519,115 +2527,6 @@ func TestSchema_ForwardedPortsMigration_HostColumnFromOldSchema(t *testing.T) {
 
 // ---------- Summaries (unified reading summaries) ----------
 
-// setupTestDBForSummaries creates an in-memory SQLite database with the summaries table
-// for testing SaveSummary and GetSummary.
-func setupTestDBForSummaries(t *testing.T) func() {
-	t.Helper()
-
-	db, err := sql.Open("sqlite", ":memory:")
-	if err != nil {
-		t.Fatalf("failed to open in-memory db: %v", err)
-	}
-	db.SetMaxOpenConns(1)
-	db.Exec("PRAGMA journal_mode=WAL")
-	db.Exec("PRAGMA busy_timeout=5000")
-
-	_, err = db.Exec(`
-		CREATE TABLE IF NOT EXISTS summaries (
-			id INTEGER PRIMARY KEY AUTOINCREMENT,
-			target_type TEXT NOT NULL,
-			target_id   INTEGER NOT NULL,
-			summary     TEXT NOT NULL,
-			summary_cards TEXT NOT NULL DEFAULT '',
-			created_at  DATETIME DEFAULT CURRENT_TIMESTAMP,
-			UNIQUE(target_type, target_id)
-		);
-	`)
-	if err != nil {
-		t.Fatalf("failed to create tables: %v", err)
-	}
-
-	cleanup := store.SetDBForTest(db, db)
-	teardown := func() {
-		cleanup()
-		_ = db.Close()
-	}
-	return teardown
-}
-
-func TestGetSummary_NotFound(t *testing.T) {
-	teardown := setupTestDBForSummaries(t)
-	defer teardown()
-
-	summary, found := GetSummary("chat_message", 42)
-	assert.Equal(t, "", summary)
-	assert.False(t, found)
-}
-
-func TestSaveSummary_AndGetSummary(t *testing.T) {
-	teardown := setupTestDBForSummaries(t)
-	defer teardown()
-
-	err := SaveSummary("chat_message", 123, "This is a summary")
-	assert.NoError(t, err)
-
-	summary, found := GetSummary("chat_message", 123)
-	assert.Equal(t, "This is a summary", summary)
-	assert.True(t, found)
-}
-
-func TestSaveSummary_ShortText(t *testing.T) {
-	teardown := setupTestDBForSummaries(t)
-	defer teardown()
-
-	// Short text: save empty string
-	err := SaveSummary("chat_message", 456, "")
-	assert.NoError(t, err)
-
-	summary, found := GetSummary("chat_message", 456)
-	assert.Equal(t, "", summary)
-	assert.True(t, found)
-}
-
-func TestSaveSummary_DifferentTargetTypes(t *testing.T) {
-	teardown := setupTestDBForSummaries(t)
-	defer teardown()
-
-	// Same target_id, different target_type → different rows
-	err := SaveSummary("chat_message", 1, "chat summary")
-	assert.NoError(t, err)
-
-	err = SaveSummary("task_execution", 1, "task summary")
-	assert.NoError(t, err)
-
-	chatSummary, chatFound := GetSummary("chat_message", 1)
-	assert.Equal(t, "chat summary", chatSummary)
-	assert.True(t, chatFound)
-
-	taskSummary, taskFound := GetSummary("task_execution", 1)
-	assert.Equal(t, "task summary", taskSummary)
-	assert.True(t, taskFound)
-}
-
-func TestSaveSummary_Upsert(t *testing.T) {
-	teardown := setupTestDBForSummaries(t)
-	defer teardown()
-
-	err := SaveSummary("chat_message", 789, "version 1")
-	assert.NoError(t, err)
-
-	err = SaveSummary("chat_message", 789, "version 2")
-	assert.NoError(t, err)
-
-	summary, found := GetSummary("chat_message", 789)
-	assert.Equal(t, "version 2", summary)
-	assert.True(t, found)
-}
-
-// ---------- TTS Summaries (new table with message_id) ----------
-
-// setupTestDBForNewTTSSummaries creates an in-memory SQLite database with the new tts_summaries table
-// for testing GetTTSSummary and SaveTTSSummary with message_id.
 func setupTestDBForNewTTSSummaries(t *testing.T) func() {
 	t.Helper()
 
@@ -2840,11 +2739,6 @@ func TestSchema_DropHistoryDeletedColumn_FromOldSchema(t *testing.T) {
 		CREATE TABLE IF NOT EXISTS recent_projects (
 			id INTEGER PRIMARY KEY AUTOINCREMENT, project_id INTEGER NOT NULL,
 			accessed_at DATETIME DEFAULT CURRENT_TIMESTAMP
-		);
-		CREATE TABLE IF NOT EXISTS summaries (
-			id INTEGER PRIMARY KEY AUTOINCREMENT, target_type TEXT NOT NULL,
-			target_id INTEGER NOT NULL, summary TEXT NOT NULL,
-			summary_cards TEXT NOT NULL DEFAULT '', created_at DATETIME DEFAULT CURRENT_TIMESTAMP, UNIQUE(target_type, target_id)
 		);
 		CREATE TABLE IF NOT EXISTS tts_summaries (
 			id INTEGER PRIMARY KEY AUTOINCREMENT, message_id INTEGER NOT NULL,
@@ -4602,46 +4496,6 @@ func TestGetQuickSendCommands_Empty(t *testing.T) {
 
 	commands := GetQuickSendCommands()
 	assert.Nil(t, commands)
-}
-
-func TestSaveGetSummaryWithCards(t *testing.T) {
-	writeDB, err := sql.Open("sqlite", ":memory:")
-	if err != nil {
-		t.Fatalf("failed to open in-memory db: %v", err)
-	}
-	defer writeDB.Close()
-	writeDB.SetMaxOpenConns(1)
-	_, err = writeDB.Exec(`
-		CREATE TABLE IF NOT EXISTS summaries (
-			id INTEGER PRIMARY KEY AUTOINCREMENT,
-			target_type TEXT NOT NULL,
-			target_id   INTEGER NOT NULL,
-			summary     TEXT NOT NULL,
-			summary_cards TEXT NOT NULL DEFAULT '',
-			created_at  DATETIME DEFAULT CURRENT_TIMESTAMP,
-			UNIQUE(target_type, target_id)
-		);
-	`)
-	if err != nil {
-		t.Fatalf("failed to create summaries table: %v", err)
-	}
-	cleanup := store.SetDBForTest(writeDB, writeDB)
-	defer cleanup()
-
-	cards := &model.SummaryCards{TaskIDs: []int64{7, 8}}
-	if err := SaveSummaryWithCards("chat_message", 9001, "summary text", cards); err != nil {
-		t.Fatalf("SaveSummaryWithCards: %v", err)
-	}
-	gotSummary, gotCards, found := GetSummaryWithCards("chat_message", 9001)
-	if !found {
-		t.Fatalf("expected found")
-	}
-	if gotSummary != "summary text" {
-		t.Fatalf("summary mismatch: %q", gotSummary)
-	}
-	if gotCards == nil || len(gotCards.TaskIDs) != 2 {
-		t.Fatalf("cards mismatch: %+v", gotCards)
-	}
 }
 
 // TestSchema_ProjectForgesTableExists verifies the project_forges table and its

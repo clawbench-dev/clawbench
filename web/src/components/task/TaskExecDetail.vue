@@ -6,13 +6,6 @@
       <RefreshButton class="header-btn refresh-btn" :loading="refreshing" :disabled="refreshing" :title="t('common.refresh')" @click="onRefresh" />
     </div>
 
-    <!-- Summary / Original tabs — pinned directly under the header, OUTSIDE the
-         scroll container, so they stay put while the message scrolls. Hidden
-         while the run is still streaming (there is no final summary yet). -->
-    <div v-if="hasSummary && !execStream.isStreaming.value && !isRunning" class="exec-detail-tabs">
-      <SummaryToggle mode="tab" :showing-summary="activeTab === 'summary'" i18n-prefix="task.exec" @toggle="setTab(activeTab === 'summary' ? 'original' : 'summary')" />
-    </div>
-
     <!-- Scrollable message content.
          The `data-quote-*` attributes make a selection in this run's output
          quotable with its full provenance: which task, which run, and which
@@ -167,7 +160,6 @@ import ChatMessageItem from '@/components/chat/ChatMessageItem.vue'
 import { mergeDbBlocksWithLive } from '@/utils/chatBlocks'
 import ToolDetailDrawer from '@/components/chat/ToolDetailDrawer.vue'
 import ChatMetadataModal from '@/components/chat/ChatMetadataModal.vue'
-import SummaryToggle from '@/components/common/SummaryToggle.vue'
 import { useChatRender } from '@/composables/useChatRender.ts'
 import { useAgents } from '@/composables/useAgents'
 import { useFilePathAnnotation } from '@/composables/useFilePathAnnotation.ts'
@@ -374,14 +366,6 @@ provide('chatSession', { getAgentBackend, getAgentName, getAgentAvatar })
 provide('chatUI', { navigateToFileViewer: () => emit('close') })
 provide('autoSpeech', useAutoSpeech())
 
-// ── Summary / Original toggle ──
-const hasSummary = computed(() => props.execDetail?.summary != null && props.execDetail.summary !== '')
-const activeTab = ref(hasSummary.value ? 'summary' : 'original')
-
-function setTab(tab) {
-  activeTab.value = tab
-}
-
 // ── Build a synthetic message object for ChatMessageItem (original content) ──
 //
 // `cancelled` comes from the assistant row itself (the backend stamps it in
@@ -431,27 +415,7 @@ const msgData = computed(() => {
   }
 })
 
-// ── Build a synthetic message object for ChatMessageItem (summary content) ──
-const summaryMsgData = computed(() => {
-  if (!props.execDetail?.summary) return null
-  const summaryJson = JSON.stringify({ blocks: [{ type: 'text', text: props.execDetail.summary }] })
-  const { blocks } = chatRender.parseAssistantContent(summaryJson)
-  if (!blocks || blocks.length === 0) return null
-  return {
-    id: (props.execDetail.id || 'exec') + '-summary',
-    role: 'assistant',
-    content: summaryJson,
-    blocks,
-    metadata: props.execDetail.metadata || null,
-    createdAt: props.execDetail.createdAt || '',
-    streaming: false,
-    // The summary is another view of the SAME reply, so an interrupted reply
-    // must stay marked as interrupted in both tabs.
-    cancelled: messageCancelled.value,
-  }
-})
-
-// ── Active message data based on tab ──
+// ── Active message data ──
 
 const activeMsgData = computed(() => {
   // When live streaming via WS, merge DB history blocks with streaming blocks
@@ -482,11 +446,9 @@ const activeMsgData = computed(() => {
     }
     return { ...sm, streaming: false, cancelled }
   }
-  // When not streaming, use the DB content (refreshed by refreshExecDetail)
-  // we always show whatever partial content is available rather than "connecting..."
-  // During a running execution a summary isn't final yet, so never present it
-  // as a completed answer.
-  if (activeTab.value === 'summary' && summaryMsgData.value && !isRunning.value) return summaryMsgData.value
+  // When not streaming, use the DB content (refreshed by refreshExecDetail);
+  // we always show whatever partial content is available rather than
+  // "connecting...".
   return msgData.value
 })
 
@@ -787,7 +749,6 @@ watch(() => props.execDetail, (newVal, oldVal) => {
   expandedTools.value = {}
   closeOverlay()
   metadataModal.value.show = false
-  activeTab.value = hasSummary.value ? 'summary' : 'original'
   isAtBottom.value = true
 
   // Start live preview when execution becomes running
@@ -888,14 +849,6 @@ onUnmounted(() => {
    would start life below that band and never reach the header. As a sibling it
    is flush against the header's bottom border with no gap, and the tab bar's
    own margin-bottom is zeroed so the message starts right below it. */
-.exec-detail-tabs {
-  flex-shrink: 0;
-}
-
-.exec-detail-tabs :deep(.summary-toggle-bar) {
-  margin-bottom: 0;
-}
-
 .exec-detail-content {
   flex: 1;
   overflow-y: auto;
@@ -921,8 +874,8 @@ onUnmounted(() => {
      source pill, the toggle and the message text share one left edge. At
      padding:0 all three sat flush against the viewport edge.
    - A bottom border delimits the band. Without it the band's own background
-     ran straight into the summary tab bar's identical --bg-secondary, and the
-     two merged into one featureless grey block. */
+     ran straight into the next band's identical --bg-secondary, and the two
+     merged into one featureless grey block. */
 .exec-event-card {
   margin: 0;
   padding: var(--space-5) var(--space-6);

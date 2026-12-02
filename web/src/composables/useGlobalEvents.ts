@@ -582,11 +582,6 @@ function connect(opts?: { resumed?: boolean }) {
                     )
                 }
 
-                // Dispatch summary_update as a custom event for ChatPanelContent
-                if (msg.event === 'summary_update' && (msg.data as Record<string, unknown>)?.targetType === 'chat_message') {
-                    window.dispatchEvent(new CustomEvent('clawbench-summary-update', { detail: msg.data }))
-                }
-
                 // Dispatch chat_recommendation for the chat input bar to auto-fill / show a suggestion chip
                 if (msg.event === 'chat_recommendation') {
                     window.dispatchEvent(new CustomEvent('clawbench-recommendation', { detail: msg.data }))

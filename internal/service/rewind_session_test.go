@@ -172,13 +172,11 @@ func TestRewindSession_DeletesChildRows(t *testing.T) {
 
 	assert.NoError(t, service.UpsertToolCall(asst1ID, sessID, "toolu_keep", "Read", []byte(`{"file_path":"/a.go"}`), "keep-out", "success", "a.go", true, 0))
 	assert.NoError(t, service.UpsertThinking(asst1ID, sessID, "th_keep", "keep text"))
-	assert.NoError(t, service.SaveSummary("chat_message", asst1ID, "keep summary"))
 	meta := minimalMetadata()
 	assert.NoError(t, service.SaveMetadata(asst1ID, meta))
 
 	assert.NoError(t, service.UpsertToolCall(asst2ID, sessID, "toolu_cut", "Bash", []byte(`{"command":"ls"}`), "cut-out", "success", "ls", true, 0))
 	assert.NoError(t, service.UpsertThinking(asst2ID, sessID, "th_cut", "cut text"))
-	assert.NoError(t, service.SaveSummary("chat_message", asst2ID, "cut summary"))
 	assert.NoError(t, service.SaveMetadata(asst2ID, minimalMetadata()))
 
 	// A metadata row with a dead/missing message_id and one for user2 metadata.
@@ -215,9 +213,6 @@ func TestRewindSession_DeletesChildRows(t *testing.T) {
 	err = db.QueryRow("SELECT COUNT(*) FROM chat_thinking WHERE message_id = ?", asst2ID).Scan(&n)
 	assert.NoError(t, err)
 	assert.Equal(t, 0, n)
-	err = db.QueryRow("SELECT COUNT(*) FROM summaries WHERE target_type = 'chat_message' AND target_id = ?", asst2ID).Scan(&n)
-	assert.NoError(t, err)
-	assert.Equal(t, 0, n)
 	// chat_metadata (the usage ledger) must SURVIVE a rewind: the removed turns
 	// really did consume tokens/cost, and re-sending later produces fresh
 	// AUTOINCREMENT message ids so the retained row never double-counts.
@@ -247,9 +242,6 @@ func TestRewindSession_DeletesChildRows(t *testing.T) {
 	if th != nil {
 		assert.Equal(t, "keep text", th.Text)
 	}
-	summary, found := service.GetSummary("chat_message", asst1ID)
-	assert.True(t, found)
-	assert.Equal(t, "keep summary", summary)
 
 	// Remaining chat_history rows: asst1 + user2 (user2 kept because id < anchor? No — user2 is between
 	// asst1 and asst2, so it was deleted). Remaining = just the first assistant message.

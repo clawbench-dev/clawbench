@@ -93,15 +93,6 @@ CREATE TABLE IF NOT EXISTS chat_sessions (
 		);
 		CREATE INDEX IF NOT EXISTS idx_queued_session ON queued_messages(session_id, id);
 		CREATE UNIQUE INDEX IF NOT EXISTS idx_queued_identity ON queued_messages(session_id, queue_id);
-		CREATE TABLE IF NOT EXISTS summaries (
-			id INTEGER PRIMARY KEY AUTOINCREMENT,
-			target_type TEXT NOT NULL,
-			target_id   INTEGER NOT NULL,
-			summary     TEXT NOT NULL,
-			summary_cards TEXT NOT NULL DEFAULT '',
-			created_at  DATETIME DEFAULT CURRENT_TIMESTAMP,
-			UNIQUE(target_type, target_id)
-		);
 		CREATE TABLE IF NOT EXISTS chat_tool_calls (
 			id INTEGER PRIMARY KEY AUTOINCREMENT,
 			message_id INTEGER NOT NULL,
@@ -1318,24 +1309,18 @@ func TestBuildForkContext_PreservesSummarizedAssistant(t *testing.T) {
 		"/proj", `{"blocks":[{"type":"text","text":"user question"}]}`, sessionID,
 	)
 	require.NoError(t, err)
-	// Insert assistant message, then give it a reading summary — this used to
-	// trigger content stripping in GetMessagesBySessionID.
+	// Insert assistant message.
 	res, err := store.WriteExec(
 		"INSERT INTO chat_history (project_id, role, content, session_id, backend, streaming) VALUES (?, 'assistant', ?, ?, 'claude', 0)",
 		"/proj", `{"blocks":[{"type":"text","text":"assistant answer"},{"type":"tool_use","id":"t1","name":"Read","input":{},"output":"file contents"}]}`, sessionID,
 	)
 	require.NoError(t, err)
-	msgID, err := res.LastInsertId()
-	require.NoError(t, err)
-	_, err = store.WriteExec(
-		"INSERT INTO summaries (target_type, target_id, summary) VALUES ('chat_message', ?, 'reading summary')",
-		msgID,
-	)
+	_, err = res.LastInsertId()
 	require.NoError(t, err)
 
 	result := BuildForkContext(sessionID)
 	assert.Contains(t, result, "User: user question")
-	assert.Contains(t, result, "Assistant: assistant answer", "summarized assistant reply must survive fork context")
+	assert.Contains(t, result, "Assistant: assistant answer")
 	assert.Contains(t, result, "file contents", "tool_use output must survive fork context")
 	assert.NotContains(t, result, "reading summary")
 }

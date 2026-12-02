@@ -328,7 +328,7 @@ export function useChatSession(options: UseChatSessionOptions) {
       expandedTools.value = {}
     }
     Object.keys(blockAskQuestions).forEach(k => delete blockAskQuestions[k])
-    const parsed = parseMessages(rawMsgs, onParseAssistantContent, messages.value, isRunning)
+    const parsed = parseMessages(rawMsgs, onParseAssistantContent, isRunning)
 
     // Merge DB rows into the current array via the reducer (single write
     // channel). rebuildFromDb rebuilds the array from the authoritative DB
@@ -953,7 +953,7 @@ export function useChatSession(options: UseChatSessionOptions) {
       const resp = await fetch(`/api/ai/chat?session_id=${encodeURIComponent(currentSessionId.value)}&limit=${pageSize}&before_id=${beforeId}&view=summary`)
       if (!resp.ok) return
       const data = await resp.json()
-      const olderMsgs = parseMessages(data.messages || [], onParseAssistantContent, undefined, data.running)
+      const olderMsgs = parseMessages(data.messages || [], onParseAssistantContent, data.running)
       if (olderMsgs.length > 0) {
         dispatch({ type: 'prepend_older', olderMsgs: olderMsgs as ChatMessage[] })
         // Advance the loaded-window cursor to the oldest newly-loaded row.

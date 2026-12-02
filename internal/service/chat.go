@@ -130,8 +130,7 @@ func GetChatHistoryPaged(projectPath, backend, sessionID string, limit int, befo
 	return msgs, totalCount, err
 }
 
-// scanMessages scans rows into ChatMessage slice, enriches with summaries,
-// and strips heavy content from summarized non-streaming assistant messages.
+// scanMessages scans rows into a ChatMessage slice.
 func scanMessages(rows *sql.Rows, sessionID string) ([]model.ChatMessage, error) {
 	messages := []model.ChatMessage{}
 	for rows.Next() {
@@ -155,7 +154,6 @@ func scanMessages(rows *sql.Rows, sessionID string) ([]model.ChatMessage, error)
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
-	enrichMessagesWithSummaries(messages)
 	return messages, nil
 }
 
@@ -190,10 +188,9 @@ const indexSummaryMaxRunes = 200
 // conversation index navigation feature.
 //
 // User rows carry {id, role, content, files, createdAt}. Assistant rows carry
-// {id, role, summary, createdAt}: the stored reading summary when one exists,
-// otherwise a preview extracted from the reply's own conclusion so a row is
-// never blank for a reply that does have text. Only the fallback path reads the
-// (potentially large) assistant content column.
+// {id, role, preview, createdAt}: a bounded preview extracted from the reply's
+// own conclusion so a row is never blank for a reply that does have text. The
+// assistant content column is read (and discarded) only to derive that preview.
 //
 // Excludes in-flight (streaming) rows, whose content is still being written.
 // Queued messages are absent by construction: they live in queued_messages
@@ -205,9 +202,8 @@ func GetConversationIndex(sessionID string) ([]model.ChatMessage, error) {
 	// first (deadlock on the 1-connection test pool, needless contention in prod).
 	isGroup := IsGroupSession(sessionID)
 	rows, err := store.ReadDB().Query(
-		`SELECT h.id, h.role, h.content, h.files, h.created_at, COALESCE(s.summary, ''), COALESCE(h.agent_id, '')
+		`SELECT h.id, h.role, h.content, h.files, h.created_at, COALESCE(h.agent_id, '')
 		 FROM chat_history h
-		 LEFT JOIN summaries s ON s.target_type = 'chat_message' AND s.target_id = h.id
 		 WHERE h.session_id = ? AND h.streaming = 0
 		 ORDER BY h.id ASC`,
 		sessionID,
@@ -220,27 +216,22 @@ func GetConversationIndex(sessionID string) ([]model.ChatMessage, error) {
 	for rows.Next() {
 		var msg model.ChatMessage
 		var filesJSON sql.NullString
-		var summary string
-		if err := rows.Scan(&msg.ID, &msg.Role, &msg.Content, &filesJSON, &msg.CreatedAt, &summary, &msg.AgentID); err != nil {
+		if err := rows.Scan(&msg.ID, &msg.Role, &msg.Content, &filesJSON, &msg.CreatedAt, &msg.AgentID); err != nil {
 			return nil, err
 		}
 		if msg.Role == roleAssistant {
 			// The assistant's content column is the heavy one (full block JSON);
-			// replace it with the summary text before it leaves this function so
-			// the response stays lightweight. A stored summary wins; otherwise
-			// derive a bounded preview from the reply's conclusion.
-			text := summary
-			if text == "" {
-				if blocks, perr := parseMessageBlocks(msg.Content); perr == nil && len(blocks) > 0 {
-					text = assistantConclusionWithPolicy(isGroup, blocks)
-				} else {
-					// Plain-text assistant content (no block JSON) — use it as-is.
-					text = ExtractPlainText(msg.Content)
-				}
+			// replace it with a bounded preview of the reply's conclusion before
+			// it leaves this function so the response stays lightweight.
+			text := ""
+			if blocks, perr := parseMessageBlocks(msg.Content); perr == nil && len(blocks) > 0 {
+				text = assistantConclusionWithPolicy(isGroup, blocks)
+			} else {
+				// Plain-text assistant content (no block JSON) — use it as-is.
+				text = ExtractPlainText(msg.Content)
 			}
 			msg.Content = ""
-			preview := truncateIndexText(text, indexSummaryMaxRunes)
-			msg.Summary = &preview
+			msg.Preview = truncateIndexText(text, indexSummaryMaxRunes)
 		} else if filesJSON.Valid && filesJSON.String != "" {
 			msg.Files = unmarshalFilesJSON(filesJSON.String)
 		}
@@ -311,12 +302,8 @@ func GetMessageByID(id int64) (*model.ChatMessage, error) {
 
 // GetMessagesBySessionID fetches all messages for a session by session_id alone.
 // Unlike GetChatHistory, this does not require projectPath or backend — session_id is globally unique.
-// Returns messages in chronological order. NOTE: assistant messages that have a
-// reading summary are returned with content stripped to an empty blocks array
-// (see enrichMessagesWithSummaries) to save bandwidth. Callers that need the
-// real content blocks — e.g. push previews, fork context — must use
-// GetAssistantRawContents instead.
-// Callers (fork context, summarization, recent preview) want completed history;
+// Returns messages in chronological order with their full content blocks.
+// Callers (fork context, recent preview) want completed history;
 // queued messages are absent by construction (they live in queued_messages
 // until dequeued), so no queued filter is needed.
 func GetMessagesBySessionID(sessionID string) ([]model.ChatMessage, error) {
@@ -332,11 +319,8 @@ func GetMessagesBySessionID(sessionID string) ([]model.ChatMessage, error) {
 }
 
 // GetMessagesBySessionIDRaw fetches all finalized messages for a session by
-// session_id alone, with the same query as GetMessagesBySessionID but WITHOUT
-// the summary-based content stripping (no scanMessages / enrichMessagesWithSummaries).
-// It preserves the real content blocks of assistant messages that have a reading
-// summary. Callers that need the full history — e.g. fork context injection —
-// must use this function.
+// session_id alone. It is the streaming-free variant used by callers that must
+// not see an in-flight row (fork context injection, summary-free history).
 func GetMessagesBySessionIDRaw(sessionID string) ([]model.ChatMessage, error) {
 	return getMessagesBySessionIDRaw(sessionID, false)
 }
@@ -534,12 +518,8 @@ func GetMessagesBySessionIDRawAfter(sessionID string, afterID int64) ([]model.Ch
 
 // GetAssistantRawContents returns the raw (unmodified) content JSON of the
 // most recent finalized assistant messages in a session, newest first
-// (ORDER BY id DESC LIMIT previewAssistantContentLimit). Unlike
-// GetMessagesBySessionID it does NOT go through scanMessages, whose
-// enrichMessagesWithSummaries replaces the content of summarized non-streaming
-// assistant messages with a stripped view (summarizeContentForView) to save
-// bandwidth. Callers that need the real content blocks — e.g. push notification
-// previews — must use this function.
+// (ORDER BY id DESC LIMIT previewAssistantContentLimit). Callers that need the
+// real content blocks — e.g. push notification previews — use this function.
 func GetAssistantRawContents(sessionID string) ([]string, error) {
 	rows, err := GetAssistantRawContentsWithIDs(sessionID)
 	if err != nil {
@@ -3952,8 +3932,8 @@ func GetExternalSessionID(sessionID string) string {
 // of deletion status. Used by ACP LoadSession to clean up existing sessions
 // before recreating them with fresh replay data, and by DestroySession for
 // user-initiated permanent deletion.
-// Deletes in order: chat_tool_calls → summaries →
-// tts_summaries → chat_history → task_executions → chat_sessions.
+// Deletes in order: chat_tool_calls → tts_summaries →
+// chat_history → task_executions → chat_sessions.
 //
 // chat_metadata (the usage ledger) is deliberately NOT deleted: it records
 // tokens/cost that were really consumed, and must survive so usage statistics
@@ -3969,8 +3949,7 @@ func HardDeleteSession(sessionID string) error {
 
 	_, _ = tx.Exec("DELETE FROM chat_tool_calls WHERE session_id = ?", sessionID)
 	_, _ = tx.Exec("DELETE FROM chat_thinking WHERE session_id = ?", sessionID)
-	// Delete summaries and tts_summaries before chat_history (they reference chat_history.id)
-	_, _ = tx.Exec("DELETE FROM summaries WHERE target_type = 'chat_message' AND target_id IN (SELECT id FROM chat_history WHERE session_id = ?)", sessionID)
+	// Delete tts_summaries before chat_history (it references chat_history.id)
 	_, _ = tx.Exec("DELETE FROM tts_summaries WHERE message_id IN (SELECT id FROM chat_history WHERE session_id = ?)", sessionID)
 	_, _ = tx.Exec("DELETE FROM chat_history WHERE session_id = ?", sessionID)
 	// A task bound to this conversation ("in-chat" mode) must not keep a
@@ -4023,7 +4002,7 @@ type ReplayMessage struct {
 
 // ReplaceSessionHistory atomically replaces a session's chat history with the
 // given messages (and their tool calls). It deletes the session's prior history
-// and child rows (tool calls, thinking, summaries) then inserts
+// and child rows (tool calls, thinking) then inserts
 // the new messages, all in one transaction — on any error the transaction rolls
 // back so the original history is preserved. Returns the number of messages
 // inserted.
@@ -4048,7 +4027,6 @@ func ReplaceSessionHistory(sessionID, projectPath, backend string, messages []Re
 
 	_, _ = tx.Exec("DELETE FROM chat_tool_calls WHERE session_id = ?", sessionID)
 	_, _ = tx.Exec("DELETE FROM chat_thinking WHERE session_id = ?", sessionID)
-	_, _ = tx.Exec("DELETE FROM summaries WHERE target_type = 'chat_message' AND target_id IN (SELECT id FROM chat_history WHERE session_id = ?)", sessionID)
 	_, _ = tx.Exec("DELETE FROM tts_summaries WHERE message_id IN (SELECT id FROM chat_history WHERE session_id = ?)", sessionID)
 	// The replayed history replaces the whole conversation, so the /btw markers
 	// anchored into the old message ids no longer point at anything.
@@ -4095,191 +4073,4 @@ func ReplaceSessionHistory(sessionID, projectPath, backend string, messages []Re
 		return 0, err
 	}
 	return len(messages), nil
-}
-
-// summarizeContentForView strips the heavy blocks from assistant message content
-// but preserves the metadata (and cancelled flag) so the frontend message-detail
-// panel can still show model/token/cost/duration/session info for summarized
-// messages in summary view. Returns "" when content isn't parseable JSON
-// (matching the previous empty-content behavior).
-func summarizeContentForView(content string) string {
-	var parsed struct {
-		Metadata  json.RawMessage `json:"metadata"`
-		Cancelled bool            `json:"cancelled"`
-	}
-	if err := json.Unmarshal([]byte(content), &parsed); err != nil {
-		return ""
-	}
-	out := map[string]any{"blocks": []any{}}
-	if len(parsed.Metadata) > 0 && string(parsed.Metadata) != jsonNull {
-		out["metadata"] = parsed.Metadata
-	}
-	if parsed.Cancelled {
-		out["cancelled"] = true
-	}
-	b, err := json.Marshal(out)
-	if err != nil {
-		return ""
-	}
-	return string(b)
-}
-
-// assistantMessageIDs returns the ids of the assistant messages in the slice
-// (the only rows summaries exist for) and the largest of them.
-func assistantMessageIDs(messages []model.ChatMessage) ([]int64, int64) {
-	ids := make([]int64, 0, len(messages))
-	newest := int64(0)
-	for _, msg := range messages {
-		if msg.Role == roleAssistant {
-			ids = append(ids, msg.ID)
-			if msg.ID > newest {
-				newest = msg.ID
-			}
-		}
-	}
-	return ids, newest
-}
-
-// loadMessageSummaries batch-queries the summaries table for the given chat
-// message ids. A failed query yields empty maps: summaries are an enrichment,
-// and a history response must not fail because of them.
-func loadMessageSummaries(ids []int64) (map[int64]string, map[int64]*model.SummaryCards) {
-	summaries := make(map[int64]string, len(ids))
-	cards := make(map[int64]*model.SummaryCards)
-
-	query := "SELECT target_id, summary, COALESCE(summary_cards, '') FROM summaries WHERE target_type = 'chat_message' AND target_id IN ("
-	args := make([]any, len(ids))
-	for i, id := range ids {
-		if i > 0 {
-			query += ","
-		}
-		query += "?"
-		args[i] = id
-	}
-	query += ")"
-
-	rows, err := store.ReadDB().Query(query, args...)
-	if err != nil {
-		return summaries, cards
-	}
-	defer func() { _ = rows.Close() }()
-
-	for rows.Next() {
-		var targetID int64
-		var summary string
-		var cardsJSON string
-		if err := rows.Scan(&targetID, &summary, &cardsJSON); err != nil {
-			continue
-		}
-		summaries[targetID] = summary
-		if cardsJSON != "" {
-			var parsed model.SummaryCards
-			if jerr := json.Unmarshal([]byte(cardsJSON), &parsed); jerr == nil {
-				cards[targetID] = &parsed
-			}
-		}
-	}
-	if err := rows.Err(); err != nil {
-		return summaries, cards
-	}
-	return summaries, cards
-}
-
-// enrichMessagesWithSummaries populates the Summary and SummaryCards fields for
-// assistant messages by batch-querying the summaries table. Only messages with
-// role "assistant" are queried. The heavy content of messages that have a
-// reading summary and are not streaming is stripped to save bandwidth — EXCEPT
-// the newest assistant reply in the slice, which is always sent whole (see the
-// newestAssistantID comment below).
-func enrichMessagesWithSummaries(messages []model.ChatMessage) {
-	// The newest assistant reply in this slice: never stripped. It is the row a
-	// live client is looking at, and the only row it can check its own streamed
-	// copy against. Finalize summarizes SYNCHRONOUSLY before the terminal `done`
-	// is emitted, so this row arrives stripped in the post-done reload — and the
-	// frontend's rebuild then has nothing to compare the live bubble with. It
-	// keeps the live blocks (anti-flicker) and a reply that lost its tail in
-	// transit (dropped frame / reconnect mid-stream) stayed truncated until a
-	// full rebuild (switch session, next turn). Sending the row whole lets the
-	// existing merge see the authoritative text and repair it in place.
-	//
-	// Not a bandwidth regression in the common case: the default 'mixed' display
-	// mode renders the newest reply as ORIGINAL text, so the client used to
-	// fetch exactly this row back from /api/rag/message — one round-trip that
-	// this replaces.
-	assistantIDs, newestAssistantID := assistantMessageIDs(messages)
-	if len(assistantIDs) == 0 {
-		return
-	}
-
-	summaryMap, cardMap := loadMessageSummaries(assistantIDs)
-
-	// Enrich messages
-	//
-	// Group sessions skip the content stripping: the group render pipeline
-	// parses mention tags (`<clawbench-mention>`) and private notes (the same
-	// tag with the `private` attribute) out of the BLOCKS, and stripping
-	// replaces blocks with [] — so a speaker's private-note card (and the
-	// routing chips) vanished as soon as a message gained a summary and the
-	// view was reloaded (switch session and back). Group messages are short;
-	// the bandwidth saving is not worth losing the structured view. A
-	// non-group session keeps the original behavior.
-	isGroup := len(messages) > 0 && GetSessionType(messages[0].SessionID) == groupSessionType
-	for i := range messages {
-		if messages[i].Role == "assistant" {
-			if summary, ok := summaryMap[messages[i].ID]; ok {
-				messages[i].Summary = &summary
-			}
-			if cards, ok := cardMap[messages[i].ID]; ok {
-				messages[i].SummaryCards = cards
-			}
-			if !isGroup && messages[i].Summary != nil && *messages[i].Summary != "" && !messages[i].Streaming && messages[i].ID != newestAssistantID {
-				messages[i].Content = summarizeContentForView(messages[i].Content)
-			}
-		}
-	}
-
-	// Backfill: for non-streaming assistant messages that have no summary,
-	// trigger async summarization so the next loadHistory returns summaries.
-	go backfillMissingSummaries(assistantIDs, summaryMap)
-}
-
-// backfillMissingSummaries triggers async summarization for assistant messages
-// that lack a reading summary. This heals historical data from the period when
-// triggerChatSummarization was never called (skipEvent=true in all
-// SetSessionRunning(false) callers).
-//
-// This function reads message content from DB (not from the messages slice) to
-// avoid a data race: the caller's enrichMessagesWithSummaries may have already
-// replaced msg.Content with the stripped summary-view version, and the HTTP
-// handler may be concurrently serializing the messages slice as JSON.
-func backfillMissingSummaries(assistantIDs []int64, summaryMap map[int64]string) {
-	defer func() {
-		if r := recover(); r != nil {
-			slog.Warn("backfillMissingSummaries panic", slog.Any("err", r))
-		}
-	}()
-	if !store.ReadDBReady() {
-		return
-	}
-	for _, id := range assistantIDs {
-		if _, found := summaryMap[id]; found {
-			continue // already has a summary
-		}
-		// Read original content from DB to avoid data race with enrichMessagesWithSummaries
-		// (which may have stripped content for summary view) and the HTTP handler
-		// (which may be concurrently reading the messages slice).
-		var content, sessionID string
-		if err := store.ReadDB().QueryRow(
-			"SELECT content, session_id FROM chat_history WHERE id = ? AND streaming = 0",
-			id,
-		).Scan(&content, &sessionID); err != nil {
-			continue
-		}
-		blocks, err := parseMessageBlocks(content)
-		if err != nil || len(blocks) == 0 {
-			continue
-		}
-		projectPath := GetSessionProjectPath(sessionID)
-		summarizeMessageOnce(id, blocks, projectPath, sessionID)
-	}
 }

@@ -1,7 +1,5 @@
 package ws
 
-import "clawbench/internal/model"
-
 // MessageTypeEvent is the type field for event messages sent from server to client.
 const MessageTypeEvent = "event"
 
@@ -12,7 +10,7 @@ const StatusPermissionPending = "permission_pending"
 type ServerMessage struct {
 	Type  string `json:"type"`            // "event", "ping"
 	ID    string `json:"id,omitempty"`    // event ID for ack (e.g., "evt_1706000000_1")
-	Event string `json:"event,omitempty"` // "session_update", "task_update", "summary_update"
+	Event string `json:"event,omitempty"` // "session_update", "task_update"
 	Data  any    `json:"data,omitempty"`
 	// Replayed is set only when this message is replayed from the subscription
 	// replay buffer right after a WS reconnect (EventsHandler.GetBufferedEvents).
@@ -132,16 +130,6 @@ type ChatStreamData struct {
 	// events) and fetches history instead of rendering a reply whose middle is
 	// silently absent.
 	StreamSeq int64 `json:"stream_seq,omitempty"`
-}
-
-// SummaryUpdateData is the data payload for "summary_update" events.
-type SummaryUpdateData struct {
-	TargetType   string              `json:"targetType"` // "chat_message" (legacy: "task_execution" may exist from older versions)
-	TargetID     int64               `json:"targetID"`   // chat_history.id
-	Summary      string              `json:"summary"`    // empty = too short, non-empty = summary content
-	SummaryCards *model.SummaryCards `json:"summaryCards,omitempty"`
-	ProjectPath  string              `json:"projectPath,omitempty"`
-	SessionID    string              `json:"sessionID,omitempty"`
 }
 
 // MeetingEventData is the data payload for "live_event" events: one thing that

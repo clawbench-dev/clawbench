@@ -66,7 +66,7 @@ func TestTriggerChatRecommendation_NilManager(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	_, teardown := setupTestDBForChatSummary(t)
+	_, teardown := setupTestDBForRecommend(t)
 	defer teardown()
 	ws.SetManagerForTest(nil)
 
@@ -89,7 +89,7 @@ func TestTriggerChatRecommendation_NilManager(t *testing.T) {
 // belongs to no project — invisible to any project-scoped query, and corrupt for
 // any future join.
 func TestSaveChatRecommendation_StoresProjectID(t *testing.T) {
-	db, teardown := setupTestDBForChatSummary(t)
+	db, teardown := setupTestDBForRecommend(t)
 	defer teardown()
 
 	SaveChatRecommendation("sess-save-id", "/test", 42, "do the thing")
@@ -114,7 +114,7 @@ func TestSaveChatRecommendation_StoresProjectID(t *testing.T) {
 // --- SaveChatRecommendation error path ---
 
 func TestSaveChatRecommendation_DBError(t *testing.T) {
-	db, teardown := setupTestDBForChatSummary(t)
+	db, teardown := setupTestDBForRecommend(t)
 	defer teardown()
 
 	_, _ = db.Exec("DROP TABLE chat_recommendations")
@@ -128,7 +128,7 @@ func TestSaveChatRecommendation_DBError(t *testing.T) {
 // --- recentConversation ---
 
 func TestRecentConversation_LoadError(t *testing.T) {
-	db, teardown := setupTestDBForChatSummary(t)
+	db, teardown := setupTestDBForRecommend(t)
 	defer teardown()
 
 	_, _ = db.Exec("DROP TABLE chat_history")
@@ -137,7 +137,7 @@ func TestRecentConversation_LoadError(t *testing.T) {
 }
 
 func TestRecentConversation_SkipsOtherRolesAndEmptyText(t *testing.T) {
-	db, teardown := setupTestDBForChatSummary(t)
+	db, teardown := setupTestDBForRecommend(t)
 	defer teardown()
 
 	sessionID := "sess-rc-skip"
@@ -162,7 +162,7 @@ func TestRecentConversation_SkipsOtherRolesAndEmptyText(t *testing.T) {
 // recentConversation, so these cases must still contribute context.
 
 func TestRecentConversation_PlainTextAssistantFallback(t *testing.T) {
-	db, teardown := setupTestDBForChatSummary(t)
+	db, teardown := setupTestDBForRecommend(t)
 	defer teardown()
 
 	sessionID := "sess-rc-plain"
@@ -176,7 +176,7 @@ func TestRecentConversation_PlainTextAssistantFallback(t *testing.T) {
 }
 
 func TestRecentConversation_BrokenJSONAssistantFallback(t *testing.T) {
-	db, teardown := setupTestDBForChatSummary(t)
+	db, teardown := setupTestDBForRecommend(t)
 	defer teardown()
 
 	sessionID := "sess-rc-broken"
@@ -254,7 +254,7 @@ func TestAskQuestionText_RendersOptions(t *testing.T) {
 // --- quickCommandList error path ---
 
 func TestQuickCommandList_DBError(t *testing.T) {
-	db, teardown := setupTestDBForChatSummary(t)
+	db, teardown := setupTestDBForRecommend(t)
 	defer teardown()
 
 	_, _ = db.Exec("DROP TABLE chat_quick_send")

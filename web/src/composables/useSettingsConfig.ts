@@ -6,7 +6,6 @@ import { getNative } from '@/utils/clawbenchNative'
 import { syncServerLanguage } from '@/utils/serverLanguage'
 import { resolveThemeId, applyThemeAttributes, onSystemColorSchemeChange } from '@/utils/themeMeta'
 import { applyFontConfig } from '@/utils/fontConfig'
-import { normalizeDisplayMode } from '@/utils/chatSessionUtils'
 import { resolveUIScale, computeAutoUIScale, currentScreenShortEdge, applyUIScale, readAppliedUIScale } from '@/utils/uiScale'
 import { setLayoutScopeMode } from '@/utils/panelState'
 import { setDefaultBlockWrap } from '@/utils/blockWrapPref'
@@ -461,7 +460,6 @@ const localDefaults: Record<string, string | boolean | number | null> = {
   // one shared record for every project, or one per project. Default 'global'
   // keeps the pre-existing behaviour.
   layoutMemory: 'global',
-  messageDisplayMode: 'mixed',
   // Fold a run of tool calls into one "ran N operations" row (设置 → 聊天 → 消息).
   // On by default: a long turn otherwise becomes a wall of full-width pills.
   // Per device: it is purely how this screen draws a transcript.
@@ -606,17 +604,6 @@ for (const key of Object.keys(localDefaults)) {
 // it arrives. Until then, project-scoped reads fall back to defaults, which is
 // exactly the pre-load behaviour.
 setLayoutScopeMode(localConfig.layoutMemory === 'project' ? 'project' : 'global')
-// Sanitize: an invalid persisted value for messageDisplayMode falls back to
-// the default ('mixed'). Valid legacy values ('summary'/'original') are kept —
-// users may have picked them explicitly before 'mixed' existed.
-{
-  const normalized = normalizeDisplayMode(localConfig.messageDisplayMode)
-  if (normalized !== localConfig.messageDisplayMode) {
-    localConfig.messageDisplayMode = normalized
-    try { localStorage.setItem(LOCAL_PREFIX + 'messageDisplayMode', JSON.stringify(normalized)) } catch { /* ignore */ }
-  }
-}
-
 /** Set a local config value, persisting to both prefixed and legacy localStorage keys. */
 export function setLocalConfig(key: string, value: string | boolean | number | null) {
   localConfig[key] = value

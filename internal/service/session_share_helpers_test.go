@@ -95,15 +95,6 @@ CREATE TABLE IF NOT EXISTS chat_sessions (
 			created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
 			UNIQUE(think_id, message_id, seq)
 		)`,
-		`CREATE TABLE IF NOT EXISTS summaries (
-			id INTEGER PRIMARY KEY AUTOINCREMENT,
-			target_type TEXT NOT NULL,
-			target_id INTEGER NOT NULL,
-			summary TEXT NOT NULL DEFAULT '',
-			summary_cards TEXT NOT NULL DEFAULT '',
-			created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-			UNIQUE(target_type, target_id)
-		)`,
 		SessionSharesDDL,
 	} {
 		_, err = db.Exec(ddl)
@@ -136,46 +127,6 @@ func seedHelperMessage(t *testing.T, db *sql.DB, sessionID, role, content string
 	id, err := res.LastInsertId()
 	require.NoError(t, err)
 	return id
-}
-
-// ─── prepareSummaryCards ─────────────────────────────────────────────────────
-
-func TestPrepareSummaryCards_NilIsNil(t *testing.T) {
-	assert.Nil(t, prepareSummaryCards(nil))
-}
-
-// Task cards are out of scope on the share page (the viewer cannot reach
-// /api/tasks, and a task card would render as a permanent loading skeleton).
-// Everything else is kept VERBATIM — including paths, which are no longer
-// rewritten.
-func TestPrepareSummaryCards_DropsTaskIDsOnly(t *testing.T) {
-	cards := &model.SummaryCards{
-		TaskIDs:       []int64{7, 8},
-		CreatedFiles:  model.SummaryFileChanges{{Path: "/p/created.go", ToolIDs: []string{"t1"}}},
-		ModifiedFiles: model.SummaryFileChanges{{Path: "/p/modified.go"}},
-		Warnings:      []model.SummaryWarning{{Type: "warning", Text: "see /p/warned.go"}},
-	}
-
-	out := prepareSummaryCards(cards)
-	require.NotNil(t, out)
-	assert.Nil(t, out.TaskIDs, "task cards are out of scope on the share page")
-	assert.Equal(t, "/p/created.go", out.CreatedFiles[0].Path, "paths are served verbatim")
-	assert.Equal(t, []string{"t1"}, out.CreatedFiles[0].ToolIDs, "tool ids are opaque and drive the diff drawer")
-	assert.Equal(t, "/p/modified.go", out.ModifiedFiles[0].Path)
-	assert.Equal(t, "see /p/warned.go", out.Warnings[0].Text)
-
-	// The input cards belong to the live session; the copy must not alias them.
-	assert.Equal(t, []int64{7, 8}, cards.TaskIDs, "the caller's cards must not be mutated")
-}
-
-// Empty card lists must not be replaced with non-nil empty slices: the JSON
-// tags use omitempty, and a non-nil empty slice would start emitting [].
-func TestPrepareSummaryCards_LeavesEmptyListsAlone(t *testing.T) {
-	out := prepareSummaryCards(&model.SummaryCards{})
-	require.NotNil(t, out)
-	assert.Nil(t, out.CreatedFiles)
-	assert.Nil(t, out.ModifiedFiles)
-	assert.Nil(t, out.Warnings)
 }
 
 // ─── clipRunes ───────────────────────────────────────────────────────────────
@@ -266,48 +217,6 @@ func TestInlineMessageContent_InlinesToolInputVerbatim(t *testing.T) {
 	assert.Contains(t, got, `"duration_ms":9`)
 }
 
-// ─── loadSummariesForMessages ────────────────────────────────────────────────
-
-// An empty selection short-circuits before touching the DB, so the caller can
-// rely on it even when no DB is configured.
-func TestLoadSummariesForMessages_EmptyIDsShortCircuits(t *testing.T) {
-	summaries, cards, err := loadSummariesForMessages(nil)
-	require.NoError(t, err)
-	assert.Empty(t, summaries)
-	assert.Empty(t, cards)
-}
-
-func TestLoadSummariesForMessages_QueryErrorSurfaces(t *testing.T) {
-	db := setupShareHelperDB(t)
-	defer func() { _ = db.Close() }()
-
-	_, err := db.Exec("DROP TABLE summaries")
-	require.NoError(t, err)
-
-	_, _, err = loadSummariesForMessages([]int64{1})
-	require.Error(t, err, "a broken summaries table must surface, not silently drop the cards")
-}
-
-// A summary_cards blob that is not valid JSON is skipped: the summary text is
-// still useful on its own.
-func TestLoadSummariesForMessages_IgnoresUnparseableCards(t *testing.T) {
-	db := setupShareHelperDB(t)
-	defer func() { _ = db.Close() }()
-
-	seedHelperSession(t, db, "s1")
-	msgID := seedHelperMessage(t, db, "s1", "assistant", "hi")
-	_, err := db.Exec(
-		`INSERT INTO summaries (target_type, target_id, summary, summary_cards) VALUES ('chat_message', ?, ?, ?)`,
-		msgID, "the summary", "{not json",
-	)
-	require.NoError(t, err)
-
-	summaries, cards, err := loadSummariesForMessages([]int64{msgID})
-	require.NoError(t, err)
-	assert.Equal(t, "the summary", summaries[msgID])
-	assert.NotContains(t, cards, msgID, "unparseable cards must be dropped, not half-decoded")
-}
-
 // ─── GetSessionMessagesForSelection guards ───────────────────────────────────
 
 func TestGetSessionMessagesForSelection_EmptySessionIDIsAnError(t *testing.T) {
@@ -338,7 +247,6 @@ func TestBuildSessionSharePayload_SideTableErrorsSurface(t *testing.T) {
 		{"messages", "chat_history"},
 		{"tool calls", "chat_tool_calls"},
 		{"thinking", "chat_thinking"},
-		{"summaries", "summaries"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -365,9 +273,6 @@ func TestSessionShareReads_ClosedDBSurfacesErrors(t *testing.T) {
 	t.Cleanup(cleanup)
 
 	_, err = GetSessionMessagesForSelection("s1")
-	require.Error(t, err)
-
-	_, _, err = loadSummariesForMessages([]int64{1})
 	require.Error(t, err)
 
 	_, err = loadToolCallsByMessage([]int64{1})

@@ -1,6 +1,6 @@
 /**
  * The share SPA and the main app render the SAME chat components
- * (ChatMessageItem, ContentBlocks, ToolDetailDrawer, CopyButton, SummaryToggle…),
+ * (ChatMessageItem, ContentBlocks, ToolDetailDrawer, CopyButton…),
  * so they need the same global component stylesheets. They do NOT get them the
  * same way:
  *
@@ -162,7 +162,6 @@ describe('the classes those sheets define are actually used by shared components
   // stylesheet to the markup, so deleting a sheet's only consumer also surfaces
   // here instead of leaving dead CSS behind.
   const cases: Array<[string, string, string]> = [
-    ['web/src/assets/chat-actions.css', '.chat-action-btn', 'web/src/components/common/SummaryToggle.vue'],
     ['web/src/assets/annotation-buttons.css', '.chat-file-path', 'web/src/components/chat/ContentBlocks.vue'],
     ['web/css/copy-button.css', '.copy-btn', 'web/src/components/common/CopyButton.vue'],
   ]

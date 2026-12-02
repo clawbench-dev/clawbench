@@ -992,91 +992,8 @@ func TestGetSessionResponsePreview_OneOverMaxRunes(t *testing.T) {
 	assert.Equal(t, strings.Repeat("一二三四", responsePreviewMaxRunes/4)+"…", result)
 }
 
-// --- regression: push preview must not be emptied by summary enrichment ---
-
-func TestGetSessionResponsePreviewRaw_IgnoresSummaryStripping(t *testing.T) {
-	db, teardown := setupTestDBForChatSummary(t)
-	defer teardown()
-
-	// Assistant message with a real text block after the last tool_use
-	blocks := []model.ContentBlock{
-		{Type: "tool_use", Name: "Bash", ID: "call_1", Status: "success", Done: true},
-		{Type: "text", Text: "修复完成，测试全部通过"},
-	}
-	contentJSON, _ := json.Marshal(map[string]any{"blocks": blocks})
-	insertTestMessage(t, db, "session-preview-summary", "user", "问题")
-
-	// An OLDER assistant reply — stripping only applies to older ones now (the
-	// newest is always sent whole so a live client can reconcile against it).
-	var olderID int64
-	require.NoError(t, db.QueryRow(
-		"INSERT INTO chat_history (project_id, role, content, session_id, backend, streaming) VALUES ('/test', 'assistant', ?, 'session-preview-summary', 'claude', 0) RETURNING id",
-		string(contentJSON)).Scan(&olderID))
-	_, err := db.Exec("INSERT INTO summaries (target_type, target_id, summary) VALUES ('chat_message', ?, '旧回复摘要')", olderID)
-	require.NoError(t, err)
-
-	var asstID int64
-	require.NoError(t, db.QueryRow(
-		"INSERT INTO chat_history (project_id, role, content, session_id, backend, streaming) VALUES ('/test', 'assistant', ?, 'session-preview-summary', 'claude', 0) RETURNING id",
-		string(contentJSON)).Scan(&asstID))
-
-	// Insert a reading summary for the newest assistant message as well.
-	_, err = db.Exec("INSERT INTO summaries (target_type, target_id, summary) VALUES ('chat_message', ?, '修复完成，测试全部通过')", asstID)
-	require.NoError(t, err)
-
-	// getSessionResponsePreviewRaw must still see the original blocks.
-	raw := getSessionResponsePreviewRaw("session-preview-summary")
-	assert.Equal(t, "修复完成，测试全部通过", raw)
-
-	// GetMessagesBySessionID keeps its bandwidth-optimized stripping behavior
-	// for OLDER replies.
-	messages, err := GetMessagesBySessionID("session-preview-summary")
-	require.NoError(t, err)
-	var stripped string
-	for _, m := range messages {
-		if m.Role == "assistant" && m.ID == olderID {
-			stripped = m.Content
-		}
-	}
-	var parsed struct {
-		Blocks []model.ContentBlock `json:"blocks"`
-	}
-	require.NoError(t, json.Unmarshal([]byte(stripped), &parsed))
-	assert.Empty(t, parsed.Blocks, "GetMessagesBySessionID should still strip OLDER summarized content")
-}
-
-func TestGetAssistantRawContents_ReturnsUnmodifiedContent(t *testing.T) {
-	db, teardown := setupTestDBForChatSummary(t)
-	defer teardown()
-
-	contentJSON, _ := json.Marshal(map[string]any{"blocks": []model.ContentBlock{
-		{Type: "text", Text: "原始内容"},
-	}})
-	insertTestMessage(t, db, "session-raw-1", "user", "问题")
-	insertTestMessage(t, db, "session-raw-1", "assistant", string(contentJSON))
-	// Streaming assistant message must be excluded
-	_, err := db.Exec("INSERT INTO chat_history (project_id, role, content, session_id, backend, streaming) VALUES ('/test', 'assistant', ?, 'session-raw-1', 'claude', 1)", `{"blocks":[{"type":"text","text":"流式中"}]}`)
-	require.NoError(t, err)
-	// Queued message must be excluded. It lives in queued_messages now (no
-	// chat_history row until dequeue), so seeding it there is what pins the
-	// exclusion: nothing from the queue may leak into the raw contents.
-	_, err = db.Exec("INSERT INTO queued_messages (project_id, session_id, backend, queue_id, content) VALUES ('/test', 'session-raw-1', 'claude', 'q-raw-1', ?)", `{"blocks":[{"type":"text","text":"排队中"}]}`)
-	require.NoError(t, err)
-
-	contents, err := GetAssistantRawContents("session-raw-1")
-	require.NoError(t, err)
-	assert.Len(t, contents, 1, "only the finalized assistant message is returned")
-	assert.Equal(t, string(contentJSON), contents[0])
-
-	raw := getSessionResponsePreviewRaw("session-raw-1")
-	assert.Equal(t, "原始内容", raw)
-}
-
-// TestGetSessionResponsePreviewRaw_SkipsInvalidAndEmptyBlocks verifies the
-// newest-first walk skips non-JSON content and empty blocks, falling back to an
-// older assistant message that has real text.
 func TestGetSessionResponsePreviewRaw_SkipsInvalidAndEmptyBlocks(t *testing.T) {
-	db, teardown := setupTestDBForChatSummary(t)
+	db, teardown := setupTestDBForRecommend(t)
 	defer teardown()
 
 	// Oldest assistant message: real answer
@@ -1101,7 +1018,7 @@ func TestGetSessionResponsePreviewRaw_SkipsInvalidAndEmptyBlocks(t *testing.T) {
 // text. Returning the newest id would open the session on a message the
 // notification never described.
 func TestGetSessionResponsePreviewRawWithMessageID_PointsAtThePreviewedRow(t *testing.T) {
-	db, teardown := setupTestDBForChatSummary(t)
+	db, teardown := setupTestDBForRecommend(t)
 	defer teardown()
 
 	goodContent, _ := json.Marshal(map[string]any{"blocks": []model.ContentBlock{
@@ -1131,7 +1048,7 @@ func TestGetSessionResponsePreviewRawWithMessageID_PointsAtThePreviewedRow(t *te
 // "nothing qualified" case: no text means no deep link, and id 0 is the signal
 // the renderer must not try to scroll anywhere.
 func TestGetSessionResponsePreviewRawWithMessageID_NoTextYieldsZeroID(t *testing.T) {
-	db, teardown := setupTestDBForChatSummary(t)
+	db, teardown := setupTestDBForRecommend(t)
 	defer teardown()
 
 	emptyBlocks, _ := json.Marshal(map[string]any{"blocks": []model.ContentBlock{}})
@@ -1960,61 +1877,6 @@ func TestEmitSessionEvent_PermissionPendingWithToolName(t *testing.T) {
 	assert.Equal(t, store.NormalizeProjectPath("/home/user/project"), data.ProjectPath)
 }
 
-// --- triggerChatSummarization with WS broadcast ---
-
-func TestTriggerChatSummarization_BroadcastsWSUpdate(t *testing.T) {
-	db, teardown := setupTestDBForChatSummary(t)
-	defer teardown()
-
-	// Set up WS manager to capture broadcast
-	mgr := ws.NewManagerForTest()
-	ws.SetManagerForTest(mgr)
-	defer ws.SetManagerForTest(nil)
-
-	var writeMu sync.Mutex
-	sub := mgr.Subscribe(nil, &writeMu, "test-client-summary", "")
-
-	// Insert session + messages
-	sessionID := "test-simple-broadcast"
-	_, _ = db.Exec("INSERT INTO chat_sessions (id, project_id, backend, title) VALUES (?, (SELECT id FROM projects WHERE path = ?), 'claude', 'test')", sessionID, store.NormalizeProjectPath("/test"))
-	_, _ = db.Exec("INSERT INTO chat_history (id, project_id, role, content, session_id, streaming) VALUES (200, '/test', 'user', 'hello', ?, 0)", sessionID)
-	assistantContent := `{"blocks":[{"type":"text","text":"Here's the answer."}]}`
-	_, _ = db.Exec("INSERT INTO chat_history (id, project_id, role, content, session_id, streaming) VALUES (201, '/test', 'assistant', ?, ?, 0)", assistantContent, sessionID)
-
-	triggerChatSummarization(context.Background(), sessionID)
-
-	// Should have saved the summary
-	summary, found := GetSummary("chat_message", 201)
-	assert.True(t, found)
-	assert.Equal(t, "Here's the answer.", summary)
-
-	// Should have broadcast summary_update via WS
-	buffered := sub.GetBufferedEvents()
-	if len(buffered) == 0 {
-		t.Fatal("expected at least one buffered summary_update event")
-	}
-	assert.Equal(t, "summary_update", buffered[0].Event)
-}
-
-// --- triggerChatSummarization with SaveSummary error ---
-
-func TestTriggerChatSummarization_SaveSummaryError(t *testing.T) {
-	db, teardown := setupTestDBForChatSummary(t)
-	defer teardown()
-
-	// Drop summaries table to force SaveSummary error
-	_, _ = db.Exec("DROP TABLE summaries")
-
-	sessionID := "test-simple-save-error"
-	_, _ = db.Exec("INSERT INTO chat_sessions (id, project_id, backend, title) VALUES (?, (SELECT id FROM projects WHERE path = ?), 'claude', 'test')", sessionID, store.NormalizeProjectPath("/test"))
-	_, _ = db.Exec("INSERT INTO chat_history (id, project_id, role, content, session_id, streaming) VALUES (500, '/test', 'user', 'hello', ?, 0)", sessionID)
-	assistantContent := `{"blocks":[{"type":"text","text":"The answer is 42."}]}`
-	_, _ = db.Exec("INSERT INTO chat_history (id, project_id, role, content, session_id, streaming) VALUES (501, '/test', 'assistant', ?, ?, 0)", assistantContent, sessionID)
-
-	// Should not panic, just log warning and return
-	triggerChatSummarization(context.Background(), sessionID)
-}
-
 // --- truncatePreview tests ---
 
 func TestTruncatePreview_EmptyString(t *testing.T) {
@@ -2625,25 +2487,6 @@ func TestFinalizeOrphanedMessages_UserCancelNoWarning(t *testing.T) {
 	assert.Equal(t, 1, len(blocks))
 }
 
-// --- triggerChatSummarization always runs (no enable/disable switch) ---
-
-func TestTriggerChatSummarization_AlwaysExtracts(t *testing.T) {
-	db, teardown := setupTestDBForChatSummary(t)
-	defer teardown()
-
-	sessionID := "test-enabled-always"
-	_, _ = db.Exec("INSERT INTO chat_sessions (id, project_id, backend, title) VALUES (?, (SELECT id FROM projects WHERE path = ?), 'claude', 'test')", sessionID, store.NormalizeProjectPath("/test"))
-	assistantContent := `{"blocks":[{"type":"text","text":"Answer"}]}`
-	_, _ = db.Exec("INSERT INTO chat_history (id, project_id, role, content, session_id, streaming) VALUES (601, '/test', 'assistant', ?, ?, 0)", assistantContent, sessionID)
-
-	// Summarization is always enabled — a summary should be created.
-	triggerChatSummarization(context.Background(), sessionID)
-
-	summary, found := GetSummary("chat_message", 601)
-	assert.True(t, found, "summary should always be created (no disable switch)")
-	assert.Equal(t, "Answer", summary)
-}
-
 // --- parseMessageBlocks tests ---
 
 func TestParseMessageBlocks_InvalidJSON(t *testing.T) {
@@ -2665,47 +2508,6 @@ func TestParseMessageBlocks_ValidBlocks(t *testing.T) {
 	assert.Len(t, blocks, 1)
 	assert.Equal(t, "text", blocks[0].Type)
 	assert.Equal(t, "Hello", blocks[0].Text)
-}
-
-// --- summarizeChatSimple with nil ws manager ---
-
-func TestSummarizeSimple_NilWSManager(t *testing.T) {
-	db, teardown := setupTestDBForChatSummary(t)
-	defer teardown()
-
-	origMgr := ws.GetManager()
-	ws.SetManagerForTest(nil)
-	defer ws.SetManagerForTest(origMgr)
-
-	sessionID := "test-simple-nil-ws"
-	_, _ = db.Exec("INSERT INTO chat_sessions (id, project_id, backend, title) VALUES (?, (SELECT id FROM projects WHERE path = ?), 'claude', 'test')", sessionID, store.NormalizeProjectPath("/test"))
-
-	blocks := []model.ContentBlock{{Type: "text", Text: "The answer."}}
-
-	// Should not panic with nil ws manager
-	err := summarizeMessage(801, blocks, "/test", sessionID)
-	assert.NoError(t, err)
-
-	// Summary should still be saved even without WS broadcast
-	summary, found := GetSummary("chat_message", 801)
-	assert.True(t, found)
-	assert.Equal(t, "The answer.", summary)
-}
-
-// --- summarizeSimple with empty extracted text ---
-
-func TestSummarizeSimple_EmptyExtractedText(t *testing.T) {
-	_, teardown := setupTestDBForChatSummary(t)
-	defer teardown()
-
-	// Tool-use only blocks (no text) → no summary saved
-	blocks := []model.ContentBlock{{Type: "tool_use", Text: "read_file", ID: "t1"}}
-
-	err := summarizeMessage(802, blocks, "/test", "test-simple-empty")
-	assert.NoError(t, err)
-
-	_, found := GetSummary("chat_message", 802)
-	assert.False(t, found, "no summary should be created for empty extracted text")
 }
 
 // --- RespondPermission ---

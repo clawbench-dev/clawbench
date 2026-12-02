@@ -156,11 +156,6 @@ const (
 	// "cancel hangs for seconds" symptom. Normal finalize is well under this.
 	slowFinalizeThreshold = 500 * time.Millisecond
 
-	// slowSummarizeThreshold is how long triggerChatSummarization may take
-	// before it is reported. It is called synchronously from Finalize, so its
-	// duration is added directly to how long a cancel takes to appear finished.
-	slowSummarizeThreshold = 200 * time.Millisecond
-
 	// slowCancelThreshold is how long CancelSession may spend on the caller's
 	// goroutine (the WS read loop) before it is reported. Cancelling the agent
 	// context is instant; anything beyond that is event bookkeeping and push
@@ -237,12 +232,12 @@ type RunConfig struct {
 	// SpeakerID mirrors TurnSpec.SpeakerID (member row id) for attribution.
 	SpeakerID string
 
-	// SuppressSummarization mirrors TurnSpec.SuppressSummarization: skip the
+	// SuppressRecommendation mirrors TurnSpec.SuppressRecommendation: skip the
 	// post-finalize summarization/recommendation for this run. Set for group
 	// member turns, which write to the group timeline and are summarized once
 	// by the orchestrator instead (decision #55). Keeps the executor free of
 	// group knowledge.
-	SuppressSummarization bool
+	SuppressRecommendation bool
 
 	// --- ModeInteractive only ---
 	// LocalizeError formats error messages for display.
@@ -444,7 +439,7 @@ func NewSessionExecutor(ctx context.Context, cfg RunConfig) *SessionExecutor {
 }
 
 // timelineSID is the session this run writes its timeline to (chat_history
-// rows, thinking, tool calls, summaries) and broadcasts WS events on. It equals
+// rows, thinking, tool calls) and broadcasts WS events on. It equals
 // cfg.SessionID unless a group turn redirected it to the group session.
 //
 // Connection semantics (external_session_id, transport, model, cancel reason,
@@ -2190,22 +2185,20 @@ func (e *SessionExecutor) Finalize(result RunResult, eventCh <-chan ai.StreamEve
 			slog.String("err", err.Error()))
 	}
 
-	// Trigger summarization for all assistant messages in this session that
-	// don't yet have a summary. SetSessionRunning(false) uses skipEvent=true
-	// (the caller emits its own terminal event), so triggerChatSummarization
-	// would never be reached via that path. Call it here instead, right after
-	// the message is finalized and streaming=0 is persisted.
-	doneSummarize := ft.phase("summarize")
-	if msgID > 0 && !e.cfg.SuppressSummarization {
-		// Group member turns write to the GROUP timeline, so summarizing here
-		// would run once per member per round (N LLM calls) and emit a
-		// recommendation for every member's reply. The group orchestrator sets
-		// SuppressSummarization for member turns and summarizes once at the end
+	// Fire the post-turn recommendation. SetSessionRunning(false) uses
+	// skipEvent=true (the caller emits its own terminal event), so this hook is
+	// never reached via that path; call it here, right after the message is
+	// finalized and streaming=0 is persisted.
+	doneRecommend := ft.phase("recommend")
+	if msgID > 0 && !e.cfg.SuppressRecommendation {
+		// Group member turns write to the GROUP timeline, so firing here would
+		// emit a recommendation for every member's reply. The group orchestrator
+		// sets SuppressRecommendation for member turns and fires once at the end
 		// instead (decision #55). The flag keeps this executor free of group
 		// knowledge — it must not query session_type.
-		triggerChatSummarization(e.ctx, e.timelineSID())
+		triggerPostTurnRecommendation(e.ctx, e.timelineSID())
 	}
-	doneSummarize()
+	doneRecommend()
 
 	// Save metadata to dedicated table for analytical queries
 	doneMeta := ft.phase("save_metadata")

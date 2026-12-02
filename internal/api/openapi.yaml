@@ -9095,23 +9095,6 @@ paths:
         "200":
           description: 索引状态
 
-  /api/rag/message/summarize:
-    post:
-      tags: [RAG]
-      summary: 摘要消息
-      operationId: ragMessageSummarize
-      description: 为指定消息按需生成阅读摘要并返回。
-      parameters:
-        - name: id
-          in: query
-          required: true
-          description: 消息数据库 ID。
-          schema:
-            type: integer
-      responses:
-        "200":
-          description: 摘要结果
-
   /api/rag/rebuild:
     post:
       tags: [RAG]

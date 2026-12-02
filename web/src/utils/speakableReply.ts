@@ -27,13 +27,6 @@ interface ReplyCandidate {
   role?: string
   id?: string | number
   blocks?: Array<Record<string, unknown>>
-  /**
-   * Backend-side summary. A long reply that was summarized has its `content`
-   * replaced with `{"blocks":[]}`, so the summary is the only text left in the
-   * history row — speaking it is better than silence (TTS summarizes long text
-   * anyway).
-   */
-  summary?: string | null
 }
 
 export function pickUnspokenReply(
@@ -48,8 +41,7 @@ export function pickUnspokenReply(
     // spoken (auto-speech keys by id) nor be remembered as spoken.
     if (!id) return null
     if (spoken.has(id)) return null
-    const text = extractSpeakableText(msg.blocks || []) ||
-      (typeof msg.summary === 'string' ? msg.summary.trim() : '')
+    const text = extractSpeakableText(msg.blocks || [])
     return text ? { id, text } : null
   }
   return null

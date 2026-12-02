@@ -44,8 +44,6 @@
       @task-card-click="(taskId) => $emit('task-card-click', taskId)"
       @send-message="handleToolSendMessage"
       @render-flush="handleRenderFlush"
-      @toggle-summary="handleToggleSummary"
-      @ensure-content="(msg) => ensureMessageContent(msg)"
       @resume-session="handleResumeSession"
       @reset-session="handleResetSession"
       @fork-from-message="handleForkFromMessage"
@@ -393,8 +391,8 @@ import { stopGroupMember } from '@/composables/useGroupChat'
 import { collectStopTargets } from '@/utils/chatStopTargets'
 import { useFilePathAnnotation } from '@/composables/useFilePathAnnotation.ts'
 import { useNotification } from '@/composables/useNotification.ts'
-import { applySummaryUpdate, isShowingSummary, isLastAssistantMessage, normalizeDisplayMode, resolveMidTurnSupported } from '@/utils/chatSessionUtils.ts'
-import { localConfig, serverConfig, patchAgentPref } from '@/composables/useSettingsConfig'
+import { resolveMidTurnSupported } from '@/utils/chatSessionUtils.ts'
+import { serverConfig, patchAgentPref } from '@/composables/useSettingsConfig'
 import { nextClientSeq } from '@/utils/chatStreamUtils.ts'
 import { useFileUpload } from '@/composables/useFileUpload.ts'
 import { useChatContext } from '@/composables/useChatContext.ts'
@@ -765,7 +763,7 @@ function handleQuoteMessage(msg, anchorEl) {
     // quote becomes an attachment that is rendered into every member's injected
     // context, so a note must never ride along. Gated on the group session type:
     // a single chat has no protocol to strip.
-    const text = quotableMessageText(msg.role, msg.blocks, msg.content, msg.summary, isGroupSession.value)
+    const text = quotableMessageText(msg.role, msg.blocks, msg.content, isGroupSession.value)
     if (!text) return
 
     const id = msg.id !== undefined && msg.id !== null ? Number(msg.id) : NaN
@@ -799,7 +797,7 @@ function handleSaveToKB(msg) {
     // Same text as "quote this message": the speakable reply, without tool or
     // thinking noise. A note made from a reply the user cannot read would be
     // worse than no button.
-    const text = quotableMessageText(msg.role, msg.blocks, msg.content, msg.summary, isGroupSession.value)
+    const text = quotableMessageText(msg.role, msg.blocks, msg.content, isGroupSession.value)
     if (!text) return
     kbNote.value = { text, title: kbNoteTitle(text) }
     kbPickerOpen.value = true
@@ -2939,83 +2937,6 @@ const removeEventHandler = onEvent((event, data) => {
     }
 })
 
-// Handle summary_update from WebSocket (dispatched by useGlobalEvents as custom event)
-function handleSummaryUpdate(e) {
-    const data = e.detail
-    if (!data?.targetID) return
-    const msgId = String(data.targetID)
-    const msg = messages.value.find(m => String(m.id) === msgId)
-    if (!msg) return
-    const atBottom = messageListRef.value?.isAtBottom() ?? true
-    applySummaryUpdate(msg, data.summary, data.summaryCards, atBottom)
-}
-
-// Toggle summary/original view for a message
-async function handleToggleSummary(msgId) {
-    const msg = messages.value.find(m => m.id === msgId)
-    if (!msg) return
-    // Historical messages with no summary: generate one on demand first.
-    if (msg.summary == null || msg.summary === '') {
-        await generateMessageSummary(msg)
-        return
-    }
-    const mode = normalizeDisplayMode(localConfig.messageDisplayMode)
-    const showingNow = isShowingSummary(msg, mode, { isLastAssistant: isLastAssistantMessage(messages.value, msg) })
-    // Switching FROM summary TO original: if blocks weren't loaded (content stripped by backend), fetch the full message.
-    // Reset _loadAttempted so a previously failed load can be retried on explicit user action.
-    if (showingNow && (!msg.blocks || msg.blocks.length === 0)) {
-        msg._loadAttempted = false
-        await ensureMessageContent(msg)
-    }
-    // Record the user's explicit preference. If they were showing the summary,
-    // toggle to original; otherwise toggle to summary.
-    msg.showingSummary = !showingNow
-}
-
-// Generate a reading summary for a historical message on demand, then switch to
-// the summary view so the freshly-generated summary is displayed.
-async function generateMessageSummary(msg) {
-    if (msg._summarizing) return
-    msg._summarizing = true
-    try {
-        const data = await apiPost(`/api/rag/message/summarize?id=${msg.id}`, {})
-        if (data.summary) {
-            msg.summary = data.summary
-            if (data.summaryCards) msg.summaryCards = data.summaryCards
-            msg.showingSummary = true
-        }
-    } catch (err) {
-        appLog.w(TAG, 'failed to generate summary on demand', err)
-    } finally {
-        msg._summarizing = false
-    }
-}
-
-// Lazily fetch the full message content when the original view is requested but
-// blocks were omitted (backend strips content for summarized messages).
-async function ensureMessageContent(msg) {
-    if (msg._loadingOriginal) return
-    msg._loadingOriginal = true
-    try {
-        const full = await apiGet(`/api/rag/message?id=${msg.id}`)
-        const { blocks } = render.parseAssistantContent(full.content || '')
-        msg.blocks = blocks
-        if (full.files) msg.files = full.files
-        // The newly filled blocks grow the container height, but the browser
-        // keeps the old scrollTop — so a force-scrolled view (session switch
-        // back into this chat) ends up visually stuck mid-list. Re-sync once:
-        // - at bottom (session switch): shouldStayPinned → pinned back to bottom
-        // - user manually toggled original while reading: shouldStayPinned=false → keep position
-        if (messageListRef.value?.shouldStayPinned?.()) scrollBottom(true)
-    } catch (err) {
-        appLog.w(TAG, 'failed to load original content', err)
-    } finally {
-        msg._loadingOriginal = false
-        msg._loadAttempted = true
-    }
-}
-
-
 // Reload/reopen the current session from the ActionBar refresh button.
 // Delegates to session.handleManualRefresh, which re-opens the current session:
 // it CLEARS the message list and rebuilds it from the authoritative server
@@ -3144,7 +3065,6 @@ onMounted(() => {
 
     session.loadSessionsOnce()
     window.addEventListener('clawbench-reconnect', session.handleWsReconnect)
-    window.addEventListener('clawbench-summary-update', handleSummaryUpdate)
     document.addEventListener('keydown', handleCtrlArrowSessionSwitch)
     document.addEventListener('keydown', handleJumpUnread)
     document.addEventListener('keydown', handleOpenSessionList)
@@ -3165,7 +3085,6 @@ onUnmounted(() => {
     for (const timer of toolUpdateFetchDebounce.values()) clearTimeout(timer)
     toolUpdateFetchDebounce.clear()
     window.removeEventListener('clawbench-reconnect', session.handleWsReconnect)
-    window.removeEventListener('clawbench-summary-update', handleSummaryUpdate)
     document.removeEventListener('keydown', handleCtrlArrowSessionSwitch)
     document.removeEventListener('keydown', handleJumpUnread)
     document.removeEventListener('keydown', handleOpenSessionList)

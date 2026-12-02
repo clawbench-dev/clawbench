@@ -123,7 +123,6 @@
                 :agents="[]"
                 :static-block-cache="staticBlockCache"
                 :active="false"
-                :is-last-assistant="isLastAssistantMessage(messages, msg)"
                 :is-last-message="i === messages.length - 1"
                 :resolve-speaker="resolveSpeaker"
                 :resolve-speaker-by-name="resolveSpeakerByName"
@@ -136,7 +135,6 @@
                 @toggle-tool="onToggleTool"
                 @show-tool-detail="onShowToolDetail"
                 @show-metadata="onShowMetadata"
-                @toggle-summary="onToggleSummary"
                 @render-flush="() => {}"
                 @file-tag-click="() => {}"
               />
@@ -265,8 +263,7 @@ import { useChatRender } from '@/composables/useChatRender'
 import { useToolDetailDrawer } from '@/composables/useToolDetailDrawer'
 import { useChatMessageInteractions } from '@/composables/useChatMessageInteractions'
 import { useTabDrawer } from '@/composables/useTabDrawer'
-import { isLastAssistantMessage, isShowingSummary, normalizeDisplayMode, parseMessages } from '@/utils/chatSessionUtils'
-import { localConfig } from '@/composables/useSettingsConfig'
+import { parseMessages } from '@/utils/chatSessionUtils'
 import { getBackendDisplayName } from '@/utils/backendNames'
 import { flashElement } from '@/utils/domFlash'
 import { setShareSessionData, shareApiUrl, type ShareToolCallData } from './shareMode'
@@ -383,16 +380,15 @@ function skippedBefore(msg: Record<string, unknown>): number {
  * The snapshot payload as served, kept for the JSON export.
  *
  * This must be a COPY taken before `parseMessages` runs. That function mutates
- * every message IN PLACE — it assigns `blocks`, `metadata` and `showingSummary`
- * onto the very objects the payload owns — and the view then flips
- * `showingSummary` on toggle. Re-serializing the live payload would therefore
- * export a mutated, view-state-dependent document in which each message carries
- * its content twice (the original `content` JSON string plus the derived
- * `blocks`), which is not what the link serves.
+ * every message IN PLACE — it assigns `blocks` and `metadata` onto the very
+ * objects the payload owns. Re-serializing the live payload would therefore
+ * export a mutated document in which each message carries its content twice
+ * (the original `content` JSON string plus the derived `blocks`), which is not
+ * what the link serves.
  *
  * The copy is one level deep PER MESSAGE, not a full JSON round-trip: every
- * write parseMessages and the summary toggle make is a top-level key of a
- * message object, and a deep copy of a long conversation's payload (tens of MB
+ * write parseMessages makes is a top-level key of a message object, and a deep
+ * copy of a long conversation's payload (tens of MB
  * of inlined tool output) costs a full serialize + parse on the main thread for
  * no benefit.
  *
@@ -452,7 +448,7 @@ const contentRef = ref<HTMLElement | null>(null)
 interface TocMessage {
   id: number | string
   role?: string
-  summary?: string
+  preview?: string
   content?: string
   createdAt?: string
   blocks?: Array<{ type?: string; text?: string }>
@@ -794,27 +790,6 @@ const metadataModal = ref({
 const metadataDrawer = useTabDrawer('chat')
 
 /**
- * Flip one message between its summary and its original blocks.
- *
- * Mirrors ChatPanelContent.handleToggleSummary minus the lazy-fetch branch:
- * the snapshot always carries both the summary and the full blocks, so there
- * is nothing to fetch. The decision uses the same helper the app does, so the
- * share page and the chat panel never disagree about what is showing.
- */
-function onToggleSummary(msgId: string | number) {
-  const msg = messages.value.find((m) => m.id === msgId)
-  if (!msg) return
-  // No summary in the snapshot: there is nothing to toggle to.
-  if (msg.summary == null || msg.summary === '') return
-
-  const mode = normalizeDisplayMode(localConfig.messageDisplayMode)
-  const showingNow = isShowingSummary(msg, mode, {
-    isLastAssistant: isLastAssistantMessage(messages.value, msg),
-  })
-  // Record the explicit preference; the render decision derives from it.
-  msg.showingSummary = !showingNow
-}
-/**
  * Turn the session title into a safe download filename.
  *
  * Titles are free text: they routinely contain '/' (paths), ':' and quotes, any
@@ -946,24 +921,6 @@ async function loadSnapshot() {
     // is why the payload must not be frozen.
     const parsed = parseMessages(rawMessages, (content: string) => chatRender.parseAssistantContent(content))
     indexInlinedData(parsed)
-    // A shared transcript opens on the SUMMARY: that is what the author chose to
-    // show when they shared it, and a summary is what a reader of someone else's
-    // thread can actually digest (the original content of a long agent turn is
-    // hundreds of tool calls).
-    //
-    // Pinned per message rather than left to the global messageDisplayMode
-    // because that setting comes from localStorage — which an anonymous reader
-    // has never set — so it falls back to 'mixed', and 'mixed' renders the LAST
-    // assistant reply as full original text. On a share link that reply is the
-    // whole visible conversation, so the default landed on exactly the wrong
-    // view. The toggle still works: an explicit per-message choice wins inside
-    // isShowingSummary.
-    //
-    // Only messages that actually have a summary are pinned; an unsummarized
-    // reply keeps showing its content.
-    for (const m of parsed) {
-      if (m.summary != null && m.summary !== '') m.showingSummary = true
-    }
     // Every load starts from the first page again: the window is per-reading,
     // not per-session state.
     visibleCount.value = SHARE_MESSAGE_PAGE

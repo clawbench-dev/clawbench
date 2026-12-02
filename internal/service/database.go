@@ -38,10 +38,8 @@ const (
 	// 就会静默漏掉历史。
 	tableChatHistory        = "chat_history"
 	migMetadataFromContent  = "2026-09-29_migrate_metadata_from_content"
-	migTaskExecSummaries    = "2026-09-29_migrate_task_execution_summaries"
 	migToolCallsFromContent = "2026-09-29_migrate_tool_calls_from_content"
 	migThinkingFromContent  = "2026-09-29_migrate_thinking_from_content"
-	migAskCardDone          = "2026-10-16_normalize_ask_summary_cards_done"
 	migEffortPickFlag       = "2026-10-18_mark_legacy_effort_picks"
 	migUsageLedgerHeal      = "2026-10-19_heal_usage_ledger"
 	migLedgerWallClock      = "2026-10-25_backfill_ledger_wall_clock"
@@ -49,15 +47,14 @@ const (
 	migGroupMemberDisabled  = "2026-10-28_group_member_disabled"
 	migBlankThinking        = "2026-11-13_drop_blank_thinking_blocks"
 	migTaskExecMessageID    = "2026-11-29_backfill_task_execution_message_id"
+	migDropChatSummaries    = "2026-12-02_drop_chat_summaries"
 )
 
 // dataMigrationNames 是上表的名字集合，供测试遍历。
 var dataMigrationNames = []string{
 	migMetadataFromContent,
-	migTaskExecSummaries,
 	migToolCallsFromContent,
 	migThinkingFromContent,
-	migAskCardDone,
 	migEffortPickFlag,
 	migUsageLedgerHeal,
 	migLedgerWallClock,
@@ -66,6 +63,7 @@ var dataMigrationNames = []string{
 	migGroupMemberDisabled,
 	migBlankThinking,
 	migTaskExecMessageID,
+	migDropChatSummaries,
 }
 
 // ensureSchemaMigrationsTable 幂等建台账表。必须在任何 runOnce 之前调用。
@@ -832,16 +830,6 @@ func InitDB(runFromServer ...bool) error { //nolint:gocognit,gocyclo // multi-ta
 		-- Without this, idx_sessions_type covers WHERE but requires a filesort for ORDER BY.
 		CREATE INDEX IF NOT EXISTS idx_sessions_order ON chat_sessions(session_type, project_id, archived, created_at DESC, id DESC);
 
-		CREATE TABLE IF NOT EXISTS summaries (
-			id INTEGER PRIMARY KEY AUTOINCREMENT,
-			target_type TEXT NOT NULL,
-			target_id   INTEGER NOT NULL,
-			summary     TEXT NOT NULL,
-			summary_cards TEXT NOT NULL DEFAULT '',
-			created_at  DATETIME DEFAULT CURRENT_TIMESTAMP,
-			UNIQUE(target_type, target_id)
-		);
-
 		CREATE TABLE IF NOT EXISTS forwarded_ports (
 			local_port INTEGER PRIMARY KEY,
 			port INTEGER NOT NULL,
@@ -1573,24 +1561,6 @@ func InitDB(runFromServer ...bool) error { //nolint:gocognit,gocyclo // multi-ta
 			if _, err := store.WriteExec(col.ddl); err != nil {
 				return fmt.Errorf("failed to add task_executions.%s column: %w", col.name, err)
 			}
-		}
-	}
-
-	// Migrate: add summary column for task execution summarization
-	var hasSummary int
-	_ = store.ReadDB().QueryRow("SELECT COUNT(*) FROM pragma_table_info('task_executions') WHERE name='summary'").Scan(&hasSummary)
-	if hasSummary == 0 {
-		if _, err := store.WriteExec("ALTER TABLE task_executions ADD COLUMN summary TEXT"); err != nil {
-			return fmt.Errorf("failed to add summary column: %w", err)
-		}
-	}
-
-	// Migrate: add summary_cards column for structured summary card metadata
-	var hasSummaryCards int
-	_ = store.ReadDB().QueryRow("SELECT COUNT(*) FROM pragma_table_info('summaries') WHERE name='summary_cards'").Scan(&hasSummaryCards)
-	if hasSummaryCards == 0 {
-		if _, err := store.WriteExec("ALTER TABLE summaries ADD COLUMN summary_cards TEXT NOT NULL DEFAULT ''"); err != nil {
-			return fmt.Errorf("failed to add summary_cards column: %w", err)
 		}
 	}
 
@@ -2613,12 +2583,6 @@ func InitDB(runFromServer ...bool) error { //nolint:gocognit,gocyclo // multi-ta
 	// to chat_metadata automatically via SaveMetadata().
 	runOnce(migMetadataFromContent, MigrateMetadataFromContent)
 
-	// Migrate: convert task_execution summaries to chat_message summaries.
-	// Tasks now store summaries as target_type='chat_message' keyed by
-	// the assistant message ID (chat_history.id), same as interactive sessions.
-	// This converts any existing 'task_execution' summaries to the new format.
-	runOnce(migTaskExecSummaries, MigrateTaskExecutionSummaries)
-
 	// Migrate: extract tool_use input/output from chat_history.content into
 	// chat_tool_calls table and rewrite content to slim format (no input/output).
 	runOnce(migToolCallsFromContent, MigrateToolCallsFromContent)
@@ -2633,14 +2597,6 @@ func InitDB(runFromServer ...bool) error { //nolint:gocognit,gocyclo // multi-ta
 	// Migrate: extract thinking text from chat_history.content into chat_thinking
 	// and rewrite content to slim format (think_id instead of text).
 	runOnce(migThinkingFromContent, MigrateThinkingFromContent)
-
-	// Migrate: force done=true on AskUserQuestion entries in already-persisted
-	// summary_cards. The flag used to be copied from a block that never receives
-	// a tool_result, so it persisted as absent/false and the summary view showed
-	// the card's spinner forever. Rows written before the writer fix are never
-	// rewritten by the summarization paths (they skip messages that already have
-	// a summary), so they must be healed here.
-	runOnce(migAskCardDone, MigrateAskSummaryCardsDone)
 
 	// Migrate: mark already-persisted effort values as user picks. Before the
 	// per-model memory (issue #552) the same context_state slot received both
@@ -2684,7 +2640,23 @@ func InitDB(runFromServer ...bool) error { //nolint:gocognit,gocyclo // multi-ta
 	// nothing. Runs last: it reads the final shape of chat_history.
 	runOnce(migTaskExecMessageID, MigrateTaskExecutionMessageIDs)
 
+	// Migrate: drop the reading-summary table. The feature was removed: the UI
+	// always renders full text and read-aloud condenses from the message blocks
+	// with its own cache (tts_summaries). Rows are derived data, so dropping the
+	// table loses nothing that cannot be recomputed.
+	runOnce(migDropChatSummaries, dropChatSummariesTable)
+
 	return nil
+}
+
+// dropChatSummariesTable removes the reading-summary table. The feature was
+// removed; rows are derived data, so nothing irreplaceable is lost.
+func dropChatSummariesTable() bool {
+	if _, err := store.WriteExec("DROP TABLE IF EXISTS summaries"); err != nil {
+		slog.Error("drop summaries table failed", slog.String("err", err.Error()))
+		return false
+	}
+	return true
 }
 
 // migrateChatMetadataLedger converts chat_metadata into a standalone usage
@@ -3317,93 +3289,6 @@ func migrateMetadataBatch(batchSize, offset int) ([]struct {
 	return batch, nil
 }
 
-// MigrateTaskExecutionSummaries converts existing target_type='task_execution'
-// summaries to target_type='chat_message' summaries keyed by the assistant
-// message ID in chat_history. After this migration, all summaries use the same
-// target_type, and ContinueFromExecution no longer needs to convert between types.
-//
-// For each task_execution summary, the migration:
-//  1. Finds the corresponding chat_history assistant message via session_id
-//  2. Inserts a 'chat_message' summary keyed by ch.id (if not already present)
-//  3. Deletes the old 'task_execution' summary
-func MigrateTaskExecutionSummaries() bool {
-	// Check if there are any task_execution summaries to migrate
-	var count int
-	if err := store.ReadDB().QueryRow("SELECT COUNT(*) FROM summaries WHERE target_type = 'task_execution'").Scan(&count); err != nil {
-		slog.Error("task_execution summary migration: count failed", slog.String("err", err.Error()))
-		return false
-	}
-	if count == 0 {
-		return true
-	}
-	slog.Info("migrating task_execution summaries to chat_message", slog.Int("count", count))
-
-	// For each task_execution summary, find the corresponding assistant message
-	// and create a chat_message summary.
-	// Collect all rows first to avoid holding the read connection while writing
-	// (SQLite single-writer lock would deadlock if DBRead and DB share the same conn).
-	rows, err := store.ReadDB().Query(`
-		SELECT sm.target_id, sm.summary, te.session_id
-		FROM summaries sm
-		JOIN task_executions te ON te.id = sm.target_id
-		WHERE sm.target_type = 'task_execution'
-	`)
-	if err != nil {
-		slog.Error("task_execution summary migration: query failed", slog.String("err", err.Error()))
-		return false
-	}
-
-	type migrationRow struct {
-		ExecID    int64
-		Summary   string
-		SessionID string
-	}
-	var migrations []migrationRow
-	for rows.Next() {
-		var m migrationRow
-		if err := rows.Scan(&m.ExecID, &m.Summary, &m.SessionID); err != nil {
-			slog.Error("task_execution summary migration: scan failed", slog.String("err", err.Error()))
-			continue
-		}
-		migrations = append(migrations, m)
-	}
-	defer func() { _ = rows.Close() }()
-
-	migrated := 0
-	for _, m := range migrations {
-		// Find the last non-streaming assistant message for this session
-		var msgID int64
-		if err := store.ReadDB().QueryRow(
-			"SELECT id FROM chat_history WHERE session_id = ? AND role = 'assistant' AND streaming = 0 ORDER BY id DESC LIMIT 1",
-			m.SessionID,
-		).Scan(&msgID); err != nil {
-			// No assistant message found — delete the orphaned task_execution summary
-			// to prevent it from sticking around forever (it can never be migrated).
-			_, _ = store.WriteExec(
-				"DELETE FROM summaries WHERE target_type = 'task_execution' AND target_id = ?",
-				m.ExecID,
-			)
-			continue
-		}
-
-		// Insert as chat_message summary (if not already present)
-		_, _ = store.WriteExec(
-			"INSERT OR IGNORE INTO summaries (target_type, target_id, summary, created_at) VALUES ('chat_message', ?, ?, CURRENT_TIMESTAMP)",
-			msgID, m.Summary,
-		)
-
-		// Delete the old task_execution summary
-		_, _ = store.WriteExec(
-			"DELETE FROM summaries WHERE target_type = 'task_execution' AND target_id = ?",
-			m.ExecID,
-		)
-		migrated++
-	}
-
-	slog.Info("task_execution summary migration complete", slog.Int("migrated", migrated), slog.Int("total", count))
-	return true
-}
-
 // MigrateLegacyAgentPrompts drops the legacy agents.system_prompt column on the
 // package database. Exported for tests; InitDB uses migrateLegacyAgentPrompts so
 // it can act on the handle it is currently opening.
@@ -3822,58 +3707,6 @@ func rebuildSessionOrderIndexIfNeeded() error {
 		return fmt.Errorf("failed to create new idx_sessions_order: %w", err)
 	}
 	return nil
-}
-
-// GetSummary looks up a reading summary by target type and target ID.
-// Returns (summary, found). Empty summary = text was too short.
-func GetSummary(targetType string, targetID int64) (string, bool) {
-	s, _, ok := GetSummaryWithCards(targetType, targetID)
-	return s, ok
-}
-
-// SaveSummary persists a reading summary for a target (chat message or task execution).
-// summary = "" means text was too short; non-empty is the actual summary.
-func SaveSummary(targetType string, targetID int64, summary string) error {
-	return SaveSummaryWithCards(targetType, targetID, summary, nil)
-}
-
-// GetSummaryWithCards returns summary text and card metadata.
-// Returns (summary, cards, found). cards is nil when no cards persisted.
-func GetSummaryWithCards(targetType string, targetID int64) (string, *model.SummaryCards, bool) {
-	var summary string
-	var cardsJSON string
-	err := store.ReadDB().QueryRow(
-		"SELECT summary, COALESCE(summary_cards, '') FROM summaries WHERE target_type = ? AND target_id = ?",
-		targetType, targetID,
-	).Scan(&summary, &cardsJSON)
-	if err != nil {
-		return "", nil, false
-	}
-	var cards *model.SummaryCards
-	if cardsJSON != "" {
-		cards = &model.SummaryCards{}
-		if jerr := json.Unmarshal([]byte(cardsJSON), cards); jerr != nil {
-			cards = nil
-		}
-	}
-	return summary, cards, true
-}
-
-// SaveSummaryWithCards persists summary text and card metadata.
-func SaveSummaryWithCards(targetType string, targetID int64, summary string, cards *model.SummaryCards) error {
-	cardsJSON := ""
-	if cards != nil {
-		raw, err := json.Marshal(cards)
-		if err != nil {
-			return err
-		}
-		cardsJSON = string(raw)
-	}
-	_, err := store.WriteExec(
-		"INSERT OR REPLACE INTO summaries (target_type, target_id, summary, summary_cards, created_at) VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP)",
-		targetType, targetID, summary, cardsJSON,
-	)
-	return err
 }
 
 // GetTTSSummaryByMessageID looks up a TTS summary by message ID.

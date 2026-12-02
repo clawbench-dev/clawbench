@@ -51,13 +51,6 @@ describe('pickUnspokenReply', () => {
     expect(pickUnspokenReply(messages, new Set())).toBeNull()
   })
 
-  it('falls back to the summary when the content was stripped', () => {
-    // A summarized reply has its blocks replaced with an empty array; the
-    // summary is the only text left in the history row.
-    const messages = [{ role: 'assistant', id: 7, blocks: [], summary: '一段总结' }]
-    expect(pickUnspokenReply(messages, new Set())).toEqual({ id: '7', text: '一段总结' })
-  })
-
   it('ignores an assistant message without an id', () => {
     // Auto-speech keys by id, so such a bubble can neither be spoken nor be
     // remembered as spoken.

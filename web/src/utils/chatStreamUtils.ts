@@ -401,60 +401,12 @@ export interface FileChange {
 }
 
 /**
- * Structured summary card metadata. Mirrors the backend model.SummaryCards.
- * createdFiles/modifiedFiles restore the file-changes banner in summary-only
- * view, where full content blocks are omitted and cannot be traversed.
- * Each entry is either a legacy plain path string or an object carrying the
- * path plus the Write/Edit tool call IDs ({ path, toolIDs }).
- */
-export interface SummaryCards {
-  tools?: Array<Record<string, unknown>>
-  taskIDs?: number[]
-  askQuestions?: Array<Record<string, unknown>>
-  createdFiles?: Array<string | { path: string; toolIDs?: string[] }>
-  modifiedFiles?: Array<string | { path: string; toolIDs?: string[] }>
-  /** Warning/error banners carried into summary view, where content blocks are
-   *  stripped. Mirrors the ContentBlock fields the banner renderer reads. */
-  warnings?: Array<{
-    type?: 'warning' | 'error'
-    text?: string
-    reason?: string
-    error_code?: number
-    http_status?: number
-    error_source?: string
-    error_detail?: string
-    login_cmd?: string
-    backend?: string
-    login_qr?: boolean
-  }>
-}
-
-// Merge a summaryCards file-change entry into a map of FileChange objects.
-function mergeSummaryFileChanges(list: Array<string | { path: string; toolIDs?: string[] }> | undefined, map: Map<string, FileChange>): void {
-  for (const item of list || []) {
-    const path = typeof item === 'string' ? item : item?.path
-    if (!path) continue
-    let fc = map.get(path)
-    if (!fc) {
-      fc = { path, toolIds: [] }
-      map.set(path, fc)
-    }
-    const ids = typeof item === 'string' ? [] : (item?.toolIDs || [])
-    for (const id of ids) {
-      if (id && !fc.toolIds.includes(id)) fc.toolIds.push(id)
-    }
-  }
-}
-
-/**
  * Extract file changes (created/modified) from tool_use blocks.
  * Write → created, Edit → modified. Deduplicates by file path.
  * Only considers blocks where done=true. For each file, collects the tool call
  * IDs so the diff drill-down can fetch content on demand.
- * When blocks are absent (summary-only view), falls back to the file-change
- * lists carried in summaryCards (which carry tool IDs from the backend).
  */
-export function extractFileChanges(blocks: ContentBlock[], summaryCards?: SummaryCards | null): { created: FileChange[]; modified: FileChange[] } {
+export function extractFileChanges(blocks: ContentBlock[]): { created: FileChange[]; modified: FileChange[] } {
   const created = new Map<string, FileChange>()
   const modified = new Map<string, FileChange>()
   for (const block of blocks) {
@@ -472,10 +424,6 @@ export function extractFileChanges(blocks: ContentBlock[], summaryCards?: Summar
       map.set(filePath, fc)
     }
     if (block.id && !fc.toolIds.includes(block.id)) fc.toolIds.push(block.id)
-  }
-  if (summaryCards) {
-    mergeSummaryFileChanges(summaryCards.createdFiles, created)
-    mergeSummaryFileChanges(summaryCards.modifiedFiles, modified)
   }
   return { created: [...created.values()], modified: [...modified.values()] }
 }
@@ -1680,9 +1628,7 @@ export function rebuildFromDb(state: ChatMessage[], dbMessages: ChatMessage[], s
       // too so it renders as a normal reply (identical content, stable v-for
       // key). When the row is still streaming=1, keep streaming.
       if (db.streaming !== true) delete live.streaming
-      // Merge DB fields (summary, metadata, files) onto the live object.
-      if (db.summary) live.summary = db.summary
-      if (db.summaryCards) live.summaryCards = db.summaryCards
+      // Merge DB fields (metadata, files) onto the live object.
       if (db.metadata && !live.metadata) live.metadata = db.metadata
       if (db.files) live.files = db.files
       // The cancelled badge is DB-only state on this path. The terminal
@@ -1729,57 +1675,8 @@ export function rebuildFromDb(state: ChatMessage[], dbMessages: ChatMessage[], s
       // bubble keeps its own). Without this the avatar/name vanish on every
       // switch-away-and-back and only a full reload restores them.
       if (db.agentId && !live.agentId) live.agentId = db.agentId
-      // A FINALIZED, summary-stripped row is the whole record of a turn that is
-      // already over, and it carries NO blocks on purpose: the backend replaces
-      // the content of a summarized non-streaming assistant row with
-      // {"blocks":[]} (summarizeContentForView) and keeps the summary in a
-      // separate table. Summarization runs synchronously inside Finalize, so by
-      // the time a backgrounded client resumes, the reply it missed has already
-      // been summarized and stripped.
-      //
-      // The live placeholder must therefore be EMPTIED rather than merged. Both
-      // merge branches below require db.blocks to be non-empty, so a stripped
-      // row skipped them entirely and the stale pre-disconnect prefix survived.
-      // That produced the reported symptom twice over: the reply rendered
-      // truncated (in 'mixed'/'original' mode the last reply renders as
-      // original, i.e. exactly those stale blocks), AND because blocks were
-      // non-empty, `shouldShowSummary` and `needsLazyOriginal` both concluded
-      // "content is present" — so neither the summary was shown nor the full
-      // content lazily fetched. Switching sessions rebuilds the array from the
-      // DB row, which is why that appeared to fix it.
-      //
-      // Clearing blocks + content restores the intended contract: empty content
-      // + a summary is exactly the state that renders the summary and triggers
-      // the lazy original fetch. This must be an exclusive branch — falling
-      // through to the backfill below would copy db.content (which IS the
-      // stripped `{"blocks":[]}` JSON) straight back in.
-      const dbBlocksEmpty = !Array.isArray(db.blocks) || db.blocks.length === 0
       const liveIsEmpty = (live.blocks ?? []).length === 0 && messageText(live) === ''
-      // A bubble this client finalized moments ago already holds the COMPLETE
-      // turn, so an empty DB row carries no information the client lacks — the
-      // backend's synchronous Finalize summarized the row and replaced its
-      // content with {"blocks":[]}. Clearing here would collapse the bubble to
-      // the summary for a frame (measured 126px → 66px, meta bar 275 → 214) and
-      // the lazy-original refetch would restore it: the collapse/expand flicker.
-      //
-      // This is the mirror image of the resume case above, where the client
-      // holds only a stale prefix and the DB row is the complete copy. The
-      // `_finalizedLocally` flag is what tells them apart — it is set by
-      // forceCleanupStreamingState, i.e. only for a turn THIS client watched to
-      // completion.
-      //
-      // Keeping the live blocks is safe only because the server never strips
-      // the NEWEST assistant reply (enrichMessagesWithSummaries): its blocks are
-      // the authoritative copy, and the merge branch below uses them whenever
-      // they are a superset of what the live stream delivered. Without that
-      // guarantee a live bubble that lost its tail had no repair path at all —
-      // this branch kept the prefix, and non-empty blocks suppressed both the
-      // summary view and the lazy-original fetch.
-      const locallyComplete = live._finalizedLocally === true && !liveIsEmpty
-      if (db.streaming !== true && dbBlocksEmpty && db.summary && !locallyComplete) {
-        live.blocks = []
-        live.content = ''
-      } else if (liveIsEmpty) {
+      if (liveIsEmpty) {
         // Backfill partial content: if the live placeholder is empty (e.g. freshly
         // created by a stream_start event after a re-subscribe) but the DB row has
         // already-flushed content, copy it in so previously-streamed text isn't lost.

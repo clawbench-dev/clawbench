@@ -110,7 +110,7 @@ import type { SpeakerIdentity } from '@/utils/speakerIdentity'
 export interface RailIndexMsg {
   id?: number | string
   role?: string
-  summary?: string
+  preview?: string
   content?: string
   createdAt?: string
   files?: Array<string | { path?: string }>
@@ -216,7 +216,7 @@ const items = computed(() => {
   return [...list, {
     key: 'pending',
     ordinal: list.length + 1,
-    msg: { id: '', role: 'assistant', summary: t('chat.messageList.messageRailGenerating') } as RailIndexMsg,
+    msg: { id: '', role: 'assistant', preview: t('chat.messageList.messageRailGenerating') } as RailIndexMsg,
     pending: true,
   }]
 })
