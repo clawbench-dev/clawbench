@@ -2998,15 +2998,17 @@ func TestIsValidThinkingEffort_UsesTheSessionsModel(t *testing.T) {
 	assert.False(t, isValidThinkingEffort(agent, "max", ""))
 }
 
-// ── modelsUnconfirmed: the flag the chat surface locks on ──────────────────
+// ── the gate: withheld models while the runtime has not reported ────────────
 //
 // An agent whose ACP runtime has never reported models is WAITING, not empty:
-// the chat surface keeps its input locked until the first handshake arrives.
-// The client can only tell those two apart by this flag, so it has to be on
-// exactly when the models are withheld.
+// the chat surface keeps its input locked until the first handshake arrives,
+// and that lock is driven by ModelsSyncing (the per-request "a probe is running"
+// fact). The gate's own job is narrower: keep the guessed CLI list out of the
+// picker until the runtime vouches for it.
 
-func TestGateUnconfirmedACPModels_SetsFlagAndWithholdsModels(t *testing.T) {
+func TestGateUnconfirmedACPModels_WithholdsModelsAndReportsSyncing(t *testing.T) {
 	defer setupAgentTestEnv(t)()
+	resetAutoProbeState(t)
 
 	agent := &model.Agent{
 		ID: "unconfirmed-flag", Name: "Unconfirmed", Backend: "claude",
@@ -3017,15 +3019,15 @@ func TestGateUnconfirmedACPModels_SetsFlagAndWithholdsModels(t *testing.T) {
 
 	gated := gateUnconfirmedACPModels(agent)
 	require.NotNil(t, gated)
-	assert.True(t, gated.ModelsUnconfirmed,
-		"the client locks its input on this flag — withholding models without it reads as 'no models'")
 	assert.Empty(t, gated.Models, "a guessed list must not reach the client")
 	assert.NotNil(t, gated.Models, "empty slice, not nil: the JSON field stays [] rather than null")
+	assert.False(t, gated.ModelsSyncing,
+		"no probe is running, so the chat surface must not draw a waiting mask")
 }
 
 // The lock must lift by itself once the runtime reports, with no extra request
-// from the client: the same agent record that was flagged a moment ago is simply
-// no longer flagged.
+// from the client: the same agent record that was gated a moment ago is simply
+// served untouched.
 func TestGateUnconfirmedACPModels_LockLiftsAfterReport(t *testing.T) {
 	defer setupAgentTestEnv(t)()
 
@@ -3034,21 +3036,21 @@ func TestGateUnconfirmedACPModels_LockLiftsAfterReport(t *testing.T) {
 		AcpCommand: "acp-server", Transport: "acp-stdio",
 	}
 
-	// 1. Nothing reported yet — the box is locked and the list is withheld.
+	// 1. Nothing reported yet — the list is withheld.
 	locked := gateUnconfirmedACPModels(agent)
-	require.True(t, locked.ModelsUnconfirmed, "precondition: locked before the handshake")
+	require.NotNil(t, locked)
+	require.Empty(t, locked.Models, "precondition: the guess is withheld")
 
 	// 2. The runtime speaks.
 	ai.GetAgentCapabilityRegistry().Update(agent.ID, &ai.AgentCapability{
 		AvailableModels: []model.AgentModel{{ID: "real", Name: "Real", Default: true}},
 	})
 
-	// 3. Same record, served again — the flag is gone, and the gate no longer
-	// STRIPS the list. Filling it is resolveAgentModelLists' job (it merges the
-	// registry list in); this function only decides whether to withhold.
+	// 3. Same record, served again — the gate no longer STRIPS the list. Filling
+	// it is resolveAgentModelLists' job (it merges the registry list in); this
+	// function only decides whether to withhold.
 	gated := gateUnconfirmedACPModels(agent)
 	require.NotNil(t, gated)
-	assert.False(t, gated.ModelsUnconfirmed, "the lock must lift once the runtime has reported")
 	assert.Equal(t, agent.Models, gated.Models,
 		"a confirmed agent's own list must pass through untouched instead of being emptied")
 }
@@ -3067,7 +3069,7 @@ func TestGateUnconfirmedACPModels_NonACPAgentNeverFlagged(t *testing.T) {
 
 	gated := gateUnconfirmedACPModels(builtin)
 	require.NotNil(t, gated)
-	assert.False(t, gated.ModelsUnconfirmed, "a non-ACP agent has no handshake to wait for")
+	assert.False(t, gated.ModelsSyncing, "a non-ACP agent has no handshake to wait for")
 	assert.Equal(t, builtin.Models, gated.Models,
 		"the gate must not touch a non-ACP agent's models — that would erase a built-in agent's only list")
 }
@@ -3341,6 +3343,54 @@ func TestAutoProbe_SuccessClearsPreviousFailure(t *testing.T) {
 	// never flips. What this test is about is the recorded REASON, which is
 	// cleared from the probe's own outcome.
 	assert.Empty(t, autoProbeFailure(agent.ID), "a success must wipe the old reason")
+}
+
+// The failure notice's dismissal is keyed to ONE attempt. An identical message
+// from a NEW attempt must produce a different key, or a retry that fails the
+// same way (auth errors are deterministic) is silently swallowed — including
+// when the probe fails before the client ever sees modelsSyncing=true.
+func TestAutoProbe_AttemptChangesPerProbe(t *testing.T) {
+	defer setupAgentTestEnv(t)()
+	resetAutoProbeState(t)
+	agent := registerProbeTestAgent(t, "probe-attempt")
+
+	restore := ai.SetACPStateProbeForTest(func(context.Context, *model.Agent, string) (*ai.ACPStateProbeResult, error) {
+		return nil, errors.New("not signed in")
+	})
+	defer restore()
+
+	maybeAutoProbeAgentState(agent, t.TempDir())
+	waitForProbeFinish(t, agent.ID)
+	first := gateUnconfirmedACPModels(model.GetAgent(agent.ID)).ModelsSyncAttempt
+
+	maybeAutoProbeAgentState(model.GetAgent(agent.ID), t.TempDir())
+	waitForProbeFinish(t, agent.ID)
+	second := gateUnconfirmedACPModels(model.GetAgent(agent.ID)).ModelsSyncAttempt
+
+	assert.Equal(t, 1, first)
+	assert.Equal(t, 2, second,
+		"a new attempt must get a new key even when the message is byte-identical")
+}
+
+// A manual "refresh models" success reaches markACPInitialized without passing
+// the automatic probe's own error bookkeeping. It must still wipe the previous
+// reason: an agent that answers with no models stays gated, so a stale reason
+// would pop a failure banner right after a successful refresh.
+func TestMarkACPInitialized_ClearsPreviousFailure(t *testing.T) {
+	defer setupAgentTestEnv(t)()
+	resetAutoProbeState(t)
+	agent := registerProbeTestAgent(t, "manual-refresh-clears-reason")
+
+	autoProbeMu.Lock()
+	autoProbeLastError[agent.ID] = "context deadline exceeded"
+	autoProbeMu.Unlock()
+
+	markACPInitialized(agent.ID)
+
+	assert.Empty(t, autoProbeFailure(agent.ID), "a successful refresh must wipe the old reason")
+	stored := model.GetAgent(agent.ID)
+	require.NotNil(t, stored)
+	assert.True(t, stored.ACPInitialized)
 }
 
 // A successful probe that returned NO models must not un-gate the CLI list.

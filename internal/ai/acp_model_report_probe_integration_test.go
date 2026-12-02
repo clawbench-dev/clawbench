@@ -311,6 +311,7 @@ func runACPModelProbe(ctx context.Context, target acpModelProbeTarget, cwd strin
 	res.stderrTail = tail(stderrBuf.String(), 800)
 	return res
 }
+
 // reportProbeResult 把事实写进测试日志，并给出这一行最关键的判断。
 func reportProbeResult(t *testing.T, target acpModelProbeTarget, res acpModelProbeResult) {
 	t.Helper()

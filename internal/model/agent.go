@@ -120,29 +120,33 @@ type Agent struct {
 	// has model discovery capability (registered via RegisterModelSource).
 	CanRefreshModels bool `json:"canRefreshModels"`
 
-	// ModelsUnconfirmed reports that this agent runs over ACP but its runtime has
-	// never reported a model list, so Models is withheld and the CLI-discovered
-	// skeleton is moved to CatalogModels (see handler.gateUnconfirmedACPModels).
-	//
-	// It answers "is this list runnable?", NOT "should the user wait?" — the
-	// waiting mask is driven by ModelsSyncing. The two are deliberately separate:
-	// an agent that answered with an empty list still has an unconfirmed list
-	// (the guess must stay hidden), but nothing is left to wait for.
-	//
-	// Distinct from "this agent has no models": rendering an unconfirmed agent as
-	// "empty" would invite a turn on a session whose model is still unknown.
-	ModelsUnconfirmed bool `json:"modelsUnconfirmed,omitempty"`
+	// SupportsQRLogin reports that this agent's backend can start an in-app QR
+	// sign-in (BackendSpec.QRLoginCmd), so the client can offer "scan to sign in"
+	// wherever it explains an auth failure. Runtime-only; computed on load from
+	// the backend spec, never persisted.
+	SupportsQRLogin bool `json:"supportsQRLogin,omitempty"`
 
 	// ModelsSyncing reports that a capability probe is running for this agent
 	// right now, i.e. the model / mode / thinking lists are being fetched.
 	//
 	// This is what the chat surface draws its waiting mask from. It is NOT the
-	// same as ModelsUnconfirmed (which means "never asked yet"): opening an
-	// EXISTING session starts no probe, so a mask keyed on "never asked" would
-	// show "syncing…" for something that is not syncing and leave the user
-	// waiting out a timer. Runtime-only, never persisted, never marshalled on
-	// its own — handler.gateUnconfirmedACPModels fills it in per request.
+	// same as "never asked yet": opening an EXISTING session starts no probe,
+	// so a mask keyed on "never asked" would show "syncing…" for something that
+	// is not syncing and leave the user waiting out a timer. Runtime-only, never
+	// persisted, never marshalled on its own — handler.gateUnconfirmedACPModels
+	// fills it in per request.
 	ModelsSyncing bool `json:"modelsSyncing,omitempty"`
+
+	// ModelsSyncAttempt is a counter that changes every time a new automatic
+	// probe starts for this agent. It lets the client tell "the same failure
+	// again" from "the failure I already dismissed": the message is often
+	// byte-identical (auth errors are deterministic), so a key built from the
+	// reason alone would suppress the second report.
+	//
+	// Runtime-only and in-memory: it describes the current process's attempts,
+	// not the agent. A restart starts at 0, which only means an old dismissal
+	// no longer matches — a failure after a restart should be shown again.
+	ModelsSyncAttempt int `json:"modelsSyncAttempt,omitempty"`
 
 	// ModelsSyncError carries the reason the most recent capability probe FAILED,
 	// verbatim from the agent (many name the exact login command to run).

@@ -189,15 +189,35 @@ describe('model-init failure reporting', () => {
     // falling edge occurs. The reason must therefore be derived from "not
     // syncing AND an error is reported".
     expect(PANEL, 'must not gate reporting on observing a transition').not.toMatch(/if \(!wasSyncing\) return/)
-    expect(PANEL, 'must read the settled reason').toMatch(/agentModelSyncError\(aid\)/)
-    expect(PANEL, 'a new attempt supersedes the old verdict').toMatch(
-      /if \(modelInitServerPending\.value\) \{/,
+    expect(PANEL, 'must read the settled reason').toMatch(
+      /agentModelSyncError\(identity\.currentAgentId\.value\)/,
     )
+    // The dismissal rules — including "a new attempt forgets the old verdict" —
+    // live in utils/modelInitNotice.ts and are tested behaviourally there. Pin
+    // that the panel delegates instead of re-implementing them.
+    expect(PANEL, 'must delegate the decision').toMatch(/decideModelInitFailure\(\{/)
+    expect(PANEL, 'must adopt the cleared dismissal').toMatch(
+      /modelInitFailureDismissed\.value = decision\.dismissedKey/,
+    )
+    // The attempt counter is what makes an identical message from a NEW attempt
+    // a new key — including when the client never observed `pending`.
+    expect(PANEL, 'the dismissal key must include the attempt').toMatch(/agentModelSyncAttempt\(/)
     // Dismissal has to be remembered, or the derived watch would re-show the same
     // verdict on its next tick.
     expect(PANEL, 'dismissal must be keyed so it does not bounce back').toMatch(
       /modelInitFailureDismissed/,
     )
+  })
+
+  it('offers the in-app scan action when the failure is an auth error', () => {
+    // A backend with an in-app sign-in (doubao) must not send the user to a
+    // terminal command on a device that has none: the banner reuses the same
+    // button as the auth_required card.
+    expect(PANEL).toMatch(/v-if="modelInitFailureNeedsLogin && supportsQRLogin\(/)
+    expect(PANEL).toMatch(/<LoginQRButton :backend="currentAgent\?\.backend \|\| ''"/)
+    // A completed scan makes the "not signed in" verdict stale — the banner
+    // must clear itself instead of telling the user to do what they just did.
+    expect(PANEL).toMatch(/@success="onQRLoginSuccess"/)
   })
 
   it('never blocks the composer for a failure', () => {

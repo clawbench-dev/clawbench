@@ -271,6 +271,15 @@ func FindSpecByBackend(backend string) *BackendSpec {
 	return nil
 }
 
+// BackendSupportsQRLogin reports whether the backend can start an in-app QR
+// sign-in (BackendSpec.QRLoginCmd) instead of only printing a terminal command.
+// The client uses it to decide whether an auth failure can offer "scan to sign
+// in"; today doubao is the only backend that declares one.
+func BackendSupportsQRLogin(backend string) bool {
+	spec := FindSpecByBackend(backend)
+	return spec != nil && spec.QRLoginCmd != ""
+}
+
 // FindBackendSpecByDefaultCmd resolves a backend by the command it is detected
 // with.
 //

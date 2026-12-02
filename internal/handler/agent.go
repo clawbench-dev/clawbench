@@ -263,16 +263,18 @@ func gateUnconfirmedACPModels(a *model.Agent) *model.Agent {
 	clone := *a
 	clone.Models = []model.AgentModel{}
 	clone.CatalogModels = catalogModelsForAgent(a)
-	clone.ModelsUnconfirmed = true
-	// Separate fact, separate field: "never asked" keeps the guessed list hidden,
-	// "asking right now" is what draws the waiting mask. Opening an existing
-	// session starts no probe, so it satisfies the first and not the second —
-	// the user then gets the normal surface immediately instead of watching
-	// "syncing…" for something that is not running.
+	// "Asking right now" is what draws the waiting mask. Opening an existing
+	// session starts no probe, so an agent that was never asked still reports
+	// false here — the user gets the normal surface immediately instead of
+	// watching "syncing…" for something that is not running.
 	clone.ModelsSyncing = autoProbeRunning(a.ID)
 	// The reason the last attempt failed, so the mask can say what went wrong
 	// instead of just disappearing. Empty once an attempt succeeds.
 	clone.ModelsSyncError = autoProbeFailure(a.ID)
+	// Which attempt the reason belongs to. The client keys its "already
+	// dismissed" memory on this, so an identical message from a NEW attempt is
+	// reported again instead of being swallowed.
+	clone.ModelsSyncAttempt = autoProbeAttemptNo(a.ID)
 	return &clone
 }
 
@@ -667,6 +669,7 @@ func serveAgentsCreate(w http.ResponseWriter, r *http.Request, name, acpCommand 
 	// CanRefreshModels/ThinkingEffortLevels stay at their zero values and every
 	// capability arrives from the agent itself over ACP.
 	created.SupportsMidTurn = model.BackendSupportsMidTurn(created.Backend)
+	created.SupportsQRLogin = model.BackendSupportsQRLogin(created.Backend)
 	// A custom agent's backend is deliberately absent from the registry, so
 	// discovery does not own its command and the settings UI may edit it.
 	created.BackendHasSpec = model.FindSpecByBackend(created.Backend) != nil
@@ -712,6 +715,7 @@ func serveAgentsDuplicate(w http.ResponseWriter, r *http.Request, sourceID, name
 	// be the same publish-then-mutate race this file was fixed for elsewhere.
 	if spec := model.FindSpecByBackend(clone.Backend); spec != nil {
 		clone.BackendHasSpec = true
+		clone.SupportsQRLogin = spec.QRLoginCmd != ""
 		if model.CanDiscoverModels(*spec) {
 			clone.CanRefreshModels = true
 		}

@@ -163,6 +163,17 @@
              usually name the exact command to run, which is the part the user
              needs. The title only adds the "what to do about it". -->
         <div class="model-init-error-desc">{{ modelInitFailure }}</div>
+        <!-- Scan to sign in. The agent's prose names a terminal command, but on
+             a device without a terminal (phone, tablet) the QR is the only
+             action the user can complete — and for doubao it is the ONLY way in
+             at all. Same button as the auth_required error card, so the two
+             entry points cannot drift. -->
+        <div
+          v-if="modelInitFailureNeedsLogin && supportsQRLogin(identity.currentAgentId.value)"
+          class="model-init-error-actions"
+        >
+          <LoginQRButton :backend="currentAgent?.backend || ''" @success="onQRLoginSuccess" />
+        </div>
       </div>
       <button
         type="button"
@@ -413,6 +424,7 @@ import { ref, computed, watch, onUnmounted, onMounted, inject, provide, toRef, n
 import { useI18n } from 'vue-i18n'
 import { appLog } from '@/utils/appLog'
 import { looksLikeAgentAuthError } from '@/utils/agentAuthError'
+import { decideModelInitFailure, modelInitFailureKey } from '@/utils/modelInitNotice'
 import { NEAR_BOTTOM_PX } from '@/utils/scrollState'
 import { groupBtwRecords, currentAnchorKey } from '@/utils/btwAnchors.ts'
 import { resolveMentionDisplayName, GROUP_USER_TARGET_NAME } from '@/utils/groupRouting.ts'
@@ -430,6 +442,7 @@ import QueuedMessageBar from './QueuedMessageBar.vue'
 import ScheduledMessageBar from './ScheduledMessageBar.vue'
 import { useScheduledMessages } from '@/composables/useScheduledMessages'
 import RetryNotice from './RetryNotice.vue'
+import LoginQRButton from './LoginQRButton.vue'
 import QueuedMessageEditSheet from './QueuedMessageEditSheet.vue'
 import PlanPanel from './PlanPanel.vue'
 import TeamPanel from './TeamPanel.vue'
@@ -525,7 +538,7 @@ const emit = defineEmits(['open', 'message', 'task-card-click', 'open-session-se
 // ── Singletons ──
 const identity = useSessionIdentity()
 const agentsComposable = useAgents()
-const { agents: agentsList, getAgent, getAgentBackend, getAgentName, getAgentAvatar, isAgentModelInitPending, agentModelSyncError } = agentsComposable
+const { agents: agentsList, getAgent, getAgentBackend, getAgentName, getAgentAvatar, isAgentModelInitPending, agentModelSyncError, agentModelSyncAttempt, supportsQRLogin } = agentsComposable
 
 /** Whether the current agent's backend can join a running turn. Drives the
  *  queued bubble's single action: "insert into the current reply" vs
@@ -579,14 +592,13 @@ const currentAgent = computed(() => getAgent(identity.currentAgentId.value) || n
 /**
  * The current session is waiting for its FIRST handshake.
  *
- * An agent that runs over ACP but has never reported a model list has no
- * trustworthy model/mode/thinking yet — the server withholds its models
- * (modelsUnconfirmed). Creating a session is what makes the runtime speak, so
- * between "session created" and "list arrived" the surface must not accept
- * work: a turn sent now would ride on a guessed model. Kept separate from
- * `inputDisabled` because they are different facts — that one is transient UI
- * state owned by switching/replay, this one is server-derived and lifts when
- * agents_updated replaces the agent record.
+ * Creating a session is what makes an ACP runtime speak, so between "session
+ * created" and "model list arrived" the surface must not accept work: a turn
+ * sent now would ride on a guessed model. This is derived from the server's
+ * `modelsSyncing` (a probe is running RIGHT NOW), not from "never asked" — see
+ * isAgentModelInitPending. Kept separate from `inputDisabled` because they are
+ * different facts: that one is transient UI state owned by switching/replay,
+ * this one is server-derived and lifts when agents_updated replaces the record.
  */
 /**
  * How long the mask may stay up before the UI stops waiting on its own.
@@ -668,9 +680,7 @@ const MODEL_INIT_FAILURE_MS = 6000
 
 function currentModelInitFailureKey() {
   const aid = identity.currentAgentId.value
-  if (!aid) return ''
-  const reason = agentModelSyncError(aid)
-  return reason ? `${aid}|${reason}` : ''
+  return modelInitFailureKey(aid, agentModelSyncError(aid), agentModelSyncAttempt(aid))
 }
 
 function clearModelInitFailureTimer() {
@@ -688,6 +698,16 @@ function dismissModelInitFailure() {
   modelInitFailure.value = ''
 }
 
+/**
+ * The QR sign-in completed. The banner's "not signed in" verdict describes the
+ * probe that ran BEFORE the scan, so leaving it up would tell the user to do
+ * something they just did. The next probe (next session) refreshes the real
+ * state.
+ */
+function onQRLoginSuccess() {
+  dismissModelInitFailure()
+}
+
 // Report the reason whenever a sync is SETTLED with an error — deliberately not
 // on the falling edge of the syncing flag.
 //
@@ -697,28 +717,24 @@ function dismissModelInitFailure() {
 // skipped the one case this notice exists for: a picker that is empty with no
 // explanation of any kind.
 watch(
-  () => `${identity.currentAgentId.value}|${modelInitServerPending.value}|${agentModelSyncError(identity.currentAgentId.value) || ''}`,
+  () => `${identity.currentAgentId.value}|${modelInitServerPending.value}|${agentModelSyncError(identity.currentAgentId.value) || ''}|${agentModelSyncAttempt(identity.currentAgentId.value)}`,
   () => {
-    const aid = identity.currentAgentId.value
-    if (!aid) return
-    if (modelInitServerPending.value) {
-      // A new attempt supersedes whatever the previous one concluded.
-      clearModelInitFailureTimer()
-      modelInitFailure.value = ''
-      return
-    }
-    const reason = agentModelSyncError(aid)
-    if (!reason) {
-      // Settled cleanly, or switched to an agent with nothing to report: the
-      // previous agent's failure must not linger on this one.
-      clearModelInitFailureTimer()
-      modelInitFailure.value = ''
-      return
-    }
-    if (`${aid}|${reason}` === modelInitFailureDismissed.value) return
+    // The decision rules (including "a new attempt forgets the old dismissal")
+    // live in utils/modelInitNotice.ts so they are testable without mounting
+    // this panel.
+    const decision = decideModelInitFailure({
+      agentId: identity.currentAgentId.value,
+      pending: modelInitServerPending.value,
+      reason: agentModelSyncError(identity.currentAgentId.value),
+      attempt: agentModelSyncAttempt(identity.currentAgentId.value),
+      dismissedKey: modelInitFailureDismissed.value,
+    })
+    modelInitFailureDismissed.value = decision.dismissedKey
     clearModelInitFailureTimer()
-    modelInitFailure.value = reason
-    modelInitFailureTimer = setTimeout(dismissModelInitFailure, MODEL_INIT_FAILURE_MS)
+    modelInitFailure.value = decision.show
+    if (decision.show) {
+      modelInitFailureTimer = setTimeout(dismissModelInitFailure, MODEL_INIT_FAILURE_MS)
+    }
   },
   { immediate: true },
 )
@@ -1479,8 +1495,9 @@ async function sendVoiceMessage(text) {
     }
   }
   try {
-    await sendMessageNow(clean, [], [])
-    return true
+    // false = nothing was sent (the model-init lock came up). Reporting success
+    // would leave the voice loop in 'thinking' with the sentence dropped.
+    return await sendMessageNow(clean, [], []) !== false
   } catch (err) {
     appLog.w(TAG, 'voice send failed', err)
     return false
@@ -3669,9 +3686,11 @@ defineExpose({
   color: var(--text-secondary);
 }
 
-/* The ring is the shared .li-spinner; on the card's fill its default track
-   blends into the background, so it is pinned to the border tone. */
-.model-init-card .li-spinner {
+/* The ring is the shared .li-spinner INSIDE LoadingIndicator, so a plain
+   descendant selector would compile to `.li-spinner[data-v-…]` and never match
+   (the child's inner node carries only the child's scope id). :deep is required
+   for both rules below. */
+.model-init-card :deep(.li-spinner) {
   --li-track-color: var(--border-color);
 }
 
@@ -3679,7 +3698,7 @@ defineExpose({
    state can stay up for a whole cold start. The shared ring has no reduced-motion
    branch of its own, so freeze it here only. */
 @media (prefers-reduced-motion: reduce) {
-  .model-init-card .li-spinner {
+  .model-init-card :deep(.li-spinner) {
     animation: none;
   }
 }
@@ -3738,6 +3757,16 @@ defineExpose({
   color: var(--text-secondary);
   overflow-wrap: anywhere;
   user-select: text;
+}
+
+.model-init-error-actions {
+  margin-top: calc(8 * var(--dp));
+}
+
+/* The shared button's margin is for a horizontal error card; here it sits under
+   the text, so drop the indent without restyling the button itself. */
+.model-init-error-actions :deep(.warning-qr-btn) {
+  margin-left: 0;
 }
 
 .model-init-error-close {

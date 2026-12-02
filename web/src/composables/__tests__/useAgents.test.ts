@@ -79,8 +79,8 @@ describe('useAgents', () => {
     isDefaultAgent, getDefaultModelId, getAgentModels, isMultiModel,
     getAgent, getAgentModel, getAgentDefaultModelName, agentHeaderTitle,
     syncModelFromAgent, getAgentThinkingEffortLevels, hasThinkingEffortLevels,
-    updateAgentField, canRefreshModels, getEffectiveThinkingEffort,
-    agentCanResume, supportsACP, isAgentModelInitPending, agentModelSyncError,
+    updateAgentField, canRefreshModels, supportsQRLogin, getEffectiveThinkingEffort,
+    agentCanResume, supportsACP, isAgentModelInitPending, agentModelSyncError, agentModelSyncAttempt,
     setDefaultAgent, duplicateAgent, createAcpAgent, deleteAgent, rescanAgents, reorderAgents, hasPreferredMode, applyRefreshedModelList, selectableAgents, resolveModelSelection, getAgentAvailableConfigOptions } = useAgents()
 
   const mockReconcileModelSelection = vi.fn()
@@ -105,6 +105,7 @@ describe('useAgents', () => {
       name: 'Claude',
       backend: 'claude',
       canRefreshModels: true,
+      supportsQRLogin: true,
       models: [
         { id: 'claude-3.5', name: 'Claude 3.5 Sonnet', default: true },
         { id: 'claude-3-haiku', name: 'Claude 3 Haiku', default: false },
@@ -801,6 +802,23 @@ describe('useAgents', () => {
 
     it('returns false for empty string', () => {
       expect(canRefreshModels('')).toBe(false)
+    })
+  })
+
+  // --- supportsQRLogin ---
+
+  describe('supportsQRLogin', () => {
+    it('returns the server capability for an agent that has it', () => {
+      expect(supportsQRLogin('claude')).toBe(true)
+    })
+
+    it('returns false for an agent whose backend has no in-app sign-in', () => {
+      expect(supportsQRLogin('gpt')).toBe(false)
+    })
+
+    it('returns false for unknown or empty ids', () => {
+      expect(supportsQRLogin('')).toBe(false)
+      expect(supportsQRLogin('nope')).toBe(false)
     })
   })
 
@@ -1543,7 +1561,7 @@ describe('useAgents', () => {
   // --- isAgentModelInitPending ---
   //
   // The chat surface locks its input on this. It must track the SERVER's
-  // modelsSyncing flag and nothing else — NOT modelsUnconfirmed.
+  // modelsSyncing flag and nothing else — NOT "never asked".
   //
   // Those are two different facts, and conflating them was the bug: opening an
   // EXISTING session starts no probe, so "never asked" would put a "syncing…"
@@ -1591,6 +1609,24 @@ describe('useAgents', () => {
     })
   })
 
+  describe('agentModelSyncAttempt', () => {
+    it('returns the attempt the recorded reason belongs to', async () => {
+      resetAgents()
+      registerMocks()
+      const failed = testAgents.map(a => a.id === 'claude'
+        ? { ...a, modelsSyncError: 'boom', modelsSyncAttempt: 2 }
+        : a)
+      mockApiGet.mockResolvedValue({ agents: failed, defaultAgent: 'claude' })
+      await loadAgents()
+      expect(agentModelSyncAttempt('claude')).toBe(2)
+    })
+
+    it('is 0 for an unknown or empty agent id', () => {
+      expect(agentModelSyncAttempt('')).toBe(0)
+      expect(agentModelSyncAttempt('nope')).toBe(0)
+    })
+  })
+
   describe('isAgentModelInitPending', () => {
     it('is true while the server reports modelsSyncing', async () => {
       resetAgents()
@@ -1616,7 +1652,7 @@ describe('useAgents', () => {
       resetAgents()
       registerMocks()
       const neverAsked = testAgents.map(a =>
-        a.id === 'claude' ? { ...a, modelsUnconfirmed: true, modelsSyncing: false, models: [] } : a)
+        a.id === 'claude' ? { ...a, modelsSyncing: false, models: [] } : a)
       mockApiGet.mockResolvedValue({ agents: neverAsked, defaultAgent: 'claude' })
       await loadAgents()
       expect(isAgentModelInitPending('claude')).toBe(false)

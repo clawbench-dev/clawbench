@@ -110,24 +110,19 @@ interface AgentRecord {
   avatarSeed?: string
   canRefreshModels?: boolean
   /**
-   * The server withheld `models` because this ACP agent has never confirmed a
-   * list — what is left is a CLI-side guess, so a turn must not ride on it.
-   *
-   * This answers "is the list runnable?", NOT "should the user wait?" — the
-   * waiting mask and the input lock read `modelsSyncing` instead. An agent that
-   * answered with an EMPTY list keeps this true (guess stays hidden) while
-   * `modelsSyncing` is false (nothing left to wait for).
+   * This agent's backend can start an in-app QR sign-in (BackendSpec.QRLoginCmd),
+   * so an auth failure can offer "scan to sign in" instead of only a terminal
+   * command. Computed by the server from the backend registry.
    */
-  modelsUnconfirmed?: boolean
+  supportsQRLogin?: boolean
   /**
    * A capability probe is running for this agent right now, so its model / mode
    * / thinking lists are on their way.
    *
-   * This — not `modelsUnconfirmed` — is what the chat surface's waiting mask is
-   * keyed on. The two are different facts: an agent that has never been asked
-   * but is not being asked right now (any EXISTING session) satisfies the first
-   * and not the second, and must render as a normal session instead of a mask
-   * that waits for a sync nobody started.
+   * This is what the chat surface's waiting mask is keyed on. It is NOT "has
+   * this agent ever been asked": an agent that has never been asked but is not
+   * being asked right now (any EXISTING session) must render as a normal session
+   * instead of a mask that waits for a sync nobody started.
    */
   modelsSyncing?: boolean
   /**
@@ -138,6 +133,13 @@ interface AgentRecord {
    * an empty model picker and no explanation.
    */
   modelsSyncError?: string
+  /**
+   * Which attempt `modelsSyncError` belongs to (incremented on every probe
+   * start). The failure notice keys its "already dismissed" memory on this, so
+   * an identical message from a NEW attempt is shown again instead of being
+   * swallowed as "I already closed that one".
+   */
+  modelsSyncAttempt?: number
   /**
    * Whether this agent's backend has a registry spec, i.e. whether auto-discovery
    * owns its `acp_command` (rewritten on every rescan/startup). The settings UI
@@ -279,6 +281,10 @@ export function resetAgents(): void {
     defaultAgentId.value = ''
     acpStatesCache = {}
     loadPromise = null
+    // Invalidate any read already in flight: after a project switch its answer
+    // describes the OLD project, and without this bump it would be applied when
+    // no follow-up load runs (the counter alone only protects overlapping reads).
+    agentsRequestSeq++
     agentsLoaded.value = false
     _updateAvailableModes = null
     _updateAvailableThinkingEfforts = null
@@ -802,15 +808,25 @@ function canRefreshModels(agentId: string): boolean {
 }
 
 /**
+ * Whether this agent's backend can sign in from inside the app (a QR the user
+ * scans). Used to offer the scan action wherever an auth failure is explained;
+ * the server computes it from the backend registry so the client never matches
+ * on a backend id.
+ */
+function supportsQRLogin(agentId: string): boolean {
+    const agent = agents.value.find(a => a.id === agentId)
+    return !!agent?.supportsQRLogin
+}
+
+/**
  * Whether this agent is being synced RIGHT NOW — a capability probe is running
  * and its model / mode / thinking lists have not arrived yet
  * (see AgentRecord.modelsSyncing).
  *
  * While true the chat surface shows its waiting mask and locks the input. It is
- * deliberately NOT keyed on modelsUnconfirmed ("never asked"): opening an
- * EXISTING session starts no probe, so that flag would put a "syncing…" mask in
- * front of a session where nothing is syncing, and the user would sit out the
- * timer for no reason.
+ * deliberately NOT keyed on "never asked": opening an EXISTING session starts
+ * no probe, so that condition would put a "syncing…" mask in front of a session
+ * where nothing is syncing, and the user would sit out the timer for no reason.
  *
  * The mask lifts by itself: the server emits agents_updated when the probe
  * starts and when it finishes, and loadAgents re-reads the record each time.
@@ -834,6 +850,17 @@ function agentModelSyncError(agentId: string): string {
     if (!agentId) return ''
     const agent = agents.value.find(a => a.id === agentId)
     return agent?.modelsSyncError || ''
+}
+
+/**
+ * Which attempt the last failure belongs to. Paired with agentModelSyncError:
+ * the message alone cannot tell a retry from the attempt the user already
+ * dismissed, because auth errors are usually byte-identical.
+ */
+function agentModelSyncAttempt(agentId: string): number {
+    if (!agentId) return 0
+    const agent = agents.value.find(a => a.id === agentId)
+    return agent?.modelsSyncAttempt || 0
 }
 
 /**
@@ -1076,9 +1103,11 @@ export function useAgents() {
         updateAgentField,
         setDefaultAgent,
         canRefreshModels,
+        supportsQRLogin,
         canRefreshAgentState,
         isAgentModelInitPending,
         agentModelSyncError,
+        agentModelSyncAttempt,
         agentCanResume,
         supportsACP,
         supportsMidTurn,

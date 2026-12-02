@@ -7,6 +7,7 @@
     :backend-id="backend"
     :backend-name="backendName"
     @close="open = false"
+    @success="emit('success')"
   />
 </template>
 
@@ -26,6 +27,8 @@ import AgentQRLoginDialog from '@/components/AgentQRLoginDialog.vue'
 import { getBackendDisplayName } from '@/utils/backendNames'
 
 const props = defineProps<{ backend: string }>()
+/** Forwarded so the surface that offered the button can clear its stale hint. */
+const emit = defineEmits<{ success: [] }>()
 const { t } = useI18n()
 const open = ref(false)
 const backendName = computed(() => getBackendDisplayName(props.backend))

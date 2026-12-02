@@ -52,6 +52,11 @@ var (
 	// restart starts a fresh attempt anyway, so an error from a previous run
 	// would be stale rather than useful. Cleared as soon as a probe succeeds.
 	autoProbeLastError = map[string]string{}
+	// autoProbeAttempt counts started probes per agent. The client includes it
+	// in the dismissal key for the failure notice: auth errors are often
+	// byte-identical on retry, and without a per-attempt discriminator a
+	// dismissed message would swallow the next identical failure.
+	autoProbeAttempt = map[string]int{}
 )
 
 // autoProbeFailure returns the reason the last probe for this agent failed, or
@@ -74,6 +79,15 @@ func autoProbeRunning(agentID string) bool {
 	autoProbeMu.Lock()
 	defer autoProbeMu.Unlock()
 	return autoProbeInFlight[agentID]
+}
+
+// autoProbeAttemptNo returns how many probes have STARTED for this agent in
+// this process. Exposed so the client can key a dismissed failure notice to one
+// attempt: the next attempt, even with an identical message, is a new key.
+func autoProbeAttemptNo(agentID string) int {
+	autoProbeMu.Lock()
+	defer autoProbeMu.Unlock()
+	return autoProbeAttempt[agentID]
 }
 
 // maybeAutoProbeAgentState starts a background capability probe when the agent
@@ -110,6 +124,10 @@ func maybeAutoProbeAgentState(agent *model.Agent, projectPath string) {
 		return
 	}
 	autoProbeInFlight[agent.ID] = true
+	// Bumped here, not on completion: the client must be able to tell a new
+	// attempt apart from the previous one even when this probe fails before any
+	// client observes modelsSyncing=true.
+	autoProbeAttempt[agent.ID]++
 	autoProbeMu.Unlock()
 
 	// Tell clients the probe STARTED. Without this the mask has no way to learn
@@ -153,12 +171,12 @@ func maybeAutoProbeAgentState(agent *model.Agent, projectPath string) {
 
 		// Broadcast on SUCCESS AND FAILURE.
 		//
-		// The chat surface locks its input while the agent is model-unconfirmed
-		// (see modelsUnconfirmed in agent.go) and lifts that lock when
-		// /api/agents stops saying so. A failed probe changes nothing in the
-		// registry, so it looks redundant — but clients have no other signal that
-		// the attempt is OVER. The re-fetch this triggers is what lets the UI
-		// stop saying "initializing" and let the user type.
+		// The chat surface locks its input while a probe is running (modelsSyncing
+		// in /api/agents) and lifts that lock when the re-fetch stops saying so.
+		// A failed probe changes nothing in the registry, so it looks redundant —
+		// but clients have no other signal that the attempt is OVER. The re-fetch
+		// this triggers is what lets the UI stop saying "initializing" and let the
+		// user type.
 		//
 		// Mark the agent initialized ONLY on success. "Success" includes a probe
 		// that came back with zero models: we asked, it answered, so there is
@@ -186,6 +204,14 @@ func maybeAutoProbeAgentState(agent *model.Agent, projectPath string) {
 		if err == nil {
 			markACPInitialized(snapshot.ID)
 		}
+		// Clear the in-flight slot BEFORE the broadcast. The defer at the top is
+		// only panic safety: a client that re-fetches on this event must not observe
+		// modelsSyncing=true for a probe that already returned, or the mask waits
+		// out its fallback timer and the failure notice (which only appears once
+		// the client sees pending=false) never shows.
+		autoProbeMu.Lock()
+		delete(autoProbeInFlight, snapshot.ID)
+		autoProbeMu.Unlock()
 		broadcastAgentsUpdated()
 	}()
 }
@@ -199,6 +225,15 @@ func maybeAutoProbeAgentState(agent *model.Agent, projectPath string) {
 // half is easy to forget, and forgetting it leaves /api/agents reporting
 // "unconfirmed" until a restart reloads the row.
 func markACPInitialized(agentID string) {
+	// Clear any reason left by an earlier failure. Success means there is
+	// nothing to explain, and the manual "refresh models" path reaches here
+	// without passing the automatic probe's own error bookkeeping — leaving the
+	// old reason behind made a successful manual refresh pop a stale failure
+	// banner for agents that answer with no models (kimi, openclaw, qodercn).
+	autoProbeMu.Lock()
+	delete(autoProbeLastError, agentID)
+	autoProbeMu.Unlock()
+
 	if err := service.MarkAgentACPInitialized(agentID); err != nil {
 		slog.Warn("failed to record acp_initialized", "agent", agentID, "error", err)
 	}

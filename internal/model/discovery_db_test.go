@@ -141,6 +141,29 @@ func TestLoadAgentsIntoMemoryFromDB_SortsBySortOrder(t *testing.T) {
 	assert.Equal(t, []string{"a", "b", "c"}, got, "equal sort_order falls back to id")
 }
 
+// A backend that declares QRLoginCmd must surface it as a capability on the
+// loaded agent, so the client can offer "scan to sign in" next to a terminal
+// command (doubao is the only one today).
+func TestLoadAgentsIntoMemoryFromDB_SetsSupportsQRLogin(t *testing.T) {
+	db := setupTestDBForDiscovery(t)
+	isolateAgentGlobals(t)
+	withBackendSpec(t, BackendSpec{Backend: "qr-backend", QRLoginCmd: "x login --qr=png"})
+	withBackendSpec(t, BackendSpec{Backend: "plain-backend"})
+
+	_, err := db.Exec(`INSERT INTO agents (id, name, backend) VALUES
+		('qr', 'QR', 'qr-backend'),
+		('plain', 'Plain', 'plain-backend')`)
+	require.NoError(t, err)
+	require.NoError(t, LoadAgentsIntoMemoryFromDB(db))
+
+	qr := GetAgent("qr")
+	require.NotNil(t, qr)
+	assert.True(t, qr.SupportsQRLogin, "a backend with QRLoginCmd must surface the capability")
+	plain := GetAgent("plain")
+	require.NotNil(t, plain)
+	assert.False(t, plain.SupportsQRLogin, "a backend without one must not offer the action")
+}
+
 // TestSortAgentsByOrder pins the shared comparator used by BOTH the DB load
 // path and the reorder handler: sort_order ascending, id ascending as tiebreak.
 // It sorts in place and is stable, so equal sort_order keeps insertion order
