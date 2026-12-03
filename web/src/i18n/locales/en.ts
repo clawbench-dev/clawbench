@@ -1229,8 +1229,8 @@ export default {
       effortChanged: 'Thinking effort for this model is {effort}',
     },
     modelInit: {
-      pendingTitle: 'Syncing model list',
-      pendingDesc: '',
+      pendingTitle: 'Initializing agent',
+      pendingDesc: 'Syncing models, thinking levels, modes and commands. This may take a moment.',
       failedTitle: 'Could not sync the model list',
       failedNeedsLogin: '{agent} is not signed in',
     },

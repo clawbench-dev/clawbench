@@ -1232,8 +1232,8 @@ export default {
       effortChanged: '该模型的思考等级为 {effort}',
     },
     modelInit: {
-      pendingTitle: '正在同步模型列表',
-      pendingDesc: '',
+      pendingTitle: '正在初始化智能体',
+      pendingDesc: '正在同步模型、思考等级、模式与命令，请稍候。',
       failedTitle: '同步模型列表失败',
       failedNeedsLogin: '「{agent}」还没登录',
     },
