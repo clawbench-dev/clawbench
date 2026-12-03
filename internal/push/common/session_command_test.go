@@ -329,6 +329,31 @@ func TestClassifyIncoming_NewCommands(t *testing.T) {
 			name: "explicit target beats help", text: "@a1b2c3d4 /help", sticky: "",
 			wantKind: RouteToSession, wantShort: "a1b2c3d4", wantMsg: "/help",
 		},
+		{
+			name: "bind bare lists sessions", text: "/bind", sticky: "s1",
+			wantKind: RouteBindSession, wantArg: "",
+		},
+		{
+			name: "bind with index", text: "/bind 2", sticky: "",
+			wantKind: RouteBindSession, wantArg: "2",
+		},
+		{
+			name: "bind with short id", text: "/bind a1b2c3d4", sticky: "",
+			wantKind: RouteBindSession, wantArg: "a1b2c3d4",
+		},
+		{
+			name: "unbind bare", text: "/unbind", sticky: "s1",
+			wantKind: RouteUnbindSession,
+		},
+		{
+			// Same rule as /ls: an argument means the user meant text.
+			name: "unbind with argument is plain text", text: "/unbind now", sticky: "s1",
+			wantKind: RouteToSession, wantMsg: "/unbind now",
+		},
+		{
+			name: "explicit target beats bind", text: "@a1b2c3d4 /bind 1", sticky: "",
+			wantKind: RouteToSession, wantShort: "a1b2c3d4", wantMsg: "/bind 1",
+		},
 	}
 
 	for _, tt := range tests {
@@ -428,6 +453,8 @@ func TestRouteKind_IsCommandAndWord(t *testing.T) {
 		RouteStopSession:   SessionStopCommand,
 		RouteNewSession:    SessionNewCommand,
 		RouteHelp:          SessionHelpCommand,
+		RouteBindSession:   SessionBindCommand,
+		RouteUnbindSession: SessionUnbindCommand,
 	}
 	for kind, word := range commands {
 		if !kind.IsCommand() {

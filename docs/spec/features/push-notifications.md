@@ -143,6 +143,10 @@ sequenceDiagram
 - **收发文件与图片**：用户向机器人发送文件（`msgtype=file`）或图片（`msgtype=picture`）时，机器人下载并以**纯附件消息**（`content=""`、`files=[entry]`）发往目标会话。下载为两步：先用 `downloadCode` 换临时下载链接（`POST /v1.0/robot/messageFiles/download`），再 GET 该链接。落盘到该会话项目的 `.clawbench/uploads/`，与网页上传同目录；大小上限复用 `upload.max_size_mb`（超限回复提示并丢弃，不留半截文件）。回调**立即 ack**，下载在 goroutine 中异步执行——钉钉会重投未及时 ack 的帧，同步下载会造成重复消息
 - **富文本（文字 + 图片同发）**：用户在同一条消息里既写文字又贴图时，钉钉投递为 `msgtype=richText`，其内容在 `content.richText` 数组里（`{"text":"..."}` 与 `{"downloadCode":"...","type":"picture"}` 混合），而 **`data.Text.Content` 为空**。因此不能拿 `data.Text.Content` 去路由：那样既丢掉 `@{短ID}` 目标、也丢掉图片，还会把**空消息**发进会话（历史缺陷）。`parseInbound`（`internal/push/dingtalk/stream.go`）统一解析各类型：文本片段**直接拼接不加分隔符**（它们是同一行的分段），有 `downloadCode` 的元素即为待下载图片（不依赖 `type` 字段，官方只定义 `picture`），并去重。`extractMedia` 的单附件语义保持不变
 - **未知类型不再发空消息**：`audio`/`video`/`unknownMsgType` 等既无文本也无可下载内容时，回复「暂不支持该消息类型」，而不是向会话发送空字符串
+- **立即回执**：消息成功入队后立即回「已收到，正在处理…」，而不是等回合结束才反馈；最终结果仍由终态推送送回。回执标题为 `### <display_name> | <会话标题或短 ID>`，与终态推送、问题卡片一致（`sessionDisplayLabel()`，`internal/push/dingtalk/identity.go`）
+- **问题卡片走 Stream 回调**：Agent 产生 `AskUserQuestion` 时，若配置了 `card_template_id`，`PushAskQuestion()`（`internal/push/dingtalk/ask.go`）通过 `POST /v1.0/card/instances/createAndDeliver` 在用户 `IM_ROBOT` 空间创建交互卡片，`callbackType: "STREAM"`，模板变量含 `title`、`form`（`SELECT`/`MULTI_SELECT` 下拉选项）、`form_status`、`lastMessage`。用户提交后由 `RegisterCardCallbackRouter` 的 Stream 回调解析答案，按桌面端同样的 `- 选项` 项目符号格式写回会话，并回复「你的回答 / 已将你的回答提交给 ClawBench。」。未配置模板或卡片投递失败时降级为带序号选项的 Markdown 文本，用户下一条普通文本即为答案（命令与 `@短ID` 不吞）。同一问题卡的回调去重 10 分钟，问题本身 30 分钟过期
+- **终态推送抑制一次**：问题卡发出时登记 pending，紧随其后的该会话 `completed` 推送被抑制一次——用户看到的是问题卡而不是「回合结束」，避免误导
+- **建文件回传**：`send_created_files: true` 时，回合中 `Write` 工具产出的文件经 `media/upload` + `sampleFile` 发回钉钉单聊（最多 3 个，单文件 ≤ 20MB）；钉钉客户端的文件卡片自带「下载 / 添加到云文档」
 - **热重载**：`hotReloadDingTalk()`（`cmd/server/main.go`）检测凭证变更后原地重配置或重启 Manager，无需重启服务
 
 ### 初始化桥接
@@ -197,15 +201,17 @@ sequenceDiagram
 | 输入 | 行为 |
 |------|------|
 | `@{短ID} 文本` | 发往该会话；成功后把粘性目标切到它。**优先级最高**，也是把命令字样发给 AI 的逃逸口（`@abc12345 /new` 发的是文本） |
+| `/bind [短ID\|序号]` | 不带参数列出最近 10 个会话并编号；带参数把当前钉钉用户**绑定**到该会话（写入 `dingtalk_subscribers.bound_session_id`）。绑定优先于粘性目标 |
+| `/unbind` | 解除绑定，回退到粘性目标行为 |
 | `/ls` | 回复最近会话列表（按项目分组） |
 | `/show [短ID]` | 回发目标会话**最后一条已完成**的回复（完整最终答案，超长按平台上限截断）。流式中的回合被排除，此时回复会注明「以下为上一条」 |
 | `/stop [短ID]` | 停止目标会话正在执行的回合并清空其排队消息；回复区分「运行中」与「本来就没在运行」 |
 | `/new` | 列出全部已注册项目（1..N） |
 | `/new <序号>` / `/new <完整路径>` | 用默认智能体在该项目建空会话，建完把粘性目标切过去 |
 | `/help` | 回一份命令说明（命令词、参数形状、`@短ID` 的用法、粘性会话规则）。**不需要目标会话**，因此是唯一在「还没选过会话」时也能用的命令 |
-| 其它文本 | 发往粘性会话 |
-| 文件 / 图片 | 下载后作为纯附件消息发往粘性会话 |
-| 粘性目标为空 | 回复「发送 /ls 查看会话列表，用 @会话ID 选择」 |
+| 其它文本 | 发往绑定会话；未绑定时发往粘性会话 |
+| 文件 / 图片 | 下载后作为纯附件消息发往绑定会话；未绑定时发往粘性会话 |
+| 绑定与粘性目标都为空 | 回复「发送 /ls 查看会话列表，用 @会话ID 选择」 |
 
 **命令词**只在消息**以它开头**时生效（`please /stop it` 按普通文本处理），且**大小写敏感**；未知斜杠命令原样发给会话，因此用户仍可对 AI 使用别的斜杠命令。
 
@@ -222,6 +228,10 @@ sequenceDiagram
 **`/new` 建完要广播**：`CreatePushSession` 成功后调 `BroadcastSessionTitleUpdate`。这是唯一没有「发起方 Web 客户端」的建会话入口——UI 走 HTTP，列表靠自己的响应刷新；IM 建出来的会话若不广播，已打开的网页要等到第一轮结束的 `session_update` 才看到那一行。复用标题事件是因为它的载荷（会话 id + 标题 + 项目路径）正好是列表需要的信息，且语义本就是「客户端没主动发起的变更」。
 
 **粘性目标**存在 `dingtalk_subscribers.last_session_id` / `feishu_subscribers.last_session_id`（`pragma_table_info` 守卫的增量迁移）。空值是正常状态——首次使用、或数据库来自该列存在之前——此时必须回退到提示，而不是替用户猜一个会话。
+
+**绑定会话**（仅钉钉）存在 `dingtalk_subscribers.bound_session_id`，由 `/bind` 写入、`/unbind` 清除。解析顺序：显式 `@{短ID}` > 绑定会话 > 粘性目标。会话的终态推送与问题卡片优先发给「绑定或粘性指向它」的订阅者（`GetDingTalkSubscribersForSession`），没有这样的订阅者时退回全量广播，与旧行为一致。
+
+钉钉交互元素的完整可行性对照与交互链路见 [`dingtalk-interactive.md`](dingtalk-interactive.md)。
 
 **附件落盘**（`internal/push/common/attachment.go`）：写入会话所属项目的 `.clawbench/uploads/`，与网页上传端点同目录，因此 AI 提示、文件管理器和附件抽屉都把它们当普通上传处理。
 

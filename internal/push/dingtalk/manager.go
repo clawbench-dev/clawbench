@@ -124,9 +124,12 @@ func (m *Manager) Reconfigure(cfg *model.DingTalkConfig) ReconfigureResult {
 		return ReconfigureResult{NeedsRestart: true}
 	}
 
-	// In-place update: agent_id, users
+	// In-place update: agent_id, users, display and card settings
 	m.cfg.AgentID = cfg.AgentID
 	m.cfg.Users = cfg.Users
+	m.cfg.DisplayName = cfg.DisplayName
+	m.cfg.CardTemplateID = cfg.CardTemplateID
+	m.cfg.SendCreatedFiles = cfg.SendCreatedFiles
 
 	// Merge updated config users into DB
 	if db != nil {

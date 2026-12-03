@@ -37,35 +37,44 @@ func PushSessionEvent(sessionID, status, sessionTitle, responsePreview, projectP
 		return false
 	}
 
-	var title, markdown string
+	// An unanswered ask card is the last thing the user saw. The turn ending
+	// is expected (the agent is waiting for the answer), so a "completed"
+	// notification would contradict the card. Consume the flag so the next
+	// turn notifies normally.
+	if status == "completed" && GetPushMode() == "dingtalk" && consumeAskPushSuppression(sessionID) {
+		slog.Debug("dingtalk: suppressing completion push while a question is pending", "session_id", sessionID)
+		return false
+	}
+
+	mgr := GetManager()
+	heading := sessionTitle
+	if mgr != nil {
+		heading = mgr.sessionDisplayLabel(sessionID, sessionTitle)
+	}
+
+	var markdown string
 	shortID := common.ShortSessionID(sessionID)
 
 	switch status {
 	case "completed":
-		title = common.T("PushSessionCompleted")
 		replyHint := "\n\n---\n" + common.T("PushReplyHintSend", map[string]any{"ID": shortID})
-		markdown = fmt.Sprintf("### %s\n**%s**: %s\n\n**%s**: %s\n\n%s%s",
-			title,
-			common.T("PushLabelSession"), sessionTitle,
+		markdown = fmt.Sprintf("### %s\n**%s**: %s\n\n%s%s",
+			heading,
 			common.T("PushLabelProject"), projectPath,
 			truncateForDingTalk(responsePreview),
 			replyHint)
 	case "cancelled":
-		title = common.T("PushSessionCancelled")
 		replyHint := "\n\n---\n" + common.T("PushReplyHintSend", map[string]any{"ID": shortID})
-		markdown = fmt.Sprintf("### %s\n**%s**: %s\n\n**%s**: %s\n\n%s%s",
-			title,
-			common.T("PushLabelSession"), sessionTitle,
+		markdown = fmt.Sprintf("### %s\n**%s**: %s\n\n%s%s",
+			heading,
 			common.T("PushLabelProject"), projectPath,
 			truncateForDingTalk(responsePreview),
 			replyHint)
 	case "permission_pending":
-		title = common.T("PushActionRequired")
 		replyHint := "\n\n---\n" + common.T("PushReplyHintQueue", map[string]any{"ID": shortID})
 		detail := formatPermissionDetail(toolName, toolInput)
-		markdown = fmt.Sprintf("### %s\n**%s**: %s\n\n**%s**: %s\n\n%s%s",
-			title,
-			common.T("PushLabelSession"), sessionTitle,
+		markdown = fmt.Sprintf("### %s\n**%s**: %s\n\n%s%s",
+			heading,
 			common.T("PushLabelProject"), projectPath,
 			detail,
 			replyHint)
@@ -73,7 +82,12 @@ func PushSessionEvent(sessionID, status, sessionTitle, responsePreview, projectP
 		return false
 	}
 
-	return sendToAllSubscribers(title, markdown)
+	subs, err := sessionSubscribers(sessionID)
+	if err != nil {
+		slog.Warn("dingtalk: session subscribers failed", "error", err, "session_id", sessionID)
+		return false
+	}
+	return sendToSubscribers(subs, heading, markdown)
 }
 
 // formatPermissionDetail formats toolName and toolInput into DingTalk Markdown
@@ -152,6 +166,25 @@ func PushTaskEvent(taskID, status, taskName, responsePreview, projectPath string
 // Suppresses push when a WebSocket client is connected (user is viewing the UI).
 // Returns true if at least one subscriber received the notification.
 func sendToAllSubscribers(title, markdown string) bool {
+	if db == nil {
+		return false
+	}
+	subscribers, err := db.GetSubscribers()
+	if err != nil {
+		slog.Warn("dingtalk: get subscribers failed", "error", err)
+		return false
+	}
+	return sendToSubscribers(subscribers, title, markdown)
+}
+
+// clientOnline reports whether a client is actively viewing the UI. The shared
+// gate keeps ask cards and file replies consistent with terminal pushes: if
+// the user already sees the desktop UI, the IM duplicate is unnecessary.
+func clientOnline() bool {
+	return clientChecker != nil && clientChecker.HasConnectedClients()
+}
+
+func sendToSubscribers(subscribers []common.SubscriberInfo, title, markdown string) bool {
 	// Only push in dingtalk mode
 	mode := GetPushMode()
 	if mode != "dingtalk" {
@@ -169,16 +202,11 @@ func sendToAllSubscribers(title, markdown string) bool {
 	//    so foreground detection is accurate.
 	// 2. On desktop, native browser notifications are the primary channel
 	//    (push_mode=native), so DingTalk over-suppression is a non-issue.
-	if clientChecker != nil && clientChecker.HasConnectedClients() {
+	if clientOnline() {
 		slog.Debug("dingtalk: suppressing push, client is connected", "title", title)
 		return false
 	}
 
-	subscribers, err := db.GetSubscribers()
-	if err != nil {
-		slog.Warn("dingtalk: get subscribers failed", "error", err)
-		return false
-	}
 	if len(subscribers) == 0 {
 		return false
 	}

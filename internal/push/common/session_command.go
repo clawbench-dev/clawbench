@@ -48,6 +48,14 @@ const (
 	SessionNewCommand = "/new"
 	// SessionHelpCommand replies with the command reference.
 	SessionHelpCommand = "/help"
+	// SessionBindCommand binds the user's IM conversation to a session, the
+	// ClawBench analogue of QoderWork's task binding: bare "/bind" lists the
+	// bindable sessions, "/bind <index>" pins one. The pinned session wins over
+	// the sticky target for messages that carry no "@{shortID}".
+	SessionBindCommand = "/bind"
+	// SessionUnbindCommand clears the pinned session and falls back to the
+	// sticky target.
+	SessionUnbindCommand = "/unbind"
 )
 
 // RouteKind identifies how an inbound IM message should be handled.
@@ -75,6 +83,12 @@ const (
 	// and no argument, so it is the one command that works before any target is
 	// picked.
 	RouteHelp
+	// RouteBindSession pins a session as the user's default target ("/bind").
+	// Arg is the 1-based index into the session list; empty means the user wants
+	// the list.
+	RouteBindSession
+	// RouteUnbindSession clears the pinned session ("/unbind").
+	RouteUnbindSession
 	// RouteNoTarget means the user sent something routable but has no sticky
 	// session yet. The caller must reply with the "/ls" hint.
 	RouteNoTarget
@@ -90,7 +104,8 @@ const (
 // typed is lost.
 func (k RouteKind) IsCommand() bool {
 	return k == RouteListSessions || k == RouteShowLastReply ||
-		k == RouteStopSession || k == RouteNewSession || k == RouteHelp
+		k == RouteStopSession || k == RouteNewSession || k == RouteHelp ||
+		k == RouteBindSession || k == RouteUnbindSession
 }
 
 // CommandWord returns the slash word that produced this kind, or "" when the
@@ -108,6 +123,10 @@ func (k RouteKind) CommandWord() string {
 		return SessionNewCommand
 	case RouteHelp:
 		return SessionHelpCommand
+	case RouteBindSession:
+		return SessionBindCommand
+	case RouteUnbindSession:
+		return SessionUnbindCommand
 	}
 	return ""
 }
@@ -124,10 +143,10 @@ type Route struct {
 //
 // Precedence: an explicit "@{shortID}" always wins — which doubles as the
 // escape hatch for sending a literal command word to a session; then a leading
-// command word (/ls, /show, /stop, /new, /help); then any other text goes to the
-// sticky session (shortID left empty for the caller to resolve). An
-// empty/whitespace-only text with no sticky session is RouteNoTarget — the same
-// hint a bare file gets when nothing was ever chosen.
+// command word (/ls, /show, /stop, /new, /bind, /unbind, /help); then any other
+// text goes to the sticky session (shortID left empty for the caller to
+// resolve). An empty/whitespace-only text with no sticky session is
+// RouteNoTarget — the same hint a bare file gets when nothing was ever chosen.
 //
 // stickySessionID is the caller's already-resolved sticky target ("" when
 // none). It is passed in rather than looked up so this stays pure and testable.
@@ -166,6 +185,12 @@ func ClassifyIncoming(text, stickySessionID string) Route {
 			// something else, so fall through to the session path.
 			if arg == "" {
 				return Route{Kind: RouteHelp}
+			}
+		case SessionBindCommand:
+			return Route{Kind: RouteBindSession, Arg: arg}
+		case SessionUnbindCommand:
+			if arg == "" {
+				return Route{Kind: RouteUnbindSession}
 			}
 		}
 	}

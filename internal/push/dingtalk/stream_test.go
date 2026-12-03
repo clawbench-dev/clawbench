@@ -246,12 +246,15 @@ func TestOnChatBotMessage_ReplyFailure(t *testing.T) {
 
 // mockDBWithCallback is a mock DingtalkDB with optional callback functions.
 type mockDBWithCallback struct {
-	mergeFn   func(users []string)
-	getFn     func() ([]common.SubscriberInfo, error)
-	upsertFn  func(userID, conversationID, userName, source string) error
-	deleteFn  func(userID string) error
-	getLastFn func(userID string) (string, error)
-	setLastFn func(userID, sessionID string) error
+	mergeFn    func(users []string)
+	getFn      func() ([]common.SubscriberInfo, error)
+	upsertFn   func(userID, conversationID, userName, source string) error
+	deleteFn   func(userID string) error
+	getLastFn  func(userID string) (string, error)
+	setLastFn  func(userID, sessionID string) error
+	getBoundFn func(userID string) (string, error)
+	setBoundFn func(userID, sessionID string) error
+	clearBound func(userID string) error
 }
 
 func (m *mockDBWithCallback) MergeConfigSubscribers(users []string) {
@@ -291,6 +294,27 @@ func (m *mockDBWithCallback) GetLastSessionID(userID string) (string, error) {
 func (m *mockDBWithCallback) SetLastSessionID(userID, sessionID string) error {
 	if m.setLastFn != nil {
 		return m.setLastFn(userID, sessionID)
+	}
+	return nil
+}
+
+func (m *mockDBWithCallback) GetBoundSessionID(userID string) (string, error) {
+	if m.getBoundFn != nil {
+		return m.getBoundFn(userID)
+	}
+	return "", nil
+}
+
+func (m *mockDBWithCallback) SetBoundSessionID(userID, sessionID string) error {
+	if m.setBoundFn != nil {
+		return m.setBoundFn(userID, sessionID)
+	}
+	return nil
+}
+
+func (m *mockDBWithCallback) ClearBoundSessionID(userID string) error {
+	if m.clearBound != nil {
+		return m.clearBound(userID)
 	}
 	return nil
 }
@@ -2191,5 +2215,33 @@ func TestHandleIncomingWithMedia_ListSessionsWithAttachmentIsRefused(t *testing.
 	}
 	if strings.Contains(got, common.T("PushSessionListIntro")) {
 		t.Errorf("the list must not be answered when the attachment is refused, got %s", got)
+	}
+}
+
+func TestDefaultSessionID_PrefersBoundOverSticky(t *testing.T) {
+	origDB := db
+	defer func() { db = origDB }()
+	db = &mockDBWithCallback{
+		getBoundFn: func(string) (string, error) { return "bound-session", nil },
+		getLastFn:  func(string) (string, error) { return "sticky-session", nil },
+	}
+
+	mgr := &Manager{}
+	if got := mgr.defaultSessionID("staff123"); got != "bound-session" {
+		t.Fatalf("defaultSessionID = %q, want the bound session", got)
+	}
+}
+
+func TestDefaultSessionID_FallsBackToSticky(t *testing.T) {
+	origDB := db
+	defer func() { db = origDB }()
+	db = &mockDBWithCallback{
+		getBoundFn: func(string) (string, error) { return "", nil },
+		getLastFn:  func(string) (string, error) { return "sticky-session", nil },
+	}
+
+	mgr := &Manager{}
+	if got := mgr.defaultSessionID("staff123"); got != "sticky-session" {
+		t.Fatalf("defaultSessionID = %q, want the sticky session", got)
 	}
 }

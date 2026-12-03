@@ -127,6 +127,86 @@ func SetDingTalkLastSessionID(userID, sessionID string) error {
 	return nil
 }
 
+// GetDingTalkBoundSessionID returns the session the user pinned with /bind, or
+// "" when nothing is bound. A binding survives ordinary @{shortID} messages,
+// unlike last_session_id.
+func GetDingTalkBoundSessionID(userID string) (string, error) {
+	if !store.ReadDBReady() {
+		return "", nil
+	}
+	var sessionID string
+	err := store.ReadDB().QueryRow(
+		`SELECT bound_session_id FROM dingtalk_subscribers WHERE user_id = ?`, userID,
+	).Scan(&sessionID)
+	if err == sql.ErrNoRows {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	return sessionID, nil
+}
+
+// SetDingTalkBoundSessionID pins a session for the user. The subscriber row is
+// expected to exist (every inbound message upserts it before routing).
+func SetDingTalkBoundSessionID(userID, sessionID string) error {
+	if !store.DBReady() {
+		return nil
+	}
+	result, err := store.WriteExec(
+		`UPDATE dingtalk_subscribers SET bound_session_id = ? WHERE user_id = ?`,
+		sessionID, userID,
+	)
+	if err != nil {
+		return err
+	}
+	if n, _ := result.RowsAffected(); n == 0 {
+		return sql.ErrNoRows
+	}
+	return nil
+}
+
+// ClearDingTalkBoundSessionID removes the user's pinned session.
+func ClearDingTalkBoundSessionID(userID string) error {
+	if !store.DBReady() {
+		return nil
+	}
+	_, err := store.WriteExec(
+		`UPDATE dingtalk_subscribers SET bound_session_id = '' WHERE user_id = ?`, userID,
+	)
+	return err
+}
+
+// GetDingTalkSubscribersForSession returns the subscribers whose bound or sticky
+// target is sessionID. IM-originated results and ask cards go only to these
+// users; an empty result means the session has no DingTalk relationship and the
+// caller must not broadcast a question to every subscriber.
+func GetDingTalkSubscribersForSession(sessionID string) ([]DingTalkSubscriber, error) {
+	if !store.ReadDBReady() || sessionID == "" {
+		return nil, nil
+	}
+	rows, err := store.ReadDB().Query(
+		`SELECT id, user_id, conversation_id, user_name, source, created_at
+		 FROM dingtalk_subscribers
+		 WHERE bound_session_id = ? OR last_session_id = ?
+		 ORDER BY created_at ASC`, sessionID, sessionID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+
+	var subs []DingTalkSubscriber
+	for rows.Next() {
+		var s DingTalkSubscriber
+		if err := rows.Scan(&s.ID, &s.UserID, &s.ConversationID, &s.UserName, &s.Source, &s.CreatedAt); err != nil {
+			return nil, err
+		}
+		subs = append(subs, s)
+	}
+	return subs, rows.Err()
+}
+
 // MergeDingTalkConfigSubscribers merges config.yaml static users into the DB.
 // Users from config are upserted with source='manual'. Users already in DB
 // with source='manual' but no longer in config are removed.

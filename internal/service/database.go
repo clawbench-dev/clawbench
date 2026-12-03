@@ -971,6 +971,8 @@ func InitDB(runFromServer ...bool) error { //nolint:gocognit,gocyclo // multi-ta
 			conversation_id TEXT NOT NULL DEFAULT '',
 			user_name       TEXT NOT NULL DEFAULT '',
 			source          TEXT NOT NULL DEFAULT 'stream',
+			last_session_id TEXT NOT NULL DEFAULT '',
+			bound_session_id TEXT NOT NULL DEFAULT '',
 			created_at      DATETIME DEFAULT CURRENT_TIMESTAMP
 		);
 		CREATE UNIQUE INDEX IF NOT EXISTS idx_dingtalk_user ON dingtalk_subscribers(user_id);
@@ -2585,6 +2587,23 @@ func InitDB(runFromServer ...bool) error { //nolint:gocognit,gocyclo // multi-ta
 			)); err != nil {
 				return fmt.Errorf("failed to add %s.last_session_id column: %w", tbl, err)
 			}
+		}
+	}
+
+	// Migrate: add bound_session_id to dingtalk_subscribers. This is the
+	// explicit /bind target. It is deliberately separate from last_session_id:
+	// the sticky target follows every successfully addressed session, while a
+	// binding only changes on /bind or /unbind, so a stray @{shortID} message
+	// cannot silently move the user's pinned task.
+	var hasBoundSession int
+	_ = store.ReadDB().QueryRow(
+		"SELECT COUNT(*) FROM pragma_table_info('dingtalk_subscribers') WHERE name='bound_session_id'",
+	).Scan(&hasBoundSession)
+	if hasBoundSession == 0 {
+		if _, err := store.WriteExec(
+			"ALTER TABLE dingtalk_subscribers ADD COLUMN bound_session_id TEXT NOT NULL DEFAULT ''",
+		); err != nil {
+			return fmt.Errorf("failed to add dingtalk_subscribers.bound_session_id column: %w", err)
 		}
 	}
 

@@ -881,6 +881,24 @@ type DingTalkConfig struct {
 	AppSecret string   `yaml:"app_secret"` // Enterprise app AppSecret (ClientSecret)
 	AgentID   int64    `yaml:"agent_id"`   // Enterprise application agent_id (numeric, from DingTalk developer console)
 	Users     []string `yaml:"users"`      // Static DingTalk userId list for single-chat push
+
+	// DisplayName prefixes every outbound card title with the product name, e.g.
+	// "ClawBench | Fix login". DingTalk fixes the robot's own display name at the
+	// application level, so this is the only way to show which session a message
+	// belongs to. Empty means "ClawBench".
+	DisplayName string `yaml:"display_name"`
+
+	// CardTemplateID is the interactive-card template used for AskUserQuestion.
+	// The template must expose the form contract documented in
+	// docs/spec/features/push-notifications.md. Empty falls back to a numbered
+	// plain-text question, which needs no card-platform setup.
+	CardTemplateID string `yaml:"card_template_id"`
+
+	// SendCreatedFiles makes a completed IM-originated turn push the files it
+	// created (Write tool) back to the requesting user, capped at three files
+	// and 20 MB each. Off by default: a code-editing task can create many files,
+	// and silently forwarding them is noisy.
+	SendCreatedFiles bool `yaml:"send_created_files"`
 }
 
 // FeishuConfig holds configuration for Feishu (飞书) enterprise bot push notifications.

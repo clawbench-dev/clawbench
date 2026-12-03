@@ -213,6 +213,24 @@ PushTaskStarted: Task started
 PushSessionCompleted: Session completed
 PushSessionCancelled: Session cancelled
 PushActionRequired: Action requires approval
+PushAckTitle: Received
+PushAckProcessing: 'Received — working on it…'
+PushBindTitle: Bind a session
+PushBindIntro: 'Send **/bind <index>** to bind a session; messages without an @ will go there. You can also use **/bind <short ID>**:'
+PushBindOutOfRange: 'Index out of range ({{.Count}} sessions). Send /bind to see the list.'
+PushBindDone: 'Bound session **{{.Label}}** (`{{.ID}}`). Just type to continue; send /unbind to release it.'
+PushBindFailed: Failed to bind the session; please try again.
+PushUnbindDone: Binding cleared. Messages without an @ go to your default session.
+PushUnbindNone: No session is bound.
+PushUnbindFailed: Failed to clear the binding; please try again.
+PushAskTitle: Your choice is needed
+PushAskIntro: 'The agent needs you to answer:'
+PushAskFallbackHint: Reply with the option number or text; for multiple questions, answer one per line in order.
+PushAskCardSubmit: Submit
+PushAskAnswerRequired: Select an option before submitting.
+PushAnswerTitle: Your answer
+PushAnswerSubmitted: 'Your answer has been submitted to {{.Name}}.'
+PushAnswerSubmitFailed: 'Failed to submit the answer; please try again: '
 # New-mail notification. Title/body are rendered by the server at sync time
 # (the producer is a background goroutine with no request scope), and the
 # notification center and IM push share the same wording.
@@ -306,10 +324,12 @@ PushHelpBody: |-
   - **/show [ID]** — resend the target session's last complete AI reply; omit the ID for your default session
   - **/stop [ID]** — stop the target session's running turn and clear its queue; omit the ID for your default session
   - **/new [index|path]** — list projects when sent bare; create a session in the given project otherwise
+  - **/bind [index|ID]** — list bindable sessions when sent bare; bind this IM conversation to a task so plain messages go there
+  - **/unbind** — release the binding and return to the default session
   - **/help** — show this command reference
   - **@ID message** — send to a specific session; this wins over every command
 
-  Text and attachments without an @ go to your default session: the one you last sent to successfully, or the one /new created — until you name another with @.
+  Text and attachments without an @ go to your default session: the session bound with /bind, otherwise the one you last sent to successfully or the one /new created — until you name another with @.
 
   Commands only work at the start of a message, and cannot be sent together with attachments.
 NotFound: Not found

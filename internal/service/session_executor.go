@@ -2067,6 +2067,14 @@ func (e *SessionExecutor) Finalize(result RunResult, eventCh <-chan ai.StreamEve
 	// duplicate writes from the two postProcessBlocks calls.
 	e.persistToolCalls(blocks)
 
+	// Interactive turns may end with an AskUserQuestion card or generated files.
+	// IM channels mirror those desktop affordances; group member turns are
+	// suppressed here and summarized by the orchestrator instead.
+	if e.cfg.Mode == ModeInteractive && !e.cfg.SuppressSummarization {
+		notifyAskQuestions(e.cfg.SessionID, blocks)
+		notifyCreatedFiles(e.cfg.SessionID, blocks)
+	}
+
 	e.injectSessionMetadata(responseMetadata)
 	// The knowledge base passages were retrieved while building the request,
 	// before the turn ran. Copy them onto the message metadata so the citation

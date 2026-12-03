@@ -133,6 +133,39 @@ func (dingtalkDBAdapter) SetLastSessionID(userID, sessionID string) error {
 	return service.SetDingTalkLastSessionID(userID, sessionID)
 }
 
+// The /bind methods are deliberately not part of common.PushDB: only the
+// DingTalk backend implements binding, and widening the shared interface would
+// force every Feishu/WeChat test double to grow no-op methods.
+
+func (dingtalkDBAdapter) GetBoundSessionID(userID string) (string, error) {
+	return service.GetDingTalkBoundSessionID(userID)
+}
+
+func (dingtalkDBAdapter) SetBoundSessionID(userID, sessionID string) error {
+	return service.SetDingTalkBoundSessionID(userID, sessionID)
+}
+
+func (dingtalkDBAdapter) ClearBoundSessionID(userID string) error {
+	return service.ClearDingTalkBoundSessionID(userID)
+}
+
+func (dingtalkDBAdapter) GetSubscribersForSession(sessionID string) ([]common.SubscriberInfo, error) {
+	subs, err := service.GetDingTalkSubscribersForSession(sessionID)
+	if err != nil {
+		return nil, err
+	}
+	result := make([]common.SubscriberInfo, len(subs))
+	for i, s := range subs {
+		result[i] = common.SubscriberInfo{
+			UserID:         s.UserID,
+			ConversationID: s.ConversationID,
+			UserName:       s.UserName,
+			Source:         s.Source,
+		}
+	}
+	return result, nil
+}
+
 // dingtalkSessionMessenger bridges the dingtalk package's SessionMessenger interface
 // to service package functions, avoiding import cycles (service → dingtalk → service).
 type dingtalkSessionMessenger struct{}
