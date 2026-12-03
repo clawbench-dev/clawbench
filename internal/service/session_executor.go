@@ -75,6 +75,10 @@ const (
 	eventTypeContentReset = "content_reset"
 	// eventTypeDone is the stream event type for stream completion.
 	eventTypeDone = "done"
+	// eventTypeFinalBlocks carries a finished turn's final content blocks so the
+	// client can adopt them instead of reconciling its live copy against the DB
+	// snapshot. Emitted by runTurnFinalize right after Finalize.
+	eventTypeFinalBlocks = "final_blocks"
 
 	// aiInternalErrorMessage is the fallback shown to the user when a turn
 	// panics; the emitter and the test that pins the message share one copy so

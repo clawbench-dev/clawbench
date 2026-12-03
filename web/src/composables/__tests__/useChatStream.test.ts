@@ -4329,4 +4329,36 @@ describe('useChatStream — stream sequence gaps', () => {
     expect(options.onLoadHistory).not.toHaveBeenCalled()
   })
 })
+
+describe('final_blocks handover', () => {
+  it('replaces the live bubble with the server final content', () => {
+    const options = createOptions()
+    const { connectStream, disconnectStream } = useChatStream(options)
+    connectStream('test-session-1')
+
+    simulateWsEvent('stream_start', { message_id: 42 }, 'test-session-1', 42)
+    simulateWsEvent(
+      'content',
+      { content: '先说结论。\n<clawbench-ask-question>x</clawbench-ask-question>\n后面还有正文。' },
+      'test-session-1',
+      42,
+    )
+
+    const blocks = [
+      { type: 'text', text: '先说结论。' },
+      { type: 'tool_use', name: 'AskUserQuestion', id: 'ask-1', input: { questions: [] }, done: true },
+      { type: 'text', text: '后面还有正文。' },
+    ]
+    simulateWsEvent('final_blocks', { blocks }, 'test-session-1', 42)
+
+    const msg = options.messages.value.find((m: any) => m.id === 42)!
+    expect(msg.blocks.map((b: any) => b.type)).toEqual(['text', 'tool_use', 'text'])
+    expect(msg.blocks[0].text).toBe('先说结论。')
+    expect(msg._blocksFinal).toBe(true)
+    // Still streaming until the terminal event arrives; the content is already
+    // the server's copy.
+    expect(msg.streaming).toBe(true)
+    disconnectStream()
+  })
+})
 })

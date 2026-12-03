@@ -44,6 +44,11 @@ var criticalStreamEvents = map[string]struct{}{
 	"queue_drain":   {},
 	"queue_cancel":  {},
 	"stream_split":  {},
+	// final_blocks is the server's authoritative copy of a finished turn. Losing
+	// it does not hang the UI, but it drops the client back onto the string
+	// reconciliation this event exists to replace — the path that rendered a
+	// reply twice. One frame per turn, so making it undroppable is cheap.
+	"final_blocks": {},
 	// Reasoning arrives in two shapes and both losses are visible: a batched
 	// "thinking" delta is 50ms of reasoning with nothing to recover it, and
 	// "thinking_done" is the client's only cue to fetch the finished text.

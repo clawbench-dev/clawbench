@@ -429,6 +429,13 @@ func StreamEventToPayload(event ai.StreamEvent) any { //nolint:gocyclo // one br
 		return streamSplitPayload(event)
 	case "stream_finalize":
 		return streamFinishPayload(event)
+	case "final_blocks":
+		// The turn's finalized content, handed over by the service layer after
+		// Finalize. The client adopts it wholesale; without a payload builder
+		// Emit would skip the frame and the client would fall back to
+		// reconciling live text against the DB snapshot (which can duplicate a
+		// reply — see mergeStreamBlocks).
+		return map[string]any{"blocks": event.Blocks}
 	case "queue_drain":
 		return queueDrainPayload(event)
 	case "queue_inject":
