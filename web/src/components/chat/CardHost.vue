@@ -174,6 +174,8 @@ async function mountModule(): Promise<void> {
     mounted.value = true
   } catch {
     if (token !== mountToken) return
+    // A module that threw halfway may have left nodes behind.
+    el.textContent = ''
     failed.value = true
     mounted.value = false
   }
@@ -212,6 +214,15 @@ function onThemeChange(ev: Event): void {
     ? detail
     : document.documentElement.dataset.theme || 'light'
 }
+
+// The spec list is fetched asynchronously. A card opened before it arrives
+// must mount once the declaration shows up, or it would sit on "loading"
+// forever.
+watch(spec, (s) => {
+  if (s && open.value && !mounted.value && !failed.value) {
+    void nextTick(() => void mountModule())
+  }
+})
 
 // Locale changes alter the module's copy; re-mounting is cheap and keeps the
 // module contract free of a translator.
