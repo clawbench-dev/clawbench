@@ -33,11 +33,9 @@ html, body {
   font: 400 1rem/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
 }
 
+/* 外框由聊天里的卡片容器提供，这里不再画第二层边框。 */
 .card {
-  border: 1px solid var(--line);
-  border-radius: 0.6rem;
-  background: var(--bg);
-  overflow: hidden;
+  background: transparent;
 }
 
 .state {

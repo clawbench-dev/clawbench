@@ -252,8 +252,13 @@ onBeforeUnmount(() => {
   opacity: 0.6;
 }
 
-.card-frame-body {
+/* The shared .chat-card-body has padding and a 500dp scroll cap, which is right
+   for a text card and wrong for an iframe that reports its own height. This
+   selector matches its specificity and wins. */
+.content-blocks .tool-detail.chat-inline-card .card-frame-body {
   padding: 0;
+  max-height: none;
+  overflow: visible;
 }
 
 .card-frame-iframe {
