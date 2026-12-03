@@ -1079,6 +1079,10 @@ func warningFromTerminalError(event ai.StreamEvent) ai.StreamEvent {
 // turn is over. Neither is applied on the streaming flush path, where done=false
 // is a real, current fact.
 func (e *SessionExecutor) postProcessBlocks(blocks []model.ContentBlock) []model.ContentBlock {
+	// Declared card tags become card blocks. Runs in every mode: a scheduled
+	// task created from a group chat must render the same card.
+	blocks = ai.ConvertCardBlocks(blocks)
+
 	// Ask-question detection (interactive mode only)
 	if e.cfg.Mode == ModeInteractive {
 		if ai.StringsContainsAnyBlock(blocks, "<clawbench-ask-question") {

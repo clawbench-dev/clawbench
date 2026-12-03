@@ -132,6 +132,20 @@ paths:
         "503":
           description: 应用托管未启用
 
+  /api/apps/_cards:
+    get:
+      tags: [Apps]
+      summary: 列出当前安装的卡片类型
+      description: >
+        每个条目来自一个应用清单的 card 声明：标签名、负责渲染的应用、预留高度、
+        数据来源。前端渲染卡片块之前用它把标签映射到应用。
+      operationId: appsCards
+      responses:
+        "200":
+          description: 卡片类型列表
+        "503":
+          description: 应用托管未启用
+
   /api/apps/_share:
     post:
       tags: [Apps]
@@ -512,6 +526,7 @@ paths:
         纯前端应用没有自己的进程，请求由平台以当前登录用户的身份代发。
         能力名必须在应用清单里声明过，否则 403。
         `ai.ask` 的 payload 可带 `stream: true`，此时响应是 `text/event-stream`。
+        `card.read` 的 payload 是 `{card, id}`：只读当前项目里、这张卡指向的记录。
       operationId: appsInvoke
       parameters:
         - name: id

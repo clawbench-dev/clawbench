@@ -306,6 +306,8 @@
           ></div>
         </div>
       </div>
+      <!-- Card block: a tag the model wrote, rendered by the app that declared it. -->
+      <CardFrame v-else-if="block.type === 'card'" :block="block" @task-card-click="$emit('task-card-click', $event)" />
       <!-- Tool use block -->
       <template v-else-if="block.type === 'tool_use'">
         <!-- Ask card absorbed into the merged card rendered at the anchor block -->
@@ -588,6 +590,7 @@ import { toolCardSummary } from '@/utils/toolCardSummary'
 import { teamMemberColorVar } from '@/utils/teamMemberColor'
 import { Brain, ChevronDown, ChevronUp, AlertCircle, AlertTriangle, XCircle, CheckCircle2, CircleSlash, Bot, Wrench, Sparkles, Users, Layers, Clock } from 'lucide-vue-next'
 import RichTextBlock from '@/components/chat/RichTextBlock.vue'
+import CardFrame from '@/components/chat/CardFrame.vue'
 import TaskChatCard from '@/components/chat/TaskChatCard.vue'
 import LoginCommandButton from '@/components/chat/LoginCommandButton.vue'
 import LoginQRButton from '@/components/chat/LoginQRButton.vue'

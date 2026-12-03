@@ -134,6 +134,9 @@ const (
 	// 它不能提交 AI 指令：定时任务在没人看着的时候触发，能调 AI 就等于替用户
 	// 花钱而他不知道何时花、花了多少。想做 AI 那一步，让用户自己在任务界面里配。
 	CapabilityTaskWrite = "task.write"
+	// CapabilityCardRead 读一张卡片背后的数据。卡片只带 id 时用它按 id 取数；
+	// 平台按当前项目校验，应用拿不到别的项目的记录。
+	CapabilityCardRead = "card.read"
 )
 
 // KnownCapabilities 是当前认可的全部能力名。
@@ -149,6 +152,7 @@ var KnownCapabilities = []string{
 	CapabilityChatInject,
 	CapabilityFileUpload,
 	CapabilityTaskWrite,
+	CapabilityCardRead,
 }
 
 // IsKnownCapability 报告 name 是不是平台认识的能力。

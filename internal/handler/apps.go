@@ -103,6 +103,10 @@ func ServeAppsList(w http.ResponseWriter, r *http.Request) {
 	list := appHost.Registry.List()
 	entries := make([]appEntry, 0, len(list))
 	for _, m := range list {
+		// Card-only apps are not pages: they belong to the chat, not to the dock.
+		if m.Hidden {
+			continue
+		}
 		entries = append(entries, appEntry{
 			ID:           m.ID,
 			Name:         m.Name,
@@ -501,6 +505,8 @@ func dispatchInvoke(w http.ResponseWriter, r *http.Request, id string, m *apphos
 		// 自己的进程"无关。脚本的工作目录仍限定在这个应用的 workspace——
 		// 而纯前端没有 workspace，所以这里会像 script.run 一样被拒。
 		serveInvokeTaskWrite(w, id, req.Payload)
+	case apphost.CapabilityCardRead:
+		serveInvokeCardRead(w, r, req.Payload)
 	case apphost.CapabilityFileWrite:
 		writeJSON(w, http.StatusForbidden, map[string]string{
 			"error": "frontend apps have no workspace: they cannot write files",
@@ -648,6 +654,8 @@ func serveAppPlatformRoute(w http.ResponseWriter, r *http.Request, path string) 
 		ServeAppTaskCreate(w, r)
 	case "_task/delete":
 		ServeAppTaskDelete(w, r)
+	case "_cards":
+		ServeAppCards(w, r)
 	default:
 		return false
 	}

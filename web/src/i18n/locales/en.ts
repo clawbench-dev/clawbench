@@ -1654,6 +1654,9 @@ export default {
       retryingAttempt: 'Upstream unavailable — retrying (attempt {attempt})…',
       hint: 'This can take over a minute; nothing is required from you',
     },
+    cards: {
+      loading: 'Loading card…',
+    },
     contentBlocks: {
       stopped: 'Speech stopped',
       scheduledTaskCreated: 'Task created',

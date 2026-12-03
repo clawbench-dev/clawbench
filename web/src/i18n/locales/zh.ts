@@ -1660,6 +1660,9 @@ export default {
       retryingAttempt: '上游暂时不可用，正在自动重试（第 {attempt} 次）…',
       hint: '这次重试可能持续一分钟以上，不需要你操作',
     },
+    cards: {
+      loading: '卡片加载中…',
+    },
     contentBlocks: {
       scheduledTaskCreated: '任务已创建',
       taskDeleted: '任务已删除',

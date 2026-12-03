@@ -161,3 +161,82 @@ func TestLoadManifest(t *testing.T) {
 		}
 	})
 }
+
+func validCardManifest() *Manifest {
+	return &Manifest{
+		ID:           "task-card",
+		Name:         "任务卡",
+		Kind:         KindFrontend,
+		Capabilities: []string{CapabilityCardRead},
+		Card: &Card{
+			Tag:         "scheduled-task",
+			Title:       "定时任务",
+			Fallback:    "已创建定时任务 #{{id}}",
+			Attributes:  []CardAttribute{{Name: "id", Required: true, Type: "number"}},
+			Prompt:      `After creating a task emit <scheduled-task id="task-id" />`,
+			PromptScope: "command:cb-task",
+			DataSource:  "task",
+		},
+	}
+}
+
+func TestManifestValidateCard(t *testing.T) {
+	cases := []struct {
+		name    string
+		mutate  func(*Manifest)
+		wantErr string
+	}{
+		{"完整卡片清单通过", func(*Manifest) {}, ""},
+		{"hosted 不能声明卡片", func(m *Manifest) {
+			*m = *validHosted()
+			m.Card = validCardManifest().Card
+		}, "card requires kind"},
+		{"标签名必须小写", func(m *Manifest) { m.Card.Tag = "Scheduled-Task" }, "invalid"},
+		{"缺 prompt 被拒绝", func(m *Manifest) { m.Card.Prompt = " " }, "prompt is required"},
+		{"作用域必须合法", func(m *Manifest) { m.Card.PromptScope = "sometimes" }, "promptScope"},
+		{"title 和 fallback 至少要有一个", func(m *Manifest) {
+			m.Card.Title = ""
+			m.Card.Fallback = ""
+		}, "title or fallback"},
+		{"只带 id 却没声明读能力被拒绝", func(m *Manifest) {
+			m.Capabilities = nil
+		}, "requires capability"},
+		{"属性类型必须合法", func(m *Manifest) { m.Card.Attributes[0].Type = "bool" }, "unknown type"},
+		{"隐藏但没有卡片被拒绝", func(m *Manifest) { m.Card = nil; m.Hidden = true }, "hidden requires"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			m := validCardManifest()
+			c.mutate(m)
+			err := m.Validate()
+			if c.wantErr == "" {
+				if err != nil {
+					t.Fatalf("Validate() = %v, want nil", err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), c.wantErr) {
+				t.Fatalf("Validate() = %v, want error containing %q", err, c.wantErr)
+			}
+		})
+	}
+}
+
+func TestManifestCardSpec(t *testing.T) {
+	m := validCardManifest()
+	spec, ok := m.CardSpec()
+	if !ok {
+		t.Fatal("CardSpec() reported no card")
+	}
+	if spec.Tag != "scheduled-task" || spec.App != "task-card" {
+		t.Fatalf("spec = %+v", spec)
+	}
+	if len(spec.Attributes) != 1 || spec.Attributes[0].Type != "number" || !spec.Attributes[0].Required {
+		t.Fatalf("attributes = %+v", spec.Attributes)
+	}
+
+	plain := &Manifest{ID: "x", Name: "X", Kind: KindFrontend}
+	if _, ok := plain.CardSpec(); ok {
+		t.Fatal("a manifest without a card returned a spec")
+	}
+}

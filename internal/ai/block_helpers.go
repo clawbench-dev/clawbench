@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"clawbench/internal/askquestion"
+	"clawbench/internal/cardkit"
 	"clawbench/internal/model"
 
 	"github.com/google/uuid"
@@ -200,4 +201,70 @@ func ConvertAskQuestionBlocks(blocks []model.ContentBlock) []model.ContentBlock 
 	// function returns — no need to call it here.
 
 	return blocks
+}
+
+// ConvertCardBlocks turns declared card tags in text blocks into card blocks.
+//
+// A card is declared by an installed app (see internal/cardkit). The tag's
+// payload becomes the block's Input, the spec's fallback becomes Text, and the
+// surrounding prose is split into its own text blocks so the card appears where
+// the model put it instead of always at the end of the message.
+//
+// An unparseable tag is left verbatim in the text: its raw markup is the only
+// copy of what the model meant, and silently deleting it is the failure mode
+// this project already paid for once.
+func ConvertCardBlocks(blocks []model.ContentBlock) []model.ContentBlock {
+	if len(cardkit.All()) == 0 {
+		return blocks
+	}
+
+	// Copy before mutating: callers keep the original slice (the streaming
+	// accumulator) and must not see tags disappear from under them.
+	out := make([]model.ContentBlock, 0, len(blocks))
+	changed := false
+
+	for _, b := range blocks {
+		if b.Type != "text" || !strings.Contains(b.Text, "<") {
+			out = append(out, b)
+			continue
+		}
+		matches := cardkit.Extract(b.Text)
+		if !hasParsedCard(matches) {
+			out = append(out, b)
+			continue
+		}
+		changed = true
+		for _, seg := range cardkit.Split(b.Text, matches) {
+			if seg.Match == nil {
+				if text := strings.TrimSpace(seg.Text); text != "" {
+					nb := b
+					nb.Text = text
+					out = append(out, nb)
+				}
+				continue
+			}
+			m := seg.Match
+			out = append(out, model.ContentBlock{
+				Type:  "card",
+				Name:  m.Tag,
+				Input: m.Attrs,
+				Text:  m.Text,
+				Done:  true,
+			})
+		}
+	}
+
+	if !changed {
+		return blocks
+	}
+	return out
+}
+
+func hasParsedCard(matches []cardkit.Match) bool {
+	for _, m := range matches {
+		if m.Parsed {
+			return true
+		}
+	}
+	return false
 }

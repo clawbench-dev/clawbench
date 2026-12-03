@@ -1,0 +1,119 @@
+/* 卡片页面的样式完全属于这个应用。它不继承聊天的 CSS 变量，所以深浅色由
+   card.js 根据宿主下发的 themeBase 切换 data-theme，字号由根字号缩放。 */
+:root {
+  --fg: #1f2328;
+  --muted: #6b7280;
+  --line: #e5e7eb;
+  --bg: #ffffff;
+  --chip: #f3f4f6;
+  --accent: #2563eb;
+  --ok: #16a34a;
+  --warn: #d97706;
+  --bad: #dc2626;
+}
+:root[data-theme="dark"] {
+  --fg: #e5e7eb;
+  --muted: #9ca3af;
+  --line: #374151;
+  --bg: #1f2937;
+  --chip: #111827;
+  --accent: #60a5fa;
+  --ok: #4ade80;
+  --warn: #fbbf24;
+  --bad: #f87171;
+}
+
+* { box-sizing: border-box; }
+
+html, body {
+  margin: 0;
+  padding: 0;
+  background: transparent;
+  color: var(--fg);
+  font: 400 1rem/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+
+.card {
+  border: 1px solid var(--line);
+  border-radius: 0.6rem;
+  background: var(--bg);
+  overflow: hidden;
+}
+
+.state {
+  padding: 0.75rem 0.9rem;
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+
+.head {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.65rem 0.9rem;
+  border-bottom: 1px solid var(--line);
+}
+.head .title {
+  font-weight: 600;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.head .dot {
+  width: 0.45rem;
+  height: 0.45rem;
+  border-radius: 50%;
+  background: var(--muted);
+  flex: none;
+}
+.dot.active { background: var(--ok); }
+.dot.paused { background: var(--warn); }
+.dot.error { background: var(--bad); }
+.head .spacer { flex: 1; }
+
+.body { padding: 0.55rem 0.9rem 0.7rem; }
+.row {
+  display: flex;
+  gap: 0.6rem;
+  padding: 0.2rem 0;
+  font-size: 0.875rem;
+}
+.row .k {
+  flex: none;
+  width: 4.5em;
+  color: var(--muted);
+}
+.row .v {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.row .v.wrap {
+  white-space: normal;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+
+.chip {
+  display: inline-block;
+  padding: 0 0.4rem;
+  border-radius: 0.3rem;
+  background: var(--chip);
+  font-size: 0.8125rem;
+}
+
+button.open {
+  flex: none;
+  border: 1px solid var(--line);
+  background: var(--chip);
+  color: var(--fg);
+  border-radius: 0.4rem;
+  padding: 0.25rem 0.6rem;
+  font: inherit;
+  font-size: 0.8125rem;
+  cursor: pointer;
+}
+button.open:hover { border-color: var(--accent); color: var(--accent); }

@@ -12,6 +12,11 @@ import (
 // blockTypeText is the ContentBlock type identifier for text blocks.
 const blockTypeText = "text"
 
+// blockTypeCard is a card block. Its Text is the readable fallback stored with
+// the card, so previews, TTS and push treat it as prose: a reply that is only
+// "task created" plus a card must not produce an empty preview.
+const blockTypeCard = "card"
+
 // blockTypeThinking is the ContentBlock type identifier for extended-thinking
 // (reasoning) blocks returned by the Anthropic Messages API.
 const blockTypeThinking = "thinking"
@@ -106,8 +111,8 @@ func ExtractLastAnswerFromBlocks(blocks []model.ContentBlock) string {
 	// not an answer, and returning it would produce a blank summary.
 	if lastToolIdx >= 0 {
 		for i := lastToolIdx + 1; i < len(blocks); i++ {
-			if blocks[i].Type == blockTypeText && strings.TrimSpace(blocks[i].Text) != "" {
-				return blocks[i].Text
+			if text := answerText(blocks[i]); text != "" {
+				return text
 			}
 		}
 		// No text after last tool_use — the AI answered and then called a
@@ -115,8 +120,8 @@ func ExtractLastAnswerFromBlocks(blocks []model.ContentBlock) string {
 		// answer is the LAST text block BEFORE that tool, not the longest one:
 		// long intermediate reasoning routinely dwarfs the conclusion.
 		for i := lastToolIdx - 1; i >= 0; i-- {
-			if blocks[i].Type == blockTypeText && strings.TrimSpace(blocks[i].Text) != "" {
-				return blocks[i].Text
+			if text := answerText(blocks[i]); text != "" {
+				return text
 			}
 		}
 		return ""
@@ -126,9 +131,18 @@ func ExtractLastAnswerFromBlocks(blocks []model.ContentBlock) string {
 	// common shape; the last block may be a one-line sign-off).
 	var bestText string
 	for _, b := range blocks {
-		if b.Type == blockTypeText && b.Text != "" && utf8.RuneCountInString(b.Text) > utf8.RuneCountInString(bestText) {
-			bestText = b.Text
+		if text := answerText(b); text != "" && utf8.RuneCountInString(text) > utf8.RuneCountInString(bestText) {
+			bestText = text
 		}
 	}
 	return bestText
+}
+
+// answerText returns the readable text of a block, or "" for blocks that are
+// not part of the answer (thinking, tool calls, warnings).
+func answerText(b model.ContentBlock) string {
+	if b.Type == blockTypeText || b.Type == blockTypeCard {
+		return strings.TrimSpace(b.Text)
+	}
+	return ""
 }

@@ -1516,7 +1516,13 @@ func main() { //nolint:gocognit,gocyclo // complex startup orchestration
 	// 端口，下次启动分到同一个端口就直接失败。
 	// 令牌签发器起不来（拿不到随机数）时整条功能不启用：没有令牌，应用就无法
 	// 证明"我是谁"，转发出去只会得到一堆 401。宁可整块关掉，也不留半个。
-	appReg := apphost.NewRegistry(filepath.Join(model.DataDir, "apps"))
+	appsDir := filepath.Join(model.DataDir, "apps")
+	// 第一次运行把内置示例应用放进去，用户装好就有可用的卡片。已有的目录
+	// 永远优先：用户改过的、或故意删掉的，不会被重启覆盖回来。
+	if err := apphost.SeedBuiltinApps(appsDir); err != nil {
+		slog.Warn("seed builtin apps failed", slog.String("err", err.Error()))
+	}
+	appReg := apphost.NewRegistry(appsDir)
 	if err := appReg.Reload(); err != nil {
 		slog.Warn("app registry load failed", slog.String("err", err.Error()))
 	}
