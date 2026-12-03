@@ -120,6 +120,18 @@ func writeEnterpriseError(w http.ResponseWriter, status int, code, message strin
 	writeJSON(w, status, map[string]any{"ok": false, "error": code, "message": message})
 }
 
+// writeEnterpriseErrorDetail also returns the human reason. Only settings
+// endpoints use it: the caller is the authenticated admin and the detail (a
+// rejected field, a certificate problem) is what makes the panel actionable.
+func writeEnterpriseErrorDetail(w http.ResponseWriter, status int, code, detail string) {
+	writeJSON(w, status, map[string]any{
+		"ok":      false,
+		"error":   code,
+		"message": detail,
+		"detail":  detail,
+	})
+}
+
 // issueEnterpriseSession hands out the same cookie a local-password login
 // would. Enterprise login does not create a second session mechanism.
 func issueEnterpriseSession(w http.ResponseWriter) {
@@ -246,8 +258,10 @@ func ServeEnterpriseLogin(w http.ResponseWriter, r *http.Request) {
 		if errors.Is(err, service.ErrEnterpriseInvalidCredentials) {
 			enterpriseRecordFailure(ip)
 		}
-		slog.Warn("enterprise login failed", "ip", ip, "code", code)
-		writeEnterpriseError(w, status, code, err.Error())
+		// The raw error can name the directory, a DN or a certificate detail.
+		// It goes to the server log; the caller only gets the stable code.
+		slog.Warn("enterprise login failed", "ip", ip, "code", code, "err", err)
+		writeEnterpriseError(w, status, code, enterpriseErrorMessage(code))
 		return
 	}
 
@@ -258,6 +272,30 @@ func ServeEnterpriseLogin(w http.ResponseWriter, r *http.Request) {
 		"ok":           true,
 		"display_name": identity.DisplayOrUsername(),
 	})
+}
+
+// enterpriseErrorMessage is the short, user-safe text that accompanies a code.
+// The frontend maps the code to a localized message; this exists so the raw
+// directory error never leaves the server.
+func enterpriseErrorMessage(code string) string {
+	switch code {
+	case "password_expired":
+		return "the company password has expired"
+	case "password_must_change":
+		return "the company password must be changed"
+	case "account_locked":
+		return "the account is locked"
+	case "account_disabled":
+		return "the account is disabled"
+	case "account_ambiguous":
+		return "the account matches more than one directory entry"
+	case "directory_unavailable", "directory_timeout":
+		return "the company directory is unreachable"
+	case "too_many_attempts":
+		return "too many failed attempts"
+	default:
+		return "invalid credentials"
+	}
 }
 
 func enterpriseErrorResponse(err error) (int, string) {
@@ -484,6 +522,58 @@ type enterpriseConfigPatch struct {
 	} `json:"oidc"`
 }
 
+// applyEnterprisePatch copies the submitted fields onto cfg. An empty secret
+// means "leave what is stored" because the panel never receives the current
+// value and therefore cannot echo it back. A nil block leaves that whole block
+// untouched, which is what lets the panel save only the method in use without
+// wiping the other one.
+func applyEnterprisePatch(cfg *model.EnterpriseAuthConfig, patch enterpriseConfigPatch) {
+	if patch.Enabled != nil {
+		cfg.Enabled = *patch.Enabled
+	}
+	if patch.Kind != "" {
+		cfg.Kind = strings.TrimSpace(patch.Kind)
+	}
+	if patch.Default != nil {
+		cfg.Default = *patch.Default
+	}
+	if patch.OfflineGraceDays != nil {
+		cfg.OfflineGraceDays = *patch.OfflineGraceDays
+	}
+	if patch.LDAP != nil {
+		l := patch.LDAP
+		cfg.LDAP.URL = l.URL
+		cfg.LDAP.StartTLS = l.StartTLS
+		cfg.LDAP.InsecureSkipVerify = l.InsecureSkipVerify
+		cfg.LDAP.BindDN = l.BindDN
+		cfg.LDAP.BaseDN = l.BaseDN
+		cfg.LDAP.UserFilter = l.UserFilter
+		cfg.LDAP.AttrDisplayName = l.AttrDisplayName
+		cfg.LDAP.AttrEmail = l.AttrEmail
+		cfg.LDAP.AttrDepartment = l.AttrDepartment
+		cfg.LDAP.AttrEmployeeID = l.AttrEmployeeID
+		cfg.LDAP.AttrTitle = l.AttrTitle
+		if l.BindPassword != "" {
+			cfg.LDAP.BindPassword = l.BindPassword
+		}
+	}
+	if patch.OIDC != nil {
+		o := patch.OIDC
+		cfg.OIDC.Issuer = o.Issuer
+		cfg.OIDC.ClientID = o.ClientID
+		cfg.OIDC.Scopes = o.Scopes
+		cfg.OIDC.RedirectURL = o.RedirectURL
+		cfg.OIDC.ClaimDisplayName = o.ClaimDisplayName
+		cfg.OIDC.ClaimEmail = o.ClaimEmail
+		cfg.OIDC.ClaimDepartment = o.ClaimDepartment
+		cfg.OIDC.ClaimEmployeeID = o.ClaimEmployeeID
+		cfg.OIDC.ClaimTitle = o.ClaimTitle
+		if o.ClientSecret != "" {
+			cfg.OIDC.ClientSecret = o.ClientSecret
+		}
+	}
+}
+
 // ServeEnterpriseConfig handles GET (current settings) and PUT (save).
 func ServeEnterpriseConfig(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
@@ -508,57 +598,19 @@ func serveEnterpriseConfigPut(w http.ResponseWriter, r *http.Request) {
 
 	prev := model.ConfigInstance.Auth.Enterprise
 	next := prev
-
-	if patch.Enabled != nil {
-		next.Enabled = *patch.Enabled
-	}
-	if patch.Kind != "" {
-		next.Kind = strings.TrimSpace(patch.Kind)
-	}
-	if patch.Default != nil {
-		next.Default = *patch.Default
-	}
-	if patch.OfflineGraceDays != nil {
-		next.OfflineGraceDays = *patch.OfflineGraceDays
-	}
-	if patch.LDAP != nil {
-		l := patch.LDAP
-		next.LDAP.URL = l.URL
-		next.LDAP.StartTLS = l.StartTLS
-		next.LDAP.InsecureSkipVerify = l.InsecureSkipVerify
-		next.LDAP.BindDN = l.BindDN
-		next.LDAP.BaseDN = l.BaseDN
-		next.LDAP.UserFilter = l.UserFilter
-		next.LDAP.AttrDisplayName = l.AttrDisplayName
-		next.LDAP.AttrEmail = l.AttrEmail
-		next.LDAP.AttrDepartment = l.AttrDepartment
-		next.LDAP.AttrEmployeeID = l.AttrEmployeeID
-		next.LDAP.AttrTitle = l.AttrTitle
-		// An empty secret means "leave what is stored": the panel never
-		// receives the current value, so it cannot echo it back.
-		if l.BindPassword != "" {
-			next.LDAP.BindPassword = l.BindPassword
-		}
-	}
-	if patch.OIDC != nil {
-		o := patch.OIDC
-		next.OIDC.Issuer = o.Issuer
-		next.OIDC.ClientID = o.ClientID
-		next.OIDC.Scopes = o.Scopes
-		next.OIDC.RedirectURL = o.RedirectURL
-		next.OIDC.ClaimDisplayName = o.ClaimDisplayName
-		next.OIDC.ClaimEmail = o.ClaimEmail
-		next.OIDC.ClaimDepartment = o.ClaimDepartment
-		next.OIDC.ClaimEmployeeID = o.ClaimEmployeeID
-		next.OIDC.ClaimTitle = o.ClaimTitle
-		if o.ClientSecret != "" {
-			next.OIDC.ClientSecret = o.ClientSecret
-		}
-	}
+	applyEnterprisePatch(&next, patch)
 
 	next.ApplyEnterpriseDefaults()
 	if err := next.Validate(); err != nil {
-		writeEnterpriseError(w, http.StatusBadRequest, "invalid_config", err.Error())
+		writeEnterpriseErrorDetail(w, http.StatusBadRequest, "invalid_config", err.Error())
+		return
+	}
+	// Turning enterprise login on closes the deployment (model.AuthRequired).
+	// Without a local password there would be no way back in if the company
+	// directory is unreachable — refuse instead of locking the operator out.
+	if next.Enabled && model.SessionToken == "" && model.CookieToken == "" {
+		writeEnterpriseError(w, http.StatusBadRequest, "local_password_required",
+			"set a local admin password before enabling enterprise login")
 		return
 	}
 
@@ -624,10 +676,27 @@ func ServeEnterpriseTest(w http.ResponseWriter, r *http.Request) {
 	}
 	var body struct {
 		SampleUsername string `json:"sample_username"`
+		// The panel sends what is currently typed, so "test" exercises the
+		// address and credentials on screen instead of the last saved ones.
+		enterpriseConfigPatch
 	}
-	_ = json.NewDecoder(io.LimitReader(r.Body, 4*1024)).Decode(&body)
+	_ = json.NewDecoder(io.LimitReader(r.Body, 32*1024)).Decode(&body)
 
 	cfg := model.ConfigInstance.Auth.Enterprise
+	applyEnterprisePatch(&cfg, body.enterpriseConfigPatch)
+	cfg.ApplyEnterpriseDefaults()
+
+	// Validate the block being tested even when the switch has not been saved
+	// yet; otherwise a first-time setup could never be tested.
+	enabled := cfg.Enabled
+	cfg.Enabled = true
+	if err := cfg.Validate(); err != nil {
+		cfg.Enabled = enabled
+		writeEnterpriseErrorDetail(w, http.StatusBadRequest, "invalid_config", err.Error())
+		return
+	}
+	cfg.Enabled = enabled
+
 	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
 	defer cancel()
 
@@ -635,14 +704,16 @@ func ServeEnterpriseTest(w http.ResponseWriter, r *http.Request) {
 	case model.EnterpriseKindLDAP:
 		attrs, err := service.TestLDAPConnection(ctx, cfg.LDAP, body.SampleUsername)
 		if err != nil {
-			writeEnterpriseError(w, http.StatusBadRequest, "test_failed", err.Error())
+			// The admin is the only caller and the detail is what makes the
+			// failure actionable (wrong DN, untrusted certificate, …).
+			writeEnterpriseErrorDetail(w, http.StatusBadRequest, "test_failed", err.Error())
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "attributes": attrs})
 	case model.EnterpriseKindOIDC:
 		_, err := service.NewOIDCClient(ctx, cfg.OIDC, enterpriseRedirectURL(r, cfg.OIDC))
 		if err != nil {
-			writeEnterpriseError(w, http.StatusBadRequest, "test_failed", err.Error())
+			writeEnterpriseErrorDetail(w, http.StatusBadRequest, "test_failed", err.Error())
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true})

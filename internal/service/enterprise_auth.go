@@ -245,7 +245,6 @@ func identityFromLDAPEntry(entry *ldap.Entry, cfg model.LDAPAuthConfig, username
 // single-sign-on provider. It is built per login attempt because the provider
 // metadata is cached by go-oidc, while the redirect URL depends on the request.
 type OIDCClient struct {
-	provider *oidc.Provider
 	verifier *oidc.IDTokenVerifier
 	config   oauth2.Config
 	cfg      model.OIDCAuthConfig
@@ -266,7 +265,6 @@ func NewOIDCClient(ctx context.Context, cfg model.OIDCAuthConfig, redirectURL st
 		scopes = append([]string{oidc.ScopeOpenID}, scopes...)
 	}
 	return &OIDCClient{
-		provider: provider,
 		verifier: provider.Verifier(&oidc.Config{ClientID: cfg.ClientID}),
 		config: oauth2.Config{
 			ClientID:     cfg.ClientID,
@@ -295,31 +293,25 @@ func (c *OIDCClient) Exchange(ctx context.Context, code, pkceVerifier, nonce str
 		return nil, fmt.Errorf("%w: code exchange failed", ErrEnterpriseInvalidCredentials)
 	}
 
-	if raw, ok := token.Extra("id_token").(string); ok && raw != "" {
-		idToken, err := c.verifier.Verify(ctx, raw)
-		if err != nil {
-			return nil, fmt.Errorf("%w: id_token verification failed", ErrEnterpriseInvalidCredentials)
-		}
-		if nonce != "" && idToken.Nonce != nonce {
-			return nil, fmt.Errorf("%w: nonce mismatch", ErrEnterpriseInvalidCredentials)
-		}
-		var claims map[string]any
-		if err := idToken.Claims(&claims); err != nil {
-			return nil, fmt.Errorf("%w: id_token claims", ErrEnterpriseInvalidCredentials)
-		}
-		return c.identityFromClaims(claims), nil
+	// An OpenID Connect provider that was asked for the openid scope MUST
+	// return an id_token. Falling back to userinfo would drop the nonce check
+	// (only the id_token carries it) and accept a response the provider never
+	// signed as an identity assertion — so a non-compliant provider is refused
+	// instead of accommodated.
+	raw, _ := token.Extra("id_token").(string)
+	if raw == "" {
+		return nil, fmt.Errorf("%w: provider returned no id_token", ErrEnterpriseInvalidCredentials)
 	}
-
-	// Providers that do not return an id_token still expose the userinfo
-	// endpoint. The token is the one just redeemed, so its audience has already
-	// been checked by the provider itself.
-	userInfo, err := c.provider.UserInfo(ctx, oauth2.StaticTokenSource(token))
+	idToken, err := c.verifier.Verify(ctx, raw)
 	if err != nil {
-		return nil, fmt.Errorf("%w: userinfo failed", ErrEnterpriseInvalidCredentials)
+		return nil, fmt.Errorf("%w: id_token verification failed", ErrEnterpriseInvalidCredentials)
+	}
+	if nonce != "" && idToken.Nonce != nonce {
+		return nil, fmt.Errorf("%w: nonce mismatch", ErrEnterpriseInvalidCredentials)
 	}
 	var claims map[string]any
-	if err := userInfo.Claims(&claims); err != nil {
-		return nil, fmt.Errorf("%w: userinfo claims", ErrEnterpriseInvalidCredentials)
+	if err := idToken.Claims(&claims); err != nil {
+		return nil, fmt.Errorf("%w: id_token claims", ErrEnterpriseInvalidCredentials)
 	}
 	return c.identityFromClaims(claims), nil
 }

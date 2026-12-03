@@ -111,14 +111,14 @@ type OIDCAuthConfig struct {
 
 // EnterpriseIdentity is the snapshot of who the directory said the user is.
 type EnterpriseIdentity struct {
-	Username    string    `yaml:"username"`
-	DisplayName string    `yaml:"display_name"`
-	Email       string    `yaml:"email"`
-	Department  string    `yaml:"department"`
-	EmployeeID  string    `yaml:"employee_id"`
-	Title       string    `yaml:"title"`
-	Source      string    `yaml:"source"`
-	VerifiedAt  time.Time `yaml:"verified_at"`
+	Username    string    `yaml:"username" json:"username"`
+	DisplayName string    `yaml:"display_name" json:"display_name"`
+	Email       string    `yaml:"email" json:"email"`
+	Department  string    `yaml:"department" json:"department"`
+	EmployeeID  string    `yaml:"employee_id" json:"employee_id"`
+	Title       string    `yaml:"title" json:"title"`
+	Source      string    `yaml:"source" json:"source"`
+	VerifiedAt  time.Time `yaml:"verified_at" json:"verified_at"`
 }
 
 // IsZero reports whether no successful verification has been recorded.

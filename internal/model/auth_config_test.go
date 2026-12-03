@@ -1,8 +1,6 @@
 package model
 
 import (
-	"net/http"
-	"net/http/httptest"
 	"testing"
 	"time"
 
@@ -191,6 +189,4 @@ func TestEnterpriseEnabledBlocksOpenAccessWhenNoPassword(t *testing.T) {
 	SessionToken, CookieToken = "", ""
 	ConfigInstance.Auth.Enterprise.Enabled = true
 	require.True(t, AuthRequired())
-
-	_ = httptest.NewRequest(http.MethodGet, "/api/me", nil)
 }

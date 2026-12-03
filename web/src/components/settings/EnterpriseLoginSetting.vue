@@ -336,6 +336,27 @@ async function load() {
   }
 }
 
+/**
+ * Only the block in use is sent. Sending both would overwrite the other
+ * method's saved settings with whatever this form happens to hold (including
+ * defaults for fields it never loaded), so switching back and forth would
+ * quietly erase them.
+ */
+function activeBlock(): Record<string, unknown> {
+  return form.kind === 'ldap' ? { ...form.ldap } : { ...form.oidc }
+}
+
+function errorText(e: unknown): string {
+  const err = e as Error & { detail?: unknown }
+  // The settings endpoints put the human reason in `detail`; the code alone
+  // ("invalid_config") tells the admin nothing actionable.
+  if (typeof err.detail === 'string' && err.detail) return err.detail
+  if (err.message === 'local_password_required') return t('settings.items.entNeedLocalPassword')
+  if (err.message === 'invalid_config') return t('settings.items.entInvalidConfig')
+  if (err.message === 'write_failed') return t('settings.items.entWriteFailed')
+  return err.message
+}
+
 async function save() {
   saving.value = true
   message.value = null
@@ -345,13 +366,12 @@ async function save() {
       kind: form.kind,
       default: form.default,
       offline_grace_days: form.offline_grace_days,
-      ldap: { ...form.ldap },
-      oidc: { ...form.oidc },
+      [form.kind]: activeBlock(),
     }, { timeoutMs: 20_000 })
     applyConfig(data)
     message.value = { kind: 'ok', text: t('settings.items.entSaved') }
   } catch (e) {
-    message.value = { kind: 'error', text: (e as Error).message }
+    message.value = { kind: 'error', text: errorText(e) }
   } finally {
     saving.value = false
   }
@@ -363,7 +383,11 @@ async function test() {
   try {
     const res = await apiPost<{ attributes?: Record<string, string> }>(
       '/api/auth/enterprise/test',
-      { sample_username: testSample.value.trim() },
+      {
+        sample_username: testSample.value.trim(),
+        kind: form.kind,
+        [form.kind]: activeBlock(),
+      },
       { timeoutMs: 20_000 },
     )
     const attrs = res.attributes ?? {}
@@ -375,7 +399,7 @@ async function test() {
         : t('settings.items.entTestOk'),
     }
   } catch (e) {
-    message.value = { kind: 'error', text: (e as Error).message }
+    message.value = { kind: 'error', text: errorText(e) }
   } finally {
     testing.value = false
   }

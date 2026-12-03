@@ -241,3 +241,59 @@ func TestBuildEnterpriseConfigViewHidesSecrets(t *testing.T) {
 	assert.NotContains(t, string(raw), "should-not-leak")
 	assert.NotContains(t, string(raw), "also-secret")
 }
+
+// The enterprise switch is the only thing standing between "no local password"
+// and open access. This pins the decision at the HANDLER level, not just in
+// model.AuthRequired, so a revert of ServeAuthCheck's branch fails here.
+func TestServeAuthCheck_EnterpriseEnabledClosesOpenAccess(t *testing.T) {
+	origSession, origCookie := model.SessionToken, model.CookieToken
+	origEnabled := model.ConfigInstance.Auth.Enterprise.Enabled
+	defer func() {
+		model.SessionToken, model.CookieToken = origSession, origCookie
+		model.ConfigInstance.Auth.Enterprise.Enabled = origEnabled
+	}()
+
+	model.SessionToken, model.CookieToken = "", ""
+
+	model.ConfigInstance.Auth.Enterprise.Enabled = true
+	w := callHandler(ServeAuthCheck, newRequest(t, http.MethodGet, "/api/me", nil))
+	assert.Equal(t, http.StatusUnauthorized, w.Code,
+		"enterprise login on + no local password must still require a session")
+
+	model.ConfigInstance.Auth.Enterprise.Enabled = false
+	w = callHandler(ServeAuthCheck, newRequest(t, http.MethodGet, "/api/me", nil))
+	assert.Equal(t, http.StatusOK, w.Code,
+		"with neither a password nor enterprise login the deployment stays open")
+}
+
+// Enabling enterprise login without a local password would leave no way back in
+// when the directory is down. The save must be refused instead.
+func TestServeEnterpriseConfigPut_RequiresLocalPasswordToEnable(t *testing.T) {
+	teardown := enterpriseTestEnv(t)
+	defer teardown()
+
+	origSession, origCookie := model.SessionToken, model.CookieToken
+	defer func() {
+		model.SessionToken, model.CookieToken = origSession, origCookie
+	}()
+	model.SessionToken, model.CookieToken = "", ""
+	model.ConfigInstance.Auth.Enterprise = model.EnterpriseAuthConfig{}
+
+	body := map[string]any{
+		"enabled": true,
+		"kind":    "ldap",
+		"ldap": map[string]any{
+			"url":         "ldaps://ad.example:636",
+			"base_dn":     "dc=corp",
+			"user_filter": "(sAMAccountName={{username}})",
+		},
+	}
+	w := callHandler(ServeEnterpriseConfig, newRequest(t, http.MethodPut, "/api/auth/enterprise/config", body))
+	assert.Equal(t, http.StatusBadRequest, w.Code)
+
+	var resp map[string]any
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
+	assert.Equal(t, "local_password_required", resp["error"])
+	assert.False(t, model.ConfigInstance.Auth.Enterprise.Enabled,
+		"a refused save must not flip the in-memory switch")
+}
