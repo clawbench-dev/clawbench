@@ -1373,6 +1373,31 @@ export async function startFreeDialog(opts: {
     return
   }
 
+  // The assistant may still be reading an EARLIER reply out loud. The mode is
+  // usually opened the moment the user wants to talk, which is exactly while
+  // that read is going.
+  //
+  // Starting the dictation path here has two consequences, and the second is
+  // the one reported as "it stopped reading out answers":
+  //   1. The microphone transcribes the assistant's own voice, and
+  //   2. the user's next sentence becomes a turn while the old read is still
+  //      playing, so that turn's answer is queued BEHIND it (auto-speech
+  //      queues rather than preempts) and is only heard when the old read
+  //      ends — or never, if the user leaves first (the queue belongs to the
+  //      session being left and is cleared).
+  //
+  // Join as 'speaking' instead: the microphone is only used to cut in, and
+  // listening starts on its own once the read finishes.
+  if (autoSpeech.isBusy()) {
+    phase.value = 'speaking'
+    if (tuning.bargeIn !== 'off') void openBargeListener()
+    useToast().show(
+      gt(tuning.bargeIn === 'off' ? 'chat.voice.freeDialogOnWaitingQuiet' : 'chat.voice.freeDialogOnWaiting'),
+      { icon: 'chat', type: 'info', duration: 2500 },
+    )
+    return
+  }
+
   await openListening()
   // A failed start has already shown a more specific reason and stopped itself;
   // only announce a mode that actually reached the microphone.

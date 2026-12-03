@@ -397,6 +397,31 @@ describe('useFreeDialog', () => {
     expect(sockets.length).toBe(1)
   })
 
+  it('joins the read-aloud instead of listening when a reply is already playing', async () => {
+    // The mode is typically opened while the previous answer is still being
+    // read out loud. Starting dictation then transcribes the assistant's own
+    // voice, and the user's next sentence becomes a turn whose answer is
+    // queued BEHIND that read (auto-speech queues, it does not preempt) — the
+    // report was "after the AI finished, it did not read the answer".
+    const mod = await import('../useFreeDialog')
+    const autoSpeech = (await import('@/composables/useAutoSpeech')).useAutoSpeech()
+    autoSpeech.state.value = 'playing'
+    await flush()
+    await mod.startFreeDialog({ sessionId: 's1', onSend: vi.fn() })
+    await flush()
+    expect(mod.useFreeDialog().phase.value).toBe('speaking')
+    // Only the interrupt listener — a dictation socket would turn the
+    // assistant's voice into the user's next message.
+    expect(sockets.length).toBe(1)
+    expect(toastShow).toHaveBeenCalledTimes(1)
+    // When the read ends, listening resumes on its own.
+    autoSpeech.state.value = 'idle'
+    await flush()
+    vi.advanceTimersByTime(250)
+    await flush()
+    expect(mod.useFreeDialog().phase.value).toBe('listening')
+  })
+
   it('cancels the running turn when the user interrupts it', async () => {
     const onInterrupt = vi.fn()
     const mod = await import('../useFreeDialog')
