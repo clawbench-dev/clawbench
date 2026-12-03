@@ -415,6 +415,31 @@ func (at *activeTurn) runTurnFinalize() TurnResult {
 	}
 	at.runResult = at.executor.Finalize(at.runResult, finalizeCh)
 	emitDrainEvent(at.spec.effectiveTimelineSessionID(), ai.StreamEvent{Type: contentKeyMetadata, Meta: at.runResult.Metadata})
+	// Hand the client the row's FINAL content before the terminal event.
+	//
+	// Until this existed, a client that watched a turn to the end kept its own
+	// live copy and had to reconcile it against the DB snapshot afterwards.
+	// The two copies are NOT the same shape: Finalize converts
+	// <clawbench-ask-question> spans into tool blocks and trims text, while the
+	// live copy still carries the raw span. The reconciliation compared text to
+	// guess whether the snapshot described the same reply, and when it guessed
+	// "unrelated" it prepended the DB copy — the reply rendered twice
+	// ("the text before the card repeats after it"), healed only by a session
+	// switch that rebuilt everything from the DB.
+	//
+	// With this event the client ADOPTS the server's copy and never reconciles
+	// a finished turn again. Emitted after Finalize (so it is exactly what the
+	// row holds, including warning blocks Finalize appended) and before the
+	// terminal event (so the bubble is still streaming and the content applies
+	// to it). Blocks keep the full thinking text; only the persisted copy is
+	// slimmed.
+	if at.msgID > 0 && len(at.runResult.Blocks) > 0 {
+		emitDrainEvent(at.spec.effectiveTimelineSessionID(), ai.StreamEvent{
+			Type:               eventTypeFinalBlocks,
+			StreamingMessageID: at.msgID,
+			Blocks:             at.runResult.Blocks,
+		})
+	}
 
 	runResult := at.runResult
 	result := TurnResult{

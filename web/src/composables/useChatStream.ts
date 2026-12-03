@@ -1010,6 +1010,19 @@ export function useChatStream(options: UseChatStreamOptions) {
         break
       }
 
+      case 'final_blocks': {
+        if (sessionChanged()) return
+        // The turn is persisted and this is its authoritative content, sent
+        // before the terminal event. Adopt it instead of leaving the bubble to
+        // be reconciled against the DB snapshot by text comparison (see the
+        // ws_final_blocks reducer and mergeStreamBlocks).
+        const finalBlocks = Array.isArray(payload.blocks) ? (payload.blocks as ContentBlock[]) : []
+        if (finalBlocks.length === 0) break
+        dispatch({ type: 'ws_final_blocks', messageId: streamMsgId, blocks: finalBlocks })
+        onRenderNeeded()
+        break
+      }
+
       case 'done': {
         if (sessionChanged()) return
         // Caught-up history, not a live completion: the frame came from the

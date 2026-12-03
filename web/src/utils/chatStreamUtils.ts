@@ -132,6 +132,16 @@ export interface ChatMessage {
   /** Producer of a non-user-typed message: 'scheduled' for an in-chat task run
    *  posted into this conversation. Mirrors backend chat_history.source. */
   source?: string
+  /**
+   * The backend handed this bubble the turn's FINAL content (the
+   * `final_blocks` event, emitted right after Finalize). Set on the live object
+   * so the loadHistory that follows adopts identity/metadata but does NOT
+   * reconcile its blocks against the DB row by text comparison — the two are
+   * the same content by construction, and the comparison is what rendered a
+   * reply twice when their shapes differed (raw ask-question spans live vs
+   * converted blocks in the DB). Cleared by that same rebuild.
+   */
+  _blocksFinal?: boolean
   createdAt?: string
   files?: FileEntry[]
   /**
@@ -792,6 +802,9 @@ export type ChatMessageAction =
   | { type: 'ws_system_message'; data: { messageId?: number; content?: string } }
   | { type: 'ws_error'; messageId?: number; text: string; reason?: string; errorCode?: number; httpStatus?: number; errorSource?: string; errorDetail?: string; loginCmd?: string; loginHint?: string; backend?: string; loginQR?: boolean }
   | { type: 'stream_finalize'; messageId?: number }
+  // The turn's authoritative final content, sent by the backend right after it
+  // persisted the row and before the terminal event. Adopt it wholesale.
+  | { type: 'ws_final_blocks'; messageId?: number; blocks: ContentBlock[] }
   // ── WS block-level (in-place blocks mutation, same array reference) ──
   // Each carries an optional `messageId` (the backend-stamped owning row) so it
   // can be routed to the correct bubble under concurrent streams. Absent ⇒
@@ -1694,6 +1707,13 @@ export function rebuildFromDb(state: ChatMessage[], dbMessages: ChatMessage[], s
         } else if (db.content) {
           live.content = db.content
         }
+      } else if (live._blocksFinal === true) {
+        // The backend already handed this bubble the turn's final blocks (the
+        // `final_blocks` event emitted right after Finalize). The DB row is the
+        // same content — its thinking text is slimmed, so the live copy is
+        // actually richer — and there is nothing to reconcile. Skip the text
+        // comparison entirely: that comparison is what prepended a second copy
+        // of the reply when the two shapes disagreed.
       } else if (Array.isArray(db.blocks) && db.blocks.length > 0 && Array.isArray(live.blocks)) {
         // Live placeholder already holds streamed content, but the DB row may
         // still carry earlier flushed history the live stream lacks — e.g. the
@@ -1717,6 +1737,7 @@ export function rebuildFromDb(state: ChatMessage[], dbMessages: ChatMessage[], s
       // The flag describes ONE rebuild: the next loadHistory must judge the
       // bubble by what it holds then, not by the turn it once finished.
       delete live._finalizedLocally
+      delete live._blocksFinal
       merged.push(live)
       continue
     }
@@ -2090,6 +2111,31 @@ export function chatMessageReducer(state: ChatMessage[], action: ChatMessageActi
     }
     case 'stream_finalize': {
       forceCleanupStreamingState(state, { onRenderNeeded: () => {} }, action.messageId)
+      return state
+    }
+    case 'ws_final_blocks': {
+      // The server has persisted this turn and is handing over the row's final
+      // content. Adopt it verbatim: the live copy and the DB row are the same
+      // reply in different shapes (the live one still carries raw
+      // <clawbench-ask-question> spans), and comparing those shapes by text is
+      // what used to render the reply twice.
+      //
+      // Resolve by id against ANY assistant message, not just a streaming one:
+      // a group member's stream_finalize can land before this frame, and the
+      // content is still the same row.
+      const target = action.messageId
+        ? state.find((m) => m.role === 'assistant' && String(m.id) === String(action.messageId))
+        : findStreamingMsg(state)
+      if (!target) return state
+      // Client-synthesized error banners (ws_error) are not part of the
+      // server's reply — the executor never accumulated them, so the DB row
+      // cannot carry them. Dropping them here would erase the only explanation
+      // the user got for a failed turn.
+      const liveErrors = (target.blocks ?? []).filter(
+        (b) => b.type === 'error' && !action.blocks.some((nb) => nb.type === 'error' && nb.text === b.text),
+      )
+      target.blocks = [...action.blocks.map((b) => ({ ...b })), ...liveErrors]
+      target._blocksFinal = true
       return state
     }
     // ── Block-level: mutate the streaming message's blocks in place ──

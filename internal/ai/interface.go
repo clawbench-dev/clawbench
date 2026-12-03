@@ -703,6 +703,14 @@ type StreamEvent struct {
 	CompactedThroughMessageID int64
 	QueueAdded                *QueueAddedData  // A message was enqueued (Type=queue_added)
 	StreamStart               *StreamStartData // Stream start (Type=stream_start) — carries streaming message DB id
+	// Blocks is set on a "final_blocks" event: the turn's FINAL content, exactly
+	// what Finalize wrote to the row (thinking text included; only the persisted
+	// copy is slimmed). It is emitted after Finalize and before the terminal
+	// event, so a client can ADOPT the server's copy instead of reconciling its
+	// live text against the DB snapshot by string comparison — the reconciliation
+	// is what rendered a reply twice when the two shapes disagreed (ask-question
+	// spans live vs converted blocks in the DB). See runTurnFinalize.
+	Blocks []model.ContentBlock
 	// StreamFinish is set on a "stream_finalize" event: ONE producer turn has
 	// ended and its streaming bubble should be finalized, WITHOUT ending the
 	// whole run. Used by group chats, where each member turn must close its own

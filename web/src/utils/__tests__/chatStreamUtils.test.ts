@@ -4304,3 +4304,89 @@ describe('group chat: per-member stream lifecycle', () => {
     expect(b.streaming).toBe(true)
   })
 })
+
+// ── final_blocks handover ──
+//
+// The backend hands the client a finished turn's FINAL blocks right after it
+// persists the row. The client adopts them and must NOT reconcile the live copy
+// against the DB snapshot afterwards: the live copy and the row are the same
+// reply in different shapes (the live one still carries the raw
+// <clawbench-ask-question> span), and the old text comparison could conclude
+// "unrelated" and prepend the whole DB copy — the reply rendered twice.
+describe('final_blocks handover', () => {
+  const converted = [
+    { type: 'text', text: '先说结论。' },
+    {
+      type: 'tool_use',
+      name: 'AskUserQuestion',
+      id: 'ask-1',
+      input: { questions: [{ header: '确认', question: '继续吗？', options: [{ label: '继续' }] }] },
+      done: true,
+    },
+    { type: 'text', text: '后面还有正文。' },
+  ]
+
+  it('adopts the server blocks wholesale and keeps client-side error banners', () => {
+    const state: any[] = [
+      {
+        role: 'assistant',
+        id: 42,
+        content: '',
+        streaming: true,
+        blocks: [
+          { type: 'text', text: '先说结论。\n<clawbench-ask-question>x</clawbench-ask-question>\n后面还有正文。' },
+          { type: 'error', text: '连接已断开' },
+        ],
+      },
+    ]
+
+    chatMessageReducer(state, { type: 'ws_final_blocks', messageId: 42, blocks: converted as any })
+
+    const blocks = state[0].blocks as any[]
+    expect(blocks.filter((b) => b.type === 'text').map((b) => b.text))
+      .toEqual(['先说结论。', '后面还有正文。'])
+    expect(blocks.some((b) => b.type === 'tool_use' && b.name === 'AskUserQuestion')).toBe(true)
+    expect(blocks[blocks.length - 1]).toMatchObject({ type: 'error', text: '连接已断开' })
+    expect(state[0]._blocksFinal).toBe(true)
+  })
+
+  it('a following DB rebuild leaves the adopted blocks alone (no second copy)', () => {
+    const live: any[] = [
+      { role: 'user', id: 1, content: 'go', blocks: [{ type: 'text', text: 'go' }] },
+      {
+        role: 'assistant',
+        id: 42,
+        content: '',
+        streaming: true,
+        blocks: [{ type: 'text', text: '先说结论。\n<clawbench-ask-question>x</clawbench-ask-question>\n后面还有正文。' }],
+      },
+    ]
+    chatMessageReducer(live, { type: 'ws_final_blocks', messageId: 42, blocks: converted as any })
+
+    // A stale/odd snapshot that would previously be PREPENDED (its tool block is
+    // missing from live, so mergeStreamBlocks fell through to case 2).
+    const dbMsgs: any[] = [
+      { role: 'user', id: 1, content: 'go', blocks: [{ type: 'text', text: 'go' }] },
+      {
+        role: 'assistant',
+        id: 42,
+        content: '',
+        blocks: [
+          { type: 'text', text: '旧快照里的一段话。' },
+          { type: 'tool_use', name: 'AskUserQuestion', id: 'ask-old', input: {}, done: true },
+        ],
+      },
+    ]
+
+    const merged = rebuildFromDb(live, dbMsgs)
+    const reply = merged.find((m) => m.role === 'assistant') as any
+    const text = (reply.blocks || [])
+      .filter((b: any) => b.type === 'text')
+      .map((b: any) => b.text)
+      .join('')
+    expect(text).toBe('先说结论。后面还有正文。')
+    expect(text).not.toContain('旧快照里的一段话。')
+    // The flag only describes the rebuild that consumed it.
+    expect(reply._blocksFinal).toBeUndefined()
+  })
+})

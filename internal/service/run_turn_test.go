@@ -185,6 +185,85 @@ func TestRunTurn_ForwardsBackendErrorAsLiveWarning(t *testing.T) {
 	}
 }
 
+// TestRunTurn_EmitsFinalBlocksAfterFinalize pins the handover that replaced
+// text reconciliation on the client. After Finalize the row is final, so the
+// client must receive that exact content: the ask-question span already
+// converted to a tool block, and each stretch of prose present ONCE. Before
+// this event the client kept its own live copy (raw span) and reconciled it
+// against the DB row by comparing text, which could prepend a second copy of
+// the whole reply — the "text before the card repeats after it" report.
+func TestRunTurn_EmitsFinalBlocksAfterFinalize(t *testing.T) {
+	const card = "<clawbench-ask-question>\n**确认**\n继续吗？\n- 继续\n</clawbench-ask-question>"
+	_, sessionID := setupRunTurnTest(t, []ai.StreamEvent{
+		{Type: "content", Content: "先说结论。\n" + card + "\n后面还有正文。"},
+		{Type: "done"},
+	})
+
+	origMgr := ws.GetManager()
+	mgr := ws.NewManagerForTest()
+	ws.SetManagerForTest(mgr)
+	t.Cleanup(func() { ws.SetManagerForTest(origMgr) })
+
+	var writeMu sync.Mutex
+	sub := mgr.Subscribe(nil, &writeMu, "run-turn-final-blocks-client", "")
+	mgr.StreamHub().Subscribe("run-turn-final-blocks-client", sessionID)
+
+	res := runTurn(TurnSpec{
+		Ctx:             context.Background(),
+		Mode:            ModeInteractive,
+		ProjectPath:     "/tmp",
+		BackendName:     "run-turn-test",
+		SessionID:       sessionID,
+		AgentID:         "run-turn-agent",
+		ChatReq:         ai.ChatRequest{Prompt: "hi"},
+		FileDir:         "/tmp",
+		DrainOnFinalize: true,
+	})
+	require.Empty(t, res.Err)
+
+	var frame ws.ChatStreamData
+	require.Eventually(t, func() bool {
+		for _, ev := range sub.GetBufferedEvents() {
+			if ev.Event != "chat_stream" {
+				continue
+			}
+			data, ok := ev.Data.(ws.ChatStreamData)
+			if ok && data.EventType == "final_blocks" {
+				frame = data
+				return true
+			}
+		}
+		return false
+	}, 2*time.Second, 20*time.Millisecond,
+		"the finalized content must be handed to the client after Finalize")
+
+	assert.NotZero(t, frame.MessageID, "the frame must route to the finalized row")
+	payload, ok := frame.Payload.(map[string]any)
+	require.True(t, ok)
+	blocks, ok := payload["blocks"].([]model.ContentBlock)
+	require.True(t, ok, "payload must carry the finalized blocks, got %T", payload["blocks"])
+
+	var text strings.Builder
+	sawAsk := false
+	for _, b := range blocks {
+		switch b.Type {
+		case "text":
+			text.WriteString(b.Text)
+		case "tool_use":
+			if b.Name == "AskUserQuestion" {
+				sawAsk = true
+			}
+		}
+	}
+	assert.True(t, sawAsk, "the card must be a converted tool block, not raw text")
+	assert.NotContains(t, text.String(), "clawbench-ask-question",
+		"the raw span must not survive into the handed-over text")
+	assert.Contains(t, text.String(), "先说结论")
+	assert.Contains(t, text.String(), "后面还有正文")
+	assert.Equal(t, 1, strings.Count(text.String(), "先说结论"),
+		"the handover exists to prevent a second copy of the reply")
+}
+
 // TestRunTurn_EmitsStreamStartAndPersistsReply verifies the shared
 // implementation performs the full interactive lifecycle: placeholder row,
 // stream_start broadcast, content persisted, and a clean (non-error) result.
