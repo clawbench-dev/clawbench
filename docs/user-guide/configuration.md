@@ -178,6 +178,10 @@
 | `idle_exit_seconds` | `60` | 多久没听到话就退出连续对话。`0`＝不自动退出 |
 | `barge_in` | `any` | 回答期间怎么插话：`off` / `any` / `keyword` |
 | `barge_in_words` | `等等,停一下` | 选 `keyword` 时用的打断词 |
+| `hotword_mode` | `off` | 热词增强：`off` 关闭 / `auto` 从项目文档（`AGENTS.md` 等）自动提取 / `manual` 用手填的 `hotwords` |
+| `hotwords` | 空 | `manual` 时的热词，逗号或换行分隔。只写说话时真会出现的专有名词，别放「项目」「配置」这类通用词 |
+| `context_mode` | `off` | 上下文增强：`off` 关闭 / `auto` 自动读项目文档生成一句项目说明 / `manual` 用 `context_text` |
+| `context_text` | 空 | `manual` 时的项目说明，帮识别同音词；超过 800 字会被截断 |
 
 每个引擎各有一套自己的配置，切引擎不会覆盖另一个引擎已填的内容：
 
@@ -205,6 +209,7 @@
 | `alibaba.enable_ddc` | `false` | 顺滑处理 |
 | `alibaba.end_window_size` | `800` | 流式判停的静音阈值（毫秒）。松手后引擎也要等够这段静音才交出最后一句，值越大出字越慢 |
 | `alibaba.streaming` | `false` | 边录边传 |
+| `alibaba.hotword_table_id` | 空 | 控制台建的热词表 id。阿里云只认表 id，逐条热词和上下文对它无效 |
 | `tencent.secret_id` | 空 | 腾讯云 API 密钥的 SecretId |
 | `tencent.secret_key` | 空 | 与 SecretId 配对的 SecretKey |
 | `tencent.app_id` | 空 | 账号数字 AppID，**留空即可**：实时识别会用上面的密钥自动查出账号 APPID；密钥无权读取账号信息时才需要手填 |
@@ -213,6 +218,7 @@
 | `tencent.enable_ddc` | `false` | 顺滑处理，去口头语（`filter_modal`） |
 | `tencent.end_window_size` | `1000` | 流式判停的静音阈值，500–2000 毫秒（`vad_silence_time`）。松手后引擎也要等够这段静音，值越大出字越慢 |
 | `tencent.streaming` | `true` | 边录边传。**默认开**；关掉后浏览器把录音转成 WAV 上传（整段识别单次最多 60 秒） |
+| `tencent.hotword_table_id` | 空 | 控制台建的热词表 id。腾讯云只认表 id，逐条热词和上下文对它无效 |
 
 > 界面入口：设置 → 语音识别。麦克风处理与「安静时不送」这几项，会议听记也共用同一份。
 
