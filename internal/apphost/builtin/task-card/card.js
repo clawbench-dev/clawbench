@@ -86,6 +86,9 @@ function statusText(task, L) {
 
 export function mount(root, ctx) {
   ensureStyle()
+  // Every rule is scoped under .cb-task-card; without this the module's DOM
+  // renders as unstyled text.
+  root.classList.add('cb-task-card')
   const L = labels(ctx.locale)
   let disposed = false
   let visible = true
@@ -164,6 +167,7 @@ export function mount(root, ctx) {
     disposed = true
     stopTimer()
     currentTask = null
+    root.classList.remove('cb-task-card')
     root.textContent = ''
   }
 }

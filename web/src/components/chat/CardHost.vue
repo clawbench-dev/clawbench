@@ -53,8 +53,8 @@
  * directly. The trade-off is that a broken module can affect the page, so
  * every call into it is wrapped and a failure degrades to the stored text.
  *
- * The card is COLLAPSED by default: a long history creates no module until the
- * reader opens one.
+ * Cards are EXPANDED by default: the content is the point, and a collapsed
+ * row reads like a tool call. The reader can still fold one away.
  */
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -87,7 +87,7 @@ const emit = defineEmits<{
 const { t, locale } = useI18n()
 const uiScale = useUiScale()
 
-const open = ref(false)
+const open = ref(true)
 const specsReady = ref(cardSpecsLoaded())
 const specsVersion = ref(0)
 const failed = ref(false)
@@ -328,6 +328,9 @@ watch(locale, () => {
 
 onMounted(() => {
   window.addEventListener('clawbench-theme-change', onThemeChange)
+  if (open.value && spec.value && !props.readOnly) {
+    void nextTick(() => void mountModule())
+  }
   if (!props.readOnly && props.sessionId && cardId.value) {
     void loadCardDecisions(props.sessionId).then((decisions) => {
       if (decisions[cardId.value]?.phase === 'dismissed') dismissed.value = true

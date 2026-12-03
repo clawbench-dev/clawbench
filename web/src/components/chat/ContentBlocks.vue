@@ -1832,6 +1832,9 @@ function stableBlockKey(bi: number, block: any) {
 // NOT in that list: it is settled work like any other tool call, so it folds
 // into the run. Only requests still waiting for an answer stay standalone.
 function isFoldableTool(block: any, bi: number): boolean {
+  // A card is content the model wrote, not a tool call: never fold it into
+  // the "N steps" run.
+  if (block?.type === 'card') return false
   if (block?.type !== 'tool_use') return false
   if (isChildBlock(block)) return false
   if (memberGroupNameOf(block)) return false

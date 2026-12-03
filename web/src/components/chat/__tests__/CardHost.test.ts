@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi, beforeEach } from 'vitest'
-import { mount } from '@vue/test-utils'
+import { flushPromises, mount } from '@vue/test-utils'
 import { createI18n } from 'vue-i18n'
 import { nextTick } from 'vue'
 
@@ -59,7 +59,7 @@ function mountCard(block: Record<string, unknown> = {}, readOnly = false) {
     },
     global: {
       plugins: [i18n],
-      stubs: { Box: LucideStub, ChevronUp: LucideStub, ChevronDown: LucideStub },
+      stubs: { Box: LucideStub, ChevronUp: LucideStub, ChevronDown: LucideStub, X: LucideStub },
     },
   })
 }
@@ -76,19 +76,11 @@ describe('CardHost', () => {
     vi.unstubAllGlobals()
   })
 
-  it('is collapsed by default and loads no module', () => {
+  it('is expanded by default and mounts the module', async () => {
     const wrapper = mountCard()
-    expect(wrapper.find('.chat-card-strip').attributes('aria-expanded')).toBe('false')
-    expect(state.loaded).toEqual([])
-    expect(state.module!.mount).not.toHaveBeenCalled()
-  })
+    await flushPromises()
 
-  it('loads and mounts the module only after expanding', async () => {
-    const wrapper = mountCard()
-    await wrapper.find('.chat-card-strip').trigger('click')
-    await nextTick()
-    await nextTick()
-
+    expect(wrapper.find('.chat-card-strip').attributes('aria-expanded')).toBe('true')
     expect(state.loaded).toEqual(['/api/apps/task-card/ui/card.js'])
     expect(state.module!.mount).toHaveBeenCalledTimes(1)
     const [el, ctx] = vi.mocked(state.module!.mount).mock.calls[0] as [HTMLElement, any]
@@ -98,15 +90,18 @@ describe('CardHost', () => {
     expect(ctx.card.brief).toBe('Task #42 created')
   })
 
-  it('unmounts the module when collapsed', async () => {
+  it('unmounts the module when collapsed and remounts when expanded', async () => {
     const cleanup = vi.fn()
     state.module = { mount: vi.fn(() => cleanup) }
     const wrapper = mountCard()
-    await wrapper.find('.chat-card-strip').trigger('click')
-    await nextTick()
-    await nextTick()
+    await flushPromises()
+
     await wrapper.find('.chat-card-strip').trigger('click')
     expect(cleanup).toHaveBeenCalledTimes(1)
+
+    await wrapper.find('.chat-card-strip').trigger('click')
+    await flushPromises()
+    expect(state.module!.mount).toHaveBeenCalledTimes(2)
   })
 
   it('degrades to the stored text when no app declares the tag', () => {
@@ -119,9 +114,7 @@ describe('CardHost', () => {
   it('degrades to the stored text when the module fails', async () => {
     state.module = null
     const wrapper = mountCard()
-    await wrapper.find('.chat-card-strip').trigger('click')
-    await nextTick()
-    await nextTick()
+    await flushPromises()
     expect(wrapper.find('.card-host-state').text()).toBe('Task #42 created')
   })
 
@@ -135,8 +128,7 @@ describe('CardHost', () => {
   it('hides a card the server already recorded as dismissed', async () => {
     state.decisions = { 'card-1': { cardId: 'card-1', action: 'scheduled-task', phase: 'dismissed' } }
     const wrapper = mountCard()
-    await nextTick()
-    await nextTick()
+    await flushPromises()
     expect(wrapper.find('.chat-card-strip').exists()).toBe(false)
   })
 
@@ -163,9 +155,7 @@ describe('CardHost', () => {
       },
     }
     const wrapper = mountCard()
-    await wrapper.find('.chat-card-strip').trigger('click')
-    await nextTick()
-    await nextTick()
+    await flushPromises()
 
     captured.host.open({ tab: 'tasks', id: 42 })
     expect(wrapper.emitted('task-card-click')?.[0]).toEqual([42])
@@ -187,9 +177,7 @@ describe('CardHost', () => {
     vi.stubGlobal('fetch', fetchMock)
 
     const wrapper = mountCard()
-    await wrapper.find('.chat-card-strip').trigger('click')
-    await nextTick()
-    await nextTick()
+    await flushPromises()
 
     const task = await captured.host.readCard()
     expect(task).toEqual({ id: 42, name: 'Nightly' })

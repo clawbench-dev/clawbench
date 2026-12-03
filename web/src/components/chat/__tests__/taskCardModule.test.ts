@@ -47,12 +47,14 @@ describe('task-card module', () => {
     await Promise.resolve()
     await Promise.resolve()
 
+    expect(root.classList.contains('cb-task-card')).toBe(true)
     expect(root.textContent).toContain('Nightly build')
     expect(root.textContent).toContain('0 1 * * *')
     expect(root.textContent).toContain('Open task')
     expect(root.querySelector('.cb-dot')?.className).toContain('active')
 
     cleanup()
+    expect(root.classList.contains('cb-task-card')).toBe(false)
     expect(root.textContent).toBe('')
     root.remove()
   })
