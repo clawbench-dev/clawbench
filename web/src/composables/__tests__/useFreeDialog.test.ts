@@ -1463,12 +1463,73 @@ describe('useFreeDialog', () => {
     await flush()
     speak('做点事 发送')
     setFreeDialogThinking(false)
-    vi.advanceTimersByTime(600)
+    advance(600)
     await flush()
     expect(onSpeakPendingReply).toHaveBeenCalledTimes(1)
-    vi.advanceTimersByTime(250)
+    advance(250)
     await flush()
     expect(useFreeDialog().phase.value).toBe('listening')
+  })
+
+  it('reads a reply whose turn ended while an older read was still playing', async () => {
+    // The settle window is cancelled the moment auto-speech becomes busy, so
+    // this is the only path that can notice "the turn is over, the old read has
+    // finished, and this turn's reply was never spoken". Without the ask here
+    // the loop reopened the microphone and the reply was skipped silently.
+    const onSpeakPendingReply = vi.fn(() => true)
+    const { startFreeDialog, useFreeDialog, setFreeDialogThinking } = await import('../useFreeDialog')
+    const autoSpeech = (await import('@/composables/useAutoSpeech')).useAutoSpeech()
+    await startFreeDialog({ sessionId: 's1', onSend: vi.fn(), onSpeakPendingReply })
+    await flush()
+    speak('做点事 发送')
+    // An older reply is still being read when this turn ends.
+    autoSpeech.state.value = 'synthesizing'
+    setFreeDialogThinking(false)
+    advance(5000)
+    await flush()
+    expect(onSpeakPendingReply).not.toHaveBeenCalled()
+    expect(useFreeDialog().phase.value).not.toBe('listening')
+    // That read finishes: the new reply must be handed to TTS now.
+    autoSpeech.state.value = 'idle'
+    await flush()
+    await flush()
+    expect(onSpeakPendingReply).toHaveBeenCalledTimes(1)
+    advance(250)
+    await flush()
+    expect(useFreeDialog().phase.value).not.toBe('listening')
+  })
+
+  it('settles a turn whose end never produced a loading edge', async () => {
+    // `loading` can be cleared mid-turn by a history sync and set false again
+    // by the terminal handler — no true→false edge, so `setThinking(false)` is
+    // never called and the loop would sit in 'thinking' forever: no playback,
+    // no microphone. The poll observes the state instead of the edge.
+    const onSpeakPendingReply = vi.fn(() => true)
+    let running = true
+    const { startFreeDialog, useFreeDialog, setFreeDialogThinking } = await import('../useFreeDialog')
+    await startFreeDialog({
+      sessionId: 's1',
+      onSend: vi.fn(),
+      onSpeakPendingReply,
+      isTurnRunning: () => running,
+    })
+    await flush()
+    speak('做点事 发送')
+    setFreeDialogThinking(true)
+    await flush()
+    advance(3000)
+    await flush()
+    // Still running: nothing may be settled or read.
+    expect(onSpeakPendingReply).not.toHaveBeenCalled()
+    expect(useFreeDialog().phase.value).toBe('thinking')
+    // The turn ends, but no terminal edge reaches the loop.
+    running = false
+    // One poll tick observes it, then the usual settle window elapses.
+    advance(1000)
+    advance(600)
+    await flush()
+    expect(onSpeakPendingReply).toHaveBeenCalledTimes(1)
+    expect(useFreeDialog().phase.value).not.toBe('listening')
   })
 
   it('does not ask again once playback has started normally', async () => {

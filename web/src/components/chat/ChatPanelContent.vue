@@ -1451,6 +1451,12 @@ function toggleFreeDialog() {
     // subscription) is still in the history; without this the loop would go
     // back to listening and the user would never hear the answer.
     onSpeakPendingReply: speakReplyIfPending,
+    // The turn-end edge is not guaranteed (`loading` can be cleared by a
+    // mid-turn history sync and set false again by the terminal handler, so no
+    // true→false edge reaches the loop). Let the loop observe the state
+    // instead. A live streaming bubble means the reply is still being
+    // generated, so it counts as running even when `loading` is wrong.
+    isTurnRunning: () => loading.value || messages.value.some((m) => m.role === 'assistant' && m.streaming),
   })
 }
 
