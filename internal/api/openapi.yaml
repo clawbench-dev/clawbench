@@ -1324,7 +1324,8 @@ paths:
         `webdav` 段是 WebDAV 共享（把一个服务端目录挂成网络盘）：`enabled` 是总开关
         （默认 `false`，与其他功能相反）、`root` 是共享目录的绝对路径（空 = 不共享）、
         `username` / `password` 是挂载凭据（明文返回，与 `stt` / `rag` / `mcp` 的密钥一致）、
-        `password_auto` 表示密码由服务端生成、`read_only` 默认 `true`、`hide` 是按路径分量
+        `password_auto` 表示密码由服务端生成、`read_only` 默认 `false`（可写；置 `true`
+        才变成只读）、`hide` 是按路径分量
         匹配的隐藏名单。`enabled` 必须出现在这里：设置页的功能状态行读的是本端点，不是
         `/api/features`。
 

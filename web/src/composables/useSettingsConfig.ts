@@ -685,16 +685,17 @@ const serverDefaults: Record<string, unknown> = {
   'share.allow_download': true,
   'share.link_ttl_days': 0,
   'share.show_project_name': true,
-  // WebDAV share. Mirrors model.ApplyDefaults, which is the one feature whose
-  // defaults are all CLOSED: an install that never wrote this section must not
-  // offer a network drive, and a share that is on is read-only until the user
-  // says otherwise. Without these the status row reads an absent key as off
-  // even after the switch was turned on.
+  // WebDAV share. Mirrors model.ApplyDefaults: an install that never wrote this
+  // section must not offer a network drive (root stays empty, so nothing is
+  // served even when the switch is on). Writes are allowed by default — a
+  // mounted drive that cannot create or rename files reads as broken.
+  // Without these the status row reads an absent key as off even after the
+  // switch was turned on.
   'webdav.enabled': false,
   'webdav.root': '',
   'webdav.username': 'clawbench',
   'webdav.password': '',
-  'webdav.read_only': true,
+  'webdav.read_only': false,
   'webdav.hide': ['.git', 'node_modules', '.env', '.ssh', 'config'],
   // Git history page size — the `git log -N` argument, hardcoded to 30 before
   // this page existed.

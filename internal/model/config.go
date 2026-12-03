@@ -566,10 +566,10 @@ type ShareConfig struct {
 // WebDAVConfig is the WebDAV share: one server-side directory, mounted by an
 // external file manager (Finder, Explorer, a phone app) as a network drive.
 //
-// Every default here is CLOSED, which is the opposite of the other features.
-// A share exposes the server's own filesystem, so an install that never wrote
-// this section must serve nothing at all: Enabled false, Root empty (and an
-// empty Root means "not configured", not "the filesystem root").
+// The one thing that stays CLOSED is what gets served: an install that never
+// wrote this section must serve nothing at all. Empty Root means "not
+// configured", not "the filesystem root", so enabling the feature cannot by
+// itself publish the filesystem.
 type WebDAVConfig struct {
 	// Enabled is the feature switch. Defaults to FALSE — see the note above.
 	Enabled bool `yaml:"enabled"`
@@ -598,8 +598,9 @@ type WebDAVConfig struct {
 	PasswordAuto bool `yaml:"password_auto"`
 
 	// ReadOnly refuses every mutating verb (PUT, DELETE, MKCOL, MOVE, COPY,
-	// PROPPATCH). Defaults to TRUE: mounting a drive should not be one typo
-	// away from deleting the source tree.
+	// PROPPATCH). Defaults to FALSE: a mounted drive that silently refuses to
+	// create or rename files reads as broken, not as a safety default. An
+	// install that wants a read-only share opts in explicitly.
 	ReadOnly bool `yaml:"read_only"`
 
 	// Hide is a list of path-component names never listed and never served at

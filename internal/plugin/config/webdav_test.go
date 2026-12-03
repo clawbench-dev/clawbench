@@ -10,13 +10,14 @@ import (
 )
 
 // 没写过 webdav 段的安装：开关跟着功能编排的「开发」档案默认开，但目录为空、
-// 只读、隐藏清单是内置那份——默认开不等于默认共享（root 空时 handler 直接 403）。
+// 隐藏清单是内置那份——默认开不等于默认共享（root 空时 handler 直接 403）。
+// 写权限默认打开：挂载盘不能新建/改名/删除时，用户会当成功能坏了。
 func TestDefaultWebDAV_EnabledButNotSharing(t *testing.T) {
 	var cfg model.Config
 	defaultWebDAV(&cfg, func(string) bool { return false })
 
 	assert.True(t, cfg.WebDAV.Enabled, "webdav must default to ON, matching the developer profile")
-	assert.True(t, cfg.WebDAV.ReadOnly, "webdav must default to read-only")
+	assert.False(t, cfg.WebDAV.ReadOnly, "webdav must default to writable")
 	assert.Empty(t, cfg.WebDAV.Root, "root must default to empty (unconfigured)")
 	// 用户名有默认值、密码没有：密码是秘密，不该凭空出现在一个还没选目录的
 	// 安装里；它只在开启共享时按需生成（见 TestApplyWebDAV_Generates...）。
@@ -50,6 +51,15 @@ func TestDefaultWebDAV_ExplicitEmptyHideIsHonoured(t *testing.T) {
 	defaultWebDAV(&cfg, func(key string) bool { return present[key] })
 
 	assert.Empty(t, cfg.WebDAV.Hide, "an explicit empty hide list must survive")
+}
+
+// 显式写了 read_only: true 的安装必须保持只读。默认值改成可写之后，这条是
+// 唯一挡住"默认函数把用户的选择翻掉"的守卫。
+func TestDefaultWebDAV_ExplicitReadOnlyIsHonoured(t *testing.T) {
+	cfg := model.Config{WebDAV: model.WebDAVConfig{ReadOnly: true}}
+	defaultWebDAV(&cfg, func(key string) bool { return key == "webdav.read_only" })
+
+	assert.True(t, cfg.WebDAV.ReadOnly, "an explicit read-only share must stay read-only")
 }
 
 func TestApplyWebDAV(t *testing.T) {
