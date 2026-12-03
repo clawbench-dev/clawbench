@@ -19,7 +19,18 @@
 
     <div class="dingtalk-login__desc">{{ t('settings.items.dingtalkLogin.desc') }}</div>
 
-    <div v-if="login" class="dingtalk-login__card">
+    <!-- The QR session lives only in server memory, so a page refresh or a
+         service restart wipes it — the credentials it wrote do not. Hold the
+         card on a spinner until the persisted config has been read; showing
+         "not started" first would read as "my login was lost". -->
+    <div v-if="!statusReady" class="dingtalk-login__card">
+      <div class="dingtalk-login__qr dingtalk-login__qr--empty">
+        <LoadingIndicator size="md" />
+      </div>
+      <div class="dingtalk-login__hint">{{ t('settings.items.dingtalkLogin.loading') }}</div>
+    </div>
+
+    <div v-else-if="login" class="dingtalk-login__card">
       <div class="dingtalk-login__head">
         <span class="dingtalk-login__name">{{ statusLabel }}</span>
         <span v-if="isSuccess" class="dingtalk-login__badge dingtalk-login__badge--ok">
@@ -72,6 +83,30 @@
       </div>
     </div>
 
+    <!-- A connection saved by an earlier scan (or manual save). Derived from
+         the persisted config, so it survives both a page refresh and a server
+         restart — unlike the in-memory QR session above. -->
+    <div v-else-if="savedConnection" class="dingtalk-login__card">
+      <div class="dingtalk-login__head">
+        <span class="dingtalk-login__name">{{ t('settings.items.dingtalkLogin.connected') }}</span>
+        <span class="dingtalk-login__badge dingtalk-login__badge--ok">
+          <Check :size="12" />
+          {{ t('settings.items.dingtalkLogin.connected') }}
+        </span>
+      </div>
+      <div class="dingtalk-login__meta">
+        {{ t('settings.items.dingtalkAppKey') }}: {{ savedConnection.appKey }}
+      </div>
+      <div class="dingtalk-login__hint">{{ t('settings.items.dingtalkLogin.connectedHint') }}</div>
+      <div class="dingtalk-login__actions">
+        <button type="button" class="fbtn" :disabled="busy" @click="startLogin">
+          <LoadingIndicator v-if="busy" size="sm" inline class="dingtalk-login__spin" />
+          <QrCode v-else :size="13" />
+          {{ t('settings.items.dingtalkLogin.rescan') }}
+        </button>
+      </div>
+    </div>
+
     <div v-else class="dingtalk-login__card">
       <div class="dingtalk-login__hint">{{ t('settings.items.dingtalkLogin.notStarted') }}</div>
       <div class="dingtalk-login__actions">
@@ -84,11 +119,14 @@
     </div>
 
     <div v-if="error" class="dingtalk-login__error">{{ error }}</div>
+    <div v-else-if="statusFailed" class="dingtalk-login__error">
+      {{ t('settings.items.dingtalkLogin.statusFailed') }}
+    </div>
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { AlertCircle, Check, ExternalLink, QrCode } from 'lucide-vue-next'
 import QRCode from 'qrcode'
@@ -100,7 +138,7 @@ import '@/assets/modal-footer-btn.css'
 
 const TAG = 'DingTalkLogin'
 const { t } = useI18n()
-const { loadConfig } = useSettingsConfig()
+const { loadConfig, serverConfig } = useSettingsConfig()
 
 const CREATE_ORG_URL = 'https://applink.dingtalk.com/page/createorg'
 
@@ -128,6 +166,20 @@ const login = ref<LoginView | null>(null)
 const qrDataUrl = ref('')
 const busy = ref(false)
 const error = ref('')
+/** False until the persisted config has been read once. */
+const statusReady = ref(false)
+/** The read produced nothing — distinct from "the server says not connected". */
+const statusFailed = ref(false)
+
+/** The slice of GET /api/config that decides whether a connection is saved. */
+interface PersistedDingTalkConfig {
+  push_mode?: string
+  dingtalk?: {
+    enabled?: boolean
+    app_key?: string
+    app_secret?: string
+  }
+}
 
 /** Stops every loop and the in-flight request handling once the panel is gone. */
 let cancelled = false
@@ -141,6 +193,26 @@ let renderedUrl = ''
 const isSuccess = computed(() => login.value?.state === 'success')
 const isFailed = computed(() => login.value?.state === 'failed' || login.value?.state === 'expired')
 const isTerminal = computed(() => isSuccess.value || isFailed.value)
+
+/**
+ * A connection saved by an earlier scan or manual save.
+ *
+ * The QR session only lives in server memory, so a page refresh or a service
+ * restart wipes it. The credentials it produced are written to config.yaml and
+ * reloaded on startup, so they are what the panel must fall back to — showing
+ * "not started" after either event is exactly the bug this guards against.
+ *
+ * Mirrors the server's own start gate (dingtalkPushEnabled): mode, explicit
+ * enable flag, and both credentials.
+ */
+const savedConnection = computed(() => {
+  const cfg = serverConfig.value as PersistedDingTalkConfig
+  if (cfg.push_mode !== 'dingtalk') return null
+  const dt = cfg.dingtalk
+  if (!dt || dt.enabled === false) return null
+  if (!dt.app_key || !dt.app_secret) return null
+  return { appKey: dt.app_key }
+})
 
 const statusLabel = computed(() => {
   const view = login.value
@@ -213,10 +285,18 @@ async function pollLoop(id: string, interval: number) {
     } catch (e) {
       if (cancelled || mine !== loopToken) return
       const code = (e as Error & { status?: number }).status
-      // 404 = the session was reaped or the server restarted. A new scan is the
-      // only way forward; showing an expired card makes that explicit.
+      // 404 = the session was reaped or the server restarted. It does NOT
+      // necessarily mean the scan failed: if the phone approved just before
+      // the restart, the credentials are already on disk and the login
+      // succeeded. Re-read the persisted config before declaring expiry.
       if (code === 404) {
         appLog.w(TAG, 'login session gone', { id, code })
+        await loadConfig()
+        if (cancelled || mine !== loopToken) return
+        if (savedConnection.value) {
+          login.value = null
+          return
+        }
         login.value = {
           login_id: id,
           state: 'expired',
@@ -303,6 +383,18 @@ async function cancelLogin() {
   }
 }
 
+onMounted(async () => {
+  // SettingsPage refreshes /api/config when the tab opens, so only fetch when
+  // nothing has landed yet (cold start or an earlier failed load). Either way
+  // the card stays on the spinner until this settles, so the panel never
+  // flashes "not started" at a user who is in fact connected.
+  if (Object.keys(serverConfig.value).length === 0) {
+    await loadConfig()
+  }
+  statusFailed.value = Object.keys(serverConfig.value).length === 0
+  statusReady.value = true
+})
+
 onBeforeUnmount(() => {
   cancelled = true
   stopLoop()
@@ -381,6 +473,12 @@ onBeforeUnmount(() => {
   min-width: 0;
   font-size: var(--font-size-md);
   font-weight: var(--font-weight-medium);
+}
+.dingtalk-login__meta {
+  color: var(--text-muted);
+  font-size: var(--font-size-sm);
+  font-family: var(--font-mono);
+  overflow-wrap: anywhere;
 }
 .dingtalk-login__badge {
   display: inline-flex;

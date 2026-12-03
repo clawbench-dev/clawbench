@@ -34,8 +34,8 @@ type SetupView struct {
 }
 
 const (
-	registrationQRHost   = "open-dev.dingtalk.com"
-	registrationQRPath   = "/openapp/registration/"
+	registrationQRHost = "open-dev.dingtalk.com"
+	registrationQRPath = "/openapp/registration/"
 	// registrationSource is the DingTalk-side integrator identity sent to
 	// /app/registration/init. It must be a value DingTalk recognizes —
 	// "openClaw" is the official connector default and maps to the channel
