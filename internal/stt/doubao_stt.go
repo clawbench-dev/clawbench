@@ -58,11 +58,6 @@ type DoubaoProvider struct {
 	OutputZHVariant string // "" | traditional | tw | hk
 	EndWindowSize   int    // 流式 VAD 判停静音阈值(ms)，默认 800
 
-	// EnableNonstream turns on the engine's second pass: when its VAD closes a
-	// sentence, that sentence's audio is re-recognized by the non-streaming
-	// model. It is what recovers the last characters of the final sentence —
-	// the streaming revision is still one token behind when the user stops.
-	EnableNonstream bool
 }
 
 // NewDoubaoProvider creates a Doubao STT provider.
@@ -75,10 +70,6 @@ func NewDoubaoProvider(apiKey, resourceID string) *DoubaoProvider {
 		EnableITN:     true,
 		EnablePunc:    true,
 		EndWindowSize: 800,
-		// On by default: without the second pass the final sentence is whatever
-		// the streaming revision last said, and that revision is what comes up
-		// one or two characters short.
-		EnableNonstream: true,
 	}
 }
 
