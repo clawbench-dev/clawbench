@@ -337,8 +337,8 @@ paths:
       tags: [Cards]
       summary: 记录用户对一张卡片的动作
       description: >
-        目前只支持 `verb: "dismiss"`。决定按会话保存，下一次模型请求会带上一条
-        卡片状态回执；同一张卡只保留最新一条。
+        支持 `dismiss`、`complete`、`reopen`。决定按会话保存，下一次模型请求会
+        带上一条卡片状态回执；同一张卡只保留最新一条。
       operationId: cardsAct
       requestBody:
         required: true
@@ -346,7 +346,7 @@ paths:
           application/json:
             schema:
               type: object
-              required: [sessionId, cardId, action, verb]
+              required: [sessionId, cardId, action]
               properties:
                 sessionId:
                   type: string
@@ -358,6 +358,8 @@ paths:
                   type: string
                 verb:
                   type: string
+                  description: 省略时按 `dismiss` 处理（卡片右上角的忽略按钮不带 verb）。
+                  enum: [dismiss, complete, reopen]
                 payload:
                   type: object
       responses:

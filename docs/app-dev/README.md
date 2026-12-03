@@ -31,6 +31,7 @@
 
 - [`examples/demo-app`](../../examples/demo-app)：带后台，Go 写的，演示全部能力
 - [`examples/demo-app-lite`](../../examples/demo-app-lite)：只有页面，演示平台代发
+- [`internal/apphost/builtin/todo-app`](../../internal/apphost/builtin/todo-app)：带后台 + 左栏页面 + 聊天卡片 + 互动的完整样例
 
 两个示例都用 SDK 写成：后端用 Go SDK，页面用前端 SDK。想看清每一步实际发了什么，SDK 源码和平台规格里都有。
 

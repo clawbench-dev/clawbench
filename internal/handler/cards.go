@@ -10,9 +10,9 @@ const errSessionNotFound = "session not found"
 
 // ServeCardAct records what the user did to a card.
 //
-// Only "dismiss" exists today: the frame offers one universal action, and a
-// kind that needs more registers it later. The decision is stored per session
-// and reported to the model on its next request.
+// The frame always offers "dismiss"; a card module may also record "complete"
+// or "reopen" after it changes its own record. The decision is stored per
+// session and reported to the model on its next request.
 func ServeCardAct(w http.ResponseWriter, r *http.Request) {
 	if !requireMethod(w, r, http.MethodPost) {
 		return
@@ -32,7 +32,19 @@ func ServeCardAct(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{strReqError: "sessionId, cardId and action are required"})
 		return
 	}
-	if body.Verb != "dismiss" {
+	verb := body.Verb
+	if verb == "" {
+		// The frame's dismiss button posts no verb. Reading that as "unknown
+		// verb" would make the universal action fail while logging a wrong
+		// reason; an omitted verb has always meant dismiss.
+		verb = "dismiss"
+	}
+	phase, ok := map[string]string{
+		"dismiss":  "dismissed",
+		"complete": "completed",
+		"reopen":   "reopened",
+	}[verb]
+	if !ok {
 		writeJSON(w, http.StatusBadRequest, map[string]string{strReqError: "unsupported card verb"})
 		return
 	}
@@ -51,12 +63,12 @@ func ServeCardAct(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := service.RecordCardDecision(
-		body.SessionID, body.CardID, body.Action, body.Title, "dismissed", body.Payload,
+		body.SessionID, body.CardID, body.Action, body.Title, phase, body.Payload,
 	); err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{strReqError: "cannot record card decision"})
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, speechTypePhase: "dismissed"})
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, speechTypePhase: phase})
 }
 
 // ServeCardDecisions returns every recorded card decision of a session, so a

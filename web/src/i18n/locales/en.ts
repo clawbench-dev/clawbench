@@ -1102,6 +1102,7 @@ export default {
       chatsearchDesc: 'Search chat history',
       kbsearchDesc: 'Search the knowledge base',
       taskDesc: 'Manage tasks',
+      todoDesc: 'Create / view todos and render them as chat cards',
       usageDesc: 'View token usage',
       userGuideDesc: 'Look up the ClawBench user manual',
       agentDesc: 'Create / manage agents and verify them with an integration test',

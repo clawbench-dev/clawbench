@@ -144,6 +144,44 @@ describe('CardHost', () => {
     expect(wrapper.find('.card-host-chevron').exists()).toBe(true)
   })
 
+  it('reads a hosted card through its readPath', async () => {
+    state.spec = {
+      tag: 'scheduled-task', app: 'todo-app', kind: 'hosted',
+      readPath: '/api/todos/{{id}}', entry: 'card.js',
+    }
+    let captured: any
+    state.module = {
+      mount: (_el, ctx) => { captured = ctx; return undefined },
+    }
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      text: () => Promise.resolve('{"id":42,"title":"Buy milk"}'),
+    })
+    vi.stubGlobal('fetch', fetchMock)
+    mountCard()
+    await flushPromises()
+
+    const todo = await captured.host.readCard()
+    expect(todo).toEqual({ id: 42, title: 'Buy milk' })
+    expect(fetchMock).toHaveBeenCalledWith(
+      '/api/apps/todo-app/api/todos/42',
+      expect.objectContaining({ method: 'GET', credentials: 'same-origin' }),
+    )
+  })
+
+  it('opens an app from a card', async () => {
+    let captured: any
+    state.module = {
+      mount: (_el, ctx) => { captured = ctx; return undefined },
+    }
+    const wrapper = mountCard()
+    await flushPromises()
+
+    captured.host.open({ app: 'todo-app' })
+    expect(wrapper.emitted('open-app')?.[0]).toEqual(['todo-app'])
+  })
+
   it('turns the host open action into task-card-click', async () => {
     let captured: any
     state.module = {

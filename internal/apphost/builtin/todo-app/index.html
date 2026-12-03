@@ -1,0 +1,245 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>待办 · Todo</title>
+<style>
+  :root {
+    color-scheme: light;
+    --bg: #f6f7f9;
+    --surface: #ffffff;
+    --surface-2: #f2f4f7;
+    --text: #1f2328;
+    --muted: #6b7280;
+    --border: #e3e6ea;
+    --accent: #2563eb;
+    --accent-soft: #eff4ff;
+    --ok: #16a34a;
+    --danger: #dc2626;
+    --shadow: 0 1px 2px rgba(16, 24, 40, .04), 0 10px 28px rgba(16, 24, 40, .06);
+  }
+  html[data-theme="dark"] {
+    color-scheme: dark;
+    --bg: #0f1216;
+    --surface: #171b21;
+    --surface-2: #1e242c;
+    --text: #e6e9ee;
+    --muted: #9aa4b2;
+    --border: #2a323c;
+    --accent: #7aa2ff;
+    --accent-soft: #1b2740;
+    --ok: #4ade80;
+    --danger: #ff8a8a;
+    --shadow: 0 1px 2px rgba(0,0,0,.35), 0 12px 32px rgba(0,0,0,.3);
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 24px 18px 40px;
+    background: var(--bg); color: var(--text);
+    font: 14px/1.55 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  }
+  .app { max-width: 760px; margin: 0 auto; display: flex; flex-direction: column; gap: 14px; }
+  header { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+  h1 { margin: 0; font-size: 20px; letter-spacing: -.3px; }
+  .sub { margin: 3px 0 0; color: var(--muted); font-size: 12.5px; }
+  .status { color: var(--muted); font-size: 12px; display: flex; align-items: center; gap: 6px; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--ok); }
+  .dot.busy { background: var(--accent); }
+  .dot.error { background: var(--danger); }
+  .panel { background: var(--surface); border: 1px solid var(--border); border-radius: 14px; box-shadow: var(--shadow); padding: 14px; }
+  form { display: flex; gap: 8px; }
+  input[type="text"] {
+    flex: 1; min-width: 0; font: inherit; color: inherit;
+    background: var(--surface-2); border: 1px solid var(--border); border-radius: 9px;
+    padding: 9px 11px; outline: none;
+  }
+  input[type="text"]:focus { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in oklab, var(--accent) 18%, transparent); }
+  button {
+    font: inherit; font-size: 12.5px; padding: 7px 12px; border-radius: 8px;
+    border: 1px solid var(--border); background: var(--surface); color: var(--text); cursor: pointer;
+  }
+  button:hover:not(:disabled) { background: var(--surface-2); }
+  button:disabled { opacity: .5; cursor: default; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button.ghost { background: transparent; }
+  button.danger { color: var(--danger); }
+  .list { list-style: none; margin: 12px 0 0; padding: 0; display: flex; flex-direction: column; gap: 7px; }
+  .item { display: flex; align-items: center; gap: 10px; padding: 10px 11px; background: var(--surface-2); border: 1px solid var(--border); border-radius: 10px; }
+  .item.done .title { color: var(--muted); text-decoration: line-through; }
+  .check { width: 18px; height: 18px; border-radius: 50%; border: 1.5px solid var(--border); background: var(--surface); flex: none; cursor: pointer; }
+  .item.done .check { background: var(--ok); border-color: var(--ok); }
+  .title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .meta { color: var(--muted); font-size: 11.5px; flex: none; }
+  .empty { padding: 22px 10px; text-align: center; color: var(--muted); font-size: 13px; }
+  .tools { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
+  .hint { min-height: 18px; margin-top: 8px; color: var(--muted); font-size: 11.5px; }
+  .hint.error { color: var(--danger); }
+  .foot { color: var(--muted); font-size: 11.5px; padding: 0 4px; }
+</style>
+</head>
+<body>
+<div class="app">
+  <header>
+    <div>
+      <h1>待办</h1>
+      <p class="sub">带后台、左栏入口、聊天卡片和互动</p>
+    </div>
+    <div class="status"><span class="dot" id="dot"></span><span id="status">启动中</span></div>
+  </header>
+
+  <section class="panel">
+    <form id="form">
+      <input id="title" type="text" maxlength="200" placeholder="写一件要做的事，回车添加" autocomplete="off">
+      <button class="primary" type="submit">添加</button>
+    </form>
+    <ul class="list" id="list"></ul>
+    <div class="empty" id="empty" hidden>还没有待办。</div>
+    <div class="tools">
+      <button class="ghost" id="notify">发通知</button>
+      <button class="ghost" id="inject">放到聊天框</button>
+      <button class="ghost" id="refresh">刷新</button>
+    </div>
+    <div class="hint" id="hint"></div>
+  </section>
+
+  <p class="foot">页面、卡片和后端共用同一份数据。在聊天里用 <code>/cb-todo</code> 也能创建待办。</p>
+</div>
+<script src="/clawbench-app-client.js"></script>
+<script>
+  const $ = (id) => document.getElementById(id)
+  const state = { todos: [], busy: false }
+
+  function setStatus(text, kind) {
+    $('status').textContent = text
+    $('dot').className = 'dot' + (kind ? ' ' + kind : '')
+  }
+  function setHint(text, isError) {
+    $('hint').textContent = text || ''
+    $('hint').className = 'hint' + (isError ? ' error' : '')
+  }
+  function fmt(iso) {
+    if (!iso) return ''
+    const d = new Date(iso)
+    if (isNaN(d.getTime())) return ''
+    return d.toLocaleString()
+  }
+  function render() {
+    const list = $('list')
+    list.textContent = ''
+    $('empty').hidden = state.todos.length > 0
+    for (const todo of state.todos) {
+      const li = document.createElement('li')
+      li.className = 'item' + (todo.done ? ' done' : '')
+
+      const check = document.createElement('button')
+      check.className = 'check'
+      check.type = 'button'
+      check.title = todo.done ? '标记为未完成' : '标记为完成'
+      check.setAttribute('aria-label', check.title)
+      check.onclick = () => toggle(todo.id)
+
+      const title = document.createElement('span')
+      title.className = 'title'
+      title.textContent = todo.title
+
+      const meta = document.createElement('span')
+      meta.className = 'meta'
+      meta.textContent = todo.done ? '已完成' : fmt(todo.createdAt)
+
+      const del = document.createElement('button')
+      del.className = 'danger'
+      del.type = 'button'
+      del.textContent = '删除'
+      del.onclick = () => remove(todo.id)
+
+      li.append(check, title, meta, del)
+      list.appendChild(li)
+    }
+  }
+
+  async function load() {
+    try {
+      setStatus('同步中', 'busy')
+      const data = await window.clawbench.request('GET', 'api/todos')
+      state.todos = data.todos || []
+      render()
+      setStatus('已同步')
+    } catch (err) {
+      setStatus('读取失败', 'error')
+      setHint(String(err && err.message ? err.message : err), true)
+    }
+  }
+
+  async function create(title) {
+    try {
+      setStatus('保存中', 'busy')
+      await window.clawbench.request('POST', 'api/todos', { title })
+      $('title').value = ''
+      setHint('')
+      await load()
+    } catch (err) {
+      setStatus('保存失败', 'error')
+      setHint(String(err && err.message ? err.message : err), true)
+    }
+  }
+
+  async function toggle(id) {
+    try {
+      await window.clawbench.request('POST', 'api/todos/' + id + '/toggle')
+      await load()
+    } catch (err) {
+      setHint(String(err && err.message ? err.message : err), true)
+    }
+  }
+
+  async function remove(id) {
+    try {
+      await window.clawbench.request('DELETE', 'api/todos/' + id)
+      await load()
+    } catch (err) {
+      setHint(String(err && err.message ? err.message : err), true)
+    }
+  }
+
+  async function notify() {
+    try {
+      await window.clawbench.request('POST', 'api/notify')
+      setHint('已发到通知中心。')
+    } catch (err) {
+      setHint(String(err && err.message ? err.message : err), true)
+    }
+  }
+
+  async function inject() {
+    try {
+      const res = await window.clawbench.request('POST', 'api/chat/inject')
+      // The platform does not push the text into the chat box for a hosted app:
+      // the page hands it over itself (same message the SDK uses), so the text
+      // is visible in the input right away.
+      if (res && res.text) {
+        window.parent.postMessage({ __clawbenchHostApp: 'injectChat', text: res.text, files: [] }, '*')
+      }
+      setHint('已放进聊天输入框。')
+    } catch (err) {
+      setHint(String(err && err.message ? err.message : err), true)
+    }
+  }
+
+  window.clawbench.onContext((ctx) => {
+    document.documentElement.dataset.theme = ctx.themeBase
+    document.documentElement.style.colorScheme = ctx.themeBase
+  })
+
+  $('form').onsubmit = (e) => {
+    e.preventDefault()
+    const title = $('title').value.trim()
+    if (title) create(title)
+  }
+  $('notify').onclick = notify
+  $('inject').onclick = inject
+  $('refresh').onclick = load
+  load()
+</script>
+</body>
+</html>

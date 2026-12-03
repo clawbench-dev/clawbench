@@ -1105,6 +1105,7 @@ export default {
       chatsearchDesc: '搜索聊天历史',
       kbsearchDesc: '搜索知识库',
       taskDesc: '管理任务',
+      todoDesc: '创建 / 查看待办，并在聊天里生成卡片',
       usageDesc: '查看 token 用量',
       userGuideDesc: '查阅 ClawBench 用户手册',
       agentDesc: '创建 / 管理智能体，并跑集成测试验证',

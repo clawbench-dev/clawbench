@@ -1,0 +1,20 @@
+{
+  "id": "todo-app",
+  "name": "待办",
+  "kind": "hosted",
+  "description": "带后台、左栏页面、聊天卡片和互动的完整样例",
+  "icon": "icon.svg",
+  "command": ["go", "run", "main.go"],
+  "healthPath": "/healthz",
+  "capabilities": ["app.self", "notify.write", "chat.inject"],
+  "card": {
+    "tag": "todo",
+    "title": "待办",
+    "fallback": "待办 #{{id}}",
+    "attributes": [{ "name": "id", "required": true, "type": "number" }],
+    "entry": "card.js",
+    "readPath": "/api/todos/{{id}}",
+    "prompt": "After creating a todo, you MUST include in your reply: <todo id=\"todo-id\" />",
+    "promptScope": "command:cb-todo"
+  }
+}

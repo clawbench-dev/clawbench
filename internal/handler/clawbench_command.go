@@ -21,6 +21,7 @@ import (
 const (
 	ClawbenchCmdChatSearch = "/cb-chatsearch"
 	ClawbenchCmdTask       = "/cb-task"
+	ClawbenchCmdTodo       = "/cb-todo"
 	ClawbenchCmdUsage      = "/cb-usage"
 	ClawbenchCmdUserGuide  = "/cb-user-guide"
 	ClawbenchCmdAgent      = "/cb-agent"
@@ -118,6 +119,35 @@ Rules:
 - Cron expressions are 5-field and interpreted in the server's local timezone. There is no validation endpoint: an invalid expression is rejected by the create call itself (HTTP 400). Treat that response as the validation result rather than claiming the expression was checked beforehand.
 - Never create extremely high frequency tasks (e.g. * * * * *) without user confirmation
 - Use the user's language for task names and prompts
+`
+
+// todoInjectTemplate is the on-demand instruction template injected when the
+// user sends a message starting with "/cb-todo ".
+//
+// The todo app is a hosted app, so the AI calls it through the app proxy with
+// the same project cookie it uses for the platform APIs. The card prompt comes
+// from the app manifest, so the tag and the API stay in one place.
+const todoInjectTemplate = `[You have access to the user's todo app for this request. Use the Bash tool to call the local ClawBench HTTP API with curl.]
+
+Base URL: {{BASE_URL}}
+Auth: send the header "{{AI_TOKEN_HEADER}}: {{AI_TOKEN}}" and the cookie "{{PROJECT_COOKIE}}={{PROJECT_PATH}}" on every request.
+
+The todo app is a hosted app. If a call returns 409, it is not running yet: call "POST /api/apps/todo-app/start", wait a moment, and retry once.
+
+Endpoints:
+- Create: "POST /api/apps/todo-app/api/todos" with body {"title":"..."}; the response is the created todo and its "id".
+- List: "GET /api/apps/todo-app/api/todos".
+- Get one: "GET /api/apps/todo-app/api/todos/{id}".
+- Toggle done: "POST /api/apps/todo-app/api/todos/{id}/toggle".
+- Delete: "DELETE /api/apps/todo-app/api/todos/{id}".
+
+{{CARD_PROMPTS}}
+
+Rules:
+- To create a todo, call the create endpoint and use the id it returns; never invent an id.
+- After creating a todo, you MUST include the card tag above in your reply so the user sees the card.
+- Use the user's language for todo titles.
+- If the app is not installed (404), say so plainly instead of guessing.
 `
 
 // agentInjectTemplate is the on-demand instruction template injected when
@@ -302,7 +332,8 @@ func IsClawbenchCommand(rawMsg string) bool {
 		matchClawbenchCommand(rawMsg, ClawbenchCmdUserGuide) ||
 		matchClawbenchCommand(rawMsg, ClawbenchCmdAgent) ||
 		matchClawbenchCommand(rawMsg, ClawbenchCmdMCP) ||
-		matchClawbenchCommand(rawMsg, ClawbenchCmdKBSearch)
+		matchClawbenchCommand(rawMsg, ClawbenchCmdKBSearch) ||
+		matchClawbenchCommand(rawMsg, ClawbenchCmdTodo)
 }
 
 // clawbenchNow is the current time in the form the AI needs for RFC3339 query
@@ -339,6 +370,17 @@ func clawbenchBaseURL() string {
 // calls it, so a new command gets its validation wired in by adding a case
 // rather than another if-branch at the call site.
 func clawbenchCommandPrecheck(w http.ResponseWriter, r *http.Request, rawMsg string) bool {
+	if matchClawbenchCommand(rawMsg, ClawbenchCmdTodo) {
+		if appHost == nil || appHost.Registry == nil {
+			writeJSON(w, http.StatusServiceUnavailable, map[string]string{strReqError: "app hosting is not available"})
+			return false
+		}
+		if _, ok := appHost.Registry.Get("todo-app"); !ok {
+			writeJSON(w, http.StatusServiceUnavailable, map[string]string{strReqError: "todo app is not installed"})
+			return false
+		}
+		return true
+	}
 	// The manual is extracted to disk at startup; an empty directory means that
 	// step failed (or has not run). Injecting the template anyway would point
 	// the AI at files that do not exist, so refuse with a clear error instead.
@@ -403,6 +445,8 @@ func processClawbenchCommand(rawMsg, projectPath, sessionID string) (string, err
 		return renderChatSearchTemplate(projectPath, sessionID)
 	case matchClawbenchCommand(rawMsg, ClawbenchCmdTask):
 		return renderTaskTemplate(projectPath)
+	case matchClawbenchCommand(rawMsg, ClawbenchCmdTodo):
+		return renderTodoTemplate(projectPath)
 	case matchClawbenchCommand(rawMsg, ClawbenchCmdUsage):
 		return renderUsageTemplate(projectPath)
 	case matchClawbenchCommand(rawMsg, ClawbenchCmdUserGuide):
@@ -488,6 +532,14 @@ func renderTaskTemplate(projectPath string) (string, error) {
 	}
 	tmpl := strings.ReplaceAll(taskInjectTemplate, "{{CARD_PROMPTS}}", cardkit.PromptsFor("command:cb-task"))
 	tmpl = strings.ReplaceAll(tmpl, "{{ENDPOINTS}}", endpoints)
+	tmpl = strings.ReplaceAll(tmpl, "{{BASE_URL}}", clawbenchBaseURL())
+	tmpl = strings.ReplaceAll(tmpl, "{{PROJECT_COOKIE}}", clawbenchProjectCookie())
+	tmpl = strings.ReplaceAll(tmpl, "{{PROJECT_PATH}}", projectPath)
+	return applyAuthPlaceholders(tmpl), nil
+}
+
+func renderTodoTemplate(projectPath string) (string, error) {
+	tmpl := strings.ReplaceAll(todoInjectTemplate, "{{CARD_PROMPTS}}", cardkit.PromptsFor("command:cb-todo"))
 	tmpl = strings.ReplaceAll(tmpl, "{{BASE_URL}}", clawbenchBaseURL())
 	tmpl = strings.ReplaceAll(tmpl, "{{PROJECT_COOKIE}}", clawbenchProjectCookie())
 	tmpl = strings.ReplaceAll(tmpl, "{{PROJECT_PATH}}", projectPath)

@@ -136,6 +136,31 @@ func TestServeAppUI_ServesFrontendEntry(t *testing.T) {
 	}
 }
 
+func TestServeAppUI_HostedServesCardModuleOnly(t *testing.T) {
+	_, reg := setupAppHost(t)
+	putApp(t, reg, "hosted", `{"id":"hosted","name":"H","kind":"hosted","command":["true"]}`)
+	dir := reg.Dir("hosted")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "card.js"), []byte("export function mount(){}\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	w := httptest.NewRecorder()
+	ServeAppUI(w, httptest.NewRequest(http.MethodGet, "/api/apps/hosted/ui/card.js", http.NoBody))
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "export function mount") {
+		t.Fatalf("status %d, body %q", w.Code, w.Body.String())
+	}
+
+	// The page belongs to the app's own backend, not this endpoint.
+	w = httptest.NewRecorder()
+	ServeAppUI(w, httptest.NewRequest(http.MethodGet, "/api/apps/hosted/ui/index.html", http.NoBody))
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("status %d, want 400 for a hosted page", w.Code)
+	}
+}
+
 func TestServeAppUI_RejectsHostedAndEscaping(t *testing.T) {
 	_, reg := setupAppHost(t)
 	putApp(t, reg, "hosted", `{"id":"hosted","name":"H","kind":"hosted","command":["true"]}`)

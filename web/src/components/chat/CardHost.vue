@@ -246,6 +246,28 @@ async function requestApp(method: string, path: string, body?: unknown): Promise
   return parsed
 }
 
+async function invokeApp(capability: string, payload?: unknown): Promise<unknown> {
+  const s = spec.value
+  if (!s) throw new Error('card app is not installed')
+  if (s.kind === 'hosted') throw new Error('hosted apps call their backend with request()')
+  const resp = await fetch(`/api/apps/${encodeURIComponent(s.app)}/invoke`, {
+    method: 'POST',
+    credentials: 'same-origin',
+    headers: { 'Content-Type': 'application/json', 'X-Locale': locale.value },
+    body: JSON.stringify({ capability, payload: payload || {} }),
+  })
+  const text = await resp.text()
+  let parsed: unknown = text
+  try { parsed = JSON.parse(text) } catch { /* keep text */ }
+  if (!resp.ok) {
+    const err = new Error(`HTTP ${resp.status}`) as Error & { status?: number; body?: unknown }
+    err.status = resp.status
+    err.body = parsed
+    throw err
+  }
+  return parsed
+}
+
 async function readCard(): Promise<unknown> {
   const s = spec.value
   if (!s) throw new Error('card app is not installed')
@@ -261,32 +283,6 @@ async function readCard(): Promise<unknown> {
       capability: 'card.read',
       payload: { card: action.value, id: String(id) },
     }),
-  })
-  const text = await resp.text()
-  let body: unknown = text
-  try {
-    body = JSON.parse(text)
-  } catch {
-    // Non-JSON error bodies are reported as-is.
-  }
-  if (!resp.ok) {
-    const err = new Error(`HTTP ${resp.status}`) as Error & { status?: number; body?: unknown }
-    err.status = resp.status
-    err.body = body
-    throw err
-  }
-  return body
-}
-
-async function invokeApp(capability: string, payload?: unknown): Promise<unknown> {
-  const s = spec.value
-  if (!s) throw new Error('card app is not installed')
-  if (s.kind === 'hosted') throw new Error('hosted apps call their backend with request()')
-  const resp = await fetch(`/api/apps/${encodeURIComponent(s.app)}/invoke`, {
-    method: 'POST',
-    credentials: 'same-origin',
-    headers: { 'Content-Type': 'application/json', 'X-Locale': locale.value },
-    body: JSON.stringify({ capability, payload: payload || {} }),
   })
   const text = await resp.text()
   let body: unknown = text
