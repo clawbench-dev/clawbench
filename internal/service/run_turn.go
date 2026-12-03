@@ -497,6 +497,13 @@ func (at *activeTurn) runTurnFinalize() TurnResult {
 		ClearForkContext(at.spec.SessionID)
 	}
 
+	// Explicit task-result delivery. <clawbench-deliver-result> is parsed from
+	// this turn's final answer, its wrapper is stripped from the answer, and
+	// text/files are sent only to the one DingTalk chat bound to this session.
+	// Scheduled-task turns reach this same finalize via settleTaskAttempt, so
+	// they deliver on demand without a separate code path.
+	at.runResult.Blocks = deliverTurnResult(at.spec, at.runResult.Blocks, at.msgID, result.CancelReason, result.Err)
+
 	return result
 }
 

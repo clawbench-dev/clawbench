@@ -539,3 +539,139 @@ func TestConvertAskQuestionBlocks_MarkdownFormat(t *testing.T) {
 		t.Fatalf("unexpected options: %+v", opts)
 	}
 }
+
+// --- task-result delivery tag ---
+
+func TestExtractDeliverResult_TextOnly(t *testing.T) {
+	blocks := []model.ContentBlock{
+		{Type: "text", Text: `<clawbench-deliver-result>
+Quarterly report is ready.
+</clawbench-deliver-result>`},
+	}
+	reqs, cleaned := ExtractDeliverResult(blocks)
+	if len(reqs) != 1 {
+		t.Fatalf("expected 1 request, got %d", len(reqs))
+	}
+	if reqs[0].Text != "Quarterly report is ready." || len(reqs[0].Files) != 0 {
+		t.Fatalf("unexpected request: %+v", reqs[0])
+	}
+	if len(cleaned) != 1 || strings.Contains(cleaned[0].Text, DeliverResultTagOpen) {
+		t.Fatalf("wrapper must be stripped from the visible answer, got %q", cleaned[0].Text)
+	}
+	if cleaned[0].Text != "Quarterly report is ready." {
+		t.Fatalf("inner text must survive the strip, got %q", cleaned[0].Text)
+	}
+	// Defensive copy: the caller's block is unchanged.
+	if !strings.Contains(blocks[0].Text, DeliverResultTagOpen) {
+		t.Fatal("ExtractDeliverResult mutated the caller's slice")
+	}
+}
+
+func TestExtractDeliverResult_Files(t *testing.T) {
+	blocks := []model.ContentBlock{
+		{Type: "text", Text: `<clawbench-deliver-result files="/tmp/a.png, /tmp/b.pdf">
+See attachments.
+</clawbench-deliver-result>`},
+	}
+	reqs, _ := ExtractDeliverResult(blocks)
+	if len(reqs) != 1 {
+		t.Fatalf("expected 1 request, got %d", len(reqs))
+	}
+	if len(reqs[0].Files) != 2 || reqs[0].Files[0] != "/tmp/a.png" || reqs[0].Files[1] != "/tmp/b.pdf" {
+		t.Fatalf("unexpected files: %+v", reqs[0].Files)
+	}
+	if reqs[0].Text != "See attachments." {
+		t.Fatalf("unexpected text: %q", reqs[0].Text)
+	}
+}
+
+func TestExtractDeliverResult_MultipleTagsAndSurroundingText(t *testing.T) {
+	blocks := []model.ContentBlock{
+		{Type: "text", Text: `before
+<clawbench-deliver-result>one</clawbench-deliver-result>
+middle
+<clawbench-deliver-result files="/tmp/x.png">two</clawbench-deliver-result>
+after`},
+	}
+	reqs, cleaned := ExtractDeliverResult(blocks)
+	if len(reqs) != 2 || reqs[0].Text != "one" || reqs[1].Text != "two" {
+		t.Fatalf("expected two requests in order, got %+v", reqs)
+	}
+	got := cleaned[0].Text
+	for _, unwanted := range []string{DeliverResultTagOpen, DeliverResultTagClose} {
+		if strings.Contains(got, unwanted) {
+			t.Errorf("wrapper leaked into answer: %q", got)
+		}
+	}
+	for _, wanted := range []string{"before", "one", "middle", "two", "after"} {
+		if !strings.Contains(got, wanted) {
+			t.Errorf("answer lost %q: %q", wanted, got)
+		}
+	}
+}
+
+func TestExtractDeliverResult_MalformedTagLeftVerbatim(t *testing.T) {
+	blocks := []model.ContentBlock{
+		{Type: "text", Text: `<clawbench-deliver-result>unclosed`},
+	}
+	reqs, cleaned := ExtractDeliverResult(blocks)
+	if len(reqs) != 0 {
+		t.Fatalf("malformed tag must not produce a request, got %+v", reqs)
+	}
+	if cleaned[0].Text != blocks[0].Text {
+		t.Fatalf("malformed tag text must be preserved, got %q", cleaned[0].Text)
+	}
+}
+
+func TestExtractDeliverResult_IgnoresNonTextBlocks(t *testing.T) {
+	blocks := []model.ContentBlock{
+		{Type: "thinking", Text: `<clawbench-deliver-result>not a delivery</clawbench-deliver-result>`},
+		{Type: "tool_use", Name: "Read", ID: "1"},
+	}
+	reqs, _ := ExtractDeliverResult(blocks)
+	if len(reqs) != 0 {
+		t.Fatalf("non-text blocks must not trigger delivery, got %+v", reqs)
+	}
+}
+
+func TestConvertAskQuestionBlocks_PreservesDeliveryTagForHook(t *testing.T) {
+	blocks := []model.ContentBlock{
+		{Type: "text", Text: `<clawbench-ask-question>
+**Choice**
+Which one?
+- A — First
+</clawbench-ask-question>
+<clawbench-deliver-result files="/tmp/a.png">Result body</clawbench-deliver-result>`},
+	}
+	result := ConvertAskQuestionBlocks(blocks)
+	// The ask tag becomes a card; the delivery tag must survive to the
+	// run_turn hook, which parses it AND strips it from the persisted answer.
+	foundAsk, foundDelivery := false, false
+	for _, b := range result {
+		if b.Type == "tool_use" && b.Name == "AskUserQuestion" {
+			foundAsk = true
+		}
+		if strings.Contains(b.Text, DeliverResultTagOpen) {
+			foundDelivery = true
+		}
+	}
+	if !foundAsk || !foundDelivery {
+		t.Fatalf("ask card and delivery tag must coexist, got %+v", result)
+	}
+	reqs, _ := ExtractDeliverResult(result)
+	if len(reqs) != 1 || reqs[0].Text != "Result body" || len(reqs[0].Files) != 1 {
+		t.Fatalf("delivery request must remain parseable, got %+v", reqs)
+	}
+}
+
+func TestContainsDeliverResult(t *testing.T) {
+	if !ContainsDeliverResult([]model.ContentBlock{{Type: "text", Text: `<clawbench-deliver-result>x</clawbench-deliver-result>`}}) {
+		t.Fatal("expected true for a well-formed tag")
+	}
+	if ContainsDeliverResult([]model.ContentBlock{{Type: "text", Text: `<clawbench-deliver-result>unclosed`}}) {
+		t.Fatal("expected false for a malformed tag")
+	}
+	if ContainsDeliverResult([]model.ContentBlock{{Type: "thinking", Text: `<clawbench-deliver-result>x</clawbench-deliver-result>`}}) {
+		t.Fatal("expected false for a thinking block")
+	}
+}
