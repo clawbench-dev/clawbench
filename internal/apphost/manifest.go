@@ -131,8 +131,8 @@ type Card struct {
 	PromptScope string `json:"promptScope"`
 	// DataSource 非空表示卡片只带 id，数据由平台按这个来源读取。
 	DataSource string `json:"dataSource,omitempty"`
-	// DefaultHeight 是应用报高度之前预留的高度（CSS 像素）。
-	DefaultHeight int `json:"defaultHeight,omitempty"`
+	// Entry 是卡片模块，相对应用目录，默认 "card.js"。
+	Entry string `json:"entry,omitempty"`
 }
 
 // CardAttribute 声明一个标签属性。
@@ -246,15 +246,15 @@ func (m *Manifest) CardSpec() (cardkit.Spec, bool) {
 		attrs = append(attrs, cardkit.Attr{Name: a.Name, Required: a.Required, Type: typ})
 	}
 	return cardkit.Spec{
-		Tag:           m.Card.Tag,
-		App:           m.ID,
-		Title:         m.Card.Title,
-		Fallback:      m.Card.Fallback,
-		Attributes:    attrs,
-		DataSource:    m.Card.DataSource,
-		DefaultHeight: m.Card.DefaultHeight,
-		Prompt:        m.Card.Prompt,
-		PromptScope:   m.Card.PromptScope,
+		Tag:         m.Card.Tag,
+		App:         m.ID,
+		Title:       m.Card.Title,
+		Fallback:    m.Card.Fallback,
+		Attributes:  attrs,
+		DataSource:  m.Card.DataSource,
+		Entry:       m.Card.Entry,
+		Prompt:      m.Card.Prompt,
+		PromptScope: m.Card.PromptScope,
 	}, true
 }
 

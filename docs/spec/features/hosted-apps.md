@@ -203,9 +203,9 @@ event: error   data: {"error":"...","status":504}
 
 `_ask` / `_notify` / `_chat/inject` 之前没有校验清单能力位，与“白名单”的承诺不符。现在**凭令牌调用**时必须声明对应能力（浏览器登录态请求保持原状）；`examples/demo-app` 的清单已补上 `ai.ask` / `notify.write`。
 
-## 卡片：应用的一种挂载形态（2026-12-03）
+## 卡片：同页模块（2026-12-03）
 
-聊天里的卡片（定时任务这类）不再由前端写死组件，而是**由应用清单声明、由应用页面渲染**。平台只负责“哪张卡、什么数据、能做什么”，界面归应用。
+聊天里的卡片（定时任务这类）由应用清单声明，由应用提供的一个 **JS 模块**渲染。模块和聊天跑在同一个页面里，不是 iframe：主题、字号、语言直接继承，卡片里的文字能被搜索、复制、朗读。
 
 ### 清单
 
@@ -217,34 +217,58 @@ event: error   data: {"error":"...","status":504}
   "title": "定时任务",
   "fallback": "已创建定时任务 #{{id}}",
   "attributes": [{ "name": "id", "required": true, "type": "number" }],
+  "entry": "card.js",
   "prompt": "After creating a task, you MUST include in your response: <scheduled-task id=\"task-id\" />",
   "promptScope": "command:cb-task",
   "dataSource": "task"
 }
 ```
 
-- 只允许 `kind: "frontend"`：卡片是页面，不是进程。
-- `tag` 只能小写字母、数字、连字符；两个应用声明同一个 tag 会被拒绝。
+- 只允许 `kind: "frontend"`。
+- `entry` 是相对应用目录的 `.js` 模块，默认 `card.js`。
 - `attributes` 是白名单：多写、漏写、类型不对，标签都**不会**变成卡片，原文保留。
-- `promptScope` 是 `always` 或 `command:<name>`；后者只在那条按需命令的提示词里出现。
 - `dataSource` 非空表示卡片只带 id，必须同时声明 `card.read` 能力。
+
+### 模块契约
+
+```js
+export function mount(el, ctx) {
+  // 画到 el 里
+  return () => { /* 清理 */ }
+}
+```
+
+`ctx`：
+
+| 字段 | 用途 |
+|---|---|
+| `data` | 标签解析出来的属性（如 `{id: 42}`） |
+| `card` | `{action, title, brief, details}` |
+| `theme` / `locale` / `uiScale` | 当前宿主环境；主题和字号也可以直接用主站的 CSS 变量 |
+| `host.readCard()` | 按 id 取卡片背后的数据（服务端校验项目） |
+| `host.open({tab, id})` | 请求宿主打开页签 |
+| `host.onVisible(fn)` | 卡片滚出/滚回屏幕时通知 |
+
+模块可以返回清理函数；宿主在折叠、切换语言、卸载组件时调用它。
 
 ### 一条消息的生命周期
 
 1. 提示词从清单取（`/cb-task` 的卡片说明就是 `task-card` 应用提供的）。
 2. 模型输出 `<scheduled-task id="42" />`。
 3. **回合结束时**（不是流式）`internal/cardkit` 解析标签，`ai.ConvertCardBlocks` 把文本拆成“文字 + 卡片块”。卡片块只存 `{type:"card", name, input, text}`，原文标签删掉。
-4. 前端 `CardFrame` 先画一条折叠头；点开才创建 iframe，加载 `/api/apps/<app>/ui/`。
-5. 宿主通过 `__clawbenchHostApp: 'context'` 下发 `{theme, themeBase, locale, uiScale, card:{name, payload, fallback}}`；应用用 `card.read` 按 id 取数，用 `card.setHeight` 报高度，用 `card.open` 请求打开任务页。
-6. 应用没装/被删/加载失败：显示块里存的 `text`，不白屏、不露原始标签。
+4. 前端 `CardHost` 先画一条折叠头；点开才加载 `card.js`，把模块挂到聊天里。
+5. 模块通过 `host.readCard()` 取数、`host.open()` 请求跳转。
+6. 应用没装/被删/模块加载失败：显示块里存的 `text`，不白屏、不露原始标签。
 
-### 为什么不复用旧的任务卡
+### 信任与失败
 
-旧卡片把 `<scheduled-task>` 永远留在文本里，每次渲染重新正则、再拉全量 `/api/tasks` 过滤。新链路在落库时就结构化了，历史消息不必再扫文本。老消息保持旧路径渲染，不做数据迁移。
+模块是用户自己写、自己装的代码，按“可信插件”对待：它和平台同页运行，能读页面、能调接口。模型给的数据仍然是不可信的，模块必须当数据用、不能当代码执行。
+
+代价是一张坏卡可能拖慢整个页面（死循环、大量 DOM）。宿主对加载和挂载做了 try/catch，失败降级成文字；异步里抛出的错无法完全兜住，这是同页方案必须接受的。
 
 ### 性能
 
-卡片默认折叠：一条历史消息里几十张卡，在用户点开之前**一个 iframe 都不创建**。这是这套方案能用的前提，不是优化项。
+卡片默认折叠：一条历史消息里几十张卡，在用户点开之前**一个模块都不会加载**。这是这套方案能用的前提。
 
 ### 明确不在范围内
 

@@ -54,11 +54,10 @@ type Spec struct {
 	Fallback string `json:"fallback,omitempty"`
 	// Attributes is the declared payload shape.
 	Attributes []Attr `json:"attributes,omitempty"`
+	// Entry is the module path relative to the app directory, default "card.js".
+	Entry string `json:"entry,omitempty"`
 	// DataSource names the server-side reader for id-only cards.
 	DataSource string `json:"dataSource,omitempty"`
-	// DefaultHeight is the reserved height in CSS pixels before the app reports
-	// its real height. 0 means "let the app report first".
-	DefaultHeight int `json:"defaultHeight,omitempty"`
 
 	// Prompt is the instruction fragment injected into the agent prompt.
 	// It is server-side only and never sent to the browser.
@@ -105,6 +104,14 @@ func Set(list []Spec) error {
 // Validate reports whether s is usable. Exported so the app manifest can use
 // the same rules as the registry instead of keeping a second copy.
 func Validate(s Spec) error { return s.validate() }
+
+// EntryFile returns the module path, defaulting to card.js.
+func (s Spec) EntryFile() string {
+	if s.Entry == "" {
+		return "card.js"
+	}
+	return s.Entry
+}
 
 func validScope(scope string) bool {
 	if scope == "always" {
@@ -171,8 +178,8 @@ func (s Spec) validate() error {
 	if strings.TrimSpace(s.Title) == "" && strings.TrimSpace(s.Fallback) == "" {
 		return fmt.Errorf("card %q: title or fallback is required so a failed render stays readable", s.Tag)
 	}
-	if s.DefaultHeight < 0 || s.DefaultHeight > 2000 {
-		return fmt.Errorf("card %q: defaultHeight must be between 0 and 2000", s.Tag)
+	if entry := s.EntryFile(); entry != "card.js" && !strings.HasSuffix(entry, ".js") {
+		return fmt.Errorf("card %q: entry %q must be a .js module", s.Tag, entry)
 	}
 	seen := make(map[string]bool, len(s.Attributes))
 	for _, a := range s.Attributes {

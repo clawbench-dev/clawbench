@@ -1,152 +1,150 @@
 /*
- * 任务卡应用。
+ * 任务卡模块。
  *
- * 它只做两件事：按卡片里的 id 取任务数据，然后画出来。取数走平台代发
- * （card.read），点击交给宿主（card.open）。页面自己拿不到登录态，也不
- * 需要拿——这正是卡片跑在沙箱 iframe 里的意义。
+ * 它和聊天在同一个页面里，所以主题、字号、语言都直接继承，不需要 iframe
+ * 也不需要桥接。唯一的出口是 ctx.host：按 id 取任务数据、打开任务页。
+ *
+ * 契约（宿主调用）：
+ *   export function mount(el, ctx) -> 清理函数
+ * ctx: { data, card, theme, locale, uiScale, host }
+ * host: { readCard(), open(target), onVisible(fn), isVisible() }
  */
-;(function () {
-  'use strict'
 
-  var root = document.getElementById('card')
-  var loading = false
-  var rendered = false
+const STYLE_ID = 'cb-task-card-style'
 
-  function el(tag, cls, text) {
-    var n = document.createElement(tag)
-    if (cls) n.className = cls
-    if (text != null) n.textContent = String(text)
-    return n
-  }
+const CSS = `
+.cb-task-card { font: inherit; color: var(--text-primary, #1f2328); }
+.cb-task-card .cb-head { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-bottom: 1px solid var(--border-color, #e5e7eb); }
+.cb-task-card .cb-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--text-muted, #9ca3af); flex: none; }
+.cb-task-card .cb-dot.active { background: var(--success-color, #16a34a); }
+.cb-task-card .cb-dot.paused { background: var(--warning-color, #d97706); }
+.cb-task-card .cb-dot.error { background: var(--error-color, #dc2626); }
+.cb-task-card .cb-title { font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cb-task-card .cb-spacer { flex: 1; }
+.cb-task-card .cb-open { flex: none; border: 1px solid var(--border-color, #e5e7eb); background: var(--bg-secondary, #f9fafb); color: inherit; border-radius: 6px; padding: 3px 9px; font: inherit; font-size: 12px; cursor: pointer; }
+.cb-task-card .cb-open:hover { border-color: var(--accent-color, #2563eb); color: var(--accent-color, #2563eb); }
+.cb-task-card .cb-body { padding: 6px 10px 8px; }
+.cb-task-card .cb-row { display: flex; gap: 10px; padding: 2px 0; font-size: 13px; }
+.cb-task-card .cb-k { flex: none; width: 4.5em; color: var(--text-secondary, #6b7280); }
+.cb-task-card .cb-v { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cb-task-card .cb-v.wrap { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.cb-task-card .cb-state { padding: 10px; font-size: 13px; color: var(--text-secondary, #6b7280); }
+`
+
+function ensureStyle() {
+  if (document.getElementById(STYLE_ID)) return
+  const style = document.createElement('style')
+  style.id = STYLE_ID
+  style.textContent = CSS
+  document.head.appendChild(style)
+}
+
+function labels(locale) {
+  const zh = String(locale || '').toLowerCase().indexOf('zh') === 0
+  const L = zh
+    ? { cron: '频率', agent: '执行者', repeat: '重复', status: '状态', last: '上次运行', next: '下次运行', prompt: '提示词', open: '打开任务', deleted: '任务已删除', failed: '卡片加载失败', unlimited: '不限次数', once: '仅一次', active: '运行中', paused: '已暂停', error: '异常', loading: '加载中…' }
+    : { cron: 'Schedule', agent: 'Agent', repeat: 'Repeat', status: 'Status', last: 'Last run', next: 'Next run', prompt: 'Prompt', open: 'Open task', deleted: 'Task deleted', failed: 'Card failed to load', unlimited: 'Unlimited', once: 'Once', active: 'Active', paused: 'Paused', error: 'Error', loading: 'Loading…' }
+  L.zh = zh
+  return L
+}
+
+function relative(iso, zh) {
+  if (!iso) return ''
+  const t = Date.parse(iso)
+  if (isNaN(t)) return ''
+  const diff = t - Date.now()
+  const abs = Math.abs(diff)
+  const unit = abs < 60000 ? ['秒', 'second', 1000]
+    : abs < 3600000 ? ['分钟', 'minute', 60000]
+    : abs < 86400000 ? ['小时', 'hour', 3600000]
+    : ['天', 'day', 86400000]
+  const n = Math.round(abs / unit[2])
+  const text = n + (zh ? unit[0] : ' ' + unit[1] + (n === 1 ? '' : 's'))
+  return diff >= 0 ? (zh ? text + '后' : 'in ' + text) : (zh ? text + '前' : text + ' ago')
+}
+
+function el(tag, cls, text) {
+  const n = document.createElement(tag)
+  if (cls) n.className = cls
+  if (text != null) n.textContent = String(text)
+  return n
+}
+
+function row(L, key, value, wrap) {
+  const r = el('div', 'cb-row')
+  r.appendChild(el('span', 'cb-k', key))
+  r.appendChild(el('span', 'cb-v' + (wrap ? ' wrap' : ''), value))
+  return r
+}
+
+function statusText(task, L) {
+  if (task.status === 'active') return L.active
+  if (task.status === 'paused') return L.paused
+  if (task.status === 'error') return L.error
+  return task.status || ''
+}
+
+export function mount(root, ctx) {
+  ensureStyle()
+  const L = labels(ctx.locale)
+  let disposed = false
 
   function state(text) {
     root.textContent = ''
-    root.appendChild(el('div', 'state', text))
-    reportHeight()
-  }
-
-  function labels(locale) {
-    var zh = String(locale || '').toLowerCase().indexOf('zh') === 0
-    var L = zh
-      ? { cron: '频率', agent: '执行者', repeat: '重复', status: '状态', last: '上次运行', next: '下次运行', prompt: '提示词', open: '打开任务', deleted: '任务已删除', failed: '卡片加载失败', unlimited: '不限次数', once: '仅一次', active: '运行中', paused: '已暂停', error: '异常', loading: '加载中…' }
-      : { cron: 'Schedule', agent: 'Agent', repeat: 'Repeat', status: 'Status', last: 'Last run', next: 'Next run', prompt: 'Prompt', open: 'Open task', deleted: 'Task deleted', failed: 'Card failed to load', unlimited: 'Unlimited', once: 'Once', active: 'Active', paused: 'Paused', error: 'Error', loading: 'Loading…' }
-    L.zh = zh
-    return L
-  }
-
-  function statusText(task, L) {
-    if (task.status === 'active') return L.active
-    if (task.status === 'paused') return L.paused
-    if (task.status === 'error') return L.error
-    return task.status || ''
-  }
-
-  function relative(iso, zh) {
-    if (!iso) return ''
-    var t = Date.parse(iso)
-    if (isNaN(t)) return ''
-    var diff = t - Date.now()
-    var abs = Math.abs(diff)
-    var unit = abs < 60000 ? ['秒', 'second', 1000]
-      : abs < 3600000 ? ['分钟', 'minute', 60000]
-      : abs < 86400000 ? ['小时', 'hour', 3600000]
-      : ['天', 'day', 86400000]
-    var n = Math.round(abs / unit[2])
-    var text = n + (zh ? unit[0] : ' ' + unit[1] + (n === 1 ? '' : 's'))
-    return diff >= 0 ? (zh ? text + '后' : 'in ' + text) : (zh ? text + '前' : text + ' ago')
-  }
-
-  function row(k, v, wrap) {
-    var r = el('div', 'row')
-    r.appendChild(el('span', 'k', k))
-    r.appendChild(el('span', 'v' + (wrap ? ' wrap' : ''), v))
-    return r
+    root.appendChild(el('div', 'cb-state', text))
   }
 
   function render(task) {
-    var L = labels(window.clawbench.getContext() && window.clawbench.getContext().locale)
+    if (disposed) return
     root.textContent = ''
 
-    var head = el('div', 'head')
-    head.appendChild(el('span', 'dot ' + (task.status || '')))
-    head.appendChild(el('span', 'title', task.name || ('#' + task.id)))
-    head.appendChild(el('span', 'spacer'))
-    if (task.id) {
-      var open = el('button', 'open', L.open)
-      open.addEventListener('click', function () {
-        window.clawbench.card.open({ tab: 'tasks', id: task.id })
-      })
-      head.appendChild(open)
-    }
+    const head = el('div', 'cb-head')
+    head.appendChild(el('span', 'cb-dot ' + (task.status || '')))
+    head.appendChild(el('span', 'cb-title', task.name || ('#' + task.id)))
+    head.appendChild(el('span', 'cb-spacer'))
+    const open = el('button', 'cb-open', L.open)
+    open.type = 'button'
+    open.addEventListener('click', function () {
+      ctx.host.open({ tab: 'tasks', id: task.id })
+    })
+    head.appendChild(open)
     root.appendChild(head)
 
-    var body = el('div', 'body')
+    const body = el('div', 'cb-body')
     if (task.triggerMode === 'event') {
-      body.appendChild(row(L.cron, task.eventTypes || ''))
+      body.appendChild(row(L, L.cron, task.eventTypes || ''))
     } else if (task.triggerMode === 'email') {
-      body.appendChild(row(L.cron, task.mailSubject || task.mailFolder || 'email'))
+      body.appendChild(row(L, L.cron, task.mailSubject || task.mailFolder || 'email'))
     } else {
-      body.appendChild(row(L.cron, task.cronExpr || ''))
+      body.appendChild(row(L, L.cron, task.cronExpr || ''))
     }
-    if (task.agentId) body.appendChild(row(L.agent, task.agentId))
-    var repeat = task.repeatMode === 'once' ? L.once : L.unlimited
+    if (task.agentId) body.appendChild(row(L, L.agent, task.agentId))
+    let repeat = task.repeatMode === 'once' ? L.once : L.unlimited
     if (task.maxRuns > 0) repeat += ' (' + (task.runCount || 0) + '/' + task.maxRuns + ')'
-    body.appendChild(row(L.repeat, repeat))
-    body.appendChild(row(L.status, statusText(task, L)))
-    if (task.lastRunAt) body.appendChild(row(L.last, relative(task.lastRunAt, L.zh)))
-    if (task.nextRunAt) body.appendChild(row(L.next, relative(task.nextRunAt, L.zh)))
-    if (task.prompt) body.appendChild(row(L.prompt, task.prompt, true))
+    body.appendChild(row(L, L.repeat, repeat))
+    body.appendChild(row(L, L.status, statusText(task, L)))
+    if (task.lastRunAt) body.appendChild(row(L, L.last, relative(task.lastRunAt, L.zh)))
+    if (task.nextRunAt) body.appendChild(row(L, L.next, relative(task.nextRunAt, L.zh)))
+    if (task.prompt) body.appendChild(row(L, L.prompt, task.prompt, true))
     root.appendChild(body)
-    reportHeight()
   }
 
-  function reportHeight() {
-    var h = Math.ceil(document.documentElement.scrollHeight || 0)
-    h = Math.max(0, Math.min(h, 2000))
-    if (window.clawbench && window.clawbench.card) window.clawbench.card.setHeight(h)
-  }
+  state(L.loading)
+  ctx.host
+    .readCard()
+    .then(function (task) {
+      if (disposed) return
+      if (!task) state(L.deleted)
+      else render(task)
+    })
+    .catch(function (err) {
+      if (disposed) return
+      const notFound = err && err.status === 404
+      state((notFound ? L.deleted : L.failed) + (ctx.card && ctx.card.brief ? ' · ' + ctx.card.brief : ''))
+    })
 
-  function load(card) {
-    if (loading || rendered) return
-    loading = true
-    state(labels(window.clawbench.getContext() && window.clawbench.getContext().locale).loading)
-    window.clawbench
-      .invoke('card.read', { card: card.name, id: String(card.payload && card.payload.id) })
-      .then(function (task) {
-        rendered = true
-        loading = false
-        if (!task) {
-          state(labels(window.clawbench.getContext().locale).deleted)
-          return
-        }
-        render(task)
-      })
-      .catch(function (err) {
-        loading = false
-        var L = labels(window.clawbench.getContext() && window.clawbench.getContext().locale)
-        state((err && err.status === 404 ? L.deleted : L.failed) + (card.fallback ? ' · ' + card.fallback : ''))
-      })
+  return function unmount() {
+    disposed = true
+    root.textContent = ''
   }
-
-  function applyContext(ctx) {
-    if (!ctx) return
-    document.documentElement.dataset.theme = ctx.themeBase === 'dark' ? 'dark' : 'light'
-    var scale = typeof ctx.uiScale === 'number' && ctx.uiScale > 0 ? ctx.uiScale : 1
-    document.documentElement.style.fontSize = 15 * scale + 'px'
-    if (ctx.card) load(ctx.card)
-    reportHeight()
-  }
-
-  if (!window.clawbench) {
-    state('SDK 未加载')
-    return
-  }
-
-  window.clawbench.onContext(applyContext)
-  if (window.clawbench.getContext()) applyContext(window.clawbench.getContext())
-
-  if (window.ResizeObserver) {
-    new ResizeObserver(function () { reportHeight() }).observe(document.body)
-  }
-  window.addEventListener('load', reportHeight)
-})()
+}

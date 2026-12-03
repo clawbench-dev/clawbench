@@ -84,17 +84,12 @@ func TestBuiltinManifestIsValid(t *testing.T) {
 	}
 }
 
-func TestBuiltinCardFilesExist(t *testing.T) {
-	for _, name := range []string{"index.html", "card.js", "card.css"} {
-		if _, err := os.Stat(filepath.Join("builtin", "task-card", name)); err != nil {
-			t.Fatalf("%s: %v", name, err)
-		}
-	}
-	html, err := os.ReadFile(filepath.Join("builtin", "task-card", "index.html"))
+func TestBuiltinCardModuleExists(t *testing.T) {
+	js, err := os.ReadFile(filepath.Join("builtin", "task-card", "card.js"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(html), "/clawbench-app-client.js") {
-		t.Fatal("card page does not load the SDK")
+	if !strings.Contains(string(js), "export function mount") {
+		t.Fatal("card module does not export mount()")
 	}
 }

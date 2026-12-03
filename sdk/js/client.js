@@ -278,32 +278,6 @@
     },
 
     /**
-     * 卡片专用：告诉宿主这张卡要多高（CSS 像素）。
-     *
-     * 宿主用它预留位置，避免卡片加载完成后把聊天列表顶一下。上限 2000，
-     * 超出按 2000 算——一张卡不该占满整屏。
-     */
-    card: {
-      setHeight: function (px) {
-        var target = host()
-        if (!target) return
-        var h = Number(px)
-        if (!isFinite(h) || h < 0) return
-        target.postMessage({ __clawbenchHostApp: 'cardHeight', height: Math.min(h, 2000) }, '*')
-      },
-
-      /**
-       * 卡片专用：请宿主执行一个动作。动作是白名单（目前只有打开任务页），
-       * 不是任意 URL——卡片里的数据来自模型，不能让它决定"点一下跳去哪"。
-       */
-      open: function (target) {
-        var parent = host()
-        if (!parent) return
-        parent.postMessage({ __clawbenchHostApp: 'cardAction', action: 'open', target: target || null }, '*')
-      },
-    },
-
-    /**
      * 把文字和/或图片放进聊天输入框（不发送）。
      *
      * `files` 是 `upload` 返回的路径数组（也可以传 `{ path }`）。只挂到待发送区，

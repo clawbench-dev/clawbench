@@ -137,7 +137,7 @@ paths:
       tags: [Apps]
       summary: 列出当前安装的卡片类型
       description: >
-        每个条目来自一个应用清单的 card 声明：标签名、负责渲染的应用、预留高度、
+        每个条目来自一个应用清单的 card 声明：标签名、负责渲染的应用、模块入口、
         数据来源。前端渲染卡片块之前用它把标签映射到应用。
       operationId: appsCards
       responses:

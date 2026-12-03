@@ -14,7 +14,7 @@ export interface CardSpec {
   title?: string
   fallback?: string
   dataSource?: string
-  defaultHeight?: number
+  entry?: string
   attributes?: Array<{ name: string; required?: boolean; type?: string }>
 }
 

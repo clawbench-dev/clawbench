@@ -203,6 +203,7 @@ func TestManifestValidateCard(t *testing.T) {
 		}, "requires capability"},
 		{"属性类型必须合法", func(m *Manifest) { m.Card.Attributes[0].Type = "bool" }, "unknown type"},
 		{"隐藏但没有卡片被拒绝", func(m *Manifest) { m.Card = nil; m.Hidden = true }, "hidden requires"},
+		{"卡片模块必须是 js", func(m *Manifest) { m.Card.Entry = "card.html" }, ".js module"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

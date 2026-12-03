@@ -16,6 +16,6 @@
     "prompt": "After creating a task, you MUST include in your response: <scheduled-task id=\"task-id\" />",
     "promptScope": "command:cb-task",
     "dataSource": "task",
-    "defaultHeight": 0
+    "entry": "card.js"
   }
 }
