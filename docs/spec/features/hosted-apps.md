@@ -202,3 +202,102 @@ event: error   data: {"error":"...","status":504}
 ### 4. 令牌路径的能力校验
 
 `_ask` / `_notify` / `_chat/inject` 之前没有校验清单能力位，与“白名单”的承诺不符。现在**凭令牌调用**时必须声明对应能力（浏览器登录态请求保持原状）；`examples/demo-app` 的清单已补上 `ai.ask` / `notify.write`。
+
+## 卡片：同页模块（2026-12-03）
+
+聊天里的卡片（定时任务这类）由应用清单声明，由应用提供的一个 **JS 模块**渲染。模块和聊天跑在同一个页面里，不是 iframe：主题、字号、语言直接继承，卡片里的文字能被搜索、复制、朗读。
+
+### 清单
+
+纯前端应用可以多一个 `card` 段：
+
+```json
+"card": {
+  "tag": "scheduled-task",
+  "title": "定时任务",
+  "fallback": "已创建定时任务 #{{id}}",
+  "attributes": [{ "name": "id", "required": true, "type": "number" }],
+  "entry": "card.js",
+  "prompt": "After creating a task, you MUST include in your response: <scheduled-task id=\"task-id\" />",
+  "promptScope": "command:cb-task",
+  "dataSource": "task"
+}
+```
+
+- 只允许 `kind: "frontend"`。
+- `entry` 是相对应用目录的 `.js` 模块，默认 `card.js`。
+- `attributes` 是白名单：多写、漏写、类型不对，标签都**不会**变成卡片，原文保留。
+- `dataSource` 非空表示卡片只带 id，必须同时声明 `card.read` 能力。
+
+### 模块契约
+
+```js
+export function mount(el, ctx) {
+  // 画到 el 里
+  return () => { /* 清理 */ }
+}
+```
+
+`ctx`：
+
+| 字段 | 用途 |
+|---|---|
+| `data` | 标签解析出来的属性（如 `{id: 42}`） |
+| `card` | `{action, title, brief, details}` |
+| `theme` / `locale` / `uiScale` | 当前宿主环境；主题和字号也可以直接用主站的 CSS 变量 |
+| `host.readCard()` | 按 id 取卡片背后的数据（服务端校验项目） |
+| `host.open({tab, id})` | 请求宿主打开页签 |
+| `host.onVisible(fn)` | 卡片滚出/滚回屏幕时通知 |
+| `host.act(verb, payload)` | 记录一次用户动作（目前是 `dismiss`） |
+| `host.onTheme(fn)` | 主题变化时通知；注册时先回调一次 |
+
+模块可以返回清理函数；宿主在折叠、切换语言、卸载组件时调用它。
+
+### 一条消息的生命周期
+
+1. 提示词从清单取（`/cb-task` 的卡片说明就是 `task-card` 应用提供的）。
+2. 模型输出 `<scheduled-task id="42" />`。
+3. **回合结束时**（不是流式）`internal/cardkit` 解析标签，`ai.ConvertCardBlocks` 把文本拆成“文字 + 卡片块”。卡片块只存 `{type:"card", name, input, text}`，原文标签删掉。
+4. 前端 `CardHost` 先画一条折叠头；点开才加载 `card.js`，把模块挂到聊天里。
+5. 模块通过 `host.readCard()` 取数、`host.open()` 请求跳转。
+6. 应用没装/被删/模块加载失败：显示块里存的 `text`，不白屏、不露原始标签。
+
+### 信任与失败
+
+模块是用户自己写、自己装的代码，按“可信插件”对待：它和平台同页运行，能读页面、能调接口。模型给的数据仍然是不可信的，模块必须当数据用、不能当代码执行。
+
+代价是一张坏卡可能拖慢整个页面（死循环、大量 DOM）。宿主对加载和挂载做了 try/catch，失败降级成文字；异步里抛出的错无法完全兜住，这是同页方案必须接受的。
+
+### 用户动作与回执
+
+卡片右上角的“忽略”走 `POST /api/cards/act`，按会话和卡片 id 记一条决定（同一张卡只保留最新一条）。刷新后 `GET /api/cards/decisions` 把已忽略的卡恢复成已忽略状态。
+
+下一次模型请求会带上一段回执，告诉模型用户做了什么：
+
+```
+[Card status updates from the user's actions]
+- scheduled-task "夜间构建": dismissed
+Use these receipts instead of the earlier card when describing progress.
+```
+
+回执发出后标记已投递，不会重复。斜杠命令不注入（命令必须保持在开头），决定留到下一轮。
+
+### 版本与刷新
+
+`/api/apps/_cards` 返回的 `version` 是模块文件的修改时间。前端把它拼到模块 URL 上，改了 `card.js` 不会继续跑旧代码。应用清单刷新时前端会丢弃卡片清单缓存并重新加载。
+
+### 管理入口
+
+卡片专用应用在清单里写 `hidden: true`：不出现在左栏，但在应用管理面板里仍然可见、可删除。
+
+### 性能
+
+卡片默认折叠：一条历史消息里几十张卡，在用户点开之前**一个模块都不会加载**。这是这套方案能用的前提。
+
+### 旧消息
+
+新消息在落库时已经转成卡片块。旧消息在**读取时**把原始 `<scheduled-task>` 标签转成卡片块（只读转换，不改库），所以老对话也走同一个卡片宿主；旧组件只作为分享、任务执行详情等其他历史路径的兜底。
+
+### 明确不在范围内
+
+提问卡（有已答状态、去重、三条回传通道）和权限确认卡（安全决策必须由宿主画）不迁入这套体系。

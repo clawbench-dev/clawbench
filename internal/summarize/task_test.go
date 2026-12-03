@@ -259,3 +259,22 @@ func TestExtractLastAnswerFromBlocks_UnclosedLiteralTagSurvives(t *testing.T) {
 	assert.Contains(t, got, "后面的内容必须保留")
 	assert.Contains(t, got, "不会被落库")
 }
+
+func TestExtractLastAnswerFromBlocks_CardTextCounts(t *testing.T) {
+	blocks := []model.ContentBlock{
+		{Type: "tool_use", Name: "Bash", ID: "t1"},
+		{Type: "card", Name: "scheduled-task", Text: "已创建定时任务 #42"},
+	}
+	if got := ExtractLastAnswerFromBlocks(blocks); got != "已创建定时任务 #42" {
+		t.Fatalf("got %q, want the card's fallback text", got)
+	}
+}
+
+func TestExtractLastAnswerFromBlocks_CardOnlyReply(t *testing.T) {
+	blocks := []model.ContentBlock{
+		{Type: "card", Name: "scheduled-task", Text: "已创建定时任务 #42"},
+	}
+	if got := ExtractLastAnswerFromBlocks(blocks); got != "已创建定时任务 #42" {
+		t.Fatalf("got %q, want the card's fallback text", got)
+	}
+}

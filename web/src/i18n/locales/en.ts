@@ -1654,6 +1654,10 @@ export default {
       retryingAttempt: 'Upstream unavailable — retrying (attempt {attempt})…',
       hint: 'This can take over a minute; nothing is required from you',
     },
+    cards: {
+      dismiss: 'Dismiss',
+      loading: 'Loading card…',
+    },
     contentBlocks: {
       stopped: 'Speech stopped',
       scheduledTaskCreated: 'Task created',
@@ -3573,6 +3577,7 @@ export default {
     opFailed: 'Could not complete the action: {error}',
     opFailedGeneric: 'unknown error',
     kindHosted: 'with a backend',
+    kindCard: 'Card',
     kindFrontend: 'page only',
     stateRunning: 'running',
     stateStarting: 'starting',

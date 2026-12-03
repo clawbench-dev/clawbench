@@ -296,6 +296,8 @@ func BuildChatRequest(prompt, sessionID, projectPath, backendName, agentID, mode
 		}
 	}
 
+	prompt = prependCardNotices(prompt, sessionID)
+
 	req := ai.ChatRequest{
 		Prompt:                 prompt,
 		SessionID:              effectiveSessionID,
@@ -742,6 +744,20 @@ func extractMessageParts(blocks []model.ContentBlock, toolCallMap map[string]*To
 		}
 	}
 	return parts
+}
+
+// prependCardNotices puts the user's card actions in front of the next prompt.
+// A slash command must stay the first token, so the notice is skipped there;
+// the decision stays undelivered and rides the next real turn.
+func prependCardNotices(prompt, sessionID string) string {
+	if ai.IsACPSlashCommand(prompt) {
+		return prompt
+	}
+	notice := TakeCardNotices(sessionID)
+	if notice == "" {
+		return prompt
+	}
+	return notice + "\n\n" + prompt
 }
 
 // appendMediaPrompt appends the media handling rules to a system prompt when

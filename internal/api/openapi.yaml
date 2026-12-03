@@ -132,6 +132,80 @@ paths:
         "503":
           description: 应用托管未启用
 
+  /api/apps/_cards:
+    get:
+      tags: [Apps]
+      summary: 列出当前安装的卡片类型
+      description: >
+        每个条目来自一个应用清单的 card 声明：标签名、负责渲染的应用、模块入口、
+        数据来源。前端渲染卡片块之前用它把标签映射到应用。
+      operationId: appsCards
+      responses:
+        "200":
+          description: 卡片类型列表
+        "503":
+          description: 应用托管未启用
+
+  /api/cards/act:
+    post:
+      tags: [Cards]
+      summary: 记录用户对一张卡片的动作
+      description: >
+        目前只支持 `verb: "dismiss"`。决定按会话保存，下一次模型请求会带上一条
+        卡片状态回执；同一张卡只保留最新一条。
+      operationId: cardsAct
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [sessionId, cardId, action, verb]
+              properties:
+                sessionId:
+                  type: string
+                cardId:
+                  type: string
+                action:
+                  type: string
+                title:
+                  type: string
+                verb:
+                  type: string
+                payload:
+                  type: object
+      responses:
+        "200":
+          description: 已记录
+        "400":
+          description: 参数不完整或动作不支持
+        "403":
+          description: 没有选项目
+        "404":
+          description: 会话或卡片不属于当前项目
+
+  /api/cards/decisions:
+    get:
+      tags: [Cards]
+      summary: 读取一个会话里已记录的卡片决定
+      description: 刷新后用它把已忽略的卡片恢复成已忽略状态。
+      operationId: cardsDecisions
+      parameters:
+        - name: session_id
+          in: query
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: 按 cardId 索引的决定
+        "400":
+          description: 缺 session_id
+        "403":
+          description: 没有选项目
+        "404":
+          description: 会话不属于当前项目
+
   /api/apps/_share:
     post:
       tags: [Apps]
@@ -512,6 +586,7 @@ paths:
         纯前端应用没有自己的进程，请求由平台以当前登录用户的身份代发。
         能力名必须在应用清单里声明过，否则 403。
         `ai.ask` 的 payload 可带 `stream: true`，此时响应是 `text/event-stream`。
+        `card.read` 的 payload 是 `{card, id}`：只读当前项目里、这张卡指向的记录。
       operationId: appsInvoke
       parameters:
         - name: id

@@ -81,6 +81,9 @@ type appEntry struct {
 	// Icon 是应用自定义图标的 data URL；没配就是空串，前端退回默认图标。
 	Icon   string `json:"icon,omitempty"`
 	Broken string `json:"broken,omitempty"`
+	// Hidden marks a card-only app: it belongs to the chat, not the dock. It is
+	// still listed here so the management panel can show and delete it.
+	Hidden bool `json:"hidden,omitempty"`
 }
 
 // ServeAppsList 列出全部应用（可用 + 坏的）。
@@ -111,6 +114,7 @@ func ServeAppsList(w http.ResponseWriter, r *http.Request) {
 			Runtime:      appHost.Supervisor.Runtime(m.ID),
 			Capabilities: m.Capabilities,
 			Icon:         appHost.Registry.IconDataURL(m.ID),
+			Hidden:       m.Hidden,
 		})
 	}
 
@@ -501,6 +505,8 @@ func dispatchInvoke(w http.ResponseWriter, r *http.Request, id string, m *apphos
 		// 自己的进程"无关。脚本的工作目录仍限定在这个应用的 workspace——
 		// 而纯前端没有 workspace，所以这里会像 script.run 一样被拒。
 		serveInvokeTaskWrite(w, id, req.Payload)
+	case apphost.CapabilityCardRead:
+		serveInvokeCardRead(w, r, req.Payload)
 	case apphost.CapabilityFileWrite:
 		writeJSON(w, http.StatusForbidden, map[string]string{
 			"error": "frontend apps have no workspace: they cannot write files",
@@ -648,6 +654,8 @@ func serveAppPlatformRoute(w http.ResponseWriter, r *http.Request, path string) 
 		ServeAppTaskCreate(w, r)
 	case "_task/delete":
 		ServeAppTaskDelete(w, r)
+	case "_cards":
+		ServeAppCards(w, r)
 	default:
 		return false
 	}

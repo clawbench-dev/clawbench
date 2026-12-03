@@ -1,0 +1,97 @@
+# 给聊天加一张卡片
+
+卡片是应用的一种用法：模型在回答里写一个标签，平台把它变成一条卡片，卡片长什么样由你写的一个 JS 模块决定。
+
+它和普通应用页面的区别只有一个：**卡片和聊天在同一个页面里跑**，不是 iframe。所以主题、字号、语言直接继承，卡片里的文字能被搜索、复制、朗读。
+
+代价也要先说清楚：你的模块能读页面、能调接口。**只装你自己写的卡片。**
+
+## 一、清单
+
+在应用目录的 `manifest.json` 里加一个 `card` 段：
+
+```json
+{
+  "id": "my-card",
+  "name": "我的卡片",
+  "kind": "frontend",
+  "hidden": true,
+  "card": {
+    "tag": "my-card",
+    "title": "我的卡片",
+    "fallback": "已创建 {{title}}",
+    "attributes": [{ "name": "title", "required": true, "type": "string" }],
+    "entry": "card.js",
+    "prompt": "当用户需要时，在回答里输出：<my-card title=\"标题\" />",
+    "promptScope": "always"
+  }
+}
+```
+
+- `tag`：模型要写的标签名。
+- `attributes`：标签允许带的属性。多写、漏写、类型不对，标签不会变成卡片。
+- `fallback`：模块加载失败时显示的纯文本，`{{id}}` 会被属性值替换。
+- `entry`：模块文件，默认 `card.js`。
+- `prompt` / `promptScope`：提示词片段，以及它出现在哪里（`always` 或 `command:<命令名>`）。
+- `dataSource`：非空表示卡片只带 id，数据由平台按 id 取；必须同时声明 `card.read`。目前内置的读取只有任务（`"task"`）；其他数据请写进 `attributes`，或用应用已声明的能力自己取。
+- `idField`：`details` 里表示记录 id 的字段，默认 `id`。
+- `hidden`：卡片专用应用写 `true`，不进左栏，但在应用管理面板里还能看到。
+
+## 二、模块
+
+`card.js` 导出一个 `mount`：
+
+```js
+export function mount(el, ctx) {
+  el.textContent = '加载中…'
+
+  const title = document.createElement('strong')
+  title.textContent = ctx.data.title
+  el.appendChild(title)
+
+  return () => {
+    el.textContent = ''
+  }
+}
+```
+
+返回的函数会在卡片折叠、切换语言、组件卸载时被调用。
+
+## 三、宿主给什么
+
+| 字段 | 说明 |
+|---|---|
+| `ctx.data` | 标签属性，比如 `{ id: 42 }` |
+| `ctx.card` | `{ action, title, brief, details }` |
+| `ctx.theme` | `light` 或 `dark` |
+| `ctx.locale` | 当前语言 |
+| `ctx.uiScale` | 界面缩放倍数 |
+| `ctx.host.readCard()` | 按 id 取卡片背后的数据 |
+| `ctx.host.open({ tab, id })` | 请求宿主打开页签 |
+| `ctx.host.act(verb, payload)` | 记录一次用户动作（目前是 `dismiss`） |
+| `ctx.host.onVisible(fn)` | 滚出/滚回屏幕时通知 |
+| `ctx.host.onTheme(fn)` | 主题变化时通知 |
+
+主题和字号可以直接用主站的 CSS 变量（`var(--text-primary)`、`var(--border-color)` 等），不必自己再传一套。
+
+## 四、失败怎么办
+
+- 模块加载失败、没有导出 `mount`、挂载时抛错：宿主显示 `fallback` 文字。
+- 取数失败：你自己决定显示什么；`readCard()` 抛出的错误带 `status`，404 通常表示记录已删除。
+- 异步里抛的错宿主兜不住，自己 `try/catch`。
+
+## 五、数据怎么来
+
+- 卡片自带全部数据：把字段写进 `attributes`，直接读 `ctx.data`，不需要 `dataSource`。这是最常用的方式。
+- 卡片只带 id：声明 `dataSource`，用 `ctx.host.readCard()` 取。目前内置的读取只有任务（`"task"`），平台按当前项目校验，拿不到别的项目的数据。
+
+## 六、调试
+
+把应用目录放进 `{数据目录}/apps/`，刷新页面。改了 `card.js` 后前端会用新的修改时间重新加载；清单改了会在应用清单刷新时生效。
+
+卡片默认折叠，点开才加载模块。看不到卡片时先确认：
+
+1. 模型有没有真的输出标签；
+2. 清单里的 `tag` 和标签名是否一致；
+3. `/api/apps/_cards` 里有没有你的卡片；
+4. 浏览器控制台里模块有没有加载失败。

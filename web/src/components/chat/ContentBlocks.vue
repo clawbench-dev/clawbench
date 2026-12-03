@@ -306,6 +306,8 @@
           ></div>
         </div>
       </div>
+      <!-- Card block: a tag the model wrote, rendered by the app that declared it. -->
+      <CardHost v-else-if="block.type === 'card'" :block="block" :session-id="sessionId" :read-only="readOnly" @task-card-click="$emit('task-card-click', $event)" />
       <!-- Tool use block -->
       <template v-else-if="block.type === 'tool_use'">
         <!-- Ask card absorbed into the merged card rendered at the anchor block -->
@@ -495,7 +497,7 @@
         </button>
       </div>
       <!-- Task card(s) — simplified: click navigates to Tasks tab -->
-      <template v-else-if="block.type === 'text' && hasScheduledTasks(bi)">
+      <template v-else-if="block.type === 'text' && hasScheduledTasks(bi) && !messageHasCardBlock">
         <div v-if="getBlockHtml(bi, block)" v-html="getBlockHtml(bi, block)"></div>
         <TaskChatCard
           v-for="(sKey, sIdx) in scheduledTaskKeys(bi)"
@@ -588,6 +590,7 @@ import { toolCardSummary } from '@/utils/toolCardSummary'
 import { teamMemberColorVar } from '@/utils/teamMemberColor'
 import { Brain, ChevronDown, ChevronUp, AlertCircle, AlertTriangle, XCircle, CheckCircle2, CircleSlash, Bot, Wrench, Sparkles, Users, Layers, Clock } from 'lucide-vue-next'
 import RichTextBlock from '@/components/chat/RichTextBlock.vue'
+import CardHost from '@/components/chat/CardHost.vue'
 import TaskChatCard from '@/components/chat/TaskChatCard.vue'
 import LoginCommandButton from '@/components/chat/LoginCommandButton.vue'
 import LoginQRButton from '@/components/chat/LoginQRButton.vue'
@@ -1297,6 +1300,9 @@ function askCardPending(bi: number, block: any): boolean {
 }
 
 // Pre-computed index: block index → sorted array of task keys.
+const messageHasCardBlock = computed(() =>
+  (props.blocks || []).some((b: any) => b?.type === 'card'),
+)
 const taskKeyIndex = computed(() => buildTaskKeyIndex(props.msgId, props.blockTasks))
 
 // Check if a block has any tasks

@@ -8,6 +8,7 @@ import (
 
 	userguide "clawbench/docs/user-guide"
 	"clawbench/internal/api"
+	"clawbench/internal/cardkit"
 	"clawbench/internal/kb"
 	"clawbench/internal/model"
 	"clawbench/internal/rag"
@@ -111,7 +112,7 @@ Gating script (cron tasks only — the "script" field):
 - script_timeout is the timeout in seconds; 0 means the server default (300).
 - The script is ignored for an event task.
 
-After creating a task, you MUST include in your response: <scheduled-task id="task-id" />
+{{CARD_PROMPTS}}
 
 Rules:
 - Cron expressions are 5-field and interpreted in the server's local timezone. There is no validation endpoint: an invalid expression is rejected by the create call itself (HTTP 400). Treat that response as the validation result rather than claiming the expression was checked beforehand.
@@ -485,7 +486,8 @@ func renderTaskTemplate(projectPath string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("render task endpoints: %w", err)
 	}
-	tmpl := strings.ReplaceAll(taskInjectTemplate, "{{ENDPOINTS}}", endpoints)
+	tmpl := strings.ReplaceAll(taskInjectTemplate, "{{CARD_PROMPTS}}", cardkit.PromptsFor("command:cb-task"))
+	tmpl = strings.ReplaceAll(tmpl, "{{ENDPOINTS}}", endpoints)
 	tmpl = strings.ReplaceAll(tmpl, "{{BASE_URL}}", clawbenchBaseURL())
 	tmpl = strings.ReplaceAll(tmpl, "{{PROJECT_COOKIE}}", clawbenchProjectCookie())
 	tmpl = strings.ReplaceAll(tmpl, "{{PROJECT_PATH}}", projectPath)
