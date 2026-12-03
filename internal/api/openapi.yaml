@@ -120,6 +120,192 @@ paths:
         "401":
           $ref: "#/components/responses/Error"
 
+  # ── 企业登录 ───────────────────────────────────────────────────────────────
+  # 本地密码始终保留（应急入口）；企业登录只是在其之上再加一条权威的认人通道。
+  # 前四个端点必须在登录前可用：登录页要先问「有哪些登录方式」，然后才能提交
+  # 账号密码或跳转企业统一登录页。
+  /api/auth/methods:
+    get:
+      tags: [Auth]
+      summary: 可用的登录方式
+      description: 免鉴权。登录页据此决定首屏显示企业登录还是本地密码。
+      operationId: authMethods
+      security: []
+      responses:
+        "200":
+          description: 登录方式
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  local:
+                    type: boolean
+                  local_password_set:
+                    type: boolean
+                  enterprise:
+                    type: object
+                    properties:
+                      enabled:
+                        type: boolean
+                      kind:
+                        type: string
+                        enum: [ldap, oidc]
+                      default:
+                        type: boolean
+                      display_name:
+                        type: string
+
+  /api/auth/enterprise/login:
+    post:
+      tags: [Auth]
+      summary: 企业账号登录（LDAP/AD）
+      description: |
+        免鉴权。用域账号密码向企业目录校验，成功后下发与本地登录相同的会话
+        Cookie。空密码一律拒绝（目录会把空密码当作匿名绑定并返回成功）。
+        失败按原因返回不同错误码：`invalid_credentials` / `password_expired` /
+        `password_must_change` / `account_locked` / `account_disabled` /
+        `account_ambiguous` / `directory_unavailable` / `too_many_attempts`。
+        只有真正的凭证错误才计入限流，目录故障不会把用户锁在外面。
+      operationId: enterpriseLogin
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [username, password]
+              properties:
+                username:
+                  type: string
+                password:
+                  type: string
+      responses:
+        "200":
+          description: 登录成功，设置会话 Cookie
+        "401":
+          $ref: "#/components/responses/Error"
+
+  /api/auth/enterprise/start:
+    get:
+      tags: [Auth]
+      summary: 开始企业统一登录（OIDC）
+      description: 免鉴权。302 跳转到企业身份提供方的登录页，并带上 state / nonce / PKCE。
+      operationId: enterpriseStart
+      security: []
+      responses:
+        "302":
+          description: 跳转到企业登录页
+
+  /api/auth/enterprise/callback:
+    get:
+      tags: [Auth]
+      summary: 企业统一登录回调（OIDC）
+      description: |
+        免鉴权。校验 state（一次性）与 ID Token，成功后下发会话 Cookie 并回到
+        首页；失败则回到 `/login?sso_error=<原因>`，不回显原始错误文本。
+      operationId: enterpriseCallback
+      security: []
+      parameters:
+        - name: code
+          in: query
+          schema:
+            type: string
+        - name: state
+          in: query
+          schema:
+            type: string
+      responses:
+        "302":
+          description: 回到首页或登录页
+
+  /api/auth/identity:
+    get:
+      tags: [Auth]
+      summary: 当前企业身份
+      description: 最近一次校验通过后保存的身份快照（姓名、部门等）。需要登录。
+      operationId: authIdentity
+      responses:
+        "200":
+          description: 身份快照
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                  display_name:
+                    type: string
+                  identity:
+                    type: object
+
+  /api/auth/enterprise/config:
+    get:
+      tags: [Auth]
+      summary: 读取企业登录配置
+      description: 密钥字段只返回 `*_set` 布尔值，绝不回传明文。需要登录。
+      operationId: enterpriseConfigGet
+      responses:
+        "200":
+          description: 企业登录配置
+    put:
+      tags: [Auth]
+      summary: 保存企业登录配置
+      description: |
+        覆盖式保存（密码类字段留空表示保留原值）。只校验当前选中的接入方式；
+        另一种方式半填也能保存，便于切换时保留设置。
+      operationId: enterpriseConfigPut
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                enabled:
+                  type: boolean
+                kind:
+                  type: string
+                  enum: [ldap, oidc]
+                default:
+                  type: boolean
+                offline_grace_days:
+                  type: integer
+                ldap:
+                  type: object
+                oidc:
+                  type: object
+      responses:
+        "200":
+          description: 保存后的配置
+        "400":
+          $ref: "#/components/responses/Error"
+
+  /api/auth/enterprise/test:
+    post:
+      tags: [Auth]
+      summary: 测试企业登录连接
+      description: |
+        不需要用户密码即可验证：目录可达、TLS、服务账号绑定、base_dn 是否存在，
+        可选地用样例用户名验证过滤器并把映射出的字段回显给设置面板。
+      operationId: enterpriseTest
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                sample_username:
+                  type: string
+      responses:
+        "200":
+          description: 连接正常
+        "400":
+          $ref: "#/components/responses/Error"
+
   /api/apps:
     get:
       tags: [Apps]

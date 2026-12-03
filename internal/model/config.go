@@ -182,6 +182,9 @@ type Config struct {
 	// the profile is injected into every agent's system prompt so an agent can
 	// understand who it is working with.
 	User UserConfig `yaml:"user"`
+	// Auth holds the login configuration. The local password above stays the
+	// emergency way in; Auth.Enterprise adds the company directory on top.
+	Auth AuthConfig `yaml:"auth"`
 	Chat struct {
 		InitialMessages          int  `yaml:"initial_messages"`           // Number of messages to load initially (default: 20)
 		PageSize                 int  `yaml:"page_size"`                  // Number of messages per lazy-load batch (default: 20)

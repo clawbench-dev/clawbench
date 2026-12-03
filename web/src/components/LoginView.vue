@@ -46,28 +46,84 @@
         </div>
 
         <!-- Login form (existing server) -->
-        <form v-if="!showAddForm" @submit.prevent="handleLogin">
-          <div v-if="!isAppMode || showPasswordField" class="input-group">
-            <svg class="input-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-              <rect x="3" y="11" width="18" height="11" rx="2" ry="2"/>
-              <path d="M7 11V7a5 5 0 0 1 10 0v4"/>
-            </svg>
-            <input
-              type="password"
-              v-model="password"
-              :placeholder="t('login.passwordPlaceholder')"
-              autocomplete="current-password"
-              :disabled="loading"
-            />
-          </div>
-          <button type="submit" :disabled="loading || (!showPasswordField && !password)" class="login-btn">
+        <form v-if="!showAddForm" @submit.prevent="handleSubmit">
+          <!-- Enterprise login (LDAP/AD): the account is the company login
+               name, verified against the directory. -->
+          <template v-if="loginMode === 'enterprise' && enterpriseKind === 'ldap'">
+            <div class="enterprise-head">
+              <Building2 :size="16" class="enterprise-head-icon" />
+              <span>{{ t('login.enterpriseLogin') }}</span>
+              <span v-if="enterpriseDisplayName" class="enterprise-who">{{ enterpriseDisplayName }}</span>
+            </div>
+            <div class="input-group">
+              <UserRound :size="18" class="input-icon" />
+              <input
+                type="text"
+                class="text-input"
+                v-model="username"
+                :placeholder="t('login.usernamePlaceholder')"
+                autocorrect="off"
+                autocapitalize="none"
+                spellcheck="false"
+                autocomplete="username"
+                :disabled="loading"
+              />
+            </div>
+          </template>
+
+          <!-- Enterprise login (SSO): a button that hands over to the company
+               login page; this form never sees the password. -->
+          <template v-else-if="loginMode === 'enterprise' && enterpriseKind === 'oidc'">
+            <div class="enterprise-head">
+              <Building2 :size="16" class="enterprise-head-icon" />
+              <span>{{ t('login.enterpriseLogin') }}</span>
+            </div>
+            <a class="login-btn sso-btn" :href="ssoStartHref">
+              <Building2 :size="18" />
+              <span>{{ t('login.ssoGo') }}</span>
+            </a>
+          </template>
+
+          <template v-if="showPasswordField && !(loginMode === 'enterprise' && enterpriseKind === 'oidc')">
+            <div class="input-group" :class="{ 'input-group-after': enterpriseKind === 'ldap' && loginMode === 'enterprise' }">
+              <svg class="input-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <rect x="3" y="11" width="18" height="11" rx="2" ry="2"/>
+                <path d="M7 11V7a5 5 0 0 1 10 0v4"/>
+              </svg>
+              <input
+                type="password"
+                v-model="password"
+                :placeholder="inEnterprise ? t('login.companyPasswordPlaceholder') : t('login.passwordPlaceholder')"
+                autocomplete="current-password"
+                :disabled="loading"
+              />
+            </div>
+          </template>
+
+          <button v-if="!ssoOnly" type="submit" :disabled="loading || !canSubmit" class="login-btn">
             <LoadingIndicator v-if="loading" class="btn-spinner" size="sm" inline />
-            <span>{{ loading ? t('login.verifying') : t('login.submit') }}</span>
+            <span>{{ loading ? t('login.verifying') : (inEnterprise ? t('login.enterpriseSubmit') : t('login.submit')) }}</span>
           </button>
+
+          <!-- Enterprise login switch. Only drawn when the server has it on:
+               a deployment that never configured it keeps the old page. -->
+          <button
+            v-if="methods?.enterprise?.enabled && !showAddForm"
+            type="button"
+            class="mode-switch"
+            @click="setLoginMode(inEnterprise ? 'local' : 'enterprise')"
+          >
+            <Building2 v-if="!inEnterprise" :size="14" />
+            <KeyRound v-else :size="14" />
+            <span>{{ inEnterprise ? t('login.useLocalPassword') : t('login.useEnterpriseLogin') }}</span>
+          </button>
+
+          <div v-if="ssoError && !error" class="error sso-error">
+            <AlertCircle :size="16" />
+            {{ t(ssoErrorKey(ssoError) || 'login.serverError') }}
+          </div>
           <div v-if="error" class="error">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16">
-              <circle cx="12" cy="12" r="10"/><line x1="15" y1="9" x2="9" y2="15"/><line x1="9" y1="9" x2="15" y2="15"/>
-            </svg>
+            <AlertCircle :size="16" />
             {{ error }}
             <button v-if="isAppMode && networkError" class="reconfigure-link" @click="handleReconfigure">{{ t('appHeader.reconfigureServer') }}</button>
           </div>
@@ -177,13 +233,16 @@ import { useAppMode } from '@/composables/useAppMode'
 import { usePwaInstall } from '@/composables/usePwaInstall'
 import { useServerList, findNameConflict } from '@/composables/useServerList'
 import { useDialog } from '@/composables/useDialog'
-import { Server, X, Plus, Tag, MonitorSmartphone, Smartphone, ChevronRight } from 'lucide-vue-next'
+import { Server, X, Plus, Tag, MonitorSmartphone, Smartphone, ChevronRight, Building2, UserRound, KeyRound, AlertCircle } from 'lucide-vue-next'
 import IosInstallDrawer from './common/IosInstallDrawer.vue'
 import LoadingIndicator from './common/LoadingIndicator.vue'
 import { downloadByUrl } from '@/utils/download'
 import { getNative } from '@/utils/clawbenchNative'
 import { normalizeServerUrl } from '@/utils/url'
 import { appLog } from '@/utils/appLog'
+import { apiGet, apiPost } from '@/utils/api'
+import { enterpriseErrorKey, initialLoginMode, ssoErrorKey } from '@/utils/enterpriseLogin'
+import { ssoErrorFromURL, ssoStartURL, urlWithoutSSOError } from '@/utils/enterpriseLoginPure'
 
 const { t } = useI18n()
 const { isAppMode } = useAppMode()
@@ -204,6 +263,89 @@ const newServerName = ref('')
 const newServerPassword = ref('')
 const showIosSheet = ref(false)
 const showPasswordField = ref(true)
+
+// ── Enterprise login ──
+// `methods` is what the server reports (fetched on mount, public endpoint).
+// `loginMode` is what the user picked; it starts from the server's default but
+// the local password entry is always one click away.
+const methods = ref(null)
+const loginMode = ref('local')
+const username = ref('')
+const ssoError = ref('')
+
+const enterpriseKind = computed(() => methods.value?.enterprise?.kind ?? 'ldap')
+const enterpriseDisplayName = computed(() => methods.value?.enterprise?.display_name ?? '')
+const inEnterprise = computed(() => loginMode.value === 'enterprise' && methods.value?.enterprise?.enabled === true)
+const ssoOnly = computed(() => inEnterprise.value && enterpriseKind.value === 'oidc')
+// Absolute so the SSO hand-off works from the native shells too (they load the
+// page from a file/app origin and a relative link would stay in the shell).
+const ssoStartHref = computed(() => ssoStartURL(window.location.origin))
+const canSubmit = computed(() => {
+  if (inEnterprise.value && enterpriseKind.value === 'ldap') {
+    return username.value.trim() !== '' && password.value !== ''
+  }
+  return showPasswordField.value ? password.value !== '' : true
+})
+
+function setLoginMode(mode) {
+  loginMode.value = mode
+  error.value = ''
+  ssoError.value = ''
+}
+
+async function loadAuthMethods() {
+  try {
+    methods.value = await apiGet('/api/auth/methods')
+    loginMode.value = initialLoginMode(methods.value)
+  } catch {
+    // An older server has no such endpoint; the local password still works.
+    appLog.d('login', 'auth methods probe failed')
+    methods.value = null
+  }
+  const reason = ssoErrorFromURL(window.location.search)
+  if (reason) {
+    ssoError.value = reason
+    // Never leave the error in the address bar: a refresh would show it again.
+    // Pass a full URL (not a bare query) so older Android WebView builds, which
+    // reject the query-only form, keep the path they are on.
+    window.history.replaceState(null, '', urlWithoutSSOError(window.location.href))
+  }
+}
+
+function handleSubmit() {
+  if (inEnterprise.value && enterpriseKind.value === 'ldap') {
+    return handleEnterpriseLogin()
+  }
+  return handleLogin()
+}
+
+async function handleEnterpriseLogin() {
+  if (!username.value.trim() || !password.value) return
+  loading.value = true
+  error.value = ''
+  networkError.value = false
+  try {
+    await apiPost('/api/auth/enterprise/login', {
+      username: username.value.trim(),
+      password: password.value,
+    }, { timeoutMs: 20_000 })
+    password.value = ''
+    emit('loginSuccess')
+  } catch (e) {
+    // The server sends a machine-readable code in `error`; apiPost surfaces it
+    // as the Error message (statusText on a network-level failure).
+    const err = e ?? {}
+    const key = enterpriseErrorKey(err.status === undefined ? '' : err.message)
+    // A directory outage is not a wrong password: say so, and keep what the
+    // user typed so they can retry once IT fixes the server.
+    networkError.value = key === 'login.directoryUnavailable'
+    error.value = t(key)
+    if (key === 'login.wrongPassword') password.value = ''
+    appLog.w('login', 'enterprise login rejected', { status: err.status })
+  } finally {
+    loading.value = false
+  }
+}
 
 const showServerSelector = computed(() => servers.value.length >= 1)
 const showInstallBanner = computed(() => pwaInstall.showPwaInstall.value || pwaInstall.showApkDownload.value)
@@ -380,6 +522,7 @@ function handleApkDownload() {
 
 onMounted(() => {
   void loadServerVersion()
+  void loadAuthMethods()
   if (isAppMode.value) {
     void loadClientVersion()
     void loadServers()
@@ -652,6 +795,81 @@ onMounted(() => {
     position: relative;
     display: flex;
     align-items: center;
+}
+
+/* Enterprise login */
+.enterprise-head {
+    display: flex;
+    align-items: center;
+    gap: var(--space-3);
+    margin-bottom: var(--space-4);
+    font-size: var(--font-size-md);
+    font-weight: var(--font-weight-semibold);
+    color: var(--text-primary);
+}
+
+.enterprise-head-icon {
+    color: var(--accent-color);
+    flex-shrink: 0;
+}
+
+.enterprise-who {
+    margin-left: auto;
+    font-weight: var(--font-weight-regular);
+    font-size: var(--font-size-xs);
+    color: var(--text-muted);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+/* Second input directly under the first (username + password). */
+.input-group-after {
+    margin-top: var(--space-5);
+}
+
+input[type="text"].text-input {
+    width: 100%;
+    padding: calc(13 * var(--dp)) calc(14 * var(--dp)) calc(13 * var(--dp)) calc(42 * var(--dp));
+    border: 1.5px solid var(--border-color);
+    border-radius: var(--radius-md);
+    font-size: var(--font-size-xl);
+    outline: none;
+    background: var(--bg-primary);
+    color: var(--text-primary);
+    transition: border-color var(--duration-slow), box-shadow var(--duration-slow);
+    box-sizing: border-box;
+}
+
+/* SSO hand-off: an anchor styled like the submit button. */
+.sso-btn {
+    text-decoration: none;
+    box-sizing: border-box;
+}
+
+/* Switch between the enterprise entry and the local password. */
+.mode-switch {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: var(--space-2);
+    width: 100%;
+    margin-top: var(--space-5);
+    padding: var(--space-3);
+    border: none;
+    background: transparent;
+    color: var(--text-muted);
+    font-size: var(--font-size-sm);
+    cursor: pointer;
+    border-radius: var(--radius-sm);
+    transition: color var(--duration-base), background var(--duration-base);
+}
+
+@media (hover: hover) {
+  .mode-switch:hover {
+    color: var(--accent-color);
+    background: color-mix(in srgb, var(--accent-color) 6%, transparent);
+  }
 }
 
 .input-icon {

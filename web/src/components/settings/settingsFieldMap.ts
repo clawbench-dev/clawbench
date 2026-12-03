@@ -464,6 +464,10 @@ export const categoryItems: Record<string, CategoryEntry[]> = {
     { type: 'item', spec: { labelKey: 'settings.items.tlsSection', descriptionKey: 'settings.items.tlsPanelDesc', key: 'tlsCert', type: 'info', source: 'server', sectionHeader: 'settings.items.tlsSection', cardBody: { load: () => import('./TlsCertPanel.vue') } } },
     { type: 'item', spec: { labelKey: 'settings.items.tlsCertDir', descriptionKey: 'settings.items.tlsCertDirDesc', key: 'tls.cert_dir', type: 'text', source: 'server', needsRestart: true, sectionHeader: 'settings.items.tlsSection' } },
     { type: 'item', spec: { labelKey: 'settings.items.changePassword', descriptionKey: 'settings.items.changePasswordDesc', key: 'changePassword', type: 'action', source: 'local', sectionHeader: 'settings.items.securitySection' } },
+    // Enterprise login (LDAP/AD or company SSO). Its own card body; the row
+    // only opens the section. Saved through its own endpoint, not the generic
+    // config PATCH, because the response is masked (secrets never come back).
+    { type: 'item', spec: { labelKey: 'settings.items.enterpriseLogin', descriptionKey: 'settings.items.enterpriseLoginShortDesc', key: 'enterpriseLogin', type: 'info', source: 'server', sectionHeader: 'settings.items.enterpriseLoginSection', cardBody: { load: () => import('./EnterpriseLoginSetting.vue') } } },
     // Desktop-only: the Electron shell remembers accepted self-signed
     // certificates (origin -> fingerprint), so it needs an explicit undo.
     // `appOnly` keeps it out of the browser, `hideInAndroidApp` out of Android,

@@ -404,6 +404,19 @@ func RegisterRoutes(mux *http.ServeMux) {
 	// version is already inferable from the publicly downloadable APK.
 	registerPublic("/api/health", ServeHealth)
 	registerPublic("/api/me", ServeAuthCheck)
+	// Enterprise login. These four must be public because the browser reaches
+	// them BEFORE it has a session: the login page asks which methods exist,
+	// then either posts credentials to the directory or is bounced through the
+	// identity provider and back. Everything that reveals or changes settings
+	// (`/api/auth/enterprise/config`, `/test`) and the identity snapshot
+	// (`/api/auth/identity`) stays authenticated below.
+	registerPublic("/api/auth/methods", ServeAuthMethods)
+	registerPublic("/api/auth/enterprise/login", ServeEnterpriseLogin)
+	registerPublic("/api/auth/enterprise/start", ServeEnterpriseOIDCStart)
+	registerPublic("/api/auth/enterprise/callback", ServeEnterpriseOIDCCallback)
+	register("/api/auth/identity", ServeAuthIdentity)
+	register("/api/auth/enterprise/config", ServeEnterpriseConfig)
+	register("/api/auth/enterprise/test", ServeEnterpriseTest)
 	// Feature registry: which features exist, whether each is switched on, and
 	// whether this server can run it at all. Authenticated like /api/config —
 	// the answers are server configuration, not public capabilities.
