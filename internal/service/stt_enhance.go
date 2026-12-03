@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -48,13 +49,27 @@ const (
 	sttEnhanceTermMaxRunes = 20
 )
 
-// sttContextPrompt asks for the "what is this project" blurb. It is written as
-// a recognition hint, not as documentation: the output goes to an ASR model,
-// which only benefits from domain words and the subject of the conversation.
-const sttContextPrompt = `你在为一个语音识别引擎准备上下文提示。请阅读给出的项目说明，输出一段不超过 200 字的纯文本，写清两件事：
-1. 这个项目是做什么的（一两句话）；
-2. 说话时最可能出现的专有名词、产品名、技术术语（原样列出，不要翻译）。
-不要用 Markdown，不要分点，不要客套话，不要编造文档里没有的名字。`
+// sttEnrichPrompt asks for both halves of the hint in one call: the "what is
+// this project" blurb and the project's own spellings. One call because the two
+// answer the same question and a second round trip would only add latency.
+//
+// The term rules are strict on purpose: an ASR hotword list that contains
+// generic words ("项目", "配置") makes the recogniser match them where nobody
+// said them, which is worse than an empty list.
+const sttEnrichPrompt = `你在为一个语音识别引擎准备提示。阅读给出的项目说明，只输出一个 JSON 对象，不要任何解释：
+{"context":"...","terms":["..."]}
+
+要求：
+1. context 不超过 200 字，说明这个项目是做什么的，写清最可能出现的领域词；不要 Markdown、不要分点、不要客套话；
+2. terms 是说话时最可能出现的专有名词、产品名、技术术语、文件名、缩写，5~40 个，重要的放前面；
+3. terms 必须原样来自文档，不许改写、翻译或编造；文档里没有的名字不要写；
+4. 不要放「项目」「配置」「命令」「测试」这类通用词。`
+
+// sttEnriched is what the model returns for one project document.
+type sttEnriched struct {
+	Context string   `json:"context"`
+	Terms   []string `json:"terms"`
+}
 
 // sttDocHeading matches a markdown heading line.
 var sttDocHeading = regexp.MustCompile(`(?m)^#{1,6}\s+(.+?)\s*#*\s*$`)
@@ -186,10 +201,10 @@ type sttEnhanceEntry struct {
 	Model    string   `json:"model"`
 	Hotwords []string `json:"hotwords"`
 	Context  string   `json:"context"`
-	// Summary is true when Context came from the model. False means it is the
-	// document extract: that is what the first session gets, because the summary
-	// is computed in the background rather than awaited.
-	Summary bool `json:"summary"`
+	// Enriched is true when Context and the model's terms came from the model.
+	// False means the extract + structural terms: that is what the first session
+	// gets, because the model call runs in the background rather than awaited.
+	Enriched bool `json:"enriched"`
 	// TriedAt is the unix time of the last summary attempt. A failed attempt
 	// keeps the extract and is retried after sttEnhanceRetryAfter, so a network
 	// blip does not pin the project to the extract forever.
@@ -208,20 +223,81 @@ var (
 	sttEnhanceInFlight = map[string]bool{}
 )
 
-// sttSummarizeDoc turns a project document into the context blurb. A package
-// variable so tests can run without a model.
-var sttSummarizeDoc = func(ctx context.Context, doc string) (string, error) {
+// sttEnrichDoc turns a project document into the context blurb and the term
+// list. A package variable so tests can run without a model.
+var sttEnrichDoc = func(ctx context.Context, doc string) (sttEnriched, error) {
 	summarizer := summarize.NewAISummarizer(model.ConfigInstance.AISummary)
 	if summarizer == nil {
-		return "", errNoSummaryModel
+		return sttEnriched{}, errNoSummaryModel
 	}
 	asker, ok := summarizer.(interface {
 		DoAskPass(ctx context.Context, systemPrompt, stable, rolling string, maxTokens int) (string, error)
 	})
 	if !ok {
-		return "", errNoSummaryModel
+		return sttEnriched{}, errNoSummaryModel
 	}
-	return asker.DoAskPass(ctx, sttContextPrompt, doc, "", 400)
+	raw, err := asker.DoAskPass(ctx, sttEnrichPrompt, doc, "", 700)
+	if err != nil {
+		return sttEnriched{}, err
+	}
+	return parseSTTEnrichment(raw)
+}
+
+// parseSTTEnrichment reads the model's JSON answer.
+//
+// The shape is enforced rather than guessed: a model that answers in prose is
+// treated as a failed call and the caller keeps the extract. A wrong-but-parsed
+// answer (say, an empty object) would silently replace a good term list.
+func parseSTTEnrichment(raw string) (sttEnriched, error) {
+	text := strings.TrimSpace(raw)
+	start := strings.Index(text, "{")
+	end := strings.LastIndex(text, "}")
+	if start < 0 || end <= start {
+		return sttEnriched{}, errors.New("stt enhancement: answer is not a JSON object")
+	}
+	var out sttEnriched
+	if err := json.Unmarshal([]byte(text[start:end+1]), &out); err != nil {
+		return sttEnriched{}, fmt.Errorf("stt enhancement: decode answer: %w", err)
+	}
+	out.Context = clampSTTContext(cleanSTTSummary(out.Context))
+	out.Terms = normalizeSTTModelTerms(out.Terms)
+	if out.Context == "" && len(out.Terms) == 0 {
+		return sttEnriched{}, errors.New("stt enhancement: empty answer")
+	}
+	return out, nil
+}
+
+// normalizeSTTModelTerms keeps only usable spellings: the model is told not to
+// invent, but it still answers with sentences now and then.
+func normalizeSTTModelTerms(terms []string) []string {
+	out := make([]string, 0, len(terms))
+	seen := map[string]bool{}
+	for _, term := range terms {
+		term = strings.TrimSpace(strings.Trim(term, "`\"'"))
+		if !sttLooksLikeTerm(term, true) || seen[term] {
+			continue
+		}
+		seen[term] = true
+		out = append(out, term)
+	}
+	return clampSTTTerms(out)
+}
+
+// mergeSTTTerms puts the structural terms first: they are guaranteed to exist
+// verbatim in the document, and engines weight the first words more heavily.
+func mergeSTTTerms(structural, model []string) []string {
+	out := make([]string, 0, len(structural)+len(model))
+	seen := map[string]bool{}
+	for _, list := range [][]string{structural, model} {
+		for _, term := range list {
+			if term == "" || seen[term] {
+				continue
+			}
+			seen[term] = true
+			out = append(out, term)
+		}
+	}
+	return clampSTTTerms(out)
 }
 
 var errNoSummaryModel = errors.New("no summary model configured")
@@ -284,7 +360,7 @@ func sttEnhanceSummarizeInBackground(projectPath, fileName, doc string, size, mo
 	// No model configured, or already summarized: nothing to do. Without this
 	// guard a config with no summary model would start a doomed call on every
 	// microphone open.
-	if modelKey == "" || e.Summary {
+	if modelKey == "" || e.Enriched {
 		return
 	}
 	if e.TriedAt != 0 && time.Since(time.Unix(e.TriedAt, 0)) < sttEnhanceRetryAfter {
@@ -307,7 +383,7 @@ func sttEnhanceSummarizeInBackground(projectPath, fileName, doc string, size, mo
 			sttEnhanceMu.Unlock()
 		}()
 
-		text, err := sttSummarizeDocument(doc)
+		enriched, err := sttEnrichDocument(doc)
 
 		sttEnhanceMu.Lock()
 		defer sttEnhanceMu.Unlock()
@@ -319,24 +395,25 @@ func sttEnhanceSummarizeInBackground(projectPath, fileName, doc string, size, mo
 			return
 		}
 		cur.TriedAt = time.Now().Unix()
-		if err == nil && text != "" {
-			cur.Context = text
-			cur.Summary = true
+		if err == nil {
+			if enriched.Context != "" {
+				cur.Context = enriched.Context
+			}
+			// Merge instead of replace: the structural pass catches names the
+			// model may have skipped, and they cost nothing.
+			cur.Hotwords = mergeSTTTerms(STTDocTerms(doc), enriched.Terms)
+			cur.Enriched = true
 		}
 		sttEnhanceMap[projectPath] = cur
 		sttEnhanceSaveLocked()
 	}()
 }
 
-// sttSummarizeDocument runs the summary under the time budget.
-func sttSummarizeDocument(doc string) (string, error) {
+// sttEnrichDocument runs the model call under the time budget.
+func sttEnrichDocument(doc string) (sttEnriched, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), sttEnhanceSummaryTimeout)
 	defer cancel()
-	text, err := sttSummarizeDoc(ctx, doc)
-	if err != nil {
-		return "", err
-	}
-	return clampSTTContext(cleanSTTSummary(text)), nil
+	return sttEnrichDoc(ctx, doc)
 }
 
 // cleanSTTSummary strips markdown noise a model sometimes adds anyway.

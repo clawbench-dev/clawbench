@@ -91,6 +91,43 @@ func TestSTTEnhancementModes(t *testing.T) {
 	}
 }
 
+func containsTerm(terms []string, want string) bool {
+	for _, term := range terms {
+		if term == want {
+			return true
+		}
+	}
+	return false
+}
+
+func TestParseSTTEnrichment(t *testing.T) {
+	got, err := parseSTTEnrichment(`{"context":"项目说明","terms":["ClawBench","ACP"]}`)
+	if err != nil {
+		t.Fatalf("parse: %v", err)
+	}
+	if got.Context != "项目说明" || len(got.Terms) != 2 {
+		t.Fatalf("got %+v", got)
+	}
+
+	// A fenced answer with prose around it is still the same answer.
+	got, err = parseSTTEnrichment("好的，结果如下：\n```json\n{\"context\":\"说明\",\"terms\":[\"ACP\"]}\n```")
+	if err != nil || got.Context != "说明" || len(got.Terms) != 1 {
+		t.Fatalf("fenced answer: %+v, %v", got, err)
+	}
+
+	// Terms that are sentences or duplicates are dropped.
+	got, _ = parseSTTEnrichment(`{"context":"说明","terms":["ACP","ACP","这是一个完整的句子。",""]}`)
+	if len(got.Terms) != 1 || got.Terms[0] != "ACP" {
+		t.Fatalf("terms = %v, want only ACP", got.Terms)
+	}
+
+	for _, bad := range []string{"", "没有 JSON", "{}", `{"context":"","terms":[]}`} {
+		if _, err := parseSTTEnrichment(bad); err == nil {
+			t.Errorf("parseSTTEnrichment(%q) should fail", bad)
+		}
+	}
+}
+
 func waitForSTTCondition(t *testing.T, cond func() bool) {
 	t.Helper()
 	deadline := time.Now().Add(2 * time.Second)
@@ -119,16 +156,16 @@ func TestSTTEnhancementAutoUsesProjectDocument(t *testing.T) {
 	model.ConfigInstance.AISummary.API.BaseURL = "http://summary.invalid"
 	model.ConfigInstance.AISummary.Model = "summary-model"
 
-	oldSummary := sttSummarizeDoc
+	oldEnrich := sttEnrichDoc
 	calls := 0
-	sttSummarizeDoc = func(_ context.Context, doc string) (string, error) {
+	sttEnrichDoc = func(_ context.Context, doc string) (sttEnriched, error) {
 		calls++
 		if strings.Contains(doc, "ACP") {
-			return "第二版摘要", nil
+			return sttEnriched{Context: "第二版摘要", Terms: []string{"ACP"}}, nil
 		}
-		return "第一版摘要", nil
+		return sttEnriched{Context: "第一版摘要", Terms: []string{"ClawBench", "语音识别"}}, nil
 	}
-	t.Cleanup(func() { sttSummarizeDoc = oldSummary })
+	t.Cleanup(func() { sttEnrichDoc = oldEnrich })
 
 	limits := stt.Limits{MaxHotwords: 50, MaxContextRunes: 200}
 	h, c := STTEnhancement(project, limits)
@@ -153,7 +190,13 @@ func TestSTTEnhancementAutoUsesProjectDocument(t *testing.T) {
 		return c == "第一版摘要"
 	})
 	if calls != 1 {
-		t.Fatalf("summarizer called %d times, want 1", calls)
+		t.Fatalf("model called %d times, want 1", calls)
+	}
+	// The model's own terms land in the same cache entry, merged after the
+	// structural ones.
+	h, _ = STTEnhancement(project, limits)
+	if !containsTerm(h, "语音识别") || !containsTerm(h, "ClawBench") {
+		t.Fatalf("hotwords = %v, want structural + model terms", h)
 	}
 
 	// A later open must hit the cache, not call the model again.
@@ -188,20 +231,20 @@ func TestSTTEnhancementNoModelNeverSummarizes(t *testing.T) {
 	// No AISummary endpoint: modelKey is empty.
 	resetSTTEnhance(t, model.STTConfig{ContextMode: "auto"}, t.TempDir())
 
-	oldSummary := sttSummarizeDoc
+	oldEnrich := sttEnrichDoc
 	calls := 0
-	sttSummarizeDoc = func(context.Context, string) (string, error) {
+	sttEnrichDoc = func(context.Context, string) (sttEnriched, error) {
 		calls++
-		return "", errNoSummaryModel
+		return sttEnriched{}, errNoSummaryModel
 	}
-	t.Cleanup(func() { sttSummarizeDoc = oldSummary })
+	t.Cleanup(func() { sttEnrichDoc = oldEnrich })
 
 	limits := stt.Limits{MaxContextRunes: 200}
 	_, first := STTEnhancement(project, limits)
 	_, second := STTEnhancement(project, limits)
 	time.Sleep(50 * time.Millisecond) // give a stray goroutine a chance to run
 	if calls != 0 {
-		t.Fatalf("summarizer called %d times with no model configured", calls)
+		t.Fatalf("model called %d times with no model configured", calls)
 	}
 	if first == "" || first != second {
 		t.Fatalf("contexts = %q / %q, want the same extract twice", first, second)
