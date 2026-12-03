@@ -25,12 +25,36 @@ import (
 // finishing between the two commands could re-sort the list and pin the wrong
 // session. Keyed by chatScope.cacheKey: in a group the list — and the binding it
 // selects — belongs to the whole group, not to whoever typed the command.
-var bindLists sync.Map // scope key -> []common.SessionInfo
+// Entries expire: a list read hours ago must not pin a session whose order has
+// long since changed.
+const bindListTTL = 10 * time.Minute
+
+type bindListEntry struct {
+	sessions []common.SessionInfo
+	at       time.Time
+}
+
+var bindLists sync.Map // scope key -> bindListEntry
+
+// loadBindList returns a cached list only while it is still fresh.
+func loadBindList(scopeKey string) ([]common.SessionInfo, bool) {
+	v, ok := bindLists.Load(scopeKey)
+	if !ok {
+		return nil, false
+	}
+	entry, ok := v.(bindListEntry)
+	if !ok || time.Since(entry.at) > bindListTTL {
+		bindLists.Delete(scopeKey)
+		return nil, false
+	}
+	return entry.sessions, true
+}
 
 // startStream establishes the DingTalk Stream long-polling connection.
 // This is non-blocking — the SDK manages reconnection internally.
 func (m *Manager) startStream(ctx context.Context) error {
-	cred := client.NewAppCredentialConfig(m.cfg.AppKey, m.cfg.AppSecret)
+	cfg := m.config()
+	cred := client.NewAppCredentialConfig(cfg.AppKey, cfg.AppSecret)
 	m.streamCli = client.NewStreamClient(client.WithAppCredential(cred))
 
 	// The chatbot route is registered on the raw frame, not through
@@ -82,15 +106,19 @@ func (m *Manager) onChatBotFrame(ctx context.Context, df *payload.DataFrame) (*p
 		defer inboundWork.Done()
 		defer func() {
 			if r := recover(); r != nil {
-				// Release the id so DingTalk's redelivery gets another chance:
-				// a panic is not a handled message.
-				slog.Error("dingtalk: inbound handler panicked, msgId released for redelivery",
+				// The success ack already went out, so DingTalk will NOT
+				// redeliver this frame: releasing the id only lets a duplicate
+				// that is already in flight be retried. A panic therefore
+				// loses the message — log it as such instead of pretending a
+				// redelivery will save it.
+				slog.Error("dingtalk: inbound handler panicked, message lost (frame already acked)",
 					"panic", r, "msg_id", data.MsgId)
 				unmarkInboundSeen(data.MsgId)
 			}
 		}()
 		if _, err := m.inbound(context.WithoutCancel(ctx), data, textModel); err != nil {
-			slog.Warn("dingtalk: inbound handling failed", "error", err, "msg_id", data.MsgId)
+			slog.Warn("dingtalk: inbound handling failed (frame already acked; only an in-flight duplicate can retry)",
+				"error", err, "msg_id", data.MsgId)
 			unmarkInboundSeen(data.MsgId)
 		}
 	}()
@@ -137,8 +165,9 @@ func markInboundSeen(msgID string) bool {
 	return true
 }
 
-// unmarkInboundSeen releases an id whose handling failed, so DingTalk's
-// redelivery is processed instead of being deduped away.
+// unmarkInboundSeen releases an id whose handling failed. The frame was
+// already acked, so this does not trigger a redelivery; it only lets a
+// duplicate that is already in flight be processed instead of deduped away.
 func unmarkInboundSeen(msgID string) {
 	if msgID == "" {
 		return
@@ -207,7 +236,7 @@ func (m *Manager) inbound(ctx context.Context, data *chatbot.BotCallbackDataMode
 	// sharing the app — Qoder drops those frames outright (messageRejectionReason,
 	// im/channel.mjs:86714). An absent field is not a mismatch: the Go SDK
 	// leaves it empty on some payload shapes.
-	if data.RobotCode != "" && m.cfg != nil && m.cfg.AppKey != "" && data.RobotCode != m.cfg.AppKey {
+	if appKey := m.config().AppKey; data.RobotCode != "" && appKey != "" && data.RobotCode != appKey {
 		slog.Warn("dingtalk: frame addressed to another robot, ignored",
 			"robot_code", data.RobotCode, "msg_id", data.MsgId)
 		return []byte(""), nil
@@ -1091,16 +1120,16 @@ func (m *Manager) handleBindSession(ctx context.Context, data *chatbot.BotCallba
 			fmt.Fprintf(&sb, "%d. **%s** (`%s`) — %s%s\n", i+1, title, common.ShortSessionID(s.ID), project, stamp)
 		}
 		sb.WriteString("\n" + common.T("PushBindLimitUsage"))
-		bindLists.Store(sc.cacheKey(), sessions)
+		bindLists.Store(sc.cacheKey(), bindListEntry{sessions: sessions, at: time.Now()})
 		_ = replier.SimpleReplyMarkdown(ctx, data.SessionWebhook, []byte(common.T("PushBindTitle")), []byte(sb.String()))
 		return
 	}
 
 	// A numbered pick reads the list the user actually saw; an argument that
 	// is not a number is a session prefix and resolves against the live set.
-	if cached, ok := bindLists.Load(sc.cacheKey()); ok {
+	if cached, ok := loadBindList(sc.cacheKey()); ok {
 		if _, convErr := strconv.Atoi(arg); convErr == nil {
-			sessions = cached.([]common.SessionInfo)
+			sessions = cached
 		}
 	}
 
@@ -1561,7 +1590,7 @@ func (m *Manager) handleSessionList(ctx context.Context, data *chatbot.BotCallba
 		// resolves the chat from sender/conversation ids instead.
 		slog.Warn("dingtalk: /ls webhook reply failed, retrying via robot API", "error", err, "webhook_len", len(data.SessionWebhook))
 		target := userTarget(data.SenderStaffId)
-		if data.ConversationType == "2" {
+		if data.ConversationType == convTypeGroup {
 			target = chatTarget{conversationID: data.ConversationId}
 		}
 		if err := m.sendLongMarkdown(ctx, target, common.T("PushSessionListTitle"), sb.String()); err != nil {

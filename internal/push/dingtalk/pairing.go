@@ -76,6 +76,11 @@ type PairingRecord struct {
 type PairingStore interface {
 	GetPairing(pairKey string) (rec PairingRecord, found bool, err error)
 	UpsertPairing(rec PairingRecord) error
+	// RefreshPairingNames updates the display names of a pending request
+	// WITHOUT touching its updated_at: the re-ask window is measured from the
+	// last card, not from the last message, so a chatty applicant cannot keep
+	// refreshing its own silence.
+	RefreshPairingNames(rec PairingRecord) error
 	SetPairingStatus(pairKey, status string) error
 }
 
@@ -281,10 +286,10 @@ func pairKeyForScope(sc chatScope) (key, kind string) {
 // isPairingOwner reports whether one staff id is on the configured owner list —
 // the people allowed to answer "may this stranger talk to my agent?".
 func (m *Manager) isPairingOwner(staffID string) bool {
-	if m == nil || m.cfg == nil || staffID == "" {
+	if m == nil || staffID == "" {
 		return false
 	}
-	for _, u := range m.cfg.Users {
+	for _, u := range m.config().Users {
 		if u == staffID {
 			return true
 		}
@@ -301,7 +306,8 @@ func (m *Manager) isPairingOwner(staffID string) bool {
 // replay if the owner says yes.
 func (m *Manager) admit(ctx context.Context, data *chatbot.BotCallbackDataModel, sc chatScope, replay func()) bool {
 	store := pairing.getStore()
-	if store == nil || m.cfg == nil || len(m.cfg.Users) == 0 {
+	owners := m.config().Users
+	if store == nil || len(owners) == 0 {
 		return true
 	}
 	pairKey, kind := pairKeyForScope(sc)
@@ -332,8 +338,10 @@ func (m *Manager) admit(ctx context.Context, data *chatbot.BotCallbackDataModel,
 		// Already asked and the ask is still fresh: refresh the names (a renamed
 		// group should show its new title) and stay silent, so a chatty applicant
 		// does not raise one card per message — Qoder's early return on a
-		// duplicate pending entry (im/channel.mjs:73202).
-		_ = store.UpsertPairing(rec)
+		// duplicate pending entry (im/channel.mjs:73202). The refresh must NOT
+		// bump updated_at: the re-ask window is measured from the last card, and
+		// bumping it on every message would mute a chatty applicant forever.
+		_ = store.RefreshPairingNames(rec)
 		slog.Info("dingtalk: pairing already requested, message dropped", "pair_key", pairKey)
 		return false
 	}
@@ -374,9 +382,10 @@ func (m *Manager) notifyPairingOwners(ctx context.Context, rec PairingRecord) {
 	defer cancel()
 
 	params := m.pairingCardParams(rec)
-	tracks := make([]string, 0, len(m.cfg.Users))
+	owners := m.config().Users
+	tracks := make([]string, 0, len(owners))
 	var lastErr error
-	for _, owner := range m.cfg.Users {
+	for _, owner := range owners {
 		if owner == "" {
 			continue
 		}
@@ -394,7 +403,7 @@ func (m *Manager) notifyPairingOwners(ctx context.Context, rec PairingRecord) {
 			"error", lastErr, "pair_key", rec.PairKey)
 		title := pairingTitle(rec.Kind)
 		body := title + "\n\n" + pairingDesc(rec)
-		for _, owner := range m.cfg.Users {
+		for _, owner := range owners {
 			if owner == "" {
 				continue
 			}
@@ -426,7 +435,7 @@ func pairingTitle(kind string) string {
 // empty render.
 func (m *Manager) pairingCardParams(rec PairingRecord) map[string]string {
 	title := pairingTitle(rec.Kind)
-	if m.cfg != nil && m.cfg.ApprovalCardTemplateID != "" {
+	if m.config().ApprovalCardTemplateID != "" {
 		return map[string]string{
 			"lastMessage": title + "\n\n" + pairingDesc(rec),
 			"title":       title,

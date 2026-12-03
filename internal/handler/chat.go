@@ -37,9 +37,18 @@ const maxChatBodySize = 10 << 20 // 10MB
 // existing session-event push path.
 //
 // Best-effort and deliberately after persistence: a failed DingTalk send must
-// not fail the user's send or change the response.
+// not fail the user's send or change the response. It also runs off the request
+// goroutine — the DingTalk API can take seconds, and the user's send must not
+// wait for it.
 func mirrorDesktopMessageToDingTalk(sessionID, text string) {
-	push.MirrorUserInput(sessionID, text, common.MirrorDesktop)
+	go func() {
+		defer func() {
+			if r := recover(); r != nil {
+				slog.Error("dingtalk mirror panicked", "session_id", sessionID, "panic", r)
+			}
+		}()
+		push.MirrorUserInput(sessionID, text, common.MirrorDesktop)
+	}()
 }
 
 // implicitSessionMu serializes every "this project has no visible session, so

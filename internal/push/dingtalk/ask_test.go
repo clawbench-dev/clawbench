@@ -29,7 +29,18 @@ func clearAskStore() {
 func resetAskStore(t *testing.T) {
 	t.Helper()
 	clearAskStore()
+	// The turn origin is process-global too; an earlier test's answering chat
+	// would otherwise become an extra push target here.
+	clearTurnOrigins()
 	t.Cleanup(clearAskStore)
+	t.Cleanup(clearTurnOrigins)
+}
+
+func clearTurnOrigins() {
+	turnOrigins.Range(func(key, _ any) bool {
+		turnOrigins.Delete(key)
+		return true
+	})
 }
 
 func sampleAskQuestions() []model.AskQuestionCard {
@@ -524,19 +535,24 @@ func TestPushAskQuestion_PublicTemplateByDefault(t *testing.T) {
 	if q0.Name != "q0_choice" || q0.Type != "SELECT" || q0.Required {
 		t.Errorf("q0_choice wrong: %+v", q0)
 	}
-	// Only the agent's own options go in the dropdown. A synthetic "其他"
-	// used to be appended, but the free-text field is always visible and an
-	// empty "其他" submit looked like a dead button.
-	if len(q0.Options) != 2 || q0.Options[0]["value"] != "option_0" || q0.Options[1]["value"] != "option_1" {
+	// A leading empty option lets the user clear a single-select mis-tap;
+	// the agent's options follow it. No synthetic "其他": the free-text
+	// field is always visible, and an empty "其他" submit looked like a dead
+	// button.
+	if len(q0.Options) != 3 || q0.Options[0]["value"] != "" ||
+		q0.Options[1]["value"] != "option_0" || q0.Options[2]["value"] != "option_1" {
 		t.Errorf("q0 options wrong: %+v", q0.Options)
+	}
+	if q0.Options[0]["text"] != common.T("PushAskCardNoSelection") {
+		t.Errorf("clear option text wrong: %+v", q0.Options[0])
 	}
 	for _, o := range q0.Options {
 		if o["value"] == "other" {
 			t.Errorf("the dropdown must not carry a synthetic Other option: %+v", q0.Options)
 		}
 	}
-	if q0.Options[0]["text"] != "A — 快" {
-		t.Errorf("option text should keep the description: %+v", q0.Options[0])
+	if q0.Options[1]["text"] != "A — 快" {
+		t.Errorf("option text should keep the description: %+v", q0.Options[1])
 	}
 	if q0.Label != "1. 用哪个方案？" {
 		t.Errorf("choice label = %q", q0.Label)
@@ -647,6 +663,90 @@ func TestAskCallback_PublicCustomTextWithoutChoice(t *testing.T) {
 	}
 }
 
+// The web card submits the picked option AND the supplementary note; a picked
+// option must not silently discard the text the user also typed.
+func TestAskCallback_PublicKeepsChoiceAndCustom(t *testing.T) {
+	t.Run("single select", func(t *testing.T) {
+		stub, mgr, _, sends := setupAskPublic(t)
+		PushAskQuestion("s1", "clusterEnv", sampleAskQuestions()[:1])
+		track := firstAskTrack(t, stub)
+
+		form := map[string]any{
+			"q0_choice": map[string]any{"index": float64(1), "value": "option_1"},
+			"q0_custom": "只在测试环境用",
+		}
+		resp, _ := mgr.onCardCallback(context.Background(),
+			askCallbackReq(track, "u1", []string{"question:0:submitAll"}, map[string]any{"form": form}))
+		if resp == nil || resp.CardData == nil {
+			t.Fatal("no card response")
+		}
+		want := "- B\n只在测试环境用"
+		if len(*sends) != 1 || (*sends)[0] != want {
+			t.Fatalf("sends = %q, want %q", *sends, want)
+		}
+		if params := resp.CardData.CardParamMap; params["card_status"] != "submitted" {
+			t.Errorf("status = %q, want submitted", params["card_status"])
+		}
+		// The terminal receipt must keep the note too, not just the option.
+		desc := resp.CardData.CardParamMap["question_desc"]
+		if !strings.Contains(desc, "B") || !strings.Contains(desc, "只在测试环境用") {
+			t.Errorf("terminal receipt lost part of the answer: %q", desc)
+		}
+	})
+
+	t.Run("multi select", func(t *testing.T) {
+		stub, mgr, _, sends := setupAskPublic(t)
+		PushAskQuestion("s1", "clusterEnv", sampleAskQuestions()[1:])
+		track := firstAskTrack(t, stub)
+
+		form := map[string]any{
+			"q0_choice": map[string]any{
+				"index": []any{float64(0), float64(2)},
+				"value": []any{"option_0", "option_2"},
+			},
+			"q0_custom": "先做前端和文档",
+		}
+		resp, _ := mgr.onCardCallback(context.Background(),
+			askCallbackReq(track, "u1", []string{"question:0:submitAll"}, map[string]any{"form": form}))
+		if resp == nil || resp.CardData == nil {
+			t.Fatal("no card response")
+		}
+		want := "- 前端\n- 文档\n先做前端和文档"
+		if len(*sends) != 1 || (*sends)[0] != want {
+			t.Fatalf("sends = %q, want %q", *sends, want)
+		}
+	})
+}
+
+// Multiple single-select questions keep the typed note on its own line, and
+// the questions stay separated by a blank line in the message returned to the
+// AI session.
+func TestAskCallback_PublicMultipleSingleSelectLineBreaks(t *testing.T) {
+	stub, mgr, _, sends := setupAskPublic(t)
+	questions := []model.AskQuestionCard{
+		{Header: "方案", Question: "用哪个？", Options: []model.AskQuestionOption{{Label: "A"}, {Label: "B"}}},
+		{Header: "范围", Question: "做哪些？", Options: []model.AskQuestionOption{{Label: "前端"}, {Label: "后端"}}},
+	}
+	PushAskQuestion("s1", "clusterEnv", questions)
+	track := firstAskTrack(t, stub)
+
+	form := map[string]any{
+		"q0_choice": map[string]any{"index": float64(0), "value": "option_0"},
+		"q0_custom": "补充A",
+		"q1_choice": map[string]any{"index": float64(1), "value": "option_1"},
+		"q1_custom": "补充B",
+	}
+	resp, _ := mgr.onCardCallback(context.Background(),
+		askCallbackReq(track, "u1", []string{"question:0:submitAll"}, map[string]any{"form": form}))
+	if resp == nil || resp.CardData == nil {
+		t.Fatal("no card response")
+	}
+	want := "- A\n补充A\n\n- 后端\n补充B"
+	if len(*sends) != 1 || (*sends)[0] != want {
+		t.Fatalf("sends = %q, want %q", *sends, want)
+	}
+}
+
 func TestAskCallback_PublicFormJSONString(t *testing.T) {
 	stub, mgr, _, sends := setupAskPublic(t)
 	PushAskQuestion("s1", "clusterEnv", sampleAskQuestions()[:1])
@@ -662,7 +762,6 @@ func TestAskCallback_PublicFormJSONString(t *testing.T) {
 		t.Errorf("status = %q", resp.CardData.CardParamMap["card_status"])
 	}
 }
-
 func TestAskCallback_PublicInvalidKeepsPending(t *testing.T) {
 	stub, mgr, _, sends := setupAskPublic(t)
 	PushAskQuestion("s1", "clusterEnv", sampleAskQuestions()[:1])

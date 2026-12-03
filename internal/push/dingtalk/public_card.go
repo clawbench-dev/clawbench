@@ -141,6 +141,14 @@ func publicAskFormJSON(questions []model.AskQuestionCard) string {
 				// directly. An extra option only creates a selectable value
 				// whose submission is empty unless that field is filled.
 				choice["type"] = "SELECT"
+				// DingTalk's native SELECT has no clear control: once a value is
+				// picked the user cannot go back to "nothing selected". A leading
+				// empty option gives them a way to undo a mis-tap; it parses as
+				// "no choice" (choiceValueEmpty), so the text field is used.
+				options = append([]map[string]string{{
+					"value": "",
+					"text":  common.T("PushAskCardNoSelection"),
+				}}, options...)
 				choice["options"] = options
 			}
 			fields = append(fields, choice)
@@ -330,7 +338,10 @@ func answerRowsForQuestion(answer string, i int) string {
 }
 
 // parsePublicAskForm maps the qN_choice/qN_custom submit values back to the
-// desktop "- option" answer format. invalid reports a malformed payload
+// desktop "- option" answer format. A selected option and the typed qN_custom
+// text are BOTH kept — the web card submits its supplementary note alongside
+// the picked options, and silently dropping the note just because the user
+// also picked one was the old divergence. invalid reports a malformed payload
 // (unparseable choice, out-of-range option) that must keep the card pending.
 func parsePublicAskForm(questions []model.AskQuestionCard, form map[string]any) (answer string, invalid bool) {
 	var blocks []string
@@ -361,8 +372,16 @@ func parsePublicAskForm(questions []model.AskQuestionCard, form map[string]any) 
 				}
 				labels = append(labels, "- "+q.Options[idx].Label)
 			}
-			if len(labels) == 0 && custom != "" {
-				labels = []string{"- " + custom}
+			if len(labels) == 0 {
+				if custom != "" {
+					labels = []string{"- " + custom}
+				}
+			} else if custom != "" {
+				// Same rule as the web card: the note is an extra paragraph
+				// after the picked options, never a replacement for them. A
+				// single newline keeps this question one block, so the
+				// terminal card's per-question summary still lines up.
+				labels = append(labels, custom)
 			}
 			if len(labels) > 0 {
 				blocks = append(blocks, strings.Join(labels, "\n"))
@@ -385,7 +404,13 @@ func parsePublicAskForm(questions []model.AskQuestionCard, form map[string]any) 
 				invalid = true
 				continue
 			}
-			blocks = append(blocks, "- "+q.Options[idx].Label)
+			block := "- " + q.Options[idx].Label
+			if custom != "" {
+				// Both are the user's answer (web-card parity): the picked
+				// option is not a licence to discard the typed note.
+				block += "\n" + custom
+			}
+			blocks = append(blocks, block)
 		}
 	}
 	return strings.Join(blocks, "\n\n"), invalid

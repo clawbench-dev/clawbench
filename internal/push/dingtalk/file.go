@@ -233,11 +233,11 @@ func PushSessionFiles(sessionID, sessionTitle string, paths []string) bool {
 		return false
 	}
 	mgr := GetManager()
-	if mgr == nil || mgr.cfg == nil {
+	if mgr == nil {
 		pushBlocked("files", sessionID, "no_manager")
 		return false
 	}
-	if !mgr.cfg.SendCreatedFiles {
+	if !mgr.config().SendCreatedFiles {
 		pushBlocked("files", sessionID, "send_created_files_disabled")
 		return false
 	}

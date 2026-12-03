@@ -52,13 +52,25 @@ func askQuestionsFromBlocks(blocks []model.ContentBlock) []model.AskQuestionCard
 // notifyCreatedFiles forwards files written by a turn. Channel implementations
 // decide whether file replies are enabled (DingTalk: send_created_files) and
 // apply their own size/count caps.
+//
+// The upload can take tens of seconds (up to 10 files, 32 MiB); it runs off the
+// turn's critical path so Finalize and the terminal event do not wait for the
+// DingTalk media API. The file list is extracted synchronously (it reads the
+// turn's blocks, which the caller owns).
 func notifyCreatedFiles(sessionID string, blocks []model.ContentBlock) {
 	paths := createdFilePaths(blocks, GetSessionProjectPath(sessionID))
 	if len(paths) == 0 {
 		return
 	}
 	title, _ := GetSessionTitle(sessionID)
-	push.SessionFiles(sessionID, title, paths)
+	go func() {
+		defer func() {
+			if r := recover(); r != nil {
+				slog.Error("im: created-file push panicked", "session_id", sessionID, "panic", r)
+			}
+		}()
+		push.SessionFiles(sessionID, title, paths)
+	}()
 }
 
 // createdFilePaths returns the files written by completed Write tool calls.

@@ -228,6 +228,10 @@ func (dingtalkPairingAdapter) UpsertPairing(rec dingtalk.PairingRecord) error {
 		rec.ConversationID, rec.RequesterName, rec.GroupName)
 }
 
+func (dingtalkPairingAdapter) RefreshPairingNames(rec dingtalk.PairingRecord) error {
+	return service.RefreshDingTalkPairingNames(rec.PairKey, rec.RequesterName, rec.GroupName)
+}
+
 func (dingtalkPairingAdapter) SetPairingStatus(pairKey, status string) error {
 	return service.SetDingTalkPairingStatus(pairKey, status)
 }
@@ -247,6 +251,30 @@ func (dingtalkDBAdapter) GetSubscribersForSession(sessionID string) ([]common.Su
 		}
 	}
 	return result, nil
+}
+
+// GetPushSubscribersForSession is the wider reverse lookup used by IM-originated
+// output (terminal push, cards, files, delivery): sync ∪ bound ∪ last. The
+// mirror deliberately keeps the sync-only GetSubscribersForSession above.
+func (dingtalkDBAdapter) GetPushSubscribersForSession(sessionID string) ([]common.SubscriberInfo, error) {
+	subs, err := service.GetDingTalkPushSubscribersForSession(sessionID)
+	if err != nil {
+		return nil, err
+	}
+	result := make([]common.SubscriberInfo, len(subs))
+	for i, s := range subs {
+		result[i] = common.SubscriberInfo{
+			UserID:         s.UserID,
+			ConversationID: s.ConversationID,
+			UserName:       s.UserName,
+			Source:         s.Source,
+		}
+	}
+	return result, nil
+}
+
+func (dingtalkDBAdapter) GetPushGroupsForSession(sessionID string) ([]common.GroupTargetInfo, error) {
+	return service.GetDingTalkPushGroupsForSession(sessionID)
 }
 
 // dingtalkSessionMessenger bridges the dingtalk package's SessionMessenger interface

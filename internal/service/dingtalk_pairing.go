@@ -109,6 +109,26 @@ func UpsertDingTalkPairing(pairKey, kind, staffID, conversationID, requesterName
 	return err
 }
 
+// RefreshDingTalkPairingNames updates the display names of a pending request
+// without touching updated_at. The gate's re-ask window is measured from the
+// last card, so a name refresh must not extend it.
+func RefreshDingTalkPairingNames(pairKey, requesterName, groupName string) error {
+	if pairKey == "" || !store.DBReady() {
+		return nil
+	}
+	_, err := store.WriteExec(
+		`UPDATE dingtalk_pairings SET
+			requester_name = CASE WHEN ? = '' THEN requester_name ELSE ? END,
+			group_name = CASE WHEN ? = '' THEN group_name ELSE ? END
+		 WHERE pair_key = ? AND status = 'pending'`,
+		requesterName, requesterName, groupName, groupName, pairKey,
+	)
+	if err != nil {
+		slog.Warn("dingtalk_pairing: name refresh failed", "error", err, "pair_key", pairKey)
+	}
+	return err
+}
+
 // ApproveDingTalkPairing marks one request as allowed. Unknown key is not an
 // error: the owner may click a card whose row a cleanup dropped, and the card
 // still has to reach its terminal state.

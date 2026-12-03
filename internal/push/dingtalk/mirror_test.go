@@ -154,7 +154,7 @@ func TestMirrorUserInput_IMOriginDoesNotEcho(t *testing.T) {
 }
 
 // An unbound session mirrors nowhere, even though other users subscribe to
-// push notifications (the sessionPushTargets broadcast fallback must not leak
+// push notifications (the sessionPushTargets wide lookup must not leak
 // into the mirror).
 func TestMirrorUserInput_UnboundSessionDoesNothing(t *testing.T) {
 	mdb := newMirrorMockDB()

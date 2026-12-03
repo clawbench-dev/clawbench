@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"clawbench/internal/ai"
@@ -89,11 +90,40 @@ func deliveryMaxBytes(kind string) int64 {
 	return deliveryFileMaxBytes
 }
 
+// deliveryPathAllowed bounds the files an agent may name in a delivery tag.
+// The tag is model output, so an injected instruction could otherwise ask the
+// server to upload any file it can read (the database, ~/.ssh, …). Requiring an
+// absolute path under the session's project directory keeps the channel to
+// files the turn could legitimately produce. An empty root (a session with no
+// project) still requires an absolute path.
+func deliveryPathAllowed(path, root string) bool {
+	if path == "" || !filepath.IsAbs(path) {
+		return false
+	}
+	clean := filepath.Clean(path)
+	if root == "" {
+		return true
+	}
+	resolvedRoot, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		resolvedRoot = filepath.Clean(root)
+	}
+	resolved, err := filepath.EvalSymlinks(clean)
+	if err != nil {
+		return false
+	}
+	rel, err := filepath.Rel(resolvedRoot, resolved)
+	if err != nil {
+		return false
+	}
+	return rel != ".." && !strings.HasPrefix(rel, ".."+string(os.PathSeparator))
+}
+
 // selectDeliveryFiles applies the Qoder budget in the agent's order. Missing
-// paths and duplicates are dropped without being counted as rejections (a
-// budget drop is news, a typo is not); rejected counts only real files that
-// were dropped because of a cap.
-func selectDeliveryFiles(paths []string) (files []string, rejected int) {
+// paths, non-absolute paths and duplicates are dropped without being counted as
+// rejections (a budget drop is news, a typo is not); rejected counts only real
+// files that were dropped because of a cap.
+func selectDeliveryFiles(paths []string, root string) (files []string, rejected int) {
 	seen := map[string]bool{}
 	var total int64
 	files = make([]string, 0, maxDeliveryFiles)
@@ -102,6 +132,10 @@ func selectDeliveryFiles(paths []string) (files []string, rejected int) {
 			continue
 		}
 		seen[p] = true
+		if !deliveryPathAllowed(p, root) {
+			slog.Warn("dingtalk delivery: file outside the session project rejected", "path", p, "root", root)
+			continue
+		}
 		info, err := os.Stat(p)
 		if err != nil || !info.Mode().IsRegular() {
 			slog.Debug("dingtalk delivery: skip unusable file", "path", p, "error", err)
@@ -119,20 +153,20 @@ func selectDeliveryFiles(paths []string) (files []string, rejected int) {
 	return files, rejected
 }
 
-// resolveDeliveryTarget is the whole targeting rule: the session's bound or
-// sticky DingTalk subscribers and groups, and nothing else. The agent cannot
-// name a recipient. More than one distinct chat is ambiguous — Qoder asks the
-// user to choose in that case; here we fail closed rather than pick one.
+// resolveDeliveryTarget is the whole targeting rule: the session's DingTalk
+// chats — sync, /bind or sticky — and nothing else. The agent cannot name a
+// recipient. More than one distinct chat is ambiguous — Qoder asks the user to
+// choose in that case; here we fail closed rather than pick one.
 func resolveDeliveryTarget(sessionID string) (DeliveryTarget, string) {
 	if sessionID == "" {
 		return DeliveryTarget{}, "no_target"
 	}
-	subs, err := GetDingTalkSubscribersForSession(sessionID)
+	subs, err := GetDingTalkPushSubscribersForSession(sessionID)
 	if err != nil {
 		slog.Warn("dingtalk delivery: subscriber lookup failed", "error", err, "session_id", sessionID)
 		return DeliveryTarget{}, "no_target"
 	}
-	groups, err := GetDingTalkGroupsForSession(sessionID)
+	groups, err := GetDingTalkPushGroupsForSession(sessionID)
 	if err != nil {
 		slog.Warn("dingtalk delivery: group lookup failed", "error", err, "session_id", sessionID)
 		return DeliveryTarget{}, "no_target"
@@ -173,13 +207,13 @@ func resolveDeliveryTarget(sessionID string) (DeliveryTarget, string) {
 
 // deliverySender is the network seam. The default sends to exactly one
 // resolved chat via the DingTalk Manager's targeted APIs; tests replace it.
-type deliverySender func(ctx context.Context, target DeliveryTarget, title, text string, files []string) error
+type deliverySender func(ctx context.Context, target DeliveryTarget, title, text string, files []string) (textSent bool, err error)
 
 var sendTaskDelivery = defaultTaskDeliverySender
 
 // SetTaskDeliverySenderForTest swaps the send seam and returns the previous
 // one. Pass nil to restore the default. Only tests use this.
-func SetTaskDeliverySenderForTest(fn func(context.Context, DeliveryTarget, string, string, []string) error) func(context.Context, DeliveryTarget, string, string, []string) error {
+func SetTaskDeliverySenderForTest(fn func(context.Context, DeliveryTarget, string, string, []string) (bool, error)) func(context.Context, DeliveryTarget, string, string, []string) (bool, error) {
 	prev := sendTaskDelivery
 	if fn == nil {
 		sendTaskDelivery = defaultTaskDeliverySender
@@ -189,24 +223,26 @@ func SetTaskDeliverySenderForTest(fn func(context.Context, DeliveryTarget, strin
 	return prev
 }
 
-func defaultTaskDeliverySender(ctx context.Context, target DeliveryTarget, title, text string, files []string) error {
+func defaultTaskDeliverySender(ctx context.Context, target DeliveryTarget, title, text string, files []string) (bool, error) {
 	if !dingtalk.IsStarted() || dingtalk.GetPushMode() != "dingtalk" {
-		return fmt.Errorf("dingtalk channel not active")
+		return false, fmt.Errorf("dingtalk channel not active")
 	}
 	mgr := dingtalk.GetManager()
 	if mgr == nil {
-		return fmt.Errorf("no dingtalk manager")
+		return false, fmt.Errorf("no dingtalk manager")
 	}
+	textSent := false
 	if text != "" {
 		var err error
 		if target.ConversationID != "" {
-			err = mgr.SendGroupMarkdownMessage(ctx, target.ConversationID, title, text)
+			err = mgr.SendLongMarkdownMessage(ctx, "", target.ConversationID, title, text)
 		} else {
-			err = mgr.SendMarkdownMessage(ctx, target.UserID, title, text)
+			err = mgr.SendLongMarkdownMessage(ctx, target.UserID, "", title, text)
 		}
 		if err != nil {
-			return err
+			return false, err
 		}
+		textSent = true
 	}
 	for _, path := range files {
 		var err error
@@ -216,10 +252,10 @@ func defaultTaskDeliverySender(ctx context.Context, target DeliveryTarget, title
 			err = mgr.SendFileMessage(ctx, target.UserID, path)
 		}
 		if err != nil {
-			return fmt.Errorf("send file %s: %w", path, err)
+			return textSent, fmt.Errorf("send file %s: %w", path, err)
 		}
 	}
-	return nil
+	return textSent, nil
 }
 
 func deliveryTitle(sessionID, sessionTitle string) string {
@@ -234,8 +270,9 @@ func deliveryTitle(sessionID, sessionTitle string) string {
 
 // DeliverTaskResult performs one explicit delivery for a turn. Text and files
 // are sent only after a unique bound chat has been resolved; a failure at any
-// gate returns a status the caller can log (and tests can assert) without a
-// partial send.
+// gate returns a status the caller can log (and tests can assert). A send that
+// fails after the text landed reports TextSent=true, so a caller can tell a
+// partial delivery from one that never left.
 func DeliverTaskResult(ctx context.Context, sessionID, sessionTitle string, req ai.DeliverResultRequest) DeliveryResult {
 	if strings.TrimSpace(req.Text) == "" && len(req.Files) == 0 {
 		return DeliveryResult{Status: "no_content"}
@@ -246,7 +283,7 @@ func DeliverTaskResult(ctx context.Context, sessionID, sessionTitle string, req 
 		return DeliveryResult{Status: status}
 	}
 
-	files, rejected := selectDeliveryFiles(req.Files)
+	files, rejected := selectDeliveryFiles(req.Files, GetSessionProjectPath(sessionID))
 	if len(files) == 0 && strings.TrimSpace(req.Text) == "" {
 		return DeliveryResult{Status: "no_content", FilesRejected: rejected, Target: target.key()}
 	}
@@ -254,11 +291,11 @@ func DeliverTaskResult(ctx context.Context, sessionID, sessionTitle string, req 
 	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
 
-	err := sendTaskDelivery(ctx, target, deliveryTitle(sessionID, sessionTitle), strings.TrimSpace(req.Text), files)
+	textSent, err := sendTaskDelivery(ctx, target, deliveryTitle(sessionID, sessionTitle), strings.TrimSpace(req.Text), files)
 	result := DeliveryResult{
 		Status:        "delivered",
 		Target:        target.key(),
-		TextSent:      strings.TrimSpace(req.Text) != "",
+		TextSent:      textSent,
 		FilesSent:     files,
 		FilesRejected: rejected,
 	}
@@ -331,10 +368,17 @@ func stripDeliveredTagsFromRow(msgID int64, sessionID string) {
 	}
 }
 
+// deliveryWork lets tests wait for the off-loop explicit deliveries. Production
+// never waits on it: the send is best-effort and must not delay the turn.
+var deliveryWork sync.WaitGroup
+
 // deliverTurnResult is the runTurnFinalize hook. It parses the agent's
 // instruction, cleans the answer blocks (so no raw tag reaches the UI or the
 // push preview) and performs the send when the turn ended cleanly. A cancelled
 // or failed turn never delivers: its half-written files are not a result.
+//
+// The send itself runs off the turn goroutine: an explicit delivery may upload
+// tens of megabytes, and the terminal event must not wait for DingTalk.
 func deliverTurnResult(spec TurnSpec, blocks []model.ContentBlock, msgID int64, cancelReason, errText string) []model.ContentBlock {
 	reqs, cleaned := ai.ExtractDeliverResult(blocks)
 	if len(reqs) == 0 {
@@ -350,7 +394,17 @@ func deliverTurnResult(spec TurnSpec, blocks []model.ContentBlock, msgID int64, 
 		sessionTitle = info.Title
 	}
 	for _, req := range reqs {
-		DeliverTaskResult(context.Background(), spec.SessionID, sessionTitle, req)
+		req := req
+		deliveryWork.Add(1)
+		go func() {
+			defer deliveryWork.Done()
+			defer func() {
+				if r := recover(); r != nil {
+					slog.Error("dingtalk delivery: panic", "session_id", spec.SessionID, "panic", r)
+				}
+			}()
+			DeliverTaskResult(context.Background(), spec.SessionID, sessionTitle, req)
+		}()
 	}
 	return cleaned
 }

@@ -53,7 +53,8 @@ func setupDeliveryTestDB(t *testing.T) *sql.DB {
 	return db
 }
 
-// Only an explicit @ session is a delivery target; helpers write sync_session_id.
+// Delivery targets are sync ∪ bound ∪ last; writing sync_session_id is the
+// simplest way to give a test session one unique chat.
 func bindUser(t *testing.T, db *sql.DB, userID, sessionID string) {
 	t.Helper()
 	_, err := db.Exec(`INSERT INTO dingtalk_subscribers (user_id, sync_session_id) VALUES (?, ?)`, userID, sessionID)
@@ -113,9 +114,9 @@ func TestDeliverTaskResult_TextOnly(t *testing.T) {
 	var gotTarget DeliveryTarget
 	var gotText, gotTitle string
 	var gotFiles []string
-	prev := SetTaskDeliverySenderForTest(func(_ context.Context, target DeliveryTarget, title, text string, files []string) error {
+	prev := SetTaskDeliverySenderForTest(func(_ context.Context, target DeliveryTarget, title, text string, files []string) (bool, error) {
 		gotTarget, gotText, gotTitle, gotFiles = target, text, title, files
-		return nil
+		return text != "", nil
 	})
 	defer SetTaskDeliverySenderForTest(prev)
 
@@ -133,9 +134,9 @@ func TestDeliverTaskResult_TextOnly(t *testing.T) {
 func TestDeliverTaskResult_NoTargetAndEmptyContent(t *testing.T) {
 	db := setupDeliveryTestDB(t) // no bound chats at all
 	senderCalled := false
-	prev := SetTaskDeliverySenderForTest(func(context.Context, DeliveryTarget, string, string, []string) error {
+	prev := SetTaskDeliverySenderForTest(func(context.Context, DeliveryTarget, string, string, []string) (bool, error) {
 		senderCalled = true
-		return nil
+		return false, nil
 	})
 	defer SetTaskDeliverySenderForTest(prev)
 
@@ -173,9 +174,9 @@ func TestDeliverTaskResult_FilesWithBudget(t *testing.T) {
 
 	var gotTarget DeliveryTarget
 	var gotFiles []string
-	prev := SetTaskDeliverySenderForTest(func(_ context.Context, target DeliveryTarget, _ string, _ string, files []string) error {
+	prev := SetTaskDeliverySenderForTest(func(_ context.Context, target DeliveryTarget, _ string, _ string, files []string) (bool, error) {
 		gotTarget, gotFiles = target, files
-		return nil
+		return false, nil
 	})
 	defer SetTaskDeliverySenderForTest(prev)
 
@@ -190,9 +191,9 @@ func TestDeliverTaskResult_FilesWithBudget(t *testing.T) {
 	// usable files reports no_content instead of sending an empty message.
 	huge := makeFile("huge.pdf", deliveryFileMaxBytes+1)
 	senderCalled := false
-	prev = SetTaskDeliverySenderForTest(func(context.Context, DeliveryTarget, string, string, []string) error {
+	prev = SetTaskDeliverySenderForTest(func(context.Context, DeliveryTarget, string, string, []string) (bool, error) {
 		senderCalled = true
-		return nil
+		return false, nil
 	})
 	defer SetTaskDeliverySenderForTest(prev)
 	out = DeliverTaskResult(context.Background(), "s1", "", ai.DeliverResultRequest{Files: []string{huge}})
@@ -216,7 +217,7 @@ func TestDeliverTaskResult_ImagesInlineAndFileCardsUseSameBudget(t *testing.T) {
 	require.NoError(t, f.Truncate(deliveryImageMaxBytes+1))
 	require.NoError(t, f.Close())
 
-	files, rejected := selectDeliveryFiles([]string{img, bigImg})
+	files, rejected := selectDeliveryFiles([]string{img, bigImg}, "")
 	assert.Equal(t, []string{img}, files, "a 10 MiB image is allowed")
 	assert.Equal(t, 1, rejected, "an image over 10 MiB is rejected")
 }
@@ -227,9 +228,9 @@ func TestDeliverTurnResult_StripsTagAndDeliversScheduledTurn(t *testing.T) {
 
 	var gotText string
 	var gotFiles []string
-	prev := SetTaskDeliverySenderForTest(func(_ context.Context, _ DeliveryTarget, _ string, text string, files []string) error {
+	prev := SetTaskDeliverySenderForTest(func(_ context.Context, _ DeliveryTarget, _ string, text string, files []string) (bool, error) {
 		gotText, gotFiles = text, files
-		return nil
+		return text != "", nil
 	})
 	defer SetTaskDeliverySenderForTest(prev)
 
@@ -238,6 +239,7 @@ func TestDeliverTurnResult_StripsTagAndDeliversScheduledTurn(t *testing.T) {
 	spec := TurnSpec{Mode: ModeScheduled, SessionID: "s1"}
 	blocks := []model.ContentBlock{{Type: "text", Text: `<clawbench-deliver-result>nightly build passed</clawbench-deliver-result>`}}
 	cleaned := deliverTurnResult(spec, blocks, 0, "", "")
+	deliveryWork.Wait()
 
 	assert.Equal(t, "nightly build passed", gotText)
 	assert.Empty(t, gotFiles)
@@ -252,9 +254,9 @@ func TestDeliverTurnResult_CancelledTurnDoesNotDeliver(t *testing.T) {
 	db := setupDeliveryTestDB(t)
 	bindUser(t, db, "u1", "s1")
 	called := false
-	prev := SetTaskDeliverySenderForTest(func(context.Context, DeliveryTarget, string, string, []string) error {
+	prev := SetTaskDeliverySenderForTest(func(context.Context, DeliveryTarget, string, string, []string) (bool, error) {
 		called = true
-		return nil
+		return false, nil
 	})
 	defer SetTaskDeliverySenderForTest(prev)
 
@@ -301,14 +303,53 @@ func TestDeliverTurnResult_UsesBoundSessionScope(t *testing.T) {
 	bindUser(t, db, "u1", "s1")
 
 	called := false
-	prev := SetTaskDeliverySenderForTest(func(context.Context, DeliveryTarget, string, string, []string) error {
+	prev := SetTaskDeliverySenderForTest(func(context.Context, DeliveryTarget, string, string, []string) (bool, error) {
 		called = true
-		return nil
+		return false, nil
 	})
 	defer SetTaskDeliverySenderForTest(prev)
 
 	blocks := []model.ContentBlock{{Type: "text", Text: `<clawbench-deliver-result>for s2</clawbench-deliver-result>`}}
 	cleaned := deliverTurnResult(TurnSpec{Mode: ModeInteractive, SessionID: "s2"}, blocks, 0, "", "")
+	deliveryWork.Wait()
 	assert.False(t, called, "a different session must fail closed")
 	assert.Equal(t, "for s2", strings.TrimSpace(cleaned[0].Text))
+}
+
+// The files attribute is model output: an injected instruction must not be
+// able to upload the database or a home-directory secret. Only absolute paths
+// inside the session's project directory are accepted.
+func TestSelectDeliveryFiles_RejectsOutsideProject(t *testing.T) {
+	root := t.TempDir()
+	inside := filepath.Join(root, "ok.txt")
+	require.NoError(t, os.WriteFile(inside, []byte("ok"), 0o644))
+	outsideDir := t.TempDir()
+	outside := filepath.Join(outsideDir, "secret.txt")
+	require.NoError(t, os.WriteFile(outside, []byte("secret"), 0o644))
+
+	files, rejected := selectDeliveryFiles([]string{inside, outside, "relative.txt", "../../etc/passwd"}, root)
+	assert.Equal(t, []string{inside}, files)
+	assert.Equal(t, 0, rejected, "a rejected path is not a budget rejection")
+}
+
+// A file failure after the text landed must report TextSent=true: a caller
+// retrying on "send_failed" would otherwise duplicate the text.
+func TestDeliverTaskResult_PartialSendReportsTextSent(t *testing.T) {
+	db := setupDeliveryTestDB(t)
+	bindUser(t, db, "u1", "s1")
+	dir := t.TempDir()
+	file := filepath.Join(dir, "a.txt")
+	require.NoError(t, os.WriteFile(file, []byte("x"), 0o644))
+
+	prev := SetTaskDeliverySenderForTest(func(context.Context, DeliveryTarget, string, string, []string) (bool, error) {
+		return true, fmt.Errorf("file upload failed")
+	})
+	defer SetTaskDeliverySenderForTest(prev)
+
+	out := DeliverTaskResult(context.Background(), "s1", "", ai.DeliverResultRequest{
+		Text:  "report",
+		Files: []string{file},
+	})
+	assert.Equal(t, "send_failed", out.Status)
+	assert.True(t, out.TextSent, "the text was already delivered before the file failed")
 }

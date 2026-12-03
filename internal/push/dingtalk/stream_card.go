@@ -84,6 +84,11 @@ type streamCardState struct {
 	// killed); StreamFinal waits on it so the ledger record lands before the
 	// turn's terminal push races it.
 	done chan struct{}
+	// next is the card set armed by a message that arrived while THIS turn was
+	// still running (a queued message). It is installed only after this turn's
+	// closing pass, so the running turn keeps its card and the next turn gets
+	// its own instead of inheriting a finalized one.
+	next *streamCardState
 
 	mu        sync.Mutex
 	text      strings.Builder
@@ -126,6 +131,14 @@ func (r *streamRegistry) get(sessionID string) *streamCardState {
 	return st
 }
 
+// terminal reports whether the state has been finalized or killed, i.e. a new
+// card set may replace it.
+func (st *streamCardState) terminal() bool {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	return st.dead || st.closed
+}
+
 // drop removes the session's state, but only when it is still the same entry:
 // WatchStreamCard may already have installed the next turn's state under the
 // same key, and the old state's cleanup must not delete that.
@@ -152,11 +165,12 @@ func (r *streamRegistry) sweepLocked(now time.Time) {
 // configured one wins; an unset config falls back to DingTalk's public reply
 // card, so the Qoder-style status box works out of the box.
 func aiCardTemplateID(m *Manager) string {
-	if m == nil || m.cfg == nil {
+	if m == nil {
 		return ""
 	}
-	if m.cfg.AiCardTemplateID != "" {
-		return m.cfg.AiCardTemplateID
+	cfg := m.config()
+	if cfg.AiCardTemplateID != "" {
+		return cfg.AiCardTemplateID
 	}
 	return officialReplyTemplateID
 }
@@ -253,15 +267,40 @@ func WatchStreamCard(sessionID string, target chatTarget, heading string) {
 	if sessionID == "" || target.userID == "" || !streamEnabled(mgr, sessionID) {
 		return
 	}
-	streamCards.mu.Lock()
-	streamCards.sweepLocked(time.Now())
-	old := streamCards.bySession[sessionID]
 	st := &streamCardState{
 		target:  target,
 		heading: heading,
 		started: time.Now(),
 		done:    make(chan struct{}),
 	}
+	// A message can arrive while the previous turn is still running (it is
+	// queued). Replacing the live state would close the running turn's card
+	// early and route its remaining deltas into the queued message's card. Hold
+	// the new arm until the running turn finalizes; the queued turn starts only
+	// after that, so it still gets a card of its own.
+	//
+	// The session-running check is the recovery path for a stale live state
+	// whose executor died without Finalize: once no runner exists, the old
+	// state is closed and the new arm takes over immediately. It runs outside
+	// the registry lock because it may hit the DB.
+	if old := streamCards.get(sessionID); old != nil && !old.terminal() &&
+		sessionMessenger != nil && sessionMessenger.IsSessionRunning(sessionID) {
+		streamCards.mu.Lock()
+		if streamCards.bySession[sessionID] == old && !old.terminal() {
+			old.mu.Lock()
+			old.next = st
+			old.mu.Unlock()
+			streamCards.mu.Unlock()
+			slog.Info("dingtalk: stream card deferred until the running turn closes",
+				"session_id", sessionID, "user_id", target.userID, "conversation_id", target.conversationID)
+			return
+		}
+		streamCards.mu.Unlock()
+	}
+
+	streamCards.mu.Lock()
+	streamCards.sweepLocked(time.Now())
+	old := streamCards.bySession[sessionID]
 	streamCards.bySession[sessionID] = st
 	streamCards.mu.Unlock()
 	// A claim left by an earlier turn must not answer this one: a finalize that
@@ -269,8 +308,8 @@ func WatchStreamCard(sessionID string, target chatTarget, heading string) {
 	// here and send the previous turn's text as the new answer.
 	purgeCardDeliveries(sessionID)
 	if old != nil {
-		// Previous turn's card never finalized (e.g. the user sent another
-		// message while it ran). Close it out on a best-effort basis.
+		// Previous turn's card never finalized (e.g. the executor crashed).
+		// Close it out on a best-effort basis.
 		old.mu.Lock()
 		old.closed = true
 		old.mu.Unlock()
@@ -282,6 +321,31 @@ func WatchStreamCard(sessionID string, target chatTarget, heading string) {
 	// otherwise hide it.
 	slog.Info("dingtalk: stream card armed",
 		"session_id", sessionID, "user_id", target.userID, "conversation_id", target.conversationID)
+}
+
+// installNext arms the card a queued message requested while the just-closed
+// turn was still running. Called after the old state is dropped and its
+// delivery claim recorded, so the next turn starts with a fresh card.
+func (m *Manager) installNext(sessionID string, st *streamCardState) {
+	st.mu.Lock()
+	next := st.next
+	st.next = nil
+	st.mu.Unlock()
+	if next == nil {
+		return
+	}
+	streamCards.mu.Lock()
+	if streamCards.bySession[sessionID] != nil {
+		// Another arm won the slot (e.g. a fresh message after the old state was
+		// already dropped); its card is the right one for the next turn.
+		streamCards.mu.Unlock()
+		return
+	}
+	next.started = time.Now()
+	streamCards.bySession[sessionID] = next
+	streamCards.mu.Unlock()
+	m.pumpStream(sessionID, next, false)
+	slog.Info("dingtalk: deferred stream card armed", "session_id", sessionID, "user_id", next.target.userID)
 }
 
 // StreamDelta feeds one assistant-text delta into the session's card. Cheap
@@ -571,6 +635,7 @@ func (m *Manager) haltStreaming(sessionID string, st *streamCardState, slot *str
 	}
 	closeStreamDone(st)
 	streamCards.drop(sessionID, st)
+	m.installNext(sessionID, st)
 }
 
 // closeStreamCards runs the turn's closing pass. Every card that showed
@@ -604,13 +669,13 @@ func (m *Manager) closeStreamCards(sessionID string, st *streamCardState, fullTe
 		}
 		p := plan{slot: slot}
 		if i < len(segs) {
+			// Always finalize with the authoritative segment text, even for a
+			// card whose incremental frame failed: the finalize frame is a
+			// separate attempt, and only a card that ACCEPTS it counts toward
+			// coverage. Using the last accepted text here (the old rule) broke
+			// after a content_reset, when that text is no longer a prefix of
+			// the segment and the rune arithmetic over-claimed coverage.
 			p.text, p.end, p.counts = segs[i].text, segs[i].end, true
-			if slot.dead {
-				// A card whose frame failed only claims what it last accepted,
-				// which is a prefix of its segment; the push continues from there.
-				p.text = slot.text
-				p.end -= runeLen(segs[i].text) - runeLen(slot.text)
-			}
 		} else {
 			// A card a rewind left behind: close it, but count nothing.
 			p.text = slot.text
@@ -705,6 +770,9 @@ func (m *Manager) closeStreamCards(sessionID string, st *streamCardState, fullTe
 	if covered > 0 {
 		recordCardDelivery(sessionID, target.userID, fullText, covered)
 	}
+	// The old card set is closed and its claim recorded; a queued message's
+	// deferred arm can now take the slot without stealing this turn's card.
+	m.installNext(sessionID, st)
 	closeStreamDone(st)
 	slog.Debug("dingtalk: AI cards finalized", "session_id", sessionID,
 		"cards", len(plans), "covered_runes", covered)

@@ -445,7 +445,40 @@ func (e *SessionExecutor) timelineSID() string {
 // Split out from forwardEvent so the coalescer's buffer boundary and the
 // transport are separable (and so emit never re-enters the coalescer).
 func (e *SessionExecutor) emitStreamEvent(event ai.StreamEvent) {
-	ws.EmitToSession(e.timelineSID(), event)
+	// Filter the text protocol tags before the sinks. The Web sink drops the
+	// <clawbench-deliver-result> wrapper but keeps <clawbench-ask-question>
+	// (the frontend parses it to render the live card); the IM sink has its own
+	// filter that also drops the ask payload. A delta that consisted only of a
+	// tag header produces no Web output and is skipped for that sink.
+	//
+	// Only the main speaker is filtered: a sub-agent's content interleaves with
+	// the main stream, and letting it share the same state machine would splice
+	// two different partial tags together.
+	rawContent := event.Content
+	emitWS := true
+	if event.Type == "content" && event.MemberName == "" {
+		text := deliveryTagFilterFor(e.cfg.SessionID).push(event.Content)
+		if text == "" {
+			// The whole delta was a tag header/wrapper. The Web sink has
+			// nothing to show, but the IM sink must still see the raw delta:
+			// its own filter needs the same prefix stream to recognise a tag
+			// split across frames.
+			emitWS = false
+		} else {
+			event.Content = text
+		}
+	} else if event.Type == eventTypeContentReset && event.MemberName == "" {
+		resetDeliveryTagFilter(e.cfg.SessionID)
+	}
+	if emitWS {
+		ws.EmitToSession(e.timelineSID(), event)
+	}
+	if event.Type == "content" {
+		// The IM sink has its own filter (it also drops the ask-question span,
+		// which the Web sink keeps for the frontend renderer), so hand it the
+		// raw text instead of the Web-filtered one.
+		event.Content = rawContent
+	}
 	imStreamEventHook(e.cfg.SessionID, event)
 }
 
@@ -874,6 +907,11 @@ func (e *SessionExecutor) forwardEvent(event ai.StreamEvent) {
 func (e *SessionExecutor) RunWithChannel(eventCh <-chan ai.StreamEvent) RunResult {
 	e.wallStart = time.Now().UnixMilli()
 	wallStart := time.Now()
+
+	// A new turn starts with clean tag-filter state: a previous turn that ended
+	// without Finalize (panic) could otherwise leave a partial tag in the
+	// buffer and swallow the next answer's opening text.
+	resetDeliveryTagFilter(e.cfg.SessionID)
 
 	// flushTicker guarantees that sparse-but-ongoing streams (e.g. a long tool
 	// call with few content events) still get persisted periodically, even when
@@ -2092,8 +2130,18 @@ func (e *SessionExecutor) Finalize(result RunResult, eventCh <-chan ai.StreamEve
 	// split across the last delta cannot leave the answer truncated in the card.
 	// The terminal Markdown push still carries the complete reply; the card is
 	// only a capped live preview.
-	if tail := flushIMDeliveryTags(e.cfg.SessionID); tail != "" {
-		push.ImStreamDelta(e.cfg.SessionID, tail)
+	wsTail, imTail := flushTagFilters(e.cfg.SessionID)
+	if wsTail != "" {
+		// Carry the streaming row id so a shared timeline routes the tail to
+		// the right bubble.
+		ws.EmitToSession(e.timelineSID(), ai.StreamEvent{
+			Type:               "content",
+			Content:            wsTail,
+			StreamingMessageID: e.cfg.StreamingMessageID,
+		})
+	}
+	if imTail != "" {
+		push.ImStreamDelta(e.cfg.SessionID, imTail)
 	}
 	push.ImStreamFinal(e.cfg.SessionID, imTurnOutcome(result))
 

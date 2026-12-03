@@ -125,13 +125,23 @@ func groupTargetsForSession(sessionID string) []common.GroupTargetInfo {
 }
 
 // sessionPushGroups returns the chats a turn's own session-scoped replies
-// (terminal push, question cards, approval cards) must reach. Besides the
-// explicit @短ID sync groups, the group that ORIGINATED this turn is always a
-// target: a question asked in a group must be answered in that group even
-// though nobody set a desktop-sync marker there. Mirroring desktop input is a
-// different, opt-in path and keeps using groupTargetsForSession (sync-only).
+// (terminal push, question cards, approval cards) must reach. It prefers the
+// wide lookup (sync ∪ bound ∪ last) so a group that started a turn through
+// /bind or a sticky target still gets that turn's reply; the origin group is
+// always added for adapters that only expose the sync marker. Mirroring
+// desktop input is a different, sync-only path (groupTargetsForSession).
 func sessionPushGroups(sessionID string) []common.GroupTargetInfo {
-	groups := groupTargetsForSession(sessionID)
+	var groups []common.GroupTargetInfo
+	if store, ok := db.(pushTargetsDB); ok && sessionID != "" {
+		found, err := store.GetPushGroupsForSession(sessionID)
+		if err != nil {
+			slog.Warn("dingtalk: push group targets lookup failed", "error", err, "session_id", sessionID)
+		} else {
+			groups = found
+		}
+	} else {
+		groups = groupTargetsForSession(sessionID)
+	}
 	if sessionID == "" {
 		return groups
 	}
@@ -168,8 +178,9 @@ func groupMembers(conversationID string) []common.SubscriberInfo {
 // turnOrigin remembers who started a session's current turn and from which
 // chat, so the notifications it produces (streaming card, ask card, approval
 // card) land back in that chat. Process-local by design: a turn never outlives
-// the server that started it, and a stale entry only costs a card falling back
-// to the sender's single-chat space.
+// the server that started it, and a stale entry only routes a later turn's
+// card to the chat that last originated one — still a participant of this
+// session, never a stranger.
 type turnOrigin struct {
 	sc chatScope
 	at time.Time

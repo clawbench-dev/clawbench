@@ -498,6 +498,18 @@ func (m *Manager) sendLongMarkdown(ctx context.Context, target chatTarget, title
 	return nil
 }
 
+// SendLongMarkdownMessage sends one logical Markdown message with the same
+// table degradation and segmentation as the session push path. Exactly one of
+// userID / conversationID is set; conversationID wins. Exported for the
+// service layer's explicit task-result delivery, which used to bypass the
+// segmentation and could be rejected for an over-long body.
+func (m *Manager) SendLongMarkdownMessage(ctx context.Context, userID, conversationID, title, markdown string) error {
+	if conversationID != "" {
+		return m.sendLongMarkdown(ctx, chatTarget{conversationID: conversationID}, title, markdown)
+	}
+	return m.sendLongMarkdown(ctx, userTarget(userID), title, markdown)
+}
+
 // sendChatMarkdown routes one markdown message to whichever robot API owns the
 // target: batchSend for a person, groupMessages/send for a group.
 func (m *Manager) sendChatMarkdown(ctx context.Context, target chatTarget, title, markdown string) error {

@@ -120,6 +120,41 @@ func (r *approvalRegistry) resolve(track string, params map[string]string) {
 	}
 }
 
+// markDelivered points the permission lookup at a card that actually landed,
+// so a later external resolution updates a visible card rather than a failed
+// registration.
+func (r *approvalRegistry) markDelivered(track string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if p := r.byTrack[track]; p != nil {
+		r.byPerm[permKey(p.SessionID, p.PermissionID)] = track
+	}
+}
+
+// remove drops a registration whose card never landed. If it had taken over
+// the permission lookup, another live card for the same permission (another
+// recipient's) is promoted so an external resolution still finds one.
+func (r *approvalRegistry) remove(track string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	p := r.byTrack[track]
+	if p == nil {
+		return
+	}
+	delete(r.byTrack, track)
+	key := permKey(p.SessionID, p.PermissionID)
+	if r.byPerm[key] != track {
+		return
+	}
+	delete(r.byPerm, key)
+	for otherTrack, other := range r.byTrack {
+		if other.SessionID == p.SessionID && other.PermissionID == p.PermissionID {
+			r.byPerm[key] = otherTrack
+			break
+		}
+	}
+}
+
 func (r *approvalRegistry) handledParams(track string) (map[string]string, bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -171,19 +206,12 @@ func permissionBridgeStore() permissionBridge {
 }
 
 // approvalTargets returns the users tied to a session WITHOUT the broadcast
-// fallback: an approval card must only reach subscribers the session actually
-// belongs to, never every subscriber in the org.
+// fallback. It uses the push lookup (sync ∪ bound ∪ last + the turn's own DM
+// origin) so a person who started the turn from a plain/sticky message still
+// gets the approval card; an approval must only reach chats the session
+// actually belongs to, never every subscriber in the org.
 func approvalTargets(sessionID string) ([]common.SubscriberInfo, error) {
-	if db == nil {
-		return nil, nil
-	}
-	targeted, ok := db.(interface {
-		GetSubscribersForSession(string) ([]common.SubscriberInfo, error)
-	})
-	if !ok {
-		return nil, nil
-	}
-	return targeted.GetSubscribersForSession(sessionID)
+	return sessionPushSubscribers(sessionID)
 }
 
 // cardNoticeWindow is how long a delivered approval card suppresses the plain
@@ -241,7 +269,7 @@ func PushPermissionRequest(sessionID, sessionTitle string, req common.Permission
 		return false
 	}
 	mgr := GetManager()
-	if mgr == nil || mgr.cfg == nil {
+	if mgr == nil {
 		return false
 	}
 	options := normalizeApprovalOptions(req.Options)
@@ -277,7 +305,7 @@ func PushPermissionRequest(sessionID, sessionTitle string, req common.Permission
 	defer cancel()
 
 	heading := mgr.sessionDisplayLabel(sessionID, sessionTitle)
-	public := mgr.cfg.ApprovalCardTemplateID == ""
+	public := mgr.config().ApprovalCardTemplateID == ""
 	sent := 0
 	for _, sub := range subs {
 		params := approvalCardParams(heading, req, options, "pending", "")
@@ -285,14 +313,9 @@ func PushPermissionRequest(sessionID, sessionTitle string, req common.Permission
 			params = publicApprovalPendingParams(heading, req, options)
 		}
 		trackID := approvalTrackPrefix + uuid.NewString()
-		// An approval never goes to the group space, even for a group turn, so the
-		// target is always the recipient's single chat.
-		if err := mgr.createAndDeliverTemplate(ctx, mgr.approvalTemplateID(),
-			userTarget(sub.UserID), trackID, params); err != nil {
-			slog.Warn("dingtalk: approval card send failed",
-				"error", err, "user_id", sub.UserID, "session_id", sessionID)
-			continue
-		}
+		// Register BEFORE the send: the card send is off the event loop now, so
+		// a web-side answer (PermissionResolved) can land while the HTTP call is
+		// still in flight. A missing registration would leave that card live.
 		approvals.register(&pendingApproval{
 			OutTrackID:   trackID,
 			SessionID:    sessionID,
@@ -305,6 +328,16 @@ func PushPermissionRequest(sessionID, sessionTitle string, req common.Permission
 			Public:       public,
 			Created:      time.Now(),
 		})
+		// An approval never goes to the group space, even for a group turn, so the
+		// target is always the recipient's single chat.
+		if err := mgr.createAndDeliverTemplate(ctx, mgr.approvalTemplateID(),
+			userTarget(sub.UserID), trackID, params); err != nil {
+			slog.Warn("dingtalk: approval card send failed",
+				"error", err, "user_id", sub.UserID, "session_id", sessionID)
+			approvals.remove(trackID)
+			continue
+		}
+		approvals.markDelivered(trackID)
 		sent++
 	}
 	if sent > 0 {

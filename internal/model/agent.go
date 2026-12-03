@@ -831,7 +831,7 @@ When the user explicitly asks to deliver a task result or local files to the bou
 The result text to deliver.
 </clawbench-deliver-result>
 
-The files attribute is optional; paths must be absolute and user-designated or generated in this session. You cannot choose a recipient: the server sends only to the DingTalk chat bound to this session, and fails closed if there is no unique binding. Do not emit this tag unless delivery was requested; ordinary replies and task summaries must stay plain text.`
+The files attribute is optional; paths must be absolute, inside the session's project directory, and user-designated or generated in this session. You cannot choose a recipient: the server sends only to the DingTalk chat bound to this session, and fails closed if there is no unique binding. Do not emit this tag unless delivery was requested; ordinary replies and task summaries must stay plain text.`
 
 // builtinRulesTemplate is the base prompt for the in-process agent only.
 //

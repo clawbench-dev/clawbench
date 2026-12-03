@@ -304,6 +304,7 @@ PushAskOtherRequired: When choosing "Other", type your answer in the text field.
 PushAskCardTitle: Your input is needed
 PushAskCardSubmitAll: Submit answers
 PushAskCardOther: Other
+PushAskCardNoSelection: None (clear selection)
 PushAskCardExtra: Additional notes
 PushAskCardInput: Type your answer
 PushAskCardHint: Choose from the dropdown, add a note, then submit - or simply reply with an option number or label.

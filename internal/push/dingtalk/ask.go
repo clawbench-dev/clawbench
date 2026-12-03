@@ -74,6 +74,10 @@ var askStore = &askRegistry{
 	submitted: map[string]askSubmission{},
 }
 
+// askCardWork tracks the cancel path's detached card-lock goroutine. Tests wait
+// on it before restoring the package-level card URLs; production never does.
+var askCardWork sync.WaitGroup
+
 // normalizeAskQuestions trims empty questions and clamps the per-card count.
 // DingTalk's form component renders comfortably with a handful of fields; the
 // same cap as the frontend's practical card size keeps the template readable.
@@ -297,23 +301,61 @@ func consumeAskPushSuppression(sessionID string) bool {
 	return found
 }
 
+// pushTargetsDB is the wider reverse lookup for IM-originated output: sync ∪
+// bound ∪ last, plus the matching groups. Kept optional so test doubles and
+// other channels' adapters keep working with the sync-only GetSubscribersForSession.
+type pushTargetsDB interface {
+	GetPushSubscribersForSession(string) ([]common.SubscriberInfo, error)
+	GetPushGroupsForSession(string) ([]common.GroupTargetInfo, error)
+}
+
+// sessionPushSubscribers resolves the user chats a session's output must reach.
+// It prefers the wide lookup (sync ∪ bound ∪ last) and falls back to the
+// sync-only one for adapters that do not implement it. The turn's own origin
+// is always included for a single-chat turn: a person who asked from DingTalk
+// must get the answer and any question even if their binding has moved on.
+func sessionPushSubscribers(sessionID string) ([]common.SubscriberInfo, error) {
+	var subs []common.SubscriberInfo
+	if db != nil && sessionID != "" {
+		if targeted, ok := db.(pushTargetsDB); ok {
+			found, err := targeted.GetPushSubscribersForSession(sessionID)
+			if err != nil {
+				return nil, err
+			}
+			subs = found
+		} else if targeted, ok := db.(interface {
+			GetSubscribersForSession(string) ([]common.SubscriberInfo, error)
+		}); ok {
+			found, err := targeted.GetSubscribersForSession(sessionID)
+			if err != nil {
+				return nil, err
+			}
+			subs = found
+		}
+	}
+	if origin := turnOriginFor(sessionID); origin != nil && !origin.isGroup() && origin.staffID != "" {
+		seen := false
+		for _, s := range subs {
+			if s.UserID == origin.staffID {
+				seen = true
+				break
+			}
+		}
+		if !seen {
+			subs = append(subs, common.SubscriberInfo{UserID: origin.staffID, UserName: origin.nick})
+		}
+	}
+	return subs, nil
+}
+
 // sessionPushTargets resolves the chats a session may push into. There is no
-// broadcast fallback: only the explicit @短ID sync groups and the group that
-// originated this turn (see sessionPushGroups) are eligible. Sticky and /bind
-// targets address inbound messages but must not cause an unrelated session's
-// reply or question to be broadcast to every subscriber.
+// broadcast fallback: only chats with an explicit relationship (sync, /bind,
+// sticky) and the chat that originated this turn are eligible. Sticky and
+// /bind targets address inbound messages and own the turn they started; they
+// are not used by the desktop-input mirror, which stays sync-only.
 func sessionPushTargets(sessionID string) ([]common.SubscriberInfo, []common.GroupTargetInfo, error) {
 	groups := sessionPushGroups(sessionID)
-	if db == nil || sessionID == "" {
-		return nil, groups, nil
-	}
-	targeted, ok := db.(interface {
-		GetSubscribersForSession(string) ([]common.SubscriberInfo, error)
-	})
-	if !ok {
-		return nil, groups, nil
-	}
-	subs, err := targeted.GetSubscribersForSession(sessionID)
+	subs, err := sessionPushSubscribers(sessionID)
 	if err != nil {
 		return nil, groups, err
 	}
@@ -350,7 +392,7 @@ func PushAskQuestion(sessionID, sessionTitle string, questions []model.AskQuesti
 		return false
 	}
 	mgr := GetManager()
-	if mgr == nil || mgr.cfg == nil {
+	if mgr == nil {
 		pushBlocked("ask", sessionID, "no_manager")
 		return false
 	}
@@ -365,11 +407,15 @@ func PushAskQuestion(sessionID, sessionTitle string, questions []model.AskQuesti
 		return false
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	// This runs inside the executor's Finalize on purpose: the pending ask must
+	// be registered before the terminal "completed" push so that push can be
+	// suppressed (consumeAskPushSuppression). Keep the window short — a slow
+	// card API must not delay the turn's terminal event by the full 15s.
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
 	heading := mgr.sessionDisplayLabel(sessionID, sessionTitle)
-	public := mgr.cfg.CardTemplateID == ""
+	public := mgr.config().CardTemplateID == ""
 	sent := 0
 
 	// Group targets first: the shared card is the one the group will answer. Its
@@ -729,7 +775,11 @@ func (m *Manager) onAskCancel(req *card.CardRequest, p *pendingAsk) *card.CardRe
 	otherTracks := retireSessionAsks(p.SessionID, req.OutTrackId, m)
 	markAnswerSubmitted(req.OutTrackId, "", final)
 	tracks := append([]string{req.OutTrackId}, otherTracks...)
-	go m.finalizeCancelledAskCards(tracks, final)
+	askCardWork.Add(1)
+	go func() {
+		defer askCardWork.Done()
+		m.finalizeCancelledAskCards(tracks, final)
+	}()
 	slog.Info("dingtalk: ask card cancelled", "session_id", p.SessionID, "user_id", req.UserId)
 	return cardParamsResponse(params)
 }

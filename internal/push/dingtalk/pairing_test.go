@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -64,6 +65,23 @@ func (f *fakePairingStore) UpsertPairing(rec PairingRecord) error {
 		rec.UpdatedAt = time.Now()
 	}
 	f.rows[rec.PairKey] = rec
+	return nil
+}
+
+func (f *fakePairingStore) RefreshPairingNames(rec PairingRecord) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	existing, ok := f.rows[rec.PairKey]
+	if !ok || existing.Status != "pending" {
+		return nil
+	}
+	if rec.RequesterName != "" {
+		existing.RequesterName = rec.RequesterName
+	}
+	if rec.GroupName != "" {
+		existing.GroupName = rec.GroupName
+	}
+	f.rows[rec.PairKey] = existing
 	return nil
 }
 
@@ -211,6 +229,26 @@ func TestAdmitDuplicatePendingStaysSilent(t *testing.T) {
 	}
 	if cards.String() != askCards {
 		t.Error("a duplicate pending request must not raise a second card")
+	}
+}
+
+// A duplicate pending message may refresh the names, but it must NOT move the
+// re-ask window: otherwise an applicant who keeps messaging would stay muted
+// forever, which is exactly what the stale-request re-ask exists to prevent.
+func TestAdmitDuplicatePendingDoesNotMoveReaskWindow(t *testing.T) {
+	mgr, store, _ := pairingEnv(t, "owner-1")
+	hook, _ := webhookStub(t)
+	mgr.httpClient = hook.Client()
+
+	sc := chatScope{staffID: "stranger", nick: "小李"}
+	mgr.admit(context.Background(), pairingData(hook.URL, "stranger", "小李"), sc, nil)
+	first := store.rows["person:stranger"].UpdatedAt
+
+	time.Sleep(2 * time.Millisecond) // a refreshed stamp would differ visibly
+	mgr.admit(context.Background(), pairingData(hook.URL, "stranger", "小李"), sc, nil)
+
+	if !store.rows["person:stranger"].UpdatedAt.Equal(first) {
+		t.Fatal("a duplicate pending message must not move the re-ask window")
 	}
 }
 
@@ -747,9 +785,9 @@ func TestPairingCallbackRedeliveryReplaysTerminalCard(t *testing.T) {
 	hook, _ := webhookStub(t)
 	mgr.httpClient = hook.Client()
 
-	replays := 0
+	var replays atomic.Int32
 	mgr.admit(context.Background(), pairingData(hook.URL, "stranger", "小李"),
-		chatScope{staffID: "stranger", nick: "小李"}, func() { replays++ })
+		chatScope{staffID: "stranger", nick: "小李"}, func() { replays.Add(1) })
 	waitInboundWork(t)
 	tracks := pendingPairingTracks("person:stranger")
 	if len(tracks) == 0 {
@@ -757,7 +795,7 @@ func TestPairingCallbackRedeliveryReplaysTerminalCard(t *testing.T) {
 	}
 	final := mgr.onPairingCallback(context.Background(),
 		pairingCallback(tracks[0], "owner-1", pairingDecisionAllow))
-	waitFor(t, func() bool { return replays == 1 }, "the held message runs once")
+	waitFor(t, func() bool { return replays.Load() == 1 }, "the held message runs once")
 
 	for _, track := range tracks {
 		again := mgr.onPairingCallback(context.Background(),
@@ -767,8 +805,8 @@ func TestPairingCallbackRedeliveryReplaysTerminalCard(t *testing.T) {
 		}
 	}
 	waitInboundWork(t)
-	if replays != 1 {
-		t.Errorf("a redelivered callback must not replay the message twice, got %d", replays)
+	if replays.Load() != 1 {
+		t.Errorf("a redelivered callback must not replay the message twice, got %d", replays.Load())
 	}
 }
 

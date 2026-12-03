@@ -51,7 +51,7 @@ Agent 输出 <clawbench-ask-question> 或 AskUserQuestion
   → 发卡失败：编号文本选项，并登记该用户的待回答状态
   → 用户下拉选择并提交（question:0:submitAll）或点「取消」（user_cancel）
   → Stream 卡片回调 onCardCallback
-  → 从 form.qN_choice/qN_custom 解析选项 → "- 选项"（多问题以空行分隔）
+  → 从 form.qN_choice/qN_custom 解析答案 → "- 选项"；同一题同时有选中项和输入文本时两者都保留、各占一行（与 Web 卡片一致），多题之间空行分隔
   → SendMessageToSession 把答案发回原会话；取消则 StopAndClearSession 结束本次执行
   → 回复「你的回答 / 已将你的回答提交给 ClawBench。」
   → 卡片更新为 submitted 终态（摘要表），移除表单
@@ -225,7 +225,7 @@ ACP RequestPermission → PermissionApproval tool_use 事件（含 options/permi
   → 钉钉-origin 输入不会回环（入口不同，且 MirrorUserInput 拒绝 MirrorIM）
 ```
 
-同步的群按 `conversation_id` 整群投一份，不按成员逐个私聊；会话没有被显式 @ 过时整条链路 no-op（包括 `/bind` 与粘性目标都不触发镜像/终态推送）。会话级投递与「WS 在线是否抑制」是两件事：`push_when_client_online` 关闭（默认）时只要有一个网页/桌面客户端连着，钉钉对所有会话都静默（`clientOnline()` 的全局 `HasConnectedClients` 门）；开启后则不再静默，真机验证不必关浏览器。`/bind` 与粘性目标只寻址，不决定镜像范围。
+同步的群按 `conversation_id` 整群投一份，不按成员逐个私聊；会话没有被显式 @ 过时整条链路 no-op（包括 `/bind` 与粘性目标都不触发镜像/终态推送）。会话级投递与「WS 在线是否抑制」是两件事：`push_when_client_online` 关闭（默认）时只要有一个网页/桌面客户端连着，钉钉对所有会话都静默（`clientOnline()` 的全局 `HasConnectedClients` 门）；开启后只放行被显式 `@短ID` 的那个会话（`explicitlyAddressedSession()` 读 sync 标记），其他会话仍静默；验证被 @ 的会话时不必关浏览器。`/bind` 与粘性目标只寻址，不决定镜像范围。
 
 助手回复正文与 Qoder CN 的回复卡片同形：直接以答案开头，不再有 `### 会话标题` 或 `**项目**: <path>`；会话标题只留在 `msgParam.title`（会话列表预览），输入镜像仍是紧凑的 `📝[ClawBench] <原文>` 单行。
 
@@ -244,7 +244,7 @@ Agent  replies 带 delivery 标签
   → runTurnFinalize 从最终正文读改写回库，剥掉残留标签
 ```
 
-定时任务走同一个 finalize 钩子（`settleTaskAttempt`），因此「做完周报后把正文和原文件发到钉钉」这类请求不需要单独代码路径。流式卡片也会过滤标签包装（支持跨增量拆包），手机端不会看到 `<clawbench-deliver-result…>`；标签内正文仍是用户可见的回答。与 Qoder 的差异：**没有**收件人目录/`choose_recipient`/staging 目录/回执轮询——目标由会话绑定唯一决定，Agent 不能指定收件人，这也避免了跨会话投递。
+定时任务走同一个 finalize 钩子（`settleTaskAttempt`），因此「做完周报后把正文和原文件发到钉钉」这类请求不需要单独代码路径。流式卡片与 Web 实时气泡都会过滤标签包装（支持跨增量拆包），不会看到 `<clawbench-deliver-result…>`；标签内正文仍是用户可见的回答。`files` 只接受会话项目目录内的绝对路径（模型输出可被注入，不能让它把数据库或家目录文件上传到钉钉）。与 Qoder 的差异：**没有**收件人目录/`choose_recipient`/staging 目录/回执轮询——目标由会话绑定唯一决定，Agent 不能指定收件人，这也避免了跨会话投递。
 
 ## 配置
 
@@ -291,6 +291,8 @@ DELETE /api/push/dingtalk/login?id=<login_id>    取消会话、停止后台轮�
 ```
 
 `success` 是唯一落盘凭据的状态；`waiting` 同时涵盖「未扫码」与「已扫码待手机端确认」。已成功落盘的凭据不因 `DELETE` 或被回收的会话而清除。
+
+**「已连接」状态来自持久化配置，不是内存会话**：扫码会话只存在服务端内存，页面刷新或服务重启都会让它消失；凭据则写在 `config.yaml`，启动时重新加载。因此面板以 `GET /api/config` 的持久化配置为准（尚未加载时先拉取），`push_mode=dingtalk`、`dingtalk.enabled` 未被显式关闭且 `app_key` / `app_secret` 齐全即显示「已连接」并提供重新扫码入口——不能因为内存会话消失就退回「未开始」。轮询遇到 `404`（会话被回收或服务重启）时同样先重读配置：若凭据已落盘说明扫码其实已经成功，直接显示已连接，而不是「二维码已过期」。
 
 **凭据不出服务端**：任何 `DingTalkLoginView` 响应都不含 `client_secret` 或 `device_code`——前者只写盘不回读，后者是服务端持有的设备码轮询凭据，不下发给浏览器；前端只拿到 `login_id` 和二维码内容。
 
@@ -352,8 +354,8 @@ DELETE /api/push/dingtalk/login?id=<login_id>    取消会话、停止后台轮�
 
 问题卡 form 字段（每题两个，映射 `qN_choice` / `qN_custom`）：
 
-- `qN_choice`：`SELECT`（单选）/ `MULTI_SELECT`（多选），`label` 为 `N. <问题>`，`required:false`；选项 value 依次为 `option_0..option_N`（text 为 `标签 — 描述`，无描述时仅标签），单选末尾追加 `{value:"other", text:"其他"}`。单选 `defaultValue` 为 `{index,value}`；多选为 `{index:[…],value:[…]}`（初始为空数组）。
-- `qN_custom`：`TEXT`，**始终可见**（`hidden:false`）：单选下拉的推荐项未必包含用户想要的答案，用户不需要先选「其他」才能输入。有选项时 `label` 为 `输入答案`/`补充说明`，**不带题号**（它与上方下拉属于同一题，重复 `N.` 会看起来像两道题）；无选项时才是 `N. 输入答案`。`placeholder` 输入提示。只填这一栏、不动下拉也能提交：`parsePublicAskForm` 把 `qN_choice` 缺省 / `""` / `{value:""}` / 空数组都视为「未选」，直接把 `qN_custom` 文本作为答案（钉钉没选下拉时回传的是空字符串，不是缺字段）。
+- `qN_choice`：`SELECT`（单选）/ `MULTI_SELECT`（多选），`label` 为 `N. <问题>`，`required:false`；选项 value 依次为 `option_0..option_N`（text 为 `标签 — 描述`，无描述时仅标签）。单选在最前面追加一个空值选项「不选择（清空）」——钉钉原生 SELECT 没有清除控件，这是撤销误点的唯一办法，空值按「未选」处理；不再生成「其他」选项（自由输入框始终可见）。单选 `defaultValue` 为 `{index,value}`；多选为 `{index:[…],value:[…]}`（初始为空数组）。
+- `qN_custom`：`TEXT`，**始终可见**（`hidden:false`）：单选下拉的推荐项未必包含用户想要的答案，用户不需要先选「其他」才能输入。有选项时 `label` 为 `输入答案`/`补充说明`，**不带题号**（它与上方下拉属于同一题，重复 `N.` 会看起来像两道题）；无选项时才是 `N. 输入答案`。`placeholder` 输入提示。只填这一栏、不动下拉也能提交：`parsePublicAskForm` 把 `qN_choice` 缺省 / `""` / `{value:""}` / 空数组都视为「未选」，直接把 `qN_custom` 文本作为答案（钉钉没选下拉时回传的是空字符串，不是缺字段）。下拉已选具体选项、这一栏也填了内容时，**两者都保留**（选项一行 + 输入文本一行），与 Web 卡片一致。
 
 审批卡 form 字段：
 
@@ -365,7 +367,7 @@ DELETE /api/push/dingtalk/login?id=<login_id>    取消会话、停止后台轮�
 | 回调 | 判别 | 处理 |
 | --- | --- | --- |
 | 取消 | `params.user_cancel == true/"true"` | `StopAndClearSession` 结束本次执行；卡片翻终态（`card_status=submitted`、状态文案「正在结束本次执行。」）；移除待答/待批登记 |
-| 问题提交 | `actionIds[0]==question:0:submitAll`，`params.form`（对象或 JSON 字符串均可解析） | 单选 `{index,value}`（`value=="other"` 或**未选下拉**时取 `qN_custom` 文本）；多选 value 字符串数组（`option_N` → 标签，没勾选项时取 `qN_custom`）→ 组装桌面同款 `- 选项` 列表（多题空行分隔）→ `SendMessageToSession` → 卡片 submitted 终态 + 「回答已提交」确认；重放语义同旧契约 |
+| 问题提交 | `actionIds[0]==question:0:submitAll`，`params.form`（对象或 JSON 字符串均可解析） | 单选 `{index,value}`：`value=="other"` 或**未选下拉**时取 `qN_custom` 文本，选中具体选项且 `qN_custom` 非空时两者都保留（选项一行 + 输入文本一行，与 Web 卡片一致）；多选 value 字符串数组（`option_N` → 标签，没勾选项时取 `qN_custom`，有勾选项时补充文本追加在选中项之后）→ 组装桌面同款 `- 选项` 列表（多题空行分隔）→ `SendMessageToSession` → 卡片 submitted 终态 + 「回答已提交」确认；重放语义同旧契约 |
 | 审批提交 | `actionIds[0]==permission:form`，`form.approval` 为 `{index,value}` 或纯 optionId 字符串（两种都防御） | 校验 value ∈ 已知 optionId → `RespondPermission(sessionID, permissionID, optionID, false)`；成功→ submitted 终态（已允许/已拒绝）；权限已被他端处理 → expired 终态（已在其他端处理）；`form.feedback` 非空时并入结果文本发回会话 |
 | 校验失败 | form 非法 / 选项越界 / 可疑键 | 卡片保持 `pending`，`lastMessage` 提示重选 |
 
@@ -446,7 +448,7 @@ Qoder 另有一条 `/answer {token} <回答>`（用文本回答卡片问题/审�
 - 发卡失败时的编号文本降级与待回答状态
 - 生成文件回传（可配置；图片以 `sampleImageMsg` 内联显示、其余 `sampleFile` 卡片；限 10 个 / 图片 10 MB / 文件 16 MB / 单轮 32 MB；漏发有明确提示）
 - 问题待答时抑制一次完成推送
-- 按会话定向推送：绑定/粘性用户优先，无关系时保持原有广播兼容
+- 按会话定向推送：目标 = 显式 `@短ID` 同步 ∪ `/bind` 绑定 ∪ 粘性 `last_session_id`，再加上本回合的单聊发起人；群回合另加发起群。没有广播兜底——从未与某个会话建立关系的订阅者不会收到它的回复
 - 长消息分段 + 表格降级（手机端可读，超出段数上限打包 zip 回传）
 - AI 卡片 token 级流式 + 单框终态正文（默认用钉钉官方公共回复卡片——左下角状态行、无彩虹边框，自建模板可选；均需 `Card.Streaming.Write`）：全文落在卡片里（超 4000 rune 分多张卡，绝不截断成预览），不再另发一条全文；发送后立刻建卡（不等首个文本增量），停止/失败的轮次在收尾正文说明结局
 - 审批卡片：IM 内批准/拒绝高风险工具（默认公共交互模板，含可选补充说明与「取消」；自建模板旧契约保留），Web 端先处理时卡片自动锁定
@@ -471,7 +473,7 @@ Qoder 另有一条 `/answer {token} <回答>`（用文本回答卡片问题/审�
 - **错误态卡片 / `isError` 流式帧**：`#finishStream` 与增量帧一律 `error:false`；失败只以本地化正文出现（`turnFailed` / `turnInterrupted` / `turnResultTruncated`），提交期错误按错误码映射成 `hostUnavailable` / `turnRejected` / `failed` 文案后当普通消息发出。本实现的对应物是 `PushTurnInterrupted` / `PushTurnFailed` 收尾行与 `PushSendMessageFailed` + 错误详情。
 - **多张问题卡排队**：插件把一次 `AskUserQuestion` 的全部问题压进同一张卡（公共表单模式：`qN_choice`/`qN_custom` + 一次 submitAll；自建模板模式才做「问题 i / n」翻页），同一聊天同时只有一个 `current` 交互、后来的排队。本实现同为「一次交互一张卡、逐轮追问各出一张」，等价。
 
-**投递范围按回合来源**（对齐 Qoder 的 `receipt.origin`）：IM 回合必定回投钉钉；桌面/Web 回合只有在会话**显式绑定**了钉钉聊天时才镜像过去（用户消息与助手回复各一条）。是否因 WS 在线而静默由 `push_when_client_online` 单独控制：关闭（默认）时全局静默——任一网页/桌面客户端连着，所有会话都不推送钉钉；开启时完全不静默。该开关与「哪些会话能投递」正交，未绑定会话始终不镜像，钉钉-origin 消息不会回环。细节见第 11 节。
+**投递范围按回合来源**（对齐 Qoder 的 `receipt.origin`）：IM 回合必定回投钉钉；桌面/Web 回合只有在会话**显式绑定**了钉钉聊天时才镜像过去（用户消息与助手回复各一条）。是否因 WS 在线而静默由 `push_when_client_online` 单独控制：关闭（默认）时全局静默——任一网页/桌面客户端连着，所有会话都不推送钉钉；开启时只放行被显式 `@短ID` 的那个会话，其余会话（以及无会话上下文的任务/通用推送）仍静默。该开关与「哪些会话能投递」正交，未绑定会话始终不镜像，钉钉-origin 消息不会回环。细节见第 11 节。
 
 ## 验证
 

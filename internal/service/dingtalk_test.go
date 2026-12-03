@@ -441,6 +441,71 @@ func TestDeleteDingTalkSubscriber_WriteError(t *testing.T) {
 	assert.Error(t, err)
 }
 
+// The push reverse lookup is deliberately wider than the mirror one: a chat
+// that bound or last used a session owns the turn it started, so it must
+// receive that turn's cards, files and fallback text. Only an explicit @
+// enables the desktop-input mirror.
+func TestDingTalkPushTargets_IncludeBoundAndSticky(t *testing.T) {
+	db := setupTestDBForDingTalk(t)
+	defer func() { _ = db.Close() }()
+
+	require.NoError(t, service.UpsertDingTalkSubscriber("u-sync", "conv", "同步", "stream"))
+	require.NoError(t, service.SetDingTalkSyncSessionID("u-sync", "s-target"))
+	require.NoError(t, service.UpsertDingTalkSubscriber("u-bound", "conv", "绑定", "stream"))
+	require.NoError(t, service.SetDingTalkBoundSessionID("u-bound", "s-target"))
+	require.NoError(t, service.UpsertDingTalkSubscriber("u-sticky", "conv", "粘性", "stream"))
+	require.NoError(t, service.SetDingTalkLastSessionID("u-sticky", "s-target"))
+	require.NoError(t, service.UpsertDingTalkSubscriber("u-other", "conv", "无关", "stream"))
+	require.NoError(t, service.SetDingTalkLastSessionID("u-other", "s-other"))
+
+	pushSubs, err := service.GetDingTalkPushSubscribersForSession("s-target")
+	require.NoError(t, err)
+	ids := map[string]bool{}
+	for _, s := range pushSubs {
+		ids[s.UserID] = true
+	}
+	for _, want := range []string{"u-sync", "u-bound", "u-sticky"} {
+		assert.True(t, ids[want], "push targets must include %s", want)
+	}
+	assert.False(t, ids["u-other"], "an unrelated session must not be a target")
+
+	// The mirror lookup stays sync-only.
+	mirrorSubs, err := service.GetDingTalkSubscribersForSession("s-target")
+	require.NoError(t, err)
+	require.Len(t, mirrorSubs, 1)
+	assert.Equal(t, "u-sync", mirrorSubs[0].UserID)
+}
+
+func TestDingTalkPushGroups_IncludeBoundAndSticky(t *testing.T) {
+	db := setupTestDBForDingTalkGroups(t)
+	defer func() { _ = db.Close() }()
+
+	require.NoError(t, service.UpsertDingTalkGroupTarget("cid-sync", "同步群"))
+	require.NoError(t, service.SetDingTalkGroupSyncSessionID("cid-sync", "s-target"))
+	require.NoError(t, service.UpsertDingTalkGroupTarget("cid-bound", "绑定群"))
+	require.NoError(t, service.SetDingTalkGroupBoundSessionID("cid-bound", "s-target"))
+	require.NoError(t, service.UpsertDingTalkGroupTarget("cid-sticky", "粘性群"))
+	require.NoError(t, service.SetDingTalkGroupLastSessionID("cid-sticky", "s-target"))
+	require.NoError(t, service.UpsertDingTalkGroupTarget("cid-other", "无关群"))
+	require.NoError(t, service.SetDingTalkGroupLastSessionID("cid-other", "s-other"))
+
+	pushGroups, err := service.GetDingTalkPushGroupsForSession("s-target")
+	require.NoError(t, err)
+	ids := map[string]bool{}
+	for _, g := range pushGroups {
+		ids[g.ConversationID] = true
+	}
+	for _, want := range []string{"cid-sync", "cid-bound", "cid-sticky"} {
+		assert.True(t, ids[want], "push groups must include %s", want)
+	}
+	assert.False(t, ids["cid-other"], "an unrelated session must not be a target")
+
+	mirrorGroups, err := service.GetDingTalkGroupsForSession("s-target")
+	require.NoError(t, err)
+	require.Len(t, mirrorGroups, 1)
+	assert.Equal(t, "cid-sync", mirrorGroups[0].ConversationID)
+}
+
 // Only the explicit @短ID marker makes a session eligible for bidirectional
 // sync. Sticky and /bind targets address inbound messages but do not create a
 // reverse lookup; a newer @ replaces the previous one.

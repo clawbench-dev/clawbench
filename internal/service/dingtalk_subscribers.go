@@ -229,6 +229,42 @@ func GetDingTalkSubscribersForSession(sessionID string) ([]DingTalkSubscriber, e
 	return subs, rows.Err()
 }
 
+// GetDingTalkPushSubscribersForSession returns every user chat that has a
+// relationship with sessionID and must therefore receive the session's
+// IM-originated output (terminal push, question/approval cards, generated
+// files, explicit delivery): the chat that explicitly @-addressed it (sync),
+// the chat that pinned it with /bind, and the chat that last used it (sticky).
+//
+// This is deliberately WIDER than GetDingTalkSubscribersForSession, which
+// stays sync-only and backs the desktop-input mirror: /bind and sticky address
+// inbound messages without opting into bidirectional mirroring, but they still
+// own the turn they started.
+func GetDingTalkPushSubscribersForSession(sessionID string) ([]DingTalkSubscriber, error) {
+	if !store.ReadDBReady() || sessionID == "" {
+		return nil, nil
+	}
+	rows, err := store.ReadDB().Query(
+		`SELECT id, user_id, conversation_id, user_name, source, created_at
+		 FROM dingtalk_subscribers
+		 WHERE sync_session_id = ? OR bound_session_id = ? OR last_session_id = ?
+		 ORDER BY created_at ASC`, sessionID, sessionID, sessionID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+
+	var subs []DingTalkSubscriber
+	for rows.Next() {
+		var s DingTalkSubscriber
+		if err := rows.Scan(&s.ID, &s.UserID, &s.ConversationID, &s.UserName, &s.Source, &s.CreatedAt); err != nil {
+			return nil, err
+		}
+		subs = append(subs, s)
+	}
+	return subs, rows.Err()
+}
+
 // MergeDingTalkConfigSubscribers merges config.yaml static users into the DB.
 // Users from config are upserted with source='manual'. Users already in DB
 // with source='manual' but no longer in config are removed.

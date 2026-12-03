@@ -304,6 +304,7 @@ PushAskOtherRequired: 选择「其他」时请在「输入答案」中填写内�
 PushAskCardTitle: 需要你补充信息
 PushAskCardSubmitAll: 提交答案
 PushAskCardOther: 其他
+PushAskCardNoSelection: 不选择（清空）
 PushAskCardExtra: 补充说明
 PushAskCardInput: 输入答案
 PushAskCardHint: 请在下拉框中选择，或在补充框中填写后提交；也可以直接回复选项序号或文字。

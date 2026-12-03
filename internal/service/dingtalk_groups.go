@@ -176,6 +176,36 @@ func GetDingTalkGroupsForSession(sessionID string) ([]common.GroupTargetInfo, er
 	return groups, rows.Err()
 }
 
+// GetDingTalkPushGroupsForSession lists the groups that own sessionID for
+// push purposes: the explicit @ sync marker, the /bind pin, or the sticky
+// target. It is wider than GetDingTalkGroupsForSession (sync-only, used by the
+// desktop-input mirror) because a group that started a turn must receive that
+// turn's reply and cards even when it never set the mirror marker.
+func GetDingTalkPushGroupsForSession(sessionID string) ([]common.GroupTargetInfo, error) {
+	if !store.ReadDBReady() || sessionID == "" {
+		return nil, nil
+	}
+	rows, err := store.ReadDB().Query(
+		`SELECT conversation_id, group_name FROM dingtalk_group_targets
+		 WHERE sync_session_id = ? OR bound_session_id = ? OR last_session_id = ?
+		 ORDER BY updated_at ASC`, sessionID, sessionID, sessionID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+
+	var groups []common.GroupTargetInfo
+	for rows.Next() {
+		var g common.GroupTargetInfo
+		if err := rows.Scan(&g.ConversationID, &g.GroupName); err != nil {
+			return nil, err
+		}
+		groups = append(groups, g)
+	}
+	return groups, rows.Err()
+}
+
 // GetDingTalkGroupMembers lists the members seen speaking in one group. The
 // result reuses SubscriberInfo (UserID + UserName) because the only consumer is
 // the per-member private-send fallback, which needs exactly those two fields.

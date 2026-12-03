@@ -170,6 +170,7 @@ func withCardStub(t *testing.T) *cardStub {
 	dingtalkCardUpdateURL = srv.URL + "/v1.0/card/instances"
 	dingtalkCardStreamURL = srv.URL + "/v1.0/card/streaming"
 	t.Cleanup(func() {
+		askCardWork.Wait()
 		waitStreamFrames(t)
 		dingtalkCardCreateURL = origCreate
 		dingtalkCardUpdateURL = origUpdate
@@ -409,8 +410,16 @@ func TestStreamCard_StreamFailureClosesCardAndHaltsStreaming(t *testing.T) {
 
 	StreamFinal("s-halt", common.TurnCompleted)
 	waitFor(t, func() bool { return len(stub.snapshotUpdates()) == 1 }, "the landed card is closed")
-	if d, ok := takeCardDelivery("s-halt", "u1"); ok {
-		t.Errorf("a card holding no text must not claim the terminal push: %+v", d)
+	// The finalize frame is a separate attempt: with the one injected failure
+	// already spent on the incremental frame, it accepts the full segment. That
+	// is the point of retrying at finalize — the card ends up with the text and
+	// may claim the terminal push instead of leaving the user with a duplicate.
+	d, ok := takeCardDelivery("s-halt", "u1")
+	if !ok {
+		t.Fatal("the finalize frame carried the text; the card must claim the terminal push")
+	}
+	if d.deliveredRunes < runeLen("textmore") {
+		t.Errorf("claim covers %d runes, want the whole segment", d.deliveredRunes)
 	}
 	if streamCards.get("s-halt") != nil {
 		t.Error("state removed after the closing pass")
@@ -842,8 +851,8 @@ func TestStreamCard_EmptyCardClosesWithStatusLine(t *testing.T) {
 }
 
 // With the switch OFF the gate is global: one connected workbench tab stops
-// every session's card from streaming. Switching it ON is the explicit opt-out
-// for users who want the phone to keep receiving while the UI is open.
+// every session's card from streaming. Switching it ON only exempts the
+// session explicitly @-addressed from DingTalk, not every session.
 func TestStreamEnabled_GlobalSuppressionWhenClientOnline(t *testing.T) {
 	defer setupPushMode("dingtalk")()
 	origChecker := clientChecker
@@ -864,4 +873,125 @@ func TestStreamEnabled_GlobalSuppressionWhenClientOnline(t *testing.T) {
 	if streamEnabled(mgr, "s2") {
 		t.Error("an unrelated session must also stay silent while the switch is off")
 	}
+}
+
+// The switch's ON position lets exactly the @-addressed session keep
+// streaming; an unrelated session still has no card.
+func TestStreamEnabled_SwitchOnOnlyExemptsAddressedSession(t *testing.T) {
+	defer setupPushMode("dingtalk")()
+	origChecker := clientChecker
+	t.Cleanup(func() { clientChecker = origChecker })
+	origSwitch := model.ConfigInstance.PushWhenClientOnline
+	t.Cleanup(func() { model.ConfigInstance.PushWhenClientOnline = origSwitch })
+	origDB := db
+	t.Cleanup(func() { db = origDB })
+	model.ConfigInstance.PushWhenClientOnline = true
+
+	RegisterClientChecker(&mockClientChecker{hasConnected: true, viewingSession: "s-other"})
+	mgr := stubManager()
+	mgr.started = true
+	origMgr := GetManager()
+	t.Cleanup(func() { SetManager(origMgr) })
+	SetManager(mgr)
+
+	db = &mockDB{subscribers: []common.SubscriberInfo{{UserID: "u1"}}}
+	if !streamEnabled(mgr, "s-sync") {
+		t.Error("the @-addressed session must keep its IM card while the switch is on")
+	}
+	db = &mockDB{}
+	if streamEnabled(mgr, "s-plain") {
+		t.Error("an un-@-addressed session must stay silent while the switch is on")
+	}
+}
+
+// A content_reset can make the text a card last accepted (the failed attempt)
+// no longer a prefix of the new segment. The finalize frame must carry the NEW
+// text, not the stale one: otherwise the card shows the abandoned attempt and
+// the delivery claim suppresses the real answer.
+func TestStreamCard_ResetThenFailedFrameFinalizesNewText(t *testing.T) {
+	defer func(orig time.Duration) { streamUpdateInterval = orig }(streamUpdateInterval)
+	streamUpdateInterval = 0
+
+	stub := withCardStub(t)
+	startTestManager(t, &model.DingTalkConfig{AppKey: "k", AppSecret: "s", AiCardTemplateID: "ai-tpl"})
+
+	WatchStreamCard("s-reset-fail", userTarget("u1"), "h")
+	StreamDelta("s-reset-fail", "AAAA")
+	waitFor(t, func() bool { return len(stub.snapshotStreams()) >= 1 }, "first frame")
+
+	// Fail only the frame after the reset.
+	stub.mu.Lock()
+	stub.failOn = "stream"
+	stub.failCount = 1
+	stub.mu.Unlock()
+
+	StreamReset("s-reset-fail")
+	StreamDelta("s-reset-fail", "BB")
+	waitFor(t, func() bool {
+		st := streamCards.get("s-reset-fail")
+		if st == nil {
+			return false
+		}
+		st.mu.Lock()
+		defer st.mu.Unlock()
+		return st.halted
+	}, "frame after reset fails")
+
+	StreamFinal("s-reset-fail", common.TurnCompleted)
+	waitStreamFrames(t)
+
+	var finalized map[string]any
+	for _, frame := range stub.snapshotStreams() {
+		if isFinalize, _ := frame["isFinalize"].(bool); isFinalize {
+			finalized = frame
+		}
+	}
+	if finalized == nil {
+		t.Fatal("no finalize frame")
+	}
+	if got, _ := finalized["content"].(string); got != "BB" {
+		t.Errorf("finalize content = %q, want the new text %q (stale text must not win)", got, "BB")
+	}
+}
+
+// A message that arrives while a turn is still running is queued. It must not
+// steal the running turn's card: the new arm is deferred until the old card set
+// closes, then the queued turn gets a fresh card of its own.
+func TestStreamCard_QueuedMessageDefersArm(t *testing.T) {
+	defer func(orig time.Duration) { streamUpdateInterval = orig }(streamUpdateInterval)
+	streamUpdateInterval = 0
+
+	stub := withCardStub(t)
+	startTestManager(t, &model.DingTalkConfig{AppKey: "k", AppSecret: "s", AiCardTemplateID: "ai-tpl"})
+	origMessenger := sessionMessenger
+	sessionMessenger = &mockSessionMessenger{runningSessions: []common.SessionInfo{{ID: "s-queue"}}}
+	t.Cleanup(func() {
+		sessionMessenger = origMessenger
+		streamCards.drop("s-queue", streamCards.get("s-queue"))
+		purgeCardDeliveries("s-queue")
+	})
+
+	WatchStreamCard("s-queue", userTarget("u1"), "h")
+	StreamDelta("s-queue", "first")
+	waitFor(t, func() bool { return len(stub.snapshotStreams()) >= 1 }, "first turn streams into its card")
+
+	// Queued message: the running turn's card must stay, with a deferred arm.
+	WatchStreamCard("s-queue", userTarget("u1"), "h")
+	first := streamCards.get("s-queue")
+	if first == nil {
+		t.Fatal("the running turn's card state must stay")
+	}
+	first.mu.Lock()
+	deferred := first.next
+	first.mu.Unlock()
+	if deferred == nil {
+		t.Fatal("the queued message must be deferred, not armed over the running card")
+	}
+	if n := len(stub.snapshotCreates()); n != 1 {
+		t.Fatalf("no second card before the running turn closes, got %d creates", n)
+	}
+
+	StreamDelta("s-queue", " tail")
+	StreamFinal("s-queue", common.TurnCompleted)
+	waitFor(t, func() bool { return len(stub.snapshotCreates()) == 2 }, "the deferred card is armed after close")
 }

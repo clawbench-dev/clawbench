@@ -52,3 +52,55 @@ func TestDeliveryTagStreamFilter(t *testing.T) {
 		}
 	})
 }
+
+// The ask-question payload is JSON for the card, never for a human: the whole
+// span is dropped from both the live Web bubble and the IM card.
+func TestDeliveryTagStreamFilter_AskQuestionDropped(t *testing.T) {
+	t.Run("whole span removed", func(t *testing.T) {
+		f := &deliveryTagStreamFilter{dropAsk: true}
+		got := f.push(`before <clawbench-ask-question>{"questions":[{"question":"q"}]}</clawbench-ask-question> after`)
+		if got != "before  after" {
+			t.Fatalf("filtered = %q", got)
+		}
+	})
+
+	t.Run("span split across deltas", func(t *testing.T) {
+		f := &deliveryTagStreamFilter{dropAsk: true}
+		var out string
+		for _, part := range []string{
+			"a <clawbench-ask-", "question>{\"questions\":", "[1]}</clawbench-", "ask-question> b",
+		} {
+			out += f.push(part)
+		}
+		out += f.flush()
+		if out != "a  b" {
+			t.Fatalf("filtered = %q", out)
+		}
+	})
+
+	t.Run("unclosed span is released on flush", func(t *testing.T) {
+		f := &deliveryTagStreamFilter{dropAsk: true}
+		got := f.push("x <clawbench-ask-question>{\"q\":1}") + f.flush()
+		if got != "x {\"q\":1}" {
+			t.Fatalf("unclosed ask payload must not vanish, got %q", got)
+		}
+	})
+
+	t.Run("delivery and ask in one stream", func(t *testing.T) {
+		f := &deliveryTagStreamFilter{dropAsk: true}
+		got := f.push(`<clawbench-ask-question>{"q":1}</clawbench-ask-question><clawbench-deliver-result>body</clawbench-deliver-result>`)
+		if got != "body" {
+			t.Fatalf("filtered = %q", got)
+		}
+	})
+}
+
+// The Web sink must KEEP the ask tag: the frontend parses it to render the live
+// ask card. Only the delivery wrapper is removed there.
+func TestDeliveryTagStreamFilter_AskKeptOnWeb(t *testing.T) {
+	f := &deliveryTagStreamFilter{}
+	got := f.push(`before <clawbench-ask-question>{"q":1}</clawbench-ask-question> after`)
+	if got != `before <clawbench-ask-question>{"q":1}</clawbench-ask-question> after` {
+		t.Fatalf("the Web sink must keep the ask tag verbatim, got %q", got)
+	}
+}
