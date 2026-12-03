@@ -72,6 +72,12 @@ export interface ContentBlock {
    */
   login_cmd?: string
   /**
+   * Backend-declared, human-readable sign-in instruction carried on the same
+   * `auth_required` block (e.g. "运行 claude 登录"). Unlike login_cmd it is
+   * prose, not necessarily a shell command.
+   */
+  login_hint?: string
+  /**
    * Backend id of the agent that produced an `auth_required` banner (e.g.
    * "doubao"). The in-app sign-in is keyed by backend because the CLI account
    * is per machine, not per agent.
@@ -270,6 +276,7 @@ export interface ErrorEventData {
   error_source?: string
   error_detail?: string
   login_cmd?: string
+  login_hint?: string
   backend?: string
   login_qr?: boolean
 }
@@ -783,7 +790,7 @@ export type ChatMessageAction =
   // A role='system' timeline row (group membership change) written by the
   // backend. Deduped by DB id so a duplicate delivery renders once.
   | { type: 'ws_system_message'; data: { messageId?: number; content?: string } }
-  | { type: 'ws_error'; messageId?: number; text: string; reason?: string; errorCode?: number; httpStatus?: number; errorSource?: string; errorDetail?: string; loginCmd?: string; backend?: string; loginQR?: boolean }
+  | { type: 'ws_error'; messageId?: number; text: string; reason?: string; errorCode?: number; httpStatus?: number; errorSource?: string; errorDetail?: string; loginCmd?: string; loginHint?: string; backend?: string; loginQR?: boolean }
   | { type: 'stream_finalize'; messageId?: number }
   // ── WS block-level (in-place blocks mutation, same array reference) ──
   // Each carries an optional `messageId` (the backend-stamped owning row) so it
@@ -796,7 +803,7 @@ export type ChatMessageAction =
   | { type: 'ws_tool_use'; messageId?: number; data: ToolUseEventData }
   | { type: 'ws_tool_result'; messageId?: number; data: ToolUseEventData }
   | { type: 'ws_metadata'; messageId?: number; metadata: Record<string, unknown> }
-  | { type: 'ws_warning'; messageId?: number; text: string; reason?: string; errorCode?: number; httpStatus?: number; errorSource?: string; errorDetail?: string; loginCmd?: string; backend?: string; loginQR?: boolean }
+  | { type: 'ws_warning'; messageId?: number; text: string; reason?: string; errorCode?: number; httpStatus?: number; errorSource?: string; errorDetail?: string; loginCmd?: string; loginHint?: string; backend?: string; loginQR?: boolean }
   // ── DB rebuild (loadHistory) ──
   // `sessionRunning` lets the rebuild distinguish a stale snapshot (fetched
   // before the backend committed the streaming row) from real convergence —
@@ -2151,6 +2158,7 @@ export function chatMessageReducer(state: ChatMessage[], action: ChatMessageActi
       if (action.errorSource) errorBlock.error_source = action.errorSource
       if (action.errorDetail) errorBlock.error_detail = action.errorDetail
       if (action.loginCmd) errorBlock.login_cmd = action.loginCmd
+      if (action.loginHint) errorBlock.login_hint = action.loginHint
       if (action.backend) errorBlock.backend = action.backend
       if (action.loginQR) errorBlock.login_qr = true
       // Route to the erroring stream when its id is known (concurrent streams:
@@ -2292,6 +2300,7 @@ export function chatMessageReducer(state: ChatMessage[], action: ChatMessageActi
       if (action.errorSource) warningBlock.error_source = action.errorSource
       if (action.errorDetail) warningBlock.error_detail = action.errorDetail
       if (action.loginCmd) warningBlock.login_cmd = action.loginCmd
+      if (action.loginHint) warningBlock.login_hint = action.loginHint
       if (action.backend) warningBlock.backend = action.backend
       if (action.loginQR) warningBlock.login_qr = true
       sm.blocks!.push(warningBlock)

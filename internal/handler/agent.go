@@ -670,6 +670,7 @@ func serveAgentsCreate(w http.ResponseWriter, r *http.Request, name, acpCommand 
 	// capability arrives from the agent itself over ACP.
 	created.SupportsMidTurn = model.BackendSupportsMidTurn(created.Backend)
 	created.SupportsQRLogin = model.BackendSupportsQRLogin(created.Backend)
+	created.LoginHint = model.BackendLoginHint(created.Backend)
 	// A custom agent's backend is deliberately absent from the registry, so
 	// discovery does not own its command and the settings UI may edit it.
 	created.BackendHasSpec = model.FindSpecByBackend(created.Backend) != nil
@@ -716,6 +717,7 @@ func serveAgentsDuplicate(w http.ResponseWriter, r *http.Request, sourceID, name
 	if spec := model.FindSpecByBackend(clone.Backend); spec != nil {
 		clone.BackendHasSpec = true
 		clone.SupportsQRLogin = spec.QRLoginCmd != ""
+		clone.LoginHint = spec.LoginHint
 		if model.CanDiscoverModels(*spec) {
 			clone.CanRefreshModels = true
 		}

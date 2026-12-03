@@ -1234,6 +1234,7 @@ export default {
     modelInit: {
       pendingTitle: '正在初始化智能体',
       pendingDesc: '正在同步模型、思考等级、模式与命令，请稍候。',
+      loginHint: '登录方式：{hint}',
       failedTitle: '同步模型列表失败',
       failedNeedsLogin: '「{agent}」还没登录',
     },

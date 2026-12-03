@@ -734,6 +734,9 @@ func errorPayload(event ai.StreamEvent) any {
 	if event.LoginCmd != "" {
 		payload["login_cmd"] = event.LoginCmd
 	}
+	if event.LoginHint != "" {
+		payload["login_hint"] = event.LoginHint
+	}
 	if event.Backend != "" {
 		payload["backend"] = event.Backend
 	}
@@ -762,6 +765,9 @@ func warningPayload(event ai.StreamEvent) any {
 	}
 	if event.LoginCmd != "" {
 		payload["login_cmd"] = event.LoginCmd
+	}
+	if event.LoginHint != "" {
+		payload["login_hint"] = event.LoginHint
 	}
 	if event.Backend != "" {
 		payload["backend"] = event.Backend

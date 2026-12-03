@@ -79,7 +79,7 @@ describe('useAgents', () => {
     isDefaultAgent, getDefaultModelId, getAgentModels, isMultiModel,
     getAgent, getAgentModel, getAgentDefaultModelName, agentHeaderTitle,
     syncModelFromAgent, getAgentThinkingEffortLevels, hasThinkingEffortLevels,
-    updateAgentField, canRefreshModels, supportsQRLogin, getEffectiveThinkingEffort,
+    updateAgentField, canRefreshModels, supportsQRLogin, agentLoginHint, getEffectiveThinkingEffort,
     agentCanResume, supportsACP, isAgentModelInitPending, agentModelSyncError, agentModelSyncAttempt,
     setDefaultAgent, duplicateAgent, createAcpAgent, deleteAgent, rescanAgents, reorderAgents, hasPreferredMode, applyRefreshedModelList, selectableAgents, resolveModelSelection, getAgentAvailableConfigOptions } = useAgents()
 
@@ -106,6 +106,7 @@ describe('useAgents', () => {
       backend: 'claude',
       canRefreshModels: true,
       supportsQRLogin: true,
+      loginHint: '运行 claude 登录',
       models: [
         { id: 'claude-3.5', name: 'Claude 3.5 Sonnet', default: true },
         { id: 'claude-3-haiku', name: 'Claude 3 Haiku', default: false },
@@ -819,6 +820,20 @@ describe('useAgents', () => {
     it('returns false for unknown or empty ids', () => {
       expect(supportsQRLogin('')).toBe(false)
       expect(supportsQRLogin('nope')).toBe(false)
+    })
+  })
+
+  // --- agentLoginHint ---
+
+  describe('agentLoginHint', () => {
+    it('returns the backend-declared hint', () => {
+      expect(agentLoginHint('claude')).toBe('运行 claude 登录')
+    })
+
+    it('is empty for an agent without a hint or an unknown id', () => {
+      expect(agentLoginHint('gpt')).toBe('')
+      expect(agentLoginHint('')).toBe('')
+      expect(agentLoginHint('nope')).toBe('')
     })
   })
 

@@ -660,6 +660,7 @@ func LoadAgentsIntoMemoryFromDB(db dbutil.Reader) error {
 		if spec := FindSpecByBackend(agent.Backend); spec != nil {
 			agent.CanRefreshModels = HasModelSource(agent.Backend)
 			agent.SupportsQRLogin = spec.QRLoginCmd != ""
+			agent.LoginHint = spec.LoginHint
 			agent.BackendHasSpec = true
 			agent.BuiltinBackend = spec.Builtin
 			if len(agent.ThinkingEffortLevels) == 0 && len(spec.ThinkingEffortLevels) > 0 {

@@ -116,6 +116,12 @@ interface AgentRecord {
    */
   supportsQRLogin?: boolean
   /**
+   * Backend-declared, user-facing sign-in instruction (e.g. "运行 claude 登录").
+   * Empty when the backend needs no sign-in. The client renders this verbatim
+   * and must not keep its own backend-id → hint table.
+   */
+  loginHint?: string
+  /**
    * A capability probe is running for this agent right now, so its model / mode
    * / thinking lists are on their way.
    *
@@ -818,6 +824,13 @@ function supportsQRLogin(agentId: string): boolean {
     return !!agent?.supportsQRLogin
 }
 
+/** The backend-declared sign-in instruction for this agent, or ''. */
+function agentLoginHint(agentId: string): string {
+    if (!agentId) return ''
+    const agent = agents.value.find(a => a.id === agentId)
+    return agent?.loginHint || ''
+}
+
 /**
  * Whether this agent is being synced RIGHT NOW — a capability probe is running
  * and its model / mode / thinking lists have not arrived yet
@@ -1104,6 +1117,7 @@ export function useAgents() {
         setDefaultAgent,
         canRefreshModels,
         supportsQRLogin,
+        agentLoginHint,
         canRefreshAgentState,
         isAgentModelInitPending,
         agentModelSyncError,

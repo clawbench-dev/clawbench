@@ -27,7 +27,8 @@ func init() {
 	backends.Register(&backends.BackendPlugin{
 		ID: "kimi",
 		Spec: model.BackendSpec{
-			ID: "kimi", Backend: "kimi", DefaultCmd: "kimi", Name: "Kimi", Specialty: "Kimi AI 编码助手",
+			LoginHint: "运行 kimi login",
+			ID:        "kimi", Backend: "kimi", DefaultCmd: "kimi", Name: "Kimi", Specialty: "Kimi AI 编码助手",
 			ThinkingEffortLevels: []string{"off", "on"},
 			AcpCommand:           "kimi acp",
 			ACPLoadSession:       true,

@@ -30,7 +30,8 @@ func init() {
 	backends.Register(&backends.BackendPlugin{
 		ID: "cursor",
 		Spec: model.BackendSpec{
-			ID: "cursor", Backend: "cursor",
+			LoginHint: "运行 cursor-agent login",
+			ID:        "cursor", Backend: "cursor",
 			// No AltCmd: the CLI also installs a bare `agent` symlink, but `agent`
 			// is NOT safe as a detection alias — the Grok CLI ships a binary of
 			// the same name (~/.grok/bin/agent), and probeBackendPresence only

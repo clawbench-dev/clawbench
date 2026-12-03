@@ -31,7 +31,8 @@ func init() {
 	backends.Register(&backends.BackendPlugin{
 		ID: "commandcode",
 		Spec: model.BackendSpec{
-			ID: "commandcode", Backend: "commandcode",
+			LoginHint: "运行 cmdc login",
+			ID:        "commandcode", Backend: "commandcode",
 			DefaultCmd: "cmdc",
 			AltCmd:     "commandcode",
 			Name:       "Command Code",

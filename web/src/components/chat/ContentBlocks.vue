@@ -458,7 +458,7 @@
       <!-- Error block -->
       <div v-else-if="block.type === 'error'" class="chat-error-card">
         <AlertTriangle :size="14" class="error-icon" />
-        <span class="error-text">{{ getWarningText(block) }}</span>
+        <span class="error-text">{{ getWarningText(block) }}<span v-if="block.login_hint" class="error-login-hint">{{ block.login_hint }}</span></span>
         <span v-if="errorSourceLabel(block)" class="error-source-chip" :class="'src-' + (block.error_source || '')">{{ errorSourceLabel(block) }}</span>
         <LoginCommandButton v-if="block.login_cmd" :command="block.login_cmd" />
         <LoginQRButton v-if="block.login_qr && block.backend && !readOnly" :backend="block.backend" />
@@ -470,7 +470,7 @@
       <!-- Warning block: severe (disconnect/timeout/restart) renders as error-level red -->
       <div v-else-if="block.type === 'warning' && isSevereWarning(block)" class="chat-error-card">
         <AlertTriangle :size="14" class="error-icon" />
-        <span class="error-text">{{ getWarningText(block) }}</span>
+        <span class="error-text">{{ getWarningText(block) }}<span v-if="block.login_hint" class="error-login-hint">{{ block.login_hint }}</span></span>
         <span v-if="errorSourceLabel(block)" class="error-source-chip" :class="'src-' + (block.error_source || '')">{{ errorSourceLabel(block) }}</span>
         <LoginCommandButton v-if="block.login_cmd" :command="block.login_cmd" />
         <LoginQRButton v-if="block.login_qr && block.backend && !readOnly" :backend="block.backend" />
@@ -482,7 +482,7 @@
       <!-- Warning block: normal (parse errors, stderr) renders as amber -->
       <div v-else-if="block.type === 'warning'" class="chat-warning-card">
         <AlertCircle :size="14" class="warning-icon" />
-        <span class="warning-text">{{ getWarningText(block) }}</span>
+        <span class="warning-text">{{ getWarningText(block) }}<span v-if="block.login_hint" class="error-login-hint">{{ block.login_hint }}</span></span>
         <span v-if="errorSourceLabel(block)" class="error-source-chip" :class="'src-' + (block.error_source || '')">{{ errorSourceLabel(block) }}</span>
         <button v-if="block.reason === 'restart' && !readOnly" class="warning-continue-btn" @click.stop="$emit('send-message', t('chat.contentBlocks.continue'))">
           {{ t('chat.contentBlocks.continue') }}
@@ -2976,6 +2976,17 @@ onUnmounted(() => {
   font-size: var(--font-size-sm);
   font-weight: var(--font-weight-medium);
   color: var(--color-red, #dc2626);
+}
+
+/* The backend-declared sign-in instruction sits under the raw error, on its own
+   line, in normal text colour: the error says what broke, this says what to do. */
+.chat-error-card .error-login-hint,
+.chat-warning-card .error-login-hint {
+  display: block;
+  margin-top: calc(3 * var(--dp));
+  color: var(--text-primary);
+  font-weight: var(--font-weight-regular);
+  user-select: text;
 }
 
 :root[data-theme-base="dark"] .chat-error-card {

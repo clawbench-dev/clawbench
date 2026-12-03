@@ -1100,6 +1100,18 @@ describe('ContentBlocks', () => {
 
     // Without a structured command (backends that do not declare LoginCmd) the
     // banner keeps only the prose instruction: no dead button.
+    it('renders the backend-declared login hint under the error', () => {
+      const wrapper = mountBlocks({
+        blocks: [{
+          type: 'error',
+          reason: 'auth_required',
+          text: 'The agent is not signed in.',
+          login_hint: '运行 claude 登录（TUI 里输入 /login）',
+        }],
+      })
+      expect(wrapper.find('.error-login-hint').text()).toBe('运行 claude 登录（TUI 里输入 /login）')
+    })
+
     it('omits the login button when the backend declares no command', () => {
       const wrapper = mountBlocks({
         blocks: [{ type: 'error', reason: 'auth_required', text: 'Not signed in. Sign in with its CLI.' }],

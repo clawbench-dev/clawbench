@@ -2742,6 +2742,18 @@ describe('ws_error / ws_warning structured error fields', () => {
     expect(s[0].blocks[0].login_cmd).toBe('cmdc login')
   })
 
+  it('ws_error carries the backend-declared login hint', () => {
+    let s: any[] = [{ role: 'assistant', id: 1, content: '', blocks: [], streaming: true }]
+    s = chatMessageReducer(s, {
+      type: 'ws_error',
+      text: 'Not signed in',
+      reason: 'auth_required',
+      loginCmd: 'cmdc login',
+      loginHint: '运行 cmdc login',
+    })
+    expect(s[0].blocks[0].login_hint).toBe('运行 cmdc login')
+  })
+
   it('ws_warning carries the structured login command', () => {
     let s: any[] = [{ role: 'assistant', id: 1, content: '', blocks: [], streaming: true }]
     s = chatMessageReducer(s, {

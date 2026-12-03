@@ -26,7 +26,8 @@ func init() {
 	backends.Register(&backends.BackendPlugin{
 		ID: "minimax",
 		Spec: model.BackendSpec{
-			ID: "minimax", Backend: "minimax", DefaultCmd: "mcode", Name: "MiniMax Code",
+			LoginHint: "运行 mcode login",
+			ID:        "minimax", Backend: "minimax", DefaultCmd: "mcode", Name: "MiniMax Code",
 			Specialty: "MiniMax 官方编码智能体",
 			// Measured: initialize advertises loadSession:true plus
 			// sessionCapabilities {list, fork, resume, close}, and

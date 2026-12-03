@@ -46,6 +46,7 @@ export function looksLikeAgentAuthError(message: string): boolean {
     /\bplease\s+log\s*-?\s*in\b/i,
     // ACP/runtime code, e.g. {"code":-32000,...,"errorName":"AUTH_REQUIRED"}
     /\bauth[_\s-]?required\b/i,
+    /\bauth[_\s-]?unavailable\b/i,
     /\bAUTH_REQUIRED\b/,
   ]
   if (englishMarkers.some(re => re.test(text))) return true
@@ -66,6 +67,7 @@ export function looksLikeAgentAuthError(message: string): boolean {
   // actually sees.
   if (/(?:需要|请先|未|没有)(?:登录|认证|授权)|鉴权|登录后|账号未登录/.test(text)) return true
   if (/(?:重新|再次).{0,2}(?:登录|认证|授权)/.test(text)) return true
+  if (/(?:运行|执行).{0,24}(?:登录|log\s*-?\s*in)/i.test(text)) return true
   if (/(?:登录|认证|授权|凭证|令牌|会话|token).{0,4}(?:已?过期|失效|无效)/i.test(text)) return true
 
   return false

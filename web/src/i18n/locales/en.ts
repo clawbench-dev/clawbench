@@ -1231,6 +1231,7 @@ export default {
     modelInit: {
       pendingTitle: 'Initializing agent',
       pendingDesc: 'Syncing models, thinking levels, modes and commands. This may take a moment.',
+      loginHint: 'Sign in: {hint}',
       failedTitle: 'Could not sync the model list',
       failedNeedsLogin: '{agent} is not signed in',
     },

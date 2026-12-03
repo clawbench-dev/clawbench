@@ -320,6 +320,7 @@ func AccumulateBlock(blocks *[]model.ContentBlock, event StreamEvent) (thinkID s
 			ErrorSource: event.ErrorSource,
 			ErrorDetail: event.ErrorDetail,
 			LoginCmd:    event.LoginCmd,
+			LoginHint:   event.LoginHint,
 			Backend:     event.Backend,
 			LoginQR:     event.LoginQR,
 		})
@@ -333,6 +334,7 @@ func AccumulateBlock(blocks *[]model.ContentBlock, event StreamEvent) (thinkID s
 			ErrorSource: event.ErrorSource,
 			ErrorDetail: event.ErrorDetail,
 			LoginCmd:    event.LoginCmd,
+			LoginHint:   event.LoginHint,
 			Backend:     event.Backend,
 			LoginQR:     event.LoginQR,
 		})

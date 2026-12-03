@@ -176,3 +176,14 @@ func TestSpecFacts_ReachTheModelRegistries(t *testing.T) {
 		"codex lists untitled placeholders that the drawer must hide")
 	assert.False(t, model.BackendListSessionsOmitsEmptyTitle("claude"))
 }
+
+// Every external backend must declare its own sign-in instruction: the client
+// renders the string verbatim and is not allowed to keep a backend-id table.
+func TestLoginHint_DeclaredForEveryBackend(t *testing.T) {
+	for _, spec := range model.GetBackendRegistry() {
+		if spec.ID == "" || spec.ID == "builtin" {
+			continue
+		}
+		assert.NotEmpty(t, spec.LoginHint, "backend %q must declare LoginHint", spec.ID)
+	}
+}

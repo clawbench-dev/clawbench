@@ -11,7 +11,8 @@ func init() {
 	backends.Register(&backends.BackendPlugin{
 		ID: "qodercn",
 		Spec: model.BackendSpec{
-			ID: "qodercn", Backend: "qodercn",
+			LoginHint: "运行 qoderclicn login",
+			ID:        "qodercn", Backend: "qodercn",
 			DefaultCmd: "qoderclicn",
 			// `qodercn` is the second bin the CN package declares (both point
 			// at the same entry); using it as the fallback lets detection

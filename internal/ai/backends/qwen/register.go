@@ -68,7 +68,8 @@ func init() {
 	backends.Register(&backends.BackendPlugin{
 		ID: "qwen",
 		Spec: model.BackendSpec{
-			ID: "qwen", Backend: "qwen", DefaultCmd: "qwen", Name: "Qwen Code", Specialty: "通义千问编码助手",
+			LoginHint: "运行 qwen，在 TUI 里 /auth",
+			ID:        "qwen", Backend: "qwen", DefaultCmd: "qwen", Name: "Qwen Code", Specialty: "通义千问编码助手",
 			AcpCommand:     "qwen --acp",
 			ACPLoadSession: true, // initialize advertises loadSession:true
 			InstallCmd:     "npm install -g @qwen-code/qwen-code",

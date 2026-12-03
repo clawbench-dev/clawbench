@@ -163,6 +163,15 @@
              usually name the exact command to run, which is the part the user
              needs. The title only adds the "what to do about it". -->
         <div class="model-init-error-desc">{{ modelInitFailure }}</div>
+        <!-- Backend-declared sign-in instruction. It comes from the backend
+             spec, not a client-side backend-id table, so adding a backend
+             automatically gets its own login hint. -->
+        <div
+          v-if="modelInitFailureNeedsLogin && agentLoginHint(identity.currentAgentId.value)"
+          class="model-init-login-hint"
+        >
+          {{ t('chat.modelInit.loginHint', { hint: agentLoginHint(identity.currentAgentId.value) }) }}
+        </div>
         <!-- Scan to sign in. The agent's prose names a terminal command, but on
              a device without a terminal (phone, tablet) the QR is the only
              action the user can complete — and for doubao it is the ONLY way in
@@ -538,7 +547,7 @@ const emit = defineEmits(['open', 'message', 'task-card-click', 'open-session-se
 // ── Singletons ──
 const identity = useSessionIdentity()
 const agentsComposable = useAgents()
-const { agents: agentsList, getAgent, getAgentBackend, getAgentName, getAgentAvatar, isAgentModelInitPending, agentModelSyncError, agentModelSyncAttempt, supportsQRLogin } = agentsComposable
+const { agents: agentsList, getAgent, getAgentBackend, getAgentName, getAgentAvatar, isAgentModelInitPending, agentModelSyncError, agentModelSyncAttempt, supportsQRLogin, agentLoginHint } = agentsComposable
 
 /** Whether the current agent's backend can join a running turn. Drives the
  *  queued bubble's single action: "insert into the current reply" vs
@@ -3742,6 +3751,17 @@ defineExpose({
   font-size: var(--font-size-sm);
   line-height: 1.5;
   color: var(--text-secondary);
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+/* The backend-declared sign-in instruction. Primary text, because this is the
+   line the user can act on; the raw agent error above stays secondary. */
+.model-init-login-hint {
+  margin-top: calc(6 * var(--dp));
+  font-size: var(--font-size-sm);
+  line-height: 1.5;
+  color: var(--text-primary);
   overflow-wrap: anywhere;
   user-select: text;
 }

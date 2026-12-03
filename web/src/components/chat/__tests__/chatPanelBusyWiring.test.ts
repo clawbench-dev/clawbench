@@ -218,6 +218,13 @@ describe('model-init failure reporting', () => {
     )
   })
 
+  it('renders the backend-declared login hint on an auth failure', () => {
+    // The hint is a backend capability (BackendSpec.LoginHint → Agent.loginHint),
+    // not a client-side backend-id table.
+    expect(PANEL).toMatch(/v-if="modelInitFailureNeedsLogin && agentLoginHint\(/)
+    expect(PANEL).toMatch(/t\('chat\.modelInit\.loginHint'/)
+  })
+
   it('offers the in-app scan action when the failure is an auth error', () => {
     // A backend with an in-app sign-in (doubao) must not send the user to a
     // terminal command on a device that has none: the banner reuses the same

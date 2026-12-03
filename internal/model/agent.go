@@ -126,6 +126,12 @@ type Agent struct {
 	// the backend spec, never persisted.
 	SupportsQRLogin bool `json:"supportsQRLogin,omitempty"`
 
+	// LoginHint is the backend-declared, user-facing sign-in instruction
+	// (BackendSpec.LoginHint). The failure banner renders it when the agent
+	// reports an auth error, so every backend explains its own login method
+	// without the client keeping a backend-id table. Runtime-only.
+	LoginHint string `json:"loginHint,omitempty"`
+
 	// ModelsSyncing reports that a capability probe is running for this agent
 	// right now, i.e. the model / mode / thinking lists are being fetched.
 	//

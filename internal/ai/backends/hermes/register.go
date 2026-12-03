@@ -16,6 +16,7 @@ func init() {
 	backends.Register(&backends.BackendPlugin{
 		ID: "hermes",
 		Spec: model.BackendSpec{
+			LoginHint:  "运行 hermes setup",
 			ID:         "hermes",
 			Backend:    "hermes",
 			DefaultCmd: "hermes",

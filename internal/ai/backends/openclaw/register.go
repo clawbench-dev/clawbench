@@ -37,6 +37,7 @@ func init() {
 	backends.Register(&backends.BackendPlugin{
 		ID: "openclaw",
 		Spec: model.BackendSpec{
+			LoginHint:  "先运行 openclaw onboard，再启动 gateway",
 			ID:         "openclaw",
 			Backend:    "openclaw",
 			DefaultCmd: "openclaw",

@@ -99,6 +99,11 @@ describe('agentAuthError — edges the first pass missed', () => {
     expect(looksLikeAgentAuthError(text)).toBe(false)
   })
 
+  it('treats auth_unavailable and "请运行 … 登录" as auth errors', () => {
+    expect(looksLikeAgentAuthError('auth_unavailable: 设备注册失败：stage=3 error=11 net=0 http=0请运行 `doubao login` 后重试。')).toBe(true)
+    expect(looksLikeAgentAuthError('请运行 claude 登录后重试')).toBe(true)
+  })
+
   it('still treats a REJECTED credential as a login problem', () => {
     expect(looksLikeAgentAuthError('invalid credentials')).toBe(true)
     expect(looksLikeAgentAuthError('the access token is expired')).toBe(true)

@@ -374,6 +374,9 @@ type ContentBlock struct {
 	// re-authenticating is the ONLY fix, and retyping it from localized prose is
 	// error-prone. Empty for every other reason.
 	LoginCmd string `json:"login_cmd,omitempty"`
+	// LoginHint is the backend-declared sign-in instruction carried on the same
+	// auth_required block. Unlike LoginCmd it is prose, not a shell command.
+	LoginHint string `json:"login_hint,omitempty"`
 	// Backend is the failing agent's backend id, set together with LoginCmd.
 	// The in-app sign-in is keyed by backend (one CLI account per machine), so
 	// the banner needs the id to call it.

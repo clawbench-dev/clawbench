@@ -20,7 +20,8 @@ func init() {
 	backends.Register(&backends.BackendPlugin{
 		ID: "kiro",
 		Spec: model.BackendSpec{
-			ID: "kiro", Backend: "kiro", DefaultCmd: "kiro-cli", Name: "Kiro", Specialty: "AWS Kiro 编码代理",
+			LoginHint: "运行 kiro-cli login",
+			ID:        "kiro", Backend: "kiro", DefaultCmd: "kiro-cli", Name: "Kiro", Specialty: "AWS Kiro 编码代理",
 			AcpCommand: "kiro-cli acp --agent-engine=v3",
 			// Measured on 3.5.0: the authenticated handshake reports
 			// loadSession=true, so the explicit acp-load endpoint works. This

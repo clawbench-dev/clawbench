@@ -75,7 +75,13 @@ type BackendSpec struct {
 	// LoginCmd. The command is looked up in the registry by the server and is
 	// never accepted from a request body.
 	QRLoginCmd string
-	SortOrder  int // display/registration order for deterministic BackendRegistry ordering
+	// LoginHint is the one-line, user-facing sign-in instruction shown when an
+	// agent reports an auth failure. It lives next to LoginCmd/QRLoginCmd so a
+	// backend's whole login surface is declared in one place; the client must
+	// never keep its own backend-id → hint table. Empty = this backend does not
+	// gate sessions on a sign-in.
+	LoginHint string
+	SortOrder int // display/registration order for deterministic BackendRegistry ordering
 	// HideTerminalCapability suppresses the ACP Terminal capability for agents
 	// whose own background-task registry cannot see host-created terminals
 	// (CodeBuddy: every TaskOutput would answer "Background task not found").
@@ -278,6 +284,17 @@ func FindSpecByBackend(backend string) *BackendSpec {
 func BackendSupportsQRLogin(backend string) bool {
 	spec := FindSpecByBackend(backend)
 	return spec != nil && spec.QRLoginCmd != ""
+}
+
+// BackendLoginHint returns the backend's declared sign-in instruction, or ""
+// when it needs no sign-in. The client renders this verbatim; it must not
+// reconstruct one from the backend id.
+func BackendLoginHint(backend string) string {
+	spec := FindSpecByBackend(backend)
+	if spec == nil {
+		return ""
+	}
+	return spec.LoginHint
 }
 
 // FindBackendSpecByDefaultCmd resolves a backend by the command it is detected

@@ -660,6 +660,11 @@ type StreamEvent struct {
 	// offer a "copy the command" action instead of making the user retype it
 	// out of the prose message. Empty when the backend declares no LoginCmd.
 	LoginCmd string
+	// LoginHint is the backend-declared, human-readable sign-in instruction
+	// (e.g. "运行 claude 登录"). Set on the same auth_required event as
+	// LoginCmd so every backend can explain its own login method; the client
+	// renders it verbatim and keeps no backend-id table.
+	LoginHint string
 	// Backend is the agent's backend id (e.g. "doubao"). Carried on the
 	// auth_required event so the client can act on the backend's own sign-in
 	// flow without knowing which agent produced the error.

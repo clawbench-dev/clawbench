@@ -147,7 +147,7 @@ func TestLoadAgentsIntoMemoryFromDB_SortsBySortOrder(t *testing.T) {
 func TestLoadAgentsIntoMemoryFromDB_SetsSupportsQRLogin(t *testing.T) {
 	db := setupTestDBForDiscovery(t)
 	isolateAgentGlobals(t)
-	withBackendSpec(t, BackendSpec{Backend: "qr-backend", QRLoginCmd: "x login --qr=png"})
+	withBackendSpec(t, BackendSpec{Backend: "qr-backend", QRLoginCmd: "x login --qr=png", LoginHint: "运行 x login"})
 	withBackendSpec(t, BackendSpec{Backend: "plain-backend"})
 
 	_, err := db.Exec(`INSERT INTO agents (id, name, backend) VALUES
@@ -159,6 +159,7 @@ func TestLoadAgentsIntoMemoryFromDB_SetsSupportsQRLogin(t *testing.T) {
 	qr := GetAgent("qr")
 	require.NotNil(t, qr)
 	assert.True(t, qr.SupportsQRLogin, "a backend with QRLoginCmd must surface the capability")
+	assert.Equal(t, "运行 x login", qr.LoginHint, "the backend's login hint must reach the agent record")
 	plain := GetAgent("plain")
 	require.NotNil(t, plain)
 	assert.False(t, plain.SupportsQRLogin, "a backend without one must not offer the action")

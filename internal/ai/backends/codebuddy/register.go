@@ -15,7 +15,8 @@ func init() {
 	backends.Register(&backends.BackendPlugin{
 		ID: "codebuddy",
 		Spec: model.BackendSpec{
-			ID: "codebuddy", Backend: "codebuddy", DefaultCmd: "codebuddy", Name: "Codebuddy", Specialty: "全栈开发助手",
+			LoginHint: "运行 codebuddy login",
+			ID:        "codebuddy", Backend: "codebuddy", DefaultCmd: "codebuddy", Name: "Codebuddy", Specialty: "全栈开发助手",
 			ThinkingEffortLevels: []string{"low", "medium", "high", "xhigh"},
 			AcpCommand:           "codebuddy --acp",
 			// CodeBuddy genuinely supports session/load (verified by integration
