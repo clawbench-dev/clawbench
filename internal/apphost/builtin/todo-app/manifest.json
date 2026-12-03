@@ -6,7 +6,7 @@
   "icon": "icon.svg",
   "command": ["go", "run", "main.go"],
   "healthPath": "/healthz",
-  "capabilities": ["app.self", "notify.write", "chat.inject"],
+  "capabilities": ["ai.ask", "file.read", "share.link", "task.write", "notify.write", "chat.inject"],
   "card": {
     "tag": "todo",
     "title": "待办",

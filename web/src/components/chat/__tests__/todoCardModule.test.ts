@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { describe, expect, it, vi } from 'vitest'
 
 /** The built-in todo card is plain browser JavaScript served from the app dir. */
@@ -71,6 +72,47 @@ describe('todo card module', () => {
 
     ;(root.querySelector('.tc-open') as HTMLButtonElement).click()
     expect(open).toHaveBeenCalledWith({ app: 'todo-app' })
+
+    cleanup()
+    root.remove()
+  })
+
+  it('exposes the four capability actions from the card', async () => {
+    const mod = await loadModule()
+    const root = document.createElement('div')
+    document.body.appendChild(root)
+    const request = vi.fn((_method: string, path: string) => {
+      if (path === '/api/summary') return Promise.resolve({ text: '先做最要紧的那件' })
+      if (path === '/api/import') return Promise.resolve({ imported: 2 })
+      if (path === '/api/share') return Promise.resolve({ url: '/share/tok' })
+      if (path === '/api/remind') return Promise.resolve({ created: true })
+      return Promise.resolve({})
+    })
+    const cleanup = mod.mount(root, context({ request }))
+    await Promise.resolve()
+    await Promise.resolve()
+
+    ;(root.querySelector('.tc-act-summary') as HTMLButtonElement).click()
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(request).toHaveBeenCalledWith('POST', '/api/summary')
+    expect(root.textContent).toContain('先做最要紧的那件')
+
+    ;(root.querySelector('.tc-act-import') as HTMLButtonElement).click()
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(request).toHaveBeenCalledWith('POST', '/api/import', { path: 'TODO.md' })
+    expect(root.textContent).toContain('已导入 2 条')
+
+    ;(root.querySelector('.tc-act-share') as HTMLButtonElement).click()
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(root.querySelector('.tc-out a')?.getAttribute('href')).toBe('/share/tok')
+
+    ;(root.querySelector('.tc-act-remind') as HTMLButtonElement).click()
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(root.textContent).toContain('已创建每天 9 点')
 
     cleanup()
     root.remove()

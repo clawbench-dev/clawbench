@@ -75,6 +75,13 @@
   .tools { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
   .hint { min-height: 18px; margin-top: 8px; color: var(--muted); font-size: 11.5px; }
   .hint.error { color: var(--danger); }
+  .cap-out {
+    margin-top: 10px; padding: 11px 12px; min-height: 44px; max-height: 220px; overflow: auto;
+    background: var(--surface-2); border: 1px solid var(--border); border-radius: 9px;
+    white-space: pre-wrap; font-size: 13px;
+  }
+  .cap-out.error { color: var(--danger); }
+  .cap-out a { color: var(--accent); }
   .foot { color: var(--muted); font-size: 11.5px; padding: 0 4px; }
 </style>
 </head>
@@ -101,6 +108,23 @@
       <button class="ghost" id="refresh">刷新</button>
     </div>
     <div class="hint" id="hint"></div>
+  </section>
+
+  <section class="panel">
+    <h2>能力演示</h2>
+    <p class="sub">AI 总结、从项目文件导入、导出分享、每天提醒</p>
+    <div class="actions">
+      <button class="primary" id="summary">AI 总结待办</button>
+    </div>
+    <div class="actions">
+      <input id="importPath" type="text" value="TODO.md" placeholder="项目里的 Markdown 路径，如 TODO.md" autocomplete="off">
+      <button id="import">从项目文件导入</button>
+    </div>
+    <div class="actions">
+      <button id="share">导出并生成分享链接</button>
+      <button id="remind">每天 9 点提醒</button>
+    </div>
+    <div class="cap-out" id="capOut">点上面的按钮试试。</div>
   </section>
 
   <p class="foot">页面、卡片和后端共用同一份数据。在聊天里用 <code>/cb-todo</code> 也能创建待办。</p>
@@ -211,6 +235,63 @@
     }
   }
 
+  function capOut(text, isError) {
+    const box = $('capOut')
+    box.textContent = text
+    box.className = 'cap-out' + (isError ? ' error' : '')
+  }
+
+  function capLink(url) {
+    // The app page runs in a sandboxed iframe without allow-popups, so a link
+    // cannot open a tab. Show the path as selectable text instead; the chat
+    // card (same page as the app) can render a real link.
+    const box = $('capOut')
+    box.className = 'cap-out'
+    box.textContent = '分享链接：' + url + '\n（复制到浏览器打开）'
+  }
+
+  async function summary() {
+    capOut('AI 正在总结…')
+    try {
+      const res = await window.clawbench.request('POST', 'api/summary')
+      capOut(res.text || '没有拿到总结。')
+    } catch (err) {
+      capOut(String(err && err.message ? err.message : err), true)
+    }
+  }
+
+  async function importFile() {
+    const path = ($('importPath').value || '').trim() || 'TODO.md'
+    capOut('正在导入 ' + path + ' …')
+    try {
+      const res = await window.clawbench.request('POST', 'api/import', { path })
+      capOut('已导入 ' + (res.imported || 0) + ' 条（来源：' + path + '）')
+      await load()
+    } catch (err) {
+      capOut(String(err && err.message ? err.message : err), true)
+    }
+  }
+
+  async function share() {
+    capOut('正在生成分享链接…')
+    try {
+      const res = await window.clawbench.request('POST', 'api/share')
+      capLink(res.url)
+    } catch (err) {
+      capOut(String(err && err.message ? err.message : err), true)
+    }
+  }
+
+  async function remind() {
+    capOut('正在创建提醒…')
+    try {
+      const res = await window.clawbench.request('POST', 'api/remind')
+      capOut(res.created ? '已创建每天 9 点的提醒任务。' : '每天 9 点的提醒任务已经存在。')
+    } catch (err) {
+      capOut(String(err && err.message ? err.message : err), true)
+    }
+  }
+
   async function inject() {
     try {
       const res = await window.clawbench.request('POST', 'api/chat/inject')
@@ -239,6 +320,10 @@
   $('notify').onclick = notify
   $('inject').onclick = inject
   $('refresh').onclick = load
+  $('summary').onclick = summary
+  $('import').onclick = importFile
+  $('share').onclick = share
+  $('remind').onclick = remind
   load()
 </script>
 </body>

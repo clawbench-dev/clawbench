@@ -76,6 +76,10 @@ func main() {
 	mux.HandleFunc("DELETE /api/todos/{id}", handleDelete)
 	mux.HandleFunc("POST /api/notify", handleNotify)
 	mux.HandleFunc("POST /api/chat/inject", handleInject)
+	mux.HandleFunc("POST /api/summary", handleSummary)
+	mux.HandleFunc("POST /api/import", handleImport)
+	mux.HandleFunc("POST /api/share", handleShare)
+	mux.HandleFunc("POST /api/remind", handleRemind)
 
 	addr := "127.0.0.1:" + port
 	log.Printf("todo-app listening on %s", addr)
@@ -265,7 +269,7 @@ func handleNotify(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	s.mu.Unlock()
-	err = callPlatform(r, "/api/apps/_notify", map[string]any{
+	_, err = callPlatform(r, "/api/apps/_notify", map[string]any{
 		"title": "待办提醒",
 		"body":  fmt.Sprintf("还有 %d 条待办没有完成", pending),
 	})
@@ -288,7 +292,7 @@ func handleInject(w http.ResponseWriter, r *http.Request) {
 	if len(titles) == 0 {
 		text = "我的待办：暂时都完成了。"
 	}
-	err = callPlatform(r, "/api/apps/_chat/inject", map[string]any{
+	_, err = callPlatform(r, "/api/apps/_chat/inject", map[string]any{
 		"payload": map[string]any{"text": text},
 	})
 	if err != nil {
@@ -320,16 +324,248 @@ func prefixEach(items []string, prefix string) []string {
 	return out
 }
 
+// handleSummary 演示 ai.ask：把未完成的待办交给平台模型总结。
+func handleSummary(w http.ResponseWriter, r *http.Request) {
+	s, err := storeFor(r)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	titles := pendingTitles(s)
+	text := "现在没有未完成的待办。"
+	if len(titles) > 0 {
+		prompt := "请用中文简洁总结下面的待办，并指出今天最该先做的三件事：\n" + strings.Join(prefixEach(titles, "- "), "\n")
+		raw, err := callPlatform(r, "/api/apps/_ask", map[string]string{"prompt": prompt})
+		if err != nil {
+			writeErr(w, http.StatusBadGateway, err)
+			return
+		}
+		var out struct {
+			Text string `json:"text"`
+		}
+		if err := json.Unmarshal(raw, &out); err != nil {
+			writeErr(w, http.StatusBadGateway, err)
+			return
+		}
+		if t := strings.TrimSpace(out.Text); t != "" {
+			text = t
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"text": text})
+}
+
+// handleImport 演示 file.read：读项目里的一个 Markdown 文件，把列表项变成待办。
+func handleImport(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Path string `json:"path"`
+	}
+	if err := decode(r, &body); err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	path := strings.TrimSpace(body.Path)
+	if path == "" {
+		path = "TODO.md"
+	}
+	raw, err := callPlatform(r, "/api/apps/_read", map[string]any{
+		"payload": map[string]string{"path": path},
+	})
+	if err != nil {
+		writeErr(w, http.StatusBadGateway, err)
+		return
+	}
+	var file struct {
+		Content string `json:"content"`
+	}
+	if err := json.Unmarshal(raw, &file); err != nil {
+		writeErr(w, http.StatusBadGateway, err)
+		return
+	}
+	items := parseTodoLines(file.Content)
+	s, err := storeFor(r)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	imported := 0
+	s.mu.Lock()
+	seen := make(map[string]bool, len(s.Todos))
+	for _, t := range s.Todos {
+		seen[strings.ToLower(t.Title)] = true
+	}
+	for _, t := range items {
+		key := strings.ToLower(t.Title)
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		s.NextID++
+		now := time.Now().UTC()
+		s.Todos = append([]Todo{{ID: s.NextID, Title: t.Title, Done: t.Done, CreatedAt: now, UpdatedAt: now}}, s.Todos...)
+		imported++
+	}
+	if imported > 0 {
+		err = s.saveLocked()
+	}
+	s.mu.Unlock()
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"imported": imported, "path": path})
+}
+
+// handleShare 演示 share.link：把待办导出成 Markdown，再让平台生成免登录链接。
+func handleShare(w http.ResponseWriter, r *http.Request) {
+	s, err := storeFor(r)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	s.mu.Lock()
+	content := renderExport(s.Todos)
+	s.mu.Unlock()
+
+	ws := strings.TrimSpace(os.Getenv("APP_WORKSPACE"))
+	if ws == "" {
+		writeErr(w, http.StatusInternalServerError, fmt.Errorf("APP_WORKSPACE is not set"))
+		return
+	}
+	key := projectKey(r)
+	name := "todos.md"
+	if key != "" {
+		name = "todos-" + key + ".md"
+	}
+	rel := filepath.ToSlash(filepath.Join("export", name))
+	abs := filepath.Join(ws, filepath.FromSlash(rel))
+	if err := os.MkdirAll(filepath.Dir(abs), 0o755); err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	if err := os.WriteFile(abs, []byte(content), 0o644); err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	raw, err := callPlatform(r, "/api/apps/_share", map[string]any{
+		"payload": map[string]string{"path": rel},
+	})
+	if err != nil {
+		writeErr(w, http.StatusBadGateway, err)
+		return
+	}
+	var out struct {
+		URL string `json:"url"`
+	}
+	if err := json.Unmarshal(raw, &out); err != nil {
+		writeErr(w, http.StatusBadGateway, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"url": out.URL, "path": rel})
+}
+
+// handleRemind 演示 task.write：注册一个每天 9 点跑脚本的提醒任务。
+//
+// 应用只能建"只跑脚本"的任务；脚本退出 0 后，平台会按任务完成发通知。
+func handleRemind(w http.ResponseWriter, r *http.Request) {
+	const name = "待办每日提醒"
+	raw, err := callPlatform(r, "/api/apps/_task/list", map[string]any{"payload": map[string]any{}})
+	if err == nil {
+		var list struct {
+			Tasks []struct {
+				ID   int64  `json:"id"`
+				Name string `json:"name"`
+			} `json:"tasks"`
+		}
+		if json.Unmarshal(raw, &list) == nil {
+			for _, t := range list.Tasks {
+				if t.Name == name {
+					writeJSON(w, http.StatusOK, map[string]any{"created": false, "taskId": t.ID})
+					return
+				}
+			}
+		}
+	}
+	raw, err = callPlatform(r, "/api/apps/_task", map[string]any{
+		"payload": map[string]any{
+			"name":   name,
+			"cron":   "0 9 * * *",
+			"script": `echo "待办提醒：记得查看今天的待办"`,
+		},
+	})
+	if err != nil {
+		writeErr(w, http.StatusBadGateway, err)
+		return
+	}
+	var out struct {
+		Task struct {
+			ID int64 `json:"id"`
+		} `json:"task"`
+	}
+	if err := json.Unmarshal(raw, &out); err != nil {
+		writeErr(w, http.StatusBadGateway, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"created": true, "taskId": out.Task.ID})
+}
+
+func parseTodoLines(content string) []Todo {
+	out := make([]Todo, 0)
+	for _, line := range strings.Split(content, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		done := false
+		switch {
+		case strings.HasPrefix(line, "- [ ]"), strings.HasPrefix(line, "* [ ]"):
+			line = line[5:]
+		case strings.HasPrefix(line, "- [x]"), strings.HasPrefix(line, "* [x]"),
+			strings.HasPrefix(line, "- [X]"), strings.HasPrefix(line, "* [X]"):
+			done = true
+			line = line[5:]
+		case strings.HasPrefix(line, "- "), strings.HasPrefix(line, "* "):
+			line = line[2:]
+		default:
+			continue
+		}
+		title := strings.TrimSpace(line)
+		if title != "" {
+			out = append(out, Todo{Title: title, Done: done})
+		}
+	}
+	return out
+}
+
+func renderExport(todos []Todo) string {
+	var b strings.Builder
+	b.WriteString("# 待办\n\n")
+	for _, t := range todos {
+		mark := "[ ]"
+		if t.Done {
+			mark = "[x]"
+		}
+		fmt.Fprintf(&b, "- %s %s\n", mark, t.Title)
+	}
+	return b.String()
+}
+
+func projectKey(r *http.Request) string {
+	project := strings.TrimSpace(r.Header.Get(headerProject))
+	if project == "" {
+		return ""
+	}
+	sum := sha1.Sum([]byte(project))
+	return hex.EncodeToString(sum[:6])
+}
+
 func storeFor(r *http.Request) (*store, error) {
 	ws := strings.TrimSpace(os.Getenv("APP_WORKSPACE"))
 	if ws == "" {
 		return nil, fmt.Errorf("APP_WORKSPACE is not set")
 	}
-	project := strings.TrimSpace(r.Header.Get(headerProject))
 	name := "todos.json"
-	if project != "" {
-		sum := sha1.Sum([]byte(project))
-		name = "todos-" + hex.EncodeToString(sum[:6]) + ".json"
+	if key := projectKey(r); key != "" {
+		name = "todos-" + key + ".json"
 	}
 	path := filepath.Join(ws, name)
 
@@ -385,19 +621,19 @@ func decode(r *http.Request, v any) error {
 	return dec.Decode(v)
 }
 
-func callPlatform(r *http.Request, path string, body any) error {
+func callPlatform(r *http.Request, path string, body any) ([]byte, error) {
 	base := strings.TrimSpace(r.Header.Get(headerPlatform))
 	token := strings.TrimSpace(r.Header.Get(headerToken))
 	if base == "" || token == "" {
-		return fmt.Errorf("platform headers are missing")
+		return nil, fmt.Errorf("platform headers are missing")
 	}
 	raw, err := json.Marshal(body)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	req, err := http.NewRequest(http.MethodPost, strings.TrimRight(base, "/")+path, strings.NewReader(string(raw)))
 	if err != nil {
-		return err
+		return nil, err
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set(headerToken, token)
@@ -407,14 +643,17 @@ func callPlatform(r *http.Request, path string, body any) error {
 	client := &http.Client{Timeout: 15 * time.Second}
 	resp, err := client.Do(req)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer func() { _ = resp.Body.Close() }()
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		data, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
-		return fmt.Errorf("platform returned %d: %s", resp.StatusCode, strings.TrimSpace(string(data)))
+	data, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if err != nil {
+		return nil, err
 	}
-	return nil
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return nil, fmt.Errorf("platform returned %d: %s", resp.StatusCode, strings.TrimSpace(string(data)))
+	}
+	return data, nil
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {

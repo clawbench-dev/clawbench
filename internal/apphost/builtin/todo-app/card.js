@@ -27,6 +27,12 @@ const CSS = `
 .todo-card .tc-btn.primary { background: var(--accent-color, #2563eb); border-color: var(--accent-color, #2563eb); color: #fff; }
 .todo-card .tc-btn:disabled { opacity: .55; cursor: default; }
 .todo-card .tc-state { padding: 12px 11px; color: var(--text-secondary, #6b7280); font-size: 13px; }
+.todo-card .tc-actions { display: flex; flex-wrap: wrap; gap: 6px; padding: 0 11px 10px; }
+.todo-card .tc-act { border: 1px solid var(--border-color, #e5e7eb); background: var(--bg-secondary, #f9fafb); color: inherit; border-radius: 6px; padding: 4px 9px; font: inherit; font-size: 12px; cursor: pointer; }
+.todo-card .tc-act:hover { border-color: var(--accent-color, #2563eb); color: var(--accent-color, #2563eb); }
+.todo-card .tc-act:disabled { opacity: .55; cursor: default; }
+.todo-card .tc-out { margin: 0 11px 10px; padding: 8px 10px; background: var(--bg-secondary, #f9fafb); border: 1px solid var(--border-color, #e5e7eb); border-radius: 7px; color: var(--text-secondary, #6b7280); font-size: 12px; white-space: pre-wrap; max-height: 120px; overflow: auto; }
+.todo-card .tc-out a { color: var(--accent-color, #2563eb); }
 `
 
 function ensureStyle() {
@@ -47,8 +53,8 @@ function el(tag, cls, text) {
 function labels(locale) {
   const zh = String(locale || '').toLowerCase().indexOf('zh') === 0
   return zh
-    ? { open: '打开待办', complete: '完成', reopen: '重新打开', done: '已完成', pending: '待办中', deleted: '待办已删除', failed: '卡片加载失败', loading: '加载中…' }
-    : { open: 'Open todos', complete: 'Complete', reopen: 'Reopen', done: 'Done', pending: 'To do', deleted: 'Todo deleted', failed: 'Card failed to load', loading: 'Loading…' }
+    ? { open: '打开待办', complete: '完成', reopen: '重新打开', done: '已完成', pending: '待办中', deleted: '待办已删除', failed: '卡片加载失败', loading: '加载中…', summary: 'AI 总结', import: '导入 TODO.md', share: '导出分享', remind: '每天提醒', working: '处理中…' }
+    : { open: 'Open todos', complete: 'Complete', reopen: 'Reopen', done: 'Done', pending: 'To do', deleted: 'Todo deleted', failed: 'Card failed to load', loading: 'Loading…', summary: 'AI summary', import: 'Import TODO.md', share: 'Export & share', remind: 'Daily reminder', working: 'Working…' }
 }
 
 export function mount(root, ctx) {
@@ -57,6 +63,9 @@ export function mount(root, ctx) {
   const L = labels(ctx.locale)
   let disposed = false
   let current = null
+  let notice = ''
+  let shareURL = ''
+  let busy = false
 
   function state(text) {
     root.textContent = ''
@@ -84,6 +93,69 @@ export function mount(root, ctx) {
     toggle.onclick = function () { void toggleTodo(todo, toggle) }
     body.append(meta, toggle)
     root.append(head, body)
+
+    const actions = el('div', 'tc-actions')
+    actions.append(
+      actionButton('summary', L.summary),
+      actionButton('import', L.import),
+      actionButton('share', L.share),
+      actionButton('remind', L.remind),
+    )
+    root.appendChild(actions)
+
+    if (notice || shareURL) {
+      const out = el('div', 'tc-out')
+      if (shareURL) {
+        const a = el('a', null, '打开分享链接')
+        a.href = shareURL
+        a.target = '_blank'
+        a.rel = 'noopener'
+        out.appendChild(a)
+        if (notice) out.appendChild(document.createTextNode('\n' + notice))
+      } else {
+        out.textContent = notice
+      }
+      root.appendChild(out)
+    }
+  }
+
+  function actionButton(kind, label) {
+    const b = el('button', 'tc-act tc-act-' + kind, label)
+    b.type = 'button'
+    b.disabled = busy
+    b.onclick = function () { void run(kind) }
+    return b
+  }
+
+  async function run(kind) {
+    if (disposed || busy || !current) return
+    busy = true
+    notice = L.working
+    shareURL = ''
+    render(current)
+    try {
+      if (kind === 'summary') {
+        const res = await ctx.host.request('POST', '/api/summary')
+        notice = (res && res.text) || '没有拿到总结。'
+      } else if (kind === 'import') {
+        const res = await ctx.host.request('POST', '/api/import', { path: 'TODO.md' })
+        notice = '已导入 ' + ((res && res.imported) || 0) + ' 条待办。'
+      } else if (kind === 'share') {
+        const res = await ctx.host.request('POST', '/api/share')
+        shareURL = (res && res.url) || ''
+        notice = shareURL ? '已生成分享链接。' : '没有拿到分享链接。'
+      } else if (kind === 'remind') {
+        const res = await ctx.host.request('POST', '/api/remind')
+        notice = res && res.created ? '已创建每天 9 点的提醒。' : '每天 9 点的提醒已经存在。'
+      }
+    } catch (err) {
+      const body = err && err.body
+      const detail = body && (body.error || body.message)
+      notice = err && err.status === 404 ? '找不到 TODO.md。' : String(detail || (err && err.message ? err.message : err))
+    } finally {
+      busy = false
+      if (!disposed) render(current)
+    }
   }
 
   async function toggleTodo(todo, button) {
