@@ -728,6 +728,40 @@ func toWeChatLoginView(s wechat.LoginSnapshot) handler.WeChatLoginView {
 	}
 }
 
+// dingTalkSetupAdapter bridges the DingTalk QR registration engine (push
+// package) to the handler-local view type. The handler package cannot import
+// internal/push/* without an import cycle, so the conversion lives here.
+type dingTalkSetupAdapter struct {
+	setup *dingtalk.Setup
+}
+
+func (a dingTalkSetupAdapter) Start(ctx context.Context) handler.DingTalkLoginView {
+	return toDingTalkLoginView(a.setup.Begin(ctx))
+}
+
+func (a dingTalkSetupAdapter) Poll(id string) (handler.DingTalkLoginView, bool) {
+	v, ok := a.setup.Poll(id)
+	if !ok {
+		return handler.DingTalkLoginView{}, false
+	}
+	return toDingTalkLoginView(v), true
+}
+
+func (a dingTalkSetupAdapter) Cancel(id string) { a.setup.Cancel(id) }
+
+func toDingTalkLoginView(s dingtalk.SetupView) handler.DingTalkLoginView {
+	return handler.DingTalkLoginView{
+		LoginID:        s.LoginID,
+		State:          s.State,
+		QRURL:          s.QRURL,
+		Stage:          s.Stage,
+		Message:        s.Message,
+		Error:          s.Error,
+		ExpiresAt:      s.ExpiresAt,
+		PollIntervalMs: s.PollIntervalMs,
+	}
+}
+
 // persistWeChatLogin adapts the push package's result type to the handler's.
 func persistWeChatLogin(r wechat.LoginResult) error {
 	return handler.PersistWeChatLogin(handler.WeChatCredentials{
@@ -1780,6 +1814,26 @@ func main() { //nolint:gocognit,gocyclo // complex startup orchestration
 			mgr.Stop()
 		}
 	}()
+
+	// DingTalk scan-to-connect (device-code registration, same protocol the
+	// Qoder DingTalk channel uses). Register unconditionally so a user can
+	// connect a bot from settings at any time; the credentials produced by a
+	// successful scan are written into the single-bot DingTalk config and take
+	// effect through the normal hot-reload path.
+	dingTalkSetup := dingtalk.NewSetup(func(appKey, appSecret string, agentID int64) error {
+		if err := handler.PersistDingTalkLogin(handler.DingTalkCredentials{
+			AppKey:    appKey,
+			AppSecret: appSecret,
+			AgentID:   agentID,
+		}); err != nil {
+			return err
+		}
+		// TriggerReconfigure takes configMutex itself, so it must run only
+		// after PersistDingTalkLogin has released the lock.
+		handler.TriggerReconfigure()
+		return nil
+	})
+	handler.SetDingTalkLoginService(dingTalkSetupAdapter{setup: dingTalkSetup})
 
 	// Initialize Feishu push notifications (enterprise internal bot via WebSocket).
 	// Feishu is disabled by default; requires app_id + app_secret configuration.

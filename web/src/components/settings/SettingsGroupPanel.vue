@@ -80,8 +80,41 @@
          server, which must not receive any of it. -->
     <WeChatLoginPanel v-if="isWeChatPushMode" />
 
+    <!-- DingTalk has two independent setup paths: QR auto-connect and manual
+         credentials. Keep them on separate tabs so a failed scan never buries
+         the manual fallback (and vice versa). The tab only exists while
+         push_mode is dingtalk; other channels keep the single flat form. -->
+    <div v-if="isDingTalkPushMode" class="group-panel__tabs" role="tablist">
+      <button
+        type="button"
+        class="group-panel__tab"
+        :class="{ 'group-panel__tab--on': dingTalkTab === 'scan' }"
+        role="tab"
+        :aria-selected="dingTalkTab === 'scan'"
+        data-tab="scan"
+        @click="dingTalkTab = 'scan'"
+      >
+        {{ t('settings.items.dingtalkLogin.tabScan') }}
+      </button>
+      <button
+        type="button"
+        class="group-panel__tab"
+        :class="{ 'group-panel__tab--on': dingTalkTab === 'manual' }"
+        role="tab"
+        :aria-selected="dingTalkTab === 'manual'"
+        data-tab="manual"
+        @click="dingTalkTab = 'manual'"
+      >
+        {{ t('settings.items.dingtalkLogin.tabManual') }}
+      </button>
+    </div>
+
+    <!-- All QR session state stays inside the component — never in localValues
+         (it must not be PATCHed to the server). -->
+    <DingTalkLoginPanel v-if="isDingTalkPushMode && dingTalkTab === 'scan'" />
+
     <!-- Field list with section headers -->
-    <template v-for="(entry, idx) in renderList" :key="entry.key">
+    <template v-for="(entry, idx) in visibleEntries" :key="entry.key">
       <div v-if="entry.type === 'header'" class="group-panel__section-header">{{ entry.label }}</div>
       <SettingsItem
         v-else
@@ -271,6 +304,7 @@ import '@/assets/modal-footer-btn.css'
 import { SORTED_THEME_IDS, buildTerminalThemePreviews, formatThemeName, loadThemesModule } from '@/utils/terminalThemes'
 import type { TerminalPreview } from './SettingsItem.vue'
 import WeChatLoginPanel from './WeChatLoginPanel.vue'
+import DingTalkLoginPanel from './DingTalkLoginPanel.vue'
 import NativeNotificationStatus from './NativeNotificationStatus.vue'
 import { appLog } from '@/utils/appLog'
 
@@ -612,9 +646,30 @@ const renderList = computed((): RenderEntry[] => {
   return result
 })
 
+/**
+ * The DingTalk split: the scan tab renders only the QR panel (credentials are
+ * hidden), the manual tab renders the credential form. The web-online switch
+ * is not a credential — it is pinned above the tabs (search still finds it in
+ * renderList). A settings search must still find a credential even when
+ * another tab is active, so search results bypass the split.
+ */
+const dingTalkTab = ref<'scan' | 'manual'>('scan')
+
+function isDingTalkCredentialKey(key: string): boolean {
+  return key.startsWith('dingtalk.') || key === 'rag.status.dingtalkLoginHint'
+}
+
+const visibleEntries = computed((): RenderEntry[] => {
+  if (localValues.push_mode !== 'dingtalk' || props.searchKeys) return renderList.value
+  if (dingTalkTab.value === 'scan') {
+    return renderList.value.filter(e => !isDingTalkCredentialKey(e.key))
+  }
+  return renderList.value
+})
+
 /** A field is the last in its section if the next entry is a section header or it's the last entry. */
 function isLastInSection(idx: number): boolean {
-  const next = renderList.value[idx + 1]
+  const next = visibleEntries.value[idx + 1]
   return !next || next.type === 'header'
 }
 
@@ -1484,11 +1539,13 @@ watch(localValues, () => {
 /* DingTalk setup tabs: scan / manual credentials. Two equal-width tabs with
    a divider between them and a clear accent underline on the active one —
    the boundary matters here because the two paths are mutually exclusive. */
+.group-panel__tabs {
   display: flex;
   gap: 0;
   margin-bottom: var(--space-4);
   border-bottom: 1px solid var(--border-color);
 }
+.group-panel__tab {
   flex: 1 1 0;
   text-align: center;
   padding: calc(7 * var(--dp)) var(--space-3);
@@ -1502,15 +1559,19 @@ watch(localValues, () => {
   cursor: pointer;
   position: relative;
 }
+.group-panel__tab:last-child {
   border-right: none;
 }
+.group-panel__tab:hover {
   color: var(--text-primary);
   background: var(--bg-tertiary);
 }
+.group-panel__tab--on {
   background: var(--bg-tertiary);
   color: var(--accent-color, #0066cc);
   font-weight: var(--font-weight-semibold);
 }
+.group-panel__tab--on::after {
   content: '';
   position: absolute;
   left: 0;

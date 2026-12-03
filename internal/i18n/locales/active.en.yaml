@@ -273,6 +273,21 @@ PushAnswerSummarySep: "; "
 PushAnswerTitleSep: ": "
 PushAnswerListSep: ", "
 # DingTalk QR onboarding user-facing copy.
+PushSetupWelcome: "👋 Hi! I'm your ClawBench assistant.\n\nYour DingTalk bot is authorized. Return to ClawBench to check the connection, then send a message here and approve pairing. You can then assign tasks, follow progress, and receive results here.\n\nTry asking me to explain code, fix a bug, or run tests."
+PushSetupScan: Scan the QR code with DingTalk to connect the bot
+PushSetupSessionExpired: This session has expired. Please start a new connection.
+PushSetupQRExpired: This QR code has expired. Please start a new connection.
+PushSetupWaitingAuth: Waiting for scan and authorization…
+PushSetupInvalidCredentials: DingTalk returned invalid credentials. Please try again.
+PushSetupSaveFailed: Could not save the connection settings. Please try again.
+PushSetupConnected: DingTalk bot connected
+PushSetupConnecting: Connecting, please wait…
+PushSetupTimeout: Connection timed out. Please try again.
+PushSetupRejected: DingTalk rejected the bot connection. Confirm your organization allows creating apps, or scan again with an account that has developer permissions.
+PushSetupNoOrg: This account is not in a DingTalk organization. Create or join one in the DingTalk app, then scan again.
+PushSetupNoPermission: This account or organization cannot create bots. Ask an administrator to grant developer permissions, or switch to an organization with permission.
+PushSetupOrgRestricted: This organization restricts creating apps/bots. Create or switch to another organization in the DingTalk app, then scan again.
+PushSetupReasonHint: "(DingTalk says: {{.Reason}})"
 PushTimeJustNow: Just now
 PushTimeMinutesAgo: '{{.Count}} min ago'
 PushTimeHoursAgo: '{{.Count}} hr ago'

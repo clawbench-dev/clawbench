@@ -273,6 +273,21 @@ PushAnswerSummarySep: "；"
 PushAnswerTitleSep: "："
 PushAnswerListSep: "、"
 # 钉钉扫码建连的用户可见文案。
+PushSetupWelcome: "👋 你好！我是你的 ClawBench 助手。\n\n钉钉机器人已授权。请回到 ClawBench 确认连接状态，首次发消息后按提示完成配对，即可在这里派发任务、查看进度和接收结果。\n\n你可以试试：帮我分析代码、修复问题、运行测试。"
+PushSetupScan: 请用钉钉扫描二维码完成机器人连接
+PushSetupSessionExpired: 会话已失效，请重新发起连接
+PushSetupQRExpired: 二维码已过期，请重新发起连接
+PushSetupWaitingAuth: 等待扫码与授权…
+PushSetupInvalidCredentials: 钉钉返回的凭据无效，请重试
+PushSetupSaveFailed: 无法保存连接配置，请重试
+PushSetupConnected: 钉钉机器人连接成功
+PushSetupConnecting: 正在连接，请稍候…
+PushSetupTimeout: 连接超时，请重新发起连接
+PushSetupRejected: 钉钉拒绝了机器人连接。请确认当前组织允许创建应用，或改用有开发者权限的账号重新扫码。
+PushSetupNoOrg: 当前账号未加入钉钉组织。请先在手机钉钉创建或加入一个组织，再用该账号重新扫码。
+PushSetupNoPermission: 当前账号或组织没有创建机器人的权限。请让组织管理员授予开发者权限，或创建/切换到有权限的新组织后重新扫码。
+PushSetupOrgRestricted: 当前组织限制了创建应用/机器人。请先在手机钉钉创建或切换到新组织（建组织需本人完成，程序无法代做），再重新扫码。
+PushSetupReasonHint: （钉钉提示：{{.Reason}}）
 PushTimeJustNow: 刚刚
 PushTimeMinutesAgo: '{{.Count}}分钟前'
 PushTimeHoursAgo: '{{.Count}}小时前'
