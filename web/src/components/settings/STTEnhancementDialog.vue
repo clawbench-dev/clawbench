@@ -5,88 +5,119 @@
     :z-index="2500"
     @close="emit('close')"
   >
-    <div class="stt-enh">
-      <p v-if="loading" class="stt-enh__hint">{{ t('settings.sttEnhanceLoading') }}</p>
-      <p v-else-if="error" class="stt-enh__hint stt-enh__hint--error">{{ error }}</p>
+    <div class="stt-enh" :class="{ 'stt-enh--loading': loading }">
+      <!-- Loading / error share the same skeleton slot so the dialog does not
+           collapse to a 3-line card while the model is thinking. -->
+      <div v-if="loading" class="stt-enh__state">
+        <Loader2 :size="16" class="stt-enh__spin" />
+        <span>{{ t('settings.sttEnhanceLoading') }}</span>
+      </div>
+      <div v-else-if="error" class="stt-enh__state stt-enh__state--error">
+        <AlertCircle :size="16" />
+        <span>{{ error }}</span>
+      </div>
 
       <template v-else-if="view">
-        <p class="stt-enh__source">{{ sourceText }}</p>
-
-        <div v-if="view.hotwords.length" class="stt-enh__section">
-          <div class="stt-enh__label">
-            {{ t('settings.sttEnhanceHotwords') }}
-            <span class="stt-enh__count">{{ view.hotwords.length }}</span>
-          </div>
-          <div class="stt-enh__chips">
-            <span v-for="word in view.hotwords" :key="word" class="stt-enh__chip">{{ word }}</span>
-          </div>
+        <!-- Status line: where this came from, and which file it came from. -->
+        <div class="stt-enh__status">
+          <span class="stt-enh__badge" :class="`stt-enh__badge--${badgeTone}`">{{ sourceText }}</span>
+          <span v-if="view.document" class="stt-enh__doc">
+            <FileText :size="12" />
+            {{ view.document }}
+          </span>
         </div>
-
-        <div v-if="view.context" class="stt-enh__section">
-          <div class="stt-enh__label">{{ t('settings.sttEnhanceContext') }}</div>
-          <p class="stt-enh__context">{{ view.context }}</p>
-        </div>
-
-        <p v-if="!view.hotwords.length && !view.context" class="stt-enh__hint">
-          {{ t('settings.sttEnhanceEmpty') }}
-        </p>
 
         <p v-if="view.source !== 'off' && !view.model_ready" class="stt-enh__note">
           {{ t('settings.sttEnhanceNoModel') }}
         </p>
-        <p v-if="view.document" class="stt-enh__doc">
-          {{ t('settings.sttEnhanceDocument', { file: view.document }) }}
-        </p>
-      </template>
 
-      <div class="stt-enh__actions">
-        <button class="fbtn" type="button" :disabled="loading" @click="load(true)">
-          {{ t('settings.sttEnhanceRefresh') }}
-        </button>
-        <button class="fbtn fbtn-primary" type="button" @click="emit('close')">
-          {{ t('common.close') }}
-        </button>
-      </div>
+        <section v-if="view.hotwords.length" class="stt-enh__section">
+          <h4 class="stt-enh__label">
+            {{ t('settings.sttEnhanceHotwords') }}
+            <span class="stt-enh__count">{{ view.hotwords.length }}</span>
+          </h4>
+          <div class="stt-enh__chips stt-enh__chips--scroll">
+            <span v-for="(word, i) in view.hotwords" :key="`${word}-${i}`" class="stt-enh__chip">{{ word }}</span>
+          </div>
+        </section>
+
+        <section v-if="view.context" class="stt-enh__section">
+          <h4 class="stt-enh__label">{{ t('settings.sttEnhanceContext') }}</h4>
+          <p class="stt-enh__context">{{ view.context }}</p>
+        </section>
+
+        <div v-if="!view.hotwords.length && !view.context" class="stt-enh__state">
+          <Info :size="16" />
+          <span>{{ t('settings.sttEnhanceEmpty') }}</span>
+        </div>
+      </template>
     </div>
+
+    <template #footer>
+      <button class="fbtn" type="button" :disabled="loading" @click="load(true)">
+        <RefreshCw :size="14" :class="{ 'stt-enh__spin': loading }" />
+        {{ t('settings.sttEnhanceRefresh') }}
+      </button>
+      <button class="fbtn fbtn-primary" type="button" @click="emit('close')">
+        {{ t('common.close') }}
+      </button>
+    </template>
   </ModalDialog>
 </template>
 
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
+import { AlertCircle, FileText, Info, Loader2, RefreshCw } from 'lucide-vue-next'
 import ModalDialog from '@/components/common/ModalDialog.vue'
 import { apiGet, apiPost } from '@/utils/api'
-import { useI18n } from 'vue-i18n'
 import { appLog } from '@/utils/appLog'
-
-interface EnhancementView {
-  hotwords: string[]
-  context: string
-  source: 'off' | 'manual' | 'extract' | 'model'
-  model_ready: boolean
-  document: string
-  hotword_mode: string
-  context_mode: string
-}
+import type { STTEnhancementView } from '@/utils/sttEnhancement'
 
 const props = defineProps<{ open: boolean }>()
 const emit = defineEmits<{ (e: 'close'): void }>()
 
 const { t } = useI18n()
-const view = ref<EnhancementView | null>(null)
+const view = ref<STTEnhancementView | null>(null)
 const loading = ref(false)
 const error = ref('')
 
+// Title-case the source for the i18n key: extract -> Extract.
+const sourceKey = computed(() =>
+  view.value ? view.value.source.charAt(0).toUpperCase() + view.value.source.slice(1) : 'Off',
+)
+
+const autoOn = computed(() =>
+  !!view.value && (view.value.hotword_mode === 'auto' || view.value.context_mode === 'auto'),
+)
+
+/**
+ * "Off" from an engine that takes no list/context at all (Alibaba / Tencent only
+ * read a console vocabulary) is not the same thing as the mode being off — say
+ * which one it is.
+ */
 const sourceText = computed(() => {
   if (!view.value) return ''
-  // Auto is configured but nothing was produced: this engine takes no list and
-  // no context at all (Alibaba / Tencent only read a console vocabulary), which
-  // is not the same thing as the mode being off.
-  const autoOn = view.value.hotword_mode === 'auto' || view.value.context_mode === 'auto'
-  if (view.value.source === 'off' && autoOn) {
+  if (view.value.source === 'off' && autoOn.value) {
     return t('settings.sttEnhanceSourceUnsupported')
   }
-  const key = `settings.sttEnhanceSource${view.value.source.charAt(0).toUpperCase()}${view.value.source.slice(1)}`
-  return t(key)
+  return t(`settings.sttEnhanceSource${sourceKey.value}`)
+})
+
+// Tone of the source badge: the model answer is the good state, the document
+// extract is a degraded one, off/unsupported is neutral.
+const badgeTone = computed(() => {
+  if (!view.value) return 'muted'
+  if (view.value.source === 'off' && autoOn.value) return 'warn'
+  switch (view.value.source) {
+    case 'model':
+    case 'manual':
+      return 'ok'
+    case 'extract':
+      return 'warn'
+    default:
+      return 'muted'
+  }
 })
 
 async function load(refresh: boolean) {
@@ -95,8 +126,8 @@ async function load(refresh: boolean) {
   error.value = ''
   try {
     view.value = refresh
-      ? await apiPost<EnhancementView>('/api/stt/enhancement/refresh', {})
-      : await apiGet<EnhancementView>('/api/stt/enhancement')
+      ? await apiPost<STTEnhancementView>('/api/stt/enhancement/refresh', {})
+      : await apiGet<STTEnhancementView>('/api/stt/enhancement')
   } catch (err) {
     appLog.w('STTEnhancement', 'preview failed', err)
     error.value = t('settings.sttEnhanceFailed')
@@ -115,66 +146,139 @@ watch(
 </script>
 
 <style scoped>
+/* .modal-body has no padding of its own (see modal-card.css) — this is it. */
 .stt-enh {
+  padding: var(--space-6, 12px) var(--space-8, 20px) var(--space-8, 20px);
   display: flex;
   flex-direction: column;
-  gap: calc(var(--dp) * 12);
-  padding: calc(var(--dp) * 4) 0;
-  max-height: 60vh;
-  overflow-y: auto;
+  gap: var(--space-7, 16px);
 }
-.stt-enh__source,
-.stt-enh__hint,
-.stt-enh__note,
-.stt-enh__doc {
-  margin: 0;
-  font-size: var(--font-size-sm);
-  color: var(--text-secondary);
-  line-height: 1.5;
-}
-.stt-enh__hint--error {
-  color: var(--color-danger, #e5484d);
-}
-.stt-enh__label {
+
+.stt-enh__status {
   display: flex;
   align-items: center;
-  gap: calc(var(--dp) * 6);
-  font-size: var(--font-size-sm);
-  color: var(--text-secondary);
-  margin-bottom: calc(var(--dp) * 6);
+  flex-wrap: wrap;
+  gap: var(--space-4, 8px);
 }
+
+.stt-enh__badge {
+  display: inline-flex;
+  align-items: center;
+  padding: var(--space-1, 2px) var(--space-4, 8px);
+  border-radius: var(--radius-full, 999px);
+  font-size: var(--font-size-xs, 11px);
+  line-height: var(--line-height-snug, 1.4);
+  border: 1px solid var(--border-color, #e5e5e5);
+  background: var(--bg-secondary, #fff);
+  color: var(--text-secondary, #6b7280);
+}
+.stt-enh__badge--ok {
+  border-color: color-mix(in srgb, var(--accent-color, #0066cc) 35%, var(--border-color, #e5e5e5));
+  background: color-mix(in srgb, var(--accent-color, #0066cc) 10%, transparent);
+  color: var(--text-primary, #212529);
+}
+.stt-enh__badge--warn {
+  border-color: color-mix(in srgb, #d97706 40%, var(--border-color, #e5e5e5));
+  background: color-mix(in srgb, #d97706 12%, transparent);
+  color: var(--text-primary, #212529);
+}
+
+.stt-enh__chips--scroll {
+  max-height: calc(180 * var(--dp));
+  overflow-y: auto;
+  padding-right: var(--space-2, 4px);
+}
+
+.stt-enh__doc {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1, 2px);
+  font-size: var(--font-size-xs, 11px);
+  color: var(--text-secondary, #6b7280);
+  font-family: var(--font-mono, monospace);
+}
+
+.stt-enh__note {
+  margin: 0;
+  padding: var(--space-4, 8px) var(--space-5, 10px);
+  border-radius: var(--radius-sm, 6px);
+  background: color-mix(in srgb, #d97706 8%, transparent);
+  font-size: var(--font-size-xs, 11px);
+  line-height: var(--line-height-normal, 1.5);
+  color: var(--text-secondary, #6b7280);
+}
+
+.stt-enh__state {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3, 6px);
+  font-size: var(--font-size-sm, 12px);
+  color: var(--text-secondary, #6b7280);
+}
+.stt-enh__state--error {
+  color: var(--color-danger, #e5484d);
+}
+
+.stt-enh__section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3, 6px);
+}
+
+.stt-enh__label {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-3, 6px);
+  margin: 0;
+  font-size: var(--font-size-sm, 12px);
+  font-weight: 600;
+  color: var(--text-primary, #212529);
+}
+
 .stt-enh__count {
-  font-size: var(--font-size-xs);
-  color: var(--text-tertiary, var(--text-secondary));
+  font-size: var(--font-size-xs, 11px);
+  font-weight: 400;
+  color: var(--text-muted, var(--text-secondary, #6b7280));
 }
+
+/* Tags, not a wall of underlined words: each is a boxed pill so 77 of them still
+   read as a list. Long identifiers wrap inside the pill. */
 .stt-enh__chips {
   display: flex;
   flex-wrap: wrap;
-  gap: calc(var(--dp) * 6);
+  gap: var(--space-3, 6px);
 }
 .stt-enh__chip {
-  padding: calc(var(--dp) * 3) calc(var(--dp) * 8);
-  border-radius: calc(var(--dp) * 6);
-  background: var(--bg-secondary);
-  border: 1px solid var(--border-color);
-  font-size: var(--font-size-sm);
-  color: var(--text-primary);
+  max-width: 100%;
+  padding: var(--space-1, 2px) var(--space-4, 8px);
+  border-radius: var(--radius-sm, 6px);
+  background: var(--bg-secondary, #fff);
+  border: 1px solid var(--border-color, #e5e5e5);
+  font-size: var(--font-size-xs, 11px);
+  line-height: var(--line-height-snug, 1.4);
+  color: var(--text-primary, #212529);
+  font-family: var(--font-mono, monospace);
+  overflow-wrap: anywhere;
 }
+
 .stt-enh__context {
   margin: 0;
-  padding: calc(var(--dp) * 8) calc(var(--dp) * 10);
-  border-radius: calc(var(--dp) * 8);
-  background: var(--bg-secondary);
-  border: 1px solid var(--border-color);
-  font-size: var(--font-size-sm);
-  line-height: 1.6;
-  color: var(--text-primary);
+  padding: var(--space-5, 10px) var(--space-6, 12px);
+  border-radius: var(--radius-sm, 6px);
+  background: var(--bg-secondary, #fff);
+  border: 1px solid var(--border-color, #e5e5e5);
+  border-left: calc(3 * var(--dp)) solid color-mix(in srgb, var(--accent-color, #0066cc) 55%, transparent);
+  font-size: var(--font-size-sm, 12px);
+  line-height: var(--line-height-relaxed, 1.6);
+  color: var(--text-primary, #212529);
   white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
-.stt-enh__actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: calc(var(--dp) * 8);
-  padding-top: calc(var(--dp) * 4);
+
+.stt-enh__spin {
+  animation: stt-enh-spin 0.9s linear infinite;
+}
+@keyframes stt-enh-spin {
+  to { transform: rotate(360deg); }
 }
 </style>
