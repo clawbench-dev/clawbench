@@ -1,0 +1,219 @@
+/**
+ * Main-thread stall watchdog.
+ *
+ * A freeze is invisible to ordinary logging: while the thread is blocked nothing
+ * runs, so nothing is written, and once it recovers the only evidence — a hole
+ * of tens of seconds — is gone. This module measures the hole from the outside
+ * and, when one appears, dumps what the app was doing right before it.
+ *
+ * Two detectors, both silent unless something is actually wrong:
+ *  - `PerformanceObserver('longtask')` (Chromium: desktop shell, Android
+ *    WebView, Chrome/Edge) reports the duration and attribution of any task
+ *    that ran long. Safari/Firefox do not implement it.
+ *  - a 1s interval whose lateness is the fallback for those browsers: a tick
+ *    that arrives seconds late means the thread was busy in between.
+ *
+ * The ring buffer is the useful half. `beginHeavyOp` / `endHeavyOp` wrap the
+ * expensive routines, so a stall INSIDE one shows up as an unfinished op with
+ * its elapsed time, and the marks before it say what led there. Nothing is
+ * logged on the happy path — the buffer is memory only until a stall is
+ * reported.
+ */
+
+import { appLog, diagLog, isLogCaptureEnabled } from '@/utils/appLog'
+
+const TAG = 'Jank'
+
+/** A stall at least this long is worth a line. Shorter tasks are normal. */
+const REPORT_MS = 1000
+/** Watchdog tick. The gap it measures is `tick interval + actual block`. */
+const SAMPLE_MS = 1000
+/** How many marks to keep. Enough for one turn's worth of work, bounded. */
+const RING_MAX = 40
+/** Two detectors can see the same stall; do not log it twice. */
+const DEDUPE_MS = 2000
+/** Marks included in a report — the tail is what matters. */
+const MARKS_IN_REPORT = 8
+/**
+ * A gap this large is not a busy thread: a main thread blocked for minutes
+ * would almost certainly have been killed. It is a machine suspend, a closed
+ * lid or a frozen renderer — worth telling apart so the report is not read as
+ * "our JS blocked for ten minutes".
+ */
+const SUSPEND_MS = 5 * 60_000
+
+interface Mark {
+  /** `performance.now()` at the time of the mark. */
+  at: number
+  name: string
+  detail?: string
+  /** Duration, for completed operations. */
+  ms?: number
+}
+
+const marks: Mark[] = []
+const openOps = new Map<string, { at: number; detail?: string }>()
+
+let installed = false
+let tickHandle: ReturnType<typeof setInterval> | null = null
+let observer: PerformanceObserver | null = null
+let lastTickAt = 0
+let lastReportAt = -Infinity
+
+function now(): number {
+  return typeof performance !== 'undefined' ? performance.now() : Date.now()
+}
+
+function push(mark: Mark): void {
+  marks.push(mark)
+  if (marks.length > RING_MAX) marks.splice(0, marks.length - RING_MAX)
+}
+
+/** Record a point event (a session switch, a reconnect) for the next report. */
+export function jankMark(name: string, detail?: string): void {
+  push({ at: now(), name, detail })
+}
+
+/** Record the start of an expensive routine. Always pair with `endHeavyOp`. */
+export function beginHeavyOp(name: string, detail?: string): void {
+  openOps.set(name, { at: now(), detail })
+  push({ at: now(), name: `${name}:begin`, detail })
+}
+
+/**
+ * Record the end of an expensive routine. Safe to call without a matching
+ * begin (an early return that skipped it must not corrupt the map).
+ */
+export function endHeavyOp(name: string, detail?: string): void {
+  const started = openOps.get(name)
+  openOps.delete(name)
+  push({ at: now(), name: `${name}:end`, detail, ms: started ? now() - started.at : undefined })
+}
+
+function heapLine(): string {
+  const mem = (performance as unknown as { memory?: { usedJSHeapSize: number } }).memory
+  if (!mem || !mem.usedJSHeapSize) return ''
+  return ` heap=${Math.round(mem.usedJSHeapSize / 1048576)}MB`
+}
+
+function domLine(): string {
+  if (typeof document === 'undefined') return ''
+  const count = document.getElementsByTagName('*').length
+  return count ? ` dom=${count}` : ''
+}
+
+/**
+ * One-line description of what the app was doing, for the log entry.
+ *
+ * Open operations come first (a stall inside one leaves it open, which is the
+ * single strongest hint), then the tail of the ring buffer, then the cheap
+ * global numbers that distinguish "a big computation" from "a huge DOM/GC".
+ */
+export function describeJank(at: number = now()): string {
+  const parts: string[] = []
+
+  const open = [...openOps.entries()].map(([name, op]) => {
+    const elapsed = Math.round(at - op.at)
+    return `${name} ${elapsed}ms${op.detail ? `{${op.detail}}` : ''}`
+  })
+  if (open.length) parts.push(`open: ${open.join(', ')}`)
+
+  const recent = marks.slice(-MARKS_IN_REPORT).map((m) => {
+    const ago = Math.round(at - m.at)
+    const dur = m.ms !== undefined ? ` ${Math.round(m.ms)}ms` : ''
+    return `${m.name}${dur}${m.detail ? `{${m.detail}}` : ''} -${ago}ms`
+  })
+  if (recent.length) parts.push(`recent: ${recent.join(' <- ')}`)
+
+  return `${parts.join(' | ')}${heapLine()}${domLine()}`.trim()
+}
+
+function report(kind: string, ms: number, extra?: string): void {
+  const at = now()
+  if (at - lastReportAt < DEDUPE_MS) return
+  lastReportAt = at
+  const text = `${kind} ${Math.round(ms)}ms${extra ? ` (${extra})` : ''} — ${describeJank(at)}`
+  appLog.w(TAG, text)
+  // `logCapture` is off by default, so appLog.w alone would never reach
+  // {data-dir}/logs/client.log — the file a freeze report is read from later.
+  // diagLog bypasses that gate; skip it when the relay is already on, or the
+  // same line lands twice.
+  if (!isLogCaptureEnabled()) diagLog(TAG, text, { immediate: true })
+}
+
+function onVisibilityChange(): void {
+  // A hidden tab throttles timers, and a frozen/restored (bfcache) page skips
+  // them entirely. Either would otherwise read as a multi-minute stall.
+  lastTickAt = now()
+}
+
+/**
+ * Install the detectors. Idempotent; call once after the app is mounted.
+ *
+ * Deliberately after mount: the initial bundle evaluation and first render are
+ * a known one-off cost, and reporting them on every load would be the repeated
+ * line the log policy forbids. A stall during normal use is what this is for.
+ */
+export function installJankMonitor(): void {
+  if (installed) return
+  installed = true
+  if (typeof window === 'undefined') return
+
+  lastTickAt = now()
+  if (typeof document !== 'undefined') {
+    document.addEventListener('visibilitychange', onVisibilityChange)
+  }
+  window.addEventListener('pageshow', onVisibilityChange)
+
+  if (typeof PerformanceObserver !== 'undefined') {
+    const types = (PerformanceObserver as unknown as { supportedEntryTypes?: string[] }).supportedEntryTypes
+    if (types?.includes('longtask')) {
+      try {
+        observer = new PerformanceObserver((list) => {
+          for (const entry of list.getEntries()) {
+            if (entry.duration >= REPORT_MS) report('main-thread task', entry.duration, entry.name)
+          }
+        })
+        observer.observe({ entryTypes: ['longtask'] })
+      } catch {
+        // Observation unavailable — the interval below still covers us.
+        observer = null
+      }
+    }
+  }
+
+  tickHandle = setInterval(() => {
+    const at = now()
+    const gap = at - lastTickAt
+    lastTickAt = at
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
+    // The tick itself is SAMPLE_MS late in the normal case; anything past that
+    // is time the thread spent not running this callback.
+    if (gap >= REPORT_MS + SAMPLE_MS) {
+      const blocked = gap - SAMPLE_MS
+      const suspended = blocked >= SUSPEND_MS
+      report(
+        suspended ? 'timer gap' : 'main thread blocked',
+        blocked,
+        suspended ? 'suspend/resume?' : 'no timer tick',
+      )
+    }
+  }, SAMPLE_MS)
+}
+
+/** Test hooks — do not use in production code. */
+export function _resetJankMonitorForTest(): void {
+  if (tickHandle !== null) clearInterval(tickHandle)
+  tickHandle = null
+  observer?.disconnect()
+  observer = null
+  installed = false
+  marks.length = 0
+  openOps.clear()
+  lastTickAt = 0
+  lastReportAt = -Infinity
+}
+
+export function _markCountForTest(): number {
+  return marks.length
+}

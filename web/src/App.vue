@@ -807,6 +807,7 @@
 <script setup lang="ts">
 import { ref, computed, watch, onMounted, onUnmounted, provide, nextTick, type CSSProperties } from 'vue'
 import { appLog, setLogCaptureEnabled, stopFlushTimer } from '@/utils/appLog'
+import { jankMark } from '@/utils/jankMonitor'
 import { setAuthRedirectEnabled } from '@/utils/authExpiry'
 import { getNative } from '@/utils/clawbenchNative'
 import { attemptSavedPasswordLogin } from '@/utils/savedPasswordLogin'
@@ -2615,6 +2616,10 @@ const removeCompletionHandler = onEvent((event, data) => {
 // disconnect→reconnect can make state stale).
 const handleReconnect = () => {
     if (!isAuthenticated.value) return
+    // A reconnect re-syncs everything at once (project, files, sessions, tasks,
+    // terminal, preview). That burst is a plausible stall source, so leave a
+    // mark: a report right after it names the trigger.
+    jankMark('ws:reconnect:resync')
     // Re-establish project cookie — server restart invalidates the session
     // cookie, and without it all /api/dir, /api/file, /api/ai/chat calls
     // return 403 (requireProject: "project cookie is empty").

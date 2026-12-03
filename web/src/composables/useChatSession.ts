@@ -7,6 +7,7 @@ import { onAppResume } from '@/composables/useAppForeground'
 import { useAppMode } from '@/composables/useAppMode'
 import { useGlobalEvents } from '@/composables/useGlobalEvents'
 import { appLog } from '@/utils/appLog'
+import { beginHeavyOp, endHeavyOp, jankMark } from '@/utils/jankMonitor'
 import { reportCancelRoundTrip } from '@/utils/cancelRoundTrip'
 
 const TAG = 'ChatSession'
@@ -677,6 +678,10 @@ export function useChatSession(options: UseChatSessionOptions) {
     if (showOverlay || immediate) switching.value = true
     // immediate mode (switchSession): lock input to prevent stale messages
     if (immediate) inputDisabled.value = true
+    // Wrapped for the stall watchdog: fetch + parse + the render that follows
+    // is the heaviest routine in the app, and a freeze that lands inside it
+    // leaves this operation open in the report.
+    beginHeavyOp('loadHistory', `session=${currentSessionId.value || '-'}`)
     try {
       // Warm worktree cache so annotateWorktreePaths has data when rendering messages
       warmWorktreeCache(store.state.projectRoot)
@@ -915,6 +920,7 @@ export function useChatSession(options: UseChatSessionOptions) {
         loadHistoryDeferred = null
       }
     } finally {
+      endHeavyOp('loadHistory', `msgs=${messages.value.length}`)
       // Safety net: always reset in-flight state and resolve deferred on any
       // exit path (early returns via loadHistorySeq guard, etc.) so callers
       // aren't stuck awaiting and future loadHistory calls aren't blocked.
@@ -1082,6 +1088,7 @@ export function useChatSession(options: UseChatSessionOptions) {
   })
 
   async function switchSession(sessionId: string, projectPath?: string) {
+    jankMark('switchSession', sessionId)
     // Bump loadHistorySeq so any in-flight loadHistory results are discarded
     // (switchSession takes priority over stale loadHistory responses).
     // loadHistory's own mySeq check handles the actual guard.

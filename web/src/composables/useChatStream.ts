@@ -1,5 +1,6 @@
 import { onUnmounted, watch, type Ref } from 'vue'
 import { appLog, diagLog } from '@/utils/appLog'
+import { jankMark } from '@/utils/jankMonitor'
 import { isStreamSeqGap } from '@/utils/chatStreamSeq'
 import { StreamFrameScheduler } from '@/utils/streamFrameScheduler'
 import { useGlobalEvents } from './useGlobalEvents'
@@ -1538,6 +1539,7 @@ export function useChatStream(options: UseChatStreamOptions) {
   const stopConnectedWatch = watch(connected, (isConnected) => {
     if (isConnected && isSubscribed && subscribedSessionId) {
       appLog.i(TAG, 'WS reconnected, re-subscribing to session stream')
+      jankMark('ws:reconnect', subscribedSessionId)
       sendWsMessage({ type: 'subscribe', session_id: subscribedSessionId })
     }
   })
