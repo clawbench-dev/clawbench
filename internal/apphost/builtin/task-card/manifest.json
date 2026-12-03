@@ -9,6 +9,7 @@
   "card": {
     "tag": "scheduled-task",
     "title": "定时任务",
+    "icon": "clock",
     "fallback": "已创建定时任务 #{{id}}",
     "attributes": [
       { "name": "id", "required": true, "type": "number" }

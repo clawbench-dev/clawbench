@@ -4284,6 +4284,32 @@ onUnmounted(() => {
   margin-left: auto;
 }
 
+/* App cards reuse the old scheduled-task card look: accent tint, a tinted
+   header strip and one card body — not a tool pill stacked on top of the
+   module's own header. */
+.content-blocks .card-host {
+  --tool-accent: var(--accent-color);
+  border-color: color-mix(in srgb, var(--accent-color) 30%, var(--border-color));
+  background: color-mix(in srgb, var(--accent-color) 6%, var(--bg-primary));
+}
+
+.content-blocks .card-host .chat-card-strip {
+  padding: var(--space-2) var(--space-5);
+  background: color-mix(in srgb, var(--accent-color) 12%, transparent);
+  border-bottom-color: color-mix(in srgb, var(--accent-color) 15%, var(--border-color));
+  color: var(--accent-color);
+  font-size: var(--font-size-sm);
+}
+
+.content-blocks .card-host .chat-card-strip .tool-name {
+  color: var(--accent-color);
+  font-size: var(--font-size-sm);
+}
+
+.content-blocks .card-host .chat-card-strip .tool-summary {
+  color: var(--text-secondary);
+}
+
 .content-blocks .tool-detail.chat-inline-card .chat-card-body {
   padding: var(--space-4) var(--space-5);
   overflow-y: auto;

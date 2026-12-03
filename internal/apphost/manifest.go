@@ -131,6 +131,9 @@ type Card struct {
 	PromptScope string `json:"promptScope"`
 	// DataSource 非空表示卡片只带 id，数据由平台按这个来源读取。
 	DataSource string `json:"dataSource,omitempty"`
+	// Icon 是卡片头部的小图标，目前支持 "clock"（定时任务）；未知值退回
+	// 通用卡片图标，不影响可用性。
+	Icon string `json:"icon,omitempty"`
 	// Entry 是卡片模块，相对应用目录，默认 "card.js"。
 	Entry string `json:"entry,omitempty"`
 	// IDField 是 details 里表示记录 id 的字段，默认 "id"。
@@ -254,6 +257,9 @@ func (m *Manifest) CardSpec() (cardkit.Spec, bool) {
 		Fallback:    m.Card.Fallback,
 		Attributes:  attrs,
 		DataSource:  m.Card.DataSource,
+		ReadPath:    m.Card.ReadPath,
+		Kind:        string(m.Kind),
+		Icon:        m.Card.Icon,
 		Entry:       m.Card.Entry,
 		Prompt:      m.Card.Prompt,
 		PromptScope: m.Card.PromptScope,

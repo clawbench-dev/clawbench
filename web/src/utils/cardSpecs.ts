@@ -15,6 +15,9 @@ export interface CardSpec {
   title?: string
   fallback?: string
   dataSource?: string
+  readPath?: string
+  kind?: string
+  icon?: string
   entry?: string
   idField?: string
   version?: string

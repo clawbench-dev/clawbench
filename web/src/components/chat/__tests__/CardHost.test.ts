@@ -59,7 +59,7 @@ function mountCard(block: Record<string, unknown> = {}, readOnly = false) {
     },
     global: {
       plugins: [i18n],
-      stubs: { Box: LucideStub, ChevronUp: LucideStub, ChevronDown: LucideStub, X: LucideStub },
+      stubs: { Box: LucideStub, ChevronUp: LucideStub, ChevronDown: LucideStub },
     },
   })
 }
@@ -125,25 +125,22 @@ describe('CardHost', () => {
     expect(state.loaded).toEqual([])
   })
 
-  it('hides a card the server already recorded as dismissed', async () => {
-    state.decisions = { 'card-1': { cardId: 'card-1', action: 'scheduled-task', phase: 'dismissed' } }
+  it('reloads a task card when the task list changes', async () => {
     const wrapper = mountCard()
     await flushPromises()
-    expect(wrapper.find('.chat-card-strip').exists()).toBe(false)
+    const before = vi.mocked(state.module!.mount).mock.calls.length
+
+    window.dispatchEvent(new CustomEvent('clawbench-tasks-changed'))
+    await flushPromises()
+    expect(vi.mocked(state.module!.mount).mock.calls.length).toBeGreaterThan(before)
+    wrapper.unmount()
   })
 
-  it('records a dismissal and hides the card', async () => {
-    const fetchMock = vi.fn().mockResolvedValue({ ok: true, status: 200 })
-    vi.stubGlobal('fetch', fetchMock)
+  it('has no dismiss control — a card can only be collapsed', async () => {
     const wrapper = mountCard()
-    await wrapper.find('.card-host-dismiss').trigger('click')
-    await nextTick()
-
-    expect(fetchMock).toHaveBeenCalledWith(
-      '/api/cards/act',
-      expect.objectContaining({ method: 'POST', credentials: 'same-origin' }),
-    )
-    expect(wrapper.find('.chat-card-strip').exists()).toBe(false)
+    await flushPromises()
+    expect(wrapper.find('.card-host-dismiss').exists()).toBe(false)
+    expect(wrapper.find('.card-host-chevron').exists()).toBe(true)
   })
 
   it('turns the host open action into task-card-click', async () => {

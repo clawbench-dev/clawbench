@@ -31,7 +31,7 @@ function context(task: unknown, overrides: Record<string, unknown> = {}) {
 }
 
 describe('task-card module', () => {
-  it('draws the task name, schedule and an open button', async () => {
+  it('draws the schedule and an open button', async () => {
     const mod = await loadModule()
     const root = document.createElement('div')
     document.body.appendChild(root)
@@ -48,15 +48,40 @@ describe('task-card module', () => {
     await Promise.resolve()
 
     expect(root.classList.contains('cb-task-card')).toBe(true)
-    expect(root.textContent).toContain('Nightly build')
     expect(root.textContent).toContain('0 1 * * *')
     expect(root.textContent).toContain('Open task')
-    expect(root.querySelector('.cb-dot')?.className).toContain('active')
 
     cleanup()
     expect(root.classList.contains('cb-task-card')).toBe(false)
     expect(root.textContent).toBe('')
     root.remove()
+  })
+
+  it('turns into deleted state when a later read returns 404', async () => {
+    vi.useFakeTimers()
+    try {
+      const mod = await loadModule()
+      const root = document.createElement('div')
+      document.body.appendChild(root)
+      const readCard = vi.fn()
+        .mockResolvedValueOnce({
+          id: 42, name: 'Nightly', cronExpr: '0 1 * * *',
+          status: 'active', repeatMode: 'forever',
+        })
+        .mockRejectedValueOnce(Object.assign(new Error('404'), { status: 404 }))
+
+      const cleanup = mod.mount(root, context({ id: 42 }, { readCard }))
+      await vi.advanceTimersByTimeAsync(0)
+      expect(root.textContent).toContain('Schedule')
+
+      await vi.advanceTimersByTimeAsync(30000)
+      expect(root.textContent).toContain('Task deleted')
+
+      cleanup()
+      root.remove()
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('opens the task page through the host', async () => {

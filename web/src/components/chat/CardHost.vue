@@ -1,6 +1,5 @@
 <template>
   <div ref="hostRef">
-    <template v-if="!dismissed">
     <!-- A read-only host (share page) has no session to record actions
          against and no authenticated endpoint to read data from: show the
          stored text instead of a card that cannot work. -->
@@ -17,19 +16,9 @@
       @keydown.enter.prevent="toggle"
       @keydown.space.prevent="toggle"
     >
-      <Box :size="12" class="tool-icon" />
+      <component :is="cardIcon" :size="12" class="tool-icon" />
       <span class="tool-name">{{ title }}</span>
       <span v-if="summary" class="tool-summary">{{ summary }}</span>
-      <button
-        v-if="!readOnly"
-        type="button"
-        class="card-host-dismiss"
-        :title="t('chat.cards.dismiss')"
-        :aria-label="t('chat.cards.dismiss')"
-        @click.stop="dismiss"
-      >
-        <X :size="12" />
-      </button>
       <ChevronUp v-if="open" :size="12" class="card-host-chevron" />
       <ChevronDown v-else :size="12" class="card-host-chevron" />
     </div>
@@ -40,7 +29,6 @@
       <div ref="containerRef" class="card-host-mount"></div>
       </div>
     </div>
-    </template>
   </div>
 </template>
 
@@ -58,11 +46,11 @@
  */
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { Box, ChevronDown, ChevronUp, X } from 'lucide-vue-next'
+import { Box, ChevronDown, ChevronUp, Clock } from 'lucide-vue-next'
 import { useUiScale } from '@/composables/useUiScale'
 import { isDarkTheme } from '@/utils/themeMeta'
 import { cardSpecsEpoch, cardSpecsLoaded, getCardSpec, loadCardSpecs } from '@/utils/cardSpecs'
-import { invalidateCardDecisions, loadCardDecisions } from '@/utils/cardDecisions'
+import { invalidateCardDecisions } from '@/utils/cardDecisions'
 import { loadCardModule, type CardContext, type CardModule } from '@/utils/cardModule'
 
 interface CardBlock {
@@ -92,7 +80,6 @@ const specsReady = ref(cardSpecsLoaded())
 const specsVersion = ref(0)
 const failed = ref(false)
 const mounted = ref(false)
-const dismissed = ref(false)
 const hostRef = ref<HTMLElement | null>(null)
 const containerRef = ref<HTMLElement | null>(null)
 
@@ -110,6 +97,7 @@ const spec = computed(() => {
   return getCardSpec(action.value)
 })
 const title = computed(() => String(props.block.summary || '') || spec.value?.title || action.value)
+const cardIcon = computed(() => (spec.value?.icon === 'clock' ? Clock : Box))
 const cardId = computed(() => String(props.block.id || ''))
 const fallbackText = computed(() => String(props.block.text || action.value))
 const summary = computed(() => (open.value ? '' : fallbackText.value))
@@ -179,17 +167,6 @@ async function act(verb: string, payload?: Record<string, unknown>): Promise<voi
   invalidateCardDecisions(props.sessionId)
 }
 
-async function dismiss(): Promise<void> {
-  if (dismissed.value) return
-  dismissed.value = true
-  unmountModule()
-  try {
-    await act('dismiss')
-  } catch {
-    // The card stays hidden for this view; the next reload shows it again if
-    // the server never recorded the decision.
-  }
-}
 
 async function readCard(): Promise<unknown> {
   const s = spec.value
@@ -274,6 +251,15 @@ function toggle(): void {
   })
 }
 
+function onTasksChanged(): void {
+  // Only task cards depend on the task list; other cards must not remount on
+  // every task poll.
+  if (action.value !== 'scheduled-task' && spec.value?.dataSource !== 'task') return
+  if (!open.value) return
+  unmountModule()
+  void nextTick(() => void mountModule())
+}
+
 function onThemeChange(ev: Event): void {
   const detail = (ev as CustomEvent<string>).detail
   themeId.value = typeof detail === 'string' && detail
@@ -293,15 +279,6 @@ watch(spec, (s) => {
   if (open.value && !mounted.value && !failed.value) {
     void nextTick(() => void mountModule())
   }
-})
-
-// Switching sessions without remounting this component must not keep the
-// previous session's dismissed state.
-watch(() => props.sessionId, (sessionId) => {
-  if (!sessionId || props.readOnly) return
-  void loadCardDecisions(sessionId).then((decisions) => {
-    dismissed.value = decisions[cardId.value]?.phase === 'dismissed'
-  })
 })
 
 // A newly installed or edited card app invalidates the declarations. Reload
@@ -328,13 +305,9 @@ watch(locale, () => {
 
 onMounted(() => {
   window.addEventListener('clawbench-theme-change', onThemeChange)
+  window.addEventListener('clawbench-tasks-changed', onTasksChanged)
   if (open.value && spec.value && !props.readOnly) {
     void nextTick(() => void mountModule())
-  }
-  if (!props.readOnly && props.sessionId && cardId.value) {
-    void loadCardDecisions(props.sessionId).then((decisions) => {
-      if (decisions[cardId.value]?.phase === 'dismissed') dismissed.value = true
-    })
   }
   if (!specsReady.value) {
     void loadCardSpecs().then(() => {
@@ -355,6 +328,7 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   window.removeEventListener('clawbench-theme-change', onThemeChange)
+  window.removeEventListener('clawbench-tasks-changed', onTasksChanged)
   observer?.disconnect()
   observer = null
   unmountModule()
@@ -368,27 +342,8 @@ onBeforeUnmount(() => {
 
 .card-host-chevron {
   flex: none;
+  margin-left: auto;
   opacity: 0.6;
-}
-
-.card-host-dismiss {
-  flex: none;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 20px;
-  height: 20px;
-  border: 0;
-  border-radius: 4px;
-  background: transparent;
-  color: var(--text-secondary, inherit);
-  cursor: pointer;
-  opacity: 0.7;
-}
-
-.card-host-dismiss:hover {
-  background: var(--bg-tertiary, rgba(127, 127, 127, 0.12));
-  opacity: 1;
 }
 
 .card-host-body {

@@ -215,6 +215,7 @@ event: error   data: {"error":"...","status":504}
 "card": {
   "tag": "scheduled-task",
   "title": "定时任务",
+  "icon": "clock",
   "fallback": "已创建定时任务 #{{id}}",
   "attributes": [{ "name": "id", "required": true, "type": "number" }],
   "entry": "card.js",
@@ -226,6 +227,7 @@ event: error   data: {"error":"...","status":504}
 
 - 只允许 `kind: "frontend"`。
 - `entry` 是相对应用目录的 `.js` 模块，默认 `card.js`。
+- `icon` 是卡片头部的小图标，目前支持 `"clock"`；不写或写不认识的值都用通用卡片图标。
 - `attributes` 是白名单：多写、漏写、类型不对，标签都**不会**变成卡片，原文保留。
 - `dataSource` 非空表示卡片只带 id，必须同时声明 `card.read` 能力。
 
@@ -258,7 +260,7 @@ export function mount(el, ctx) {
 1. 提示词从清单取（`/cb-task` 的卡片说明就是 `task-card` 应用提供的）。
 2. 模型输出 `<scheduled-task id="42" />`。
 3. **回合结束时**（不是流式）`internal/cardkit` 解析标签，`ai.ConvertCardBlocks` 把文本拆成“文字 + 卡片块”。卡片块只存 `{type:"card", name, input, text}`，原文标签删掉。
-4. 前端 `CardHost` 先画一条折叠头；点开才加载 `card.js`，把模块挂到聊天里。
+4. 前端 `CardHost` 默认展开并加载 `card.js`，把模块挂到聊天里；折叠时只保留标题条。
 5. 模块通过 `host.readCard()` 取数、`host.open()` 请求跳转。
 6. 应用没装/被删/模块加载失败：显示块里存的 `text`，不白屏、不露原始标签。
 
@@ -270,13 +272,13 @@ export function mount(el, ctx) {
 
 ### 用户动作与回执
 
-卡片右上角的“忽略”走 `POST /api/cards/act`，按会话和卡片 id 记一条决定（同一张卡只保留最新一条）。刷新后 `GET /api/cards/decisions` 把已忽略的卡恢复成已忽略状态。
+卡片右上角只有“收起”，没有“关闭/忽略”：卡片是回复的一部分，关掉会让内容直接消失。`POST /api/cards/act` 仍保留 `dismiss` 给旧客户端，但新界面不再发它；模块可以主动记 `complete` / `reopen`，让模型知道用户完成了什么。
 
 下一次模型请求会带上一段回执，告诉模型用户做了什么：
 
 ```
 [Card status updates from the user's actions]
-- scheduled-task "夜间构建": dismissed
+- scheduled-task "夜间构建": completed
 Use these receipts instead of the earlier card when describing progress.
 ```
 
