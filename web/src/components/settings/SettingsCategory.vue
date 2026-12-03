@@ -135,8 +135,6 @@
       @close="showPasswordDialog = false"
       @changed="handlePasswordChanged"
     />
-    <!-- What the recogniser would receive for this project -->
-    <STTEnhancementDialog :open="showSTTEnhancement" @close="showSTTEnhancement = false" />
     <!-- iOS install instructions sheet -->
     <IosInstallDrawer :open="showIosSheet" @close="showIosSheet = false" />
     <!-- Upgrade dialog -->
@@ -156,7 +154,6 @@ import SettingsAboutBrand from './SettingsAboutBrand.vue'
 import SummaryModelPicker from './SummaryModelPicker.vue'
 import ProjectDetailSetting from './ProjectDetailSetting.vue'
 import PasswordChangeDialog from './PasswordChangeDialog.vue'
-import STTEnhancementDialog from './STTEnhancementDialog.vue'
 import UpgradeDialog from './UpgradeDialog.vue'
 import SettingsAgentsIndex from './SettingsAgentsIndex.vue'
 import SettingsAgentDetail from './SettingsAgentDetail.vue'
@@ -261,7 +258,6 @@ const { isNativeApp, isAndroidApp } = usePlatformDetect()
 const desktopDownload = useDesktopDownload()
 const activeKey = ref<string | null>(null)
 const showPasswordDialog = ref(false)
-const showSTTEnhancement = ref(false)
 const summaryPickerOpen = ref(false)
 
 /** Current summary model, shown on the action row. Formatted like the picker's
@@ -815,9 +811,6 @@ function handleClick(item: ItemSpec) {
   }
   if (item.key === 'changePassword') {
     showPasswordDialog.value = true
-  }
-  if (item.key === 'sttEnhancePreview') {
-    showSTTEnhancement.value = true
   }
   if (item.key === 'trustedCerts') {
     void forgetTrustedCerts()

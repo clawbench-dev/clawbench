@@ -219,6 +219,11 @@
         <span v-if="effectiveEngine === opt.value" class="group-panel__option-check">&#10003;</span>
       </div>
     </BottomSheet>
+
+    <!-- What the recogniser would receive for this project. Lives here, not in
+         SettingsCategory: the STT rows are rendered by this panel, so a click
+         never reaches the category's own handler. -->
+    <STTEnhancementDialog :open="showSTTEnhancement" @close="showSTTEnhancement = false" />
   </div>
 </template>
 
@@ -252,6 +257,7 @@ import '@/assets/modal-footer-btn.css'
 import { SORTED_THEME_IDS, buildTerminalThemePreviews, formatThemeName, loadThemesModule } from '@/utils/terminalThemes'
 import type { TerminalPreview } from './SettingsItem.vue'
 import WeChatLoginPanel from './WeChatLoginPanel.vue'
+import STTEnhancementDialog from './STTEnhancementDialog.vue'
 import NativeNotificationStatus from './NativeNotificationStatus.vue'
 import { appLog } from '@/utils/appLog'
 
@@ -274,6 +280,8 @@ const props = defineProps<{
 const emit = defineEmits<{
   restartNeeded: [fields: string[]]
 }>()
+
+const showSTTEnhancement = ref(false)
 
 const { t, locale } = useI18n()
 const toast = useToast()
@@ -1109,9 +1117,12 @@ async function handleRagRebuild(kind: RebuildKind) {
   }
 }
 
-async function handleFieldClick(_field: ItemSpec) {
+async function handleFieldClick(field: ItemSpec) {
   // The RAG panel has no clickable action items — index rebuilds live in the
   // panel footer buttons, not in per-row action fields.
+  if (field.key === 'sttEnhancePreview') {
+    showSTTEnhancement.value = true
+  }
 }
 
 // ── Connectivity test ──
