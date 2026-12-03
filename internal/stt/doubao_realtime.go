@@ -46,6 +46,12 @@ const (
 	// speaking (the handler opens the session on the `start` control frame),
 	// hence the generous bound rather than a snappy one.
 	doubaoRealtimeAckTimeout = 8 * time.Second
+
+	// doubaoMaxHotwords bounds the keyword list sent with one session. The
+	// `high` delay tier accepts up to 5000 words; the list we build from a
+	// project's documents is far shorter, so this only guards against a pasted
+	// dictionary.
+	doubaoMaxHotwords = 500
 )
 
 // Event types, verbatim from the protocol.
@@ -181,7 +187,7 @@ func (p *DoubaoProvider) OpenStream(ctx context.Context, opts StreamOptions) (St
 		cancel:  cancel,
 	}
 
-	if err := s.send(sessionCreateEvent(p, rate)); err != nil {
+	if err := s.send(sessionCreateEvent(p, rate, opts)); err != nil {
 		_ = conn.Close(websocket.StatusInternalError, "send session.create")
 		cancel()
 		return nil, fmt.Errorf("stt: send session.create: %w", err)
@@ -204,7 +210,7 @@ func (p *DoubaoProvider) OpenStream(ctx context.Context, opts StreamOptions) (St
 // are carried over from the flash endpoint. The 2.0 guide documents only
 // model + delay, and unknown fields are ignored by the server, so these are
 // harmless if the model does not honour them.
-func sessionCreateEvent(p *DoubaoProvider, rate int) map[string]any {
+func sessionCreateEvent(p *DoubaoProvider, rate int, opts StreamOptions) map[string]any {
 	endWindow := p.EndWindowSize
 	if endWindow <= 0 {
 		endWindow = 800
@@ -219,7 +225,10 @@ func sessionCreateEvent(p *DoubaoProvider, rate int) map[string]any {
 	if p.OutputZHVariant != "" {
 		transcription["output_zh_variant"] = p.OutputZHVariant
 	}
-	return map[string]any{
+	if words := clampHotwords(opts.Hotwords, doubaoMaxHotwords); len(words) > 0 {
+		transcription["keywords"] = words
+	}
+	ev := map[string]any{
 		"type":     "session.create",
 		"event_id": uuid.NewString(),
 		"session": map[string]any{
@@ -236,6 +245,23 @@ func sessionCreateEvent(p *DoubaoProvider, rate int) map[string]any {
 			},
 		},
 	}
+	// Context rides at the TOP LEVEL of the event, not inside `session`:
+	// `session.extension` is silently ignored by the server, while the event's
+	// own `extension` is parsed (verified against the live endpoint).
+	if ctxText := strings.TrimSpace(opts.Context); ctxText != "" {
+		ev["extension"] = map[string]any{
+			"request": map[string]any{
+				"context": []map[string]any{{
+					"role": "user",
+					"content": []map[string]any{{
+						"type": "input_text",
+						"text": ctxText,
+					}},
+				}},
+			},
+		}
+	}
+	return ev
 }
 
 // waitCreated blocks until the server acknowledges the session.

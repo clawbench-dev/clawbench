@@ -2779,6 +2779,7 @@ func newSTTProvider(cfg model.Config) stt.STTProvider {
 		p.EnablePunc = cfg.STT.Alibaba.EnablePunc
 		p.EnableDDC = cfg.STT.Alibaba.EnableDDC
 		p.EndWindowSize = cfg.STT.Alibaba.EndWindowSize
+		p.VocabularyID = cfg.STT.Alibaba.HotwordTableID
 		return p
 	case "":
 		// No engine selected: voice input stays off instead of silently pointing
@@ -2794,6 +2795,7 @@ func newSTTProvider(cfg model.Config) stt.STTProvider {
 		p.EnableITN = cfg.STT.Tencent.EnableITN
 		p.EnableDDC = cfg.STT.Tencent.EnableDDC
 		p.EndWindowSize = cfg.STT.Tencent.EndWindowSize
+		p.HotwordID = cfg.STT.Tencent.HotwordTableID
 		return p
 	default:
 		return stt.NewVLLMProvider(

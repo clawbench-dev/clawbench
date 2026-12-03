@@ -11,6 +11,9 @@ type StreamOptions struct {
 	// Context is background text (e.g. what the user already typed) that helps
 	// the model recognize the continuation. Empty means "no context".
 	Context string
+	// Hotwords are the spellings this session should prefer (project names,
+	// product names, identifiers). Empty means "no preference".
+	Hotwords []string
 }
 
 // StreamResult is one recognition update. Text is the whole transcript so far,

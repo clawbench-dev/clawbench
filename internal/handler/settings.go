@@ -137,6 +137,12 @@ var hotReloadFields = map[string]bool{
 	"stt.vllm.language":            true,
 	"stt.vllm.chunk_ms":            true,
 	"stt.vllm.final_recheck":       true,
+	"stt.hotword_mode":             true,
+	"stt.hotwords":                 true,
+	"stt.context_mode":             true,
+	"stt.context_text":             true,
+	"stt.alibaba.hotword_table_id": true,
+	"stt.tencent.hotword_table_id": true,
 	"stt.doubao.api_key":           true,
 	"stt.doubao.resource_id":       true,
 	"stt.doubao.enable_itn":        true,
@@ -660,6 +666,11 @@ type configSTT struct {
 	IdleExitSeconds      int    `json:"idle_exit_seconds"`
 	BargeIn              string `json:"barge_in"`
 	BargeInWords         string `json:"barge_in_words"`
+
+	HotwordMode string `json:"hotword_mode"`
+	Hotwords    string `json:"hotwords"`
+	ContextMode string `json:"context_mode"`
+	ContextText string `json:"context_text"`
 }
 
 // The three engine sections of GET /api/config. Each carries only its own
@@ -686,27 +697,29 @@ type configSTTDoubao struct {
 }
 
 type configSTTAlibaba struct {
-	APIKey        string `json:"api_key"`
-	BaseURL       string `json:"base_url"`
-	Model         string `json:"model"`
-	FileModel     string `json:"file_model"`
-	Language      string `json:"language"`
-	EnableITN     bool   `json:"enable_itn"`
-	EnablePunc    bool   `json:"enable_punc"`
-	EnableDDC     bool   `json:"enable_ddc"`
-	EndWindowSize int    `json:"end_window_size"`
-	Streaming     bool   `json:"streaming"`
+	HotwordTableID string `json:"hotword_table_id"`
+	APIKey         string `json:"api_key"`
+	BaseURL        string `json:"base_url"`
+	Model          string `json:"model"`
+	FileModel      string `json:"file_model"`
+	Language       string `json:"language"`
+	EnableITN      bool   `json:"enable_itn"`
+	EnablePunc     bool   `json:"enable_punc"`
+	EnableDDC      bool   `json:"enable_ddc"`
+	EndWindowSize  int    `json:"end_window_size"`
+	Streaming      bool   `json:"streaming"`
 }
 
 type configSTTTencent struct {
-	SecretID      string `json:"secret_id"`
-	SecretKey     string `json:"secret_key"`
-	AppID         string `json:"app_id"`
-	Model         string `json:"model"`
-	EnableITN     bool   `json:"enable_itn"`
-	EnableDDC     bool   `json:"enable_ddc"`
-	EndWindowSize int    `json:"end_window_size"`
-	Streaming     bool   `json:"streaming"`
+	HotwordTableID string `json:"hotword_table_id"`
+	SecretID       string `json:"secret_id"`
+	SecretKey      string `json:"secret_key"`
+	AppID          string `json:"app_id"`
+	Model          string `json:"model"`
+	EnableITN      bool   `json:"enable_itn"`
+	EnableDDC      bool   `json:"enable_ddc"`
+	EndWindowSize  int    `json:"end_window_size"`
+	Streaming      bool   `json:"streaming"`
 }
 
 type configRAG struct {
@@ -1329,6 +1342,12 @@ var PatchableConfigPaths = map[string]bool{
 	"stt.vllm.language":                      true,
 	"stt.vllm.chunk_ms":                      true,
 	"stt.vllm.final_recheck":                 true,
+	"stt.hotword_mode":                       true,
+	"stt.hotwords":                           true,
+	"stt.context_mode":                       true,
+	"stt.context_text":                       true,
+	"stt.alibaba.hotword_table_id":           true,
+	"stt.tencent.hotword_table_id":           true,
 	"stt.doubao.api_key":                     true,
 	"stt.doubao.resource_id":                 true,
 	"stt.doubao.enable_itn":                  true,
@@ -1648,26 +1667,28 @@ func serveConfigGet(w http.ResponseWriter, _ *http.Request) {
 				Streaming:       cfg.STT.Doubao.Streaming,
 			},
 			Alibaba: configSTTAlibaba{
-				APIKey:        cfg.STT.Alibaba.APIKey,
-				BaseURL:       cfg.STT.Alibaba.BaseURL,
-				Model:         cfg.STT.Alibaba.Model,
-				FileModel:     cfg.STT.Alibaba.FileModel,
-				Language:      cfg.STT.Alibaba.Language,
-				EnableITN:     cfg.STT.Alibaba.EnableITN,
-				EnablePunc:    cfg.STT.Alibaba.EnablePunc,
-				EnableDDC:     cfg.STT.Alibaba.EnableDDC,
-				EndWindowSize: cfg.STT.Alibaba.EndWindowSize,
-				Streaming:     cfg.STT.Alibaba.Streaming,
+				HotwordTableID: cfg.STT.Alibaba.HotwordTableID,
+				APIKey:         cfg.STT.Alibaba.APIKey,
+				BaseURL:        cfg.STT.Alibaba.BaseURL,
+				Model:          cfg.STT.Alibaba.Model,
+				FileModel:      cfg.STT.Alibaba.FileModel,
+				Language:       cfg.STT.Alibaba.Language,
+				EnableITN:      cfg.STT.Alibaba.EnableITN,
+				EnablePunc:     cfg.STT.Alibaba.EnablePunc,
+				EnableDDC:      cfg.STT.Alibaba.EnableDDC,
+				EndWindowSize:  cfg.STT.Alibaba.EndWindowSize,
+				Streaming:      cfg.STT.Alibaba.Streaming,
 			},
 			Tencent: configSTTTencent{
-				SecretID:      cfg.STT.Tencent.SecretID,
-				SecretKey:     cfg.STT.Tencent.SecretKey,
-				AppID:         cfg.STT.Tencent.AppID,
-				Model:         cfg.STT.Tencent.Model,
-				EnableITN:     cfg.STT.Tencent.EnableITN,
-				EnableDDC:     cfg.STT.Tencent.EnableDDC,
-				EndWindowSize: cfg.STT.Tencent.EndWindowSize,
-				Streaming:     cfg.STT.Tencent.Streaming,
+				HotwordTableID: cfg.STT.Tencent.HotwordTableID,
+				SecretID:       cfg.STT.Tencent.SecretID,
+				SecretKey:      cfg.STT.Tencent.SecretKey,
+				AppID:          cfg.STT.Tencent.AppID,
+				Model:          cfg.STT.Tencent.Model,
+				EnableITN:      cfg.STT.Tencent.EnableITN,
+				EnableDDC:      cfg.STT.Tencent.EnableDDC,
+				EndWindowSize:  cfg.STT.Tencent.EndWindowSize,
+				Streaming:      cfg.STT.Tencent.Streaming,
 			},
 
 			MicEchoCancel:        cfg.STT.MicEchoCancel,
@@ -1681,6 +1702,10 @@ func serveConfigGet(w http.ResponseWriter, _ *http.Request) {
 			IdleExitSeconds:      cfg.STT.IdleExitSeconds,
 			BargeIn:              cfg.STT.BargeIn,
 			BargeInWords:         cfg.STT.BargeInWords,
+			HotwordMode:          cfg.STT.HotwordMode,
+			Hotwords:             cfg.STT.Hotwords,
+			ContextMode:          cfg.STT.ContextMode,
+			ContextText:          cfg.STT.ContextText,
 		},
 		RAG: configRAG{
 			VectorEnabled:  cfg.RAG.VectorEnabled,
@@ -2458,6 +2483,9 @@ func applySTTAlibabaPatch(cfg *model.STTAlibabaConfig, patch map[string]any) {
 	if v, ok := patch["end_window_size"].(float64); ok {
 		cfg.EndWindowSize = int(v)
 	}
+	if v, ok := patch["hotword_table_id"].(string); ok {
+		cfg.HotwordTableID = v
+	}
 	if v, ok := patch["streaming"].(bool); ok {
 		cfg.Streaming = v
 	}
@@ -2485,6 +2513,9 @@ func applySTTTencentPatch(cfg *model.STTTencentConfig, patch map[string]any) {
 	}
 	if v, ok := patch["end_window_size"].(float64); ok {
 		cfg.EndWindowSize = int(v)
+	}
+	if v, ok := patch["hotword_table_id"].(string); ok {
+		cfg.HotwordTableID = v
 	}
 	if v, ok := patch["streaming"].(bool); ok {
 		cfg.Streaming = v
@@ -3536,6 +3567,18 @@ func applyConfigPatch(patch map[string]any) { //nolint:gocognit,gocyclo // exhau
 		}
 		if v, ok := sttVal["barge_in_words"].(string); ok {
 			cfg.STT.BargeInWords = v
+		}
+		if v, ok := sttVal["hotword_mode"].(string); ok {
+			cfg.STT.HotwordMode = v
+		}
+		if v, ok := sttVal["hotwords"].(string); ok {
+			cfg.STT.Hotwords = v
+		}
+		if v, ok := sttVal["context_mode"].(string); ok {
+			cfg.STT.ContextMode = v
+		}
+		if v, ok := sttVal["context_text"].(string); ok {
+			cfg.STT.ContextText = v
 		}
 	}
 

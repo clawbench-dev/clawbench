@@ -6,13 +6,16 @@ import (
 	"embed"
 	"encoding/json"
 	"errors"
+	"io"
 	"log/slog"
 	"math"
 	"net/http"
 	"sync"
 	"time"
 
+	"clawbench/internal/middleware"
 	"clawbench/internal/model"
+	"clawbench/internal/service"
 	"clawbench/internal/stt"
 
 	"github.com/coder/websocket"
@@ -50,6 +53,36 @@ const sttMaxBodyBytes = 10 << 20
 
 // STTTranscribe handles POST /api/stt/transcribe (non-streaming).
 // Multipart fields: file (audio), language (optional).
+// sttEnhancement is the hotwords/context computed for one recognition session.
+type sttEnhancement struct {
+	hotwords []string
+	context  string
+}
+
+// sttEnhancementFor derives the hint from the current project. An empty project
+// (no cookie) or both modes off yields the zero value, which every engine
+// treats as "no hint".
+func sttEnhancementFor(r *http.Request, provider stt.STTProvider) sttEnhancement {
+	hotwords, contextText := service.STTEnhancement(
+		middleware.GetProjectFromCookie(r),
+		stt.EnhancementOf(provider).Limits(),
+	)
+	return sttEnhancement{hotwords: hotwords, context: contextText}
+}
+
+// transcribeWithEnhancement runs a whole-file transcription with the hint when
+// the engine supports one. Engines that only take a table id (Alibaba, Tencent)
+// keep using their own configured vocabulary and ignore the hint.
+func transcribeWithEnhancement(ctx context.Context, provider stt.STTProvider, audio io.Reader, language string, enh sttEnhancement) (string, error) {
+	if c, ok := provider.(stt.ContextualTranscriber); ok {
+		return c.TranscribeContext(ctx, audio, language, stt.StreamOptions{
+			Context:  enh.context,
+			Hotwords: enh.hotwords,
+		})
+	}
+	return provider.Transcribe(ctx, audio, language)
+}
+
 func STTTranscribe(w http.ResponseWriter, r *http.Request) {
 	if !requireMethod(w, r, http.MethodPost) {
 		return
@@ -75,7 +108,7 @@ func STTTranscribe(w http.ResponseWriter, r *http.Request) {
 	}
 	defer func() { _ = file.Close() }()
 
-	text, err := provider.Transcribe(r.Context(), file, language)
+	text, err := transcribeWithEnhancement(r.Context(), provider, file, language, sttEnhancementFor(r, provider))
 	if err != nil {
 		slog.Error("stt: transcribe failed", slog.String("error", err.Error()))
 		writeJSON(w, http.StatusInternalServerError, map[string]any{strReqError: "transcription failed"})
@@ -237,11 +270,12 @@ func STTTranscribeWS(w http.ResponseWriter, r *http.Request) {
 		_ = sendSTTMsg(conn, sttWSServerMsg{Type: sttWSError, Message: "speech recognition is not configured"})
 		return
 	}
+	enh := sttEnhancementFor(r, provider)
 	if streaming, ok := provider.(stt.StreamingSTTProvider); ok {
-		serveStreamingSTT(r.Context(), conn, streaming, model.ConfigInstance)
+		serveStreamingSTT(r.Context(), conn, streaming, model.ConfigInstance, enh)
 		return
 	}
-	serveBufferedSTT(r.Context(), conn, provider, model.ConfigInstance)
+	serveBufferedSTT(r.Context(), conn, provider, model.ConfigInstance, enh)
 }
 
 // serveBufferedSTT handles engines that can only transcribe a complete audio
@@ -250,7 +284,7 @@ func STTTranscribeWS(w http.ResponseWriter, r *http.Request) {
 // is every engine except the two streaming ones — including the default
 // OpenAI-compatible engine, so this is the path continuous-conversation mode
 // uses there.
-func serveBufferedSTT(ctx context.Context, conn *websocket.Conn, provider stt.STTProvider, cfg model.Config) {
+func serveBufferedSTT(ctx context.Context, conn *websocket.Conn, provider stt.STTProvider, cfg model.Config, enh sttEnhancement) {
 	chunkMs := cfg.STT.VLLM.ChunkMs
 	if chunkMs <= 0 {
 		chunkMs = 1000
@@ -281,7 +315,7 @@ func serveBufferedSTT(ctx context.Context, conn *websocket.Conn, provider stt.ST
 				return
 			case <-ticker.C:
 			}
-			if transcribeBufferedChunkIfDue(ctx, state, provider, conn, cfg.STT.ActiveLanguage(), forceMs) {
+			if transcribeBufferedChunkIfDue(ctx, state, provider, conn, cfg.STT.ActiveLanguage(), forceMs, enh) {
 				cancel()
 				return
 			}
@@ -333,7 +367,7 @@ func serveBufferedSTT(ctx context.Context, conn *websocket.Conn, provider stt.ST
 		state.mu.Unlock()
 
 		if len(full) > 0 && heard {
-			text, terr := provider.Transcribe(context.WithoutCancel(ctx), bytes.NewReader(stt.WAVFromPCM(full, rate)), cfg.STT.ActiveLanguage())
+			text, terr := transcribeWithEnhancement(context.WithoutCancel(ctx), provider, bytes.NewReader(stt.WAVFromPCM(full, rate)), cfg.STT.ActiveLanguage(), enh)
 			if terr == nil {
 				finalText = text
 			}
@@ -369,7 +403,7 @@ func bufferedForceCutMs(chunkMs, silenceSendSeconds int) int {
 // A chunk ends on a pause — that is where a word boundary actually is — or when
 // it has run past forceMs. Returns abort=true when the connection can no longer
 // be written to.
-func transcribeBufferedChunkIfDue(ctx context.Context, state *sttStreamState, provider stt.STTProvider, conn *websocket.Conn, language string, forceMs int) bool {
+func transcribeBufferedChunkIfDue(ctx context.Context, state *sttStreamState, provider stt.STTProvider, conn *websocket.Conn, language string, forceMs int, enh sttEnhancement) bool {
 	state.mu.Lock()
 	if state.done {
 		state.mu.Unlock()
@@ -401,7 +435,7 @@ func transcribeBufferedChunkIfDue(ctx context.Context, state *sttStreamState, pr
 	// Buffered engines take a file, not a byte stream: headerless samples are
 	// either rejected or decoded as silence. This is the whole reason the
 	// OpenAI-compatible path could not transcribe continuous conversation.
-	text, terr := provider.Transcribe(ctx, bytes.NewReader(stt.WAVFromPCM(seg, rate)), language)
+	text, terr := transcribeWithEnhancement(ctx, provider, bytes.NewReader(stt.WAVFromPCM(seg, rate)), language, enh)
 	if terr != nil {
 		// A single failure is not worth ending the conversation — a gateway
 		// hiccup would otherwise close the mode mid-sentence. A streak is: the
@@ -540,14 +574,17 @@ const sttEndWindowPadFrameMs = 100
 // Client → server: optional {"type":"start",...}, then binary PCM frames, then
 // {"type":"end"}. Server → client: {"type":"partial","text":<text so far>}
 // while speaking, then {"type":"done","final":<final text>}.
-func serveStreamingSTT(ctx context.Context, conn *websocket.Conn, provider stt.StreamingSTTProvider, cfg model.Config) {
+func serveStreamingSTT(ctx context.Context, conn *websocket.Conn, provider stt.StreamingSTTProvider, cfg model.Config, enh sttEnhancement) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
 	relay := &sttStreamRelay{
-		conn:        conn,
-		provider:    provider,
-		opts:        stt.StreamOptions{SampleRate: sttDefaultSampleRate, Channels: 1, Bits: 16},
+		conn:     conn,
+		provider: provider,
+		opts: stt.StreamOptions{
+			SampleRate: sttDefaultSampleRate, Channels: 1, Bits: 16,
+			Context: enh.context, Hotwords: enh.hotwords,
+		},
 		endWindowMs: cfg.STT.ActiveEndWindowMs(),
 	}
 	defer relay.close()

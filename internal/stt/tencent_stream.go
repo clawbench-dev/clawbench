@@ -164,6 +164,9 @@ func (p *TencentProvider) streamURL(model, appID string) (string, error) {
 	if p.EndWindowSize > 0 {
 		params.Set("vad_silence_time", strconv.Itoa(clampInt(p.EndWindowSize, 500, 2000)))
 	}
+	if id := strings.TrimSpace(p.HotwordID); id != "" {
+		params.Set("hotword_id", id)
+	}
 
 	path := tencentStreamAudioPath + url.PathEscape(strings.TrimSpace(appID))
 	// The signature covers exactly the query that goes on the wire, host

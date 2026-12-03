@@ -772,6 +772,14 @@ type STTConfig struct {
 	IdleExitSeconds    int    `yaml:"idle_exit_seconds"`    // Leave the mode after this long with no recognized words, 0 = never (default: 60)
 	BargeIn            string `yaml:"barge_in"`             // off | any | keyword (default: any)
 	BargeInWords       string `yaml:"barge_in_words"`       // Comma-separated interrupt words (default: 等等,停一下)
+
+	// Recognition enhancement, shared by every engine that supports it. The
+	// engine decides how to deliver it (inline words, a pre-built table, a
+	// prompt); the user only picks where the content comes from.
+	HotwordMode string `yaml:"hotword_mode"` // off | auto | manual (default: off)
+	Hotwords    string `yaml:"hotwords"`     // manual list, comma/newline separated
+	ContextMode string `yaml:"context_mode"` // off | auto | manual (default: off)
+	ContextText string `yaml:"context_text"` // manual context
 }
 
 // STTEngineConfig is the OpenAI-compatible (vLLM Whisper, or any server that
@@ -837,6 +845,9 @@ type STTAlibabaConfig struct {
 	EndWindowSize int  `yaml:"end_window_size"` // Streaming VAD silence threshold in ms (default: 800)
 	// Streaming is the client-facing switch; this engine streams natively.
 	Streaming bool `yaml:"streaming"` // true=streaming incremental, false=non-streaming full (default: false)
+	// HotwordTableID is a hotword vocabulary id from the console. This engine
+	// takes hotwords only by table id.
+	HotwordTableID string `yaml:"hotword_table_id"`
 }
 
 // STTTencentConfig is the Tencent Cloud (腾讯云语音识别) engine's own config.
@@ -857,7 +868,10 @@ type STTTencentConfig struct {
 	// text while the user is still speaking. Turning it off works too — the
 	// browser converts its recording to WAV for the whole-file API, which
 	// rejects the WebM container the recorder would otherwise produce.
-	Streaming bool `yaml:"streaming"` // true=streaming incremental (default: true)
+	// HotwordTableID is a hotword vocabulary id from the console; this engine
+	// takes hotwords only by table id.
+	Streaming      bool   `yaml:"streaming"` // true=streaming incremental (default: true)
+	HotwordTableID string `yaml:"hotword_table_id"`
 }
 
 // FileSearchConfig holds configuration for the file search feature.

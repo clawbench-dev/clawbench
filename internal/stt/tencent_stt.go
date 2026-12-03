@@ -93,6 +93,10 @@ type TencentProvider struct {
 	AppID     string // numeric account AppID, required by the realtime API only
 	Model     string // engine model type, e.g. 16k_zh, 16k_en, 16k_zh_dialect
 
+	// HotwordID is a hotword vocabulary id from the console. The realtime API
+	// takes hotwords only by id; there is no per-request word list.
+	HotwordID string
+
 	// BaseURL / WSBaseURL are the HTTP and WebSocket roots. Tencent serves
 	// speech from these two hosts only; they are fields so a test can point
 	// them at a local server, not user-facing settings.

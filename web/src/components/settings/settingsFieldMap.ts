@@ -854,6 +854,7 @@ export const categoryItems: Record<string, CategoryEntry[]> = {
         { labelKey: 'settings.items.sttEnablePunc', descriptionKey: 'settings.items.sttEnablePuncDesc', key: 'stt.alibaba.enable_punc', type: 'switch', source: 'server', dependsOn: { key: 'stt.provider', value: 'alibaba' } },
         { labelKey: 'settings.items.sttEnableDdc', descriptionKey: 'settings.items.sttEnableDdcDesc', key: 'stt.alibaba.enable_ddc', type: 'switch', source: 'server', dependsOn: { key: 'stt.provider', value: 'alibaba' } },
         { labelKey: 'settings.items.sttEndWindowSize', descriptionKey: 'settings.items.sttEndWindowSizeDesc', key: 'stt.alibaba.end_window_size', type: 'number', source: 'server', min: 300, max: 5000, step: 100, dependsOn: { key: 'stt.provider', value: 'alibaba' } },
+        { labelKey: 'settings.items.sttHotwordTableId', descriptionKey: 'settings.items.sttAlibabaHotwordTableIdDesc', key: 'stt.alibaba.hotword_table_id', type: 'text', source: 'server', dependsOn: { key: 'stt.provider', value: 'alibaba' } },
 
         // Tencent Cloud signs every request with a SecretId/SecretKey pair; the
         // realtime API additionally needs the numeric AppID in its URL path.
@@ -867,6 +868,23 @@ export const categoryItems: Record<string, CategoryEntry[]> = {
         { labelKey: 'settings.items.sttEnableItn', descriptionKey: 'settings.items.sttEnableItnDesc', key: 'stt.tencent.enable_itn', type: 'switch', source: 'server', dependsOn: { key: 'stt.provider', value: 'tencent' } },
         { labelKey: 'settings.items.sttEnableDdc', descriptionKey: 'settings.items.sttEnableDdcDesc', key: 'stt.tencent.enable_ddc', type: 'switch', source: 'server', dependsOn: { key: 'stt.provider', value: 'tencent' } },
         { labelKey: 'settings.items.sttTencentEndWindowSize', descriptionKey: 'settings.items.sttTencentEndWindowSizeDesc', key: 'stt.tencent.end_window_size', type: 'number', source: 'server', min: 500, max: 2000, step: 100, dependsOn: { key: 'stt.provider', value: 'tencent' } },
+        { labelKey: 'settings.items.sttHotwordTableId', descriptionKey: 'settings.items.sttTencentHotwordTableIdDesc', key: 'stt.tencent.hotword_table_id', type: 'text', source: 'server', dependsOn: { key: 'stt.provider', value: 'tencent' } },
+
+        // Recognition enhancement. One setting for every engine: an engine that
+        // supports it receives the list/context, an engine that only takes a
+        // console vocabulary ignores the list (it has its own row above).
+        { labelKey: 'settings.items.sttHotwordMode', descriptionKey: 'settings.items.sttHotwordModeDesc', key: 'stt.hotword_mode', type: 'select', source: 'server', sectionHeader: 'settings.items.sttEnhanceHeader', options: [
+          { labelKey: 'settings.items.sttEnhanceOff', value: 'off' },
+          { labelKey: 'settings.items.sttEnhanceAuto', value: 'auto' },
+          { labelKey: 'settings.items.sttEnhanceManual', value: 'manual' },
+        ] },
+        { labelKey: 'settings.items.sttHotwords', descriptionKey: 'settings.items.sttHotwordsDesc', key: 'stt.hotwords', type: 'textarea', source: 'server', maxLength: 4000, dependsOn: { key: 'stt.hotword_mode', value: 'manual' } },
+        { labelKey: 'settings.items.sttContextMode', descriptionKey: 'settings.items.sttContextModeDesc', key: 'stt.context_mode', type: 'select', source: 'server', options: [
+          { labelKey: 'settings.items.sttEnhanceOff', value: 'off' },
+          { labelKey: 'settings.items.sttEnhanceAuto', value: 'auto' },
+          { labelKey: 'settings.items.sttEnhanceManual', value: 'manual' },
+        ] },
+        { labelKey: 'settings.items.sttContextText', descriptionKey: 'settings.items.sttContextTextDesc', key: 'stt.context_text', type: 'textarea', source: 'server', maxLength: 4000, dependsOn: { key: 'stt.context_mode', value: 'manual' } },
 
         // Recorded, not typed: click the row and press the combination. The
         // stored value is still `Ctrl+M`-style text, so old configs keep working.

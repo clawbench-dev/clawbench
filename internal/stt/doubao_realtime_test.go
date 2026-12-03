@@ -490,7 +490,7 @@ func TestSessionCreateEvent_Options(t *testing.T) {
 	p.OutputZHVariant = "traditional"
 	p.EndWindowSize = 1500
 
-	ev := sessionCreateEvent(p, 8000)
+	ev := sessionCreateEvent(p, 8000, StreamOptions{})
 	input := ev["session"].(map[string]any)["audio"].(map[string]any)["input"].(map[string]any)
 
 	format := input["format"].(map[string]any)
@@ -510,6 +510,46 @@ func TestSessionCreateEvent_Options(t *testing.T) {
 	turn := input["turn_detection"].(map[string]any)
 	if turn["silence_duration_ms"] != 1500 {
 		t.Errorf("silence_duration_ms = %v, want the configured 1500", turn["silence_duration_ms"])
+	}
+	if _, ok := transcription["keywords"]; ok {
+		t.Error("no hotwords were passed, so no keywords field should be sent")
+	}
+	if _, ok := ev["extension"]; ok {
+		t.Error("no context was passed, so no extension should be sent")
+	}
+}
+
+// TestSessionCreateEvent_Hint locks where the hint goes: keywords inside
+// transcription, context at the TOP LEVEL of the event. The server ignores
+// session.extension silently, so putting it there would look like it worked.
+func TestSessionCreateEvent_Hint(t *testing.T) {
+	p := NewDoubaoProvider("k", "")
+	ev := sessionCreateEvent(p, 16000, StreamOptions{
+		Hotwords: []string{"ClawBench", "火山引擎"},
+		Context:  "我们在聊 ClawBench 的语音识别。",
+	})
+
+	input := ev["session"].(map[string]any)["audio"].(map[string]any)["input"].(map[string]any)
+	keywords, ok := input["transcription"].(map[string]any)["keywords"].([]string)
+	if !ok || len(keywords) != 2 || keywords[0] != "ClawBench" {
+		t.Fatalf("keywords = %v, want the two words in order", keywords)
+	}
+
+	ext, ok := ev["extension"].(map[string]any)
+	if !ok {
+		t.Fatal("context must be sent at the event top level (session.extension is ignored)")
+	}
+	req := ext["request"].(map[string]any)
+	ctxList := req["context"].([]map[string]any)
+	if len(ctxList) != 1 || ctxList[0]["role"] != "user" {
+		t.Fatalf("context = %v", ctxList)
+	}
+	content := ctxList[0]["content"].([]map[string]any)
+	if content[0]["text"] != "我们在聊 ClawBench 的语音识别。" {
+		t.Errorf("context text = %v", content[0]["text"])
+	}
+	if _, ok := ev["session"].(map[string]any)["extension"]; ok {
+		t.Error("extension must not be nested in session")
 	}
 }
 

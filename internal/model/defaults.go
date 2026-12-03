@@ -531,6 +531,14 @@ func ApplyDefaults(cfg *Config, presence map[string]bool) string { //nolint:goco
 	if cfg.STT.Tencent.Model == "" {
 		cfg.STT.Tencent.Model = "16k_zh"
 	}
+	// Recognition enhancement is opt-in: an empty mode means "off", so an
+	// upgraded config keeps behaving exactly as before.
+	if cfg.STT.HotwordMode == "" {
+		cfg.STT.HotwordMode = "off"
+	}
+	if cfg.STT.ContextMode == "" {
+		cfg.STT.ContextMode = "off"
+	}
 	// Bool zero-value trap: ITN and punctuation default to ON, so only an
 	// explicit value in config.yaml may turn them off. The presence map uses the
 	// per-engine paths — a shared path would let one engine's explicit false

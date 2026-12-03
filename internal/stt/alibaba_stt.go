@@ -84,6 +84,11 @@ type AlibabaProvider struct {
 	EnablePunc    bool
 	EnableDDC     bool
 	EndWindowSize int // VAD silence threshold in ms (Paraformer max_sentence_silence)
+
+	// VocabularyID is a hotword vocabulary built in the DashScope console.
+	// Paraformer takes hotwords only this way — there is no per-request word
+	// list, which is why the shared hotword setting cannot be pushed here.
+	VocabularyID string
 }
 
 // NewAlibabaProvider creates an Alibaba Cloud STT provider.
@@ -447,11 +452,12 @@ type alibabaTaskParameters struct {
 	// Semantic punctuation off = VAD segmentation on, which is what lets
 	// max_sentence_silence decide where a sentence ends. Interaction (voice
 	// input) wants that; semantic segmentation adds latency.
-	SemanticPunctuationEnabled      bool `json:"semantic_punctuation_enabled"`
-	MaxSentenceSilence              int  `json:"max_sentence_silence,omitempty"`
-	PunctuationPredictionEnabled    bool `json:"punctuation_prediction_enabled"`
-	InverseTextNormalizationEnabled bool `json:"inverse_text_normalization_enabled"`
-	DisfluencyRemovalEnabled        bool `json:"disfluency_removal_enabled"`
+	SemanticPunctuationEnabled      bool   `json:"semantic_punctuation_enabled"`
+	MaxSentenceSilence              int    `json:"max_sentence_silence,omitempty"`
+	PunctuationPredictionEnabled    bool   `json:"punctuation_prediction_enabled"`
+	InverseTextNormalizationEnabled bool   `json:"inverse_text_normalization_enabled"`
+	DisfluencyRemovalEnabled        bool   `json:"disfluency_removal_enabled"`
+	VocabularyID                    string `json:"vocabulary_id,omitempty"`
 	// Heartbeat keeps the task alive while the caller sends silence. A meeting
 	// can sit quiet for a long time and the default (false) drops the socket.
 	Heartbeat bool `json:"heartbeat"`
@@ -552,6 +558,7 @@ func (p *AlibabaProvider) OpenStream(ctx context.Context, opts StreamOptions) (S
 				PunctuationPredictionEnabled:    p.EnablePunc,
 				InverseTextNormalizationEnabled: p.EnableITN,
 				DisfluencyRemovalEnabled:        p.EnableDDC,
+				VocabularyID:                    strings.TrimSpace(p.VocabularyID),
 				Heartbeat:                       true,
 			},
 			Input: map[string]any{},
