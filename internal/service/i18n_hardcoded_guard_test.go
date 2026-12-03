@@ -43,6 +43,11 @@ var cjkRe = regexp.MustCompile(`[\x{4e00}-\x{9fff}\x{3000}-\x{303f}\x{ff00}-\x{f
 // (an AI prompt, a parser regex, a font probe — never a string shown to a human
 // user). Keep this list small and justified.
 var allowedCJKFiles = map[string]string{
+	// DingTalk QR-onboarding failure classification matches the Chinese
+	// substrings returned by the external DingTalk API (未加入组织, 权限,
+	// 创建应用 …). These are parser patterns against external data, never UI
+	// copy — all user-visible messages in this file are i18n keys.
+	"internal/push/dingtalk/registration.go": "DingTalk API error-text match patterns (external data, not UI copy)",
 	// AI-facing system/role prompts. The models are told to reply in the
 	// user's language; the instruction text itself is authored in Chinese and
 	// is not rendered to any user.

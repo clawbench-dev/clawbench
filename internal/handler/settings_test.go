@@ -765,6 +765,32 @@ func TestServeConfig_Patch_ForgeEnabledRoundTrip(t *testing.T) {
 		"GET must echo the switch, otherwise the UI resets it on reload")
 }
 
+// TestServeConfig_Patch_PushWhenClientOnlineRoundTrip covers the mobile-notification
+// switch: a PATCH must reach ConfigInstance (the gate reads it at push time) and
+// GET must echo it, or the switch snaps back on the reload after save.
+func TestServeConfig_Patch_PushWhenClientOnlineRoundTrip(t *testing.T) {
+	_, teardown := setupTestEnv(t)
+	defer teardown()
+
+	model.ConfigInstance = model.Config{}
+
+	body := `{"push_when_client_online":true}`
+	req := httptest.NewRequest(http.MethodPatch, "/api/config", strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	withAuthCookie(req, model.SessionToken)
+	w := callHandler(ServeConfig, req)
+	assert.Equal(t, http.StatusOK, w.Code)
+	assert.True(t, model.ConfigInstance.PushWhenClientOnline,
+		"push_when_client_online must be applied to ConfigInstance")
+
+	getReq := httptest.NewRequest(http.MethodGet, "/api/config", http.NoBody)
+	withAuthCookie(getReq, model.SessionToken)
+	gw := callHandler(ServeConfig, getReq)
+	assert.Equal(t, http.StatusOK, gw.Code)
+	assert.Contains(t, gw.Body.String(), `"push_when_client_online":true`,
+		"GET must echo the switch, otherwise the UI resets it on reload")
+}
+
 // TestServeConfig_Patch_MailEnabledRoundTrip covers the mail master switch. The
 // value must reach ConfigInstance (a whitelisted-but-unapplied field is the bug
 // the guard below exists for) and must be echoed by GET, or the toggle snaps

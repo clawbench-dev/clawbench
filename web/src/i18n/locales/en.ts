@@ -5054,6 +5054,8 @@ export default {
       pushModeFeishu: 'Feishu Push',
       pushModeWechat: 'WeChat Push',
       pushModeDisabled: 'Disabled',
+      pushWhenClientOnline: 'Push While Web Is Open',
+      pushWhenClientOnlineDesc: 'On: DingTalk/Feishu/WeChat still push while a web/desktop client is open. Off (default): any connected client silences IM pushes for every session, not just the one you are viewing. Native push is unaffected',
       nativeNotificationPermission: 'System notification permission',
       nativeNotificationDelivery: 'Native notification delivery',
       nativeNotificationGranted: 'Allowed',

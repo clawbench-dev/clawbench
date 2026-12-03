@@ -5,7 +5,7 @@ RAG：同一数据库文件，独立连接池
 
 > 项目身份统一为整数 `project_id`（`projects` 表），所有项目作用域表存 id 而非路径——改名/移动目录只需一条 UPDATE。`project_id=0` 是保留哨兵（全局标签、无法归属的分享），故不声明外键。
 >
-> 本文档按**全新安装**跑完 `service.InitDB()` 后的实际 schema 描述（`sqlite_master` + `pragma_table_info` 实测），共 **59 张表**（含迁移台账 `schema_migrations`）。RAG 的三张表与知识库的五张表由各自的连接池创建，单列于文末。
+> 本文档按**全新安装**跑完 `service.InitDB()` 后的实际 schema 描述（`sqlite_master` + `pragma_table_info` 实测），共 **58 张表**（含迁移台账 `schema_migrations`）。RAG 的三张表与知识库的五张表由各自的连接池创建，单列于文末。
 >
 > 升级路径上的列由 `database.go` 的 `ALTER TABLE ... ADD COLUMN` 补齐（102 条），最终形状与本文件一致；但 `CREATE TABLE IF NOT EXISTS` 对已存在的表是空操作，**所以老库不会自动获得新列，只能靠 ALTER**。改 schema 时必须两条路一起改。
 
@@ -727,6 +727,8 @@ IM 机器人推送的暂存队列（**不是**通知中心的数据源，两者�
 
 ### dingtalk_subscribers（钉钉订阅者）
 
+`last_session_id`（粘性）和 `bound_session_id`（`/bind` 钉住）只决定**下一条钉钉消息发给哪个会话**；只有 `sync_session_id` 决定**哪个会话与钉钉双向镜像**（桌面输入回投 + 助手回复推送）。它由显式 `@短ID` 写入，新的 @ 覆盖旧值，因此一个用户任意时刻只同步一个会话。
+
 | 列名 | 类型 | 约束 | 默认值 | 说明 |
 |---|---|---|---|---|
 | id | INTEGER | PRIMARY KEY AUTOINCREMENT | — | |
@@ -735,9 +737,60 @@ IM 机器人推送的暂存队列（**不是**通知中心的数据源，两者�
 | user_name | TEXT | NOT NULL | `''` | 用户名 |
 | source | TEXT | NOT NULL | `'stream'` | 订阅来源 |
 | created_at | DATETIME | | CURRENT_TIMESTAMP | 创建时间 |
-| last_session_id | TEXT | NOT NULL | `''` | 最近一次对话绑定的 ClawBench 会话 |
+| last_session_id | TEXT | NOT NULL | `''` | 最近一次成功送达的会话（粘性寻址） |
+| bound_session_id | TEXT | NOT NULL | `''` | `/bind` 钉住的会话（寻址） |
+| sync_session_id | TEXT | NOT NULL | `''` | 最近一次显式 `@短ID` 的会话（双向同步唯一目标） |
 
 索引：`idx_dingtalk_user UNIQUE(user_id)`
+
+### dingtalk_group_targets（钉钉群会话目标）
+
+一个群（`conversation_id`）共享一轮对话：`last_session_id` 是粘性目标（群里最近一次使用的会话），`bound_session_id` 是 `/bind` 钉住的会话，优先级高于粘性目标。两者只用于寻址；群的双向同步目标由 `sync_session_id` 单独记录，只有显式 `@短ID` 会改写它。
+
+| 列名 | 类型 | 约束 | 默认值 | 说明 |
+|---|---|---|---|---|
+| id | INTEGER | PRIMARY KEY AUTOINCREMENT | — | |
+| conversation_id | TEXT | NOT NULL UNIQUE | — | 钉钉群的 openConversationId |
+| group_name | TEXT | NOT NULL | `''` | 群名，仅用于回执文案 |
+| last_session_id | TEXT | NOT NULL | `''` | 群粘性会话（寻址） |
+| bound_session_id | TEXT | NOT NULL | `''` | `/bind` 钉住的会话，空表示未绑定（寻址） |
+| sync_session_id | TEXT | NOT NULL | `''` | 群最近一次显式 `@短ID` 的会话（双向同步唯一目标） |
+| updated_at | DATETIME | | CURRENT_TIMESTAMP | 最近一次消息时间 |
+
+索引：`idx_dingtalk_group_conv UNIQUE(conversation_id)`
+
+### dingtalk_group_members（钉钉群成员）
+
+机器人唯一无需额外 API 授权就能建立的成员名单——谁在群里发过言就记下谁。群消息发送失败时按这份名单私发兜底，交互卡片也用它标注请求人。
+
+| 列名 | 类型 | 约束 | 默认值 | 说明 |
+|---|---|---|---|---|
+| id | INTEGER | PRIMARY KEY AUTOINCREMENT | — | |
+| conversation_id | TEXT | NOT NULL | — | 群的 openConversationId |
+| user_id | TEXT | NOT NULL | — | 钉钉用户 ID |
+| user_name | TEXT | NOT NULL | `''` | 发言时显示的昵称 |
+| updated_at | DATETIME | | CURRENT_TIMESTAMP | 最近一次发言时间 |
+
+索引：`idx_dingtalk_group_member UNIQUE(conversation_id, user_id)`
+
+### dingtalk_pairings（钉钉准入配对）
+
+`dingtalk.users` 白名单非空时启用：白名单里的人算机器人主人，其它人/群首次发消息只登记一条申请，不建会话。`kind` 是 `person` 或 `group`，`pair_key` 由作用域拼成（`person:<staffId>` / `group:<conversationId>`），同一作用域只有一行。批准按作用域生效——群批准不外溢到成员私聊；白名单为空时本表不参与任何判断，行为与旧版本一致。申请满 100 条后新申请直接失败（Qoder 同款上限）；`updated_at` 超过 30 分钟还没被处理，对方再发消息会重新发一张主人卡——Qoder 的申请列在应用里不会丢，这里的主人是钉钉卡片，会被错过。
+
+| 列名 | 类型 | 约束 | 默认值 | 说明 |
+|---|---|---|---|---|
+| id | INTEGER | PRIMARY KEY AUTOINCREMENT | — | |
+| pair_key | TEXT | NOT NULL UNIQUE | — | `person:<staffId>` 或 `group:<conversationId>` |
+| kind | TEXT | NOT NULL | — | `person` / `group` |
+| staff_id | TEXT | NOT NULL | `''` | 私聊申请人；群申请为空 |
+| conversation_id | TEXT | NOT NULL | `''` | 群申请的 openConversationId；私聊为空 |
+| requester_name | TEXT | NOT NULL | `''` | 申请人昵称（控制字符已清洗，≤160） |
+| group_name | TEXT | NOT NULL | `''` | 群名（群申请） |
+| status | TEXT | NOT NULL | `'pending'` | `pending` / `approved` / `rejected` |
+| created_at | DATETIME | | CURRENT_TIMESTAMP | 首次申请时间 |
+| updated_at | DATETIME | | CURRENT_TIMESTAMP | 最近一次状态变化 |
+
+索引：`idx_dingtalk_pairing_key UNIQUE(pair_key)`
 
 ### feishu_subscribers（飞书订阅者）
 
@@ -1533,6 +1586,39 @@ erDiagram
         TEXT source
         DATETIME created_at
         TEXT last_session_id
+        TEXT bound_session_id
+        TEXT sync_session_id
+    }
+
+    dingtalk_group_targets {
+        INTEGER id PK
+        TEXT conversation_id
+        TEXT group_name
+        TEXT last_session_id
+        TEXT bound_session_id
+        TEXT sync_session_id
+        DATETIME updated_at
+    }
+
+    dingtalk_group_members {
+        INTEGER id PK
+        TEXT conversation_id
+        TEXT user_id
+        TEXT user_name
+        DATETIME updated_at
+    }
+
+    dingtalk_pairings {
+        INTEGER id PK
+        TEXT pair_key
+        TEXT kind
+        TEXT staff_id
+        TEXT conversation_id
+        TEXT requester_name
+        TEXT group_name
+        TEXT status
+        DATETIME created_at
+        DATETIME updated_at
     }
 
     feishu_subscribers {

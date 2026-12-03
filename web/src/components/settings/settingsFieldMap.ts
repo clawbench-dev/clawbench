@@ -561,9 +561,22 @@ export const categoryItems: Record<string, CategoryEntry[]> = {
         ],
         defaultValue: 'native',
       },
-      commonFields: [],
+      // Web-online suppression opt-out. Lives inside the panel so it sits next
+      // to the mode it affects: off (default) keeps "connected tab ⇒ no IM
+      // push", on lets DingTalk/Feishu/WeChat push through. Applies to every
+      // IM channel; native push has its own path.
+      commonFields: [
+        { labelKey: 'settings.items.pushWhenClientOnline', descriptionKey: 'settings.items.pushWhenClientOnlineDesc', key: 'push_when_client_online', type: 'switch', source: 'server' },
+      ],
       optionSubFields: [
         { when: 'dingtalk', fields: [
+          // The QR login block (DingTalkLoginPanel.vue) is rendered by
+          // SettingsGroupPanel next to the mode selector, the same way the
+          // WeChat panel is. This read-only row is its anchor in the field
+          // table: it points at the panel and keeps the manual fields below as
+          // the fallback path. The `rag.status.` prefix marks it as a display
+          // row — usePanelSnapshot excludes that namespace from snapshot/PATCH.
+          { labelKey: 'settings.items.dingtalkLogin.fieldHint', descriptionKey: 'settings.items.dingtalkLogin.fieldHintDesc', key: 'rag.status.dingtalkLoginHint', type: 'info', source: 'server' },
           { labelKey: 'settings.items.dingtalkAppKey', descriptionKey: 'settings.items.dingtalkAppKeyDesc', key: 'dingtalk.app_key', type: 'text', source: 'server' },
           { labelKey: 'settings.items.dingtalkAppSecret', descriptionKey: 'settings.items.dingtalkAppSecretDesc', key: 'dingtalk.app_secret', type: 'password', source: 'server' },
           { labelKey: 'settings.items.dingtalkAgentId', descriptionKey: 'settings.items.dingtalkAgentIdDesc', key: 'dingtalk.agent_id', type: 'number', source: 'server' },

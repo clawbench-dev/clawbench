@@ -145,8 +145,9 @@ func sendToAllSubscribers(title, content string) bool {
 		return false
 	}
 
-	// Suppress Feishu push when a client is actively connected via WebSocket.
-	if clientChecker != nil && clientChecker.HasConnectedClients() {
+	// Suppress Feishu push when a client is actively connected via WebSocket,
+	// unless push_when_client_online opts out (same as DingTalk/WeChat).
+	if common.SuppressWhenClientOnline() && clientChecker != nil && clientChecker.HasConnectedClients() {
 		slog.Debug("feishu: suppressing push, client is connected", "title", title)
 		return false
 	}

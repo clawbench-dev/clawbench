@@ -267,13 +267,28 @@ func (m *Manager) handleIncomingText(ctx context.Context, userID, token, text st
 	case common.RouteStopSession:
 		m.handleStopSession(ctx, userID, token, route.Arg)
 	case common.RouteNewSession:
-		m.handleNewSession(ctx, userID, token, route.Arg)
+		m.handleNewSession(ctx, userID, token, route.Arg, route.CommandLabel())
 	case common.RouteHelp:
 		m.handleHelp(ctx, userID, token)
 	case common.RouteNoTarget:
 		m.replyNoTarget(ctx, userID, token)
 	case common.RouteToSession:
 		m.deliverToSession(ctx, userID, token, route)
+	case common.RouteUnknownCommand:
+		// Not a command anywhere: say so rather than implying another channel
+		// would have run it.
+		_ = m.SendText(ctx, userID, common.T("PushUnknownCommand",
+			map[string]any{common.TemplateCommand: route.CommandLabel()}), token)
+	case common.RouteCommandUsage:
+		// A command of this platform carrying an argument it does not take: the
+		// usage line, not the "channel does not support it" refusal.
+		_ = m.SendText(ctx, userID, common.T("PushCommandUsage",
+			map[string]any{common.TemplateCommand: route.CommandLabel()}), token)
+	default:
+		// Same rule as Feishu: an unimplemented command answers rather than
+		// silently eating the message.
+		_ = m.SendText(ctx, userID, common.T("PushCommandUnsupportedHere",
+			map[string]any{common.TemplateCommand: route.CommandLabel()}), token)
 	}
 }
 
@@ -372,7 +387,7 @@ func (m *Manager) handleStopSession(ctx context.Context, userID, token, arg stri
 
 // handleNewSession renders the project list for a bare "/new", or creates an
 // empty session in the selected project and makes it the sticky target.
-func (m *Manager) handleNewSession(ctx context.Context, userID, token, arg string) {
+func (m *Manager) handleNewSession(ctx context.Context, userID, token, arg, command string) {
 	if sessionMessenger == nil {
 		_ = m.SendText(ctx, userID, common.T("PushSessionServiceUnavailable"), token)
 		return
@@ -395,7 +410,7 @@ func (m *Manager) handleNewSession(ctx context.Context, userID, token, arg strin
 			paths = append(paths, r.Path)
 		}
 		_ = m.SendText(ctx, userID,
-			stripMarkdownKeeping(common.RenderProjectList(projects, wechatPreviewMaxRunes), paths...), token)
+			stripMarkdownKeeping(common.RenderProjectList(projects, wechatPreviewMaxRunes, command), paths...), token)
 		return
 	}
 

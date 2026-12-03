@@ -334,13 +334,25 @@
 | 字段 | 默认 | 说明 |
 |---|---|---|
 | `push_mode` | `native` | 往手机和 IM 发消息走哪条：`native`（原生推送）/ `dingtalk` / `feishu` / `wechat` / `disabled`（全关） |
+| `push_when_client_online` | `false` | 开着网页/桌面端时 IM 是否照常推送。默认 `false`：只要有客户端连着，钉钉/飞书/微信对**所有会话**都静默，不只是正在看的那条；设为 `true` 则不再静默。原生推送走另一条链路，不受影响 |
 | `dingtalk.app_key` / `app_secret` / `agent_id` | 空 | 钉钉企业应用的凭据 |
-| `dingtalk.users` | 空 | 单聊推送的 userId 列表 |
+| `dingtalk.users` | 空 | 单聊推送的 userId 列表。**非空时同时是「机器人主人」名单**：不在名单里、也没被主人批准过的人/群发消息时只会登记一条访问申请（并收到「已向机器人主人发起访问申请」），不会碰到任何会话；主人会各收到一张「允许配对 / 忽略配对」卡片。留空 = 不启用这道门，任何人都能直接用（老行为） |
+| `dingtalk.display_name` | `ClawBench` | 每条消息标题的前缀（如 `Qoder \| 会话名`）；机器人本身的名字由企业应用固定，改不了 |
+| `dingtalk.card_template_id` | 空 | 问题卡片（AskUserQuestion）模板 ID；留空=钉钉官方公共交互模板（Qoder 同款，默认发卡），填写则走自建模板的 q0..qN 旧契约，仅在发卡失败时降级为编号文本 |
+| `dingtalk.ai_card_template_id` | 空 | AI 流式卡片模板 ID：IM 发起的回合实时预览模型输出。每段一张卡（4000 rune 一段），回答长了就开下一张，**不会截断也不会写「仅预览」**；完整回复由卡片自己承载，终态消息只补卡片没覆盖到的部分。留空=钉钉官方公共回复卡片（Qoder 同款），无论用哪个都要「AI 卡片流式更新」（`Card.Streaming.Write`）权限，没有权限就静默退回「回执 + 终态分段推送」 |
+| `dingtalk.approval_card_template_id` | 空 | 审批卡片模板 ID：留空=钉钉官方公共交互模板（Qoder 同款，默认在卡片里批准/拒绝），填写则走自建模板的 b1..b4 旧契约 |
+| `dingtalk.send_created_files` | `true` | 是否把本轮生成的文件回传：图片内联显示、其余为文件卡片（最多 10 个，图片 ≤10 MB、文件 ≤16 MB、单轮合计 ≤32 MB）；显式写 `false` 可关闭 |
 | `feishu.app_id` / `app_secret` | 空 | 飞书企业应用凭据 |
 | `feishu.users` | 空 | 单聊推送的 open_id 列表 |
 | `wechat.bot_token` / `bot_id` / `base_url` / `user_id` | 空 | **扫码登录后自动写入**，不是手填的；令牌只写不回读 |
 
 `dingtalk.enabled` / `feishu.enabled` 不用手写——服务端每次启动都按 `push_mode` 重新推导，手写的值会被覆盖。
+
+**扫码接入（不用自己建应用）**：在设置 → 消息推送 → 钉钉点「扫码接入钉钉」，页面显示二维码后用**手机钉钉**扫一扫，按手机提示确认创建企业内部应用与机器人，网页会自动连接——应用凭据由钉钉生成并写回 `dingtalk.app_key` / `app_secret`（有 AgentID 时一并写入），`push_mode` 自动切到 `dingtalk`，无需手工复制密钥。
+
+- **先建组织（可选）**：如果手机提示「当前组织不允许创建应用」，先用手机钉钉新建或切换到一个新组织再扫码。钉钉没有建组织的服务端接口，这一步只能本人在手机上做；可从 AppLink `https://applink.dingtalk.com/page/createorg` 唤起（Android / iOS 客户端 ≥ 6.5.45）。**应用归属创建它的组织，建错组织不能迁移**，只能换组织重新扫码。
+- **扫码失败？** 随时可改用手工方式：在钉钉配置里直接填 AppKey / AppSecret（及 AgentID）即可，两种方式等价；扫码只写入凭据，不会动你已有的配置。
+- 扫码链路来自钉钉官方插件 `dingtalk-openclaw-connector`，不是钉钉开发者文档正式承诺的接口；授权页上可能仍显示 OpenClaw 字样，属正常现象。服务端不会把 Client Secret 返回给浏览器，只写进本地配置。
 
 > 界面入口：设置 → 消息推送。**「推送方式」和「浏览器系统通知」是两回事**：前者管手机和 IM，后者管网页最小化时的系统通知，想彻底静音两处都要关。
 

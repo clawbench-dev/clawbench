@@ -28,6 +28,9 @@ func setupTestDBForDingTalk(t *testing.T) *sql.DB {
 			conversation_id TEXT NOT NULL DEFAULT '',
 			user_name       TEXT NOT NULL DEFAULT '',
 			source          TEXT NOT NULL DEFAULT 'stream',
+			last_session_id TEXT NOT NULL DEFAULT '',
+			bound_session_id TEXT NOT NULL DEFAULT '',
+			sync_session_id TEXT NOT NULL DEFAULT '',
 			created_at      DATETIME DEFAULT CURRENT_TIMESTAMP
 		);
 	`)
@@ -436,4 +439,37 @@ func TestDeleteDingTalkSubscriber_WriteError(t *testing.T) {
 
 	err := service.DeleteDingTalkSubscriber("user1")
 	assert.Error(t, err)
+}
+
+// Only the explicit @短ID marker makes a session eligible for bidirectional
+// sync. Sticky and /bind targets address inbound messages but do not create a
+// reverse lookup; a newer @ replaces the previous one.
+func TestDingTalkSyncSession_ExplicitAtOnly(t *testing.T) {
+	db := setupTestDBForDingTalk(t)
+	defer func() { _ = db.Close() }()
+
+	require.NoError(t, service.UpsertDingTalkSubscriber("u1", "conv1", "甲", "stream"))
+	require.NoError(t, service.SetDingTalkLastSessionID("u1", "s-sticky"))
+	require.NoError(t, service.SetDingTalkBoundSessionID("u1", "s-bound"))
+
+	for _, sid := range []string{"s-sticky", "s-bound"} {
+		subs, err := service.GetDingTalkSubscribersForSession(sid)
+		require.NoError(t, err)
+		require.Empty(t, subs, "%s must not enable session sync", sid)
+	}
+
+	require.NoError(t, service.SetDingTalkSyncSessionID("u1", "s-at-1"))
+	subs, err := service.GetDingTalkSubscribersForSession("s-at-1")
+	require.NoError(t, err)
+	require.Len(t, subs, 1)
+	assert.Equal(t, "u1", subs[0].UserID)
+
+	// A second @ to another session replaces the first; one chat syncs one.
+	require.NoError(t, service.SetDingTalkSyncSessionID("u1", "s-at-2"))
+	old, err := service.GetDingTalkSubscribersForSession("s-at-1")
+	require.NoError(t, err)
+	require.Empty(t, old, "the old @ session must stop being synced")
+	fresh, err := service.GetDingTalkSubscribersForSession("s-at-2")
+	require.NoError(t, err)
+	require.Len(t, fresh, 1)
 }

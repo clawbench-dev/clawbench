@@ -1513,7 +1513,7 @@ func TestScanDingTalkSessionInfos_MultipleRows(t *testing.T) {
 	require.NoError(t, err)
 
 	rows, err := store.ReadDB().Query(
-		`SELECT s.id, s.title, COALESCE(p.path, ''), s.backend, s.agent_id, s.model FROM chat_sessions s LEFT JOIN projects p ON p.id = s.project_id WHERE s.id IN (?, ?) ORDER BY s.id`,
+		`SELECT s.id, s.title, COALESCE(p.path, ''), s.backend, s.agent_id, s.model, IFNULL(s.updated_at, '') FROM chat_sessions s LEFT JOIN projects p ON p.id = s.project_id WHERE s.id IN (?, ?) ORDER BY s.id`,
 		"scan-1", "scan-2",
 	)
 	require.NoError(t, err)
@@ -1522,6 +1522,9 @@ func TestScanDingTalkSessionInfos_MultipleRows(t *testing.T) {
 	results := scanDingTalkSessionInfos(rows)
 	require.Len(t, results, 2)
 	assert.Equal(t, "scan-1", results[0].ID)
+	// The 7th column is the "/bind" list's relative-time source; a missing one
+	// silently drops the timestamp from every entry.
+	assert.NotEmpty(t, results[0].UpdatedAt)
 	assert.Equal(t, "Session 1", results[0].Title)
 	assert.Equal(t, "/proj", results[0].ProjectPath)
 	assert.Equal(t, "claude", results[0].Backend)

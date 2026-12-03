@@ -1,6 +1,7 @@
 package service
 
 import (
+	"log/slog"
 	"path/filepath"
 	"strings"
 
@@ -15,6 +16,8 @@ import (
 // agent is waiting for an answer.
 func notifyAskQuestions(sessionID string, blocks []model.ContentBlock) {
 	questions := askQuestionsFromBlocks(blocks)
+	slog.Debug("im: ask questions extracted", "session_id", sessionID,
+		"blocks", len(blocks), "questions", len(questions))
 	if len(questions) == 0 {
 		return
 	}

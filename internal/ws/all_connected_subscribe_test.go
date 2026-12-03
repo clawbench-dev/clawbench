@@ -85,3 +85,53 @@ func TestAllConnectedClientsSubscribe_DisconnectedIgnored(t *testing.T) {
 	assert.True(t, mgr.AllConnectedClientsSubscribe("s1"),
 		"the disconnected subscription must be skipped, leaving only the live subscriber")
 }
+
+// HasConnectedClientsForSession is the per-session gate used by IM pushes:
+// only a live client actually subscribed to THIS session may silence its
+// DingTalk reply. The cases below pin the "any" quantifier (as opposed to
+// AllConnectedClientsSubscribe's "all"), so a tab on another session never
+// mutes an unrelated conversation.
+func TestHasConnectedClientsForSession_ViewingSession(t *testing.T) {
+	mgr := NewManagerForTest()
+	var writeMu sync.Mutex
+	mgr.Subscribe(acceptRealConn(t), &writeMu, "c1", "")
+	mgr.StreamHub().Subscribe("c1", "s1")
+
+	assert.True(t, mgr.HasConnectedClientsForSession("s1"))
+}
+
+func TestHasConnectedClientsForSession_ConnectedButOtherSession(t *testing.T) {
+	mgr := NewManagerForTest()
+	var writeMu sync.Mutex
+	mgr.Subscribe(acceptRealConn(t), &writeMu, "c1", "")
+	mgr.StreamHub().Subscribe("c1", "other-session")
+
+	assert.False(t, mgr.HasConnectedClientsForSession("s1"),
+		"a client watching another session must not mute s1's IM reply")
+}
+
+func TestHasConnectedClientsForSession_DisconnectedIgnored(t *testing.T) {
+	mgr := NewManagerForTest()
+	mgr.mu.Lock()
+	mgr.subscriptions["ghost"] = &ClientSubscription{clientID: "ghost"}
+	mgr.mu.Unlock()
+	mgr.StreamHub().Subscribe("ghost", "s1")
+
+	assert.False(t, mgr.HasConnectedClientsForSession("s1"),
+		"a stale disconnected subscription cannot be viewing anything")
+}
+
+func TestHasConnectedClientsForSession_EmptySessionID(t *testing.T) {
+	mgr := NewManagerForTest()
+	var writeMu sync.Mutex
+	mgr.Subscribe(acceptRealConn(t), &writeMu, "c1", "")
+	mgr.StreamHub().Subscribe("c1", "s1")
+
+	assert.False(t, mgr.HasConnectedClientsForSession(""),
+		"context-free callers must use HasConnectedClients, not an empty session")
+}
+
+func TestHasConnectedClientsForSession_NoClients(t *testing.T) {
+	mgr := NewManagerForTest()
+	assert.False(t, mgr.HasConnectedClientsForSession("s1"))
+}

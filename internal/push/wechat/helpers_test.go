@@ -31,6 +31,9 @@ type mockClientChecker struct {
 
 func (m *mockClientChecker) HasConnectedClients() bool { return m.hasConnected }
 
+// WeChat has no session-scoped push, so its mock keeps the legacy global answer.
+func (m *mockClientChecker) HasConnectedClientsForSession(string) bool { return m.hasConnected }
+
 // mockDB implements the package's DB interface for testing.
 type mockDB struct {
 	subscribers   []common.SubscriberInfo

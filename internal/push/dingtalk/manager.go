@@ -42,10 +42,13 @@ type Manager struct {
 	startMu    sync.Mutex
 	httpClient *http.Client
 
-	// Per-instance token cache (C2 fix: avoids race during hot-reload credential change)
+	// Per-instance token cache (C2 fix: avoids race during hot-reload credential
+	// change). cachedSince dates the token so the early-refresh margin can be
+	// proportional to its lifetime (min(30s, lifetime/10), Qoder's rule).
 	tokenMu     sync.RWMutex
 	cachedToken string
 	cachedExp   time.Time
+	cachedSince time.Time
 }
 
 var (
@@ -130,6 +133,8 @@ func (m *Manager) Reconfigure(cfg *model.DingTalkConfig) ReconfigureResult {
 	m.cfg.DisplayName = cfg.DisplayName
 	m.cfg.CardTemplateID = cfg.CardTemplateID
 	m.cfg.SendCreatedFiles = cfg.SendCreatedFiles
+	m.cfg.AiCardTemplateID = cfg.AiCardTemplateID
+	m.cfg.ApprovalCardTemplateID = cfg.ApprovalCardTemplateID
 
 	// Merge updated config users into DB
 	if db != nil {

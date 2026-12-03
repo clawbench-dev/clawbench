@@ -177,10 +177,32 @@ func ClearDingTalkBoundSessionID(userID string) error {
 	return err
 }
 
-// GetDingTalkSubscribersForSession returns the subscribers whose bound or sticky
-// target is sessionID. IM-originated results and ask cards go only to these
-// users; an empty result means the session has no DingTalk relationship and the
-// caller must not broadcast a question to every subscriber.
+// SetDingTalkSyncSessionID pins the one session this user is bidirectionally
+// syncing with DingTalk. Only an explicit "@{shortID}" message calls it; a new
+// @ replaces the previous session, so a chat syncs exactly one session at a
+// time. Sticky (last_session_id) and /bind targets remain addressing only.
+func SetDingTalkSyncSessionID(userID, sessionID string) error {
+	if !store.DBReady() {
+		return nil
+	}
+	result, err := store.WriteExec(
+		`UPDATE dingtalk_subscribers SET sync_session_id = ? WHERE user_id = ?`,
+		sessionID, userID,
+	)
+	if err != nil {
+		return err
+	}
+	if n, _ := result.RowsAffected(); n == 0 {
+		return sql.ErrNoRows
+	}
+	return nil
+}
+
+// GetDingTalkSubscribersForSession returns the subscribers currently syncing
+// sessionID (i.e. the last session each explicitly addressed with @短ID).
+// IM-originated results, ask cards and the desktop-input mirror go only to
+// these users; an empty result means the session has no DingTalk relationship
+// and the caller must not broadcast a question to every subscriber.
 func GetDingTalkSubscribersForSession(sessionID string) ([]DingTalkSubscriber, error) {
 	if !store.ReadDBReady() || sessionID == "" {
 		return nil, nil
@@ -188,8 +210,8 @@ func GetDingTalkSubscribersForSession(sessionID string) ([]DingTalkSubscriber, e
 	rows, err := store.ReadDB().Query(
 		`SELECT id, user_id, conversation_id, user_name, source, created_at
 		 FROM dingtalk_subscribers
-		 WHERE bound_session_id = ? OR last_session_id = ?
-		 ORDER BY created_at ASC`, sessionID, sessionID,
+		 WHERE sync_session_id = ?
+		 ORDER BY created_at ASC`, sessionID,
 	)
 	if err != nil {
 		return nil, err

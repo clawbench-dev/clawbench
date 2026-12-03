@@ -5054,6 +5054,8 @@ export default {
       pushModeFeishu: '飞书推送',
       pushModeWechat: '微信推送',
       pushModeDisabled: '关闭',
+      pushWhenClientOnline: '网页在线时也推送',
+      pushWhenClientOnlineDesc: '开启：网页/桌面端开着也照常推送钉钉/飞书/微信。关闭（默认）：只要有网页或桌面端连着，所有会话的 IM 推送都静默，不只是正在看的那条。原生推送不受影响',
       nativeNotificationPermission: '系统通知授权',
       nativeNotificationDelivery: '原生通知接收',
       nativeNotificationGranted: '已允许',

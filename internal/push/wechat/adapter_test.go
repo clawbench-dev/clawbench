@@ -27,4 +27,5 @@ func TestRegisterSettersStoreTheirArguments(t *testing.T) {
 
 type fakeClientChecker struct{}
 
-func (*fakeClientChecker) HasConnectedClients() bool { return false }
+func (*fakeClientChecker) HasConnectedClients() bool                 { return false }
+func (*fakeClientChecker) HasConnectedClientsForSession(string) bool { return false }

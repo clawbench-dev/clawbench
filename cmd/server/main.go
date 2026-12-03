@@ -149,6 +149,89 @@ func (dingtalkDBAdapter) ClearBoundSessionID(userID string) error {
 	return service.ClearDingTalkBoundSessionID(userID)
 }
 
+// The sync marker is explicit-@ only; at most one session per chat is mirrored.
+func (dingtalkDBAdapter) SetSyncSessionID(userID, sessionID string) error {
+	return service.SetDingTalkSyncSessionID(userID, sessionID)
+}
+
+// The group (conversation-scoped) target methods are likewise off
+// common.PushDB: only DingTalk has group chats, and the backend reaches them
+// through its own optional interface (see internal/push/dingtalk/group.go).
+
+func (dingtalkDBAdapter) UpsertGroupTarget(conversationID, groupName string) error {
+	return service.UpsertDingTalkGroupTarget(conversationID, groupName)
+}
+
+func (dingtalkDBAdapter) RecordGroupMember(conversationID, userID, userName string) error {
+	return service.RecordDingTalkGroupMember(conversationID, userID, userName)
+}
+
+func (dingtalkDBAdapter) GetGroupLastSessionID(conversationID string) (string, error) {
+	return service.GetDingTalkGroupLastSessionID(conversationID)
+}
+
+func (dingtalkDBAdapter) SetGroupLastSessionID(conversationID, sessionID string) error {
+	return service.SetDingTalkGroupLastSessionID(conversationID, sessionID)
+}
+
+func (dingtalkDBAdapter) GetGroupBoundSessionID(conversationID string) (string, error) {
+	return service.GetDingTalkGroupBoundSessionID(conversationID)
+}
+
+func (dingtalkDBAdapter) SetGroupBoundSessionID(conversationID, sessionID string) error {
+	return service.SetDingTalkGroupBoundSessionID(conversationID, sessionID)
+}
+
+func (dingtalkDBAdapter) SetGroupSyncSessionID(conversationID, sessionID string) error {
+	return service.SetDingTalkGroupSyncSessionID(conversationID, sessionID)
+}
+
+func (dingtalkDBAdapter) ClearGroupBoundSessionID(conversationID string) error {
+	return service.ClearDingTalkGroupBoundSessionID(conversationID)
+}
+
+func (dingtalkDBAdapter) GroupsForSession(sessionID string) ([]common.GroupTargetInfo, error) {
+	return service.GetDingTalkGroupsForSession(sessionID)
+}
+
+func (dingtalkDBAdapter) GroupMembers(conversationID string) ([]common.SubscriberInfo, error) {
+	return service.GetDingTalkGroupMembers(conversationID)
+}
+
+// dingtalkPairingAdapter bridges the admission gate (准入配对) to the pairing
+// table. Like the group targets it is DingTalk-only, so it is its own interface
+// rather than a method set on common.PushDB.
+type dingtalkPairingAdapter struct{}
+
+func (dingtalkPairingAdapter) GetPairing(pairKey string) (dingtalk.PairingRecord, bool, error) {
+	row, found, err := service.GetDingTalkPairing(pairKey)
+	if err != nil {
+		return dingtalk.PairingRecord{}, false, err
+	}
+	if !found {
+		return dingtalk.PairingRecord{}, false, nil
+	}
+	return dingtalk.PairingRecord{
+		PairKey:        row.PairKey,
+		Kind:           row.Kind,
+		StaffID:        row.StaffID,
+		ConversationID: row.ConversationID,
+		RequesterName:  row.RequesterName,
+		GroupName:      row.GroupName,
+		Status:         row.Status,
+		UpdatedAt:      row.UpdatedAt,
+	}, true, nil
+}
+
+func (dingtalkPairingAdapter) UpsertPairing(rec dingtalk.PairingRecord) error {
+	return service.UpsertDingTalkPairing(rec.PairKey, rec.Kind, rec.StaffID,
+		rec.ConversationID, rec.RequesterName, rec.GroupName)
+}
+
+func (dingtalkPairingAdapter) SetPairingStatus(pairKey, status string) error {
+	return service.SetDingTalkPairingStatus(pairKey, status)
+}
+
 func (dingtalkDBAdapter) GetSubscribersForSession(sessionID string) ([]common.SubscriberInfo, error) {
 	subs, err := service.GetDingTalkSubscribersForSession(sessionID)
 	if err != nil {
@@ -190,6 +273,7 @@ func (dingtalkSessionMessenger) FindSessionsByPrefix(prefix string, runningOnly 
 			Backend:     s.Backend,
 			AgentID:     s.AgentID,
 			Model:       s.Model,
+			UpdatedAt:   s.UpdatedAt,
 		}
 	}
 	return result, nil
@@ -209,6 +293,7 @@ func (dingtalkSessionMessenger) ListRecentSessions(limit int) ([]common.SessionI
 			Backend:     s.Backend,
 			AgentID:     s.AgentID,
 			Model:       s.Model,
+			UpdatedAt:   s.UpdatedAt,
 		}
 	}
 	return result, nil
@@ -251,6 +336,75 @@ func (dingtalkSessionMessenger) ListProjects() ([]common.ProjectRef, error) {
 
 func (dingtalkSessionMessenger) CreateSessionInProject(projectPath string) (string, string, error) {
 	return service.CreatePushSession(projectPath)
+}
+
+// RespondPermission satisfies the dingtalk approval-card bridge (optional
+// interface — only the DingTalk messenger exposes it). The toolCallID arrives
+// in the frontend's "perm_" block-id form, which service.RespondPermission
+// strips internally.
+func (dingtalkSessionMessenger) RespondPermission(sessionID, toolCallID, optionID string, cancelled bool) error {
+	return service.RespondPermission(sessionID, toolCallID, optionID, cancelled)
+}
+
+// ListSessionModels backs the IM "/model" command. What the running agent
+// reported wins; an agent record is the fallback, because a session that never
+// started has no live capability entry yet.
+func (dingtalkSessionMessenger) ListSessionModels(sessionID string) ([]common.ModelOption, string, error) {
+	info, err := service.GetSessionInfoForPush(sessionID)
+	if err != nil {
+		return nil, "", err
+	}
+	var models []model.AgentModel
+	if live := ai.GetAgentCapabilityRegistry().Get(info.AgentID); live != nil {
+		models = live.AvailableModels
+	}
+	if len(models) == 0 {
+		if a := agentForPush(info.AgentID); a != nil {
+			models = a.Models
+		}
+	}
+	out := make([]common.ModelOption, 0, len(models))
+	for _, m := range models {
+		label := m.Name
+		if label == "" {
+			label = m.ID
+		}
+		out = append(out, common.ModelOption{ID: m.ID, Label: label})
+	}
+	return out, service.GetSessionModel(sessionID), nil
+}
+
+// SetSessionModel applies a model the same way the web picker does: push it to
+// the live agent first so a hard rejection reaches the user, then persist the
+// choice so the next prompt re-applies it. A busy or unstarted agent defers,
+// which is still the outcome the user asked for.
+func (dingtalkSessionMessenger) SetSessionModel(sessionID, modelID string) error {
+	if conn := ai.GetACPConnManager().GetConn(sessionID); conn != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 35*time.Second)
+		defer cancel()
+		if err := conn.ApplyModel(ctx, modelID); err != nil && !ai.IsModelSwitchRetryable(err) {
+			return err
+		}
+	}
+	return service.UpdateSessionModel(sessionID, modelID)
+}
+
+// agentForPush resolves one agent record for the push bridges. "" when unknown.
+func agentForPush(agentID string) *model.Agent {
+	if agentID == "" {
+		return nil
+	}
+	agents, err := service.LoadAgentsFromDB()
+	if err != nil {
+		slog.Warn("push: cannot load agents for model list", "error", err)
+		return nil
+	}
+	for _, a := range agents {
+		if a.ID == agentID {
+			return a
+		}
+	}
+	return nil
 }
 
 // feishuDBAdapter bridges the feishu package's DB interface to service package
@@ -318,6 +472,7 @@ func (feishuSessionMessenger) FindSessionsByPrefix(prefix string, runningOnly bo
 			Backend:     s.Backend,
 			AgentID:     s.AgentID,
 			Model:       s.Model,
+			UpdatedAt:   s.UpdatedAt,
 		}
 	}
 	return result, nil
@@ -337,6 +492,7 @@ func (feishuSessionMessenger) ListRecentSessions(limit int) ([]common.SessionInf
 			Backend:     s.Backend,
 			AgentID:     s.AgentID,
 			Model:       s.Model,
+			UpdatedAt:   s.UpdatedAt,
 		}
 	}
 	return result, nil
@@ -472,6 +628,7 @@ func (wechatSessionMessenger) FindSessionsByPrefix(prefix string, runningOnly bo
 			Backend:     s.Backend,
 			AgentID:     s.AgentID,
 			Model:       s.Model,
+			UpdatedAt:   s.UpdatedAt,
 		}
 	}
 	return result, nil
@@ -491,6 +648,7 @@ func (wechatSessionMessenger) ListRecentSessions(limit int) ([]common.SessionInf
 			Backend:     s.Backend,
 			AgentID:     s.AgentID,
 			Model:       s.Model,
+			UpdatedAt:   s.UpdatedAt,
 		}
 	}
 	return result, nil
@@ -1607,7 +1765,8 @@ func main() { //nolint:gocognit,gocyclo // complex startup orchestration
 	// DB adapter and session messenger are always registered (needed for hot-reload enable/disable).
 	dingtalk.RegisterDBAdapter(&dingtalkDBAdapter{})
 	dingtalk.RegisterSessionMessenger(&dingtalkSessionMessenger{})
-	if cfg.PushMode == "dingtalk" && cfg.DingTalk.AppKey != "" && cfg.DingTalk.AppSecret != "" {
+	dingtalk.RegisterPairingStore(&dingtalkPairingAdapter{})
+	if dingtalkPushEnabled(cfg) {
 		dingtalkMgr := dingtalk.NewManager(&cfg.DingTalk)
 		dingtalk.SetManager(dingtalkMgr)
 		if err := dingtalkMgr.Start(); err != nil {
@@ -2273,11 +2432,23 @@ func hotReloadReconfigure(port int) {
 	hotReloadWeChat(cfg)
 }
 
+// dingtalkPushEnabled is the single startup gate for the DingTalk channel,
+// shared by cold start and hot reload. `enabled` is an explicit kill switch:
+// ApplyDefaults derives it from push_mode only when config.yaml did not set
+// dingtalk.enabled itself, so `enabled: false` really stops the Stream client.
+// push_mode still selects the channel, and credentials are still required.
+// One predicate keeps the two sites from drifting apart again.
+func dingtalkPushEnabled(cfg model.Config) bool {
+	return cfg.DingTalk.Enabled &&
+		cfg.PushMode == "dingtalk" &&
+		cfg.DingTalk.AppKey != "" && cfg.DingTalk.AppSecret != ""
+}
+
 // hotReloadDingTalk reconfigures or toggles the DingTalk push subsystem on hot-reload.
 func hotReloadDingTalk(cfg model.Config) {
 	mgr := dingtalk.GetManager()
 
-	if cfg.PushMode == "dingtalk" && cfg.DingTalk.AppKey != "" && cfg.DingTalk.AppSecret != "" {
+	if dingtalkPushEnabled(cfg) {
 		if mgr != nil {
 			// Manager is running — try in-place reconfigure
 			result := mgr.Reconfigure(&cfg.DingTalk)

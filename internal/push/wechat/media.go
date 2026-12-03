@@ -39,8 +39,8 @@ func (m *Manager) handleIncomingWithMedia(ctx context.Context, userID, token, te
 	// it while discarding the attachment loses the user's file with no warning.
 	if route.Kind.IsCommand() {
 		slog.Info("wechat: command cannot carry attachments",
-			"user_id", userID, "command", route.Kind.CommandWord(), "media", len(media))
-		_ = m.SendText(ctx, userID, common.CommandWithAttachmentText(route.Kind.CommandWord()), token)
+			"user_id", userID, "command", route.CommandLabel(), "media", len(media))
+		_ = m.SendText(ctx, userID, common.CommandWithAttachmentText(route.CommandLabel()), token)
 		return
 	}
 	if route.Kind == common.RouteNoTarget {

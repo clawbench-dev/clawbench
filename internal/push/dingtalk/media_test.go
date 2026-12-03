@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -17,10 +18,29 @@ import (
 // mediaTestServer wires both DingTalk endpoints (messageFiles/download and the
 // temporary download URL) onto one httptest server and points the package
 // variables at it.
-func mediaTestServer(t *testing.T, downloadBody string, downloadStatus int) (*httptest.Server, *string) {
-	t.Helper()
-	var gotDownloadCode string
+// stringCapture is a locked sink for a value the stub's server goroutine writes
+// and the test reads (see bodyCapture for the same pattern).
+type stringCapture struct {
+	mu sync.Mutex
+	v  string
+}
 
+func (c *stringCapture) set(s string) {
+	c.mu.Lock()
+	c.v = s
+	c.mu.Unlock()
+}
+
+func (c *stringCapture) get() string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.v
+}
+
+func mediaTestServer(t *testing.T, downloadBody string, downloadStatus int) (*httptest.Server, *stringCapture) {
+	t.Helper()
+
+	codeCapture := &stringCapture{}
 	mux := http.NewServeMux()
 	mux.HandleFunc("/download", func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("x-acs-dingtalk-access-token") == "" {
@@ -31,7 +51,7 @@ func mediaTestServer(t *testing.T, downloadBody string, downloadStatus int) (*ht
 			RobotCode    string `json:"robotCode"`
 		}
 		_ = json.NewDecoder(r.Body).Decode(&req)
-		gotDownloadCode = req.DownloadCode
+		codeCapture.set(req.DownloadCode)
 		if req.RobotCode == "" {
 			t.Errorf("download API call must carry robotCode")
 		}
@@ -51,7 +71,7 @@ func mediaTestServer(t *testing.T, downloadBody string, downloadStatus int) (*ht
 	dingtalkMessageFileURL = srv.URL + "/download"
 	t.Cleanup(func() { dingtalkMessageFileURL = origFileURL })
 
-	return srv, &gotDownloadCode
+	return srv, codeCapture
 }
 
 func newMediaManager(t *testing.T) *Manager {
@@ -146,8 +166,8 @@ func TestDownloadMedia_Success(t *testing.T) {
 		t.Fatalf("unexpected error: %v", err)
 	}
 
-	if *gotCode != "code-abc" {
-		t.Errorf("downloadCode sent = %q, want code-abc", *gotCode)
+	if gotCode.get() != "code-abc" {
+		t.Errorf("downloadCode sent = %q, want code-abc", gotCode.get())
 	}
 	if entry.Path != ".clawbench/uploads/report.txt" {
 		t.Errorf("path = %q, want .clawbench/uploads/report.txt", entry.Path)
@@ -271,6 +291,11 @@ func TestDownloadMedia_OversizedLeavesNoPartialFile(t *testing.T) {
 func TestResolveDownloadURL_TokenExpiredRetriesOnce(t *testing.T) {
 	var calls int
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.Contains(r.URL.Path, "oauth2") {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"accessToken":"tok-refetch","expireIn":7200}`))
+			return
+		}
 		calls++
 		if calls == 1 {
 			w.WriteHeader(http.StatusUnauthorized)
@@ -289,7 +314,7 @@ func TestResolveDownloadURL_TokenExpiredRetriesOnce(t *testing.T) {
 	// also be stubbed. Without a cached token the first call would refetch
 	// before ever hitting the download API.
 	origTokenURL := dingtalkTokenURL
-	dingtalkTokenURL = srv.URL
+	dingtalkTokenURL = srv.URL + "/v1.0/oauth2/accessToken"
 	defer func() { dingtalkTokenURL = origTokenURL }()
 
 	mgr := newMediaManager(t)
@@ -300,9 +325,10 @@ func TestResolveDownloadURL_TokenExpiredRetriesOnce(t *testing.T) {
 	if url != "http://example.invalid/blob" {
 		t.Errorf("url = %q, want the retried download url", url)
 	}
-	// One 401 on the download API, one token refetch, one successful retry.
-	if calls != 3 {
-		t.Errorf("server calls = %d, want 3 (401 + token refetch + retry)", calls)
+	// One 401 on the download API, then one successful retry (the token
+	// refetch is served by the token stub and is not counted).
+	if calls != 2 {
+		t.Errorf("download API calls = %d, want 2 (401 + retry)", calls)
 	}
 }
 
@@ -538,15 +564,16 @@ func TestParseRichText(t *testing.T) {
 			wantOK:    true,
 		},
 		{
-			// Fragments are runs of one line, so they must join with no
-			// separator — a space would corrupt the text and could break an
-			// "@{shortID}" prefix match.
-			name: "fragments concatenate without a separator",
+			// Fragments are runs split by formatting and images; the reference
+			// starts a new line at each boundary (channel.mjs:86674), which is
+			// where the picture sat. "@{shortID}" addressing still works — the
+			// separator is whitespace.
+			name: "fragments join with a newline",
 			content: map[string]any{"richText": []any{
 				map[string]any{"text": "@deadbeef "},
 				map[string]any{"text": "please review"},
 			}},
-			wantText:  "@deadbeef please review",
+			wantText:  "@deadbeef \nplease review",
 			wantCodes: nil,
 			wantOK:    true,
 		},

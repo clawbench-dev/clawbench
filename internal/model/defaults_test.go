@@ -251,6 +251,29 @@ func TestApplyDefaultsEmptyConfig(t *testing.T) {
 	}
 }
 
+// TestApplyDefaultsDingTalkSendCreatedFiles pins the file-return default:
+// omitted key turns it on, an explicit false in config.yaml opts out.
+func TestApplyDefaultsDingTalkSendCreatedFiles(t *testing.T) {
+	setupTestBinDir(t)
+
+	t.Run("omitted key defaults to on", func(t *testing.T) {
+		cfg := Config{}
+		ApplyDefaults(&cfg, nil)
+		if !cfg.DingTalk.SendCreatedFiles {
+			t.Error("SendCreatedFiles should default to true when not in config")
+		}
+	})
+
+	t.Run("explicit false survives", func(t *testing.T) {
+		cfg := Config{}
+		cfg.DingTalk.SendCreatedFiles = false
+		ApplyDefaults(&cfg, map[string]bool{"dingtalk.send_created_files": true})
+		if cfg.DingTalk.SendCreatedFiles {
+			t.Error("explicit send_created_files: false must survive ApplyDefaults")
+		}
+	})
+}
+
 // seedExistingInstall marks the current DataDir as a pre-existing installation
 // by creating the database file that InitDB would have produced.
 func seedExistingInstall(t *testing.T) {
@@ -1268,6 +1291,44 @@ func TestApplyDefaults_PushMode_ExplicitDingTalkSyncsEnabled(t *testing.T) {
 	}
 	if !cfg.DingTalk.Enabled {
 		t.Error("expected DingTalk.Enabled=true when PushMode=dingtalk")
+	}
+}
+
+// An explicit `dingtalk.enabled: false` in config.yaml is a kill switch: it
+// must survive ApplyDefaults even when push_mode says dingtalk, otherwise the
+// startup gate would never see it and the Stream client keeps running.
+func TestApplyDefaults_PushMode_ExplicitDingTalkEnabledFalseWins(t *testing.T) {
+	tmpDir := setupTestBinDir(t)
+	_ = tmpDir
+
+	cfg := Config{}
+	cfg.PushMode = "dingtalk"
+	cfg.DingTalk.Enabled = false
+	ApplyDefaults(&cfg, map[string]bool{"push_mode": true, "dingtalk.enabled": true})
+
+	if cfg.PushMode != "dingtalk" {
+		t.Errorf("expected PushMode=dingtalk, got %q", cfg.PushMode)
+	}
+	if cfg.DingTalk.Enabled {
+		t.Error("explicit dingtalk.enabled=false must not be overwritten by push_mode=dingtalk")
+	}
+}
+
+// An explicit `enabled: true` still migrates an otherwise unset push_mode,
+// exactly like the legacy derived field did.
+func TestApplyDefaults_PushMode_ExplicitDingTalkEnabledTrueMigrates(t *testing.T) {
+	tmpDir := setupTestBinDir(t)
+	_ = tmpDir
+
+	cfg := Config{}
+	cfg.DingTalk.Enabled = true
+	ApplyDefaults(&cfg, map[string]bool{"dingtalk.enabled": true})
+
+	if cfg.PushMode != "dingtalk" {
+		t.Errorf("expected PushMode=dingtalk from explicit enabled=true, got %q", cfg.PushMode)
+	}
+	if !cfg.DingTalk.Enabled {
+		t.Error("explicit dingtalk.enabled=true must be preserved")
 	}
 }
 

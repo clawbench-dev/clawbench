@@ -857,6 +857,9 @@ const serverDefaults: Record<string, unknown> = {
   // /api/config lands instead of a blank select.
   'port_forward.transport': 'h2',
   'push_mode': 'native',
+  // Mirrors the server default: the web-online suppression stays on until the
+  // user opts out, so the switch does not flash "on" before /api/config lands.
+  'push_when_client_online': false,
   'file_search.display_limit': 100,
   'tls.cert_dir': '',
   // Mirrors the server: a rule with nothing configured is off, and every other

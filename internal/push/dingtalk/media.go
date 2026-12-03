@@ -23,20 +23,26 @@ var dingtalkMessageFileURL = "https://api.dingtalk.com/v1.0/robot/messageFiles/d
 // file/picture/audio/video to a bot in a direct (human↔bot) conversation; this
 // bot already ignores non-single chats upstream.
 const (
-	msgTypeFile    = "file"
+	msgTypeText = "text"
+	msgTypeFile = "file"
+	// msgTypePicture is also the fragment type a richText image carries.
 	msgTypePicture = "picture"
 	// msgTypeRichText is what DingTalk sends when a message mixes text and
 	// images (e.g. "@abc look at this" + a screenshot). It is the only way a
 	// bot receives text and media TOGETHER, so it is the one type that needs
-	// both a text and a media parse.
-	msgTypeRichText = "richText"
+	// both a text and a media parse. Stored lowercased: the inbound parser
+	// normalizes the wire value first (DingTalk's own dispatch is /i).
+	msgTypeRichText = "richtext"
 )
 
 // dingtalkMediaContent is the "content" object of a file or picture callback.
 // A file message carries fileName; a picture message carries only downloadCode.
+// pictureDownloadCode is the alias DingTalk uses for picture media in some
+// group/quoted payloads, so both are read (same fallback as the Qoder plugin).
 type dingtalkMediaContent struct {
-	DownloadCode string `json:"downloadCode"`
-	FileName     string `json:"fileName"`
+	DownloadCode        string `json:"downloadCode"`
+	PictureDownloadCode string `json:"pictureDownloadCode"`
+	FileName            string `json:"fileName"`
 }
 
 // dingtalkRichTextContent is the "content" object of a richText callback:
@@ -44,11 +50,13 @@ type dingtalkMediaContent struct {
 //
 //	{"richText":[{"text":"@abc look"},{"downloadCode":"mIof...","type":"picture"}]}
 //
-// type is not modeled: the docs only define "picture", and a present
-// downloadCode is the reliable signal that a fragment is downloadable.
+// downloadCode is the reliable signal that a fragment is downloadable; type is
+// read as well so an unknown fragment kind rejects the message instead of
+// delivering half of it (Qoder's inboundError:"unsupported", channel.mjs:86675).
 type dingtalkRichTextContent struct {
 	RichText []struct {
 		Text         string `json:"text"`
+		Type         string `json:"type"`
 		DownloadCode string `json:"downloadCode"`
 	} `json:"richText"`
 }
@@ -59,9 +67,10 @@ type dingtalkRichTextContent struct {
 // ok is false when content is not a richText object at all (a malformed or
 // unexpected payload), which the caller treats the same as "nothing to send".
 //
-// Text fragments are concatenated with NO separator: they are runs of a single
-// line (DingTalk splits on formatting and on each image), so inserting a space
-// would corrupt the message and could break an "@{shortID}" prefix match.
+// Text fragments are joined with a newline, which is where the picture or the
+// formatting break sat (Qoder does the same, channel.mjs:86674); the result is
+// trimmed. An "@{shortID}" prefix still parses because the separator is
+// whitespace.
 func parseRichText(content any) (text string, codes []string, ok bool) {
 	// The SDK types Content as interface{}, which json.Unmarshal fills with a
 	// map[string]any. A string payload is also possible in principle, so
@@ -88,7 +97,24 @@ func parseRichText(content any) (text string, codes []string, ok bool) {
 	var sb strings.Builder
 	seen := make(map[string]struct{}, len(parsed.RichText))
 	for _, frag := range parsed.RichText {
-		sb.WriteString(frag.Text)
+		// An unmodellable fragment (video, audio, a future kind) rejects the
+		// whole message, like Qoder: half a message delivered as if it were
+		// complete is worse than telling the user this type is unsupported.
+		switch frag.Type {
+		case "", "text", msgTypePicture:
+		default:
+			slog.Info("dingtalk: richText carries an unsupported fragment type", "type", frag.Type)
+			return "", nil, false
+		}
+		if frag.Text != "" {
+			// Fragments are runs split by formatting and images; the reference
+			// starts a new line at each fragment boundary (channel.mjs:86674),
+			// which is where the picture sat.
+			if sb.Len() > 0 {
+				sb.WriteString("\n")
+			}
+			sb.WriteString(frag.Text)
+		}
 		if frag.DownloadCode == "" {
 			continue
 		}
@@ -98,7 +124,23 @@ func parseRichText(content any) (text string, codes []string, ok bool) {
 		seen[frag.DownloadCode] = struct{}{}
 		codes = append(codes, frag.DownloadCode)
 	}
-	return sb.String(), codes, true
+	return strings.TrimSpace(sb.String()), codes, true
+}
+
+// validDownloadCode applies the reference's identifier rules to a download
+// code (channel.mjs:86666 `identifier5(key, 16384)`): non-empty, bounded, and
+// free of whitespace/control characters, so a malformed payload cannot smuggle
+// junk into the download API request.
+func validDownloadCode(code string) bool {
+	if code == "" || len(code) > 16384 {
+		return false
+	}
+	for _, r := range code {
+		if r <= ' ' || r == 0x7f {
+			return false
+		}
+	}
+	return true
 }
 
 // mediaDownloadResult is the response of the messageFiles/download API.
@@ -129,7 +171,10 @@ func extractMedia(msgType string, content any) (code, filename string, ok bool) 
 		return "", "", false
 	}
 	if media.DownloadCode == "" {
-		slog.Warn("dingtalk: media message without downloadCode", "msgtype", msgType)
+		media.DownloadCode = media.PictureDownloadCode
+	}
+	if !validDownloadCode(media.DownloadCode) {
+		slog.Warn("dingtalk: media message without a usable downloadCode", "msgtype", msgType)
 		return "", "", false
 	}
 

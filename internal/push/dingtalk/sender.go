@@ -8,6 +8,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"strings"
 )
 
 var (
@@ -16,15 +17,30 @@ var (
 	// Uses msgKey + msgParam (JSON string) format, not the work notification "msg" format.
 	dingtalkRobotSendURL = "https://api.dingtalk.com/v1.0/robot/oToMessages/batchSend"
 
+	// dingtalkGroupSendURL is the DingTalk API for sending a robot message to a
+	// group chat. POST /v1.0/robot/groupMessages/send with
+	// {robotCode, openConversationId, msgKey, msgParam} — the same msgKey/
+	// msgParam contract as the single-chat API, so one message renderer serves
+	// both. Endpoint and fields: DingTalk "机器人发送群聊消息", and the official
+	// Qoder plugin's sendGroup operation (im/channel.mjs:85966, body built at
+	// im/channel.mjs:86190-86199).
+	dingtalkGroupSendURL = "https://api.dingtalk.com/v1.0/robot/groupMessages/send"
+
 	// msgKeyMarkdown is the message key for Markdown messages.
 	msgKeyMarkdown = "sampleMarkdown"
 )
 
-// robotSendResult is the DingTalk robot send API response.
+// robotSendResult is the DingTalk robot send API response. batchSend answers
+// 200 with per-recipient lists when it refused somebody, so the code alone is
+// not proof the message went out.
 type robotSendResult struct {
 	Code      string `json:"code"`
 	Message   string `json:"message"`
 	RequestID string `json:"requestid,omitempty"`
+	//nolint:tagliatelle // DingTalk's own field names on this endpoint
+	InvalidStaffIDs []string `json:"invalidStaffIdList"`
+	//nolint:tagliatelle // DingTalk's own field names on this endpoint
+	FlowControlledStaffIDs []string `json:"flowControlledStaffIdList"`
 }
 
 // SendMarkdownMessage sends a Markdown message to a DingTalk user via robot single-chat.
@@ -32,7 +48,9 @@ type robotSendResult struct {
 // userID must be a real staffId, NOT the encrypted $:LWCP_v1:$ format.
 // On 401 (token expired), it invalidates the cached token and retries once.
 func (m *Manager) SendMarkdownMessage(ctx context.Context, userID, title, markdown string) error {
-	err := m.sendMarkdownMessageOnce(ctx, userID, title, markdown)
+	err := m.sendRobotMessageOnce(ctx, dingtalkRobotSendURL, map[string]any{
+		"userIds": []string{userID},
+	}, msgKeyMarkdown, markdownMsgParam(title, markdown), true)
 	if err == nil {
 		return nil
 	}
@@ -41,40 +59,65 @@ func (m *Manager) SendMarkdownMessage(ctx context.Context, userID, title, markdo
 	if isDingTalkTokenError(err) {
 		slog.Info("dingtalk: token expired, retrying with fresh token")
 		m.invalidateToken()
-		return m.sendMarkdownMessageOnce(ctx, userID, title, markdown)
+		return m.sendRobotMessageOnce(ctx, dingtalkRobotSendURL, map[string]any{
+			"userIds": []string{userID},
+		}, msgKeyMarkdown, markdownMsgParam(title, markdown), true)
 	}
 
 	return err
 }
 
-// isDingTalkTokenError checks if the error was caused by a 401 response.
-func isDingTalkTokenError(err error) bool {
-	return err != nil && (err.Error() == "dingtalk: token expired (401)" ||
-		err.Error() == "dingtalk: invalid authentication")
+// SendGroupMarkdownMessage posts one Markdown message into a group chat through
+// /v1.0/robot/groupMessages/send. conversationID is the inbound callback's
+// conversationId (DingTalk's openConversationId for that group); the robot must
+// be a member of the group, which is exactly the case for a turn that started
+// from an @mention there.
+func (m *Manager) SendGroupMarkdownMessage(ctx context.Context, conversationID, title, markdown string) error {
+	param := markdownMsgParam(title, markdown)
+	target := map[string]any{"openConversationId": conversationID}
+	err := m.sendRobotMessageOnce(ctx, dingtalkGroupSendURL, target, msgKeyMarkdown, param, false)
+	if err == nil {
+		return nil
+	}
+	if isDingTalkTokenError(err) {
+		slog.Info("dingtalk: token expired on group send, retrying with fresh token")
+		m.invalidateToken()
+		return m.sendRobotMessageOnce(ctx, dingtalkGroupSendURL, target, msgKeyMarkdown, param, false)
+	}
+	return err
 }
 
-// sendMarkdownMessageOnce attempts a single send. Returns a sentinel error
-// if the response status is 401, so the caller can retry.
-func (m *Manager) sendMarkdownMessageOnce(ctx context.Context, userID, title, markdown string) error {
+// markdownMsgParam renders the sampleMarkdown template parameters. msgParam is
+// a JSON STRING on the wire, not a nested object (both robot send APIs).
+func markdownMsgParam(title, markdown string) map[string]string {
+	return map[string]string{"title": title, "text": markdown}
+}
+
+// sendRobotMessageOnce posts one msgKey/msgParam message to one robot endpoint.
+// target carries the endpoint-specific recipient ("userIds" for the single-chat
+// batchSend, "openConversationId" for the group send). direct selects which
+// response sanity checks apply: the per-recipient lists are a batchSend concept
+// and Qoder only reads them there (im/channel.mjs:86202) — a group send that
+// echoed them would otherwise be booked as failed and trigger the private-member
+// fallback, sending duplicates. Returns a sentinel error on 401 so the caller can
+// refresh the token and retry once.
+func (m *Manager) sendRobotMessageOnce(ctx context.Context, endpoint string, target map[string]any, msgKey string, msgParam any, direct bool) error {
 	token, err := m.getAccessToken(ctx)
 	if err != nil {
 		return fmt.Errorf("dingtalk: get token: %w", err)
 	}
 
-	// Build the request body for robot single-chat API.
-	// msgParam must be a JSON string (not a nested object).
-	msgParam, err := json.Marshal(map[string]string{
-		"title": title,
-		"text":  markdown,
-	})
+	encoded, err := json.Marshal(msgParam)
 	if err != nil {
 		return fmt.Errorf("dingtalk: marshal msg_param: %w", err)
 	}
 	reqBody := map[string]any{
 		"robotCode": m.cfg.AppKey,
-		"userIds":   []string{userID},
-		"msgKey":    msgKeyMarkdown,
-		"msgParam":  string(msgParam),
+		"msgKey":    msgKey,
+		"msgParam":  string(encoded),
+	}
+	for k, v := range target {
+		reqBody[k] = v
 	}
 
 	bodyJSON, err := json.Marshal(reqBody)
@@ -82,7 +125,7 @@ func (m *Manager) sendMarkdownMessageOnce(ctx context.Context, userID, title, ma
 		return fmt.Errorf("dingtalk: marshal request: %w", err)
 	}
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, dingtalkRobotSendURL, bytes.NewReader(bodyJSON))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(bodyJSON))
 	if err != nil {
 		return fmt.Errorf("dingtalk: send request: %w", err)
 	}
@@ -118,6 +161,25 @@ func (m *Manager) sendMarkdownMessageOnce(ctx context.Context, userID, title, ma
 		return fmt.Errorf("dingtalk: send error: %s (code %s)", result.Message, result.Code)
 	}
 
-	slog.Debug("dingtalk: message sent", "user_id", userID)
+	// A 200 that refused every recipient is still a failed send. Qoder reads the
+	// same two lists, and only on the direct send (im/channel.mjs:86202);
+	// without this the caller counts a notification nobody received as delivered
+	// — and the streaming ledger would then suppress the retry.
+	if direct {
+		if len(result.InvalidStaffIDs) > 0 {
+			return fmt.Errorf("dingtalk: rejected recipients: %s", strings.Join(result.InvalidStaffIDs, ","))
+		}
+		if len(result.FlowControlledStaffIDs) > 0 {
+			return fmt.Errorf("dingtalk: rate limited for recipients: %s", strings.Join(result.FlowControlledStaffIDs, ","))
+		}
+	}
+
+	slog.Debug("dingtalk: message sent", "endpoint", endpoint, "target", target)
 	return nil
+}
+
+// isDingTalkTokenError checks if the error was caused by a 401 response.
+func isDingTalkTokenError(err error) bool {
+	return err != nil && (err.Error() == "dingtalk: token expired (401)" ||
+		err.Error() == "dingtalk: invalid authentication")
 }

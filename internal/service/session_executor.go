@@ -12,6 +12,8 @@ import (
 
 	"clawbench/internal/ai"
 	"clawbench/internal/model"
+	"clawbench/internal/push"
+	"clawbench/internal/push/common"
 	"clawbench/internal/ws"
 )
 
@@ -444,6 +446,7 @@ func (e *SessionExecutor) timelineSID() string {
 // transport are separable (and so emit never re-enters the coalescer).
 func (e *SessionExecutor) emitStreamEvent(event ai.StreamEvent) {
 	ws.EmitToSession(e.timelineSID(), event)
+	imStreamEventHook(e.cfg.SessionID, event)
 }
 
 // flushCoalesced pushes any buffered delta to WS clients immediately.
@@ -2015,6 +2018,23 @@ func (e *SessionExecutor) drainAndPersistCancelledMetadata(eventCh <-chan ai.Str
 // finalizes the streaming message, saves metadata, and drains remaining events.
 // Returns the finalized RunResult with DB message ID.
 //
+// imTurnOutcome is how the turn ended, in the words the IM channel closes with.
+//
+// cancelReasonInterrupt is deliberately NOT an interruption: the user redirected
+// the turn ("interrupt and send"), so the next message is already running and a
+// "this was stopped" line would be wrong. A restart is: this request is over and
+// nothing will continue it.
+func imTurnOutcome(result RunResult) common.TurnOutcome {
+	switch result.CancelReason {
+	case cancelReasonUser, cancelReasonMemberStop, cancelReasonRestart:
+		return common.TurnInterrupted
+	}
+	if result.Err != nil {
+		return common.TurnFailed
+	}
+	return common.TurnCompleted
+}
+
 // This replaces the old finalizeStreamRun function from handler/chat.go.
 // The caller is still responsible for WS terminal events and drain loop logic.
 func (e *SessionExecutor) Finalize(result RunResult, eventCh <-chan ai.StreamEvent) RunResult {
@@ -2067,12 +2087,29 @@ func (e *SessionExecutor) Finalize(result RunResult, eventCh <-chan ai.StreamEve
 	// duplicate writes from the two postProcessBlocks calls.
 	e.persistToolCalls(blocks)
 
+	// Close the IM streaming card for this turn (a no-op when none was armed).
+	// Release any text held back by the delivery-tag filter first, so a tag
+	// split across the last delta cannot leave the answer truncated in the card.
+	// The terminal Markdown push still carries the complete reply; the card is
+	// only a capped live preview.
+	if tail := flushIMDeliveryTags(e.cfg.SessionID); tail != "" {
+		push.ImStreamDelta(e.cfg.SessionID, tail)
+	}
+	push.ImStreamFinal(e.cfg.SessionID, imTurnOutcome(result))
+
 	// Interactive turns may end with an AskUserQuestion card or generated files.
 	// IM channels mirror those desktop affordances; group member turns are
 	// suppressed here and summarized by the orchestrator instead.
+	slog.Debug("im: interactive notify gate", "session_id", e.cfg.SessionID,
+		"mode", int(e.cfg.Mode), "suppress", e.cfg.SuppressSummarization, "blocks", len(blocks))
 	if e.cfg.Mode == ModeInteractive && !e.cfg.SuppressSummarization {
 		notifyAskQuestions(e.cfg.SessionID, blocks)
-		notifyCreatedFiles(e.cfg.SessionID, blocks)
+		// Qoder hands generated files back only for a completed turn
+		// (im/channel.mjs:71843): a cancelled or failed turn's half-written
+		// output must not arrive as if it were the result.
+		if imTurnOutcome(result) == common.TurnCompleted {
+			notifyCreatedFiles(e.cfg.SessionID, blocks)
+		}
 	}
 
 	e.injectSessionMetadata(responseMetadata)

@@ -27,6 +27,9 @@ type DingTalkSessionInfo struct {
 	Backend     string
 	AgentID     string
 	Model       string
+	// UpdatedAt is SQLite's textual UTC timestamp of the last activity; the
+	// "/bind" list renders it as a relative time.
+	UpdatedAt string
 }
 
 // FindSessionsByPrefix finds non-archived chat sessions whose ID starts with the given prefix.
@@ -37,7 +40,7 @@ func FindSessionsByPrefix(prefix string) ([]DingTalkSessionInfo, error) {
 	}
 	rows, err := store.ReadDB().QueryContext(
 		context.Background(),
-		`SELECT s.id, s.title, COALESCE(p.path, ''), s.backend, s.agent_id, s.model
+		`SELECT s.id, s.title, COALESCE(p.path, ''), s.backend, s.agent_id, s.model, IFNULL(s.updated_at, '')
 		   FROM chat_sessions s
 		   LEFT JOIN projects p ON p.id = s.project_id
 		  WHERE LOWER(s.id) LIKE LOWER(?) AND s.archived = 0 AND s.session_type IN (`+store.VisibleSessionTypeInClause+`)
@@ -62,7 +65,7 @@ func ListRecentSessions(limit int) ([]DingTalkSessionInfo, error) {
 	}
 	rows, err := store.ReadDB().QueryContext(
 		context.Background(),
-		`SELECT s.id, s.title, COALESCE(p.path, ''), s.backend, s.agent_id, s.model
+		`SELECT s.id, s.title, COALESCE(p.path, ''), s.backend, s.agent_id, s.model, IFNULL(s.updated_at, '')
 		   FROM chat_sessions s
 		   LEFT JOIN projects p ON p.id = s.project_id
 		  WHERE s.archived = 0 AND s.session_type IN (`+store.VisibleSessionTypeInClause+`)
@@ -112,7 +115,7 @@ func FindRunningSessionsByPrefix(prefix string) ([]DingTalkSessionInfo, error) {
 	rows, err := store.ReadDB().QueryContext(
 		context.Background(),
 		fmt.Sprintf(
-			`SELECT s.id, s.title, COALESCE(p.path, ''), s.backend, s.agent_id, s.model
+			`SELECT s.id, s.title, COALESCE(p.path, ''), s.backend, s.agent_id, s.model, IFNULL(s.updated_at, '')
 			   FROM chat_sessions s
 			   LEFT JOIN projects p ON p.id = s.project_id
 			  WHERE s.id IN (%s) AND s.archived = 0`,
@@ -131,7 +134,7 @@ func scanDingTalkSessionInfos(rows *sql.Rows) []DingTalkSessionInfo {
 	var results []DingTalkSessionInfo
 	for rows.Next() {
 		var info DingTalkSessionInfo
-		if err := rows.Scan(&info.ID, &info.Title, &info.ProjectPath, &info.Backend, &info.AgentID, &info.Model); err != nil {
+		if err := rows.Scan(&info.ID, &info.Title, &info.ProjectPath, &info.Backend, &info.AgentID, &info.Model, &info.UpdatedAt); err != nil {
 			slog.Warn("scanDingTalkSessionInfos: skipping row", "error", err)
 			continue
 		}

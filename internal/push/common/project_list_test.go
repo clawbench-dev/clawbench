@@ -11,7 +11,7 @@ func TestRenderProjectList_IndexesAndPaths(t *testing.T) {
 		{Index: 1, Path: "/a/one", Exists: true},
 		{Index: 2, Path: "/b/two", Exists: false},
 	}
-	out := RenderProjectList(refs, 0)
+	out := RenderProjectList(refs, 0, "")
 
 	if !strings.Contains(out, "1. `/a/one`") {
 		t.Errorf("missing index 1 row:\n%s", out)
@@ -29,7 +29,7 @@ func TestRenderProjectList_IndexesAndPaths(t *testing.T) {
 }
 
 func TestRenderProjectList_Empty(t *testing.T) {
-	out := RenderProjectList(nil, 0)
+	out := RenderProjectList(nil, 0, "")
 	if !strings.Contains(out, T("PushNewNoProjects")) {
 		t.Errorf("expected empty-list hint:\n%s", out)
 	}
@@ -130,7 +130,7 @@ func TestRenderProjectList_TruncatesAtEntryBoundary(t *testing.T) {
 	}
 
 	const limit = 600
-	out := RenderProjectList(refs, limit)
+	out := RenderProjectList(refs, limit, "")
 
 	if n := len([]rune(out)); n > limit {
 		t.Fatalf("rendered %d runes, over the %d limit", n, limit)
@@ -173,8 +173,8 @@ func TestRenderProjectList_TruncatesAtEntryBoundary(t *testing.T) {
 
 func TestRenderProjectList_ShortListIsUntouched(t *testing.T) {
 	refs := []ProjectRef{{Index: 1, Path: "/a", Exists: true}}
-	full := RenderProjectList(refs, 0)
-	if got := RenderProjectList(refs, 4000); got != full {
+	full := RenderProjectList(refs, 0, "")
+	if got := RenderProjectList(refs, 4000, ""); got != full {
 		t.Errorf("a list that fits must not be altered:\n%s", got)
 	}
 }
@@ -184,8 +184,25 @@ func TestRenderProjectList_ShortListIsUntouched(t *testing.T) {
 func TestRenderProjectList_ImpossibleBudgetStillFits(t *testing.T) {
 	refs := []ProjectRef{{Index: 1, Path: "/a", Exists: true}}
 	const limit = 20
-	out := RenderProjectList(refs, limit)
+	out := RenderProjectList(refs, limit, "")
 	if n := len([]rune(out)); n > limit {
 		t.Fatalf("rendered %d runes for a %d budget: %q", n, limit, out)
+	}
+}
+
+// "/workspace" is Qoder's word for the same handler. A usage line that says
+// "/new 1" after the user typed "/workspace" teaches a command they did not ask
+// for, so the line names what they sent.
+func TestRenderProjectList_UsageNamesTypedCommand(t *testing.T) {
+	refs := []ProjectRef{{Index: 1, Path: "/srv/a", Exists: true}}
+	got := RenderProjectList(refs, 0, "/workspace")
+	if !strings.Contains(got, "/workspace 1") {
+		t.Errorf("usage line should name /workspace: %s", got)
+	}
+	if strings.Contains(got, "/new 1") {
+		t.Errorf("usage line should not fall back to /new: %s", got)
+	}
+	if plain := RenderProjectList(refs, 0, ""); !strings.Contains(plain, "/new 1") {
+		t.Errorf("an unlabelled list keeps the canonical /new usage: %s", plain)
 	}
 }
