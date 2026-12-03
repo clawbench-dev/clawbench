@@ -88,6 +88,23 @@ export function mount(root, ctx) {
   ensureStyle()
   const L = labels(ctx.locale)
   let disposed = false
+  let visible = true
+  let currentTask = null
+  let timer = null
+
+  function startTimer() {
+    if (timer || disposed) return
+    // Relative times ("in 5 minutes") go stale while the card stays open.
+    timer = setInterval(function () {
+      if (visible && currentTask && !disposed) render(currentTask)
+    }, 30000)
+  }
+
+  function stopTimer() {
+    if (!timer) return
+    clearInterval(timer)
+    timer = null
+  }
 
   function state(text) {
     root.textContent = ''
@@ -145,6 +162,8 @@ export function mount(root, ctx) {
 
   return function unmount() {
     disposed = true
+    stopTimer()
+    currentTask = null
     root.textContent = ''
   }
 }

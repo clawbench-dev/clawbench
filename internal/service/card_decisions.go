@@ -3,6 +3,8 @@ package service
 import (
 	"context"
 	"encoding/json"
+	"regexp"
+	"strconv"
 	"strings"
 
 	"clawbench/internal/store"
@@ -68,6 +70,18 @@ func GetCardDecisions(sessionID string) (map[string]CardDecision, error) {
 	return out, rows.Err()
 }
 
+// sanitizeNoticeField keeps one user- or model-supplied value on one line and
+// bounded, so a task name cannot inject extra notice lines into the prompt.
+func sanitizeNoticeField(s string, max int) string {
+	s = strings.NewReplacer("\r", " ", "\n", " ", "\t", " ").Replace(s)
+	s = strings.TrimSpace(s)
+	runes := []rune(s)
+	if len(runes) > max {
+		return string(runes[:max]) + "…"
+	}
+	return s
+}
+
 // TakeCardNotices returns one notice describing every undelivered decision of
 // the session and marks those decisions delivered.
 //
@@ -100,13 +114,13 @@ func TakeCardNotices(sessionID string) string {
 			return ""
 		}
 		ids = append(ids, cardID)
-		line := "- " + action
-		if title != "" {
+		line := "- " + sanitizeNoticeField(action, 64)
+		if title = sanitizeNoticeField(title, 120); title != "" {
 			line += ` "` + title + `"`
 		}
-		line += ": " + phase
+		line += ": " + sanitizeNoticeField(phase, 32)
 		if raw != "" && raw != "{}" {
-			line += " " + raw
+			line += " " + sanitizeNoticeField(raw, 200)
 		}
 		lines = append(lines, line)
 	}
@@ -130,4 +144,29 @@ func TakeCardNotices(sessionID string) string {
 	return "[Card status updates from the user's actions]\n" +
 		strings.Join(lines, "\n") +
 		"\nUse these receipts instead of the earlier card when describing progress."
+}
+
+// cardIDMessageRE matches the id format ConvertCardBlocks produces when a
+// message id exists: card-<messageID>-<index>.
+var cardIDMessageRE = regexp.MustCompile(`^card-(\d+)-\d+$`)
+
+// CardBelongsToSession reports whether a card id names a message in sessionID.
+// Ids with an untraceable prefix (a bare executor with no message id) are
+// accepted: there is nothing to verify against, and the write is scoped to the
+// caller's own session anyway.
+func CardBelongsToSession(sessionID, cardID string) bool {
+	m := cardIDMessageRE.FindStringSubmatch(cardID)
+	if m == nil {
+		return true
+	}
+	messageID, err := strconv.ParseInt(m[1], 10, 64)
+	if err != nil {
+		return false
+	}
+	var n int
+	err = store.ReadDB().QueryRow(
+		`SELECT COUNT(*) FROM chat_history WHERE id = ? AND session_id = ?`,
+		messageID, sessionID,
+	).Scan(&n)
+	return err == nil && n > 0
 }

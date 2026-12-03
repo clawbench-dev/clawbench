@@ -43,7 +43,7 @@ const i18n = createI18n({
 
 const LucideStub = { template: '<span class="lucide-stub" />' }
 
-function mountCard(block: Record<string, unknown> = {}) {
+function mountCard(block: Record<string, unknown> = {}, readOnly = false) {
   return mount(CardHost, {
     props: {
       block: {
@@ -55,6 +55,7 @@ function mountCard(block: Record<string, unknown> = {}) {
         ...block,
       },
       sessionId: 's1',
+      readOnly,
     },
     global: {
       plugins: [i18n],
@@ -122,6 +123,13 @@ describe('CardHost', () => {
     await nextTick()
     await nextTick()
     expect(wrapper.find('.card-host-state').text()).toBe('Task #42 created')
+  })
+
+  it('shows only the stored text in a read-only host', () => {
+    const wrapper = mountCard({}, true)
+    expect(wrapper.find('.card-host-plain').text()).toBe('Task #42 created')
+    expect(wrapper.find('.chat-card-strip').exists()).toBe(false)
+    expect(state.loaded).toEqual([])
   })
 
   it('hides a card the server already recorded as dismissed', async () => {

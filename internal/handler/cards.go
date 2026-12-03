@@ -48,6 +48,10 @@ func ServeCardAct(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusNotFound, map[string]string{strReqError: errSessionNotFound})
 		return
 	}
+	if !service.CardBelongsToSession(body.SessionID, body.CardID) {
+		writeJSON(w, http.StatusNotFound, map[string]string{strReqError: "card not found"})
+		return
+	}
 	if err := service.RecordCardDecision(
 		body.SessionID, body.CardID, body.Action, body.Title, "dismissed", body.Payload,
 	); err != nil {

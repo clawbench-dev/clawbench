@@ -23,12 +23,14 @@ export interface CardSpec {
 
 let cache: Record<string, CardSpec> | null = null
 let inflight: Promise<Record<string, CardSpec>> | null = null
+let generation = 0
 
 /** Bumps when the installed cards change; components watch it to reload. */
 export const cardSpecsEpoch = ref(0)
 
 /** Drop the cache; the next render loads the current declarations. */
 export function invalidateCardSpecs(): void {
+  generation++
   cache = null
   inflight = null
   cardSpecsEpoch.value++
@@ -38,8 +40,12 @@ export function invalidateCardSpecs(): void {
 export function loadCardSpecs(): Promise<Record<string, CardSpec>> {
   if (cache) return Promise.resolve(cache)
   if (inflight) return inflight
+  const startedAt = generation
   inflight = apiGet<{ cards?: CardSpec[] }>('/api/apps/_cards')
     .then((resp) => {
+      // A newer invalidation owns the cache now; do not let this older
+      // response overwrite it.
+      if (startedAt !== generation) return cache || {}
       const index: Record<string, CardSpec> = {}
       for (const spec of resp.cards || []) {
         if (spec && spec.tag && spec.app) index[spec.tag] = spec
@@ -56,11 +62,12 @@ export function loadCardSpecs(): Promise<Record<string, CardSpec>> {
       if (status !== 503 && status !== 401) {
         appLog.w('cardSpecs', 'failed to load card specs', err)
       }
+      if (startedAt !== generation) return cache || {}
       cache = {}
       return cache
     })
     .finally(() => {
-      inflight = null
+      if (startedAt === generation) inflight = null
     })
   return inflight
 }

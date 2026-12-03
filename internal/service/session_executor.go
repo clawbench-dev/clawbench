@@ -14,6 +14,8 @@ import (
 	"clawbench/internal/ai"
 	"clawbench/internal/model"
 	"clawbench/internal/ws"
+
+	"github.com/google/uuid"
 )
 
 // activeStreams tracks all in-flight SessionExecutor instances. It lets the
@@ -293,6 +295,10 @@ type RunResult struct {
 type SessionExecutor struct {
 	cfg RunConfig
 	ctx context.Context
+	// cardIDPrefix prefixes every card block this executor creates. It is
+	// derived once per message id so buildResult and Finalize agree; when no
+	// id exists (bare tests) a uuid keeps two executors from colliding.
+	cardIDPrefix string
 
 	// mu guards the accumulated state below. It is normally owned by the single
 	// event-loop goroutine (handleNonTerminalEvent/buildResult/Finalize all run
@@ -437,6 +443,7 @@ func NewSessionExecutor(ctx context.Context, cfg RunConfig) *SessionExecutor {
 	if e.cfg.StreamingMessageID <= 0 && store.DBReady() {
 		e.cfg.StreamingMessageID = GetStreamingMessageID(e.cfg.effectiveTimelineSessionID())
 	}
+	e.refreshCardIDPrefix()
 	// Register so graceful shutdown can flush this stream's accumulated blocks.
 	// Removed by unregisterActiveStream once the executor has finished.
 	activeStreams.Store(cfg.SessionID, e)
@@ -1067,6 +1074,16 @@ func warningFromTerminalError(event ai.StreamEvent) ai.StreamEvent {
 	return warn
 }
 
+// refreshCardIDPrefix keeps card ids stable within one message and distinct
+// across messages. Called at construction and after a steer split.
+func (e *SessionExecutor) refreshCardIDPrefix() {
+	if e.cfg.StreamingMessageID > 0 {
+		e.cardIDPrefix = fmt.Sprintf("card-%d", e.cfg.StreamingMessageID)
+		return
+	}
+	e.cardIDPrefix = "card-" + uuid.New().String()
+}
+
 // postProcessBlocks applies finalize post-processing on blocks:
 // clawbench-ask-question conversion, rejected-tool removal, thinking-block merging,
 // terminal thinking completion, and terminal tool completion.
@@ -1083,7 +1100,7 @@ func (e *SessionExecutor) postProcessBlocks(blocks []model.ContentBlock, allowCa
 	// Declared card tags become card blocks. A cancelled turn produced no
 	// usable answer, so its tags must not become cards the user can act on.
 	if allowCards {
-		blocks = ai.ConvertCardBlocks(blocks, fmt.Sprintf("card-%d", e.cfg.StreamingMessageID))
+		blocks = ai.ConvertCardBlocks(blocks, e.cardIDPrefix)
 		blocks = e.enrichCardSummaries(blocks)
 	}
 
@@ -1675,6 +1692,7 @@ func (e *SessionExecutor) splitAtSteerBoundaryLocked(queueID string) bool {
 // Caller holds e.mu.
 func (e *SessionExecutor) resetForSplitLocked(newMessageID int64) {
 	e.cfg.StreamingMessageID = newMessageID
+	e.refreshCardIDPrefix()
 	e.blocks = nil
 	e.responseMetadata = nil
 	e.lastWrittenContent = ""

@@ -1,9 +1,11 @@
 <template>
   <div ref="hostRef">
     <template v-if="!dismissed">
-    <!-- No installed app declares this tag: show the text stored with the block.
-         This is the "app deleted / never installed" path. -->
-    <div v-if="specsReady && !spec" class="card-host-plain">{{ fallbackText }}</div>
+    <!-- A read-only host (share page) has no session to record actions
+         against and no authenticated endpoint to read data from: show the
+         stored text instead of a card that cannot work. -->
+    <div v-if="readOnly" class="card-host-plain">{{ fallbackText }}</div>
+    <div v-else-if="specsReady && !spec" class="card-host-plain">{{ fallbackText }}</div>
 
     <div v-else class="tool-detail chat-inline-card card-host" data-category="card">
     <div
@@ -19,6 +21,7 @@
       <span class="tool-name">{{ title }}</span>
       <span v-if="summary" class="tool-summary">{{ summary }}</span>
       <button
+        v-if="!readOnly"
         type="button"
         class="card-host-dismiss"
         :title="t('chat.cards.dismiss')"
@@ -74,6 +77,7 @@ interface CardBlock {
 const props = defineProps<{
   block: CardBlock
   sessionId?: string
+  readOnly?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -155,7 +159,7 @@ function buildContext(): CardContext {
 }
 
 async function act(verb: string, payload?: Record<string, unknown>): Promise<void> {
-  if (!props.sessionId || !cardId.value) return
+  if (props.readOnly || !props.sessionId || !cardId.value) return
   const resp = await fetch('/api/cards/act', {
     method: 'POST',
     credentials: 'same-origin',
@@ -257,6 +261,7 @@ function unmountModule(): void {
 }
 
 function toggle(): void {
+  if (props.readOnly) return
   open.value = !open.value
   if (!open.value) {
     unmountModule()
@@ -279,9 +284,22 @@ function onThemeChange(ev: Event): void {
 // must mount once the declaration shows up, or it would sit on "loading"
 // forever.
 watch(spec, (s) => {
-  if (s && open.value && !mounted.value && !failed.value) {
+  if (!s) {
+    unmountModule()
+    return
+  }
+  if (open.value && !mounted.value && !failed.value) {
     void nextTick(() => void mountModule())
   }
+})
+
+// Switching sessions without remounting this component must not keep the
+// previous session's dismissed state.
+watch(() => props.sessionId, (sessionId) => {
+  if (!sessionId || props.readOnly) return
+  void loadCardDecisions(sessionId).then((decisions) => {
+    dismissed.value = decisions[cardId.value]?.phase === 'dismissed'
+  })
 })
 
 // A newly installed or edited card app invalidates the declarations. Reload
@@ -308,7 +326,7 @@ watch(locale, () => {
 
 onMounted(() => {
   window.addEventListener('clawbench-theme-change', onThemeChange)
-  if (props.sessionId && cardId.value) {
+  if (!props.readOnly && props.sessionId && cardId.value) {
     void loadCardDecisions(props.sessionId).then((decisions) => {
       if (decisions[cardId.value]?.phase === 'dismissed') dismissed.value = true
     })
