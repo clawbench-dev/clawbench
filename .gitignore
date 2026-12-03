@@ -44,8 +44,8 @@ vite.log
 internal/frontend/dist/
 !internal/frontend/dist/.gitkeep
 web/coverage/
-web/package.json
-web/package-lock.json
+# web/package.json 与 package-lock.json 是依赖清单而非产物，必须入库：
+# ci.yml 的 setup-node 缓存钉在 web/package-lock.json 上，勿再加 ignore。
 web/src/assets/material-icons/
 web/sw-template.js
 
