@@ -750,7 +750,11 @@ type configAISummary struct {
 	// ProviderID is the providers row that supplies the endpoint, key and wire
 	// format. nil = the shared summary model is unconfigured.
 	ProviderID *int64 `json:"provider_id,omitempty"`
-	Model      string `json:"model"`
+	// Model is the model that will actually be requested, not the raw stored
+	// value: with a provider bound and no explicit choice it resolves to the
+	// provider's default. The settings row shows this, so an empty label would
+	// claim the summarizer has no model when it does (issue #786).
+	Model string `json:"model"`
 }
 
 // configMeeting exposes the meeting-minutes defaults and output limit. It has
@@ -1734,7 +1738,7 @@ func serveConfigGet(w http.ResponseWriter, _ *http.Request) {
 		},
 		AISummary: configAISummary{
 			ProviderID: cfg.AISummary.ProviderID,
-			Model:      cfg.AISummary.Model,
+			Model:      cfg.AISummary.SummaryModel(),
 		},
 		Meeting: configMeeting{
 			AttendeeName:     cfg.Meeting.AttendeeName,
