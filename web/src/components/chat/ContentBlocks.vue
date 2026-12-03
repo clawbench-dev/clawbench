@@ -307,7 +307,7 @@
         </div>
       </div>
       <!-- Card block: a tag the model wrote, rendered by the app that declared it. -->
-      <CardHost v-else-if="block.type === 'card'" :block="block" @task-card-click="$emit('task-card-click', $event)" />
+      <CardHost v-else-if="block.type === 'card'" :block="block" :session-id="sessionId" @task-card-click="$emit('task-card-click', $event)" />
       <!-- Tool use block -->
       <template v-else-if="block.type === 'tool_use'">
         <!-- Ask card absorbed into the merged card rendered at the anchor block -->

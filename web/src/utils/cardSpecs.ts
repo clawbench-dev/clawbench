@@ -1,3 +1,4 @@
+import { ref } from 'vue'
 import { apiGet } from '@/utils/api'
 import { appLog } from '@/utils/appLog'
 
@@ -15,11 +16,22 @@ export interface CardSpec {
   fallback?: string
   dataSource?: string
   entry?: string
+  version?: string
   attributes?: Array<{ name: string; required?: boolean; type?: string }>
 }
 
 let cache: Record<string, CardSpec> | null = null
 let inflight: Promise<Record<string, CardSpec>> | null = null
+
+/** Bumps when the installed cards change; components watch it to reload. */
+export const cardSpecsEpoch = ref(0)
+
+/** Drop the cache; the next render loads the current declarations. */
+export function invalidateCardSpecs(): void {
+  cache = null
+  inflight = null
+  cardSpecsEpoch.value++
+}
 
 /** Load (once) and index the installed card declarations. */
 export function loadCardSpecs(): Promise<Record<string, CardSpec>> {
@@ -66,4 +78,5 @@ export function cardSpecsLoaded(): boolean {
 export function resetCardSpecsForTest(): void {
   cache = null
   inflight = null
+  cardSpecsEpoch.value = 0
 }

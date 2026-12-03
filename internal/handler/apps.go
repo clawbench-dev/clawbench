@@ -81,6 +81,9 @@ type appEntry struct {
 	// Icon 是应用自定义图标的 data URL；没配就是空串，前端退回默认图标。
 	Icon   string `json:"icon,omitempty"`
 	Broken string `json:"broken,omitempty"`
+	// Hidden marks a card-only app: it belongs to the chat, not the dock. It is
+	// still listed here so the management panel can show and delete it.
+	Hidden bool `json:"hidden,omitempty"`
 }
 
 // ServeAppsList 列出全部应用（可用 + 坏的）。
@@ -103,10 +106,6 @@ func ServeAppsList(w http.ResponseWriter, r *http.Request) {
 	list := appHost.Registry.List()
 	entries := make([]appEntry, 0, len(list))
 	for _, m := range list {
-		// Card-only apps are not pages: they belong to the chat, not to the dock.
-		if m.Hidden {
-			continue
-		}
 		entries = append(entries, appEntry{
 			ID:           m.ID,
 			Name:         m.Name,
@@ -115,6 +114,7 @@ func ServeAppsList(w http.ResponseWriter, r *http.Request) {
 			Runtime:      appHost.Supervisor.Runtime(m.ID),
 			Capabilities: m.Capabilities,
 			Icon:         appHost.Registry.IconDataURL(m.ID),
+			Hidden:       m.Hidden,
 		})
 	}
 

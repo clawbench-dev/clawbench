@@ -118,7 +118,8 @@ const busy = ref('')
 
 function metaFor(app: HostApp): string {
   if (app.broken) return app.id
-  const kind = app.kind === 'hosted' ? t('hostApps.kindHosted') : t('hostApps.kindFrontend')
+  const base = app.kind === 'hosted' ? t('hostApps.kindHosted') : t('hostApps.kindFrontend')
+  const kind = app.hidden ? `${base} · ${t('hostApps.kindCard')}` : base
   if (app.kind === 'frontend') return kind
   switch (app.runtime.state) {
     case 'running': return `${kind} · ${t('hostApps.stateRunning')}`

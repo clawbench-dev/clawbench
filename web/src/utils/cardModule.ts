@@ -29,6 +29,10 @@ export interface CardContext {
     open: (target: { tab: string; id?: string | number }) => void
     isVisible: () => boolean
     onVisible: (fn: (visible: boolean) => void) => () => void
+    /** Record a user action on this card (currently "dismiss"). */
+    act: (verb: string, payload?: Record<string, unknown>) => Promise<void>
+    /** Observe theme changes; called immediately with the current theme. */
+    onTheme: (fn: (theme: 'dark' | 'light') => void) => () => void
   }
 }
 

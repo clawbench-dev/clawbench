@@ -1,6 +1,7 @@
 package ai
 
 import (
+	"fmt"
 	"log/slog"
 	"strings"
 
@@ -213,10 +214,15 @@ func ConvertAskQuestionBlocks(blocks []model.ContentBlock) []model.ContentBlock 
 // An unparseable tag is left verbatim in the text: its raw markup is the only
 // copy of what the model meant, and silently deleting it is the failure mode
 // this project already paid for once.
-func ConvertCardBlocks(blocks []model.ContentBlock) []model.ContentBlock {
+func ConvertCardBlocks(blocks []model.ContentBlock, idPrefix string) []model.ContentBlock {
 	if len(cardkit.All()) == 0 {
 		return blocks
 	}
+	prefix := idPrefix
+	if prefix == "" {
+		prefix = "card-" + uuid.New().String()
+	}
+	cardSeq := 0
 
 	// Copy before mutating: callers keep the original slice (the streaming
 	// accumulator) and must not see tags disappear from under them.
@@ -224,7 +230,9 @@ func ConvertCardBlocks(blocks []model.ContentBlock) []model.ContentBlock {
 	changed := false
 
 	for _, b := range blocks {
-		if b.Type != "text" || !strings.Contains(b.Text, "<") {
+		// Content produced by a sub-agent is not the main answer: a tag there
+		// must not create a card the user never asked for.
+		if b.Type != "text" || b.ParentToolCallID != "" || !strings.Contains(b.Text, "<") {
 			out = append(out, b)
 			continue
 		}
@@ -244,8 +252,10 @@ func ConvertCardBlocks(blocks []model.ContentBlock) []model.ContentBlock {
 				continue
 			}
 			m := seg.Match
+			cardSeq++
 			out = append(out, model.ContentBlock{
 				Type:  "card",
+				ID:    fmt.Sprintf("%s-%d", prefix, cardSeq),
 				Name:  m.Tag,
 				Input: m.Attrs,
 				Text:  m.Text,

@@ -58,6 +58,9 @@ type Spec struct {
 	Entry string `json:"entry,omitempty"`
 	// DataSource names the server-side reader for id-only cards.
 	DataSource string `json:"dataSource,omitempty"`
+	// Version changes when the module file changes, so the browser can bust its
+	// module cache instead of running yesterday's code.
+	Version string `json:"version,omitempty"`
 
 	// Prompt is the instruction fragment injected into the agent prompt.
 	// It is server-side only and never sent to the browser.

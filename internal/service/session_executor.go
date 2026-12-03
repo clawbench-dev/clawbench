@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"sync"
 	"time"
@@ -1078,10 +1079,13 @@ func warningFromTerminalError(event ai.StreamEvent) ai.StreamEvent {
 // and CloseUnfinishedTools correct here: nothing can still be running once the
 // turn is over. Neither is applied on the streaming flush path, where done=false
 // is a real, current fact.
-func (e *SessionExecutor) postProcessBlocks(blocks []model.ContentBlock) []model.ContentBlock {
-	// Declared card tags become card blocks. Runs in every mode: a scheduled
-	// task created from a group chat must render the same card.
-	blocks = ai.ConvertCardBlocks(blocks)
+func (e *SessionExecutor) postProcessBlocks(blocks []model.ContentBlock, allowCards bool) []model.ContentBlock {
+	// Declared card tags become card blocks. A cancelled turn produced no
+	// usable answer, so its tags must not become cards the user can act on.
+	if allowCards {
+		blocks = ai.ConvertCardBlocks(blocks, fmt.Sprintf("card-%d", e.cfg.StreamingMessageID))
+		blocks = e.enrichCardSummaries(blocks)
+	}
 
 	// Ask-question detection (interactive mode only)
 	if e.cfg.Mode == ModeInteractive {
@@ -1103,6 +1107,29 @@ func (e *SessionExecutor) postProcessBlocks(blocks []model.ContentBlock) []model
 	// the detail drawer (which reads chat_tool_calls) disagree forever.
 	ai.CloseUnfinishedTools(blocks)
 
+	return blocks
+}
+
+// enrichCardSummaries puts a human-readable title on a card so the collapsed
+// strip can show "Nightly build" instead of the fallback sentence. It reads the
+// task once, at finalize; the card module reads the full record only when the
+// user opens it.
+func (e *SessionExecutor) enrichCardSummaries(blocks []model.ContentBlock) []model.ContentBlock {
+	for i := range blocks {
+		b := &blocks[i]
+		if b.Type != "card" || b.Name != "scheduled-task" {
+			continue
+		}
+		id, ok := b.Input["id"].(int64)
+		if !ok {
+			continue
+		}
+		task, err := GetTaskByID(id)
+		if err != nil || task == nil {
+			continue
+		}
+		b.Summary = task.Name
+	}
 	return blocks
 }
 
@@ -1150,7 +1177,7 @@ func (e *SessionExecutor) buildResult(receivedTerminal bool, wallStart time.Time
 	wallMs := int(time.Since(wallStart).Milliseconds())
 
 	// Apply finalize post-processing on blocks
-	blocks := e.postProcessBlocks(e.blocks)
+	blocks := e.postProcessBlocks(e.blocks, true)
 
 	// Inject WallMs into metadata
 	if e.responseMetadata == nil {
@@ -1670,7 +1697,7 @@ func (e *SessionExecutor) resetForSplitLocked(newMessageID int64) {
 // a normal finalize, so the completed half is indistinguishable from any other
 // finalized assistant message. Caller holds e.mu.
 func (e *SessionExecutor) buildSplitContentLocked() string {
-	blocks := e.postProcessBlocks(e.blocks)
+	blocks := e.postProcessBlocks(e.blocks, true)
 	// Mirror Finalize: ConvertAskQuestionBlocks creates ask-* tool blocks that
 	// the normal upsert path never saw, and CloseUnfinishedTools closed the tools
 	// this half will never see a result for — persist the whole set against the
@@ -2108,7 +2135,7 @@ func (e *SessionExecutor) Finalize(result RunResult, eventCh <-chan ai.StreamEve
 	// unconverted blocks and the frontend renders clawbench-ask-question as plain text
 	// instead of an interactive card.
 	donePost := ft.phase("post_process")
-	blocks = e.postProcessBlocks(blocks)
+	blocks = e.postProcessBlocks(blocks, result.CancelReason == "")
 
 	// Persist the terminal tool-call rows (see persistToolCalls): converted ask
 	// blocks, plus every tool the streaming flush wrote while it was still

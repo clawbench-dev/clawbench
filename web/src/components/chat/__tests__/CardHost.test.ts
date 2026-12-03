@@ -7,9 +7,11 @@ const state = vi.hoisted(() => ({
   spec: null as null | Record<string, unknown>,
   module: null as null | { mount: (el: HTMLElement, ctx: any) => void | (() => void) },
   loaded: [] as string[],
+  decisions: {} as Record<string, Record<string, unknown>>,
 }))
 
 vi.mock('@/utils/cardSpecs', () => ({
+  cardSpecsEpoch: { value: 0 },
   cardSpecsLoaded: () => true,
   loadCardSpecs: () => Promise.resolve({}),
   getCardSpec: () => state.spec,
@@ -20,6 +22,11 @@ vi.mock('@/utils/cardModule', () => ({
     state.loaded.push(url)
     return state.module ? Promise.resolve(state.module) : Promise.reject(new Error('no module'))
   },
+}))
+
+vi.mock('@/utils/cardDecisions', () => ({
+  loadCardDecisions: () => Promise.resolve(state.decisions),
+  invalidateCardDecisions: vi.fn(),
 }))
 
 vi.mock('@/composables/useUiScale', () => ({
@@ -41,11 +48,13 @@ function mountCard(block: Record<string, unknown> = {}) {
     props: {
       block: {
         type: 'card',
+        id: 'card-1',
         name: 'scheduled-task',
         input: { id: 42 },
         text: 'Task #42 created',
         ...block,
       },
+      sessionId: 's1',
     },
     global: {
       plugins: [i18n],
@@ -59,6 +68,7 @@ describe('CardHost', () => {
     state.spec = { tag: 'scheduled-task', app: 'task-card', title: 'Scheduled task', entry: 'card.js' }
     state.module = { mount: vi.fn(() => vi.fn()) }
     state.loaded = []
+    state.decisions = {}
   })
 
   afterEach(() => {
@@ -112,6 +122,28 @@ describe('CardHost', () => {
     await nextTick()
     await nextTick()
     expect(wrapper.find('.card-host-state').text()).toBe('Task #42 created')
+  })
+
+  it('hides a card the server already recorded as dismissed', async () => {
+    state.decisions = { 'card-1': { cardId: 'card-1', action: 'scheduled-task', phase: 'dismissed' } }
+    const wrapper = mountCard()
+    await nextTick()
+    await nextTick()
+    expect(wrapper.find('.chat-card-strip').exists()).toBe(false)
+  })
+
+  it('records a dismissal and hides the card', async () => {
+    const fetchMock = vi.fn().mockResolvedValue({ ok: true, status: 200 })
+    vi.stubGlobal('fetch', fetchMock)
+    const wrapper = mountCard()
+    await wrapper.find('.card-host-dismiss').trigger('click')
+    await nextTick()
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      '/api/cards/act',
+      expect.objectContaining({ method: 'POST', credentials: 'same-origin' }),
+    )
+    expect(wrapper.find('.chat-card-strip').exists()).toBe(false)
   })
 
   it('turns the host open action into task-card-click', async () => {

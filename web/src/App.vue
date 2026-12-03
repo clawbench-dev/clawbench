@@ -1364,7 +1364,9 @@ const { apps: hostApps, broken: brokenHostApps } = useHostApps()
  * 坏的也要出现——用户装了一个应用、它坏了，如果它从栏里静静消失，他只会以为
  * "没装上"，而真正该看到的是"装上了但坏了"。点进去会显示原因。
  */
-const hostAppEntries = computed<HostApp[]>(() => [...hostApps.value, ...brokenHostApps.value])
+const hostAppEntries = computed<HostApp[]>(() =>
+  [...hostApps.value, ...brokenHostApps.value].filter((a) => !a.hidden),
+)
 
 /**
  * 真正要出现在左栏的应用：再按"用户把它收起来了"过滤一次。

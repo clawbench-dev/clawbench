@@ -1,5 +1,6 @@
 <template>
   <div ref="hostRef">
+    <template v-if="!dismissed">
     <!-- No installed app declares this tag: show the text stored with the block.
          This is the "app deleted / never installed" path. -->
     <div v-if="specsReady && !spec" class="card-host-plain">{{ fallbackText }}</div>
@@ -17,6 +18,15 @@
       <Box :size="12" class="tool-icon" />
       <span class="tool-name">{{ title }}</span>
       <span v-if="summary" class="tool-summary">{{ summary }}</span>
+      <button
+        type="button"
+        class="card-host-dismiss"
+        :title="t('chat.cards.dismiss')"
+        :aria-label="t('chat.cards.dismiss')"
+        @click.stop="dismiss"
+      >
+        <X :size="12" />
+      </button>
       <ChevronUp v-if="open" :size="12" class="card-host-chevron" />
       <ChevronDown v-else :size="12" class="card-host-chevron" />
     </div>
@@ -27,6 +37,7 @@
       <div ref="containerRef" class="card-host-mount"></div>
       </div>
     </div>
+    </template>
   </div>
 </template>
 
@@ -44,21 +55,25 @@
  */
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { Box, ChevronDown, ChevronUp } from 'lucide-vue-next'
+import { Box, ChevronDown, ChevronUp, X } from 'lucide-vue-next'
 import { useUiScale } from '@/composables/useUiScale'
 import { isDarkTheme } from '@/utils/themeMeta'
-import { cardSpecsLoaded, getCardSpec, loadCardSpecs } from '@/utils/cardSpecs'
+import { cardSpecsEpoch, cardSpecsLoaded, getCardSpec, loadCardSpecs } from '@/utils/cardSpecs'
+import { invalidateCardDecisions, loadCardDecisions } from '@/utils/cardDecisions'
 import { loadCardModule, type CardContext, type CardModule } from '@/utils/cardModule'
 
 interface CardBlock {
+  id?: string
   name?: string
   input?: Record<string, unknown>
   text?: string
+  summary?: string
   [key: string]: unknown
 }
 
 const props = defineProps<{
   block: CardBlock
+  sessionId?: string
 }>()
 
 const emit = defineEmits<{
@@ -73,6 +88,7 @@ const specsReady = ref(cardSpecsLoaded())
 const specsVersion = ref(0)
 const failed = ref(false)
 const mounted = ref(false)
+const dismissed = ref(false)
 const hostRef = ref<HTMLElement | null>(null)
 const containerRef = ref<HTMLElement | null>(null)
 
@@ -80,14 +96,17 @@ let cleanup: (() => void) | void
 let observer: IntersectionObserver | null = null
 let visible = true
 let visibleListeners: Array<(v: boolean) => void> = []
+let themeListeners: Array<(theme: 'dark' | 'light') => void> = []
 let mountToken = 0
 
 const action = computed(() => String(props.block.name || ''))
 const spec = computed(() => {
   void specsVersion.value
+  void cardSpecsEpoch.value
   return getCardSpec(action.value)
 })
-const title = computed(() => spec.value?.title || action.value)
+const title = computed(() => String(props.block.summary || '') || spec.value?.title || action.value)
+const cardId = computed(() => String(props.block.id || ''))
 const fallbackText = computed(() => String(props.block.text || action.value))
 const summary = computed(() => (open.value ? '' : fallbackText.value))
 
@@ -123,7 +142,46 @@ function buildContext(): CardContext {
           visibleListeners = visibleListeners.filter((x) => x !== fn)
         }
       },
+      act: act,
+      onTheme: (fn) => {
+        themeListeners.push(fn)
+        fn(themeBase.value)
+        return () => {
+          themeListeners = themeListeners.filter((x) => x !== fn)
+        }
+      },
     },
+  }
+}
+
+async function act(verb: string, payload?: Record<string, unknown>): Promise<void> {
+  if (!props.sessionId || !cardId.value) return
+  const resp = await fetch('/api/cards/act', {
+    method: 'POST',
+    credentials: 'same-origin',
+    headers: { 'Content-Type': 'application/json', 'X-Locale': locale.value },
+    body: JSON.stringify({
+      sessionId: props.sessionId,
+      cardId: cardId.value,
+      action: action.value,
+      title: title.value,
+      verb,
+      payload: payload || {},
+    }),
+  })
+  if (!resp.ok) throw new Error(`HTTP ${resp.status}`)
+  invalidateCardDecisions(props.sessionId)
+}
+
+async function dismiss(): Promise<void> {
+  if (dismissed.value) return
+  dismissed.value = true
+  unmountModule()
+  try {
+    await act('dismiss')
+  } catch {
+    // The card stays hidden for this view; the next reload shows it again if
+    // the server never recorded the decision.
   }
 }
 
@@ -165,8 +223,9 @@ async function mountModule(): Promise<void> {
   mounted.value = false
   el.textContent = ''
   try {
+    const version = s.version ? `?v=${encodeURIComponent(s.version)}` : ''
     const mod: CardModule = await loadCardModule(
-      `/api/apps/${encodeURIComponent(s.app)}/ui/${s.entry || 'card.js'}`,
+      `/api/apps/${encodeURIComponent(s.app)}/ui/${s.entry || 'card.js'}${version}`,
     )
     if (token !== mountToken || !open.value) return
     if (typeof mod.mount !== 'function') throw new Error('card module has no mount()')
@@ -213,6 +272,7 @@ function onThemeChange(ev: Event): void {
   themeId.value = typeof detail === 'string' && detail
     ? detail
     : document.documentElement.dataset.theme || 'light'
+  for (const fn of themeListeners) fn(themeBase.value)
 }
 
 // The spec list is fetched asynchronously. A card opened before it arrives
@@ -222,6 +282,19 @@ watch(spec, (s) => {
   if (s && open.value && !mounted.value && !failed.value) {
     void nextTick(() => void mountModule())
   }
+})
+
+// A newly installed or edited card app invalidates the declarations. Reload
+// them and re-mount an open card with the new module.
+watch(cardSpecsEpoch, () => {
+  void loadCardSpecs().then(() => {
+    specsReady.value = true
+    specsVersion.value++
+    if (open.value && spec.value) {
+      unmountModule()
+      void nextTick(() => void mountModule())
+    }
+  })
 })
 
 // Locale changes alter the module's copy; re-mounting is cheap and keeps the
@@ -235,6 +308,11 @@ watch(locale, () => {
 
 onMounted(() => {
   window.addEventListener('clawbench-theme-change', onThemeChange)
+  if (props.sessionId && cardId.value) {
+    void loadCardDecisions(props.sessionId).then((decisions) => {
+      if (decisions[cardId.value]?.phase === 'dismissed') dismissed.value = true
+    })
+  }
   if (!specsReady.value) {
     void loadCardSpecs().then(() => {
       specsReady.value = true
@@ -268,6 +346,26 @@ onBeforeUnmount(() => {
 .card-host-chevron {
   flex: none;
   opacity: 0.6;
+}
+
+.card-host-dismiss {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-secondary, inherit);
+  cursor: pointer;
+  opacity: 0.7;
+}
+
+.card-host-dismiss:hover {
+  background: var(--bg-tertiary, rgba(127, 127, 127, 0.12));
+  opacity: 1;
 }
 
 .card-host-body {

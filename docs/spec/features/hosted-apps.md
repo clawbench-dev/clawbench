@@ -248,6 +248,8 @@ export function mount(el, ctx) {
 | `host.readCard()` | 按 id 取卡片背后的数据（服务端校验项目） |
 | `host.open({tab, id})` | 请求宿主打开页签 |
 | `host.onVisible(fn)` | 卡片滚出/滚回屏幕时通知 |
+| `host.act(verb, payload)` | 记录一次用户动作（目前是 `dismiss`） |
+| `host.onTheme(fn)` | 主题变化时通知；注册时先回调一次 |
 
 模块可以返回清理函数；宿主在折叠、切换语言、卸载组件时调用它。
 
@@ -266,9 +268,35 @@ export function mount(el, ctx) {
 
 代价是一张坏卡可能拖慢整个页面（死循环、大量 DOM）。宿主对加载和挂载做了 try/catch，失败降级成文字；异步里抛出的错无法完全兜住，这是同页方案必须接受的。
 
+### 用户动作与回执
+
+卡片右上角的“忽略”走 `POST /api/cards/act`，按会话和卡片 id 记一条决定（同一张卡只保留最新一条）。刷新后 `GET /api/cards/decisions` 把已忽略的卡恢复成已忽略状态。
+
+下一次模型请求会带上一段回执，告诉模型用户做了什么：
+
+```
+[Card status updates from the user's actions]
+- scheduled-task "夜间构建": dismissed
+Use these receipts instead of the earlier card when describing progress.
+```
+
+回执发出后标记已投递，不会重复。斜杠命令不注入（命令必须保持在开头），决定留到下一轮。
+
+### 版本与刷新
+
+`/api/apps/_cards` 返回的 `version` 是模块文件的修改时间。前端把它拼到模块 URL 上，改了 `card.js` 不会继续跑旧代码。应用清单刷新时前端会丢弃卡片清单缓存并重新加载。
+
+### 管理入口
+
+卡片专用应用在清单里写 `hidden: true`：不出现在左栏，但在应用管理面板里仍然可见、可删除。
+
 ### 性能
 
 卡片默认折叠：一条历史消息里几十张卡，在用户点开之前**一个模块都不会加载**。这是这套方案能用的前提。
+
+### 旧消息
+
+新消息在落库时已经转成卡片块。旧消息里仍然留着原始 `<scheduled-task>` 标签，继续由旧的 `TaskChatCard` 渲染；不做历史数据迁移，避免为了外观去改已经定稿的对话。
 
 ### 明确不在范围内
 

@@ -1661,6 +1661,7 @@ export default {
       hint: '这次重试可能持续一分钟以上，不需要你操作',
     },
     cards: {
+      dismiss: '忽略',
       loading: '卡片加载中…',
     },
     contentBlocks: {
@@ -3564,6 +3565,7 @@ export default {
     opFailed: '操作失败：{error}',
     opFailedGeneric: '未知错误',
     kindHosted: '带后台',
+    kindCard: '卡片',
     kindFrontend: '只有页面',
     stateRunning: '运行中',
     stateStarting: '正在启动',

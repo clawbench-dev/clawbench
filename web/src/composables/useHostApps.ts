@@ -1,6 +1,7 @@
 import { computed, ref } from 'vue'
 import { apiDelete, apiGet, apiPost } from '@/utils/api'
 import { appLog } from '@/utils/appLog'
+import { invalidateCardSpecs } from '@/utils/cardSpecs'
 
 const TAG = 'HostApps'
 
@@ -57,6 +58,8 @@ export interface HostApp {
   broken?: string
   /** 应用自定义图标（data URL）。没配就是空，界面退回默认图标。 */
   icon?: string
+  /** 卡片专用应用：只在聊天里出现，不进左栏。 */
+  hidden?: boolean
 }
 
 /** 读不起来的应用。它就是 `HostApp` 里 `broken` 有值的那些。 */
@@ -133,6 +136,9 @@ export function loadHostApps(): Promise<void> {
       broken.value = all.filter((a): a is BrokenHostApp => !!a.broken)
       lastError.value = null
       loaded.value = true
+      // Card declarations live in the same manifests; a newly installed or
+      // removed card app must be visible without a page reload.
+      invalidateCardSpecs()
     } catch (err) {
       lastError.value = err instanceof Error ? err.message : String(err)
       appLog.w(TAG, `load failed: ${lastError.value}`)

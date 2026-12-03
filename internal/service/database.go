@@ -958,6 +958,23 @@ func InitDB(runFromServer ...bool) error { //nolint:gocognit,gocyclo // multi-ta
 		CREATE INDEX IF NOT EXISTS idx_pending_expires ON pending_events(expires_at);
 		CREATE INDEX IF NOT EXISTS idx_pending_created ON pending_events(created_at);
 
+		-- Card decisions: the latest action a user took on one card. The next
+		-- model request carries every undelivered decision as a status notice,
+		-- then marks it delivered.
+		CREATE TABLE IF NOT EXISTS card_decisions (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			session_id TEXT NOT NULL,
+			card_id TEXT NOT NULL,
+			action TEXT NOT NULL,
+			title TEXT NOT NULL DEFAULT '',
+			phase TEXT NOT NULL,
+			data TEXT NOT NULL DEFAULT '',
+			created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+			notified_at DATETIME
+		);
+		CREATE UNIQUE INDEX IF NOT EXISTS idx_card_decision_card ON card_decisions(session_id, card_id);
+		CREATE INDEX IF NOT EXISTS idx_card_decision_pending ON card_decisions(session_id, notified_at);
+
 		-- DingTalk subscriber management (added 2026-07)
 		CREATE TABLE IF NOT EXISTS dingtalk_subscribers (
 			id              INTEGER PRIMARY KEY AUTOINCREMENT,
