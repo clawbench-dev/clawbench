@@ -106,6 +106,8 @@ export default {
     search: 'Search this table…',
     filterRow: 'Filter row',
     filterRowHint: 'Add a row of inputs under the header to filter several columns at once',
+    showTools: 'Show search and filter tools',
+    hideTools: 'Hide search and filter tools',
     columns: 'Columns',
     columnMenu: 'Filter this column / column actions',
     columnFilter: 'Filter',

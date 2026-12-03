@@ -105,6 +105,8 @@ export default {
     search: '搜索这张表…',
     filterRow: '筛选行',
     filterRowHint: '在表头下面加一行，每列一个输入框，可以同时筛多列',
+    showTools: '展开搜索和筛选工具',
+    hideTools: '收起搜索和筛选工具',
     columns: '列',
     columnMenu: '筛选这一列 / 列操作',
     columnFilter: '筛选',

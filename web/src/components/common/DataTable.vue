@@ -16,6 +16,20 @@
         <span class="dt-mode-label">{{ isData ? t('dataTable.data') : t('dataTable.normal') }}</span>
         <ChevronDown :size="9" class="dt-mode-caret" />
       </button>
+      <!-- 工具条开关：数据表默认收起，点一下展开，再点收起 -->
+      <button
+        v-if="isData"
+        class="dt-act dt-bar-toggle"
+        type="button"
+        :class="{ 'is-on': barOpen, 'has-active': !barOpen && activeToolCount > 0 }"
+        :title="barOpen ? t('dataTable.hideTools') : t('dataTable.showTools')"
+        :aria-label="barOpen ? t('dataTable.hideTools') : t('dataTable.showTools')"
+        :aria-expanded="barOpen"
+        @click="toggleBar"
+      >
+        <SlidersHorizontal :size="12" />
+        <span v-if="!barOpen && activeToolCount > 0" class="dt-badge">{{ activeToolCount }}</span>
+      </button>
       <span class="dt-head-spacer" />
       <div class="dt-actions">
         <button
@@ -52,8 +66,8 @@
       </div>
     </div>
 
-    <!-- 工具条：只有数据表才有 -->
-    <div v-if="isData" class="dt-bar">
+    <!-- 工具条：只有数据表才有，默认收起，由表头的按钮展开 -->
+    <div v-if="isData && barOpen" class="dt-bar">
       <div class="dt-search" :class="{ 'has-value': query }">
         <Search :size="13" class="dt-search-icon" />
         <input
@@ -364,6 +378,7 @@ import {
   ListFilter,
   Pin,
   Search,
+  SlidersHorizontal,
   Table,
   Table2,
   WrapText,
@@ -422,6 +437,8 @@ const toast = useToast()
 
 const mode = ref<'auto' | 'normal' | 'data'>(props.initialMode ?? 'auto')
 const query = ref('')
+/** 工具条（搜索 / 筛选行 / 列）默认收起，表头那个按钮负责展开。 */
+const barOpen = ref(false)
 const filterRowOpen = ref(false)
 const columnFilters = ref<string[]>([])
 const sort = ref<SortState | null>(null)
@@ -476,6 +493,7 @@ watch(
   () => {
     mode.value = props.initialMode ?? 'auto'
     query.value = ''
+    barOpen.value = false
     filterRowOpen.value = false
     columnFilters.value = props.headers.map(() => '')
     sort.value = null
@@ -512,6 +530,9 @@ const activeFilterCount = computed(() => {
   const values = [...valueFilters.value.values()].filter(set => set.size > 0).length
   return columns + values
 })
+
+/** 收起工具条时按钮上的角标：关键词也算，否则收起后看不出表还被筛着。 */
+const activeToolCount = computed(() => activeFilterCount.value + (query.value.trim() ? 1 : 0))
 
 /** 值筛选先按原值精确匹配，再交给共用的「关键词 + 每列关键词 + 排序」流程。 */
 const filteredRows = computed(() => {
@@ -738,6 +759,12 @@ function setMode(next: 'normal' | 'data'): void {
   mode.value = next
   closePop()
   emit('update:mode', next)
+}
+
+/** 收起工具条时顺手关掉筛选行：它挂在表格里，否则收起后没有开关能关它。 */
+function toggleBar(): void {
+  barOpen.value = !barOpen.value
+  if (!barOpen.value) filterRowOpen.value = false
 }
 
 function toggleColumn(col: number, visible: boolean): void {
@@ -1022,8 +1049,9 @@ onMounted(() => {
 
 function focusSearch(): void {
   // 普通表模式没有搜索框（那是数据表的能力）。文件查看器的搜索按钮 / Ctrl+F
-  // 是明确的搜索意图，切到数据表再聚焦，比静默无反应好。
+  // 是明确的搜索意图，切到数据表、展开工具条再聚焦，比静默无反应好。
   if (!isData.value) mode.value = 'data'
+  barOpen.value = true
   void nextTick(() => {
     searchRef.value?.focus()
     searchRef.value?.select()
@@ -1174,6 +1202,15 @@ defineExpose({ focusSearch, closeSearch })
 }
 
 .dt-act.is-on {
+  color: var(--accent-color);
+}
+
+/* 收起状态但关键词/筛选还生效：按钮点亮并挂角标，否则看不出表被筛过。 */
+.dt-bar-toggle {
+  gap: calc(2 * var(--dp));
+}
+
+.dt-bar-toggle.has-active {
   color: var(--accent-color);
 }
 
