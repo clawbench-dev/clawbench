@@ -40,10 +40,19 @@ const (
 // middle of a video (which would corrupt every frame after it).
 type liveRecordingSession struct {
 	fileName string
-	nextSeq  int
-	bytes    int64
-	started  time.Time
+	// path is the absolute file the chunks are appended to. Kept here so the
+	// finish step can close the container without resolving the meeting folder
+	// a second time (and so a meeting that was renamed mid-recording still
+	// seals the file it actually wrote).
+	path    string
+	nextSeq int
+	bytes   int64
+	started time.Time
 }
+
+// sealRecording is the container-closing step, a variable so tests can drive
+// the handler without a real MediaRecorder stream.
+var sealRecording = service.SealLiveNoteRecording
 
 var (
 	liveRecordingMu       sync.Mutex
@@ -52,17 +61,32 @@ var (
 
 func liveRecordingKey(token, id string) string { return token + "\x00" + id }
 
-// dropLiveNoteRecordingSessions forgets every recording of one meeting.
+// dropLiveNoteRecordingSessions closes and forgets every recording of one
+// meeting.
 //
 // Called when the meeting ends: the files are already complete (or were cut
 // short by the crash that ended the meeting), and a session left behind would
-// only make the next recording with the same id append to the old file.
+// only make the next recording with the same id append to the old file. The
+// container is closed here too, because a client that died without calling
+// /recording/finish never got the chance.
 func dropLiveNoteRecordingSessions(token string) {
+	var paths []string
 	liveRecordingMu.Lock()
-	defer liveRecordingMu.Unlock()
-	for key := range liveRecordingSessions {
+	for key, sess := range liveRecordingSessions {
 		if strings.HasPrefix(key, token+"\x00") {
+			if sess.path != "" {
+				paths = append(paths, sess.path)
+			}
 			delete(liveRecordingSessions, key)
+		}
+	}
+	liveRecordingMu.Unlock()
+
+	// Outside the lock: a long recording takes a moment to rewrite, and
+	// holding the table would block every other meeting's uploads.
+	for _, path := range paths {
+		if err := sealRecording(path); err != nil {
+			slog.Warn("live notes: seal recording failed", "path", path, "err", err)
 		}
 	}
 }
@@ -233,7 +257,7 @@ func appendLiveRecordingChunk(
 			return "", 0, 0, http.StatusConflict, createErr
 		}
 		_ = file.Close()
-		sess = &liveRecordingSession{fileName: name, nextSeq: 0, started: time.Now()}
+		sess = &liveRecordingSession{fileName: name, path: path, nextSeq: 0, started: time.Now()}
 		liveRecordingSessions[key] = sess
 	}
 	if seq < sess.nextSeq {
@@ -310,6 +334,18 @@ func ServeLiveShareNoteRecordingFinish(w http.ResponseWriter, r *http.Request) {
 	if sess == nil {
 		httpx.WriteJSON(w, http.StatusOK, map[string]any{"fileName": "", "bytes": 0})
 		return
+	}
+	// The bytes are complete, but MediaRecorder never writes a Duration or a
+	// seek index. Close the container before answering so the file the client
+	// is told about is the one a player can actually scrub.
+	if sess.path != "" {
+		if err := sealRecording(sess.path); err != nil {
+			// A failed rewrite leaves a playable file without a length; it must
+			// not cost the client its saved path.
+			slog.Warn("live notes: seal recording failed", "path", sess.path, "err", err)
+		} else if info, err := os.Stat(sess.path); err == nil {
+			sess.bytes = info.Size()
+		}
 	}
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"fileName": sess.fileName, "bytes": sess.bytes})
 }

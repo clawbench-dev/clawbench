@@ -5979,9 +5979,13 @@ paths:
       tags: [LiveShare]
       summary: 结束一段屏幕录制
       description: |
-        关闭服务端为这段录制保留的会话并回报文件状态。**文件在最后一片写入时就
-        已完整**，这个调用只负责停止记忆会话、让前端拿到落盘路径；重复调用（或
-        会议已结束、会话已被清理）返回空 `fileName`，不报错。
+        关闭服务端为这段录制保留的会话，并把文件封口后回报状态。
+
+        `MediaRecorder` 写的是直播流：Segment 没有长度、没有 Duration、也没有
+        Cues 索引，播放器因此不知道总时长、进度条拖不动。这个调用会在关闭会话
+        前把文件重封装成闭合的 WebM（只改容器框架，不转码）。封口失败时原文件
+        保留、仍可播放，响应照常成功。重复调用（或会议已结束、会话已被清理）
+        返回空 `fileName`，不报错。
       operationId: liveShareNoteRecordingFinish
       requestBody:
         required: true
