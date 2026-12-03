@@ -296,7 +296,7 @@ Use these receipts instead of the earlier card when describing progress.
 
 ### 旧消息
 
-新消息在落库时已经转成卡片块。旧消息里仍然留着原始 `<scheduled-task>` 标签，继续由旧的 `TaskChatCard` 渲染；不做历史数据迁移，避免为了外观去改已经定稿的对话。
+新消息在落库时已经转成卡片块。旧消息在**读取时**把原始 `<scheduled-task>` 标签转成卡片块（只读转换，不改库），所以老对话也走同一个卡片宿主；旧组件只作为分享、任务执行详情等其他历史路径的兜底。
 
 ### 明确不在范围内
 
