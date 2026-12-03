@@ -295,12 +295,10 @@
   async function inject() {
     try {
       const res = await window.clawbench.request('POST', 'api/chat/inject')
-      // The platform does not push the text into the chat box for a hosted app:
-      // the page hands it over itself (same message the SDK uses), so the text
-      // is visible in the input right away.
-      if (res && res.text) {
-        window.parent.postMessage({ __clawbenchHostApp: 'injectChat', text: res.text, files: [] }, '*')
-      }
+      // The platform returns the text but does not push it into the chat box
+      // for a hosted app; the page hands it over through the SDK so the user
+      // sees it in the input right away.
+      if (res && res.text) window.clawbench.injectChat(res.text)
       setHint('已放进聊天输入框。')
     } catch (err) {
       setHint(String(err && err.message ? err.message : err), true)
