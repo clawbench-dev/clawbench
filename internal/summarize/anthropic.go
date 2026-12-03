@@ -18,7 +18,7 @@ import (
 type AnthropicSummarizer struct {
 	BaseURL    string       // Resolved endpoint URL (base URL completed by BuildEndpointURL)
 	Key        string       // API key (sent as x-api-key header)
-	Model      string       // Model name (default: "claude-3-5-haiku-latest")
+	Model      string       // Model name (default: "claude-haiku-4-5")
 	HTTPClient *http.Client // Shared HTTP client with timeout
 	gs         summarizePipeline
 	// sessionID is resolved once so a multi-pass summary keeps one provider
@@ -29,10 +29,10 @@ type AnthropicSummarizer struct {
 // NewAnthropic creates an AnthropicSummarizer with the given configuration.
 // baseURL may be a bare host, a partial base (e.g. "https://api.anthropic.com/v1"),
 // or the full endpoint; BuildEndpointURL normalizes all of them. Empty model
-// defaults to "claude-3-5-haiku-latest".
+// defaults to "claude-haiku-4-5".
 func NewAnthropic(baseURL, key, model string) *AnthropicSummarizer {
 	if model == "" {
-		model = "claude-3-5-haiku-latest"
+		model = "claude-haiku-4-5"
 	}
 	s := &AnthropicSummarizer{
 		BaseURL: BuildEndpointURL(baseURL, AnthropicMessagesPath),

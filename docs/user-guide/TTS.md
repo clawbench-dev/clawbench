@@ -232,7 +232,7 @@ summarize:
   tts_backend: "api"
 
 ai_summary:
-  model: "claude-3-5-haiku-latest"
+  model: "claude-haiku-4-5"
   format: "anthropic"
   api:
     base_url: "https://api.anthropic.com/v1/messages"
