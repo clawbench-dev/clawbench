@@ -1432,6 +1432,11 @@ paths:
         （默认 `true`）、`minutes_max_tokens`（默认 `3000`，范围 `1000`–`8000`）。
         它**不含模型字段**：纪要复用 `ai_summary`，与其共享一次改动。
 
+        `ai_summary.model` 下发的是**实际会请求的模型**：绑定了 `provider_id` 却没有
+        显式选模型时，取该 provider 的默认模型（保证在其模型清单内），而不是空串；
+        只有旧写法（只配 `ai_summary.api.base_url`、不绑 provider）才回退到内置默认值。
+        设置页的摘要模型行按它显示。
+
         `mcp.servers` 是全局 MCP 服务列表，供所有走 ACP 的智能体使用（内置智能体
         是进程内实现，不接 MCP 客户端）。`env` / `headers` **明文返回**，与 `stt` / `rag` /
         `tts` 的 `api_key` 一致。
