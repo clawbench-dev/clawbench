@@ -352,7 +352,7 @@ type ScheduledMessage struct {
 // ContentBlock represents a typed block within an assistant message's content.
 // Stored as JSON in the chat_history.content column.
 type ContentBlock struct {
-	Type    string `json:"type"`               // "thinking", "tool_use", "text", "warning", "error"
+	Type    string `json:"type"`               // "thinking", "tool_use", "text", "card", "warning", "error"
 	Text    string `json:"text,omitempty"`     // thinking, text, or warning/error content
 	ThinkID string `json:"think_id,omitempty"` // thinking: stable ID for chat_thinking upsert (full text lives there; content keeps this slim marker)
 	// InProgress marks a thinking slim marker whose block is STILL STREAMING.
