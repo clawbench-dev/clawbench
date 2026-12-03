@@ -179,8 +179,10 @@ paths:
           description: 已记录
         "400":
           description: 参数不完整或动作不支持
+        "403":
+          description: 没有选项目
         "404":
-          description: 会话不属于当前项目
+          description: 会话或卡片不属于当前项目
 
   /api/cards/decisions:
     get:
@@ -198,7 +200,9 @@ paths:
         "200":
           description: 按 cardId 索引的决定
         "400":
-          description: 缺 session_id 或没有选项目
+          description: 缺 session_id
+        "403":
+          description: 没有选项目
         "404":
           description: 会话不属于当前项目
 

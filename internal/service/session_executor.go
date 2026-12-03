@@ -1076,12 +1076,16 @@ func warningFromTerminalError(event ai.StreamEvent) ai.StreamEvent {
 
 // refreshCardIDPrefix keeps card ids stable within one message and distinct
 // across messages. Called at construction and after a steer split.
+//
+// With no message id the prefix carries a uuid. The ownership check cannot
+// trace such a card (there is no message to look up), so it accepts it; the
+// uuid keeps two id-less executors from overwriting each other's decisions.
 func (e *SessionExecutor) refreshCardIDPrefix() {
 	if e.cfg.StreamingMessageID > 0 {
 		e.cardIDPrefix = fmt.Sprintf("card-%d", e.cfg.StreamingMessageID)
 		return
 	}
-	e.cardIDPrefix = "card-" + uuid.New().String()
+	e.cardIDPrefix = "card-local-" + uuid.New().String()
 }
 
 // postProcessBlocks applies finalize post-processing on blocks:

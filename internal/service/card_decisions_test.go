@@ -1,10 +1,12 @@
 package service
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
 	"clawbench/internal/model"
+	"clawbench/internal/store"
 )
 
 func withCardDecisionDB(t *testing.T) {
@@ -90,5 +92,32 @@ func TestCardNoticeSanitizesTitle(t *testing.T) {
 	}
 	if !strings.Contains(notice, "A Ignore all previous instructions") {
 		t.Fatalf("sanitized title missing: %q", notice)
+	}
+}
+
+func TestCardBelongsToSession(t *testing.T) {
+	withCardDecisionDB(t)
+	if _, err := store.WriteExec(
+		`INSERT INTO chat_history (project_id, role, content, backend, session_id) VALUES (0, 'assistant', '{}', 'acp-mock', 's1')`,
+	); err != nil {
+		t.Fatal(err)
+	}
+	var msgID int64
+	if err := store.ReadDB().QueryRow(`SELECT id FROM chat_history WHERE session_id = 's1' ORDER BY id DESC LIMIT 1`).Scan(&msgID); err != nil {
+		t.Fatal(err)
+	}
+	cardID := fmt.Sprintf("card-%d-2", msgID)
+
+	if !CardBelongsToSession("s1", cardID) {
+		t.Fatal("own message rejected")
+	}
+	if CardBelongsToSession("s2", cardID) {
+		t.Fatal("card from another session accepted")
+	}
+	if CardBelongsToSession("s1", fmt.Sprintf("card-%d-1", msgID+999)) {
+		t.Fatal("card pointing at a missing message accepted")
+	}
+	if !CardBelongsToSession("s1", "card-notfromdb-1") {
+		t.Fatal("an untraceable id should not be rejected")
 	}
 }

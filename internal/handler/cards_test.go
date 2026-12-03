@@ -15,7 +15,7 @@ func TestServeCardActValidation(t *testing.T) {
 	}{
 		{"missing ids", `{"verb":"dismiss"}`, http.StatusBadRequest},
 		{"unsupported verb", `{"sessionId":"s","cardId":"c","action":"a","verb":"approve"}`, http.StatusBadRequest},
-		{"no project", `{"sessionId":"s","cardId":"c","action":"a","verb":"dismiss"}`, http.StatusBadRequest},
+		{"no project", `{"sessionId":"s","cardId":"c","action":"a","verb":"dismiss"}`, http.StatusForbidden},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -39,7 +39,7 @@ func TestServeCardDecisionsValidation(t *testing.T) {
 
 	rec = httptest.NewRecorder()
 	ServeCardDecisions(rec, httptest.NewRequest(http.MethodGet, "/api/cards/decisions?session_id=s", http.NoBody))
-	if rec.Code != http.StatusBadRequest {
+	if rec.Code != http.StatusForbidden {
 		t.Fatalf("no project: status = %d", rec.Code)
 	}
 }

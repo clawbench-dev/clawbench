@@ -3,7 +3,6 @@ package handler
 import (
 	"net/http"
 
-	"clawbench/internal/middleware"
 	"clawbench/internal/service"
 )
 
@@ -37,9 +36,8 @@ func ServeCardAct(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{strReqError: "unsupported card verb"})
 		return
 	}
-	projectPath := middleware.GetProjectFromCookie(r)
-	if projectPath == "" {
-		writeJSON(w, http.StatusBadRequest, map[string]string{strReqError: errNoProjectSelected})
+	projectPath, ok := requireProject(w, r)
+	if !ok {
 		return
 	}
 	// A card belongs to a session, and a session belongs to a project. Without
@@ -72,9 +70,8 @@ func ServeCardDecisions(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{strReqError: "session_id is required"})
 		return
 	}
-	projectPath := middleware.GetProjectFromCookie(r)
-	if projectPath == "" {
-		writeJSON(w, http.StatusBadRequest, map[string]string{strReqError: errNoProjectSelected})
+	projectPath, ok := requireProject(w, r)
+	if !ok {
 		return
 	}
 	if p, ok := service.GetSessionProjectPathAny(sessionID); !ok || p != projectPath {

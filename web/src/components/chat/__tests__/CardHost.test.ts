@@ -168,7 +168,7 @@ describe('CardHost', () => {
     await nextTick()
 
     captured.host.open({ tab: 'tasks', id: 42 })
-    expect(wrapper.emitted('task-card-click')?.[0]).toEqual(['42'])
+    expect(wrapper.emitted('task-card-click')?.[0]).toEqual([42])
   })
 
   it('reads card data through the app invoke endpoint', async () => {

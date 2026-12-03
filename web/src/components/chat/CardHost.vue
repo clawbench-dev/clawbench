@@ -81,7 +81,7 @@ const props = defineProps<{
 }>()
 
 const emit = defineEmits<{
-  (e: 'task-card-click', id: string): void
+  (e: 'task-card-click', id: number): void
 }>()
 
 const { t, locale } = useI18n()
@@ -135,9 +135,11 @@ function buildContext(): CardContext {
     host: {
       readCard: readCard,
       open: (target) => {
-        if (target.tab === 'tasks' && target.id != null) {
-          emit('task-card-click', String(target.id))
-        }
+        if (target.tab !== 'tasks' || target.id == null) return
+        // The task UI keys its lookup by number; a string id silently misses
+        // and the detail page reports "task not found".
+        const id = typeof target.id === 'number' ? target.id : Number(target.id)
+        if (Number.isFinite(id)) emit('task-card-click', id)
       },
       isVisible: () => visible,
       onVisible: (fn) => {
