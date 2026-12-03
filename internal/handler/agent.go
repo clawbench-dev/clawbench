@@ -1959,11 +1959,17 @@ func refreshViaACPProbe(w http.ResponseWriter, r *http.Request, agent *model.Age
 // acpProbeTimeout bounds ONE automatic probe, i.e. the one the user did not ask
 // for.
 //
-// 30s, not the old 150s: this probe runs while the user is looking at a "syncing
-// models" overlay, so a two-and-a-half-minute worst case is the user staring at
-// nothing. Measured probes land between 1s and 12s, and a backend that has not
-// answered in half a minute is not going to: the ones that hang do so
-// indefinitely (doubao, qwen) rather than slowly.
+// 180s: an ACP adapter may be an `npx -y …@latest` download on its first run
+// (claude, codex, pi, zcode). A clean-cache install of the claude adapter
+// measured ~113s for 115 packages (~477 MB), so the old 30s budget killed the
+// probe before the adapter existed — and the next session repeated the same
+// cold start and killed it again, so it never got a chance to warm up. 180s
+// leaves room for session/new and the command settle window on top of the
+// download.
+//
+// The mask stays up while this runs, so this is a real user wait. The copy and
+// the spinner make that explicit; a shorter budget is worse than waiting,
+// because it guarantees the cold start never completes.
 //
 // There is deliberately NO per-RPC timeout on session/new, so this is the only
 // deadline on the handshake — a backend that accepts the connection and then
@@ -1971,18 +1977,17 @@ func refreshViaACPProbe(w http.ResponseWriter, r *http.Request, agent *model.Age
 // session/delete probe is the one exception, and it fires only afterwards, so a
 // timed-out automatic probe can occupy its in-flight slot slightly longer than
 // this constant.)
-const acpProbeTimeout = 30 * time.Second
+const acpProbeTimeout = 180 * time.Second
 
 // acpManualProbeTimeout bounds the probe behind the manual "refresh models"
 // button.
 //
 // Longer than the automatic one on purpose: the user asked for this and is
 // watching a spinner, so the cost of waiting is theirs to choose — while the cost
-// of giving up early is a refresh that WOULD have succeeded. Cold starts that
-// legitimately exceed 30s exist: the ACP adapter may be a `npx -y …@latest`
-// download on its first run, and session/new itself starts MCP servers plus
-// CodeBuddy's plugin load.
-const acpManualProbeTimeout = 150 * time.Second
+// of giving up early is a refresh that WOULD have succeeded. A cold `npx`
+// install alone measured ~113s here, and session/new still starts MCP servers
+// plus CodeBuddy's plugin load on top of that.
+const acpManualProbeTimeout = 240 * time.Second
 
 // resolveRefreshedModels turns a freshly discovered CLI list into the list the
 // refresh endpoint should report.

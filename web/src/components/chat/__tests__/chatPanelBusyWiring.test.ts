@@ -144,13 +144,22 @@ describe('chat panel model-init lock wiring', () => {
     expect(body, 'the lock must not be derived from the model list length').not.toMatch(/models\.length/)
   })
 
+  it('freezes the ring for users who prefer reduced motion', () => {
+    // Deliberate: the ring is the only sign the wait is alive, but a user who
+    // asked for reduced motion gets a still ring. The wait itself is still
+    // bounded by MODEL_INIT_MAX_WAIT_MS, so this cannot strand anyone.
+    expect(PANEL).toMatch(
+      /@media \(prefers-reduced-motion: reduce\) \{\s*\.model-init-card :deep\(\.li-spinner\) \{\s*animation: none;/,
+    )
+  })
+
   it('stops waiting on its own after the local budget', () => {
     // The mask has no exit of its own: it lifts only when an agents_updated
     // arrives, and that broadcast can be dropped (closed socket, reload racing
     // it). Without a local cap the user sits behind a mask that never clears.
     const cap = PANEL.split('\n').find(l => l.includes('const MODEL_INIT_MAX_WAIT_MS'))
     expect(cap, 'the wait must be bounded').toBeTruthy()
-    expect(cap!.trim()).toBe('const MODEL_INIT_MAX_WAIT_MS = 30_000')
+    expect(cap!.trim()).toBe('const MODEL_INIT_MAX_WAIT_MS = 180_000')
 
     // And the budget must actually gate the mask, not just be declared.
     const decl = PANEL.split('\n').find(l => l.includes('const modelInitPending = computed'))
@@ -218,6 +227,14 @@ describe('model-init failure reporting', () => {
     // A completed scan makes the "not signed in" verdict stale — the banner
     // must clear itself instead of telling the user to do what they just did.
     expect(PANEL).toMatch(/@success="onQRLoginSuccess"/)
+  })
+
+  it('keeps a failure up until the user closes it', () => {
+    // A sync failure needs an action (sign in, fix the binary). Auto-withdrawing
+    // it after a few seconds hid the only explanation the user gets.
+    expect(PANEL).not.toMatch(/MODEL_INIT_FAILURE_MS/)
+    expect(PANEL).not.toMatch(/setTimeout\(dismissModelInitFailure/)
+    expect(PANEL).toMatch(/@click="dismissModelInitFailure"/)
   })
 
   it('never blocks the composer for a failure', () => {

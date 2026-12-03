@@ -7,8 +7,8 @@
  *   - A reason is shown only once the attempt has SETTLED (not while pending),
  *     because a probe that fails in milliseconds may finish before the client
  *     ever observes `pending === true`.
- *   - A verdict the user dismissed (or that auto-withdrew) stays hidden for
- *     THAT attempt — not forever. Auth failures are deterministic, so a retry
+ *   - A verdict the user closed stays hidden for THAT attempt — not forever.
+ *     Auth failures are deterministic, so a retry
  *     that fails with the same message is exactly the case the notice exists
  *     for. The server's attempt counter is part of the key, which also covers
  *     the fast-failure case where the client never sees `pending` at all.

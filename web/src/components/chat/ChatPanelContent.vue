@@ -603,12 +603,13 @@ const currentAgent = computed(() => getAgent(identity.currentAgentId.value) || n
 /**
  * How long the mask may stay up before the UI stops waiting on its own.
  *
- * The server's AUTOMATIC probe budget is 30s, but that is not the true worst
- * case: after the deadline the probe still runs its closing session/delete step
- * under a further 10s bound, so an in-flight probe can outlive this timer. That
- * is why this is a fallback rather than a mirror — the mask may lift slightly
- * before the server has finished, and the probe then completes in the
- * background (its `agents_updated` still refreshes the record).
+ * The server's AUTOMATIC probe budget is 180s because a first run may be an
+ * `npx -y …@latest` download (measured ~113s for the claude adapter), but that
+ * is not the true worst case: after the deadline the probe still runs its
+ * closing session/delete step under a further 10s bound, so an in-flight probe
+ * can outlive this timer. That is why this is a fallback rather than a mirror —
+ * the mask may lift slightly before the server has finished, and the probe then
+ * completes in the background (its `agents_updated` still refreshes the record).
  *
  * It exists because the mask otherwise has NO exit of its own: it lifts only
  * when an `agents_updated` arrives, and that event can be dropped (a closed
@@ -618,7 +619,7 @@ const currentAgent = computed(() => getAgent(identity.currentAgentId.value) || n
  * On expiry the input opens and the probe keeps running in the background — a
  * late answer still fills the picker, it just no longer blocks the user.
  */
-const MODEL_INIT_MAX_WAIT_MS = 30_000
+const MODEL_INIT_MAX_WAIT_MS = 180_000
 
 /** Set once the local budget expires for this agent; cleared when it changes. */
 const modelInitTimedOut = ref(false)
@@ -671,27 +672,18 @@ onUnmounted(clearModelInitTimer)
 const modelInitFailure = ref('')
 /** Whether that failure is really "sign this agent in", so the title can say so. */
 const modelInitFailureNeedsLogin = computed(() => looksLikeAgentAuthError(modelInitFailure.value))
-let modelInitFailureTimer = null
-/** `<agent>|<reason>` the user (or the auto-withdraw timer) already dismissed. */
+/** `<agent>|<attempt>|<reason>` the user already closed. */
 const modelInitFailureDismissed = ref('')
-
-/** How long the failure stays up before it withdraws itself. */
-const MODEL_INIT_FAILURE_MS = 6000
 
 function currentModelInitFailureKey() {
   const aid = identity.currentAgentId.value
   return modelInitFailureKey(aid, agentModelSyncError(aid), agentModelSyncAttempt(aid))
 }
 
-function clearModelInitFailureTimer() {
-  if (modelInitFailureTimer !== null) {
-    clearTimeout(modelInitFailureTimer)
-    modelInitFailureTimer = null
-  }
-}
-
+// No timer: a sync failure is something the user has to act on (sign in, fix
+// the binary), so it stays until they close it. Auto-withdrawing it after a few
+// seconds is how the old version managed to hide the only explanation.
 function dismissModelInitFailure() {
-  clearModelInitFailureTimer()
   // Remember WHICH verdict was dismissed. Without this the derived watch below
   // would immediately re-show it, since "settled with an error" stays true.
   modelInitFailureDismissed.value = currentModelInitFailureKey()
@@ -730,11 +722,7 @@ watch(
       dismissedKey: modelInitFailureDismissed.value,
     })
     modelInitFailureDismissed.value = decision.dismissedKey
-    clearModelInitFailureTimer()
     modelInitFailure.value = decision.show
-    if (decision.show) {
-      modelInitFailureTimer = setTimeout(dismissModelInitFailure, MODEL_INIT_FAILURE_MS)
-    }
   },
   { immediate: true },
 )
@@ -743,8 +731,6 @@ watch(
 // agent id, and an agent with nothing to report clears the text. A separate
 // dismiss-on-switch handler would mark the NEW agent's failure as dismissed
 // before it could ever be shown.)
-
-onUnmounted(dismissModelInitFailure)
 
 /** What ChatInputBar binds: either reason locks the box. */
 const effectiveInputDisabled = computed(() => inputDisabled.value || modelInitPending.value)
@@ -3696,7 +3682,8 @@ defineExpose({
 
 /* An endless rotation is exactly what this preference exists to stop, and this
    state can stay up for a whole cold start. The shared ring has no reduced-motion
-   branch of its own, so freeze it here only. */
+   branch of its own, so freeze it here only. The wait is still bounded by
+   MODEL_INIT_MAX_WAIT_MS, so a frozen ring never strands the user. */
 @media (prefers-reduced-motion: reduce) {
   .model-init-card :deep(.li-spinner) {
     animation: none;
