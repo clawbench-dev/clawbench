@@ -717,23 +717,124 @@ func TestSendTerminalToSubscribers_ClientOnlineSuppresses(t *testing.T) {
 	}
 }
 
-// push_when_client_online=true lifts the socket gate: a connected workbench
-// tab must not stop the IM reply from reaching the subscriber.
-func TestSendTerminalToSubscribers_ClientOnlineSwitchOnSends(t *testing.T) {
+// push_when_client_online=true narrows the exception to the session explicitly
+// @-addressed from DingTalk: a session nobody @-mentioned stays silent while a
+// client is connected.
+func TestSendTerminalToSubscribers_ClientOnlineSwitchOnSuppressesUnaddressed(t *testing.T) {
 	var cap sentCapture
 	terminalTestSetup(t, &cap)
-	RegisterClientChecker(&mockClientChecker{hasConnected: true, viewingSession: "s4"})
+	RegisterClientChecker(&mockClientChecker{hasConnected: true, viewingSession: "s-other"})
 
 	origSwitch := model.ConfigInstance.PushWhenClientOnline
 	model.ConfigInstance.PushWhenClientOnline = true
 	defer func() { model.ConfigInstance.PushWhenClientOnline = origSwitch }()
 
+	origDB := db
+	defer func() { db = origDB }()
+	db = nil // no DingTalk chat ever @-addressed this session
+
 	subs := []common.SubscriberInfo{{UserID: "u1"}}
-	if !sendTerminalToChats("s4", nil, subs, "H", "### H\n\n正文", common.TurnCompleted, "\nhint") {
-		t.Fatal("switch on: terminal push must go out even with a client online")
+	if sendTerminalToChats("s-plain", nil, subs, "H", "### H\n\n正文", common.TurnCompleted, "\nhint") {
+		t.Error("switch on: an un-@-addressed session must stay silent")
+	}
+	if len(cap.snapshot()) != 0 {
+		t.Error("switch on: nothing should be sent for an un-@-addressed session")
+	}
+}
+
+// push_when_client_online=true still delivers the session explicitly
+// @-addressed from DingTalk while a client is connected.
+func TestSendTerminalToSubscribers_ClientOnlineSwitchOnSendsAddressed(t *testing.T) {
+	var cap sentCapture
+	terminalTestSetup(t, &cap)
+	RegisterClientChecker(&mockClientChecker{hasConnected: true, viewingSession: "s-other"})
+
+	origSwitch := model.ConfigInstance.PushWhenClientOnline
+	model.ConfigInstance.PushWhenClientOnline = true
+	defer func() { model.ConfigInstance.PushWhenClientOnline = origSwitch }()
+
+	origDB := db
+	defer func() { db = origDB }()
+	// mockDB treats its subscriber list as the explicit @ marker.
+	db = &mockDB{subscribers: []common.SubscriberInfo{{UserID: "u1"}}}
+
+	subs := []common.SubscriberInfo{{UserID: "u1"}}
+	if !sendTerminalToChats("s-sync", nil, subs, "H", "### H\n\n正文", common.TurnCompleted, "\nhint") {
+		t.Fatal("switch on: the @-addressed session must still push")
 	}
 	if len(cap.snapshot()) == 0 {
 		t.Error("switch on: the subscriber must actually receive the message")
+	}
+}
+
+// The ON position exempts only an explicit @. /bind and sticky targets address
+// messages without counting as an @, so they must not keep the session awake.
+func TestClientOnline_SwitchOnExemptsOnlyExplicitAt(t *testing.T) {
+	origChecker := clientChecker
+	t.Cleanup(func() { clientChecker = origChecker })
+	origSwitch := model.ConfigInstance.PushWhenClientOnline
+	t.Cleanup(func() { model.ConfigInstance.PushWhenClientOnline = origSwitch })
+	origDB := db
+	t.Cleanup(func() { db = origDB })
+
+	RegisterClientChecker(&mockClientChecker{hasConnected: true})
+	model.ConfigInstance.PushWhenClientOnline = true
+
+	// A user chat syncing the session (explicit @) is exempt.
+	db = &mockDB{subscribers: []common.SubscriberInfo{{UserID: "u1"}}}
+	if clientOnline("s-sync") {
+		t.Error("switch on: an @-addressed session must not be suppressed")
+	}
+
+	// No sync marker: the wide /bind and sticky relationships do not count.
+	db = &mockDB{}
+	if !clientOnline("s-bound-only") {
+		t.Error("switch on: a session without an explicit @ must stay silent")
+	}
+
+	// A group whose explicit @ named the session is exempt too.
+	gdb := newMockGroupDB()
+	gdb.groups["cid-sync"] = "同步群"
+	gdb.synced["cid-sync"] = "s-group-sync"
+	db = gdb
+	if clientOnline("s-group-sync") {
+		t.Error("switch on: a group @-addressed session must not be suppressed")
+	}
+	if !clientOnline("s-group-other") {
+		t.Error("switch on: a group with a different sync target must stay silent")
+	}
+
+	// Context-free pushes have no session to exempt.
+	if !clientOnline("") {
+		t.Error("switch on: a context-free push must stay silent while a client is connected")
+	}
+
+	// With no client connected the switch is irrelevant.
+	RegisterClientChecker(&mockClientChecker{hasConnected: false})
+	if clientOnline("s-bound-only") || clientOnline("") {
+		t.Error("no connected client: nothing may be suppressed")
+	}
+}
+
+// The OFF position stays global: even the explicitly @-addressed session is
+// silenced while a client is connected.
+func TestClientOnline_SwitchOffSilencesEverySession(t *testing.T) {
+	origChecker := clientChecker
+	t.Cleanup(func() { clientChecker = origChecker })
+	origSwitch := model.ConfigInstance.PushWhenClientOnline
+	t.Cleanup(func() { model.ConfigInstance.PushWhenClientOnline = origSwitch })
+	origDB := db
+	t.Cleanup(func() { db = origDB })
+
+	RegisterClientChecker(&mockClientChecker{hasConnected: true})
+	model.ConfigInstance.PushWhenClientOnline = false
+	db = &mockDB{subscribers: []common.SubscriberInfo{{UserID: "u1"}}}
+
+	if !clientOnline("s-sync") {
+		t.Error("switch off: an @-addressed session must still be silenced")
+	}
+	if !clientOnline("") {
+		t.Error("switch off: context-free pushes must be silenced")
 	}
 }
 
@@ -906,5 +1007,59 @@ func TestSendTerminalToChats_SuppressedGloballyWhenClientOnline(t *testing.T) {
 	}
 	if texts := markdownTexts(cap.snapshot()); len(texts) != 0 {
 		t.Fatalf("no session's body should be delivered while the switch is off, got %v", texts)
+	}
+}
+
+// widePushMockDB implements the wide reverse lookup while keeping the
+// sync-only method distinguishable, so a test can prove which one is used.
+type widePushMockDB struct {
+	*mockDB
+	pushSubs []common.SubscriberInfo
+	syncSubs []common.SubscriberInfo
+}
+
+func (m *widePushMockDB) GetPushSubscribersForSession(string) ([]common.SubscriberInfo, error) {
+	return m.pushSubs, nil
+}
+
+func (m *widePushMockDB) GetPushGroupsForSession(string) ([]common.GroupTargetInfo, error) {
+	return nil, nil
+}
+
+func (m *widePushMockDB) GetSubscribersForSession(string) ([]common.SubscriberInfo, error) {
+	return m.syncSubs, nil
+}
+
+// Push targets use the wide lookup (sync ∪ bound ∪ last) and always include
+// the single-chat turn origin, so a person who asked from DingTalk receives
+// the answer even when their binding moved to another session.
+func TestSessionPushSubscribers_UsesWideLookupAndOrigin(t *testing.T) {
+	origDB := db
+	defer func() { db = origDB }()
+	defer turnOrigins.Delete("s-wide")
+
+	db = &widePushMockDB{
+		mockDB:   &mockDB{},
+		pushSubs: []common.SubscriberInfo{{UserID: "u-push"}},
+		syncSubs: []common.SubscriberInfo{{UserID: "u-sync"}},
+	}
+	setTurnOrigin("s-wide", chatScope{staffID: "u-origin", nick: "发起人"})
+
+	subs, err := sessionPushSubscribers("s-wide")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]bool{}
+	for _, s := range subs {
+		got[s.UserID] = true
+	}
+	if !got["u-push"] {
+		t.Error("the wide lookup result must be used")
+	}
+	if got["u-sync"] {
+		t.Error("the sync-only lookup must not be used when the wide one exists")
+	}
+	if !got["u-origin"] {
+		t.Error("the single-chat turn origin must always be a target")
 	}
 }

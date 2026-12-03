@@ -13,8 +13,10 @@ const defaultDisplayName = "ClawBench"
 // display name at the app level, so a per-session title cannot replace the
 // sender itself; prefixing every message heading is the closest equivalent.
 func (m *Manager) displayName() string {
-	if m != nil && m.cfg != nil && strings.TrimSpace(m.cfg.DisplayName) != "" {
-		return strings.TrimSpace(m.cfg.DisplayName)
+	if m != nil {
+		if cfg := m.config(); strings.TrimSpace(cfg.DisplayName) != "" {
+			return strings.TrimSpace(cfg.DisplayName)
+		}
 	}
 	return defaultDisplayName
 }

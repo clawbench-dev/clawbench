@@ -130,16 +130,18 @@ func truncateBody(body []byte) string {
 // configured self-built template, or the shared public interaction template
 // (the official Qoder plugin's one) when none is configured.
 func (m *Manager) askTemplateID() string {
-	if m.cfg != nil && m.cfg.CardTemplateID != "" {
-		return m.cfg.CardTemplateID
+	cfg := m.config()
+	if cfg.CardTemplateID != "" {
+		return cfg.CardTemplateID
 	}
 	return publicInteractionTemplateID
 }
 
 // approvalTemplateID mirrors askTemplateID for approval cards.
 func (m *Manager) approvalTemplateID() string {
-	if m.cfg != nil && m.cfg.ApprovalCardTemplateID != "" {
-		return m.cfg.ApprovalCardTemplateID
+	cfg := m.config()
+	if cfg.ApprovalCardTemplateID != "" {
+		return cfg.ApprovalCardTemplateID
 	}
 	return publicInteractionTemplateID
 }
@@ -175,13 +177,14 @@ func (m *Manager) createAndDeliverTemplate(ctx context.Context, templateID strin
 			"supportForward": false,
 		},
 	}
+	cfg := m.config()
 	if target.isGroup() {
 		payload["imGroupOpenDeliverModel"] = map[string]any{
-			"robotCode": m.cfg.AppKey,
+			"robotCode": cfg.AppKey,
 		}
 	} else {
 		payload["imRobotOpenDeliverModel"] = map[string]any{
-			"robotCode": m.cfg.AppKey,
+			"robotCode": cfg.AppKey,
 			"spaceType": "IM_ROBOT",
 			"extension": map[string]any{},
 		}

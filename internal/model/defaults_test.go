@@ -252,24 +252,24 @@ func TestApplyDefaultsEmptyConfig(t *testing.T) {
 }
 
 // TestApplyDefaultsDingTalkSendCreatedFiles pins the file-return default:
-// omitted key turns it on, an explicit false in config.yaml opts out.
+// omitted key stays off (opt-in), an explicit true in config.yaml enables it.
 func TestApplyDefaultsDingTalkSendCreatedFiles(t *testing.T) {
 	setupTestBinDir(t)
 
-	t.Run("omitted key defaults to on", func(t *testing.T) {
+	t.Run("omitted key defaults to off", func(t *testing.T) {
 		cfg := Config{}
 		ApplyDefaults(&cfg, nil)
-		if !cfg.DingTalk.SendCreatedFiles {
-			t.Error("SendCreatedFiles should default to true when not in config")
+		if cfg.DingTalk.SendCreatedFiles {
+			t.Error("SendCreatedFiles must stay off when not in config")
 		}
 	})
 
-	t.Run("explicit false survives", func(t *testing.T) {
+	t.Run("explicit true survives", func(t *testing.T) {
 		cfg := Config{}
-		cfg.DingTalk.SendCreatedFiles = false
+		cfg.DingTalk.SendCreatedFiles = true
 		ApplyDefaults(&cfg, map[string]bool{"dingtalk.send_created_files": true})
-		if cfg.DingTalk.SendCreatedFiles {
-			t.Error("explicit send_created_files: false must survive ApplyDefaults")
+		if !cfg.DingTalk.SendCreatedFiles {
+			t.Error("explicit send_created_files: true must survive ApplyDefaults")
 		}
 	})
 }

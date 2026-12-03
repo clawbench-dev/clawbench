@@ -137,7 +137,7 @@ sequenceDiagram
 - **Markdown 单聊消息**：`SendMarkdownMessage()`（`internal/push/dingtalk/sender.go`）调用 `/v1.0/robot/oToMessages/batchSend` API，以 `sampleMarkdown` 格式发送单条消息。**终态推送/任务推送/通用消息改走 `sendLongMarkdown()`（`format.go`）**，不再 4000 rune 硬截断丢内容（`truncateForDingTalk` 已退役，仅 `/new` 清单等单条场景保留 rune 预算常量）
 - **标题必须同时写进正文**：钉钉的 `msgParam.title` 只用于会话列表预览，卡片本身只渲染 `msgParam.text`。所以正文顶部要自带 `### <标题>`：会话/任务由各自的正文构造器写，其余（forge / 用量 / 邮件 / 应用）由 `PushMessage()` 统一补。服务层传下来的正文**不得**自己再带标题——飞书的卡片头和微信的首行都会再放一次，重复就成了两个标题
 - **文案本地化**：推送后端跑在各自 goroutine（IM 回调 / 终态钩子）里，没有 HTTP 请求上下文，故与 `AutoContinue` 一样走 `common.T()` → `i18n.LocalizerForLocale(model.Language)`——语言取前端持久化到服务端的值，默认中文。**此前所有文案硬编码中文**，英文界面用户收到的机器人消息也是中文。缺键回退到键本身（可见而非空白）
-- **DB Outbox 可靠投递**：`PushSessionEvent()` / `PushTaskEvent()`（`internal/push/dingtalk/push.go`）遍历 DB 订阅者列表逐个发送。**会话推送只发给显式 `@短ID` 同步的会话**（`sync_session_id`，每次 @ 覆盖旧值；`/bind` 与粘性目标只寻址不镜像，没有广播兜底）；**WS 在线抑制是全局的**：`push_when_client_online` 关闭（默认）时，只要任一网页/桌面客户端连着，所有会话的推送都静默；开启后完全不静默。`PushTaskEvent` 等无会话上下文的推送走同一全局门。订阅者数据由 `internal/service/dingtalk_subscribers.go` 管理
+- **DB Outbox 可靠投递**：`PushSessionEvent()` / `PushTaskEvent()`（`internal/push/dingtalk/push.go`）遍历 DB 订阅者列表逐个发送。**会话推送的目标是 `sync_session_id`（显式 `@短ID`）∪ `bound_session_id`（`/bind`）∪ `last_session_id`（粘性），加上本回合的单聊发起人**（`GetDingTalkPushSubscribersForSession`）；`/bind` 与粘性目标只寻址、不开启桌面输入镜像，但它们是该回合的发起方，必须收到回复与卡片。没有广播兜底；**WS 在线抑制默认是全局的**：`push_when_client_online` 关闭（默认）时，只要任一网页/桌面客户端连着，所有会话的推送都静默；开启后只放行被显式 `@短ID` 的那个会话，其余会话仍静默。`PushTaskEvent` 等无会话上下文的推送没有可放行的会话，因此在钉钉下两种状态都静默（飞书/微信无 @ 会话概念，开启即完全不静默）。订阅者数据由 `internal/service/dingtalk_subscribers.go` 管理
 - **交互式命令**：用户在钉钉单聊中发 `@{短ID} 消息内容` 即可向对应会话发送消息。`handleSessionCommand()`（`internal/push/dingtalk/session_command.go`）解析短 ID、匹配运行中会话、入队消息。`handleSessionList()` 列出最近会话按项目分组。消息正文**保留多行**——解析正则使用 `(?s)` 内联标志使 `.` 匹配换行，否则 `@会话ID` 后的多行消息会被截断为第一行；钉钉与飞书共用 `ParseSessionCommand`，一处修复两边生效
 - **粘性会话（无 ID 默认发送）**：不带 `@{短ID}` 的文本、以及文件/图片消息，一律发往该用户**最近一次成功发送过的会话**（`last_session_id`，见下）。首次使用（无记录）回复「发送 /ls 查看会话列表」。`/ls` 是显式列出会话列表的命令，取代了旧的隐式行为（任何无 `@` 前缀的消息都回列表）。用户显式 `@{短ID}` 发送成功后会把粘性目标切换到该会话；**发送失败不切换**，否则用户的下一条无前缀消息会静默进入一个刚拒绝过它的会话
 - **收发文件与图片**：用户向机器人发送文件（`msgtype=file`）或图片（`msgtype=picture`）时，机器人下载并以**纯附件消息**（`content=""`、`files=[entry]`）发往目标会话。下载为两步：先用 `downloadCode` 换临时下载链接（`POST /v1.0/robot/messageFiles/download`），再 GET 该链接。落盘到该会话项目的 `.clawbench/uploads/`，与网页上传同目录；大小上限复用 `upload.max_size_mb`（超限回复提示并丢弃，不留半截文件）。回调**立即 ack**，下载在 goroutine 中异步执行——钉钉会重投未及时 ack 的帧，同步下载会造成重复消息
@@ -241,7 +241,7 @@ sequenceDiagram
 
 **粘性目标**存在 `dingtalk_subscribers.last_session_id` / `feishu_subscribers.last_session_id`（`pragma_table_info` 守卫的增量迁移）。空值是正常状态——首次使用、或数据库来自该列存在之前——此时必须回退到提示，而不是替用户猜一个会话。
 
-**绑定会话**（仅钉钉）存在 `dingtalk_subscribers.bound_session_id`，由 `/bind` 写入、`/unbind` 清除。解析顺序：显式 `@{短ID}` > 绑定会话 > 粘性目标。会话的终态推送与问题卡片优先发给「绑定或粘性指向它」的订阅者（`GetDingTalkSubscribersForSession`），没有这样的订阅者时退回全量广播，与旧行为一致。
+**绑定会话**（仅钉钉）存在 `dingtalk_subscribers.bound_session_id`，由 `/bind` 写入、`/unbind` 清除。解析顺序：显式 `@{短ID}` > 绑定会话 > 粘性目标。会话的终态推送与问题卡片发给「同步、绑定或粘性指向它」的订阅者（`GetDingTalkPushSubscribersForSession`），单聊回合还会补上本回合发起人；没有广播兜底。桌面输入镜像仍只认 `sync_session_id`（`GetDingTalkSubscribersForSession`），因为镜像必须是显式开启的。
 
 钉钉交互元素的完整可行性对照与交互链路见 [`dingtalk-interactive.md`](dingtalk-interactive.md)。
 

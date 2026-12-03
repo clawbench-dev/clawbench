@@ -34,7 +34,8 @@ func (m *Manager) addReceivedEmotion(ctx context.Context, data *chatbot.BotCallb
 	}
 	// A zero-value manager (tests, partially configured channels) cannot mint
 	// a token; fall back to the markdown receipt instead of erroring.
-	if m == nil || m.cfg == nil || m.cfg.AppKey == "" || m.httpClient == nil {
+	cfg := m.config()
+	if m == nil || cfg.AppKey == "" || m.httpClient == nil {
 		return false
 	}
 	emotionMu.Lock()
@@ -53,7 +54,7 @@ func (m *Manager) addReceivedEmotion(ctx context.Context, data *chatbot.BotCallb
 	label := common.T("PushAckEmotion")
 	robotCode := data.RobotCode
 	if robotCode == "" {
-		robotCode = m.cfg.AppKey
+		robotCode = cfg.AppKey
 	}
 	payload := map[string]any{
 		"robotCode":          robotCode,

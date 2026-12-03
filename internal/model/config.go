@@ -292,12 +292,16 @@ type Config struct {
 	Feishu             FeishuConfig   `yaml:"feishu"`    // Feishu (飞书) enterprise bot push notifications
 	WeChat             WeChatConfig   `yaml:"wechat"`    // Personal WeChat (iLink Bot) push credentials, obtained by QR scan
 	PushMode           string         `yaml:"push_mode"` // Push notification mode: "native" (default), "dingtalk", "feishu", "wechat", "disabled"
-	// PushWhenClientOnline lifts the "client is already showing this reply ⇒
-	// skip the IM push" gate. Default false keeps the deliberate trade-off:
-	// DingTalk suppresses only the session a connected client is subscribed to,
-	// so an unrelated tab never mutes the phone. Feishu/WeChat have no
-	// session-scoped push and keep the global gate. Zero value is the safe
-	// default, so no ApplyDefaults entry is needed.
+	// PushWhenClientOnline narrows the "client is already showing this reply ⇒
+	// skip the IM push" gate. Default false keeps the deliberate trade-off: one
+	// connected web/desktop client silences IM pushes for EVERY session, not
+	// just the one being viewed (the gate is global — see
+	// internal/push/dingtalk/push.go:clientOnline). When true, DingTalk keeps
+	// pushing ONLY the session explicitly @-addressed from DingTalk (the
+	// chat↔session sync marker); every other session — and context-free
+	// pushes — stay silent. Feishu/WeChat have no @-session concept and lift
+	// the global gate entirely. Zero value is the safe default, so no
+	// ApplyDefaults entry is needed.
 	PushWhenClientOnline bool             `yaml:"push_when_client_online"`
 	FileSearch           FileSearchConfig `yaml:"file_search"` // File search configuration
 	GitHistory           GitHistoryConfig `yaml:"git_history"` // Git history page tuning

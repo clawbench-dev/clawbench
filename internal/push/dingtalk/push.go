@@ -334,22 +334,46 @@ func sendToAllSubscribers(title, markdown string) bool {
 }
 
 // clientOnline gates the socket-based "a Web/Desktop client is connected"
-// suppression. It is deliberately GLOBAL, not per-session: with the switch
-// off, a connected workbench tab silences DingTalk for every session. That is
-// the original "one open workbench means the phone stays quiet" trade-off and
-// what the OFF position promises.
+// suppression. With the switch OFF (default) the gate is GLOBAL: a connected
+// workbench tab silences DingTalk for every session — the original "one open
+// workbench means the phone stays quiet" trade-off and what the OFF position
+// promises.
 //
-// The switch push_when_client_online decides whether the gate is active at
-// all: ON (true) means a connected workbench tab never silences IM replies;
-// OFF keeps the suppression. Read at push time so a PATCH takes effect
-// without a restart.
+// The switch push_when_client_online narrows that silence instead of removing
+// it: ON (true) keeps every session silent EXCEPT the one explicitly
+// @-addressed from DingTalk (the chat↔session sync marker), so the
+// conversation the user is holding on the phone keeps answering while
+// unrelated desktop sessions stay quiet. Context-free pushes (task events,
+// generic messages) have no session to exempt and stay silent either way.
+// Read at push time so a PATCH takes effect without a restart.
 func clientOnline(sessionID string) bool {
-	// OFF means global silence: one connected workbench tab suppresses every
-	// DingTalk push, not just the session being viewed. The sessionID is kept
-	// in the signature so callers and logs can still name the turn, but it
-	// deliberately does not narrow the gate.
-	_ = sessionID
-	return common.SuppressWhenClientOnline() && clientChecker != nil && clientChecker.HasConnectedClients()
+	if clientChecker == nil || !clientChecker.HasConnectedClients() {
+		return false
+	}
+	if !common.SuppressWhenClientOnline() {
+		return !explicitlyAddressedSession(sessionID)
+	}
+	return true
+}
+
+// explicitlyAddressedSession reports whether some DingTalk chat currently
+// syncs sessionID, i.e. its last explicit "@{shortID}" named this session.
+// The sync marker is written only by an explicit @ (rememberSyncSession);
+// /bind and sticky targets address messages but do not count. Both lookups are
+// the sync-only ones on purpose — the wide push lookups would also count a
+// /bind or sticky relationship the user never @-addressed.
+func explicitlyAddressedSession(sessionID string) bool {
+	if sessionID == "" || db == nil {
+		return false
+	}
+	if targeted, ok := db.(interface {
+		GetSubscribersForSession(string) ([]common.SubscriberInfo, error)
+	}); ok {
+		if subs, err := targeted.GetSubscribersForSession(sessionID); err == nil && len(subs) > 0 {
+			return true
+		}
+	}
+	return len(groupTargetsForSession(sessionID)) > 0
 }
 
 // pushBlocked records, at the default log level, why an outbound push did not
@@ -451,8 +475,9 @@ func MirrorUserInput(sessionID, text string, origin MirrorOrigin) bool {
 }
 
 // mirrorTargetsForSession resolves the DingTalk chats associated with a session
-// WITHOUT the broadcast fallback that sessionPushTargets has: a session nobody
-// bound must mirror nowhere, even when other people subscribe to push notices.
+// for the desktop-input mirror. It stays sync-only: a session nobody
+// explicitly @-addressed must mirror nowhere, even when other people bound or
+// last used it (those are push targets, not mirror targets).
 func mirrorTargetsForSession(sessionID string) ([]common.SubscriberInfo, []common.GroupTargetInfo, error) {
 	groups := groupTargetsForSession(sessionID)
 	if db == nil || sessionID == "" {

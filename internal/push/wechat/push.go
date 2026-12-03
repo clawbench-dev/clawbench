@@ -154,7 +154,8 @@ func sendToAllSubscribers(body string) bool {
 	}
 
 	// Suppress when a client is actively connected via WebSocket — same gate as
-	// DingTalk/Feishu; push_when_client_online=true lifts it on all channels.
+	// DingTalk/Feishu. WeChat has no DingTalk @-session sync marker, so
+	// push_when_client_online=true lifts the gate entirely here.
 	if common.SuppressWhenClientOnline() && clientChecker != nil && clientChecker.HasConnectedClients() {
 		slog.Debug("wechat: suppressing push, client is connected")
 		return false

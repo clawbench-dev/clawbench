@@ -216,7 +216,7 @@ func (m *Manager) resolveDownloadURLOnce(ctx context.Context, downloadCode strin
 
 	body, err := json.Marshal(map[string]string{
 		"downloadCode": downloadCode,
-		"robotCode":    m.cfg.AppKey,
+		"robotCode":    m.config().AppKey,
 	})
 	if err != nil {
 		return "", fmt.Errorf("dingtalk: marshal download request: %w", err)

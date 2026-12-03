@@ -60,7 +60,8 @@ func (m *Manager) getAccessToken(ctx context.Context) (string, error) {
 		return m.cachedToken, nil
 	}
 
-	body, err := json.Marshal(map[string]string{"appKey": m.cfg.AppKey, "appSecret": m.cfg.AppSecret})
+	cfg := m.config()
+	body, err := json.Marshal(map[string]string{"appKey": cfg.AppKey, "appSecret": cfg.AppSecret})
 	if err != nil {
 		return "", fmt.Errorf("dingtalk: token request: %w", err)
 	}

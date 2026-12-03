@@ -563,8 +563,9 @@ export const categoryItems: Record<string, CategoryEntry[]> = {
       },
       // Web-online suppression opt-out. Lives inside the panel so it sits next
       // to the mode it affects: off (default) keeps "connected tab ⇒ no IM
-      // push", on lets DingTalk/Feishu/WeChat push through. Applies to every
-      // IM channel; native push has its own path.
+      // push" for every session; on lets DingTalk push only the session
+      // explicitly @-addressed in DingTalk (Feishu/WeChat still push through).
+      // Native push has its own path.
       commonFields: [
         { labelKey: 'settings.items.pushWhenClientOnline', descriptionKey: 'settings.items.pushWhenClientOnlineDesc', key: 'push_when_client_online', type: 'switch', source: 'server' },
       ],

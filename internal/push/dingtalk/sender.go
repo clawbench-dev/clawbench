@@ -111,8 +111,9 @@ func (m *Manager) sendRobotMessageOnce(ctx context.Context, endpoint string, tar
 	if err != nil {
 		return fmt.Errorf("dingtalk: marshal msg_param: %w", err)
 	}
+	cfg := m.config()
 	reqBody := map[string]any{
-		"robotCode": m.cfg.AppKey,
+		"robotCode": cfg.AppKey,
 		"msgKey":    msgKey,
 		"msgParam":  string(encoded),
 	}

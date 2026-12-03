@@ -5,8 +5,10 @@ import "clawbench/internal/model"
 // SuppressWhenClientOnline reports whether the "a web/desktop client is
 // connected ⇒ skip the IM push" gate is active. The zero value of the config
 // keeps it active (the deliberate trade-off documented in
-// internal/push/dingtalk/push.go); push_when_client_online=true lifts it on
-// every IM channel. Read at push time so a PATCH takes effect without restart.
+// internal/push/dingtalk/push.go). push_when_client_online=true no longer
+// silences anything on Feishu/WeChat, and on DingTalk it only exempts the
+// session explicitly @-addressed from DingTalk — every other session stays
+// silent. Read at push time so a PATCH takes effect without restart.
 func SuppressWhenClientOnline() bool {
 	return !model.ConfigInstance.PushWhenClientOnline
 }
@@ -145,17 +147,16 @@ type ModelSwitcher interface {
 	SetSessionModel(sessionID, modelID string) error
 }
 
-// ConnectedClientChecker checks whether a client is currently connected,
-// either at all or for one specific session. Injected from cmd/server to
-// avoid import cycles with the ws package.
+// ConnectedClientChecker checks whether any client is currently connected.
+// Injected from cmd/server to avoid import cycles with the ws package.
 //
-// HasConnectedClientsForSession is the precise gate for session-scoped IM
-// replies: a connected client watching ANOTHER session must not mute this
-// one. Context-free pushes (generic messages, task events) keep the global
-// HasConnectedClients question.
+// The IM online gate is deliberately GLOBAL: one connected web/desktop client
+// silences IM pushes for every session when push_when_client_online is off
+// (the documented trade-off). There is no per-session narrowing here; the
+// switch's ON position exempts only the session explicitly @-addressed from
+// DingTalk, and that lookup lives in the DingTalk backend.
 type ConnectedClientChecker interface {
 	HasConnectedClients() bool
-	HasConnectedClientsForSession(sessionID string) bool
 }
 
 // MirrorOrigin identifies the surface a user typed a message on. Only

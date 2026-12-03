@@ -602,32 +602,6 @@ func (m *Manager) AllConnectedClientsSubscribe(sessionID string) bool {
 	return connected > 0
 }
 
-// HasConnectedClientsForSession reports whether a live client is currently
-// subscribed to sessionID — the best server-side proxy for "the user is
-// looking at this session". IM pushes use it to suppress the duplicate reply
-// for that one session while still notifying every other session.
-//
-// A client that is connected but has not subscribed (or has not re-subscribed
-// after a reconnect) does not count: nothing would render the reply in the UI,
-// so the IM channel must deliver it. Disconnected subscriptions are ignored
-// for the same reason.
-func (m *Manager) HasConnectedClientsForSession(sessionID string) bool {
-	if sessionID == "" {
-		return false
-	}
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	for clientID, sub := range m.subscriptions {
-		sub.mu.Lock()
-		live := sub.conn != nil
-		sub.mu.Unlock()
-		if live && m.hub.IsSubscribed(clientID, sessionID) {
-			return true
-		}
-	}
-	return false
-}
-
 // HasDisconnectedClients returns true if any subscription is disconnected
 // or if there are no subscriptions at all. Used to conditionally persist
 // events only when clients might miss them.
