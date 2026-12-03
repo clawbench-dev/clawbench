@@ -419,7 +419,10 @@ onMounted(load)
 .ent-panel {
   display: flex;
   flex-direction: column;
-  gap: var(--space-4);
+  gap: var(--space-5);
+  /* The card body itself has no padding (SettingsCard leaves it to the panel),
+     so the inset lives here like TlsCertPanel / MeetingRelaySetting. */
+  padding: var(--space-6) var(--space-7);
   font-size: var(--font-size-md);
 }
 
