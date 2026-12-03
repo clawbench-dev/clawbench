@@ -574,7 +574,7 @@ func (r *sttStreamRelay) handle(ctx context.Context, mt websocket.MessageType, m
 	case websocket.MessageBinary:
 		return false, r.writeAudio(ctx, msg)
 	case websocket.MessageText:
-		return r.handleControl(msg)
+		return r.handleControl(ctx, msg)
 	default:
 		return false, nil
 	}
@@ -633,7 +633,7 @@ func (r *sttStreamRelay) padEndWindow() {
 }
 
 // handleControl applies a start frame or finishes the stream.
-func (r *sttStreamRelay) handleControl(msg []byte) (bool, error) {
+func (r *sttStreamRelay) handleControl(ctx context.Context, msg []byte) (bool, error) {
 	var ctl sttWSControl
 	if err := json.Unmarshal(msg, &ctl); err != nil {
 		// A malformed control frame must not kill the audio path.
@@ -642,9 +642,22 @@ func (r *sttStreamRelay) handleControl(msg []byte) (bool, error) {
 	switch ctl.Type {
 	case sttWSStartCtl:
 		r.opts = applySTTStreamOptions(r.opts, ctl)
+		// Dial the engine here rather than on the first audio frame. The
+		// handshake takes 100-300 ms and used to start only once the user was
+		// already speaking, so the first characters waited for it. The client
+		// sends `start` before any audio, which makes this the earliest point
+		// the options are known.
+		if r.session == nil {
+			if err := r.openSession(ctx); err != nil {
+				return false, err
+			}
+		}
 		return false, nil
 	case sttWSEndCtl:
-		if r.session == nil {
+		// Nothing ever reached the engine (a tap, or a release right after
+		// `start`). Padding silence into a session that heard no audio would
+		// only make it recognize the pad.
+		if r.session == nil || r.total == 0 {
 			_ = sendSTTMsg(r.conn, sttWSServerMsg{Type: sttWSDone, Final: ""})
 			return true, nil
 		}

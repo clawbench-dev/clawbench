@@ -507,9 +507,12 @@ func TestVolcDecodeFrame(t *testing.T) {
 	if err != nil {
 		t.Fatalf("encode: %v", err)
 	}
-	msgType, payload, err := volcDecodeFrame(withSeq)
+	msgType, flags, payload, err := volcDecodeFrame(withSeq)
 	if err != nil || msgType != volcMsgAudioServerResponse || string(payload) != body {
 		t.Fatalf("decode with seq: type=%d payload=%q err=%v", msgType, payload, err)
+	}
+	if flags&volcFlagPosSequence == 0 {
+		t.Fatalf("decode with seq: flags=%#x, want the sequence bit set", flags)
 	}
 
 	noSeq, err := volcEncodeFrame(volcMsgFullServerResponse, volcFlagNoSequence,
@@ -517,12 +520,12 @@ func TestVolcDecodeFrame(t *testing.T) {
 	if err != nil {
 		t.Fatalf("encode: %v", err)
 	}
-	msgType, payload, err = volcDecodeFrame(noSeq)
+	msgType, _, payload, err = volcDecodeFrame(noSeq)
 	if err != nil || msgType != volcMsgFullServerResponse || string(payload) != body {
 		t.Fatalf("decode without seq: type=%d payload=%q err=%v", msgType, payload, err)
 	}
 
-	if _, _, err := volcDecodeFrame([]byte{0x11}); err == nil {
+	if _, _, _, err := volcDecodeFrame([]byte{0x11}); err == nil {
 		t.Fatal("expected an error for a truncated frame")
 	}
 }

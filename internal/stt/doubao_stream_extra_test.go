@@ -58,7 +58,14 @@ func newFakeSession(conn volcConn, resultCap int) *doubaoStreamSession {
 // encodeTestFrame builds a frame with no sequence number and no compression.
 func encodeTestFrame(t *testing.T, msgType byte, body string) []byte {
 	t.Helper()
-	frame, err := volcEncodeFrame(msgType, volcFlagNoSequence, volcSerializationJSON,
+	return encodeTestFrameFlags(t, msgType, volcFlagNoSequence, body)
+}
+
+// encodeTestFrameFlags is encodeTestFrame with explicit flags, so a test can
+// send the server's last packet (volcFlagServerLast, no sequence).
+func encodeTestFrameFlags(t *testing.T, msgType, flags byte, body string) []byte {
+	t.Helper()
+	frame, err := volcEncodeFrame(msgType, flags, volcSerializationJSON,
 		volcCompressionNone, nil, []byte(body))
 	if err != nil {
 		t.Fatalf("encode frame: %v", err)
@@ -124,6 +131,12 @@ func TestOpenStream_AppliesAudioDefaults(t *testing.T) {
 		if req.Request.Corpus != nil {
 			t.Errorf("corpus = %+v, want nil when no context was supplied", req.Request.Corpus)
 		}
+		// The second pass re-recognizes a sentence once the VAD closes it, which
+		// is the only way to recover the last characters of the sentence the
+		// user stopped in the middle of.
+		if !req.Request.EnableNonstream {
+			t.Error("enable_nonstream = false, want the second pass on")
+		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("the server never received the initial frame")
 	}
@@ -188,7 +201,7 @@ func TestVolcDecodeFrame_RejectsMalformedFrames(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			_, _, err := volcDecodeFrame(tc.data)
+			_, _, _, err := volcDecodeFrame(tc.data)
 			if err == nil {
 				t.Fatalf("expected an error for %s", tc.name)
 			}
@@ -318,6 +331,41 @@ func TestReadLoop_RepeatedTextIsNotRepublished(t *testing.T) {
 	want := []string{"你好", "你好世界", "你好世界"}
 	if strings.Join(texts, "|") != strings.Join(want, "|") {
 		t.Fatalf("published texts = %q, want %q", texts, want)
+	}
+}
+
+// TestReadLoop_LastPacketCarriesTheFinalRevision pins the server's last packet:
+// flag 0x2, and — unlike a client end marker — NO sequence number. Reading that
+// bit as "negative sequence" (the client meaning) strips four bytes that are not
+// there, the frame fails to decode, and the loop exits on the socket close with
+// the previous partial as the final text. That is exactly the "last character or
+// two sometimes missing" symptom.
+func TestReadLoop_LastPacketCarriesTheFinalRevision(t *testing.T) {
+	conn := &fakeConn{frames: [][]byte{
+		encodeTestFrame(t, volcMsgFullServerResponse, `{"result":{"text":"你好"}}`),
+		encodeTestFrameFlags(t, volcMsgFullServerResponse, volcFlagServerLast, `{"result":{"text":"你好世界"}}`),
+		// Never read: the loop must stop at the last packet.
+		encodeTestFrame(t, volcMsgFullServerResponse, `{"result":{"text":"不该出现"}}`),
+	}}
+	s := newFakeSession(conn, 8)
+
+	s.readLoop(s.ctx)
+
+	var results []StreamResult
+	for r := range s.results {
+		results = append(results, r)
+	}
+	if len(results) != 2 {
+		t.Fatalf("results = %+v, want the partial and the final revision", results)
+	}
+	if results[0].Text != "你好" || results[0].Final {
+		t.Errorf("first result = %+v", results[0])
+	}
+	if results[1].Text != "你好世界" || !results[1].Final {
+		t.Errorf("final result = %+v, want the revision carried by the last packet", results[1])
+	}
+	if conn.read != 2 {
+		t.Errorf("read %d frame(s), want 2 — the stream ends at the last packet", conn.read)
 	}
 }
 

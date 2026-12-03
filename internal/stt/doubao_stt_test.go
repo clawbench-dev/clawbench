@@ -28,6 +28,9 @@ func newDoubao(baseURL string) *DoubaoProvider {
 		HTTPClient: &http.Client{},
 		EnableITN:  true,
 		EnablePunc: true,
+		// Mirrors NewDoubaoProvider: the streaming path needs the second pass
+		// to recover the last sentence's tail.
+		EnableNonstream: true,
 	}
 }
 

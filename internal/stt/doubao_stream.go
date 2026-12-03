@@ -28,8 +28,12 @@ import (
 //	byte 2: (serialization << 4)   | compression
 //	byte 3: reserved
 //
-// The sequence number is only present when the flags carry 0x1/0x2; assuming it
-// is always there (or never there) silently shifts every later field.
+// A sequence number is present only when bit 0x1 is set. On a *client* frame bit
+// 0x2 means "negative sequence" (which does carry one); on a *server* frame the
+// same bit means "this is the last result packet" and no sequence follows. Using
+// the client meaning on the receive path strips four bytes that are not there
+// and silently drops the frame carrying the final revision — the last sentence
+// then ends up one or two characters short.
 const (
 	doubaoStreamPath = "/api/v3/sauc/bigmodel_async"
 
@@ -44,6 +48,10 @@ const (
 	volcFlagNoSequence  = 0x0
 	volcFlagPosSequence = 0x1
 	volcFlagNegSequence = 0x2
+
+	// volcFlagServerLast is the server-side meaning of bit 0x2: the engine has
+	// nothing left to revise, and this packet carries the final text.
+	volcFlagServerLast = 0x2
 
 	volcSerializationJSON = 0x1
 	volcSerializationNone = 0x0
@@ -84,6 +92,7 @@ type doubaoStreamOptions struct {
 	OutputZHVariant string        `json:"output_zh_variant,omitempty"`
 	ResultType      string        `json:"result_type"`
 	EndWindowSize   int           `json:"end_window_size,omitempty"`
+	EnableNonstream bool          `json:"enable_nonstream"`
 	Corpus          *doubaoCorpus `json:"corpus,omitempty"`
 }
 
@@ -159,6 +168,7 @@ func (p *DoubaoProvider) OpenStream(ctx context.Context, opts StreamOptions) (St
 			OutputZHVariant: p.OutputZHVariant,
 			ResultType:      "full",
 			EndWindowSize:   p.EndWindowSize,
+			EnableNonstream: p.EnableNonstream,
 		},
 	}
 	if ctxText := doubaoContextPayload(opts.Context); ctxText != "" {
@@ -248,43 +258,45 @@ func volcEncodeFrame(msgType, flags, serialization, compression byte, seq *int32
 	return append(buf, payload...), nil
 }
 
-// volcDecodeFrame splits a server frame into its message type and payload.
-func volcDecodeFrame(data []byte) (msgType byte, payload []byte, err error) {
+// volcDecodeFrame splits a server frame into its message type, flags and
+// payload.
+func volcDecodeFrame(data []byte) (msgType, flags byte, payload []byte, err error) {
 	if len(data) < volcHeaderBytes {
-		return 0, nil, fmt.Errorf("stt: short frame (%d bytes)", len(data))
+		return 0, 0, nil, fmt.Errorf("stt: short frame (%d bytes)", len(data))
 	}
 	headerSize := int(data[0]&0x0F) * 4
 	if headerSize < volcHeaderBytes || len(data) < headerSize {
-		return 0, nil, fmt.Errorf("stt: bad header size (%d)", headerSize)
+		return 0, 0, nil, fmt.Errorf("stt: bad header size (%d)", headerSize)
 	}
 	msgType = data[1] >> 4
-	flags := data[1] & 0x0F
+	flags = data[1] & 0x0F
 	compression := data[2] & 0x0F
 
 	rest := data[headerSize:]
-	// A sequence number is present only for the flags that say so.
-	if flags&(volcFlagPosSequence|volcFlagNegSequence) != 0 {
+	// On a server frame only bit 0x1 announces a sequence number; bit 0x2 is the
+	// "last packet" marker and carries none (see the constants at the top).
+	if flags&volcFlagPosSequence != 0 {
 		if len(rest) < 4 {
-			return 0, nil, errors.New("stt: truncated sequence number")
+			return 0, 0, nil, errors.New("stt: truncated sequence number")
 		}
 		rest = rest[4:]
 	}
 	if len(rest) < 4 {
-		return 0, nil, errors.New("stt: truncated payload length")
+		return 0, 0, nil, errors.New("stt: truncated payload length")
 	}
 	size := int(binary.BigEndian.Uint32(rest[:4]))
 	rest = rest[4:]
 	if size > len(rest) {
-		return 0, nil, fmt.Errorf("stt: payload size %d exceeds frame (%d)", size, len(rest))
+		return 0, 0, nil, fmt.Errorf("stt: payload size %d exceeds frame (%d)", size, len(rest))
 	}
 	payload = rest[:size]
 	if compression == volcCompressionGzip && len(payload) > 0 {
 		payload, err = gzipReader(payload)
 		if err != nil {
-			return 0, nil, fmt.Errorf("stt: gunzip payload: %w", err)
+			return 0, 0, nil, fmt.Errorf("stt: gunzip payload: %w", err)
 		}
 	}
-	return msgType, payload, nil
+	return msgType, flags, payload, nil
 }
 
 func gzipPayload(p []byte) ([]byte, error) {
@@ -397,6 +409,12 @@ func (s *doubaoStreamSession) Close() {
 }
 
 // readLoop decodes server frames and republishes cumulative transcripts.
+//
+// The engine marks its last packet with volcFlagServerLast; that packet carries
+// the final revision, so the loop ends there instead of waiting for the socket
+// to close. Ending on the close instead is what loses the last character or
+// two: the revision that completes the sentence arrives in that packet, and a
+// close-triggered exit publishes whatever the previous partial said.
 func (s *doubaoStreamSession) readLoop(ctx context.Context) {
 	defer close(s.results)
 
@@ -406,7 +424,7 @@ func (s *doubaoStreamSession) readLoop(ctx context.Context) {
 		if err != nil {
 			break
 		}
-		msgType, payload, err := volcDecodeFrame(data)
+		msgType, flags, payload, err := volcDecodeFrame(data)
 		if err != nil {
 			continue
 		}
@@ -428,11 +446,26 @@ func (s *doubaoStreamSession) readLoop(ctx context.Context) {
 			s.emit(StreamResult{Err: fmt.Errorf("stt: doubao stream error: %s", resp.Error)})
 			return
 		}
-		if resp.Result.Text != "" && resp.Result.Text != last {
+		changed := resp.Result.Text != "" && resp.Result.Text != last
+		if changed {
 			last = resp.Result.Text
-			if !s.emit(StreamResult{Text: last}) {
-				return
-			}
+		}
+		// The last packet carries the final revision, so it goes out as `done`
+		// directly: publishing it as a partial first would make the client
+		// rewrite the text and then replace it again in the same breath.
+		//
+		// Deliberately NOT ending on "every sentence is definite": the engine
+		// marks a sentence definite whenever a pause closed it, and its frames
+		// lag the audio it has been sent. Pause, say two more words, release —
+		// and the frame that arrives after `end` can still be the old
+		// all-definite one, which would finalize the transcript without those
+		// two words. Only the last-packet flag says "nothing left to revise".
+		if flags&volcFlagServerLast != 0 {
+			s.emit(StreamResult{Text: last, Final: true})
+			return
+		}
+		if changed && !s.emit(StreamResult{Text: last}) {
+			return
 		}
 	}
 

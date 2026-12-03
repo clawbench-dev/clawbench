@@ -163,6 +163,68 @@ func TestSTTTranscribeWS_EndWithoutAudio(t *testing.T) {
 	assert.Empty(t, m.Final)
 }
 
+// TestSTTTranscribeWS_StartWithoutAudioSkipsThePad covers the case the eager
+// dial created: `start` opens an engine session, and a release before the first
+// audio frame leaves that session empty. Padding silence into it would make the
+// engine recognize the pad and hand back text nobody said.
+func TestSTTTranscribeWS_StartWithoutAudioSkipsThePad(t *testing.T) {
+	old := GetSTTProvider()
+	defer SetSTTProvider(old)
+
+	session := &fakeStreamSession{
+		results: make(chan stt.StreamResult, 8),
+		finish:  make(chan struct{}),
+	}
+	SetSTTProvider(&fakeStreamProvider{session: session})
+
+	srv := httptest.NewServer(http.HandlerFunc(STTTranscribeWS))
+	defer srv.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	conn, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(srv.URL, "http"), nil)
+	require.NoError(t, err)
+	defer func() { _ = conn.CloseNow() }()
+
+	require.NoError(t, conn.Write(ctx, websocket.MessageText, []byte(`{"type":"start","sampleRate":16000}`)))
+	require.NoError(t, conn.Write(ctx, websocket.MessageText, []byte(`{"type":"end"}`)))
+
+	_, data, err := conn.Read(ctx)
+	require.NoError(t, err)
+	var m sttWSServerMsg
+	require.NoError(t, json.Unmarshal(data, &m))
+	assert.Equal(t, sttWSDone, m.Type)
+	assert.Empty(t, m.Final)
+
+	assert.Empty(t, session.written(), "an empty session must not be fed the end-window pad")
+	select {
+	case <-session.finish:
+		t.Fatal("Finish must not be sent to a session that never received audio")
+	default:
+	}
+}
+
+// TestSTTRelayStartDialsTheEngine: the engine handshake takes 100-300 ms, and
+// waiting for the first audio frame to start it delays the first characters of
+// every recording. `start` is the earliest point the options are known.
+func TestSTTRelayStartDialsTheEngine(t *testing.T) {
+	session := &fakeStreamSession{
+		results: make(chan stt.StreamResult, 8),
+		finish:  make(chan struct{}),
+	}
+	relay := &sttStreamRelay{provider: &fakeStreamProvider{session: session}}
+
+	done, err := relay.handleControl(context.Background(),
+		[]byte(`{"type":"start","sampleRate":16000,"channels":1,"bits":16}`))
+
+	require.NoError(t, err)
+	assert.False(t, done)
+	require.NotNil(t, relay.session, "the engine session must be open before any audio arrives")
+	assert.Equal(t, 16000, relay.opts.SampleRate)
+	close(session.results) // let the forwarder exit
+}
+
 // errStreamSession reports a terminal engine failure (bad key, quota, rejected
 // frame) on the first audio frame, the way the Doubao session does when it
 // receives a 0xF error frame.
@@ -422,9 +484,10 @@ func TestSTTRelayEndPadsTheEngineWindow(t *testing.T) {
 		opts:        stt.StreamOptions{SampleRate: 16000, Channels: 1, Bits: 16},
 		session:     session,
 		endWindowMs: 300,
+		total:       1600, // one 100 ms frame already reached the engine
 	}
 
-	done, err := relay.handleControl([]byte(`{"type":"end"}`))
+	done, err := relay.handleControl(context.Background(), []byte(`{"type":"end"}`))
 	require.NoError(t, err)
 	assert.True(t, done)
 
@@ -448,10 +511,11 @@ func TestSTTRelayEndPadsInPacketsNotOneBurst(t *testing.T) {
 		opts:        stt.StreamOptions{SampleRate: 16000, Channels: 1, Bits: 16},
 		session:     session,
 		endWindowMs: 300,
+		total:       1600,
 	}
 
 	started := time.Now()
-	_, err := relay.handleControl([]byte(`{"type":"end"}`))
+	_, err := relay.handleControl(context.Background(), []byte(`{"type":"end"}`))
 	require.NoError(t, err)
 
 	require.Len(t, session.written(), 3)
@@ -468,9 +532,10 @@ func TestSTTRelayEndSkipsThePadWithoutAWindow(t *testing.T) {
 	relay := &sttStreamRelay{
 		opts:    stt.StreamOptions{SampleRate: 16000, Channels: 1, Bits: 16},
 		session: session,
+		total:   1600,
 	}
 
-	_, err := relay.handleControl([]byte(`{"type":"end"}`))
+	_, err := relay.handleControl(context.Background(), []byte(`{"type":"end"}`))
 	require.NoError(t, err)
 	assert.Empty(t, session.written())
 }
