@@ -144,13 +144,20 @@ function createOptions(overrides: Record<string, any> = {}) {
 }
 
 /** Simulate a WS chat_stream event arriving via onEvent handler */
-function simulateWsEvent(eventType: string, payload: Record<string, unknown>, sessionId = 'test-session-1', messageId?: number) {
+function simulateWsEvent(
+  eventType: string,
+  payload: Record<string, unknown>,
+  sessionId = 'test-session-1',
+  messageId?: number,
+  streamSeq?: number,
+) {
   if (!registeredEventHandler) throw new Error('No WS event handler registered')
   registeredEventHandler('chat_stream', {
     session_id: sessionId,
     event_type: eventType,
     payload,
     ...(messageId !== undefined ? { message_id: messageId } : {}),
+    ...(streamSeq !== undefined ? { stream_seq: streamSeq } : {}),
   })
 }
 
@@ -4238,6 +4245,63 @@ describe('retry_notice', () => {
 
     simulateWsEvent('retry_notice', { attempt: 1 }, 'other-session')
     expect(useRetryNotice().notice.value).toBeNull()
+  })
+})
+
+// ── Stream sequence: a real hole is reported, a re-subscribe is not ──
+//
+// The server numbers every event of a session and resends what a queue
+// refused, so a hole that still reaches the client means a stretch of the reply
+// never arrived. The client answers that by fetching history. But a
+// stream_start (a new turn, or the re-announcement after a WS reconnect) starts
+// a NEW stretch: the events before it were not meant to be continuous with what
+// follows, so comparing across it produced a false "missing stretch" on every
+// reconnect (measured: 5 in one morning, each right after "WS reconnected").
+describe('useChatStream — stream sequence gaps', () => {
+  const flush = () => new Promise((r) => setTimeout(r, 0))
+
+  it('fetches history when a stretch is missing inside one stream', async () => {
+    const options = createOptions()
+    const { connectStream } = useChatStream(options)
+    connectStream('test-session-1')
+
+    simulateWsEvent('stream_start', { message_id: 1 }, 'test-session-1', 1, 1000)
+    simulateWsEvent('content', { content: 'a' }, 'test-session-1', 1, 1001)
+    // A frame cannot span this far: a whole stretch is gone.
+    simulateWsEvent('content', { content: 'b' }, 'test-session-1', 1, 90000)
+    await flush()
+
+    expect(options.onLoadHistory).toHaveBeenCalled()
+  })
+
+  it('does NOT fetch history after a re-subscribe (stream_start resets the baseline)', async () => {
+    const options = createOptions()
+    const { connectStream } = useChatStream(options)
+    connectStream('test-session-1')
+
+    simulateWsEvent('content', { content: 'a' }, 'test-session-1', 1, 1000)
+    // Reconnect: the server re-announces the live stream from a different
+    // stretch of numbers. Nothing was lost — the socket was just down.
+    simulateWsEvent('stream_start', { message_id: 1 }, 'test-session-1', 1, 500000)
+    simulateWsEvent('content', { content: 'b' }, 'test-session-1', 1, 500001)
+    await flush()
+
+    expect(options.onLoadHistory).not.toHaveBeenCalled()
+  })
+
+  it('does not report a gap for the normal coalesced jump', async () => {
+    const options = createOptions()
+    const { connectStream } = useChatStream(options)
+    connectStream('test-session-1')
+
+    simulateWsEvent('stream_start', { message_id: 1 }, 'test-session-1', 1, 1000)
+    simulateWsEvent('content', { content: 'a' }, 'test-session-1', 1, 1001)
+    // One merged frame absorbs the deltas after it — a few hundred numbers is
+    // the normal case, not a loss.
+    simulateWsEvent('content', { content: 'b' }, 'test-session-1', 1, 1400)
+    await flush()
+
+    expect(options.onLoadHistory).not.toHaveBeenCalled()
   })
 })
 })

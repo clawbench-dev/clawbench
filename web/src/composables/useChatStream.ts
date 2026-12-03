@@ -710,7 +710,15 @@ export function useChatStream(options: UseChatStreamOptions) {
     // complete with its middle missing (the "a few list items are gone" report).
     // Debounced: one hole usually means the whole tail is missing, and every
     // event after it would read as another hole.
-    if (isStreamSeqGap(sessionSeq.get(sessionId), csData.stream_seq)) {
+    if (csData.event_type === 'stream_start') {
+      // A stream_start begins a new stretch (a new turn, or the re-announcement
+      // after a reconnect), so it must not be compared against the previous
+      // stretch — the server's recovery copy is numbered from a different
+      // range. Drop the baseline here rather than in the branch below: the gap
+      // check runs before dispatch, and would otherwise fire on the very event
+      // that is telling us "start over".
+      sessionSeq.delete(sessionId)
+    } else if (isStreamSeqGap(sessionSeq.get(sessionId), csData.stream_seq)) {
       noteStreamGap(sessionId)
     }
     if (csData.stream_seq) sessionSeq.set(sessionId, csData.stream_seq)
@@ -801,6 +809,17 @@ export function useChatStream(options: UseChatStreamOptions) {
         // applied. Scoped to THIS stream's id so a sibling's buffered deltas are
         // not drained into the wrong bubble.
         replayBufferedEvents(messageId)
+        // "This stretch starts here." A stream_start is either a new turn or a
+        // re-subscribe after a reconnect (the server re-announces the live
+        // stream), and in both cases the events before it were NOT a
+        // continuous stretch this client was meant to receive: a new turn
+        // starts over, and a reconnect skipped whatever arrived while the
+        // socket was down. Comparing across that boundary reported a "missing
+        // stretch" that never existed, and every reconnect paid for an extra
+        // history fetch (measured: 5 false reports in one morning, each right
+        // after "WS reconnected"). Reset the baseline; a real gap INSIDE one
+        // stretch is still caught.
+        sessionSeq.delete(sessionId)
         break
       }
 
