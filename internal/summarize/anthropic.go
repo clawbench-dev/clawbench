@@ -14,8 +14,12 @@ import (
 	"clawbench/internal/providerhttp"
 )
 
-// DefaultAnthropicModel is used when no model is configured. Claude 3.5 Haiku
-// was retired on 2026-02-19, so the old fallback returned 404 not_found_error.
+// DefaultAnthropicModel is the LAST-RESORT model, used only when neither the
+// config nor a bound provider names one. Provider-bound setups resolve the
+// provider's own default first (model.AISummaryConfig.SummaryModel), so this
+// constant only covers a legacy endpoint block or an uncurated provider. Claude
+// 3.5 Haiku, the old value, was retired on 2026-02-19 and made every summary
+// fail with 404 not_found_error.
 const DefaultAnthropicModel = "claude-haiku-4-5"
 
 // AnthropicSummarizer implements Summarizer using the Anthropic Messages API format.

@@ -151,7 +151,7 @@ func AnswerBtwQuestion(ctx context.Context, sessionID, question string) (BtwQues
 		return rec, ErrSummaryModelNotConfigured
 	}
 
-	modelName := model.ConfigInstance.AISummary.Model
+	modelName := model.ConfigInstance.AISummary.SummaryModel()
 
 	// NewAISummarizer returns nil or a real LLM summarizer (both support the ask
 	// pass), so ErrOneShotUnsupported is unreachable here and needs no mapping.

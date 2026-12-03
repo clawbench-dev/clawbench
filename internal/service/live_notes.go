@@ -2895,7 +2895,7 @@ func GenerateLiveNotesMinutesWithOptions(
 	}
 	// The model the budget is derived from — the same one the summarizer will
 	// actually call (NewAISummarizer builds it from this config).
-	summaryModelID := model.ConfigInstance.AISummary.Model
+	summaryModelID := model.ConfigInstance.AISummary.SummaryModel()
 	report := func(done, total int, phase string) {
 		if len(progress) > 0 && progress[0] != nil {
 			progress[0](done, total, phase)

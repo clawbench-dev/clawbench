@@ -194,10 +194,14 @@ func NewAISummarizer(cfg model.AISummaryConfig) Summarizer {
 	if !ok {
 		return nil
 	}
+	// SummaryModel resolves the provider's own default when the config names no
+	// model, so a provider-bound setup never has to rely on the summarizer's
+	// hardcoded last-resort name.
+	modelID := cfg.SummaryModel()
 	if ResolveFormat(baseURL, format) == "anthropic" {
-		return NewAnthropic(baseURL, key, cfg.Model)
+		return NewAnthropic(baseURL, key, modelID)
 	}
-	return NewOpenAI(baseURL, key, cfg.Model)
+	return NewOpenAI(baseURL, key, modelID)
 }
 
 // ResolveFormat returns the wire format a summarizer will speak for the given

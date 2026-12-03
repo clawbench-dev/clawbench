@@ -135,3 +135,37 @@ func TestSummaryModel_ReturnsConfiguredModel(t *testing.T) {
 		t.Fatalf("SummaryModel = %q, want empty", got)
 	}
 }
+
+// Regression for #786: an empty model on a provider-bound config resolves to
+// the provider's own default, which Normalized() keeps inside its model list,
+// instead of the summarizer's hardcoded name (retired vendors made it a 404).
+func TestSummaryModel_FallsBackToProviderDefault(t *testing.T) {
+	pid := int64(44)
+	ReplaceProviders([]*Provider{{
+		ID: 44, Name: "GW", Protocol: ProviderProtocolAnthropic,
+		BaseURL: "https://gw.example/anthropic", APIKey: "sk-x", AuthMode: ProviderAuthAuto,
+		Models: []string{"claude-haiku-4-5", "claude-sonnet-4-5"}, DefaultModel: "claude-sonnet-4-5",
+	}})
+	t.Cleanup(func() { ReplaceProviders(nil) })
+
+	if got := (AISummaryConfig{ProviderID: &pid}).SummaryModel(); got != "claude-sonnet-4-5" {
+		t.Fatalf("SummaryModel = %q, want the provider default", got)
+	}
+	// An explicit choice must not be overridden by the provider default.
+	if got := (AISummaryConfig{ProviderID: &pid, Model: "claude-opus-4-5"}).SummaryModel(); got != "claude-opus-4-5" {
+		t.Fatalf("SummaryModel = %q, want the explicit model", got)
+	}
+}
+
+func TestSummaryModel_ProviderWithoutDefaultStaysEmpty(t *testing.T) {
+	pid := int64(45)
+	ReplaceProviders([]*Provider{{
+		ID: 45, Name: "GW", Protocol: ProviderProtocolOpenAI,
+		BaseURL: "https://gw.example/v1", APIKey: "sk-x", AuthMode: ProviderAuthAuto,
+	}})
+	t.Cleanup(func() { ReplaceProviders(nil) })
+
+	if got := (AISummaryConfig{ProviderID: &pid}).SummaryModel(); got != "" {
+		t.Fatalf("SummaryModel = %q, want empty so the caller's last resort applies", got)
+	}
+}
