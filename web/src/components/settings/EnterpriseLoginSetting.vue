@@ -587,7 +587,7 @@ onMounted(load)
   padding: var(--space-3) var(--space-4);
   border-radius: var(--radius-sm);
   font-size: var(--font-size-sm);
-  word-break: break-word;
+  overflow-wrap: anywhere;
 }
 
 .ent-msg--ok {
