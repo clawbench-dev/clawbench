@@ -187,16 +187,17 @@ export class NavigationPage {
 
   // --- Overflow menu (narrow dock only) ---
   //
-  // In wide mode every tab is rendered inline in `.wide-dock-center` and there
-  // is no overflow button at all, so these helpers must only be used against
-  // the narrow (bottom) dock.
+  // The wide rail can fold entries into its own flyout too (on a short window),
+  // so both overflow affordances exist in the app. Scope to the bottom dock and
+  // the bottom popup instead of the bare class names.
 
   /** Open the overflow menu (3-dot button). Narrow dock only. */
   async openOverflowMenu(): Promise<void> {
-    const overflowBtn = this.page.locator('.dock-overflow-btn')
+    const overflowBtn = this.page.locator('.bottom-dock .dock-overflow-btn')
     await expect(overflowBtn).toBeVisible({ timeout: 5000 })
     await overflowBtn.click()
-    await expect(this.page.locator('.dock-overflow-popup')).toBeVisible()
+    // The bottom popup is the only one without the side-flyout modifier.
+    await expect(this.page.locator('.dock-overflow-popup:not(.dock-overflow-popup--side)')).toBeVisible()
   }
 
   /** Switch to a tab through the narrow dock's overflow menu. */

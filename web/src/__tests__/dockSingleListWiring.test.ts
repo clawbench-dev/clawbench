@@ -27,13 +27,16 @@ describe('dock renders a single ordered list', () => {
     }
   })
 
-  it('renders exactly one loop in the wide dock, over visibleDockTabs', () => {
+  it('renders exactly one loop in the wide dock, over the measured split', () => {
     const wide = template.slice(
       template.indexOf('class="wide-dock"'),
       template.indexOf('class="content-area"'),
     )
-    expect(wide).toContain('v-for="tab in visibleDockTabs"')
-    expect(wide.match(/v-for="tab in/g) ?? []).toHaveLength(1)
+    // The wide rail now splits the same ordered list by available HEIGHT, so the
+    // loop runs over the inline slice — still one loop, still the same order.
+    expect(wide).toContain('v-for="entry in wideInlineEntries"')
+    expect(wide.match(/v-for="entry in/g) ?? []).toHaveLength(1)
+    expect(wide).not.toContain('v-for="tab in visibleDockTabs"')
   })
 
   it('does not hard-code the old head buttons in the narrow dock', () => {
@@ -58,20 +61,22 @@ describe('dock renders a single ordered list', () => {
   })
 
   it('positions both active indicators from the rendered order', () => {
-    const wideStart = app.indexOf('const wideDockTabIds')
-    expect(wideStart, 'wide dock render list not found').toBeGreaterThan(-1)
     // Runtime apps are drawn after the plugin tabs by the same column, so the
     // indicator's list must include them or `indexOf(leftTab)` is -1 and the
     // highlight jumps to the first entry when an app is active.
-    const wideList = app.slice(wideStart, wideStart + 400)
-    expect(wideList).toContain('visibleDockTabs.value')
-    expect(wideList).toContain('dockHostAppEntries.value.map((a) => hostAppTabId(a.id))')
+    const wideStart = app.indexOf('const wideDockRenderedTabs')
+    expect(wideStart, 'wide dock render list not found').toBeGreaterThan(-1)
+    const wideList = app.slice(wideStart, wideStart + 500)
+    expect(wideList).toContain('wideInlineTabs.value')
+    expect(wideList).toContain('wideSingleDirectTab.value')
 
     const wideIndex = app.indexOf('const wideDockActiveIndex')
     expect(wideIndex).toBeGreaterThan(-1)
-    expect(app.slice(wideIndex, wideIndex + 260)).toContain(
-      'wideDockTabIds.value.indexOf(leftTab.value)',
-    )
+    const wideIndexBody = app.slice(wideIndex, wideIndex + 300)
+    expect(wideIndexBody).toContain('wideDockRenderedTabs.value.indexOf(leftTab.value)')
+    // A tab folded into the flyout must highlight the overflow button instead
+    // of falling back to the first entry (same rule as the bottom dock).
+    expect(wideIndexBody).toContain('wideShowOverflowButton.value')
 
     const narrowStart = app.indexOf('const dockActiveIndex')
     expect(narrowStart).toBeGreaterThan(-1)

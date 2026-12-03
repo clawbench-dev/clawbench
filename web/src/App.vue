@@ -55,34 +55,72 @@
       <main class="main-content" :class="{ 'wide-screen': isWideScreen }">
         <!-- Wide-screen vertical dock (non-chat tabs only) -->
         <div v-show="isWideScreen" class="wide-dock">
-          <div class="wide-dock-center">
+          <div ref="wideDockRef" class="wide-dock-center">
             <div class="dock-active-indicator wide-dock-active-indicator" v-show="!leftCollapsed" :style="wideDockIndicatorStyle"></div>
             <!-- ONE ordered list: every left-column tab, in the user's order.
                  There is no fixed head any more — the manager can drag any
                  entry (including settings) anywhere. Each button carries its
-                 own badge/dot/state classes from the plugin's declaration. -->
-            <DockTabButton
-              v-for="tab in visibleDockTabs"
-              :key="tab"
-              :tab="tab"
-              variant="wide"
-              :active="leftTab === tab && !leftCollapsed"
-              :suppress-badge="leftTab === tab"
-              @click="handleWideDockTabClick(tab)"
-            />
-            <!-- 运行期装进来的应用，排在编译期页签之后。它们是数据不是代码，
-                 所以不参与排序/预设/开关那一套——那套的管理器只认识插件。 -->
+                 own badge/dot/state classes from the plugin's declaration.
+                 Only the first N entries that fit the rail's height render
+                 inline; the rest move into the overflow menu, exactly like the
+                 narrow bottom dock. -->
+            <template v-for="entry in wideInlineEntries" :key="entry.tab">
+              <HostAppTabButton
+                v-if="entry.app"
+                :tab="entry.tab"
+                :title="entry.app.name"
+                :icon="entry.app.icon"
+                variant="wide"
+                :active="leftTab === entry.tab && !leftCollapsed"
+                :bad="hostAppBadReason(entry.app)"
+                @click="handleHostAppTabClick(entry.app.id)"
+              />
+              <DockTabButton
+                v-else
+                :tab="entry.tab"
+                variant="wide"
+                :active="leftTab === entry.tab && !leftCollapsed"
+                :suppress-badge="leftTab === entry.tab"
+                @click="handleWideDockTabClick(entry.tab)"
+              />
+            </template>
+            <!-- Single remaining popup item shown directly (no overflow menu) -->
             <HostAppTabButton
-              v-for="app in dockHostAppEntries"
-              :key="hostAppTabId(app.id)"
-              :tab="hostAppTabId(app.id)"
-              :title="app.name"
-              :icon="app.icon"
+              v-if="wideSingleDirectEntry?.app"
+              :tab="wideSingleDirectEntry.tab"
+              :title="wideSingleDirectEntry.app.name"
+              :icon="wideSingleDirectEntry.app.icon"
               variant="wide"
-              :active="leftTab === hostAppTabId(app.id) && !leftCollapsed"
-              :bad="hostAppBadReason(app)"
-              @click="handleHostAppTabClick(app.id)"
+              :active="leftTab === wideSingleDirectEntry.tab && !leftCollapsed"
+              :bad="hostAppBadReason(wideSingleDirectEntry.app)"
+              @click="handleHostAppTabClick(wideSingleDirectEntry.app.id)"
             />
+            <DockTabButton
+              v-else-if="wideSingleDirectEntry"
+              :tab="wideSingleDirectEntry.tab"
+              variant="wide"
+              :active="leftTab === wideSingleDirectEntry.tab && !leftCollapsed"
+              :suppress-badge="leftTab === wideSingleDirectEntry.tab"
+              @click="handleWideDockTabClick(wideSingleDirectEntry.tab)"
+            />
+            <!-- Overflow button (popup has >1 items). Gated on the layout too:
+                 both docks stay mounted, and a hidden duplicate would make
+                 `.dock-overflow-btn` ambiguous (E2E locators, strict mode). -->
+            <div v-if="isWideScreen && wideShowOverflowButton" class="dock-overflow-wrapper">
+              <button
+                ref="wideOverflowBtnRef"
+                class="dock-btn dock-overflow-btn"
+                :class="{ active: isWideOverflowTabActive }"
+                v-dock-tip="wideOverflowButtonTitle"
+                :aria-label="wideOverflowButtonTitle"
+                :aria-expanded="wideOverflowMenuOpen"
+                aria-haspopup="menu"
+                @click.stop="toggleWideOverflowMenu"
+              >
+                <component :is="wideOverflowButtonIcon" />
+              </button>
+              <span v-if="wideOverflowBadgeCount > 0 && !isWideOverflowTabActive" class="dock-badge dock-badge-count count-badge" :class="{ 'dock-badge-pop': wideOverflowPop }" @animationend="onWideOverflowBadgeAnimEnd">{{ formatBadgeCount(wideOverflowBadgeCount) }}</span>
+            </div>
           </div>
         </div>
 
@@ -665,8 +703,10 @@
               :active="activeTab === singleDirectEntry.tab"
               @click="activateDockTab(singleDirectEntry.tab)"
             />
-            <!-- Overflow button (popup has >1 items) -->
-            <div v-if="showOverflowButton" class="dock-overflow-wrapper">
+            <!-- Overflow button (popup has >1 items). Same layout gate as the
+                 wide rail: only the visible dock may own a
+                 `.dock-overflow-btn`. -->
+            <div v-if="!isWideScreen && showOverflowButton" class="dock-overflow-wrapper">
               <button
                 ref="overflowBtnRef"
                 class="dock-btn dock-overflow-btn"
@@ -706,6 +746,35 @@
               variant="popup"
               :active="activeTab === entry.tab"
               @click="handleOverflowSelect(entry.tab)"
+            />
+          </template>
+        </div>
+      </Transition>
+    </Teleport>
+
+    <!-- Wide-screen dock overflow: a flyout to the RIGHT of the vertical rail,
+         bottom-aligned with the overflow button (the button is the last item,
+         so the menu grows upwards). Same rows as the bottom dock's popup. -->
+    <Teleport to="body">
+      <Transition name="dock-popup">
+        <div v-if="wideOverflowMenuOpen" class="dock-overflow-popup dock-overflow-popup--side" :style="wideOverflowPopupStyle" @keydown.escape="wideOverflowMenuOpen = false">
+          <template v-for="entry in widePopupEntries" :key="entry.tab">
+            <HostAppTabButton
+              v-if="entry.app"
+              :tab="entry.tab"
+              :title="entry.app.name"
+              :icon="entry.app.icon"
+              variant="popup"
+              :active="leftTab === entry.tab"
+              :bad="hostAppBadReason(entry.app)"
+              @click="handleWideOverflowSelect(entry)"
+            />
+            <DockTabButton
+              v-else
+              :tab="entry.tab"
+              variant="popup"
+              :active="leftTab === entry.tab"
+              @click="handleWideOverflowSelect(entry)"
             />
           </template>
         </div>
@@ -3292,6 +3361,7 @@ async function handleLoginSuccess() {
     applyEffectiveUIScale()
     applyFontConfig()
     startDockResize()
+    startWideDockResize()
     // Measure dock height and set --dock-height CSS variable for fixed-position elements
     const dockWrapper = document.querySelector<HTMLElement>('.bottom-dock-wrapper')
     if (dockWrapper) {
@@ -3860,11 +3930,104 @@ const singleDirectEntry = computed(() =>
   singleDirectTab.value ? { tab: singleDirectTab.value, app: hostAppByTabId(singleDirectTab.value) } : null,
 )
 
-// Wide-screen vertical dock: all tabs are always shown inline (the ordered
-// list). No height measurement, no overflow popup — the vertical dock has
-// plenty of space on wide screens, and the container scrolls
-// if the window is ever too short. The dock's availability is never dependent
-// on runtime geometry, so it cannot collapse on mount/login/resize.
+// Wide-screen vertical dock overflow — the SAME measured split as the bottom
+// dock, on the other axis. The rail measures its own height and only promotes
+// as many entries as fit; the rest move into a flyout menu. Before this the
+// rail simply ran past the bottom of the window, so on a short window the last
+// tabs were unreachable.
+const wideDockRef = ref<HTMLElement | null>(null)
+const {
+  inlineOverflowTabs: wideInlineTabs,
+  popupOverflowTabs: widePopupTabs,
+  singleDirectTab: wideSingleDirectTab,
+  showOverflowButton: wideShowOverflowButton,
+  startObserving: startWideDockResize,
+  stopObserving: stopWideDockResize,
+} = useDockOverflow(
+  () => wideDockRef.value,
+  () => [...visibleDockTabs.value, ...dockHostAppEntries.value.map((a) => hostAppTabId(a.id))],
+  // No pinned entry: the vertical rail has no chat button, so every tab takes
+  // part in the measured split.
+  { direction: 'vertical', primaryCount: 0 },
+)
+
+const wideInlineEntries = computed(() =>
+  wideInlineTabs.value.map((tab) => ({ tab, app: hostAppByTabId(tab) })),
+)
+const widePopupEntries = computed(() =>
+  widePopupTabs.value.map((tab) => ({ tab, app: hostAppByTabId(tab) })),
+)
+const wideSingleDirectEntry = computed(() =>
+  wideSingleDirectTab.value
+    ? { tab: wideSingleDirectTab.value, app: hostAppByTabId(wideSingleDirectTab.value) }
+    : null,
+)
+
+// The flyout keeps its own state: both docks stay mounted (v-show), and one
+// template ref cannot point at two buttons.
+const wideOverflowMenuOpen = ref(false)
+const wideOverflowBtnRef = ref<HTMLElement | null>(null)
+
+const isWideOverflowTabActive = computed(() => widePopupTabs.value.includes(leftTab.value))
+
+const wideOverflowPopupStyle = computed<CSSProperties>(() => {
+  const btn = wideOverflowBtnRef.value
+  if (!btn) return {}
+  const rect = btn.getBoundingClientRect()
+  const vp = getZoomedViewport()
+  return {
+    position: 'fixed',
+    // Right of the rail, bottom-aligned with the button. The overflow button is
+    // the last item, so the menu grows upwards.
+    left: `${toFixedCSS(rect.right + 8)}px`,
+    bottom: `${toFixedCSS(vp.height - rect.bottom)}px`,
+    // A long menu must not run past the top of the window.
+    maxHeight: `${toFixedCSS(vp.height - 16)}px`,
+    overflowY: 'auto',
+  }
+})
+
+const wideOverflowButtonIcon = computed(() => {
+  // If the active tab is in the popup, show its icon on the overflow button.
+  if (widePopupTabs.value.includes(leftTab.value)) {
+    return dockTabIcon(leftTab.value) ?? MoreHorizontal
+  }
+  return MoreHorizontal
+})
+
+const wideOverflowBadgeCount = computed(() =>
+  widePopupTabs.value.reduce((sum, tab) => sum + (resolveDockBadge(tab)?.count ?? 0), 0),
+)
+
+const { popping: wideOverflowPop, onBadgeAnimEnd: onWideOverflowBadgeAnimEnd } = useBadgePop(
+  () => wideOverflowBadgeCount.value,
+)
+
+const wideOverflowButtonTitle = computed(() => {
+  if (widePopupTabs.value.includes(leftTab.value)) {
+    return dockTabTitle(leftTab.value) || t('nav.more')
+  }
+  return t('nav.more')
+})
+
+function toggleWideOverflowMenu() {
+  wideOverflowMenuOpen.value = !wideOverflowMenuOpen.value
+}
+
+function handleWideOverflowSelect(entry: { tab: string; app?: HostApp }) {
+  wideOverflowMenuOpen.value = false
+  // Already on this tab: the menu was the whole point of the click.
+  if (leftTab.value === entry.tab) return
+  // Same activation as the inline buttons: runtime apps go through the app
+  // switch, plugin tabs through the wide-dock click (collapse/expand aware).
+  if (entry.app) handleHostAppTabClick(entry.app.id)
+  else handleWideDockTabClick(entry.tab)
+}
+
+// Close the flyout when layout changes (resize promotes/demotes items).
+watch(() => wideInlineTabs.value.length, () => {
+  wideOverflowMenuOpen.value = false
+})
 
 // Close overflow popup when layout changes (resize promotes/demotes items)
 watch(() => inlineOverflowTabs.value.length, () => {
@@ -3909,6 +4072,7 @@ watch(isSoftKeyboardOpen, (open) => {
 watch([() => localConfig.uiScale], () => {
   requestAnimationFrame(() => {
     startDockResize()
+    startWideDockResize()
     // Also update --dock-height CSS variable for fixed-position elements
     const dw = document.querySelector<HTMLElement>('.bottom-dock-wrapper')
     if (dw) {
@@ -3994,6 +4158,9 @@ watch(isWideScreen, (val) => {
     if (enteredTab !== 'chat') setLeftCollapsed(false)
     onTabSwitch('chat')
     overflowMenuOpen.value = false
+    // The rail becomes visible here — measure its height once layout settles
+    // (the observer may miss the display:none → visible transition).
+    nextTick(() => startWideDockResize())
     // Focus continuity: the pane the user was working in becomes the active one.
     // If the chat pane is collapsed (persisted), focus must stay on the left
     // pane — the chat pane is invisible, so right-pane shortcuts would fire
@@ -4004,6 +4171,8 @@ watch(isWideScreen, (val) => {
     document.documentElement.style.setProperty('--dock-height', '0px')
   } else {
     onTabSwitch(activeTab.value)
+    // The rail is hidden — its flyout must not linger over the bottom dock.
+    wideOverflowMenuOpen.value = false
     // Bottom dock visible again — re-measure (ResizeObserver may miss the
     // display:none → visible transition, see the keyboard safety-net comment).
     nextTick(() => {
@@ -4297,17 +4466,19 @@ function onChatColDrop(e: DragEvent) {
   }
 }
 
-// 宽栏实际渲染的顺序：先插件页签，再运行期应用（与模板里的两个 v-for 一致）。
-// 指示器要按这条列表定位，否则切到应用时 indexOf 返回 -1、高亮跳回第一项。
-const wideDockTabIds = computed(() => [
-  ...visibleDockTabs.value,
-  ...dockHostAppEntries.value.map((a) => hostAppTabId(a.id)),
-])
+// 宽栏实际渲染的顺序：内联页签（插件 + 运行期应用，按用户排序）→ 单独剩下的
+// 那一项 → 溢出按钮。指示器按这条列表定位；页签被收进溢出菜单时，高亮落在
+// 溢出按钮上（与底部 Dock 同一规则）。
+const wideDockRenderedTabs = computed(() => {
+  const tabs = wideInlineTabs.value.slice()
+  if (wideSingleDirectTab.value) tabs.push(wideSingleDirectTab.value)
+  return tabs
+})
 
 const wideDockActiveIndex = computed(() => {
-  // The rendered dock IS the ordered list — no head/tail concatenation.
-  const i = wideDockTabIds.value.indexOf(leftTab.value)
-  return i >= 0 ? i : 0
+  const i = wideDockRenderedTabs.value.indexOf(leftTab.value)
+  if (i >= 0) return i
+  return wideShowOverflowButton.value ? wideDockRenderedTabs.value.length : 0
 })
 const wideDockIndicatorStyle = computed(() => ({
   // .wide-dock-center has a top padding (v-bind WIDE_DOCK_PAD_TOP); the
@@ -4381,6 +4552,9 @@ function handleOverflowOutsideClick(e: MouseEvent) {
   const target = e.target as Element | null
   if (overflowMenuOpen.value && !target?.closest('.dock-overflow-popup') && !target?.closest('.dock-overflow-btn')) {
     overflowMenuOpen.value = false
+  }
+  if (wideOverflowMenuOpen.value && !target?.closest('.dock-overflow-popup') && !target?.closest('.dock-overflow-btn')) {
+    wideOverflowMenuOpen.value = false
   }
   // Close any open table block copy menus (dropdowns injected into markdown)
   if (!target?.closest('.table-block-copy-menu') && !target?.closest('.table-block-copy-btn')) {
@@ -4776,6 +4950,7 @@ onMounted(async () => {
     applyEffectiveUIScale()
     applyFontConfig()
     startDockResize()
+    startWideDockResize()
     // 应用清单（运行期数据）。失败不阻塞启动：拉不到就只是左栏少几项，
     // lastError 留给将来的应用管理界面用。
     void loadHostApps()
@@ -5144,6 +5319,7 @@ onUnmounted(() => {
     stopExternalLinkClick = null
     activeLineScrollCancel?.()
     stopDockResize()
+    stopWideDockResize()
     removeTaskHandler()
     removeCompletionHandler()
     completionPopover.reset()
@@ -5654,8 +5830,9 @@ onUnmounted(() => {
     /* Keep in sync with the JS constant WIDE_DOCK_PAD_TOP_DESIGN — the absolute
        active indicator offsets by the same design value (through `dp()`). */
     padding-top: calc(v-bind(WIDE_DOCK_PAD_TOP_DESIGN) * var(--dp));
-    /* All tabs are always rendered inline; on a very short window the dock
-       scrolls instead of collapsing buttons into a menu. */
+    /* Only the entries that fit the measured height render inline; the rest go
+       to the overflow flyout. `auto` is a last-resort fallback for a window so
+       short that even one button cannot fit (the scrollbar stays hidden). */
     overflow-y: auto;
     scrollbar-width: none;
 }
@@ -5865,6 +6042,17 @@ onUnmounted(() => {
     border-right: 1px solid color-mix(in srgb, var(--border-color) 60%, transparent);
     border-bottom: 1px solid color-mix(in srgb, var(--border-color) 60%, transparent);
     transform: rotate(45deg);
+}
+
+/* Wide-dock flyout: opens to the RIGHT of the rail, so the pointer sits on the
+   popup's left edge instead of its bottom edge. */
+.dock-overflow-popup--side::after {
+    bottom: calc(12 * var(--dp));
+    left: calc(-6 * var(--dp));
+    right: auto;
+    border-right: none;
+    border-left: 1px solid color-mix(in srgb, var(--border-color) 60%, transparent);
+    border-bottom: 1px solid color-mix(in srgb, var(--border-color) 60%, transparent);
 }
 
 /* Popup transition */
