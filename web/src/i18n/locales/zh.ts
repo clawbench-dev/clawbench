@@ -5343,6 +5343,7 @@ export default {
     sttEnhanceSourceManual: '使用手动填写的内容',
     sttEnhanceSourceExtract: '来自文档原文（摘要模型还没生成）',
     sttEnhanceSourceModel: '由摘要模型生成',
+    sttEnhanceSourceUnsupported: '当前引擎不支持热词和上下文（阿里云、腾讯云只认控制台建好的词表）',
     currentPassword: '当前密码',
     newPassword: '新密码',
     confirmPassword: '确认密码',

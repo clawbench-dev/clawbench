@@ -78,6 +78,13 @@ const error = ref('')
 
 const sourceText = computed(() => {
   if (!view.value) return ''
+  // Auto is configured but nothing was produced: this engine takes no list and
+  // no context at all (Alibaba / Tencent only read a console vocabulary), which
+  // is not the same thing as the mode being off.
+  const autoOn = view.value.hotword_mode === 'auto' || view.value.context_mode === 'auto'
+  if (view.value.source === 'off' && autoOn) {
+    return t('settings.sttEnhanceSourceUnsupported')
+  }
   const key = `settings.sttEnhanceSource${view.value.source.charAt(0).toUpperCase()}${view.value.source.slice(1)}`
   return t(key)
 })
