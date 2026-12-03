@@ -17,7 +17,7 @@ import (
 func TestNewAnthropic_Defaults(t *testing.T) {
 	s := NewAnthropic("https://api.anthropic.com/v1/messages", "sk-ant-test", "")
 	assert.Equal(t, "https://api.anthropic.com/v1/messages", s.BaseURL)
-	assert.Equal(t, "claude-3-5-haiku-latest", s.Model)
+	assert.Equal(t, "claude-haiku-4-5", s.Model)
 	assert.Equal(t, "sk-ant-test", s.Key)
 	assert.NotNil(t, s.HTTPClient)
 }
