@@ -885,6 +885,7 @@ export const categoryItems: Record<string, CategoryEntry[]> = {
           { labelKey: 'settings.items.sttEnhanceManual', value: 'manual' },
         ] },
         { labelKey: 'settings.items.sttContextText', descriptionKey: 'settings.items.sttContextTextDesc', key: 'stt.context_text', type: 'textarea', source: 'server', maxLength: 4000, dependsOn: { key: 'stt.context_mode', value: 'manual' } },
+        { labelKey: 'settings.items.sttEnhancePreview', descriptionKey: 'settings.items.sttEnhancePreviewDesc', key: 'sttEnhancePreview', type: 'action', source: 'local' },
 
         // Recorded, not typed: click the row and press the combination. The
         // stored value is still `Ctrl+M`-style text, so old configs keep working.

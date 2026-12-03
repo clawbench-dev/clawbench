@@ -250,3 +250,67 @@ func TestSTTEnhancementNoModelNeverSummarizes(t *testing.T) {
 		t.Fatalf("contexts = %q / %q, want the same extract twice", first, second)
 	}
 }
+
+// TestSTTEnhancementPreview covers the settings preview: it waits for the model,
+// caches the result, and only re-runs on an explicit refresh.
+func TestSTTEnhancementPreview(t *testing.T) {
+	project := t.TempDir()
+	if err := os.WriteFile(filepath.Join(project, "AGENTS.md"), []byte("# 项目\n\n**ClawBench** 说明\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	resetSTTEnhance(t, model.STTConfig{HotwordMode: "auto", ContextMode: "auto"}, t.TempDir())
+	model.ConfigInstance.AISummary.API.BaseURL = "http://summary.invalid"
+	model.ConfigInstance.AISummary.Model = "summary-model"
+
+	oldEnrich := sttEnrichDoc
+	calls := 0
+	sttEnrichDoc = func(context.Context, string) (sttEnriched, error) {
+		calls++
+		return sttEnriched{Context: "模型给的上下文", Terms: []string{"ACP"}}, nil
+	}
+	t.Cleanup(func() { sttEnrichDoc = oldEnrich })
+
+	limits := stt.Limits{MaxHotwords: 50, MaxContextRunes: 200}
+	view := STTEnhancementPreview(project, limits, false)
+	if view.Source != "model" || view.Context != "模型给的上下文" {
+		t.Fatalf("view = %+v", view)
+	}
+	if !containsTerm(view.Hotwords, "ACP") || !containsTerm(view.Hotwords, "ClawBench") {
+		t.Fatalf("hotwords = %v, want structural + model terms", view.Hotwords)
+	}
+	if view.Document != "AGENTS.md" || !view.ModelReady {
+		t.Fatalf("document/model = %q/%v", view.Document, view.ModelReady)
+	}
+
+	// Cached: a second look must not call the model again.
+	STTEnhancementPreview(project, limits, false)
+	if calls != 1 {
+		t.Fatalf("model called %d times, want the cached answer", calls)
+	}
+
+	// Refresh forces a new call.
+	STTEnhancementPreview(project, limits, true)
+	if calls != 2 {
+		t.Fatalf("refresh called the model %d times, want 2 total", calls)
+	}
+
+	// No model: the preview shows the extract and says so.
+	model.ConfigInstance.AISummary = model.AISummaryConfig{}
+	view = STTEnhancementPreview(project, limits, true)
+	if view.Source != "extract" || view.ModelReady {
+		t.Fatalf("no-model view = %+v", view)
+	}
+
+	// Manual mode does not touch the document at all.
+	resetSTTEnhance(t, model.STTConfig{HotwordMode: "manual", Hotwords: "A，B", ContextMode: "manual", ContextText: "手动上下文"}, t.TempDir())
+	view = STTEnhancementPreview(project, limits, false)
+	if view.Source != "manual" || view.Context != "手动上下文" || len(view.Hotwords) != 2 {
+		t.Fatalf("manual view = %+v", view)
+	}
+
+	// Both off.
+	resetSTTEnhance(t, model.STTConfig{}, t.TempDir())
+	if view := STTEnhancementPreview(project, limits, false); view.Source != "off" {
+		t.Fatalf("off view = %+v", view)
+	}
+}

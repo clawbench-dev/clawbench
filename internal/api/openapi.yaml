@@ -8456,6 +8456,49 @@ paths:
         "200":
           description: 识别文本
 
+  /api/stt/enhancement:
+    get:
+      tags: [STT]
+      summary: 当前项目的识别增强内容
+      description: |
+        返回当前项目自动提取的热词和上下文——就是实际会发给识别引擎的内容。
+        设置页用它做预览；会等待摘要模型（首次可能几秒），同时把结果写进缓存，
+        因此下一次开麦是即时的。
+      operationId: sttEnhancementPreview
+      responses:
+        "200":
+          description: 热词与上下文
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  hotwords:
+                    type: array
+                    items: { type: string }
+                  context: { type: string }
+                  source:
+                    type: string
+                    enum: [off, manual, extract, model]
+                  model_ready: { type: boolean }
+                  document: { type: string }
+                  hotword_mode: { type: string }
+                  context_mode: { type: string }
+        "503":
+          description: 未配置语音识别引擎
+
+  /api/stt/enhancement/refresh:
+    post:
+      tags: [STT]
+      summary: 重新生成当前项目的识别增强内容
+      description: 丢掉缓存后重新提取并调用摘要模型，返回与 GET 相同的结果。
+      operationId: sttEnhancementRefresh
+      responses:
+        "200":
+          description: 重新生成后的热词与上下文
+        "503":
+          description: 未配置语音识别引擎
+
   /api/stt/transcribe/ws:
     get:
       tags: [STT]

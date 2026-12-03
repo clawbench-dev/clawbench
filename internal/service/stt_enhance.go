@@ -102,15 +102,7 @@ var sttGenericHeadings = map[string]bool{
 // project, honoring the configured modes. An empty result means "send nothing",
 // which is also what happens when both modes are off.
 func STTEnhancement(projectPath string, limits stt.Limits) (hotwords []string, contextText string) {
-	cfg := model.ConfigInstance.STT
-	hotwordMode := strings.ToLower(strings.TrimSpace(cfg.HotwordMode))
-	contextMode := strings.ToLower(strings.TrimSpace(cfg.ContextMode))
-	if hotwordMode == "" || hotwordMode == "off" {
-		hotwordMode = ""
-	}
-	if contextMode == "" || contextMode == "off" {
-		contextMode = ""
-	}
+	hotwordMode, contextMode := sttEnhanceModes()
 	if hotwordMode == "" && contextMode == "" {
 		return nil, ""
 	}
@@ -122,6 +114,7 @@ func STTEnhancement(projectPath string, limits stt.Limits) (hotwords []string, c
 		contextMode = ""
 	}
 
+	cfg := model.ConfigInstance.STT
 	if hotwordMode == "manual" {
 		hotwords = clampSTTTerms(stt.ParseHotwords(cfg.Hotwords))
 	}
@@ -144,6 +137,143 @@ func STTEnhancement(projectPath string, limits stt.Limits) (hotwords []string, c
 		contextText = entry.Context
 	}
 	return clampToLimits(hotwords, contextText, limits)
+}
+
+// sttEnhanceModes normalizes the two mode settings to "" (off), "auto" or
+// "manual". Anything unrecognized is off, so a hand-edited config cannot make
+// the recogniser send something the user did not ask for.
+func sttEnhanceModes() (hotwordMode, contextMode string) {
+	cfg := model.ConfigInstance.STT
+	return normalizeSTTMode(cfg.HotwordMode), normalizeSTTMode(cfg.ContextMode)
+}
+
+func normalizeSTTMode(v string) string {
+	switch strings.ToLower(strings.TrimSpace(v)) {
+	case "auto":
+		return "auto"
+	case "manual":
+		return "manual"
+	default:
+		return ""
+	}
+}
+
+// STTEnhancementView is the settings preview: exactly what the recogniser would
+// be given for this project right now.
+type STTEnhancementView struct {
+	Hotwords    []string `json:"hotwords"`
+	Context     string   `json:"context"`
+	Source      string   `json:"source"` // off | manual | extract | model
+	ModelReady  bool     `json:"model_ready"`
+	Document    string   `json:"document"`
+	HotwordMode string   `json:"hotword_mode"`
+	ContextMode string   `json:"context_mode"`
+}
+
+// STTEnhancementPreview answers the settings page. Unlike the microphone path it
+// MAY wait for the model: the user asked to see the result, so a spinner is
+// better than showing a stale extract. It also warms the cache, which is why the
+// next microphone open is instant.
+//
+// refresh drops the cached entry first, forcing a new model call.
+func STTEnhancementPreview(projectPath string, limits stt.Limits, refresh bool) STTEnhancementView {
+	hotwordMode, contextMode := sttEnhanceModes()
+	view := STTEnhancementView{
+		HotwordMode: hotwordMode,
+		ContextMode: contextMode,
+		ModelReady:  sttSummaryModelKey() != "",
+		Source:      "off",
+	}
+	if view.HotwordMode == "" {
+		view.HotwordMode = "off"
+	}
+	if view.ContextMode == "" {
+		view.ContextMode = "off"
+	}
+	if limits.MaxHotwords <= 0 {
+		hotwordMode = ""
+	}
+	if limits.MaxContextRunes <= 0 {
+		contextMode = ""
+	}
+
+	cfg := model.ConfigInstance.STT
+	if hotwordMode == "manual" {
+		view.Hotwords = clampSTTTerms(stt.ParseHotwords(cfg.Hotwords))
+		view.Source = "manual"
+	}
+	if contextMode == "manual" {
+		view.Context = clampSTTContext(cfg.ContextText)
+		view.Source = "manual"
+	}
+
+	if hotwordMode == "auto" || contextMode == "auto" {
+		if entry, ok := sttEnhanceSync(projectPath, refresh); ok {
+			view.Document = entry.File
+			if hotwordMode == "auto" {
+				view.Hotwords = entry.Hotwords
+			}
+			if contextMode == "auto" {
+				view.Context = entry.Context
+			}
+			if entry.Enriched {
+				view.Source = "model"
+			} else if view.Source == "off" {
+				view.Source = "extract"
+			}
+		}
+	}
+	view.Hotwords, view.Context = clampToLimits(view.Hotwords, view.Context, limits)
+	return view
+}
+
+// sttEnhanceSync computes the auto half synchronously, waiting for the model.
+func sttEnhanceSync(projectPath string, refresh bool) (sttEnhanceEntry, bool) {
+	name, doc := projectContextDocument(projectPath)
+	if doc == "" {
+		return sttEnhanceEntry{}, false
+	}
+	size, modTime := sttEnhanceFileStamp(projectPath, name)
+	modelKey := sttSummaryModelKey()
+
+	sttEnhanceMu.Lock()
+	sttEnhanceLoadLocked()
+	if refresh {
+		delete(sttEnhanceMap, projectPath)
+	}
+	e, found := sttEnhanceMap[projectPath]
+	sttEnhanceMu.Unlock()
+	if !refresh && found && e.File == name && e.Size == size && e.ModTime == modTime &&
+		e.Model == modelKey && (e.Enriched || modelKey == "") {
+		return e, true
+	}
+
+	entry := sttEnhanceEntry{
+		File:     name,
+		Size:     size,
+		ModTime:  modTime,
+		Model:    modelKey,
+		Hotwords: clampSTTTerms(STTDocTerms(doc)),
+		Context:  clampSTTContext(sttDocFallbackContext(doc)),
+	}
+	if modelKey != "" {
+		if enriched, err := sttEnrichDocument(doc); err == nil {
+			if enriched.Context != "" {
+				entry.Context = enriched.Context
+			}
+			entry.Hotwords = mergeSTTTerms(STTDocTerms(doc), enriched.Terms)
+			entry.Enriched = true
+		} else {
+			entry.TriedAt = time.Now().Unix()
+		}
+	}
+
+	sttEnhanceMu.Lock()
+	sttEnhanceLoadLocked()
+	sttEnhanceMap[projectPath] = entry
+	sttEnhanceSaveLocked()
+	sttEnhanceMu.Unlock()
+	return entry, true
 }
 
 // clampToLimits applies the engine's budgets to the final answer.

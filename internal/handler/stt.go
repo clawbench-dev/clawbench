@@ -118,6 +118,29 @@ func STTTranscribe(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{sttWSText: text})
 }
 
+// STTEnhancementPreview answers the settings page: the hotwords and context the
+// recogniser would receive for this project.
+//
+// GET returns the current answer (waiting for the model if it has not run yet —
+// the user asked to see it). POST re-runs it after dropping the cache, which is
+// the "重新生成" button.
+func STTEnhancementPreview(w http.ResponseWriter, r *http.Request) {
+	if !requireMethod(w, r, http.MethodGet, http.MethodPost) {
+		return
+	}
+	provider := GetSTTProvider()
+	if provider == nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]any{strReqError: "speech recognition is not configured"})
+		return
+	}
+	view := service.STTEnhancementPreview(
+		middleware.GetProjectFromCookie(r),
+		stt.EnhancementOf(provider).Limits(),
+		r.Method == http.MethodPost,
+	)
+	writeJSON(w, http.StatusOK, view)
+}
+
 // sttWSWriteTimeout is the timeout for individual WebSocket writes.
 const sttWSWriteTimeout = 5 * time.Second
 
