@@ -34,6 +34,7 @@
 - `entry`：模块文件，默认 `card.js`。
 - `prompt` / `promptScope`：提示词片段，以及它出现在哪里（`always` 或 `command:<命令名>`）。
 - `dataSource`：非空表示卡片只带 id，数据由平台按 id 取；必须同时声明 `card.read`。目前内置的读取只有任务（`"task"`）；其他数据请写进 `attributes`，或用应用已声明的能力自己取。
+- `idField`：`details` 里表示记录 id 的字段，默认 `id`。
 - `hidden`：卡片专用应用写 `true`，不进左栏，但在应用管理面板里还能看到。
 
 ## 二、模块

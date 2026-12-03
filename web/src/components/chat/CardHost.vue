@@ -188,7 +188,7 @@ async function dismiss(): Promise<void> {
 async function readCard(): Promise<unknown> {
   const s = spec.value
   if (!s) throw new Error('card app is not installed')
-  const id = (props.block.input || {}).id
+  const id = (props.block.input || {})[s.idField || 'id']
   const resp = await fetch(`/api/apps/${encodeURIComponent(s.app)}/invoke`, {
     method: 'POST',
     credentials: 'same-origin',

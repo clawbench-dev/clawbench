@@ -133,6 +133,8 @@ type Card struct {
 	DataSource string `json:"dataSource,omitempty"`
 	// Entry 是卡片模块，相对应用目录，默认 "card.js"。
 	Entry string `json:"entry,omitempty"`
+	// IDField 是 details 里表示记录 id 的字段，默认 "id"。
+	IDField string `json:"idField,omitempty"`
 }
 
 // CardAttribute 声明一个标签属性。

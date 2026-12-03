@@ -16,6 +16,7 @@ export interface CardSpec {
   fallback?: string
   dataSource?: string
   entry?: string
+  idField?: string
   version?: string
   attributes?: Array<{ name: string; required?: boolean; type?: string }>
 }

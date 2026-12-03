@@ -58,6 +58,8 @@ type Spec struct {
 	Entry string `json:"entry,omitempty"`
 	// DataSource names the server-side reader for id-only cards.
 	DataSource string `json:"dataSource,omitempty"`
+	// IDField names the details field that carries the record id, default "id".
+	IDField string `json:"idField,omitempty"`
 	// Version changes when the module file changes, so the browser can bust its
 	// module cache instead of running yesterday's code.
 	Version string `json:"version,omitempty"`
@@ -199,7 +201,18 @@ func (s Spec) validate() error {
 			return fmt.Errorf("card %q: attribute %q has unknown type %q", s.Tag, a.Name, a.Type)
 		}
 	}
+	if s.IDField != "" && !seen[s.IDField] {
+		return fmt.Errorf("card %q: idField %q must be one of its attributes", s.Tag, s.IDField)
+	}
 	return nil
+}
+
+// IDFieldName returns the attribute that carries the record id.
+func (s Spec) IDFieldName() string {
+	if s.IDField == "" {
+		return "id"
+	}
+	return s.IDField
 }
 
 // Match is one card tag found in a text block.

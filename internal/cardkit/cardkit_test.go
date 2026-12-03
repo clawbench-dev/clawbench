@@ -199,3 +199,21 @@ func TestAllIsSortedByTag(t *testing.T) {
 		t.Fatalf("All() = %+v", all)
 	}
 }
+
+func TestSpecIDField(t *testing.T) {
+	valid := minimal("task", "a")
+	valid.Attributes = []Attr{{Name: "taskId", Required: true, Type: AttrNumber}}
+	valid.IDField = "taskId"
+	if err := Validate(valid); err != nil {
+		t.Fatalf("valid idField rejected: %v", err)
+	}
+	if got := valid.IDFieldName(); got != "taskId" {
+		t.Fatalf("IDFieldName = %q", got)
+	}
+
+	bad := valid
+	bad.IDField = "missing"
+	if err := Validate(bad); err == nil {
+		t.Fatal("an idField not declared in details was accepted")
+	}
+}
