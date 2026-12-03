@@ -118,9 +118,9 @@
 - 真要跨家切换，只有 ACP 的 `providers/set`（`docs/dev/acp_provider_routing.md`：进程内生效、不写盘、UNSTABLE）；
   该文档的结论是「保持统一，暂不实现」。
 
-#### deepseek（CodeWhale）/ dsh
+#### dsh
 
-- 现在吃 `OPENAI_BASE_URL` / `OPENAI_API_KEY`（dsh 走 `DEEPSEEK_API_KEY` 或它自己的凭据库，不是我们注入）。
+- dsh 走 `DEEPSEEK_API_KEY` 或它自己的凭据库，不是我们注入。
 - 没找到可用的多提供商配置文件证据。dsh 是插件架构（Cordis），配置面很大但**未验证**，按「暂不支持」处理。
 
 #### antigravity

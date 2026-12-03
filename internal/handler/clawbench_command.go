@@ -219,7 +219,7 @@ PATCH /api/agents takes "mcp_servers" as an object: {"mode":"all"|"none"|"select
 
 Which agents can actually use MCP:
 - ACP agents and the built-in agent ("builtin"). The built-in agent runs its own MCP client (stdio and http; legacy sse is not supported and such servers are filtered out for it).
-- Three backends accept the field and ignore it entirely: "dsh", "deepseek", "pi". ClawBench filters the list out for them, so enabling MCP there does nothing. Tell the user instead of silently writing a policy.
+- Two backends accept the field and ignore it entirely: "dsh", "pi". ClawBench filters the list out for them, so enabling MCP there does nothing. Tell the user instead of silently writing a policy.
 - "codex" and "commandcode" reject the "sse" transport; the whole session fails if one is sent. Those servers are filtered out for them. Prefer "http" when the user has a choice.
 - "hermes" attaches MCP asynchronously, so the first turn after connecting may not see the tools. Mention this only if the user reports missing tools.
 

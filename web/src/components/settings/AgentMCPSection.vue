@@ -4,7 +4,7 @@
        definitions are global so a key is edited in one place.
 
        Transport support is per backend and was measured, not assumed:
-         - dsh / deepseek / pi accept the field and ignore it entirely
+         - dsh / pi accept the field and ignore it entirely
          - codex and commandcode do not support SSE; sending one fails session/new
        Entries that cannot work are grayed out AND disabled rather than left
        tickable: a tick that silently does nothing is worse than a disabled one. -->

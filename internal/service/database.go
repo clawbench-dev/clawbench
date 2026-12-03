@@ -1707,7 +1707,7 @@ func InitDB(runFromServer ...bool) error { //nolint:gocognit,gocyclo // multi-ta
 	// DeleteAgentWithTakeover). It is not a display-only field: BuildChatRequest
 	// uses it (together with an empty external_session_id) to force a FRESH
 	// native session on the first turn after the swap. Without that, CLI backends
-	// whose resume fallback is "--continue" (deepseek/codewhale, pi) would attach
+	// whose resume fallback is "--continue" (pi) would attach
 	// the new agent to whatever session that CLI last ran in the working
 	// directory — an unrelated transcript, silently.
 	//

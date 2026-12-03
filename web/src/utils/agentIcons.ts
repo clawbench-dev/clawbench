@@ -81,7 +81,6 @@ const agentSvgMap: Record<string, AgentSvgData> = {
     // so it wears the parent brand's blue Zhipu mark rather than falling back to
     // a bare initial "Z".
     zcode: { svg: extractSvgInner(zhipuIcon), viewBox: extractViewBox(zhipuIcon) },
-    deepseek: { svg: extractSvgInner(deepseekIcon), viewBox: extractViewBox(deepseekIcon) },
     // DeepSeek Harness is DeepSeek's official agent, so it shares the DeepSeek mark.
     dsh: { svg: extractSvgInner(deepseekIcon), viewBox: extractViewBox(deepseekIcon) },
     // OpenClaw's official mark is the red lobster; lobe-icons ships it as a

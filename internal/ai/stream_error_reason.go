@@ -36,7 +36,7 @@ var limitErrorPhrases = []string{
 //
 // Shared by every backend that has to classify an in-band error frame: OpenCode
 // (structured error type + HTTP status + message) and the plain-JSON CLIs
-// (deepseek/grok/pi/stream-json/codex), which only give us the message text.
+// (grok/pi/stream-json/codex), which only give us the message text.
 // Scanning the agent's own error message is safe because assistant content is
 // never inspected — a model merely talking about quotas cannot trip this.
 func isLimitErrorText(text string) bool {

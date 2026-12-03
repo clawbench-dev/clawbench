@@ -22,7 +22,6 @@ import (
 	_ "clawbench/internal/ai/backends/claude"
 	_ "clawbench/internal/ai/backends/codebuddy"
 	_ "clawbench/internal/ai/backends/codex"
-	_ "clawbench/internal/ai/backends/deepseek"
 	_ "clawbench/internal/ai/backends/opencode"
 	_ "clawbench/internal/ai/backends/pi"
 	"clawbench/internal/avatar"
@@ -1302,7 +1301,7 @@ func TestServeAgentRefreshModels_CLINotFoundSpecificError(t *testing.T) {
 	model.Agents["fake-cli"] = &model.Agent{
 		ID:      "fake-cli",
 		Name:    "Fake CLI",
-		Backend: "deepseek", // uses DefaultCmd "deepseek" which is unlikely on test PATH
+		Backend: "codex", // uses DefaultCmd "codex" which is unlikely on test PATH
 		Models:  []model.AgentModel{{ID: "m1", Name: "M1", Default: true}},
 	}
 	model.AgentList = append(model.AgentList, model.Agents["fake-cli"])

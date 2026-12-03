@@ -205,7 +205,7 @@ func BuildChatRequest(prompt, sessionID, projectPath, backendName, agentID, mode
 	// to the one running now (see DeleteAgentWithTakeover). Its native session id
 	// was cleared, and the history is injected as background by the fork path
 	// above — but resume must ALSO be false, which that path only guarantees for
-	// ACP. Several CLI backends (deepseek/codewhale, pi) fall back to
+	// ACP. Several CLI backends (pi) fall back to
 	// "--continue" when asked to resume without an id, which attaches the NEW
 	// agent to whatever session that CLI last ran in the working directory: an
 	// unrelated transcript, silently. A fresh session is the only safe answer.

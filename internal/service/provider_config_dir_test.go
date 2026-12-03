@@ -313,8 +313,8 @@ func TestApplyProviderConfigDir_RefusesProviderWithNoModels(t *testing.T) {
 func TestApplyProviderConfigDir_RefusesBackendWithoutConfigDir(t *testing.T) {
 	setupConfigDirTest(t)
 
-	// deepseek is env-driven: it has no config directory to relocate.
-	err := service.ApplyProviderConfigDirToAgent("deepseek", "agent-8", configDirProvider())
+	// zcode is env-driven: it has no config directory to relocate.
+	err := service.ApplyProviderConfigDirToAgent("zcode", "agent-8", configDirProvider())
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "no relocatable config directory")
 }

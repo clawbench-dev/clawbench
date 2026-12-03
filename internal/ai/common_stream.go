@@ -44,8 +44,8 @@ func normalizeToolInput(rawInput []byte, pathMappings map[string]string) ([]byte
 	// Apply the remappings in a single pass. A rule may only consume a key the
 	// frame ACTUALLY carried: without this snapshot, one rule's output becomes
 	// another rule's input and the result depends on map iteration order. That
-	// is not hypothetical — deepseek's table maps dirPath→path and path→file_path,
-	// so a directory argument used to land on either "path" or "file_path"
+	// is not hypothetical — a table that maps dirPath→path and path→file_path
+	// would land a directory argument on either "path" or "file_path"
 	// depending on which rule ran first.
 	original := make(map[string]struct{}, len(input))
 	for k := range input {

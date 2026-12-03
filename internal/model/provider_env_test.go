@@ -219,8 +219,6 @@ func TestProviderAuthModeError_MatchesBuildProviderEnv(t *testing.T) {
 	}{
 		{name: "anthropic bearer is expressible", backend: "claude", protocol: ProviderProtocolAnthropic, auth: ProviderAuthBearer},
 		{name: "openai bearer is dead", backend: "opencode", protocol: ProviderProtocolOpenAI, auth: ProviderAuthBearer, wantErr: true, wantText: "Bearer"},
-		{name: "deepseek bearer is dead", backend: "deepseek", protocol: ProviderProtocolOpenAI, auth: ProviderAuthBearer, wantErr: true, wantText: "Bearer"},
-		{name: "openai x-api-key stays available", backend: "deepseek", protocol: ProviderProtocolOpenAI, auth: ProviderAuthAPIKey},
 		{name: "gemini bearer is dead", backend: "antigravity", protocol: ProviderProtocolGemini, auth: ProviderAuthBearer, wantErr: true, wantText: "Bearer"},
 		// Key-only and config-file backends take the credential (or the file)
 		// and never read an auth mode, so nothing can be wrong there.
@@ -441,8 +439,8 @@ func TestProviderEnvForAgent(t *testing.T) {
 	}
 
 	// A binding the backend cannot express is an error, not an empty list.
-	// deepseek only speaks the OpenAI wire protocol.
-	if _, err := ProviderEnvForAgent("bound", "deepseek"); err == nil {
+	// kimi only speaks the OpenAI wire protocol.
+	if _, err := ProviderEnvForAgent("bound", "kimi"); err == nil {
 		t.Fatal("claude's anthropic provider must not be applied to an openai-only backend")
 	}
 }

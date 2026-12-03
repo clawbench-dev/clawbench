@@ -46,7 +46,7 @@ func TestACPStdoutFilter_PassesLargeJSONMessage(t *testing.T) {
 }
 
 func TestACPStdoutFilter_FixesStringNumericID(t *testing.T) {
-	// CodeWhale returns "id":"1" (string) when the request sent "id":1 (number)
+	// Some agents return "id":"1" (string) when the request sent "id":1 (number)
 	input := `{"jsonrpc":"2.0","id":"1","result":{"status":"ok"}}
 `
 	f := newACPStdoutFilter(strings.NewReader(input))

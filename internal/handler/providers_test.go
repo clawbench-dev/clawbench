@@ -895,7 +895,7 @@ func TestAgentPatch_RejectsProviderWhoseAuthModeTheBackendCannotExpress(t *testi
 	require.NotNil(t, legacy)
 	require.Equal(t, model.ProviderAuthBearer, legacy.AuthMode)
 
-	agent := &model.Agent{ID: "ds-agent", Name: "DeepSeek", Backend: "deepseek"}
+	agent := &model.Agent{ID: "oc-agent", Name: "OpenCode", Backend: "opencode"}
 	model.ReplaceAgents(map[string]*model.Agent{agent.ID: agent}, []*model.Agent{agent})
 
 	rec := doProviderRequest(t, ServeAgents, http.MethodPatch, "/api/agents", map[string]any{

@@ -45,7 +45,7 @@
 | opencode / mimo / pi / zcode | anthropic、openai | `ANTHROPIC_*` / `OPENAI_*` |
 | kimi | **配置目录**（+ OpenAI 环境变量） | `config.toml` + `KIMI_SHARE_DIR`；`KIMI_BASE_URL` / `KIMI_API_KEY` 仅 `type="kimi"` 时生效 |
 | pi | **配置目录** | `models.json` + `PI_CODING_AGENT_DIR` |
-| deepseek (codewhale) / dsh / hermes | openai | `OPENAI_BASE_URL` / `OPENAI_API_KEY` |
+| dsh / hermes | openai | `OPENAI_BASE_URL` / `OPENAI_API_KEY` |
 | grok | openai | `GROK_XAI_API_BASE_URL` / `XAI_API_KEY` |
 | antigravity | gemini | `GOOGLE_GEMINI_BASE_URL` / `GEMINI_API_KEY`；也支持私有协议 |
 | cursor | key-only | `CURSOR_API_KEY`（不支持自定义端点）；也支持私有协议 |

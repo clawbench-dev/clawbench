@@ -992,7 +992,7 @@ func TestProcessClawbenchCommand_MCPDocumentsBackendLimits(t *testing.T) {
 	result, err := processClawbenchCommand("/cb-mcp enable for all agents", "/p", "s")
 	require.NoError(t, err)
 
-	for _, backend := range []string{"dsh", "deepseek", "pi"} {
+	for _, backend := range []string{"dsh", "pi"} {
 		assert.Containsf(t, result, backend, "backend %q ignores MCP and must be named", backend)
 	}
 	assert.Contains(t, result, "sse", "the sse transport restriction must be stated")

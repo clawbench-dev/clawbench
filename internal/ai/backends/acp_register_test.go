@@ -203,27 +203,6 @@ func TestACPInitRegistration(t *testing.T) {
 		}
 	})
 
-	t.Run("deepseek", func(t *testing.T) {
-		p := mustLookup(t, "deepseek")
-		ACP := mustACP(t, p)
-
-		// DeepSeek (CodeWhale) ACP has both InputRemaps and ToolCallIDPrefixes
-		remaps := ACP.InputRemaps
-		if len(remaps) == 0 {
-			t.Fatal("expected non-empty InputRemaps for deepseek ACP")
-		}
-		if remaps["path"] != "file_path" {
-			t.Errorf("expected path->file_path, got %q", remaps["path"])
-		}
-		prefixes := ACP.ToolCallIDPrefixes
-		if prefixes == nil {
-			t.Fatal("expected non-nil ToolCallIDPrefixes for deepseek ACP")
-		}
-		if prefixes["read_file"] != "Read" {
-			t.Errorf("expected read_file->Read, got %q", prefixes["read_file"])
-		}
-	})
-
 	t.Run("hermes", func(t *testing.T) {
 		p := mustLookup(t, "hermes")
 		ACP := mustACP(t, p)

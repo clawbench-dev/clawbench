@@ -331,7 +331,7 @@ func projectRoots(projectPath string) []string {
 // that project, and caching the result until one of those directories' stamps
 // changes.
 //
-// The working-tree half follows the same convention qoder and codewhale read
+// The working-tree half follows the same convention qoder reads
 // when their cwd is the project root: skills committed alongside the project,
 // visible only to that project's sessions. The other halves are the
 // per-project sources the settings page manages (skills.project_dirs and

@@ -68,7 +68,6 @@ var acpModelProbeTargets = []acpModelProbeTarget{
 	{backend: "commandcode", bin: "cmdc", args: []string{"acp"}},
 	{backend: "copilot", bin: "copilot", args: []string{"--acp"}},
 	{backend: "cursor", bin: "cursor-agent", args: []string{"acp"}},
-	{backend: "deepseek", bin: "codewhale", args: []string{"serve", "--acp"}},
 	{backend: "doubao", bin: "doubao", args: []string{"--acp"}},
 	{backend: "dsh", bin: "dsh", args: []string{"--profile", "acp"}},
 	{backend: "grok", bin: "grok", args: []string{"agent", "stdio"}},
@@ -184,13 +183,29 @@ func runACPModelProbe(ctx context.Context, target acpModelProbeTarget, cwd strin
 		return res
 	}
 	// 进程可能自己挂住；无论测试怎么退出都杀掉，避免留下孤儿进程。
+	//
+	// Do NOT wait here. npx and several CLI wrappers fork a grandchild that
+	// inherits stdout/stderr; killing only the direct child leaves the
+	// grandchild holding the pipes, and cmd.Wait() blocks on the I/O copy
+	// goroutines forever. That blocked runACPModelProbe before it could send
+	// its result, so a handshake that completed in ~10s was reported as a
+	// four-minute watchdog timeout. Wait in the background with a bound
+	// instead; the result must win over cleanup.
 	killOnce := sync.Once{}
 	kill := func() {
 		killOnce.Do(func() {
 			if cmd.Process != nil {
 				_ = cmd.Process.Kill()
 			}
-			_ = cmd.Wait()
+			waited := make(chan struct{})
+			go func() {
+				_ = cmd.Wait()
+				close(waited)
+			}()
+			select {
+			case <-waited:
+			case <-time.After(2 * time.Second):
+			}
 		})
 	}
 	defer kill()
@@ -533,6 +548,16 @@ func (p *modelProbeRPC) readLoop(r interface{ Read([]byte) (int, error) }) {
 			p.mu.Unlock()
 		}
 		if err != nil {
+			// The process is gone. Fail every pending call now instead of
+			// letting each one sit out the full probe timeout: a CLI that
+			// exits with a one-line auth error would otherwise look like a
+			// hang. Buffered channels, so this cannot block.
+			p.mu.Lock()
+			for id, ch := range p.pending {
+				delete(p.pending, id)
+				ch <- map[string]any{"error": fmt.Sprintf("process exited before responding: %v", err)}
+			}
+			p.mu.Unlock()
 			return
 		}
 	}

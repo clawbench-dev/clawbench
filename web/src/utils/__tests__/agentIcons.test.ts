@@ -5,7 +5,7 @@ import { getAgentSvg } from '@/utils/agentIcons'
 
 const ALL_BACKENDS = [
     'claude', 'codebuddy', 'opencode', 'codex',
-    'qoder', 'kimi', 'mimo', 'pi', 'deepseek', 'dsh', 'grok', 'antigravity', 'hermes', 'cursor',
+    'qoder', 'kimi', 'mimo', 'pi', 'dsh', 'grok', 'antigravity', 'hermes', 'cursor',
     'commandcode', 'openclaw', 'qodercn', 'zcode', 'custom-acp', 'builtin',
     'qwen', 'cline', 'copilot', 'minimax', 'kiro', 'trae', 'doubao',
 ]
@@ -83,7 +83,7 @@ describe('agentIcons', () => {
         })
 
         it('color backends do not have monoCssClass', () => {
-            const color = ['claude', 'codebuddy', 'qoder', 'qodercn', 'zcode', 'deepseek', 'dsh', 'antigravity', 'openclaw']
+            const color = ['claude', 'codebuddy', 'qoder', 'qodercn', 'zcode', 'dsh', 'antigravity', 'openclaw']
             for (const id of color) {
                 const data = getAgentSvg(id)!
                 expect(data.monoCssClass, `backend "${id}" should not have monoCssClass`).toBeFalsy()
@@ -91,7 +91,7 @@ describe('agentIcons', () => {
         })
 
         it('backends with own background do not need needsBg', () => {
-            const noNeedsBg = ['codebuddy', 'claude', 'qoder', 'qodercn', 'zcode', 'deepseek', 'dsh', 'antigravity', 'openclaw']
+            const noNeedsBg = ['codebuddy', 'claude', 'qoder', 'qodercn', 'zcode', 'dsh', 'antigravity', 'openclaw']
             for (const id of noNeedsBg) {
                 const data = getAgentSvg(id)!
                 expect(data.needsBg, `backend "${id}" should not have needsBg`).toBeFalsy()

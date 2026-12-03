@@ -149,7 +149,7 @@ func TestCapabilities_EveryBackendIsCovered(t *testing.T) {
 // every backend as plain (offering sse everywhere, hiding no placeholder).
 func TestSpecFacts_ReachTheModelRegistries(t *testing.T) {
 	// MCPUnsupported: probe measured accept-and-ignore.
-	for _, backend := range []string{"dsh", "deepseek", "pi"} {
+	for _, backend := range []string{"dsh", "pi"} {
 		assert.False(t, model.BackendSupportsMCP(backend),
 			"%s must report MCP as unsupported", backend)
 	}

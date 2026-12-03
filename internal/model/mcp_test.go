@@ -108,11 +108,11 @@ func TestResolveMCPServers_CapabilityFilter(t *testing.T) {
 }
 
 func TestResolveMCPServers_UnsupportedBackends(t *testing.T) {
-	// dsh / deepseek / pi accept the field and ignore it (probed). The default
+	// dsh / pi accept the field and ignore it (probed). The default
 	// policy is "all", so without this filter every user would hit the silently
 	// ineffective case by default — the UI graying is only a hint.
 	servers := []MCPServer{{Name: "a", Transport: MCPTransportStdio, Command: "node"}}
-	for _, backend := range []string{"dsh", "deepseek", "pi"} {
+	for _, backend := range []string{"dsh", "pi"} {
 		t.Run(backend, func(t *testing.T) {
 			withMCPTestState(t, servers, &Agent{
 				ID: "ag", Backend: backend,
@@ -243,9 +243,8 @@ func TestValidateMCPServers(t *testing.T) {
 
 func TestBackendSupportsMCP(t *testing.T) {
 	require.False(t, BackendSupportsMCP("dsh"))
-	require.False(t, BackendSupportsMCP("deepseek"))
 	require.False(t, BackendSupportsMCP("pi"))
-	// openclaw is a different failure mode from the three above: the bridge
+	// openclaw is a different failure mode from the two above: the bridge
 	// REFUSES per-session servers (session/new errors) instead of accepting and
 	// ignoring them, so injecting anything would break every turn.
 	require.False(t, BackendSupportsMCP("openclaw"))
