@@ -17,13 +17,13 @@
 //
 // In-memory only: a page reload starts with no answers, matching chatDraftStore.
 
-/** Selected option labels per question index, plus the free-text note and the
+/** Selected option labels per question index, plus the free-text notes and the
  *  submitted flag. All three are the card's user-visible answer state. */
 export interface AskAnswerState {
   /** question index (as rendered in data-qi) → selected option labels. */
   selected: Record<string, string[]>
-  /** Free-text "supplementary info" field content. */
-  supplementary: string
+  /** question index → that question's free-text "supplementary info" note. */
+  supplementary: Record<string, string>
   /** Whether the user already answered this card. */
   submitted: boolean
   /**
@@ -78,7 +78,7 @@ export function hasAskStatesForPrefix(prefix: string): boolean {
 function isEmpty(state: AskAnswerState): boolean {
   return (
     !state.submitted &&
-    state.supplementary === '' &&
+    Object.values(state.supplementary).every(note => !note) &&
     Object.values(state.selected).every(labels => labels.length === 0)
   )
 }
@@ -100,7 +100,7 @@ export function patchAskState(key: string, patch: AskAnswerPatch): void {
   const submitted = patch.submitted ?? prev?.submitted ?? false
   const next: AskAnswerState = {
     selected: patch.selected ?? prev?.selected ?? {},
-    supplementary: patch.supplementary ?? prev?.supplementary ?? '',
+    supplementary: patch.supplementary ?? prev?.supplementary ?? {},
     submitted,
     // `viaRecommend` describes a terminal look, so it is only meaningful while
     // submitted. Forcing it false here makes the invariant structural: no

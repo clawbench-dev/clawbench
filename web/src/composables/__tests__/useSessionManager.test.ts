@@ -445,13 +445,13 @@ describe('useSessionManager', () => {
             const mgr = useSessionManager(opts)
             const deleteDraft = vi.fn()
 
-            patchAskState(askCardKey('session-1', 'tool', 'tu-1'), { supplementary: 'gone soon' })
-            patchAskState(askCardKey('session-2', 'tool', 'tu-2'), { supplementary: 'keep me' })
+            patchAskState(askCardKey('session-1', 'tool', 'tu-1'), { supplementary: { '0': 'gone soon' } })
+            patchAskState(askCardKey('session-2', 'tool', 'tu-2'), { supplementary: { '0': 'keep me' } })
 
             await mgr.archiveCurrentSession(deleteDraft)
 
             expect(getAskState(askCardKey('session-1', 'tool', 'tu-1'))).toBeUndefined()
-            expect(getAskState(askCardKey('session-2', 'tool', 'tu-2'))?.supplementary).toBe('keep me')
+            expect(getAskState(askCardKey('session-2', 'tool', 'tu-2'))?.supplementary['0']).toBe('keep me')
 
             fetchSpy.mockRestore()
         })
@@ -1106,7 +1106,7 @@ describe('useSessionManager', () => {
             const mgr = useSessionManager(opts)
             const deleteDraft = vi.fn()
 
-            patchAskState(askCardKey('session-1', 'tool', 'tu-1'), { supplementary: 'gone soon' })
+            patchAskState(askCardKey('session-1', 'tool', 'tu-1'), { supplementary: { '0': 'gone soon' } })
 
             await mgr.destroyCurrentSession(deleteDraft)
 
