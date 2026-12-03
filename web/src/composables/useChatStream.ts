@@ -1482,6 +1482,13 @@ export function useChatStream(options: UseChatStreamOptions) {
     clearBufferedEvents()
     // The stall window is per-turn state: a new session starts a fresh one.
     resetStallWatch()
+    // A gap check compares against the last event of the previous VIEW, not of
+    // the stream: while another session was open its events were dropped as
+    // foreign, and the switch itself loads the authoritative history. Keeping
+    // the old baseline made the first live event after every switch read as a
+    // hole, so the just-loaded conversation was re-fetched and re-rendered a
+    // second time (a visible hitch on switching back to a running session).
+    if (sid) sessionSeq.delete(sid)
     if (sid) subscribe(sid)
   }, { immediate: true })
 

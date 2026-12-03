@@ -1514,55 +1514,6 @@ registerChatPanelVisibility(() =>
 )
 
 /**
- * "The chat panel just became visible showing the current session" ⇒ mark it
- * read. The counterpart of the gate above, and the reason the gate is safe.
- *
- * Every gated read answers "was the panel on screen WHEN this event happened?".
- * That deliberately leaves a badge lit when the answer was no — but the user
- * may then reveal the panel themselves (switch to the chat tab, expand the
- * collapsed column, open the session list and pick the row). Without this
- * watcher none of those paths mark read:
- *   - `switchTab('chat')` only reloads the session list;
- *   - ChatPanelContent's `watch(props.active)` only calls `loadHistory`;
- *   - clicking the ALREADY-current row early-returns in handleSessionSelect.
- * The badge would then stay lit while the user is staring at the reply — the
- * exact symptom the gate was introduced to prevent, just from the other side.
- *
- * Both dependencies matter: the panel can become visible because the tab/column
- * changed, and it can start showing a DIFFERENT session while already visible
- * (the list click path, where the panel never toggles). Watching the composite
- * key covers both with one trigger.
- *
- * `switchSession` also marks read on its own, so a list click issues the read
- * twice. That is deliberate and harmless: UpdateLastRead is idempotent
- * (`MAX(now, newest completed_at)`), and dropping this watcher to avoid the
- * duplicate would leave the tab-switch and column-expand paths uncovered.
- */
-watch(
-  () => [
-    isChatPanelVisible({
-      isWideScreen: isWideScreen.value,
-      chatCollapsed: chatCollapsed.value,
-      activeTab: activeTab.value,
-    }),
-    sessionIdentity.currentSessionId.value,
-  ] as const,
-  ([visible, sid]) => {
-    if (!visible || !sid) return
-    // Deferred one tick: this fires mid-transition (the session was just set,
-    // the panel is mounting), and issuing the read before the panel's own
-    // loadHistory has settled would race the list refresh against a list
-    // response that still carries the old unread count.
-    nextTick(() => {
-      void markVisibleSessionRead(sid, {
-        onMarked: () => { loadSessionsOnce() },
-      }).catch(() => {})
-    })
-  },
-  { flush: 'post' },
-)
-
-/**
  * Tell the panel-state registry which project is current, so per-project
  * layout keys (and the "布局记忆 = 按项目" seed) resolve against the right root.
  *
@@ -1970,6 +1921,60 @@ const { downloadVisible, downloadFileName, downloadReceived, downloadTotal, down
 
 const sessionIdentity = useSessionIdentity()
 const { getAgentBackend, getAgentName, getAgentAvatar } = useAgents()
+
+/**
+ * "The chat panel just became visible showing the current session" ⇒ mark it
+ * read. The counterpart of the gate above, and the reason the gate is safe.
+ *
+ * Declared AFTER `sessionIdentity`: a watch getter is evaluated once at creation
+ * time, so sitting above the `const` threw `Cannot access '<var>' before
+ * initialization` on every startup (caught by Vue, so only a red console line —
+ * but it also cost the watcher its baseline). Keep this below the declaration.
+ *
+ * Every gated read answers "was the panel on screen WHEN this event happened?".
+ * That deliberately leaves a badge lit when the answer was no — but the user
+ * may then reveal the panel themselves (switch to the chat tab, expand the
+ * collapsed column, open the session list and pick the row). Without this
+ * watcher none of those paths mark read:
+ *   - `switchTab('chat')` only reloads the session list;
+ *   - ChatPanelContent's `watch(props.active)` only calls `loadHistory`;
+ *   - clicking the ALREADY-current row early-returns in handleSessionSelect.
+ * The badge would then stay lit while the user is staring at the reply — the
+ * exact symptom the gate was introduced to prevent, just from the other side.
+ *
+ * Both dependencies matter: the panel can become visible because the tab/column
+ * changed, and it can start showing a DIFFERENT session while already visible
+ * (the list click path, where the panel never toggles). Watching the composite
+ * key covers both with one trigger.
+ *
+ * `switchSession` also marks read on its own, so a list click issues the read
+ * twice. That is deliberate and harmless: UpdateLastRead is idempotent
+ * (`MAX(now, newest completed_at)`), and dropping this watcher to avoid the
+ * duplicate would leave the tab-switch and column-expand paths uncovered.
+ */
+watch(
+  () => [
+    isChatPanelVisible({
+      isWideScreen: isWideScreen.value,
+      chatCollapsed: chatCollapsed.value,
+      activeTab: activeTab.value,
+    }),
+    sessionIdentity.currentSessionId.value,
+  ] as const,
+  ([visible, sid]) => {
+    if (!visible || !sid) return
+    // Deferred one tick: this fires mid-transition (the session was just set,
+    // the panel is mounting), and issuing the read before the panel's own
+    // loadHistory has settled would race the list refresh against a list
+    // response that still carries the old unread count.
+    nextTick(() => {
+      void markVisibleSessionRead(sid, {
+        onMarked: () => { loadSessionsOnce() },
+      }).catch(() => {})
+    })
+  },
+  { flush: 'post' },
+)
 
 // Group roster for the chat header's avatar stack. Single owner here (the header
 // lives in App.vue); ChatPanelContent receives it via props so the roster is

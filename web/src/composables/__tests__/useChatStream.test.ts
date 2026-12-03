@@ -4303,5 +4303,30 @@ describe('useChatStream — stream sequence gaps', () => {
 
     expect(options.onLoadHistory).not.toHaveBeenCalled()
   })
+
+  it('does NOT fetch history after switching back to a session (the switch reloaded it)', async () => {
+    const options = createOptions()
+    const { connectStream } = useChatStream(options)
+    connectStream('test-session-1')
+
+    simulateWsEvent('stream_start', { message_id: 1 }, 'test-session-1', 1, 1000)
+    simulateWsEvent('content', { content: 'a' }, 'test-session-1', 1, 1001)
+    await flush()
+    options.onLoadHistory.mockClear()
+
+    // While another session was open this one's events were dropped as foreign,
+    // so the numbering legitimately resumes far ahead of the last view. The
+    // switch itself loads the authoritative history — comparing across that
+    // boundary would re-fetch and re-render the conversation a second time.
+    options.currentSessionId.value = 'other-session'
+    await flush()
+    options.currentSessionId.value = 'test-session-1'
+    await flush()
+
+    simulateWsEvent('content', { content: 'b' }, 'test-session-1', 1, 90000)
+    await flush()
+
+    expect(options.onLoadHistory).not.toHaveBeenCalled()
+  })
 })
 })
