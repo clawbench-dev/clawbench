@@ -186,12 +186,26 @@ type sttEnhanceEntry struct {
 	Model    string   `json:"model"`
 	Hotwords []string `json:"hotwords"`
 	Context  string   `json:"context"`
+	// Summary is true when Context came from the model. False means it is the
+	// document extract: that is what the first session gets, because the summary
+	// is computed in the background rather than awaited.
+	Summary bool `json:"summary"`
+	// TriedAt is the unix time of the last summary attempt. A failed attempt
+	// keeps the extract and is retried after sttEnhanceRetryAfter, so a network
+	// blip does not pin the project to the extract forever.
+	TriedAt int64 `json:"tried_at"`
 }
+
+// sttEnhanceRetryAfter is the cooldown after a failed summary.
+const sttEnhanceRetryAfter = 10 * time.Minute
 
 var (
 	sttEnhanceMu     sync.Mutex
 	sttEnhanceLoaded bool
 	sttEnhanceMap    = map[string]sttEnhanceEntry{}
+	// sttEnhanceInFlight holds the projects whose summary is being computed, so
+	// a burst of microphone opens does not start one summary per open.
+	sttEnhanceInFlight = map[string]bool{}
 )
 
 // sttSummarizeDoc turns a project document into the context blurb. A package
@@ -212,9 +226,14 @@ var sttSummarizeDoc = func(ctx context.Context, doc string) (string, error) {
 
 var errNoSummaryModel = errors.New("no summary model configured")
 
-// sttEnhanceCached returns the derived data for a project, recomputing it only
-// when the document changed. Both the hotwords and the summary are cached
-// together: they come from the same file, and a file edit invalidates both.
+// sttEnhanceCached returns the derived data for a project.
+//
+// Hotwords are pure local work and are always ready. The context summary is a
+// model call and is NEVER awaited here: a cached summary is returned, and on a
+// miss the document extract is returned immediately while the summary is
+// computed in the background for the next session. Waiting would put a model
+// call on the first microphone open — exactly when the user is watching for
+// text to appear.
 func sttEnhanceCached(projectPath, fileName, doc string) sttEnhanceEntry {
 	size, modTime := sttEnhanceFileStamp(projectPath, fileName)
 	modelKey := sttSummaryModelKey()
@@ -223,32 +242,34 @@ func sttEnhanceCached(projectPath, fileName, doc string) sttEnhanceEntry {
 	sttEnhanceLoadLocked()
 	e, ok := sttEnhanceMap[projectPath]
 	sttEnhanceMu.Unlock()
+
 	if ok && e.File == fileName && e.Size == size && e.ModTime == modTime && e.Model == modelKey {
+		sttEnhanceSummarizeInBackground(projectPath, fileName, doc, size, modTime, modelKey, e)
 		return e
 	}
 
-	// Computed outside the lock: the summary is a network call and must not
-	// stall a session opened for another project.
+	// New or changed document: everything local is ready now.
 	entry := sttEnhanceEntry{
 		File:     fileName,
 		Size:     size,
 		ModTime:  modTime,
 		Model:    modelKey,
 		Hotwords: clampSTTTerms(STTDocTerms(doc)),
-		Context:  sttContextForDoc(doc),
+		Context:  clampSTTContext(sttDocFallbackContext(doc)),
 	}
-
 	sttEnhanceMu.Lock()
 	sttEnhanceLoadLocked()
 	sttEnhanceMap[projectPath] = entry
 	sttEnhanceSaveLocked()
 	sttEnhanceMu.Unlock()
+
+	sttEnhanceSummarizeInBackground(projectPath, fileName, doc, size, modTime, modelKey, entry)
 	return entry
 }
 
 // sttSummaryModelKey identifies the summary configuration. The cache is keyed
-// on it so configuring a model later invalidates the previous fallback text
-// without the document having to change.
+// on it so configuring a model later invalidates the previous extract without
+// the document having to change.
 func sttSummaryModelKey() string {
 	cfg := model.ConfigInstance.AISummary
 	if _, _, _, ok := cfg.SummaryEndpoint(); !ok {
@@ -257,20 +278,65 @@ func sttSummaryModelKey() string {
 	return cfg.Model
 }
 
-// sttContextForDoc summarizes the document, falling back to a deterministic
-// extract when no summary model is configured or the call fails. The fallback
-// is NOT cached as a summary (see the caller: it is returned with the entry),
-// so a later session retries once a model is available.
-func sttContextForDoc(doc string) string {
+// sttEnhanceSummarizeInBackground starts at most one summary for a project whose
+// cached context is still the document extract.
+func sttEnhanceSummarizeInBackground(projectPath, fileName, doc string, size, modTime int64, modelKey string, e sttEnhanceEntry) {
+	// No model configured, or already summarized: nothing to do. Without this
+	// guard a config with no summary model would start a doomed call on every
+	// microphone open.
+	if modelKey == "" || e.Summary {
+		return
+	}
+	if e.TriedAt != 0 && time.Since(time.Unix(e.TriedAt, 0)) < sttEnhanceRetryAfter {
+		return
+	}
+
+	sttEnhanceMu.Lock()
+	sttEnhanceLoadLocked()
+	if sttEnhanceInFlight[projectPath] {
+		sttEnhanceMu.Unlock()
+		return
+	}
+	sttEnhanceInFlight[projectPath] = true
+	sttEnhanceMu.Unlock()
+
+	go func() {
+		defer func() {
+			sttEnhanceMu.Lock()
+			delete(sttEnhanceInFlight, projectPath)
+			sttEnhanceMu.Unlock()
+		}()
+
+		text, err := sttSummarizeDocument(doc)
+
+		sttEnhanceMu.Lock()
+		defer sttEnhanceMu.Unlock()
+		sttEnhanceLoadLocked()
+		cur, ok := sttEnhanceMap[projectPath]
+		if !ok || cur.File != fileName || cur.Size != size || cur.ModTime != modTime || cur.Model != modelKey {
+			// The document changed while the summary was running; this answer
+			// describes an older file.
+			return
+		}
+		cur.TriedAt = time.Now().Unix()
+		if err == nil && text != "" {
+			cur.Context = text
+			cur.Summary = true
+		}
+		sttEnhanceMap[projectPath] = cur
+		sttEnhanceSaveLocked()
+	}()
+}
+
+// sttSummarizeDocument runs the summary under the time budget.
+func sttSummarizeDocument(doc string) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), sttEnhanceSummaryTimeout)
 	defer cancel()
 	text, err := sttSummarizeDoc(ctx, doc)
-	if err == nil {
-		if cleaned := clampSTTContext(cleanSTTSummary(text)); cleaned != "" {
-			return cleaned
-		}
+	if err != nil {
+		return "", err
 	}
-	return clampSTTContext(sttDocFallbackContext(doc))
+	return clampSTTContext(cleanSTTSummary(text)), nil
 }
 
 // cleanSTTSummary strips markdown noise a model sometimes adds anyway.

@@ -4,7 +4,9 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 
 	"clawbench/internal/model"
 	"clawbench/internal/stt"
@@ -89,6 +91,21 @@ func TestSTTEnhancementModes(t *testing.T) {
 	}
 }
 
+func waitForSTTCondition(t *testing.T, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if cond() {
+			return
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	t.Fatal("condition not met within 2s")
+}
+
+// TestSTTEnhancementAutoUsesProjectDocument covers the two-stage answer: the
+// first open gets the document extract immediately (never waits for the model),
+// the summary arrives in the background and the next open uses it.
 func TestSTTEnhancementAutoUsesProjectDocument(t *testing.T) {
 	project := t.TempDir()
 	writeDoc := func(text string) {
@@ -99,18 +116,27 @@ func TestSTTEnhancementAutoUsesProjectDocument(t *testing.T) {
 	writeDoc("# 项目\n\n**ClawBench** 是一个多端 AI 工作台。\n")
 
 	resetSTTEnhance(t, model.STTConfig{HotwordMode: "auto", ContextMode: "auto"}, t.TempDir())
+	model.ConfigInstance.AISummary.API.BaseURL = "http://summary.invalid"
+	model.ConfigInstance.AISummary.Model = "summary-model"
 
 	oldSummary := sttSummarizeDoc
 	calls := 0
 	sttSummarizeDoc = func(_ context.Context, doc string) (string, error) {
 		calls++
+		if strings.Contains(doc, "ACP") {
+			return "第二版摘要", nil
+		}
 		return "第一版摘要", nil
 	}
 	t.Cleanup(func() { sttSummarizeDoc = oldSummary })
 
-	h, c := STTEnhancement(project, stt.Limits{MaxHotwords: 50, MaxContextRunes: 200})
-	if c != "第一版摘要" {
-		t.Fatalf("context = %q", c)
+	limits := stt.Limits{MaxHotwords: 50, MaxContextRunes: 200}
+	h, c := STTEnhancement(project, limits)
+	if c == "" || c == "第一版摘要" {
+		t.Fatalf("the first open must return the document extract, not wait for the model: %q", c)
+	}
+	if !strings.Contains(c, "ClawBench") {
+		t.Fatalf("extract = %q", c)
 	}
 	found := false
 	for _, term := range h {
@@ -122,42 +148,62 @@ func TestSTTEnhancementAutoUsesProjectDocument(t *testing.T) {
 		t.Fatalf("hotwords = %v, want the bold project name", h)
 	}
 
-	// A second call must hit the cache (no second model call)…
-	STTEnhancement(project, stt.Limits{MaxHotwords: 50, MaxContextRunes: 200})
+	waitForSTTCondition(t, func() bool {
+		_, c := STTEnhancement(project, limits)
+		return c == "第一版摘要"
+	})
 	if calls != 1 {
-		t.Fatalf("summarizer called %d times, want 1 (cached)", calls)
+		t.Fatalf("summarizer called %d times, want 1", calls)
 	}
 
-	// …until the document changes.
-	sttSummarizeDoc = func(_ context.Context, _ string) (string, error) {
-		calls++
-		return "第二版摘要", nil
+	// A later open must hit the cache, not call the model again.
+	STTEnhancement(project, limits)
+	if calls != 1 {
+		t.Fatalf("summarizer called %d times, want the cached summary", calls)
 	}
+
+	// Editing the document serves the new extract immediately, then the new
+	// summary once it lands.
 	writeDoc("# 项目\n\n**ClawBench** 更新了。\n\n新词 **ACP**。\n")
-	if _, c := STTEnhancement(project, stt.Limits{MaxHotwords: 50, MaxContextRunes: 200}); c != "第二版摘要" {
-		t.Fatalf("context after edit = %q, want a fresh summary", c)
+	if _, c := STTEnhancement(project, limits); c == "第二版摘要" {
+		t.Fatal("a changed document must not return the old summary")
 	}
+	waitForSTTCondition(t, func() bool {
+		_, c := STTEnhancement(project, limits)
+		return c == "第二版摘要"
+	})
 	if calls != 2 {
 		t.Fatalf("summarizer called %d times, want 2", calls)
 	}
 }
 
-func TestSTTEnhancementFallsBackWithoutModel(t *testing.T) {
+// TestSTTEnhancementNoModelNeverSummarizes locks the no-model case: nothing is
+// called, nothing is retried, and the extract is used as the context.
+func TestSTTEnhancementNoModelNeverSummarizes(t *testing.T) {
 	project := t.TempDir()
 	doc := "# 项目\n\n这是项目的说明文字，用来兜底。\n"
 	if err := os.WriteFile(filepath.Join(project, "AGENTS.md"), []byte(doc), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	// No AISummary endpoint: modelKey is empty.
 	resetSTTEnhance(t, model.STTConfig{ContextMode: "auto"}, t.TempDir())
 
 	oldSummary := sttSummarizeDoc
+	calls := 0
 	sttSummarizeDoc = func(context.Context, string) (string, error) {
+		calls++
 		return "", errNoSummaryModel
 	}
 	t.Cleanup(func() { sttSummarizeDoc = oldSummary })
 
-	_, c := STTEnhancement(project, stt.Limits{MaxContextRunes: 200})
-	if c == "" {
-		t.Fatal("no model configured must still yield the document extract, not silence")
+	limits := stt.Limits{MaxContextRunes: 200}
+	_, first := STTEnhancement(project, limits)
+	_, second := STTEnhancement(project, limits)
+	time.Sleep(50 * time.Millisecond) // give a stray goroutine a chance to run
+	if calls != 0 {
+		t.Fatalf("summarizer called %d times with no model configured", calls)
+	}
+	if first == "" || first != second {
+		t.Fatalf("contexts = %q / %q, want the same extract twice", first, second)
 	}
 }
