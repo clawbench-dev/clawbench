@@ -192,3 +192,26 @@ func TestSendToAllSubscribers_SuppressedWhenClientOnline(t *testing.T) {
 		t.Fatalf("no request must be sent, got %d", len(*bodies))
 	}
 }
+
+func TestSendToAllSubscribers_SwitchOnSendsWhenClientOnline(t *testing.T) {
+	defer setupPushMode("wechat")()
+	startedManager(t, common.SubscriberInfo{UserID: "u", ContextToken: "ctx"})
+
+	origChecker := clientChecker
+	defer func() { clientChecker = origChecker }()
+	RegisterClientChecker(&mockClientChecker{hasConnected: true})
+
+	origSwitch := model.ConfigInstance.PushWhenClientOnline
+	model.ConfigInstance.PushWhenClientOnline = true
+	defer func() { model.ConfigInstance.PushWhenClientOnline = origSwitch }()
+
+	mgr, bodies := newSendServer(t, `{"ret":0}`)
+	SetManager(mgr)
+
+	if !sendToAllSubscribers("hello") {
+		t.Fatal("push_when_client_online=true: push must not be suppressed while a client is connected")
+	}
+	if len(*bodies) != 1 {
+		t.Fatalf("push_when_client_online=true: expected one request, got %d", len(*bodies))
+	}
+}

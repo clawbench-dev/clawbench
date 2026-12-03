@@ -971,9 +971,68 @@ func InitDB(runFromServer ...bool) error { //nolint:gocognit,gocyclo // multi-ta
 			conversation_id TEXT NOT NULL DEFAULT '',
 			user_name       TEXT NOT NULL DEFAULT '',
 			source          TEXT NOT NULL DEFAULT 'stream',
+			last_session_id TEXT NOT NULL DEFAULT '',
+			bound_session_id TEXT NOT NULL DEFAULT '',
+			-- Only the most recently @{shortID}-addressed session is mirrored
+			-- between the Web/desktop UI and this DingTalk chat. Sticky and
+			-- /bind targets still route inbound messages but do not sync.
+			sync_session_id TEXT NOT NULL DEFAULT '',
 			created_at      DATETIME DEFAULT CURRENT_TIMESTAMP
 		);
 		CREATE UNIQUE INDEX IF NOT EXISTS idx_dingtalk_user ON dingtalk_subscribers(user_id);
+
+		-- DingTalk group (conversation-scoped) session targets (added 2026-12).
+		-- A group shares ONE ClawBench session, so the /bind and sticky targets
+		-- are keyed by the group's openConversationId instead of a staff id
+		-- (Qoder's contract: 每个群聊共享同一条会话). Kept in its own table
+		-- rather than in dingtalk_subscribers because a subscriber row is a
+		-- person the bot may DM via oToMessages/batchSend; a group is not.
+		CREATE TABLE IF NOT EXISTS dingtalk_group_targets (
+			id               INTEGER PRIMARY KEY AUTOINCREMENT,
+			conversation_id  TEXT NOT NULL UNIQUE,
+			group_name       TEXT NOT NULL DEFAULT '',
+			last_session_id  TEXT NOT NULL DEFAULT '',
+			bound_session_id TEXT NOT NULL DEFAULT '',
+			sync_session_id  TEXT NOT NULL DEFAULT '',
+			updated_at       DATETIME DEFAULT CURRENT_TIMESTAMP
+		);
+		CREATE UNIQUE INDEX IF NOT EXISTS idx_dingtalk_group_conv ON dingtalk_group_targets(conversation_id);
+
+		-- Members seen speaking in each group: the only member list a bot can
+		-- build without extra API grants (group membership needs the
+		-- qyapi_chat_manage scope). Used to fall back to per-member private
+		-- sends when a group send fails, and to name the requester of a card.
+		CREATE TABLE IF NOT EXISTS dingtalk_group_members (
+			id              INTEGER PRIMARY KEY AUTOINCREMENT,
+			conversation_id TEXT NOT NULL,
+			user_id         TEXT NOT NULL,
+			user_name       TEXT NOT NULL DEFAULT '',
+			updated_at      DATETIME DEFAULT CURRENT_TIMESTAMP
+		);
+		CREATE UNIQUE INDEX IF NOT EXISTS idx_dingtalk_group_member ON dingtalk_group_members(conversation_id, user_id);
+
+		-- DingTalk 准入配对 (access pairing, the Qoder channel's first-contact
+		-- gate; added 2026-12). One row per person or per group conversation the
+		-- bot has been contacted by but that is not in the static users
+		-- allowlist. status=pending = an access request is waiting for an owner,
+		-- status=approved = messages from this scope reach sessions,
+		-- status=rejected = an owner ignored it (a later message re-opens the
+		-- request). Only consulted when dingtalk.users is non-empty; with an
+		-- empty allowlist nobody is an owner and the channel keeps the old
+		-- auto-subscribe behaviour.
+		CREATE TABLE IF NOT EXISTS dingtalk_pairings (
+			id              INTEGER PRIMARY KEY AUTOINCREMENT,
+			pair_key        TEXT NOT NULL UNIQUE,
+			kind            TEXT NOT NULL,
+			staff_id        TEXT NOT NULL DEFAULT '',
+			conversation_id TEXT NOT NULL DEFAULT '',
+			requester_name  TEXT NOT NULL DEFAULT '',
+			group_name      TEXT NOT NULL DEFAULT '',
+			status          TEXT NOT NULL DEFAULT 'pending',
+			created_at      DATETIME DEFAULT CURRENT_TIMESTAMP,
+			updated_at      DATETIME DEFAULT CURRENT_TIMESTAMP
+		);
+		CREATE UNIQUE INDEX IF NOT EXISTS idx_dingtalk_pairing_key ON dingtalk_pairings(pair_key);
 
 		-- Feishu subscriber management (added 2026-07)
 		CREATE TABLE IF NOT EXISTS feishu_subscribers (
@@ -2584,6 +2643,42 @@ func InitDB(runFromServer ...bool) error { //nolint:gocognit,gocyclo // multi-ta
 				"ALTER TABLE %s ADD COLUMN last_session_id TEXT NOT NULL DEFAULT ''", tbl,
 			)); err != nil {
 				return fmt.Errorf("failed to add %s.last_session_id column: %w", tbl, err)
+			}
+		}
+	}
+
+	// Migrate: add bound_session_id to dingtalk_subscribers. This is the
+	// explicit /bind target. It is deliberately separate from last_session_id:
+	// the sticky target follows every successfully addressed session, while a
+	// binding only changes on /bind or /unbind, so a stray @{shortID} message
+	// cannot silently move the user's pinned task.
+	var hasBoundSession int
+	_ = store.ReadDB().QueryRow(
+		"SELECT COUNT(*) FROM pragma_table_info('dingtalk_subscribers') WHERE name='bound_session_id'",
+	).Scan(&hasBoundSession)
+	if hasBoundSession == 0 {
+		if _, err := store.WriteExec(
+			"ALTER TABLE dingtalk_subscribers ADD COLUMN bound_session_id TEXT NOT NULL DEFAULT ''",
+		); err != nil {
+			return fmt.Errorf("failed to add dingtalk_subscribers.bound_session_id column: %w", err)
+		}
+	}
+
+	// Migrate: sync_session_id is the single most-recently @{shortID}-addressed
+	// session for a chat. It is separate from both sticky and /bind targets:
+	// those remain addressing mechanisms, while only an explicit @ turns on
+	// bidirectional mirroring. A new @ overwrites the old value, so one chat
+	// syncs one session at a time.
+	for _, tbl := range []string{"dingtalk_subscribers", "dingtalk_group_targets"} {
+		var hasSyncSession int
+		_ = store.ReadDB().QueryRow(
+			"SELECT COUNT(*) FROM pragma_table_info('" + tbl + "') WHERE name='sync_session_id'",
+		).Scan(&hasSyncSession)
+		if hasSyncSession == 0 {
+			if _, err := store.WriteExec(
+				"ALTER TABLE " + tbl + " ADD COLUMN sync_session_id TEXT NOT NULL DEFAULT ''",
+			); err != nil {
+				return fmt.Errorf("failed to add %s.sync_session_id column: %w", tbl, err)
 			}
 		}
 	}

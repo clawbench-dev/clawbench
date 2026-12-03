@@ -426,6 +426,7 @@ func RegisterRoutes(mux *http.ServeMux) {
 	register("/api/push/wechat/login", ServeWeChatLogin)
 	register("/api/push/wechat/status", ServeWeChatStatus)
 	register("/api/push/wechat/logout", ServeWeChatLogout)
+	register("/api/push/dingtalk/login", ServeDingTalkLogin)
 	register("/api/fonts/list", ServeFontsList)
 	register("/api/fonts/file", ServeFontFile)
 	register("/api/theme/local/upload", ServeThemeLocalUpload)

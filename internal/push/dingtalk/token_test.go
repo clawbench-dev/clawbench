@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strings"
 	"testing"
 	"time"
 
@@ -17,6 +18,7 @@ func resetTokenCache(mgr *Manager) {
 	mgr.tokenMu.Lock()
 	mgr.cachedToken = ""
 	mgr.cachedExp = time.Time{}
+	mgr.cachedSince = time.Time{}
 	mgr.tokenMu.Unlock()
 }
 
@@ -76,8 +78,6 @@ func TestGetAccessToken_RefreshSuccess(t *testing.T) {
 	// Create a mock server that responds like the DingTalk token API
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		resp := tokenResponse{
-			ErrCode:     0,
-			ErrMsg:      "ok",
 			AccessToken: "mock-refreshed-token",
 			ExpiresIn:   7200,
 		}
@@ -116,10 +116,8 @@ func TestGetAccessToken_RefreshDefaultExpiry(t *testing.T) {
 	// Mock server that returns expires_in=0 (should use default 2h)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		resp := tokenResponse{
-			ErrCode:     0,
-			ErrMsg:      "ok",
 			AccessToken: "default-expiry-token",
-			ExpiresIn:   0, // Zero — should use default 2h
+			ExpiresIn:   0, // Zero — should use the documented 2h lifetime
 		}
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(resp)
@@ -152,28 +150,69 @@ func TestGetAccessToken_APIError(t *testing.T) {
 	mgr := NewManager(&model.DingTalkConfig{AppKey: "bad-key", AppSecret: "bad-secret"})
 	defer resetTokenCache(mgr)
 
-	// Mock server that returns an API error
+	// The v1.0 endpoint reports a rejected credential as non-200 + {code,message}.
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		resp := tokenResponse{
-			ErrCode: 40014,
-			ErrMsg:  "invalid appkey",
-		}
 		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(resp)
+		w.WriteHeader(http.StatusBadRequest)
+		_ = json.NewEncoder(w).Encode(map[string]string{"code": "Forbidden", "message": "invalid appkey"})
 	}))
 	defer server.Close()
 
-	mgr.httpClient = &http.Client{
-		Timeout: 10 * time.Second,
-		Transport: &redirectTransport{
-			targetURL: server.URL,
-			transport: http.DefaultTransport,
-		},
-	}
+	mgr.httpClient = &http.Client{Timeout: 10 * time.Second}
+	origURL := dingtalkTokenURL
+	dingtalkTokenURL = server.URL
+	defer func() { dingtalkTokenURL = origURL }()
 
 	_, err := mgr.getAccessToken(context.Background())
 	if err == nil {
 		t.Fatal("expected error for API error response")
+	}
+	if !strings.Contains(err.Error(), "invalid appkey") {
+		t.Errorf("error should carry the API message, got %v", err)
+	}
+}
+
+// The credentials must travel in the POST body. The legacy oapi endpoint took
+// them as query parameters, which lands the app secret in every access log
+// between here and DingTalk.
+func TestGetAccessToken_SecretStaysOutOfURL(t *testing.T) {
+	mgr := NewManager(&model.DingTalkConfig{AppKey: "k-visible", AppSecret: "s-secret"})
+	defer resetTokenCache(mgr)
+
+	var gotPath, gotQuery, gotMethod string
+	var gotBody map[string]string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotMethod, gotPath, gotQuery = r.Method, r.URL.Path, r.URL.RawQuery
+		_ = json.NewDecoder(r.Body).Decode(&gotBody)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"accessToken":"tok-body","expireIn":7200}`))
+	}))
+	defer server.Close()
+	origURL := dingtalkTokenURL
+	dingtalkTokenURL = server.URL + "/v1.0/oauth2/accessToken"
+	defer func() { dingtalkTokenURL = origURL }()
+
+	token, err := mgr.getAccessToken(context.Background())
+	if err != nil {
+		t.Fatalf("token: %v", err)
+	}
+	if token != "tok-body" {
+		t.Errorf("token = %q", token)
+	}
+	if gotMethod != http.MethodPost {
+		t.Errorf("method = %s, want POST", gotMethod)
+	}
+	if gotQuery != "" {
+		t.Errorf("query must be empty, got %q", gotQuery)
+	}
+	if strings.Contains(gotPath, "s-secret") {
+		t.Error("secret leaked into the path")
+	}
+	if gotBody["appKey"] != "k-visible" || gotBody["appSecret"] != "s-secret" {
+		t.Errorf("credentials must be posted in the body, got %v", gotBody)
+	}
+	if mgr.cachedExp.Sub(mgr.cachedSince) != 2*time.Hour {
+		t.Errorf("lifetime from expireIn: %v", mgr.cachedExp.Sub(mgr.cachedSince))
 	}
 }
 
@@ -280,22 +319,18 @@ func TestIsDingTalkTokenError(t *testing.T) {
 }
 
 // redirectTransport redirects requests to the DingTalk API to a target URL.
-// This allows testing getAccessToken with a mock server without modifying
-// the production code (dingtalkTokenURL is a const).
+// The token endpoint is the only URL these tests hit; redirecting unconditionally
+// keeps the tests working when TestMain pins dingtalkTokenURL to the local stub.
 type redirectTransport struct {
 	targetURL string
 	transport http.RoundTripper
 }
 
 func (t *redirectTransport) RoundTrip(req *http.Request) (*http.Response, error) {
-	// Only redirect requests to the DingTalk token API
-	if req.URL.Host == "oapi.dingtalk.com" && req.URL.Path == "/gettoken" {
-		// Create a new request to the mock server, preserving query params
-		mockURL, _ := url.Parse(t.targetURL)
-		mockURL.RawQuery = req.URL.RawQuery
-		mockReq := req.Clone(req.Context())
-		mockReq.URL = mockURL
-		return t.transport.RoundTrip(mockReq)
-	}
-	return t.transport.RoundTrip(req)
+	// Create a new request to the mock server, preserving query params
+	mockURL, _ := url.Parse(t.targetURL)
+	mockURL.RawQuery = req.URL.RawQuery
+	mockReq := req.Clone(req.Context())
+	mockReq.URL = mockURL
+	return t.transport.RoundTrip(mockReq)
 }

@@ -2,6 +2,7 @@ package ai
 
 import (
 	"log/slog"
+	"regexp"
 	"strings"
 
 	"clawbench/internal/askquestion"
@@ -196,8 +197,129 @@ func ConvertAskQuestionBlocks(blocks []model.ContentBlock) []model.ContentBlock 
 		}
 	}
 
+	// A task-result delivery tag may share this text block. It is deliberately
+	// NOT stripped here: this function's returned blocks are what Finalize
+	// persists, and the delivery request must still be readable by the
+	// run_turn hook. That hook is the single place that strips the wrapper from
+	// the persisted answer after parsing the request.
+
 	// RemoveRejectedToolBlocks is called by postProcessBlocks after this
 	// function returns — no need to call it here.
 
 	return blocks
+}
+
+// ---------------------------------------------------------------------------
+// Task-result delivery tag (text protocol, no MCP server)
+// ---------------------------------------------------------------------------
+//
+// WHY A TAG AND NOT AN MCP TOOL: Qoder 0.0.3 exposes send_message/deliver_result
+// through a bundled DingTalk MCP server with staged directories, recipient
+// drafts and receipts (im/channel.mjs:85581 / :95303). Replicating that here
+// would mean a new external process, new config and an out-of-process transport
+// to unit-test. ClawBench already solves the same problem for AskUserQuestion
+// with an in-band text tag parsed right here in block_helpers.go, mirrored by
+// the frontend and stripped on the terminal path. A delivery tag is the same
+// shape: the agent writes the instruction as text, we parse it in-process, and
+// the wrapper never reaches the user-visible answer.
+//
+// Format (attributes are optional; inner text is the delivered text):
+//
+//	<clawbench-deliver-result files="/abs/a.png,/abs/b.pdf">
+//	The result body to deliver.
+//	</clawbench-deliver-result>
+//
+// Delivery is ALWAYS explicit: without this tag nothing is forwarded. The tag
+// is only a request — target resolution and the IM send live in
+// internal/service/dingtalk_delivery.go, which fails closed when the current
+// session has no unique DingTalk chat.
+
+const (
+	DeliverResultTagOpen  = "<clawbench-deliver-result"
+	DeliverResultTagClose = "</clawbench-deliver-result>"
+)
+
+var deliverResultTagRE = regexp.MustCompile(`(?s)<clawbench-deliver-result(?:\s+files="([^"]*)")?\s*>(.*?)</clawbench-deliver-result>`)
+
+// DeliverResultRequest is one explicit "deliver this result" instruction.
+// Text is the inner text of the tag; Files are the absolute local paths named
+// by the files attribute. Either may be empty (text-only or files-only).
+type DeliverResultRequest struct {
+	Text  string
+	Files []string
+}
+
+// ExtractDeliverResult finds every well-formed delivery tag in text blocks and
+// strips only the WRAPPER, leaving the inner text as the user-visible answer.
+// That mirrors ConvertAskQuestionBlocks: the instruction metadata disappears,
+// the human-readable payload stays. An malformed tag (unbalanced markers) is
+// left verbatim so its text is not silently lost.
+//
+// Returns the requests in document order and a defensive copy of blocks with
+// the wrappers removed. Callers may use the second value as the answer blocks.
+func ExtractDeliverResult(blocks []model.ContentBlock) ([]DeliverResultRequest, []model.ContentBlock) {
+	// Defensive copy: blocks may alias the executor's accumulated slice.
+	out := append([]model.ContentBlock(nil), blocks...)
+	var reqs []DeliverResultRequest
+
+	for i := range out {
+		b := &out[i]
+		if b.Type != "text" || !strings.Contains(b.Text, DeliverResultTagOpen) {
+			continue
+		}
+		matches := deliverResultTagRE.FindAllStringSubmatch(b.Text, -1)
+		if len(matches) == 0 {
+			continue
+		}
+
+		var clean strings.Builder
+		last := 0
+		for _, m := range matches {
+			rel := strings.Index(b.Text[last:], m[0])
+			if rel < 0 {
+				continue
+			}
+			start := last + rel
+			clean.WriteString(b.Text[last:start])
+
+			text := strings.TrimSpace(m[2])
+			clean.WriteString(text)
+			reqs = append(reqs, DeliverResultRequest{
+				Text:  text,
+				Files: splitDeliverFiles(m[1]),
+			})
+			last = start + len(m[0])
+		}
+		clean.WriteString(b.Text[last:])
+		b.Text = strings.TrimSpace(clean.String())
+	}
+	return reqs, out
+}
+
+// splitDeliverFiles parses the files attribute. Paths are comma separated;
+// whitespace around a path is trimmed and empty entries are dropped. The
+// attribute holds already-resolved absolute paths produced by the agent.
+func splitDeliverFiles(attr string) []string {
+	if strings.TrimSpace(attr) == "" {
+		return nil
+	}
+	var paths []string
+	for _, p := range strings.Split(attr, ",") {
+		if p = strings.TrimSpace(p); p != "" {
+			paths = append(paths, p)
+		}
+	}
+	return paths
+}
+
+// ContainsDeliverResult reports whether any text block carries a well-formed
+// delivery tag. Cheap gate so callers avoid DB/send work on ordinary turns.
+func ContainsDeliverResult(blocks []model.ContentBlock) bool {
+	for _, b := range blocks {
+		if b.Type == "text" && strings.Contains(b.Text, DeliverResultTagOpen) &&
+			deliverResultTagRE.MatchString(b.Text) {
+			return true
+		}
+	}
+	return false
 }

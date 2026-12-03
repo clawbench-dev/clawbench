@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"path/filepath"
 	"time"
@@ -407,9 +408,28 @@ func isExplicitCancelReason(reason string) bool {
 	return false
 }
 
+// errTurnDeadline labels the turn-wide context deadline as a failure. The IM
+// card's closing line is decided inside Finalize, which only looks at
+// RunResult.Err, so the deadline has to be written there as an error.
+var errTurnDeadline = errors.New("AI response timed out (30 min)")
+
 // runTurnFinalize performs the second phase: persist to DB, emit metadata, and
 // classify the outcome.
 func (at *activeTurn) runTurnFinalize() TurnResult {
+	// Classify a bare context cancel / the 30-minute deadline BEFORE Finalize:
+	// the IM streaming card writes its closing line inside Finalize, and without
+	// this it says 「处理已结束。」 for a turn that was actually cancelled or timed
+	// out. The switch below re-derives the same values, so nothing downstream
+	// changes.
+	if at.runResult.CancelReason == "" && at.runResult.Err == nil {
+		switch {
+		case at.turnCtx.Err() == context.Canceled:
+			at.runResult.CancelReason = "cancel"
+		case at.turnCtx.Err() == context.DeadlineExceeded:
+			at.runResult.Err = errTurnDeadline
+		}
+	}
+
 	finalizeCh := at.eventCh
 	if !at.spec.DrainOnFinalize {
 		finalizeCh = nil
@@ -476,6 +496,13 @@ func (at *activeTurn) runTurnFinalize() TurnResult {
 	if result.CancelReason == "" && result.Err == "" && !result.Empty {
 		ClearForkContext(at.spec.SessionID)
 	}
+
+	// Explicit task-result delivery. <clawbench-deliver-result> is parsed from
+	// this turn's final answer, its wrapper is stripped from the answer, and
+	// text/files are sent only to the one DingTalk chat bound to this session.
+	// Scheduled-task turns reach this same finalize via settleTaskAttempt, so
+	// they deliver on demand without a separate code path.
+	at.runResult.Blocks = deliverTurnResult(at.spec, at.runResult.Blocks, at.msgID, result.CancelReason, result.Err)
 
 	return result
 }

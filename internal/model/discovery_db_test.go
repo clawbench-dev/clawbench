@@ -661,6 +661,21 @@ func TestComposeSystemPrompt_AskToolNameOnlyForExternalAgents(t *testing.T) {
 		"external backends expose that tool and still need the warning")
 }
 
+// The delivery protocol is only meaningful while DingTalk is the active IM
+// channel. Teaching it to every agent regardless would invite tags that never
+// deliver anything and confuse users of other channels.
+func TestComposeSystemPrompt_DingTalkDeliveryOnlyInDingTalkMode(t *testing.T) {
+	prev := ConfigInstance.PushMode
+	t.Cleanup(func() { ConfigInstance.PushMode = prev })
+
+	ConfigInstance.PushMode = "native"
+	assert.NotContains(t, ComposeSystemPrompt("", true), "<clawbench-deliver-result")
+
+	ConfigInstance.PushMode = "dingtalk"
+	assert.Contains(t, ComposeSystemPrompt("", true), "<clawbench-deliver-result")
+	assert.Contains(t, ComposeSystemPrompt("", false), "<clawbench-deliver-result")
+}
+
 // ---------------------------------------------------------------------------
 // DB round-trip
 // ---------------------------------------------------------------------------

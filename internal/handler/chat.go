@@ -21,11 +21,35 @@ import (
 
 	"clawbench/internal/ai"
 	"clawbench/internal/model"
+	"clawbench/internal/push"
+	"clawbench/internal/push/common"
 	"clawbench/internal/service"
 	"clawbench/internal/ws"
 )
 
 const maxChatBodySize = 10 << 20 // 10MB
+
+// mirrorDesktopMessageToDingTalk mirrors a Web/desktop-originated user message
+// into the DingTalk chat bound to this session. DingTalk-origin messages never
+// reach this handler — they enter through
+// service.SendMessageToSessionFromDingTalk — so this hook cannot echo an IM
+// message back into IM. The assistant reply is mirrored separately by the
+// existing session-event push path.
+//
+// Best-effort and deliberately after persistence: a failed DingTalk send must
+// not fail the user's send or change the response. It also runs off the request
+// goroutine — the DingTalk API can take seconds, and the user's send must not
+// wait for it.
+func mirrorDesktopMessageToDingTalk(sessionID, text string) {
+	go func() {
+		defer func() {
+			if r := recover(); r != nil {
+				slog.Error("dingtalk mirror panicked", "session_id", sessionID, "panic", r)
+			}
+		}()
+		push.MirrorUserInput(sessionID, text, common.MirrorDesktop)
+	}()
+}
 
 // implicitSessionMu serializes every "this project has no visible session, so
 // create one" decision: the recovery GET (resolveOrCreateProjectSession) and
@@ -594,6 +618,7 @@ func AIChat(w http.ResponseWriter, r *http.Request) {
 				model.WriteError(w, model.Internal(fmt.Errorf("failed to save message")))
 				return
 			}
+			mirrorDesktopMessageToDingTalk(sessionID, req.Message)
 			ws.EmitToSession(sessionID, ai.StreamEvent{
 				Type: "user_message",
 				UserMessage: &ai.UserMessageData{
@@ -651,6 +676,7 @@ func AIChat(w http.ResponseWriter, r *http.Request) {
 			writeLocalizedErrorf(w, r, http.StatusInternalServerError, "EnqueueFailed")
 			return
 		}
+		mirrorDesktopMessageToDingTalk(sessionID, req.Message)
 		// Re-mark the runner as having pending work. The claim above already set
 		// this, but a retire pass may have consumed the mark between the claim
 		// and the insert above; re-marking now that the row exists makes the
@@ -690,6 +716,7 @@ func AIChat(w http.ResponseWriter, r *http.Request) {
 		model.WriteError(w, model.Internal(fmt.Errorf("failed to save message")))
 		return
 	}
+	mirrorDesktopMessageToDingTalk(sessionID, req.Message)
 	// Emit user_message to other session subscribers for cross-device sync.
 	// SenderClientID allows the sending device to skip its own echo; QueueID is
 	// the frontend-generated id so the sender can adopt this message's DB id

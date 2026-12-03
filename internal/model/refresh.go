@@ -702,7 +702,7 @@ func LoadAgentsIntoMemoryFromDB(db dbutil.Reader) error {
 // custom_system_prompt holds user text now, and the shared prefix is always
 // applied here, so a change to the built-in prompt takes effect on every read.
 func ComposeSystemPrompt(customPrompt string, builtin bool) string {
-	parts := make([]string, 0, 4)
+	parts := make([]string, 0, 5)
 	if builtin {
 		if s := BuildBuiltinPrompt(); s != "" {
 			parts = append(parts, s)
@@ -713,6 +713,13 @@ func ComposeSystemPrompt(customPrompt string, builtin bool) string {
 	}
 	if !builtin {
 		if s := BuildACPAskToolGuard(); s != "" {
+			parts = append(parts, s)
+		}
+	}
+	// Delivery protocol is channel-specific: agents must not learn a tag that
+	// never fires when another IM channel (or no channel) is active.
+	if ConfigInstance.PushMode == "dingtalk" {
+		if s := BuildDingTalkDeliveryPrompt(); s != "" {
 			parts = append(parts, s)
 		}
 	}

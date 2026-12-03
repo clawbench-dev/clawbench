@@ -213,6 +213,125 @@ PushTaskStarted: Task started
 PushSessionCompleted: Session completed
 PushSessionCancelled: Session cancelled
 PushActionRequired: Action requires approval
+PushAckTitle: Received
+PushAckProcessing: 'Received — working on it…'
+PushBindTitle: Bind a session
+PushBindIntro: 'Send **/bind <index>** to bind a session; messages without an @ will go there. You can also use **/bind <short ID>**:'
+PushBindOutOfRange: 'Index out of range ({{.Count}} sessions). Send /bind to see the list.'
+PushBindDone: 'Bound session **{{.Label}}** (`{{.ID}}`). Just type to continue; send /unbind to release it.'
+PushBindFailed: Failed to bind the session; please try again.
+PushUnbindDone: Binding cleared. Messages without an @ go to your default session.
+# Group chats: both the binding and the speaker label cover the whole group (Qoder semantics).
+PushBindIntroGroup: 'Group bindings cover the whole group. Send **/bind <index>** to pick a session; afterwards any member''s message without a short ID goes to that same session. **/bind <short ID>** also works:'
+PushBindDoneGroup: 'Bound this group to session **{{.Label}}** (`{{.ID}}`). Members can @-mention the bot and just type; send /unbind to release it.'
+PushUnbindDoneGroup: 'Group binding cleared. Messages without a short ID now go to the group default session.'
+PushGroupSpeakerLine: '[DingTalk group - {{.Name}}] {{.Text}}'
+PushStatusBody: |-
+  Current session: **{{.Label}}** (`{{.ID}}`)
+  Status: {{.State}}
+PushStatusRunning: Processing
+PushStatusIdle: Idle
+PushPendingTitle: Waiting on you
+PushPendingEmpty: No requests are waiting for your answer or approval.
+PushPendingAskLine: '**Session {{.Label}}** is waiting on your answer to {{.Count}} question(s). Just reply.'
+PushPendingApprovalLine: '**Session {{.Label}}** needs your approval for {{.Tool}}. Use the card buttons.'
+PushBindLimitUsage: Send /bind number to switch (e.g. /bind 1), /bind conversation-ID to pick one directly, or /bind --limit 5 to show fewer entries (up to 10).
+# /model and /workspace (Qoder's command surface; a workspace is a project here)
+PushModelTitle: |-
+  Available models for {{.Label}}:
+PushModelCurrentMark: (current)
+PushModelSelectHint: Send /model <number> or /model <name> to switch.
+PushModelUnknown: '"{{.Value}}" was not found; choose 1-{{.Count}}. Send /model to list them.'
+PushModelListFailed: The model list is unavailable right now. Try again shortly.
+PushModelSwitchFailed: 'Failed to switch the model:'
+PushModelSelected: Model for {{.Session}} switched to {{.Model}}. It applies from your next message.
+PushNoModelsAvailable: The agent for {{.Label}} has not reported any models yet.
+PushCommandUnsupportedHere: This push channel does not support {{.Command}} yet.
+PushUnknownCommand: I don't know the command {{.Command}}. Send /help to see what works here.
+PushCommandUsage: 'Usage: {{.Command}}, with no additional arguments.'
+# Access pairing (active while dingtalk.users is non-empty: no session is
+# reachable before the owner approves)
+PushPairingRequested: This bot is not open to you yet. An access request was sent to the bot owner; you can chat once they allow it.
+PushPairingApproved: The bot owner allowed access. You can chat with the bot now.
+PushPairingRejected: Access denied. Contact the bot owner.
+PushPairingStale: This pairing request has already been handled or has expired.
+PushPairingTitlePerson: DingTalk direct chat pairing request
+PushPairingTitleGroup: DingTalk group pairing request
+PushPairingLabelPerson: 'Direct chat applicant: {{.Name}} ({{.ID}})'
+PushPairingLabelGroup: 'Group: {{.Name}}'
+PushPairingLabelAsker: 'Applicant: {{.Name}} ({{.ID}})'
+PushPairingUnknownName: Unknown
+PushPairingChoose: Action
+PushPairingAllow: Allow pairing
+PushPairingIgnore: Ignore pairing
+PushPairingSubmit: Submit
+PushPairingHint: Allowing lets them talk to the bot. If you ignore it, their next message asks again.
+PushPairingAllowedResult: Pairing allowed.
+PushPairingIgnoredResult: Pairing ignored.
+PushPairingDenied: Only the bot owner can handle this pairing request.
+PushAnswerSummarySep: "; "
+PushAnswerTitleSep: ": "
+PushAnswerListSep: ", "
+# DingTalk QR onboarding user-facing copy.
+PushSetupWelcome: "👋 Hi! I'm your ClawBench assistant.\n\nYour DingTalk bot is authorized. Return to ClawBench to check the connection, then send a message here and approve pairing. You can then assign tasks, follow progress, and receive results here.\n\nTry asking me to explain code, fix a bug, or run tests."
+PushSetupScan: Scan the QR code with DingTalk to connect the bot
+PushSetupSessionExpired: This session has expired. Please start a new connection.
+PushSetupQRExpired: This QR code has expired. Please start a new connection.
+PushSetupWaitingAuth: Waiting for scan and authorization…
+PushSetupInvalidCredentials: DingTalk returned invalid credentials. Please try again.
+PushSetupSaveFailed: Could not save the connection settings. Please try again.
+PushSetupConnected: DingTalk bot connected
+PushSetupConnecting: Connecting, please wait…
+PushSetupTimeout: Connection timed out. Please try again.
+PushSetupRejected: DingTalk rejected the bot connection. Confirm your organization allows creating apps, or scan again with an account that has developer permissions.
+PushSetupNoOrg: This account is not in a DingTalk organization. Create or join one in the DingTalk app, then scan again.
+PushSetupNoPermission: This account or organization cannot create bots. Ask an administrator to grant developer permissions, or switch to an organization with permission.
+PushSetupOrgRestricted: This organization restricts creating apps/bots. Create or switch to another organization in the DingTalk app, then scan again.
+PushSetupReasonHint: "(DingTalk says: {{.Reason}})"
+PushTimeJustNow: Just now
+PushTimeMinutesAgo: '{{.Count}} min ago'
+PushTimeHoursAgo: '{{.Count}} hr ago'
+PushTimeYesterday: Yesterday
+PushTimeDaysAgo: '{{.Count}} days ago'
+PushUnbindNone: No session is bound.
+PushUnbindFailed: Failed to clear the binding; please try again.
+PushAskTitle: Your choice is needed
+PushAskIntro: 'The agent needs you to answer:'
+PushAskFallbackHint: Reply with the option number or text; for multiple questions, answer one per line in order.
+PushAskCardSubmit: Submit
+PushAskAnswerRequired: Select an option before submitting.
+PushAskOtherRequired: When choosing "Other", type your answer in the text field.
+PushAskCardTitle: Your input is needed
+PushAskCardSubmitAll: Submit answers
+PushAskCardOther: Other
+PushAskCardNoSelection: None (clear selection)
+PushAskCardExtra: Additional notes
+PushAskCardInput: Type your answer
+PushAskCardHint: Choose from the dropdown, add a note, then submit - or simply reply with an option number or label.
+PushAskCardCancelNotice: Cancel ends the current execution.
+PushAskCardCancelling: Stopping the current execution.
+PushAskCardResolved: This request was handled or expired. No answer is needed.
+PushAskCardAnswerShortened: The answer was shortened for the card.
+PushAnswerTitle: Your answer
+PushAnswerSubmitted: 'Your answer was submitted to {{.Name}}.'
+PushAnswerSubmitFailed: 'Failed to submit the answer; please try again: '
+# A typed answer whose submission result is unknown (matches Qoder's interactionFailed).
+PushAnswerSubmitUnconfirmed: Your answer could not be confirmed. Send /pending to check its status. Approval will not be retried automatically.
+# Aligned with Qoder 0.0.3 DingTalk interaction copy; product name is ClawBench, placeholders match Chinese exactly.
+PushAskMultiHint: Separate choices with commas, or type your answer.
+PushAskCardCount: '{{.Count}} question(s)'
+PushInteractionMention: The requester should mention the bot when replying.
+PushInteractionDeadline: This request is scheduled for automatic resolution at {{.Time}}. Check ClawBench for its current status.
+PushInteractionDesktop: Open ClawBench to review this request or complete authorization.
+PushInteractionNotReady: Your answer cannot be accepted yet. Send /pending to check the current request before replying.
+PushInteractionSyntax: This answer was not recognized. Reply with an option number or text for the current question. For approval, reply yes or no.
+PushInteractionOwner: Only the requester can answer or approve this request.
+PushInteractionQueued: The current request is waiting for its requester. Send /pending to check your pending requests.
+PushInteractionChanged: The current request has changed. Reply using the latest prompt.
+PushTurnTruncated: View the full reply in ClawBench.
+PushSelectionUnavailable: This option cannot be selected. Send {{.Command}} to view available options before retrying.
+PushHelpAnswer: Reply with an option number or text to answer a card question or approval.
+PushHelpGroupMention: Mention the bot when using commands in groups.
 # New-mail notification. Title/body are rendered by the server at sync time
 # (the producer is a background goroutine with no request scope), and the
 # notification center and IM push share the same wording.
@@ -238,6 +357,7 @@ PushReplyHintQueue: 'Send `@{{.ID}} <message>` to append it to the queue'
 PushSessionServiceUnavailable: Session service unavailable; file not sent.
 PushSessionUnavailable: Session unavailable; file not sent.
 PushSendFileFailed: 'Failed to send file: '
+PushAttachmentDeliveryFailed: Some attachments could not be sent — open ClawBench to see them.
 PushFileSent: File sent
 PushFileTooLarge: File exceeds the size limit ({{.MaxMB}} MB); not sent.
 PushFilesDownloadFailed: Failed to download {{.Count}} files; not sent.
@@ -248,6 +368,36 @@ PushFilesCount: ({{.Count}} files)
 PushPartialDownloadFailed: '⚠️ {{.Count}} files failed to download; not sent.'
 PushAttachmentsTruncated: '⚠️ Attachment count exceeds the limit ({{.Max}}); only the first {{.Sent}} were sent.'
 PushUnsupportedMsgType: Unsupported message type ({{.Type}}). Please send text, an image, or a file.
+# Long-message segmentation (a single DingTalk sampleMarkdown cannot hold it all).
+PushLongPart: '({{.I}}/{{.N}})'
+PushLongTruncatedFile: Content is long — the full text is attached as a file.
+# IM approval card (DingTalk interactive card for PermissionApproval).
+PushApprovalTitle: Approval required
+PushApprovalIntro: 'The agent wants to run the following. Review before approving:'
+PushApprovalRisk: This runs on the server immediately. Check the command before approving.
+PushApprovalApproved: 'Approved: {{.Name}}'
+PushApprovalRejected: 'Rejected: {{.Name}}'
+PushApprovalHandledElsewhere: This request was handled elsewhere; the card is no longer actionable.
+PushApprovalExpired: This approval card has expired. Respond in the web UI instead.
+PushApprovalDenied: Only the user this card was sent to can act on it.
+PushApprovalChooseAction: Choose an action
+PushApprovalFeedbackLabel: Feedback (optional)
+PushApprovalFeedbackNote: 'Feedback: {{.Text}}'
+PushApprovalSubmitChoice: Submit choice
+PushApprovalAllowed: Allowed
+PushApprovalDeniedDone: Denied
+PushApprovalEnded: Approval ended
+# AI card streaming (the card previews the process; the final message has it all).
+PushCardStatusProcessing: Message received. Processing…
+PushCardStatusFinished: Processing has ended.
+# The card status line advances with the turn's stage (mainline's staging rules).
+PushCardStatusLineRunning: Working on the conversation…
+PushCardStatusLineDone: Processing finished
+PushCardStatusLineStopped: Reply stopped
+PushCardStatusLineFailed: Turn failed
+# A turn that did not finish states why in its own closing line (worded to match Qoder's DingTalk plugin).
+PushTurnInterrupted: This request was stopped.
+PushTurnFailed: This request could not be completed. Send your message again to retry.
 PushSendMessageFailed: 'Failed to send message: '
 PushMessageSent: Message sent
 PushNoSessionSelected: 'No session selected yet. Send /ls to list sessions, then use @sessionID <message> to pick one. Send /help for all commands.'
@@ -274,6 +424,14 @@ PushSubscribedNoSessionsWechat: WeChat notifications subscribed. No sessions.
 PushWeChatNotLoggedIn: WeChat push is selected but not logged in. Scan the QR code in Settings → Notifications.
 PushQuoteLabel: Quote
 PushQuoteMedia: media
+# The context block a reply-to-message injects, worded to match Qoder's DingTalk plugin.
+PushQuoteEnvelope: |
+  [Quoted message, for context only]
+  {{.Content}}
+PushQuoteUserMessageTag: '[User message]'
+PushQuoteAttachments: "Quoted attachments: {{.Indices}} (numbered in this message's attachment order)"
+PushQuoteCardUnavailable: '[Interactive card reference: original card content unavailable]'
+PushQuoteUnavailable: '[Quoted content could not be read]'
 PushMultipleRunningSessions: 'Multiple running sessions matched; use a longer ID ({{.ID}}…)'
 PushMultipleSessions: 'Multiple sessions matched; use a longer ID ({{.ID}}…)'
 PushSessionNotFound: Session {{.ID}} not found
@@ -289,7 +447,7 @@ PushStoppedIdle: Session **{{.Label}}** was not running; cleared {{.Count}} queu
 PushNewTitle: New session
 PushNewCreated: 'Created a session in **{{.Project}}** (`{{.ID}}`). Send `@{{.ID}} <message>` or just type to continue.'
 PushNewListIntro: 'Send **/new <index>** or **/new <full path>** to create a session in a project:'
-PushNewListUsage: 'Usage: /new 1'
+PushNewListUsage: 'Usage: {{.Command}} 1'
 PushNewListTruncated: 'Showing the first {{.Count}} of {{.Total}} projects. For the rest, use the full path: /new /full/path'
 PushNewNoProjects: (no projects)
 PushNewProjectNotFound: 'Project not found (full path or list index only). Send /new to see the project list.'
@@ -306,10 +464,16 @@ PushHelpBody: |-
   - **/show [ID]** — resend the target session's last complete AI reply; omit the ID for your default session
   - **/stop [ID]** — stop the target session's running turn and clear its queue; omit the ID for your default session
   - **/new [index|path]** — list projects when sent bare; create a session in the given project otherwise
+  - **/workspace [index|path]** — same as /new (a ClawBench workspace IS a project)
+  - **/model [number|name]** — list the current session's models when bare; switch otherwise
+  - **/status [ID]** — check the current session and whether a turn is processing; name an ID to check another session
+  - **/pending** — view requests waiting for your answer or approval
+  - **/bind [index|ID]** — list bindable sessions when sent bare; bind this IM conversation to a task so plain messages go there; /bind --limit 5 shows fewer entries
+  - **/unbind** — release the binding and return to the default session
   - **/help** — show this command reference
   - **@ID message** — send to a specific session; this wins over every command
 
-  Text and attachments without an @ go to your default session: the one you last sent to successfully, or the one /new created — until you name another with @.
+  Text and attachments without an @ go to your default session: the session bound with /bind, otherwise the one you last sent to successfully or the one /new created — until you name another with @.
 
   Commands only work at the start of a message, and cannot be sent together with attachments.
 NotFound: Not found
@@ -610,3 +774,7 @@ ScheduledSendAtInPast: The send time must be later than now
 ScheduledSendAtTooFar: The send time can be at most one month ahead
 ScheduledNotFound: This scheduled message was already sent or cancelled
 ScheduledSending: This scheduled message is being sent right now and cannot be cancelled
+# The receipt chip stamped on the user's message (replaces a separate ack card).
+PushAckEmotion: "\U0001F44CGot it"
+# Text a finalized card could not hold is continued by the terminal message.
+PushCardContinues: 'Continued from the card above:'

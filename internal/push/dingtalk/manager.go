@@ -35,17 +35,25 @@ func RegisterSessionMessenger(m common.SessionMessenger) { sessionMessenger = m 
 
 // Manager manages the DingTalk Stream connection and token.
 type Manager struct {
-	cfg        *model.DingTalkConfig
+	cfg *model.DingTalkConfig
+	// cfgMu guards cfg against hot-reload rewrites. Every reader goes through
+	// config() for a snapshot; Reconfigure writes under the write lock. The
+	// pointer itself never changes (it points into the startup config), so a
+	// test that assigns cfg directly still works.
+	cfgMu      sync.RWMutex
 	streamCli  *client.StreamClient
 	cancel     context.CancelFunc
 	started    bool
 	startMu    sync.Mutex
 	httpClient *http.Client
 
-	// Per-instance token cache (C2 fix: avoids race during hot-reload credential change)
+	// Per-instance token cache (C2 fix: avoids race during hot-reload credential
+	// change). cachedSince dates the token so the early-refresh margin can be
+	// proportional to its lifetime (min(30s, lifetime/10), Qoder's rule).
 	tokenMu     sync.RWMutex
 	cachedToken string
 	cachedExp   time.Time
+	cachedSince time.Time
 }
 
 var (
@@ -107,6 +115,22 @@ func GetPushMode() string {
 	return mode
 }
 
+// config returns a snapshot of the current config. Callers must not retain
+// pointers into it across a possible Reconfigure; the struct copy is safe
+// because Reconfigure replaces whole fields (and never mutates the Users
+// backing array in place).
+func (m *Manager) config() model.DingTalkConfig {
+	if m == nil {
+		return model.DingTalkConfig{}
+	}
+	m.cfgMu.RLock()
+	defer m.cfgMu.RUnlock()
+	if m.cfg == nil {
+		return model.DingTalkConfig{}
+	}
+	return *m.cfg
+}
+
 // ReconfigureResult indicates whether the manager needs to be fully restarted.
 type ReconfigureResult struct {
 	NeedsRestart bool // true = caller must Stop this Manager + create new one
@@ -114,23 +138,37 @@ type ReconfigureResult struct {
 
 // Reconfigure updates in-place config fields (agent_id, users) or
 // signals that a full restart is needed (enabled/credentials changed).
-// Thread-safe: acquires startMu.
+// Readers take cfgMu through config(), so a hot reload cannot race them.
 func (m *Manager) Reconfigure(cfg *model.DingTalkConfig) ReconfigureResult {
 	m.startMu.Lock()
 	defer m.startMu.Unlock()
 
+	m.cfgMu.Lock()
+	if m.cfg == nil || cfg == nil {
+		m.cfgMu.Unlock()
+		return ReconfigureResult{NeedsRestart: true}
+	}
 	// Credentials or enabled changed — these require full restart
 	if m.cfg.AppKey != cfg.AppKey || m.cfg.AppSecret != cfg.AppSecret || m.cfg.Enabled != cfg.Enabled {
+		m.cfgMu.Unlock()
 		return ReconfigureResult{NeedsRestart: true}
 	}
 
-	// In-place update: agent_id, users
+	// In-place update: agent_id, users, display and card settings
 	m.cfg.AgentID = cfg.AgentID
-	m.cfg.Users = cfg.Users
+	m.cfg.Users = append([]string(nil), cfg.Users...)
+	m.cfg.DisplayName = cfg.DisplayName
+	m.cfg.CardTemplateID = cfg.CardTemplateID
+	m.cfg.SendCreatedFiles = cfg.SendCreatedFiles
+	m.cfg.AiCardTemplateID = cfg.AiCardTemplateID
+	m.cfg.ApprovalCardTemplateID = cfg.ApprovalCardTemplateID
+	users := append([]string(nil), m.cfg.Users...)
+	m.cfgMu.Unlock()
 
-	// Merge updated config users into DB
+	// Merge updated config users into DB (outside the config lock: a DB write
+	// must not block every push reading the config).
 	if db != nil {
-		db.MergeConfigSubscribers(m.cfg.Users)
+		db.MergeConfigSubscribers(users)
 	}
 
 	return ReconfigureResult{NeedsRestart: false}
@@ -145,7 +183,8 @@ func (m *Manager) Start() error {
 		return nil
 	}
 
-	if m.cfg.AppKey == "" || m.cfg.AppSecret == "" {
+	cfg := m.config()
+	if cfg.AppKey == "" || cfg.AppSecret == "" {
 		slog.Warn("dingtalk: missing app_key or app_secret, skipping")
 		return nil
 	}
@@ -159,7 +198,7 @@ func (m *Manager) Start() error {
 	m.cancel = cancel
 
 	// Merge config users into DB
-	db.MergeConfigSubscribers(m.cfg.Users)
+	db.MergeConfigSubscribers(cfg.Users)
 
 	// Start Stream connection (non-blocking)
 	var streamErr error

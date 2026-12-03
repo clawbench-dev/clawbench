@@ -294,6 +294,26 @@ type mockSessionMessenger struct {
 	newSessionTitle string
 	createErr       error
 	createFn        func(path string) (string, string, error)
+
+	// Optional common.ModelSwitcher capability, used by the "/model" command.
+	models       []common.ModelOption
+	currentModel string
+	modelSet     string
+	setModelErr  error
+}
+
+// ListSessionModels and SetSessionModel satisfy common.ModelSwitcher so the
+// "/model" command can be driven through the router.
+func (m *mockSessionMessenger) ListSessionModels(string) ([]common.ModelOption, string, error) {
+	return m.models, m.currentModel, nil
+}
+
+func (m *mockSessionMessenger) SetSessionModel(_, modelID string) error {
+	if m.setModelErr != nil {
+		return m.setModelErr
+	}
+	m.modelSet = modelID
+	return nil
 }
 
 func (m *mockSessionMessenger) FindSessionsByPrefix(prefix string, runningOnly bool) ([]common.SessionInfo, error) {

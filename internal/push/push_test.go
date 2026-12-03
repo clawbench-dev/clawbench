@@ -1,6 +1,10 @@
 package push
 
-import "testing"
+import (
+	"testing"
+
+	"clawbench/internal/model"
+)
 
 // stubChannel builds a channel that records which entry point was used and
 // returns the given result. Selection is tested without starting a real
@@ -92,5 +96,46 @@ func TestDispatchReportsRefusal(t *testing.T) {
 	}
 	if TaskEvent("t1", "completed", "T", "preview", "/p") {
 		t.Error("TaskEvent must propagate a refusal")
+	}
+}
+
+func TestAskQuestionAndFilesDispatch(t *testing.T) {
+	var calls []string
+	withChannels(t, []channel{{
+		name:    "on",
+		started: func() bool { return true },
+		ask: func(sessionID, sessionTitle string, questions []model.AskQuestionCard) bool {
+			calls = append(calls, "ask:"+sessionID)
+			return true
+		},
+		files: func(sessionID, sessionTitle string, paths []string) bool {
+			calls = append(calls, "files:"+sessionID)
+			return true
+		},
+	}})
+
+	if !AskQuestion("s1", "T", []model.AskQuestionCard{{Question: "q?"}}) {
+		t.Error("AskQuestion must report the channel's acceptance")
+	}
+	if !SessionFiles("s1", "T", []string{"/tmp/a"}) {
+		t.Error("SessionFiles must report the channel's acceptance")
+	}
+	if len(calls) != 2 || calls[0] != "ask:s1" || calls[1] != "files:s1" {
+		t.Fatalf("calls = %v", calls)
+	}
+}
+
+func TestAskQuestionUnsupportedChannel(t *testing.T) {
+	var calls []string
+	withChannels(t, []channel{stubChannel("on", true, true, &calls)})
+
+	if AskQuestion("s1", "T", []model.AskQuestionCard{{Question: "q?"}}) {
+		t.Error("a channel without ask support must return false")
+	}
+	if SessionFiles("s1", "T", []string{"/tmp/a"}) {
+		t.Error("a channel without file support must return false")
+	}
+	if len(calls) != 0 {
+		t.Fatalf("unsupported entry points must not call the channel, got %v", calls)
 	}
 }

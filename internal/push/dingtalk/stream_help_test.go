@@ -52,7 +52,7 @@ func TestHandleIncomingText_HelpRepliesWithCommandReference(t *testing.T) {
 		Text:             chatbot.BotCallbackDataTextModel{Content: "/help"},
 	}
 
-	mgr.handleIncomingText(context.Background(), data, "staff1", "/help")
+	mgr.handleIncomingText(context.Background(), data, chatScope{staffID: "staff1"}, "/help", nil)
 
 	got := bodies()
 	if len(got) != 1 {
@@ -84,7 +84,7 @@ func TestHandleIncomingText_NoTargetRepliesWithSessionHint(t *testing.T) {
 		Text:             chatbot.BotCallbackDataTextModel{Content: "hello there"},
 	}
 
-	mgr.handleIncomingText(context.Background(), data, "staff1", "hello there")
+	mgr.handleIncomingText(context.Background(), data, chatScope{staffID: "staff1"}, "hello there", nil)
 
 	got := bodies()
 	if len(got) != 1 {

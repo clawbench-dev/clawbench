@@ -3,6 +3,8 @@ package feishu
 import (
 	"context"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 	"time"
 
@@ -260,6 +262,9 @@ type mockClientChecker struct {
 
 func (m *mockClientChecker) HasConnectedClients() bool { return m.hasConnected }
 
+// Feishu has no session-scoped push, so its mock keeps the legacy global answer.
+func (m *mockClientChecker) HasConnectedClientsForSession(string) bool { return m.hasConnected }
+
 // mockDB implements common.PushDB for testing.
 type mockDB struct {
 	subscribers []common.SubscriberInfo
@@ -467,6 +472,45 @@ func TestSendToAllSubscribers_ClientConnected(t *testing.T) {
 
 	if sendToAllSubscribers("Title", "Content") {
 		t.Error("expected false when client is connected")
+	}
+}
+
+func TestSendToAllSubscribers_SwitchOnSendsWhenClientOnline(t *testing.T) {
+	defer setupPushMode("feishu")()
+
+	origChecker := clientChecker
+	defer func() { clientChecker = origChecker }()
+	RegisterClientChecker(&mockClientChecker{hasConnected: true})
+
+	origSwitch := model.ConfigInstance.PushWhenClientOnline
+	model.ConfigInstance.PushWhenClientOnline = true
+	defer func() { model.ConfigInstance.PushWhenClientOnline = origSwitch }()
+
+	origDB := db
+	defer func() { db = origDB }()
+	db = &mockDB{subscribers: []common.SubscriberInfo{{UserID: "ou_user1"}}}
+
+	tokenSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = fmt.Fprintln(w, `{"code":0,"msg":"ok","tenant_access_token":"t-switch","expire":7200}`)
+	}))
+	defer tokenSrv.Close()
+	msgSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = fmt.Fprintln(w, `{"code":0,"msg":"ok"}`)
+	}))
+	defer msgSrv.Close()
+	origTokenURL, origMsgURL := feishuTokenURL, feishuMessageURL
+	feishuTokenURL, feishuMessageURL = tokenSrv.URL, msgSrv.URL
+	defer func() { feishuTokenURL, feishuMessageURL = origTokenURL, origMsgURL }()
+
+	mgr := NewManager(&model.FeishuConfig{AppID: "test", AppSecret: "test"})
+	mgr.started = true
+	SetManager(mgr)
+	defer SetManager(nil)
+
+	if !sendToAllSubscribers("Title", "Content") {
+		t.Error("push_when_client_online=true: push must not be suppressed while a client is connected")
 	}
 }
 

@@ -199,13 +199,29 @@ func (m *Manager) handleIncomingText(ctx context.Context, openID, text, bodyText
 	case common.RouteStopSession:
 		m.handleStopSession(ctx, openID, route.Arg)
 	case common.RouteNewSession:
-		m.handleNewSession(ctx, openID, route.Arg)
+		m.handleNewSession(ctx, openID, route.Arg, route.CommandLabel())
 	case common.RouteHelp:
 		m.handleHelp(ctx, openID)
 	case common.RouteNoTarget:
 		m.replyNoTarget(ctx, openID)
 	case common.RouteToSession:
 		m.deliverToSession(ctx, openID, route)
+	case common.RouteUnknownCommand:
+		// Not a command anywhere: say so rather than implying another channel
+		// would have run it.
+		_ = m.SendPostMessage(ctx, openID, common.T("PushHelpTitle"),
+			common.T("PushUnknownCommand", map[string]any{common.TemplateCommand: route.CommandLabel()}))
+	case common.RouteCommandUsage:
+		// A command of this platform carrying an argument it does not take: the
+		// usage line, not the "channel does not support it" refusal.
+		_ = m.SendPostMessage(ctx, openID, common.T("PushHelpTitle"),
+			common.T("PushCommandUsage", map[string]any{common.TemplateCommand: route.CommandLabel()}))
+	default:
+		// A command this channel has not implemented still has to answer.
+		// Swallowing it makes the user's message vanish with no reply, which
+		// reads as a broken bot; naming the command is actionable.
+		_ = m.SendPostMessage(ctx, openID, common.T("PushHelpTitle"),
+			common.T("PushCommandUnsupportedHere", map[string]any{common.TemplateCommand: route.CommandLabel()}))
 	}
 }
 
@@ -230,9 +246,9 @@ func (m *Manager) handleIncomingWithMedia(ctx context.Context, openID, text, bod
 	// it while discarding the attachment loses the user's file with no warning.
 	if route.Kind.IsCommand() {
 		slog.Info("feishu: command cannot carry attachments",
-			"open_id", openID, "command", route.Kind.CommandWord(), "media", len(media))
+			"open_id", openID, "command", route.CommandLabel(), "media", len(media))
 		_ = m.SendPostMessage(ctx, openID, common.T("PushErrorTitle"),
-			common.CommandWithAttachmentText(route.Kind.CommandWord()))
+			common.CommandWithAttachmentText(route.CommandLabel()))
 		return
 	}
 	if route.Kind == common.RouteNoTarget {
@@ -514,7 +530,7 @@ func (m *Manager) handleStopSession(ctx context.Context, openID, arg string) {
 
 // handleNewSession renders the project list for a bare "/new", or creates an
 // empty session in the selected project and makes it the sticky target.
-func (m *Manager) handleNewSession(ctx context.Context, openID, arg string) {
+func (m *Manager) handleNewSession(ctx context.Context, openID, arg, command string) {
 	if sessionMessenger == nil {
 		_ = m.SendPostMessage(ctx, openID, common.T("PushErrorTitle"), common.T("PushSessionServiceUnavailable"))
 		return
@@ -528,7 +544,7 @@ func (m *Manager) handleNewSession(ctx context.Context, openID, arg string) {
 	}
 
 	if strings.TrimSpace(arg) == "" {
-		_ = m.SendPostMessage(ctx, openID, common.T("PushNewTitle"), common.RenderProjectList(projects, feishuPreviewMaxRunes))
+		_ = m.SendPostMessage(ctx, openID, common.T("PushNewTitle"), common.RenderProjectList(projects, feishuPreviewMaxRunes, command))
 		return
 	}
 

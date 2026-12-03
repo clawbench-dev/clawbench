@@ -368,6 +368,7 @@ function mountPanel(config: GroupPanelConfig, showTitle = true) {
         },
         ChevronRight: { template: '<span>></span>' },
         RefreshCw: { template: '<span class="mock-refresh-cw">↻</span>' },
+        DingTalkLoginPanel: { template: '<div class="mock-dingtalk-login" />' },
       },
     },
   })
@@ -1725,6 +1726,65 @@ describe('SettingsGroupPanel', () => {
       const messages = mockToastShow.mock.calls.map(c => String(c[0]))
       expect(messages.some(m => m.includes('分词器不可用'))).toBe(true)
       expect(messages.some(m => m.includes('重建索引失败'))).toBe(false)
+    })
+  })
+
+  describe('DingTalk setup tabs', () => {
+    function makePushConfig(): GroupPanelConfig {
+      return {
+        panelId: 'push',
+        commonFields: [],
+        entrySelector: {
+          key: 'push_mode',
+          labelKey: 'settings.items.pushMode',
+          type: 'select',
+          source: 'server',
+          options: [
+            { labelKey: 'settings.items.pushModeNative', value: 'native' },
+            { labelKey: 'settings.items.pushModeDingtalk', value: 'dingtalk' },
+          ],
+        },
+        optionSubFields: [
+          { when: 'dingtalk', fields: [
+            { key: 'rag.status.dingtalkLoginHint', labelKey: 'settings.items.dingtalkLogin.fieldHint', type: 'info', source: 'server' },
+            { key: 'dingtalk.app_key', labelKey: 'settings.items.dingtalkAppKey', type: 'text', source: 'server' },
+            { key: 'dingtalk.app_secret', labelKey: 'settings.items.dingtalkAppSecret', type: 'password', source: 'server' },
+            { key: 'dingtalk.agent_id', labelKey: 'settings.items.dingtalkAgentId', type: 'number', source: 'server' },
+          ] },
+        ],
+      }
+    }
+
+    it('splits scan and manual credentials into separate tabs only in DingTalk mode', async () => {
+      localValues.push_mode = 'dingtalk'
+
+      const wrapper = mountPanel(makePushConfig())
+      await nextTick()
+
+      const tabs = wrapper.findAll('[role="tab"]')
+      expect(tabs.map(t => t.attributes('data-tab'))).toEqual(['scan', 'manual'])
+      expect(wrapper.find('[data-tab="scan"]').attributes('aria-selected')).toBe('true')
+      // Default tab shows the QR panel, not the credential form.
+      expect(wrapper.find('.mock-dingtalk-login').exists()).toBe(true)
+      expect(wrapper.find('[data-key="settings.items.dingtalkAppKey"]').exists()).toBe(false)
+
+      await wrapper.find('[data-tab="manual"]').trigger('click')
+      await nextTick()
+
+      expect(wrapper.find('[data-tab="manual"]').attributes('aria-selected')).toBe('true')
+      expect(wrapper.find('.mock-dingtalk-login').exists()).toBe(false)
+      expect(wrapper.find('[data-key="settings.items.dingtalkAppKey"]').exists()).toBe(true)
+      expect(wrapper.find('[data-key="settings.items.dingtalkAgentId"]').exists()).toBe(true)
+    })
+
+    it('keeps the flat form and hides the tabs when another push mode is selected', async () => {
+      localValues.push_mode = 'native'
+
+      const wrapper = mountPanel(makePushConfig())
+      await nextTick()
+
+      expect(wrapper.findAll('[role="tab"]')).toHaveLength(0)
+      expect(wrapper.find('.mock-dingtalk-login').exists()).toBe(false)
     })
   })
 })

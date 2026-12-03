@@ -246,12 +246,17 @@ func TestOnChatBotMessage_ReplyFailure(t *testing.T) {
 
 // mockDBWithCallback is a mock DingtalkDB with optional callback functions.
 type mockDBWithCallback struct {
-	mergeFn   func(users []string)
-	getFn     func() ([]common.SubscriberInfo, error)
-	upsertFn  func(userID, conversationID, userName, source string) error
-	deleteFn  func(userID string) error
-	getLastFn func(userID string) (string, error)
-	setLastFn func(userID, sessionID string) error
+	mergeFn         func(users []string)
+	getFn           func() ([]common.SubscriberInfo, error)
+	upsertFn        func(userID, conversationID, userName, source string) error
+	deleteFn        func(userID string) error
+	getLastFn       func(userID string) (string, error)
+	setLastFn       func(userID, sessionID string) error
+	getBoundFn      func(userID string) (string, error)
+	setBoundFn      func(userID, sessionID string) error
+	clearBound      func(userID string) error
+	setSyncFn       func(userID, sessionID string) error
+	getForSessionFn func(string) ([]common.SubscriberInfo, error)
 }
 
 func (m *mockDBWithCallback) MergeConfigSubscribers(users []string) {
@@ -263,6 +268,14 @@ func (m *mockDBWithCallback) MergeConfigSubscribers(users []string) {
 func (m *mockDBWithCallback) GetSubscribers() ([]common.SubscriberInfo, error) {
 	if m.getFn != nil {
 		return m.getFn()
+	}
+	return nil, nil
+}
+
+// Session pushes use the explicit @ marker only; tests opt into it explicitly.
+func (m *mockDBWithCallback) GetSubscribersForSession(sessionID string) ([]common.SubscriberInfo, error) {
+	if m.getForSessionFn != nil {
+		return m.getForSessionFn(sessionID)
 	}
 	return nil, nil
 }
@@ -291,6 +304,34 @@ func (m *mockDBWithCallback) GetLastSessionID(userID string) (string, error) {
 func (m *mockDBWithCallback) SetLastSessionID(userID, sessionID string) error {
 	if m.setLastFn != nil {
 		return m.setLastFn(userID, sessionID)
+	}
+	return nil
+}
+
+func (m *mockDBWithCallback) GetBoundSessionID(userID string) (string, error) {
+	if m.getBoundFn != nil {
+		return m.getBoundFn(userID)
+	}
+	return "", nil
+}
+
+func (m *mockDBWithCallback) SetBoundSessionID(userID, sessionID string) error {
+	if m.setBoundFn != nil {
+		return m.setBoundFn(userID, sessionID)
+	}
+	return nil
+}
+
+func (m *mockDBWithCallback) ClearBoundSessionID(userID string) error {
+	if m.clearBound != nil {
+		return m.clearBound(userID)
+	}
+	return nil
+}
+
+func (m *mockDBWithCallback) SetSyncSessionID(userID, sessionID string) error {
+	if m.setSyncFn != nil {
+		return m.setSyncFn(userID, sessionID)
 	}
 	return nil
 }
@@ -824,10 +865,36 @@ func (r *stickyRecorder) waitFor(want int, timeout time.Duration) []string {
 	}
 }
 
+// bodyCapture is the reply sink the stub webhooks write to. The handler runs on
+// the httptest server's goroutine, so every access is locked — a bare *[]byte
+// made `go test -race` fail even when the assertions themselves were correct.
+type bodyCapture struct {
+	mu  sync.Mutex
+	buf []byte
+}
+
+func (c *bodyCapture) set(p []byte) {
+	c.mu.Lock()
+	c.buf = append(c.buf[:0], p...)
+	c.mu.Unlock()
+}
+
+func (c *bodyCapture) String() string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return string(c.buf)
+}
+
+func (c *bodyCapture) Len() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return len(c.buf)
+}
+
 // stickyTestEnv wires a mock DB + messenger + reply-capturing webhook for the
 // sticky-session tests. It returns the manager, the captured reply body, and
 // the recorded last-session-id writes.
-func stickyTestEnv(t *testing.T, sticky string, sessions []common.SessionInfo) (*Manager, *[]byte, *stickyRecorder) {
+func stickyTestEnv(t *testing.T, sticky string, sessions []common.SessionInfo) (*Manager, *bodyCapture, *stickyRecorder) {
 	t.Helper()
 
 	rec := &stickyRecorder{}
@@ -846,12 +913,18 @@ func stickyTestEnv(t *testing.T, sticky string, sessions []common.SessionInfo) (
 	t.Cleanup(func() { sessionMessenger = origMessenger })
 	sessionMessenger = &mockSessionMessenger{allSessions: sessions}
 
-	reply := new([]byte)
+	reply := &bodyCapture{}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		*reply, _ = io.ReadAll(r.Body)
+		body, _ := io.ReadAll(r.Body)
+		reply.set(body)
 		w.WriteHeader(http.StatusOK)
 	}))
 	t.Cleanup(server.Close)
+
+	// Registered last so it runs FIRST (cleanups are LIFO): the async inbound
+	// handler must finish before the restore above swaps db/sessionMessenger out
+	// from under it.
+	t.Cleanup(func() { waitInboundWork(t) })
 
 	return &Manager{}, reply, rec
 }
@@ -884,7 +957,8 @@ func TestOnChatBotMessage_PlainTextGoesToStickySession(t *testing.T) {
 	}
 
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		*reply, _ = io.ReadAll(r.Body)
+		body, _ := io.ReadAll(r.Body)
+		reply.set(body)
 		w.WriteHeader(http.StatusOK)
 	}))
 	defer server.Close()
@@ -913,7 +987,8 @@ func TestOnChatBotMessage_NoStickyTargetAsksForSession(t *testing.T) {
 	}
 
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		*reply, _ = io.ReadAll(r.Body)
+		body, _ := io.ReadAll(r.Body)
+		reply.set(body)
 		w.WriteHeader(http.StatusOK)
 	}))
 	defer server.Close()
@@ -925,8 +1000,8 @@ func TestOnChatBotMessage_NoStickyTargetAsksForSession(t *testing.T) {
 	if sent {
 		t.Error("a message with no target session must not be sent")
 	}
-	if !strings.Contains(string(*reply), "/ls") {
-		t.Errorf("reply should point at /ls, got %s", string(*reply))
+	if !strings.Contains(reply.String(), "/ls") {
+		t.Errorf("reply should point at /ls, got %s", reply.String())
 	}
 }
 
@@ -1051,7 +1126,8 @@ func TestOnChatBotMessage_FileWithNoStickyTargetAsksForSession(t *testing.T) {
 	mgr.httpClient = srv.Client()
 
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		*reply, _ = io.ReadAll(r.Body)
+		body, _ := io.ReadAll(r.Body)
+		reply.set(body)
 		w.WriteHeader(http.StatusOK)
 	}))
 	defer server.Close()
@@ -1066,11 +1142,11 @@ func TestOnChatBotMessage_FileWithNoStickyTargetAsksForSession(t *testing.T) {
 
 	// Give the (should-be-absent) goroutine a chance to run.
 	time.Sleep(100 * time.Millisecond)
-	if *gotCode != "" {
-		t.Errorf("must not download without a target session, got code %q", *gotCode)
+	if gotCode.get() != "" {
+		t.Errorf("must not download without a target session, got code %q", gotCode.get())
 	}
-	if !strings.Contains(string(*reply), "/ls") {
-		t.Errorf("reply should point at /ls, got %s", string(*reply))
+	if !strings.Contains(reply.String(), "/ls") {
+		t.Errorf("reply should point at /ls, got %s", reply.String())
 	}
 }
 
@@ -1082,7 +1158,8 @@ func TestOnChatBotMessage_FileWithUnavailableStickySession(t *testing.T) {
 	mgr.httpClient = srv.Client()
 
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		*reply, _ = io.ReadAll(r.Body)
+		body, _ := io.ReadAll(r.Body)
+		reply.set(body)
 		w.WriteHeader(http.StatusOK)
 	}))
 	defer server.Close()
@@ -1096,11 +1173,11 @@ func TestOnChatBotMessage_FileWithUnavailableStickySession(t *testing.T) {
 	}
 
 	waitForReply(t, reply)
-	if *gotCode != "" {
-		t.Errorf("must not download when the sticky session is gone, got code %q", *gotCode)
+	if gotCode.get() != "" {
+		t.Errorf("must not download when the sticky session is gone, got code %q", gotCode.get())
 	}
-	if !strings.Contains(string(*reply), "/ls") {
-		t.Errorf("reply should point at /ls, got %s", string(*reply))
+	if !strings.Contains(reply.String(), "/ls") {
+		t.Errorf("reply should point at /ls, got %s", reply.String())
 	}
 }
 
@@ -1111,7 +1188,8 @@ func TestOnChatBotMessage_FileWithNoMessenger(t *testing.T) {
 	sessionMessenger = nil
 
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		*reply, _ = io.ReadAll(r.Body)
+		body, _ := io.ReadAll(r.Body)
+		reply.set(body)
 		w.WriteHeader(http.StatusOK)
 	}))
 	defer server.Close()
@@ -1125,8 +1203,8 @@ func TestOnChatBotMessage_FileWithNoMessenger(t *testing.T) {
 	}
 
 	waitForReply(t, reply)
-	if !strings.Contains(string(*reply), "会话服务不可用") {
-		t.Errorf("reply should say the session service is unavailable, got %s", string(*reply))
+	if !strings.Contains(reply.String(), "会话服务不可用") {
+		t.Errorf("reply should say the session service is unavailable, got %s", reply.String())
 	}
 }
 
@@ -1152,7 +1230,8 @@ func TestOnChatBotMessage_FileDownloadFailureReplies(t *testing.T) {
 	}
 
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		*reply, _ = io.ReadAll(r.Body)
+		body, _ := io.ReadAll(r.Body)
+		reply.set(body)
 		w.WriteHeader(http.StatusOK)
 	}))
 	defer server.Close()
@@ -1166,8 +1245,8 @@ func TestOnChatBotMessage_FileDownloadFailureReplies(t *testing.T) {
 	}
 
 	waitForReply(t, reply)
-	if !strings.Contains(string(*reply), "下载失败") {
-		t.Errorf("reply should report the download failure, got %s", string(*reply))
+	if !strings.Contains(reply.String(), "下载失败") {
+		t.Errorf("reply should report the download failure, got %s", reply.String())
 	}
 	select {
 	case files := <-sent:
@@ -1194,7 +1273,8 @@ func TestOnChatBotMessage_FileTooLargeRepliesWithSizeLimit(t *testing.T) {
 	mgr.cachedExp = time.Now().Add(2 * time.Hour)
 
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		*reply, _ = io.ReadAll(r.Body)
+		body, _ := io.ReadAll(r.Body)
+		reply.set(body)
 		w.WriteHeader(http.StatusOK)
 	}))
 	defer server.Close()
@@ -1208,8 +1288,8 @@ func TestOnChatBotMessage_FileTooLargeRepliesWithSizeLimit(t *testing.T) {
 	}
 
 	waitForReply(t, reply)
-	if !strings.Contains(string(*reply), "大小上限") {
-		t.Errorf("reply should mention the size limit, got %s", string(*reply))
+	if !strings.Contains(reply.String(), "大小上限") {
+		t.Errorf("reply should mention the size limit, got %s", reply.String())
 	}
 }
 
@@ -1231,7 +1311,8 @@ func TestOnChatBotMessage_FileSendFailureReplies(t *testing.T) {
 	}
 
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		*reply, _ = io.ReadAll(r.Body)
+		body, _ := io.ReadAll(r.Body)
+		reply.set(body)
 		w.WriteHeader(http.StatusOK)
 	}))
 	defer server.Close()
@@ -1245,8 +1326,8 @@ func TestOnChatBotMessage_FileSendFailureReplies(t *testing.T) {
 	}
 
 	waitForReply(t, reply)
-	if !strings.Contains(string(*reply), "发送文件失败") {
-		t.Errorf("reply should report the send failure, got %s", string(*reply))
+	if !strings.Contains(reply.String(), "发送文件失败") {
+		t.Errorf("reply should report the send failure, got %s", reply.String())
 	}
 	if got := setCalls.snapshot(); len(got) != 0 {
 		t.Errorf("a failed send must not update the sticky target, got %v", got)
@@ -1254,11 +1335,11 @@ func TestOnChatBotMessage_FileSendFailureReplies(t *testing.T) {
 }
 
 // waitForReply blocks until the async media handler has written its reply.
-func waitForReply(t *testing.T, reply *[]byte) {
+func waitForReply(t *testing.T, reply *bodyCapture) {
 	t.Helper()
 	deadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {
-		if len(*reply) > 0 {
+		if reply.Len() > 0 {
 			return
 		}
 		time.Sleep(10 * time.Millisecond)
@@ -1307,7 +1388,7 @@ type sentMessage struct {
 // media server, two sessions sharing a real temp project dir, and a channel
 // capturing what reaches the session. The sticky target is the first session,
 // so only a correctly parsed "@{shortID}" reaches the second.
-func richTextEnv(t *testing.T) (*Manager, *[]byte, chan sentMessage, *stickyRecorder) {
+func richTextEnv(t *testing.T) (*Manager, *bodyCapture, chan sentMessage, *stickyRecorder) {
 	t.Helper()
 
 	srv, _ := mediaTestServer(t, "image-bytes", http.StatusOK)
@@ -1413,7 +1494,8 @@ func TestOnChatBotMessage_UnsupportedTypeRepliesInsteadOfEmptySend(t *testing.T)
 	mgr, reply, sent, _ := richTextEnv(t)
 
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		*reply, _ = io.ReadAll(r.Body)
+		body, _ := io.ReadAll(r.Body)
+		reply.set(body)
 		w.WriteHeader(http.StatusOK)
 	}))
 	defer server.Close()
@@ -1432,8 +1514,8 @@ func TestOnChatBotMessage_UnsupportedTypeRepliesInsteadOfEmptySend(t *testing.T)
 	}
 
 	waitForReply(t, reply)
-	if !strings.Contains(string(*reply), "暂不支持") {
-		t.Errorf("reply should explain the unsupported type, got %s", string(*reply))
+	if !strings.Contains(reply.String(), "暂不支持") {
+		t.Errorf("reply should explain the unsupported type, got %s", reply.String())
 	}
 }
 
@@ -1477,7 +1559,8 @@ func TestOnChatBotMessage_RichTextCappedAtMaxFiles(t *testing.T) {
 	mgr, reply, sent, _ := richTextEnv(t)
 
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		*reply, _ = io.ReadAll(r.Body)
+		body, _ := io.ReadAll(r.Body)
+		reply.set(body)
 		w.WriteHeader(http.StatusOK)
 	}))
 	defer server.Close()
@@ -1504,8 +1587,8 @@ func TestOnChatBotMessage_RichTextCappedAtMaxFiles(t *testing.T) {
 	}
 
 	waitForReply(t, reply)
-	if !strings.Contains(string(*reply), "上限") {
-		t.Errorf("reply should mention the attachment cap, got %s", string(*reply))
+	if !strings.Contains(reply.String(), "上限") {
+		t.Errorf("reply should mention the attachment cap, got %s", reply.String())
 	}
 }
 
@@ -1550,7 +1633,8 @@ func TestOnChatBotMessage_RichTextPartialDownloadSendsRest(t *testing.T) {
 	}
 
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		*reply, _ = io.ReadAll(r.Body)
+		body, _ := io.ReadAll(r.Body)
+		reply.set(body)
 		w.WriteHeader(http.StatusOK)
 	}))
 	defer server.Close()
@@ -1576,8 +1660,8 @@ func TestOnChatBotMessage_RichTextPartialDownloadSendsRest(t *testing.T) {
 	}
 
 	waitForReply(t, reply)
-	if !strings.Contains(string(*reply), "下载失败") {
-		t.Errorf("reply should name the failure, got %s", string(*reply))
+	if !strings.Contains(reply.String(), "下载失败") {
+		t.Errorf("reply should name the failure, got %s", reply.String())
 	}
 }
 
@@ -2174,22 +2258,101 @@ func TestHandleIncomingWithMedia_ListSessionsWithAttachmentIsRefused(t *testing.
 	}
 
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		*reply, _ = io.ReadAll(r.Body)
+		body, _ := io.ReadAll(r.Body)
+		reply.set(body)
 		w.WriteHeader(http.StatusOK)
 	}))
 	defer server.Close()
 
-	mgr.handleIncomingWithMedia(context.Background(), stickyData(server.URL, "/ls"), "staff123", "/ls",
-		[]mediaRef{{code: "code1", filename: "a.png"}})
+	mgr.handleIncomingWithMedia(context.Background(), stickyData(server.URL, "/ls"), dmScope("staff123"), "/ls",
+		[]mediaRef{{code: "code1", filename: "a.png"}}, nil)
 
 	if sentTo != "" {
 		t.Errorf("a refused command must not reach a session, got %q", sentTo)
 	}
-	got := string(*reply)
+	got := reply.String()
 	if !strings.Contains(got, common.CommandWithAttachmentText(common.SessionListCommand)) {
 		t.Errorf("expected the command/attachment refusal, got %s", got)
 	}
 	if strings.Contains(got, common.T("PushSessionListIntro")) {
 		t.Errorf("the list must not be answered when the attachment is refused, got %s", got)
+	}
+}
+
+func TestDefaultSessionID_PrefersBoundOverSticky(t *testing.T) {
+	origDB := db
+	defer func() { db = origDB }()
+	db = &mockDBWithCallback{
+		getBoundFn: func(string) (string, error) { return "bound-session", nil },
+		getLastFn:  func(string) (string, error) { return "sticky-session", nil },
+	}
+
+	mgr := &Manager{}
+	if got := mgr.defaultSessionID(dmScope("staff123")); got != "bound-session" {
+		t.Fatalf("defaultSessionID = %q, want the bound session", got)
+	}
+}
+
+func TestDefaultSessionID_FallsBackToSticky(t *testing.T) {
+	origDB := db
+	defer func() { db = origDB }()
+	db = &mockDBWithCallback{
+		getBoundFn: func(string) (string, error) { return "", nil },
+		getLastFn:  func(string) (string, error) { return "sticky-session", nil },
+	}
+
+	mgr := &Manager{}
+	if got := mgr.defaultSessionID(dmScope("staff123")); got != "sticky-session" {
+		t.Fatalf("defaultSessionID = %q, want the sticky session", got)
+	}
+}
+
+// Bidirectional sync follows only an explicit @短ID. A message that merely
+// lands in the sticky session must not turn that session into a mirrored one,
+// while naming a session with @ must replace the previous marker.
+func TestOnChatBotMessage_SyncMarkerOnlyOnExplicitAt(t *testing.T) {
+	const sticky = "a1b2c3d4-1111-1111-1111-111111111111"
+	const named = "deadbeef-2222-2222-2222-222222222222"
+	mgr, _, _, _ := richTextEnv(t)
+
+	var syncSession string
+	var mu sync.Mutex
+	db = &mockDBWithCallback{
+		upsertFn:  func(_, _, _, _ string) error { return nil },
+		getLastFn: func(string) (string, error) { return sticky, nil },
+		setLastFn: func(_, _ string) error { return nil },
+		setSyncFn: func(_, sessionID string) error {
+			mu.Lock()
+			syncSession = sessionID
+			mu.Unlock()
+			return nil
+		},
+	}
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer server.Close()
+
+	if _, err := mgr.onChatBotMessage(context.Background(), stickyData(server.URL, "plain message")); err != nil {
+		t.Fatalf("plain message: %v", err)
+	}
+	waitInboundWork(t)
+	mu.Lock()
+	got := syncSession
+	mu.Unlock()
+	if got != "" {
+		t.Fatalf("sticky-only message must not set sync marker, got %q", got)
+	}
+
+	if _, err := mgr.onChatBotMessage(context.Background(), stickyData(server.URL, "@deadbeef 看看")); err != nil {
+		t.Fatalf("explicit @ message: %v", err)
+	}
+	waitInboundWork(t)
+	mu.Lock()
+	got = syncSession
+	mu.Unlock()
+	if got != named {
+		t.Fatalf("explicit @ must set sync marker to %q, got %q", named, got)
 	}
 }

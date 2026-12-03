@@ -10,6 +10,10 @@ import (
 // RenderProjectList renders the /new project list. Shared by all three push
 // backends so the index a user reads is the index they type back.
 //
+// command is the word the user actually sent: "/workspace" is the same handler
+// with Qoder's name, and a usage line that says "/new 1" after they typed
+// "/workspace" teaches them a command they did not ask for.
+//
 // A missing directory is flagged inline: the session can still be created, but
 // the user should know the agent may fail to run there.
 //
@@ -18,8 +22,8 @@ import (
 // cut mid-line — a half path with a dangling backtick is unusable — and a note
 // says how many were shown. The list stays actionable because /new also accepts
 // a full path, so a project that fell off can still be selected.
-func RenderProjectList(refs []ProjectRef, maxRunes int) string {
-	out := renderProjectList(refs, 0)
+func RenderProjectList(refs []ProjectRef, maxRunes int, command string) string {
+	out := renderProjectList(refs, 0, command)
 	if maxRunes <= 0 || utf8.RuneCountInString(out) <= maxRunes {
 		return out
 	}
@@ -27,7 +31,7 @@ func RenderProjectList(refs []ProjectRef, maxRunes int) string {
 	// itself. If even a single entry does not fit, the budget is smaller than the
 	// header and the fallback below takes over.
 	for n := len(refs) - 1; n >= 1; n-- {
-		if candidate := renderProjectList(refs[:n], len(refs)); utf8.RuneCountInString(candidate) <= maxRunes {
+		if candidate := renderProjectList(refs[:n], len(refs), command); utf8.RuneCountInString(candidate) <= maxRunes {
 			return candidate
 		}
 	}
@@ -38,7 +42,10 @@ func RenderProjectList(refs []ProjectRef, maxRunes int) string {
 
 // renderProjectList renders refs. total > len(refs) means the list was cut, and
 // the trailing note says so.
-func renderProjectList(refs []ProjectRef, total int) string {
+func renderProjectList(refs []ProjectRef, total int, command string) string {
+	if command == "" {
+		command = SessionNewCommand
+	}
 	var sb strings.Builder
 	sb.WriteString("### " + T("PushNewTitle") + "\n" + T("PushNewListIntro") + "\n\n")
 	if len(refs) == 0 {
@@ -51,7 +58,7 @@ func renderProjectList(refs []ProjectRef, total int) string {
 		}
 		fmt.Fprintf(&sb, "%d. `%s`%s\n", r.Index, r.Path, mark)
 	}
-	sb.WriteString("\n" + T("PushNewListUsage"))
+	sb.WriteString("\n" + T("PushNewListUsage", map[string]any{TemplateCommand: command}))
 	if total > len(refs) {
 		sb.WriteString("\n\n" + T("PushNewListTruncated", map[string]any{
 			TemplateCount: len(refs),

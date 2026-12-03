@@ -1,6 +1,7 @@
 package askquestion
 
 import (
+	"encoding/json"
 	"reflect"
 	"testing"
 )
@@ -252,5 +253,64 @@ func TestCanonicalKey_Separators(t *testing.T) {
 	}
 	if got := canonicalKey(`"question`); got != "question" {
 		t.Errorf("stray quote should be stripped, got %q", got)
+	}
+}
+
+// In-process producers hand NormalizeInput typed Go values (a Go-built slice,
+// not json.Unmarshal's []any). Those must normalize exactly like the wire
+// shape: the ACP elicitation bridge builds its payload in Go, and without this
+// the runtime path yielded zero questions while the persisted copy — decoded
+// from JSON — parsed fine, so the IM question card was never sent.
+func TestNormalizeInput_AcceptsTypedSlices(t *testing.T) {
+	typed := map[string]any{
+		"questions": []map[string]any{{
+			"header":      "今晚吃什么",
+			"question":    "选一个",
+			"multiSelect": false,
+			"options": []map[string]any{
+				{"label": "火锅", "description": "热闹"},
+				{"label": "日料", "description": "清淡"},
+			},
+		}},
+	}
+	items := NormalizeInput(typed)
+	if len(items) != 1 {
+		t.Fatalf("typed input -> %d items, want 1", len(items))
+	}
+	if items[0].Question != "选一个" || len(items[0].Options) != 2 {
+		t.Errorf("parsed item wrong: %+v", items[0])
+	}
+
+	// Same content through the wire shape must agree.
+	raw, _ := json.Marshal(typed)
+	var decoded map[string]any
+	if err := json.Unmarshal(raw, &decoded); err != nil {
+		t.Fatal(err)
+	}
+	fromWire := NormalizeInput(decoded)
+	if len(fromWire) != 1 || len(fromWire[0].Options) != 2 {
+		t.Errorf("wire input -> %+v, want the same one item", fromWire)
+	}
+}
+
+// A struct slice (exported fields) is the other in-process shape an embedding
+// backend can produce; canonicalization must see through it too.
+func TestNormalizeInput_AcceptsStructSlices(t *testing.T) {
+	type opt struct {
+		Label       string `json:"label"`
+		Description string `json:"description,omitempty"`
+	}
+	type question struct {
+		Header   string `json:"header,omitempty"`
+		Question string `json:"question"`
+		Options  []opt  `json:"options"`
+	}
+	items := NormalizeInput(map[string]any{
+		"questions": []question{
+			{Header: "h", Question: "q?", Options: []opt{{Label: "a"}, {Label: "b"}}},
+		},
+	})
+	if len(items) != 1 || items[0].Question != "q?" || len(items[0].Options) != 2 {
+		t.Fatalf("struct input -> %+v, want one parsed item", items)
 	}
 }

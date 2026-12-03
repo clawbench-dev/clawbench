@@ -1140,12 +1140,21 @@ describe('settingsFieldMap', () => {
     expect(cfg.entrySelector!.type).toBe('select')
     expect(cfg.entrySelector!.options!.length).toBe(5)
     expect(cfg.entrySelector!.options!.map(o => o.value)).toEqual(['native', 'dingtalk', 'feishu', 'wechat', 'disabled'])
-    expect(cfg.commonFields.length).toBe(0)
+    // The web-online opt-out is a common field: it sits in this panel next to
+    // the push mode it affects, and applies to every IM channel.
+    expect(cfg.commonFields.map(f => f.key)).toEqual(['push_when_client_online'])
+    expect(cfg.commonFields[0].type).toBe('switch')
+    expect(cfg.commonFields[0].source).toBe('server')
 
     const dingtalkSub = cfg.optionSubFields!.find(osf => osf.when === 'dingtalk')
     expect(dingtalkSub).toBeDefined()
-    expect(dingtalkSub!.fields.length).toBe(3)
-    expect(dingtalkSub!.fields.map(f => f.key)).toEqual(['dingtalk.app_key', 'dingtalk.app_secret', 'dingtalk.agent_id'])
+    // The read-only hint row is the field-table anchor for the QR panel
+    // rendered by SettingsGroupPanel; the three manual credentials stay as the
+    // fallback path. The rag.status. prefix keeps the hint out of snapshot/PATCH.
+    expect(dingtalkSub!.fields.length).toBe(4)
+    expect(dingtalkSub!.fields.map(f => f.key)).toEqual([
+      'rag.status.dingtalkLoginHint', 'dingtalk.app_key', 'dingtalk.app_secret', 'dingtalk.agent_id',
+    ])
 
     const feishuSub = cfg.optionSubFields!.find(osf => osf.when === 'feishu')
     expect(feishuSub).toBeDefined()

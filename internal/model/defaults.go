@@ -671,8 +671,18 @@ func ApplyDefaults(cfg *Config, presence map[string]bool) string { //nolint:goco
 			cfg.PushMode = "native"
 		}
 	}
-	// Keep DingTalk.Enabled in sync with PushMode
-	cfg.DingTalk.Enabled = cfg.PushMode == "dingtalk"
+	// Keep DingTalk.Enabled in sync with PushMode — unless config.yaml
+	// explicitly wrote dingtalk.enabled. That key is the kill switch: an
+	// explicit `enabled: false` must stop the Stream client even when
+	// push_mode says "dingtalk", otherwise the field is dead and a config
+	// that looks off keeps holding the AppKey's single Stream session.
+	// Configs that only set push_mode keep the old derived behaviour.
+	if !presence["dingtalk.enabled"] {
+		cfg.DingTalk.Enabled = cfg.PushMode == "dingtalk"
+	}
+	// send_created_files stays OFF unless config.yaml opts in: forwarding every
+	// Write output is noisy and, on an upgrade, an unannounced data path. The
+	// zero value is the documented default, so no presence check is needed.
 	// Keep Feishu.Enabled in sync with PushMode
 	cfg.Feishu.Enabled = cfg.PushMode == "feishu"
 	// WeChat is deliberately NOT part of the derivation above and has no

@@ -228,6 +228,7 @@ var hotReloadFields = map[string]bool{
 	"feishu.app_secret":        true,
 	"feishu.users":             true,
 	"push_mode":                true,
+	"push_when_client_online":  true,
 	"forge.enabled":            true,
 	"forge.insecure_tls":       true,
 	"forge.notify.opened":      true,
@@ -416,22 +417,25 @@ type configResponse struct {
 	Feishu         configFeishu         `json:"feishu"`
 	WeChat         configWeChat         `json:"wechat"`
 	PushMode       string               `json:"push_mode"`
-	FileSearch     configFileSearch     `json:"file_search"`
-	TLS            configTLS            `json:"tls"`
-	Fonts          configFonts          `json:"fonts"`
-	Skills         configSkills         `json:"skills"`
-	Appearance     configAppearance     `json:"appearance"`
-	Forge          configForge          `json:"forge"`
-	Mail           configMail           `json:"mail"`
-	Tasks          configTasks          `json:"tasks"`
-	Share          configShare          `json:"share"`
-	KB             configKB             `json:"kb"`
-	WebDAV         configWebDAV         `json:"webdav"`
-	GitHistory     configGitHistory     `json:"git_history"`
-	UsageMeter     configUsageMeter     `json:"usage_meter"`
-	MCP            configMCP            `json:"mcp"`
-	ShellEnv       configShellEnv       `json:"shell_env"`
-	Drawio         configDrawio         `json:"drawio"`
+	// PushWhenClientOnline is surfaced so the mobile-notification switch can
+	// round-trip through GET/PATCH /api/config.
+	PushWhenClientOnline bool             `json:"push_when_client_online"`
+	FileSearch           configFileSearch `json:"file_search"`
+	TLS                  configTLS        `json:"tls"`
+	Fonts                configFonts      `json:"fonts"`
+	Skills               configSkills     `json:"skills"`
+	Appearance           configAppearance `json:"appearance"`
+	Forge                configForge      `json:"forge"`
+	Mail                 configMail       `json:"mail"`
+	Tasks                configTasks      `json:"tasks"`
+	Share                configShare      `json:"share"`
+	KB                   configKB         `json:"kb"`
+	WebDAV               configWebDAV     `json:"webdav"`
+	GitHistory           configGitHistory `json:"git_history"`
+	UsageMeter           configUsageMeter `json:"usage_meter"`
+	MCP                  configMCP        `json:"mcp"`
+	ShellEnv             configShellEnv   `json:"shell_env"`
+	Drawio               configDrawio     `json:"drawio"`
 }
 
 // configDrawio is where the on-demand draw.io editor is downloaded from.
@@ -1402,6 +1406,7 @@ var PatchableConfigPaths = map[string]bool{
 	"feishu.app_secret":                      true,
 	"feishu.users":                           true,
 	"push_mode":                              true,
+	"push_when_client_online":                true,
 	// Master switches for scheduled tasks and public share links. Both are
 	// destructive when set to false (cancel runs / revoke links) — see the
 	// PATCH description in the OpenAPI spec.
@@ -1740,7 +1745,8 @@ func serveConfigGet(w http.ResponseWriter, _ *http.Request) {
 			BotID:    cfg.WeChat.BotID,
 			UserID:   cfg.WeChat.UserID,
 		},
-		PushMode: cfg.PushMode,
+		PushMode:             cfg.PushMode,
+		PushWhenClientOnline: cfg.PushWhenClientOnline,
 		FileSearch: configFileSearch{
 			DisplayLimit: cfg.FileSearch.DisplayLimit,
 		},
@@ -3203,6 +3209,12 @@ func applyConfigPatch(patch map[string]any) { //nolint:gocognit,gocyclo // exhau
 		cfg.Feishu.Enabled = (v == "feishu")
 		// WeChat has no Enabled flag: its gate is PushMode == "wechat" &&
 		// BotToken != "" (see model.WeChatConfig). Nothing to sync here.
+	}
+
+	// Read by every IM channel's online gate at push time, so the change takes
+	// effect on the next notification without a restart.
+	if v, ok := patch["push_when_client_online"].(bool); ok {
+		cfg.PushWhenClientOnline = v
 	}
 
 	if tlsMap, ok := patch["tls"].(map[string]any); ok {

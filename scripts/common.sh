@@ -119,8 +119,12 @@ _stop_servers() {
         local pids=""
         if command -v ss >/dev/null 2>&1; then
             pids=$(ss -tlnp 2>/dev/null | grep ":$port" | grep -oP 'pid=\K[0-9]+' | sort -u | tr '\n' ' ')
+        elif command -v lsof >/dev/null 2>&1; then
+            # macOS/BSD: ss and GNU grep -P do not exist; lsof is the portable way
+            # to answer "who is listening on this port".
+            pids=$(lsof -nP -iTCP:"$port" -sTCP:LISTEN -t 2>/dev/null | sort -u | tr '\n' ' ')
         elif command -v netstat >/dev/null 2>&1; then
-            pids=$(netstat -tlnp 2>/dev/null | grep ":$port" | grep -oP '\s[0-9]+/' | grep -oP '[0-9]+' | sort -u | tr '\n' ' ')
+            pids=$(netstat -tlnp 2>/dev/null | grep ":$port" | grep -oE '[0-9]+/' | tr -d '/' | sort -u | tr '\n' ' ')
         fi
         if [[ -n "$pids" ]]; then
             echo "Killing orphan process on port $port (PIDs:$pids)..."
@@ -139,6 +143,8 @@ _stop_servers() {
             local bound=""
             if command -v ss >/dev/null 2>&1; then
                 bound=$(ss -tlnp 2>/dev/null | grep ":$port") || true
+            elif command -v lsof >/dev/null 2>&1; then
+                bound=$(lsof -nP -iTCP:"$port" -sTCP:LISTEN 2>/dev/null) || true
             fi
             if [[ -z "$bound" ]]; then
                 break

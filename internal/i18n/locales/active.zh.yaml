@@ -214,6 +214,124 @@ PushTaskStarted: 任务已启动
 PushSessionCompleted: 会话已完成
 PushSessionCancelled: 会话已取消
 PushActionRequired: 操作需批准
+PushAckTitle: 已收到
+PushAckProcessing: 已收到，正在处理…
+PushBindTitle: 绑定会话
+PushBindIntro: 发送 **/bind 序号** 绑定一个会话，之后不带 @ 的消息都会发给它；也可以 **/bind 短ID**：
+PushBindOutOfRange: 序号超出范围（共 {{.Count}} 个），发送 /bind 查看列表。
+PushBindDone: 已绑定会话 **{{.Label}}**（`{{.ID}}`）。之后直接发消息即可，发送 /unbind 解除绑定。
+PushBindFailed: 绑定会话失败，请稍后重试。
+PushUnbindDone: 已解除会话绑定，之后不带 @ 的消息发给默认会话。
+# 群聊：绑定与发言人标注都以整个群为范围（Qoder 语义）
+PushBindIntroGroup: 群里的绑定对整个群生效。发送 **/bind 序号** 选定会话后，群成员不带短ID 的消息都会进入同一条会话；也可以 **/bind 短ID**：
+PushBindDoneGroup: 已为本群绑定会话 **{{.Label}}**（`{{.ID}}`）。群成员 @机器人直接发消息即可共用，发送 /unbind 解除绑定。
+PushUnbindDoneGroup: 已解除本群的会话绑定，之后不带短ID 的消息发给本群的默认会话。
+PushGroupSpeakerLine: 【钉钉群 · {{.Name}}】{{.Text}}
+PushStatusBody: |-
+  当前会话：**{{.Label}}**（`{{.ID}}`）
+  处理状态：{{.State}}
+PushStatusRunning: 正在处理
+PushStatusIdle: 空闲
+PushPendingTitle: 待你处理
+PushPendingEmpty: 当前没有等待你回答或审批的请求。
+PushPendingAskLine: '**会话 {{.Label}}** 正在等你回答 {{.Count}} 个问题，直接回复即可。'
+PushPendingApprovalLine: '**会话 {{.Label}}** 等待你审批工具 {{.Tool}}，点卡片上的按钮即可。'
+PushBindLimitUsage: 发送 /bind 序号 切换（如 /bind 1），/bind 会话ID 直接指定，/bind --limit 5 减少显示条数（最多 10 条）。
+# /model 与 /workspace（Qoder 同款命令面；工作区在 ClawBench 就是项目）
+PushModelTitle: |-
+  会话「{{.Label}}」可用模型：
+PushModelCurrentMark: （当前）
+PushModelSelectHint: 发送 /model 序号 或 /model 模型名 切换。
+PushModelUnknown: 没找到「{{.Value}}」，可选 1–{{.Count}}。发送 /model 查看列表。
+PushModelListFailed: 暂时取不到模型列表，请稍后再试。
+PushModelSwitchFailed: '切换模型失败：'
+PushModelSelected: 已把会话「{{.Session}}」的模型切换为「{{.Model}}」，下一条消息起生效。
+PushNoModelsAvailable: 会话「{{.Label}}」的 Agent 还没有上报可用模型。
+PushCommandUnsupportedHere: 这个推送渠道还不支持 {{.Command}} 命令。
+PushUnknownCommand: 无法识别这个命令 {{.Command}}。发送 /help 查看可用命令。
+PushCommandUsage: 用法：{{.Command}}，无需附加参数。
+# 准入配对（dingtalk.users 非空时启用：主人批准前陌生人碰不到任何会话）
+PushPairingRequested: 你暂时还无法与这个机器人对话，已向机器人主人发起访问申请，主人允许后即可使用。
+PushPairingApproved: 机器人主人已允许访问，你现在可以直接与机器人对话了。
+PushPairingRejected: 访问申请已被拒绝，请联系机器人主人。
+PushPairingStale: 该配对申请已处理或已过期，请勿重复操作。
+PushPairingTitlePerson: 钉钉私聊配对申请
+PushPairingTitleGroup: 钉钉群聊配对申请
+PushPairingLabelPerson: '私聊申请人：{{.Name}}（{{.ID}}）'
+PushPairingLabelGroup: '群聊：{{.Name}}'
+PushPairingLabelAsker: '申请人：{{.Name}}（{{.ID}}）'
+PushPairingUnknownName: 未知
+PushPairingChoose: 处理方式
+PushPairingAllow: 允许配对
+PushPairingIgnore: 忽略配对
+PushPairingSubmit: 提交
+PushPairingHint: 允许后对方即可与机器人对话；忽略则对方再次发消息时会重新申请。
+PushPairingAllowedResult: 已允许配对。
+PushPairingIgnoredResult: 已忽略配对。
+PushPairingDenied: 只有机器人主人可以处理这条配对申请。
+PushAnswerSummarySep: "；"
+PushAnswerTitleSep: "："
+PushAnswerListSep: "、"
+# 钉钉扫码建连的用户可见文案。
+PushSetupWelcome: "👋 你好！我是你的 ClawBench 助手。\n\n钉钉机器人已授权。请回到 ClawBench 确认连接状态，首次发消息后按提示完成配对，即可在这里派发任务、查看进度和接收结果。\n\n你可以试试：帮我分析代码、修复问题、运行测试。"
+PushSetupScan: 请用钉钉扫描二维码完成机器人连接
+PushSetupSessionExpired: 会话已失效，请重新发起连接
+PushSetupQRExpired: 二维码已过期，请重新发起连接
+PushSetupWaitingAuth: 等待扫码与授权…
+PushSetupInvalidCredentials: 钉钉返回的凭据无效，请重试
+PushSetupSaveFailed: 无法保存连接配置，请重试
+PushSetupConnected: 钉钉机器人连接成功
+PushSetupConnecting: 正在连接，请稍候…
+PushSetupTimeout: 连接超时，请重新发起连接
+PushSetupRejected: 钉钉拒绝了机器人连接。请确认当前组织允许创建应用，或改用有开发者权限的账号重新扫码。
+PushSetupNoOrg: 当前账号未加入钉钉组织。请先在手机钉钉创建或加入一个组织，再用该账号重新扫码。
+PushSetupNoPermission: 当前账号或组织没有创建机器人的权限。请让组织管理员授予开发者权限，或创建/切换到有权限的新组织后重新扫码。
+PushSetupOrgRestricted: 当前组织限制了创建应用/机器人。请先在手机钉钉创建或切换到新组织（建组织需本人完成，程序无法代做），再重新扫码。
+PushSetupReasonHint: （钉钉提示：{{.Reason}}）
+PushTimeJustNow: 刚刚
+PushTimeMinutesAgo: '{{.Count}}分钟前'
+PushTimeHoursAgo: '{{.Count}}小时前'
+PushTimeYesterday: 昨天
+PushTimeDaysAgo: '{{.Count}}天前'
+PushUnbindNone: 当前没有绑定会话。
+PushUnbindFailed: 解除绑定失败，请稍后重试。
+PushAskTitle: 需要你的选择
+PushAskIntro: Agent 需要你确认以下问题：
+PushAskFallbackHint: 直接回复选项序号或内容即可；多个问题请按顺序每行回答一个。
+PushAskCardSubmit: 提交
+PushAskAnswerRequired: 请先选择一项再提交。
+PushAskOtherRequired: 选择「其他」时请在「输入答案」中填写内容。
+PushAskCardTitle: 需要你补充信息
+PushAskCardSubmitAll: 提交答案
+PushAskCardOther: 其他
+PushAskCardNoSelection: 不选择（清空）
+PushAskCardExtra: 补充说明
+PushAskCardInput: 输入答案
+PushAskCardHint: 请在下拉框中选择，或在补充框中填写后提交；也可以直接回复选项序号或文字。
+PushAskCardCancelNotice: 点击「取消」将结束本次执行。
+PushAskCardCancelling: 正在结束本次执行。
+PushAskCardResolved: 此请求已处理或失效，无需回答。
+PushAskCardAnswerShortened: 回答内容过长，卡片内显示已截断。
+PushAnswerTitle: 你的回答
+PushAnswerSubmitted: 已将你的回答提交给 {{.Name}}。
+PushAnswerSubmitFailed: 提交回答失败，请重试：
+# 打字回答时提交结果未知（对齐 Qoder interactionFailed）
+PushAnswerSubmitUnconfirmed: 暂时无法确认回答是否已提交。发送 /pending 查看最新状态；审批不会自动重试。
+# 对齐 Qoder 0.0.3 钉钉交互文案；产品名统一为 ClawBench，占位符与英文逐字一致。
+PushAskMultiHint: 多选用逗号分隔，也可直接回答。
+PushAskCardCount: '共 {{.Count}} 题'
+PushInteractionMention: 发起人 @机器人回复。
+PushInteractionDeadline: 此请求将于 {{.Time}} 自动处理，当前状态以 ClawBench 为准。
+PushInteractionDesktop: 此请求需在 ClawBench 中查看详情或完成授权。
+PushInteractionNotReady: 暂时无法接收回答。发送 /pending 查看当前请求后再试。
+PushInteractionSyntax: 未能识别这个回答。按当前问题回复选项序号或文字；审批可回复“批准”或“拒绝”。
+PushInteractionOwner: 此请求只能由发起人回答或审批。
+PushInteractionQueued: 当前请求正在等待其发起人回答。发送 /pending 查看你的待处理请求。
+PushInteractionChanged: 这条请求已更新，按最新显示的内容重新回答。
+PushTurnTruncated: 完整回复可在 ClawBench 中查看。
+PushSelectionUnavailable: 无法选择此项。发送 {{.Command}} 查看可用选项后再试。
+PushHelpAnswer: 直接回复选项序号或文字，即可回答卡片中的问题或审批。
+PushHelpGroupMention: 群聊中使用命令前也需要 @机器人。
 # 新邮件通知。标题/正文由服务端在收信时渲染（后台 goroutine 没有 HTTP
 # 请求上下文），通知中心和 IM 推送共用同一份文案。
 MailNotifyNoSubject: 无主题
@@ -236,6 +354,7 @@ PushReplyHintQueue: 发送 `@{{.ID}} <消息>` 追加消息到队列
 PushSessionServiceUnavailable: 会话服务不可用，文件未发送。
 PushSessionUnavailable: 会话不可用，文件未发送。
 PushSendFileFailed: '发送文件失败: '
+PushAttachmentDeliveryFailed: 有附件未能发送，请在 ClawBench 中查看。
 PushFileSent: 文件已发送
 PushFileTooLarge: 文件超过大小上限（{{.MaxMB}} MB），未发送。
 PushFilesDownloadFailed: 文件下载失败，未发送（{{.Count}} 个）。
@@ -246,6 +365,36 @@ PushFilesCount: （共 {{.Count}} 个文件）
 PushPartialDownloadFailed: '⚠️ 有 {{.Count}} 个文件下载失败，未发送。'
 PushAttachmentsTruncated: '⚠️ 附件数量超过上限（{{.Max}}），仅发送前 {{.Sent}} 个。'
 PushUnsupportedMsgType: 暂不支持该消息类型（{{.Type}}）。请发送文字、图片或文件。
+# 长消息分段（钉钉 sampleMarkdown 单条容量有限，超长内容分段发送）。
+PushLongPart: '（{{.I}}/{{.N}}）'
+PushLongTruncatedFile: 内容过长，完整内容已打包为文件发送。
+# IM 审批卡片（PermissionApproval 的钉钉互动卡片）。
+PushApprovalTitle: 需要批准
+PushApprovalIntro: Agent 请求执行以下操作，请确认后批准：
+PushApprovalRisk: 该操作会立即在服务器上执行，请先核对命令内容。
+PushApprovalApproved: 已批准：{{.Name}}
+PushApprovalRejected: 已拒绝：{{.Name}}
+PushApprovalHandledElsewhere: 该请求已在其他端处理，卡片已失效。
+PushApprovalExpired: 该审批卡片已过期，请在 Web 端处理。
+PushApprovalDenied: 只有收到该审批卡片的用户可以处理它。
+PushApprovalChooseAction: 请选择操作
+PushApprovalFeedbackLabel: 补充说明（可选）
+PushApprovalFeedbackNote: '补充说明：{{.Text}}'
+PushApprovalSubmitChoice: 提交选择
+PushApprovalAllowed: 已允许
+PushApprovalDeniedDone: 已拒绝
+PushApprovalEnded: 审批已结束
+# AI 卡片流式（卡片只是过程预览，完整回复走终态消息）。
+PushCardStatusProcessing: 已收到，正在处理…
+PushCardStatusFinished: 处理已结束。
+# 卡片状态行按处理阶段推进（对齐主线的分层语义）。
+PushCardStatusLineRunning: 会话正在处理中
+PushCardStatusLineDone: 处理已结束
+PushCardStatusLineStopped: 回复已停止
+PushCardStatusLineFailed: 本轮未成功
+# 非正常结束的轮次在自己的收尾消息里说明原因（对齐 Qoder 钉钉插件文案）。
+PushTurnInterrupted: 这次处理已停止。
+PushTurnFailed: 这次处理未完成，可以重新发送消息再试。
 PushSendMessageFailed: '发送消息失败: '
 PushMessageSent: 消息已发送
 PushNoSessionSelected: 尚未选择会话。发送 /ls 查看会话列表，然后用 @会话ID <消息> 选择；发 /help 查看全部命令。
@@ -272,6 +421,14 @@ PushSubscribedNoSessionsWechat: ClawBench 微信通知已订阅。暂无会话�
 PushWeChatNotLoggedIn: 已选择微信推送但尚未登录，请在「设置 → 推送通知」中扫码登录。
 PushQuoteLabel: 引用
 PushQuoteMedia: 媒体
+# 引用消息（回复某条消息）注入的上下文块，措辞对齐 Qoder 钉钉插件。
+PushQuoteEnvelope: |
+  [引用消息，仅作上下文]
+  {{.Content}}
+PushQuoteUserMessageTag: '[用户消息]'
+PushQuoteAttachments: 引用附件：{{.Indices}}（按本条消息附件顺序编号）
+PushQuoteCardUnavailable: '[交互卡片引用：原卡片正文不可用]'
+PushQuoteUnavailable: '[引用内容不可读]'
 PushMultipleRunningSessions: 匹配到多个正在运行的会话，请使用更长的 ID（{{.ID}}…）
 PushMultipleSessions: 匹配到多个会话，请使用更长的 ID（{{.ID}}…）
 PushSessionNotFound: 未找到会话 {{.ID}}
@@ -287,7 +444,7 @@ PushStoppedIdle: 会话 **{{.Label}}** 未在运行，清空 {{.Count}} 条排�
 PushNewTitle: 新建会话
 PushNewCreated: 已在 **{{.Project}}** 创建会话（`{{.ID}}`），发送 `@{{.ID}} <消息>` 或直接发消息继续。
 PushNewListIntro: 发送 **/new 序号** 或 **/new 完整路径** 在指定项目下新建会话：
-PushNewListUsage: '用法：/new 1'
+PushNewListUsage: '用法：{{.Command}} 1'
 PushNewListTruncated: '仅显示前 {{.Count}} 个（共 {{.Total}} 个），其余项目请直接用完整路径：/new /完整/路径'
 PushNewNoProjects: （暂无项目）
 PushNewProjectNotFound: 未找到该项目（只支持完整路径或列表序号）。发送 /new 查看项目列表。
@@ -304,10 +461,16 @@ PushHelpBody: |-
   - **/show [短ID]** — 重发目标会话最后一条完整的 AI 回复；不带 ID 用默认会话
   - **/stop [短ID]** — 停止目标会话正在跑的回合并清空排队消息；不带 ID 用默认会话
   - **/new [序号|路径]** — 不带参数列出项目；带参数在指定项目下新建会话
+  - **/workspace [序号|路径]** — 与 /new 同义（ClawBench 的「工作区」就是项目）
+  - **/model [序号|模型名]** — 不带参数列出当前会话可用模型；带参数切换
+  - **/status [短ID]** — 查看当前会话与处理状态；带短ID查看别的会话
+  - **/pending** — 查看等待你回答或审批的请求
+  - **/bind [序号|短ID]** — 不带参数列出可绑定的会话；带参数把 IM 会话绑定到该任务，之后直接发消息即可；/bind --limit 5 减少显示条数
+  - **/unbind** — 解除绑定，回到默认会话
   - **/help** — 显示这份命令说明
   - **@短ID 消息** — 点名发给某个会话，优先级高于所有命令
 
-  不带 @ 的文本和附件会发给「默认会话」：你上次发送成功或 /new 新建的那个，直到你用 @ 指定别的。
+  不带 @ 的文本和附件会发给「默认会话」：优先使用 /bind 绑定的会话，否则是你上次发送成功或 /new 新建的那个，直到你用 @ 指定别的。
 
   命令只在消息开头生效，且不能和附件一起发送。
 NotFound: 未找到
@@ -597,3 +760,7 @@ ScheduledSendAtInPast: 发送时间必须晚于当前时间
 ScheduledSendAtTooFar: 发送时间最远只能设到一个月后
 ScheduledNotFound: 这条定时消息已发出或已取消
 ScheduledSending: 这条定时消息正在发送，无法取消
+# 消息回执表情（贴在用户消息上的文字表情，替代单独的回执卡片）。
+PushAckEmotion: 👌收到
+# 流式卡片未容纳的部分由终态消息续发。
+PushCardContinues: 以下接续上方卡片之后的剩余内容：

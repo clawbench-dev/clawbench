@@ -284,24 +284,35 @@ type Config struct {
 	//
 	// 用分钟而不是秒：这是给人调的旋钮，秒级的精度没有意义，反而让人以为
 	// 需要精细设置。想验证回收是否生效请直接跑测试，不要靠调这个值。
-	AppIdleStopMinutes int              `yaml:"app_idle_stop_minutes"`
-	RAG                RAGConfig        `yaml:"rag"`         // RAG history memory configuration
-	KB                 KBConfig         `yaml:"kb"`          // Knowledge base (collections, file indexing, auto-inject)
-	Terminal           TerminalConfig   `yaml:"terminal"`    // Interactive web terminal configuration
-	DingTalk           DingTalkConfig   `yaml:"dingtalk"`    // DingTalk enterprise bot push notifications
-	Feishu             FeishuConfig     `yaml:"feishu"`      // Feishu (飞书) enterprise bot push notifications
-	WeChat             WeChatConfig     `yaml:"wechat"`      // Personal WeChat (iLink Bot) push credentials, obtained by QR scan
-	PushMode           string           `yaml:"push_mode"`   // Push notification mode: "native" (default), "dingtalk", "feishu", "wechat", "disabled"
-	FileSearch         FileSearchConfig `yaml:"file_search"` // File search configuration
-	GitHistory         GitHistoryConfig `yaml:"git_history"` // Git history page tuning
-	Forge              ForgeConfig      `yaml:"forge"`       // GitHub / GitLab integration (read-only issue & PR browsing)
-	Mail               MailConfig       `yaml:"mail"`        // Built-in mail client master switch
-	Tasks              TasksConfig      `yaml:"tasks"`       // Scheduled-task master switch
-	Share              ShareConfig      `yaml:"share"`       // Share-link master switch
-	Skills             SkillsConfig     `yaml:"skills"`      // Cross-agent skill discovery (native dirs + custom dirs + git repos)
-	UsageMeter         UsageMeterConfig `yaml:"usage_meter"` // Periodic usage budget + over-plan notification
-	Drawio             DrawioConfig     `yaml:"drawio"`      // On-demand draw.io editor (downloaded, not embedded)
-	WebDAV             WebDAVConfig     `yaml:"webdav"`      // WebDAV share of one server-side directory
+	AppIdleStopMinutes int            `yaml:"app_idle_stop_minutes"`
+	RAG                RAGConfig      `yaml:"rag"`       // RAG history memory configuration
+	KB                 KBConfig       `yaml:"kb"`        // Knowledge base (collections, file indexing, auto-inject)
+	Terminal           TerminalConfig `yaml:"terminal"`  // Interactive web terminal configuration
+	DingTalk           DingTalkConfig `yaml:"dingtalk"`  // DingTalk enterprise bot push notifications
+	Feishu             FeishuConfig   `yaml:"feishu"`    // Feishu (飞书) enterprise bot push notifications
+	WeChat             WeChatConfig   `yaml:"wechat"`    // Personal WeChat (iLink Bot) push credentials, obtained by QR scan
+	PushMode           string         `yaml:"push_mode"` // Push notification mode: "native" (default), "dingtalk", "feishu", "wechat", "disabled"
+	// PushWhenClientOnline narrows the "client is already showing this reply ⇒
+	// skip the IM push" gate. Default false keeps the deliberate trade-off: one
+	// connected web/desktop client silences IM pushes for EVERY session, not
+	// just the one being viewed (the gate is global — see
+	// internal/push/dingtalk/push.go:clientOnline). When true, DingTalk keeps
+	// pushing ONLY the session explicitly @-addressed from DingTalk (the
+	// chat↔session sync marker); every other session — and context-free
+	// pushes — stay silent. Feishu/WeChat have no @-session concept and lift
+	// the global gate entirely. Zero value is the safe default, so no
+	// ApplyDefaults entry is needed.
+	PushWhenClientOnline bool             `yaml:"push_when_client_online"`
+	FileSearch           FileSearchConfig `yaml:"file_search"` // File search configuration
+	GitHistory           GitHistoryConfig `yaml:"git_history"` // Git history page tuning
+	Forge                ForgeConfig      `yaml:"forge"`       // GitHub / GitLab integration (read-only issue & PR browsing)
+	Mail                 MailConfig       `yaml:"mail"`        // Built-in mail client master switch
+	Tasks                TasksConfig      `yaml:"tasks"`       // Scheduled-task master switch
+	Share                ShareConfig      `yaml:"share"`       // Share-link master switch
+	Skills               SkillsConfig     `yaml:"skills"`      // Cross-agent skill discovery (native dirs + custom dirs + git repos)
+	UsageMeter           UsageMeterConfig `yaml:"usage_meter"` // Periodic usage budget + over-plan notification
+	Drawio               DrawioConfig     `yaml:"drawio"`      // On-demand draw.io editor (downloaded, not embedded)
+	WebDAV               WebDAVConfig     `yaml:"webdav"`      // WebDAV share of one server-side directory
 	// MCP is the global MCP server list shared by every ACP agent. Agents only
 	// store a policy (all / none / selected), never the definitions — see
 	// internal/model/mcp.go. CLI backends ignore it: they have no mcpServers
@@ -876,11 +887,57 @@ type TerminalConfig struct {
 
 // DingTalkConfig holds configuration for DingTalk enterprise bot push notifications.
 type DingTalkConfig struct {
-	Enabled   bool     `yaml:"enabled"`    // Enable DingTalk push (default: false)
-	AppKey    string   `yaml:"app_key"`    // Enterprise app AppKey (ClientID)
-	AppSecret string   `yaml:"app_secret"` // Enterprise app AppSecret (ClientSecret)
-	AgentID   int64    `yaml:"agent_id"`   // Enterprise application agent_id (numeric, from DingTalk developer console)
-	Users     []string `yaml:"users"`      // Static DingTalk userId list for single-chat push
+	Enabled   bool   `yaml:"enabled"`    // Enable DingTalk push (default: false)
+	AppKey    string `yaml:"app_key"`    // Enterprise app AppKey (ClientID)
+	AppSecret string `yaml:"app_secret"` // Enterprise app AppSecret (ClientSecret)
+	AgentID   int64  `yaml:"agent_id"`   // Enterprise application agent_id (numeric, from DingTalk developer console)
+	// Users is the single-chat push list, and while it is non-empty it doubles as
+	// the bot-owner set for access pairing: a person or group not on it (and not
+	// yet approved) only files an access request, it cannot reach a session.
+	// Empty means there is nobody to ask, so the gate stays off.
+	Users []string `yaml:"users"`
+
+	// DisplayName prefixes every outbound card title with the product name, e.g.
+	// "ClawBench | Fix login". DingTalk fixes the robot's own display name at the
+	// application level, so this is the only way to show which session a message
+	// belongs to. Empty means "ClawBench".
+	DisplayName string `yaml:"display_name"`
+
+	// CardTemplateID is the interactive-card template used for AskUserQuestion.
+	// A self-built template must expose the legacy q0..qN form contract
+	// documented in docs/spec/features/dingtalk-interactive.md.
+	// Empty = 钉钉官方公共交互模板（Qoder 同款公共模板，formCard 契约），
+	// which is the default; the numbered-text question fallback only applies
+	// when the card cannot be delivered.
+	CardTemplateID string `yaml:"card_template_id"`
+
+	// SendCreatedFiles makes a completed IM-originated turn push the files it
+	// created (Write tool) back to the requesting user: images arrive inline,
+	// anything else as a file card, within Qoder's budget (10 files, 10 MB per
+	// image, 16 MB per file, 32 MB per turn). Off by default: a code-editing
+	// task can create many files, and silently forwarding them is noisy.
+	SendCreatedFiles bool `yaml:"send_created_files"`
+
+	// AiCardTemplateID enables token-level streaming for IM-originated turns:
+	// the card is created once, deltas update it through the DingTalk streaming
+	// API, and the reply is carried by the card set itself — one card per
+	// 4000-rune segment, so a long answer opens the next card instead of being
+	// clipped. The terminal push only continues what the cards did not deliver.
+	// Requires an "AI card" template on the card platform with a streaming
+	// markdown variable named "content", plus the Card.Streaming.Write
+	// permission. Empty falls back to DingTalk's published public reply AI card
+	// (plain bubble with a bottom-left status line, the Qoder CN look) — same
+	// variable contract — so a custom template is only needed to change the
+	// card's look. The Card.Streaming.Write permission is required either way.
+	AiCardTemplateID string `yaml:"ai_card_template_id"`
+
+	// ApprovalCardTemplateID turns permission_pending into an interactive
+	// approval card (approve/reject buttons calling back over Stream) instead
+	// of a text-only notice. A self-built template follows the legacy b1..b4
+	// contract; empty = 钉钉官方公共交互模板（Qoder 同款公共模板），which is
+	// the default. Requires the interactive-card write permission either way
+	// (contract: docs/spec/features/dingtalk-interactive.md).
+	ApprovalCardTemplateID string `yaml:"approval_card_template_id"`
 }
 
 // FeishuConfig holds configuration for Feishu (飞书) enterprise bot push notifications.

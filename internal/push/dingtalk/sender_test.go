@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -183,5 +184,84 @@ func TestSendMarkdownMessage_TokenFetchError(t *testing.T) {
 	err := mgr.SendMarkdownMessage(context.Background(), "staff123", "Title", "Text")
 	if err == nil {
 		t.Fatal("expected error when token fetch fails, got nil")
+	}
+}
+
+// A 200 batchSend that names refused recipients is a failed send: without this
+// the caller books a message nobody received as delivered, and the streaming
+// ledger then suppresses the retry. Qoder reads the same lists (channel.mjs:86202).
+func TestSendMarkdownMessage_InvalidStaffIDList(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"processQueryKey":"k","invalidStaffIdList":["staff123"]}`))
+	}))
+	defer srv.Close()
+
+	origSendURL, origTokenURL := dingtalkRobotSendURL, dingtalkTokenURL
+	dingtalkRobotSendURL, dingtalkTokenURL = srv.URL, srv.URL
+	defer func() {
+		dingtalkRobotSendURL, dingtalkTokenURL = origSendURL, origTokenURL
+	}()
+
+	mgr := NewManager(&model.DingTalkConfig{AppKey: "test-key"})
+	mgr.cachedToken = "valid-token"
+	mgr.cachedExp = time.Now().Add(2 * time.Hour)
+	defer resetTokenCache(mgr)
+
+	err := mgr.SendMarkdownMessage(context.Background(), "staff123", "Title", "Text")
+	if err == nil {
+		t.Fatal("a refused recipient must surface as an error")
+	}
+	if !strings.Contains(err.Error(), "staff123") {
+		t.Errorf("error should name the refused recipient, got %v", err)
+	}
+}
+
+func TestSendMarkdownMessage_FlowControlledStaffIDList(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"flowControlledStaffIdList":["staff123"]}`))
+	}))
+	defer srv.Close()
+
+	origSendURL, origTokenURL := dingtalkRobotSendURL, dingtalkTokenURL
+	dingtalkRobotSendURL, dingtalkTokenURL = srv.URL, srv.URL
+	defer func() {
+		dingtalkRobotSendURL, dingtalkTokenURL = origSendURL, origTokenURL
+	}()
+
+	mgr := NewManager(&model.DingTalkConfig{AppKey: "test-key"})
+	mgr.cachedToken = "valid-token"
+	mgr.cachedExp = time.Now().Add(2 * time.Hour)
+	defer resetTokenCache(mgr)
+
+	if err := mgr.SendMarkdownMessage(context.Background(), "staff123", "Title", "Text"); err == nil {
+		t.Fatal("a rate-limited recipient must surface as an error")
+	}
+}
+
+// The recipient lists are a batchSend concept. A group send that echoed them
+// must not be booked as failed: that would trigger the private-member fallback
+// and duplicate a message the group already received.
+func TestSendGroupMarkdownMessage_IgnoresRecipientLists(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"invalidStaffIdList":["someone"],"flowControlledStaffIdList":["other"]}`))
+	}))
+	defer srv.Close()
+
+	origGroupURL, origTokenURL := dingtalkGroupSendURL, dingtalkTokenURL
+	dingtalkGroupSendURL, dingtalkTokenURL = srv.URL, srv.URL
+	defer func() {
+		dingtalkGroupSendURL, dingtalkTokenURL = origGroupURL, origTokenURL
+	}()
+
+	mgr := NewManager(&model.DingTalkConfig{AppKey: "test-key"})
+	mgr.cachedToken = "valid-token"
+	mgr.cachedExp = time.Now().Add(2 * time.Hour)
+	defer resetTokenCache(mgr)
+
+	if err := mgr.SendGroupMarkdownMessage(context.Background(), "cid-group", "Title", "Text"); err != nil {
+		t.Errorf("group send must not read the direct-send lists, got %v", err)
 	}
 }

@@ -818,6 +818,21 @@ When you produce a media file (image / audio / video):
 // failed "提问 ✕" card before the model corrected itself.
 var acpAskToolGuardTemplate = `NEVER call the AskUserQuestion tool — it fails in headless CLI. Always use <clawbench-ask-question> tags.`
 
+// dingtalkDeliveryRulesTemplate is appended only when the DingTalk channel is
+// the active push mode. It teaches the in-process protocol tag that implements
+// Qoder 0.0.3's deliver_result: the agent opts in, but the server resolves the
+// only legal target from the CURRENT session's DingTalk binding, never from an
+// argument supplied by the model.
+var dingtalkDeliveryRulesTemplate = `## DingTalk Result Delivery (only when the user asks to send a result to DingTalk)
+
+When the user explicitly asks to deliver a task result or local files to the bound DingTalk chat, put the payload in a delivery tag in your reply:
+
+<clawbench-deliver-result files="/abs/path/a.png,/abs/path/b.pdf">
+The result text to deliver.
+</clawbench-deliver-result>
+
+The files attribute is optional; paths must be absolute, inside the session's project directory, and user-designated or generated in this session. You cannot choose a recipient: the server sends only to the DingTalk chat bound to this session, and fails closed if there is no unique binding. Do not emit this tag unless delivery was requested; ordinary replies and task summaries must stay plain text.`
+
 // builtinRulesTemplate is the base prompt for the in-process agent only.
 //
 // It exists because the mechanical sections agentcore appends (<tools>,
@@ -887,6 +902,12 @@ func BuildCommonPrompt() string {
 // must never be told that name (see acpAskToolGuardTemplate).
 func BuildACPAskToolGuard() string {
 	return strings.TrimSpace(bt(acpAskToolGuardTemplate))
+}
+
+// BuildDingTalkDeliveryPrompt teaches the explicit delivery tag only when the
+// DingTalk channel is active (see ComposeSystemPrompt).
+func BuildDingTalkDeliveryPrompt() string {
+	return strings.TrimSpace(bt(dingtalkDeliveryRulesTemplate))
 }
 
 // BuildBuiltinPrompt generates the base prompt that only the in-process agent

@@ -2,6 +2,17 @@ package common
 
 import "clawbench/internal/model"
 
+// SuppressWhenClientOnline reports whether the "a web/desktop client is
+// connected ⇒ skip the IM push" gate is active. The zero value of the config
+// keeps it active (the deliberate trade-off documented in
+// internal/push/dingtalk/push.go). push_when_client_online=true no longer
+// silences anything on Feishu/WeChat, and on DingTalk it only exempts the
+// session explicitly @-addressed from DingTalk — every other session stays
+// silent. Read at push time so a PATCH takes effect without restart.
+func SuppressWhenClientOnline() bool {
+	return !model.ConfigInstance.PushWhenClientOnline
+}
+
 // SubscriberInfo is the subscriber data transferred across the interface boundary.
 // Shared by all push backends (DingTalk, Feishu, WeChat).
 type SubscriberInfo struct {
@@ -33,6 +44,19 @@ type PushDB interface {
 	SetLastSessionID(userID, sessionID string) error
 }
 
+// GroupTargetInfo is one DingTalk group whose shared session is a given
+// ClawBench session (the reverse lookup push backends need to route a turn's
+// result back to the chat it came from).
+//
+// A DingTalk group is addressed by its openConversationId: it is both the
+// conversation id of an inbound @mention and the target of
+// POST /v1.0/robot/groupMessages/send. GroupName is the group title as last
+// seen on an inbound message, used for display only.
+type GroupTargetInfo struct {
+	ConversationID string
+	GroupName      string
+}
+
 // SessionInfo carries session metadata across the interface boundary.
 type SessionInfo struct {
 	ID          string
@@ -41,6 +65,12 @@ type SessionInfo struct {
 	Backend     string
 	AgentID     string
 	Model       string
+	// UpdatedAt is SQLite's textual UTC timestamp ("2006-01-02 15:04:05") of
+	// the session's last activity. It backs the "/bind" list's relative-time
+	// column (Qoder shows 刚刚 / N分钟前 / N小时前 / 日期 next to each entry);
+	// empty when the adapter does not supply it, and the entry renders
+	// without a time.
+	UpdatedAt string
 }
 
 // ProjectRef is one row of the /new project list. Index is 1-based and is what
@@ -94,8 +124,67 @@ type SessionMessenger interface {
 	CreateSessionInProject(projectPath string) (sessionID, title string, err error)
 }
 
+// ModelOption is one selectable model of a session. Label is the display name;
+// an agent that reports only an id leaves it empty and the id is shown.
+type ModelOption struct {
+	ID    string
+	Label string
+}
+
+// ModelSwitcher is the OPTIONAL SessionMessenger capability behind the IM
+// "/model" command — the same pattern as the DingTalk approval bridge. A channel
+// whose messenger does not implement it reports the command as unsupported
+// instead of pretending the list exists.
+type ModelSwitcher interface {
+	// ListSessionModels returns the models the session's agent offers, in picker
+	// order, plus the model currently in effect. An agent that reports no model
+	// list yields an empty slice — the channel then says the session has nothing
+	// to choose from instead of inventing a list.
+	ListSessionModels(sessionID string) (models []ModelOption, current string, err error)
+	// SetSessionModel switches the session's model. A live agent is told to
+	// apply it now; an agent that is busy or has not started yet keeps the
+	// choice for the next prompt, which is still a success for the user.
+	SetSessionModel(sessionID, modelID string) error
+}
+
 // ConnectedClientChecker checks whether any client is currently connected.
 // Injected from cmd/server to avoid import cycles with the ws package.
+//
+// The IM online gate is deliberately GLOBAL: one connected web/desktop client
+// silences IM pushes for every session when push_when_client_online is off
+// (the documented trade-off). There is no per-session narrowing here; the
+// switch's ON position exempts only the session explicitly @-addressed from
+// DingTalk, and that lookup lives in the DingTalk backend.
 type ConnectedClientChecker interface {
 	HasConnectedClients() bool
+}
+
+// MirrorOrigin identifies the surface a user typed a message on. Only
+// desktop-origin input is mirrored into an IM chat: an IM-origin message is
+// already there, so echoing it back would loop.
+type MirrorOrigin string
+
+const (
+	MirrorDesktop MirrorOrigin = "desktop"
+	MirrorIM      MirrorOrigin = "im"
+)
+
+// PermissionOption is one actionable choice of a pending ACP permission
+// request (allow_once / allow_always / reject_* / backend-specific ids).
+// Mirrors acp.PermissionOption across the interface boundary so the push
+// backends never import the ACP SDK.
+type PermissionOption struct {
+	OptionID string
+	Name     string
+	Kind     string
+}
+
+// PermissionRequest carries the fields an IM approval card needs: the
+// frontend-visible permission block id ("perm_"+toolCallId, the form
+// RespondPermission accepts), the requesting tool, and the agent's options.
+type PermissionRequest struct {
+	PermissionID string
+	ToolName     string
+	ToolInput    string
+	Options      []PermissionOption
 }

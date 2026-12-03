@@ -81,6 +81,13 @@ func NormalizeInput(raw map[string]any) []Item {
 	if len(raw) == 0 {
 		return nil
 	}
+	// Canonicalize through JSON first. In-process producers (the ACP elicitation
+	// bridge builds its payload in Go, not from decoded wire JSON) hand over
+	// typed values like []map[string]any; the helpers below only understand the
+	// shapes encoding/json produces. Without this, the SAME question parses from
+	// chat history (decoded) but yields zero cards at runtime (typed), which is
+	// how the IM question card ended up never being sent.
+	raw = canonicalInput(raw)
 	if arr := findQuestionArray(raw, 0); arr != nil {
 		return itemsFromArray(arr)
 	}
@@ -89,6 +96,22 @@ func NormalizeInput(raw map[string]any) []Item {
 		return []Item{it}
 	}
 	return nil
+}
+
+// canonicalInput round-trips one input map through JSON so every nested value
+// has the type the wire format would give it. A marshal failure returns the
+// original map: a malformed payload must degrade to "nothing to show", never to
+// a panic or a dropped question that looked valid.
+func canonicalInput(in map[string]any) map[string]any {
+	raw, err := json.Marshal(in)
+	if err != nil {
+		return in
+	}
+	var out map[string]any
+	if err := json.Unmarshal(raw, &out); err != nil {
+		return in
+	}
+	return out
 }
 
 // findQuestionArray locates the questions array, unwrapping one level of

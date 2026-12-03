@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"clawbench/internal/model"
 )
@@ -294,15 +295,24 @@ func TestClassifyIncoming_NewCommands(t *testing.T) {
 			wantKind: RouteToSession, wantMsg: "please /stop it",
 		},
 		{
-			// Commands are lowercase only.
-			name: "uppercase is not a command", text: "/SHOW", sticky: "s1",
-			wantKind: RouteToSession, wantMsg: "/SHOW",
+			// Qoder's pattern is /^\/([a-z]+)\s*…$/i: case does not hide a command.
+			// Typing a command word TO the agent uses the "@{shortID}" prefix,
+			// which stays the escape hatch.
+			name: "uppercase is still a command", text: "/SHOW", sticky: "s1",
+			wantKind: RouteShowLastReply,
 		},
 		{
-			// Unknown slash commands fall through to the session, so a user can
-			// still type them to the AI.
-			name: "unknown slash command goes to session", text: "/frobnicate me", sticky: "s1",
-			wantKind: RouteToSession, wantMsg: "/frobnicate me",
+			// An unread slash word is refused, not delivered: Qoder answers
+			// 无法识别这个命令 instead of spending a real agent turn on a typo
+			// (channel.mjs:72561). Route.Typed names what the user actually wrote.
+			name: "unknown slash command is refused", text: "/frobnicate me", sticky: "s1",
+			wantKind: RouteUnknownCommand,
+		},
+		{
+			// A path is not a command shape (letters only), so pasted file names
+			// still reach the agent verbatim.
+			name: "slash path is plain text", text: "/tmp/x", sticky: "s1",
+			wantKind: RouteToSession, wantMsg: "/tmp/x",
 		},
 		{
 			name: "help bare", text: "/help", sticky: "s1",
@@ -319,15 +329,40 @@ func TestClassifyIncoming_NewCommands(t *testing.T) {
 			wantKind: RouteHelp,
 		},
 		{
-			// Same rule as /ls: a trailing argument means the user meant
-			// something else, so it stays ordinary text for the AI.
-			name: "help with argument is plain text", text: "/help me", sticky: "s1",
-			wantKind: RouteToSession, wantMsg: "/help me",
+			// Same rule as /ls: a trailing argument gets the usage line, never a
+			// prompt (Qoder's rule, channel.mjs:72563).
+			name: "help with argument is a usage refusal", text: "/help me", sticky: "s1",
+			wantKind: RouteCommandUsage,
 		},
 		{
 			// "@id" beats /help exactly as it beats the other commands.
 			name: "explicit target beats help", text: "@a1b2c3d4 /help", sticky: "",
 			wantKind: RouteToSession, wantShort: "a1b2c3d4", wantMsg: "/help",
+		},
+		{
+			name: "bind bare lists sessions", text: "/bind", sticky: "s1",
+			wantKind: RouteBindSession, wantArg: "",
+		},
+		{
+			name: "bind with index", text: "/bind 2", sticky: "",
+			wantKind: RouteBindSession, wantArg: "2",
+		},
+		{
+			name: "bind with short id", text: "/bind a1b2c3d4", sticky: "",
+			wantKind: RouteBindSession, wantArg: "a1b2c3d4",
+		},
+		{
+			name: "unbind bare", text: "/unbind", sticky: "s1",
+			wantKind: RouteUnbindSession,
+		},
+		{
+			// Same rule as /ls: an argument gets the usage line.
+			name: "unbind with argument is a usage refusal", text: "/unbind now", sticky: "s1",
+			wantKind: RouteCommandUsage,
+		},
+		{
+			name: "explicit target beats bind", text: "@a1b2c3d4 /bind 1", sticky: "",
+			wantKind: RouteToSession, wantShort: "a1b2c3d4", wantMsg: "/bind 1",
 		},
 	}
 
@@ -428,6 +463,8 @@ func TestRouteKind_IsCommandAndWord(t *testing.T) {
 		RouteStopSession:   SessionStopCommand,
 		RouteNewSession:    SessionNewCommand,
 		RouteHelp:          SessionHelpCommand,
+		RouteBindSession:   SessionBindCommand,
+		RouteUnbindSession: SessionUnbindCommand,
 	}
 	for kind, word := range commands {
 		if !kind.IsCommand() {
@@ -451,13 +488,27 @@ func TestRouteKind_IsCommandAndWord(t *testing.T) {
 
 	// The mapping must cover every kind, so adding a new command cannot silently
 	// leave IsCommand false. Enumerate the constants: RouteNoTarget is the last.
+	// The two refusal kinds are the exception to a canonical word — the word is
+	// whatever the user typed, carried in Route.Typed and read back through
+	// CommandLabel.
 	for k := RouteToSession; k <= RouteNoTarget; k++ {
 		word := k.CommandWord()
-		if word == "" && k.IsCommand() {
+		if word == "" && k.IsCommand() && k != RouteUnknownCommand && k != RouteCommandUsage {
 			t.Errorf("kind %d reports IsCommand but has no word", int(k))
 		}
 		if word != "" && !k.IsCommand() {
 			t.Errorf("kind %d has word %q but is not a command", int(k), word)
+		}
+	}
+
+	// A refusal must still count as a command: the attachment path checks this
+	// before delivering Route.Message, and an empty send is the bug.
+	for _, k := range []RouteKind{RouteUnknownCommand, RouteCommandUsage} {
+		if !k.IsCommand() {
+			t.Errorf("kind %d must count as a command", int(k))
+		}
+		if got := (Route{Kind: k, Typed: "/frobnicate"}).CommandLabel(); got != "/frobnicate" {
+			t.Errorf("CommandLabel = %q, want the typed word", got)
 		}
 	}
 }
@@ -554,5 +605,130 @@ func TestClassifyIncoming_MessageKeepsTrailingBlock(t *testing.T) {
 	}
 	if route.Message != text {
 		t.Errorf("message = %q, want the whole text %q", route.Message, text)
+	}
+}
+
+func TestParseBindLimit(t *testing.T) {
+	cases := []struct {
+		arg    string
+		wantN  int
+		wantOK bool
+	}{
+		{"--limit 5", 5, true},
+		{"--limit 1", 1, true},
+		{"--limit  3", 3, true},
+		{"--limit 99", BindLimitMax, true}, // clamped to the Qoder cap
+		{"--limit 0", 0, false},
+		{"--limit", 0, false},
+		{"--limit abc", 0, false},
+		{"1", 0, false},
+		{"", 0, false},
+		{"--all", 0, false},
+	}
+	for _, c := range cases {
+		n, ok := ParseBindLimit(c.arg)
+		if n != c.wantN || ok != c.wantOK {
+			t.Errorf("ParseBindLimit(%q) = (%d,%v), want (%d,%v)", c.arg, n, ok, c.wantN, c.wantOK)
+		}
+	}
+}
+
+func TestClassifyIncoming_StatusAndPending(t *testing.T) {
+	// /status answers without a target, so it never degrades to RouteNoTarget.
+	r := ClassifyIncoming("/status", "")
+	if r.Kind != RouteStatus || r.Arg != "" {
+		t.Errorf("bare /status = %+v, want RouteStatus", r)
+	}
+	if r = ClassifyIncoming("/status a1b2c3d4", "sticky"); r.Kind != RouteStatus || r.Arg != "a1b2c3d4" {
+		t.Errorf("/status <id> = %+v, want RouteStatus with arg", r)
+	}
+	if r = ClassifyIncoming("/pending", "sticky"); r.Kind != RoutePending {
+		t.Errorf("/pending = %+v, want RoutePending", r)
+	}
+	// A trailing argument is not the command, and not a prompt either: it routes
+	// as the usage refusal so the reply names the correct form.
+	if r = ClassifyIncoming("/pending xyz", "sticky"); r.Kind != RouteCommandUsage {
+		t.Errorf("/pending with arg = %+v, want RouteCommandUsage", r)
+	}
+	if r = ClassifyIncoming("/ls 2", "sticky"); r.Kind != RouteCommandUsage || r.CommandLabel() != "/ls" {
+		t.Errorf("/ls with arg = %+v, want RouteCommandUsage labelled /ls", r)
+	}
+	for _, k := range []RouteKind{RouteStatus, RoutePending} {
+		if !k.IsCommand() {
+			t.Errorf("%d must be a command", k)
+		}
+	}
+	if RouteStatus.CommandWord() != SessionStatusCommand || RoutePending.CommandWord() != SessionPendingCommand {
+		t.Error("command words must name the slash word back")
+	}
+}
+
+func TestFormatRelativeTime(t *testing.T) {
+	now := time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC)
+	sql := func(t time.Time) string { return t.Format("2006-01-02 15:04:05") }
+
+	cases := []struct {
+		name string
+		at   time.Time
+		want string
+	}{
+		{"just now", now.Add(-30 * time.Second), T("PushTimeJustNow")},
+		{"minutes", now.Add(-5 * time.Minute), T("PushTimeMinutesAgo", map[string]any{TemplateCount: 5})},
+		{"hours today", now.Add(-3 * time.Hour), T("PushTimeHoursAgo", map[string]any{TemplateCount: 3})},
+		{"yesterday", now.AddDate(0, 0, -1), T("PushTimeYesterday")},
+		{"days", now.AddDate(0, 0, -3), T("PushTimeDaysAgo", map[string]any{TemplateCount: 3})},
+		{"same year date", now.AddDate(0, 0, -30), "11-03"},
+		{"other year date", now.AddDate(0, 0, -400), "2025-10-29"},
+	}
+	for _, c := range cases {
+		if got := FormatRelativeTime(sql(c.at), now); got != c.want {
+			t.Errorf("%s: got %q want %q", c.name, got, c.want)
+		}
+	}
+
+	// Unusable timestamps drop the column instead of guessing.
+	for _, bad := range []string{"", "not-a-time", sql(now.Add(time.Hour))} {
+		if got := FormatRelativeTime(bad, now); got != "" {
+			t.Errorf("FormatRelativeTime(%q) = %q, want empty", bad, got)
+		}
+	}
+}
+
+// The model and workspace words classify the way Qoder documents them, and
+// /workspace keeps its own word for the replies even though it shares /new's
+// handler.
+func TestClassifyIncomingModelAndWorkspace(t *testing.T) {
+	cases := []struct {
+		text    string
+		kind    RouteKind
+		arg     string
+		typed   string
+		comment string
+	}{
+		{"/model", RouteListModels, "", "", "bare lists"},
+		{"/model 2", RouteSetModel, "2", "", "index selects"},
+		{"/model gpt-5", RouteSetModel, "gpt-5", "", "id selects"},
+		{"/workspace", RouteNewSession, "", SessionWorkspaceCommand, "alias of /new"},
+		{"/workspace 3", RouteNewSession, "3", SessionWorkspaceCommand, "alias with selector"},
+		{"/new", RouteNewSession, "", SessionNewCommand, "/new records its own word"},
+	}
+	for _, tc := range cases {
+		got := ClassifyIncoming(tc.text, "sticky")
+		if got.Kind != tc.kind || got.Arg != tc.arg {
+			t.Errorf("%s: kind=%v arg=%q, want %v / %q", tc.text, got.Kind, got.Arg, tc.kind, tc.arg)
+		}
+		if !got.Kind.IsCommand() {
+			t.Errorf("%s: %v must count as a command", tc.text, got.Kind)
+		}
+		if got.CommandLabel() != tc.typed && tc.typed != "" {
+			t.Errorf("%s: CommandLabel = %q, want %q", tc.text, got.CommandLabel(), tc.typed)
+		}
+		if got.Kind.CommandWord() != SessionModelCommand && tc.kind == RouteSetModel {
+			t.Errorf("RouteSetModel canonical word = %q", got.Kind.CommandWord())
+		}
+	}
+	// A bare "/model" reply names the model word even when Typed was unset.
+	if label := ClassifyIncoming("/model", "").CommandLabel(); label != SessionModelCommand {
+		t.Errorf("CommandLabel fallback = %q", label)
 	}
 }

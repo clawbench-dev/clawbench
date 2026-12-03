@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"clawbench/internal/model"
+	"clawbench/internal/push/common"
 )
 
 // newHelpServers starts a fake Feishu token endpoint and message endpoint and
@@ -75,5 +76,72 @@ func TestHandleIncomingText_HelpRepliesWithCommandReference(t *testing.T) {
 		if !strings.Contains(got[0], want) {
 			t.Errorf("help message does not mention %q: %s", want, got[0])
 		}
+	}
+}
+
+// Commands the router learned after this channel was written (/status,
+// /pending, /model) must not vanish here: the default branch answers with the
+// command's name so the user learns where the limit is instead of wondering
+// whether the bot saw their message.
+func TestHandleIncomingText_UnsupportedCommandAnswers(t *testing.T) {
+	origDB := db
+	db = nil
+	t.Cleanup(func() { db = origDB })
+
+	bodies := newHelpServers(t)
+	mgr := NewManager(&model.FeishuConfig{AppID: "test", AppSecret: "test"})
+
+	mgr.handleIncomingText(context.Background(), "ou_user", "/model", "/model")
+
+	got := bodies()
+	if len(got) != 1 {
+		t.Fatalf("an unimplemented command must still reply, got %d messages", len(got))
+	}
+	if !strings.Contains(got[0], "/model") {
+		t.Errorf("the reply must name the command: %s", got[0])
+	}
+}
+
+// A slash word that is no command anywhere must be answered here too: the
+// router refuses to forward it to an agent, so silence would read as the bot
+// ignoring the user rather than as a bad command.
+func TestHandleIncomingText_UnknownCommandAnswers(t *testing.T) {
+	origDB := db
+	db = nil
+	t.Cleanup(func() { db = origDB })
+
+	bodies := newHelpServers(t)
+	mgr := NewManager(&model.FeishuConfig{AppID: "test", AppSecret: "test"})
+
+	mgr.handleIncomingText(context.Background(), "ou_user", "/frobnicate", "/frobnicate")
+
+	got := bodies()
+	if len(got) != 1 {
+		t.Fatalf("an unknown command must still reply, got %d messages", len(got))
+	}
+	if !strings.Contains(got[0], "/frobnicate") {
+		t.Errorf("the reply must name the word the user typed: %s", got[0])
+	}
+}
+
+// RouteCommandUsage is the platform's own "this command takes no argument"
+// answer. Without a case here it falls to the unsupported-command refusal,
+// which tells the user this channel lacks /ls rather than how to call it.
+func TestHandleIncomingText_CommandUsageAnswers(t *testing.T) {
+	origDB := db
+	db = nil
+	t.Cleanup(func() { db = origDB })
+
+	bodies := newHelpServers(t)
+	mgr := NewManager(&model.FeishuConfig{AppID: "test", AppSecret: "test"})
+
+	mgr.handleIncomingText(context.Background(), "ou_user", "/ls 2", "/ls 2")
+
+	got := bodies()
+	if len(got) != 1 {
+		t.Fatalf("a misuse must answer once, got %d messages", len(got))
+	}
+	if !strings.Contains(got[0], common.T("PushCommandUsage", map[string]any{common.TemplateCommand: "/ls"})) {
+		t.Errorf("reply must be the usage line, got %s", got[0])
 	}
 }

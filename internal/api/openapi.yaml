@@ -979,6 +979,85 @@ paths:
         "500":
           $ref: "#/components/responses/Error"
 
+  # ── DingTalk QR registration (device-code flow) ───────────────────────────
+  /api/push/dingtalk/login:
+    post:
+      tags: [Config]
+      summary: 创建或复用钉钉扫码注册会话
+      operationId: dingtalkLoginStart
+      description: |
+        发起一次钉钉「扫码接入」会话，返回供前端渲染二维码的 `qr_url` 与用于
+        轮询的 `login_id`。进行中重复调用返回**同一个**会话（幂等），避免刷新
+        页面把后台轮询丢成孤儿。
+
+        流程：取二维码 → 手机钉钉扫码并在**扫码账号的当前组织**下创建企业内部
+        应用与机器人 → 手机端确认 → `GET` 轮询到 `state=success` 后，服务端把
+        凭据写入 `config.yaml` 的 `dingtalk.app_key` / `app_secret`（有 `agent_id`
+        时一并写入），自动启用 `push_mode=dingtalk` 并触发 Stream 重连。
+
+        创建组织没有服务端 API：若默认组织不允许建应用，必须先用手机钉钉新建
+        或切换到新组织再扫码（AppLink `https://applink.dingtalk.com/page/createorg`，
+        Android / iOS 客户端 ≥ 6.5.45），这一步只能由用户本人完成；应用归属创建
+        它的组织，建错组织无法迁移。
+
+        **响应中绝不包含 `client_secret` 或 `device_code`**：前者只写盘不回读，
+        后者是服务端持有的轮询凭据，不下发给浏览器。扫码失败时仍可手工填写
+        `dingtalk.app_key` / `app_secret` 降级。
+      responses:
+        "202":
+          description: 扫码会话快照（新建或复用）
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DingTalkLoginView"
+        "401":
+          $ref: "#/components/responses/Error"
+    get:
+      tags: [Config]
+      summary: 轮询钉钉扫码注册状态
+      operationId: dingtalkLoginPoll
+      parameters:
+        - name: id
+          in: query
+          required: true
+          description: POST 返回的 login_id
+          schema: { type: string }
+      responses:
+        "200":
+          description: |
+            当前快照。`state` 取 `waiting` / `success` / `failed` / `expired`；
+            `waiting` 同时涵盖「未扫码」与「已扫码待手机端确认」两段，真正落盘
+            凭据只发生在 `success`。`stage` 是钉钉注册流程的原始阶段码，供展示
+            进度与排障，业务判定只看 `state`。
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DingTalkLoginView"
+        "400":
+          $ref: "#/components/responses/Error"
+        "404":
+          description: 未知或已被回收的会话（客户端应重新发起）
+        "401":
+          $ref: "#/components/responses/Error"
+    delete:
+      tags: [Config]
+      summary: 取消钉钉扫码注册会话
+      operationId: dingtalkLoginCancel
+      description: |
+        取消会话并停止后台轮询（幂等，未知 id 同样返回 204）。取消后前端应停止
+        按 `poll_interval_ms` 轮询；已经成功落盘的凭据不会被清除。
+      parameters:
+        - name: id
+          in: query
+          required: true
+          description: POST 返回的 login_id
+          schema: { type: string }
+      responses:
+        "204":
+          description: 已取消（幂等）
+        "401":
+          $ref: "#/components/responses/Error"
+
   # ── System ────────────────────────────────────────────────────────────────
   /api/system/resources:
     get:
@@ -12185,6 +12264,38 @@ components:
           type: integer
           description: Unix 毫秒时间戳
       required: [login_id, state]
+
+    DingTalkLoginView:
+      type: object
+      description: |
+        钉钉扫码注册会话快照。`qr_url` 由前端渲染成二维码供手机钉钉扫描；
+        `login_id` 用于 `GET` / `DELETE` 的 `id` 查询参数。
+
+        响应中**绝不包含 `client_secret` 或 `device_code`**：`client_secret` 只在
+        成功时写入 `config.yaml` 的 `dingtalk.app_secret` 且不回读；`device_code`
+        是服务端持有的设备码轮询凭据，不下发给浏览器。
+
+        `state` 是收敛给前端的四种状态：`waiting` / `success` / `failed` /
+        `expired`（`waiting` 同时涵盖「未扫码」与「已扫码待手机端确认」）。
+        `stage` 是钉钉注册流程原始阶段码，仅用于展示进度与排障，业务判定只看
+        `state`。
+      properties:
+        login_id: { type: string }
+        state:
+          type: string
+          enum: [waiting, success, failed, expired]
+        qr_url: { type: string }
+        stage: { type: string }
+        message: { type: string }
+        error: { type: string }
+        expires_at:
+          type: integer
+          format: int64
+          description: Unix 毫秒时间戳
+        poll_interval_ms:
+          type: integer
+          description: 前端下次轮询应等待的毫秒数
+      required: [login_id, state, qr_url, expires_at, poll_interval_ms]
 
     ErrorResponse:
       type: object

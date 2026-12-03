@@ -1,6 +1,8 @@
 package common
 
 import (
+	"strings"
+
 	"clawbench/internal/i18n"
 	"clawbench/internal/model"
 )
@@ -37,6 +39,14 @@ const (
 	TemplateProject = "Project"
 	// TemplateCommand is the slash-command word placeholder.
 	TemplateCommand = "Command"
+	// TemplateContent is a quoted-message body placeholder (quote envelope).
+	TemplateContent = "Content"
+	// TemplateIndices is the comma-joined attachment index list.
+	TemplateIndices = "Indices"
+	// TemplateValue is a user-supplied value echoed back in a refusal.
+	TemplateValue = "Value"
+	// TemplateName is a person's or group's display name (pairing requests).
+	TemplateName = "Name"
 )
 
 // CommandWithAttachmentText is the reply for a slash command that arrived
@@ -59,4 +69,48 @@ func CommandWithAttachmentText(command string) string {
 // strips the emphasis markers first.
 func HelpText() string {
 	return T("PushHelpBody")
+}
+
+// TurnOutcome is how an IM-originated turn ended, as the executor reports it.
+// The zero value is TurnCompleted so a caller that cannot tell keeps the
+// neutral wording rather than falsely claiming the user stopped the request.
+type TurnOutcome int
+
+const (
+	// TurnCompleted: the answer is final.
+	TurnCompleted TurnOutcome = iota
+	// TurnInterrupted: stopped on purpose (the user, a group member, or a
+	// server restart ended it).
+	TurnInterrupted
+	// TurnFailed: the backend errored; nothing more will arrive for this turn.
+	TurnFailed
+)
+
+// TurnOutcomeNote is the closing line a non-completed turn states about itself,
+// or "" when the turn finished normally.
+func TurnOutcomeNote(outcome TurnOutcome) string {
+	switch outcome {
+	case TurnInterrupted:
+		return T("PushTurnInterrupted")
+	case TurnFailed:
+		return T("PushTurnFailed")
+	case TurnCompleted:
+		return ""
+	}
+	return ""
+}
+
+// WithTurnOutcomeNote appends that line to a reply as its own paragraph. An
+// empty reply becomes the note alone, so a card that streamed nothing still
+// explains why it stayed blank.
+func WithTurnOutcomeNote(text string, outcome TurnOutcome) string {
+	note := TurnOutcomeNote(outcome)
+	switch {
+	case note == "":
+		return text
+	case strings.TrimSpace(text) == "":
+		return note
+	default:
+		return text + "\n\n" + note
+	}
 }

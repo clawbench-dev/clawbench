@@ -635,3 +635,74 @@ func TestHandleNewSession_CreatedReplyKeepsPathVerbatim(t *testing.T) {
 	assert.Contains(t, got, "/srv/my_project")
 	assert.NotContains(t, got, "/srv/myproject")
 }
+
+// Commands the router learned after WeChat was written (/status, /pending,
+// /model) must not vanish on this channel: the default branch answers with the
+// command's name so the user knows where the limit is.
+func TestHandleIncomingText_UnsupportedCommandAnswers(t *testing.T) {
+	origDB := db
+	defer func() { db = origDB }()
+	db = &mockDB{}
+
+	mgr, bodies := newSendServer(t, `{"ret":0}`)
+	SetManager(mgr)
+	defer SetManager(nil)
+
+	mgr.handleIncomingText(context.Background(), "u1", "ctx", "/model")
+
+	if len(*bodies) != 1 {
+		t.Fatalf("an unimplemented command must still reply, got %d messages", len(*bodies))
+	}
+	got := textOf((*bodies)[0])
+	if !strings.Contains(got, "/model") {
+		t.Errorf("the reply must name the command, got %q", got)
+	}
+	if !strings.Contains(got, common.T("PushCommandUnsupportedHere", map[string]any{common.TemplateCommand: "/model"})) {
+		t.Errorf("reply = %q, want the unsupported-command text", got)
+	}
+}
+
+// A slash word that is no command anywhere is refused by the router, so this
+// channel has to say so itself; otherwise the message disappears and the user
+// assumes another channel would have run it.
+func TestHandleIncomingText_UnknownCommandAnswers(t *testing.T) {
+	origDB := db
+	defer func() { db = origDB }()
+	db = &mockDB{}
+
+	mgr, bodies := newSendServer(t, `{"ret":0}`)
+	SetManager(mgr)
+	defer SetManager(nil)
+
+	mgr.handleIncomingText(context.Background(), "u1", "ctx", "/frobnicate")
+
+	if len(*bodies) != 1 {
+		t.Fatalf("an unknown command must still reply, got %d messages", len(*bodies))
+	}
+	got := textOf((*bodies)[0])
+	if !strings.Contains(got, "/frobnicate") {
+		t.Errorf("the reply must name the word the user typed, got %q", got)
+	}
+}
+
+// The usage refusal is a platform answer, not a "channel unsupported" one:
+// naming the correct call is actionable, pointing at another channel is not.
+func TestHandleIncomingText_CommandUsageAnswers(t *testing.T) {
+	origDB := db
+	defer func() { db = origDB }()
+	db = &mockDB{}
+
+	mgr, bodies := newSendServer(t, `{"ret":0}`)
+	SetManager(mgr)
+	defer SetManager(nil)
+
+	mgr.handleIncomingText(context.Background(), "u1", "ctx", "/help me")
+
+	if len(*bodies) != 1 {
+		t.Fatalf("a misuse must answer once, got %d messages", len(*bodies))
+	}
+	want := common.T("PushCommandUsage", map[string]any{common.TemplateCommand: "/help"})
+	if got := textOf((*bodies)[0]); !strings.Contains(got, want) {
+		t.Errorf("reply must be the usage line %q, got %q", want, got)
+	}
+}

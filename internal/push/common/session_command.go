@@ -4,7 +4,9 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"strconv"
 	"strings"
+	"time"
 )
 
 // SessionCmdRe matches "@{8+hex-chars}" followed by optional message text.
@@ -48,7 +50,54 @@ const (
 	SessionNewCommand = "/new"
 	// SessionHelpCommand replies with the command reference.
 	SessionHelpCommand = "/help"
+	// SessionBindCommand binds the user's IM conversation to a session, the
+	// ClawBench analogue of QoderWork's task binding: bare "/bind" lists the
+	// bindable sessions, "/bind <index>" pins one. The pinned session wins over
+	// the sticky target for messages that carry no "@{shortID}".
+	SessionBindCommand = "/bind"
+	// SessionUnbindCommand clears the pinned session and falls back to the
+	// sticky target.
+	SessionUnbindCommand = "/unbind"
+	// SessionStatusCommand reports the current session and whether a turn is
+	// running in it (Qoder's "/status").
+	SessionStatusCommand = "/status"
+	// SessionPendingCommand reports the current interaction (Qoder's
+	// "/pending"). It is NOT a request list: Qoder answers interactionEmpty /
+	// Queued / Resolved / Failed and otherwise re-renders the current card
+	// (im/channel.mjs:72173-72187).
+	SessionPendingCommand = "/pending"
+	// SessionModelCommand shows or changes the session's model (Qoder's
+	// "/model"). Bare lists the agent's models; an argument selects one.
+	SessionModelCommand = "/model"
+	// SessionWorkspaceCommand is Qoder's name for choosing where the next
+	// conversation runs. ClawBench's equivalent is a project, so it routes to
+	// the same handler as "/new" and keeps its own word for the replies.
+	SessionWorkspaceCommand = "/workspace"
+
+	// BindLimitPrefix starts the "/bind --limit N" argument: N entries of the
+	// recent-session list, capped by the caller at 10 (Qoder's contract).
+	BindLimitPrefix = "--limit "
+	// BindLimitMax is the largest "/bind" list Qoder renders.
+	BindLimitMax = 10
 )
+
+// ParseBindLimit reads a "/bind --limit N" argument. ok reports whether the
+// whole argument was that shape; N is clamped to [1, BindLimitMax].
+func ParseBindLimit(arg string) (n int, ok bool) {
+	rest := strings.TrimPrefix(strings.TrimSpace(arg), BindLimitPrefix)
+	if rest == strings.TrimSpace(arg) {
+		return 0, false
+	}
+	rest = strings.TrimSpace(rest)
+	parsed, err := strconv.Atoi(rest)
+	if err != nil || parsed < 1 {
+		return 0, false
+	}
+	if parsed > BindLimitMax {
+		parsed = BindLimitMax
+	}
+	return parsed, true
+}
 
 // RouteKind identifies how an inbound IM message should be handled.
 type RouteKind int
@@ -75,6 +124,33 @@ const (
 	// and no argument, so it is the one command that works before any target is
 	// picked.
 	RouteHelp
+	// RouteBindSession pins a session as the user's default target ("/bind").
+	// Arg is the 1-based index into the session list; empty means the user wants
+	// the list.
+	RouteBindSession
+	// RouteUnbindSession clears the pinned session ("/unbind").
+	RouteUnbindSession
+	// RouteStatus reports the current session and whether a turn runs in it
+	// ("/status"). Arg carries an optional session prefix; empty means sticky.
+	RouteStatus
+	// RoutePending reports the current interaction ("/pending"): empty,
+	// queued under another member, resolved, failed, or a re-render of the
+	// live card. It needs no session target and never consumes a text answer.
+	RoutePending
+	// RouteListModels lists the target session's selectable models ("/model").
+	RouteListModels
+	// RouteSetModel switches the target session's model ("/model <序号|ID>").
+	RouteSetModel
+	// RouteUnknownCommand is a slash word that looks like a command but is not
+	// in the table ("/foo"). Qoder answers 无法识别这个命令 and drops the message
+	// (channel.mjs:72561) — forwarding it would send the agent a prompt the user
+	// meant as a command, and start a turn for nothing. Route.Typed carries the
+	// word, so the reply can name it back.
+	RouteUnknownCommand
+	// RouteCommandUsage is a known command carrying an argument it does not take
+	// ("/ls foo"). Qoder replies with the usage line rather than running or
+	// swallowing it (72563).
+	RouteCommandUsage
 	// RouteNoTarget means the user sent something routable but has no sticky
 	// session yet. The caller must reply with the "/ls" hint.
 	RouteNoTarget
@@ -90,7 +166,11 @@ const (
 // typed is lost.
 func (k RouteKind) IsCommand() bool {
 	return k == RouteListSessions || k == RouteShowLastReply ||
-		k == RouteStopSession || k == RouteNewSession || k == RouteHelp
+		k == RouteStopSession || k == RouteNewSession || k == RouteHelp ||
+		k == RouteBindSession || k == RouteUnbindSession ||
+		k == RouteStatus || k == RoutePending ||
+		k == RouteListModels || k == RouteSetModel ||
+		k == RouteUnknownCommand || k == RouteCommandUsage
 }
 
 // CommandWord returns the slash word that produced this kind, or "" when the
@@ -108,6 +188,16 @@ func (k RouteKind) CommandWord() string {
 		return SessionNewCommand
 	case RouteHelp:
 		return SessionHelpCommand
+	case RouteBindSession:
+		return SessionBindCommand
+	case RouteUnbindSession:
+		return SessionUnbindCommand
+	case RouteStatus:
+		return SessionStatusCommand
+	case RoutePending:
+		return SessionPendingCommand
+	case RouteListModels, RouteSetModel:
+		return SessionModelCommand
 	}
 	return ""
 }
@@ -118,16 +208,59 @@ type Route struct {
 	ShortID string // set only for an explicit "@{shortID}" target
 	Message string // text payload; empty for a bare file/image
 	Arg     string // command argument (session prefix or project selector)
+	// Typed is the command word the user actually wrote, when it differs from
+	// the canonical word for Kind: "/workspace" arrives as RouteNewSession
+	// (ClawBench has no workspace entity — a project is the same thing), and the
+	// refusal and usage replies must name the word they were asked with.
+	Typed string
+}
+
+// CommandLabel names the command to show back to the user: the word they typed
+// when it was recorded, otherwise the canonical word for the kind.
+func (r Route) CommandLabel() string {
+	if r.Typed != "" {
+		return r.Typed
+	}
+	return r.Kind.CommandWord()
+}
+
+// commandShapeIsCommand reports Qoder's command-token test (channel.mjs:72554,
+// /^\/([a-z]+)(?:\s+([\s\S]*))?$/i): a slash followed by letters only, then
+// optionally whitespace and the rest. It is what keeps a pasted path — "/tmp/x",
+// "/etc/hosts", "1/2" — ordinary text instead of a bogus command, and it is
+// case-insensitive because the plugin's pattern is.
+func commandShapeIsCommand(cmd string) bool {
+	if len(cmd) < 2 || cmd[0] != '/' {
+		return false
+	}
+	for _, r := range cmd[1:] {
+		if r >= 'A' && r <= 'Z' {
+			r += 'a' - 'A'
+		}
+		if r < 'a' || r > 'z' {
+			return false
+		}
+	}
+	return true
+}
+
+// commandWords is the whole slash-command table, lowercase and slash-prefixed.
+var commandWords = map[string]bool{
+	SessionListCommand: true, SessionShowCommand: true, SessionStopCommand: true,
+	SessionNewCommand: true, SessionHelpCommand: true, SessionBindCommand: true,
+	SessionUnbindCommand: true, SessionStatusCommand: true, SessionPendingCommand: true,
+	SessionModelCommand: true, SessionWorkspaceCommand: true,
 }
 
 // ClassifyIncoming routes an inbound text message from an IM user.
 //
 // Precedence: an explicit "@{shortID}" always wins — which doubles as the
 // escape hatch for sending a literal command word to a session; then a leading
-// command word (/ls, /show, /stop, /new, /help); then any other text goes to the
-// sticky session (shortID left empty for the caller to resolve). An
-// empty/whitespace-only text with no sticky session is RouteNoTarget — the same
-// hint a bare file gets when nothing was ever chosen.
+// command word (/ls, /show, /stop, /new, /workspace, /bind, /unbind, /status,
+// /pending, /model, /help); then any other
+// text goes to the sticky session (shortID left empty for the caller to
+// resolve). An empty/whitespace-only text with no sticky session is
+// RouteNoTarget — the same hint a bare file gets when nothing was ever chosen.
 //
 // stickySessionID is the caller's already-resolved sticky target ("" when
 // none). It is passed in rather than looked up so this stays pure and testable.
@@ -138,13 +271,24 @@ func ClassifyIncoming(text, stickySessionID string) Route {
 
 	trimmed := strings.TrimSpace(text)
 	if cmd, arg := splitCommand(trimmed); cmd != "" {
-		switch cmd {
+		word := strings.ToLower(cmd)
+		if commandShapeIsCommand(cmd) && !commandWords[word] {
+			// An unread command word must not become a prompt: Qoder answers
+			// 无法识别这个命令 and drops the message (72561), because forwarding
+			// it starts a whole agent turn to say nothing useful.
+			return Route{Kind: RouteUnknownCommand, Typed: cmd}
+		}
+		switch word {
 		case SessionListCommand:
-			// "/ls" takes no argument; a trailing argument means the user
-			// meant something else, so fall through to the session path.
+			// "/ls" takes no argument. Qoder answers a trailing one with the
+			// usage line rather than running or swallowing it
+			// (channel.mjs:72563); forwarding it as a prompt would open an agent
+			// turn for what is a typo, and silently ignoring it would leave the
+			// user unsure whether the bot saw the message.
 			if arg == "" {
 				return Route{Kind: RouteListSessions}
 			}
+			return Route{Kind: RouteCommandUsage, Typed: cmd}
 		case SessionShowCommand:
 			if arg == "" && stickySessionID == "" {
 				// No argument and no sticky target: there is nothing to show.
@@ -160,13 +304,46 @@ func ClassifyIncoming(text, stickySessionID string) Route {
 			}
 			return Route{Kind: RouteStopSession, Arg: arg}
 		case SessionNewCommand:
-			return Route{Kind: RouteNewSession, Arg: arg}
+			return Route{Kind: RouteNewSession, Arg: arg, Typed: cmd}
+		case SessionWorkspaceCommand:
+			// A Qoder workspace is where the next conversation runs; in
+			// ClawBench that is a project, so the two words share a handler and
+			// only differ in what the reply calls them.
+			return Route{Kind: RouteNewSession, Arg: arg, Typed: cmd}
 		case SessionHelpCommand:
-			// Same rule as "/ls": a trailing argument means the user meant
-			// something else, so fall through to the session path.
+			// Same rule as "/ls": a trailing argument gets the usage line.
 			if arg == "" {
 				return Route{Kind: RouteHelp}
 			}
+			return Route{Kind: RouteCommandUsage, Typed: cmd}
+		case SessionBindCommand:
+			return Route{Kind: RouteBindSession, Arg: arg}
+		case SessionUnbindCommand:
+			// Same rule as "/ls": a trailing argument gets the usage line.
+			if arg == "" {
+				return Route{Kind: RouteUnbindSession}
+			}
+			return Route{Kind: RouteCommandUsage, Typed: cmd}
+		case SessionStatusCommand:
+			// "/status <短ID>" reports another session (Qoder allows it); a bare
+			// "/status" reports the sticky one, and the handler says "no current
+			// session" when there is none — unlike /show//stop it never needs a
+			// target to answer, so it never degrades to RouteNoTarget.
+			return Route{Kind: RouteStatus, Arg: arg}
+		case SessionPendingCommand:
+			// Same rule as "/ls": a trailing argument gets the usage line.
+			if arg == "" {
+				return Route{Kind: RoutePending, Typed: cmd}
+			}
+			return Route{Kind: RouteCommandUsage, Typed: cmd}
+		case SessionModelCommand:
+			// Bare "/model" lists what the session can switch to; an argument
+			// selects one by list index or model id. Both answer without a
+			// target session of their own, so neither degrades to RouteNoTarget.
+			if arg == "" {
+				return Route{Kind: RouteListModels, Typed: cmd}
+			}
+			return Route{Kind: RouteSetModel, Arg: arg, Typed: cmd}
 		}
 	}
 
@@ -299,4 +476,58 @@ func ShortSessionID(id string) string {
 		return id
 	}
 	return id[:8]
+}
+
+// FormatRelativeTime renders SQLite's textual UTC timestamp the way Qoder's
+// "/bind" list does: 刚刚 within a minute, then minutes/hours for today, days
+// up to a week, and a calendar date beyond that. An unparseable or future
+// timestamp returns "" so the entry simply drops its time column instead of
+// lying about recency.
+func FormatRelativeTime(updatedAt string, now time.Time) string {
+	const layout = "2006-01-02 15:04:05"
+	if updatedAt == "" {
+		return ""
+	}
+	parsed, err := time.Parse(layout, updatedAt)
+	if err != nil {
+		return ""
+	}
+	parsed = parsed.UTC()
+	now = now.UTC()
+	elapsed := now.Sub(parsed)
+	if elapsed < 0 {
+		return ""
+	}
+	if elapsed < time.Minute {
+		return T("PushTimeJustNow")
+	}
+
+	// Whole calendar days between the two timestamps, in UTC so no DST step
+	// can shift the boundary.
+	startOfDay := func(t time.Time) time.Time {
+		y, m, d := t.Date()
+		return time.Date(y, m, d, 0, 0, 0, 0, time.UTC)
+	}
+	days := int(startOfDay(now).Sub(startOfDay(parsed)).Hours() / 24)
+
+	if days == 0 {
+		if elapsed < time.Hour {
+			return T("PushTimeMinutesAgo", map[string]any{TemplateCount: int(elapsed.Minutes())})
+		}
+		return T("PushTimeHoursAgo", map[string]any{TemplateCount: int(elapsed.Hours())})
+	}
+	if days < 0 {
+		days = 0
+	}
+	if days < 7 {
+		if days == 1 {
+			return T("PushTimeYesterday")
+		}
+		return T("PushTimeDaysAgo", map[string]any{TemplateCount: days})
+	}
+	monthDay := parsed.Format("01-02")
+	if parsed.Year() == now.Year() {
+		return monthDay
+	}
+	return parsed.Format("2006-01-02")
 }

@@ -278,9 +278,17 @@ if [[ -n "$DO_RESTART" ]]; then
         echo "  Port: $PORT"
         echo "  Log:  $LOG"
         echo "  Detaching restart into a new session..."
-        setsid "$SCRIPT_DIR/build.sh" --restart --restart-detached --restart-skip-build \
-            ${RESTART_PORT:+--restart-port=$RESTART_PORT} \
-            >> "$LOG" 2>&1 &
+        # setsid exists on Linux only; macOS/BSD detach with nohup instead, which
+        # keeps the restart running after this shell exits the same way.
+        if command -v setsid >/dev/null 2>&1; then
+            setsid "$SCRIPT_DIR/build.sh" --restart --restart-detached --restart-skip-build \
+                ${RESTART_PORT:+--restart-port=$RESTART_PORT} \
+                >> "$LOG" 2>&1 &
+        else
+            nohup "$SCRIPT_DIR/build.sh" --restart --restart-detached --restart-skip-build \
+                ${RESTART_PORT:+--restart-port=$RESTART_PORT} \
+                >> "$LOG" 2>&1 &
+        fi
         SETSID_PID=$!
         sleep 1
         if kill -0 "$SETSID_PID" 2>/dev/null; then
@@ -312,6 +320,8 @@ if [[ -n "$DO_RESTART" ]]; then
         BOUND=""
         if command -v ss >/dev/null 2>&1; then
             BOUND=$(ss -tlnp 2>/dev/null | grep ":$PORT") || true
+        elif command -v lsof >/dev/null 2>&1; then
+            BOUND=$(lsof -nP -iTCP:"$PORT" -sTCP:LISTEN 2>/dev/null) || true
         fi
         if [[ -z "$BOUND" ]]; then
             break
@@ -340,7 +350,11 @@ if [[ -n "$DO_RESTART" ]]; then
     # which would otherwise propagate to the new server and make it look like an
     # orphan AI subprocess to another instance's CleanupOrphans (leading to the
     # new server being killed on startup).
-    env -u CLAWBENCH_CHILD setsid "$BIN" $PORT_ARGS >> "$LOG" 2>&1 &
+    if command -v setsid >/dev/null 2>&1; then
+        env -u CLAWBENCH_CHILD setsid "$BIN" $PORT_ARGS >> "$LOG" 2>&1 &
+    else
+        env -u CLAWBENCH_CHILD nohup "$BIN" $PORT_ARGS >> "$LOG" 2>&1 &
+    fi
     NEW_PID=$!
     echo "  New PID: $NEW_PID"
 
