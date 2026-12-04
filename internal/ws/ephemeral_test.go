@@ -104,8 +104,10 @@ func TestBroadcastDataChanged_RoutesThroughEphemeralChannel(t *testing.T) {
 			scope = DataScopeProject
 		}
 		if mgr := GetManager(); mgr != nil {
-			mgr.BroadcastEphemeral(ServerMessage{Type: MessageTypeEvent, Event: "data_changed",
-				Data: &DataChangedData{ProjectPath: projectPath, Scope: scope, AppID: appID, SessionID: sessionID}})
+			mgr.BroadcastEphemeral(ServerMessage{
+				Type: MessageTypeEvent, Event: "data_changed",
+				Data: &DataChangedData{ProjectPath: projectPath, Scope: scope, AppID: appID, SessionID: sessionID},
+			})
 		}
 	}
 	m := newTestManager()

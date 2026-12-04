@@ -48,7 +48,7 @@ func BroadcastDataChanged(projectPath, scope, appID, sessionID string) {
 // mean the turn is still in flight.
 func turnTerminalStatus(status string) bool {
 	switch status {
-	case "completed", "cancelled", "failed", "error":
+	case statusCompleted, statusCancelled, "failed", eventTypeError:
 		return true
 	}
 	return false
