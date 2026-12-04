@@ -18,7 +18,7 @@ func invokeFileList(t *testing.T, projectDir, payload string) *httptest.Response
 		strings.NewReader(`{"capability":"file.list","payload":`+payload+`}`))
 	withProjectCookie(r, projectDir)
 	w := httptest.NewRecorder()
-	ServeAppInvoke(w, r)
+	testRouter(r).ServeHTTP(w, r)
 	return w
 }
 
@@ -162,7 +162,7 @@ func TestServeAppInvoke_FileListErrors(t *testing.T) {
 	r := httptest.NewRequest(http.MethodPost, "/api/apps/lite/invoke",
 		strings.NewReader(`{"capability":"file.list","payload":{}}`))
 	w := httptest.NewRecorder()
-	ServeAppInvoke(w, r)
+	testRouter(r).ServeHTTP(w, r)
 	if w.Code != http.StatusBadRequest {
 		t.Fatalf("no project: status %d, want 400 (%s)", w.Code, w.Body.String())
 	}
@@ -178,7 +178,7 @@ func TestServeAppInvoke_FileListErrors(t *testing.T) {
 		strings.NewReader(`{"capability":"file.list","payload":{bad}}`))
 	withProjectCookie(r, projectDir)
 	w = httptest.NewRecorder()
-	ServeAppInvoke(w, r)
+	testRouter(r).ServeHTTP(w, r)
 	if w.Code != http.StatusBadRequest {
 		t.Fatalf("bad payload: status %d, want 400 (%s)", w.Code, w.Body.String())
 	}

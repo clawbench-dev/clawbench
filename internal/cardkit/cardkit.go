@@ -61,6 +61,11 @@ type Spec struct {
 	// Icon is the card header icon name; unknown values fall back to the
 	// generic card icon.
 	Icon string `json:"icon,omitempty"`
+	// Capabilities lists what the declaring app declared in its manifest. The
+	// card bridge uses it to reject a capability the app never asked for, with
+	// the same wording the backend uses; it is informational, not a second
+	// source of truth (the platform still checks the manifest on every call).
+	Capabilities []string `json:"capabilities,omitempty"`
 	// IDField names the details field that carries the record id, default "id".
 	IDField string `json:"idField,omitempty"`
 	// Version changes when the module file changes, so the browser can bust its

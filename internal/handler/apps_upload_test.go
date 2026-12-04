@@ -49,6 +49,10 @@ func multipartUploadRequest(t *testing.T, target, appID string, data []byte, fil
 	}
 	r := httptest.NewRequest(http.MethodPost, target, &body)
 	r.Header.Set("Content-Type", mw.FormDataContentType())
+	if appID != "" {
+		// 带后台的平台接口只认应用令牌：测试里按表单里的 appId 签一个。
+		r.Header.Set(appCapabilityHeader, issueTestToken(appID, "/tmp"))
+	}
 	return r
 }
 
@@ -66,12 +70,12 @@ func uploadCapApp(t *testing.T, caps string) {
 // TestServeAppUpload_StoresByHashAndDedupes 确认落盘命名由内容决定，重复上传不堆副本。
 func TestServeAppUpload_StoresByHashAndDedupes(t *testing.T) {
 	uploadCapApp(t, `["file.upload"]`)
-	projectDir := t.TempDir()
 	data := testPNG(t)
+	proj := t.TempDir()
 
 	w := httptest.NewRecorder()
-	r := withProjectCookie(multipartUploadRequest(t, "/api/apps/_upload", "up", data, "shot.png"), projectDir)
-	ServeAppUpload(w, r)
+	r := multipartUploadTo(t, "/api/apps/_upload", "up", proj, data, "shot.png")
+	testRouter(r).ServeHTTP(w, r)
 	if w.Code != http.StatusOK {
 		t.Fatalf("status %d, want 200 (%s)", w.Code, w.Body.String())
 	}
@@ -92,7 +96,7 @@ func TestServeAppUpload_StoresByHashAndDedupes(t *testing.T) {
 	if first.Size != len(data) {
 		t.Fatalf("size %d, want %d", first.Size, len(data))
 	}
-	stored, err := os.ReadFile(filepath.Join(projectDir, filepath.FromSlash(first.Path)))
+	stored, err := os.ReadFile(filepath.Join(proj, filepath.FromSlash(first.Path)))
 	if err != nil {
 		t.Fatalf("stored file: %v", err)
 	}
@@ -102,7 +106,10 @@ func TestServeAppUpload_StoresByHashAndDedupes(t *testing.T) {
 
 	// 同一份内容再传一次：路径相同、deduped=true、目录里仍只有一个文件。
 	w = httptest.NewRecorder()
-	ServeAppUpload(w, withProjectCookie(multipartUploadRequest(t, "/api/apps/_upload", "up", data, "again.png"), projectDir))
+	{
+		r := multipartUploadRequest(t, "/api/apps/_upload", "up", data, "again.png")
+		testRouter(r).ServeHTTP(w, r)
+	}
 	if w.Code != http.StatusOK {
 		t.Fatalf("second upload: %d (%s)", w.Code, w.Body.String())
 	}
@@ -116,7 +123,7 @@ func TestServeAppUpload_StoresByHashAndDedupes(t *testing.T) {
 	if second.Path != first.Path || !second.Deduped {
 		t.Fatalf("second upload = %+v, want same path and deduped=true", second)
 	}
-	entries, err := os.ReadDir(filepath.Join(projectDir, ".clawbench", "uploads"))
+	entries, err := os.ReadDir(filepath.Join(proj, ".clawbench", "uploads"))
 	if err != nil {
 		t.Fatalf("read uploads dir: %v", err)
 	}
@@ -128,11 +135,9 @@ func TestServeAppUpload_StoresByHashAndDedupes(t *testing.T) {
 // TestServeAppUpload_RejectsNonImage 确认按内容判断类型，文本冒充 .png 也不行。
 func TestServeAppUpload_RejectsNonImage(t *testing.T) {
 	uploadCapApp(t, `["file.upload"]`)
-	projectDir := t.TempDir()
-
 	w := httptest.NewRecorder()
-	ServeAppUpload(w, withProjectCookie(
-		multipartUploadRequest(t, "/api/apps/_upload", "up", []byte("not an image"), "evil.png"), projectDir))
+	r := multipartUploadTo(t, "/api/apps/_upload", "up", t.TempDir(), []byte("not an image"), "evil.png")
+	ServeAppUpload(w, r)
 	if w.Code != http.StatusBadRequest {
 		t.Fatalf("status %d, want 400 (%s)", w.Code, w.Body.String())
 	}
@@ -141,11 +146,9 @@ func TestServeAppUpload_RejectsNonImage(t *testing.T) {
 // TestServeAppUpload_RejectsOversized 确认单张 2MB 上限。
 func TestServeAppUpload_RejectsOversized(t *testing.T) {
 	uploadCapApp(t, `["file.upload"]`)
-	projectDir := t.TempDir()
-
 	w := httptest.NewRecorder()
-	ServeAppUpload(w, withProjectCookie(
-		multipartUploadRequest(t, "/api/apps/_upload", "up", make([]byte, appUploadMaxBytes+1), "big.png"), projectDir))
+	r := multipartUploadTo(t, "/api/apps/_upload", "up", t.TempDir(), make([]byte, appUploadMaxBytes+1), "big.png")
+	testRouter(r).ServeHTTP(w, r)
 	if w.Code != http.StatusRequestEntityTooLarge {
 		t.Fatalf("status %d, want 413 (%s)", w.Code, w.Body.String())
 	}
@@ -154,11 +157,8 @@ func TestServeAppUpload_RejectsOversized(t *testing.T) {
 // TestServeAppUpload_RequiresCapability 确认没声明 file.upload 就传不了。
 func TestServeAppUpload_RequiresCapability(t *testing.T) {
 	uploadCapApp(t, `["chat.inject"]`)
-	projectDir := t.TempDir()
-
 	w := httptest.NewRecorder()
-	ServeAppUpload(w, withProjectCookie(
-		multipartUploadRequest(t, "/api/apps/_upload", "up", testPNG(t), "a.png"), projectDir))
+	ServeAppUpload(w, multipartUploadRequest(t, "/api/apps/_upload", "up", testPNG(t), "a.png"))
 	if w.Code != http.StatusForbidden {
 		t.Fatalf("status %d, want 403 (%s)", w.Code, w.Body.String())
 	}
@@ -181,10 +181,12 @@ func TestServeAppUploadByID_PathRoute(t *testing.T) {
 // TestServeAppChatInject_WithFiles 确认上传后的路径能挂进待发送区。
 func TestServeAppChatInject_WithFiles(t *testing.T) {
 	uploadCapApp(t, `["file.upload","chat.inject"]`)
-	projectDir := t.TempDir()
 
 	w := httptest.NewRecorder()
-	ServeAppUpload(w, withProjectCookie(multipartUploadRequest(t, "/api/apps/_upload", "up", testPNG(t), "a.png"), projectDir))
+	{
+		r := multipartUploadRequest(t, "/api/apps/_upload", "up", testPNG(t), "a.png")
+		testRouter(r).ServeHTTP(w, r)
+	}
 	if w.Code != http.StatusOK {
 		t.Fatalf("upload: %d (%s)", w.Code, w.Body.String())
 	}
@@ -196,9 +198,13 @@ func TestServeAppChatInject_WithFiles(t *testing.T) {
 	}
 
 	// 只有图片、没有文字也要放行：应用可能只想"把这张图给你看"。
-	body := `{"appId":"up","payload":{"text":"","files":[{"path":"` + up.Path + `"}]}}`
+	body := `{"text":"","files":[{"path":"` + up.Path + `"}]}`
 	w = httptest.NewRecorder()
-	ServeAppChatInject(w, withProjectCookie(appPlatformReq(t, "/api/apps/_chat/inject", body), projectDir))
+	backendReq("up", "/api/apps/_chat/inject", body)
+	{
+		r := backendReq("up", "/api/apps/_chat/inject", body)
+		testRouter(r).ServeHTTP(w, r)
+	}
 	if w.Code != http.StatusOK {
 		t.Fatalf("inject: %d (%s)", w.Code, w.Body.String())
 	}
@@ -247,9 +253,13 @@ func TestServeAppChatInject_RejectsUnsafeFiles(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			body := `{"appId":"up","payload":{"text":"hi","files":[{"path":"` + tc.path + `"}]}}`
+			body := `{"text":"hi","files":[{"path":"` + tc.path + `"}]}`
 			w := httptest.NewRecorder()
-			ServeAppChatInject(w, withProjectCookie(appPlatformReq(t, "/api/apps/_chat/inject", body), projectDir))
+			backendReq("up", "/api/apps/_chat/inject", body)
+			{
+				r := backendReq("up", "/api/apps/_chat/inject", body)
+				testRouter(r).ServeHTTP(w, r)
+			}
 			if w.Code != tc.want {
 				t.Fatalf("status %d, want %d (%s)", w.Code, tc.want, w.Body.String())
 			}
@@ -260,15 +270,18 @@ func TestServeAppChatInject_RejectsUnsafeFiles(t *testing.T) {
 // TestServeAppChatInject_RejectsTooManyFiles 确认一次最多 4 张。
 func TestServeAppChatInject_RejectsTooManyFiles(t *testing.T) {
 	uploadCapApp(t, `["chat.inject"]`)
-	projectDir := t.TempDir()
 
 	files := make([]string, 0, appInjectMaxFiles+1)
 	for range appInjectMaxFiles + 1 {
 		files = append(files, `{"path":".clawbench/uploads/x.png"}`)
 	}
-	body := `{"appId":"up","payload":{"text":"hi","files":[` + strings.Join(files, ",") + `]}}`
+	body := `{"text":"hi","files":[` + strings.Join(files, ",") + `]}`
 	w := httptest.NewRecorder()
-	ServeAppChatInject(w, withProjectCookie(appPlatformReq(t, "/api/apps/_chat/inject", body), projectDir))
+	backendReq("up", "/api/apps/_chat/inject", body)
+	{
+		r := backendReq("up", "/api/apps/_chat/inject", body)
+		testRouter(r).ServeHTTP(w, r)
+	}
 	if w.Code != http.StatusBadRequest {
 		t.Fatalf("status %d, want 400 (%s)", w.Code, w.Body.String())
 	}
@@ -292,7 +305,7 @@ func TestServeAppInvokeChatInject_WithFiles(t *testing.T) {
 	r.Header.Set("Content-Type", "application/json")
 	withProjectCookie(r, projectDir)
 	w := httptest.NewRecorder()
-	ServeAppInvoke(w, r)
+	testRouter(r).ServeHTTP(w, r)
 	if w.Code != http.StatusOK {
 		t.Fatalf("status %d, want 200 (%s)", w.Code, w.Body.String())
 	}
@@ -313,7 +326,7 @@ func TestServeAppUpload_TokenRejectsMismatchedAppID(t *testing.T) {
 	r := multipartUploadRequest(t, "/api/apps/_upload", "app2", testPNG(t), "a.png")
 	r.Header.Set(appCapabilityHeader, appHost.Tokens.Issue("app1", "/tmp/proj"))
 	w := httptest.NewRecorder()
-	ServeAppUpload(w, r)
+	testRouter(r).ServeHTTP(w, r)
 	if w.Code != http.StatusForbidden {
 		t.Fatalf("status %d, want 403 (%s)", w.Code, w.Body.String())
 	}

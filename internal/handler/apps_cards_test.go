@@ -96,7 +96,12 @@ func TestServeInvokeCardReadValidatesPayload(t *testing.T) {
 				Value: url.QueryEscape("/project"),
 			})
 			rec := httptest.NewRecorder()
-			serveInvokeCardRead(rec, req, json.RawMessage(c.payload))
+			var body struct {
+				Card string `json:"card"`
+				ID   string `json:"id"`
+			}
+			_ = json.Unmarshal([]byte(c.payload), &body)
+			serveCardRead(&appCall{Response: rec, Request: req}, projectOf(req), body.Card, body.ID)
 			if rec.Code != c.want {
 				t.Fatalf("status = %d, want %d (body %s)", rec.Code, c.want, rec.Body.String())
 			}
@@ -108,8 +113,13 @@ func TestServeInvokeCardReadRequiresProject(t *testing.T) {
 	withCardRegistry(t)
 	req := httptest.NewRequest(http.MethodPost, "/api/apps/x/invoke", http.NoBody)
 	rec := httptest.NewRecorder()
-	serveInvokeCardRead(rec, req, json.RawMessage(`{"card":"scheduled-task","id":"1"}`))
+	var body struct {
+		Card string `json:"card"`
+		ID   string `json:"id"`
+	}
+	_ = json.Unmarshal([]byte(`{"card":"scheduled-task","id":"1"}`), &body)
+	serveCardRead(&appCall{Response: rec, Request: req}, "", body.Card, body.ID)
 	if rec.Code != http.StatusBadRequest {
-		t.Fatalf("status = %d, want 400", rec.Code)
+		t.Fatalf("status = %d, want 400 without a project", rec.Code)
 	}
 }

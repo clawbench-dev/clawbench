@@ -52,6 +52,7 @@ import { isDarkTheme } from '@/utils/themeMeta'
 import { cardSpecsEpoch, cardSpecsLoaded, getCardSpec, loadCardSpecs } from '@/utils/cardSpecs'
 import { invalidateCardDecisions } from '@/utils/cardDecisions'
 import { appDataScope, bumpDataRevision, useDataRefresh } from '@/composables/useDataRevision'
+import { cardHasCapability, createCardCapabilities } from '@/utils/cardCapabilities'
 import { loadCardModule, type CardContext, type CardModule } from '@/utils/cardModule'
 
 interface CardBlock {
@@ -121,6 +122,10 @@ function buildContext(): CardContext {
     theme: themeBase.value,
     locale: locale.value,
     uiScale: uiScale.value,
+    capabilities: createCardCapabilities(
+      { readCard, invoke: invokeApp },
+      (name) => cardHasCapability(getCardSpec(action.value)?.capabilities, name),
+    ),
     host: {
       readCard: readCard,
       open: (target) => {
@@ -194,6 +199,31 @@ async function readCard(): Promise<unknown> {
       capability: 'card.read',
       payload: { card: action.value, id: String(id) },
     }),
+  })
+  const text = await resp.text()
+  let body: unknown = text
+  try {
+    body = JSON.parse(text)
+  } catch {
+    // Non-JSON error bodies are reported as-is.
+  }
+  if (!resp.ok) {
+    const err = new Error(`HTTP ${resp.status}`) as Error & { status?: number; body?: unknown }
+    err.status = resp.status
+    err.body = body
+    throw err
+  }
+  return body
+}
+
+async function invokeApp(capability: string, payload?: unknown): Promise<unknown> {
+  const s = spec.value
+  if (!s) throw new Error('card app is not installed')
+  const resp = await fetch(`/api/apps/${encodeURIComponent(s.app)}/invoke`, {
+    method: 'POST',
+    credentials: 'same-origin',
+    headers: { 'Content-Type': 'application/json', 'X-Locale': locale.value },
+    body: JSON.stringify({ capability, payload: payload || {} }),
   })
   const text = await resp.text()
   let body: unknown = text

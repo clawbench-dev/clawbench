@@ -1,3 +1,5 @@
+import type { CardCapabilities } from './cardCapabilities'
+
 /**
  * Loads one card module by URL.
  *
@@ -24,6 +26,13 @@ export interface CardContext {
   theme: 'dark' | 'light'
   locale: string
   uiScale: number
+  /**
+   * Platform capabilities in one place, using the same names as the manifest
+   * (`ctx.capabilities.readFile(...)`). Only the ones the app declared work;
+   * the rest throw with the same wording the backend uses.
+   */
+  capabilities: CardCapabilities
+  /** Older, lower-level bridge. Kept for existing card modules. */
   host: {
     readCard: () => Promise<unknown>
     open: (target: { tab: string; id?: string | number }) => void

@@ -1,14 +1,12 @@
 package handler
 
 import (
-	"encoding/json"
 	"log/slog"
 	"net/http"
 	"strconv"
 	"strings"
 
 	"clawbench/internal/cardkit"
-	"clawbench/internal/middleware"
 	"clawbench/internal/service"
 )
 
@@ -35,40 +33,29 @@ func ServeAppCards(w http.ResponseWriter, r *http.Request) {
 //
 // 应用只能读"这张卡指向的记录"，而且必须是当前项目的记录：卡片内容是模型
 // 写的，模型可以写任意 id；没有这道校验，一张卡就能把别的项目的任务读出来。
-func serveInvokeCardRead(w http.ResponseWriter, r *http.Request, payload json.RawMessage) {
-	var p struct {
-		Card string `json:"card"`
-		ID   string `json:"id"`
-	}
-	if len(payload) > 0 {
-		if err := json.Unmarshal(payload, &p); err != nil {
-			writeLocalizedErrorf(w, r, http.StatusBadRequest, "InvalidJSON")
-			return
-		}
-	}
-	p.Card = strings.TrimSpace(p.Card)
-	p.ID = strings.TrimSpace(p.ID)
-	if p.Card == "" || p.ID == "" {
-		writeJSON(w, http.StatusBadRequest, map[string]string{strReqError: "card and id are required"})
-		return
-	}
-
-	projectPath := middleware.GetProjectFromCookie(r)
-	if projectPath == "" {
+func serveCardRead(c *appCall, projectPath, cardName, cardID string) {
+	w := c.Response
+	if strings.TrimSpace(projectPath) == "" {
 		writeJSON(w, http.StatusBadRequest, map[string]string{strReqError: errNoProjectSelected})
 		return
 	}
 
-	switch strings.ToLower(p.Card) {
+	card, id := strings.TrimSpace(cardName), strings.TrimSpace(cardID)
+	if card == "" || id == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{strReqError: "card and id are required"})
+		return
+	}
+
+	switch strings.ToLower(card) {
 	case "scheduled-task":
-		id, err := strconv.ParseInt(p.ID, 10, 64)
-		if err != nil || id <= 0 {
+		num, err := strconv.ParseInt(id, 10, 64)
+		if err != nil || num <= 0 {
 			writeJSON(w, http.StatusBadRequest, map[string]string{strReqError: "id must be a positive integer"})
 			return
 		}
-		task, err := service.GetTaskByID(id)
+		task, err := service.GetTaskByID(num)
 		if err != nil {
-			slog.Warn("card.read: task lookup failed", "id", id, "err", err.Error())
+			slog.Warn("card.read: task lookup failed", "id", num, "err", err.Error())
 			writeJSON(w, http.StatusNotFound, map[string]string{strReqError: errCardTaskNotFound})
 			return
 		}

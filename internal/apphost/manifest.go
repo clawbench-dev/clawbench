@@ -175,6 +175,14 @@ func (m *Manifest) Validate() error {
 		return fmt.Errorf("hidden requires a card declaration: a hidden app with no card is unreachable")
 	}
 
+	// 能力名必须出现在能力表里。写错一个字母时，应用会在第一次调用才 403；
+	// 这里在装的时候就报出来，并告诉它有哪些可选。
+	for _, name := range m.Capabilities {
+		if !IsKnownCapability(name) {
+			return fmt.Errorf("capabilities: %q is unknown (known: %s)", name, strings.Join(KnownCapabilities(), ", "))
+		}
+	}
+
 	if m.Card != nil {
 		if m.Kind != KindFrontend {
 			return fmt.Errorf("card requires kind %q: a card is a page, not a process", KindFrontend)
@@ -251,16 +259,17 @@ func (m *Manifest) CardSpec() (cardkit.Spec, bool) {
 		attrs = append(attrs, cardkit.Attr{Name: a.Name, Required: a.Required, Type: typ})
 	}
 	return cardkit.Spec{
-		Tag:         m.Card.Tag,
-		App:         m.ID,
-		Title:       m.Card.Title,
-		Fallback:    m.Card.Fallback,
-		Attributes:  attrs,
-		DataSource:  m.Card.DataSource,
-		Icon:        m.Card.Icon,
-		Entry:       m.Card.Entry,
-		Prompt:      m.Card.Prompt,
-		PromptScope: m.Card.PromptScope,
+		Tag:          m.Card.Tag,
+		App:          m.ID,
+		Title:        m.Card.Title,
+		Fallback:     m.Card.Fallback,
+		Attributes:   attrs,
+		DataSource:   m.Card.DataSource,
+		Icon:         m.Card.Icon,
+		Entry:        m.Card.Entry,
+		Prompt:       m.Card.Prompt,
+		PromptScope:  m.Card.PromptScope,
+		Capabilities: m.Capabilities,
 	}, true
 }
 

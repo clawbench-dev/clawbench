@@ -1,3 +1,4 @@
+// Code generated from sdk/js/client.js by scripts/sync-app-sdk.sh; DO NOT EDIT.
 /*
  * ClawBench App SDK — 应用页面这一侧。
  *

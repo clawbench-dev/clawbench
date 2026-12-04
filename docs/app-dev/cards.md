@@ -67,13 +67,25 @@ export function mount(el, ctx) {
 | `ctx.theme` | `light` 或 `dark` |
 | `ctx.locale` | 当前语言 |
 | `ctx.uiScale` | 界面缩放倍数 |
-| `ctx.host.readCard()` | 按 id 取卡片背后的数据 |
+| `ctx.capabilities` | 和页面、后端同一套能力名：`readFile` / `listFiles` / `ask` / `notify` / `readRecord` / `self`。只对清单里声明过的生效，没声明的调用会直接报错 |
+| `ctx.host.readCard()` | 按 id 取卡片数据 |
 | `ctx.host.open({ tab, id })` | 请求宿主打开页签 |
 | `ctx.host.act(verb, payload)` | 记录一次用户动作（目前是 `dismiss`） |
 | `ctx.host.dataChanged()` | 告诉平台"我改了应用的数据"，让左栏应用页等其它视图重新取数 |
 | `ctx.host.onDataChange(fn)` | 订阅"数据可能变了"（AI 完成一轮、左栏页面改过），在回调里重取 |
 | `ctx.host.onVisible(fn)` | 滚出/滚回屏幕时通知 |
 | `ctx.host.onTheme(fn)` | 主题变化时通知 |
+
+**新代码用 `ctx.capabilities`。** 它是同一份能力表的卡片侧封装，名字和清单、
+页面、后端一一对应；`ctx.host` 是更早期的底层桥，保留给已有模块。
+
+```js
+export async function mount(el, ctx) {
+  // 需要清单里有 file.read
+  const file = await ctx.capabilities.readFile('TODO.md')
+  el.textContent = file.content.slice(0, 200)
+}
+```
 
 主题和字号可以直接用主站的 CSS 变量（`var(--text-primary)`、`var(--border-color)` 等），不必自己再传一套。
 
@@ -86,7 +98,7 @@ export function mount(el, ctx) {
 ## 五、数据怎么来
 
 - 卡片自带全部数据：把字段写进 `attributes`，直接读 `ctx.data`，不需要 `dataSource`。这是最常用的方式。
-- 卡片只带 id：声明 `dataSource`，用 `ctx.host.readCard()` 取。目前内置的读取只有任务（`"task"`），平台按当前项目校验，拿不到别的项目的数据。
+- 卡片只带 id：声明 `dataSource`，用 `ctx.capabilities.readRecord()`（或 `ctx.host.readCard()`）取。目前内置的读取只有任务（`"task"`），平台按当前项目校验，拿不到别的项目的数据。
 
 ## 六、调试
 

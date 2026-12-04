@@ -180,11 +180,44 @@ func TestCapabilityPayloadsAreWrapped(t *testing.T) {
 			want: "0 * * * *",
 		},
 		{
-			name: "task delete",
-			call: func(c *Client) error { return c.DeleteTask(context.Background(), 7) },
-			path: "/api/apps/_task/delete",
+			name: "file read",
+			call: func(c *Client) error {
+				_, err := c.ReadFile(context.Background(), "a.md")
+				return err
+			},
+			path: "/api/apps/_read",
+			key:  "path",
+			want: "a.md",
+		},
+		{
+			name: "file list",
+			call: func(c *Client) error {
+				_, err := c.ListFiles(context.Background(), "")
+				return err
+			},
+			path: "/api/apps/_list",
+			key:  "path",
+			want: "",
+		},
+		{
+			name: "card read",
+			call: func(c *Client) error {
+				_, err := c.ReadCard(context.Background(), "scheduled-task", "7")
+				return err
+			},
+			path: "/api/apps/_cards",
 			key:  "id",
-			want: float64(7),
+			want: "7",
+		},
+		{
+			name: "self",
+			call: func(c *Client) error {
+				_, err := c.Self(context.Background())
+				return err
+			},
+			path: "/api/apps/_self",
+			key:  "self",
+			want: nil,
 		},
 	}
 
@@ -218,18 +251,6 @@ func TestRunScript_SendsMilliseconds(t *testing.T) {
 	wrapped := rec.body["payload"].(map[string]any)
 	if wrapped["timeoutMs"] != float64(1500) {
 		t.Fatalf("timeoutMs = %v", wrapped["timeoutMs"])
-	}
-}
-
-func TestListTasks_DecodesSubset(t *testing.T) {
-	rec := &recorder{reply: `{"tasks":[{"id":3,"name":"n","cronExpr":"0 * * * *","script":"s","appId":"demo","status":"active"}]}`}
-	srv := newPlatform(t, rec)
-	tasks, err := New(srv.URL, "tok", "").ListTasks(context.Background())
-	if err != nil {
-		t.Fatalf("ListTasks: %v", err)
-	}
-	if len(tasks) != 1 || tasks[0].ID != 3 || tasks[0].Cron != "0 * * * *" {
-		t.Fatalf("tasks %+v", tasks)
 	}
 }
 

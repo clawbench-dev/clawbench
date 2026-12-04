@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"clawbench/internal/apphost"
-	"clawbench/internal/middleware"
 	"clawbench/internal/service"
 	"clawbench/internal/store"
 )
@@ -39,45 +38,50 @@ const (
 )
 
 // ServeAppNotify 处理 POST /api/apps/_notify。
+//
+// 身份、能力声明与项目由 newBackendCall 统一确认（浏览器登录态请求不查能力，
+// 它可能是平台自己或用户在调），然后交给能力执行器。
 func ServeAppNotify(w http.ResponseWriter, r *http.Request) {
 	if !requireMethod(w, r, http.MethodPost) {
 		return
 	}
-	// 带后台应用凭令牌调用时必须声明 notify.write。浏览器（登录态）请求不查：
-	// 它可能是平台自己或用户在调，不是“某个应用在用能力”。
-	if id, _, ok := appTokenIdentity(r); ok {
-		if !requireAppCapability(w, id, apphost.CapabilityNotify) {
-			return
-		}
-	}
-
-	var req struct {
-		Title string `json:"title"`
-		Body  string `json:"body"`
-		// EventID 是去重键，由应用自己生成并保证同一个事件稳定复用。
-		// 留空则每次都是一条新记录——允许，但调用方要知道重发会产生多条。
-		EventID string `json:"eventId"`
-		// EventType 是细分类型（如 "deploy_ok"），界面据此显示图标或颜色。
-		EventType string `json:"eventType"`
-	}
-	if !decodeJSON(w, r, &req) {
+	req, ok := readAppPayload(w, r)
+	if !ok {
 		return
 	}
+	c, ok := newBackendCall(w, r, req.AppID, apphost.CapabilityNotify)
+	if !ok {
+		return
+	}
+	c.Payload = req.Payload
+	_ = executeCapability(c)
+}
 
+// appNotifyRequest 是通知能力的请求体。
+type appNotifyRequest struct {
+	Title string `json:"title"`
+	Body  string `json:"body"`
+	// EventID 是去重键，由应用自己生成并保证同一个事件稳定复用。
+	// 留空则每次都是一条新记录——允许，但调用方要知道重发会产生多条。
+	EventID string `json:"eventId"`
+	// EventType 是细分类型（如 "deploy_ok"），界面据此显示图标或颜色。
+	EventType string `json:"eventType"`
+}
+
+// storeAppNotification 校验并写入一条应用通知。
+func storeAppNotification(c *appCall, req appNotifyRequest) error {
 	req.Title = strings.TrimSpace(req.Title)
 	if req.Title == "" {
-		writeLocalizedErrorf(w, r, http.StatusBadRequest, "MissingTitle")
-		return
+		writeLocalizedErrorf(c.Response, c.Request, http.StatusBadRequest, "MissingTitle")
+		return nil
 	}
 	if len(req.Title) > appNotifyMaxTitle || len(req.Body) > appNotifyMaxBody {
-		writeLocalizedErrorf(w, r, http.StatusRequestEntityTooLarge, "FileTooLargeOrInvalid")
-		return
+		writeLocalizedErrorf(c.Response, c.Request, http.StatusRequestEntityTooLarge, "FileTooLargeOrInvalid")
+		return nil
 	}
 	if req.EventID == "" {
 		req.EventID = newAppEventID()
 	}
-
-	projectID := currentProjectID(r)
 
 	stored := service.StoreNotification(service.NotificationRecord{
 		EventID:   req.EventID,
@@ -85,25 +89,23 @@ func ServeAppNotify(w http.ResponseWriter, r *http.Request) {
 		EventType: req.EventType,
 		Title:     req.Title,
 		Body:      req.Body,
-		ProjectID: projectID,
+		ProjectID: projectIDOfPath(c.ProjectPath),
 	})
 
 	// 重复的 eventId 是幂等成功，但不是"又存了一条"：应用据此能区分"第一次"
 	// 与"重发"，而用户那边也不会收到第二条同样的提醒。
-	writeJSON(w, http.StatusOK, map[string]any{
+	writeJSON(c.Response, http.StatusOK, map[string]any{
 		"stored":    stored,
 		"duplicate": !stored,
 		"eventId":   req.EventID,
 	})
+	return nil
 }
 
-// currentProjectID 取当前请求所属项目的整数 id。
-//
-// 拿不到就是 0（全局哨兵），不是错误：应用可以在"没有打开任何项目"的时候
-// 也写一条通知，那样的记录属于全局，任何项目下都看得到。
-func currentProjectID(r *http.Request) int64 {
-	projectPath := middleware.GetProjectFromCookie(r)
-	if projectPath == "" {
+// projectIDOfPath 把一个项目路径换成项目整数 id；空路径或查不到时是 0
+// （全局哨兵）。
+func projectIDOfPath(projectPath string) int64 {
+	if strings.TrimSpace(projectPath) == "" {
 		return 0
 	}
 	id, err := store.ProjectIDForPath(projectPath)

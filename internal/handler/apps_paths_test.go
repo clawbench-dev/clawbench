@@ -5,7 +5,6 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"testing"
 
@@ -42,10 +41,9 @@ func TestServeAppPrefix_DispatchesEveryPlatformRoute(t *testing.T) {
 		{"/api/apps/_share", http.StatusBadRequest},
 		{"/api/apps/_script", http.StatusBadRequest},
 		{"/api/apps/_chat/inject", http.StatusBadRequest},
+		{"/api/apps/_read", http.StatusBadRequest},
 		{"/api/apps/_upload", http.StatusBadRequest},
-		{"/api/apps/_task/list", http.StatusBadRequest},
 		{"/api/apps/_task", http.StatusBadRequest},
-		{"/api/apps/_task/delete", http.StatusBadRequest},
 	}
 	for _, c := range cases {
 		w := httptest.NewRecorder()
@@ -69,6 +67,7 @@ func TestServeAppPrefix_DispatchesSuffixRoutes(t *testing.T) {
 		{http.MethodPost, "/api/apps/ghost/start", http.StatusNotFound},
 		{http.MethodPost, "/api/apps/ghost/stop", http.StatusOK},
 		{http.MethodGet, "/api/apps/ghost/status", http.StatusNotFound},
+		// 代发入口先认"应用是否存在"（身份决定能不能代发），应用不存在就是 404。
 		{http.MethodPost, "/api/apps/ghost/invoke", http.StatusNotFound},
 		{http.MethodPost, "/api/apps/ghost/_upload", http.StatusNotFound},
 		// 应用自己的嵌套 `_upload` 不是平台保留路径，仍走转发（这里应用不存在 → 404）。
@@ -205,11 +204,13 @@ func TestServeAppInvoke_ErrorPaths(t *testing.T) {
 	}{
 		{"wrong method", http.MethodGet, "/api/apps/lite/invoke", "", "", http.StatusMethodNotAllowed},
 		{"bad id", http.MethodPost, "/api/apps//invoke", `{}`, "", http.StatusBadRequest},
-		{"token identity", http.MethodPost, "/api/apps/lite/invoke", `{}`, "yes", http.StatusForbidden},
-		{"unknown app", http.MethodPost, "/api/apps/ghost/invoke", `{}`, "", http.StatusNotFound},
-		{"hosted app", http.MethodPost, "/api/apps/hosted/invoke", `{}`, "", http.StatusBadRequest},
+		// 令牌与清单声明先于"应用是否存在"检查：代发入口的身份由登录态决定，
+		// 应用后端拿令牌进来一律拒绝，不回答"这个应用在不在"。
+		{"token identity", http.MethodPost, "/api/apps/lite/invoke", `{"capability":"app.self"}`, "yes", http.StatusForbidden},
+		{"hosted app", http.MethodPost, "/api/apps/hosted/invoke", `{"capability":"app.self"}`, "", http.StatusBadRequest},
 		{"bad json", http.MethodPost, "/api/apps/lite/invoke", "not json", "", http.StatusBadRequest},
 		{"missing capability", http.MethodPost, "/api/apps/lite/invoke", `{}`, "", http.StatusBadRequest},
+		{"unknown app", http.MethodPost, "/api/apps/ghost/invoke", `{"capability":"app.self"}`, "", http.StatusNotFound},
 		{
 			"undeclared capability", http.MethodPost, "/api/apps/lite/invoke",
 			`{"capability":"file.read","payload":{}}`, "", http.StatusForbidden,
@@ -226,7 +227,7 @@ func TestServeAppInvoke_ErrorPaths(t *testing.T) {
 				r.Header.Set(appCapabilityHeader, appHost.Tokens.Issue("lite", "/tmp/proj"))
 			}
 			w := httptest.NewRecorder()
-			ServeAppInvoke(w, r)
+			testRouter(r).ServeHTTP(w, r)
 			if w.Code != c.want {
 				t.Fatalf("status %d, want %d: %s", w.Code, c.want, w.Body.String())
 			}
@@ -263,7 +264,7 @@ func TestServeAppInvoke_FileReadErrors(t *testing.T) {
 		strings.NewReader(`{"capability":"file.read","payload":{"path":"../etc/passwd"}}`))
 	withProjectCookie(r, t.TempDir())
 	w = httptest.NewRecorder()
-	ServeAppInvoke(w, r)
+	testRouter(r).ServeHTTP(w, r)
 	if w.Code != http.StatusForbidden {
 		t.Fatalf("status %d, want 403 for an escaping path: %s", w.Code, w.Body.String())
 	}
@@ -274,7 +275,7 @@ func TestServeAppInvoke_FileReadErrors(t *testing.T) {
 		strings.NewReader(`{"capability":"file.read","payload":{"path":"missing.txt"}}`))
 	withProjectCookie(r, projectDir)
 	w = httptest.NewRecorder()
-	ServeAppInvoke(w, r)
+	testRouter(r).ServeHTTP(w, r)
 	if w.Code != http.StatusNotFound {
 		t.Fatalf("status %d, want 404 for a missing file: %s", w.Code, w.Body.String())
 	}
@@ -284,7 +285,7 @@ func TestServeAppInvoke_FileReadErrors(t *testing.T) {
 		strings.NewReader(`{"capability":"file.read","payload":{}}`))
 	withProjectCookie(r, projectDir)
 	w = httptest.NewRecorder()
-	ServeAppInvoke(w, r)
+	testRouter(r).ServeHTTP(w, r)
 	if w.Code != http.StatusBadRequest {
 		t.Fatalf("status %d, want 400 for a missing path: %s", w.Code, w.Body.String())
 	}
@@ -297,7 +298,7 @@ func TestServeAppInvoke_FileReadErrors(t *testing.T) {
 		strings.NewReader(`{"capability":"file.read","payload":{"path":"a.txt"}}`))
 	withProjectCookie(r, projectDir)
 	w = httptest.NewRecorder()
-	ServeAppInvoke(w, r)
+	testRouter(r).ServeHTTP(w, r)
 	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "hello") {
 		t.Fatalf("status %d: %s", w.Code, w.Body.String())
 	}
@@ -326,6 +327,8 @@ func TestAppIDFromPath(t *testing.T) {
 // TestServeAppNotify_StoresAndDeduplicates 确认应用能往通知中心写一条，
 // 并且同一个 eventId 重发不会变成两条。
 func TestServeAppNotify_StoresAndDeduplicates(t *testing.T) {
+	setupAppHost(t)
+	putApp(t, appHost.Registry, "app1", `{"id":"app1","name":"A","kind":"hosted","command":["true"],"capabilities":["notify.write"]}`)
 	db, err := service.InitInMemoryDB()
 	if err != nil {
 		t.Fatalf("in-memory db: %v", err)
@@ -339,9 +342,8 @@ func TestServeAppNotify_StoresAndDeduplicates(t *testing.T) {
 		_ = db.Close()
 	})
 
-	body := `{"title":"deploy ok","body":"v1 shipped","eventId":"evt-1","eventType":"deploy_ok"}`
 	w := httptest.NewRecorder()
-	ServeAppNotify(w, httptest.NewRequest(http.MethodPost, "/api/apps/_notify", strings.NewReader(body)))
+	ServeAppNotify(w, backendReq("app1", "/api/apps/_notify", `{"title":"deploy ok","body":"v1 shipped","eventId":"evt-1","eventType":"deploy_ok"}`))
 	if w.Code != http.StatusOK {
 		t.Fatalf("status %d: %s", w.Code, w.Body.String())
 	}
@@ -350,35 +352,36 @@ func TestServeAppNotify_StoresAndDeduplicates(t *testing.T) {
 	}
 
 	w = httptest.NewRecorder()
-	ServeAppNotify(w, httptest.NewRequest(http.MethodPost, "/api/apps/_notify", strings.NewReader(body)))
+	ServeAppNotify(w, backendReq("app1", "/api/apps/_notify", `{"title":"deploy ok","body":"v1 shipped","eventId":"evt-1","eventType":"deploy_ok"}`))
 	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"duplicate":true`) {
 		t.Fatalf("second write should be a duplicate: %d %s", w.Code, w.Body.String())
 	}
 }
 
 func TestServeAppNotify_Validation(t *testing.T) {
+	setupAppHost(t)
+	putApp(t, appHost.Registry, "app1", `{"id":"app1","name":"A","kind":"hosted","command":["true"],"capabilities":["notify.write"]}`)
 	w := httptest.NewRecorder()
-	ServeAppNotify(w, httptest.NewRequest(http.MethodGet, "/api/apps/_notify", http.NoBody))
+	testRouter(httptest.NewRequest(http.MethodGet, "/api/apps/_notify", http.NoBody)).ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/apps/_notify", http.NoBody))
 	if w.Code != http.StatusMethodNotAllowed {
 		t.Fatalf("status %d, want 405", w.Code)
 	}
 
 	w = httptest.NewRecorder()
-	ServeAppNotify(w, httptest.NewRequest(http.MethodPost, "/api/apps/_notify", strings.NewReader("not json")))
+	testRouter(httptest.NewRequest(http.MethodPost, "/api/apps/_notify", strings.NewReader("not json"))).ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/api/apps/_notify", strings.NewReader("not json")))
 	if w.Code != http.StatusBadRequest {
 		t.Fatalf("status %d, want 400", w.Code)
 	}
 
 	w = httptest.NewRecorder()
-	ServeAppNotify(w, httptest.NewRequest(http.MethodPost, "/api/apps/_notify", strings.NewReader(`{"title":"  "}`)))
+	testRouter(backendReq("app1", "/api/apps/_notify", `{"title":"  "}`)).ServeHTTP(w, backendReq("app1", "/api/apps/_notify", `{"title":"  "}`))
 	if w.Code != http.StatusBadRequest {
 		t.Fatalf("status %d, want 400 for an empty title", w.Code)
 	}
 
 	long := strings.Repeat("x", appNotifyMaxTitle+1)
 	w = httptest.NewRecorder()
-	ServeAppNotify(w, httptest.NewRequest(http.MethodPost, "/api/apps/_notify",
-		strings.NewReader(`{"title":"`+long+`"}`)))
+	ServeAppNotify(w, backendReq("app1", "/api/apps/_notify", `{"title":"`+long+`"}`))
 	if w.Code != http.StatusRequestEntityTooLarge {
 		t.Fatalf("status %d, want 413 for an oversized title", w.Code)
 	}
@@ -394,10 +397,13 @@ func TestNewAppEventID(t *testing.T) {
 	}
 }
 
-func TestCurrentProjectID_NoCookieIsGlobal(t *testing.T) {
+func TestProjectIDOfPath_NoProjectIsGlobal(t *testing.T) {
+	if got := projectIDOfPath(""); got != 0 {
+		t.Fatalf("projectIDOfPath = %d, want 0 without a project", got)
+	}
 	r := httptest.NewRequest(http.MethodPost, "/", http.NoBody)
-	if got := currentProjectID(r); got != 0 {
-		t.Fatalf("currentProjectID = %d, want 0 without a project cookie", got)
+	if got := projectIDOfPath(projectOf(r)); got != 0 {
+		t.Fatalf("projectIDOfPath = %d, want 0 without a project cookie", got)
 	}
 }
 
@@ -430,7 +436,7 @@ func TestServeAppTaskCreate_Success(t *testing.T) {
 	withProjectCookie(r, projectDir)
 
 	w := httptest.NewRecorder()
-	ServeAppTaskCreate(w, r)
+	testRouter(r).ServeHTTP(w, r)
 	if w.Code != http.StatusOK {
 		t.Fatalf("status %d: %s", w.Code, w.Body.String())
 	}
@@ -483,89 +489,14 @@ func TestServeAppTaskCreate_RejectsBadPayload(t *testing.T) {
 	r := httptest.NewRequest(http.MethodPost, "/api/apps/_task",
 		strings.NewReader(`{"appId":"app1","payload":"not-an-object"}`))
 	r.Header.Set("Content-Type", "application/json")
+	r.Header.Set(appCapabilityHeader, issueTestToken("app1", "/tmp"))
 	w := httptest.NewRecorder()
-	ServeAppTaskCreate(w, r)
+	testRouter(r).ServeHTTP(w, r)
 	if w.Code != http.StatusBadRequest {
 		t.Fatalf("status %d, want 400 for a malformed payload", w.Code)
 	}
 }
 
-// TestServeAppTaskDelete_DeletesOwnTask 确认只删得掉自己的任务。
-func TestServeAppTaskDelete_DeletesOwnTask(t *testing.T) {
-	_, reg := setupAppHost(t)
-	putTaskApp(t, reg, "app-a", true)
-	putTaskApp(t, reg, "app-b", true)
-
-	db, err := service.InitInMemoryDB()
-	if err != nil {
-		t.Fatalf("in-memory db: %v", err)
-	}
-	cleanup := store.SetDBForTest(db, db)
-	t.Cleanup(func() {
-		cleanup()
-		_ = db.Close()
-	})
-
-	res, err := db.Exec(
-		`INSERT INTO scheduled_tasks (project_id, name, cron_expr, agent_id, prompt, app_id, status, repeat_mode, created_at, updated_at)
-		 VALUES (1, 'a-task', '0 * * * *', '', '', 'app-a', 'active', 'unlimited', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`,
-	)
-	if err != nil {
-		t.Fatalf("seed: %v", err)
-	}
-	id, _ := res.LastInsertId()
-
-	sched := service.NewScheduler()
-	prev := service.GlobalScheduler
-	service.GlobalScheduler = sched
-	t.Cleanup(func() {
-		sched.Stop()
-		service.GlobalScheduler = prev
-	})
-
-	// 别人删不掉。
-	w := httptest.NewRecorder()
-	ServeAppTaskDelete(w, taskReq(http.MethodPost, "/api/apps/_task/delete", "app-b",
-		`{"id":`+strconv.FormatInt(id, 10)+`}`))
-	if w.Code != http.StatusNotFound {
-		t.Fatalf("status %d, want 404 when another app deletes it: %s", w.Code, w.Body.String())
-	}
-
-	// 自己删得掉。
-	w = httptest.NewRecorder()
-	ServeAppTaskDelete(w, taskReq(http.MethodPost, "/api/apps/_task/delete", "app-a",
-		`{"id":`+strconv.FormatInt(id, 10)+`}`))
-	if w.Code != http.StatusOK {
-		t.Fatalf("status %d: %s", w.Code, w.Body.String())
-	}
-}
-
-func TestServeAppTaskDelete_RejectsBadPayload(t *testing.T) {
-	_, reg := setupAppHost(t)
-	putTaskApp(t, reg, "app1", true)
-
-	r := httptest.NewRequest(http.MethodPost, "/api/apps/_task/delete",
-		strings.NewReader(`{"appId":"app1","payload":"nope"}`))
-	r.Header.Set("Content-Type", "application/json")
-	w := httptest.NewRecorder()
-	ServeAppTaskDelete(w, r)
-	if w.Code != http.StatusBadRequest {
-		t.Fatalf("status %d, want 400", w.Code)
-	}
-}
-
-func TestServeAppTaskList_RejectsNonPost(t *testing.T) {
-	_, reg := setupAppHost(t)
-	putTaskApp(t, reg, "app1", true)
-
-	w := httptest.NewRecorder()
-	ServeAppTaskList(w, taskReq(http.MethodGet, "/api/apps/_task/list", "app1", `{}`))
-	if w.Code != http.StatusMethodNotAllowed {
-		t.Fatalf("status %d, want 405", w.Code)
-	}
-}
-
-// TestServeAppInvoke_NotifyAndChatInject 覆盖两条会真正写数据的代发路径。
 func TestServeAppInvoke_NotifyAndChatInject(t *testing.T) {
 	_, reg := setupAppHost(t)
 	frontendApp(t, reg, `["notify.write","chat.inject"]`)
@@ -589,7 +520,7 @@ func TestServeAppInvoke_NotifyAndChatInject(t *testing.T) {
 		strings.NewReader(`{"capability":"notify.write","payload":{"title":"t","body":"b","eventId":"e-1"}}`))
 	withProjectCookie(r, projectDir)
 	w := httptest.NewRecorder()
-	ServeAppInvoke(w, r)
+	testRouter(r).ServeHTTP(w, r)
 	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"stored":true`) {
 		t.Fatalf("notify: %d %s", w.Code, w.Body.String())
 	}

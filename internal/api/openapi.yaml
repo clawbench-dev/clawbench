@@ -206,6 +206,85 @@ paths:
         "404":
           description: 会话不属于当前项目
 
+  /api/apps/_self:
+    post:
+      tags: [Apps]
+      summary: 应用后端问"我是谁"
+      description: 返回应用 id、形态、当前项目、已声明能力与私有目录（纯前端为 null）。需应用令牌。
+      operationId: appsSelf
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                appId:
+                  type: string
+      responses:
+        "200":
+          description: appId、appName、kind、projectPath、capabilities、workspace
+        "403":
+          $ref: "#/components/responses/Error"
+
+  /api/apps/_list:
+    post:
+      tags: [Apps]
+      summary: 列项目里的一层目录
+      description: 带后台应用凭令牌调用；默认最多 500 条，truncated 表示后面还有。
+      operationId: appsList
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                appId:
+                  type: string
+                payload:
+                  type: object
+                  properties:
+                    path:
+                      type: string
+                    limit:
+                      type: integer
+      responses:
+        "200":
+          description: path、parent、items、total、truncated
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+
+  /api/apps/_read:
+    post:
+      tags: [Apps]
+      summary: 读项目里的一个文件
+      description: 带后台应用凭令牌调用；路径限制在当前项目内（含软链接），最多返回 256KB。
+      operationId: appsRead
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                appId:
+                  type: string
+                payload:
+                  type: object
+                  properties:
+                    path:
+                      type: string
+      responses:
+        "200":
+          description: path、content 与 truncated
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+
   /api/apps/_share:
     post:
       tags: [Apps]
@@ -395,65 +474,6 @@ paths:
         "400":
           $ref: "#/components/responses/Error"
         "403":
-          $ref: "#/components/responses/Error"
-
-  /api/apps/_task/list:
-    post:
-      tags: [Apps]
-      summary: 列出应用自己注册的定时任务
-      operationId: appsTaskList
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required: [appId]
-              properties:
-                appId:
-                  type: string
-                  description: 应用 id。带令牌调用时可省略，身份以令牌为准。
-      responses:
-        "200":
-          description: 任务列表
-        "400":
-          $ref: "#/components/responses/Error"
-        "403":
-          description: 清单里没有声明 task.write
-
-  /api/apps/_task/delete:
-    post:
-      tags: [Apps]
-      summary: 删除应用自己注册的定时任务
-      description: 只能删自己的；别人的任务一律按不存在处理。
-      operationId: appsTaskDelete
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required: [appId, payload]
-              properties:
-                appId:
-                  type: string
-                  description: 应用 id。带令牌调用时可省略，身份以令牌为准。
-                payload:
-                  type: object
-                  required: [id]
-                  properties:
-                    id:
-                      type: integer
-                      format: int64
-                      description: 任务 id。
-      responses:
-        "200":
-          description: 已删除
-        "400":
-          $ref: "#/components/responses/Error"
-        "403":
-          description: 清单里没有声明 task.write
-        "404":
           $ref: "#/components/responses/Error"
 
   /api/apps/_ask:

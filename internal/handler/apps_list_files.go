@@ -27,6 +27,9 @@ const (
 //
 // 与文件管理器的 /api/dir 共用 buildDirEntries：条目类型、gitignore 标记、
 // 符号链接分类都保持一致，页面将来可以直接复用文件管理器的渲染逻辑。
+//
+// 两条入口（代发与带后台令牌）都经能力执行器调 serveProjectFileList 这一份
+// 实现（见 apps_cap_exec.go）。
 func serveInvokeFileList(w http.ResponseWriter, r *http.Request, payload json.RawMessage) {
 	var p struct {
 		Path  string `json:"path"`
@@ -38,19 +41,23 @@ func serveInvokeFileList(w http.ResponseWriter, r *http.Request, payload json.Ra
 			return
 		}
 	}
-
 	projectPath := middleware.GetProjectFromCookie(r)
 	if projectPath == "" {
 		writeJSON(w, http.StatusBadRequest, map[string]string{strReqError: "no project selected"})
 		return
 	}
+	serveProjectFileList(w, projectPath, p.Path, p.Limit)
+}
+
+// serveProjectFileList 列 projectPath 下的一层目录，写成 JSON 响应。
+func serveProjectFileList(w http.ResponseWriter, projectPath, dirPath string, limit int) {
 	baseAbs, err := filepath.Abs(projectPath)
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{strReqError: "cannot resolve project path"})
 		return
 	}
 
-	abs, ok := safeProjectPath(baseAbs, p.Path)
+	abs, ok := safeProjectPath(baseAbs, dirPath)
 	if !ok {
 		writeJSON(w, http.StatusForbidden, map[string]string{strReqError: "path escapes the project"})
 		return
@@ -72,7 +79,6 @@ func serveInvokeFileList(w http.ResponseWriter, r *http.Request, payload json.Ra
 		items = []DirEntry{}
 	}
 
-	limit := p.Limit
 	if limit <= 0 {
 		limit = appFileListDefaultLimit
 	}

@@ -3,9 +3,9 @@ package handler
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
-	"strings"
 	"time"
 
 	"clawbench/internal/apphost"
@@ -40,59 +40,37 @@ const (
 )
 
 // ServeAppAsk 处理 POST /api/apps/_ask：一句话进，一段话出。
+//
+// 身份、能力声明与项目由 newBackendCall 统一确认；执行见 execAIAsk。
 func ServeAppAsk(w http.ResponseWriter, r *http.Request) {
 	if !requireMethod(w, r, http.MethodPost) {
 		return
 	}
+	tokenID, _, hasToken := appTokenIdentity(r)
+	req, ok := readAppPayload(w, r)
+	if !ok {
+		return
+	}
+	if hasToken && req.AppID == "" {
+		req.AppID = tokenID
+	}
 
-	var req struct {
+	var body struct {
 		Prompt string `json:"prompt"`
 		Stream bool   `json:"stream"`
 	}
-	if !decodeJSON(w, r, &req) {
-		return
-	}
-
-	req.Prompt = strings.TrimSpace(req.Prompt)
-	if req.Prompt == "" {
-		writeLocalizedErrorf(w, r, http.StatusBadRequest, "MissingPrompt")
-		return
-	}
-	if len(req.Prompt) > appAskMaxPrompt {
-		writeLocalizedErrorf(w, r, http.StatusRequestEntityTooLarge, "FileTooLargeOrInvalid")
-		return
-	}
-
-	// 带后台应用凭令牌调用时必须声明 ai.ask。浏览器（登录态）请求不查：
-	// 它可能是平台自己或用户在调，不是“某个应用在用能力”。
-	if id, _, ok := appTokenIdentity(r); ok {
-		if !requireAppCapability(w, id, apphost.CapabilityAIAsk) {
+	if len(req.Payload) > 0 {
+		if err := json.Unmarshal(req.Payload, &body); err != nil {
+			writeLocalizedErrorf(w, r, http.StatusBadRequest, "InvalidJSON")
 			return
 		}
 	}
-
-	if req.Stream {
-		serveAskStream(w, r, req.Prompt)
+	c, ok := newBackendCall(w, r, req.AppID, apphost.CapabilityAIAsk)
+	if !ok {
 		return
 	}
-
-	ctx, cancel := context.WithTimeout(r.Context(), appAskTimeout)
-	defer cancel()
-
-	text, err := askOnce(ctx, req.Prompt)
-	if err != nil {
-		// 与纯前端代发（/invoke 的 ai.ask）共用同一套错误映射：同一件事在两处
-		// 必须给同一个状态码，否则界面上一个说"去设置里选模型"、一个说"服务器
-		// 错误"，用户无从判断该改配置还是重试。
-		writeAskError(w, r, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{
-		liveNoteTextKey: text,
-		// 显式告诉调用方这次调用没有产生会话记录。应用界面上应该把这句话显示
-		// 出来，否则用户会以为自己的对话历史被污染了。
-		"sessionCreated": false,
-	})
+	c.Payload = req.Payload
+	_ = executeCapability(c)
 }
 
 // writeAskError 把一次问答的失败翻成对调用方有意义的状态码。
