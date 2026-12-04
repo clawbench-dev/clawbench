@@ -218,6 +218,27 @@ func (fw *FileWatcher) WatchedDir(clientID string) string {
 	return ""
 }
 
+// NotifyDirChange answers a client's check-in: it publishes a dir_change for
+// the directory that client is browsing.
+//
+// The event travels the SAME push channel as changes from the filesystem, so
+// there is one write path and the answer cannot overtake an event that was
+// already queued. A full channel drops it — the next real event refreshes the
+// listing anyway, and blocking here would stall the caller on a slow reader.
+func (fw *FileWatcher) NotifyDirChange(clientID string) {
+	fw.mu.Lock()
+	defer fw.mu.Unlock()
+
+	client, ok := fw.clients[clientID]
+	if !ok {
+		return
+	}
+	select {
+	case client.pushCh <- WatchEvent{Type: "dir_change", Path: client.dirPath}:
+	default:
+	}
+}
+
 // ReconcileDir reports whether the listing the client currently shows differs
 // from the directory's actual contents, i.e. whether that listing is stale.
 //

@@ -387,10 +387,10 @@ func readWatchWSMessages(
 			if !fw.ReconcileDir(clientID, msg.Sig) {
 				continue // in sync, unreadable, or nothing to compare
 			}
-			if err := writeWatchWSJSON(conn, writeMu, service.WatchEvent{Type: "dir_change", Path: watched}); err != nil {
-				slog.Debug("file watch ws: rescan answer write failed", slog.String("clientId", clientID), slog.String("error", err.Error()))
-				return
-			}
+			// Publish through the watch's own channel: the answer then takes the
+			// same path as a real event, so it cannot overtake one already queued
+			// and there is only one place that writes to the socket.
+			fw.NotifyDirChange(clientID)
 		default:
 			slog.Warn("file watch ws: unknown client message type", slog.String("clientId", clientID), slog.String("type", msg.Type))
 		}

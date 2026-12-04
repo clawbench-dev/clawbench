@@ -1627,6 +1627,56 @@ func TestRepairWatches_KeepsReferenceForMissingDir(t *testing.T) {
 	assert.True(t, watched, "the reference kept by the failed repair is what makes this work")
 }
 
+// ---------- NotifyDirChange ----------
+
+func TestNotifyDirChange_PublishesOnThePushChannel(t *testing.T) {
+	fw := setupFileWatcher(t)
+	dir := t.TempDir()
+	ch := fw.RegisterClient("c1")
+	fw.UpdateWatch("c1", dir, "")
+
+	// The answer to a check-in travels the same channel as real filesystem
+	// events, so it cannot arrive ahead of one that was already queued.
+	fw.NotifyDirChange("c1")
+
+	select {
+	case ev := <-ch:
+		assert.Equal(t, "dir_change", ev.Type)
+		assert.Equal(t, dir, ev.Path)
+	case <-time.After(time.Second):
+		t.Fatal("no event was published")
+	}
+}
+
+func TestNotifyDirChange_UnknownClientIsANoOp(t *testing.T) {
+	fw := setupFileWatcher(t)
+	assert.NotPanics(t, func() { fw.NotifyDirChange("nobody") })
+}
+
+func TestNotifyDirChange_FullChannelDropsInsteadOfBlocking(t *testing.T) {
+	fw := setupFileWatcher(t)
+	dir := t.TempDir()
+	ch := fw.RegisterClient("c1")
+	fw.UpdateWatch("c1", dir, "")
+
+	// Fill the buffer, then notify: it must return rather than block the
+	// watcher's caller, and must not disturb what is already queued.
+	for range cap(ch) {
+		fw.NotifyDirChange("c1")
+	}
+	done := make(chan struct{})
+	go func() {
+		fw.NotifyDirChange("c1")
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("NotifyDirChange blocked on a full channel")
+	}
+	assert.Len(t, ch, cap(ch))
+}
+
 // ---------- DirSignature / WatchedDir / ReconcileDir ----------
 //
 // The listing is refreshed today only by a filesystem notification, which is
