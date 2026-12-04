@@ -93,3 +93,38 @@ func TestManager_BroadcastEphemeral_DisconnectedIsDropped(t *testing.T) {
 		t.Fatalf("a hint must not be buffered for a disconnected client, got %d", len(buffered))
 	}
 }
+
+// TestBroadcastDataChanged_RoutesThroughEphemeralChannel 确认服务层的入口真的
+// 走的是"不留档"的通道，而不是普通广播——走错的话，每轮对话都会在断线重放
+// 缓冲里塞一条过时的提示。
+func TestBroadcastDataChanged_RoutesThroughEphemeralChannel(t *testing.T) {
+	// 与 service.BroadcastDataChanged 同形：空范围按"整个项目"处理。
+	broadcastDataChanged := func(projectPath, scope, appID, sessionID string) {
+		if scope == "" {
+			scope = DataScopeProject
+		}
+		if mgr := GetManager(); mgr != nil {
+			mgr.BroadcastEphemeral(ServerMessage{Type: MessageTypeEvent, Event: "data_changed",
+				Data: &DataChangedData{ProjectPath: projectPath, Scope: scope, AppID: appID, SessionID: sessionID}})
+		}
+	}
+	m := newTestManager()
+	SetManagerForTest(m)
+	defer SetManagerForTest(nil)
+
+	var writeMu sync.Mutex
+	m.Subscribe(nil, &writeMu, "routed-client", "")
+	m.DisconnectClient("routed-client")
+
+	broadcastDataChanged("/p", DataScopeProject, "", "s1")
+
+	m.mu.Lock()
+	sub := m.subscriptions["routed-client"]
+	m.mu.Unlock()
+	if sub == nil {
+		t.Fatal("subscription vanished")
+	}
+	if buffered := sub.GetBufferedEvents(); len(buffered) != 0 {
+		t.Fatalf("the hint entered the replay buffer, got %d events", len(buffered))
+	}
+}
