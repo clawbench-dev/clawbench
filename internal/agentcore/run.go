@@ -1136,7 +1136,9 @@ func (r *runner) compactOnce(ctx context.Context, system string) bool {
 	historySnapshot := r.historyPrefix()
 
 	before := compaction.ConversationTokens(system, r.messages)
-	split := compaction.SplitPoint(r.messages, compaction.KeepBudget(r.spec.ContextWindow))
+	split := compaction.SplitPointWithWindow(r.messages,
+		compaction.KeepBudget(r.spec.ContextWindow),
+		before-r.spec.ContextWindow)
 	var (
 		older  []llm.Message
 		recent []llm.Message
@@ -1144,6 +1146,10 @@ func (r *runner) compactOnce(ctx context.Context, system string) bool {
 	)
 	if split > 0 {
 		older, recent = r.messages[:split], r.messages[split:]
+		// A split on a tool result is the single-turn path: only tool bodies
+		// were folded, so the summary does NOT stand for the replayed history
+		// and must not claim a boundary inside it (see historyBoundary).
+		folded = compaction.IsToolResultOnly(r.messages[split])
 	} else {
 		// No old exchange to fold: this single turn overflowed on its own. Cut
 		// inside it by folding the earlier TOOL RESULTS, keeping the calls that
@@ -1272,11 +1278,12 @@ func (r *runner) historyBoundary(history []llm.Message, toolResultsOnly bool) (i
 	}
 	// Every replayed turn is still in the conversation.
 	if toolResultsOnly {
-		// The fold landed on this turn's own tool output, which it replaced with
-		// notes; nothing of the stored history was touched. Reporting an ID here
-		// told the next turn to skip messages that are still there — the defect
-		// this boundary exists to prevent — so it is index-only.
-		return len(history) - 1, 0
+		// A fold inside one stored turn cannot be expressed as a turn boundary:
+		// every message of that turn carries the SAME id, so claiming coverage
+		// would skip the results this fold deliberately KEPT. Report no boundary
+		// at all — the next turn replays and compacts again, which costs one
+		// summary call but never drops content.
+		return -1, 0
 	}
 	// The whole history was folded into the summary.
 	return len(history) - 1, r.historyIDAt(len(history) - 1)

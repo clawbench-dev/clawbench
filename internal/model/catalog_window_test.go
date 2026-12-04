@@ -96,3 +96,25 @@ func TestAgentEffectiveModeID(t *testing.T) {
 	acp.PreferredMode = "yolo"
 	require.Equal(t, "yolo", acp.EffectiveModeID())
 }
+
+// TestModelTokenWindow_ResolvesPickerIds pins why compaction ran at all on a
+// model picked through the picker: such an id carries a "p<id>:" scope that the
+// catalog does not know, so a raw lookup answers "unknown" — and an unknown
+// window turns compaction OFF.
+func TestModelTokenWindow_ResolvesPickerIds(t *testing.T) {
+	withCatalogSnapshot(t, []CatalogProvider{
+		{ID: "cat-provider", Models: []CatalogModel{{ID: "scoped-model", Context: 1000000}}},
+	})
+
+	scoped := ProviderScopedModelID(6, "scoped-model")
+	require.Equal(t, "p6:scoped-model", scoped)
+	require.Zero(t, ModelContextWindow(scoped),
+		"the raw lookup is what used to be called, and it cannot see the scope")
+	require.Equal(t, 1000000, ModelTokenWindow(scoped),
+		"the scoped id must resolve to the model's own window")
+
+	require.Equal(t, 1000000, ModelTokenWindow("scoped-model"))
+	require.Equal(t, 1000000, ModelTokenWindow("cat-provider/scoped-model"))
+	require.Zero(t, ModelTokenWindow("p6:never-heard-of"))
+	require.Zero(t, ModelTokenWindow(""))
+}

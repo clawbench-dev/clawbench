@@ -536,3 +536,81 @@ func TestToolResultSplitPoint_KeptTailKeepsCallsAndResultsTogether(t *testing.T)
 		}
 	}
 }
+
+// TestToolResultCutToWindow_CutsOnlyWhenItGainsRoom pins the single-turn rule
+// a forked session exposed: its history was ONE assistant turn of 2400 tool
+// rounds, so there was no exchange boundary to split at, and compaction folded
+// nothing on every turn.
+//
+// The cut keeps as many of the NEWEST results as fit and folds the rest — but
+// only when folding actually removes as much as the conversation is over. A cut
+// that removes less is a summary call per round that lands back at the same
+// size.
+func TestToolResultCutToWindow_CutsOnlyWhenItGainsRoom(t *testing.T) {
+	turnWithRounds := func(rounds int, size int) []llm.Message {
+		msgs := []llm.Message{userMsg("carry on")}
+		for i := range rounds {
+			id := string(rune('a' + i))
+			msgs = append(msgs,
+				llm.Message{Role: llm.RoleAssistant, Parts: []llm.Part{
+					{ToolCall: &llm.ToolCall{ID: id, Name: "read", Arguments: `{"path":"f"}`}},
+				}},
+				llm.Message{Role: llm.RoleTool, Parts: []llm.Part{
+					{ToolResult: &llm.ToolResult{CallID: id, Parts: []llm.Part{{Text: strings.Repeat("x", size)}}}},
+				}},
+			)
+		}
+		return msgs
+	}
+
+	// 8 rounds of ~2.5k tokens each (10k runes of ASCII): over by more than the
+	// newest rounds cost, so the fold gains real room.
+	msgs := turnWithRounds(8, 10000)
+	cut := ToolResultCutToWindow(msgs, 2000, 5000)
+	if cut <= 0 {
+		t.Fatal("a single turn of many large rounds must be foldable")
+	}
+	// The engine reaches this rule through SplitPoint itself: one exchange, no
+	// boundary, and the fallback is what makes the turn shrinkable at all.
+	excess := ConversationTokens("", msgs) - 20000
+	if viaSplit := SplitPointWithWindow(msgs, 2000, excess); viaSplit != cut {
+		t.Fatalf("SplitPointWithWindow must route a single exchange here, got %d want %d", viaSplit, cut)
+	}
+	if !isToolResultOnly(msgs[cut]) {
+		t.Fatalf("the cut must land on a tool result, got role %q", msgs[cut].Role)
+	}
+	// The newest result must survive: it is what the model is reading now.
+	if after := FoldToolResults(msgs, cut); !messageHasTheText(after[len(after)-1], strings.Repeat("x", 10000)) ||
+		messageHasTheText(after[len(after)-1], foldNoteText) || len(after) != len(msgs) {
+		t.Fatal("folding must keep every call paired and the newest result verbatim")
+	}
+
+	// One small round over a huge excess is not worth a summary call.
+	if got := ToolResultCutToWindow(turnWithRounds(6, 100), 2000, 200000); got != 0 {
+		t.Fatalf("a cut that removes less than the excess must not happen, got %d", got)
+	}
+	// No tool results at all is a no-op, not a panic.
+	if got := ToolResultCutToWindow([]llm.Message{userMsg("q"), assistantMsg("a")}, 10, 100); got != 0 {
+		t.Fatalf("nothing to fold must yield 0, got %d", got)
+	}
+}
+
+// foldNoteText is the marker FoldToolResults writes in place of a folded body.
+const foldNoteText = "[tool output omitted to fit the context window; it was folded into the summary above]"
+
+// messageHasTheText reports whether m carries the given text part.
+func messageHasTheText(m llm.Message, text string) bool {
+	for _, p := range m.Parts {
+		if p.Text == text {
+			return true
+		}
+		if p.ToolResult != nil {
+			for _, rp := range p.ToolResult.Parts {
+				if rp.Text == text {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}

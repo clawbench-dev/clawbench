@@ -279,9 +279,23 @@ func ShouldCompact(system string, messages []llm.Message, windowTokens int) bool
 // from the assistant turn that asked for it. Cutting between a tool call and its
 // result produces a conversation the API rejects outright.
 //
-// A return of 0 means "nothing to compact" (everything fits the keep budget, or
-// there is only one exchange).
+// A return of 0 means "nothing to compact" (everything fits the keep budget).
+//
+// A single oversized turn has no exchange boundary, so it is cut inside itself
+// by ToolResultCutToWindow; such a split lands on a TOOL-RESULT message, which
+// callers use to tell the two cases apart (see IsToolResultOnly).
 func SplitPoint(messages []llm.Message, keepBudgetTokens int) int {
+	return SplitPointWithWindow(messages, keepBudgetTokens, keepBudgetTokens)
+}
+
+// SplitPointWithWindow is SplitPoint with the single-turn rule spelled out:
+// when there is no older exchange, the turn is cut by ToolResultCutToWindow,
+// which only cuts when folding gains at least excessTokens.
+//
+// excessTokens is how far over the window the conversation is. Callers pass
+// "conversation - window"; SplitPoint passes keepBudgetTokens, which keeps its
+// historical behaviour for callers that only want a split point.
+func SplitPointWithWindow(messages []llm.Message, keepBudgetTokens, excessTokens int) int {
 	if len(messages) == 0 || keepBudgetTokens <= 0 {
 		return 0
 	}
@@ -311,8 +325,14 @@ func SplitPoint(messages []llm.Message, keepBudgetTokens int) int {
 		starts = append(starts, i)
 	}
 	if len(starts) < 2 {
-		// One exchange (or none): there is no "older part" to summarize.
-		return 0
+		// No older exchange to fold. This turn grew over the window on its own,
+		// so the earlier tool rounds inside it are what has to go — but only
+		// when they can BRING it under: a cut that removes less than the excess
+		// is a summary call per round that lands in the same place next time.
+		//
+		// A forked session made this concrete: its history was ONE turn of 2400
+		// tool rounds, so this returned 0 and every compaction folded nothing.
+		return ToolResultCutToWindow(messages, keepBudgetTokens, excessTokens)
 	}
 
 	// starts[0] is the newest exchange's start, starts[1] the one before it, and
@@ -342,6 +362,50 @@ func SplitPoint(messages []llm.Message, keepBudgetTokens int) int {
 	// whole conversation exceeds the window). Split at the oldest boundary so
 	// progress is made instead of looping.
 	return starts[len(starts)-1]
+}
+
+// ToolResultCutToWindow is the cut inside a single oversized turn that keeps as
+// many recent tool results as needed to bring the turn to `keepBudgetTokens`.
+//
+// It is not "fold everything older than the last N rounds": on a long tool loop
+// every round adds a large result, and folding all of them on the first pass
+// would throw away the drill-down the model is in the middle of. The walk keeps
+// the newest results while they still fit the budget, and stops at the first
+// one that does not.
+//
+// Returns 0 when the newer results ALONE still exceed the budget, or when
+// folding what remains would not remove at least excessTokens. Both mean this
+// cut would not help: the conversation would come back to the same size after
+// (the summary and the new round roughly replace what was folded), and a pass
+// that removes nothing is exactly the loop this guard exists for.
+func ToolResultCutToWindow(messages []llm.Message, keepBudgetTokens, excessTokens int) int {
+	if excessTokens <= 0 {
+		return 0
+	}
+	kept := 0
+	for i := len(messages) - 1; i >= 0; i-- {
+		m := messages[i]
+		if !isToolResultOnly(m) {
+			continue
+		}
+		cost := MessageTokens(m)
+		if kept+cost > keepBudgetTokens {
+			// Every message before i is folded; the results kept are
+			// messages[i+1:]. Folding them must actually gain room.
+			var folded int
+			for _, older := range messages[:i] {
+				if isToolResultOnly(older) {
+					folded += MessageTokens(older)
+				}
+			}
+			if folded < excessTokens {
+				return 0
+			}
+			return i
+		}
+		kept += cost
+	}
+	return 0
 }
 
 // messagesTokens sums the token estimate of a message range.
@@ -414,6 +478,13 @@ func FoldToolResults(messages []llm.Message, upTo int) []llm.Message {
 	}
 	return out
 }
+
+// IsToolResultOnly reports whether a message carries only tool results.
+//
+// Exported for the engine: a split that lands on such a message came from the
+// single-turn path, which folds tool bodies rather than whole exchanges, and
+// that distinction decides how much history the summary claims to cover.
+func IsToolResultOnly(m llm.Message) bool { return isToolResultOnly(m) }
 
 // isToolResultOnly reports whether a message carries only tool results.
 //

@@ -335,7 +335,7 @@ func BuildChatRequest(prompt, sessionID, projectPath, backendName, agentID, mode
 		// scoped form the picker hands out (issue #753). Looking up the scoped
 		// id would answer "unknown window" and silently fall back to the local
 		// token budget instead of letting the engine compact.
-		if model.ModelContextWindow(model.ProviderModelName(agentModel)) > 0 {
+		if model.ModelTokenWindow(agentModel) > 0 {
 			budget = 0
 		}
 		req.History = buildBuiltinHistoryWithBudget(sessionID, reqOpts.currentMessageID, prior, budget)

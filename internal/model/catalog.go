@@ -252,6 +252,9 @@ const MaxOutputTokenBudget = 16384
 //
 // Zero means "unknown", and callers must treat it as such rather than as a
 // tiny window: guessing low would compact conversations that fit perfectly.
+//
+// The id must be the model's OWN name. A picker-style id ("p6:<model>") is not
+// understood here — ModelTokenWindow is the entry point for those.
 func ModelContextWindow(modelID string) int {
 	cat := CatalogSnapshot()
 	if cat == nil || modelID == "" {
@@ -270,6 +273,24 @@ func ModelContextWindow(modelID string) int {
 		}
 	}
 	return window
+}
+
+// ModelTokenWindow is ModelContextWindow for any of the id forms a request
+// carries: a picker id ("p6:<model>", see ProviderScopedModelID), a
+// "<provider>/<model>" id, or a bare name.
+//
+// A picker id is looked up by the model's own name AFTER the scope is
+// stripped. Looking up the scoped form answers "unknown" for every pick made
+// through the picker, and "unknown" turns compaction off — the conversation
+// then grows unchecked until the endpoint rejects it.
+func ModelTokenWindow(id string) int {
+	if pid, bare, ok := ParseProviderScopedModelID(id); ok {
+		if pid <= 0 {
+			return 0
+		}
+		return ModelContextWindow(bare)
+	}
+	return ModelContextWindow(id)
 }
 
 // bareModelID strips a "<provider>/" prefix when it names a catalog provider.

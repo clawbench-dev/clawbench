@@ -229,8 +229,8 @@ func (c *openAIClient) Stream(ctx context.Context, req Request) (<-chan Event, e
 	}
 	if resp.StatusCode != http.StatusOK {
 		defer func() { _ = resp.Body.Close() }()
-		detail, _ := io.ReadAll(io.LimitReader(resp.Body, 1024))
-		return nil, &HTTPError{Status: resp.StatusCode, Body: strings.TrimSpace(string(detail)), RetryAfter: retryAfterFromHeader(resp.Header)}
+		detail, _ := io.ReadAll(io.LimitReader(resp.Body, errorBodyLimit))
+		return nil, &HTTPError{Status: resp.StatusCode, Body: readErrorBody(detail), RetryAfter: retryAfterFromHeader(resp.Header)}
 	}
 
 	ch := make(chan Event, 64)
@@ -262,6 +262,59 @@ func (e *HTTPError) Error() string {
 // Retryable reports whether retrying the same request could plausibly work.
 func (e *HTTPError) Retryable() bool {
 	return e.Status == http.StatusTooManyRequests || e.Status >= 500
+}
+
+// errorBodyLimit is how many bytes of a non-2xx body are kept for the message.
+//
+// Twice the old 1024 bytes because the read is cut on a RUNE boundary below, so
+// a Chinese body loses at most the character the cut lands on.
+const errorBodyLimit = 2048
+
+// readErrorBody turns the first bytes of an error response into the single line
+// stored on HTTPError.
+//
+// The cut is made on a UTF-8 boundary. The old fixed-byte limit sliced the
+// provider's Chinese message mid-character, and the replacement character that
+// resulted was what the user saw at the end of the warning ("新建任務\ufffd\u003e").
+//
+// When the provider embeds another gateway's error as a JSON string
+// (CodeBuddy's proxy wraps them), that string is unescaped first: the escaped
+// form spends its byte budget on backslashes, so the visible message would be
+// cut even earlier than the decoded body really ends.
+func readErrorBody(raw []byte) string {
+	if unwrapped, ok := unwrapNestedErrorJSON(raw); ok {
+		raw = unwrapped
+	}
+	truncated := len(raw) > errorBodyLimit
+	if truncated {
+		raw = raw[:errorBodyLimit]
+	}
+	body := strings.ToValidUTF8(string(raw), "")
+	if truncated {
+		return strings.TrimSpace(body) + "…"
+	}
+	return strings.TrimSpace(body)
+}
+
+// unwrapNestedErrorJSON reports whether raw is {"error":{"message":"<json>"}}
+// and returns the decoded inner text.
+//
+// Anything else — a plain string, a different envelope — reports false, and the
+// raw bytes are used unchanged.
+func unwrapNestedErrorJSON(raw []byte) ([]byte, bool) {
+	var envelope struct {
+		Error struct {
+			Message string `json:"message"`
+		} `json:"error"`
+	}
+	if err := json.Unmarshal(raw, &envelope); err != nil || envelope.Error.Message == "" {
+		return nil, false
+	}
+	var inner map[string]any
+	if err := json.Unmarshal([]byte(envelope.Error.Message), &inner); err != nil {
+		return nil, false
+	}
+	return []byte(envelope.Error.Message), true
 }
 
 func (c *openAIClient) buildBody(req Request) ([]byte, error) {
@@ -486,12 +539,14 @@ type openAIStreamState struct {
 func (c *openAIClient) readStream(ctx context.Context, body io.Reader, ch chan<- Event) {
 	st := &openAIStreamState{seenCall: make(map[int]bool)}
 	scanner := newSSEScanner(body)
+	sawDone := false
 	for {
 		payload, ok := nextSSEPayload(scanner)
 		if !ok {
 			break
 		}
 		if payload == "[DONE]" {
+			sawDone = true
 			break
 		}
 		chunk, parsed := decodeOAStreamChunk(payload)
@@ -523,6 +578,16 @@ func (c *openAIClient) readStream(ctx context.Context, body io.Reader, ch chan<-
 	}
 	if st.usage != nil {
 		emit(ctx, ch, Event{Kind: KindUsage, Usage: st.usage})
+	}
+	if !sawDone && !st.truncated {
+		// The connection closed with no [DONE], no finish_reason=length and no
+		// provider error, while text or calls had already arrived. That is a
+		// body cut off mid-stream, not a finished reply; reporting it as done
+		// stores a half-written answer as if it were complete.
+		if st.sawContent || len(st.seenCall) > 0 {
+			emitTerminal(ctx, ch, fmt.Errorf("openai: stream ended before [DONE]; the reply is incomplete"))
+			return
+		}
 	}
 	if st.truncated {
 		// Checked before ErrNoOutput: a reply cut off during reasoning has no
