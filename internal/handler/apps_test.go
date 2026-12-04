@@ -386,6 +386,38 @@ func TestSafeProjectPath(t *testing.T) {
 	}
 }
 
+// TestSafeProjectPathRejectsSymlinkEscape 确认项目里指向外部的符号链接不算
+// "项目内的文件"。
+//
+// 回归：词法检查挡不住链接。曾经 app 代读用的是本地拼的检查，项目里放一个
+// link.txt -> /etc/passwd，应用就能把整台机器的文件读给用户看。
+func TestSafeProjectPathRejectsSymlinkEscape(t *testing.T) {
+	base := t.TempDir()
+	outside := filepath.Join(t.TempDir(), "secret.txt")
+	if err := os.WriteFile(outside, []byte("secret"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(base, "link.txt")
+	if err := os.Symlink(outside, link); err != nil {
+		t.Skipf("symlink unsupported: %v", err)
+	}
+	if abs, ok := safeProjectPath(base, "link.txt"); ok {
+		t.Fatalf("symlink escaping the project was accepted as %q", abs)
+	}
+
+	// 指回项目内部的链接照常可读：拒绝的是越界，不是链接。
+	inside := filepath.Join(base, "real.txt")
+	if err := os.WriteFile(inside, []byte("ok"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(inside, filepath.Join(base, "inner.txt")); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := safeProjectPath(base, "inner.txt"); !ok {
+		t.Fatal("a symlink that stays inside the project must be readable")
+	}
+}
+
 // TestServeAppProxy_StripsCallerSuppliedPlatformHeaders 确认调用方伪造的
 // X-ClawBench-* 头不会到达应用。
 //

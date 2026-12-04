@@ -580,16 +580,14 @@ func serveInvokeFileRead(w http.ResponseWriter, r *http.Request, payload json.Ra
 
 // safeProjectPath 把相对路径解析到项目目录内，越界返回 false。
 func safeProjectPath(projectPath, rel string) (string, bool) {
-	if strings.ContainsRune(rel, '\\') {
-		return "", false
+	// 词法检查与符号链接检查只有一处实现（apphost.ResolveExistingPath）：
+	// 这道检查是"应用能不能碰到别的项目"的边界，曾经因为两份实现各自漏一半
+	// 被软链接读穿过，不能再让调用方自己拼一份。
+	if strings.TrimSpace(rel) == "" {
+		return filepath.Clean(projectPath), true
 	}
-	clean := filepath.Clean(filepath.FromSlash(rel))
-	if filepath.IsAbs(clean) || clean == ".." || strings.HasPrefix(clean, ".."+string(filepath.Separator)) {
-		return "", false
-	}
-	abs := filepath.Join(projectPath, clean)
-	relBack, err := filepath.Rel(projectPath, abs)
-	if err != nil || relBack == ".." || strings.HasPrefix(relBack, ".."+string(filepath.Separator)) {
+	abs, err := apphost.ResolveExistingPath(projectPath, rel)
+	if err != nil {
 		return "", false
 	}
 	return abs, true
