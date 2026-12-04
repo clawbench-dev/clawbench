@@ -836,10 +836,10 @@ func nextEvent(ch <-chan []byte, d time.Duration) []byte {
 	}
 }
 
-// expectEvent fails unless an event arrives within d, and returns its type.
-func expectEvent(t *testing.T, ch <-chan []byte, d time.Duration) (string, []byte) {
+// expectEvent fails unless an event arrives shortly, and returns its type.
+func expectEvent(t *testing.T, ch <-chan []byte) (string, []byte) {
 	t.Helper()
-	data := nextEvent(ch, d)
+	data := nextEvent(ch, 2*time.Second)
 	require.NotNil(t, data, "expected an event frame, got silence")
 	var envelope struct {
 		Type string `json:"type"`
@@ -882,7 +882,7 @@ func TestFileWatchWS_RescanInSyncSendsNothing(t *testing.T) {
 	// A mismatching check-in must answer. If either in-sync frame had queued an
 	// event, it would arrive here first.
 	sendWatchMessage(t, conn, fileWatchMessage{Type: "rescan", Dir: ".", Sig: "stale"})
-	typ, _ := expectEvent(t, frames, 2*time.Second)
+	typ, _ := expectEvent(t, frames)
 	assert.Equal(t, "dir_change", typ)
 }
 
@@ -903,7 +903,7 @@ func TestFileWatchWS_RescanReportsTheWatchedDirectory(t *testing.T) {
 	_ = nextEvent(frames, 100*time.Millisecond)
 
 	sendWatchMessage(t, conn, fileWatchMessage{Type: "rescan", Dir: ".", Sig: sig})
-	typ, data := expectEvent(t, frames, 2*time.Second)
+	typ, data := expectEvent(t, frames)
 	require.Equal(t, "dir_change", typ)
 
 	var payload struct {
@@ -911,6 +911,28 @@ func TestFileWatchWS_RescanReportsTheWatchedDirectory(t *testing.T) {
 	}
 	require.NoError(t, json.Unmarshal(data, &payload))
 	assert.Equal(t, env.ProjectDir, payload.Path, "the answer must name the watched directory")
+}
+
+func TestFileWatchWS_RescanAfterAContentEditSendsNothing(t *testing.T) {
+	env, server, cleanup := setupFileWatchWSTest(t)
+	defer cleanup()
+
+	require.NoError(t, service.InitFileWatcher())
+	defer service.StopFileWatcher()
+
+	filePath := filepath.Join(env.ProjectDir, "notes.md")
+	require.NoError(t, os.WriteFile(filePath, []byte("v1"), 0o644))
+
+	conn, frames, _, sig := rescanSetup(t, server.URL, env.ProjectDir, "?dir=.")
+	defer conn.CloseNow()
+
+	// Editing a file does not change the listing. Answering here would reload
+	// the panel on every save, which is the "list flickers while typing" class
+	// of bug this check-in must not introduce.
+	require.NoError(t, os.WriteFile(filePath, []byte("v2 — longer content"), 0o644))
+	sendWatchMessage(t, conn, fileWatchMessage{Type: "rescan", Dir: ".", Sig: sig})
+
+	assert.Nil(t, nextEvent(frames, time.Second), "a content-only change must not answer")
 }
 
 func TestFileWatchWS_RescanOfAnotherDirectoryIsIgnored(t *testing.T) {
@@ -932,7 +954,7 @@ func TestFileWatchWS_RescanOfAnotherDirectoryIsIgnored(t *testing.T) {
 
 	// The watch is intact: the real directory still reports changes.
 	require.NoError(t, os.Mkdir(filepath.Join(env.ProjectDir, "another"), 0o755))
-	typ, _ := expectEvent(t, frames, 2*time.Second)
+	typ, _ := expectEvent(t, frames)
 	assert.Equal(t, "dir_change", typ)
 }
 
@@ -976,7 +998,7 @@ func TestFileWatchWS_RescanKeepsTheOpenFileWatched(t *testing.T) {
 	assert.Nil(t, nextEvent(frames, 500*time.Millisecond))
 
 	require.NoError(t, os.WriteFile(openPath, []byte("v2"), 0o644))
-	typ, data := expectEvent(t, frames, 2*time.Second)
+	typ, data := expectEvent(t, frames)
 	assert.Equal(t, "file_change", typ)
 	assert.Contains(t, string(data), "open.txt")
 }
@@ -995,7 +1017,7 @@ func TestFileWatchWS_UnknownTypeKeepsTheSocketUsable(t *testing.T) {
 	// must survive that — otherwise an upgraded client breaks an old host.
 	sendWatchMessage(t, conn, fileWatchMessage{Type: "not_a_type"})
 	require.NoError(t, os.WriteFile(filepath.Join(env.ProjectDir, "still_alive.txt"), []byte("x"), 0o644))
-	typ, _ := expectEvent(t, frames, 2*time.Second)
+	typ, _ := expectEvent(t, frames)
 	assert.Equal(t, "dir_change", typ)
 }
 
