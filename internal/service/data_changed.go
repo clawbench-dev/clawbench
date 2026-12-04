@@ -1,13 +1,28 @@
 package service
 
 import (
+	"sync/atomic"
+
 	"clawbench/internal/ws"
 )
 
-// dataChangedBroadcaster is what session_runtime calls. A package variable so a
-// test can assert the wiring (which statuses announce, with which project)
-// without opening a WebSocket connection.
+// dataChangedBroadcaster is what session_runtime calls, so a test can assert
+// the wiring (which statuses announce, with which project) without opening a
+// WebSocket connection. The swap itself goes through an atomic pointer: the
+// broadcast runs on AI turns in their own goroutines, and a plain variable
+// write from a test is not visible to those goroutines' view of it.
 var dataChangedBroadcaster = BroadcastDataChanged
+
+// dataChangedSink, when set, replaces the whole broadcast as an interception
+// point shared by every caller.
+var dataChangedSink atomic.Pointer[func(string, string, string, string)]
+
+// SetDataChangedBroadcasterForTest replaces the broadcaster and returns a
+// restore function. Production code must not call this.
+func SetDataChangedBroadcasterForTest(fn func(projectPath, scope, appID, sessionID string)) func() {
+	dataChangedSink.Store(&fn)
+	return func() { dataChangedSink.Store(nil) }
+}
 
 // BroadcastDataChanged tells connected clients that project-scoped data may
 // have changed, so pages that show it can refetch.
@@ -24,6 +39,10 @@ var dataChangedBroadcaster = BroadcastDataChanged
 //   - advisory: a page decides whether and what to refetch, and must make the
 //     refetch cheap enough to run after every turn.
 func BroadcastDataChanged(projectPath, scope, appID, sessionID string) {
+	if sb := dataChangedSink.Load(); sb != nil {
+		(*sb)(projectPath, scope, appID, sessionID)
+		return
+	}
 	if scope == "" {
 		scope = ws.DataScopeProject
 	}

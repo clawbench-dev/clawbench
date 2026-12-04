@@ -126,6 +126,13 @@ func TestServeSessionRewind_SuccessTruncatesAndResetsSession(t *testing.T) {
 	// lookup path below actually reads connection state).
 	require.NotNil(t, mgr.GetCachedStateByClawbenchSID(sessionID).Plan)
 
+	// 回退会把左侧页签看到的数据也退回去，它必须收到"去重取"的提示。
+	var announced []string
+	restoreBroadcast := service.SetDataChangedBroadcasterForTest(func(projectPath, scope, appID, sessionID string) {
+		announced = append(announced, projectPath+"|"+scope+"|"+sessionID)
+	})
+	defer restoreBroadcast()
+
 	body := map[string]any{"sessionId": sessionID, "beforeMessageId": asst1ID}
 	req := newRequest(t, http.MethodPost, "/api/ai/session/rewind", body)
 	req = withProjectCookie(req, env.ProjectDir)
@@ -148,6 +155,9 @@ func TestServeSessionRewind_SuccessTruncatesAndResetsSession(t *testing.T) {
 
 	// External session mapping cleared.
 	assert.Equal(t, "", service.GetExternalSessionID(sessionID))
+
+	assert.Equal(t, []string{env.ProjectDir + "|project|" + sessionID}, announced,
+		"a rewind must tell pages that project data may have changed")
 
 	// The rewind destroys the ACP connection, which is the ONLY place plan
 	// progress lives (it is never persisted to the DB — no plan table, and
