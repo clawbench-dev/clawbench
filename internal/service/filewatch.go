@@ -1,7 +1,10 @@
 package service
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"log/slog"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -168,6 +171,70 @@ func (fw *FileWatcher) UnregisterClient(clientID string) {
 		fw.releaseDirLocked(dir)
 	}
 	client.watchedDirs = nil
+}
+
+// DirSignature fingerprints a directory listing: each entry's name and whether
+// it is a directory. Only the listing is covered — editing a file's content
+// leaves it unchanged, so a check-in does not turn a content write into a
+// listing reload. Entries are read with ReadDir, and only entries whose type
+// the filesystem does not report cost a stat.
+func DirSignature(dir string) (string, error) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return "", err
+	}
+	h := sha256.New()
+	for _, e := range entries {
+		isDir := e.IsDir() // taken from the dirent where the filesystem reports it
+		// A symlink reports itself, not its target. Follow it: the listing
+		// types a symlink-to-directory as "dir", and a broken link as a file.
+		if e.Type()&os.ModeSymlink != 0 {
+			info, statErr := os.Stat(filepath.Join(dir, e.Name()))
+			isDir = statErr == nil && info.IsDir()
+		} else if e.Type() == 0 && !isDir {
+			if info, statErr := e.Info(); statErr == nil {
+				isDir = info.IsDir()
+			}
+		}
+		if isDir {
+			_, _ = h.Write([]byte{'d'})
+		} else {
+			_, _ = h.Write([]byte{'f'})
+		}
+		_, _ = h.Write([]byte(e.Name()))
+		_, _ = h.Write([]byte{0})
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
+}
+
+// WatchedDir returns the directory the client's listing watch is on, or "" when
+// it has none.
+func (fw *FileWatcher) WatchedDir(clientID string) string {
+	fw.mu.Lock()
+	defer fw.mu.Unlock()
+	if client, ok := fw.clients[clientID]; ok {
+		return client.dirPath
+	}
+	return ""
+}
+
+// ReconcileDir reports whether the listing the client currently shows differs
+// from the directory's actual contents, i.e. whether that listing is stale.
+//
+// An empty signature means "nothing to compare" and counts as stale. A
+// directory that cannot be read does NOT: the client's own read already
+// reports that error, and answering here would keep it retrying a directory
+// that no longer exists.
+func (fw *FileWatcher) ReconcileDir(clientID, clientSig string) bool {
+	dir := fw.WatchedDir(clientID)
+	if dir == "" {
+		return false
+	}
+	if clientSig == "" {
+		return true
+	}
+	sig, err := DirSignature(dir)
+	return err == nil && sig != clientSig
 }
 
 // acquireDirLocked takes a new reference to dir and ensures fsnotify is

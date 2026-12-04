@@ -1626,3 +1626,172 @@ func TestRepairWatches_KeepsReferenceForMissingDir(t *testing.T) {
 	}
 	assert.True(t, watched, "the reference kept by the failed repair is what makes this work")
 }
+
+// ---------- DirSignature / WatchedDir / ReconcileDir ----------
+//
+// The listing is refreshed today only by a filesystem notification, which is
+// delivered once and never replayed. A new directory created by a command
+// (git clone, mkdir) therefore reaches the panel only if that one event
+// survives; a lost event, or an OS that never reports on a network mount,
+// strands the panel on a stale list. These units let the client check in.
+
+func TestDirSignature_CoversNamesAndKindsOnly(t *testing.T) {
+	dir := t.TempDir()
+	empty, err := DirSignature(dir)
+	require.NoError(t, err)
+
+	// The signature is about the listing, not the path: two empty directories
+	// must fingerprint identically or every different folder looks "changed".
+	otherEmpty, err := DirSignature(t.TempDir())
+	require.NoError(t, err)
+	assert.Equal(t, empty, otherEmpty)
+
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "a.txt"), []byte("1"), 0o644))
+	withFile, err := DirSignature(dir)
+	require.NoError(t, err)
+	assert.NotEqual(t, empty, withFile)
+
+	// Editing a file does not change the listing, so it must not change this.
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "a.txt"), []byte("22"), 0o644))
+	afterEdit, err := DirSignature(dir)
+	require.NoError(t, err)
+	assert.Equal(t, withFile, afterEdit)
+
+	// A new directory is what `git clone` leaves behind.
+	require.NoError(t, os.Mkdir(filepath.Join(dir, "cloned-project"), 0o755))
+	withDir, err := DirSignature(dir)
+	require.NoError(t, err)
+	assert.NotEqual(t, withFile, withDir)
+
+	// Same name, different kind is a different listing entry.
+	require.NoError(t, os.Remove(filepath.Join(dir, "a.txt")))
+	require.NoError(t, os.Mkdir(filepath.Join(dir, "a.txt"), 0o755))
+	kindChanged, err := DirSignature(dir)
+	require.NoError(t, err)
+	assert.NotEqual(t, withDir, kindChanged)
+}
+
+func TestDirSignature_TreatsSymlinkToDirAsADirectory(t *testing.T) {
+	// The listing types a symlink-to-directory as "dir" (it is navigable), so
+	// the fingerprint must agree. If it called the link a file while the client
+	// called it a directory, every listing containing one would be answered as
+	// "changed" forever.
+	target := t.TempDir()
+
+	withRealDir := t.TempDir()
+	require.NoError(t, os.Mkdir(filepath.Join(withRealDir, "x"), 0o755))
+
+	withLink := t.TempDir()
+	if err := os.Symlink(target, filepath.Join(withLink, "x")); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+
+	realSig, err := DirSignature(withRealDir)
+	require.NoError(t, err)
+	linkSig, err := DirSignature(withLink)
+	require.NoError(t, err)
+	assert.Equal(t, realSig, linkSig)
+}
+
+func TestDirSignature_TreatsBrokenSymlinkAsAFile(t *testing.T) {
+	withFile := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(withFile, "x"), []byte("x"), 0o644))
+
+	withBrokenLink := t.TempDir()
+	if err := os.Symlink(filepath.Join(t.TempDir(), "missing"), filepath.Join(withBrokenLink, "x")); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+
+	fileSig, err := DirSignature(withFile)
+	require.NoError(t, err)
+	linkSig, err := DirSignature(withBrokenLink)
+	require.NoError(t, err)
+	assert.Equal(t, fileSig, linkSig)
+}
+
+func TestDirSignature_RemovalChangesIt(t *testing.T) {
+	dir := t.TempDir()
+	require.NoError(t, os.Mkdir(filepath.Join(dir, "gone-soon"), 0o755))
+	before, err := DirSignature(dir)
+	require.NoError(t, err)
+
+	require.NoError(t, os.RemoveAll(filepath.Join(dir, "gone-soon")))
+	after, err := DirSignature(dir)
+	require.NoError(t, err)
+	assert.NotEqual(t, before, after)
+}
+
+func TestDirSignature_MissingDirIsAnError(t *testing.T) {
+	_, err := DirSignature(filepath.Join(t.TempDir(), "does-not-exist"))
+	assert.Error(t, err, "an unreadable directory must be distinguishable from an empty one")
+}
+
+func TestWatchedDir_ReportsTheClientsDirectory(t *testing.T) {
+	fw := setupFileWatcher(t)
+	dir := t.TempDir()
+
+	fw.RegisterClient("c1")
+	assert.Equal(t, "", fw.WatchedDir("c1"), "a client with no target watches nothing")
+
+	fw.UpdateWatch("c1", dir, "")
+	assert.Equal(t, dir, fw.WatchedDir("c1"))
+
+	assert.Equal(t, "", fw.WatchedDir("nobody"))
+}
+
+func TestReconcileDir_InSyncNeitherRefreshesNorMovesTheWatch(t *testing.T) {
+	fw := setupFileWatcher(t)
+	dir := t.TempDir()
+	fw.RegisterClient("c1")
+	fw.UpdateWatch("c1", dir, "")
+
+	sig, err := DirSignature(dir)
+	require.NoError(t, err)
+
+	assert.False(t, fw.ReconcileDir("c1", sig))
+	assert.Equal(t, dir, fw.WatchedDir("c1"))
+}
+
+func TestReconcileDir_MissedCreationIsReported(t *testing.T) {
+	fw := setupFileWatcher(t)
+	dir := t.TempDir()
+	fw.RegisterClient("c1")
+	fw.UpdateWatch("c1", dir, "")
+
+	seen, err := DirSignature(dir)
+	require.NoError(t, err)
+
+	// The clone lands. Nothing notifies the watcher — that is the bug case.
+	require.NoError(t, os.MkdirAll(filepath.Join(dir, "new-project", ".git"), 0o755))
+
+	assert.True(t, fw.ReconcileDir("c1", seen))
+}
+
+func TestReconcileDir_UnreadableDirIsNotReported(t *testing.T) {
+	fw := setupFileWatcher(t)
+	dir := t.TempDir()
+	fw.RegisterClient("c1")
+	fw.UpdateWatch("c1", dir, "")
+
+	// The client's own read reports the error. Answering here would make the
+	// client retry against a directory that is gone, forever.
+	require.NoError(t, os.RemoveAll(dir))
+	assert.False(t, fw.ReconcileDir("c1", "some-signature"))
+}
+
+func TestReconcileDir_UnknownClientAndEmptySignature(t *testing.T) {
+	fw := setupFileWatcher(t)
+	dir := t.TempDir()
+	fw.RegisterClient("c1")
+	fw.UpdateWatch("c1", dir, "")
+
+	assert.False(t, fw.ReconcileDir("nobody", "x"), "no client, nothing to reconcile")
+
+	// An empty signature means "nothing to compare", not "an empty folder":
+	// the empty folder has a real signature of its own.
+	assert.True(t, fw.ReconcileDir("c1", ""))
+
+	sig, err := DirSignature(dir)
+	require.NoError(t, err)
+	assert.False(t, fw.ReconcileDir("c1", sig))
+}

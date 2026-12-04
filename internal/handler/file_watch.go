@@ -44,6 +44,11 @@ const (
 	watchMsgWatch = "watch"
 	// watchMsgPong answers a server ping (liveness only).
 	watchMsgPong = "pong"
+	// watchMsgRescan asks the server to confirm the listing the client shows.
+	// The filesystem notification has no replay, so an event lost while the
+	// socket was down — or one the OS never reported at all (some network
+	// mounts do not) — would otherwise strand the panel until a manual refresh.
+	watchMsgRescan = "rescan"
 	// watchMsgConnected is sent once after upgrade with the connection's ID.
 	watchMsgConnected = "connected"
 	// watchMsgPing is the server liveness probe.
@@ -68,6 +73,9 @@ type fileWatchMessage struct {
 	// be reported as file_change — the images a preview is currently rendering.
 	// Optional and additive: older clients simply omit it.
 	Files []string `json:"files"`
+	// Sig is the browsed directory's signature as the client last saw it.
+	// Consumed by watchMsgRescan only.
+	Sig string `json:"sig,omitempty"`
 }
 
 // fileWatchServerMsg is a server → client control message. Event frames are
@@ -205,6 +213,11 @@ func resolveWatchMediaPaths(projectPath string, rels []string) []string {
 //     {"type":"dir_change"|"file_change","path":"..."} events,
 //     {"type":"ping"} every watchPingInterval, and {"type":"error",...} for a
 //     rejected control message (which never closes the socket).
+//   - Client sends: {"type":"rescan","dir":"<rel>","sig":"<last seen>"} after it
+//     re-read the browsed directory. The server answers with a dir_change ONLY
+//     when its own signature differs, so a client that is up to date costs
+//     nothing and one that fell behind is repaired even though the event was
+//     lost. The frame never moves the watch: `dir` is only compared.
 //
 // The open file and the media files are watched through their PARENT
 // DIRECTORIES, not as direct file watches: an atomic save (write temp + rename)
@@ -361,6 +374,23 @@ func readWatchWSMessages(
 				continue
 			}
 			fw.UpdateWatch(clientID, dirAbs, fileAbs, resolveWatchMediaPaths(projectPath, msg.Files)...)
+		case watchMsgRescan:
+			// `dir` is compared, never applied: re-targeting from a check-in
+			// would let it move the watch, drop the open-file watch, and stat a
+			// folder the user is not looking at. A frame racing a navigation
+			// therefore gets no answer instead of one for the wrong folder.
+			rescanDir, _, ok := resolveWatchPaths(projectPath, msg.Dir, "")
+			watched := fw.WatchedDir(clientID)
+			if !ok || watched == "" || filepath.Clean(rescanDir) != filepath.Clean(watched) {
+				continue
+			}
+			if !fw.ReconcileDir(clientID, msg.Sig) {
+				continue // in sync, unreadable, or nothing to compare
+			}
+			if err := writeWatchWSJSON(conn, writeMu, service.WatchEvent{Type: "dir_change", Path: watched}); err != nil {
+				slog.Debug("file watch ws: rescan answer write failed", slog.String("clientId", clientID), slog.String("error", err.Error()))
+				return
+			}
 		default:
 			slog.Warn("file watch ws: unknown client message type", slog.String("clientId", clientID), slog.String("type", msg.Type))
 		}

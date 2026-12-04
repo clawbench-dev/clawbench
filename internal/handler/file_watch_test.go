@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"testing"
@@ -783,4 +784,254 @@ func TestNewWatchClientID_Format(t *testing.T) {
 	// Should be UUID-like format: xxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx
 	parts := strings.Split(id, "-")
 	assert.Len(t, parts, 5, "client ID should have 5 hyphen-separated parts")
+}
+
+// ---------- FileWatchWS: rescan check-in ----------
+//
+// The listing is refreshed today only by a filesystem notification, delivered
+// once with no replay: losing it (a drop mid-reconnect, a network mount that
+// never reports) strands the panel until a manual refresh. The client now
+// reports the listing it shows, and the server answers only when its own view
+// disagrees.
+
+// watchFrames reads a connection on one goroutine and publishes every frame.
+//
+// A read with a deadline is fatal for this WebSocket library — the connection
+// is closed when the read context ends — so "expect silence" cannot be a plain
+// timed read. One long-lived reader makes silence a channel select instead.
+func watchFrames(conn *websocket.Conn) <-chan []byte {
+	ch := make(chan []byte, 64)
+	go func() {
+		defer close(ch)
+		for {
+			_, data, err := conn.Read(context.Background())
+			if err != nil {
+				return
+			}
+			ch <- data
+		}
+	}()
+	return ch
+}
+
+// nextEvent returns the next frame that is not a ping, or nil after d.
+func nextEvent(ch <-chan []byte, d time.Duration) []byte {
+	deadline := time.After(d)
+	for {
+		select {
+		case data, ok := <-ch:
+			if !ok {
+				return nil
+			}
+			var envelope struct {
+				Type string `json:"type"`
+			}
+			if json.Unmarshal(data, &envelope) != nil || envelope.Type == "ping" {
+				continue
+			}
+			return data
+		case <-deadline:
+			return nil
+		}
+	}
+}
+
+// expectEvent fails unless an event arrives within d, and returns its type.
+func expectEvent(t *testing.T, ch <-chan []byte, d time.Duration) (string, []byte) {
+	t.Helper()
+	data := nextEvent(ch, d)
+	require.NotNil(t, data, "expected an event frame, got silence")
+	var envelope struct {
+		Type string `json:"type"`
+	}
+	require.NoError(t, json.Unmarshal(data, &envelope))
+	return envelope.Type, data
+}
+
+// rescanSetup connects, starts the reader, and returns the server-assigned
+// client id plus the directory's signature as it stands right now.
+func rescanSetup(t *testing.T, serverURL, projectDir, query string) (*websocket.Conn, <-chan []byte, string, string) {
+	t.Helper()
+	conn := dialFileWatchWS(t, serverURL, projectDir, query)
+	_, connectedFrame := readWatchFrame(t, conn)
+	var handshake struct {
+		ClientID string `json:"clientId"`
+	}
+	require.NoError(t, json.Unmarshal(connectedFrame, &handshake))
+	require.NotEmpty(t, handshake.ClientID)
+
+	sig, err := service.DirSignature(projectDir)
+	require.NoError(t, err)
+	return conn, watchFrames(conn), handshake.ClientID, sig
+}
+
+func TestFileWatchWS_RescanInSyncSendsNothing(t *testing.T) {
+	env, server, cleanup := setupFileWatchWSTest(t)
+	defer cleanup()
+
+	require.NoError(t, service.InitFileWatcher())
+	defer service.StopFileWatcher()
+
+	conn, frames, _, sig := rescanSetup(t, server.URL, env.ProjectDir, "?dir=.")
+	defer conn.CloseNow()
+
+	sendWatchMessage(t, conn, fileWatchMessage{Type: "rescan", Dir: ".", Sig: sig})
+	sendWatchMessage(t, conn, fileWatchMessage{Type: "rescan", Dir: ".", Sig: sig})
+	assert.Nil(t, nextEvent(frames, time.Second), "an in-sync check-in must not answer")
+
+	// A mismatching check-in must answer. If either in-sync frame had queued an
+	// event, it would arrive here first.
+	sendWatchMessage(t, conn, fileWatchMessage{Type: "rescan", Dir: ".", Sig: "stale"})
+	typ, _ := expectEvent(t, frames, 2*time.Second)
+	assert.Equal(t, "dir_change", typ)
+}
+
+func TestFileWatchWS_RescanReportsTheWatchedDirectory(t *testing.T) {
+	env, server, cleanup := setupFileWatchWSTest(t)
+	defer cleanup()
+
+	require.NoError(t, service.InitFileWatcher())
+	defer service.StopFileWatcher()
+
+	conn, frames, _, sig := rescanSetup(t, server.URL, env.ProjectDir, "?dir=.")
+	defer conn.CloseNow()
+
+	// What `git clone` leaves behind: a directory with content in it.
+	require.NoError(t, os.MkdirAll(filepath.Join(env.ProjectDir, "cloned-project", ".git"), 0o755))
+	// Drain the live fsnotify event, if it arrives: the assertion is about the
+	// answer's shape, not about who won the race.
+	_ = nextEvent(frames, 100*time.Millisecond)
+
+	sendWatchMessage(t, conn, fileWatchMessage{Type: "rescan", Dir: ".", Sig: sig})
+	typ, data := expectEvent(t, frames, 2*time.Second)
+	require.Equal(t, "dir_change", typ)
+
+	var payload struct {
+		Path string `json:"path"`
+	}
+	require.NoError(t, json.Unmarshal(data, &payload))
+	assert.Equal(t, env.ProjectDir, payload.Path, "the answer must name the watched directory")
+}
+
+func TestFileWatchWS_RescanOfAnotherDirectoryIsIgnored(t *testing.T) {
+	env, server, cleanup := setupFileWatchWSTest(t)
+	defer cleanup()
+
+	require.NoError(t, service.InitFileWatcher())
+	defer service.StopFileWatcher()
+
+	require.NoError(t, os.Mkdir(filepath.Join(env.ProjectDir, "src"), 0o755))
+	conn, frames, clientID, _ := rescanSetup(t, server.URL, env.ProjectDir, "?dir=.")
+	defer conn.CloseNow()
+
+	// `dir` is advisory: a check-in may not move the watch, so this frame must
+	// neither answer nor stat a folder the user is not looking at.
+	sendWatchMessage(t, conn, fileWatchMessage{Type: "rescan", Dir: "src", Sig: "stale"})
+	assert.Nil(t, nextEvent(frames, time.Second), "a check-in for another folder must not answer")
+	assert.Equal(t, env.ProjectDir, service.GlobalFileWatcher.WatchedDir(clientID))
+
+	// The watch is intact: the real directory still reports changes.
+	require.NoError(t, os.Mkdir(filepath.Join(env.ProjectDir, "another"), 0o755))
+	typ, _ := expectEvent(t, frames, 2*time.Second)
+	assert.Equal(t, "dir_change", typ)
+}
+
+func TestFileWatchWS_RescanOfVanishedDirSendsNothing(t *testing.T) {
+	env, server, cleanup := setupFileWatchWSTest(t)
+	defer cleanup()
+
+	require.NoError(t, service.InitFileWatcher())
+	defer service.StopFileWatcher()
+
+	conn, frames, _, _ := rescanSetup(t, server.URL, env.ProjectDir, "?dir=.")
+	defer conn.CloseNow()
+
+	// The removal itself produces a dir_change; drain it so it cannot be
+	// mistaken for an answer to the check-in below.
+	require.NoError(t, os.RemoveAll(env.ProjectDir))
+	_ = nextEvent(frames, 2*time.Second)
+
+	// An unreadable directory is not "stale": the client's own read already
+	// reports that error, so answering would loop on a folder that is gone.
+	sendWatchMessage(t, conn, fileWatchMessage{Type: "rescan", Dir: ".", Sig: "stale"})
+	assert.Nil(t, nextEvent(frames, time.Second))
+}
+
+func TestFileWatchWS_RescanKeepsTheOpenFileWatched(t *testing.T) {
+	env, server, cleanup := setupFileWatchWSTest(t)
+	defer cleanup()
+
+	require.NoError(t, service.InitFileWatcher())
+	defer service.StopFileWatcher()
+
+	openPath := filepath.Join(env.ProjectDir, "open.txt")
+	require.NoError(t, os.WriteFile(openPath, []byte("v1"), 0o644))
+
+	conn, frames, _, sig := rescanSetup(t, server.URL, env.ProjectDir, "?dir=.&file=open.txt")
+	defer conn.CloseNow()
+
+	// Re-targeting from a check-in would drop the open-file watch, and edits to
+	// the file would stop refreshing the viewer.
+	sendWatchMessage(t, conn, fileWatchMessage{Type: "rescan", Dir: ".", Sig: sig})
+	assert.Nil(t, nextEvent(frames, 500*time.Millisecond))
+
+	require.NoError(t, os.WriteFile(openPath, []byte("v2"), 0o644))
+	typ, data := expectEvent(t, frames, 2*time.Second)
+	assert.Equal(t, "file_change", typ)
+	assert.Contains(t, string(data), "open.txt")
+}
+
+func TestFileWatchWS_UnknownTypeKeepsTheSocketUsable(t *testing.T) {
+	env, server, cleanup := setupFileWatchWSTest(t)
+	defer cleanup()
+
+	require.NoError(t, service.InitFileWatcher())
+	defer service.StopFileWatcher()
+
+	conn, frames, _, _ := rescanSetup(t, server.URL, env.ProjectDir, "?dir=.")
+	defer conn.CloseNow()
+
+	// A server that predates the check-in must ignore it, and the connection
+	// must survive that — otherwise an upgraded client breaks an old host.
+	sendWatchMessage(t, conn, fileWatchMessage{Type: "not_a_type"})
+	require.NoError(t, os.WriteFile(filepath.Join(env.ProjectDir, "still_alive.txt"), []byte("x"), 0o644))
+	typ, _ := expectEvent(t, frames, 2*time.Second)
+	assert.Equal(t, "dir_change", typ)
+}
+
+func TestFileListingSignatureParity(t *testing.T) {
+	env, teardown := setupTestEnv(t)
+	defer teardown()
+
+	// The server answers a check-in only when its own fingerprint differs from
+	// the client's, so both must read the listing identically: one entry per
+	// child, kind then name, order irrelevant. A symlink to a directory counts
+	// as a directory, matching how the listing types it.
+	require.NoError(t, os.MkdirAll(filepath.Join(env.ProjectDir, "cloned-project", ".git"), 0o755))
+	require.NoError(t, os.Mkdir(filepath.Join(env.ProjectDir, "src"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(env.ProjectDir, "a.txt"), []byte("x"), 0o644))
+	if err := os.Symlink(filepath.Join(env.ProjectDir, "src"), filepath.Join(env.ProjectDir, "src-link")); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+
+	req := withProjectCookie(newRequest(t, http.MethodGet, "/api/dir?path=.", nil), env.ProjectDir)
+	w := callHandlerWithAuth(ListDir, req)
+	assertStatus(t, w, http.StatusOK)
+
+	var body struct {
+		Items []map[string]any `json:"items"`
+	}
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &body))
+
+	// The client's form, mirrored from listingSignature in useFileWatch.ts.
+	parts := make([]string, 0, len(body.Items))
+	for _, it := range body.Items {
+		kind := "f"
+		if it["type"] == "dir" {
+			kind = "d"
+		}
+		parts = append(parts, kind+it["name"].(string))
+	}
+	sort.Strings(parts)
+	assert.Equal(t, "dcloned-project\ndsrc\ndsrc-link\nfa.txt", strings.Join(parts, "\n"))
 }

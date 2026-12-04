@@ -20,6 +20,18 @@ interface UseFileWatchOptions {
 }
 
 /**
+ * Fingerprint of a listing: each entry's kind and name, order-independent.
+ * Mirrors service.DirSignature — the server answers a check-in only when its
+ * own fingerprint differs from this one, so the two must agree.
+ */
+export function listingSignature(items: ReadonlyArray<{ name: string; type?: string }>): string {
+  return items
+    .map((e) => `${e.type === 'dir' ? 'd' : 'f'}${e.name}`)
+    .sort()
+    .join('\n')
+}
+
+/**
  * No message (ping or event) for this long means the socket is silently dead —
  * the TCP connection can stay open while nothing flows, which Android WebView
  * does routinely. Mirrors EVENT_STALE_MS in useGlobalEvents.
@@ -28,6 +40,18 @@ const EVENT_STALE_MS = 60000
 
 /** Staleness check cadence. */
 const STALE_CHECK_MS = 15000
+
+/**
+ * Delay before confirming a listing with the server. Long enough that a burst
+ * of filesystem events (a clone writing thousands of files) becomes one check.
+ */
+const RESCAN_DELAY_MS = 500
+
+/**
+ * Check-ins per listing before giving up. Survives a dropped frame; a truly
+ * dead socket is still caught by the stale check underneath.
+ */
+const RESCAN_MAX_ATTEMPTS = 3
 
 function wsUrl(path: string): string {
   const proto = window.location.protocol === 'https:' ? 'wss' : 'ws'
@@ -72,6 +96,20 @@ export function useFileWatch(options: UseFileWatchOptions) {
    */
   let hasConnectedBefore = false
 
+  /** The listing on screen, or null when it is not a plain read of currentDir. */
+  let shownListingSig: string | null = null
+  /**
+   * Answering the same listing twice would loop: reload, identical listing,
+   * answered again. A signature the server already called stale is therefore
+   * not sent again; only a genuinely different listing is.
+   */
+  let settledSig: string | null = null
+  let lastSentSig: string | null = null
+  let rescanTimer: ReturnType<typeof setTimeout> | null = null
+  /** Bumped per listing, so a retry cannot resurrect a superseded one. */
+  let listings = 0
+  let rescanAttempts = 0
+
   const reconnect = useReconnect({
     baseDelay: 2000,
     maxDelay: 15000,
@@ -96,6 +134,45 @@ export function useFileWatch(options: UseFileWatchOptions) {
     })
   }
 
+  /**
+   * Record the listing on screen and ask the server to confirm it.
+   *
+   * The filesystem channel has no replay: an event lost while the socket was
+   * down, or one the OS never reported (some network mounts), leaves the panel
+   * stale until a manual refresh. Confirming costs one read of the directory's
+   * names, and the server stays silent when it agrees.
+   *
+   * `sig === null` means the listing on screen is not a plain read of
+   * `currentDir` (the file picker, a project-wide search), so it must not be
+   * used as the yardstick.
+   */
+  function noteListing(sig: string | null) {
+    listings += 1
+    rescanAttempts = 0
+    shownListingSig = sig
+    if (rescanTimer !== null) {
+      clearTimeout(rescanTimer)
+      rescanTimer = null
+    }
+    if (sig === null) {
+      settledSig = null
+      return
+    }
+    if (!connected || sig === settledSig) return
+    rescanTimer = setTimeout(() => scheduleRescan(sig, listings), RESCAN_DELAY_MS)
+  }
+
+  /** Send the check-in, retrying a bounded number of times. */
+  function scheduleRescan(sig: string, generation: number) {
+    if (!connected || generation !== listings) return
+    rescanAttempts += 1
+    lastSentSig = sig
+    send({ type: 'rescan', dir: currentDir.value || '', sig })
+    if (rescanAttempts < RESCAN_MAX_ATTEMPTS) {
+      rescanTimer = setTimeout(() => scheduleRescan(sig, generation), RESCAN_DELAY_MS)
+    }
+  }
+
   function handleMessage(e: MessageEvent) {
     lastMessageAt = Date.now()
 
@@ -112,6 +189,10 @@ export function useFileWatch(options: UseFileWatchOptions) {
         connected = true
         reconnect.reset()
         sendWatch()
+        // A listing can be read before the socket finishes dialling. Dropping
+        // that check-in would leave it unconfirmed forever, so it goes now —
+        // on the first connect and on every reconnect alike.
+        if (shownListingSig !== null) noteListing(shownListingSig)
         // A re-target only tells the server WHAT to watch — it never replays
         // what happened while the socket was down. Every disconnect (the app
         // backgrounded, a half-open socket, a proxy dropping the connection)
@@ -122,6 +203,16 @@ export function useFileWatch(options: UseFileWatchOptions) {
         break
 
       case 'dir_change':
+        // This is either the answer we were waiting for or a fresh event; in
+        // both cases the listing is about to be replaced, so the pending
+        // check-in is settled. Remember the signature the server rejected so
+        // an identical reload is not answered again.
+        settledSig = lastSentSig
+        rescanAttempts = 0
+        if (rescanTimer !== null) {
+          clearTimeout(rescanTimer)
+          rescanTimer = null
+        }
         store.loadFiles(currentDir.value || '', false, 0, true)
         store.loadGitBranch()
         break
@@ -325,8 +416,24 @@ export function useFileWatch(options: UseFileWatchOptions) {
     }
   }, { immediate: true })
 
+  // Report every listing the panel shows, so it can be confirmed with the
+  // server. While the panel is closed a project-wide search or the file picker
+  // also fills dirEntries; those are not "the current directory" and must not
+  // be used as the yardstick. Entering the panel reports what is already on
+  // screen, which is how a listing read before the panel opened still gets
+  // confirmed.
+  watch([fileManagerOpen, () => store.state.dirEntries], ([open]) => {
+    if (!open) {
+      noteListing(null)
+      return
+    }
+    noteListing(listingSignature(store.state.dirEntries || []))
+  }, { immediate: true })
+
   // Update watched paths on navigation
   watch([currentDir, () => currentFile.value?.path], () => {
+    // The signature described the previous directory; it means nothing here.
+    noteListing(null)
     if (ws && connected) {
       sendWatch()
     }
@@ -360,8 +467,9 @@ export function useFileWatch(options: UseFileWatchOptions) {
 
   onUnmounted(() => {
     removeResumeListener()
+    if (rescanTimer !== null) clearTimeout(rescanTimer)
     disconnect()
   })
 
-  return { connect, disconnect }
+  return { connect, disconnect, noteListing }
 }

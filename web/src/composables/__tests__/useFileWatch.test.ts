@@ -6,15 +6,26 @@ import { defineComponent, h, ref, nextTick } from 'vue'
 const mockLoadFiles = vi.fn()
 const mockLoadGitBranch = vi.fn()
 // Mutable so tests can exercise the "project root not loaded yet" path.
-// Hoisted: vi.mock runs before module-scope declarations.
-const mockStoreState = vi.hoisted(() => ({ projectRoot: '/p' }))
-vi.mock('@/stores/app.ts', () => ({
-  store: {
-    loadFiles: (...args: unknown[]) => mockLoadFiles(...args),
-    loadGitBranch: () => mockLoadGitBranch(),
-    state: mockStoreState,
-  },
-}))
+// Hoisted: vi.mock runs before module-scope declarations. The state object is
+// made reactive inside the factory: the composable watches dirEntries, and a
+// plain object would make that watcher dead (a silent no-op, not a failure).
+const mockStore = vi.hoisted(() => ({ state: null as null | Record<string, unknown> }))
+vi.mock('@/stores/app.ts', async () => {
+  const { reactive } = await import('vue')
+  mockStore.state = reactive({
+    projectRoot: '/p',
+    currentFile: null,
+    currentDir: undefined,
+    dirEntries: [] as unknown[],
+  })
+  return {
+    store: {
+      loadFiles: (...args: unknown[]) => mockLoadFiles(...args),
+      loadGitBranch: () => mockLoadGitBranch(),
+      state: mockStore.state,
+    },
+  }
+})
 
 // Mock file refresh — file_change drives refreshCurrentFile, guarded by
 // wasRecentlySaved so our own saves don't cause a refresh flash.
@@ -84,7 +95,8 @@ vi.mock('@/composables/useAppForeground', () => ({
   },
 }))
 
-import { useFileWatch } from '@/composables/useFileWatch'
+import { useFileWatch, listingSignature } from '@/composables/useFileWatch'
+import { store } from '@/stores/app.ts'
 
 let mockWsInstances: MockWebSocket[] = []
 
@@ -161,6 +173,8 @@ function fireResume() {
 
 interface Harness {
   wrapper: ReturnType<typeof mount>
+  /** The composable's handle, so a test can report a listing like App.vue does. */
+  api: { connect: () => void; disconnect: () => void; noteListing: (sig: string | null) => void }
   fileManagerOpen: ReturnType<typeof ref<boolean>>
   currentDir: ReturnType<typeof ref<string>>
   currentFile: ReturnType<typeof ref<{ path: string } | null>>
@@ -171,14 +185,15 @@ function setupWatch(initial: { open?: boolean; dir?: string; file?: string | nul
   const currentDir = ref(initial.dir ?? '')
   const currentFile = ref<{ path: string } | null>(initial.file ? { path: initial.file } : null)
 
+  let api!: Harness['api']
   const TestComponent = defineComponent({
     setup() {
-      useFileWatch({ fileManagerOpen, currentDir, currentFile })
+      api = useFileWatch({ fileManagerOpen, currentDir, currentFile })
       return () => h('div')
     },
   })
   const wrapper = mount(TestComponent)
-  return { wrapper, fileManagerOpen, currentDir, currentFile }
+  return { wrapper, api, fileManagerOpen, currentDir, currentFile }
 }
 
 /** Bring a socket to the "server sent connected" state. */
@@ -428,8 +443,8 @@ describe('useFileWatch', () => {
     // With no root, an absolute event path cannot be related to a relative
     // currentFile.path. Refreshing is the safe choice: a needless refresh only
     // flashes, while skipping one reintroduces the missed-update bug.
-    const savedRoot = mockStoreState.projectRoot
-    mockStoreState.projectRoot = ''
+    const savedRoot = mockStore.state!.projectRoot
+    mockStore.state!.projectRoot = ''
     const { wrapper } = setupWatch({ dir: 'src', file: 'a.ts' })
     const ws = latestWs()
     connectAndHandshake(ws)
@@ -437,7 +452,7 @@ describe('useFileWatch', () => {
     ws.receive({ type: 'file_change', path: '/p/src/a.ts' })
 
     expect(mockRefreshCurrentFile).toHaveBeenCalledWith({ clearOnError: true, loadDir: true })
-    mockStoreState.projectRoot = savedRoot
+    mockStore.state!.projectRoot = savedRoot
     wrapper.unmount()
   })
 
@@ -719,5 +734,267 @@ describe('useFileWatch', () => {
     wrapper.unmount()
     appModeState.app = false
     appModeState.desktop = false
+  })
+})
+
+// ── Listing check-in ─────────────────────────────────────────────────────
+//
+// A directory made by a command (git clone, mkdir) reaches the panel only
+// through a filesystem notification, delivered once and never replayed. Losing
+// it — a drop mid-reconnect, a mount that never reports — leaves the panel on a
+// stale list. So the client says what it is showing, and the server answers
+// only when its own view disagrees.
+
+describe('listingSignature', () => {
+  it('uses one char per entry for its kind, then the name', () => {
+    // Mirrors service.DirSignature: every non-directory kind (file, image,
+    // pdf) is "f"; only "dir" is "d".
+    expect(listingSignature([
+      { name: 'src', type: 'dir' },
+      { name: 'logo.png', type: 'image' },
+      { name: 'a.txt', type: 'file' },
+    ])).toBe('dsrc\nfa.txt\nflogo.png')
+  })
+
+  it('does not depend on the order entries arrive in', () => {
+    const a = listingSignature([{ name: 'src', type: 'dir' }, { name: 'a.txt', type: 'file' }])
+    const b = listingSignature([{ name: 'a.txt', type: 'file' }, { name: 'src', type: 'dir' }])
+    expect(a).toBe(b)
+  })
+
+  it('changes for a new entry and for a change of kind', () => {
+    const base = listingSignature([{ name: 'src', type: 'dir' }])
+    expect(listingSignature([{ name: 'src', type: 'dir' }, { name: 'cloned', type: 'dir' }])).not.toBe(base)
+    expect(listingSignature([{ name: 'src', type: 'file' }])).not.toBe(base)
+  })
+})
+
+describe('useFileWatch check-in', () => {
+  let originalWebSocket: typeof WebSocket
+
+  beforeEach(() => {
+    mockWsInstances = []
+    mockLoadFiles.mockReset()
+    mockLoadFiles.mockResolvedValue(true)
+    mockLoadGitBranch.mockReset()
+    mockRefreshCurrentFile.mockReset()
+    mockWasRecentlySaved.mockReset()
+    mockWasRecentlySaved.mockReturnValue(false)
+    mockBumpMediaVersion.mockReset()
+    mockBumpMediaVersion.mockReturnValue(true)
+    mockEnsureMediaObserver.mockReset()
+    mockMediaPaths().value = []
+    originalWebSocket = globalThis.WebSocket
+    globalThis.WebSocket = MockWebSocket as unknown as typeof WebSocket
+    vi.useFakeTimers()
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
+    globalThis.WebSocket = originalWebSocket
+  })
+
+  function rescanFrames(ws: MockWebSocket): Record<string, unknown>[] {
+    return sentFrames(ws).filter((f) => f.type === 'rescan')
+  }
+
+  it('reports the shown listing once the debounce elapses', () => {
+    const { wrapper, api } = setupWatch({ dir: 'src' })
+    const ws = latestWs()
+    connectAndHandshake(ws)
+
+    api.noteListing('dcloned\nfsrc')
+    expect(rescanFrames(ws)).toEqual([]) // not instantly — a burst must collapse
+
+    vi.advanceTimersByTime(600)
+    expect(rescanFrames(ws)).toEqual([{ type: 'rescan', dir: 'src', sig: 'dcloned\nfsrc' }])
+    wrapper.unmount()
+  })
+
+  it('sends the check-in once the socket finishes connecting', () => {
+    // The listing usually loads and the socket connects in the same breath, in
+    // either order. A check-in dropped because the socket was still dialling
+    // would never be retried, so it must be sent on connect instead.
+    const { wrapper, api } = setupWatch({ dir: 'src' })
+    const ws = latestWs()
+
+    api.noteListing('fsrc')
+    vi.advanceTimersByTime(600)
+    expect(rescanFrames(ws)).toEqual([]) // socket not up yet
+
+    connectAndHandshake(ws)
+    vi.advanceTimersByTime(600)
+    expect(rescanFrames(ws)).toEqual([{ type: 'rescan', dir: 'src', sig: 'fsrc' }])
+    wrapper.unmount()
+  })
+
+  it('checks in again after a reconnect', () => {
+    const { wrapper, api } = setupWatch({ dir: 'src' })
+    const first = latestWs()
+    connectAndHandshake(first)
+    api.noteListing('fsrc')
+    vi.advanceTimersByTime(600)
+    expect(rescanFrames(first)).toHaveLength(1)
+
+    // The socket dies and comes back: changes made in the gap are gone.
+    first.close()
+    vi.advanceTimersByTime(3000)
+    const second = latestWs()
+    connectAndHandshake(second)
+    vi.advanceTimersByTime(600)
+
+    expect(rescanFrames(second)).toEqual([{ type: 'rescan', dir: 'src', sig: 'fsrc' }])
+    wrapper.unmount()
+  })
+
+  it('does not vouch for a listing it cannot compare', () => {
+    const { wrapper, api } = setupWatch({ dir: 'src' })
+    const ws = latestWs()
+    connectAndHandshake(ws)
+
+    api.noteListing(null)
+    vi.advanceTimersByTime(600)
+
+    expect(rescanFrames(ws)).toEqual([])
+    wrapper.unmount()
+  })
+
+  it('collapses a burst into one check-in for the latest listing', () => {
+    const { wrapper, api } = setupWatch({ dir: 'src' })
+    const ws = latestWs()
+    connectAndHandshake(ws)
+
+    api.noteListing('one')
+    api.noteListing('two')
+    api.noteListing('three')
+    vi.advanceTimersByTime(600)
+
+    expect(rescanFrames(ws)).toEqual([{ type: 'rescan', dir: 'src', sig: 'three' }])
+    wrapper.unmount()
+  })
+
+  it('retries a bounded number of times, then stops', () => {
+    const { wrapper, api } = setupWatch({ dir: 'src' })
+    const ws = latestWs()
+    connectAndHandshake(ws)
+
+    api.noteListing('fsrc')
+    vi.advanceTimersByTime(5000)
+
+    // Three attempts: enough to survive a dropped frame, not a permanent loop.
+    expect(rescanFrames(ws)).toHaveLength(3)
+    wrapper.unmount()
+  })
+
+  it('stops retrying once the server answers with dir_change', () => {
+    const { wrapper, api } = setupWatch({ dir: 'src' })
+    const ws = latestWs()
+    connectAndHandshake(ws)
+
+    api.noteListing('fsrc')
+    vi.advanceTimersByTime(600)
+    ws.receive({ type: 'dir_change', path: '/p/src' })
+    vi.advanceTimersByTime(5000)
+
+    expect(rescanFrames(ws)).toHaveLength(1)
+    wrapper.unmount()
+  })
+
+  it('checks a fresh listing after a dir_change settled the previous one', () => {
+    const { wrapper, api } = setupWatch({ dir: 'src' })
+    const ws = latestWs()
+    connectAndHandshake(ws)
+
+    api.noteListing('stale')
+    vi.advanceTimersByTime(600)
+    ws.receive({ type: 'dir_change', path: '/p/src' })
+    // The reload puts a new listing on screen; it gets its own check-in.
+    api.noteListing('fresh')
+    vi.advanceTimersByTime(600)
+
+    expect(rescanFrames(ws)).toEqual([
+      { type: 'rescan', dir: 'src', sig: 'stale' },
+      { type: 'rescan', dir: 'src', sig: 'fresh' },
+    ])
+    wrapper.unmount()
+  })
+
+  it('does not re-check a listing the server just rejected', () => {
+    // If the reload returns the very same listing (the server's answer was
+    // about something the client filters out, say), checking it again would be
+    // answered again: reload → same listing → answer → reload, forever.
+    const { wrapper, api } = setupWatch({ dir: 'src' })
+    const ws = latestWs()
+    connectAndHandshake(ws)
+
+    api.noteListing('stale')
+    vi.advanceTimersByTime(600)
+    ws.receive({ type: 'dir_change', path: '/p/src' })
+    api.noteListing('stale') // reload produced the same listing
+    vi.advanceTimersByTime(5000)
+
+    expect(rescanFrames(ws)).toEqual([{ type: 'rescan', dir: 'src', sig: 'stale' }])
+    wrapper.unmount()
+  })
+
+  it('reports the listing the panel puts on screen', async () => {
+    const { wrapper } = setupWatch({ dir: 'src' })
+    const ws = latestWs()
+    connectAndHandshake(ws)
+
+    store.state.dirEntries = [
+      { name: 'src', type: 'dir' },
+      { name: 'a.txt', type: 'file' },
+    ] as never
+    await nextTick()
+    vi.advanceTimersByTime(600)
+
+    expect(rescanFrames(ws)).toEqual([{ type: 'rescan', dir: 'src', sig: 'dsrc\nfa.txt' }])
+    wrapper.unmount()
+  })
+
+  it('does not report a listing the panel is not showing', async () => {
+    // The socket stays up while a file is open even with the panel closed, so
+    // this really can send. A project-wide search also fills dirEntries; those
+    // entries are not the browsed directory and must not become the yardstick.
+    const { wrapper } = setupWatch({ open: false, file: 'src/a.ts' })
+    const ws = latestWs()
+    connectAndHandshake(ws)
+
+    store.state.dirEntries = [{ name: 'from-search', type: 'dir' }] as never
+    await nextTick()
+    vi.advanceTimersByTime(600)
+
+    expect(rescanFrames(ws)).toEqual([])
+    wrapper.unmount()
+  })
+
+  it('reports what is already on screen when the panel opens', async () => {
+    const { wrapper, fileManagerOpen } = setupWatch({ dir: 'src', open: false })
+    store.state.dirEntries = [{ name: 'on-screen', type: 'dir' }] as never
+    await nextTick()
+
+    fileManagerOpen.value = true
+    await nextTick()
+    const ws = latestWs()
+    connectAndHandshake(ws)
+    vi.advanceTimersByTime(600)
+
+    expect(rescanFrames(ws)).toEqual([{ type: 'rescan', dir: 'src', sig: 'don-screen' }])
+    wrapper.unmount()
+  })
+
+  it('drops a pending check-in when the directory changes', async () => {
+    const { wrapper, api, currentDir } = setupWatch({ dir: 'src' })
+    const ws = latestWs()
+    connectAndHandshake(ws)
+
+    api.noteListing('fsrc')
+    currentDir.value = 'src/lib'
+    await nextTick()
+    vi.advanceTimersByTime(600)
+
+    expect(rescanFrames(ws)).toEqual([])
+    wrapper.unmount()
   })
 })
