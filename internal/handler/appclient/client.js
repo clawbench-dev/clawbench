@@ -31,6 +31,8 @@
   /** 最近一次从父页面收到的宿主环境（主题/语言/缩放）。 */
   var contextValue = null
   var contextHandlers = []
+  /** 数据可能变了的订阅者（AI 每轮结束、或同一应用的其它视图改过数据）。 */
+  var dataHandlers = []
 
   /** 父页面；被当普通网页直接打开时返回 null。 */
   function host() {
@@ -76,6 +78,10 @@
     if (data[KEY] === 'context') {
       contextValue = data.context || null
       for (var i = 0; i < contextHandlers.length; i++) contextHandlers[i](contextValue)
+      return
+    }
+    if (data[KEY] === 'dataChanged') {
+      for (var k = 0; k < dataHandlers.length; k++) dataHandlers[k]()
       return
     }
     if (data[KEY] === 'streamChunk') {
@@ -245,6 +251,32 @@
         var i = contextHandlers.indexOf(fn)
         if (i >= 0) contextHandlers.splice(i, 1)
       }
+    },
+
+    /**
+     * 订阅"数据可能变了"：AI 完成一轮对话、或同一应用的其它视图（聊天卡片、
+     * 别的窗口）改过数据时触发。回调里重新取一次自己的数据即可；平台不知道
+     * 数据内容，只转发"变了"这件事。
+     *
+     * 返回取消订阅的函数。
+     */
+    onDataChange: function (fn) {
+      if (typeof fn !== 'function') return function () {}
+      dataHandlers.push(fn)
+      return function () {
+        var i = dataHandlers.indexOf(fn)
+        if (i >= 0) dataHandlers.splice(i, 1)
+      }
+    },
+
+    /**
+     * 告诉宿主"我刚改了自己的数据"，让同一应用的其它视图（左栏页面、卡片）
+     * 重新取数。页面自己改完后端之后调一次。
+     */
+    dataChanged: function () {
+      var target = host()
+      if (!target) return
+      target.postMessage({ __clawbenchHostApp: 'dataChanged' }, '*')
     },
 
     /** 调应用自己的后端（带后台的应用才需要）。 */

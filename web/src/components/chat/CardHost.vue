@@ -51,6 +51,7 @@ import { useUiScale } from '@/composables/useUiScale'
 import { isDarkTheme } from '@/utils/themeMeta'
 import { cardSpecsEpoch, cardSpecsLoaded, getCardSpec, loadCardSpecs } from '@/utils/cardSpecs'
 import { invalidateCardDecisions } from '@/utils/cardDecisions'
+import { appDataScope, bumpDataRevision, useDataRefresh } from '@/composables/useDataRevision'
 import { loadCardModule, type CardContext, type CardModule } from '@/utils/cardModule'
 
 interface CardBlock {
@@ -137,6 +138,19 @@ function buildContext(): CardContext {
         }
       },
       act: act,
+      // 卡片改了应用的数据（完成一条待办等）：告诉同一个应用的其它视图
+      // （左栏页面）重新取数。数据在应用后端，平台只转发"变了"这件事。
+      dataChanged: () => {
+        const id = spec.value?.app || ''
+        if (id) bumpDataRevision(appDataScope(id))
+      },
+      // 反过来：AI 或左栏页面改了数据，卡片也重取一次（否则卡片上的状态
+      // 会一直停在打开那一刻）。
+      onDataChange: (fn: () => void) => {
+        const id = spec.value?.app || ''
+        if (!id || typeof fn !== 'function') return () => {}
+        return useDataRefresh([appDataScope(id), 'project'], fn)
+      },
       onTheme: (fn) => {
         themeListeners.push(fn)
         fn(themeBase.value)

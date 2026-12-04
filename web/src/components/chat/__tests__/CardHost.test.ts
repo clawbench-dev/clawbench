@@ -34,6 +34,7 @@ vi.mock('@/composables/useUiScale', () => ({
 }))
 
 import CardHost from '@/components/chat/CardHost.vue'
+import { appDataScope, dataRevision, resetDataRevisionForTest } from '@/composables/useDataRevision'
 
 const i18n = createI18n({
   legacy: false,
@@ -182,5 +183,23 @@ describe('CardHost', () => {
       '/api/apps/task-card/invoke',
       expect.objectContaining({ method: 'POST', credentials: 'same-origin' }),
     )
+  })
+})
+
+describe('CardHost 数据变化', () => {
+  it('卡片改过数据后让同一应用的其它视图刷新', async () => {
+    state.spec = { tag: 'todo', app: 'todo-app', kind: 'hosted', readPath: '/api/todos/{{id}}', entry: 'card.js' }
+    let captured: any
+    state.module = { mount: (_el, ctx) => { captured = ctx; return undefined } }
+    resetDataRevisionForTest()
+
+    mountCard()
+    await flushPromises()
+
+    captured.host.dataChanged()
+
+    expect(dataRevision(appDataScope('todo-app'))).toBe(1)
+    // 别的应用不该被带上。
+    expect(dataRevision(appDataScope('other-app'))).toBe(0)
   })
 })

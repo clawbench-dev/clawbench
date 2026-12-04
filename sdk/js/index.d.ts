@@ -74,6 +74,13 @@ export interface ClawbenchClient {
   getContext(): ClawbenchContext | null
   /** 订阅宿主环境变化；注册时已有值会立刻回调一次，返回取消订阅函数。 */
   onContext(fn: (ctx: ClawbenchContext) => void): () => void
+  /**
+   * 订阅"数据可能变了"：AI 完成一轮对话、或同一应用的其它视图改过数据时触发。
+   * 回调里重新取一次自己的数据即可；返回取消订阅函数。
+   */
+  onDataChange(fn: () => void): () => void
+  /** 告诉宿主"我刚改了自己的数据"，让同一应用的其它视图重新取数。 */
+  dataChanged(): void
   /** 流式调平台代发的能力（目前只有 `ai.ask` 支持）。 */
   invokeStream(
     capability: string,
@@ -114,6 +121,8 @@ export declare function invoke<T = unknown>(capability: string, payload?: unknow
 export declare function list(path?: string): Promise<ClawbenchDirListing>
 export declare function getContext(): ClawbenchContext | null
 export declare function onContext(fn: (ctx: ClawbenchContext) => void): () => void
+export declare function onDataChange(fn: () => void): () => void
+export declare function dataChanged(): void
 export declare function invokeStream(
   capability: string,
   payload: unknown,
@@ -140,6 +149,8 @@ declare const _default: {
   list: typeof list
   getContext: typeof getContext
   onContext: typeof onContext
+  onDataChange: typeof onDataChange
+  dataChanged: typeof dataChanged
   invokeStream: typeof invokeStream
   requestStream: typeof requestStream
   request: typeof request

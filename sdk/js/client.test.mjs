@@ -259,3 +259,31 @@ test('upload 拒绝非 Blob 参数', async () => {
   await assert.rejects(client.upload('not a file'), /expects a File or Blob/)
 })
 
+
+test('onDataChange 收到宿主的“数据变了”，取消后不再收到', () => {
+  const { client, listeners } = setup()
+
+  let calls = 0
+  const off = client.onDataChange(() => { calls++ })
+
+  for (const listener of listeners) listener({ data: { __clawbenchHostApp: 'dataChanged' } })
+  assert.equal(calls, 1)
+
+  off()
+  for (const listener of listeners) listener({ data: { __clawbenchHostApp: 'dataChanged' } })
+  assert.equal(calls, 1, '取消订阅后不该再被通知')
+})
+
+test('dataChanged 告诉宿主自己改过数据，不经过平台接口', () => {
+  const { client, posted } = setup()
+
+  client.dataChanged()
+
+  assert.equal(posted.length, 1)
+  assert.equal(posted[0].__clawbenchHostApp, 'dataChanged')
+})
+
+test('不在应用框架里时 dataChanged 静默无害', () => {
+  const { client } = setup({ noHost: true })
+  assert.doesNotThrow(() => client.dataChanged())
+})

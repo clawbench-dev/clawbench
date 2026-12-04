@@ -70,6 +70,8 @@ export function mount(el, ctx) {
 | `ctx.host.readCard()` | 按 id 取卡片背后的数据 |
 | `ctx.host.open({ tab, id })` | 请求宿主打开页签 |
 | `ctx.host.act(verb, payload)` | 记录一次用户动作（目前是 `dismiss`） |
+| `ctx.host.dataChanged()` | 告诉平台"我改了应用的数据"，让左栏应用页等其它视图重新取数 |
+| `ctx.host.onDataChange(fn)` | 订阅"数据可能变了"（AI 完成一轮、左栏页面改过），在回调里重取 |
 | `ctx.host.onVisible(fn)` | 滚出/滚回屏幕时通知 |
 | `ctx.host.onTheme(fn)` | 主题变化时通知 |
 

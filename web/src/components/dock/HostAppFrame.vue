@@ -58,6 +58,7 @@ import { attachVoiceBridge } from '@/utils/voiceBridge'
 import { isDarkTheme } from '@/utils/themeMeta'
 import { ATTACH_DRAG_MIME, attachDragTargets, readAttachDragData } from '@/utils/attachDrag'
 import { QUOTE_DRAG_MIME, readQuoteDragData } from '@/utils/quoteDrag'
+import { appDataScope, bumpDataRevision, dataRevision } from '@/composables/useDataRevision'
 
 /**
  * 把一个托管应用渲染进左栏面板。
@@ -181,6 +182,42 @@ function onThemeChange(ev: Event): void {
 
 watch(hostAppContext, () => postContext())
 
+/**
+ * 应用自己的数据变了（用户点了应用页面上的按钮），通知同一应用的其它视图
+ * （聊天里的卡片、另一个窗口）重新取数。
+ *
+ * 只在本机广播：数据本身存在应用后端，平台不知道内容，也不需要知道。
+ */
+function onAppDataChanged(): void {
+  bumpDataRevision(appDataScope(props.app.id))
+  // 这次变化就是本页自己发起的：别再把同一条提示原样推回给它，否则页面
+  // 会自己触发自己无限刷新。
+  markPosted()
+}
+
+/** 把"数据可能变了"推给应用页面；页面用 `clawbench.onDataChange` 接。 */
+function postDataChanged(): void {
+  const win = frameRef.value?.contentWindow
+  if (!win) return
+  win.postMessage({ [HOST_APP_MESSAGE_KEY]: 'dataChanged' }, '*')
+}
+
+/** 已经推给页面的版本号：只在总线真的变了时才推，避免重复通知。 */
+let posted = { project: 0, app: 0 }
+function markPosted(): void {
+  posted = { project: dataRevision('project'), app: dataRevision(appDataScope(props.app.id)) }
+}
+
+watch(
+  () => [dataRevision('project'), dataRevision(appDataScope(props.app.id))],
+  ([project, app]) => {
+    if (project === posted.project && app === posted.app) return
+    posted = { project, app }
+    postDataChanged()
+  },
+  { immediate: true },
+)
+
 function onWindowMessage(ev: MessageEvent): void {
   if (!frameRef.value || ev.source !== frameRef.value.contentWindow) return
   const data = ev.data as Record<string, unknown> | null
@@ -196,6 +233,10 @@ function onWindowMessage(ev: MessageEvent): void {
   }
   if (kind === 'stream') {
     void handleAppStream(ev.source as Window, data)
+    return
+  }
+  if (kind === 'dataChanged') {
+    onAppDataChanged()
     return
   }
   if (kind === 'streamCancel') {

@@ -56,6 +56,14 @@ export function request(method, path, body) {
   return getClient().request(method, path, body)
 }
 
+export function onDataChange(fn) {
+  return getClient().onDataChange(fn)
+}
+
+export function dataChanged() {
+  return getClient().dataChanged()
+}
+
 export function injectChat(text, files) {
   return getClient().injectChat(text, files)
 }
@@ -64,4 +72,4 @@ export function upload(file, filename) {
   return getClient().upload(file, filename)
 }
 
-export default { getClient, invoke, list, getContext, onContext, invokeStream, requestStream, request, injectChat, upload }
+export default { getClient, invoke, list, getContext, onContext, onDataChange, dataChanged, invokeStream, requestStream, request, injectChat, upload }

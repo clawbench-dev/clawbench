@@ -31,6 +31,18 @@ export interface CardContext {
     onVisible: (fn: (visible: boolean) => void) => () => void
     /** Record a user action on this card (currently "dismiss"). */
     act: (verb: string, payload?: Record<string, unknown>) => Promise<void>
+    /**
+     * Tell the platform this card just changed the app's data, so the app's own
+     * left-dock page refetches. Call it after a successful mutation; the data
+     * itself lives in the app's backend, the platform only relays "changed".
+     */
+    dataChanged: () => void
+    /**
+     * Subscribe to "the app's data may have changed" (an AI turn finished, or
+     * the app's left-dock page changed something). Refetch and re-render.
+     * Returns an unsubscribe function.
+     */
+    onDataChange: (fn: () => void) => () => void
     /** Observe theme changes; called immediately with the current theme. */
     onTheme: (fn: (theme: 'dark' | 'light') => void) => () => void
   }

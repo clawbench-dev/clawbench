@@ -124,6 +124,16 @@ func emitSessionEvent(sessionID, status string, hasNewMessages bool, pushEnabled
 	}
 	if wsBroadcastEnabled {
 		mgr.BroadcastEvent(msg)
+		// 一轮对话结束，项目里的文件、应用数据、任务都可能被 AI 改过，而左侧
+		// 页签没有别的途径知道（AI 改托管应用的数据时是直接打应用自己的
+		// 接口，平台看不到）。这里只发一条静默提示，页面自己决定要不要重取。
+		//
+		// 跟随"这次真的广播了终态"而不是"这次负责推送"：交互式回合结束走的是
+		// EmitSessionEventWSOnly（推送由另一个调用负责），只认 pushEnabled 会让
+		// 最常见的那条路一条提示都不发。
+		if turnTerminalStatus(status) && data.ProjectPath != "" {
+			dataChangedBroadcaster(data.ProjectPath, ws.DataScopeProject, "", sessionID)
+		}
 	}
 
 	if !pushEnabled {

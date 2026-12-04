@@ -865,6 +865,7 @@ import { useChatBridge, setChatRevealHandler } from './composables/useChatBridge
 import { setOpenSessionHandler, usePendingTarget, usePickerIntent, confirmTarget, cancelTarget } from './composables/useConversationTarget.ts'
 import SessionPickerDialog from './components/common/SessionPickerDialog.vue'
 import { useTaskTab, registerSwitchTab, onTaskEvent } from '@/composables/useTaskTab.ts'
+import { appDataScope, bumpDataRevision, useDataRefresh } from '@/composables/useDataRevision'
 import { setPendingMessageNavigation } from '@/composables/useMessageNavigation.ts'
 import { useTabDrawer, onTabSwitch, resetTabDrawerState } from '@/composables/useTabDrawer.ts'
 import { resetAgents, useAgents } from '@/composables/useAgents'
@@ -2385,6 +2386,27 @@ const removeTaskHandler = onEvent((event, data) => {
     if (event === 'task_update') {
         onTaskEvent(data)
     }
+})
+
+// 一轮 AI 结束（或托管应用报告自己的数据变了）：通知所有"按项目取数"的界面。
+//
+// 不按"AI 具体改了什么"分类：它可能直接打应用自己的接口、也可能用 shell 改
+// 文件，平台都看不到。给一个粗粒度的"这个项目可能变了"，页面自己决定重取
+// 什么。别的事件（running / permission_pending）不发，避免边流边刷。
+const removeDataChangedHandler = onEvent((event, data) => {
+    if (event !== 'data_changed') return
+    const payload = (data || {}) as Record<string, unknown>
+    const project = typeof payload.project_path === 'string' ? payload.project_path : ''
+    if (project && store.state.projectRoot && project !== store.state.projectRoot) return
+    const appId = typeof payload.app_id === 'string' ? payload.app_id : ''
+    bumpDataRevision('project', appId ? appDataScope(appId) : '')
+})
+
+// 原生页签的用法示例：任务页跟着"项目可能变了"刷新，只在它开着的时候取数。
+// 其它页签需要同样的行为时，照抄这一句即可（总面对内部插件和内嵌应用是同一个）。
+useDataRefresh(['project'], () => {
+    const current = isWideScreen.value ? leftTab.value : activeTab.value
+    if (current === 'tasks') void loadTasks()
 })
 
 // 应用内完成通知：会话/任务/仓库事件到达时，若用户当前未在查看该会话，
@@ -5333,6 +5355,7 @@ onUnmounted(() => {
     stopDockResize()
     stopWideDockResize()
     removeTaskHandler()
+    removeDataChangedHandler()
     removeCompletionHandler()
     completionPopover.reset()
     disposeAndroidBackPress()
