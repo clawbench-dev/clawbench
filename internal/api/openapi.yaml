@@ -232,7 +232,7 @@ paths:
       tags: [Apps]
       summary: 列项目里的一层目录
       description: 带后台应用凭令牌调用；默认最多 500 条，truncated 表示后面还有。
-      operationId: appsList
+      operationId: appsListDir
       requestBody:
         required: false
         content:
