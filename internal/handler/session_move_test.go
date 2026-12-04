@@ -391,13 +391,21 @@ func TestServeAISessionUpdate_MoveRefusesProjectScopedChatAgent(t *testing.T) {
 	require.NoError(t, err)
 	origList := model.AgentList
 	scoped := &model.Agent{ID: "claude-agent", Name: "Claude Scoped"}
-	orig := model.Agents["claude"]
-	model.Agents["claude"] = scoped
+	agents := model.Agents
+	orig := agents["claude"]
+	agents["claude"] = scoped
 	model.AgentList = []*model.Agent{scoped}
+	// Restore the WHOLE map, not one entry: another test may have handed us an
+	// empty map, and writing an entry into a nil one panics in cleanup.
 	t.Cleanup(func() {
-		if orig != nil {
-			model.Agents["claude"] = orig
+		restored := make(map[string]*model.Agent, len(agents))
+		for k, v := range agents {
+			restored[k] = v
 		}
+		if orig != nil {
+			restored["claude"] = orig
+		}
+		model.Agents = restored
 		model.AgentList = origList
 	})
 	srcProjectID, err := store.ProjectIDForPath(env.ProjectDir)

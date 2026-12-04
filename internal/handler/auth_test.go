@@ -306,6 +306,9 @@ func TestServeLogin_SHA256StoredPassword(t *testing.T) {
 
 	password := "sha256-password"
 	hash := sha256.Sum256([]byte(password + "clawbench-salt"))
+	// The login limiter is process-wide and keyed by IP: failures recorded by an
+	// earlier test (same remote address) would answer 429 here.
+	getLoginLimiter().reset("192.0.2.1")
 	model.SessionToken = hex.EncodeToString(hash[:])
 	model.PasswordIsSHA256 = true
 	model.PasswordHash = nil
