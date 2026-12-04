@@ -3,6 +3,7 @@ package qoder
 import (
 	"testing"
 
+	"clawbench/internal/ai"
 	"clawbench/internal/ai/backends"
 
 	"github.com/stretchr/testify/assert"
@@ -62,4 +63,18 @@ func TestQoderBackendPlugin_LoadsNativeSkills(t *testing.T) {
 	require.NotNil(t, plugin)
 	assert.True(t, plugin.Spec.AutoLoadsNativeSkills)
 	assert.Contains(t, plugin.Spec.NativeSkillsDirs, ".qoder/skills")
+}
+
+// The CLI reports zero token usage (and sends no usage_update) unless its
+// token-usage variable is set, which left every Qoder session's context panel
+// empty (issue #790). The env hook is backend-resolved, so pin both the
+// declaration and the exact variable — the CN build reads a different name.
+func TestQoderBackendPlugin_ExposesTokenUsage(t *testing.T) {
+	plugin := backends.Lookup("qoder")
+	require.NotNil(t, plugin)
+	require.NotNil(t, plugin.ACP, "qoder needs an ACP plugin for its spawn hook")
+	require.NotNil(t, plugin.ACP.SpawnHooks)
+	require.NotNil(t, plugin.ACP.SpawnHooks.Env)
+	assert.Equal(t, []string{"QODER_EXPOSE_TOKEN_USAGE=1"},
+		plugin.ACP.SpawnHooks.Env(ai.ACPSpawnContext{}))
 }

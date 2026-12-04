@@ -64,29 +64,94 @@ const (
 // TotalTokens is unchanged (it already equals the normalized input + output).
 // The identity is checked before applying, so an agent that reports cache
 // INSIDE input (or omits the counters) is left alone rather than double-counted.
+//
+// Keys are read through readClaudeTokenField so the snake_case spelling used by
+// the Qoder builds (issue #790) is accepted alongside the camelCase one.
 func tokenUsageFromClaudeTokenCount(tc map[string]any) *ai.MetaTokenUsage {
 	u := &ai.MetaTokenUsage{
-		InputTokens:       ai.MetaInt(tc["inputTokens"]),
-		OutputTokens:      ai.MetaInt(tc["outputTokens"]),
-		TotalTokens:       ai.MetaInt(tc["totalTokens"]),
-		CachedReadTokens:  ai.MetaInt(tc["cachedInputTokens"]),
-		CachedWriteTokens: ai.MetaInt(tc["cachedWriteTokens"]),
-		ThoughtTokens:     ai.MetaInt(tc["reasoningOutputTokens"]),
+		InputTokens:       readClaudeTokenField(tc, "inputTokens"),
+		OutputTokens:      readClaudeTokenField(tc, "outputTokens"),
+		TotalTokens:       readClaudeTokenField(tc, "totalTokens"),
+		CachedReadTokens:  readClaudeTokenField(tc, "cachedInputTokens"),
+		CachedWriteTokens: readClaudeTokenField(tc, "cachedWriteTokens"),
+		ThoughtTokens:     readClaudeTokenField(tc, "reasoningOutputTokens"),
 	}
 	// Cache split + input normalization, only when the counters are internally
 	// consistent. A total of 0 means the agent reported no aggregate snapshot
 	// (per-model fallback), and an identity mismatch means the counters use a
 	// different convention — both leave the raw values untouched.
-	if u.TotalTokens > 0 && u.TotalTokens == u.InputTokens+u.OutputTokens+u.CachedReadTokens+u.CachedWriteTokens {
+	// Claude/Codex send totalTokens; Qoder omits it (issue #790), so the
+	// identity is also checked without it when the cache counters are present —
+	// otherwise Qoder rows would keep the uncached remainder as "input" and have
+	// no miss side, making its hit rate incomparable with the other backends.
+	cacheOutsideInput := u.TotalTokens > 0 && u.TotalTokens == u.InputTokens+u.OutputTokens+u.CachedReadTokens+u.CachedWriteTokens
+	if !cacheOutsideInput && u.TotalTokens == 0 && u.CachedReadTokens+u.CachedWriteTokens > 0 {
+		cacheOutsideInput = true
+	}
+	if cacheOutsideInput {
 		u.CacheHitTokens = u.CachedReadTokens
 		u.CacheMissTokens = u.InputTokens
 		u.InputTokens += u.CachedReadTokens + u.CachedWriteTokens
+		if u.TotalTokens == 0 {
+			u.TotalTokens = u.InputTokens + u.OutputTokens
+		}
 	}
 	if u.InputTokens != 0 || u.OutputTokens != 0 || u.TotalTokens != 0 ||
 		u.CachedReadTokens != 0 || u.CachedWriteTokens != 0 || u.ThoughtTokens != 0 {
 		u.Present = true
 	}
 	return u
+}
+
+// readClaudeTokenField reads one token_count field, accepting both the
+// camelCase spelling (Claude/Codex bridges) and the snake_case per-token spelling
+// Qoder uses.
+//
+// Issue #790: qodercli / qoderclicn report
+//
+//	_meta.quota.token_count = { input_tokens, output_tokens,
+//	  cache_read_input_tokens, cache_creation_input_tokens }
+//
+// (verified on qoderclicn 1.1.101). Reading camelCase only found nothing, so
+// every Qoder turn persisted zero tokens even though the CLI had reported real
+// numbers. The two spellings never coexist in one payload, so the camelCase
+// one is preferred and snake_case is only the fallback.
+func readClaudeTokenField(tc map[string]any, camelKey string) int {
+	if v := ai.MetaInt(tc[camelKey]); v != 0 {
+		return v
+	}
+	snakeKey := camelToSnakeTokens(camelKey)
+	if snakeKey == camelKey {
+		return 0
+	}
+	return ai.MetaInt(tc[snakeKey])
+}
+
+// camelToSnakeTokens converts a camelCase token_count key to the snake_case
+// spelling Qoder uses: cachedInputTokens → cached_input_tokens,
+// reasoningOutputTokens → reasoning_output_tokens, and (because the snake form
+// follows the Anthropic cache naming) cachedInputTokens →
+// cache_read_input_tokens / cachedWriteTokens → cache_creation_input_tokens.
+func camelToSnakeTokens(camelKey string) string {
+	switch camelKey {
+	case "cachedInputTokens":
+		return "cache_read_input_tokens"
+	case "cachedWriteTokens":
+		return "cache_creation_input_tokens"
+	}
+	var b []byte
+	for i := 0; i < len(camelKey); i++ {
+		ch := camelKey[i]
+		if ch >= 'A' && ch <= 'Z' {
+			if i > 0 {
+				b = append(b, '_')
+			}
+			b = append(b, ch-'A'+'a')
+			continue
+		}
+		b = append(b, ch)
+	}
+	return string(b)
 }
 
 // ExtractMeta parses a Claude/Codex _meta payload.

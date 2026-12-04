@@ -37,6 +37,11 @@ func init() {
 			ParseToolCallUpdate: claude.ParseACPToolCallUpdate,
 			ExtractMeta:         claude.ExtractMeta,
 		},
+		ACP: &backends.ACPPlugin{
+			// SpawnHooks turns on the CLI's token reporting; without it every
+			// turn's usage is zero (see spawn.go).
+			SpawnHooks: spawnHooks(),
+		},
 		// No ModelSource: the only local source was Qoder's localized
 		// dynamic-texts table, which is a UI string table rather than a model
 		// list — ids were reverse-engineered from widget labels and came out as

@@ -3,6 +3,7 @@ package backends_test
 import (
 	"testing"
 
+	"clawbench/internal/ai"
 	"clawbench/internal/ai/backends"
 	_ "clawbench/internal/ai/backends/all"
 )
@@ -359,10 +360,30 @@ func TestCriticalSpecWiring(t *testing.T) {
 		t.Error("codebuddy needs no extra env; declaring one would apply to every codebuddy spawn")
 	}
 
-	// Neither workaround may leak onto another backend: the hooks are resolved
+	// Qoder / Qoder CN: the CLI reports zero usage unless its
+	// token-usage variable is set. Losing the hook is silent — the context
+	// panel simply stays empty (issue #790) — so pin it here.
+	for id, want := range map[string]string{
+		"qoder":   "QODER_EXPOSE_TOKEN_USAGE=1",
+		"qodercn": "QODERCN_EXPOSE_TOKEN_USAGE=1",
+	} {
+		p := mustLookup(t, id)
+		if p.ACP == nil || p.ACP.SpawnHooks == nil || p.ACP.SpawnHooks.Env == nil {
+			t.Fatalf("%s must declare spawn Env hooks (token usage reporting)", id)
+		}
+		env := p.ACP.SpawnHooks.Env(ai.ACPSpawnContext{})
+		if len(env) != 1 || env[0] != want {
+			t.Errorf("%s spawn env = %v, want [%s]", id, env, want)
+		}
+	}
+
+	// No workaround may leak onto another backend: the hooks are resolved
 	// by backend id, so an unexpected declaration is a copy-paste bug.
+	allowedHooks := map[string]bool{
+		"opencode": true, "codebuddy": true, "qoder": true, "qodercn": true,
+	}
 	for _, p := range backends.All() {
-		if p.ID == "opencode" || p.ID == "codebuddy" {
+		if allowedHooks[p.ID] {
 			continue
 		}
 		if p.Spec.ACPRecoversByReportedCwd {
