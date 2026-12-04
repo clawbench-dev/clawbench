@@ -321,21 +321,13 @@ func buildModelListStateFromSelect(sel *acp.SessionConfigOptionSelect) *ModelLis
 
 	if sel.Options.Ungrouped != nil {
 		for _, v := range *sel.Options.Ungrouped {
-			state.Models = append(state.Models, model.AgentModel{
-				ID:      string(v.Value),
-				Name:    v.Name,
-				Credits: creditsFromOptionMeta(MetaAny(v.Meta)),
-			})
+			state.Models = append(state.Models, optionValueModel(v))
 		}
 	}
 	if sel.Options.Grouped != nil {
 		for _, g := range *sel.Options.Grouped {
 			for _, v := range g.Options {
-				state.Models = append(state.Models, model.AgentModel{
-					ID:      string(v.Value),
-					Name:    v.Name,
-					Credits: creditsFromOptionMeta(MetaAny(v.Meta)),
-				})
+				state.Models = append(state.Models, optionValueModel(v))
 			}
 		}
 	}
@@ -346,6 +338,49 @@ func buildModelListStateFromSelect(sel *acp.SessionConfigOptionSelect) *ModelLis
 
 	return state
 }
+
+// optionValueModel maps one advertised model option to the entry the picker
+// renders and the switch sends.
+//
+// MiniMax Code (mcode) names each model twice — `m:…:<model>:v:` and
+// `m:…:<model>:v:thinking` — but rejects the variant-less form on a switch with
+// `-32603 Invalid model reasoning` (issue #791). A NEW conversation resolves the
+// CLI pin onto whichever option appears first, so ClawBench sent the rejected
+// form and every new conversation failed; a resumed one kept working because it
+// already ran `…:v:thinking`. Filling the empty variant slot of the advertised
+// sibling is therefore required, not cosmetic.
+//
+// Only an empty slot is filled: the bare form is still what the agent reports as
+// its current model, and an id in any other shape (no bare `:v:` slot) is never
+// rewritten.
+func optionValueModel(v acp.SessionConfigSelectOption) model.AgentModel {
+	return model.AgentModel{
+		ID:      fillMissingModelVariant(string(v.Value)),
+		Name:    v.Name,
+		Credits: creditsFromOptionMeta(MetaAny(v.Meta)),
+	}
+}
+
+// fillMissingModelVariant completes an encoded agent-side model id
+// (`m:<provider>:<model>:v:<variant>`) whose variant slot is empty, using the
+// thinking sibling. A custom provider name percent-encodes its colon, so the
+// `m:` prefix stays literal.
+//
+// Only the config-option `model` list goes through here (mcode's channel). A
+// backend that reports its models through the legacy SessionModelState
+// extension keeps its ids verbatim; that path is not known to carry an
+// encoder that needs a variant.
+func fillMissingModelVariant(id string) string {
+	const slot = ":v:"
+	if !strings.HasPrefix(id, "m:") || !strings.HasSuffix(id, slot) {
+		return id
+	}
+	return id + defaultModelVariant
+}
+
+// defaultModelVariant is the variant an encoded id with an empty slot is filled
+// with. See optionValueModel.
+const defaultModelVariant = "thinking"
 
 // creditsFromOptionMeta reads a model's billing multiplier out of an ACP
 // config-option value's extension bag.
