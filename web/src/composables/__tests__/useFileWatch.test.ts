@@ -642,6 +642,54 @@ describe('useFileWatch', () => {
     wrapper.unmount()
   })
 
+  // Opening the panel has the same blind spot as a reconnect: it shows the
+  // listing it kept from last time, and nothing re-reads the directory on open.
+  // A directory created while the panel was closed would stay invisible.
+  describe('when the panel opens', () => {
+    it('reloads the directory listing', async () => {
+      const { wrapper, fileManagerOpen } = setupWatch({ open: false, dir: 'src' })
+      fileManagerOpen.value = true
+      await nextTick()
+
+      expect(mockLoadFiles).toHaveBeenCalledWith('src', false, 0, true)
+      expect(mockRefreshCurrentFile).not.toHaveBeenCalled()
+      wrapper.unmount()
+    })
+
+    it('re-reads the open file and the listing together', async () => {
+      const { wrapper, fileManagerOpen } = setupWatch({ open: false, dir: 'src', file: 'src/a.ts' })
+      fileManagerOpen.value = true
+      await nextTick()
+
+      // The viewer's file can be stale for the same reason the listing is, and
+      // this one call reloads both.
+      expect(mockRefreshCurrentFile).toHaveBeenCalledWith({ clearOnError: true, loadDir: true })
+      expect(mockLoadFiles).not.toHaveBeenCalled()
+      wrapper.unmount()
+    })
+
+    it('does nothing when the panel closes', async () => {
+      const { wrapper, fileManagerOpen } = setupWatch({ open: true, dir: 'src' })
+      fileManagerOpen.value = false
+      await nextTick()
+
+      expect(mockLoadFiles).not.toHaveBeenCalled()
+      expect(mockRefreshCurrentFile).not.toHaveBeenCalled()
+      wrapper.unmount()
+    })
+
+    it('does not duplicate the initial load when the panel starts open', async () => {
+      // Mounted with the panel already open: a fresh page load reads the
+      // listing through its own path, so opening must not add a second read.
+      const { wrapper } = setupWatch({ open: true, dir: 'src' })
+      await nextTick()
+
+      expect(mockLoadFiles).not.toHaveBeenCalled()
+      expect(mockRefreshCurrentFile).not.toHaveBeenCalled()
+      wrapper.unmount()
+    })
+  })
+
   it('reconnects immediately when the app resumes with a dead socket', () => {
     const { wrapper } = setupWatch({ dir: 'src', file: 'src/a.ts' })
     const first = latestWs()

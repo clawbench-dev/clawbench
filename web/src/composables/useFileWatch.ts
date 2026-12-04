@@ -325,6 +325,23 @@ export function useFileWatch(options: UseFileWatchOptions) {
     }
   }, { immediate: true })
 
+  // The panel reuses whatever listing it last showed: nothing re-reads the
+  // directory when it opens, so a directory created while the panel was closed
+  // (a clone run by an AI turn, an archive unpacked elsewhere) stays invisible
+  // until the user hits refresh. Re-reading on open is the whole fix, and it is
+  // the same read the panel already does on navigation.
+  //
+  // An open file can be stale for the same reason, and the viewer has to catch
+  // up with it too — refreshCurrentFile reloads the file AND the listing.
+  watch(fileManagerOpen, (open) => {
+    if (!open) return
+    if (currentFile.value?.path) {
+      void refreshCurrentFile({ clearOnError: true, loadDir: true })
+      return
+    }
+    void store.loadFiles(currentDir.value || '', false, 0, true)
+  })
+
   // Update watched paths on navigation
   watch([currentDir, () => currentFile.value?.path], () => {
     if (ws && connected) {
