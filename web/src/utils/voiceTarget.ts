@@ -23,6 +23,10 @@
  * state). Editors therefore have to opt in through a host that writes through
  * their own API; an unregistered contenteditable is still "no target" and
  * falls through to the capsule rather than silently losing text.
+ *
+ * Besides "whatever holds the caret", this module names the chat composer: it
+ * is the default destination when nothing focused can take the text (see
+ * `findChatVoiceTarget`).
  */
 
 /** A writable surface dictation can be spliced into. */
@@ -220,6 +224,45 @@ export function findVoiceTarget(doc: Document = document): VoiceTarget | null {
   const active = doc.activeElement
   if (!active || active === doc.body) return null
   return createVoiceTarget(active)
+}
+
+/**
+ * The chat composer, by the one attribute it sets for this purpose.
+ *
+ * The composer is the app's default writing surface: with no caret anywhere,
+ * dictation belongs there rather than in the capsule — the user is talking to
+ * the assistant, and a capsule they then have to copy out of is a step they
+ * never asked for.
+ */
+export function findChatComposer(doc: Document = document): Element | null {
+  return doc.querySelector('[data-voice-chat-input]')
+}
+
+/**
+ * Whether a surface is on screen *right now*.
+ *
+ * The composer is kept mounted (v-show) when the user switches to another tab,
+ * so "it is in the DOM" says nothing: dictating into a hidden box writes the
+ * text where nobody can see it, and the capsule would have shown it. A
+ * zero-sized box is hidden too — it takes no room on the pane it claims to
+ * occupy.
+ */
+export function voiceSurfaceVisible(el: Element | null): el is HTMLElement {
+  if (!el || !el.isConnected) return false
+  const r = el.getBoundingClientRect()
+  return r.width > 0 && r.height > 0
+}
+
+/**
+ * The composer as a dictation target, or null when it is not on screen.
+ *
+ * Read-only / disabled and `data-voice-ignore` are inherited from
+ * `createVoiceTarget`, so there is exactly one rule for what may be written to.
+ */
+export function findChatVoiceTarget(doc: Document = document): VoiceTarget | null {
+  const el = findChatComposer(doc)
+  if (!voiceSurfaceVisible(el)) return null
+  return createVoiceTarget(el)
 }
 
 /** Text in front of our insertion point, sent as recognition context. */

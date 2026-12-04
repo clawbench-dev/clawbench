@@ -1,10 +1,12 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import {
   createVoiceTarget,
+  findChatVoiceTarget,
   findVoiceTarget,
   registerVoiceHost,
   removeVoiceText,
   textBeforeTarget,
+  voiceSurfaceVisible,
   writeVoiceText,
   type VoiceTargetHost,
 } from './voiceTarget'
@@ -239,5 +241,65 @@ describe('voiceTarget', () => {
 
     alive = true
     expect(createVoiceTarget(content)).not.toBeNull()
+  })
+
+  /**
+   * The chat composer is the default destination when no caret can take the
+   * text: dictating with nothing focused used to land in the capsule, which
+   * the user then had to copy into the box by hand.
+   */
+  describe('chat composer fallback', () => {
+    /** A visible composer. jsdom lays nothing out, so the box is faked. */
+    function composer(value = '', visible = true): HTMLTextAreaElement {
+      const el = document.createElement('textarea')
+      el.setAttribute('data-voice-chat-input', '')
+      el.value = value
+      document.body.appendChild(el)
+      el.getBoundingClientRect = () => ({
+        width: visible ? 600 : 0,
+        height: visible ? 40 : 0,
+        top: 0, left: 0, right: visible ? 600 : 0, bottom: visible ? 40 : 0,
+        x: 0, y: 0,
+        toJSON: () => ({}),
+      }) as DOMRect
+      return el
+    }
+
+    it('resolves the composer even though nothing has focus', () => {
+      const el = composer('已有')
+      expect(document.activeElement).not.toBe(el)
+      const t = findChatVoiceTarget()!
+      expect(t.el).toBe(el)
+      // The caret is at the end of what is already typed: dictation continues
+      // the sentence instead of overwriting it.
+      expect(t.start).toBe(2)
+      writeVoiceText(t, '接着说的话')
+      expect(el.value).toBe('已有接着说的话')
+    })
+
+    it('is not offered while the composer is off screen', () => {
+      // v-show keeps the composer mounted on another tab; zero size is the only
+      // honest signal that nobody can see where the text is going.
+      composer('', false)
+      expect(findChatVoiceTarget()).toBeNull()
+      expect(voiceSurfaceVisible(document.querySelector('[data-voice-chat-input]'))).toBe(false)
+    })
+
+    it('is not offered when the composer is disabled', () => {
+      composer('').disabled = true
+      expect(findChatVoiceTarget()).toBeNull()
+    })
+
+    it('is not offered when no composer is mounted at all', () => {
+      expect(findChatVoiceTarget()).toBeNull()
+    })
+
+    it('does not hijack focus: the caret stays where the user left it', () => {
+      const other = textarea('别处', 0)
+      const el = composer('')
+      findChatVoiceTarget()
+      expect(document.activeElement).toBe(other)
+      expect(el.value).toBe('')
+    })
   })
 })

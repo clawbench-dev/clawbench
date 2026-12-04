@@ -12,10 +12,13 @@
  *   - a writable input/textarea owns focus → `startAt` / `startGlobal` writes
  *     into it at the caret (replacing the selection). This is the normal path
  *     for every field in the app, not just the chat box.
- *   - nothing writable is focused (password box, read-only view, terminal,
- *     plain page) → the text collects in `inputText` and the capsule banner
- *     shows it. The user then copies it, drops it into the chat box, or
- *     discards it; it is never silently lost.
+ *   - nothing writable is focused → the chat composer, if it is on screen. The
+ *     shortcut is a "talk to the assistant" gesture, so with no caret anywhere
+ *     that is where the words belong; the user would otherwise have to copy
+ *     them out of the capsule by hand every single time.
+ *   - no caret and no visible composer (another tab, no agent configured) →
+ *     the text collects in `inputText` and the capsule banner shows it. The
+ *     user then copies it or discards it; it is never silently lost.
  *
  * Recognized text is never auto-sent.
  */
@@ -28,6 +31,7 @@ import { appLog } from '@/utils/appLog'
 import { acquireMic, classifyMicError, describeMicError, logMicEnv } from '@/utils/micCapture'
 import {
   createVoiceTarget,
+  findChatVoiceTarget,
   findVoiceTarget,
   removeVoiceText,
   textBeforeTarget,
@@ -284,10 +288,15 @@ export function useVoiceInput() {
    * Starts dictation wherever the caret is.
    *
    * This is the global shortcut's entry point: a writable field takes the
-   * text at its caret; anything else falls back to the capsule.
+   * text at its caret; with no caret to speak of, the chat composer does — and
+   * only when the composer is not on screen does the capsule take over.
+   *
+   * The composer is reached *after* `findVoiceTarget` rather than through it:
+   * the caret rule stays "whatever holds focus", and this is the fallback for
+   * when that answer is "nothing".
    */
   async function startGlobal() {
-    const t = findVoiceTarget()
+    const t = findVoiceTarget() ?? findChatVoiceTarget()
     if (t) {
       await begin(t, textBeforeTarget(t))
       return
