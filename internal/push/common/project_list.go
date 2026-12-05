@@ -51,7 +51,7 @@ func renderProjectList(refs []ProjectRef, total int) string {
 		}
 		fmt.Fprintf(&sb, "%d. `%s`%s\n", r.Index, r.Path, mark)
 	}
-	sb.WriteString("\n" + T("PushNewListUsage"))
+	sb.WriteString("\n\n" + T("PushNewListUsage"))
 	if total > len(refs) {
 		sb.WriteString("\n\n" + T("PushNewListTruncated", map[string]any{
 			TemplateCount: len(refs),
