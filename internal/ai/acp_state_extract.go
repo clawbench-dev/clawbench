@@ -319,17 +319,15 @@ func buildModelListStateFromSelect(sel *acp.SessionConfigOptionSelect) *ModelLis
 		CurrentModelID: string(sel.CurrentValue),
 	}
 
-	if sel.Options.Ungrouped != nil {
-		for _, v := range *sel.Options.Ungrouped {
-			state.Models = append(state.Models, optionValueModel(v))
-		}
+	options := modelOptionValues(sel)
+	// The whole list is known here, so a fill can be checked against it: an id
+	// is only completed when the agent really advertises the completed form.
+	offered := make(map[string]struct{}, len(options))
+	for _, v := range options {
+		offered[string(v.Value)] = struct{}{}
 	}
-	if sel.Options.Grouped != nil {
-		for _, g := range *sel.Options.Grouped {
-			for _, v := range g.Options {
-				state.Models = append(state.Models, optionValueModel(v))
-			}
-		}
+	for _, v := range options {
+		state.Models = append(state.Models, optionValueModel(v, offered))
 	}
 
 	if len(state.Models) == 0 && state.CurrentModelID == "" {
@@ -337,6 +335,21 @@ func buildModelListStateFromSelect(sel *acp.SessionConfigOptionSelect) *ModelLis
 	}
 
 	return state
+}
+
+// modelOptionValues flattens the select's options (grouped or not) in display
+// order.
+func modelOptionValues(sel *acp.SessionConfigOptionSelect) []acp.SessionConfigSelectOption {
+	var out []acp.SessionConfigSelectOption
+	if sel.Options.Ungrouped != nil {
+		out = append(out, *sel.Options.Ungrouped...)
+	}
+	if sel.Options.Grouped != nil {
+		for _, g := range *sel.Options.Grouped {
+			out = append(out, g.Options...)
+		}
+	}
+	return out
 }
 
 // optionValueModel maps one advertised model option to the entry the picker
@@ -350,12 +363,14 @@ func buildModelListStateFromSelect(sel *acp.SessionConfigOptionSelect) *ModelLis
 // already ran `…:v:thinking`. Filling the empty variant slot of the advertised
 // sibling is therefore required, not cosmetic.
 //
-// Only an empty slot is filled: the bare form is still what the agent reports as
-// its current model, and an id in any other shape (no bare `:v:` slot) is never
-// rewritten.
-func optionValueModel(v acp.SessionConfigSelectOption) model.AgentModel {
+// Only an empty slot is filled, and only when the filled id is in `offered`
+// (the agent's own list): an id in any other shape is never rewritten, and a
+// model the agent lists ONLY in the variant-less form keeps that form. Naming a
+// form the agent never offered would make keepUnlistedModel skip the switch and
+// leave the session on its previous model without any error.
+func optionValueModel(v acp.SessionConfigSelectOption, offered map[string]struct{}) model.AgentModel {
 	return model.AgentModel{
-		ID:      fillMissingModelVariant(string(v.Value)),
+		ID:      fillMissingModelVariant(string(v.Value), offered),
 		Name:    v.Name,
 		Credits: creditsFromOptionMeta(MetaAny(v.Meta)),
 	}
@@ -363,19 +378,23 @@ func optionValueModel(v acp.SessionConfigSelectOption) model.AgentModel {
 
 // fillMissingModelVariant completes an encoded agent-side model id
 // (`m:<provider>:<model>:v:<variant>`) whose variant slot is empty, using the
-// thinking sibling. A custom provider name percent-encodes its colon, so the
-// `m:` prefix stays literal.
+// thinking sibling THE AGENT ADVERTISES. A custom provider name percent-encodes
+// its colon, so the `m:` prefix stays literal.
 //
 // Only the config-option `model` list goes through here (mcode's channel). A
 // backend that reports its models through the legacy SessionModelState
 // extension keeps its ids verbatim; that path is not known to carry an
 // encoder that needs a variant.
-func fillMissingModelVariant(id string) string {
+func fillMissingModelVariant(id string, offered map[string]struct{}) string {
 	const slot = ":v:"
 	if !strings.HasPrefix(id, "m:") || !strings.HasSuffix(id, slot) {
 		return id
 	}
-	return id + defaultModelVariant
+	filled := id + defaultModelVariant
+	if _, ok := offered[filled]; !ok {
+		return id
+	}
+	return filled
 }
 
 // defaultModelVariant is the variant an encoded id with an empty slot is filled
