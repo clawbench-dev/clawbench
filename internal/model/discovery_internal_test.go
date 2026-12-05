@@ -134,15 +134,15 @@ func TestBuildCommonPrompt_MediaEmbedRules(t *testing.T) {
 // user response MUST use a question card", and it is marked Highest Priority),
 // and the Judgment list said only "when the user has to decide, ask" — so the
 // model read every uncertainty as a decision the user had to make and asked
-// instead of spending one tool call. The Initiative section and the self-check
+// instead of spending one tool call. The Initiative section and the go-read-it
 // line are what push back; without them the question habit wins on position.
 func TestBuildBuiltinPrompt_AsksOnlyWhenToolsCannotAnswer(t *testing.T) {
 	prompt := BuildBuiltinPrompt()
 
 	assert.Contains(t, prompt, "## Initiative")
-	assert.Contains(t, prompt, "which tool could answer it")
+	assert.Contains(t, prompt, "Which tool to use is your call, not theirs")
 	assert.Contains(t, prompt, "Never replace one read or one command with \"please confirm\"")
-	assert.Contains(t, prompt, "Do not outsource verification to the user")
+	assert.Contains(t, prompt, "never outsource verification to the user")
 
 	// Initiative must come before Judgment: the model weighs earlier sections
 	// more heavily, and a rule filed after the ask-the-user line loses to it.
