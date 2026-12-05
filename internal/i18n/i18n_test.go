@@ -351,7 +351,6 @@ func TestT_AllKeysPresentInBothLanguages(t *testing.T) {
 		"PushCommandWithAttachment",
 		"PushHelpTitle",
 		"PushHelpBody",
-		"PushInvalidSessionID",
 		"PushShowRunning",
 	}
 
@@ -460,7 +459,7 @@ func TestLocalizerForLocale_PushNotificationKeys(t *testing.T) {
 		"PushUnsupportedMsgType", "PushSendMessageFailed", "PushMessageSent",
 		"PushNoSessionSelected", "PushErrorTitle", "PushUnsupportedTitle",
 		"PushSelectSessionTitle", "PushSubscribedTitle", "PushSessionListTitle",
-		"PushSessionListIntro", "PushSessionListIntroFeishu", "PushNoProject", "PushNoTitle", "PushSessionLabelPrefix",
+		"PushSessionListIntro", "PushSessionListIntroFeishu", "PushNoProject", "PushNoTitle",
 		"PushSubscribedNoAvailableDingtalk", "PushSubscribedNoAvailableFeishu",
 		"PushSubscribedListFailedDingtalk", "PushSubscribedListFailedFeishu",
 		"PushSubscribedNoSessionsDingtalk", "PushSubscribedNoSessionsFeishu",
@@ -509,11 +508,10 @@ func TestPushTemplatesKeepPlaceholders(t *testing.T) {
 		"PushShowSessionLabel":      {"Label": "L"},
 		"PushStoppedRunning":        {"Label": "L", "Count": 2},
 		"PushStoppedIdle":           {"Label": "L", "Count": 0},
-		"PushNewCreated":            {"Project": "/p", "ID": "abc"},
+		"PushNewCreated":            {"Project": "/p"},
 		"PushNewProjectOutOfRange":  {"Count": 3},
 		"PushNewListTruncated":      {"Count": 2, "Total": 9},
 		"PushCommandWithAttachment": {"Command": "/new"},
-		"PushInvalidSessionID":      {"ID": "abc"},
 	}
 	for key, data := range withData {
 		for _, loc := range []string{"en", "zh"} {
