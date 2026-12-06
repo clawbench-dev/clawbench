@@ -839,6 +839,15 @@ paths:
     post:
       tags: [Auth]
       summary: 修改密码
+      description: |
+        新密码至少 8 位、最多 32 位，且必须同时含字母与数字。
+
+        `current_password` 在**当前用的是服务端自动生成的密码**时可以留空
+        （`GET /api/config` 的 `password_auto_generated` 为 true）：那个字符串是
+        首次启动时服务端自己造的（存在数据目录的 `auto-password`、打印在启动横幅里），
+        用户从没选过它，而本接口本来就在登录鉴权之后，再要一遍只是让人重打一串随机
+        hex。用户自己设过密码之后（标记为 false）留空一律 `400` `empty_password`。
+        成功即改写 `session_token` 与 cookie 令牌，旧会话失效，无需重启。
       operationId: configPassword
       requestBody:
         required: true
@@ -849,6 +858,7 @@ paths:
               properties:
                 current_password:
                   type: string
+                  description: 当前密码；服务端自动生成的密码可以留空
                 new_password:
                   type: string
       responses:
@@ -1367,8 +1377,10 @@ paths:
       tags: [Config]
       summary: 读取服务端配置
       description: |
-        返回完整配置（密码等敏感字段被剥离）。`appearance` 只含服务端持有的共享壁纸
-        资源；来源 / 总开关 / 选中项是每台设备的浏览器偏好，不在配置中。
+        返回完整配置（密码等敏感字段被剥离）。`has_password` 表示是否配了登录密码；
+        `password_auto_generated` 表示当前密码是服务端首次启动时自动生成的那个
+        （见 `POST /api/config/password`：这种状态下改密码不用填旧密码）。`appearance`
+        只含服务端持有的共享壁纸资源；来源 / 总开关 / 选中项是每台设备的浏览器偏好，不在配置中。
 
         `port_forward` 段只有 `enabled` / `port` / `transport`（`host_key` 与
         `allowed_ports` 不下发），`enabled` **恒为 `true`**。
