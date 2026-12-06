@@ -187,10 +187,10 @@ func TestManifestValidateCard(t *testing.T) {
 		wantErr string
 	}{
 		{"完整卡片清单通过", func(*Manifest) {}, ""},
-		{"hosted 不能声明卡片", func(m *Manifest) {
+		{"hosted 卡片不能用平台 dataSource", func(m *Manifest) {
 			*m = *validHosted()
 			m.Card = validCardManifest().Card
-		}, "card requires kind"},
+		}, "requires kind \"frontend\""},
 		{"标签名必须小写", func(m *Manifest) { m.Card.Tag = "Scheduled-Task" }, "invalid"},
 		{"缺 prompt 被拒绝", func(m *Manifest) { m.Card.Prompt = " " }, "prompt is required"},
 		{"作用域必须合法", func(m *Manifest) { m.Card.PromptScope = "sometimes" }, "promptScope"},
@@ -204,6 +204,7 @@ func TestManifestValidateCard(t *testing.T) {
 		{"属性类型必须合法", func(m *Manifest) { m.Card.Attributes[0].Type = "bool" }, "unknown type"},
 		{"隐藏但没有卡片被拒绝", func(m *Manifest) { m.Card = nil; m.Hidden = true }, "hidden requires"},
 		{"卡片模块必须是 js", func(m *Manifest) { m.Card.Entry = "card.html" }, ".js module"},
+		{"readPath 必须带 id 占位", func(m *Manifest) { m.Card.ReadPath = "/api/todos" }, "{{id}}"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -239,5 +240,30 @@ func TestManifestCardSpec(t *testing.T) {
 	plain := &Manifest{ID: "x", Name: "X", Kind: KindFrontend}
 	if _, ok := plain.CardSpec(); ok {
 		t.Fatal("a manifest without a card returned a spec")
+	}
+}
+
+func TestValidateCardReadPath(t *testing.T) {
+	for _, bad := range []string{"/api/todos", "api/todos/{{id}}", "/../x/{{id}}", "/a//b/{{id}}", "/a\\b/{{id}}"} {
+		if err := validateCardReadPath(bad); err == nil {
+			t.Fatalf("validateCardReadPath(%q) = nil", bad)
+		}
+	}
+	if err := validateCardReadPath("/api/todos/{{id}}"); err != nil {
+		t.Fatalf("valid readPath rejected: %v", err)
+	}
+}
+
+func TestManifestHostedCardWithReadPath(t *testing.T) {
+	m := validHosted()
+	m.Card = validCardManifest().Card
+	m.Card.DataSource = ""
+	m.Card.ReadPath = "/api/todos/{{id}}"
+	if err := m.Validate(); err != nil {
+		t.Fatalf("hosted card rejected: %v", err)
+	}
+	spec, ok := m.CardSpec()
+	if !ok || spec.Kind != string(KindHosted) || spec.ReadPath != "/api/todos/{{id}}" {
+		t.Fatalf("spec = %+v, ok=%v", spec, ok)
 	}
 }

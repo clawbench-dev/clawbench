@@ -7,6 +7,8 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -57,6 +59,7 @@ func readSSEFrames(t *testing.T, r io.Reader) []sseFrame {
 }
 
 func TestServeAppAskStream_EmitsSSEFrames(t *testing.T) {
+	beginAskFixture(t)
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream")
 		_, _ = io.WriteString(w, "data: {\"choices\":[{\"delta\":{\"content\":\"你\"}}]}\n\n")
@@ -66,10 +69,14 @@ func TestServeAppAskStream_EmitsSSEFrames(t *testing.T) {
 	defer upstream.Close()
 	configureSummary(t, upstream.URL)
 
-	srv := httptest.NewServer(http.HandlerFunc(ServeAppAsk))
+	beginAskFixture(t)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r.Header.Set(appCapabilityHeader, appHost.Tokens.Issue(askFixtureApp, beginAskProject))
+		ServeAppAsk(w, r)
+	}))
 	defer srv.Close()
 
-	resp, err := http.Post(srv.URL, "application/json", strings.NewReader(`{"prompt":"hi","stream":true}`))
+	resp, err := postAsk(srv.URL, `{"prompt":"hi","stream":true}`)
 	if err != nil {
 		t.Fatalf("post: %v", err)
 	}
@@ -118,6 +125,7 @@ func TestServeAppAskStream_EmitsSSEFrames(t *testing.T) {
 }
 
 func TestServeAppAsk_NonStreamingUnchanged(t *testing.T) {
+	beginAskFixture(t)
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = io.WriteString(w, `{"choices":[{"message":{"content":"整段答案"},"finish_reason":"stop"}]}`)
@@ -125,9 +133,10 @@ func TestServeAppAsk_NonStreamingUnchanged(t *testing.T) {
 	defer upstream.Close()
 	configureSummary(t, upstream.URL)
 
+	beginAskFixture(t)
 	w := httptest.NewRecorder()
-	ServeAppAsk(w, httptest.NewRequest(http.MethodPost, "/api/apps/_ask",
-		strings.NewReader(`{"prompt":"hi"}`)))
+	r := askRequest("/api/apps/_ask", `{"prompt":"hi"}`)
+	ServeAppAsk(w, r)
 	if w.Code != http.StatusOK {
 		t.Fatalf("status %d: %s", w.Code, w.Body.String())
 	}
@@ -141,14 +150,19 @@ func TestServeAppAsk_NonStreamingUnchanged(t *testing.T) {
 
 // 流已经开始后才发现没配模型：状态码已经发出去了，只能把原因放进 error 帧。
 func TestServeAppAskStream_MissingModelIsErrorFrame(t *testing.T) {
+	beginAskFixture(t)
 	prev := model.ConfigInstance.AISummary
 	model.ConfigInstance.AISummary = model.AISummaryConfig{}
 	t.Cleanup(func() { model.ConfigInstance.AISummary = prev })
 
-	srv := httptest.NewServer(http.HandlerFunc(ServeAppAsk))
+	beginAskFixture(t)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r.Header.Set(appCapabilityHeader, appHost.Tokens.Issue(askFixtureApp, beginAskProject))
+		ServeAppAsk(w, r)
+	}))
 	defer srv.Close()
 
-	resp, err := http.Post(srv.URL, "application/json", strings.NewReader(`{"prompt":"hi","stream":true}`))
+	resp, err := postAsk(srv.URL, `{"prompt":"hi","stream":true}`)
 	if err != nil {
 		t.Fatalf("post: %v", err)
 	}
@@ -179,6 +193,7 @@ func TestServeAppAskStream_MissingModelIsErrorFrame(t *testing.T) {
 
 // 客户端断开必须把上游请求一起取消，否则用户关了面板，模型还在后台烧钱。
 func TestServeAppAskStream_ClientCancelStopsUpstream(t *testing.T) {
+	beginAskFixture(t)
 	started := make(chan struct{})
 	upstreamDone := make(chan struct{})
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -194,7 +209,11 @@ func TestServeAppAskStream_ClientCancelStopsUpstream(t *testing.T) {
 	defer upstream.Close()
 	configureSummary(t, upstream.URL)
 
-	srv := httptest.NewServer(http.HandlerFunc(ServeAppAsk))
+	beginAskFixture(t)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r.Header.Set(appCapabilityHeader, appHost.Tokens.Issue(askFixtureApp, beginAskProject))
+		ServeAppAsk(w, r)
+	}))
 	defer srv.Close()
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -256,14 +275,54 @@ func TestServeAppInvoke_AskStream(t *testing.T) {
 
 // 令牌请求必须声明 ai.ask；浏览器（登录态）请求不查。
 func TestServeAppAsk_TokenRequiresCapability(t *testing.T) {
-	_, reg := setupAppHost(t)
-	putApp(t, reg, "noask", `{"id":"noask","name":"N","kind":"hosted","command":["true"],"capabilities":["app.self"]}`)
+	beginAskFixture(t)
+	putApp(t, appHost.Registry, "noask", `{"id":"noask","name":"N","kind":"hosted","command":["true"],"capabilities":["app.self"]}`)
 
 	r := httptest.NewRequest(http.MethodPost, "/api/apps/_ask", strings.NewReader(`{"prompt":"hi"}`))
-	r.Header.Set(appCapabilityHeader, appHost.Tokens.Issue("noask", "/tmp/proj"))
+	r.Header.Set(appCapabilityHeader, appHost.Tokens.Issue("noask", beginAskProject))
 	w := httptest.NewRecorder()
-	ServeAppAsk(w, r)
+	testRouter(r).ServeHTTP(w, r)
 	if w.Code != http.StatusForbidden {
 		t.Fatalf("status %d, want 403: %s", w.Code, w.Body.String())
 	}
 }
+
+// askFixtureApp 是问答测试用的带后台应用：声明了 ai.ask，令牌带项目。
+const askFixtureApp = "ask-fixture"
+
+// beginAskFixture 为问答测试装一个已登记的应用；令牌身份要求应用存在且带项目。
+func beginAskFixture(t *testing.T) {
+	t.Helper()
+	_, reg := setupAppHost(t)
+	putApp(t, reg, askFixtureApp, `{"id":"`+askFixtureApp+`","name":"Ask","kind":"hosted","command":["true"],"capabilities":["ai.ask"]}`)
+	projIf := t.TempDir()
+	if _, err := os.Stat(projIf); err != nil {
+		t.Fatal(err)
+	}
+	beginAskProject = projIf
+}
+
+// askRequest 构造一条带项目 cookie 的问答请求。
+func askRequest(_ string, body string) *http.Request {
+	r := httptest.NewRequest(http.MethodPost, "/api/apps/_ask", strings.NewReader(body))
+	r.Header.Set(appCapabilityHeader, appHost.Tokens.Issue(askFixtureApp, beginAskProject))
+	r.AddCookie(&http.Cookie{
+		Name:  model.ScopedCookieName("clawbench_project"),
+		Value: url.QueryEscape(beginAskProject),
+	})
+	return r
+}
+
+// postAsk 用带项目 cookie 的请求打一个真实监听的服务。
+func postAsk(target, body string) (*http.Response, error) {
+	req, err := http.NewRequest(http.MethodPost, target, strings.NewReader(body))
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set(appCapabilityHeader, appHost.Tokens.Issue(askFixtureApp, beginAskProject))
+	return http.DefaultClient.Do(req)
+}
+
+// beginAskProject 是 beginAskFixture 建出来的项目目录，令牌绑在它上面。
+var beginAskProject string

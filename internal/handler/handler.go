@@ -734,15 +734,16 @@ func RegisterRoutes(mux *http.ServeMux) {
 	// 单独注册成精确路径而不是从 /api/apps/ 前缀里再分：路由表是"哪些路径需要
 	// 登录"的唯一清单，让一条路径同时有两种进门方式，最清楚的写法是把它自己列
 	// 出来，而不是在前缀 handler 里开分支。
+	registerRaw("/api/apps/_self", appTokenAllowed(ServeAppSelf))
 	registerRaw("/api/apps/_ask", appTokenAllowed(ServeAppAsk))
+	registerRaw("/api/apps/_read", appTokenAllowed(ServeAppFileRead))
+	registerRaw("/api/apps/_list", appTokenAllowed(ServeAppFileList))
 	registerRaw("/api/apps/_notify", appTokenAllowed(ServeAppNotify))
 	registerRaw("/api/apps/_share", appTokenAllowed(ServeAppShare))
 	registerRaw("/api/apps/_script", appTokenAllowed(ServeAppScript))
 	registerRaw("/api/apps/_chat/inject", appTokenAllowed(ServeAppChatInject))
 	registerRaw("/api/apps/_upload", appTokenAllowed(ServeAppUpload))
 	registerRaw("/api/apps/_task", appTokenAllowed(ServeAppTaskCreate))
-	registerRaw("/api/apps/_task/list", appTokenAllowed(ServeAppTaskList))
-	registerRaw("/api/apps/_task/delete", appTokenAllowed(ServeAppTaskDelete))
 	register("/api/apps/", ServeAppPrefix)
 
 	// 应用页面用的客户端脚本。**公开**：页面是 opaque origin（沙箱），加载脚本时

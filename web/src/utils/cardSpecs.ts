@@ -15,11 +15,15 @@ export interface CardSpec {
   title?: string
   fallback?: string
   dataSource?: string
+  readPath?: string
+  kind?: string
   icon?: string
   entry?: string
   idField?: string
   version?: string
   attributes?: Array<{ name: string; required?: boolean; type?: string }>
+  /** What the declaring app asked for; the card bridge enforces it. */
+  capabilities?: string[]
 }
 
 let cache: Record<string, CardSpec> | null = null

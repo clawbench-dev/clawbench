@@ -285,7 +285,7 @@ func TestServeAppInvoke_FileRead(t *testing.T) {
 			`{"capability":"file.read","payload":{"path":"`+rel+`"}}`)
 		withProjectCookie(r, projectDir)
 		w := httptest.NewRecorder()
-		ServeAppInvoke(w, r)
+		testRouter(r).ServeHTTP(w, r)
 		return w
 	}
 
@@ -474,7 +474,7 @@ func TestServeAppInvoke_RejectsAppToken(t *testing.T) {
 	r.Header.Set(appCapabilityHeader, appHost.Tokens.Issue("lite", t.TempDir()))
 
 	w := httptest.NewRecorder()
-	ServeAppInvoke(w, r)
+	testRouter(r).ServeHTTP(w, r)
 	if w.Code != http.StatusForbidden {
 		t.Fatalf("status %d, want 403: %s", w.Code, w.Body.String())
 	}
@@ -630,10 +630,10 @@ func TestServeAppInvoke_UndeclaredNewCapabilities(t *testing.T) {
 
 // TestServeAppAsk_RejectsEmptyPrompt 确认平台级问答入口的边界。
 func TestServeAppAsk_RejectsEmptyPrompt(t *testing.T) {
+	beginAskFixture(t)
 	w := httptest.NewRecorder()
-	r := httptest.NewRequest(http.MethodPost, "/api/apps/_ask", strings.NewReader(`{"prompt":""}`))
-	r.Header.Set("Content-Type", "application/json")
-	ServeAppAsk(w, r)
+	r := askRequest("/api/apps/_ask", `{"prompt":""}`)
+	testRouter(r).ServeHTTP(w, r)
 	if w.Code != http.StatusBadRequest {
 		t.Fatalf("status %d: %s", w.Code, w.Body.String())
 	}
@@ -642,12 +642,12 @@ func TestServeAppAsk_RejectsEmptyPrompt(t *testing.T) {
 // TestServeAppAsk_RejectsOversizePrompt 确认超长输入在边界上失败，
 // 而不是进到后台被悄悄截断。
 func TestServeAppAsk_RejectsOversizePrompt(t *testing.T) {
+	beginAskFixture(t)
 	big := strings.Repeat("x", appAskMaxPrompt+1)
 	body, _ := json.Marshal(map[string]string{"prompt": big})
 	w := httptest.NewRecorder()
-	r := httptest.NewRequest(http.MethodPost, "/api/apps/_ask", strings.NewReader(string(body)))
-	r.Header.Set("Content-Type", "application/json")
-	ServeAppAsk(w, r)
+	r := askRequest("/api/apps/_ask", string(body))
+	testRouter(r).ServeHTTP(w, r)
 	if w.Code != http.StatusRequestEntityTooLarge {
 		t.Fatalf("status %d: %s", w.Code, w.Body.String())
 	}
@@ -656,10 +656,11 @@ func TestServeAppAsk_RejectsOversizePrompt(t *testing.T) {
 // TestServeAppNotify_RejectsEmptyTitle 确认通知写入必须有标题：
 // 通知中心是一行行扫的列表，没有标题的行无法阅读。
 func TestServeAppNotify_RejectsEmptyTitle(t *testing.T) {
+	notifyFixture(t)
 	w := httptest.NewRecorder()
 	r := httptest.NewRequest(http.MethodPost, "/api/apps/_notify", strings.NewReader(`{"body":"x"}`))
 	r.Header.Set("Content-Type", "application/json")
-	ServeAppNotify(w, r)
+	testRouter(r).ServeHTTP(w, r)
 	if w.Code != http.StatusBadRequest {
 		t.Fatalf("status %d: %s", w.Code, w.Body.String())
 	}
@@ -667,11 +668,12 @@ func TestServeAppNotify_RejectsEmptyTitle(t *testing.T) {
 
 // TestServeAppNotify_RejectsOversizeBody 确认超长正文被拒。
 func TestServeAppNotify_RejectsOversizeBody(t *testing.T) {
-	body, _ := json.Marshal(map[string]string{"title": "t", "body": strings.Repeat("y", appNotifyMaxBody+1)})
+	notifyFixture(t)
 	w := httptest.NewRecorder()
-	r := httptest.NewRequest(http.MethodPost, "/api/apps/_notify", strings.NewReader(string(body)))
-	r.Header.Set("Content-Type", "application/json")
-	ServeAppNotify(w, r)
+	testRouter(backendReq("notify-app", "/api/apps/_notify",
+		`{"title":"t","body":"`+strings.Repeat("y", appNotifyMaxBody+1)+`"}`)).ServeHTTP(w,
+		backendReq("notify-app", "/api/apps/_notify",
+			`{"title":"t","body":"`+strings.Repeat("y", appNotifyMaxBody+1)+`"}`))
 	if w.Code != http.StatusRequestEntityTooLarge {
 		t.Fatalf("status %d: %s", w.Code, w.Body.String())
 	}
@@ -732,13 +734,13 @@ func TestServeAppDelete_RejectsPathTraversal(t *testing.T) {
 // 这不是咬文嚼字：调用方是应用界面，它只能对 400 + msgKey 做出"去设置里选一个
 // 模型"的提示。报 500 时它除了"出错了"没有别的可说，而用户也无事可做。
 func TestServeAppAsk_MissingSummaryModelIs400(t *testing.T) {
+	beginAskFixture(t)
 	prev := model.ConfigInstance.AISummary
 	model.ConfigInstance.AISummary = model.AISummaryConfig{}
 	t.Cleanup(func() { model.ConfigInstance.AISummary = prev })
 
 	w := httptest.NewRecorder()
-	ServeAppAsk(w, appReq(t, http.MethodPost, "/api/apps/_ask",
-		`{"prompt":"hello"}`))
+	ServeAppAsk(w, askRequest("/api/apps/_ask", `{"prompt":"hello"}`))
 	if w.Code != http.StatusBadRequest {
 		t.Fatalf("status = %d, want 400: %s", w.Code, w.Body.String())
 	}
@@ -930,4 +932,11 @@ func TestServeAppVoiceJS_MethodAndHead(t *testing.T) {
 		// The URL carries no fingerprint, so a cached copy would survive an upgrade.
 		t.Fatalf("Cache-Control = %q", w.Header().Get("Cache-Control"))
 	}
+}
+
+// notifyFixture 装一个声明了 notify.write 的带后台应用。
+func notifyFixture(t *testing.T) {
+	t.Helper()
+	_, reg := setupAppHost(t)
+	putApp(t, reg, "notify-app", `{"id":"notify-app","name":"N","kind":"hosted","command":["true"],"capabilities":["notify.write"]}`)
 }

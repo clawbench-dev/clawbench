@@ -533,12 +533,9 @@
   }
 
   async function loadTasks() {
-    try {
-      const data = await window.clawbench.request('POST', 'api/task/list')
-      renderTasks(data.tasks || [])
-    } catch (err) {
-      setHint(taskMeta, '任务列表读取失败：' + (err && err.message ? err.message : err), true)
-    }
+    // 平台没有给应用开放"列全部任务"：注册完把 taskId 记下来就够了，
+    // 要看执行情况去任务页面。这里如实说明，不伪造一个列表。
+    setHint(taskMeta, '平台不提供任务列表接口；创建后请到任务页面查看。')
   }
 
   async function createTask() {

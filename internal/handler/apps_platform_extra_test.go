@@ -65,28 +65,28 @@ func TestAskOnceRequiresSummaryModel(t *testing.T) {
 }
 
 func TestServeAppAsk_Validation(t *testing.T) {
+	beginAskFixture(t)
 	w := httptest.NewRecorder()
-	ServeAppAsk(w, httptest.NewRequest(http.MethodGet, "/api/apps/_ask", http.NoBody))
+	testRouter(httptest.NewRequest(http.MethodGet, "/api/apps/_ask", http.NoBody)).ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/apps/_ask", http.NoBody))
 	if w.Code != http.StatusMethodNotAllowed {
 		t.Fatalf("status %d, want 405", w.Code)
 	}
 
 	w = httptest.NewRecorder()
-	ServeAppAsk(w, httptest.NewRequest(http.MethodPost, "/api/apps/_ask", strings.NewReader("not json")))
+	testRouter(httptest.NewRequest(http.MethodPost, "/api/apps/_ask", strings.NewReader("not json"))).ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/api/apps/_ask", strings.NewReader("not json")))
 	if w.Code != http.StatusBadRequest {
 		t.Fatalf("status %d, want 400", w.Code)
 	}
 
 	w = httptest.NewRecorder()
-	ServeAppAsk(w, httptest.NewRequest(http.MethodPost, "/api/apps/_ask", strings.NewReader(`{"prompt":"   "}`)))
+	testRouter(httptest.NewRequest(http.MethodPost, "/api/apps/_ask", strings.NewReader(`{"prompt":"   "}`))).ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/api/apps/_ask", strings.NewReader(`{"prompt":"   "}`)))
 	if w.Code != http.StatusBadRequest {
 		t.Fatalf("status %d, want 400 for an empty prompt", w.Code)
 	}
 
 	tooLong := strings.Repeat("x", appAskMaxPrompt+1)
 	w = httptest.NewRecorder()
-	ServeAppAsk(w, httptest.NewRequest(http.MethodPost, "/api/apps/_ask",
-		strings.NewReader(`{"prompt":"`+tooLong+`"}`)))
+	ServeAppAsk(w, askRequest("/api/apps/_ask", `{"prompt":"`+tooLong+`"}`))
 	if w.Code != http.StatusRequestEntityTooLarge {
 		t.Fatalf("status %d, want 413", w.Code)
 	}
@@ -94,38 +94,35 @@ func TestServeAppAsk_Validation(t *testing.T) {
 
 func TestServeAppChatInject(t *testing.T) {
 	_, reg := setupAppHost(t)
-	putApp(t, reg, "hosted", `{"id":"hosted","name":"H","kind":"hosted","command":["true"]}`)
+	putApp(t, reg, "hosted", `{"id":"hosted","name":"H","kind":"hosted","command":["true"],"capabilities":["chat.inject"]}`)
 
 	w := httptest.NewRecorder()
-	ServeAppChatInject(w, httptest.NewRequest(http.MethodGet, "/api/apps/_chat/inject", http.NoBody))
+	testRouter(httptest.NewRequest(http.MethodGet, "/api/apps/_chat/inject", http.NoBody)).ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/apps/_chat/inject", http.NoBody))
 	if w.Code != http.StatusMethodNotAllowed {
 		t.Fatalf("status %d, want 405", w.Code)
 	}
 
 	w = httptest.NewRecorder()
-	ServeAppChatInject(w, httptest.NewRequest(http.MethodPost, "/api/apps/_chat/inject", strings.NewReader("nope")))
+	testRouter(httptest.NewRequest(http.MethodPost, "/api/apps/_chat/inject", strings.NewReader("nope"))).ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/api/apps/_chat/inject", strings.NewReader("nope")))
 	if w.Code != http.StatusBadRequest {
 		t.Fatalf("status %d, want 400", w.Code)
 	}
 
 	w = httptest.NewRecorder()
-	ServeAppChatInject(w, httptest.NewRequest(http.MethodPost, "/api/apps/_chat/inject",
-		strings.NewReader(platformBody("hosted", `{"text":"  "}`))))
+	ServeAppChatInject(w, backendReqWithProject("hosted", t.TempDir(), "/api/apps/_chat/inject", `{"text":"  "}`))
 	if w.Code != http.StatusBadRequest {
 		t.Fatalf("status %d, want 400 for empty text", w.Code)
 	}
 
 	tooLong := strings.Repeat("x", appAskMaxPrompt+1)
 	w = httptest.NewRecorder()
-	ServeAppChatInject(w, httptest.NewRequest(http.MethodPost, "/api/apps/_chat/inject",
-		strings.NewReader(platformBody("hosted", `{"text":"`+tooLong+`"}`))))
+	ServeAppChatInject(w, backendReqWithProject("hosted", t.TempDir(), "/api/apps/_chat/inject", `{"text":"`+tooLong+`"}`))
 	if w.Code != http.StatusRequestEntityTooLarge {
 		t.Fatalf("status %d, want 413", w.Code)
 	}
 
 	w = httptest.NewRecorder()
-	ServeAppChatInject(w, httptest.NewRequest(http.MethodPost, "/api/apps/_chat/inject",
-		strings.NewReader(platformBody("hosted", `{"text":"hello"}`))))
+	ServeAppChatInject(w, backendReqWithProject("hosted", t.TempDir(), "/api/apps/_chat/inject", `{"text":"hello"}`))
 	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"sent":false`) {
 		t.Fatalf("status %d: %s", w.Code, w.Body.String())
 	}
@@ -137,34 +134,31 @@ func TestServeAppShare_Validation(t *testing.T) {
 	putApp(t, reg, "bare", `{"id":"bare","name":"B","kind":"hosted","command":["true"]}`)
 
 	w := httptest.NewRecorder()
-	ServeAppShare(w, httptest.NewRequest(http.MethodGet, "/api/apps/_share", http.NoBody))
+	testRouter(httptest.NewRequest(http.MethodGet, "/api/apps/_share", http.NoBody)).ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/apps/_share", http.NoBody))
 	if w.Code != http.StatusMethodNotAllowed {
 		t.Fatalf("status %d, want 405", w.Code)
 	}
 
 	w = httptest.NewRecorder()
-	ServeAppShare(w, httptest.NewRequest(http.MethodPost, "/api/apps/_share", strings.NewReader("nope")))
+	testRouter(httptest.NewRequest(http.MethodPost, "/api/apps/_share", strings.NewReader("nope"))).ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/api/apps/_share", strings.NewReader("nope")))
 	if w.Code != http.StatusBadRequest {
 		t.Fatalf("status %d, want 400", w.Code)
 	}
 
 	w = httptest.NewRecorder()
-	ServeAppShare(w, httptest.NewRequest(http.MethodPost, "/api/apps/_share",
-		strings.NewReader(platformBody("ghost", `{"path":"a.txt"}`))))
+	ServeAppShare(w, backendReq("ghost", "/api/apps/_share", `{"path":"a.txt"}`))
 	if w.Code != http.StatusNotFound {
 		t.Fatalf("status %d, want 404 for an unknown app", w.Code)
 	}
 
 	w = httptest.NewRecorder()
-	ServeAppShare(w, httptest.NewRequest(http.MethodPost, "/api/apps/_share",
-		strings.NewReader(platformBody("bare", `{"path":"a.txt"}`))))
+	ServeAppShare(w, backendReq("bare", "/api/apps/_share", `{"path":"a.txt"}`))
 	if w.Code != http.StatusForbidden {
 		t.Fatalf("status %d, want 403 without the capability", w.Code)
 	}
 
 	w = httptest.NewRecorder()
-	ServeAppShare(w, httptest.NewRequest(http.MethodPost, "/api/apps/_share",
-		strings.NewReader(platformBody("hosted", `{"path":"   "}`))))
+	ServeAppShare(w, backendReqWithProject("hosted", t.TempDir(), "/api/apps/_share", `{"path":"   "}`))
 	if w.Code != http.StatusBadRequest {
 		t.Fatalf("status %d, want 400 for a missing path", w.Code)
 	}
@@ -173,23 +167,20 @@ func TestServeAppShare_Validation(t *testing.T) {
 	model.FeaturePolicy.ShareAllowFiles = false
 	t.Cleanup(func() { model.FeaturePolicy.ShareAllowFiles = prev })
 	w = httptest.NewRecorder()
-	ServeAppShare(w, httptest.NewRequest(http.MethodPost, "/api/apps/_share",
-		strings.NewReader(platformBody("hosted", `{"path":"a.txt"}`))))
+	ServeAppShare(w, backendReqWithProject("hosted", t.TempDir(), "/api/apps/_share", `{"path":"a.txt"}`))
 	if w.Code != http.StatusConflict {
 		t.Fatalf("status %d, want 409 when file sharing is off", w.Code)
 	}
 	model.FeaturePolicy.ShareAllowFiles = prev
 
 	w = httptest.NewRecorder()
-	ServeAppShare(w, httptest.NewRequest(http.MethodPost, "/api/apps/_share",
-		strings.NewReader(platformBody("hosted", `{"path":"../../etc/passwd"}`))))
+	ServeAppShare(w, backendReqWithProject("hosted", t.TempDir(), "/api/apps/_share", `{"path":"../../etc/passwd"}`))
 	if w.Code != http.StatusForbidden {
 		t.Fatalf("status %d, want 403 for an escaping path", w.Code)
 	}
 
 	w = httptest.NewRecorder()
-	ServeAppShare(w, httptest.NewRequest(http.MethodPost, "/api/apps/_share",
-		strings.NewReader(platformBody("hosted", `{"path":"missing.txt"}`))))
+	ServeAppShare(w, backendReqWithProject("hosted", t.TempDir(), "/api/apps/_share", `{"path":"missing.txt"}`))
 	if w.Code != http.StatusNotFound {
 		t.Fatalf("status %d, want 404 for a missing file", w.Code)
 	}
@@ -202,34 +193,31 @@ func TestServeAppScript_Validation(t *testing.T) {
 	frontendApp(t, reg, `["script.run"]`)
 
 	w := httptest.NewRecorder()
-	ServeAppScript(w, httptest.NewRequest(http.MethodGet, "/api/apps/_script", http.NoBody))
+	testRouter(httptest.NewRequest(http.MethodGet, "/api/apps/_script", http.NoBody)).ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/apps/_script", http.NoBody))
 	if w.Code != http.StatusMethodNotAllowed {
 		t.Fatalf("status %d, want 405", w.Code)
 	}
 
 	w = httptest.NewRecorder()
-	ServeAppScript(w, httptest.NewRequest(http.MethodPost, "/api/apps/_script", strings.NewReader("nope")))
+	testRouter(httptest.NewRequest(http.MethodPost, "/api/apps/_script", strings.NewReader("nope"))).ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/api/apps/_script", strings.NewReader("nope")))
 	if w.Code != http.StatusBadRequest {
 		t.Fatalf("status %d, want 400", w.Code)
 	}
 
 	w = httptest.NewRecorder()
-	ServeAppScript(w, httptest.NewRequest(http.MethodPost, "/api/apps/_script",
-		strings.NewReader(platformBody("bare", `{"script":"true"}`))))
+	ServeAppScript(w, backendReq("bare", "/api/apps/_script", `{"script":"true"}`))
 	if w.Code != http.StatusForbidden {
 		t.Fatalf("status %d, want 403 without the capability", w.Code)
 	}
 
 	w = httptest.NewRecorder()
-	ServeAppScript(w, httptest.NewRequest(http.MethodPost, "/api/apps/_script",
-		strings.NewReader(platformBody("hosted", `{"script":"  "}`))))
+	ServeAppScript(w, backendReqWithProject("hosted", t.TempDir(), "/api/apps/_script", `{"script":"  "}`))
 	if w.Code != http.StatusBadRequest {
 		t.Fatalf("status %d, want 400 for an empty script", w.Code)
 	}
 
 	w = httptest.NewRecorder()
-	ServeAppScript(w, httptest.NewRequest(http.MethodPost, "/api/apps/_script",
-		strings.NewReader(platformBody("lite", `{"script":"true"}`))))
+	ServeAppScript(w, backendReq("lite", "/api/apps/_script", `{"script":"true"}`))
 	if w.Code != http.StatusBadRequest {
 		t.Fatalf("status %d, want 400 for a frontend app", w.Code)
 	}

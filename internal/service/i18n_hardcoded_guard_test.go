@@ -43,6 +43,11 @@ var cjkRe = regexp.MustCompile(`[\x{4e00}-\x{9fff}\x{3000}-\x{303f}\x{ff00}-\x{f
 // (an AI prompt, a parser regex, a font probe — never a string shown to a human
 // user). Keep this list small and justified.
 var allowedCJKFiles = map[string]string{
+	// Capability summaries are developer documentation rendered in the app-dev
+	// docs and the capability table's own tests, not user-facing UI copy; the
+	// developer audience of this project writes them in Chinese.
+	"internal/apphost/capabilities.go": "capability summaries for app developers (docs), not UI copy",
+
 	// AI-facing system/role prompts. The models are told to reply in the
 	// user's language; the instruction text itself is authored in Chinese and
 	// is not rendered to any user.

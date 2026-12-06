@@ -68,20 +68,25 @@ func TestServeAppUpload_RejectsBadRequestShape(t *testing.T) {
 			req: func(t *testing.T) *http.Request {
 				return multipartFieldsOnly(t, "/api/apps/_upload", map[string]string{"appId": "nope"})
 			},
-			want: http.StatusNotFound,
+			// 没有令牌的表单请求不认：带后台接口只接受凭令牌的调用，不回答
+			// "这个应用在不在"。
+			want: http.StatusForbidden,
 		},
 		{
 			name: "missing file field",
 			req: func(t *testing.T) *http.Request {
 				return multipartFieldsOnly(t, "/api/apps/_upload", map[string]string{"appId": "up"})
 			},
-			want: http.StatusBadRequest,
+			want: http.StatusForbidden,
 		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			w := httptest.NewRecorder()
-			ServeAppUpload(w, withProjectCookie(tc.req(t), t.TempDir()))
+			{
+				r := withProjectCookie(tc.req(t), t.TempDir())
+				testRouter(r).ServeHTTP(w, r)
+			}
 			if w.Code != tc.want {
 				t.Fatalf("status %d, want %d (%s)", w.Code, tc.want, w.Body.String())
 			}
@@ -95,9 +100,12 @@ func TestServeAppUpload_RequiresProject(t *testing.T) {
 	uploadCapApp(t, `["file.upload"]`)
 
 	w := httptest.NewRecorder()
-	ServeAppUpload(w, multipartUploadRequest(t, "/api/apps/_upload", "up", testPNG(t), "a.png"))
+	// 不带项目 cookie、也不带令牌：项目归属无从谈起，必须拒绝而不是写到某个默认目录。
+	r := withoutToken(multipartUploadRequest(t, "/api/apps/_upload", "up", testPNG(t), "a.png"))
+	testRouter(r).ServeHTTP(w, r)
+	// 平台接口不接受没有登录态、也没有令牌的请求：项目归属无从谈起。
 	if w.Code != http.StatusForbidden {
-		t.Fatalf("status %d, want 403 (%s)", w.Code, w.Body.String())
+		t.Fatalf("status %d, want 403 without a project (%s)", w.Code, w.Body.String())
 	}
 }
 
@@ -182,16 +190,17 @@ func TestServeAppChatInject_FileListEdges(t *testing.T) {
 	t.Run("no project cookie", func(t *testing.T) {
 		body := `{"appId":"up","payload":{"text":"hi","files":[{"path":"` + rel + `"}]}}`
 		w := httptest.NewRecorder()
-		ServeAppChatInject(w, appPlatformReq(t, "/api/apps/_chat/inject", body))
+		testRouter(appPlatformReq(t, "/api/apps/_chat/inject", body)).ServeHTTP(w, appPlatformReq(t, "/api/apps/_chat/inject", body))
 		if w.Code != http.StatusBadRequest {
 			t.Fatalf("status %d, want 400 (%s)", w.Code, w.Body.String())
 		}
 	})
 
 	t.Run("duplicate path is collapsed", func(t *testing.T) {
-		body := `{"appId":"up","payload":{"text":"hi","files":[{"path":"` + rel + `"},{"path":"` + rel + `"}]}}`
 		w := httptest.NewRecorder()
-		ServeAppChatInject(w, withProjectCookie(appPlatformReq(t, "/api/apps/_chat/inject", body), projectDir))
+		r := backendReqWithProject("up", projectDir, "/api/apps/_chat/inject",
+			`{"text":"hi","files":[{"path":"`+rel+`"},{"path":"`+rel+`"}]}`)
+		testRouter(r).ServeHTTP(w, r)
 		if w.Code != http.StatusOK {
 			t.Fatalf("status %d, want 200 (%s)", w.Code, w.Body.String())
 		}
@@ -201,9 +210,10 @@ func TestServeAppChatInject_FileListEdges(t *testing.T) {
 	})
 
 	t.Run("blank path", func(t *testing.T) {
-		body := `{"appId":"up","payload":{"text":"hi","files":[{"path":"   "}]}}`
 		w := httptest.NewRecorder()
-		ServeAppChatInject(w, withProjectCookie(appPlatformReq(t, "/api/apps/_chat/inject", body), projectDir))
+		r := backendReqWithProject("up", projectDir, "/api/apps/_chat/inject",
+			`{"text":"hi","files":[{"path":"   "}]}`)
+		testRouter(r).ServeHTTP(w, r)
 		if w.Code != http.StatusBadRequest {
 			t.Fatalf("status %d, want 400 (%s)", w.Code, w.Body.String())
 		}
@@ -228,9 +238,9 @@ func TestServeAppChatInject_RejectsSymlinkEscape(t *testing.T) {
 		t.Skipf("symlink unsupported: %v", err)
 	}
 
-	body := `{"appId":"up","payload":{"text":"hi","files":[{"path":".clawbench/uploads/` + name + `"}]}}`
 	w := httptest.NewRecorder()
-	ServeAppChatInject(w, withProjectCookie(appPlatformReq(t, "/api/apps/_chat/inject", body), projectDir))
+	r := backendReqWithProject("up", projectDir, "/api/apps/_chat/inject", `{"text":"hi","files":[{"path":".clawbench/uploads/`+name+`"}]}`)
+	testRouter(r).ServeHTTP(w, r)
 	if w.Code != http.StatusForbidden {
 		t.Fatalf("status %d, want 403 (%s)", w.Code, w.Body.String())
 	}
@@ -340,7 +350,7 @@ func TestServeAppInvokeChatInject_RejectsEmpty(t *testing.T) {
 	r.Header.Set("Content-Type", "application/json")
 	withProjectCookie(r, t.TempDir())
 	w := httptest.NewRecorder()
-	ServeAppInvoke(w, r)
+	testRouter(r).ServeHTTP(w, r)
 	if w.Code != http.StatusBadRequest {
 		t.Fatalf("status %d, want 400 (%s)", w.Code, w.Body.String())
 	}

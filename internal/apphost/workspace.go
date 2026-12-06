@@ -139,28 +139,18 @@ const (
 	CapabilityCardRead = "card.read"
 )
 
-// KnownCapabilities 是当前认可的全部能力名。
-var KnownCapabilities = []string{
-	CapabilityAppSelf,
-	CapabilityFileRead,
-	CapabilityFileWrite,
-	CapabilityFileList,
-	CapabilityAIAsk,
-	CapabilityNotify,
-	CapabilityShare,
-	CapabilityScript,
-	CapabilityChatInject,
-	CapabilityFileUpload,
-	CapabilityTaskWrite,
-	CapabilityCardRead,
+// KnownCapabilities 是当前认可的全部能力名；它就是能力表的名单，不另存一份。
+func KnownCapabilities() []string {
+	specs := CapabilitySpecs()
+	out := make([]string, 0, len(specs))
+	for _, spec := range specs {
+		out = append(out, spec.Name)
+	}
+	return out
 }
 
 // IsKnownCapability 报告 name 是不是平台认识的能力。
 func IsKnownCapability(name string) bool {
-	for _, c := range KnownCapabilities {
-		if strings.EqualFold(c, name) {
-			return true
-		}
-	}
-	return false
+	_, ok := LookupCapability(name)
+	return ok
 }

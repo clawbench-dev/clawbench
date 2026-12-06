@@ -1,3 +1,5 @@
+import type { CardCapabilities } from './cardCapabilities'
+
 /**
  * Loads one card module by URL.
  *
@@ -14,6 +16,10 @@ export interface CardModule {
 }
 
 export interface CardContext {
+  /** The app that declared this card. */
+  app: string
+  /** "hosted" or "frontend"; decides which host transport works. */
+  kind: string
   data: Record<string, unknown>
   card: {
     action: string
@@ -24,9 +30,20 @@ export interface CardContext {
   theme: 'dark' | 'light'
   locale: string
   uiScale: number
+  /**
+   * Platform capabilities in one place, using the same names as the manifest
+   * (`ctx.capabilities.readFile(...)`). Only the ones the app declared work;
+   * the rest throw with the same wording the backend uses.
+   */
+  capabilities: CardCapabilities
+  /** Older, lower-level bridge. Kept for existing card modules. */
   host: {
     readCard: () => Promise<unknown>
-    open: (target: { tab: string; id?: string | number }) => void
+    /** Call the hosted app's own backend through the platform proxy. */
+    request: (method: string, path: string, body?: unknown) => Promise<unknown>
+    /** Call a declared platform capability (frontend apps only). */
+    invoke: (capability: string, payload?: unknown) => Promise<unknown>
+    open: (target: { tab?: string; id?: string | number; app?: string }) => void
     isVisible: () => boolean
     onVisible: (fn: (visible: boolean) => void) => () => void
     /** Record a user action on this card (currently "dismiss"). */

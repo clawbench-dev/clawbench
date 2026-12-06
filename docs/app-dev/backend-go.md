@@ -130,46 +130,53 @@ func handleSummarize(w http.ResponseWriter, r *http.Request) {
 
 ## 4. 能调什么
 
-```go
-// 问 AI，不建会话、不写历史
-result, err := client.Ask(ctx, "用一句话总结这段文字")
+每个方法和清单里的一项能力对应；没声明就调用会得到 403。返回值形状与页面
+SDK 一致，写页面和写后端时可以对照着看。
 
-// 流式问 AI：每段文本回调一次，返回完整结果
+```go
+// 我是谁：当前项目、有哪些能力
+info, err := client.Self(ctx)
+
+// 读项目里的一个文件（最多 256KB），listFiles 列一层目录
+file, err := client.ReadFile(ctx, "TODO.md")
+list, err := client.ListFiles(ctx, "src")
+
+// 问 AI，不建会话、不写历史；AskStream 每段文本回调一次
+result, err := client.Ask(ctx, "用一句话总结这段文字")
 res, err := client.AskStream(ctx, "写一段介绍", func(delta string) {
 	fmt.Print(delta)
 })
-// res.Text 是完整答案；res.Truncated 表示被输出上限截断
 
-// 往通知中心写一条
-err = client.Notify(ctx, app.Notification{
-	Title: "导出完成",
-	Body:  "report.pdf 已经生成",
-	// 同一个事件重发不会留两条；留空则每次都算新的一条
-	EventID:   "export-2026-11-29",
-	EventType: "export_done",
-})
+// 往通知中心写一条；同一个 EventID 重发不会留两条
+err = client.Notify(ctx, app.Notification{Title: "导出完成", Body: "report.pdf 已经生成"})
 
 // 给自己的文件生成免登录链接
 link, err := client.Share(ctx, "out/report.pdf")
-// link.URL 是站内路径，比如 /share/xxxx
 
 // 在自己的目录里跑脚本（注意：不是沙箱）
-res, err := client.RunScript(ctx, "ls -la", 10*time.Second)
+script, err := client.RunScript(ctx, "ls -la", 10*time.Second)
 
-// 把文字放进聊天输入框，不发送
-err = client.InjectChat(ctx, "这段文字放进输入框")
+// 把文字放进聊天输入框，不发送；带图先 UploadImage 拿路径
+up, err := client.UploadImage(ctx, "shot.png", imageBytes)
+err = client.InjectChatWithFiles(ctx, "这张图有问题", []string{up.Path})
 
 // 定时任务（只能跑脚本）
 task, err := client.CreateTask(ctx, app.TaskSpec{
-	Name:   "每天清理临时文件",
-	Cron:   "0 9 * * *",
-	Script: "rm -f tmp/*",
+	Name: "每天清理临时文件", Cron: "0 9 * * *", Script: "rm -f tmp/*",
 })
 ```
 
-这些能力都要先在清单里声明，否则会返回 403。
+这些能力都要先在清单里声明，否则会返回 403。哪些能力对后端开放、哪些只有页面
+能用，见 [清单里的能力表](manifest.md#能力)。
 
-`AskStream` 忽略 `Client.HTTP` 的总超时（流式回答不该被一个固定时长截断），取消用 `ctx`。如果要把增量转给页面，把每个 delta 写成 `event: delta` 的 SSE 帧即可，页面用 `requestStream` 读（见 [前端 SDK](frontend.md)）。示例见 [`examples/demo-app`](../../examples/demo-app) 的 `/api/ask/stream`。
+**不要手拼 HTTP。** 平台地址、令牌、项目都来自平台注入的头，SDK 已经替你处理好
+"缺头就报错"和"平台地址换了怎么办"。自己拼的话，一旦漏掉某个头，症状是"应用
+能起来但一调平台就超时"，很难查。
+
+`AskStream` 忽略 `Client.HTTP` 的总超时（流式回答不该被一个固定时长截断），
+取消用 `ctx`。如果要把增量转给页面，把每个 delta 写成 `event: delta` 的 SSE
+帧即可，页面用 `requestStream` 读（见 [前端 SDK](frontend.md)）。示例见
+[`examples/demo-app`](../../examples/demo-app) 的 `/api/ask/stream`。
 
 失败返回 `*app.Error`，带状态码和平台给的文案：
 

@@ -110,6 +110,12 @@ func appAskErrorStatus(err error) int {
 // prompt 已经由调用方校验过（非空、长度在上限内）。总超时沿用 appAskTimeout：
 // 流式不改变“用户愿意等多久”，只改变等待期间能不能看到东西。
 func serveAskStream(w http.ResponseWriter, r *http.Request, prompt string) {
+	serveAskStreamPrompt(w, r, prompt)
+}
+
+// serveAskStreamPrompt 是流式问答的唯一实现：写出 start 帧、边算边发 delta、
+// 以 done / error 收尾。代发与带后台令牌两条入口都到这一份。
+func serveAskStreamPrompt(w http.ResponseWriter, r *http.Request, prompt string) {
 	sw, ok := newAppAskStreamWriter(w)
 	if !ok {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{

@@ -52,6 +52,7 @@ import { isDarkTheme } from '@/utils/themeMeta'
 import { cardSpecsEpoch, cardSpecsLoaded, getCardSpec, loadCardSpecs } from '@/utils/cardSpecs'
 import { invalidateCardDecisions } from '@/utils/cardDecisions'
 import { appDataScope, bumpDataRevision, useDataRefresh } from '@/composables/useDataRevision'
+import { cardHasCapability, createCardCapabilities } from '@/utils/cardCapabilities'
 import { loadCardModule, type CardContext, type CardModule } from '@/utils/cardModule'
 
 interface CardBlock {
@@ -71,6 +72,7 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   (e: 'task-card-click', id: number): void
+  (e: 'open-app', appId: string): void
 }>()
 
 const { t, locale } = useI18n()
@@ -111,6 +113,8 @@ const themeBase = computed(() => (isDarkTheme(themeId.value) ? 'dark' : 'light')
 function buildContext(): CardContext {
   const details = (props.block.input || {}) as Record<string, unknown>
   return {
+    app: spec.value?.app || '',
+    kind: spec.value?.kind || '',
     data: details,
     card: {
       action: action.value,
@@ -121,9 +125,19 @@ function buildContext(): CardContext {
     theme: themeBase.value,
     locale: locale.value,
     uiScale: uiScale.value,
+    capabilities: createCardCapabilities(
+      { readCard, request: requestApp, invoke: invokeApp },
+      (name) => cardHasCapability(getCardSpec(action.value)?.capabilities, name),
+    ),
     host: {
       readCard: readCard,
+      request: requestApp,
+      invoke: invokeApp,
       open: (target) => {
+        if (target.app) {
+          emit('open-app', String(target.app))
+          return
+        }
         if (target.tab !== 'tasks' || target.id == null) return
         // The task UI keys its lookup by number; a string id silently misses
         // and the detail page reports "task not found".
@@ -182,10 +196,63 @@ async function act(verb: string, payload?: Record<string, unknown>): Promise<voi
 }
 
 
+function cardRecordID(): unknown {
+  const s = spec.value
+  return (props.block.input || {})[s?.idField || 'id']
+}
+
+function normalizeAppPath(path: string): string {
+  const raw = String(path || '').trim()
+  // Allow both "api/todos" and "/api/todos".
+  const clean = raw.replace(/^\/+/, '')
+  const decoded = (() => {
+    try { return decodeURIComponent(clean) } catch { return clean }
+  })()
+  if (
+    !clean ||
+    /^[a-z]+:/i.test(clean) ||
+    decoded.includes('..') ||
+    decoded.includes('\\') ||
+    decoded.includes('//') ||
+    clean.includes('\\')
+  ) {
+    throw new Error('invalid app path')
+  }
+  return clean
+}
+
+async function requestApp(method: string, path: string, body?: unknown): Promise<unknown> {
+  const s = spec.value
+  if (!s) throw new Error('card app is not installed')
+  if (s.kind !== 'hosted') throw new Error('request() is only available to hosted apps')
+  const resp = await fetch(`/api/apps/${encodeURIComponent(s.app)}/${normalizeAppPath(path)}`, {
+    method,
+    credentials: 'same-origin',
+    headers: {
+      'Content-Type': 'application/json',
+      'X-Locale': locale.value,
+    },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  })
+  const text = await resp.text()
+  let parsed: unknown = text
+  try { parsed = JSON.parse(text) } catch { /* keep text */ }
+  if (!resp.ok) {
+    const err = new Error(`HTTP ${resp.status}`) as Error & { status?: number; body?: unknown }
+    err.status = resp.status
+    err.body = parsed
+    throw err
+  }
+  return parsed
+}
+
 async function readCard(): Promise<unknown> {
   const s = spec.value
   if (!s) throw new Error('card app is not installed')
-  const id = (props.block.input || {})[s.idField || 'id']
+  const id = cardRecordID()
+  if (s.readPath) {
+    return requestApp('GET', s.readPath.replace('{{id}}', encodeURIComponent(String(id))))
+  }
   const resp = await fetch(`/api/apps/${encodeURIComponent(s.app)}/invoke`, {
     method: 'POST',
     credentials: 'same-origin',
@@ -194,6 +261,32 @@ async function readCard(): Promise<unknown> {
       capability: 'card.read',
       payload: { card: action.value, id: String(id) },
     }),
+  })
+  const text = await resp.text()
+  let body: unknown = text
+  try {
+    body = JSON.parse(text)
+  } catch {
+    // Non-JSON error bodies are reported as-is.
+  }
+  if (!resp.ok) {
+    const err = new Error(`HTTP ${resp.status}`) as Error & { status?: number; body?: unknown }
+    err.status = resp.status
+    err.body = body
+    throw err
+  }
+  return body
+}
+
+async function invokeApp(capability: string, payload?: unknown): Promise<unknown> {
+  const s = spec.value
+  if (!s) throw new Error('card app is not installed')
+  if (s.kind === 'hosted') throw new Error('hosted apps call their backend with request()')
+  const resp = await fetch(`/api/apps/${encodeURIComponent(s.app)}/invoke`, {
+    method: 'POST',
+    credentials: 'same-origin',
+    headers: { 'Content-Type': 'application/json', 'X-Locale': locale.value },
+    body: JSON.stringify({ capability, payload: payload || {} }),
   })
   const text = await resp.text()
   let body: unknown = text

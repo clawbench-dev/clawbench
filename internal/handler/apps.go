@@ -229,16 +229,17 @@ func ServeAppUI(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	if m.Kind != apphost.KindFrontend {
-		writeJSON(w, http.StatusBadRequest, map[string]string{
-			"error": "app is not a frontend app",
-		})
-		return
-	}
-
 	rel := rest[slash+len("/ui/"):]
 	if rel == "" {
 		rel = m.EntryFile()
+	}
+	// Both kinds serve static files: a frontend app's page, and a hosted app's
+	// card module (a plain .js file, not part of its backend).
+	if m.Kind != apphost.KindFrontend && !strings.HasSuffix(rel, ".js") {
+		writeJSON(w, http.StatusBadRequest, map[string]string{
+			"error": "hosted apps serve only .js modules under /ui/",
+		})
+		return
 	}
 	appDir := appHost.Registry.Dir(id)
 	// 符号链接也要挡：应用目录是外来的数据，里面放一个指向 /etc 的链接，
@@ -422,160 +423,44 @@ type invokeRequest struct {
 // 纯前端应用没有自己的进程，拿不到令牌，它的所有请求都由平台**以真实用户的
 // 身份**代发。所以这里做的不是"替应用调用"，而是"先确认这个应用被允许用这项
 // 能力，再以当前登录用户的身份去执行"。
+//
+// 进门校验在 newUserCall，执行见能力执行器（apps_cap_exec.go）。
 func ServeAppInvoke(w http.ResponseWriter, r *http.Request) {
-	m, id, ok := resolveInvokeApp(w, r)
+	if !requireMethod(w, r, http.MethodPost) {
+		return
+	}
+	c, ok := newUserCall(w, r, "", nil)
 	if !ok {
 		return
 	}
-
 	var req invokeRequest
 	if !decodeJSON(w, r, &req) {
 		return
 	}
-	if req.Capability == "" {
+	if strings.TrimSpace(req.Capability) == "" {
 		writeLocalizedErrorf(w, r, http.StatusBadRequest, "MissingCapability")
 		return
 	}
-	if !m.HasCapability(req.Capability) {
-		// 清单里没声明一律拒绝：白名单，不是黑名单。
+	spec, ok := capabilityName(req.Capability)
+	if !ok || !spec.Invoke {
 		writeJSON(w, http.StatusForbidden, map[string]string{
-			"error": "capability " + req.Capability + " is not declared in the app manifest",
+			"error": "capability " + req.Capability + " is not available to frontend apps",
 		})
 		return
 	}
-
-	dispatchInvoke(w, r, id, m, req)
-}
-
-// resolveInvokeApp 校验代发请求指向的应用，返回它的清单与 id。
-func resolveInvokeApp(w http.ResponseWriter, r *http.Request) (*apphost.Manifest, string, bool) {
-	if !requireAppHost(w) {
-		return nil, "", false
-	}
-	if !requireMethod(w, r, http.MethodPost) {
-		return nil, "", false
-	}
-	id := appIDFromPath(r, "/invoke")
-	if id == "" {
-		writeLocalizedErrorf(w, r, http.StatusBadRequest, "InvalidAppID")
-		return nil, "", false
-	}
-	// 这个入口的语义是"平台**以当前登录用户的身份**代发"。应用令牌只回答
-	// "哪个应用在调"，不回答"是谁在用"，所以凭令牌进来一律拒绝：否则一个
-	// 带后台的应用可以直接用 /invoke 拿到它本来拿不到的 file.read 等能力。
-	// 带后台的应用有令牌，走 /_ask、/_notify 这些平台端点是它自己的通道。
-	if _, _, ok := appTokenIdentity(r); ok {
-		writeJSON(w, http.StatusForbidden, map[string]string{
-			"error": "invoke requires a user session; app backends must call the platform endpoints directly",
-		})
-		return nil, "", false
-	}
-
-	m, ok := appHost.Registry.Get(id)
+	c.Capability = spec
+	c.Payload = req.Payload
 	if !ok {
-		writeJSON(w, http.StatusNotFound, map[string]string{"error": "app not found"})
-		return nil, "", false
+		return
 	}
-	if m.Kind != apphost.KindFrontend {
-		writeJSON(w, http.StatusBadRequest, map[string]string{
-			"error": "only frontend apps use invoke; hosted apps call the API directly",
-		})
-		return nil, "", false
-	}
-	return m, id, true
-}
-
-// dispatchInvoke 把一次已校验的能力调用分派给对应的实现。
-func dispatchInvoke(w http.ResponseWriter, r *http.Request, id string, m *apphost.Manifest, req invokeRequest) {
-	switch strings.ToLower(req.Capability) {
-	case apphost.CapabilityAppSelf:
-		serveInvokeSelf(w, r, id, m)
-	case apphost.CapabilityFileRead:
-		serveInvokeFileRead(w, r, req.Payload)
-	case apphost.CapabilityFileList:
-		serveInvokeFileList(w, r, req.Payload)
-	case apphost.CapabilityAIAsk:
-		serveInvokeAsk(w, r, req.Payload)
-	case apphost.CapabilityNotify:
-		serveInvokeNotify(w, r, req.Payload)
-	case apphost.CapabilityChatInject:
-		serveInvokeChatInject(w, r, req.Payload)
-	case apphost.CapabilityTaskWrite:
-		// 纯前端也能注册定时任务：任务跑的是平台这边存的脚本，与"应用有没有
-		// 自己的进程"无关。脚本的工作目录仍限定在这个应用的 workspace——
-		// 而纯前端没有 workspace，所以这里会像 script.run 一样被拒。
-		serveInvokeTaskWrite(w, id, req.Payload)
-	case apphost.CapabilityCardRead:
-		serveInvokeCardRead(w, r, req.Payload)
-	case apphost.CapabilityFileWrite:
+	// 清单里没声明一律拒绝：白名单，不是黑名单。
+	if !c.Manifest.HasCapability(c.Capability.Name) {
 		writeJSON(w, http.StatusForbidden, map[string]string{
-			"error": "frontend apps have no workspace: they cannot write files",
+			"error": "capability " + c.Capability.Name + " is not declared in the app manifest",
 		})
-	default:
-		writeJSON(w, http.StatusForbidden, map[string]string{
-			"error": "unknown capability " + req.Capability,
-		})
-	}
-}
-
-// serveInvokeSelf 返回"我是谁"。
-func serveInvokeSelf(w http.ResponseWriter, r *http.Request, id string, m *apphost.Manifest) {
-	writeJSON(w, http.StatusOK, map[string]any{
-		"appId":        id,
-		"appName":      m.Name,
-		"kind":         m.Kind,
-		"projectPath":  middleware.GetProjectFromCookie(r),
-		"capabilities": m.Capabilities,
-		// 纯前端没有目录，如实回答"没有"，而不是给一个空字符串让人以为
-		// 是"暂时没内容"。
-		"workspace": nil,
-	})
-}
-
-// serveInvokeFileRead 以当前用户身份读一个项目文件。
-func serveInvokeFileRead(w http.ResponseWriter, r *http.Request, payload json.RawMessage) {
-	var p struct {
-		Path string `json:"path"`
-	}
-	if len(payload) > 0 {
-		if err := json.Unmarshal(payload, &p); err != nil {
-			writeLocalizedErrorf(w, r, http.StatusBadRequest, "InvalidJSON")
-			return
-		}
-	}
-	projectPath := middleware.GetProjectFromCookie(r)
-	if projectPath == "" {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "no project selected"})
 		return
 	}
-	if p.Path == "" {
-		writeLocalizedErrorf(w, r, http.StatusBadRequest, "MissingPath")
-		return
-	}
-
-	abs, ok := safeProjectPath(projectPath, p.Path)
-	if !ok {
-		writeJSON(w, http.StatusForbidden, map[string]string{"error": "path escapes the project"})
-		return
-	}
-
-	data, err := os.ReadFile(abs)
-	if err != nil {
-		writeJSON(w, http.StatusNotFound, map[string]string{"error": "cannot read file"})
-		return
-	}
-	// 截断是必要的：代发的读是"给页面看一眼"，不是"下载"。
-	const maxRead = 256 << 10
-	truncated := false
-	if len(data) > maxRead {
-		data = data[:maxRead]
-		truncated = true
-	}
-	writeJSON(w, http.StatusOK, map[string]any{
-		"path":      p.Path,
-		"content":   string(data),
-		"truncated": truncated,
-	})
+	_ = executeCapability(c)
 }
 
 // safeProjectPath 把相对路径解析到项目目录内，越界返回 false。
@@ -634,6 +519,8 @@ func ServeAppPrefix(w http.ResponseWriter, r *http.Request) {
 // "_ask" 永远不可能是某个应用的名字。返回 true 表示已经处理并写了响应。
 func serveAppPlatformRoute(w http.ResponseWriter, r *http.Request, path string) bool {
 	switch path {
+	case "_self":
+		ServeAppSelf(w, r)
 	case "_ask":
 		ServeAppAsk(w, r)
 	case "_notify":
@@ -644,14 +531,14 @@ func serveAppPlatformRoute(w http.ResponseWriter, r *http.Request, path string) 
 		ServeAppScript(w, r)
 	case "_chat/inject":
 		ServeAppChatInject(w, r)
+	case "_read":
+		ServeAppFileRead(w, r)
+	case "_list":
+		ServeAppFileList(w, r)
 	case "_upload":
 		ServeAppUpload(w, r)
-	case "_task/list":
-		ServeAppTaskList(w, r)
 	case "_task":
 		ServeAppTaskCreate(w, r)
-	case "_task/delete":
-		ServeAppTaskDelete(w, r)
 	case "_cards":
 		ServeAppCards(w, r)
 	default:
@@ -685,93 +572,6 @@ func serveAppSuffixRoute(w http.ResponseWriter, r *http.Request, path string) {
 	default:
 		ServeAppProxy(w, r)
 	}
-}
-
-// serveInvokeAsk 是纯前端应用对 ai.ask 的代发。
-//
-// 它**不**再走一遍 ServeAppAsk：那条路要求一个 HTTP 请求体，而这里拿到的是
-// 已经解出来的 payload。所以两边共用 askOnce，入口各自负责解析与上限——
-// 共用实现、不共用外壳，这样参数校验只有一份，而两种调用形态各自成立。
-func serveInvokeAsk(w http.ResponseWriter, r *http.Request, payload json.RawMessage) {
-	var p struct {
-		Prompt string `json:"prompt"`
-		Stream bool   `json:"stream"`
-	}
-	if len(payload) > 0 {
-		if err := json.Unmarshal(payload, &p); err != nil {
-			writeLocalizedErrorf(w, r, http.StatusBadRequest, "InvalidJSON")
-			return
-		}
-	}
-	p.Prompt = strings.TrimSpace(p.Prompt)
-	if p.Prompt == "" {
-		writeLocalizedErrorf(w, r, http.StatusBadRequest, "MissingPrompt")
-		return
-	}
-	if len(p.Prompt) > appAskMaxPrompt {
-		writeLocalizedErrorf(w, r, http.StatusRequestEntityTooLarge, "FileTooLargeOrInvalid")
-		return
-	}
-	if p.Stream {
-		serveAskStream(w, r, p.Prompt)
-		return
-	}
-
-	ctx, cancel := context.WithTimeout(r.Context(), appAskTimeout)
-	defer cancel()
-
-	text, err := askOnce(ctx, p.Prompt)
-	if err != nil {
-		writeAskError(w, r, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{
-		liveNoteTextKey:  text,
-		"sessionCreated": false,
-	})
-}
-
-// serveInvokeNotify 是纯前端应用对 notify.write 的代发。
-func serveInvokeNotify(w http.ResponseWriter, r *http.Request, payload json.RawMessage) {
-	var p struct {
-		Title     string `json:"title"`
-		Body      string `json:"body"`
-		EventID   string `json:"eventId"`
-		EventType string `json:"eventType"`
-	}
-	if len(payload) > 0 {
-		if err := json.Unmarshal(payload, &p); err != nil {
-			writeLocalizedErrorf(w, r, http.StatusBadRequest, "InvalidJSON")
-			return
-		}
-	}
-	p.Title = strings.TrimSpace(p.Title)
-	if p.Title == "" {
-		writeLocalizedErrorf(w, r, http.StatusBadRequest, "MissingPath")
-		return
-	}
-	if len(p.Title) > appNotifyMaxTitle || len(p.Body) > appNotifyMaxBody {
-		writeLocalizedErrorf(w, r, http.StatusRequestEntityTooLarge, "FileTooLargeOrInvalid")
-		return
-	}
-	if p.EventID == "" {
-		p.EventID = newAppEventID()
-	}
-
-	stored := service.StoreNotification(service.NotificationRecord{
-		EventID:   p.EventID,
-		Kind:      service.NotificationKindApp,
-		EventType: p.EventType,
-		Title:     p.Title,
-		Body:      p.Body,
-		ProjectID: currentProjectID(r),
-	})
-
-	writeJSON(w, http.StatusOK, map[string]any{
-		"stored":    stored,
-		"duplicate": !stored,
-		"eventId":   p.EventID,
-	})
 }
 
 // ServeAppDelete 删掉一个应用：先停进程，再删目录。
@@ -813,58 +613,4 @@ func ServeAppDelete(w http.ResponseWriter, r *http.Request) {
 		tasksDeleted = n
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"deleted": id, "tasksDeleted": tasksDeleted})
-}
-
-// serveInvokeChatInject 是纯前端应用对 chat.inject 的代发。
-//
-// 它和 /api/apps/_chat/inject 共用同一条语义：**只放进输入框，不发送**。
-// 差别只在于入口——纯前端的页面自己发不了请求，得由平台代发。
-func serveInvokeChatInject(w http.ResponseWriter, r *http.Request, payload json.RawMessage) {
-	var p struct {
-		Text  string          `json:"text"`
-		Files []appInjectFile `json:"files"`
-	}
-	if len(payload) > 0 {
-		if err := json.Unmarshal(payload, &p); err != nil {
-			writeLocalizedErrorf(w, r, http.StatusBadRequest, "InvalidJSON")
-			return
-		}
-	}
-	p.Text = strings.TrimSpace(p.Text)
-	files, ok := normalizeInjectedFiles(w, r, p.Files)
-	if !ok {
-		return
-	}
-	if p.Text == "" && len(files) == 0 {
-		writeLocalizedErrorf(w, r, http.StatusBadRequest, "MissingText")
-		return
-	}
-	if len(p.Text) > appAskMaxPrompt {
-		writeLocalizedErrorf(w, r, http.StatusRequestEntityTooLarge, "FileTooLargeOrInvalid")
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"queued": true, liveNoteTextKey: p.Text, "files": files, "sent": false})
-}
-
-// serveInvokeTaskWrite 是纯前端应用对 task.write 的代发。
-//
-// 纯前端没有 workspace，任务脚本因此无处可跑——这条路径对它没有实际用处，
-// 但入口仍然存在并给出明确原因，而不是"不认识这个能力"。用户看不出两者的
-// 区别，而后者会让人以为清单写错了。
-func serveInvokeTaskWrite(w http.ResponseWriter, id string, payload json.RawMessage) {
-	if _, ok := appHost.Registry.Get(id); !ok {
-		writeJSON(w, http.StatusNotFound, map[string]string{"error": "app not found"})
-		return
-	}
-	ws, err := appHost.Supervisor.Workspace(id)
-	if err != nil || ws == "" {
-		writeJSON(w, http.StatusBadRequest, map[string]string{
-			"error": "this app has no workspace: task scripts run there",
-		})
-		return
-	}
-	_ = payload
-	writeJSON(w, http.StatusBadRequest, map[string]string{
-		"error": "frontend apps cannot register tasks: their scripts would have nowhere to run",
-	})
 }

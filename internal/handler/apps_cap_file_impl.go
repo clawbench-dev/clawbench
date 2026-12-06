@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"io"
+	"mime/multipart"
 	"net/http"
 	"os"
 	"path"
@@ -13,7 +14,6 @@ import (
 	"strings"
 
 	"clawbench/internal/apphost"
-	"clawbench/internal/middleware"
 )
 
 const (
@@ -57,9 +57,9 @@ var appUploadNameRE = regexp.MustCompile(`^[0-9a-f]{64}\.(?:png|jpg|gif|webp)$`)
 
 // ServeAppUpload 处理 POST /api/apps/_upload：带后台的应用用它把图片传上来。
 //
-// 请求是 multipart，字段 `file` 放图片字节；`appId` 可以由应用令牌决定，也可以
-// 写在表单里（浏览器登录态调用时）。返回平台分配的相对路径，应用再把这个路径
-// 交给 `chat.inject`。
+// 请求是 multipart，字段 `file` 放图片字节；应用身份只能来自令牌（`appId`
+// 表单字段必须与之一致）。返回平台分配的相对路径，应用再把这个路径交给
+// `chat.inject`。
 //
 // 为什么不让应用自己写项目目录：应用只能写自己的 workspace，写不到项目目录；
 // 而由平台分配路径还能统一做类型校验、大小上限与按内容去重。
@@ -73,38 +73,18 @@ func ServeAppUpload(w http.ResponseWriter, r *http.Request) {
 	if !requireMultipart(w, r) {
 		return
 	}
-
 	r.Body = http.MaxBytesReader(w, r.Body, appUploadMaxBytes+appUploadMaxOverhead)
 	if err := r.ParseMultipartForm(appUploadMaxBytes); err != nil { //nolint:gosec // MaxBytesReader above bounds the body
 		writeLocalizedErrorf(w, r, http.StatusRequestEntityTooLarge, "FileTooLargeOrInvalid")
 		return
 	}
-
-	id := ""
-	if tokenID, _, ok := appTokenIdentity(r); ok {
-		// Same rule as the other platform endpoints (decodePlatformRequest): a
-		// token may not act for a different app, so a mismatched appId is a
-		// 403 rather than being silently ignored.
-		if formID := strings.TrimSpace(r.FormValue("appId")); formID != "" && formID != tokenID {
-			writeJSON(w, http.StatusForbidden, map[string]string{
-				"error": "app token does not match appId",
-			})
-			return
-		}
-		id = tokenID
-	}
-	if id == "" {
-		id = strings.TrimSpace(r.FormValue("appId"))
-	}
-	if id == "" {
-		writeLocalizedErrorf(w, r, http.StatusBadRequest, "InvalidAppID")
+	id := strings.TrimSpace(r.FormValue("appId"))
+	c, ok := newBackendCall(w, r, id, apphost.CapabilityFileUpload)
+	if !ok {
 		return
 	}
-	if _, ok := appHost.Registry.Get(id); !ok {
-		writeJSON(w, http.StatusNotFound, map[string]string{"error": "app not found: " + id})
-		return
-	}
-	serveAppUploadForID(w, r, id)
+	c.Form = r.MultipartForm
+	serveUploadedImage(c)
 }
 
 // ServeAppUploadByID 处理 POST /api/apps/<id>/_upload：应用页面在沙箱里通过
@@ -136,7 +116,7 @@ func ServeAppUploadByID(w http.ResponseWriter, r *http.Request) {
 		writeLocalizedErrorf(w, r, http.StatusRequestEntityTooLarge, "FileTooLargeOrInvalid")
 		return
 	}
-	serveAppUploadForID(w, r, id)
+	uploadImageForEntry(w, r, id)
 }
 
 // requireMultipart 把"不是 multipart"与"文件太大"分开报：前者是调用方写错了
@@ -152,16 +132,42 @@ func requireMultipart(w http.ResponseWriter, r *http.Request) bool {
 // serveAppUploadForID 做能力校验、读图、按内容哈希落盘。
 //
 // 调用前请求已经解析成 multipart。
-func serveAppUploadForID(w http.ResponseWriter, r *http.Request, id string) {
-	if !requireAppCapability(w, id, apphost.CapabilityFileUpload) {
+// uploadImageForEntry 给上传的两个老入口（页面桥 /_upload 与带令牌 /_upload）
+// 装配一份最小调用后交给唯一实现。
+func uploadImageForEntry(w http.ResponseWriter, r *http.Request, id string) {
+	m, ok := appHost.Registry.Get(id)
+	if !ok {
+		http.NotFound(w, r)
 		return
 	}
-	projectPath, ok := requireProject(w, r)
+	if !m.HasCapability(apphost.CapabilityFileUpload) {
+		writeJSON(w, http.StatusForbidden, map[string]string{
+			"error": "capability " + apphost.CapabilityFileUpload + " is not declared in the app manifest",
+		})
+		return
+	}
+	serveUploadedImage(&appCall{
+		AppID: id, Manifest: m, Kind: appCallerApp,
+		Capability:  mustCapability(apphost.CapabilityFileUpload),
+		ProjectPath: projectOf(r), Form: r.MultipartForm, Query: r.URL.Query(),
+		Response: w, Request: r,
+	})
+}
+
+// mustCapability 返回表里的能力；名字来自常量，查不到就是代码写错了。
+func mustCapability(name string) apphost.CapabilitySpec {
+	spec, _ := capabilityName(name)
+	return spec
+}
+
+func serveUploadedImage(c *appCall) {
+	w, r := c.Response, c.Request
+	projectPath, ok := requireCallProject(c)
 	if !ok {
 		return
 	}
 
-	file, header, err := r.FormFile("file")
+	file, header, err := multipartFileOf(c)
 	if err != nil {
 		writeLocalizedErrorf(w, r, http.StatusBadRequest, "NoFileProvided")
 		return
@@ -173,7 +179,7 @@ func serveAppUploadForID(w http.ResponseWriter, r *http.Request, id string) {
 		writeLocalizedErrorf(w, r, http.StatusBadRequest, "FileTooLargeOrInvalid")
 		return
 	}
-	if len(data) == 0 || len(data) > appUploadMaxBytes {
+	if len(data) > appUploadMaxBytes {
 		writeLocalizedErrorf(w, r, http.StatusRequestEntityTooLarge, "FileTooLargeOrInvalid")
 		return
 	}
@@ -213,6 +219,19 @@ func serveAppUploadForID(w http.ResponseWriter, r *http.Request, id string) {
 	})
 }
 
+// multipartFileOf 从已经解析好的表单里取 file 字段。
+//
+// 用 appCall.Form 而不是 r.FormFile：r.FormFile 会自己再解析一遍请求体；
+// 已经 ParseMultipartForm 过的请求上第二次解析会失败，表现为"没传文件"。
+func multipartFileOf(c *appCall) (multipart.File, *multipart.FileHeader, error) {
+	if c.Form == nil || len(c.Form.File["file"]) == 0 {
+		return nil, nil, http.ErrMissingFile
+	}
+	fh := c.Form.File["file"][0]
+	f, err := fh.Open()
+	return f, fh, err
+}
+
 // writeUploadFile 先写临时文件再改名，避免并发上传同名内容时读到半个文件。
 func writeUploadFile(dir, name string, data []byte) error {
 	tmp, err := os.CreateTemp(dir, ".upload-*")
@@ -247,7 +266,8 @@ type appInjectFile struct {
 // 用户只看到一条"应用要发消息"，看不到里面夹了什么。
 //
 // 返回规范化后的相对路径（去重、保持顺序）。失败时已经写好响应。
-func normalizeInjectedFiles(w http.ResponseWriter, r *http.Request, files []appInjectFile) ([]string, bool) {
+func normalizeInjectedFilesFor(c *appCall, files []appInjectFile) ([]string, bool) {
+	w, r := c.Response, c.Request
 	if len(files) == 0 {
 		return []string{}, true
 	}
@@ -255,7 +275,7 @@ func normalizeInjectedFiles(w http.ResponseWriter, r *http.Request, files []appI
 		writeLocalizedErrorf(w, r, http.StatusBadRequest, "FileTooLargeOrInvalid")
 		return nil, false
 	}
-	projectPath := middleware.GetProjectFromCookie(r)
+	projectPath := strings.TrimSpace(c.ProjectPath)
 	if projectPath == "" {
 		writeLocalizedErrorf(w, r, http.StatusBadRequest, "AccessDenied")
 		return nil, false

@@ -58,9 +58,20 @@ type Spec struct {
 	Entry string `json:"entry,omitempty"`
 	// DataSource names the server-side reader for id-only cards.
 	DataSource string `json:"dataSource,omitempty"`
+	// ReadPath is the hosted app's own read endpoint, with {{id}} as the
+	// placeholder. The card host fetches it through the app proxy.
+	ReadPath string `json:"readPath,omitempty"`
+	// Kind is "hosted" or "frontend"; the card host uses it to choose between
+	// the app proxy (request) and the platform invoke path.
+	Kind string `json:"kind,omitempty"`
 	// Icon is the card header icon name; unknown values fall back to the
 	// generic card icon.
 	Icon string `json:"icon,omitempty"`
+	// Capabilities lists what the declaring app declared in its manifest. The
+	// card bridge uses it to reject a capability the app never asked for, with
+	// the same wording the backend uses; it is informational, not a second
+	// source of truth (the platform still checks the manifest on every call).
+	Capabilities []string `json:"capabilities,omitempty"`
 	// IDField names the details field that carries the record id, default "id".
 	IDField string `json:"idField,omitempty"`
 	// Version changes when the module file changes, so the browser can bust its
@@ -174,6 +185,28 @@ func (s Spec) validate() error {
 	if !tagPattern.MatchString(s.Tag) {
 		return fmt.Errorf("card tag %q is invalid: use lowercase letters, digits and hyphens", s.Tag)
 	}
+	if err := s.validateRequired(); err != nil {
+		return err
+	}
+	seen, err := s.validateAttributes()
+	if err != nil {
+		return err
+	}
+	if s.IDField != "" && !seen[s.IDField] {
+		return fmt.Errorf("card %q: idField %q must be one of its attributes", s.Tag, s.IDField)
+	}
+	if err := s.validateReadPath(); err != nil {
+		return err
+	}
+	if s.Kind != "" && s.Kind != "hosted" && s.Kind != "frontend" {
+		return fmt.Errorf("card %q: kind %q is invalid", s.Tag, s.Kind)
+	}
+	return nil
+}
+
+// validateRequired checks the fields every card must carry (or carry one of),
+// in the order a spec author reads them.
+func (s Spec) validateRequired() error {
 	if strings.TrimSpace(s.App) == "" {
 		return fmt.Errorf("card %q: app is required", s.Tag)
 	}
@@ -189,23 +222,38 @@ func (s Spec) validate() error {
 	if entry := s.EntryFile(); entry != "card.js" && !strings.HasSuffix(entry, ".js") {
 		return fmt.Errorf("card %q: entry %q must be a .js module", s.Tag, entry)
 	}
+	return nil
+}
+
+// validateAttributes checks the declared payload shape and returns the set of
+// names so idField can be resolved against it.
+func (s Spec) validateAttributes() (map[string]bool, error) {
 	seen := make(map[string]bool, len(s.Attributes))
 	for _, a := range s.Attributes {
 		if !attrNamePattern.MatchString(a.Name) {
-			return fmt.Errorf("card %q: attribute %q is invalid", s.Tag, a.Name)
+			return nil, fmt.Errorf("card %q: attribute %q is invalid", s.Tag, a.Name)
 		}
 		if seen[a.Name] {
-			return fmt.Errorf("card %q: attribute %q is declared twice", s.Tag, a.Name)
+			return nil, fmt.Errorf("card %q: attribute %q is declared twice", s.Tag, a.Name)
 		}
 		seen[a.Name] = true
 		switch a.Type {
 		case "", AttrString, AttrNumber:
 		default:
-			return fmt.Errorf("card %q: attribute %q has unknown type %q", s.Tag, a.Name, a.Type)
+			return nil, fmt.Errorf("card %q: attribute %q has unknown type %q", s.Tag, a.Name, a.Type)
 		}
 	}
-	if s.IDField != "" && !seen[s.IDField] {
-		return fmt.Errorf("card %q: idField %q must be one of its attributes", s.Tag, s.IDField)
+	return seen, nil
+}
+
+// validateReadPath checks the read-path template independently so the main
+// validation reads as one flat list of rules.
+func (s Spec) validateReadPath() error {
+	if s.ReadPath == "" {
+		return nil
+	}
+	if !strings.HasPrefix(s.ReadPath, "/") || !strings.Contains(s.ReadPath, "{{id}}") {
+		return fmt.Errorf("card %q: readPath must start with / and contain {{id}}", s.Tag)
 	}
 	return nil
 }

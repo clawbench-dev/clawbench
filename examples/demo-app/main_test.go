@@ -348,25 +348,13 @@ func TestHandleTaskForwardsToPlatform(t *testing.T) {
 	}
 }
 
-func TestHandleTaskListForwardsToPlatform(t *testing.T) {
-	stub := newPlatformStub(t)
-
+// TestHandleTaskListExplainsThereIsNoAPI 确认"列任务"如实回答说没有这个接口，
+// 而不是假装转发成功——平台没有给应用开放"列全部任务"。
+func TestHandleTaskListExplainsThereIsNoAPI(t *testing.T) {
 	w := httptest.NewRecorder()
-	handleTaskList(w, platformReq(t, stub, http.MethodPost, "/api/task/list", ""))
-	if w.Code != http.StatusOK {
-		t.Fatalf("status %d: %s", w.Code, w.Body.String())
-	}
-	if stub.path != "/api/apps/_task/list" {
-		t.Fatalf("forwarded to %s", stub.path)
-	}
-}
-
-func TestHandleTaskListRejectsNonPost(t *testing.T) {
-	stub := newPlatformStub(t)
-	w := httptest.NewRecorder()
-	handleTaskList(w, platformReq(t, stub, http.MethodGet, "/api/task/list", ""))
-	if w.Code != http.StatusMethodNotAllowed {
-		t.Fatalf("status %d, want 405", w.Code)
+	handleTaskList(w, httptest.NewRequest(http.MethodPost, "/api/task/list", http.NoBody))
+	if w.Code != http.StatusNotImplemented {
+		t.Fatalf("status %d, want 501: %s", w.Code, w.Body.String())
 	}
 }
 

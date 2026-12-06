@@ -19,6 +19,13 @@ func appPlatformReq(t *testing.T, path, body string) *http.Request {
 	t.Helper()
 	r := httptest.NewRequest(http.MethodPost, path, strings.NewReader(body))
 	r.Header.Set("Content-Type", "application/json")
+	// 带后台的平台接口只认应用令牌：业务字段写明把它算到哪个应用身上。
+	var v struct {
+		AppID string `json:"appId"`
+	}
+	if err := json.Unmarshal([]byte(body), &v); err == nil && v.AppID != "" {
+		r.Header.Set(appCapabilityHeader, issueTestToken(v.AppID, "/tmp"))
+	}
 	return r
 }
 
@@ -158,7 +165,7 @@ func TestTruncateOutput(t *testing.T) {
 // TestServeAppChatInject_QueuesWithoutSending 确认它只排队、不发送。
 func TestServeAppChatInject_QueuesWithoutSending(t *testing.T) {
 	_, reg := setupAppHost(t)
-	putApp(t, reg, "app1", `{"id":"app1","name":"A","kind":"hosted","command":["./x"],"capabilities":["share.link","script.run"]}`)
+	putApp(t, reg, "app1", `{"id":"app1","name":"A","kind":"hosted","command":["./x"],"capabilities":["share.link","script.run","chat.inject"]}`)
 
 	w := httptest.NewRecorder()
 	ServeAppChatInject(w, appPlatformReq(t, "/api/apps/_chat/inject",
@@ -182,7 +189,7 @@ func TestServeAppChatInject_QueuesWithoutSending(t *testing.T) {
 // 被"清空"了一次却什么都没发生）。
 func TestServeAppChatInject_RejectsEmpty(t *testing.T) {
 	_, reg := setupAppHost(t)
-	putApp(t, reg, "app1", `{"id":"app1","name":"A","kind":"hosted","command":["./x"],"capabilities":["share.link","script.run"]}`)
+	putApp(t, reg, "app1", `{"id":"app1","name":"A","kind":"hosted","command":["./x"],"capabilities":["share.link","script.run","chat.inject"]}`)
 
 	w := httptest.NewRecorder()
 	ServeAppChatInject(w, appPlatformReq(t, "/api/apps/_chat/inject",

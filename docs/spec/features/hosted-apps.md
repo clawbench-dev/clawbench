@@ -14,7 +14,7 @@
 | 端口 | 平台分配，经平台转发访问 | 没有，页面由平台直接发 |
 | 身份 | 应用后端持**作用域令牌**回调平台 | 平台**以真实用户身份**代发请求 |
 | 自己的目录 | 有，可读写 | **没有** |
-| 能做的能力 | 全部（见下表） | 除写文件、分享之外的全部 |
+| 能做的能力 | 全部（见下表） | 除 `file.write`、`share.link`、`script.run` 之外的全部 |
 | 主要风险 | 进程越权 | 页面偷读登录态、直连内部接口 |
 
 **为什么不把纯前端当成"带后台但后台为空"来做**：身份、启动、安全三处走法完全不同，混在一起做，接第二种形态时第一种要返工。
@@ -70,9 +70,9 @@ sequenceDiagram
 
 - `id`（同时是目录名与路由片段，只有小写字母、数字、连字符）、`name`、`kind`、`description`
 - 带后台独有：`command`、`workingDir`、`env`、`healthPath`、`restartOnFailure`
-- 两种形态共用：`capabilities`（能力白名单）、`entry`（纯前端的入口页，默认 `index.html`）
+- 两种形态共用：`capabilities`（能力白名单）、`entry`（纯前端的入口页，默认 `index.html`）、`hidden`（不进左栏，必须同时声明 `card`）、`card`
 
-校验是严格的：未知字段直接报错（手写清单拼错一个字段名，静默忽略会让人以为生效了）；`kind` 漏写、纯前端写了 `command` 都按错处理；`APP_PORT` / `APP_WORKSPACE` 由平台注入，清单里写了也算错——照着假端口起服务，症状是"起来了但打不通"。
+校验是严格的：未知字段直接报错（手写清单拼错一个字段名，静默忽略会让人以为生效了）；`kind` 漏写、纯前端写了 `command` 或 `healthPath`、`hidden` 了却没声明 `card` 都按错处理；`APP_PORT` / `APP_WORKSPACE` 由平台注入，清单里写了也算错——照着假端口起服务，症状是"起来了但打不通"。
 
 **安装就是把这一个目录放进 `{data-dir}/apps/`**，删除就是在管理面板里点删除（先停进程再删目录，反过来会留下占着端口、平台又再也找不到的孤儿）。管理面板做"看、启停、在左栏显示/收起、删除、看坏在哪"——但**没有安装按钮**：装应用就是"把一个目录放进去"，这件事没法用按钮表达。
 
@@ -83,15 +83,19 @@ sequenceDiagram
 | `app.self` | 我是谁：当前用户、项目、已开功能 | 是 |
 | `file.read` | 读项目里的文件 | 是（平台代读） |
 | `file.list` | 列项目里的一层目录 | 是（平台代列） |
-| `file.write` | 写自己私有目录里的文件 | 否（没有目录） |
+| `file.write` | 写自己私有目录里的文件 | 否（预留，尚未接线） |
+| `file.upload` | 上传一张图片到项目的 `.clawbench/uploads/` | 是（走 `/_upload` 表单，不走 `/invoke`） |
 | `ai.ask` | 问一句 AI，**不建会话、不写对话历史** | 是 |
 | `notify.write` | 写一条通知：进通知中心，界面开着时右下角弹卡片，界面关着时走已配置的 IM 渠道 | 是 |
 | `share.link` | 给自己私有目录里的文件生成免登录链接 | 否（没有目录） |
-| `script.run` | 在自己私有目录里跑一小段命令 | 是（但没有目录，会被拒） |
+| `script.run` | 在自己私有目录里跑一小段命令 | 否（没有目录） |
 | `chat.inject` | 把文字放进聊天输入框，不发送 | 是 |
-| `task.write` | 给自己注册定时任务（只能跑脚本，不能提交 AI 指令） | 是 |
+| `task.write` | 给自己注册定时任务（只能跑脚本，不能提交 AI 指令） | 是（没有目录，会被拒） |
+| `card.read` | 按 id 读一张卡片背后的数据 | 是（带后台用 `readPath`，不经这条） |
 
-带后台的应用凭作用域令牌直接调平台接口（`/api/apps/_ask`、`_notify`、`_share`、`_script`、`_chat/inject`、`_task*`）；纯前端走 `/invoke` 代发，同一个动作两条路，结果按同一套错误码作答。
+带后台的应用凭作用域令牌直接调平台接口（`/api/apps/_self`、`_read`、`_list`、`_ask`、`_notify`、`_share`、`_script`、`_upload`、`_chat/inject`、`_task`）；纯前端走 `/invoke` 代发，唯一例外是 `file.upload`——它走 `/api/apps/<id>/_upload` 的 multipart 表单。同一个动作两条路，结果按同一套错误码作答。
+
+`/api/apps/_cards` 不在这份名单里：它是卡片模块向平台要卡片类型清单的只读入口（浏览器登录态、GET），不是能力位，也不吃作用域令牌——应用后端拿令牌打它只会 401。
 
 **明确不开放**：终端（等于把机器交出去）、SSH 隧道（会暴露内网拓扑）、邮件（手里握着多个账号的凭据）、群聊编排（状态机复杂，容易牵连全局状态）。将来若要开，应当是能力位式的（比如只给只读的 `/api/ssh/info`），而不是整个路由前缀。
 
@@ -151,10 +155,10 @@ await window.clawbench.request(method, path, body)   // 带后台：访问自己
 | Go（应用后端） | `sdk/go` | `github.com/clawbench-dev/clawbench/sdk/go` |
 | 前端（应用页面） | `sdk/js` | npm `@xulongzhe/clawbench-app-sdk` |
 
-- Go SDK 只依赖标准库：读 `APP_PORT` / `APP_WORKSPACE`、从请求头取平台地址与令牌、封装 `_ask` / `_notify` / `_share` / `_script` / `_chat/inject` / `_task*`；失败是 `*Error`（状态码 + 文案 + MsgKey，403 = 清单没声明）。
+- Go SDK 只依赖标准库：读 `APP_PORT` / `APP_WORKSPACE`、从请求头取平台地址与令牌、封装平台能力端点——问 `_ask`（`Ask`；`AskStream` 是同一端点带 `stream:true`）/ 通知 `_notify` / 自身 `_self` / 读文件 `_read` / 列目录 `_list` / 分享 `_share` / 脚本 `_script` / 注入 `_chat/inject`（`InjectChatWithFiles` 带图）/ 上传 `_upload`（`UploadImage`）/ 任务 `_task`（只有 `CreateTask`）；失败是 `*Error`（状态码 + 文案 + MsgKey，403 = 清单没声明）。
 - 前端 SDK 的 `client.js` 就是平台发出的那份脚本；`index.mjs` + `index.d.ts` 给打包器用。
 - **依赖方向单向**：平台内嵌 SDK 的脚本，SDK 不引用平台代码。平台内嵌副本在 `internal/handler/appclient/client.js`，与 `sdk/js/client.js` 逐字节比对。
-- 发布方式见 [`sdk/README.md`](../../sdk/README.md)。
+- 发布方式见 [`sdk/README.md`](../../../sdk/README.md)。
 
 示例 `examples/demo-app` 的后端和页面都已经用 SDK。目录带 `go.mod` + `vendor/`：SDK 打进 vendor，拷到数据目录后不需要联网也能编译；`replace` 只在仓库内开发时指向 `sdk/go`。
 
@@ -205,11 +209,11 @@ event: error   data: {"error":"...","status":504}
 
 ## 卡片：同页模块（2026-12-03）
 
-聊天里的卡片（定时任务这类）由应用清单声明，由应用提供的一个 **JS 模块**渲染。模块和聊天跑在同一个页面里，不是 iframe：主题、字号、语言直接继承，卡片里的文字能被搜索、复制、朗读。
+聊天里的卡片（定时任务这类）由应用清单声明，由应用提供的一个 **JS 模块**渲染。模块和聊天跑在同一个页面里，不是 iframe：主题、字号、语言直接继承，卡片里的文字能被搜索、复制、朗读。**带后台和纯前端应用都可以声明卡片**：纯前端用 `dataSource` 走平台代读，带后台用 `readPath` 走自己的后端。
 
 ### 清单
 
-纯前端应用可以多一个 `card` 段：
+两种形态都可以多一个 `card` 段。纯前端示例：
 
 ```json
 "card": {
@@ -225,11 +229,26 @@ event: error   data: {"error":"...","status":504}
 }
 ```
 
-- 只允许 `kind: "frontend"`。
-- `entry` 是相对应用目录的 `.js` 模块，默认 `card.js`。
+带后台示例（只写与上面不同的字段）：
+
+```json
+"kind": "hosted",
+"card": {
+  "tag": "todo",
+  "title": "待办",
+  "fallback": "待办 #{{id}}",
+  "attributes": [{ "name": "id", "required": true, "type": "number" }],
+  "readPath": "/api/todos/{{id}}",
+  "prompt": "创建待办后输出：<todo id=\"编号\" />",
+  "promptScope": "command:cb-todo"
+}
+```
+
+- `entry` 是相对应用目录的 `.js` 模块，默认 `card.js`。纯前端应用的页面和卡片都由 `/ui/` 提供；带后台应用只通过 `/ui/` 提供 `.js` 卡片模块，页面仍由应用自己的后端提供。
 - `icon` 是卡片头部的小图标，目前支持 `"clock"`；不写或写不认识的值都用通用卡片图标。
 - `attributes` 是白名单：多写、漏写、类型不对，标签都**不会**变成卡片，原文保留。
-- `dataSource` 非空表示卡片只带 id，必须同时声明 `card.read` 能力。
+- `dataSource` 非空表示卡片只带 id，由平台按来源代读，必须同时声明 `card.read` 能力；只给纯前端应用用。
+- `readPath` 是带后台应用按 id 取数的相对路径模板，必须含 `{{id}}`，由平台代理到应用自己的后端；不能和 `dataSource` 同时写。
 
 ### 模块契约
 
@@ -244,13 +263,18 @@ export function mount(el, ctx) {
 
 | 字段 | 用途 |
 |---|---|
+| `app` / `kind` | 声明这张卡的应用 id 和形态（`hosted` / `frontend`） |
 | `data` | 标签解析出来的属性（如 `{id: 42}`） |
 | `card` | `{action, title, brief, details}` |
 | `theme` / `locale` / `uiScale` | 当前宿主环境；主题和字号也可以直接用主站的 CSS 变量 |
-| `host.readCard()` | 按 id 取卡片背后的数据（服务端校验项目） |
-| `host.open({tab, id})` | 请求宿主打开页签 |
+| `host.readCard()` | 按 id 取卡片背后的数据；带后台走 `readPath`，纯前端走 `dataSource`（服务端校验项目） |
+| `host.request(method, path, body)` | 带后台应用：请求自己的后端（经平台代理） |
+| `host.invoke(capability, payload)` | 纯前端应用：调平台能力 |
+| `host.open({tab, id})` / `host.open({app})` | 请求宿主打开任务页 / 打开应用页 |
 | `host.onVisible(fn)` | 卡片滚出/滚回屏幕时通知 |
 | `host.act(verb, payload)` | 记录一次用户动作（目前是 `dismiss`） |
+| `host.dataChanged()` | 告诉宿主「我刚改了自己的数据」，同一应用的其它视图重新取数 |
+| `host.onDataChange(fn)` | 订阅「数据可能变了」（AI 一轮结束、应用页面或别的卡片改过数据） |
 | `host.onTheme(fn)` | 主题变化时通知；注册时先回调一次 |
 
 模块可以返回清理函数；宿主在折叠、切换语言、卸载组件时调用它。
