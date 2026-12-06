@@ -45,7 +45,7 @@
               class="mcp-import__row"
               :class="{ 'mcp-import__row--blocked': rowIssue(i) !== undefined }"
             >
-              <input v-model="selected[i]" type="checkbox" class="mcp-import__check" />
+              <input v-model="selected[i]" type="checkbox" class="settings-item__choice" />
               <input v-model="names[i]" class="mcp-import__name" :aria-label="t('settings.items.mcpName')" />
               <span class="mcp-import__transport">{{ entry.server.transport }}</span>
               <span class="mcp-import__summary">{{ describe(entry) }}</span>
@@ -261,9 +261,8 @@ function handleClose() {
 .mcp-import__row--blocked {
   border-color: var(--color-red);
 }
-.mcp-import__check {
-  flex: none;
-}
+/* The tick box is `.settings-item__choice` (css/components.css); it already
+ * carries flex: none, so this row needs no rule of its own. */
 /* The name is editable in place: migration configs often use dots or spaces,
  * which the server rejects. Keep it narrow so the summary still fits. */
 .mcp-import__name {

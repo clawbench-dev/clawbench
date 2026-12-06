@@ -439,14 +439,74 @@ html  { font-size: calc(15px * var(--ui-scale, 1)); }
 里逐字重复（开关还多出第三份 `.group-panel__switch`），改尺寸要改 2~3 处且漏一处就静默发散。
 
 - 开关 **44×26**（滑块 22px、位移 18px = 44−22−2×2）；滑块宽 **100px**；重置按钮 **26×26**。
+- **键盘焦点环由共享表画在 track 上**：`.settings-item__switch-input` 是 `opacity: 0` + 0×0 的
+  `v-model` 代理，原生焦点框没有地方落笔。用 `:focus-visible`（**不是** `:focus`，否则鼠标点一下也留一圈）
+  给 `-track` 加 `outline` + `outline-offset`。这条以前是免费的——`.persona-check` 是真勾选框，
+  浏览器自己会画；换成开关后没人补，整组开关 Tab 过去毫无反馈。
 - **必须全局，不能 scoped**：scoped 规则编译成 `.foo[data-v-x]`（0,2,0），特异性**高于**全局单类（0,1,0），
   scoped 里残留的任何几何声明都会静默压过共享尺寸（同[红线 2](#红线-2共享类必须全局而且基规则也必须全局)）。
   组件里只留布局。守卫 `settingsControls.css.test.ts` 同时钉「形状只在全局」与「scoped 不得重加几何」。
+- **换类名复制一份也是同一类错，而且名字守卫抓不住**（`.ent-switch` 38×22 就活在 `settings/` 里）：所以
+  守卫从「点名黑名单」改成两条正向规则——①模板级：`settings/` **和每一个穿了共享控件的文件**里，每个原生
+  `input[type=checkbox|radio]` 必须挂 `settings-item__choice` 或 `settings-item__switch-input`，
+  没挂就是 UA 的 13px + 3px 外边距，谁都看不出来；②形状级兜底：scoped 块里凡是 `width`+`height`
+  的比例撞上共享开关（含旧 38×22）的，一律报错。**18×18 的形状不查**——`.models-check` / `.theme-picker-cell-check`
+  / `.vp-slot-index` / `.appcenter-toggle-icon` 四个合法的 18dp 方块都不是勾选框（也穿不上 `accent-color`），
+  硬拦只会逼下一个人往守卫里加白名单。
+- **已知缺口：`div`/`span` 手画的 18dp 勾选框，两道网都漏。** 模板级只认 `<input>`，形状级只认开关比例；
+  而 `.ent-switch` 已经证明同一双手可以用 `span` 手画开关，这个组合今天没有副本，接受，别写成「已覆盖」。
+- **两条网扫同一份文件集（`filesWithSharedControls()`），这不是洁癖**：`components/settings/` 加上任何已经
+  穿了 `.settings-item__switch*` / `__choice` 的 `.vue`（穿了共享控件就得穿齐，`TaskFormPage.vue`、
+  `GroupSettingsSheet.vue` 就是这么被纳入的）。**只扩模板级那半等于没扩**：形状网留在 `settings/` 里的话，
+  `TaskFormPage.vue` 那个「14dp + `accent-color: var(--accent-color, #0066cc)`」可以原样塞回去而全绿——
+  实测过一次，所以现在三条 scoped 检查（共享控件尺寸、勾选框 `width`/`height`/`margin`/`accent-color`、
+  开关比例兜底）都调同一个函数。两个条件都不满足的页面不在网里。
+- **模板级的边界是「字面量能抓、动态绑定抓不到」**：`type="checkbox"` / `type='radio'`（单双引号都认）能抓；
+  `:type="kind === 'a' ? 'radio' : 'checkbox'"`、`v-bind:type="kind"` 漏。顺带纠正一个容易读错的实测现象：
+  `:type="checkbox"` 那种写法其实**也**会被命中，但那只是 `\b` 落在冒号上的巧合，**不能**当成「绑定已覆盖」的
+  证据。今天全仓没有任何原生 `<input>` 用动态 `type`（动态 `:type=` 的地方是 `text`/`password` 切换和
+  `<SettingsItem>` 的 prop），所以这个残差没有副本，和上面手画勾选框同一档。
 - **输入框是刻意的例外：保持圆角矩形**（`--radius-sm`），不跟随药丸——否则「可输入」与「可点击」在形状上无法区分。
   高度仍对齐 30px 基准；**字号不缩**（输入值不得小于其标签，见 `settingsRowTypography.css.test.ts`）。
 - **非设置页也能复用**：任务表单的门控脚本开关（`TaskFormPage.vue`）直接用
   `.settings-item__switch` / `-input` / `-track` 三个类，只在自己的 scoped 块里加
-  行布局（`.script-switch-row`），不复制几何。需要开关时照此办理，别再写第四份。
+  行布局（`.script-switch-row`），不复制几何；同一文件里的勾选框/单选框直接挂 `.settings-item__choice`。
+  需要开关时照此办理，别再写第四份。
+
+**形状区分「这是什么控件」，不要统一成一种。** 三种控件、三种含义：
+
+| 控件 | 用于 | 形状 |
+| --- | --- | --- |
+| `.settings-item__switch` | 真假判断（开 / 关） | 44×26 开关 |
+| `.settings-item__choice` | 多选一、多选（三档模式、勾选清单） | 18dp 原生方框 |
+| `.settings-item__*-input` | 可输入的值 | 30px 高圆角矩形 |
+
+- `.settings-item__choice` 加在原生 `input[type=radio]` / `input[type=checkbox]` 上：**18dp**
+  （仓库既有尺寸，别引入 16）、`margin: 0`（原生自带约 3px 外边距，这是行与行对不齐的第二个来源）、
+  `accent-color: var(--accent-color)`。
+- **三档（继承 / 全部 / 指定）不能用开关表达**：开关只有两态，硬套会把「继承」藏进二级层。
+- **不要写 `--color-primary` 再兜底十六进制色**（`#007aff` 之类）：那个颜色不属于任何一个主题，
+  深色主题下会格外跳。
+- 行内间距 `--space-2`，列表行 / 模式行按 30dp 控件基准（`min-height: calc(30 * var(--dp))`）。
+- 守卫 `settingsControls.css.test.ts` 扫 `components/settings/` **加上每一个穿了共享类的 `.vue`**
+  （`filesWithSharedControls()`，见上文）：模板级要求每个原生勾选框
+  / 单选框挂上共享类（见上一条 ①），scoped 块里任何指向 checkbox / radio 的 selector 只要声明
+  `width` / `height` / `margin` / `accent-color` 就失败——`.persona-check` 那种「类名挂勾选框」的写法、
+  以及 `TaskFormPage.vue` 那个 `14dp` + 写死 `#0066cc` 兜底的规则，都是它抓住的。
+  但那条模板级检查是按**本文件模板里**的原生 `<input>` 认勾选框的：`GroupSettingsSheet.vue`、
+  `AgentGrantPicker.vue` 这类只把类穿在**子组件**上的文件，本地一个勾选框都没有，它认不出来。
+  所以 `margin` / `accent-color` 同时进了共享尺寸表——那张表只看 selector，不看模板。
+  实测过：只加模板级那半的话，`GroupSettingsSheet.vue` 里写 `.settings-item__choice { accent-color: #0066cc }`
+  是**全绿**的。
+- **那张表按 selector 的最后一个复合选择器认控件，不是按整串相等**：`.gm-setting .settings-item__choice`、
+  `.a > .b:hover` 这种带限定词的写法同样算——它们编译出来是（0,3,0）起，比裸单类更容易压过共享表，
+  而 `GroupSettingsSheet.vue:873` 的 `.gm-setting .settings-item__switch` 就是现成的写法范例。
+  实测过：只认整串相等的版本对上一条那种后代写法是**全绿**的（`margin` / `accent-color` 都放行）；
+  改成认最后一个复合选择器后，同一注入报两条，现有代码仍 20/20 绿——因为那条合法的后代规则只声明
+  `flex-shrink`，不在形状表里。合法同伴（`.settings-item__slider-row` 之类）判据同上：只有形状属性才报。
+- **禁用态、焦点态、锁定态都走 token**：灰显用 `--opacity-disabled`（禁用）/ `--opacity-soft`（锁定但仍可读），
+  不要在组件里写 `opacity: 0.75`——那个数不属于任何一档。
+- **不许写裸 px**：`--dp` 是 `calc(1rem / 15)`，只有跟着 `--dp` 走才会跟着界面缩放走。
 
 ### 自定义卡片块的横向内边距（不要和 `SettingsItem` 叠一层）
 

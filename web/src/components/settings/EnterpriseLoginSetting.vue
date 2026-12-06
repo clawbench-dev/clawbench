@@ -9,9 +9,14 @@
         <span class="ent-panel__label">{{ t('settings.items.enterpriseEnabled') }}</span>
         <span class="ent-panel__hint">{{ t('settings.items.enterpriseEnabledHint') }}</span>
       </div>
-      <label class="ent-switch">
-        <input v-model="form.enabled" type="checkbox" data-role="ent-enabled">
-        <span class="ent-switch__track"></span>
+      <label class="settings-item__switch ent-panel__switch">
+        <input
+          v-model="form.enabled"
+          type="checkbox"
+          class="settings-item__switch-input"
+          data-role="ent-enabled"
+        >
+        <span class="settings-item__switch-track"></span>
       </label>
     </div>
 
@@ -20,9 +25,15 @@
         <span class="ent-panel__label">{{ t('settings.items.enterpriseDefault') }}</span>
         <span class="ent-panel__hint">{{ t('settings.items.enterpriseDefaultHint') }}</span>
       </div>
-      <label class="ent-switch">
-        <input v-model="form.default" type="checkbox" :disabled="!form.enabled" data-role="ent-default">
-        <span class="ent-switch__track"></span>
+      <label class="settings-item__switch ent-panel__switch">
+        <input
+          v-model="form.default"
+          type="checkbox"
+          class="settings-item__switch-input"
+          :disabled="!form.enabled"
+          data-role="ent-default"
+        >
+        <span class="settings-item__switch-track"></span>
       </label>
     </div>
 
@@ -56,9 +67,9 @@
           <span class="ent-panel__label">{{ t('settings.items.entLdapStartTls') }}</span>
           <span class="ent-panel__hint">{{ t('settings.items.entLdapStartTlsHint') }}</span>
         </div>
-        <label class="ent-switch">
-          <input v-model="form.ldap.start_tls" type="checkbox">
-          <span class="ent-switch__track"></span>
+        <label class="settings-item__switch ent-panel__switch">
+          <input v-model="form.ldap.start_tls" type="checkbox" class="settings-item__switch-input">
+          <span class="settings-item__switch-track"></span>
         </label>
       </div>
       <div class="ent-panel__row">
@@ -66,9 +77,9 @@
           <span class="ent-panel__label">{{ t('settings.items.entLdapInsecure') }}</span>
           <span class="ent-panel__hint">{{ t('settings.items.entLdapInsecureHint') }}</span>
         </div>
-        <label class="ent-switch">
-          <input v-model="form.ldap.insecure_skip_verify" type="checkbox">
-          <span class="ent-switch__track"></span>
+        <label class="settings-item__switch ent-panel__switch">
+          <input v-model="form.ldap.insecure_skip_verify" type="checkbox" class="settings-item__switch-input">
+          <span class="settings-item__switch-track"></span>
         </label>
       </div>
       <div class="ent-panel__field">
@@ -544,46 +555,12 @@ onMounted(load)
   box-shadow: var(--shadow-sm);
 }
 
-.ent-switch {
-  position: relative;
-  flex-shrink: 0;
-  width: calc(38 * var(--dp));
-  height: calc(22 * var(--dp));
-  cursor: pointer;
-}
-
-.ent-switch input {
-  opacity: 0;
-  width: 0;
-  height: 0;
-}
-
-.ent-switch__track {
-  position: absolute;
-  inset: 0;
-  border-radius: 999px;
-  background: var(--border-color);
-  transition: background var(--duration-base);
-}
-
-.ent-switch__track::after {
-  content: '';
-  position: absolute;
-  top: 2px;
-  left: 2px;
-  width: calc(18 * var(--dp));
-  height: calc(18 * var(--dp));
-  border-radius: 50%;
-  background: #fff;
-  transition: transform var(--duration-base);
-}
-
-.ent-switch input:checked + .ent-switch__track {
-  background: var(--accent-color);
-}
-
-.ent-switch input:checked + .ent-switch__track::after {
-  transform: translateX(calc(16 * var(--dp)));
+/* Layout only. The switch's shape, colours, disabled dimming and focus ring are
+   `.settings-item__switch*` (css/components.css) — this panel used to carry its
+   own 38x22 copy, so a size change had to be made twice and whichever was missed
+   silently diverged. `flex: none` keeps it from being squeezed by the row. */
+.ent-panel__switch {
+  flex: none;
 }
 
 .ent-msg {
