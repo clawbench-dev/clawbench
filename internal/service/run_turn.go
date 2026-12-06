@@ -514,20 +514,81 @@ func (s TurnSpec) effectiveTimelineSessionID() string {
 	return s.SessionID
 }
 
-// Turn-activity counters: a turn outlives its request and CancelSession drops
-// the runner from the registry before that goroutine has unwound
-// (session_runtime.go:917), so it — not the registry — is what a test fixture
-// waits on (see beginTurn).
+// Turn-activity counters. TEST SEAM, not application state.
+//
+// A turn outlives the request that started it: the HTTP handler returns as soon
+// as the session is claimed and the goroutine keeps writing to the DB afterwards
+// — the streaming placeholder, the in-turn flushes, and Finalize (streaming=0,
+// metadata, the created-files notification). The runner registry cannot answer
+// "is anything still running" for that window, because CancelSession takes the
+// runner out of it BEFORE the goroutine has unwound (session_runtime.go,
+// takeRunner). So test fixtures that restore the process-global DB handles at
+// teardown had no exact signal to wait for and had to guess with a sleep.
+//
+// started is monotonic: a fixture records it at setup and can answer "this test
+// started no turn at all" without paying any wait.
+//
+// inFlight is a NESTING count, not a goroutine count. A funnel counts the whole
+// DB-touching life of the run it owns, and runTurn separately counts the turn
+// inside it, so a run that reaches runTurn contributes TWO while that turn runs.
+// Where the funnel runs its turns one at a time and never nests them, the
+// reading is a CONSTANT 2 and never 2 + N: the interactive handler goroutine
+// holds 1 for its whole goroutine (chat.go:772) and each turn — the first one,
+// every drained message, every auto-continue retry — adds 1 only for its own
+// duration (its drain loop at chat.go:870 is sequential, one message at a
+// time), so the reading returns to 2 after each one. LaunchSessionExecution has
+// the same shape (session_command.go:291, drain loop at :335 is sequential too).
+// A group drain loop is the exception among the counted paths: it is 1 plus one
+// per member turn running RIGHT NOW — not a serial 2, because a parallel group
+// launches its members concurrently through an errgroup
+// (group_orchestrator.go:1057), at most maxParallelLaunches = 3 at a time
+// (group_orchestrator.go:1008), so its peak is 1 + min(members,
+// maxParallelLaunches): a two-member parallel group reads 3, and 4 is the
+// ceiling for a group of 3+, not a formula that holds on its own. Only the
+// scheduler funnels count exactly once per execution, because runTaskTurns
+// drives the two-phase API itself and never enters runTurn.
+//
+// So "back at zero" means "no turn is running" only on a path whose funnel is
+// counted — it is NOT the same reading everywhere. known gap: the IM/push group
+// drain goroutine (session_command.go:672) takes no BeginSessionRunActivity, so
+// on that path a member turn reads 0 + the number of members running, and
+// between member turns the count falls back to 0 while the loop is still
+// reading and writing the DB — a fixture that waits for zero there would tear
+// the handles down mid-run. Reported separately, not fixed here: counting that
+// goroutine is a behaviour change, not a comment fix. A magnitude is meaningful
+// only on a path known to count once, so any sample or delta against these
+// numbers assumes exactly that — it does not hold in general, and a baseline
+// comparison on an interactive path counts the same goroutine twice.
+//
+// What a count covers is the whole DB-touching lifetime of its run, not the
+// runTurn call, and the distinction is not pedantic: every funnel except runTurn
+// touches the DB before a turn exists (executeTask creates the session and
+// writes the execution row; resumeExecution rewrites that row and closes the
+// previous attempt's streaming reply; LaunchSessionExecution, the interactive
+// goroutine and the group drain loop build requests that read the session's
+// history; RunBackgroundTurn resolves its target), and several keep writing
+// after their last turn returns (the interactive handler goroutine and
+// LaunchSessionExecution end in a queue drain loop, and the group handler
+// goroutine is that loop; executeTask settles the execution row and emits task
+// events). Counting only runTurn left a window a
+// test binary really fell into — a nil-pointer panic inside
+// LaunchSessionExecution's goroutine, before its first turn had started.
+//
+// The bookkeeping therefore sits on the funnels that OWN one run from end to
+// end, not at every caller: runTurn (every in-service caller),
+// Scheduler.executeTask, its restart counterpart Scheduler.resumeExecution (a
+// separate funnel — it goes runResumedExecution → runTaskTurns and never passes
+// through executeTask), RunBackgroundTurn, LaunchSessionExecution, and — via
+// BeginSessionRunActivity — the handler's two long-lived turn goroutines. Two of
+// these own an execution rather than a goroutine: executeTask is also called
+// synchronously by the cron tick and the event drain, and resumeExecution runs
+// on the startup goroutine that walks the interrupted rows one at a time. That
+// is why the unit is "one run", not "one goroutine".
 var turnStartedCount atomic.Uint64
 var turnInFlightCount atomic.Int64
 
 // beginTurn records that a session-run goroutine is in flight. The returned func
 // must be called (deferred) once the goroutine is done touching the DB.
-//
-// Both counters are package globals and there is no per-test isolation, so a
-// reading is only meaningful because no test in this package — or in
-// internal/handler, which shares them through BeginSessionRunActivity — calls
-// t.Parallel(). Deltas assume that; keep it that way.
 func beginTurn() func() {
 	turnStartedCount.Add(1)
 	turnInFlightCount.Add(1)
