@@ -123,3 +123,50 @@ func TestServeInvokeCardReadRequiresProject(t *testing.T) {
 		t.Fatalf("status = %d, want 400 without a project", rec.Code)
 	}
 }
+
+func TestServeAppCardsIncludesHostedReadPath(t *testing.T) {
+	root := t.TempDir()
+	appDir := filepath.Join(root, "todo-app")
+	if err := os.MkdirAll(appDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	manifest := `{
+		"id":"todo-app","name":"Todo","kind":"hosted","command":["true"],"healthPath":"/healthz",
+		"card":{
+			"tag":"todo","title":"Todo","fallback":"Todo #{{id}}",
+			"attributes":[{"name":"id","required":true,"type":"number"}],
+			"readPath":"/api/todos/{{id}}",
+			"prompt":"emit <todo id=\"1\" />","promptScope":"command:cb-todo"
+		}
+	}`
+	if err := os.WriteFile(filepath.Join(appDir, "manifest.json"), []byte(manifest), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	reg := apphost.NewRegistry(root)
+	if err := reg.Reload(); err != nil {
+		t.Fatal(err)
+	}
+	SetAppHost(&AppHostRuntime{Registry: reg})
+	t.Cleanup(func() {
+		SetAppHost(nil)
+		cardkit.ResetForTest()
+	})
+
+	rec := httptest.NewRecorder()
+	ServeAppCards(rec, httptest.NewRequest(http.MethodGet, "/api/apps/_cards", http.NoBody))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	var body struct {
+		Cards []cardkit.Spec `json:"cards"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	if len(body.Cards) != 1 {
+		t.Fatalf("cards = %+v", body.Cards)
+	}
+	if body.Cards[0].Kind != "hosted" || body.Cards[0].ReadPath != "/api/todos/{{id}}" {
+		t.Fatalf("card = %+v", body.Cards[0])
+	}
+}

@@ -106,11 +106,11 @@ type Manifest struct {
 	// 它只负责在聊天里渲染卡片，作为一个可打开的页签没有意义。
 	Hidden bool `json:"hidden,omitempty"`
 
-	// Card 把这个应用声明成一种聊天卡片。只有纯前端应用能声明：卡片是页面，
-	// 没有进程可托管。
+	// Card 把这个应用声明成一种聊天卡片。两种形态都可以声明：卡片是一个同页
+	// 模块，不需要进程；带后台的应用可以让模块通过 request 读自己的后端。
 	//
 	// 声明之后，模型按 Prompt 的格式输出标签，平台在回合结束时把标签换成卡片块，
-	// 聊天里再加载这个应用的页面来渲染。卡片长什么样、点了做什么都在应用里，
+	// 聊天里再加载这个应用的模块来渲染。卡片长什么样、点了做什么都在应用里，
 	// 平台只负责"哪张卡、什么数据、能做什么"。
 	Card *Card `json:"card,omitempty"`
 }
@@ -138,6 +138,10 @@ type Card struct {
 	Entry string `json:"entry,omitempty"`
 	// IDField 是 details 里表示记录 id 的字段，默认 "id"。
 	IDField string `json:"idField,omitempty"`
+	// ReadPath 是带后台应用按 id 取卡片数据的相对路径模板，如
+	// "/api/todos/{{id}}"。设置后卡片模块的 readCard() 会通过平台代理请求
+	// 应用自己的后端；纯前端应用没有后端，改用 DataSource。
+	ReadPath string `json:"readPath,omitempty"`
 }
 
 // CardAttribute 声明一个标签属性。
@@ -184,9 +188,6 @@ func (m *Manifest) Validate() error {
 	}
 
 	if m.Card != nil {
-		if m.Kind != KindFrontend {
-			return fmt.Errorf("card requires kind %q: a card is a page, not a process", KindFrontend)
-		}
 		if err := m.validateCard(); err != nil {
 			return err
 		}
@@ -238,8 +239,43 @@ func (m *Manifest) validateCard() error {
 	// An id-only card cannot render without a reader, and a reader is a
 	// capability. Requiring the declaration here turns "the card silently
 	// shows nothing" into a manifest error at install time.
-	if m.Card.DataSource != "" && !m.HasCapability(CapabilityCardRead) {
-		return fmt.Errorf("card dataSource %q requires capability %q", m.Card.DataSource, CapabilityCardRead)
+	if m.Card.DataSource != "" {
+		if m.Kind != KindFrontend {
+			return fmt.Errorf("card dataSource %q requires kind %q: hosted apps use readPath", m.Card.DataSource, KindFrontend)
+		}
+		if !m.HasCapability(CapabilityCardRead) {
+			return fmt.Errorf("card dataSource %q requires capability %q", m.Card.DataSource, CapabilityCardRead)
+		}
+	}
+	if m.Card.ReadPath != "" {
+		if m.Kind != KindHosted {
+			return fmt.Errorf("card readPath requires kind %q: only a hosted app has a backend to read", KindHosted)
+		}
+		if m.Card.DataSource != "" {
+			return fmt.Errorf("card cannot set both readPath and dataSource")
+		}
+		if err := validateCardReadPath(m.Card.ReadPath); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// validateCardReadPath keeps the path a card module can ask the host to fetch
+// inside its own app. The proxy already authenticates, but a card must not be
+// able to reach another app or a platform route by writing "../".
+func validateCardReadPath(path string) error {
+	if !strings.HasPrefix(path, "/") {
+		return fmt.Errorf("card readPath %q must start with /", path)
+	}
+	if !strings.Contains(path, "{{id}}") {
+		return fmt.Errorf("card readPath %q must contain {{id}}", path)
+	}
+	lower := strings.ToLower(path)
+	for _, bad := range []string{"..", "//", "\\", "%2e", "%2f", "%5c"} {
+		if strings.Contains(lower, bad) {
+			return fmt.Errorf("card readPath %q must not contain %q", path, bad)
+		}
 	}
 	return nil
 }
@@ -265,6 +301,8 @@ func (m *Manifest) CardSpec() (cardkit.Spec, bool) {
 		Fallback:     m.Card.Fallback,
 		Attributes:   attrs,
 		DataSource:   m.Card.DataSource,
+		ReadPath:     m.Card.ReadPath,
+		Kind:         string(m.Kind),
 		Icon:         m.Card.Icon,
 		Entry:        m.Card.Entry,
 		Prompt:       m.Card.Prompt,

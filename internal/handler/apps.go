@@ -229,16 +229,17 @@ func ServeAppUI(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	if m.Kind != apphost.KindFrontend {
-		writeJSON(w, http.StatusBadRequest, map[string]string{
-			"error": "app is not a frontend app",
-		})
-		return
-	}
-
 	rel := rest[slash+len("/ui/"):]
 	if rel == "" {
 		rel = m.EntryFile()
+	}
+	// Both kinds serve static files: a frontend app's page, and a hosted app's
+	// card module (a plain .js file, not part of its backend).
+	if m.Kind != apphost.KindFrontend && !strings.HasSuffix(rel, ".js") {
+		writeJSON(w, http.StatusBadRequest, map[string]string{
+			"error": "hosted apps serve only .js modules under /ui/",
+		})
+		return
 	}
 	appDir := appHost.Registry.Dir(id)
 	// 符号链接也要挡：应用目录是外来的数据，里面放一个指向 /etc 的链接，
