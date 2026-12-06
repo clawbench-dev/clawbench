@@ -3,6 +3,7 @@ package apphost
 import (
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -43,6 +44,109 @@ func TestUnknownCapabilityRejectedByManifest(t *testing.T) {
 		t.Fatal("unknown capability must fail manifest validation")
 	}
 }
+
+// TestTransportMatchesEntryPoints 确认"请求体形状"与"允许哪条入口"不自相矛盾。
+//
+// 这条守卫来自一次真实的假门：file.upload 曾标着 Invoke=true，于是 JSON 代发
+// 放行了它，执行器手里却只有 JSON、没有文件，最后报"文件太大或格式不对"——
+// 调用方会去压缩图片，而真正的问题是通道错了。
+func TestTransportMatchesEntryPoints(t *testing.T) {
+	for _, spec := range CapabilitySpecs() {
+		switch spec.Transport {
+		case TransportJSON:
+			// JSON 体是两条 JSON 入口的共同前提，形状之外不加限制。
+		case TransportMultipart:
+			if spec.Invoke {
+				t.Fatalf("%q is multipart but allows JSON invoke: the executor can never see a file", spec.Name)
+			}
+		case TransportNone:
+			if spec.Invoke || spec.Backend || spec.Card {
+				t.Fatalf("%q has no transport but claims a channel", spec.Name)
+			}
+			if !spec.Reserved {
+				t.Fatalf("%q has no transport and is not Reserved: it can never be called", spec.Name)
+			}
+		default:
+			t.Fatalf("%q has transport %q, which no entry understands", spec.Name, spec.Transport)
+		}
+	}
+}
+
+// TestReservedCapabilitiesExposeNothing 确认"预留"是真的没有入口：没有通道、
+// 没有 SDK 方法。预留一半（比如悄悄留个 SDK 方法）比没有更糟，作者会照着写。
+func TestReservedCapabilitiesExposeNothing(t *testing.T) {
+	for _, spec := range CapabilitySpecs() {
+		if !spec.Reserved {
+			continue
+		}
+		if spec.Invoke || spec.Backend || spec.Card || spec.Transport != TransportNone {
+			t.Fatalf("%q is Reserved but exposes a channel", spec.Name)
+		}
+		if len(spec.SDKMethods) > 0 {
+			t.Fatalf("%q is Reserved but claims SDK methods %v", spec.Name, spec.SDKMethods)
+		}
+	}
+}
+
+// TestNoSDKMethodForBackendlessCapability 确认 SDK 不给后端调不到的能力发糖。
+//
+// card.read 曾经同时"表里说 Backend=false"和"SDK 里有 ReadCard"，而那个方法
+// 打的 /api/apps/_cards 只有 GET——照着写的人只会拿到 405。能力表说了算：
+// 后端调不到的能力，SDK 里就不该有对应方法。
+func TestNoSDKMethodForBackendlessCapability(t *testing.T) {
+	for _, spec := range CapabilitySpecs() {
+		if spec.Backend {
+			continue
+		}
+		if len(spec.SDKMethods) > 0 {
+			t.Fatalf("%q is not callable from app backends but lists SDK methods %v", spec.Name, spec.SDKMethods)
+		}
+	}
+}
+
+// TestReachableFromPageMatchesEntries 确认"页面可达"的口径包含表单通道。
+//
+// file.upload 不走 JSON 代发，但页面确实能传：口径只看 Invoke 会把它算成
+// "纯前端做不到"，文档里那张路线表就会漏掉一条。
+func TestReachableFromPageMatchesEntries(t *testing.T) {
+	for _, spec := range CapabilitySpecs() {
+		want := spec.Invoke || spec.Transport == TransportMultipart
+		if spec.ReachableFromPage() != want {
+			t.Fatalf("%q: ReachableFromPage=%v, want %v", spec.Name, spec.ReachableFromPage(), want)
+		}
+	}
+}
+
+// TestJSSDKSugarStaysInsideTheTable 确认前端 SDK 里写死的能力名都在表里且允许代发。
+//
+// client.js 是发给应用页面的脚本，它把 file.list、ai.ask 之类的能力名直接写在
+// 源码里。表里一旦改了口径（比如某项不再允许页面代发），这些"糖"就成了骗人的
+// 说明书，而且只在运行时才发现。这里从源码里把那些名字抠出来对一遍。
+func TestJSSDKSugarStaysInsideTheTable(t *testing.T) {
+	src, err := os.ReadFile(filepath.Join("..", "..", "sdk", "js", "client.js"))
+	if err != nil {
+		t.Fatalf("read sdk/js/client.js: %v", err)
+	}
+	found := map[string]bool{}
+	for _, m := range jsCapabilityLiteralRE.FindAllStringSubmatch(string(src), -1) {
+		found[m[1]] = true
+	}
+	if len(found) == 0 {
+		t.Fatal("found no capability literals: the parser pattern is wrong")
+	}
+	for name := range found {
+		spec, ok := LookupCapability(name)
+		if !ok {
+			t.Fatalf("sdk/js/client.js uses %q, which is not in the capability table", name)
+		}
+		if !spec.Invoke {
+			t.Fatalf("sdk/js/client.js offers %q but the table does not allow JSON invoke", name)
+		}
+	}
+}
+
+// jsCapabilityLiteralRE 抓前端 SDK 里 `capability: 'name'` 形式的字面量。
+var jsCapabilityLiteralRE = regexp.MustCompile(`capability:\s*'([a-z][a-z0-9]*(?:\.[a-z][a-z0-9]*)+)'`)
 
 // TestCardCapabilityNamesMatchFrontend 确认能力表的 Card 列和前端卡片桥里的
 // 清单一致。两边各写一份名单时，加了一项"卡片可用"的能力而前端没跟上，

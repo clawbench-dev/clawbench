@@ -200,16 +200,6 @@ func TestCapabilityPayloadsAreWrapped(t *testing.T) {
 			want: "",
 		},
 		{
-			name: "card read",
-			call: func(c *Client) error {
-				_, err := c.ReadCard(context.Background(), "scheduled-task", "7")
-				return err
-			},
-			path: "/api/apps/_cards",
-			key:  "id",
-			want: "7",
-		},
-		{
 			name: "self",
 			call: func(c *Client) error {
 				_, err := c.Self(context.Background())

@@ -232,16 +232,6 @@ func (c *Client) ListFiles(ctx context.Context, dir string) (FileList, error) {
 	return out, err
 }
 
-// ReadCard 读一张只带 id 的卡片背后的数据（需要 card.read 能力）。
-//
-// 只有纯前端应用用它：带后台应用在清单里写 card.readPath，由平台代理到应用
-// 自己的后端。id 必须是当前项目里的记录，别的项目一律按不存在回答。
-func (c *Client) ReadCard(ctx context.Context, card, id string) (json.RawMessage, error) {
-	var out json.RawMessage
-	err := c.post(ctx, "/api/apps/_cards", payload(map[string]string{"card": card, "id": id}), &out)
-	return out, err
-}
-
 // ShareLink 是一个免登录只读链接。
 type ShareLink struct {
 	Token string `json:"token"`

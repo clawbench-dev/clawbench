@@ -148,12 +148,15 @@ window.clawbench.dataChanged()
 
 ```js
 try {
-  await invoke('share.link', { path: 'a.txt' })
+  await invoke('file.read', { path: 'README.md' })
 } catch (err) {
-  console.log(err.status) // 403
+  console.log(err.status) // 403：清单里没声明这项能力
   console.log(err.body)   // 平台返回的响应体
 }
 ```
+
+`share.link`、`script.run`、`file.write` 三项页面调不到（代发会直接 403），别拿
+它们当示例——它们需要私有目录，只有带后台的应用能用。
 
 ## 7. 类型
 

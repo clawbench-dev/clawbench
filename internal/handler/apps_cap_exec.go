@@ -199,9 +199,15 @@ func execChatInject(c *appCall) error {
 }
 
 // execFileUpload 读 multipart 里的图片并落盘。
+//
+// 上传的唯一实现是 serveUploadedImage，两个表单入口都直接调它；能走到这里说明
+// 有人把 multipart 能力接到了 JSON 代发路上。那时 Form 必然是空的，报"文件太大
+// 或格式不对"会把人指向错误的方向，所以这里明说通道错了。
 func execFileUpload(c *appCall) error {
-	if c.Form == nil || c.Request == nil || c.Response == nil {
-		writeLocalizedErrorf(c.Response, c.Request, 400, "FileTooLargeOrInvalid")
+	if c.Form == nil {
+		writeJSON(c.Response, http.StatusBadRequest, map[string]string{
+			strReqError: "file.upload is multipart only: POST the file to /api/apps/<id>/_upload, not /invoke",
+		})
 		return nil
 	}
 	serveUploadedImage(c)

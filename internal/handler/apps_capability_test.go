@@ -3,6 +3,7 @@ package handler
 import (
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"clawbench/internal/apphost"
@@ -73,5 +74,45 @@ func TestDispatchOrderIsIdentityFirst(t *testing.T) {
 	ServeAppInvoke(known, httptest.NewRequest(http.MethodPost, "/api/apps/lite/invoke", http.NoBody))
 	if known.Code != http.StatusBadRequest {
 		t.Fatalf("known app without a capability: status %d, want 400 (%s)", known.Code, known.Body.String())
+	}
+}
+
+// TestInvokeRejectsMultipartCapability 确认 JSON 代发不会放行 multipart 能力。
+//
+// file.upload 曾标着 Invoke=true，于是 /invoke 一路放行到执行器，执行器手里只有
+// JSON、没有文件，最后报的是"文件太大或格式不对"——用户会去压缩图片，而真正
+// 的问题是通道错了。现在入口就按能力表的形状拒掉，错误里指向上传接口。
+func TestInvokeRejectsMultipartCapability(t *testing.T) {
+	_, reg := setupAppHost(t)
+	putApp(t, reg, "lite", `{"id":"lite","name":"L","kind":"frontend","capabilities":["file.upload"]}`)
+
+	w := httptest.NewRecorder()
+	ServeAppInvoke(w, appReq(t, http.MethodPost, "/api/apps/lite/invoke",
+		`{"capability":"file.upload","payload":{}}`))
+	if w.Code != http.StatusForbidden {
+		t.Fatalf("status %d, want 403: %s", w.Code, w.Body.String())
+	}
+	if body := w.Body.String(); !strings.Contains(body, "not available to frontend apps") {
+		t.Fatalf("message should name the channel, got %s", body)
+	}
+}
+
+// TestExecFileUploadWithoutFormExplainsTheChannel 确认执行器不会把"通道错了"
+// 说成"文件太大"：这条兜底只在有人把 multipart 能力接到 JSON 路上时才走到。
+func TestExecFileUploadWithoutFormExplainsTheChannel(t *testing.T) {
+	w := httptest.NewRecorder()
+	c := &appCall{
+		Capability: mustCapability(apphost.CapabilityFileUpload),
+		Response:   w,
+		Request:    httptest.NewRequest(http.MethodPost, "/api/apps/lite/invoke", http.NoBody),
+	}
+	if err := execFileUpload(c); err != nil {
+		t.Fatalf("execFileUpload: %v", err)
+	}
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("status %d, want 400", w.Code)
+	}
+	if body := w.Body.String(); !strings.Contains(body, "_upload") {
+		t.Fatalf("message should point at the upload endpoint, got %s", body)
 	}
 }
