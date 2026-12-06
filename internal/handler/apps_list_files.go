@@ -1,13 +1,11 @@
 package handler
 
 import (
-	"encoding/json"
 	"net/http"
 	"os"
 	"path/filepath"
 
 	"clawbench/internal/gitignore"
-	"clawbench/internal/middleware"
 )
 
 const (
@@ -19,35 +17,6 @@ const (
 	// 代发把主页面内存撑住。
 	appFileListMaxLimit = 1000
 )
-
-// serveInvokeFileList 是纯前端应用对 file.list 的代发。
-//
-// 只列**一层**：应用要的是“这个文件夹里有什么”，不是整棵树。递归列举在
-// 大项目上会把响应撑到几十 MB，而且应用通常也只是为了画一个选择器。
-//
-// 与文件管理器的 /api/dir 共用 buildDirEntries：条目类型、gitignore 标记、
-// 符号链接分类都保持一致，页面将来可以直接复用文件管理器的渲染逻辑。
-//
-// 两条入口（代发与带后台令牌）都经能力执行器调 serveProjectFileList 这一份
-// 实现（见 apps_cap_exec.go）。
-func serveInvokeFileList(w http.ResponseWriter, r *http.Request, payload json.RawMessage) {
-	var p struct {
-		Path  string `json:"path"`
-		Limit int    `json:"limit"`
-	}
-	if len(payload) > 0 {
-		if err := json.Unmarshal(payload, &p); err != nil {
-			writeLocalizedErrorf(w, r, http.StatusBadRequest, "InvalidJSON")
-			return
-		}
-	}
-	projectPath := middleware.GetProjectFromCookie(r)
-	if projectPath == "" {
-		writeJSON(w, http.StatusBadRequest, map[string]string{strReqError: "no project selected"})
-		return
-	}
-	serveProjectFileList(w, projectPath, p.Path, p.Limit)
-}
 
 // serveProjectFileList 列 projectPath 下的一层目录，写成 JSON 响应。
 func serveProjectFileList(w http.ResponseWriter, projectPath, dirPath string, limit int) {
