@@ -58,13 +58,16 @@ func main() {
 
 | 方法 | 清单里要声明 | 说明 |
 |---|---|---|
-| `Ask` | `ai.ask` | 一次性问答，不建会话、不写历史 |
+| `Ask` / `AskStream` | `ai.ask` | 一次性问答，不建会话、不写历史；`AskStream` 边收边给 `onDelta` |
 | `Notify` | `notify.write` | 往通知中心写一条 |
+| `Self` | `app.self` | 问平台「我是谁、在哪个项目、有哪些能力」 |
+| `ReadFile` | `file.read` | 读当前项目里的一个文件（最多 256KB） |
+| `ListFiles` | `file.list` | 列当前项目里的一层目录 |
 | `Share` | `share.link` | 给 workspace 里的文件生成只读链接 |
 | `RunScript` | `script.run` | 在 workspace 里跑脚本（**不是沙箱**） |
 | `UploadImage` | `file.upload` | 上传一张图片（2MB、图片白名单、按内容哈希去重） |
 | `InjectChat` / `InjectChatWithFiles` | `chat.inject` | 把文字（可带图片）放进聊天输入框，不发送 |
-| `CreateTask` / `ListTasks` / `DeleteTask` | `task.write` | 只跑脚本的定时任务 |
+| `CreateTask` | `task.write` | 只跑脚本的定时任务 |
 | `Call` | — | 兜底：自己拼路径和请求体 |
 
 失败返回 `*app.Error`，带 HTTP 状态码、文案和 `MsgKey`；403 表示清单里没声明这项
