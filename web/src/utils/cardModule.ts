@@ -16,6 +16,10 @@ export interface CardModule {
 }
 
 export interface CardContext {
+  /** The app that declared this card. */
+  app: string
+  /** "hosted" or "frontend"; decides which host transport works. */
+  kind: string
   data: Record<string, unknown>
   card: {
     action: string
@@ -35,7 +39,11 @@ export interface CardContext {
   /** Older, lower-level bridge. Kept for existing card modules. */
   host: {
     readCard: () => Promise<unknown>
-    open: (target: { tab: string; id?: string | number }) => void
+    /** Call the hosted app's own backend through the platform proxy. */
+    request: (method: string, path: string, body?: unknown) => Promise<unknown>
+    /** Call a declared platform capability (frontend apps only). */
+    invoke: (capability: string, payload?: unknown) => Promise<unknown>
+    open: (target: { tab?: string; id?: string | number; app?: string }) => void
     isVisible: () => boolean
     onVisible: (fn: (visible: boolean) => void) => () => void
     /** Record a user action on this card (currently "dismiss"). */

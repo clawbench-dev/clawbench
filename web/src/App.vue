@@ -487,6 +487,7 @@
                       :resolve-group-speaker-by-name="resolveGroupSpeakerByName"
                       @open="switchTab('chat')"
                       @task-card-click="onTaskCardClick"
+                      @open-app="onOpenApp"
                       @open-session-search="sessionSearchDrawer.open()"
                       @open-group-settings="openGroupSettings"
                       @refresh-group-members="refreshGroupMembers(sessionIdentity.currentSessionId.value)"
@@ -3846,6 +3847,12 @@ async function handleFileHistoryForward() {
 }
 
 
+
+function onOpenApp(appId: string) {
+    if (!appId) return
+    beginExternalJump('chat', surfaceLabel('chat'), { tab: 'chat' })
+    switchTab(hostAppTabId(appId))
+}
 
 // Task cards carry a numeric task id: ContentBlocks emits summaryTaskIDs
 // (taskIDs?: number[]) and blockTasks[].taskId, both numbers end-to-end from

@@ -307,7 +307,7 @@
         </div>
       </div>
       <!-- Card block: a tag the model wrote, rendered by the app that declared it. -->
-      <CardHost v-else-if="block.type === 'card'" :block="block" :session-id="sessionId" :read-only="readOnly" @task-card-click="$emit('task-card-click', $event)" />
+      <CardHost v-else-if="block.type === 'card'" :block="block" :session-id="sessionId" :read-only="readOnly" @task-card-click="$emit('task-card-click', $event)" @open-app="$emit('open-app', $event)" />
       <!-- Tool use block -->
       <template v-else-if="block.type === 'tool_use'">
         <!-- Ask card absorbed into the merged card rendered at the anchor block -->
@@ -1014,7 +1014,7 @@ const props = defineProps({
   role: { type: String, default: '' },
 })
 
-const emit = defineEmits(['toggle-tool', 'show-tool-detail', 'task-card-click', 'send-message', 'render-flush', 'resume-session', 'reset-session'])
+const emit = defineEmits(['toggle-tool', 'show-tool-detail', 'task-card-click', 'open-app', 'send-message', 'render-flush', 'resume-session', 'reset-session'])
 
 /** Command badges are a user-message affordance only (see the `role` prop). */
 const isUserMessage = computed(() => props.role === 'user')

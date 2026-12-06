@@ -19,6 +19,8 @@
 export interface CardCapabilityHost {
   /** Call a declared platform capability (frontend apps only). */
   invoke: (capability: string, payload?: unknown) => Promise<unknown>
+  /** Call the hosted app's own backend through the platform proxy. */
+  request: (method: string, path: string, body?: unknown) => Promise<unknown>
   /** Read the record behind a card that only carries an id. */
   readCard: () => Promise<unknown>
 }

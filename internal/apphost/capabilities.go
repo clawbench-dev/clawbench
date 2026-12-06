@@ -165,8 +165,8 @@ var capabilitySpecs = []CapabilitySpec{
 		Invoke:    true,
 		Backend:   false,
 		Card:      true,
-		// 卡片读取只有纯前端这一条通道：按 id 向平台取数。这个分支没有
-		// “带后台应用画卡片”的形态，所以没有后端通道，也就没有 SDK 方法。
+		// 带后台应用的卡片不经过这张表：它用清单里的 readPath，由前端直接
+		// 代理到应用自己的后端。所以这里没有后端通道，也就没有 SDK 方法。
 	},
 }
 

@@ -2,6 +2,8 @@
 
 卡片是应用的一种用法：模型在回答里写一个标签，平台把它变成一条卡片，卡片长什么样由你写的一个 JS 模块决定。
 
+卡片可以由纯前端应用声明，也可以由带后台应用声明。带后台的卡片通过 `readPath` 读自己的后端；纯前端的卡片通过 `dataSource` 走平台代读。
+
 它和普通应用页面的区别只有一个：**卡片和聊天在同一个页面里跑**，不是 iframe。所以主题、字号、语言直接继承，卡片里的文字能被搜索、复制、朗读。
 
 代价也要先说清楚：你的模块能读页面、能调接口。**只装你自己写的卡片。**
@@ -34,7 +36,8 @@
 - `entry`：模块文件，默认 `card.js`。
 - `icon`：卡片头部图标，目前支持 `"clock"`；不写就用通用卡片图标。
 - `prompt` / `promptScope`：提示词片段，以及它出现在哪里（`always` 或 `command:<命令名>`）。
-- `dataSource`：非空表示卡片只带 id，数据由平台按 id 取；必须同时声明 `card.read`。目前内置的读取只有任务（`"task"`）；其他数据请写进 `attributes`，或用应用已声明的能力自己取。
+- `dataSource`：非空表示卡片只带 id，数据由平台按 id 取；必须同时声明 `card.read`。目前内置的读取只有任务（`"task"`）；其他数据请写进 `attributes`，或用应用已声明的能力自己取。只给纯前端应用用。
+- `readPath`：带后台应用用。相对路径模板，例如 `"/api/todos/{{id}}"`；模块的 `readCard()` 会经平台代理请求应用自己的后端。不能和 `dataSource` 同时写。
 - `idField`：`details` 里表示记录 id 的字段，默认 `id`。
 - `hidden`：卡片专用应用写 `true`，不进左栏，但在应用管理面板里还能看到。
 
@@ -62,14 +65,18 @@ export function mount(el, ctx) {
 
 | 字段 | 说明 |
 |---|---|
+| `ctx.app` | 声明这张卡片的应用 id |
+| `ctx.kind` | `hosted`（带后台）或 `frontend`（纯前端） |
 | `ctx.data` | 标签属性，比如 `{ id: 42 }` |
 | `ctx.card` | `{ action, title, brief, details }` |
 | `ctx.theme` | `light` 或 `dark` |
 | `ctx.locale` | 当前语言 |
 | `ctx.uiScale` | 界面缩放倍数 |
 | `ctx.capabilities` | 和页面、后端同一套能力名：`readFile` / `listFiles` / `ask` / `notify` / `readRecord` / `self`。只对清单里声明过的生效，没声明的调用会直接报错 |
-| `ctx.host.readCard()` | 按 id 取卡片数据 |
-| `ctx.host.open({ tab, id })` | 请求宿主打开页签 |
+| `ctx.host.readCard()` | 按 id 取卡片数据；带后台走 `readPath`，纯前端走 `dataSource` |
+| `ctx.host.request(method, path, body)` | 带后台应用：请求自己的后端（经平台代理） |
+| `ctx.host.invoke(capability, payload)` | 纯前端应用：调平台能力 |
+| `ctx.host.open({ tab, id })` / `ctx.host.open({ app })` | 打开任务页 / 打开这个应用自己的页面 |
 | `ctx.host.act(verb, payload)` | 记录一次用户动作（目前是 `dismiss`） |
 | `ctx.host.dataChanged()` | 告诉平台"我改了应用的数据"，让左栏应用页等其它视图重新取数 |
 | `ctx.host.onDataChange(fn)` | 订阅"数据可能变了"（AI 完成一轮、左栏页面改过），在回调里重取 |
@@ -98,9 +105,50 @@ export async function mount(el, ctx) {
 ## 五、数据怎么来
 
 - 卡片自带全部数据：把字段写进 `attributes`，直接读 `ctx.data`，不需要 `dataSource`。这是最常用的方式。
-- 卡片只带 id：声明 `dataSource`，用 `ctx.capabilities.readRecord()`（或 `ctx.host.readCard()`）取。目前内置的读取只有任务（`"task"`），平台按当前项目校验，拿不到别的项目的数据。
+- 纯前端卡片只带 id：声明 `dataSource`，用 `ctx.capabilities.readRecord()`（或 `ctx.host.readCard()`）取。目前内置的读取只有任务（`"task"`），平台按当前项目校验，拿不到别的项目的数据。
+- 带后台卡片只带 id：声明 `readPath`，`readCard()` 会经平台代理请求你的后端。代理要求应用正在运行；应用没启动时返回 409。
 
-## 六、调试
+## 六、带后台的卡片最小骨架
+
+清单里 `kind` 写 `hosted`，卡片只带 id，后端提供一条按 id 取数的接口：
+
+```json
+{
+  "id": "todo-app",
+  "name": "待办",
+  "kind": "hosted",
+  "command": ["go", "run", "main.go"],
+  "healthPath": "/healthz",
+  "card": {
+    "tag": "todo",
+    "title": "待办",
+    "fallback": "待办 #{{id}}",
+    "attributes": [{ "name": "id", "required": true, "type": "number" }],
+    "readPath": "/api/todos/{{id}}",
+    "prompt": "创建待办后输出：<todo id=\"编号\" />",
+    "promptScope": "command:cb-todo"
+  }
+}
+```
+
+`card.js` 里用 `readCard()` 取数据，用 `request()` 改数据，改完调 `dataChanged()`：
+
+```js
+export async function mount(el, ctx) {
+  const todo = await ctx.host.readCard()
+  el.textContent = todo.title
+
+  const done = document.createElement('button')
+  done.textContent = '完成'
+  done.onclick = async () => {
+    await ctx.host.request('POST', `/api/todos/${todo.id}/complete`)
+    ctx.host.dataChanged()   // 左栏页面、其它卡片会重新取数
+  }
+  el.appendChild(done)
+}
+```
+
+## 七、调试
 
 把应用目录放进 `{数据目录}/apps/`，刷新页面。改了 `card.js` 后前端会用新的修改时间重新加载；清单改了会在应用清单刷新时生效。
 

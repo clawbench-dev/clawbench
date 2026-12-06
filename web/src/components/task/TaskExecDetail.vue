@@ -62,6 +62,7 @@
         @show-tool-detail="handleShowToolDetail"
         @show-metadata="showMetadata"
         @task-card-click="() => {}"
+        @open-app="() => {}"
         @render-flush="scrollToBottom"
       />
       <div v-if="execDetail?.status === 'cancelled'" class="exec-cancelled-notice">{{ t('task.exec.cancelledNotice') }}</div>
