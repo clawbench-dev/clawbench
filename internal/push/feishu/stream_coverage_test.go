@@ -147,7 +147,7 @@ func TestHandleIncomingWithMedia_ListSessionsWithAttachmentIsRefused(t *testing.
 	feishuMessageURL = srv.URL + "/open-apis/im/v1/messages?receive_id_type=open_id"
 	t.Cleanup(func() { feishuOpenBaseURL, feishuMessageURL = origBase, origURL })
 
-	mgr, _ := stickyTestEnv(t, "", stickySessions)
+	mgr, _ := stickyTestEnv(t, "abc12345-1111-1111-1111-111111111111", stickySessions)
 	mgr.cachedToken = "test-tenant-token"
 	mgr.cachedExp = time.Now().Add(2 * time.Hour)
 
@@ -269,7 +269,7 @@ func TestHandleIncomingWithMedia_ResolveSucceedsThenSessionGone(t *testing.T) {
 
 	sent := make(chan string, 1)
 	// The failure path must not reach a send at all.
-	mgr.handleIncomingWithMedia(context.Background(), "ou_user1", "@abc12345 hi", "@abc12345 hi",
+	mgr.handleIncomingWithMedia(context.Background(), "ou_user1", "hi", "hi",
 		[]mediaRef{{key: "img_1", resType: msgTypeImage, filename: "image.png"}}, "om_msg_1")
 
 	select {
@@ -279,8 +279,10 @@ func TestHandleIncomingWithMedia_ResolveSucceedsThenSessionGone(t *testing.T) {
 	}
 
 	got := waitForReplyText(t, box)
-	if !strings.Contains(got, "会话不可用") {
-		t.Errorf("reply should say the session is unavailable, got %q", got)
+	// With numbered addressing the stale sticky target is caught before the
+	// download, so the user gets the standard "pick a session" hint.
+	if !strings.Contains(got, "尚未选择会话") {
+		t.Errorf("reply should point the user at the session list, got %q", got)
 	}
 }
 

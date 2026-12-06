@@ -424,6 +424,7 @@ func RegisterRoutes(mux *http.ServeMux) {
 	register("/api/config/tls/self-signed", ServeTLSGenerateSelfSigned)
 	register("/api/config/tls/delete", ServeTLSDelete)
 	register("/api/push/wechat/login", ServeWeChatLogin)
+	register("/api/push/dingtalk/login", ServeDingTalkLogin)
 	register("/api/push/wechat/status", ServeWeChatStatus)
 	register("/api/push/wechat/logout", ServeWeChatLogout)
 	register("/api/fonts/list", ServeFontsList)

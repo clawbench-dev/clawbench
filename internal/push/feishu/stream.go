@@ -185,28 +185,7 @@ func parseInbound(msgType, content string) (text, bodyText string, media []media
 // leading "@{shortID}" and defeat the ^-anchored match. An explicit target's
 // message keeps the full text so the title is still delivered.
 func (m *Manager) handleIncomingText(ctx context.Context, openID, text, bodyText string) {
-	sticky := m.lastSessionID(openID)
-	route := common.ClassifyIncoming(bodyText, sticky)
-	if route.Kind == common.RouteToSession && route.ShortID == "" {
-		route.Message = text
-	}
-
-	switch route.Kind {
-	case common.RouteListSessions:
-		m.handleSessionList(ctx, openID)
-	case common.RouteShowLastReply:
-		m.handleShowLastReply(ctx, openID, route.Arg)
-	case common.RouteStopSession:
-		m.handleStopSession(ctx, openID, route.Arg)
-	case common.RouteNewSession:
-		m.handleNewSession(ctx, openID, route.Arg)
-	case common.RouteHelp:
-		m.handleHelp(ctx, openID)
-	case common.RouteNoTarget:
-		m.replyNoTarget(ctx, openID)
-	case common.RouteToSession:
-		m.deliverToSession(ctx, openID, route)
-	}
+	common.HandleIncomingText(ctx, m.commandHost(openID), sessionMessenger, text, bodyText)
 }
 
 // handleIncomingWithMedia downloads the message's attachments and sends them,
@@ -219,8 +198,17 @@ func (m *Manager) handleIncomingText(ctx context.Context, openID, text, bodyText
 func (m *Manager) handleIncomingWithMedia(ctx context.Context, openID, text, bodyText string, media []mediaRef, messageID string) {
 	sticky := m.lastSessionID(openID)
 
-	// Route on the title-less text so a leading "@{shortID}" still matches.
+	// Route on the title-less text so a leading "@N" still matches.
+	pick := common.ResolveAtPick(bodyText, openID, sessionMessenger)
+	if pick.Kind == common.AtMiss {
+		_ = m.SendPostMessage(ctx, openID, common.T("PushErrorTitle"), pick.Notice)
+		return
+	}
 	route := common.ClassifyIncoming(bodyText, sticky)
+	if pick.Kind == common.AtHit {
+		route = pick.Route
+		route.Message = common.PickPayload(text, bodyText, route.Message)
+	}
 	// A slash command is not addressed to a session, and Route.Message is empty
 	// for one — falling through would post an empty message carrying the
 	// attachments and silently drop the command word. Refuse instead of guessing
@@ -236,12 +224,12 @@ func (m *Manager) handleIncomingWithMedia(ctx context.Context, openID, text, bod
 		return
 	}
 	if route.Kind == common.RouteNoTarget {
-		m.replyNoTarget(ctx, openID)
+		m.commandRunner(openID).NoTarget(ctx)
 		return
 	}
 	// The message that reaches the session keeps the title, so fall back to the
 	// full text when routing found no target of its own.
-	if route.ShortID == "" {
+	if route.SessionID == "" {
 		route.Message = text
 	}
 
@@ -253,7 +241,7 @@ func (m *Manager) handleIncomingWithMedia(ctx context.Context, openID, text, bod
 
 	sessionID, sessionTitle, err := common.ResolveTarget(sessionMessenger, route, sticky)
 	if err != nil {
-		slog.Warn("feishu: session command resolve failed", "error", err, "short_id", route.ShortID)
+		slog.Warn("feishu: session command resolve failed", "error", err, "session_id", route.SessionID)
 		_ = m.SendPostMessage(ctx, openID, common.T("PushErrorTitle"), err.Error())
 		return
 	}
@@ -380,7 +368,7 @@ func (m *Manager) deliverToSession(ctx context.Context, openID string, route com
 
 	sessionID, sessionTitle, err := common.ResolveTarget(sessionMessenger, route, sticky)
 	if err != nil {
-		slog.Warn("feishu: session command resolve failed", "error", err, "short_id", route.ShortID)
+		slog.Warn("feishu: session command resolve failed", "error", err, "session_id", route.SessionID)
 		_ = m.SendPostMessage(ctx, openID, common.T("PushErrorTitle"), err.Error())
 		return
 	}
@@ -428,147 +416,6 @@ func (m *Manager) rememberSession(openID, sessionID string) {
 	if err := db.SetLastSessionID(openID, sessionID); err != nil {
 		slog.Warn("feishu: record last session id failed", "error", err, "open_id", openID)
 	}
-}
-
-// handleShowLastReply resends the target session's last finalized AI reply.
-//
-// The target is the command's argument or the sticky session; when neither
-// exists the user gets the same "/ls" hint as any other untargeted message. A
-// session with no finished reply gets an explicit hint rather than an empty
-// message.
-func (m *Manager) handleShowLastReply(ctx context.Context, openID, arg string) {
-	if sessionMessenger == nil {
-		_ = m.SendPostMessage(ctx, openID, common.T("PushErrorTitle"), common.T("PushSessionServiceUnavailable"))
-		return
-	}
-
-	sessionID, title, err := common.ResolveCommandTarget(sessionMessenger, arg, m.lastSessionID(openID))
-	if err != nil {
-		slog.Warn("feishu: show target resolve failed", "error", err, "arg", arg)
-		_ = m.SendPostMessage(ctx, openID, common.T("PushErrorTitle"), err.Error())
-		return
-	}
-
-	label := common.FormatSessionLabel(sessionID, title)
-	// Sample the running state BEFORE the read so the note and the text describe
-	// the same moment: a turn that finishes in between would otherwise be
-	// labeled "still running" while the text already includes it.
-	running := sessionMessenger.IsSessionRunning(sessionID)
-	text, ok, err := sessionMessenger.LastAssistantReply(sessionID)
-	if err != nil {
-		slog.Warn("feishu: read last reply failed", "error", err, "session_id", sessionID)
-		_ = m.SendPostMessage(ctx, openID, common.T("PushErrorTitle"), common.T("PushSessionUnavailable"))
-		return
-	}
-
-	body := common.T("PushShowSessionLabel", map[string]any{common.TemplateLabel: label}) + "\n\n"
-	if ok && running {
-		// The streaming row is deliberately excluded, so the text below belongs
-		// to the PREVIOUS turn. Without this note the user reads it as the answer
-		// to the question they just asked.
-		body += common.T("PushShowRunning") + "\n\n"
-	}
-	if !ok {
-		body += common.T("PushShowEmpty")
-	} else {
-		body += truncateForFeishu(text)
-	}
-	_ = m.SendPostMessage(ctx, openID, common.T("PushShowTitle"), body)
-}
-
-// handleStopSession stops the target session and drops its queue.
-//
-// The reply distinguishes "was running" from "already idle": a silent success
-// on an idle session looks identical to a failed cancel, and the cleared count
-// is the only evidence the queue was touched.
-func (m *Manager) handleStopSession(ctx context.Context, openID, arg string) {
-	if sessionMessenger == nil {
-		_ = m.SendPostMessage(ctx, openID, common.T("PushErrorTitle"), common.T("PushSessionServiceUnavailable"))
-		return
-	}
-
-	sessionID, title, err := common.ResolveCommandTarget(sessionMessenger, arg, m.lastSessionID(openID))
-	if err != nil {
-		slog.Warn("feishu: stop target resolve failed", "error", err, "arg", arg)
-		_ = m.SendPostMessage(ctx, openID, common.T("PushErrorTitle"), err.Error())
-		return
-	}
-
-	wasRunning, cleared, err := sessionMessenger.StopAndClearSession(sessionID)
-	if err != nil {
-		slog.Warn("feishu: stop session failed", "error", err, "session_id", sessionID)
-		_ = m.SendPostMessage(ctx, openID, common.T("PushErrorTitle"), err.Error())
-		return
-	}
-
-	key := "PushStoppedIdle"
-	if wasRunning {
-		key = "PushStoppedRunning"
-	}
-	body := common.T(key, map[string]any{
-		common.TemplateLabel: common.FormatSessionLabel(sessionID, title),
-		common.TemplateCount: cleared,
-	})
-	_ = m.SendPostMessage(ctx, openID, common.T("PushStoppedTitle"), body)
-}
-
-// handleNewSession renders the project list for a bare "/new", or creates an
-// empty session in the selected project and makes it the sticky target.
-func (m *Manager) handleNewSession(ctx context.Context, openID, arg string) {
-	if sessionMessenger == nil {
-		_ = m.SendPostMessage(ctx, openID, common.T("PushErrorTitle"), common.T("PushSessionServiceUnavailable"))
-		return
-	}
-
-	projects, err := sessionMessenger.ListProjects()
-	if err != nil {
-		slog.Warn("feishu: list projects failed", "error", err)
-		_ = m.SendPostMessage(ctx, openID, common.T("PushErrorTitle"), common.T("PushNewListFailed"))
-		return
-	}
-
-	if strings.TrimSpace(arg) == "" {
-		_ = m.SendPostMessage(ctx, openID, common.T("PushNewTitle"), common.RenderProjectList(projects, feishuPreviewMaxRunes))
-		return
-	}
-
-	path, ref, err := common.SelectProject(projects, arg)
-	if err != nil {
-		slog.Warn("feishu: project selector failed", "error", err, "arg", arg)
-		_ = m.SendPostMessage(ctx, openID, common.T("PushErrorTitle"), err.Error())
-		return
-	}
-
-	sessionID, _, err := sessionMessenger.CreateSessionInProject(path)
-	if err != nil {
-		slog.Warn("feishu: create session failed", "error", err, "path", path)
-		_ = m.SendPostMessage(ctx, openID, common.T("PushErrorTitle"), err.Error())
-		return
-	}
-	// Only a successful create moves the sticky target, mirroring deliverToSession.
-	m.rememberSession(openID, sessionID)
-
-	body := common.T("PushNewCreated", map[string]any{
-		common.TemplateProject: path,
-		common.TemplateID:      common.ShortSessionID(sessionID),
-	})
-	if !ref.Exists {
-		body += "\n\n" + common.T("PushNewProjectMissingDir")
-	}
-	_ = m.SendPostMessage(ctx, openID, common.T("PushNewTitle"), body)
-}
-
-// handleHelp replies with the command reference. The body comes from the shared
-// i18n string (see common.HelpText) so all three channels list the same
-// commands.
-func (m *Manager) handleHelp(ctx context.Context, openID string) {
-	_ = m.SendPostMessage(ctx, openID, common.T("PushHelpTitle"), common.HelpText())
-}
-
-// replyNoTarget tells the user how to pick a session.
-func (m *Manager) replyNoTarget(ctx context.Context, openID string) {
-	_ = m.SendPostMessage(ctx, openID, common.T("PushSelectSessionTitle"),
-		common.T("PushNoSessionSelected"))
 }
 
 // extractTextContent extracts plain text from a Feishu message content JSON.
@@ -692,70 +539,76 @@ func parsePost(content string) (text, bodyText string, imageKeys []string, ok bo
 	return bodyText, bodyText, imageKeys, true
 }
 
-// handleSessionList lists recent sessions so the user can pick one to send a message to.
-func (m *Manager) handleSessionList(ctx context.Context, openID string) {
-	if sessionMessenger == nil {
-		_ = m.SendPostMessage(ctx, openID, common.T("PushSubscribedTitle"), common.T("PushSubscribedNoAvailableFeishu"))
-		return
-	}
-
-	sessions, err := sessionMessenger.ListRecentSessions(10)
-	if err != nil {
-		slog.Warn("feishu: list sessions failed", "error", err)
-		_ = m.SendPostMessage(ctx, openID, common.T("PushSubscribedTitle"), common.T("PushSubscribedListFailedFeishu"))
-		return
-	}
-
-	if len(sessions) == 0 {
-		_ = m.SendPostMessage(ctx, openID, common.T("PushSubscribedTitle"), common.T("PushSubscribedNoSessionsFeishu"))
-		return
-	}
-
-	var sb strings.Builder
-	// Feishu keeps the bold span on the ID alone (DingTalk bolds the whole
-	// placeholder); the wording is otherwise identical. Restored per-platform so
-	// this refactor does not change the rendered card.
-	sb.WriteString(common.T("PushSessionListIntroFeishu") + "\n\n")
-
-	// Group sessions by project path
-	type group struct {
-		project string
-		items   []common.SessionInfo
-	}
-	var groups []group
-	groupIdx := map[string]int{}
-	for _, s := range sessions {
-		project := s.ProjectPath
-		if project == "" {
-			project = common.T("PushNoProject")
-		}
-		if idx, ok := groupIdx[project]; ok {
-			groups[idx].items = append(groups[idx].items, s)
-		} else {
-			groupIdx[project] = len(groups)
-			groups = append(groups, group{project: project, items: []common.SessionInfo{s}})
-		}
-	}
-
-	for _, g := range groups {
-		fmt.Fprintf(&sb, "**%s**\n", g.project)
-		for _, s := range g.items {
-			id := common.ShortSessionID(s.ID)
-			title := s.Title
-			if title == "" {
-				title = common.T("PushNoTitle")
-			}
-			running := ""
-			if sessionMessenger.IsSessionRunning(s.ID) {
-				running = " *"
-			}
-			fmt.Fprintf(&sb, "- **@%s** %s%s\n", id, title, running)
-		}
-		sb.WriteString("\n")
-	}
-
-	_ = m.SendPostMessage(ctx, openID, common.T("PushSessionListTitle"), sb.String())
+// commandRunner wires this channel's send/target/format behavior into the
+// shared command logic (see internal/push/common/command_runner.go).
+func (m *Manager) commandHost(openID string) feishuCommandHost {
+	return feishuCommandHost{m: m, openID: openID}
 }
+
+func (m *Manager) commandRunner(openID string) *common.Runner {
+	return common.NewRunner(m.commandHost(openID), sessionMessenger)
+}
+
+// feishuCommandHost is the only channel-specific part of the commands: how a
+// reply is sent and how the sticky session is read and written.
+type feishuCommandHost struct {
+	m      *Manager
+	openID string
+}
+
+func (h feishuCommandHost) Send(ctx context.Context, title, body string) error {
+	return h.m.SendPostMessage(ctx, h.openID, title, body)
+}
+
+func (h feishuCommandHost) SendText(ctx context.Context, body string) error {
+	return h.m.SendPostMessage(ctx, h.openID, common.T("PushErrorTitle"), body)
+}
+
+func (h feishuCommandHost) Target() string { return h.m.lastSessionID(h.openID) }
+
+func (h feishuCommandHost) Remember(sessionID string) {
+	h.m.rememberSession(h.openID, sessionID)
+}
+
+func (h feishuCommandHost) FormatReply(text string) string { return truncateForFeishu(text) }
+
+func (h feishuCommandHost) FormatText(text string, _ ...string) string { return text }
+
+// feishuCommandStyle keeps Feishu's existing rendering: Markdown with the title
+// passed as a separate message field.
+var feishuCommandStyle = common.CommandStyle{
+	TitleInBody:         false,
+	ListTitleInBody:     false,
+	BoldProject:         true,
+	BoldTitle:           true,
+	RunningMark:         " *",
+	IntroKey:            "PushSessionListIntroFeishu",
+	ListErrorTitleKey:   "PushSubscribedTitle",
+	NoAvailableKey:      "PushSubscribedNoAvailableFeishu",
+	ListFailedKey:       "PushSubscribedListFailedFeishu",
+	NoSessionsKey:       "PushSubscribedNoSessionsFeishu",
+	ErrorTitleKey:       "PushErrorTitle",
+	NoTargetTitleKey:    "PushSelectSessionTitle",
+	MaxProjectListRunes: feishuPreviewMaxRunes,
+}
+
+func (h feishuCommandHost) ScopeKey() string { return h.openID }
+
+func (h feishuCommandHost) ReplyText(ctx context.Context, body string) error {
+	return h.m.SendPostMessage(ctx, h.openID, common.T("PushErrorTitle"), body)
+}
+
+func (h feishuCommandHost) Deliver(ctx context.Context, route common.Route) {
+	h.m.deliverToSession(ctx, h.openID, route)
+}
+
+func (h feishuCommandHost) NoTarget(ctx context.Context) {
+	h.m.commandRunner(h.openID).NoTarget(ctx)
+}
+
+func (h feishuCommandHost) Style() common.CommandStyle { return feishuCommandStyle }
+
+func (h feishuCommandHost) Channel() string { return "feishu" }
 
 // ptrStr safely dereferences a *string, returning "" for nil.
 func ptrStr(s *string) string {

@@ -12,26 +12,6 @@ import (
 	"clawbench/internal/push/common"
 )
 
-func TestShortSessionID(t *testing.T) {
-	tests := []struct {
-		name     string
-		input    string
-		expected string
-	}{
-		{"standard UUID", "a1b2c3d4-e5f6-7890-abcd-ef1234567890", "a1b2c3d4"},
-		{"short ID", "abcdef12", "abcdef12"},
-		{"empty", "", ""},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got := common.ShortSessionID(tt.input)
-			if got != tt.expected {
-				t.Errorf("ShortSessionID(%q) = %q, want %q", tt.input, got, tt.expected)
-			}
-		})
-	}
-}
-
 func TestIsStarted_NoManager(t *testing.T) {
 	if IsStarted() {
 		t.Error("IsStarted() should be false when no manager is set")

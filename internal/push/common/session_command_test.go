@@ -4,27 +4,10 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"clawbench/internal/model"
 )
-
-func TestShortSessionID(t *testing.T) {
-	tests := []struct {
-		id   string
-		want string
-	}{
-		{"a1b2c3d4e5f6", "a1b2c3d4"},
-		{"short", "short"},
-		{"", ""},
-		{"12345678", "12345678"},
-	}
-	for _, tt := range tests {
-		got := ShortSessionID(tt.id)
-		if got != tt.want {
-			t.Errorf("ShortSessionID(%q) = %q, want %q", tt.id, got, tt.want)
-		}
-	}
-}
 
 func TestFormatSessionLabel(t *testing.T) {
 	tests := []struct {
@@ -33,8 +16,8 @@ func TestFormatSessionLabel(t *testing.T) {
 		want  string
 	}{
 		{"a1b2c3d4e5f6", "My Session", "My Session"},
-		{"a1b2c3d4e5f6", "", "会话 a1b2c3d4"},
-		{"short", "", "会话 short"},
+		{"a1b2c3d4e5f6", "", T("PushNoTitle")},
+		{"short", "  ", T("PushNoTitle")},
 	}
 	for _, tt := range tests {
 		got := FormatSessionLabel(tt.id, tt.title)
@@ -53,16 +36,11 @@ func TestParseSessionCommand(t *testing.T) {
 	}{
 		{"@a1b2c3d4 hello world", "a1b2c3d4", "hello world", true},
 		{"@a1b2c3d4", "a1b2c3d4", "", true},
-		{"@a1b2c3d4e5f6 some msg", "a1b2c3d4e5f6", "some msg", true},
 		{"hello", "", "", false},
-		{"@short no", "", "", false},                     // less than 8 hex chars
-		{"@A1B2C3D4 hello", "A1B2C3D4", "hello", true},   // uppercase
-		{" @a1b2c3d4 hello ", "a1b2c3d4", "hello", true}, // leading/trailing space
-		// Multi-line messages must be preserved in full, not truncated to the first line.
+		{"@short no", "", "", false},
+		{"@A1B2C3D4 hello", "A1B2C3D4", "hello", true},
+		{" @a1b2c3d4 hello ", "a1b2c3d4", "hello", true},
 		{"@a1b2c3d4 line1\nline2", "a1b2c3d4", "line1\nline2", true},
-		{"@a1b2c3d4 line1\nline2\nline3", "a1b2c3d4", "line1\nline2\nline3", true},
-		{"@a1b2c3d4\nline1\nline2", "a1b2c3d4", "line1\nline2", true}, // newline right after ID
-		{"@a1b2c3d4 line1\r\nline2", "a1b2c3d4", "line1\r\nline2", true},
 	}
 	for _, tt := range tests {
 		gotID, gotMsg, gotMatch := ParseSessionCommand(tt.text)
@@ -73,76 +51,17 @@ func TestParseSessionCommand(t *testing.T) {
 	}
 }
 
-func TestResolveShortSessionID(t *testing.T) {
-	mockSessions := []SessionInfo{
-		{ID: "a1b2c3d4e5f60001", Title: "Running Session"},
-		{ID: "a1b2c3d4e5f60002", Title: "Other Session"},
-		{ID: "b1b2c3d4e5f60001", Title: "Different"},
-	}
-
-	t.Run("found running", func(t *testing.T) {
-		m := &mockMessenger{sessions: mockSessions, running: map[string]bool{"a1b2c3d4e5f60001": true}}
-		id, title, err := ResolveShortSessionID(m, "a1b2c3d4")
-		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
-		if id != "a1b2c3d4e5f60001" {
-			t.Errorf("id = %q, want a1b2c3d4e5f60001", id)
-		}
-		if title != "Running Session" {
-			t.Errorf("title = %q, want Running Session", title)
-		}
-	})
-
-	t.Run("found not running", func(t *testing.T) {
-		m := &mockMessenger{sessions: mockSessions, running: map[string]bool{}}
-		id, _, err := ResolveShortSessionID(m, "b1b2c3d4")
-		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
-		if id != "b1b2c3d4e5f60001" {
-			t.Errorf("id = %q, want b1b2c3d4e5f60001", id)
-		}
-	})
-
-	t.Run("ambiguous", func(t *testing.T) {
-		m := &mockMessenger{sessions: mockSessions, running: map[string]bool{}}
-		_, _, err := ResolveShortSessionID(m, "a1b2c3d4")
-		if err == nil {
-			t.Fatal("expected error for ambiguous match")
-		}
-	})
-
-	t.Run("not found", func(t *testing.T) {
-		m := &mockMessenger{sessions: mockSessions, running: map[string]bool{}}
-		_, _, err := ResolveShortSessionID(m, "zzzzzzzz")
-		if err == nil {
-			t.Fatal("expected error for not found")
-		}
-	})
-
-	t.Run("nil messenger", func(t *testing.T) {
-		_, _, err := ResolveShortSessionID(nil, "a1b2c3d4")
-		if err == nil {
-			t.Fatal("expected error for nil messenger")
-		}
-	})
-}
-
-// TestResolveTarget covers the branch that picks between an explicit
-// "@{shortID}" and the user's sticky session. The sticky path is what makes a
-// plain message (or a bare file) land in the right place, so each of its
-// failure modes must produce a distinct, user-actionable error rather than a
-// silent send into nowhere.
+// TestResolveTarget covers the branch that picks between an explicit target
+// and the user's sticky session.
 func TestResolveTarget(t *testing.T) {
 	sessions := []SessionInfo{
 		{ID: "a1b2c3d4e5f60001", Title: "Running Session"},
 		{ID: "b1b2c3d4e5f60002", Title: "Sticky Session"},
 	}
 
-	t.Run("explicit short id wins over sticky", func(t *testing.T) {
+	t.Run("explicit target wins over sticky", func(t *testing.T) {
 		m := &mockMessenger{sessions: sessions, running: map[string]bool{"a1b2c3d4e5f60001": true}}
-		id, title, err := ResolveTarget(m, Route{Kind: RouteToSession, ShortID: "a1b2c3d4"}, "b1b2c3d4e5f60002")
+		id, title, err := ResolveTarget(m, Route{Kind: RouteToSession, SessionID: "a1b2c3d4e5f60001"}, "b1b2c3d4e5f60002")
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
@@ -151,7 +70,7 @@ func TestResolveTarget(t *testing.T) {
 		}
 	})
 
-	t.Run("sticky session is used when no short id", func(t *testing.T) {
+	t.Run("sticky session is used when no explicit target", func(t *testing.T) {
 		m := &mockMessenger{sessions: sessions, running: map[string]bool{}}
 		id, title, err := ResolveTarget(m, Route{Kind: RouteToSession}, "b1b2c3d4e5f60002")
 		if err != nil {
@@ -177,8 +96,6 @@ func TestResolveTarget(t *testing.T) {
 		}
 	})
 
-	// A sticky ID pointing at a deleted/archived session must fail loudly: the
-	// user has to be told to pick again, not have the message vanish.
 	t.Run("sticky session no longer exists", func(t *testing.T) {
 		m := &mockMessenger{sessions: sessions, running: map[string]bool{}}
 		_, _, err := ResolveTarget(m, Route{Kind: RouteToSession}, "deadbeef00000000")
@@ -238,118 +155,6 @@ func (m *mockMessenger) GetSessionInfo(sessionID string) (SessionInfo, error) {
 
 func (m *mockMessenger) SendMessageToSession(string, string, []model.FileEntry) error { return nil }
 
-func TestClassifyIncoming_NewCommands(t *testing.T) {
-	tests := []struct {
-		name      string
-		text      string
-		sticky    string
-		wantKind  RouteKind
-		wantArg   string
-		wantShort string
-		wantMsg   string
-	}{
-		{
-			name: "show without arg", text: "/show", sticky: "s1",
-			wantKind: RouteShowLastReply,
-		},
-		{
-			name: "show with id", text: "/show a1b2c3d4", sticky: "s1",
-			wantKind: RouteShowLastReply, wantArg: "a1b2c3d4",
-		},
-		{
-			name: "show with padded id", text: "  /show   a1b2c3d4  ", sticky: "",
-			wantKind: RouteShowLastReply, wantArg: "a1b2c3d4",
-		},
-		{
-			name: "stop without arg", text: "/stop", sticky: "s1",
-			wantKind: RouteStopSession,
-		},
-		{
-			name: "stop with id", text: "/stop a1b2c3d4", sticky: "",
-			wantKind: RouteStopSession, wantArg: "a1b2c3d4",
-		},
-		{
-			name: "new without arg lists projects", text: "/new", sticky: "s1",
-			wantKind: RouteNewSession, wantArg: "",
-		},
-		{
-			name: "new with index", text: "/new 2", sticky: "s1",
-			wantKind: RouteNewSession, wantArg: "2",
-		},
-		{
-			// A path may contain spaces; the arg must be the whole remainder,
-			// not the first whitespace-delimited token.
-			name: "new with path containing spaces", text: "/new /home/u/my project", sticky: "",
-			wantKind: RouteNewSession, wantArg: "/home/u/my project",
-		},
-		{
-			// "@id" wins over any command word: this is the escape hatch that
-			// sends the literal text "/new" to a session.
-			name: "explicit target beats command", text: "@a1b2c3d4 /new", sticky: "",
-			wantKind: RouteToSession, wantShort: "a1b2c3d4", wantMsg: "/new",
-		},
-		{
-			// A command word embedded mid-sentence is ordinary text.
-			name: "command word embedded is plain text", text: "please /stop it", sticky: "s1",
-			wantKind: RouteToSession, wantMsg: "please /stop it",
-		},
-		{
-			// Commands are lowercase only.
-			name: "uppercase is not a command", text: "/SHOW", sticky: "s1",
-			wantKind: RouteToSession, wantMsg: "/SHOW",
-		},
-		{
-			// Unknown slash commands fall through to the session, so a user can
-			// still type them to the AI.
-			name: "unknown slash command goes to session", text: "/frobnicate me", sticky: "s1",
-			wantKind: RouteToSession, wantMsg: "/frobnicate me",
-		},
-		{
-			name: "help bare", text: "/help", sticky: "s1",
-			wantKind: RouteHelp,
-		},
-		{
-			// /help must work before any target is picked, so no sticky session
-			// is required (and none may turn it into RouteNoTarget).
-			name: "help without sticky session", text: "/help", sticky: "",
-			wantKind: RouteHelp,
-		},
-		{
-			name: "help with padding", text: "  /help  ", sticky: "",
-			wantKind: RouteHelp,
-		},
-		{
-			// Same rule as /ls: a trailing argument means the user meant
-			// something else, so it stays ordinary text for the AI.
-			name: "help with argument is plain text", text: "/help me", sticky: "s1",
-			wantKind: RouteToSession, wantMsg: "/help me",
-		},
-		{
-			// "@id" beats /help exactly as it beats the other commands.
-			name: "explicit target beats help", text: "@a1b2c3d4 /help", sticky: "",
-			wantKind: RouteToSession, wantShort: "a1b2c3d4", wantMsg: "/help",
-		},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			got := ClassifyIncoming(tt.text, tt.sticky)
-			if got.Kind != tt.wantKind {
-				t.Fatalf("Kind = %v, want %v", got.Kind, tt.wantKind)
-			}
-			if got.Arg != tt.wantArg {
-				t.Errorf("Arg = %q, want %q", got.Arg, tt.wantArg)
-			}
-			if got.ShortID != tt.wantShort {
-				t.Errorf("ShortID = %q, want %q", got.ShortID, tt.wantShort)
-			}
-			if got.Message != tt.wantMsg {
-				t.Errorf("Message = %q, want %q", got.Message, tt.wantMsg)
-			}
-		})
-	}
-}
-
 func (m *mockMessenger) LastAssistantReply(string) (string, bool, error) {
 	return m.lastReply, m.lastReplyOK, nil
 }
@@ -366,7 +171,66 @@ func (m *mockMessenger) CreateSessionInProject(string) (string, string, error) {
 	return m.newSessionID, m.newSessionTitle, nil
 }
 
+func TestClassifyIncoming_NewCommands(t *testing.T) {
+	tests := []struct {
+		name     string
+		text     string
+		sticky   string
+		wantKind RouteKind
+		wantArg  string
+		wantMsg  string
+	}{
+		{name: "show without arg", text: "/show", sticky: "s1", wantKind: RouteShowLastReply},
+		{name: "show with row", text: "/show 2", sticky: "s1", wantKind: RouteShowLastReply, wantArg: "2"},
+		{name: "show with padded row", text: "  /show   2  ", sticky: "", wantKind: RouteShowLastReply, wantArg: "2"},
+		{name: "stop without arg", text: "/stop", sticky: "s1", wantKind: RouteStopSession},
+		{name: "stop with row", text: "/stop 2", sticky: "", wantKind: RouteStopSession, wantArg: "2"},
+		{name: "new without arg lists projects", text: "/new", sticky: "s1", wantKind: RouteNewSession},
+		{name: "new with index", text: "/new 2", sticky: "s1", wantKind: RouteNewSession, wantArg: "2"},
+		{
+			name: "new with path containing spaces", text: "/new /home/u/my project", sticky: "",
+			wantKind: RouteNewSession, wantArg: "/home/u/my project",
+		},
+		{
+			// The retired "@hex" form is no longer an address: it is ordinary
+			// text and reaches the sticky session like anything else. The
+			// channel's ResolveAtPick refuses it before this point.
+			name: "retired hex form is plain text", text: "@a1b2c3d4 /new", sticky: "s1",
+			wantKind: RouteToSession, wantMsg: "@a1b2c3d4 /new",
+		},
+		{
+			name: "command word embedded is plain text", text: "please /stop it", sticky: "s1",
+			wantKind: RouteToSession, wantMsg: "please /stop it",
+		},
+		{name: "uppercase is not a command", text: "/SHOW", sticky: "s1", wantKind: RouteToSession, wantMsg: "/SHOW"},
+		{name: "unknown slash command goes to session", text: "/frobnicate me", sticky: "s1", wantKind: RouteToSession, wantMsg: "/frobnicate me"},
+		{name: "help bare", text: "/help", sticky: "s1", wantKind: RouteHelp},
+		{name: "help without sticky session", text: "/help", sticky: "", wantKind: RouteHelp},
+		{name: "help with padding", text: "  /help  ", sticky: "", wantKind: RouteHelp},
+		{name: "help with argument is plain text", text: "/help me", sticky: "s1", wantKind: RouteToSession, wantMsg: "/help me"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got := ClassifyIncoming(tt.text, tt.sticky)
+			if got.Kind != tt.wantKind {
+				t.Fatalf("Kind = %v, want %v", got.Kind, tt.wantKind)
+			}
+			if got.Arg != tt.wantArg {
+				t.Errorf("Arg = %q, want %q", got.Arg, tt.wantArg)
+			}
+			if got.SessionID != "" {
+				t.Errorf("SessionID = %q, want empty (only @N sets it)", got.SessionID)
+			}
+			if got.Message != tt.wantMsg {
+				t.Errorf("Message = %q, want %q", got.Message, tt.wantMsg)
+			}
+		})
+	}
+}
+
 func TestResolveCommandTarget(t *testing.T) {
+	resetPickCacheForTest()
 	m := &mockMessenger{
 		sessions: []SessionInfo{
 			{ID: "a1b2c3d4-1111", Title: "T1"},
@@ -376,32 +240,35 @@ func TestResolveCommandTarget(t *testing.T) {
 	}
 
 	// No arg → the sticky session, read back for its title.
-	id, title, err := ResolveCommandTarget(m, "", "a1b2c3d4-1111")
+	id, title, err := ResolveCommandTarget(m, "scope", "", "a1b2c3d4-1111")
 	if err != nil || id != "a1b2c3d4-1111" || title != "T1" {
 		t.Fatalf("sticky resolve = %q %q %v", id, title, err)
 	}
 
-	// Explicit prefix wins over the sticky target.
-	id, title, err = ResolveCommandTarget(m, "b2c3d4e5", "a1b2c3d4-1111")
+	// A row number resolves against the list the user last saw.
+	rememberList("scope", m.sessions)
+	id, title, err = ResolveCommandTarget(m, "scope", "2", "a1b2c3d4-1111")
 	if err != nil || id != "b2c3d4e5-2222" || title != "T2" {
-		t.Fatalf("prefix resolve = %q %q %v", id, title, err)
+		t.Fatalf("row resolve = %q %q %v", id, title, err)
 	}
 
 	// No arg and no sticky target is an error, not a silent empty session.
-	if _, _, err := ResolveCommandTarget(m, "", ""); err == nil {
+	if _, _, err := ResolveCommandTarget(m, "scope", "", ""); err == nil {
 		t.Fatal("expected error when neither arg nor sticky target is set")
 	}
 
-	// Unknown prefix propagates the not-found error.
-	if _, _, err := ResolveCommandTarget(m, "ffffffff", "a1b2c3d4-1111"); err == nil {
-		t.Fatal("expected error for unknown prefix")
+	// A non-number is refused with the value echoed back.
+	if _, _, err := ResolveCommandTarget(m, "scope", "abc", "a1b2c3d4-1111"); err == nil || !strings.Contains(err.Error(), "abc") {
+		t.Fatalf("non-number arg = %v, want an error naming it", err)
+	}
+
+	// A row past the end is refused.
+	if _, _, err := ResolveCommandTarget(m, "scope", "9", "a1b2c3d4-1111"); err == nil {
+		t.Fatal("expected error for an out-of-range row")
 	}
 }
 
 func TestClassifyIncoming_ShowStopWithoutTargetOrSticky(t *testing.T) {
-	// No argument and no sticky target: the user has nothing to act on, so the
-	// command must degrade to the standard no-target hint instead of surfacing
-	// an internal "no target session" error.
 	for _, cmd := range []string{"/show", "/stop"} {
 		got := ClassifyIncoming(cmd, "")
 		if got.Kind != RouteNoTarget {
@@ -409,19 +276,15 @@ func TestClassifyIncoming_ShowStopWithoutTargetOrSticky(t *testing.T) {
 		}
 	}
 
-	// An explicit argument still routes even without a sticky target.
-	if got := ClassifyIncoming("/show a1b2c3d4", ""); got.Kind != RouteShowLastReply {
-		t.Errorf("/show with id = %v, want RouteShowLastReply", got.Kind)
+	if got := ClassifyIncoming("/show 2", ""); got.Kind != RouteShowLastReply {
+		t.Errorf("/show 2 = %v, want RouteShowLastReply", got.Kind)
 	}
-	if got := ClassifyIncoming("/stop a1b2c3d4", ""); got.Kind != RouteStopSession {
-		t.Errorf("/stop with id = %v, want RouteStopSession", got.Kind)
+	if got := ClassifyIncoming("/stop 2", ""); got.Kind != RouteStopSession {
+		t.Errorf("/stop 2 = %v, want RouteStopSession", got.Kind)
 	}
 }
 
 func TestRouteKind_IsCommandAndWord(t *testing.T) {
-	// The attachment paths rely on IsCommand to keep a command out of the
-	// "deliver Route.Message" flow; a kind that reports false here would be sent
-	// to a session as an empty (or literal) message and never run.
 	commands := map[RouteKind]string{
 		RouteListSessions:  SessionListCommand,
 		RouteShowLastReply: SessionShowCommand,
@@ -438,8 +301,6 @@ func TestRouteKind_IsCommandAndWord(t *testing.T) {
 		}
 	}
 
-	// Text delivery and the no-target hint are NOT commands: the media path must
-	// keep delivering them.
 	for _, kind := range []RouteKind{RouteToSession, RouteNoTarget} {
 		if kind.IsCommand() {
 			t.Errorf("kind %d must not report IsCommand", int(kind))
@@ -449,8 +310,6 @@ func TestRouteKind_IsCommandAndWord(t *testing.T) {
 		}
 	}
 
-	// The mapping must cover every kind, so adding a new command cannot silently
-	// leave IsCommand false. Enumerate the constants: RouteNoTarget is the last.
 	for k := RouteToSession; k <= RouteNoTarget; k++ {
 		word := k.CommandWord()
 		if word == "" && k.IsCommand() {
@@ -462,60 +321,66 @@ func TestRouteKind_IsCommandAndWord(t *testing.T) {
 	}
 }
 
-// A /show or /stop argument must obey the same 8+ hex prefix shape the "@"
-// form requires. These commands can reveal a session's text and stop a running
-// turn, so a one-character argument must not silently match whichever session
-// happens to start with it — and a "%"/"_" must never reach the LIKE query as a
-// wildcard.
-func TestResolveCommandTarget_RejectsMalformedPrefix(t *testing.T) {
-	m := &mockMessenger{
-		// Every prefix matches, which is what a real LIKE 'a%' would do for "a".
-		sessions: []SessionInfo{{ID: "a1b2c3d4-1111", Title: "T1"}},
+func TestResolveAtPick(t *testing.T) {
+	resetPickCacheForTest()
+	sessions := []SessionInfo{
+		{ID: "a1b2c3d4-1111", Title: "T1"},
+		{ID: "b2c3d4e5-2222", Title: "T2"},
+	}
+	m := &mockMessenger{sessions: sessions}
+	rememberList("scope", sessions)
+
+	hit := ResolveAtPick("@2 你好", "scope", m)
+	if hit.Kind != AtHit || hit.Route.SessionID != "b2c3d4e5-2222" || hit.Route.Message != "你好" {
+		t.Fatalf("@2 = %+v, want row 2 with its message", hit)
 	}
 
-	for _, arg := range []string{"a", "%", "_", "%%", "abc", "a1b2c3", "../../x", "'; DROP TABLE--"} {
-		id, _, err := ResolveCommandTarget(m, arg, "a1b2c3d4-1111")
-		if err == nil {
-			t.Errorf("arg %q must be refused, got session %q", arg, id)
-			continue
-		}
-		if !strings.Contains(err.Error(), arg) {
-			t.Errorf("arg %q: error should name the bad argument, got %v", arg, err)
-		}
+	// Full-width digits and space, as a Chinese IME produces them.
+	full := ResolveAtPick("＠２　你好", "scope", m)
+	if full.Kind != AtHit || full.Route.SessionID != "b2c3d4e5-2222" || full.Route.Message != "你好" {
+		t.Fatalf("full-width @2 = %+v", full)
 	}
 
-	// A well-formed prefix (8+ hex) still resolves.
-	id, title, err := ResolveCommandTarget(m, "a1b2c3d4", "other")
-	if err != nil || id != "a1b2c3d4-1111" || title != "T1" {
-		t.Fatalf("valid prefix = %q %q %v", id, title, err)
-	}
-}
-
-// A full session id must still work: the resolver matches by prefix, so the
-// longest possible prefix is a valid argument. Rejecting it would remove a
-// capability the "@{shortID}" form has.
-func TestResolveCommandTarget_AcceptsFullSessionID(t *testing.T) {
-	const full = "a1b2c3d4-1111-2222-3333-444455556666"
-	m := &mockMessenger{sessions: []SessionInfo{{ID: full, Title: "T"}}}
-
-	id, _, err := ResolveCommandTarget(m, full, "")
-	if err != nil || id != full {
-		t.Fatalf("full id = %q %v", id, err)
+	// Out of range: refused, not delivered.
+	if got := ResolveAtPick("@9 hi", "scope", m); got.Kind != AtMiss {
+		t.Fatalf("@9 = %+v, want AtMiss", got)
 	}
 
-	// Partial ids with the canonical dash layout also work.
-	for _, arg := range []string{"a1b2c3d4", "a1b2c3d4-1111"} {
-		if _, _, err := ResolveCommandTarget(m, arg, ""); err != nil {
-			t.Errorf("prefix %q should resolve: %v", arg, err)
-		}
+	// The retired hex form is refused out loud.
+	if got := ResolveAtPick("@deadbeef hi", "scope", m); got.Kind != AtMiss {
+		t.Fatalf("retired hex = %+v, want AtMiss", got)
+	}
+
+	// A message that is not an address is left alone.
+	if got := ResolveAtPick("hello @2", "scope", m); got.Kind != AtNone {
+		t.Fatalf("plain text = %+v, want AtNone", got)
 	}
 }
 
-// WeChat appends a quoted message after a blank line (see wechat.parseInbound),
-// so a command sent as a reply to a push arrives as "/show\n\n[引用: …]". The
-// argument must stay empty: taking the whole remainder would hand the quote to
-// the session-id validator, which rejects it and answers "invalid id" to a user
-// who only pressed reply.
+func TestPickState(t *testing.T) {
+	resetPickCacheForTest()
+	sessions := []SessionInfo{{ID: "a1", Title: "A"}}
+
+	if got := PickStateFor("never-shown"); got != PickUnavailable {
+		t.Fatalf("never shown = %v, want PickUnavailable", got)
+	}
+
+	rememberList("fresh", sessions)
+	if got := PickStateFor("fresh"); got != PickFresh {
+		t.Fatalf("fresh = %v, want PickFresh", got)
+	}
+
+	// An entry older than commandListTTL but younger than pickNoticeTTL: the
+	// number is refused with "expired" rather than delivered as a message.
+	sharedListCache.Store("expired", commandListEntry{sessions: sessions, at: time.Now().Add(-11 * time.Minute)})
+	sharedListShown.Store("expired", time.Now().Add(-11*time.Minute))
+	if got := PickStateFor("expired"); got != PickExpired {
+		t.Fatalf("expired = %v, want PickExpired", got)
+	}
+}
+
+// WeChat appends a quoted message after a blank line, so a command sent as a
+// reply to a push arrives as "/show\n\n[引用: …]". The argument must stay empty.
 func TestClassifyIncoming_CommandIgnoresTrailingQuotedBlock(t *testing.T) {
 	cases := []struct {
 		text string
@@ -523,16 +388,12 @@ func TestClassifyIncoming_CommandIgnoresTrailingQuotedBlock(t *testing.T) {
 		arg  string
 	}{
 		{"/show\n\n[引用: 会话完成 | done]", RouteShowLastReply, ""},
-		{"/show abcdef12\n\n[引用: 会话完成]", RouteShowLastReply, "abcdef12"},
+		{"/show 2\n\n[引用: 会话完成]", RouteShowLastReply, "2"},
 		{"/stop\n\n[引用: x]", RouteStopSession, ""},
 		{"/new\n\n[引用: x]", RouteNewSession, ""},
-		// A path may contain spaces but never a newline, so the first line is
-		// the whole argument.
 		{"/new /srv/my project\n\n[引用: x]", RouteNewSession, "/srv/my project"},
 	}
 	for _, tc := range cases {
-		// A sticky target is the normal state when replying to a push; without
-		// one, /show and /stop correctly answer "pick a session" instead.
 		route := ClassifyIncoming(tc.text, "abcdef1234567890")
 		if route.Kind != tc.kind {
 			t.Errorf("%q: kind = %v, want %v", tc.text, route.Kind, tc.kind)
@@ -544,8 +405,6 @@ func TestClassifyIncoming_CommandIgnoresTrailingQuotedBlock(t *testing.T) {
 	}
 }
 
-// A plain message keeps its full text, newlines and quoted block included: only
-// the command argument is line-scoped.
 func TestClassifyIncoming_MessageKeepsTrailingBlock(t *testing.T) {
 	const text = "继续\n\n[引用: 上一条]"
 	route := ClassifyIncoming(text, "abcdef12")

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"strconv"
 	"strings"
 )
 
@@ -12,18 +13,6 @@ import (
 // The (?s) flag makes "." match newlines so multi-line messages are preserved
 // in full instead of being truncated at the first line break.
 var SessionCmdRe = regexp.MustCompile(`(?s)^@([0-9a-fA-F]{8,})(?:\s|$)(.*)`)
-
-// sessionPrefixRe is the same prefix shape without the "@" and the payload. The
-// /show and /stop arguments go through it so a command accepts exactly what the
-// "@{shortID}" form accepts — the docs promise an 8+ hex prefix, and these
-// commands can stop a turn or reveal its text, so a one-character argument must
-// not silently match whichever session happens to start with it.
-//
-// The optional trailing "-hex" groups keep a FULL session id working: the
-// resolver matches by prefix, so "a1b2c3d4-1111-…" is a valid (maximally
-// specific) prefix, and rejecting it would take away a capability the "@" form
-// and the pre-check code both had.
-var sessionPrefixRe = regexp.MustCompile(`^[0-9a-fA-F]{8,}(?:-[0-9a-fA-F]+)*$`)
 
 // ParseSessionCommand parses the "@{shortID} message" format from push messages.
 // Returns (shortID, message, true) if matched, or ("", "", false) if not.
@@ -114,10 +103,10 @@ func (k RouteKind) CommandWord() string {
 
 // Route is the outcome of classifying an inbound IM message.
 type Route struct {
-	Kind    RouteKind
-	ShortID string // set only for an explicit "@{shortID}" target
-	Message string // text payload; empty for a bare file/image
-	Arg     string // command argument (session prefix or project selector)
+	Kind      RouteKind
+	SessionID string // set only for an explicit "@序号" target (already resolved)
+	Message   string // text payload; empty for a bare file/image
+	Arg       string // command argument (row number or project selector)
 }
 
 // ClassifyIncoming routes an inbound text message from an IM user.
@@ -132,10 +121,6 @@ type Route struct {
 // stickySessionID is the caller's already-resolved sticky target ("" when
 // none). It is passed in rather than looked up so this stays pure and testable.
 func ClassifyIncoming(text, stickySessionID string) Route {
-	if shortID, msg, ok := ParseSessionCommand(text); ok {
-		return Route{Kind: RouteToSession, ShortID: shortID, Message: msg}
-	}
-
 	trimmed := strings.TrimSpace(text)
 	if cmd, arg := splitCommand(trimmed); cmd != "" {
 		switch cmd {
@@ -201,52 +186,24 @@ func splitCommand(trimmed string) (cmd, arg string) {
 	return trimmed[:idx], strings.TrimSpace(rest)
 }
 
-// ResolveShortSessionID resolves an 8-char short session ID to a full session ID and title.
-// It first checks running sessions, then falls back to all sessions.
-// Matching is case-insensitive (UUIDs are lowercase in DB, user may type uppercase).
-// Returns error on ambiguity (multiple matches) or not found.
-func ResolveShortSessionID(messenger SessionMessenger, shortID string) (string, string, error) {
-	if messenger == nil {
-		return "", "", fmt.Errorf("session messenger not available")
-	}
-
-	// Priority 1: running sessions
-	running, err := messenger.FindSessionsByPrefix(shortID, true)
-	if err != nil {
-		return "", "", fmt.Errorf("find running sessions: %w", err)
-	}
-	if len(running) > 1 {
-		return "", "", errors.New(T("PushMultipleRunningSessions", map[string]any{"ID": shortID}))
-	}
-	if len(running) == 1 {
-		return running[0].ID, running[0].Title, nil
-	}
-
-	// Priority 2: all sessions
-	all, err := messenger.FindSessionsByPrefix(shortID, false)
-	if err != nil {
-		return "", "", fmt.Errorf("find sessions: %w", err)
-	}
-	if len(all) > 1 {
-		return "", "", errors.New(T("PushMultipleSessions", map[string]any{"ID": shortID}))
-	}
-	if len(all) == 1 {
-		return all[0].ID, all[0].Title, nil
-	}
-
-	return "", "", errors.New(T("PushSessionNotFound", map[string]any{"ID": shortID}))
-}
-
 // ResolveTarget resolves a Route to a concrete session.
 //
-// An explicit "@{shortID}" (route.ShortID non-empty) is resolved by prefix and
+// An explicit target (route.SessionID non-empty, already resolved from "@N")
 // wins outright. Otherwise the sticky session is used: stickySessionID is the
 // user's recorded target and its title is read back for the confirmation
 // reply. A sticky ID pointing at a deleted/archived session yields an error so
 // the caller can ask the user to pick again rather than send into the void.
 func ResolveTarget(messenger SessionMessenger, route Route, stickySessionID string) (sessionID, title string, err error) {
-	if route.ShortID != "" {
-		return ResolveShortSessionID(messenger, route.ShortID)
+	if route.SessionID != "" {
+		if messenger == nil {
+			return "", "", fmt.Errorf("session messenger not available")
+		}
+		info, infoErr := messenger.GetSessionInfo(route.SessionID)
+		if infoErr != nil {
+			return "", "", fmt.Errorf("%s: %w",
+				T("PushRecentSessionUnavailable", map[string]any{"Error": infoErr.Error()}), infoErr)
+		}
+		return info.ID, info.Title, nil
 	}
 
 	if stickySessionID == "" {
@@ -274,29 +231,38 @@ func ResolveTarget(messenger SessionMessenger, route Route, stickySessionID stri
 // An empty argument means the sticky session, whose title is read back so the
 // reply can name it. Returns an error when there is no sticky target at all —
 // the caller turns that into the "/ls" hint rather than acting on a guess.
-func ResolveCommandTarget(messenger SessionMessenger, arg, stickySessionID string) (sessionID, title string, err error) {
+func ResolveCommandTarget(messenger SessionMessenger, scopeKey, arg, stickySessionID string) (sessionID, title string, err error) {
 	if arg != "" {
-		if !sessionPrefixRe.MatchString(arg) {
-			return "", "", errors.New(T("PushInvalidSessionID", map[string]any{"ID": arg}))
+		// The argument is a row of the list the user just saw: short ids are no
+		// longer an addressing form, so a hex-looking argument is not a target.
+		n, convErr := strconv.Atoi(arg)
+		if convErr != nil || n < 1 {
+			return "", "", errors.New(pickInvalidNotice(arg))
 		}
-		return ResolveShortSessionID(messenger, arg)
+		// Same rule as "@N", through the same function: an expired list is
+		// refused instead of being re-read, which used to re-point "/stop 3" at
+		// row 3 of a list the user had never seen.
+		sessions, ok := pickableList(scopeKey, messenger)
+		if !ok {
+			return "", "", errors.New(T("PushPickListExpired"))
+		}
+		if n > len(sessions) {
+			return "", "", errors.New(T("PushPickOutOfRange", map[string]any{TemplateCount: len(sessions)}))
+		}
+		return sessions[n-1].ID, sessions[n-1].Title, nil
 	}
 	return ResolveTarget(messenger, Route{Kind: RouteToSession}, stickySessionID)
 }
 
 // FormatSessionLabel returns a human-readable label for a session.
+//
+// The session ID never appears: sessions are addressed by list number, so a
+// label carrying a truncated ID only gave the user a second, unroutable name
+// to read. An untitled session falls back to the untitled placeholder rather
+// than to its ID, for the same reason.
 func FormatSessionLabel(sessionID, sessionTitle string) string {
-	if sessionTitle != "" {
-		return sessionTitle
+	if title := strings.TrimSpace(sessionTitle); title != "" {
+		return title
 	}
-	return T("PushSessionLabelPrefix") + ShortSessionID(sessionID)
-}
-
-// ShortSessionID returns the first 8 characters of a session ID for display.
-// Session IDs are always ASCII hex (UUID format), so byte slicing is safe.
-func ShortSessionID(id string) string {
-	if len(id) < 8 {
-		return id
-	}
-	return id[:8]
+	return T("PushNoTitle")
 }

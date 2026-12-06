@@ -116,7 +116,7 @@ func TestPushSessionEvent_SendsPlainText(t *testing.T) {
 	text := textOf((*bodies)[0])
 	assert.Contains(t, text, "My Session")
 	assert.Contains(t, text, "done with code", "Markdown markers must be stripped")
-	assert.Contains(t, text, "abcdef12", "the reply hint must carry the short session id")
+	assert.Contains(t, text, "直接回复", "the reply hint must tell the user to just type")
 	assert.NotContains(t, text, "**")
 }
 

@@ -317,7 +317,7 @@ func TestHandleSessionList_NilMessenger(t *testing.T) {
 
 	mgr := NewManager(&model.FeishuConfig{AppID: "test", AppSecret: "test"})
 	// Should not panic
-	mgr.handleSessionList(context.Background(), "ou_user1")
+	mgr.commandRunner("ou_user1").List(context.Background())
 }
 
 func TestHandleSessionList_EmptySessions(t *testing.T) {
@@ -327,7 +327,7 @@ func TestHandleSessionList_EmptySessions(t *testing.T) {
 
 	mgr := NewManager(&model.FeishuConfig{AppID: "test", AppSecret: "test"})
 	// Should not panic — sends "暂无会话" message
-	mgr.handleSessionList(context.Background(), "ou_user1")
+	mgr.commandRunner("ou_user1").List(context.Background())
 }
 
 func TestHandleSessionList_WithSessions(t *testing.T) {
@@ -345,7 +345,7 @@ func TestHandleSessionList_WithSessions(t *testing.T) {
 
 	mgr := NewManager(&model.FeishuConfig{AppID: "test", AppSecret: "test"})
 	// Should not panic — sends session list
-	mgr.handleSessionList(context.Background(), "ou_user1")
+	mgr.commandRunner("ou_user1").List(context.Background())
 }
 
 func TestHandleSessionList_ListError(t *testing.T) {
@@ -355,7 +355,7 @@ func TestHandleSessionList_ListError(t *testing.T) {
 
 	mgr := NewManager(&model.FeishuConfig{AppID: "test", AppSecret: "test"})
 	// Should not panic — sends error message
-	mgr.handleSessionList(context.Background(), "ou_user1")
+	mgr.commandRunner("ou_user1").List(context.Background())
 }
 
 // mockSessionMessengerListError returns an error from ListRecentSessions.
@@ -389,7 +389,7 @@ func TestHandleSessionCommand_ResolveFails(t *testing.T) {
 	mgr := NewManager(&model.FeishuConfig{AppID: "test", AppSecret: "test"})
 	// Should not panic — sends error message
 	mgr.deliverToSession(context.Background(), "ou_user1",
-		common.Route{Kind: common.RouteToSession, ShortID: "deadbeef", Message: "hello"})
+		common.Route{Kind: common.RouteToSession, SessionID: "deadbeef", Message: "hello"})
 }
 
 func TestHandleSessionCommand_NotRunning(t *testing.T) {
@@ -405,7 +405,7 @@ func TestHandleSessionCommand_NotRunning(t *testing.T) {
 	mgr := NewManager(&model.FeishuConfig{AppID: "test", AppSecret: "test"})
 	// Session not running → SendMessageToSession path
 	mgr.deliverToSession(context.Background(), "ou_user1",
-		common.Route{Kind: common.RouteToSession, ShortID: "a1b2c3d4", Message: "hello"})
+		common.Route{Kind: common.RouteToSession, SessionID: "a1b2c3d4", Message: "hello"})
 }
 
 func TestHandleSessionCommand_Running(t *testing.T) {
@@ -423,7 +423,7 @@ func TestHandleSessionCommand_Running(t *testing.T) {
 	mgr := NewManager(&model.FeishuConfig{AppID: "test", AppSecret: "test"})
 	// Session running → EnqueueMessage path
 	mgr.deliverToSession(context.Background(), "ou_user1",
-		common.Route{Kind: common.RouteToSession, ShortID: "a1b2c3d4", Message: "hello"})
+		common.Route{Kind: common.RouteToSession, SessionID: "a1b2c3d4", Message: "hello"})
 }
 
 // ============================================================================
@@ -639,7 +639,8 @@ func TestOnMessageReceive_ExplicitTargetOverridesAndUpdatesSticky(t *testing.T) 
 		return nil
 	}
 
-	_ = mgr.onMessageReceive(context.TODO(), textEvent("@deadbeef hi"))
+	_ = mgr.onMessageReceive(context.TODO(), textEvent("/ls"))
+	_ = mgr.onMessageReceive(context.TODO(), textEvent("@2 hi"))
 
 	if sentID != "deadbeef-2222-2222-2222-222222222222" {
 		t.Errorf("sent to %q, want the explicitly named session", sentID)
@@ -1303,7 +1304,10 @@ func TestOnMessageReceive_PostTitledBodyRoutesExplicitTarget(t *testing.T) {
 		return nil
 	}
 
-	event := postEvent(`{"zh_cn":{"title":"My Title","content":[[{"tag":"text","text":"@deadbeef 看这个"}]]}}`)
+	if err := mgr.onMessageReceive(context.TODO(), textEvent("/ls")); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	event := postEvent(`{"zh_cn":{"title":"My Title","content":[[{"tag":"text","text":"@2 看这个"}]]}}`)
 
 	if err := mgr.onMessageReceive(context.TODO(), event); err != nil {
 		t.Fatalf("unexpected error: %v", err)
@@ -1503,7 +1507,8 @@ func TestOnMessageReceive_ShowExplicitTarget(t *testing.T) {
 	}
 	mgr, box := feishuCommandEnv(t, m)
 
-	_ = mgr.onMessageReceive(context.TODO(), textEvent("/show deadbeef"))
+	_ = mgr.onMessageReceive(context.TODO(), textEvent("/ls"))
+	_ = mgr.onMessageReceive(context.TODO(), textEvent("/show 2"))
 	if !strings.Contains(box.get(), "other answer") {
 		t.Errorf("expected the targeted session's reply, got %q", box.get())
 	}
@@ -1574,8 +1579,11 @@ func TestOnMessageReceive_NewCreatesSessionAndMovesSticky(t *testing.T) {
 	if len(calls) != 1 || calls[0] != "f1e2d3c4-0000-0000-0000-000000000000" {
 		t.Errorf("sticky writes = %v, want one write of the new session", calls)
 	}
-	if !strings.Contains(box.get(), "@f1e2d3c4") {
-		t.Errorf("expected the new short id in the reply, got %q", box.get())
+	if strings.Contains(box.get(), "f1e2d3c4") {
+		t.Errorf("the reply must not show a session id, got %q", box.get())
+	}
+	if !strings.Contains(box.get(), "直接发消息") {
+		t.Errorf("expected the reply to tell the user to just type, got %q", box.get())
 	}
 	// The reply must name the PROJECT, not the session title.
 	if !strings.Contains(box.get(), "/proj/alpha") {

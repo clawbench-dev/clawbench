@@ -66,7 +66,7 @@ func TestPushSessionEvent_PermissionPromptCarriesToolAndQueueHint(t *testing.T) 
 	if len(texts) != 1 {
 		t.Fatalf("want one message, got %d", len(texts))
 	}
-	for _, want := range []string{"Bash", "ls", "abcdef12"} {
+	for _, want := range []string{"Bash", "ls"} {
 		if !strings.Contains(texts[0], want) {
 			t.Fatalf("body %q must carry %q", texts[0], want)
 		}
