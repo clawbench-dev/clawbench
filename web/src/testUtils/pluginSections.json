@@ -1,0 +1,45 @@
+{
+  "comment": "由 internal/plugin/all/registry_snapshot_test.go 生成，供前端 web/src/composables/__tests__/dockPluginManifest.test.ts 校验 feature 键。不要手改。",
+  "plugins": [
+    {
+      "id": "forge",
+      "section": "forge"
+    },
+    {
+      "id": "kb",
+      "section": "kb"
+    },
+    {
+      "id": "live",
+      "section": ""
+    },
+    {
+      "id": "mail",
+      "section": "mail"
+    },
+    {
+      "id": "notifications",
+      "section": ""
+    },
+    {
+      "id": "share",
+      "section": "share"
+    },
+    {
+      "id": "stats",
+      "section": ""
+    },
+    {
+      "id": "tasks",
+      "section": "tasks"
+    },
+    {
+      "id": "terminal",
+      "section": "terminal"
+    },
+    {
+      "id": "webdav",
+      "section": "webdav"
+    }
+  ]
+}

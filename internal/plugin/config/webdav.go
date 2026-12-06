@@ -69,7 +69,7 @@ func generateWebDAVPassword() (string, error) {
 //
 // 用户名不在这里检查：它是固定的，PATCH 根本改不到（见 Fields）。
 func validateWebDAV(patch map[string]any) error {
-	davCfg, ok := patch["webdav"].(map[string]any)
+	davCfg, ok := section(patch, "webdav")
 	if !ok {
 		return nil
 	}
@@ -151,7 +151,7 @@ func parseHideForApply(raw any) []string {
 }
 
 func applyWebDAV(cfg *model.Config, patch map[string]any) {
-	davMap, ok := patch["webdav"].(map[string]any)
+	davMap, ok := section(patch, "webdav")
 	if !ok {
 		return
 	}

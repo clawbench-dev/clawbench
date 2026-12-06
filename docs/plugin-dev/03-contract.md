@@ -111,15 +111,25 @@ GET /api/features  ←──  internal/plugin/foo/plugin.go  ID: "foo"
 
 **不需要**再改 `dockTabs.ts`、`settingsFieldMap.ts`、全局语言表里的 `dockPlugins.desc`。
 
-### 后端（4 个文件 + `all.go` 一行；有配置再加 `plugin/config` 一个文件）
+`web/src/testUtils/dockRegistryIds.ts` 也不用改——那份列表是从插件清单**生成**的，加完插件重跑一次生成命令即可（命令写在它的文件头里，测试也会提示）：
+
+```bash
+# 仓库根执行
+UPDATE_DOCK_REGISTRY=1 npx vitest run web/src/composables/__tests__/dockPluginManifest.test.ts
+```
+
+> 注意方向：`DockGroup`（`workspace` / `project` / `personal` / `system`）和 `DockCapability`（`terminal` / `portForward`）在 `dockTabs.ts` 里仍是**固定取值的联合类型**。用现成的分组/能力轴不用改它；要新增一个分组或一个新能力轴，就得改那两行。
+
+### 后端（4 个文件 + `all.go` 一行；有配置再加 `plugin/config` 两个地方）
 
 - [ ] `internal/plugin/foo/plugin.go`：`Register()` 字面量
 - [ ] `internal/plugin/foo/routes.go`：`MountFooRoutes`
 - [ ] `internal/plugin/foo/feature_switch.go`：有"关掉要撤销"才要
 - [ ] `internal/plugin/foo/<实现>.go` + 测试
 - [ ] `internal/plugin/all/all.go` 加一行 `foo.Register()`
-- [ ] 有配置的话：`internal/plugin/config/foo.go` 写 `Fields` / `Defaults` / `Validate` / `Apply`，并在 `plugin.go` 里 `ConfigFields: config.Fields("foo")`
+- [ ] 有配置的话：`internal/plugin/config/foo.go` 写 `Fields` / `Defaults` / `Validate` / `Apply`，**并在 `internal/plugin/config/config.go` 的 `all` 切片里加一行 `Foo`**（漏加的表现是字段全部不可 PATCH，设置页保存被 400 拒绝），再在 `plugin.go` 里 `ConfigFields: config.Fields("foo")`
 - [ ] `internal/model/config.go` 加结构体字段；`configResponse` 加下发形状；配置手册加一行
+- [ ] `internal/api/openapi.yaml` 补上这个功能的接口（字段名、参数名、方法**从 handler 代码里抄**，不要按路由名猜；免鉴权路由要写 `security: []`）
 - [ ] 语言表加 `FooDisabled`（中英）
 
 ### 验证
@@ -129,7 +139,7 @@ go build ./... && go test ./cmd/server/ ./internal/plugin/foo/ ./internal/handle
 cd web && npx vitest run src/composables/__tests__/dockPluginManifest.test.ts
 ```
 
-守卫会在这些地方红：`id` 与目录名不一致、`order` 重复、`feature` 打错、配置字段只加了一边、声明了前缀却没挂路由、`MountRoutes` 为空、`OnDisable` 与 `SwitchEffect` 同时声明。
+守卫会在这些地方红：`id` 与目录名不一致、`order` 重复、`feature` 打错或它在服务端没有对应的 Section、配置字段只加了一边、`openapi.yaml` 里的路径与 `RegisterRoutes` 对不上、声明了前缀却没挂路由、`MountRoutes` 为空、`OnDisable` 与 `SwitchEffect` 同时声明。
 
 ---
 

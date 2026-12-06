@@ -25,7 +25,7 @@ var Mail = &Feature{
 // accepted here is what GET /api/config echoes back — every bound has to be
 // enforced at the edge or the UI and the worker disagree.
 func validateMail(patch map[string]any) error {
-	mailCfg, ok := patch["mail"].(map[string]any)
+	mailCfg, ok := section(patch, "mail")
 	if !ok {
 		return nil
 	}
@@ -49,7 +49,7 @@ func validateMail(patch map[string]any) error {
 // The accounts live in the database and are managed through
 // /api/mail/accounts, so disabling mail must not (and does not) touch them.
 func applyMail(cfg *model.Config, patch map[string]any) {
-	mailMap, ok := patch["mail"].(map[string]any)
+	mailMap, ok := section(patch, "mail")
 	if !ok {
 		return
 	}

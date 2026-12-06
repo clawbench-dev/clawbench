@@ -55,8 +55,10 @@ type Plugin struct {
 	// 全局），不能读启动时的快照：热更新会在进程生命周期内改它。
 	Enabled func() bool
 
-	// DefaultOn 只用于文档与"缺键当开"的语义声明；真正的默认值由
-	// model.ApplyDefaults 的 presence 检查决定（那里才是唯一实现）。
+	// DefaultOn 只用于文档与"缺键当开"的语义声明（/api/features 的
+	// defaultOn 字段）；真正的缺省值由 internal/plugin/config/<id>.go 的
+	// Defaults 实现，经 config.ApplyDefaults 调用——唯一调用点是
+	// cmd/server/main.go 的 pluginconfig.ApplyDefaults。
 	DefaultOn bool
 
 	// APIPrefixes 声明"这些路由属于我"。注册路由时命中的前缀会被自动套上

@@ -56,7 +56,7 @@ export default {
 | `capability` | 可选 | 依赖的宿主能力：`'terminal'` / `'portForward'` |
 | `settingsCategory` | 可选 | 自己的设置页分类 id，默认等于 `id` |
 | `settingsPage` | 可选 | 往设置首页贡献一个入口，见 §4 |
-| `dockTab` | 可选 | 缺省 `true`。`false` ＝**纯后台功能**：它不占左栏页签，`order` 不参与排序，也没有 `panel`。但它在「功能编排」里仍占一行（标「仅后台」）——那是它总开关的入口——并照常贡献设置页。这类功能的 `closable` 不起作用：没有页签可隐藏，开关就是总开关 |
+| `dockTab` | 可选 | 缺省 `true`。`false` ＝**纯后台功能**：它不占左栏页签，`order` 不参与排序，也没有 `panel`。但它在「功能编排」里仍占一行（标「仅后台」）——那是它总开关的入口——并照常贡献设置页。这类功能的 `closable` 不起作用：没有页签可隐藏，开关就是总开关。目前唯一的实例是 `webdav`（`web/src/plugins/webdav/plugin.ts:27`）——挂载网络盘没有界面可看 |
 
 ### 运行时部分（都是可选的）
 
@@ -130,7 +130,7 @@ export default [
 ] satisfies CategoryEntry[]
 ```
 
-分类名默认等于目录名。历史上不一致的五个（`browse`→`files`、`live`→`meeting`、`proxy`→`portForward`、`forge`→`forgeIntegration`、`view`→`fileView`）在 `settings.ts` 里加一行 `export const category = '…'`，`plugin.ts` 直接 `import { category as settingsCategory } from './settings'`——字段表和运行时共用同一个常量。**新插件不要再制造例外。**
+分类名默认等于目录名。历史上不一致的六个（`browse`→`files`、`live`→`meeting`、`proxy`→`portForward`、`forge`→`forgeIntegration`、`view`→`fileView`、`history`→`gitHistory`）在 `settings.ts` 里加一行 `export const category = '…'`，`plugin.ts` 直接 `import { category as settingsCategory } from './settings'`——字段表和运行时共用同一个常量。**新插件不要再制造例外。**
 
 ### 4.1 卡片主体是自定义组件时
 

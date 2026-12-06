@@ -20,7 +20,7 @@
 
 **原因**：前端读不到这个 key 时按"开"处理（首屏不闪的代价）。
 
-**怎么做**：`feature` 必须等于后端 `Section` + `.enabled`。守卫会检查它是否在服务端注册表里，但只在跑集成测试时；本地先自己对一遍。
+**怎么做**：`feature` 必须等于后端 `Section` + `.enabled`。这条现在有测试钉住：`dockPluginManifest.test.ts` 拿 `web/src/testUtils/pluginSections.json`（由 `internal/plugin/all` 从真实注册表生成）对照每个 `feature` 的前半段，服务端没有这个 Section 就红——单跑那个前端文件即可，不必等集成测试。改了服务端的 `Section` 记得重跑生成命令（见 04-testing.md）。
 
 ### 3. 三个开关别混
 

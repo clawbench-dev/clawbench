@@ -37,13 +37,13 @@
 
 规矩：**全小写、短、稳定、英文**。改了等于换了一个功能——用户存着的页签顺序、服务端配置、分享链接里的引用都会对不上。
 
-少数历史例外：目录名和设置分类名不一致（`browse`→`files`、`live`→`meeting`、`proxy`→`portForward`、`forge`→`forgeIntegration`、`view`→`fileView`）。这类映射写在 `settingsFieldMap.ts` 的一张表里，新增插件不要制造新的例外。
+少数历史例外：目录名和设置分类名不一致（`browse`→`files`、`live`→`meeting`、`proxy`→`portForward`、`forge`→`forgeIntegration`、`view`→`fileView`、`history`→`gitHistory`）。这类映射不集中在任何一张表里：**分类名默认就是目录名**，例外由该插件自己的 `settings.ts` 里一行 `export const category = '…'` 覆盖，`web/src/components/settings/settingsFieldMap.ts` 用 `import.meta.glob` 把各插件的 `settings.ts` 收上来并按这个常量归类。新增插件不要制造新的例外。
 
 ---
 
 ## 3. 现在有哪些
 
-界面插件 15 个，其中 9 个有对应的后端功能插件：
+权威清单只有两份，都别在文档里抄第二遍：界面插件 = `web/src/plugins/` 下的目录（每个目录一个 `plugin.ts`，建目录即被发现）；功能插件 = `internal/plugin/all/all.go` 的 `RegisterAll` 里那几行 `xxx.Register()`。下面这张表只是给人看的索引，与代码不符时以代码为准：
 
 | id | 界面 | 后端 | 服务端开关 |
 |---|---|---|---|
@@ -62,6 +62,8 @@
 | `live` | 会议纪要 | ✅ | —（恒开） |
 | `notifications` | 通知中心 | ✅ | —（恒开） |
 | `stats` | 数据统计 | ✅ | —（恒开） |
+| `appcenter` | 应用中心（托管应用） | —（走 `internal/apphost`，不是插件） | — |
+| `webdav` | WebDAV 共享盘（`dockTab: false`，不占左栏） | ✅ | `webdav.enabled` |
 
 `live` / `notifications` / `stats` 注册后端插件但**没有总开关**：它们的目的是让 `/api/features` 能回答"这个功能存在"，前端不必按页签 id 硬编码清单。
 

@@ -126,13 +126,14 @@ func MountFooRoutes(m plugins.Mount) {
 | `"GET /api/foo/binding"` | 只豁免 GET |
 | `"/api/foo/read/"` | 子树，所有方法 |
 
-现有三处豁免与理由：
+现有四处豁免与理由：
 
 | 插件 | 豁免 | 为什么 |
 |---|---|---|
 | `forge` | `GET /api/forge/binding` | 前端靠它判断"未绑定"，关闭时要返回空对象而不是 409；写仍然被拒 |
 | `tasks` | `GET /api/tasks`、`/api/tasks/` | 只有"新建"能被 method+path 识别；动作与"整体更新"共用 `PUT /api/tasks/{id}`，靠 body 里的 `action` 区分，路由层读不到 body |
 | `terminal` | `/api/terminal/status` | 只读能力探测。门控它会让前端把"关了"和"跑不了"混为一谈 |
+| `webdav` | `GET /api/webdav/status` | 设置页要在用户**打开开关之前**告诉他"现在共享的是哪个目录、地址和账号是什么"。这个接口同时归 `APIPrefixes` 里的 `/api/webdav/`（保存配置在关闭时也要被拦），所以只开这一条只读的口子 |
 
 ---
 

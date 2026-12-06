@@ -138,13 +138,14 @@
 | `"GET /api/foo/binding"` | 只豁免该方法 | POST / DELETE 仍被拒 |
 | `"/api/foo/read/"` | 子树，所有方法 | 不会覆盖 `/api/foo/read` |
 
-现有的三处豁免与理由：
+现有的四处豁免与理由：
 
 | 插件 | 豁免 | 为什么 |
 |---|---|---|
 | `forge` | `GET /api/forge/binding` | 前端靠它判断"未绑定"，关闭时要返回空对象而不是 409；写仍然被拒 |
 | `tasks` | `GET /api/tasks`、`/api/tasks/` | 只有「新建」（`POST /api/tasks`）能被 method + path 识别并拦住；**整棵 `/api/tasks/` 子树豁免**，因为动作与「整体更新」共用同一个 `PUT /api/tasks/{id}`，靠 body 里的 `action` 区分，而路由层读不到 body。由 handler 决定：`resume` / `trigger` / 整体更新 `rejectIfTasksDisabled`，`cancel` / `pause` / `read` / `stop` / 删除放行（关闭开关会取消所有执行，用户必须能收拾残局） |
 | `terminal` | `/api/terminal/status` | 只读能力探测。门控它会让前端把"关了"和"跑不了"混为一谈：`platform_supported` 拿不到 ⇒ 前端把平台能力一起置 false ⇒ 重新打开后开关卡在"已开但置灰"、页签不出现，只能刷新 |
+| `webdav` | `GET /api/webdav/status` | 设置页要在用户打开开关**之前**就说清"现在共享的是哪个目录、什么地址、什么账号"，关闭时这条必须能读（`internal/plugin/webdav/routes.go:21-23`）；其余 `/api/webdav/` 与 `/dav/` 仍按开关走门控，`/dav/` 的保护是换成 Basic 认证而不是少一层。`serveStatus`（`routes.go:55-73`）无论开关与否都返回 `enabled`/`root`/`read_only`/`url_path`/`username`/`password` 全量字段，状态体自己报告开关，所以放行不等于宣称"已开启" |
 
 **公开路由不在门控内**：`registerPublic` 不套 `Gate`。`/api/share/{token}` 关闭时由它自己返回 404，而不是 409——旧链接应该"打不开"，不该告诉匿名访客"这台服务器关了分享"。
 

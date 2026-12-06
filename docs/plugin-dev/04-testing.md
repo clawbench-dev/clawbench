@@ -22,7 +22,16 @@ npm run typecheck                                     # vue-tsc
 | `composables/__tests__/useDockLifecycle.test.ts` | 后台资源随三轴起停 |
 | `composables/__tests__/useFeatureFlags.test.ts` | `/api/features` 的读取与回退 |
 
-`dockPluginManifest.test.ts` 是唯一需要你为新插件"补东西"的地方——但它不写死插件清单，而是 `import.meta.glob` 枚举目录。**建好目录、填对字段，它就自动覆盖你**；红了一般说明字段填错了，不是要你去改测试。
+`dockPluginManifest.test.ts` 不写死插件清单，而是 `import.meta.glob` 枚举目录，所以清单类字段（`order` 重复、文案键缺失、`feature` 键、`closable` 与常驻项不一致……）**建好目录、填对字段就自动覆盖你**；红了一般说明字段填错了，不是要你去改测试。
+
+它管不到的是**两个列表**，那两处要你动手（都不需要编辑，只需要跑一条命令）：
+
+| 要改的地方 | 怎么改 |
+|---|---|
+| `web/src/testUtils/dockRegistryIds.ts` | 跑 `UPDATE_DOCK_REGISTRY=1 npx vitest run web/src/composables/__tests__/dockPluginManifest.test.ts` 重新生成（文件是从插件清单生成的，别手改） |
+| `web/src/testUtils/pluginSections.json` | 跑 `UPDATE_PLUGIN_SECTIONS=1 go test ./internal/plugin/all/ -run TestRegistrySnapshot` 重新生成 |
+
+两份文件都是"生成物进仓库"，测试会在过期时红并告诉你跑哪条命令——这是刻意的：`dockRegistryIds.ts` 被 `test-setup.ts` 导入，而它跑在每个 spec 的 `vi.mock` 工厂生效之前，所以在那里 glob 插件模块会把整张插件图提前求值，把一堆组件测试炸成 `Cannot access 'X' before initialization`。`pluginSections.json` 是唯一一条跨语言的钉子：前端的 `feature: 'foo.enabled'` 与服务端的 `Section` 全靠它对照，缺了这条，写错字母就是"页签永远不消失、测试全绿"。
 
 ---
 

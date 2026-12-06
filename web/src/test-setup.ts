@@ -179,7 +179,9 @@ try {
 // is both noisy and easy to forget when a spec is added.
 //
 // The list is the REAL one (these modules only declare data — the panels stay
-// dynamic imports), so a test sees the same ids and order as the app.
+// dynamic imports), so a test sees the same ids and order as the app. It is
+// GENERATED from those manifests — see the header of `dockRegistryIds.ts` for
+// the regeneration command; never edit it by hand.
 import { installDockFeatures, installDockTabIds } from '@/composables/dockTabs'
 import { TEST_DOCK_FEATURES, TEST_DOCK_TAB_IDS } from '@/testUtils/dockRegistryIds'
 

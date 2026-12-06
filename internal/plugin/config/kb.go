@@ -27,7 +27,7 @@ var KB = &Feature{
 }
 
 func validateKB(patch map[string]any) error {
-	kbVal, ok := patch["kb"].(map[string]any)
+	kbVal, ok := section(patch, "kb")
 	if !ok {
 		return nil
 	}
@@ -54,7 +54,7 @@ func validateKB(patch map[string]any) error {
 }
 
 func applyKB(cfg *model.Config, patch map[string]any) {
-	kbVal, ok := patch["kb"].(map[string]any)
+	kbVal, ok := section(patch, "kb")
 	if !ok {
 		return
 	}

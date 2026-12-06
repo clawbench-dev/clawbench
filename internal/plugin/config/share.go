@@ -24,7 +24,7 @@ var Share = &Feature{
 }
 
 func validateShare(patch map[string]any) error {
-	shareCfg, ok := patch["share"].(map[string]any)
+	shareCfg, ok := section(patch, "share")
 	if !ok {
 		return nil
 	}
@@ -38,7 +38,7 @@ func validateShare(patch map[string]any) error {
 // The destructive side effect (revoking issued links) runs AFTER the config
 // write succeeds — see ShareDisableEffect.
 func applyShare(cfg *model.Config, patch map[string]any) {
-	shareMap, ok := patch["share"].(map[string]any)
+	shareMap, ok := section(patch, "share")
 	if !ok {
 		return
 	}
