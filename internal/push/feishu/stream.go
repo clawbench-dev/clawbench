@@ -51,7 +51,7 @@ func (m *Manager) startWebSocket(ctx context.Context) {
 // onMessageReceive handles incoming messages from Feishu users.
 //
 // Every inbound message auto-subscribes the sender. Text is then routed by
-// ClassifyIncoming: an explicit "@{shortID}" targets that session, "/ls" lists
+// HandleIncomingText: an explicit "@N" targets that row, "/ls" lists
 // recent sessions, and anything else goes to the user's sticky session (the
 // one they last addressed). A file/image message carries no text and always
 // targets the sticky session.
@@ -155,9 +155,9 @@ type mediaRef struct {
 //
 // It returns two text variants: text is what the user composed (a post's title
 // plus body, matching extractTextContent) and is what gets SENT; bodyText omits
-// the title and is what ROUTING matches against. SessionCmdRe is anchored with
-// ^ and has no (?m) flag, so a title prefix would push a leading "@{shortID}"
-// off the start of the string and the target would never resolve.
+// the title and is what ROUTING matches against. The numbered "@N" rule is
+// anchored at the start, so a title prefix would push a leading "@2" off the
+// string and the target would never resolve.
 func parseInbound(msgType, content string) (text, bodyText string, media []mediaRef) {
 	// file/image: the attachment IS the whole message.
 	if key, resType, filename, ok := extractMedia(msgType, content); ok {
@@ -182,7 +182,7 @@ func parseInbound(msgType, content string) (text, bodyText string, media []media
 //
 // bodyText is the routing variant (a post's body without its title); it differs
 // from text only for a titled post, where the title would otherwise prefix a
-// leading "@{shortID}" and defeat the ^-anchored match. An explicit target's
+// leading "@N" and defeat the ^-anchored match. An explicit target's
 // message keeps the full text so the title is still delivered.
 func (m *Manager) handleIncomingText(ctx context.Context, openID, text, bodyText string) {
 	common.HandleIncomingText(ctx, m.commandHost(openID), sessionMessenger, text, bodyText)
@@ -192,7 +192,7 @@ func (m *Manager) handleIncomingText(ctx context.Context, openID, text, bodyText
 // together with any accompanying text, to the resolved target session. Runs in
 // its own goroutine (see onMessageReceive).
 //
-// The route is resolved from the parsed text first so an "@{shortID}" works for
+// The route is resolved from the parsed text first so an "@N" works for
 // a media message exactly as it does for a text one; the resolved session also
 // supplies ProjectPath, which is where the downloads land.
 func (m *Manager) handleIncomingWithMedia(ctx context.Context, openID, text, bodyText string, media []mediaRef, messageID string) {
@@ -479,9 +479,9 @@ type postElement struct {
 // the full text the user composed (title + body, matching extractTextContent),
 // the body-only text used for command matching, and the embedded image keys.
 //
-// bodyText exists because SessionCmdRe is anchored with ^ and carries no (?m)
-// flag: a non-empty title would prefix the body, so an "@{shortID}" at the
-// start of the body could never match. Routing therefore tries bodyText, and
+// bodyText exists because the numbered address rule is anchored at the start:
+// a non-empty title would prefix the body, so an "@N" at the start of the body
+// could never match. Routing therefore tries bodyText, and
 // falls back to the full text for the sticky/"/ls" cases so a title is still
 // sent when the user did not name a session.
 //

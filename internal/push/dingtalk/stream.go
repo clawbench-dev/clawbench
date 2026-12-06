@@ -34,7 +34,7 @@ func (m *Manager) startStream(ctx context.Context) error {
 // onChatBotMessage handles incoming messages from DingTalk users.
 //
 // Every inbound message auto-subscribes the sender. Text is then routed by
-// ClassifyIncoming: an explicit "@{shortID}" targets that session, "/ls" lists
+// HandleIncomingText: an explicit "@N" targets that row, "/ls" lists
 // recent sessions, and anything else goes to the user's sticky session (the
 // one they last addressed). A file/picture message carries no text and always
 // targets the sticky session.
@@ -77,7 +77,7 @@ func (m *Manager) onChatBotMessage(ctx context.Context, data *chatbot.BotCallbac
 	// Parse the inbound message into the text the user composed and the media
 	// it carried, then route on THAT TEXT. A richText message (text + images)
 	// has an empty data.Text.Content, so routing on it would lose both the
-	// "@{shortID}" target and the images.
+	// "@N" target and the images.
 	text, media := parseInbound(data.Msgtype, data)
 
 	// A message we could neither read text from nor download anything from
@@ -150,7 +150,7 @@ func (m *Manager) handleIncomingText(ctx context.Context, data *chatbot.BotCallb
 // together with any accompanying text, to the resolved target session. Runs in
 // its own goroutine (see onChatBotMessage).
 //
-// The route is resolved from the parsed text first so an "@{shortID}" works for
+// The route is resolved from the parsed text first so an "@N" works for
 // a media message exactly as it does for a text one; the resolved session also
 // supplies ProjectPath, which is where the downloads land.
 func (m *Manager) handleIncomingWithMedia(ctx context.Context, data *chatbot.BotCallbackDataModel, staffID, text string, media []mediaRef) {

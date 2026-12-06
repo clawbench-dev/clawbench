@@ -61,7 +61,7 @@ type dingtalkRichTextContent struct {
 //
 // Text fragments are concatenated with NO separator: they are runs of a single
 // line (DingTalk splits on formatting and on each image), so inserting a space
-// would corrupt the message and could break an "@{shortID}" prefix match.
+// would corrupt the message and could break an "@N" address match.
 func parseRichText(content any) (text string, codes []string, ok bool) {
 	// The SDK types Content as interface{}, which json.Unmarshal fills with a
 	// map[string]any. A string payload is also possible in principle, so

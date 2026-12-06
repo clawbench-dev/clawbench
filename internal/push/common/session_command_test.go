@@ -120,6 +120,11 @@ type mockMessenger struct {
 	projects        []ProjectRef
 	newSessionID    string
 	newSessionTitle string
+
+	models        []ModelOption
+	currentModel  string
+	modelErr      error
+	setModelCalls []string
 }
 
 func (m *mockMessenger) FindSessionsByPrefix(prefix string, runningOnly bool) ([]SessionInfo, error) {
@@ -171,6 +176,15 @@ func (m *mockMessenger) CreateSessionInProject(string) (string, string, error) {
 	return m.newSessionID, m.newSessionTitle, nil
 }
 
+func (m *mockMessenger) ListSessionModels(string) ([]ModelOption, string, error) {
+	return m.models, m.currentModel, m.modelErr
+}
+
+func (m *mockMessenger) SetSessionModel(_ string, modelID string) error {
+	m.setModelCalls = append(m.setModelCalls, modelID)
+	return nil
+}
+
 func TestClassifyIncoming_NewCommands(t *testing.T) {
 	tests := []struct {
 		name     string
@@ -204,6 +218,11 @@ func TestClassifyIncoming_NewCommands(t *testing.T) {
 		},
 		{name: "uppercase is not a command", text: "/SHOW", sticky: "s1", wantKind: RouteToSession, wantMsg: "/SHOW"},
 		{name: "unknown slash command goes to session", text: "/frobnicate me", sticky: "s1", wantKind: RouteToSession, wantMsg: "/frobnicate me"},
+		{name: "status bare", text: "/status", sticky: "s1", wantKind: RouteStatus},
+		{name: "status with row", text: "/status 2", sticky: "", wantKind: RouteStatus, wantArg: "2"},
+		{name: "model bare lists", text: "/model", sticky: "s1", wantKind: RouteListModels},
+		{name: "model by row", text: "/model 2", sticky: "s1", wantKind: RouteSetModel, wantArg: "2"},
+		{name: "model by name", text: "/model gpt-5", sticky: "s1", wantKind: RouteSetModel, wantArg: "gpt-5"},
 		{name: "help bare", text: "/help", sticky: "s1", wantKind: RouteHelp},
 		{name: "help without sticky session", text: "/help", sticky: "", wantKind: RouteHelp},
 		{name: "help with padding", text: "  /help  ", sticky: "", wantKind: RouteHelp},

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"strconv"
 	"strings"
 )
 
@@ -110,7 +111,7 @@ func (r *Runner) List(ctx context.Context) {
 // Show resends the target session's last finalized AI reply.
 func (r *Runner) Show(ctx context.Context, arg string) {
 	if r.Messenger == nil {
-		r.fail(ctx, T("PushSessionServiceUnavailable"))
+		r.fail(ctx, T("PushSessionServiceUnavailableCommand"))
 		return
 	}
 
@@ -129,7 +130,7 @@ func (r *Runner) Show(ctx context.Context, arg string) {
 	text, ok, err := r.Messenger.LastAssistantReply(sessionID)
 	if err != nil {
 		slog.Warn(r.Channel+": read last reply failed", "error", err, "session_id", sessionID)
-		r.fail(ctx, T("PushSessionUnavailable"))
+		r.fail(ctx, T("PushSessionUnavailableCommand"))
 		return
 	}
 
@@ -152,7 +153,7 @@ func (r *Runner) Show(ctx context.Context, arg string) {
 // Stop stops the target session and drops its queue.
 func (r *Runner) Stop(ctx context.Context, arg string) {
 	if r.Messenger == nil {
-		r.fail(ctx, T("PushSessionServiceUnavailable"))
+		r.fail(ctx, T("PushSessionServiceUnavailableCommand"))
 		return
 	}
 
@@ -186,7 +187,7 @@ func (r *Runner) Stop(ctx context.Context, arg string) {
 // in the selected project and makes it the sticky target.
 func (r *Runner) New(ctx context.Context, arg string) {
 	if r.Messenger == nil {
-		r.fail(ctx, T("PushSessionServiceUnavailable"))
+		r.fail(ctx, T("PushSessionServiceUnavailableCommand"))
 		return
 	}
 
@@ -343,6 +344,121 @@ func (r *Runner) projectTitle(title string) string {
 	return title
 }
 
+// Status reports the target session, its project and whether a turn is running.
+func (r *Runner) Status(ctx context.Context, arg string) {
+	sessionID, title, err := ResolveCommandTarget(r.Messenger, r.Host.ScopeKey(), strings.TrimSpace(arg), r.Host.Target())
+	if err != nil {
+		if strings.TrimSpace(arg) == "" {
+			r.fail(ctx, T("PushNoSessionSelected"))
+			return
+		}
+		r.fail(ctx, err.Error())
+		return
+	}
+
+	state := T("PushStatusIdle")
+	if r.Messenger.IsSessionRunning(sessionID) {
+		state = T("PushStatusRunning")
+	}
+	// The project is what tells two similarly named sessions apart, so read it
+	// from the session's own record rather than leaving it out.
+	project := T("PushNoProject")
+	if info, infoErr := r.Messenger.GetSessionInfo(sessionID); infoErr == nil && strings.TrimSpace(info.ProjectPath) != "" {
+		project = info.ProjectPath
+	}
+	// An untitled session is named by its state, not by the untitled
+	// placeholder: "当前会话：（无标题）" reads as a missing value, while the real
+	// reason is simply that the first turn has not produced a title yet.
+	label := T("PushUntitledSession")
+	if title = strings.TrimSpace(title); title != "" {
+		label = title
+	}
+	r.send(ctx, T("PushStatusTitle"), T("PushStatusBody", map[string]any{
+		"Label":   label,
+		"State":   state,
+		"Project": project,
+	}))
+}
+
+// Model lists the target session's models, or switches to one. A model belongs
+// to a session, so the target is always the current one; "@N" is how another
+// session is named.
+func (r *Runner) Model(ctx context.Context, selector string) {
+	switcher, ok := r.Messenger.(ModelSwitcher)
+	if !ok {
+		r.fail(ctx, T("PushCommandUnsupportedHere", map[string]any{TemplateCommand: SessionModelCommand}))
+		return
+	}
+	sessionID := r.Host.Target()
+	if sessionID == "" {
+		r.fail(ctx, T("PushNoSessionSelected"))
+		return
+	}
+	info, err := r.Messenger.GetSessionInfo(sessionID)
+	if err != nil {
+		r.fail(ctx, T("PushNoSessionSelected"))
+		return
+	}
+	models, current, err := switcher.ListSessionModels(sessionID)
+	if err != nil {
+		slog.Warn(r.Channel+": model list failed", "error", err, "session_id", sessionID)
+		r.fail(ctx, T("PushModelListFailed"))
+		return
+	}
+	label := FormatSessionLabel(sessionID, info.Title)
+	if len(models) == 0 {
+		r.fail(ctx, T("PushNoModelsAvailable", map[string]any{TemplateLabel: label}))
+		return
+	}
+
+	title := T("PushModelTitle", map[string]any{TemplateLabel: label})
+	selector = strings.TrimSpace(selector)
+	if selector == "" {
+		lines := make([]string, 0, len(models)+1)
+		for i, mo := range models {
+			suffix := ""
+			if mo.ID == current {
+				suffix = T("PushModelCurrentMark")
+			}
+			lines = append(lines, fmt.Sprintf("%d. %s%s", i+1, mo.Label, suffix))
+		}
+		lines = append(lines, T("PushModelSelectHint"))
+		r.send(ctx, title, strings.Join(lines, "\n"))
+		return
+	}
+
+	idx := modelIndex(models, selector)
+	if idx < 0 {
+		r.fail(ctx, T("PushModelUnknown", map[string]any{
+			TemplateCount: len(models),
+			"Value":       selector,
+		}))
+		return
+	}
+	if err := switcher.SetSessionModel(sessionID, models[idx].ID); err != nil {
+		slog.Warn(r.Channel+": model switch failed", "error", err, "session_id", sessionID)
+		r.fail(ctx, T("PushModelSwitchFailed")+err.Error())
+		return
+	}
+	r.send(ctx, title, T("PushModelSelected", map[string]any{
+		"Model":   models[idx].Label,
+		"Session": label,
+	}))
+}
+
+// modelIndex maps a 1-based row number or an id/name to a 0-based index, or -1.
+func modelIndex(models []ModelOption, selector string) int {
+	if n, err := strconv.Atoi(selector); err == nil && n >= 1 && n <= len(models) {
+		return n - 1
+	}
+	for i, mo := range models {
+		if strings.EqualFold(mo.ID, selector) || strings.EqualFold(mo.Label, selector) {
+			return i
+		}
+	}
+	return -1
+}
+
 // Handle executes one classified command. The channel only needs to route the
 // non-command cases (delivery, no target) itself.
 func (r *Runner) Handle(ctx context.Context, route Route) {
@@ -357,6 +473,10 @@ func (r *Runner) Handle(ctx context.Context, route Route) {
 		r.New(ctx, route.Arg)
 	case RouteHelp:
 		r.Help(ctx)
+	case RouteStatus:
+		r.Status(ctx, route.Arg)
+	case RouteListModels, RouteSetModel:
+		r.Model(ctx, route.Arg)
 	case RouteNoTarget:
 		r.NoTarget(ctx)
 	}

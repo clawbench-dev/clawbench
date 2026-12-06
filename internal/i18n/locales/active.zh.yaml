@@ -233,6 +233,8 @@ PushLabelCommand: 命令
 PushLabelFile: 文件
 PushReplyHintSend: 直接回复消息即可继续这个会话
 PushReplyHintQueue: 直接回复消息即可排进队列
+PushSessionServiceUnavailableCommand: 会话服务不可用，请稍后再试。
+PushSessionUnavailableCommand: 会话不可用，请发送 /ls 重新选择。
 PushSessionServiceUnavailable: 会话服务不可用，文件未发送。
 PushSessionUnavailable: 会话不可用，文件未发送。
 PushSendFileFailed: '发送文件失败: '
@@ -254,6 +256,25 @@ PushUnsupportedTitle: 暂不支持
 PushSelectSessionTitle: 请选择会话
 PushSubscribedTitle: 已订阅
 PushSessionListTitle: 会话列表
+PushStatusTitle: 会话状态
+PushStatusBody: |-
+  当前会话：**{{.Label}}**
+
+  所在项目：**{{.Project}}**
+
+  处理状态：{{.State}}
+PushUntitledSession: 一个还没有标题的新会话
+PushStatusRunning: 正在处理
+PushStatusIdle: 空闲
+PushModelTitle: 会话「{{.Label}}」可用模型：
+PushModelCurrentMark: （当前）
+PushModelSelectHint: 发送 /model 序号 或 /model 模型名 切换。
+PushModelUnknown: 没找到「{{.Value}}」，可选 1–{{.Count}}。发送 /model 查看列表。
+PushModelListFailed: 暂时取不到模型列表，请稍后再试。
+PushModelSwitchFailed: '切换模型失败：'
+PushModelSelected: 已把会话「{{.Session}}」的模型切换为「{{.Model}}」，下一条消息起生效。
+PushNoModelsAvailable: 会话「{{.Label}}」的 Agent 还没有上报可用模型。
+PushCommandUnsupportedHere: 这个推送渠道还不支持 {{.Command}} 命令。
 PushPickListExpired: 会话列表已过期，请重新发送 /ls 查看。
 PushInvalidPick: 无法识别「{{.Value}}」，请发送 /ls 查看列表后回复序号。
 PushPickOutOfRange: 序号超出范围（共 {{.Count}} 个），发送 /ls 查看列表。
@@ -309,6 +330,8 @@ PushHelpBody: |-
   - **/show [序号]** — 重发目标会话最后一条完整的 AI 回复；不带序号用默认会话
   - **/stop [序号]** — 停止目标会话正在跑的回合并清空排队消息；不带序号用默认会话
   - **/new [序号|路径]** — 不带参数列出项目；带参数在指定项目下新建会话
+  - **/status [序号]** — 查看会话所在项目和处理状态；不带序号看默认会话
+  - **/model [序号|名称]** — 查看或切换当前会话的模型
   - **/help** — 显示这份命令说明
   - **@序号 消息** — 只把这条消息发给第 N 个会话
 

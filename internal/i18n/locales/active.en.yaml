@@ -235,6 +235,8 @@ PushLabelCommand: Command
 PushLabelFile: File
 PushReplyHintSend: 'Just reply to continue this session'
 PushReplyHintQueue: 'Just reply to add it to the queue'
+PushSessionServiceUnavailableCommand: The session service is unavailable right now. Please try again shortly.
+PushSessionUnavailableCommand: This session is unavailable right now. Send /ls to pick another.
 PushSessionServiceUnavailable: Session service unavailable; file not sent.
 PushSessionUnavailable: Session unavailable; file not sent.
 PushSendFileFailed: 'Failed to send file: '
@@ -256,6 +258,25 @@ PushUnsupportedTitle: Unsupported
 PushSelectSessionTitle: Select a session
 PushSubscribedTitle: Subscribed
 PushSessionListTitle: Session list
+PushStatusTitle: Session status
+PushStatusBody: |-
+  Current session: **{{.Label}}**
+
+  Project: **{{.Project}}**
+
+  Status: {{.State}}
+PushUntitledSession: a new session that has no title yet
+PushStatusRunning: Processing
+PushStatusIdle: Idle
+PushModelTitle: 'Available models for {{.Label}}:'
+PushModelCurrentMark: (current)
+PushModelSelectHint: Send /model <number> or /model <name> to switch.
+PushModelUnknown: '"{{.Value}}" was not found; choose 1-{{.Count}}. Send /model to list them.'
+PushModelListFailed: The model list is unavailable right now. Try again shortly.
+PushModelSwitchFailed: 'Failed to switch the model:'
+PushModelSelected: Model for {{.Session}} switched to {{.Model}}. It applies from your next message.
+PushNoModelsAvailable: The agent for {{.Label}} has not reported any models yet.
+PushCommandUnsupportedHere: This push channel does not support {{.Command}} yet.
 PushPickListExpired: The session list has expired. Send /ls to see it again.
 PushInvalidPick: '{{.Value}} is not a row number. Send /ls and reply with a row.'
 PushPickOutOfRange: Row out of range ({{.Count}} total). Send /ls to see the list.
@@ -311,6 +332,8 @@ PushHelpBody: |-
   - **/show [N]** — resend the target session's last complete AI reply; omit N for your default session
   - **/stop [N]** — stop the target session's running turn and clear its queue; omit N for your default session
   - **/new [index|path]** — list projects when sent bare; create a session in the given project otherwise
+  - **/status [N]** — show the session's project and whether a turn is running; omit N for the default session
+  - **/model [number|name]** — list or switch the current session's model
   - **/help** — show this command reference
   - **@N message** — send one message to row N
 

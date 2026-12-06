@@ -98,8 +98,8 @@ type mediaRef struct {
 // that Feishu needs collapses into a single string.
 //
 // A quoted message (RefMsg) contributes a prefix. ilink.ExtractText prepends it,
-// but that would push a leading "@{shortID}" off the start of the string and
-// defeat the ^-anchored command match — so the quote is appended at the END
+// but that would push a leading "@N" off the start of the string and
+// defeat the ^-anchored address match — so the quote is appended at the END
 // instead, where it cannot break routing.
 func parseInbound(msg ilink.WeixinMessage) (text string, media []mediaRef) {
 	var parts []string
