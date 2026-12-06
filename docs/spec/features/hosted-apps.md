@@ -91,7 +91,7 @@ sequenceDiagram
 | `script.run` | 在自己私有目录里跑一小段命令 | 否（没有目录） |
 | `chat.inject` | 把文字放进聊天输入框，不发送 | 是 |
 | `task.write` | 给自己注册定时任务（只能跑脚本，不能提交 AI 指令） | 是（没有目录，会被拒） |
-| `card.read` | 按 id 读一张卡片背后的数据 | 是（带后台用 `readPath`，不经这条） |
+| `card.read` | 按 id 读一张卡片背后的数据 | 是 |
 
 带后台的应用凭作用域令牌直接调平台接口（`/api/apps/_self`、`_read`、`_list`、`_ask`、`_notify`、`_share`、`_script`、`_upload`、`_chat/inject`、`_task`）；纯前端走 `/invoke` 代发，唯一例外是 `file.upload`——它走 `/api/apps/<id>/_upload` 的 multipart 表单。同一个动作两条路，结果按同一套错误码作答。
 
