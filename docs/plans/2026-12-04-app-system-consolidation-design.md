@@ -1,7 +1,7 @@
 # 应用嵌入系统收口设计
 
 日期：2026-12-04
-状态：方案（未实现）
+状态：已实现（核心收口）；样例与 `app dev` 未做
 关联：`internal/apphost`、`internal/handler/apps*.go`、`sdk/go`、`sdk/js`、`internal/handler/appclient`、`web/src/components/chat/CardHost.vue`、`web/src/utils/cardModule.ts`、`docs/app-dev/`
 
 ## 一句话
@@ -208,3 +208,12 @@ Go SDK 只包了其中一部分：问 AI、发通知、分享、跑脚本、聊�
 ## 结论
 
 这次不追求“更强的插件化”，而是把已经存在的应用能力收成一套：**能力只有一份定义，执行只有一条路径，SDK 只有一个入口，样例只有一种写法**。做完之后，加一项能力只改能力表和它的执行函数，页面、卡片、文档、SDK 覆盖检查自动跟上。
+
+## 落地情况（2026-12-06）
+
+阶段 0–3 已落地：能力表、统一执行器、Go SDK 补全、JS SDK 生成校验、文档能力表校验；旧接口保留为薄别名。
+
+本分支与主线的差异：
+
+- 没有待办样例，阶段 4 的“样例改用 Go SDK”不适用；阶段 5 的 `app dev` 未做。
+- 没有“带后台应用画卡片”的形态，`card.read` 只有纯前端按 id 取数一条通道，能力表里没有 `readPath`。
