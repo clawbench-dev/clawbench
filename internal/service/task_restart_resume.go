@@ -258,6 +258,15 @@ const resumeAbandonReason = "restart"
 // the session (so the agent keeps its context), the execution row (so the task
 // list shows one run instead of two) and the trigger type.
 func (s *Scheduler) resumeExecution(execID int64) error {
+	// The resumed run's counterpart of executeTask's beginTurn: everything from
+	// here on (row updates, FinalizeOrphanedMessages, the resume notice, the
+	// request builder and the turn itself) touches the DB, and it all runs on
+	// this goroutine. Registered before runResumedExecution's recover, so the
+	// count is still up while that recover writes the failed row (defers are
+	// LIFO). See beginTurn.
+	doneTurn := beginTurn()
+	defer doneTurn()
+
 	target := validateResumeTarget(execID)
 	if target == nil {
 		return nil

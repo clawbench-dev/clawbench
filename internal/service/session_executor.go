@@ -543,13 +543,15 @@ func FlushStreamingNow() {
 // streaming=0. So an empty registry means every known stream has been fully
 // persisted.
 //
-// One caveat: RunWithChannel's deferred unregister runs between the event loop
-// exiting and Finalize running, so an executor can be briefly absent from the
-// registry before its streaming=0 is written. If this wait lands in that tiny
-// window it may return "drained" early. That is safe in the shutdown sequence
-// because FlushStreamingNow has already snapshotted the streaming row (with
-// thinking) and Finalize does not depend on the AI process staying alive —
-// the stream still finalizes while the process shuts down.
+// One caveat, and it is about the START of a turn, not its end: an entry is
+// absent both BEFORE NewSessionExecutor runs and after Finalize. A turn that has
+// claimed its session but not yet built its executor (placeholder insert,
+// backend create, ExecuteStream) is invisible here, so "the registry is empty"
+// does not mean "no turn is running" — a caller that needs that guarantee (test
+// fixtures restoring global state) must also check service.TurnActivityForTest.
+// The reverse direction is exact: entries are removed by unregisterActiveStream
+// as the LAST statement of Finalize and by abandonTurn, never on RunWithChannel's
+// exit, so an empty registry really does mean every known stream is persisted.
 //
 // Polling is used instead of a condition variable because the registry is a
 // sync.Map with no add/remove hooks; 25ms is far below the 500ms flush window

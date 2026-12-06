@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"log/slog"
 	"path/filepath"
+	"sync/atomic"
 	"time"
 
 	"clawbench/internal/ai"
@@ -513,10 +514,50 @@ func (s TurnSpec) effectiveTimelineSessionID() string {
 	return s.SessionID
 }
 
+// Turn-activity counters: a turn outlives its request and CancelSession drops
+// the runner from the registry before that goroutine has unwound
+// (session_runtime.go:917), so it — not the registry — is what a test fixture
+// waits on (see beginTurn).
+var turnStartedCount atomic.Uint64
+var turnInFlightCount atomic.Int64
+
+// beginTurn records that a session-run goroutine is in flight. The returned func
+// must be called (deferred) once the goroutine is done touching the DB.
+//
+// Both counters are package globals and there is no per-test isolation, so a
+// reading is only meaningful because no test in this package — or in
+// internal/handler, which shares them through BeginSessionRunActivity — calls
+// t.Parallel(). Deltas assume that; keep it that way.
+func beginTurn() func() {
+	turnStartedCount.Add(1)
+	turnInFlightCount.Add(1)
+	return func() { turnInFlightCount.Add(-1) }
+}
+
+// BeginSessionRunActivity marks a session-run goroutine as in flight and returns
+// the function that clears it, for callers outside this package.
+//
+// internal/handler owns two such goroutines (the interactive turn and the group
+// drain loop) and both read the DB before calling RunTurn, so they cannot rely on
+// RunTurn to count them. Pair every call with a defer.
+func BeginSessionRunActivity() func() {
+	return beginTurn()
+}
+
+// TurnActivityForTest reports (turns started so far, turns currently in flight).
+// Test-only: production code has no use for either number.
+func TurnActivityForTest() (started uint64, inFlight int) {
+	return turnStartedCount.Load(), int(turnInFlightCount.Load())
+}
+
 // runTurn runs one complete AI turn. It does NOT send a terminal WS event — the
 // caller decides what terminal event to emit, because that differs between the
 // interactive drain loop and the scheduler.
 func runTurn(spec TurnSpec) TurnResult {
+	// Covers start + finalize: the whole lifetime of this goroutine's DB use.
+	doneTurn := beginTurn()
+	defer doneTurn()
+
 	at := runTurnStart(spec)
 	// Released after classification (runTurnFinalize reads turnCtx.Err()) and
 	// also on the early-failure paths, so the context never leaks.

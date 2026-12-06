@@ -40,6 +40,13 @@ func RunBackgroundTurn(sessionID string, events <-chan ai.StreamEvent, end func(
 	if end != nil {
 		defer end()
 	}
+	// An adopted turn builds its executor directly instead of going through
+	// runTurn, so it needs its own in-flight record. It also waits for the
+	// agent's first frame, which is why a fixture must cancel the session rather
+	// than merely wait: see beginTurn.
+	doneTurn := beginTurn()
+	defer doneTurn()
+
 	if sessionID == "" || events == nil {
 		return
 	}

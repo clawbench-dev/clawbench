@@ -17,16 +17,25 @@ import (
 // 会议纪要接口、只需要"弄坏写库 / 造 PCM 帧 / 假 STT"的用例。
 
 // breakWrites replaces the write handle with a closed DB, leaving reads working.
-func breakWrites(t *testing.T, project string) {
+//
+// The returned func puts the healthy handle back and MUST be deferred by the
+// caller, not registered with t.Cleanup. Cleanups run AFTER the test body's
+// defers, so a t.Cleanup here fires after the fixture's deferred teardown has
+// already restored the global handles — which would re-install the broken
+// handle for the NEXT test instead of removing it, and leave the whole package
+// starting every test with a closed write DB. Deferring at the call site keeps
+// the order right: breakWrites restores first, teardown second.
+func breakWrites(t *testing.T, project string) func() {
 	t.Helper()
 	broken, err := sql.Open("sqlite", ":memory:")
 	require.NoError(t, err)
 	require.NoError(t, broken.Close())
-	t.Cleanup(store.SetDBForTest(broken, store.UnsafeReadDBForTest()))
 
 	_, ok, err := store.ProjectIDByPath(project)
 	require.NoError(t, err)
 	require.True(t, ok, "the project row must exist before writes are broken")
+
+	return store.SetDBForTest(broken, store.UnsafeReadDBForTest())
 }
 
 // loudPCM builds n frames (100ms each) of a square wave at 0.25 full scale.

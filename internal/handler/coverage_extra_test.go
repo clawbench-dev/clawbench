@@ -100,6 +100,11 @@ func TestMaybeAutoProbeAgentState_NeedsAnAgentAndAProject(t *testing.T) {
 // session creations in a row must not spawn three agent processes. The slot is
 // released when the probe finishes, so the NEXT attempt does run.
 func TestMaybeAutoProbeAgentState_DedupesWhileInFlightAndReleasesTheSlot(t *testing.T) {
+	// The probe the test starts ends in markACPInitialized, which WRITES to the
+	// agents table. Without a database of its own this test borrowed whatever
+	// global handle the previous test left behind, so it panicked as soon as the
+	// fixture stopped leaking one.
+	defer setupAgentTestEnv(t)()
 	resetAutoProbeState(t)
 	agent := &model.Agent{ID: "probe-dedupe", Backend: "claude", AcpCommand: "claude --acp", Transport: "acp-stdio"}
 	reg := ai.GetAgentCapabilityRegistry()
@@ -171,6 +176,9 @@ func TestMaybeAutoProbeAgentState_DedupesWhileInFlightAndReleasesTheSlot(t *test
 // without a reload. The manager is process-global, so the test installs one and
 // reads what the probe broadcast.
 func TestMaybeAutoProbeAgentState_BroadcastsAgentsUpdatedOnSuccess(t *testing.T) {
+	// Same reason as the dedupe test above: a finished probe persists
+	// acp_initialized, so this test needs its own database.
+	defer setupAgentTestEnv(t)()
 	resetAutoProbeState(t)
 	agent := &model.Agent{ID: "probe-broadcast", Backend: "claude", AcpCommand: "claude --acp", Transport: "acp-stdio"}
 	reg := ai.GetAgentCapabilityRegistry()

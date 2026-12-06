@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"runtime/debug"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"clawbench/internal/store"
@@ -29,6 +30,10 @@ const (
 	strError     = "error"
 	strToolUse   = "tool_use"
 )
+
+// replayInFlight counts acp-load replay goroutines that have not returned yet.
+// Test seam: see the increment site in ServeACPLoadSession.
+var replayInFlight atomic.Int64
 
 // ═════════════════════════════════════════════════════════════════════════════
 // MODULE 1 — UNIVERSAL TITLE CLEANING (backend-agnostic, works for EVERY
@@ -544,8 +549,20 @@ func ServeACPLoadSession(w http.ResponseWriter, r *http.Request) {
 	// Spawn async goroutine to replay buffered notifications, persist to DB,
 	// and signal completion via WS. This runs after the HTTP response is sent,
 	// so long conversations don't block the frontend.
+	//
+	// replayInFlight is a test seam: this goroutine outlives its response by at
+	// least the fixed delay below and then writes the replay into the DB, so a
+	// fixture that restored the process-global DB handles at teardown used to
+	// leave it writing through a nil handle. It survived only because of the
+	// recover below — one ERROR line in the log, no failing test, which is
+	// exactly the kind of silent leak a fixture must not allow.
 	client := conn.GetClient()
+	replayInFlight.Add(1)
 	go func() {
+		// Registered BEFORE the recover so it runs AFTER it (defers are LIFO).
+		// The recover branch emits a WS event of its own, and that must be
+		// inside the counted window too or the wait could return during it.
+		defer replayInFlight.Add(-1)
 		defer func() {
 			if r := recover(); r != nil {
 				slog.Error(

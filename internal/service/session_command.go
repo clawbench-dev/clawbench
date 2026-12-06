@@ -340,6 +340,20 @@ func LaunchSessionExecution(cfg LaunchConfig) {
 	}
 
 	go func() {
+		// Registered BEFORE the panic net on purpose (defers are LIFO): the
+		// handler's recover branch writes to the DB (FinalizeStreamingMessage),
+		// so the count must come down AFTER it, not before. Same order as the
+		// interactive goroutine in internal/handler/chat.go.
+		//
+		// Counted here, at the goroutine, and not only at the runTurn call
+		// inside executeStreamRunShared: building the chat request READS the DB
+		// (BuildChatRequest → SessionHasAssistant → GetAssistantMessageCount)
+		// before any turn exists. A fixture that restored the global handles in
+		// that window got its nil-pointer panic from THIS goroutine, and the
+		// turn counter had nothing to report yet.
+		sessionRunDone := beginTurn()
+		defer sessionRunDone()
+
 		defer handleSessionPanic(cfg, sessionID)
 
 		// Single cleanup: removes the runner and cancels its context.
@@ -704,6 +718,21 @@ func EnqueueGroupMessage(sessionID, message string, files []model.FileEntry, que
 	}
 	emitUserMessage(sessionID, matMsgID, row, false)
 	go func() {
+		// Counted here — one run, owned end to end — with the same unit and the
+		// same order as the group goroutine in internal/handler/chat.go:642: this
+		// goroutine holds the session-run claim from the first message to
+		// FinishClaimedSessionRun, and it touches the DB BETWEEN member turns
+		// (claiming the next queued row, composing each member's context). The
+		// member turns count themselves through runTurn, so counting them alone
+		// reported zero exactly while this loop was still reading and writing —
+		// the window a fixture restoring the global DB handles falls into.
+		//
+		// Registered BEFORE FinishClaimedSessionRun on purpose (defers are LIFO):
+		// releasing the claim writes to the DB, so the count must come down after
+		// that, not before.
+		sessionRunDone := beginTurn()
+		defer sessionRunDone()
+
 		defer FinishClaimedSessionRun(runCtx, sessionID)
 		runGroupDrainLoopFn(runCtx, sessionID, info.ProjectPath, matMsgID, row.Content, row.Files)
 	}()
