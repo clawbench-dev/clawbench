@@ -10,6 +10,7 @@ package live
 
 import (
 	"context"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -265,7 +266,7 @@ func diarizeChannel(token, dirPath string, ch service.LiveNoteChannelFile) error
 	// with the bytes the segments were measured against. One analysis feeds
 	// both decisions: who is the user, and which clusters are the same person
 	// split apart. Neither changes the stored diarization result.
-	names, groups := analyzeClusters(pcm, 16000, res)
+	names, groups := analyzeClusters(pcm, diarizeSampleRate, res)
 	_, err = service.RelabelLiveNoteChannel(token, ch.Channel, base, ch.BaseAt, res, names, groups)
 	return err
 }
@@ -451,17 +452,56 @@ func convertToWav(src string) (string, func(), error) {
 	return dst, func() { _ = os.RemoveAll(dir) }, nil
 }
 
-// readWavPCM returns the raw 16-bit samples of a 44-byte-header wav.
+// diarizeSampleRate is the rate convertToWav normalizes every channel to.
+const diarizeSampleRate = 16000
+
+// streamingChunkSize is the RIFF size field a writer leaves behind when it does
+// not know the length yet. It is honored on the data chunk only.
+const streamingChunkSize = 0xFFFFFFFF
+
+// readWavPCM returns the raw 16-bit samples of a wav file.
+//
+// It walks the RIFF chunk chain rather than assuming a 44-byte header: ffmpeg
+// writes a LIST/ISFT chunk between fmt and data, so the samples do not always
+// start at 44. Every chunk before data shifts them by its own length.
 func readWavPCM(path string) ([]byte, error) {
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		return nil, err
 	}
-	if len(raw) < 44 || string(raw[0:4]) != "RIFF" {
+	// 12 bytes: "RIFF" + total size + "WAVE".
+	if len(raw) < 12 || string(raw[0:4]) != "RIFF" || string(raw[8:12]) != "WAVE" {
 		return nil, errors.New("not a wav file")
 	}
-	// ffmpeg writes a canonical 44-byte header for PCM output.
-	return raw[44:], nil
+	for off := 12; off+8 <= len(raw); {
+		id := string(raw[off : off+4])
+		declared := binary.LittleEndian.Uint32(raw[off+4 : off+8])
+		body := off + 8
+		// 0xFFFFFFFF is the streaming sentinel: a recorder that has not finalized
+		// its header yet writes it to mean "length unknown, read to the end of
+		// the file". Only the data chunk is read that way, and only for this
+		// exact value — a chunk declaring it cannot be a real length, so any
+		// other chunk carrying it, and any other size that overruns the file, is
+		// still corruption. Reporting that beats returning half a sample stream
+		// the diarizer would happily analyze. The `< 0` half of the check below
+		// is the same corruption seen from a 32-bit int.
+		if id == "data" && declared == streamingChunkSize {
+			return raw[body:], nil
+		}
+		size := int(declared)
+		if size < 0 || size > len(raw)-body {
+			return nil, fmt.Errorf("wav chunk %q is truncated", id)
+		}
+		if id == "data" {
+			return raw[body : body+size], nil
+		}
+		// Odd-sized chunks are followed by one padding byte to keep the next
+		// chunk on an even boundary.
+		off = body + size + size%2
+	}
+	// No data chunk: e.g. a fmt-only file. Returning an empty slice here would
+	// read as "silent recording" instead of "wrong file".
+	return nil, errors.New("wav has no data chunk")
 }
 
 // likelyMultipleSpeakers samples up to eight 3-second windows and compares

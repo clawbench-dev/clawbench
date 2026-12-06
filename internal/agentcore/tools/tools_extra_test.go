@@ -595,10 +595,12 @@ func TestGlobTool_LiteralPrefixNarrowsTheWalk(t *testing.T) {
 	mustWriteFile(t, filepath.Join(root, "sub", "a.go"), "x")
 	mustWriteFile(t, filepath.Join(root, "a.go"), "x")
 
-	// TODO(flaky): literalPrefix("sub/*.go") returns "" (it drops the last
-	// wildcard segment), so the walk starts at the root. The match is still
-	// correct, only slower; reported as a production issue rather than pinned
-	// here as if the narrower walk were the behavior.
+	// A wildcard after a literal directory keeps that directory: dropping it
+	// would scan the whole tree for a pattern that can only match under sub/.
+	if got := globWalkBase(env, root, "sub/*.go"); got != filepath.Join(root, "sub") {
+		t.Fatalf("a subdirectory pattern must walk from %q, got %q", filepath.Join(root, "sub"), got)
+	}
+	// A wildcard in the first segment leaves no literal prefix at all.
 	if got := globWalkBase(env, root, "**/*.go"); got != root {
 		t.Fatalf("a wildcard-leading pattern must walk from the root, got %q", got)
 	}
@@ -614,6 +616,10 @@ func TestGlobTool_LiteralPrefixNarrowsTheWalk(t *testing.T) {
 	// No wildcard at all: the prefix is still the containing directory.
 	if got := globWalkBase(env, root, "a.go"); got != root {
 		t.Fatalf("a bare file name must walk from the root, got %q", got)
+	}
+	mustWriteFile(t, filepath.Join(root, "sub", "deep", "b.go"), "x")
+	if got := globWalkBase(env, root, "sub/deep/b.go"); got != filepath.Join(root, "sub", "deep") {
+		t.Fatalf("a wildcard-free nested path must walk from its directory, got %q", got)
 	}
 }
 
@@ -638,15 +644,17 @@ func TestGlobTool_ResultCap(t *testing.T) {
 }
 
 // TestLiteralPrefix pins the segment rule: stop at the first wildcard, and drop
-// the final literal segment because it is the file name.
+// the final literal segment only when the pattern has no wildcard (a wildcard
+// stops the loop before the file name, so the last literal segment is a
+// directory and must stay).
 func TestLiteralPrefix(t *testing.T) {
 	cases := map[string]string{
 		"**/*.go":          "",
 		"*.go":             "",
-		"sub/*.go":         "",
-		"sub/deep/a?.go":   "sub",
+		"sub/*.go":         "sub",
+		"sub/deep/a?.go":   "sub/deep",
 		"a/b/c.go":         "a/b",
-		"web/src/**/*.vue": "web",
+		"web/src/**/*.vue": "web/src",
 		"[ab]/x.go":        "",
 	}
 	for pattern, want := range cases {

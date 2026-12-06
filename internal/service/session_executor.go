@@ -1881,6 +1881,13 @@ func (e *SessionExecutor) flushStreamingLocked(includeThinking bool) {
 // injectSessionMetadata populates ACP mode, thinking effort, transport, and model
 // into the response metadata from session-level state.
 func (e *SessionExecutor) injectSessionMetadata(meta *ai.Metadata) {
+	// Metadata may be absent: a backend that reports none leaves responseMetadata
+	// nil, and every field below is a plain assignment into it. Callers therefore
+	// must not be required to synthesize an empty struct, and this function is a
+	// no-op without one.
+	if meta == nil {
+		return
+	}
 	if s := ai.GetACPConnManager().GetCachedStateByClawbenchSID(e.cfg.SessionID); s.Mode != nil || s.Effort != nil {
 		if s.Mode != nil && s.Mode.CurrentModeID != "" {
 			meta.Mode = s.Mode.CurrentModeID
