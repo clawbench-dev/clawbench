@@ -53,7 +53,6 @@ import { cardSpecsEpoch, cardSpecsLoaded, getCardSpec, loadCardSpecs } from '@/u
 import { invalidateCardDecisions } from '@/utils/cardDecisions'
 import { appDataScope, bumpDataRevision, useDataRefresh } from '@/composables/useDataRevision'
 import { cardHasCapability, createCardCapabilities } from '@/utils/cardCapabilities'
-import { appDataScope, bumpDataRevision, useDataRefresh } from '@/composables/useDataRevision'
 import { loadCardModule, type CardContext, type CardModule } from '@/utils/cardModule'
 
 interface CardBlock {
