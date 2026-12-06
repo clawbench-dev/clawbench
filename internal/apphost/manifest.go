@@ -257,8 +257,6 @@ func (m *Manifest) CardSpec() (cardkit.Spec, bool) {
 		Fallback:    m.Card.Fallback,
 		Attributes:  attrs,
 		DataSource:  m.Card.DataSource,
-		ReadPath:    m.Card.ReadPath,
-		Kind:        string(m.Kind),
 		Icon:        m.Card.Icon,
 		Entry:       m.Card.Entry,
 		Prompt:      m.Card.Prompt,

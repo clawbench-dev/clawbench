@@ -58,12 +58,6 @@ type Spec struct {
 	Entry string `json:"entry,omitempty"`
 	// DataSource names the server-side reader for id-only cards.
 	DataSource string `json:"dataSource,omitempty"`
-	// ReadPath is the hosted app's own read endpoint, with {{id}} as the
-	// placeholder. The card host fetches it through the app proxy.
-	ReadPath string `json:"readPath,omitempty"`
-	// Kind is "hosted" or "frontend"; the card host uses it to choose between
-	// the app proxy (request) and the platform invoke path.
-	Kind string `json:"kind,omitempty"`
 	// Icon is the card header icon name; unknown values fall back to the
 	// generic card icon.
 	Icon string `json:"icon,omitempty"`
