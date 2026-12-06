@@ -393,7 +393,8 @@ func TestOnChatBotMessage_SessionCommand_EndedSession(t *testing.T) {
 	origDB := db
 	defer func() { db = origDB }()
 	db = &mockDBWithCallback{
-		upsertFn: func(_, _, _, _ string) error { return nil },
+		upsertFn:  func(_, _, _, _ string) error { return nil },
+		getLastFn: func(string) (string, error) { return "a1b2c3d4-1111-1111-1111-111111111111", nil },
 	}
 
 	origMessenger := sessionMessenger
@@ -426,7 +427,7 @@ func TestOnChatBotMessage_SessionCommand_EndedSession(t *testing.T) {
 		SenderNick:       "TestUser",
 		ConversationId:   "conv1",
 		SessionWebhook:   server.URL,
-		Text:             chatbot.BotCallbackDataTextModel{Content: "@a1b2c3d4 继续修改"},
+		Text:             chatbot.BotCallbackDataTextModel{Content: "继续修改"},
 	}
 
 	_, err := mgr.onChatBotMessage(context.Background(), data)
@@ -491,8 +492,11 @@ func TestOnChatBotMessage_SessionList(t *testing.T) {
 		t.Error("expected reply with session list")
 	}
 	body := string(replyBody)
-	if !strings.Contains(body, "@a1b2c3d4") {
-		t.Error("expected session list to contain @a1b2c3d4")
+	if !strings.Contains(body, "1.") {
+		t.Error("expected the session list to number its rows")
+	}
+	if strings.Contains(body, "@a1b2c3d4") {
+		t.Error("the session list must not show a short id")
 	}
 	if !strings.Contains(body, "Running Session") {
 		t.Error("expected session list to contain 'Running Session'")
@@ -506,7 +510,8 @@ func TestOnChatBotMessage_SessionCommand_SendToNotRunningSession_Fails(t *testin
 	origDB := db
 	defer func() { db = origDB }()
 	db = &mockDBWithCallback{
-		upsertFn: func(_, _, _, _ string) error { return nil },
+		upsertFn:  func(_, _, _, _ string) error { return nil },
+		getLastFn: func(string) (string, error) { return "a1b2c3d4-1111-1111-1111-111111111111", nil },
 	}
 
 	origMessenger := sessionMessenger
@@ -536,7 +541,7 @@ func TestOnChatBotMessage_SessionCommand_SendToNotRunningSession_Fails(t *testin
 		SenderNick:       "TestUser",
 		ConversationId:   "conv1",
 		SessionWebhook:   server.URL,
-		Text:             chatbot.BotCallbackDataTextModel{Content: "@a1b2c3d4 test"},
+		Text:             chatbot.BotCallbackDataTextModel{Content: "test"},
 	}
 
 	_, err := mgr.onChatBotMessage(context.Background(), data)
@@ -730,7 +735,8 @@ func TestOnChatBotMessage_SessionCommand_SendToNotRunningSession_Success(t *test
 	origDB := db
 	defer func() { db = origDB }()
 	db = &mockDBWithCallback{
-		upsertFn: func(_, _, _, _ string) error { return nil },
+		upsertFn:  func(_, _, _, _ string) error { return nil },
+		getLastFn: func(string) (string, error) { return "a1b2c3d4-1111-1111-1111-111111111111", nil },
 	}
 
 	origMessenger := sessionMessenger
@@ -763,7 +769,7 @@ func TestOnChatBotMessage_SessionCommand_SendToNotRunningSession_Success(t *test
 		SenderNick:       "TestUser",
 		ConversationId:   "conv1",
 		SessionWebhook:   server.URL,
-		Text:             chatbot.BotCallbackDataTextModel{Content: "@a1b2c3d4 hello"},
+		Text:             chatbot.BotCallbackDataTextModel{Content: "hello"},
 	}
 
 	_, err := mgr.onChatBotMessage(context.Background(), data)
@@ -946,7 +952,10 @@ func TestOnChatBotMessage_ExplicitTargetOverridesAndUpdatesSticky(t *testing.T) 
 	}))
 	defer server.Close()
 
-	if _, err := mgr.onChatBotMessage(context.Background(), stickyData(server.URL, "@deadbeef hi")); err != nil {
+	if _, err := mgr.onChatBotMessage(context.Background(), stickyData(server.URL, "/ls")); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if _, err := mgr.onChatBotMessage(context.Background(), stickyData(server.URL, "@2 hi")); err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 
@@ -1344,8 +1353,12 @@ func TestOnChatBotMessage_RichTextRoutesExplicitTargetWithImage(t *testing.T) {
 	data := stickyData(server.URL, "")
 	data.Msgtype = "richText"
 	data.Text = chatbot.BotCallbackDataTextModel{Content: ""} // empty for richText
+	if _, err := mgr.onChatBotMessage(context.Background(), stickyData(server.URL, "/ls")); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
 	data.Content = map[string]any{"richText": []any{
-		map[string]any{"text": "@deadbeef 看看这张图"},
+		map[string]any{"text": "@2 看看这张图"},
 		map[string]any{"downloadCode": "code-1", "type": "picture"},
 	}}
 
@@ -1359,7 +1372,7 @@ func TestOnChatBotMessage_RichTextRoutesExplicitTargetWithImage(t *testing.T) {
 			t.Errorf("sent to %q, want the explicitly named session", got.sid)
 		}
 		if got.msg != "看看这张图" {
-			t.Errorf("message = %q, want the text after the @id", got.msg)
+			t.Errorf("message = %q, want the text after the @N", got.msg)
 		}
 		if len(got.files) != 1 {
 			t.Fatalf("files = %d, want the attached image", len(got.files))
@@ -1657,7 +1670,10 @@ func TestOnChatBotMessage_ShowExplicitTarget(t *testing.T) {
 	}
 	mgr, body := pushCommandEnv(t, m)
 
-	if _, err := mgr.onChatBotMessage(context.Background(), pushCommandData(t, "/show b2c3d4e5")); err != nil {
+	if _, err := mgr.onChatBotMessage(context.Background(), pushCommandData(t, "/ls")); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if _, err := mgr.onChatBotMessage(context.Background(), pushCommandData(t, "/show 2")); err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 	if !strings.Contains(string(*body), "other answer") {
@@ -1744,8 +1760,11 @@ func TestOnChatBotMessage_NewCreatesSessionAndMovesSticky(t *testing.T) {
 	if stickySet != "f1e2d3c4-0000-0000-0000-000000000000" {
 		t.Errorf("sticky target = %q, want the new session", stickySet)
 	}
-	if !strings.Contains(string(*body), "@f1e2d3c4") {
-		t.Errorf("expected the new short id in the reply, got %s", *body)
+	if strings.Contains(string(*body), "f1e2d3c4") {
+		t.Errorf("the reply must not show a session id, got %s", *body)
+	}
+	if !strings.Contains(string(*body), "直接发消息") {
+		t.Errorf("expected the reply to tell the user to just type, got %s", *body)
 	}
 	// The reply must name the PROJECT the session landed in, not the session's
 	// own title — otherwise the user cannot tell which project was chosen (and

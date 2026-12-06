@@ -54,18 +54,19 @@ func TestT_InterpolatesTemplateData(t *testing.T) {
 	}
 }
 
-// FormatSessionLabel localizes its prefix and falls back to the short id when
-// the session has no title.
+// FormatSessionLabel falls back to the localized untitled placeholder: the
+// session id is not an addressing form any more, so showing a truncated one
+// would only give the user a second, unroutable name to read.
 func TestFormatSessionLabel_LocalizedPrefix(t *testing.T) {
 	orig := model.Language
 	defer func() { model.Language = orig }()
 
 	model.Language = "en"
-	if got := FormatSessionLabel("a1b2c3d4e5f6", ""); got != "Session a1b2c3d4" {
+	if got := FormatSessionLabel("a1b2c3d4e5f6", ""); got != T("PushNoTitle") {
 		t.Errorf("en label = %q", got)
 	}
 	model.Language = "zh"
-	if got := FormatSessionLabel("a1b2c3d4e5f6", ""); got != "会话 a1b2c3d4" {
+	if got := FormatSessionLabel("a1b2c3d4e5f6", ""); got != T("PushNoTitle") {
 		t.Errorf("zh label = %q", got)
 	}
 	// A titled session is returned verbatim regardless of locale.

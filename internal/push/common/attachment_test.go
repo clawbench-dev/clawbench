@@ -25,19 +25,16 @@ func TestClassifyIncoming(t *testing.T) {
 		wantReason string
 	}{
 		{
-			name: "explicit target wins over sticky",
+			// The retired "@hex" form is no longer an address; it is ordinary
+			// text and reaches the sticky session like anything else.
+			name: "retired hex form goes to sticky",
 			text: "@a1b2c3d4 hello", sticky: "sticky-session",
-			wantKind: RouteToSession, wantShort: "a1b2c3d4", wantMsg: "hello",
+			wantKind: RouteToSession, wantMsg: "@a1b2c3d4 hello",
 		},
 		{
-			name: "explicit target with no sticky still routes",
+			name: "retired hex form with no sticky asks for a target",
 			text: "@a1b2c3d4 hello", sticky: "",
-			wantKind: RouteToSession, wantShort: "a1b2c3d4", wantMsg: "hello",
-		},
-		{
-			name: "explicit target with empty message",
-			text: "@a1b2c3d4", sticky: "",
-			wantKind: RouteToSession, wantShort: "a1b2c3d4", wantMsg: "",
+			wantKind: RouteNoTarget,
 		},
 		{
 			name: "ls command lists sessions",
@@ -101,8 +98,8 @@ func TestClassifyIncoming(t *testing.T) {
 			if got.Kind != tt.wantKind {
 				t.Fatalf("Kind = %v, want %v", got.Kind, tt.wantKind)
 			}
-			if got.ShortID != tt.wantShort {
-				t.Errorf("ShortID = %q, want %q", got.ShortID, tt.wantShort)
+			if got.SessionID != "" {
+				t.Errorf("SessionID = %q, want empty (only @N sets it)", got.SessionID)
 			}
 			if got.Message != tt.wantMsg {
 				t.Errorf("Message = %q, want %q", got.Message, tt.wantMsg)

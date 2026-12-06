@@ -38,12 +38,11 @@ func PushSessionEvent(sessionID, status, sessionTitle, responsePreview, projectP
 	}
 
 	var title, markdown string
-	shortID := common.ShortSessionID(sessionID)
 
 	switch status {
 	case "completed":
 		title = common.T("PushSessionCompleted")
-		replyHint := "\n\n---\n" + common.T("PushReplyHintSend", map[string]any{"ID": shortID})
+		replyHint := "\n\n---\n" + common.T("PushReplyHintSend")
 		markdown = fmt.Sprintf("### %s\n**%s**: %s\n\n**%s**: %s\n\n%s%s",
 			title,
 			common.T("PushLabelSession"), sessionTitle,
@@ -52,7 +51,7 @@ func PushSessionEvent(sessionID, status, sessionTitle, responsePreview, projectP
 			replyHint)
 	case "cancelled":
 		title = common.T("PushSessionCancelled")
-		replyHint := "\n\n---\n" + common.T("PushReplyHintSend", map[string]any{"ID": shortID})
+		replyHint := "\n\n---\n" + common.T("PushReplyHintSend")
 		markdown = fmt.Sprintf("### %s\n**%s**: %s\n\n**%s**: %s\n\n%s%s",
 			title,
 			common.T("PushLabelSession"), sessionTitle,
@@ -61,7 +60,7 @@ func PushSessionEvent(sessionID, status, sessionTitle, responsePreview, projectP
 			replyHint)
 	case "permission_pending":
 		title = common.T("PushActionRequired")
-		replyHint := "\n\n---\n" + common.T("PushReplyHintQueue", map[string]any{"ID": shortID})
+		replyHint := "\n\n---\n" + common.T("PushReplyHintQueue")
 		detail := formatPermissionDetail(toolName, toolInput)
 		markdown = fmt.Sprintf("### %s\n**%s**: %s\n\n**%s**: %s\n\n%s%s",
 			title,

@@ -34,7 +34,7 @@ func (m *Manager) startStream(ctx context.Context) error {
 // onChatBotMessage handles incoming messages from DingTalk users.
 //
 // Every inbound message auto-subscribes the sender. Text is then routed by
-// ClassifyIncoming: an explicit "@{shortID}" targets that session, "/ls" lists
+// HandleIncomingText: an explicit "@N" targets that row, "/ls" lists
 // recent sessions, and anything else goes to the user's sticky session (the
 // one they last addressed). A file/picture message carries no text and always
 // targets the sticky session.
@@ -77,7 +77,7 @@ func (m *Manager) onChatBotMessage(ctx context.Context, data *chatbot.BotCallbac
 	// Parse the inbound message into the text the user composed and the media
 	// it carried, then route on THAT TEXT. A richText message (text + images)
 	// has an empty data.Text.Content, so routing on it would lose both the
-	// "@{shortID}" target and the images.
+	// "@N" target and the images.
 	text, media := parseInbound(data.Msgtype, data)
 
 	// A message we could neither read text from nor download anything from
@@ -143,39 +143,29 @@ func parseInbound(msgType string, data *chatbot.BotCallbackDataModel) (text stri
 // session-list and error replies are cheap (the send itself is fire-and-forget
 // into the queue), so the ack is not delayed meaningfully.
 func (m *Manager) handleIncomingText(ctx context.Context, data *chatbot.BotCallbackDataModel, staffID, text string) {
-	sticky := m.lastSessionID(staffID)
-	route := common.ClassifyIncoming(text, sticky)
-
-	switch route.Kind {
-	case common.RouteListSessions:
-		m.handleSessionList(ctx, data)
-	case common.RouteShowLastReply:
-		m.handleShowLastReply(ctx, data, staffID, route.Arg)
-	case common.RouteStopSession:
-		m.handleStopSession(ctx, data, staffID, route.Arg)
-	case common.RouteNewSession:
-		m.handleNewSession(ctx, data, staffID, route.Arg)
-	case common.RouteHelp:
-		m.handleHelp(ctx, data)
-	case common.RouteNoTarget:
-		m.replyNoTarget(ctx, data)
-	case common.RouteToSession:
-		m.deliverToSession(ctx, data, staffID, route)
-	}
+	common.HandleIncomingText(ctx, m.commandHost(data, staffID), sessionMessenger, text, text)
 }
 
 // handleIncomingWithMedia downloads the message's attachments and sends them,
 // together with any accompanying text, to the resolved target session. Runs in
 // its own goroutine (see onChatBotMessage).
 //
-// The route is resolved from the parsed text first so an "@{shortID}" works for
+// The route is resolved from the parsed text first so an "@N" works for
 // a media message exactly as it does for a text one; the resolved session also
 // supplies ProjectPath, which is where the downloads land.
 func (m *Manager) handleIncomingWithMedia(ctx context.Context, data *chatbot.BotCallbackDataModel, staffID, text string, media []mediaRef) {
 	replier := chatbot.NewChatbotReplier()
 	sticky := m.lastSessionID(staffID)
 
+	pick := common.ResolveAtPick(text, staffID, sessionMessenger)
+	if pick.Kind == common.AtMiss {
+		_ = replier.SimpleReplyText(ctx, data.SessionWebhook, []byte(pick.Notice))
+		return
+	}
 	route := common.ClassifyIncoming(text, sticky)
+	if pick.Kind == common.AtHit {
+		route = pick.Route
+	}
 	// A slash command is not addressed to a session, and Route.Message is empty
 	// for one — falling through would post an empty message carrying the
 	// attachments and silently drop the command word. Refuse instead of guessing
@@ -191,7 +181,7 @@ func (m *Manager) handleIncomingWithMedia(ctx context.Context, data *chatbot.Bot
 		return
 	}
 	if route.Kind == common.RouteNoTarget {
-		m.replyNoTarget(ctx, data)
+		m.commandRunner(data, staffID).NoTarget(ctx)
 		return
 	}
 
@@ -203,7 +193,7 @@ func (m *Manager) handleIncomingWithMedia(ctx context.Context, data *chatbot.Bot
 
 	sessionID, sessionTitle, err := common.ResolveTarget(sessionMessenger, route, sticky)
 	if err != nil {
-		slog.Warn("dingtalk: session command resolve failed", "error", err, "short_id", route.ShortID)
+		slog.Warn("dingtalk: session command resolve failed", "error", err, "session_id", route.SessionID)
 		_ = replier.SimpleReplyText(ctx, data.SessionWebhook, []byte(err.Error()))
 		return
 	}
@@ -351,7 +341,7 @@ func (m *Manager) deliverToSession(ctx context.Context, data *chatbot.BotCallbac
 
 	sessionID, sessionTitle, err := common.ResolveTarget(sessionMessenger, route, sticky)
 	if err != nil {
-		slog.Warn("dingtalk: session command resolve failed", "error", err, "short_id", route.ShortID)
+		slog.Warn("dingtalk: session command resolve failed", "error", err, "session_id", route.SessionID)
 		_ = replier.SimpleReplyText(ctx, data.SessionWebhook, []byte(err.Error()))
 		return
 	}
@@ -408,221 +398,75 @@ func (m *Manager) rememberSession(staffID, sessionID string) {
 	}
 }
 
-// handleShowLastReply resends the target session's last finalized AI reply.
-//
-// The target is the command's argument or the sticky session; when neither
-// exists the user gets the same "/ls" hint as any other untargeted message. A
-// session with no finished reply gets an explicit hint rather than an empty
-// message.
-func (m *Manager) handleShowLastReply(ctx context.Context, data *chatbot.BotCallbackDataModel, staffID, arg string) {
-	replier := chatbot.NewChatbotReplier()
-	if sessionMessenger == nil {
-		_ = replier.SimpleReplyText(ctx, data.SessionWebhook, []byte(common.T("PushSessionServiceUnavailable")))
-		return
-	}
-
-	sessionID, title, err := common.ResolveCommandTarget(sessionMessenger, arg, m.lastSessionID(staffID))
-	if err != nil {
-		slog.Warn("dingtalk: show target resolve failed", "error", err, "arg", arg)
-		_ = replier.SimpleReplyText(ctx, data.SessionWebhook, []byte(err.Error()))
-		return
-	}
-
-	label := common.FormatSessionLabel(sessionID, title)
-	// Sample the running state BEFORE the read so the note and the text describe
-	// the same moment: a turn that finishes in between would otherwise be
-	// labeled "still running" while the text already includes it.
-	running := sessionMessenger.IsSessionRunning(sessionID)
-	text, ok, err := sessionMessenger.LastAssistantReply(sessionID)
-	if err != nil {
-		slog.Warn("dingtalk: read last reply failed", "error", err, "session_id", sessionID)
-		_ = replier.SimpleReplyText(ctx, data.SessionWebhook, []byte(common.T("PushSessionUnavailable")))
-		return
-	}
-
-	body := "### " + common.T("PushShowTitle") + "\n" +
-		common.T("PushShowSessionLabel", map[string]any{common.TemplateLabel: label}) + "\n\n"
-	if ok && running {
-		// The streaming row is deliberately excluded, so the text below belongs
-		// to the PREVIOUS turn. Without this note the user reads it as the answer
-		// to the question they just asked.
-		body += common.T("PushShowRunning") + "\n\n"
-	}
-	if !ok {
-		body += common.T("PushShowEmpty")
-	} else {
-		body += truncateForDingTalk(text)
-	}
-	_ = replier.SimpleReplyMarkdown(ctx, data.SessionWebhook,
-		[]byte(common.T("PushShowTitle")), []byte(body))
+// commandRunner wires this channel's send/target/format behavior into the
+// shared command logic (see internal/push/common/command_runner.go).
+func (m *Manager) commandHost(data *chatbot.BotCallbackDataModel, staffID string) dingtalkCommandHost {
+	return dingtalkCommandHost{m: m, data: data, staffID: staffID}
 }
 
-// handleStopSession stops the target session and drops its queue.
-//
-// The reply distinguishes "was running" from "already idle": a silent success
-// on an idle session looks identical to a failed cancel, and the cleared count
-// is the only evidence the queue was touched.
-func (m *Manager) handleStopSession(ctx context.Context, data *chatbot.BotCallbackDataModel, staffID, arg string) {
-	replier := chatbot.NewChatbotReplier()
-	if sessionMessenger == nil {
-		_ = replier.SimpleReplyText(ctx, data.SessionWebhook, []byte(common.T("PushSessionServiceUnavailable")))
-		return
-	}
-
-	sessionID, title, err := common.ResolveCommandTarget(sessionMessenger, arg, m.lastSessionID(staffID))
-	if err != nil {
-		slog.Warn("dingtalk: stop target resolve failed", "error", err, "arg", arg)
-		_ = replier.SimpleReplyText(ctx, data.SessionWebhook, []byte(err.Error()))
-		return
-	}
-
-	wasRunning, cleared, err := sessionMessenger.StopAndClearSession(sessionID)
-	if err != nil {
-		slog.Warn("dingtalk: stop session failed", "error", err, "session_id", sessionID)
-		_ = replier.SimpleReplyText(ctx, data.SessionWebhook, []byte(err.Error()))
-		return
-	}
-
-	key := "PushStoppedIdle"
-	if wasRunning {
-		key = "PushStoppedRunning"
-	}
-	body := "### " + common.T("PushStoppedTitle") + "\n" +
-		common.T(key, map[string]any{
-			common.TemplateLabel: common.FormatSessionLabel(sessionID, title),
-			common.TemplateCount: cleared,
-		})
-	_ = replier.SimpleReplyMarkdown(ctx, data.SessionWebhook,
-		[]byte(common.T("PushStoppedTitle")), []byte(body))
+func (m *Manager) commandRunner(data *chatbot.BotCallbackDataModel, staffID string) *common.Runner {
+	return common.NewRunner(m.commandHost(data, staffID), sessionMessenger)
 }
 
-// handleNewSession renders the project list for a bare "/new", or creates an
-// empty session in the selected project and makes it the sticky target.
-func (m *Manager) handleNewSession(ctx context.Context, data *chatbot.BotCallbackDataModel, staffID, arg string) {
-	replier := chatbot.NewChatbotReplier()
-	if sessionMessenger == nil {
-		_ = replier.SimpleReplyText(ctx, data.SessionWebhook, []byte(common.T("PushSessionServiceUnavailable")))
-		return
-	}
-
-	projects, err := sessionMessenger.ListProjects()
-	if err != nil {
-		slog.Warn("dingtalk: list projects failed", "error", err)
-		_ = replier.SimpleReplyText(ctx, data.SessionWebhook, []byte(common.T("PushNewListFailed")))
-		return
-	}
-
-	if strings.TrimSpace(arg) == "" {
-		_ = replier.SimpleReplyMarkdown(ctx, data.SessionWebhook,
-			[]byte(common.T("PushNewTitle")), []byte(common.RenderProjectList(projects, dingtalkPreviewMaxRunes)))
-		return
-	}
-
-	path, ref, err := common.SelectProject(projects, arg)
-	if err != nil {
-		slog.Warn("dingtalk: project selector failed", "error", err, "arg", arg)
-		_ = replier.SimpleReplyText(ctx, data.SessionWebhook, []byte(err.Error()))
-		return
-	}
-
-	sessionID, _, err := sessionMessenger.CreateSessionInProject(path)
-	if err != nil {
-		slog.Warn("dingtalk: create session failed", "error", err, "path", path)
-		_ = replier.SimpleReplyText(ctx, data.SessionWebhook, []byte(err.Error()))
-		return
-	}
-	// Only a successful create moves the sticky target, mirroring deliverToSession.
-	m.rememberSession(staffID, sessionID)
-
-	body := "### " + common.T("PushNewTitle") + "\n" +
-		common.T("PushNewCreated", map[string]any{
-			common.TemplateProject: path,
-			common.TemplateID:      common.ShortSessionID(sessionID),
-		})
-	if !ref.Exists {
-		body += "\n\n" + common.T("PushNewProjectMissingDir")
-	}
-	_ = replier.SimpleReplyMarkdown(ctx, data.SessionWebhook,
-		[]byte(common.T("PushNewTitle")), []byte(body))
+// dingtalkCommandHost is the only channel-specific part of the commands: how a
+// reply is sent and how the sticky session is read and written.
+type dingtalkCommandHost struct {
+	m       *Manager
+	data    *chatbot.BotCallbackDataModel
+	staffID string
 }
 
-// handleHelp replies with the command reference. The body comes from the shared
-// i18n string (see common.HelpText) so all three channels list the same
-// commands.
-func (m *Manager) handleHelp(ctx context.Context, data *chatbot.BotCallbackDataModel) {
+func (h dingtalkCommandHost) Send(ctx context.Context, title, body string) error {
 	replier := chatbot.NewChatbotReplier()
-	body := "### " + common.T("PushHelpTitle") + "\n\n" + common.HelpText()
-	_ = replier.SimpleReplyMarkdown(ctx, data.SessionWebhook,
-		[]byte(common.T("PushHelpTitle")), []byte(body))
+	return replier.SimpleReplyMarkdown(ctx, h.data.SessionWebhook, []byte(title), []byte(body))
 }
 
-// replyNoTarget tells the user how to pick a session. It is the fallback when
-// no sticky target exists yet (a first-time sender, or a message after the
-// previous session was archived/deleted).
-func (m *Manager) replyNoTarget(ctx context.Context, data *chatbot.BotCallbackDataModel) {
+func (h dingtalkCommandHost) SendText(ctx context.Context, body string) error {
 	replier := chatbot.NewChatbotReplier()
-	_ = replier.SimpleReplyText(ctx, data.SessionWebhook, []byte(common.T("PushNoSessionSelected")))
+	return replier.SimpleReplyText(ctx, h.data.SessionWebhook, []byte(body))
 }
 
-// handleSessionList lists recent sessions so the user can pick one to send a message to.
-func (m *Manager) handleSessionList(ctx context.Context, data *chatbot.BotCallbackDataModel) {
-	replier := chatbot.NewChatbotReplier()
+func (h dingtalkCommandHost) Target() string { return h.m.lastSessionID(h.staffID) }
 
-	if sessionMessenger == nil {
-		_ = replier.SimpleReplyText(ctx, data.SessionWebhook, []byte(common.T("PushSubscribedNoAvailableDingtalk")))
-		return
-	}
-
-	sessions, err := sessionMessenger.ListRecentSessions(10)
-	if err != nil {
-		slog.Warn("dingtalk: list sessions failed", "error", err)
-		_ = replier.SimpleReplyText(ctx, data.SessionWebhook, []byte(common.T("PushSubscribedListFailedDingtalk")))
-		return
-	}
-
-	if len(sessions) == 0 {
-		_ = replier.SimpleReplyText(ctx, data.SessionWebhook, []byte(common.T("PushSubscribedNoSessionsDingtalk")))
-		return
-	}
-
-	var sb strings.Builder
-	sb.WriteString("### " + common.T("PushSessionListTitle") + "\n" + common.T("PushSessionListIntro") + "\n\n")
-
-	// Group sessions by project path
-	type group struct {
-		project string
-		items   []common.SessionInfo
-	}
-	var groups []group
-	groupIdx := map[string]int{}
-	for _, s := range sessions {
-		project := s.ProjectPath
-		if project == "" {
-			project = common.T("PushNoProject")
-		}
-		if idx, ok := groupIdx[project]; ok {
-			groups[idx].items = append(groups[idx].items, s)
-		} else {
-			groupIdx[project] = len(groups)
-			groups = append(groups, group{project: project, items: []common.SessionInfo{s}})
-		}
-	}
-
-	for _, g := range groups {
-		fmt.Fprintf(&sb, "**%s**\n", g.project)
-		for _, s := range g.items {
-			id := common.ShortSessionID(s.ID)
-			title := s.Title
-			if title == "" {
-				title = common.T("PushNoTitle")
-			}
-			running := ""
-			if sessionMessenger.IsSessionRunning(s.ID) {
-				running = " 🟢"
-			}
-			fmt.Fprintf(&sb, "- **@%s** %s%s\n", id, title, running)
-		}
-		sb.WriteString("\n")
-	}
-	_ = replier.SimpleReplyMarkdown(ctx, data.SessionWebhook, []byte(common.T("PushSessionListTitle")), []byte(sb.String()))
+func (h dingtalkCommandHost) Remember(sessionID string) {
+	h.m.rememberSession(h.staffID, sessionID)
 }
+
+func (h dingtalkCommandHost) FormatReply(text string) string { return truncateForDingTalk(text) }
+
+func (h dingtalkCommandHost) FormatText(text string, _ ...string) string { return text }
+
+// dingtalkCommandStyle keeps DingTalk's existing rendering: Markdown, with the
+// title as a "### " heading inside the body.
+var dingtalkCommandStyle = common.CommandStyle{
+	TitleInBody:         true,
+	HelpTitleInBody:     true,
+	ListTitleInBody:     true,
+	HeadingPrefix:       "### ",
+	BoldProject:         true,
+	BoldTitle:           true,
+	RunningMark:         " 🟢",
+	IntroKey:            "PushSessionListIntro",
+	NoAvailableKey:      "PushSubscribedNoAvailableDingtalk",
+	ListFailedKey:       "PushSubscribedListFailedDingtalk",
+	NoSessionsKey:       "PushSubscribedNoSessionsDingtalk",
+	MaxProjectListRunes: dingtalkPreviewMaxRunes,
+}
+
+func (h dingtalkCommandHost) ScopeKey() string { return h.staffID }
+
+func (h dingtalkCommandHost) ReplyText(ctx context.Context, body string) error {
+	return h.SendText(ctx, body)
+}
+
+func (h dingtalkCommandHost) Deliver(ctx context.Context, route common.Route) {
+	h.m.deliverToSession(ctx, h.data, h.staffID, route)
+}
+
+func (h dingtalkCommandHost) NoTarget(ctx context.Context) {
+	h.m.commandRunner(h.data, h.staffID).NoTarget(ctx)
+}
+
+func (h dingtalkCommandHost) Style() common.CommandStyle { return dingtalkCommandStyle }
+
+func (h dingtalkCommandHost) Channel() string { return "dingtalk" }

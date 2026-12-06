@@ -135,6 +135,67 @@ func (dingtalkDBAdapter) SetLastSessionID(userID, sessionID string) error {
 
 // dingtalkSessionMessenger bridges the dingtalk package's SessionMessenger interface
 // to service package functions, avoiding import cycles (service → dingtalk → service).
+// pushModelOptions returns the models a session's agent offers for the IM
+// "/model" command. What the running agent reported wins; the stored agent
+// record is the fallback, because a session that never started has no live
+// capability entry yet.
+func pushModelOptions(sessionID string) ([]common.ModelOption, string, error) {
+	info, err := service.GetSessionInfoForPush(sessionID)
+	if err != nil {
+		return nil, "", err
+	}
+	var models []model.AgentModel
+	if live := ai.GetAgentCapabilityRegistry().Get(info.AgentID); live != nil {
+		models = live.AvailableModels
+	}
+	if len(models) == 0 {
+		if a := agentForPush(info.AgentID); a != nil {
+			models = a.Models
+		}
+	}
+	out := make([]common.ModelOption, 0, len(models))
+	for _, m := range models {
+		label := m.Name
+		if label == "" {
+			label = m.ID
+		}
+		out = append(out, common.ModelOption{ID: m.ID, Label: label})
+	}
+	return out, service.GetSessionModel(sessionID), nil
+}
+
+// setPushModel applies a model the same way the web picker does: push it to
+// the live agent first so a hard rejection reaches the user, then persist the
+// choice so the next prompt re-applies it. A busy or unstarted agent defers,
+// which is still the outcome the user asked for.
+func setPushModel(sessionID, modelID string) error {
+	if conn := ai.GetACPConnManager().GetConn(sessionID); conn != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 35*time.Second)
+		defer cancel()
+		if err := conn.ApplyModel(ctx, modelID); err != nil && !ai.IsModelSwitchRetryable(err) {
+			return err
+		}
+	}
+	return service.UpdateSessionModel(sessionID, modelID)
+}
+
+// agentForPush resolves one agent record for the push bridges. nil when unknown.
+func agentForPush(agentID string) *model.Agent {
+	if agentID == "" {
+		return nil
+	}
+	agents, err := service.LoadAgentsFromDB()
+	if err != nil {
+		return nil
+	}
+	for _, a := range agents {
+		if a.ID == agentID {
+			return a
+		}
+	}
+	return nil
+}
+
 type dingtalkSessionMessenger struct{}
 
 func (dingtalkSessionMessenger) FindSessionsByPrefix(prefix string, runningOnly bool) ([]common.SessionInfo, error) {
@@ -218,6 +279,14 @@ func (dingtalkSessionMessenger) ListProjects() ([]common.ProjectRef, error) {
 
 func (dingtalkSessionMessenger) CreateSessionInProject(projectPath string) (string, string, error) {
 	return service.CreatePushSession(projectPath)
+}
+
+func (m dingtalkSessionMessenger) ListSessionModels(sessionID string) ([]common.ModelOption, string, error) {
+	return pushModelOptions(sessionID)
+}
+
+func (m dingtalkSessionMessenger) SetSessionModel(sessionID, modelID string) error {
+	return setPushModel(sessionID, modelID)
 }
 
 // feishuDBAdapter bridges the feishu package's DB interface to service package
@@ -346,6 +415,14 @@ func (feishuSessionMessenger) ListProjects() ([]common.ProjectRef, error) {
 
 func (feishuSessionMessenger) CreateSessionInProject(projectPath string) (string, string, error) {
 	return service.CreatePushSession(projectPath)
+}
+
+func (m feishuSessionMessenger) ListSessionModels(sessionID string) ([]common.ModelOption, string, error) {
+	return pushModelOptions(sessionID)
+}
+
+func (m feishuSessionMessenger) SetSessionModel(sessionID, modelID string) error {
+	return setPushModel(sessionID, modelID)
 }
 
 // listProjectsForPush adapts the service-level project list to the push
@@ -502,6 +579,14 @@ func (wechatSessionMessenger) CreateSessionInProject(projectPath string) (string
 	return service.CreatePushSession(projectPath)
 }
 
+func (m wechatSessionMessenger) ListSessionModels(sessionID string) ([]common.ModelOption, string, error) {
+	return pushModelOptions(sessionID)
+}
+
+func (m wechatSessionMessenger) SetSessionModel(sessionID, modelID string) error {
+	return setPushModel(sessionID, modelID)
+}
+
 // wechatLoginAdapter adapts wechat.LoginService to the handler's view types,
 // keeping internal/handler free of any internal/push import.
 type wechatLoginAdapter struct {
@@ -534,6 +619,40 @@ func toWeChatLoginView(s wechat.LoginSnapshot) handler.WeChatLoginView {
 		Message:    s.Message,
 		Error:      s.Error,
 		ExpiresAt:  s.ExpiresAt.UnixMilli(),
+	}
+}
+
+// dingTalkSetupAdapter bridges the DingTalk QR registration engine (push
+// package) to the handler-local view type. The handler package cannot import
+// internal/push/* without an import cycle, so the conversion lives here.
+type dingTalkSetupAdapter struct {
+	setup *dingtalk.Setup
+}
+
+func (a dingTalkSetupAdapter) Start(ctx context.Context) handler.DingTalkLoginView {
+	return toDingTalkLoginView(a.setup.Begin(ctx))
+}
+
+func (a dingTalkSetupAdapter) Poll(id string) (handler.DingTalkLoginView, bool) {
+	v, ok := a.setup.Poll(id)
+	if !ok {
+		return handler.DingTalkLoginView{}, false
+	}
+	return toDingTalkLoginView(v), true
+}
+
+func (a dingTalkSetupAdapter) Cancel(id string) { a.setup.Cancel(id) }
+
+func toDingTalkLoginView(s dingtalk.SetupView) handler.DingTalkLoginView {
+	return handler.DingTalkLoginView{
+		LoginID:        s.LoginID,
+		State:          s.State,
+		QRURL:          s.QRURL,
+		Stage:          s.Stage,
+		Message:        s.Message,
+		Error:          s.Error,
+		ExpiresAt:      s.ExpiresAt,
+		PollIntervalMs: s.PollIntervalMs,
 	}
 }
 
@@ -1601,6 +1720,26 @@ func main() { //nolint:gocognit,gocyclo // complex startup orchestration
 			mgr.Stop()
 		}
 	}()
+
+	// DingTalk scan-to-connect (device-code registration, the same protocol the
+	// DingTalk desktop connector uses). Registered unconditionally so a user can
+	// connect a bot from settings at any time; a successful scan writes the
+	// credentials into the single-bot DingTalk config, and the normal hot-reload
+	// path applies them.
+	dingTalkSetup := dingtalk.NewSetup(func(appKey, appSecret string, agentID int64) error {
+		if err := handler.PersistDingTalkLogin(handler.DingTalkCredentials{
+			AppKey:    appKey,
+			AppSecret: appSecret,
+			AgentID:   agentID,
+		}); err != nil {
+			return err
+		}
+		// TriggerReconfigure takes configMutex itself, so it must run only after
+		// PersistDingTalkLogin has released the lock.
+		handler.TriggerReconfigure()
+		return nil
+	})
+	handler.SetDingTalkLoginService(dingTalkSetupAdapter{setup: dingTalkSetup})
 
 	// Initialize Feishu push notifications (enterprise internal bot via WebSocket).
 	// Feishu is disabled by default; requires app_id + app_secret configuration.
