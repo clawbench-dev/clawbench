@@ -15,6 +15,7 @@ import (
 
 	"clawbench/internal/ai"
 	"clawbench/internal/model"
+	"clawbench/internal/voiceprint"
 
 	_ "modernc.org/sqlite" // register SQLite driver
 )
@@ -1154,6 +1155,10 @@ func InitDB(runFromServer ...bool) error { //nolint:gocognit,gocyclo // multi-ta
 		// existing row: those links were created under "never expire" and must
 		// not be retroactively killed.
 		"share_expires_at": "ALTER TABLE live_notes ADD COLUMN share_expires_at DATETIME",
+		// Per-meeting switch for splitting a channel that carries several
+		// people. Existing meetings default to off: their transcripts already
+		// carry the participant label and re-running diarization is a choice.
+		"diarize_enabled": "ALTER TABLE live_notes ADD COLUMN diarize_enabled INTEGER NOT NULL DEFAULT 0",
 	} {
 		var present int
 		_ = store.ReadDB().QueryRow(
@@ -1263,6 +1268,12 @@ func InitDB(runFromServer ...bool) error { //nolint:gocognit,gocyclo // multi-ta
 	}
 	// Notification-center log. Defined in notifications.go as a constant so
 	// tests share one source of truth for the schema.
+	if err := voiceprint.EnsureSchema(); err != nil {
+		return fmt.Errorf("failed to create voiceprint tables: %w", err)
+	}
+	if _, err := store.WriteExec(LiveNoteDiarizationDDL); err != nil {
+		return fmt.Errorf("failed to create live_notes_diarization table: %w", err)
+	}
 	if _, err := store.WriteExec(NotificationsDDL); err != nil {
 		return fmt.Errorf("failed to create notifications table: %w", err)
 	}

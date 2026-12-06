@@ -61,6 +61,11 @@ const (
 	notesStreamMaxAudioBytes = 64 << 20
 )
 
+// pendingDiarize carries the create-time "区分说话人" choice from the audio
+// stream to the segment upload that creates the meeting row. Deleted on first
+// use.
+var pendingDiarize sync.Map
+
 // notesStreamSampleRate is the PCM rate the client is told to send and the
 // rate the buffered path labels its WAV with.
 const notesStreamSampleRate = 16000
@@ -140,6 +145,10 @@ func LiveNotesStreamWS(w http.ResponseWriter, r *http.Request) {
 		channel:   channel,
 		speaker:   truncateRunes(strings.TrimSpace(r.URL.Query().Get("speaker")), liveNoteSpeakerMaxRunes),
 	}
+	// The meeting row is created before this socket attaches and already carries
+	// the "区分说话人" choice, so nothing is seeded here. A `diarize=1` query
+	// parameter is ignored on purpose.
+	defer pendingDiarize.Delete(token)
 	if s, isStreaming := provider.(stt.StreamingSTTProvider); isStreaming {
 		relay.streaming = s
 	}

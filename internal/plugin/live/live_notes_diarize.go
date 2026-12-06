@@ -1,0 +1,509 @@
+// Offline speaker diarization for a finished meeting.
+//
+// A meeting records one file per participant, so the speaker is normally the
+// channel itself. When one microphone carries several people (a room mic, a
+// phone passed around), the owner can turn the per-meeting switch on; after the
+// meeting ends we split each channel and rewrite the transcript labels.
+//
+// The model works on a whole recording, so this can only run after the fact.
+package live
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"math"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"clawbench/internal/httpx"
+	"clawbench/internal/service"
+	"clawbench/internal/sharecore"
+	"clawbench/internal/voiceprint"
+)
+
+// Diarize job state, per meeting. In memory only: a restart loses the progress
+// line, and the stored per-channel result is what a re-run reuses.
+type diarizeState struct {
+	Running bool   `json:"running"`
+	Phase   string `json:"phase"`
+	Done    int    `json:"done"`
+	Total   int    `json:"total"`
+	Error   string `json:"error,omitempty"`
+}
+
+var diarizeJobs = struct {
+	sync.Mutex
+	m map[string]*diarizeState
+}{m: map[string]*diarizeState{}}
+
+func diarizeJob(token string) diarizeState {
+	diarizeJobs.Lock()
+	defer diarizeJobs.Unlock()
+	if st, ok := diarizeJobs.m[token]; ok {
+		return *st
+	}
+	return diarizeState{}
+}
+
+func setDiarizeJob(token string, fn func(*diarizeState)) {
+	diarizeJobs.Lock()
+	defer diarizeJobs.Unlock()
+	st, ok := diarizeJobs.m[token]
+	if !ok {
+		st = &diarizeState{}
+		diarizeJobs.m[token] = st
+	}
+	fn(st)
+}
+
+// ServeLiveNotesDiarize reads or flips the per-meeting switch.
+//
+//	GET   /api/live-share/notes/sessions/diarize?token=...
+//	PATCH /api/live-share/notes/sessions/diarize?token=... {"enabled":true}
+func ServeLiveNotesDiarize(w http.ResponseWriter, r *http.Request) {
+	projectPath, projectID, ok := liveNotesProject(w, r)
+	if !ok {
+		return
+	}
+	token := r.URL.Query().Get("token")
+	if !liveNoteOwned(token, projectPath, projectID) {
+		return
+	}
+	switch r.Method {
+	case http.MethodGet:
+		enabled, err := service.MeetingDiarizeEnabled(token)
+		if err != nil {
+			httpx.WriteLocalizedErrorf(w, r, http.StatusInternalServerError, "InternalError")
+			return
+		}
+		httpx.WriteJSON(w, http.StatusOK, map[string]any{
+			"enabled": enabled,
+			"job":     diarizeJob(token),
+			"ready":   voiceprint.CurrentStatus().DiarizeReady(),
+		})
+	case http.MethodPatch:
+		var body struct {
+			Enabled bool `json:"enabled"`
+		}
+		if !httpx.DecodeJSON(w, r, &body) {
+			return
+		}
+		if body.Enabled && !voiceprint.CurrentStatus().DiarizeReady() {
+			httpx.WriteLocalizedErrorf(w, r, http.StatusServiceUnavailable, "VoiceprintModelMissing")
+			return
+		}
+		if err := service.SetMeetingDiarizeEnabled(projectID, token, body.Enabled); err != nil {
+			if errors.Is(err, service.ErrMeetingNotFound) {
+				http.NotFound(w, r)
+				return
+			}
+			httpx.WriteLocalizedErrorf(w, r, http.StatusInternalServerError, "InternalError")
+			return
+		}
+		httpx.WriteJSON(w, http.StatusOK, map[string]any{"enabled": body.Enabled})
+	default:
+		httpx.WriteLocalizedErrorf(w, r, http.StatusMethodNotAllowed, "MethodNotAllowed")
+	}
+}
+
+// ServeLiveNotesDiarizeRun starts a split by hand (retry, or after turning the
+// switch on for a meeting that already ended).
+func ServeLiveNotesDiarizeRun(w http.ResponseWriter, r *http.Request) {
+	if !httpx.RequireMethod(w, r, http.MethodPost) {
+		return
+	}
+	projectPath, projectID, ok := liveNotesProject(w, r)
+	if !ok {
+		return
+	}
+	token := r.URL.Query().Get("token")
+	if !liveNoteOwned(token, projectPath, projectID) {
+		return
+	}
+	if !voiceprint.CurrentStatus().DiarizeReady() {
+		httpx.WriteLocalizedErrorf(w, r, http.StatusServiceUnavailable, "VoiceprintModelMissing")
+		return
+	}
+	if diarizeJob(token).Running {
+		httpx.WriteJSON(w, http.StatusAccepted, map[string]any{"ok": true})
+		return
+	}
+	startDiarize(token)
+	httpx.WriteJSON(w, http.StatusAccepted, map[string]any{"ok": true})
+}
+
+// maybeDiarizeAfterEnd starts the job when the meeting asked for it.
+func maybeDiarizeAfterEnd(token string) {
+	enabled, err := service.MeetingDiarizeEnabled(token)
+	if err != nil || !enabled {
+		return
+	}
+	if !voiceprint.CurrentStatus().DiarizeReady() {
+		slog.Warn("live notes: diarization requested but the model is missing", "token", token)
+		return
+	}
+	// The last chunks of the meeting may still be in the transcription queue
+	// when the record closes. Give that pipeline a moment to land its segments,
+	// otherwise the tail of the meeting keeps the old labels.
+	go func() {
+		time.Sleep(20 * time.Second)
+		startDiarize(token)
+	}()
+}
+
+func startDiarize(token string) {
+	setDiarizeJob(token, func(st *diarizeState) {
+		if st.Running {
+			return
+		}
+		*st = diarizeState{Running: true, Phase: "prepare"}
+	})
+	go func() {
+		err := runDiarize(token)
+		setDiarizeJob(token, func(st *diarizeState) {
+			st.Running = false
+			if err != nil {
+				st.Phase = "error"
+				st.Error = err.Error()
+				slog.Error("live notes: diarization failed", "token", token, "err", err)
+				return
+			}
+			st.Phase = "done"
+			st.Error = ""
+		})
+	}()
+}
+
+func runDiarize(token string) error {
+	_, dirPath, ok, err := service.MeetingDiarizeTarget(token)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return errors.New("meeting has no folder")
+	}
+	channels, err := service.LiveNoteAudioFiles(dirPath)
+	if err != nil {
+		return err
+	}
+	if len(channels) == 0 {
+		return errors.New("meeting audio has not been merged yet")
+	}
+	setDiarizeJob(token, func(st *diarizeState) { st.Total = len(channels) })
+
+	for i, ch := range channels {
+		setDiarizeJob(token, func(st *diarizeState) {
+			st.Phase = "channel"
+			st.Done = i
+		})
+		if err := diarizeChannel(token, dirPath, ch); err != nil {
+			// One bad channel must not discard the others.
+			slog.Warn("live notes: channel diarization failed", "token", token, "channel", ch.Channel, "err", err)
+		}
+	}
+	setDiarizeJob(token, func(st *diarizeState) { st.Done = len(channels) })
+	return nil
+}
+
+func diarizeChannel(token, dirPath string, ch service.LiveNoteChannelFile) error {
+	// The merged file starts at the channel's first segment, not at the meeting
+	// start; spans are only comparable to transcript lines once that is known.
+	ch.BaseAt = service.LiveNoteChannelBaseAt(token, ch.Channel)
+	src := filepath.Join(dirPath, "audio", ch.File)
+	if _, err := os.Stat(src); err != nil {
+		return err
+	}
+	wav, cleanup, err := convertToWav(src)
+	if err != nil {
+		return err
+	}
+	defer cleanup()
+
+	pcm, err := readWavPCM(wav)
+	if err != nil {
+		return err
+	}
+	multi, err := likelyMultipleSpeakers(pcm)
+	if err != nil {
+		return err
+	}
+	if !multi {
+		slog.Info("live notes: channel looks like one speaker, skipped", "token", token, "channel", ch.Channel)
+		return nil
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
+	defer cancel()
+	res, err := voiceprint.Diarize(ctx, wav, -1, 0.5)
+	if err != nil {
+		return err
+	}
+	if len(res.Segments) == 0 {
+		return nil
+	}
+	// Re-runs derive names from the pre-split label, never from the previous
+	// run's output: otherwise "张三 2" becomes "张三 2 2".
+	base := ""
+	if _, oldBase, ok, loadErr := service.LoadLiveNoteDiarization(token, ch.Channel); loadErr == nil && ok {
+		base = oldBase
+	}
+	if base == "" {
+		base, _ = service.LiveNoteChannelSpeaker(token, ch.Channel)
+	}
+	if saveErr := service.SaveLiveNoteDiarization(token, ch.Channel, base, res); saveErr != nil {
+		return saveErr
+	}
+	// Same PCM the precheck used: reading the file again can only disagree
+	// with the bytes the segments were measured against. One analysis feeds
+	// both decisions: who is the user, and which clusters are the same person
+	// split apart. Neither changes the stored diarization result.
+	names, groups := analyzeClusters(pcm, 16000, res)
+	_, err = service.RelabelLiveNoteChannel(token, ch.Channel, base, ch.BaseAt, res, names, groups)
+	return err
+}
+
+// Seams for the cluster match, so the decision can be tested without the
+// helper binary.
+var (
+	clusterSamples = voiceprint.SelfSamples
+	clusterEmbed   = voiceprint.EmbedPCM
+)
+
+// voiceprintClusterNames labels the cluster that sounds like the enrolled user.
+//
+// Diarization only answers "how many voices, and who spoke when". The enrolled
+// sample answers "which one is me", which is what turns a numbered cluster into
+// a readable name. Everyone else keeps the numbered label: this never drops a
+// line.
+func voiceprintClusterNames(pcm []byte, rate int, res voiceprint.DiarizeResult) map[int]string { //nolint:unparam // kept as a seam so tests can vary the sample rate
+	names, _ := analyzeClusters(pcm, rate, res)
+	return names
+}
+
+// clusterMergeThreshold is how similar two clusters' voices must be before they
+// share a name. Chosen from real meeting data: same-person splits sit around
+// 0.7-0.8, different people rarely pass 0.7. It only merges the label.
+const clusterMergeThreshold = 0.7
+
+// analyzeClusters returns the name for the enrolled voice and the cluster
+// groups that should share a label.
+//
+// The group map is deliberately conservative: the cluster named after the
+// enrolled user (service.LiveNotesSelfSpeaker, localized) is never merged with
+// anything, so a wrong merge can only hide a suffix, never put someone else's
+// words under the user's name.
+func analyzeClusters(pcm []byte, rate int, res voiceprint.DiarizeResult) (map[int]string, map[int]int) { //nolint:gocognit,gocyclo // one pass with several independent guards; splitting it would hide the shared state
+	if rate <= 0 {
+		return nil, nil
+	}
+	bytesPerSecond := rate * 2
+	centroids := map[int][]float32{}
+	for _, seg := range res.Segments {
+		if _, ok := centroids[seg.Speaker]; ok {
+			continue
+		}
+		clip := clusterClip(pcm, bytesPerSecond, res, seg.Speaker, 10*bytesPerSecond)
+		if len(clip) < bytesPerSecond*2 {
+			continue
+		}
+		vector, err := clusterEmbed(clip, rate)
+		if err != nil {
+			continue
+		}
+		centroids[seg.Speaker] = vector
+	}
+	if len(centroids) == 0 {
+		return nil, nil
+	}
+
+	// Cluster ids in a fixed order, used by both the naming pass below and the
+	// union-find after it. Sorted, not map order: the union keeps the FIRST
+	// cluster of a merged pair as the shared label, so map order made the label —
+	// and the transcript rows that store it — differ between two runs over the
+	// same audio.
+	ids := make([]int, 0, len(centroids))
+	for cluster := range centroids {
+		ids = append(ids, cluster)
+	}
+	sort.Ints(ids)
+
+	names := map[int]string{}
+	protected := -1
+	if samples, err := clusterSamples(); err == nil && len(samples) > 0 {
+		best, bestScore := -1, 0.0
+		// Iterating ids rather than centroids settles a score tie the same way:
+		// the strict > keeps the first cluster seen, so map order let the named
+		// speaker (and every line relabelled from it) change between two runs
+		// over identical audio. Sorted ids mean the smallest id wins, always.
+		for _, cluster := range ids {
+			if score := voiceprint.Score(centroids[cluster], samples); score > bestScore {
+				best, bestScore = cluster, score
+			}
+		}
+		if best >= 0 && bestScore >= voiceprint.Threshold(voiceprint.Sensitivity()) {
+			names[best] = service.LiveNotesSelfSpeaker()
+			protected = best
+		}
+	}
+
+	// Union-find over the clusters that got a centroid.
+	parent := map[int]int{}
+	for cluster := range centroids {
+		parent[cluster] = cluster
+	}
+	var find func(int) int
+	find = func(x int) int {
+		if parent[x] != x {
+			parent[x] = find(parent[x])
+		}
+		return parent[x]
+	}
+	for i := range ids {
+		for j := i + 1; j < len(ids); j++ {
+			a, b := ids[i], ids[j]
+			if a == protected || b == protected {
+				continue
+			}
+			if cosine(centroids[a], centroids[b]) >= clusterMergeThreshold {
+				ra, rb := find(a), find(b)
+				if ra != rb {
+					parent[rb] = ra
+				}
+			}
+		}
+	}
+	groups := map[int]int{}
+	for cluster := range centroids {
+		groups[cluster] = find(cluster)
+	}
+	return names, groups
+}
+
+func cosine(a, b []float32) float64 {
+	var dot, na, nb float64
+	for i := range a {
+		dot += float64(a[i]) * float64(b[i])
+		na += float64(a[i]) * float64(a[i])
+		nb += float64(b[i]) * float64(b[i])
+	}
+	if na == 0 || nb == 0 {
+		return 0
+	}
+	return dot / math.Sqrt(na*nb)
+}
+
+// clusterClip concatenates up to limit bytes of the cluster's own speech.
+func clusterClip(pcm []byte, bytesPerSecond int, res voiceprint.DiarizeResult, cluster, limit int) []byte {
+	out := make([]byte, 0, limit)
+	for _, seg := range res.Segments {
+		if seg.Speaker != cluster {
+			continue
+		}
+		start := int(seg.Start * float64(bytesPerSecond))
+		end := int(seg.End * float64(bytesPerSecond))
+		if start < 0 {
+			start = 0
+		}
+		if end > len(pcm) {
+			end = len(pcm)
+		}
+		if start >= end {
+			continue
+		}
+		out = append(out, pcm[start:end]...)
+		if len(out) >= limit {
+			return out[:limit]
+		}
+	}
+	return out
+}
+
+// convertToWav normalizes to 16 kHz mono PCM. `aresample=async` pads the gaps
+// between recorded chunks with silence so the timestamps still line up with the
+// transcript; without it a channel that was quiet for two minutes would shift
+// every later line earlier.
+func convertToWav(src string) (string, func(), error) {
+	if _, err := exec.LookPath("ffmpeg"); err != nil {
+		return "", func() {}, errors.New("ffmpeg is not installed")
+	}
+	dir, err := os.MkdirTemp("", "clawbench-diarize-*")
+	if err != nil {
+		return "", func() {}, err
+	}
+	dst := filepath.Join(dir, "channel.wav")
+	//nolint:gosec // exec.Command never goes through a shell; src/dst are server-generated paths
+	cmd := exec.CommandContext(context.Background(), "ffmpeg", "-y", "-loglevel", "error",
+		"-i", src,
+		"-af", "aresample=async=1:first_pts=0",
+		"-ar", "16000", "-ac", "1", "-c:a", "pcm_s16le", dst)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		_ = os.RemoveAll(dir)
+		return "", func() {}, fmt.Errorf("ffmpeg: %w: %s", err, strings.TrimSpace(string(out)))
+	}
+	return dst, func() { _ = os.RemoveAll(dir) }, nil
+}
+
+// readWavPCM returns the raw 16-bit samples of a 44-byte-header wav.
+func readWavPCM(path string) ([]byte, error) {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	if len(raw) < 44 || string(raw[0:4]) != "RIFF" {
+		return nil, errors.New("not a wav file")
+	}
+	// ffmpeg writes a canonical 44-byte header for PCM output.
+	return raw[44:], nil
+}
+
+// likelyMultipleSpeakers samples up to eight 3-second windows and compares
+// their embeddings. All-similar means one person, so the expensive whole-file
+// pass is skipped.
+func likelyMultipleSpeakers(pcm []byte) (bool, error) {
+	const (
+		rate   = 16000
+		window = 3 * rate * 2
+	)
+	if len(pcm) < 6*rate*2 {
+		return false, nil
+	}
+	windows := make([][]byte, 0, 8)
+	step := (len(pcm) - window) / 7
+	if step <= 0 {
+		return false, nil
+	}
+	for i := range 8 {
+		start := i * step
+		windows = append(windows, pcm[start:start+window])
+	}
+	vectors := make([][]float32, 0, len(windows))
+	for _, w := range windows {
+		v, err := voiceprint.EmbedPCM(w, rate)
+		if err != nil {
+			// Cannot judge. Reporting it is better than running the expensive
+			// full pass on every channel when the helper itself is broken.
+			return false, fmt.Errorf("voiceprint precheck: %w", err)
+		}
+		vectors = append(vectors, v)
+	}
+	for i := 1; i < len(vectors); i++ {
+		if voiceprint.Cosine(vectors[0], vectors[i]) < 0.5 {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+// liveNoteOwned is the shared ownership check; it answers the request itself on
+// failure, matching the other note endpoints.
+func liveNoteOwned(token, projectPath string, projectID int64) bool {
+	return sharecore.ValidToken(token) && liveNotesOwnedByProject(token, projectPath, projectID)
+}

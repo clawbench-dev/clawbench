@@ -530,6 +530,10 @@ MeetingEventRevisedFailed: Proofread transcript failed to generate
 MeetingEventTranscriptReady: Meeting transcript is ready
 MeetingEventTranscriptFailed: Meeting transcript failed to generate
 MeetingSpeakerUnknown: Speaker
+# The speaker the voiceprint enrols: written into live_notes_segments.speaker
+# by the diarization job and rendered verbatim as a speaker name in the
+# transcript and the public share page, so it follows the UI language.
+MeetingSpeakerSelf: Me
 MeetingProgressFinal: Summarizing
 # Meeting artifacts written into the project (minutes.md, chat.md,
 # transcript-revised.md) and the transcript line format. Localized from the
@@ -610,3 +614,8 @@ ScheduledSendAtInPast: The send time must be later than now
 ScheduledSendAtTooFar: The send time can be at most one month ahead
 ScheduledNotFound: This scheduled message was already sent or cancelled
 ScheduledSending: This scheduled message is being sent right now and cannot be cancelled
+# Voiceprint
+VoiceprintModelMissing: The voiceprint model is not ready yet
+VoiceprintTooShort: Recording is too short; please read for at least 5 seconds
+VoiceprintEmbedFailed: Could not compute the voiceprint; please try again
+VoiceprintNotEnrolled: Record your voiceprint first

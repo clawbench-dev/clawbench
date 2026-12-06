@@ -518,6 +518,10 @@ MeetingEventRevisedFailed: 会议校对稿生成失败
 MeetingEventTranscriptReady: 会议转写已生成
 MeetingEventTranscriptFailed: 会议转写生成失败
 MeetingSpeakerUnknown: 说话人
+# 声纹认出来的那个人（「区分说话人」跑完写进 live_notes_segments.speaker，
+# 转写稿和公开分享页都把它当说话人名字原样显示）。所以它必须是本地化文案，
+# 不能是写死的中文：英文界面里那几行会原样露出中文。
+MeetingSpeakerSelf: 我
 MeetingProgressFinal: 汇总中
 # 会议产物（minutes.md / chat.md / transcript-revised.md）与转写行格式。纪要
 # 任务没有 HTTP 请求在作用域内，所以按配置的界面语言渲染。
@@ -597,3 +601,8 @@ ScheduledSendAtInPast: 发送时间必须晚于当前时间
 ScheduledSendAtTooFar: 发送时间最远只能设到一个月后
 ScheduledNotFound: 这条定时消息已发出或已取消
 ScheduledSending: 这条定时消息正在发送，无法取消
+# 声纹识别
+VoiceprintModelMissing: 声纹模型还没下载完
+VoiceprintTooShort: 录音太短，请至少读 5 秒
+VoiceprintEmbedFailed: 声纹计算失败，请重试
+VoiceprintNotEnrolled: 请先录入声纹

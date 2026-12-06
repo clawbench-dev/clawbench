@@ -158,6 +158,7 @@ import PasswordChangeDialog from './PasswordChangeDialog.vue'
 import UpgradeDialog from './UpgradeDialog.vue'
 import SettingsAgentsIndex from './SettingsAgentsIndex.vue'
 import SettingsAgentDetail from './SettingsAgentDetail.vue'
+import VoiceprintSetting from './VoiceprintSetting.vue'
 import SettingsAgentSessions from './SettingsAgentSessions.vue'
 import DockPluginSetting from './DockPluginSetting.vue'
 import IosInstallDrawer from '@/components/common/IosInstallDrawer.vue'
@@ -361,6 +362,9 @@ function resolveSummaryModelStatus(item: ItemSpec): 'configured' | 'unconfigured
  */
 const specialPage = computed<SpecialSettingsPage | null>(() => {
   const id = props.categoryId
+  if (id === 'voiceprint') {
+    return { component: VoiceprintSetting } as SpecialSettingsPage
+  }
   if (id === 'agents') {
     return {
       component: SettingsAgentsIndex,

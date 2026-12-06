@@ -332,6 +332,9 @@ export const categoryItems: Record<string, CategoryEntry[]> = {
     { type: 'item', spec: { labelKey: 'settings.items.wallpaperPanelOpacity', key: 'panelOpacity', type: 'slider', source: 'local', min: 0, max: 1, step: 0.01, defaultValue: 0.7, displayFormat: 'percent', sectionHeader: 'settings.items.wallpaperSection', cardBody: { load: () => import('./WallpaperSetting.vue'), descriptionKey: 'settings.items.wallpaperDesc' } }},
   ],
   agents: [],
+  // 声纹 page: a custom component (VoiceprintSetting.vue) that owns its own
+  // record/upload flow; the empty entry only keeps the category table complete.
+  voiceprint: [],
   // 聊天 owns what a turn looks like and how it behaves: reading aloud, the
   // transcript, the context window, recommended replies and group discussion.
   // The session LIST and the session lifecycle moved to `sessions` — they are

@@ -5195,6 +5195,11 @@ paths:
                 notes:
                   type: boolean
                   description: 是否开启 AI 听记（观众据此显示转写入口）
+                diarize:
+                  type: boolean
+                  description: |
+                    是否在会后自动区分说话人。只在 `notes` 开启时有意义；
+                    服务端在会议记录创建时写入，会后自动跑分人任务。
                 video:
                   type: boolean
                   default: true
@@ -11765,6 +11770,175 @@ paths:
         "200":
           description: 删除成功
 
+  /api/voiceprint:
+    get:
+      tags: [Voiceprint]
+      summary: 声纹状态与已录入段落
+      description: |
+        返回本地工具/模型的安装状态、是否正在下载，以及已经录入的朗读段落。
+        声纹只存在本机，不上传。
+
+        `helperState` 取值：
+        - `missing`：未安装，界面显示「一键安装」
+        - `outdated`：装的是上一个服务端版本的，需要重装
+        - `ready`：可用
+        - `unavailable`：当前是未发布的开发版构建，没有可下载的安装包
+      operationId: voiceprintStatus
+      responses:
+        "200":
+          description: 状态、设置与已录入段落
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: object
+                    properties:
+                      helper: { type: boolean }
+                      helperState: { type: string, enum: [missing, outdated, ready, unavailable] }
+                      helperVersion: { type: string }
+                      campplus: { type: boolean }
+                      pyannote: { type: boolean }
+                      installTarget: { type: string, enum: [helper, models] }
+                      downloading: { type: boolean }
+                      bytes: { type: integer }
+                      total: { type: integer }
+                      error: { type: string }
+                  settings:
+                    type: object
+                    properties:
+                      enabled: { type: boolean }
+                      sensitivity: { type: string, enum: [strict, standard, loose] }
+                  samples:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        slot: { type: integer }
+                        durationMs: { type: integer }
+                  seconds: { type: integer }
+    delete:
+      tags: [Voiceprint]
+      summary: 清空全部声纹
+      operationId: voiceprintClear
+      responses:
+        "200": { description: 已清空 }
+
+  /api/voiceprint/download:
+    post:
+      tags: [Voiceprint]
+      summary: 一键安装本地工具与模型
+      description: |
+        先安装本地工具（跟服务端版本一起发布的压缩包，校验后解压），再下载模型。
+        进度通过 `GET /api/voiceprint` 的 `status` 轮询。
+      operationId: voiceprintDownload
+      responses:
+        "202": { description: 已开始 }
+
+  /api/voiceprint/:
+    post:
+      tags: [Voiceprint]
+      summary: 上传一段朗读并计算声纹
+      description: |
+        请求体是 16 kHz 单声道 16 位 WAV（浏览器端已经用 PcmStreamer 采集并编码）。
+        只保存 192 维向量，不保存原始录音。
+      operationId: voiceprintUpload
+      parameters:
+        - name: slot
+          in: query
+          required: true
+          schema: { type: integer, enum: [1, 2, 3] }
+      requestBody:
+        required: true
+        content:
+          audio/wav:
+            schema: { type: string, format: binary }
+      responses:
+        "200": { description: 已保存 }
+        "400": { description: 录音太短或格式不对 }
+        "503": { description: 模型尚未下载 }
+    patch:
+      tags: [Voiceprint]
+      summary: 开关与灵敏度
+      operationId: voiceprintConfig
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                enabled: { type: boolean }
+                sensitivity: { type: string, enum: [strict, standard, loose] }
+      responses:
+        "200": { description: 已保存 }
+        "400": { description: 还没录入声纹就打开了开关 }
+
+  /api/live-share/notes/sessions/diarize:
+    get:
+      tags: [LiveShare]
+      summary: 会议的分人开关与进度
+      operationId: liveShareNotesDiarizeStatus
+      parameters:
+        - name: token
+          in: query
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: 开关、任务进度与模型是否就绪
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  enabled: { type: boolean }
+                  ready: { type: boolean }
+                  job:
+                    type: object
+                    properties:
+                      running: { type: boolean }
+                      phase: { type: string }
+                      done: { type: integer }
+                      total: { type: integer }
+                      error: { type: string }
+    patch:
+      tags: [LiveShare]
+      summary: 设置会议结束后是否按说话人拆分音轨
+      operationId: liveShareNotesDiarizeToggle
+      parameters:
+        - name: token
+          in: query
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [enabled]
+              properties:
+                enabled: { type: boolean }
+      responses:
+        "200": { description: 已更新 }
+        "503": { description: 分人模型尚未下载 }
+
+  /api/live-share/notes/sessions/diarize/run:
+    post:
+      tags: [LiveShare]
+      summary: 手动重新区分说话人
+      operationId: liveShareNotesDiarizeRun
+      parameters:
+        - name: token
+          in: query
+          required: true
+          schema: { type: string }
+      responses:
+        "202": { description: 已开始，进度通过 GET 查询 }
+        "503": { description: 分人模型尚未下载 }
+
 components:
   securitySchemes:
     cookieAuth:
@@ -12141,6 +12315,11 @@ components:
           description: |
             会议结束后这条记录的公开链接是否仍可访问。默认 false：token 是开会时
             自动分配的（观众靠它加入），不等于把纪要公开出去。开会期间不受它影响。
+        diarizeEnabled:
+          type: boolean
+          description: |
+            是否在会后按说话人拆分音轨。默认 false；创建会议时随 `diarize`
+            写入，之后可在会议详情页切换。
       required: [token, title, startedAt, endedAt, hasMinutes, hasTranscript, hasRevised, audioFiles, chatCount, hasSegments, hasAudio, artifacts, updatedAt, shareEnabled]
 
     LiveNoteChatMessage:

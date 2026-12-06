@@ -463,10 +463,52 @@ UNIQUE：`(session_id, tag_id)`
 | ended_at | INTEGER | NOT NULL | 0 | 会议结束；0 表示还在进行 |
 | dir_name | TEXT | NOT NULL | `''` | 会议目录**名**（不是路径）；空表示还没有产物 |
 | hidden | INTEGER | NOT NULL | 0 | 1 = 升级清理时判定为「上一版遗留、无法归属」的记录，列表与单条查询都不再返回；行与转写片段保留，不物理删除 |
+| diarize_enabled | INTEGER | NOT NULL | 0 | 1 = 会后把每条音轨按说话人拆开并回填 `live_notes_segments.speaker`；创建会议时写入，详情页可切换 |
 | created_at | DATETIME | | CURRENT_TIMESTAMP | |
 | updated_at | DATETIME | | CURRENT_TIMESTAMP | |
 
 索引：`idx_live_notes_updated(updated_at)`、`idx_live_notes_project_started(project_id, started_at)`。
+
+### live_notes_diarization（会议分人结果）
+
+每条音轨一行，保存模型原始分段结果。重跑分人时直接复用，不必重新跑模型；`base_speaker` 是拆分前的信道标签，避免重跑把「张三 2」再叠成「张三 2 2」。
+
+| 列名 | 类型 | 约束 | 默认值 | 说明 |
+|---|---|---|---|---|
+| token | TEXT | NOT NULL | — | 会议 token |
+| channel | TEXT | NOT NULL | — | 音轨（`system` / `mic` / `viewer:<id>` / `mix`） |
+| result | TEXT | NOT NULL | — | 模型结果 JSON（每段 start/end/speaker） |
+| speakers | INTEGER | NOT NULL | 0 | 识别出的说话人数 |
+| base_speaker | TEXT | NOT NULL | `''` | 拆分前的信道标签 |
+| created_at | DATETIME | | CURRENT_TIMESTAMP | |
+
+主键：`PRIMARY KEY(token, channel)`。随会议记录一起删除。
+
+### voiceprint_samples（本机声纹样本）
+
+只保存声纹向量，不保存原始录音。`is_self = 1` 表示用户本人录入的样本，`slot` 是朗读段落编号（1–3）。
+
+| 列名 | 类型 | 约束 | 默认值 | 说明 |
+|---|---|---|---|---|
+| id | INTEGER | PRIMARY KEY AUTOINCREMENT | — | 服务端顺序 |
+| name | TEXT | NOT NULL | `''` | 展示名（当前只用于本人样本） |
+| is_self | INTEGER | NOT NULL | 0 | 1 = 本人样本 |
+| slot | INTEGER | NOT NULL | 0 | 朗读段落编号 |
+| vector | BLOB | NOT NULL | — | 192 维 float32 小端向量 |
+| duration_ms | INTEGER | NOT NULL | 0 | 录音时长 |
+| created_at | DATETIME | | CURRENT_TIMESTAMP | |
+
+唯一索引：`idx_voiceprint_self_slot(is_self, slot)`。
+
+### voiceprint_settings（声纹设置）
+
+单行表（`id = 1`），保存灵敏度；`enabled` 目前保留给旧数据，最终形态只按会议开关启用分人。
+
+| 列名 | 类型 | 约束 | 默认值 | 说明 |
+|---|---|---|---|---|
+| id | INTEGER | PRIMARY KEY CHECK (id = 1) | — | 固定 1 |
+| enabled | INTEGER | NOT NULL | 0 | 旧版全局开关；最终形态不再使用 |
+| sensitivity | TEXT | NOT NULL | `'standard'` | `strict` / `standard` / `loose`，只影响本人匹配阈值 |
 
 ### live_notes_files（会议期间打开的文件区间）
 

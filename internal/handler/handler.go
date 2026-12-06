@@ -564,6 +564,8 @@ func RegisterRoutes(mux *http.ServeMux) {
 	register("/api/stt/transcribe/ws", STTTranscribeWS)
 	register("/api/stt/enhancement", STTEnhancementPreview)
 	register("/api/stt/enhancement/refresh", STTEnhancementPreview)
+	register("/api/voiceprint", ServeVoiceprint)
+	register("/api/voiceprint/", ServeVoiceprintSub)
 	register("/api/rag/search", ServeRAGSearch)
 	register("/api/rag/message", ServeRAGMessage)
 	register("/api/rag/message-index-status", ServeRAGMessageIndexStatus)

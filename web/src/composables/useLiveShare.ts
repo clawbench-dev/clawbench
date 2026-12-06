@@ -1524,6 +1524,8 @@ export function useLiveShare() {
      * skips the automatic summary request.
      */
     autoMinutes?: boolean
+    /** Split a shared microphone into separate speakers after the meeting. */
+    diarize?: boolean
     /**
      * The two audience permissions the room STARTS with. They are room-level
      * switches (not local capture choices), so they travel with the create
@@ -1631,6 +1633,7 @@ export function useLiveShare() {
         body: JSON.stringify({
           title: opts.shareTitle ?? '',
           notes: Boolean(opts.notes),
+          diarize: Boolean(opts.notes && opts.diarize),
           // The room's initial picture state. It is not a meeting type: any of
           // these can change a second later through `set-picture`.
           video: videoEnabled.value,
@@ -1714,6 +1717,7 @@ export function useLiveShare() {
           title: title.value,
           label: opts.notesLabel,
           autoMinutes: opts.autoMinutes,
+          diarize: opts.diarize === true,
         })
       } else if (opts.notes) {
         appLog.w(TAG, 'MediaRecorder unavailable: starting the meeting without notes')

@@ -125,12 +125,33 @@
               :checked="notes"
               :disabled="!notesSupported"
               data-role="meeting-notes"
-              @change="notes = ($event.target as HTMLInputElement).checked"
+              @change="setNotes(($event.target as HTMLInputElement).checked)"
             />
             <span class="meeting-check__icon"><NotebookPen :size="13" /></span>
             {{ t('meeting.create.notes') }}
             <span v-if="!notesSupported" class="meeting-check__note">
               {{ t('meeting.create.notesUnsupported') }}
+            </span>
+          </label>
+          <!-- Per meeting: split a shared microphone into separate speakers
+               after the meeting. Always visible so the option is discoverable,
+               but unusable until the models are installed — a switch that can
+               only fail must not look available. -->
+          <label class="meeting-check">
+            <input
+              type="checkbox"
+              :checked="diarize && notes && diarizeReady"
+              :disabled="!notes || !diarizeReady"
+              data-role="meeting-diarize"
+              @change="diarize = ($event.target as HTMLInputElement).checked"
+            />
+            <span class="meeting-check__icon"><AudioLines :size="13" /></span>
+            {{ t('meeting.create.diarize') }}
+            <span v-if="!notes" class="meeting-check__note">
+              {{ t('meeting.create.diarizeNeedsNotes') }}
+            </span>
+            <span v-else-if="!diarizeReady" class="meeting-check__note">
+              {{ t('meeting.create.diarizeNeedsModel') }}
             </span>
           </label>
           <!-- Pictures are independent of the transcript: they are a persistent
@@ -248,7 +269,7 @@
  */
 import { computed, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { ArrowLeft, ImageIcon, Mic, NotebookPen, Radio } from 'lucide-vue-next'
+import { ArrowLeft, AudioLines, ImageIcon, Mic, NotebookPen, Radio } from 'lucide-vue-next'
 import CaptureSourceGrid from '@/components/live/CaptureSourceGrid.vue'
 import DeviceChoiceGrid from '@/components/live/DeviceChoiceGrid.vue'
 import HttpsNotice from '@/components/live/HttpsNotice.vue'
@@ -258,6 +279,7 @@ import { useMeetingNickname } from '@/composables/useMeetingNickname'
 import { useSettingsConfig } from '@/composables/useSettingsConfig'
 import { notesRecordingSupported } from '@/composables/liveNotes'
 import { useLiveSFUConfig } from '@/composables/useLiveSFUConfig'
+import { apiGet } from '@/utils/api'
 import { MEETING_NICK_MAX } from '@/share/meetingNickname'
 import {
   hasCameraDevice,
@@ -289,7 +311,7 @@ const emit = defineEmits<{ back: []; started: []; relaySettings: [] }>()
 const { t } = useI18n()
 const toast = useToast()
 const share = useLiveShare()
-const { micChoice, cameraChoice, notes, shots } = useMeetingOptions()
+const { micChoice, cameraChoice, notes, shots, diarize } = useMeetingOptions()
 const { localConfig, serverConfig } = useSettingsConfig()
 // A new create flow starts from the per-device defaults (设置 → 会议). The stage
 // never re-applies them, so a choice made during the meeting survives.
@@ -304,6 +326,27 @@ const { nickname, persist } = useMeetingNickname()
  * no transcript is worse than an honest "not here".
  */
 const notesSupported = notesRecordingSupported()
+
+// The speaker-split switch only appears when it can work: helper and both
+// models. Asked once when the page opens.
+const diarizeReady = ref(false)
+
+// Turning notes off makes the split meaningless; clearing it prevents a stale
+// tick from silently coming back when notes are turned on again.
+function setNotes(on: boolean): void {
+  notes.value = on
+  if (!on) diarize.value = false
+}
+onMounted(async () => {
+  try {
+    const st = await apiGet<{ status?: { helper?: boolean; campplus?: boolean; pyannote?: boolean } }>(
+      '/api/voiceprint',
+    )
+    diarizeReady.value = Boolean(st.status?.helper && st.status?.campplus && st.status?.pyannote)
+  } catch {
+    diarizeReady.value = false
+  }
+})
 
 /**
  * What the host chose: '' for no picture, the browser tile for "let the browser
@@ -586,6 +629,7 @@ async function start(): Promise<void> {
       cameraDeviceId: cameraOn.value ? cameraChoice.value : '',
       notes: notes.value,
       shots: shots.value,
+      diarize: diarize.value && diarizeReady.value,
       // When off, the audio is still merged on finish (so "重新识别转写" keeps
       // its source); only the automatic minutes request is skipped.
       autoMinutes: autoMinutes.value,

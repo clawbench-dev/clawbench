@@ -360,6 +360,7 @@ describe('MeetingCreate in a browser', () => {
     // room-level yes/no questions, not capture sources, so they stay checkboxes.
     expect(wrapper.findAll('.meeting-check input').map((i) => i.attributes('data-role'))).toEqual([
       'meeting-notes',
+      'meeting-diarize',
       'meeting-shots',
       'meeting-allow-talk',
       'meeting-allow-member-screen',

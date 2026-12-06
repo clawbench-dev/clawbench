@@ -297,6 +297,7 @@ function openLiveStream(
   token: string,
   channel: string,
   speaker: string,
+  diarize: boolean,
   onLine: (line: LiveNoteSegment) => void,
   onPartial: (channel: string, text: string) => void,
 ): NotesStreamHandle {
@@ -332,7 +333,8 @@ function openLiveStream(
   const url = () => {
     const proto = window.location.protocol === 'https:' ? 'wss' : 'ws'
     return `${proto}://${window.location.host}/api/live-share/notes/stream?token=${encodeURIComponent(token)}` +
-      `&channel=${encodeURIComponent(channel)}&speaker=${encodeURIComponent(speaker)}`
+      `&channel=${encodeURIComponent(channel)}&speaker=${encodeURIComponent(speaker)}` +
+      (diarize ? '&diarize=1' : '')
   }
   const scheduleRedial = () => {
     if (closed || retryTimer !== null) return
@@ -525,6 +527,8 @@ export function useLiveNotes() {
     voiceGate?: boolean
     /** Shared sensitivity (`stt.voice_gate_sensitivity`); defaults to standard. */
     sensitivity?: VoiceSensitivity
+    /** Split a shared microphone into separate speakers after the meeting. */
+    diarize?: boolean
   }): void {
     // No recorder on this engine: leave the module idle and say so once. The
     // meeting continues (picture / microphone / chat), it just has no 听记.
@@ -555,6 +559,7 @@ export function useLiveNotes() {
           opts.token,
           channel,
           speaker,
+          opts.diarize === true,
           (line) => {
             segments.value = mergeNoteSegments(segments.value, [line])
             // The committed line replaces whatever was still being revised.

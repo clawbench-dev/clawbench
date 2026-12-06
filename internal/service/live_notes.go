@@ -102,6 +102,10 @@ CREATE TABLE IF NOT EXISTS live_notes (
 	-- NULL means "no expiry" (the default, and every row created before the
 	-- setting existed).
 	share_expires_at DATETIME,
+	-- diarize_enabled asks the server to split each channel by speaker once the
+	-- meeting ends. Off by default: a channel is one participant's microphone,
+	-- and most of the time that is already the correct answer.
+	diarize_enabled INTEGER NOT NULL DEFAULT 0,
 	created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
 	updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
 );
@@ -1218,7 +1222,11 @@ func MeetingDirPath(projectPath, dirName string) string {
 // EnsureMeetingDir creates the meeting folder on first use and returns its
 // paths. Idempotent: later calls reuse the recorded name even if the title
 // changed since.
-func EnsureMeetingDir(token string, projectID int64, projectPath, title string, startedAtMS int64) (LiveNotesPaths, error) {
+//
+// diarize is optional (only the audio stream knows the meeting's switch at
+// creation time). It is written on INSERT and never overwritten afterwards, so
+// a later "off" from the record's own switch stays off.
+func EnsureMeetingDir(token string, projectID int64, projectPath, title string, startedAtMS int64, diarize ...bool) (LiveNotesPaths, error) {
 	if strings.TrimSpace(projectPath) == "" {
 		return LiveNotesPaths{}, errors.New("live notes: no project path")
 	}
@@ -1239,14 +1247,18 @@ func EnsureMeetingDir(token string, projectID int64, projectPath, title string, 
 	}
 	// CASE, not excluded: a concurrent caller (the minutes job, a chat archive)
 	// may have recorded a folder between the lookup above and this write.
+	split := 0
+	if len(diarize) > 0 && diarize[0] {
+		split = 1
+	}
 	if _, err := store.WriteExec(
-		`INSERT INTO live_notes (token, project_id, dir_name, started_at, updated_at)
-		 VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP)
+		`INSERT INTO live_notes (token, project_id, dir_name, started_at, updated_at, diarize_enabled)
+		 VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP, ?)
 		 ON CONFLICT(token) DO UPDATE SET
 		   dir_name = CASE WHEN live_notes.dir_name = '' THEN excluded.dir_name ELSE live_notes.dir_name END,
 		   started_at = CASE WHEN live_notes.started_at = 0 THEN excluded.started_at ELSE live_notes.started_at END,
 		   updated_at = CURRENT_TIMESTAMP`,
-		token, projectID, name, startedAt.UnixMilli(),
+		token, projectID, name, startedAt.UnixMilli(), split,
 	); err != nil {
 		return LiveNotesPaths{}, fmt.Errorf("live notes: record dir: %w", err)
 	}
@@ -1301,6 +1313,9 @@ type MeetingRecord struct {
 	// after it ends". Off by default: the token is minted automatically so
 	// viewers can join, which is not the same as publishing the record.
 	ShareEnabled bool `json:"shareEnabled"`
+	// DiarizeEnabled splits each channel by speaker after the meeting ends.
+	// Off by default; see the column comment.
+	DiarizeEnabled bool `json:"diarizeEnabled"`
 }
 
 // ListMeetingRecords returns a project's meetings, newest first.
@@ -1318,7 +1333,8 @@ func ListMeetingRecords(projectPath string, projectID int64, limit int) ([]Meeti
 		        CAST(strftime('%s', updated_at) AS INTEGER) * 1000,
 		        CASE WHEN share_enabled = 1
 		              AND (share_expires_at IS NULL OR share_expires_at > datetime('now'))
-		             THEN 1 ELSE 0 END
+		             THEN 1 ELSE 0 END,
+		        diarize_enabled
 		   FROM live_notes
 		  WHERE project_id = ? AND hidden = 0
 		  ORDER BY started_at DESC, token DESC
@@ -1335,13 +1351,14 @@ func ListMeetingRecords(projectPath string, projectID int64, limit int) ([]Meeti
 		var m MeetingRecord
 		var dirName string
 		var updatedMS int64
-		var shareEnabled int
+		var shareEnabled, diarizeEnabled int
 		if scanErr := rows.Scan(&m.Token, &m.Title, &m.StartedAt, &m.EndedAt, &dirName,
-			&updatedMS, &shareEnabled); scanErr != nil {
+			&updatedMS, &shareEnabled, &diarizeEnabled); scanErr != nil {
 			return nil, fmt.Errorf("live notes: scan meeting: %w", scanErr)
 		}
 		m.UpdatedAt = updatedMS
 		m.ShareEnabled = shareEnabled != 0
+		m.DiarizeEnabled = diarizeEnabled != 0
 		if dirName != "" {
 			m.Dir = dirName
 			m.DirPath = MeetingDirPath(projectPath, dirName)
@@ -1433,15 +1450,16 @@ func GetMeetingRecord(projectPath string, projectID int64, token string) (Meetin
 	var m MeetingRecord
 	var dirName string
 	var updatedMS int64
-	var shareEnabled int
+	var shareEnabled, diarizeEnabled int
 	err := store.ReadDB().QueryRow(
 		`SELECT token, title, started_at, ended_at, dir_name,
 		        CAST(strftime('%s', updated_at) AS INTEGER) * 1000,
 		        CASE WHEN share_enabled = 1
 		              AND (share_expires_at IS NULL OR share_expires_at > datetime('now'))
-		             THEN 1 ELSE 0 END
+		             THEN 1 ELSE 0 END,
+		        diarize_enabled
 		   FROM live_notes WHERE token = ? AND project_id = ? AND hidden = 0`, token, projectID,
-	).Scan(&m.Token, &m.Title, &m.StartedAt, &m.EndedAt, &dirName, &updatedMS, &shareEnabled)
+	).Scan(&m.Token, &m.Title, &m.StartedAt, &m.EndedAt, &dirName, &updatedMS, &shareEnabled, &diarizeEnabled)
 	if errors.Is(err, sql.ErrNoRows) {
 		return MeetingRecord{}, false, nil
 	}
@@ -1450,6 +1468,7 @@ func GetMeetingRecord(projectPath string, projectID int64, token string) (Meetin
 	}
 	m.UpdatedAt = updatedMS
 	m.ShareEnabled = shareEnabled != 0
+	m.DiarizeEnabled = diarizeEnabled != 0
 	var flags liveNoteArtifactState
 	if dirName != "" {
 		m.Dir = dirName
