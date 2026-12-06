@@ -115,6 +115,40 @@ describe('SkillsReposSetting', () => {
     expect(wrapper.find('.skills-item').exists()).toBe(false)
   })
 
+  // The URL alone is long and gets ellipsized on narrow screens (issue #794),
+  // so each row also shows a readable, untruncated "host/org/repo" name.
+  it('shows a readable repo name above the URL', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => skillsResponse([
+      { url: 'https://github.com/org/skills.git', slug: 'skills-1234', has_token: false },
+      { url: 'git@github.com:team/tools.git', slug: 'tools-99', has_token: false },
+      { url: 'https://git.example.com:8443/a/b/', slug: 'b-1', has_token: false },
+      { url: 'ssh://me@git.example.com:22/x/y.git', slug: 'y-1', has_token: false },
+      { url: 'git@host:/abs/repo.git', slug: 'repo-1', has_token: false },
+    ])))
+    const wrapper = mountSetting()
+    await flushPromises()
+
+    const names = wrapper.findAll('.skills-repo-name').map(n => n.text())
+    expect(names).toEqual([
+      'github.com/org/skills',
+      'github.com/team/tools',
+      'git.example.com:8443/a/b',
+      'me@git.example.com:22/x/y',
+      'host/abs/repo',
+    ])
+    // The raw URL is still shown underneath, untouched.
+    expect(wrapper.findAll('.skills-repo-url').map(n => n.text())).toEqual([
+      'https://github.com/org/skills.git',
+      'git@github.com:team/tools.git',
+      'https://git.example.com:8443/a/b/',
+      'ssh://me@git.example.com:22/x/y.git',
+      'git@host:/abs/repo.git',
+    ])
+    // The ellipsized URL keeps a tooltip so the full address is reachable on
+    // a phone-sized screen too.
+    expect(wrapper.findAll('.skills-repo-url')[0].attributes('title')).toBe('https://github.com/org/skills.git')
+  })
+
   it('adds a repo by patching the whole array', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => skillsResponse(
       [{ url: 'https://github.com/a/one.git', slug: 'one-1', has_token: false }],
