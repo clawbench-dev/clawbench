@@ -1826,7 +1826,6 @@ export default {
     title: 'Sessions',
     newSession: 'New session',
     selectAgent: 'Select agent',
-    selectPersona: 'Select persona',
     singleChat: 'Single chat',
     groupChat: 'Group chat',
     setAsDefaultAgent: 'Set as default agent',

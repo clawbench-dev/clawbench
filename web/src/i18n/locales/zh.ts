@@ -1835,7 +1835,6 @@ export default {
     title: '会话',
     newSession: '新建会话',
     selectAgent: '选择智能体',
-    selectPersona: '选择角色',
     singleChat: '单聊',
     groupChat: '群聊',
     setAsDefaultAgent: '设为默认智能体',
