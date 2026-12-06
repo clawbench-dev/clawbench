@@ -1,28 +1,35 @@
 <template>
   <div class="appcenter-setting">
     <SettingsCard :title="t('appCenter.settings.dockSection')">
-      <p class="appcenter-note">{{ t('appCenter.settings.dockDesc') }}</p>
+      <!-- Blocks carry the shared settings-row padding (8px 16px) so the text and
+           the boxes line up with the card header and with every other settings
+           page; they used to start at the card's own edge. -->
+      <div class="appcenter-row">
+        <p class="appcenter-note">{{ t('appCenter.settings.dockDesc') }}</p>
 
-      <ul v-if="dockable.length" class="appcenter-toggle-list">
-        <li v-for="app in dockable" :key="app.id" class="appcenter-toggle-row">
-          <label class="appcenter-toggle-label">
-            <input
-              type="checkbox"
-              :checked="!isHidden(app.id)"
-              @change="onToggle(app.id, $event)"
-            />
-            <img v-if="app.icon" class="appcenter-toggle-icon" :src="app.icon" alt="" aria-hidden="true" />
-            <span>{{ app.name }}</span>
-          </label>
-          <span class="appcenter-toggle-meta">{{ kindLabel(app) }}</span>
-        </li>
-      </ul>
-      <p v-else class="appcenter-note">{{ t('hostApps.manageEmpty') }}</p>
+        <ul v-if="dockable.length" class="appcenter-toggle-list">
+          <li v-for="app in dockable" :key="app.id" class="appcenter-toggle-row">
+            <label class="appcenter-toggle-label">
+              <input
+                type="checkbox"
+                :checked="!isHidden(app.id)"
+                @change="onToggle(app.id, $event)"
+              />
+              <img v-if="app.icon" class="appcenter-toggle-icon" :src="app.icon" alt="" aria-hidden="true" />
+              <span>{{ app.name }}</span>
+            </label>
+            <span class="appcenter-toggle-meta">{{ kindLabel(app) }}</span>
+          </li>
+        </ul>
+        <p v-else class="appcenter-note">{{ t('hostApps.manageEmpty') }}</p>
+      </div>
     </SettingsCard>
 
     <SettingsCard :title="t('appCenter.settings.installSection')">
-      <p class="appcenter-note">{{ t('hostApps.manageEmptyHint') }}</p>
-      <p class="appcenter-note">{{ t('appCenter.settings.installNote') }}</p>
+      <div class="appcenter-row">
+        <p class="appcenter-note">{{ t('hostApps.manageEmptyHint') }}</p>
+        <p class="appcenter-note">{{ t('appCenter.settings.installNote') }}</p>
+      </div>
     </SettingsCard>
   </div>
 </template>
@@ -62,10 +69,23 @@ onMounted(() => {
 </script>
 
 <style scoped>
+/* Page surface + the same inset every other settings page gives its cards
+   (SettingsCategory / SettingsAgentsIndex / SettingsAgentDetail /
+   NotificationsSetting). Without it the cards ran edge to edge while every
+   sibling page kept a gap — the page used to paint no surface at all. */
 .appcenter-setting {
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  padding: var(--space-4);
+  /* Shared page surface (see --panel-page-bg). */
+  background: var(--panel-page-bg);
+  min-height: 100%;
+}
+
+/* The trailing gap after the last card is redundant page padding (same rule as
+   SettingsIndex). */
+.appcenter-setting > :deep(.settings-card:last-child) {
+  margin-bottom: 0;
 }
 
 .appcenter-note {
@@ -73,6 +93,17 @@ onMounted(() => {
   color: var(--text-secondary);
   font-size: 0.8125rem;
   line-height: 1.6;
+}
+
+.appcenter-note:last-child {
+  margin-bottom: 0;
+}
+
+/* Shared settings-row padding, measured against `.settings-item`. Without it
+   the text and the checkboxes started at the card edge while every other
+   settings page starts them 16px in. */
+.appcenter-row {
+  padding: 8px 16px;
 }
 
 .appcenter-toggle-list {

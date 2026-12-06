@@ -506,10 +506,13 @@ async function onPreset(next: Exclude<DockPreset, 'custom'>): Promise<void> {
 </script>
 
 <style scoped>
+/* The page surface and inset are the `.settings-category` wrapper's job (this
+   page is nested inside it), plus `SettingsCard` supplies the cards. The old
+   rule repeated the page padding here, which stacked two insets and pushed
+   every card 8px further in than on any other settings page (measured: cards
+   at x=64 while the standard pages sit at x=56). */
 .dock-plugins {
-  padding: var(--space-4);
-  /* Shared page surface (see --panel-page-bg). */
-  background: var(--panel-page-bg);
+  background: transparent;
   min-height: 100%;
 }
 
