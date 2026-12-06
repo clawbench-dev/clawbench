@@ -85,6 +85,7 @@ vi.mock('@/composables/useAppForeground', () => ({
 }))
 
 import { useFileWatch } from '@/composables/useFileWatch'
+import { bumpDataRevision, resetDataRevisionForTest } from '@/composables/useDataRevision'
 
 let mockWsInstances: MockWebSocket[] = []
 
@@ -201,6 +202,7 @@ describe('useFileWatch', () => {
     mockBumpMediaVersion.mockReturnValue(true)
     mockEnsureMediaObserver.mockReset()
     mockMediaPaths().value = []
+    resetDataRevisionForTest()
     originalWebSocket = globalThis.WebSocket
     globalThis.WebSocket = MockWebSocket as unknown as typeof WebSocket
     vi.useFakeTimers()
@@ -719,5 +721,45 @@ describe('useFileWatch', () => {
     wrapper.unmount()
     appModeState.app = false
     appModeState.desktop = false
+  })
+
+  // The other moment the panel can fall behind: an AI turn that created a
+  // directory through a command. fsnotify reports that once and never replays,
+  // so a lost event strands the listing; the server's data_changed is the
+  // signal to re-read.
+  describe('when an AI turn ends', () => {
+    it('reloads the listing while the panel is on screen', async () => {
+      const { wrapper } = setupWatch({ open: true, dir: 'src' })
+
+      bumpDataRevision('project')
+      await nextTick()
+
+      expect(mockLoadFiles).toHaveBeenCalledWith('src', false, 0, true)
+      expect(mockRefreshCurrentFile).not.toHaveBeenCalled()
+      wrapper.unmount()
+    })
+
+    it('re-reads the open file and the listing together', async () => {
+      const { wrapper } = setupWatch({ open: true, dir: 'src', file: 'src/a.ts' })
+
+      bumpDataRevision('project')
+      await nextTick()
+
+      expect(mockRefreshCurrentFile).toHaveBeenCalledWith({ clearOnError: true, loadDir: true })
+      expect(mockLoadFiles).not.toHaveBeenCalled()
+      wrapper.unmount()
+    })
+
+    it('does not read while the panel is closed', async () => {
+      const { wrapper } = setupWatch({ open: false, dir: 'src' })
+
+      bumpDataRevision('project')
+      await nextTick()
+
+      // A refetch the user cannot see is wasted.
+      expect(mockLoadFiles).not.toHaveBeenCalled()
+      expect(mockRefreshCurrentFile).not.toHaveBeenCalled()
+      wrapper.unmount()
+    })
   })
 })
