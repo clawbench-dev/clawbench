@@ -317,7 +317,7 @@ PushHelpBody: |-
   Reply with a row number to switch your default session. Text and attachments without an @ go to that default: the one you last sent to successfully, or the one /new created.
 
   Commands only work at the start of a message, and cannot be sent together with attachments.
-PushSetupWelcome: "👋 Hi! I am your ClawBench assistant.\n\nThe DingTalk bot is authorized. Go back to ClawBench to confirm the connection; after your first message, follow the pairing prompt to dispatch tasks, check progress and receive results here.\n\nTry: analyze this code, fix a bug, run the tests."
+PushSetupWelcome: "👋 Hi! I am your ClawBench assistant.\n\nThe DingTalk bot is authorized. Go back to ClawBench to confirm the connection; from then on, just message here to dispatch tasks, check progress and receive results.\n\nTry: analyze this code, fix a bug, run the tests."
 PushSetupScan: Scan the QR code with DingTalk to connect the bot
 PushSetupSessionExpired: This session has expired. Please start over.
 PushSetupQRExpired: The QR code has expired. Please start over.

@@ -315,7 +315,7 @@ PushHelpBody: |-
   回复序号即可切换默认会话；不带 @ 的文本和附件会发给默认会话：你上次发送成功或 /new 新建的那个。
 
   命令只在消息开头生效，且不能和附件一起发送。
-PushSetupWelcome: "👋 你好！我是你的 ClawBench 助手。\n\n钉钉机器人已授权。请回到 ClawBench 确认连接状态，首次发消息后按提示完成配对，即可在这里派发任务、查看进度和接收结果。\n\n你可以试试：帮我分析代码、修复问题、运行测试。"
+PushSetupWelcome: "👋 你好！我是你的 ClawBench 助手。\n\n钉钉机器人已授权。请回到 ClawBench 确认连接状态，之后在这里发消息即可派发任务、查看进度和接收结果。\n\n你可以试试：帮我分析代码、修复问题、运行测试。"
 PushSetupScan: 请用钉钉扫描二维码完成机器人连接
 PushSetupSessionExpired: 会话已失效，请重新发起连接
 PushSetupQRExpired: 二维码已过期，请重新发起连接
