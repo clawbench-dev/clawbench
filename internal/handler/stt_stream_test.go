@@ -597,3 +597,44 @@ func TestSTTRelayEndPadStopsOnWriteError(t *testing.T) {
 	assert.Equal(t, 1, writes, "must stop after the first failed write")
 	assert.Less(t, time.Since(started), 2*sttEndWindowPadGap)
 }
+
+// tailSTTProvider returns a fixed text and counts calls.
+type tailSTTProvider struct {
+	text  string
+	calls int
+}
+
+func (p *tailSTTProvider) Transcribe(context.Context, io.Reader, string) (string, error) {
+	p.calls++
+	return p.text, nil
+}
+
+// Audio the chunker never flushed (a sentence shorter than a chunk) must still
+// be transcribed when the client says "end", not dropped.
+func TestFlushBufferedSTTSendsTail(t *testing.T) {
+	const rate = 16000
+	spoken := make([]byte, 400*rate/1000*2) // 0.4 s — under one chunk, but voiced
+	for i := 0; i+1 < len(spoken); i += 2 {
+		spoken[i+1] = 0x20
+	}
+	state := &sttStreamState{sampleRate: rate, voiceSeen: true}
+	state.buffer.Write(spoken)
+	state.voiceBytes = len(spoken)
+	provider := &tailSTTProvider{text: "好的"}
+
+	var sent []sttWSServerMsg
+	flushBufferedSTT(context.Background(), state, provider, func(m sttWSServerMsg) { sent = append(sent, m) }, "", sttEnhancement{})
+
+	state.mu.Lock()
+	left := state.buffer.Len() - state.offset
+	state.mu.Unlock()
+	if left != 0 {
+		t.Fatalf("tail not consumed: %d bytes left", left)
+	}
+	if provider.calls != 1 {
+		t.Fatalf("recogniser calls = %d, want 1 (the tail must not be dropped)", provider.calls)
+	}
+	if len(sent) != 1 || sent[0].Type != sttWSText || sent[0].Text != "好的" {
+		t.Fatalf("sent = %+v, want one text message", sent)
+	}
+}

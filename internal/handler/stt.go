@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"math"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 
@@ -376,6 +377,16 @@ func serveBufferedSTT(ctx context.Context, conn *websocket.Conn, provider stt.ST
 	cancel()
 	<-tickDone
 
+	// The chunker leaves a short tail in the buffer waiting for the next chunk.
+	// When the user stops right after speaking, that tail is the last chance to
+	// be heard: transcribe it once here instead of dropping it because the pause
+	// never came before "end".
+	flushCtx, cancelFlush := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+	flushBufferedSTT(flushCtx, state, provider, func(m sttWSServerMsg) {
+		_ = sendSTTMsg(conn, m)
+	}, cfg.STT.ActiveLanguage(), enh)
+	cancelFlush()
+
 	// Final answer. Only a whole-buffer re-transcription can span the chunk
 	// boundaries, so it is what makes the final text more coherent than the
 	// chunks the client accumulated — but it is a second pass over the entire
@@ -400,6 +411,29 @@ func serveBufferedSTT(ctx context.Context, conn *websocket.Conn, provider stt.ST
 	msg := sttWSServerMsg{Type: sttWSDone, Final: finalText}
 	data, _ := json.Marshal(msg)
 	_ = writeSTTWSText(conn, data)
+}
+
+// flushBufferedSTT transcribes the audio left in the buffer — the chunker's
+// "not due yet" tail — after the client said "end". A sentence shorter than a
+// chunk would otherwise never be sent to the engine, so the last thing the user
+// said would silently vanish.
+func flushBufferedSTT(ctx context.Context, state *sttStreamState, provider stt.STTProvider, send func(sttWSServerMsg), language string, enh sttEnhancement) {
+	state.mu.Lock()
+	rate := state.rateLocked()
+	pending := state.buffer.Bytes()[state.offset:]
+	voiced := state.voiceBytes >= rate/1000*sttBufferedMinVoiceMs*2
+	state.offset = state.buffer.Len()
+	state.voiceBytes = 0
+	state.mu.Unlock()
+	if len(pending) < sttBufferedMinChunkMs*rate/1000*2 || !voiced {
+		return
+	}
+	seg := append([]byte(nil), pending...)
+	text, err := transcribeWithEnhancement(ctx, provider, bytes.NewReader(stt.WAVFromPCM(seg, rate)), language, enh)
+	if err != nil || strings.TrimSpace(text) == "" {
+		return
+	}
+	send(sttWSServerMsg{Type: sttWSText, Text: text})
 }
 
 // bufferedForceCutMs is how long a chunk may run while the speaker keeps
