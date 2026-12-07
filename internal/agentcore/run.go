@@ -855,12 +855,18 @@ func filterVisionlessRead(list []tools.Tool) []tools.Tool {
 // is ignored rather than announced, so the UI never shows a card whose result
 // will never arrive.
 func (r *runner) runModelRound(ctx context.Context, system string, allowTools bool, round int) (roundOutput, error) {
+	return r.runModelRoundWith(ctx, system, allowTools, round, r.spec.MaxOutputTokens, r.spec.ThinkingEffort)
+}
+
+// runModelRoundWith is runModelRound with the per-request knobs exposed, so the
+// closing round can ask for a short answer without reasoning.
+func (r *runner) runModelRoundWith(ctx context.Context, system string, allowTools bool, round, maxTokens int, effort string) (roundOutput, error) {
 	stream, err := r.spec.Client.Stream(ctx, llm.Request{
 		System:          system,
 		Messages:        r.messages,
 		Tools:           r.toolSpecs(allowTools),
-		MaxOutputTokens: r.spec.MaxOutputTokens,
-		ReasoningEffort: r.spec.ThinkingEffort,
+		MaxOutputTokens: maxTokens,
+		ReasoningEffort: effort,
 		SessionID:       r.spec.SessionID,
 	})
 	if err != nil {
@@ -1747,6 +1753,22 @@ func closingPrompt(reason string) string {
 		"Do not claim anything you did not actually do."
 }
 
+// closingRoundMaxTokens caps the closing summary's reply. The round only has to
+// carry a few sentences (what was done, what is missing, the next step), so a
+// small cap is enough — and a small cap is what keeps a model that had been
+// burning the full budget on reasoning from doing it once more and producing no
+// visible text at all.
+const closingRoundMaxTokens = 2048
+
+// closingOutputLimit picks the cap for the closing round: never more than the
+// small closing budget, and never more than the operator configured.
+func closingOutputLimit(configured int) int {
+	if configured <= 0 || configured > closingRoundMaxTokens {
+		return closingRoundMaxTokens
+	}
+	return configured
+}
+
 // finishWithClosing ends a budget-stopped run with one last model call that has
 // no tools.
 //
@@ -1775,9 +1797,16 @@ func (r *runner) finishWithClosing(ctx context.Context, reason, system string) b
 	}
 	// Counted in Rounds because it really is a model call; the budget is
 	// already spent, so this is deliberately the one call past the cap.
+	//
+	// It does NOT reuse the normal per-reply budget or the user's reasoning
+	// level. This round exists to say what happened in a few sentences, and the
+	// reason it runs at all is usually that the model kept spending the whole
+	// budget on reasoning; giving it the same budget lets it do that again, and
+	// the turn ends with no visible text — the one outcome this round is here
+	// to prevent.
 	round := r.spec.Budget.AddRound()
 	r.messages = append(r.messages, llm.TextMessage(llm.RoleUser, closingPrompt(reason)))
-	if out, err := r.runModelRound(ctx, system, false, round); err != nil {
+	if out, err := r.runModelRoundWith(ctx, system, false, round, closingOutputLimit(r.spec.MaxOutputTokens), ""); err != nil {
 		// Pressing stop during the closing round is still a cancellation, not
 		// a completed turn that happened to run out of budget.
 		if ctx.Err() != nil {
