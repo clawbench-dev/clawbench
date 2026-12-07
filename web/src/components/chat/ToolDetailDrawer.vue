@@ -59,6 +59,7 @@ import { handleToolAction, handleToolContentHeaderClick, COPY_ICON_SVG, WRAP_ICO
 import { useLocalhostUrlClickHandler } from '@/composables/useLocalhostAnnotation.ts'
 import { store } from '@/stores/app.ts'
 import { useTableRowExpand } from '@/composables/useTableRowExpand.ts'
+import { handleCommitAnnotationClick } from '@/composables/useCommitDetailPopover.ts'
 import { readLineTargetFromEl } from '@/composables/useFilePathAnnotation.ts'
 
 const props = defineProps({
@@ -113,16 +114,10 @@ async function handleBodyClick(event) {
   // Handle table row click — open row-form modal
   if (handleTableRowClick(event)) return
 
-  // Handle commit-hash clicks (span or button) — bottom sheet is teleported to <body>,
-  // ChatMessageList's handleChatClick won't see these clicks.
-  const commitEl = event.target.closest('.chat-commit-hash, .chat-commit-open-btn')
-  if (commitEl) {
-    const sha = commitEl.getAttribute('data-commit-sha')
-    if (sha) {
-      window.dispatchEvent(new CustomEvent('navigate-to-commit', { detail: { sha } }))
-    }
-    return
-  }
+  // Commit annotation (chip → detail card, git button → commit files) — the
+  // bottom sheet is teleported to <body>, so ChatMessageList's handleChatClick
+  // never sees these clicks.
+  if (handleCommitAnnotationClick(event)) return
   // Handle file-open buttons or path
   const fileBtn = event.target.closest('.chat-file-open-btn, .chat-file-path')
   if (fileBtn) {

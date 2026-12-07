@@ -4636,6 +4636,29 @@ paths:
         "200":
           description: 文件列表
 
+  /api/git/commit-detail:
+    get:
+      tags: [Git]
+      summary: 单条提交的详情
+      description: |
+        聊天里 commit hash 弹卡的唯一数据来源：提交元信息（标题、正文、作者、
+        时间、分支标签、父提交）与变更文件清单（含每个文件的增删行数）。
+        与 `/api/git/verify-commits`（批量存在性校验）和 `/api/git/commit-files`
+        （历史视图按父提交分组的文件列表）分开，避免每次渲染都带上正文。
+      operationId: gitCommitDetail
+      parameters:
+        - $ref: "#/components/parameters/GitRepo"
+        - name: sha
+          in: query
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: 提交详情
+        "404":
+          description: 提交不存在或已被删除
+
   /api/git/working-tree:
     get:
       tags: [Git]

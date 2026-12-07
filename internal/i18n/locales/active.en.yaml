@@ -193,6 +193,7 @@ ProviderConfigConflict: Agent(s) {{.Agents}} are bound to another provider; this
 ProviderConfigConsentRequired: "This agent needs a config file change to apply the provider: {{.Files}}. Confirm and retry"
 ProviderModelsRequired: "Agent(s) {{.Agents}} use a backend that must declare at least one model; the model list cannot be emptied"
 InvalidSHA: Invalid commit SHA format
+CommitNotFound: Commit not found or already deleted
 InvalidBranchName: Invalid branch name
 UnknownBranch: This branch no longer exists
 ModelDiscoveryNotSupported: This agent does not support model discovery

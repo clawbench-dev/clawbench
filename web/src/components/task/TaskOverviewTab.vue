@@ -69,6 +69,7 @@ import TaskMailCard from '@/components/task/TaskMailCard.vue'
 import TaskScriptCard from '@/components/task/TaskScriptCard.vue'
 import { useFilePathAnnotation } from '@/composables/useFilePathAnnotation.ts'
 import { useCodeLinkPreview, handleVerifiedFilePathClick } from '@/composables/useCodeLinkPreview.ts'
+import { handleCommitAnnotationClick } from '@/composables/useCommitDetailPopover.ts'
 import { verifyCommitHashes } from '@/composables/useCommitHashAnnotation.ts'
 import { useLocalhostUrlClickHandler } from '@/composables/useLocalhostAnnotation.ts'
 import { handleCodeBlockClick, handleTableBlockClick } from '@/composables/useCodeBlockHeader.ts'
@@ -212,17 +213,8 @@ async function handlePromptClick(event: MouseEvent) {
   if (handleVerifiedFilePathClick(event, codeLinkPreview)) return
 
   const target = event.target as HTMLElement | null
-  // Handle commit-hash clicks
-  const commitEl = target?.closest('.chat-commit-hash, .chat-commit-open-btn')
-  if (commitEl) {
-    event.preventDefault()
-    event.stopPropagation()
-    const sha = commitEl.getAttribute('data-commit-sha')
-    if (sha) {
-      window.dispatchEvent(new CustomEvent('navigate-to-commit', { detail: { sha } }))
-    }
-    return
-  }
+  // Commit annotation: chip → detail card, git button → commit files.
+  if (handleCommitAnnotationClick(event)) return
   // Handle worktree action buttons
   const wtBtn = target?.closest('.chat-worktree-btn')
   if (wtBtn) {

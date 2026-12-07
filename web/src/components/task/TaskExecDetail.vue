@@ -174,6 +174,7 @@ import { useSessionIdentity } from '@/composables/useSessionIdentity.ts'
 import { useToolDetailDrawer } from '@/composables/useToolDetailDrawer.ts'
 import '@/assets/modal-footer-btn.css'
 import { useTableRowExpand } from '@/composables/useTableRowExpand.ts'
+import { handleCommitAnnotationClick } from '@/composables/useCommitDetailPopover.ts'
 import { useTaskExecStream } from '@/composables/useTaskExecStream.ts'
 import { terminateExecution } from '@/utils/taskExecUtils.ts'
 import { formatToolOutput } from '@/utils/renderToolDetail.ts'
@@ -703,17 +704,8 @@ async function handleContentClick(event) {
   // intercepted — directories / unverified paths fall through below.
   if (handleVerifiedFilePathClick(event, codeLinkPreview)) return
 
-  // 3. Handle commit-hash clicks (span or button)
-  const commitEl = event.target.closest('.chat-commit-hash, .chat-commit-open-btn')
-  if (commitEl) {
-    event.preventDefault()
-    event.stopPropagation()
-    const sha = commitEl.getAttribute('data-commit-sha')
-    if (sha) {
-      window.dispatchEvent(new CustomEvent('navigate-to-commit', { detail: { sha } }))
-    }
-    return
-  }
+  // 3. Commit annotation: chip → detail card, git button → commit files.
+  if (handleCommitAnnotationClick(event)) return
 
   // 4. Handle worktree action buttons
   const wtBtn = event.target.closest('.chat-worktree-btn')

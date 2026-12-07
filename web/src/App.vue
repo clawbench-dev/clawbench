@@ -797,6 +797,7 @@
     />
 
     <ToastNotification :toast="toast" />
+    <CommitDetailPopover />
     <VoiceOverlay />
     <CompletionPopover />
     <DialogOverlay />
@@ -851,6 +852,7 @@ import VoiceOverlay from './components/voice/VoiceOverlay.vue'
 import DownloadProgressBar from './components/common/DownloadProgressBar.vue'
 import { useDownloadProgress } from '@/composables/useDownloadProgress'
 import CompletionPopover from './components/common/CompletionPopover.vue'
+import CommitDetailPopover from './components/git/CommitDetailPopover.vue'
 import DialogOverlay from './components/common/DialogOverlay.vue'
 import UploadConflictDialog from './components/common/UploadConflictDialog.vue'
 import SessionDrawer from './components/session/SessionDrawer.vue'

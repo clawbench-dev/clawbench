@@ -16,7 +16,7 @@ vi.mock('vue-i18n', () => ({
 
 const {
   mockCopyText, mockOpenFilePath, mockHandleCodeBlockClick, mockHandleTableBlockClick,
-  mockHandleLocalhostUrlClick, mockDialogConfirm, mockDialogAlert,
+  mockHandleLocalhostUrlClick, mockDialogConfirm, mockDialogAlert, mockHandleCommitAnnotationClick,
 } = vi.hoisted(() => ({
   mockCopyText: vi.fn((text: string, cb?: () => void) => { if (cb) cb() }),
   mockOpenFilePath: vi.fn(),
@@ -25,6 +25,7 @@ const {
   mockHandleLocalhostUrlClick: vi.fn(() => false),
   mockDialogConfirm: vi.fn(() => Promise.resolve(true)),
   mockDialogAlert: vi.fn(() => Promise.resolve()),
+  mockHandleCommitAnnotationClick: vi.fn(() => false),
 }))
 
 vi.mock('@/utils/clipboard.ts', () => ({
@@ -52,6 +53,12 @@ vi.mock('@/composables/useFilePathAnnotation.ts', () => ({
 vi.mock('@/composables/useCodeBlockHeader.ts', () => ({
   handleCodeBlockClick: (e: Event) => mockHandleCodeBlockClick(e),
   handleTableBlockClick: (e: Event) => mockHandleTableBlockClick(e),
+}))
+
+// The commit handler is shared with every other rendered-markdown surface; this
+// test only cares that the modal hands the click over and stays open for it.
+vi.mock('@/composables/useCommitDetailPopover.ts', () => ({
+  handleCommitAnnotationClick: (e: Event) => mockHandleCommitAnnotationClick(e),
 }))
 
 vi.mock('@/composables/useLocalhostAnnotation.ts', () => ({
@@ -302,11 +309,11 @@ describe('TableRowModal — handleValueClick handlers', () => {
     expect(hotSwitchProject).toHaveBeenCalledWith('/path/to/wt')
   })
 
-  it('commit hash click dispatches navigate-to-commit event', async () => {
+  it('commit hash click is handed to the shared commit handler and keeps the modal open', async () => {
     mockHandleCodeBlockClick.mockReturnValue(false)
     mockHandleTableBlockClick.mockReturnValue(false)
     mockHandleLocalhostUrlClick.mockReturnValue(false)
-    const dispatchSpy = vi.spyOn(window, 'dispatchEvent')
+    mockHandleCommitAnnotationClick.mockReturnValue(true)
     const wrapper = mountModal({ data: { headers: ['A'], rows: [['1']], currentIndex: 0 } })
     const vm = wrapper.vm as any
     const commitEl = document.createElement('span')
@@ -317,9 +324,11 @@ describe('TableRowModal — handleValueClick handlers', () => {
     })
     const ev = { target, preventDefault: vi.fn(), stopPropagation: vi.fn() } as any
     await vm.handleValueClick(ev)
-    expect(dispatchSpy).toHaveBeenCalled()
-    expect(wrapper.emitted('close')).toBeTruthy()
-    dispatchSpy.mockRestore()
+    expect(mockHandleCommitAnnotationClick).toHaveBeenCalled()
+    // The card is anchored to a chip inside the modal — closing the modal would
+    // unmount that chip and take the card with it.
+    expect(wrapper.emitted('close')).toBeFalsy()
+    mockHandleCommitAnnotationClick.mockReturnValue(false)
   })
 
   it('file-open button click calls openFilePath', async () => {

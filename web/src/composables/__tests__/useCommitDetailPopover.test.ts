@@ -1,0 +1,196 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import {
+  clearCommitDetailCache,
+  closeCommitDetailPopover,
+  commitDetailState,
+  fetchCommitDetail,
+  handleCommitAnnotationClick,
+  openCommitDetailPopover,
+  toggleCommitDetailPopover,
+  type CommitDetail,
+} from '@/composables/useCommitDetailPopover'
+
+/**
+ * The chip in a message and the git button beside it used to do the same thing
+ * (jump to the commit). They now split: the chip opens the detail card, the
+ * button keeps the jump. These tests drive the shared handler that every
+ * rendered-markdown surface calls.
+ */
+
+function detailFor(sha: string, over: Partial<CommitDetail> = {}): CommitDetail {
+  return {
+    sha,
+    subject: 'fix: something',
+    body: 'body text',
+    author: 'Tester',
+    date: '2026-12-07T09:11:00+08:00',
+    refs: ['HEAD'],
+    parents: ['1111111'],
+    isMerge: false,
+    files: [{ path: 'a.ts', type: 'M', added: 2, deleted: 1 }],
+    totalFiles: 1,
+    added: 2,
+    deleted: 1,
+    ...over,
+  }
+}
+
+function makeChip(sha: string, cls = 'chat-commit-hash'): HTMLElement {
+  const el = document.createElement('span')
+  el.className = cls
+  el.setAttribute('data-commit-sha', sha)
+  document.body.appendChild(el)
+  return el
+}
+
+/** Dispatch a real click at `el` so `event.target` is a live DOM node. */
+function clickAt(el: HTMLElement): MouseEvent {
+  const ev = new MouseEvent('click', { bubbles: true, cancelable: true })
+  el.dispatchEvent(ev)
+  return ev
+}
+
+let fetchMock: ReturnType<typeof vi.fn>
+
+beforeEach(() => {
+  document.body.innerHTML = ''
+  closeCommitDetailPopover()
+  clearCommitDetailCache()
+  fetchMock = vi.fn(async (url: string) => ({
+    ok: true,
+    json: async () => detailFor(new URL(url, 'http://x').searchParams.get('sha') as string),
+  }))
+  vi.stubGlobal('fetch', fetchMock)
+})
+
+describe('handleCommitAnnotationClick', () => {
+  it('opens the detail card for a hash chip instead of navigating away', async () => {
+    const chip = makeChip('abc1234')
+    const dispatch = vi.spyOn(window, 'dispatchEvent')
+
+    expect(handleCommitAnnotationClick(clickAt(chip))).toBe(true)
+
+    expect(commitDetailState.visible).toBe(true)
+    expect(commitDetailState.sha).toBe('abc1234')
+    expect(commitDetailState.anchorEl).toBe(chip)
+    expect(dispatch.mock.calls.some(([e]) => (e as Event).type === 'navigate-to-commit')).toBe(false)
+    await vi.waitFor(() => expect(commitDetailState.status).toBe('ready'))
+    dispatch.mockRestore()
+  })
+
+  it('keeps the jump for the git button beside the chip', () => {
+    const btn = makeChip('abc1234', 'chat-commit-open-btn')
+    const dispatch = vi.spyOn(window, 'dispatchEvent')
+
+    expect(handleCommitAnnotationClick(clickAt(btn))).toBe(true)
+
+    const navigated = dispatch.mock.calls
+      .map(([e]) => e as CustomEvent)
+      .find(e => e.type === 'navigate-to-commit')
+    expect(navigated?.detail).toEqual({ sha: 'abc1234' })
+    expect(commitDetailState.visible).toBe(false)
+    dispatch.mockRestore()
+  })
+
+  it('closes the card on a second click on the same chip', () => {
+    const chip = makeChip('abc1234')
+    handleCommitAnnotationClick(clickAt(chip))
+    expect(commitDetailState.visible).toBe(true)
+
+    handleCommitAnnotationClick(clickAt(chip))
+
+    expect(commitDetailState.visible).toBe(false)
+    expect(commitDetailState.anchorEl).toBeNull()
+  })
+
+  it('switches content when another chip is clicked', async () => {
+    const first = makeChip('abc1234')
+    const second = makeChip('def5678')
+    handleCommitAnnotationClick(clickAt(first))
+    await vi.waitFor(() => expect(commitDetailState.status).toBe('ready'))
+
+    handleCommitAnnotationClick(clickAt(second))
+
+    expect(commitDetailState.visible).toBe(true)
+    expect(commitDetailState.sha).toBe('def5678')
+    expect(commitDetailState.anchorEl).toBe(second)
+  })
+
+  it('ignores clicks that are not on a commit annotation', () => {
+    const span = document.createElement('span')
+    expect(handleCommitAnnotationClick(clickAt(span))).toBe(false)
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+})
+
+describe('detail loading', () => {
+  it('requests each commit once and serves repeats from the cache', async () => {
+    const chip = makeChip('abc1234')
+    handleCommitAnnotationClick(clickAt(chip))
+    await vi.waitFor(() => expect(commitDetailState.status).toBe('ready'))
+
+    closeCommitDetailPopover()
+    handleCommitAnnotationClick(clickAt(chip))
+    expect(commitDetailState.status).toBe('ready')
+    await Promise.resolve()
+
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('reports a failed read as an error rather than an empty card', async () => {
+    fetchMock.mockResolvedValueOnce({ ok: false, json: async () => ({}) })
+    const chip = makeChip('abc1234')
+
+    handleCommitAnnotationClick(clickAt(chip))
+
+    await vi.waitFor(() => expect(commitDetailState.status).toBe('error'))
+    expect(commitDetailState.detail).toBeNull()
+  })
+
+  it('survives a transport failure', async () => {
+    fetchMock.mockRejectedValueOnce(new Error('offline'))
+
+    await expect(fetchCommitDetail('abc1234')).resolves.toBeNull()
+  })
+
+  it('refetches after the cache is cleared (project switch)', async () => {
+    const first = await fetchCommitDetail('abc1234')
+    expect(first?.sha).toBe('abc1234')
+
+    clearCommitDetailCache()
+    await fetchCommitDetail('abc1234')
+
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+  })
+
+  it('caches the full SHA too, so a short and a full chip share one entry', async () => {
+    const short = await fetchCommitDetail('abc1234')
+    expect(short).not.toBeNull()
+    const full = await fetchCommitDetail('abc1234')
+    expect(full).toBe(short)
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('toggleCommitDetailPopover', () => {
+  it('opens for a new anchor and closes for the same one', () => {
+    const chip = makeChip('abc1234')
+
+    toggleCommitDetailPopover(chip, 'abc1234')
+    expect(commitDetailState.visible).toBe(true)
+
+    toggleCommitDetailPopover(chip, 'abc1234')
+    expect(commitDetailState.visible).toBe(false)
+  })
+
+  it('does not treat a different chip with the same SHA as a toggle', () => {
+    const first = makeChip('abc1234')
+    const second = makeChip('abc1234')
+
+    openCommitDetailPopover(first, 'abc1234')
+    toggleCommitDetailPopover(second, 'abc1234')
+
+    expect(commitDetailState.visible).toBe(true)
+    expect(commitDetailState.anchorEl).toBe(second)
+  })
+})

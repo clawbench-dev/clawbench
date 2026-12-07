@@ -89,6 +89,7 @@ import { useTabDrawer } from '@/composables/useTabDrawer'
 import { useCodeLinkPreview, handleVerifiedFilePathClick } from '@/composables/useCodeLinkPreview.ts'
 import { useLocalhostUrlClickHandler } from '@/composables/useLocalhostAnnotation.ts'
 import { useTableRowExpand } from '@/composables/useTableRowExpand.ts'
+import { handleCommitAnnotationClick } from '@/composables/useCommitDetailPopover.ts'
 import { useFilePathAnnotation } from '@/composables/useFilePathAnnotation.ts'
 import { useDoubleClickCopy } from '@/composables/useDoubleClickCopy.ts'
 import { handleCodeBlockClick, handleTableBlockClick } from '@/composables/useCodeBlockHeader.ts'
@@ -142,15 +143,8 @@ async function handleContentClick(event) {
   // Ctrl/Cmd-click pins it; touch opens the bottom-sheet preview.
   if (handleVerifiedFilePathClick(event, codeLinkPreview)) return
 
-  // Commit hash — navigate the git history tab to it.
-  const commitEl = event.target.closest('.chat-commit-hash, .chat-commit-open-btn')
-  if (commitEl) {
-    event.preventDefault()
-    event.stopPropagation()
-    const sha = commitEl.getAttribute('data-commit-sha')
-    if (sha) window.dispatchEvent(new CustomEvent('navigate-to-commit', { detail: { sha } }))
-    return
-  }
+  // Commit annotation: chip → detail card, git button → commit files.
+  if (handleCommitAnnotationClick(event)) return
 
   // File open button or directory path text.
   const btn = event.target.closest('.chat-file-open-btn')

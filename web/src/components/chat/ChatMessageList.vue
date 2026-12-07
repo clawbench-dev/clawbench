@@ -293,6 +293,7 @@ import { GROUP_USER_TARGET_NAME } from '@/utils/groupRouting.ts'
 import TableRowModal from '@/components/common/TableRowModal.vue'
 import CodeLinkPreview from '@/components/file/CodeLinkPreview.vue'
 import { useCodeLinkPreview, handleVerifiedFilePathClick } from '@/composables/useCodeLinkPreview.ts'
+import { handleCommitAnnotationClick } from '@/composables/useCommitDetailPopover.ts'
 import { useChatMessageInteractions } from '@/composables/useChatMessageInteractions.ts'
 import { useFilePathAnnotation } from '@/composables/useFilePathAnnotation.ts'
 import { useLocalhostUrlClickHandler } from '@/composables/useLocalhostAnnotation.ts'
@@ -653,20 +654,9 @@ async function handleChatClick(event) {
     return
   }
 
-  // 4. Commit hash click (span or button) — check before file-path to prevent
-  //    7-char hex hashes from being misinterpreted as file paths.
-  //    Note: do NOT call navigateToFileViewer() here — handleNavigateToCommit
-  //    in App.vue switches to the history tab which hides the chat panel.
-  const commitEl = (event.target).closest('.chat-commit-hash, .chat-commit-open-btn')
-  if (commitEl) {
-    event.preventDefault()
-    event.stopPropagation()
-    const sha = commitEl.getAttribute('data-commit-sha')
-    if (sha) {
-      window.dispatchEvent(new CustomEvent('navigate-to-commit', { detail: { sha } }))
-    }
-    return
-  }
+  // 4. Commit annotation (chip → detail card, git button → commit files).
+  //    Checked before file-path so a 7-char hex hash is never read as a path.
+  if (handleCommitAnnotationClick(event)) return
 
   // 5. File open button OR directory path text click
   const btn = (event.target).closest('.chat-file-open-btn')

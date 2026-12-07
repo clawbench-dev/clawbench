@@ -31,6 +31,7 @@ import { flashElement } from '@/utils/domFlash'
 import { gt } from '@/composables/useLocale'
 import { openFilePath, readLineTargetFromEl } from '@/composables/useFilePathAnnotation.ts'
 import { handleCodeBlockClick, handleTableBlockClick } from '@/composables/useCodeBlockHeader.ts'
+import { handleCommitAnnotationClick } from '@/composables/useCommitDetailPopover.ts'
 import { useLocalhostUrlClickHandler } from '@/composables/useLocalhostAnnotation.ts'
 import { useDialog } from '@/composables/useDialog.ts'
 import { store } from '@/stores/app.ts'
@@ -146,18 +147,11 @@ async function handleValueClick(event) {
     return
   }
 
-  // 5. Commit hash
-  const commitEl = target.closest('.chat-commit-hash, .chat-commit-open-btn')
-  if (commitEl) {
-    event.preventDefault()
-    event.stopPropagation()
-    const sha = commitEl.getAttribute('data-commit-sha')
-    if (sha) {
-      window.dispatchEvent(new CustomEvent('navigate-to-commit', { detail: { sha } }))
-    }
-    emit('close')
-    return
-  }
+  // 5. Commit annotation: the chip opens the commit detail card, the git
+  //    button beside it jumps to the commit's files. The modal stays open —
+  //    the card is anchored to a chip inside it, so closing first would unmount
+  //    the anchor and take the card with it.
+  if (handleCommitAnnotationClick(event)) return
 
   // 6. File-open button or path text. Inert paths (verified missing / glob
   // patterns, data-path-type="none") keep their text but must not be opened —

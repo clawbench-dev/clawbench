@@ -59,16 +59,32 @@
         <span class="diff-meta-label">{{ t('git.commitMeta.description') }}</span>
         <span class="diff-meta-value">{{ commit.msg }}</span>
       </div>
+      <!-- Body and line counts come from the same commit-detail endpoint the
+           chat hash card uses (shared cache), so the panel states what the
+           commit actually did instead of only its subject line. -->
+      <div v-if="detail?.body" class="diff-meta-row">
+        <span class="diff-meta-label">{{ t('git.commitMeta.body') }}</span>
+        <span class="diff-meta-value diff-meta-body">{{ detail.body }}</span>
+      </div>
+      <div v-if="detail && detail.totalFiles > 0" class="diff-meta-row">
+        <span class="diff-meta-label">{{ t('git.commitMeta.changes') }}</span>
+        <span class="diff-meta-value">
+          {{ t('git.commitMeta.fileCount', { n: detail.totalFiles }) }}
+          <span v-if="detail.added" class="diff-meta-add">+{{ detail.added }}</span>
+          <span v-if="detail.deleted" class="diff-meta-del">-{{ detail.deleted }}</span>
+        </span>
+      </div>
     </template>
   </div>
 </template>
 
 <script setup>
-import { ref, computed } from 'vue'
+import { ref, computed, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { copyText } from '@/utils/clipboard.ts'
 import { baseName } from '@/utils/path.ts'
 import { FILE_OPEN_ICON_SVG } from '@/composables/useFilePathAnnotation.ts'
+import { fetchCommitDetail } from '@/composables/useCommitDetailPopover.ts'
 const { t, locale } = useI18n()
 
 const props = defineProps({
@@ -93,6 +109,29 @@ const props = defineProps({
 const emit = defineEmits(['open-file', 'reveal-file'])
 
 const shaCopied = ref(false)
+
+/**
+ * Commit body and line counts for the selected commit.
+ *
+ * Loaded here rather than passed down: four hosts render this panel (history
+ * tab, mobile sheet, and each one's file view) and all of them already have the
+ * list's `commit` object, which carries only the subject line. The endpoint's
+ * response is cached per SHA and shared with the chat hash card, so opening the
+ * same commit in both places costs one request.
+ */
+const detail = ref(null)
+
+watch(
+  () => [props.isWorkingTree, props.commit?.sha],
+  async ([isWorkingTree, sha]) => {
+    detail.value = null
+    if (isWorkingTree || !sha) return
+    const loaded = await fetchCommitDetail(sha)
+    // The selection may have moved while the request was in flight.
+    if (props.commit?.sha === sha) detail.value = loaded
+  },
+  { immediate: true }
+)
 
 // Show file name only when the path is available — the meta row renders
 // whatever per-file info exists and hides the rest.
@@ -188,6 +227,30 @@ function formatDate(dateStr) {
 
 .diff-meta-row-msg .diff-meta-value {
   font-weight: var(--font-weight-medium);
+}
+
+/* Multi-line commit body: keep the blank lines the author wrote (a body's
+   paragraphs are its meaning), a step quieter than the subject above it. */
+.diff-meta-body {
+  white-space: pre-wrap;
+  font-weight: 400;
+  color: var(--text-secondary, #495057);
+  font-size: var(--font-size-sm);
+}
+
+.diff-meta-add,
+.diff-meta-del {
+  margin-left: var(--space-2);
+  font-family: var(--font-mono);
+  font-size: var(--font-size-sm);
+}
+
+.diff-meta-add {
+  color: var(--color-green, #16a34a);
+}
+
+.diff-meta-del {
+  color: var(--color-red, #dc2626);
 }
 
 .diff-meta-file-name {

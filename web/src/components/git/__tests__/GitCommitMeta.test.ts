@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { mount } from '@vue/test-utils'
+import { mount, flushPromises } from '@vue/test-utils'
 
 vi.mock('vue-i18n', () => ({
   useI18n: () => ({ t: (k: string) => k, locale: { value: 'en' } }),
@@ -11,6 +11,10 @@ vi.mock('vue-i18n', () => ({
 
 vi.mock('@/composables/useFilePathAnnotation.ts', () => ({
   FILE_OPEN_ICON_SVG: '<svg class="file-open-icon"></svg>',
+}))
+
+vi.mock('@/composables/useCommitDetailPopover.ts', () => ({
+  fetchCommitDetail: vi.fn(() => Promise.resolve(null)),
 }))
 
 import GitCommitMeta from '@/components/git/GitCommitMeta.vue'
@@ -119,5 +123,63 @@ describe('GitCommitMeta — file annotations', () => {
     })
     expect(wrapper.find('.diff-meta-annotation').exists()).toBe(false)
     expect(wrapper.find('.diff-meta-open-btn').exists()).toBe(false)
+  })
+})
+
+describe('GitCommitMeta — commit body and line counts', () => {
+  it('shows the message body and the totals once the detail lands', async () => {
+    const { fetchCommitDetail } = await import('@/composables/useCommitDetailPopover')
+    vi.mocked(fetchCommitDetail).mockResolvedValueOnce({
+      sha: 'abc1234567',
+      subject: 'fix: x',
+      body: '第一段\n\n第二段',
+      author: 'me',
+      date: '2026-12-07T09:11:00+08:00',
+      refs: [],
+      parents: ['def'],
+      isMerge: false,
+      files: [],
+      totalFiles: 3,
+      added: 12,
+      deleted: 4,
+    })
+
+    const wrapper = mountMeta({
+      commit: { sha: 'abc1234567', author: 'me', date: '2026-12-07T09:11:00+08:00', msg: 'fix: x' },
+    })
+    await flushPromises()
+
+    expect(fetchCommitDetail).toHaveBeenCalledWith('abc1234567')
+    expect(wrapper.find('.diff-meta-body').text()).toContain('第一段')
+    expect(wrapper.text()).toContain('git.commitMeta.fileCount')
+    expect(wrapper.find('.diff-meta-add').text()).toBe('+12')
+    expect(wrapper.find('.diff-meta-del').text()).toBe('-4')
+  })
+
+  it('does not fetch anything for the working tree row', async () => {
+    const { fetchCommitDetail } = await import('@/composables/useCommitDetailPopover')
+    vi.mocked(fetchCommitDetail).mockClear()
+
+    mountMeta({ commit: { isWT: true }, isWorkingTree: true })
+
+    expect(fetchCommitDetail).not.toHaveBeenCalled()
+  })
+
+  it('drops a reply that arrives after the selection moved on', async () => {
+    const { fetchCommitDetail } = await import('@/composables/useCommitDetailPopover')
+    let resolveFirst: (v: unknown) => void = () => {}
+    vi.mocked(fetchCommitDetail).mockImplementationOnce(() => new Promise((r) => { resolveFirst = r as (v: unknown) => void }))
+    vi.mocked(fetchCommitDetail).mockResolvedValueOnce(null)
+
+    const wrapper = mountMeta({ commit: { sha: 'first1', author: 'me', date: '', msg: 'one' } })
+    await wrapper.setProps({ commit: { sha: 'second2', author: 'me', date: '', msg: 'two' } })
+
+    resolveFirst({
+      sha: 'first1', subject: 'one', body: 'stale body', author: 'me', date: '',
+      refs: [], parents: [], isMerge: false, files: [], totalFiles: 0, added: 0, deleted: 0,
+    })
+    await flushPromises()
+
+    expect(wrapper.find('.diff-meta-body').exists()).toBe(false)
   })
 })
