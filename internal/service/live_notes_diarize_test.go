@@ -441,3 +441,44 @@ func TestRelabelMergedGroupsShareOneLabel(t *testing.T) {
 		t.Fatalf("labels = %v, want both 张三", got)
 	}
 }
+
+// The 转写 tab can show the transcript as it was before the split only if the
+// pre-split labels survive somewhere. A split rewrites the rows in place, so
+// base_speaker is the only memory — and a channel that was never split still has
+// its original name in the rows.
+func TestLiveNoteChannelLabels(t *testing.T) {
+	setupGroupDB(t)
+	const token = "tok-labels"
+	for _, line := range []struct {
+		channel, speaker string
+		at               int64
+	}{
+		{"mic", "泷泽", 1000},
+		{"mic", "泷泽 2", 3000}, // the split rewrote this row
+		{"viewer:2", "张三", 2000},
+	} {
+		if _, err := store.WriteExec(
+			`INSERT INTO live_notes_segments (token, project_id, channel, speaker, started_at, duration_ms, text)
+			 VALUES (?, 1, ?, ?, ?, 1000, 'x')`, token, line.channel, line.speaker, line.at,
+		); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Only mic was split, and its base label is what the rows said first.
+	if err := SaveLiveNoteDiarization(token, "mic", "泷泽", voiceprint.DiarizeResult{
+		Segments: []voiceprint.Segment{{Start: 0, End: 1, Speaker: 0}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := LiveNoteChannelLabels(token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got["mic"] != "泷泽" {
+		t.Fatalf("mic = %q, want the pre-split label 泷泽", got["mic"])
+	}
+	if got["viewer:2"] != "张三" {
+		t.Fatalf("viewer:2 = %q, want its unsplit label 张三", got["viewer:2"])
+	}
+}

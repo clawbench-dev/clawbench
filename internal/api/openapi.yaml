@@ -12291,6 +12291,19 @@ paths:
                         type: integer
                         description: 实际改写的转写行数，0 = 这条音轨里只有一个人
                       error: { type: string }
+                  split:
+                    type: boolean
+                    description: |
+                      是否已经分过人（`live_notes_diarization` 里有行）。
+                      和 `enabled` 不是一回事：`enabled` 是「会后自动跑」的标记，
+                      服务端只在录音合并那一刻读一次，会议结束后改它不影响任何东西。
+                  channels:
+                    type: object
+                    additionalProperties: { type: string }
+                    description: |
+                      信道 → 分人前的标签（`base_speaker`；没分过的信道取它第一行的说话人）。
+                      「区分前」视图靠它还原：分人是就地改写 `live_notes_segments.speaker`，
+                      而 `transcript.vtt` 的 cue id 正是信道，所以这是唯一能对回去的键。
     patch:
       tags: [LiveShare]
       summary: 设置会议结束后是否按说话人拆分音轨

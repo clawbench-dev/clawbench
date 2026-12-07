@@ -90,10 +90,23 @@ func ServeLiveNotesDiarize(w http.ResponseWriter, r *http.Request) {
 			httpx.WriteLocalizedErrorf(w, r, http.StatusInternalServerError, "InternalError")
 			return
 		}
+		// The labels from before any split, so the reader can put the transcript
+		// back the way it was. Keyed by channel because that is what the cue id
+		// carries (a display name can be renamed; the channel cannot).
+		channels, err := service.LiveNoteChannelLabels(token)
+		if err != nil {
+			slog.Warn("live notes: channel labels failed", "err", err)
+			channels = map[string]string{}
+		}
 		httpx.WriteJSON(w, http.StatusOK, map[string]any{
-			"enabled": enabled,
-			"job":     diarizeJob(token),
-			"ready":   voiceprint.CurrentStatus().DiarizeReady(),
+			"enabled":  enabled,
+			"job":      diarizeJob(token),
+			"ready":    voiceprint.CurrentStatus().DiarizeReady(),
+			"channels": channels,
+			// Whether a split actually landed. `enabled` cannot answer that: it
+			// is the "run this after the meeting ends" switch, which is read once
+			// when the recording is merged and means nothing afterwards.
+			"split": service.HasLiveNoteDiarization(token),
 		})
 	case http.MethodPatch:
 		var body struct {

@@ -3,14 +3,13 @@ import { mount, flushPromises } from '@vue/test-utils'
 import { createI18n } from 'vue-i18n'
 import enMessages from '@/i18n/locales/en'
 
-const { apiGet, apiPatch, apiPost, toastShow } = vi.hoisted(() => ({
+const { apiGet, apiPost, toastShow } = vi.hoisted(() => ({
   apiGet: vi.fn(),
-  apiPatch: vi.fn(),
   apiPost: vi.fn(),
   toastShow: vi.fn(),
 }))
 
-vi.mock('@/utils/api', () => ({ apiGet, apiPatch, apiPost }))
+vi.mock('@/utils/api', () => ({ apiGet, apiPost }))
 vi.mock('@/composables/useToast', () => ({ useToast: () => ({ show: toastShow }) }))
 vi.mock('@/utils/appLog', () => ({ appLog: { d: vi.fn(), i: vi.fn(), w: vi.fn(), e: vi.fn() } }))
 
@@ -32,8 +31,8 @@ function job(over: JobOverrides = {}) {
   return { running: false, phase: '', done: 0, total: 0, speakers: 0, changed: 0, ...over }
 }
 
-function state(over: JobOverrides = {}, enabled = true) {
-  return { enabled, ready: true, job: job(over) }
+function state(over: JobOverrides = {}, extra: Record<string, unknown> = {}) {
+  return { enabled: true, ready: true, split: false, job: job(over), channels: {}, ...extra }
 }
 
 function mountBar(props: Record<string, unknown> = {}) {
@@ -45,7 +44,6 @@ function mountBar(props: Record<string, unknown> = {}) {
 
 beforeEach(() => {
   apiGet.mockReset()
-  apiPatch.mockReset()
   apiPost.mockReset()
   toastShow.mockReset()
 })
@@ -56,13 +54,37 @@ afterEach(() => {
 
 describe('MeetingDiarizeBar', () => {
   it('explains the missing model instead of offering a dead button', async () => {
-    apiGet.mockResolvedValue({ enabled: false, ready: false, job: job() })
+    apiGet.mockResolvedValue(state({}, { ready: false }))
     const w = mountBar()
     await flushPromises()
 
     expect(w.get('[data-role="meeting-diarize-note"]').text()).toContain('voiceprint')
     expect(w.get('[data-role="meeting-diarize-run"]').attributes('disabled')).toBeDefined()
-    expect(w.get('[data-role="meeting-diarize-toggle"]').attributes('disabled')).toBeDefined()
+  })
+
+  // The 已开启/未开启 badge and its 开启/关闭 button are gone: that switch is read
+  // once, when the recording is merged, so flipping it on a finished meeting did
+  // nothing — which is exactly why it made no sense to read.
+  it('offers one action and no switch', async () => {
+    apiGet.mockResolvedValue(state())
+    const w = mountBar()
+    await flushPromises()
+
+    expect(w.find('[data-role="meeting-diarize-toggle"]').exists()).toBe(false)
+    expect(w.find('[data-role="meeting-diarize-state"]').exists()).toBe(false)
+    expect(w.find('[data-role="meeting-diarize-run"]').exists()).toBe(true)
+  })
+
+  it('asks to split before it has run, and to re-split after', async () => {
+    apiGet.mockResolvedValueOnce(state())
+    const first = mountBar()
+    await flushPromises()
+    expect(first.get('[data-role="meeting-diarize-run"]').text()).toBe('Split now')
+
+    apiGet.mockResolvedValueOnce(state({ phase: 'done', speakers: 2, changed: 9 }, { split: true }))
+    const second = mountBar()
+    await flushPromises()
+    expect(second.get('[data-role="meeting-diarize-run"]').text()).toContain('again')
   })
 
   it('shows the channel progress while it runs', async () => {
@@ -71,7 +93,6 @@ describe('MeetingDiarizeBar', () => {
     await flushPromises()
 
     expect(w.get('[data-role="meeting-diarize-note"]').text()).toContain('1/3')
-    expect(w.get('[data-role="meeting-diarize-state"]').text()).toBe('On')
   })
 
   it('says "rewriting the transcript" while the file is re-rendered', async () => {
@@ -85,7 +106,7 @@ describe('MeetingDiarizeBar', () => {
   // The whole complaint behind this control: the job finished and the reader
   // could not tell what had happened. The outcome has to be on screen.
   it('reports how many speakers and lines a finished split produced', async () => {
-    apiGet.mockResolvedValue(state({ phase: 'done', speakers: 3, changed: 34 }))
+    apiGet.mockResolvedValue(state({ phase: 'done', speakers: 3, changed: 34 }, { split: true }))
     const w = mountBar({ hasDownstream: true })
     await flushPromises()
 
@@ -97,7 +118,7 @@ describe('MeetingDiarizeBar', () => {
   })
 
   it('says so when the channel carried one voice, rather than "done"', async () => {
-    apiGet.mockResolvedValue(state({ phase: 'done', speakers: 1, changed: 0 }))
+    apiGet.mockResolvedValue(state({ phase: 'done', speakers: 1, changed: 0 }, { split: true }))
     const w = mountBar()
     await flushPromises()
 
@@ -107,7 +128,7 @@ describe('MeetingDiarizeBar', () => {
   // A re-run rewrites no rows (they already carry the new names) but it is not
   // the same thing as "one voice", and saying it was would look like a failure.
   it('distinguishes a re-run from a channel with one voice', async () => {
-    apiGet.mockResolvedValue(state({ phase: 'done', speakers: 3, changed: 0 }))
+    apiGet.mockResolvedValue(state({ phase: 'done', speakers: 3, changed: 0 }, { split: true }))
     const w = mountBar()
     await flushPromises()
 
@@ -116,13 +137,28 @@ describe('MeetingDiarizeBar', () => {
     expect(note).not.toContain('unchanged')
   })
 
+  it('reports the pre-split labels up, so the parent can draw that view', async () => {
+    apiGet.mockResolvedValue(state({}, { split: true, channels: { mic: '张三', 'viewer:2': '李四' } }))
+    const w = mountBar()
+    await flushPromises()
+
+    const states = w.emitted('state')
+    expect(states).toHaveLength(1)
+    expect(states![0][0]).toMatchObject({
+      split: true,
+      running: false,
+      ready: true,
+      channels: { mic: '张三', 'viewer:2': '李四' },
+    })
+  })
+
   it('tells the parent to re-read the transcript once the split lands', async () => {
     // Fake timers first: the poll interval is created during the first read, so
     // swapping the clock afterwards leaves it on the real one.
     vi.useFakeTimers()
     apiGet
       .mockResolvedValueOnce(state({ running: true, phase: 'channel', done: 0, total: 1 }))
-      .mockResolvedValueOnce(state({ phase: 'done', speakers: 2, changed: 9 }))
+      .mockResolvedValueOnce(state({ phase: 'done', speakers: 2, changed: 9 }, { split: true }))
     const w = mountBar()
     await vi.advanceTimersByTimeAsync(0)
     expect(w.emitted('finished')).toBeUndefined()
@@ -131,20 +167,28 @@ describe('MeetingDiarizeBar', () => {
     expect(w.emitted('finished')).toHaveLength(1)
   })
 
-  it('flips the auto-run switch through the server', async () => {
-    apiGet.mockResolvedValue(state({}, false))
-    apiPatch.mockResolvedValue({ enabled: true })
-    const w = mountBar()
+  // A split done in an earlier session leaves no job state behind, and the
+  // machine that opens the record may not even have the model. Saying "needs the
+  // voiceprint model" there read as if the split had never happened.
+  it('describes a split from an earlier session by its result, not by the model', async () => {
+    apiGet.mockResolvedValue(state({}, { split: true, ready: false }))
+    const w = mountBar({ speakerCount: 3 })
     await flushPromises()
 
-    await w.get('[data-role="meeting-diarize-toggle"]').trigger('click')
+    const note = w.get('[data-role="meeting-diarize-note"]').text()
+    expect(note).toContain('split into 3 speakers')
+    // The missing model only limits re-running it, and the note says exactly that.
+    expect(note).toContain('cannot be re-run')
+  })
+
+  it('does not mention the model when it is installed', async () => {
+    apiGet.mockResolvedValue(state({}, { split: true, ready: true }))
+    const w = mountBar({ speakerCount: 2 })
     await flushPromises()
 
-    expect(apiPatch).toHaveBeenCalledWith(
-      '/api/live-share/notes/sessions/diarize?token=tok',
-      { enabled: true },
-    )
-    expect(w.get('[data-role="meeting-diarize-state"]').text()).toBe('On')
+    const note = w.get('[data-role="meeting-diarize-note"]').text()
+    expect(note).toContain('split into 2 speakers')
+    expect(note.toLowerCase()).not.toContain('voiceprint')
   })
 
   it('starts a split and then polls', async () => {

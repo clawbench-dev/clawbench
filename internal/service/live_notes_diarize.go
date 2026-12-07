@@ -291,6 +291,64 @@ func RelabelLiveNoteChannel(token, channel, baseSpeaker string, baseAt int64, re
 	return changed, speakers, nil
 }
 
+// LiveNoteChannelLabels returns the label each channel carried BEFORE any
+// speaker split, keyed by channel.
+//
+// A split rewrites live_notes_segments.speaker in place, so the original label
+// survives in exactly one place: live_notes_diarization.base_speaker. That is
+// what the 转写 tab needs to show the transcript "as it was before the split"
+// without a second copy of the rows.
+//
+// A channel that was never split has no diarization row, and its lines still
+// carry the original name — the first line's speaker is that name. Reading it
+// from the first line rather than from the diarization table is what keeps an
+// unsplit channel honest: after a re-run the labels in the rows are already the
+// split ones, and base_speaker is the only memory of what they used to be.
+func LiveNoteChannelLabels(token string) (map[string]string, error) {
+	rows, err := store.ReadDB().Query(
+		`SELECT s.channel, s.speaker
+		   FROM live_notes_segments s
+		  WHERE s.token = ?
+		    AND s.id = (SELECT MIN(m.id) FROM live_notes_segments m
+		                 WHERE m.token = s.token AND m.channel = s.channel)`,
+		token,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("live notes: channel labels: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	out := map[string]string{}
+	for rows.Next() {
+		var channel, speaker string
+		if err := rows.Scan(&channel, &speaker); err != nil {
+			return nil, fmt.Errorf("live notes: scan channel label: %w", err)
+		}
+		out[channel] = speaker
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("live notes: iterate channel labels: %w", err)
+	}
+
+	// The split's own record wins: it holds the name from before the first run,
+	// while the rows above now hold whatever the last run wrote.
+	splitRows, err := store.ReadDB().Query(
+		`SELECT channel, base_speaker FROM live_notes_diarization
+		  WHERE token = ? AND base_speaker <> ''`, token,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("live notes: split base labels: %w", err)
+	}
+	defer func() { _ = splitRows.Close() }()
+	for splitRows.Next() {
+		var channel, base string
+		if err := splitRows.Scan(&channel, &base); err != nil {
+			return nil, fmt.Errorf("live notes: scan split base label: %w", err)
+		}
+		out[channel] = base
+	}
+	return out, splitRows.Err()
+}
+
 // dominantSpeaker is the cluster with the most speaking time.
 func dominantSpeaker(segs []voiceprint.Segment) int {
 	total := map[int]float64{}

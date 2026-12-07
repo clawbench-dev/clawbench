@@ -21,6 +21,15 @@ export interface VttCue {
   startMs: number
   endMs: number
   /**
+   * The channel this cue came from (`mic`, `viewer:2`), i.e. the cue id.
+   *
+   * The id is the stable identity: a display name is renamed, reused and
+   * localized, so a reader that has to put the transcript back the way it was
+   * before a speaker split can only do it by channel. Empty for event cues,
+   * which are not speech.
+   */
+  channel?: string
+  /**
    * Set for a file event rather than speech.
    *
    * The writer marks these with the cue id `file` (see LiveNoteFileCueID in
@@ -50,12 +59,15 @@ export function parseVttCues(vtt: string): VttCue[] {
     const [startMs, endMs] = parseTiming(lines[timing])
     // The line above the timing line is the cue identifier, when there is one.
     const id = timing > 0 ? lines[timing - 1].trim() : ''
+    const kind = id === 'file' ? 'file' as const : id === 'screen' ? 'screen' as const : undefined
     cues.push({
       speaker: parseSpeaker(payload),
       text: renderCue(payload),
       startMs,
       endMs,
-      ...(id === 'file' ? { kind: 'file' as const } : id === 'screen' ? { kind: 'screen' as const } : {}),
+      // Everything that is not an event cue carries its channel as the id.
+      channel: kind ? '' : id,
+      ...(kind ? { kind } : {}),
     })
   }
   return cues

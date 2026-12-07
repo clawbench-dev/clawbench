@@ -1,42 +1,27 @@
 <template>
-  <!-- Speaker split, drawn at the TOP of the 转写 tab: that is the only place
-       its result is visible, and the only place where "is this transcript
-       telling me who said what" is the reader's actual question. It used to sit
-       in 资源 next to the share card, where it read as a second publish toggle
-       with no visible effect on the page it lived in. -->
-  <div class="dz" :data-on="diarize.enabled ? 'y' : 'n'" data-role="meeting-diarize">
+  <!-- Speaker split: one action, one status line.
+       There used to be a 已开启/未开启 badge plus an 开启/关闭 button next to the
+       run button, and nobody could tell what it meant — reasonably so. That
+       switch is read exactly once, when the recording is merged at the end of
+       the meeting; flipping it here, on a finished meeting, did nothing at all.
+       It is gone. What is left says what happened ("分出 2 个说话人，改写 34
+       行") and offers the one action that can change it. -->
+  <div class="dz" data-role="meeting-diarize">
     <span class="dz-icon"><AudioLines :size="14" /></span>
     <div class="dz-main">
-      <div class="dz-head">
-        <span class="dz-title">{{ t('meeting.detail.diarizeTitle') }}</span>
-        <span class="dz-state" data-role="meeting-diarize-state">
-          {{ diarize.enabled ? t('meeting.detail.diarizeOn') : t('meeting.detail.diarizeOff') }}
-        </span>
-      </div>
-      <!-- One line of feedback, not two buttons and silence: the job's outcome
-           ("6 个说话人，改写 34 行") is the thing the reader came for. -->
+      <div class="dz-title">{{ t('meeting.detail.diarizeTitle') }}</div>
       <div class="dz-note" data-role="meeting-diarize-note">{{ note }}</div>
     </div>
-    <div class="dz-actions">
-      <button
-        class="fbtn"
-        type="button"
-        data-role="meeting-diarize-toggle"
-        :disabled="!canToggle"
-        @click="toggleDiarize"
-      >
-        {{ diarize.enabled ? t('meeting.detail.diarizeTurnOff') : t('meeting.detail.diarizeTurnOn') }}
-      </button>
-      <button
-        class="fbtn"
-        type="button"
-        data-role="meeting-diarize-run"
-        :disabled="!canRun"
-        @click="runDiarize"
-      >
-        {{ ran ? t('meeting.detail.diarizeRerun') : t('meeting.detail.diarizeStart') }}
-      </button>
-    </div>
+    <button
+      class="fbtn dz-act"
+      type="button"
+      data-role="meeting-diarize-run"
+      :disabled="!canRun"
+      @click="runDiarize"
+    >
+      <span v-if="diarize.job.running" class="li-spinner dz-spin" aria-hidden="true" />
+      {{ actionLabel }}
+    </button>
   </div>
 </template>
 
@@ -49,14 +34,29 @@
  * phone being passed around) carries several. It runs after the recording is
  * merged, because the model needs the whole thing before it can say who spoke
  * when.
+ *
+ * The component owns the ACTION and the STATE, and reports both up: the parent
+ * needs the per-channel pre-split labels to draw the 区分前 view, and needs to
+ * know whether a split landed to offer that view at all.
  */
 import { computed, onBeforeUnmount, onMounted, reactive, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { AudioLines } from 'lucide-vue-next'
 import '@/assets/modal-footer-btn.css'
 import { useToast } from '@/composables/useToast'
-import { apiGet, apiPatch, apiPost } from '@/utils/api'
+import { apiGet, apiPost } from '@/utils/api'
 import { appLog } from '@/utils/appLog'
+
+/** What the parent needs from this component. */
+export interface DiarizeState {
+  /** A split has been applied to the transcript rows. */
+  split: boolean
+  running: boolean
+  /** The voiceprint model is installed; without it nothing can run. */
+  ready: boolean
+  /** channel → the label that channel carried BEFORE the split. */
+  channels: Record<string, string>
+}
 
 const props = defineProps<{
   token: string
@@ -67,9 +67,19 @@ const props = defineProps<{
    * the 转写 tab about who said what.
    */
   hasDownstream?: boolean
+  /**
+   * How many speakers the transcript currently shows, counted by the parent from
+   * the rows it is drawing.
+   *
+   * It is what lets the state line say "分成 3 个说话人" about a meeting that was
+   * split in an earlier session: the job's own count lives in memory and is gone
+   * after a restart, so without this the only thing left to say about a finished
+   * split was "needs the voiceprint model", which reads as if nothing happened.
+   */
+  speakerCount?: number
 }>()
 
-const emit = defineEmits<{ finished: [] }>()
+const emit = defineEmits<{ finished: []; state: [DiarizeState] }>()
 
 const { t } = useI18n()
 const toast = useToast()
@@ -87,21 +97,20 @@ interface DiarizeJob {
 const EMPTY_JOB: DiarizeJob = { running: false, phase: '', done: 0, total: 0, speakers: 0, changed: 0 }
 
 const diarize = reactive({
-  enabled: false,
-  /** The voiceprint model is installed — without it the split cannot run. */
+  split: false,
   ready: false,
-  saving: false,
   job: { ...EMPTY_JOB } as DiarizeJob,
 })
 let timer: ReturnType<typeof setInterval> | null = null
 
-/** Whether a finished run left anything to re-read. */
-const ran = computed(() => diarize.job.phase === 'done' || diarize.job.changed > 0)
-const canToggle = computed(() => diarize.ready && !diarize.saving)
 const canRun = computed(() => diarize.ready && !diarize.job.running)
 
+const actionLabel = computed(() => {
+  if (diarize.split) return t('meeting.detail.diarizeRerun')
+  return t('meeting.detail.diarizeStart')
+})
+
 const note = computed(() => {
-  if (!diarize.ready) return t('meeting.create.diarizeNeedsModel')
   const job = diarize.job
   if (job.running) {
     return job.phase === 'render'
@@ -121,6 +130,17 @@ const note = computed(() => {
       ? t('meeting.detail.diarizeAlreadySplit', { speakers: job.speakers })
       : t('meeting.detail.diarizeNoChange')
   }
+  // A split that happened in an EARLIER session has no job state left, but the
+  // transcript is still split — saying "needs the model" here would claim
+  // nothing had happened. The missing model only limits re-running it.
+  if (diarize.split) {
+    const speakers = props.speakerCount ?? 0
+    if (!diarize.ready) return t('meeting.detail.diarizeSplitNoModel', { speakers })
+    return t('meeting.detail.diarizeSplitState', { speakers })
+  }
+  if (!diarize.ready) return t('meeting.create.diarizeNeedsModel')
+  // Nothing has run on this meeting yet. Say what the button will do, since the
+  // switch that used to explain it is gone.
   return t('meeting.detail.diarizeHint')
 })
 
@@ -143,10 +163,22 @@ async function load(): Promise<void> {
   if (!props.token) return
   const wasRunning = diarize.job.running
   try {
-    const data = await apiGet<{ enabled: boolean; ready: boolean; job: DiarizeJob }>(url())
-    diarize.enabled = data.enabled
+    const data = await apiGet<{
+      enabled: boolean
+      ready: boolean
+      split: boolean
+      job: DiarizeJob
+      channels?: Record<string, string>
+    }>(url())
     diarize.ready = data.ready
+    diarize.split = Boolean(data.split)
     diarize.job = { ...EMPTY_JOB, ...(data.job || {}) }
+    emit('state', {
+      split: diarize.split,
+      running: diarize.job.running,
+      ready: diarize.ready,
+      channels: data.channels ?? {},
+    })
     if (diarize.job.running) startPoll()
     else stopPoll()
     // The split rewrote transcript.vtt; the tab is reading the old copy until
@@ -154,20 +186,6 @@ async function load(): Promise<void> {
     if (wasRunning && !diarize.job.running && diarize.job.changed > 0) emit('finished')
   } catch (e) {
     appLog.e('MeetingDiarize', 'load diarize state failed', e)
-  }
-}
-
-async function toggleDiarize(): Promise<void> {
-  if (!canToggle.value) return
-  diarize.saving = true
-  try {
-    const data = await apiPatch<{ enabled: boolean }>(url(), { enabled: !diarize.enabled })
-    diarize.enabled = data.enabled
-  } catch (e) {
-    appLog.e('MeetingDiarize', 'toggle diarize failed', e)
-    toast.show(t('meeting.detail.diarizeFailed'), { icon: 'warning', type: 'error' })
-  } finally {
-    diarize.saving = false
   }
 }
 
@@ -191,9 +209,9 @@ onBeforeUnmount(stopPoll)
 <style scoped>
 .dz {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   gap: var(--space-4);
-  padding: var(--space-4);
+  padding: var(--space-4) var(--space-5);
   border: 1px solid var(--border-color);
   border-radius: var(--radius-md);
   background: var(--bg-secondary);
@@ -206,34 +224,16 @@ onBeforeUnmount(stopPoll)
   height: calc(26 * var(--dp));
   flex-shrink: 0;
   border-radius: var(--radius-sm);
-  background: var(--bg-tertiary);
-  color: var(--text-muted);
-  transition: background var(--duration-base) ease, color var(--duration-base) ease;
-}
-.dz[data-on='y'] .dz-icon {
-  background: color-mix(in srgb, var(--accent-color) 14%, transparent);
+  background: color-mix(in srgb, var(--accent-color) 12%, transparent);
   color: var(--accent-color);
 }
 .dz-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: var(--space-1); }
-.dz-head { display: flex; align-items: center; gap: var(--space-3); }
 .dz-title { font-size: var(--font-size-sm); font-weight: 650; color: var(--text-primary); }
-/* State is a word, not just a colour: three of the 36 themes paint the accent
-   orange, which on its own would read as "warning". */
-.dz-state {
-  flex-shrink: 0;
-  height: calc(18 * var(--dp));
-  padding: 0 var(--space-3);
-  border-radius: var(--radius-full);
-  background: var(--bg-tertiary);
-  color: var(--text-muted);
-  font-size: var(--font-size-2xs);
-  font-weight: 600;
-  line-height: calc(18 * var(--dp));
-}
-.dz[data-on='y'] .dz-state {
-  background: color-mix(in srgb, var(--accent-color) 14%, transparent);
-  color: var(--accent-color);
-}
-.dz-note { font-size: var(--font-size-xs); line-height: 1.6; color: var(--text-hint); }
-.dz-actions { display: flex; gap: var(--space-3); flex-shrink: 0; align-items: center; }
+/* --text-secondary, not the --text-hint other hint rows use: this line is the
+   whole state of the control (did it run, how many speakers, why the button is
+   off), and hint reads at 2.4:1 on the dark themes — the reader who complained
+   about this banner could not read the explanation either. */
+.dz-note { font-size: var(--font-size-xs); line-height: 1.6; color: var(--text-secondary); }
+.dz-act { flex-shrink: 0; }
+.dz-spin { --li-size: calc(12 * var(--dp)); }
 </style>
