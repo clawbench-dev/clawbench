@@ -56,24 +56,25 @@ func TestModelContextWindow(t *testing.T) {
 	require.Zero(t, ModelContextWindow("wide"))
 }
 
-// TestOutputTokenBudget pins the ceiling rule: a model's own limit is used when
-// the catalog publishes one, and it is clamped — asking for more than the
-// ceiling makes some endpoints reject the call or reserve quota.
+// TestOutputTokenBudget pins that a published limit is requested AS-IS: no
+// ceiling of our own. A 16k cap used to cut an ordinary reply that asked for
+// several large tool calls at once, and every call in it was then refused as
+// truncated.
 func TestOutputTokenBudget(t *testing.T) {
 	withCatalogSnapshot(t, []CatalogProvider{
 		{ID: "p1", Models: []CatalogModel{
 			{ID: "small", Output: 4096},
-			{ID: "huge", Output: MaxOutputTokenBudget * 4},
+			{ID: "huge", Output: DefaultOutputTokenBudget * 4},
 			{ID: "unset", Output: 0},
 		}},
 	})
 
 	require.Equal(t, 4096, OutputTokenBudget("small"))
-	require.Equal(t, MaxOutputTokenBudget, OutputTokenBudget("huge"),
-		"a published limit above the ceiling is clamped")
-	require.Equal(t, MaxOutputTokenBudget, OutputTokenBudget("unset"),
-		"an unset limit asks for the ceiling, which is only an upper bound")
-	require.Equal(t, MaxOutputTokenBudget, OutputTokenBudget("never-heard-of"))
+	require.Equal(t, DefaultOutputTokenBudget*4, OutputTokenBudget("huge"),
+		"a published limit must not be clamped")
+	require.Equal(t, DefaultOutputTokenBudget, OutputTokenBudget("unset"),
+		"an unset limit falls back, which is only an upper bound")
+	require.Equal(t, DefaultOutputTokenBudget, OutputTokenBudget("never-heard-of"))
 }
 
 // TestAgentEffectiveModeID: the built-in agent has no agent to ask for its mode,

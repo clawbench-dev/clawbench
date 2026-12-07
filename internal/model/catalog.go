@@ -221,24 +221,30 @@ func CatalogOutputLimitForModel(modelID string) int {
 // to", and that default is often smaller than one reasoning round: a reasoning
 // model spends the budget thinking first, so the endpoint returns empty content
 // (or a half-written answer) with finish_reason=length. Asking for the model's
-// own limit fixes that; the ceiling keeps one call from asking for hundreds of
-// thousands of tokens, which some endpoints reject or reserve quota for.
+// own limit fixes that.
 //
-// An unknown model (a local proxy, an id the catalog has never seen) gets the
-// ceiling, which is only an upper bound — a model that does not need it stops
-// earlier.
+// A published limit is used AS-IS, with no ceiling of our own. The old 16k cap
+// turned an ordinary reply that asked for several large tool calls at once into
+// finish_reason=length: every call in it was then refused as "truncated" while
+// the model could have written all of them. pi requests the model's own number
+// here for the same reason.
+//
+// An unknown model (a local proxy, an id the catalog has never seen) gets
+// DefaultOutputTokenBudget, which is only an upper bound — a model that does not
+// need it stops earlier.
 func OutputTokenBudget(modelID string) int {
-	if limit := CatalogOutputLimitForModel(modelID); limit > 0 && limit < MaxOutputTokenBudget {
+	if limit := CatalogOutputLimitForModel(modelID); limit > 0 {
 		return limit
 	}
-	return MaxOutputTokenBudget
+	return DefaultOutputTokenBudget
 }
 
-// MaxOutputTokenBudget is the ceiling OutputTokenBudget will request.
+// DefaultOutputTokenBudget is what a model with no catalog entry gets.
 //
-// 16384 covers a long reasoning round plus a long answer without asking an
-// endpoint for a number it may reject or reserve quota against.
-const MaxOutputTokenBudget = 16384
+// It is a fallback, not a ceiling: 16384 covers a long reasoning round plus a
+// long answer without asking an endpoint for a number it may reject or reserve
+// quota against.
+const DefaultOutputTokenBudget = 16384
 
 // ModelContextWindow returns the context window (in tokens) the catalog
 // publishes for a model id, or 0 when the snapshot has no entry for it.
