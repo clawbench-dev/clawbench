@@ -914,6 +914,14 @@ func CancelSession(sessionID string) bool {
 	// Take the runner out of the registry atomically. Removing it is what marks
 	// the session as not running, and the entry always carries a cancel func, so
 	// the old "running but nothing to cancel" branch is no longer reachable.
+	//
+	// Deliberately before the turn goroutine has unwound: the runner in the
+	// registry answers "who does the next message go to" as well as "can this
+	// session be cancelled", so a message sent a second after cancelling must
+	// get a fresh runner, not this dying one. The cost is that an empty
+	// registry does NOT mean no turn is running — the goroutine here keeps
+	// writing to the DB for a while. To wait for that, use the package-level
+	// turnInFlightCount in run_turn.go (beginTurn), not this registry.
 	runner, ok := takeRunner(sessionID)
 	if !ok {
 		// Not running — already cancelled (idempotent).

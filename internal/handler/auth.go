@@ -136,8 +136,8 @@ func clientIP(r *http.Request) string {
 // SPA calls it to decide whether to show the login screen. If the two disagreed,
 // a caller could be told it is authenticated while every other API returns 401.
 func ServeAuthCheck(w http.ResponseWriter, r *http.Request) {
-	if model.SessionToken == "" && model.CookieToken == "" {
-		// No password set, always authenticated
+	if !model.AuthRequired() {
+		// No password and no enterprise login, always authenticated
 		w.WriteHeader(http.StatusOK)
 		return
 	}
@@ -206,8 +206,14 @@ func ServeLogin(w http.ResponseWriter, r *http.Request) {
 		// Password verification (ISS-003a)
 		var authenticated bool
 		if model.SessionToken == "" {
-			// No password configured
-			authenticated = true
+			// No password configured. With enterprise login ON this must NOT
+			// mean "open access": the login page shows the enterprise entry,
+			// and an empty password would walk straight past the directory.
+			if ent := model.ConfigInstance.Auth.Enterprise; ent.Enabled {
+				authenticated = false
+			} else {
+				authenticated = true
+			}
 		} else if model.PasswordIsSHA256 {
 			// Password stored as SHA-256 hash — hash the submitted password and compare
 			hash := sha256.Sum256([]byte(body.Password + "clawbench-salt"))

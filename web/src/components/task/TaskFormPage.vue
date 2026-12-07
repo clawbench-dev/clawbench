@@ -142,7 +142,7 @@
               <input v-model="form.mailBody" class="form-input" :placeholder="t('task.form.mailBodyPlaceholder')" />
             </div>
             <label class="checkbox-label mail-attach-check">
-              <input type="checkbox" v-model="form.mailHasAttachment" />
+              <input type="checkbox" class="settings-item__choice" v-model="form.mailHasAttachment" />
               <span>{{ t('task.form.mailHasAttachment') }}</span>
             </label>
             <div class="form-hint">{{ t('task.form.mailGateHint') }}</div>
@@ -160,7 +160,7 @@
               <div class="event-type-group-label">{{ group.label }}</div>
               <div class="event-type-checks">
                 <label v-for="et in group.options" :key="et.value" class="checkbox-label">
-                  <input type="checkbox" :value="et.value" v-model="selectedEventTypes" />
+                  <input type="checkbox" class="settings-item__choice" :value="et.value" v-model="selectedEventTypes" />
                   <span>{{ et.label }}</span>
                 </label>
               </div>
@@ -285,15 +285,15 @@
           <label class="form-label">{{ t('task.form.repeatMode') }}</label>
           <div class="radio-group">
             <label class="radio-label">
-              <input type="radio" v-model="form.repeatMode" value="once" />
+              <input type="radio" class="settings-item__choice" v-model="form.repeatMode" value="once" />
               <span>{{ t('task.form.repeatOnce') }}</span>
             </label>
             <label class="radio-label">
-              <input type="radio" v-model="form.repeatMode" value="limited" />
+              <input type="radio" class="settings-item__choice" v-model="form.repeatMode" value="limited" />
               <span>{{ t('task.form.repeatLimited') }}</span>
             </label>
             <label class="radio-label">
-              <input type="radio" v-model="form.repeatMode" value="unlimited" />
+              <input type="radio" class="settings-item__choice" v-model="form.repeatMode" value="unlimited" />
               <span>{{ t('task.form.repeatUnlimited') }}</span>
             </label>
           </div>
@@ -1555,13 +1555,6 @@ onMounted(() => {
   gap: var(--space-3);
   font-size: var(--font-size-md);
   color: var(--text-primary, #1a1a1a);
-  cursor: pointer;
-}
-
-.radio-label input[type="radio"] {
-  width: calc(14 * var(--dp));
-  height: calc(14 * var(--dp));
-  accent-color: var(--accent-color, #0066cc);
   cursor: pointer;
 }
 

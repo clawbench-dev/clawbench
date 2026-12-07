@@ -259,6 +259,12 @@ func ApplyDefaults(cfg *Config, presence map[string]bool) string { //nolint:goco
 	if runes := []rune(cfg.User.Profile); len(runes) > MaxUserProfileRunes {
 		cfg.User.Profile = string(runes[:MaxUserProfileRunes])
 	}
+	// --- Enterprise login ---
+	// Fill the optional directory fields with the defaults the settings UI
+	// shows as placeholders. The block is inert unless Enabled is set, so this
+	// cannot change the behavior of a deployment that never configured it.
+	cfg.Auth.Enterprise.ApplyEnterpriseDefaults()
+
 	// GroupMaxSpeeches: the member-to-member speech cap for a group turn.
 	// A non-positive value is nonsensical (it would stop the discussion before
 	// anyone spoke), so it falls back to the default. The default is generous

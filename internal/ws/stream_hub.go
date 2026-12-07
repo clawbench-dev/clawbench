@@ -26,11 +26,6 @@ const payloadKeyMessageID = "messageId"
 const (
 	payloadKeyMessageIDSnake = "message_id"
 	payloadKeyContent        = "content"
-	// payloadKeyStreamSeq carries ai.StreamEvent.StreamSeq to the client: the
-	// event's place in its session's stream. The client uses it to notice a
-	// missing stretch (and fetch history) instead of rendering a reply that
-	// silently skips the middle. See ai/stream_seq.go.
-	payloadKeyStreamSeq = "stream_seq"
 )
 
 // eventTypeUserMessage is the chat_stream event type announcing a user row that
@@ -75,11 +70,6 @@ type StreamStateLookupFunc func(sessionID string) []LiveStreamState
 // It replaces the single-consumer SSE channel with multi-client WS delivery.
 // Clients subscribe to specific sessions to receive their streaming events.
 type StreamHub struct {
-	// integrity holds the per-session ordered senders used by the streaming
-	// path (see stream_integrity.go). Guarded by its own mutex: Emit reads it on
-	// every event, and taking mu (the subscriber map's lock) for that would
-	// serialize the hot path against subscribe/unsubscribe.
-	integrity         streamIntegrityState
 	mu                sync.RWMutex
 	subscribers       map[string]map[string]struct{} // sessionID -> set of clientIDs
 	mgr               *Manager
@@ -215,58 +205,38 @@ func (h *StreamHub) SubscriberCount(sessionID string) int {
 }
 
 // Emit fans out a streaming event to all subscribed WS clients for a session.
+//
+// Ordering: events reach this function from the executor's single event-loop
+// goroutine, already in arrival order (streamCoalescer flushes on that same
+// goroutine), and a WebSocket is an ordered stream — the write order IS the
+// client's render order. Nothing here may be handed to another goroutine.
+//
+// There used to be a per-session ordered sender in front of this (a queue
+// drained by one goroutine per session, with a resend buffer). It was never
+// constructed — hub.sender had zero call sites since the day it landed — so this
+// inline fan-out was already the only path in production. A dropped stretch is
+// recovered by the delivery layer's replay buffer and by the client noticing a
+// stream_seq gap, not by that layer.
 func (h *StreamHub) Emit(sessionID string, event ai.StreamEvent) {
-	h.integrity.mu.Lock()
-	sender := h.integrity.perSession[sessionID]
-	h.integrity.mu.Unlock()
-	if sender != nil {
-		// Streaming is activated for this session: hand the event to its
-		// per-session sender. One goroutine per session drains that queue in
-		// arrival order, which is what makes the frames (and their stream_seq)
-		// line up on the wire — and what lets a producer that kept its events
-		// resend a dropped stretch in the RIGHT place. Emitting inline here would
-		// let a coalesced batch overtake what it contains.
-		sender.enqueue(event)
-		return
-	}
-
-	// Not activated: the original inline fan-out, unchanged.
 	emitChatStreamInline(h, sessionID, event)
 }
 
-// everySubscriberCanAccept reports whether all subscribers of the session can
-// take n more frames now. Used before resending a batch so the resend does not
-// just fill the same queues again.
-func (h *StreamHub) everySubscriberCanAccept(sessionID string, n int) bool {
-	h.mu.RLock()
-	subs := h.subscribers[sessionID]
-	clientIDs := make([]string, 0, len(subs))
-	for id := range subs {
-		clientIDs = append(clientIDs, id)
-	}
-	h.mu.RUnlock()
-	for _, id := range clientIDs {
-		if !h.mgr.CanAccept(id, n) {
-			return false
-		}
-	}
-	return true
-}
-
 // deliverSubscribers hands one already-built envelope to every subscriber of
-// the session. It reports whether the envelope reached EVERY subscriber's send
-// queue; false means at least one client did not get it and the caller may
-// resend (see ws/stream_integrity.go).
-func (h *StreamHub) deliverSubscribers(sessionID string, msg ServerMessage) bool {
+// the session.
+//
+// It no longer reports delivery: the only caller fans out inline on the
+// producer's goroutine, and a client that misses a frame (its send queue was
+// full) re-reads it from the replay buffer on reconnect. The bool this used to
+// return existed for the per-session resend loop, which is gone.
+func (h *StreamHub) deliverSubscribers(sessionID string, msg ServerMessage) {
 	// Fan out to subscribers
 	h.mu.RLock()
 	subs, ok := h.subscribers[sessionID]
 	if !ok || len(subs) == 0 {
 		h.mu.RUnlock()
-		// No subscriber: nothing was delivered, but nothing was lost either (the
-		// client fetches history on subscribe). Reporting true keeps the resend
-		// loop from spinning on a session nobody is watching.
-		return true
+		// No subscriber: nothing to deliver. The client fetches history when it
+		// subscribes, so an unwatched session never loses anything.
+		return
 	}
 	// Copy subscriber list to avoid holding lock during sends
 	clientIDs := make([]string, 0, len(subs))
@@ -276,13 +246,9 @@ func (h *StreamHub) deliverSubscribers(sessionID string, msg ServerMessage) bool
 	h.mu.RUnlock()
 
 	// Send to each subscriber
-	allDelivered := true
 	for _, clientID := range clientIDs {
-		if !h.mgr.SendToClient(clientID, msg) {
-			allDelivered = false
-		}
+		h.mgr.SendToClient(clientID, msg)
 	}
-	return allDelivered
 }
 
 // buildChatStreamMessage converts a StreamEvent into its chat_stream envelope.

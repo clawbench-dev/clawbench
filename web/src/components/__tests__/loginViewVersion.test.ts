@@ -120,7 +120,9 @@ describe('LoginView — version line', () => {
     const text = wrapper.find('.login-versions').text()
     expect(text).toContain('Server v0.130.2')
     expect(text).not.toContain('Client')
-    expect(getNative).not.toHaveBeenCalled()
+    // The bridge may be READ (the enterprise-login hand-off asks whether it
+    // exists) but must never be asked for a version on plain web.
+    expect(getNative).not.toHaveBeenCalledWith('getAppVersion')
   })
 
   it('hides the line when the probe fails instead of showing a placeholder', async () => {

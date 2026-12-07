@@ -136,6 +136,14 @@ func (s *Scheduler) finishFailedTask(spec taskTurnSpec) {
 // executeTask, and keeping the original names is what makes the split a pure
 // move (no behavior change) instead of a rewrite.
 func (s *Scheduler) runTaskTurns(ctx context.Context, spec taskTurnSpec) {
+	// The scheduler drives the two-phase turn API itself (runTurnStart + settle
+	// or abandon), so it does NOT pass through runTurn — and it must NOT count
+	// here either: the two callers already own the goroutine for the whole
+	// execution, including the DB work that happens BEFORE this call (session,
+	// execution row, request builder). Counting in both places would make one
+	// execution look like two in-flight turns. See beginTurn and
+	// Scheduler.executeTask.
+
 	task := spec.Task
 	projectPath := spec.ProjectPath
 	backendName := spec.BackendName

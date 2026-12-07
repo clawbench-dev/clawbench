@@ -908,3 +908,78 @@ func TestRunTurnStart_EmptyAgentID_InheritsSessionOrFallback(t *testing.T) {
 	require.True(t, at2.started())
 	_ = at2.runTurnFinalize()
 }
+
+// TestTurnActivity_CoversWholeTurnLifetime pins the seam the handler fixture
+// waits on (TurnActivityForTest).
+//
+// The fixture's job is to know when a turn has stopped touching the DB. The
+// runner registry cannot answer that — CancelSession removes the runner before
+// the goroutine has unwound — so the counter has to be up during the whole turn,
+// including the window where no streaming row exists yet and Finalize's writes
+// happen after the stream ends.
+func TestTurnActivity_CoversWholeTurnLifetime(t *testing.T) {
+	_, sessionID := setupRunTurnTest(t, []ai.StreamEvent{
+		{Type: "content", Content: "好的"},
+		{Type: "done"},
+	})
+
+	startedBefore, inFlightBefore := TurnActivityForTest()
+
+	var inFlightInsideTurn, streamingRowsInsideTurn int
+	res := runTurn(TurnSpec{
+		Ctx:             context.Background(),
+		Mode:            ModeInteractive,
+		ProjectPath:     "/tmp",
+		BackendName:     "run-turn-test",
+		SessionID:       sessionID,
+		AgentID:         "run-turn-agent",
+		ChatReq:         ai.ChatRequest{Prompt: "hi"},
+		FileDir:         "/tmp",
+		DrainOnFinalize: true,
+		OnStarted: func() {
+			// Fired after the placeholder exists and before the blocking event
+			// loop: exactly the stretch where the runner registry is already
+			// empty and the reply has not been finalized.
+			_, inFlightInsideTurn = TurnActivityForTest()
+			_ = store.ReadDB().QueryRow(`SELECT COUNT(*) FROM chat_history WHERE streaming = 1`).Scan(&streamingRowsInsideTurn)
+		},
+	})
+
+	require.Empty(t, res.Err)
+	require.Equal(t, inFlightBefore+1, inFlightInsideTurn,
+		"the turn must be counted in flight while it owns the DB")
+	require.Equal(t, 1, streamingRowsInsideTurn,
+		"OnStarted must fire while the reply is still a streaming row, i.e. before Finalize")
+
+	startedAfter, inFlightAfter := TurnActivityForTest()
+	require.Equal(t, startedBefore+1, startedAfter, "exactly one turn was started")
+	require.Equal(t, inFlightBefore, inFlightAfter,
+		"the turn must be counted out when it returns, or a fixture waits for nothing")
+}
+
+// TestTurnActivity_EarlyFailureStillReleases covers the other half of the same
+// contract: a turn that fails before its executor exists returns through the
+// early-failure branch, and the counter must still come back down — a fixture
+// waiting on a turn that has already returned would sit out its whole timeout.
+func TestTurnActivity_EarlyFailureStillReleases(t *testing.T) {
+	_, sessionID := setupRunTurnTest(t, nil)
+	startedBefore, inFlightBefore := TurnActivityForTest()
+
+	res := runTurn(TurnSpec{
+		Ctx:         context.Background(),
+		Mode:        ModeInteractive,
+		ProjectPath: "/tmp",
+		// No such backend: NewBackendForAgent fails before any executor exists.
+		BackendName: "run-turn-missing-backend",
+		SessionID:   sessionID,
+		AgentID:     "run-turn-agent",
+		ChatReq:     ai.ChatRequest{Prompt: "hi"},
+		FileDir:     "/tmp",
+	})
+	require.NotEmpty(t, res.Err, "a missing backend must fail the turn")
+
+	startedAfter, inFlightAfter := TurnActivityForTest()
+	require.Equal(t, startedBefore+1, startedAfter)
+	require.Equal(t, inFlightBefore, inFlightAfter,
+		"an early failure must not leave the counter up")
+}

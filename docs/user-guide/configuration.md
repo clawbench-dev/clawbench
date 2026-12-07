@@ -96,6 +96,48 @@
 
 > 界面入口：设置 → 身份与偏好。改完下一轮生效，不用重启。
 
+### 企业登录 `auth.enterprise`
+
+用公司的账号目录来验证「你是谁」。**本地密码始终保留**，是公司服务器不可达时的应急入口；这一段只决定「登录页是否多一个企业账号入口」。
+
+| 字段 | 默认 | 说明 |
+|---|---|---|
+| `enabled` | `false` | 开启后登录页多出「企业账号登录」。开着且本地密码为空时，必须登录才能用（不会因为空密码直接放行） |
+| `kind` | `ldap` | 接入方式：`ldap`（域账号 / AD）或 `oidc`（公司统一登录）。一次只用一种，另一种的设置保留着 |
+| `default` | `false` | 登录页是否默认展示企业登录。关着时先显示本地密码，企业入口在下方 |
+| `offline_grace_days` | `0`（按 7 天） | 连不上公司服务器时，最近验证过的账号还能进多少天。`-1`＝不允许离线登录，最大 90 |
+| `ldap.url` | 空 | `ldaps://主机:636` 或 `ldap://主机:389` |
+| `ldap.start_tls` | `false` | 在 `ldap://` 上把连接升级为加密；与 `ldaps://` 不能同时用 |
+| `ldap.insecure_skip_verify` | `false` | 接受自签证书。只在公司用自己的证书时打开 |
+| `ldap.bind_dn` | 空 | 查询用的只读账号。空＝匿名查询（多数目录不允许） |
+| `ldap.bind_password` | 空 | 查询账号密码。**只写不读**，留空＝沿用已存的 |
+| `ldap.base_dn` | 空 | 从哪个目录往下找人，如 `dc=corp,dc=example` |
+| `ldap.user_filter` | `(sAMAccountName={{username}})` | 怎么按账号找人；`{{username}}` 会被替换成员工输入的公司账号 |
+| `ldap.attr_display_name` | `displayName` | 显示名字段（会议里露出的名字取这个） |
+| `ldap.attr_email` | `mail` | 邮箱字段 |
+| `ldap.attr_department` | `department` | 部门字段 |
+| `ldap.attr_employee_id` | `employeeID` | 工号字段 |
+| `ldap.attr_title` | `title` | 职位字段 |
+| `oidc.issuer` | 空 | 公司统一登录的服务地址，如 `https://login.corp.example`（必须是 https） |
+| `oidc.client_id` | 空 | IT 在统一登录系统里登记给 ClawBench 的应用 ID |
+| `oidc.client_secret` | 空 | 应用密钥。**只写不读**，留空＝沿用已存的 |
+| `oidc.scopes` | `openid profile email` | 要申请的授权范围，`openid` 总会自动加上 |
+| `oidc.redirect_url` | 空 | 回调地址，要交给 IT 登记；空＝按当前访问地址自动推导 |
+| `oidc.claim_display_name` | `name` | 显示名取的字段名 |
+| `oidc.claim_email` | `email` | 邮箱取的字段名 |
+| `oidc.claim_department` | `department` | 部门取的字段名 |
+| `oidc.claim_employee_id` | `employee_id` | 工号取的字段名 |
+| `oidc.claim_title` | `title` | 职位取的字段名 |
+| `identity.username` | 空 | 上次验证通过的公司账号 |
+| `identity.display_name` | 空 | 上次验证通过拿到的显示名 |
+| `identity.email` | 空 | 上次验证通过拿到的邮箱 |
+| `identity.department` | 空 | 上次验证通过拿到的部门 |
+| `identity.employee_id` | 空 | 上次验证通过拿到的工号 |
+| `identity.title` | 空 | 上次验证通过拿到的职位 |
+| `identity.source` | 空 | 身份来自哪种接入方式（`ldap` / `oidc`） |
+
+> 界面入口：设置 → 安全 → 企业账号登录。填完可以先点「测试连接」确认地址、查询账号和字段映射都对，再保存。会议参会称呼为空时会自动采用显示名，已经填了的不覆盖。
+
 ### 聊天 `chat`
 
 | 字段 | 默认 | 说明 |

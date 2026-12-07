@@ -94,6 +94,14 @@ func TestRegisteredRoutes_AuthFlagMatchesSpec(t *testing.T) {
 		// The voice bridge has the same constraint: the sandboxed page loads it
 		// without cookies, and a 401 would silently disable F9 in app inputs.
 		"/clawbench-voice.js",
+		// Enterprise login. The login page asks which methods exist before it
+		// has a session, posts the directory credentials, and is then bounced
+		// through the identity provider and back. Configuration, the test
+		// button and the identity snapshot stay authenticated.
+		"/api/auth/methods",
+		"/api/auth/enterprise/login",
+		"/api/auth/enterprise/start",
+		"/api/auth/enterprise/callback",
 	}
 	for _, p := range publicPatterns {
 		auth, ok := got[p]
@@ -114,7 +122,9 @@ func isPublicPattern(p string) bool {
 	switch p {
 	case "/", "/login", "/api/health", "/api/me", "/api/share/", "/share/",
 		"/api/apk", "/api/desktop/latest", "/api/ssh/info", "/livekit/",
-		"/api/drawio/status", "/dav/", "/clawbench-app-client.js", "/clawbench-voice.js":
+		"/api/drawio/status", "/dav/", "/clawbench-app-client.js", "/clawbench-voice.js",
+		"/api/auth/methods", "/api/auth/enterprise/login",
+		"/api/auth/enterprise/start", "/api/auth/enterprise/callback":
 		return true
 	}
 	return false

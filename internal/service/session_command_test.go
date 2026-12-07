@@ -1645,6 +1645,72 @@ func TestHandleSessionPanic_Recovers(t *testing.T) {
 	<-done
 }
 
+// TestLaunchSessionExecution_PanicHandlerRunsBeforeCountDrops pins the defer
+// ORDER, which is the whole point of where beginTurn sits in the goroutine:
+// handleSessionPanic's recover branch writes to the DB (FinalizeStreamingMessage
+// closes the streaming row, FinishSessionRun retires the runner), so the
+// in-flight count must still be up while it runs. Registering the counter's
+// defer second — as it was — makes the count hit zero first, and a fixture that
+// waits for "nothing in flight" then restores the global handles in the middle
+// of that write.
+//
+// Observed through cfg.OnTurnDone, which the recover branch calls BEFORE it
+// finalises: reading the counter from inside the recover branch is the only
+// exact way to see the order (a poll from outside can only catch it by luck).
+func TestLaunchSessionExecution_PanicHandlerRunsBeforeCountDrops(t *testing.T) {
+	db := setupTestDBForSessionCommand(t)
+	defer func() { _ = db.Close() }()
+
+	origAgents := model.Agents
+	model.Agents = map[string]*model.Agent{}
+	defer func() { model.Agents = origAgents }()
+
+	baseStarted, baseInFlight := TurnActivityForTest()
+
+	sessionID := "panic-order-sess"
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	observed := make(chan int, 1)
+	cfg := LaunchConfig{
+		SessionID:   sessionID,
+		ProjectPath: "/proj",
+		BackendName: "claude",
+		AgentID:     "agent",
+		Message:     "test",
+		RunCtx:      ctx,
+		// Deterministic panic inside the goroutine, before any turn exists.
+		OnTurnStart: func(string) { panic("test panic") },
+		OnTurnDone: func(string, int64, DrainResult) {
+			_, inFlight := TurnActivityForTest()
+			select {
+			case observed <- inFlight:
+			default:
+			}
+		},
+	}
+
+	LaunchSessionExecution(cfg)
+
+	select {
+	case n := <-observed:
+		assert.Greater(t, n, baseInFlight,
+			"the panic handler's DB writes ran after the in-flight count dropped: %d, at most the %d already running at launch",
+			n, baseInFlight)
+	case <-time.After(10 * time.Second):
+		t.Fatal("panic handler never reported through OnTurnDone")
+	}
+
+	// The goroutine must also release the count on the way out (a missing
+	// decrement would leave every later fixture waiting out its timeout).
+	assert.Eventually(t, func() bool {
+		_, inFlight := TurnActivityForTest()
+		return inFlight == baseInFlight
+	}, 5*time.Second, 5*time.Millisecond, "in-flight count did not come back down to its pre-launch value")
+	startedNow, _ := TurnActivityForTest()
+	assert.Equal(t, baseStarted+1, startedNow, "the launched goroutine must count exactly one turn")
+}
+
 func TestLaunchSessionExecution_BackendCreationFails(t *testing.T) {
 	db := setupTestDBForSessionCommand(t)
 	defer func() { _ = db.Close() }()
@@ -3445,6 +3511,60 @@ func TestSendMessageToSessionFromPush_GroupAcceptsAttachments(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("the group drain loop was never invoked with the attachment")
 	}
+}
+
+// The group drain goroutine launched here owns one run from the claim to
+// FinishClaimedSessionRun, and it reads and writes the DB BETWEEN member turns
+// (claiming the next queued row, composing each member's context). Only the
+// member turns were counted — through runTurn — so on this path, the one
+// POST /api/ai/queue takes (handler/queue.go), a fixture waiting for "nothing in
+// flight" tore the global DB handles down in the middle of the loop.
+//
+// Read from inside the loop on purpose: a delta taken after it returns is zero
+// whether or not the goroutine ever counted.
+func TestEnqueueGroupMessage_DrainGoroutineCountsAsSessionRun(t *testing.T) {
+	db := setupTestDBForSessionCommand(t)
+	defer func() { _ = db.Close() }()
+
+	const groupID = "group-activity"
+	insertGroupSessionRow(t, db, groupID)
+
+	baseStarted, baseInFlight := TurnActivityForTest()
+
+	running := make(chan struct{})
+	release := make(chan struct{})
+	restore := SetRunGroupDrainLoopForTest(func(_ context.Context, _ string, _ string, _ int64, _ string, _ []model.FileEntry) {
+		close(running)
+		<-release
+	})
+	t.Cleanup(func() { SetRunGroupDrainLoopForTest(restore) })
+
+	started, err := EnqueueGroupMessage(groupID, "hello group", nil, "")
+	require.NoError(t, err)
+	require.True(t, started, "an idle group must start its drain loop")
+
+	select {
+	case <-running:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the group drain loop was never entered")
+	}
+
+	startedNow, inFlightNow := TurnActivityForTest()
+	assert.Equal(t, baseStarted+1, startedNow, "the drain goroutine must count exactly one run")
+	assert.Equal(t, baseInFlight+1, inFlightNow,
+		"the drain goroutine must be counted as in flight while it is inside the loop")
+
+	close(release)
+
+	// The count must come back down only after the claim is released: that write
+	// is inside the same counted window (defers are LIFO).
+	assert.Eventually(t, func() bool {
+		_, inFlight := TurnActivityForTest()
+		return inFlight == baseInFlight
+	}, 5*time.Second, 5*time.Millisecond, "the in-flight count did not come back down")
+	assert.Eventually(t, func() bool {
+		return !IsSessionRunning(groupID)
+	}, 5*time.Second, 5*time.Millisecond, "the run claim must be released with the count")
 }
 
 // promptCaptureBackend records the last ChatRequest it was asked to run, so a

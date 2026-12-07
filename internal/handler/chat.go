@@ -605,6 +605,12 @@ func AIChat(w http.ResponseWriter, r *http.Request) {
 				},
 			})
 			go func() {
+				// The drain loop writes to the DB between member turns and holds
+				// its runner until the loop ends, so it is one session-run
+				// goroutine of its own.
+				sessionRunDone := service.BeginSessionRunActivity()
+				defer sessionRunDone()
+
 				defer service.FinishClaimedSessionRun(runCtx, sessionID)
 				service.RunGroupDrainLoop(runCtx, sessionID, projectPath, msgID, req.Message, allFiles)
 			}()
@@ -717,6 +723,13 @@ func AIChat(w http.ResponseWriter, r *http.Request) {
 	slog.Info("about to start ai goroutine", slog.String("project", projectPath))
 
 	go func() {
+		// Counted for the whole goroutine, before the panic net: this body reads
+		// the DB (history, attachments, the request builder) before it ever
+		// calls service.RunTurn, and the drain loop at the end keeps writing
+		// after the last turn returns. See service.BeginSessionRunActivity.
+		sessionRunDone := service.BeginSessionRunActivity()
+		defer sessionRunDone()
+
 		defer func() {
 			if r := recover(); r != nil {
 				slog.Error(

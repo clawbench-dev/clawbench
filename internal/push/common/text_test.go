@@ -90,6 +90,26 @@ func TestCommandWithAttachmentText_NamesTheCommand(t *testing.T) {
 // /help is the only way an IM user discovers the commands, so every command the
 // parser accepts must appear in the body. The text is hand-written prose, which
 // is exactly why a command added without a matching line would stay invisible.
+
+// The help text must say what happens when there is no default session: the
+// bot replies with the list instead of guessing. A first-time user only ever
+// sees that branch, and the old text read as if an untargeted message always
+// had somewhere to go.
+func TestHelpText_StatesNoDefaultSessionFallback(t *testing.T) {
+	orig := model.Language
+	defer func() { model.Language = orig }()
+
+	for _, tc := range []struct{ lang, want string }{
+		{"zh", "会话列表"},
+		{"en", "session list"},
+	} {
+		model.Language = tc.lang
+		if body := HelpText(); !strings.Contains(body, tc.want) {
+			t.Errorf("%s help must mention the %q fallback, got %q", tc.lang, tc.want, body)
+		}
+	}
+}
+
 func TestHelpText_ListsEveryCommand(t *testing.T) {
 	orig := model.Language
 	defer func() { model.Language = orig }()

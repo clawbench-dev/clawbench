@@ -436,7 +436,16 @@ func TestRememberConfigOptionPicks_MergesWithExisting(t *testing.T) {
 
 // TestRememberConfigOptionPicks_UnknownAgentIsNoop makes sure a stale session row
 // cannot panic the update path.
+//
+// The fixture is load-bearing: without it this test ran against whatever global
+// handle the PREVIOUS test happened to leave installed, and passed only because
+// one was left installed. A real database with no such row is the state being
+// described; "no database at all" is a state production never has, and asserting
+// on it hid the leak instead of testing the lookup.
 func TestRememberConfigOptionPicks_UnknownAgentIsNoop(t *testing.T) {
+	_, teardown := setupTestEnv(t)
+	defer teardown()
+
 	assert.NotPanics(t, func() {
 		rememberConfigOptionPicks("no-such-session-at-all", map[string]string{"fast-mode": "on"})
 	})

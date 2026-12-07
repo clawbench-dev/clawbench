@@ -24,6 +24,8 @@
           <label v-for="opt in modeOptions" :key="opt.value" class="agent-mcp__mode">
             <input
               type="radio"
+              class="settings-item__choice"
+              name="agent-mcp-mode"
               :value="opt.value"
               :checked="mode === opt.value"
               @change="setMode(opt.value)"
@@ -44,6 +46,7 @@
           >
             <input
               type="checkbox"
+              class="settings-item__choice"
               :checked="selectedNames.includes(srv.name)"
               :disabled="!transportSupported(srv.transport)"
               @change="toggle(srv.name, ($event.target as HTMLInputElement).checked)"

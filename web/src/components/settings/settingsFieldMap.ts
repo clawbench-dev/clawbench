@@ -469,6 +469,10 @@ export const categoryItems: Record<string, CategoryEntry[]> = {
     // `appOnly` keeps it out of the browser, `hideInAndroidApp` out of Android,
     // which never persists the answer (it re-asks on every connection).
     { type: 'item', spec: { labelKey: 'settings.items.trustedCerts', descriptionKey: 'settings.items.trustedCertsDesc', key: 'trustedCerts', type: 'action', source: 'local', appOnly: true, hideInAndroidApp: true, sectionHeader: 'settings.items.securitySection' } },
+    // Enterprise login (LDAP/AD or company SSO). Its own card body; the row
+    // only opens the section. Saved through its own endpoint, not the generic
+    // config PATCH, because the response is masked (secrets never come back).
+    { type: 'item', spec: { labelKey: 'settings.items.enterpriseLogin', descriptionKey: 'settings.items.enterpriseLoginShortDesc', key: 'enterpriseLogin', type: 'info', source: 'server', sectionHeader: 'settings.items.enterpriseLoginSection', cardBody: { load: () => import('./EnterpriseLoginSetting.vue') } } },
   ],
   skills: [
     // Cross-agent skill discovery, split into one card per concern. Each entry

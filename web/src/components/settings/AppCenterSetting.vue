@@ -12,6 +12,7 @@
             <label class="appcenter-toggle-label">
               <input
                 type="checkbox"
+                class="settings-item__choice"
                 :checked="!isHidden(app.id)"
                 @change="onToggle(app.id, $event)"
               />
@@ -136,8 +137,8 @@ onMounted(() => {
 }
 
 .appcenter-toggle-icon {
-  width: 18px;
-  height: 18px;
+  width: calc(18 * var(--dp));
+  height: calc(18 * var(--dp));
   object-fit: contain;
   border-radius: 3px;
 }
