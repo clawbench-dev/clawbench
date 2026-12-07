@@ -330,6 +330,10 @@ func (s *doubaoRealtimeSession) Finish() error {
 // Results streams recognition updates until the session ends.
 func (s *doubaoRealtimeSession) Results() <-chan StreamResult { return s.results }
 
+// Utterances reports that the engine closes one sentence at a time: every
+// `completed` event is a segment the server has finished with.
+func (s *doubaoRealtimeSession) Utterances() bool { return true }
+
 // Close releases the connection. Safe to call more than once.
 //
 // It deliberately does not take writeMu: cancelling the session context aborts
@@ -360,43 +364,95 @@ func (s *doubaoRealtimeSession) send(ev map[string]any) error {
 	return s.conn.Write(writeCtx, websocket.MessageText, payload)
 }
 
+// segmentLedger keeps the sentences the server has closed, in order, plus the
+// text of the sentence it is still revising.
+//
+// Keyed by item id so a resent `completed` replaces that sentence rather than
+// appending it a second time.
+type segmentLedger struct {
+	order     []string
+	texts     map[string]string
+	closed    map[string]bool
+	announced map[string]bool
+	partial   string
+}
+
+func newSegmentLedger() *segmentLedger {
+	return &segmentLedger{
+		texts:     map[string]string{},
+		closed:    map[string]bool{},
+		announced: map[string]bool{},
+	}
+}
+
+// full is the whole transcript so far: the closed sentences in order, then the
+// sentence still being revised.
+func (l *segmentLedger) full() string {
+	parts := make([]string, 0, len(l.order)+1)
+	for _, id := range l.order {
+		parts = append(parts, l.texts[id])
+	}
+	if l.partial != "" {
+		parts = append(parts, l.partial)
+	}
+	return strings.Join(parts, "")
+}
+
+// revise records the in-progress text of the sentence being spoken.
+func (l *segmentLedger) revise(text string) { l.partial = text }
+
+// stalePartial reports whether a partial belongs to a sentence already closed.
+// The server can still emit one after the `completed` (observed: the partial
+// carried a trailing full stop the completed text did not), and taking it would
+// make the transcript go backwards on screen.
+func (l *segmentLedger) stalePartial(id string) bool {
+	return id != "" && l.closed[id]
+}
+
+// close records a `completed` segment and returns the sentence to announce as an
+// utterance boundary — empty for a repeat, which is the server re-sending a
+// sentence the caller has already stored.
+func (l *segmentLedger) close(id, text string) string {
+	if id == "" {
+		id = fmt.Sprintf("#%d", len(l.order))
+	}
+	if _, seen := l.texts[id]; !seen {
+		l.order = append(l.order, id)
+	}
+	l.texts[id] = text
+	l.closed[id] = true
+	l.partial = ""
+	if l.announced[id] {
+		return ""
+	}
+	l.announced[id] = true
+	return text
+}
+
 // readLoop republishes the transcript as it grows.
 //
 // The protocol reports each segment twice: `partial` while it is being revised
 // and `completed` once the server has closed it. The contract here is "the whole
 // transcript so far", so completed segments are kept in order and the current
 // partial is appended to them.
+//
+// Each `completed` also carries that segment's own text, which is forwarded as
+// StreamResult.Utterance: it is the server's end-of-utterance signal, and the
+// only reliable line boundary a caller storing rows can use.
 func (s *doubaoRealtimeSession) readLoop(ctx context.Context) {
 	defer close(s.results)
 
-	// Ordered per-segment results. Keyed by item id so a repeated `completed`
-	// for the same segment replaces it instead of duplicating it.
-	var order []string
-	segments := map[string]string{}
-	// Items the server has closed. A `partial` for one of these is stale — the
-	// server can still emit one after the `completed` (observed: the partial
-	// carried a trailing full stop that the completed text did not), and taking
-	// it would make the transcript go backwards on screen.
-	closedItems := map[string]bool{}
-	var partial string
+	ledger := newSegmentLedger()
 	var last string
-
-	emit := func(text string) bool {
-		if text == last {
+	// emit publishes one update. An unchanged text is skipped unless it closes an
+	// utterance: `completed` can carry exactly the text the last `partial` already
+	// showed, and dropping it would drop the line boundary with it.
+	emit := func(text, utterance string) bool {
+		if text == last && utterance == "" {
 			return true
 		}
 		last = text
-		return s.emit(StreamResult{Text: text})
-	}
-	full := func() string {
-		parts := make([]string, 0, len(order)+1)
-		for _, id := range order {
-			parts = append(parts, segments[id])
-		}
-		if partial != "" {
-			parts = append(parts, partial)
-		}
-		return strings.Join(parts, "")
+		return s.emit(StreamResult{Text: text, Utterance: utterance})
 	}
 
 	for {
@@ -419,38 +475,30 @@ func (s *doubaoRealtimeSession) readLoop(ctx context.Context) {
 		}
 		switch ev.Type {
 		case doubaoEvtPartial:
-			if ev.ItemID != "" && closedItems[ev.ItemID] {
+			if ledger.stalePartial(ev.ItemID) {
 				continue
 			}
-			partial = ev.PartialTranscript
-			if !emit(full()) {
+			ledger.revise(ev.PartialTranscript)
+			if !emit(ledger.full(), "") {
 				return
 			}
 		case doubaoEvtCompleted:
-			id := ev.ItemID
-			if id == "" {
-				id = fmt.Sprintf("#%d", len(order))
-			}
-			if _, seen := segments[id]; !seen {
-				order = append(order, id)
-			}
-			segments[id] = ev.Transcript
-			closedItems[id] = true
-			partial = ""
-			if !emit(full()) {
+			// close first: full() must see the segment this event just added.
+			utterance := ledger.close(ev.ItemID, ev.Transcript)
+			if !emit(ledger.full(), utterance) {
 				return
 			}
 		case doubaoEvtSessionClosed:
 			// Everything the server had is already in `completed` events; this
 			// is the point where the text is final.
-			s.emit(StreamResult{Text: full(), Final: true})
+			s.emit(StreamResult{Text: ledger.full(), Final: true})
 			return
 		}
 	}
 
 	// The socket ended without `session.closed`. Publish what was accumulated
 	// rather than leaving the caller with nothing.
-	s.emit(StreamResult{Text: full(), Final: true})
+	s.emit(StreamResult{Text: ledger.full(), Final: true})
 }
 
 // emit delivers a result unless the session has been closed.

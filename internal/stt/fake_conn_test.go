@@ -36,3 +36,24 @@ func (c *fakeConn) Close(websocket.StatusCode, string) error {
 	c.closes++
 	return nil
 }
+
+// textConn replays fixed text frames. The read loops only decode JSON events, so
+// a text-only connection is enough to drive them — and unlike a live socket it
+// gives an exact, ordered frame sequence.
+type textConn struct {
+	frames [][]byte
+	read   int
+}
+
+func (c *textConn) Read(context.Context) (websocket.MessageType, []byte, error) {
+	if c.read >= len(c.frames) {
+		return 0, nil, io.EOF
+	}
+	frame := c.frames[c.read]
+	c.read++
+	return websocket.MessageText, frame, nil
+}
+
+func (c *textConn) Write(context.Context, websocket.MessageType, []byte) error { return nil }
+
+func (c *textConn) Close(websocket.StatusCode, string) error { return nil }

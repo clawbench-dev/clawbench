@@ -47,6 +47,7 @@ func (s *fakeStreamSession) Finish() error {
 
 func (s *fakeStreamSession) Results() <-chan stt.StreamResult { return s.results }
 func (s *fakeStreamSession) Close()                           {}
+func (s *fakeStreamSession) Utterances() bool                 { return false }
 
 func (s *fakeStreamSession) written() [][]byte {
 	s.mu.Lock()
@@ -244,6 +245,7 @@ func (s *errStreamSession) Write([]byte) error {
 func (s *errStreamSession) Finish() error                    { return nil }
 func (s *errStreamSession) Results() <-chan stt.StreamResult { return s.results }
 func (s *errStreamSession) Close()                           {}
+func (s *errStreamSession) Utterances() bool                 { return false }
 
 // TestSTTTranscribeWS_EngineErrorSurfaces covers the failure path: an engine
 // error must reach the client as {"type":"error"} instead of a clean
@@ -577,6 +579,7 @@ func (s *writeErrSession) Write([]byte) error {
 func (s *writeErrSession) Finish() error                    { return nil }
 func (s *writeErrSession) Results() <-chan stt.StreamResult { return nil }
 func (s *writeErrSession) Close()                           {}
+func (s *writeErrSession) Utterances() bool                 { return false }
 
 // A dead session must not turn `end` into a long stall: the first failed write
 // aborts the pad instead of sleeping through the remaining packets.

@@ -71,6 +71,52 @@ func (s *stubStreamSession) Finish() error                    { return nil }
 func (s *stubStreamSession) Results() <-chan stt.StreamResult { return s.p.results }
 func (s *stubStreamSession) Close()                           { close(s.p.results) }
 
+// Utterances is false: this stub only grows the cumulative text, like an engine
+// with no end-of-sentence signal. The relay then has to infer the line boundary.
+func (s *stubStreamSession) Utterances() bool { return false }
+
+// utteranceStreamProvider is an engine with server-side VAD: every write closes
+// one sentence, and Text is the sentences so far.
+type utteranceStreamProvider struct {
+	stubSTT
+	results   chan stt.StreamResult
+	sentences []string
+	next      int
+	accum     string
+}
+
+func newUtteranceStreamProvider(sentences ...string) *utteranceStreamProvider {
+	return &utteranceStreamProvider{
+		stubSTT:   stubSTT{text: sentences[len(sentences)-1]},
+		results:   make(chan stt.StreamResult, 16),
+		sentences: sentences,
+	}
+}
+
+func (p *utteranceStreamProvider) OpenStream(context.Context, stt.StreamOptions) (stt.StreamSession, error) {
+	return &utteranceStreamSession{p: p}, nil
+}
+
+type utteranceStreamSession struct{ p *utteranceStreamProvider }
+
+func (s *utteranceStreamSession) Write([]byte) error {
+	sentence := s.p.sentences[s.p.next]
+	if s.p.next < len(s.p.sentences)-1 {
+		s.p.next++
+	}
+	s.p.accum += sentence
+	select {
+	case s.p.results <- stt.StreamResult{Text: s.p.accum, Utterance: sentence}:
+	default:
+	}
+	return nil
+}
+
+func (s *utteranceStreamSession) Finish() error                    { return nil }
+func (s *utteranceStreamSession) Results() <-chan stt.StreamResult { return s.p.results }
+func (s *utteranceStreamSession) Close()                           { close(s.p.results) }
+func (s *utteranceStreamSession) Utterances() bool                 { return true }
+
 // streamDial opens the notes socket the way the publisher does.
 func streamDial(t *testing.T, srv *httptest.Server, project, token string) *websocket.Conn {
 	const channel = "mic"
@@ -556,4 +602,123 @@ func TestLiveNotesStream_EngineRewriteDoesNotResendTheWholeMeeting(t *testing.T)
 	stored := strings.Join(texts, "")
 	assert.Less(t, len([]rune(stored)), 2*len([]rune(third)),
 		"the transcript must not grow by the whole text on every revision")
+}
+
+// A sentence the engine closed is one row.
+//
+// This is the whole point of carrying the boundary through the stack: the rows
+// then match what one person said, which is what the speaker split labels. The
+// old path guessed the boundary from 1.2s of silence, so a row ran past the end
+// of a sentence and swallowed the next speaker's opening words — every row then
+// belonged to whoever talked longest.
+func TestLiveNotesStream_OneRowPerSentence(t *testing.T) {
+	db := setupLiveNotesDB(t)
+	resetLiveRegistry(t)
+	project := projPath("/proj/a")
+	room, err := LiveRegistry.Create(project, "会议")
+	require.NoError(t, err)
+
+	sentences := []string{"第一句。", "第二句。", "第三句。"}
+	prev := stt.Current()
+	stt.SetCurrent(newUtteranceStreamProvider(sentences...))
+	t.Cleanup(func() { stt.SetCurrent(prev) })
+
+	srv := httptest.NewServer(http.HandlerFunc(LiveNotesStreamWS))
+	t.Cleanup(srv.Close)
+
+	conn := streamDial(t, srv, project, room.Token())
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	// No 1.2s wait between frames: the line lands as soon as the engine closes
+	// the sentence, which is what makes this fast as well as correct.
+	for _, want := range sentences {
+		require.NoError(t, conn.Write(ctx, websocket.MessageBinary, loudPCM(1)))
+		assert.Equal(t, want, readUntilLine(t, conn)["text"])
+	}
+
+	var texts []string
+	rows, err := db.Query(`SELECT text FROM live_notes_segments WHERE channel = 'mic' ORDER BY id`)
+	require.NoError(t, err)
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var text string
+		require.NoError(t, rows.Scan(&text))
+		texts = append(texts, text)
+	}
+	require.NoError(t, rows.Err())
+	assert.Equal(t, sentences, texts, "one row per sentence, nothing re-stored")
+}
+
+// The settle rule exists because most engines cannot say where a sentence ended.
+// One that can must not have its sentences cut a second time by it: a pause in
+// the middle of a long sentence is not the end of that sentence.
+func TestCommitIfDue_UtteranceEngineIgnoresTheSettleRule(t *testing.T) {
+	relay := &notesStreamRelay{
+		channel:    "mic",
+		streaming:  &stubStreamProvider{},
+		utterances: true,
+	}
+	relay.current = "这一句还没说完"
+	relay.lastResultAt = time.Now().Add(-time.Hour)
+	relay.lineStart = time.Now().Add(-2 * time.Second)
+
+	relay.commitIfDue(context.Background())
+
+	assert.Equal(t, "这一句还没说完", relay.current,
+		"a pause mid-sentence must not become a line boundary")
+}
+
+// quietSocket is a connected socket whose peer reads and discards, so a relay
+// built by hand can send the line message it always sends.
+func quietSocket(t *testing.T) *websocket.Conn {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, err := websocket.Accept(w, r, nil)
+		if err != nil {
+			return
+		}
+		for {
+			if _, _, err := conn.Read(context.Background()); err != nil {
+				return
+			}
+		}
+	}))
+	t.Cleanup(srv.Close)
+	conn, _, err := websocket.Dial(context.Background(), "ws"+strings.TrimPrefix(srv.URL, "http"), nil)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = conn.CloseNow() })
+	return conn
+}
+
+// The length cap stays for utterance engines too: an engine that never closes a
+// sentence (someone reading aloud) must not leave the transcript empty until the
+// meeting ends.
+func TestCommitIfDue_UtteranceEngineStillCapsALongLine(t *testing.T) {
+	db := setupLiveNotesDB(t)
+	const token = "tok-long-line"
+	_, err := db.Exec(
+		`INSERT INTO live_notes (token, project_id, started_at) VALUES (?, 1, 1000)`, token,
+	)
+	require.NoError(t, err)
+
+	relay := &notesStreamRelay{
+		conn:       quietSocket(t),
+		channel:    "mic",
+		token:      token,
+		projectID:  1,
+		streaming:  &stubStreamProvider{},
+		utterances: true,
+	}
+	relay.current = "读了很久也没停的一句话"
+	relay.lineStart = time.Now().Add(-(notesStreamMaxLineMS*time.Millisecond + time.Second))
+
+	relay.commitIfDue(context.Background())
+
+	assert.Empty(t, relay.current, "the length cap must still end the line")
+	var n int
+	require.NoError(t, db.QueryRow(
+		`SELECT COUNT(*) FROM live_notes_segments WHERE token = ?`, token,
+	).Scan(&n))
+	assert.Equal(t, 1, n)
 }

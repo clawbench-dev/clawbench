@@ -702,6 +702,10 @@ func (s *alibabaStreamSession) Finish() error {
 // Results streams recognition updates until the session ends.
 func (s *alibabaStreamSession) Results() <-chan StreamResult { return s.results }
 
+// Utterances reports that the engine closes one sentence at a time: Paraformer
+// marks the end of each sentence with `sentence_end`.
+func (s *alibabaStreamSession) Utterances() bool { return true }
+
 // Close releases the connection. Safe to call more than once.
 //
 // It does not take writeMu on purpose: cancelling the session context aborts a
@@ -752,18 +756,22 @@ func (s *alibabaStreamSession) readLoop(ctx context.Context) {
 			if sentence.Heartbeat {
 				continue
 			}
+			utterance := ""
 			if sentence.SentenceEnd {
 				committed += sentence.Text
 				current = ""
+				// `sentence_end` is Paraformer's end-of-utterance signal; the
+				// sentence's own text is what closed.
+				utterance = sentence.Text
 			} else {
 				current = sentence.Text
 			}
 			text := committed + current
-			if text == last {
+			if text == last && utterance == "" {
 				continue
 			}
 			last = text
-			if !s.emit(StreamResult{Text: last}) {
+			if !s.emit(StreamResult{Text: last, Utterance: utterance}) {
 				return
 			}
 		}

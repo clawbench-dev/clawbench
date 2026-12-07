@@ -20,13 +20,22 @@ type StreamOptions struct {
 // not a delta, so callers can replace what they display instead of stitching
 // fragments together.
 //
+// Utterance is the sentence the engine just closed, verbatim, and non-empty only
+// on the update that closes it. It is the engine's own end-of-utterance signal
+// (server VAD, `sentence_end`, `slice_type=2`), which is the one piece of
+// structure a caller cannot reconstruct from Text: a growing string says nothing
+// about where one person's sentence ended. A caller that stores lines should use
+// it as the line boundary — guessing instead (silence, length) is what produced
+// a transcript whose rows spanned several speakers.
+//
 // Err carries a failure reported by the engine (bad credentials, quota, a
 // rejected frame). It is terminal: the session stops emitting after it, and
 // callers must surface it instead of treating the empty text as a result.
 type StreamResult struct {
-	Text  string
-	Final bool
-	Err   error
+	Text      string
+	Utterance string
+	Final     bool
+	Err       error
 }
 
 // StreamingSTTProvider is implemented by engines that accept audio while the
@@ -45,4 +54,9 @@ type StreamSession interface {
 	Finish() error
 	Results() <-chan StreamResult
 	Close()
+	// Utterances reports whether this engine closes one utterance at a time and
+	// fills StreamResult.Utterance. It is a capability, not an engine name: a
+	// caller that stores lines has to know whether a line boundary comes from
+	// the engine or has to be guessed, and only the session can answer.
+	Utterances() bool
 }

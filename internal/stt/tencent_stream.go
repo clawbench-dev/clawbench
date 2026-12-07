@@ -333,6 +333,10 @@ func (s *tencentStreamSession) Finish() error {
 // Results streams recognition updates until the session ends.
 func (s *tencentStreamSession) Results() <-chan StreamResult { return s.results }
 
+// Utterances reports that the engine closes one sentence at a time: slice_type 2
+// carries a sentence's final text.
+func (s *tencentStreamSession) Utterances() bool { return true }
+
 // Close releases the connection. Safe to call more than once.
 //
 // It deliberately does not take writeMu: cancelling the session context aborts
@@ -377,19 +381,24 @@ func (s *tencentStreamSession) readLoop(ctx context.Context) {
 		}
 		if resp.Result != nil {
 			r := resp.Result
+			utterance := ""
 			if r.SliceType == 2 {
 				if r.Index != lastFinalIndex {
 					committed += r.VoiceTextStr
 					lastFinalIndex = r.Index
+					// slice_type 2 is the sentence's final text: that is the
+					// engine's end-of-utterance signal. A repeated index is the
+					// engine re-sending it, so it closes nothing new.
+					utterance = r.VoiceTextStr
 				}
 				current = ""
 			} else {
 				current = r.VoiceTextStr
 			}
 			text := committed + current
-			if text != last {
+			if text != last || utterance != "" {
 				last = text
-				if !s.emit(StreamResult{Text: last}) {
+				if !s.emit(StreamResult{Text: last, Utterance: utterance}) {
 					return
 				}
 			}
