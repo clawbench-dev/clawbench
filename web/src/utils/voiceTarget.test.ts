@@ -68,6 +68,72 @@ describe('voiceTarget', () => {
     expect(el.value).toBe('新的听写')
   })
 
+  // Someone correcting a word with the arrow keys while the recogniser is still
+  // revising is the normal way to use this: every rewrite ends with the caret
+  // after the transcript, so dragging it back made the next keystroke land in
+  // the wrong place — and the final text of a take arrives right after the
+  // button is released, which is exactly when people start editing.
+  it('keeps the caret where the user moved it', () => {
+    const el = textarea('', 0)
+    const t = createVoiceTarget(el)!
+    writeVoiceText(t, '你好世界')
+    expect(el.selectionStart).toBe(4)
+
+    // Left twice: the user is positioning the caret inside their own text.
+    el.setSelectionRange(2, 2)
+    writeVoiceText(t, '你好世界啊')
+    expect(el.value).toBe('你好世界啊')
+    expect(el.selectionStart).toBe(2)
+  })
+
+  it('keeps a caret that sits before the transcript', () => {
+    const el = textarea('结尾', 0)
+    const t = createVoiceTarget(el)!
+    writeVoiceText(t, '听写')
+    expect(el.value).toBe('听写结尾')
+
+    el.setSelectionRange(0, 0)
+    writeVoiceText(t, '听写完成')
+    expect(el.value).toBe('听写完成结尾')
+    expect(el.selectionStart).toBe(0)
+  })
+
+  it('shifts a caret that sits after the transcript', () => {
+    const el = textarea('', 0)
+    const t = createVoiceTarget(el)!
+    writeVoiceText(t, '听写')
+    // The user typed their own words after the dictation and stayed there.
+    el.value = '听写尾注'
+    el.setSelectionRange(6, 6)
+    writeVoiceText(t, '听写完成')
+    expect(el.value).toBe('听写完成尾注')
+    expect(el.selectionStart).toBe(6) // still after 尾注, not dragged back into the transcript
+  })
+
+  // Typing in front of the transcript used to make the next partial splice a
+  // second copy of everything at the caret.
+  it('follows the transcript when the user typed in front of it', () => {
+    const el = textarea('', 0)
+    const t = createVoiceTarget(el)!
+    writeVoiceText(t, '你好')
+    el.value = '前缀你好'
+    el.setSelectionRange(2, 2)
+    writeVoiceText(t, '你好世界')
+    expect(el.value).toBe('前缀你好世界')
+  })
+
+  it('does not duplicate when the same words appear twice around the transcript', () => {
+    const el = textarea('', 0)
+    const t = createVoiceTarget(el)!
+    writeVoiceText(t, '好')
+    // Ambiguous: "好" is no longer uniquely locatable, so continuing from the
+    // caret is the only safe answer — but it must not repeat the transcript.
+    el.value = '好'
+    el.setSelectionRange(1, 1)
+    writeVoiceText(t, '好呀')
+    expect(el.value).toBe('好呀')
+  })
+
   it('does not delete the user\'s own edit when cancelling', () => {
     const el = textarea('abc', 3)
     const t = createVoiceTarget(el)!

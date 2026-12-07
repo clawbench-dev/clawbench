@@ -274,10 +274,18 @@ export function textBeforeTarget(t: VoiceTarget): string {
  * Puts `text` where the target's caret is, replacing whatever we wrote last
  * time (or the original selection on the first call).
  *
- * Re-anchors when the surface no longer contains what we wrote: the user may
- * have sent the message (box cleared), undone, or edited around us. In that
- * case the transcript continues from the caret if the surface still has focus,
- * otherwise from the end — never from a stale index into text that is gone.
+ * Two things make this more than a splice:
+ *
+ *   - **The user may have edited around us.** Re-anchoring on the caret in that
+ *     case spliced a SECOND copy of the whole transcript in (type one character
+ *     in front of the dictation and it appeared twice). Our own text is looked
+ *     for first: if it is still in the surface exactly once, that is where the
+ *     next rewrite belongs.
+ *   - **The user may have moved the caret.** Every rewrite ends with the caret
+ *     after the inserted text, which is right while it was following the
+ *     dictation — but the arrow keys are how someone corrects a word, and being
+ *     dragged back to the end on the next partial is why typing then landed in
+ *     the wrong place. A caret that sits anywhere else is put back where it was.
  */
 export function writeVoiceText(t: VoiceTarget, text: string): void {
   const value = t.host.read()
@@ -285,19 +293,76 @@ export function writeVoiceText(t: VoiceTarget, text: string): void {
   const expected = t.hasWritten ? t.applied : t.replaced
 
   if (value.slice(t.start, t.start + occupied) !== expected) {
-    const caret = t.host.focused() ? t.host.range().from : value.length
-    t.start = clamp(caret, value.length)
-    t.inserted = 0
-    t.applied = ''
-    t.replaced = ''
-    t.hasWritten = false
+    const moved = t.hasWritten && expected !== '' ? value.indexOf(expected) : -1
+    if (moved >= 0 && value.indexOf(expected, moved + 1) < 0) {
+      // Still there, just somewhere else: follow it instead of starting over.
+      t.start = moved
+    } else {
+      // Gone (the message was sent, the box was cleared): continue from the
+      // caret, or from the end when the surface no longer has focus.
+      const caret = t.host.focused() ? t.host.range().from : value.length
+      t.start = clamp(caret, value.length)
+      t.inserted = 0
+      t.applied = ''
+      t.replaced = ''
+      t.hasWritten = false
+    }
   }
 
   const end = t.hasWritten ? t.start + t.inserted : t.start + t.replaced.length
+  // Read before the rewrite: `replace` always leaves the caret at the end of the
+  // inserted text, so where the user actually was has to be captured first.
+  const sel = t.host.range()
   if (!t.host.replace(t.start, end, text)) return
+  keepCaret(t, sel, end, text.length, t.host.read().length)
   t.inserted = text.length
   t.applied = text
   t.hasWritten = true
+}
+
+/**
+ * Puts the caret back where the user left it after a rewrite.
+ *
+ * `before` is the selection as it was prior to replacing `[t.start, end)` with
+ * `length` characters, and `max` is the surface's new length. A caret that was
+ * at the end of our text follows the new text (the plain dictation case, where
+ * `replace` already left it there); anything else is the user's own position and
+ * is preserved.
+ *
+ * This is what makes correcting a word with the arrow keys possible while the
+ * recogniser is still revising: every rewrite would otherwise yank the caret to
+ * the end of the transcript, and the next keystroke then landed in the wrong
+ * place — which is exactly when people start editing, because the final text of
+ * a take arrives right after the button is released.
+ */
+function keepCaret(
+  t: VoiceTarget,
+  before: { from: number; to: number },
+  end: number,
+  length: number,
+  max: number,
+): void {
+  const newEnd = t.start + length
+  if (before.from === end && before.to === end) return
+  const delta = length - (end - t.start)
+  let from: number
+  let to: number
+  if (before.to <= t.start) {
+    // Entirely in front of the dictation: nothing moved under it.
+    from = before.from
+    to = before.to
+  } else if (before.from >= end) {
+    // Past its end: move with the text, keeping the same gap.
+    from = before.from + delta
+    to = before.to + delta
+  } else {
+    // Inside the transcript: stay at that offset within it, never beyond it.
+    from = Math.min(before.from, newEnd)
+    to = Math.min(before.to, newEnd)
+  }
+  from = Math.max(0, Math.min(from, max))
+  to = Math.max(from, Math.min(to, max))
+  t.host.select(from, to)
 }
 
 /**
