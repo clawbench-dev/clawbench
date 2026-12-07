@@ -337,7 +337,7 @@ PushHelpBody: |-
   - **/help** — show this command reference
   - **@N message** — send one message to row N
 
-  Reply with a row number to switch your default session. Text and attachments without an @ go to that default: the one you last sent to successfully, or the one /new created.
+  Reply with a row number to switch your default session. Text and attachments without an @ go to that default: the one you last sent to successfully, or the one /new created. When there is no default (or it was archived/deleted), the bot does not guess: it replies with the session list, and you pick a row.
 
   Commands only work at the start of a message, and cannot be sent together with attachments.
 PushSetupWelcome: "👋 Hi! I am your ClawBench assistant.\n\nThe DingTalk bot is authorized. Go back to ClawBench to confirm the connection; from then on, just message here to dispatch tasks, check progress and receive results.\n\nTry: analyze this code, fix a bug, run the tests."
