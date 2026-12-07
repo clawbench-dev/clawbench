@@ -583,7 +583,20 @@ const HOLD_TAIL_MS = 1000
 let holdTimer = null
 /** Set when the hold threshold was reached; cleared by the release. */
 let holdArmed = false
-/** One-shot: swallow the click that belongs to a completed hold. */
+/**
+ * One-shot: swallow the click that belongs to a completed hold.
+ *
+ * It MUST always be cleared again — a latch nobody resets eats every later tap
+ * on 引用 with no feedback at all, which is indistinguishable from a dead
+ * button. Clearing it is therefore done in a `finally`, not as a statement that
+ * runs only if the commit succeeded: an exception thrown while delivering the
+ * card used to skip the reset and leave the button dead for the rest of the
+ * session.
+ *
+ * Deliberately a boolean, not "any click within N ms of the hold": the tail
+ * click is dispatched by the browser immediately after the release, while a
+ * genuine second tap can easily land inside any window wide enough to cover it.
+ */
 let suppressNextClick = false
 /** Compatibility mouse events before this timestamp belong to a touch hold. */
 let holdSuppressedUntil = 0
@@ -625,12 +638,14 @@ function endHold(e) {
   // whatever the collapsed bar renders underneath.
   e?.preventDefault?.()
   setTimeout(() => {
-    if (action === 'add') handleAdd(true)
-    else handleSend(true)
-    // A click that never arrived (the touch cancel worked) must not leave the
-    // latch armed for the NEXT interaction. Both timers are queued in order, so
-    // this runs after the commit above and after any click from the release.
-    setTimeout(() => { suppressNextClick = false }, 0)
+    try {
+      if (action === 'add') handleAdd(true)
+      else handleSend(true)
+    } finally {
+      // Runs whether the commit succeeded, threw, or was skipped: one swallowed
+      // click is the entire contract, and a latch left armed is a dead button.
+      suppressNextClick = false
+    }
   }, 0)
 }
 
