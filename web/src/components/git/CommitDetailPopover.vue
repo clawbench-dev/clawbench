@@ -74,6 +74,29 @@
           </div>
         </div>
 
+        <!-- Row 2: the quick preview's own meta/tool row (same ActionBar, same
+             classes, same row height). Without it the commit card was one row
+             of chrome against the preview's two, and the two cards read as
+             different components even though their box is identical. The
+             commit's summary takes the meta slot; the one action is a tool
+             button, exactly like the preview's tools. -->
+        <ActionBar class="code-preview-meta" mode="scroll" size="bar">
+          <div class="code-preview-meta-info">
+            <span>{{ metaText }}</span>
+          </div>
+          <button
+            v-if="state.status === 'ready'"
+            class="code-preview-btn"
+            type="button"
+            :title="t('git.commitDetail.viewChanges')"
+            :aria-label="t('git.commitDetail.viewChanges')"
+            @click="openInHistory"
+          >
+            <FileDiff :size="12" />
+            <span class="action-label">{{ t('git.commitDetail.viewChanges') }}</span>
+          </button>
+        </ActionBar>
+
         <div class="cdp-body">
           <CommitDetailContent
             :sha="state.sha"
@@ -81,12 +104,6 @@
             :detail="detail"
             @open-diff="openFileDiff"
           />
-        </div>
-
-        <div v-if="state.status === 'ready'" class="cdp-foot">
-          <button class="fbtn fbtn-primary" type="button" @click="openInHistory">
-            <FileDiff :size="14" />{{ t('git.commitDetail.viewChanges') }}
-          </button>
         </div>
       </div>
     </Transition>
@@ -97,6 +114,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { FileDiff, X } from 'lucide-vue-next'
+import ActionBar from '@/components/common/ActionBar.vue'
 import BottomSheet from '@/components/common/BottomSheet.vue'
 import CommitDetailContent from '@/components/git/CommitDetailContent.vue'
 // The card box, the quick preview's header/button chrome and the footer pill
@@ -144,6 +162,18 @@ const placement = ref<CardPlacementResult | null>(null)
 /** Pre-layout estimate, matching the shared shell's own width cap. */
 const ESTIMATED_WIDTH = 720
 const ESTIMATED_HEIGHT = 260
+/** How close to a viewport edge counts as "must re-place" (matches the preview). */
+const OVERFLOW_MARGIN = 12
+
+/** Row-2 summary: the same "meta text" slot the preview uses for line/size. */
+const metaText = computed(() => {
+  const d = detail.value
+  if (!d) return state.sha
+  const parts = [state.sha, t('git.commitDetail.fileCount', { n: d.totalFiles })]
+  if (d.added) parts.push(`+${d.added}`)
+  if (d.deleted) parts.push(`-${d.deleted}`)
+  return parts.join(' · ')
+})
 
 const cardStyle = computed(() => {
   const p = placement.value
@@ -158,15 +188,36 @@ const cardStyle = computed(() => {
   return style
 })
 
-function reposition(): void {
+/**
+ * Place (or re-place) the card.
+ *
+ * `force` re-derives the position from the anchor; without it the card only
+ * moves when it would otherwise poke out of the viewport. That distinction is
+ * the whole reason the file preview stays put: its card is `position: fixed`,
+ * so scrolling the chat must NOT re-run placement — doing that made this card
+ * chase its anchor up and down the screen (and flip quadrants as it went).
+ */
+function reposition(force = false): void {
   if (!isCard.value) return
   const card = cardRef.value
   const anchor = state.anchorEl
   if (!card || !anchor) return
+  // A stale instance (its card was removed) must not touch the shared state:
+  // its own anchor is always detached, so without this guard it would close the
+  // card some OTHER instance is showing.
+  if (!card.isConnected) return
   // The message re-rendered (streaming, tab switch) and took the chip with it.
   if (!anchor.isConnected) {
     closeCommitDetailPopover()
     return
+  }
+
+  if (!force && placement.value) {
+    const rect = card.getBoundingClientRect()
+    if (rect.width <= 0 || rect.height <= 0) return
+    const overflowing = rect.bottom > window.innerHeight - OVERFLOW_MARGIN
+      || rect.right > window.innerWidth - OVERFLOW_MARGIN
+    if (!overflowing) return
   }
 
   const viewportWidth = typeof window !== 'undefined' ? window.innerWidth : 1024
@@ -175,11 +226,18 @@ function reposition(): void {
   placement.value = placeNearAnchor(anchor.getBoundingClientRect(), width, height)
 }
 
-function scheduleReposition(): void {
-  void nextTick(reposition)
+function scheduleReposition(force = false): void {
+  void nextTick(() => reposition(force))
 }
 
-watch(() => [state.visible, state.status, state.form, detail.value?.sha], scheduleReposition, { flush: 'post' })
+// Opening (and switching to another commit) is a fresh placement; the content
+// arriving is not — the card keeps its spot and only nudges if it now overflows.
+watch(
+  () => [state.visible, state.form, detail.value?.sha],
+  () => scheduleReposition(true),
+  { flush: 'post' }
+)
+watch(() => state.status, () => scheduleReposition(false), { flush: 'post' })
 
 // ── Dismissal ──────────────────────────────────────────────────────────────
 // The drawer's dismissal (overlay tap, header tap, Esc, back gesture) belongs
@@ -203,8 +261,21 @@ function onDocumentKeyDown(e: KeyboardEvent): void {
   if (e.key === 'Escape' && state.visible && isCard.value) close()
 }
 
+// Only a real viewport change re-places the card.
 function onViewportChange(): void {
-  if (state.visible) reposition()
+  if (state.visible) reposition(false)
+}
+
+/**
+ * Scroll never moves the card — that is the whole point of `position: fixed`,
+ * and it is what the file quick-preview does. It is watched for ONE reason: the
+ * chip can be unmounted by a re-render while the list scrolls, and a card left
+ * floating with no anchor is worse than no card.
+ */
+function onScroll(): void {
+  if (!state.visible || !isCard.value) return
+  const anchor = state.anchorEl
+  if (anchor && !anchor.isConnected) closeCommitDetailPopover()
 }
 
 // ── Prefetch ───────────────────────────────────────────────────────────────
@@ -258,10 +329,8 @@ onMounted(() => {
   document.addEventListener('pointerover', onPointerOver)
   document.addEventListener('pointerout', onPointerOut)
   document.addEventListener('keydown', onDocumentKeyDown)
-  // Capture phase: message panes and drawers are their own scroll containers,
-  // so a bubbling listener would miss them and the card would drift away from
-  // its chip.
-  window.addEventListener('scroll', onViewportChange, true)
+  // Capture phase: message panes and drawers are their own scroll containers.
+  window.addEventListener('scroll', onScroll, true)
   window.addEventListener('resize', onViewportChange)
 })
 
@@ -272,7 +341,7 @@ onBeforeUnmount(() => {
   document.removeEventListener('pointerout', onPointerOut)
   document.removeEventListener('keydown', onDocumentKeyDown)
   cancelPrefetch()
-  window.removeEventListener('scroll', onViewportChange, true)
+  window.removeEventListener('scroll', onScroll, true)
   window.removeEventListener('resize', onViewportChange)
 })
 
@@ -327,16 +396,6 @@ function openFileDiff(path: string): void {
   min-height: 0;
   overflow-y: auto;
   padding: var(--space-4) var(--space-6) var(--space-2);
-}
-
-/* Same footer as the drawer's: one right-aligned row of pills. */
-.cdp-foot {
-  display: flex;
-  flex-shrink: 0;
-  justify-content: flex-end;
-  gap: var(--space-2);
-  padding: var(--space-2) var(--space-3);
-  border-top: 1px solid var(--border-color);
 }
 
 /* ── Enter / leave ────────────────────────────────────────────────────── */

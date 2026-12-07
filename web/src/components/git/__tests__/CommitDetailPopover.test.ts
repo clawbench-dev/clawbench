@@ -189,11 +189,11 @@ describe('CommitDetailPopover — dismissal and actions', () => {
     wrapper.unmount()
   })
 
-  it('jumps to the commit files from the footer button', async () => {
+  it('jumps to the commit files from the meta-row action', async () => {
     const { wrapper } = await mountOpen()
     const dispatch = vi.spyOn(window, 'dispatchEvent')
 
-    card()!.querySelector<HTMLButtonElement>('.fbtn.fbtn-primary')!.click()
+    card()!.querySelector<HTMLButtonElement>('.code-preview-meta .code-preview-btn')!.click()
     await nextTick()
 
     const navigated = dispatch.mock.calls
@@ -441,6 +441,52 @@ describe('CommitDetailPopover — loading feedback', () => {
 
     // That button jumps to the commit instead of opening the card.
     expect(fetchMock).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+})
+
+describe('CommitDetailPopover — scrolling never moves the card', () => {
+  /** Record the card's inline position so a move is observable. */
+  function pos() {
+    const el = card()!
+    return `${el.style.left}|${el.style.top}|${el.style.maxHeight}`
+  }
+
+  it('keeps its position when the message list scrolls', async () => {
+    const { wrapper } = await mountOpen()
+    const before = pos()
+
+    // The anchor scrolls away (its rect changes), the card must not chase it —
+    // this is exactly the up-and-down flicker the file quick-preview never had.
+    const chat = document.createElement('div')
+    document.body.appendChild(chat)
+    chat.dispatchEvent(new Event('scroll'))
+    window.dispatchEvent(new Event('scroll'))
+    await nextTick()
+    await nextTick()
+
+    expect(pos()).toBe(before)
+    wrapper.unmount()
+  })
+
+  it('does not re-place itself when the content arrives', async () => {
+    const { wrapper, anchor } = await (async () => {
+      // Open with a pending request so the first paint is the skeleton.
+      let resolveFetch: (v: unknown) => void = () => {}
+      fetchMock.mockImplementationOnce(() => new Promise((r) => { resolveFetch = r as (v: unknown) => void }))
+      const anchor = makeAnchor()
+      const wrapper = mount(CommitDetailPopover, { attachTo: document.body })
+      openCommitDetailPopover(anchor, 'a3d2761')
+      await vi.waitFor(() => expect(card()).not.toBeNull())
+      const before = card()!.style.left
+      resolveFetch({ ok: true, json: async () => detail() })
+      await vi.waitFor(() => expect(card()!.querySelector('.cdp-spinner')).toBeNull())
+      // Same spot: the card grows downward instead of jumping.
+      expect(card()!.style.left).toBe(before)
+      return { wrapper, anchor }
+    })()
+
+    expect(anchor.isConnected).toBe(true)
     wrapper.unmount()
   })
 })
