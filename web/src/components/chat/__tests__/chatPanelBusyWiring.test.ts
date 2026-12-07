@@ -144,12 +144,18 @@ describe('chat panel model-init lock wiring', () => {
     expect(body, 'the lock must not be derived from the model list length').not.toMatch(/models\.length/)
   })
 
-  it('freezes the ring for users who prefer reduced motion', () => {
-    // Deliberate: the ring is the only sign the wait is alive, but a user who
-    // asked for reduced motion gets a still ring. The wait itself is still
-    // bounded by MODEL_INIT_MAX_WAIT_MS, so this cannot strand anyone.
-    expect(PANEL).toMatch(
+  it('keeps the shared ring turning, like every other loading indicator', () => {
+    // This ring used to be the app's only reduced-motion opt-out, which made it
+    // the one loading indicator that stopped while every other .li-spinner kept
+    // turning (they are plain CSS with no opt-out, or WAAPI-driven — the API
+    // never consults the preference). The rotation is the only channel that
+    // separates "still starting" from "hung", so it must not be frozen.
+    expect(PANEL, 'the waiting ring must not opt out of reduced motion').not.toMatch(
       /@media \(prefers-reduced-motion: reduce\) \{\s*\.model-init-card :deep\(\.li-spinner\) \{\s*animation: none;/,
+    )
+    // Guard against the other way of losing the rotation: dropping the ring.
+    expect(PANEL, 'the mask must still render the shared ring').toContain(
+      '<LoadingIndicator size="md" inline />',
     )
   })
 

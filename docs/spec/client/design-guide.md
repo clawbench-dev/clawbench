@@ -629,6 +629,7 @@ html  { font-size: calc(15px * var(--ui-scale, 1)); }
 - **粗细由比例推导，全站只有一个比例**：`--li-border: calc(var(--li-size) / 6)`。**调用方只能设 `--li-size`，绝不要写死 `--li-border`**——写死会静默偏离比例，且不对比两个环根本看不出来。守卫 `sharedRingUnification.test.ts` 会走查全部源码，出现字面量 `--li-border` 即失败。
 - **颜色**：`--li-color`（转动的弧）/ `--li-track-color`（静止底环），都回退主题 token。原 SVG 是 `stroke="currentColor"` 的站点用 `--li-color: currentColor` 承接，外观零变化。
 - **速度**：默认 `--li-duration: 0.8s`；从旧实现迁移来的站点（tool-call / url-btn）保留各自的 `0.6s`，**统一形状不等于统一节奏**。
+- **环永不 opt-out `prefers-reduced-motion`**：转动的弧是「在跑」与「卡住」的唯一通道（见下条），冻结它就读作后者——与 `BusyBar` 同一个理由，也与 `RefreshButton`、会话行扫光（走 WAAPI，从不查该偏好）保持一致。**唯一一个例外过又撤掉的地方**是「正在初始化智能体」遮罩：它冻结过，用户反馈「就这个环不动」，已去掉（守卫 `chatPanelBusyWiring.test.ts`）。**全站只有一个环的行为**——"增加一处 opt-out" 等于把这个环变成另一个控件。
 - 覆盖类规则**必须带祖先部分**（如 `.chat-url-open-btn .chat-url-open-btn-spinner`）：`.li-spinner` 是单类 (0,1,0)，写成单类会与之打平，胜负取决于打包 chunk 顺序 → 尺寸会随构建**静默回退 28px**。
 - **环只用于「等待一个点状结果」，不用于「等待一块内容」**：占位对象是一个**有形状的块**（面板、消息区）时用骨架屏——环只说「在等」，不说「要来的长什么样」，还会让容器塌成一个字形。这条已落地在 `PanelSkeleton`（dock 面板）与 `ChatSkeleton`（消息区）。
   - **Mermaid 的加载占位用现成图标，不要手绘骨架**：图表的真实形状在渲染前是未知的，任何自造的节点布局都是猜测——而用灰条画出来的猜测只会读作「一坨图表格的东西」。
@@ -883,7 +884,7 @@ background: color-mix(in srgb, var(--text-primary) 8%, var(--bg-secondary));
 
 - [ ] 时长用 `--duration-*` token
 - [ ] 优先复用现成 keyframes；刷新类一律用 `.refresh-spin` + `RefreshButton`
-- [ ] 处理 `prefers-reduced-motion`——**除非该动效承载信息且无法替代**（如会话行状态槽，见「动效」一节）
+- [ ] 处理 `prefers-reduced-motion`——**除非该动效承载信息且无法替代**（会话行状态槽、加载环，见「动效」与「加载环」两节）
 - [ ] 闪烁/跳转类加源码守卫测试
 
 ### 任何 UI 改动

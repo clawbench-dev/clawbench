@@ -3704,21 +3704,27 @@ defineExpose({
 
 /* The ring is the shared .li-spinner INSIDE LoadingIndicator, so a plain
    descendant selector would compile to `.li-spinner[data-v-…]` and never match
-   (the child's inner node carries only the child's scope id). :deep is required
-   for both rules below. */
+   (the child's inner node carries only the child's scope id). :deep is required. */
 .model-init-card :deep(.li-spinner) {
   --li-track-color: var(--border-color);
 }
 
-/* An endless rotation is exactly what this preference exists to stop, and this
-   state can stay up for a whole cold start. The shared ring has no reduced-motion
-   branch of its own, so freeze it here only. The wait is still bounded by
-   MODEL_INIT_MAX_WAIT_MS, so a frozen ring never strands the user. */
-@media (prefers-reduced-motion: reduce) {
-  .model-init-card :deep(.li-spinner) {
-    animation: none;
-  }
-}
+/* No reduced-motion opt-out here, on purpose.
+
+   This used to freeze the ring under `prefers-reduced-motion: reduce` ("an
+   endless rotation is exactly what that preference exists to stop"), which made
+   this the ONE ring in the app that stopped: the shared .li-spinner has no such
+   branch, RefreshButton and the running comet are WAAPI-driven (the API never
+   consults the preference), so everywhere else it keeps turning. The result was
+   a ring that read as frozen — reported as "this one doesn't move".
+
+   The rotation is not decoration: it is the only channel that separates "the
+   agent is still starting" from "it hung", which is the entire point of this
+   mask. That is the design guide's stated exception (opt out only where the
+   motion carries no information), and the same conclusion the session status
+   slot reached — see the long comment in SessionList.vue. The wait is still
+   bounded by MODEL_INIT_MAX_WAIT_MS, so a moving ring cannot strand anyone
+   either. */
 
 /* ── Sync failure notice ──
    Sits in the same slot as RetryNotice (above the queue, never inside the
