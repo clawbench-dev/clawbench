@@ -520,6 +520,14 @@ func handleImport(w http.ResponseWriter, r *http.Request) {
 		keyPayload: map[string]string{keyPath: path},
 	})
 	if err != nil {
+		// "文件不存在"是最常见的一种，而且完全可解释：说清是哪个文件、路径要
+		// 相对于项目根、文件必须真实存在。原样转发平台错误的话，界面上只有
+		// `platform returned 404: {"error":"文件未找到: TODO.md"}`。
+		if platformErrorStatus(err) == http.StatusNotFound {
+			writeErr(w, http.StatusNotFound, fmt.Errorf(
+				"项目里没有 %s。这里要填相对项目根目录的路径，且文件必须真实存在。", path))
+			return
+		}
 		writeErr(w, http.StatusBadGateway, err)
 		return
 	}
@@ -854,6 +862,29 @@ func platformCertError(err error) bool {
 	return strings.Contains(msg, "x509:") || strings.Contains(msg, "certificate")
 }
 
+// platformError 是平台回了一个非 2xx 时的错误。
+//
+// 带出状态码与原始响应体，调用方才能分辨"文件不存在(404)"这种可解释的情况，
+// 而不是把 `platform returned 404: {"error":"..."}` 原样甩给用户——那既没说清是
+// 哪个文件，也没说该怎么办。
+type platformError struct {
+	Status int
+	Body   string
+}
+
+func (e *platformError) Error() string {
+	return fmt.Sprintf("platform returned %d: %s", e.Status, e.Body)
+}
+
+// platformErrorStatus 返回平台错误的状态码；不是平台错误时返回 0。
+func platformErrorStatus(err error) int {
+	var pe *platformError
+	if errors.As(err, &pe) {
+		return pe.Status
+	}
+	return 0
+}
+
 func callPlatform(r *http.Request, path string, body any) ([]byte, error) {
 	base, err := platformBase(r)
 	if err != nil {
@@ -897,7 +928,7 @@ func callPlatform(r *http.Request, path string, body any) ([]byte, error) {
 			return nil, readErr
 		}
 		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-			return nil, fmt.Errorf("platform returned %d: %s", resp.StatusCode, strings.TrimSpace(string(data)))
+			return nil, &platformError{Status: resp.StatusCode, Body: strings.TrimSpace(string(data))}
 		}
 		return data, nil
 	}

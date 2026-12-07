@@ -372,3 +372,58 @@ test('页面被单独打开（没有宿主）时 dragItem 仍然写 dataTransfer
   assert.deepEqual(JSON.parse(dt.store['application/x-clawbench-item']), { title: 'x', subtitle: '', text: '', images: [] })
   assert.doesNotThrow(() => client.dragItemEnd())
 })
+
+// 应用自己的后端常常回 {"error": "..."}，而传输层的 msg.error 是空的。
+// 只读 msg.error 的话，界面上就只剩一个 `HTTP 404`，真正的原因被扔掉了——
+// 用户看到的就是「导入 TODO.md → HTTP 404」，不知道该改什么。
+test('错误说明优先取响应体里的 error 字段，而不是只报状态码', async () => {
+  const { client } = setup({
+    respond: (msg) => ({
+      __clawbenchHostApp: 'response',
+      id: msg.id,
+      ok: false,
+      status: 404,
+      // 传输层没有 error（不是"连不上"，是后端正常回了一个错误体）
+      body: { error: '项目里没有 TODO.md。这里要填相对项目根目录的路径。' },
+    }),
+  })
+
+  await assert.rejects(client.request('POST', 'api/import', { path: 'TODO.md' }), (err) => {
+    assert.equal(err.message, '项目里没有 TODO.md。这里要填相对项目根目录的路径。')
+    assert.equal(err.status, 404)
+    assert.deepEqual(err.body, { error: '项目里没有 TODO.md。这里要填相对项目根目录的路径。' })
+    return true
+  })
+})
+
+test('响应体是纯文本时，用它当消息', async () => {
+  const { client } = setup({
+    respond: (msg) => ({
+      __clawbenchHostApp: 'response',
+      id: msg.id,
+      ok: false,
+      status: 500,
+      body: 'plain failure text',
+    }),
+  })
+  await assert.rejects(client.request('GET', 'api/x'), (err) => {
+    assert.equal(err.message, 'plain failure text')
+    return true
+  })
+})
+
+test('响应体里也没有可用说明时，退回 HTTP 状态码', async () => {
+  const { client } = setup({
+    respond: (msg) => ({
+      __clawbenchHostApp: 'response',
+      id: msg.id,
+      ok: false,
+      status: 502,
+      body: {},
+    }),
+  })
+  await assert.rejects(client.request('GET', 'api/x'), (err) => {
+    assert.equal(err.message, 'HTTP 502')
+    return true
+  })
+})

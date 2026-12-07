@@ -92,6 +92,68 @@ func TestCapabilityHandlersAgainstPlatform(t *testing.T) {
 	}
 }
 
+// TestImportMissingFileExplainsItself pins the shape of the "file not found"
+// answer.
+//
+// The import field is prefilled with TODO.md, which most projects do not have, so
+// this is the FIRST thing many users hit. Relaying the platform error verbatim
+// gave them `platform returned 404: {"error":"文件未找到: TODO.md"}` — it never
+// said which field to change or that the path is relative to the project, and
+// the platform's own wording leaked straight into the app's UI.
+func TestImportMissingFileExplainsItself(t *testing.T) {
+	t.Setenv("APP_WORKSPACE", t.TempDir())
+
+	platform := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusNotFound)
+		_, _ = w.Write([]byte(`{"error":"文件未找到: TODO.md","msgKey":"FileNotFound"}`))
+	}))
+	defer platform.Close()
+
+	r := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(`{"path":"TODO.md"}`))
+	r.Header.Set(headerPlatform, platform.URL)
+	r.Header.Set(headerToken, "tok")
+	r.Header.Set(headerProject, "/tmp/todo-project")
+	w := httptest.NewRecorder()
+	handleImport(w, r)
+
+	if w.Code != http.StatusNotFound {
+		t.Fatalf("status = %d, want 404 (a missing file is not a gateway failure)", w.Code)
+	}
+	body := w.Body.String()
+	if !strings.Contains(body, "TODO.md") {
+		t.Fatalf("the answer must name the file: %s", body)
+	}
+	if !strings.Contains(body, "项目里没有") {
+		t.Fatalf("the answer must say the file does not exist: %s", body)
+	}
+	if strings.Contains(body, "platform returned") {
+		t.Fatalf("the platform's raw error must not leak into the UI: %s", body)
+	}
+}
+
+// TestImportFileReadUsesP project — sanity: an existing file still imports.
+func TestImportStillWorksWhenTheFileExists(t *testing.T) {
+	t.Setenv("APP_WORKSPACE", t.TempDir())
+
+	platform := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"content":"- [ ] 买牛奶\n"}`))
+	}))
+	defer platform.Close()
+
+	r := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(`{"path":"docs/plan.md"}`))
+	r.Header.Set(headerPlatform, platform.URL)
+	r.Header.Set(headerToken, "tok")
+	r.Header.Set(headerProject, "/tmp/todo-project")
+	w := httptest.NewRecorder()
+	handleImport(w, r)
+
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"imported":1`) {
+		t.Fatalf("import: %d %s", w.Code, w.Body.String())
+	}
+}
+
 // TestCallPlatformRejectsForgedPlatformHeader pins the SSRF guard: the platform
 // address is a header, so a local process can point it anywhere. Every such
 // header must be refused before a request goes out, and the app must not fall

@@ -112,6 +112,26 @@
    *   - 纯前端应用只允许 'invoke'（平台的能力代发入口）；
    *   - 带后台的应用可以访问自己的任意接口，例如 'api/self'。
    */
+  /**
+   * 从一次失败响应里取出"给人看的"那句话。
+   *
+   * 三层优先级：传输层的 error（连不上、路径不合法等，父页面直接给的）→
+   * 响应体的 error 字段（平台接口的正常错误形状）→ `HTTP <code>`。
+   *
+   * 只取第一层是不够的：应用自己的后端回 `{"error":"项目里没有 TODO.md…"}` 时
+   * msg.error 是空的，用户界面上就只剩一个 `HTTP 404`，真正的原因被扔掉了。
+   */
+  function errorMessage(msg) {
+    if (msg && typeof msg.error === 'string' && msg.error) return msg.error
+    var body = msg && msg.body
+    if (typeof body === 'string' && body) return body
+    if (body && typeof body === 'object') {
+      if (typeof body.error === 'string' && body.error) return body.error
+      if (typeof body.message === 'string' && body.message) return body.message
+    }
+    return 'HTTP ' + (msg && msg.status)
+  }
+
   function request(method, path, body) {
     return send({
       method: method || 'GET',
@@ -119,7 +139,7 @@
       body: body,
     }).then(function (msg) {
       if (!msg.ok) {
-        var err = new Error(msg.error || 'HTTP ' + msg.status)
+        var err = new Error(errorMessage(msg))
         err.status = msg.status
         err.body = msg.body
         throw err
@@ -170,7 +190,7 @@
             })
             return
           }
-          var err = new Error(msg.error || 'HTTP ' + msg.status)
+          var err = new Error(errorMessage(msg))
           err.status = msg.status
           err.aborted = !!msg.aborted
           reject(err)
@@ -306,7 +326,7 @@
         filename: filename || file.name || 'image',
       }).then(function (msg) {
         if (!msg.ok) {
-          var err = new Error(msg.error || 'HTTP ' + msg.status)
+          var err = new Error(errorMessage(msg))
           err.status = msg.status
           err.body = msg.body
           throw err

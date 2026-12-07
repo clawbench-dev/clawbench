@@ -3,6 +3,8 @@ package handler
 
 import (
 	"context"
+	"errors"
+	"io/fs"
 	"net/http"
 	"os"
 	"strings"
@@ -74,7 +76,18 @@ func execFileRead(c *appCall) error {
 	}
 	data, err := os.ReadFile(abs)
 	if err != nil {
-		writeJSON(c.Response, 404, map[string]string{"error": "cannot read file"})
+		// 统一说 "cannot read file" 曾经让调用方无法判断是"没这个文件"还是
+		// "权限不对"：应用只能把这句话原样转给用户，用户在界面上看到
+		// `platform returned 404: {"error":"cannot read file"}`，既不知道是哪个
+		// 文件，也不知道该改什么。所以这里按 cause 分开报，并带上路径。
+		switch {
+		case errors.Is(err, fs.ErrNotExist):
+			writeLocalizedErrorf(c.Response, c.Request, http.StatusNotFound, "FileNotFound", map[string]any{i18nParamPath: p.Path})
+		case errors.Is(err, fs.ErrPermission):
+			writeLocalizedErrorf(c.Response, c.Request, http.StatusForbidden, "AccessDenied")
+		default:
+			writeLocalizedErrorf(c.Response, c.Request, http.StatusInternalServerError, "ReadFailed", map[string]any{"Error": err.Error()})
+		}
 		return nil //nolint:nilerr // the failure is already written as the response
 	}
 	// 截断是必要的：读是"给页面看一眼"，不是"下载"。
