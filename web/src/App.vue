@@ -4834,7 +4834,9 @@ function handleCloseUntitled() {
 }
 
 function handleNavigateToCommit(e: Event) {
-    const sha = (e as CustomEvent<{ sha?: string }>)?.detail?.sha
+    // `path` is optional: the commit card's file rows ask for one file's diff,
+    // the chip's own button asks for the commit's file list.
+    const { sha, path } = (e as CustomEvent<{ sha?: string; path?: string }>)?.detail ?? {}
     if (!sha) return
     // Record the surface this commit jump came from so Back (header / edge
     // swipe / Android) returns the user straight there. Chat/task/history jumps
@@ -4855,7 +4857,7 @@ function handleNavigateToCommit(e: Event) {
       fileNav.closeOverlay()
       browseFileSession.value = false
     }
-    setPendingCommitNavigation(sha)
+    setPendingCommitNavigation(sha, path ?? '')
     switchTab('history')
 }
 

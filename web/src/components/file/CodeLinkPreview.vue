@@ -233,7 +233,7 @@
   >
     <div
       ref="cardRef"
-      class="code-link-preview-floating"
+      class="code-link-preview-floating anchored-card"
       :class="{
         'is-dragging': isDraggingCard,
         'is-resizing': isResizingCard,
@@ -587,6 +587,9 @@ import { quoteItemFromTarget } from '@/utils/quoteItem.ts'
 import { store } from '@/stores/app'
 import { navToFileInManager } from '@/composables/useFilePathAnnotation'
 import type { useCodeLinkPreview } from '@/composables/useCodeLinkPreview'
+// The box (size/radius/shadow/stacking) is the shared anchored-card shell; the
+// preview's own stylesheet below only carries its variants and inner chrome.
+import '@/assets/anchored-card.css'
 import '@/assets/code-link-preview.css'
 
 const props = withDefaults(defineProps<{

@@ -74,16 +74,29 @@
              directory below. A single path-first line ellipsised at the END,
              which is exactly where the file name lives — so the name was the
              first thing squeezed out (`web/src/components/git/CommitDeta…`). -->
-        <li v-for="file in visibleFiles" :key="file.path" class="cdp-file" :title="file.path">
-          <span class="cdp-type" :class="`is-${file.type.charAt(0).toLowerCase()}`">{{ file.type.charAt(0) }}</span>
-          <span class="cdp-file-info">
-            <span class="cdp-file-name">{{ fileSplit(file.path).name }}</span>
-            <span v-if="fileSplit(file.path).dir" class="cdp-file-dir">{{ fileSplit(file.path).dir }}</span>
-          </span>
-          <span v-if="!file.binary" class="cdp-file-num">
-            <span v-if="file.added" class="cdp-add">+{{ file.added }}</span>
-            <span v-if="file.deleted" class="cdp-del">-{{ file.deleted }}</span>
-          </span>
+        <li v-for="file in visibleFiles" :key="file.path">
+          <!-- A row is a button: clicking it opens this file's diff in the
+               history view (same destination as the card's footer action, one
+               file deep). Rows were plain text before, so the only way to see
+               what a file actually changed was to go through the footer and
+               then find it again in the list. -->
+          <button
+            type="button"
+            class="cdp-file"
+            :title="t('git.commitDetail.openFileDiff', { path: file.path })"
+            :aria-label="t('git.commitDetail.openFileDiff', { path: file.path })"
+            @click="emit('open-diff', file.path)"
+          >
+            <span class="cdp-type" :class="`is-${file.type.charAt(0).toLowerCase()}`">{{ file.type.charAt(0) }}</span>
+            <span class="cdp-file-info">
+              <span class="cdp-file-name">{{ fileSplit(file.path).name }}</span>
+              <span v-if="fileSplit(file.path).dir" class="cdp-file-dir">{{ fileSplit(file.path).dir }}</span>
+            </span>
+            <span v-if="!file.binary" class="cdp-file-num">
+              <span v-if="file.added" class="cdp-add">+{{ file.added }}</span>
+              <span v-if="file.deleted" class="cdp-del">-{{ file.deleted }}</span>
+            </span>
+          </button>
         </li>
       </ul>
       <p v-if="hiddenFileCount > 0" class="cdp-more">
@@ -116,6 +129,11 @@ const props = defineProps<{
   sha: string
   status: CommitDetailStatus
   detail: CommitDetail | null
+}>()
+
+const emit = defineEmits<{
+  /** A file row was clicked: open this path's diff for the commit. */
+  (e: 'open-diff', path: string): void
 }>()
 
 const { t, locale } = useI18n()
@@ -215,7 +233,7 @@ onBeforeUnmount(() => {
 
 .cdp-ref {
   padding: 0 var(--space-2);
-  border-radius: var(--radius-pill, 999px);
+  border-radius: var(--radius-full, 999px);
   font-size: var(--font-size-xs);
   line-height: 1.5;
   white-space: nowrap;
@@ -318,12 +336,40 @@ onBeforeUnmount(() => {
   padding: 0;
 }
 
+/* A row is a <button> in the markup, so every browser default has to be undone
+   before it can look like a list row. Full width and a left-aligned label are
+   the two that matter — a button centres its content and shrinks to fit. */
 .cdp-file {
   display: flex;
   align-items: center;
   gap: var(--space-2);
-  padding: 2px 0;
+  width: 100%;
+  padding: 3px var(--space-2);
+  margin: 0 calc(-1 * var(--space-2));
+  border: none;
+  border-radius: var(--radius-xs);
+  background: none;
+  font: inherit;
   font-size: var(--font-size-sm);
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background var(--duration-fast) ease;
+}
+
+@media (hover: hover) {
+  .cdp-file:hover {
+    background: var(--bg-tertiary);
+  }
+}
+
+.cdp-file:active {
+  background: var(--bg-tertiary);
+}
+
+.cdp-file:focus-visible {
+  outline: 2px solid var(--accent-color);
+  outline-offset: -2px;
 }
 
 .cdp-type {

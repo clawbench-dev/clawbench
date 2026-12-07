@@ -42,6 +42,7 @@ vi.mock('@/composables/useCommitNavigation.ts', () => ({
     navigateToCommit: mockNavigateToCommit,
     handleDrillBackToCommits: mockHandleDrillBackToCommits,
   }),
+  consumePendingCommitNav: () => null,
   consumePendingCommitNavigation: () => null,
   consumePendingManageNavigation: () => false,
 }))

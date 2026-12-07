@@ -4,15 +4,30 @@ import { getCachedCommitInfo } from '@/composables/useCommitHashAnnotation.ts'
 // Module-level pending SHA — set by chat click, consumed by Git history components
 const pendingSha = ref<string | null>(null)
 
+/**
+ * The full pending request: which commit, and optionally which file in it.
+ *
+ * `pendingSha` alone cannot express "that commit, that file's diff", and it
+ * also cannot re-trigger a watcher when the SAME commit is asked for again
+ * (a ref set to its current value does not notify). A fresh object per request
+ * solves both — the hosts watch this, not the SHA.
+ */
+const pendingNav = ref<{ sha: string; filePath: string } | null>(null)
+
 // Module-level pending manage navigation — set by branch badge click, consumed by Git history components
 const pendingManageView = ref(false)
 
 /**
  * Set a pending commit navigation request.
  * Called from App.vue's handleNavigateToCommit.
+ *
+ * `filePath` is optional: with it the history host drills straight into that
+ * file's diff instead of stopping at the commit's file list. That is what a
+ * click on a file row in the commit-detail card asks for.
  */
-export function setPendingCommitNavigation(sha: string) {
+export function setPendingCommitNavigation(sha: string, filePath = '') {
     pendingSha.value = sha
+    pendingNav.value = { sha, filePath }
 }
 
 /**
@@ -22,7 +37,21 @@ export function setPendingCommitNavigation(sha: string) {
 export function consumePendingCommitNavigation(): string | null {
     const sha = pendingSha.value
     pendingSha.value = null
+    pendingNav.value = null
     return sha
+}
+
+/**
+ * Consume the whole pending request (commit + optional file).
+ *
+ * This is what the history hosts use: one call gives them both halves, so a
+ * file path can never be left behind for the next navigation to pick up.
+ */
+export function consumePendingCommitNav(): { sha: string; filePath: string } | null {
+    const nav = pendingNav.value
+    pendingNav.value = null
+    pendingSha.value = null
+    return nav
 }
 
 /**
@@ -31,6 +60,7 @@ export function consumePendingCommitNavigation(): string | null {
  */
 export function _resetPendingShaForTesting() {
     pendingSha.value = null
+    pendingNav.value = null
     pendingManageView.value = false
 }
 
@@ -57,6 +87,12 @@ export function consumePendingManageNavigation(): boolean {
  * to handle navigation even when already mounted and active.
  */
 export { pendingSha }
+
+/**
+ * The reactive pending request (commit + optional file). Hosts watch this so a
+ * repeated request for the same commit still fires.
+ */
+export { pendingNav as pendingCommitNav }
 
 /**
  * The reactive pending manage-view ref. GitHistory components can watch this

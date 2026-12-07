@@ -3256,6 +3256,7 @@ export default {
       noFiles: 'No file changes',
       moreFiles: '{n} more files not listed',
       viewChanges: 'View changes',
+      openFileDiff: 'View changes in {path}',
     },
     commitList: {
       countUnit: 'items',

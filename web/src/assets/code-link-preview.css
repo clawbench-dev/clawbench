@@ -2,24 +2,9 @@
  * Global styles for CodeLinkPreview floating card, Teleport container, and code highlights.
  */
 
-.code-link-preview-floating {
-  position: fixed;
-  z-index: var(--z-sheet);
-  display: flex;
-  flex-direction: column;
-  width: min(calc(720 * var(--dp)), calc(100vw - calc(24 * var(--dp))));
-  max-height: min(65vh, calc(480 * var(--dp)));
-  min-height: 0;
-  background: var(--bg-primary, #ffffff);
-  border: 1px solid var(--border-color, #e0e0e0);
-  border-radius: var(--radius-sm);
-  box-shadow: 0 calc(8 * var(--dp)) calc(24 * var(--dp)) rgba(0, 0, 0, 0.16);
-  color: var(--text-primary, #202124);
-  font-family: var(--font-ui);
-  font-size: var(--font-size-md);
-  overflow: hidden;
-  transition: box-shadow var(--duration-base) ease;
-}
+/* The box itself (size, radius, shadow, background, stacking tier) is the
+   shared anchored-card shell — see assets/anchored-card.css. The element carries
+   both classes, so this file only declares the preview's own variants below. */
 
 body.code-preview-dragging {
   user-select: none !important;

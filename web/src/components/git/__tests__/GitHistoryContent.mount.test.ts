@@ -121,6 +121,8 @@ vi.mock('@/composables/useCommitNavigation', () => ({
     handleDrillBackToCommits: vi.fn(),
     fetchCommitInfo: vi.fn(),
   }),
+  consumePendingCommitNav: vi.fn().mockReturnValue(null),
+  pendingCommitNav: ref(null),
   consumePendingCommitNavigation: vi.fn().mockReturnValue(null),
   pendingSha: ref(null),
   consumePendingManageNavigation: vi.fn().mockReturnValue(null),

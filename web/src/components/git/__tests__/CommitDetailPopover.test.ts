@@ -193,7 +193,7 @@ describe('CommitDetailPopover — dismissal and actions', () => {
     const { wrapper } = await mountOpen()
     const dispatch = vi.spyOn(window, 'dispatchEvent')
 
-    card()!.querySelector<HTMLButtonElement>('.cdp-btn.primary')!.click()
+    card()!.querySelector<HTMLButtonElement>('.fbtn.fbtn-primary')!.click()
     await nextTick()
 
     const navigated = dispatch.mock.calls
@@ -291,7 +291,7 @@ describe('CommitDetailPopover — drawer on touch / narrow screens', () => {
     const { wrapper } = await mountSheet()
     const dispatch = vi.spyOn(window, 'dispatchEvent')
 
-    drawer()!.querySelector<HTMLButtonElement>('.cdp-btn.primary')!.click()
+    drawer()!.querySelector<HTMLButtonElement>('.fbtn.fbtn-primary')!.click()
     await nextTick()
 
     const navigated = dispatch.mock.calls
@@ -343,8 +343,8 @@ describe('CommitDetailPopover — file rows', () => {
     // ellipsised — a single path-first line cut exactly there.
     expect(css.querySelector('.cdp-file-name')?.textContent).toBe('a.css')
     expect(css.querySelector('.cdp-file-dir')?.textContent).toBe('web/src')
-    // The full path stays reachable as a tooltip.
-    expect(css.getAttribute('title')).toBe('web/src/a.css')
+    // The row is a button now, so its label names the file it opens.
+    expect(css.getAttribute('title')).toContain('web/src/a.css')
     wrapper.unmount()
   })
 

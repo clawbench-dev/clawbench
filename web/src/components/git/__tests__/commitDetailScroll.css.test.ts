@@ -56,6 +56,9 @@ function ruleBody(css: string, selector: string): string {
 
 const contentCss = read('web/src/components/git/CommitDetailContent.vue')
 const popoverCss = read('web/src/components/git/CommitDetailPopover.vue')
+// The card box is the shared anchored-card shell (the file quick-preview is the
+// other consumer), so the size/height cap is read from there.
+const shellCss = read('web/src/assets/anchored-card.css')
 
 describe('commit detail — the message body is not clipped', () => {
   it('declares no max-height, no overflow cut and no fade mask on the body', () => {
@@ -73,11 +76,15 @@ describe('commit detail — the message body is not clipped', () => {
 
 describe('commit detail — both shells scroll their content', () => {
   it('lets the floating card body scroll inside the card max-height', () => {
-    const card = ruleBody(popoverCss, '.commit-detail-pop')
+    const card = ruleBody(shellCss, '.anchored-card')
     // A capped card is only usable if the body inside it scrolls.
     expect(card).toMatch(/max-height/)
     expect(card).toMatch(/display:\s*flex/)
     expect(card).toMatch(/flex-direction:\s*column/)
+
+    // And the card must not restate the box: two declarations is how the
+    // commit card and the file preview drifted apart in the first place.
+    expect(popoverCss).not.toMatch(/\.commit-detail-pop\s*\{[^}]*max-height/)
 
     const body = ruleBody(popoverCss, '.cdp-body')
     expect(body).toMatch(/overflow-y:\s*auto/)
@@ -94,5 +101,34 @@ describe('commit detail — both shells scroll their content', () => {
     const panel = ruleBody(popoverCss, '.bs-panel.commit-detail-sheet-panel')
     // Content-sized but capped, which is what gives the body a scroll range.
     expect(panel).toMatch(/max-height:\s*100%/)
+  })
+})
+
+describe('commit detail — the card reuses the quick preview, it does not copy it', () => {
+  it('is the shared anchored-card shell, and the file preview is the other user', () => {
+    // Both cards are the same box: one declaration, two consumers.
+    expect(popoverCss).toMatch(/class="anchored-card/)
+    expect(popoverCss).toMatch(/assets\/anchored-card\.css/)
+
+    const preview = read('web/src/components/file/CodeLinkPreview.vue')
+    expect(preview).toMatch(/class="code-link-preview-floating anchored-card"/)
+    expect(preview).toMatch(/assets\/anchored-card\.css/)
+  })
+
+  it("positions itself with the preview's own placement function", () => {
+    // Four quadrants + safe-area clamp, shared. A second implementation is how
+    // the two cards came to move differently for the same click.
+    expect(popoverCss).toMatch(/import \{[^}]*placeNearAnchor[^}]*\} from '@\/utils\/codeLinkPreview'/)
+    // ...and the card must not re-derive coordinates by hand any more.
+    expect(popoverCss).not.toMatch(/EDGE_MARGIN/)
+    expect(popoverCss).not.toMatch(/ANCHOR_GAP/)
+  })
+
+  it('uses the preview header/button classes rather than its own', () => {
+    expect(popoverCss).toMatch(/class="code-preview-header commit-detail-head"/)
+    expect(popoverCss).toMatch(/class="code-preview-btn"/)
+    // The old bespoke header/close-button rules are gone.
+    expect(popoverCss).not.toMatch(/\.cdp-close-btn/)
+    expect(popoverCss).not.toMatch(/\.cdp-head\s*\{/)
   })
 })

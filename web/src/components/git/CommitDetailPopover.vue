@@ -22,7 +22,12 @@
     </template>
 
     <div class="commit-detail-sheet-body">
-      <CommitDetailContent :sha="state.sha" :status="state.status" :detail="detail" />
+      <CommitDetailContent
+        :sha="state.sha"
+        :status="state.status"
+        :detail="detail"
+        @open-diff="openFileDiff"
+      />
     </div>
 
     <!-- Conditional slot: while the commit is loading (or failed) there is no
@@ -30,47 +35,57 @@
          render an empty `.bs-footer` bar under the content on the narrow
          drawer, where BottomSheet only shows a footer when one is supplied. -->
     <template v-if="state.status === 'ready'" #footer>
-      <button class="cdp-btn primary" type="button" @click="openInHistory">
-        {{ t('git.commitDetail.viewChanges') }}
+      <button class="fbtn fbtn-primary" type="button" @click="openInHistory">
+        <FileDiff :size="14" />{{ t('git.commitDetail.viewChanges') }}
       </button>
     </template>
   </BottomSheet>
 
-  <!-- Wide screen with a fine pointer: a card anchored to the chip. -->
+  <!-- Wide screen with a fine pointer: a card anchored to the chip.
+       The box is the shared `.anchored-card` shell and the rows are the quick
+       preview's own header/button classes, so this card is the same object as
+       the file preview — same width, radius, shadow, stacking tier and header
+       metrics — instead of a look-alike. -->
   <Teleport v-else to="body">
     <Transition name="commit-detail-pop">
       <div
         v-if="state.visible"
         ref="cardRef"
-        class="commit-detail-pop"
-        :class="{ 'is-above': pos.above }"
+        class="anchored-card commit-detail-pop"
         :style="cardStyle"
         role="dialog"
         :aria-label="t('git.commitDetail.title')"
         @pointerdown.stop
       >
-        <span class="cdp-caret" :style="{ left: `${pos.caretX}px` }" aria-hidden="true" />
-
-        <div class="cdp-head">
-          <span class="cdp-head-title">{{ t('git.commitDetail.title') }}</span>
-          <button
-            class="cdp-close-btn"
-            type="button"
-            :title="t('git.commitDetail.close')"
-            :aria-label="t('git.commitDetail.close')"
-            @click="close"
-          >
-            <X :size="12" />
-          </button>
+        <div class="code-preview-header commit-detail-head">
+          <div class="code-preview-title">
+            <span class="commit-detail-head-title">{{ t('git.commitDetail.title') }}</span>
+          </div>
+          <div class="code-preview-header-actions">
+            <button
+              class="code-preview-btn"
+              type="button"
+              :title="t('git.commitDetail.close')"
+              :aria-label="t('git.commitDetail.close')"
+              @click="close"
+            >
+              <X :size="12" />
+            </button>
+          </div>
         </div>
 
         <div class="cdp-body">
-          <CommitDetailContent :sha="state.sha" :status="state.status" :detail="detail" />
+          <CommitDetailContent
+            :sha="state.sha"
+            :status="state.status"
+            :detail="detail"
+            @open-diff="openFileDiff"
+          />
         </div>
 
         <div v-if="state.status === 'ready'" class="cdp-foot">
-          <button class="cdp-btn primary" type="button" @click="openInHistory">
-            {{ t('git.commitDetail.viewChanges') }}
+          <button class="fbtn fbtn-primary" type="button" @click="openInHistory">
+            <FileDiff :size="14" />{{ t('git.commitDetail.viewChanges') }}
           </button>
         </div>
       </div>
@@ -79,12 +94,18 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { X } from 'lucide-vue-next'
+import { FileDiff, X } from 'lucide-vue-next'
 import BottomSheet from '@/components/common/BottomSheet.vue'
 import CommitDetailContent from '@/components/git/CommitDetailContent.vue'
-import { getZoomedViewport } from '@/utils/viewportCoords'
+// The card box, the quick preview's header/button chrome and the footer pill
+// language. BottomSheet loads the last one for the drawer; the floating card is
+// its own Teleport and has to pull all three itself.
+import '@/assets/anchored-card.css'
+import '@/assets/code-link-preview.css'
+import '@/assets/modal-footer-btn.css'
+import { placeNearAnchor, type CardPlacementResult } from '@/utils/codeLinkPreview'
 import {
   closeCommitDetailPopover,
   prefetchCommitDetail,
@@ -107,25 +128,35 @@ const { state } = useCommitDetailPopover()
 
 const detail = computed(() => state.detail)
 
-/** Gap between the chip and the card, and the smallest margin to a viewport edge. */
-const ANCHOR_GAP = 8
-const EDGE_MARGIN = 12
-
 const cardRef = ref<HTMLElement | null>(null)
 
 /** True while the card shape is showing (the drawer owns its own geometry). */
 const isCard = computed(() => state.form === 'card')
 
 // ── Placement (card only) ──────────────────────────────────────────────────
-// Anchored under the chip, flipped above when there is no room below, and
-// clamped horizontally into the viewport. Re-run whenever the content grows
-// (skeleton → loaded) because the card's height decides whether it fits.
-const pos = reactive({ left: 0, top: 0, above: false, caretX: 20 })
+// The SAME placement function the file quick-preview uses (`placeNearAnchor`):
+// four quadrants in a fixed priority (below-right, below-left, above-right,
+// above-left), then a clamp into the safe area. It was previously re-derived
+// here with different rules (centred under the anchor, edge margin 12 instead
+// of 8), so the two cards moved differently for the same click.
+const placement = ref<CardPlacementResult | null>(null)
 
-const cardStyle = computed(() => ({
-  left: `${pos.left}px`,
-  top: `${pos.top}px`,
-}))
+/** Pre-layout estimate, matching the shared shell's own width cap. */
+const ESTIMATED_WIDTH = 720
+const ESTIMATED_HEIGHT = 260
+
+const cardStyle = computed(() => {
+  const p = placement.value
+  if (!p) return {}
+  const style: Record<string, string> = { left: p.cssLeft, top: p.cssTop }
+  // The shell caps the height at min(65vh, 480dp); a placement that only has
+  // less room than that (near the bottom edge, or flipped above) wins, so the
+  // card never pokes out of the safe area. Same recipe as the preview's card.
+  if (p.maxHeight && p.maxHeight > 0) {
+    style.maxHeight = `min(65vh, calc(480 * var(--dp)), ${p.maxHeight}px)`
+  }
+  return style
+})
 
 function reposition(): void {
   if (!isCard.value) return
@@ -138,32 +169,10 @@ function reposition(): void {
     return
   }
 
-  const rect = anchor.getBoundingClientRect()
-  const vp = getZoomedViewport()
-  const width = card.offsetWidth || 380
-  const height = card.offsetHeight || 220
-
-  const maxLeft = Math.max(EDGE_MARGIN, vp.width - width - EDGE_MARGIN)
-  const left = Math.min(Math.max(rect.left + rect.width / 2 - width / 2, EDGE_MARGIN), maxLeft)
-
-  let top = rect.bottom + ANCHOR_GAP
-  let above = false
-  if (top + height > vp.height - EDGE_MARGIN) {
-    const flipped = rect.top - height - ANCHOR_GAP
-    if (flipped >= EDGE_MARGIN) {
-      top = flipped
-      above = true
-    } else {
-      // No room on either side (a tall card in a short viewport): sit inside.
-      top = Math.max(EDGE_MARGIN, vp.height - height - EDGE_MARGIN)
-    }
-  }
-
-  pos.left = Math.round(left)
-  pos.top = Math.round(top)
-  pos.above = above
-  // The caret keeps pointing at the chip, but never past the card's corners.
-  pos.caretX = Math.round(Math.min(Math.max(rect.left + rect.width / 2 - left, 14), width - 14))
+  const viewportWidth = typeof window !== 'undefined' ? window.innerWidth : 1024
+  const width = card.offsetWidth || Math.min(ESTIMATED_WIDTH, viewportWidth - 24)
+  const height = card.offsetHeight || ESTIMATED_HEIGHT
+  placement.value = placeNearAnchor(anchor.getBoundingClientRect(), width, height)
 }
 
 function scheduleReposition(): void {
@@ -274,130 +283,60 @@ function openInHistory(): void {
   close()
   if (sha) window.dispatchEvent(new CustomEvent('navigate-to-commit', { detail: { sha } }))
 }
+
+/**
+ * Open one file's diff for this commit — the same destination, one level deeper.
+ *
+ * The `path` half of the event is what makes the history host drill straight
+ * into the diff instead of stopping at the commit's file list.
+ */
+function openFileDiff(path: string): void {
+  const sha = detail.value?.sha ?? state.sha
+  close()
+  if (sha) window.dispatchEvent(new CustomEvent('navigate-to-commit', { detail: { sha, path } }))
+}
 </script>
 
 <style scoped>
-/* Anchored card, not a modal: it sits next to the chip it describes and dims
-   nothing behind it. Colours all come from theme tokens, so every one of the
-   themes gets a readable card without a per-theme rule. */
-.commit-detail-pop {
-  position: fixed;
-  z-index: var(--z-popover);
-  display: flex;
-  flex-direction: column;
-  width: min(calc(420 * var(--dp)), calc(100vw - calc(24 * var(--dp))));
-  max-height: min(calc(430 * var(--dp)), 60vh);
-  background: var(--bg-primary);
-  border: 1px solid var(--border-color);
-  border-radius: var(--radius-sm);
-  box-shadow: 0 calc(8 * var(--dp)) calc(26 * var(--dp)) rgba(0, 0, 0, 0.18);
-  color: var(--text-primary);
-  font-family: var(--font-ui);
-  font-size: var(--font-size-sm);
-  line-height: 1.6;
-  text-align: left;
+/* Only what this card adds on top of the shared shell (.anchored-card) and the
+   quick preview's own header/button classes. Everything about the box — size,
+   radius, shadow, background, stacking tier — lives in assets/anchored-card.css
+   and must NOT be restated here: two declarations are how the two cards drifted
+   apart in the first place. */
+
+/* The preview's header is a drag handle; this card is not draggable, so the
+   grab cursor would promise something that does not happen. */
+.commit-detail-head {
+  cursor: default;
 }
 
-/* Caret: points at the chip so the card reads as belonging to that hash. */
-.cdp-caret {
-  position: absolute;
-  top: calc(-5 * var(--dp));
-  width: calc(9 * var(--dp));
-  height: calc(9 * var(--dp));
-  margin-left: calc(-4 * var(--dp));
-  background: var(--bg-primary);
-  border-left: 1px solid var(--border-color);
-  border-top: 1px solid var(--border-color);
-  transform: rotate(45deg);
-  border-top-left-radius: 2px;
-}
-
-.commit-detail-pop.is-above .cdp-caret {
-  top: auto;
-  bottom: calc(-5 * var(--dp));
-  border-left: none;
-  border-top: none;
-  border-right: 1px solid var(--border-color);
-  border-bottom: 1px solid var(--border-color);
-}
-
-.cdp-head {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  flex-shrink: 0;
-  padding: var(--space-1) var(--space-2) var(--space-1) var(--space-4);
-  border-bottom: 1px solid var(--border-color);
-}
-
-.cdp-head-title {
-  flex: 1;
-  min-width: 0;
+.commit-detail-head-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   font-size: var(--font-size-xs);
   letter-spacing: 0.04em;
   text-transform: uppercase;
   color: var(--text-muted);
 }
 
-.cdp-close-btn {
-  flex: 0 0 auto;
-  display: grid;
-  place-items: center;
-  width: calc(22 * var(--dp));
-  height: calc(22 * var(--dp));
-  padding: 0;
-  border: none;
-  border-radius: var(--radius-xs);
-  background: none;
-  color: var(--text-muted);
-  cursor: pointer;
-  transition: color var(--duration-base), background var(--duration-base);
-}
-
-.cdp-close-btn:hover {
-  color: var(--text-primary);
-  background: var(--bg-tertiary);
-}
-
+/* Inset matches the preview's meta row (--space-3/--space-6), so the two cards
+   share the same left edge for their content. */
 .cdp-body {
+  flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: var(--space-4) var(--space-4) var(--space-2);
+  padding: var(--space-4) var(--space-6) var(--space-2);
 }
 
+/* Same footer as the drawer's: one right-aligned row of pills. */
 .cdp-foot {
   display: flex;
   flex-shrink: 0;
+  justify-content: flex-end;
   gap: var(--space-2);
   padding: var(--space-2) var(--space-3);
   border-top: 1px solid var(--border-color);
-}
-
-.cdp-btn {
-  font: inherit;
-  font-size: var(--font-size-sm);
-  line-height: 1.4;
-  padding: var(--space-1) var(--space-3);
-  border: 1px solid var(--border-color);
-  border-radius: var(--radius-xs);
-  background: var(--bg-primary);
-  color: var(--text-secondary);
-  cursor: pointer;
-}
-
-.cdp-btn:hover {
-  color: var(--text-primary);
-  background: var(--bg-tertiary);
-}
-
-.cdp-btn.primary {
-  border-color: color-mix(in srgb, var(--accent-color) 45%, var(--border-color));
-  background: color-mix(in srgb, var(--accent-color) 10%, transparent);
-  color: color-mix(in srgb, var(--accent-color) 70%, var(--text-primary));
-}
-
-.cdp-btn.primary:hover {
-  background: color-mix(in srgb, var(--accent-color) 18%, transparent);
 }
 
 /* ── Enter / leave ────────────────────────────────────────────────────── */

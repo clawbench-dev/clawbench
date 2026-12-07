@@ -3253,6 +3253,7 @@ export default {
       noFiles: '没有文件改动',
       moreFiles: '还有 {n} 个文件未列出',
       viewChanges: '查看改动',
+      openFileDiff: '查看 {path} 的改动',
     },
     commitList: {
       countUnit: '条',

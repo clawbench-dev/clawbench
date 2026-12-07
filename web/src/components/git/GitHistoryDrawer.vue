@@ -181,7 +181,7 @@ import GitDiffView from './GitDiffView.vue'
 import GitBreadcrumb from './GitBreadcrumb.vue'
 import RefreshButton from '@/components/common/RefreshButton.vue'
 import { store } from '@/stores/app.ts'
-import { consumePendingCommitNavigation } from '@/composables/useCommitNavigation.ts'
+import { consumePendingCommitNav } from '@/composables/useCommitNavigation.ts'
 import { useFeatureBackHandler, PRIORITY_OVERLAY } from '@/composables/useEdgeSwipeBack'
 import { useGitHistoryView } from '@/composables/useGitHistoryView'
 import { revealInFileManager } from '@/composables/useFilePathAnnotation.ts'
@@ -295,10 +295,10 @@ watch(() => props.open, async (val) => {
     lastFilePath.value = currentFile
   }
 
-  // Check for pending commit navigation (from chat hash links)
-  const pendingSha = consumePendingCommitNavigation()
-  if (pendingSha) {
-    await navigateToCommit(pendingSha)
+  // Check for pending commit navigation (from chat hash links / commit card)
+  const pending = consumePendingCommitNav()
+  if (pending) {
+    await navigateToCommit(pending.sha, pending.filePath)
     setTimeout(() => commitListRef.value?.observeList(), 100)
     return
   }

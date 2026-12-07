@@ -215,7 +215,7 @@ import GitBreadcrumb from './GitBreadcrumb.vue'
 import GitManageContent from './GitManageContent.vue'
 import RefreshButton from '@/components/common/RefreshButton.vue'
 import { store } from '@/stores/app.ts'
-import { consumePendingCommitNavigation, pendingSha as pendingCommitSha, consumePendingManageNavigation, pendingManageView } from '@/composables/useCommitNavigation.ts'
+import { consumePendingCommitNav, pendingCommitNav, consumePendingManageNavigation, pendingManageView } from '@/composables/useCommitNavigation.ts'
 import { useDiffNavigation } from '@/composables/useDiffNavigation.ts'
 import { useFeatureBackHandler, PRIORITY_PAGE } from '@/composables/useEdgeSwipeBack'
 import { shouldShowFullLoading } from '@/utils/gitFileHistory'
@@ -509,9 +509,9 @@ async function onFetch() {
  * branch, so the read-only branch view is left first — otherwise a link to a
  * commit outside the branch on screen would land on "not found".
  */
-async function goToCommit(sha) {
+async function goToCommit(sha, filePath = '') {
   viewBranch.value = ''
-  await navigateToCommit(sha)
+  await navigateToCommit(sha, filePath)
 }
 
 const {
@@ -599,11 +599,11 @@ useFeatureBackHandler(
 
 // Watch for commit navigation requests from chat (handles the case where
 // the history tab is already active and a commit hash link is clicked)
-watch(pendingCommitSha, async (sha) => {
-  if (!sha || !props.active) return
-  const consumed = consumePendingCommitNavigation()
+watch(pendingCommitNav, async (nav) => {
+  if (!nav || !props.active) return
+  const consumed = consumePendingCommitNav()
   if (consumed) {
-    await goToCommit(consumed)
+    await goToCommit(consumed.sha, consumed.filePath)
   }
 })
 
@@ -633,10 +633,10 @@ watch(() => props.active, async (nowActive) => {
     return
   }
 
-  // Check for pending commit navigation (from chat hash links)
-  const pendingSha = consumePendingCommitNavigation()
-  if (pendingSha) {
-    await goToCommit(pendingSha)
+  // Check for pending commit navigation (from chat hash links / commit card)
+  const pending = consumePendingCommitNav()
+  if (pending) {
+    await goToCommit(pending.sha, pending.filePath)
     return
   }
 
@@ -710,10 +710,11 @@ onMounted(async () => {
     return
   }
 
-  // If navigating from a commit hash link, go directly to that commit
-  const pendingSha = consumePendingCommitNavigation()
-  if (pendingSha) {
-    await goToCommit(pendingSha)
+  // If navigating from a commit hash link, go directly to that commit (and to
+  // the clicked file's diff when the request named one)
+  const pending = consumePendingCommitNav()
+  if (pending) {
+    await goToCommit(pending.sha, pending.filePath)
     return
   }
 
