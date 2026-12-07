@@ -4,132 +4,164 @@
     @dragover="onDragOver"
     @drop="onDrop"
   >
-    <!-- 清单读不起来：说清坏在哪，而不是给一张 404 页面。
-         和"起不来"用同一条警告横幅——两者都是"这东西现在用不了，原因在下面"，
-         没有理由一个用红字、一个用横幅。 -->
-    <div v-if="app.broken" class="host-app-broken">
-      <WarningBanner :title="t('hostApps.broken')" :text="app.broken" />
-    </div>
-
     <!--
-      等一个还不知道长什么样的页面：先给一块骨架。
+      面板头部：和其它左侧面板同一条 36dp 的行（应用中心 / 通知中心 / 任务
+      面板都是这个形状）。左边是**应用自己的图标**，右边接着应用名。
 
-      为什么不是转圈：环只说"在等"，不说"要来的是一块内容"，而这正是全站对
-      「等待一块内容」的规定用法（见 design-guide 的加载环一节）。而这里连骨架
-      的形状都猜不出来——应用页面是用户自己写的，所以走 mermaid 那条路：图标坐在
-      一块骨架色块上，扫光由色块承载。图标是**水印**，不参与动画（笔画太细，
-      单独给图标做脉冲肉眼看不出来）。
+      为什么要有它：应用页面是用户自己写的，页面顶部通常还自带一个标题栏。
+      平台不给一条自己的头部，那块区域就完全由应用决定——同一个面板，装的应用
+      不同、头部就忽有忽无、忽高忽低，和其它页签放一起像另一个程序。
 
-      三种场合共用这一块，只有文案不同：
-        - 启动进程的那几秒（还没有 iframe）；
-        - 页面在 iframe 里加载的那几秒（盖在 iframe 上）——这一段常常比启动还长，
-          因为它要跑应用自己的后端；
-        - 服务端已经报 starting（别处发起的启动）。
+      高度、左右内边距、底色、底部分隔线都由全局的
+      `.col-left .tab-panel :is(… .list-header …)` 提供，宽屏下也自动给窗口控制
+      让出右边那 52dp。这里只写这一行自己的排布，不重述几何——一旦重述，窄屏和
+      宽屏迟早会长得不一样。
     -->
-    <div
-      v-if="!app.broken && waitLabel"
-      class="host-app-wait"
-      :class="{ 'host-app-wait-cover': !needsStart }"
-      role="status"
-      aria-live="polite"
-    >
-      <span class="skeleton-block host-app-tile" aria-hidden="true">
-        <img v-if="app.icon" class="host-app-tile-icon" :src="app.icon" alt="" />
-        <Boxes v-else class="host-app-tile-icon" />
-      </span>
-      <p class="host-app-wait-label">{{ waitLabel }}</p>
-    </div>
-
-    <!--
-      带后台但没在跑：打开这个页签就自动起，不再要用户点第二次。
-
-      只在"这一次打开"里自动试一次，失败就停在下面这个空状态上（写清为什么没起来 +
-      一个启动按钮），不自己循环重试：起不来的应用会变成每隔几秒弹一次同样的错，
-      用户也分不清是自己在点还是平台在乱试。转发层那边仍然是 409（启动是显式动作，
-      不能把等健康检查的 30 秒藏进一次普通请求里）——这里自动启动是界面的动作，
-      不是转发层的动作。
-
-      用共享的 EmptyState 而不是自拼一块：全站「这里还没有东西」只有这一个形状。
-    -->
-    <EmptyState
-      v-if="!app.broken && needsStart && !waitLabel"
-      :title="t('hostApps.startTitle')"
-    >
-      <template #icon>
+    <ActionBar class="list-header host-app-header" mode="menu" size="header">
+      <div class="host-app-heading" data-role="host-app-heading">
         <img
           v-if="app.icon"
-          class="empty-state__icon host-app-empty-icon"
+          class="host-app-heading-icon"
           :src="app.icon"
           alt=""
           aria-hidden="true"
         />
-        <Boxes v-else class="empty-state__icon" aria-hidden="true" />
-      </template>
-      <template #desc>
-        <!--
-          没起来的原因走共享的 `WarningBanner`（图标 + 标题 + 正文），不用一行红字。
+        <Boxes v-else :size="14" class="panel-header-icon" aria-hidden="true" />
+        <span class="host-app-heading-name" :title="app.name">{{ app.name }}</span>
+      </div>
+    </ActionBar>
 
-          红字只表达"这里有问题"，说不出"问题是什么、有多少"。启动失败的原因常常
-          是服务端拼回来的长句（端口被占、健康检查超时、应用自己打的日志），一行
-          红色正文既读不下去、也和全站其它"警告"长得不一样。同一条横幅还用在
-          清单读不起来（坏应用）和应用中心列表里。
-        -->
-        <WarningBanner
-          v-if="failureReason"
-          :title="t('hostApps.startFailed')"
-          :text="failureReason"
-        />
-        <span v-else>{{ t('hostApps.notRunning') }}</span>
-      </template>
-      <template #action>
-        <button class="fbtn fbtn-primary" :disabled="busy" @click="onStart">
-          {{ t('hostApps.start') }}
-        </button>
-      </template>
-    </EmptyState>
+    <!-- 头部之外的全部内容。单独一层是为了让"页面加载占位"能只盖住内容区：
+         它是 `position: absolute; inset: 0`，直接挂在 frame 上的话会连头部一起
+         盖住，加载那几秒里连"这是哪个应用"都看不见。 -->
+    <div class="host-app-body">
+      <!-- 清单读不起来：说清坏在哪，而不是给一张 404 页面。
+           和"起不来"用同一条警告横幅——两者都是"这东西现在用不了，原因在下面"，
+           没有理由一个用红字、一个用横幅。 -->
+      <div v-if="app.broken" class="host-app-broken">
+        <WarningBanner :title="t('hostApps.broken')" :text="app.broken" />
+      </div>
 
-    <!--
-      应用页面。
+      <!--
+        等一个还不知道长什么样的页面：先给一块骨架。
 
-      沙箱刻意**没有** allow-same-origin：有它，页面就和主站同源，能读登录态、
-      能发任意请求。不给它，页面就是一个真正的外来者——它拿不到 cookie，
-      所有能力必须走 /invoke 由平台代发。这条是这个功能的安全底线，任何
-      "让它好用一点"的改动都不能把它加回来。
+        为什么不是转圈：环只说"在等"，不说"要来的是一块内容"，而这正是全站对
+        「等待一块内容」的规定用法（见 design-guide 的加载环一节）。而这里连骨架
+        的形状都猜不出来——应用页面是用户自己写的，所以走 mermaid 那条路：图标坐在
+        一块骨架色块上，扫光由色块承载。图标是**水印**，不参与动画（笔画太细，
+        单独给图标做脉冲肉眼看不出来）。
 
-      allow-forms 是给应用里自己的表单用的（登录别人的服务不算：那个需要联网，
-      而这里没有 allow-same-origin，跨站请求会被 CORS 挡下）。
+        三种场合共用这一块，只有文案不同：
+          - 启动进程的那几秒（还没有 iframe）；
+          - 页面在 iframe 里加载的那几秒（盖在 iframe 上）——这一段常常比启动还长，
+            因为它要跑应用自己的后端；
+          - 服务端已经报 starting（别处发起的启动）。
+      -->
+      <div
+        v-if="!app.broken && waitLabel"
+        class="host-app-wait"
+        :class="{ 'host-app-wait-cover': !needsStart }"
+        role="status"
+        aria-live="polite"
+      >
+        <span class="skeleton-block host-app-tile" aria-hidden="true">
+          <img v-if="app.icon" class="host-app-tile-icon" :src="app.icon" alt="" />
+          <Boxes v-else class="host-app-tile-icon" />
+        </span>
+        <p class="host-app-wait-label">{{ waitLabel }}</p>
+      </div>
 
-      没有 allow-popups：应用不需要开新窗口，而一旦能开，它就能把 `opener` 交给
-      一个外站页面；那个页面发回来的 postMessage，其 `source` 同样是这个 iframe
-      的窗口，父侧按窗口身份认人的校验便形同虚设。要开窗先改这条。
-    -->
-    <!--
-      拖拽时跟手的标签。
+      <!--
+        带后台但没在跑：打开这个页签就自动起，不再要用户点第二次。
 
-      为什么由父页面画：应用页在 iframe 里，它自己画的东西出不了 iframe 的边界，
-      拖到聊天区的路上就"消失"了。标签由父页面按页面坐标定位，跨出边界仍然看得见。
-      纯装饰：不接收指针事件，否则它会挡住落点判定用的 elementFromPoint。
-    -->
-    <div
-      v-if="dragGhost"
-      class="host-app-drag-ghost"
-      :style="{ left: dragGhost.x + 'px', top: dragGhost.y + 'px' }"
-      aria-hidden="true"
-    >
-      <Boxes class="host-app-drag-ghost-icon" />
-      <span class="host-app-drag-ghost-title">{{ dragGhost.title }}</span>
+        只在"这一次打开"里自动试一次，失败就停在下面这个空状态上（写清为什么没起来 +
+        一个启动按钮），不自己循环重试：起不来的应用会变成每隔几秒弹一次同样的错，
+        用户也分不清是自己在点还是平台在乱试。转发层那边仍然是 409（启动是显式动作，
+        不能把等健康检查的 30 秒藏进一次普通请求里）——这里自动启动是界面的动作，
+        不是转发层的动作。
+
+        用共享的 EmptyState 而不是自拼一块：全站「这里还没有东西」只有这一个形状。
+      -->
+      <EmptyState
+        v-if="!app.broken && needsStart && !waitLabel"
+        :title="t('hostApps.startTitle')"
+      >
+        <template #icon>
+          <img
+            v-if="app.icon"
+            class="empty-state__icon host-app-empty-icon"
+            :src="app.icon"
+            alt=""
+            aria-hidden="true"
+          />
+          <Boxes v-else class="empty-state__icon" aria-hidden="true" />
+        </template>
+        <template #desc>
+          <!--
+            没起来的原因走共享的 `WarningBanner`（图标 + 标题 + 正文），不用一行红字。
+
+            红字只表达"这里有问题"，说不出"问题是什么、有多少"。启动失败的原因常常
+            是服务端拼回来的长句（端口被占、健康检查超时、应用自己打的日志），一行
+            红色正文既读不下去、也和全站其它"警告"长得不一样。同一条横幅还用在
+            清单读不起来（坏应用）和应用中心列表里。
+          -->
+          <WarningBanner
+            v-if="failureReason"
+            :title="t('hostApps.startFailed')"
+            :text="failureReason"
+          />
+          <span v-else>{{ t('hostApps.notRunning') }}</span>
+        </template>
+        <template #action>
+          <button class="fbtn fbtn-primary" :disabled="busy" @click="onStart">
+            {{ t('hostApps.start') }}
+          </button>
+        </template>
+      </EmptyState>
+
+      <!--
+        拖拽时跟手的标签。
+
+        为什么由父页面画：应用页在 iframe 里，它自己画的东西出不了 iframe 的边界，
+        拖到聊天区的路上就"消失"了。标签由父页面按页面坐标定位，跨出边界仍然看得见。
+        纯装饰：不接收指针事件，否则它会挡住 elementFromPoint 的落点判定。
+      -->
+      <div
+        v-if="dragGhost"
+        class="host-app-drag-ghost"
+        :style="{ left: dragGhost.x + 'px', top: dragGhost.y + 'px' }"
+        aria-hidden="true"
+      >
+        <Boxes class="host-app-drag-ghost-icon" />
+        <span class="host-app-drag-ghost-title">{{ dragGhost.title }}</span>
+      </div>
+
+      <!--
+        应用页面。
+
+        沙箱刻意**没有** allow-same-origin：有它，页面就和主站同源，能读登录态、
+        能发任意请求。不给它，页面就是一个真正的外来者——它拿不到 cookie，
+        所有能力必须走 /invoke 由平台代发。这条是这个功能的安全底线，任何
+        "让它好用一点"的改动都不能把它加回来。
+
+        allow-forms 是给应用里自己的表单用的（登录别人的服务不算：那个需要联网，
+        而这里没有 allow-same-origin，跨站请求会被 CORS 挡下）。
+
+        没有 allow-popups：应用不需要开新窗口，而一旦能开，它就能把 `opener` 交给
+        一个外站页面；那个页面发回来的 postMessage，其 `source` 同样是这个 iframe
+        的窗口，父侧按窗口身份认人的校验便形同虚设。要开窗先改这条。
+      -->
+      <iframe
+        v-if="!app.broken && !needsStart"
+        :key="reloadKey"
+        ref="frameRef"
+        class="host-app-iframe"
+        :src="src"
+        sandbox="allow-scripts allow-forms"
+        :title="app.name"
+        @load="onFrameLoad"
+      />
     </div>
-
-    <iframe
-      v-if="!app.broken && !needsStart"
-      :key="reloadKey"
-      ref="frameRef"
-      class="host-app-iframe"
-      :src="src"
-      sandbox="allow-scripts allow-forms"
-      :title="app.name"
-      @load="onFrameLoad"
-    />
   </div>
 </template>
 
@@ -141,6 +173,7 @@ import type { HostApp } from '@/composables/useHostApps'
 import { hostAppURL, isHostAppOpenable, startHostApp } from '@/composables/useHostApps'
 import EmptyState from '@/components/common/EmptyState.vue'
 import WarningBanner from '@/components/common/WarningBanner.vue'
+import ActionBar from '@/components/common/ActionBar.vue'
 import '@/assets/modal-footer-btn.css'
 import { localConfig } from '@/composables/useSettingsConfig'
 import { useUiScale } from '@/composables/useUiScale'
@@ -391,6 +424,7 @@ function onWindowMessage(ev: MessageEvent): void {
     return
   }
   if (kind === 'dragItem') {
+    // 应用开始拖一条内容出来。载荷走 postMessage 而不是只放 dataTransfer：
     // 应用开始拖一条内容出来（HTML5 那条路）。沙箱 iframe 与主页面跨源，浏览器
     // 不会把拖拽事件投递给父页面，所以这条路只在未沙箱时有意义；载荷照样先收下，
     // 落点时先读 dataTransfer、读不到再用这一份。
@@ -999,6 +1033,7 @@ defineExpose({
 </script>
 
 <style scoped>
+
 /* 拖拽时跟手的标签：定位在页面坐标（left/top 由模板给），不接收指针事件，
    否则 elementFromPoint 会命中它自己，落点判定永远失败。 */
 .host-app-drag-ghost {
@@ -1018,14 +1053,12 @@ defineExpose({
   color: var(--text-primary);
   pointer-events: none;
 }
-
 .host-app-drag-ghost-icon {
   width: calc(14 * var(--dp));
   height: calc(14 * var(--dp));
   flex: none;
   opacity: 0.7;
 }
-
 .host-app-drag-ghost-title {
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1039,6 +1072,57 @@ defineExpose({
   width: 100%;
   height: 100%;
   min-height: 0;
+}
+
+/* ---- 面板头部 ------------------------------------------------------------
+
+   高度、左右内边距、底色、底部分隔线、宽屏下给窗口控制留的右边距，全部由
+   `css/components.css` 的 `.col-left .tab-panel :is(… .list-header …)` 提供。
+   这里只补这一行自己的排布——一旦重述几何，窄屏和宽屏就会各长一样。 */
+.host-app-header {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+/* 图标 + 名称。`min-width: 0` 是关键：名字再长也只会被省略号截断，不会把
+   右边的窗口控制顶出去。字号与颜色对齐应用中心 / 通知中心的面包屑。 */
+.host-app-heading {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  flex: 1;
+  min-width: 0;
+  font-size: var(--font-size-md);
+  font-weight: var(--font-weight-semibold);
+  color: var(--text-primary);
+}
+
+/* 应用自带图标是图片：和左栏按钮同一个 16dp 方块。图片比同尺寸的字形看起来
+   小一圈，所以比 14dp 的 lucide 大一号（应用中心列表 32dp / 26dp 是同一个
+   比例）。 */
+.host-app-heading-icon {
+  flex: 0 0 auto;
+  width: calc(16 * var(--dp));
+  height: calc(16 * var(--dp));
+  object-fit: contain;
+  border-radius: var(--radius-sm);
+}
+
+.host-app-heading-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 头部之外的内容区。单独一层，是为了让"页面加载占位"只盖住这一块（见下）。 */
+.host-app-body {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
 }
 
 .host-app-iframe {
@@ -1068,7 +1152,9 @@ defineExpose({
 }
 
 /* 盖在 iframe 上：页面加载的那几秒里 iframe 已经在 DOM 里了（不然它不会开始
-   加载），所以占位只能叠在它上面，不能在它旁边。 */
+   加载），所以占位只能叠在它上面，不能在它旁边。它挂在 `.host-app-body` 里，
+   所以 `inset: 0` 盖的是内容区，头部照常显示——加载那几秒里用户仍然看得到
+   自己打开的是哪个应用。 */
 .host-app-wait-cover {
   position: absolute;
   inset: 0;

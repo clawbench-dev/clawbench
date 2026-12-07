@@ -286,6 +286,19 @@ describe('HostAppFrame 页面加载占位', () => {
     wrapper.unmount()
   })
 
+  it('占位只盖内容区，不盖头部', async () => {
+    // 加载那几秒里用户仍然要看得见自己打开的是哪个应用。占位是
+    // `position: absolute; inset: 0`，所以它必须挂在内层的内容容器里，
+    // 不能和头部平级。
+    const wrapper = mountFrame({})
+
+    const cover = wrapper.find('.host-app-wait-cover')
+    expect(cover.exists()).toBe(true)
+    expect(cover.element.parentElement?.className).toContain('host-app-body')
+    expect(wrapper.find('.host-app-header').exists()).toBe(true)
+    wrapper.unmount()
+  })
+
   it('没在跑的时候不显示加载占位（那是启动占位，文案不同）', async () => {
     const wrapper = mountFrame({ runtime: { appId: 'demo', state: 'stopped' } })
     await flush()
@@ -306,6 +319,59 @@ describe('HostAppFrame 页面加载占位', () => {
     expect(withoutIcon.find('.host-app-tile img').exists()).toBe(false)
     expect(withoutIcon.find('.host-app-tile svg').exists()).toBe(true)
     withoutIcon.unmount()
+  })
+})
+
+describe('HostAppFrame 面板头部', () => {
+  it('走的是标准面板头部：`.list-header` 那一行 + 应用名', async () => {
+    // 高度、左右内边距、底色、分隔线由全局规则按 `.list-header` 给，宽屏下也
+    // 自动给窗口控制让出右边。自己另起一个类名就等于跳出那套几何。
+    const wrapper = mountFrame({ name: '待办' })
+    const header = wrapper.find('.host-app-header')
+
+    expect(header.exists()).toBe(true)
+    expect(header.classes()).toContain('list-header')
+    expect(header.text()).toContain('待办')
+    wrapper.unmount()
+  })
+
+  it('左边是应用自己的图标，没有才用默认字形', async () => {
+    const withIcon = mountFrame({ icon: 'data:image/svg+xml;base64,CCCC' })
+    expect(withIcon.find('.host-app-heading img').attributes('src')).toContain('data:image/svg+xml')
+    expect(withIcon.find('.host-app-heading .panel-header-icon').exists()).toBe(false)
+    withIcon.unmount()
+
+    const withoutIcon = mountFrame({})
+    expect(withoutIcon.find('.host-app-heading img').exists()).toBe(false)
+    // 每个面板头部都自己拥有领头字形，且共用 `.panel-header-icon` 的几何。
+    expect(withoutIcon.find('.host-app-heading .panel-header-icon').exists()).toBe(true)
+    withoutIcon.unmount()
+  })
+
+  it('名字再长也只截断，不会把窗口控制顶出去', async () => {
+    // `title` 给全名，省略号之外还有一条路能看到完整名称。
+    const wrapper = mountFrame({ name: '一个名字特别特别长的应用'.repeat(4) })
+    const name = wrapper.find('.host-app-heading-name')
+
+    expect(name.attributes('title')).toBe('一个名字特别特别长的应用'.repeat(4))
+    wrapper.unmount()
+  })
+
+  it('三种状态都留着头部：加载中、起不来、清单坏了', async () => {
+    // 头部回答"我现在在哪个应用里"，这个答案不随内容状态变化。
+    const loading = mountFrame({ name: '待办' })
+    expect(loading.find('.host-app-header').text()).toContain('待办')
+    loading.unmount()
+
+    startMock.mockResolvedValue({ runtime: { appId: 'demo', state: 'failed' }, error: null })
+    const failed = mountFrame({ name: '待办', runtime: { appId: 'demo', state: 'stopped' } })
+    await flush()
+    expect(failed.find('.host-app-header').exists()).toBe(true)
+    failed.unmount()
+
+    const broken = mountFrame({ name: '待办', broken: 'manifest.json: id 与目录名不一致', kind: '' })
+    expect(broken.find('.host-app-header').text()).toContain('待办')
+    broken.unmount()
   })
 })
 

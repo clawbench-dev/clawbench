@@ -214,6 +214,7 @@ describe('one panel header row', () => {
       'src/components/task/TaskBreadcrumb.vue',
       'src/components/git/GitBreadcrumb.vue',
       'src/components/notifications/NotificationsPanelContent.vue',
+      'src/components/dock/HostAppFrame.vue',
       'src/components/proxy/ProxyPanelContent.vue',
       'src/components/live/MeetingList.vue',
       'src/components/live/MeetingCreate.vue',
