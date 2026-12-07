@@ -424,7 +424,6 @@ function onWindowMessage(ev: MessageEvent): void {
     return
   }
   if (kind === 'dragItem') {
-    // 应用开始拖一条内容出来。载荷走 postMessage 而不是只放 dataTransfer：
     // 应用开始拖一条内容出来（HTML5 那条路）。沙箱 iframe 与主页面跨源，浏览器
     // 不会把拖拽事件投递给父页面，所以这条路只在未沙箱时有意义；载荷照样先收下，
     // 落点时先读 dataTransfer、读不到再用这一份。
@@ -1033,7 +1032,6 @@ defineExpose({
 </script>
 
 <style scoped>
-
 /* 拖拽时跟手的标签：定位在页面坐标（left/top 由模板给），不接收指针事件，
    否则 elementFromPoint 会命中它自己，落点判定永远失败。 */
 .host-app-drag-ghost {
@@ -1053,12 +1051,14 @@ defineExpose({
   color: var(--text-primary);
   pointer-events: none;
 }
+
 .host-app-drag-ghost-icon {
   width: calc(14 * var(--dp));
   height: calc(14 * var(--dp));
   flex: none;
   opacity: 0.7;
 }
+
 .host-app-drag-ghost-title {
   overflow: hidden;
   text-overflow: ellipsis;
