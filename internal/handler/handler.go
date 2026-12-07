@@ -731,19 +731,19 @@ func RegisterRoutes(mux *http.ServeMux) {
 	// 平台能力接口：两条调用方都能来——浏览器（登录态）和**应用后端**（只有平台
 	// 发的令牌，没有 cookie，见 apps_platform.go 的 appRequestAllowed）。
 	//
-	// 单独注册成精确路径而不是从 /api/apps/ 前缀里再分：路由表是"哪些路径需要
-	// 登录"的唯一清单，让一条路径同时有两种进门方式，最清楚的写法是把它自己列
-	// 出来，而不是在前缀 handler 里开分支。
-	registerRaw("/api/apps/_self", appTokenAllowed(ServeAppSelf))
-	registerRaw("/api/apps/_ask", appTokenAllowed(ServeAppAsk))
-	registerRaw("/api/apps/_read", appTokenAllowed(ServeAppFileRead))
-	registerRaw("/api/apps/_list", appTokenAllowed(ServeAppFileList))
-	registerRaw("/api/apps/_notify", appTokenAllowed(ServeAppNotify))
-	registerRaw("/api/apps/_share", appTokenAllowed(ServeAppShare))
-	registerRaw("/api/apps/_script", appTokenAllowed(ServeAppScript))
-	registerRaw("/api/apps/_chat/inject", appTokenAllowed(ServeAppChatInject))
-	registerRaw("/api/apps/_upload", appTokenAllowed(ServeAppUpload))
-	registerRaw("/api/apps/_task", appTokenAllowed(ServeAppTaskCreate))
+	// 平台能力接口的精确路径从 appPlatformRoutes 一张表生成：路由表是"哪些
+	// 路径需要登录"的唯一清单，能力表是"哪些能力允许应用令牌"的唯一清单，
+	// 两者在 appPlatformRoutes 里对上，新增能力不再需要在这里补一行。
+	for _, route := range appPlatformRoutes {
+		if !route.Exact {
+			continue
+		}
+		if route.TokenAuth {
+			registerRaw(route.Path, appTokenAllowed(route.Handler))
+		} else {
+			register(route.Path, route.Handler)
+		}
+	}
 	register("/api/apps/", ServeAppPrefix)
 
 	// 应用页面用的客户端脚本。**公开**：页面是 opaque origin（沙箱），加载脚本时

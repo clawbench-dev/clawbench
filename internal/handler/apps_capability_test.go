@@ -42,14 +42,35 @@ func TestEveryBackendCapabilityHasAnEntry(t *testing.T) {
 		if !spec.Backend || spec.Reserved {
 			continue
 		}
-		if _, ok := backendEntries[spec.Name]; !ok {
+		if _, ok := appPlatformRouteForCapability(spec.Name); !ok {
 			t.Fatalf("%q is marked Backend but no platform endpoint serves it", spec.Name)
 		}
 	}
-	for name := range backendEntries {
-		spec, ok := apphost.LookupCapability(name)
+	for _, route := range appPlatformRoutes {
+		if route.Capability == "" {
+			continue
+		}
+		spec, ok := apphost.LookupCapability(route.Capability)
 		if !ok || !spec.Backend {
-			t.Fatalf("entry %q is served but the capability table does not allow backend use", name)
+			t.Fatalf("route %q serves %q, but the capability table does not allow backend use", route.Path, route.Capability)
+		}
+	}
+}
+
+// TestPlatformRouteTableIsConsistent 确认这张表本身没有重复路径、空 handler，
+// 以及精确注册的条目确实都带上了正确的进门方式。
+func TestPlatformRouteTableIsConsistent(t *testing.T) {
+	paths := map[string]bool{}
+	for _, route := range appPlatformRoutes {
+		if route.Path == "" || route.Handler == nil {
+			t.Fatalf("platform route has an empty path or handler: %+v", route)
+		}
+		if paths[route.Path] {
+			t.Fatalf("platform route %q is declared twice", route.Path)
+		}
+		paths[route.Path] = true
+		if route.Capability == "" && route.Exact {
+			t.Fatalf("%q is exact but names no capability; only capability routes are registered", route.Path)
 		}
 	}
 }

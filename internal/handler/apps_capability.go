@@ -108,21 +108,65 @@ func capabilityName(raw string) (apphost.CapabilitySpec, bool) {
 	return apphost.LookupCapability(raw)
 }
 
-// backendEntries 是"允许带后台应用调用"的能力各自的平台入口。
+// appPlatformRoute 是挂在 /api/apps/ 下的一条平台级路由。
 //
-// 它是"表里说 Backend=true"与"外面真的有条路"之间的对照表：有对照测试保证
-// 两边不会一边多、一边少（apps_capability_test.go）。
-var backendEntries = map[string]http.HandlerFunc{
-	apphost.CapabilityAppSelf:    ServeAppSelf,
-	apphost.CapabilityAIAsk:      ServeAppAsk,
-	apphost.CapabilityFileRead:   ServeAppFileRead,
-	apphost.CapabilityFileList:   ServeAppFileList,
-	apphost.CapabilityNotify:     ServeAppNotify,
-	apphost.CapabilityShare:      ServeAppShare,
-	apphost.CapabilityScript:     ServeAppScript,
-	apphost.CapabilityChatInject: ServeAppChatInject,
-	apphost.CapabilityFileUpload: ServeAppUpload,
-	apphost.CapabilityTaskWrite:  ServeAppTaskCreate,
+// 这张表同时供三处使用：精确路由注册（handler.go）、前缀分派
+// （apps.go 的 serveAppPlatformRoute）和测试用的路由表
+// （apps_router_test.go）。以前这三处各写一份 switch/map，新增能力要记得改
+// 三遍；现在只改这张表。
+type appPlatformRoute struct {
+	// Path 是完整路径，如 /api/apps/_ask。
+	Path string
+	// Capability 是能力表里的名字；空表示不是能力位（目前只有 _cards）。
+	Capability string
+	// Handler 是入口函数。
+	Handler http.HandlerFunc
+	// TokenAuth 表示精确注册时要套 appTokenAllowed：浏览器登录态和应用令牌
+	// 两种进门方式都接受。false 时按普通登录路由注册。
+	TokenAuth bool
+	// Exact 表示要在 handler.go 里注册成精确路径。false 的条目只由前缀分派
+	// 处理（_cards 保持原来的入口方式，不新增一条精确路由）。
+	Exact bool
+}
+
+// appPlatformRoutes 是全部平台级应用路由。
+//
+// 能力位的 Backend=true 与这里的 Capability 一一对应，由
+// apps_capability_test.go 的 TestEveryBackendCapabilityHasAnEntry 钉住。
+var appPlatformRoutes = []appPlatformRoute{
+	{Path: "/api/apps/_self", Capability: apphost.CapabilityAppSelf, Handler: ServeAppSelf, TokenAuth: true, Exact: true},
+	{Path: "/api/apps/_ask", Capability: apphost.CapabilityAIAsk, Handler: ServeAppAsk, TokenAuth: true, Exact: true},
+	{Path: "/api/apps/_read", Capability: apphost.CapabilityFileRead, Handler: ServeAppFileRead, TokenAuth: true, Exact: true},
+	{Path: "/api/apps/_list", Capability: apphost.CapabilityFileList, Handler: ServeAppFileList, TokenAuth: true, Exact: true},
+	{Path: "/api/apps/_notify", Capability: apphost.CapabilityNotify, Handler: ServeAppNotify, TokenAuth: true, Exact: true},
+	{Path: "/api/apps/_share", Capability: apphost.CapabilityShare, Handler: ServeAppShare, TokenAuth: true, Exact: true},
+	{Path: "/api/apps/_script", Capability: apphost.CapabilityScript, Handler: ServeAppScript, TokenAuth: true, Exact: true},
+	{Path: "/api/apps/_chat/inject", Capability: apphost.CapabilityChatInject, Handler: ServeAppChatInject, TokenAuth: true, Exact: true},
+	{Path: "/api/apps/_upload", Capability: apphost.CapabilityFileUpload, Handler: ServeAppUpload, TokenAuth: true, Exact: true},
+	{Path: "/api/apps/_task", Capability: apphost.CapabilityTaskWrite, Handler: ServeAppTaskCreate, TokenAuth: true, Exact: true},
+	// _cards 不是能力位：它是卡片模块向平台要卡片类型清单的只读入口，走登录态，
+	// 不接应用令牌。保持只由前缀分派，不新增精确路由。
+	{Path: "/api/apps/_cards", Handler: ServeAppCards},
+}
+
+// appPlatformRouteByPath 按完整路径查一条平台路由。
+func appPlatformRouteByPath(path string) (appPlatformRoute, bool) {
+	for _, route := range appPlatformRoutes {
+		if route.Path == path {
+			return route, true
+		}
+	}
+	return appPlatformRoute{}, false
+}
+
+// appPlatformRouteForCapability 按能力名查它的平台入口。
+func appPlatformRouteForCapability(name string) (appPlatformRoute, bool) {
+	for _, route := range appPlatformRoutes {
+		if route.Capability != "" && strings.EqualFold(route.Capability, name) {
+			return route, true
+		}
+	}
+	return appPlatformRoute{}, false
 }
 
 // decodeCapabilityPayload 把 JSON 请求体解进 v。

@@ -518,32 +518,11 @@ func ServeAppPrefix(w http.ResponseWriter, r *http.Request) {
 // 它们用 "_" 开头避开应用 id：应用 id 只允许小写字母、数字、连字符，所以
 // "_ask" 永远不可能是某个应用的名字。返回 true 表示已经处理并写了响应。
 func serveAppPlatformRoute(w http.ResponseWriter, r *http.Request, path string) bool {
-	switch path {
-	case "_self":
-		ServeAppSelf(w, r)
-	case "_ask":
-		ServeAppAsk(w, r)
-	case "_notify":
-		ServeAppNotify(w, r)
-	case "_share":
-		ServeAppShare(w, r)
-	case "_script":
-		ServeAppScript(w, r)
-	case "_chat/inject":
-		ServeAppChatInject(w, r)
-	case "_read":
-		ServeAppFileRead(w, r)
-	case "_list":
-		ServeAppFileList(w, r)
-	case "_upload":
-		ServeAppUpload(w, r)
-	case "_task":
-		ServeAppTaskCreate(w, r)
-	case "_cards":
-		ServeAppCards(w, r)
-	default:
+	route, ok := appPlatformRouteByPath(appPrefixPath + path)
+	if !ok {
 		return false
 	}
+	route.Handler(w, r)
 	return true
 }
 

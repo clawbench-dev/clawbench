@@ -14,29 +14,11 @@ import (
 // 直接调 ServeAppAsk，是为了让"请求进的是哪条路"由路径决定——这正是生产里
 // 的行为。
 func testRouter(r *http.Request) http.Handler {
-	switch r.URL.Path {
-	case "/api/apps/_self":
-		return appTokenAllowed(ServeAppSelf)
-	case "/api/apps/_ask":
-		return appTokenAllowed(ServeAppAsk)
-	case "/api/apps/<id>/invoke":
-		return http.HandlerFunc(ServeAppInvoke)
-	case "/api/apps/_list":
-		return appTokenAllowed(ServeAppFileList)
-	case "/api/apps/_read":
-		return appTokenAllowed(ServeAppFileRead)
-	case "/api/apps/_notify":
-		return appTokenAllowed(ServeAppNotify)
-	case "/api/apps/_share":
-		return appTokenAllowed(ServeAppShare)
-	case "/api/apps/_script":
-		return appTokenAllowed(ServeAppScript)
-	case "/api/apps/_chat/inject":
-		return appTokenAllowed(ServeAppChatInject)
-	case "/api/apps/_upload":
-		return appTokenAllowed(ServeAppUpload)
-	case "/api/apps/_task":
-		return appTokenAllowed(ServeAppTaskCreate)
+	if route, ok := appPlatformRouteByPath(r.URL.Path); ok {
+		if route.TokenAuth {
+			return appTokenAllowed(route.Handler)
+		}
+		return route.Handler
 	}
 	if strings.HasSuffix(r.URL.Path, "/invoke") && strings.HasPrefix(r.URL.Path, "/api/apps/") {
 		return http.HandlerFunc(ServeAppInvoke)

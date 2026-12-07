@@ -32,24 +32,17 @@ func frontendApp(t *testing.T, reg *apphost.Registry, caps string) {
 func TestServeAppPrefix_DispatchesEveryPlatformRoute(t *testing.T) {
 	setupAppHost(t)
 
-	cases := []struct {
-		path string
-		want int
-	}{
-		{"/api/apps/_ask", http.StatusBadRequest},
-		{"/api/apps/_notify", http.StatusBadRequest},
-		{"/api/apps/_share", http.StatusBadRequest},
-		{"/api/apps/_script", http.StatusBadRequest},
-		{"/api/apps/_chat/inject", http.StatusBadRequest},
-		{"/api/apps/_read", http.StatusBadRequest},
-		{"/api/apps/_upload", http.StatusBadRequest},
-		{"/api/apps/_task", http.StatusBadRequest},
-	}
-	for _, c := range cases {
+	// 表里每一条都要被前缀分派到；漏一条就等于那个能力整条不可用，而各能力
+	// 自己的测试是直接调函数的，发现不了。
+	for _, route := range appPlatformRoutes {
+		method := http.MethodPost
+		if route.Path == "/api/apps/_cards" {
+			method = http.MethodGet
+		}
 		w := httptest.NewRecorder()
-		ServeAppPrefix(w, httptest.NewRequest(http.MethodPost, c.path, http.NoBody))
-		if w.Code != c.want {
-			t.Errorf("%s: status %d, want %d (%s)", c.path, w.Code, c.want, w.Body.String())
+		ServeAppPrefix(w, httptest.NewRequest(method, route.Path, http.NoBody))
+		if w.Code == http.StatusNotFound {
+			t.Errorf("%s was not dispatched (%s)", route.Path, w.Body.String())
 		}
 	}
 }
