@@ -39,6 +39,8 @@ func setupTestDBForLiveNotes(t *testing.T) *sql.DB {
 	require.NoError(t, err)
 	_, err = db.Exec(LiveNotesDDL)
 	require.NoError(t, err)
+	_, err = db.Exec(LiveNoteDiarizationDDL)
+	require.NoError(t, err)
 
 	cleanup := store.SetDBForTest(db, db)
 	t.Cleanup(cleanup)
@@ -1683,6 +1685,12 @@ func TestDeleteMeetingRecord_RemovesFolderRowsAndChat(t *testing.T) {
 		{Owner: "host", Path: "/proj/a/main.go", OpenedAt: 1_700_000_001_000},
 	}))
 	require.NoError(t, SetLiveNoteScreenSharer(context.Background(), "tok", pid, "host", "主持人", 1_700_000_002_000))
+	// Diarization results are keyed by (token, channel) with no project_id; a
+	// delete that forgets them leaves unreachable rows behind forever.
+	_, err = store.WriteExec(
+		`INSERT INTO live_notes_diarization (token, channel, result) VALUES ('tok', 'mic', '[]')`,
+	)
+	require.NoError(t, err)
 
 	require.NoError(t, DeleteMeetingRecord(project, pid, "tok"))
 
@@ -1697,7 +1705,7 @@ func TestDeleteMeetingRecord_RemovesFolderRowsAndChat(t *testing.T) {
 	msgs, err := ListLiveNoteChat("tok", 0)
 	require.NoError(t, err)
 	assert.Empty(t, msgs)
-	for _, table := range []string{"live_notes_files", "live_notes_screen"} {
+	for _, table := range []string{"live_notes_files", "live_notes_screen", "live_notes_diarization"} {
 		var n int
 		require.NoError(t, store.ReadDB().QueryRow(
 			"SELECT COUNT(*) FROM "+table+" WHERE token = 'tok'",

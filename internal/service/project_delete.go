@@ -60,6 +60,10 @@ var projectScopedDeleteTables = []string{
 var projectTokenScopedDeleteTables = []string{
 	"live_notes_artifacts",
 	"live_notes_audio",
+	// Diarization results are keyed by (token, channel) and carry no
+	// project_id; the token subquery is the only thing that can remove them.
+	// They must go before live_notes, same as the other token-scoped tables.
+	"live_notes_diarization",
 }
 
 // sessionLinkedDeleteTables carry BOTH session_id and project_id. They are

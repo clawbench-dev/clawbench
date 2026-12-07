@@ -1681,6 +1681,7 @@ func DeleteMeetingRecord(projectPath string, projectID int64, token string) erro
 		`DELETE FROM live_notes_screen WHERE token = ?`,
 		`DELETE FROM live_notes_artifacts WHERE token = ?`,
 		`DELETE FROM live_notes_audio WHERE token = ?`,
+		`DELETE FROM live_notes_diarization WHERE token = ?`,
 		`DELETE FROM live_notes_shots WHERE token = ?`,
 		`DELETE FROM live_notes WHERE token = ? AND project_id = ?`,
 	} {
