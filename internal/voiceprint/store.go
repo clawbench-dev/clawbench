@@ -31,7 +31,6 @@ var schemaStatements = []string{
 		ON voiceprint_samples(is_self, slot)`,
 	`CREATE TABLE IF NOT EXISTS voiceprint_settings (
 		id          INTEGER PRIMARY KEY CHECK (id = 1),
-		enabled     INTEGER NOT NULL DEFAULT 0,
 		sensitivity TEXT NOT NULL DEFAULT 'standard'
 	)`,
 	`INSERT OR IGNORE INTO voiceprint_settings (id) VALUES (1)`,
@@ -171,9 +170,8 @@ func SelfSamples() ([]Sample, error) {
 	return out, nil
 }
 
-// Settings is the persisted switch and strictness.
+// Settings is the persisted strictness.
 type Settings struct {
-	Enabled     bool   `json:"enabled"`
 	Sensitivity string `json:"sensitivity"`
 }
 
@@ -194,16 +192,12 @@ func LoadSettings() Settings {
 	if !store.ReadDBReady() {
 		return Settings{Sensitivity: "standard"}
 	}
-	var (
-		enabled int
-		sens    string
-	)
+	var sens string
 	err := store.ReadDB().QueryRow(
-		`SELECT enabled, sensitivity FROM voiceprint_settings WHERE id = 1`,
-	).
-		Scan(&enabled, &sens)
+		`SELECT sensitivity FROM voiceprint_settings WHERE id = 1`,
+	).Scan(&sens)
 	if err == nil {
-		settingsCache.v = Settings{Enabled: enabled != 0, Sensitivity: sens}
+		settingsCache.v = Settings{Sensitivity: sens}
 	}
 	settingsCache.loaded = true
 	return settingsCache.v
@@ -214,13 +208,9 @@ func SaveSettings(s Settings) error {
 	if s.Sensitivity == "" {
 		s.Sensitivity = "standard"
 	}
-	enabled := 0
-	if s.Enabled {
-		enabled = 1
-	}
 	if _, err := store.WriteExec(
-		`UPDATE voiceprint_settings SET enabled = ?, sensitivity = ? WHERE id = 1`,
-		enabled, s.Sensitivity,
+		`UPDATE voiceprint_settings SET sensitivity = ? WHERE id = 1`,
+		s.Sensitivity,
 	); err != nil {
 		return err
 	}

@@ -164,7 +164,7 @@ const status = ref<Status>({
   helper: false, helperState: 'missing', campplus: false, pyannote: false,
   downloading: false, bytes: 0, total: 0,
 })
-const settings = ref({ enabled: false, sensitivity: 'standard' })
+const settings = ref({ sensitivity: 'standard' })
 const samples = ref<SampleView[]>([])
 const error = ref('')
 const recordingSlot = ref(0)
@@ -190,7 +190,7 @@ function isRecorded(slot: number): boolean {
 
 async function load(): Promise<void> {
   try {
-    const data = await apiGet<{ status: Status; settings: { enabled: boolean; sensitivity: string }; samples: SampleView[] }>('/api/voiceprint')
+    const data = await apiGet<{ status: Status; settings: { sensitivity: string }; samples: SampleView[] }>('/api/voiceprint')
     status.value = data.status
     settings.value = data.settings
     samples.value = data.samples || []
@@ -211,7 +211,7 @@ async function download(force = false): Promise<void> {
 async function setSensitivity(value: string): Promise<void> {
   error.value = ''
   try {
-    const res = await apiPatch<{ settings: { enabled: boolean; sensitivity: string } }>('/api/voiceprint/config', { sensitivity: value })
+    const res = await apiPatch<{ settings: { sensitivity: string } }>('/api/voiceprint/config', { sensitivity: value })
     settings.value = res.settings
   } catch (e) {
     appLog.e('Voiceprint', 'sensitivity failed', e)

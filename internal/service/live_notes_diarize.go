@@ -404,25 +404,24 @@ func fileExistsIn(dir, name string) bool {
 // MeetingDiarizeTarget returns the folder the offline job reads: the absolute
 // path and the owning project.
 //
-// dir_path is only present on a few old/test rows: the meeting recorder writes
-// dir_name, not dir_path. Resolving dir_name against the project path is what
-// makes the job work for every real meeting; without it the task reports
-// "meeting has no folder" and never splits anyone.
+// The recorder writes dir_name, so the folder is resolved against the project
+// path. Without that the task reports "meeting has no folder" and never splits
+// anyone.
 func MeetingDiarizeTarget(token string) (projectID int64, dirPath string, ok bool, err error) {
 	var dirName, projectPath string
 	err = store.ReadDB().QueryRow(
-		`SELECT l.project_id, l.dir_path, l.dir_name, COALESCE(p.path, '')
+		`SELECT l.project_id, l.dir_name, COALESCE(p.path, '')
 		   FROM live_notes l
 		   LEFT JOIN projects p ON p.id = l.project_id
 		  WHERE l.token = ?`, token,
-	).Scan(&projectID, &dirPath, &dirName, &projectPath)
+	).Scan(&projectID, &dirName, &projectPath)
 	if errors.Is(err, sql.ErrNoRows) {
 		return 0, "", false, nil
 	}
 	if err != nil {
 		return 0, "", false, err
 	}
-	if dirPath == "" && dirName != "" && projectPath != "" {
+	if dirName != "" && projectPath != "" {
 		dirPath = MeetingDirPath(projectPath, dirName)
 	}
 	return projectID, dirPath, dirPath != "", nil

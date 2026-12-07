@@ -299,19 +299,9 @@ func TestLiveNoteChannelBaseAt(t *testing.T) {
 
 func TestMeetingDiarizeTarget(t *testing.T) {
 	setupGroupDB(t)
-	const token = "tok-target"
-	if _, err := store.WriteExec(
-		`INSERT INTO live_notes (token, project_id, dir_path) VALUES (?, 7, '/data/meetings/x')`, token,
-	); err != nil {
-		t.Fatal(err)
-	}
-	id, dir, ok, err := MeetingDiarizeTarget(token)
-	if err != nil || !ok || id != 7 || dir != "/data/meetings/x" {
-		t.Fatalf("target = %d %q %v %v", id, dir, ok, err)
-	}
 
-	// Real meetings only have dir_name: the recorder never writes dir_path.
-	// The target must resolve it against the project path, otherwise every
+	// Real meetings only have dir_name: the recorder never writes an absolute
+	// path. The target must resolve it against the project path, otherwise every
 	// after-meeting split reports "meeting has no folder".
 	project := t.TempDir()
 	pid, err := store.ProjectIDForPath(project)
@@ -322,7 +312,7 @@ func TestMeetingDiarizeTarget(t *testing.T) {
 	if err != nil {
 		t.Fatalf("EnsureMeetingDir: %v", err)
 	}
-	id, dir, ok, err = MeetingDiarizeTarget("tok-real")
+	id, dir, ok, err := MeetingDiarizeTarget("tok-real")
 	if err != nil || !ok || id != pid || dir != paths.Dir {
 		t.Fatalf("real target = %d %q %v %v, want %d %q", id, dir, ok, err, pid, paths.Dir)
 	}

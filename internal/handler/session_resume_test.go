@@ -503,17 +503,14 @@ func TestServeACPLoadSession_SessionMetadataBeforeLoad(t *testing.T) {
 
 	// Find the session that was created (archived by cleanup on failure).
 	// Query without filtering on archived to find it.
-	var sourceID, transport, extID string
+	var sourceID, extID string
 	err := store.UnsafeDBForTest().QueryRow(
-		"SELECT source_session_id, transport, external_session_id FROM chat_sessions WHERE agent_id = ? ORDER BY created_at DESC LIMIT 1",
+		"SELECT source_session_id, external_session_id FROM chat_sessions WHERE agent_id = ? ORDER BY created_at DESC LIMIT 1",
 		agentID,
-	).Scan(&sourceID, &transport, &extID)
+	).Scan(&sourceID, &extID)
 	if err == nil {
 		// If the session exists (may have been hard-deleted), verify metadata
 		assert.Equal(t, "acp:"+acpSessionID, sourceID, "source_session_id should be 'acp:<acpSessionId>'")
-		// The session's own transport column is no longer written: the agent
-		// row (which has an acp_command) is what decides the path.
-		assert.Empty(t, transport, "the per-session transport column must stay unwritten")
 		assert.Equal(t, acpSessionID, extID, "external_session_id should be the loaded ACP session id")
 	}
 }

@@ -80,10 +80,8 @@ const AgentDDL = `
 CREATE TABLE IF NOT EXISTS agents (
 	id TEXT PRIMARY KEY,
 	name TEXT NOT NULL,
-	icon TEXT NOT NULL DEFAULT '',  -- deprecated: kept for SQLite <3.35 compat; not read or written
 	specialty TEXT NOT NULL DEFAULT '',
 	backend TEXT NOT NULL,
-	command TEXT NOT NULL DEFAULT '',  -- retired: CLI-transport binary override; never read or written
 	thinking_effort TEXT NOT NULL DEFAULT '',
 	thinking_effort_levels TEXT NOT NULL DEFAULT '[]',
 	preferred_mode TEXT NOT NULL DEFAULT '',
@@ -98,10 +96,8 @@ CREATE TABLE IF NOT EXISTS agents (
 	models TEXT NOT NULL DEFAULT '[]',
 	models_auto_detected INTEGER NOT NULL DEFAULT 0,
 	sort_order INTEGER NOT NULL DEFAULT 0,
-	transport TEXT NOT NULL DEFAULT '',  -- retired: derived from acp_command / builtin (model.Agent.DeriveTransport); kept for old DBs, never read or written
 	acp_command TEXT NOT NULL DEFAULT '',
 	acp_available_modes TEXT NOT NULL DEFAULT '[]',
-	acp_available_thinking_efforts TEXT NOT NULL DEFAULT '[]',  -- legacy: no longer read or written (issue #637); per-model lists live in acp_thinking_efforts_by_model
 	acp_thinking_efforts_by_model TEXT NOT NULL DEFAULT '{}',
 	acp_available_commands TEXT NOT NULL DEFAULT '[]',
 	acp_available_models TEXT NOT NULL DEFAULT '[]',
@@ -273,7 +269,6 @@ func SaveAgent(db dbutil.Writer, agent *model.Agent) error {
 			name = excluded.name,
 			specialty = excluded.specialty,
 			backend = excluded.backend,
-			command = excluded.command,
 			thinking_effort = excluded.thinking_effort,
 			thinking_effort_levels = excluded.thinking_effort_levels,
 			preferred_mode = excluded.preferred_mode,

@@ -44,7 +44,6 @@ const (
 	migEffortPickFlag       = "2026-10-18_mark_legacy_effort_picks"
 	migUsageLedgerHeal      = "2026-10-19_heal_usage_ledger"
 	migLedgerWallClock      = "2026-10-25_backfill_ledger_wall_clock"
-	migTransportSinglePath  = "2026-11-22_transport_single_path_v2"
 	migGroupMemberDisabled  = "2026-10-28_group_member_disabled"
 	migBlankThinking        = "2026-11-13_drop_blank_thinking_blocks"
 	migTaskExecMessageID    = "2026-11-29_backfill_task_execution_message_id"
@@ -60,8 +59,6 @@ var dataMigrationNames = []string{
 	migEffortPickFlag,
 	migUsageLedgerHeal,
 	migLedgerWallClock,
-	migTransportSinglePath,
-	migTransportSinglePath + "_sessions",
 	migGroupMemberDisabled,
 	migBlankThinking,
 	migTaskExecMessageID,
@@ -906,7 +903,6 @@ func InitDB(runFromServer ...bool) error { //nolint:gocognit,gocyclo // multi-ta
 			message_id INTEGER PRIMARY KEY,
 			mode TEXT DEFAULT '',
 			thinking_effort TEXT DEFAULT '',
-			transport TEXT DEFAULT '',
 			model TEXT DEFAULT '',
 			input_tokens INTEGER DEFAULT 0,
 			output_tokens INTEGER DEFAULT 0,
@@ -1154,7 +1150,6 @@ func InitDB(runFromServer ...bool) error { //nolint:gocognit,gocyclo // multi-ta
 
 	for col, stmt := range map[string]string{
 		"file_path": "ALTER TABLE live_notes ADD COLUMN file_path TEXT NOT NULL DEFAULT ''",
-		"dir_path":  "ALTER TABLE live_notes ADD COLUMN dir_path TEXT NOT NULL DEFAULT ''",
 		"revised":   "ALTER TABLE live_notes ADD COLUMN revised TEXT NOT NULL DEFAULT ''",
 		// Matches the DDL default: an untouched share has never been proofread.
 		"revise_status": "ALTER TABLE live_notes ADD COLUMN revise_status TEXT NOT NULL DEFAULT 'idle'",
@@ -1693,15 +1688,6 @@ func InitDB(runFromServer ...bool) error { //nolint:gocognit,gocyclo // multi-ta
 		}
 	}
 
-	// Migrate: add source_session_id column for "continue conversation" feature
-	var hasTransport int
-	_ = store.ReadDB().QueryRow("SELECT COUNT(*) FROM pragma_table_info('chat_sessions') WHERE name='transport'").Scan(&hasTransport)
-	if hasTransport == 0 {
-		if _, err := store.WriteExec("ALTER TABLE chat_sessions ADD COLUMN transport TEXT DEFAULT ''"); err != nil {
-			return fmt.Errorf("failed to add transport column: %w", err)
-		}
-	}
-
 	// Migrate: add auto_approve column for per-session auto-approve (甩手掌柜) mode
 	var hasAutoApprove int
 	_ = store.ReadDB().QueryRow("SELECT COUNT(*) FROM pragma_table_info('chat_sessions') WHERE name='auto_approve'").Scan(&hasAutoApprove)
@@ -1794,37 +1780,25 @@ func InitDB(runFromServer ...bool) error { //nolint:gocognit,gocyclo // multi-ta
 		}
 	}
 
-	// Migrate: add title_renamed column. Set to 1 when the user manually renames
-	// a session, so the first-message auto-title does not overwrite their choice.
-	// DEPRECATED: superseded by title_source below; retained for old readers only.
-	var hasTitleRenamed int
-	_ = store.ReadDB().QueryRow("SELECT COUNT(*) FROM pragma_table_info('chat_sessions') WHERE name='title_renamed'").Scan(&hasTitleRenamed)
-	if hasTitleRenamed == 0 {
-		if _, err := store.WriteExec("ALTER TABLE chat_sessions ADD COLUMN title_renamed INTEGER NOT NULL DEFAULT 0"); err != nil {
-			return fmt.Errorf("failed to add title_renamed column: %w", err)
-		}
-	}
-
 	// Migrate: add title_source column — the source/priority of the session
 	// title: 'placeholder' (auto placeholder like "New Session 3", replaceable
 	// by the first message) < 'auto' (derived from the first user message) <
 	// 'custom' (deliberately chosen: manual rename, meaningful title at
 	// creation, task name, fork, imported title). A write may only overwrite a
 	// title of strictly lower rank, so a custom title is never clobbered by the
-	// first-message auto-title. This replaces title_renamed as the source of
-	// truth (see the deprecation note on title_renamed above).
+	// first-message auto-title.
 	var hasTitleSource int
 	_ = store.ReadDB().QueryRow("SELECT COUNT(*) FROM pragma_table_info('chat_sessions') WHERE name='title_source'").Scan(&hasTitleSource)
 	if hasTitleSource == 0 {
 		if _, err := store.WriteExec("ALTER TABLE chat_sessions ADD COLUMN title_source TEXT NOT NULL DEFAULT ''"); err != nil {
 			return fmt.Errorf("failed to add title_source column: %w", err)
 		}
-		// Backfill existing rows: title_renamed=1 -> custom; otherwise a session
-		// with at least one user message was auto-titled -> auto; a session with
-		// no user messages still holds its creation placeholder -> placeholder.
-		// (title_renamed alone cannot distinguish placeholder from auto.)
+		// Backfill existing rows: a session with at least one user message was
+		// auto-titled -> auto; a session with no user messages still holds its
+		// creation placeholder -> placeholder. Manual renames are carried over
+		// from the retired title_renamed flag by dropRetiredColumns, which runs
+		// after this backfill and before the flag is dropped.
 		if _, err := store.WriteExec(`UPDATE chat_sessions SET title_source = CASE
-			WHEN title_renamed = 1 THEN 'custom'
 			WHEN EXISTS (SELECT 1 FROM chat_history h WHERE h.session_id = chat_sessions.id AND h.role = 'user') THEN 'auto'
 			ELSE 'placeholder' END`); err != nil {
 			return fmt.Errorf("failed to backfill title_source: %w", err)
@@ -2251,13 +2225,10 @@ func InitDB(runFromServer ...bool) error { //nolint:gocognit,gocyclo // multi-ta
 		}
 	}
 
-	// Migrate: add ACP transport columns to agents table.
-	var hasTransportCol int
-	_ = store.ReadDB().QueryRow("SELECT COUNT(*) FROM pragma_table_info('agents') WHERE name='transport'").Scan(&hasTransportCol)
-	if hasTransportCol == 0 {
-		if _, err := store.WriteExec("ALTER TABLE agents ADD COLUMN transport TEXT NOT NULL DEFAULT 'cli'"); err != nil {
-			return fmt.Errorf("failed to add transport column: %w", err)
-		}
+	// Migrate: add the ACP command column to the agents table.
+	var hasACPCommand int
+	_ = store.ReadDB().QueryRow("SELECT COUNT(*) FROM pragma_table_info('agents') WHERE name='acp_command'").Scan(&hasACPCommand)
+	if hasACPCommand == 0 {
 		if _, err := store.WriteExec("ALTER TABLE agents ADD COLUMN acp_command TEXT NOT NULL DEFAULT ''"); err != nil {
 			return fmt.Errorf("failed to add acp_command column: %w", err)
 		}
@@ -2271,9 +2242,6 @@ func InitDB(runFromServer ...bool) error { //nolint:gocognit,gocyclo // multi-ta
 		if _, err := store.WriteExec("ALTER TABLE agents ADD COLUMN acp_available_modes TEXT NOT NULL DEFAULT '[]'"); err != nil {
 			return fmt.Errorf("failed to add acp_available_modes column: %w", err)
 		}
-		if _, err := store.WriteExec("ALTER TABLE agents ADD COLUMN acp_available_thinking_efforts TEXT NOT NULL DEFAULT '[]'"); err != nil {
-			return fmt.Errorf("failed to add acp_available_thinking_efforts column: %w", err)
-		}
 		if _, err := store.WriteExec("ALTER TABLE agents ADD COLUMN acp_available_commands TEXT NOT NULL DEFAULT '[]'"); err != nil {
 			return fmt.Errorf("failed to add acp_available_commands column: %w", err)
 		}
@@ -2283,14 +2251,11 @@ func InitDB(runFromServer ...bool) error { //nolint:gocognit,gocyclo // multi-ta
 	}
 
 	// Migrate: per-model thinking-effort levels (issue #637). Some agents
-	// (OpenCode) advertise a different level set for each model, so the single
-	// agent-level list above cannot answer for a session — it only remembers
-	// whichever model reported last. Keyed by model id, the same model looks
-	// identical in every session and entry point.
-	//
-	// No data migration is possible: the existing column does not record which
-	// model its list came from. It stays as the fallback for agents whose levels
-	// are model-independent, and this column fills up as sessions report.
+	// (OpenCode) advertise a different level set for each model, so a single
+	// agent-level list cannot answer for a session — it only remembers whichever
+	// model reported last. Keyed by model id, the same model looks identical in
+	// every session and entry point. No data migration is possible: the retired
+	// agent-level column did not record which model its list came from.
 	var hasEffortByModelLevels int
 	_ = store.ReadDB().QueryRow("SELECT COUNT(*) FROM pragma_table_info('agents') WHERE name='acp_thinking_efforts_by_model'").Scan(&hasEffortByModelLevels)
 	if hasEffortByModelLevels == 0 {
@@ -2691,8 +2656,6 @@ func InitDB(runFromServer ...bool) error { //nolint:gocognit,gocyclo // multi-ta
 	// sees the repaired created_at values — a re-stamped row would otherwise
 	// derive a runtime of hours.
 	runOnce(migLedgerWallClock, MigrateLedgerWallClock)
-	runOnce(migTransportSinglePath, MigrateTransportToSinglePath)
-	runOnce(migTransportSinglePath+"_sessions", MigrateSessionTransportColumns)
 
 	// Migrate: archived group MEMBER rows (the old "removed from the group"
 	// representation) become disabled rows. Runs last so it sees rows created by any
@@ -2725,7 +2688,90 @@ func InitDB(runFromServer ...bool) error { //nolint:gocognit,gocyclo // multi-ta
 	// table loses nothing that cannot be recomputed.
 	runOnce(migDropChatSummaries, dropChatSummariesTable)
 
+	// Migrate: drop columns nothing reads or writes any more. Runs last: every
+	// earlier migration (and the title_source backfill) may still touch them.
+	if err := dropRetiredColumns(); err != nil {
+		return err
+	}
+
 	return nil
+}
+
+// retiredColumn is one column that no longer exists in the current DDL.
+type retiredColumn struct {
+	table  string
+	column string
+}
+
+// retiredColumns are columns the schema no longer defines. Each is probed and
+// dropped in place rather than recorded in schema_migrations: a column probe is
+// self-healing, so a half-applied upgrade simply finishes on the next start.
+//
+// Dropping is deliberate and one-way. These columns are either never read or
+// written (leftovers from the persona-era and the old transport selector), or
+// write-only duplicates of data that is already persisted in the message's own
+// content JSON. Older binaries that still SELECT them will fail against a
+// migrated database — that is the accepted cost of removing them.
+var retiredColumns = []retiredColumn{
+	// agents: superseded by acp_command (transport is derived), by the avatar
+	// columns (icon), and by acp_thinking_efforts_by_model (the agent-level
+	// effort list). command was a CLI binary override that the upsert merely
+	// reset to '' on every save.
+	{"agents", "icon"},
+	{"agents", "command"},
+	{"agents", "transport"},
+	{"agents", "acp_available_thinking_efforts"},
+	// chat_sessions: transport was never populated (0 of 2375 rows) and the
+	// path is derived from the agent's acp_command; title_renamed was replaced
+	// by title_source.
+	{"chat_sessions", "transport"},
+	{"chat_sessions", "title_renamed"},
+	// chat_metadata: transport was written but never queried. The same value is
+	// still persisted in the message content JSON and displayed from there.
+	{"chat_metadata", "transport"},
+	// live_notes: the recorder writes dir_name; dir_path only ever appeared on
+	// old test rows and went stale as soon as a project was renamed.
+	{"live_notes", "dir_path"},
+	// voiceprint_settings: the global on/off switch is gone. Diarization is
+	// gated by the meeting's own toggle, so a second global switch had no
+	// reader left.
+	{"voiceprint_settings", "enabled"},
+}
+
+func dropRetiredColumns() error {
+	// Carry the one fact title_renamed alone recorded into title_source before
+	// dropping it: rows the user had manually renamed. The backfill above has
+	// already given every row a source, so this only upgrades the rows that were
+	// really custom. Probed because fresh databases never create the column.
+	if tableHasColumn("chat_sessions", "title_renamed") {
+		if _, err := store.WriteExec(
+			`UPDATE chat_sessions SET title_source = 'custom'
+			  WHERE title_renamed = 1 AND title_source <> 'custom'`,
+		); err != nil {
+			return fmt.Errorf("failed to carry title_renamed into title_source: %w", err)
+		}
+	}
+	for _, rc := range retiredColumns {
+		if !tableHasColumn(rc.table, rc.column) {
+			continue
+		}
+		if _, err := store.WriteExec(
+			fmt.Sprintf("ALTER TABLE %s DROP COLUMN %s", rc.table, rc.column),
+		); err != nil {
+			return fmt.Errorf("failed to drop %s.%s: %w", rc.table, rc.column, err)
+		}
+	}
+	return nil
+}
+
+// tableHasColumn reports whether table has the named column. Table and column
+// come from retiredColumns, never from user input.
+func tableHasColumn(table, column string) bool {
+	var n int
+	_ = store.ReadDB().QueryRow(
+		"SELECT COUNT(*) FROM pragma_table_info(?) WHERE name = ?", table, column,
+	).Scan(&n)
+	return n > 0
 }
 
 // dropChatSummariesTable removes the reading-summary table. The feature was
@@ -2812,7 +2858,7 @@ func migrateChatMetadataLedger() error {
 // foreign key, preserving every row. Must run after the ALTER TABLE column
 // additions so the source table already carries all current columns.
 func rebuildChatMetadataWithoutFK() error {
-	const cols = "message_id, mode, thinking_effort, transport, model, input_tokens, output_tokens, " +
+	const cols = "message_id, mode, thinking_effort, model, input_tokens, output_tokens, " +
 		"duration_ms, wall_ms, cost_usd, stop_reason, is_error, error_message, " +
 		"cached_read_tokens, cached_write_tokens, thought_tokens, total_tokens, " +
 		"cache_creation_tokens, cache_hit_tokens, cache_miss_tokens, credit, " +
@@ -2831,7 +2877,6 @@ func rebuildChatMetadataWithoutFK() error {
 		message_id INTEGER PRIMARY KEY,
 		mode TEXT DEFAULT '',
 		thinking_effort TEXT DEFAULT '',
-		transport TEXT DEFAULT '',
 		model TEXT DEFAULT '',
 		input_tokens INTEGER DEFAULT 0,
 		output_tokens INTEGER DEFAULT 0,

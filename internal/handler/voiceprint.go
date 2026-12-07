@@ -138,36 +138,18 @@ func serveVoiceprintDeleteSlot(w http.ResponseWriter, r *http.Request, raw strin
 
 func serveVoiceprintConfig(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		Enabled     *bool   `json:"enabled"`
 		Sensitivity *string `json:"sensitivity"`
 	}
 	if !httpx.DecodeJSON(w, r, &req) {
 		return
 	}
-	cur := voiceprint.LoadSettings()
-	next := cur
-	if req.Enabled != nil {
-		next.Enabled = *req.Enabled
-	}
+	next := voiceprint.LoadSettings()
 	if req.Sensitivity != nil {
 		switch *req.Sensitivity {
 		case "strict", "standard", "loose":
 			next.Sensitivity = *req.Sensitivity
 		default:
 			writeLocalizedErrorf(w, r, http.StatusBadRequest, "InvalidRequest")
-			return
-		}
-	}
-	// Refuse to turn the filter on with nothing enrolled: it would silently drop
-	// every sentence until the user records a passage.
-	if next.Enabled {
-		samples, err := voiceprint.SelfSamples()
-		if err != nil || len(samples) == 0 {
-			writeLocalizedErrorf(w, r, http.StatusBadRequest, "VoiceprintNotEnrolled")
-			return
-		}
-		if !voiceprint.CurrentStatus().Ready() {
-			writeLocalizedErrorf(w, r, http.StatusServiceUnavailable, "VoiceprintModelMissing")
 			return
 		}
 	}

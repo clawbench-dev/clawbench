@@ -76,7 +76,6 @@ CREATE TABLE IF NOT EXISTS live_notes (
 	minutes TEXT NOT NULL DEFAULT '',
 	error TEXT NOT NULL DEFAULT '',
 	file_path TEXT NOT NULL DEFAULT '',
-	dir_path TEXT NOT NULL DEFAULT '',
 	revised TEXT NOT NULL DEFAULT '',
 	revise_status TEXT NOT NULL DEFAULT 'idle',
 	revise_error TEXT NOT NULL DEFAULT '',

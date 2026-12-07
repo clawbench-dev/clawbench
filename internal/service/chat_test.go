@@ -3757,15 +3757,14 @@ func TestSaveMetadata(t *testing.T) {
 	assert.NoError(t, err)
 
 	// Verify the row was inserted
-	var mode, model, transport string
+	var mode, model string
 	var inputTokens, outputTokens, wallMs int
 	var costUsd float64
-	err = db.QueryRow("SELECT mode, model, transport, input_tokens, output_tokens, wall_ms, cost_usd FROM chat_metadata WHERE message_id = ?", msgID).
-		Scan(&mode, &model, &transport, &inputTokens, &outputTokens, &wallMs, &costUsd)
+	err = db.QueryRow("SELECT mode, model, input_tokens, output_tokens, wall_ms, cost_usd FROM chat_metadata WHERE message_id = ?", msgID).
+		Scan(&mode, &model, &inputTokens, &outputTokens, &wallMs, &costUsd)
 	assert.NoError(t, err)
 	assert.Equal(t, "code", mode)
 	assert.Equal(t, "gpt-4", model)
-	assert.Equal(t, "acp-stdio", transport)
 	assert.Equal(t, 100, inputTokens)
 	assert.Equal(t, 50, outputTokens)
 	assert.Equal(t, 3200, wallMs)

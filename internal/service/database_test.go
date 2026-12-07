@@ -320,9 +320,11 @@ func TestSchema_SessionTypeColumnExists(t *testing.T) {
 	assert.Contains(t, columns, "session_type", "chat_sessions should have session_type column")
 }
 
-// TestSchema_TitleRenamedColumnExists verifies the additive migration that
-// backs the "manual rename must not be overwritten" fix.
-func TestSchema_TitleRenamedColumnExists(t *testing.T) {
+// TestSchema_RetiredColumnsAreDropped pins the one-way cleanup of columns that
+// nothing reads or writes any more. They are gone from the DDL, so a fresh
+// database must never create them; dropRetiredColumns must remove them from an
+// upgraded one. Running InitDB twice also proves the probe is idempotent.
+func TestSchema_RetiredColumnsAreDropped(t *testing.T) {
 	tmpDir := t.TempDir()
 	origBinDir := model.BinDir
 	origDataDir := model.DataDir
@@ -333,17 +335,28 @@ func TestSchema_TitleRenamedColumnExists(t *testing.T) {
 	restoreDB := store.SnapshotDBForTest()
 	defer restoreDB()
 
-	err := InitDB()
-	assert.NoError(t, err)
+	require.NoError(t, InitDB())
+	require.NoError(t, InitDB())
 	defer store.Close()
 
-	columns := getTableColumns(t, store.UnsafeDBForTest(), "chat_sessions")
-	assert.Contains(t, columns, "title_renamed", "chat_sessions should have title_renamed column")
+	want := map[string][]string{
+		"agents":        {"icon", "command", "transport", "acp_available_thinking_efforts"},
+		"chat_sessions": {"transport", "title_renamed"},
+		"chat_metadata": {"transport"},
+		"live_notes":    {"dir_path"},
+	}
+	for table, cols := range want {
+		got := getTableColumns(t, store.UnsafeDBForTest(), table)
+		for _, col := range cols {
+			assert.NotContains(t, got, col, "%s.%s must be dropped", table, col)
+		}
+	}
 }
 
-// TestSchema_TitleRenamedMigration_Idempotent verifies that running InitDB twice
-// does not fail on the already-present title_renamed column.
-func TestSchema_TitleRenamedMigration_Idempotent(t *testing.T) {
+// TestSchema_TitleRenamedCarriedIntoTitleSource verifies that the one fact the
+// retired title_renamed flag recorded is not lost: a manually renamed session
+// keeps its custom title source when the column is dropped.
+func TestSchema_TitleRenamedCarriedIntoTitleSource(t *testing.T) {
 	tmpDir := t.TempDir()
 	origBinDir := model.BinDir
 	origDataDir := model.DataDir
@@ -354,16 +367,29 @@ func TestSchema_TitleRenamedMigration_Idempotent(t *testing.T) {
 	restoreDB := store.SnapshotDBForTest()
 	defer restoreDB()
 
-	err := InitDB()
-	assert.NoError(t, err)
-	// Re-run against the same data dir: the pragma_table_info guard must skip
-	// the ALTER instead of erroring.
-	err = InitDB()
-	assert.NoError(t, err)
+	require.NoError(t, InitDB())
+	store.Close()
+
+	// Re-create the retired column on the migrated database and mark one row,
+	// then let the next InitDB carry it into title_source before dropping it.
+	raw, err := sql.Open("sqlite", filepath.Join(model.DataDir, "ClawBench.db"))
+	require.NoError(t, err)
+	_, err = raw.Exec("ALTER TABLE chat_sessions ADD COLUMN title_renamed INTEGER NOT NULL DEFAULT 0")
+	require.NoError(t, err)
+	_, err = raw.Exec("INSERT INTO chat_sessions (id, project_id, backend, title, title_source, title_renamed) VALUES ('renamed', 1, 'claude', 'Mine', 'auto', 1)")
+	require.NoError(t, err)
+	raw.Close()
+
+	require.NoError(t, InitDB())
 	defer store.Close()
 
+	var source string
+	require.NoError(t, store.UnsafeDBForTest().QueryRow(
+		"SELECT title_source FROM chat_sessions WHERE id = 'renamed'",
+	).Scan(&source))
+	assert.Equal(t, "custom", source)
 	columns := getTableColumns(t, store.UnsafeDBForTest(), "chat_sessions")
-	assert.Contains(t, columns, "title_renamed")
+	assert.NotContains(t, columns, "title_renamed")
 }
 
 // TestSchema_TitleSourceColumnExists verifies the additive migration that
@@ -388,8 +414,9 @@ func TestSchema_TitleSourceColumnExists(t *testing.T) {
 }
 
 // TestSchema_TitleSourceBackfill verifies the one-time backfill maps existing
-// rows to the correct source: title_renamed=1 -> custom; otherwise a session
-// with a user message -> auto; a session with no user messages -> placeholder.
+// rows to the correct source: a session with a user message -> auto; a session
+// with no user messages -> placeholder. (Manual renames are carried over from
+// the retired title_renamed flag — see TestSchema_TitleRenamedCarriedIntoTitleSource.)
 func TestSchema_TitleSourceBackfill(t *testing.T) {
 	tmpDir := t.TempDir()
 	origBinDir := model.BinDir
@@ -410,16 +437,13 @@ func TestSchema_TitleSourceBackfill(t *testing.T) {
 
 	raw, err := sql.Open("sqlite", filepath.Join(model.DataDir, "ClawBench.db"))
 	require.NoError(t, err)
-	// custom: renamed by the user.
-	_, err = raw.Exec("INSERT INTO chat_sessions (id, project_id, backend, title, title_renamed) VALUES ('s-custom', 1, 'claude', 'Mine', 1)")
-	require.NoError(t, err)
-	// auto: has a user message, not renamed.
-	_, err = raw.Exec("INSERT INTO chat_sessions (id, project_id, backend, title, title_renamed) VALUES ('s-auto', 1, 'claude', 'Auto', 0)")
+	// auto: has a user message.
+	_, err = raw.Exec("INSERT INTO chat_sessions (id, project_id, backend, title) VALUES ('s-auto', 1, 'claude', 'Auto')")
 	require.NoError(t, err)
 	_, err = raw.Exec("INSERT INTO chat_history (project_id, role, content, session_id) VALUES (1, 'user', 'hi', 's-auto')")
 	require.NoError(t, err)
-	// placeholder: no messages, not renamed.
-	_, err = raw.Exec("INSERT INTO chat_sessions (id, project_id, backend, title, title_renamed) VALUES ('s-ph', 1, 'claude', 'New Session 1', 0)")
+	// placeholder: no messages.
+	_, err = raw.Exec("INSERT INTO chat_sessions (id, project_id, backend, title) VALUES ('s-ph', 1, 'claude', 'New Session 1')")
 	require.NoError(t, err)
 	_, err = raw.Exec("ALTER TABLE chat_sessions DROP COLUMN title_source")
 	require.NoError(t, err)
@@ -439,7 +463,6 @@ func TestSchema_TitleSourceBackfill(t *testing.T) {
 		got[id] = source
 	}
 	require.NoError(t, rows.Err())
-	assert.Equal(t, "custom", got["s-custom"])
 	assert.Equal(t, "auto", got["s-auto"])
 	assert.Equal(t, "placeholder", got["s-ph"])
 }

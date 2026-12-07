@@ -12159,7 +12159,6 @@ paths:
                   settings:
                     type: object
                     properties:
-                      enabled: { type: boolean }
                       sensitivity: { type: string, enum: [strict, standard, loose] }
                   samples:
                     type: array
@@ -12211,7 +12210,7 @@ paths:
         "503": { description: 模型尚未下载 }
     patch:
       tags: [Voiceprint]
-      summary: 开关与灵敏度
+      summary: 灵敏度
       operationId: voiceprintConfig
       requestBody:
         required: true
@@ -12220,11 +12219,10 @@ paths:
             schema:
               type: object
               properties:
-                enabled: { type: boolean }
                 sensitivity: { type: string, enum: [strict, standard, loose] }
       responses:
         "200": { description: 已保存 }
-        "400": { description: 还没录入声纹就打开了开关 }
+        "400": { description: 灵敏度取值不合法 }
 
   /api/live-share/notes/sessions/diarize:
     get:

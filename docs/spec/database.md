@@ -33,13 +33,11 @@ RAG：同一数据库文件，独立连接池
 | created_at | DATETIME | | CURRENT_TIMESTAMP | 创建时间 |
 | updated_at | DATETIME | | CURRENT_TIMESTAMP | 更新时间 |
 | source_session_id | TEXT | | `NULL` | 派生来源。三种写入方共用：分叉/任务续接写源会话 ID，ACP 载入写标记串 `acp:{acpSessionId}`（非会话 ID，消费时须跳过该前缀）。部分索引 `idx_sessions_source_session ... WHERE source_session_id IS NOT NULL` |
-| transport | TEXT | | `''` | **已废弃**：传输由 agent 的 `acp_command` 推导（`acp-stdio` / `in-process`），数据迁移已清空此列，代码不再读写 |
 | auto_approve | INTEGER | NOT NULL | `0` | 自动批准模式 |
 | context_state | TEXT | | `''` | 会话级上下文状态 JSON（模式、思考档位等）。drain/续接路径靠它避免回落到默认值 |
 | agent_name | TEXT | NOT NULL | `''` | **群成员行的显示名（权威快照）**：首个实例=智能体本名，重复实例=名池名（池尽回退 `本名 序号`）。非成员行留空；成员行的 `title` 留空 |
 | agent_avatar | TEXT | NOT NULL | `''` | **群成员行自身的头像 SVG 快照**（前端 DiceBear 按成员名从角色子集固定风格生成，带柔和底色）。仅同一智能体的第 2+ 个实例写入（用于区分副本）；第 1 个/唯一实例留空，回退智能体头像 |
 | compacted | INTEGER | NOT NULL | `0` | 上下文刚被压缩：下一轮需重注入系统提示（`MarkSessionCompacted`） |
-| title_renamed | INTEGER | NOT NULL | `0` | 用户是否手工改过标题 |
 | title_source | TEXT | NOT NULL | `''` | 标题来源等级：`''`/`placeholder`(0) < `auto`(1) < `custom`(2)。自动改名按此等级决定能否覆盖（`titleSourceRank`） |
 | pinned | INTEGER | NOT NULL | `0` | 置顶标记（排序第一优先） |
 | sort_order | INTEGER | NOT NULL | `0` | 手工排序序号（置顶之后、创建时间之前） |
@@ -83,7 +81,6 @@ UNIQUE：`(backend, id)`
 | message_id | INTEGER | PRIMARY KEY | — | 原 chat_history.id（仅作标识，无 FK） |
 | mode | TEXT | | `''` | 模式：chat / plan / code |
 | thinking_effort | TEXT | | `''` | 思考力度等级 |
-| transport | TEXT | | `''` | **已废弃**：传输由 agent 的 `acp_command` 推导（`acp-stdio` / `in-process`），数据迁移已清空此列，代码不再读写 |
 | model | TEXT | | `''` | 使用的模型 |
 | input_tokens | INTEGER | | `0` | 输入 token 数 |
 | output_tokens | INTEGER | | `0` | 输出 token 数 |
@@ -245,10 +242,8 @@ UNIQUE：`(message_id)`
 |---|---|---|---|---|
 | id | TEXT | PRIMARY KEY | — | Agent 标识符 |
 | name | TEXT | NOT NULL | — | 显示名称 |
-| icon | TEXT | NOT NULL | `''` | 已废弃：仅为 SQLite <3.35 兼容保留，不读不写 |
 | specialty | TEXT | NOT NULL | `''` | 专长描述 |
 | backend | TEXT | NOT NULL | — | AI 后端 |
-| command | TEXT | NOT NULL | `''` | **已废弃**：CLI 传输时代的二进制覆盖路径，代码不再读写，列只为老库兼容保留 |
 | thinking_effort | TEXT | NOT NULL | `''` | 默认思考力度 |
 | thinking_effort_levels | TEXT | NOT NULL | `'[]'` | 可选力度等级 JSON |
 | preferred_mode | TEXT | NOT NULL | `''` | 首选模式 |
@@ -262,10 +257,8 @@ UNIQUE：`(message_id)`
 | models | TEXT | NOT NULL | `'[]'` | 可用模型列表 JSON |
 | models_auto_detected | INTEGER | NOT NULL | `0` | 自动检测模型标记 |
 | sort_order | INTEGER | NOT NULL | `0` | 排序顺序 |
-| transport | TEXT | NOT NULL | `''` | **已废弃**：由 `acp_command` / `builtin` 推导（`Agent.DeriveTransport()`），列只为老库兼容保留，不再写入 |
 | acp_command | TEXT | NOT NULL | `''` | ACP 命令 |
 | acp_available_modes | TEXT | NOT NULL | `'[]'` | ACP 可用模式 JSON |
-| acp_available_thinking_efforts | TEXT | NOT NULL | `'[]'` | ACP 可选力度 JSON |
 | acp_available_commands | TEXT | NOT NULL | `'[]'` | ACP 可用命令 JSON |
 | acp_available_models | TEXT | NOT NULL | `'[]'` | ACP 上报的模型列表 JSON（重启后仍可见） |
 | acp_config_options | TEXT | NOT NULL | `''` | ACP 配置选项 |
@@ -455,7 +448,6 @@ UNIQUE：`(session_id, tag_id)`
 | minutes | TEXT | NOT NULL | `''` | 生成的 Markdown 纪要 |
 | error | TEXT | NOT NULL | `''` | 失败原因（仅 `failed`） |
 | file_path | TEXT | NOT NULL | `''` | 纪要 Markdown 在项目内的落盘路径 |
-| dir_path | TEXT | NOT NULL | `''` | **已停用**：绝对路径，项目改名后失效；目录改由 `dir_name` 表达 |
 | revised | TEXT | NOT NULL | `''` | 校对版转写（结合项目上下文修正听写错误与专有名词） |
 | revise_status | TEXT | NOT NULL | `idle` | 校对阶段状态 |
 | revise_error | TEXT | NOT NULL | `''` | 校对失败原因 |
@@ -502,12 +494,11 @@ UNIQUE：`(session_id, tag_id)`
 
 ### voiceprint_settings（声纹设置）
 
-单行表（`id = 1`），保存灵敏度；`enabled` 目前保留给旧数据，最终形态只按会议开关启用分人。
+单行表（`id = 1`），只保存灵敏度；是否启用分人由会议自己的开关决定，没有全局开关。
 
 | 列名 | 类型 | 约束 | 默认值 | 说明 |
 |---|---|---|---|---|
 | id | INTEGER | PRIMARY KEY CHECK (id = 1) | — | 固定 1 |
-| enabled | INTEGER | NOT NULL | 0 | 旧版全局开关；最终形态不再使用 |
 | sensitivity | TEXT | NOT NULL | `'standard'` | `strict` / `standard` / `loose`，只影响本人匹配阈值 |
 
 ### live_notes_files（会议期间打开的文件区间）
@@ -1233,13 +1224,11 @@ erDiagram
         DATETIME created_at
         DATETIME updated_at
         TEXT source_session_id
-        TEXT transport
         INTEGER auto_approve
         TEXT context_state
         TEXT agent_name
         TEXT agent_avatar
         INTEGER compacted
-        INTEGER title_renamed
         TEXT title_source
         INTEGER pinned
         INTEGER sort_order
@@ -1266,7 +1255,6 @@ erDiagram
         INTEGER message_id PK
         TEXT mode
         TEXT thinking_effort
-        TEXT transport
         TEXT model
         INTEGER input_tokens
         INTEGER output_tokens
@@ -1377,10 +1365,8 @@ erDiagram
         TEXT models
         INTEGER models_auto_detected
         INTEGER sort_order
-        TEXT transport
         TEXT acp_command
         TEXT acp_available_modes
-        TEXT acp_available_thinking_efforts
         TEXT acp_available_commands
         TEXT acp_available_models
         TEXT acp_config_options

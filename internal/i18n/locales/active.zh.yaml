@@ -650,4 +650,3 @@ ScheduledSending: 这条定时消息正在发送，无法取消
 VoiceprintModelMissing: 声纹模型还没下载完
 VoiceprintTooShort: 录音太短，请至少读 5 秒
 VoiceprintEmbedFailed: 声纹计算失败，请重试
-VoiceprintNotEnrolled: 请先录入声纹

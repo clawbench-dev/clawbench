@@ -112,6 +112,11 @@ func setupTestEnv(t *testing.T) (*testEnv, func()) {
 	if _, err = db.Exec(service.LiveNotesDDL); err != nil {
 		t.Fatalf("failed to create live notes tables: %v", err)
 	}
+	// The speaker-split table is keyed by token and deleted with the project,
+	// but it lives in its own DDL constant, so LiveNotesDDL alone misses it.
+	if _, err = db.Exec(service.LiveNoteDiarizationDDL); err != nil {
+		t.Fatalf("failed to create live notes diarization table: %v", err)
+	}
 	// Terminal command history — same reasoning: project-scoped rows are purged
 	// with the project, so the table must exist for project-delete tests too.
 	if _, err = db.Exec(service.TerminalHistoryDDL); err != nil {

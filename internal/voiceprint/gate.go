@@ -9,17 +9,6 @@ type Decision struct {
 	Reason string
 }
 
-// Enabled reports whether the user turned the filter on and it can actually run.
-// A missing model or helper means "off" rather than "reject everything": the
-// feature must never make voice input unusable.
-func Enabled() bool {
-	if !LoadSettings().Enabled {
-		return false
-	}
-	st := CurrentStatus()
-	return st.Ready()
-}
-
 // Sensitivity returns the configured strictness.
 func Sensitivity() string { return LoadSettings().Sensitivity }
 

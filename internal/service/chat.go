@@ -2081,7 +2081,7 @@ func SaveMetadata(messageID int64, meta *ai.Metadata) error {
 	_, err = store.WriteExec(
 		`
 		INSERT OR REPLACE INTO chat_metadata
-			(message_id, mode, thinking_effort, transport, model, input_tokens, output_tokens,
+			(message_id, mode, thinking_effort, model, input_tokens, output_tokens,
 			 duration_ms, wall_ms, cost_usd, stop_reason, is_error, error_message,
 			 cached_read_tokens, cached_write_tokens, thought_tokens, total_tokens,
 			 cache_creation_tokens, cache_hit_tokens, cache_miss_tokens, credit,
@@ -2090,9 +2090,9 @@ func SaveMetadata(messageID int64, meta *ai.Metadata) error {
 			 response_model_id, finish_reason, outcome, agent_phase,
 			 project_id, backend, agent_id, clawbench_session_id,
 			 cost_session_total, cost_cumulative, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
 		        COALESCE(NULLIF(?, ''), CURRENT_TIMESTAMP))`,
-		messageID, meta.Mode, meta.ThinkingEffort, meta.Transport, modelName,
+		messageID, meta.Mode, meta.ThinkingEffort, modelName,
 		meta.InputTokens, meta.OutputTokens, meta.DurationMs, meta.WallMs,
 		costUSD, meta.StopReason, isError, meta.ErrorMessage,
 		meta.CachedReadTokens, meta.CachedWriteTokens, meta.ThoughtTokens, totalTokens,

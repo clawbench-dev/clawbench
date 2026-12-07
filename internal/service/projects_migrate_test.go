@@ -377,8 +377,7 @@ func TestMigrateProjectsToIDs_DropsEveryProjectPathColumn(t *testing.T) {
 // (source_session_id, auto_approve, …) that arrive via separate ALTER
 // statements. A rebuild driven by a hard-coded column list would drop them
 // silently; reading the stored DDL is what keeps them. (transport is seeded too
-// but is expected to come back empty: it is retired and the data migration
-// clears it.)
+// but is retired: dropRetiredColumns removes it after the rebuild.)
 func TestMigrateProjectsToIDs_PreservesRowsAndLateColumns(t *testing.T) {
 	raw := openLegacyDB(t)
 	defer func() { _ = raw.Close() }()
@@ -394,13 +393,13 @@ func TestMigrateProjectsToIDs_PreservesRowsAndLateColumns(t *testing.T) {
 	defer store.Close()
 
 	var (
-		title, sourceSessionID, transport string
-		autoApprove, pinned, sortOrder    int
+		title, sourceSessionID         string
+		autoApprove, pinned, sortOrder int
 	)
 	requireNoError(t, store.UnsafeDBForTest().QueryRow(`
-		SELECT title, source_session_id, transport, auto_approve, pinned, sort_order
+		SELECT title, source_session_id, auto_approve, pinned, sort_order
 		  FROM chat_sessions WHERE id = 's1'`).Scan(
-		&title, &sourceSessionID, &transport, &autoApprove, &pinned, &sortOrder,
+		&title, &sourceSessionID, &autoApprove, &pinned, &sortOrder,
 	))
 	if title != "kept" {
 		t.Errorf("title = %q, want kept", title)
@@ -408,8 +407,9 @@ func TestMigrateProjectsToIDs_PreservesRowsAndLateColumns(t *testing.T) {
 	if sourceSessionID != "parent-1" {
 		t.Errorf("late column lost: source_session_id=%q", sourceSessionID)
 	}
-	if transport != "" {
-		t.Errorf("retired transport must be cleared, got %q", transport)
+	columns := getTableColumns(t, store.UnsafeDBForTest(), "chat_sessions")
+	if columns["transport"] {
+		t.Errorf("retired transport column must be dropped, got %v", columns)
 	}
 	if autoApprove != 1 || pinned != 1 || sortOrder != 7 {
 		t.Errorf("late flags lost: auto_approve=%d pinned=%d sort_order=%d", autoApprove, pinned, sortOrder)
