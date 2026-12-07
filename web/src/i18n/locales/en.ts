@@ -40,6 +40,10 @@ export default {
     // SplitView / SplitDivider aria title — generic, so it does not live under
     // `file.` even though the file manager is its most common host.
     dragToResize: 'Drag to resize',
+    // The enterprise-login save button swaps to this word while the request is
+    // in flight; every other save button shows a spinner instead, so this key
+    // has exactly one consumer.
+    saving: 'Saving…',
   },
   // Short labels for icon toolbars (see the design guide's
   // "icon buttons grow a label when there is room" section). Max four

@@ -40,6 +40,9 @@ export default {
     // SplitView / SplitDivider 的 aria 标题——通用文案，故不放 `file.` 下，
     // 尽管文件管理器是它最常见的宿主。
     dragToResize: '拖动调整面板宽度',
+    // EnterpriseLoginSetting 的保存按钮在请求期间换成这个词（其余保存按钮
+    // 显示的是加载图标，所以只有它需要这个键）。
+    saving: '保存中…',
   },
   // 图标工具栏上的短标签（见设计手册「图标按钮：空间够就带上文字标签」）。
   // 这些标签最宽只有四个字，完整说明留在各自的 title / aria-label 里。
