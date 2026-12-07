@@ -209,27 +209,13 @@ event: error   data: {"error":"...","status":504}
 
 ## 卡片：同页模块（2026-12-03）
 
-聊天里的卡片（定时任务这类）由应用清单声明，由应用提供的一个 **JS 模块**渲染。模块和聊天跑在同一个页面里，不是 iframe：主题、字号、语言直接继承，卡片里的文字能被搜索、复制、朗读。**带后台和纯前端应用都可以声明卡片**：纯前端用 `dataSource` 走平台代读，带后台用 `readPath` 走自己的后端。
+聊天里的卡片由应用清单声明，由应用提供的一个 **JS 模块**渲染。模块和聊天跑在同一个页面里，不是 iframe：主题、字号、语言直接继承，卡片里的文字能被搜索、复制、朗读。**带后台和纯前端应用都可以声明卡片**：带后台用 `readPath` 走自己的后端，纯前端用 `dataSource` 走平台代读（目前平台只代读任务）。
+
+**定时任务的卡片不走这套。** 它是平台内置的（前端 `TaskChatCard.vue` + 后端 `internal/service/chat.go` 的读取路径），跟任务功能一起编译，不依赖任何应用装没装。理由：`/cb-task` 是平台自己的命令，它的完成标记不能因为用户删了一个应用就失灵。`todo-app` 样例是这套声明机制唯一的活样本。
 
 ### 清单
 
-两种形态都可以多一个 `card` 段。纯前端示例：
-
-```json
-"card": {
-  "tag": "scheduled-task",
-  "title": "定时任务",
-  "icon": "clock",
-  "fallback": "已创建定时任务 #{{id}}",
-  "attributes": [{ "name": "id", "required": true, "type": "number" }],
-  "entry": "card.js",
-  "prompt": "After creating a task, you MUST include in your response: <scheduled-task id=\"task-id\" />",
-  "promptScope": "command:cb-task",
-  "dataSource": "task"
-}
-```
-
-带后台示例（只写与上面不同的字段）：
+两种形态都可以多一个 `card` 段。带后台示例（`todo-app` 就是这么写的）：
 
 ```json
 "kind": "hosted",
@@ -241,6 +227,20 @@ event: error   data: {"error":"...","status":504}
   "readPath": "/api/todos/{{id}}",
   "prompt": "创建待办后输出：<todo id=\"编号\" />",
   "promptScope": "command:cb-todo"
+}
+```
+
+纯前端应用没有后端，两种写法：把字段全写进 `attributes`（常用），或者只带 id 用 `dataSource` 让平台代读：
+
+```json
+"kind": "frontend",
+"card": {
+  "tag": "my-card",
+  "title": "我的卡片",
+  "fallback": "已创建 {{title}}",
+  "attributes": [{ "name": "title", "required": true, "type": "string" }],
+  "prompt": "需要时输出：<my-card title=\"标题\" />",
+  "promptScope": "always"
 }
 ```
 
@@ -281,8 +281,8 @@ export function mount(el, ctx) {
 
 ### 一条消息的生命周期
 
-1. 提示词从清单取（`/cb-task` 的卡片说明就是 `task-card` 应用提供的）。
-2. 模型输出 `<scheduled-task id="42" />`。
+1. 提示词从清单取（`/cb-todo` 的卡片说明就是 `todo-app` 提供的）。
+2. 模型输出 `<todo id="42" />`。
 3. **回合结束时**（不是流式）`internal/cardkit` 解析标签，`ai.ConvertCardBlocks` 把文本拆成“文字 + 卡片块”。卡片块只存 `{type:"card", name, input, text}`，原文标签删掉。
 4. 前端 `CardHost` 默认展开并加载 `card.js`，把模块挂到聊天里；折叠时只保留标题条。
 5. 模块通过 `host.readCard()` 取数、`host.open()` 请求跳转。
@@ -302,7 +302,7 @@ export function mount(el, ctx) {
 
 ```
 [Card status updates from the user's actions]
-- scheduled-task "夜间构建": completed
+- todo "买牛奶": completed
 Use these receipts instead of the earlier card when describing progress.
 ```
 
@@ -322,7 +322,7 @@ Use these receipts instead of the earlier card when describing progress.
 
 ### 旧消息
 
-新消息在落库时已经转成卡片块。旧消息在**读取时**把原始 `<scheduled-task>` 标签转成卡片块（只读转换，不改库），所以老对话也走同一个卡片宿主；旧组件只作为分享、任务执行详情等其他历史路径的兜底。
+新消息在落库时已经转成卡片块，旧消息里保留原始标签。**不做读取时转换**：标签留在正文里，由前端按各自的方式渲染。定时任务的标签现在由内置组件渲染（而不是卡片块），所以老对话里的 `<scheduled-task>` 反而回到了完整的内置卡片。
 
 ### 明确不在范围内
 

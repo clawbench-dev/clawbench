@@ -57,13 +57,6 @@ func GetChatHistory(projectPath, backend, sessionID string) ([]model.ChatMessage
 			msg.Files = unmarshalFilesJSON(filesJSON.String)
 		}
 		msg.SessionID = sessionID
-		// Historical rows predate card blocks: their answer still carries the
-		// raw <scheduled-task> tag. Convert on read so an old conversation
-		// renders through the same card host as a new one. The stored row is
-		// left untouched — this is a view, not a migration.
-		if msg.Role == "assistant" && strings.Contains(msg.Content, "<scheduled-task") {
-			msg.Content = convertLegacyCardContent(msg.Content, msg.ID)
-		}
 		messages = append(messages, msg)
 	}
 	return messages, rows.Err()
@@ -156,13 +149,6 @@ func scanMessages(rows *sql.Rows, sessionID string) ([]model.ChatMessage, error)
 			msg.Files = unmarshalFilesJSON(filesJSON.String)
 		}
 		msg.SessionID = sessionID
-		// Historical rows predate card blocks: their answer still carries the
-		// raw <scheduled-task> tag. Convert on read so an old conversation
-		// renders through the same card host as a new one. The stored row is
-		// left untouched — this is a view, not a migration.
-		if msg.Role == "assistant" && strings.Contains(msg.Content, "<scheduled-task") {
-			msg.Content = convertLegacyCardContent(msg.Content, msg.ID)
-		}
 		messages = append(messages, msg)
 	}
 	if err := rows.Err(); err != nil {
@@ -388,13 +374,6 @@ func getMessagesBySessionIDRaw(sessionID string, includeStreaming bool) ([]model
 			msg.Files = unmarshalFilesJSON(filesJSON.String)
 		}
 		msg.SessionID = sessionID
-		// Historical rows predate card blocks: their answer still carries the
-		// raw <scheduled-task> tag. Convert on read so an old conversation
-		// renders through the same card host as a new one. The stored row is
-		// left untouched — this is a view, not a migration.
-		if msg.Role == "assistant" && strings.Contains(msg.Content, "<scheduled-task") {
-			msg.Content = convertLegacyCardContent(msg.Content, msg.ID)
-		}
 		messages = append(messages, msg)
 	}
 	if err := rows.Err(); err != nil {
@@ -492,13 +471,6 @@ func scanRawMessages(rows *sql.Rows, queryErr error, sessionID string) ([]model.
 			msg.Files = unmarshalFilesJSON(filesJSON.String)
 		}
 		msg.SessionID = sessionID
-		// Historical rows predate card blocks: their answer still carries the
-		// raw <scheduled-task> tag. Convert on read so an old conversation
-		// renders through the same card host as a new one. The stored row is
-		// left untouched — this is a view, not a migration.
-		if msg.Role == "assistant" && strings.Contains(msg.Content, "<scheduled-task") {
-			msg.Content = convertLegacyCardContent(msg.Content, msg.ID)
-		}
 		messages = append(messages, msg)
 	}
 	return messages, rows.Err()
@@ -544,13 +516,6 @@ func GetMessagesBySessionIDRawAfter(sessionID string, afterID int64) ([]model.Ch
 			msg.Files = unmarshalFilesJSON(filesJSON.String)
 		}
 		msg.SessionID = sessionID
-		// Historical rows predate card blocks: their answer still carries the
-		// raw <scheduled-task> tag. Convert on read so an old conversation
-		// renders through the same card host as a new one. The stored row is
-		// left untouched — this is a view, not a migration.
-		if msg.Role == "assistant" && strings.Contains(msg.Content, "<scheduled-task") {
-			msg.Content = convertLegacyCardContent(msg.Content, msg.ID)
-		}
 		messages = append(messages, msg)
 	}
 	if err := rows.Err(); err != nil {

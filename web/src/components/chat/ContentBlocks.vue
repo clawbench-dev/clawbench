@@ -497,7 +497,7 @@
         </button>
       </div>
       <!-- Task card(s) — simplified: click navigates to Tasks tab -->
-      <template v-else-if="block.type === 'text' && hasScheduledTasks(bi) && !messageHasCardBlock">
+      <template v-else-if="block.type === 'text' && hasScheduledTasks(bi)">
         <div v-if="getBlockHtml(bi, block)" v-html="getBlockHtml(bi, block)"></div>
         <TaskChatCard
           v-for="(sKey, sIdx) in scheduledTaskKeys(bi)"
@@ -1300,9 +1300,6 @@ function askCardPending(bi: number, block: any): boolean {
 }
 
 // Pre-computed index: block index → sorted array of task keys.
-const messageHasCardBlock = computed(() =>
-  (props.blocks || []).some((b: any) => b?.type === 'card'),
-)
 const taskKeyIndex = computed(() => buildTaskKeyIndex(props.msgId, props.blockTasks))
 
 // Check if a block has any tasks

@@ -67,7 +67,7 @@ function mountCard(block: Record<string, unknown> = {}, readOnly = false) {
 
 describe('CardHost', () => {
   beforeEach(() => {
-    state.spec = { tag: 'scheduled-task', app: 'task-card', title: 'Scheduled task', entry: 'card.js' }
+    state.spec = { tag: 'scheduled-task', app: 'task-card', title: 'Scheduled task', entry: 'card.js', dataSource: 'task' }
     state.module = { mount: vi.fn(() => vi.fn()) }
     state.loaded = []
     state.decisions = {}

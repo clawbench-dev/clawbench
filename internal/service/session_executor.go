@@ -1107,7 +1107,6 @@ func (e *SessionExecutor) postProcessBlocks(blocks []model.ContentBlock, allowCa
 	// usable answer, so its tags must not become cards the user can act on.
 	if allowCards {
 		blocks = ai.ConvertCardBlocks(blocks, e.cardIDPrefix)
-		blocks = e.enrichCardSummaries(blocks)
 	}
 
 	// Ask-question detection (interactive mode only)
@@ -1130,29 +1129,6 @@ func (e *SessionExecutor) postProcessBlocks(blocks []model.ContentBlock, allowCa
 	// the detail drawer (which reads chat_tool_calls) disagree forever.
 	ai.CloseUnfinishedTools(blocks)
 
-	return blocks
-}
-
-// enrichCardSummaries puts a human-readable title on a card so the collapsed
-// strip can show "Nightly build" instead of the fallback sentence. It reads the
-// task once, at finalize; the card module reads the full record only when the
-// user opens it.
-func (e *SessionExecutor) enrichCardSummaries(blocks []model.ContentBlock) []model.ContentBlock {
-	for i := range blocks {
-		b := &blocks[i]
-		if b.Type != "card" || b.Name != "scheduled-task" {
-			continue
-		}
-		id, ok := b.Input["id"].(int64)
-		if !ok {
-			continue
-		}
-		task, err := GetTaskByID(id)
-		if err != nil || task == nil {
-			continue
-		}
-		b.Summary = task.Name
-	}
 	return blocks
 }
 

@@ -47,6 +47,13 @@ var allowedCJKFiles = map[string]string{
 	// docs and the capability table's own tests, not user-facing UI copy; the
 	// developer audience of this project writes them in Chinese.
 	"internal/apphost/capabilities.go": "capability summaries for app developers (docs), not UI copy",
+	// The bundled todo sample is a STANDALONE program (its own binary, run by
+	// the app supervisor). It ships as a directory in {data-dir}/apps, so it
+	// cannot call the platform's T(...) and has no locale table of its own.
+	// Its Chinese is that sample's own copy — a notification body, an empty
+	// state, and an AI prompt. Translating it here would mean translating a
+	// demo's source code, which is not what these tables are for.
+	"internal/apphost/builtin/todo-app/main.go": "bundled sample app's own copy (standalone program, no access to platform locales)",
 
 	// DingTalk QR-onboarding failures are classified by matching the Chinese
 	// substrings the external DingTalk API returns (未加入组织, 权限, 创建应用 …).

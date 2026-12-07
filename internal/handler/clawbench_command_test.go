@@ -503,15 +503,8 @@ func TestProcessClawbenchCommand_ChatSearchContainsNaturalFormat(t *testing.T) {
 // rules that are not derivable from the spec.
 func TestProcessClawbenchCommand_TaskKeepsBehaviourRules(t *testing.T) {
 	withServerPort(t, 20000)
-	require.NoError(t, cardkit.Set([]cardkit.Spec{{
-		Tag:         "scheduled-task",
-		App:         "task-card",
-		Title:       "定时任务",
-		Prompt:      `After creating a task, you MUST include in your response: <scheduled-task id="task-id" />`,
-		PromptScope: "command:cb-task",
-	}}))
-	t.Cleanup(cardkit.ResetForTest)
-
+	// No card registry is installed: the completion marker is part of this
+	// template, not something an app has to declare.
 	result, err := processClawbenchCommand("/cb-task test task", "/project", "session-123")
 	require.NoError(t, err)
 

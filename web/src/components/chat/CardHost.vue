@@ -355,9 +355,9 @@ function toggle(): void {
 }
 
 function onTasksChanged(): void {
-  // Only task cards depend on the task list; other cards must not remount on
-  // every task poll.
-  if (action.value !== 'scheduled-task' && spec.value?.dataSource !== 'task') return
+  // Only cards fed by the task list depend on it; every other card must not
+  // remount on every task-list poll.
+  if (spec.value?.dataSource !== 'task') return
   if (!open.value) return
   unmountModule()
   void nextTick(() => void mountModule())

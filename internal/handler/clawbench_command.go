@@ -81,6 +81,12 @@ How to use:
 
 // taskInjectTemplate is the on-demand instruction template injected when
 // the user sends a message starting with "/cb-task ".
+//
+// The completion marker (<scheduled-task id="task-id" />) is written here, not
+// declared by an installed app: the task card is a built-in part of the task
+// feature, so the sentence that asks the model to emit its tag has to exist
+// whether or not any app is installed.
+//
 // Placeholders: {{BASE_URL}}, {{AI_TOKEN_HEADER}}, {{AI_TOKEN}}, {{PROJECT_COOKIE}}, {{PROJECT_PATH}}
 const taskInjectTemplate = `[You have access to task management for this request. Use the Bash tool to call the local ClawBench HTTP API with curl.]
 
@@ -113,7 +119,7 @@ Gating script (cron tasks only — the "script" field):
 - script_timeout is the timeout in seconds; 0 means the server default (300).
 - The script is ignored for an event task.
 
-{{CARD_PROMPTS}}
+After creating a task, you MUST include in your response: <scheduled-task id="task-id" />
 
 Rules:
 - Cron expressions are 5-field and interpreted in the server's local timezone. There is no validation endpoint: an invalid expression is rejected by the create call itself (HTTP 400). Treat that response as the validation result rather than claiming the expression was checked beforehand.
@@ -530,7 +536,7 @@ func renderTaskTemplate(projectPath string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("render task endpoints: %w", err)
 	}
-	tmpl := strings.ReplaceAll(taskInjectTemplate, "{{CARD_PROMPTS}}", cardkit.PromptsFor("command:cb-task"))
+	tmpl := taskInjectTemplate
 	tmpl = strings.ReplaceAll(tmpl, "{{ENDPOINTS}}", endpoints)
 	tmpl = strings.ReplaceAll(tmpl, "{{BASE_URL}}", clawbenchBaseURL())
 	tmpl = strings.ReplaceAll(tmpl, "{{PROJECT_COOKIE}}", clawbenchProjectCookie())
