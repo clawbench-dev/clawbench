@@ -1140,7 +1140,11 @@
     try {
       const res = await window.clawbench.request('POST', 'api/share')
       // 沙箱不带 allow-popups，链接点不开新标签：把地址交出来让用户自己复制。
-      capOut('分享链接（复制到浏览器打开）：\n' + (res.url || '（没有拿到链接）'))
+      // 链接由浏览器补全：location.origin 就是用户此刻用的地址（域名 / 内网 IP /
+      // 手机访问的那个），比后端拼出来的回环地址准确——那是给应用回调自己的。
+      const raw = String((res && res.url) || '')
+      const full = raw.startsWith('/') ? location.origin + raw : raw
+      capOut('分享链接（复制到浏览器打开）：\n' + (full || '（没有拿到链接）'))
     } catch (err) {
       capOut(String(err && err.message ? err.message : err), true)
     }

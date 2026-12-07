@@ -609,16 +609,13 @@ func handleShare(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadGateway, err)
 		return
 	}
-	// 平台给的是相对路径（`/share/<token>`）。页面上写着"复制到浏览器打开"，
-	// 一个裸路径谁也打不开，所以在这里补上平台地址（就是用户此刻正在访问的那个
-	// host+scheme，转发时由平台写进请求头）。
-	shareURL := strings.TrimSpace(out.URL)
-	if strings.HasPrefix(shareURL, "/") {
-		if base, err := platformBase(r); err == nil {
-			shareURL = base + shareURL
-		}
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"url": shareURL, keyPath: rel})
+	// 平台给的是相对路径（`/share/<token>`），**原样返回**，不在这里拼域名。
+	//
+	// 为什么不拼：这个链接是给"人"用的——复制到手机、发给同事。要拼就得知道用户
+	// 是从哪个地址打开的，而应用手上只有平台报的回环地址（那是给应用自己回调用的，
+	// 见 platformBase 的说明）。拼出来会是 `https://127.0.0.1:20000/...`，别人打不开。
+	// 页面跑在浏览器里，`location.origin` 就是用户此刻用的那个地址，由它补最准确。
+	writeJSON(w, http.StatusOK, map[string]any{"url": strings.TrimSpace(out.URL), keyPath: rel})
 }
 
 // handleRemind 演示 task.write：注册一个每天 9 点跑脚本的提醒任务。
@@ -807,8 +804,15 @@ func platformBase(r *http.Request) (string, error) {
 	return strings.TrimRight(raw, "/"), nil
 }
 
-// isLocalHost reports whether host is this machine: localhost, a loopback
-// literal, or one of the addresses the local interfaces actually have.
+// isLocalHost reports whether host is this machine: the literal "localhost", a
+// loopback IP, or an address one of this machine's interfaces actually has.
+//
+// Deliberately does NOT resolve DNS names. The platform now reports its own
+// LOOPBACK address (see internal/handler/apps.go), so the app never has to
+// decide whether "box.example.com" means this machine — a question it cannot
+// answer when the name resolves to a router's public IP behind NAT. Keeping the
+// rule to literals makes the check deterministic (no network, no resolver
+// behaviour) and keeps "only call the platform that started you" strict.
 func isLocalHost(host string) bool {
 	if strings.EqualFold(host, "localhost") {
 		return true

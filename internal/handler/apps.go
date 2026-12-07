@@ -18,6 +18,7 @@ import (
 
 	"clawbench/internal/apphost"
 	"clawbench/internal/middleware"
+	"clawbench/internal/model"
 	"clawbench/internal/service"
 )
 
@@ -331,19 +332,55 @@ func ServeAppProxy(w http.ResponseWriter, r *http.Request) {
 	proxy.ServeHTTP(w, r)
 }
 
+// platformLoopPort 是平台自己监听的端口，应用回调时用它拼回环地址。
+//
+// 优先用启动时记下的真实端口：用户前面若有反向代理（nginx 443 → 平台 20000），
+// `r.Host` 的端口是 443，拿它拼回环地址会连到代理而不是平台。为 0 时（单测、
+// 或启动早期）退回请求里的端口，至少能拼出一个可用的地址。
+func platformLoopPort(r *http.Request) int {
+	if model.ServerPort > 0 {
+		return model.ServerPort
+	}
+	if r == nil {
+		return 0
+	}
+	if _, portStr, err := net.SplitHostPort(r.Host); err == nil {
+		if port, convErr := strconv.Atoi(portStr); convErr == nil && port > 0 {
+			return port
+		}
+	}
+	return 0
+}
+
 // appProxyFor 构造指向应用端口的反向代理。
 func appProxyFor(r *http.Request, id string, port int, token string) *httputil.ReverseProxy {
 	target := &url.URL{Scheme: relayProxySchemeHTTP, Host: net.JoinHostPort("127.0.0.1", strconv.Itoa(port))}
 
 	// 这两样来自**用户那次请求**，不是改写后的出站请求，所以在进闭包前先算好：
 	// 进去之后能拿到的 `out` 已经是给应用看的版本，Host 被改成了应用自己的地址。
+	//
+	// 平台地址一律报**回环**，不报用户正在访问的那个 host。理由是它描述的是
+	// "应用该往哪里回调平台"，而应用和平台在同一台机器上：
+	//
+	//   - 用户用域名访问（`https://box.example.com:20000`）、用内网 IP 访问、用
+	//     mDNS 名字访问，是三种都合法的情况。把这些名字原样交给应用，等于要求
+	//     应用自己判定"这个名字是不是指向我这台机器"——而带 NAT 的公网域名解析
+	//     出来是路由器的地址，机器自己认不出来，只能拒掉。用户于是看到
+	//     "is not on this machine"，明明是从自己机器上打开的。
+	//   - 回环地址永远可达、不依赖 DNS、不依赖路由器是否支持 NAT 回环，也不随
+	//     用户换域名而失效。应用侧的"只调启动它的平台"这条校验也因此自然成立，
+	//     不需要为域名场景放宽。
+	//
+	// scheme 跟随用户那次请求：TLS 下应用要连 https。证书是签给域名的，所以
+	// 应用连 `https://127.0.0.1` 会遇到名字不匹配——那一步由应用侧处理
+	// （todo-app 的 callPlatform 在证书校验失败时回退一次，见它的注释）。
 	platformURL := ""
-	if r.Host != "" {
+	if loopPort := platformLoopPort(r); loopPort > 0 {
 		scheme := relayProxySchemeHTTP
 		if r.TLS != nil {
 			scheme = "https"
 		}
-		platformURL = scheme + "://" + r.Host
+		platformURL = scheme + "://" + net.JoinHostPort("127.0.0.1", strconv.Itoa(loopPort))
 	}
 	projectPath := middleware.GetProjectFromCookie(r)
 

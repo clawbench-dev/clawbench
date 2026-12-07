@@ -150,6 +150,41 @@ func TestCallPlatformRejectsForgedPlatformHeader(t *testing.T) {
 			t.Fatalf("local interface address %s rejected: %v", ip, err)
 		}
 	}
+
+}
+
+// TestIsLocalHostOnlyAcceptsLiterals pins the rule the guard depends on.
+//
+// The platform reports its own loopback address (internal/handler/apps.go), so
+// the app never has to judge whether a DNS name means "this machine" — a
+// question it cannot answer when the name resolves to a router's public IP
+// behind NAT. That was the reported bug: opening your own instance by domain
+// made every platform call fail with "is not on this machine".
+//
+// Names therefore stay rejected; literals this machine owns are accepted.
+func TestIsLocalHostOnlyAcceptsLiterals(t *testing.T) {
+	accepted := []string{"localhost", "LOCALHOST", "127.0.0.1", "::1"}
+	if ip := firstLANIPv4(); ip != "" {
+		accepted = append(accepted, ip)
+	}
+	for _, host := range accepted {
+		if !isLocalHost(host) {
+			t.Errorf("%q should be treated as this machine", host)
+		}
+	}
+
+	rejected := []string{
+		"",                // 空主机
+		"example.com",     // 域名：不解析，直接拒（平台现在只报回环地址）
+		"169.254.169.254", // 云元数据
+		"192.0.2.10",      // TEST-NET-1，不会出现在本机网卡上
+		"8.8.8.8",         // 公网
+	}
+	for _, host := range rejected {
+		if isLocalHost(host) {
+			t.Errorf("%q must not be treated as this machine", host)
+		}
+	}
 }
 
 // firstLANIPv4 returns one non-loopback IPv4 of this machine, or "" when the
