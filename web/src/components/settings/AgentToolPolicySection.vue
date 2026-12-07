@@ -122,6 +122,7 @@
       <label class="agent-tools__row">
         <input
           type="checkbox"
+          class="settings-item__choice"
           :checked="!props.agent?.skipProjectContext"
           :disabled="saving"
           @change="saveProjectContext(($event.target as HTMLInputElement).checked)"
