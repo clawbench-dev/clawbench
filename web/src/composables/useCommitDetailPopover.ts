@@ -1,4 +1,5 @@
 import { reactive } from 'vue'
+import { useOverlayForm } from './useOverlayForm.ts'
 
 /**
  * One changed file in a commit, as returned by /api/git/commit-detail.
@@ -30,6 +31,13 @@ export interface CommitDetail {
 
 export type CommitDetailStatus = 'loading' | 'ready' | 'error'
 
+/**
+ * Which shape the card opens in, decided at open time (see useOverlayForm):
+ * a floating card on a wide/fine-pointer screen, a bottom drawer on touch or a
+ * narrow viewport.
+ */
+export type CommitDetailForm = 'card' | 'sheet'
+
 export interface CommitDetailPopoverState {
     visible: boolean
     /** The SHA exactly as written in the message — that is what the user clicked. */
@@ -37,6 +45,7 @@ export interface CommitDetailPopoverState {
     anchorEl: HTMLElement | null
     status: CommitDetailStatus
     detail: CommitDetail | null
+    form: CommitDetailForm
 }
 
 /**
@@ -50,6 +59,7 @@ export const commitDetailState = reactive<CommitDetailPopoverState>({
     anchorEl: null,
     status: 'loading',
     detail: null,
+    form: 'card',
 })
 
 /** Recently opened commits, so re-opening the same chip is instant. */
@@ -79,6 +89,7 @@ export function closeCommitDetailPopover(): void {
     commitDetailState.sha = ''
     commitDetailState.detail = null
     commitDetailState.status = 'loading'
+    commitDetailState.form = 'card'
 }
 
 async function loadDetail(sha: string): Promise<void> {
@@ -128,6 +139,9 @@ export function openCommitDetailPopover(anchorEl: HTMLElement, sha: string): voi
     commitDetailState.visible = true
     commitDetailState.anchorEl = anchorEl
     commitDetailState.sha = sha
+    // Same decision the file quick-preview makes (useOverlayForm): a floating
+    // card where there is room beside the chip, a drawer where there is not.
+    commitDetailState.form = useOverlayForm().form()
     const cached = detailCache.get(sha)
     commitDetailState.detail = cached ?? null
     commitDetailState.status = cached ? 'ready' : 'loading'

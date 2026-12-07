@@ -13,6 +13,7 @@ vi.mock('vue-i18n', () => ({
 const copyTextMock = vi.hoisted(() => vi.fn((_text: string, done?: () => void) => done?.()))
 vi.mock('@/utils/clipboard', () => ({ copyText: copyTextMock }))
 
+import { _resetPlatformForTest, _setPlatformForTest } from '@/composables/usePlatformDetect'
 import CommitDetailPopover from '@/components/git/CommitDetailPopover.vue'
 import {
   clearCommitDetailCache,
@@ -57,9 +58,15 @@ function card(): HTMLElement | null {
   return document.body.querySelector('.commit-detail-pop')
 }
 
+/** The drawer shape — the same BottomSheet container the file preview uses. */
+function drawer(): HTMLElement | null {
+  return document.body.querySelector('.bs-panel.commit-detail-sheet-panel')
+}
+
 let fetchMock: ReturnType<typeof vi.fn>
 
 beforeEach(() => {
+  _resetPlatformForTest()
   document.body.innerHTML = ''
   closeCommitDetailPopover()
   clearCommitDetailCache()
@@ -70,6 +77,7 @@ beforeEach(() => {
 
 afterEach(() => {
   closeCommitDetailPopover()
+  _resetPlatformForTest()
   vi.unstubAllGlobals()
 })
 
@@ -203,6 +211,85 @@ describe('CommitDetailPopover — dismissal and actions', () => {
 
     expect(copyTextMock).toHaveBeenCalledWith('45b0f9c1a3d2761358e4f0c2b7d9a16e5c3f0d48', expect.any(Function))
     expect(card()!.querySelector('.cdp-icon-btn.is-done')).not.toBeNull()
+    wrapper.unmount()
+  })
+})
+
+describe('CommitDetailPopover — drawer on touch / narrow screens', () => {
+  /** Open the overlay in the shape a phone gets. */
+  async function mountSheet(sha = 'a3d2761') {
+    _setPlatformForTest({ isTouchPrimary: true })
+    const anchor = makeAnchor()
+    const wrapper = mount(CommitDetailPopover, { attachTo: document.body })
+    openCommitDetailPopover(anchor, sha)
+    await vi.waitFor(() => expect(drawer()).not.toBeNull())
+    await vi.waitFor(() => expect(drawer()!.textContent).toContain('git.commitDetail.fileCount'))
+    return { wrapper, anchor }
+  }
+
+  it('renders a drawer instead of the floating card', async () => {
+    const { wrapper } = await mountSheet()
+
+    expect(drawer()).not.toBeNull()
+    expect(card()).toBeNull()
+    wrapper.unmount()
+  })
+
+  it('shows the same commit content the card shows', async () => {
+    const { wrapper } = await mountSheet()
+    const text = drawer()!.textContent ?? ''
+
+    expect(text).toContain('a3d2761')
+    expect(text).toContain('fix(chat): hash chip 对比度')
+    expect(text).toContain('第一段')
+    expect(drawer()!.querySelectorAll('.cdp-file')).toHaveLength(4)
+    wrapper.unmount()
+  })
+
+  it('puts the subject in the drawer header and the short SHA first', async () => {
+    const { wrapper } = await mountSheet()
+
+    expect(drawer()!.querySelector('.commit-detail-sheet-title')?.textContent).toBe('a3d2761')
+    expect(drawer()!.querySelector('.commit-detail-sheet-subject')?.textContent)
+      .toContain('fix(chat): hash chip 对比度')
+    wrapper.unmount()
+  })
+
+  it('leaves dismissal to the drawer rather than double-handling Escape', async () => {
+    const { wrapper } = await mountSheet()
+
+    // BottomSheet owns the drawer's own dismissal (overlay tap / header tap /
+    // Esc / back gesture). The card's document listeners must stay out of it,
+    // or the drawer would be closed twice and the second close would race.
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+    await nextTick()
+
+    expect(drawer()).not.toBeNull()
+    wrapper.unmount()
+  })
+
+  it('jumps to the commit files from the drawer footer', async () => {
+    const { wrapper } = await mountSheet()
+    const dispatch = vi.spyOn(window, 'dispatchEvent')
+
+    drawer()!.querySelector<HTMLButtonElement>('.cdp-btn.primary')!.click()
+    await nextTick()
+
+    const navigated = dispatch.mock.calls
+      .map(([e]) => e as CustomEvent)
+      .find(e => e.type === 'navigate-to-commit')
+    expect(navigated?.detail).toEqual({ sha: '45b0f9c1a3d2761358e4f0c2b7d9a16e5c3f0d48' })
+    dispatch.mockRestore()
+    wrapper.unmount()
+  })
+
+  it('still copies the full SHA from the drawer', async () => {
+    const { wrapper } = await mountSheet()
+
+    drawer()!.querySelector<HTMLButtonElement>('.cdp-icon-btn')!.click()
+    await nextTick()
+
+    expect(copyTextMock).toHaveBeenCalledWith('45b0f9c1a3d2761358e4f0c2b7d9a16e5c3f0d48', expect.any(Function))
     wrapper.unmount()
   })
 })

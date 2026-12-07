@@ -21,7 +21,7 @@ import { joinPath, isAbsolutePath } from '@/utils/path'
 import { buildDirListUrl } from '@/utils/dirList'
 import { getFileType } from '@/utils/fileType'
 import { filePreviewKind, kindHasRenderedView, type FilePreviewKind } from '@/utils/filePreviewKind'
-import { usePlatformDetect } from '@/composables/usePlatformDetect'
+import { useOverlayForm } from '@/composables/useOverlayForm'
 import type { NavigationSurface } from '@/composables/useNavigationContext'
 import { useSettingsConfig } from '@/composables/useSettingsConfig'
 import type { DirPreviewEntry } from '@/composables/useDirPreview'
@@ -120,7 +120,9 @@ let activePreviewClose: (() => void) | null = null
 export function useCodeLinkPreview(options: UseCodeLinkPreviewOptions = {}) {
   const { containerRef } = options
   const { localConfig } = useSettingsConfig()
-  const { isTouchPrimary } = usePlatformDetect()
+  // The touch/narrow decision is shared with every other anchored overlay (see
+  // useOverlayForm) — it used to be private to this composable.
+  const { isTouchDevice } = useOverlayForm()
 
   const enabled = computed(() => options.enabled
     ? options.enabled.value
@@ -330,16 +332,6 @@ export function useCodeLinkPreview(options: UseCodeLinkPreviewOptions = {}) {
   // Timers & concurrency
   let currentRequestId = 0
   let currentAbortController: AbortController | null = null
-
-  const isTouchDevice = (): boolean => {
-    if (typeof window === 'undefined') return false
-    if (isTouchPrimary.value) return true
-    if (typeof window.innerWidth === 'number' && window.innerWidth < 768) return true
-    if (typeof window.matchMedia !== 'undefined') {
-      if (window.matchMedia('(hover: none), (pointer: coarse)').matches) return true
-    }
-    return false
-  }
 
   // The contiguous run of file lines currently held client-side. Grown chunk by
   // chunk as the user scrolls (see loadMore), so a long file is walked instead

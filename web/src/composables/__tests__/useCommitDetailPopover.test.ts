@@ -1,4 +1,5 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { _resetPlatformForTest, _setPlatformForTest } from '@/composables/usePlatformDetect'
 import {
   clearCommitDetailCache,
   closeCommitDetailPopover,
@@ -53,6 +54,7 @@ function clickAt(el: HTMLElement): MouseEvent {
 let fetchMock: ReturnType<typeof vi.fn>
 
 beforeEach(() => {
+  _resetPlatformForTest()
   document.body.innerHTML = ''
   closeCommitDetailPopover()
   clearCommitDetailCache()
@@ -61,6 +63,10 @@ beforeEach(() => {
     json: async () => detailFor(new URL(url, 'http://x').searchParams.get('sha') as string),
   }))
   vi.stubGlobal('fetch', fetchMock)
+})
+
+afterEach(() => {
+  _resetPlatformForTest()
 })
 
 describe('handleCommitAnnotationClick', () => {
@@ -120,6 +126,39 @@ describe('handleCommitAnnotationClick', () => {
     const span = document.createElement('span')
     expect(handleCommitAnnotationClick(clickAt(span))).toBe(false)
     expect(fetchMock).not.toHaveBeenCalled()
+  })
+})
+
+describe('form (card vs drawer)', () => {
+  it('opens as a floating card on a wide fine-pointer screen', () => {
+    const chip = makeChip('abc1234')
+
+    handleCommitAnnotationClick(clickAt(chip))
+
+    expect(commitDetailState.form).toBe('card')
+  })
+
+  it('opens as a drawer on a touch device', () => {
+    // Same decision the file quick-preview makes — one implementation, so the
+    // two overlays cannot disagree about what a phone is.
+    _setPlatformForTest({ isTouchPrimary: true })
+    const chip = makeChip('abc1234')
+
+    handleCommitAnnotationClick(clickAt(chip))
+
+    expect(commitDetailState.form).toBe('sheet')
+  })
+
+  it('keeps the form it opened with while the window is resized', () => {
+    const chip = makeChip('abc1234')
+    handleCommitAnnotationClick(clickAt(chip))
+    expect(commitDetailState.form).toBe('card')
+
+    // Turning the phone sideways must not turn the card into a drawer under
+    // the user's cursor.
+    Object.defineProperty(window, 'innerWidth', { value: 400, configurable: true })
+
+    expect(commitDetailState.form).toBe('card')
   })
 })
 
