@@ -222,7 +222,14 @@ func diarizeChannel(token, dirPath string, ch service.LiveNoteChannelFile) error
 	if _, err := os.Stat(src); err != nil {
 		return err
 	}
-	wav, cleanup, err := convertToWav(src)
+	// One budget for the whole channel: conversion, precheck and the model pass
+	// all run under it, so nothing here can outlive it — including the ffmpeg
+	// subprocess, which used to be uncancellable because it started before the
+	// deadline did.
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
+	defer cancel()
+
+	wav, cleanup, err := convertToWav(ctx, src)
 	if err != nil {
 		return err
 	}
@@ -241,8 +248,6 @@ func diarizeChannel(token, dirPath string, ch service.LiveNoteChannelFile) error
 		return nil
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
-	defer cancel()
 	res, err := voiceprint.Diarize(ctx, wav, -1, 0.5)
 	if err != nil {
 		return err
@@ -431,7 +436,7 @@ func clusterClip(pcm []byte, bytesPerSecond int, res voiceprint.DiarizeResult, c
 // between recorded chunks with silence so the timestamps still line up with the
 // transcript; without it a channel that was quiet for two minutes would shift
 // every later line earlier.
-func convertToWav(src string) (string, func(), error) {
+func convertToWav(ctx context.Context, src string) (string, func(), error) {
 	if _, err := exec.LookPath("ffmpeg"); err != nil {
 		return "", func() {}, errors.New("ffmpeg is not installed")
 	}
@@ -441,7 +446,7 @@ func convertToWav(src string) (string, func(), error) {
 	}
 	dst := filepath.Join(dir, "channel.wav")
 	//nolint:gosec // exec.Command never goes through a shell; src/dst are server-generated paths
-	cmd := exec.CommandContext(context.Background(), "ffmpeg", "-y", "-loglevel", "error",
+	cmd := exec.CommandContext(ctx, "ffmpeg", "-y", "-loglevel", "error",
 		"-i", src,
 		"-af", "aresample=async=1:first_pts=0",
 		"-ar", "16000", "-ac", "1", "-c:a", "pcm_s16le", dst)
