@@ -856,6 +856,7 @@ export default {
     projectPathNotAllowed: 'That project path is outside the allowed roots',
     switchProjectFailed: 'Switch project failed: {error}',
     switchProjectNetworkError: 'Switch project failed: network error',
+    switchProjectBlockedByMeeting: 'A meeting is in progress — end it before switching projects.',
     recentFiles: 'Recent files',
     tabRecent: 'Recent',
     tabFavorites: 'Favorites',

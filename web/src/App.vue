@@ -885,6 +885,11 @@ import { resetTaskTabState } from './composables/useTaskTab.ts'
 import { clearPlanState } from './composables/usePlanProgress.ts'
 import { clearTeamState } from './composables/useTeamState.ts'
 import { useToast } from './composables/useToast.ts'
+// Only `state` is read from it, but the check has to be synchronous and inline
+// in hotSwitchProject (see the meeting guard there). The composable is already
+// in the initial bundle: dockPluginRuntime eagerly globs every plugin manifest,
+// and plugins/live/plugin.ts imports it.
+import { useLiveShare } from '@/composables/useLiveShare'
 import { buildRenameGenerateOptions } from '@/utils/sessionRename'
 import { useDialog } from './composables/useDialog.ts'
 import { gt } from './composables/useLocale'
@@ -1048,6 +1053,23 @@ const switchingProject = ref(false)
 const navigationByProject = new Map()
 
 async function hotSwitchProject(newProjectPath: string, pendingSessionId?: string | null, pendingTaskNav?: { taskId: string; executionId?: string } | null) {
+  // A live meeting cannot survive a project switch, so the switch is refused
+  // until it ends. Every audio segment the recorder uploads and the transcript
+  // socket are answered for the CURRENT project only — the server resolves
+  // "which project is this?" from the project cookie on each request (see
+  // internal/plugin/live/live_notes.go: liveNotesProject). Once the cookie
+  // points elsewhere every remaining upload answers 404, the recorder retries it
+  // three times and then counts it as lost: a permanent hole in the transcript
+  // AND in the recording, with nothing on screen saying so. Refusing here — the
+  // single funnel every caller goes through — is the only outcome that costs
+  // nothing; ending the meeting is still one click away.
+  //
+  // Deliberately synchronous: the session id below must be captured before the
+  // first await of this function.
+  if (useLiveShare().state.value !== 'idle') {
+    toast.show(t('appHeader.switchProjectBlockedByMeeting'), { icon: 'warning', type: 'error', duration: 4000 })
+    return
+  }
   // Capture the session being left BEFORE any await. Two awaits below
   // (confirmLeave, setProject) can each let the current subtree's in-flight
   // loadHistory resolve a session id — and setProject flips the project cookie

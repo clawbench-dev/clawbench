@@ -160,6 +160,47 @@ describe('project switch suppresses panel writes', () => {
   })
 })
 
+describe('a live meeting blocks the project switch', () => {
+  const body = functionBody(code, 'hotSwitchProject')
+
+  it('refuses the switch while a meeting is running', () => {
+    // The meeting's uploads and transcript socket are answered for the CURRENT
+    // project only (the server reads the project cookie per request). After a
+    // switch, every remaining segment answers 404, is retried three times and is
+    // counted as lost — a permanent hole in the transcript and the recording.
+    const guardAt = body.indexOf("useLiveShare().state.value !== 'idle'")
+    expect(guardAt, 'hotSwitchProject no longer refuses a switch during a meeting').toBeGreaterThan(-1)
+    const nextStepAt = body.indexOf('fileEditor.confirmLeave()')
+    expect(nextStepAt).toBeGreaterThan(guardAt)
+    const guard = body.slice(guardAt, nextStepAt)
+    expect(guard, 'the refusal must actually return').toContain('return')
+    // And it must be a refusal the user can see: a bare return leaves the menu
+    // looking broken, which is indistinguishable from the switch silently failing.
+    expect(guard, 'the refusal is silent').toContain('toast.show(')
+  })
+
+  it('refuses before anything about the switch has been touched', () => {
+    // store.setProject() is what flips the project cookie; past that point the
+    // recording is already broken, so the check cannot be "warn and continue".
+    const guardAt = body.indexOf("useLiveShare().state.value !== 'idle'")
+    expect(guardAt).toBeGreaterThan(-1)
+    expect(guardAt).toBeLessThan(body.indexOf('fileEditor.confirmLeave()'))
+    expect(guardAt).toBeLessThan(body.indexOf('store.setProject('))
+    expect(guardAt).toBeLessThan(body.indexOf('beginPanelSwitch()'))
+  })
+
+  it('says why, in the shared locale keys', () => {
+    // A silent refusal reads as a broken menu. The message is the whole point:
+    // the user has to learn that the meeting is what is holding the switch.
+    expect(body).toContain("t('appHeader.switchProjectBlockedByMeeting')")
+    for (const file of ['zh.ts', 'en.ts']) {
+      const locale = readFileSync(join(__dirname, '..', '..', 'i18n', 'locales', file), 'utf8')
+      expect(locale, `${file} is missing the blocked-switch message`)
+        .toContain('switchProjectBlockedByMeeting:')
+    }
+  })
+})
+
 describe('project switch guards unsaved file edits', () => {
   const body = functionBody(code, 'hotSwitchProject')
 

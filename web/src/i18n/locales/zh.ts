@@ -859,6 +859,7 @@ export default {
     projectPathNotAllowed: '该项目路径不在允许访问的范围内',
     switchProjectFailed: '切换项目失败: {error}',
     switchProjectNetworkError: '切换项目失败: 网络错误',
+    switchProjectBlockedByMeeting: '会议进行中，不能切换项目。请先结束会议。',
     recentFiles: '最近文件',
     tabRecent: '最近',
     tabFavorites: '收藏',
