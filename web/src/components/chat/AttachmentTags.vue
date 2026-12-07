@@ -44,7 +44,9 @@
          Not clickable: there is no file behind it to open. -->
     <span v-for="(item, idx) in itemEntries" :key="'item-' + idx"
       class="chat-file-attachment attachment-ref attachment-item"
-      :title="itemTitle(item)">
+      :class="{ 'attachment-item-linked': isItemLinkable(item) }"
+      :title="itemTitle(item)"
+      @click="onItemCardClick(item)">
       <img v-if="item.images?.length"
         class="attachment-thumb-img attachment-item-thumb"
         :src="thumbUrl(item.images[0])" loading="lazy"
@@ -225,6 +227,30 @@ const fileEntries = computed(() => (props.files ?? []).filter(f => !isUrlEntry(f
 /** Tooltip for an item card: the item's full text, falling back to its title. */
 function itemTitle(item: FileEntry): string {
   return item.text || item.title || ''
+}
+
+/**
+ * Whether clicking this item card opens anything.
+ *
+ * Only items that name their source app are links. The id is stamped by the
+ * platform, so an item staged before that field existed (or one the platform
+ * could not attribute) renders as plain content instead of a link that would
+ * do nothing — a card that looks clickable and is not reads as broken.
+ */
+function isItemLinkable(item: FileEntry): boolean {
+  return !notClickable.value && !!item.appId
+}
+
+/**
+ * Open the app the item came from.
+ *
+ * Emits the same `file-click` the other cards use, so the composer keeps ONE
+ * click path; the parent branches on kind. An item is not a file — there is
+ * nothing on disk to open — so this is the only meaningful action for it.
+ */
+function onItemCardClick(item: FileEntry): void {
+  if (!isItemLinkable(item)) return
+  emit('file-click', item)
 }
 
 /** Composite key so distinct line-range references of one file stay separate. */
@@ -440,12 +466,25 @@ watch(() => props.files, (files) => {
   max-width: calc(220 * var(--dp));
 }
 
-.attachment-item-thumb {
+/* Two classes on purpose: `.attachment-thumb-img` (below, shared with the
+   square image tiles) is `width/height: 100%` and comes LATER in this sheet, so
+   a single-class selector here would lose the tie and the picture would fill the
+   whole card. Higher specificity wins regardless of order. */
+.attachment-thumb-img.attachment-item-thumb {
   width: calc(30 * var(--dp));
   height: calc(30 * var(--dp));
   border-radius: var(--radius-sm);
   object-fit: cover;
   flex-shrink: 0;
+}
+
+.attachment-item-linked {
+  cursor: pointer;
+}
+@media (hover: hover) {
+  .attachment-item-linked:hover {
+    background: color-mix(in srgb, var(--accent-color, #0066cc) 18%, transparent);
+  }
 }
 
 .attachment-item-icon {

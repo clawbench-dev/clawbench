@@ -71,6 +71,14 @@ export interface FileEntry {
    * — dropping the rest here would lose content the user thinks they attached.
    */
   images?: string[]
+  /**
+   * Item-only: the hosted app this item came from. Clicking the card opens it.
+   *
+   * Stamped by the platform, never by the page: an app must not be able to make
+   * its card open a different app. Persisted with the message so a card from a
+   * reloaded conversation still opens the right app.
+   */
+  appId?: string
 }
 
 /** Whether an entry is a structured item dragged out of a hosted app. */
@@ -142,6 +150,7 @@ export function normalizeFileEntry(f: string | FileEntry): FileEntry {
     ...(f.title ? { title: f.title } : {}),
     ...(f.subtitle ? { subtitle: f.subtitle } : {}),
     ...(f.images?.length ? { images: [...f.images] } : {}),
+    ...(f.appId ? { appId: f.appId } : {}),
   }
 }
 
@@ -180,7 +189,11 @@ export function fileEntryKey(f: FileEntry): string {
   if (isQuoteEntry(f)) return `quote|${f.id ?? ''}|${f.path}|${f.startLine ?? 0}|${f.endLine ?? 0}|${f.text ?? ''}`
   // Items have no path: two different todos may share a title, so identity is
   // the whole payload. Mirrors model.FileEntryIdentity (internal/model/chat.go).
-  if (isItemEntry(f)) return `item|${f.title ?? ''}|${f.subtitle ?? ''}|${f.text ?? ''}|${(f.images ?? []).join(',')}`
+  if (isItemEntry(f)) {
+    // The source app is part of the identity: two apps may stage an item with
+    // the same title, and clicking them must not both open the same app.
+    return `item|${f.appId ?? ''}|${f.title ?? ''}|${f.subtitle ?? ''}|${f.text ?? ''}|${(f.images ?? []).join(',')}`
+  }
   return `${f.path}|${f.startLine ?? 0}|${f.endLine ?? 0}`
 }
 

@@ -30,7 +30,9 @@
          not on disk, so the card is a record of what was sent, not a link. -->
     <span v-for="(item, idx) in itemFiles" :key="'item-' + idx"
       class="chat-file-attachment attachment-ref attachment-item"
-      :title="item.text || item.title || ''">
+      :class="{ 'attachment-item-linked': !!item.appId }"
+      :title="item.text || item.title || ''"
+      @click="onItemClick(item)">
       <img v-if="item.images?.length"
         class="attachment-thumb-img attachment-item-thumb"
         :src="thumbUrl(item.images[0])" loading="lazy"
@@ -83,7 +85,10 @@ const { t } = useI18n()
 const props = defineProps({
   files: { type: Array, required: true },
 })
-defineEmits(['file-tag-click'])
+// Bound to a name because the item card's click handler emits from SCRIPT, not
+// from the template. It used to be a bare call, so `emit` was undefined inside
+// `onItemClick` and clicking a sent item card threw instead of opening the app.
+const emit = defineEmits(['file-tag-click'])
 
 // URL entries must not go through the file-card branch: their path is a label,
 // not a filesystem path, so a thumbnail/preview click would be meaningless.
@@ -93,6 +98,18 @@ const quoteFiles = computed(() => (props.files ?? []).filter(f => isQuoteEntry(n
 // Items have no path, so the file-card branch below would render an empty pill
 // and a click would try to open "".
 const itemFiles = computed(() => (props.files ?? []).map(f => normalizeFileEntry(f)).filter(f => isItemEntry(f)))
+
+/**
+ * Clicking a sent item card reopens the app it came from.
+ *
+ * Routed through the same `file-tag-click` the other cards emit so the parent
+ * keeps one handler; the parent branches on kind. No appId (an item persisted
+ * before that field existed) means no link — the card stays plain content.
+ */
+function onItemClick(item) {
+  if (!item || !item.appId) return
+  emit('file-tag-click', item)
+}
 const fileFiles = computed(() => (props.files ?? []).filter(f => {
   const e = normalizeFileEntry(f)
   return !isUrlEntry(e) && !isQuoteEntry(e) && !isItemEntry(e)
@@ -173,12 +190,25 @@ watch(() => props.files.length, (len) => {
   max-width: calc(220 * var(--dp));
 }
 
-.attachment-item-thumb {
+/* Two classes on purpose: `.attachment-thumb-img` (below, shared with the
+   square image tiles) is `width/height: 100%` and comes LATER in this sheet, so
+   a single-class selector here would lose the tie and the picture would fill the
+   whole card. Higher specificity wins regardless of order. */
+.attachment-thumb-img.attachment-item-thumb {
   width: calc(30 * var(--dp));
   height: calc(30 * var(--dp));
   border-radius: var(--radius-sm);
   object-fit: cover;
   flex-shrink: 0;
+}
+
+.attachment-item-linked {
+  cursor: pointer;
+}
+@media (hover: hover) {
+  .attachment-item-linked:hover {
+    background: color-mix(in srgb, var(--accent-color, #0066cc) 18%, transparent);
+  }
 }
 
 .attachment-item-icon {

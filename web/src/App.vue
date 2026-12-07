@@ -967,7 +967,7 @@ import { forgeTargetItemKey } from './composables/useForge.ts'
 import { useFileUpload } from './composables/useFileUpload.ts'
 import { injectChatInput } from './utils/chatInputInjection'
 import { readAttachDragData, hasAttachDragData, attachDragTargets } from './utils/attachDrag'
-import { readItemDragData, hasItemDragData } from './utils/itemDrag'
+import { readItemDragData, hasItemDragData, hasPendingItemDrag, takePendingItemDrag, clearPendingItemDrag } from './utils/itemDrag'
 import { readQuoteDragData, hasQuoteDragData, type QuoteDragPayload } from './utils/quoteDrag'
 // Side-effect import: registers the hydrators that fill in a dragged quote's
 // content (a meeting token / a mail id carries no text). Must load before any
@@ -1484,11 +1484,62 @@ function onHostAppDragDrop(ev: Event): void {
   if (detail.quote) void stageDraggedQuote(detail.quote as unknown as QuoteData)
 }
 
+/**
+ * 应用页用指针驱动的一次拖拽（见 HostAppFrame 的说明：沙箱 iframe 里的 HTML5
+ * 拖拽投递不到父页面，所以坐标是应用报上来的）。
+ *
+ * 这里只做落点判定："指针在这个位置时，它是不是落在聊天区上"。哪个元素算聊天区
+ * 是界面的知识，应用容器不该知道。
+ */
+const ITEM_POINTER_DRAG_EVENT = 'clawbench-item-pointer-drag'
+
+/** 该页面坐标是否落在聊天列上。 */
+function isOverChatColumn(x: number, y: number): boolean {
+  if (typeof document === 'undefined') return false
+  const el = document.elementFromPoint(x, y)
+  return !!(el && el.closest('.chat-col'))
+}
+
+function onHostAppItemPointerDrag(ev: Event): void {
+  const detail = (ev as CustomEvent<{
+    phase: 'move' | 'end' | 'cancel'
+    x?: number
+    y?: number
+    item?: FileEntry | null
+  }>).detail
+  if (!detail) return
+  const { x, y } = detail
+  if (detail.phase === 'move') {
+    if (typeof x !== 'number' || typeof y !== 'number') return
+    if (isOverChatColumn(x, y)) {
+      chatDropKind.value = 'attach'
+      chatDropActive.value = true
+      markChatDropHover(ITEM_POINTER_GRACE_MS)
+    } else if (chatDropActive.value) {
+      resetChatDrop()
+    }
+    return
+  }
+
+  // end / cancel：提示一律收掉，然后（仅 end）看落在哪儿。
+  resetChatDrop()
+  if (detail.phase !== 'end' || !detail.item) return
+  if (typeof x !== 'number' || typeof y !== 'number') return
+  if (!isOverChatColumn(x, y)) return
+  if (addItemAttachment(detail.item)) {
+    toast.show(t('chat.attach.addedToChat'), { icon: 'attach', type: 'success', duration: 1500 })
+  } else {
+    toast.show(t('chat.attach.alreadyAttached'), { icon: 'attach', type: 'info', duration: 1500 })
+  }
+}
+
 onMounted(() => {
   window.addEventListener('clawbench-host-app-drop', onHostAppDragDrop)
+  window.addEventListener(ITEM_POINTER_DRAG_EVENT, onHostAppItemPointerDrag)
 })
 onUnmounted(() => {
   window.removeEventListener('clawbench-host-app-drop', onHostAppDragDrop)
+  window.removeEventListener(ITEM_POINTER_DRAG_EVENT, onHostAppItemPointerDrag)
 })
 
 function applyPanelTab(tab: string) {
@@ -4406,6 +4457,11 @@ const chatDropKind = ref('attach')
  * timer only hides after a grace period longer than the normal inter-event gap.
  */
 const DROP_HOVER_GRACE_MS = 260
+
+// 指针拖拽用更长的宽限：它每来一次移动都是一次心跳，而用户把指针停在聊天区
+// 上方"瞄准"时本来就不会动。用 260ms 会让提示在他们眼前闪掉一下（看着像"这里
+// 接不了"）。拖拽结束有明确事件，这个超时只是应用中途死掉的兜底。
+const ITEM_POINTER_GRACE_MS = 1500
 let chatDropHoverTimer: ReturnType<typeof setTimeout> | null = null
 
 /** Hide the chat drop overlay. Every path that ends a drag funnels through here. */
@@ -4418,12 +4474,12 @@ function resetChatDrop() {
 }
 
 /** Mark the pointer as currently over the column; arms the staleness timer. */
-function markChatDropHover() {
+function markChatDropHover(graceMs: number = DROP_HOVER_GRACE_MS) {
   if (chatDropHoverTimer) clearTimeout(chatDropHoverTimer)
   chatDropHoverTimer = setTimeout(() => {
     chatDropHoverTimer = null
     chatDropActive.value = false
-  }, DROP_HOVER_GRACE_MS)
+  }, graceMs)
 }
 
 /**
@@ -4442,11 +4498,16 @@ function markChatDropHover() {
  */
 function onGlobalDragEnd() {
   resetChatDrop()
+  // 这一次拖拽没落到任何落点上（取消了、或者落在别处）：把应用交过来的条目
+  // 载荷丢掉。不清的话它会留在那里，最多十秒内被下一次落点误用。
+  clearPendingItemDrag()
 }
 
 function onChatColDragEnter(e: DragEvent) {
   const internal = hasAttachDragData(e.dataTransfer)
-  const item = hasItemDragData(e.dataTransfer)
+  // 条目：dataTransfer 里认不出来时，还有应用通过 postMessage 交过来的那一份
+  // （沙箱 iframe 跨源，自定义 MIME 可能读不到，见 utils/itemDrag.ts）。
+  const item = hasItemDragData(e.dataTransfer) || hasPendingItemDrag()
   const quote = hasQuoteDragData(e.dataTransfer)
   const osFiles = isOSFileDrop(e)
   if (internal && !isWideScreen.value) return
@@ -4475,7 +4536,7 @@ function onChatColDragOver(e: DragEvent) {
   // in the drop handler is how the two drift apart. This handler only has to
   // accept what a source was willing to start.
   const internal = hasAttachDragData(e.dataTransfer)
-  const item = hasItemDragData(e.dataTransfer)
+  const item = hasItemDragData(e.dataTransfer) || hasPendingItemDrag()
   const quote = hasQuoteDragData(e.dataTransfer)
   const osFiles = isOSFileDrop(e)
   if (internal && !isWideScreen.value) return
@@ -4507,7 +4568,7 @@ function onChatColDrop(e: DragEvent) {
   // An item dragged out of a hosted app → one attachment that carries its title,
   // its text AND its pictures. Checked before the attach branch because an item
   // has no path: parsed as an attachment it would contribute an empty path.
-  const item = readItemDragData(e.dataTransfer)
+  const item = readItemDragData(e.dataTransfer) ?? takePendingItemDrag()
   if (item) {
     e.preventDefault()
     if (addItemAttachment(item)) {

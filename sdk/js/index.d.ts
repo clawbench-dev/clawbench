@@ -120,12 +120,17 @@ export interface ClawbenchClient {
     filename?: string,
   ): Promise<T>
   /**
-   * 把一条内容做成"能拖到聊天区"的拖拽：在页面自己的 `dragstart` 里调用。
+   * 把一条内容写成拖拽载荷：在页面自己的 `dragstart` 里调用。
    *
-   * 不需要清单声明能力；图片路径在发送时由服务端再校验一次。
+   * ⚠️ 沙箱页面里**不生效**：页面在不带 `allow-same-origin` 的 iframe 里，对主界面
+   * 来说是跨源文档，浏览器不会把拖拽事件投递给父页面。要真正实现"从应用里拖一条
+   * 到聊天区"，用指针事件驱动并把坐标 postMessage 给父页面，见内置 `todo-app`。
+   *
    * 返回是否写成功（合成事件里可能没有 `dataTransfer`）。
    */
   dragItem(event: DragEvent, item: ClawbenchDragItem): boolean
+  /** 告诉平台这次拖拽结束了（在页面自己的 `dragend` 里调用，可选）。 */
+  dragItemEnd(): void
   /** 把文字和/或图片放进聊天输入框（只放进去，不发送）。 */
   injectChat(text: string, files?: Array<string | { path: string }>): void
 }
@@ -160,6 +165,7 @@ export declare function requestStream(
 ): Promise<ClawbenchStreamResult>
 export declare function request<T = unknown>(method: string, path: string, body?: unknown): Promise<T>
 export declare function dragItem(event: DragEvent, item: ClawbenchDragItem): boolean
+export declare function dragItemEnd(): void
 export declare function injectChat(text: string, files?: Array<string | { path: string }>): void
 export declare function upload<T = { path: string; name: string; size: number; deduped: boolean }>(
   file: Blob,
@@ -178,6 +184,7 @@ declare const _default: {
   requestStream: typeof requestStream
   request: typeof request
   dragItem: typeof dragItem
+  dragItemEnd: typeof dragItemEnd
   injectChat: typeof injectChat
   upload: typeof upload
 }

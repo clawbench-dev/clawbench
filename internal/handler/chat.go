@@ -1637,7 +1637,27 @@ func validatedItemEntry(w http.ResponseWriter, r *http.Request, basePath string,
 		Subtitle: subtitle,
 		Text:     text,
 		Images:   images,
+		AppID:    validatedItemAppID(fEntry.AppID),
 	}, true
+}
+
+// validatedItemAppID normalizes the "which app is this from" field.
+//
+// Not checked against the installed apps: the id only ever names a left-panel
+// tab on the CLIENT, and a stale one (app uninstalled since) simply opens
+// nothing. What it must not carry is control characters or an unbounded string
+// — it is persisted and rendered.
+func validatedItemAppID(raw string) string {
+	id := strings.TrimSpace(raw)
+	if len(id) > 64 {
+		id = id[:64]
+	}
+	for _, r := range id {
+		if r < 0x20 || r == 0x7f {
+			return ""
+		}
+	}
+	return id
 }
 
 // validatedItemImages checks an item's pictures and resolves them to absolute

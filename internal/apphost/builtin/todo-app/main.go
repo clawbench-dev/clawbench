@@ -12,10 +12,12 @@ package main
 
 import (
 	"crypto/sha256"
+	"crypto/tls"
 	"embed"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -323,12 +325,19 @@ func handleGetImage(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusNotFound, fmt.Errorf("todo has no image"))
 		return
 	}
-	ws := strings.TrimSpace(os.Getenv("APP_WORKSPACE"))
-	if ws == "" {
-		writeErr(w, http.StatusInternalServerError, fmt.Errorf("APP_WORKSPACE is not set"))
+	// 图在**项目**的 .clawbench/uploads/ 下，不在应用自己的 workspace 里：
+	// 它是页面用 clawbench.upload() 传到平台、由平台按内容哈希落盘到项目中的。
+	// 拿 APP_WORKSPACE 当根去找会永远 404（缩略图空白，且没有任何报错）。
+	root := strings.TrimSpace(r.Header.Get(headerProject))
+	if root == "" {
+		// 没有项目上下文时退回应用自己的目录：早期数据就在那里。
+		root = strings.TrimSpace(os.Getenv("APP_WORKSPACE"))
+	}
+	if root == "" {
+		writeErr(w, http.StatusInternalServerError, fmt.Errorf("no project context and APP_WORKSPACE is not set"))
 		return
 	}
-	data, err := os.ReadFile(filepath.Join(ws, filepath.FromSlash(todo.Image)))
+	data, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(todo.Image)))
 	if err != nil {
 		writeErr(w, http.StatusNotFound, fmt.Errorf("image file is gone"))
 		return
@@ -472,7 +481,10 @@ func handleSummary(w http.ResponseWriter, r *http.Request) {
 	text := "现在没有未完成的待办。"
 	if len(titles) > 0 {
 		prompt := "请用中文简洁总结下面的待办，并指出今天最该先做的三件事：\n" + strings.Join(prefixEach(titles, "- "), "\n")
-		raw, err := callPlatform(r, "/api/apps/_ask", map[string]string{"prompt": prompt})
+		// 平台按 {"payload": ...} 解包，少这一层就是 400（MissingPrompt）。
+		raw, err := callPlatform(r, "/api/apps/_ask", map[string]any{
+			keyPayload: map[string]string{"prompt": prompt},
+		})
 		if err != nil {
 			writeErr(w, http.StatusBadGateway, err)
 			return
@@ -597,7 +609,16 @@ func handleShare(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadGateway, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"url": out.URL, keyPath: rel})
+	// 平台给的是相对路径（`/share/<token>`）。页面上写着"复制到浏览器打开"，
+	// 一个裸路径谁也打不开，所以在这里补上平台地址（就是用户此刻正在访问的那个
+	// host+scheme，转发时由平台写进请求头）。
+	shareURL := strings.TrimSpace(out.URL)
+	if strings.HasPrefix(shareURL, "/") {
+		if base, err := platformBase(r); err == nil {
+			shareURL = base + shareURL
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"url": shareURL, keyPath: rel})
 }
 
 // handleRemind 演示 task.write：注册一个每天 9 点跑脚本的提醒任务。
@@ -811,6 +832,24 @@ func isLocalHost(host string) bool {
 	return false
 }
 
+// platformCertError reports whether err is the TLS layer refusing the platform's
+// certificate (unknown authority, or a name that does not match).
+//
+// Only that class of error earns the retry below. A timeout, a refused
+// connection or a 4xx must surface as itself — retrying those with a relaxed
+// client would hide the real cause behind a second, identical failure.
+func platformCertError(err error) bool {
+	if err == nil {
+		return false
+	}
+	var verifyErr *tls.CertificateVerificationError
+	if errors.As(err, &verifyErr) {
+		return true
+	}
+	msg := err.Error()
+	return strings.Contains(msg, "x509:") || strings.Contains(msg, "certificate")
+}
+
 func callPlatform(r *http.Request, path string, body any) ([]byte, error) {
 	base, err := platformBase(r)
 	if err != nil {
@@ -824,29 +863,54 @@ func callPlatform(r *http.Request, path string, body any) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	req, err := http.NewRequestWithContext(r.Context(), http.MethodPost, base+path, strings.NewReader(string(raw)))
-	if err != nil {
-		return nil, err
+
+	// 先按正常校验发一次。校验失败时再放宽一次，原因见下面的注释。
+	send := func(insecure bool) ([]byte, error) {
+		req, reqErr := http.NewRequestWithContext(r.Context(), http.MethodPost, base+path, strings.NewReader(string(raw)))
+		if reqErr != nil {
+			return nil, reqErr
+		}
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set(headerToken, token)
+		if project := strings.TrimSpace(r.Header.Get(headerProject)); project != "" {
+			req.Header.Set(headerProject, project)
+		}
+		client := &http.Client{Timeout: 15 * time.Second}
+		if insecure {
+			client.Transport = &http.Transport{
+				// 只用于这次回放：地址已被 platformBase 限定在本机，令牌又是
+				// 这个应用专属的，所以传输层加密在这里挡不住任何真实的攻击者。
+				TLSClientConfig: &tls.Config{InsecureSkipVerify: true}, //nolint:gosec // 见上：本机回环 + 应用专属令牌
+			}
+		}
+		resp, respErr := client.Do(req)
+		if respErr != nil {
+			return nil, respErr
+		}
+		defer func() { _ = resp.Body.Close() }()
+		data, readErr := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+		if readErr != nil {
+			return nil, readErr
+		}
+		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+			return nil, fmt.Errorf("platform returned %d: %s", resp.StatusCode, strings.TrimSpace(string(data)))
+		}
+		return data, nil
 	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set(headerToken, token)
-	if project := strings.TrimSpace(r.Header.Get(headerProject)); project != "" {
-		req.Header.Set(headerProject, project)
+
+	data, err := send(false)
+	if err == nil || !platformCertError(err) {
+		return data, err
 	}
-	client := &http.Client{Timeout: 15 * time.Second}
-	resp, err := client.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = resp.Body.Close() }()
-	data, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	if err != nil {
-		return nil, err
-	}
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, fmt.Errorf("platform returned %d: %s", resp.StatusCode, strings.TrimSpace(string(data)))
-	}
-	return data, nil
+	// 证书校验没过。最常见的一种：平台开着 HTTPS，证书签给一个域名，而用户是
+	// 通过 `https://127.0.0.1:20000` 这种 IP 端口转发的地址在用界面 —— 平台把
+	// 这个地址原样告诉应用，应用于是去连一个证书里没有的名字。
+	//
+	// 这里放宽校验是本机回调里唯一可行的走法：地址已被 platformBase 限定为本机，
+	// 请求带着本应用专属的令牌，而证书校验在这个场景里挡不住任何人（真有本机
+	// 中间人能劫持回环连接，证书早就不是第一道防线了）。域名访问时第一次就能
+	// 通过，根本不会走到这一步。
+	return send(true)
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {

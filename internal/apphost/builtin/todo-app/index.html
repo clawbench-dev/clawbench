@@ -5,161 +5,669 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>待办 · Todo</title>
 <style>
+  /* 配色与度量都收敛在这里：页面跑在平台左栏里，宽度常常只有 380-480，
+     所以字号/间距按"窄面板"设计，宽度够时才往上加留白。 */
   :root {
     color-scheme: light;
-    --bg: #f6f7f9;
+    --bg: #f7f8fa;
     --surface: #ffffff;
-    --surface-2: #f2f4f7;
-    --text: #1f2328;
-    --muted: #6b7280;
-    --border: #e3e6ea;
+    --surface-2: #f4f5f7;
+    --surface-3: #eceef1;
+    --text: #16191d;
+    --text-2: #545c68;
+    --muted: #8b929c;
+    --border: #e6e8ec;
+    --border-strong: #d9dce2;
     --accent: #2563eb;
-    --accent-soft: #eff4ff;
-    --ok: #16a34a;
-    --danger: #dc2626;
-    --shadow: 0 1px 2px rgba(16, 24, 40, .04), 0 10px 28px rgba(16, 24, 40, .06);
+    --accent-hover: #1d4ed8;
+    --accent-weak: #eef3ff;
+    --ok: #0f9d63;
+    --ok-weak: #e8f7f0;
+    --danger: #d92d20;
+    --danger-weak: #fef3f2;
+    --ring: 0 0 0 3px rgba(37, 99, 235, .16);
+    --shadow-sm: 0 1px 2px rgba(16, 24, 40, .05);
+    --shadow-md: 0 1px 2px rgba(16, 24, 40, .04), 0 12px 24px -10px rgba(16, 24, 40, .14);
+    --radius-sm: 8px;
+    --radius-md: 12px;
+    --radius-lg: 16px;
   }
   html[data-theme="dark"] {
     color-scheme: dark;
-    --bg: #0f1216;
-    --surface: #171b21;
-    --surface-2: #1e242c;
-    --text: #e6e9ee;
-    --muted: #9aa4b2;
-    --border: #2a323c;
-    --accent: #7aa2ff;
-    --accent-soft: #1b2740;
-    --ok: #4ade80;
-    --danger: #ff8a8a;
-    --shadow: 0 1px 2px rgba(0,0,0,.35), 0 12px 32px rgba(0,0,0,.3);
+    --bg: #0e1116;
+    --surface: #161a20;
+    --surface-2: #1b2027;
+    --surface-3: #232932;
+    --text: #e8ebf0;
+    --text-2: #a6aeba;
+    --muted: #7d8693;
+    --border: #262c36;
+    --border-strong: #333b47;
+    --accent: #6f9bff;
+    --accent-hover: #8bb0ff;
+    --accent-weak: #18233a;
+    --ok: #3ecf8e;
+    --ok-weak: #12281f;
+    --danger: #ff8080;
+    --danger-weak: #2a1616;
+    --ring: 0 0 0 3px rgba(111, 155, 255, .2);
+    --shadow-sm: 0 1px 2px rgba(0, 0, 0, .4);
+    --shadow-md: 0 1px 2px rgba(0, 0, 0, .35), 0 14px 28px -12px rgba(0, 0, 0, .6);
   }
+
   * { box-sizing: border-box; }
+  html, body { height: 100%; }
   body {
-    margin: 0; padding: 24px 18px 40px;
-    background: var(--bg); color: var(--text);
-    font: 14px/1.55 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font: 14px/1.55 ui-sans-serif, system-ui, -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    -webkit-font-smoothing: antialiased;
   }
-  .app { max-width: 760px; margin: 0 auto; display: flex; flex-direction: column; gap: 14px; }
-  header { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
-  h1 { margin: 0; font-size: 20px; letter-spacing: -.3px; }
-  .sub { margin: 3px 0 0; color: var(--muted); font-size: 12.5px; }
-  .status { color: var(--muted); font-size: 12px; display: flex; align-items: center; gap: 6px; }
-  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--ok); }
-  .dot.busy { background: var(--accent); }
-  .dot.error { background: var(--danger); }
-  .panel { background: var(--surface); border: 1px solid var(--border); border-radius: 14px; box-shadow: var(--shadow); padding: 14px; }
-  form { display: flex; gap: 8px; }
-  input[type="text"] {
-    flex: 1; min-width: 0; font: inherit; color: inherit;
-    background: var(--surface-2); border: 1px solid var(--border); border-radius: 9px;
-    padding: 9px 11px; outline: none;
+  button, input { font: inherit; color: inherit; }
+  button { cursor: pointer; }
+  :focus-visible { outline: none; box-shadow: var(--ring); }
+
+  .app {
+    max-width: 780px;
+    margin: 0 auto;
+    padding: 22px 18px 44px;
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
   }
-  input[type="text"]:focus { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in oklab, var(--accent) 18%, transparent); }
-  button {
-    font: inherit; font-size: 12.5px; padding: 7px 12px; border-radius: 8px;
-    border: 1px solid var(--border); background: var(--surface); color: var(--text); cursor: pointer;
+
+  /* ── 顶部：品牌 + 同步状态 ─────────────────────────────────────── */
+  .topbar { display: flex; align-items: center; gap: 12px; }
+  .mark {
+    width: 38px; height: 38px; flex: none;
+    border-radius: 11px;
+    display: grid; place-items: center;
+    color: #fff;
+    background: linear-gradient(160deg, var(--accent), color-mix(in oklab, var(--accent) 62%, #7c3aed));
+    box-shadow: 0 4px 10px -4px color-mix(in oklab, var(--accent) 70%, transparent);
   }
-  button:hover:not(:disabled) { background: var(--surface-2); }
-  button:disabled { opacity: .5; cursor: default; }
-  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
-  button.ghost { background: transparent; }
-  button.danger { color: var(--danger); }
-  .list { list-style: none; margin: 12px 0 0; padding: 0; display: flex; flex-direction: column; gap: 7px; }
-  .item { display: flex; align-items: center; gap: 10px; padding: 10px 11px; background: var(--surface-2); border: 1px solid var(--border); border-radius: 10px; cursor: grab; }
-  .item:active { cursor: grabbing; }
-  .item.dragging { opacity: .45; }
-  .thumb { width: 34px; height: 34px; border-radius: 8px; object-fit: cover; flex: none; border: 1px solid var(--border); background: var(--surface); }
-  .thumb.empty { display: flex; align-items: center; justify-content: center; color: var(--muted); font-size: 10px; border-style: dashed; }
-  .item-btns { display: flex; gap: 6px; flex: none; }
-  .item-btns button { padding: 4px 8px; font-size: 11.5px; }
-  .drag-hint { color: var(--muted); font-size: 11.5px; margin: 8px 0 0; }
-  .item.done .title { color: var(--muted); text-decoration: line-through; }
-  .check { width: 18px; height: 18px; border-radius: 50%; border: 1.5px solid var(--border); background: var(--surface); flex: none; cursor: pointer; }
-  .item.done .check { background: var(--ok); border-color: var(--ok); }
-  .title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .meta { color: var(--muted); font-size: 11.5px; flex: none; }
-  .empty { padding: 22px 10px; text-align: center; color: var(--muted); font-size: 13px; }
-  .tools { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
-  .hint { min-height: 18px; margin-top: 8px; color: var(--muted); font-size: 11.5px; }
-  .hint.error { color: var(--danger); }
-  .cap-out {
-    margin-top: 10px; padding: 11px 12px; min-height: 44px; max-height: 220px; overflow: auto;
-    background: var(--surface-2); border: 1px solid var(--border); border-radius: 9px;
-    white-space: pre-wrap; font-size: 13px;
+  .brand { min-width: 0; flex: 1; }
+  .brand h1 {
+    margin: 0;
+    font-size: 17px; font-weight: 650; letter-spacing: -.02em;
   }
-  .cap-out.error { color: var(--danger); }
-  .cap-out a { color: var(--accent); }
-  .foot { color: var(--muted); font-size: 11.5px; padding: 0 4px; }
+  .brand p {
+    margin: 2px 0 0;
+    font-size: 12px; color: var(--muted);
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  .topbar-actions { display: flex; align-items: center; gap: 8px; flex: none; }
+
+  .status {
+    display: inline-flex; align-items: center; gap: 6px;
+    height: 26px; padding: 0 9px;
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    background: var(--surface);
+    color: var(--text-2);
+    font-size: 11.5px;
+    white-space: nowrap;
+  }
+  .status .dot {
+    width: 6px; height: 6px; border-radius: 50%;
+    background: var(--ok);
+    box-shadow: 0 0 0 3px color-mix(in oklab, var(--ok) 18%, transparent);
+  }
+  .status.is-busy .dot { background: var(--accent); box-shadow: 0 0 0 3px color-mix(in oklab, var(--accent) 18%, transparent); }
+  .status.is-error .dot { background: var(--danger); box-shadow: 0 0 0 3px color-mix(in oklab, var(--danger) 18%, transparent); }
+  .status.is-error { color: var(--danger); }
+
+  .icon-btn {
+    width: 30px; height: 30px; flex: none;
+    display: grid; place-items: center;
+    border: 1px solid var(--border);
+    border-radius: 9px;
+    background: var(--surface);
+    color: var(--text-2);
+    transition: background .12s, color .12s, border-color .12s;
+  }
+  .icon-btn:hover { background: var(--surface-2); color: var(--text); border-color: var(--border-strong); }
+  .icon-btn.is-spinning svg { animation: spin .9s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  @media (prefers-reduced-motion: reduce) {
+    .icon-btn.is-spinning svg { animation: none; }
+  }
+
+  /* ── 新建 ─────────────────────────────────────────────────────── */
+  .composer { display: flex; flex-direction: column; gap: 7px; }
+  .composer-form {
+    display: flex; align-items: center; gap: 8px;
+    padding: 6px 6px 6px 14px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    box-shadow: var(--shadow-sm);
+    transition: border-color .12s, box-shadow .12s;
+  }
+  .composer-form:focus-within {
+    border-color: color-mix(in oklab, var(--accent) 55%, var(--border));
+    box-shadow: var(--shadow-sm), var(--ring);
+  }
+  .composer-form input {
+    flex: 1; min-width: 0;
+    border: none; outline: none; background: transparent;
+    padding: 7px 0;
+    font-size: 14px;
+  }
+  .composer-form input::placeholder { color: var(--muted); }
+  .composer-hint {
+    margin: 0 2px;
+    font-size: 11.5px; color: var(--muted);
+  }
+
+  /* ── 按钮 ─────────────────────────────────────────────────────── */
+  .btn {
+    display: inline-flex; align-items: center; gap: 6px;
+    height: 34px; padding: 0 13px;
+    border: 1px solid var(--border);
+    border-radius: 9px;
+    background: var(--surface);
+    color: var(--text);
+    font-size: 12.5px; font-weight: 500;
+    white-space: nowrap;
+    transition: background .12s, border-color .12s, color .12s, opacity .12s;
+  }
+  .btn:hover:not(:disabled) { background: var(--surface-2); border-color: var(--border-strong); }
+  .btn:disabled { opacity: .55; cursor: default; }
+  .btn-primary {
+    background: var(--accent); border-color: transparent; color: #fff;
+    box-shadow: 0 1px 2px color-mix(in oklab, var(--accent) 45%, transparent);
+  }
+  .btn-primary:hover:not(:disabled) { background: var(--accent-hover); border-color: transparent; }
+  .btn-sm { height: 28px; padding: 0 10px; font-size: 12px; border-radius: var(--radius-sm); }
+
+  /* ── 主体面板 ─────────────────────────────────────────────────── */
+  .board {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
+    box-shadow: var(--shadow-md);
+    overflow: hidden;
+  }
+  .board-head {
+    display: flex; align-items: center; gap: 10px;
+    padding: 10px 12px 0;
+    border-bottom: 1px solid var(--border);
+  }
+  .tabs { display: flex; gap: 2px; flex: 1; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+  .tabs::-webkit-scrollbar { display: none; }
+  .tab {
+    display: inline-flex; align-items: center; gap: 6px;
+    padding: 7px 10px 9px;
+    border: none; background: transparent;
+    color: var(--muted);
+    font-size: 12.5px; font-weight: 500;
+    border-bottom: 2px solid transparent;
+    margin-bottom: -1px;
+    white-space: nowrap;
+    transition: color .12s, border-color .12s;
+  }
+  .tab:hover { color: var(--text-2); }
+  .tab.is-active { color: var(--accent); border-bottom-color: var(--accent); }
+  .tab-count {
+    min-width: 18px; padding: 0 5px;
+    border-radius: 999px;
+    background: var(--surface-3);
+    color: var(--text-2);
+    font-size: 10.5px; line-height: 16px; text-align: center;
+    font-variant-numeric: tabular-nums;
+  }
+  .tab.is-active .tab-count { background: var(--accent-weak); color: var(--accent); }
+
+  .progress { height: 2px; background: var(--surface-3); }
+  .progress > span {
+    display: block; height: 100%; width: 0;
+    background: var(--ok);
+    transition: width .25s ease;
+  }
+
+  .list { list-style: none; margin: 0; padding: 0; }
+  .row {
+    position: relative;
+    display: flex; align-items: center; gap: 10px;
+    padding: 11px 12px;
+    border-bottom: 1px solid var(--border);
+    background: var(--surface);
+    cursor: grab;
+    transition: background .12s;
+  }
+  .list .row:last-child { border-bottom: none; }
+  .row:hover { background: var(--surface-2); }
+  /* 拖拽时不要选中文字：指针按下再移动，浏览器默认会开始选，整页变成蓝底。 */
+  .row, .row-title { -webkit-user-select: none; user-select: none; }
+  .row:active { cursor: grabbing; }
+  .row.is-dragging { opacity: .4; }
+  /* 被选中的那一行：Ctrl+V 贴图贴到这里。左侧一道竖线 + 浅底，不用整行高亮
+     （整行高亮会跟 hover 抢视觉，看不出到底是"选中"还是"鼠标在") */
+  .row.is-focus { background: var(--surface-2); }
+  .row.is-focus::before {
+    content: '';
+    position: absolute; left: 0; top: 6px; bottom: 6px;
+    width: 3px; border-radius: 0 3px 3px 0;
+    background: var(--accent);
+  }
+
+  .check {
+    width: 19px; height: 19px; flex: none;
+    display: grid; place-items: center;
+    padding: 0;
+    border: 1.5px solid var(--border-strong);
+    border-radius: 50%;
+    background: var(--surface);
+    color: transparent;
+    transition: background .14s, border-color .14s, color .14s, transform .1s;
+  }
+  .check:hover { border-color: var(--ok); }
+  .check:active { transform: scale(.9); }
+  .row.is-done .check { background: var(--ok); border-color: var(--ok); color: #fff; }
+
+  .row-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+  .row-title {
+    font-size: 13.5px;
+    line-height: 1.45;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  .row.is-done .row-title { color: var(--muted); text-decoration: line-through; text-decoration-thickness: 1px; }
+  .row-meta {
+    font-size: 11px; color: var(--muted);
+    display: flex; align-items: center; gap: 6px;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  .row-meta .tag {
+    padding: 0 5px;
+    border-radius: 4px;
+    background: var(--surface-3);
+    color: var(--text-2);
+    font-size: 10px; line-height: 15px;
+  }
+  .row.is-done .row-meta .tag { background: var(--ok-weak); color: var(--ok); }
+  .row-meta .tag.has-image { background: var(--accent-weak); color: var(--accent); }
+
+  .thumb {
+    width: 38px; height: 38px; flex: none;
+    border-radius: 10px;
+    object-fit: cover;
+    border: 1px solid var(--border);
+    background: var(--surface-2);
+    display: block;
+  }
+  .thumb-btn { padding: 0; border: none; background: none; flex: none; border-radius: 10px; }
+  .thumb-btn:focus-visible { box-shadow: var(--ring); }
+
+  /* 上传中的占位：和缩略图同尺寸，避免贴完图的那一下列表横向抖一格。 */
+  .thumb-busy {
+    display: grid; place-items: center;
+    color: var(--accent);
+    background: var(--accent-weak);
+    border: 1px dashed color-mix(in oklab, var(--accent) 45%, transparent);
+  }
+  .spinner {
+    width: 14px; height: 14px;
+    border: 2px solid color-mix(in oklab, var(--accent) 28%, transparent);
+    border-top-color: var(--accent);
+    border-radius: 50%;
+    animation: spin .7s linear infinite;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .spinner { animation: none; }
+  }
+
+  .row-actions { display: flex; gap: 2px; flex: none; }
+  /* 行内动作常驻但压到半透明：这是用户找"配图"的第一入口，藏到只有 hover 才
+     出现等于让人猜。悬停/聚焦时回到全不透明，读起来仍然干净。 */
+  .row-act {
+    width: 28px; height: 28px;
+    display: grid; place-items: center;
+    border: none; border-radius: var(--radius-sm);
+    background: transparent; color: var(--muted);
+    opacity: .5;
+    transition: opacity .12s, background .12s, color .12s;
+  }
+  .row:hover .row-act, .row-act:hover, .row-act:focus-visible { opacity: 1; }
+  .row-act:hover { background: var(--surface-3); color: var(--text); }
+  .row-act.is-danger:hover { background: var(--danger-weak); color: var(--danger); }
+
+  .empty {
+    padding: 34px 16px 38px;
+    display: flex; flex-direction: column; align-items: center; gap: 8px;
+    text-align: center;
+    color: var(--muted);
+  }
+  /* display:flex 会盖掉 [hidden] 自带的 display:none —— 必须显式写回来，
+     否则空状态常驻在列表下面（一行"还没有待办"配着 4 条待办）。 */
+  .empty[hidden] { display: none; }
+  .empty .empty-icon {
+    width: 40px; height: 40px;
+    display: grid; place-items: center;
+    border-radius: 12px;
+    background: var(--surface-2);
+    color: var(--muted);
+  }
+  .empty-title { font-size: 13px; color: var(--text-2); font-weight: 500; }
+  .empty-desc { font-size: 11.5px; max-width: 260px; line-height: 1.6; }
+
+  .board-foot {
+    display: flex; align-items: center; gap: 8px;
+    padding: 9px 12px;
+    border-top: 1px solid var(--border);
+    background: var(--surface);
+    color: var(--muted);
+    font-size: 11.5px;
+  }
+  .board-foot svg { flex: none; opacity: .8; }
+
+  /* ── 能力区 ───────────────────────────────────────────────────── */
+  .section-title {
+    margin: 0 2px 8px;
+    font-size: 12px; font-weight: 600;
+    color: var(--text-2);
+    letter-spacing: .01em;
+  }
+  .panel {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
+    box-shadow: var(--shadow-sm);
+    overflow: hidden;
+  }
+  .tool-row {
+    display: flex; align-items: center; gap: 10px;
+    padding: 11px 12px;
+    border-bottom: 1px solid var(--border);
+  }
+  .tool-row:last-child { border-bottom: none; }
+  .tool-icon {
+    width: 30px; height: 30px; flex: none;
+    display: grid; place-items: center;
+    border-radius: 9px;
+    background: var(--surface-2);
+    color: var(--text-2);
+  }
+  .tool-body { flex: 1; min-width: 0; }
+  .tool-name { font-size: 12.5px; font-weight: 500; }
+  .tool-desc { font-size: 11px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .tool-row input[type="text"] {
+    flex: 1; min-width: 0;
+    height: 30px; padding: 0 10px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    background: var(--surface-2);
+    font-size: 12px;
+  }
+  .tool-row input[type="text"]:focus {
+    outline: none;
+    border-color: color-mix(in oklab, var(--accent) 55%, var(--border));
+    box-shadow: var(--ring);
+  }
+
+  .out {
+    margin: 0;
+    padding: 11px 12px;
+    min-height: 42px;
+    max-height: 200px;
+    overflow: auto;
+    background: var(--surface-2);
+    border-top: 1px solid var(--border);
+    color: var(--text-2);
+    font-size: 12px;
+    line-height: 1.6;
+    white-space: pre-wrap;
+    word-break: break-word;
+  }
+  .out.is-error { background: var(--danger-weak); color: var(--danger); }
+  .out a { color: var(--accent); }
+
+  .foot {
+    margin: 0;
+    padding: 0 4px;
+    color: var(--muted);
+    font-size: 11.5px;
+    line-height: 1.7;
+  }
+  .foot code {
+    padding: 1px 5px;
+    border-radius: 4px;
+    background: var(--surface-3);
+    color: var(--text-2);
+    font-size: 11px;
+  }
+
+  .hint {
+    min-height: 16px;
+    margin: 0 2px;
+    font-size: 11.5px;
+    color: var(--muted);
+    transition: color .12s;
+  }
+  .hint.is-error { color: var(--danger); }
+  .hint.is-ok { color: var(--ok); }
+
+  @media (max-width: 420px) {
+    .app { padding: 16px 12px 36px; gap: 12px; }
+    .row { padding: 10px; }
+    .thumb { width: 32px; height: 32px; }
+  }
 </style>
 </head>
 <body>
 <div class="app">
-  <header>
-    <div>
+  <header class="topbar">
+    <span class="mark" aria-hidden="true">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M4 12.5 9 17.5 20 6.5"/>
+      </svg>
+    </span>
+    <div class="brand">
       <h1>待办</h1>
-      <p class="sub">带后台、左栏入口、聊天卡片和互动</p>
+      <p id="summaryLine">正在同步…</p>
     </div>
-    <div class="status"><span class="dot" id="dot"></span><span id="status">启动中</span></div>
+    <div class="topbar-actions">
+      <span class="status" id="statusPill"><span class="dot"></span><span id="statusText">连接中</span></span>
+      <button class="icon-btn" id="refresh" type="button" title="刷新" aria-label="刷新">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M21 12a9 9 0 1 1-3.2-6.9"/><path d="M21 3v5h-5"/>
+        </svg>
+      </button>
+    </div>
   </header>
 
-  <section class="panel">
-    <form id="form">
-      <input id="title" type="text" maxlength="200" placeholder="写一件要做的事，回车添加" autocomplete="off">
-      <button class="primary" type="submit">添加</button>
+  <section class="composer">
+    <form id="form" class="composer-form">
+      <input id="title" type="text" maxlength="200" placeholder="要做点什么？" autocomplete="off" aria-label="新待办的内容">
+      <button class="btn btn-primary" type="submit">添加</button>
     </form>
+    <p class="composer-hint">回车即可添加。加好以后可以给它配一张图。</p>
+  </section>
+
+  <section class="board" aria-label="待办列表">
+    <div class="board-head">
+      <div class="tabs" id="tabs" role="tablist">
+        <button class="tab is-active" type="button" data-filter="all" role="tab" aria-selected="true">全部 <span class="tab-count" data-count="all">0</span></button>
+        <button class="tab" type="button" data-filter="open" role="tab" aria-selected="false">待办中 <span class="tab-count" data-count="open">0</span></button>
+        <button class="tab" type="button" data-filter="done" role="tab" aria-selected="false">已完成 <span class="tab-count" data-count="done">0</span></button>
+      </div>
+    </div>
+    <div class="progress" aria-hidden="true"><span id="progressBar"></span></div>
     <ul class="list" id="list"></ul>
-    <div class="empty" id="empty" hidden>还没有待办。</div>
-    <p class="drag-hint">拖动任意一条到右边聊天区，会变成一条附件（图片 + 文字一起带过去）。</p>
-    <div class="tools">
-      <button class="ghost" id="notify">发通知</button>
-      <button class="ghost" id="inject">放到聊天框</button>
-      <button class="ghost" id="refresh">刷新</button>
+    <div class="empty" id="empty" hidden>
+      <span class="empty-icon" aria-hidden="true">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M9 6h11"/><path d="M9 12h11"/><path d="M9 18h11"/><path d="m3 6 1 1 2-2"/><path d="m3 12 1 1 2-2"/><path d="m3 18 1 1 2-2"/>
+        </svg>
+      </span>
+      <span class="empty-title" id="emptyTitle">还没有待办</span>
+      <span class="empty-desc" id="emptyDesc">在上面写一件要做的事，回车就好。</span>
     </div>
-    <div class="hint" id="hint"></div>
+    <div class="board-foot">
+      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M5 9h14"/><path d="M5 15h14"/>
+      </svg>
+      点一条待办后按 Ctrl+V 可以贴图；拖到右边聊天区，图片和文字会一起带过去
+    </div>
   </section>
 
-  <section class="panel">
-    <h2>能力演示</h2>
-    <p class="sub">AI 总结、从项目文件导入、导出分享、每天提醒</p>
-    <div class="actions">
-      <button class="primary" id="summary">AI 总结待办</button>
+  <div class="hint" id="hint" role="status" aria-live="polite"></div>
+
+  <section aria-labelledby="toolsTitle">
+    <h2 class="section-title" id="toolsTitle">更多</h2>
+    <div class="panel">
+      <div class="tool-row">
+        <span class="tool-icon" aria-hidden="true">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 3v3"/><path d="M12 18v3"/><path d="M5.6 5.6l2.1 2.1"/><path d="m16.3 16.3 2.1 2.1"/><path d="M3 12h3"/><path d="M18 12h3"/><path d="m5.6 18.4 2.1-2.1"/><path d="m16.3 7.7 2.1-2.1"/>
+          </svg>
+        </span>
+        <div class="tool-body">
+          <div class="tool-name">AI 总结</div>
+          <div class="tool-desc">让模型挑出今天最该先做的三件事</div>
+        </div>
+        <button class="btn btn-sm" id="summary" type="button">生成</button>
+      </div>
+
+      <div class="tool-row">
+        <span class="tool-icon" aria-hidden="true">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M14 3v5h5"/><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h9l5 5v11a2 2 0 0 1-2 2z"/>
+            <path d="M8 13h8"/><path d="M8 17h5"/>
+          </svg>
+        </span>
+        <input id="importPath" type="text" value="TODO.md" placeholder="项目里的 Markdown 路径" autocomplete="off" aria-label="要导入的项目文件路径">
+        <button class="btn btn-sm" id="import" type="button">导入</button>
+      </div>
+
+      <div class="tool-row">
+        <span class="tool-icon" aria-hidden="true">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7"/><path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/>
+          </svg>
+        </span>
+        <div class="tool-body">
+          <div class="tool-name">导出分享</div>
+          <div class="tool-desc">生成免登录的只读链接</div>
+        </div>
+        <button class="btn btn-sm" id="share" type="button">生成</button>
+      </div>
+
+      <div class="tool-row">
+        <span class="tool-icon" aria-hidden="true">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.7 21a2 2 0 0 1-3.4 0"/>
+          </svg>
+        </span>
+        <div class="tool-body">
+          <div class="tool-name">每天提醒</div>
+          <div class="tool-desc">每天 9 点把没做完的发到通知中心</div>
+        </div>
+        <button class="btn btn-sm" id="remind" type="button">创建</button>
+      </div>
+
+      <div class="tool-row">
+        <span class="tool-icon" aria-hidden="true">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>
+          </svg>
+        </span>
+        <div class="tool-body">
+          <div class="tool-name">放到聊天框</div>
+          <div class="tool-desc">把未完成的清单填进聊天输入框</div>
+        </div>
+        <button class="btn btn-sm" id="inject" type="button">放入</button>
+      </div>
+
+      <div class="tool-row">
+        <span class="tool-icon" aria-hidden="true">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M10.3 21a2 2 0 0 0 3.4 0"/>
+          </svg>
+        </span>
+        <div class="tool-body">
+          <div class="tool-name">发通知</div>
+          <div class="tool-desc">把未完成的数量发到通知中心</div>
+        </div>
+        <button class="btn btn-sm" id="notify" type="button">发送</button>
+      </div>
+
+      <pre class="out" id="capOut">点上面的「生成」「导入」试试。</pre>
     </div>
-    <div class="actions">
-      <input id="importPath" type="text" value="TODO.md" placeholder="项目里的 Markdown 路径，如 TODO.md" autocomplete="off">
-      <button id="import">从项目文件导入</button>
-    </div>
-    <div class="actions">
-      <button id="share">导出并生成分享链接</button>
-      <button id="remind">每天 9 点提醒</button>
-    </div>
-    <div class="cap-out" id="capOut">点上面的按钮试试。</div>
   </section>
 
-  <p class="foot">页面、卡片和后端共用同一份数据。在聊天里用 <code>/cb-todo</code> 也能创建待办。</p>
+  <p class="foot">页面、聊天卡片和后端共用同一份数据。在聊天里用 <code>/cb-todo</code> 也能创建待办。</p>
 </div>
+
 <input type="file" id="imagePicker" accept="image/*" hidden>
+
 <script src="/clawbench-app-client.js"></script>
 <script>
   const $ = (id) => document.getElementById(id)
-  // images[id] 是这条待办图片的 data URL：页面在沙箱里拿不到平台上的图片地址
-  // （子资源请求带不上登录态），只能经桥取回字节再自己渲染。
-  const state = { todos: [], images: {}, busy: false }
+
+  // images[id] 是这条待办图片的 data URL。页面在沙箱 iframe 里，对平台的子资源
+  // 请求带不上登录态，<img src="平台地址"> 一律 401，所以只能经桥取字节自己渲染。
+  // focusId：当前选中的那条待办 —— 按 Ctrl+V 贴图会贴到它身上。
+  // uploadingId：正在上传图片的那条，用来在它原来的缩略图位置显示转圈。
+  const state = { todos: [], images: {}, filter: 'all', focusId: 0, uploadingId: 0 }
   let imageTarget = 0
+  let loading = 0
+
+  // ── 小工具 ────────────────────────────────────────────────────
+  const SVG_NS = 'http://www.w3.org/2000/svg'
+  function icon(paths, size) {
+    const svg = document.createElementNS(SVG_NS, 'svg')
+    svg.setAttribute('width', size || 15)
+    svg.setAttribute('height', size || 15)
+    svg.setAttribute('viewBox', '0 0 24 24')
+    svg.setAttribute('fill', 'none')
+    svg.setAttribute('stroke', 'currentColor')
+    svg.setAttribute('stroke-width', '2')
+    svg.setAttribute('stroke-linecap', 'round')
+    svg.setAttribute('stroke-linejoin', 'round')
+    for (const d of paths) {
+      const p = document.createElementNS(SVG_NS, 'path')
+      p.setAttribute('d', d)
+      svg.appendChild(p)
+    }
+    return svg
+  }
 
   function setStatus(text, kind) {
-    $('status').textContent = text
-    $('dot').className = 'dot' + (kind ? ' ' + kind : '')
+    $('statusText').textContent = text
+    $('statusPill').className = 'status' + (kind ? ' is-' + kind : '')
   }
-  function setHint(text, isError) {
+  function setHint(text, kind) {
     $('hint').textContent = text || ''
-    $('hint').className = 'hint' + (isError ? ' error' : '')
+    $('hint').className = 'hint' + (kind ? ' is-' + kind : '')
   }
-  function fmt(iso) {
+
+  /** 相对时间：今天/昨天才说"几点"，更早说日期。比一串完整时间戳好读。 */
+  function fmtWhen(iso) {
     if (!iso) return ''
     const d = new Date(iso)
     if (isNaN(d.getTime())) return ''
-    return d.toLocaleString()
+    const now = new Date()
+    const day = 86400000
+    const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime()
+    const t = d.getTime()
+    if (t >= startOfToday) {
+      return '今天 ' + String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0')
+    }
+    if (t >= startOfToday - day) return '昨天'
+    if (d.getFullYear() === now.getFullYear()) return (d.getMonth() + 1) + '月' + d.getDate() + '日'
+    return d.getFullYear() + '/' + (d.getMonth() + 1) + '/' + d.getDate()
   }
+
+  /** 告诉平台"我改了自己的数据"，让聊天卡片等同应用的其它视图重新取数。
+   *  老版本平台没有这个方法，跳过即可（页面照常可用）。 */
+  function notifyDataChanged() {
+    if (window.clawbench && typeof window.clawbench.dataChanged === 'function') {
+      window.clawbench.dataChanged()
+    }
+  }
+
   // todoPayload 是一条待办"拖到聊天区"时交出去的内容。
   //
   // 标题、正文、图片是同一条附件：聊天区只会收到一张卡片，图片在卡片左侧，
@@ -167,6 +675,9 @@
   function todoPayload(todo) {
     const status = todo.done ? '已完成' : '未完成'
     return {
+      // appId 让聊天区那张卡片点开能回到这里。平台会以容器为准改写它，
+      // 页面上写上只是让载荷自己说得清来源。
+      appId: 'todo-app',
       title: todo.title,
       subtitle: '待办 · ' + status,
       text: '待办 #' + todo.id + '：' + todo.title + '\n状态：' + status,
@@ -174,113 +685,350 @@
     }
   }
 
+  // ── 渲染 ──────────────────────────────────────────────────────
+  function visibleTodos() {
+    if (state.filter === 'open') return state.todos.filter(t => !t.done)
+    if (state.filter === 'done') return state.todos.filter(t => t.done)
+    return state.todos
+  }
+
+  function rowButton(title, paths, onClick, danger) {
+    const b = document.createElement('button')
+    b.type = 'button'
+    b.className = 'row-act' + (danger ? ' is-danger' : '')
+    b.title = title
+    b.setAttribute('aria-label', title)
+    b.appendChild(icon(paths, 15))
+    b.onclick = (e) => { e.stopPropagation(); onClick() }
+    return b
+  }
+
+  function buildRow(todo) {
+    const li = document.createElement('li')
+    li.className = 'row' + (todo.done ? ' is-done' : '') + (state.focusId === todo.id ? ' is-focus' : '')
+    li.dataset.todoId = String(todo.id)
+    attachPointerDrag(li, todo)
+
+    // 勾选
+    const check = document.createElement('button')
+    check.type = 'button'
+    check.className = 'check'
+    check.title = todo.done ? '标记为未完成' : '标记为完成'
+    check.setAttribute('aria-label', check.title)
+    check.setAttribute('aria-pressed', todo.done ? 'true' : 'false')
+    check.appendChild(icon(['M4 12.5 9 17.5 20 6.5'], 12))
+    check.onclick = (e) => { e.stopPropagation(); toggle(todo) }
+
+    // 文字
+    const main = document.createElement('div')
+    main.className = 'row-main'
+    const title = document.createElement('div')
+    title.className = 'row-title'
+    title.textContent = todo.title
+    const meta = document.createElement('div')
+    meta.className = 'row-meta'
+    const tag = document.createElement('span')
+    tag.className = 'tag' + (todo.image ? ' has-image' : '')
+    tag.textContent = todo.done ? '已完成' : '#' + todo.id
+    meta.appendChild(tag)
+    if (todo.image) {
+      const imgTag = document.createElement('span')
+      imgTag.className = 'tag has-image'
+      imgTag.textContent = '图片'
+      meta.appendChild(imgTag)
+    }
+    const when = document.createElement('span')
+    when.textContent = fmtWhen(todo.createdAt)
+    meta.appendChild(when)
+    main.append(title, meta)
+
+    li.append(check, main)
+
+    // 缩略图位置：上传中先占一格转圈，否则列表会在贴完图那一下横着抖一格
+    const preview = state.images[todo.id]
+    if (state.uploadingId === todo.id) {
+      const busy = document.createElement('span')
+      busy.className = 'thumb thumb-busy'
+      busy.title = '正在上传图片'
+      const sp = document.createElement('span')
+      sp.className = 'spinner'
+      busy.appendChild(sp)
+      li.appendChild(busy)
+    } else if (preview) {
+      const wrap = document.createElement('button')
+      wrap.type = 'button'
+      wrap.className = 'thumb-btn'
+      wrap.title = '查看图片'
+      const img = document.createElement('img')
+      img.className = 'thumb'
+      img.src = preview
+      img.alt = ''
+      wrap.appendChild(img)
+      wrap.onclick = (e) => { e.stopPropagation(); openImage(todo.id) }
+      li.appendChild(wrap)
+    }
+
+    // 行内动作
+    const actions = document.createElement('div')
+    actions.className = 'row-actions'
+    actions.appendChild(rowButton(
+      todo.image ? '更换图片（也可以选中后按 Ctrl+V 粘贴）' : '添加图片（也可以选中后按 Ctrl+V 粘贴）',
+      ['M4 5a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z', 'm4 16 4.5-4.5a2 2 0 0 1 2.8 0L20 20', 'M15 9h.01'],
+      () => pickImage(todo.id),
+    ))
+    if (todo.image) {
+      actions.appendChild(rowButton('移除图片', ['M3 6h18', 'M8 6V4h8v2', 'M19 6l-1 14H6L5 6'], () => setImage(todo.id, '')))
+    }
+    actions.appendChild(rowButton('删除', ['M3 6h18', 'M8 6V4h8v2', 'M19 6l-1 14H6L5 6'], () => remove(todo), true))
+    li.appendChild(actions)
+
+    return li
+  }
+
   function render() {
+    // 计数与进度
+    const total = state.todos.length
+    const done = state.todos.filter(t => t.done).length
+    const open = total - done
+    $('summaryLine').textContent = total === 0
+      ? '还没有待办'
+      : (open > 0 ? open + ' 件待办中 · ' : '') + done + ' 件已完成'
+    document.querySelectorAll('[data-count]').forEach(el => {
+      el.textContent = String(el.dataset.count === 'all' ? total : el.dataset.count === 'open' ? open : done)
+    })
+    $('progressBar').style.width = (total === 0 ? 0 : Math.round((done / total) * 100)) + '%'
+
+    // 列表
     const list = $('list')
     list.textContent = ''
-    $('empty').hidden = state.todos.length > 0
-    for (const todo of state.todos) {
-      const li = document.createElement('li')
-      li.className = 'item' + (todo.done ? ' done' : '')
-      li.draggable = true
-      li.addEventListener('dragstart', (e) => {
-        // 拖拽载荷由 SDK 写进 dataTransfer；写不进去就别开始一次空拖拽。
-        if (!window.clawbench || !window.clawbench.dragItem || !window.clawbench.dragItem(e, todoPayload(todo))) {
-          e.preventDefault()
-          return
-        }
-        li.classList.add('dragging')
-      })
-      li.addEventListener('dragend', () => li.classList.remove('dragging'))
+    const rows = visibleTodos()
+    for (const todo of rows) list.appendChild(buildRow(todo))
 
-      const preview = state.images[todo.id]
-      if (preview) {
-        const img = document.createElement('img')
-        img.className = 'thumb'
-        img.src = preview
-        img.alt = ''
-        li.appendChild(img)
+    // 空状态：区分"一条都没有"和"这个筛选下没有"
+    const empty = $('empty')
+    empty.hidden = rows.length > 0
+    if (rows.length === 0) {
+      if (total === 0) {
+        $('emptyTitle').textContent = '还没有待办'
+        $('emptyDesc').textContent = '在上面写一件要做的事，回车就好。'
+      } else if (state.filter === 'open') {
+        $('emptyTitle').textContent = '都做完了'
+        $('emptyDesc').textContent = '没有未完成的待办。想加新的就在上面写一件。'
       } else {
-        const ph = document.createElement('span')
-        ph.className = 'thumb empty'
-        ph.textContent = '无图'
-        li.appendChild(ph)
+        $('emptyTitle').textContent = '还没有完成的'
+        $('emptyDesc').textContent = '勾掉一条待办，它就会出现在这里。'
       }
-
-      const check = document.createElement('button')
-      check.className = 'check'
-      check.type = 'button'
-      check.title = todo.done ? '标记为未完成' : '标记为完成'
-      check.setAttribute('aria-label', check.title)
-      check.onclick = () => toggle(todo.id)
-
-      const title = document.createElement('span')
-      title.className = 'title'
-      title.textContent = todo.title
-
-      const meta = document.createElement('span')
-      meta.className = 'meta'
-      meta.textContent = todo.done ? '已完成' : fmt(todo.createdAt)
-
-      const btns = document.createElement('span')
-      btns.className = 'item-btns'
-
-      const pick = document.createElement('button')
-      pick.type = 'button'
-      pick.textContent = todo.image ? '换图' : '＋图'
-      pick.onclick = (e) => { e.stopPropagation(); pickImage(todo.id) }
-      btns.appendChild(pick)
-
-      if (todo.image) {
-        const drop = document.createElement('button')
-        drop.type = 'button'
-        drop.textContent = '删图'
-        drop.onclick = (e) => { e.stopPropagation(); setImage(todo.id, '') }
-        btns.appendChild(drop)
-      }
-
-      const del = document.createElement('button')
-      del.className = 'danger'
-      del.type = 'button'
-      del.textContent = '删除'
-      del.onclick = () => remove(todo.id)
-
-      btns.appendChild(del)
-      li.append(check, title, meta, btns)
-      list.appendChild(li)
     }
   }
 
-  /** 打开文件选择器；选中后上传，拿到平台分配的路径再存到待办上。 */
+  function setFilter(filter) {
+    state.filter = filter
+    document.querySelectorAll('.tab').forEach(tab => {
+      const on = tab.dataset.filter === filter
+      tab.classList.toggle('is-active', on)
+      tab.setAttribute('aria-selected', on ? 'true' : 'false')
+    })
+    render()
+  }
+
+  // ── 图片 ──────────────────────────────────────────────────────
+  // ── 拖到聊天区：用指针事件，不用 HTML5 draggable ────────────────────
+  //
+  // 为什么不用 draggable：应用页跑在沙箱 iframe 里（origin 是 opaque），对主界面
+  // 来说是跨源文档。浏览器的 HTML5 拖拽在这种关系下**完全不把拖拽事件投递给父
+  // 页面**——实测同源 iframe 父页面能收到 dragenter/dragover，沙箱 iframe 一个都
+  // 收不到，所以"松手落在聊天区"这个动作永远不会发生。
+  //
+  // 指针事件没有这个限制：按住不放时，即使指针已经离开 iframe，事件仍然回到按下
+  // 的那个元素。于是拖拽由页面自己驱动，坐标经 postMessage 交给主界面，由它判断
+  // 落点在不在聊天区。
+  const DRAG_THRESHOLD = 5
+
+  /** 把一次指针事件的位置报给主界面。 */
+  function postDrag(kind, detail) {
+    const target = window.parent
+    if (!target || target === window) return
+    try {
+      target.postMessage({
+        __clawbenchHostApp: kind,
+        item: detail.item,
+        x: detail.x,
+        y: detail.y,
+      }, '*')
+    } catch (err) {
+      // postMessage 失败就当拖拽不可用：页面其余功能不受影响。
+    }
+  }
+
+  function attachPointerDrag(li, todo) {
+    let down = false
+    let dragging = false
+    let pointerId = 0
+    let startX = 0
+    let startY = 0
+    // 载荷只在开始时算一次：每次移动都重算会白搭字符串。
+    let payload = null
+
+    li.addEventListener('pointerdown', (e) => {
+      // 只认鼠标左键。触摸不参与：手指按下就该能滚动列表。
+      if (e.pointerType !== 'mouse' || e.button !== 0) return
+      // 行内的按钮（勾选 / 加图 / 删除）不触发拖拽。
+      if (e.target.closest('button')) return
+      down = true
+      dragging = false
+      pointerId = e.pointerId
+      startX = e.clientX
+      startY = e.clientY
+      try { li.setPointerCapture(e.pointerId) } catch (err) { /* 捕获失败也能走 */ }
+    })
+
+    li.addEventListener('pointermove', (e) => {
+      if (!down) return
+      if (!dragging) {
+        const movedX = Math.abs(e.clientX - startX)
+        const movedY = Math.abs(e.clientY - startY)
+        // 没超过阈值的移动还是"点一下"，不能当成拖拽。
+        if (movedX < DRAG_THRESHOLD && movedY < DRAG_THRESHOLD) return
+        dragging = true
+        payload = todoPayload(todo)
+        li.classList.add('is-dragging')
+        setFocus(todo.id)
+        postDrag('itemDragStart', { item: payload, x: e.clientX, y: e.clientY })
+        return
+      }
+      postDrag('itemDragMove', { item: payload, x: e.clientX, y: e.clientY })
+    })
+
+    function finish(e, cancelled) {
+      if (!down) return
+      down = false
+      try { li.releasePointerCapture(pointerId) } catch (err) { /* 已释放 */ }
+      if (!dragging) {
+        // 没拖动过 = 点了一下：选中它（之后 Ctrl+V 就贴给它）。
+        setFocus(todo.id)
+        return
+      }
+      dragging = false
+      li.classList.remove('is-dragging')
+      postDrag(cancelled ? 'itemDragCancel' : 'itemDragEnd', { item: payload, x: e.clientX, y: e.clientY })
+    }
+
+    li.addEventListener('pointerup', (e) => finish(e, false))
+    li.addEventListener('pointercancel', (e) => finish(e, true))
+  }
+
+  /** 选中某一条（贴图的目标）。只切 class，不重绘整页 —— 重绘会打断正在输入的文字。 */
+  function setFocus(id) {
+    if (state.focusId === id) return
+    state.focusId = id
+    document.querySelectorAll('.row').forEach(row => {
+      row.classList.toggle('is-focus', Number(row.dataset.todoId) === id)
+    })
+  }
+
   function pickImage(id) {
+    // 点了"添加图片"也算选中：文件选择器半途取消后，Ctrl+V 仍然贴给这一条。
+    setFocus(id)
     imageTarget = id
     $('imagePicker').click()
+  }
+
+  /** 从剪贴板里挑出图片。优先用 items（带 kind/type），再退回 files。 */
+  function imagesFromClipboard(data) {
+    if (!data) return []
+    const out = []
+    const items = data.items || []
+    for (const it of items) {
+      if (it.kind !== 'file' || !String(it.type || '').startsWith('image/')) continue
+      const file = it.getAsFile()
+      if (file) out.push(file)
+    }
+    if (out.length === 0) {
+      for (const f of data.files || []) {
+        if (String(f.type || '').startsWith('image/')) out.push(f)
+      }
+    }
+    return out
+  }
+
+  /**
+   * 上传一张图并挂到指定待办上。
+   *
+   * 文件选择器和 Ctrl+V 走同一个入口：两条路的校验、提示、失败处理必须是同一份，
+   * 否则「点按钮能加、粘贴不能加」这种差异迟早出现。
+   */
+  async function applyImageFile(file, id, total) {
+    if (!file || !id) return
+    state.uploadingId = id
+    render()
+    setHint('正在上传图片…')
+    try {
+      const res = await window.clawbench.upload(file)
+      await setImage(id, res.path)
+      setHint(total > 1 ? '已贴上第一张图（一条待办只放一张）。' : '图片已贴上。', 'ok')
+    } catch (err) {
+      setHint(String(err && err.message ? err.message : err), 'error')
+    } finally {
+      state.uploadingId = 0
+      render()
+    }
+  }
+
+  /**
+   * 全局 Ctrl+V：剪贴板里有图就贴到选中的那条待办上。
+   *
+   * 没有选中任何一条时**不猜**该贴给谁 —— 猜错等于把用户的截图挂到别的条目上，
+   * 而这件事没有撤销按钮。所以只提示"先点一条"。
+   * 剪贴板里没有图（普通文字）时完全不拦，输入框里粘贴文字照旧。
+   */
+  document.addEventListener('paste', (e) => {
+    const files = imagesFromClipboard(e.clipboardData)
+    if (files.length === 0) return
+    e.preventDefault()
+    const target = state.todos.find(t => t.id === state.focusId)
+    if (!target) {
+      setHint('先点一下某条待办，再按 Ctrl+V 把图片贴进去。', 'error')
+      return
+    }
+    void applyImageFile(files[0], target.id, files.length)
+  })
+
+  /** 图太大就直接显示原图会撑爆列表，点开时用新窗口看不了（沙箱无 popup），
+   *  所以这里只做一个"占满屏幕的预览层"。 */
+  function openImage(id) {
+    const src = state.images[id]
+    if (!src) return
+    const layer = document.createElement('div')
+    layer.style.cssText = 'position:fixed;inset:0;z-index:99;background:rgba(0,0,0,.72);display:grid;place-items:center;padding:24px;cursor:zoom-out;'
+    const img = document.createElement('img')
+    img.src = src
+    img.alt = ''
+    img.style.cssText = 'max-width:100%;max-height:100%;border-radius:12px;box-shadow:0 24px 60px rgba(0,0,0,.5);'
+    layer.appendChild(img)
+    layer.onclick = () => layer.remove()
+    document.body.appendChild(layer)
   }
 
   async function setImage(id, path) {
     try {
       await window.clawbench.request('POST', 'api/todos/' + id + '/image', { image: path })
-      if (path) delete state.images[id]
-      setHint(path ? '图片已保存。' : '图片已移除。')
+      delete state.images[id]
+      notifyDataChanged()
+      setHint(path ? '图片已保存。' : '图片已移除。', 'ok')
       await load()
     } catch (err) {
-      setHint(String(err && err.message ? err.message : err), true)
+      setHint(String(err && err.message ? err.message : err), 'error')
     }
   }
 
-  $('imagePicker').onchange = async (e) => {
+  $('imagePicker').onchange = (e) => {
     const file = e.target.files && e.target.files[0]
+    const target = imageTarget
     e.target.value = ''
-    if (!file || !imageTarget) return
-    setHint('上传中…')
-    try {
-      const res = await window.clawbench.upload(file)
-      await setImage(imageTarget, res.path)
-    } catch (err) {
-      setHint(String(err && err.message ? err.message : err), true)
-    }
+    if (file && target) void applyImageFile(file, target, 1)
   }
 
-  /** 补齐缩略图：只取还没缓存的那些，读不到的就不显示（不阻挡列表）。 */
+  /** 补齐缩略图：只取还没缓存的，读不到的跳过（图片可能已被清理）。 */
   async function loadImages() {
     let got = false
     for (const todo of state.todos) {
@@ -292,15 +1040,18 @@
           got = true
         }
       } catch (err) {
-        // 图片文件被清理掉了：留空缩略图，列表照常可用。
+        // 图片文件不在了：留空缩略图，列表照常可用。
       }
     }
     if (got) render()
   }
 
+  // ── 数据 ──────────────────────────────────────────────────────
   async function load() {
+    loading++
+    if (loading === 1) setStatus('同步中', 'busy')
+    $('refresh').classList.add('is-spinning')
     try {
-      setStatus('同步中', 'busy')
       const data = await window.clawbench.request('GET', 'api/todos')
       state.todos = data.todos || []
       render()
@@ -308,63 +1059,58 @@
       setStatus('已同步')
     } catch (err) {
       setStatus('读取失败', 'error')
-      setHint(String(err && err.message ? err.message : err), true)
+      setHint(String(err && err.message ? err.message : err), 'error')
+    } finally {
+      loading--
+      if (loading === 0) $('refresh').classList.remove('is-spinning')
     }
   }
 
   async function create(title) {
+    setStatus('保存中', 'busy')
     try {
-      setStatus('保存中', 'busy')
       await window.clawbench.request('POST', 'api/todos', { title })
       $('title').value = ''
       setHint('')
+      notifyDataChanged()
       await load()
     } catch (err) {
       setStatus('保存失败', 'error')
-      setHint(String(err && err.message ? err.message : err), true)
+      setHint(String(err && err.message ? err.message : err), 'error')
     }
   }
 
-  async function toggle(id) {
+  /** 先本地翻转再等后端：勾选要立刻有反应，失败时 load() 会把状态改回来。 */
+  async function toggle(todo) {
+    todo.done = !todo.done
+    render()
     try {
-      await window.clawbench.request('POST', 'api/todos/' + id + '/toggle')
+      await window.clawbench.request('POST', 'api/todos/' + todo.id + '/toggle')
+      notifyDataChanged()
       await load()
     } catch (err) {
-      setHint(String(err && err.message ? err.message : err), true)
-    }
-  }
-
-  async function remove(id) {
-    try {
-      await window.clawbench.request('DELETE', 'api/todos/' + id)
+      setHint(String(err && err.message ? err.message : err), 'error')
       await load()
-    } catch (err) {
-      setHint(String(err && err.message ? err.message : err), true)
     }
   }
 
-  async function notify() {
+  async function remove(todo) {
     try {
-      await window.clawbench.request('POST', 'api/notify')
-      setHint('已发到通知中心。')
+      await window.clawbench.request('DELETE', 'api/todos/' + todo.id)
+      notifyDataChanged()
+      setHint('已删除「' + todo.title + '」。', 'ok')
+      await load()
+      if (state.todos.length === 0) setHint('')
     } catch (err) {
-      setHint(String(err && err.message ? err.message : err), true)
+      setHint(String(err && err.message ? err.message : err), 'error')
     }
   }
 
+  // ── 能力区 ────────────────────────────────────────────────────
   function capOut(text, isError) {
     const box = $('capOut')
     box.textContent = text
-    box.className = 'cap-out' + (isError ? ' error' : '')
-  }
-
-  function capLink(url) {
-    // The app page runs in a sandboxed iframe without allow-popups, so a link
-    // cannot open a tab. Show the path as selectable text instead; the chat
-    // card (same page as the app) can render a real link.
-    const box = $('capOut')
-    box.className = 'cap-out'
-    box.textContent = '分享链接：' + url + '\n（复制到浏览器打开）'
+    box.className = 'out' + (isError ? ' is-error' : '')
   }
 
   async function summary() {
@@ -379,7 +1125,7 @@
 
   async function importFile() {
     const path = ($('importPath').value || '').trim() || 'TODO.md'
-    capOut('正在导入 ' + path + ' …')
+    capOut('正在从 ' + path + ' 导入…')
     try {
       const res = await window.clawbench.request('POST', 'api/import', { path })
       capOut('已导入 ' + (res.imported || 0) + ' 条（来源：' + path + '）')
@@ -393,7 +1139,8 @@
     capOut('正在生成分享链接…')
     try {
       const res = await window.clawbench.request('POST', 'api/share')
-      capLink(res.url)
+      // 沙箱不带 allow-popups，链接点不开新标签：把地址交出来让用户自己复制。
+      capOut('分享链接（复制到浏览器打开）：\n' + (res.url || '（没有拿到链接）'))
     } catch (err) {
       capOut(String(err && err.message ? err.message : err), true)
     }
@@ -409,36 +1156,61 @@
     }
   }
 
-  async function inject() {
+  async function notify() {
+    setHint('正在发送通知…')
     try {
-      const res = await window.clawbench.request('POST', 'api/chat/inject')
-      // The platform returns the text but does not push it into the chat box
-      // for a hosted app; the page hands it over through the SDK so the user
-      // sees it in the input right away.
-      if (res && res.text) window.clawbench.injectChat(res.text)
-      setHint('已放进聊天输入框。')
+      await window.clawbench.request('POST', 'api/notify')
+      setHint('已发到通知中心。', 'ok')
+      capOut('已发到通知中心。')
     } catch (err) {
-      setHint(String(err && err.message ? err.message : err), true)
+      const msg = String(err && err.message ? err.message : err)
+      setHint(msg, 'error')
+      capOut(msg, true)
     }
   }
 
+  async function inject() {
+    try {
+      const res = await window.clawbench.request('POST', 'api/chat/inject')
+      // 平台只把文字返回给应用，不会自己塞进输入框；页面经 SDK 交过去，
+      // 用户才能立刻在输入框里看到。
+      if (res && res.text) window.clawbench.injectChat(res.text)
+      setHint('已放进聊天输入框。', 'ok')
+    } catch (err) {
+      setHint(String(err && err.message ? err.message : err), 'error')
+    }
+  }
+
+  // ── 事件绑定 ──────────────────────────────────────────────────
   window.clawbench.onContext((ctx) => {
     document.documentElement.dataset.theme = ctx.themeBase
     document.documentElement.style.colorScheme = ctx.themeBase
   })
+
+  // AI 每完成一轮对话、或聊天卡片改过数据，平台都会说一声"可能变了"。
+  // 这里重新取一次列表即可——不重绘整页，否则会打断正在输入的文字。
+  if (window.clawbench && typeof window.clawbench.onDataChange === 'function') {
+    window.clawbench.onDataChange(() => { void load() })
+  }
 
   $('form').onsubmit = (e) => {
     e.preventDefault()
     const title = $('title').value.trim()
     if (title) create(title)
   }
-  $('notify').onclick = notify
-  $('inject').onclick = inject
-  $('refresh').onclick = load
+  $('tabs').onclick = (e) => {
+    const tab = e.target.closest('.tab')
+    if (tab) setFilter(tab.dataset.filter)
+  }
+  $('refresh').onclick = () => load()
   $('summary').onclick = summary
   $('import').onclick = importFile
   $('share').onclick = share
   $('remind').onclick = remind
+  $('inject').onclick = inject
+  $('notify').onclick = notify
+
+  setFilter('all')
   load()
 </script>
 </body>

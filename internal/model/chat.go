@@ -100,6 +100,14 @@ type FileEntry struct {
 	// A LIST because one item can legitimately own several pictures; the card
 	// shows the first one, the AI is given all of them.
 	Images []string `json:"images,omitempty"`
+	// AppID is the hosted app a Kind == "item" entry came from. Clicking the
+	// card opens that app, so it must survive a reload — which is why it is
+	// persisted rather than re-derived (nothing in the title or the pictures
+	// says which app produced them).
+	//
+	// Stamped by the platform (HostAppFrame), never trusted from the page: an
+	// app must not be able to make its card open a different app.
+	AppID string `json:"appId,omitempty"`
 }
 
 // IsURL reports whether the entry is an external URL rather than a local path.
@@ -147,7 +155,7 @@ func FileEntryIdentity(f FileEntry) string {
 	case f.IsQuote():
 		return fmt.Sprintf("quote|%s|%s|%d|%d|%s", f.ID, f.Path, f.StartLine, f.EndLine, f.Text)
 	case f.IsItem():
-		return fmt.Sprintf("item|%s|%s|%s|%s", f.Title, f.Subtitle, f.Text, strings.Join(f.Images, ","))
+		return fmt.Sprintf("item|%s|%s|%s|%s|%s", f.AppID, f.Title, f.Subtitle, f.Text, strings.Join(f.Images, ","))
 	default:
 		return fmt.Sprintf("%s|%d|%d", f.Path, f.StartLine, f.EndLine)
 	}

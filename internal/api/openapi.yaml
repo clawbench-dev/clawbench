@@ -13024,6 +13024,13 @@ components:
             卡片只显示第一张（一张卡片只有一行高），但**每一张**都会进 prompt 并被 AI 打开。
             最多 8 张。
             注入形态：`[Item i/n] <title> (<subtitle>)` + `[Images: <path>, ...]` + 正文。
+        appId:
+          type: string
+          description: |
+            仅 `kind=item`：这条内容来自哪个托管应用。客户端据此把卡片点开时切回那个应用。
+            **由平台盖章，不信任页面自报**——否则一张卡片就能被指到任意应用上。
+            随 `files` 持久化：标题和图片里都没有来源信息，不存下来刷新后就点不回去了。
+            应用已卸载时这个 id 打不开任何页签，属于正常情况。
         locators:
           type: object
           additionalProperties:

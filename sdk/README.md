@@ -133,7 +133,15 @@ dragItem(event: DragEvent, item: ClawbenchDragItem): boolean
 getClient(): ClawbenchClient
 ```
 
-`dragItem` 用来把应用里的一条东西拖到聊天区：在页面自己的 `dragstart` 里调用，
+⚠️ **`dragItem` 在沙箱页面里不生效。** 页面跑在不带 `allow-same-origin` 的
+iframe 里，对主界面来说是跨源文档，浏览器不会把拖拽事件投递给父页面（同源 iframe
+能，沙箱 iframe 一个都收不到），因此"松手落在聊天区"永远不会发生。要真正实现这个
+交互，用指针事件自己驱动：`pointerdown` + `setPointerCapture`，在
+`pointermove` / `pointerup` 里把坐标用 `postMessage` 交给父页面
+（`{ __clawbenchHostApp: 'itemDragStart' | 'itemDragMove' | 'itemDragEnd', item, x, y }`）。
+完整实现见内置样例 `todo-app` 的 `index.html`（搜 `attachPointerDrag`）。
+
+`dragItem` 用来把应用里的一条东西写成拖拽载荷：在页面自己的 `dragstart` 里调用，
 `item` 是 `{ title, subtitle, text, images }`，落到聊天区是**一张**附件卡片（左侧
 缩略图取 `images[0]`，右侧是标题和它的副标题），文字和图片不会拆成两条。`images`
 只能用 `upload()` 返回的路径。它不需要清单声明能力——只往 `dataTransfer` 里写数据，

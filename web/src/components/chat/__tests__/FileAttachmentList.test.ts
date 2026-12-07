@@ -186,3 +186,30 @@ describe('FileAttachmentList', () => {
     expect(wrapper.find('span.chat-file-attachment').exists()).toBe(true)
   })
 })
+
+// 已发送消息里的条目卡：点它要能把"打开哪个应用"这件事交出去。
+// 这条曾经静默失效——组件的 defineEmits 返回值没接住，脚本里调 emit 直接抛，
+// 卡片看着可点、点了没反应，也没有任何报错提示。
+describe('FileAttachmentList 条目卡点击', () => {
+  const png = '.clawbench/uploads/' + 'a'.repeat(64) + '.png'
+  // 这个块在原来那个 describe 之外，用它内部的 mountList 拿不到，自己挂一份。
+  const mountList = (files: any[] = []) =>
+    mount(FileAttachmentList, { props: { files }, global: { plugins: [i18n] } })
+
+  it('点有来源应用的条目卡会发出 file-tag-click', async () => {
+    const wrapper = mountList([{ path: '', kind: 'item', title: '把导出功能补上', appId: 'todo-app', images: [png] }])
+    const card = wrapper.find('.attachment-item')
+    expect(card.classes()).toContain('attachment-item-linked')
+    await card.trigger('click')
+    const sent = wrapper.emitted('file-tag-click')?.[0]?.[0] as { kind?: string; appId?: string }
+    expect(sent.kind).toBe('item')
+    expect(sent.appId).toBe('todo-app')
+  })
+
+  it('没有来源应用的条目卡不发事件（它打不开任何东西）', async () => {
+    const wrapper = mountList([{ path: '', kind: 'item', title: '带图待办' }])
+    expect(wrapper.find('.attachment-item').classes()).not.toContain('attachment-item-linked')
+    await wrapper.find('.attachment-item').trigger('click')
+    expect(wrapper.emitted('file-tag-click')).toBeFalsy()
+  })
+})

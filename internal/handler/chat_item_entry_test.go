@@ -36,6 +36,24 @@ func TestValidatedItemEntry(t *testing.T) {
 		assert.Empty(t, entry.Images)
 	})
 
+	t.Run("来源应用随条目保留（点卡片要回到那个应用）", func(t *testing.T) {
+		rec := httptest.NewRecorder()
+		entry, ok := validatedItemEntry(rec, httptest.NewRequest(http.MethodPost, "/api/ai/chat", nil), base, model.FileEntry{
+			Kind: "item", Title: "把导出功能补上", AppID: " todo-app ",
+		})
+		require.True(t, ok)
+		assert.Equal(t, "todo-app", entry.AppID, "首尾空白要去掉：它会被持久化并拿来匹配页签")
+	})
+
+	t.Run("来源应用里的控制字符被拒（会被持久化并渲染）", func(t *testing.T) {
+		rec := httptest.NewRecorder()
+		entry, ok := validatedItemEntry(rec, httptest.NewRequest(http.MethodPost, "/api/ai/chat", nil), base, model.FileEntry{
+			Kind: "item", Title: "x", AppID: "todo\x00app",
+		})
+		require.True(t, ok)
+		assert.Empty(t, entry.AppID)
+	})
+
 	t.Run("上传图片被解析成项目里的绝对路径", func(t *testing.T) {
 		rec := httptest.NewRecorder()
 		entry, ok := validatedItemEntry(rec, httptest.NewRequest(http.MethodPost, "/api/ai/chat", nil), base, model.FileEntry{

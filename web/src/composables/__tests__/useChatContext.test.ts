@@ -768,3 +768,22 @@ describe('attachment draft persistence', () => {
     expect(pctx.attachedFiles.value.map(f => f.path)).toEqual(['/w.txt'])
   })
 })
+
+// 来源应用必须活下来：它决定卡片点开能不能回到那个应用。
+// 这条曾被 field-by-field 重建条目时悄悄丢掉——卡片照常显示、照常发送，点了一下没反应。
+describe('item attachment keeps its source app', () => {
+  it('addItemAttachment 保留 appId', () => {
+    const ctx = useChatContext()
+    ctx.clearAll()
+    expect(ctx.addItemAttachment({ path: '', kind: 'item', title: 'x', appId: 'todo-app' })).toBe(true)
+    expect(ctx.attachedFiles.value[0].appId).toBe('todo-app')
+  })
+
+  it('来源应用不同的同名条目不算重复', () => {
+    const ctx = useChatContext()
+    ctx.clearAll()
+    ctx.addItemAttachment({ path: '', kind: 'item', title: '同名', appId: 'app-a' })
+    expect(ctx.addItemAttachment({ path: '', kind: 'item', title: '同名', appId: 'app-b' })).toBe(true)
+    expect(ctx.attachedFiles.value).toHaveLength(2)
+  })
+})

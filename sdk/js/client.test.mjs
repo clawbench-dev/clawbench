@@ -339,3 +339,36 @@ test('dragItem 不经过平台接口：没有 dataTransfer 时安静失败', () 
   assert.equal(client.dragItem({ dataTransfer: null }, { title: 'x' }), false)
   assert.equal(posted.length, 0, '拖拽是纯前端动作，不该产生 postMessage')
 })
+
+test('dragItem 同时把条目交给主界面：跨源拖拽时 dataTransfer 可能读不到', async () => {
+  const { client, posted } = setup()
+  const dt = fakeDataTransfer()
+  const png = '.clawbench/uploads/' + 'b'.repeat(64) + '.png'
+
+  client.dragItem({ dataTransfer: dt }, { title: '把导出功能补上', subtitle: '待办 · 未完成', text: '待办 #12', images: [png] })
+
+  const handoff = posted.find((m) => m.__clawbenchHostApp === 'dragItem')
+  assert.ok(handoff, '必须有一条 dragItem 交接消息')
+  // 跨 vm 边界的对象原型不同，deepStrictEqual 会比原型：先落成普通 JSON。
+  assert.deepEqual(JSON.parse(JSON.stringify(handoff.item)), {
+    title: '把导出功能补上',
+    subtitle: '待办 · 未完成',
+    text: '待办 #12',
+    images: [png],
+  })
+})
+
+test('dragItemEnd 通知主界面这次拖拽结束', async () => {
+  const { client, posted } = setup()
+  client.dragItemEnd()
+  assert.equal(posted.length, 1)
+  assert.equal(posted[0].__clawbenchHostApp, 'dragItemEnd')
+})
+
+test('页面被单独打开（没有宿主）时 dragItem 仍然写 dataTransfer，不抛错', async () => {
+  const { client } = setup({ noHost: true })
+  const dt = fakeDataTransfer()
+  assert.equal(client.dragItem({ dataTransfer: dt }, { title: 'x' }), true)
+  assert.deepEqual(JSON.parse(dt.store['application/x-clawbench-item']), { title: 'x', subtitle: '', text: '', images: [] })
+  assert.doesNotThrow(() => client.dragItemEnd())
+})

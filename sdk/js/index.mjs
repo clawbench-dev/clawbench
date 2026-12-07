@@ -69,6 +69,11 @@ export function dragItem(event, item) {
   return getClient().dragItem(event, item)
 }
 
+/** 告诉平台这次拖拽结束了（可选，主界面十秒后也会自己丢掉载荷）。 */
+export function dragItemEnd() {
+  return getClient().dragItemEnd()
+}
+
 export function injectChat(text, files) {
   return getClient().injectChat(text, files)
 }
@@ -77,4 +82,4 @@ export function upload(file, filename) {
   return getClient().upload(file, filename)
 }
 
-export default { getClient, invoke, list, getContext, onContext, onDataChange, dataChanged, invokeStream, requestStream, request, dragItem, injectChat, upload }
+export default { getClient, invoke, list, getContext, onContext, onDataChange, dataChanged, invokeStream, requestStream, request, dragItem, dragItemEnd, injectChat, upload }

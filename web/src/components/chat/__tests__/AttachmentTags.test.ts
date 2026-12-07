@@ -697,3 +697,47 @@ describe('AttachmentTags 应用条目', () => {
     expect(removed.title).toBe('带图待办')
   })
 })
+
+// ── 条目卡：点开来源应用 + 缩略图不许撑满卡片 ──────────────────────────────
+describe('AttachmentTags 条目卡与来源应用', () => {
+  const png = '.clawbench/uploads/' + 'a'.repeat(64) + '.png'
+
+  it('有来源应用时点卡片把它发出去（父级据此打开那个应用）', async () => {
+    const wrapper = mount(AttachmentTags, {
+      props: { files: [{ path: '', kind: 'item', title: '把导出功能补上', appId: 'todo-app', images: [png] }] },
+    })
+    const card = wrapper.find('.attachment-item')
+    expect(card.classes()).toContain('attachment-item-linked')
+    await card.trigger('click')
+    const emitted = wrapper.emitted('file-click')?.[0]?.[0] as { kind?: string; appId?: string }
+    expect(emitted.kind).toBe('item')
+    expect(emitted.appId).toBe('todo-app')
+  })
+
+  it('没有来源应用就是普通内容：点了什么都不发生，也不假装能点', async () => {
+    const wrapper = mount(AttachmentTags, {
+      props: { files: [{ path: '', kind: 'item', title: '带图待办' }] },
+    })
+    const card = wrapper.find('.attachment-item')
+    expect(card.classes()).not.toContain('attachment-item-linked')
+    await card.trigger('click')
+    expect(wrapper.emitted('file-click')).toBeUndefined()
+  })
+
+  it('只读面上（排队的消息行）不把条目卡做成链接', async () => {
+    const wrapper = mount(AttachmentTags, {
+      props: { readonly: true, files: [{ path: '', kind: 'item', title: 'x', appId: 'todo-app' }] },
+    })
+    expect(wrapper.find('.attachment-item').classes()).not.toContain('attachment-item-linked')
+  })
+
+  it('缩略图的选择器要比共享的 .attachment-thumb-img 更具体', () => {
+    // jsdom 没有 CSS 引擎，这条规则读源码：`.attachment-thumb-img` 是
+    // width/height:100% 且写在后面，单类名的 .attachment-item-thumb 会让图片
+    // 撑满整张卡片（报过的缺陷）。两个类名才赢，与顺序无关。
+    const src = readFileSync(resolve(__dirname, '../AttachmentTags.vue'), 'utf8')
+    expect(src).toContain('.attachment-thumb-img.attachment-item-thumb {')
+    const scope = src.slice(src.indexOf('.attachment-thumb-img.attachment-item-thumb'), src.indexOf('.attachment-thumb-img.attachment-item-thumb') + 200)
+    expect(scope).toContain('width: calc(30 * var(--dp))')
+  })
+})

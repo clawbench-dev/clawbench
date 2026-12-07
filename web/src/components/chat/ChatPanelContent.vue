@@ -957,6 +957,15 @@ async function handleFileTagClick(fileEntry) {
         handleSentQuoteClick(fileEntry)
         return
     }
+    // An item card (a todo / task dragged out of a hosted app) has no file
+    // behind it: the only thing to open is the app it came from. Routed through
+    // the existing open-app chain so the jump records the chat origin and Back
+    // returns here, exactly like a task card.
+    if (typeof fileEntry !== 'string' && isItemEntry(normalizeFileEntry(fileEntry))) {
+        const appId = fileEntry?.appId
+        if (appId) emit('open-app', appId)
+        return
+    }
     // AttachmentTags emits the full FileEntry; history file cards may pass a path string.
     const filePath = typeof fileEntry === 'string' ? fileEntry : fileEntry?.path
     const startLine = typeof fileEntry === 'string' ? undefined : fileEntry?.startLine

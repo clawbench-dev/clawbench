@@ -321,7 +321,18 @@
      * 用户确认后才发。
      */
     /**
-     * 把一条内容做成"能拖到聊天区"的拖拽：在页面自己的 dragstart 里调用。
+     * 把一条内容写成拖拽载荷：在页面自己的 dragstart 里调用。
+     *
+     * ⚠️ **沙箱页面里不生效**：页面跑在不带 allow-same-origin 的 iframe 里
+     * （origin 是 opaque），对主界面来说是跨源文档，浏览器**不会把拖拽事件投递给
+     * 父页面** —— 实测同源 iframe 父页面能收到 dragenter/dragover，沙箱 iframe
+     * 一个都收不到，于是"松手落在聊天区"永远不会发生。
+     *
+     * 想真正实现"从应用里拖一条到聊天区"，用指针事件自己驱动：pointerdown +
+     * setPointerCapture，pointermove/pointerup 里把坐标用 postMessage 交给父页面
+     * （`__clawbenchHostApp: 'itemDragStart' | 'itemDragMove' | 'itemDragEnd'`，
+     * 载荷字段与本方法一致）。完整实现见内置样例 `todo-app` 的 index.html
+     * （搜 attachPointerDrag）。
      *
      *   row.addEventListener('dragstart', (e) => {
      *     clawbench.dragItem(e, { title: '把导出功能补上', subtitle: '待办 · 未完成',
@@ -352,13 +363,27 @@
       var title = String(item.title == null ? '' : item.title).trim()
       var text = String(item.text == null ? '' : item.text).trim()
       if (!title && !text && !images.length) return false
+      var payload = {
+        title: title,
+        subtitle: String(item.subtitle == null ? '' : item.subtitle).trim(),
+        text: text,
+        images: images,
+      }
+      // 真正的载荷走 postMessage 交给主界面。为什么不能只放 dataTransfer：页面
+      // 跑在 sandbox iframe 里（origin 是 opaque），对主页面来说是跨源拖拽，
+      // 浏览器可能不允许主页面读自定义 MIME —— 那样落点根本认不出这是条目。
+      // 这条消息比用户把指针移到聊天区要早得多（dragstart 里同步发出），
+      // 所以落点时主界面手上已经有了。没有宿主时（页面被单独打开）忽略即可。
+      var target = host()
+      if (target) {
+        try {
+          target.postMessage({ __clawbenchHostApp: 'dragItem', item: payload }, '*')
+        } catch (err) {
+          // postMessage 失败不影响下面写 dataTransfer：同源时那条路仍然通。
+        }
+      }
       try {
-        dt.setData(ITEM_DRAG_MIME, JSON.stringify({
-          title: title,
-          subtitle: String(item.subtitle == null ? '' : item.subtitle).trim(),
-          text: text,
-          images: images,
-        }))
+        dt.setData(ITEM_DRAG_MIME, JSON.stringify(payload))
         // 拖到普通文本落点时至少还有标题/正文可用。
         dt.setData('text/plain', title || text)
         if ('effectAllowed' in dt) dt.effectAllowed = 'copy'
@@ -366,6 +391,22 @@
         return false
       }
       return true
+    },
+
+    /**
+     * 告诉主界面"这次拖拽结束了"（在页面自己的 dragend 里调用）。
+     *
+     * 可选：主界面那边十秒后也会自己丢掉这份载荷。调一下只是让它更早清掉，
+     * 避免用户取消一次拖拽后马上拖别的东西时读到上一次的内容。
+     */
+    dragItemEnd: function () {
+      var target = host()
+      if (!target) return
+      try {
+        target.postMessage({ __clawbenchHostApp: 'dragItemEnd' }, '*')
+      } catch (err) {
+        // 忽略：这只是一次清理提示。
+      }
     },
 
     injectChat: function (text, files) {

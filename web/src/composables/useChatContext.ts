@@ -203,16 +203,31 @@ function addItemAttachment(entry: FileEntry): boolean {
   const images = [...(entry.images ?? [])]
   // Nothing to show and nothing to send → do not stage an empty card.
   if (!title && !text.trim() && images.length === 0) return false
-  const candidate: FileEntry = { path: '', kind: 'item', title, subtitle, text, images }
+  // `appId` must survive: it is what makes the card open the app it came from.
+  // This copy used to rebuild the entry field by field, which silently dropped
+  // it — the card rendered and sent fine, and clicking it did nothing.
+  const appId = (entry.appId ?? '').trim()
+  const candidate: FileEntry = {
+    path: '',
+    kind: 'item',
+    title,
+    subtitle,
+    text,
+    images,
+    ...(appId ? { appId } : {}),
+  }
   if (attachedFiles.value.some(f => sameItem(f, candidate))) return false
   attachedFiles.value.push(candidate)
   return true
 }
 
-/** Identity of an item entry: the whole payload, never just the title. */
+/** Identity of an item entry: the whole payload, never just the title.
+ *  The source app is part of it — two apps may stage an item with the same
+ *  title, and they are different attachments. */
 function sameItem(a: FileEntry, b: FileEntry): boolean {
   if (a.kind !== 'item' || b.kind !== 'item') return false
-  return (a.title ?? '') === (b.title ?? '')
+  return (a.appId ?? '') === (b.appId ?? '')
+    && (a.title ?? '') === (b.title ?? '')
     && (a.subtitle ?? '') === (b.subtitle ?? '')
     && (a.text ?? '') === (b.text ?? '')
     && (a.images ?? []).join(',') === (b.images ?? []).join(',')

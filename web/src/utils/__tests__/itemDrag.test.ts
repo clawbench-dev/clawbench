@@ -1,5 +1,17 @@
-import { describe, it, expect } from 'vitest'
-import { itemEntryFromPayload, readItemDragData, hasItemDragData, setItemDragData, ITEM_DRAG_MIME } from '@/utils/itemDrag'
+import { describe, it, expect, beforeEach, vi } from 'vitest'
+import {
+  itemEntryFromPayload,
+  readItemDragData,
+  hasItemDragData,
+  setItemDragData,
+  ITEM_DRAG_MIME,
+  setPendingItemDrag,
+  hasPendingItemDrag,
+  takePendingItemDrag,
+  clearPendingItemDrag,
+  useAppScopedItem,
+} from '@/utils/itemDrag'
+import { fileEntryKey, normalizeFileEntry } from '@/utils/fileAttachmentUtils'
 
 /**
  * 应用把一条东西拖到聊天区，载荷是应用自己写的（iframe 里，import 不到宿主）。
@@ -100,5 +112,90 @@ describe('拖拽载荷读写', () => {
     expect(entries['text/plain']).toBe('待办 A')
     // 写进去的东西必须能被自己读回来（宿主侧往返）。
     expect(readItemDragData(dataTransfer(entries))?.title).toBe('待办 A')
+  })
+})
+
+// ── 跨文档交接 ────────────────────────────────────────────────────────────
+//
+// 应用页面在 sandbox iframe 里，对主页面来说是跨源拖拽，浏览器可能不让主页面读
+// 自定义 MIME（连 types 里都可能没有）。所以载荷在 dragstart 时用 postMessage
+// 提前交过来，落点先读 dataTransfer，读不到再用这一份。
+describe('待落点的条目交接', () => {
+  const entry = { path: '', kind: 'item' as const, title: '把导出功能补上', images: [] }
+
+  beforeEach(() => clearPendingItemDrag())
+
+  it('交接后可以被落点取到，且取一次就没了', () => {
+    setPendingItemDrag(entry)
+    expect(hasPendingItemDrag()).toBe(true)
+    expect(takePendingItemDrag()).toMatchObject({ title: '把导出功能补上' })
+    // 取走以后不能再用：否则下一次拖别的东西会沿用上一次的内容。
+    expect(hasPendingItemDrag()).toBe(false)
+    expect(takePendingItemDrag()).toBeNull()
+  })
+
+  it('没交接时取不到', () => {
+    expect(hasPendingItemDrag()).toBe(false)
+    expect(takePendingItemDrag()).toBeNull()
+  })
+
+  it('清掉以后不再生效（拖拽被取消）', () => {
+    setPendingItemDrag(entry)
+    clearPendingItemDrag()
+    expect(hasPendingItemDrag()).toBe(false)
+  })
+
+  it('过期的交接不再生效', () => {
+    vi.useFakeTimers()
+    try {
+      setPendingItemDrag(entry)
+      vi.advanceTimersByTime(11_000)
+      expect(hasPendingItemDrag()).toBe(false)
+      expect(takePendingItemDrag()).toBeNull()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('交接 null 等于清掉', () => {
+    setPendingItemDrag(entry)
+    setPendingItemDrag(null)
+    expect(hasPendingItemDrag()).toBe(false)
+  })
+})
+
+// ── 来源应用（点卡片要能回到那个应用） ──────────────────────────────────────
+describe('条目的来源应用', () => {
+  const png = uploadPath('f')
+
+  it('载荷里的 appId 会被保留', () => {
+    const entry = itemEntryFromPayload({ title: '把导出功能补上', appId: 'todo-app', images: [png] })
+    expect(entry?.appId).toBe('todo-app')
+  })
+
+  it('删除太长的 appId（会被持久化）', () => {
+    const entry = itemEntryFromPayload({ title: 'x', appId: 'a'.repeat(200) })
+    expect(entry?.appId).toHaveLength(64)
+  })
+
+  it('页面自己写的 appId 会被容器改写成本容器', () => {
+    // 页面不能靠这个字段把卡片指到别的应用上。
+    const entry = { path: '', kind: 'item' as const, title: 'x', appId: 'someone-else' }
+    expect(useAppScopedItem(entry, 'todo-app')?.appId).toBe('todo-app')
+  })
+
+  it('容器给不出 id 时把它去掉，而不是留一个假的', () => {
+    const entry = { path: '', kind: 'item' as const, title: 'x', appId: 'someone-else' }
+    expect(useAppScopedItem(entry, '')?.appId).toBeUndefined()
+  })
+
+  it('来源应用是身份的一部分：同名条目来自不同应用不该被合并', () => {
+    const a = fileEntryKey({ path: '', kind: 'item', title: '同名', appId: 'app-a' })
+    const b = fileEntryKey({ path: '', kind: 'item', title: '同名', appId: 'app-b' })
+    expect(a).not.toBe(b)
+  })
+
+  it('normalizeFileEntry 不会把 appId 丢掉（每次渲染都会跑）', () => {
+    expect(normalizeFileEntry({ path: '', kind: 'item', title: 'x', appId: 'todo-app' }).appId).toBe('todo-app')
   })
 })

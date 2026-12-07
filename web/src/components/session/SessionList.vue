@@ -339,7 +339,7 @@ import { useSessionIdentity, reconcileRunningSessions, renameSessionById } from 
 import { useGlobalEvents } from '@/composables/useGlobalEvents'
 import { hasQuoteDragData, readQuoteDragData } from '@/utils/quoteDrag'
 import { attachDragTargets, hasAttachDragData, readAttachDragData } from '@/utils/attachDrag'
-import { hasItemDragData, readItemDragData } from '@/utils/itemDrag'
+import { hasItemDragData, hasPendingItemDrag, readItemDragData, takePendingItemDrag } from '@/utils/itemDrag'
 import { hydrateDraggedQuote } from '@/utils/quoteHydrate'
 import { dispatchToTarget, mintPendingQuoteId, requestTarget } from '@/composables/useConversationTarget'
 import { useCrossProjectSessions } from '@/composables/useCrossProjectSessions.ts'
@@ -455,7 +455,9 @@ const quoteDropSessionId = ref('')
 /** Whether this drag event is one a row can accept (quote card, internal file
  *  drag, or an item dragged out of a hosted app). */
 function isRowDropPayload(dt) {
-  return hasQuoteDragData(dt) || hasAttachDragData(dt) || hasItemDragData(dt)
+  // 条目还有一条备用通道：沙箱 iframe 跨源，自定义 MIME 可能在 dataTransfer 里
+  // 读不到，载荷改为应用 postMessage 交过来（见 utils/itemDrag.ts）。
+  return hasQuoteDragData(dt) || hasAttachDragData(dt) || hasItemDragData(dt) || hasPendingItemDrag()
 }
 
 function onRowDropOver(e, sessionId) {
@@ -475,7 +477,7 @@ function onRowDrop(e, sessionId) {
   // plain attach payload is a path. Reading an item as an attach payload would
   // contribute an empty path.
   const quote = readQuoteDragData(e.dataTransfer)
-  const item = quote ? null : readItemDragData(e.dataTransfer)
+  const item = quote ? null : (readItemDragData(e.dataTransfer) ?? takePendingItemDrag())
   const attach = quote || item ? null : readAttachDragData(e.dataTransfer)
   quoteDropSessionId.value = ''
   if (!quote && !item && !attach) return
@@ -1291,7 +1293,42 @@ watch(shareAllowed, (enabled, wasEnabled) => {
 
 defineExpose({ loadSessions, addSessionLocally, reload })
 
+/**
+ * 应用页用指针驱动的一次拖拽（沙箱 iframe 里的 HTML5 拖拽投递不到父页面，
+ * 见 HostAppFrame 的说明）。这里判定"指针是不是落在某一行上"。
+ *
+ * 与聊天列共用同一条事件：两边各判各的落点，谁命中谁处理，互不干扰。
+ */
+const ITEM_POINTER_DRAG_EVENT = 'clawbench-item-pointer-drag'
+
+/** 页面坐标落在哪一行上？返回该行的 session id，没有就是空串。 */
+function sessionRowAt(x, y) {
+  if (typeof document === 'undefined') return ''
+  const el = document.elementFromPoint(x, y)
+  const row = el && el.closest('.session-row')
+  return (row && row.dataset.sessionId) || ''
+}
+
+function onItemPointerDrag(ev) {
+  const detail = ev.detail
+  if (!detail) return
+  const x = detail.x
+  const y = detail.y
+  if (detail.phase === 'move') {
+    quoteDropSessionId.value = typeof x === 'number' && typeof y === 'number' ? sessionRowAt(x, y) : ''
+    return
+  }
+  quoteDropSessionId.value = ''
+  if (detail.phase !== 'end' || !detail.item) return
+  if (typeof x !== 'number' || typeof y !== 'number') return
+  const sessionId = sessionRowAt(x, y)
+  if (!sessionId) return
+  // 一条条目就是一条附件，整体交过去（与 HTML5 那条路同一个投递函数）。
+  deliverDraggedAttachments([detail.item], sessionId)
+}
+
 onMounted(() => {
+  window.addEventListener(ITEM_POINTER_DRAG_EVENT, onItemPointerDrag)
   loadSessions()
   loadFilterTags()
   // Seed the share badges for this project in one request.
@@ -1310,6 +1347,7 @@ onMounted(() => {
   })
 })
 onUnmounted(() => {
+  window.removeEventListener(ITEM_POINTER_DRAG_EVENT, onItemPointerDrag)
   removeEventHandler?.()
   removeEventHandler = null
   if (reloadDebounce) { clearTimeout(reloadDebounce); reloadDebounce = null }

@@ -103,6 +103,23 @@
       一个外站页面；那个页面发回来的 postMessage，其 `source` 同样是这个 iframe
       的窗口，父侧按窗口身份认人的校验便形同虚设。要开窗先改这条。
     -->
+    <!--
+      拖拽时跟手的标签。
+
+      为什么由父页面画：应用页在 iframe 里，它自己画的东西出不了 iframe 的边界，
+      拖到聊天区的路上就"消失"了。标签由父页面按页面坐标定位，跨出边界仍然看得见。
+      纯装饰：不接收指针事件，否则它会挡住落点判定用的 elementFromPoint。
+    -->
+    <div
+      v-if="dragGhost"
+      class="host-app-drag-ghost"
+      :style="{ left: dragGhost.x + 'px', top: dragGhost.y + 'px' }"
+      aria-hidden="true"
+    >
+      <Boxes class="host-app-drag-ghost-icon" />
+      <span class="host-app-drag-ghost-title">{{ dragGhost.title }}</span>
+    </div>
+
     <iframe
       v-if="!app.broken && !needsStart"
       :key="reloadKey"
@@ -131,7 +148,7 @@ import { attachVoiceBridge } from '@/utils/voiceBridge'
 import { isDarkTheme } from '@/utils/themeMeta'
 import { ATTACH_DRAG_MIME, attachDragTargets, readAttachDragData } from '@/utils/attachDrag'
 import { QUOTE_DRAG_MIME, readQuoteDragData } from '@/utils/quoteDrag'
-import { ITEM_DRAG_MIME, readItemDragData } from '@/utils/itemDrag'
+import { ITEM_DRAG_MIME, hasPendingItemDrag, itemEntryFromPayload, readItemDragData, setPendingItemDrag, takePendingItemDrag, useAppScopedItem } from '@/utils/itemDrag'
 import { appDataScope, bumpDataRevision, dataRevision } from '@/composables/useDataRevision'
 
 /**
@@ -369,6 +386,21 @@ function onWindowMessage(ev: MessageEvent): void {
     if (id) activeStreams.get(id)?.abort()
     return
   }
+  if (kind === 'itemDragStart' || kind === 'itemDragMove' || kind === 'itemDragEnd' || kind === 'itemDragCancel') {
+    onItemPointerDrag(kind, data)
+    return
+  }
+  if (kind === 'dragItem') {
+    // 应用开始拖一条内容出来（HTML5 那条路）。沙箱 iframe 与主页面跨源，浏览器
+    // 不会把拖拽事件投递给父页面，所以这条路只在未沙箱时有意义；载荷照样先收下，
+    // 落点时先读 dataTransfer、读不到再用这一份。
+    setPendingItemDrag(useAppScopedItem(itemEntryFromPayload(data.item), props.app.id))
+    return
+  }
+  if (kind === 'dragItemEnd') {
+    setPendingItemDrag(null)
+    return
+  }
   if (kind !== 'injectChat') return
   const text = typeof data.text === 'string' ? data.text : ''
   const files = normalizeInjectFiles(data.files)
@@ -385,6 +417,75 @@ function onWindowMessage(ev: MessageEvent): void {
  * 只放行平台上传接口分配的那种路径：`.clawbench/uploads/<64 位内容哈希>.<图片扩展名>`。
  * 不能放宽成"uploads 目录下的任意文件名"：那里还有用户自己粘贴上传的文件。
  */
+/**
+ * 应用页用指针驱动的一次拖拽。
+ *
+ * 为什么不是 HTML5 拖拽：应用页在沙箱 iframe 里（origin 是 opaque），对主界面
+ * 来说是跨源文档，浏览器**根本不把拖拽事件投递给父页面**——实测同源 iframe 父页面
+ * 能收到 dragenter/dragover，沙箱 iframe 一个都收不到，于是"松手落在聊天区"永远
+ * 不会发生。指针事件没有这个限制：按住时事件仍回到按下它的元素（哪怕指针已经
+ * 离开 iframe）。
+ *
+ * 所以坐标由应用报上来（iframe 内的 clientX/clientY），这里加上 iframe 在页面里的
+ * 位置换成页面坐标，再广播给界面自己判断落点。落点判定不在这里做：哪个元素算
+ * "聊天区"、哪些算"会话行"是界面的知识，不是应用容器的。
+ */
+const ITEM_POINTER_DRAG_EVENT = 'clawbench-item-pointer-drag'
+
+interface DragGhostState {
+  title: string
+  x: number
+  y: number
+}
+
+const dragGhost = ref<DragGhostState | null>(null)
+
+/** 应用报上来的 iframe 内坐标 → 页面坐标。拿不到 iframe 或坐标不合法时返回 null。 */
+function toPageCoords(data: Record<string, unknown>): { x: number; y: number } | null {
+  const frame = frameRef.value
+  if (!frame) return null
+  const x = typeof data.x === 'number' ? data.x : Number.NaN
+  const y = typeof data.y === 'number' ? data.y : Number.NaN
+  if (!Number.isFinite(x) || !Number.isFinite(y)) return null
+  const rect = frame.getBoundingClientRect()
+  return { x: rect.left + x, y: rect.top + y }
+}
+
+function onItemPointerDrag(kind: string, data: Record<string, unknown>): void {
+  if (kind === 'itemDragStart') {
+    // 来源应用由这里盖章：只有容器知道这次拖拽来自哪个 iframe。
+    const entry = useAppScopedItem(itemEntryFromPayload(data.item), props.app.id)
+    // 校验不过（比如图片指向项目里任意文件）就当这次拖拽不存在：界面不该为一条
+    // 落不了地的拖拽亮起落点提示。
+    if (!entry) return
+    setPendingItemDrag(entry)
+    const pos = toPageCoords(data)
+    dragGhost.value = { title: entry.title || entry.text || '', x: pos?.x ?? 0, y: pos?.y ?? 0 }
+    return
+  }
+
+  if (kind === 'itemDragMove') {
+    const pos = toPageCoords(data)
+    if (!pos) return
+    if (dragGhost.value) dragGhost.value = { ...dragGhost.value, x: pos.x, y: pos.y }
+    window.dispatchEvent(new CustomEvent(ITEM_POINTER_DRAG_EVENT, {
+      detail: { phase: 'move', x: pos.x, y: pos.y },
+    }))
+    return
+  }
+
+  dragGhost.value = null
+  const pos = toPageCoords(data)
+  const entry = takePendingItemDrag()
+  if (kind === 'itemDragEnd' && pos && entry) {
+    window.dispatchEvent(new CustomEvent(ITEM_POINTER_DRAG_EVENT, {
+      detail: { phase: 'end', x: pos.x, y: pos.y, item: entry },
+    }))
+    return
+  }
+  window.dispatchEvent(new CustomEvent(ITEM_POINTER_DRAG_EVENT, { detail: { phase: 'cancel' } }))
+}
+
 const INJECT_FILE_RE = /^\.clawbench\/uploads\/[0-9a-f]{64}\.(?:png|jpe?g|gif|webp)$/
 const INJECT_MAX_FILES = 4
 
@@ -813,7 +914,7 @@ function onFrameLoad(): void {
 function onDragOver(ev: DragEvent): void {
   const types = ev.dataTransfer?.types
   if (!types) return
-  if (types.includes(ATTACH_DRAG_MIME) || types.includes(QUOTE_DRAG_MIME) || types.includes(ITEM_DRAG_MIME)) {
+  if (types.includes(ATTACH_DRAG_MIME) || types.includes(QUOTE_DRAG_MIME) || types.includes(ITEM_DRAG_MIME) || hasPendingItemDrag()) {
     // 只有认得的格式才 preventDefault，否则会让外层的拖拽落点以为这里不接。
     ev.preventDefault()
     if (ev.dataTransfer) ev.dataTransfer.dropEffect = 'copy'
@@ -824,7 +925,8 @@ function onDrop(ev: DragEvent): void {
   const dt = ev.dataTransfer
   if (!dt) return
   const types = Array.from(dt.types ?? [])
-  if (!types.includes(ATTACH_DRAG_MIME) && !types.includes(QUOTE_DRAG_MIME) && !types.includes(ITEM_DRAG_MIME)) return
+  const known = types.includes(ATTACH_DRAG_MIME) || types.includes(QUOTE_DRAG_MIME) || types.includes(ITEM_DRAG_MIME)
+  if (!known && !hasPendingItemDrag()) return
 
   // 两种格式**互斥解析**：先试引用，只有它为空才试附件。
   //
@@ -838,7 +940,10 @@ function onDrop(ev: DragEvent): void {
   // 条目排在附件之前、引用之后：条目自带标题和图片（比"一个路径"更具体），
   // 但它没有路径，被当成附件解析只会得到一条空路径。
   const quote = readQuoteDragData(dt)
-  const item = quote ? null : readItemDragData(dt)
+  // 条目：先读 dataTransfer，读不到就用应用通过 postMessage 交过来的那一份
+  // （沙箱 iframe 跨源，自定义 MIME 可能读不到）。来源应用一律以本容器为准。
+  const direct = quote ? null : readItemDragData(dt)
+  const item = quote ? null : useAppScopedItem(direct ?? takePendingItemDrag(), props.app.id)
   const attach = quote || item ? null : readAttachDragData(dt)
   ev.preventDefault()
   ev.stopPropagation()
@@ -894,6 +999,39 @@ defineExpose({
 </script>
 
 <style scoped>
+/* 拖拽时跟手的标签：定位在页面坐标（left/top 由模板给），不接收指针事件，
+   否则 elementFromPoint 会命中它自己，落点判定永远失败。 */
+.host-app-drag-ghost {
+  position: fixed;
+  z-index: var(--z-popover, 9999);
+  transform: translate(12px, 10px);
+  display: inline-flex;
+  align-items: center;
+  gap: calc(6 * var(--dp));
+  max-width: calc(240 * var(--dp));
+  padding: calc(6 * var(--dp)) calc(10 * var(--dp));
+  border-radius: var(--radius-md, 10px);
+  background: var(--bg-elevated, #fff);
+  border: 1px solid var(--border-color);
+  box-shadow: 0 calc(6 * var(--dp)) calc(20 * var(--dp)) rgba(0, 0, 0, 0.18);
+  font-size: var(--font-size-sm);
+  color: var(--text-primary);
+  pointer-events: none;
+}
+
+.host-app-drag-ghost-icon {
+  width: calc(14 * var(--dp));
+  height: calc(14 * var(--dp));
+  flex: none;
+  opacity: 0.7;
+}
+
+.host-app-drag-ghost-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .host-app-frame {
   position: relative;
   display: flex;
