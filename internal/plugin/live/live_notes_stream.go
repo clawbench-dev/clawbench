@@ -238,6 +238,37 @@ func (n *notesStreamRelay) writeAudio(pcm []byte) error {
 	return n.session.Write(pcm)
 }
 
+// liveNoteLineDelta returns the part of the engine's text that has not been
+// stored yet.
+//
+// A streaming engine re-sends the WHOLE session's text on every update, so the
+// new line is normally `full` minus the prefix already committed. The engine
+// also revises text it emitted a while ago ("呃，成龙" later arriving as the
+// same sentence with 嗯), and then the committed text is no longer a prefix at
+// all. Subtracting nothing in that case stored the entire meeting again as one
+// row: a real meeting ended up with 14 such rows, one of them 2001 characters
+// of re-emitted speech, which is what made the transcript read as one person
+// repeating themselves and what buried the speaker labels.
+//
+// The line therefore starts where the two texts stop agreeing. Rows already
+// written cannot be corrected retroactively, so the text the engine reworded
+// after that point appears twice — a sentence's worth at most, instead of the
+// whole meeting. Runes, not bytes: slicing mid-rune would store invalid UTF-8.
+func liveNoteLineDelta(committed, full string) string {
+	if committed == "" {
+		return full
+	}
+	if rest, ok := strings.CutPrefix(full, committed); ok {
+		return rest
+	}
+	a, b := []rune(committed), []rune(full)
+	agree := 0
+	for agree < len(a) && agree < len(b) && a[agree] == b[agree] {
+		agree++
+	}
+	return string(b[agree:])
+}
+
 // forwardResults mirrors the engine's revisions to the client.
 func (n *notesStreamRelay) forwardResults() {
 	for res := range n.session.Results() {
@@ -253,7 +284,7 @@ func (n *notesStreamRelay) forwardResults() {
 		n.lastResultAt = time.Now()
 		// The engine returns the WHOLE session's text every time, so what is new
 		// is the part after what has already been stored.
-		partial := strings.TrimPrefix(res.Text, n.committed)
+		partial := liveNoteLineDelta(n.committed, res.Text)
 		n.mu.Unlock()
 		if partial != "" {
 			_ = sendNotesStreamMsg(n.conn, map[string]any{sttWSType: "partial", liveNoteTextKey: partial})
@@ -285,7 +316,7 @@ func (n *notesStreamRelay) commitIfDue(ctx context.Context) {
 	now := time.Now()
 	n.mu.Lock()
 	full := n.current
-	text := strings.TrimSpace(strings.TrimPrefix(full, n.committed))
+	text := strings.TrimSpace(liveNoteLineDelta(n.committed, full))
 	settled := !n.lastResultAt.IsZero() && now.Sub(n.lastResultAt) >= notesStreamCommitAfterMS*time.Millisecond
 	tooLong := !n.lineStart.IsZero() && now.Sub(n.lineStart) >= notesStreamMaxLineMS*time.Millisecond
 	var startedAt time.Time
@@ -339,7 +370,7 @@ func (n *notesStreamRelay) commitBufferedIfDue(ctx context.Context) {
 // been stored yet. Remembering `full` is what keeps the second line from
 // repeating the first.
 func (n *notesStreamRelay) commit(ctx context.Context, full string, startedAt time.Time) {
-	text := strings.TrimSpace(strings.TrimPrefix(full, n.committed))
+	text := strings.TrimSpace(liveNoteLineDelta(n.committed, full))
 	if text == "" {
 		return
 	}

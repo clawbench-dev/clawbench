@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"clawbench/internal/model"
 	"clawbench/internal/stt"
@@ -435,4 +436,124 @@ func TestCommitBufferedIfDue_TranscribeFailureDropsTheChunk(t *testing.T) {
 
 	assert.NotPanics(t, func() { relay.commitBufferedIfDue(context.Background()) })
 	assert.Empty(t, relay.pending, "the failed chunk is consumed, not kept forever")
+}
+
+// The line is what the engine added, not what it re-sent.
+//
+// A streaming engine keeps revising text it already emitted. A real meeting
+// exposed this: 14 of 34 rows restarted with the same opening paragraph (the
+// longest was 2001 characters — the whole meeting again), because the committed
+// text was no longer a prefix of the new one and nothing was subtracted.
+func TestLiveNoteLineDelta(t *testing.T) {
+	for _, tc := range []struct {
+		name            string
+		committed, full string
+		want            string
+		why             string
+	}{
+		{
+			name:      "nothing stored yet",
+			committed: "",
+			full:      "你好",
+			want:      "你好",
+		},
+		{
+			name:      "the usual case: the engine appended",
+			committed: "你好今天",
+			full:      "你好今天我们讨论",
+			want:      "我们讨论",
+		},
+		{
+			name:      "the engine rewrote a word it already sent",
+			committed: "年都过去了，我们也还是给大家拜个晚年。",
+			full:      "年都过去了，我们也依然给大家拜个晚年。距离。",
+			want:      "依然给大家拜个晚年。距离。",
+			why:       "the line starts where the two texts stop agreeing, not at the beginning",
+		},
+		{
+			name:      "no new speech, only a rewrite",
+			committed: "前面说的那句",
+			full:      "前面说的那句子",
+			want:      "子",
+		},
+		{
+			name:      "the rewrite is at the very first character",
+			committed: "甲说的话",
+			full:      "乙说的话还有更多",
+			want:      "乙说的话还有更多",
+			why:       "nothing agrees, so nothing can be subtracted",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.want, liveNoteLineDelta(tc.committed, tc.full), tc.why)
+		})
+	}
+}
+
+// Slicing on a byte boundary would cut a Chinese character in half and store
+// invalid UTF-8 in the transcript.
+func TestLiveNoteLineDelta_KeepsRunesWhole(t *testing.T) {
+	committed := "第一句话"
+	full := "第一句话第二句话"
+	delta := liveNoteLineDelta(committed, full)
+	assert.Equal(t, "第二句话", delta)
+	assert.True(t, utf8.ValidString(delta))
+}
+
+// End to end: the engine rewrites a word it sent earlier and then keeps going.
+// The stored line must be the new speech, not the whole meeting again.
+func TestLiveNotesStream_EngineRewriteDoesNotResendTheWholeMeeting(t *testing.T) {
+	db := setupLiveNotesDB(t)
+	resetLiveRegistry(t)
+	project := projPath("/proj/a")
+	room, err := LiveRegistry.Create(project, "会议")
+	require.NoError(t, err)
+
+	opening := "年都过去了，我们也还是给大家拜个晚年。年更节目终于来拜年了是吧？"
+	first := opening
+	second := opening + "你这也确实够晚了。"
+	// The engine now goes back and inserts a word inside the paragraph it has
+	// already sent, then continues with new speech.
+	third := strings.Replace(opening, "拜个晚年", "拜个晚年哈", 1) +
+		"你这也确实够晚了。距离，对，我本来我们去年是十周年。"
+
+	provider := newStubStreamProvider(first, second, third)
+	prev := stt.Current()
+	stt.SetCurrent(provider)
+	t.Cleanup(func() { stt.SetCurrent(prev) })
+
+	srv := httptest.NewServer(http.HandlerFunc(LiveNotesStreamWS))
+	t.Cleanup(srv.Close)
+
+	conn := streamDial(t, srv, project, room.Token())
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	require.NoError(t, conn.Write(ctx, websocket.MessageBinary, loudPCM(1)))
+	assert.Equal(t, first, readUntilLine(t, conn)["text"])
+
+	require.NoError(t, conn.Write(ctx, websocket.MessageBinary, loudPCM(1)))
+	assert.Equal(t, "你这也确实够晚了。", readUntilLine(t, conn)["text"])
+
+	require.NoError(t, conn.Write(ctx, websocket.MessageBinary, loudPCM(1)))
+	line := readUntilLine(t, conn)["text"].(string)
+	assert.NotEqual(t, third, line, "the whole text must not be stored again")
+	assert.NotContains(t, line, "年都过去了", "the opening paragraph must not be re-stored")
+	assert.Less(t, len([]rune(line)), len([]rune(third)))
+	assert.Contains(t, line, "十周年", "the new speech is still there")
+
+	var texts []string
+	rows, err := db.Query(`SELECT text FROM live_notes_segments WHERE channel = 'mic' ORDER BY id`)
+	require.NoError(t, err)
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var text string
+		require.NoError(t, rows.Scan(&text))
+		texts = append(texts, text)
+	}
+	require.NoError(t, rows.Err())
+	require.Len(t, texts, 3, "three settles, three lines")
+	stored := strings.Join(texts, "")
+	assert.Less(t, len([]rune(stored)), 2*len([]rune(third)),
+		"the transcript must not grow by the whole text on every revision")
 }
