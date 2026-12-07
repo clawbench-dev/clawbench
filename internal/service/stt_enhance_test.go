@@ -314,3 +314,52 @@ func TestSTTEnhancementPreview(t *testing.T) {
 		t.Fatalf("off view = %+v", view)
 	}
 }
+
+// TestSTTSummaryModelKeyUsesProviderDefault covers the other half of #786.
+//
+// Leaving the model name blank means "use the bound provider's default" (the
+// request path resolves it through SummaryModel). The enhancement gate used to
+// read the raw Model field, so that configuration produced an empty key and
+// turned the whole feature off: no background summary, and the settings preview
+// reported "no model configured" while a model really was available.
+func TestSTTSummaryModelKeyUsesProviderDefault(t *testing.T) {
+	model.ReplaceProviders([]*model.Provider{{
+		ID:           7,
+		Name:         "Summary",
+		Protocol:     model.ProviderProtocolOpenAI,
+		BaseURL:      "https://summary.invalid",
+		APIKey:       "k",
+		Models:       []string{"provider-default"},
+		DefaultModel: "provider-default",
+	}})
+	t.Cleanup(func() { model.ReplaceProviders(nil) })
+
+	resetSTTEnhance(t, model.STTConfig{}, t.TempDir())
+	pid := int64(7)
+	model.ConfigInstance.AISummary.ProviderID = &pid
+	model.ConfigInstance.AISummary.Model = ""
+
+	if got := sttSummaryModelKey(); got != "provider-default" {
+		t.Fatalf("sttSummaryModelKey() = %q, want the provider default", got)
+	}
+
+	// An explicit name still wins over the provider default.
+	model.ConfigInstance.AISummary.Model = "explicit"
+	if got := sttSummaryModelKey(); got != "explicit" {
+		t.Fatalf("sttSummaryModelKey() = %q, want the explicit model", got)
+	}
+
+	// A provider that curates no default leaves the key empty: the caller then
+	// falls back to its own constant, and the enhancement is not gated on it.
+	model.ConfigInstance.AISummary.Model = ""
+	model.ReplaceProviders([]*model.Provider{{
+		ID:       7,
+		Name:     "Summary",
+		Protocol: model.ProviderProtocolOpenAI,
+		BaseURL:  "https://summary.invalid",
+		APIKey:   "k",
+	}})
+	if got := sttSummaryModelKey(); got != "" {
+		t.Fatalf("sttSummaryModelKey() = %q, want empty when no model is known", got)
+	}
+}

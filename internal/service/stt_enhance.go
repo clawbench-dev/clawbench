@@ -476,12 +476,19 @@ func sttEnhanceCached(projectPath, fileName, doc string) sttEnhanceEntry {
 // sttSummaryModelKey identifies the summary configuration. The cache is keyed
 // on it so configuring a model later invalidates the previous extract without
 // the document having to change.
+//
+// It must be SummaryModel(), not the raw Model field: leaving the model blank
+// means "use the provider's default" everywhere else (btw, live minutes), and
+// the request below resolves the same way. Reading the raw field answered ""
+// for that configuration, which turned the whole enhancement off — the
+// background summary never ran and the settings preview claimed no model was
+// configured.
 func sttSummaryModelKey() string {
 	cfg := model.ConfigInstance.AISummary
 	if _, _, _, ok := cfg.SummaryEndpoint(); !ok {
 		return ""
 	}
-	return cfg.Model
+	return cfg.SummaryModel()
 }
 
 // sttEnhanceSummarizeInBackground starts at most one summary for a project whose
