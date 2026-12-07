@@ -3615,6 +3615,8 @@ export default {
   locale: {
   },
   hostApps: {
+    startTitle: 'This app is not running',
+    startFailed: 'Could not start',
     notRunning: 'This app is not running yet.',
     start: 'Start',
     stop: 'Stop',

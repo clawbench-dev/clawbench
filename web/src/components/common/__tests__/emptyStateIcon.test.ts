@@ -48,6 +48,7 @@ const COMPONENT = 'src/components/common/EmptyState.vue'
 const EMPTY_STATES = [
   'src/App.vue',
   'src/components/chat/ChatMessageList.vue',
+  'src/components/dock/HostAppFrame.vue',
   'src/components/file/FileManagerContent.vue',
   'src/components/forge/ForgeOverviewList.vue',
   'src/components/forge/ForgePanelContent.vue',

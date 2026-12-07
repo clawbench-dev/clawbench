@@ -37,8 +37,15 @@
               <span v-if="isHidden(item.id)" class="appcenter-hidden-tag">{{ t('appCenter.hiddenTag') }}</span>
             </div>
 
-            <!-- 坏在哪：原样显示，用户不需要自己去翻日志。 -->
-            <p v-if="item.broken" class="appcenter-reason">{{ item.broken }}</p>
+            <!-- 坏在哪：原样显示，用户不需要自己去翻日志。
+                 用共享的横幅而不是一行红字——同一个"装得不对"，在左栏和应用中心
+                 必须是同一种长相。 -->
+            <WarningBanner
+              v-if="item.broken"
+              class="appcenter-reason"
+              :title="t('hostApps.broken')"
+              :text="item.broken"
+            />
 
             <div class="appcenter-actions">
               <button
@@ -85,6 +92,7 @@ import { Boxes } from 'lucide-vue-next'
 import ActionBar from '@/components/common/ActionBar.vue'
 import RefreshButton from '@/components/common/RefreshButton.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
+import WarningBanner from '@/components/common/WarningBanner.vue'
 import '@/assets/modal-footer-btn.css'
 import { useDialog } from '@/composables/useDialog'
 import { useToast } from '@/composables/useToast'
@@ -317,11 +325,12 @@ async function onDelete(id: string, name: string): Promise<void> {
   color: var(--text-muted);
 }
 
+/* 横幅本身的样子归 `WarningBanner`（橙色底、圆角、图标）；这里只留它在这张
+   卡片里的位置——和上面那行名字隔开一点。scoped 规则能到子组件的根元素。 */
 .appcenter-reason {
-  margin: var(--space-2) 0 0;
-  font-size: var(--font-size-sm);
-  color: #ef4444;
-  word-break: break-all;
+  margin-top: var(--space-3);
+  /* 卡片宽度由列表决定，横幅不必再收一道 420dp。 */
+  max-width: none;
 }
 
 /* 按钮沿用全站 .fbtn（30dp 高、胶囊圆角），不再自己造一套。 */

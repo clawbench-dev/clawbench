@@ -3606,6 +3606,8 @@ export default {
   locale: {
   },
   hostApps: {
+    startTitle: '应用没有在运行',
+    startFailed: '启动失败',
     notRunning: '这个应用还没有启动。',
     start: '启动',
     stop: '停止',
