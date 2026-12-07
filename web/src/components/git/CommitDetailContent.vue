@@ -46,7 +46,10 @@
       </div>
 
       <p class="cdp-subject">{{ detail.subject }}</p>
-      <p v-if="detail.body" class="cdp-message">{{ detail.body }}</p>
+      <!-- Rendered as Markdown: a commit body is written in it (lists, bold,
+           fenced snippets, links), and this is the place the user opens to read
+           the author's reasoning. See utils/commitMessage.ts for the pipeline. -->
+      <div v-if="bodyHtml" class="cdp-message markdown-body" v-html="bodyHtml" />
 
       <div class="cdp-meta">
         <span class="cdp-avatar">{{ detail.author.slice(0, 1) }}</span>
@@ -112,6 +115,7 @@ import { useI18n } from 'vue-i18n'
 import { Check, Copy } from 'lucide-vue-next'
 import { copyText } from '@/utils/clipboard'
 import { formatRelativeTime } from '@/utils/format'
+import { renderCommitMessageHtml } from '@/utils/commitMessage.ts'
 import type { CommitDetail, CommitDetailStatus } from '@/composables/useCommitDetailPopover.ts'
 
 /**
@@ -148,6 +152,9 @@ const visibleFiles = computed(() => props.detail?.files.slice(0, MAX_FILE_ROWS) 
 const hiddenFileCount = computed(() =>
   Math.max(0, (props.detail?.totalFiles ?? 0) - visibleFiles.value.length)
 )
+
+/** The message body, rendered once per distinct text (see commitMessage.ts). */
+const bodyHtml = computed(() => renderCommitMessageHtml(props.detail?.body ?? ''))
 
 const relativeDate = computed(() => formatRelativeTime(props.detail?.date ?? ''))
 const absoluteDate = computed(() => {
@@ -265,12 +272,54 @@ onBeforeUnmount(() => {
   margin: var(--space-2) 0 0;
   font-size: var(--font-size-sm);
   color: var(--text-secondary);
-  white-space: pre-wrap;
   overflow-wrap: anywhere;
   /* Deliberately NOT capped or faded. A commit message's paragraphs are the
      part the user opened the card to read, and the shell around this content
      scrolls (the card body, the drawer body) — clipping it here just hid the
-     rest with no way to reach it. */
+     rest with no way to reach it.
+
+     The markdown-body defaults are for a page-sized document (centred, 900dp
+     wide, padded); inside the card the surrounding chrome already provides all
+     of that. */
+  max-width: none;
+  margin-inline: 0;
+  padding: 0;
+  background: transparent;
+}
+
+/* Inside a 420dp card, a heading at page scale would out-shout the subject line
+   above it. Keep markdown's structure, drop its display sizes. */
+.cdp-message :deep(h1),
+.cdp-message :deep(h2),
+.cdp-message :deep(h3),
+.cdp-message :deep(h4),
+.cdp-message :deep(h5),
+.cdp-message :deep(h6) {
+  margin: var(--space-3) 0 var(--space-2);
+  font-size: var(--font-size-md);
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.cdp-message :deep(p) {
+  margin: 0 0 var(--space-3);
+}
+
+.cdp-message :deep(ul),
+.cdp-message :deep(ol) {
+  margin: 0 0 var(--space-3);
+  padding-left: var(--space-7);
+}
+
+.cdp-message :deep(pre) {
+  margin: var(--space-2) 0 var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  font-size: var(--font-size-xs);
+}
+
+/* Last block's bottom margin would double with the meta row's spacing below. */
+.cdp-message :deep(> :last-child) {
+  margin-bottom: 0;
 }
 
 .cdp-meta {

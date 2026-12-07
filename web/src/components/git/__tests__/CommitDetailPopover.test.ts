@@ -332,6 +332,65 @@ describe('CommitDetailPopover — drawer on touch / narrow screens', () => {
   })
 })
 
+describe('CommitDetailPopover — the message body is Markdown', () => {
+  it('renders paragraphs, bold, lists and inline code', async () => {
+    fetchMock.mockResolvedValueOnce({
+      ok: true,
+      json: async () => detail({ body: '**重要**\n\n- 一\n- 二\n\n`code`' }),
+    })
+    const { wrapper } = await mountOpen()
+
+    const body = card()!.querySelector('.cdp-message')!
+    expect(body.classList.contains('markdown-body')).toBe(true)
+    expect(body.querySelector('strong')?.textContent).toBe('重要')
+    expect(body.querySelectorAll('li')).toHaveLength(2)
+    expect(body.querySelector('code')?.textContent).toBe('code')
+    // The source must not survive as visible text.
+    expect(body.textContent).not.toContain('**')
+    wrapper.unmount()
+  })
+
+  it('keeps a soft-wrapped paragraph on one block, not one line per sentence', async () => {
+    // The old plain-text rendering used `white-space: pre-wrap`, which turned
+    // every hard newline into a visible line break. Markdown joins them.
+    fetchMock.mockResolvedValueOnce({
+      ok: true,
+      json: async () => detail({ body: 'first line\nsecond line' }),
+    })
+    const { wrapper } = await mountOpen()
+
+    const body = card()!.querySelector('.cdp-message')!
+    // One paragraph, no hard break: markdown joins a soft-wrapped line. (The
+    // text node keeps the source newline, which the browser renders as a
+    // space — a `<br>` is what would make it two visible lines.)
+    expect(body.querySelectorAll('p')).toHaveLength(1)
+    expect(body.querySelector('br')).toBeNull()
+    expect(body.textContent).toContain('first line')
+    expect(body.textContent).toContain('second line')
+    wrapper.unmount()
+  })
+
+  it('keeps a fenced block as code rather than collapsing it into prose', async () => {
+    fetchMock.mockResolvedValueOnce({
+      ok: true,
+      json: async () => detail({ body: '```ts\nconst a = 1\n```' }),
+    })
+    const { wrapper } = await mountOpen()
+
+    const body = card()!.querySelector('.cdp-message')!
+    expect(body.querySelector('pre code')?.textContent).toContain('const a = 1')
+    wrapper.unmount()
+  })
+
+  it('shows nothing at all when there is no body', async () => {
+    fetchMock.mockResolvedValueOnce({ ok: true, json: async () => detail({ body: '' }) })
+    const { wrapper } = await mountOpen()
+
+    expect(card()!.querySelector('.cdp-message')).toBeNull()
+    wrapper.unmount()
+  })
+})
+
 describe('CommitDetailPopover — file rows', () => {
   it('splits each file into a name line and a directory line', async () => {
     const { wrapper } = await mountOpen()

@@ -69,8 +69,24 @@ describe('commit detail — the message body is not clipped', () => {
     expect(body).not.toMatch(/max-height/)
     expect(body).not.toMatch(/mask-image/)
     expect(body).not.toMatch(/overflow:\s*hidden/)
-    // The paragraphs the author wrote are meaningful: keep the newlines.
-    expect(body).toMatch(/white-space:\s*pre-wrap/)
+  })
+
+  it('renders the body as Markdown instead of one pre-wrapped text blob', () => {
+    // The body is Markdown by convention. `white-space: pre-wrap` on the
+    // container is the signature of the old plain-text rendering: it also
+    // disables the block layout that turns `- item` into a list.
+    expect(ruleBody(contentCss, '.cdp-message')).not.toMatch(/white-space:\s*pre-wrap/)
+    expect(contentCss).toMatch(/class="cdp-message markdown-body" v-html="bodyHtml"/)
+
+    // And the panel in the history view renders it the same way, through the
+    // same helper — the two surfaces must not disagree on how a body looks.
+    const meta = read('web/src/components/git/GitCommitMeta.vue')
+    expect(meta).toMatch(/class="diff-meta-value diff-meta-body markdown-body" v-html="bodyHtml"/)
+    expect(meta).toMatch(/from '@\/utils\/commitMessage\.ts'/)
+
+    // Both drop the page-sized markdown-body framing (centred, 900dp, padded).
+    expect(ruleBody(contentCss, '.cdp-message')).toMatch(/padding:\s*0/)
+    expect(ruleBody(meta, '.diff-meta-body')).toMatch(/padding:\s*0/)
   })
 })
 

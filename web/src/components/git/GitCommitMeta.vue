@@ -62,9 +62,12 @@
       <!-- Body and line counts come from the same commit-detail endpoint the
            chat hash card uses (shared cache), so the panel states what the
            commit actually did instead of only its subject line. -->
-      <div v-if="detail?.body" class="diff-meta-row">
+      <div v-if="bodyHtml" class="diff-meta-row">
         <span class="diff-meta-label">{{ t('git.commitMeta.body') }}</span>
-        <span class="diff-meta-value diff-meta-body">{{ detail.body }}</span>
+        <!-- Markdown, same renderer and same options as the chat hash card's
+             body (utils/commitMessage.ts) — the two surfaces must agree on what
+             a commit body looks like. -->
+        <div class="diff-meta-value diff-meta-body markdown-body" v-html="bodyHtml" />
       </div>
       <div v-if="detail && detail.totalFiles > 0" class="diff-meta-row">
         <span class="diff-meta-label">{{ t('git.commitMeta.changes') }}</span>
@@ -85,6 +88,7 @@ import { copyText } from '@/utils/clipboard.ts'
 import { baseName } from '@/utils/path.ts'
 import { FILE_OPEN_ICON_SVG } from '@/composables/useFilePathAnnotation.ts'
 import { fetchCommitDetail } from '@/composables/useCommitDetailPopover.ts'
+import { renderCommitMessageHtml } from '@/utils/commitMessage.ts'
 const { t, locale } = useI18n()
 
 const props = defineProps({
@@ -120,6 +124,9 @@ const shaCopied = ref(false)
  * same commit in both places costs one request.
  */
 const detail = ref(null)
+
+/** The message body, rendered once per distinct text (see commitMessage.ts). */
+const bodyHtml = computed(() => renderCommitMessageHtml(detail.value?.body ?? ''))
 
 watch(
   () => [props.isWorkingTree, props.commit?.sha],
@@ -229,13 +236,33 @@ function formatDate(dateStr) {
   font-weight: var(--font-weight-medium);
 }
 
-/* Multi-line commit body: keep the blank lines the author wrote (a body's
-   paragraphs are its meaning), a step quieter than the subject above it. */
+/* Rendered Markdown, a step quieter than the subject above it.
+   `word-break: break-all` comes from .diff-meta-value (fine for a bare path,
+   wrong for prose — it breaks mid-word); `overflow-wrap: anywhere` still keeps a
+   stray long URL inside the panel without mangling every line. */
 .diff-meta-body {
-  white-space: pre-wrap;
+  flex: 1;
+  min-width: 0;
+  word-break: normal;
+  overflow-wrap: anywhere;
   font-weight: 400;
   color: var(--text-secondary, #495057);
   font-size: var(--font-size-sm);
+  /* The markdown-body defaults are sized for a page, not for a meta row. */
+  max-width: none;
+  margin: 0;
+  padding: 0;
+  background: transparent;
+}
+
+.diff-meta-body :deep(> :last-child) {
+  margin-bottom: 0;
+}
+
+.diff-meta-body :deep(pre) {
+  margin: var(--space-2) 0;
+  padding: var(--space-2) var(--space-4);
+  font-size: var(--font-size-xs);
 }
 
 .diff-meta-add,
