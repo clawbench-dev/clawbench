@@ -214,6 +214,46 @@ a.chat-file-path-inert:hover,
   font-size: 0.95em;
   color: color-mix(in srgb, var(--accent-color) 30%, currentColor);
   cursor: pointer;
+  border-radius: 3px;
+  transition: background var(--duration-fast) ease;
+}
+
+/* Loading — the detail request runs a few git commands, long enough that a
+   click with no visible reaction reads as "nothing happened". The ring sits
+   right on the chip the user clicked, so the feedback starts at the click
+   instead of waiting for the card to paint.
+
+   Class-toggled from useCommitDetailPopover: the chip is rendered by the
+   markdown pipeline (v-html), so it cannot bind reactive state. */
+.chat-commit-hash.is-loading {
+  background: color-mix(in srgb, var(--accent-color) 14%, transparent);
+}
+
+.chat-commit-hash.is-loading::after {
+  content: '';
+  display: inline-block;
+  width: 0.62em;
+  height: 0.62em;
+  margin-left: 0.35em;
+  vertical-align: -0.02em;
+  border: 1.5px solid color-mix(in srgb, currentColor 30%, transparent);
+  border-top-color: currentColor;
+  border-radius: 50%;
+  animation: commit-hash-spin 0.7s linear infinite;
+}
+
+@keyframes commit-hash-spin {
+  to { transform: rotate(360deg); }
+}
+
+/* Reduced motion: the ring still marks the chip, it just stops turning. The
+   card's own loading text carries the meaning, so nothing is lost. */
+@media (prefers-reduced-motion: reduce) {
+  .chat-commit-hash.is-loading::after {
+    animation: none;
+    border-top-color: color-mix(in srgb, currentColor 30%, transparent);
+    border-left-color: currentColor;
+  }
 }
 
 /* ── Commit open button ── */

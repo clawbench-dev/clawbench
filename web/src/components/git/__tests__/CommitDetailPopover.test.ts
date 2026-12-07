@@ -18,6 +18,7 @@ import CommitDetailPopover from '@/components/git/CommitDetailPopover.vue'
 import {
   clearCommitDetailCache,
   closeCommitDetailPopover,
+  commitDetailState,
   openCommitDetailPopover,
   type CommitDetail,
 } from '@/composables/useCommitDetailPopover'
@@ -46,10 +47,11 @@ function detail(over: Partial<CommitDetail> = {}): CommitDetail {
 }
 
 /** A chip-shaped anchor in the document, so placement has a real rect. */
-function makeAnchor(): HTMLElement {
+function makeAnchor(sha = 'a3d2761'): HTMLElement {
   const el = document.createElement('span')
   el.className = 'chat-commit-hash'
-  el.textContent = 'a3d2761'
+  el.dataset.commitSha = sha
+  el.textContent = sha
   document.body.appendChild(el)
   return el
 }
@@ -326,6 +328,119 @@ describe('CommitDetailPopover — drawer on touch / narrow screens', () => {
     await nextTick()
 
     expect(copyTextMock).toHaveBeenCalledWith('45b0f9c1a3d2761358e4f0c2b7d9a16e5c3f0d48', expect.any(Function))
+    wrapper.unmount()
+  })
+})
+
+describe('CommitDetailPopover — file rows', () => {
+  it('splits each file into a name line and a directory line', async () => {
+    const { wrapper } = await mountOpen()
+
+    const rows = [...card()!.querySelectorAll('.cdp-file')]
+    const css = rows.find(r => r.textContent?.includes('a.css'))!
+
+    // The name is the identifying part and must never be the thing that gets
+    // ellipsised — a single path-first line cut exactly there.
+    expect(css.querySelector('.cdp-file-name')?.textContent).toBe('a.css')
+    expect(css.querySelector('.cdp-file-dir')?.textContent).toBe('web/src')
+    // The full path stays reachable as a tooltip.
+    expect(css.getAttribute('title')).toBe('web/src/a.css')
+    wrapper.unmount()
+  })
+
+  it('omits the directory line for a root-level file', async () => {
+    fetchMock.mockResolvedValueOnce({
+      ok: true,
+      json: async () => detail({ files: [{ path: 'README.md', type: 'M', added: 1, deleted: 0 }], totalFiles: 1 }),
+    })
+    const { wrapper } = await mountOpen()
+
+    const row = card()!.querySelector('.cdp-file')!
+    expect(row.querySelector('.cdp-file-name')?.textContent).toBe('README.md')
+    expect(row.querySelector('.cdp-file-dir')).toBeNull()
+    wrapper.unmount()
+  })
+})
+
+describe('CommitDetailPopover — loading feedback', () => {
+  /** Open with a request that stays pending until the test resolves it. */
+  async function mountPending() {
+    let resolveFetch: (v: unknown) => void = () => {}
+    fetchMock.mockImplementationOnce(() => new Promise((r) => { resolveFetch = r as (v: unknown) => void }))
+    const anchor = makeAnchor()
+    const wrapper = mount(CommitDetailPopover, { attachTo: document.body })
+    openCommitDetailPopover(anchor, 'a3d2761')
+    await vi.waitFor(() => expect(card()).not.toBeNull())
+    return { wrapper, anchor, resolve: (v: unknown) => resolveFetch(v) }
+  }
+
+  it('shows a spinner and says it is loading, not just grey bars', async () => {
+    const { wrapper, resolve } = await mountPending()
+
+    // Grey placeholder bars alone read as a broken card; the ring + wording
+    // are what tell the user the request is actually running.
+    expect(card()!.querySelector('.cdp-spinner')).not.toBeNull()
+    expect(card()!.textContent).toContain('git.commitDetail.loading')
+
+    resolve({ ok: true, json: async () => detail() })
+    await vi.waitFor(() => expect(card()!.querySelector('.cdp-spinner')).toBeNull())
+    wrapper.unmount()
+  })
+
+  it('marks the chip while its commit is being read, and clears it after', async () => {
+    const { wrapper, anchor, resolve } = await mountPending()
+
+    expect(anchor.classList.contains('is-loading')).toBe(true)
+
+    resolve({ ok: true, json: async () => detail() })
+    await vi.waitFor(() => expect(anchor.classList.contains('is-loading')).toBe(false))
+    wrapper.unmount()
+  })
+
+  it('drops the chip marker when the card is dismissed mid-load', async () => {
+    const { wrapper, anchor, resolve } = await mountPending()
+
+    closeCommitDetailPopover()
+    await nextTick()
+
+    // A chip left spinning forever would claim work that is no longer happening.
+    expect(anchor.classList.contains('is-loading')).toBe(false)
+
+    // Settle the request so the test leaves no pending promise behind.
+    resolve({ ok: true, json: async () => detail() })
+    await Promise.resolve()
+    wrapper.unmount()
+  })
+
+  it('prefetches on hover so the click does not wait for the request', async () => {
+    const anchor = makeAnchor()
+    const wrapper = mount(CommitDetailPopover, { attachTo: document.body })
+
+    anchor.dispatchEvent(new PointerEvent('pointerover', { bubbles: true }))
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1))
+
+    // The click reuses the request the hover already started: same one fetch,
+    // and the card is ready without a skeleton.
+    openCommitDetailPopover(anchor, 'a3d2761')
+    await vi.waitFor(() => expect(commitDetailState.status).toBe('ready'))
+
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    expect(card()!.querySelector('.cdp-spinner')).toBeNull()
+    wrapper.unmount()
+  })
+
+  it('does not prefetch from the git button beside the chip', async () => {
+    const btn = document.createElement('button')
+    btn.className = 'chat-commit-open-btn'
+    btn.dataset.commitSha = 'abc1234'
+    document.body.appendChild(btn)
+    const wrapper = mount(CommitDetailPopover, { attachTo: document.body })
+
+    btn.dispatchEvent(new PointerEvent('pointerover', { bubbles: true }))
+    await new Promise(r => setTimeout(r, 200))
+
+    // That button jumps to the commit instead of opening the card.
+    expect(fetchMock).not.toHaveBeenCalled()
     wrapper.unmount()
   })
 })

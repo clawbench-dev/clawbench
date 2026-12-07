@@ -1,8 +1,14 @@
 <template>
   <div class="cdp-content">
     <!-- Loading: same box either way, so the card does not jump when the
-         commit lands and the flip-above decision has to be redone. -->
+         commit lands and the flip-above decision has to be redone. The spinner
+         and the wording are the honest part — a couple of grey bars alone read
+         as a broken card, not as work in progress. -->
     <template v-if="status === 'loading'">
+      <div class="cdp-loading-row" role="status" aria-live="polite">
+        <span class="cdp-spinner" aria-hidden="true" />
+        <span class="cdp-loading-text">{{ t('git.commitDetail.loading') }}</span>
+      </div>
       <div class="cdp-sk-row">
         <span class="cdp-sk" style="width: 104px; height: 15px" />
         <span class="cdp-sk" style="width: 46px; height: 13px" />
@@ -64,9 +70,16 @@
 
       <p v-if="!detail.files.length" class="cdp-empty">{{ t('git.commitDetail.noFiles') }}</p>
       <ul v-else class="cdp-files">
-        <li v-for="file in visibleFiles" :key="file.path" class="cdp-file">
+        <!-- Two lines per file, like the history view's file list: name on top,
+             directory below. A single path-first line ellipsised at the END,
+             which is exactly where the file name lives — so the name was the
+             first thing squeezed out (`web/src/components/git/CommitDeta…`). -->
+        <li v-for="file in visibleFiles" :key="file.path" class="cdp-file" :title="file.path">
           <span class="cdp-type" :class="`is-${file.type.charAt(0).toLowerCase()}`">{{ file.type.charAt(0) }}</span>
-          <span class="cdp-file-path" :title="file.path">{{ file.path }}</span>
+          <span class="cdp-file-info">
+            <span class="cdp-file-name">{{ fileSplit(file.path).name }}</span>
+            <span v-if="fileSplit(file.path).dir" class="cdp-file-dir">{{ fileSplit(file.path).dir }}</span>
+          </span>
           <span v-if="!file.binary" class="cdp-file-num">
             <span v-if="file.added" class="cdp-add">+{{ file.added }}</span>
             <span v-if="file.deleted" class="cdp-del">-{{ file.deleted }}</span>
@@ -128,6 +141,19 @@ const absoluteDate = computed(() => {
 })
 
 const shortSha = (sha: string) => sha.slice(0, 7)
+
+/**
+ * Split a path into its file name and parent directory.
+ *
+ * Same split the history view's file rows use (see GitHistoryContent), so a
+ * commit's files read the same way in the card and in the drill-down list.
+ */
+function fileSplit(path: string): { name: string; dir: string } {
+  const idx = path.lastIndexOf('/')
+  return idx >= 0
+    ? { name: path.slice(idx + 1), dir: path.slice(0, idx) }
+    : { name: path, dir: '' }
+}
 
 /** Copies the FULL sha — the abbreviated one on screen is not addressable. */
 function copyFullSha(): void {
@@ -296,7 +322,7 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: center;
   gap: var(--space-2);
-  padding: 1px 0;
+  padding: 2px 0;
   font-size: var(--font-size-sm);
 }
 
@@ -325,15 +351,62 @@ onBeforeUnmount(() => {
   background: color-mix(in srgb, var(--color-red) 16%, transparent);
 }
 
-.cdp-file-path {
+/* Name over directory. The name is the identifying part, so it gets the first
+   line and the brighter colour; the directory is context and may ellipsise. */
+.cdp-file-info {
   flex: 1;
   min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.cdp-file-name {
+  color: var(--text-primary);
+  font-size: var(--font-size-sm);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.cdp-file-dir {
+  color: var(--text-muted);
   font-family: var(--font-mono);
   font-size: var(--font-size-xs);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ── Loading ──────────────────────────────────────────────────────────── */
+.cdp-loading-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-bottom: var(--space-3);
+}
+
+.cdp-spinner {
+  flex: 0 0 auto;
+  width: calc(13 * var(--dp));
+  height: calc(13 * var(--dp));
+  border: 2px solid color-mix(in srgb, var(--accent-color) 25%, transparent);
+  border-top-color: var(--accent-color);
+  border-radius: 50%;
+  animation: cdp-spin 0.7s linear infinite;
+}
+
+.cdp-loading-text {
+  font-size: var(--font-size-sm);
   color: var(--text-secondary);
+}
+
+@keyframes cdp-spin {
+  to { transform: rotate(360deg); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cdp-spinner { animation: none; border-left-color: var(--accent-color); }
 }
 
 .cdp-file-num {

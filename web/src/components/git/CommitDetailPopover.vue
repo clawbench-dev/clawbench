@@ -85,7 +85,11 @@ import { X } from 'lucide-vue-next'
 import BottomSheet from '@/components/common/BottomSheet.vue'
 import CommitDetailContent from '@/components/git/CommitDetailContent.vue'
 import { getZoomedViewport } from '@/utils/viewportCoords'
-import { closeCommitDetailPopover, useCommitDetailPopover } from '@/composables/useCommitDetailPopover.ts'
+import {
+  closeCommitDetailPopover,
+  prefetchCommitDetail,
+  useCommitDetailPopover,
+} from '@/composables/useCommitDetailPopover.ts'
 
 /**
  * The commit-hash overlay, in the two shapes the file quick-preview uses:
@@ -194,8 +198,56 @@ function onViewportChange(): void {
   if (state.visible) reposition()
 }
 
+// ── Prefetch ───────────────────────────────────────────────────────────────
+// The detail endpoint runs a few git commands, which is long enough to be felt
+// when it only starts after the click. Warming the cache as soon as the pointer
+// rests on a chip (or a finger touches it) makes the open effectively instant;
+// a cached or in-flight SHA costs nothing, and both paths share one request.
+const HOVER_PREFETCH_MS = 90
+let prefetchTimer: ReturnType<typeof setTimeout> | null = null
+
+function chipSha(e: Event): string {
+  const target = e.target as Element | null
+  const chip = target?.closest?.('.chat-commit-hash[data-commit-sha]') as HTMLElement | null
+  // The little git button beside the chip jumps away instead of opening the
+  // card, so it has nothing to prefetch.
+  return chip?.getAttribute('data-commit-sha') ?? ''
+}
+
+function cancelPrefetch(): void {
+  if (prefetchTimer) {
+    clearTimeout(prefetchTimer)
+    prefetchTimer = null
+  }
+}
+
+function onPointerOver(e: PointerEvent): void {
+  const sha = chipSha(e)
+  if (!sha) return
+  cancelPrefetch()
+  prefetchTimer = setTimeout(() => {
+    prefetchTimer = null
+    prefetchCommitDetail(sha)
+  }, HOVER_PREFETCH_MS)
+}
+
+function onPointerOut(): void {
+  cancelPrefetch()
+}
+
+/** Touch has no hover: a finger landing on the chip is the earliest signal. */
+function onPointerDownPrefetch(e: PointerEvent): void {
+  const sha = chipSha(e)
+  if (!sha) return
+  cancelPrefetch()
+  prefetchCommitDetail(sha)
+}
+
 onMounted(() => {
   document.addEventListener('pointerdown', onDocumentPointerDown)
+  document.addEventListener('pointerdown', onPointerDownPrefetch)
+  document.addEventListener('pointerover', onPointerOver)
+  document.addEventListener('pointerout', onPointerOut)
   document.addEventListener('keydown', onDocumentKeyDown)
   // Capture phase: message panes and drawers are their own scroll containers,
   // so a bubbling listener would miss them and the card would drift away from
@@ -206,7 +258,11 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   document.removeEventListener('pointerdown', onDocumentPointerDown)
+  document.removeEventListener('pointerdown', onPointerDownPrefetch)
+  document.removeEventListener('pointerover', onPointerOver)
+  document.removeEventListener('pointerout', onPointerOut)
   document.removeEventListener('keydown', onDocumentKeyDown)
+  cancelPrefetch()
   window.removeEventListener('scroll', onViewportChange, true)
   window.removeEventListener('resize', onViewportChange)
 })

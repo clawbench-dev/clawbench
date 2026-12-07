@@ -66,8 +66,19 @@ export const commitDetailState = reactive<CommitDetailPopoverState>({
 const MAX_CACHE = 50
 const detailCache = new Map<string, CommitDetail>()
 
-function cacheDetail(detail: CommitDetail): void {
-    for (const key of [detail.sha, detail.sha.slice(0, 7)]) {
+/**
+ * Store a loaded commit under every key a chip might be written with.
+ *
+ * `requestedSha` is the text the user actually clicked (7, 8 or 12 hex chars —
+ * git grows the abbreviation as needed), and the response only carries the full
+ * SHA. Keying solely off the response meant a chip showing `a3d27613` never hit
+ * the cache: the same commit was re-fetched on every open and a prefetch did
+ * not help the click that followed it.
+ */
+function cacheDetail(detail: CommitDetail, requestedSha = ''): void {
+    const keys = new Set([detail.sha, detail.sha.slice(0, 7), requestedSha])
+    for (const key of keys) {
+        if (!key) continue
         if (detailCache.size >= MAX_CACHE && !detailCache.has(key)) {
             const oldest = detailCache.keys().next().value
             if (oldest !== undefined) detailCache.delete(oldest)
@@ -82,8 +93,28 @@ function cacheDetail(detail: CommitDetail): void {
  */
 let requestToken = 0
 
+/**
+ * The chip currently wearing the loading class.
+ *
+ * The chip lives in rendered message HTML (v-html), so it cannot read reactive
+ * state — the class is the only way to show "your click registered" at the
+ * exact spot the user clicked, while the card is still fetching.
+ */
+let loadingAnchor: HTMLElement | null = null
+
+/** Put the chip into (or out of) its loading state. */
+function setAnchorLoading(el: HTMLElement | null, on: boolean): void {
+    el?.classList.toggle('is-loading', on)
+}
+
+function clearAnchorLoading(): void {
+    setAnchorLoading(loadingAnchor, false)
+    loadingAnchor = null
+}
+
 export function closeCommitDetailPopover(): void {
     requestToken++
+    clearAnchorLoading()
     commitDetailState.visible = false
     commitDetailState.anchorEl = null
     commitDetailState.sha = ''
@@ -101,10 +132,21 @@ async function loadDetail(sha: string): Promise<void> {
         return
     }
     const detail = await fetchCommitDetail(sha)
+    clearAnchorLoading()
     if (token !== requestToken) return
     commitDetailState.detail = detail
     commitDetailState.status = detail ? 'ready' : 'error'
 }
+
+/**
+ * Requests already on the wire, keyed by the SHA as written in the message.
+ *
+ * The card is prefetched on hover and then opened by the click, so both paths
+ * ask for the same commit within milliseconds of each other. Without this they
+ * would be two requests and the second one would land after the card had
+ * already painted its skeleton.
+ */
+const inFlight = new Map<string, Promise<CommitDetail | null>>()
 
 /**
  * Load one commit's detail, from the cache when possible.
@@ -116,16 +158,40 @@ async function loadDetail(sha: string): Promise<void> {
 export async function fetchCommitDetail(sha: string): Promise<CommitDetail | null> {
     const cached = detailCache.get(sha)
     if (cached) return cached
+    const pending = inFlight.get(sha)
+    if (pending) return pending
+
+    const request = (async (): Promise<CommitDetail | null> => {
+        try {
+            const resp = await fetch(`/api/git/commit-detail?sha=${encodeURIComponent(sha)}`)
+            if (!resp.ok) throw new Error(`commit-detail HTTP ${resp.status}`)
+            const detail = (await resp.json()) as CommitDetail
+            if (!detail?.sha) throw new Error('commit-detail: empty payload')
+            cacheDetail(detail, sha)
+            return detail
+        } catch {
+            return null
+        }
+    })()
+    inFlight.set(sha, request)
     try {
-        const resp = await fetch(`/api/git/commit-detail?sha=${encodeURIComponent(sha)}`)
-        if (!resp.ok) throw new Error(`commit-detail HTTP ${resp.status}`)
-        const detail = (await resp.json()) as CommitDetail
-        if (!detail?.sha) throw new Error('commit-detail: empty payload')
-        cacheDetail(detail)
-        return detail
-    } catch {
-        return null
+        return await request
+    } finally {
+        inFlight.delete(sha)
     }
+}
+
+/**
+ * Warm the cache for a commit the user is about to open.
+ *
+ * Called on hover (and on touch-down) of a hash chip: the detail endpoint runs
+ * a few git commands, which is long enough to be noticed when it happens after
+ * the click. A cached or already-requested SHA costs nothing, so this is safe
+ * to call on every hover.
+ */
+export function prefetchCommitDetail(sha: string): void {
+    if (!sha || detailCache.has(sha) || inFlight.has(sha)) return
+    void fetchCommitDetail(sha)
 }
 
 /**
@@ -145,7 +211,14 @@ export function openCommitDetailPopover(anchorEl: HTMLElement, sha: string): voi
     const cached = detailCache.get(sha)
     commitDetailState.detail = cached ?? null
     commitDetailState.status = cached ? 'ready' : 'loading'
-    if (!cached) void loadDetail(sha)
+    // Feedback starts at the click, not when the response lands: the chip spins
+    // while the card is fetching.
+    clearAnchorLoading()
+    if (!cached) {
+        loadingAnchor = anchorEl
+        setAnchorLoading(anchorEl, true)
+        void loadDetail(sha)
+    }
 }
 
 /** Open for a different chip, or dismiss when the same chip is clicked again. */
@@ -160,6 +233,7 @@ export function toggleCommitDetailPopover(anchorEl: HTMLElement, sha: string): v
 /** Drop the cache (project/worktree switch invalidates every SHA). */
 export function clearCommitDetailCache(): void {
     detailCache.clear()
+    inFlight.clear()
 }
 
 /**

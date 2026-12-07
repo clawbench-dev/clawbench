@@ -7,6 +7,7 @@ import {
   fetchCommitDetail,
   handleCommitAnnotationClick,
   openCommitDetailPopover,
+  prefetchCommitDetail,
   toggleCommitDetailPopover,
   type CommitDetail,
 } from '@/composables/useCommitDetailPopover'
@@ -231,5 +232,78 @@ describe('toggleCommitDetailPopover', () => {
 
     expect(commitDetailState.visible).toBe(true)
     expect(commitDetailState.anchorEl).toBe(second)
+  })
+})
+
+describe('prefetch', () => {
+  it('shares one request between the hover and the click', async () => {
+    const chip = makeChip('abc1234')
+
+    prefetchCommitDetail('abc1234')
+    // The click lands while the prefetch is still on the wire.
+    openCommitDetailPopover(chip, 'abc1234')
+
+    await vi.waitFor(() => expect(commitDetailState.status).toBe('ready'))
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('does nothing for a commit already in the cache', async () => {
+    await fetchCommitDetail('abc1234')
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+
+    prefetchCommitDetail('abc1234')
+    prefetchCommitDetail('abc1234')
+    await Promise.resolve()
+
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('ignores an empty SHA', () => {
+    prefetchCommitDetail('')
+    expect(fetchMock).not.toHaveBeenCalled()
+  })
+})
+
+describe('chip loading marker', () => {
+  it('spins the chip that was clicked and stops when the data lands', async () => {
+    const chip = makeChip('abc1234')
+
+    handleCommitAnnotationClick(clickAt(chip))
+    expect(chip.classList.contains('is-loading')).toBe(true)
+
+    await vi.waitFor(() => expect(commitDetailState.status).toBe('ready'))
+    expect(chip.classList.contains('is-loading')).toBe(false)
+  })
+
+  it('does not spin for a cached commit', async () => {
+    await fetchCommitDetail('abc1234')
+    const chip = makeChip('abc1234')
+
+    handleCommitAnnotationClick(clickAt(chip))
+
+    expect(commitDetailState.status).toBe('ready')
+    expect(chip.classList.contains('is-loading')).toBe(false)
+  })
+
+  it('stops spinning when the card is closed before the response arrives', async () => {
+    const chip = makeChip('abc1234')
+    handleCommitAnnotationClick(clickAt(chip))
+    expect(chip.classList.contains('is-loading')).toBe(true)
+
+    closeCommitDetailPopover()
+
+    expect(chip.classList.contains('is-loading')).toBe(false)
+  })
+
+  it('moves the marker when the user switches to another chip', async () => {
+    const first = makeChip('abc1234')
+    const second = makeChip('def5678')
+
+    handleCommitAnnotationClick(clickAt(first))
+    handleCommitAnnotationClick(clickAt(second))
+
+    expect(first.classList.contains('is-loading')).toBe(false)
+    expect(second.classList.contains('is-loading')).toBe(true)
+    await vi.waitFor(() => expect(second.classList.contains('is-loading')).toBe(false))
   })
 })

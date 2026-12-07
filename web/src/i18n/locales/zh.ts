@@ -3244,6 +3244,7 @@ export default {
       copySha: '复制完整 SHA',
       copied: '已复制',
       close: '关闭',
+      loading: '正在读取提交信息…',
       loadFailed: '读不到这条提交的信息（可能已被删除或这个提交不在当前项目里）',
       merge: '合并提交',
       parent: '父提交',

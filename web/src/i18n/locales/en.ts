@@ -3247,6 +3247,7 @@ export default {
       copySha: 'Copy full SHA',
       copied: 'Copied',
       close: 'Close',
+      loading: 'Loading commit…',
       loadFailed: "Couldn't load this commit (it may have been deleted, or it isn't in this project)",
       merge: 'Merge commit',
       parent: 'Parent',
