@@ -50,6 +50,10 @@ func setupLiveNotesDB(t *testing.T) *sql.DB {
 	require.NoError(t, err)
 	_, err = db.Exec(service.LiveNotesDDL)
 	require.NoError(t, err)
+	// Deleting a meeting also removes its diarization rows; production creates
+	// this table in InitDB, so the fixture must mirror that schema.
+	_, err = db.Exec(service.LiveNoteDiarizationDDL)
+	require.NoError(t, err)
 	// Meeting events are recorded in the notification log (the durable half of
 	// a meeting notification), so the schema has to be there for any test that
 	// drives a meeting socket.
