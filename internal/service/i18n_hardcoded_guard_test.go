@@ -48,6 +48,15 @@ var allowedCJKFiles = map[string]string{
 	// developer audience of this project writes them in Chinese.
 	"internal/apphost/capabilities.go": "capability summaries for app developers (docs), not UI copy",
 
+	// DingTalk QR-onboarding failures are classified by matching the Chinese
+	// substrings the external DingTalk API returns (未加入组织, 权限, 创建应用 …).
+	// These are parser patterns against external data, never UI copy — every
+	// message shown to the user in this file comes from common.T(...).
+	"internal/push/dingtalk/registration.go": "DingTalk API error-text match patterns (external data, not UI copy)",
+	// The "@N" picker normalizes full-width characters produced by a Chinese
+	// IME (＠, ０-９) before routing. They are matched and rewritten, never shown.
+	"internal/push/common/pick.go": "full-width ＠ and digits normalized from IME input (matched, not displayed)",
+
 	// AI-facing system/role prompts. The models are told to reply in the
 	// user's language; the instruction text itself is authored in Chinese and
 	// is not rendered to any user.
