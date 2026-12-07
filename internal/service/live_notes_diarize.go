@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"sort"
@@ -182,18 +183,23 @@ func LiveNotesSelfSpeaker() string {
 // groups maps a cluster to the cluster whose label it shares (0.7-merge of
 // similar voices). It only changes the displayed name: the stored diarization
 // result keeps its own clusters.
-func RelabelLiveNoteChannel(token, channel, baseSpeaker string, baseAt int64, res voiceprint.DiarizeResult, names map[int]string, groups map[int]int) (int, error) {
+//
+// The second return value is how many distinct speakers the split found in this
+// channel AFTER the merge, which is what the user is told ("3 个说话人"); the
+// cluster count would over-report a voice the merge folded back together.
+func RelabelLiveNoteChannel(token, channel, baseSpeaker string, baseAt int64, res voiceprint.DiarizeResult, names map[int]string, groups map[int]int) (changed, speakers int, err error) {
 	if len(res.Segments) == 0 {
-		return 0, nil
+		return 0, 0, nil
 	}
 	var meetingStart int64
-	if err := store.ReadDB().QueryRow(
+	err = store.ReadDB().QueryRow(
 		`SELECT started_at FROM live_notes WHERE token = ?`, token,
-	).Scan(&meetingStart); err != nil {
-		return 0, err
+	).Scan(&meetingStart)
+	if err != nil {
+		return 0, 0, err
 	}
 	if meetingStart <= 0 {
-		return 0, errors.New("meeting has no start time")
+		return 0, 0, errors.New("meeting has no start time")
 	}
 	if baseAt <= 0 {
 		baseAt = meetingStart
@@ -204,23 +210,23 @@ func RelabelLiveNoteChannel(token, channel, baseSpeaker string, baseAt int64, re
 		token, channel,
 	)
 	if err != nil {
-		return 0, err
+		return 0, 0, err
 	}
 	defer rows.Close()
 
 	var lines []diarizeSegment
 	for rows.Next() {
 		var s diarizeSegment
-		if err := rows.Scan(&s.id, &s.startedAt, &s.durationMS, &s.speaker); err != nil {
-			return 0, err
+		if scanErr := rows.Scan(&s.id, &s.startedAt, &s.durationMS, &s.speaker); scanErr != nil {
+			return 0, 0, scanErr
 		}
 		lines = append(lines, s)
 	}
-	if err := rows.Err(); err != nil {
-		return 0, err
+	if rowsErr := rows.Err(); rowsErr != nil {
+		return 0, 0, rowsErr
 	}
 	if len(lines) == 0 {
-		return 0, nil
+		return 0, 0, nil
 	}
 
 	canonical := func(cluster int) int {
@@ -250,7 +256,7 @@ func RelabelLiveNoteChannel(token, channel, baseSpeaker string, baseAt int64, re
 		}
 	}
 
-	changed := 0
+	changed, speakers = 0, len(labels)
 	for _, line := range lines {
 		relStart := line.startedAt - baseAt
 		if relStart < 0 {
@@ -278,11 +284,11 @@ func RelabelLiveNoteChannel(token, channel, baseSpeaker string, baseAt int64, re
 		if _, err := store.WriteExec(
 			`UPDATE live_notes_segments SET speaker = ? WHERE id = ?`, label, line.id,
 		); err != nil {
-			return changed, err
+			return changed, speakers, err
 		}
 		changed++
 	}
-	return changed, nil
+	return changed, speakers, nil
 }
 
 // dominantSpeaker is the cluster with the most speaking time.
@@ -342,14 +348,21 @@ type LiveNoteChannelFile struct {
 	DurationMS int64
 }
 
-// LiveNoteAudioFiles lists one merged file per channel.
+// LiveNoteAudioFiles lists one merged file per channel, resolved to the channel
+// its transcript lines actually carry.
 //
-// The table it used to read (live_notes_audio) is written by the recording
-// pipeline that no longer exists in this tree, so an empty table is the normal
-// case. The files themselves are authoritative: the merge names them
-// "<slug>.webm" and the transcript's channel slug is the same string, so one
-// directory listing answers "what can be split".
-func LiveNoteAudioFiles(dirPath string) ([]LiveNoteChannelFile, error) {
+// The file name is NOT the channel and cannot be used as one. Two mappings lose
+// information: the merge writes the file-name slug (`viewer:2` becomes
+// `viewer-2`, and a colon is not a legal file name on Windows), and a solo
+// meeting folds its single channel into meeting.webm, so the only file on disk
+// is named after the mix. Relabelling matches transcript rows by channel, so an
+// unresolved file splits a channel and then rewrites zero rows — the job used to
+// report success while the transcript kept every original name.
+//
+// A file that no transcript line names is skipped rather than guessed at: a mix
+// of several voices carries every speaker at once, so its spans cannot be handed
+// to one channel. Its per-channel recordings are split instead.
+func LiveNoteAudioFiles(token, dirPath string) ([]LiveNoteChannelFile, error) {
 	audioDir := filepath.Join(dirPath, "audio")
 	entries, err := os.ReadDir(audioDir)
 	if err != nil {
@@ -358,30 +371,112 @@ func LiveNoteAudioFiles(dirPath string) ([]LiveNoteChannelFile, error) {
 		}
 		return nil, err
 	}
+	bases, err := liveNoteTranscriptChannelBases(token)
+	if err != nil {
+		return nil, err
+	}
+	channels := make([]string, 0, len(bases))
+	for channel := range bases {
+		channels = append(channels, channel)
+	}
+	sort.Strings(channels)
+	origins := liveNoteAudioOrigins(token)
+
 	var out []LiveNoteChannelFile
+	skipped := 0
 	for _, e := range entries {
 		name := e.Name()
-		if e.IsDir() || !strings.HasSuffix(name, ".webm") {
-			continue
-		}
-		if _, known := parseLiveNoteAudioSegmentName(name); known {
+		if e.IsDir() || !strings.HasSuffix(name, ".webm") || LiveNoteAudioFileIsSegment(name) {
 			// Still split into segments: the merge has not run yet, so there is
 			// no whole-channel file to diarize.
 			continue
 		}
-		out = append(out, LiveNoteChannelFile{
-			Channel: strings.TrimSuffix(name, ".webm"),
-			File:    name,
-		})
-	}
-	if len(out) == 0 {
-		// A solo meeting folds its one channel into meeting.webm.
-		if fileExistsIn(audioDir, LiveNoteMeetingAudioFile) {
-			out = append(out, LiveNoteChannelFile{Channel: LiveNoteMixChannel, File: LiveNoteMeetingAudioFile})
+		raw, ok := liveNoteAudioChannelOfFile(name)
+		if !ok {
+			continue
 		}
+		var channel string
+		if raw == LiveNoteMixChannel {
+			// Only a solo meeting can use the mix: it has exactly one channel,
+			// and that channel's audio WAS folded into this file, so the two are
+			// the same recording.
+			if len(channels) != 1 {
+				skipped++
+				continue
+			}
+			channel = channels[0]
+		} else {
+			channel = LiveNoteAudioChannelForSlug(raw, channels)
+			if channel == "" {
+				skipped++
+				continue
+			}
+		}
+		base := origins[raw]
+		if base <= 0 {
+			// A file assembled as the meeting went records its zero point in the
+			// append sidecar; live_notes_audio only has rows for files a merge
+			// pass produced. Without this the fallback is the channel's first
+			// transcript row, which starts at the first speech, not at the first
+			// recorded sample.
+			if state, stateErr := loadLiveNoteAppendState(
+				filepath.Join(audioDir, liveNoteAppendSidecarName(raw)),
+				filepath.Join(audioDir, name),
+			); stateErr == nil && state != nil {
+				base = state.Base
+			}
+		}
+		if base <= 0 {
+			base = bases[channel]
+		}
+		out = append(out, LiveNoteChannelFile{Channel: channel, File: name, BaseAt: base})
+	}
+	if skipped > 0 {
+		slog.Info("live notes: recordings with no channel to label were skipped",
+			"token", token, "files", skipped)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Channel < out[j].Channel })
 	return out, nil
+}
+
+// liveNoteTranscriptChannelBases maps each channel that carries transcript lines
+// to its first segment timestamp — the zero point of that channel's merged file.
+func liveNoteTranscriptChannelBases(token string) (map[string]int64, error) {
+	rows, err := store.ReadDB().Query(
+		`SELECT channel, MIN(started_at) FROM live_notes_segments
+		  WHERE token = ? AND started_at > 0 GROUP BY channel`, token,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	out := map[string]int64{}
+	for rows.Next() {
+		var channel string
+		var at int64
+		if err := rows.Scan(&channel, &at); err != nil {
+			return nil, err
+		}
+		out[channel] = at
+	}
+	return out, rows.Err()
+}
+
+// liveNoteAudioOrigins returns the recorded zero point of each merged file, keyed
+// by channel. Best effort: the rows only exist for files a merge pass produced in
+// this version, and a missing origin falls back to the first segment timestamp.
+func liveNoteAudioOrigins(token string) map[string]int64 {
+	channels, err := ListLiveNoteAudioChannels(token)
+	if err != nil {
+		return nil
+	}
+	out := make(map[string]int64, len(channels))
+	for _, channel := range channels {
+		if channel.BaseAt > 0 {
+			out[channel.Channel] = channel.BaseAt
+		}
+	}
+	return out
 }
 
 // LiveNoteChannelBaseAt is when the channel's first recorded segment started,
@@ -394,11 +489,6 @@ func LiveNoteChannelBaseAt(token, channel string) int64 {
 		  WHERE token = ? AND channel = ? AND started_at > 0`, token, channel,
 	).Scan(&t)
 	return t
-}
-
-func fileExistsIn(dir, name string) bool {
-	st, err := os.Stat(filepath.Join(dir, name))
-	return err == nil && st.Mode().IsRegular()
 }
 
 // MeetingDiarizeTarget returns the folder the offline job reads: the absolute

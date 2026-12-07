@@ -84,50 +84,10 @@
         </div>
       </div>
 
-      <!-- Per-meeting speaker split. Its own card rather than a line in the
-           share card: sharing is about who can read the record, this is about
-           how the record is labelled. -->
-      <div v-if="shareToken" class="res-share-card" data-role="meeting-diarize">
-        <div class="res-share-head">
-          <span class="res-share-icon"><AudioLines :size="15" /></span>
-          <span class="res-share-title">{{ t('meeting.detail.diarizeTitle') }}</span>
-          <span
-            class="res-share-badge"
-            :class="diarize.enabled ? 'res-share-badge--shared' : 'res-share-badge--private'"
-          >
-            {{ diarize.enabled ? t('meeting.detail.diarizeOn') : t('meeting.detail.diarizeOff') }}
-          </span>
-        </div>
-        <div class="res-share-note">
-          <Info :size="11" />
-          <span>{{ t('meeting.detail.diarizeDesc') }}</span>
-        </div>
-        <div v-if="diarize.job.running" class="res-share-note">
-          <span>{{ t('meeting.detail.diarizeRunning', { done: diarize.job.done, total: diarize.job.total }) }}</span>
-        </div>
-        <div v-else-if="diarize.job.phase === 'error'" class="res-share-note res-diarize-error">
-          <span>{{ diarize.job.error }}</span>
-        </div>
-        <div class="res-share-foot">
-          <button
-            class="fbtn"
-            type="button"
-            data-role="meeting-diarize-toggle"
-            :disabled="!diarize.ready || diarize.saving"
-            @click="toggleDiarize"
-          >
-            {{ diarize.enabled ? t('meeting.detail.diarizeTurnOff') : t('meeting.detail.diarizeTurnOn') }}
-          </button>
-          <button
-            class="fbtn"
-            type="button"
-            :disabled="!diarize.ready || diarize.job.running"
-            @click="runDiarize"
-          >
-            {{ t('meeting.detail.diarizeRerun') }}
-          </button>
-        </div>
-      </div>
+      <!-- Per-meeting speaker split lives on the 转写 tab, next to the rows it
+           rewrites (MeetingDiarizeBar). It used to be a card here, beside the
+           share card, where it read as a second publish toggle that changed
+           nothing on this page. -->
 
       <div v-if="folderPath || total > 0" class="res-head">
         <span class="res-head__icon"><Folder :size="15" /></span>
@@ -260,7 +220,7 @@
  * row exactly like a file-manager row; the paperclip is the touch fallback
  * (the chat column is not visible in the narrow layout).
  */
-import { computed, onBeforeUnmount, onMounted, reactive, toRefs, watch } from 'vue'
+import { computed, reactive, toRefs, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
   AudioLines,
@@ -290,8 +250,6 @@ import EmptyState from '@/components/common/EmptyState.vue'
 import '@/assets/modal-footer-btn.css'
 import { useDialog } from '@/composables/useDialog'
 import { useToast } from '@/composables/useToast'
-import { apiGet, apiPatch, apiPost } from '@/utils/api'
-import { appLog } from '@/utils/appLog'
 import type { MeetingResourceGroup, MeetingResourceItem } from '@/composables/useMeetingResources'
 import type { ShareLink } from '@/composables/useShareLinks'
 import { useFilePathAnnotation } from '@/composables/useFilePathAnnotation'
@@ -462,84 +420,6 @@ function metaFor(item: MeetingResourceItem): string {
   if (item.kind === 'dir') return item.typeLabel
   return parts.join(' · ')
 }
-
-// ── Speaker split ──
-
-interface DiarizeJob {
-  running: boolean
-  phase: string
-  done: number
-  total: number
-  error?: string
-}
-
-const diarize = reactive({
-  enabled: false,
-  ready: false,
-  saving: false,
-  job: { running: false, phase: '', done: 0, total: 0 } as DiarizeJob,
-})
-let diarizeTimer: ReturnType<typeof setInterval> | null = null
-
-function diarizeURL(suffix = ''): string {
-  const token = encodeURIComponent(props.shareToken || '')
-  return `/api/live-share/notes/sessions/diarize${suffix}?token=${token}`
-}
-
-async function loadDiarize(): Promise<void> {
-  if (!props.shareToken) return
-  try {
-    const data = await apiGet<{ enabled: boolean; ready: boolean; job: DiarizeJob }>(diarizeURL())
-    diarize.enabled = data.enabled
-    diarize.ready = data.ready
-    diarize.job = data.job || { running: false, phase: '', done: 0, total: 0 }
-    if (diarize.job.running) startDiarizePoll()
-    else stopDiarizePoll()
-  } catch (e) {
-    appLog.e('MeetingResources', 'load diarize state failed', e)
-  }
-}
-
-function startDiarizePoll(): void {
-  if (diarizeTimer) return
-  diarizeTimer = setInterval(() => { void loadDiarize() }, 2500)
-}
-
-function stopDiarizePoll(): void {
-  if (!diarizeTimer) return
-  clearInterval(diarizeTimer)
-  diarizeTimer = null
-}
-
-async function toggleDiarize(): Promise<void> {
-  if (!props.shareToken || diarize.saving) return
-  diarize.saving = true
-  try {
-    const data = await apiPatch<{ enabled: boolean }>(diarizeURL(), { enabled: !diarize.enabled })
-    diarize.enabled = data.enabled
-  } catch (e) {
-    appLog.e('MeetingResources', 'toggle diarize failed', e)
-    toast.show(t('meeting.detail.diarizeFailed'), { icon: 'warning', type: 'error' })
-  } finally {
-    diarize.saving = false
-  }
-}
-
-async function runDiarize(): Promise<void> {
-  if (!props.shareToken) return
-  try {
-    await apiPost(diarizeURL('/run'), {})
-    startDiarizePoll()
-    await loadDiarize()
-  } catch (e) {
-    appLog.e('MeetingResources', 'run diarize failed', e)
-    toast.show(t('meeting.detail.diarizeFailed'), { icon: 'warning', type: 'error' })
-  }
-}
-
-watch(() => props.shareToken, () => { void loadDiarize() })
-onMounted(() => { void loadDiarize() })
-onBeforeUnmount(stopDiarizePoll)
 
 </script>
 

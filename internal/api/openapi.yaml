@@ -12251,6 +12251,12 @@ paths:
                       phase: { type: string }
                       done: { type: integer }
                       total: { type: integer }
+                      speakers:
+                        type: integer
+                        description: 单条音轨里认出的人声数（取各音轨的最大值），0 = 没跑或没认出
+                      changed:
+                        type: integer
+                        description: 实际改写的转写行数，0 = 这条音轨里只有一个人
                       error: { type: string }
     patch:
       tags: [LiveShare]

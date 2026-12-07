@@ -37,7 +37,12 @@ type diarizeState struct {
 	Phase   string `json:"phase"`
 	Done    int    `json:"done"`
 	Total   int    `json:"total"`
-	Error   string `json:"error,omitempty"`
+	// Speakers is the most voices found in any one channel, and Changed how many
+	// transcript lines were rewritten. They are what the reader is told
+	// afterwards: "done" alone left them staring at an unchanged transcript.
+	Speakers int    `json:"speakers"`
+	Changed  int    `json:"changed"`
+	Error    string `json:"error,omitempty"`
 }
 
 var diarizeJobs = struct {
@@ -191,36 +196,76 @@ func runDiarize(token string) error {
 	if !ok {
 		return errors.New("meeting has no folder")
 	}
-	channels, err := service.LiveNoteAudioFiles(dirPath)
+	channels, err := service.LiveNoteAudioFiles(token, dirPath)
 	if err != nil {
 		return err
 	}
 	if len(channels) == 0 {
-		return errors.New("meeting audio has not been merged yet")
+		// Either nothing was recorded or the transcript names no channel the
+		// recordings belong to; both mean there is nobody to split.
+		return errors.New("no channel with a recording and a transcript to split")
 	}
 	setDiarizeJob(token, func(st *diarizeState) { st.Total = len(channels) })
 
+	changed, speakers, analyzed := 0, 0, false
 	for i, ch := range channels {
 		setDiarizeJob(token, func(st *diarizeState) {
 			st.Phase = "channel"
 			st.Done = i
 		})
-		if err := diarizeChannel(token, dirPath, ch); err != nil {
+		out, chErr := diarizeChannel(token, dirPath, ch)
+		if chErr != nil {
 			// One bad channel must not discard the others.
-			slog.Warn("live notes: channel diarization failed", "token", token, "channel", ch.Channel, "err", err)
+			slog.Warn("live notes: channel diarization failed", "token", token, "channel", ch.Channel, "err", chErr)
+			continue
+		}
+		changed += out.Changed
+		analyzed = analyzed || out.Analyzed
+		if out.Speakers > speakers {
+			speakers = out.Speakers
 		}
 	}
-	setDiarizeJob(token, func(st *diarizeState) { st.Done = len(channels) })
-	return nil
+	setDiarizeJob(token, func(st *diarizeState) {
+		st.Done = len(channels)
+		st.Changed = changed
+		st.Speakers = speakers
+	})
+	if !analyzed && changed == 0 {
+		// Every channel carried one voice: the transcript cannot have moved.
+		return nil
+	}
+	// The rows are relabelled but nobody can see it yet: the 转写 tab reads
+	// transcript.vtt, which still holds the pre-split names. A re-run has to
+	// render too — it changes no rows (they already carry the new names) but the
+	// file may never have been written after the first pass.
+	setDiarizeJob(token, func(st *diarizeState) { st.Phase = "render" })
+	return rerenderTranscriptAfterSplit(token, dirPath)
 }
 
-func diarizeChannel(token, dirPath string, ch service.LiveNoteChannelFile) error {
+// diarizeOutcome is what one channel's split produced.
+type diarizeOutcome struct {
+	// Changed is how many transcript lines were relabelled.
+	Changed int
+	// Speakers is how many voices the split found after the similar-voice merge
+	// (1 for a channel that carried one person). 0 means "not known".
+	Speakers int
+	// Analyzed is true when the model actually ran, i.e. this channel is known
+	// to carry more than one voice.
+	Analyzed bool
+}
+
+// diarizeChannel splits one channel and rewrites its lines.
+func diarizeChannel(token, dirPath string, ch service.LiveNoteChannelFile) (diarizeOutcome, error) {
 	// The merged file starts at the channel's first segment, not at the meeting
 	// start; spans are only comparable to transcript lines once that is known.
-	ch.BaseAt = service.LiveNoteChannelBaseAt(token, ch.Channel)
+	// The file list already resolved it from the merge's own origin, which is
+	// more exact than the first transcript row.
+	if ch.BaseAt <= 0 {
+		ch.BaseAt = service.LiveNoteChannelBaseAt(token, ch.Channel)
+	}
 	src := filepath.Join(dirPath, "audio", ch.File)
 	if _, err := os.Stat(src); err != nil {
-		return err
+		return diarizeOutcome{}, err
 	}
 	// One budget for the whole channel: conversion, precheck and the model pass
 	// all run under it, so nothing here can outlive it — including the ffmpeg
@@ -231,29 +276,30 @@ func diarizeChannel(token, dirPath string, ch service.LiveNoteChannelFile) error
 
 	wav, cleanup, err := convertToWav(ctx, src)
 	if err != nil {
-		return err
+		return diarizeOutcome{}, err
 	}
 	defer cleanup()
 
 	pcm, err := readWavPCM(wav)
 	if err != nil {
-		return err
+		return diarizeOutcome{}, err
 	}
 	multi, err := likelyMultipleSpeakers(pcm)
 	if err != nil {
-		return err
+		return diarizeOutcome{}, err
 	}
 	if !multi {
+		// One voice: nothing to split, and the transcript already names them.
 		slog.Info("live notes: channel looks like one speaker, skipped", "token", token, "channel", ch.Channel)
-		return nil
+		return diarizeOutcome{Speakers: 1}, nil
 	}
 
 	res, err := voiceprint.Diarize(ctx, wav, -1, 0.5)
 	if err != nil {
-		return err
+		return diarizeOutcome{}, err
 	}
 	if len(res.Segments) == 0 {
-		return nil
+		return diarizeOutcome{}, nil
 	}
 	// Re-runs derive names from the pre-split label, never from the previous
 	// run's output: otherwise "张三 2" becomes "张三 2 2".
@@ -265,15 +311,84 @@ func diarizeChannel(token, dirPath string, ch service.LiveNoteChannelFile) error
 		base, _ = service.LiveNoteChannelSpeaker(token, ch.Channel)
 	}
 	if saveErr := service.SaveLiveNoteDiarization(token, ch.Channel, base, res); saveErr != nil {
-		return saveErr
+		return diarizeOutcome{}, saveErr
 	}
 	// Same PCM the precheck used: reading the file again can only disagree
 	// with the bytes the segments were measured against. One analysis feeds
 	// both decisions: who is the user, and which clusters are the same person
 	// split apart. Neither changes the stored diarization result.
 	names, groups := analyzeClusters(pcm, diarizeSampleRate, res)
-	_, err = service.RelabelLiveNoteChannel(token, ch.Channel, base, ch.BaseAt, res, names, groups)
-	return err
+	changed, speakers, relabelErr := service.RelabelLiveNoteChannel(
+		token, ch.Channel, base, ch.BaseAt, res, names, groups)
+	if relabelErr != nil {
+		return diarizeOutcome{}, relabelErr
+	}
+	return diarizeOutcome{Changed: changed, Speakers: speakers, Analyzed: true}, nil
+}
+
+// rerenderTranscriptAfterSplit rewrites transcript.vtt from the relabelled rows.
+//
+// Without it the split is invisible: the tab, the public share page and the VTT
+// file all read the rendered file, and only the database rows changed. The
+// rendering is the artifact chain's own `render` step (same builder, so the
+// timeline and the file/screen event cues are identical) — only the speaker
+// labels differ.
+func rerenderTranscriptAfterSplit(token, dirPath string) error {
+	// The post-meeting chain renders this same file from the rows it read at
+	// start, and the split usually begins while that chain is still proofreading.
+	// Writing now would be overwritten a moment later.
+	if !waitForNoArtifactJob(token, 30*time.Minute) {
+		return errors.New("another generation is still running; run the split again when it finishes")
+	}
+	segments, err := service.ListLiveNoteSegments(token, 0)
+	if err != nil {
+		return err
+	}
+	files, filesErr := service.ListLiveNoteFiles(token, 0)
+	if filesErr != nil {
+		slog.Warn("live notes: list files failed after split", "err", filesErr)
+	}
+	screens, screenErr := service.ListLiveNoteScreenShares(token)
+	if screenErr != nil {
+		slog.Warn("live notes: list screen shares failed after split", "err", screenErr)
+	}
+	body := service.BuildLiveNotesVTT(segments, files, screens)
+	if strings.TrimSpace(body) == "" {
+		return service.ErrLiveNotesEmpty
+	}
+	paths := service.LiveNotesPathsIn(dirPath)
+	if old, readErr := os.ReadFile(paths.Transcript); readErr == nil && string(old) == body {
+		return nil
+	}
+	if _, err := service.WriteLiveNotesRawTranscript(paths, segments, files, screens); err != nil {
+		return err
+	}
+	// content_at is what tells an open 转写 tab that the file moved: without the
+	// bump it keeps the copy it already read. Bumping it also marks the proofread
+	// transcript and the minutes stale, which is exactly right — they were
+	// generated from the old names.
+	return service.SetArtifactSucceeded(token, service.ArtifactTranscript, time.Now().UnixMilli(), 0)
+}
+
+// waitForNoArtifactJob blocks until no artifact job holds the meeting. A false
+// result means the wait gave up; the caller reports why rather than writing
+// underneath a running job.
+func waitForNoArtifactJob(token string, limit time.Duration) bool {
+	deadline := time.Now().Add(limit)
+	for {
+		running, err := service.MeetingArtifactJobRunning(token)
+		if err != nil {
+			slog.Warn("live notes: artifact job state lookup failed", "err", err)
+			return false
+		}
+		if !running {
+			return true
+		}
+		if time.Now().After(deadline) {
+			return false
+		}
+		time.Sleep(5 * time.Second)
+	}
 }
 
 // Seams for the cluster match, so the decision can be tested without the

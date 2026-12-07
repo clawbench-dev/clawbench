@@ -150,6 +150,15 @@
           </template>
 
           <template v-else-if="activeTab === 'transcript'">
+            <!-- The speaker split rewrites THESE rows, so its control lives
+                 here, above them: on the 资源 tab it was a card next to the share
+                 toggle and looked like it did nothing at all. -->
+            <MeetingDiarizeBar
+              v-if="showDiarize"
+              :token="props.token"
+              :has-downstream="hasDownstreamText"
+              @finished="onDiarizeFinished"
+            />
             <!-- The same rows the live 转写 tab drew, from the stored artifact:
                  the cue's voice span gives the speaker back. Do NOT write the
                  timing arrow as its two-dash form in this comment: an HTML
@@ -347,6 +356,7 @@ import MeetingMarkdown from './MeetingMarkdown.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
 import MeetingResources from './MeetingResources.vue'
 import MeetingArtifactBar from './MeetingArtifactBar.vue'
+import MeetingDiarizeBar from './MeetingDiarizeBar.vue'
 import MeetingRegenerateSheet from './MeetingRegenerateSheet.vue'
 import { useDialog } from '@/composables/useDialog'
 import { useSettingsConfig } from '@/composables/useSettingsConfig'
@@ -624,8 +634,7 @@ const transcriptLines = computed<NoteBlock[]>(() => {
 })
 
 /**
- * The proofread transcript as the same rows.
- *
+ * The proofread transcript as the same rows. *
  * The file carries start times but no durations, so the 4s merge window is
  * measured from the previous line's start rather than from its end: the list
  * stays closer to one row per line, and never merges two distant utterances.
@@ -643,6 +652,30 @@ const revisedLines = computed<NoteBlock[]>(() =>
     })),
   ),
 )
+
+/**
+ * The speaker split is only offered where its result is visible: the rows it
+ * rewrites. Without a transcript there is nothing to relabel.
+ */
+const showDiarize = computed(() => transcriptLines.value.length > 0)
+
+/**
+ * Whether a downstream artifact already exists. The proofread transcript and the
+ * minutes carry the pre-split speaker labels, so after a split they have to be
+ * regenerated — and they now read as stale, because the re-render advanced
+ * `content_at` on the transcript.
+ */
+const hasDownstreamText = computed(() => artifactStateOf(record.value, 'revised').hasContent
+  || artifactStateOf(record.value, 'minutes').hasContent)
+
+/**
+ * The split rewrote `transcript.vtt`; re-read the artifacts so the rows on
+ * screen are the new ones. Silent — a skeleton over a file we already hold
+ * would make a background rewrite look like a page load.
+ */
+function onDiarizeFinished(): void {
+  void load(true)
+}
 
 /**
  * How long after the end of a meeting an absent transcript is still "on its

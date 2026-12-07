@@ -81,12 +81,17 @@ func TestRelabelLiveNoteChannel(t *testing.T) {
 		{Start: 0, End: 4, Speaker: 0},
 		{Start: 4, End: 8, Speaker: 1},
 	}}
-	changed, err := RelabelLiveNoteChannel(token, "ch1", "", 0, res, nil, nil)
+	changed, speakers, err := RelabelLiveNoteChannel(token, "ch1", "", 0, res, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if changed != 1 {
 		t.Fatalf("changed = %d, want 1", changed)
+	}
+	// The reader is told "2 个说话人", so the count must describe the labels that
+	// were written, not the clusters the model returned.
+	if speakers != 2 {
+		t.Fatalf("speakers = %d, want 2", speakers)
 	}
 
 	rows, err := store.ReadDB().Query(
@@ -119,7 +124,7 @@ func TestRelabelLeavesUncoveredLinesAlone(t *testing.T) {
 	}
 	// started_at = 0 on the meeting means the timeline is unknown; the function
 	// must refuse rather than relabel against a bogus origin.
-	if _, err := RelabelLiveNoteChannel(token, "ch1", "", 0, voiceprint.DiarizeResult{
+	if _, _, err := RelabelLiveNoteChannel(token, "ch1", "", 0, voiceprint.DiarizeResult{
 		Segments: []voiceprint.Segment{{Start: 0, End: 1, Speaker: 0}},
 	}, nil, nil); err == nil {
 		t.Fatal("expected an error for a meeting without a start time")
@@ -152,7 +157,7 @@ func TestRelabelUsesChannelBaseAt(t *testing.T) {
 		{Start: 0, End: 4, Speaker: 0},
 		{Start: 4, End: 8, Speaker: 1},
 	}}
-	if _, err := RelabelLiveNoteChannel(token, "ch1", "", 3000, res, nil, nil); err != nil {
+	if _, _, err := RelabelLiveNoteChannel(token, "ch1", "", 3000, res, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	rows, err := store.ReadDB().Query(
@@ -195,7 +200,7 @@ func TestRelabelReRunKeepsOriginalBase(t *testing.T) {
 		{Start: 0, End: 4, Speaker: 0},
 		{Start: 4, End: 8, Speaker: 1},
 	}}
-	if _, err := RelabelLiveNoteChannel(token, "ch1", "张三", 1000, res, nil, nil); err != nil {
+	if _, _, err := RelabelLiveNoteChannel(token, "ch1", "张三", 1000, res, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	var got string
@@ -229,47 +234,111 @@ func TestSaveDiarizationKeepsFirstBaseSpeaker(t *testing.T) {
 	}
 }
 
-// The merged channel files are what the diarizer reads. They are found on disk
-// ("<slug>.webm"), not in a table: an unmerged segment must be ignored, and a
-// solo meeting's meeting.webm is the one channel.
-func TestLiveNoteAudioFilesFromDisk(t *testing.T) {
-	dir := t.TempDir()
-	audioDir := filepath.Join(dir, "audio")
-	if err := os.MkdirAll(audioDir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	for _, name := range []string{"mic.webm", "guest.webm", "1750000000500-mic.webm"} {
-		if err := os.WriteFile(filepath.Join(audioDir, name), []byte("x"), 0o644); err != nil {
+// The merged files are found on disk, but the channel each one carries is NOT
+// its file name. The merge writes the file-name slug (`viewer:2` → `viewer-2`)
+// and a solo meeting folds its single channel into meeting.webm. Resolving it
+// against the transcript is what makes a split rewrite any row at all: an
+// unresolved channel is relabelled against zero lines while the job reports
+// success.
+func TestLiveNoteAudioFilesResolveChannels(t *testing.T) {
+	setupGroupDB(t)
+
+	// Each case gets its own meeting and audio folder: the resolution depends on
+	// which channels the transcript actually names.
+	setup := func(token string, channels, files []string) string {
+		for _, channel := range channels {
+			if _, err := store.WriteExec(
+				`INSERT INTO live_notes_segments (token, project_id, channel, speaker, started_at, duration_ms, text)
+				 VALUES (?, 1, ?, '张三', 1750000000500, 1000, 'x')`, token, channel,
+			); err != nil {
+				t.Fatal(err)
+			}
+		}
+		dir := t.TempDir()
+		audioDir := filepath.Join(dir, "audio")
+		if err := os.MkdirAll(audioDir, 0o755); err != nil {
 			t.Fatal(err)
 		}
-	}
-	got, err := LiveNoteAudioFiles(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(got) != 2 || got[0].Channel != "guest" || got[1].Channel != "mic" {
-		t.Fatalf("files = %+v, want guest + mic (merged only)", got)
+		for _, name := range files {
+			if err := os.WriteFile(filepath.Join(audioDir, name), []byte("x"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return dir
 	}
 
-	solo := t.TempDir()
-	if err := os.MkdirAll(filepath.Join(solo, "audio"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(solo, "audio", "meeting.webm"), []byte("x"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	got, err = LiveNoteAudioFiles(solo)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(got) != 1 || got[0].File != "meeting.webm" {
-		t.Fatalf("solo files = %+v, want meeting.webm", got)
-	}
+	t.Run("slug from the lossy file name", func(t *testing.T) {
+		dir := setup("tok-audio-slug", []string{"mic", "viewer:2"},
+			[]string{"mic.webm", "viewer-2.webm", "1750000000500-mic.webm"})
+		got, err := LiveNoteAudioFiles("tok-audio-slug", dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(got) != 2 || got[0].Channel != "mic" || got[1].Channel != "viewer:2" {
+			t.Fatalf("files = %+v, want mic + viewer:2 (segments ignored)", got)
+		}
+		if got[0].BaseAt != 1750000000500 || got[1].BaseAt != 1750000000500 {
+			t.Fatalf("bases = %d %d", got[0].BaseAt, got[1].BaseAt)
+		}
+	})
+
+	t.Run("a file no transcript line names is skipped", func(t *testing.T) {
+		dir := setup("tok-audio-orphan", []string{"mic"}, []string{"mic.webm", "guest.webm"})
+		got, err := LiveNoteAudioFiles("tok-audio-orphan", dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(got) != 1 || got[0].Channel != "mic" {
+			t.Fatalf("files = %+v, want only mic", got)
+		}
+	})
+
+	t.Run("solo meeting: the mix is the one channel", func(t *testing.T) {
+		dir := setup("tok-audio-solo", []string{"mic"}, []string{"meeting.webm"})
+		// The mix was assembled as the meeting went, so its zero point lives in
+		// the append sidecar — earlier than the first transcript row, which only
+		// starts at the first speech.
+		sidecar := filepath.Join(dir, "audio", "meeting.append.json")
+		if err := os.WriteFile(sidecar, []byte(`{"base":1750000000000,"sizePos":40,"bodyStart":48}`), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		got, err := LiveNoteAudioFiles("tok-audio-solo", dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// The file is named after the mix, but the transcript says "mic": the
+		// channel has to come back as mic or the relabel matches nothing.
+		if len(got) != 1 || got[0].Channel != "mic" || got[0].File != LiveNoteMeetingAudioFile {
+			t.Fatalf("files = %+v, want meeting.webm as mic", got)
+		}
+		if got[0].BaseAt != 1750000000000 {
+			t.Fatalf("base = %d, want the sidecar's origin", got[0].BaseAt)
+		}
+	})
+
+	t.Run("a mix of several channels is not split", func(t *testing.T) {
+		dir := setup("tok-audio-multi", []string{"mic", "viewer:2"},
+			[]string{"meeting.webm", "mic.webm", "viewer-2.webm"})
+		got, err := LiveNoteAudioFiles("tok-audio-multi", dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Every voice at once cannot be handed to one channel; the per-channel
+		// recordings are split instead.
+		if len(got) != 2 || got[0].Channel != "mic" || got[1].Channel != "viewer:2" {
+			t.Fatalf("files = %+v, want the two channel recordings", got)
+		}
+		for _, file := range got {
+			if file.File == LiveNoteMeetingAudioFile {
+				t.Fatalf("the mix must not be split: %+v", got)
+			}
+		}
+	})
 }
 
 // An empty directory is "not merged yet", not an error.
 func TestLiveNoteAudioFilesMissingDir(t *testing.T) {
-	got, err := LiveNoteAudioFiles(t.TempDir())
+	got, err := LiveNoteAudioFiles("tok-audio-missing", t.TempDir())
 	if err != nil || len(got) != 0 {
 		t.Fatalf("files=%v err=%v", got, err)
 	}
@@ -347,8 +416,11 @@ func TestRelabelMergedGroupsShareOneLabel(t *testing.T) {
 		{Start: 2, End: 4, Speaker: 1},
 	}}
 	groups := map[int]int{0: 0, 1: 0}
-	if _, err := RelabelLiveNoteChannel(token, "ch1", "张三", 1000, res, nil, groups); err != nil {
+	if _, speakers, err := RelabelLiveNoteChannel(token, "ch1", "张三", 1000, res, nil, groups); err != nil {
 		t.Fatal(err)
+	} else if speakers != 1 {
+		// Two clusters the merge folds into one person are one speaker.
+		t.Fatalf("speakers = %d, want 1", speakers)
 	}
 	rows, err := store.ReadDB().Query(
 		`SELECT speaker FROM live_notes_segments WHERE token = ? ORDER BY started_at`, token,
