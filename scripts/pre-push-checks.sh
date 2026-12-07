@@ -82,6 +82,11 @@ fi
 # machine into a red build. See the note on the `Go test` step in ci.yml.
 run_check "Test (Go)" go test -timeout 20m ./...
 
+# The `go test` above carries no build tags, so `//go:build integration` suites
+# are never compiled. CI has a separate "Compile integration tests" step; this
+# is the same type-check locally, without starting any process or backend.
+run_check "Vet (integration tags)" go vet -tags integration ./...
+
 # SDK 是独立的 Go 模块 / npm 包：根目录的 `go test ./...` 和 vitest 都不会进去，
 # 不单独跑就等于没有测试。
 if [ -f "$ROOT_DIR/sdk/go/go.mod" ]; then
