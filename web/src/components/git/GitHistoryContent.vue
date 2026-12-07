@@ -62,8 +62,11 @@
           @click.stop="onFilesRefresh"
         />
       </div>
-      <GitCommitMeta :commit="selectedCommit" :is-working-tree="isWorkingTree" :disable-file-actions="isOtherBranch" @open-file="onOpenFile" @reveal-file="onRevealFile" />
+      <!-- Inside the scrolling body on purpose — see the same note in
+           GitHistoryDrawer: a long commit message must not squeeze the file
+           list out of an `overflow: hidden` page. -->
       <div class="drilldown-body">
+        <GitCommitMeta :commit="selectedCommit" :is-working-tree="isWorkingTree" :disable-file-actions="isOtherBranch" @open-file="onOpenFile" @reveal-file="onRevealFile" />
         <div v-if="filesLoading" class="git-history-loading git-history-loading--skeleton">
           <PanelSkeleton variant="list" :rows="8" :meta="true" :label="t('common.loading')" />
         </div>

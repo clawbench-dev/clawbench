@@ -223,11 +223,10 @@ onBeforeUnmount(() => {
   color: var(--text-secondary);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-  /* Long bodies fade out instead of growing the overlay past its cap; the whole
-     message is still reachable by selecting it in the history view. */
-  max-height: 5.2em;
-  overflow: hidden;
-  mask-image: linear-gradient(180deg, #000 62%, transparent);
+  /* Deliberately NOT capped or faded. A commit message's paragraphs are the
+     part the user opened the card to read, and the shell around this content
+     scrolls (the card body, the drawer body) — clipping it here just hid the
+     rest with no way to reach it. */
 }
 
 .cdp-meta {

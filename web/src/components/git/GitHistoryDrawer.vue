@@ -58,8 +58,15 @@
           @click.stop="onFilesRefresh"
         />
       </div>
-      <GitCommitMeta :commit="selectedCommit" :is-working-tree="isWorkingTree" @open-file="onOpenFile" @reveal-file="onRevealFile" />
+      <!-- The meta panel goes INSIDE .drilldown-body, not beside it.
+           .drilldown-page is `overflow: hidden` and .diff-meta-panel is
+           `flex-shrink: 0`, so a long commit message (the body row) used to
+           grow the panel past the page height and squeeze the file list to
+           0px — with the page itself unable to scroll, so the list was simply
+           unreachable. Inside the scrolling body the two scroll together and
+           nothing is clipped. The diff view below has always done this. -->
       <div class="drilldown-body">
+        <GitCommitMeta :commit="selectedCommit" :is-working-tree="isWorkingTree" @open-file="onOpenFile" @reveal-file="onRevealFile" />
         <div v-if="filesLoading" class="git-history-loading git-history-loading--skeleton">
           <PanelSkeleton variant="list" :rows="8" :meta="true" :label="t('common.loading')" />
         </div>
