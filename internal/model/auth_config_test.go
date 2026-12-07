@@ -169,6 +169,32 @@ func TestAuthRequired(t *testing.T) {
 	assert.True(t, AuthRequired())
 }
 
+// TestLocalPasswordConfigured pins what counts as "the emergency way back in".
+//
+// It is the password hash, not the session cookie: a deployment can hold a
+// cookie token (issued by a login) and still have no password to type. The
+// enterprise-login invariant depends on this distinction.
+func TestLocalPasswordConfigured(t *testing.T) {
+	origSession, origCookie, origHash := SessionToken, CookieToken, PasswordHash
+	defer func() { SessionToken, CookieToken, PasswordHash = origSession, origCookie, origHash }()
+
+	SessionToken, CookieToken, PasswordHash = "", "", nil
+	assert.False(t, LocalPasswordConfigured())
+
+	// A cookie token alone is not a password.
+	CookieToken = "cookie"
+	assert.False(t, LocalPasswordConfigured())
+
+	// SHA-256 mode keeps the hash in SessionToken.
+	SessionToken = "sha256:abc"
+	assert.True(t, LocalPasswordConfigured())
+
+	// bcrypt mode keeps it in PasswordHash.
+	SessionToken = ""
+	PasswordHash = []byte("bcrypt")
+	assert.True(t, LocalPasswordConfigured())
+}
+
 func TestEnterpriseIdentityDisplay(t *testing.T) {
 	assert.Equal(t, "张三", EnterpriseIdentity{Username: "zhangsan", DisplayName: " 张三 "}.DisplayOrUsername())
 	assert.Equal(t, "zhangsan", EnterpriseIdentity{Username: "zhangsan"}.DisplayOrUsername())

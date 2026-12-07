@@ -10,6 +10,7 @@
 package cfgwrite
 
 import (
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -26,11 +27,50 @@ import (
 // code in both packages contends on the same lock.
 var Mu sync.RWMutex
 
+// ErrEnterpriseNeedsLocalPassword refuses a write that would leave the
+// deployment with directory login enabled and no local password.
+//
+// The settings endpoint already refuses to TURN ON enterprise login without
+// one. This is the other half: no later write may take it away, because the
+// directory can be unreachable and there is no offline login, so the local
+// password is the only way back in.
+var ErrEnterpriseNeedsLocalPassword = errors.New("enterprise login requires a local password")
+
+// enterpriseLockoutRisk reports whether this patch could leave enterprise login
+// enabled with no local password.
+//
+// Only patches that touch `auth` or `password` can change that answer. An
+// unrelated write must still succeed on a deployment that was already
+// misconfigured by hand — otherwise every settings save fails and there is no
+// way to fix it from the UI.
+func enterpriseLockoutRisk(patch map[string]any) bool {
+	if !model.ConfigInstance.Auth.Enterprise.Enabled {
+		return false
+	}
+	_, touchesAuth := patch["auth"]
+	password, touchesPassword := patch["password"]
+	if !touchesAuth && !touchesPassword {
+		return false
+	}
+	// A non-empty password in the patch is itself a local credential (the
+	// password endpoint hashes it before calling Patch).
+	if touchesPassword {
+		if s, ok := password.(string); ok && strings.TrimSpace(s) != "" {
+			return false
+		}
+	}
+	return !model.LocalPasswordConfigured()
+}
+
 // Patch merges patch into config.yaml and writes it back atomically.
 //
 // Only the leaf values present in the patch are updated; every other field in
 // the file is preserved untouched.
 func Patch(patch map[string]any) error {
+	if enterpriseLockoutRisk(patch) {
+		return ErrEnterpriseNeedsLocalPassword
+	}
+
 	configDir := filepath.Join(model.DataDir, "config")
 	configPath := filepath.Join(configDir, "config.yaml")
 	tmpPath := configPath + ".tmp"

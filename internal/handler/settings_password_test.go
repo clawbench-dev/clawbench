@@ -609,3 +609,38 @@ func TestServeConfigPassword_UserPassword_StillRequiresCurrent(t *testing.T) {
 	assert.Equal(t, hex.EncodeToString(hash[:]), model.SessionToken,
 		"a rejected request must not touch the live password")
 }
+
+// TestServeConfigPassword_EnterpriseKeepsLocalPassword pins the third door of
+// the enterprise-login invariant.
+//
+// With directory login on, an empty new password would leave the company
+// directory as the only way in (there is no offline login), so this endpoint
+// must refuse it with a reason of its own instead of the generic
+// "current_password and new_password are required".
+func TestServeConfigPassword_EnterpriseKeepsLocalPassword(t *testing.T) {
+	_, teardown := setupTestEnv(t)
+	defer teardown()
+
+	origCfg := model.ConfigInstance
+	origSession := model.SessionToken
+	t.Cleanup(func() {
+		model.ConfigInstance = origCfg
+		model.SessionToken = origSession
+	})
+
+	model.SessionToken = "sometoken"
+	model.ConfigInstance = model.Config{}
+	model.ConfigInstance.Auth.Enterprise.Enabled = true
+
+	req := newRequest(t, http.MethodPost, "/api/config/password", map[string]string{
+		"current_password": "whatever",
+		"new_password":     "",
+	})
+	withAuthCookie(req, model.SessionToken)
+	w := callHandler(ServeConfigPassword, req)
+
+	assert.Equal(t, http.StatusBadRequest, w.Code)
+	var resp map[string]interface{}
+	_ = json.Unmarshal(w.Body.Bytes(), &resp)
+	assert.Equal(t, "enterprise_requires_local_password", resp["error"])
+}

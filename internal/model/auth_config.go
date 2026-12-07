@@ -149,6 +149,17 @@ func AuthRequired() bool {
 	return SessionToken != "" || CookieToken != "" || EnterpriseAuthEnabled()
 }
 
+// LocalPasswordConfigured reports whether the emergency local password exists.
+//
+// It reads the password hash (SessionToken in SHA-256 mode, PasswordHash in
+// bcrypt mode), NOT CookieToken: the cookie token only proves an existing
+// session, it is not something the user can type to get back in. Enterprise
+// login must never be the only way in, so enabling it — and every later config
+// write that could change the answer — is gated on this.
+func LocalPasswordConfigured() bool {
+	return SessionToken != "" || PasswordHash != nil
+}
+
 // OfflineGraceWindow returns how long a verified account stays usable while
 // the directory is unreachable. A negative value means "never".
 func (e EnterpriseAuthConfig) OfflineGraceWindow() time.Duration {

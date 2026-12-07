@@ -608,7 +608,9 @@ func serveEnterpriseConfigPut(w http.ResponseWriter, r *http.Request) {
 	// Turning enterprise login on closes the deployment (model.AuthRequired).
 	// Without a local password there would be no way back in if the company
 	// directory is unreachable — refuse instead of locking the operator out.
-	if next.Enabled && model.SessionToken == "" && model.CookieToken == "" {
+	// The same invariant is enforced on every config write (cfgwrite.Patch) and
+	// on the password endpoint, so it cannot be undone from another path.
+	if next.Enabled && !model.LocalPasswordConfigured() {
 		writeEnterpriseError(w, http.StatusBadRequest, "local_password_required",
 			"set a local admin password before enabling enterprise login")
 		return
