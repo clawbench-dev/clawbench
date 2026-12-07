@@ -1214,6 +1214,7 @@ export default {
     },
     sessionInfo: {
       default: '默认',
+      modelUnlisted: '该模型不在当前列表，仍按你的选择使用',
       contextUsage: '上下文',
       contextUsageTooltip: '{used} / {size} tokens ({pct}%)',
       contextCost: '费用',

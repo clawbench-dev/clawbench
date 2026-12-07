@@ -245,6 +245,7 @@
       :currentSessionRunning="identity.runningSessions.value.has(identity.currentSessionId.value)"
       :currentModelId="identity.currentModelId.value"
       :currentModelName="identity.currentModelName.value"
+      :currentModelUnlisted="currentModelUnlisted"
       :currentModeName="identity.currentModeName.value"
       :currentAgentId="identity.currentAgentId.value"
       :acpSyncing="acpSyncing"
@@ -472,6 +473,7 @@ import { useAcpSession } from '@/composables/useAcpSession'
 import { queuedMessages, setActiveQueueSession, addQueued, clearQueue, getQueue, markSendCommitted } from '@/composables/useMessageQueue.ts'
 
 import { useAgents, populateACPStateFromCache } from '@/composables/useAgents'
+import { isModelUnlisted } from '@/utils/modelSelection'
 import { useToast } from '@/composables/useToast.ts'
 import KBCollectionPickerDialog from '@/components/kb/KBCollectionPickerDialog.vue'
 import { kbUploadText } from '@/composables/useKnowledgeBase'
@@ -565,6 +567,20 @@ const midTurnSupported = computed(() =>
   resolveMidTurnSupported(
     isGroupSession.value,
     agentsComposable.supportsMidTurn(identity.currentAgentId.value || ''),
+  ),
+)
+/**
+ * Whether the chip shows a model the agent's current list does not offer.
+ *
+ * The choice is kept on purpose (enterprise catalogues and BYOK are configured
+ * out of band — see modelSelection.ts), but presenting it with no marker reads
+ * as "this model is still available". The chip adds a warning glyph instead of
+ * moving the user off their explicit choice.
+ */
+const currentModelUnlisted = computed(() =>
+  isModelUnlisted(
+    getAgent(identity.currentAgentId.value || '')?.models || [],
+    identity.currentModelId.value,
   ),
 )
 /** queueId (or id) of the queued bubble whose action request is in flight. */

@@ -1212,6 +1212,7 @@ export default {
     },
     sessionInfo: {
       default: 'Default',
+      modelUnlisted: 'This model is not in the current list; your saved choice is still used',
       contextUsage: 'Context',
       contextUsageTooltip: '{used} / {size} tokens ({pct}%)',
       contextCost: 'Cost',

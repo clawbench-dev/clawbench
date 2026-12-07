@@ -346,7 +346,13 @@
              agent that has not reported its models yet has no model to name, and
              the turn deliberately carries no modelId so the agent picks its own.
              Show "Default" rather than an empty chip. -->
-        <span class="session-info-model" @click.stop="openSettingsDrawer('model')"><ProviderIcon :model-name="currentModelName || ''" :size="11" />{{ currentModelName || t('chat.sessionInfo.default') }}</span>
+        <span
+          class="session-info-model"
+          :class="{ 'session-info-model-unlisted': currentModelUnlisted }"
+          :title="currentModelUnlisted ? t('chat.sessionInfo.modelUnlisted') : undefined"
+          :data-model-unlisted="currentModelUnlisted ? 'true' : undefined"
+          @click.stop="openSettingsDrawer('model')"
+        ><ProviderIcon :model-name="currentModelName || ''" :size="11" /><AlertTriangle v-if="currentModelUnlisted" :size="10" class="session-info-model-warn" />{{ currentModelName || t('chat.sessionInfo.default') }}</span>
         <template v-if="showModeInfo">
           <span class="session-info-divider"></span>
           <span class="session-info-mode" :class="{ 'session-info-mode-auto': autoApprove }" @click.stop="onModeClick" v-long-press="onModeLongPress" @mousedown.stop="onModeMouseDown" @mouseup.stop="onModeMouseUp"><ShieldAlert :size="11" />{{ currentModeName }}</span>
@@ -398,7 +404,7 @@
 import { ref, computed, nextTick, watch, onBeforeUnmount, onMounted, defineAsyncComponent } from 'vue'
 import { pendingChatInput as pendingChatInputRef, consumePendingChatInput } from '@/utils/chatInputInjection'
 import { useI18n } from 'vue-i18n'
-import { List, Plus, Search, Archive, Volume2, Paperclip, Inbox, Send, Square, Zap, Activity, MessagesSquare, Sparkles, ArrowRightLeft, Settings, TextCursorInput, MessageSquareShare, Check, Users, Navigation, ShieldAlert, Mic, MessageCircleMore, AudioLines, Timer, Clock } from 'lucide-vue-next'
+import { List, Plus, Search, Archive, Volume2, Paperclip, Inbox, Send, Square, Zap, Activity, MessagesSquare, Sparkles, ArrowRightLeft, Settings, TextCursorInput, MessageSquareShare, Check, Users, Navigation, ShieldAlert, Mic, MessageCircleMore, AudioLines, Timer, Clock, AlertTriangle } from 'lucide-vue-next'
 import { computeRecentReferencedFiles, isImeCompositionEvent } from '@/utils/chatInputUtils.ts'
 import { measureCaretVisualRows } from '@/utils/textareaVisualRows.ts'
 import { fuzzyMatch, parseAtQuery, parseHashQuery, parseSlashQuery, buildFileCandidates } from '@/utils/completionMatch.ts'
@@ -736,6 +742,10 @@ const props = defineProps({
   busyKind: { type: String, default: null },
   currentModelId: String,
   currentModelName: String,
+  /** The saved model is not in the agent's current list. It is kept (an
+   *  enterprise catalogue or BYOK can be narrower than what the CLI runs), so
+   *  the chip marks it instead of silently pretending it is still offered. */
+  currentModelUnlisted: Boolean,
   currentModeName: String,
   currentAgentId: String,
   currentSessionRunning: Boolean,
@@ -2632,6 +2642,18 @@ defineExpose({
 
 .session-info-model:active {
   color: var(--accent-color, #0066cc);
+}
+
+/* The saved model is not in the agent's current list. Orange, not red: the
+   choice is kept on purpose (BYOK / enterprise catalogues are narrower than
+   what the CLI actually runs), the user just needs to know the picker will not
+   show it. */
+.session-info-model-unlisted {
+  color: var(--color-orange, #d97706);
+}
+
+.session-info-model-warn {
+  flex-shrink: 0;
 }
 
 .session-info-mode:active {

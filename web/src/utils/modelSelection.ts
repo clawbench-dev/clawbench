@@ -84,6 +84,27 @@ export function pickDefaultModelId(models: ModelChoice[], preferredModel: string
 }
 
 /**
+ * isModelUnlisted reports whether `modelId` is missing from a POPULATED list.
+ *
+ * This is the companion to the pin rule above: an explicit preference is kept
+ * even when the list does not advertise it, but the chip should not present
+ * that silently — a model the provider really retired looks identical to a
+ * BYOK/enterprise model that is configured out of band. The UI uses this to
+ * add a "not in the current list" marker while leaving the choice untouched.
+ *
+ * An empty list means "not discovered yet" and never counts as unlisted. The
+ * comparison mirrors resolveModelSelection: a bare id and its single scoped
+ * form (`p2:<same name>`) are the same model.
+ */
+export function isModelUnlisted(models: ModelChoice[], modelId: string): boolean {
+  const id = (modelId || '').trim()
+  if (!id || models.length === 0) return false
+  if (models.some(m => m.id === id)) return false
+  const bare = bareModelId(id)
+  return !models.some(m => bareModelId(m.id) === bare)
+}
+
+/**
  * Resolve `candidateId` against `models`.
  *
  * `nameOf` supplies a display name for an id the list does not contain — the

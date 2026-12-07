@@ -1797,6 +1797,22 @@ describe('ChatInputBar', () => {
     expect(wrapper.find('.session-info-model').text()).toContain('chat.sessionInfo.default')
   })
 
+  it('marks a model the current list does not offer', async () => {
+    // The saved choice is kept (BYOK / enterprise catalogues), but the chip
+    // must not present it as still offered.
+    const wrapper = mountBar({ currentModelName: 'retired-model', currentModelUnlisted: true })
+    await wrapper.vm.$nextTick()
+    expect(wrapper.find('.session-info-model').attributes('data-model-unlisted')).toBe('true')
+    expect(wrapper.find('.session-info-model-warn').exists()).toBe(true)
+  })
+
+  it('does not mark a model that is in the current list', async () => {
+    const wrapper = mountBar({ currentModelName: 'gpt-4' })
+    await wrapper.vm.$nextTick()
+    expect(wrapper.find('.session-info-model').attributes('data-model-unlisted')).toBeUndefined()
+    expect(wrapper.find('.session-info-model-warn').exists()).toBe(false)
+  })
+
   it('textarea focus and blur events', async () => {
     const wrapper = mountBar()
     const textarea = wrapper.find('.chat-textarea')
