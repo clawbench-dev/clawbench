@@ -13,6 +13,7 @@ package main
 import (
 	"crypto/sha256"
 	"embed"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -23,6 +24,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -48,9 +50,15 @@ const (
 )
 
 type Todo struct {
-	ID        int64     `json:"id"`
-	Title     string    `json:"title"`
-	Done      bool      `json:"done"`
+	ID    int64  `json:"id"`
+	Title string `json:"title"`
+	Done  bool   `json:"done"`
+	// Image 是这条待办配的图，平台上传返回的项目内相对路径
+	// （`.clawbench/uploads/<哈希>.png`）。空串表示没有图。
+	//
+	// 存路径而不是图片本身：图在项目的上传目录里，聊天区按同一路径生成缩略图，
+	// 拖进聊天时也只用这个路径——三处指向同一个文件，不需要第二份拷贝。
+	Image     string    `json:"image,omitempty"`
 	CreatedAt time.Time `json:"createdAt"`
 	UpdatedAt time.Time `json:"updatedAt"`
 }
@@ -83,6 +91,8 @@ func main() {
 	mux.HandleFunc("POST /api/todos", handleCreate)
 	mux.HandleFunc("GET /api/todos/{id}", handleGet)
 	mux.HandleFunc("POST /api/todos/{id}/toggle", handleToggle)
+	mux.HandleFunc("POST /api/todos/{id}/image", handleSetImage)
+	mux.HandleFunc("GET /api/todos/{id}/image", handleGetImage)
 	mux.HandleFunc("DELETE /api/todos/{id}", handleDelete)
 	mux.HandleFunc("POST /api/notify", handleNotify)
 	mux.HandleFunc("POST /api/chat/inject", handleInject)
@@ -226,6 +236,122 @@ func handleToggle(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, todo)
+}
+
+// todoImageRE 是平台上传给的那种路径：`.clawbench/uploads/<64 位哈希>.<图片扩展名>`。
+//
+// 只接受这一种形态是刻意的：页面拿到的图来自 `clawbench.upload()`，路径一律长这样；
+// 放宽成"任意相对路径"就等于让页面能通过待办字段把项目里的文件挂出来。
+var todoImageRE = regexp.MustCompile(`^\.clawbench/uploads/[0-9a-f]{64}\.(?:png|jpg|jpeg|gif|webp)$`)
+
+// handleSetImage 给待办挂一张图（传空串去掉图）。
+//
+// 页面先 `window.clawbench.upload(file)` 拿到路径（需要清单里的 file.upload），再把
+// 路径交给这里存起来。图片本体不动，仍在上传目录里。
+func handleSetImage(w http.ResponseWriter, r *http.Request) {
+	id, err := pathID(r)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	var body struct {
+		Image string `json:"image"`
+	}
+	if err := decode(r, &body); err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	image := strings.TrimSpace(body.Image)
+	if image != "" && !todoImageRE.MatchString(image) {
+		writeErr(w, http.StatusBadRequest, fmt.Errorf("image must be an uploaded picture path"))
+		return
+	}
+	s, err := storeFor(r)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	s.mu.Lock()
+	todo, ok := findLocked(s, id)
+	if ok {
+		todo.Image = image
+		todo.UpdatedAt = time.Now().UTC()
+		for i := range s.Todos {
+			if s.Todos[i].ID == id {
+				s.Todos[i] = todo
+				break
+			}
+		}
+		err = s.saveLocked()
+	}
+	s.mu.Unlock()
+	if !ok {
+		writeErr(w, http.StatusNotFound, fmt.Errorf("todo not found"))
+		return
+	}
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, todo)
+}
+
+// handleGetImage 把待办的图作为 data URL 返回。
+//
+// 为什么不直接给一个图片地址：页面跑在沙箱 iframe 里（不带同源），它对平台的
+// 子资源请求带不上登录态，`<img src="/api/fs/raw...">` 一律 401。走页面已有的桥
+// （`clawbench.request`）把字节取成 base64，再塞进 `<img src>`，是唯一稳的路子。
+func handleGetImage(w http.ResponseWriter, r *http.Request) {
+	id, err := pathID(r)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+	s, err := storeFor(r)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	s.mu.Lock()
+	todo, ok := findLocked(s, id)
+	s.mu.Unlock()
+	if !ok {
+		writeErr(w, http.StatusNotFound, fmt.Errorf("todo not found"))
+		return
+	}
+	if todo.Image == "" {
+		writeErr(w, http.StatusNotFound, fmt.Errorf("todo has no image"))
+		return
+	}
+	ws := strings.TrimSpace(os.Getenv("APP_WORKSPACE"))
+	if ws == "" {
+		writeErr(w, http.StatusInternalServerError, fmt.Errorf("APP_WORKSPACE is not set"))
+		return
+	}
+	data, err := os.ReadFile(filepath.Join(ws, filepath.FromSlash(todo.Image)))
+	if err != nil {
+		writeErr(w, http.StatusNotFound, fmt.Errorf("image file is gone"))
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"dataURL": "data:" + imageMime(todo.Image) + ";base64," + base64.StdEncoding.EncodeToString(data),
+		keyPath:   todo.Image,
+	})
+}
+
+// imageMime 按扩展名给出 data URL 用的 MIME。扩展名已被 todoImageRE 收敛过，
+// 所以不需要通用的类型探测。
+func imageMime(path string) string {
+	switch strings.ToLower(filepath.Ext(path)) {
+	case ".jpg", ".jpeg":
+		return "image/jpeg"
+	case ".gif":
+		return "image/gif"
+	case ".webp":
+		return "image/webp"
+	default:
+		return "image/png"
+	}
 }
 
 func handleDelete(w http.ResponseWriter, r *http.Request) {

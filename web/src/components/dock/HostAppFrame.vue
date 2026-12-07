@@ -58,6 +58,7 @@ import { attachVoiceBridge } from '@/utils/voiceBridge'
 import { isDarkTheme } from '@/utils/themeMeta'
 import { ATTACH_DRAG_MIME, attachDragTargets, readAttachDragData } from '@/utils/attachDrag'
 import { QUOTE_DRAG_MIME, readQuoteDragData } from '@/utils/quoteDrag'
+import { ITEM_DRAG_MIME, readItemDragData } from '@/utils/itemDrag'
 import { appDataScope, bumpDataRevision, dataRevision } from '@/composables/useDataRevision'
 
 /**
@@ -677,7 +678,7 @@ function onFrameLoad(): void {
  *
  * 应用**没法**直接往聊天区拖：它自己那个文档的 drop 事件发生在边界内部，聊天区
  * 收不到。所以应用把要丢的内容写成聊天区认识的格式（见 `attachDrag.ts` /
- * `quoteDrag.ts`），父文档这边接住后再转交。
+ * `quoteDrag.ts` / `itemDrag.ts`），父文档这边接住后再转交。
  *
  * 不拦文件本体（`dataTransfer.files`）：那需要同源才拿得到，而这条路上本来
  * 就传不过来——应用该传的是**路径**。
@@ -685,7 +686,7 @@ function onFrameLoad(): void {
 function onDragOver(ev: DragEvent): void {
   const types = ev.dataTransfer?.types
   if (!types) return
-  if (types.includes(ATTACH_DRAG_MIME) || types.includes(QUOTE_DRAG_MIME)) {
+  if (types.includes(ATTACH_DRAG_MIME) || types.includes(QUOTE_DRAG_MIME) || types.includes(ITEM_DRAG_MIME)) {
     // 只有认得的格式才 preventDefault，否则会让外层的拖拽落点以为这里不接。
     ev.preventDefault()
     if (ev.dataTransfer) ev.dataTransfer.dropEffect = 'copy'
@@ -696,7 +697,7 @@ function onDrop(ev: DragEvent): void {
   const dt = ev.dataTransfer
   if (!dt) return
   const types = Array.from(dt.types ?? [])
-  if (!types.includes(ATTACH_DRAG_MIME) && !types.includes(QUOTE_DRAG_MIME)) return
+  if (!types.includes(ATTACH_DRAG_MIME) && !types.includes(QUOTE_DRAG_MIME) && !types.includes(ITEM_DRAG_MIME)) return
 
   // 两种格式**互斥解析**：先试引用，只有它为空才试附件。
   //
@@ -705,12 +706,16 @@ function onDrop(ev: DragEvent): void {
   // 附件，发送时整个请求 404。引用优先，因为它是更具体的那一种。
   //
   // 解析一律走现成的读取函数，不在这里自己 JSON.parse：什么样算合法的附件／引用
-  // 已经写在 attachDrag / quoteDrag 里，抄一份就多一处会和它们不一致的规则。
+  // 已经写在 attachDrag / quoteDrag / itemDrag 里，抄一份就多一处会和它们不一致的规则。
+  //
+  // 条目排在附件之前、引用之后：条目自带标题和图片（比"一个路径"更具体），
+  // 但它没有路径，被当成附件解析只会得到一条空路径。
   const quote = readQuoteDragData(dt)
-  const attach = quote ? null : readAttachDragData(dt)
+  const item = quote ? null : readItemDragData(dt)
+  const attach = quote || item ? null : readAttachDragData(dt)
   ev.preventDefault()
   ev.stopPropagation()
-  if (!quote && !attach) return
+  if (!quote && !item && !attach) return
   window.dispatchEvent(new CustomEvent('clawbench-host-app-drop', {
     detail: {
       appId: props.app.id,
@@ -718,6 +723,9 @@ function onDrop(ev: DragEvent): void {
       // `onChatColDrop` 的 `attachDragTargets` 同一套判定）。
       attach: attach ? attachDragTargets(attach) : null,
       quote,
+      // 条目（应用里的待办、任务……）：一条附件同时带标题、正文和图片，
+      // 已经由 readItemDragData 校验过（图片只收平台上传），这里原样转交。
+      item,
     },
   }))
 }

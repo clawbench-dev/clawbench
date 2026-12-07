@@ -23,6 +23,11 @@
   'use strict'
 
   var KEY = '__clawbenchHostApp'
+  /**
+   * 拖拽载荷的 MIME 类型，和主界面 `web/src/utils/itemDrag.ts` 里的
+   * ITEM_DRAG_MIME 是同一份契约（页面在 iframe 里，import 不到那边）。
+   */
+  var ITEM_DRAG_MIME = 'application/x-clawbench-item'
   var TIMEOUT_MS = 60000
   var seq = 0
   var pending = {}
@@ -315,6 +320,54 @@
      * `files` 是 `upload` 返回的路径数组（也可以传 `{ path }`）。只挂到待发送区，
      * 用户确认后才发。
      */
+    /**
+     * 把一条内容做成"能拖到聊天区"的拖拽：在页面自己的 dragstart 里调用。
+     *
+     *   row.addEventListener('dragstart', (e) => {
+     *     clawbench.dragItem(e, { title: '把导出功能补上', subtitle: '待办 · 未完成',
+     *                             text: '待办 #12', images: [uploaded.path] })
+     *   })
+     *
+     * `event` 是本页面的 dragstart（里面的 `dataTransfer` 必须有），`item` 是
+     * `{title, subtitle, text, images}`。文字和图片是同一条附件：落到聊天区是一张
+     * 卡片（左侧缩略图取 images[0]），不是"一张图 + 一段字"两条。
+     *
+     * `images` 只能用 `upload()` 返回的路径：平台只接受自己分配的上传文件，其它
+     * 路径会在发送时被服务端拒掉（条目的图片不允许指向项目里的任意文件）。
+     *
+     * 不需要清单声明能力：它只往 dataTransfer 里写数据，收下并校验的是主界面。
+     * 返回是否真的写成功（合成事件里可能没有 dataTransfer）。
+     */
+    dragItem: function (event, item) {
+      var dt = event && event.dataTransfer
+      if (!dt || !item) return false
+      var images = []
+      if (Object.prototype.toString.call(item.images) === '[object Array]') {
+        for (var i = 0; i < item.images.length; i++) {
+          var img = item.images[i]
+          if (typeof img === 'string' && img) images.push(img)
+        }
+      }
+      // 去掉首尾空白再判断"有没有内容"：只填了空格的行不该开始一次空拖拽。
+      var title = String(item.title == null ? '' : item.title).trim()
+      var text = String(item.text == null ? '' : item.text).trim()
+      if (!title && !text && !images.length) return false
+      try {
+        dt.setData(ITEM_DRAG_MIME, JSON.stringify({
+          title: title,
+          subtitle: String(item.subtitle == null ? '' : item.subtitle).trim(),
+          text: text,
+          images: images,
+        }))
+        // 拖到普通文本落点时至少还有标题/正文可用。
+        dt.setData('text/plain', title || text)
+        if ('effectAllowed' in dt) dt.effectAllowed = 'copy'
+      } catch (err) {
+        return false
+      }
+      return true
+    },
+
     injectChat: function (text, files) {
       var target = host()
       if (!target) return

@@ -64,6 +64,11 @@ export function dataChanged() {
   return getClient().dataChanged()
 }
 
+/** 把一条内容做成可拖到聊天区的拖拽（在 dragstart 里调用）。 */
+export function dragItem(event, item) {
+  return getClient().dragItem(event, item)
+}
+
 export function injectChat(text, files) {
   return getClient().injectChat(text, files)
 }
@@ -72,4 +77,4 @@ export function upload(file, filename) {
   return getClient().upload(file, filename)
 }
 
-export default { getClient, invoke, list, getContext, onContext, onDataChange, dataChanged, invokeStream, requestStream, request, injectChat, upload }
+export default { getClient, invoke, list, getContext, onContext, onDataChange, dataChanged, invokeStream, requestStream, request, dragItem, injectChat, upload }

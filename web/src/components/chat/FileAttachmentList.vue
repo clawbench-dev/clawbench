@@ -25,6 +25,23 @@
       <span class="attachment-filename">{{ urlLabel(raw) }}</span>
     </a>
 
+    <!-- Item dragged out of a hosted app: ONE card with its picture (first only)
+         beside its title. Clicking it opens nothing — the item lives in the app,
+         not on disk, so the card is a record of what was sent, not a link. -->
+    <span v-for="(item, idx) in itemFiles" :key="'item-' + idx"
+      class="chat-file-attachment attachment-ref attachment-item"
+      :title="item.text || item.title || ''">
+      <img v-if="item.images?.length"
+        class="attachment-thumb-img attachment-item-thumb"
+        :src="thumbUrl(item.images[0])" loading="lazy"
+        @error="onThumbError(item.images[0])" />
+      <ListChecks v-else :size="20" class="attachment-file-icon attachment-item-icon" />
+      <span class="attachment-item-text">
+        <span class="attachment-item-title">{{ item.title || item.text }}</span>
+        <span v-if="item.subtitle" class="attachment-item-sub">{{ item.subtitle }}</span>
+      </span>
+    </span>
+
     <span v-for="(raw, idx) in fileFiles" :key="idx"
       class="chat-file-attachment"
       :class="[isUploadPath(normalizeFileEntry(raw).path) ? 'attachment-upload' : 'attachment-ref', { 'attachment-image-only': showsThumb(raw) }]"
@@ -53,13 +70,13 @@
 import { ref, watch, computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { baseName } from '@/utils/path.ts'
-import { normalizeFileEntry, isUploadPath, isImageFile, isUrlEntry, isQuoteEntry, isSafeExternalUrl } from '@/utils/fileAttachmentUtils.ts'
+import { normalizeFileEntry, isUploadPath, isImageFile, isUrlEntry, isQuoteEntry, isItemEntry, isSafeExternalUrl } from '@/utils/fileAttachmentUtils.ts'
 import { fromFileEntry } from '@/utils/quoteItem.ts'
 import { isThumbableExt } from '@/utils/fileManager.ts'
 import { buildPathThumbUrl } from '@/utils/fileIcon.ts'
 import FileIcon from '@/components/common/FileIcon.vue'
 import QuoteCard from '@/components/chat/QuoteCard.vue'
-import { MessageSquare, Link as LinkIcon } from 'lucide-vue-next'
+import { ListChecks, MessageSquare, Link as LinkIcon } from 'lucide-vue-next'
 
 const { t } = useI18n()
 
@@ -73,9 +90,12 @@ defineEmits(['file-tag-click'])
 // Quotes are likewise not files, and render through the shared QuoteCard.
 const urlFiles = computed(() => (props.files ?? []).filter(f => isUrlEntry(normalizeFileEntry(f))))
 const quoteFiles = computed(() => (props.files ?? []).filter(f => isQuoteEntry(normalizeFileEntry(f))))
+// Items have no path, so the file-card branch below would render an empty pill
+// and a click would try to open "".
+const itemFiles = computed(() => (props.files ?? []).map(f => normalizeFileEntry(f)).filter(f => isItemEntry(f)))
 const fileFiles = computed(() => (props.files ?? []).filter(f => {
   const e = normalizeFileEntry(f)
-  return !isUrlEntry(e) && !isQuoteEntry(e)
+  return !isUrlEntry(e) && !isQuoteEntry(e) && !isItemEntry(e)
 }))
 
 /** Chip text: the stored label, falling back to the address itself. */
@@ -141,6 +161,52 @@ watch(() => props.files.length, (len) => {
 
 .chat-files::-webkit-scrollbar {
   display: none;
+}
+
+/* Item card: picture slot + two text lines. Carries `attachment-ref` like the
+   other cards, so it gets the same translucent chip surface on a bubble and
+   reads as an attachment rather than as a new kind of bubble content. */
+.chat-file-attachment.attachment-item {
+  height: calc(44 * var(--dp));
+  padding: 0 var(--space-3);
+  gap: var(--space-3);
+  max-width: calc(220 * var(--dp));
+}
+
+.attachment-item-thumb {
+  width: calc(30 * var(--dp));
+  height: calc(30 * var(--dp));
+  border-radius: var(--radius-sm);
+  object-fit: cover;
+  flex-shrink: 0;
+}
+
+.attachment-item-icon {
+  flex-shrink: 0;
+  opacity: 0.9;
+}
+
+.attachment-item-text {
+  display: flex;
+  flex-direction: column;
+  gap: calc(1 * var(--dp));
+  min-width: 0;
+}
+
+.attachment-item-title {
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-semibold);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.attachment-item-sub {
+  font-size: var(--font-size-2xs);
+  opacity: 0.8;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* Non-image file card: filename pill */

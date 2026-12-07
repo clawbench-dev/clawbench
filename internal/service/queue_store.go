@@ -66,7 +66,9 @@ type QueuedRow struct {
 func (r QueuedRow) ToModel() model.QueuedMessage {
 	paths := make([]string, 0, len(r.Files))
 	for _, f := range r.Files {
-		if f.IsQuote() {
+		// Quotes and items carry no path of their own (a label / pictures), so
+		// emitting Path would put a bogus "" in the legacy channel.
+		if f.IsQuote() || f.IsItem() {
 			continue
 		}
 		paths = append(paths, f.Path)

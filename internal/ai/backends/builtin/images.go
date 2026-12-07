@@ -40,7 +40,7 @@ func readableImageHints(files []model.FileEntry, workDir string, canRead, confin
 	var hints []string
 	var fallback []model.FileEntry
 	seen := make(map[string]bool, len(files))
-	for _, f := range files {
+	for _, f := range carriedImages(files) {
 		if f.IsQuote() || f.IsDir {
 			continue
 		}
@@ -68,6 +68,26 @@ func readableImageHints(files []model.FileEntry, workDir string, canRead, confin
 		fallback = append(fallback, f)
 	}
 	return hints, fallback
+}
+
+// carriedImages flattens the pictures an entry carries into plain file entries.
+//
+// An item dragged out of a hosted app (Kind == "item") keeps its pictures in
+// Images, not in Path, so every image walker has to look THROUGH this function.
+// Skipping it is silent in the worst way: the model receives the item's text and
+// answers as if the screenshot the user is pointing at did not exist.
+func carriedImages(files []model.FileEntry) []model.FileEntry {
+	var flat []model.FileEntry
+	for _, f := range files {
+		if !f.IsItem() {
+			flat = append(flat, f)
+			continue
+		}
+		for _, img := range f.Images {
+			flat = append(flat, model.FileEntry{Path: img})
+		}
+	}
+	return flat
 }
 
 // withinDir reports whether path sits inside dir.
@@ -103,7 +123,7 @@ func turnImageParts(files []model.FileEntry) ([]llm.Part, []string) {
 	var notes []string
 	var dropped []string
 	seen := make(map[string]bool, len(files))
-	for _, f := range files {
+	for _, f := range carriedImages(files) {
 		if f.IsQuote() || f.IsDir {
 			continue
 		}

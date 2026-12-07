@@ -202,6 +202,24 @@ describe('buildSendChannels', () => {
     ])
   })
 
+  it('sends an app item through entries only — it has no path at all', () => {
+    // An item's path is '' — putting it in filePaths would hand the backend an
+    // empty path to resolve, which 404s the whole send.
+    const item = {
+      path: '',
+      kind: 'item' as const,
+      title: '把导出功能补上',
+      subtitle: '待办 · 未完成',
+      text: '待办 #12',
+      images: ['.clawbench/uploads/' + 'a'.repeat(64) + '.png'],
+    }
+    const { filePaths, entries } = buildSendChannels([item, { path: '/a.go', isDir: false }])
+    expect(filePaths).toEqual(['/a.go'])
+    // normalizeFileEntry adds isDir/line placeholders; the payload survives as-is.
+    expect(entries).toHaveLength(1)
+    expect(entries[0]).toMatchObject(item)
+  })
+
   it('keeps multiple distinct ranges of one path together in entries', () => {
     const { filePaths, entries } = buildSendChannels([
       { path: '/md/guide.md', isDir: false, startLine: 5, endLine: 15 },

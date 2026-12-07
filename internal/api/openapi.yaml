@@ -3927,7 +3927,7 @@ paths:
         - `message`：正文，去除首尾空白后写入。
         - `files`：**全量替换**的附件列表。请求体省略该键时附件保持不变（纯文本编辑）；
           显式传 `[]` 表示删除全部附件。每个条目都会走与入队相同的校验
-          （路径必须存在于项目内、`quote`/`url` 条目不做路径解析），并按身份去重。
+          （路径必须存在于项目内、`quote`/`url`/`item` 条目不做路径解析），并按身份去重。
 
         若该消息已被 drain 取走（或已被取消），返回 **409 `QueueAlreadyDrained`**：
         消息已经以**旧正文**发出，必须让调用方能区分「已保存」与「太晚了」。
@@ -4039,7 +4039,7 @@ paths:
       description: |
         把一条消息存为待发送，到 `sendAt` 时自动发进 `session_id` 指定的会话。
 
-        附件与排队/发送接口走同一套校验（路径必须存在于项目内、`quote`/`url` 条目
+        附件与排队/发送接口走同一套校验（路径必须存在于项目内、`quote`/`url`/`item` 条目
         不做路径解析），因此到点投递时无需重新解析。`sendAt` 必须晚于当前时间
         （允许一分钟内的时钟误差），最远一个月。
 
@@ -12898,7 +12898,8 @@ components:
     FileEntry:
       type: object
       description: |
-        附件条目，可为本地文件/目录、**外部链接**（`kind=url`），或**引用**（`kind=quote`）。
+        附件条目，可为本地文件/目录、**外部链接**（`kind=url`）、**引用**（`kind=quote`），
+        或**应用条目**（`kind=item`，从应用里拖出来的一条东西：标题 + 副标题 + 正文 + 图片）。
         链接条目不参与文件系统校验，且其地址会以
         `[Referenced external link: <url>]` 前缀注入 AI 的 prompt。
         引用条目同样不参与文件系统校验，注入 prompt 的形态取决于是否有 `text`。
@@ -12922,8 +12923,8 @@ components:
           type: integer
         kind:
           type: string
-          enum: [file, url, quote]
-          description: 缺省为本地文件；`url` 表示外部地址；`quote` 表示引用。
+          enum: [file, url, quote, item]
+          description: 缺省为本地文件；`url` 表示外部地址；`quote` 表示引用；`item` 表示应用条目。
         url:
           type: string
           description: 外部地址，仅当 `kind=url` 时使用；只接受 http(s)。
@@ -12932,7 +12933,9 @@ components:
           description: 仅 `kind=quote`：引用条目的稳定身份，用于发送后修改批注。
         text:
           type: string
-          description: 仅 `kind=quote`：引用原文。
+          description: |
+            `kind=quote` 时为引用原文，`kind=item` 时为该条目的正文。两者是同一件事：
+            需要原样交给 AI 读的内容。
         note:
           type: string
           description: 仅 `kind=quote`：用户对该引用的批注。
@@ -12950,6 +12953,25 @@ components:
             该字段会随 `files` 持久化：`selection`/`terminal` 与 `message` 都没有 path 与 url，
             不存下来刷新后就无法区分，抽屉会把终端引用误标为「聊天消息」。
             缺省（旧数据）由前端按 url/path 推断。
+        title:
+          type: string
+          description: |
+            仅 `kind=item`：卡片上最大的一行文字。注入 prompt 时作为条目的名字
+            （`[Item 1/1] <title> (<subtitle>)`），为空则退回正文首行。
+        subtitle:
+          type: string
+          description: 仅 `kind=item`：次要一行（如「待办 · 未完成」），由应用按用户语言给。
+        images:
+          type: array
+          items:
+            type: string
+          description: |
+            仅 `kind=item`：这条内容带的图片，按应用给的顺序。
+            **只接受平台分配的上传路径**（`.clawbench/uploads/<64 位哈希>.<png|jpg|jpeg|gif|webp>`），
+            项目里的其它文件一律 403——用户看到的是缩略图和标题，不是「这条消息还夹了什么」。
+            卡片只显示第一张（一张卡片只有一行高），但**每一张**都会进 prompt 并被 AI 打开。
+            最多 8 张。
+            注入形态：`[Item i/n] <title> (<subtitle>)` + `[Images: <path>, ...]` + 正文。
         locators:
           type: object
           additionalProperties:

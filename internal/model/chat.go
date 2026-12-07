@@ -19,7 +19,7 @@ const PushPreviewMaxRunes = 200
 
 // FileEntry represents a file or directory attachment with metadata.
 //
-// Kind distinguishes three shapes:
+// Kind distinguishes four shapes:
 //   - "file" (default, empty): a local file/directory, resolved against the
 //     project and validated with os.Stat;
 //   - "url": an external address (a forge issue/PR), carried in URL and never
@@ -28,14 +28,19 @@ const PushPreviewMaxRunes = 200
 //     another chat message, plus their annotation. It carries its payload in
 //     Text/Note and is never resolved against the filesystem either — its Path
 //     is only a human-readable label and may legitimately be empty.
+//   - "item": one structured thing dragged out of a hosted app (a todo, a
+//     task, a mail row): a title, an optional subtitle, its own text, and the
+//     pictures that belong to it. It is ONE attachment — the text and the
+//     pictures are the same piece of content and must not be split into two
+//     cards, which is why it is not a quote plus image entries.
 //
-// Both non-file kinds must skip path validation, or the entry would 404.
+// Every non-file kind must skip path validation, or the entry would 404.
 type FileEntry struct {
 	Path      string `json:"path"`
 	IsDir     bool   `json:"isDir"`
 	StartLine int    `json:"startLine,omitempty"`
 	EndLine   int    `json:"endLine,omitempty"`
-	// Kind is "file" (default, empty means file), "url", or "quote".
+	// Kind is "file" (default, empty means file), "url", "quote", or "item".
 	Kind string `json:"kind,omitempty"`
 	// URL is the external address for Kind == "url".
 	URL string `json:"url,omitempty"`
@@ -44,7 +49,9 @@ type FileEntry struct {
 	// post-send annotation edit can address the entry without relying on its
 	// array index (which drifts as entries are added/removed).
 	ID string `json:"id,omitempty"`
-	// Text is the quoted content for Kind == "quote".
+	// Text is the quoted content for Kind == "quote", and the item's own
+	// content for Kind == "item". One field for both because it is the same
+	// thing in both shapes: the verbatim payload the AI has to read.
 	Text string `json:"text,omitempty"`
 	// Note is the user's annotation on a Kind == "quote" entry.
 	Note string `json:"note,omitempty"`
@@ -79,6 +86,20 @@ type FileEntry struct {
 	// reload nothing else identifies which commit, task, session or message a
 	// sent quote came from, so dropping one makes the quote silently unjumpable.
 	Locators map[string]string `json:"locators,omitempty"`
+	// Title is the display name of a Kind == "item" entry (e.g. the todo's
+	// text). It is what the card shows large, and what the prompt names the
+	// item after.
+	Title string `json:"title,omitempty"`
+	// Subtitle is the item's one-line secondary label ("待办 · 未完成"),
+	// supplied by the app in the user's language. Display only.
+	Subtitle string `json:"subtitle,omitempty"`
+	// Images are the pictures a Kind == "item" entry carries, in the app's
+	// order. Only the platform's own uploads are accepted (validatedItemEntry):
+	// an app must not be able to point at an arbitrary project file.
+	//
+	// A LIST because one item can legitimately own several pictures; the card
+	// shows the first one, the AI is given all of them.
+	Images []string `json:"images,omitempty"`
 }
 
 // IsURL reports whether the entry is an external URL rather than a local path.
@@ -90,6 +111,13 @@ func (f FileEntry) IsURL() bool { return f.Kind == "url" && f.URL != "" }
 // (the user may have staged it before typing, or quoted whitespace), and
 // treating it as a file would send an empty path into path validation.
 func (f FileEntry) IsQuote() bool { return f.Kind == "quote" }
+
+// IsItem reports whether the entry is a structured item dragged in from a
+// hosted app (Kind == "item").
+//
+// Keyed on Kind alone for the same reason as IsQuote: an item has NO path at
+// all, so treating one as a file would send "" into path validation.
+func (f FileEntry) IsItem() bool { return f.Kind == "item" }
 
 // FileEntriesFromPaths creates []FileEntry from plain paths with isDir=false.
 // Used for backward-compatible construction when isDir is unknown.
@@ -110,13 +138,16 @@ func FileEntriesFromPaths(paths []string) []FileEntry {
 // A path may carry MULTIPLE independent references — a whole-file attach plus
 // one or more distinct line ranges — so path alone is not an identity: using it
 // would collapse genuinely different attachments. URLs key on their address,
-// quotes on their stable id plus content, plain files on path + line range.
+// quotes on their stable id plus content, items on their whole payload (two
+// todos may share a title), plain files on path + line range.
 func FileEntryIdentity(f FileEntry) string {
 	switch {
 	case f.IsURL():
 		return "url|" + f.URL
 	case f.IsQuote():
 		return fmt.Sprintf("quote|%s|%s|%d|%d|%s", f.ID, f.Path, f.StartLine, f.EndLine, f.Text)
+	case f.IsItem():
+		return fmt.Sprintf("item|%s|%s|%s|%s", f.Title, f.Subtitle, f.Text, strings.Join(f.Images, ","))
 	default:
 		return fmt.Sprintf("%s|%d|%d", f.Path, f.StartLine, f.EndLine)
 	}

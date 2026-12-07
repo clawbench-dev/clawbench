@@ -524,6 +524,16 @@ func validateQueueFiles(w http.ResponseWriter, r *http.Request, projectPath stri
 
 	// files (structured entries with optional line ranges) → validated entries.
 	for _, fEntry := range fileEntries {
+		// Item entries carry a title, text and pictures — no path at all, so
+		// resolving one would 404 the whole enqueue.
+		if fEntry.IsItem() {
+			entry, ok := validatedItemEntry(w, r, basePath, fEntry)
+			if !ok {
+				return nil, false
+			}
+			validated = append(validated, entry)
+			continue
+		}
 		// Quote entries carry text, not a path. Their Path is a label and may
 		// be empty, so resolving it would 404 the whole enqueue.
 		if fEntry.IsQuote() {

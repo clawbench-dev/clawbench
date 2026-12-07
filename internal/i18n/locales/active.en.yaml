@@ -122,6 +122,7 @@ MissingCapability: Missing capability
 InvalidJSON: Invalid JSON body
 InvalidLineRange: Invalid line range
 InvalidURLAttachment: URL attachments must be an http(s) address
+EmptyItemAttachment: The app item is empty (no title, text or image)
 FileTooLargeOrInvalid: File too large or invalid form
 NoFileProvided: No file provided
 WriteFailed: "Failed to save: {{.Error}}"

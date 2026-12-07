@@ -1151,6 +1151,18 @@ func titleFromFileEntries(files []model.FileEntry) string {
 	}
 	names := make([]string, 0, len(files))
 	for _, f := range files {
+		// An item's title (or its first text line) names it far better than an
+		// empty basename ever could — an item has no path at all.
+		if f.IsItem() {
+			name := strings.Join(strings.Fields(f.Title), " ")
+			if name == "" {
+				name = firstNonEmptyLine(f.Text)
+			}
+			if name != "" {
+				names = append(names, name)
+			}
+			continue
+		}
 		if f.IsQuote() {
 			if line := firstNonEmptyLine(f.Text); line != "" {
 				names = append(names, line)

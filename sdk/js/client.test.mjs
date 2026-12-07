@@ -287,3 +287,55 @@ test('不在应用框架里时 dataChanged 静默无害', () => {
   const { client } = setup({ noHost: true })
   assert.doesNotThrow(() => client.dataChanged())
 })
+
+/** 造一个只记录写入的 dataTransfer。 */
+function fakeDataTransfer() {
+  const store = {}
+  return {
+    store,
+    effectAllowed: 'uninitialized',
+    setData(type, value) { store[type] = value },
+  }
+}
+
+test('dragItem 把标题、正文和图片写成一个条目载荷', () => {
+  const { client } = setup()
+  const dt = fakeDataTransfer()
+  const png = '.clawbench/uploads/' + 'a'.repeat(64) + '.png'
+
+  const ok = client.dragItem({ dataTransfer: dt }, {
+    title: '把导出功能补上',
+    subtitle: '待办 · 未完成',
+    text: '待办 #12',
+    images: [png, '', 42],
+  })
+
+  assert.equal(ok, true)
+  assert.equal(dt.effectAllowed, 'copy')
+  const payload = JSON.parse(dt.store['application/x-clawbench-item'])
+  assert.deepEqual(payload, {
+    title: '把导出功能补上',
+    subtitle: '待办 · 未完成',
+    text: '待办 #12',
+    // 非字符串项被丢掉：载荷里只保留路径本身。
+    images: [png],
+  })
+  // 落到普通文本落点时至少还有标题可用。
+  assert.equal(dt.store['text/plain'], '把导出功能补上')
+})
+
+test('dragItem 什么都不带时返回 false，不写脏载荷', () => {
+  const { client } = setup()
+  const dt = fakeDataTransfer()
+
+  assert.equal(client.dragItem({ dataTransfer: dt }, { title: '  ' }), false)
+  assert.equal(client.dragItem({ dataTransfer: dt }, null), false)
+  assert.equal(client.dragItem({}, { title: 'x' }), false)
+  assert.deepEqual(dt.store, {})
+})
+
+test('dragItem 不经过平台接口：没有 dataTransfer 时安静失败', () => {
+  const { client, posted } = setup()
+  assert.equal(client.dragItem({ dataTransfer: null }, { title: 'x' }), false)
+  assert.equal(posted.length, 0, '拖拽是纯前端动作，不该产生 postMessage')
+})

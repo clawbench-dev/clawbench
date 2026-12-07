@@ -403,6 +403,14 @@ func AIChat(w http.ResponseWriter, r *http.Request) {
 	// entries carry text, not a path, and are likewise never resolved.
 	validatedFileEntries := make([]model.FileEntry, 0, len(req.Files))
 	for _, fEntry := range req.Files {
+		if fEntry.IsItem() {
+			entry, ok := validatedItemEntry(w, r, basePath, fEntry)
+			if !ok {
+				return
+			}
+			validatedFileEntries = append(validatedFileEntries, entry)
+			continue
+		}
 		if fEntry.IsQuote() {
 			validatedFileEntries = append(validatedFileEntries, validatedQuoteEntry(fEntry))
 			continue
@@ -1593,4 +1601,76 @@ func validatedQuoteEntry(fEntry model.FileEntry) model.FileEntry {
 	out := fEntry
 	out.Kind = "quote"
 	return out
+}
+
+// appItemMaxImages bounds the pictures one item attachment may carry.
+//
+// Same magnitude as a chat.inject payload: a card that silently dropped the
+// ninth picture would be lying about what was attached.
+const appItemMaxImages = 8
+
+// validatedItemEntry normalizes one item attachment — a structured thing
+// dragged out of a hosted app (a todo, a task, a mail row): title, subtitle,
+// the item's own text, and the pictures that belong to it.
+//
+// The title and the text are NOT paths (an item's Path is empty by design), so
+// nothing here is resolved with os.Stat. The pictures ARE paths, and they are
+// the only thing validated, because they are the only thing the AI opens.
+//
+// Shared by every endpoint that accepts file entries (chat and queue), so the
+// two cannot drift apart.
+func validatedItemEntry(w http.ResponseWriter, r *http.Request, basePath string, fEntry model.FileEntry) (model.FileEntry, bool) {
+	title := strings.TrimSpace(fEntry.Title)
+	subtitle := strings.TrimSpace(fEntry.Subtitle)
+	text := fEntry.Text
+	if title == "" && strings.TrimSpace(text) == "" && len(fEntry.Images) == 0 {
+		writeLocalizedErrorf(w, r, http.StatusBadRequest, "EmptyItemAttachment")
+		return model.FileEntry{}, false
+	}
+	images, ok := validatedItemImages(w, r, basePath, fEntry.Images)
+	if !ok {
+		return model.FileEntry{}, false
+	}
+	return model.FileEntry{
+		Kind:     "item",
+		Title:    title,
+		Subtitle: subtitle,
+		Text:     text,
+		Images:   images,
+	}, true
+}
+
+// validatedItemImages checks an item's pictures and resolves them to absolute
+// paths inside the project.
+//
+// Only the platform's OWN uploads are accepted — the same rule chat.inject
+// applies (see normalizeInjectedFilesFor), for the same reason: the user sees a
+// thumbnail and a title on the card, not an inventory of what the app slipped
+// in. Letting an app name an arbitrary project file would turn "drag a todo
+// into the chat" into "attach anything you can path-walk to".
+//
+// Returns nil (and true) when the item carries no picture at all.
+func validatedItemImages(w http.ResponseWriter, r *http.Request, basePath string, raw []string) ([]string, bool) {
+	if len(raw) == 0 {
+		return nil, true
+	}
+	if len(raw) > appItemMaxImages {
+		writeLocalizedErrorf(w, r, http.StatusBadRequest, "FileTooLargeOrInvalid")
+		return nil, false
+	}
+	root := filepath.Join(basePath, ".clawbench", "uploads")
+	out := make([]string, 0, len(raw))
+	seen := make(map[string]bool, len(raw))
+	for _, p := range raw {
+		clean, ok := normalizeInjectedPath(w, r, root, p)
+		if !ok {
+			return nil, false
+		}
+		if seen[clean] {
+			continue
+		}
+		seen[clean] = true
+		out = append(out, filepath.Join(basePath, filepath.FromSlash(clean)))
+	}
+	return out, true
 }

@@ -494,7 +494,7 @@ import { stripGroupProtocolTags, serializeMentionCards } from '@/utils/groupRout
 import { useQuoteDetail } from '@/composables/useQuoteDetail.ts'
 import { pendingMessageNavigation, consumePendingMessageNavigation, setPendingMessageNavigation } from '@/composables/useMessageNavigation.ts'
 import { openExternalUrl } from '@/utils/externalLink.ts'
-import { buildSendPayload, buildRetryPayload, fileEntryKey } from '@/utils/fileAttachmentUtils.ts'
+import { buildSendPayload, buildRetryPayload, fileEntryKey, isItemEntry, normalizeFileEntry } from '@/utils/fileAttachmentUtils.ts'
 import { enqueueAndMaybeStart } from '@/utils/chatQueueSend.ts'
 import { trackInFlightSend, untrackInFlightSend } from '@/utils/chatStreamUtils.ts'
 import { refreshCurrentFile } from '@/composables/useFileRefresh.ts'
@@ -1075,6 +1075,13 @@ async function onKBNotePicked(collection) {
 /** Remove an attached reference entry (from AttachmentTags cards or AttachDrawer
  *  whole-file toggles). Ranged references remove only their own range. */
 function handleRemoveAttachedEntry(entry) {
+    // Items carry no path: their identity is the whole payload, so the
+    // path-keyed removal below would match the first pathless entry instead of
+    // the one whose "×" was clicked.
+    if (typeof entry !== 'string' && isItemEntry(normalizeFileEntry(entry))) {
+        removeAttachedEntry(normalizeFileEntry(entry))
+        return
+    }
     const path = typeof entry === 'string' ? entry : entry?.path
     if (!path) return
     const startLine = typeof entry === 'string' ? undefined : entry?.startLine
@@ -1788,7 +1795,7 @@ const stream = useChatStream({
 })
 
 const { pendingFiles, attachedFiles, addAttachedFile, removeAttachedFile, removePendingByPath, cleanupPreviewUrls, clearPendingFiles, leaveInputDraft } = useFileUpload()
-const { stagedQuotes, removeStagedQuote, updateStagedQuoteNote, clearAll, removeAttachedFileByPath, restoreAttachments, discardAttachmentDraft, stagedMentions, addStagedMention, removeStagedMention, updateStagedMentionNote, restoreStagedCards } = useChatContext()
+const { stagedQuotes, removeStagedQuote, updateStagedQuoteNote, clearAll, removeAttachedFileByPath, removeAttachedEntry, restoreAttachments, discardAttachmentDraft, stagedMentions, addStagedMention, removeStagedMention, updateStagedMentionNote, restoreStagedCards } = useChatContext()
 
 const manager = useSessionManager({
   messages,

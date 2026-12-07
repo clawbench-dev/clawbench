@@ -7,7 +7,7 @@ import { gt } from '@/composables/useLocale'
 import { store } from '@/stores/app.ts'
 import { materializeQuotes } from '@/utils/quoteItem.ts'
 import type { QuoteData } from '@/composables/useChatContext.ts'
-import type { FileEntry } from '@/utils/fileAttachmentUtils'
+import { isItemEntry, type FileEntry } from '@/utils/fileAttachmentUtils'
 
 /**
  * A quote captured for deferred delivery: the raw payload, its annotation, and
@@ -379,7 +379,12 @@ export async function dispatchToTarget(target: SessionTarget, request: PendingRe
     // the `!isNew` guard: it must take the draft path so the payload is waiting
     // when the session opens.)
     for (const q of request.quotes) chatContext.addStagedQuote(q, q.note)
-    for (const f of request.attachments) chatContext.addAttachedFile(f.path, f.isDir, f.startLine, f.endLine)
+    for (const f of request.attachments) {
+      // Items carry their payload rather than a path, so they go through their
+      // own staging call — `addAttachedFile('')` would be a no-op.
+      if (isItemEntry(f)) chatContext.addItemAttachment(f)
+      else chatContext.addAttachedFile(f.path, f.isDir, f.startLine, f.endLine)
+    }
     useToast().show(gt('quoteBar.addedToChat'), { icon: 'attach', type: 'success', duration: 1500 })
     // Already on this session; "open" is a no-op, and there is nothing to
     // reveal that is not already in front of the user.

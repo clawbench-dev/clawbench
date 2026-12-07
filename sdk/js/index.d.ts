@@ -46,6 +46,21 @@ export interface ClawbenchContext {
   uiScale: number
 }
 
+/** 拖到聊天区时交给平台的一条内容（标题 + 正文 + 图片合成一条附件）。 */
+export interface ClawbenchDragItem {
+  /** 卡片上最大的一行文字，通常是这条东西的名字。 */
+  title?: string
+  /** 卡片上的次要一行（例如「待办 · 未完成」）。 */
+  subtitle?: string
+  /** 正文，原样交给 AI。 */
+  text?: string
+  /**
+   * 图片路径，只能用 `upload()` 返回的值（如 `.clawbench/uploads/<哈希>.png`）。
+   * 平台只接受自己分配的上传文件；卡片展示第一张，其余照样随条目一起发送。
+   */
+  images?: string[]
+}
+
 /** 流式调用的取消选项。 */
 export interface ClawbenchStreamOptions {
   signal?: AbortSignal
@@ -104,6 +119,13 @@ export interface ClawbenchClient {
     file: Blob,
     filename?: string,
   ): Promise<T>
+  /**
+   * 把一条内容做成"能拖到聊天区"的拖拽：在页面自己的 `dragstart` 里调用。
+   *
+   * 不需要清单声明能力；图片路径在发送时由服务端再校验一次。
+   * 返回是否写成功（合成事件里可能没有 `dataTransfer`）。
+   */
+  dragItem(event: DragEvent, item: ClawbenchDragItem): boolean
   /** 把文字和/或图片放进聊天输入框（只放进去，不发送）。 */
   injectChat(text: string, files?: Array<string | { path: string }>): void
 }
@@ -137,6 +159,7 @@ export declare function requestStream(
   options?: ClawbenchStreamOptions,
 ): Promise<ClawbenchStreamResult>
 export declare function request<T = unknown>(method: string, path: string, body?: unknown): Promise<T>
+export declare function dragItem(event: DragEvent, item: ClawbenchDragItem): boolean
 export declare function injectChat(text: string, files?: Array<string | { path: string }>): void
 export declare function upload<T = { path: string; name: string; size: number; deduped: boolean }>(
   file: Blob,
@@ -154,6 +177,7 @@ declare const _default: {
   invokeStream: typeof invokeStream
   requestStream: typeof requestStream
   request: typeof request
+  dragItem: typeof dragItem
   injectChat: typeof injectChat
   upload: typeof upload
 }

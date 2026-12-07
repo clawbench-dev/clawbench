@@ -65,7 +65,14 @@
   button.ghost { background: transparent; }
   button.danger { color: var(--danger); }
   .list { list-style: none; margin: 12px 0 0; padding: 0; display: flex; flex-direction: column; gap: 7px; }
-  .item { display: flex; align-items: center; gap: 10px; padding: 10px 11px; background: var(--surface-2); border: 1px solid var(--border); border-radius: 10px; }
+  .item { display: flex; align-items: center; gap: 10px; padding: 10px 11px; background: var(--surface-2); border: 1px solid var(--border); border-radius: 10px; cursor: grab; }
+  .item:active { cursor: grabbing; }
+  .item.dragging { opacity: .45; }
+  .thumb { width: 34px; height: 34px; border-radius: 8px; object-fit: cover; flex: none; border: 1px solid var(--border); background: var(--surface); }
+  .thumb.empty { display: flex; align-items: center; justify-content: center; color: var(--muted); font-size: 10px; border-style: dashed; }
+  .item-btns { display: flex; gap: 6px; flex: none; }
+  .item-btns button { padding: 4px 8px; font-size: 11.5px; }
+  .drag-hint { color: var(--muted); font-size: 11.5px; margin: 8px 0 0; }
   .item.done .title { color: var(--muted); text-decoration: line-through; }
   .check { width: 18px; height: 18px; border-radius: 50%; border: 1.5px solid var(--border); background: var(--surface); flex: none; cursor: pointer; }
   .item.done .check { background: var(--ok); border-color: var(--ok); }
@@ -102,6 +109,7 @@
     </form>
     <ul class="list" id="list"></ul>
     <div class="empty" id="empty" hidden>还没有待办。</div>
+    <p class="drag-hint">拖动任意一条到右边聊天区，会变成一条附件（图片 + 文字一起带过去）。</p>
     <div class="tools">
       <button class="ghost" id="notify">发通知</button>
       <button class="ghost" id="inject">放到聊天框</button>
@@ -129,10 +137,14 @@
 
   <p class="foot">页面、卡片和后端共用同一份数据。在聊天里用 <code>/cb-todo</code> 也能创建待办。</p>
 </div>
+<input type="file" id="imagePicker" accept="image/*" hidden>
 <script src="/clawbench-app-client.js"></script>
 <script>
   const $ = (id) => document.getElementById(id)
-  const state = { todos: [], busy: false }
+  // images[id] 是这条待办图片的 data URL：页面在沙箱里拿不到平台上的图片地址
+  // （子资源请求带不上登录态），只能经桥取回字节再自己渲染。
+  const state = { todos: [], images: {}, busy: false }
+  let imageTarget = 0
 
   function setStatus(text, kind) {
     $('status').textContent = text
@@ -148,6 +160,20 @@
     if (isNaN(d.getTime())) return ''
     return d.toLocaleString()
   }
+  // todoPayload 是一条待办"拖到聊天区"时交出去的内容。
+  //
+  // 标题、正文、图片是同一条附件：聊天区只会收到一张卡片，图片在卡片左侧，
+  // 文字在右侧。所以这里把三者一起写，而不是"丢一张图 + 丢一段文字"。
+  function todoPayload(todo) {
+    const status = todo.done ? '已完成' : '未完成'
+    return {
+      title: todo.title,
+      subtitle: '待办 · ' + status,
+      text: '待办 #' + todo.id + '：' + todo.title + '\n状态：' + status,
+      images: todo.image ? [todo.image] : [],
+    }
+  }
+
   function render() {
     const list = $('list')
     list.textContent = ''
@@ -155,6 +181,30 @@
     for (const todo of state.todos) {
       const li = document.createElement('li')
       li.className = 'item' + (todo.done ? ' done' : '')
+      li.draggable = true
+      li.addEventListener('dragstart', (e) => {
+        // 拖拽载荷由 SDK 写进 dataTransfer；写不进去就别开始一次空拖拽。
+        if (!window.clawbench || !window.clawbench.dragItem || !window.clawbench.dragItem(e, todoPayload(todo))) {
+          e.preventDefault()
+          return
+        }
+        li.classList.add('dragging')
+      })
+      li.addEventListener('dragend', () => li.classList.remove('dragging'))
+
+      const preview = state.images[todo.id]
+      if (preview) {
+        const img = document.createElement('img')
+        img.className = 'thumb'
+        img.src = preview
+        img.alt = ''
+        li.appendChild(img)
+      } else {
+        const ph = document.createElement('span')
+        ph.className = 'thumb empty'
+        ph.textContent = '无图'
+        li.appendChild(ph)
+      }
 
       const check = document.createElement('button')
       check.className = 'check'
@@ -171,15 +221,81 @@
       meta.className = 'meta'
       meta.textContent = todo.done ? '已完成' : fmt(todo.createdAt)
 
+      const btns = document.createElement('span')
+      btns.className = 'item-btns'
+
+      const pick = document.createElement('button')
+      pick.type = 'button'
+      pick.textContent = todo.image ? '换图' : '＋图'
+      pick.onclick = (e) => { e.stopPropagation(); pickImage(todo.id) }
+      btns.appendChild(pick)
+
+      if (todo.image) {
+        const drop = document.createElement('button')
+        drop.type = 'button'
+        drop.textContent = '删图'
+        drop.onclick = (e) => { e.stopPropagation(); setImage(todo.id, '') }
+        btns.appendChild(drop)
+      }
+
       const del = document.createElement('button')
       del.className = 'danger'
       del.type = 'button'
       del.textContent = '删除'
       del.onclick = () => remove(todo.id)
 
-      li.append(check, title, meta, del)
+      btns.appendChild(del)
+      li.append(check, title, meta, btns)
       list.appendChild(li)
     }
+  }
+
+  /** 打开文件选择器；选中后上传，拿到平台分配的路径再存到待办上。 */
+  function pickImage(id) {
+    imageTarget = id
+    $('imagePicker').click()
+  }
+
+  async function setImage(id, path) {
+    try {
+      await window.clawbench.request('POST', 'api/todos/' + id + '/image', { image: path })
+      if (path) delete state.images[id]
+      setHint(path ? '图片已保存。' : '图片已移除。')
+      await load()
+    } catch (err) {
+      setHint(String(err && err.message ? err.message : err), true)
+    }
+  }
+
+  $('imagePicker').onchange = async (e) => {
+    const file = e.target.files && e.target.files[0]
+    e.target.value = ''
+    if (!file || !imageTarget) return
+    setHint('上传中…')
+    try {
+      const res = await window.clawbench.upload(file)
+      await setImage(imageTarget, res.path)
+    } catch (err) {
+      setHint(String(err && err.message ? err.message : err), true)
+    }
+  }
+
+  /** 补齐缩略图：只取还没缓存的那些，读不到的就不显示（不阻挡列表）。 */
+  async function loadImages() {
+    let got = false
+    for (const todo of state.todos) {
+      if (!todo.image || state.images[todo.id]) continue
+      try {
+        const res = await window.clawbench.request('GET', 'api/todos/' + todo.id + '/image')
+        if (res && res.dataURL) {
+          state.images[todo.id] = res.dataURL
+          got = true
+        }
+      } catch (err) {
+        // 图片文件被清理掉了：留空缩略图，列表照常可用。
+      }
+    }
+    if (got) render()
   }
 
   async function load() {
@@ -188,6 +304,7 @@
       const data = await window.clawbench.request('GET', 'api/todos')
       state.todos = data.todos || []
       render()
+      void loadImages()
       setStatus('已同步')
     } catch (err) {
       setStatus('读取失败', 'error')

@@ -344,9 +344,11 @@ describe('AttachmentTags (readonly)', () => {
     // thumbnail renders narrower than its square — reported as "the image is
     // not centred".
     const src = readFileSync(resolve(__dirname, '../AttachmentTags.vue'), 'utf8')
-    const m = src.match(/\.chat-attachment-tags\.is-readonly\s+\.chat-file-attachment[^{]*\{([^}]*)\}/)
-    expect(m, 'the readonly padding rule must exist').not.toBeNull()
-    expect(m![0], 'image-only tiles must be excluded from the gutter').toContain(':not(.attachment-image-only)')
+    // Anchored on the exclusion itself rather than "the first readonly rule":
+    // other card kinds (the app-item card) also have a readonly padding rule of
+    // their own, and order-matching made this guard check whichever came first.
+    const m = src.match(/\.chat-attachment-tags\.is-readonly\s+\.chat-file-attachment:not\(\.attachment-image-only\)[^{]*\{([^}]*)\}/)
+    expect(m, 'image-only tiles must be excluded from the gutter').not.toBeNull()
   })
 
   /**
@@ -629,5 +631,69 @@ describe('AttachmentTags (hover preview)', () => {
     await wrapper.setProps({ files: [] })
     expect(document.querySelector('.attachment-hover-preview')).toBeNull()
     wrapper.unmount()
+  })
+})
+
+// ── 应用条目卡（拖进来的待办） ──────────────────────────────────────────
+//
+// 条目是一条附件同时带文字和图片：左侧缩略图，右侧标题 + 副标题。它没有路径，
+// 所以绝对不能落进文件卡分支（那会渲染成空药丸，点击还会去打开 ""）。
+describe('AttachmentTags 应用条目', () => {
+  const png = '.clawbench/uploads/' + 'a'.repeat(64) + '.png'
+
+  it('渲染缩略图 + 标题 + 副标题，并且只显示第一张图', () => {
+    const wrapper = mount(AttachmentTags, {
+      props: {
+        files: [{
+          path: '',
+          kind: 'item',
+          title: '把导出功能补上',
+          subtitle: '待办 · 未完成',
+          text: '待办 #12',
+          images: [png, '.clawbench/uploads/' + 'b'.repeat(64) + '.png'],
+        }],
+      },
+    })
+    const card = wrapper.find('.attachment-item')
+    expect(card.exists()).toBe(true)
+    expect(card.find('.attachment-thumb-img').attributes('src')).toContain(png)
+    expect(card.findAll('.attachment-thumb-img')).toHaveLength(1)
+    expect(card.find('.attachment-item-title').text()).toBe('把导出功能补上')
+    expect(card.find('.attachment-item-sub').text()).toBe('待办 · 未完成')
+    // 不是文件卡：不会出现文件名的空药丸。
+    expect(wrapper.find('.attachment-filename').exists()).toBe(false)
+  })
+
+  it('没有图片的条目用图标占位，文字照样在', () => {
+    const wrapper = mount(AttachmentTags, {
+      props: {
+        files: [{ path: '', kind: 'item', title: '跟设计对一下间距', subtitle: '待办 · 未完成' }],
+      },
+    })
+    const card = wrapper.find('.attachment-item')
+    expect(card.find('.attachment-item-thumb').exists()).toBe(false)
+    expect(card.find('.attachment-item-title').text()).toBe('跟设计对一下间距')
+  })
+
+  it('点条目卡不发出 file-click：它背后没有文件可打开', async () => {
+    const wrapper = mount(AttachmentTags, {
+      props: {
+        files: [{ path: '', kind: 'item', title: '带图待办', images: [png] }],
+      },
+    })
+    await wrapper.find('.attachment-item').trigger('click')
+    expect(wrapper.emitted('file-click')).toBeUndefined()
+  })
+
+  it('× 移除时带着整个条目出去，父级才能按身份删掉它', async () => {
+    const wrapper = mount(AttachmentTags, {
+      props: {
+        files: [{ path: '', kind: 'item', title: '带图待办', images: [png] }],
+      },
+    })
+    await wrapper.find('.attachment-item .attachment-close-btn').trigger('click')
+    const removed = wrapper.emitted('remove')?.[0]?.[0] as { kind?: string; title?: string }
+    expect(removed.kind).toBe('item')
+    expect(removed.title).toBe('带图待办')
   })
 })

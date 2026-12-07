@@ -357,6 +357,46 @@ describe('SessionList', () => {
       expect(request.quotes).toHaveLength(0)
     })
 
+    // An item dragged out of a hosted app (a todo, a task) is ONE attachment
+    // that carries its own text and pictures. The row must hand it over whole:
+    // reading it as an attach payload would contribute an empty path, and
+    // splitting it would lose the "these pictures belong to this todo" link.
+    const ITEM_MIME = 'application/x-clawbench-item'
+    const png = '.clawbench/uploads/' + 'a'.repeat(64) + '.png'
+
+    function itemDragEvent(payload: Record<string, unknown>) {
+      return {
+        types: [ITEM_MIME],
+        getData: (type: string) => (type === ITEM_MIME ? JSON.stringify(payload) : ''),
+        dropEffect: '',
+      }
+    }
+
+    it('accepts an app item drag', async () => {
+      const wrapper = await mountWithRow()
+      const row = wrapper.find('.session-row')
+
+      await row.trigger('dragover', { dataTransfer: itemDragEvent({ title: '把导出功能补上' }) })
+      expect(row.classes()).toContain('is-quote-drop')
+    })
+
+    it('stages a dropped app item as one attachment with its picture', async () => {
+      const wrapper = await mountWithRow()
+      const row = wrapper.find('.session-row')
+
+      await row.trigger('drop', {
+        dataTransfer: itemDragEvent({ title: '把导出功能补上', subtitle: '待办 · 未完成', text: '待办 #12', images: [png] }),
+      })
+      await flushPromises()
+
+      expect(delivery.dispatchToTarget).toHaveBeenCalledTimes(1)
+      const [target, request] = delivery.dispatchToTarget.mock.calls[0]
+      expect(target).toEqual({ kind: 'session', id: 's1' })
+      expect(request.attachments).toEqual([
+        { path: '', kind: 'item', title: '把导出功能补上', subtitle: '待办 · 未完成', text: '待办 #12', images: [png] },
+      ])
+    })
+
     it('attaches a whole multi-selection, not just the item under the cursor', async () => {
       const wrapper = await mountWithRow()
       const row = wrapper.find('.session-row')

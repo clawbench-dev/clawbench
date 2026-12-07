@@ -378,6 +378,25 @@ func TestMachinePrefixesMatchStrip(t *testing.T) {
 			wantOK:  true,
 			wantRem: "下一行",
 		},
+		{
+			rule:   stripRule{model.ItemPromptPrefix, stripToNewline, ""},
+			input:  "[Item 1/1] 把导出功能补上 (待办 · 未完成)",
+			wantOK: false, // no newline → no user text
+		},
+		{
+			rule:    stripRule{model.ItemPromptPrefix, stripToNewline, ""},
+			input:   "[Item 1/1] 把导出功能补上 (待办 · 未完成)\n这个先做",
+			wantOK:  true,
+			wantRem: "这个先做",
+		},
+		{
+			// The picture list sits on its OWN line, like the quote note: one
+			// rule per line, or the paths would become the session title.
+			rule:    stripRule{model.ItemImagesPrefix, stripToNewline, ""},
+			input:   "[Images: /p/.clawbench/uploads/ab.png]\n这个先做",
+			wantOK:  true,
+			wantRem: "这个先做",
+		},
 	}
 
 	// Test whole-turn markers.

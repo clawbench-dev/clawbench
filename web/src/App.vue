@@ -967,6 +967,7 @@ import { forgeTargetItemKey } from './composables/useForge.ts'
 import { useFileUpload } from './composables/useFileUpload.ts'
 import { injectChatInput } from './utils/chatInputInjection'
 import { readAttachDragData, hasAttachDragData, attachDragTargets } from './utils/attachDrag'
+import { readItemDragData, hasItemDragData } from './utils/itemDrag'
 import { readQuoteDragData, hasQuoteDragData, type QuoteDragPayload } from './utils/quoteDrag'
 // Side-effect import: registers the hydrators that fill in a dragged quote's
 // content (a meeting token / a mail id carries no text). Must load before any
@@ -975,6 +976,7 @@ import { readQuoteDragData, hasQuoteDragData, type QuoteDragPayload } from './ut
 import './utils/quoteHydrators'
 import { hydrateDraggedQuote } from './utils/quoteHydrate'
 import type { QuoteData } from '@/composables/useChatContext'
+import type { FileEntry } from '@/utils/fileAttachmentUtils'
 import SplitView from './components/common/SplitView.vue'
 import {
   useWideScreenLayout,
@@ -1462,8 +1464,15 @@ function onHostAppDragDrop(ev: Event): void {
     /** 已由 HostAppFrame 用 attachDragTargets 展开（多选逐项、带行范围的保留范围）。 */
     attach?: { path: string; isDir: boolean; startLine?: number; endLine?: number }[] | null
     quote?: QuoteDragPayload | null
+    /** 应用里的一个条目：标题 + 正文 + 图片，合成一条附件（已由 HostAppFrame 校验）。 */
+    item?: FileEntry | null
   }>).detail
   if (!detail) return
+  if (detail.item) {
+    if (!addItemAttachment(detail.item)) {
+      toast.show(t('chat.attach.alreadyAttached'), { icon: 'attach', type: 'info', duration: 1500 })
+    }
+  }
   if (detail.attach) {
     // 展开发生在 HostAppFrame（它持有原始 dataTransfer），这里只负责逐项落进待发送区。
     // 不要再调一次 attachDragTargets：那会对已经展开过的数组再展开一遍，
@@ -4288,7 +4297,7 @@ function handleWideDockTabClick(tab: string) {
 }
 
 // ── Drag file/dir onto the chat panel → show the panel-wide overlay and attach/upload ──
-const { addAttachedFile, restoreAttachments } = useChatContext()
+const { addAttachedFile, addItemAttachment, restoreAttachments } = useChatContext()
 const { refresh: refreshForgeUnread } = useForgeUnread()
 // The forge dock icon reflects the bound platform (GitHub vs GitLab).
 const { refresh: refreshForgePlatform } = useForgeBinding()
@@ -4437,14 +4446,16 @@ function onGlobalDragEnd() {
 
 function onChatColDragEnter(e: DragEvent) {
   const internal = hasAttachDragData(e.dataTransfer)
+  const item = hasItemDragData(e.dataTransfer)
   const quote = hasQuoteDragData(e.dataTransfer)
   const osFiles = isOSFileDrop(e)
   if (internal && !isWideScreen.value) return
-  if (!internal && !quote && !osFiles) return
+  if (!internal && !item && !quote && !osFiles) return
   // A quote drag and an attach drag produce completely different things (a quote
   // card vs an attachment), so the hint has to say which — the ghost looks the
-  // same for both.
-  chatDropKind.value = quote && !internal ? 'quote' : 'attach'
+  // same for both. An item (dragged out of a hosted app) lands in the same place
+  // as an attachment, so it shares that hint.
+  chatDropKind.value = quote && !internal && !item ? 'quote' : 'attach'
   chatDropActive.value = true
   markChatDropHover()
 }
@@ -4464,14 +4475,15 @@ function onChatColDragOver(e: DragEvent) {
   // in the drop handler is how the two drift apart. This handler only has to
   // accept what a source was willing to start.
   const internal = hasAttachDragData(e.dataTransfer)
+  const item = hasItemDragData(e.dataTransfer)
   const quote = hasQuoteDragData(e.dataTransfer)
   const osFiles = isOSFileDrop(e)
   if (internal && !isWideScreen.value) return
-  if (internal || quote || osFiles) {
+  if (internal || item || quote || osFiles) {
     e.preventDefault()
     // The heartbeat: every `dragover` means the pointer is over the column
     // RIGHT NOW. When they stop arriving the staleness timer hides the hint.
-    chatDropKind.value = quote && !internal ? 'quote' : 'attach'
+    chatDropKind.value = quote && !internal && !item ? 'quote' : 'attach'
     chatDropActive.value = true
     markChatDropHover()
   }
@@ -4492,6 +4504,19 @@ function onChatColDragLeave(e: DragEvent) {
 
 function onChatColDrop(e: DragEvent) {
   resetChatDrop()
+  // An item dragged out of a hosted app → one attachment that carries its title,
+  // its text AND its pictures. Checked before the attach branch because an item
+  // has no path: parsed as an attachment it would contribute an empty path.
+  const item = readItemDragData(e.dataTransfer)
+  if (item) {
+    e.preventDefault()
+    if (addItemAttachment(item)) {
+      toast.show(t('chat.attach.addedToChat'), { icon: 'attach', type: 'success', duration: 1500 })
+    } else {
+      toast.show(t('chat.attach.alreadyAttached'), { icon: 'attach', type: 'info', duration: 1500 })
+    }
+    return
+  }
   // Internal attach drag (from the file manager) → attach the referenced path(s).
   const internal = hasAttachDragData(e.dataTransfer)
   if (internal) {

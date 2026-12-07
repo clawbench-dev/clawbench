@@ -339,6 +339,7 @@ import { useSessionIdentity, reconcileRunningSessions, renameSessionById } from 
 import { useGlobalEvents } from '@/composables/useGlobalEvents'
 import { hasQuoteDragData, readQuoteDragData } from '@/utils/quoteDrag'
 import { attachDragTargets, hasAttachDragData, readAttachDragData } from '@/utils/attachDrag'
+import { hasItemDragData, readItemDragData } from '@/utils/itemDrag'
 import { hydrateDraggedQuote } from '@/utils/quoteHydrate'
 import { dispatchToTarget, mintPendingQuoteId, requestTarget } from '@/composables/useConversationTarget'
 import { useCrossProjectSessions } from '@/composables/useCrossProjectSessions.ts'
@@ -451,9 +452,10 @@ watch(
 /** Row currently under a drop drag, for the drop highlight. '' when none. */
 const quoteDropSessionId = ref('')
 
-/** Whether this drag event is one a row can accept (quote card or internal file drag). */
+/** Whether this drag event is one a row can accept (quote card, internal file
+ *  drag, or an item dragged out of a hosted app). */
 function isRowDropPayload(dt) {
-  return hasQuoteDragData(dt) || hasAttachDragData(dt)
+  return hasQuoteDragData(dt) || hasAttachDragData(dt) || hasItemDragData(dt)
 }
 
 function onRowDropOver(e, sessionId) {
@@ -468,10 +470,15 @@ function onRowDragLeave(sessionId) {
 }
 
 function onRowDrop(e, sessionId) {
+  // Parsed in the same exclusivity order as the chat column's handler: a quote
+  // is a label-only payload, an item carries its own text and pictures, and a
+  // plain attach payload is a path. Reading an item as an attach payload would
+  // contribute an empty path.
   const quote = readQuoteDragData(e.dataTransfer)
-  const attach = quote ? null : readAttachDragData(e.dataTransfer)
+  const item = quote ? null : readItemDragData(e.dataTransfer)
+  const attach = quote || item ? null : readAttachDragData(e.dataTransfer)
   quoteDropSessionId.value = ''
-  if (!quote && !attach) return
+  if (!quote && !item && !attach) return
   e.preventDefault()
   // Sortable listens on the container; a drop it did not start must not reach
   // it, or the list would try to reorder around a foreign payload.
@@ -480,11 +487,18 @@ function onRowDrop(e, sessionId) {
     void deliverDraggedQuote(quote, sessionId)
     return
   }
-  deliverDraggedAttachments(attach, sessionId)
+  if (item) {
+    // An item is ONE attachment: hand it over whole, never split into its
+    // pictures plus a text entry.
+    deliverDraggedAttachments([item], sessionId)
+    return
+  }
+  deliverDraggedAttachments(attachDragTargets(attach), sessionId)
 }
 
 /**
- * Stage DRAGGED file-manager entries into one session's draft.
+ * Stage DRAGGED entries into one session's draft: file-manager rows, or an item
+ * dragged out of a hosted app (which arrives as a single entry).
  *
  * The delivery is `dispatchToTarget` — the same path the session picker and
  * the quote drop use — so the file ends up looking identical however it got
@@ -492,9 +506,8 @@ function onRowDrop(e, sessionId) {
  * session's stored draft until the user opens it, exactly as a dropped quote
  * card does.
  */
-function deliverDraggedAttachments(attach, sessionId) {
-  const entries = attachDragTargets(attach)
-  if (entries.length === 0) return
+function deliverDraggedAttachments(entries, sessionId) {
+  if (!entries || entries.length === 0) return
   const request = { mode: 'add', quotes: [], attachments: entries, text: '' }
   void dispatchToTarget({ kind: 'session', id: sessionId }, request).then(
     (ok) => { if (!ok) requestTarget(request) },

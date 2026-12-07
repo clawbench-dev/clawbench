@@ -121,6 +121,7 @@ MissingCapability: 缺少能力名
 InvalidJSON: JSON 格式无效
 InvalidLineRange: 无效的行范围
 InvalidURLAttachment: URL 附件必须是 http(s) 地址
+EmptyItemAttachment: 应用条目里没有内容（标题、正文、图片都是空的）
 FileTooLargeOrInvalid: 文件过大或格式无效
 NoFileProvided: 未提供文件
 WriteFailed: "保存失败: {{.Error}}"

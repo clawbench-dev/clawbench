@@ -133,6 +133,11 @@ var clientInjectedStripRules = []stripRule{
 	// being swallowed by the quote header's stripToNewline) because it sits on
 	// a SEPARATE line, and stripToNewline consumes exactly one line.
 	{model.QuoteNotePrefix, stripToNewline, ""},
+	// An item dragged out of a hosted app: a header line, then (when it carries
+	// pictures) an image-path line. Two rules for the same reason as the quote
+	// note above — the header's stripToNewline consumes one line only.
+	{model.ItemPromptPrefix, stripToNewline, ""},
+	{model.ItemImagesPrefix, stripToNewline, ""},
 }
 
 // claudeNativeStripRules are the claude-code CLI's own machine headers

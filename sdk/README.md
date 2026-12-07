@@ -127,9 +127,17 @@ npm install @xulongzhe/clawbench-app-sdk
 ```ts
 invoke<T>(capability: string, payload?: unknown): Promise<T>
 request<T>(method: string, path: string, body?: unknown): Promise<T>
-injectChat(text: string): void
+upload(file: Blob, filename?: string): Promise<{ path: string }>
+injectChat(text: string, files?: Array<string | { path: string }>): void
+dragItem(event: DragEvent, item: ClawbenchDragItem): boolean
 getClient(): ClawbenchClient
 ```
+
+`dragItem` 用来把应用里的一条东西拖到聊天区：在页面自己的 `dragstart` 里调用，
+`item` 是 `{ title, subtitle, text, images }`，落到聊天区是**一张**附件卡片（左侧
+缩略图取 `images[0]`，右侧是标题和它的副标题），文字和图片不会拆成两条。`images`
+只能用 `upload()` 返回的路径。它不需要清单声明能力——只往 `dataTransfer` 里写数据，
+真正的校验在平台侧。
 
 `path` 相对于应用前缀：`request('GET', 'api/self')` 实际请求
 `/api/apps/<你的应用 id>/api/self`。
