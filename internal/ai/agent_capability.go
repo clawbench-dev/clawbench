@@ -242,10 +242,33 @@ func (r *AgentCapabilityRegistry) Get(agentID string) *AgentCapability {
 	r.mu.RLock()
 	caps := r.caps[agentID]
 	r.mu.RUnlock()
-	if caps != nil {
+
+	static := staticCapabilitiesForAgent(agentID)
+	if caps == nil {
+		return static
+	}
+	if static == nil {
 		return caps
 	}
-	return staticCapabilitiesForAgent(agentID)
+	// A backend's fixed option set is a property of THIS BUILD, not something
+	// runtime reporting can take away. The row restored by LoadFromDB is the
+	// ACP-reported snapshot, and the built-in agent never reports any (it has no
+	// handshake): an Update persisted the empty list, so the row comes back
+	// saying "no modes" and used to REPLACE the static set entirely. GetModeState
+	// then found nothing, answered nil, and /api/agents shipped no modeState — the
+	// chat drawer's mode tab said "not available" and the mode could not be
+	// changed. Fill in only what is missing; runtime data wins where it exists.
+	if len(caps.AvailableModes) > 0 && len(caps.AvailableThinkingEfforts) > 0 {
+		return caps
+	}
+	merged := caps.clone()
+	if len(merged.AvailableModes) == 0 {
+		merged.AvailableModes = append([]ModeDef(nil), static.AvailableModes...)
+	}
+	if len(merged.AvailableThinkingEfforts) == 0 {
+		merged.AvailableThinkingEfforts = append([]ThinkingEffortDef(nil), static.AvailableThinkingEfforts...)
+	}
+	return merged
 }
 
 // ResetForTest forgets everything recorded for one agent id.
