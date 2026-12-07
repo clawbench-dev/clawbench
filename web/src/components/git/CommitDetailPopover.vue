@@ -52,12 +52,13 @@
         v-if="state.visible"
         ref="cardRef"
         class="anchored-card commit-detail-pop"
+        :class="{ 'is-dragging': isDraggingCard, 'is-resizing': isResizingCard, 'is-user-sized': isUserSized }"
         :style="cardStyle"
         role="dialog"
         :aria-label="t('git.commitDetail.title')"
         @pointerdown.stop
       >
-        <div class="code-preview-header commit-detail-head">
+        <div class="code-preview-header commit-detail-head" @pointerdown="onDragPointerDown">
           <div class="code-preview-title">
             <span class="commit-detail-head-title">{{ t('git.commitDetail.title') }}</span>
           </div>
@@ -80,7 +81,7 @@
              different components even though their box is identical. The
              commit's summary takes the meta slot; the one action is a tool
              button, exactly like the preview's tools. -->
-        <ActionBar class="code-preview-meta" mode="scroll" size="bar">
+        <ActionBar class="code-preview-meta" mode="scroll" size="bar" @pointerdown="onDragPointerDown">
           <div class="code-preview-meta-info">
             <span>{{ metaText }}</span>
           </div>
@@ -105,6 +106,15 @@
             @open-diff="openFileDiff"
           />
         </div>
+
+        <!-- Same grip as the quick preview's card: drag to size, double-click to
+             reset. The class carries the look and the hit box. -->
+        <span
+          class="code-preview-resize-grip"
+          :title="t('file.codePreview.resizeHint')"
+          aria-hidden="true"
+          @pointerdown="onResizePointerDown"
+        />
       </div>
     </Transition>
   </Teleport>
@@ -124,6 +134,7 @@ import '@/assets/anchored-card.css'
 import '@/assets/code-link-preview.css'
 import '@/assets/modal-footer-btn.css'
 import { placeNearAnchor, type CardPlacementResult } from '@/utils/codeLinkPreview'
+import { useAnchoredCard } from '@/composables/useAnchoredCard'
 import {
   closeCommitDetailPopover,
   prefetchCommitDetail,
@@ -151,19 +162,40 @@ const cardRef = ref<HTMLElement | null>(null)
 /** True while the card shape is showing (the drawer owns its own geometry). */
 const isCard = computed(() => state.form === 'card')
 
-// ── Placement (card only) ──────────────────────────────────────────────────
-// The SAME placement function the file quick-preview uses (`placeNearAnchor`):
-// four quadrants in a fixed priority (below-right, below-left, above-right,
-// above-left), then a clamp into the safe area. It was previously re-derived
-// here with different rules (centred under the anchor, edge margin 12 instead
-// of 8), so the two cards moved differently for the same click.
+// ── Placement + drag/resize (card only) ────────────────────────────────────
+// Both come from the file quick-preview's own implementations: `placeNearAnchor`
+// for the four-quadrant placement, and `useAnchoredCard` for dragging, resizing
+// and the inline box. Re-deriving either here is how the two cards drifted
+// apart the first time.
 const placement = ref<CardPlacementResult | null>(null)
 
 /** Pre-layout estimate, matching the shared shell's own width cap. */
 const ESTIMATED_WIDTH = 720
 const ESTIMATED_HEIGHT = 260
-/** How close to a viewport edge counts as "must re-place" (matches the preview). */
-const OVERFLOW_MARGIN = 12
+
+const {
+  isDraggingCard,
+  isResizingCard,
+  isUserSized,
+  cardStyle,
+  onDragPointerDown,
+  onResizePointerDown,
+  resetCard,
+  syncPlacementWithCard,
+  clampCurrentPosition,
+  bindAnchor,
+} = useAnchoredCard({
+  cardRef,
+  enabled: () => isCard.value,
+  placement,
+  updatePlacement: (anchor, width, height) => {
+    placement.value = placeNearAnchor(anchor.getBoundingClientRect(), width, height)
+  },
+  // This card has no pinned/transient modes: once the user drags it, it simply
+  // stays where it was dropped until it closes.
+  pin: () => {},
+})
+bindAnchor(() => state.anchorEl)
 
 /** Row-2 summary: the same "meta text" slot the preview uses for line/size. */
 const metaText = computed(() => {
@@ -175,18 +207,20 @@ const metaText = computed(() => {
   return parts.join(' · ')
 })
 
-const cardStyle = computed(() => {
-  const p = placement.value
-  if (!p) return {}
-  const style: Record<string, string> = { left: p.cssLeft, top: p.cssTop }
-  // The shell caps the height at min(65vh, 480dp); a placement that only has
-  // less room than that (near the bottom edge, or flipped above) wins, so the
-  // card never pokes out of the safe area. Same recipe as the preview's card.
-  if (p.maxHeight && p.maxHeight > 0) {
-    style.maxHeight = `min(65vh, calc(480 * var(--dp)), ${p.maxHeight}px)`
-  }
-  return style
-})
+/**
+ * First-paint estimate, before the card has been measured.
+ *
+ * Runs synchronously so the very first frame is already in the right place — a
+ * card that paints at the fallback corner and jumps on the next tick is the
+ * flicker the quick preview never had.
+ */
+function estimatePlacement(): void {
+  const anchor = state.anchorEl
+  if (!isCard.value || !anchor?.isConnected) return
+  const viewportWidth = typeof window !== 'undefined' ? window.innerWidth : 1024
+  const width = Math.min(ESTIMATED_WIDTH, viewportWidth - 24)
+  placement.value = placeNearAnchor(anchor.getBoundingClientRect(), width, ESTIMATED_HEIGHT)
+}
 
 /**
  * Place (or re-place) the card.
@@ -211,22 +245,11 @@ function reposition(force = false): void {
     closeCommitDetailPopover()
     return
   }
-
-  if (!force && placement.value) {
-    const rect = card.getBoundingClientRect()
-    if (rect.width <= 0 || rect.height <= 0) return
-    const overflowing = rect.bottom > window.innerHeight - OVERFLOW_MARGIN
-      || rect.right > window.innerWidth - OVERFLOW_MARGIN
-    if (!overflowing) return
-  }
-
-  const viewportWidth = typeof window !== 'undefined' ? window.innerWidth : 1024
-  const width = card.offsetWidth || Math.min(ESTIMATED_WIDTH, viewportWidth - 24)
-  const height = card.offsetHeight || ESTIMATED_HEIGHT
-  placement.value = placeNearAnchor(anchor.getBoundingClientRect(), width, height)
+  syncPlacementWithCard(force)
 }
 
 function scheduleReposition(force = false): void {
+  if (force) estimatePlacement()
   void nextTick(() => reposition(force))
 }
 
@@ -244,6 +267,9 @@ watch(() => state.status, () => scheduleReposition(false), { flush: 'post' })
 // to BottomSheet, which already owns those listeners. Only the card needs the
 // handlers below — running them in sheet mode would close the drawer twice.
 function close(): void {
+  // A dragged/resized card must not carry that box over to the next commit.
+  resetCard()
+  placement.value = null
   closeCommitDetailPopover()
 }
 
@@ -263,7 +289,7 @@ function onDocumentKeyDown(e: KeyboardEvent): void {
 
 // Only a real viewport change re-places the card.
 function onViewportChange(): void {
-  if (state.visible) reposition(false)
+  if (state.visible && isCard.value) clampCurrentPosition()
 }
 
 /**
@@ -373,10 +399,10 @@ function openFileDiff(path: string): void {
    and must NOT be restated here: two declarations are how the two cards drifted
    apart in the first place. */
 
-/* The preview's header is a drag handle; this card is not draggable, so the
-   grab cursor would promise something that does not happen. */
+/* The header IS the drag handle, exactly like the preview's — so it keeps the
+   grab cursor from `.code-preview-header` and adds nothing. */
 .commit-detail-head {
-  cursor: default;
+  cursor: inherit;
 }
 
 .commit-detail-head-title {

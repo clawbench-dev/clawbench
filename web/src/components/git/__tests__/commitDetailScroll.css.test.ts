@@ -132,3 +132,23 @@ describe('commit detail — the card reuses the quick preview, it does not copy 
     expect(popoverCss).not.toMatch(/\.cdp-head\s*\{/)
   })
 })
+
+describe('commit detail — drag/resize come from the same place as the preview', () => {
+  it('uses the shared anchored-card mechanics instead of its own', () => {
+    // Both cards import the one composable that owns drag, resize and the
+    // inline box. A second copy is exactly how "the file preview can be dragged
+    // but the commit card cannot" happened.
+    expect(popoverCss).toMatch(/from '@\/composables\/useAnchoredCard'/)
+    const preview = read('web/src/components/file/CodeLinkPreview.vue')
+    expect(preview).toMatch(/from '@\/composables\/useAnchoredCard'/)
+
+    // Neither component may re-declare the mechanics.
+    expect(popoverCss).not.toMatch(/MIN_CARD_WIDTH/)
+    expect(preview).not.toMatch(/MIN_CARD_WIDTH/)
+  })
+
+  it('gives the card the preview resize grip, not a look-alike', () => {
+    expect(popoverCss).toMatch(/class="code-preview-resize-grip"/)
+    expect(popoverCss).toMatch(/@pointerdown="onResizePointerDown"/)
+  })
+})

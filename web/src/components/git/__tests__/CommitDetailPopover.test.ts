@@ -490,3 +490,94 @@ describe('CommitDetailPopover — scrolling never moves the card', () => {
     wrapper.unmount()
   })
 })
+
+describe('CommitDetailPopover — drag and resize (same mechanics as the file preview)', () => {
+  /** jsdom has no layout, so a card rect has to be faked for the drag maths. */
+  function fakeRect(el: HTMLElement, rect: { left: number; top: number; width: number; height: number }) {
+    el.getBoundingClientRect = () => ({
+      ...rect,
+      right: rect.left + rect.width,
+      bottom: rect.top + rect.height,
+      x: rect.left,
+      y: rect.top,
+      toJSON: () => ({}),
+    }) as DOMRect
+  }
+
+  async function pointer(type: string, target: EventTarget, init: PointerEventInit = {}) {
+    target.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, ...init }))
+    await nextTick()
+  }
+
+  it('moves the card when the header is dragged', async () => {
+    const { wrapper } = await mountOpen()
+    const el = card()!
+    fakeRect(el, { left: 200, top: 300, width: 720, height: 260 })
+
+    await pointer('pointerdown', el.querySelector('.code-preview-header')!, { clientX: 210, clientY: 310 })
+    await pointer('pointermove', window, { clientX: 260, clientY: 360 })
+    // One animation frame for the rAF-throttled position update.
+    await new Promise(r => requestAnimationFrame(() => r(null)))
+    await nextTick()
+    await pointer('pointerup', window)
+
+    // The card is now placed by the drag, not by the anchor.
+    expect(el.style.left).not.toBe('')
+    expect(parseFloat(el.style.left)).toBeGreaterThan(200)
+    wrapper.unmount()
+  })
+
+  it('does not start a drag from a button inside the header', async () => {
+    const { wrapper } = await mountOpen()
+    const el = card()!
+    fakeRect(el, { left: 200, top: 300, width: 720, height: 260 })
+    const before = el.style.left
+
+    await pointer('pointerdown', el.querySelector('.code-preview-header .code-preview-btn')!, { clientX: 210, clientY: 310 })
+    await pointer('pointermove', window, { clientX: 400, clientY: 500 })
+    await nextTick()
+
+    expect(el.style.left).toBe(before)
+    wrapper.unmount()
+  })
+
+  it('resizes the card from the corner grip', async () => {
+    const { wrapper } = await mountOpen()
+    const el = card()!
+    fakeRect(el, { left: 100, top: 100, width: 720, height: 300 })
+
+    const grip = el.querySelector('.code-preview-resize-grip')!
+    expect(grip).not.toBeNull()
+    await pointer('pointerdown', grip, { clientX: 800, clientY: 400 })
+    await pointer('pointermove', window, { clientX: 900, clientY: 520 })
+    await new Promise(r => requestAnimationFrame(() => r(null)))
+    await nextTick()
+    await pointer('pointerup', window)
+
+    // An explicit inline size means the user now owns the box.
+    expect(el.style.width).not.toBe('')
+    expect(el.style.height).not.toBe('')
+    expect(el.classList.contains('is-user-sized')).toBe(true)
+    wrapper.unmount()
+  })
+
+  it('forgets the dragged position and size when it closes', async () => {
+    const { wrapper, anchor } = await mountOpen()
+    const el = card()!
+    fakeRect(el, { left: 100, top: 100, width: 720, height: 300 })
+    await pointer('pointerdown', el.querySelector('.code-preview-header')!, { clientX: 110, clientY: 110 })
+    await pointer('pointermove', window, { clientX: 300, clientY: 300 })
+    await new Promise(r => requestAnimationFrame(() => r(null)))
+    await pointer('pointerup', window)
+
+    closeCommitDetailPopover()
+    await nextTick()
+    expect(card()).toBeNull()
+
+    // Re-opening starts from the anchor again, not from the dropped box.
+    openCommitDetailPopover(anchor, 'a3d2761')
+    await vi.waitFor(() => expect(card()).not.toBeNull())
+    expect(card()!.style.width).toBe('')
+    wrapper.unmount()
+  })
+})
