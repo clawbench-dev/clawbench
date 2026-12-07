@@ -1,6 +1,7 @@
 package service
 
 import (
+	"context"
 	"log/slog"
 	"time"
 
@@ -41,119 +42,160 @@ func MigrateChatMessagePreviews() bool {
 	started := time.Now()
 
 	// Resolve each session's group policy once instead of querying per message.
-	groupBySession := make(map[string]bool)
-	srows, err := store.ReadDB().Query("SELECT id, COALESCE(session_type, '') FROM chat_sessions")
+	groupBySession, err := loadGroupPolicyBySession()
 	if err != nil {
-		slog.Error("chat preview migration: session query failed", "err", err)
 		return false
 	}
-	for srows.Next() {
-		var id, sessionType string
-		if err := srows.Scan(&id, &sessionType); err != nil {
-			srows.Close()
-			slog.Error("chat preview migration: session scan failed", "err", err)
-			return false
-		}
-		groupBySession[id] = IsGroupSessionType(sessionType)
-	}
-	if err := srows.Err(); err != nil {
-		srows.Close()
-		slog.Error("chat preview migration: session iterate failed", "err", err)
-		return false
-	}
-	srows.Close()
 
 	const batchSize = 500
 	lastID := int64(0)
 	converted := 0
 	for {
-		type candidate struct {
-			id        int64
-			sessionID string
-			content   string
-		}
-		var batch []candidate
-		rows, err := store.ReadDB().Query(
-			`SELECT id, COALESCE(session_id, ''), content
-			   FROM chat_history
-			  WHERE role = 'assistant'
-			    AND COALESCE(preview, '') = ''
-			    AND id > ?
-			  ORDER BY id
-			  LIMIT ?`,
-			lastID, batchSize,
-		)
-		if err != nil {
-			slog.Error("chat preview migration: query failed", "err", err)
+		nextID, read, filled, ok := backfillPreviewBatch(groupBySession, lastID, batchSize)
+		if !ok {
 			return false
 		}
-		for rows.Next() {
-			var c candidate
-			if err := rows.Scan(&c.id, &c.sessionID, &c.content); err != nil {
-				rows.Close()
-				slog.Error("chat preview migration: scan failed", "err", err)
-				return false
-			}
-			batch = append(batch, c)
-			lastID = c.id
-		}
-		if err := rows.Err(); err != nil {
-			rows.Close()
-			slog.Error("chat preview migration: iterate failed", "err", err)
-			return false
-		}
-		rows.Close()
-		if len(batch) == 0 {
+		lastID = nextID
+		converted += filled
+		if read == 0 {
 			break
 		}
-
-		store.WriteLock()
-		tx, txErr := store.WriteDBRaw().Begin()
-		if txErr != nil {
-			store.WriteUnlock()
-			slog.Error("chat preview migration: begin failed", "err", txErr)
-			return false
-		}
-		ok := true
-		for _, c := range batch {
-			group, known := groupBySession[c.sessionID]
-			if !known {
-				// The session row is gone. Caching a preview under a guessed
-				// policy could later leak a group-private mention if the row is
-				// re-associated; leave it empty and let the index fall back to
-				// parsing with the same policy it would use today.
-				continue
-			}
-			preview := ChatMessagePreview(c.content, group)
-			if preview == "" {
-				continue
-			}
-			if _, err := tx.Exec(
-				"UPDATE chat_history SET preview = ? WHERE id = ? AND COALESCE(preview, '') = ''",
-				preview, c.id,
-			); err != nil {
-				slog.Error("chat preview migration: update failed", "message_id", c.id, "err", err)
-				ok = false
-				break
-			}
-			converted++
-		}
-		if ok {
-			if err := tx.Commit(); err != nil {
-				slog.Error("chat preview migration: commit failed", "err", err)
-				ok = false
-			}
-		}
-		if !ok {
-			_ = tx.Rollback()
-			store.WriteUnlock()
-			return false
-		}
-		store.WriteUnlock()
 	}
 
 	slog.Info("chat preview backfill finished",
 		"converted", converted,
 		"duration_ms", time.Since(started).Milliseconds())
 	return true
+}
+
+// loadGroupPolicyBySession maps every session id to whether it is a group
+// session, so the backfill below never queries per message.
+func loadGroupPolicyBySession() (map[string]bool, error) {
+	groupBySession := make(map[string]bool)
+	srows, err := store.ReadDB().Query("SELECT id, COALESCE(session_type, '') FROM chat_sessions")
+	if err != nil {
+		slog.Error("chat preview migration: session query failed", "err", err)
+		return nil, err
+	}
+	// Read-only handle: Close's error says nothing we could act on.
+	defer func() { _ = srows.Close() }()
+	for srows.Next() {
+		var id, sessionType string
+		if err := srows.Scan(&id, &sessionType); err != nil {
+			slog.Error("chat preview migration: session scan failed", "err", err)
+			return nil, err
+		}
+		groupBySession[id] = IsGroupSessionType(sessionType)
+	}
+	if err := srows.Err(); err != nil {
+		slog.Error("chat preview migration: session iterate failed", "err", err)
+		return nil, err
+	}
+	return groupBySession, nil
+}
+
+type previewCandidate struct {
+	id        int64
+	sessionID string
+	content   string
+}
+
+// backfillPreviewBatch fills the preview column for one id-ordered batch of
+// assistant rows. It returns the highest id it saw, how many rows it read and
+// how many it wrote; zero rows read means the history is exhausted.
+func backfillPreviewBatch(groupBySession map[string]bool, lastID int64, batchSize int) (int64, int, int, bool) {
+	batch, nextID, ok := readPreviewCandidates(lastID, batchSize)
+	if !ok {
+		return lastID, 0, 0, false
+	}
+	if len(batch) == 0 {
+		return nextID, 0, 0, true
+	}
+
+	// No request context here: this runs from the startup migration, not a
+	// request handler.
+	ctx := context.Background()
+	store.WriteLock()
+	tx, txErr := store.WriteDBRaw().BeginTx(ctx, nil)
+	if txErr != nil {
+		store.WriteUnlock()
+		slog.Error("chat preview migration: begin failed", "err", txErr)
+		return lastID, 0, 0, false
+	}
+	converted := 0
+	ok = true
+	for _, c := range batch {
+		group, known := groupBySession[c.sessionID]
+		if !known {
+			// The session row is gone. Caching a preview under a guessed
+			// policy could later leak a group-private mention if the row is
+			// re-associated; leave it empty and let the index fall back to
+			// parsing with the same policy it would use today.
+			continue
+		}
+		preview := ChatMessagePreview(c.content, group)
+		if preview == "" {
+			continue
+		}
+		if _, err := tx.ExecContext(ctx,
+			"UPDATE chat_history SET preview = ? WHERE id = ? AND COALESCE(preview, '') = ''",
+			preview, c.id,
+		); err != nil {
+			slog.Error("chat preview migration: update failed", "message_id", c.id, "err", err)
+			ok = false
+			break
+		}
+		converted++
+	}
+	if ok {
+		if err := tx.Commit(); err != nil {
+			slog.Error("chat preview migration: commit failed", "err", err)
+			ok = false
+		}
+	}
+	if !ok {
+		_ = tx.Rollback()
+		store.WriteUnlock()
+		return lastID, 0, 0, false
+	}
+	store.WriteUnlock()
+	return nextID, len(batch), converted, true
+}
+
+// readPreviewCandidates reads the next id-ordered slice of assistant rows that
+// still have no preview. nextID is the highest id read, so a caller that keeps
+// it will never see the same row twice.
+func readPreviewCandidates(lastID int64, batchSize int) ([]previewCandidate, int64, bool) {
+	rows, err := store.ReadDB().Query(
+		`SELECT id, COALESCE(session_id, ''), content
+		   FROM chat_history
+		  WHERE role = 'assistant'
+		    AND COALESCE(preview, '') = ''
+		    AND id > ?
+		  ORDER BY id
+		  LIMIT ?`,
+		lastID, batchSize,
+	)
+	if err != nil {
+		slog.Error("chat preview migration: query failed", "err", err)
+		return nil, lastID, false
+	}
+	// Read-only handle: Close's error says nothing we could act on.
+	defer func() { _ = rows.Close() }()
+	var batch []previewCandidate
+	nextID := lastID
+	for rows.Next() {
+		var c previewCandidate
+		if err := rows.Scan(&c.id, &c.sessionID, &c.content); err != nil {
+			slog.Error("chat preview migration: scan failed", "err", err)
+			return nil, lastID, false
+		}
+		batch = append(batch, c)
+		nextID = c.id
+	}
+	if err := rows.Err(); err != nil {
+		slog.Error("chat preview migration: iterate failed", "err", err)
+		return nil, lastID, false
+	}
+	return batch, nextID, true
 }
