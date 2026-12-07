@@ -25,13 +25,12 @@
       <CommitDetailContent :sha="state.sha" :status="state.status" :detail="detail" />
     </div>
 
-    <template #footer>
-      <button
-        v-if="state.status === 'ready'"
-        class="cdp-btn primary"
-        type="button"
-        @click="openInHistory"
-      >
+    <!-- Conditional slot: while the commit is loading (or failed) there is no
+         action, so the slot is not provided at all. A always-present slot would
+         render an empty `.bs-footer` bar under the content on the narrow
+         drawer, where BottomSheet only shows a footer when one is supplied. -->
+    <template v-if="state.status === 'ready'" #footer>
+      <button class="cdp-btn primary" type="button" @click="openInHistory">
         {{ t('git.commitDetail.viewChanges') }}
       </button>
     </template>

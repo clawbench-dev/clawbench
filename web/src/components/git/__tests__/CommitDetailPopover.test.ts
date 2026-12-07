@@ -216,6 +216,20 @@ describe('CommitDetailPopover — dismissal and actions', () => {
 })
 
 describe('CommitDetailPopover — drawer on touch / narrow screens', () => {
+  // A phone-sized viewport, so BottomSheet renders its NARROW bottom drawer
+  // rather than the wide centred card it falls back to on a big screen. The
+  // wide-screen flag is a module singleton that recomputes on resize, so the
+  // width has to be restored for the card tests that follow.
+  beforeEach(() => {
+    Object.defineProperty(window, 'innerWidth', { value: 390, configurable: true })
+    window.dispatchEvent(new Event('resize'))
+  })
+
+  afterEach(() => {
+    Object.defineProperty(window, 'innerWidth', { value: 1024, configurable: true })
+    window.dispatchEvent(new Event('resize'))
+  })
+
   /** Open the overlay in the shape a phone gets. */
   async function mountSheet(sha = 'a3d2761') {
     _setPlatformForTest({ isTouchPrimary: true })
@@ -232,6 +246,9 @@ describe('CommitDetailPopover — drawer on touch / narrow screens', () => {
 
     expect(drawer()).not.toBeNull()
     expect(card()).toBeNull()
+    // The narrow bottom drawer, not the wide centred card: on a phone the
+    // drawer slides up from the bottom edge.
+    expect(drawer()!.classList.contains('bs-wide-auto')).toBe(false)
     wrapper.unmount()
   })
 
@@ -280,6 +297,25 @@ describe('CommitDetailPopover — drawer on touch / narrow screens', () => {
       .find(e => e.type === 'navigate-to-commit')
     expect(navigated?.detail).toEqual({ sha: '45b0f9c1a3d2761358e4f0c2b7d9a16e5c3f0d48' })
     dispatch.mockRestore()
+    wrapper.unmount()
+  })
+
+  it('renders no footer bar while the commit is still loading', async () => {
+    _setPlatformForTest({ isTouchPrimary: true })
+    let resolveFetch: (v: unknown) => void = () => {}
+    fetchMock.mockImplementationOnce(() => new Promise((r) => { resolveFetch = r }))
+    const anchor = makeAnchor()
+    const wrapper = mount(CommitDetailPopover, { attachTo: document.body })
+
+    openCommitDetailPopover(anchor, 'a3d2761')
+    await vi.waitFor(() => expect(drawer()).not.toBeNull())
+
+    // An always-present footer slot would leave an empty bar under the
+    // skeleton on the narrow drawer.
+    expect(drawer()!.querySelector('.bs-footer')).toBeNull()
+
+    resolveFetch({ ok: true, json: async () => detail() })
+    await vi.waitFor(() => expect(drawer()!.querySelector('.bs-footer')).not.toBeNull())
     wrapper.unmount()
   })
 
