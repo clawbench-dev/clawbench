@@ -282,7 +282,7 @@ type RunResult struct {
 	Usage llm.Usage
 	// StopReason explains why the run ended: "complete" when the model
 	// answered on its own, otherwise "max_rounds" / "max_tool_calls" /
-	// "timeout" / "cancelled" / "error".
+	// "output_limit" / "timeout" / "cancelled" / "error".
 	StopReason string
 	// Summary is the latest compaction summary, or "" when the run never
 	// compacted. A caller persists it so the next turn starts from the
@@ -300,7 +300,10 @@ const (
 	StopComplete     = "complete"
 	StopMaxRounds    = "max_rounds"
 	StopMaxToolCalls = "max_tool_calls"
-	StopError        = "error"
+	// StopOutputLimit means the model kept cutting its reply off at the
+	// output cap while asking for tool calls, so none of them could run.
+	StopOutputLimit = "output_limit"
+	StopError       = "error"
 )
 
 // Run executes one turn, streaming events on the returned channel.
@@ -405,6 +408,11 @@ type runner struct {
 	// truncations counts how many times a reply was continued after the
 	// endpoint cut it off at the output cap.
 	truncations int
+	// truncatedToolRounds counts consecutive rounds that were cut off at the
+	// output cap WHILE asking for tool calls. Such a round runs nothing, so a
+	// model that keeps re-issuing the same oversized batch makes no progress;
+	// see maxTruncatedToolRounds.
+	truncatedToolRounds int
 	// lastTruncated records that the most recent round was cut off at the
 	// output cap, so the terminal event can say the answer may be incomplete.
 	lastTruncated bool
@@ -434,6 +442,16 @@ const maxEmptyRoundNudges = 1
 // turn. Two continuations cover a long answer split into three parts; past that
 // the run ends and says the reply may be incomplete.
 const maxTruncationContinuations = 2
+
+// maxTruncatedToolRounds bounds how many rounds in a row may be cut off at the
+// output cap while asking for tool calls.
+//
+// Such a round executes nothing, so a model that answers the refusal by
+// re-issuing the same oversized batch makes no progress — and the round budget
+// is unlimited by default, so it would spin until the user stops it. Three
+// rounds is enough for a model that listens to the "one call per reply" hint
+// and still splits a batch; past that the turn ends and says why.
+const maxTruncatedToolRounds = 3
 
 // truncationNudge asks the model to carry on from a cut-off reply.
 //
@@ -533,6 +551,13 @@ func (r *runner) run(ctx context.Context) {
 		}
 
 		r.lastTruncated = out.truncated
+		// A cut-off round that asked for tools runs none of them, so this is the
+		// only path where a model can repeat itself without making progress.
+		if out.truncated && len(out.calls) > 0 {
+			r.truncatedToolRounds++
+		} else {
+			r.truncatedToolRounds = 0
+		}
 		r.recordAssistantTurn(out.texts, out.calls, out.thinking)
 
 		// No tool calls means the model is answering. That is the normal end —
@@ -559,6 +584,17 @@ func (r *runner) run(ctx context.Context) {
 		// between rounds, never mid-exchange — is what keeps a long tool loop
 		// from dying at round 3 of a task that would have finished at round 5.
 		r.compactIfNeeded(runCtx, system)
+
+		// The model kept exceeding the cap with tool calls, so every one of them
+		// was refused and nothing ran. Stop here instead of re-refusing the same
+		// batch until the user notices; the closing round says what happened.
+		if r.truncatedToolRounds >= maxTruncatedToolRounds {
+			r.closed = true
+			if r.finishWithClosing(runCtx, StopOutputLimit, system) {
+				return
+			}
+			continue
+		}
 
 		if r.toolCallsExhausted() {
 			// The budget is spent. Do one last model round WITHOUT tools so the
@@ -1435,8 +1471,23 @@ func (r *runner) executeTools(env tools.Env, out roundOutput) []*llm.ToolResult 
 
 // truncatedCallRefusal is what the model reads instead of a tool result when the
 // round that asked for the call was cut off at the output cap.
-const truncatedCallRefusal = "Tool call %q was not executed: the reply hit the output-token " +
-	"limit, so its arguments may be truncated. Re-issue the call with complete arguments."
+//
+// The batch size is part of the message on purpose. A model that packed five
+// large calls into one reply will pack them again when merely told to
+// "re-issue", and each attempt truncates the same way — the turn then burns its
+// whole round budget without running a single tool. Naming the cause (too many
+// calls in one reply) and the remedy (one call per reply) is what breaks that
+// loop.
+func truncatedCallRefusal(name string, batch int) string {
+	if batch > 1 {
+		return fmt.Sprintf("Tool call %q was not executed: this reply asked for %d tool calls and hit the "+
+			"output-token limit, so their arguments may be truncated. "+
+			"Re-issue them ONE call per reply, with complete arguments.", name, batch)
+	}
+	return fmt.Sprintf("Tool call %q was not executed: the reply hit the output-token limit, so its "+
+		"arguments may be truncated. Re-issue the call with complete arguments; "+
+		"if the arguments are too long, split the work into smaller steps.", name)
+}
 
 // skippedCallRefusal is the result for a call left over after an earlier call
 // in the same batch ended it.
@@ -1456,7 +1507,7 @@ const budgetExhaustedRefusal = "Tool call budget for this turn is exhausted; no 
 func (r *runner) rejectTruncatedCalls(calls []llm.ToolCall) []*llm.ToolResult {
 	results := make([]*llm.ToolResult, 0, len(calls))
 	for _, c := range calls {
-		results = append(results, r.refuseTool(c, fmt.Sprintf(truncatedCallRefusal, c.Name)))
+		results = append(results, r.refuseTool(c, truncatedCallRefusal(c.Name, len(calls))))
 	}
 	return results
 }
@@ -1680,6 +1731,12 @@ func (r *runner) finishCancelled() {
 // three questions are the three things a user needs from a turn that stopped
 // early: what got done, what is left, what would come next.
 func closingPrompt(reason string) string {
+	if reason == StopOutputLimit {
+		return "Your replies kept hitting the model's output limit before the tool calls were complete, " +
+			"so none of them ran this turn. Reply to the user in a few sentences: what you have actually " +
+			"completed, what is still missing, and how the work should be split into smaller steps " +
+			"(for example one sub-agent at a time). Do not claim anything you did not actually do."
+	}
 	limit := "step budget for this turn"
 	if reason == StopMaxToolCalls {
 		limit = "tool-call budget for this turn"

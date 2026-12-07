@@ -264,6 +264,7 @@ func TestT_AllKeysPresentInBothLanguages(t *testing.T) {
 		"BuiltinMaxRoundsNotice",
 		"BuiltinMaxToolCallsNotice",
 		"BuiltinTruncatedNotice",
+		"BuiltinOutputLimitNotice",
 		"GroupCruiseSatisfied",
 		"GroupMemberJoined",
 		"GroupMemberDisabled",
