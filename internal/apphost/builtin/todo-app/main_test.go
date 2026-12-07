@@ -1,9 +1,11 @@
 package main
 
 import (
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 )
 
@@ -88,4 +90,81 @@ func TestCapabilityHandlersAgainstPlatform(t *testing.T) {
 	if strings.Join(calls, ",") != strings.Join(want, ",") {
 		t.Fatalf("platform calls = %v, want %v", calls, want)
 	}
+}
+
+// TestCallPlatformRejectsForgedPlatformHeader pins the SSRF guard: the platform
+// address is a header, so a local process can point it anywhere. Every such
+// header must be refused before a request goes out, and the app must not fall
+// back to actually calling whatever the header named.
+func TestCallPlatformRejectsForgedPlatformHeader(t *testing.T) {
+	var hits int32
+	reachable := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		atomic.AddInt32(&hits, 1)
+		_, _ = w.Write([]byte(`{}`))
+	}))
+	defer reachable.Close()
+	port := reachable.URL[strings.LastIndex(reachable.URL, ":")+1:]
+
+	forged := []string{
+		"http://169.254.169.254",    // 云元数据
+		"https://example.com",       // 外网
+		"http://192.0.2.10:" + port, // 别的主机（TEST-NET-1，不会出现在本机网卡上）
+		"ftp://127.0.0.1:" + port,   // 非 http(s)
+		"127.0.0.1:" + port,         // 不是绝对地址
+		"http://",                   // 没有主机
+		"",                          // 头缺失
+	}
+	for _, base := range forged {
+		r := httptest.NewRequest(http.MethodPost, "/", http.NoBody)
+		if base != "" {
+			r.Header.Set(headerPlatform, base)
+		}
+		r.Header.Set(headerToken, "tok")
+		if _, err := callPlatform(r, "/api/apps/_notify", map[string]any{"title": "x"}); err == nil {
+			t.Fatalf("%q: forged platform header was accepted", base)
+		}
+	}
+	if got := atomic.LoadInt32(&hits); got != 0 {
+		t.Fatalf("the forged header still triggered %d outbound request(s)", got)
+	}
+
+	// localhost is the same machine as 127.0.0.1 and must keep working.
+	r := httptest.NewRequest(http.MethodPost, "/", http.NoBody)
+	r.Header.Set(headerPlatform, "http://localhost:"+port+"/")
+	r.Header.Set(headerToken, "tok")
+	if _, err := callPlatform(r, "/api/apps/_notify", map[string]any{"title": "x"}); err != nil {
+		t.Fatalf("localhost platform address rejected: %v", err)
+	}
+	if got := atomic.LoadInt32(&hits); got != 1 {
+		t.Fatalf("platform hits = %d, want 1", got)
+	}
+
+	// A LAN address of this machine is how the page is opened from a phone or
+	// another computer; the app must still accept it as its platform. Only the
+	// guard is asserted: httptest listens on loopback only, so the call itself
+	// could not complete over the LAN address.
+	if ip := firstLANIPv4(); ip != "" {
+		r := httptest.NewRequest(http.MethodPost, "/", http.NoBody)
+		r.Header.Set(headerPlatform, "http://"+ip+":"+port)
+		if _, err := platformBase(r); err != nil {
+			t.Fatalf("local interface address %s rejected: %v", ip, err)
+		}
+	}
+}
+
+// firstLANIPv4 returns one non-loopback IPv4 of this machine, or "" when the
+// machine has none (CI containers often only have loopback).
+func firstLANIPv4() string {
+	addrs, err := net.InterfaceAddrs()
+	if err != nil {
+		return ""
+	}
+	for _, a := range addrs {
+		ipnet, ok := a.(*net.IPNet)
+		if !ok || ipnet.IP.IsLoopback() || ipnet.IP.To4() == nil {
+			continue
+		}
+		return ipnet.IP.String()
+	}
+	return ""
 }

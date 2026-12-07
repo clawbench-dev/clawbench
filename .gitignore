@@ -28,6 +28,11 @@ clawbench.exe
 # 导致 vendor 只剩 modules.txt、干净检出编译失败。
 /clawbench-dev
 /dev-clawbench
+# Stray root build of the builtin sample app: the sample runs via
+# `go run main.go` from its own dir (internal/apphost/builtin/todo-app), so a
+# binary named this at the repo root is always a leftover of someone's manual
+# `go build`. Anchored: the sample's own source dir must stay tracked.
+/todo-app
 coverage.out
 coverage/
 # Per-shard coverage from `check-frontend-coverage.sh --shard=i/n`

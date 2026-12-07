@@ -11,14 +11,16 @@
 package main
 
 import (
-	"crypto/sha1"
+	"crypto/sha256"
 	"embed"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
 	"log"
+	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -31,10 +33,18 @@ import (
 var indexHTML embed.FS
 
 const (
-	appID          = "todo-app"
+	appID = "todo-app"
+	//nolint:gosec // G101: the value is the name of a request header, not a credential
 	headerToken    = "X-ClawBench-App-Token"
 	headerProject  = "X-ClawBench-Project"
 	headerPlatform = "X-ClawBench-Platform"
+
+	// keyPayload is the one field name every capability call carries: the
+	// platform unwraps {"payload": ...} before the handler sees it.
+	keyPayload = "payload"
+	// keyPath is the project-relative path used by file.read / file.share and
+	// echoed back in their responses.
+	keyPath = "path"
 )
 
 type Todo struct {
@@ -82,6 +92,7 @@ func main() {
 	mux.HandleFunc("POST /api/remind", handleRemind)
 
 	addr := "127.0.0.1:" + port
+	//nolint:gosec // G706: addr is the loopback literal above plus APP_PORT, and this writes the app's own log file, never an HTTP response
 	log.Printf("todo-app listening on %s", addr)
 	srv := &http.Server{
 		Addr:              addr,
@@ -293,7 +304,7 @@ func handleInject(w http.ResponseWriter, r *http.Request) {
 		text = "我的待办：暂时都完成了。"
 	}
 	_, err = callPlatform(r, "/api/apps/_chat/inject", map[string]any{
-		"payload": map[string]any{"text": text},
+		keyPayload: map[string]any{"text": text},
 	})
 	if err != nil {
 		writeErr(w, http.StatusBadGateway, err)
@@ -368,7 +379,7 @@ func handleImport(w http.ResponseWriter, r *http.Request) {
 		path = "TODO.md"
 	}
 	raw, err := callPlatform(r, "/api/apps/_read", map[string]any{
-		"payload": map[string]string{"path": path},
+		keyPayload: map[string]string{keyPath: path},
 	})
 	if err != nil {
 		writeErr(w, http.StatusBadGateway, err)
@@ -377,7 +388,7 @@ func handleImport(w http.ResponseWriter, r *http.Request) {
 	var file struct {
 		Content string `json:"content"`
 	}
-	if err := json.Unmarshal(raw, &file); err != nil {
+	if err = json.Unmarshal(raw, &file); err != nil {
 		writeErr(w, http.StatusBadGateway, err)
 		return
 	}
@@ -412,7 +423,7 @@ func handleImport(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"imported": imported, "path": path})
+	writeJSON(w, http.StatusOK, map[string]any{"imported": imported, keyPath: path})
 }
 
 // handleShare 演示 share.link：把待办导出成 Markdown，再让平台生成免登录链接。
@@ -438,16 +449,16 @@ func handleShare(w http.ResponseWriter, r *http.Request) {
 	}
 	rel := filepath.ToSlash(filepath.Join("export", name))
 	abs := filepath.Join(ws, filepath.FromSlash(rel))
-	if err := os.MkdirAll(filepath.Dir(abs), 0o755); err != nil {
+	if err = os.MkdirAll(filepath.Dir(abs), 0o755); err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
-	if err := os.WriteFile(abs, []byte(content), 0o644); err != nil {
+	if err = os.WriteFile(abs, []byte(content), 0o644); err != nil {
 		writeErr(w, http.StatusInternalServerError, err)
 		return
 	}
 	raw, err := callPlatform(r, "/api/apps/_share", map[string]any{
-		"payload": map[string]string{"path": rel},
+		keyPayload: map[string]string{keyPath: rel},
 	})
 	if err != nil {
 		writeErr(w, http.StatusBadGateway, err)
@@ -460,7 +471,7 @@ func handleShare(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadGateway, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"url": out.URL, "path": rel})
+	writeJSON(w, http.StatusOK, map[string]any{"url": out.URL, keyPath: rel})
 }
 
 // handleRemind 演示 task.write：注册一个每天 9 点跑脚本的提醒任务。
@@ -468,7 +479,7 @@ func handleShare(w http.ResponseWriter, r *http.Request) {
 // 应用只能建"只跑脚本"的任务；脚本退出 0 后，平台会按任务完成发通知。
 func handleRemind(w http.ResponseWriter, r *http.Request) {
 	const name = "待办每日提醒"
-	raw, err := callPlatform(r, "/api/apps/_task/list", map[string]any{"payload": map[string]any{}})
+	raw, err := callPlatform(r, "/api/apps/_task/list", map[string]any{keyPayload: map[string]any{}})
 	if err == nil {
 		var list struct {
 			Tasks []struct {
@@ -486,7 +497,7 @@ func handleRemind(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	raw, err = callPlatform(r, "/api/apps/_task", map[string]any{
-		"payload": map[string]any{
+		keyPayload: map[string]any{
 			"name":   name,
 			"cron":   "0 9 * * *",
 			"script": `echo "待办提醒：记得查看今天的待办"`,
@@ -549,12 +560,15 @@ func renderExport(todos []Todo) string {
 	return b.String()
 }
 
+// projectKey is a short, stable suffix for this project's files. It is not a
+// secret and not a check: sha256 is used because this file gets copied into
+// other sample apps, and a weak hash there teaches the wrong habit.
 func projectKey(r *http.Request) string {
 	project := strings.TrimSpace(r.Header.Get(headerProject))
 	if project == "" {
 		return ""
 	}
-	sum := sha1.Sum([]byte(project))
+	sum := sha256.Sum256([]byte(project))
 	return hex.EncodeToString(sum[:6])
 }
 
@@ -621,17 +635,70 @@ func decode(r *http.Request, v any) error {
 	return dec.Decode(v)
 }
 
+// platformBase 取平台地址，并且只接受这台机器自己的地址。
+//
+// X-ClawBench-Platform 是**入参**，不是可信来源：任何能连到应用端口
+// （127.0.0.1:APP_PORT）的本地进程都能伪造它，而 callPlatform 会照着它发请求、
+// 再把响应体回显给调用方 —— 不校验就等于把应用变成任意 URL 的代理（gosec G704）。
+//
+// 允许回环和本机网卡地址，是因为平台与应用永远在同一台机器上：应用由平台用
+// APP_PORT 起在本机，用户从 localhost 还是局域网 IP 打开页面，只该影响浏览器，
+// 不该让应用把请求发到别的机器上去。
+func platformBase(r *http.Request) (string, error) {
+	raw := strings.TrimSpace(r.Header.Get(headerPlatform))
+	if raw == "" {
+		return "", fmt.Errorf("%s is missing", headerPlatform)
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
+		return "", fmt.Errorf("%s %q is not an absolute http(s) URL", headerPlatform, raw)
+	}
+	if !isLocalHost(u.Hostname()) {
+		return "", fmt.Errorf("%s %q is not on this machine: the app only calls the platform that started it",
+			headerPlatform, raw)
+	}
+	return strings.TrimRight(raw, "/"), nil
+}
+
+// isLocalHost reports whether host is this machine: localhost, a loopback
+// literal, or one of the addresses the local interfaces actually have.
+func isLocalHost(host string) bool {
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	ip := net.ParseIP(host)
+	if ip == nil {
+		return false
+	}
+	if ip.IsLoopback() {
+		return true
+	}
+	addrs, err := net.InterfaceAddrs()
+	if err != nil {
+		return false
+	}
+	for _, a := range addrs {
+		if ipnet, ok := a.(*net.IPNet); ok && ipnet.IP.Equal(ip) {
+			return true
+		}
+	}
+	return false
+}
+
 func callPlatform(r *http.Request, path string, body any) ([]byte, error) {
-	base := strings.TrimSpace(r.Header.Get(headerPlatform))
+	base, err := platformBase(r)
+	if err != nil {
+		return nil, err
+	}
 	token := strings.TrimSpace(r.Header.Get(headerToken))
-	if base == "" || token == "" {
-		return nil, fmt.Errorf("platform headers are missing")
+	if token == "" {
+		return nil, fmt.Errorf("%s is missing", headerToken)
 	}
 	raw, err := json.Marshal(body)
 	if err != nil {
 		return nil, err
 	}
-	req, err := http.NewRequest(http.MethodPost, strings.TrimRight(base, "/")+path, strings.NewReader(string(raw)))
+	req, err := http.NewRequestWithContext(r.Context(), http.MethodPost, base+path, strings.NewReader(string(raw)))
 	if err != nil {
 		return nil, err
 	}
