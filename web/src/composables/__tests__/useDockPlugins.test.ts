@@ -104,7 +104,7 @@ describe('presets', () => {
     await applyDockPreset('standard')
     expect(useDockPlugins().order.value).toEqual([
       'browse', 'view', 'history', 'tasks', 'stats', 'mail', 'kb', 'live',
-      'share', 'notifications', 'appcenter', 'forge', 'terminal', 'proxy', 'settings',
+      'share', 'notifications', 'forge', 'terminal', 'proxy', 'settings',
     ])
   })
 

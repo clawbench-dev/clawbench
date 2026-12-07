@@ -1,70 +1,278 @@
 <template>
   <div class="appcenter-setting">
-    <SettingsCard :title="t('appCenter.settings.dockSection')">
-      <!-- Blocks carry the shared settings-row padding (8px 16px) so the text and
-           the boxes line up with the card header and with every other settings
-           page; they used to start at the card's own edge. -->
-      <div class="appcenter-row">
-        <p class="appcenter-note">{{ t('appCenter.settings.dockDesc') }}</p>
+    <SettingsCard :title="t('appCenter.installedTitle')">
+      <template #actions>
+        <!-- .refresh-btn is the shared 24dp header icon button (same chrome as
+             the agent settings card); without it this renders as the browser's
+             default grey button inside the card header. -->
+        <RefreshButton
+          class="refresh-btn"
+          :loading="loading"
+          :disabled="loading"
+          :title="t('hostApps.refresh')"
+          @click="reload"
+        />
+      </template>
 
-        <ul v-if="dockable.length" class="appcenter-toggle-list">
-          <li v-for="app in dockable" :key="app.id" class="appcenter-toggle-row">
-            <label class="appcenter-toggle-label">
-              <input
-                type="checkbox"
-                class="settings-item__choice"
-                :checked="!isHidden(app.id)"
-                @change="onToggle(app.id, $event)"
-              />
-              <img v-if="app.icon" class="appcenter-toggle-icon" :src="app.icon" alt="" aria-hidden="true" />
-              <span>{{ app.name }}</span>
-            </label>
-            <span class="appcenter-toggle-meta">{{ kindLabel(app) }}</span>
-          </li>
-        </ul>
-        <p v-else class="appcenter-note">{{ t('hostApps.manageEmpty') }}</p>
+      <div v-if="items.length" class="ac-list">
+        <div
+          v-for="item in items"
+          :key="item.id"
+          class="ac-row"
+          :class="{ 'is-broken': !!item.broken }"
+          :data-app-id="item.id"
+        >
+          <img v-if="item.icon" class="ac-icon" :src="item.icon" alt="" aria-hidden="true" />
+          <Boxes v-else class="ac-icon ac-icon--default" :size="24" />
+
+          <div class="ac-main">
+            <div class="ac-line">
+              <span class="ac-name">{{ item.name }}</span>
+              <span class="ac-meta">{{ metaFor(item) }}</span>
+              <span v-if="item.broken" class="ac-bad">{{ t('hostApps.broken') }}</span>
+              <span v-else-if="isHidden(item.id)" class="ac-chip">{{ t('appCenter.hiddenTag') }}</span>
+            </div>
+
+            <!-- 坏在哪：原样显示，用户不需要自己去翻日志。 -->
+            <p v-if="item.broken" class="ac-reason">{{ item.broken }}</p>
+            <p v-else-if="isHidden(item.id)" class="ac-note">{{ t('appCenter.install.hiddenNote') }}</p>
+
+            <div class="ac-actions">
+              <button
+                v-if="item.kind === 'hosted' && item.runtime.state !== 'running'"
+                class="fbtn"
+                :disabled="busy === item.id"
+                @click="onStart(item.id)"
+              >{{ t('hostApps.start') }}</button>
+              <button
+                v-if="item.kind === 'hosted' && item.runtime.state === 'running'"
+                class="fbtn"
+                :disabled="busy === item.id"
+                @click="onStop(item.id)"
+              >{{ t('hostApps.stop') }}</button>
+              <button
+                class="fbtn fbtn-danger"
+                :disabled="busy === item.id"
+                @click="onDelete(item.id, item.name)"
+              >{{ t('hostApps.remove') }}</button>
+            </div>
+          </div>
+        </div>
       </div>
+
+      <EmptyState
+        v-else
+        :icon="Boxes"
+        :title="t('hostApps.manageEmpty')"
+        :desc="t('hostApps.manageEmptyHint')"
+      />
     </SettingsCard>
 
-    <SettingsCard :title="t('appCenter.settings.installSection')">
-      <div class="appcenter-row">
-        <p class="appcenter-note">{{ t('hostApps.manageEmptyHint') }}</p>
-        <p class="appcenter-note">{{ t('appCenter.settings.installNote') }}</p>
+    <SettingsCard :title="t('appCenter.install.title')">
+      <!-- 上传压缩包：最通用的一条，手机浏览器也能用。 -->
+      <div class="ac-block">
+        <div class="ac-block__title">{{ t('appCenter.install.uploadTitle') }}</div>
+        <p class="ac-note">{{ t('appCenter.install.uploadHint') }}</p>
+        <div class="ac-upload">
+          <input
+            ref="fileInput"
+            type="file"
+            accept=".zip,application/zip"
+            class="ac-file-input"
+            data-install-file
+            @change="onPickFile"
+          />
+          <button
+            type="button"
+            class="fbtn fbtn-primary"
+            :disabled="installing"
+            data-install-choose
+            @click="fileInput?.click()"
+          >{{ installing ? t('appCenter.install.uploading') : t('appCenter.install.chooseFile') }}</button>
+          <span class="ac-hint">{{ t('appCenter.install.uploadLimit') }}</span>
+        </div>
+      </div>
+
+      <!-- 手动放目录：最后一条路，不依赖任何上传逻辑。路径必须显示出来——
+           只说"放进 apps 文件夹"等于让用户自己去找数据目录在哪。 -->
+      <div class="ac-block">
+        <div class="ac-block__title">{{ t('appCenter.install.manualTitle') }}</div>
+        <p class="ac-note">{{ t('appCenter.install.manualHint') }}</p>
+        <div class="ac-pathrow">
+          <code class="ac-code" data-apps-dir>{{ appsDir || t('appCenter.install.manualUnknown') }}</code>
+          <button
+            type="button"
+            class="fbtn"
+            :disabled="!appsDir"
+            data-install-copy
+            @click="copyAppsDir"
+          >{{ copied ? t('appCenter.install.copied') : t('appCenter.install.copy') }}</button>
+        </div>
       </div>
     </SettingsCard>
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { Boxes } from 'lucide-vue-next'
 import SettingsCard from './SettingsCard.vue'
-import { loadHostApps, useHostApps, type HostApp } from '@/composables/useHostApps'
+import RefreshButton from '@/components/common/RefreshButton.vue'
+import EmptyState from '@/components/common/EmptyState.vue'
+import '@/assets/modal-footer-btn.css'
+import { useDialog } from '@/composables/useDialog'
+import { useToast } from '@/composables/useToast'
+import {
+  deleteHostApp,
+  installHostAppFromArchive,
+  loadHostApps,
+  startHostApp,
+  stopHostApp,
+  useHostApps,
+  type HostApp,
+  type HostAppOpResult,
+} from '@/composables/useHostApps'
 
 /**
- * 应用中心的配置页。
+ * 应用中心的配置页——应用的一切都在这一页。
  *
- * 它管的是"应用中心自己怎么表现"，不是某一个应用的清单——清单在数据目录里，
- * 那才是应用的唯一来源。这里目前只有一项真实配置：哪些应用出现在左栏。
- * 它是**本机偏好**，所以存本地，不写服务端。
+ * 它管两件事：**装了什么、怎么管**（启动、停止、卸载、坏在哪），和**怎么装**
+ * （上传压缩包、手动放目录）。左栏没有应用中心的页签了，所以"装了什么"这类
+ * 只看不改的信息也归这儿。
+ *
+ * 唯一不在这里的是"在不在左栏显示"：那是功能编排里每一行的开关，装进来的应用
+ * 在那一页是运行期追加的行，默认开着。两处各给一个开关只会有两个真相。
+ *
+ * 应用清单本身仍然只在数据目录里——这一页只是它的界面，不是第二个来源。
  */
 const { t } = useI18n()
-const { apps, isHidden, setHidden } = useHostApps()
+const dialog = useDialog()
+const toast = useToast()
+const { apps, broken, loading, appsDir, isHidden, reload } = useHostApps()
 
-/** 坏应用没有"显不显示"的意义：它本来就是坏的，列在这里只会让人困惑。 */
-const dockable = computed<HostApp[]>(() => apps.value.filter((a) => !a.broken))
+const fileInput = ref<HTMLInputElement | null>(null)
+/** 安装进行中：上传和解压都要等一会儿，按钮不能重复点。 */
+const installing = ref(false)
+const copied = ref(false)
 
-function kindLabel(app: HostApp): string {
-  return app.kind === 'hosted' ? t('hostApps.kindHosted') : t('hostApps.kindFrontend')
+/** 好的在前、坏的在后：正在用的东西排在前面。 */
+const items = computed<HostApp[]>(() => [...apps.value, ...broken.value])
+
+/** 正在跑一次起停/卸载的应用 id。 */
+const busy = ref('')
+
+function metaFor(app: HostApp): string {
+  if (app.broken) return app.id
+  const base = app.kind === 'hosted' ? t('hostApps.kindHosted') : t('hostApps.kindFrontend')
+  return app.kind === 'frontend' ? base : `${base} · ${stateLabel(app)}`
 }
 
-function onToggle(id: string, ev: Event): void {
-  const checked = (ev.target as HTMLInputElement).checked
-  setHidden(id, !checked)
+function stateLabel(app: HostApp): string {
+  switch (app.runtime.state) {
+    case 'running': return t('hostApps.stateRunning')
+    case 'starting': return t('hostApps.stateStarting')
+    case 'failed': return t('hostApps.stateFailed')
+    default: return t('hostApps.stateStopped')
+  }
+}
+
+function opFailedToast(error: string | null): string {
+  return t('hostApps.opFailed', { error: error || t('hostApps.opFailedGeneric') })
+}
+
+async function runOp(fn: () => Promise<HostAppOpResult>, id: string): Promise<void> {
+  busy.value = id
+  try {
+    const result = await fn()
+    if (!result.runtime) {
+      toast.show(opFailedToast(result.error), { type: 'error', duration: 4000 })
+      return
+    }
+    await reload()
+  } finally {
+    busy.value = ''
+  }
+}
+
+function onStart(id: string): Promise<void> {
+  return runOp(() => startHostApp(id), id)
+}
+
+function onStop(id: string): Promise<void> {
+  return runOp(() => stopHostApp(id), id)
+}
+
+async function onDelete(id: string, name: string): Promise<void> {
+  const ok = await dialog.confirm(t('hostApps.removeConfirm', { name }), {
+    title: t('hostApps.remove'),
+    confirmText: t('hostApps.remove'),
+    dangerous: true,
+  })
+  if (!ok) return
+  busy.value = id
+  try {
+    const removed = await deleteHostApp(id)
+    if (!removed.ok) {
+      toast.show(t('hostApps.removeFailed', { error: removed.error || t('hostApps.opFailedGeneric') }), {
+        type: 'error',
+        duration: 4000,
+      })
+      return
+    }
+    await reload()
+  } finally {
+    busy.value = ''
+  }
+}
+
+/** 装完的提示。覆盖（等于升级）和首次安装要说得不一样。 */
+function announceInstall(name: string, replaced?: boolean): void {
+  toast.show(
+    replaced
+      ? t('appCenter.install.installedReplaced', { name })
+      : t('appCenter.install.installed', { name }),
+    { icon: 'success', type: 'success' },
+  )
+}
+
+async function onPickFile(ev: Event): Promise<void> {
+  const input = ev.target as HTMLInputElement
+  const file = input.files?.[0]
+  // 先清空：装完再选同一个文件也必须触发 change，否则用户改完包重新选同一个
+  // 文件名时界面毫无反应。
+  input.value = ''
+  if (!file) return
+  installing.value = true
+  try {
+    const result = await installHostAppFromArchive(file)
+    if (!result.ok) {
+      toast.show(t('appCenter.install.failed', { error: result.error || t('hostApps.opFailedGeneric') }), {
+        type: 'error',
+        duration: 6000,
+      })
+      return
+    }
+    announceInstall(result.name || file.name, result.replaced)
+  } finally {
+    installing.value = false
+  }
+}
+
+async function copyAppsDir(): Promise<void> {
+  if (!appsDir.value) return
+  try {
+    await navigator.clipboard.writeText(appsDir.value)
+    copied.value = true
+    setTimeout(() => { copied.value = false }, 1500)
+  } catch {
+    // 剪贴板被拒（非 https、权限被关）不是错误：路径就在眼前，可以手抄。
+    copied.value = false
+  }
 }
 
 onMounted(() => {
-  // 直接打开设置页（没先点过应用中心）时也要有列表。
+  // 直接打开设置页（没先点过任何地方）时也要有列表。
   void loadHostApps()
 })
 </script>
@@ -73,12 +281,11 @@ onMounted(() => {
 /* Page surface + the same inset every other settings page gives its cards
    (SettingsCategory / SettingsAgentsIndex / SettingsAgentDetail /
    NotificationsSetting). Without it the cards ran edge to edge while every
-   sibling page kept a gap — the page used to paint no surface at all. */
+   sibling page kept a gap. */
 .appcenter-setting {
   display: flex;
   flex-direction: column;
   padding: var(--space-4);
-  /* Shared page surface (see --panel-page-bg). */
   background: var(--panel-page-bg);
   min-height: 100%;
 }
@@ -89,62 +296,154 @@ onMounted(() => {
   margin-bottom: 0;
 }
 
-.appcenter-note {
+/* ── 已安装的应用 ── */
+
+.ac-list {
+  display: flex;
+  flex-direction: column;
+}
+
+/* 行与任务列表同一个形状：行内分隔线，不是一张张卡片（卡片里再套卡片会把
+   层级读成"每个应用都是独立区块"）。 */
+.ac-row {
+  display: flex;
+  gap: var(--space-4);
+  padding: var(--space-4) var(--space-7);
+  border-top: 0.5px solid var(--border-color);
+}
+
+.ac-row:first-child {
+  border-top: 0;
+}
+
+.ac-row.is-broken {
+  background: color-mix(in srgb, #ef4444 4%, transparent);
+}
+
+.ac-icon {
+  flex: none;
+  width: calc(30 * var(--dp));
+  height: calc(30 * var(--dp));
+  object-fit: contain;
+  border-radius: var(--radius-sm);
+}
+
+.ac-icon--default {
+  color: var(--text-muted);
+}
+
+.ac-main {
+  flex: 1;
+  min-width: 0;
+}
+
+.ac-line {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+}
+
+.ac-name {
+  font-size: var(--font-size-md);
+  font-weight: var(--font-weight-semibold);
+  color: var(--text-primary);
+}
+
+.ac-meta {
+  font-size: var(--font-size-sm);
+  color: var(--text-muted);
+}
+
+.ac-bad {
+  font-size: var(--font-size-sm);
+  color: #ef4444;
+}
+
+.ac-chip {
+  padding: 0 var(--space-3);
+  border: 1px dashed var(--border-color);
+  border-radius: var(--radius-full);
+  font-size: var(--font-size-2xs, 11px);
+  color: var(--text-muted);
+}
+
+.ac-reason {
+  margin: var(--space-2) 0 0;
+  font-size: var(--font-size-sm);
+  color: #ef4444;
+  word-break: break-all;
+}
+
+.ac-note {
   margin: 0 0 8px;
   color: var(--text-secondary);
-  font-size: 0.8125rem;
+  font-size: var(--font-size-sm);
   line-height: 1.6;
 }
 
-.appcenter-note:last-child {
+.ac-note:last-child {
   margin-bottom: 0;
 }
 
-/* Shared settings-row padding, measured against `.settings-item`. Without it
-   the text and the checkboxes started at the card edge while every other
-   settings page starts them 16px in. */
-.appcenter-row {
-  padding: 8px 16px;
-}
-
-.appcenter-toggle-list {
+/* 按钮沿用全站 .fbtn（30dp 高、胶囊圆角），不再自己造一套。 */
+.ac-actions {
   display: flex;
-  flex-direction: column;
-  gap: 6px;
-  margin: 0;
-  padding: 0;
-  list-style: none;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  margin-top: var(--space-3);
 }
 
-.appcenter-toggle-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  padding: 6px 0;
-  border-bottom: 1px solid var(--border-color);
+/* ── 安装 ── */
+
+.ac-block {
+  padding: var(--space-4) var(--space-7);
+  border-top: 0.5px solid var(--border-color);
 }
 
-.appcenter-toggle-row:last-child {
-  border-bottom: 0;
+.ac-block:first-child {
+  border-top: 0;
 }
 
-.appcenter-toggle-label {
+.ac-block__title {
+  font-size: var(--font-size-md);
+  font-weight: var(--font-weight-semibold);
+  color: var(--text-primary);
+  margin-bottom: var(--space-2);
+}
+
+.ac-upload,
+.ac-pathrow {
   display: flex;
   align-items: center;
-  gap: 8px;
-  cursor: pointer;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+  margin-top: var(--space-2);
 }
 
-.appcenter-toggle-icon {
-  width: calc(18 * var(--dp));
-  height: calc(18 * var(--dp));
-  object-fit: contain;
-  border-radius: 3px;
+/* 原生 file 控件在一半的浏览器里长得像下半辈子的按钮，藏起来，由旁边的
+   「选择文件」按钮代它出头；change 事件照常。 */
+.ac-file-input {
+  display: none;
 }
 
-.appcenter-toggle-meta {
-  color: var(--text-secondary);
-  font-size: 0.75rem;
+.ac-hint {
+  font-size: var(--font-size-sm);
+  color: var(--text-muted);
+}
+
+.ac-code {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: block;
+  padding: var(--space-2) var(--space-4);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+  font-size: var(--font-size-sm);
+  overflow-x: auto;
+  white-space: nowrap;
 }
 </style>

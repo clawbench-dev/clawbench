@@ -74,6 +74,13 @@ func (r *Registry) Reload() error {
 		if !e.IsDir() {
 			continue
 		}
+		// 点开头的是平台自己的东西：安装过程中的暂存目录（.install-*）和
+		// .builtin-seeded 这类标记。应用 id 不允许以点开头（见 idPattern），
+		// 所以跳过它们不会漏掉任何真实应用——而被当成坏应用列出来就会在
+		// 用户装到一半时先弹一条"装得不对"。
+		if strings.HasPrefix(e.Name(), ".") {
+			continue
+		}
 		id := e.Name()
 		m, err := LoadManifest(filepath.Join(r.root, id, ManifestFileName))
 		if err != nil {

@@ -310,11 +310,44 @@ paths:
     get:
       tags: [Apps]
       summary: 列出已安装的应用
-      description: 包含读不起来的应用（broken 字段给出原因），不隐藏它们。
+      description: >
+        包含读不起来的应用（broken 字段给出原因），不隐藏它们。
+        响应里的 `appsDir` 是应用目录本身，设置页把它显示给用户
+        （手动放目录是最后一条安装路径）。
       operationId: appsList
       responses:
         "200":
           description: 应用列表
+        "503":
+          description: 应用托管未启用
+
+  /api/apps/_install:
+    post:
+      tags: [Apps]
+      summary: 上传一个 zip 安装应用
+      description: >
+        multipart，字段 `file`，内容是含 `manifest.json` 的 zip，上限 50MB
+        （解开后上限 200MB / 5000 个文件）。包内顶层目录会被自动抹平，用户不必
+        先解压再挑目录。同名应用**先停进程再覆盖**，等于升级；覆盖失败会把旧版本
+        放回去。条目的越界路径（`../`、绝对路径、盘符）一律拒绝。
+      operationId: appsInstall
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              properties:
+                file:
+                  type: string
+                  format: binary
+      responses:
+        "200":
+          description: 已安装（`replaced` 表示覆盖了旧的同名应用）
+        "400":
+          $ref: "#/components/responses/Error"
+        "413":
+          description: 压缩包超过上限
         "503":
           description: 应用托管未启用
 

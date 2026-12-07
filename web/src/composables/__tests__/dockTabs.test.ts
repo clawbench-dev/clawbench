@@ -65,9 +65,11 @@ describe('dockTabs ordering', () => {
 
 describe('mergeDockOrder', () => {
   it('reproduces a complete stored order', () => {
+    // `appcenter` is deliberately absent: it has no left-column tab any more
+    // (`dockTab: false`), so it is not part of the order's vocabulary.
     const stored: DockTabId[] = [
       'settings', 'browse', 'view', 'history', 'forge', 'tasks', 'terminal',
-      'stats', 'mail', 'kb', 'live', 'share', 'proxy', 'notifications', 'appcenter',
+      'stats', 'mail', 'kb', 'live', 'share', 'proxy', 'notifications',
     ]
     expect(mergeDockOrder(stored)).toEqual(stored)
   })
@@ -81,8 +83,8 @@ describe('mergeDockOrder', () => {
     ]
     const merged = mergeDockOrder(legacy)
     expect(merged.slice(0, 3)).toEqual(['browse', 'view', 'history'])
-    expect(merged.at(-3)).toBe('notifications')
-    expect(merged.at(-2)).toBe('appcenter')
+    expect(merged.at(-3)).toBe('proxy')
+    expect(merged.at(-2)).toBe('notifications')
     expect(merged.at(-1)).toBe('settings')
     // The nine movable ids keep their slots but take the stored sequence.
     expect(merged.slice(3, 12)).toEqual(legacy)

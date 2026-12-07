@@ -1,5 +1,5 @@
 import { computed, ref } from 'vue'
-import { apiDelete, apiGet, apiPost } from '@/utils/api'
+import { apiDelete, apiGet, apiPost, apiPostForm } from '@/utils/api'
 import { appLog } from '@/utils/appLog'
 import { invalidateCardSpecs } from '@/utils/cardSpecs'
 
@@ -70,6 +70,14 @@ const broken = ref<BrokenHostApp[]>([])
 const loaded = ref(false)
 const loading = ref(false)
 const lastError = ref<string | null>(null)
+/**
+ * 应用目录本身（服务器上的路径）。
+ *
+ * 设置页要把这个路径显示给用户：手动把目录放进去是最后一条安装路径，也是最
+ * 不需要信任任何上传逻辑的那条。它不在前端算——数据目录可以自定，只有服务端
+ * 知道它现在在哪。
+ */
+const appsDir = ref('')
 
 /**
  * 哪些应用不在左栏显示。
@@ -128,8 +136,9 @@ export function loadHostApps(): Promise<void> {
   inFlight = (async () => {
     loading.value = true
     try {
-      const data = await apiGet<{ apps?: HostApp[] }>('/api/apps')
+      const data = await apiGet<{ apps?: HostApp[]; appsDir?: string }>('/api/apps')
       const all = data.apps ?? []
+      appsDir.value = data.appsDir ?? ''
       // 好坏分开是给界面用的，但来源只有一个数组——分开存是为了渲染时不必每次
       // 再过滤一遍，不是为了给它们两个来源。
       apps.value = all.filter((a) => !a.broken)
@@ -243,6 +252,7 @@ export function useHostApps() {
     loaded: computed(() => loaded.value),
     loading: computed(() => loading.value),
     lastError: computed(() => lastError.value),
+    appsDir: computed(() => appsDir.value),
     hidden: computed(() => hiddenAppIds.value),
     isHidden: isHostAppHidden,
     setHidden: setHostAppHidden,
@@ -279,6 +289,47 @@ export async function deleteHostApp(id: string): Promise<{ ok: boolean; error: s
     appLog.w(TAG, `DELETE /api/apps/${id} failed: ${message}`)
     return { ok: false, error: message }
   }
+}
+
+/**
+ * 安装的结果。
+ *
+ * 失败原因随结果返回而不是只写进模块级 `lastError`：调用方是 `await` 之后立刻
+ * 拼提示的，模块级状态可能已经被另一次操作覆盖（与起停同一套理由）。
+ */
+export interface HostAppInstallResult {
+  ok: boolean
+  error: string | null
+  /** 成功时才有：应用 id 与显示名。 */
+  id?: string
+  name?: string
+  /** 成功时为 true 表示覆盖了同名应用（等于升级）。 */
+  replaced?: boolean
+}
+
+/**
+ * 上传一个 zip 安装应用。
+ *
+ * 服务端会把包里的顶层目录抹平（打包工具都会多套一层），所以用户直接把下载
+ * 下来的压缩包传上来就行，不用先解压再挑目录。
+ */
+export async function installHostAppFromArchive(file: File): Promise<HostAppInstallResult> {
+  const form = new FormData()
+  form.append('file', file)
+  try {
+    const res = await apiPostForm<{ id: string; name: string; replaced?: boolean }>('/api/apps/_install', form)
+    await loadHostApps()
+    return { ok: true, error: null, id: res.id, name: res.name, replaced: !!res.replaced }
+  } catch (err) {
+    return { ok: false, error: installErrorText(err) }
+  }
+}
+
+/** 把安装失败变成一个能显示的原因。 */
+function installErrorText(err: unknown): string {
+  const message = err instanceof Error ? err.message : String(err)
+  appLog.w(TAG, `install failed: ${message}`)
+  return message
 }
 
 /** 应用当前状态的短标签，给左栏和列表共用。坏应用优先报坏。 */

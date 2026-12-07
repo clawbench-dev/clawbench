@@ -3623,7 +3623,7 @@ export default {
     starting: 'Starting…',
     broken: 'installed incorrectly',
     manageEmpty: 'No apps installed yet',
-    manageEmptyHint: 'Installing does not require changing the program: put the app directory (with a manifest.json inside) into the apps folder of the data directory, then press Refresh above.',
+    manageEmptyHint: 'Installing does not require changing the program: upload an archive under “Install an app” below, or put the app directory into the apps folder.',
     refresh: 'Refresh',
     remove: 'Remove',
     removeConfirm: 'Remove the app "{name}"? Its directory is deleted too, including any files it wrote.',
@@ -3639,15 +3639,24 @@ export default {
     stateFailed: 'failed to start',
   },
   appCenter: {
-    desc: 'Every installed app lives here: start, stop, show or hide it in the left column, remove it.',
+    installedTitle: 'Installed apps',
     hiddenTag: 'Hidden from the dock',
-    showInDock: 'Show in dock',
-    hideInDock: 'Hide from dock',
-    settings: {
-      dockSection: 'Left column',
-      dockDesc: 'Unchecking only removes the entry; the app stays installed and can be shown again here. This preference applies to this device only.',
-      installSection: 'Installing',
-      installNote: 'Apps are data, not features compiled into the program; installing or removing one needs no upgrade.',
+    install: {
+      title: 'Install an app',
+      uploadTitle: 'Upload an archive',
+      uploadHint: 'Pick a .zip holding a manifest.json and its page files. A single top-level folder inside the archive is flattened for you, so there is no need to unpack it first.',
+      chooseFile: 'Choose file',
+      uploading: 'Installing…',
+      uploadLimit: 'Up to 50 MB per archive; an app with the same id is overwritten (that is an upgrade)',
+      manualTitle: 'Put the directory there yourself',
+      manualHint: 'Drop the whole app directory into the folder below, then press Refresh above. No restart needed.',
+      manualUnknown: '(app directory not loaded yet — press Refresh above)',
+      copy: 'Copy',
+      copied: 'Copied',
+      installed: 'Installed "{name}"',
+      installedReplaced: 'Updated "{name}"',
+      failed: 'Could not install: {error}',
+      hiddenNote: 'Hidden from the left column; show it again in Features.',
     },
   },
   settings: {
@@ -3720,6 +3729,15 @@ export default {
       dragHandle: 'Drag to reorder',
       openSettings: 'Feature settings',
       surfaceBackend: 'Background only',
+      // No tab AND no master switch (the app center): the row is just a way in
+      // to its settings page.
+      surfaceSettingsOnly: 'Settings page only',
+      // Rows for installed apps (runtime data) live on this page too. The chip
+      // marks "not compiled into the program", which is what a user needs to
+      // tell apart at a glance.
+      surfaceApp: 'App',
+      appDesc: 'Off only hides the entry; the app stays installed',
+      openAppCenter: 'Open App center',
       saveFailed: 'Could not save. The previous setting was restored.',
       saving: 'Saving…',
       unknownTab: 'Missing plugin definition: {id}',

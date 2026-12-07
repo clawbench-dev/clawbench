@@ -67,15 +67,20 @@
                 <component :is="iconFor(plugin.id)" :size="16" class="plugin-row__icon" />
                 <span class="plugin-row__name">{{ t(dockTabTitleKey(plugin.id) ?? plugin.titleKey) }}</span>
                 <span class="plugin-chip">{{ t(`settings.dockPlugins.groups.${plugin.group}`) }}</span>
-                <!-- Only backend-only features are labelled. A tab has its own
-                     visible entry in the left column, so marking it "has a tab"
-                     would repeat what the user already sees; what needs saying
-                     is the row that has a switch here but NO tab (WebDAV). -->
+                <!-- Only features without a left-column tab are labelled. A tab
+                     has its own visible entry in the left column, so marking it
+                     "has a tab" would repeat what the user already sees; what
+                     needs saying is the row that has a switch here but NO tab.
+
+                     Two different labels, because the rows differ: WebDAV is
+                     background-only with a master switch; the app center has no
+                     tab AND no switch (there is nothing to turn off), so its row
+                     is only a way in to its settings page. -->
                 <span
                   v-if="plugin.dockTab === false"
                   class="plugin-chip plugin-chip--backend-chip"
                   data-dock-surface="backend"
-                >{{ t('settings.dockPlugins.surfaceBackend') }}</span>
+                >{{ t(hasSwitch(plugin) ? 'settings.dockPlugins.surfaceBackend' : 'settings.dockPlugins.surfaceSettingsOnly') }}</span>
               </div>
               <div class="plugin-row__desc">{{ t(plugin.descriptionKey) }}</div>
               <div v-if="blockedReason(plugin)" class="plugin-row__reason">
@@ -96,6 +101,7 @@
               <SettingsIcon :size="16" />
             </button>
             <label
+              v-if="hasSwitch(plugin)"
               class="settings-item__switch plugin-switch"
               :class="{ 'plugin-switch--locked': !plugin.closable || !!blockedReason(plugin) }"
               :title="switchLabel(plugin)"
@@ -112,6 +118,73 @@
           </div>
         </div>
       </VueDraggable>
+
+      <!-- Installed apps: ROWS APPENDED AT RUNTIME, not part of the plugin
+           registry. They belong on this page because "should it show in the
+           left column" is the same question the switches above answer, and one
+           switch per entry must have one home. They get a spacer instead of a
+           drag handle: `order` is the left column's vocabulary of tabs and an
+           app has no slot in it.
+
+           Hidden while a settings search narrows the page: the search index is
+           built from the compile-time registry, so an app row has no hit that
+           could select it. -->
+      <div v-if="!searchActive && appRows.length" class="plugin-apps" data-plugin-apps>
+        <div
+          v-for="app in appRows"
+          :key="app.id"
+          class="plugin-row"
+          :class="{ 'is-hidden': isAppHidden(app.id) }"
+          :data-dock-plugin="`app:${app.id}`"
+          :data-settings-key="`app:${app.id}`"
+        >
+          <span class="plugin-drag-handle plugin-drag-handle--placeholder" aria-hidden="true"></span>
+
+          <div class="plugin-row__main">
+            <div class="plugin-row__text">
+              <div class="plugin-row__title-line">
+                <img
+                  v-if="app.icon"
+                  class="plugin-row__app-icon"
+                  :src="app.icon"
+                  alt=""
+                  aria-hidden="true"
+                />
+                <Boxes v-else :size="16" class="plugin-row__icon" />
+                <span class="plugin-row__name">{{ app.name }}</span>
+                <span class="plugin-chip plugin-chip--app-chip" data-dock-surface="app">
+                  {{ t('settings.dockPlugins.surfaceApp') }}
+                </span>
+              </div>
+              <div class="plugin-row__desc">{{ appDesc(app) }}</div>
+            </div>
+          </div>
+
+          <div class="plugin-row__actions">
+            <button
+              type="button"
+              class="plugin-gear"
+              :title="t('settings.dockPlugins.openAppCenter')"
+              :aria-label="t('settings.dockPlugins.openAppCenter')"
+              @click="openSettings('appcenter')"
+            >
+              <SettingsIcon :size="16" />
+            </button>
+            <label
+              class="settings-item__switch plugin-switch"
+              :title="t('settings.dockPlugins.switchVisible')"
+            >
+              <input
+                type="checkbox"
+                class="settings-item__switch-input"
+                :checked="!isAppHidden(app.id)"
+                @change="toggleApp(app.id)"
+              />
+              <span class="settings-item__switch-track"></span>
+            </label>
+          </div>
+        </div>
+      </div>
       <!-- Orphan ids: still in the stored order (`order`), but this build has no
            plugin definition for them (a removed/renamed plugin, or a hand-edited
            value). They render no row in the list above, so without this block
@@ -134,9 +207,10 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch, type Component } from 'vue'
+import { computed, onMounted, ref, watch, type Component } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
+  Boxes,
   Briefcase,
   CodeXml,
   Feather,
@@ -159,6 +233,7 @@ import {
 import { useSettingsConfig } from '@/composables/useSettingsConfig'
 import { isFeatureEnabled } from '@/composables/useFeatureFlags'
 import { useTerminalStatus } from '@/composables/useTerminalStatus'
+import { loadHostApps, useHostApps, type HostApp } from '@/composables/useHostApps'
 import { useDialog } from '@/composables/useDialog'
 import { useToast } from '@/composables/useToast'
 import { appLog } from '@/utils/appLog'
@@ -209,6 +284,33 @@ const { setServerValue, patchConfig } = useSettingsConfig()
 // the dock deliberately keeps the tab so its panel can explain why. The switch
 // must not claim the feature works there, though.
 const { platformSupported } = useTerminalStatus()
+const { apps: hostApps, isHidden: isAppHidden, setHidden: setAppHidden } = useHostApps()
+
+/**
+ * Installed apps, in the list order the server gave (broken ones excluded: a
+ * broken app has nothing to show in the left column anyway).
+ *
+ * Runtime data, deliberately kept OUT of `orderedPlugins`: that list speaks the
+ * compile-time registry's vocabulary (`order`, drag, presets) and an app has no
+ * slot in any of it.
+ */
+const appRows = computed<HostApp[]>(() => hostApps.value)
+
+function appDesc(app: HostApp): string {
+  const kind = app.kind === 'hosted' ? t('hostApps.kindHosted') : t('hostApps.kindFrontend')
+  return `${kind} · ${t('settings.dockPlugins.appDesc')}`
+}
+
+/** 一个应用的显示开关：只改这台设备上的左栏可见性，不卸载、不删文件。 */
+function toggleApp(id: string): void {
+  setAppHidden(id, !isAppHidden(id))
+}
+
+onMounted(() => {
+  // 应用清单是运行期数据；打开这一页时先拉一次，否则从没进过应用中心的人
+  // 在这里看不到任何装进来的应用。
+  void loadHostApps()
+})
 const {
   preset,
   order,
@@ -305,6 +407,21 @@ function featureOn(plugin: DockTabDescriptor): boolean {
 /** The one switch per row: the server feature AND the local visibility. */
 function isEnabled(plugin: DockTabDescriptor): boolean {
   return featureOn(plugin) && !isHidden(plugin.id)
+}
+
+/**
+ * Whether this row gets a switch at all.
+ *
+ * A backend-only feature with NO server switch (app center) has nothing for a
+ * switch to write: `setDockTabVisible` refuses ids that are not tabs and there is
+ * no feature key, so the switch would be a control that does nothing when
+ * clicked. Not drawing it says the same thing honestly.
+ *
+ * Permanent tabs keep their inert, greyed switch on purpose — the row shape stays
+ * uniform and the tooltip explains why it cannot be turned off.
+ */
+function hasSwitch(plugin: DockTabDescriptor): boolean {
+  return !(plugin.dockTab === false && !plugin.feature)
 }
 
 /**
@@ -778,6 +895,30 @@ async function onPreset(next: Exclude<DockPreset, 'custom'>): Promise<void> {
 
 .plugin-switch--locked .settings-item__switch-input:checked + .settings-item__switch-track {
   background: var(--bg-tertiary);
+}
+
+/* 应用行：运行期追加，不是插件清单的一部分，所以单独一层容器——它们不进
+   VueDraggable（`order` 里没有它们的槽位）。 */
+.plugin-apps {
+  display: flex;
+  flex-direction: column;
+}
+
+/* 应用自带图标（data URL），尺寸与其它行的 lucide 图标对齐。 */
+.plugin-row__app-icon {
+  flex-shrink: 0;
+  width: var(--icon-size-md);
+  height: var(--icon-size-md);
+  object-fit: contain;
+  border-radius: var(--radius-xs);
+}
+
+/* 应用标记。与"仅后台"同一套描边样式（都是说明，不是问题），但用强调色区分：
+   这一行的来源是数据，不是编译进去的功能。 */
+.plugin-chip--app-chip {
+  border: 1px solid color-mix(in srgb, var(--accent-color) 35%, transparent);
+  color: var(--accent-color);
+  background: transparent;
 }
 
 /* Orphan ids (in the stored order, no plugin in this build). Deliberately NOT

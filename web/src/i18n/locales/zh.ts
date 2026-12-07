@@ -3614,7 +3614,7 @@ export default {
     starting: '正在启动…',
     broken: '装得不对',
     manageEmpty: '还没有安装任何应用',
-    manageEmptyHint: '装应用不用改程序：把应用目录（里面要有 manifest.json）放进数据目录的 apps 文件夹，再点上面的“刷新”。',
+    manageEmptyHint: '装应用不用改程序：在下面的「安装应用」里上传压缩包，或者把应用目录放进应用目录。',
     refresh: '刷新',
     remove: '删除',
     removeConfirm: '删除应用“{name}”？它的目录会一起被删掉，包括它自己写过的文件。',
@@ -3630,15 +3630,24 @@ export default {
     stateFailed: '启动失败',
   },
   appCenter: {
-    desc: '装进来的应用都在这里：启动、停止、在左栏显示或收起、删除。',
+    installedTitle: '已安装的应用',
     hiddenTag: '已从左栏收起',
-    showInDock: '在左栏显示',
-    hideInDock: '从左栏收起',
-    settings: {
-      dockSection: '左栏显示',
-      dockDesc: '取消勾选只是把入口收起来，应用本身仍然装着，随时能在这里重新打开。这个偏好只影响这台设备。',
-      installSection: '怎么安装',
-      installNote: '应用是数据，不是编译进程序的功能；装和删都不需要升级程序。',
+    install: {
+      title: '安装应用',
+      uploadTitle: '上传压缩包',
+      uploadHint: '选一个 .zip，里面要有一个 manifest.json 和它的页面文件。包里的顶层目录会被自动抹平，不用先解压。',
+      chooseFile: '选择文件',
+      uploading: '正在安装…',
+      uploadLimit: '单个包最大 50MB；同名的应用会被覆盖（等于升级）',
+      manualTitle: '手动放目录',
+      manualHint: '把整个应用目录放进下面这个文件夹，再点上面的刷新。不用重启程序。',
+      manualUnknown: '（还没取到应用目录，点上面的刷新）',
+      copy: '复制',
+      copied: '已复制',
+      installed: '已安装「{name}」',
+      installedReplaced: '已更新「{name}」',
+      failed: '安装失败：{error}',
+      hiddenNote: '已从左栏收起，在「功能编排」里可以重新显示。',
     },
   },
   settings: {
@@ -3717,6 +3726,15 @@ export default {
       // 后台能力（WebDAV 共享），开关在这儿、页签没有，不标出来会被当成
       // "页签丢了"。
       surfaceBackend: '仅后台',
+      // 没有页签、也没有总开关的功能（应用中心）：这一行只是进它设置页的入口。
+      surfaceSettingsOnly: '仅设置页',
+      // 装进来的应用（运行期数据）在这一页也有一行。标的不是"没有页签"，而是
+      // 「这不是编译进去的功能」——用户需要一眼分清哪些是程序自带的、哪些是
+      // 自己装的。
+      surfaceApp: '应用',
+      // 应用行的说明。开关只影响这台设备的左栏，删应用在应用中心。
+      appDesc: '关掉只是从左栏收起，不会卸载',
+      openAppCenter: '打开应用中心',
       saveFailed: '保存失败，已恢复原来的设置。',
       saving: '保存中…',
       unknownTab: '缺少插件定义：{id}',

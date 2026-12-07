@@ -359,16 +359,22 @@ describe('SettingsIndex — features switched off in 功能编排', () => {
   })
 
   it('removes the row of a feature the user hid in 功能编排', () => {
-    // These four have no server switch at all — hiding the dock entry is the
+    // These three have no server switch at all — hiding the dock entry is the
     // only way to turn them off, and the settings home page must follow it or
     // it becomes the back door to an entry the user closed.
-    const hidden = ['notifications', 'stats', 'appcenter', 'live'] as const
+    //
+    // 应用中心 is deliberately NOT in this list: it has no left-column tab any
+    // more, so there is nothing to hide (its row in 功能编排 has no switch).
+    // Its settings page is the ONLY way to install or remove an app, which is
+    // exactly why it must stay listed.
+    const hidden = ['notifications', 'stats', 'live'] as const
     for (const id of hidden) setDockTabVisible(id, false)
     const wrapper = mountIndex()
 
     for (const id of hidden) {
       expect(wrapper.find(`[data-category="${id}"]`).exists(), id).toBe(false)
     }
+    expect(wrapper.find('[data-category="appcenter"]').exists()).toBe(true)
     // The rest of the page is untouched, manager included.
     for (const id of ['dockPlugins', 'mail', 'kb', 'terminal']) {
       expect(wrapper.find(`[data-category="${id}"]`).exists(), id).toBe(true)

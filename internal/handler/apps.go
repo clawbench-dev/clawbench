@@ -129,7 +129,13 @@ func ServeAppsList(w http.ResponseWriter, r *http.Request) {
 		})
 	}
 
-	writeJSON(w, http.StatusOK, map[string]any{"apps": entries})
+	writeJSON(w, http.StatusOK, map[string]any{
+		"apps": entries,
+		// appsDir 是应用目录本身。设置里"怎么安装"那一段要把这个路径显示给用户
+		// （手动放目录是最后一条路，也是最不需要信任任何上传逻辑的那条）。列表
+		// 本来就只有登录用户拿得到，而字体设置已经在返回服务器目录了。
+		"appsDir": appHost.Registry.Root(),
+	})
 }
 
 // ServeAppStart 启动一个应用（幂等）。
