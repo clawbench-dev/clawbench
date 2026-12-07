@@ -146,6 +146,7 @@ func setupTestEnv(t *testing.T) (*testEnv, func()) {
 			files TEXT,
 			source       TEXT NOT NULL DEFAULT '',
 			execution_id INTEGER NOT NULL DEFAULT 0,
+			sort_order INTEGER NOT NULL DEFAULT 0,
 			created_at DATETIME DEFAULT CURRENT_TIMESTAMP
 		);
 		CREATE INDEX IF NOT EXISTS idx_queued_session ON queued_messages(session_id, id);

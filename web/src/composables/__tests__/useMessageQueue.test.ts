@@ -10,6 +10,7 @@ import {
   markSendCommitted,
   addQueued,
   updateQueuedText,
+  setQueueOrder,
   removeQueued,
   removeQueuedMany,
   clearQueue,
@@ -510,5 +511,63 @@ describe('updateQueuedText', () => {
 
   it('is exported from useMessageQueue()', () => {
     expect(typeof useMessageQueue().updateQueuedText).toBe('function')
+  })
+})
+
+describe('setQueueOrder', () => {
+  it('reorders the queue to the given ids', () => {
+    addQueued('s1', { queueId: 'q1', text: 'first' })
+    addQueued('s1', { queueId: 'q2', text: 'second' })
+    addQueued('s1', { queueId: 'q3', text: 'third' })
+
+    setQueueOrder('s1', ['q3', 'q1', 'q2'])
+
+    expect(getQueue('s1').map((m) => m.queueId)).toEqual(['q3', 'q1', 'q2'])
+    expect(getQueue('s1').map((m) => m.text)).toEqual(['third', 'first', 'second'])
+  })
+
+  it('ignores unknown ids and keeps entries the order omits at the end', () => {
+    addQueued('s1', { queueId: 'q1', text: 'first' })
+    addQueued('s1', { queueId: 'q2', text: 'second' })
+    addQueued('s1', { queueId: 'q3', text: 'third' })
+
+    // A reorder frame that raced an enqueue/drain must never DROP a message
+    // from the panel — the dropped id simply keeps its current place at the end.
+    setQueueOrder('s1', ['q3', 'q-unknown'])
+
+    expect(getQueue('s1').map((m) => m.queueId)).toEqual(['q3', 'q1', 'q2'])
+  })
+
+  it('publishes a new array so the panel re-renders', async () => {
+    addQueued('s1', { queueId: 'q1', text: 'first' })
+    addQueued('s1', { queueId: 'q2', text: 'second' })
+    setActiveQueueSession('s1')
+    let renders = 0
+    const stop = watchEffect(() => {
+      void queuedMessages.value.map((m) => m.queueId).join(',')
+      renders += 1
+    })
+    await nextTick()
+    const before = renders
+
+    setQueueOrder('s1', ['q2', 'q1'])
+    await nextTick()
+
+    expect(renders).toBeGreaterThan(before)
+    stop()
+  })
+
+  it('is a no-op for an unknown session or an empty order', () => {
+    addQueued('s1', { queueId: 'q1', text: 'first' })
+
+    setQueueOrder('s1', [])
+    setQueueOrder('other', ['q1'])
+
+    expect(getQueue('s1').map((m) => m.queueId)).toEqual(['q1'])
+    expect(getQueue('other')).toHaveLength(0)
+  })
+
+  it('is exported from useMessageQueue()', () => {
+    expect(typeof useMessageQueue().setQueueOrder).toBe('function')
   })
 })

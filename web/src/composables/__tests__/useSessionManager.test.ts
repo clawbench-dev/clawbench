@@ -1359,4 +1359,88 @@ describe('useSessionManager', () => {
             fetchSpy.mockRestore()
         })
     })
+    describe('reorderQueuedMessages', () => {
+        function jsonResponse(status: number, body: unknown) {
+            return {
+                ok: status >= 200 && status < 300,
+                status,
+                json: async () => body,
+            } as unknown as Response
+        }
+
+        it('applies the new order locally and posts the whole list', async () => {
+            addQueued('session-1', { queueId: 'q1', text: 'first' })
+            addQueued('session-1', { queueId: 'q2', text: 'second' })
+            addQueued('session-1', { queueId: 'q3', text: 'third' })
+            const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+                jsonResponse(200, { reordered: true, queueIds: ['q3', 'q1', 'q2'] }),
+            )
+            const mgr = useSessionManager(createMockOptions())
+
+            const ok = await mgr.reorderQueuedMessages('session-1', ['q3', 'q1', 'q2'])
+
+            expect(ok).toBe(true)
+            expect(getQueue('session-1').map((m) => m.queueId)).toEqual(['q3', 'q1', 'q2'])
+            // The request carries the FULL order, not a moved id: the server
+            // rejects anything that is not a permutation of the current queue.
+            expect(fetchSpy).toHaveBeenCalledWith(
+                expect.stringContaining('/api/ai/queue/reorder?session_id=session-1'),
+                expect.objectContaining({
+                    method: 'POST',
+                    body: JSON.stringify({ queueIds: ['q3', 'q1', 'q2'] }),
+                }),
+            )
+            fetchSpy.mockRestore()
+        })
+
+        it('rolls back to the previous order when the server says it is stale', async () => {
+            addQueued('session-1', { queueId: 'q1', text: 'first' })
+            addQueued('session-1', { queueId: 'q2', text: 'second' })
+            const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+                jsonResponse(409, { reordered: false, reason: 'stale' }),
+            )
+            const mgr = useSessionManager(createMockOptions())
+
+            const ok = await mgr.reorderQueuedMessages('session-1', ['q2', 'q1'])
+
+            expect(ok).toBe(false)
+            // A refused reorder must not leave the card showing an order the
+            // server never accepted.
+            expect(getQueue('session-1').map((m) => m.queueId)).toEqual(['q1', 'q2'])
+            expect(mockToastShow).toHaveBeenCalledWith(
+                'chat.pending.reorderStale',
+                expect.objectContaining({ type: 'info' }),
+            )
+            fetchSpy.mockRestore()
+        })
+
+        it('rolls back and reports an error on transport failure', async () => {
+            addQueued('session-1', { queueId: 'q1', text: 'first' })
+            addQueued('session-1', { queueId: 'q2', text: 'second' })
+            const fetchSpy = vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('offline'))
+            const mgr = useSessionManager(createMockOptions())
+
+            const ok = await mgr.reorderQueuedMessages('session-1', ['q2', 'q1'])
+
+            expect(ok).toBe(false)
+            expect(getQueue('session-1').map((m) => m.queueId)).toEqual(['q1', 'q2'])
+            expect(mockToastShow).toHaveBeenCalledWith(
+                'chat.pending.reorderFailed',
+                expect.objectContaining({ type: 'error' }),
+            )
+            fetchSpy.mockRestore()
+        })
+
+        it('is a no-op (no request) for fewer than two entries', async () => {
+            addQueued('session-1', { queueId: 'q1', text: 'only' })
+            const fetchSpy = vi.spyOn(globalThis, 'fetch')
+            const mgr = useSessionManager(createMockOptions())
+
+            const ok = await mgr.reorderQueuedMessages('session-1', ['q1'])
+
+            expect(ok).toBe(false)
+            expect(fetchSpy).not.toHaveBeenCalled()
+            fetchSpy.mockRestore()
+        })
+    })
 })

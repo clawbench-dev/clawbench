@@ -758,6 +758,12 @@ func InitDB(runFromServer ...bool) error { //nolint:gocognit,gocyclo // multi-ta
 			files        TEXT,
 			source       TEXT NOT NULL DEFAULT '',
 			execution_id INTEGER NOT NULL DEFAULT 0,
+			-- Manual send order within the session. 0 means "never explicitly
+			-- ordered" (the upgrade migration backfills it to id, preserving the
+			-- historical oldest-first behaviour). Enqueue writes MAX+1; a drag
+			-- rewrites 1..N. ORDER BY sort_order, id is what makes a reordered
+			-- queue drain in the order the user sees.
+			sort_order   INTEGER NOT NULL DEFAULT 0,
 			created_at   DATETIME DEFAULT CURRENT_TIMESTAMP
 		);
 		CREATE INDEX IF NOT EXISTS idx_queued_session ON queued_messages(session_id, id);
@@ -1100,6 +1106,28 @@ func InitDB(runFromServer ...bool) error { //nolint:gocognit,gocyclo // multi-ta
 		}
 		if _, err := store.WriteExec(m.stmt); err != nil {
 			return fmt.Errorf("failed to add %s.%s column: %w", m.table, m.col, err)
+		}
+	}
+	// Migrate: queued_messages gained a manual sort order (the queue panel's
+	// drag-to-reorder). The DDL above only helps a fresh database; an upgraded
+	// one needs the column added, and every existing row backfilled to its id so
+	// the queue keeps draining oldest-first until someone reorders it.
+	//
+	// Probed rather than recorded in schema_migrations (the repo's rule for
+	// shape-only migrations: a column probe is self-healing). The backfill is
+	// idempotent — a reordered queue has no 0 rows, so it updates nothing.
+	{
+		var hasSortOrder int
+		_ = store.ReadDB().QueryRow(
+			"SELECT COUNT(*) FROM pragma_table_info('queued_messages') WHERE name = 'sort_order'",
+		).Scan(&hasSortOrder)
+		if hasSortOrder == 0 {
+			if _, err := store.WriteExec("ALTER TABLE queued_messages ADD COLUMN sort_order INTEGER NOT NULL DEFAULT 0"); err != nil {
+				return fmt.Errorf("failed to add queued_messages.sort_order: %w", err)
+			}
+		}
+		if _, err := store.WriteExec("UPDATE queued_messages SET sort_order = id WHERE sort_order = 0"); err != nil {
+			return fmt.Errorf("failed to backfill queued_messages.sort_order: %w", err)
 		}
 	}
 	// AI 听记 transcripts and generated minutes for live shares. Defined in
@@ -3503,6 +3531,13 @@ func migrateQueuedMessagesToOwnTable() error {
 		                              THEN 'q-migrated-' || h.id ELSE h.queue_id END
 		  )`); err != nil {
 		return fmt.Errorf("copy queued rows into queued_messages: %w", err)
+	}
+	// The copied rows carry no manual order (the column is new), and a 0 would
+	// sort them AHEAD of any row that was ever reordered. Backfill from id —
+	// the same idempotent rule the column migration uses — so these historic
+	// messages keep their original relative order.
+	if _, err := tx.Exec("UPDATE queued_messages SET sort_order = id WHERE sort_order = 0"); err != nil {
+		return fmt.Errorf("backfill queued_messages.sort_order: %w", err)
 	}
 
 	// Delete the moved rows from chat_history. They are not conversation

@@ -5117,3 +5117,62 @@ func TestSchema_ProviderBackendBackfill(t *testing.T) {
 	assert.Equal(t, "cursor", byName["Cursor key"].Backend, "the bound agent names the owner")
 	assert.Empty(t, byName["Orphan"].Backend, "an unbound row stays unassigned")
 }
+
+// TestSchema_QueuedMessageSortOrderMigration covers the upgrade path for the
+// manual queue order: a database written before the column existed must gain
+// sort_order AND have every row backfilled to its id, so the queue keeps
+// draining oldest-first instead of collapsing to one tie broken arbitrarily.
+func TestSchema_QueuedMessageSortOrderMigration(t *testing.T) {
+	tmpDir := t.TempDir()
+	origBinDir := model.BinDir
+	origDataDir := model.DataDir
+	model.BinDir = tmpDir
+	model.DataDir = filepath.Join(tmpDir, ".clawbench")
+	defer func() { model.BinDir = origBinDir; model.DataDir = origDataDir }()
+
+	restoreDB := store.SnapshotDBForTest()
+	defer restoreDB()
+
+	// Phase 1: current schema, then drop the column to simulate an old install.
+	require.NoError(t, InitDB())
+	store.Close()
+
+	raw, err := sql.Open("sqlite", filepath.Join(model.DataDir, "ClawBench.db"))
+	require.NoError(t, err)
+	for i, text := range []string{"first", "second", "third"} {
+		_, err = raw.Exec(
+			"INSERT INTO queued_messages (session_id, project_id, backend, queue_id, content) VALUES ('s1', 1, 'claude', ?, ?)",
+			fmt.Sprintf("q-%d", i+1), text,
+		)
+		require.NoError(t, err)
+	}
+	_, err = raw.Exec("ALTER TABLE queued_messages DROP COLUMN sort_order")
+	require.NoError(t, err)
+	raw.Close()
+
+	// Phase 2: InitDB re-adds the column and backfills it from id.
+	require.NoError(t, InitDB())
+	defer store.Close()
+
+	assert.Contains(t, getTableColumns(t, store.UnsafeDBForTest(), "queued_messages"), "sort_order")
+
+	msgs, err := GetQueuedMessages("s1")
+	require.NoError(t, err)
+	require.Len(t, msgs, 3)
+	assert.Equal(t, []string{"first", "second", "third"}, []string{msgs[0].Text, msgs[1].Text, msgs[2].Text},
+		"migrated rows must keep their oldest-first order")
+	var mismatched int
+	require.NoError(t, store.UnsafeDBForTest().QueryRow(
+		"SELECT COUNT(*) FROM queued_messages WHERE sort_order <> id",
+	).Scan(&mismatched))
+	assert.Zero(t, mismatched, "every migrated row must be backfilled to its id")
+
+	// Idempotent: a second InitDB must not renumber a reordered queue.
+	require.NoError(t, ReorderQueuedMessages("s1", []string{"q-3", "q-1", "q-2"}))
+	require.NoError(t, InitDB())
+	msgs, err = GetQueuedMessages("s1")
+	require.NoError(t, err)
+	require.Len(t, msgs, 3)
+	assert.Equal(t, []string{"third", "first", "second"}, []string{msgs[0].Text, msgs[1].Text, msgs[2].Text},
+		"a restart must not undo the user's order")
+}

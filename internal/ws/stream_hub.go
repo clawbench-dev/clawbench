@@ -410,6 +410,8 @@ func StreamEventToPayload(event ai.StreamEvent) any { //nolint:gocyclo // one br
 		return queueCancelPayload(event)
 	case "queue_added":
 		return queueAddedPayload(event)
+	case "queue_reordered":
+		return queueReorderedPayload(event)
 	case "team_update":
 		return event.Team
 	case "retry_notice":
@@ -685,6 +687,19 @@ func queueAddedPayload(event ai.StreamEvent) any {
 		payload["senderClientId"] = event.QueueAdded.SenderClientID
 	}
 	return payload
+}
+
+// queueReorderedPayload carries the queue's full new order. It is deliberately
+// the whole list rather than a moved id: every device replaces its local order,
+// so clients cannot drift apart when one of them missed the drag.
+func queueReorderedPayload(event ai.StreamEvent) any {
+	if event.QueueReordered == nil {
+		return nil
+	}
+	return map[string]any{
+		"sessionId": event.QueueReordered.SessionID,
+		"queueIds":  event.QueueReordered.QueueIDs,
+	}
 }
 
 func errorPayload(event ai.StreamEvent) any {

@@ -27,6 +27,7 @@ ShareSessionInvalidSelection: 部分选中的消息无法分享（可能仍在�
 QueueIdRequired: queueId 为必填项
 QueueInjectStranded: 插入失败且消息无法回到队列，请重新发送该消息
 QueueMergeFailed: 合并排队消息失败
+QueueReorderFailed: 调整排队顺序失败，请重试
 QueueUpdateFailed: 修改排队消息失败
 QueueAlreadyDrained: 这条消息已经发出，无法再修改
 EnqueueFailed: 发送失败，请重试

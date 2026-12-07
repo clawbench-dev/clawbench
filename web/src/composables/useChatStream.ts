@@ -15,7 +15,7 @@ import type { FileEntry } from '@/utils/fileAttachmentUtils'
 import type { ChatStreamEventData } from '@/utils/chatStreamUtils.ts'
 import { ToolUseWatchdog } from '@/utils/toolUseWatchdog'
 import { markCancelRequested, reportCancelRoundTrip } from '@/utils/cancelRoundTrip'
-import { addQueued, removeQueued, removeQueuedMany, getQueue } from '@/composables/useMessageQueue.ts'
+import { addQueued, removeQueued, removeQueuedMany, getQueue, setQueueOrder } from '@/composables/useMessageQueue.ts'
 import { clearThinkingCache } from '@/composables/useThinkingContent.ts'
 import { showRetryNotice, clearRetryNotice } from '@/composables/useRetryNotice'
 
@@ -1450,6 +1450,20 @@ export function useChatStream(options: UseChatStreamOptions) {
         if (injectSessionId !== currentSessionId.value) break
         if (injectData.queueId) {
           removeQueued(injectSessionId, injectData.queueId)
+          onRenderNeeded()
+        }
+        break
+      }
+
+      case 'queue_reordered': {
+        // Another device dragged the queue. The payload is the FULL order, so
+        // it is applied wholesale — a from/to pair would drift whenever a
+        // client missed one frame.
+        const reorderData = payload as { sessionId?: string; queueIds?: string[] }
+        const eventSessionId = reorderData.sessionId || sessionId
+        if (eventSessionId !== currentSessionId.value) break
+        if (reorderData.queueIds && reorderData.queueIds.length > 0) {
+          setQueueOrder(eventSessionId, reorderData.queueIds)
           onRenderNeeded()
         }
         break

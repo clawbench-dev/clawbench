@@ -462,6 +462,7 @@ func RegisterRoutes(mux *http.ServeMux) {
 	register("/api/ai/queue/inject", QueueInjectHandler)
 	register("/api/ai/queue/interrupt", QueueInterruptHandler)
 	register("/api/ai/queue/merge", QueueMergeHandler)
+	register("/api/ai/queue/reorder", QueueReorderHandler)
 	register("/api/ai/scheduled", ScheduledMessageHandler)
 	register("/api/ai/session/update", ServeAISessionUpdate)
 	register("/api/ai/session/settings", ServeSessionSettingsRoute)

@@ -218,6 +218,7 @@
       @action="handlePendingAction"
       @edit="handleEditPending"
       @merge="handleMergeQueue"
+      @reorder="handleReorderQueue"
     />
 
     <!-- Unified input container — hidden when no agents configured -->
@@ -3172,6 +3173,19 @@ async function handleMergeQueue() {
     } finally {
         mergeBusy.value = false
     }
+}
+
+/**
+ * Apply the order the user dropped in the queue panel.
+ *
+ * The bar emits the WHOLE id list, so the request always describes a complete
+ * order. The manager applies it locally right away (the card already shows it)
+ * and rolls back if the server refuses because the queue changed mid-drag.
+ */
+function handleReorderQueue(orderedIds) {
+    const sessionId = identity.currentSessionId.value
+    if (!sessionId || !Array.isArray(orderedIds) || orderedIds.length < 2) return
+    void manager.reorderQueuedMessages(sessionId, orderedIds.map(String))
 }
 
 function showMetadata(msg) {

@@ -74,6 +74,7 @@ func setupTestDBForPushCommands(t *testing.T) func() {
 			files TEXT DEFAULT '',
 			source       TEXT NOT NULL DEFAULT '',
 			execution_id INTEGER NOT NULL DEFAULT 0,
+			sort_order INTEGER NOT NULL DEFAULT 0,
 			created_at DATETIME DEFAULT CURRENT_TIMESTAMP
 		);
 	`); err != nil {

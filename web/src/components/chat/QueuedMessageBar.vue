@@ -46,60 +46,93 @@
       </button>
     </div>
 
-    <ul v-if="expanded" class="queued-bar-list">
-      <li v-for="msg in messages" :key="msg.queueId" class="queued-bar-item">
-        <div class="queued-bar-text">
-          <span v-if="msg.source === 'scheduled'" class="queued-bar-source">{{ t('chat.pending.fromScheduledTask') }}</span>
-          {{ msg.text || t('chat.pending.attachment') }}
-        </div>
-        <div v-if="msg.files.length > 0" class="queued-bar-files">
-          <!-- Quotes render through the SAME card as the input and a sent
-               bubble. They used to be a generic "file ref" pill, which lost the
-               label, the source type and the line range — the card told the
-               user nothing about what was actually queued. -->
-          <QuoteCard
-            v-for="(q, qi) in quoteFiles(msg)"
-            :key="q.id || ('q' + qi)"
-            :quote="fromFileEntry(normalizeFileEntry(q))"
-          />
-          <AttachmentTags :files="plainFiles(msg)" readonly />
-        </div>
-        <div class="queued-bar-actions">
+    <ul v-if="expanded" ref="listEl" class="queued-bar-list">
+      <li
+        v-for="(msg, index) in messages"
+        :key="msg.queueId"
+        class="queued-bar-item"
+        :class="{ 'queued-bar-item-moved': movedId === msg.queueId }"
+        :data-queue-id="msg.queueId"
+      >
+        <!-- Up/down arrows instead of drag: a button click is unambiguous on
+             both a mouse and a touch screen, and the disabled state at the two
+             ends shows exactly where the message can go. -->
+        <div v-if="messages.length > 1" class="queued-bar-move">
           <button
-            class="queued-bar-action"
-            :class="{ 'queued-bar-action-interrupt': !midTurnSupported }"
+            class="queued-bar-move-btn"
             type="button"
-            :disabled="busy === msg.queueId"
-            :title="midTurnSupported ? t('chat.pending.insertHint') : t('chat.pending.interruptHint')"
-            @click="$emit('action', msg.queueId, midTurnSupported ? 'insert' : 'interrupt')"
+            :disabled="index === 0"
+            :title="t('chat.pending.moveUp')"
+            :aria-label="t('chat.pending.moveUp')"
+            @click="moveBy(msg, -1)"
           >
-            <Zap v-if="midTurnSupported" :size="11" />
-            <Square v-else :size="11" fill="currentColor" />
-            <!-- The label is deliberately CONSTANT: the button is always
-                 "插话" regardless of whether the backend can join the running
-                 turn. The behaviour still differs (insert vs interrupt) and is
-                 conveyed by the icon and the tooltip, which stay
-                 capability-dependent. -->
-            {{ t('chat.pending.insert') }}
+            <ChevronUp :size="12" />
           </button>
           <button
-            class="queued-bar-action"
-            data-action="queue-edit"
+            class="queued-bar-move-btn"
             type="button"
-            :disabled="busy === msg.queueId || editBusy === msg.queueId"
-            :title="t('chat.pending.editHint')"
-            @click="$emit('edit', msg.queueId)"
+            :disabled="index === messages.length - 1"
+            :title="t('chat.pending.moveDown')"
+            :aria-label="t('chat.pending.moveDown')"
+            @click="moveBy(msg, 1)"
           >
-            <Pencil :size="11" />
-            {{ t('chat.pending.edit') }}
+            <ChevronDown :size="12" />
           </button>
-          <button
-            class="queued-bar-remove"
-            type="button"
-            :disabled="busy === msg.queueId"
-            :title="t('chat.pending.remove')"
-            @click="$emit('remove', msg.queueId)"
-          >×</button>
+        </div>
+        <div class="queued-bar-body">
+          <div class="queued-bar-text">
+            <span v-if="msg.source === 'scheduled'" class="queued-bar-source">{{ t('chat.pending.fromScheduledTask') }}</span>
+            {{ msg.text || t('chat.pending.attachment') }}
+          </div>
+          <div v-if="msg.files.length > 0" class="queued-bar-files">
+            <!-- Quotes render through the SAME card as the input and a sent
+                 bubble. They used to be a generic "file ref" pill, which lost the
+                 label, the source type and the line range — the card told the
+                 user nothing about what was actually queued. -->
+            <QuoteCard
+              v-for="(q, qi) in quoteFiles(msg)"
+              :key="q.id || ('q' + qi)"
+              :quote="fromFileEntry(normalizeFileEntry(q))"
+            />
+            <AttachmentTags :files="plainFiles(msg)" readonly />
+          </div>
+          <div class="queued-bar-actions">
+            <button
+              class="queued-bar-action"
+              :class="{ 'queued-bar-action-interrupt': !midTurnSupported }"
+              type="button"
+              :disabled="busy === msg.queueId"
+              :title="midTurnSupported ? t('chat.pending.insertHint') : t('chat.pending.interruptHint')"
+              @click="$emit('action', msg.queueId, midTurnSupported ? 'insert' : 'interrupt')"
+            >
+              <Zap v-if="midTurnSupported" :size="11" />
+              <Square v-else :size="11" fill="currentColor" />
+              <!-- The label is deliberately CONSTANT: the button is always
+                   "插话" regardless of whether the backend can join the running
+                   turn. The behaviour still differs (insert vs interrupt) and is
+                   conveyed by the icon and the tooltip, which stay
+                   capability-dependent. -->
+              {{ t('chat.pending.insert') }}
+            </button>
+            <button
+              class="queued-bar-action"
+              data-action="queue-edit"
+              type="button"
+              :disabled="busy === msg.queueId || editBusy === msg.queueId"
+              :title="t('chat.pending.editHint')"
+              @click="$emit('edit', msg.queueId)"
+            >
+              <Pencil :size="11" />
+              {{ t('chat.pending.edit') }}
+            </button>
+            <button
+              class="queued-bar-remove"
+              type="button"
+              :disabled="busy === msg.queueId"
+              :title="t('chat.pending.remove')"
+              @click="$emit('remove', msg.queueId)"
+            >×</button>
+          </div>
         </div>
       </li>
     </ul>
@@ -124,9 +157,9 @@
 </template>
 
 <script setup>
-import { ref, computed, watch } from 'vue'
+import { ref, computed, watch, nextTick, onBeforeUnmount } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { ChevronDown, Zap, Square, Merge, Pencil } from 'lucide-vue-next'
+import { ChevronDown, ChevronUp, Zap, Square, Merge, Pencil } from 'lucide-vue-next'
 import LoadingIndicator from '@/components/common/LoadingIndicator.vue'
 import AttachmentTags from '@/components/chat/AttachmentTags.vue'
 import QuoteCard from '@/components/chat/QuoteCard.vue'
@@ -152,10 +185,79 @@ const props = defineProps({
   editBusy: { type: String, default: '' },
 })
 
-defineEmits(['remove', 'action', 'merge', 'edit'])
+const emit = defineEmits(['remove', 'action', 'merge', 'edit', 'reorder'])
 
 const { t } = useI18n()
 const expanded = ref(false)
+
+// ── Reordering ──
+//
+// The panel never writes the store: a click emits the FULL new id list, the
+// parent applies it optimistically and POSTs /api/ai/queue/reorder. Keeping the
+// order in one place is what makes a refused reorder (409, the queue changed
+// underneath) a plain rollback.
+const listEl = ref(null)
+
+/** queueId of the row that just moved, for the brief highlight. */
+const movedId = ref('')
+let movedTimer = 0
+
+function moveBy(msg, delta) {
+  const ids = props.messages.map((m) => m.queueId)
+  const from = ids.indexOf(msg.queueId)
+  const to = from + delta
+  if (from < 0 || to < 0 || to >= ids.length) return
+  ids.splice(from, 1)
+  ids.splice(to, 0, msg.queueId)
+  // Whole order, not a from/to pair: the server applies it wholesale, so a
+  // reorder cannot half-land if the queue moved in between.
+  emit('reorder', ids)
+  flashMoved(msg.queueId)
+}
+
+/**
+ * Highlight the moved row for a moment. Without it a one-place move is a quiet
+ * row swap that reads as "nothing happened" — the reported "no feedback".
+ */
+function flashMoved(id) {
+  movedId.value = id
+  clearTimeout(movedTimer)
+  movedTimer = setTimeout(() => { movedId.value = '' }, 600)
+}
+
+// Rows jump when their order changes unless the delta is animated. Capture
+// each row's position BEFORE the re-render (a pre-flush watcher still sees the
+// old DOM), then translate it from the old spot to the new one.
+watch(
+  () => props.messages.map((m) => m.queueId).join('\u0000'),
+  async () => {
+    const before = new Map()
+    const oldRows = listEl.value ? listEl.value.querySelectorAll('.queued-bar-item') : []
+    for (const row of oldRows) {
+      before.set(row.dataset.queueId, row.getBoundingClientRect().top)
+    }
+    if (before.size === 0) return
+    await nextTick()
+    const rows = listEl.value ? listEl.value.querySelectorAll('.queued-bar-item') : []
+    for (const row of rows) {
+      const prevTop = before.get(row.dataset.queueId)
+      if (prevTop === undefined) continue
+      const delta = prevTop - row.getBoundingClientRect().top
+      // jsdom has no Web Animations API; the move still applies, it just
+      // cannot be animated there.
+      if (!delta || typeof row.animate !== 'function') continue
+      row.animate(
+        [{ transform: `translateY(${delta}px)` }, { transform: 'translateY(0)' }],
+        { duration: 180, easing: 'cubic-bezier(0.2, 0.8, 0.3, 1)' },
+      )
+    }
+  },
+  { flush: 'pre' },
+)
+
+onBeforeUnmount(() => {
+  clearTimeout(movedTimer)
+})
 
 // Collapse back when the queue empties. The root `v-if="messages.length > 0"`
 // hides the CARD, but it does not unmount this component — so `expanded` would
@@ -306,9 +408,69 @@ function plainFiles(msg) {
 }
 
 .queued-bar-item {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
   padding: var(--space-2) var(--space-3);
   border-radius: var(--radius-sm);
   background: var(--bg-tertiary, rgba(127, 127, 127, 0.08));
+  transition: box-shadow var(--duration-base);
+}
+
+/* The row that just moved. A one-place swap is easy to miss, so the outline
+   flashes once and fades — the click visibly did something. */
+.queued-bar-item-moved {
+  animation: queued-bar-move-flash 0.6s ease;
+}
+
+@keyframes queued-bar-move-flash {
+  0% {
+    box-shadow: inset 0 0 0 1px var(--accent-color);
+  }
+  100% {
+    box-shadow: inset 0 0 0 1px transparent;
+  }
+}
+
+/* Up/down buttons. Kept in their own column so the two ends can be disabled
+   independently and the row text keeps a stable left edge. */
+.queued-bar-move {
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  align-self: flex-start;
+}
+
+.queued-bar-move-btn {
+  width: 22px;
+  height: 16px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: none;
+  border-radius: var(--radius-xs);
+  background: rgba(127, 127, 127, 0.14);
+  color: var(--text-secondary);
+  cursor: pointer;
+  transition: background var(--duration-base), color var(--duration-base);
+}
+
+.queued-bar-move-btn:disabled {
+  opacity: 0.3;
+  cursor: default;
+}
+
+@media (hover: hover) {
+  .queued-bar-move-btn:not(:disabled):hover {
+    background: rgba(127, 127, 127, 0.28);
+    color: var(--text-primary);
+  }
+}
+
+.queued-bar-body {
+  flex: 1;
+  min-width: 0;
 }
 
 .queued-bar-source {

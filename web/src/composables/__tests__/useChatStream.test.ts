@@ -1827,6 +1827,36 @@ describe('useChatStream', () => {
     })
   })
 
+  describe('WS event handling — queue_reordered', () => {
+    it('applies the whole order another device dropped', () => {
+      const options = createOptions()
+      addQueued('test-session-1', { queueId: 'q1', text: 'A', files: [] })
+      addQueued('test-session-1', { queueId: 'q2', text: 'B', files: [] })
+      addQueued('test-session-1', { queueId: 'q3', text: 'C', files: [] })
+
+      const { connectStream } = useChatStream(options)
+      connectStream('test-session-1')
+
+      simulateWsEvent('queue_reordered', { sessionId: 'test-session-1', queueIds: ['q3', 'q1', 'q2'] })
+
+      expect(getQueue('test-session-1').map((m) => m.queueId)).toEqual(['q3', 'q1', 'q2'])
+      expect(options.onRenderNeeded).toHaveBeenCalled()
+    })
+
+    it('ignores a reorder for a different session', () => {
+      const options = createOptions()
+      addQueued('test-session-1', { queueId: 'q1', text: 'A', files: [] })
+      addQueued('test-session-1', { queueId: 'q2', text: 'B', files: [] })
+
+      const { connectStream } = useChatStream(options)
+      connectStream('test-session-1')
+
+      simulateWsEvent('queue_reordered', { sessionId: 'other-session', queueIds: ['q2', 'q1'] })
+
+      expect(getQueue('test-session-1').map((m) => m.queueId)).toEqual(['q1', 'q2'])
+    })
+  })
+
   describe('WS event handling — queue_inject', () => {
     it('should drop the queue entry without opening a new reply', () => {
       // Insert joins the RUNNING turn, so unlike queue_drain it must not create

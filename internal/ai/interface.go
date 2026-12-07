@@ -701,8 +701,9 @@ type StreamEvent struct {
 	// same turn, 0 when unknown. It is the boundary the executor records; the
 	// index is the fallback.
 	CompactedThroughMessageID int64
-	QueueAdded                *QueueAddedData  // A message was enqueued (Type=queue_added)
-	StreamStart               *StreamStartData // Stream start (Type=stream_start) — carries streaming message DB id
+	QueueAdded                *QueueAddedData     // A message was enqueued (Type=queue_added)
+	QueueReordered            *QueueReorderedData // The queue's manual order changed (Type=queue_reordered)
+	StreamStart               *StreamStartData    // Stream start (Type=stream_start) — carries streaming message DB id
 	// Blocks is set on a "final_blocks" event: the turn's FINAL content, exactly
 	// what Finalize wrote to the row (thinking text included; only the persisted
 	// copy is slimmed). It is emitted after Finalize and before the terminal
@@ -916,6 +917,16 @@ type UserMessageData struct {
 	// this conversation ("in-chat" mode). Empty when the user typed it here.
 	// Mirrors chat_history.source so the bubble can say where it came from.
 	Source string `json:"source,omitempty"`
+}
+
+// QueueReorderedData announces the new manual order of a session's queue.
+//
+// The whole order is carried, not a from/to pair: every device applies it
+// wholesale, so a dropped or out-of-order frame can never leave two clients
+// disagreeing about which message runs next.
+type QueueReorderedData struct {
+	SessionID string   `json:"sessionId"`
+	QueueIDs  []string `json:"queueIds"`
 }
 
 // SystemMessageData carries a role='system' timeline event (a membership change)

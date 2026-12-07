@@ -4256,6 +4256,47 @@ paths:
         "500":
           description: 合并失败（事务已回滚，队列保持原样）
 
+  /api/ai/queue/reorder:
+    post:
+      tags: [Queue]
+      summary: 调整排队顺序
+      description: |
+        把该会话的排队消息重排成请求里的顺序（拖动排序）。`queueIds` 必须是**当前
+        整个队列**的 queueId 列表：长度、成员都要与库里的排队行完全一致，不允许重复。
+
+        顺序在一个事务内写成 1..N，随后排队的消息就按这个顺序逐条发出；服务端同时
+        广播 `queue_reordered`（带完整新顺序）供其他设备同步。
+
+        队列在拖动期间发生变化（其他设备入队、或有消息被发出）时返回 409
+        （`reason: "stale"`），不会只写入一部分顺序；客户端应重新拉取队列。
+      operationId: queueReorder
+      parameters:
+        - name: session_id
+          in: query
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [queueIds]
+              properties:
+                queueIds:
+                  type: array
+                  items:
+                    type: string
+                  description: 当前队列全部 queueId，按新的发送顺序排列
+      responses:
+        "200":
+          description: 已按新顺序保存
+        "409":
+          description: 队列已变化（stale），未做任何修改
+        "500":
+          description: 保存失败（事务已回滚，顺序保持原样）
+
   # ── Events ────────────────────────────────────────────────────────────────
   /api/ai/events/ws:
     get:
