@@ -707,7 +707,7 @@ func (s *Scheduler) TriggerTask(id int64) error {
 	if _, loaded := s.taskRunning.LoadOrStore(id, struct{}{}); loaded {
 		return fmt.Errorf("task %d already has a running execution", id)
 	}
-	go s.executeTask(task, task.ProjectPath, "manual", nil, nil)
+	go s.executeTask(task, task.ProjectPath, sourceManual, nil, nil)
 	return nil
 }
 
@@ -1015,7 +1015,7 @@ func (s *Scheduler) cronJob(task *model.ScheduledTask) cron.Job {
 			)
 			return
 		}
-		s.executeTask(current, projectPath, "auto", nil, nil)
+		s.executeTask(current, projectPath, sourceAuto, nil, nil)
 	})
 }
 

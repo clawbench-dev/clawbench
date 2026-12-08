@@ -12,7 +12,7 @@ import (
 // session's context panel empty (issue #790). The name is NOT interchangeable
 // with the international QODER_EXPOSE_TOKEN_USAGE — the two builds keep
 // separate variable namespaces.
-const exposeTokenUsageEnv = "QODERCN_EXPOSE_TOKEN_USAGE=1"
+const exposeTokenUsageEnv = "QODERCN_EXPOSE_TOKEN_USAGE=1" //nolint:gosec // an environment variable name, not a credential
 
 // spawnHooks returns Qoder CN's spawn-time environment customization.
 func spawnHooks() *ai.ACPSpawnHooks {

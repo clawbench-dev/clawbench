@@ -83,7 +83,15 @@ var sttDocQuote = regexp.MustCompile(`[「『“]([^」』”\n]{1,60})[」』�
 
 // sttDocFence matches a fenced code block, removed before extraction: commands
 // and sample code are full of identifiers that are not terms.
-var sttDocFence = regexp.MustCompile("(?ms)^```.*?^```")
+var sttDocFence = regexp.MustCompile("(?ms)^```.*?^```") //nolint:gocritic // (?m) makes ^ a line anchor here; gocritic's badRegexp ignores inline flags
+
+// STT enhancement modes. These are also the values persisted in the config and
+// echoed by the settings preview, so they are spelled once.
+const (
+	sttModeAuto   = sourceAuto
+	sttModeManual = sourceManual
+	sttModeOff    = "off"
+)
 
 // sttGenericHeadings are section names that carry no domain meaning. A heading
 // becomes a hotword because headings usually name a real thing ("五条硬约束"),
@@ -115,13 +123,13 @@ func STTEnhancement(projectPath string, limits stt.Limits) (hotwords []string, c
 	}
 
 	cfg := model.ConfigInstance.STT
-	if hotwordMode == "manual" {
+	if hotwordMode == sttModeManual {
 		hotwords = clampSTTTerms(stt.ParseHotwords(cfg.Hotwords))
 	}
-	if contextMode == "manual" {
+	if contextMode == sttModeManual {
 		contextText = clampSTTContext(cfg.ContextText)
 	}
-	if (hotwordMode != "auto" && contextMode != "auto") || projectPath == "" {
+	if (hotwordMode != sttModeAuto && contextMode != sttModeAuto) || projectPath == "" {
 		return clampToLimits(hotwords, contextText, limits)
 	}
 
@@ -130,10 +138,10 @@ func STTEnhancement(projectPath string, limits stt.Limits) (hotwords []string, c
 		return clampToLimits(hotwords, contextText, limits)
 	}
 	entry := sttEnhanceCached(projectPath, name, doc)
-	if hotwordMode == "auto" {
+	if hotwordMode == sttModeAuto {
 		hotwords = entry.Hotwords
 	}
-	if contextMode == "auto" {
+	if contextMode == sttModeAuto {
 		contextText = entry.Context
 	}
 	return clampToLimits(hotwords, contextText, limits)
@@ -149,10 +157,10 @@ func sttEnhanceModes() (hotwordMode, contextMode string) {
 
 func normalizeSTTMode(v string) string {
 	switch strings.ToLower(strings.TrimSpace(v)) {
-	case "auto":
-		return "auto"
-	case "manual":
-		return "manual"
+	case sttModeAuto:
+		return sttModeAuto
+	case sttModeManual:
+		return sttModeManual
 	default:
 		return ""
 	}
@@ -182,13 +190,13 @@ func STTEnhancementPreview(projectPath string, limits stt.Limits, refresh bool) 
 		HotwordMode: hotwordMode,
 		ContextMode: contextMode,
 		ModelReady:  sttSummaryModelKey() != "",
-		Source:      "off",
+		Source:      sttModeOff,
 	}
 	if view.HotwordMode == "" {
-		view.HotwordMode = "off"
+		view.HotwordMode = sttModeOff
 	}
 	if view.ContextMode == "" {
-		view.ContextMode = "off"
+		view.ContextMode = sttModeOff
 	}
 	if limits.MaxHotwords <= 0 {
 		hotwordMode = ""
@@ -198,27 +206,27 @@ func STTEnhancementPreview(projectPath string, limits stt.Limits, refresh bool) 
 	}
 
 	cfg := model.ConfigInstance.STT
-	if hotwordMode == "manual" {
+	if hotwordMode == sttModeManual {
 		view.Hotwords = clampSTTTerms(stt.ParseHotwords(cfg.Hotwords))
-		view.Source = "manual"
+		view.Source = sttModeManual
 	}
-	if contextMode == "manual" {
+	if contextMode == sttModeManual {
 		view.Context = clampSTTContext(cfg.ContextText)
-		view.Source = "manual"
+		view.Source = sttModeManual
 	}
 
-	if hotwordMode == "auto" || contextMode == "auto" {
+	if hotwordMode == sttModeAuto || contextMode == sttModeAuto {
 		if entry, ok := sttEnhanceSync(projectPath, refresh); ok {
 			view.Document = entry.File
-			if hotwordMode == "auto" {
+			if hotwordMode == sttModeAuto {
 				view.Hotwords = entry.Hotwords
 			}
-			if contextMode == "auto" {
+			if contextMode == sttModeAuto {
 				view.Context = entry.Context
 			}
 			if entry.Enriched {
 				view.Source = "model"
-			} else if view.Source == "off" {
+			} else if view.Source == sttModeOff {
 				view.Source = "extract"
 			}
 		}

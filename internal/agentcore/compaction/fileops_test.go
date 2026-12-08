@@ -88,16 +88,16 @@ func TestAppendFileOps_NoFilesLeavesTheSummaryAlone(t *testing.T) {
 	}
 }
 
-func between(t *testing.T, text, open, close string) string {
+func between(t *testing.T, text, open, closeTag string) string {
 	t.Helper()
 	start := strings.Index(text, open)
 	if start < 0 {
 		t.Fatalf("missing %s in:\n%s", open, text)
 	}
 	rest := text[start+len(open):]
-	end := strings.Index(rest, close)
+	end := strings.Index(rest, closeTag)
 	if end < 0 {
-		t.Fatalf("missing %s in:\n%s", close, text)
+		t.Fatalf("missing %s in:\n%s", closeTag, text)
 	}
 	return rest[:end]
 }

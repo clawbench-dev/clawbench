@@ -2991,7 +2991,7 @@ onUnmounted(() => {
   display: block;
   margin-top: calc(3 * var(--dp));
   color: var(--text-primary);
-  font-weight: var(--font-weight-regular);
+  font-weight: var(--font-weight-normal);
   user-select: text;
 }
 

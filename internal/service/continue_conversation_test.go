@@ -18,7 +18,7 @@ import (
 func TestContinueFromExecution_CheckNotContinued(t *testing.T) {
 	setupDB(t)
 
-	taskID := helperCreateScheduledTask(t, "/project", "Daily Review", "claude")
+	taskID := helperCreateScheduledTask(t, "Daily Review", "claude")
 	sessID := helperCreateScheduledSession(t, "/project", "claude", "Daily Review")
 	execID := helperCreateTaskExecution(t, taskID, sessID, "completed")
 
@@ -31,7 +31,7 @@ func TestContinueFromExecution_CheckNotContinued(t *testing.T) {
 func TestContinueFromExecution_CheckAlreadyContinued(t *testing.T) {
 	setupDB(t)
 
-	taskID := helperCreateScheduledTask(t, "/project", "Daily Review", "claude")
+	taskID := helperCreateScheduledTask(t, "Daily Review", "claude")
 	sessID := helperCreateScheduledSession(t, "/project", "claude", "Daily Review")
 	execID := helperCreateTaskExecution(t, taskID, sessID, "completed")
 
@@ -52,7 +52,7 @@ func TestContinueFromExecution_CheckAlreadyContinued(t *testing.T) {
 func TestContinueFromExecution_NormalFlow(t *testing.T) {
 	setupDB(t)
 
-	taskID := helperCreateScheduledTask(t, "/project", "Daily Code Review", "claude")
+	taskID := helperCreateScheduledTask(t, "Daily Code Review", "claude")
 	sessID := helperCreateScheduledSessionWithDetails(t, "/project", "claude", "Daily Code Review", "claude-agent", "claude-sonnet-4-6", "high")
 	// Set external session ID on the source session (simulates CLI having assigned one)
 	err := service.UpdateExternalSessionID(sessID, "ext-session-123")
@@ -114,7 +114,7 @@ func TestContinueFromExecution_NormalFlow(t *testing.T) {
 func TestContinueFromExecution_AlreadyContinued(t *testing.T) {
 	setupDB(t)
 
-	taskID := helperCreateScheduledTask(t, "/project", "Task", "claude")
+	taskID := helperCreateScheduledTask(t, "Task", "claude")
 	sessID := helperCreateScheduledSession(t, "/project", "claude", "Task")
 	execID := helperCreateTaskExecution(t, taskID, sessID, "completed")
 
@@ -134,7 +134,7 @@ func TestContinueFromExecution_AlreadyContinued(t *testing.T) {
 func TestContinueFromExecution_DeletedThenRecontinue(t *testing.T) {
 	setupDB(t)
 
-	taskID := helperCreateScheduledTask(t, "/project", "Task", "claude")
+	taskID := helperCreateScheduledTask(t, "Task", "claude")
 	sessID := helperCreateScheduledSession(t, "/project", "claude", "Task")
 	execID := helperCreateTaskExecution(t, taskID, sessID, "completed")
 
@@ -172,7 +172,7 @@ func TestContinueFromExecution_SessionCountLimit(t *testing.T) {
 	// Create a chat session to fill the limit
 	helperCreateSession(t, "/project", "claude", "Existing")
 
-	taskID := helperCreateScheduledTask(t, "/project", "Task", "claude")
+	taskID := helperCreateScheduledTask(t, "Task", "claude")
 	sessID := helperCreateScheduledSession(t, "/project", "claude", "Task")
 	execID := helperCreateTaskExecution(t, taskID, sessID, "completed")
 
@@ -186,7 +186,7 @@ func TestContinueFromExecution_SessionCountLimit(t *testing.T) {
 func TestContinueFromExecution_RunningExecution(t *testing.T) {
 	setupDB(t)
 
-	taskID := helperCreateScheduledTask(t, "/project", "Task", "claude")
+	taskID := helperCreateScheduledTask(t, "Task", "claude")
 	sessID := helperCreateScheduledSession(t, "/project", "claude", "Task")
 	execID := helperCreateTaskExecution(t, taskID, sessID, "running")
 
@@ -200,7 +200,7 @@ func TestContinueFromExecution_RunningExecution(t *testing.T) {
 func TestContinueFromExecution_SkipsStreamingMessages(t *testing.T) {
 	setupDB(t)
 
-	taskID := helperCreateScheduledTask(t, "/project", "Task", "claude")
+	taskID := helperCreateScheduledTask(t, "Task", "claude")
 	sessID := helperCreateScheduledSession(t, "/project", "claude", "Task")
 	execID := helperCreateTaskExecution(t, taskID, sessID, "completed")
 
@@ -228,7 +228,7 @@ func TestContinueFromExecution_SkipsStreamingMessages(t *testing.T) {
 func TestContinueFromExecution_ArchivedSource(t *testing.T) {
 	setupDB(t)
 
-	taskID := helperCreateScheduledTask(t, "/project", "Task", "claude")
+	taskID := helperCreateScheduledTask(t, "Task", "claude")
 	sessID := helperCreateScheduledSessionWithDetails(t, "/project", "claude", "Task", "agent-1", "model-1", "low")
 	execID := helperCreateTaskExecution(t, taskID, sessID, "completed")
 
@@ -268,7 +268,7 @@ func TestContinueFromExecution_ExecutionNotFound(t *testing.T) {
 func TestContinueFromExecution_ProjectMismatch(t *testing.T) {
 	setupDB(t)
 
-	taskID := helperCreateScheduledTask(t, "/project", "Task", "claude")
+	taskID := helperCreateScheduledTask(t, "Task", "claude")
 	sessID := helperCreateScheduledSession(t, "/project", "claude", "Task")
 	execID := helperCreateTaskExecution(t, taskID, sessID, "completed")
 
@@ -282,7 +282,7 @@ func TestContinueFromExecution_ProjectMismatch(t *testing.T) {
 func TestContinueFromExecution_FieldInheritance(t *testing.T) {
 	setupDB(t)
 
-	taskID := helperCreateScheduledTask(t, "/project", "Task", "codebuddy")
+	taskID := helperCreateScheduledTask(t, "Task", "codebuddy")
 	sessID := helperCreateScheduledSessionWithDetails(t, "/project", "codebuddy", "Task", "cb-agent", "gpt-4o", "medium")
 	// Set external session ID (codebuddy uses ClawBench UUID directly, so external_session_id stays empty)
 	execID := helperCreateTaskExecution(t, taskID, sessID, "completed")
@@ -313,7 +313,7 @@ func TestContinueFromExecution_FieldInheritance(t *testing.T) {
 func TestContinueFromExecution_OriginalSessionUnaffected(t *testing.T) {
 	setupDB(t)
 
-	taskID := helperCreateScheduledTask(t, "/project", "Task", "claude")
+	taskID := helperCreateScheduledTask(t, "Task", "claude")
 	sessID := helperCreateScheduledSession(t, "/project", "claude", "Task")
 	execID := helperCreateTaskExecution(t, taskID, sessID, "completed")
 
@@ -351,7 +351,7 @@ func TestContinueFromExecution_OriginalSessionUnaffected(t *testing.T) {
 func TestContinueFromExecution_NoMessages(t *testing.T) {
 	setupDB(t)
 
-	taskID := helperCreateScheduledTask(t, "/project", "Task", "claude")
+	taskID := helperCreateScheduledTask(t, "Task", "claude")
 	sessID := helperCreateScheduledSession(t, "/project", "claude", "Task")
 	execID := helperCreateTaskExecution(t, taskID, sessID, "completed")
 
@@ -373,7 +373,7 @@ func TestContinueFromExecution_NoMessages(t *testing.T) {
 func TestContinueFromExecution_FirstMessageRenamesSession(t *testing.T) {
 	setupDB(t)
 
-	taskID := helperCreateScheduledTask(t, "/project", "Daily Review", "claude")
+	taskID := helperCreateScheduledTask(t, "Daily Review", "claude")
 	sessID := helperCreateScheduledSession(t, "/project", "claude", "Daily Review")
 	execID := helperCreateTaskExecution(t, taskID, sessID, "completed")
 
@@ -400,7 +400,7 @@ func TestContinueFromExecution_FirstMessageRenamesSession(t *testing.T) {
 func TestContinueFromExecution_OnlyFirstMessageRenames(t *testing.T) {
 	setupDB(t)
 
-	taskID := helperCreateScheduledTask(t, "/project", "Daily Review", "claude")
+	taskID := helperCreateScheduledTask(t, "Daily Review", "claude")
 	sessID := helperCreateScheduledSession(t, "/project", "claude", "Daily Review")
 	execID := helperCreateTaskExecution(t, taskID, sessID, "completed")
 
@@ -422,7 +422,7 @@ func TestContinueFromExecution_OnlyFirstMessageRenames(t *testing.T) {
 func TestContinueFromExecution_ManualRenameSurvivesFirstMessage(t *testing.T) {
 	setupDB(t)
 
-	taskID := helperCreateScheduledTask(t, "/project", "Daily Review", "claude")
+	taskID := helperCreateScheduledTask(t, "Daily Review", "claude")
 	sessID := helperCreateScheduledSession(t, "/project", "claude", "Daily Review")
 	execID := helperCreateTaskExecution(t, taskID, sessID, "completed")
 
@@ -444,7 +444,7 @@ func TestContinueFromExecution_ManualRenameSurvivesFirstMessage(t *testing.T) {
 func TestContinueFromExecution_TitleSourceIsPlaceholder(t *testing.T) {
 	setupDB(t)
 
-	taskID := helperCreateScheduledTask(t, "/project", "Daily Review", "claude")
+	taskID := helperCreateScheduledTask(t, "Daily Review", "claude")
 	sessID := helperCreateScheduledSession(t, "/project", "claude", "Daily Review")
 	execID := helperCreateTaskExecution(t, taskID, sessID, "completed")
 
@@ -463,11 +463,11 @@ func TestContinueFromExecution_TitleSourceIsPlaceholder(t *testing.T) {
 // ========== Test Helpers ==========
 
 // helperCreateScheduledTask creates a task and returns its ID.
-func helperCreateScheduledTask(t *testing.T, projectPath, name, agentID string) int64 {
+func helperCreateScheduledTask(t *testing.T, name, agentID string) int64 {
 	t.Helper()
 	result, err := store.UnsafeDBForTest().Exec(
 		"INSERT INTO scheduled_tasks (project_id, name, cron_expr, agent_id, prompt, status) VALUES (?, ?, '0 8 * * *', ?, 'Do task', 'active')",
-		store.ProjectIDForTest(t, projectPath), name, agentID,
+		store.ProjectIDForTest(t, "/project"), name, agentID,
 	)
 	assert.NoError(t, err)
 	id, err := result.LastInsertId()
@@ -503,7 +503,7 @@ func helperCreateScheduledSessionWithDetails(t *testing.T, projectPath, backend,
 func TestContinueFromExecution_CopiesToolCallsAndThinking(t *testing.T) {
 	setupDB(t)
 
-	taskID := helperCreateScheduledTask(t, "/project", "Daily Review", "claude")
+	taskID := helperCreateScheduledTask(t, "Daily Review", "claude")
 	sessID := helperCreateScheduledSession(t, "/project", "claude", "Daily Review")
 	execID := helperCreateTaskExecution(t, taskID, sessID, "completed")
 
@@ -582,7 +582,7 @@ func TestRestoreDeletedSession_AlreadyRestored(t *testing.T) {
 func TestCheckContinueSession_AutoRestoresDeletedSession(t *testing.T) {
 	setupDB(t)
 
-	taskID := helperCreateScheduledTask(t, "/project", "Task", "claude")
+	taskID := helperCreateScheduledTask(t, "Task", "claude")
 	sessID := helperCreateScheduledSession(t, "/project", "claude", "Task")
 	execID := helperCreateTaskExecution(t, taskID, sessID, "completed")
 
@@ -616,7 +616,7 @@ func TestCheckContinueSession_AutoRestoresDeletedSession(t *testing.T) {
 func TestContinueFromExecution_DedupPrefersActiveOverDeleted(t *testing.T) {
 	setupDB(t)
 
-	taskID := helperCreateScheduledTask(t, "/project", "Task", "claude")
+	taskID := helperCreateScheduledTask(t, "Task", "claude")
 	sessID := helperCreateScheduledSession(t, "/project", "claude", "Task")
 	execID := helperCreateTaskExecution(t, taskID, sessID, "completed")
 
@@ -655,7 +655,7 @@ func TestContinueFromExecution_DedupPrefersActiveOverDeleted(t *testing.T) {
 func TestContinueFromExecution_EmptyExternalSessionID(t *testing.T) {
 	setupDB(t)
 
-	taskID := helperCreateScheduledTask(t, "/project", "Task", "pi")
+	taskID := helperCreateScheduledTask(t, "Task", "pi")
 	sessID := helperCreateScheduledSession(t, "/project", "pi", "Task")
 	execID := helperCreateTaskExecution(t, taskID, sessID, "completed")
 
@@ -681,7 +681,7 @@ func TestContinueFromExecution_EmptyExternalSessionID(t *testing.T) {
 func TestContinueFromExecution_RestoredSessionPreservesHistory(t *testing.T) {
 	setupDB(t)
 
-	taskID := helperCreateScheduledTask(t, "/project", "Task", "claude")
+	taskID := helperCreateScheduledTask(t, "Task", "claude")
 	sessID := helperCreateScheduledSession(t, "/project", "claude", "Task")
 	execID := helperCreateTaskExecution(t, taskID, sessID, "completed")
 
@@ -735,7 +735,7 @@ func TestContinueFromExecution_RestoredSessionPreservesHistory(t *testing.T) {
 func TestContinueFromExecution_ArchivedSourceReadsExternalSessionID(t *testing.T) {
 	setupDB(t)
 
-	taskID := helperCreateScheduledTask(t, "/project", "Task", "opencode")
+	taskID := helperCreateScheduledTask(t, "Task", "opencode")
 	sessID := helperCreateScheduledSession(t, "/project", "opencode", "Task")
 	execID := helperCreateTaskExecution(t, taskID, sessID, "completed")
 
@@ -761,7 +761,7 @@ func TestContinueFromExecution_ArchivedSourceReadsExternalSessionID(t *testing.T
 func TestContinueFromExecution_TitleFormatWithExplicitTimestamp(t *testing.T) {
 	setupDB(t)
 
-	taskID := helperCreateScheduledTask(t, "/project", "Daily Review", "claude")
+	taskID := helperCreateScheduledTask(t, "Daily Review", "claude")
 	sessID := helperCreateScheduledSession(t, "/project", "claude", "Daily Review")
 
 	// Insert execution with a known created_at
@@ -790,7 +790,7 @@ func TestContinueFromExecution_CreatedAtFormatConsistent(t *testing.T) {
 	setupDB(t)
 	projectPath := "/project"
 
-	taskID := helperCreateScheduledTask(t, projectPath, "Format Test", "claude")
+	taskID := helperCreateScheduledTask(t, "Format Test", "claude")
 	sessID := helperCreateScheduledSession(t, projectPath, "claude", "Format Test")
 	execID := helperCreateTaskExecution(t, taskID, sessID, "completed")
 

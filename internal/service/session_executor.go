@@ -120,6 +120,13 @@ const (
 	contentKeyType = "type"
 	// contentKeyReason is the JSON key for reason in content blocks.
 	contentKeyReason = "reason"
+	// contentKeyTitle is the JSON key for title in payload maps.
+	contentKeyTitle = "title"
+	// sourceManual / sourceAuto are the two provenance values shared by task
+	// triggers, subscription sources and the STT mode settings: set by hand
+	// versus derived automatically.
+	sourceManual = "manual"
+	sourceAuto   = "auto"
 
 	// flushInterval rate-limits streaming persistence of the assistant message.
 	// ACP backends emit bursts of incremental events (thinking/content deltas)

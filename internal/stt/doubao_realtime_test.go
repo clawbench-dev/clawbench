@@ -1,6 +1,7 @@
 package stt
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -41,7 +42,7 @@ func readClientEvent(ctx context.Context, conn *websocket.Conn) (map[string]any,
 
 // writeServerEvent sends one event from the fake server. Failures are only
 // logged: a client that has already gone away is not a protocol bug.
-func writeServerEvent(t *testing.T, ctx context.Context, conn *websocket.Conn, ev string) {
+func writeServerEvent(ctx context.Context, t *testing.T, conn *websocket.Conn, ev string) {
 	t.Helper()
 	if err := conn.Write(ctx, websocket.MessageText, []byte(ev)); err != nil {
 		t.Logf("write server event: %v", err)
@@ -85,7 +86,7 @@ func TestDoubaoOpenStream(t *testing.T) {
 			return
 		}
 		createCh <- create
-		writeServerEvent(t, ctx, conn, `{"type":"session.created","event_id":"e1","session":{"id":"s1"}}`)
+		writeServerEvent(ctx, t, conn, `{"type":"session.created","event_id":"e1","session":{"id":"s1"}}`)
 
 		appendEv, err := readClientEvent(ctx, conn)
 		if err != nil {
@@ -110,10 +111,10 @@ func TestDoubaoOpenStream(t *testing.T) {
 		}
 		close(closedCh)
 
-		writeServerEvent(t, ctx, conn, `{"type":"input_audio_buffer.speech_started","item_id":"i1","audio_start_ms":0}`)
-		writeServerEvent(t, ctx, conn, `{"type":"conversation.item.input_audio_transcription.partial","item_id":"i1","partial_transcript":"你"}`)
-		writeServerEvent(t, ctx, conn, `{"type":"conversation.item.input_audio_transcription.completed","item_id":"i1","transcript":"你好。"}`)
-		writeServerEvent(t, ctx, conn, `{"type":"session.closed","event_id":"e9"}`)
+		writeServerEvent(ctx, t, conn, `{"type":"input_audio_buffer.speech_started","item_id":"i1","audio_start_ms":0}`)
+		writeServerEvent(ctx, t, conn, `{"type":"conversation.item.input_audio_transcription.partial","item_id":"i1","partial_transcript":"你"}`)
+		writeServerEvent(ctx, t, conn, `{"type":"conversation.item.input_audio_transcription.completed","item_id":"i1","transcript":"你好。"}`)
+		writeServerEvent(ctx, t, conn, `{"type":"session.closed","event_id":"e9"}`)
 
 		// Keep the socket open until the client tears it down: a hard close
 		// right after the writes can drop the last events before they are read.
@@ -185,7 +186,7 @@ func TestDoubaoOpenStream(t *testing.T) {
 	}
 	select {
 	case got := <-audioCh:
-		if string(got) != string(pcm) {
+		if !bytes.Equal(got, pcm) {
 			t.Errorf("appended audio = %v, want %v", got, pcm)
 		}
 	case <-time.After(2 * time.Second):
@@ -244,7 +245,7 @@ func TestDoubaoOpenStream_SessionFailed(t *testing.T) {
 		if _, err := readClientEvent(ctx, conn); err != nil {
 			return
 		}
-		writeServerEvent(t, ctx, conn,
+		writeServerEvent(ctx, t, conn,
 			`{"type":"session.failed","error":{"type":"invalid_request_error","code":"invalid_value","message":"rate must be positive","param":"session.audio.input.format.rate"}}`)
 	}))
 	defer srv.Close()
@@ -281,15 +282,15 @@ func TestDoubaoReadLoop_AccumulatesSegments(t *testing.T) {
 
 	go session.readLoop(session.ctx)
 
-	writeServerEvent(t, session.ctx, conn,
+	writeServerEvent(session.ctx, t, conn,
 		`{"type":"conversation.item.input_audio_transcription.partial","item_id":"i1","partial_transcript":"你"}`)
-	writeServerEvent(t, session.ctx, conn,
+	writeServerEvent(session.ctx, t, conn,
 		`{"type":"conversation.item.input_audio_transcription.completed","item_id":"i1","transcript":"你好。"}`)
-	writeServerEvent(t, session.ctx, conn,
+	writeServerEvent(session.ctx, t, conn,
 		`{"type":"conversation.item.input_audio_transcription.partial","item_id":"i2","partial_transcript":"世"}`)
-	writeServerEvent(t, session.ctx, conn,
+	writeServerEvent(session.ctx, t, conn,
 		`{"type":"conversation.item.input_audio_transcription.completed","item_id":"i2","transcript":"世界。"}`)
-	writeServerEvent(t, session.ctx, conn, `{"type":"session.closed"}`)
+	writeServerEvent(session.ctx, t, conn, `{"type":"session.closed"}`)
 
 	results := collectResults(t, session)
 	want := []string{"你", "你好。", "你好。世", "你好。世界。", "你好。世界。"}
@@ -314,11 +315,11 @@ func TestDoubaoReadLoop_RepeatedCompletedReplacesSegment(t *testing.T) {
 
 	go session.readLoop(session.ctx)
 
-	writeServerEvent(t, session.ctx, conn,
+	writeServerEvent(session.ctx, t, conn,
 		`{"type":"conversation.item.input_audio_transcription.completed","item_id":"i1","transcript":"你好。"}`)
-	writeServerEvent(t, session.ctx, conn,
+	writeServerEvent(session.ctx, t, conn,
 		`{"type":"conversation.item.input_audio_transcription.completed","item_id":"i1","transcript":"你好！"}`)
-	writeServerEvent(t, session.ctx, conn, `{"type":"session.closed"}`)
+	writeServerEvent(session.ctx, t, conn, `{"type":"session.closed"}`)
 
 	results := collectResults(t, session)
 	last := results[len(results)-1]
@@ -335,15 +336,15 @@ func TestDoubaoReadLoop_IgnoresUnrelatedEvents(t *testing.T) {
 
 	go session.readLoop(session.ctx)
 
-	writeServerEvent(t, session.ctx, conn, `{"type":"input_audio_buffer.speech_started","item_id":"i1"}`)
-	writeServerEvent(t, session.ctx, conn, `{"type":"conversation.item.added","item":{"id":"i1"}}`)
+	writeServerEvent(session.ctx, t, conn, `{"type":"input_audio_buffer.speech_started","item_id":"i1"}`)
+	writeServerEvent(session.ctx, t, conn, `{"type":"conversation.item.added","item":{"id":"i1"}}`)
 	if err := conn.Write(session.ctx, websocket.MessageBinary, []byte{0x00, 0x01}); err != nil {
 		t.Logf("write binary frame: %v", err)
 	}
-	writeServerEvent(t, session.ctx, conn, `not json at all`)
-	writeServerEvent(t, session.ctx, conn,
+	writeServerEvent(session.ctx, t, conn, `not json at all`)
+	writeServerEvent(session.ctx, t, conn,
 		`{"type":"conversation.item.input_audio_transcription.completed","item_id":"i1","transcript":"好。"}`)
-	writeServerEvent(t, session.ctx, conn, `{"type":"session.closed"}`)
+	writeServerEvent(session.ctx, t, conn, `{"type":"session.closed"}`)
 
 	results := collectResults(t, session)
 	if len(results) != 2 {
@@ -364,13 +365,13 @@ func TestDoubaoReadLoop_IgnoresPartialAfterCompleted(t *testing.T) {
 
 	go session.readLoop(session.ctx)
 
-	writeServerEvent(t, session.ctx, conn,
+	writeServerEvent(session.ctx, t, conn,
 		`{"type":"conversation.item.input_audio_transcription.partial","item_id":"i1","partial_transcript":"你好。"}`)
-	writeServerEvent(t, session.ctx, conn,
+	writeServerEvent(session.ctx, t, conn,
 		`{"type":"conversation.item.input_audio_transcription.completed","item_id":"i1","transcript":"你好"}`)
-	writeServerEvent(t, session.ctx, conn,
+	writeServerEvent(session.ctx, t, conn,
 		`{"type":"conversation.item.input_audio_transcription.partial","item_id":"i1","partial_transcript":"你好"}`)
-	writeServerEvent(t, session.ctx, conn, `{"type":"session.closed"}`)
+	writeServerEvent(session.ctx, t, conn, `{"type":"session.closed"}`)
 
 	results := collectResults(t, session)
 	last := results[len(results)-1]
@@ -387,7 +388,7 @@ func TestDoubaoReadLoop_ErrorEvent(t *testing.T) {
 
 	go session.readLoop(session.ctx)
 
-	writeServerEvent(t, session.ctx, conn, `{"type":"session.failed","error":{"code":"quota_exceeded","message":"no quota"}}`)
+	writeServerEvent(session.ctx, t, conn, `{"type":"session.failed","error":{"code":"quota_exceeded","message":"no quota"}}`)
 
 	results := collectResults(t, session)
 	if len(results) != 1 || results[0].Err == nil {
@@ -406,7 +407,7 @@ func TestDoubaoReadLoop_SocketCloseWithoutSessionClosed(t *testing.T) {
 
 	go session.readLoop(session.ctx)
 
-	writeServerEvent(t, session.ctx, conn,
+	writeServerEvent(session.ctx, t, conn,
 		`{"type":"conversation.item.input_audio_transcription.completed","item_id":"i1","transcript":"你好。"}`)
 	_ = conn.Close(websocket.StatusNormalClosure, "")
 

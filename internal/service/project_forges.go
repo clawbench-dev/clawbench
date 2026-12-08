@@ -124,7 +124,7 @@ func UpsertProjectForge(pf ProjectForge) error {
 	}
 	source := pf.Source
 	if source == "" {
-		source = "manual"
+		source = LiveNoteShotReasonManual
 	}
 	_, err := store.WriteExec(
 		`INSERT INTO project_forges (project_id, platform, host, scheme, owner, repo, source)
@@ -192,7 +192,8 @@ func ClearAllProjectForges() (int64, error) {
 	removed, _ := res.RowsAffected()
 
 	for _, id := range projectIDs {
-		if _, execErr := tx.ExecContext(context.Background(),
+		if _, execErr := tx.ExecContext(
+			context.Background(),
 			`UPDATE projects SET forge_bind_opt_out = 1, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
 			id,
 		); execErr != nil {

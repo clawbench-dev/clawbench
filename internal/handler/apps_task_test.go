@@ -22,9 +22,9 @@ func putTaskApp(t *testing.T, reg *apphost.Registry, id string, withCap bool) {
 }
 
 // taskReq 构造一个平台能力请求。
-func taskReq(method, url, appID, payload string) *http.Request {
+func taskReq(appID, payload string) *http.Request {
 	body := `{"appId":"` + appID + `","payload":` + payload + `}`
-	r := httptest.NewRequest(method, url, strings.NewReader(body))
+	r := httptest.NewRequest(http.MethodPost, "/api/apps/_task", strings.NewReader(body))
 	r.Header.Set("Content-Type", "application/json")
 	r.Header.Set(appCapabilityHeader, issueTestToken(appID, "/tmp"))
 	return r
@@ -42,7 +42,7 @@ func TestServeAppTaskCreate_RequiresCapability(t *testing.T) {
 	putTaskApp(t, reg, "bare", false)
 
 	w := httptest.NewRecorder()
-	r := projectCookie(taskReq(http.MethodPost, "/api/apps/_task", "bare",
+	r := projectCookie(taskReq("bare",
 		`{"name":"n","cron":"0 * * * *","script":"echo hi"}`), t.TempDir())
 	testRouter(r).ServeHTTP(w, r)
 	if w.Code != http.StatusForbidden {
@@ -69,14 +69,14 @@ func TestServeAppTaskCreate_Validation(t *testing.T) {
 	}
 	for _, tc := range cases {
 		w := httptest.NewRecorder()
-		testRouter(projectCookie(taskReq(http.MethodPost, "/api/apps/_task", "app1", tc.body), proj)).ServeHTTP(w, projectCookie(taskReq(http.MethodPost, "/api/apps/_task", "app1", tc.body), proj))
+		testRouter(projectCookie(taskReq("app1", tc.body), proj)).ServeHTTP(w, projectCookie(taskReq("app1", tc.body), proj))
 		if w.Code != tc.want {
 			t.Fatalf("%s: status = %d, want %d: %s", tc.name, w.Code, tc.want, w.Body.String())
 		}
 	}
 
 	w := httptest.NewRecorder()
-	testRouter(taskReq(http.MethodPost, "/api/apps/_task", "ghost", `{"name":"n"}`)).ServeHTTP(w, taskReq(http.MethodPost, "/api/apps/_task", "ghost", `{"name":"n"}`))
+	testRouter(taskReq("ghost", `{"name":"n"}`)).ServeHTTP(w, taskReq("ghost", `{"name":"n"}`))
 	if w.Code != http.StatusNotFound {
 		t.Fatalf("unknown app: status = %d, want 404", w.Code)
 	}
@@ -89,7 +89,7 @@ func TestServeAppTaskCreate_Validation(t *testing.T) {
 
 	// 有脚本、有 cron、有项目，但没装配调度器：明确 503，不假装成功。
 	w = httptest.NewRecorder()
-	ServeAppTaskCreate(w, projectCookie(taskReq(http.MethodPost, "/api/apps/_task", "app1",
+	ServeAppTaskCreate(w, projectCookie(taskReq("app1",
 		`{"name":"n","cron":"0 * * * *","script":"echo hi"}`), proj))
 	if w.Code != http.StatusServiceUnavailable {
 		t.Fatalf("no scheduler: status = %d, want 503: %s", w.Code, w.Body.String())

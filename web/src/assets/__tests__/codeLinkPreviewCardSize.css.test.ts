@@ -8,8 +8,9 @@ import { join } from 'node:path'
  *
  * Media cards used to widen to 960px while code cards stayed at 720px, so
  * clicking a PNG and then the file beside it resized the card mid-read. The
- * width now lives only in the base `.code-link-preview-floating` rule and
- * `.is-media` overrides nothing but `max-height`.
+ * width now lives only in the shared card shell (`.anchored-card`, which the
+ * preview and the commit detail card both use) and `.is-media` overrides
+ * nothing but `max-height`.
  *
  * jsdom has no CSS engine, so a mounted component cannot observe this — the
  * declarations are read off the stylesheet (same pattern as
@@ -21,14 +22,20 @@ const css = readFileSync(
   'utf8',
 )
 
+/** The shared floating-card shell both the preview and the commit card use. */
+const shellCss = readFileSync(
+  join(__dirname, '..', 'anchored-card.css'),
+  'utf8',
+)
+
 function stripComments(source: string): string {
   return source.replace(/\/\*[\s\S]*?\*\//g, '')
 }
 
 /** Declaration block of the first rule whose selector is exactly `sel`. */
-function ruleDecls(sel: string): string | null {
+function ruleDecls(sel: string, source = css): string | null {
   const escaped = sel.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-  const m = stripComments(css).match(
+  const m = stripComments(source).match(
     new RegExp(`(?:^|[},])\\s*${escaped}\\s*\\{([^}]*)\\}`),
   )
   return m ? m[1] : null
@@ -36,7 +43,7 @@ function ruleDecls(sel: string): string | null {
 
 describe('code link preview card width', () => {
   it('defines the single card width on the base rule', () => {
-    const decls = ruleDecls('.code-link-preview-floating')
+    const decls = ruleDecls('.anchored-card', shellCss)
     expect(decls, 'base card rule must exist').not.toBeNull()
     expect(decls).toMatch(/width:\s*min\(\s*calc\(\s*720\s*\*\s*var\(--dp\)\s*\)\s*,\s*calc\(100vw - calc\(\s*24\s*\*\s*var\(--dp\)\s*\)\)\s*\)/)
   })

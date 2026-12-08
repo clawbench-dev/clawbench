@@ -936,8 +936,8 @@ func maxMockPause() time.Duration {
 }
 
 func pause(ctx context.Context, d time.Duration) error {
-	if max := maxMockPause(); d > max {
-		d = max
+	if limit := maxMockPause(); d > limit {
+		d = limit
 	}
 	t := time.NewTimer(d)
 	defer t.Stop()

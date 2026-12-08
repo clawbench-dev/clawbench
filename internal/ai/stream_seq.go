@@ -40,7 +40,7 @@ func stableSessionHash(sessionID string) uint32 {
 	// FNV-1a 32：与会话 id 一一对应即可，碰撞只会让两个会话的序号交错，不进
 	// 行任何「同会话」判定之外的用途。
 	h := uint32(2166136261)
-	for i := 0; i < len(sessionID); i++ {
+	for i := range len(sessionID) {
 		h ^= uint32(sessionID[i])
 		h *= 16777619
 	}
@@ -123,7 +123,7 @@ func (c *ACPConn) noteReasoningClosed(parent string) {
 // completeThinking reports whether a text chunk for `parent` should announce
 // that the reasoning before it is complete. True when reasoning is known to be
 // open (a thought chunk arrived since the last tool call), or when none was ever
-// seen this turn (the historical behaviour). Announces at most once per block.
+// seen this turn (the historical behavior). Announces at most once per block.
 func (c *ACPConn) completeThinking(parent string) bool {
 	c.thinkingClose.mu.Lock()
 	defer c.thinkingClose.mu.Unlock()

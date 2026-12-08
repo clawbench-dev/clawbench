@@ -466,7 +466,8 @@ func (at *activeTurn) runTurnFinalize() TurnResult {
 	// only present after Finalize). Auto-continue policy lives in
 	// classifyTurnAbnormality — see auto_continue.go for the exclusions.
 	result.AbnormalReason = classifyTurnAbnormality(
-		runResult.CancelReason, runResult.ReceivedTerminal, runResult.Empty, runResult.Blocks)
+		runResult.CancelReason, runResult.ReceivedTerminal, runResult.Empty, runResult.Blocks,
+	)
 
 	// The auto-cruise completion signal, read from this turn's FINAL answer.
 	// ExtractLastAnswerFromBlocks is the same extractor the summary/preview
@@ -475,7 +476,8 @@ func (at *activeTurn) runTurnFinalize() TurnResult {
 	// cancelled/empty turn has no conclusion to confirm.
 	if result.CancelReason == "" && result.Err == "" && !result.Empty {
 		result.GoalSatisfied = grouprouting.Parse(
-			summarize.ExtractLastAnswerFromBlocks(runResult.Blocks)).GoalSatisfied
+			summarize.ExtractLastAnswerFromBlocks(runResult.Blocks),
+		).GoalSatisfied
 	}
 
 	slog.Info("ai stream run done",
@@ -555,7 +557,7 @@ func (s TurnSpec) effectiveTimelineSessionID() string {
 // between member turns the count falls back to 0 while the loop is still
 // reading and writing the DB — a fixture that waits for zero there would tear
 // the handles down mid-run. Reported separately, not fixed here: counting that
-// goroutine is a behaviour change, not a comment fix. A magnitude is meaningful
+// goroutine is a behavior change, not a comment fix. A magnitude is meaningful
 // only on a path known to count once, so any sample or delta against these
 // numbers assumes exactly that — it does not hold in general, and a baseline
 // comparison on an interactive path counts the same goroutine twice.
@@ -584,8 +586,10 @@ func (s TurnSpec) effectiveTimelineSessionID() string {
 // synchronously by the cron tick and the event drain, and resumeExecution runs
 // on the startup goroutine that walks the interrupted rows one at a time. That
 // is why the unit is "one run", not "one goroutine".
-var turnStartedCount atomic.Uint64
-var turnInFlightCount atomic.Int64
+var (
+	turnStartedCount  atomic.Uint64
+	turnInFlightCount atomic.Int64
+)
 
 // beginTurn records that a session-run goroutine is in flight. The returned func
 // must be called (deferred) once the goroutine is done touching the DB.

@@ -272,11 +272,14 @@ func TestServeEnterpriseConfigPut_RequiresLocalPasswordToEnable(t *testing.T) {
 	teardown := enterpriseTestEnv(t)
 	defer teardown()
 
-	origSession, origCookie := model.SessionToken, model.CookieToken
+	// LocalPasswordConfigured also looks at the bcrypt hash, which earlier tests
+	// in this package leave behind after loading a fixture config. Clear all
+	// three or this test's premise ("no local password") depends on test order.
+	origSession, origCookie, origHash := model.SessionToken, model.CookieToken, model.PasswordHash
 	defer func() {
-		model.SessionToken, model.CookieToken = origSession, origCookie
+		model.SessionToken, model.CookieToken, model.PasswordHash = origSession, origCookie, origHash
 	}()
-	model.SessionToken, model.CookieToken = "", ""
+	model.SessionToken, model.CookieToken, model.PasswordHash = "", "", nil
 	model.ConfigInstance.Auth.Enterprise = model.EnterpriseAuthConfig{}
 
 	body := map[string]any{

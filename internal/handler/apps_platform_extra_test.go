@@ -12,13 +12,6 @@ import (
 	"clawbench/internal/service"
 )
 
-func platformBody(appID, payload string) string {
-	if payload == "" {
-		return `{"appId":"` + appID + `"}`
-	}
-	return `{"appId":"` + appID + `","payload":` + payload + `}`
-}
-
 func TestScriptOutcomeName(t *testing.T) {
 	cases := map[service.ScriptOutcome]string{
 		service.ScriptSucceeded: "succeeded",

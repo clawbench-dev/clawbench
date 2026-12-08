@@ -140,7 +140,7 @@ func camelToSnakeTokens(camelKey string) string {
 		return "cache_creation_input_tokens"
 	}
 	var b []byte
-	for i := 0; i < len(camelKey); i++ {
+	for i := range len(camelKey) {
 		ch := camelKey[i]
 		if ch >= 'A' && ch <= 'Z' {
 			if i > 0 {

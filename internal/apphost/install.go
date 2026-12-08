@@ -128,7 +128,7 @@ func (r *Registry) stageFrom(stage string) (*Staged, error) {
 	m, err := LoadManifest(filepath.Join(appDir, ManifestFileName))
 	if err != nil {
 		_ = os.RemoveAll(stage)
-		return nil, fmt.Errorf("%w: %v", ErrNotAnApp, err)
+		return nil, fmt.Errorf("%w: %w", ErrNotAnApp, err)
 	}
 	s := &Staged{ID: m.ID, Name: m.Name, Kind: m.Kind, reg: r, appDir: appDir, stage: stage}
 	if _, statErr := os.Stat(r.Dir(m.ID)); statErr == nil {
@@ -173,7 +173,7 @@ func appRootIn(dir string) (string, error) {
 func extractZipApp(archivePath, dest string) error {
 	zr, err := zip.OpenReader(archivePath)
 	if err != nil {
-		return fmt.Errorf("%w: it is not a readable zip (%v)", ErrNotAnApp, err)
+		return fmt.Errorf("%w: it is not a readable zip: %w", ErrNotAnApp, err)
 	}
 	defer func() { _ = zr.Close() }()
 

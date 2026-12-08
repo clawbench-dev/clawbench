@@ -1,6 +1,7 @@
 package llm
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/base64"
@@ -535,6 +536,24 @@ type openAIStreamState struct {
 	truncated bool
 }
 
+// consumeStreamChunk applies one decoded SSE chunk: provider errors end the
+// stream, usage is recorded, and the delta is forwarded. It reports whether the
+// caller should keep reading.
+func (c *openAIClient) consumeStreamChunk(ctx context.Context, ch chan<- Event, chunk oaStreamChunk, st *openAIStreamState) bool {
+	if chunk.Error != nil {
+		emitTerminal(ctx, ch, fmt.Errorf("openai: %s", chunk.Error.Message))
+		return false
+	}
+	if chunk.Usage != nil {
+		st.usage = &Usage{
+			InputTokens:     chunk.Usage.PromptTokens,
+			OutputTokens:    chunk.Usage.CompletionTokens,
+			CacheReadTokens: cachedPromptTokens(chunk.Usage),
+		}
+	}
+	return st.consumeDelta(ctx, ch, chunk)
+}
+
 // readStream parses the SSE body, emitting events until the stream ends.
 func (c *openAIClient) readStream(ctx context.Context, body io.Reader, ch chan<- Event) {
 	st := &openAIStreamState{seenCall: make(map[int]bool)}
@@ -555,23 +574,20 @@ func (c *openAIClient) readStream(ctx context.Context, body io.Reader, ch chan<-
 			// gateways inject keepalives and vendor-specific frames.
 			continue
 		}
-		if chunk.Error != nil {
-			emitTerminal(ctx, ch, fmt.Errorf("openai: %s", chunk.Error.Message))
-			return
-		}
-		if chunk.Usage != nil {
-			st.usage = &Usage{
-				InputTokens:     chunk.Usage.PromptTokens,
-				OutputTokens:    chunk.Usage.CompletionTokens,
-				CacheReadTokens: cachedPromptTokens(chunk.Usage),
-			}
-		}
-		// A false result means the consumer is gone; the caller stops.
-		if !st.consumeDelta(ctx, ch, chunk) {
+		// A false result means the stream is finished: an error frame was
+		// emitted, or the consumer is gone.
+		if !c.consumeStreamChunk(ctx, ch, chunk, st) {
 			return
 		}
 	}
 
+	c.finishStream(ctx, ch, st, sawDone, scanner)
+}
+
+// finishStream reports how the stream ended once the body is exhausted: a read
+// error, a reply cut off mid-stream, a reply cut off at the output cap, an empty
+// answer, or a clean finish.
+func (c *openAIClient) finishStream(ctx context.Context, ch chan<- Event, st *openAIStreamState, sawDone bool, scanner *bufio.Scanner) {
 	if err := scanner.Err(); err != nil && !errors.Is(err, context.Canceled) {
 		emitTerminal(ctx, ch, fmt.Errorf("openai: read stream: %w", err))
 		return

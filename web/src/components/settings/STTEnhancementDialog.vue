@@ -216,7 +216,7 @@ watch(
   color: var(--text-secondary, #6b7280);
 }
 .stt-enh__state--error {
-  color: var(--color-danger, #e5484d);
+  color: var(--color-red, #e5484d);
 }
 
 .stt-enh__section {

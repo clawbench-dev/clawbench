@@ -3075,7 +3075,7 @@ func TestGateUnconfirmedACPModels_NonACPAgentNeverFlagged(t *testing.T) {
 
 // Guards the premise the two tests above depend on: registering capabilities
 // really does flip HasConfirmedACPModels. If this ever fails, those tests are
-// asserting against the wrong state rather than a real behaviour.
+// asserting against the wrong state rather than a real behavior.
 func TestGateUnconfirmed_RegistryUpdateFlipsConfirmed(t *testing.T) {
 	defer setupAgentTestEnv(t)()
 
@@ -3161,28 +3161,13 @@ func waitForInitialized(t *testing.T, agentID string) {
 	for time.Now().Before(deadline) {
 		var n int
 		if err := store.ReadDB().QueryRow(
-			"SELECT acp_initialized FROM agents WHERE id = ?", agentID).Scan(&n); err == nil && n == 1 {
+			"SELECT acp_initialized FROM agents WHERE id = ?", agentID,
+		).Scan(&n); err == nil && n == 1 {
 			return
 		}
 		time.Sleep(5 * time.Millisecond)
 	}
 	t.Fatalf("agent %s was never marked initialized within 5s", agentID)
-}
-
-// waitForConfirmedModels blocks until the registry actually holds a model list
-// for the agent. waitForProbeFinish only proves the goroutine released its
-// in-flight slot, which can happen before the registry write is observable, so a
-// test that flips the probe's behaviour needs to wait for the RESULT.
-func waitForConfirmedModels(t *testing.T, agentID string) {
-	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
-	for time.Now().Before(deadline) {
-		if ai.HasConfirmedACPModels(agentID) {
-			return
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
-	t.Fatalf("agent %s never reported models within 5s", agentID)
 }
 
 // A FAILED probe must NOT mark the agent initialized.
@@ -3213,7 +3198,8 @@ func TestAutoProbe_FailedProbeDoesNotMarkInitialized(t *testing.T) {
 
 	var initialized int
 	require.NoError(t, store.ReadDB().QueryRow(
-		"SELECT acp_initialized FROM agents WHERE id = ?", agent.ID).Scan(&initialized))
+		"SELECT acp_initialized FROM agents WHERE id = ?", agent.ID,
+	).Scan(&initialized))
 	assert.Equal(t, 0, initialized,
 		"a failed probe must leave the agent uninitialized so the next session asks again")
 }
@@ -3240,7 +3226,8 @@ func TestAutoProbe_EmptySuccessMarksInitialized(t *testing.T) {
 
 	var initialized int
 	require.NoError(t, store.ReadDB().QueryRow(
-		"SELECT acp_initialized FROM agents WHERE id = ?", agent.ID).Scan(&initialized))
+		"SELECT acp_initialized FROM agents WHERE id = ?", agent.ID,
+	).Scan(&initialized))
 	assert.Equal(t, 1, initialized,
 		"an answer with no models is still an answer — do not ask again")
 

@@ -58,12 +58,12 @@ func AuthenticateLDAP(ctx context.Context, cfg model.LDAPAuthConfig, username, p
 
 	conn, err := dialEnterpriseLDAP(ctx, cfg)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrEnterpriseDirectoryUnavailable, err)
+		return nil, fmt.Errorf("%w: %w", ErrEnterpriseDirectoryUnavailable, err)
 	}
-	defer conn.Close()
+	defer func() { _ = conn.Close() }()
 
 	if cfg.BindDN != "" {
-		if err := conn.Bind(cfg.BindDN, cfg.BindPassword); err != nil {
+		if bindErr := conn.Bind(cfg.BindDN, cfg.BindPassword); bindErr != nil {
 			return nil, fmt.Errorf("%w: service account bind failed", ErrEnterpriseDirectoryUnavailable)
 		}
 	}
@@ -75,9 +75,9 @@ func AuthenticateLDAP(ctx context.Context, cfg model.LDAPAuthConfig, username, p
 
 	userConn, err := dialEnterpriseLDAP(ctx, cfg)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrEnterpriseDirectoryUnavailable, err)
+		return nil, fmt.Errorf("%w: %w", ErrEnterpriseDirectoryUnavailable, err)
 	}
-	defer userConn.Close()
+	defer func() { _ = userConn.Close() }()
 	if err := userConn.Bind(entry.DN, password); err != nil {
 		return nil, classifyLDAPBindError(err)
 	}
@@ -96,16 +96,16 @@ func TestLDAPConnection(ctx context.Context, cfg model.LDAPAuthConfig, sampleUse
 	if err != nil {
 		return nil, err
 	}
-	defer conn.Close()
+	defer func() { _ = conn.Close() }()
 
 	if cfg.BindDN != "" {
-		if err := conn.Bind(cfg.BindDN, cfg.BindPassword); err != nil {
-			return nil, fmt.Errorf("service account bind failed: %w", err)
+		if bindErr := conn.Bind(cfg.BindDN, cfg.BindPassword); bindErr != nil {
+			return nil, fmt.Errorf("service account bind failed: %w", bindErr)
 		}
 	}
 
 	// Prove the base DN exists even when no sample user is supplied.
-	if _, err := conn.Search(ldap.NewSearchRequest(
+	if _, searchErr := conn.Search(ldap.NewSearchRequest(
 		cfg.BaseDN,
 		ldap.ScopeBaseObject,
 		ldap.NeverDerefAliases,
@@ -113,8 +113,8 @@ func TestLDAPConnection(ctx context.Context, cfg model.LDAPAuthConfig, sampleUse
 		"(objectClass=*)",
 		[]string{"objectClass"},
 		nil,
-	)); err != nil {
-		return nil, fmt.Errorf("base_dn search failed: %w", err)
+	)); searchErr != nil {
+		return nil, fmt.Errorf("base_dn search failed: %w", searchErr)
 	}
 
 	sampleUsername = strings.TrimSpace(sampleUsername)
@@ -126,19 +126,19 @@ func TestLDAPConnection(ctx context.Context, cfg model.LDAPAuthConfig, sampleUse
 		return nil, err
 	}
 	return map[string]string{
-		"dn":           entry.DN,
-		"display_name": strings.TrimSpace(entry.GetAttributeValue(cfg.AttrDisplayName)),
-		"email":        strings.TrimSpace(entry.GetAttributeValue(cfg.AttrEmail)),
-		"department":   strings.TrimSpace(entry.GetAttributeValue(cfg.AttrDepartment)),
-		"employee_id":  strings.TrimSpace(entry.GetAttributeValue(cfg.AttrEmployeeID)),
-		"title":        strings.TrimSpace(entry.GetAttributeValue(cfg.AttrTitle)),
+		"dn":            entry.DN,
+		"display_name":  strings.TrimSpace(entry.GetAttributeValue(cfg.AttrDisplayName)),
+		"email":         strings.TrimSpace(entry.GetAttributeValue(cfg.AttrEmail)),
+		"department":    strings.TrimSpace(entry.GetAttributeValue(cfg.AttrDepartment)),
+		"employee_id":   strings.TrimSpace(entry.GetAttributeValue(cfg.AttrEmployeeID)),
+		contentKeyTitle: strings.TrimSpace(entry.GetAttributeValue(cfg.AttrTitle)),
 	}, nil
 }
 
 func dialEnterpriseLDAP(ctx context.Context, cfg model.LDAPAuthConfig) (*ldap.Conn, error) {
 	tlsCfg := &tls.Config{
 		MinVersion:         tls.VersionTLS12,
-		InsecureSkipVerify: cfg.InsecureSkipVerify, //nolint:gosec // opt-in, documented in the settings panel
+		InsecureSkipVerify: cfg.InsecureSkipVerify,
 	}
 	dialer := &net.Dialer{Timeout: enterpriseDialTimeout}
 	conn, err := ldap.DialURL(cfg.URL, ldap.DialWithDialer(dialer), ldap.DialWithTLSConfig(tlsCfg))
@@ -219,7 +219,7 @@ func classifyLDAPBindError(err error) error {
 		}
 	}
 	// Timeout / refused / TLS failure: not a credential verdict.
-	return fmt.Errorf("%w: %v", ErrEnterpriseDirectoryUnavailable, err)
+	return fmt.Errorf("%w: %w", ErrEnterpriseDirectoryUnavailable, err)
 }
 
 func identityFromLDAPEntry(entry *ldap.Entry, cfg model.LDAPAuthConfig, username string) *model.EnterpriseIdentity {
@@ -258,7 +258,7 @@ func NewOIDCClient(ctx context.Context, cfg model.OIDCAuthConfig, redirectURL st
 
 	provider, err := oidc.NewProvider(ctx, cfg.Issuer)
 	if err != nil {
-		return nil, fmt.Errorf("%w: discovery failed: %v", ErrEnterpriseDirectoryUnavailable, err)
+		return nil, fmt.Errorf("%w: discovery failed: %w", ErrEnterpriseDirectoryUnavailable, err)
 	}
 	scopes := strings.Fields(cfg.Scopes)
 	if !slices.Contains(scopes, oidc.ScopeOpenID) {

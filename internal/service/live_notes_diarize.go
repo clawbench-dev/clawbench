@@ -191,93 +191,128 @@ func RelabelLiveNoteChannel(token, channel, baseSpeaker string, baseAt int64, re
 	if len(res.Segments) == 0 {
 		return 0, 0, nil
 	}
-	var meetingStart int64
-	err = store.ReadDB().QueryRow(
-		`SELECT started_at FROM live_notes WHERE token = ?`, token,
-	).Scan(&meetingStart)
+	baseAt, err = liveNoteRelabelBaseAt(token, baseAt)
 	if err != nil {
 		return 0, 0, err
 	}
+	lines, err := loadDiarizeSegments(token, channel)
+	if err != nil {
+		return 0, 0, err
+	}
+	if len(lines) == 0 {
+		return 0, 0, nil
+	}
+	labels := diarizeLabels(res, lines[0].speaker, baseSpeaker, names, groups)
+	return applyDiarizeLabels(lines, res, labels, baseAt, groups)
+}
+
+// liveNoteRelabelBaseAt resolves the wall-clock zero point of the diarization
+// result: the caller's value when it has one, otherwise the meeting start.
+func liveNoteRelabelBaseAt(token string, baseAt int64) (int64, error) {
+	var meetingStart int64
+	if err := store.ReadDB().QueryRow(
+		`SELECT started_at FROM live_notes WHERE token = ?`, token,
+	).Scan(&meetingStart); err != nil {
+		return 0, err
+	}
 	if meetingStart <= 0 {
-		return 0, 0, errors.New("meeting has no start time")
+		return 0, errors.New("meeting has no start time")
 	}
 	if baseAt <= 0 {
-		baseAt = meetingStart
+		return meetingStart, nil
 	}
+	return baseAt, nil
+}
+
+// loadDiarizeSegments reads the transcript lines of one channel in id order.
+func loadDiarizeSegments(token, channel string) ([]diarizeSegment, error) {
 	rows, err := store.ReadDB().Query(
 		`SELECT id, started_at, duration_ms, speaker
 		   FROM live_notes_segments WHERE token = ? AND channel = ?`,
 		token, channel,
 	)
 	if err != nil {
-		return 0, 0, err
+		return nil, err
 	}
-	defer rows.Close()
+	defer func() { _ = rows.Close() }()
 
 	var lines []diarizeSegment
 	for rows.Next() {
 		var s diarizeSegment
 		if scanErr := rows.Scan(&s.id, &s.startedAt, &s.durationMS, &s.speaker); scanErr != nil {
-			return 0, 0, scanErr
+			return nil, scanErr
 		}
 		lines = append(lines, s)
 	}
-	if rowsErr := rows.Err(); rowsErr != nil {
-		return 0, 0, rowsErr
-	}
-	if len(lines) == 0 {
-		return 0, 0, nil
-	}
+	return lines, rows.Err()
+}
 
-	canonical := func(cluster int) int {
-		if rep, ok := groups[cluster]; ok {
-			return rep
-		}
-		return cluster
+// canonicalCluster folds a 0.7-merged cluster onto the cluster whose label it
+// shares. Clusters without an entry keep their own identity.
+func canonicalCluster(groups map[int]int, cluster int) int {
+	if rep, ok := groups[cluster]; ok {
+		return rep
 	}
-	dominant := canonical(dominantSpeaker(res.Segments))
+	return cluster
+}
+
+// diarizeLabels names every cluster in the split: the dominant voice keeps the
+// channel's existing name, the rest get a numbered suffix, and an enrolled
+// voice overrides both.
+func diarizeLabels(res voiceprint.DiarizeResult, firstSpeaker, baseSpeaker string, names map[int]string, groups map[int]int) map[int]string {
+	dominant := canonicalCluster(groups, dominantSpeaker(res.Segments))
 	base := baseSpeaker
 	if base == "" {
-		base = lines[0].speaker
+		base = firstSpeaker
 	}
 	labels := map[int]string{dominant: base}
 	for _, seg := range res.Segments {
-		key := canonical(seg.Speaker)
+		key := canonicalCluster(groups, seg.Speaker)
 		if _, ok := labels[key]; ok {
 			continue
 		}
 		labels[key] = speakerSuffix(base, len(labels))
 	}
 	// The enrolled voice wins over the generic suffix: the cluster that sounds
-	// like the user is labelled as them, everyone else keeps a numbered name.
+	// like the user is labeled as them, everyone else keeps a numbered name.
 	for cluster, name := range names {
 		if name != "" {
-			labels[canonical(cluster)] = name
+			labels[canonicalCluster(groups, cluster)] = name
 		}
 	}
+	return labels
+}
 
-	changed, speakers = 0, len(labels)
+// bestOverlappingSpeaker returns the cluster covering the most of
+// [relStart, relEnd) and how many milliseconds it covers.
+func bestOverlappingSpeaker(res voiceprint.DiarizeResult, relStart, relEnd int64) (int, int64) {
+	best, bestOverlap := -1, int64(0)
+	for _, seg := range res.Segments {
+		start := int64(seg.Start * 1000)
+		end := int64(seg.End * 1000)
+		overlap := minInt64(relEnd, end) - maxInt64(relStart, start)
+		if overlap > bestOverlap {
+			best, bestOverlap = seg.Speaker, overlap
+		}
+	}
+	return best, bestOverlap
+}
+
+// applyDiarizeLabels rewrites each transcript line with the label of the cluster
+// that covers most of it. Half the line must be covered: a line that merely
+// grazes a cluster keeps its old label rather than being assigned at random.
+func applyDiarizeLabels(lines []diarizeSegment, res voiceprint.DiarizeResult, labels map[int]string, baseAt int64, groups map[int]int) (int, int, error) {
+	changed, speakers := 0, len(labels)
 	for _, line := range lines {
 		relStart := line.startedAt - baseAt
 		if relStart < 0 {
 			continue
 		}
-		relEnd := relStart + line.durationMS
-		best, bestOverlap := -1, int64(0)
-		for _, seg := range res.Segments {
-			start := int64(seg.Start * 1000)
-			end := int64(seg.End * 1000)
-			overlap := minInt64(relEnd, end) - maxInt64(relStart, start)
-			if overlap > bestOverlap {
-				best, bestOverlap = seg.Speaker, overlap
-			}
-		}
-		// Half the line must be covered: a line that merely grazes a cluster
-		// keeps its old label rather than being assigned at random.
+		best, bestOverlap := bestOverlappingSpeaker(res, relStart, relStart+line.durationMS)
 		if best < 0 || bestOverlap*2 < line.durationMS {
 			continue
 		}
-		label := labels[canonical(best)]
+		label := labels[canonicalCluster(groups, best)]
 		if label == "" || label == line.speaker {
 			continue
 		}
@@ -320,13 +355,13 @@ func LiveNoteChannelLabels(token string) (map[string]string, error) {
 	out := map[string]string{}
 	for rows.Next() {
 		var channel, speaker string
-		if err := rows.Scan(&channel, &speaker); err != nil {
-			return nil, fmt.Errorf("live notes: scan channel label: %w", err)
+		if scanErr := rows.Scan(&channel, &speaker); scanErr != nil {
+			return nil, fmt.Errorf("live notes: scan channel label: %w", scanErr)
 		}
 		out[channel] = speaker
 	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("live notes: iterate channel labels: %w", err)
+	if iterErr := rows.Err(); iterErr != nil {
+		return nil, fmt.Errorf("live notes: iterate channel labels: %w", iterErr)
 	}
 
 	// The split's own record wins: it holds the name from before the first run,
@@ -433,61 +468,30 @@ func LiveNoteAudioFiles(token, dirPath string) ([]LiveNoteChannelFile, error) {
 	if err != nil {
 		return nil, err
 	}
-	channels := make([]string, 0, len(bases))
-	for channel := range bases {
-		channels = append(channels, channel)
-	}
-	sort.Strings(channels)
+	channels := sortedChannelNames(bases)
 	origins := liveNoteAudioOrigins(token)
 
 	var out []LiveNoteChannelFile
 	skipped := 0
 	for _, e := range entries {
 		name := e.Name()
-		if e.IsDir() || !strings.HasSuffix(name, ".webm") || LiveNoteAudioFileIsSegment(name) {
-			// Still split into segments: the merge has not run yet, so there is
-			// no whole-channel file to diarize.
+		if !isWholeChannelRecording(e) {
 			continue
 		}
 		raw, ok := liveNoteAudioChannelOfFile(name)
 		if !ok {
 			continue
 		}
-		var channel string
-		if raw == LiveNoteMixChannel {
-			// Only a solo meeting can use the mix: it has exactly one channel,
-			// and that channel's audio WAS folded into this file, so the two are
-			// the same recording.
-			if len(channels) != 1 {
-				skipped++
-				continue
-			}
-			channel = channels[0]
-		} else {
-			channel = LiveNoteAudioChannelForSlug(raw, channels)
-			if channel == "" {
-				skipped++
-				continue
-			}
+		channel, ok := liveNoteAudioChannelFor(raw, channels)
+		if !ok {
+			skipped++
+			continue
 		}
-		base := origins[raw]
-		if base <= 0 {
-			// A file assembled as the meeting went records its zero point in the
-			// append sidecar; live_notes_audio only has rows for files a merge
-			// pass produced. Without this the fallback is the channel's first
-			// transcript row, which starts at the first speech, not at the first
-			// recorded sample.
-			if state, stateErr := loadLiveNoteAppendState(
-				filepath.Join(audioDir, liveNoteAppendSidecarName(raw)),
-				filepath.Join(audioDir, name),
-			); stateErr == nil && state != nil {
-				base = state.Base
-			}
-		}
-		if base <= 0 {
-			base = bases[channel]
-		}
-		out = append(out, LiveNoteChannelFile{Channel: channel, File: name, BaseAt: base})
+		out = append(out, LiveNoteChannelFile{
+			Channel: channel,
+			File:    name,
+			BaseAt:  liveNoteAudioBaseAt(audioDir, name, raw, channel, bases, origins),
+		})
 	}
 	if skipped > 0 {
 		slog.Info("live notes: recordings with no channel to label were skipped",
@@ -495,6 +499,67 @@ func LiveNoteAudioFiles(token, dirPath string) ([]LiveNoteChannelFile, error) {
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Channel < out[j].Channel })
 	return out, nil
+}
+
+// isWholeChannelRecording reports whether a directory entry is a finished
+// whole-channel .webm. Segment files mean the merge has not run yet, so there is
+// no whole-channel recording to diarize.
+func isWholeChannelRecording(e os.DirEntry) bool {
+	if e.IsDir() || !strings.HasSuffix(e.Name(), ".webm") {
+		return false
+	}
+	return !LiveNoteAudioFileIsSegment(e.Name())
+}
+
+// sortedChannelNames returns the transcript's channel names in a stable order.
+func sortedChannelNames(bases map[string]int64) []string {
+	channels := make([]string, 0, len(bases))
+	for channel := range bases {
+		channels = append(channels, channel)
+	}
+	sort.Strings(channels)
+	return channels
+}
+
+// liveNoteAudioChannelFor resolves which transcript channel a recording belongs
+// to. The mix file is usable only for a solo meeting: it has exactly one
+// channel, and that channel's audio WAS folded into this file, so the two are
+// the same recording. Anything unresolvable is skipped rather than guessed at —
+// a mix of several voices carries every speaker at once, so its spans cannot be
+// handed to one channel.
+func liveNoteAudioChannelFor(raw string, channels []string) (string, bool) {
+	if raw == LiveNoteMixChannel {
+		if len(channels) != 1 {
+			return "", false
+		}
+		return channels[0], true
+	}
+	channel := LiveNoteAudioChannelForSlug(raw, channels)
+	return channel, channel != ""
+}
+
+// liveNoteAudioBaseAt picks the wall-clock zero point of a recording: the origin
+// recorded when the file was assembled, then the append sidecar, then the
+// channel's first transcript row.
+func liveNoteAudioBaseAt(audioDir, name, raw, channel string, bases, origins map[string]int64) int64 {
+	base := origins[raw]
+	if base <= 0 {
+		// A file assembled as the meeting went records its zero point in the
+		// append sidecar; live_notes_audio only has rows for files a merge pass
+		// produced. Without this the fallback is the channel's first transcript
+		// row, which starts at the first speech, not at the first recorded
+		// sample.
+		if state, stateErr := loadLiveNoteAppendState(
+			filepath.Join(audioDir, liveNoteAppendSidecarName(raw)),
+			filepath.Join(audioDir, name),
+		); stateErr == nil && state != nil {
+			base = state.Base
+		}
+	}
+	if base <= 0 {
+		base = bases[channel]
+	}
+	return base
 }
 
 // liveNoteTranscriptChannelBases maps each channel that carries transcript lines

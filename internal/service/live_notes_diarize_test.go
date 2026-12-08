@@ -109,6 +109,9 @@ func TestRelabelLiveNoteChannel(t *testing.T) {
 		}
 		got = append(got, s)
 	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
 	if len(got) != 2 || got[0] != "张三" || got[1] != "张三 2" {
 		t.Fatalf("labels = %v, want [张三 张三 2]", got)
 	}
@@ -174,6 +177,9 @@ func TestRelabelUsesChannelBaseAt(t *testing.T) {
 			t.Fatal(err)
 		}
 		got = append(got, s)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
 	}
 	if len(got) != 2 || got[0] != "张三" || got[1] != "张三 2" {
 		t.Fatalf("labels = %v, want [张三 张三 2]", got)
@@ -436,6 +442,9 @@ func TestRelabelMergedGroupsShareOneLabel(t *testing.T) {
 			t.Fatal(err)
 		}
 		got = append(got, s)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
 	}
 	if len(got) != 2 || got[0] != "张三" || got[1] != "张三" {
 		t.Fatalf("labels = %v, want both 张三", got)

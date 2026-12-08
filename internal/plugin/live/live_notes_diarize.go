@@ -159,6 +159,11 @@ func ServeLiveNotesDiarizeRun(w http.ResponseWriter, r *http.Request) {
 	httpx.WriteJSON(w, http.StatusAccepted, map[string]any{"ok": true})
 }
 
+// diarizeAfterEndDelay is how long the transcription tail gets to land before
+// the split starts. A variable so the test suite can keep the delayed pass from
+// firing after its fixture database has been closed.
+var diarizeAfterEndDelay = 20 * time.Second
+
 // maybeDiarizeAfterEnd starts the job when the meeting asked for it.
 func maybeDiarizeAfterEnd(token string) {
 	enabled, err := service.MeetingDiarizeEnabled(token)
@@ -173,18 +178,26 @@ func maybeDiarizeAfterEnd(token string) {
 	// when the record closes. Give that pipeline a moment to land its segments,
 	// otherwise the tail of the meeting keeps the old labels.
 	go func() {
-		time.Sleep(20 * time.Second)
+		time.Sleep(diarizeAfterEndDelay)
 		startDiarize(token)
 	}()
 }
 
 func startDiarize(token string) {
+	// Only the call that actually flips the state starts a pass. Spawning the
+	// goroutine unconditionally gave a second, concurrent run every time a
+	// caller raced the first one — two passes rewriting the same rows.
+	started := false
 	setDiarizeJob(token, func(st *diarizeState) {
 		if st.Running {
 			return
 		}
 		*st = diarizeState{Running: true, Phase: "prepare"}
+		started = true
 	})
+	if !started {
+		return
+	}
 	go func() {
 		err := runDiarize(token)
 		setDiarizeJob(token, func(st *diarizeState) {

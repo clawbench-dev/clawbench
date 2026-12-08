@@ -450,19 +450,7 @@ func (c *ClawBenchACPClient) SessionUpdate(ctx context.Context, n acp.SessionNot
 	// During LoadSession replay, collect messages in buffer instead of
 	// routing to WS stream channels. The load handler reads them after
 	// the LoadSession RPC returns.
-	if c.IsLoadSessionActive() {
-		// CodeBuddy brackets the replay with historyReplay start/end markers.
-		// Record the end marker so the load handler can stop waiting as soon as
-		// the replay is genuinely complete (see ReplayEndSeen).
-		if n.Update.SessionInfoUpdate != nil {
-			replayMeta, _ := n.Update.SessionInfoUpdate.Meta.Value()
-			if metaStringOf(replayMeta, metaKeyCodeBuddyHistoryReplay) == "end" {
-				c.replayEndSeen.Store(true)
-			}
-		}
-		c.loadSessionBufMu.Lock()
-		c.loadSessionBuf = append(c.loadSessionBuf, n)
-		c.loadSessionBufMu.Unlock()
+	if c.bufferReplayUpdate(n) {
 		return nil
 	}
 
@@ -490,18 +478,8 @@ func (c *ClawBenchACPClient) SessionUpdate(ctx context.Context, n acp.SessionNot
 		return nil
 	}
 
-	// OpenCode v2 sub-agent attribution (see acp_opencode_children.go): record
-	// the spawning `subagent` tool call, then stamp child frames with its id so
-	// they fold under the Agent card. A child frame whose parent cannot be
-	// resolved yet is dropped — it must never leak into the main timeline
-	// (issue #639).
-	c.noteOpenCodeSubagentCall(string(n.SessionId), n.Update)
-	if isOpenCodeChildSessionUpdate(n.Update) {
-		parentID := c.resolveOpenCodeChildParent(n.Update)
-		if parentID == "" {
-			return nil
-		}
-		stampParentToolCallID(&n.Update, parentID)
+	if !c.attributeOpenCodeChild(string(n.SessionId), &n.Update) {
+		return nil
 	}
 
 	// Cache tool input from tool_call / tool_call_update frames. Some agents
@@ -528,6 +506,44 @@ func (c *ClawBenchACPClient) SessionUpdate(ctx context.Context, n acp.SessionNot
 		work.commands.observe(n.Update)
 	}
 	return nil
+}
+
+// bufferReplayUpdate records a LoadSession replay frame in the replay buffer
+// and reports whether the update was consumed by it.
+func (c *ClawBenchACPClient) bufferReplayUpdate(n acp.SessionNotification) bool {
+	if !c.IsLoadSessionActive() {
+		return false
+	}
+	// CodeBuddy brackets the replay with historyReplay start/end markers. Record
+	// the end marker so the load handler can stop waiting as soon as the replay
+	// is genuinely complete (see ReplayEndSeen).
+	if n.Update.SessionInfoUpdate != nil {
+		replayMeta, _ := n.Update.SessionInfoUpdate.Meta.Value()
+		if metaStringOf(replayMeta, metaKeyCodeBuddyHistoryReplay) == "end" {
+			c.replayEndSeen.Store(true)
+		}
+	}
+	c.loadSessionBufMu.Lock()
+	c.loadSessionBuf = append(c.loadSessionBuf, n)
+	c.loadSessionBufMu.Unlock()
+	return true
+}
+
+// attributeOpenCodeChild folds an OpenCode v2 sub-agent frame under the tool
+// call that spawned it (see acp_opencode_children.go). A child frame whose
+// parent cannot be resolved yet is dropped — it must never leak into the main
+// timeline (issue #639) — and that is what the false return reports.
+func (c *ClawBenchACPClient) attributeOpenCodeChild(sessionID string, update *acp.SessionUpdate) bool {
+	c.noteOpenCodeSubagentCall(sessionID, *update)
+	if !isOpenCodeChildSessionUpdate(*update) {
+		return true
+	}
+	parentID := c.resolveOpenCodeChildParent(*update)
+	if parentID == "" {
+		return false
+	}
+	stampParentToolCallID(update, parentID)
+	return true
 }
 
 // handleBackgroundLifecycle consumes ordered lifecycle notifications before

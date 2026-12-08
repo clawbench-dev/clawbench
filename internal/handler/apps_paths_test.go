@@ -449,7 +449,7 @@ func TestServeAppTaskCreate_Success(t *testing.T) {
 	})
 
 	projectDir := t.TempDir()
-	r := taskReq(http.MethodPost, "/api/apps/_task", "app1",
+	r := taskReq("app1",
 		`{"name":"nightly","cron":"0 3 * * *","script":"echo hi"}`)
 	withProjectCookie(r, projectDir)
 
@@ -468,7 +468,7 @@ func TestServeAppTaskCreate_RejectsWithoutProject(t *testing.T) {
 	putTaskApp(t, reg, "app1", true)
 
 	w := httptest.NewRecorder()
-	ServeAppTaskCreate(w, taskReq(http.MethodPost, "/api/apps/_task", "app1",
+	ServeAppTaskCreate(w, taskReq("app1",
 		`{"name":"n","cron":"0 * * * *","script":"true"}`))
 	if w.Code != http.StatusBadRequest {
 		t.Fatalf("status %d, want 400 without a project", w.Code)
@@ -481,7 +481,7 @@ func TestServeAppTaskCreate_RejectsLongScript(t *testing.T) {
 
 	long := strings.Repeat("x", appTaskMaxScript+1)
 	w := httptest.NewRecorder()
-	ServeAppTaskCreate(w, taskReq(http.MethodPost, "/api/apps/_task", "app1",
+	ServeAppTaskCreate(w, taskReq("app1",
 		`{"name":"n","cron":"0 * * * *","script":"`+long+`"}`))
 	if w.Code != http.StatusBadRequest {
 		t.Fatalf("status %d, want 400 for an oversized script", w.Code)
@@ -493,7 +493,7 @@ func TestServeAppTaskCreate_RejectsMissingName(t *testing.T) {
 	putTaskApp(t, reg, "app1", true)
 
 	w := httptest.NewRecorder()
-	ServeAppTaskCreate(w, taskReq(http.MethodPost, "/api/apps/_task", "app1",
+	ServeAppTaskCreate(w, taskReq("app1",
 		`{"cron":"0 * * * *","script":"true"}`))
 	if w.Code != http.StatusBadRequest {
 		t.Fatalf("status %d, want 400 for a missing name", w.Code)

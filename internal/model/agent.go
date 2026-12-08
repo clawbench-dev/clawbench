@@ -139,7 +139,7 @@ type Agent struct {
 	// same as "never asked yet": opening an EXISTING session starts no probe,
 	// so a mask keyed on "never asked" would show "syncing…" for something that
 	// is not syncing and leave the user waiting out a timer. Runtime-only, never
-	// persisted, never marshalled on its own — handler.gateUnconfirmedACPModels
+	// persisted, never marshaled on its own — handler.gateUnconfirmedACPModels
 	// fills it in per request.
 	ModelsSyncing bool `json:"modelsSyncing,omitempty"`
 

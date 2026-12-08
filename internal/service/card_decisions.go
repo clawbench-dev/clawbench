@@ -72,12 +72,12 @@ func GetCardDecisions(sessionID string) (map[string]CardDecision, error) {
 
 // sanitizeNoticeField keeps one user- or model-supplied value on one line and
 // bounded, so a task name cannot inject extra notice lines into the prompt.
-func sanitizeNoticeField(s string, max int) string {
+func sanitizeNoticeField(s string, limit int) string {
 	s = strings.NewReplacer("\r", " ", "\n", " ", "\t", " ").Replace(s)
 	s = strings.TrimSpace(s)
 	runes := []rune(s)
-	if len(runes) > max {
-		return string(runes[:max]) + "…"
+	if len(runes) > limit {
+		return string(runes[:limit]) + "…"
 	}
 	return s
 }
@@ -96,7 +96,8 @@ func TakeCardNotices(sessionID string) string {
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	rows, err := tx.QueryContext(ctx,
+	rows, err := tx.QueryContext(
+		ctx,
 		`SELECT card_id, action, title, phase, data FROM card_decisions
 		 WHERE session_id = ? AND notified_at IS NULL ORDER BY id`,
 		sessionID,
@@ -130,7 +131,8 @@ func TakeCardNotices(sessionID string) string {
 	}
 
 	for _, id := range ids {
-		if _, err := tx.ExecContext(ctx,
+		if _, err := tx.ExecContext(
+			ctx,
 			`UPDATE card_decisions SET notified_at = CURRENT_TIMESTAMP WHERE session_id = ? AND card_id = ?`,
 			sessionID, id,
 		); err != nil {

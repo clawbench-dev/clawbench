@@ -396,9 +396,9 @@ onBeforeUnmount(() => {
 .vp-slot-index {
   width: calc(18 * var(--dp)); height: calc(18 * var(--dp)); border-radius: 50%;
   background: var(--bg-tertiary, rgba(127,127,127,.15));
-  font-size: 11px; display: inline-flex; align-items: center; justify-content: center;
+  font-size: var(--font-size-xs); display: inline-flex; align-items: center; justify-content: center;
 }
-.vp-slot-state { font-size: 12px; color: var(--text-secondary); }
+.vp-slot-state { font-size: var(--font-size-sm); color: var(--text-secondary); }
 .vp-slot-recorded .vp-slot-state { color: var(--accent-color, #e07a2f); }
 .vp-sentence { margin: 0; font-size: var(--font-size-md, 14px); line-height: 1.7; }
 .vp-slot-actions { display: flex; gap: 8px; }
@@ -452,16 +452,16 @@ onBeforeUnmount(() => {
   cursor: pointer;
 }
 .vp-select:focus-visible { outline: 2px solid var(--accent-color); outline-offset: 1px; }
-.vp-error { margin: 0; color: var(--danger-color, #d33); font-size: 12px; }
-.vp-missing { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; font-size: 13px; }
+.vp-error { margin: 0; color: var(--color-red, #d33); font-size: var(--font-size-sm); }
+.vp-missing { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; font-size: var(--font-size-md); }
 .vp-missing p { margin: 0; }
-.vp-ready { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; font-size: 13px; }
+.vp-ready { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; font-size: var(--font-size-md); }
 .vp-progress { width: 160px; height: 6px; background: var(--bg-tertiary, rgba(127,127,127,.15)); border-radius: 3px; overflow: hidden; }
 .vp-progress-bar { height: 100%; background: var(--accent-color, #e07a2f); transition: width .3s; }
-.vp-dim { color: var(--text-secondary); font-size: 12px; }
-.vp-manual { font-size: 12px; color: var(--text-secondary); }
+.vp-dim { color: var(--text-secondary); font-size: var(--font-size-sm); }
+.vp-manual { font-size: var(--font-size-sm); color: var(--text-secondary); }
 .vp-manual summary { cursor: pointer; }
 .vp-manual-steps { margin: 8px 0 6px; padding-left: 20px; line-height: 1.7; }
-.vp-manual code { font-size: 11px; }
+.vp-manual code { font-size: var(--font-size-xs); }
 .vp-manual a { color: var(--accent-color, #e07a2f); }
 </style>

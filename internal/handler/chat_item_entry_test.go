@@ -27,7 +27,7 @@ func TestValidatedItemEntry(t *testing.T) {
 
 	t.Run("文字条目不需要任何路径", func(t *testing.T) {
 		rec := httptest.NewRecorder()
-		entry, ok := validatedItemEntry(rec, httptest.NewRequest(http.MethodPost, "/api/ai/chat", nil), base, model.FileEntry{
+		entry, ok := validatedItemEntry(rec, httptest.NewRequest(http.MethodPost, "/api/ai/chat", http.NoBody), base, model.FileEntry{
 			Kind: "item", Title: " 把导出功能补上 ", Subtitle: "待办 · 未完成", Text: "待办 #12",
 		})
 		require.True(t, ok, "a text-only item must validate: its title is not a path")
@@ -38,7 +38,7 @@ func TestValidatedItemEntry(t *testing.T) {
 
 	t.Run("来源应用随条目保留（点卡片要回到那个应用）", func(t *testing.T) {
 		rec := httptest.NewRecorder()
-		entry, ok := validatedItemEntry(rec, httptest.NewRequest(http.MethodPost, "/api/ai/chat", nil), base, model.FileEntry{
+		entry, ok := validatedItemEntry(rec, httptest.NewRequest(http.MethodPost, "/api/ai/chat", http.NoBody), base, model.FileEntry{
 			Kind: "item", Title: "把导出功能补上", AppID: " todo-app ",
 		})
 		require.True(t, ok)
@@ -47,7 +47,7 @@ func TestValidatedItemEntry(t *testing.T) {
 
 	t.Run("来源应用里的控制字符被拒（会被持久化并渲染）", func(t *testing.T) {
 		rec := httptest.NewRecorder()
-		entry, ok := validatedItemEntry(rec, httptest.NewRequest(http.MethodPost, "/api/ai/chat", nil), base, model.FileEntry{
+		entry, ok := validatedItemEntry(rec, httptest.NewRequest(http.MethodPost, "/api/ai/chat", http.NoBody), base, model.FileEntry{
 			Kind: "item", Title: "x", AppID: "todo\x00app",
 		})
 		require.True(t, ok)
@@ -56,7 +56,7 @@ func TestValidatedItemEntry(t *testing.T) {
 
 	t.Run("上传图片被解析成项目里的绝对路径", func(t *testing.T) {
 		rec := httptest.NewRecorder()
-		entry, ok := validatedItemEntry(rec, httptest.NewRequest(http.MethodPost, "/api/ai/chat", nil), base, model.FileEntry{
+		entry, ok := validatedItemEntry(rec, httptest.NewRequest(http.MethodPost, "/api/ai/chat", http.NoBody), base, model.FileEntry{
 			Kind: "item", Title: "带图待办", Images: []string{".clawbench/uploads/" + uploadName, ".clawbench/uploads/" + uploadName},
 		})
 		require.True(t, ok)
@@ -66,7 +66,7 @@ func TestValidatedItemEntry(t *testing.T) {
 
 	t.Run("空条目被拒绝", func(t *testing.T) {
 		rec := httptest.NewRecorder()
-		_, ok := validatedItemEntry(rec, httptest.NewRequest(http.MethodPost, "/api/ai/chat", nil), base, model.FileEntry{
+		_, ok := validatedItemEntry(rec, httptest.NewRequest(http.MethodPost, "/api/ai/chat", http.NoBody), base, model.FileEntry{
 			Kind: "item", Title: "   ",
 		})
 		assert.False(t, ok)
@@ -76,7 +76,7 @@ func TestValidatedItemEntry(t *testing.T) {
 	t.Run("项目里的任意文件不能当条目的图片", func(t *testing.T) {
 		require.NoError(t, os.WriteFile(filepath.Join(base, "go.mod"), []byte("module x"), 0o600))
 		rec := httptest.NewRecorder()
-		_, ok := validatedItemEntry(rec, httptest.NewRequest(http.MethodPost, "/api/ai/chat", nil), base, model.FileEntry{
+		_, ok := validatedItemEntry(rec, httptest.NewRequest(http.MethodPost, "/api/ai/chat", http.NoBody), base, model.FileEntry{
 			Kind: "item", Title: "带图待办", Images: []string{"go.mod"},
 		})
 		assert.False(t, ok, "only platform uploads may travel inside an item")
@@ -89,7 +89,7 @@ func TestValidatedItemEntry(t *testing.T) {
 		for i := range images {
 			images[i] = ".clawbench/uploads/" + uploadName
 		}
-		_, ok := validatedItemEntry(rec, httptest.NewRequest(http.MethodPost, "/api/ai/chat", nil), base, model.FileEntry{
+		_, ok := validatedItemEntry(rec, httptest.NewRequest(http.MethodPost, "/api/ai/chat", http.NoBody), base, model.FileEntry{
 			Kind: "item", Title: "图太多", Images: images,
 		})
 		assert.False(t, ok)

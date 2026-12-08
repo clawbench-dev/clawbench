@@ -304,12 +304,20 @@ func writeEntry(dst string, r io.Reader, mode os.FileMode) error {
 
 // localHelperArchive returns the newest dev archive built next to the server
 // binary (dist/voiceprint/voiceprint-helper-<os>-<arch>-*.tar.gz), or "".
+// osExecutable is os.Executable, replaceable in tests.
+var osExecutable = os.Executable
+
 func localHelperArchive() string {
-	exe, err := os.Executable()
+	exe, err := osExecutable()
 	if err != nil {
 		return ""
 	}
-	pattern := filepath.Join(filepath.Dir(exe), "dist", "voiceprint",
+	return localHelperArchiveIn(filepath.Dir(exe))
+}
+
+// localHelperArchiveIn returns the newest dev archive under base/dist/voiceprint.
+func localHelperArchiveIn(base string) string {
+	pattern := filepath.Join(base, "dist", "voiceprint",
 		fmt.Sprintf("voiceprint-helper-%s-%s-*.tar.gz", runtime.GOOS, runtime.GOARCH))
 	matches, err := filepath.Glob(pattern)
 	if err != nil || len(matches) == 0 {

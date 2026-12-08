@@ -105,9 +105,9 @@ func (e EnhancementSupport) Limits() Limits {
 }
 
 // clampHotwords bounds a list handed to an engine.
-func clampHotwords(words []string, max int) []string {
-	if max <= 0 || len(words) <= max {
+func clampHotwords(words []string, limit int) []string {
+	if limit <= 0 || len(words) <= limit {
 		return words
 	}
-	return words[:max]
+	return words[:limit]
 }

@@ -15,7 +15,7 @@ import (
 func TestNumberStreamEventForSession_SameSessionIsContiguous(t *testing.T) {
 	sid := "sess-contiguous"
 	prev := int64(0)
-	for i := 0; i < 5; i++ {
+	for range 5 {
 		ev := StreamEvent{Type: "content"}
 		NumberStreamEventForSession(&ev, sid)
 		if prev != 0 {
