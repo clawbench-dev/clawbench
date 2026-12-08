@@ -207,6 +207,7 @@ import { useFileUpload } from '@/composables/useFileUpload'
 import { useToast } from '@/composables/useToast'
 import { buildMailQuote, mailQuoteLabel } from '@/utils/mailQuote'
 import { localConfig } from '@/composables/useSettingsConfig'
+import { SUPPORTED_LOCALES } from '@/i18n/locales'
 
 const props = defineProps<{ messageId: number }>()
 const emit = defineEmits<{
@@ -300,18 +301,9 @@ function quoteToChat(): void {
 }
 
 // ── Translating the body ──────────────────────────────────────
-/** Languages the reader offers. The labels are native names, so they read the
- *  same in every UI language and need no translation table. */
-const TRANSLATE_LANGS = [
-  { code: 'zh', label: '简体中文' },
-  { code: 'en', label: 'English' },
-  { code: 'ja', label: '日本語' },
-  { code: 'ko', label: '한국어' },
-  { code: 'de', label: 'Deutsch' },
-  { code: 'fr', label: 'Français' },
-  { code: 'es', label: 'Español' },
-  { code: 'ru', label: 'Русский' },
-] as const
+/** Target languages are the languages the UI ships with: the reader must not
+ *  offer a translation the rest of the interface cannot be read in. */
+const TRANSLATE_LANGS = SUPPORTED_LOCALES
 
 const translateBtnRef = ref<HTMLElement | null>(null)
 const showTranslateMenu = ref(false)

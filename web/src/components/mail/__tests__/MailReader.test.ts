@@ -307,7 +307,8 @@ describe('MailReader', () => {
     await nextTick()
 
     const languages = wrapper.findAll('.mail-lang-item')
-    expect(languages.map((l) => l.text())).toContain('简体中文')
+    // Only the languages the UI ships with are offered.
+    expect(languages.map((l) => l.text())).toEqual(['简体中文', 'English'])
     await languages[0].trigger('click')
     await flushPromises()
 
