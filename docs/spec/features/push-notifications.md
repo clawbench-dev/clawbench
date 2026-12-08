@@ -162,6 +162,7 @@ sequenceDiagram
 - **交互式命令**：用户在飞书单聊中发 `@{短ID} 消息内容` 即可向对应会话发送消息。`handleSessionCommand()`（`internal/push/feishu/stream.go`）解析短 ID、匹配运行中会话、入队消息。`handleSessionList()` 列出最近会话按项目分组
 - **粘性会话与收发文件**：与钉钉行为对齐——不带 `@{短ID}` 的文本和文件/图片消息发往该用户最近成功发送过的会话；`/ls` 显式列出会话；无记录时回复选择提示。文件（`message_type=file`，`file_key`）与图片（`message_type=image`，`image_key`）通过 `GET /open-apis/im/v1/messages/{message_id}/resources/{file_key}?type=file|image` 下载（`type` 按消息类型取 `file` 或 `image`），以纯附件消息发往目标会话。落盘目录与大小上限同钉钉；回调同样立即 ack、下载异步
 - **富文本（文字 + 图片同发）**：飞书对应 `msgtype=post`，内容在 `{"zh_cn":{"title":...,"content":[[{"tag":"text",...},{"tag":"img","image_key":...}]]}}`。`extractTextContent` 只取文本，因此内嵌 `<img>` 会被静默丢弃（历史缺陷）。`parsePost`（`internal/push/feishu/stream.go`）同时收集 `tag=="img"` 的 `image_key` 与正文；`extractTextContent` 的输出保持原样（它前置 title，且有测试固化），路由改用**不含 title 的正文**
+- **扫码建应用（Agent app）**：飞书原来只能在开发者后台手工建应用、再回来粘贴 App ID 与 App Secret。`SetupService`（`internal/push/feishu/registration.go`）接飞书 SDK 的 `scene/registration` 设备码流程，手机扫码确认后在扫码人所属企业下建好应用并预置消息权限、事件订阅与卡片回调，凭据直接写入配置。`POST /api/push/feishu/login` 立即返回会话快照（重复调用复用同一会话，避免刷新页面丢成孤儿）、`GET` 轮询进度、`DELETE` 取消。`AppPreset`（应用名/简介）只是确认页的预填，用户仍可改，**且刻意固定英文**：它写进的是用户飞书企业里的应用元数据，不该随 ClawBench 的界面语言变，否则切到英文界面就会静默建出一个英文简介的应用
 - **热重载**：`hotReloadFeishu()`（`cmd/server/main.go`）检测凭证变更后原地重配置或重启 Manager，无需重启服务。`Reconfigure()` 返回 `NeedsRestart` 标志区分可原地更新与需重启的变更
 
 ### 两端共用的分发与路由语义

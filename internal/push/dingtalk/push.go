@@ -45,10 +45,10 @@ func PushSessionEvent(sessionID, status, sessionTitle, responsePreview, projectP
 		}
 		preview := truncateForDingTalk(responsePreview)
 		return sendToAllSubscribers(title, func(userID string) string {
-			return fmt.Sprintf("### %s\n**%s**：%s\n\n**%s**：%s\n\n%s%s",
+			return fmt.Sprintf("### %s\n%s\n\n%s\n\n%s%s",
 				title,
-				common.T("PushLabelSession"), sessionTitle,
-				common.T("PushLabelProject"), projectPath,
+				common.LabelValue(common.T("PushLabelSession"), sessionTitle),
+				common.LabelValue(common.T("PushLabelProject"), projectPath),
 				preview,
 				"\n\n---\n"+common.ReplyHint(userID, sessionID, "PushReplyHintSend"))
 		})
@@ -56,10 +56,10 @@ func PushSessionEvent(sessionID, status, sessionTitle, responsePreview, projectP
 		title = common.T("PushActionRequired")
 		detail := common.PermissionDetailMarkdown(toolName, toolInput)
 		return sendToAllSubscribers(title, func(userID string) string {
-			return fmt.Sprintf("### %s\n**%s**：%s\n\n**%s**：%s\n\n%s%s",
+			return fmt.Sprintf("### %s\n%s\n\n%s\n\n%s%s",
 				title,
-				common.T("PushLabelSession"), sessionTitle,
-				common.T("PushLabelProject"), projectPath,
+				common.LabelValue(common.T("PushLabelSession"), sessionTitle),
+				common.LabelValue(common.T("PushLabelProject"), projectPath),
 				detail,
 				"\n\n---\n"+common.ReplyHint(userID, sessionID, "PushReplyHintQueue"))
 		})
@@ -81,30 +81,30 @@ func PushTaskEvent(taskID, status, taskName, responsePreview, projectPath string
 	switch status {
 	case "running":
 		title = common.T("PushTaskStarted")
-		markdown = fmt.Sprintf("### %s\n**%s**：%s\n\n**%s**：%s",
+		markdown = fmt.Sprintf("### %s\n%s\n\n%s",
 			title,
-			common.T("PushLabelTask"), taskName,
-			common.T("PushLabelProject"), projectPath)
+			common.LabelValue(common.T("PushLabelTask"), taskName),
+			common.LabelValue(common.T("PushLabelProject"), projectPath))
 	case "completed":
 		title = common.T("PushTaskCompleted")
-		markdown = fmt.Sprintf("### %s\n**%s**：%s\n\n**%s**：%s\n\n%s",
+		markdown = fmt.Sprintf("### %s\n%s\n\n%s\n\n%s",
 			title,
-			common.T("PushLabelTask"), taskName,
-			common.T("PushLabelProject"), projectPath,
+			common.LabelValue(common.T("PushLabelTask"), taskName),
+			common.LabelValue(common.T("PushLabelProject"), projectPath),
 			truncateForDingTalk(responsePreview))
 	case "failed":
 		title = common.T("PushTaskFailed")
-		markdown = fmt.Sprintf("### %s\n**%s**：%s\n\n**%s**：%s\n\n%s",
+		markdown = fmt.Sprintf("### %s\n%s\n\n%s\n\n%s",
 			title,
-			common.T("PushLabelTask"), taskName,
-			common.T("PushLabelProject"), projectPath,
+			common.LabelValue(common.T("PushLabelTask"), taskName),
+			common.LabelValue(common.T("PushLabelProject"), projectPath),
 			truncateForDingTalk(responsePreview))
 	case "cancelled":
 		title = common.T("PushTaskCancelled")
-		markdown = fmt.Sprintf("### %s\n**%s**：%s\n\n**%s**：%s\n\n%s",
+		markdown = fmt.Sprintf("### %s\n%s\n\n%s\n\n%s",
 			title,
-			common.T("PushLabelTask"), taskName,
-			common.T("PushLabelProject"), projectPath,
+			common.LabelValue(common.T("PushLabelTask"), taskName),
+			common.LabelValue(common.T("PushLabelProject"), projectPath),
 			truncateForDingTalk(responsePreview))
 	default:
 		return false

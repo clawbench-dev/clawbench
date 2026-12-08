@@ -15,8 +15,10 @@ import (
 	"sync"
 	"time"
 
+	"clawbench/internal/askquestion"
 	"clawbench/internal/i18n"
 	"clawbench/internal/model"
+	"clawbench/internal/push/common"
 	"clawbench/internal/service"
 	"clawbench/internal/speech"
 	"clawbench/internal/summarize"
@@ -561,10 +563,10 @@ func ttsComputeSummary(ctx context.Context, curSummarizer summarize.Summarizer, 
 // ttsExtractConclusion loads a message by ID, parses its content blocks,
 // and extracts the final conclusion text suitable for TTS.
 // It uses ExtractLastAnswerFromBlocks to get the AI's final answer (skipping
-// intermediate step commentary), then appends AskUserQuestion text so TTS
-// can read the question and options to the user.
+// intermediate step commentary), then appends the question card so TTS can read
+// the question and its options to the user.
 // Returns empty string if the message cannot be loaded or has no speakable text.
-func ttsExtractConclusion(messageID int64) string { //nolint:gocyclo,gocognit // multi-branch AskUserQuestion extraction
+func ttsExtractConclusion(messageID int64) string {
 	msg, err := service.GetMessageByID(messageID)
 	if err != nil || msg == nil {
 		return ""
@@ -586,65 +588,36 @@ func ttsExtractConclusion(messageID int64) string { //nolint:gocyclo,gocognit //
 	// The frontend already strips for the group case, but this path OVERRIDES
 	// the frontend text with the DB content when a messageId is present, so the
 	// policy must be applied here too.
-	conclusion := service.AssistantConclusion(msg.SessionID, blocks)
+	//
+	// The result is also taken with the card tags stripped: a tag-form card lives
+	// INSIDE a text block, so AssistantConclusion hands it back verbatim and the
+	// raw markup would be spoken before the readable version appended below.
+	// Stripping keeps an unparseable span's inner text, so nothing the parser
+	// could not read silently disappears from the audio.
+	conclusion := stripSpokenAskQuestionTags(service.AssistantConclusion(msg.SessionID, blocks))
 
-	// Append AskUserQuestion text (questions + options) so TTS reads them
-	var aqParts []string
-	for _, b := range blocks {
-		if b.Type != strToolUse || b.Name != "AskUserQuestion" {
-			continue
-		}
-		questions, ok := b.Input["questions"]
-		if !ok {
-			continue
-		}
-		qList, ok := questions.([]any)
-		if !ok {
-			continue
-		}
-		for _, q := range qList {
-			qMap, ok := q.(map[string]any)
-			if !ok {
-				continue
-			}
-			s, _ := qMap["question"].(string)
-			if header, ok := qMap["header"].(string); ok && header != "" {
-				s += " (" + header + ")"
-			}
-			opts, _ := qMap["options"].([]any)
-			if len(opts) > 0 {
-				var optStrs []string
-				for _, o := range opts {
-					switch v := o.(type) {
-					case string:
-						optStrs = append(optStrs, v)
-					case map[string]any:
-						label, _ := v["label"].(string)
-						desc, _ := v["description"].(string)
-						if desc != "" && desc != label {
-							optStrs = append(optStrs, label+" — "+desc)
-						} else {
-							optStrs = append(optStrs, label)
-						}
-					}
-				}
-				s += ": " + strings.Join(optStrs, ", ")
-			}
-			if s != "" {
-				aqParts = append(aqParts, s)
-			}
-		}
-	}
-
-	if len(aqParts) > 0 {
-		aqText := strings.Join(aqParts, "\n")
+	// Append the question card (questions + options) so TTS reads them out.
+	// Parsing and wording both live in push/common: a hand-written reader here
+	// understood only the tool-block shape and missed every card that reached
+	// the text as a <clawbench-ask-question> tag — the form the system prompt
+	// actually asks the model to write.
+	if spoken := common.AskQuestionSpoken(blocks); spoken != "" {
 		if conclusion != "" {
-			return conclusion + "\n" + aqText
+			return conclusion + "\n" + spoken
 		}
-		return aqText
+		return spoken
 	}
 
 	return conclusion
+}
+
+// stripSpokenAskQuestionTags removes parsed <clawbench-ask-question> spans from
+// text that is about to be read aloud.
+func stripSpokenAskQuestionTags(text string) string {
+	if !strings.Contains(text, "<clawbench-ask-question") {
+		return text
+	}
+	return askquestion.Strip(text, askquestion.Extract(text))
 }
 
 // TTSStream handles GET /api/tts/stream/{jobId}.

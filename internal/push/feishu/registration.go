@@ -10,6 +10,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"clawbench/internal/push/common"
+
 	"github.com/larksuite/oapi-sdk-go/v3/scene/registration"
 )
 
@@ -207,9 +209,18 @@ func (s *SetupService) run(ctx context.Context, id string) {
 		LarkDomain: s.opts.LarkDomain,
 		// The avatar/name are only pre-fill: the user still edits them on the
 		// confirmation page, so nothing here is a commitment.
+		//
+		// English on purpose, and NOT localized with model.Language: this string
+		// becomes the description of a Feishu app that lives in the user's Feishu
+		// tenant, long after this process is gone. Following the ClawBench UI
+		// language would mean the same tenant gets a different app description
+		// depending on which language the operator happened to be using when they
+		// scanned the code — and switching the UI to English would silently mint
+		// an English app. The app belongs to Feishu, so its metadata does not
+		// follow our interface.
 		AppPreset: &registration.AppPreset{
 			Name: "ClawBench",
-			Desc: "ClawBench 消息推送机器人",
+			Desc: "ClawBench message push bot",
 		},
 		OnQRCode: func(info *registration.QRCodeInfo) {
 			s.mu.Lock()
@@ -275,20 +286,20 @@ func (s *SetupService) finish(id string, err error, qrSent bool) {
 	switch {
 	case errors.As(err, &denied):
 		code = "CHANNEL_SETUP_DENIED"
-		message = "手机上取消了创建"
+		message = common.T("FeishuSetupDenied")
 	case errors.As(err, &expired):
 		state = SetupExpired
 		code = "CHANNEL_SETUP_EXPIRED"
-		message = "二维码已过期，请重新生成"
+		message = common.T("FeishuSetupExpired")
 	case errors.Is(err, context.Canceled):
 		state = SetupCancelled
 		code = "CHANNEL_SETUP_CANCELLED"
-		message = "已取消"
+		message = common.T("FeishuSetupCancelled")
 	}
 	// A registration that never produced a QR failed before the user could do
 	// anything; saying "scan again" would be misleading.
 	if !qrSent && message == "" {
-		message = "无法生成二维码，请检查网络后重试"
+		message = common.T("FeishuSetupNoQR")
 	}
 
 	if state != SetupCancelled {

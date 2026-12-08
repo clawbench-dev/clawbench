@@ -1465,3 +1465,43 @@ func TestTTSGenerate_SpeakerName_EnglishPrefix(t *testing.T) {
 
 	assert.Equal(t, "Alice says: the conclusion", mockProvider.lastSynthText)
 }
+
+// A card written as a <clawbench-ask-question> tag must be read aloud too. The
+// hand-written reader this replaced understood only the tool-block shape, so
+// every card in the form the system prompt actually asks for was silent.
+func TestTTSExtractConclusion_AskUserQuestionTagForm(t *testing.T) {
+	_, teardown := setupTTSTest(t, &mockSpeechProvider{}, &mockSummarizer{})
+	defer teardown()
+
+	content := `{"blocks":[{"type":"text","text":"\u003cclawbench-ask-question\u003e\n**Approach**\nWhich approach?\n- Option A — Fast\n- Option B — Safe\n\u003c/clawbench-ask-question\u003e"}]}`
+	result, err := store.UnsafeDBForTest().Exec(
+		"INSERT INTO chat_history (project_id, role, content, session_id, backend, streaming) VALUES ('/test', 'assistant', ?, 'sess-tts-tag', 'claude', 0)",
+		content,
+	)
+	assert.NoError(t, err)
+	msgID, _ := result.LastInsertId()
+
+	conclusion := ttsExtractConclusion(msgID)
+	assert.Contains(t, conclusion, "Which approach?")
+	assert.Contains(t, conclusion, "Option A — Fast")
+	assert.Contains(t, conclusion, "Option B — Safe")
+	assert.NotContains(t, conclusion, "clawbench-ask-question", "raw tag must never be spoken")
+}
+
+// A sub-agent's card is not the main agent's question and must not be read out.
+func TestTTSExtractConclusion_SkipsSubAgentCard(t *testing.T) {
+	_, teardown := setupTTSTest(t, &mockSpeechProvider{}, &mockSummarizer{})
+	defer teardown()
+
+	content := `{"blocks":[{"type":"text","text":"Here is the answer."},{"type":"tool_use","name":"AskUserQuestion","parent_tool_call_id":"call-1","input":{"questions":[{"question":"Sub question?","options":["X"]}]}}]}`
+	result, err := store.UnsafeDBForTest().Exec(
+		"INSERT INTO chat_history (project_id, role, content, session_id, backend, streaming) VALUES ('/test', 'assistant', ?, 'sess-tts-sub', 'claude', 0)",
+		content,
+	)
+	assert.NoError(t, err)
+	msgID, _ := result.LastInsertId()
+
+	conclusion := ttsExtractConclusion(msgID)
+	assert.Contains(t, conclusion, "Here is the answer.")
+	assert.NotContains(t, conclusion, "Sub question?")
+}

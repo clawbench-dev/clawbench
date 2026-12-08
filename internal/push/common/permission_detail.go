@@ -2,7 +2,6 @@ package common
 
 import (
 	"encoding/json"
-	"fmt"
 	"strings"
 )
 
@@ -32,9 +31,9 @@ func permissionDetail(toolName, toolInput string, markup bool) string {
 			value = "`" + value + "`"
 		}
 		if markup {
-			return fmt.Sprintf("**%s**：%s\n\n", label, value)
+			return LabelValue(label, value) + "\n\n"
 		}
-		return fmt.Sprintf("%s：%s\n", label, value)
+		return LabelValuePlain(label, value) + "\n"
 	}
 
 	var b strings.Builder

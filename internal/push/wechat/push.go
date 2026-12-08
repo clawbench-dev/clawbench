@@ -24,20 +24,20 @@ func PushSessionEvent(sessionID, status, sessionTitle, responsePreview, projectP
 		}
 		preview := truncateForWeChat(responsePreview)
 		return sendToAllSubscribers(func(userID string) string {
-			return fmt.Sprintf("%s\n%s：%s\n%s：%s\n\n%s\n\n---\n%s",
+			return fmt.Sprintf("%s\n%s\n%s\n\n%s\n\n---\n%s",
 				head,
-				common.T("PushLabelSession"), sessionTitle,
-				common.T("PushLabelProject"), projectPath,
+				common.LabelValuePlain(common.T("PushLabelSession"), sessionTitle),
+				common.LabelValuePlain(common.T("PushLabelProject"), projectPath),
 				preview,
 				common.ReplyHintPlain(userID, sessionID, "PushReplyHintSend"))
 		})
 	case "permission_pending":
 		detail := common.PermissionDetailText(toolName, toolInput)
 		return sendToAllSubscribers(func(userID string) string {
-			return fmt.Sprintf("%s\n%s：%s\n%s：%s\n\n%s\n\n---\n%s",
+			return fmt.Sprintf("%s\n%s\n%s\n\n%s\n\n---\n%s",
 				common.T("PushActionRequired"),
-				common.T("PushLabelSession"), sessionTitle,
-				common.T("PushLabelProject"), projectPath,
+				common.LabelValuePlain(common.T("PushLabelSession"), sessionTitle),
+				common.LabelValuePlain(common.T("PushLabelProject"), projectPath),
 				detail,
 				common.ReplyHintPlain(userID, sessionID, "PushReplyHintQueue"))
 		})
@@ -56,27 +56,27 @@ func PushTaskEvent(taskID, status, taskName, responsePreview, projectPath string
 
 	switch status {
 	case "running":
-		body = fmt.Sprintf("%s\n%s：%s\n%s：%s",
+		body = fmt.Sprintf("%s\n%s\n%s",
 			common.T("PushTaskStarted"),
-			common.T("PushLabelTask"), taskName,
-			common.T("PushLabelProject"), projectPath)
+			common.LabelValuePlain(common.T("PushLabelTask"), taskName),
+			common.LabelValuePlain(common.T("PushLabelProject"), projectPath))
 	case "completed":
-		body = fmt.Sprintf("%s\n%s：%s\n%s：%s\n\n%s",
+		body = fmt.Sprintf("%s\n%s\n%s\n\n%s",
 			common.T("PushTaskCompleted"),
-			common.T("PushLabelTask"), taskName,
-			common.T("PushLabelProject"), projectPath,
+			common.LabelValuePlain(common.T("PushLabelTask"), taskName),
+			common.LabelValuePlain(common.T("PushLabelProject"), projectPath),
 			truncateForWeChat(responsePreview))
 	case "failed":
-		body = fmt.Sprintf("%s\n%s：%s\n%s：%s\n\n%s",
+		body = fmt.Sprintf("%s\n%s\n%s\n\n%s",
 			common.T("PushTaskFailed"),
-			common.T("PushLabelTask"), taskName,
-			common.T("PushLabelProject"), projectPath,
+			common.LabelValuePlain(common.T("PushLabelTask"), taskName),
+			common.LabelValuePlain(common.T("PushLabelProject"), projectPath),
 			truncateForWeChat(responsePreview))
 	case "cancelled":
-		body = fmt.Sprintf("%s\n%s：%s\n%s：%s\n\n%s",
+		body = fmt.Sprintf("%s\n%s\n%s\n\n%s",
 			common.T("PushTaskCancelled"),
-			common.T("PushLabelTask"), taskName,
-			common.T("PushLabelProject"), projectPath,
+			common.LabelValuePlain(common.T("PushLabelTask"), taskName),
+			common.LabelValuePlain(common.T("PushLabelProject"), projectPath),
 			truncateForWeChat(responsePreview))
 	default:
 		return false

@@ -151,3 +151,50 @@ func TestHelpText_ListsEveryCommand(t *testing.T) {
 		}
 	}
 }
+
+// The "label: value" separator belongs to the locale, not to a Go format
+// string: Chinese writes it full-width (：) and English half-width (:). This is
+// what the hardcoded-CJK guard is protecting — before this, every IM line of the
+// form "Session：…" rendered a Chinese colon in English too.
+func TestLabelValue_FollowsLocaleSeparator(t *testing.T) {
+	orig := model.Language
+	defer func() { model.Language = orig }()
+
+	model.Language = "zh"
+	if got := LabelValue("会话", "标题"); got != "**会话**：标题" {
+		t.Errorf("zh bold: got %q", got)
+	}
+	if got := LabelValuePlain("会话", "标题"); got != "会话：标题" {
+		t.Errorf("zh plain: got %q", got)
+	}
+
+	model.Language = "en"
+	if got := LabelValue("Session", "Title"); got != "**Session**: Title" {
+		t.Errorf("en bold: got %q", got)
+	}
+	if got := LabelValuePlain("Session", "Title"); got != "Session: Title" {
+		t.Errorf("en plain: got %q", got)
+	}
+}
+
+// The heading form carries no value: its content follows on the next lines.
+func TestLabelHeading_FollowsLocaleSeparator(t *testing.T) {
+	orig := model.Language
+	defer func() { model.Language = orig }()
+
+	model.Language = "zh"
+	if got := LabelHeading("需要你选择"); got != "**需要你选择**：" {
+		t.Errorf("zh: got %q", got)
+	}
+	if got := LabelHeadingPlain("需要你选择"); got != "需要你选择：" {
+		t.Errorf("zh plain: got %q", got)
+	}
+
+	model.Language = "en"
+	if got := LabelHeading("Choice"); got != "**Choice**:" {
+		t.Errorf("en: got %q", got)
+	}
+	if got := LabelHeadingPlain("Choice"); got != "Choice:" {
+		t.Errorf("en plain: got %q", got)
+	}
+}

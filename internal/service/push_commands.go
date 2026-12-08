@@ -5,9 +5,11 @@ import (
 	"fmt"
 	"log/slog"
 	"sort"
+	"strings"
 
 	"clawbench/internal/ai"
 	"clawbench/internal/model"
+	"clawbench/internal/push/common"
 	"clawbench/internal/store"
 	"clawbench/internal/ws"
 )
@@ -38,6 +40,10 @@ import (
 // turn that produced no text at all (tool-only, or a summarized row stripped to
 // empty blocks) is skipped rather than treated as "no reply", because the
 // previous turn's real answer is more useful than nothing.
+//
+// A turn that ended on a question card is the one case where "no text" is still
+// an answer: the AI said nothing and simply asked. Such a row yields the card
+// itself (two forms, see below) instead of being skipped to the previous turn.
 func GetLastAssistantReply(sessionID string) (string, bool, error) {
 	if !store.ReadDBReady() {
 		// A nil read handle would panic inside the query; report it as
@@ -57,8 +63,36 @@ func GetLastAssistantReply(sessionID string) (string, bool, error) {
 		if err := json.Unmarshal([]byte(raw), &content); err != nil {
 			continue
 		}
-		if text := AssistantFullAnswer(sessionID, content.Blocks); text != "" {
-			return text, true, nil
+		// The answer and the card are concatenated rather than one replacing the
+		// other: a turn usually opens with a line of prose and then asks, and
+		// dropping either half would make /show disagree with the chat.
+		//
+		// Both card forms are appended because /show is the one place that
+		// promises the WHOLE reply and does not know which channel renders it.
+		// AskQuestionMarkdown is the list a chat bubble shows (and the form a
+		// Markdown IM channel renders); AskQuestionSpoken is the one-line form a
+		// non-Markdown channel renders. Only one is ever non-empty, since the
+		// same blocks carry the card in exactly one of the two shapes.
+		//
+		// The answer text is taken with the tag form stripped: a card written as
+		// <clawbench-ask-question> lives INSIDE a text block, so the raw payload
+		// would otherwise appear once as prose and once as the rendered card.
+		// stripAskQuestionTags keeps an unparseable span's inner text, so a
+		// payload the parser cannot read still reaches the user.
+		text := strings.TrimSpace(stripAskQuestionTags(AssistantFullAnswer(sessionID, content.Blocks)))
+		card := common.AskQuestionMarkdown(content.Blocks)
+		spoken := common.AskQuestionSpoken(content.Blocks)
+		if spoken != "" && card == "" {
+			card = spoken
+		}
+		if card != "" {
+			if text != "" {
+				text += "\n\n"
+			}
+			text += card
+		}
+		if strings.TrimSpace(text) != "" {
+			return strings.TrimSpace(text), true, nil
 		}
 	}
 	return "", false, nil

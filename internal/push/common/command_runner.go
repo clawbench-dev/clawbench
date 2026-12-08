@@ -351,7 +351,9 @@ func (r *Runner) renderList(sessions []SessionInfo) string {
 		}
 		label := title + running
 		if name := names[s.ProjectPath]; name != "" {
-			label = fmt.Sprintf("%s：%s%s", name, title, running)
+			// The separator is locale-owned: a list row is copy, not a format
+			// string, and Chinese writes it full-width.
+			label = LabelValuePlain(name, title) + running
 		}
 		fmt.Fprintf(&sb, "%d. %s\n", i+1, label)
 	}

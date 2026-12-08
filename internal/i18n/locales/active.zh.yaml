@@ -230,10 +230,21 @@ MailNotifyMoreItems: '- …另有 {{.Count}} 封'
 # 交互式卡片，少数文案仅强调或语序不同，故按平台分列以保留各自既有输出。
 PushLabelSession: 会话
 PushLabelProject: 项目
+# 提问卡片的标题行。提问卡片在界面上是一排按钮，IM 里没有这种卡片，
+# 所以推送正文改写成「问题 + 选项」的文本，这一行说明下面问的是什么。
+PushLabelQuestion: 需要你选择
 PushLabelTask: 任务
 PushLabelAction: 操作
 PushLabelCommand: 命令
 PushLabelFile: 文件
+# 「标签：值」的拼接。冒号必须跟着语言走（中文全角、英文半角），
+# 所以它属于文案而不是代码里的格式串——写在代码里就必然有一边是错的。
+# Bold 版用于 Markdown 渠道，Plain 版用于微信（纯文本）。
+PushLabelValue: '**{{.Label}}**：{{.Value}}'
+PushLabelValuePlain: '{{.Label}}：{{.Value}}'
+# 只有标签、下面跟一块内容时用的标题行（提问卡片就是这样）。
+PushLabelHeading: '**{{.Label}}**：'
+PushLabelHeadingPlain: '{{.Label}}：'
 PushReplyHintSend: 回复 `{{.Row}}` 继续这个会话
 PushReplyHintSendPlain: 回复 {{.Row}} 继续这个会话
 PushReplyHintSendNoRow: 这个会话不在你最近查看的列表里。发送 /ls 查看并选择其他会话；要回到这个会话，请在 ClawBench 里打开它
@@ -298,6 +309,12 @@ PushSubscribedNoAvailableWechat: ClawBench 微信通知已订阅。暂无可用�
 PushSubscribedListFailedWechat: ClawBench 微信通知已订阅。获取会话列表失败。
 PushSubscribedNoSessionsWechat: ClawBench 微信通知已订阅。暂无会话。
 PushWeChatNotLoggedIn: 已选择微信推送但尚未登录，请在「设置 → 推送通知」中扫码登录。
+# 飞书扫码建应用（POST /api/push/feishu/login/*）的失败提示。这几句只在这里
+# 拼一次、随 JSON 返回给设置页原样显示，所以必须走本地化表；前端不重写它们。
+FeishuSetupDenied: 手机上取消了创建
+FeishuSetupExpired: 二维码已过期，请重新生成
+FeishuSetupCancelled: 已取消
+FeishuSetupNoQR: 无法生成二维码，请检查网络后重试
 PushQuoteLabel: 引用
 PushQuoteMedia: 媒体
 PushMultipleRunningSessions: 匹配到多个正在运行的会话，请使用更长的 ID（{{.ID}}…）

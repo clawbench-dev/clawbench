@@ -232,10 +232,24 @@ MailNotifyMoreItems: '- …and {{.Count}} more'
 # separate to preserve each platform's existing output.
 PushLabelSession: Session
 PushLabelProject: Project
+# Heading of the question card rendered as text. The card is a row of buttons in
+# the UI; IM has no such card, so the push body becomes "question + options" and
+# this line says what the list under it is.
+PushLabelQuestion: Waiting for your choice
 PushLabelTask: Task
 PushLabelAction: Action
 PushLabelCommand: Command
 PushLabelFile: File
+# The "label: value" join. The colon belongs to the copy, not to a format string
+# in Go: Chinese writes it full-width (：) and English half-width (:), so a
+# literal in the code is necessarily wrong for one of the two. Bold is for the
+# Markdown channels, Plain for WeChat (which renders no Markdown).
+PushLabelValue: '**{{.Label}}**: {{.Value}}'
+PushLabelValuePlain: '{{.Label}}: {{.Value}}'
+# The heading of a labelled block, where the content follows on its own lines
+# rather than after the separator (the question card is the case).
+PushLabelHeading: '**{{.Label}}**:'
+PushLabelHeadingPlain: '{{.Label}}:'
 PushReplyHintSend: 'Reply {{.Row}} to continue this session'
 PushReplyHintSendPlain: 'Reply {{.Row}} to continue this session'
 PushReplyHintSendNoRow: 'This session is not in the list you last viewed. Send /ls to pick another; to get back to this one, open it in ClawBench'
@@ -297,6 +311,13 @@ PushSubscribedListFailedFeishu: ClawBench notifications subscribed. Failed to li
 PushSubscribedNoSessionsDingtalk: Subscribed to ClawBench notifications. No sessions.
 PushSubscribedNoSessionsFeishu: ClawBench notifications subscribed. No sessions.
 PushSubscribedNoAvailableWechat: WeChat notifications subscribed. No sessions available.
+# Feishu QR onboarding (POST /api/push/feishu/login/*) failure messages. They are
+# built here and returned in the JSON body the settings page displays verbatim,
+# which is why they go through the locale tables rather than a Go literal.
+FeishuSetupDenied: Creation was cancelled on the phone
+FeishuSetupExpired: The QR code expired; generate a new one
+FeishuSetupCancelled: Cancelled
+FeishuSetupNoQR: Could not generate a QR code; check the network and try again
 PushSubscribedListFailedWechat: WeChat notifications subscribed. Failed to list sessions.
 PushSubscribedNoSessionsWechat: WeChat notifications subscribed. No sessions.
 PushWeChatNotLoggedIn: WeChat push is selected but not logged in. Scan the QR code in Settings → Notifications.

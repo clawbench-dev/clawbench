@@ -1034,3 +1034,126 @@ func TestCreatePushSession_RefusalDoesNotBroadcast(t *testing.T) {
 		}
 	}
 }
+
+// A turn that ends on a question card and says nothing else must still answer
+// /show: the card IS the reply. Before this, the row yielded no text, the walk
+// skipped it, and /show reported the PREVIOUS turn's answer as the latest.
+func TestGetLastAssistantReply_AsksWithCardAndNoProse(t *testing.T) {
+	teardown := setupTestDBForPushCommands(t)
+	defer teardown()
+
+	projectID, _ := store.ProjectIDForPath("/tmp/push-askq-only")
+	const sid = "cc33dd44-0000-0000-0000-000000000000"
+	_, _ = store.WriteExec(
+		"INSERT INTO chat_sessions (id, project_id, title) VALUES (?, ?, ?)", sid, projectID, "T")
+
+	// An older real answer that must NOT be reported as the latest reply.
+	_, _ = store.WriteExec(
+		`INSERT INTO chat_history (project_id, session_id, role, content, streaming)
+		 VALUES (?, ?, 'assistant', ?, 0)`, projectID, sid,
+		`{"blocks":[{"type":"text","text":"OLD ANSWER MUST NOT WIN"}]}`)
+	// The newest turn: a card, nothing else.
+	_, _ = store.WriteExec(
+		`INSERT INTO chat_history (project_id, session_id, role, content, streaming)
+		 VALUES (?, ?, 'assistant', ?, 0)`, projectID, sid,
+		`{"blocks":[{"type":"tool_use","name":"AskUserQuestion","input":{"questions":[
+		   {"question":"Ship it?","options":[{"label":"Yes"},{"label":"No"}]}]}}]}`)
+
+	text, ok, err := GetLastAssistantReply(sid)
+	if err != nil || !ok {
+		t.Fatalf("ok=%v err=%v", ok, err)
+	}
+	if strings.Contains(text, "OLD ANSWER MUST NOT WIN") {
+		t.Errorf("/show reported the previous turn instead of the card:\n%s", text)
+	}
+	for _, want := range []string{"Ship it?", "Yes", "No"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("card content %q missing from /show:\n%s", want, text)
+		}
+	}
+}
+
+// The tag form is what the system prompt actually asks the model to write. A
+// reader that only understood the tool-block form missed every one of these.
+func TestGetLastAssistantReply_AsksWithTagForm(t *testing.T) {
+	teardown := setupTestDBForPushCommands(t)
+	defer teardown()
+
+	projectID, _ := store.ProjectIDForPath("/tmp/push-askq-tag")
+	const sid = "dd44ee55-0000-0000-0000-000000000000"
+	_, _ = store.WriteExec(
+		"INSERT INTO chat_sessions (id, project_id, title) VALUES (?, ?, ?)", sid, projectID, "T")
+
+	content := `{"blocks":[{"type":"text","text":"<clawbench-ask-question>\n**Approach**\nWhich approach?\n- Option A — fast\n- Option B\n</clawbench-ask-question>"}]}`
+	_, _ = store.WriteExec(
+		`INSERT INTO chat_history (project_id, session_id, role, content, streaming)
+		 VALUES (?, ?, 'assistant', ?, 0)`, projectID, sid, content)
+
+	text, ok, err := GetLastAssistantReply(sid)
+	if err != nil || !ok {
+		t.Fatalf("ok=%v err=%v", ok, err)
+	}
+	for _, want := range []string{"Which approach?", "Option A — fast", "Option B"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("card content %q missing from /show:\n%s", want, text)
+		}
+	}
+	if strings.Contains(text, "clawbench-ask-question") {
+		t.Errorf("raw tag leaked into /show:\n%s", text)
+	}
+}
+
+// Prose AND card must both survive: /show promises the whole reply, and a turn
+// that explains something and then asks owes the user both halves.
+func TestGetLastAssistantReply_KeepsProseAndCard(t *testing.T) {
+	teardown := setupTestDBForPushCommands(t)
+	defer teardown()
+
+	projectID, _ := store.ProjectIDForPath("/tmp/push-askq-both")
+	const sid = "ee55ff66-0000-0000-0000-000000000000"
+	_, _ = store.WriteExec(
+		"INSERT INTO chat_sessions (id, project_id, title) VALUES (?, ?, ?)", sid, projectID, "T")
+
+	content := `{"blocks":[
+	  {"type":"text","text":"I read the code and found two options."},
+	  {"type":"tool_use","name":"AskUserQuestion","input":{"questions":[
+	     {"question":"Which one?","options":[{"label":"Refactor"},{"label":"Patch"}]}]}}
+	]}`
+	_, _ = store.WriteExec(
+		`INSERT INTO chat_history (project_id, session_id, role, content, streaming)
+		 VALUES (?, ?, 'assistant', ?, 0)`, projectID, sid, content)
+
+	text, ok, err := GetLastAssistantReply(sid)
+	if err != nil || !ok {
+		t.Fatalf("ok=%v err=%v", ok, err)
+	}
+	for _, want := range []string{"I read the code and found two options.", "Which one?", "Refactor", "Patch"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("missing %q from /show:\n%s", want, text)
+		}
+	}
+}
+
+// A plain reply with no card must be returned exactly as before — the card
+// append must not add a stray heading to every ordinary answer.
+func TestGetLastAssistantReply_NoCardUnchanged(t *testing.T) {
+	teardown := setupTestDBForPushCommands(t)
+	defer teardown()
+
+	projectID, _ := store.ProjectIDForPath("/tmp/push-askq-none")
+	const sid = "ff667788-0000-0000-0000-000000000000"
+	_, _ = store.WriteExec(
+		"INSERT INTO chat_sessions (id, project_id, title) VALUES (?, ?, ?)", sid, projectID, "T")
+	_, _ = store.WriteExec(
+		`INSERT INTO chat_history (project_id, session_id, role, content, streaming)
+		 VALUES (?, ?, 'assistant', ?, 0)`, projectID, sid,
+		`{"blocks":[{"type":"text","text":"just an answer"}]}`)
+
+	text, ok, err := GetLastAssistantReply(sid)
+	if err != nil || !ok {
+		t.Fatalf("ok=%v err=%v", ok, err)
+	}
+	if text != "just an answer" {
+		t.Errorf("text = %q, want the reply verbatim", text)
+	}
+}
