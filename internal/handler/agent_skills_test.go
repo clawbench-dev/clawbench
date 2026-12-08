@@ -135,7 +135,15 @@ func TestServeAgentSkills_IncludesCurrentProject(t *testing.T) {
 	require.Contains(t, byName, "proj-one")
 	assert.Equal(t, "project", byName["proj-one"].SourceKind)
 	assert.False(t, byName["proj-one"].Selected)
-	assert.Equal(t, project, resp.ProjectPath, "the response names the project it included")
+	// macOS reports t.TempDir() as /var/folders/... while the resolved path is
+	// /private/var/folders/..., so the two disagree on a string compare even
+	// though they are the same directory. Compare the real paths (same idiom as
+	// the git handler's path tests).
+	wantProject, err := filepath.EvalSymlinks(project)
+	require.NoError(t, err)
+	gotProject, err := filepath.EvalSymlinks(resp.ProjectPath)
+	require.NoError(t, err)
+	assert.Equal(t, wantProject, gotProject, "the response names the project it included")
 
 	require.Equal(t, http.StatusOK, patchAgentAllow(t, "me", "proj-one").Code)
 	names := map[string]bool{}
