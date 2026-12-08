@@ -321,8 +321,6 @@ var wechatCommandStyle = common.CommandStyle{
 	TitleInBody:         false,
 	HelpTitleInBody:     true,
 	ListTitleInBody:     false,
-	BoldProject:         false,
-	BoldTitle:           false,
 	RunningMark:         " *",
 	IntroKey:            "PushSessionListIntroWechat",
 	NoAvailableKey:      "PushSubscribedNoAvailableWechat",

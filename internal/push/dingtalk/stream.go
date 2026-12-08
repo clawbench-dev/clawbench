@@ -443,8 +443,6 @@ var dingtalkCommandStyle = common.CommandStyle{
 	HelpTitleInBody:     true,
 	ListTitleInBody:     true,
 	HeadingPrefix:       "### ",
-	BoldProject:         true,
-	BoldTitle:           true,
 	RunningMark:         " 🟢",
 	IntroKey:            "PushSessionListIntro",
 	NoAvailableKey:      "PushSubscribedNoAvailableDingtalk",

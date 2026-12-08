@@ -579,8 +579,6 @@ func (h feishuCommandHost) FormatText(text string, _ ...string) string { return 
 var feishuCommandStyle = common.CommandStyle{
 	TitleInBody:         false,
 	ListTitleInBody:     false,
-	BoldProject:         true,
-	BoldTitle:           true,
 	RunningMark:         " *",
 	IntroKey:            "PushSessionListIntroFeishu",
 	ListErrorTitleKey:   "PushSubscribedTitle",

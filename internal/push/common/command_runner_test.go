@@ -82,6 +82,113 @@ func TestRunnerStatusByRow(t *testing.T) {
 	}
 }
 
+// The list is one flat, project-sorted block numbered 1..N, with no "-" in
+// front of a row. A leading "-" makes the chat client treat the rows as a
+// Markdown list and renumber them itself — DingTalk printed the same number for
+// every row of a project, which no longer matched the number a pick resolves.
+func TestRunnerList_FlatProjectSortedContinuousNumbers(t *testing.T) {
+	resetPickCacheForTest()
+	m := &mockMessenger{
+		sessions: []SessionInfo{
+			{ID: "s1", Title: "alpha one", ProjectPath: "/p/beta"},
+			{ID: "s2", Title: "gamma one", ProjectPath: "/p/alpha"},
+			{ID: "s3", Title: "beta one", ProjectPath: "/p/beta"},
+			{ID: "s4", Title: "delta one", ProjectPath: "/p/alpha"},
+		},
+		running: map[string]bool{},
+	}
+	h := &recordingHost{scope: "chat", target: "s1"}
+
+	newRunnerForTest(h, m).List(context.Background())
+
+	if len(h.sent) != 1 {
+		t.Fatalf("replies = %d, want 1", len(h.sent))
+	}
+	body := h.sent[0].body
+
+	// Project-sorted for reading, but the NUMBER stays the original index, so a
+	// pick never names a session the user did not read.
+	want := []string{
+		"2. alpha：gamma one",
+		"4. alpha：delta one",
+		"1. beta：alpha one",
+		"3. beta：beta one",
+	}
+	last := -1
+	for _, row := range want {
+		pos := strings.Index(body, row)
+		if pos < 0 {
+			t.Fatalf("list body is missing row %q:\n%s", row, body)
+		}
+		if pos < last {
+			t.Errorf("row %q is out of the project-sorted order:\n%s", row, body)
+		}
+		last = pos
+	}
+	for _, line := range strings.Split(strings.TrimSpace(body), "\n") {
+		if strings.HasPrefix(strings.TrimSpace(line), "- ") {
+			t.Errorf("row %q starts with a Markdown bullet; the client would renumber it", line)
+		}
+	}
+}
+
+func TestRunnerList_ProjectNameOnlyUnlessDuplicate(t *testing.T) {
+	resetPickCacheForTest()
+	m := &mockMessenger{
+		sessions: []SessionInfo{
+			{ID: "s1", Title: "web task", ProjectPath: "/home/me/projects/clawbench"},
+			{ID: "s2", Title: "tool task", ProjectPath: "/home/me/tools/clawbench"},
+			{ID: "s3", Title: "other task", ProjectPath: "/home/me/projects/restbreak"},
+		},
+		running: map[string]bool{},
+	}
+	h := &recordingHost{scope: "chat", target: "s1"}
+
+	newRunnerForTest(h, m).List(context.Background())
+
+	if len(h.sent) != 1 {
+		t.Fatalf("replies = %d, want 1", len(h.sent))
+	}
+	body := h.sent[0].body
+
+	// Two DIFFERENT projects share the name "clawbench", so both widen by one
+	// parent segment; the unique one keeps its bare name.
+	for _, row := range []string{
+		"1. projects/clawbench：web task",
+		"2. tools/clawbench：tool task",
+		"3. restbreak：other task",
+	} {
+		if !strings.Contains(body, row) {
+			t.Errorf("list body is missing %q:\n%s", row, body)
+		}
+	}
+	if strings.Contains(body, "/home/me") {
+		t.Errorf("list must not print full paths:\n%s", body)
+	}
+}
+
+func TestProjectShortNames_WidensUntilUnique(t *testing.T) {
+	sessions := []SessionInfo{
+		{ProjectPath: "/a/x/clawbench"},
+		{ProjectPath: "/b/x/clawbench"},
+		{ProjectPath: "/c/solo"},
+		{ProjectPath: ""},
+	}
+
+	got := projectShortNames(sessions)
+
+	// "x/clawbench" is still shared, so each grows one more segment.
+	want := map[string]string{
+		"/a/x/clawbench": "a/x/clawbench",
+		"/b/x/clawbench": "b/x/clawbench",
+		"/c/solo":        "solo",
+	}
+	for path, name := range want {
+		if got[path] != name {
+			t.Errorf("name for %q = %q, want %q", path, got[path], name)
+		}
+	}
+}
 func TestRunnerModelList(t *testing.T) {
 	resetPickCacheForTest()
 	m := &mockMessenger{

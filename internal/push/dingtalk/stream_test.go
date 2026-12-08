@@ -720,8 +720,10 @@ func TestOnChatBotMessage_SessionList_NoProjectAndNoTitle(t *testing.T) {
 	}
 
 	body := string(replyBody)
-	if !strings.Contains(body, "（无项目）") {
-		t.Error("expected '（无项目）' for session with empty project path")
+	// No project heading anymore (the list is flat and project-sorted), so an
+	// empty project path must simply leave the path out of the row.
+	if strings.Contains(body, common.T("PushNoProject")) {
+		t.Errorf("the flat list must not carry a project heading, got %q", body)
 	}
 	if !strings.Contains(body, "（无标题）") {
 		t.Error("expected '（无标题）' for session with empty title")

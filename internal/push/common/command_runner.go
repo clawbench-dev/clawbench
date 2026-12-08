@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"sort"
 	"strconv"
 	"strings"
 )
@@ -27,9 +28,6 @@ type CommandStyle struct {
 	ListTitleInBody bool
 	// HeadingPrefix is "### " for Markdown channels and "" for plain text.
 	HeadingPrefix string
-	// BoldProject and BoldTitle wrap names in ** for Markdown channels.
-	BoldProject bool
-	BoldTitle   bool
 	// RunningMark follows a session that has a live turn (" 🟢" / " *").
 	RunningMark string
 	// IntroKey is the per-channel list intro.
@@ -283,65 +281,124 @@ func (r *Runner) listError(ctx context.Context, text string) {
 	_ = r.Host.SendText(ctx, text)
 }
 
-// renderList renders the sessions grouped by project, numbered across the
-// whole list. The number is the session's index in the input slice, so a pick
-// resolved against that slice always names the session the user saw.
+// renderList renders one flat, project-sorted list numbered 1..N.
+//
+// The list is sorted by project only for display; the NUMBER stays the
+// session's index in the original slice, because that is what "@N" and a bare
+// number resolve against. Numbering the sorted order instead would send the
+// user to a session they never read.
+//
+// Project headings are deliberately gone: they used to put the rows of one
+// project into a separate block, and DingTalk renumbers a block like that to a
+// single value, so every row of a project showed the same number. For the same
+// reason each row is written as "1. title" with no leading "-": a Markdown list
+// item is what lets the client take the numbering over.
+//
+// The project is named, not pathed, and leads the row: a full path crowds out
+// the title in the chat window. Only names that collide are widened by one
+// parent segment each time, so two projects called "clawbench" still tell apart.
 func (r *Runner) renderList(sessions []SessionInfo) string {
+	type row struct {
+		idx     int
+		session SessionInfo
+	}
+	rows := make([]row, len(sessions))
+	for i, s := range sessions {
+		rows[i] = row{idx: i, session: s}
+	}
+	sort.SliceStable(rows, func(i, j int) bool {
+		return rows[i].session.ProjectPath < rows[j].session.ProjectPath
+	})
+
+	names := projectShortNames(sessions)
+
 	var sb strings.Builder
 	sb.WriteString(T(r.Style.IntroKey) + "\n\n")
-
-	type group struct {
-		project string
-		idxs    []int
-	}
-	var groups []group
-	groupIdx := map[string]int{}
-	for i, s := range sessions {
-		project := s.ProjectPath
-		if project == "" {
-			project = T("PushNoProject")
+	for _, rw := range rows {
+		s := rw.session
+		title := s.Title
+		if title == "" {
+			title = T("PushNoTitle")
 		}
-		if gi, ok := groupIdx[project]; ok {
-			groups[gi].idxs = append(groups[gi].idxs, i)
-		} else {
-			groupIdx[project] = len(groups)
-			groups = append(groups, group{project: project, idxs: []int{i}})
+		running := ""
+		if r.Messenger.IsSessionRunning(s.ID) {
+			running = r.Style.RunningMark
 		}
-	}
-
-	for _, g := range groups {
-		if r.Style.BoldProject {
-			fmt.Fprintf(&sb, "**%s**\n", g.project)
-		} else {
-			fmt.Fprintf(&sb, "%s\n", g.project)
+		label := title + running
+		if name := names[s.ProjectPath]; name != "" {
+			label = fmt.Sprintf("%s：%s%s", name, title, running)
 		}
-		for _, i := range g.idxs {
-			s := sessions[i]
-			title := s.Title
-			if title == "" {
-				title = T("PushNoTitle")
-			}
-			// A bullet with the number written out, not a Markdown ordered
-			// list: an ordered list restarts at 1 for every block, so the
-			// second project would show 1 again and the number on screen would
-			// stop matching the index a pick resolves.
-			running := ""
-			if r.Messenger.IsSessionRunning(s.ID) {
-				running = r.Style.RunningMark
-			}
-			fmt.Fprintf(&sb, "- %d. %s%s\n", i+1, r.projectTitle(title), running)
-		}
-		sb.WriteString("\n")
+		fmt.Fprintf(&sb, "%d. %s\n", rw.idx+1, label)
 	}
 	return sb.String()
 }
 
-// projectTitle wraps a session title the way the channel renders emphasis.
-func (r *Runner) projectTitle(title string) string {
-	if r.Style.BoldTitle {
-		return "**" + title + "**"
+// projectShortNames maps each project path to the name shown next to a session.
+//
+// Every project starts as its last path segment. When two DIFFERENT paths share
+// a name, each of them grows one parent segment ("beta/clawbench"), and the
+// collision test runs again, so "a/x/clawbench" and "b/x/clawbench" end up with
+// "a/x/clawbench" and "b/x/clawbench" instead of two identical labels. A path
+// that is already shown in full stops growing.
+func projectShortNames(sessions []SessionInfo) map[string]string {
+	names := make(map[string]string, len(sessions))
+	var paths []string
+	seen := make(map[string]bool, len(sessions))
+	for _, s := range sessions {
+		if s.ProjectPath == "" || seen[s.ProjectPath] {
+			continue
+		}
+		seen[s.ProjectPath] = true
+		paths = append(paths, s.ProjectPath)
 	}
-	return title
+
+	depth := make(map[string]int, len(paths))
+	for _, p := range paths {
+		depth[p] = 1
+	}
+	for {
+		for _, p := range paths {
+			names[p] = tailSegments(p, depth[p])
+		}
+		grew := false
+		for _, p := range paths {
+			if depth[p] >= segmentCount(p) {
+				continue
+			}
+			for _, q := range paths {
+				if p != q && names[p] == names[q] {
+					depth[p]++
+					grew = true
+					break
+				}
+			}
+		}
+		if !grew {
+			return names
+		}
+	}
+}
+
+// segmentCount is how many path segments p has, ignoring empty ones.
+func segmentCount(p string) int {
+	n := 0
+	for _, seg := range strings.FieldsFunc(p, func(r rune) bool { return r == '/' || r == '\\' }) {
+		if seg != "" {
+			n++
+		}
+	}
+	return n
+}
+
+// tailSegments returns the last n non-empty segments of p joined by "/", or the
+// whole path when n covers all of them. Both separators are accepted so a
+// Windows project path still yields a readable name.
+func tailSegments(p string, n int) string {
+	segs := strings.FieldsFunc(p, func(r rune) bool { return r == '/' || r == '\\' })
+	if n > 0 && n < len(segs) {
+		segs = segs[len(segs)-n:]
+	}
+	return strings.Join(segs, "/")
 }
 
 // Status reports the target session, its project and whether a turn is running.
