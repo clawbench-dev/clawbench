@@ -1,4 +1,4 @@
-package service
+package agentstore
 
 import (
 	"context"

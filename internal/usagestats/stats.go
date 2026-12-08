@@ -1,4 +1,4 @@
-package service
+package usagestats
 
 import (
 	"context"
@@ -168,7 +168,7 @@ func dimExpr(d UsageDim) (string, bool) {
 	return "", false
 }
 
-// usageTotalSumExpr is the aggregate expression for the "total tokens" metric.
+// TotalSumExpr is the aggregate expression for the "total tokens" metric.
 //
 // A row whose upstream parser reported no total (several CLI backends used to
 // drop it) would contribute 0 here, so the panel's DEFAULT metric showed the
@@ -176,7 +176,7 @@ func dimExpr(d UsageDim) (string, bool) {
 // input/output cards. The write path now enforces total ≥ input+output, but the
 // expression keeps the aggregate honest for any row that predates that
 // invariant or was written by an older binary.
-const usageTotalSumExpr = "SUM(CASE WHEN m.total_tokens > 0 THEN m.total_tokens ELSE m.input_tokens + m.output_tokens END)"
+const TotalSumExpr = "SUM(CASE WHEN m.total_tokens > 0 THEN m.total_tokens ELSE m.input_tokens + m.output_tokens END)"
 
 // sortExpr maps a whitelisted metric to an ORDER BY expression.
 func sortExpr(m UsageMetric) (string, bool) {
@@ -186,7 +186,7 @@ func sortExpr(m UsageMetric) (string, bool) {
 	case MetricOutput:
 		return "SUM(m.output_tokens)", true
 	case MetricTotal:
-		return usageTotalSumExpr, true
+		return TotalSumExpr, true
 	case MetricCacheHit:
 		return "SUM(m.cache_hit_tokens)", true
 	case MetricCredit:
@@ -203,7 +203,7 @@ const (
 	defaultUsageLimit = 50
 	maxUsageLimit     = 200
 	defaultTrendTopN  = 10
-	maxRangeDays      = 370
+	MaxRangeDays      = 370
 )
 
 // maxUsageDims is the number of distinct dimensions available. The cap exists
@@ -291,8 +291,8 @@ func validateUsageParams(p *UsageParams) error {
 	if !p.End.After(p.Start) {
 		return usageErr("invalid_range", "end must be after start")
 	}
-	if p.End.Sub(p.Start) > maxRangeDays*24*time.Hour {
-		return usageErr("range_too_long", "range exceeds %d days", maxRangeDays)
+	if p.End.Sub(p.Start) > MaxRangeDays*24*time.Hour {
+		return usageErr("range_too_long", "range exceeds %d days", MaxRangeDays)
 	}
 	if err := validateUsageDims(p.Dims); err != nil {
 		return err
@@ -339,7 +339,7 @@ func UsageStats(ctx context.Context, p UsageParams) (*UsageStatsResult, error) {
 	}
 
 	sums := "COALESCE(SUM(m.input_tokens),0), COALESCE(SUM(m.output_tokens),0), " +
-		"COALESCE(" + usageTotalSumExpr + ",0), " +
+		"COALESCE(" + TotalSumExpr + ",0), " +
 		"COALESCE(SUM(m.cache_hit_tokens),0), COALESCE(SUM(m.cache_miss_tokens),0), " +
 		"COALESCE(SUM(m.credit),0), COALESCE(SUM(m.cost_usd),0), " +
 		"COALESCE(SUM(m.wall_ms),0), COUNT(*)"

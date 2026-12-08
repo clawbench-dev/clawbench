@@ -1,4 +1,4 @@
-package service_test
+package agentstore_test
 
 import (
 	"database/sql"
@@ -9,6 +9,8 @@ import (
 
 	"clawbench/internal/store"
 
+	"clawbench/internal/agentstore"
+	"clawbench/internal/dbschema"
 	"clawbench/internal/model"
 	"clawbench/internal/service"
 
@@ -25,7 +27,7 @@ func setupTestDBForAgents(t *testing.T) *sql.DB {
 	db.SetMaxOpenConns(1)
 
 	// Use the production DDL so the fixture cannot drift from the real schema.
-	_, err = db.Exec(service.AgentDDL)
+	_, err = db.Exec(dbschema.AgentDDL)
 	require.NoError(t, err)
 
 	// Save and replace global DB
@@ -41,7 +43,7 @@ func setupTestDBForAgents(t *testing.T) *sql.DB {
 func TestLoadAgentsFromDB_Empty(t *testing.T) {
 	_ = setupTestDBForAgents(t)
 
-	agents, err := service.LoadAgentsFromDB()
+	agents, err := agentstore.LoadAgentsFromDB()
 	require.NoError(t, err)
 	assert.Empty(t, agents)
 }
@@ -62,11 +64,11 @@ func TestSaveAgent_Insert(t *testing.T) {
 		PreferredModel:       "openai/gpt-5.5",
 	}
 
-	err := service.SaveAgent(db, agent)
+	err := agentstore.SaveAgent(db, agent)
 	require.NoError(t, err)
 
 	// Verify it was saved
-	agents, err := service.LoadAgentsFromDB()
+	agents, err := agentstore.LoadAgentsFromDB()
 	require.NoError(t, err)
 	require.Len(t, agents, 1)
 
@@ -92,17 +94,17 @@ func TestSaveAgent_Upsert(t *testing.T) {
 		Name:    "Pi",
 		Backend: "pi",
 	}
-	err := service.SaveAgent(db, agent)
+	err := agentstore.SaveAgent(db, agent)
 	require.NoError(t, err)
 
 	// Upsert with updated name
 	agent.Name = "Pi Updated"
 	agent.PreferredModel = "openai/gpt-5.5"
-	err = service.SaveAgent(db, agent)
+	err = agentstore.SaveAgent(db, agent)
 	require.NoError(t, err)
 
 	// Verify only one record, with updated values
-	agents, err := service.LoadAgentsFromDB()
+	agents, err := agentstore.LoadAgentsFromDB()
 	require.NoError(t, err)
 	require.Len(t, agents, 1)
 	assert.Equal(t, "Pi Updated", agents[0].Name)
@@ -119,11 +121,11 @@ func TestSaveAgent_MultipleAgents(t *testing.T) {
 	}
 
 	for _, a := range agents {
-		err := service.SaveAgent(db, a)
+		err := agentstore.SaveAgent(db, a)
 		require.NoError(t, err)
 	}
 
-	got, err := service.LoadAgentsFromDB()
+	got, err := agentstore.LoadAgentsFromDB()
 	require.NoError(t, err)
 	assert.Len(t, got, 3)
 
@@ -137,17 +139,17 @@ func TestDeleteAgent(t *testing.T) {
 	db := setupTestDBForAgents(t)
 
 	// Insert two agents
-	err := service.SaveAgent(db, &model.Agent{ID: "pi", Name: "Pi", Backend: "pi"})
+	err := agentstore.SaveAgent(db, &model.Agent{ID: "pi", Name: "Pi", Backend: "pi"})
 	require.NoError(t, err)
-	err = service.SaveAgent(db, &model.Agent{ID: "claude", Name: "Claude", Backend: "claude"})
+	err = agentstore.SaveAgent(db, &model.Agent{ID: "claude", Name: "Claude", Backend: "claude"})
 	require.NoError(t, err)
 
 	// Delete one
-	err = service.DeleteAgent("pi")
+	err = agentstore.DeleteAgent("pi")
 	require.NoError(t, err)
 
 	// Verify only claude remains
-	agents, err := service.LoadAgentsFromDB()
+	agents, err := agentstore.LoadAgentsFromDB()
 	require.NoError(t, err)
 	require.Len(t, agents, 1)
 	assert.Equal(t, "claude", agents[0].ID)
@@ -157,7 +159,7 @@ func TestDeleteAgent_NotFound(t *testing.T) {
 	_ = setupTestDBForAgents(t)
 
 	// Deleting non-existent agent should not error
-	err := service.DeleteAgent("nonexistent")
+	err := agentstore.DeleteAgent("nonexistent")
 	assert.NoError(t, err)
 }
 
@@ -165,15 +167,15 @@ func TestPatchAgent(t *testing.T) {
 	db := setupTestDBForAgents(t)
 
 	// Insert an agent
-	err := service.SaveAgent(db, &model.Agent{ID: "pi", Name: "Pi", Backend: "pi"})
+	err := agentstore.SaveAgent(db, &model.Agent{ID: "pi", Name: "Pi", Backend: "pi"})
 	require.NoError(t, err)
 
 	// Patch preferred model and thinking
-	err = service.PatchAgent("pi", "openai/gpt-5.5", "high")
+	err = agentstore.PatchAgent("pi", "openai/gpt-5.5", "high")
 	require.NoError(t, err)
 
 	// Verify
-	agents, err := service.LoadAgentsFromDB()
+	agents, err := agentstore.LoadAgentsFromDB()
 	require.NoError(t, err)
 	require.Len(t, agents, 1)
 	assert.Equal(t, "openai/gpt-5.5", agents[0].PreferredModel)
@@ -191,15 +193,15 @@ func TestPatchAgent_ClearPreferences(t *testing.T) {
 		PreferredModel:          "openai/gpt-5.5",
 		PreferredThinkingEffort: "high",
 	}
-	err := service.SaveAgent(db, agent)
+	err := agentstore.SaveAgent(db, agent)
 	require.NoError(t, err)
 
 	// Patch to clear preferences
-	err = service.PatchAgent("pi", "", "")
+	err = agentstore.PatchAgent("pi", "", "")
 	require.NoError(t, err)
 
 	// Verify preferences are cleared
-	agents, err := service.LoadAgentsFromDB()
+	agents, err := agentstore.LoadAgentsFromDB()
 	require.NoError(t, err)
 	require.Len(t, agents, 1)
 	assert.Equal(t, "", agents[0].PreferredModel)
@@ -210,7 +212,7 @@ func TestPatchAgent_NotFound(t *testing.T) {
 	_ = setupTestDBForAgents(t)
 
 	// Patching non-existent agent should not error (no rows affected)
-	err := service.PatchAgent("nonexistent", "model", "high")
+	err := agentstore.PatchAgent("nonexistent", "model", "high")
 	assert.NoError(t, err)
 }
 
@@ -226,11 +228,11 @@ func TestLoadAgentsFromDB_ModelsJSON(t *testing.T) {
 			{ID: "openai/gpt-5.5", Name: "GPT-5.5"},
 		},
 	}
-	err := service.SaveAgent(db, agent)
+	err := agentstore.SaveAgent(db, agent)
 	require.NoError(t, err)
 
 	// Verify models are correctly serialized/deserialized
-	agents, err := service.LoadAgentsFromDB()
+	agents, err := agentstore.LoadAgentsFromDB()
 	require.NoError(t, err)
 	require.Len(t, agents, 1)
 	require.Len(t, agents[0].Models, 2)
@@ -249,10 +251,10 @@ func TestLoadAgentsFromDB_ThinkingEffortLevelsJSON(t *testing.T) {
 		Backend:              "pi",
 		ThinkingEffortLevels: []string{"off", "minimal", "low", "medium", "high", "xhigh"},
 	}
-	err := service.SaveAgent(db, agent)
+	err := agentstore.SaveAgent(db, agent)
 	require.NoError(t, err)
 
-	agents, err := service.LoadAgentsFromDB()
+	agents, err := agentstore.LoadAgentsFromDB()
 	require.NoError(t, err)
 	require.Len(t, agents, 1)
 	assert.Equal(t, []string{"off", "minimal", "low", "medium", "high", "xhigh"}, agents[0].ThinkingEffortLevels)
@@ -267,10 +269,10 @@ func TestLoadAgentsFromDB_EmptyModelsAndLevels(t *testing.T) {
 		Backend: "pi",
 		// Models and ThinkingEffortLevels are nil/empty
 	}
-	err := service.SaveAgent(db, agent)
+	err := agentstore.SaveAgent(db, agent)
 	require.NoError(t, err)
 
-	agents, err := service.LoadAgentsFromDB()
+	agents, err := agentstore.LoadAgentsFromDB()
 	require.NoError(t, err)
 	require.Len(t, agents, 1)
 	assert.Empty(t, agents[0].Models)
@@ -386,10 +388,10 @@ func TestSaveAgent_ModelsWithSpecialChars(t *testing.T) {
 		},
 		CustomSystemPrompt: "You are a helpful assistant.\nWith newlines and \"quotes\".",
 	}
-	err := service.SaveAgent(db, agent)
+	err := agentstore.SaveAgent(db, agent)
 	require.NoError(t, err)
 
-	agents, err := service.LoadAgentsFromDB()
+	agents, err := agentstore.LoadAgentsFromDB()
 	require.NoError(t, err)
 	require.Len(t, agents, 1)
 	assert.Equal(t, "anthropic/claude-sonnet-4-6", agents[0].Models[0].ID)
@@ -410,11 +412,11 @@ func TestSaveAgent_TransportIsDerivedNotPersisted(t *testing.T) {
 		Transport:  "cli",
 		AcpCommand: "kimi --acp",
 	}
-	require.NoError(t, service.SaveAgent(db, withCmd))
+	require.NoError(t, agentstore.SaveAgent(db, withCmd))
 	noCmd := &model.Agent{ID: "pi", Name: "Pi", Backend: "pi"}
-	require.NoError(t, service.SaveAgent(db, noCmd))
+	require.NoError(t, agentstore.SaveAgent(db, noCmd))
 
-	agents, err := service.LoadAgentsFromDB()
+	agents, err := agentstore.LoadAgentsFromDB()
 	require.NoError(t, err)
 	byID := make(map[string]*model.Agent, len(agents))
 	for _, a := range agents {
@@ -431,24 +433,24 @@ func TestSaveAgent_AutoApproveRoundTrip(t *testing.T) {
 
 	// Default is off when the field is not set
 	agent := &model.Agent{ID: "pi", Name: "Pi", Backend: "pi"}
-	require.NoError(t, service.SaveAgent(db, agent))
-	agents, err := service.LoadAgentsFromDB()
+	require.NoError(t, agentstore.SaveAgent(db, agent))
+	agents, err := agentstore.LoadAgentsFromDB()
 	require.NoError(t, err)
 	require.Len(t, agents, 1)
 	assert.False(t, agents[0].AutoApprove, "auto_approve should default to off")
 
 	// Enable auto-approve and save again (upsert)
 	agent.AutoApprove = true
-	require.NoError(t, service.SaveAgent(db, agent))
-	agents, err = service.LoadAgentsFromDB()
+	require.NoError(t, agentstore.SaveAgent(db, agent))
+	agents, err = agentstore.LoadAgentsFromDB()
 	require.NoError(t, err)
 	require.Len(t, agents, 1)
 	assert.True(t, agents[0].AutoApprove, "auto_approve should be true after upsert")
 
 	// Disable and persist
 	agent.AutoApprove = false
-	require.NoError(t, service.SaveAgent(db, agent))
-	agents, err = service.LoadAgentsFromDB()
+	require.NoError(t, agentstore.SaveAgent(db, agent))
+	agents, err = agentstore.LoadAgentsFromDB()
 	require.NoError(t, err)
 	require.Len(t, agents, 1)
 	assert.False(t, agents[0].AutoApprove)
@@ -456,19 +458,19 @@ func TestSaveAgent_AutoApproveRoundTrip(t *testing.T) {
 
 func TestPatchAgentFields_AutoApprove(t *testing.T) {
 	db := setupTestDBForAgents(t)
-	require.NoError(t, service.SaveAgent(db, &model.Agent{ID: "pi", Name: "Pi", Backend: "pi"}))
+	require.NoError(t, agentstore.SaveAgent(db, &model.Agent{ID: "pi", Name: "Pi", Backend: "pi"}))
 
 	enabled := true
-	require.NoError(t, service.PatchAgentFields("pi", service.AgentPatch{AutoApprove: &enabled}))
+	require.NoError(t, agentstore.PatchAgentFields("pi", agentstore.AgentPatch{AutoApprove: &enabled}))
 
-	agents, err := service.LoadAgentsFromDB()
+	agents, err := agentstore.LoadAgentsFromDB()
 	require.NoError(t, err)
 	require.Len(t, agents, 1)
 	assert.True(t, agents[0].AutoApprove)
 
 	disabled := false
-	require.NoError(t, service.PatchAgentFields("pi", service.AgentPatch{AutoApprove: &disabled}))
-	agents, err = service.LoadAgentsFromDB()
+	require.NoError(t, agentstore.PatchAgentFields("pi", agentstore.AgentPatch{AutoApprove: &disabled}))
+	agents, err = agentstore.LoadAgentsFromDB()
 	require.NoError(t, err)
 	require.Len(t, agents, 1)
 	assert.False(t, agents[0].AutoApprove)
@@ -476,13 +478,13 @@ func TestPatchAgentFields_AutoApprove(t *testing.T) {
 
 func TestPatchAgentFields_AutoApprovePartialPatch(t *testing.T) {
 	db := setupTestDBForAgents(t)
-	require.NoError(t, service.SaveAgent(db, &model.Agent{ID: "pi", Name: "Pi", Specialty: "old", Backend: "pi"}))
+	require.NoError(t, agentstore.SaveAgent(db, &model.Agent{ID: "pi", Name: "Pi", Specialty: "old", Backend: "pi"}))
 
 	// Patching auto_approve alone must not disturb other fields
 	enabled := true
-	require.NoError(t, service.PatchAgentFields("pi", service.AgentPatch{AutoApprove: &enabled}))
+	require.NoError(t, agentstore.PatchAgentFields("pi", agentstore.AgentPatch{AutoApprove: &enabled}))
 
-	agents, err := service.LoadAgentsFromDB()
+	agents, err := agentstore.LoadAgentsFromDB()
 	require.NoError(t, err)
 	require.Len(t, agents, 1)
 	assert.True(t, agents[0].AutoApprove)
@@ -510,13 +512,13 @@ func TestAgentModelsJSON_Serialization(t *testing.T) {
 
 func TestPatchAgentFields_Name(t *testing.T) {
 	db := setupTestDBForAgents(t)
-	require.NoError(t, service.SaveAgent(db, &model.Agent{ID: "pi", Name: "Pi", Backend: "pi"}))
+	require.NoError(t, agentstore.SaveAgent(db, &model.Agent{ID: "pi", Name: "Pi", Backend: "pi"}))
 
 	name := "Pi Updated"
-	err := service.PatchAgentFields("pi", service.AgentPatch{Name: &name})
+	err := agentstore.PatchAgentFields("pi", agentstore.AgentPatch{Name: &name})
 	require.NoError(t, err)
 
-	agents, err := service.LoadAgentsFromDB()
+	agents, err := agentstore.LoadAgentsFromDB()
 	require.NoError(t, err)
 	require.Len(t, agents, 1)
 	assert.Equal(t, "Pi Updated", agents[0].Name)
@@ -524,13 +526,13 @@ func TestPatchAgentFields_Name(t *testing.T) {
 
 func TestPatchAgentFields_Specialty(t *testing.T) {
 	db := setupTestDBForAgents(t)
-	require.NoError(t, service.SaveAgent(db, &model.Agent{ID: "pi", Name: "Pi", Backend: "pi"}))
+	require.NoError(t, agentstore.SaveAgent(db, &model.Agent{ID: "pi", Name: "Pi", Backend: "pi"}))
 
 	specialty := "极简编程"
-	err := service.PatchAgentFields("pi", service.AgentPatch{Specialty: &specialty})
+	err := agentstore.PatchAgentFields("pi", agentstore.AgentPatch{Specialty: &specialty})
 	require.NoError(t, err)
 
-	agents, err := service.LoadAgentsFromDB()
+	agents, err := agentstore.LoadAgentsFromDB()
 	require.NoError(t, err)
 	require.Len(t, agents, 1)
 	assert.Equal(t, "极简编程", agents[0].Specialty)
@@ -538,13 +540,13 @@ func TestPatchAgentFields_Specialty(t *testing.T) {
 
 func TestPatchAgentFields_CustomSystemPrompt(t *testing.T) {
 	db := setupTestDBForAgents(t)
-	require.NoError(t, service.SaveAgent(db, &model.Agent{ID: "pi", Name: "Pi", Backend: "pi"}))
+	require.NoError(t, agentstore.SaveAgent(db, &model.Agent{ID: "pi", Name: "Pi", Backend: "pi"}))
 
 	custom := "You are a helpful math tutor."
-	err := service.PatchAgentFields("pi", service.AgentPatch{CustomSystemPrompt: &custom})
+	err := agentstore.PatchAgentFields("pi", agentstore.AgentPatch{CustomSystemPrompt: &custom})
 	require.NoError(t, err)
 
-	agents, err := service.LoadAgentsFromDB()
+	agents, err := agentstore.LoadAgentsFromDB()
 	require.NoError(t, err)
 	require.Len(t, agents, 1)
 	// LoadAgentsFromDB is a raw read: only the user's text is stored.
@@ -553,7 +555,7 @@ func TestPatchAgentFields_CustomSystemPrompt(t *testing.T) {
 
 	// Composition happens when agents are loaded into memory, using the current
 	// shared prompt — so a change to the built-in prompt always takes effect.
-	require.NoError(t, service.LoadAgentsIntoMemory())
+	require.NoError(t, agentstore.LoadAgentsIntoMemory())
 	commonPrompt := model.BuildCommonPrompt()
 	require.NotEmpty(t, commonPrompt)
 	assert.Equal(t, commonPrompt+"\n\n"+model.BuildACPAskToolGuard()+"\n\n"+custom, model.Agents["pi"].RuntimeSystemPrompt)
@@ -561,13 +563,13 @@ func TestPatchAgentFields_CustomSystemPrompt(t *testing.T) {
 
 func TestPatchAgentFields_SortOrder(t *testing.T) {
 	db := setupTestDBForAgents(t)
-	require.NoError(t, service.SaveAgent(db, &model.Agent{ID: "pi", Name: "Pi", Backend: "pi"}))
+	require.NoError(t, agentstore.SaveAgent(db, &model.Agent{ID: "pi", Name: "Pi", Backend: "pi"}))
 
 	order := 5
-	err := service.PatchAgentFields("pi", service.AgentPatch{SortOrder: &order})
+	err := agentstore.PatchAgentFields("pi", agentstore.AgentPatch{SortOrder: &order})
 	require.NoError(t, err)
 
-	agents, err := service.LoadAgentsFromDB()
+	agents, err := agentstore.LoadAgentsFromDB()
 	require.NoError(t, err)
 	require.Len(t, agents, 1)
 	assert.Equal(t, 5, agents[0].SortOrder)
@@ -578,16 +580,16 @@ func TestPatchAgentFields_SortOrder(t *testing.T) {
 // its previous sort_order.
 func TestReorderAgents(t *testing.T) {
 	db := setupTestDBForAgents(t)
-	require.NoError(t, service.SaveAgent(db, &model.Agent{ID: "a", Name: "A", Backend: "x"}))
-	require.NoError(t, service.SaveAgent(db, &model.Agent{ID: "b", Name: "B", Backend: "x"}))
-	require.NoError(t, service.SaveAgent(db, &model.Agent{ID: "c", Name: "C", Backend: "x"}))
+	require.NoError(t, agentstore.SaveAgent(db, &model.Agent{ID: "a", Name: "A", Backend: "x"}))
+	require.NoError(t, agentstore.SaveAgent(db, &model.Agent{ID: "b", Name: "B", Backend: "x"}))
+	require.NoError(t, agentstore.SaveAgent(db, &model.Agent{ID: "c", Name: "C", Backend: "x"}))
 	// Give c a non-zero order so we can prove an unlisted row is left alone.
 	order := 9
-	require.NoError(t, service.PatchAgentFields("c", service.AgentPatch{SortOrder: &order}))
+	require.NoError(t, agentstore.PatchAgentFields("c", agentstore.AgentPatch{SortOrder: &order}))
 
-	require.NoError(t, service.ReorderAgents([]string{"b", "ghost", "a"}))
+	require.NoError(t, agentstore.ReorderAgents([]string{"b", "ghost", "a"}))
 
-	agents, err := service.LoadAgentsFromDB()
+	agents, err := agentstore.LoadAgentsFromDB()
 	require.NoError(t, err)
 	byID := map[string]*model.Agent{}
 	for _, a := range agents {
@@ -605,26 +607,26 @@ func TestReorderAgents(t *testing.T) {
 // service must also tolerate an empty slice without opening a write txn.
 func TestReorderAgents_Empty(t *testing.T) {
 	_ = setupTestDBForAgents(t)
-	assert.NoError(t, service.ReorderAgents(nil))
+	assert.NoError(t, agentstore.ReorderAgents(nil))
 }
 
 func TestPatchAgentFields_Avatar(t *testing.T) {
 	db := setupTestDBForAgents(t)
-	require.NoError(t, service.SaveAgent(db, &model.Agent{ID: "pi", Name: "Pi", Backend: "pi"}))
+	require.NoError(t, agentstore.SaveAgent(db, &model.Agent{ID: "pi", Name: "Pi", Backend: "pi"}))
 
 	svg := `<svg viewBox="0 0 2 2"><rect width="2" height="2" fill="#123"/></svg>`
-	err := service.PatchAgentFields("pi", service.AgentPatch{Avatar: &svg})
+	err := agentstore.PatchAgentFields("pi", agentstore.AgentPatch{Avatar: &svg})
 	require.NoError(t, err)
 
-	agents, err := service.LoadAgentsFromDB()
+	agents, err := agentstore.LoadAgentsFromDB()
 	require.NoError(t, err)
 	require.Len(t, agents, 1)
 	assert.Equal(t, svg, agents[0].Avatar)
 
 	// Empty string clears the avatar back to the built-in icon.
 	empty := ""
-	require.NoError(t, service.PatchAgentFields("pi", service.AgentPatch{Avatar: &empty}))
-	agents, err = service.LoadAgentsFromDB()
+	require.NoError(t, agentstore.PatchAgentFields("pi", agentstore.AgentPatch{Avatar: &empty}))
+	agents, err = agentstore.LoadAgentsFromDB()
 	require.NoError(t, err)
 	require.Len(t, agents, 1)
 	assert.Empty(t, agents[0].Avatar)
@@ -632,14 +634,14 @@ func TestPatchAgentFields_Avatar(t *testing.T) {
 
 func TestPatchAgentFields_PartialPatch(t *testing.T) {
 	db := setupTestDBForAgents(t)
-	require.NoError(t, service.SaveAgent(db, &model.Agent{ID: "pi", Name: "Pi", Specialty: "old", Backend: "pi"}))
+	require.NoError(t, agentstore.SaveAgent(db, &model.Agent{ID: "pi", Name: "Pi", Specialty: "old", Backend: "pi"}))
 
 	// Only patch name, verify other fields unchanged
 	name := "Pi New"
-	err := service.PatchAgentFields("pi", service.AgentPatch{Name: &name})
+	err := agentstore.PatchAgentFields("pi", agentstore.AgentPatch{Name: &name})
 	require.NoError(t, err)
 
-	agents, err := service.LoadAgentsFromDB()
+	agents, err := agentstore.LoadAgentsFromDB()
 	require.NoError(t, err)
 	require.Len(t, agents, 1)
 	assert.Equal(t, "Pi New", agents[0].Name)
@@ -648,13 +650,13 @@ func TestPatchAgentFields_PartialPatch(t *testing.T) {
 
 func TestPatchAgentFields_NilFieldsSkipped(t *testing.T) {
 	db := setupTestDBForAgents(t)
-	require.NoError(t, service.SaveAgent(db, &model.Agent{ID: "pi", Name: "Pi", Backend: "pi"}))
+	require.NoError(t, agentstore.SaveAgent(db, &model.Agent{ID: "pi", Name: "Pi", Backend: "pi"}))
 
 	// Empty patch — should be a no-op
-	err := service.PatchAgentFields("pi", service.AgentPatch{})
+	err := agentstore.PatchAgentFields("pi", agentstore.AgentPatch{})
 	require.NoError(t, err)
 
-	agents, err := service.LoadAgentsFromDB()
+	agents, err := agentstore.LoadAgentsFromDB()
 	require.NoError(t, err)
 	require.Len(t, agents, 1)
 	assert.Equal(t, "Pi", agents[0].Name)
@@ -666,14 +668,14 @@ func TestPatchAgentFields_NilFieldsSkipped(t *testing.T) {
 // be rejected — otherwise the roster shows two indistinguishable entries.
 func TestSaveAgent_RejectsNameTakenByOtherID(t *testing.T) {
 	db := setupTestDBForAgents(t)
-	require.NoError(t, service.SaveAgent(db, &model.Agent{ID: "pi", Name: "Pi", Backend: "pi"}))
+	require.NoError(t, agentstore.SaveAgent(db, &model.Agent{ID: "pi", Name: "Pi", Backend: "pi"}))
 
-	err := service.SaveAgent(db, &model.Agent{ID: "claude", Name: "Pi", Backend: "claude"})
+	err := agentstore.SaveAgent(db, &model.Agent{ID: "claude", Name: "Pi", Backend: "claude"})
 	require.Error(t, err)
-	assert.ErrorIs(t, err, service.ErrAgentNameTaken)
+	assert.ErrorIs(t, err, agentstore.ErrAgentNameTaken)
 
 	// The colliding row must not have been inserted.
-	agents, err := service.LoadAgentsFromDB()
+	agents, err := agentstore.LoadAgentsFromDB()
 	require.NoError(t, err)
 	require.Len(t, agents, 1)
 	assert.Equal(t, "pi", agents[0].ID)
@@ -689,22 +691,22 @@ func TestAgentName_RejectsUserNickname(t *testing.T) {
 	model.UserNickname = "老板"
 
 	// Create path.
-	err := service.SaveAgent(db, &model.Agent{ID: "claude", Name: "老板", Backend: "claude"})
+	err := agentstore.SaveAgent(db, &model.Agent{ID: "claude", Name: "老板", Backend: "claude"})
 	require.Error(t, err)
-	assert.ErrorIs(t, err, service.ErrAgentNameReserved)
-	assert.False(t, service.IsUserNickname(""), "an empty name never collides")
-	assert.True(t, service.IsUserNickname("老板"))
+	assert.ErrorIs(t, err, agentstore.ErrAgentNameReserved)
+	assert.False(t, agentstore.IsUserNickname(""), "an empty name never collides")
+	assert.True(t, agentstore.IsUserNickname("老板"))
 
 	// Rename path: seed a normal agent, then try to rename it onto the nickname.
-	require.NoError(t, service.SaveAgent(db, &model.Agent{ID: "pi", Name: "Pi", Backend: "pi"}))
+	require.NoError(t, agentstore.SaveAgent(db, &model.Agent{ID: "pi", Name: "Pi", Backend: "pi"}))
 	name := "老板"
-	err = service.PatchAgentFields("pi", service.AgentPatch{Name: &name})
+	err = agentstore.PatchAgentFields("pi", agentstore.AgentPatch{Name: &name})
 	require.Error(t, err)
-	assert.ErrorIs(t, err, service.ErrAgentNameReserved)
+	assert.ErrorIs(t, err, agentstore.ErrAgentNameReserved)
 
 	// The reserved name is released once the nickname changes.
 	model.UserNickname = "Boss"
-	require.NoError(t, service.PatchAgentFields("pi", service.AgentPatch{Name: &name}))
+	require.NoError(t, agentstore.PatchAgentFields("pi", agentstore.AgentPatch{Name: &name}))
 }
 
 // Re-saving the same agent (same id) with the same name is the built-in backend
@@ -713,29 +715,29 @@ func TestAgentName_RejectsUserNickname(t *testing.T) {
 func TestSaveAgent_AllowsSameNameSameID(t *testing.T) {
 	db := setupTestDBForAgents(t)
 	agent := &model.Agent{ID: "pi", Name: "Pi", Backend: "pi"}
-	require.NoError(t, service.SaveAgent(db, agent))
+	require.NoError(t, agentstore.SaveAgent(db, agent))
 
 	// Idempotent re-save with an unchanged name.
-	require.NoError(t, service.SaveAgent(db, agent))
+	require.NoError(t, agentstore.SaveAgent(db, agent))
 
 	// Renaming to another unused name is also fine.
 	agent.Name = "Pi Renamed"
-	require.NoError(t, service.SaveAgent(db, agent))
+	require.NoError(t, agentstore.SaveAgent(db, agent))
 }
 
 // Renaming an agent onto another agent's name must be rejected.
 func TestPatchAgentFields_RejectsRenameCollision(t *testing.T) {
 	db := setupTestDBForAgents(t)
-	require.NoError(t, service.SaveAgent(db, &model.Agent{ID: "pi", Name: "Pi", Backend: "pi"}))
-	require.NoError(t, service.SaveAgent(db, &model.Agent{ID: "claude", Name: "Claude", Backend: "claude"}))
+	require.NoError(t, agentstore.SaveAgent(db, &model.Agent{ID: "pi", Name: "Pi", Backend: "pi"}))
+	require.NoError(t, agentstore.SaveAgent(db, &model.Agent{ID: "claude", Name: "Claude", Backend: "claude"}))
 
 	name := "Claude"
-	err := service.PatchAgentFields("pi", service.AgentPatch{Name: &name})
+	err := agentstore.PatchAgentFields("pi", agentstore.AgentPatch{Name: &name})
 	require.Error(t, err)
-	assert.ErrorIs(t, err, service.ErrAgentNameTaken)
+	assert.ErrorIs(t, err, agentstore.ErrAgentNameTaken)
 
 	// The original name is untouched.
-	agents, err := service.LoadAgentsFromDB()
+	agents, err := agentstore.LoadAgentsFromDB()
 	require.NoError(t, err)
 	require.Len(t, agents, 2)
 	for _, a := range agents {
@@ -746,25 +748,25 @@ func TestPatchAgentFields_RejectsRenameCollision(t *testing.T) {
 
 	// Renaming to the agent's own current name is a no-op, not a collision.
 	own := "Pi"
-	require.NoError(t, service.PatchAgentFields("pi", service.AgentPatch{Name: &own}))
+	require.NoError(t, agentstore.PatchAgentFields("pi", agentstore.AgentPatch{Name: &own}))
 }
 
 // DuplicateAgent pre-fills "<source name> (copy)"; copying the same source
 // twice collides on that name and must be rejected (it flows through SaveAgent).
 func TestDuplicateAgent_RejectsExistingName(t *testing.T) {
 	db := setupTestDBForAgents(t)
-	require.NoError(t, service.SaveAgent(db, &model.Agent{ID: "pi", Name: "Pi", Backend: "pi"}))
-	require.NoError(t, service.LoadAgentsIntoMemory())
+	require.NoError(t, agentstore.SaveAgent(db, &model.Agent{ID: "pi", Name: "Pi", Backend: "pi"}))
+	require.NoError(t, agentstore.LoadAgentsIntoMemory())
 
-	_, err := service.DuplicateAgent("pi", "Pi (copy)")
+	_, err := agentstore.DuplicateAgent("pi", "Pi (copy)")
 	require.NoError(t, err)
 
 	// A second copy with the identical name collides with the first.
-	_, err = service.DuplicateAgent("pi", "Pi (copy)")
+	_, err = agentstore.DuplicateAgent("pi", "Pi (copy)")
 	require.Error(t, err)
-	assert.ErrorIs(t, err, service.ErrAgentNameTaken)
+	assert.ErrorIs(t, err, agentstore.ErrAgentNameTaken)
 
-	agents, err := service.LoadAgentsFromDB()
+	agents, err := agentstore.LoadAgentsFromDB()
 	require.NoError(t, err)
 	assert.Len(t, agents, 2, "the rejected copy must not be inserted")
 }
@@ -772,12 +774,12 @@ func TestDuplicateAgent_RejectsExistingName(t *testing.T) {
 // AgentNameTaken ignores the excluded id and reports only *other* agents.
 func TestAgentNameTaken(t *testing.T) {
 	db := setupTestDBForAgents(t)
-	require.NoError(t, service.SaveAgent(db, &model.Agent{ID: "pi", Name: "Pi", Backend: "pi"}))
+	require.NoError(t, agentstore.SaveAgent(db, &model.Agent{ID: "pi", Name: "Pi", Backend: "pi"}))
 
-	assert.True(t, service.AgentNameTaken("Pi", "claude"), "another id owns the name")
-	assert.False(t, service.AgentNameTaken("Pi", "pi"), "the excluded id does not count")
-	assert.False(t, service.AgentNameTaken("Nonexistent", "pi"))
-	assert.False(t, service.AgentNameTaken("", "pi"), "an empty name is never taken")
+	assert.True(t, agentstore.AgentNameTaken("Pi", "claude"), "another id owns the name")
+	assert.False(t, agentstore.AgentNameTaken("Pi", "pi"), "the excluded id does not count")
+	assert.False(t, agentstore.AgentNameTaken("Nonexistent", "pi"))
+	assert.False(t, agentstore.AgentNameTaken("", "pi"), "an empty name is never taken")
 }
 
 // ── Prompt storage tests ──
@@ -785,7 +787,7 @@ func TestAgentNameTaken(t *testing.T) {
 // The composed prompt is never persisted; only the user's own text is durable.
 func TestSaveAgent_DoesNotPersistComposedPrompt(t *testing.T) {
 	db := setupTestDBForAgents(t)
-	require.NoError(t, service.SaveAgent(db, &model.Agent{
+	require.NoError(t, agentstore.SaveAgent(db, &model.Agent{
 		ID: "pi", Name: "Pi", Backend: "pi",
 		CustomSystemPrompt: "my own instructions",
 	}))
@@ -798,7 +800,7 @@ func TestSaveAgent_DoesNotPersistComposedPrompt(t *testing.T) {
 	assert.Zero(t, columns, "the composed-prompt column must not exist")
 
 	// Only the user's text is stored.
-	agents, err := service.LoadAgentsFromDB()
+	agents, err := agentstore.LoadAgentsFromDB()
 	require.NoError(t, err)
 	require.Len(t, agents, 1)
 	assert.Equal(t, "my own instructions", agents[0].CustomSystemPrompt)
@@ -809,11 +811,11 @@ func TestSaveAgent_DoesNotPersistComposedPrompt(t *testing.T) {
 // dropped column used to cause.
 func TestLoadAgentsIntoMemory_ComposesFromCurrentSharedPrompt(t *testing.T) {
 	db := setupTestDBForAgents(t)
-	require.NoError(t, service.SaveAgent(db, &model.Agent{
+	require.NoError(t, agentstore.SaveAgent(db, &model.Agent{
 		ID: "pi", Name: "Pi", Backend: "pi",
 		CustomSystemPrompt: "my own instructions",
 	}))
-	require.NoError(t, service.LoadAgentsIntoMemory())
+	require.NoError(t, agentstore.LoadAgentsIntoMemory())
 
 	commonPrompt := model.BuildCommonPrompt()
 	require.NotEmpty(t, commonPrompt)
@@ -826,8 +828,8 @@ func TestLoadAgentsIntoMemory_ComposesFromCurrentSharedPrompt(t *testing.T) {
 // With no custom text the runtime prompt is exactly the shared prompt.
 func TestLoadAgentsIntoMemory_NoCustomPrompt(t *testing.T) {
 	db := setupTestDBForAgents(t)
-	require.NoError(t, service.SaveAgent(db, &model.Agent{ID: "pi", Name: "Pi", Backend: "pi"}))
-	require.NoError(t, service.LoadAgentsIntoMemory())
+	require.NoError(t, agentstore.SaveAgent(db, &model.Agent{ID: "pi", Name: "Pi", Backend: "pi"}))
+	require.NoError(t, agentstore.LoadAgentsIntoMemory())
 
 	assert.Equal(t, model.BuildCommonPrompt()+"\n\n"+model.BuildACPAskToolGuard(), model.Agents["pi"].RuntimeSystemPrompt)
 }
@@ -835,7 +837,7 @@ func TestLoadAgentsIntoMemory_NoCustomPrompt(t *testing.T) {
 func TestDuplicateAgent_NotFound(t *testing.T) {
 	_ = setupTestDBForAgents(t)
 
-	_, err := service.DuplicateAgent("nonexistent", "Copy")
+	_, err := agentstore.DuplicateAgent("nonexistent", "Copy")
 	assert.Error(t, err)
 	assert.Contains(t, err.Error(), "not found")
 }
@@ -862,13 +864,13 @@ func TestDuplicateAgent_Success(t *testing.T) {
 			{ID: "openai/gpt-5.5", Name: "GPT-5.5", Default: true},
 		},
 	}
-	require.NoError(t, service.SaveAgent(db, agent))
+	require.NoError(t, agentstore.SaveAgent(db, agent))
 
 	// Load into memory so DuplicateAgent can find the source
-	service.LoadAgentsIntoMemory()
+	agentstore.LoadAgentsIntoMemory()
 
 	// Duplicate
-	clone, err := service.DuplicateAgent("pi", "Pi Copy")
+	clone, err := agentstore.DuplicateAgent("pi", "Pi Copy")
 	require.NoError(t, err)
 	assert.Regexp(t, `^pi-[0-9a-f]{8}$`, clone.ID, "copy id is <backend>-<8 hex>")
 	assert.Equal(t, "Pi Copy", clone.Name)
@@ -876,7 +878,7 @@ func TestDuplicateAgent_Success(t *testing.T) {
 	assert.True(t, clone.AutoApprove, "auto_approve should be copied to the clone")
 
 	// Verify both agents in DB
-	agents, err := service.LoadAgentsFromDB()
+	agents, err := agentstore.LoadAgentsFromDB()
 	require.NoError(t, err)
 	assert.Len(t, agents, 2)
 }
@@ -888,10 +890,10 @@ func TestDuplicateAgent_Success(t *testing.T) {
 // the base from the backend instead keeps every generation flat.
 func TestDuplicateAgent_DoesNotCompoundSuffix(t *testing.T) {
 	db := setupTestDBForAgents(t)
-	require.NoError(t, service.SaveAgent(db, &model.Agent{
+	require.NoError(t, agentstore.SaveAgent(db, &model.Agent{
 		ID: "codebuddy", Name: "Codebuddy", Backend: "codebuddy",
 	}))
-	require.NoError(t, service.LoadAgentsIntoMemory())
+	require.NoError(t, agentstore.LoadAgentsIntoMemory())
 
 	// Three generations of copies. DuplicateAgent persists to DB but does not
 	// publish to the in-memory map (the handler does), so reload between
@@ -900,14 +902,14 @@ func TestDuplicateAgent_DoesNotCompoundSuffix(t *testing.T) {
 	for i := range 3 {
 		// Names must be unique: agent names are globally unique (decision #50),
 		// and this test is about ID compounding, not name reuse.
-		clone, err := service.DuplicateAgent(current, fmt.Sprintf("Copy %d", i))
+		clone, err := agentstore.DuplicateAgent(current, fmt.Sprintf("Copy %d", i))
 		require.NoError(t, err)
 		assert.Regexp(t, `^codebuddy-[0-9a-f]{8}$`, clone.ID,
 			"generation %d must stay flat, got %q", i+1, clone.ID)
 		assert.NotContains(t, clone.ID, "-copy-",
 			"generation %d must not carry a copy marker", i+1)
 		current = clone.ID
-		require.NoError(t, service.LoadAgentsIntoMemory())
+		require.NoError(t, agentstore.LoadAgentsIntoMemory())
 	}
 }
 
@@ -917,22 +919,22 @@ func TestDuplicateAgent_DoesNotCompoundSuffix(t *testing.T) {
 // second one. A random suffix makes same-millisecond collisions impossible.
 func TestDuplicateAgent_DistinctIDsWhenRapid(t *testing.T) {
 	db := setupTestDBForAgents(t)
-	require.NoError(t, service.SaveAgent(db, &model.Agent{
+	require.NoError(t, agentstore.SaveAgent(db, &model.Agent{
 		ID: "pi", Name: "Pi", Backend: "pi",
 	}))
-	require.NoError(t, service.LoadAgentsIntoMemory())
+	require.NoError(t, agentstore.LoadAgentsIntoMemory())
 
 	seen := map[string]bool{}
 	for i := range 5 {
 		// Unique names per copy: names are globally unique (decision #50), and
 		// this test targets ID collisions, not the name check.
-		clone, err := service.DuplicateAgent("pi", fmt.Sprintf("Copy %d", i))
+		clone, err := agentstore.DuplicateAgent("pi", fmt.Sprintf("Copy %d", i))
 		require.NoError(t, err)
 		require.False(t, seen[clone.ID], "duplicate copy id %q", clone.ID)
 		seen[clone.ID] = true
 	}
 	// 1 source + 5 copies.
-	agents, err := service.LoadAgentsFromDB()
+	agents, err := agentstore.LoadAgentsFromDB()
 	require.NoError(t, err)
 	assert.Len(t, agents, 6)
 }
@@ -941,11 +943,11 @@ func TestLoadAgentsIntoMemory(t *testing.T) {
 	db := setupTestDBForAgents(t)
 
 	// Insert agents
-	require.NoError(t, service.SaveAgent(db, &model.Agent{ID: "test-1", Name: "Test 1", Backend: "pi"}))
-	require.NoError(t, service.SaveAgent(db, &model.Agent{ID: "test-2", Name: "Test 2", Backend: "pi"}))
+	require.NoError(t, agentstore.SaveAgent(db, &model.Agent{ID: "test-1", Name: "Test 1", Backend: "pi"}))
+	require.NoError(t, agentstore.SaveAgent(db, &model.Agent{ID: "test-2", Name: "Test 2", Backend: "pi"}))
 
 	// Load into memory
-	service.LoadAgentsIntoMemory()
+	agentstore.LoadAgentsIntoMemory()
 
 	// Verify they're in model.Agents
 	assert.Contains(t, model.Agents, "test-1")
@@ -971,7 +973,7 @@ func TestLegacyPromptMigration_EndToEnd(t *testing.T) {
 	require.NoError(t, err)
 
 	require.NoError(t, service.MigrateLegacyAgentPrompts())
-	require.NoError(t, service.LoadAgentsIntoMemory())
+	require.NoError(t, agentstore.LoadAgentsIntoMemory())
 
 	// The legacy column is gone.
 	var columns int
@@ -1001,12 +1003,12 @@ func TestLegacyPromptMigration_EndToEnd(t *testing.T) {
 // reload. Left empty, the clone would run with no system prompt at all.
 func TestDuplicateAgent_ComposesRuntimePrompt(t *testing.T) {
 	db := setupTestDBForAgents(t)
-	require.NoError(t, service.SaveAgent(db, &model.Agent{
+	require.NoError(t, agentstore.SaveAgent(db, &model.Agent{
 		ID: "pi", Name: "Pi", Backend: "pi", CustomSystemPrompt: "be terse",
 	}))
-	require.NoError(t, service.LoadAgentsIntoMemory())
+	require.NoError(t, agentstore.LoadAgentsIntoMemory())
 
-	clone, err := service.DuplicateAgent("pi", "Pi Copy")
+	clone, err := agentstore.DuplicateAgent("pi", "Pi Copy")
 	require.NoError(t, err)
 
 	commonPrompt := model.BuildCommonPrompt()
@@ -1042,7 +1044,7 @@ func TestLegacyPromptMigration_DiscardsOldSchemePrompts(t *testing.T) {
 	assert.Empty(t, custom, "old-scheme prompts are discarded rather than guessed at")
 
 	// A prompt set after the migration is untouched.
-	require.NoError(t, service.SaveAgent(db, &model.Agent{
+	require.NoError(t, agentstore.SaveAgent(db, &model.Agent{
 		ID: "pi2", Name: "Pi2", Backend: "pi", CustomSystemPrompt: "keep me",
 	}))
 	require.NoError(t, service.MigrateLegacyAgentPrompts())
@@ -1118,36 +1120,36 @@ func TestLegacyAgentCapabilityColumnMigration(t *testing.T) {
 func TestSaveAgent_DisabledRoundTrip(t *testing.T) {
 	db := setupTestDBForAgents(t)
 
-	require.NoError(t, service.SaveAgent(db, &model.Agent{
+	require.NoError(t, agentstore.SaveAgent(db, &model.Agent{
 		ID: "pi", Name: "Pi", Backend: "pi", Disabled: true,
 	}))
-	agents, err := service.LoadAgentsFromDB()
+	agents, err := agentstore.LoadAgentsFromDB()
 	require.NoError(t, err)
 	require.Len(t, agents, 1)
 	assert.True(t, agents[0].Disabled)
 
 	// Upsert back to enabled (this is the path refresh-models takes; if the
 	// column were missing from SaveAgent's upsert it would silently stay 1).
-	require.NoError(t, service.SaveAgent(db, &model.Agent{
+	require.NoError(t, agentstore.SaveAgent(db, &model.Agent{
 		ID: "pi", Name: "Pi", Backend: "pi", Disabled: false,
 	}))
-	agents, err = service.LoadAgentsFromDB()
+	agents, err = agentstore.LoadAgentsFromDB()
 	require.NoError(t, err)
 	assert.False(t, agents[0].Disabled)
 }
 
 func TestPatchAgentFields_Disabled(t *testing.T) {
 	db := setupTestDBForAgents(t)
-	require.NoError(t, service.SaveAgent(db, &model.Agent{ID: "pi", Name: "Pi", Backend: "pi"}))
+	require.NoError(t, agentstore.SaveAgent(db, &model.Agent{ID: "pi", Name: "Pi", Backend: "pi"}))
 
 	on := true
-	require.NoError(t, service.PatchAgentFields("pi", service.AgentPatch{Disabled: &on}))
+	require.NoError(t, agentstore.PatchAgentFields("pi", agentstore.AgentPatch{Disabled: &on}))
 	var disabled int
 	require.NoError(t, db.QueryRow("SELECT disabled FROM agents WHERE id='pi'").Scan(&disabled))
 	assert.Equal(t, 1, disabled)
 
 	off := false
-	require.NoError(t, service.PatchAgentFields("pi", service.AgentPatch{Disabled: &off}))
+	require.NoError(t, agentstore.PatchAgentFields("pi", agentstore.AgentPatch{Disabled: &off}))
 	require.NoError(t, db.QueryRow("SELECT disabled FROM agents WHERE id='pi'").Scan(&disabled))
 	assert.Equal(t, 0, disabled)
 }
@@ -1208,7 +1210,7 @@ func TestGetAgentUsage_CountsChatsGroupsAndTasks(t *testing.T) {
 	insertUsageSession(t, db, "m1", "a", "group_member", 0)
 	insertUsageSession(t, db, "m2", "a", "group_member", 1)
 
-	u, err := service.GetAgentUsage("a")
+	u, err := agentstore.GetAgentUsage("a")
 	require.NoError(t, err)
 	// Sessions = 2 chats + 1 active group membership. The 'group' timeline row
 	// is deliberately NOT added again.
@@ -1230,7 +1232,7 @@ func TestGetAgentUsage_PlainGroupMemberCountsAsSession(t *testing.T) {
 	// "member" only exists as a group_member row.
 	insertUsageSession(t, db, "gm", "member", "group_member", 0)
 
-	u, err := service.GetAgentUsage("member")
+	u, err := agentstore.GetAgentUsage("member")
 	require.NoError(t, err)
 	assert.Equal(t, 1, u.Sessions, "a plain group member must count the group as a session")
 	assert.Equal(t, 1, u.Memberships)
@@ -1241,7 +1243,7 @@ func TestGetAgentUsage_Empty(t *testing.T) {
 	db := setupTestDBForAgents(t)
 	setupUsageSchema(t, db)
 
-	u, err := service.GetAgentUsage("ghost")
+	u, err := agentstore.GetAgentUsage("ghost")
 	require.NoError(t, err)
 	assert.Zero(t, u.Total())
 }
@@ -1261,7 +1263,7 @@ func TestGetAllAgentUsage_GroupsByAgent(t *testing.T) {
 	_, err := db.Exec(`INSERT INTO scheduled_tasks (agent_id) VALUES ('a'), ('b')`)
 	require.NoError(t, err)
 
-	m, err := service.GetAllAgentUsage()
+	m, err := agentstore.GetAllAgentUsage()
 	require.NoError(t, err)
 	assert.Equal(t, 2, m["a"].Sessions, "1 chat + 1 active group membership")
 	assert.Equal(t, 1, m["b"].Sessions)
@@ -1283,7 +1285,7 @@ func TestGetAllAgentUsage_GroupsByAgent(t *testing.T) {
 func TestCreateCustomACPAgent_PersistsRunnableAgent(t *testing.T) {
 	_ = setupTestDBForAgents(t)
 
-	agent, err := service.CreateCustomACPAgent("My Tool", "  my-tool acp --stdio  ")
+	agent, err := agentstore.CreateCustomACPAgent("My Tool", "  my-tool acp --stdio  ")
 	require.NoError(t, err)
 
 	require.NotEmpty(t, agent.ID)
@@ -1295,7 +1297,7 @@ func TestCreateCustomACPAgent_PersistsRunnableAgent(t *testing.T) {
 	assert.True(t, agent.SupportsACP())
 	assert.NotEmpty(t, agent.RuntimeSystemPrompt, "the shared prompt must be composed immediately")
 
-	persisted, err := service.LoadAgentsFromDB()
+	persisted, err := agentstore.LoadAgentsFromDB()
 	require.NoError(t, err)
 	require.Len(t, persisted, 1)
 	assert.Equal(t, "my-tool acp --stdio", persisted[0].AcpCommand)
@@ -1308,11 +1310,11 @@ func TestCreateCustomACPAgent_RequiresCommand(t *testing.T) {
 	_ = setupTestDBForAgents(t)
 
 	for _, cmd := range []string{"", "   ", "\t\n"} {
-		_, err := service.CreateCustomACPAgent("No Command", cmd)
-		require.ErrorIs(t, err, service.ErrAcpCommandRequired, "command %q", cmd)
+		_, err := agentstore.CreateCustomACPAgent("No Command", cmd)
+		require.ErrorIs(t, err, agentstore.ErrAcpCommandRequired, "command %q", cmd)
 	}
 
-	persisted, err := service.LoadAgentsFromDB()
+	persisted, err := agentstore.LoadAgentsFromDB()
 	require.NoError(t, err)
 	assert.Empty(t, persisted)
 }
@@ -1320,11 +1322,11 @@ func TestCreateCustomACPAgent_RequiresCommand(t *testing.T) {
 func TestCreateCustomACPAgent_RejectsOverlongCommand(t *testing.T) {
 	_ = setupTestDBForAgents(t)
 
-	_, err := service.CreateCustomACPAgent("Too Long", strings.Repeat("a", service.MaxAcpCommandBytes+1))
-	require.ErrorIs(t, err, service.ErrAcpCommandTooLong)
+	_, err := agentstore.CreateCustomACPAgent("Too Long", strings.Repeat("a", agentstore.MaxAcpCommandBytes+1))
+	require.ErrorIs(t, err, agentstore.ErrAcpCommandTooLong)
 
 	// Exactly at the limit is allowed.
-	_, err = service.CreateCustomACPAgent("At Limit", strings.Repeat("a", service.MaxAcpCommandBytes))
+	_, err = agentstore.CreateCustomACPAgent("At Limit", strings.Repeat("a", agentstore.MaxAcpCommandBytes))
 	require.NoError(t, err)
 }
 
@@ -1333,13 +1335,13 @@ func TestCreateCustomACPAgent_RejectsOverlongCommand(t *testing.T) {
 func TestCreateCustomACPAgent_AppendsToEndOfList(t *testing.T) {
 	_ = setupTestDBForAgents(t)
 
-	require.NoError(t, service.SaveAgent(store.WriteDB(), &model.Agent{
+	require.NoError(t, agentstore.SaveAgent(store.WriteDB(), &model.Agent{
 		ID: "existing", Name: "Existing", Backend: "claude", SortOrder: 7,
 	}))
 
-	first, err := service.CreateCustomACPAgent("First", "a acp")
+	first, err := agentstore.CreateCustomACPAgent("First", "a acp")
 	require.NoError(t, err)
-	second, err := service.CreateCustomACPAgent("Second", "b acp")
+	second, err := agentstore.CreateCustomACPAgent("Second", "b acp")
 	require.NoError(t, err)
 
 	assert.Equal(t, 8, first.SortOrder)
@@ -1351,12 +1353,12 @@ func TestCreateCustomACPAgent_AppendsToEndOfList(t *testing.T) {
 func TestCreateCustomACPAgent_NameConflicts(t *testing.T) {
 	_ = setupTestDBForAgents(t)
 
-	require.NoError(t, service.SaveAgent(store.WriteDB(), &model.Agent{
+	require.NoError(t, agentstore.SaveAgent(store.WriteDB(), &model.Agent{
 		ID: "taken", Name: "Taken", Backend: "claude",
 	}))
 
-	_, err := service.CreateCustomACPAgent("Taken", "x acp")
-	require.ErrorIs(t, err, service.ErrAgentNameTaken)
+	_, err := agentstore.CreateCustomACPAgent("Taken", "x acp")
+	require.ErrorIs(t, err, agentstore.ErrAgentNameTaken)
 }
 
 // A model price is derived from the weekly catalog snapshot, so persisting it
@@ -1364,7 +1366,7 @@ func TestCreateCustomACPAgent_NameConflicts(t *testing.T) {
 // saved (issue #643). It must be stripped on write and come back nil on load.
 func TestSaveAgent_DoesNotPersistModelPrice(t *testing.T) {
 	db := setupTestDBForAgents(t)
-	require.NoError(t, service.SaveAgent(db, &model.Agent{
+	require.NoError(t, agentstore.SaveAgent(db, &model.Agent{
 		ID: "pi", Name: "Pi", Backend: "pi",
 		Models: []model.AgentModel{{
 			ID: "glm-5.2", Name: "GLM-5.2", Default: true,
@@ -1377,7 +1379,7 @@ func TestSaveAgent_DoesNotPersistModelPrice(t *testing.T) {
 	assert.NotContains(t, modelsJSON, "price", "a derived price must never reach the agents table")
 	assert.Contains(t, modelsJSON, "glm-5.2")
 
-	agents, err := service.LoadAgentsFromDB()
+	agents, err := agentstore.LoadAgentsFromDB()
 	require.NoError(t, err)
 	require.Len(t, agents, 1)
 	require.Len(t, agents[0].Models, 1)
@@ -1393,10 +1395,10 @@ func TestSaveAgent_SkipProjectContextRoundTrip(t *testing.T) {
 
 	on := &model.Agent{ID: "b1", Name: "B1", Backend: "builtin", SkipProjectContext: true}
 	off := &model.Agent{ID: "b2", Name: "B2", Backend: "builtin"}
-	require.NoError(t, service.SaveAgent(db, on))
-	require.NoError(t, service.SaveAgent(db, off))
+	require.NoError(t, agentstore.SaveAgent(db, on))
+	require.NoError(t, agentstore.SaveAgent(db, off))
 
-	agents, err := service.LoadAgentsFromDB()
+	agents, err := agentstore.LoadAgentsFromDB()
 	require.NoError(t, err)
 	byID := map[string]*model.Agent{}
 	for _, a := range agents {
@@ -1416,25 +1418,25 @@ func TestSaveAgent_SkipProjectContextRoundTrip(t *testing.T) {
 // that omitting the field leaves it alone (nil pointer = untouched).
 func TestPatchAgentFields_SkipProjectContext(t *testing.T) {
 	db := setupTestDBForAgents(t)
-	require.NoError(t, service.SaveAgent(db, &model.Agent{ID: "b1", Name: "B1", Backend: "builtin"}))
+	require.NoError(t, agentstore.SaveAgent(db, &model.Agent{ID: "b1", Name: "B1", Backend: "builtin"}))
 
 	skip := true
-	require.NoError(t, service.PatchAgentFields("b1", service.AgentPatch{SkipProjectContext: &skip}))
-	agents, err := service.LoadAgentsFromDB()
+	require.NoError(t, agentstore.PatchAgentFields("b1", agentstore.AgentPatch{SkipProjectContext: &skip}))
+	agents, err := agentstore.LoadAgentsFromDB()
 	require.NoError(t, err)
 	require.Len(t, agents, 1)
 	assert.True(t, agents[0].SkipProjectContext)
 
 	// A patch that does not mention the field must not reset it.
 	name := "Renamed"
-	require.NoError(t, service.PatchAgentFields("b1", service.AgentPatch{Name: &name}))
-	agents, err = service.LoadAgentsFromDB()
+	require.NoError(t, agentstore.PatchAgentFields("b1", agentstore.AgentPatch{Name: &name}))
+	agents, err = agentstore.LoadAgentsFromDB()
 	require.NoError(t, err)
 	assert.True(t, agents[0].SkipProjectContext, "an unrelated patch must not clear the switch")
 
 	keep := false
-	require.NoError(t, service.PatchAgentFields("b1", service.AgentPatch{SkipProjectContext: &keep}))
-	agents, err = service.LoadAgentsFromDB()
+	require.NoError(t, agentstore.PatchAgentFields("b1", agentstore.AgentPatch{SkipProjectContext: &keep}))
+	agents, err = agentstore.LoadAgentsFromDB()
 	require.NoError(t, err)
 	assert.False(t, agents[0].SkipProjectContext)
 }
@@ -1444,26 +1446,26 @@ func TestPatchAgentFields_SkipProjectContext(t *testing.T) {
 // cannot drop another model's (issue #746).
 func TestPatchAgentFields_ConfigOptionsForModel(t *testing.T) {
 	db := setupTestDBForAgents(t)
-	require.NoError(t, service.SaveAgent(db, &model.Agent{ID: "pi", Name: "Pi", Backend: "pi"}))
+	require.NoError(t, agentstore.SaveAgent(db, &model.Agent{ID: "pi", Name: "Pi", Backend: "pi"}))
 
-	require.NoError(t, service.PatchAgentFields("pi", service.AgentPatch{
-		ConfigOptionsForModel: &service.ConfigOptionsModelPatch{ModelID: "m1", Picks: map[string]string{"fast-mode": "on"}},
+	require.NoError(t, agentstore.PatchAgentFields("pi", agentstore.AgentPatch{
+		ConfigOptionsForModel: &agentstore.ConfigOptionsModelPatch{ModelID: "m1", Picks: map[string]string{"fast-mode": "on"}},
 	}))
-	require.NoError(t, service.PatchAgentFields("pi", service.AgentPatch{
-		ConfigOptionsForModel: &service.ConfigOptionsModelPatch{ModelID: "m2", Picks: map[string]string{"fast-mode": "off"}},
+	require.NoError(t, agentstore.PatchAgentFields("pi", agentstore.AgentPatch{
+		ConfigOptionsForModel: &agentstore.ConfigOptionsModelPatch{ModelID: "m2", Picks: map[string]string{"fast-mode": "off"}},
 	}))
 
-	agents, err := service.LoadAgentsFromDB()
+	agents, err := agentstore.LoadAgentsFromDB()
 	require.NoError(t, err)
 	require.Len(t, agents, 1)
 	assert.Equal(t, "on", agents[0].ConfigOptionsForModel("m1")["fast-mode"])
 	assert.Equal(t, "off", agents[0].ConfigOptionsForModel("m2")["fast-mode"])
 
 	// Empty picks remove that model's entry only.
-	require.NoError(t, service.PatchAgentFields("pi", service.AgentPatch{
-		ConfigOptionsForModel: &service.ConfigOptionsModelPatch{ModelID: "m1"},
+	require.NoError(t, agentstore.PatchAgentFields("pi", agentstore.AgentPatch{
+		ConfigOptionsForModel: &agentstore.ConfigOptionsModelPatch{ModelID: "m1"},
 	}))
-	agents, err = service.LoadAgentsFromDB()
+	agents, err = agentstore.LoadAgentsFromDB()
 	require.NoError(t, err)
 	assert.Nil(t, agents[0].ConfigOptionsForModel("m1"))
 	assert.Equal(t, "off", agents[0].ConfigOptionsForModel("m2")["fast-mode"])

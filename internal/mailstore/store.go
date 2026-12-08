@@ -1,4 +1,4 @@
-package service
+package mailstore
 
 import (
 	"context"
@@ -434,7 +434,7 @@ func UpsertMailMessages(msgs []MailMessage) ([]MailMessage, error) {
 	var inserted []MailMessage
 	for _, m := range msgs {
 		res, err := stmt.ExecContext(ctx, m.AccountID, m.FolderID, m.UID, m.MessageID, m.Subject,
-			m.FromName, m.FromAddr, marshalAddrs(m.To), marshalAddrs(m.Cc), m.ReplyTo,
+			m.FromName, m.FromAddr, MarshalAddrs(m.To), MarshalAddrs(m.Cc), m.ReplyTo,
 			m.InReplyTo, m.References, m.SentAt, m.Size, boolInt(m.Seen),
 			boolInt(m.Flagged), boolInt(m.Answered), boolInt(m.HasAttachments), m.Snippet)
 		if err != nil {
@@ -506,7 +506,7 @@ func ListMailMessages(f MailMessageFilter) ([]MailMessage, error) {
 
 	var out []MailMessage
 	for rows.Next() {
-		m, err := scanMailMessage(rows)
+		m, err := ScanMailMessage(rows)
 		if err != nil {
 			return nil, err
 		}
@@ -515,11 +515,14 @@ func ListMailMessages(f MailMessageFilter) ([]MailMessage, error) {
 	return out, rows.Err()
 }
 
-const mailMessageColumns = `id, account_id, folder_id, uid, message_id, subject,
+// MailMessageColumns is the SELECT list every mail-message reader shares, so a
+// new column cannot be added to one query and forgotten in another.
+const MailMessageColumns = `id, account_id, folder_id, uid, message_id, subject,
 	from_name, from_addr, to_addrs, cc_addrs, reply_to, in_reply_to, refs, sent_at,
 	size, seen, flagged, answered, has_attachments, snippet, body_fetched`
 
-func scanMailMessage(sc interface{ Scan(...any) error }) (MailMessage, error) {
+// ScanMailMessage decodes one row selected with MailMessageColumns.
+func ScanMailMessage(sc interface{ Scan(...any) error }) (MailMessage, error) {
 	var m MailMessage
 	var toJSON, ccJSON string
 	var seen, flagged, answered, hasAtt, fetched int
@@ -527,8 +530,8 @@ func scanMailMessage(sc interface{ Scan(...any) error }) (MailMessage, error) {
 		&m.FromName, &m.FromAddr, &toJSON, &ccJSON, &m.ReplyTo, &m.InReplyTo,
 		&m.References, &m.SentAt, &m.Size, &seen, &flagged, &answered, &hasAtt,
 		&m.Snippet, &fetched)
-	m.To = unmarshalAddrs(toJSON)
-	m.Cc = unmarshalAddrs(ccJSON)
+	m.To = UnmarshalAddrs(toJSON)
+	m.Cc = UnmarshalAddrs(ccJSON)
 	m.Seen = seen != 0
 	m.Flagged = flagged != 0
 	m.Answered = answered != 0
@@ -539,8 +542,8 @@ func scanMailMessage(sc interface{ Scan(...any) error }) (MailMessage, error) {
 
 // GetMailMessage loads one header.
 func GetMailMessage(id int64) (MailMessage, error) {
-	row := store.ReadDB().QueryRow(`SELECT `+mailMessageColumns+` FROM mail_messages WHERE id = ?`, id)
-	m, err := scanMailMessage(row)
+	row := store.ReadDB().QueryRow(`SELECT `+MailMessageColumns+` FROM mail_messages WHERE id = ?`, id)
+	m, err := ScanMailMessage(row)
 	if errors.Is(err, sql.ErrNoRows) {
 		return MailMessage{}, ErrMailMessageNotFound
 	}
@@ -816,7 +819,8 @@ func boolInt(b bool) int {
 	return 0
 }
 
-func marshalAddrs(addrs []MailAddr) string {
+// MarshalAddrs encodes an address list into the JSON column form.
+func MarshalAddrs(addrs []MailAddr) string {
 	if len(addrs) == 0 {
 		return "[]"
 	}
@@ -827,7 +831,7 @@ func marshalAddrs(addrs []MailAddr) string {
 	return string(b)
 }
 
-func unmarshalAddrs(s string) []MailAddr {
+func UnmarshalAddrs(s string) []MailAddr {
 	out := []MailAddr{}
 	if s == "" {
 		return out

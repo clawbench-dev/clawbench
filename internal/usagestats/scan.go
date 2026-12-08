@@ -1,4 +1,4 @@
-package service
+package usagestats
 
 import "database/sql"
 
