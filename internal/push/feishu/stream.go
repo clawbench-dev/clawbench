@@ -325,7 +325,7 @@ func (m *Manager) attachmentSentText(sessionID, sessionTitle, projectPath string
 			"Max": common.AttachmentMaxFiles(), "Sent": sent,
 		}))
 	}
-	return common.BuildSentReply(sessionID, sessionTitle, projectPath, notes)
+	return common.BuildSentReply(sessionID, sessionTitle, projectPath, notes, true)
 }
 
 // replyUnsupported tells the user the message type is not handled, instead of
@@ -374,7 +374,7 @@ func (m *Manager) deliverToSession(ctx context.Context, openID string, route com
 	if info, infoErr := sessionMessenger.GetSessionInfo(sessionID); infoErr == nil {
 		projectPath = info.ProjectPath
 	}
-	reply := common.BuildSentReply(sessionID, sessionTitle, projectPath, nil)
+	reply := common.BuildSentReply(sessionID, sessionTitle, projectPath, nil, true)
 	_ = m.SendPostMessage(ctx, openID, reply.Title, reply.Body)
 }
 

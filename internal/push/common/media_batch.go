@@ -86,15 +86,24 @@ const SentTitleKey = "PushMessageSent"
 // projectPath is shown as the project's short name (see projectShortNames) so a
 // session is identified the way the user named it in "/ls"; notes carries the
 // attachment-specific extras ("2 files", "one failed", "truncated").
-func BuildSentReply(sessionID, sessionTitle, projectPath string, notes []string) SentReply {
+func BuildSentReply(sessionID, sessionTitle, projectPath string, notes []string, markdown bool) SentReply {
 	proj := ProjectShortName(projectPath)
 	if proj == "" {
 		proj = T("PushNoProjectName")
 	}
 	label := FormatSessionLabel(sessionID, sessionTitle)
 
+	// The project and the session are the two facts the user checks, so they are
+	// emphasised where the channel renders Markdown. WeChat sends plain text and
+	// would print the asterisks literally, so it takes the same sentence without
+	// them instead of a differently worded one.
+	textKey := "PushSentToSessionPlain"
+	if markdown {
+		textKey = "PushSentToSessionBold"
+	}
+
 	sb := strings.Builder{}
-	sb.WriteString(T("PushSentToSessionPlain", map[string]any{
+	sb.WriteString(T(textKey, map[string]any{
 		"Project":     proj,
 		TemplateLabel: label,
 	}))

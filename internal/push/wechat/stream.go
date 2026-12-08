@@ -367,7 +367,7 @@ func (m *Manager) deliverToSession(ctx context.Context, userID, token string, ro
 	if info, infoErr := sessionMessenger.GetSessionInfo(sessionID); infoErr == nil {
 		projectPath = info.ProjectPath
 	}
-	reply := common.BuildSentReply(sessionID, sessionTitle, projectPath, nil)
+	reply := common.BuildSentReply(sessionID, sessionTitle, projectPath, nil, false)
 	_ = m.SendText(ctx, userID, reply.Body, token)
 }
 
