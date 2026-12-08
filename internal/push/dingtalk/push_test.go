@@ -422,50 +422,50 @@ func TestFormatPermissionDetail(t *testing.T) {
 			name:      "only toolName",
 			toolName:  "Bash",
 			toolInput: "",
-			want:      "**操作**: Bash\n\n",
+			want:      "**操作**：Bash\n\n",
 		},
 		{
 			name:      "toolName with command",
 			toolName:  "Bash",
 			toolInput: `{"command":"rm -rf /tmp/test"}`,
-			want:      "**操作**: Bash\n\n**命令**: `rm -rf /tmp/test`\n\n",
+			want:      "**操作**：Bash\n\n**命令**：`rm -rf /tmp/test`\n\n",
 		},
 		{
 			name:      "toolName with file_path",
 			toolName:  "Read",
 			toolInput: `{"file_path":"/home/user/main.go"}`,
-			want:      "**操作**: Read\n\n**文件**: `/home/user/main.go`\n\n",
+			want:      "**操作**：Read\n\n**文件**：`/home/user/main.go`\n\n",
 		},
 		{
 			name:      "toolName with path instead of file_path",
 			toolName:  "Read",
 			toolInput: `{"path":"/home/user/main.go"}`,
-			want:      "**操作**: Read\n\n**文件**: `/home/user/main.go`\n\n",
+			want:      "**操作**：Read\n\n**文件**：`/home/user/main.go`\n\n",
 		},
 		{
 			name:      "toolName with both command and file_path",
 			toolName:  "Bash",
 			toolInput: `{"command":"cat foo.txt","file_path":"/home/user/foo.txt"}`,
-			want:      "**操作**: Bash\n\n**命令**: `cat foo.txt`\n\n**文件**: `/home/user/foo.txt`\n\n",
+			want:      "**操作**：Bash\n\n**命令**：`cat foo.txt`\n\n**文件**：`/home/user/foo.txt`\n\n",
 		},
 		{
 			name:      "invalid JSON toolInput",
 			toolName:  "Bash",
 			toolInput: "not-json",
-			want:      "**操作**: Bash\n\n",
+			want:      "**操作**：Bash\n\n",
 		},
 		{
 			name:      "toolInput with no command or file_path",
 			toolName:  "Bash",
 			toolInput: `{"timeout":30}`,
-			want:      "**操作**: Bash\n\n",
+			want:      "**操作**：Bash\n\n",
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := formatPermissionDetail(tt.toolName, tt.toolInput)
+			got := common.PermissionDetailMarkdown(tt.toolName, tt.toolInput)
 			if got != tt.want {
-				t.Errorf("formatPermissionDetail(%q, %q) = %q, want %q", tt.toolName, tt.toolInput, got, tt.want)
+				t.Errorf("common.PermissionDetailMarkdown(%q, %q) = %q, want %q", tt.toolName, tt.toolInput, got, tt.want)
 			}
 		})
 	}
@@ -563,7 +563,7 @@ func TestPushEvents_CardBodyCarriesTitle(t *testing.T) {
 		{"usage", "用量超出计划", "本周期已用 80%，应花 60%", ""},
 		{"app", "部署完成", "v1.2.3 已上线", ""},
 		{"app-without-body", "导出完成", "", "### 导出完成"},
-		{"forge", "acme/widgets 合并请求 #42 已合并", "**仓库**: acme/widgets", ""},
+		{"forge", "acme/widgets 合并请求 #42 已合并", "**仓库**：acme/widgets", ""},
 	}
 
 	for _, tc := range cases {

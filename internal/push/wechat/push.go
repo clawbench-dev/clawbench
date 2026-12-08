@@ -2,7 +2,6 @@ package wechat
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"log/slog"
 
@@ -39,42 +38,13 @@ func PushSessionEvent(sessionID, status, sessionTitle, responsePreview, projectP
 			common.T("PushActionRequired"),
 			common.T("PushLabelSession"), sessionTitle,
 			common.T("PushLabelProject"), projectPath,
-			formatPermissionDetail(toolName, toolInput),
+			common.PermissionDetailText(toolName, toolInput),
 			common.T("PushReplyHintQueue"))
 	default:
 		return false
 	}
 
 	return sendToAllSubscribers(body)
-}
-
-// formatPermissionDetail renders toolName and toolInput as plain text for a
-// permission approval notification.
-//
-// Each backend owns its own copy (DingTalk emits sampleMarkdown, Feishu emits a
-// card): WeChat has no Markdown at all, so the markers are omitted rather than
-// carried through and stripped later.
-func formatPermissionDetail(toolName, toolInput string) string {
-	var detail string
-	if toolName != "" {
-		detail += fmt.Sprintf("%s: %s\n", common.T("PushLabelAction"), toolName)
-	}
-	if toolInput != "" {
-		var parsed map[string]any
-		if err := json.Unmarshal([]byte(toolInput), &parsed); err == nil {
-			if command, _ := parsed["command"].(string); command != "" {
-				detail += fmt.Sprintf("%s: %s\n", common.T("PushLabelCommand"), command)
-			}
-			filePath, _ := parsed["file_path"].(string)
-			if filePath == "" {
-				filePath, _ = parsed["path"].(string)
-			}
-			if filePath != "" {
-				detail += fmt.Sprintf("%s: %s\n", common.T("PushLabelFile"), filePath)
-			}
-		}
-	}
-	return detail
 }
 
 // PushTaskEvent sends a WeChat notification for a task event.

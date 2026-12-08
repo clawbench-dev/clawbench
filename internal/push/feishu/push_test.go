@@ -167,68 +167,68 @@ func TestTruncateForFeishu_OverLimit(t *testing.T) {
 }
 
 func TestFormatPermissionDetail(t *testing.T) {
-	if got := formatPermissionDetail("", ""); got != "" {
+	if got := common.PermissionDetailMarkdown("", ""); got != "" {
 		t.Errorf("expected empty, got %q", got)
 	}
-	if got := formatPermissionDetail("Bash", ""); got != "**操作**: Bash\n\n" {
-		t.Errorf("expected '**操作**: Bash', got %q", got)
+	if got := common.PermissionDetailMarkdown("Bash", ""); got != "**操作**：Bash\n\n" {
+		t.Errorf("expected '**操作**：Bash', got %q", got)
 	}
-	if got := formatPermissionDetail("Bash", `{"command":"rm -rf /tmp"}`); got != "**操作**: Bash\n\n**命令**: `rm -rf /tmp`\n\n" {
+	if got := common.PermissionDetailMarkdown("Bash", `{"command":"rm -rf /tmp"}`); got != "**操作**：Bash\n\n**命令**：`rm -rf /tmp`\n\n" {
 		t.Errorf("unexpected output: %q", got)
 	}
 }
 
 func TestFormatPermissionDetail_FilePath(t *testing.T) {
 	// file_path field
-	got := formatPermissionDetail("Edit", `{"file_path":"/tmp/test.go"}`)
-	if got != "**操作**: Edit\n\n**文件**: `/tmp/test.go`\n\n" {
+	got := common.PermissionDetailMarkdown("Edit", `{"file_path":"/tmp/test.go"}`)
+	if got != "**操作**：Edit\n\n**文件**：`/tmp/test.go`\n\n" {
 		t.Errorf("unexpected output: %q", got)
 	}
 }
 
 func TestFormatPermissionDetail_PathFallback(t *testing.T) {
 	// "path" field as fallback when file_path is empty
-	got := formatPermissionDetail("Read", `{"path":"/tmp/other.go"}`)
-	if got != "**操作**: Read\n\n**文件**: `/tmp/other.go`\n\n" {
+	got := common.PermissionDetailMarkdown("Read", `{"path":"/tmp/other.go"}`)
+	if got != "**操作**：Read\n\n**文件**：`/tmp/other.go`\n\n" {
 		t.Errorf("unexpected output: %q", got)
 	}
 }
 
 func TestFormatPermissionDetail_FilePathPreferredOverPath(t *testing.T) {
 	// Both file_path and path present — file_path takes precedence
-	got := formatPermissionDetail("Write", `{"file_path":"/tmp/primary.go","path":"/tmp/secondary.go"}`)
-	if got != "**操作**: Write\n\n**文件**: `/tmp/primary.go`\n\n" {
+	got := common.PermissionDetailMarkdown("Write", `{"file_path":"/tmp/primary.go","path":"/tmp/secondary.go"}`)
+	if got != "**操作**：Write\n\n**文件**：`/tmp/primary.go`\n\n" {
 		t.Errorf("unexpected output: %q", got)
 	}
 }
 
 func TestFormatPermissionDetail_CommandAndFile(t *testing.T) {
-	got := formatPermissionDetail("Bash", `{"command":"cat file.go","file_path":"/tmp/file.go"}`)
-	if got != "**操作**: Bash\n\n**命令**: `cat file.go`\n\n**文件**: `/tmp/file.go`\n\n" {
+	got := common.PermissionDetailMarkdown("Bash", `{"command":"cat file.go","file_path":"/tmp/file.go"}`)
+	if got != "**操作**：Bash\n\n**命令**：`cat file.go`\n\n**文件**：`/tmp/file.go`\n\n" {
 		t.Errorf("unexpected output: %q", got)
 	}
 }
 
 func TestFormatPermissionDetail_InvalidJSON(t *testing.T) {
 	// Invalid JSON input — toolInput is not parsed
-	got := formatPermissionDetail("Bash", "not json")
-	if got != "**操作**: Bash\n\n" {
+	got := common.PermissionDetailMarkdown("Bash", "not json")
+	if got != "**操作**：Bash\n\n" {
 		t.Errorf("expected only toolName for invalid JSON, got %q", got)
 	}
 }
 
 func TestFormatPermissionDetail_EmptyCommandAndPath(t *testing.T) {
 	// Valid JSON but command and file_path/path are empty
-	got := formatPermissionDetail("Bash", `{"command":"","file_path":"","path":""}`)
-	if got != "**操作**: Bash\n\n" {
+	got := common.PermissionDetailMarkdown("Bash", `{"command":"","file_path":"","path":""}`)
+	if got != "**操作**：Bash\n\n" {
 		t.Errorf("expected only toolName when all fields empty, got %q", got)
 	}
 }
 
 func TestFormatPermissionDetail_OnlyToolInput(t *testing.T) {
 	// Only toolInput provided, no toolName
-	got := formatPermissionDetail("", `{"command":"ls"}`)
-	if got != "**命令**: `ls`\n\n" {
+	got := common.PermissionDetailMarkdown("", `{"command":"ls"}`)
+	if got != "**命令**：`ls`\n\n" {
 		t.Errorf("expected only command, got %q", got)
 	}
 }

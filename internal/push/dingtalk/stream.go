@@ -54,6 +54,15 @@ func (m *Manager) onChatBotMessage(ctx context.Context, data *chatbot.BotCallbac
 		"text", data.Text.Content,
 	)
 
+	// DingTalk redelivers a frame when its ack does not arrive quickly enough.
+	// Without this the same sentence opens a second turn, which the user sees as
+	// the AI answering twice. An unnamed frame has no identity to dedupe on, so
+	// it is always accepted.
+	if !markInboundSeen(data.MsgId) {
+		slog.Info("dingtalk: duplicate frame ignored", "msg_id", data.MsgId, "text", data.Text.Content)
+		return []byte(""), nil
+	}
+
 	if data.ConversationType != "1" {
 		slog.Debug("dingtalk: ignoring non-single-chat message", "type", data.ConversationType)
 		return []byte(""), nil
@@ -84,6 +93,10 @@ func (m *Manager) onChatBotMessage(ctx context.Context, data *chatbot.BotCallbac
 	// (audio, video, unknown types) must not become an empty send. Tell the
 	// user instead of silently posting a blank message.
 	if strings.TrimSpace(text) == "" && len(media) == 0 {
+		// Nothing to act on, so the id must not stay claimed: a redelivery of an
+		// unsupported frame would otherwise be swallowed silently if the user
+		// resends the same message.
+		unmarkInboundSeen(data.MsgId)
 		m.replyUnsupported(ctx, data)
 		return []byte(""), nil
 	}

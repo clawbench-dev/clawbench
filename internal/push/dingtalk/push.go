@@ -2,7 +2,6 @@ package dingtalk
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"unicode/utf8"
 
@@ -59,7 +58,7 @@ func PushSessionEvent(sessionID, status, sessionTitle, responsePreview, projectP
 	case "permission_pending":
 		title = common.T("PushActionRequired")
 		replyHint := "\n\n---\n" + common.T("PushReplyHintQueue")
-		detail := formatPermissionDetail(toolName, toolInput)
+		detail := common.PermissionDetailMarkdown(toolName, toolInput)
 		markdown = fmt.Sprintf("### %s\n**%s**: %s\n\n**%s**: %s\n\n%s%s",
 			title,
 			common.T("PushLabelSession"), sessionTitle,
@@ -71,32 +70,6 @@ func PushSessionEvent(sessionID, status, sessionTitle, responsePreview, projectP
 	}
 
 	return sendToAllSubscribers(title, markdown)
-}
-
-// formatPermissionDetail formats toolName and toolInput into DingTalk Markdown
-// for permission approval notifications. Parses toolInput JSON to extract
-// command and file_path, matching the frontend PermissionApproval card logic.
-func formatPermissionDetail(toolName, toolInput string) string {
-	var detail string
-	if toolName != "" {
-		detail += fmt.Sprintf("**%s**: %s\n\n", common.T("PushLabelAction"), toolName)
-	}
-	if toolInput != "" {
-		var parsed map[string]any
-		if err := json.Unmarshal([]byte(toolInput), &parsed); err == nil {
-			if command, _ := parsed["command"].(string); command != "" {
-				detail += fmt.Sprintf("**%s**: `%s`\n\n", common.T("PushLabelCommand"), command)
-			}
-			filePath, _ := parsed["file_path"].(string)
-			if filePath == "" {
-				filePath, _ = parsed["path"].(string)
-			}
-			if filePath != "" {
-				detail += fmt.Sprintf("**%s**: `%s`\n\n", common.T("PushLabelFile"), filePath)
-			}
-		}
-	}
-	return detail
 }
 
 // PushTaskEvent sends a DingTalk push notification for a task event.

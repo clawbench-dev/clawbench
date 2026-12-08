@@ -86,7 +86,7 @@ func TestFormatPermissionDetail(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := formatPermissionDetail(tt.toolName, tt.toolInput)
+			got := common.PermissionDetailText(tt.toolName, tt.toolInput)
 			for _, w := range tt.want {
 				assert.Contains(t, got, w)
 			}

@@ -2,7 +2,6 @@ package feishu
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"unicode/utf8"
 
@@ -56,7 +55,7 @@ func PushSessionEvent(sessionID, status, sessionTitle, responsePreview, projectP
 	case "permission_pending":
 		title = common.T("PushActionRequired")
 		replyHint := "\n\n---\n" + common.T("PushReplyHintQueue")
-		detail := formatPermissionDetail(toolName, toolInput)
+		detail := common.PermissionDetailMarkdown(toolName, toolInput)
 		content = fmt.Sprintf("**%s**: %s\n\n**%s**: %s\n\n%s%s",
 			common.T("PushLabelSession"), sessionTitle,
 			common.T("PushLabelProject"), projectPath,
@@ -67,30 +66,6 @@ func PushSessionEvent(sessionID, status, sessionTitle, responsePreview, projectP
 	}
 
 	return sendToAllSubscribers(title, content)
-}
-
-// formatPermissionDetail formats toolName and toolInput for permission approval notifications.
-func formatPermissionDetail(toolName, toolInput string) string {
-	var detail string
-	if toolName != "" {
-		detail += fmt.Sprintf("**%s**: %s\n\n", common.T("PushLabelAction"), toolName)
-	}
-	if toolInput != "" {
-		var parsed map[string]any
-		if err := json.Unmarshal([]byte(toolInput), &parsed); err == nil {
-			if command, _ := parsed["command"].(string); command != "" {
-				detail += fmt.Sprintf("**%s**: `%s`\n\n", common.T("PushLabelCommand"), command)
-			}
-			filePath, _ := parsed["file_path"].(string)
-			if filePath == "" {
-				filePath, _ = parsed["path"].(string)
-			}
-			if filePath != "" {
-				detail += fmt.Sprintf("**%s**: `%s`\n\n", common.T("PushLabelFile"), filePath)
-			}
-		}
-	}
-	return detail
 }
 
 // PushTaskEvent sends a Feishu push notification for a task event.

@@ -56,11 +56,16 @@ type FanOutArgs struct {
 //	   (push_mode=native), so IM over-suppression is a non-issue.
 func FanOut(ctx context.Context, args FanOutArgs) bool {
 	if PushMode() != args.Mode {
+		// Skipping is by design here, so it must still be visible: "no
+		// notification arrived" and "the notification was suppressed" look
+		// identical from a phone, and at Debug level every one of these was
+		// invisible in a default deployment.
+		slog.Info(args.Channel+": push skipped", "reason", "push-mode", "mode", PushMode(), "title", args.Title)
 		return false
 	}
 
 	if args.Clients != nil && args.Clients.HasConnectedClients() {
-		slog.Debug(args.Channel+": suppressing push, client is connected", "title", args.Title)
+		slog.Info(args.Channel+": push skipped", "reason", "client-online", "title", args.Title)
 		return false
 	}
 
@@ -70,6 +75,7 @@ func FanOut(ctx context.Context, args FanOutArgs) bool {
 		return false
 	}
 	if len(subscribers) == 0 {
+		slog.Info(args.Channel+": push skipped", "reason", "no-subscriber", "title", args.Title)
 		return false
 	}
 
