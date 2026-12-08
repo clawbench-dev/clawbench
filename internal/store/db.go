@@ -14,6 +14,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strings"
@@ -26,6 +27,14 @@ import (
 )
 
 var db *sql.DB
+
+// ErrDBNotReady is returned by write helpers when the store has no handle.
+//
+// It is a normal error on purpose: the writers that reach it are background
+// operations (grace-window timers, socket teardowns) whose caller is long gone,
+// so there is nobody left to panic at and the database is genuinely unavailable
+// — the write did not happen, and the log says so.
+var ErrDBNotReady = errors.New("store: database is not initialized")
 
 // dbRead is the read-only connection pool (MaxOpenConns=2) for SELECT queries.
 // In WAL mode, reads never block writes and vice versa.
@@ -125,6 +134,16 @@ func reportSlowWrite(s slowWrite) {
 // process wedges with no CPU use and no error, and the run dies on the test
 // timeout instead of surfacing the original panic.
 func timedWrite(query string, exec func() (sql.Result, error)) (sql.Result, error) {
+	// A torn-down store is an error, not a panic. The write mutex above is held
+	// by goroutines that outlive the caller that started them — a grace-window
+	// timer, a WebSocket teardown, a diarize worker — so "the handle is gone by
+	// the time this runs" is a real state, not only a test artifact. Without
+	// this check the dereference happens inside database/sql, which on Windows
+	// takes the whole process down with an access violation instead of a
+	// reported error.
+	if db == nil {
+		return nil, ErrDBNotReady
+	}
 	// Derived before locking so the label work is not inside the critical
 	// section either.
 	op := writeOpLabel(query)
