@@ -314,7 +314,7 @@ const contextRows = computed(() =>
   font-size: var(--font-size-md);
   color: var(--text-primary, #1a1a1a);
   text-align: right;
-  word-break: break-word;
+  overflow-wrap: break-word;
 }
 .overview-value.muted { color: var(--text-muted, #999); }
 
@@ -358,7 +358,7 @@ const contextRows = computed(() =>
 .event-context-value {
   color: var(--text-secondary, #4b5563);
   font-style: italic;
-  word-break: break-word;
+  overflow-wrap: break-word;
 }
 .form-hint {
   font-size: var(--font-size-xs);

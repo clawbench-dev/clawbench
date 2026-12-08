@@ -382,7 +382,7 @@ onMounted(() => {
   gap: var(--space-3);
   font-size: var(--font-size-sm);
   line-height: var(--line-height-normal);
-  word-break: break-word;
+  overflow-wrap: break-word;
 }
 .mcp-test-result--ok {
   color: var(--color-green);

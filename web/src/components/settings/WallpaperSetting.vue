@@ -1020,7 +1020,7 @@ onUnmounted(() => {
 .settings-item__meta {
   font-size: var(--font-size-sm);
   color: var(--text-secondary);
-  word-break: break-word;
+  overflow-wrap: break-word;
 }
 
 /* Photographer credit for the Bing image — panel-only attribution. */
@@ -1028,7 +1028,7 @@ onUnmounted(() => {
   font-size: var(--font-size-xs);
   color: var(--text-muted);
   line-height: var(--line-height-snug);
-  word-break: break-word;
+  overflow-wrap: break-word;
 }
 
 .settings-item__right {
@@ -1044,7 +1044,7 @@ onUnmounted(() => {
   font-size: var(--font-size-sm);
   color: var(--text-muted);
   line-height: var(--line-height-normal);
-  word-break: break-word;
+  overflow-wrap: break-word;
 }
 
 /* ── Source mode segmented control ─────────────────────────────── */
@@ -1244,7 +1244,7 @@ onUnmounted(() => {
   font-size: var(--font-size-sm);
   color: var(--color-red);
   line-height: var(--line-height-snug);
-  word-break: break-word;
+  overflow-wrap: break-word;
 }
 
 </style>

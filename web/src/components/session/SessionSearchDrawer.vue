@@ -1327,7 +1327,7 @@ defineExpose({ focusSearchInput })
   font-size: var(--font-size-md);
   line-height: var(--line-height-relaxed);
   padding: var(--space-2) 0 0;
-  word-break: break-word;
+  overflow-wrap: break-word;
 }
 
 .detail-chunk-text :deep(mark.search-hl) {

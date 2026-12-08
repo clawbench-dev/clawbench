@@ -951,7 +951,7 @@ onUnmounted(() => {
   line-height: var(--line-height-relaxed);
   color: var(--text-secondary, #4b5563);
   white-space: pre-wrap;
-  word-break: break-word;
+  overflow-wrap: break-word;
   overflow-x: auto;
   font-family: var(--font-mono);
 }

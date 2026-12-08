@@ -288,7 +288,7 @@ async function handlePromptClick(event: MouseEvent) {
   color: var(--text-primary, #1a1a1a);
   margin: 0;
   flex: 1;
-  word-break: break-word;
+  overflow-wrap: break-word;
 }
 
 .status-badge {
@@ -411,7 +411,7 @@ async function handlePromptClick(event: MouseEvent) {
   font-size: var(--font-size-md);
   color: var(--text-primary, #1a1a1a);
   text-align: right;
-  word-break: break-word;
+  overflow-wrap: break-word;
 }
 
 .overview-value.font-mono {

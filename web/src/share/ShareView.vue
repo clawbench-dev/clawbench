@@ -1049,7 +1049,7 @@ onBeforeUnmount(() => {
 }
 
 .share-error-title { font-size: var(--font-size-2xl); font-weight: var(--font-weight-semibold); color: var(--text-primary, #1f2328); }
-.share-error-desc { font-size: var(--font-size-md); max-width: calc(480 * var(--dp)); word-break: break-word; }
+.share-error-desc { font-size: var(--font-size-md); max-width: calc(480 * var(--dp)); overflow-wrap: break-word; }
 
 .share-html-iframe {
   width: 100%;

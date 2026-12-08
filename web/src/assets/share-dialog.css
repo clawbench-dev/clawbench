@@ -37,7 +37,7 @@
 .share-dialog-error {
   font-size: var(--font-size-md);
   color: #cf222e;
-  word-break: break-word;
+  overflow-wrap: break-word;
 }
 
 /* ── Combined notice: info box with an embedded, icon-less warning row ── */
@@ -72,7 +72,7 @@
 }
 .share-notice-text {
   color: var(--text-secondary, #57606a);
-  word-break: break-word;
+  overflow-wrap: break-word;
 }
 .share-notice-divider {
   height: 1px;
@@ -81,7 +81,7 @@
 .share-notice-warning {
   font-weight: var(--font-weight-medium);
   color: #b45309;
-  word-break: break-word;
+  overflow-wrap: break-word;
 }
 :root[data-theme-base='dark'] .share-notice-warning {
   color: #fcd34d;

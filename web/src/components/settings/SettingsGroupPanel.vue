@@ -1532,7 +1532,7 @@ watch(localValues, () => {
   font-size: var(--font-size-sm);
   color: var(--text-muted);
   line-height: var(--line-height-normal);
-  word-break: break-word;
+  overflow-wrap: break-word;
 }
 
 .group-panel__entry-right {
