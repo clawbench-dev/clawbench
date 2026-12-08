@@ -1885,6 +1885,7 @@ export default {
     pinToSidebar: '固定到侧栏',
     unpinToSidebar: '取消固定',
     closeSidebar: '关闭侧栏',
+    openSidebar: '打开会话列表',
     refresh: '刷新会话列表',
     browseFailed: '加载该项目会话失败',
     expandProject: '展开全部会话',

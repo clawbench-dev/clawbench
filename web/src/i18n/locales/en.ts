@@ -1877,6 +1877,7 @@ export default {
     pinToSidebar: 'Pin to sidebar',
     unpinToSidebar: 'Unpin',
     closeSidebar: 'Close sidebar',
+    openSidebar: 'Show session list',
     refresh: 'Refresh session list',
     browseFailed: 'Failed to load this project’s sessions',
     expandProject: 'Show all sessions',
