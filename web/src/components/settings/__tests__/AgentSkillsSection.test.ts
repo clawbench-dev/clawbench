@@ -99,6 +99,24 @@ describe('AgentSkillsSection', () => {
     expect(wrapper.text()).toContain('Selected 1 / 2 available')
   })
 
+  // Long installs must not push the rest of the agent page off-screen: the
+  // rows sit in the shared capped scroll container, while the count/search stay
+  // outside so they remain visible.
+  it('puts the rows in the shared capped scroll container', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => catalog(
+      [row({ name: 'builtin-one', source_kind: 'own' })],
+      [row({ name: 'user-skill', source_kind: 'user' })],
+    )))
+    const wrapper = mountCard()
+    await flushPromises()
+
+    const list = wrapper.find('.agent-skills__list')
+    expect(list.exists()).toBe(true)
+    expect(list.classes()).toContain('settings-scroll-list')
+    expect(list.findAll('input[type="checkbox"]')).toHaveLength(1)
+    expect(wrapper.find('.agent-skills__toolbar').element.contains(list.element)).toBe(false)
+  })
+
   it('sends the whole whitelist on tick, canonicalized', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => catalog([], [row({ name: 'user-skill', source_kind: 'user' })])))
     const wrapper = mountCard(['/existing'])

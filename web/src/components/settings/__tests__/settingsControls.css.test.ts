@@ -1218,3 +1218,17 @@ describe('the nets read rule bodies wherever they are written', () => {
       .toHaveLength(1)
   })
 })
+
+// Long per-agent lists (skills, MCP servers) are capped and scroll inside the
+// card, so the page does not grow without bound. One shared class keeps the two
+// lists from drifting to different heights.
+describe('settings scroll list', () => {
+  it('caps the height and scrolls inside', () => {
+    const match = componentsCss.match(/\.settings-scroll-list\s*\{([^}]*)\}/)
+    expect(match).not.toBeNull()
+    const body = match![1]
+    expect(body).toContain('max-height: calc(360 * var(--dp))')
+    expect(body).toContain('overflow-y: auto')
+    expect(body).toContain('overscroll-behavior: contain')
+  })
+})

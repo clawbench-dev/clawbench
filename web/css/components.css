@@ -993,6 +993,20 @@
   accent-color: var(--accent-color);
 }
 
+/* A long checklist inside a settings card (per-agent skills, per-agent MCP
+   servers). Cap the height and scroll INSIDE, so the card header, the hint and
+   the search / mode controls stay put while the page keeps scrolling. Without
+   the cap a large install pushes the rest of the agent page off-screen.
+
+   `overscroll-behavior: contain` keeps a flick at the end of the list from
+   scrolling the whole settings page underneath it (the classic nested-scroll
+   jump on touch). The height is in design pixels so it follows the UI scale. */
+.settings-scroll-list {
+  max-height: calc(360 * var(--dp));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
 /* Slider row: numeric readout + range + resident reset button. */
 .settings-item__slider-value {
   font-size: var(--font-size-md);

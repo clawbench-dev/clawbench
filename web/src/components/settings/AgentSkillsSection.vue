@@ -29,63 +29,67 @@
     </div>
 
     <template v-else>
-      <template v-if="filteredBuiltin.length">
-        <div class="agent-skills__group">
-          <span class="agent-skills__group-title">{{ t('settings.items.skillsAgentBuiltin', { count: builtin.length }) }}</span>
-          <span class="agent-skills__group-hint">{{ t('settings.items.skillsAgentBuiltinHint') }}</span>
-        </div>
-        <div v-for="s in filteredBuiltin" :key="s.path" class="agent-skills__row agent-skills__row--off">
-          <span class="agent-skills__mark">
-            <Lock :size="13" />
-          </span>
-          <div class="agent-skills__body">
-            <div class="agent-skills__name-line">
-              <span class="agent-skills__name">{{ s.name }}</span>
-              <span class="agent-skills__chip">{{ sourceLabel(s) }}</span>
-              <span class="agent-skills__badge">{{ t('settings.items.skillsAgentLocked') }}</span>
-            </div>
-            <div class="agent-skills__desc">{{ s.description }}</div>
-            <div class="agent-skills__path">{{ s.path }}</div>
+      <div class="agent-skills__list settings-scroll-list">
+        <template v-if="filteredBuiltin.length">
+          <div class="agent-skills__group">
+            <span class="agent-skills__group-title">{{ t('settings.items.skillsAgentBuiltin', { count: builtin.length }) }}</span>
+            <span class="agent-skills__group-hint">{{ t('settings.items.skillsAgentBuiltinHint') }}</span>
           </div>
-        </div>
-      </template>
-
-      <template v-if="filteredOthers.length">
-        <div class="agent-skills__group">
-          <span class="agent-skills__group-title">{{ t('settings.items.skillsAgentOthers', { count: others.length }) }}</span>
-          <span class="agent-skills__group-hint">{{ t('settings.items.skillsAgentOthersHint') }}</span>
-        </div>
-        <label
-          v-for="s in filteredOthers"
-          :key="s.path"
-          class="agent-skills__row"
-          :class="{ 'agent-skills__row--off': !s.selected && s.locked }"
-          :title="s.locked ? t('settings.items.skillsAgentLockedDesc') : undefined"
-        >
-          <input
-            type="checkbox"
-            class="settings-item__choice agent-skills__choice"
-            :checked="s.selected"
-            :disabled="s.locked || saving"
-            @change="toggle(s.name, ($event.target as HTMLInputElement).checked)"
-          />
-          <div class="agent-skills__body">
-            <div class="agent-skills__name-line">
-              <span class="agent-skills__name">{{ s.name }}</span>
-              <span class="agent-skills__chip">{{ sourceLabel(s) }}</span>
-              <span v-if="s.locked" class="agent-skills__badge">{{ t('settings.items.skillsAgentLocked') }}</span>
+          <div v-for="s in filteredBuiltin" :key="s.path" class="agent-skills__row agent-skills__row--off">
+            <span class="agent-skills__mark">
+              <Lock :size="13" />
+            </span>
+            <div class="agent-skills__body">
+              <div class="agent-skills__name-line">
+                <span class="agent-skills__name">{{ s.name }}</span>
+                <span class="agent-skills__chip">{{ sourceLabel(s) }}</span>
+                <span class="agent-skills__badge">{{ t('settings.items.skillsAgentLocked') }}</span>
+              </div>
+              <div class="agent-skills__desc">{{ s.description }}</div>
+              <div class="agent-skills__path">{{ s.path }}</div>
             </div>
-            <div class="agent-skills__desc">{{ s.description }}</div>
-            <div class="agent-skills__path">{{ s.path }}</div>
           </div>
-        </label>
-      </template>
+        </template>
 
-      <div v-if="!builtin.length && !others.length" class="agent-skills__empty">
-        {{ t('settings.items.skillsAgentEmpty') }}
-      </div>
-      <div v-else-if="!filteredBuiltin.length && !filteredOthers.length" class="agent-skills__empty">
-        {{ t('settings.items.skillsAgentNoneMatch', { query }) }}
+        <template v-if="filteredOthers.length">
+          <div class="agent-skills__group">
+            <span class="agent-skills__group-title">{{ t('settings.items.skillsAgentOthers', { count: others.length }) }}</span>
+            <span class="agent-skills__group-hint">{{ t('settings.items.skillsAgentOthersHint') }}</span>
+          </div>
+          <label
+            v-for="s in filteredOthers"
+            :key="s.path"
+            class="agent-skills__row"
+            :class="{ 'agent-skills__row--off': !s.selected && s.locked }"
+            :title="s.locked ? t('settings.items.skillsAgentLockedDesc') : undefined"
+          >
+            <span class="agent-skills__mark">
+              <input
+                type="checkbox"
+                class="settings-item__choice"
+                :checked="s.selected"
+                :disabled="s.locked || saving"
+                @change="toggle(s.name, ($event.target as HTMLInputElement).checked)"
+              />
+            </span>
+            <div class="agent-skills__body">
+              <div class="agent-skills__name-line">
+                <span class="agent-skills__name">{{ s.name }}</span>
+                <span class="agent-skills__chip">{{ sourceLabel(s) }}</span>
+                <span v-if="s.locked" class="agent-skills__badge">{{ t('settings.items.skillsAgentLocked') }}</span>
+              </div>
+              <div class="agent-skills__desc">{{ s.description }}</div>
+              <div class="agent-skills__path">{{ s.path }}</div>
+            </div>
+          </label>
+        </template>
+
+        <div v-if="!builtin.length && !others.length" class="agent-skills__empty">
+          {{ t('settings.items.skillsAgentEmpty') }}
+        </div>
+        <div v-else-if="!filteredBuiltin.length && !filteredOthers.length" class="agent-skills__empty">
+          {{ t('settings.items.skillsAgentNoneMatch', { query }) }}
+        </div>
       </div>
     </template>
   </div>
@@ -246,6 +250,15 @@ watch(
   flex: 1;
   min-width: 0;
 }
+/* The rows live in one scroll container (see .settings-scroll-list in
+   components.css); this only supplies their stacking/spacing. The hint, count
+   and search above stay outside it, so they remain visible while scrolling. */
+.agent-skills__list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  min-height: 0;
+}
 .agent-skills__error {
   color: var(--color-red);
   font-size: var(--font-size-sm);
@@ -275,10 +288,6 @@ watch(
 /* Built-in rows are not a control; the shared "off" tone marks the difference. */
 .agent-skills__row--off {
   cursor: default;
-}
-/* Layout only: the box's size and accent come from `.settings-item__choice`. */
-.agent-skills__choice {
-  margin-top: calc(2 * var(--dp));
 }
 .agent-skills__mark {
   display: flex;
