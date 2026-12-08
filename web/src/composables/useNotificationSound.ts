@@ -259,7 +259,7 @@ export function unlockVoiceAudio() {
 }
 
 /**
- * Audible feedback for continuous conversation (连续对话).
+ * Audible feedback for free-dialog mode (语音对话).
  *
  * The user is not looking at the screen while talking, so "the loop took my
  * sentence", "the interruption landed" and "the mode is off now" all need an

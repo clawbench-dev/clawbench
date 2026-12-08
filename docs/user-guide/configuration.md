@@ -215,9 +215,9 @@
 | `mic_band_filter` | `true` | 切掉 100 Hz 以下和 8 kHz 以上，只影响识别 |
 | `voice_gate` | `true` | 没检测到人声就不送去识别，省钱也不会对着静音瞎猜 |
 | `voice_gate_sensitivity` | `standard` | 多小声算有人说话：`conservative` / `standard` / `aggressive` |
-| `trigger_words` | `发送,好了,就这样` | 连续对话的发送词，逗号分隔。**留空是有效选择**（只靠停顿发送） |
+| `trigger_words` | `发送,好了,就这样` | 语音对话的发送词，逗号分隔。**留空是有效选择**（只靠停顿发送） |
 | `silence_send_seconds` | `3` | 安静几秒自动发送。`0`＝不靠停顿，只认触发词 |
-| `idle_exit_seconds` | `60` | 多久没听到话就退出连续对话。`0`＝不自动退出 |
+| `idle_exit_seconds` | `60` | 多久没听到话就退出语音对话。`0`＝不自动退出 |
 | `barge_in` | `any` | 回答期间怎么插话：`off` / `any` / `keyword` |
 | `barge_in_words` | `等等,停一下` | 选 `keyword` 时用的打断词 |
 | `hotword_mode` | `off` | 热词增强：`off` 关闭 / `auto` 从项目文档（`AGENTS.md` 等）自动提取 / `manual` 用手填的 `hotwords` |
@@ -667,7 +667,7 @@
 | 视频会议 | 纪要策略、新会议默认值、中继 | 服务端 + 数据库 | [设置 § 视频会议](settings.md#视频会议) |
 | 模型提供商 | 端点与密钥 | 数据库 | [设置 § 模型提供商](settings.md#模型提供商) |
 | 语音朗读 | 引擎、音色、摘要方式 | 服务端 | [设置 § 语音朗读](settings.md#语音朗读) |
-| 语音识别 | 引擎、麦克风处理、连续对话 | 服务端 | [设置 § 语音识别](settings.md#语音识别) |
+| 语音识别 | 引擎、麦克风处理、语音对话 | 服务端 | [设置 § 语音识别](settings.md#语音识别) |
 | 终端 | 状态、超时、缓冲、主题 | 服务端 + 本机 | [设置 § 终端](settings.md#终端) |
 | 端口映射 | SSH 端口、传输方式 | 服务端 + 本机 | [设置 § 端口映射](settings.md#端口映射) |
 | 邮件 | 状态、账号、新邮件提醒、同步与存储 | 服务端 + 数据库 | [设置 § 邮件](settings.md#邮件) |

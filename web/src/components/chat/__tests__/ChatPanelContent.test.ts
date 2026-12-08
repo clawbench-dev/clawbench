@@ -261,7 +261,7 @@ describe('ChatPanelContent — queued message edit', () => {
 
 // ── Session switch ──
 // Switching away must leave nothing of the old session running: its read-aloud
-// (handled inside useAutoSpeech, at module scope) and its 连续对话 loop. The
+// (handled inside useAutoSpeech, at module scope) and its 语音对话 loop. The
 // microphone staying open in a conversation the user is no longer looking at is
 // the worse outcome — the loop would keep sending the user's words into a chat
 // they left.
@@ -274,7 +274,7 @@ describe('ChatPanelContent — switching sessions tears down the previous one', 
     return source.slice(start, source.indexOf('})', start))
   }
 
-  it('stops 连续对话 when the user opens another session', async () => {
+  it('stops 语音对话 when the user opens another session', async () => {
     const region = await switchWatchRegion()
     expect(region).toMatch(/freeDialog\.stop\(\)/)
   })
