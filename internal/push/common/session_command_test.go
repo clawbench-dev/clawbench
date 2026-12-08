@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"strings"
 	"testing"
-	"time"
 
 	"clawbench/internal/model"
 )
@@ -384,17 +383,21 @@ func TestPickState(t *testing.T) {
 		t.Fatalf("never shown = %v, want PickUnavailable", got)
 	}
 
-	rememberList("fresh", sessions)
-	if got := PickStateFor("fresh"); got != PickFresh {
-		t.Fatalf("fresh = %v, want PickFresh", got)
+	rememberList("shown", sessions)
+	if got := PickStateFor("shown"); got != PickFresh {
+		t.Fatalf("shown = %v, want PickFresh", got)
 	}
 
-	// An entry older than commandListTTL but younger than pickNoticeTTL: the
-	// number is refused with "expired" rather than delivered as a message.
-	sharedListCache.Store("expired", commandListEntry{sessions: sessions, at: time.Now().Add(-11 * time.Minute)})
-	sharedListShown.Store("expired", time.Now().Add(-11*time.Minute))
-	if got := PickStateFor("expired"); got != PickExpired {
-		t.Fatalf("expired = %v, want PickExpired", got)
+	// A list does not go stale: it stays the numbering the user read until the
+	// next "/ls" replaces it, so a pick hours later still resolves the same row.
+	if got, ok := RecallList("shown"); !ok || len(got) != 1 || got[0].ID != "a1" {
+		t.Fatalf("recall = %v (ok=%v), want the stored row", got, ok)
+	}
+
+	// The next list replaces the previous one outright.
+	rememberList("shown", []SessionInfo{{ID: "b2", Title: "B"}})
+	if got, _ := RecallList("shown"); got[0].ID != "b2" {
+		t.Fatalf("recall = %+v, want the newer list", got)
 	}
 }
 

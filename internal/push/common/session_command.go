@@ -276,7 +276,7 @@ func ResolveCommandTarget(messenger SessionMessenger, scopeKey, arg, stickySessi
 		// row 3 of a list the user had never seen.
 		sessions, ok := pickableList(scopeKey, messenger)
 		if !ok {
-			return "", "", errors.New(T("PushPickListExpired"))
+			return "", "", errors.New(T("PushPickNoList"))
 		}
 		if n > len(sessions) {
 			return "", "", errors.New(T("PushPickOutOfRange", map[string]any{TemplateCount: len(sessions)}))

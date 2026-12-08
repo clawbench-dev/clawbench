@@ -106,13 +106,13 @@ func TestRunnerList_FlatProjectSortedContinuousNumbers(t *testing.T) {
 	}
 	body := h.sent[0].body
 
-	// Project-sorted for reading, but the NUMBER stays the original index, so a
-	// pick never names a session the user did not read.
+	// Numbered exactly as printed: the list starts at 1 and counts up, and the
+	// same order is what gets stored as the number table.
 	want := []string{
-		"2. alpha：gamma one",
-		"4. alpha：delta one",
-		"1. beta：alpha one",
-		"3. beta：beta one",
+		"1. alpha：gamma one",
+		"2. alpha：delta one",
+		"3. beta：alpha one",
+		"4. beta：beta one",
 	}
 	last := -1
 	for _, row := range want {
@@ -128,6 +128,19 @@ func TestRunnerList_FlatProjectSortedContinuousNumbers(t *testing.T) {
 	for _, line := range strings.Split(strings.TrimSpace(body), "\n") {
 		if strings.HasPrefix(strings.TrimSpace(line), "- ") {
 			t.Errorf("row %q starts with a Markdown bullet; the client would renumber it", line)
+		}
+	}
+
+	// Row N on screen must be the row a bare N and "@N" resolve to, otherwise a
+	// pick silently addresses a session the user never read.
+	rows, ok := RecallList("chat")
+	if !ok {
+		t.Fatal("showcasing a list must store it as the number table")
+	}
+	wantIDs := []string{"s2", "s4", "s1", "s3"}
+	for i, id := range wantIDs {
+		if rows[i].ID != id {
+			t.Errorf("row %d = %q, want %q (the row printed at %d)", i+1, rows[i].ID, id, i+1)
 		}
 	}
 }
@@ -155,8 +168,8 @@ func TestRunnerList_ProjectNameOnlyUnlessDuplicate(t *testing.T) {
 	// parent segment; the unique one keeps its bare name.
 	for _, row := range []string{
 		"1. projects/clawbench：web task",
-		"2. tools/clawbench：tool task",
-		"3. restbreak：other task",
+		"2. restbreak：other task",
+		"3. tools/clawbench：tool task",
 	} {
 		if !strings.Contains(body, row) {
 			t.Errorf("list body is missing %q:\n%s", row, body)

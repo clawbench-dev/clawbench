@@ -146,7 +146,7 @@ func TestListIsProjectSortedAndMarksRunningSessions(t *testing.T) {
 		"### " + T("PushSessionListTitle"), // title folded into the body
 		"1. a：First",
 		"2. a：" + T("PushNoTitle") + " 🟢", // running mark on the live one
-		"3. Third",                       // no project path: title only
+		"3. Third",                        // no project path: title only
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("list body is missing %q:\n%s", want, body)

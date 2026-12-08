@@ -37,20 +37,12 @@ func HandleIncomingText(ctx context.Context, host IncomingHost, messenger Sessio
 	scope := host.ScopeKey()
 
 	if n, err := strconv.Atoi(strings.TrimSpace(bodyText)); err == nil && n > 0 {
-		switch PickStateFor(scope) {
-		case PickFresh:
+		if PickStateFor(scope) == PickFresh {
 			selectRow(ctx, host, messenger, scope, n)
 			return
-		case PickExpired:
-			// The user saw a numbered list but it is too old to apply: say so.
-			// Delivering the number to the model as a message would look like
-			// the pick worked.
-			_ = host.ReplyText(ctx, T("PushPickListExpired"))
-			return
-		case PickUnavailable:
-			// No list was ever shown here, so the number is ordinary text and
-			// must reach the session like any other message.
 		}
+		// No list was ever shown here, so the number is ordinary text and
+		// must reach the session like any other message.
 	}
 
 	if pick := ResolveAtPick(bodyText, scope, messenger); pick.Kind == AtHit {
@@ -84,7 +76,9 @@ func HandleIncomingText(ctx context.Context, host IncomingHost, messenger Sessio
 func selectRow(ctx context.Context, host IncomingHost, messenger SessionMessenger, scope string, n int) {
 	sessions, ok := RecallList(scope)
 	if !ok {
-		_ = host.ReplyText(ctx, T("PushPickListExpired"))
+		// The caller only reaches here with a list present; this is the list
+		// disappearing underneath it, so point at "/ls" rather than guessing.
+		_ = host.ReplyText(ctx, T("PushPickNoList"))
 		return
 	}
 	if n > len(sessions) {

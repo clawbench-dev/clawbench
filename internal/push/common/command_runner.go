@@ -96,10 +96,15 @@ func (r *Runner) List(ctx context.Context) {
 		return
 	}
 
-	rememberList(r.Host.ScopeKey(), sessions)
+	// The rows are numbered exactly as they are printed, so the table the
+	// numbers resolve against IS the list the user read. Building the display
+	// order first and storing that order is what makes "1" mean the first row on
+	// screen rather than the first row of the raw feed.
+	ordered := orderForList(sessions)
+	rememberList(r.Host.ScopeKey(), ordered)
 
 	title := T("PushSessionListTitle")
-	body := r.renderList(sessions)
+	body := r.renderList(ordered)
 	if r.Style.ListTitleInBody {
 		body = r.Style.HeadingPrefix + title + "\n" + body
 	}
@@ -281,12 +286,31 @@ func (r *Runner) listError(ctx context.Context, text string) {
 	_ = r.Host.SendText(ctx, text)
 }
 
-// renderList renders one flat, project-sorted list numbered 1..N.
+// orderForList returns the sessions in the order they will be printed: grouped
+// by project path, stable within a project so the most recently updated session
+// of each project stays first. This slice is what gets stored as the number
+// table, so row n of the printed list is exactly sessions[n-1].
 //
-// The list is sorted by project only for display; the NUMBER stays the
-// session's index in the original slice, because that is what "@N" and a bare
-// number resolve against. Numbering the sorted order instead would send the
-// user to a session they never read.
+// Sessions with no project go last: an empty path sorts before every real one,
+// which would put the project-less sessions on top of the list.
+func orderForList(sessions []SessionInfo) []SessionInfo {
+	ordered := make([]SessionInfo, len(sessions))
+	copy(ordered, sessions)
+	sort.SliceStable(ordered, func(i, j int) bool {
+		pi, pj := ordered[i].ProjectPath, ordered[j].ProjectPath
+		if (pi == "") != (pj == "") {
+			return pj == ""
+		}
+		return pi < pj
+	})
+	return ordered
+}
+
+// renderList renders the sessions in the given order, numbered 1..N.
+//
+// The number is the row's position, so the list always starts at 1 and counts
+// up — the caller stores this same order as the number table, which is what
+// keeps "@N" and a bare N pointing at the row the user actually read.
 //
 // Project headings are deliberately gone: they used to put the rows of one
 // project into a separate block, and DingTalk renumbers a block like that to a
@@ -298,24 +322,11 @@ func (r *Runner) listError(ctx context.Context, text string) {
 // the title in the chat window. Only names that collide are widened by one
 // parent segment each time, so two projects called "clawbench" still tell apart.
 func (r *Runner) renderList(sessions []SessionInfo) string {
-	type row struct {
-		idx     int
-		session SessionInfo
-	}
-	rows := make([]row, len(sessions))
-	for i, s := range sessions {
-		rows[i] = row{idx: i, session: s}
-	}
-	sort.SliceStable(rows, func(i, j int) bool {
-		return rows[i].session.ProjectPath < rows[j].session.ProjectPath
-	})
-
 	names := projectShortNames(sessions)
 
 	var sb strings.Builder
 	sb.WriteString(T(r.Style.IntroKey) + "\n\n")
-	for _, rw := range rows {
-		s := rw.session
+	for i, s := range sessions {
 		title := s.Title
 		if title == "" {
 			title = T("PushNoTitle")
@@ -328,7 +339,7 @@ func (r *Runner) renderList(sessions []SessionInfo) string {
 		if name := names[s.ProjectPath]; name != "" {
 			label = fmt.Sprintf("%s：%s%s", name, title, running)
 		}
-		fmt.Fprintf(&sb, "%d. %s\n", rw.idx+1, label)
+		fmt.Fprintf(&sb, "%d. %s\n", i+1, label)
 	}
 	return sb.String()
 }
