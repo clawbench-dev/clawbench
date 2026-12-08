@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"clawbench/internal/cardkit"
 )
@@ -240,8 +241,38 @@ func (r *Registry) Remove(id string) error {
 	if err != nil || rel == "." || strings.HasPrefix(rel, "..") {
 		return fmt.Errorf("refusing to remove %q: outside the apps root", id)
 	}
-	if err := os.RemoveAll(dir); err != nil {
+	if err := removeAllWithRetry(dir); err != nil {
 		return fmt.Errorf("remove app dir: %w", err)
 	}
 	return r.Reload()
+}
+
+// removeAllWithRetry deletes a directory tree, retrying while a file is still
+// held open.
+//
+// The caller has already stopped the process, but that does not make its files
+// releasable at once: Windows keeps a handle alive until the last reference is
+// dropped, and an exited child's handles are released by the kernel on its own
+// schedule (and by antivirus scans that hold the log file for a moment after
+// close). The result is a spurious "The process cannot access the file because
+// it is being used by another process" on a delete that should succeed. POSIX
+// deletes the directory entry immediately, so there the first attempt wins and
+// the retry costs nothing.
+// removeRetries/removeRetryInterval bound the wait: 10 x 50ms is enough for a
+// child's handles to be reaped after exit, and short enough that a genuinely
+// stuck file still fails the delete instead of hanging it.
+const (
+	removeRetries       = 10
+	removeRetryInterval = 50 * time.Millisecond
+)
+
+func removeAllWithRetry(dir string) error {
+	var err error
+	for range removeRetries {
+		if err = os.RemoveAll(dir); err == nil {
+			return nil
+		}
+		time.Sleep(removeRetryInterval)
+	}
+	return err
 }
