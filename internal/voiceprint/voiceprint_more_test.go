@@ -61,6 +61,10 @@ func tempDataDir(t *testing.T) {
 // helper and returns its path. The caller is responsible for the protocol.
 func fakeHelper(t *testing.T, body string) string {
 	t.Helper()
+	// The fake helper is a POSIX shell script; Windows cannot execute one.
+	if runtime.GOOS == "windows" {
+		t.Skip("the fake voiceprint helper is a POSIX shell script")
+	}
 	// A live helper from an earlier call would keep serving the old script.
 	StopHelper()
 	dir := t.TempDir()
