@@ -158,7 +158,7 @@ describe('MailReader', () => {
     await flushPromises()
 
     const buttons = wrapper.find('.mail-reader__actions').findAll('button')
-    expect(buttons.length).toBe(7)
+    expect(buttons.length).toBe(8)
     for (const b of buttons) {
       expect(b.attributes('title'), 'every icon needs a tooltip').toBeTruthy()
       expect(b.attributes('aria-label'), 'every icon needs an accessible name').toBeTruthy()
@@ -187,7 +187,8 @@ describe('MailReader', () => {
     const wrapper = mountReader()
     await flushPromises()
 
-    const star = wrapper.findAll('.mail-icon-btn')[1]
+    // The star sits in the tool row, right after mark read/unread.
+    const star = wrapper.findAll('.mail-reader__actions button')[6]
     await star.trigger('click')
     await flushPromises()
 

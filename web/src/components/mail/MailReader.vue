@@ -6,10 +6,6 @@
         <ArrowLeft />
       </button>
       <div class="mail-reader__title" :title="detail?.subject">{{ detail?.subject || t('mail.list.noSubject') }}</div>
-      <button class="mail-icon-btn" :title="detail?.flagged ? t('mail.reader.unstar') : t('mail.reader.star')"
-        :disabled="busy" @click="toggleFlagged">
-        <Star :class="{ 'is-on': detail?.flagged }" />
-      </button>
     </div>
 
     <!-- One icon row, matching every other quote entry point. ActionBar shows the
@@ -53,6 +49,11 @@
         :disabled="busy" @click="toggleSeen">
         <Mail v-if="detail?.seen" />
         <MailOpen v-else />
+      </button>
+      <button class="mail-icon-btn" :title="detail?.flagged ? t('mail.reader.unstar') : t('mail.reader.star')"
+        :aria-label="detail?.flagged ? t('mail.reader.unstar') : t('mail.reader.star')"
+        :disabled="busy" @click="toggleFlagged">
+        <Star :class="{ 'is-on': detail?.flagged }" />
       </button>
       <button class="mail-icon-btn is-danger" :title="t('mail.reader.delete')"
         :aria-label="t('mail.reader.delete')" :disabled="busy" @click="remove">
@@ -851,8 +852,8 @@ async function remove(): Promise<void> {
   align-items: center;
   justify-content: center;
   border: none;
-  /* Needed by the back/star buttons in the head row, which are NOT inside an
-     ActionBar and so do not get the shared transparent background. */
+  /* Needed by the back button in the head row, which is NOT inside an
+     ActionBar and so does not get the shared transparent background. */
   background: none;
   cursor: pointer;
   flex: none;
