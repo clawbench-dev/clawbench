@@ -3733,8 +3733,15 @@ public class MainActivity extends AppCompatActivity {
                 // The page (the whole Vue app) failed to load in the main frame.
                 // This is the OTHER way "still reconnecting" happens: the JS never
                 // got a chance to run at all.
-                AppLog.w(TAG, "onReceivedError main frame: " + error.getErrorCode()
-                        + " " + error.getDescription() + " url=" + request.getUrl());
+                //
+                // `error` is null on some WebView builds (and in tests that only
+                // care about the frame). Logging must never be the thing that
+                // throws here: an exception inside onReceivedError would skip
+                // loadErrorPending and leave the user on the browser's error page
+                // with no way back to the login screen.
+                AppLog.w(TAG, "onReceivedError main frame: "
+                        + (error != null ? error.getErrorCode() + " " + error.getDescription() : "no error detail")
+                        + " url=" + request.getUrl());
                 // Set flag immediately to block onPageFinished() from showing the WebView.
                 // Android WebView calls onPageFinished() even for failed loads, and without
                 // this flag the browser's built-in error page would flash before we can
