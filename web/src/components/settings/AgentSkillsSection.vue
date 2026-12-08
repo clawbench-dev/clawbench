@@ -12,6 +12,9 @@
        the agent loads it without ClawBench, so the checkbox would be a lie. -->
   <div class="agent-skills">
     <div class="agent-skills__hint">{{ t('settings.items.skillsAgentGlobalOffDesc') }}</div>
+    <div v-if="loaded && !projectPath" class="agent-skills__hint">
+      {{ t('settings.items.skillsAgentNoProjectHint') }}
+    </div>
 
     <div class="agent-skills__toolbar">
       <span class="agent-skills__count">
@@ -123,6 +126,8 @@ const { patchAgentField } = useSettingsConfig()
 
 const builtin = ref<AgentSkillRow[]>([])
 const others = ref<AgentSkillRow[]>([])
+const projectPath = ref('')
+const loaded = ref(false)
 const loading = ref(false)
 const saving = ref(false)
 const error = ref('')
@@ -177,18 +182,26 @@ async function load(): Promise<void> {
   error.value = ''
   try {
     const res = await fetch(`/api/agents/${encodeURIComponent(id)}/skills`)
+    // Switching agents while the request is in flight: the old response must
+    // not paint the new agent's card.
+    if (props.agent?.id !== id) return
     if (!res.ok) {
       error.value = `HTTP ${res.status}`
       return
     }
     const data = await res.json()
+    if (props.agent?.id !== id) return
     builtin.value = Array.isArray(data?.builtin) ? data.builtin : []
     others.value = Array.isArray(data?.others) ? data.others : []
+    projectPath.value = typeof data?.project_path === 'string' ? data.project_path : ''
+    loaded.value = true
   } catch (err) {
+    if (props.agent?.id !== id) return
     error.value = err instanceof Error ? err.message : String(err)
     appLog.w('AgentSkillsSection', 'load failed', error.value)
   } finally {
-    loading.value = false
+    // A newer load owns the flag now; it will clear it when it finishes.
+    if (props.agent?.id === id) loading.value = false
   }
 }
 
@@ -219,6 +232,8 @@ watch(
     query.value = ''
     builtin.value = []
     others.value = []
+    projectPath.value = ''
+    loaded.value = false
     void load()
   },
   { immediate: true },

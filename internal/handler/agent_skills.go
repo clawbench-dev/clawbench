@@ -22,8 +22,12 @@ type agentSkillsResponse struct {
 	// cross-tool shared directory). They are shown read-only: ClawBench never
 	// injects them, because the agent already has them.
 	Builtin []agentSkillJSON `json:"builtin"`
-	// Others are every other global source, each carrying its whitelist state.
+	// Others are every other source, each carrying its whitelist state.
 	Others []agentSkillJSON `json:"others"`
+	// ProjectPath is the project whose skills were included (from the cookie).
+	// Empty means no project is selected, so project skills are absent; the UI
+	// uses this to explain why.
+	ProjectPath string `json:"project_path,omitempty"`
 }
 
 // agentSkillJSON is one row of the per-agent catalog.
@@ -74,12 +78,14 @@ func ServeAgentSkills(w http.ResponseWriter, r *http.Request) {
 
 	// The agent page configures one agent, but project skills are part of what
 	// it may inject; include the project the user is currently in (cookie).
-	catalog := skill.Global().CatalogFor(agentID, middleware.GetProjectFromCookie(r))
+	projectPath := middleware.GetProjectFromCookie(r)
+	catalog := skill.Global().CatalogFor(agentID, projectPath)
 	allow := agent.SkillAllowSet()
 
 	resp := agentSkillsResponse{
-		Builtin: make([]agentSkillJSON, 0, len(catalog.Builtin)),
-		Others:  make([]agentSkillJSON, 0, len(catalog.Others)),
+		Builtin:     make([]agentSkillJSON, 0, len(catalog.Builtin)),
+		Others:      make([]agentSkillJSON, 0, len(catalog.Others)),
+		ProjectPath: projectPath,
 	}
 	for _, s := range catalog.Builtin {
 		resp.Builtin = append(resp.Builtin, agentSkillRow(s, true, false))

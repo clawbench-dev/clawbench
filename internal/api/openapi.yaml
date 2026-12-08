@@ -8843,6 +8843,11 @@ paths:
                     type: array
                     items:
                       $ref: "#/components/schemas/AgentSkillRow"
+                  project_path:
+                    type: string
+                    description: |
+                      本次包含的项目路径（来自项目 Cookie）。为空表示当前没有选中项目，
+                      项目技能不会出现在 `others` 里；界面据此提示用户先选项目。
         "404":
           description: 智能体不存在（`AgentNotFound`）
 

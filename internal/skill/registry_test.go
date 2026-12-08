@@ -955,6 +955,34 @@ func TestInjectedFor_WhitelistFiltersSkills(t *testing.T) {
 	assert.True(t, ok, "an explicit #name reference must still resolve an unticked skill")
 }
 
+// TestInjectedFor_DeletedSkillKeepsWhitelistEntry pins the user-visible
+// contract for a removed skill: the whitelist is not rewritten (so the choice
+// is not silently forgotten), nothing is injected while it is gone, and it
+// resumes automatically when the skill comes back.
+func TestInjectedFor_DeletedSkillKeepsWhitelistEntry(t *testing.T) {
+	_, _, reg := setupRegistry(t)
+	userDir := filepath.Join(model.DataDir, "user")
+	require.NoError(t, os.MkdirAll(userDir, 0o755))
+	model.ConfigInstance.Skills = model.SkillsConfig{Dirs: []string{userDir}}
+	writeSkill(t, userDir, "ephemeral", "---\nname: ephemeral\ndescription: e\n---\n")
+	allowSkills(t, "ephemeral")
+	reg.ScanAll()
+
+	require.Len(t, reg.InjectedFor("me"), 1)
+
+	require.NoError(t, os.RemoveAll(filepath.Join(userDir, "ephemeral")))
+	reg.ScanAll()
+	assert.Empty(t, reg.InjectedFor("me"), "a deleted skill is not injected")
+	assert.Equal(t, []string{"ephemeral"}, model.GetAgent("me").SkillAllow,
+		"the whitelist entry must be kept, not garbage-collected")
+
+	writeSkill(t, userDir, "ephemeral", "---\nname: ephemeral\ndescription: e2\n---\n")
+	reg.ScanAll()
+	got := reg.InjectedFor("me")
+	require.Len(t, got, 1)
+	assert.Equal(t, "ephemeral", got[0].Name, "a returning skill resumes without re-ticking")
+}
+
 // TestEnsureFresh_PicksUpHandInstalledSkill pins the refresh chain: a skill
 // dropped into a watched root by hand shows up on the next lookup without any
 // explicit rescan, and a removed one disappears.

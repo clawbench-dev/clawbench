@@ -348,4 +348,17 @@ describe('SkillsDiscoveredSetting', () => {
     expect(wrapper.text()).toContain('/home/me/skills/broken/SKILL.md')
     expect(wrapper.text()).toContain('missing description')
   })
+
+  it('puts the discovered rows in the shared capped scroll container', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => skillsResponse([row({ name: 'a' }), row({ name: 'b' })])))
+    const wrapper = mountCard()
+    await flushPromises()
+
+    const list = wrapper.find('.skills-discovered__list')
+    expect(list.exists()).toBe(true)
+    expect(list.classes()).toContain('settings-scroll-list')
+    expect(list.findAll('.skills-item')).toHaveLength(2)
+    // The search/rescan bar stays outside so it remains visible while scrolling.
+    expect(wrapper.find('.skills-discovered__head').element.contains(list.element)).toBe(false)
+  })
 })

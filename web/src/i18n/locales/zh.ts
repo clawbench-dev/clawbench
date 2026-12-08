@@ -5188,6 +5188,7 @@ export default {
       skillsAgentGlobalOffDesc: "技能默认都不自动注入，勾上才写进这个智能体的系统提示词。手动用 {'#'}技能名 引用则始终有效。",
       skillsAgentEmpty: '还没有可勾选的技能。到「设置 → 技能」里添加目录或仓库。',
       skillsAgentNoneMatch: '没有匹配「{query}」的技能。',
+      skillsAgentNoProjectHint: '项目技能需要先在左上角选中一个项目，才会出现在这里。',
       skillsAgentError: '保存失败：{message}',
       skillsShadowed: '被覆盖',
       skillsShadowedDesc: '存在同名技能且优先级更高，注入时用的是那一个（{path}）。这一条只是列出来。',

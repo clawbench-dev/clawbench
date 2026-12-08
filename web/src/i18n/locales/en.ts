@@ -5190,6 +5190,7 @@ export default {
       skillsAgentGlobalOffDesc: "Nothing is injected by default — only ticked skills reach this agent's system prompt. An explicit #name reference always works.",
       skillsAgentEmpty: 'No skills to tick yet. Add a directory or repository under Settings → Skills.',
       skillsAgentNoneMatch: 'No skill matches "{query}".',
+      skillsAgentNoProjectHint: 'Project skills appear here after you select a project in the workspace.',
       skillsAgentError: 'Save failed: {message}',
       skillsShadowed: 'Shadowed',
       skillsShadowedDesc: 'A same-named skill with higher priority exists, so that one is used for injection ({path}). This row is listed for completeness.',

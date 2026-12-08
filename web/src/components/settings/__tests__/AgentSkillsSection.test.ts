@@ -33,6 +33,7 @@ const i18n = createI18n({
           skillsAgentEmpty: 'nothing yet',
           skillsAgentNoneMatch: 'no match {query}',
           skillsAgentError: 'Save failed: {message}',
+          skillsAgentNoProjectHint: 'select a project',
           skillsSourceOwn: 'This agent',
           skillsSourceUser: 'User directory',
           skillsSourceProject: 'Project',
@@ -57,8 +58,8 @@ function row(over: Record<string, unknown> = {}) {
   }
 }
 
-function catalog(builtin: unknown[], others: unknown[]) {
-  return { ok: true, json: async () => ({ builtin, others }) } as unknown as Response
+function catalog(builtin: unknown[], others: unknown[], projectPath = '') {
+  return { ok: true, json: async () => ({ builtin, others, project_path: projectPath }) } as unknown as Response
 }
 
 function mountCard(skillAllow: string[] = []) {
@@ -138,6 +139,18 @@ describe('AgentSkillsSection', () => {
     await flushPromises()
 
     expect(patchAgentField).toHaveBeenCalledWith('me', 'skill_allow', [])
+  })
+
+  it('explains why project skills are missing when no project is selected', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => catalog([], [row()])))
+    const wrapper = mountCard()
+    await flushPromises()
+    expect(wrapper.text()).toContain('select a project')
+
+    vi.stubGlobal('fetch', vi.fn(async () => catalog([], [row()], '/home/me/project')))
+    const withProject = mountCard()
+    await flushPromises()
+    expect(withProject.text()).not.toContain('select a project')
   })
 
   it('labels a project skill as project', async () => {

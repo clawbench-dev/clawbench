@@ -135,6 +135,7 @@ func TestServeAgentSkills_IncludesCurrentProject(t *testing.T) {
 	require.Contains(t, byName, "proj-one")
 	assert.Equal(t, "project", byName["proj-one"].SourceKind)
 	assert.False(t, byName["proj-one"].Selected)
+	assert.Equal(t, project, resp.ProjectPath, "the response names the project it included")
 
 	require.Equal(t, http.StatusOK, patchAgentAllow(t, "me", "proj-one").Code)
 	names := map[string]bool{}
