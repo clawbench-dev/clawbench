@@ -37,9 +37,9 @@ var legacyProjectPathIndexes = []string{
 // column, for the migration's "does this database need converting?" probe. It is
 // the union of the in-place and rebuild sets.
 var legacyProjectPathTables = []string{
-	tableChatHistory, "chat_sessions", "recent_projects", "project_meta",
+	tableChatHistory, tableChatSessions, tableRecentProjects, "project_meta",
 	"scheduled_tasks", "queued_messages", tableTerminalQuickCommands,
-	tableChatQuickSend, "chat_metadata", "chat_recommendations", "session_tags",
+	tableChatQuickSend, tableChatMetadata, tableChatRecommendations, tableSessionTags,
 	"btw_questions", "project_forges", "rag_chunks",
 }
 
@@ -55,6 +55,8 @@ const (
 	tableQueuedMessages        = "queued_messages"
 	tableScheduledMessages     = "scheduled_messages"
 	tableChatRecommendations   = "chat_recommendations"
+	tableChatSessions          = "chat_sessions"
+	tableChatMetadata          = "chat_metadata"
 	tableBtwQuestions          = "btw_questions"
 )
 
@@ -72,7 +74,7 @@ var legacyPathTables = []struct {
 	{tableChatHistory, false},
 	{"scheduled_tasks", false},
 	{tableQueuedMessages, false},
-	{"chat_metadata", false},
+	{tableChatMetadata, false},
 	{tableChatRecommendations, false},
 	{tableBtwQuestions, false},
 	{"project_forges", false},
@@ -96,7 +98,7 @@ var legacyRebuildTables = []struct {
 	name     string
 	rewrites [][2]string
 }{
-	{"chat_sessions", [][2]string{
+	{tableChatSessions, [][2]string{
 		{"project_path TEXT NOT NULL", "project_id INTEGER NOT NULL"},
 		{"UNIQUE(project_path, backend, id)", "UNIQUE(backend, id)"},
 	}},
@@ -224,7 +226,8 @@ func migrateProjectsToIDs() error { //nolint:gocyclo // ordered multi-table conv
 	if hasFlag, err := txColumnExists(tx, "rag_chunks", "has_embedding"); err != nil {
 		return err
 	} else if hasFlag {
-		if _, err := tx.ExecContext(context.Background(),
+		if _, err := tx.ExecContext(
+			context.Background(),
 			"UPDATE rag_chunks SET has_embedding = 0 WHERE has_embedding = 1 AND embedding IS NULL",
 		); err != nil {
 			return fmt.Errorf("repair rag_chunks embedding flags: %w", err)
@@ -284,7 +287,8 @@ func foldProjectMetaIntoProjects(tx *sql.Tx) error {
 		}
 		// ON CONFLICT keeps an existing projects row (created by a sibling
 		// table's backfill) and only lifts the opt-out flag onto it.
-		if _, err := tx.ExecContext(context.Background(),
+		if _, err := tx.ExecContext(
+			context.Background(),
 			`INSERT INTO projects (path, forge_bind_opt_out, created_at, updated_at)
 			 VALUES (?, ?, ?, ?)
 			 ON CONFLICT(path) DO UPDATE SET
@@ -309,7 +313,8 @@ func foldProjectMetaIntoProjects(tx *sql.Tx) error {
 // The temp table is per-connection and store.WriteBegin pins one connection for the
 // transaction, so it is visible to every later statement here.
 func buildProjectIDMap(tx *sql.Tx) error {
-	if _, err := tx.ExecContext(context.Background(),
+	if _, err := tx.ExecContext(
+		context.Background(),
 		"CREATE TEMP TABLE _proj_map (raw TEXT PRIMARY KEY, project_id INTEGER NOT NULL)",
 	); err != nil {
 		return fmt.Errorf("create temp project map: %w", err)
@@ -329,7 +334,8 @@ func buildProjectIDMap(tx *sql.Tx) error {
 		}
 		id, ok := canonIDs[canon]
 		if !ok {
-			if _, err := tx.ExecContext(context.Background(),
+			if _, err := tx.ExecContext(
+				context.Background(),
 				"INSERT INTO projects (path) VALUES (?) ON CONFLICT(path) DO NOTHING", canon,
 			); err != nil {
 				return fmt.Errorf("insert project %q: %w", canon, err)
@@ -339,7 +345,8 @@ func buildProjectIDMap(tx *sql.Tx) error {
 			}
 			canonIDs[canon] = id
 		}
-		if _, err := tx.ExecContext(context.Background(),
+		if _, err := tx.ExecContext(
+			context.Background(),
 			"INSERT INTO _proj_map (raw, project_id) VALUES (?, ?) ON CONFLICT(raw) DO NOTHING",
 			raw, id,
 		); err != nil {
@@ -398,7 +405,8 @@ func collectDistinctProjectPaths(tx *sql.Tx) ([]string, error) {
 // caller's next table is probed, rather than accumulating deferred closes
 // across the whole probe loop.
 func distinctProjectPathsInTable(tx *sql.Tx, table string) ([]string, error) {
-	rows, err := tx.QueryContext(context.Background(),
+	rows, err := tx.QueryContext(
+		context.Background(),
 		"SELECT DISTINCT project_path FROM "+table+" WHERE project_path IS NOT NULL AND project_path != ''",
 	)
 	if err != nil {
@@ -692,7 +700,8 @@ func readSessionTagLinks(tx *sql.Tx) ([]linkRow, error) {
 // readSessionTags reads every tag with its project id resolved through the
 // path→id map built earlier in the migration.
 func readSessionTags(tx *sql.Tx) ([]tagRow, error) {
-	rows, err := tx.QueryContext(context.Background(),
+	rows, err := tx.QueryContext(
+		context.Background(),
 		`SELECT id, name, scope,
 		        COALESCE((SELECT project_id FROM _proj_map WHERE raw = session_tags.project_path), 0),
 		        created_at
@@ -799,7 +808,8 @@ func rebuildSessionTagsAndLinks(tx *sql.Tx) error { //nolint:gocyclo // read lin
 		return fmt.Errorf("create session_tags_projects_new: %w", err)
 	}
 	for _, t := range keep {
-		if _, err := tx.ExecContext(context.Background(),
+		if _, err := tx.ExecContext(
+			context.Background(),
 			"INSERT INTO session_tags_projects_new (id, name, scope, project_id, created_at) VALUES (?, ?, ?, ?, ?)",
 			t.id, t.name, t.scope, t.projectID, t.createdAt,
 		); err != nil {
@@ -831,7 +841,8 @@ func rebuildSessionTagsAndLinks(tx *sql.Tx) error { //nolint:gocyclo // read lin
 		}
 		// OR IGNORE: a session that carried both the surviving and the dropped
 		// duplicate now has one link, not a UNIQUE violation.
-		if _, err := tx.ExecContext(context.Background(),
+		if _, err := tx.ExecContext(
+			context.Background(),
 			"INSERT OR IGNORE INTO session_tag_links (session_id, tag_id, created_at) VALUES (?, ?, ?)",
 			l.sessionID, tagID, l.createdAt,
 		); err != nil {
@@ -998,7 +1009,8 @@ func longestProjectPrefix(projects []projectPathEntry, filePath string) int64 {
 
 func txTableExists(tx *sql.Tx, table string) (bool, error) {
 	var n int
-	if err := tx.QueryRowContext(context.Background(),
+	if err := tx.QueryRowContext(
+		context.Background(),
 		"SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name=?", table,
 	).Scan(&n); err != nil {
 		return false, fmt.Errorf("check table %s: %w", table, err)
@@ -1008,7 +1020,8 @@ func txTableExists(tx *sql.Tx, table string) (bool, error) {
 
 func txColumnExists(tx *sql.Tx, table, column string) (bool, error) {
 	var n int
-	if err := tx.QueryRowContext(context.Background(),
+	if err := tx.QueryRowContext(
+		context.Background(),
 		"SELECT COUNT(*) FROM pragma_table_info(?) WHERE name=?", table, column,
 	).Scan(&n); err != nil {
 		return false, fmt.Errorf("check column %s.%s: %w", table, column, err)
@@ -1035,7 +1048,8 @@ func txColumnNames(tx *sql.Tx, table string) ([]string, error) {
 
 func txCreateTableSQL(tx *sql.Tx, table string) (string, error) {
 	var ddl string
-	if err := tx.QueryRowContext(context.Background(),
+	if err := tx.QueryRowContext(
+		context.Background(),
 		"SELECT COALESCE(sql, '') FROM sqlite_master WHERE type='table' AND name=?", table,
 	).Scan(&ddl); err != nil {
 		return "", fmt.Errorf("read DDL of %s: %w", table, err)

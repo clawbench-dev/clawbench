@@ -16,7 +16,15 @@ import (
 
 const (
 	notificationQueueDrainTimeout = 5 * time.Second
-	defaultMaxQueuedNotifications = 1024
+	// ClawBench: 1024 (upstream) is smaller than a legitimate agent burst. A
+	// long reply arrives as thousands of separate session/update frames written
+	// back to back; the receive goroutine parses and enqueues them faster than
+	// the notification handler drains, so the queue fills and the connection is
+	// torn down mid-reply — the tail of the answer never reaches the consumer
+	// (observed on macOS: 1979 of 2000 items). The queue is a hand-off buffer
+	// that is empty in steady state; 16384 holds a full burst while staying a
+	// few MB at worst.
+	defaultMaxQueuedNotifications = 16384
 )
 
 var errNotificationQueueOverflow = errors.New("notification queue overflow")

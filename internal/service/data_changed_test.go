@@ -6,6 +6,7 @@ import (
 	"github.com/stretchr/testify/assert"
 
 	"clawbench/internal/service"
+	"clawbench/internal/store"
 	"clawbench/internal/ws"
 )
 
@@ -49,7 +50,7 @@ func TestTerminalSessionEventAnnouncesDataChanged(t *testing.T) {
 	}
 	hint := (*calls)[0]
 	assert.Equal(t, ws.DataScopeProject, hint.scope)
-	assert.Equal(t, "/project", hint.projectPath)
+	assert.Equal(t, store.NormalizeProjectPath("/project"), hint.projectPath)
 	assert.Equal(t, sid, hint.sessionID)
 }
 

@@ -449,18 +449,16 @@ func ReorderQueuedMessages(sessionID string, orderedQueueIDs []string) error {
 	if err != nil {
 		return err
 	}
+	defer func() { _ = rows.Close() }()
 	var current []string
 	for rows.Next() {
 		var id string
 		if scanErr := rows.Scan(&id); scanErr != nil {
-			_ = rows.Close()
 			return scanErr
 		}
 		current = append(current, id)
 	}
-	rowsErr := rows.Err()
-	_ = rows.Close()
-	if rowsErr != nil {
+	if rowsErr := rows.Err(); rowsErr != nil {
 		return rowsErr
 	}
 

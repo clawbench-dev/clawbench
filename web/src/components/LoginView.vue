@@ -815,7 +815,7 @@ onMounted(() => {
 
 .enterprise-who {
     margin-left: auto;
-    font-weight: var(--font-weight-regular);
+    font-weight: var(--font-weight-normal);
     font-size: var(--font-size-xs);
     color: var(--text-muted);
     overflow: hidden;

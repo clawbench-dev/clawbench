@@ -54,6 +54,9 @@ function sampleValue(type: string): unknown {
   // `map[string]string` — the locator bag. Sampled as a real bag rather than a
   // string, so a normalizer that (say) stringified it would fail by name.
   if (type.startsWith('map[')) return { sample: 'value' }
+  // `[]string` — sampled as a one-element list, not a bare string, so a
+  // normalizer that spreads the value cannot pass by turning it into runes.
+  if (type.startsWith('[]')) return ['sample-value']
   return 'sample-value'
 }
 

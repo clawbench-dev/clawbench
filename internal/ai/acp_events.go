@@ -26,7 +26,7 @@ import (
 // Only lock-free operations are safe: reading immutable fields (AgentID, BackendID),
 // atomic operations (SetToolInFlight, TouchSessionUpdate), or dedicated locks
 // (metaMu, ClawBenchACPClient.mu).
-func mapACPSessionUpdate(update acp.SessionUpdate, ch chan<- StreamEvent, ctx context.Context, conn *ACPConn, deb *toolCallDebouncer) { //nolint:gocognit,gocyclo,revive,unparam // ACP protocol has many event types, each branch is simple; ctx position follows ACP SDK convention; ctx reserved for future use
+func mapACPSessionUpdate(update acp.SessionUpdate, ch chan<- StreamEvent, ctx context.Context, conn *ACPConn, deb *toolCallDebouncer) { //nolint:revive // ctx position follows the ACP SDK convention
 	mapACPSessionUpdateTo(update, ch, func(ev StreamEvent) { emitStreamEvent(ch, "acp", ev) }, ctx, conn, deb)
 }
 
@@ -37,7 +37,7 @@ func mapACPSessionUpdate(update acp.SessionUpdate, ch chan<- StreamEvent, ctx co
 // no content delta is dropped, and the DB copy (written by the same consumer)
 // stays complete. Everything else — tests, replay parsing — keeps the plain
 // channel through mapACPSessionUpdate.
-func mapACPSessionUpdateTo(update acp.SessionUpdate, ch chan<- StreamEvent, emit func(StreamEvent), ctx context.Context, conn *ACPConn, deb *toolCallDebouncer) { //nolint:gocognit,gocyclo,revive,unparam
+func mapACPSessionUpdateTo(update acp.SessionUpdate, ch chan<- StreamEvent, emit func(StreamEvent), ctx context.Context, conn *ACPConn, deb *toolCallDebouncer) { //nolint:gocognit,gocyclo,revive,unparam // one branch per ACP event type, each simple; ctx position follows the ACP SDK
 	// Extract backendID once for all downstream ACP event mapping.
 	// conn.agent.Backend provides the backend identifier (e.g. "kimi", "claude").
 	backendID := ""

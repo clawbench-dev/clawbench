@@ -83,6 +83,24 @@ func main() {
 		log.Fatal("APP_PORT is not set: this app must be started by ClawBench")
 	}
 
+	mux := newMux()
+
+	addr := "127.0.0.1:" + port
+	//nolint:gosec // G706: addr is the loopback literal above plus APP_PORT, and this writes the app's own log file, never an HTTP response
+	log.Printf("todo-app listening on %s", addr)
+	srv := &http.Server{
+		Addr:              addr,
+		Handler:           mux,
+		ReadHeaderTimeout: 5 * time.Second,
+	}
+	if err := srv.ListenAndServe(); err != nil {
+		log.Fatal(err)
+	}
+}
+
+// newMux registers every route. Split from main so the routing table can be
+// exercised without binding a port.
+func newMux() *http.ServeMux {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
@@ -102,18 +120,7 @@ func main() {
 	mux.HandleFunc("POST /api/import", handleImport)
 	mux.HandleFunc("POST /api/share", handleShare)
 	mux.HandleFunc("POST /api/remind", handleRemind)
-
-	addr := "127.0.0.1:" + port
-	//nolint:gosec // G706: addr is the loopback literal above plus APP_PORT, and this writes the app's own log file, never an HTTP response
-	log.Printf("todo-app listening on %s", addr)
-	srv := &http.Server{
-		Addr:              addr,
-		Handler:           mux,
-		ReadHeaderTimeout: 5 * time.Second,
-	}
-	if err := srv.ListenAndServe(); err != nil {
-		log.Fatal(err)
-	}
+	return mux
 }
 
 func serveIndex(w http.ResponseWriter, r *http.Request) {
@@ -259,8 +266,8 @@ func handleSetImage(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Image string `json:"image"`
 	}
-	if err := decode(r, &body); err != nil {
-		writeErr(w, http.StatusBadRequest, err)
+	if decodeErr := decode(r, &body); decodeErr != nil {
+		writeErr(w, http.StatusBadRequest, decodeErr)
 		return
 	}
 	image := strings.TrimSpace(body.Image)
@@ -525,7 +532,8 @@ func handleImport(w http.ResponseWriter, r *http.Request) {
 		// `platform returned 404: {"error":"文件未找到: TODO.md"}`。
 		if platformErrorStatus(err) == http.StatusNotFound {
 			writeErr(w, http.StatusNotFound, fmt.Errorf(
-				"项目里没有 %s。这里要填相对项目根目录的路径，且文件必须真实存在。", path))
+				"项目里没有 %s。这里要填相对项目根目录的路径，且文件必须真实存在。", path,
+			))
 			return
 		}
 		writeErr(w, http.StatusBadGateway, err)
@@ -820,7 +828,7 @@ func platformBase(r *http.Request) (string, error) {
 // decide whether "box.example.com" means this machine — a question it cannot
 // answer when the name resolves to a router's public IP behind NAT. Keeping the
 // rule to literals makes the check deterministic (no network, no resolver
-// behaviour) and keeps "only call the platform that started you" strict.
+// behavior) and keeps "only call the platform that started you" strict.
 func isLocalHost(host string) bool {
 	if strings.EqualFold(host, "localhost") {
 		return true
@@ -915,7 +923,7 @@ func callPlatform(r *http.Request, path string, body any) ([]byte, error) {
 			client.Transport = &http.Transport{
 				// 只用于这次回放：地址已被 platformBase 限定在本机，令牌又是
 				// 这个应用专属的，所以传输层加密在这里挡不住任何真实的攻击者。
-				TLSClientConfig: &tls.Config{InsecureSkipVerify: true}, //nolint:gosec // 见上：本机回环 + 应用专属令牌
+				TLSClientConfig: &tls.Config{InsecureSkipVerify: true},
 			}
 		}
 		resp, respErr := client.Do(req)

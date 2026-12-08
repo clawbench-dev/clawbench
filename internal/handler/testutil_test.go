@@ -534,7 +534,7 @@ func setupTestEnv(t *testing.T) (*testEnv, func()) {
 	// Set when a wait timed out and the global handles were deliberately left
 	// installed; the assertion below then has nothing to assert.
 	handlesLeftInstalled := false
-	// Exposed so a test's own t.Cleanup can honour the same skip (see
+	// Exposed so a test's own t.Cleanup can honor the same skip (see
 	// TestQueueMergeHandler_MergeFailureIs500); t.Cleanup runs after teardown.
 	env.handlesLeftInstalled = &handlesLeftInstalled
 
@@ -906,6 +906,9 @@ func envSessionIDs(t *testing.T, db *sql.DB) []string {
 		if err := rows.Scan(&id); err == nil {
 			ids = append(ids, id)
 		}
+	}
+	if err := rows.Err(); err != nil {
+		t.Logf("teardown: listing sessions stopped early: %v", err)
 	}
 	return ids
 }

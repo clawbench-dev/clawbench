@@ -287,7 +287,7 @@ func (o OIDCAuthConfig) validate() error {
 	if err != nil || issuer.Host == "" {
 		return fmt.Errorf("issuer is required")
 	}
-	if issuer.Scheme != "https" && !(issuer.Scheme == "http" && isLoopbackHost(issuer.Hostname())) {
+	if issuer.Scheme != "https" && (issuer.Scheme != "http" || !isLoopbackHost(issuer.Hostname())) {
 		return fmt.Errorf("issuer must be https")
 	}
 	if strings.TrimSpace(o.ClientID) == "" {

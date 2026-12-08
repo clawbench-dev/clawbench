@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"clawbench/internal/plugins"
@@ -68,6 +69,7 @@ func TestRegistrySnapshot(t *testing.T) {
 	got, err := os.ReadFile(registrySnapshotPath)
 	require.NoError(t, err,
 		"缺快照文件；生成：UPDATE_PLUGIN_SECTIONS=1 go test ./internal/plugin/all/ -run TestRegistrySnapshot")
-	require.Equal(t, string(want), string(got),
+	// The snapshot is committed; a Windows checkout has CRLF, the generator LF.
+	require.Equal(t, string(want), strings.ReplaceAll(string(got), "\r\n", "\n"),
 		"快照过期；重新生成：UPDATE_PLUGIN_SECTIONS=1 go test ./internal/plugin/all/ -run TestRegistrySnapshot")
 }

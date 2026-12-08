@@ -965,7 +965,7 @@ func TestMapACPSessionUpdate_AgentMessageChunk(t *testing.T) {
 	}
 
 	// A connection that never saw a thought chunk keeps the historical
-	// behaviour: one thinking_done, then the prose. A SECOND chunk announces
+	// behavior: one thinking_done, then the prose. A SECOND chunk announces
 	// nothing (see TestMapACPSessionUpdate_ProseClosesReasoningOnce).
 	conn := &ACPConn{clawbenchSID: "sess-x"}
 	mapACPSessionUpdate(update, ch, ctx, conn, nil)

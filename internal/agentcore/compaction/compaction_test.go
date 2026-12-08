@@ -499,7 +499,7 @@ func TestSummaryText_RejectsAQuotedMarker(t *testing.T) {
 // call that issued it in the same tail. Cutting between them is what the API
 // rejects.
 func TestToolResultSplitPoint_KeptTailKeepsCallsAndResultsTogether(t *testing.T) {
-	var msgs []llm.Message
+	msgs := make([]llm.Message, 0, 8)
 	for i := range 4 {
 		id := fmt.Sprintf("c%d", i)
 		msgs = append(
@@ -548,10 +548,12 @@ func TestToolResultSplitPoint_KeptTailKeepsCallsAndResultsTogether(t *testing.T)
 // size.
 func TestToolResultCutToWindow_CutsOnlyWhenItGainsRoom(t *testing.T) {
 	turnWithRounds := func(rounds int, size int) []llm.Message {
-		msgs := []llm.Message{userMsg("carry on")}
+		msgs := make([]llm.Message, 0, 1+2*rounds)
+		msgs = append(msgs, userMsg("carry on"))
 		for i := range rounds {
 			id := string(rune('a' + i))
-			msgs = append(msgs,
+			msgs = append(
+				msgs,
 				llm.Message{Role: llm.RoleAssistant, Parts: []llm.Part{
 					{ToolCall: &llm.ToolCall{ID: id, Name: "read", Arguments: `{"path":"f"}`}},
 				}},

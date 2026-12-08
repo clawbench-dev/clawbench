@@ -542,11 +542,7 @@ func (r *runner) run(ctx context.Context) {
 
 		out, err := r.runModelRound(runCtx, system, true, round)
 		if err != nil {
-			if runCtx.Err() != nil {
-				r.finishCancelled()
-				return
-			}
-			r.fail(err)
+			r.endRoundWithError(runCtx, err)
 			return
 		}
 
@@ -585,28 +581,44 @@ func (r *runner) run(ctx context.Context) {
 		// from dying at round 3 of a task that would have finished at round 5.
 		r.compactIfNeeded(runCtx, system)
 
-		// The model kept exceeding the cap with tool calls, so every one of them
-		// was refused and nothing ran. Stop here instead of re-refusing the same
-		// batch until the user notices; the closing round says what happened.
-		if r.truncatedToolRounds >= maxTruncatedToolRounds {
+		// Two conditions stop the loop before the next tool round: the model
+		// kept exceeding the cap so every call was refused and nothing ran (stop
+		// instead of re-refusing the same batch), or the per-turn tool budget is
+		// spent. Either way the closing round says what happened.
+		if reason := r.stopReason(); reason != "" {
 			r.closed = true
-			if r.finishWithClosing(runCtx, StopOutputLimit, system) {
-				return
-			}
-			continue
-		}
-
-		if r.toolCallsExhausted() {
-			// The budget is spent. Do one last model round WITHOUT tools so the
-			// model has a chance to summarize what it found instead of the turn
-			// ending with a bare tool result the user never sees.
-			r.closed = true
-			if r.finishWithClosing(runCtx, StopMaxToolCalls, system) {
+			if r.finishWithClosing(runCtx, reason, system) {
 				return
 			}
 			continue
 		}
 	}
+}
+
+// endRoundWithError ends the turn after a failed model round: a cancelled
+// context is reported as a cancellation, anything else as a failure.
+func (r *runner) endRoundWithError(ctx context.Context, err error) {
+	if ctx.Err() != nil {
+		r.finishCancelled()
+		return
+	}
+	r.fail(err)
+}
+
+// stopReason reports why the loop must stop before the next tool round, or ""
+// when it may continue.
+//
+// The output-limit case exists because a cut-off round that asked for tools runs
+// none of them, so the model can repeat itself without making progress. The
+// budget case is the per-turn tool-call cap.
+func (r *runner) stopReason() string {
+	if r.truncatedToolRounds >= maxTruncatedToolRounds {
+		return StopOutputLimit
+	}
+	if r.toolCallsExhausted() {
+		return StopMaxToolCalls
+	}
+	return ""
 }
 
 // beginRound decides whether the turn can run another model round. It reports

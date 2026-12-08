@@ -37,6 +37,10 @@ import (
 func TestMain(m *testing.M) {
 	publisherGrace = 0
 	publisherGraceHandoff = 0
+	// The post-meeting diarize pass is scheduled 20 seconds out; a test suite
+	// that runs longer than that would fire it against a fixture database that
+	// has already been closed. Push it past any test's lifetime instead.
+	diarizeAfterEndDelay = time.Hour
 	os.Exit(m.Run())
 }
 

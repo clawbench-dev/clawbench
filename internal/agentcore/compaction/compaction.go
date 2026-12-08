@@ -294,7 +294,7 @@ func SplitPoint(messages []llm.Message, keepBudgetTokens int) int {
 //
 // excessTokens is how far over the window the conversation is. Callers pass
 // "conversation - window"; SplitPoint passes keepBudgetTokens, which keeps its
-// historical behaviour for callers that only want a split point.
+// historical behavior for callers that only want a split point.
 func SplitPointWithWindow(messages []llm.Message, keepBudgetTokens, excessTokens int) int {
 	if len(messages) == 0 || keepBudgetTokens <= 0 {
 		return 0

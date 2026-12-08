@@ -15,6 +15,7 @@ import (
 // this, conversion started before the deadline existed and a stuck ffmpeg could
 // hold the whole diarization job forever.
 func TestConvertToWavHonorsContext(t *testing.T) {
+	requirePosixShell(t)
 	binDir := t.TempDir()
 	fake := filepath.Join(binDir, "ffmpeg")
 	if err := os.WriteFile(fake, []byte("#!/bin/sh\nsleep 5\n"), 0o755); err != nil {

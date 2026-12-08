@@ -74,7 +74,7 @@ var projectTokenScopedDeleteTables = []string{
 // while deleting their session. Matching both sides covers either attribution.
 var sessionLinkedDeleteTables = []string{
 	tableChatHistory,
-	"chat_metadata",
+	tableChatMetadata,
 	tableChatRecommendations,
 	tableQueuedMessages,
 	tableBtwQuestions,
@@ -266,7 +266,8 @@ func deleteSessionOwnedRows(ctx context.Context, tx *sql.Tx, id int64) error {
 // then the ones carrying project_id.
 func deleteProjectOwnedRows(ctx context.Context, tx *sql.Tx, id int64) error {
 	for _, table := range projectTokenScopedDeleteTables {
-		if _, err := tx.ExecContext(ctx,
+		if _, err := tx.ExecContext(
+			ctx,
 			"DELETE FROM "+table+" WHERE token IN (SELECT token FROM live_notes WHERE project_id = ?)", id,
 		); err != nil {
 			return fmt.Errorf("delete from %s: %w", table, err)

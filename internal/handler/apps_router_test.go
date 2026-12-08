@@ -59,11 +59,11 @@ func backendReqWithProject(appID, project, capabilityURL, payload string) *http.
 }
 
 // multipartUploadTo 构造一次带指定项目令牌的 multipart 上传请求。
-func multipartUploadTo(t *testing.T, target, appID, project string, data []byte, filename string) *http.Request {
+func multipartUploadTo(t *testing.T, project string, data []byte, filename string) *http.Request {
 	t.Helper()
 	var buf bytes.Buffer
 	mw := multipart.NewWriter(&buf)
-	if err := mw.WriteField("appId", appID); err != nil {
+	if err := mw.WriteField("appId", "up"); err != nil {
 		t.Fatalf("write appId: %v", err)
 	}
 	fw, err := mw.CreateFormFile("file", filename)
@@ -76,8 +76,8 @@ func multipartUploadTo(t *testing.T, target, appID, project string, data []byte,
 	if err := mw.Close(); err != nil {
 		t.Fatalf("close writer: %v", err)
 	}
-	r := httptest.NewRequest(http.MethodPost, target, &buf)
+	r := httptest.NewRequest(http.MethodPost, "/api/apps/_upload", &buf)
 	r.Header.Set("Content-Type", mw.FormDataContentType())
-	r.Header.Set(appCapabilityHeader, issueTestToken(appID, project))
+	r.Header.Set(appCapabilityHeader, issueTestToken("up", project))
 	return r
 }

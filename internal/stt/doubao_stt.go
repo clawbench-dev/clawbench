@@ -57,7 +57,6 @@ type DoubaoProvider struct {
 	EnableDDC       bool   // 语义顺滑（删语气词/重复），默认关
 	OutputZHVariant string // "" | traditional | tw | hk
 	EndWindowSize   int    // 流式 VAD 判停静音阈值(ms)，默认 800
-
 }
 
 // NewDoubaoProvider creates a Doubao STT provider.

@@ -326,7 +326,7 @@ func RenderQuoteBlock(q QuotePrompt) string {
 //	[Item 1/2] 把导出功能补上 (待办 · 未完成)
 //
 // The title falls back to the item's first text line when the app supplied
-// none, so an unnamed item is still recognisable instead of reaching the AI as
+// none, so an unnamed item is still recognizable instead of reaching the AI as
 // an empty bracket. Everything stays on ONE line: the session-title stripper
 // consumes exactly one line per rule.
 func itemHeader(it ItemPrompt, index, total int) string {
@@ -391,62 +391,79 @@ func ApplyAttachmentPrefixes(prompt string, filePaths, dirPaths []string, parts 
 	// alone gave no cue for where one quote ended and the next began, and a bare
 	// annotation line read as either a stray sentence or part of the content.
 	if len(parts.Quotes) > 0 {
-		var b strings.Builder
-		b.WriteString(prompt)
-		total := len(parts.Quotes)
-		for i, q := range parts.Quotes {
-			// Separate only when something precedes it — a quote-only message
-			// must not open with blank lines, or the title stripper's trim
-			// would be doing load-bearing work it was not written for.
-			if b.Len() > 0 {
-				b.WriteString("\n\n")
-			}
-			b.WriteString(quoteHeader(q, i+1, total))
-			if note := strings.TrimSpace(q.Note); note != "" {
-				b.WriteString("\n")
-				b.WriteString(QuoteNotePrefix)
-				b.WriteString(note)
-			}
-			// A fence only when there IS quoted content. A whole-file or
-			// whole-issue quote references the object instead of inlining it,
-			// so it emits the path/address above and nothing else — an empty
-			// fence would be noise and would misrepresent "reference this file"
-			// as "here is its (empty) content".
-			if q.Text != "" {
-				b.WriteString("\n\n")
-				b.WriteString(RenderQuoteBlock(q))
-			}
-		}
-		prompt = b.String()
+		prompt = appendQuoteBlocks(prompt, parts.Quotes)
 	}
 	// Items last: they are the subject of the message like quotes are, and the
 	// numbered envelope keeps consecutive items separable.
 	if len(parts.Items) > 0 {
-		var b strings.Builder
-		b.WriteString(prompt)
-		total := len(parts.Items)
-		for i, it := range parts.Items {
-			if b.Len() > 0 {
-				b.WriteString("\n\n")
-			}
-			b.WriteString(itemHeader(it, i+1, total))
-			// The pictures are named as PATHS on their own line: that is the
-			// handle the AI opens them with, and a comma-joined list inside the
-			// header would blur with the title.
-			if len(it.Images) > 0 {
-				b.WriteString("\n")
-				b.WriteString(ItemImagesPrefix)
-				b.WriteString(strings.Join(it.Images, ", "))
-				b.WriteString("]")
-			}
-			if body := strings.TrimSpace(it.Text); body != "" {
-				b.WriteString("\n\n")
-				b.WriteString(body)
-			}
-		}
-		prompt = b.String()
+		prompt = appendItemBlocks(prompt, parts.Items)
 	}
 	return prompt
+}
+
+// appendQuoteBlocks renders every quote under a numbered envelope.
+//
+// Each quote is wrapped in a NUMBERED envelope ("[Quote i/n] …") and its
+// annotation is labeled ("[Note] …"). Both exist because the same blank line
+// separates every structural boundary here — between quotes, between a header
+// and its note, and between a note and the content — so the layout alone gave
+// no cue for where one quote ended and the next began, and a bare annotation
+// line read as either a stray sentence or part of the content.
+func appendQuoteBlocks(prompt string, quotes []QuotePrompt) string {
+	var b strings.Builder
+	b.WriteString(prompt)
+	total := len(quotes)
+	for i, q := range quotes {
+		// Separate only when something precedes it — a quote-only message must
+		// not open with blank lines, or the title stripper's trim would be doing
+		// load-bearing work it was not written for.
+		if b.Len() > 0 {
+			b.WriteString("\n\n")
+		}
+		b.WriteString(quoteHeader(q, i+1, total))
+		if note := strings.TrimSpace(q.Note); note != "" {
+			b.WriteString("\n")
+			b.WriteString(QuoteNotePrefix)
+			b.WriteString(note)
+		}
+		// A fence only when there IS quoted content. A whole-file or
+		// whole-issue quote references the object instead of inlining it, so it
+		// emits the path/address above and nothing else — an empty fence would
+		// be noise and would misrepresent "reference this file" as "here is its
+		// (empty) content".
+		if q.Text != "" {
+			b.WriteString("\n\n")
+			b.WriteString(RenderQuoteBlock(q))
+		}
+	}
+	return b.String()
+}
+
+// appendItemBlocks renders every dragged-in item under a numbered envelope.
+func appendItemBlocks(prompt string, items []ItemPrompt) string {
+	var b strings.Builder
+	b.WriteString(prompt)
+	total := len(items)
+	for i, it := range items {
+		if b.Len() > 0 {
+			b.WriteString("\n\n")
+		}
+		b.WriteString(itemHeader(it, i+1, total))
+		// The pictures are named as PATHS on their own line: that is the handle
+		// the AI opens them with, and a comma-joined list inside the header
+		// would blur with the title.
+		if len(it.Images) > 0 {
+			b.WriteString("\n")
+			b.WriteString(ItemImagesPrefix)
+			b.WriteString(strings.Join(it.Images, ", "))
+			b.WriteString("]")
+		}
+		if body := strings.TrimSpace(it.Text); body != "" {
+			b.WriteString("\n\n")
+			b.WriteString(body)
+		}
+	}
+	return b.String()
 }
 
 // HasAttachmentEntries reports whether any attachment entry was supplied.

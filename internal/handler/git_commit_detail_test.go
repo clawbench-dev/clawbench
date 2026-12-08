@@ -14,13 +14,12 @@ import (
 )
 
 // runGit runs a git command in dir, failing the test on a non-zero exit.
-func runGit(t *testing.T, dir string, args ...string) string {
+func runGit(t *testing.T, dir string, args ...string) {
 	t.Helper()
 	cmd := exec.Command("git", args...)
 	cmd.Dir = dir
 	out, err := cmd.CombinedOutput()
 	require.NoErrorf(t, err, "git %v failed: %s", args, out)
-	return string(out)
 }
 
 // commitWithBody commits the current index with a subject and a message body.
@@ -132,7 +131,7 @@ func TestServeGitCommitDetail_MergeCommitDiffsFirstParent(t *testing.T) {
 	assert.Len(t, detail.Parents, 2)
 	assert.Equal(t, "merge feature", detail.Subject)
 
-	var paths []string
+	paths := make([]string, 0, len(detail.Files))
 	for _, f := range detail.Files {
 		paths = append(paths, f.Path)
 	}
@@ -218,4 +217,37 @@ func TestServeGitCommitDetail_RejectsPost(t *testing.T) {
 	req := newRequest(t, http.MethodPost, "/api/git/commit-detail?sha="+getHeadSHA(t, env.ProjectDir), nil)
 	withProjectCookie(req, env.ProjectDir)
 	assertStatus(t, callHandler(ServeGitCommitDetail, req), http.StatusMethodNotAllowed)
+}
+
+// The popover asks for one commit at a time: a missing or malformed sha, a
+// project that is not a git repository, and a sha that does not exist are all
+// answered without running git.
+func TestServeGitCommitDetail_RejectsBadRequests(t *testing.T) {
+	env, teardown := setupTestEnv(t)
+	defer teardown()
+
+	// No sha at all.
+	w := callHandler(ServeGitCommitDetail, projectCookie(newRequest(t, http.MethodGet, "/api/git/commit-detail", nil), env.ProjectDir))
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("missing sha = %d", w.Code)
+	}
+
+	// A sha-shaped string that is not a sha.
+	w = callHandler(ServeGitCommitDetail, projectCookie(newRequest(t, http.MethodGet, "/api/git/commit-detail?sha=not-a-sha", nil), env.ProjectDir))
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("invalid sha = %d", w.Code)
+	}
+
+	// A directory that is not a git repository.
+	notRepo := t.TempDir()
+	w = callHandler(ServeGitCommitDetail, projectCookie(newRequest(t, http.MethodGet, "/api/git/commit-detail?sha=0123456789abcdef0123456789abcdef01234567", nil), notRepo))
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("not a repo = %d (%s)", w.Code, w.Body.String())
+	}
+
+	// Only GET is accepted.
+	w = callHandler(ServeGitCommitDetail, projectCookie(newRequest(t, http.MethodPost, "/api/git/commit-detail", nil), env.ProjectDir))
+	if w.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("post = %d", w.Code)
+	}
 }

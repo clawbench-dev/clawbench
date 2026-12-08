@@ -221,11 +221,11 @@ func broadcastAppNotification(rec NotificationRecord) {
 		return
 	}
 	data := map[string]any{
-		"eventId":   rec.EventID,
-		"title":     rec.Title,
-		"body":      rec.Body,
-		"eventType": rec.EventType,
-		"projectId": rec.ProjectID,
+		"eventId":       rec.EventID,
+		contentKeyTitle: rec.Title,
+		"body":          rec.Body,
+		"eventType":     rec.EventType,
+		"projectId":     rec.ProjectID,
 	}
 	// 跨项目的卡片要显示"这不是本项目"，所以带上路径；取不到就留空，
 	// 客户端按本项目处理。项目 id 0 是全局哨兵，不去查。

@@ -1386,7 +1386,7 @@ func SetDefaultProject(projectPath string) error {
 
 // generateSessionID generates a standard UUID v4 format session ID.
 func generateSessionID() string {
-	return generateUUID("", "chat_sessions", "id")
+	return generateUUID("", tableChatSessions, "id")
 }
 
 // unreadCountSubquery is the per-session unread-reply count, correlated on the

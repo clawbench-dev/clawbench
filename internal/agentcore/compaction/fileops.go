@@ -96,13 +96,13 @@ func ParseFileOps(summary string) FileOps {
 }
 
 // parseFileBlock extracts the non-empty lines between two tags.
-func parseFileBlock(text, open, close string) ([]string, bool) {
+func parseFileBlock(text, open, closeTag string) ([]string, bool) {
 	start := strings.Index(text, open)
 	if start < 0 {
 		return nil, false
 	}
 	rest := text[start+len(open):]
-	end := strings.Index(rest, close)
+	end := strings.Index(rest, closeTag)
 	if end < 0 {
 		return nil, false
 	}
@@ -126,14 +126,14 @@ func StripFileOps(summary string) string {
 	return strings.TrimSpace(out)
 }
 
-func stripFileBlock(text, open, close string) string {
+func stripFileBlock(text, open, closeTag string) string {
 	for {
 		start := strings.Index(text, open)
 		if start < 0 {
 			return text
 		}
 		rest := text[start+len(open):]
-		end := strings.Index(rest, close)
+		end := strings.Index(rest, closeTag)
 		if end < 0 {
 			// An unclosed block can only be model output: the blocks this code
 			// appends are always closed. Leaving it would make the newly
@@ -142,7 +142,7 @@ func stripFileBlock(text, open, close string) string {
 			// end; the authoritative lists are re-appended below.
 			return strings.TrimRight(text[:start], "\n")
 		}
-		text = text[:start] + rest[end+len(close):]
+		text = text[:start] + rest[end+len(closeTag):]
 	}
 }
 

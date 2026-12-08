@@ -29,19 +29,22 @@ const (
 // Upstream release assets. The proxy is only a fallback for networks where
 // github.com itself is slow; both URLs serve the same bytes.
 const (
-	campplusURL = "https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx"
-	pyannoteURL = "https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-segmentation-models/sherpa-onnx-pyannote-segmentation-3-0.tar.bz2"
-	ghProxy     = "https://gh-proxy.com/"
-	ghFast      = "https://ghfast.top/"
+	ghProxy = "https://gh-proxy.com/"
+	ghFast  = "https://ghfast.top/"
 )
 
-// Pinned sizes and digests. The campplus asset is 28,281,139 bytes upstream;
-// some third-party copies are one byte shorter and hash differently.
-const (
-	campplusSize = 28281139
-	campplusSHA  = "e6af4d4c444f3dab01d991bb9b7d5af98eb979e329f6c8880a19d5553561ed25"
-	pyannoteSize = 6958444
-	pyannoteSHA  = "24615ee884c897d9d2ba09bb4d30da6bb1b15e685065962db5b02e76e4996488"
+// The asset coordinates are variables rather than constants only so a test can
+// point them at a local server; nothing in the server writes them.
+var (
+	campplusURL = "https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/3dspeaker_speech_campplus_sv_zh-cn_16k-common.onnx"
+	pyannoteURL = "https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-segmentation-models/sherpa-onnx-pyannote-segmentation-3-0.tar.bz2"
+	// Pinned sizes and digests. The campplus asset is 28,281,139 bytes
+	// upstream; some third-party copies are one byte shorter and hash
+	// differently.
+	campplusSize int64 = 28281139
+	campplusSHA        = "e6af4d4c444f3dab01d991bb9b7d5af98eb979e329f6c8880a19d5553561ed25"
+	pyannoteSize int64 = 6958444
+	pyannoteSHA        = "24615ee884c897d9d2ba09bb4d30da6bb1b15e685065962db5b02e76e4996488"
 )
 
 // Dir is where the models, helper binary and its shared libraries live.
@@ -64,7 +67,7 @@ func HelperPath() string {
 	if p := strings.TrimSpace(os.Getenv("CLAWBENCH_VOICEPRINT_HELPER")); p != "" {
 		return p
 	}
-	if exe, err := os.Executable(); err == nil {
+	if exe, err := osExecutable(); err == nil {
 		p := filepath.Join(filepath.Dir(exe), helperFile)
 		if fileExists(p) {
 			return p
@@ -301,7 +304,14 @@ func extractPyannote(archive, dst string) error {
 		return err
 	}
 	defer func() { _ = f.Close() }()
-	tr := tar.NewReader(bzip2.NewReader(f))
+	return extractPyannoteStream(bzip2.NewReader(f), dst)
+}
+
+// extractPyannoteStream pulls model.onnx out of a decompressed tar stream.
+// Split from extractPyannote so the entry matching can be tested without a
+// bzip2 compressor (the standard library only decodes it).
+func extractPyannoteStream(r io.Reader, dst string) error {
+	tr := tar.NewReader(r)
 	for {
 		h, err := tr.Next()
 		if errors.Is(err, io.EOF) {

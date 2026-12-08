@@ -5,10 +5,24 @@ import (
 	"compress/gzip"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"clawbench/internal/model"
 )
+
+// requireHelperInstallSupported skips tests that drive installHelper.
+//
+// The helper is a native build against the sherpa-onnx/ONNX Runtime Linux
+// libraries, so installHelper refuses every other OS with "no voiceprint
+// helper asset for <os>" — there is no asset to install. Those tests describe
+// the Linux install path; on macOS/Windows there is nothing to exercise.
+func requireHelperInstallSupported(t *testing.T) {
+	t.Helper()
+	if runtime.GOOS != "linux" {
+		t.Skipf("voiceprint helper is Linux-only (runtime.GOOS=%s)", runtime.GOOS)
+	}
+}
 
 func writeArchive(t *testing.T, path string, entries map[string]string) {
 	t.Helper()
@@ -59,7 +73,8 @@ func TestUnpackHelperInstallsBinaryAndLibraries(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if st.Mode().Perm()&0o100 == 0 {
+	if runtime.GOOS != "windows" && st.Mode().Perm()&0o100 == 0 {
+		// Windows has no executable bit; os.Stat reports 0666 there.
 		t.Fatalf("helper is not executable: %v", st.Mode())
 	}
 	if !fileExists(filepath.Join(LibDir(), "libonnxruntime.so")) {
@@ -106,6 +121,7 @@ func TestHelperStateUnpublishedBuild(t *testing.T) {
 }
 
 func TestHelperOverrideInstallsFromLocalArchive(t *testing.T) {
+	requireHelperInstallSupported(t)
 	prevDir := model.DataDir
 	prevHelper := os.Getenv("CLAWBENCH_VOICEPRINT_HELPER")
 	model.DataDir = t.TempDir()

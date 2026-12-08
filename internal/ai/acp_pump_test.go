@@ -21,7 +21,7 @@ func TestEventPump_DeliversEverythingWhenTheChannelIsFull(t *testing.T) {
 	p := newEventPump(out)
 
 	const n = 400
-	for i := 0; i < n; i++ {
+	for i := range n {
 		p.push(StreamEvent{Type: "content", Content: string(rune('a' + i%26))})
 	}
 	p.close()
@@ -96,13 +96,13 @@ func TestEventPump_ConcurrentPushKeepsOrder(t *testing.T) {
 	wg.Add(2)
 	go func() {
 		defer wg.Done()
-		for i := 0; i < perProducer; i++ {
+		for range perProducer {
 			p.push(StreamEvent{Type: "content", Content: "a"})
 		}
 	}()
 	go func() {
 		defer wg.Done()
-		for i := 0; i < perProducer; i++ {
+		for range perProducer {
 			p.push(StreamEvent{Type: "content", Content: "b"})
 		}
 	}()
@@ -110,7 +110,7 @@ func TestEventPump_ConcurrentPushKeepsOrder(t *testing.T) {
 	counts := map[string]int{}
 	done := make(chan struct{})
 	go func() {
-		for i := 0; i < 2*perProducer; i++ {
+		for range 2 * perProducer {
 			ev := <-out
 			counts[ev.Content]++
 		}

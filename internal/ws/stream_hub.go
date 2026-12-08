@@ -26,6 +26,7 @@ const payloadKeyMessageID = "messageId"
 const (
 	payloadKeyMessageIDSnake = "message_id"
 	payloadKeyContent        = "content"
+	payloadKeySessionID      = "sessionId"
 )
 
 // eventTypeUserMessage is the chat_stream event type announcing a user row that
@@ -697,8 +698,8 @@ func queueReorderedPayload(event ai.StreamEvent) any {
 		return nil
 	}
 	return map[string]any{
-		"sessionId": event.QueueReordered.SessionID,
-		"queueIds":  event.QueueReordered.QueueIDs,
+		payloadKeySessionID: event.QueueReordered.SessionID,
+		"queueIds":          event.QueueReordered.QueueIDs,
 	}
 }
 
@@ -771,7 +772,7 @@ func queueDrainPayload(event ai.StreamEvent) any {
 		return nil
 	}
 	return map[string]any{
-		"sessionId":         event.QueueEvent.SessionID,
+		payloadKeySessionID: event.QueueEvent.SessionID,
 		"queueId":           event.QueueEvent.QueueID,
 		payloadKeyMessageID: event.QueueEvent.MessageID,
 	}
@@ -785,7 +786,7 @@ func queueInjectPayload(event ai.StreamEvent) any {
 		return nil
 	}
 	return map[string]any{
-		"sessionId":         event.QueueEvent.SessionID,
+		payloadKeySessionID: event.QueueEvent.SessionID,
 		"queueId":           event.QueueEvent.QueueID,
 		payloadKeyMessageID: event.QueueEvent.MessageID,
 	}
@@ -796,7 +797,7 @@ func queueCancelPayload(event ai.StreamEvent) any {
 		return nil
 	}
 	payload := map[string]any{
-		"sessionId": event.QueueEvent.SessionID,
+		payloadKeySessionID: event.QueueEvent.SessionID,
 	}
 	if len(event.QueueEvent.QueueIDs) > 0 {
 		payload["queueIds"] = event.QueueEvent.QueueIDs

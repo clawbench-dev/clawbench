@@ -109,6 +109,9 @@ func TestRelabelLiveNoteChannel(t *testing.T) {
 		}
 		got = append(got, s)
 	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
 	if len(got) != 2 || got[0] != "张三" || got[1] != "张三 2" {
 		t.Fatalf("labels = %v, want [张三 张三 2]", got)
 	}
@@ -174,6 +177,9 @@ func TestRelabelUsesChannelBaseAt(t *testing.T) {
 			t.Fatal(err)
 		}
 		got = append(got, s)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
 	}
 	if len(got) != 2 || got[0] != "张三" || got[1] != "张三 2" {
 		t.Fatalf("labels = %v, want [张三 张三 2]", got)
@@ -382,7 +388,10 @@ func TestMeetingDiarizeTarget(t *testing.T) {
 		t.Fatalf("EnsureMeetingDir: %v", err)
 	}
 	id, dir, ok, err := MeetingDiarizeTarget("tok-real")
-	if err != nil || !ok || id != pid || dir != paths.Dir {
+	// Compare canonical forms: the projects table stores the canonical path
+	// (macOS /var → /private/var) while EnsureMeetingDir was handed the raw
+	// temp dir, so a plain string compare is platform-dependent.
+	if err != nil || !ok || id != pid || resolveCanon(t, dir) != resolveCanon(t, paths.Dir) {
 		t.Fatalf("real target = %d %q %v %v, want %d %q", id, dir, ok, err, pid, paths.Dir)
 	}
 	if _, _, ok, err := MeetingDiarizeTarget("missing"); err != nil || ok {
@@ -436,6 +445,9 @@ func TestRelabelMergedGroupsShareOneLabel(t *testing.T) {
 			t.Fatal(err)
 		}
 		got = append(got, s)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
 	}
 	if len(got) != 2 || got[0] != "张三" || got[1] != "张三" {
 		t.Fatalf("labels = %v, want both 张三", got)

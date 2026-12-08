@@ -378,7 +378,13 @@ else:
             count = int(m.group(5))
             covered = count > 0
             for ln in range(start_line, end_line + 1):
-                line_coverage[file_path][ln] = covered
+                # A line can be the boundary of two blocks (one block ends on
+                # it, the next starts on it). Overwriting would let an
+                # uncovered successor block mark a line the executed block
+                # already covered, which under-reported every package by
+                # several percent. A line counts as covered when ANY block
+                # that spans it was executed.
+                line_coverage[file_path][ln] = line_coverage[file_path].get(ln, False) or covered
 
     # Use the global exempt_files (defined above Tier 1)
 

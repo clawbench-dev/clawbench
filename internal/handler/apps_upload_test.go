@@ -28,7 +28,7 @@ func testPNG(t *testing.T) []byte {
 }
 
 // multipartUploadRequest 构造一次 multipart 上传请求。
-func multipartUploadRequest(t *testing.T, target, appID string, data []byte, filename string) *http.Request {
+func multipartUploadRequest(t *testing.T, target, appID string, data []byte) *http.Request {
 	t.Helper()
 	var body bytes.Buffer
 	mw := multipart.NewWriter(&body)
@@ -37,7 +37,7 @@ func multipartUploadRequest(t *testing.T, target, appID string, data []byte, fil
 			t.Fatalf("write appId: %v", err)
 		}
 	}
-	fw, err := mw.CreateFormFile("file", filename)
+	fw, err := mw.CreateFormFile("file", "a.png")
 	if err != nil {
 		t.Fatalf("create form file: %v", err)
 	}
@@ -74,7 +74,7 @@ func TestServeAppUpload_StoresByHashAndDedupes(t *testing.T) {
 	proj := t.TempDir()
 
 	w := httptest.NewRecorder()
-	r := multipartUploadTo(t, "/api/apps/_upload", "up", proj, data, "shot.png")
+	r := multipartUploadTo(t, proj, data, "shot.png")
 	testRouter(r).ServeHTTP(w, r)
 	if w.Code != http.StatusOK {
 		t.Fatalf("status %d, want 200 (%s)", w.Code, w.Body.String())
@@ -105,9 +105,15 @@ func TestServeAppUpload_StoresByHashAndDedupes(t *testing.T) {
 	}
 
 	// 同一份内容再传一次：路径相同、deduped=true、目录里仍只有一个文件。
+	//
+	// The token must be bound to the SAME project as the first upload. The
+	// handler resolves the destination from the token's project, so a token
+	// pointing at another directory (multipartUploadRequest hardcodes /tmp)
+	// stores a second copy there and reports deduped=false — which passes only
+	// on machines where a previous run already left that file in /tmp.
 	w = httptest.NewRecorder()
 	{
-		r := multipartUploadRequest(t, "/api/apps/_upload", "up", data, "again.png")
+		r := multipartUploadTo(t, proj, data, "again.png")
 		testRouter(r).ServeHTTP(w, r)
 	}
 	if w.Code != http.StatusOK {
@@ -136,7 +142,7 @@ func TestServeAppUpload_StoresByHashAndDedupes(t *testing.T) {
 func TestServeAppUpload_RejectsNonImage(t *testing.T) {
 	uploadCapApp(t, `["file.upload"]`)
 	w := httptest.NewRecorder()
-	r := multipartUploadTo(t, "/api/apps/_upload", "up", t.TempDir(), []byte("not an image"), "evil.png")
+	r := multipartUploadTo(t, t.TempDir(), []byte("not an image"), "evil.png")
 	ServeAppUpload(w, r)
 	if w.Code != http.StatusBadRequest {
 		t.Fatalf("status %d, want 400 (%s)", w.Code, w.Body.String())
@@ -147,7 +153,7 @@ func TestServeAppUpload_RejectsNonImage(t *testing.T) {
 func TestServeAppUpload_RejectsOversized(t *testing.T) {
 	uploadCapApp(t, `["file.upload"]`)
 	w := httptest.NewRecorder()
-	r := multipartUploadTo(t, "/api/apps/_upload", "up", t.TempDir(), make([]byte, appUploadMaxBytes+1), "big.png")
+	r := multipartUploadTo(t, t.TempDir(), make([]byte, appUploadMaxBytes+1), "big.png")
 	testRouter(r).ServeHTTP(w, r)
 	if w.Code != http.StatusRequestEntityTooLarge {
 		t.Fatalf("status %d, want 413 (%s)", w.Code, w.Body.String())
@@ -158,7 +164,7 @@ func TestServeAppUpload_RejectsOversized(t *testing.T) {
 func TestServeAppUpload_RequiresCapability(t *testing.T) {
 	uploadCapApp(t, `["chat.inject"]`)
 	w := httptest.NewRecorder()
-	ServeAppUpload(w, multipartUploadRequest(t, "/api/apps/_upload", "up", testPNG(t), "a.png"))
+	ServeAppUpload(w, multipartUploadRequest(t, "/api/apps/_upload", "up", testPNG(t)))
 	if w.Code != http.StatusForbidden {
 		t.Fatalf("status %d, want 403 (%s)", w.Code, w.Body.String())
 	}
@@ -172,7 +178,7 @@ func TestServeAppUploadByID_PathRoute(t *testing.T) {
 
 	w := httptest.NewRecorder()
 	ServeAppUploadByID(w, withProjectCookie(
-		multipartUploadRequest(t, "/api/apps/lite/_upload", "", testPNG(t), "a.png"), projectDir))
+		multipartUploadRequest(t, "/api/apps/lite/_upload", "", testPNG(t)), projectDir))
 	if w.Code != http.StatusOK {
 		t.Fatalf("status %d, want 200 (%s)", w.Code, w.Body.String())
 	}
@@ -184,7 +190,7 @@ func TestServeAppChatInject_WithFiles(t *testing.T) {
 
 	w := httptest.NewRecorder()
 	{
-		r := multipartUploadRequest(t, "/api/apps/_upload", "up", testPNG(t), "a.png")
+		r := multipartUploadRequest(t, "/api/apps/_upload", "up", testPNG(t))
 		testRouter(r).ServeHTTP(w, r)
 	}
 	if w.Code != http.StatusOK {
@@ -323,7 +329,7 @@ func TestServeAppUpload_TokenRejectsMismatchedAppID(t *testing.T) {
 	putApp(t, reg, "app1", `{"id":"app1","name":"A","kind":"hosted","command":["./x"],"capabilities":["file.upload"]}`)
 	putApp(t, reg, "app2", `{"id":"app2","name":"B","kind":"hosted","command":["./x"],"capabilities":["file.upload"]}`)
 
-	r := multipartUploadRequest(t, "/api/apps/_upload", "app2", testPNG(t), "a.png")
+	r := multipartUploadRequest(t, "/api/apps/_upload", "app2", testPNG(t))
 	r.Header.Set(appCapabilityHeader, appHost.Tokens.Issue("app1", "/tmp/proj"))
 	w := httptest.NewRecorder()
 	testRouter(r).ServeHTTP(w, r)
@@ -342,7 +348,7 @@ func TestServeAppUpload_TokenWithMatchingAppID(t *testing.T) {
 	putApp(t, reg, "app1", `{"id":"app1","name":"A","kind":"hosted","command":["./x"],"capabilities":["file.upload"]}`)
 	projectDir := t.TempDir()
 
-	r := multipartUploadRequest(t, "/api/apps/_upload", "app1", testPNG(t), "a.png")
+	r := multipartUploadRequest(t, "/api/apps/_upload", "app1", testPNG(t))
 	r.Header.Set(appCapabilityHeader, appHost.Tokens.Issue("app1", projectDir))
 	w := httptest.NewRecorder()
 	appTokenAllowed(ServeAppUpload)(w, r)

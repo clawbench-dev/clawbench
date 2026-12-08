@@ -888,9 +888,9 @@ func CheckUsageMeter(ctx context.Context) string {
 // pending-event log.
 func broadcastUsageMeterStage(eventID, stage, title, body string, st *UsageMeterStatus) {
 	payload := map[string]any{
-		"status": stage,
-		"title":  title,
-		"body":   body,
+		"status":        stage,
+		contentKeyTitle: title,
+		"body":          body,
 		// The numbers travel with the event so a client can render the
 		// capsule without a follow-up request.
 		"metric":   st.Metric,

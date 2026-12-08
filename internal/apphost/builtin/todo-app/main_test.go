@@ -212,7 +212,6 @@ func TestCallPlatformRejectsForgedPlatformHeader(t *testing.T) {
 			t.Fatalf("local interface address %s rejected: %v", ip, err)
 		}
 	}
-
 }
 
 // TestIsLocalHostOnlyAcceptsLiterals pins the rule the guard depends on.

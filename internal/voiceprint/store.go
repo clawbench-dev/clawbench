@@ -6,6 +6,7 @@
 package voiceprint
 
 import (
+	"context"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -122,17 +123,19 @@ func SaveSelf(slot int, vector []float32, durationMS int) error {
 	if len(vector) == 0 {
 		return errors.New("voiceprint: empty vector")
 	}
-	tx, err := store.WriteDBRaw().Begin()
+	tx, err := store.WriteDBRaw().BeginTx(context.Background(), nil)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = tx.Rollback() }()
-	if _, err := tx.Exec(
+	if _, err := tx.ExecContext(
+		context.Background(),
 		`DELETE FROM voiceprint_samples WHERE is_self = 1 AND slot = ?`, slot,
 	); err != nil {
 		return err
 	}
-	if _, err := tx.Exec(
+	if _, err := tx.ExecContext(
+		context.Background(),
 		`INSERT INTO voiceprint_samples (name, is_self, slot, vector, duration_ms)
 		 VALUES ('', 1, ?, ?, ?)`, slot, EncodeVector(vector), durationMS,
 	); err != nil {

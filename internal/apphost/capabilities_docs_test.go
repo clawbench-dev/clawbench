@@ -202,7 +202,10 @@ func readDoc(t *testing.T, path string) string {
 	if err != nil {
 		t.Fatalf("read %s: %v", path, err)
 	}
-	return string(data)
+	// Windows checkouts use CRLF; every parser below assumes LF (paragraphs are
+	// split on "\n\n", rows on "\n"). Normalizing here keeps the assertions
+	// about CONTENT from depending on the checkout's line endings.
+	return strings.ReplaceAll(string(data), "\r\n", "\n")
 }
 
 // tableRowsAfter 返回表头之后的行（已按 | 切开、去掉空白与分隔行）。

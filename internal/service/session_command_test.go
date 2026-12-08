@@ -1656,7 +1656,7 @@ func TestHandleSessionPanic_Recovers(t *testing.T) {
 // of that write.
 //
 // Observed through cfg.OnTurnDone, which the recover branch calls BEFORE it
-// finalises: reading the counter from inside the recover branch is the only
+// finalizes: reading the counter from inside the recover branch is the only
 // exact way to see the order (a poll from outside can only catch it by luck).
 func TestLaunchSessionExecution_PanicHandlerRunsBeforeCountDrops(t *testing.T) {
 	db := setupTestDBForSessionCommand(t)

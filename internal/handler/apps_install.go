@@ -57,8 +57,8 @@ func ServeAppInstall(w http.ResponseWriter, r *http.Request) {
 		_ = tmp.Close()
 		_ = os.Remove(tmpPath)
 	}()
-	if _, err := tmp.ReadFrom(file); err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{strReqError: "could not read the upload: " + err.Error()})
+	if _, copyErr := tmp.ReadFrom(file); copyErr != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{strReqError: "could not read the upload: " + copyErr.Error()})
 		return
 	}
 	_ = tmp.Close()

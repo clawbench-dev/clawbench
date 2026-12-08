@@ -2,6 +2,7 @@ package llm
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -84,8 +85,8 @@ func TestOpenAI_HTTPErrorBodyIsUTF8(t *testing.T) {
 	if err == nil {
 		t.Fatal("a 400 must be an error")
 	}
-	httpErr, ok := err.(*HTTPError)
-	if !ok {
+	var httpErr *HTTPError
+	if !errors.As(err, &httpErr) {
 		t.Fatalf("expected *HTTPError, got %T", err)
 	}
 	if !utf8.ValidString(httpErr.Body) || strings.ContainsRune(httpErr.Body, utf8.RuneError) {

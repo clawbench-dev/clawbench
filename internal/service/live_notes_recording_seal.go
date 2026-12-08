@@ -80,7 +80,6 @@ func SealLiveNoteRecording(path string) error {
 	if err != nil {
 		return fmt.Errorf("live notes: open recording: %w", err)
 	}
-	defer func() { _ = src.Close() }()
 
 	tmp, err := os.CreateTemp(filepath.Dir(path), ".seal-*.tmp")
 	if err != nil {
@@ -92,12 +91,19 @@ func SealLiveNoteRecording(path string) error {
 		_ = os.Remove(tmpName)
 	}
 
-	if err := sealLiveNoteStream(bufio.NewReaderSize(src, 64<<10), tmp); err != nil {
+	sealErr := sealLiveNoteStream(bufio.NewReaderSize(src, 64<<10), tmp)
+	// Closed BEFORE the rename below: Windows refuses to replace a file that is
+	// still open, so leaving this deferred made sealing fail on every Windows
+	// recording with "Access is denied".
+	if closeErr := src.Close(); sealErr == nil {
+		sealErr = closeErr
+	}
+	if sealErr != nil {
 		cleanup()
-		if errors.Is(err, errLiveNoteAlreadySealed) {
+		if errors.Is(sealErr, errLiveNoteAlreadySealed) {
 			return nil
 		}
-		return fmt.Errorf("live notes: seal %s: %w", filepath.Base(path), err)
+		return fmt.Errorf("live notes: seal %s: %w", filepath.Base(path), sealErr)
 	}
 	if err := tmp.Sync(); err != nil {
 		cleanup()

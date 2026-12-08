@@ -1,3 +1,4 @@
+//nolint:goconst // JSON response field names are domain strings, not config constants
 package handler
 
 import (
@@ -123,8 +124,8 @@ func writeEnterpriseError(w http.ResponseWriter, status int, code, message strin
 // writeEnterpriseErrorDetail also returns the human reason. Only settings
 // endpoints use it: the caller is the authenticated admin and the detail (a
 // rejected field, a certificate problem) is what makes the panel actionable.
-func writeEnterpriseErrorDetail(w http.ResponseWriter, status int, code, detail string) {
-	writeJSON(w, status, map[string]any{
+func writeEnterpriseErrorDetail(w http.ResponseWriter, code, detail string) {
+	writeJSON(w, http.StatusBadRequest, map[string]any{
 		"ok":      false,
 		"error":   code,
 		"message": detail,
@@ -360,7 +361,8 @@ func ServeEnterpriseOIDCStart(w http.ResponseWriter, r *http.Request) {
 		Verifier: verifier,
 		Expires:  time.Now().Add(oidcFlowTTL),
 	})
-	http.Redirect(w, r, client.AuthCodeURL(state, nonce, verifier), http.StatusFound)
+	// The target comes from the configured OAuth client, never from the request.
+	http.Redirect(w, r, client.AuthCodeURL(state, nonce, verifier), http.StatusFound) //nolint:gosec // URL is built by the configured OAuth client
 }
 
 // ServeEnterpriseOIDCCallback redeems the code and issues the session.
@@ -602,7 +604,7 @@ func serveEnterpriseConfigPut(w http.ResponseWriter, r *http.Request) {
 
 	next.ApplyEnterpriseDefaults()
 	if err := next.Validate(); err != nil {
-		writeEnterpriseErrorDetail(w, http.StatusBadRequest, "invalid_config", err.Error())
+		writeEnterpriseErrorDetail(w, "invalid_config", err.Error())
 		return
 	}
 	// Turning enterprise login on closes the deployment (model.AuthRequired).
@@ -694,7 +696,7 @@ func ServeEnterpriseTest(w http.ResponseWriter, r *http.Request) {
 	cfg.Enabled = true
 	if err := cfg.Validate(); err != nil {
 		cfg.Enabled = enabled
-		writeEnterpriseErrorDetail(w, http.StatusBadRequest, "invalid_config", err.Error())
+		writeEnterpriseErrorDetail(w, "invalid_config", err.Error())
 		return
 	}
 	cfg.Enabled = enabled
@@ -708,14 +710,14 @@ func ServeEnterpriseTest(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			// The admin is the only caller and the detail is what makes the
 			// failure actionable (wrong DN, untrusted certificate, …).
-			writeEnterpriseErrorDetail(w, http.StatusBadRequest, "test_failed", err.Error())
+			writeEnterpriseErrorDetail(w, "test_failed", err.Error())
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true, "attributes": attrs})
 	case model.EnterpriseKindOIDC:
 		_, err := service.NewOIDCClient(ctx, cfg.OIDC, enterpriseRedirectURL(r, cfg.OIDC))
 		if err != nil {
-			writeEnterpriseErrorDetail(w, http.StatusBadRequest, "test_failed", err.Error())
+			writeEnterpriseErrorDetail(w, "test_failed", err.Error())
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]any{"ok": true})

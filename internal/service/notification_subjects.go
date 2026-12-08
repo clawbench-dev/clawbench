@@ -84,7 +84,7 @@ const tableScheduledTasks = "scheduled_tasks"
 var notificationSubjects = []notificationSubject{
 	{
 		kind:   NotificationKindSession,
-		table:  "chat_sessions",
+		table:  tableChatSessions,
 		key:    "id",
 		repair: repairGroupMemberTargets,
 	},

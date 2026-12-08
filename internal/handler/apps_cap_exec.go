@@ -88,7 +88,7 @@ func execFileRead(c *appCall) error {
 		default:
 			writeLocalizedErrorf(c.Response, c.Request, http.StatusInternalServerError, "ReadFailed", map[string]any{"Error": err.Error()})
 		}
-		return nil //nolint:nilerr // the failure is already written as the response
+		return nil
 	}
 	// 截断是必要的：读是"给页面看一眼"，不是"下载"。
 	const maxRead = 256 << 10

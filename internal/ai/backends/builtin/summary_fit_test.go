@@ -106,7 +106,7 @@ func TestIsPromptTooLong(t *testing.T) {
 }
 
 // TestSummarizeWithFittingInput_ShrinksWhenTheEndpointSaysTooLong pins the
-// behaviour behind the field failure: the summary request itself is over the
+// behavior behind the field failure: the summary request itself is over the
 // window, and the first attempt is retried with less conversation instead of
 // failing the whole compaction.
 func TestSummarizeWithFittingInput_ShrinksWhenTheEndpointSaysTooLong(t *testing.T) {

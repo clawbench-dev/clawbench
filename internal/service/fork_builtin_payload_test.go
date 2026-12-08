@@ -31,10 +31,10 @@ func TestForkSession_ReplayedToolPayloadsStayInFull(t *testing.T) {
 	// One assistant turn with many tool rounds and a large body each: this is
 	// the shape (2400 calls, ~8.7 MB of output) that overflowing a forked
 	// session looked like.
-	var blocks []string
 	const rounds = 40
+	blocks := make([]string, 0, rounds)
 	outputs := make(map[string]string, rounds)
-	for i := 0; i < rounds; i++ {
+	for i := range rounds {
 		id := fmt.Sprintf("toolu_%02d", i)
 		blocks = append(blocks, fmt.Sprintf(`{"type":"tool_use","id":%q,"name":"Bash","done":true}`, id))
 		outputs[id] = strings.Repeat("x", 20000)
@@ -42,7 +42,7 @@ func TestForkSession_ReplayedToolPayloadsStayInFull(t *testing.T) {
 	asstID, err := service.AddChatMessage("/project", "claude", sessID, "assistant",
 		`{"blocks":[`+strings.Join(blocks, ",")+`]}`, nil, false, "")
 	require.NoError(t, err)
-	for i := 0; i < rounds; i++ {
+	for i := range rounds {
 		id := fmt.Sprintf("toolu_%02d", i)
 		require.NoError(t, service.UpsertToolCall(asstID, sessID, id, "Bash", []byte(`{"command":"cat big"}`), outputs[id], "success", "cat big", true, 0))
 	}

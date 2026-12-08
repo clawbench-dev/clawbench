@@ -757,7 +757,7 @@ func InitDB(runFromServer ...bool) error { //nolint:gocognit,gocyclo // multi-ta
 			execution_id INTEGER NOT NULL DEFAULT 0,
 			-- Manual send order within the session. 0 means "never explicitly
 			-- ordered" (the upgrade migration backfills it to id, preserving the
-			-- historical oldest-first behaviour). Enqueue writes MAX+1; a drag
+			-- historical oldest-first behavior). Enqueue writes MAX+1; a drag
 			-- rewrites 1..N. ORDER BY sort_order, id is what makes a reordered
 			-- queue drain in the order the user sees.
 			sort_order   INTEGER NOT NULL DEFAULT 0,
@@ -2724,11 +2724,11 @@ var retiredColumns = []retiredColumn{
 	// chat_sessions: transport was never populated (0 of 2375 rows) and the
 	// path is derived from the agent's acp_command; title_renamed was replaced
 	// by title_source.
-	{"chat_sessions", "transport"},
-	{"chat_sessions", "title_renamed"},
+	{tableChatSessions, "transport"},
+	{tableChatSessions, "title_renamed"},
 	// chat_metadata: transport was written but never queried. The same value is
 	// still persisted in the message content JSON and displayed from there.
-	{"chat_metadata", "transport"},
+	{tableChatMetadata, "transport"},
 	// live_notes: the recorder writes dir_name; dir_path only ever appeared on
 	// old test rows and went stale as soon as a project was renamed.
 	{"live_notes", "dir_path"},
@@ -2743,7 +2743,7 @@ func dropRetiredColumns() error {
 	// dropping it: rows the user had manually renamed. The backfill above has
 	// already given every row a source, so this only upgrades the rows that were
 	// really custom. Probed because fresh databases never create the column.
-	if tableHasColumn("chat_sessions", "title_renamed") {
+	if tableHasColumn(tableChatSessions, "title_renamed") {
 		if _, err := store.WriteExec(
 			`UPDATE chat_sessions SET title_source = 'custom'
 			  WHERE title_renamed = 1 AND title_source <> 'custom'`,

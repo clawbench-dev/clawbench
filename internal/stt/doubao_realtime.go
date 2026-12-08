@@ -54,6 +54,9 @@ const (
 	doubaoMaxHotwords = 500
 )
 
+// keyType is the JSON key naming an event or a nested payload kind.
+const keyType = "type"
+
 // Event types, verbatim from the protocol.
 const (
 	doubaoEvtSessionCreated = "session.created"
@@ -209,7 +212,7 @@ func (p *DoubaoProvider) OpenStream(ctx context.Context, opts StreamOptions) (St
 // The recognition switches (ITN / punctuation / smoothing / Chinese variant)
 // are carried over from the flash endpoint. The 2.0 guide documents only
 // model + delay, and unknown fields are ignored by the server, so these are
-// harmless if the model does not honour them.
+// harmless if the model does not honor them.
 func sessionCreateEvent(p *DoubaoProvider, rate int, opts StreamOptions) map[string]any {
 	endWindow := p.EndWindowSize
 	if endWindow <= 0 {
@@ -229,16 +232,16 @@ func sessionCreateEvent(p *DoubaoProvider, rate int, opts StreamOptions) map[str
 		transcription["keywords"] = words
 	}
 	ev := map[string]any{
-		"type":     "session.create",
+		keyType:    "session.create",
 		"event_id": uuid.NewString(),
 		"session": map[string]any{
-			"type": "transcription",
+			keyType: "transcription",
 			"audio": map[string]any{
 				"input": map[string]any{
-					"format":        map[string]any{"type": "pcm", "rate": rate},
+					"format":        map[string]any{keyType: "pcm", "rate": rate},
 					"transcription": transcription,
 					"turn_detection": map[string]any{
-						"type":                "server_vad",
+						keyType:               "server_vad",
 						"silence_duration_ms": endWindow,
 					},
 				},
@@ -254,8 +257,8 @@ func sessionCreateEvent(p *DoubaoProvider, rate int, opts StreamOptions) map[str
 				"context": []map[string]any{{
 					"role": "user",
 					"content": []map[string]any{{
-						"type": "input_text",
-						"text": ctxText,
+						keyType: "input_text",
+						"text":  ctxText,
 					}},
 				}},
 			},
@@ -303,7 +306,7 @@ func (s *doubaoRealtimeSession) Write(pcm []byte) error {
 		return errors.New("stt: stream already finished")
 	}
 	return s.send(map[string]any{
-		"type":     "input_audio_buffer.append",
+		keyType:    "input_audio_buffer.append",
 		"event_id": uuid.NewString(),
 		"audio":    base64.StdEncoding.EncodeToString(pcm),
 	})
@@ -322,7 +325,7 @@ func (s *doubaoRealtimeSession) Finish() error {
 	s.finished = true
 	s.mu.Unlock()
 	return s.send(map[string]any{
-		"type":     "session.close",
+		keyType:    "session.close",
 		"event_id": uuid.NewString(),
 	})
 }

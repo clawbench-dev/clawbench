@@ -146,12 +146,16 @@ vi.mock('@/utils/fileManager', () => ({
   isThumbableExt: () => false,
 }))
 
-vi.mock('@/utils/fileAttachmentUtils', () => ({
+// Partial mock: the footer renders AttachmentTags, which keeps gaining
+// predicates as new entry kinds appear (URL, quote, item). Listing them by hand
+// breaks on every addition, so the real module is spread in and only the
+// behaviour the drawer needs is overridden.
+vi.mock('@/utils/fileAttachmentUtils', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/utils/fileAttachmentUtils')>()),
   isImageFile: () => false,
-  // The footer renders AttachmentTags (which splits URL/quote chips from file
-  // chips), so the drawer's mock has to answer for those predicates too.
   isUrlEntry: () => false,
   isQuoteEntry: () => false,
+  isItemEntry: () => false,
   isSafeExternalUrl: () => false,
 }))
 

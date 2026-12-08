@@ -73,7 +73,7 @@ func CheckContinueSession(execID int64) (bool, string, error) {
 // In production, DB has MaxOpenConns=1 so all writes are serialized through a single
 // connection — this provides the same atomicity guarantee as BEGIN IMMEDIATE without
 // the risk of connection-pool deadlocks in test environments.
-func ContinueFromExecution(execID int64, projectPath string) (sessionID string, alreadyExists bool, err error) { //nolint:gocognit,gocyclo // multi-step session continuation with dedup
+func ContinueFromExecution(execID int64, projectPath string) (sessionID string, alreadyExists bool, err error) { //nolint:gocyclo // multi-step session continuation with dedup
 	// 1. Get execution info
 	var sourceSessionID string
 	var taskID int64

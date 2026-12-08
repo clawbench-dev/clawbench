@@ -444,7 +444,9 @@ describe('design px vs measured CSS px', () => {
     const consumers = [
       // designToCss(...)
       { file: 'src/components/stats/UsageStatsPanel.vue', pattern: /clientWidth < designToCss\(/ },
-      { file: 'src/components/file/CodeLinkPreview.vue', pattern: /const minCardWidth = \(\) => designToCss\(/ },
+      // The floating-card sizing lives in the shared composable now (the code
+      // link preview and the commit detail card both use it).
+      { file: 'src/composables/useAnchoredCard.ts', pattern: /const minCardWidth = \(\) => designToCss\(/ },
       // Reactive sites keep a local multiply (documented at each site) — they
       // still must be a scale multiplication, not a bare comparison.
       { file: 'src/composables/useDockOverflow.ts', pattern: /designPx \* scale/ },
@@ -456,10 +458,10 @@ describe('design px vs measured CSS px', () => {
   })
 
   it('the card-size floors are converted, not compared raw', () => {
-    // Both places that clamp a user-sized card (the drag and the re-clamp on a
-    // scale/viewport change) have to use the converted floor. Checking only one
-    // would let the other silently undo it.
-    const code = stripComments(readWebFile('src/components/file/CodeLinkPreview.vue'))
+    // Every place that clamps a user-sized card (the drag, the re-clamp on a
+    // scale/viewport change, and the viewport clamp) has to use the converted
+    // floor. Checking only one would let another silently undo it.
+    const code = stripComments(readWebFile('src/composables/useAnchoredCard.ts'))
     expect(code).not.toMatch(/Math\.max\(MIN_CARD_WIDTH,/)
     expect(code).not.toMatch(/Math\.max\(MIN_CARD_HEIGHT,/)
     expect(code.match(/minCardWidth\(\)/g) ?? []).toHaveLength(3)

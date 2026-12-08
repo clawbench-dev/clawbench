@@ -9,19 +9,31 @@ import (
 	"clawbench/internal/store"
 )
 
-func withCardDecisionDB(t *testing.T) {
+// withTempDataDir runs the test against a fresh data directory and its own DB.
+//
+// The pools are closed BEFORE the directory is removed: on Windows an open
+// SQLite handle keeps ClawBench.db locked and t.TempDir's RemoveAll then fails
+// the test with "The process cannot access the file". The original directory is
+// re-opened afterwards so the shared pools do not stay pointed at a temp DB.
+func withOwnedTempDataDir(t *testing.T) {
 	t.Helper()
 	orig := model.DataDir
 	model.DataDir = t.TempDir()
 	t.Cleanup(func() {
+		store.Close()
 		model.DataDir = orig
-		// Re-open the shared pools against the original directory: leaving them
-		// pointed at this test's temp DB would poison every later test.
-		_ = InitDB()
+		if orig != "" {
+			_ = InitDB()
+		}
 	})
 	if err := InitDB(); err != nil {
 		t.Fatalf("InitDB: %v", err)
 	}
+}
+
+func withCardDecisionDB(t *testing.T) {
+	t.Helper()
+	withOwnedTempDataDir(t)
 }
 
 func TestCardDecisionRecordAndNotice(t *testing.T) {

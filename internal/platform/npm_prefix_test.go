@@ -136,3 +136,31 @@ func TestPrependManagedNpmPath(t *testing.T) {
 		t.Fatal("a second call must be a no-op, or PATH grows a duplicate on every install")
 	}
 }
+
+// A command that is not a global npm install keeps its exact form: npx, a
+// project-local install, another package manager, and an install that already
+// carries an explicit prefix (rewriting that would move files the caller chose).
+func TestWithManagedNpmPrefixLeavesEverythingElseAlone(t *testing.T) {
+	t.Setenv("CLAWBENCH_HOME", t.TempDir())
+	for _, command := range []string{
+		"npx -y @anthropic-ai/claude-code",
+		"npm install left-pad",
+		"npm uninstall -g pkg",
+		"npm install -g pkg --prefix /opt/npm",
+		"pnpm add -g pkg",
+		"npm",
+	} {
+		if got := WithManagedNpmPrefix(command); got != command {
+			t.Errorf("WithManagedNpmPrefix(%q) = %q, want it unchanged", command, got)
+		}
+	}
+}
+
+func TestQuoteShellArgEscapesASingleQuote(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("posix quoting")
+	}
+	if got, want := quoteShellArg("it's here"), `'it'\''s here'`; got != want {
+		t.Fatalf("quoteShellArg = %q, want %q", got, want)
+	}
+}

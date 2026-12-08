@@ -101,7 +101,7 @@ func TestBuiltinToolCalls_TaskReportKeepsItsOwnCap(t *testing.T) {
 }
 
 // TestBuiltinHistoryReplay_UnlimitedKeepsFullToolOutput pins the pi-aligned
-// behaviour: with a known window the caller passes no budget, and a tool result
+// behavior: with a known window the caller passes no budget, and a tool result
 // must be replayed in full. Capping it here was what made a file the agent had
 // read survive as its first 2000 characters for the rest of the session.
 func TestBuiltinHistoryReplay_UnlimitedKeepsFullToolOutput(t *testing.T) {

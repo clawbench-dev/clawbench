@@ -6,6 +6,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 )
 
@@ -47,7 +48,7 @@ func SeedBuiltinApps(root string) error {
 		if _, err := os.Stat(dest); err == nil {
 			continue
 		}
-		if err := copyEmbeddedTree(filepath.Join("builtin", e.Name()), dest); err != nil {
+		if err := copyEmbeddedTree(path.Join("builtin", e.Name()), dest); err != nil {
 			return fmt.Errorf("seed app %s: %w", e.Name(), err)
 		}
 	}
@@ -58,20 +59,26 @@ func SeedBuiltinApps(root string) error {
 	return nil
 }
 
+// copyEmbeddedTree copies one embedded directory tree to dest.
+//
+// fs.WalkDir yields slash-separated paths (embed.FS is slash-only, whatever the
+// host OS); joining them with filepath would produce `builtin\todo-app` on
+// Windows, which the embedded FS cannot open. So the walk side stays on
+// path/FromSlash and only the on-disk target uses filepath.
 func copyEmbeddedTree(src, dest string) error {
-	return fs.WalkDir(builtinFS, src, func(path string, d fs.DirEntry, err error) error {
+	return fs.WalkDir(builtinFS, src, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
-		rel, err := filepath.Rel(src, path)
+		rel, err := filepath.Rel(filepath.FromSlash(src), filepath.FromSlash(p))
 		if err != nil {
 			return err
 		}
-		target := filepath.Join(dest, rel)
+		target := filepath.Join(dest, filepath.FromSlash(rel))
 		if d.IsDir() {
 			return os.MkdirAll(target, 0o755)
 		}
-		in, err := builtinFS.Open(path)
+		in, err := builtinFS.Open(p)
 		if err != nil {
 			return err
 		}

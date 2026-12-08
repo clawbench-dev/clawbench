@@ -1224,21 +1224,6 @@ func buildChatRequest(prompt, sessionID, projectPath, backendName, agentID, mode
 	return service.BuildChatRequest(prompt, sessionID, projectPath, backendName, agentID, modelOverride, thinkingEffortOverride, modeOverride, fileDir, hasAttachments, opts...)
 }
 
-// buildForkContext delegates to the service layer's single implementation.
-//
-// The header/footer and capitalized roles are handler-specific presentation; the
-// rendering and budget enforcement live in service so both the web chat path and
-// the task engine path share one implementation.
-func buildForkContext(sessionID string) string {
-	return service.BuildForkContextWithOptions(sessionID, service.ForkContextOptions{
-		Header:            "[Below is the conversation history from before this session. Continue based on this context.]\n\n",
-		Footer:            "[End of conversation history. Now answer the user's new question.]\n\n",
-		CapitalizeRoles:   true,
-		PlainTextFallback: true,
-		BudgetChars:       model.ChatForkContextBudget,
-	})
-}
-
 // buildChatRequestFromQueue constructs an ai.ChatRequest from a queued message.
 // It returns an error only when a ClawBench built-in command's endpoint
 // reference cannot be rendered from the embedded spec.
