@@ -1466,6 +1466,12 @@ func InitDB(runFromServer ...bool) error { //nolint:gocognit,gocyclo // multi-ta
 	if _, err := store.WriteExec(dbschema.MailDDL); err != nil {
 		return fmt.Errorf("failed to create mail tables: %w", err)
 	}
+	// mail_translations.body_html: translations were plain text only before the
+	// reader kept the mail's markup. The CREATE above is a no-op on an existing
+	// database, which is why the column addition lives here.
+	if err := ensureMailTranslationBodyHTML(); err != nil {
+		return err
+	}
 	// Dedupe ledger for email-triggered tasks: one row per (task, message) so a
 	// message that matches can never fire the same task twice, no matter how
 	// many times its folder is re-synced.
@@ -3884,6 +3890,25 @@ func rebuildSessionOrderIndexIfNeeded() error {
 	}
 	if _, err := store.WriteExec(sessionOrderIndexSQL); err != nil {
 		return fmt.Errorf("failed to create new idx_sessions_order: %w", err)
+	}
+	return nil
+}
+
+// ensureMailTranslationBodyHTML adds the column to databases created before the
+// reader kept the mail's markup. Idempotent: the pragma check makes a second
+// startup a no-op.
+func ensureMailTranslationBodyHTML() error {
+	var exists int
+	_ = store.ReadDB().QueryRow(
+		"SELECT COUNT(*) FROM pragma_table_info('mail_translations') WHERE name='body_html'",
+	).Scan(&exists)
+	if exists != 0 {
+		return nil
+	}
+	if _, err := store.WriteExec(
+		"ALTER TABLE mail_translations ADD COLUMN body_html TEXT NOT NULL DEFAULT ''",
+	); err != nil {
+		return fmt.Errorf("failed to add mail_translations.body_html column: %w", err)
 	}
 	return nil
 }

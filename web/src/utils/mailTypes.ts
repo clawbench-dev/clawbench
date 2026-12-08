@@ -123,6 +123,9 @@ export interface MailTranslation {
   messageId: number
   targetLang: string
   body: string
+  /** Translated markup with the original images/links/layout kept. Empty when
+   *  the mail had no HTML part, or when alignment failed and text was used. */
+  bodyHtml: string
   model: string
   createdAt: number
 }

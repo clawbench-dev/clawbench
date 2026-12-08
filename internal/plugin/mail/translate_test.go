@@ -62,3 +62,31 @@ func TestServeMailMessageTranslate_MethodAndValidation(t *testing.T) {
 	assertStatus(t, w, http.StatusBadRequest)
 	assert.Contains(t, w.Body.String(), "MailTranslateNoModel")
 }
+
+// A translated body keeps the mail's images: the stored markup still points at
+// cid: URLs, so the response must rewrite them the same way the detail view
+// does.
+func TestServeMailMessageTranslate_RewritesInlineImages(t *testing.T) {
+	teardown := setupMailHandlerEnv(t)
+	defer teardown()
+	acc := seedMailAccount(t)
+	_, msg := seedMailMessage(t, acc.ID)
+
+	require.NoError(t, mailstore.SaveMailAttachments(msg.ID, []mailstore.MailAttachment{{
+		MessageID: msg.ID, PartID: "p1", Filename: "logo.png", ContentType: "image/png", ContentID: "logo",
+	}}))
+	atts, err := mailstore.ListMailAttachments(msg.ID)
+	require.NoError(t, err)
+	require.Len(t, atts, 1)
+
+	require.NoError(t, mailstore.SaveMailTranslation(mailstore.MailTranslation{
+		MessageID: msg.ID, TargetLang: "en", Body: "Hi",
+		BodyHTML: `<p><img src="cid:logo"></p>`, Model: "m", CreatedAt: 2,
+	}))
+
+	w := callHandler(ServeMailMessageSubRoutes,
+		newRequest(t, http.MethodGet, "/api/mail/messages/1/translate", nil))
+	assertStatus(t, w, http.StatusOK)
+	assert.Contains(t, w.Body.String(), "/api/mail/messages/1/attachments/")
+	assert.NotContains(t, w.Body.String(), "cid:logo")
+}

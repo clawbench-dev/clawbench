@@ -80,6 +80,10 @@ Rules:
 6. If the body is already in the target language, return it unchanged.
 7. Leave garbled or unrecognizable content as it is.`
 
+// fragmentRule is the approved "one fragment per answer" protocol, used only
+// when the mail is translated in place (see html.go).
+const fragmentRule = `8. The user provides the text of one email as a JSON array of fragments. Translate each fragment separately and return a JSON string array of the same length: the order and number of items must match the input exactly; never merge, split, add, remove or reorder fragments. The array holds only the translations — no code fences, no commentary.`
+
 // SupportedLangs lists the accepted target languages, in the order the reader
 // shows them.
 func SupportedLangs() []string {
@@ -123,7 +127,7 @@ func Translate(ctx context.Context, messageID int64, targetLang string, refresh 
 		}
 	}
 
-	body, err := sourceText(messageID)
+	body, htmlBody, err := sourceText(messageID)
 	if err != nil {
 		return mailstore.MailTranslation{}, err
 	}
@@ -134,11 +138,6 @@ func Translate(ctx context.Context, messageID int64, targetLang string, refresh 
 	}
 	modelID := model.ConfigInstance.AISummary.SummaryModel()
 
-	chunks := splitBody(body)
-	if len(chunks) > maxChunks {
-		return mailstore.MailTranslation{}, ErrTooLong
-	}
-
 	msg, err := mailstore.GetMailMessage(messageID)
 	if err != nil {
 		return mailstore.MailTranslation{}, err
@@ -147,17 +146,39 @@ func Translate(ctx context.Context, messageID int64, targetLang string, refresh 
 	callCtx, cancel := context.WithTimeout(ctx, translateTimeout)
 	defer cancel()
 
-	bodyOut, err := translateChunks(callCtx, summarizer, modelID, msg.Subject, chunks, langName)
-	if err != nil {
-		return mailstore.MailTranslation{}, err
-	}
-
 	result := mailstore.MailTranslation{
 		MessageID:  messageID,
 		TargetLang: lang,
-		Body:       bodyOut,
 		Model:      modelID,
 		CreatedAt:  time.Now().Unix(),
+	}
+
+	// An HTML mail is translated in place so the reader keeps its layout,
+	// images and links. If the model's answer cannot be mapped back onto the
+	// fragments, fall through to the plain-text translation of the same mail.
+	if htmlBody != "" {
+		markup, plain, mErr := translateMarkup(callCtx, summarizer, modelID, msg.Subject, htmlBody, langName)
+		if mErr == nil {
+			result.Body = plain
+			result.BodyHTML = markup
+		} else if !errors.Is(mErr, ErrHTMLMismatch) {
+			return mailstore.MailTranslation{}, mErr
+		} else {
+			slog.Info("mail translation: markup alignment failed, using plain text",
+				"message_id", messageID, "lang", lang, "err", mErr)
+		}
+	}
+
+	if result.BodyHTML == "" {
+		chunks := splitBody(body)
+		if len(chunks) > maxChunks {
+			return mailstore.MailTranslation{}, ErrTooLong
+		}
+		bodyOut, err := translateChunks(callCtx, summarizer, modelID, msg.Subject, chunks, langName)
+		if err != nil {
+			return mailstore.MailTranslation{}, err
+		}
+		result.Body = bodyOut
 	}
 	// A cache write failure must not lose the translation the user is waiting
 	// for; the next request simply translates again.
@@ -241,25 +262,26 @@ func splitBody(body string) []string {
 	return chunks
 }
 
-// sourceText returns the message body as plain text.
+// sourceText returns the message body as plain text plus the raw HTML part.
 //
 // The stored text part is used verbatim: the prompt is told to preserve
 // paragraph breaks, so the preview helper (which collapses blank lines) is
-// only a fallback for HTML-only mail such as newsletters.
-func sourceText(messageID int64) (string, error) {
+// only a fallback for HTML-only mail such as newsletters. The HTML part is
+// returned as-is; the caller decides whether it can be translated in place.
+func sourceText(messageID int64) (string, string, error) {
 	text, htmlBody, fetched, err := mailstore.GetMailMessageBody(messageID)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	if !fetched {
-		return "", ErrNoBody
+		return "", "", ErrNoBody
 	}
 	body := strings.TrimSpace(strings.ReplaceAll(text, "\r\n", "\n"))
 	if body == "" {
 		body = strings.TrimSpace(mail.Snippet("", htmlBody, 0))
 	}
 	if body == "" {
-		return "", ErrNoBody
+		return "", "", ErrNoBody
 	}
-	return body, nil
+	return body, htmlBody, nil
 }

@@ -12115,7 +12115,9 @@ paths:
       description: |
         用「摘要模型」把正文翻译成 `targetLang`。结果按（邮件, 目标语言）缓存，
         同一语言再次请求直接返回缓存；`refresh=true` 强制重新翻译。
-        译文是纯文本，`body` 按原文段落保留换行。
+        HTML 邮件按原有排版翻译：只替换文字，图片、链接、表格留在原位，结果在
+        `bodyHtml`；片段对不齐时整封退回纯文本，此时 `bodyHtml` 为空、`body`
+        是纯文本译文（按原文段落保留换行）。
       operationId: mailMessageTranslate
       parameters:
         - name: id
@@ -12134,7 +12136,7 @@ paths:
                 refresh: {type: boolean, description: 跳过缓存重新翻译}
       responses:
         "200":
-          description: 译文（messageId / targetLang / body / model / createdAt）
+          description: 译文（messageId / targetLang / body / bodyHtml / model / createdAt）
         "400":
           description: 语言不支持、没有配置摘要模型、正文为空或邮件过长
         "502":

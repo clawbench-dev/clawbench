@@ -16,8 +16,12 @@ type MailTranslation struct {
 	MessageID  int64  `json:"messageId"`
 	TargetLang string `json:"targetLang"`
 	Body       string `json:"body"`
-	Model      string `json:"model"`
-	CreatedAt  int64  `json:"createdAt"`
+	// BodyHTML is the translated mail with its original markup (images, tables,
+	// links) kept in place. Empty when the mail had no HTML part, or when the
+	// HTML translation could not be aligned and the plain-text one was used.
+	BodyHTML  string `json:"bodyHtml"`
+	Model     string `json:"model"`
+	CreatedAt int64  `json:"createdAt"`
 }
 
 // GetMailTranslation returns the cached translation, if one exists.
@@ -28,9 +32,9 @@ func GetMailTranslation(messageID int64, targetLang string) (MailTranslation, bo
 	t := MailTranslation{MessageID: messageID, TargetLang: targetLang}
 	err := store.ReadDB().QueryRowContext(
 		context.Background(),
-		`SELECT body, model, created_at FROM mail_translations WHERE message_id = ? AND target_lang = ?`,
+		`SELECT body, body_html, model, created_at FROM mail_translations WHERE message_id = ? AND target_lang = ?`,
 		messageID, targetLang,
-	).Scan(&t.Body, &t.Model, &t.CreatedAt)
+	).Scan(&t.Body, &t.BodyHTML, &t.Model, &t.CreatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return MailTranslation{}, false, nil
 	}
@@ -49,10 +53,10 @@ func LatestMailTranslation(messageID int64) (MailTranslation, bool, error) {
 	t := MailTranslation{MessageID: messageID}
 	err := store.ReadDB().QueryRowContext(
 		context.Background(),
-		`SELECT target_lang, body, model, created_at FROM mail_translations
+		`SELECT target_lang, body, body_html, model, created_at FROM mail_translations
 		 WHERE message_id = ? ORDER BY created_at DESC, target_lang LIMIT 1`,
 		messageID,
-	).Scan(&t.TargetLang, &t.Body, &t.Model, &t.CreatedAt)
+	).Scan(&t.TargetLang, &t.Body, &t.BodyHTML, &t.Model, &t.CreatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return MailTranslation{}, false, nil
 	}
@@ -67,13 +71,14 @@ func LatestMailTranslation(messageID int64) (MailTranslation, bool, error) {
 // instead of accumulating history.
 func SaveMailTranslation(t MailTranslation) error {
 	_, err := store.WriteExec(
-		`INSERT INTO mail_translations (message_id, target_lang, body, model, created_at)
-		 VALUES (?, ?, ?, ?, ?)
+		`INSERT INTO mail_translations (message_id, target_lang, body, body_html, model, created_at)
+		 VALUES (?, ?, ?, ?, ?, ?)
 		 ON CONFLICT(message_id, target_lang) DO UPDATE SET
 		   body = excluded.body,
+		   body_html = excluded.body_html,
 		   model = excluded.model,
 		   created_at = excluded.created_at`,
-		t.MessageID, t.TargetLang, t.Body, t.Model, t.CreatedAt,
+		t.MessageID, t.TargetLang, t.Body, t.BodyHTML, t.Model, t.CreatedAt,
 	)
 	return err
 }

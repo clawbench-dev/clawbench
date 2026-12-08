@@ -364,6 +364,7 @@ CREATE TABLE IF NOT EXISTS mail_translations (
 	message_id  INTEGER NOT NULL,
 	target_lang TEXT NOT NULL,
 	body        TEXT NOT NULL DEFAULT '',
+	body_html   TEXT NOT NULL DEFAULT '',
 	model       TEXT NOT NULL DEFAULT '',
 	created_at  INTEGER NOT NULL DEFAULT 0,
 	PRIMARY KEY (message_id, target_lang)

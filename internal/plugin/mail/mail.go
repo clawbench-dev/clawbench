@@ -488,6 +488,7 @@ func serveMailMessageTranslate(w http.ResponseWriter, r *http.Request, id int64)
 		}
 		var payload any
 		if found {
+			rewriteTranslationCids(&translation, id)
 			payload = translation
 		}
 		httpx.WriteJSON(w, http.StatusOK, map[string]any{"translation": payload})
@@ -504,10 +505,25 @@ func serveMailMessageTranslate(w http.ResponseWriter, r *http.Request, id int64)
 			writeMailError(w, r, err)
 			return
 		}
+		rewriteTranslationCids(&translation, id)
 		httpx.WriteJSON(w, http.StatusOK, map[string]any{"translation": translation})
 	default:
 		httpx.WriteLocalizedErrorf(w, r, http.StatusMethodNotAllowed, "MethodNotAllowed")
 	}
+}
+
+// rewriteTranslationCids points inline images in a translated body at the
+// attachment endpoint, exactly as the detail response does: the stored markup
+// still carries the original cid: URLs.
+func rewriteTranslationCids(tr *mailstore.MailTranslation, id int64) {
+	if tr.BodyHTML == "" || !strings.Contains(strings.ToLower(tr.BodyHTML), "cid:") {
+		return
+	}
+	atts, err := mailstore.ListMailAttachments(id)
+	if err != nil {
+		return
+	}
+	tr.BodyHTML = rewriteCidURLs(tr.BodyHTML, id, atts)
 }
 
 func serveMailAttachment(w http.ResponseWriter, r *http.Request, messageID, attID int64) {

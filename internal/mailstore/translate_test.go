@@ -17,12 +17,13 @@ func TestMailTranslationRoundTrip(t *testing.T) {
 	assert.False(t, found, "an untranslated message is not an error")
 
 	require.NoError(t, SaveMailTranslation(MailTranslation{
-		MessageID: 1, TargetLang: "zh", Body: "你好", Model: "m1", CreatedAt: 100,
+		MessageID: 1, TargetLang: "zh", Body: "你好", BodyHTML: "<p>你好</p>", Model: "m1", CreatedAt: 100,
 	}))
 	got, found, err := GetMailTranslation(1, "zh")
 	require.NoError(t, err)
 	require.True(t, found)
 	assert.Equal(t, "你好", got.Body)
+	assert.Equal(t, "<p>你好</p>", got.BodyHTML)
 	assert.Equal(t, "m1", got.Model)
 	assert.Equal(t, int64(100), got.CreatedAt)
 

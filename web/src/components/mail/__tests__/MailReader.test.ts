@@ -365,6 +365,29 @@ describe('MailReader', () => {
     expect(wrapper.find('.mail-reader__text').text()).toContain('正文第一行')
   })
 
+  it('renders a translation that kept the mail markup', async () => {
+    const cached = {
+      messageId: 5,
+      targetLang: 'zh',
+      body: '你好 世界',
+      bodyHtml: '<p>你好 <b>世界</b></p>',
+      model: 'm',
+      createdAt: 1,
+    }
+    apiGet.mockImplementation(async (url: string) =>
+      url.endsWith('/translate') ? { translation: cached } : { message: detail })
+
+    const wrapper = mountReader()
+    await flushPromises()
+
+    // Markup translation renders in the same framed view as the original, so
+    // images, links and layout survive.
+    const frame = wrapper.find('iframe.mail-reader__frame')
+    expect(frame.exists()).toBe(true)
+    expect(frame.attributes('srcdoc')).toContain('你好')
+    expect(wrapper.find('pre.mail-reader__text').exists()).toBe(false)
+  })
+
   it('drops a translation when another mail is opened', async () => {
     apiGet.mockResolvedValue({ message: detail })
     apiPost.mockResolvedValue({

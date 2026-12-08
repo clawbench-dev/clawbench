@@ -122,7 +122,7 @@
             @click="translate(translation.targetLang, true)">{{ t('mail.reader.retranslate') }}</button>
         </div>
         <div v-bind="quoteRegionAttrs" class="mail-reader__body-region">
-          <pre v-if="showTranslated && translation" class="mail-reader__text">{{ translation.body }}</pre>
+          <pre v-if="showTranslated && translation && !translation.bodyHtml" class="mail-reader__text">{{ translation.body }}</pre>
           <iframe
             v-else-if="docSource"
             ref="bodyFrameRef"
@@ -469,12 +469,23 @@ async function attachToChat(a: MailAttachment): Promise<void> {
 const sentAtLabel = computed(() =>
   detail.value ? mailFullTimestamp(detail.value.sentAt) : '',
 )
+/**
+ * The HTML the pane is showing right now: the translated markup when the
+ * translated view is active and the translation kept it, otherwise the
+ * original. A plain-text translation has no markup, so the original HTML must
+ * not leak through behind it.
+ */
+const activeHtml = computed(() => {
+  if (showTranslated.value && translation.value?.bodyHtml) return translation.value.bodyHtml
+  if (showTranslated.value && translation.value) return ''
+  return detail.value?.bodyHtml ?? ''
+})
 const showImagesBar = computed(
-  () => !showTranslated.value && !!detail.value?.bodyHtml && hasRemoteImages(detail.value.bodyHtml) && !imagesAllowed.value,
+  () => !!activeHtml.value && hasRemoteImages(activeHtml.value) && !imagesAllowed.value,
 )
 const docSource = computed(() => {
-  if (!detail.value?.bodyHtml) return ''
-  return buildMailDocument(detail.value.bodyHtml, { allowRemoteImages: imagesAllowed.value })
+  if (!activeHtml.value) return ''
+  return buildMailDocument(activeHtml.value, { allowRemoteImages: imagesAllowed.value })
 })
 
 let generation = 0
