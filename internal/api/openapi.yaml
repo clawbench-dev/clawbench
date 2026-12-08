@@ -7417,8 +7417,8 @@ paths:
         显式 `#技能名` 引用始终有效。
 
         项目级来源（`project`）按请求项目的 Cookie 限定：只列出**当前项目**的
-        `<projectPath>/.agents/skills`，其他项目的技能不会出现。项目技能默认**不**自动注入
-        （`project_auto_inject` 为 false），清单仍照常列出。
+        `<projectPath>/.agents/skills`，其他项目的技能不会出现。项目技能也按各智能体的
+        白名单注入，清单照常列出。
 
         `skipped` 列出「有 SKILL.md 但加载失败」的目录，用来回答「装了为什么看不到」。
 
@@ -7431,12 +7431,6 @@ paths:
               schema:
                 type: object
                 properties:
-                  project_auto_inject:
-                    type: boolean
-                    description: |
-                      是否把当前项目的 `.agents/skills` 自动注入系统提示。默认 false：项目技能
-                      来自工作目录（可能是刚 clone 的陌生仓库），描述会原文进入每轮提示。清单与
-                      `#技能名` 引用不受该开关影响。全局来源的自动注入由各智能体的白名单控制。
                   dirs:
                     type: array
                     items:
@@ -8435,7 +8429,7 @@ paths:
 
         `skill_allow` 是技能白名单（字符串数组，写入时规范化）。只有名单里的技能会被
         自动注入系统提示，空数组＝不注入。智能体自己目录里的技能不注入、也不用写进名单；
-        `#技能名` 引用不受影响。项目级技能由 `skills.project_auto_inject` 控制。
+        `#技能名` 引用不受影响。项目级技能同样按这份白名单注入。
 
         `name` 全局唯一（决策 #50）：改名撞上其它 agent 返回 `409` +
         `AgentNameTaken`；改成群聊用户称谓返回 `409` + `AgentNameReserved`。
@@ -8824,12 +8818,12 @@ paths:
         `builtin` 是该智能体自己目录里的技能（如 `.claude/skills`），**只读、不注入**：
         智能体本来就有，ClawBench 再写一遍只会重复占用上下文。
 
-        `others` 是其他全局来源（用户目录、Git 仓库、共享 `.agents/skills`、其他智能体
-        目录）。`selected` 表示该名字已在智能体的 `skill_allow` 白名单里；`locked` 表示
-        它位于该智能体自己会加载的目录（共享目录），勾选不会生效。
+        `others` 是其他来源（用户目录、Git 仓库、共享 `.agents/skills`、其他智能体目录，
+        以及**当前项目**的工作树 / 项目仓库 / 项目目录——项目按请求 Cookie 限定）。
+        `selected` 表示该名字已在智能体的 `skill_allow` 白名单里；`locked` 表示它位于该
+        智能体自己会加载的目录（共享目录），勾选不会生效。
 
-        同名技能只返回优先级最高的那一个。项目级技能不在本接口内，仍由
-        `skills.project_auto_inject` 控制。
+        同名技能只返回优先级最高的那一个。
       operationId: agentSkillsList
       parameters:
         - $ref: "#/components/parameters/Id"

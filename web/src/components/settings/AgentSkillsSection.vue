@@ -159,6 +159,8 @@ function sourceLabel(s: AgentSkillRow): string {
       return t('settings.items.skillsSourceOwn')
     case 'user':
       return t('settings.items.skillsSourceUser')
+    case 'project':
+      return t('settings.items.skillsSourceProject')
     case 'git':
       return t('settings.items.skillsSourceGit', { name: s.source_label })
     case 'other':

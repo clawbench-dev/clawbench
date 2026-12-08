@@ -70,12 +70,6 @@ export interface SkillDirRow {
 //   - one request per refresh instead of one per card,
 //   - a sync triggered in the settings card updates the list card too (a
 //     per-component fetch would leave the list stale until the page reopened).
-/**
- * Whether the session project's `.agents/skills` are injected automatically.
- * Off by default: those skills come from the working tree, which may be a
- * repository the user never read.
- */
-const projectAutoInject = ref(false)
 const dirs = ref<string[]>([])
 /**
  * Skill directories scoped to the CURRENT project. Kept apart from `dirs` for
@@ -184,7 +178,6 @@ export async function loadSkills(): Promise<void> {
     const res = await fetch('/api/skills')
     if (!res.ok) return
     const data = await res.json()
-    projectAutoInject.value = data?.project_auto_inject === true
     dirs.value = Array.isArray(data?.dirs) ? data.dirs : []
     projectDirs.value = Array.isArray(data?.project_dirs) ? data.project_dirs : []
     repos.value = Array.isArray(data?.repos) ? data.repos : []
@@ -435,7 +428,6 @@ export function skillMenuRows(): SkillRow[] {
 /** Shared, read-only view of the skills state for both cards. */
 export function useSkillsState() {
   return {
-    projectAutoInject,
     dirs,
     projectDirs,
     repos,

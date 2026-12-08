@@ -55,14 +55,7 @@ func setupRegistry(t *testing.T) (ownDir, otherDir string, reg *Registry) {
 	setTestHome(t, t.TempDir())
 	// Injection is configured per agent now; a zero-value SkillsConfig is fine.
 	model.ConfigInstance = model.Config{
-		Skills: model.SkillsConfig{
-			// Project injection is off by default (a working tree may be an
-			// unread repository). The project-scoped tests below opt in
-			// explicitly; the default itself is pinned by
-			// TestInjectedForProject_DefaultOff.
-			ProjectAutoInject: true,
-			Dirs:              []string{filepath.Join(root, "user")},
-		},
+		Skills: model.SkillsConfig{Dirs: []string{filepath.Join(root, "user")}},
 	}
 
 	ownDir = filepath.Join(root, "own")
@@ -514,7 +507,7 @@ func TestInjectedFor_SharedDirDeclaredByAgent(t *testing.T) {
 	require.Len(t, got, 1)
 	assert.Equal(t, "shared-skill", got[0].Name)
 
-	cat := reg.CatalogFor("me")
+	cat := reg.CatalogFor("me", "")
 	assert.False(t, cat.AutoLoads)
 	var inOthers bool
 	for _, s := range cat.Others {
@@ -529,7 +522,7 @@ func TestInjectedFor_SharedDirDeclaredByAgent(t *testing.T) {
 	setSpecsSharedAutoLoad(ownDir, otherDir, shared)
 	reg.ScanAll()
 	assert.Empty(t, reg.InjectedFor("me"))
-	assert.True(t, reg.CatalogFor("me").AutoLoads)
+	assert.True(t, reg.CatalogFor("me", "").AutoLoads)
 }
 
 // setSpecsShared installs specs where both agents also read the shared dir.
@@ -621,6 +614,7 @@ func TestInjectedForProject_ScansProjectDir(t *testing.T) {
 	projB := t.TempDir()
 	writeSkill(t, projectSkillsDir(projA), "only-a", "---\nname: only-a\ndescription: from a\n---\n")
 	writeSkill(t, projectSkillsDir(projB), "only-b", "---\nname: only-b\ndescription: from b\n---\n")
+	allowSkills(t, "only-a")
 
 	gotA := reg.InjectedForProject("me", projA)
 	namesA := map[string]SourceKind{}
@@ -638,24 +632,18 @@ func TestInjectedForProject_ScansProjectDir(t *testing.T) {
 	}
 }
 
-// TestInjectedForProject_DefaultOff pins the default: project skills are NOT
-// injected unless the user opts in.
-//
-// A project skill comes from the working tree, which may be a freshly cloned
-// repository; its description is copied verbatim into the system prompt on
-// every turn. The listing and "#name" resolution must keep working — only the
-// automatic table is off.
-func TestInjectedForProject_DefaultOff(t *testing.T) {
+// TestInjectedForProject_RequiresWhitelist pins the rule for project skills:
+// they are candidates like any other source, and are injected only when the
+// agent's whitelist contains the name. The listing and "#name" resolution keep
+// working regardless.
+func TestInjectedForProject_RequiresWhitelist(t *testing.T) {
 	_, _, reg := setupRegistry(t)
-	model.ConfigInstance.Skills.ProjectAutoInject = false
 	reg.ScanAll()
 
 	project := t.TempDir()
 	writeSkill(t, projectSkillsDir(project), "proj-skill", "---\nname: proj-skill\ndescription: p\n---\n")
 
-	for _, s := range reg.InjectedForProject("me", project) {
-		assert.NotEqual(t, "proj-skill", s.Name, "project skills must not be injected by default")
-	}
+	assert.Empty(t, reg.InjectedForProject("me", project), "an unticked project skill is not injected")
 
 	listed := false
 	for _, s := range reg.AllForProject(project) {
@@ -667,6 +655,11 @@ func TestInjectedForProject_DefaultOff(t *testing.T) {
 
 	_, ok := reg.ResolveForProject("proj-skill", project)
 	assert.True(t, ok, "an explicit #name reference must still resolve")
+
+	allowSkills(t, "proj-skill")
+	got := reg.InjectedForProject("me", project)
+	require.Len(t, got, 1)
+	assert.Equal(t, "proj-skill", got[0].Name)
 }
 
 // TestInjectedForProject_LosesToUserDirButBeatsNative pins the priority
@@ -710,12 +703,9 @@ func TestInjectedForProject_LosesToUserDirButBeatsNative(t *testing.T) {
 	require.Contains(t, byName, "other-skill")
 	assert.Equal(t, "project", byName["other-skill"].Description, "project must beat another agent's native dir")
 
-	// A project skill is not one of the agent's own directories, so it is
-	// injected normally even when a built-in copy of the same name exists
-	// (unlike the global path, where the built-in copy wins the dedup and is
-	// then dropped).
-	require.Contains(t, byName, "own-skill")
-	assert.Equal(t, SourceProject, byName["own-skill"].Source.Kind)
+	// The built-in copy wins the dedup and is then dropped (built-in skills are
+	// never injected), so the project copy must not sneak back in.
+	assert.NotContains(t, byName, "own-skill")
 }
 
 // TestInjectedForProject_AlwaysInjectedForAutoLoadBackend pins the deliberate
@@ -732,6 +722,7 @@ func TestInjectedForProject_AlwaysInjectedForAutoLoadBackend(t *testing.T) {
 
 	project := t.TempDir()
 	writeSkill(t, projectSkillsDir(project), "proj-skill", "---\nname: proj-skill\ndescription: p\n---\n")
+	allowSkills(t, "proj-skill")
 
 	reg.ScanAll()
 	got := reg.InjectedForProject("me", project)
@@ -754,6 +745,7 @@ func TestInjectedForProject_RefreshesWhenDirChanges(t *testing.T) {
 
 	project := t.TempDir()
 	writeSkill(t, projectSkillsDir(project), "cached", "---\nname: cached\ndescription: c\n---\n")
+	allowSkills(t, "cached", "later")
 
 	first := reg.InjectedForProject("me", project)
 	require.Len(t, first, 1)
@@ -1104,17 +1096,15 @@ func TestAllForProject_ProjectRepoIsScoped(t *testing.T) {
 	assert.NotContains(t, names(reg.AllForProject("")), "alpha")
 }
 
-// TestInjectedForProject_ProjectRepoIgnoresAutoInject pins the gating: a repo
-// the user configured for a project is an explicit act, so it is injected even
-// when working-tree project skills are switched off.
-func TestInjectedForProject_ProjectRepoIgnoresAutoInject(t *testing.T) {
+// TestInjectedForProject_ProjectRepoRequiresWhitelist pins the rule for
+// project-scoped repos: they are candidates like every other source, so the
+// agent still has to tick the name. The repo itself is not a global switch.
+func TestInjectedForProject_ProjectRepoRequiresWhitelist(t *testing.T) {
 	_, _, reg := setupRegistry(t)
-	model.ConfigInstance.Skills.ProjectAutoInject = false
 
 	proj := t.TempDir()
 	stubProjectIDs(t, map[string]int64{proj: 11})
 
-	// A working-tree skill (gated) and a project-repo skill (not gated).
 	writeSkill(t, filepath.Join(proj, ".agents", "skills"), "from-tree",
 		"---\nname: from-tree\ndescription: Tree\n---\nBody")
 	repo := model.SkillRepo{URL: "https://example.invalid/skills.git", Slug: "proj-repo", ProjectID: 11}
@@ -1122,14 +1112,16 @@ func TestInjectedForProject_ProjectRepoIgnoresAutoInject(t *testing.T) {
 	writeSkill(t, RepoDirFor(repo), "from-repo", "---\nname: from-repo\ndescription: Repo\n---\nBody")
 	reg.ScanAll()
 
+	assert.Empty(t, reg.InjectedForProject("me", proj), "nothing is injected until ticked")
+
+	allowSkills(t, "from-repo")
 	injected := reg.InjectedForProject("me", proj)
 	names := make([]string, 0, len(injected))
 	for _, s := range injected {
 		names = append(names, s.Name)
 	}
-	assert.Contains(t, names, "from-repo", "an explicitly configured repo is injected")
-	assert.NotContains(t, names, "from-tree",
-		"working-tree skills stay opt-in while project_auto_inject is off")
+	assert.Contains(t, names, "from-repo", "a ticked project-repo skill is injected")
+	assert.NotContains(t, names, "from-tree", "an unticked working-tree skill is not")
 }
 
 // TestAllForProject_ProjectDirIsScoped pins the directory twin of the repo
@@ -1170,13 +1162,11 @@ func TestAllForProject_ProjectDirIsScoped(t *testing.T) {
 	assert.False(t, ok)
 }
 
-// TestInjectedForProject_ProjectDirIgnoresAutoInject pins the gating: a
-// directory the user configured for a project is an explicit act (like a
-// project repo), so it is injected even when working-tree project skills are
-// switched off.
-func TestInjectedForProject_ProjectDirIgnoresAutoInject(t *testing.T) {
+// TestInjectedForProject_ProjectDirRequiresWhitelist is the directory twin:
+// a project-scoped directory is still just a source, and the agent's whitelist
+// decides what is injected.
+func TestInjectedForProject_ProjectDirRequiresWhitelist(t *testing.T) {
 	_, _, reg := setupRegistry(t)
-	model.ConfigInstance.Skills.ProjectAutoInject = false
 
 	proj := t.TempDir()
 	stubProjectIDs(t, map[string]int64{proj: 11})
@@ -1188,12 +1178,14 @@ func TestInjectedForProject_ProjectDirIgnoresAutoInject(t *testing.T) {
 		"---\nname: from-tree\ndescription: Tree\n---\nBody")
 	reg.ScanAll()
 
+	assert.Empty(t, reg.InjectedForProject("me", proj), "nothing is injected until ticked")
+
+	allowSkills(t, "from-dir")
 	injected := reg.InjectedForProject("me", proj)
 	names := make([]string, 0, len(injected))
 	for _, s := range injected {
 		names = append(names, s.Name)
 	}
-	assert.Contains(t, names, "from-dir", "an explicitly configured directory is injected")
-	assert.NotContains(t, names, "from-tree",
-		"working-tree skills stay opt-in while project_auto_inject is off")
+	assert.Contains(t, names, "from-dir", "a ticked project-directory skill is injected")
+	assert.NotContains(t, names, "from-tree", "an unticked working-tree skill is not")
 }

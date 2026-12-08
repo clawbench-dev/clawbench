@@ -268,12 +268,10 @@ func (r *Registry) Invalidate() {
 
 // projectScan is one project's cached scan result.
 //
-// The two halves are kept apart because they are gated differently: dirSkills
-// come from the project's working tree and are only injected automatically
-// when skills.project_auto_inject is on, while repoSkills and userSkills come
-// from a directory/repository the user configured for this project
-// explicitly — the same deliberate act as adding a global one, so they are
-// injected like one.
+// The halves stay apart because they carry different source labels (working
+// tree vs. an explicitly configured directory/repository), not because they are
+// injected differently: all of them are candidates, and the per-agent whitelist
+// decides whether any of them is injected.
 type projectScan struct {
 	dirSkills  []Skill
 	repoSkills []Skill
@@ -435,9 +433,8 @@ func stampsEqual(a, b map[string]dirStamp) bool {
 //   - when several entries share a name, the highest-priority one wins
 //   - the agent's OWN native skills are never injected (the agent already has
 //     them); they still shadow same-named entries from lower-priority sources
-//   - only names in the agent's skill whitelist (Agent.SkillAllow) are injected
-//     from GLOBAL sources; project-scoped entries are governed by
-//     skills.project_auto_inject instead
+//   - only names in the agent's skill whitelist (Agent.SkillAllow) are injected;
+//     this applies to EVERY source, project-scoped entries included
 //
 // Returns nil when nothing applies.
 func (r *Registry) InjectedFor(agentID string) []Skill {
@@ -450,17 +447,17 @@ func (r *Registry) InjectedFor(agentID string) []Skill {
 // and the repositories scoped to that project contribute at SourceGit
 // priority.
 //
-// Working-tree project entries are injected only when
-// skills.project_auto_inject is on. The working directory may be a repository
-// the user never read, and a skill's description is copied verbatim into the
-// system prompt on every turn, so this is opt-in. The listing and "#name"
-// resolution are unaffected. Project-scoped REPOS are not gated: adding one is
-// an explicit configuration, exactly like adding a global repo.
+// Project entries — the working tree, project repos and project user dirs — are
+// injected only when the agent's whitelist contains their name, exactly like
+// global skills. There is no separate project switch: the working directory may
+// be a repository the user never read, and a skill's description is copied
+// verbatim into the system prompt on every turn, so the per-agent tick is the
+// one deliberate opt-in. The listing and "#name" resolution are unaffected.
 //
-// When enabled, a project skill is injected even for a backend that loads the
-// directory itself: unlike the shared ~/.agents/skills (whose ownership is
-// declared per backend via NativeSkillsDirs), the project directory is not a
-// declared native dir, so dedupe never treats it as own.
+// A project skill is injected even for a backend that loads the directory
+// itself: unlike the shared ~/.agents/skills (whose ownership is declared per
+// backend via NativeSkillsDirs), the project directory is not a declared native
+// dir, so dedupe never treats it as own.
 //
 // The per-agent whitelist does NOT apply to project-scoped entries: the project
 // directory and the project's repos/dirs are explicit configuration, and the
@@ -483,8 +480,6 @@ func (r *Registry) InjectedForProject(agentID, projectPath string) []Skill {
 		autoLoads = spec.AutoLoadsNativeSkills
 	}
 
-	projectInject := model.ConfigInstance.Skills.ProjectAutoInject
-
 	// Scan the project directories before reading the injection cache: the scan
 	// is stamp-validated (steady state: a stat + readdir per root) and is what
 	// drops this project's cached tables when a skill appears or disappears
@@ -500,32 +495,26 @@ func (r *Registry) InjectedForProject(agentID, projectPath string) []Skill {
 	}
 	r.mu.RUnlock()
 
-	// Global candidates first. The agent's own dot-directory is never injected
-	// (it already has those skills). The cross-tool shared directory is not
-	// "built in", so it is injected unless the backend loads it itself — that
-	// is what AutoLoadsNativeSkills decides (see dedupe).
-	global := dedupe(r.candidatesFor(ownDirs), ownDirs, autoLoads)
-	// The per-agent whitelist governs GLOBAL sources only. Project-scoped
-	// entries (project working tree, project repos, project user dirs) are
-	// explicit configuration and stay governed by ProjectAutoInject, exactly as
-	// before.
-	global = filterByAllow(global, agent.SkillAllowSet())
-
-	candidates := global
-	// A repo or directory the user configured FOR THIS PROJECT is an explicit
-	// act, so it is injected like a global one — the ProjectAutoInject switch
-	// exists for working-tree skills the user never read, not for these.
+	// Every source is a candidate: global directories, the project's working
+	// tree, and the project-scoped repos/dirs. The agent's own dot-directory is
+	// never injected (it already has those skills); the cross-tool shared
+	// directory is injected unless the backend loads it itself — that is what
+	// AutoLoadsNativeSkills decides (see dedupe).
+	//
+	// The per-agent whitelist then applies to EVERYTHING, project sources
+	// included. There is no global "inject project skills" switch: a project
+	// skill is injected only when the agent has ticked its name, which keeps the
+	// whole automatic table under one per-agent decision. The listing and
+	// "#name" resolution are unaffected (see AllForProject and
+	// ResolveForProject).
+	candidates := r.candidatesFor(ownDirs)
 	candidates = append(candidates, project.userSkills...)
 	candidates = append(candidates, project.repoSkills...)
-	// Project-scoped working-tree skills are opt-in for AUTOMATIC injection:
-	// their description is copied verbatim into the system prompt on every
-	// turn, and the working directory may be a repository the user never read.
-	// The listing and "#name" resolution are unaffected (see AllForProject and
-	// ResolveForProject).
-	if projectInject {
-		candidates = append(candidates, project.dirSkills...)
-	}
-	injected := dedupe(candidates, ownDirs, autoLoads)
+	candidates = append(candidates, project.dirSkills...)
+	// Dedupe ONCE, after every source is in the list: deduping the global set
+	// first would drop an own-native winner and let a same-named project copy
+	// sneak back in.
+	injected := filterByAllow(dedupe(candidates, ownDirs, autoLoads), agent.SkillAllowSet())
 
 	r.mu.Lock()
 	r.injectedProject[cacheKey] = injected
@@ -715,13 +704,13 @@ type Catalog struct {
 	AutoLoads bool
 }
 
-// CatalogFor returns the deduplicated GLOBAL skill set visible to agentID,
-// split into built-in and other sources.
+// CatalogFor returns the deduplicated skill set visible to agentID, split into
+// built-in and other sources.
 //
-// Project-scoped skills are deliberately absent: the agent settings page
-// configures the agent itself, and project entries stay governed by
-// skills.project_auto_inject rather than the per-agent whitelist.
-func (r *Registry) CatalogFor(agentID string) Catalog {
+// projectPath adds the current project's sources (working tree, project repos
+// and project user dirs), so the settings page can show and tick them. An empty
+// path is the global-only view; the agent page passes the project cookie.
+func (r *Registry) CatalogFor(agentID, projectPath string) Catalog {
 	agent := model.GetAgent(agentID)
 	if agent == nil {
 		return Catalog{}
@@ -732,9 +721,15 @@ func (r *Registry) CatalogFor(agentID string) Catalog {
 	if spec != nil {
 		ownDirs = ResolveNativeSkillsDirs(spec.NativeSkillsDirs)
 	}
+	project := r.scanProject(projectPath)
+
+	candidates := r.candidatesFor(ownDirs)
+	candidates = append(candidates, project.userSkills...)
+	candidates = append(candidates, project.repoSkills...)
+	candidates = append(candidates, project.dirSkills...)
 
 	out := Catalog{AutoLoads: spec != nil && spec.AutoLoadsNativeSkills}
-	for _, s := range dedupeWinners(r.candidatesFor(ownDirs)) {
+	for _, s := range dedupeWinners(candidates) {
 		if s.Source.Kind == SourceOwnNative && !s.Source.Shared {
 			out.Builtin = append(out.Builtin, s)
 			continue

@@ -478,11 +478,9 @@ export const categoryItems: Record<string, CategoryEntry[]> = {
     // Cross-agent skill discovery, split into one card per concern. Each entry
     // below carries no rendered row — it opens a section (and therefore a card)
     // whose body is the `cardBody` component named next to it.
-    //   skillsCard       → master switch (SkillsSetting)
     //   skillsDirs       → local directories (SkillsDirsSetting)
     //   skillsRepos      → git repositories + sync (SkillsReposSetting)
     //   skillsDiscovered → the read-only result listing (SkillsDiscoveredSetting)
-    { type: 'item', spec: { labelKey: 'settings.items.skillsCard', descriptionKey: 'settings.items.skillsCardDesc', key: 'skillsCard', type: 'info', source: 'server', sectionHeader: 'settings.items.skillsSection', cardBody: { load: () => import('./SkillsSetting.vue'), descriptionKey: 'settings.items.skillsCardDesc' } } },
     { type: 'item', spec: { labelKey: 'settings.items.skillsDirs', key: 'skillsDirs', type: 'info', source: 'server', sectionHeader: 'settings.items.skillsDirs', cardBody: { load: () => import('./SkillsDirsSetting.vue') } } },
     { type: 'item', spec: { labelKey: 'settings.items.skillsRepos', key: 'skillsRepos', type: 'info', source: 'server', sectionHeader: 'settings.items.skillsRepos', cardBody: { load: () => import('./SkillsReposSetting.vue') } } },
     { type: 'item', spec: { labelKey: 'settings.items.skillsDiscoveredSection', key: 'skillsDiscovered', type: 'info', source: 'server', sectionHeader: 'settings.items.skillsDiscoveredSection', cardBody: { load: () => import('./SkillsDiscoveredSetting.vue') } } },

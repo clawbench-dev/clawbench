@@ -5176,8 +5176,6 @@ export default {
       mcpAgentTransportUnsupported: '该智能体不支持 {transport} 型，这一项不会生效',
       mcpAgentSlowStart: '首次对话可能拿不到工具（该智能体异步挂载 MCP），再发一次即可',
 
-      skillsCard: '跨智能体技能',
-      skillsCardDesc: '技能（skill）是含 SKILL.md 的目录，用来给 AI 补充专门的流程和知识。这里汇总所有来源的技能，让装在某个智能体下的技能也能被其他智能体用上。同名技能只保留优先级最高的一个，不会重复注入。',
       skillsAgentSection: '技能',
       skillsAgentBuiltin: '内置技能（{count}）',
       skillsAgentBuiltinHint: '该智能体自带，不注入，不可关闭',
@@ -5191,8 +5189,6 @@ export default {
       skillsAgentEmpty: '还没有可勾选的技能。到「设置 → 技能」里添加目录或仓库。',
       skillsAgentNoneMatch: '没有匹配「{query}」的技能。',
       skillsAgentError: '保存失败：{message}',
-      skillsProjectAutoInject: '项目技能自动注入',
-      skillsProjectAutoInjectDesc: '项目目录下的 .agents/skills 跟着仓库走，可能来自你还没读过的代码。默认不自动注入——技能描述会原文进入系统提示。关着的时候列表照常显示，也能用 #技能名 引用。',
       skillsShadowed: '被覆盖',
       skillsShadowedDesc: '存在同名技能且优先级更高，注入时用的是那一个（{path}）。这一条只是列出来。',
       skillsSkipped: '未加载的技能（{count}）',

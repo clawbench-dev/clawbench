@@ -516,7 +516,6 @@ const CARD_BODY_STUBS = {
   TlsCertPanel: true,
   MCPSetting: true,
   ProviderSetting: true,
-  SkillsSetting: true,
   SkillsDirsSetting: true,
   SkillsReposSetting: true,
   SkillsDiscoveredSetting: true,

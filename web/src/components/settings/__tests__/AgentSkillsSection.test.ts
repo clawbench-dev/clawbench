@@ -35,6 +35,7 @@ const i18n = createI18n({
           skillsAgentError: 'Save failed: {message}',
           skillsSourceOwn: 'This agent',
           skillsSourceUser: 'User directory',
+          skillsSourceProject: 'Project',
           skillsSourceGit: 'Repo {name}',
           skillsSourceOther: 'Agent {agent}',
           skillsSourceShared: 'Generic',
@@ -137,6 +138,17 @@ describe('AgentSkillsSection', () => {
     await flushPromises()
 
     expect(patchAgentField).toHaveBeenCalledWith('me', 'skill_allow', [])
+  })
+
+  it('labels a project skill as project', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => catalog([], [
+      row({ name: 'proj-one', source_kind: 'project', source_label: 'project' }),
+    ])))
+    const wrapper = mountCard()
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('Project')
+    expect(wrapper.find('input[type="checkbox"]').exists()).toBe(true)
   })
 
   it('disables a locked row (the agent loads it itself)', async () => {

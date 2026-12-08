@@ -288,10 +288,9 @@ var hotReloadFields = map[string]bool{
 	// applies to the next attempt without a restart.
 	"drawio.download_url": true,
 	// Skills — hot: the registry is invalidated and rescanned on PATCH
-	"skills.project_auto_inject": true,
-	"skills.dirs":                true,
-	"skills.refresh_hours":       true,
-	"skills.repos":               true,
+	"skills.dirs":          true,
+	"skills.refresh_hours": true,
+	"skills.repos":         true,
 	// MCP — hot: ACPConn compares a policy hash before each turn and
 	// reconnects with the new list. Reporting it as cold would tell the user to
 	// restart for a feature whose whole point is not needing one.
@@ -948,16 +947,12 @@ type configFonts struct {
 // credential tokens. The UI shows whether a token is set by other means.
 type configSkills struct {
 	Dirs []string `json:"dirs"` // Resolved user skill directories
-	// ProjectAutoInject mirrors skills.project_auto_inject: whether the
-	// session project's <projectPath>/.agents/skills are injected automatically.
-	//
-	// Global skill injection is configured per agent (Agent.SkillAllow); there is
-	// no global on/off switch.
-	ProjectAutoInject bool              `json:"project_auto_inject"`
-	RefreshHours      int               `json:"refresh_hours"` // 0 = startup only
-	Repos             []configSkillRepo `json:"repos"`
-	LastError         string            `json:"last_error"`
-	LastSyncAt        int64             `json:"last_sync_at"`
+	// Automatic injection is configured per agent (Agent.SkillAllow); there is
+	// no global on/off switch, including for project skills.
+	RefreshHours int               `json:"refresh_hours"` // 0 = startup only
+	Repos        []configSkillRepo `json:"repos"`
+	LastError    string            `json:"last_error"`
+	LastSyncAt   int64             `json:"last_sync_at"`
 }
 
 // configSkillRepo is one remote git skill source as sent to the client.
@@ -976,12 +971,11 @@ type configSkillRepo struct {
 // projects' configuration in the settings page.
 func buildConfigSkills(cfg model.Config) configSkills {
 	return configSkills{
-		Dirs:              cfg.ResolveSkillsDirs(),
-		ProjectAutoInject: cfg.Skills.ProjectAutoInject,
-		RefreshHours:      cfg.Skills.RefreshHours,
-		Repos:             buildConfigSkillRepos(cfg.GlobalSkillRepos()),
-		LastError:         cfg.Skills.LastError,
-		LastSyncAt:        cfg.Skills.LastSyncAt,
+		Dirs:         cfg.ResolveSkillsDirs(),
+		RefreshHours: cfg.Skills.RefreshHours,
+		Repos:        buildConfigSkillRepos(cfg.GlobalSkillRepos()),
+		LastError:    cfg.Skills.LastError,
+		LastSyncAt:   cfg.Skills.LastSyncAt,
 	}
 }
 
@@ -1403,14 +1397,13 @@ var PatchableConfigPaths = map[string]bool{
 	// Master switches for scheduled tasks and public share links. Both are
 	// destructive when set to false (cancel runs / revoke links) — see the
 	// PATCH description in the OpenAPI spec.
-	"git_history.page_size":      true,
-	"file_search.display_limit":  true,
-	"tls.cert_dir":               true,
-	"fonts.dir":                  true,
-	"skills.project_auto_inject": true,
-	"skills.dirs":                true,
-	"skills.refresh_hours":       true,
-	"skills.repos":               true,
+	"git_history.page_size":     true,
+	"file_search.display_limit": true,
+	"tls.cert_dir":              true,
+	"fonts.dir":                 true,
+	"skills.dirs":               true,
+	"skills.refresh_hours":      true,
+	"skills.repos":              true,
 	// MCP server list — hot: connections compare a policy hash each turn, so a
 	// change takes effect on the next turn without a restart.
 	"mcp.servers": true,
@@ -3240,10 +3233,6 @@ func applyConfigPatch(patch map[string]any) { //nolint:gocognit,gocyclo // exhau
 
 	if skillsMap, ok := patch["skills"].(map[string]any); ok {
 		skillsChanged := false
-		if v, ok := skillsMap["project_auto_inject"].(bool); ok {
-			cfg.Skills.ProjectAutoInject = v
-			skillsChanged = true
-		}
 		if v, ok := skillsMap["dirs"].([]any); ok {
 			cfg.Skills.Dirs = parseSkillDirs(v)
 			skillsChanged = true

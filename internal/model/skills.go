@@ -57,17 +57,6 @@ func SkillSlug(url string) string {
 // internal/skill). Which directory a skill came from only affects dedup
 // priority, not visibility.
 type SkillsConfig struct {
-	// ProjectAutoInject controls whether the session project's
-	// <projectPath>/.agents/skills entries are injected into the system prompt
-	// automatically.
-	//
-	// Default false. A project skill comes from the working directory, which may
-	// be a freshly cloned repository the user has never read, and its
-	// frontmatter description is copied verbatim into the system prompt on every
-	// turn — a permanent channel into the model's instructions. The listing
-	// (GET /api/skills) still shows these skills, and an explicit "#name"
-	// reference still resolves them; only the automatic table is off.
-	ProjectAutoInject bool `yaml:"project_auto_inject"`
 	// Dirs are the user's own skill directories, scanned in order. Each is an
 	// absolute path; a skill found in more than one is deduplicated by name
 	// (all of them share SourceUserDir priority, so the first in this list

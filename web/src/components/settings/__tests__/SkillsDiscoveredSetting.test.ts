@@ -69,7 +69,6 @@ function skillsResponse(skills: unknown[], extra: Record<string, unknown> = {}) 
     ok: true,
     json: async () => ({
       enabled: true,
-      project_auto_inject: false,
       disabled: [],
       dirs: [],
       refresh_hours: 6,

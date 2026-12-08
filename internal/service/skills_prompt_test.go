@@ -93,8 +93,12 @@ func TestAppendSkillsSection(t *testing.T) {
 // for that project and nowhere else.
 func TestAppendSkillsSection_IncludesProjectSkills(t *testing.T) {
 	agentID := setupSkillInjection(t)
-	// Project injection is opt-in (see TestAppendSkillsSection_ProjectSkillsOffByDefault).
-	model.ConfigInstance.Skills.ProjectAutoInject = true
+	// Project skills are candidates like any other source; the agent still has
+	// to tick the name (see TestAppendSkillsSection_ProjectSkillsRequireWhitelist).
+	model.UpdateAgent(agentID, func(a *model.Agent) {
+		a.SkillAllow = append(a.SkillAllow, "proj-demo")
+	})
+	skill.Global().Invalidate()
 
 	project := t.TempDir()
 	projSkillDir := filepath.Join(project, ".agents", "skills", "proj-demo")
@@ -109,11 +113,11 @@ func TestAppendSkillsSection_IncludesProjectSkills(t *testing.T) {
 	assert.NotContains(t, AppendSkillsSection("BASE", agentID, ""), "proj-demo")
 }
 
-// TestAppendSkillsSection_ProjectSkillsOffByDefault pins the opt-in: a project
-// skill's description comes from the working tree (possibly an unread
-// repository), so it must not reach the system prompt until the user enables
-// project injection.
-func TestAppendSkillsSection_ProjectSkillsOffByDefault(t *testing.T) {
+// TestAppendSkillsSection_ProjectSkillsRequireWhitelist pins the rule: a
+// project skill's description comes from the working tree (possibly an unread
+// repository), so it must not reach the system prompt until this agent has
+// ticked its name.
+func TestAppendSkillsSection_ProjectSkillsRequireWhitelist(t *testing.T) {
 	agentID := setupSkillInjection(t)
 
 	project := t.TempDir()
@@ -123,7 +127,7 @@ func TestAppendSkillsSection_ProjectSkillsOffByDefault(t *testing.T) {
 		[]byte("---\nname: proj-demo\ndescription: project skill\n---\n"), 0o644))
 
 	got := AppendSkillsSection("BASE", agentID, project)
-	assert.NotContains(t, got, "proj-demo", "project skills must not be injected by default")
+	assert.NotContains(t, got, "proj-demo", "an unticked project skill must not be injected")
 	assert.Contains(t, got, "demo-skill", "global skills are unaffected")
 }
 

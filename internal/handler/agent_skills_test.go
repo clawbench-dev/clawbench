@@ -110,6 +110,40 @@ func TestServeAgentSkills_SplitsBuiltinFromOthers(t *testing.T) {
 	assert.NotContains(t, byName, "builtin-one", "a built-in skill must not be listed twice")
 }
 
+// TestServeAgentSkills_IncludesCurrentProject pins the project scope: the
+// catalog carries the current project's working-tree skills (cookie-scoped),
+// and ticking one makes it injectable for that project.
+func TestServeAgentSkills_IncludesCurrentProject(t *testing.T) {
+	defer setupAgentTestEnv(t)()
+	setupAgentSkillEnv(t)
+
+	project := t.TempDir()
+	writeHandlerSkill(t, filepath.Join(project, ".agents", "skills"), "proj-one")
+
+	req := httptest.NewRequest(http.MethodGet, "/api/agents/me/skills", http.NoBody)
+	req = withAuthCookie(req, model.SessionToken)
+	req = withProjectCookie(req, project)
+	w := callHandler(ServeAgentSubRoutes, req)
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+
+	var resp agentSkillsResponse
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
+	byName := map[string]agentSkillJSON{}
+	for _, s := range resp.Others {
+		byName[s.Name] = s
+	}
+	require.Contains(t, byName, "proj-one")
+	assert.Equal(t, "project", byName["proj-one"].SourceKind)
+	assert.False(t, byName["proj-one"].Selected)
+
+	require.Equal(t, http.StatusOK, patchAgentAllow(t, "me", "proj-one").Code)
+	names := map[string]bool{}
+	for _, s := range skill.Global().InjectedForProject("me", project) {
+		names[s.Name] = true
+	}
+	assert.True(t, names["proj-one"], "a ticked project skill is injected")
+}
+
 // TestServeAgentSkills_PatchNormalizesWhitelist pins the write path: names are
 // canonicalized, deduplicated and sorted, and the change takes effect on the
 // next injection lookup without a rescan.

@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"strings"
 
+	"clawbench/internal/middleware"
 	"clawbench/internal/model"
 	"clawbench/internal/skill"
 )
@@ -71,7 +72,9 @@ func ServeAgentSkills(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	catalog := skill.Global().CatalogFor(agentID)
+	// The agent page configures one agent, but project skills are part of what
+	// it may inject; include the project the user is currently in (cookie).
+	catalog := skill.Global().CatalogFor(agentID, middleware.GetProjectFromCookie(r))
 	allow := agent.SkillAllowSet()
 
 	resp := agentSkillsResponse{

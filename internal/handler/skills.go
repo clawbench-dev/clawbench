@@ -30,16 +30,11 @@ const (
 // skillsListResponse is the payload of GET /api/skills.
 type skillsListResponse struct {
 	Dirs []string `json:"dirs"`
-	// ProjectAutoInject reports whether the session project's
-	// <projectPath>/.agents/skills are injected automatically. The listing below
-	// includes them either way — this switch governs the system-prompt table.
-	//
-	// Automatic injection of GLOBAL skills is configured per agent
-	// (Agent.SkillAllow), not here.
-	ProjectAutoInject bool   `json:"project_auto_inject"`
-	RefreshHours      int    `json:"refresh_hours"`
-	LastError         string `json:"last_error"`
-	LastSyncAt        int64  `json:"last_sync_at"`
+	// Automatic injection is configured per agent (Agent.SkillAllow), including
+	// project skills; there is no global switch.
+	RefreshHours int    `json:"refresh_hours"`
+	LastError    string `json:"last_error"`
+	LastSyncAt   int64  `json:"last_sync_at"`
 	// Repos are the GLOBAL git sources (visible to every project).
 	Repos []configSkillRepo `json:"repos"`
 	// ProjectRepos are the git sources scoped to the requesting project. They
@@ -214,16 +209,15 @@ func ServeSkills(w http.ResponseWriter, r *http.Request) {
 	}
 
 	resp := skillsListResponse{
-		Dirs:              cfg.ResolveSkillsDirs(),
-		ProjectAutoInject: cfg.Skills.ProjectAutoInject,
-		RefreshHours:      cfg.Skills.RefreshHours,
-		LastError:         cfg.Skills.LastError,
-		LastSyncAt:        cfg.Skills.LastSyncAt,
-		Repos:             buildConfigSkillRepos(cfg.GlobalSkillRepos()),
-		ProjectRepos:      projectRepos,
-		ProjectDirs:       projectDirs,
-		Skills:            skills,
-		Skipped:           skipped,
+		Dirs:         cfg.ResolveSkillsDirs(),
+		RefreshHours: cfg.Skills.RefreshHours,
+		LastError:    cfg.Skills.LastError,
+		LastSyncAt:   cfg.Skills.LastSyncAt,
+		Repos:        buildConfigSkillRepos(cfg.GlobalSkillRepos()),
+		ProjectRepos: projectRepos,
+		ProjectDirs:  projectDirs,
+		Skills:       skills,
+		Skipped:      skipped,
 	}
 	if projectKnown {
 		resp.ProjectID = projectID
