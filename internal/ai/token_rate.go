@@ -14,10 +14,16 @@ const (
 
 // DeriveTokensPerSecond computes the model's output speed for one turn.
 //
-// The denominator is GenMs — the time the model spent emitting text/thinking —
+// The denominator is GenMs — the time the model spent producing output —
 // not wall time. A turn that ran a 20-minute build produced few tokens while
-// "talking", and dividing by the wall clock would report the build as model
+// generating, and dividing by the wall clock would report the build as model
 // slowness.
+//
+// GenMs deliberately INCLUDES the time spent writing tool-call arguments: those
+// tokens are part of OutputTokens, so excluding that stretch while keeping its
+// tokens is what once produced absurd rates on long agentic turns. Tool
+// execution itself is still excluded. See
+// service.SessionExecutor.trackGenerationSpan for the boundaries.
 //
 // Returns ok=false when the turn has no usable measurement, in which case the
 // caller must leave TokensPerSecond at zero.
