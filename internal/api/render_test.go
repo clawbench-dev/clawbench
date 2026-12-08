@@ -221,7 +221,7 @@ func TestRenderCommand_SizeBudget(t *testing.T) {
 		// #611 (queued-message edit) and the catalog endpoints landed,
 		// and to 7075 when GET /api/agents gained the membershipCount note.
 		// 7100 → 7000 once PATCH /api/agents adopted `x-prompt-note`: the prompt
-		// now renders the write shape plus the few rules that change behaviour
+		// now renders the write shape plus the few rules that change behavior
 		// (name uniqueness, default-agent limits, tool_policy scope) instead of
 		// the avatar/ACP-ownership prose. Lower is better here — the prompt note
 		// is the contract the AI actually acts on.

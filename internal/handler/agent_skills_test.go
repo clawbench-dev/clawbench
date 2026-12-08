@@ -9,7 +9,9 @@ import (
 	"testing"
 
 	"clawbench/internal/model"
+	"clawbench/internal/service"
 	"clawbench/internal/skill"
+	"clawbench/internal/store"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -45,10 +47,12 @@ func setupAgentSkillEnv(t *testing.T) {
 
 	me := &model.Agent{ID: "me", Name: "Me", Backend: "me"}
 	them := &model.Agent{ID: "them", Name: "Them", Backend: "them"}
-	model.ReplaceAgents(
-		map[string]*model.Agent{"me": me, "them": them},
-		[]*model.Agent{me, them},
-	)
+	// Persist them like production agents and publish from the DB, so the PATCH
+	// path is exercised end to end (a handler that only mutates the in-memory
+	// copy would otherwise look correct).
+	require.NoError(t, service.SaveAgent(store.WriteDB(), me))
+	require.NoError(t, service.SaveAgent(store.WriteDB(), them))
+	require.NoError(t, service.LoadAgentsIntoMemory())
 
 	writeHandlerSkill(t, own, "builtin-one")
 	writeHandlerSkill(t, other, "theirs")
@@ -118,6 +122,14 @@ func TestServeAgentSkills_PatchNormalizesWhitelist(t *testing.T) {
 	agent := model.GetAgent("me")
 	require.NotNil(t, agent)
 	assert.Equal(t, []string{"theirs", "user-skill"}, agent.SkillAllow)
+
+	// The value must survive a DB round-trip, not just the in-memory publish:
+	// agentstore and model.refresh are two separate loaders, and missing either
+	// one is silent.
+	require.NoError(t, service.LoadAgentsIntoMemory())
+	stored := model.GetAgent("me")
+	require.NotNil(t, stored)
+	assert.Equal(t, []string{"theirs", "user-skill"}, stored.SkillAllow)
 
 	injected := skill.Global().InjectedFor("me")
 	names := map[string]bool{}

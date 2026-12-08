@@ -82,9 +82,10 @@ func ServeAgentSkills(w http.ResponseWriter, r *http.Request) {
 		resp.Builtin = append(resp.Builtin, agentSkillRow(s, true, false))
 	}
 	for _, s := range catalog.Others {
-		// A shared entry inside the agent's own native directory is loaded by
-		// the agent itself; the checkbox would have no effect.
-		locked := s.Source.Kind == skill.SourceOwnNative
+		// A shared-directory entry is loaded by the agent itself only when the
+		// backend declares AutoLoadsNativeSkills; otherwise ClawBench injects it
+		// and the checkbox works.
+		locked := s.Source.Kind == skill.SourceOwnNative && catalog.AutoLoads
 		row := agentSkillRow(s, false, locked)
 		row.Selected = allow[model.CanonicalSkillName(s.Name)]
 		resp.Others = append(resp.Others, row)

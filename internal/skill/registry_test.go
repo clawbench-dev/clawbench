@@ -497,12 +497,57 @@ func TestInjectedFor_NativeDirContainment(t *testing.T) {
 	assert.Empty(t, reg.InjectedFor("me"))
 }
 
+// TestInjectedFor_SharedDirDeclaredByAgent pins the shared-directory rule: it
+// is NOT built in, so it stays injectable by whitelist — unless the backend
+// loads that directory itself (AutoLoadsNativeSkills), in which case injecting
+// it would duplicate the agent's own table.
+func TestInjectedFor_SharedDirDeclaredByAgent(t *testing.T) {
+	ownDir, otherDir, reg := setupRegistry(t)
+	shared := filepath.Join(os.Getenv("HOME"), SharedSkillsDir)
+	writeSkill(t, shared, "shared-skill", "---\nname: shared-skill\ndescription: shared\n---\n")
+	allowSkills(t, "shared-skill")
+
+	// Declared by the agent, but NOT auto-loaded: ClawBench must inject it.
+	setSpecsShared(ownDir, otherDir, shared)
+	reg.ScanAll()
+	got := reg.InjectedFor("me")
+	require.Len(t, got, 1)
+	assert.Equal(t, "shared-skill", got[0].Name)
+
+	cat := reg.CatalogFor("me")
+	assert.False(t, cat.AutoLoads)
+	var inOthers bool
+	for _, s := range cat.Others {
+		if s.Name == "shared-skill" {
+			inOthers = true
+		}
+	}
+	assert.True(t, inOthers, "a shared skill is not built in")
+
+	// Now the backend loads its own directories: the shared copy is the
+	// agent's own and must not be injected again.
+	setSpecsSharedAutoLoad(ownDir, otherDir, shared)
+	reg.ScanAll()
+	assert.Empty(t, reg.InjectedFor("me"))
+	assert.True(t, reg.CatalogFor("me").AutoLoads)
+}
+
 // setSpecsShared installs specs where both agents also read the shared dir.
 func setSpecsShared(ownDir, otherDir, shared string) {
 	model.GetBackendRegistry()
 	model.BackendRegistry = []model.BackendSpec{
 		{ID: "me", Backend: "me", NativeSkillsDirs: []string{ownDir, shared}},
 		{ID: "them", Backend: "them", NativeSkillsDirs: []string{otherDir, shared}},
+	}
+}
+
+// setSpecsSharedAutoLoad is setSpecsShared with AutoLoadsNativeSkills on: the
+// backends read their declared directories themselves.
+func setSpecsSharedAutoLoad(ownDir, otherDir, shared string) {
+	model.GetBackendRegistry()
+	model.BackendRegistry = []model.BackendSpec{
+		{ID: "me", Backend: "me", NativeSkillsDirs: []string{ownDir, shared}, AutoLoadsNativeSkills: true},
+		{ID: "them", Backend: "them", NativeSkillsDirs: []string{otherDir, shared}, AutoLoadsNativeSkills: true},
 	}
 }
 

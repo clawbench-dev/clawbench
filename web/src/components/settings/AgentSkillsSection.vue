@@ -98,6 +98,7 @@ import { Lock } from 'lucide-vue-next'
 import SearchInput from '@/components/common/SearchInput.vue'
 import LoadingIndicator from '@/components/common/LoadingIndicator.vue'
 import { useSettingsConfig } from '@/composables/useSettingsConfig'
+import { canonicalSkillName } from '@/composables/useSkillsState'
 import { appLog } from '@/utils/appLog'
 
 /** One row of GET /api/agents/{id}/skills. */
@@ -129,14 +130,10 @@ const query = ref('')
  * the server canonicalizes the names — so the agent is the one source of truth
  * and the card never shows a tick the server did not store.
  */
-const allowSet = computed(() => new Set((props.agent?.skillAllow ?? []).map(canonical)))
-
-function canonical(name: string): string {
-  return name.trim().replace(/^\//, '').toLowerCase()
-}
+const allowSet = computed(() => new Set((props.agent?.skillAllow ?? []).map(canonicalSkillName)))
 
 const rows = computed<AgentSkillRow[]>(() =>
-  others.value.map((s) => ({ ...s, selected: allowSet.value.has(canonical(s.name)) })),
+  others.value.map((s) => ({ ...s, selected: allowSet.value.has(canonicalSkillName(s.name)) })),
 )
 
 const selectedCount = computed(() => rows.value.filter((s) => s.selected).length)
@@ -192,8 +189,8 @@ async function load(): Promise<void> {
 async function toggle(name: string, checked: boolean): Promise<void> {
   const id = props.agent?.id
   if (!id || saving.value) return
-  const key = canonical(name)
-  const next = (props.agent?.skillAllow ?? []).map(canonical)
+  const key = canonicalSkillName(name)
+  const next = (props.agent?.skillAllow ?? []).map(canonicalSkillName)
   const updated = checked ? [...new Set([...next, key])] : next.filter((n) => n !== key)
   saving.value = true
   error.value = ''

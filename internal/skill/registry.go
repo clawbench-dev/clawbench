@@ -477,8 +477,10 @@ func (r *Registry) InjectedForProject(agentID, projectPath string) []Skill {
 	r.EnsureFresh()
 	spec := model.FindSpecByBackend(agent.Backend)
 	var ownDirs []string
+	var autoLoads bool
 	if spec != nil {
 		ownDirs = ResolveNativeSkillsDirs(spec.NativeSkillsDirs)
+		autoLoads = spec.AutoLoadsNativeSkills
 	}
 
 	projectInject := model.ConfigInstance.Skills.ProjectAutoInject
@@ -498,12 +500,11 @@ func (r *Registry) InjectedForProject(agentID, projectPath string) []Skill {
 	}
 	r.mu.RUnlock()
 
-	// Global candidates first. Built-in skills (the agent's own native
-	// directories) are NEVER injected: the agent already has them, and writing
-	// the same table into its prompt would only duplicate context. This no
-	// longer depends on AutoLoadsNativeSkills — a backend that does not scan
-	// its own directory still must not receive a second copy.
-	global := dedupe(r.candidatesFor(ownDirs), ownDirs)
+	// Global candidates first. The agent's own dot-directory is never injected
+	// (it already has those skills). The cross-tool shared directory is not
+	// "built in", so it is injected unless the backend loads it itself — that
+	// is what AutoLoadsNativeSkills decides (see dedupe).
+	global := dedupe(r.candidatesFor(ownDirs), ownDirs, autoLoads)
 	// The per-agent whitelist governs GLOBAL sources only. Project-scoped
 	// entries (project working tree, project repos, project user dirs) are
 	// explicit configuration and stay governed by ProjectAutoInject, exactly as
@@ -524,7 +525,7 @@ func (r *Registry) InjectedForProject(agentID, projectPath string) []Skill {
 	if projectInject {
 		candidates = append(candidates, project.dirSkills...)
 	}
-	injected := dedupe(candidates, ownDirs)
+	injected := dedupe(candidates, ownDirs, autoLoads)
 
 	r.mu.Lock()
 	r.injectedProject[cacheKey] = injected
@@ -615,16 +616,29 @@ func dedupeWinners(candidates []Skill) []Skill {
 	return out
 }
 
-// dedupe is dedupeWinners plus the injection rule: a winner that is one of the
-// agent's own native skills is dropped. Built-in skills are never injected —
-// the agent already has them, and re-injecting would duplicate the table it
-// built itself.
-func dedupe(candidates []Skill, ownDirs []string) []Skill {
+// dedupe is dedupeWinners plus the injection rule.
+//
+// The agent's OWN dot-directory is never injected: the agent already has those
+// skills, and re-injecting would duplicate the table it built itself.
+//
+// A skill from the cross-tool SHARED directory is treated differently: it is
+// not "built in" to the agent, so it stays injectable unless the backend loads
+// that directory itself (AutoLoadsNativeSkills). That flag is what keeps a
+// backend that really does read .agents/skills from receiving a second copy,
+// while a backend that does not read it can still get the skill by whitelist.
+func dedupe(candidates []Skill, ownDirs []string, autoLoads bool) []Skill {
 	winners := dedupeWinners(candidates)
 	out := make([]Skill, 0, len(winners))
 	for _, s := range winners {
 		if s.Source.Kind == SourceOwnNative && isUnderAny(s.Path, ownDirs) {
-			continue
+			if !s.Source.Shared {
+				// The agent's own dot-directory: built in, never injected.
+				continue
+			}
+			if autoLoads {
+				// Shared directory, loaded by the agent itself.
+				continue
+			}
 		}
 		out = append(out, s)
 	}
@@ -694,6 +708,11 @@ func (r *Registry) OwnNative(agentID string) []Skill {
 type Catalog struct {
 	Builtin []Skill
 	Others  []Skill
+	// AutoLoads reports whether the backend loads its native directories
+	// itself. A shared-directory row in Others is "locked" (the checkbox has no
+	// effect) exactly when this is true; the agent's own dot-directory rows are
+	// in Builtin and are locked regardless.
+	AutoLoads bool
 }
 
 // CatalogFor returns the deduplicated GLOBAL skill set visible to agentID,
@@ -714,7 +733,7 @@ func (r *Registry) CatalogFor(agentID string) Catalog {
 		ownDirs = ResolveNativeSkillsDirs(spec.NativeSkillsDirs)
 	}
 
-	var out Catalog
+	out := Catalog{AutoLoads: spec != nil && spec.AutoLoadsNativeSkills}
 	for _, s := range dedupeWinners(r.candidatesFor(ownDirs)) {
 		if s.Source.Kind == SourceOwnNative && !s.Source.Shared {
 			out.Builtin = append(out.Builtin, s)

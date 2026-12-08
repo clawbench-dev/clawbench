@@ -8295,10 +8295,11 @@ paths:
       # — rendering all of it pushed both commands over their size budgets.
       x-prompt-note: |
         body 含 `id`。可更新字段：`name`/`specialty`/`custom_system_prompt`/`preferred_model`/
-        `preferred_mode`/`avatar`/`sort_order`/`disabled`/`project_scope`/`provider_id`/
-        `mcp_servers`（`{"mode":"all"|"none"|"selected","names":[...]}`）/`tool_policy`/
-        `skip_project_context`/`skill_allow`（技能白名单，空数组＝不注入）。名称全局唯一，
-        冲突 409；默认智能体不能禁用或限定项目。`tool_policy` 只对内置智能体有效。
+        `preferred_thinking_effort`/`preferred_mode`/`preferred_config_options`/`acp_command`/
+        `avatar`/`avatar_style`/`avatar_seed`/`sort_order`/`auto_approve`/`disabled`/
+        `project_scope`/`provider_id`/`mcp_servers`（`{"mode":"all"|"none"|"selected","names":[...]}`）/
+        `tool_policy`/`skip_project_context`/`skill_allow`（技能白名单，空数组＝不注入）。
+        名称全局唯一，冲突 409；默认智能体不能禁用或限定项目。`tool_policy` 只对内置智能体有效。
       description: |
         部分更新单个 agent（body 含 `id`）。可更新字段：
         `preferred_model`/`preferred_thinking_effort`/`preferred_mode`/`preferred_config_options`/
