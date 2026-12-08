@@ -30,12 +30,37 @@ func setupDB(t *testing.T) {
 	})
 }
 
-// stubAsk replaces the model call and records the prompt it received.
+// scriptedSummarizer answers one-shot calls with fn, so a test scripts the
+// model itself rather than a package hook.
+type scriptedSummarizer struct {
+	fn        func(systemPrompt, contextBlock, question string) (string, error)
+	truncated bool
+}
+
+func (s scriptedSummarizer) Summarize(context.Context, string, string) (string, error) {
+	return "", nil
+}
+
+func (s scriptedSummarizer) DoAskPass(_ context.Context, systemPrompt, stable, rolling string, _ int) (string, error) {
+	return s.fn(systemPrompt, stable, rolling)
+}
+
+func (s scriptedSummarizer) DoAskPassDetailed(_ context.Context, systemPrompt, stable, rolling string, _ int) (string, bool, error) {
+	out, err := s.fn(systemPrompt, stable, rolling)
+	return out, s.truncated, err
+}
+
+func stubModel(t *testing.T, fn func(systemPrompt, contextBlock, question string) (string, error)) {
+	t.Helper()
+	orig := newSummarizer
+	newSummarizer = func() summarize.Summarizer { return scriptedSummarizer{fn: fn} }
+	t.Cleanup(func() { newSummarizer = orig })
+}
+
+// stubAsk answers every call with the same text and records the prompt.
 func stubAsk(t *testing.T, answer string, err error, calls *int, capture *[2]string) {
 	t.Helper()
-	origNew, origAsk := newSummarizer, askLossless
-	newSummarizer = func() summarize.Summarizer { return fakeSummarizer{} }
-	askLossless = func(_ context.Context, _ summarize.Summarizer, systemPrompt, contextBlock, question string, _ int) (string, error) {
+	stubModel(t, func(systemPrompt, _, question string) (string, error) {
 		if calls != nil {
 			*calls++
 		}
@@ -43,13 +68,8 @@ func stubAsk(t *testing.T, answer string, err error, calls *int, capture *[2]str
 			*capture = [2]string{systemPrompt, question}
 		}
 		return answer, err
-	}
-	t.Cleanup(func() { newSummarizer, askLossless = origNew, origAsk })
+	})
 }
-
-type fakeSummarizer struct{}
-
-func (fakeSummarizer) Summarize(context.Context, string, string) (string, error) { return "", nil }
 
 func TestTranslateUsesPromptAndCaches(t *testing.T) {
 	setupDB(t)
@@ -137,7 +157,12 @@ func TestTranslateProviderFailure(t *testing.T) {
 
 func TestTranslateTruncatedOutput(t *testing.T) {
 	setupDB(t)
-	stubAsk(t, "", summarize.ErrOutputTruncated, nil, nil)
+	orig := newSummarizer
+	newSummarizer = func() summarize.Summarizer {
+		return scriptedSummarizer{fn: func(string, string, string) (string, error) { return "", nil }, truncated: true}
+	}
+	t.Cleanup(func() { newSummarizer = orig })
+
 	_, err := Translate(context.Background(), "text", "zh", false)
 	assert.ErrorIs(t, err, ErrTooLong)
 }

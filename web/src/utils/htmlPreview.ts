@@ -52,6 +52,25 @@ export function buildHtmlPreviewSrc(path: string, timestamp: number): string {
   return base + (base.includes('?') ? '&' : '?') + `t=${timestamp}`
 }
 
+/**
+ * Build the URL for a TRANSLATED preview of an HTML file.
+ *
+ * The server returns the document with its text replaced and a `<base>` pointing
+ * at the original directory, so relative stylesheets and images keep working.
+ * `refresh` asks it to bypass its content-hash cache.
+ */
+export function buildTranslatedHtmlPreviewSrc(
+  path: string,
+  lang: string,
+  timestamp: number,
+  refresh = false,
+): string {
+  if (!path) return ''
+  const params = new URLSearchParams({ path, lang, t: String(timestamp) })
+  if (refresh) params.set('refresh', '1')
+  return `/api/ai/translate/html-preview?${params.toString()}`
+}
+
 /** Marks the style element we inject, so a reload does not stack copies. */
 const SCROLLBAR_STYLE_ATTR = 'data-clawbench-scrollbar'
 

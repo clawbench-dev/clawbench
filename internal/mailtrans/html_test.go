@@ -3,12 +3,10 @@ package mailtrans
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"strings"
 	"testing"
 
 	"clawbench/internal/store"
-	"clawbench/internal/summarize"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -30,9 +28,7 @@ func insertHTMLMessage(t *testing.T, id int64, text, htmlBody string) error {
 // fragment; anything that is not a fragment request gets the plain answer.
 func stubFragments(t *testing.T, translate func(string) string, plain string, calls *int) {
 	t.Helper()
-	origNew, origAsk := newSummarizer, askLossless
-	newSummarizer = func() summarize.Summarizer { return fakeSummarizer{} }
-	askLossless = func(_ context.Context, _ summarize.Summarizer, _, contextBlock, _ string, _ int) (string, error) {
+	stubModel(t, func(_, contextBlock, _ string) (string, error) {
 		if calls != nil {
 			*calls++
 		}
@@ -51,8 +47,7 @@ func stubFragments(t *testing.T, translate func(string) string, plain string, ca
 		}
 		b, err := json.Marshal(out)
 		return string(b), err
-	}
-	t.Cleanup(func() { newSummarizer, askLossless = origNew, origAsk })
+	})
 }
 
 func TestTranslateKeepsMarkup(t *testing.T) {
@@ -102,9 +97,7 @@ func TestTranslateSkipsStyleAndScriptText(t *testing.T) {
 	require.NoError(t, err)
 
 	var seen []string
-	origNew, origAsk := newSummarizer, askLossless
-	newSummarizer = func() summarize.Summarizer { return fakeSummarizer{} }
-	askLossless = func(_ context.Context, _ summarize.Summarizer, _, contextBlock, _ string, _ int) (string, error) {
+	stubModel(t, func(_, contextBlock, _ string) (string, error) {
 		const marker = "Fragments (JSON array):\n"
 		i := strings.Index(contextBlock, marker)
 		var items []string
@@ -116,8 +109,7 @@ func TestTranslateSkipsStyleAndScriptText(t *testing.T) {
 		}
 		b, _ := json.Marshal(out)
 		return string(b), nil
-	}
-	t.Cleanup(func() { newSummarizer, askLossless = origNew, origAsk })
+	})
 
 	_, err = Translate(context.Background(), 22, "zh", false)
 	require.NoError(t, err)
@@ -131,15 +123,12 @@ func TestTranslateFallsBackWhenFragmentsDoNotAlign(t *testing.T) {
 
 	// One answer for two fragments: rebuilding the markup would shift text, so
 	// the whole mail falls back to the plain-text translation.
-	origNew, origAsk := newSummarizer, askLossless
-	newSummarizer = func() summarize.Summarizer { return fakeSummarizer{} }
-	askLossless = func(_ context.Context, _ summarize.Summarizer, _, contextBlock, _ string, _ int) (string, error) {
+	stubModel(t, func(_, contextBlock, _ string) (string, error) {
 		if strings.Contains(contextBlock, "Fragments (JSON array)") {
 			return `["only one"]`, nil
 		}
 		return "纯文本译文", nil
-	}
-	t.Cleanup(func() { newSummarizer, askLossless = origNew, origAsk })
+	})
 
 	got, err := Translate(context.Background(), 23, "zh", false)
 	require.NoError(t, err)
@@ -152,46 +141,15 @@ func TestTranslateFallsBackWhenAnswerIsNotJSON(t *testing.T) {
 	err := insertHTMLMessage(t, 24, "Hello", `<p>Hello</p>`)
 	require.NoError(t, err)
 
-	origNew, origAsk := newSummarizer, askLossless
-	newSummarizer = func() summarize.Summarizer { return fakeSummarizer{} }
-	askLossless = func(_ context.Context, _ summarize.Summarizer, _, contextBlock, _ string, _ int) (string, error) {
+	stubModel(t, func(_, contextBlock, _ string) (string, error) {
 		if strings.Contains(contextBlock, "Fragments (JSON array)") {
 			return "这里不是 JSON", nil
 		}
 		return "纯文本译文", nil
-	}
-	t.Cleanup(func() { newSummarizer, askLossless = origNew, origAsk })
+	})
 
 	got, err := Translate(context.Background(), 24, "zh", false)
 	require.NoError(t, err)
 	assert.Empty(t, got.BodyHTML)
 	assert.Equal(t, "纯文本译文", got.Body)
-}
-
-func TestTranslateRejectsOverlongMarkup(t *testing.T) {
-	setupDB(t)
-	// One paragraph per fragment; more than maxFragmentBatches batches.
-	var b strings.Builder
-	for i := range (fragmentBatchCount * maxFragmentBatches) + 10 {
-		fmt.Fprintf(&b, "<p>para %d</p>", i)
-	}
-	err := insertHTMLMessage(t, 25, "many", b.String())
-	require.NoError(t, err)
-
-	calls := 0
-	stubFragments(t, func(s string) string { return s }, "", &calls)
-	_, err = Translate(context.Background(), 25, "zh", false)
-	assert.ErrorIs(t, err, ErrTooLong)
-	assert.Equal(t, 0, calls, "an overlong mail must fail before spending model calls")
-}
-
-func TestBatchFragmentsSplitsOnRunesAndCount(t *testing.T) {
-	many := make([]fragment, 0, fragmentBatchCount+1)
-	for range fragmentBatchCount + 1 {
-		many = append(many, fragment{text: "a"})
-	}
-	assert.Len(t, batchFragments(many), 2)
-
-	long := []fragment{{text: strings.Repeat("x", fragmentBatchRunes)}, {text: "tail"}}
-	assert.Len(t, batchFragments(long), 2, "a batch never exceeds the rune budget")
 }

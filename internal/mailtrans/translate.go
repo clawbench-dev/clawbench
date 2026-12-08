@@ -58,17 +58,11 @@ Rules:
 6. If the body is already in the target language, return it unchanged.
 7. Leave garbled or unrecognizable content as it is.`
 
-// fragmentRule is the approved "one fragment per answer" protocol, used only
-// when the mail is translated in place (see html.go).
-const fragmentRule = `8. The user provides the text of one email as a JSON array of fragments. Translate each fragment separately and return a JSON string array of the same length: the order and number of items must match the input exactly; never merge, split, add, remove or reorder fragments. The array holds only the translations — no code fences, no commentary.`
-
-// Hooks swapped by tests. Production always resolves the user's summary model.
-var (
-	newSummarizer = func() summarize.Summarizer {
-		return summarize.NewAISummarizer(model.ConfigInstance.AISummary)
-	}
-	askLossless = summarize.AskAboutContextLossless
-)
+// newSummarizer is swapped by tests; production always resolves the user's
+// summary model.
+var newSummarizer = func() summarize.Summarizer {
+	return summarize.NewAISummarizer(model.ConfigInstance.AISummary)
+}
 
 // Translate returns the body of messageID translated into targetLang.
 //
@@ -122,11 +116,14 @@ func Translate(ctx context.Context, messageID int64, targetLang string, refresh 
 	// images and links. If the model's answer cannot be mapped back onto the
 	// fragments, fall through to the plain-text translation of the same mail.
 	if htmlBody != "" {
-		markup, plain, mErr := translateMarkup(callCtx, summarizer, modelID, msg.Subject, htmlBody, langName)
+		markup, plain, mErr := texttrans.TranslateMarkupSegments(
+			callCtx, summarizer, modelID, msg.Subject, htmlBody, langName,
+			translateSystemPrompt+"\n\n"+texttrans.FragmentRule,
+		)
 		if mErr == nil {
 			result.Body = plain
 			result.BodyHTML = markup
-		} else if !errors.Is(mErr, ErrHTMLMismatch) {
+		} else if !errors.Is(mErr, texttrans.ErrHTMLMismatch) {
 			return mailstore.MailTranslation{}, mErr
 		} else {
 			slog.Info("mail translation: markup alignment failed, using plain text",
@@ -175,7 +172,7 @@ func translateChunks(ctx context.Context, summarizer summarize.Summarizer, model
 		}
 		contextBlock := "Subject: " + subject + "\n\nBody:\n" + chunk
 
-		out, err := askLossless(ctx, summarizer, translateSystemPrompt, contextBlock, question, maxTokens)
+		out, err := summarize.AskAboutContextLossless(ctx, summarizer, translateSystemPrompt, contextBlock, question, maxTokens)
 		if err != nil {
 			if errors.Is(err, summarize.ErrOutputTruncated) {
 				return "", ErrTooLong

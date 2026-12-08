@@ -2879,6 +2879,64 @@ paths:
         "502":
           description: 摘要模型调用失败
 
+  /api/ai/translate/fragments:
+    post:
+      tags: [Chat]
+      summary: 批量翻译文字片段
+      description: |
+        把一组独立字符串（如 CSV 单元格）翻译成 `targetLang`，返回等长、同序的数组。
+        每段单独按内容缓存，改一个单元格只重翻那一个。
+      operationId: translateFragments
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [fragments, targetLang]
+              properties:
+                fragments:
+                  type: array
+                  items: {type: string}
+                  description: 待翻译的片段；空串和纯数字会原样返回。
+                targetLang:
+                  type: string
+                  enum: [zh, en, ja, ko, de, fr, es, ru]
+                refresh: {type: boolean}
+      responses:
+        "200":
+          description: 等长译文数组（translations）
+        "400":
+          description: 语言不支持、没有配置摘要模型、内容为空或片段过多
+
+  /api/ai/translate/html-preview:
+    get:
+      tags: [Chat]
+      summary: 翻译 HTML 预览
+      description: |
+        读取一个 HTML 文件，翻译其中文字后原样返回（样式、脚本、图片引用不动），
+        并注入 `<base>` 让相对路径仍指向原文件目录。结果按文件内容缓存。
+      operationId: translateHtmlPreview
+      parameters:
+        - name: path
+          in: query
+          required: true
+          schema: {type: string}
+          description: 项目相对路径，或允许范围内的绝对路径。
+        - name: lang
+          in: query
+          required: true
+          schema: {type: string, enum: [zh, en, ja, ko, de, fr, es, ru]}
+        - name: refresh
+          in: query
+          schema: {type: string, enum: ["1"]}
+          description: 跳过缓存重新翻译。
+      responses:
+        "200":
+          description: 翻译后的 HTML 文档
+        "400":
+          description: 路径无效、文件过大、语言不支持或没有配置摘要模型
+
   /api/ai/permission/respond:
     post:
       tags: [Chat]

@@ -73,6 +73,12 @@
            matching the issue/PR detail header. Not a toggle — the composer is the
            single entry point, and an attached file is removed from its chip in
            the chat input. -->
+      <!-- Translate the previewed document. Read-only views only: an editor's
+           content must not be swapped under the user's cursor. -->
+      <button v-if="canTranslate" ref="translateBtnRef" data-toolbar-id="translate" class="file-header-btn" :disabled="translateBusy" @click.stop="translateOpen = true" :title="t('file.header.translate')" :aria-label="t('file.header.translate')">
+        <LoadingIndicator v-if="translateBusy" size="sm" inline />
+        <Languages v-else :size="14" />
+      </button>
       <button v-if="!isUntitled" ref="attachBtnRef" data-toolbar-id="attach" class="file-header-btn" @click.stop="handleQuoteInChat" :title="t('file.header.quoteInChat')" :aria-label="t('file.header.quoteInChat')">
         <MessageSquare :size="14" />
       </button>
@@ -185,6 +191,10 @@
       </template>
     </ActionBar>
 
+    <PopupMenu v-model:show="translateOpen" :target-element="translateBtnRef" :menu-items-count="SUPPORTED_LOCALES.length">
+      <div v-for="lang in SUPPORTED_LOCALES" :key="lang.code" class="file-lang-item" @click="pickTranslateLang(lang.code)">{{ lang.label }}</div>
+    </PopupMenu>
+
     <!-- Region 3: Overlay nav (close only, always present, fixed size).
          Narrow: the overlay is the whole page and this filled block is its only
          way out — the red is the signal that it matters.
@@ -220,8 +230,11 @@ import RefreshButton from '@/components/common/RefreshButton.vue'
 import ActionBar from '@/components/common/ActionBar.vue'
 import ExternalBadge from '@/components/file/ExternalBadge.vue'
 import { isAbsolutePath } from '@/utils/path.ts'
+import PopupMenu from '@/components/common/PopupMenu.vue'
+import LoadingIndicator from '@/components/common/LoadingIndicator.vue'
+import { SUPPORTED_LOCALES } from '@/i18n/locales'
 import { useI18n } from 'vue-i18n'
-import { List, Search, Download, Trash2, GitBranch, TextWrap, Hash, Pin, X, MessageSquare, Share2, ScreenShare, FileOutput, Eye, MoveHorizontal, FolderOpen, Pencil, PenLine, Code2, Info, Image, ArrowLeft, ArrowRight, Maximize2, Mail, FileText, ScanSearch } from 'lucide-vue-next'
+import { List, Search, Download, Trash2, GitBranch, TextWrap, Hash, Pin, X, MessageSquare, Share2, ScreenShare, FileOutput, Eye, MoveHorizontal, FolderOpen, Pencil, PenLine, Code2, Info, Image, ArrowLeft, ArrowRight, Maximize2, Mail, FileText, ScanSearch, Languages} from 'lucide-vue-next'
 import { getFileType } from '@/utils/fileType.ts'
 import { fileSupportsToc } from '@/utils/tocSupport.ts'
 import { useAppMode } from '@/composables/useAppMode.ts'
@@ -258,8 +271,12 @@ const props = defineProps({
     backLabel: String,
     /** Element inspect mode is on (HTML rendered preview only). */
     htmlInspectActive: Boolean,
+    /** A read-only preview whose text can be translated. */
+    canTranslate: Boolean,
+    /** A translation is in flight. */
+    translateBusy: Boolean,
 })
-const emit = defineEmits(['delete', 'toggleView', 'showDetails', 'openGitHistory', 'toggleToc', 'toggleSearch', 'openAsText', 'toggleWordWrap', 'toggleLineNumbers', 'toggleStickyScroll', 'refresh', 'overlayClose', 'shareExternal', 'shareLink', 'exportHtml', 'exportDrawio', 'fitWidth', 'toggleEdit', 'editWysiwyg', 'setAsBackground', 'navigateBack', 'navigateForward', 'quoteInChat', 'toggleHtmlInspect'])
+const emit = defineEmits(['delete', 'toggleView', 'showDetails', 'openGitHistory', 'toggleToc', 'toggleSearch', 'openAsText', 'toggleWordWrap', 'toggleLineNumbers', 'toggleStickyScroll', 'refresh', 'overlayClose', 'shareExternal', 'shareLink', 'exportHtml', 'exportDrawio', 'fitWidth', 'toggleEdit', 'editWysiwyg', 'setAsBackground', 'navigateBack', 'navigateForward', 'quoteInChat', 'toggleHtmlInspect', 'translate'])
 
 const { isAppMode } = useAppMode()
 const { t } = useI18n()
@@ -301,7 +318,14 @@ watch(() => props.file?.path, (path) => {
 }, { immediate: true })
 
 const attachBtnRef = ref(null)
+const translateBtnRef = ref(null)
 const actionsRef = ref(null)
+const translateOpen = ref(false)
+
+function pickTranslateLang(code) {
+  translateOpen.value = false
+  emit('translate', code)
+}
 
 /** The More menu belongs to ActionBar; outside-click, Escape and positioning are
  *  the popup's own job. Kept as a named function (not an inline expose) so the
@@ -598,6 +622,17 @@ function handleFileNameDragEnd() {
 </script>
 
 <style scoped>
+.file-lang-item {
+  padding: calc(5 * var(--dp)) calc(10 * var(--dp));
+  font-size: var(--font-size-sm, 12px);
+  color: var(--text-primary);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.file-lang-item:hover {
+  background: var(--bg-hover, rgba(128, 128, 128, 0.12));
+}
+
 .file-header-bar {
     display: flex;
     align-items: center;

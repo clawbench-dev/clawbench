@@ -18,6 +18,9 @@
       :can-go-forward-file="fileNav.canGoForward.value"
       :back-label="backLabel"
       :html-inspect-active="htmlInspectActive"
+      :can-translate="canTranslate"
+      :translate-busy="translating"
+      @translate="translateTo"
       @delete="handleDeleteRequest(file.path)"
       @toggle-view="handleToggleViewRequest"
       @toggle-edit="handleToggleEdit"
@@ -43,6 +46,17 @@
       @export-drawio="handleExportDrawio"
       @toggle-html-inspect="htmlInspectActive = !htmlInspectActive"
     />
+
+    <!-- Translation exists: switch between the original document and the
+         translated one. The translation is cached server-side by content, so
+         the bar never triggers a second model call unless asked to. -->
+    <div v-if="translateLang" class="file-translate-bar">
+      <button class="file-translate-chip" :class="{ 'is-active': !showingTranslation }" @click="showingTranslation = false">{{ t('file.translate.original') }}</button>
+      <button class="file-translate-chip" :class="{ 'is-active': showingTranslation }" @click="showingTranslation = true">{{ t('file.translate.translation') }}</button>
+      <span class="file-translate-lang">{{ translateLangLabel }}</span>
+      <span class="file-translate-spacer" />
+      <button class="file-translate-chip" :disabled="translating" @click="retranslate">{{ t('file.translate.retranslate') }}</button>
+    </div>
 
     <!-- Content row: file content + (wide-screen) inline TOC dock -->
     <div class="file-viewer-body" :data-toc-side="tocDockSide">
@@ -153,7 +167,7 @@
         <MarkdownPreview
           v-if="!editing && markdownViewMode === 'rendered'"
           ref="mdPreviewRef"
-          :file="file"
+          :file="translatedMarkdownFile"
           :view-mode="markdownViewMode"
           :search-open="searchOpen"
           :word-wrap="wordWrap"
@@ -179,6 +193,7 @@
         />
         <!-- Source/raw mode: a single CodeMirrorViewer for both browse and edit
              (editable toggles), so scroll survives the edit toggle. -->
+        <pre v-if="!editing && showingTranslation && textTranslation" class="file-translate-text">{{ textTranslation }}</pre>
         <CodeMirrorViewer
           v-else
           ref="cmEditorRef"
@@ -276,6 +291,7 @@
         v-else-if="isTableRenderedView"
         ref="tablePreviewRef"
         :file="file"
+        :translated="showingTranslation ? tableTranslation : null"
       />
 
       <!-- Code / plain text -->
@@ -284,7 +300,9 @@
           <AlertTriangle :size="14" />
           {{ t('file.viewer.truncated') }}
         </div>
+        <pre v-if="!editing && !isUntitled && showingTranslation && textTranslation" class="file-translate-text">{{ textTranslation }}</pre>
         <CodeMirrorViewer
+          v-else
           ref="cmEditorRef"
           :file="file"
           :content="file.content"
@@ -367,6 +385,9 @@ import { refreshTick } from '@/composables/useFileRefresh.ts'
 import FileHeader from './FileHeader.vue'
 import TocDock from './TocDock.vue'
 import { getFileType } from '@/utils/fileType.ts'
+import { parseTable } from '@/utils/csvTable'
+import { apiPost } from '@/utils/api'
+import { SUPPORTED_LOCALES } from '@/i18n/locales'
 import { store } from '@/stores/app.ts'
 import { useAppMode } from '@/composables/useAppMode.ts'
 import { useFileNavStack } from '@/composables/useFileNavStack.ts'
@@ -375,7 +396,7 @@ import { useTocDockPreference } from '@/composables/useTocDockPreference.ts'
 import { exportMarkdownToHtml, imageIssueReasonKey } from '@/utils/exportMarkdownHtml.ts'
 import { DRAWIO_EXPORT_FORMATS, downloadExport, exportedFileName, saveExportToProject } from '@/utils/drawioExport.ts'
 import { downloadBlob, downloadFileByPath } from '@/utils/download.ts'
-import { buildHtmlPreviewSrc, installPreviewFocusGuard, installPreviewLinkHandler, installPreviewScrollbar, installPreviewSearchStyles, watchPreviewTheme } from '@/utils/htmlPreview.ts'
+import { buildHtmlPreviewSrc, buildTranslatedHtmlPreviewSrc, installPreviewFocusGuard, installPreviewLinkHandler, installPreviewScrollbar, installPreviewSearchStyles, watchPreviewTheme } from '@/utils/htmlPreview.ts'
 import { attachIframeSelectionQuoteBridge, installIframeSearchShortcut, resolveIframeWindow } from '@/utils/iframeSelectionQuote.ts'
 import { makeIframeQuoteShowHandler, useQuoteQuestion } from '@/composables/useQuoteQuestion.ts'
 import { useHtmlInspect } from '@/composables/useHtmlInspect.ts'
@@ -383,6 +404,7 @@ import { useToast } from '@/composables/useToast.ts'
 import { useCodeEditorSave } from '@/composables/useCodeEditorSave.ts'
 import { wysiwygBlockReason } from '@/utils/markdownWysiwyg.ts'
 import { getNative } from '@/utils/clawbenchNative'
+import { appLog } from '@/utils/appLog'
 
 const { t, locale } = useI18n()
 const { isAppMode } = useAppMode()
@@ -462,15 +484,115 @@ let disposeHtmlLinkHandler = null
 /** Keeps the previewed document from taking focus out of the app. */
 let disposeHtmlFocusGuard = null
 
+// ── Translating the preview ───────────────────────────────────
+// Read-only views only: a translation replaces the displayed text, which must
+// never happen under an editor's cursor.
+const translateLang = ref('')
+const showingTranslation = ref(false)
+const translating = ref(false)
+const textTranslation = ref('')
+const tableTranslation = ref(null)
+const htmlTranslateTs = ref(Date.now())
+const htmlTranslateRefresh = ref(false)
+
+const translateLangLabel = computed(
+    () => SUPPORTED_LOCALES.find((l) => l.code === translateLang.value)?.label ?? translateLang.value,
+)
+
+const canTranslate = computed(() => {
+    const f = props.file
+    if (!f || editing.value || f.untitled || f.isBinary || f.tooLarge || f.error) return false
+    if (isOpenapi.value) return false
+    // The raw source of an HTML document is markup, not prose; only the
+    // rendered page is worth translating.
+    if (isHtml.value) return props.markdownViewMode === 'rendered'
+    return !!f.content
+})
+
+/** The markdown preview reads the file it is given; swap in the translation. */
+const translatedMarkdownFile = computed(() => {
+    const f = props.file
+    if (!f || !showingTranslation.value || !textTranslation.value) return f
+    return { ...f, content: textTranslation.value }
+})
+
+async function translateTo(lang, refresh = false) {
+    const f = props.file
+    if (!f || translating.value) return
+    translating.value = true
+    try {
+        if (isHtml.value) {
+            // The preview endpoint translates the document server-side and
+            // serves it with a <base>, so relative assets keep working.
+            translateLang.value = lang
+            showingTranslation.value = true
+            htmlTranslateRefresh.value = refresh
+            htmlTranslateTs.value = Date.now()
+            return
+        }
+        if (isTableRenderedView.value) {
+            const parsed = parseTable(f.content ?? '', f.name ?? '')
+            const cells = [...parsed.headers, ...parsed.rows.flat()]
+            const res = await apiPost('/api/ai/translate/fragments', {
+                fragments: cells,
+                targetLang: lang,
+                refresh,
+            })
+            const headers = res.translations.slice(0, parsed.headers.length)
+            const rows = []
+            let at = parsed.headers.length
+            for (const row of parsed.rows) {
+                rows.push(res.translations.slice(at, at + row.length))
+                at += row.length
+            }
+            tableTranslation.value = { headers, rows }
+        } else {
+            const res = await apiPost('/api/ai/translate', {
+                text: f.content ?? '',
+                targetLang: lang,
+                refresh,
+            })
+            textTranslation.value = res.translation.text
+        }
+        translateLang.value = lang
+        showingTranslation.value = true
+    } catch (e) {
+        appLog.w('FileViewer', 'translate failed', e)
+        const message = e instanceof Error && e.message ? e.message : t('file.translate.failed')
+        toast.show(message, { type: 'error', icon: 'warning' })
+    } finally {
+        translating.value = false
+    }
+}
+
+function retranslate() {
+    if (translateLang.value) void translateTo(translateLang.value, true)
+}
+
+// A different file must not inherit the previous one's translation.
+watch(() => props.file?.path, () => {
+    translateLang.value = ''
+    showingTranslation.value = false
+    textTranslation.value = ''
+    tableTranslation.value = null
+    htmlTranslateRefresh.value = false
+})
+
 // HTML preview loads the document through /api/fs/raw/ rather than inlining it
 // via srcdoc, so the browser resolves the document's own relative references
 // (stylesheets, scripts, images, fonts) against its real URL instead of the
 // app's root. The URL rules (including the srcdoc fallback for absolute paths)
 // and the sandbox trade live in buildHtmlPreviewSrc — the single source of
 // truth shared with the quick code-link preview pane. See fileViewerSandbox.test.ts.
-const htmlPreviewSrc = computed(() =>
-    buildHtmlPreviewSrc(props.file?.path || '', htmlPreviewTimestamp.value)
-)
+const htmlPreviewSrc = computed(() => {
+    const path = props.file?.path || ''
+    if (translateLang.value && showingTranslation.value) {
+        return buildTranslatedHtmlPreviewSrc(
+            path, translateLang.value, htmlTranslateTs.value, htmlTranslateRefresh.value,
+        )
+    }
+    return buildHtmlPreviewSrc(path, htmlPreviewTimestamp.value)
+})
 
 /** Give the previewed document the app's scrollbar bar and search-match
  *  highlight styles (see installPreviewScrollbar / installPreviewSearchStyles).
@@ -482,6 +604,7 @@ const htmlPreviewSrc = computed(() =>
  *  (re)registered here too: a theme switch while the preview is open must
  *  repaint it, and a reload must not stack listeners. */
 function onHtmlPreviewLoad() {
+    htmlTranslateRefresh.value = false
     // A real reload replaces the document under the inspector, so the selected
     // element no longer exists. The first load has no inspector yet (no-op).
     htmlInspect.onDocumentLoad()
@@ -1250,6 +1373,55 @@ defineExpose({
 </script>
 
 <style scoped>
+/* ── Translation bar / translated text ── */
+.file-translate-bar {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-2, 4px) var(--space-4, 8px);
+  border-bottom: 1px solid var(--border-color);
+  flex-shrink: 0;
+  flex-wrap: wrap;
+}
+.file-translate-chip {
+  padding: calc(3 * var(--dp)) calc(8 * var(--dp));
+  border: none;
+  border-radius: var(--radius-sm, 4px);
+  background: var(--bg-tertiary);
+  color: var(--text-secondary);
+  font-size: var(--font-size-xs, 11px);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.file-translate-chip.is-active {
+  color: var(--accent-color);
+  background: color-mix(in srgb, var(--accent-color) 14%, transparent);
+}
+.file-translate-chip:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.file-translate-lang {
+  font-size: var(--font-size-xs, 11px);
+  color: var(--text-hint);
+}
+.file-translate-spacer {
+  flex: 1;
+}
+.file-translate-text {
+  flex: 1;
+  min-height: 0;
+  margin: 0;
+  padding: var(--space-4, 8px);
+  overflow: auto;
+  font-family: inherit;
+  font-size: var(--font-size-sm, 12px);
+  line-height: 1.65;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--text-primary);
+}
+
 .file-viewer {
     display: flex;
     flex: 1;

@@ -2665,6 +2665,12 @@ export default {
       folderName: '输入文件夹名：',
       newName: '输入新名称：',
     },
+    translate: {
+      original: '原文',
+      translation: '译文',
+      retranslate: '重新翻译',
+      failed: '翻译失败，请稍后重试',
+    },
     viewer: {
       fileTooLarge: '文件过大，无法在浏览器中预览',
       binaryFile: '二进制文件，无法在浏览器中预览',
@@ -2780,6 +2786,7 @@ export default {
       fileHistory: '文件历史',
       shareExternal: '分享',
       quoteInChat: '引用对话',
+      translate: '翻译',
       inspectElement: '检查元素',
       inspectHint: '点击页面元素以引用，Esc 退出',
       shareLink: '分享链接',

@@ -93,13 +93,11 @@ type Translation struct {
 	CreatedAt  int64  `json:"createdAt"`
 }
 
-// Hooks swapped by tests. Production always resolves the user's summary model.
-var (
-	newSummarizer = func() summarize.Summarizer {
-		return summarize.NewAISummarizer(model.ConfigInstance.AISummary)
-	}
-	askLossless = summarize.AskAboutContextLossless
-)
+// newSummarizer is swapped by tests; production always resolves the user's
+// summary model.
+var newSummarizer = func() summarize.Summarizer {
+	return summarize.NewAISummarizer(model.ConfigInstance.AISummary)
+}
 
 // Translate returns text translated into targetLang.
 //
@@ -153,7 +151,7 @@ func Translate(ctx context.Context, text, targetLang string, refresh bool) (Tran
 		}
 		maxTokens := summarize.OutputBudgetForModel(modelID, want)
 
-		out, err := askLossless(callCtx, summarizer, systemPrompt, chunk, question, maxTokens)
+		out, err := summarize.AskAboutContextLossless(callCtx, summarizer, systemPrompt, chunk, question, maxTokens)
 		if err != nil {
 			if errors.Is(err, summarize.ErrOutputTruncated) {
 				return Translation{}, ErrTooLong

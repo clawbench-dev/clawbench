@@ -3,7 +3,13 @@ package handler
 import (
 	"errors"
 	"net/http"
+	"net/url"
+	"os"
+	"path"
+	"path/filepath"
+	"strings"
 
+	"clawbench/internal/model"
 	"clawbench/internal/texttrans"
 )
 
@@ -49,4 +55,130 @@ func writeTranslateError(w http.ResponseWriter, r *http.Request, err error) {
 	default:
 		writeLocalizedErrorf(w, r, http.StatusInternalServerError, "InternalError")
 	}
+}
+
+// maxTranslateFragments caps one fragment request. A CSV preview can have
+// thousands of cells; past this the request is refused instead of spending a
+// minute on model calls.
+const maxTranslateFragments = 5000
+
+// ServeTranslateFragments handles POST /api/ai/translate/fragments: translate a
+// list of independent strings (table cells) and return them in the same order.
+func ServeTranslateFragments(w http.ResponseWriter, r *http.Request) {
+	if !requireMethod(w, r, http.MethodPost) {
+		return
+	}
+	var req struct {
+		Fragments  []string `json:"fragments"`
+		TargetLang string   `json:"targetLang"`
+		Refresh    bool     `json:"refresh"`
+	}
+	if !decodeJSON(w, r, &req) {
+		return
+	}
+	if len(req.Fragments) > maxTranslateFragments {
+		writeLocalizedErrorf(w, r, http.StatusBadRequest, "TranslateTooLong")
+		return
+	}
+	translations, err := texttrans.TranslateFragments(r.Context(), req.Fragments, req.TargetLang, req.Refresh)
+	if err != nil {
+		writeTranslateError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"translations": translations})
+}
+
+// ServeTranslateHTMLPreview serves a translated copy of an HTML file.
+//
+// The translated document is served from this endpoint instead of the file's
+// own URL, so a <base> tag is injected to keep relative stylesheets, images and
+// scripts resolving beside the original file.
+func ServeTranslateHTMLPreview(w http.ResponseWriter, r *http.Request) {
+	if !requireMethod(w, r, http.MethodGet) {
+		return
+	}
+	projectPath, ok := requireProject(w, r)
+	if !ok {
+		return
+	}
+	raw := r.URL.Query().Get("path")
+	if raw == "" {
+		writeLocalizedErrorf(w, r, http.StatusBadRequest, "InvalidPath")
+		return
+	}
+
+	var absPath string
+	var baseHref string
+	if filepath.IsAbs(raw) {
+		if !isPathUnderAnyRoot(raw) {
+			writeLocalizedError(w, r, model.Forbidden(nil, "AccessDenied"))
+			return
+		}
+		absPath = filepath.Clean(raw)
+	} else {
+		basePath, _ := filepath.Abs(projectPath)
+		resolved, ok := validateAndResolveReadPath(w, r, basePath, path.Clean(raw))
+		if !ok {
+			return
+		}
+		absPath = resolved
+		baseHref = rawFileBaseHref(raw)
+	}
+
+	info, err := os.Stat(absPath)
+	if err != nil || info.IsDir() {
+		writeLocalizedError(w, r, model.NotFound(nil, "FileNotFoundShort"))
+		return
+	}
+	if info.Size() > 8<<20 {
+		writeLocalizedErrorf(w, r, http.StatusBadRequest, "FileTooLarge")
+		return
+	}
+	data, err := os.ReadFile(absPath)
+	if err != nil {
+		writeLocalizedError(w, r, model.NotFound(nil, "FileNotFoundShort"))
+		return
+	}
+
+	refresh := r.URL.Query().Get("refresh") == "1"
+	htmlOut, err := texttrans.TranslateMarkup(r.Context(), string(data), r.URL.Query().Get("lang"), refresh)
+	if err != nil {
+		writeTranslateError(w, r, err)
+		return
+	}
+	if baseHref != "" {
+		htmlOut = injectBaseHref(htmlOut, baseHref)
+	}
+
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	_, _ = w.Write([]byte(htmlOut))
+}
+
+// rawFileBaseHref builds the directory URL the preview's relative references
+// must resolve against, matching /api/fs/raw/.
+func rawFileBaseHref(relPath string) string {
+	dir := path.Dir(relPath)
+	if dir == "." || dir == "/" {
+		return "/api/fs/raw/"
+	}
+	segments := strings.Split(dir, "/")
+	for i, s := range segments {
+		segments[i] = url.PathEscape(s)
+	}
+	return "/api/fs/raw/" + strings.Join(segments, "/") + "/"
+}
+
+// injectBaseHref puts the base tag first in <head>, so every relative reference
+// in the document resolves against the original file's directory.
+func injectBaseHref(doc, href string) string {
+	tag := `<base href="` + href + `">`
+	lower := strings.ToLower(doc)
+	if i := strings.Index(lower, "<head"); i >= 0 {
+		if j := strings.Index(lower[i:], ">"); j >= 0 {
+			at := i + j + 1
+			return doc[:at] + tag + doc[at:]
+		}
+	}
+	return tag + doc
 }

@@ -49,14 +49,39 @@ func seedMessage(t *testing.T, id int64, subject, body string, bodyFetched bool)
 	require.NoError(t, err)
 }
 
-// stubAsk replaces the model call for the duration of one test. It returns the
-// captured system prompt / context / question so tests can assert on the wire
-// content.
+// scriptedSummarizer answers one-shot calls with fn. Tests script the model at
+// this level rather than swapping a package hook, because the plain and the
+// markup paths both go through summarize.AskAboutContextLossless and must see
+// the same answer.
+type scriptedSummarizer struct {
+	fn        func(systemPrompt, contextBlock, question string) (string, error)
+	truncated bool
+}
+
+func (s scriptedSummarizer) Summarize(context.Context, string, string) (string, error) {
+	return "", nil
+}
+
+func (s scriptedSummarizer) DoAskPass(_ context.Context, systemPrompt, stable, rolling string, _ int) (string, error) {
+	return s.fn(systemPrompt, stable, rolling)
+}
+
+func (s scriptedSummarizer) DoAskPassDetailed(_ context.Context, systemPrompt, stable, rolling string, _ int) (string, bool, error) {
+	out, err := s.fn(systemPrompt, stable, rolling)
+	return out, s.truncated, err
+}
+
+func stubModel(t *testing.T, fn func(systemPrompt, contextBlock, question string) (string, error)) {
+	t.Helper()
+	orig := newSummarizer
+	newSummarizer = func() summarize.Summarizer { return scriptedSummarizer{fn: fn} }
+	t.Cleanup(func() { newSummarizer = orig })
+}
+
+// stubAsk answers every call with the same text and records what was sent.
 func stubAsk(t *testing.T, answer string, err error, calls *int, capture *[3]string) {
 	t.Helper()
-	origNew, origAsk := newSummarizer, askLossless
-	newSummarizer = func() summarize.Summarizer { return fakeSummarizer{} }
-	askLossless = func(_ context.Context, _ summarize.Summarizer, systemPrompt, contextBlock, question string, _ int) (string, error) {
+	stubModel(t, func(systemPrompt, contextBlock, question string) (string, error) {
 		if calls != nil {
 			*calls++
 		}
@@ -64,15 +89,8 @@ func stubAsk(t *testing.T, answer string, err error, calls *int, capture *[3]str
 			*capture = [3]string{systemPrompt, contextBlock, question}
 		}
 		return answer, err
-	}
-	t.Cleanup(func() {
-		newSummarizer, askLossless = origNew, origAsk
 	})
 }
-
-type fakeSummarizer struct{}
-
-func (fakeSummarizer) Summarize(context.Context, string, string) (string, error) { return "", nil }
 
 func TestTranslateUsesPromptAndCaches(t *testing.T) {
 	setupDB(t)
@@ -166,7 +184,12 @@ func TestTranslateTruncatedOutputIsAnError(t *testing.T) {
 	setupDB(t)
 	seedMessage(t, 12, "Hi", "Body", true)
 
-	stubAsk(t, "", summarize.ErrOutputTruncated, nil, nil)
+	orig := newSummarizer
+	newSummarizer = func() summarize.Summarizer {
+		return scriptedSummarizer{fn: func(string, string, string) (string, error) { return "", nil }, truncated: true}
+	}
+	t.Cleanup(func() { newSummarizer = orig })
+
 	_, err := Translate(context.Background(), 12, "zh", false)
 	assert.ErrorIs(t, err, ErrTooLong)
 
@@ -212,16 +235,13 @@ func TestTranslateSplitsLongBodyAndJoinsParts(t *testing.T) {
 	second := strings.Repeat("B", texttrans.ChunkRunes)
 	seedMessage(t, 15, "Long", first+"\n"+second, true)
 
-	origNew, origAsk := newSummarizer, askLossless
-	newSummarizer = func() summarize.Summarizer { return fakeSummarizer{} }
 	var questions []string
 	var bodies []string
-	askLossless = func(_ context.Context, _ summarize.Summarizer, _, contextBlock, question string, _ int) (string, error) {
+	stubModel(t, func(_, contextBlock, question string) (string, error) {
 		questions = append(questions, question)
 		bodies = append(bodies, contextBlock)
 		return "译文" + string(rune('0'+len(questions))), nil
-	}
-	t.Cleanup(func() { newSummarizer, askLossless = origNew, origAsk })
+	})
 
 	got, err := Translate(context.Background(), 15, "zh", false)
 	require.NoError(t, err)

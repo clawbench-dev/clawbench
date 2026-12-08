@@ -2666,6 +2666,12 @@ export default {
       folderName: 'Enter folder name:',
       newName: 'Enter new name:',
     },
+    translate: {
+      original: 'Original',
+      translation: 'Translation',
+      retranslate: 'Translate again',
+      failed: 'Translation failed. Try again in a moment.',
+    },
     viewer: {
       fileTooLarge: 'File too large to preview in browser',
       binaryFile: 'Binary file, cannot preview in browser',
@@ -2781,6 +2787,7 @@ export default {
       fileHistory: 'File history',
       shareExternal: 'Share',
       quoteInChat: 'Quote in chat',
+      translate: 'Translate',
       inspectElement: 'Inspect element',
       inspectHint: 'Click an element to quote it. Esc to exit',
       shareLink: 'Share link',
