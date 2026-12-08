@@ -196,7 +196,7 @@
         <!-- Source view with a translation: show the translated text instead of
              the raw source. Rendered markdown already gets the translated file
              above, so this branch is only reachable in source mode. -->
-        <pre v-else-if="!editing && showingTranslation && textTranslation" class="file-translate-text">{{ textTranslation }}</pre>
+        <pre v-else-if="!editing && showingTranslation && textTranslation" class="file-translate-text hljs" v-html="translatedCodeHtml"></pre>
         <CodeMirrorViewer
           v-else
           ref="cmEditorRef"
@@ -303,7 +303,7 @@
           <AlertTriangle :size="14" />
           {{ t('file.viewer.truncated') }}
         </div>
-        <pre v-if="!editing && !isUntitled && showingTranslation && textTranslation" class="file-translate-text">{{ textTranslation }}</pre>
+        <pre v-if="!editing && !isUntitled && showingTranslation && textTranslation" class="file-translate-text hljs" v-html="translatedCodeHtml"></pre>
         <CodeMirrorViewer
           v-else
           ref="cmEditorRef"
@@ -392,6 +392,7 @@ import { parseTable } from '@/utils/csvTable'
 import { apiPost } from '@/utils/api'
 import { TRANSLATE_TIMEOUT_MS } from '@/utils/apiTimeouts'
 import { SUPPORTED_LOCALES } from '@/i18n/locales'
+import { highlightCode, languageVersion } from '@/utils/highlight'
 import { store } from '@/stores/app.ts'
 import { useAppMode } from '@/composables/useAppMode.ts'
 import { useFileNavStack } from '@/composables/useFileNavStack.ts'
@@ -498,6 +499,17 @@ const textTranslation = ref('')
 const tableTranslation = ref(null)
 const htmlTranslateTs = ref(Date.now())
 const htmlTranslateRefresh = ref(false)
+
+/**
+ * The translated source keeps its syntax colours: the text is passed through the
+ * same highlighter the markdown code blocks use (identifiers, keywords and
+ * punctuation survive translation, so the colours still line up). A language
+ * from the lazy tier is warmed by the first call and repaints when it lands.
+ */
+const translatedCodeHtml = computed(() => {
+    void languageVersion.value
+    return highlightCode(textTranslation.value, rawFileLanguage.value)
+})
 
 const translateLangLabel = computed(
     () => SUPPORTED_LOCALES.find((l) => l.code === translateLang.value)?.label ?? translateLang.value,

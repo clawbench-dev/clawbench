@@ -159,6 +159,7 @@ vi.mock('@/composables/useCodeEditorSave.ts', () => ({
 vi.mock('@/utils/fileType.ts', () => ({
   getFileType: (name: string) => {
     if (name.endsWith('.md')) return { isMarkdown: true, isHtml: false, isImage: false, isAudio: false, isVideo: false, isPdf: false, lang: 'markdown' }
+    if (name.endsWith('.ts')) return { isMarkdown: false, isHtml: false, isImage: false, isAudio: false, isVideo: false, isPdf: false, isOffice: false, lang: 'typescript' }
     if (name.endsWith('.html')) return { isMarkdown: false, isHtml: true, isImage: false, isAudio: false, isVideo: false, isPdf: false, lang: 'xml' }
     if (name.endsWith('.png')) return { isMarkdown: false, isHtml: false, isImage: true, isAudio: false, isVideo: false, isPdf: false, lang: '' }
     if (name.endsWith('.pdf')) return { isMarkdown: false, isHtml: false, isImage: false, isAudio: false, isVideo: false, isPdf: true, lang: '' }
@@ -1514,6 +1515,17 @@ describe('FileViewer', () => {
       await wrapper.findAll('.file-translate-chip')[0].trigger('click')
       expect(wrapper.find('.file-translate-text').exists()).toBe(false)
       expect(wrapper.findComponent({ name: 'CodeMirrorViewer' }).exists()).toBe(true)
+    })
+
+    it('keeps syntax colours in the translated code', async () => {
+      mockApiPost.mockResolvedValue({ translation: { text: 'const 常量 = 1' } })
+      const wrapper = mountViewer({ file: codeFile })
+      await wrapper.findComponent({ name: 'FileHeader' }).vm.$emit('translate', 'zh')
+      await flushPromises()
+
+      // Highlighted through the same highlighter as markdown code blocks, so a
+      // translated file still reads as code.
+      expect(wrapper.find('.file-translate-text').html()).toContain('hljs-')
     })
 
     it('translates a CSV by cell and keeps the table shape', async () => {
