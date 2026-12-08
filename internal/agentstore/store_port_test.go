@@ -323,6 +323,9 @@ func TestAgentSchemaMatchesProduction(t *testing.T) {
 		// Per-agent tool grant (JSON) for the built-in backend. Only that
 		// backend reads it; an external CLI's tools live in its own process.
 		"tool_policy": true,
+		// Per-agent skill whitelist (JSON array of canonical names). Empty means
+		// no cross-agent skill is injected into this agent's prompt.
+		"skill_allow": true,
 		// Per-agent opt-out of project context files (AGENTS.md / CLAUDE.md).
 		// Built-in backend only: an external CLI discovers those itself.
 		"skip_project_context": true,

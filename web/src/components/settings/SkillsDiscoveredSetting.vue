@@ -63,24 +63,6 @@
         >
           {{ t('settings.items.skillsShadowed') }}
         </span>
-        <!-- Per-skill opt-out from AUTOMATIC injection. An explicit "#name"
-             reference keeps working, hence the wording "自动注入" rather than
-             "启用". The switch geometry comes from the shared
-             .settings-item__switch rules in components.css — only the layout
-             (push to the right) lives here, so its size cannot drift from every
-             other switch in the settings panel. -->
-        <label
-          class="settings-item__switch skills-item-switch"
-          :title="t('settings.items.skillsAutoInjectDesc')"
-        >
-          <input
-            type="checkbox"
-            class="settings-item__switch-input"
-            :checked="isSkillInjected(s.name)"
-            @change="toggleInjected(s.name, ($event.target as HTMLInputElement).checked)"
-          />
-          <span class="settings-item__switch-track"></span>
-        </label>
       </div>
       <!-- One chip per backend, wrapping when the line runs out of width. No
            "agent"/"backend" prefix: the icon already says which tool it is. -->
@@ -137,24 +119,16 @@ import {
   loadSkills,
   rescanSkills,
   skillSourceLabel,
-  isSkillInjected,
-  setSkillInjected,
   type SkillRow,
 } from '@/composables/useSkillsState'
-import { useSettingsConfig } from '@/composables/useSettingsConfig'
 import { getBackendDisplayName } from '@/utils/backendNames'
 import { revealInFileManager, verifyFilePaths } from '@/composables/useFilePathAnnotation'
 
 const { t } = useI18n()
-const { getServerValueWithDefault } = useSettingsConfig()
 const { skills, skipped, rescanning } = useSkillsState()
 
 const searchQuery = ref('')
 const showSkipped = ref(false)
-
-function toggleInjected(name: string, injected: boolean) {
-  void setSkillInjected(name, injected)
-}
 
 // Stable codes from the server, localized here so the wire format never
 // depends on the server's language. An unknown code falls back to itself.
@@ -177,7 +151,7 @@ function sourceLabel(s: SkillRow): string {
 }
 
 async function rescan() {
-  await rescanSkills(getServerValueWithDefault('skills.enabled') !== false)
+  await rescanSkills()
 }
 
 // ── Path jump ──
@@ -194,7 +168,7 @@ function exists(p: string): boolean {
 }
 
 onMounted(async () => {
-  await loadSkills(getServerValueWithDefault('skills.enabled') !== false)
+  await loadSkills()
   await verifyPaths()
 })
 
@@ -382,13 +356,6 @@ function openPath(p: string) {
   opacity: var(--opacity-disabled);
 }
 .skills-item-path__icon {
-  flex-shrink: 0;
-}
-/* Layout only: the switch's geometry comes from the shared
-   .settings-item__switch rules (components.css). Re-declaring size here would
-   compile to a scoped 0,2,0 selector and silently outrank the shared one. */
-.skills-item-switch {
-  margin-left: auto;
   flex-shrink: 0;
 }
 /* A shadowed row stays in the list (the user needs to see everything that is

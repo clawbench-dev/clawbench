@@ -70,18 +70,12 @@ export interface SkillDirRow {
 //   - one request per refresh instead of one per card,
 //   - a sync triggered in the settings card updates the list card too (a
 //     per-component fetch would leave the list stale until the page reopened).
-// Mirrors the server default (skills.enabled defaults to false — auto-injection
-// is opt-in). Overwritten by loadSkills() with the server's actual value; this
-// only avoids showing "on" for the instant before the first load resolves.
-const enabled = ref(false)
 /**
  * Whether the session project's `.agents/skills` are injected automatically.
  * Off by default: those skills come from the working tree, which may be a
  * repository the user never read.
  */
 const projectAutoInject = ref(false)
-/** Canonical names the user switched off (automatic injection only). */
-const disabled = ref<string[]>([])
 const dirs = ref<string[]>([])
 /**
  * Skill directories scoped to the CURRENT project. Kept apart from `dirs` for
@@ -140,8 +134,8 @@ const SKILLS_CACHE_TTL_MS = 30_000
 
 /**
  * Canonical skill name — the identity the backend compares (lowercased, one
- * leading "/" stripped). Mirrors model.CanonicalSkillName; used for the
- * disabled list and for the `#` menu's dedupe key.
+ * leading "/" stripped). Mirrors model.CanonicalSkillName; used for the `#`
+ * menu's dedupe key.
  */
 export function canonicalSkillName(name: string): string {
   return name.trim().replace(/^\//, '').toLowerCase()
@@ -178,22 +172,19 @@ export function skillSourceLabel(
 }
 
 /**
- * Load the skills state. `enabled` comes from the shared settings store so a
- * PATCH elsewhere is reflected here; the directories, repos and discovered
- * skills come from GET /api/skills, which reports RESOLVED directories
- * (including the default fallback).
+ * Load the skills state from GET /api/skills, which reports the resolved
+ * directories (including the default fallback), the configured sources and the
+ * discovered skills.
  *
- * `enabledFallback` is passed in by the caller because the settings store is a
- * composable bound to the component, not module state.
+ * Automatic injection is NOT part of this response: it is configured per agent
+ * (Agent.SkillAllow) in the agent settings page, not globally.
  */
-export async function loadSkills(enabledFallback: boolean): Promise<void> {
+export async function loadSkills(): Promise<void> {
   try {
-    enabled.value = enabledFallback
     const res = await fetch('/api/skills')
     if (!res.ok) return
     const data = await res.json()
     projectAutoInject.value = data?.project_auto_inject === true
-    disabled.value = Array.isArray(data?.disabled) ? data.disabled.map(String) : []
     dirs.value = Array.isArray(data?.dirs) ? data.dirs : []
     projectDirs.value = Array.isArray(data?.project_dirs) ? data.project_dirs : []
     repos.value = Array.isArray(data?.repos) ? data.repos : []
@@ -208,41 +199,6 @@ export async function loadSkills(enabledFallback: boolean): Promise<void> {
   } catch (err) {
     appLog.w(TAG, 'load failed', err)
   }
-}
-
-/**
- * Turn automatic injection on or off for ONE skill name.
- *
- * The switch governs the system-prompt table only: an explicit `#name`
- * reference keeps working, which is why the label says "自动注入" rather than
- * "启用". The server canonicalizes and stores the list; this function mirrors
- * the result locally so the row updates without a round-trip reload.
- */
-export async function setSkillInjected(name: string, injected: boolean): Promise<void> {
-  const key = canonicalSkillName(name)
-  if (!key) return
-  const prev = disabled.value
-  const next = injected ? prev.filter((n) => n !== key) : [...new Set([...prev, key])]
-  disabled.value = next
-  try {
-    const res = await fetch('/api/config', {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ skills: { disabled: next } }),
-    })
-    if (!res.ok) {
-      disabled.value = prev
-      appLog.w(TAG, 'set skill injection failed', res.status)
-    }
-  } catch (err) {
-    disabled.value = prev
-    appLog.w(TAG, 'set skill injection failed', err)
-  }
-}
-
-/** Whether a skill name is currently excluded from automatic injection. */
-export function isSkillInjected(name: string): boolean {
-  return !disabled.value.includes(canonicalSkillName(name))
 }
 
 /**
@@ -305,8 +261,8 @@ export async function saveProjectRepos(next: RepoRow[], tokens: Record<number, s
       const body = await res.json().catch(() => null)
       throw new Error(body?.error || `HTTP ${res.status}`)
     }
-    // The caller reloads the shared state (see SkillsReposSetting): reloading
-    // here would need `enabledFallback`, which only the component knows.
+    // The caller reloads the shared state (see SkillsReposSetting) so the list
+    // and the sync state stay one snapshot.
     return true
   } catch (err) {
     projectReposError.value = err instanceof Error ? err.message : String(err)
@@ -350,7 +306,7 @@ export async function saveProjectDirs(next: string[]): Promise<boolean> {
  * Backed by POST /api/skills/rescan; use `refreshSkills` to also pull git
  * remotes. Returns normally on failure — the reload keeps the last good list.
  */
-export async function rescanSkills(enabledFallback: boolean): Promise<void> {
+export async function rescanSkills(): Promise<void> {
   rescanning.value = true
   try {
     await fetch('/api/skills/rescan', { method: 'POST' })
@@ -359,7 +315,7 @@ export async function rescanSkills(enabledFallback: boolean): Promise<void> {
   } finally {
     rescanning.value = false
   }
-  await loadSkills(enabledFallback)
+  await loadSkills()
 }
 
 /**
@@ -398,9 +354,9 @@ export function resetSkillsCache(): void {
  * changed source directory on its own; without re-fetching here the menu would
  * keep showing the list captured when the page opened.
  *
- * It deliberately does NOT touch `enabled`. The master switch governs AUTOMATIC
- * injection (the system-prompt table); an explicit `#name` reference works
- * either way, so the menu must list skills even when the switch is off.
+ * Automatic injection does not matter here: an explicit `#name` reference works
+ * regardless of any agent's whitelist, so the menu always lists every discovered
+ * skill.
  */
 export async function ensureSkillsLoaded(): Promise<void> {
   if (loaded.value && Date.now() - loadedAt < SKILLS_CACHE_TTL_MS) return
@@ -479,9 +435,7 @@ export function skillMenuRows(): SkillRow[] {
 /** Shared, read-only view of the skills state for both cards. */
 export function useSkillsState() {
   return {
-    enabled,
     projectAutoInject,
-    disabled,
     dirs,
     projectDirs,
     repos,

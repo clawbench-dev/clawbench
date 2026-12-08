@@ -154,7 +154,7 @@ interface RepoListRow {
 }
 
 const { t } = useI18n()
-const { getServerValueWithDefault, setServerValue } = useSettingsConfig()
+const { setServerValue } = useSettingsConfig()
 const {
   repos,
   projectRepos,
@@ -237,7 +237,7 @@ const mergedError = computed(
 
 function load() {
   rowTokens.value = {}
-  return loadSkills(getServerValueWithDefault('skills.enabled') !== false)
+  return loadSkills()
 }
 
 /**

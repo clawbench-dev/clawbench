@@ -2,22 +2,14 @@
   <div class="skills-scan">
     <div class="skills-desc">{{ description }}</div>
 
-    <!-- Master switch for the whole feature. Off stops injecting the skill
-         table into any system prompt; scanning and the discovered listing keep
-         working, so this is deliberately NOT a per-source switch. -->
-    <SettingsItem
-      :label="t('settings.items.skillsEnabled')"
-      :description="t('settings.items.skillsEnabledDesc')"
-      type="switch"
-      :model-value="enabled"
-      @update:model-value="onToggleEnabled"
-    />
-
     <!-- Project skills come from the working tree, which may be a repository
          the user has never read, and their description is copied into the
          system prompt on every turn. That is a different risk from a skill the
          user configured themselves, so it gets its own switch and is off by
-         default. The listing below still shows them either way. -->
+         default. The listing below still shows them either way.
+
+         Automatic injection of GLOBAL skills is configured per agent (the
+         agent settings page), not here — so this card has no master switch. -->
     <SettingsItem
       :label="t('settings.items.skillsProjectAutoInject')"
       :description="t('settings.items.skillsProjectAutoInjectDesc')"
@@ -38,23 +30,14 @@ import { useSkillsState, loadSkills } from '@/composables/useSkillsState'
 defineProps<{ description?: string }>()
 
 const { t } = useI18n()
-const { getServerValueWithDefault, setServerValue } = useSettingsConfig()
+const { setServerValue } = useSettingsConfig()
 
 // Shared with the sibling cards (dirs / repos / discovered) so they all read one
 // GET /api/skills response and a change in any card is reflected in the others.
-const { enabled, projectAutoInject } = useSkillsState()
+const { projectAutoInject } = useSkillsState()
 
 function load() {
-  return loadSkills(getServerValueWithDefault('skills.enabled') !== false)
-}
-
-async function onToggleEnabled(v: unknown) {
-  enabled.value = Boolean(v)
-  try {
-    await setServerValue('skills.enabled', enabled.value)
-  } finally {
-    await load()
-  }
+  return loadSkills()
 }
 
 async function onToggleProjectAutoInject(v: unknown) {

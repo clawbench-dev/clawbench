@@ -29,19 +29,17 @@ const (
 
 // skillsListResponse is the payload of GET /api/skills.
 type skillsListResponse struct {
-	Enabled bool     `json:"enabled"`
-	Dirs    []string `json:"dirs"`
+	Dirs []string `json:"dirs"`
 	// ProjectAutoInject reports whether the session project's
 	// <projectPath>/.agents/skills are injected automatically. The listing below
 	// includes them either way — this switch governs the system-prompt table.
-	ProjectAutoInject bool `json:"project_auto_inject"`
-	// Disabled lists canonical skill names the user switched off. Like
-	// Enabled, it only affects automatic injection: an explicit "#name"
-	// reference still resolves them.
-	Disabled     []string `json:"disabled"`
-	RefreshHours int      `json:"refresh_hours"`
-	LastError    string   `json:"last_error"`
-	LastSyncAt   int64    `json:"last_sync_at"`
+	//
+	// Automatic injection of GLOBAL skills is configured per agent
+	// (Agent.SkillAllow), not here.
+	ProjectAutoInject bool   `json:"project_auto_inject"`
+	RefreshHours      int    `json:"refresh_hours"`
+	LastError         string `json:"last_error"`
+	LastSyncAt        int64  `json:"last_sync_at"`
 	// Repos are the GLOBAL git sources (visible to every project).
 	Repos []configSkillRepo `json:"repos"`
 	// ProjectRepos are the git sources scoped to the requesting project. They
@@ -216,10 +214,8 @@ func ServeSkills(w http.ResponseWriter, r *http.Request) {
 	}
 
 	resp := skillsListResponse{
-		Enabled:           cfg.Skills.Enabled,
 		Dirs:              cfg.ResolveSkillsDirs(),
 		ProjectAutoInject: cfg.Skills.ProjectAutoInject,
-		Disabled:          cfg.Skills.Disabled,
 		RefreshHours:      cfg.Skills.RefreshHours,
 		LastError:         cfg.Skills.LastError,
 		LastSyncAt:        cfg.Skills.LastSyncAt,

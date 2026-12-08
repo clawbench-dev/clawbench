@@ -38,19 +38,25 @@ func setupSkillInjection(t *testing.T) (agentID string) {
 	// installed skills.
 	t.Setenv("HOME", t.TempDir())
 	model.ConfigInstance = model.Config{
-		Skills: model.SkillsConfig{Enabled: true, Dirs: []string{filepath.Join(root, "user")}},
+		Skills: model.SkillsConfig{Dirs: []string{filepath.Join(root, "user")}},
 	}
 
 	ownDir := filepath.Join(root, "native")
+	userDir := filepath.Join(root, "user")
 	require.NoError(t, os.MkdirAll(ownDir, 0o755))
+	require.NoError(t, os.MkdirAll(userDir, 0o755))
 	model.GetBackendRegistry()
 	model.BackendRegistry = []model.BackendSpec{
 		{ID: "testagent", Backend: "testagent", NativeSkillsDirs: []string{ownDir}},
 	}
-	agent := &model.Agent{ID: "testagent", Backend: "testagent"}
+	// The skill lives in a user directory, so it needs a whitelist entry to be
+	// injected (per-agent automatic injection is opt-in).
+	agent := &model.Agent{ID: "testagent", Backend: "testagent", SkillAllow: []string{"demo-skill"}}
 	model.ReplaceAgents(map[string]*model.Agent{"testagent": agent}, []*model.Agent{agent})
 
-	skillDir := filepath.Join(ownDir, "demo")
+	// The skill must live in a GLOBAL source that is not the agent's own native
+	// directory: built-in skills are never injected.
+	skillDir := filepath.Join(userDir, "demo")
 	require.NoError(t, os.MkdirAll(skillDir, 0o755))
 	require.NoError(t, os.WriteFile(filepath.Join(skillDir, "SKILL.md"),
 		[]byte("---\nname: demo-skill\ndescription: A demo\n---\n"), 0o644))
@@ -137,7 +143,7 @@ func TestAppendSkillsSection_NoSkillsLeavesPromptUnchanged(t *testing.T) {
 	// ~/.agents/skills, so without this the test would see the developer's own
 	// installed skills and the prompt would not stay unchanged.
 	t.Setenv("HOME", t.TempDir())
-	model.ConfigInstance = model.Config{Skills: model.SkillsConfig{Enabled: true, Dirs: []string{filepath.Join(model.DataDir, "user")}}}
+	model.ConfigInstance = model.Config{Skills: model.SkillsConfig{Dirs: []string{filepath.Join(model.DataDir, "user")}}}
 	model.GetBackendRegistry()
 	model.BackendRegistry = []model.BackendSpec{
 		{ID: "bare", Backend: "bare", NativeSkillsDirs: []string{filepath.Join(model.DataDir, "nothing")}},

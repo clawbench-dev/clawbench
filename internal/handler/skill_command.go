@@ -9,10 +9,10 @@ import (
 // skill_command.go handles the user's explicit "#<skill-name>" reference in a
 // chat message.
 //
-// Unlike the automatic skill table (service.AppendSkillsSection, gated by
-// Skills.Enabled), an explicit reference is a direct user instruction: it is
-// injected regardless of the switch, which is why its resolution does NOT go
-// through Registry.InjectedForProject.
+// Unlike the automatic skill table (service.AppendSkillsSection, controlled by
+// each agent's skill whitelist), an explicit reference is a direct user
+// instruction: it is injected regardless of configuration, which is why its
+// resolution does NOT go through Registry.InjectedForProject.
 //
 // A skill is not an executable command — the agent "runs" it by reading its
 // SKILL.md. So the injection is an instruction to read that file, carrying the

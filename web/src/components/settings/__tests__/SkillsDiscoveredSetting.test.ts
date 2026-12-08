@@ -10,7 +10,6 @@ vi.mock('@/utils/appLog', () => ({
 
 vi.mock('@/composables/useSettingsConfig', () => ({
   useSettingsConfig: () => ({
-    getServerValueWithDefault: (key: string) => (key === 'skills.enabled' ? true : undefined),
     setServerValue: vi.fn(),
   }),
 }))
@@ -55,7 +54,6 @@ const i18n = createI18n({
           skillsSourceShared: 'Generic',
           skillsOpenPath: 'Open in file manager',
           skillsPathMissing: 'File does not exist',
-          skillsAutoInjectDesc: 'automatic injection',
           skillsShadowed: 'Shadowed',
           skillsShadowedDesc: 'shadowed by {path}',
           skillsSkipped: 'Skills that failed to load ({count})',
@@ -200,7 +198,7 @@ describe('SkillsDiscoveredSetting', () => {
     fetchMock.mockImplementation(async () => skillsResponse([
       row({ path: '/home/me/.agents/skills/fresh/SKILL.md' }),
     ]))
-    await loadSkills(true)
+    await loadSkills()
     await flushPromises()
 
     const btn = wrapper.find('.skills-item-path')
@@ -350,21 +348,5 @@ describe('SkillsDiscoveredSetting', () => {
     expect(wrapper.find('.skills-skipped__list').exists()).toBe(true)
     expect(wrapper.text()).toContain('/home/me/skills/broken/SKILL.md')
     expect(wrapper.text()).toContain('missing description')
-  })
-
-  // The per-row switch writes the canonical name into skills.disabled. The
-  // label says "automatic injection" because "#name" keeps working.
-  it('toggles automatic injection for one skill', async () => {
-    const fetchMock = vi.fn(async () => skillsResponse([row()]))
-    vi.stubGlobal('fetch', fetchMock)
-    const wrapper = mountCard()
-    await flushPromises()
-
-    await wrapper.find('.skills-item-switch input').setValue(false)
-
-    const patch = fetchMock.mock.calls.find((c) => (c[1] as RequestInit | undefined)?.method === 'PATCH')
-    expect(patch).toBeTruthy()
-    const body = JSON.parse((patch![1] as RequestInit).body as string)
-    expect(body).toEqual({ skills: { disabled: ['demo'] } })
   })
 })

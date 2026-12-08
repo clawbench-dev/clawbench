@@ -220,8 +220,12 @@ func TestRenderCommand_SizeBudget(t *testing.T) {
 		// 6749 when provider_id joined the PATCH field list, then 6986 after
 		// #611 (queued-message edit) and the catalog endpoints landed,
 		// and to 7075 when GET /api/agents gained the membershipCount note.
-		// The headroom is deliberate, not drift.
-		CommandAgent: 7100,
+		// 7100 → 7000 once PATCH /api/agents adopted `x-prompt-note`: the prompt
+		// now renders the write shape plus the few rules that change behaviour
+		// (name uniqueness, default-agent limits, tool_policy scope) instead of
+		// the avatar/ACP-ownership prose. Lower is better here — the prompt note
+		// is the contract the AI actually acts on.
+		CommandAgent: 7000,
 		// The MCP command renders four operations: GET/PATCH /api/config (the
 		// global server list) and GET/PATCH /api/agents (the per-agent policy).
 		//

@@ -100,7 +100,7 @@ func setupSkillForHandler(t *testing.T, names ...string) {
 	t.Setenv("USERPROFILE", home)
 	dir := filepath.Join(root, "user")
 	require.NoError(t, os.MkdirAll(dir, 0o755))
-	model.ConfigInstance = model.Config{Skills: model.SkillsConfig{Enabled: true, Dirs: []string{dir}}}
+	model.ConfigInstance = model.Config{Skills: model.SkillsConfig{Dirs: []string{dir}}}
 	model.ReplaceAgents(nil, nil)
 
 	for _, name := range names {
