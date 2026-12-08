@@ -17,6 +17,7 @@ import (
 	"clawbench/internal/mailstore"
 	"clawbench/internal/model"
 	"clawbench/internal/summarize"
+	"clawbench/internal/texttrans"
 )
 
 // Errors the HTTP layer maps to user-facing messages.
@@ -41,32 +42,9 @@ var (
 // Long bodies are translated paragraph by paragraph instead of being cut at a
 // character limit: a silently shortened translation is worse than a slower one.
 //
-// chunkRunes is the size of one request. It stays well under what the smallest
-// supported output window can hold after translation (a chunk of CJK text
-// becomes roughly twice its length in Latin script).
-const chunkRunes = 3000
-
-// maxChunks bounds the work one request may trigger. Past this the mail is a
-// newsletter nobody reads to the end; the caller is told it is too long instead
-// of waiting minutes for a translation.
-const maxChunks = 8
-
 // translateTimeout bounds one translation. The handler has no deadline of its
 // own, and a stalled provider must not pin the request forever.
 const translateTimeout = 5 * time.Minute
-
-// langNames maps the language codes the API accepts to the English names used
-// in the prompt. The set matches the languages the reader offers.
-var langNames = map[string]string{
-	"zh": "Simplified Chinese",
-	"en": "English",
-	"ja": "Japanese",
-	"ko": "Korean",
-	"de": "German",
-	"fr": "French",
-	"es": "Spanish",
-	"ru": "Russian",
-}
 
 // translateSystemPrompt is the English form of the reviewed Chinese draft.
 const translateSystemPrompt = `You are a professional email translator. Translate the email body the user provides into the target language.
@@ -84,19 +62,6 @@ Rules:
 // when the mail is translated in place (see html.go).
 const fragmentRule = `8. The user provides the text of one email as a JSON array of fragments. Translate each fragment separately and return a JSON string array of the same length: the order and number of items must match the input exactly; never merge, split, add, remove or reorder fragments. The array holds only the translations — no code fences, no commentary.`
 
-// SupportedLangs lists the accepted target languages, in the order the reader
-// shows them.
-func SupportedLangs() []string {
-	return []string{"zh", "en", "ja", "ko", "de", "fr", "es", "ru"}
-}
-
-// IsSupportedLang reports whether code is a language this package can translate
-// into.
-func IsSupportedLang(code string) bool {
-	_, ok := langNames[strings.ToLower(strings.TrimSpace(code))]
-	return ok
-}
-
 // Hooks swapped by tests. Production always resolves the user's summary model.
 var (
 	newSummarizer = func() summarize.Summarizer {
@@ -112,7 +77,7 @@ var (
 // (message, language) so reopening a mail is instant.
 func Translate(ctx context.Context, messageID int64, targetLang string, refresh bool) (mailstore.MailTranslation, error) {
 	lang := strings.ToLower(strings.TrimSpace(targetLang))
-	langName, ok := langNames[lang]
+	langName, ok := texttrans.LangName(lang)
 	if !ok {
 		return mailstore.MailTranslation{}, ErrUnsupportedLang
 	}
@@ -170,8 +135,8 @@ func Translate(ctx context.Context, messageID int64, targetLang string, refresh 
 	}
 
 	if result.BodyHTML == "" {
-		chunks := splitBody(body)
-		if len(chunks) > maxChunks {
+		chunks := texttrans.SplitChunks(body)
+		if len(chunks) > texttrans.MaxChunks {
 			return mailstore.MailTranslation{}, ErrTooLong
 		}
 		bodyOut, err := translateChunks(callCtx, summarizer, modelID, msg.Subject, chunks, langName)
@@ -223,43 +188,6 @@ func translateChunks(ctx context.Context, summarizer summarize.Summarizer, model
 		parts = append(parts, strings.TrimSpace(out))
 	}
 	return strings.Join(parts, "\n\n"), nil
-}
-
-// splitBody cuts the body into chunks the model can answer in one pass.
-//
-// It prefers paragraph boundaries, so a chunk never ends mid-sentence unless a
-// single paragraph is longer than chunkRunes. Nothing is dropped: the
-// concatenation of all chunks is the original body.
-func splitBody(body string) []string {
-	runes := []rune(body)
-	chunks := make([]string, 0, len(runes)/chunkRunes+1)
-	for len(runes) > chunkRunes {
-		cut := chunkRunes
-		for i := cut - 1; i >= 0; i-- {
-			if runes[i] == '\n' {
-				cut = i
-				break
-			}
-		}
-		// No paragraph break in the window: cut at the limit (a single very
-		// long paragraph), never at zero.
-		if cut == 0 {
-			cut = chunkRunes
-		}
-		if s := strings.TrimSpace(string(runes[:cut])); s != "" {
-			chunks = append(chunks, s)
-		}
-		runes = runes[cut:]
-		// The break itself belongs to no chunk; skip the whitespace run it
-		// left behind so the next chunk does not start with a blank line.
-		for len(runes) > 0 && (runes[0] == '\n' || runes[0] == '\r' || runes[0] == ' ' || runes[0] == '\t') {
-			runes = runes[1:]
-		}
-	}
-	if s := strings.TrimSpace(string(runes)); s != "" {
-		chunks = append(chunks, s)
-	}
-	return chunks
 }
 
 // sourceText returns the message body as plain text plus the raw HTML part.

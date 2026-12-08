@@ -625,6 +625,11 @@ export default {
       loadOlder: 'Load older comments',
       ci: 'Pipelines',
       ciEmpty: 'No pipelines for this change yet',
+      translate: 'Translate',
+      original: 'Original',
+      translation: 'Translation',
+      retranslate: 'Translate again',
+      translateFailed: 'Translation failed. Try again in a moment.',
     },
     error: {
       auth: 'Authentication failed',

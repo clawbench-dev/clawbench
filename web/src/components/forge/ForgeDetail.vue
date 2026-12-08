@@ -11,6 +11,20 @@
         </button>
       </div>
       <div class="forge-detail-actions">
+        <!-- Translate the body with the summary model. The menu picks the
+             target language; the result keeps the markdown layout. -->
+        <button
+          v-if="detail.item.value?.body"
+          ref="translateBtnRef"
+          class="forge-icon-btn"
+          :title="t('forge.detail.translate')"
+          :aria-label="t('forge.detail.translate')"
+          :disabled="bodyTranslating"
+          @click="showTranslateMenu = true"
+        >
+          <LoadingIndicator v-if="bodyTranslating" size="sm" inline />
+          <Languages v-else :size="15" />
+        </button>
         <button
           v-if="detail.item.value"
           class="forge-icon-btn"
@@ -33,6 +47,22 @@
         </a>
       </div>
     </div>
+
+    <PopupMenu
+      v-model:show="showTranslateMenu"
+      :target-element="translateBtnRef"
+      :menu-items-count="SUPPORTED_LOCALES.length"
+    >
+      <div
+        v-for="lang in SUPPORTED_LOCALES"
+        :key="lang.code"
+        class="forge-lang-item"
+        :class="{ 'is-current': bodyTranslation?.lang === lang.code }"
+        @click="chooseLang(lang.code)"
+      >
+        {{ lang.label }}
+      </div>
+    </PopupMenu>
 
     <div v-if="detail.loading.value" class="forge-loading forge-loading--skeleton">
       <PanelSkeleton variant="text" :rows="10" :label="t('forge.loading')" />
@@ -76,6 +106,29 @@
               </span>
             </div>
           </div>
+        </div>
+
+        <!-- Translation exists: switch between the original body and the
+             translated one. The translation keeps the markdown layout, so
+             headings, lists, tables and code blocks stay where they were. -->
+        <div v-if="bodyTranslation" class="forge-translate-bar">
+          <button
+            class="forge-translate-chip"
+            :class="{ 'is-active': !showBodyTranslation }"
+            @click="showBodyTranslation = false"
+          >{{ t('forge.detail.original') }}</button>
+          <button
+            class="forge-translate-chip"
+            :class="{ 'is-active': showBodyTranslation }"
+            @click="showBodyTranslation = true"
+          >{{ t('forge.detail.translation') }}</button>
+          <span class="forge-translate-lang">{{ langLabel(bodyTranslation.lang) }}</span>
+          <span class="forge-translate-spacer" />
+          <button
+            class="forge-translate-chip"
+            :disabled="bodyTranslating"
+            @click="translateBody(bodyTranslation.lang, true)"
+          >{{ t('forge.detail.retranslate') }}</button>
         </div>
 
         <!-- Body rendered through the shared markdown pipeline -->
@@ -151,6 +204,20 @@
             <div class="forge-comment-meta">
               <span class="forge-comment-author">{{ c.author }}</span>
               <span class="forge-comment-time">{{ formatTime(c.createdAt) }}</span>
+              <span class="forge-translate-spacer" />
+              <!-- One comment at a time: translating a whole thread up front
+                   would spend a model call per reply. -->
+              <button
+                class="forge-comment-translate"
+                :class="{ 'is-on': showCommentTranslation[c.id] }"
+                :title="commentTranslateTitle(c.id)"
+                :aria-label="commentTranslateTitle(c.id)"
+                :disabled="!!commentTranslating[c.id]"
+                @click="translateComment(c)"
+              >
+                <LoadingIndicator v-if="commentTranslating[c.id]" size="sm" inline />
+                <Languages v-else :size="12" />
+              </button>
             </div>
             <!-- The comment body carries its OWN quote source so a selection
                  here points at this exact comment, not just the issue. The
@@ -162,7 +229,7 @@
               :data-quote-source="commentQuoteLabel(c)"
               :data-quote-language="detail.item.value.type"
               :data-quote-url="commentUrl(c)"
-            ><RichTextBlock :html="renderComment(c.body)" /></div>
+            ><RichTextBlock :html="renderComment(c)" /></div>
           </div>
         </div>
       </div>
@@ -178,10 +245,11 @@
 import { computed, onMounted, ref, watch, nextTick, type Component } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
-  ChevronLeft, ChevronRight, ExternalLink, MessageSquare, AlertCircle, Activity,
+  ChevronLeft, ChevronRight, ExternalLink, MessageSquare, AlertCircle, Activity, Languages,
 } from 'lucide-vue-next'
 import LoadingIndicator from '@/components/common/LoadingIndicator.vue'
 import PanelSkeleton from '@/components/common/PanelSkeleton.vue'
+import PopupMenu from '@/components/common/PopupMenu.vue'
 import { useForgeDetail, useForgeItemPipelines } from '@/composables/useForge'
 import { renderMarkdownHtml } from '@/composables/useMarkdownRenderer'
 import { useFilePathAnnotation } from '@/composables/useFilePathAnnotation'
@@ -196,6 +264,9 @@ import { getQuoteSource } from '@/utils/quoteQuestionUtils'
 import CodeLinkPreview from '@/components/file/CodeLinkPreview.vue'
 import { appLog } from '@/utils/appLog'
 import RichTextBlock from '@/components/chat/RichTextBlock.vue'
+import { apiPost } from '@/utils/api'
+import { useToast } from '@/composables/useToast'
+import { SUPPORTED_LOCALES } from '@/i18n/locales'
 
 const TAG = 'ForgeDetail'
 const props = defineProps<{
@@ -211,8 +282,9 @@ const emit = defineEmits<{
   (e: 'open-pipeline', runId: number): void
 }>()
 
-const { t } = useI18n()
+const { t, locale } = useI18n()
 const detail = useForgeDetail()
+const toast = useToast()
 
 /**
  * The change request's CI runs, for the collapsible section.
@@ -233,7 +305,98 @@ function toggleCi() {
 watch(() => [props.type, props.number] as const, () => {
   ci.reset()
   ciOpen.value = false
+  // A different item must not inherit the previous one's translations.
+  bodyTranslation.value = null
+  showBodyTranslation.value = false
+  commentTranslations.value = {}
+  showCommentTranslation.value = {}
+  showTranslateMenu.value = false
 })
+// ── Translating the item ──────────────────────────────────────
+// The body and each comment are translated on demand. Translations are kept
+// per item while it is open; the server caches by content hash, so reopening
+// the thread does not pay for the same text again.
+const translateBtnRef = ref<HTMLElement | null>(null)
+const showTranslateMenu = ref(false)
+const bodyTranslating = ref(false)
+const bodyTranslation = ref<{ lang: string; text: string } | null>(null)
+const showBodyTranslation = ref(false)
+const commentTranslations = ref<Record<number, { lang: string; text: string }>>({})
+const showCommentTranslation = ref<Record<number, boolean>>({})
+const commentTranslating = ref<Record<number, boolean>>({})
+
+function langLabel(code: string): string {
+  return SUPPORTED_LOCALES.find((l) => l.code === code)?.label ?? code
+}
+
+/** The language a comment translates into: the one picked for the body, or the
+ *  interface language when the user has not picked one yet. */
+function commentTargetLang(): string {
+  return bodyTranslation.value?.lang || (locale.value as string) || 'en'
+}
+
+async function requestTranslation(text: string, lang: string, refresh = false): Promise<string> {
+  const data = await apiPost<{ translation: { text: string } }>('/api/ai/translate', {
+    text,
+    targetLang: lang,
+    refresh,
+  })
+  return data.translation.text
+}
+
+function translateFailed(err: unknown): void {
+  appLog.w(TAG, 'translate failed', err)
+  const message = err instanceof Error && err.message ? err.message : t('forge.detail.translateFailed')
+  toast.show(message, { type: 'error', icon: 'warning' })
+}
+
+function chooseLang(code: string): void {
+  void translateBody(code)
+}
+
+async function translateBody(lang: string, refresh = false): Promise<void> {
+  const body = detail.item.value?.body
+  if (!body || bodyTranslating.value) return
+  bodyTranslating.value = true
+  try {
+    const text = await requestTranslation(body, lang, refresh)
+    bodyTranslation.value = { lang, text }
+    showBodyTranslation.value = true
+  } catch (err) {
+    translateFailed(err)
+  } finally {
+    bodyTranslating.value = false
+  }
+}
+
+function commentTranslateTitle(id: number): string {
+  if (!commentTranslations.value[id]) return t('forge.detail.translate')
+  return showCommentTranslation.value[id] ? t('forge.detail.original') : t('forge.detail.translation')
+}
+
+/**
+ * First click translates the comment; later clicks switch between the
+ * translation and the original.
+ */
+async function translateComment(c: { id: number; body: string }): Promise<void> {
+  if (commentTranslations.value[c.id]) {
+    showCommentTranslation.value[c.id] = !showCommentTranslation.value[c.id]
+    return
+  }
+  if (!c.body || commentTranslating.value[c.id]) return
+  commentTranslating.value[c.id] = true
+  try {
+    const lang = commentTargetLang()
+    const text = await requestTranslation(c.body, lang)
+    commentTranslations.value[c.id] = { lang, text }
+    showCommentTranslation.value[c.id] = true
+  } catch (err) {
+    translateFailed(err)
+  } finally {
+    commentTranslating.value[c.id] = false
+  }
+}
+
 const { verifyFilePaths, openFilePath, readLineTargetFromEl } = useFilePathAnnotation()
 const { handleLocalhostUrlClick } = useLocalhostUrlClickHandler()
 
@@ -359,14 +522,20 @@ function handleContentClick(event: MouseEvent) {
 
 const renderedBody = computed(() => {
   const body = detail.item.value?.body ?? ''
-  return body ? renderMarkdownHtml(body) : ''
+  if (!body) return ''
+  if (showBodyTranslation.value && bodyTranslation.value) {
+    return renderMarkdownHtml(bodyTranslation.value.text)
+  }
+  return renderMarkdownHtml(body)
 })
 
 // Comments carry the same annotations, so they render through the pipeline too;
 // verification runs once per comment render via the shared watcher above.
-function renderComment(body: string): string {
+function renderComment(c: { id: number; body: string }): string {
   try {
-    return renderMarkdownHtml(body || '')
+    const translated = commentTranslations.value[c.id]
+    const body = showCommentTranslation.value[c.id] && translated ? translated.text : (c.body || '')
+    return renderMarkdownHtml(body)
   } catch (err) {
     appLog.w(TAG, 'render comment failed', err)
     return ''
@@ -434,7 +603,81 @@ function formatTime(iso: string): string {
 }
 </script>
 
-<style scoped>.forge-detail-content {
+<style scoped>
+/* ── Translation ── */
+.forge-lang-item {
+  padding: calc(5 * var(--dp)) calc(10 * var(--dp));
+  font-size: var(--font-size-sm, 12px);
+  color: var(--text-primary);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.forge-lang-item:hover {
+  background: var(--bg-hover, rgba(128, 128, 128, 0.12));
+}
+.forge-lang-item.is-current {
+  color: var(--accent-color);
+}
+.forge-translate-bar {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  margin-top: calc(10 * var(--dp));
+  flex-wrap: wrap;
+}
+.forge-translate-chip {
+  padding: calc(3 * var(--dp)) calc(8 * var(--dp));
+  border: none;
+  border-radius: var(--radius-sm, 4px);
+  background: var(--bg-tertiary);
+  color: var(--text-secondary);
+  font-size: var(--font-size-xs, 11px);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.forge-translate-chip.is-active {
+  color: var(--accent-color);
+  background: color-mix(in srgb, var(--accent-color) 14%, transparent);
+}
+.forge-translate-chip:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.forge-translate-lang {
+  font-size: var(--font-size-xs, 11px);
+  color: var(--text-hint);
+}
+.forge-translate-spacer {
+  flex: 1;
+}
+.forge-comment-translate {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: calc(22 * var(--dp));
+  height: calc(22 * var(--dp));
+  padding: 0;
+  border: none;
+  border-radius: var(--radius-sm, 4px);
+  background: transparent;
+  color: var(--text-hint);
+  cursor: pointer;
+  transition: color var(--duration-base), background var(--duration-base);
+}
+.forge-comment-translate:hover:not(:disabled) {
+  color: var(--accent-color);
+  background: color-mix(in srgb, var(--accent-color) 12%, transparent);
+}
+.forge-comment-translate.is-on {
+  color: var(--accent-color);
+}
+.forge-comment-translate:disabled {
+  cursor: default;
+  opacity: var(--opacity-muted);
+}
+
+.forge-detail-content {
   margin-top: calc(14 * var(--dp));
   padding-bottom: calc(14 * var(--dp));
   border-bottom: 1px solid var(--border-color);

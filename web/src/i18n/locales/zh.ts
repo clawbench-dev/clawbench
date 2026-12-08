@@ -626,6 +626,11 @@ export default {
       loadOlder: '加载更早的评论',
       ci: '流水线',
       ciEmpty: '该变更暂无流水线',
+      translate: '翻译',
+      original: '原文',
+      translation: '译文',
+      retranslate: '重新翻译',
+      translateFailed: '翻译失败，请稍后重试',
     },
     error: {
       auth: '认证失败',

@@ -34,7 +34,8 @@ func TestEnsureMailTranslationBodyHTML(t *testing.T) {
 	)`)
 	require.NoError(t, err)
 	_, err = store.WriteExec(
-		`INSERT INTO mail_translations (message_id, target_lang, body) VALUES (1, 'zh', '旧译文')`)
+		`INSERT INTO mail_translations (message_id, target_lang, body) VALUES (1, 'zh', '旧译文')`,
+	)
 	require.NoError(t, err)
 
 	require.NoError(t, ensureMailTranslationBodyHTML())

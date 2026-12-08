@@ -2845,6 +2845,40 @@ paths:
         "200":
           description: 思考内容
 
+  /api/ai/translate:
+    post:
+      tags: [Chat]
+      summary: 翻译一段文字
+      description: |
+        用「摘要模型」把传入的文字翻译成 `targetLang`，用于议题/合并请求正文与
+        评论。Markdown 结构原样保留，代码、路径、链接和编号不翻。结果按文字内容
+        哈希缓存，同一段文字同一种语言只翻译一次；`refresh=true` 强制重翻。
+      operationId: translateText
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [text, targetLang]
+              properties:
+                text:
+                  type: string
+                  description: 待翻译的文字（Markdown 原文）。
+                targetLang:
+                  type: string
+                  enum: [zh, en, ja, ko, de, fr, es, ru]
+                refresh:
+                  type: boolean
+                  description: 跳过缓存重新翻译。
+      responses:
+        "200":
+          description: 译文（targetLang / text / model / createdAt）
+        "400":
+          description: 语言不支持、没有配置摘要模型、内容为空或过长
+        "502":
+          description: 摘要模型调用失败
+
   /api/ai/permission/respond:
     post:
       tags: [Chat]

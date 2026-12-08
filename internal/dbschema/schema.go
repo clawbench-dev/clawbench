@@ -371,6 +371,19 @@ CREATE TABLE IF NOT EXISTS mail_translations (
 );
 `
 
+// TextTranslationsDDL caches translations of arbitrary text (issue bodies,
+// comments) by content hash, so the same paragraph is only paid for once.
+const TextTranslationsDDL = `
+CREATE TABLE IF NOT EXISTS text_translations (
+	content_hash TEXT NOT NULL,
+	target_lang  TEXT NOT NULL,
+	body         TEXT NOT NULL DEFAULT '',
+	model        TEXT NOT NULL DEFAULT '',
+	created_at   INTEGER NOT NULL DEFAULT 0,
+	PRIMARY KEY (content_hash, target_lang)
+);
+`
+
 const MailTaskTriggerDDL = `
 CREATE TABLE IF NOT EXISTS mail_task_triggers (
 	task_id    INTEGER NOT NULL,

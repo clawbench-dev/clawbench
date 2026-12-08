@@ -11,6 +11,7 @@ import (
 	"clawbench/internal/mailstore"
 	"clawbench/internal/store"
 	"clawbench/internal/summarize"
+	"clawbench/internal/texttrans"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -207,8 +208,8 @@ func TestTranslateUsesHTMLWhenTextIsMissing(t *testing.T) {
 
 func TestTranslateSplitsLongBodyAndJoinsParts(t *testing.T) {
 	setupDB(t)
-	first := strings.Repeat("A", chunkRunes)
-	second := strings.Repeat("B", chunkRunes)
+	first := strings.Repeat("A", texttrans.ChunkRunes)
+	second := strings.Repeat("B", texttrans.ChunkRunes)
 	seedMessage(t, 15, "Long", first+"\n"+second, true)
 
 	origNew, origAsk := newSummarizer, askLossless
@@ -240,9 +241,9 @@ func TestTranslateSplitsLongBodyAndJoinsParts(t *testing.T) {
 
 func TestTranslateRejectsOverlongMail(t *testing.T) {
 	setupDB(t)
-	// One paragraph per line, enough lines to exceed maxChunks chunks.
-	line := strings.Repeat("x", chunkRunes-1) + "\n"
-	seedMessage(t, 16, "Huge", strings.Repeat(line, maxChunks+1), true)
+	// One paragraph per line, enough lines to exceed texttrans.MaxChunks chunks.
+	line := strings.Repeat("x", texttrans.ChunkRunes-1) + "\n"
+	seedMessage(t, 16, "Huge", strings.Repeat(line, texttrans.MaxChunks+1), true)
 
 	calls := 0
 	stubAsk(t, "ok", nil, &calls, nil)

@@ -1472,6 +1472,11 @@ func InitDB(runFromServer ...bool) error { //nolint:gocognit,gocyclo // multi-ta
 	if err := ensureMailTranslationBodyHTML(); err != nil {
 		return err
 	}
+	// Generic text translations (issue/PR bodies and comments), keyed by the
+	// hash of the source text.
+	if _, err := store.WriteExec(dbschema.TextTranslationsDDL); err != nil {
+		return fmt.Errorf("failed to create text_translations table: %w", err)
+	}
 	// Dedupe ledger for email-triggered tasks: one row per (task, message) so a
 	// message that matches can never fire the same task twice, no matter how
 	// many times its folder is re-synced.
