@@ -31,7 +31,7 @@
       :data-tooltip="isRenderedView ? t('file.codePreview.sourceView') : t('file.codePreview.renderedView')"
       @pointerenter="showTooltip($event, isRenderedView ? t('file.codePreview.sourceView') : t('file.codePreview.renderedView'))"
       @pointerleave="hideTooltip()"
-      @click="$emit('toggle-render-view')"
+      @click="onToggleRenderView"
     >
       <Eye :size="12" />
     </button>
@@ -48,7 +48,7 @@
       :data-tooltip="t('file.header.inspectElement')"
       @pointerenter="showTooltip($event, t('file.header.inspectElement'))"
       @pointerleave="hideTooltip()"
-      @click="$emit('toggle-inspect')"
+      @click="onToggleInspect"
     >
       <ScanSearch :size="12" />
     </button>
@@ -77,7 +77,7 @@
       :data-tooltip="isWordWrap ? t('file.codePreview.unwrap') : t('file.codePreview.wrap')"
       @pointerenter="showTooltip($event, isWordWrap ? t('file.codePreview.unwrap') : t('file.codePreview.wrap'))"
       @pointerleave="hideTooltip()"
-      @click="$emit('toggle-word-wrap')"
+      @click="onToggleWordWrap"
     >
       <TextWrap :size="12" />
     </button>
@@ -91,7 +91,7 @@
       :data-tooltip="t('file.header.lineNumbers')"
       @pointerenter="showTooltip($event, t('file.header.lineNumbers'))"
       @pointerleave="hideTooltip()"
-      @click="$emit('toggle-line-numbers')"
+      @click="onToggleLineNumbers"
     >
       <Hash :size="12" />
     </button>
@@ -205,11 +205,12 @@ import { useI18n } from 'vue-i18n'
 import { ExternalLink, Eye, Folder, Hash, Link, Maximize2, MessageSquare, RefreshCw, ScanSearch, Search, TextWrap } from 'lucide-vue-next'
 import CopyButton from '@/components/common/CopyButton.vue'
 import ActionBar from '@/components/common/ActionBar.vue'
+import { useToast } from '@/composables/useToast'
 
 const { t } = useI18n()
+const toast = useToast()
 
-
-withDefaults(defineProps<{
+const props = withDefaults(defineProps<{
   /** Line/size (or entry-count) summary shown on the left. Empty falls back to
    *  the generic "preview" label. */
   metaText?: string
@@ -256,7 +257,7 @@ withDefaults(defineProps<{
   hideTooltip: () => {},
 })
 
-defineEmits<{
+const emit = defineEmits<{
   (e: 'toggle-render-view'): void
   (e: 'toggle-inspect'): void
   (e: 'toggle-search'): void
@@ -270,6 +271,43 @@ defineEmits<{
   (e: 'open-full'): void
   (e: 'view-lightbox'): void
 }>()
+
+/**
+ * Click feedback for the toggles in this row.
+ *
+ * Their whole visible difference is the colour of a 12px icon, which does not
+ * read as "on" or "off" — a click that turns word wrap off should say so. The
+ * toast reports the state the click just produced, so it must run BEFORE the
+ * emit changes the prop: `next` is computed from the current value.
+ */
+function reportToggle(nameKey: string, next: boolean): void {
+  toast.show(
+    t(next ? 'file.toggleToast.on' : 'file.toggleToast.off', { name: t(nameKey) }),
+    { icon: next ? 'eye' : 'blocked', type: 'info', duration: 1800 },
+  )
+}
+
+function onToggleWordWrap(): void {
+  reportToggle('file.toggleNames.wordWrap', !props.isWordWrap)
+  emit('toggle-word-wrap')
+}
+
+function onToggleLineNumbers(): void {
+  reportToggle('file.toggleNames.lineNumbers', !props.showLineNumbers)
+  emit('toggle-line-numbers')
+}
+
+function onToggleRenderView(): void {
+  // `isRenderedView` is true while the RENDERED view is up, so turning the
+  // switch "on" here means going back to the rendered preview.
+  reportToggle('file.toggleNames.renderedView', !props.isRenderedView)
+  emit('toggle-render-view')
+}
+
+function onToggleInspect(): void {
+  reportToggle('file.toggleNames.inspectElement', !props.isInspecting)
+  emit('toggle-inspect')
+}
 
 /** The search toggle doubles as the F2 focus target (see CodeLinkPreview). */
 const firstActionBtnRef = ref<HTMLButtonElement | null>(null)

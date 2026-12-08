@@ -33,7 +33,7 @@
         <Archive :size="14" />
       </button>
       <button class="chat-action-btn auto-speech-btn" :class="{ active: autoSpeechEnabled }"
-        @click="$emit('toggle-auto-speech')"
+        @click="toggleAutoSpeechWithToast"
         :title="t('chat.actions.autoSpeech')">
         <Volume2 :size="14" />
       </button>
@@ -456,6 +456,16 @@ const { t } = useI18n()
 const { availableCommands, availableModes, autoApprove, toggleAutoApprove, cruise, toggleCruise, contextUsed, contextSize, contextInputTokens, contextOutputTokens, contextTotalTokens, contextCachedReadTokens, contextCachedWriteTokens, contextThoughtTokens, contextCost, contextCurrency, contextCacheCreationTokens, contextCacheHitTokens, contextCacheMissTokens, contextCredit, contextUsageByCategory } = useSessionIdentity()
 const { supportsACP, hasPreferredMode, getAgentAvatar, isBuiltinAgent } = useAgents()
 const toast = useToast()
+
+/** Auto read-aloud: the button only tints when on, so the click says which. */
+function toggleAutoSpeechWithToast() {
+  const next = !props.autoSpeechEnabled
+  emit('toggle-auto-speech')
+  toast.show(
+    t(next ? 'file.toggleToast.on' : 'file.toggleToast.off', { name: t('file.toggleNames.autoSpeech') }),
+    { icon: next ? 'sound' : 'mute', type: 'info', duration: 1800 },
+  )
+}
 const { uploadAndAttach, pendingFiles, removeFile } = useFileUpload()
 
 // isACP: true when the current agent supports ACP (has acpCommand). This is the

@@ -60,7 +60,7 @@
            quote the element. Placed with the other view tools (search / fit)
            rather than at the tail, so a narrow header does not fold it away —
            it is the only entry point to the mode. -->
-      <button v-if="isHtml && isMarkdownRendered" data-toolbar-id="inspectHtml" class="file-header-btn" :class="{ active: htmlInspectActive }" :aria-pressed="htmlInspectActive" @click.stop="$emit('toggleHtmlInspect')" :title="t('file.header.inspectElement')" :aria-label="t('file.header.inspectElement')">
+      <button v-if="isHtml && isMarkdownRendered" data-toolbar-id="inspectHtml" class="file-header-btn" :class="{ active: htmlInspectActive }" :aria-pressed="htmlInspectActive" @click.stop="handleToggleHtmlInspect" :title="t('file.header.inspectElement')" :aria-label="t('file.header.inspectElement')">
         <ScanSearch :size="14" />
       </button>
 
@@ -280,6 +280,7 @@ const emit = defineEmits(['delete', 'toggleView', 'showDetails', 'openGitHistory
 
 const { isAppMode } = useAppMode()
 const { t } = useI18n()
+const toast = useToast()
 const { isWideScreen } = getWideScreenState()
 const { refreshFileShare, isFileShared } = useFileShare()
 // Master switches from 功能编排 — see useFeatureFlags. The share and mail
@@ -465,10 +466,14 @@ const permanentMenuIds = computed(() => {
 })
 
 function handleToggleView() {
+    // `effectiveViewMode === 'rendered'` means the RENDERED preview is up, so
+    // the switch is "on" for rendered and off for source.
+    reportToggle('file.toggleNames.renderedView', effectiveViewMode.value !== 'rendered')
     emit('toggleView')
 }
 
 function handleToggleEdit() {
+    reportToggle('file.toggleNames.edit', !props.editing)
     emit('toggleEdit')
 }
 
@@ -492,12 +497,33 @@ function handleFitWidth() {
     emit('fitWidth')
 }
 
+/**
+ * Click feedback for the header's toggles.
+ *
+ * Every one of them shows its state only as the colour of its own icon, so a
+ * click has to say what it just did. `next` is the state the click PRODUCES,
+ * computed before the emit (the parent owns the real value).
+ */
+function reportToggle(nameKey, next) {
+    toast.show(
+        t(next ? 'file.toggleToast.on' : 'file.toggleToast.off', { name: t(nameKey) }),
+        { icon: next ? 'eye' : 'blocked', type: 'info', duration: 1800 },
+    )
+}
+
 function handleToggleToc() {
+    reportToggle('file.toggleNames.toc', !props.tocOpen)
     emit('toggleToc')
 }
 
 function handleToggleSearch() {
+    reportToggle('file.toggleNames.search', !props.searchOpen)
     emit('toggleSearch')
+}
+
+function handleToggleHtmlInspect() {
+    reportToggle('file.toggleNames.inspectElement', !props.htmlInspectActive)
+    emit('toggleHtmlInspect')
 }
 
 function handleOpenAsText() {

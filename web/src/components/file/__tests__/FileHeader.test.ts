@@ -609,6 +609,9 @@ describe('FileHeader', () => {
     // button a toggle; the composer is now the single entry point.
     mockAddAttachedFile.mockReset()
     mockRemoveAttachedFileByPath.mockReset()
+    // The toast spy is shared across this file; a previous test's calls would
+    // otherwise be read as this one's.
+    mockToastShow.mockClear()
     const wrapper = mountHeader()
     const vm = wrapper.vm as any
     vm.$.setupState.handleQuoteInChat()
@@ -1352,6 +1355,69 @@ describe('FileHeader — toolbar buttons', () => {
       expect(b.attributes('title') || '', 'every button needs a tooltip').toBeTruthy()
     }
     expect(wrapper.find('[data-ab-more]').exists()).toBe(true)
+  })
+})
+
+/**
+ * Every toggle in the header shows its state only as the colour of its own
+ * icon. These pin the click feedback: the toast names the switch AND the state
+ * the click produced — a message that says "TOC" without saying which way it
+ * went would be no better than the tint it replaces.
+ */
+describe('FileHeader — toggle click feedback', () => {
+  function mountToggle(props = {}) {
+    return mount(FileHeader, {
+      props: {
+        file: { name: 'main.ts', path: '/tmp/main.ts', content: 'const x = 1' },
+        viewMode: 'source',
+        tocOpen: false,
+        searchOpen: false,
+        wordWrap: true,
+        showLineNumbers: true,
+        stickyScroll: true,
+        overlayOpen: false,
+        ...props,
+      },
+      global: {
+        plugins: [i18n],
+        stubs: { Teleport: { template: '<div><slot /></div>' } },
+        provide: { openLightbox: vi.fn() },
+      },
+    })
+  }
+
+  it('reports which way the TOC switch went', async () => {
+    mockToastShow.mockClear()
+    const opening = mountToggle({ tocOpen: false })
+    await opening.find('[data-toolbar-id="toc"]').trigger('click')
+    expect(mockToastShow.mock.calls[0][0]).toBe('file.toggleToast.on')
+    expect(opening.emitted('toggleToc')).toBeTruthy()
+
+    mockToastShow.mockClear()
+    const closing = mountToggle({ tocOpen: true })
+    await closing.find('[data-toolbar-id="toc"]').trigger('click')
+    expect(mockToastShow.mock.calls[0][0]).toBe('file.toggleToast.off')
+  })
+
+  it('reports the edit switch by the state it lands in', async () => {
+    mockToastShow.mockClear()
+    const notEditing = mountToggle({ isEditable: true, editing: false })
+    await notEditing.find('[data-toolbar-id="edit"]').trigger('click')
+    expect(mockToastShow.mock.calls[0][0]).toBe('file.toggleToast.on')
+
+    mockToastShow.mockClear()
+    const editing = mountToggle({ isEditable: true, editing: true })
+    await editing.find('[data-toolbar-id="edit"]').trigger('click')
+    expect(mockToastShow.mock.calls[0][0]).toBe('file.toggleToast.off')
+  })
+
+  it('leaves plain actions silent', async () => {
+    // Only switches report; refresh/download/quote must stay quiet, or every
+    // click in the header starts talking.
+    mockToastShow.mockClear()
+    const wrapper = mountToggle()
+    await wrapper.find('[data-toolbar-id="refresh"]').trigger('click')
+    expect(mockToastShow).not.toHaveBeenCalled()
   })
 })
 
