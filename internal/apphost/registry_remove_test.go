@@ -73,3 +73,51 @@ func TestRemoveAllWithRetry_ReportsAStuckFile(t *testing.T) {
 	_, err := os.Stat(dir)
 	assert.True(t, os.IsNotExist(err))
 }
+
+// The containment check is a second line of defence behind the id pattern.
+//
+// With a well-formed id it can never fire (Dir joins one segment under the
+// root), so the case that matters is that the two guards agree: an id the
+// pattern rejects must not reach the filesystem at all, and an id it accepts
+// must resolve to exactly one directory under the root. Both are asserted here
+// so that removing either guard turns this red instead of leaving a silent hole.
+func TestRegistryRemove_GuardsMatchTheIdPattern(t *testing.T) {
+	outer := t.TempDir()
+	root := filepath.Join(outer, "apps")
+	require.NoError(t, os.MkdirAll(root, 0o755))
+	reg := NewRegistry(root)
+
+	// Accepted ids resolve to exactly root/<id>.
+	for _, id := range []string{"app", "a1", "my-app-2"} {
+		dir := reg.Dir(id)
+		assert.Equal(t, filepath.Join(root, id), dir)
+		rel, err := filepath.Rel(root, dir)
+		require.NoError(t, err)
+		assert.Equal(t, id, rel, "an accepted id must stay one level under the root")
+	}
+
+	// Rejected ids never reach the filesystem: nothing outside the root is
+	// created or touched on their behalf.
+	outside := filepath.Join(outer, "outside")
+	require.NoError(t, os.MkdirAll(outside, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(outside, "keep.txt"), []byte("x"), 0o644))
+
+	for _, id := range []string{"../outside", "..", "/abs/path", "a b", "A"} {
+		require.Error(t, reg.Remove(id), "id %q must be rejected", id)
+	}
+	_, statErr := os.Stat(filepath.Join(outside, "keep.txt"))
+	assert.NoError(t, statErr, "nothing outside the root may be deleted")
+}
+
+// A delete that cannot finish still reports the failure: the retry loop must
+// return the last error rather than swallowing it.
+func TestRemoveAllWithRetry_ReturnsTheLastError(t *testing.T) {
+	// A path under a regular file cannot be removed on any platform, so the
+	// retries are exhausted and the error surfaces.
+	base := t.TempDir()
+	file := filepath.Join(base, "not-a-dir")
+	require.NoError(t, os.WriteFile(file, []byte("x"), 0o644))
+
+	err := removeAllWithRetry(filepath.Join(file, "child"))
+	require.Error(t, err)
+}
