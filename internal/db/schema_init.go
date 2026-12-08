@@ -66,6 +66,54 @@ var migrationHooks MigrationHooks
 // service package's init.
 func SetMigrationHooks(h MigrationHooks) { migrationHooks = h }
 
+// missingMigrationHooks names the hooks that were not installed. InitDB refuses
+// to run when any is missing: a nil hook used to mean "skip and record as
+// applied", which permanently lost the data conversion for that migration while
+// startup looked healthy.
+func missingMigrationHooks() []string {
+	var missing []string
+	if migrationHooks.SessionShares == nil {
+		missing = append(missing, "SessionShares")
+	}
+	if migrationHooks.NotificationSubjs == nil {
+		missing = append(missing, "NotificationSubjs")
+	}
+	if migrationHooks.BlankThinking == nil {
+		missing = append(missing, "BlankThinking")
+	}
+	if migrationHooks.ChatPreviews == nil {
+		missing = append(missing, "ChatPreviews")
+	}
+	if migrationHooks.ThinkingFromContent == nil {
+		missing = append(missing, "ThinkingFromContent")
+	}
+	if migrationHooks.SaveMetadata == nil {
+		missing = append(missing, "SaveMetadata")
+	}
+	if migrationHooks.UpsertToolCall == nil {
+		missing = append(missing, "UpsertToolCall")
+	}
+	return missing
+}
+
+// InstallNoopMigrationHooksForTest lets tests that only exercise the schema or
+// the ledger run InitDB without the service package. It is a deliberate opt-out:
+// the hooks do nothing, so a migration that needs them is recorded without
+// converting anything.
+func InstallNoopMigrationHooksForTest() {
+	SetMigrationHooks(MigrationHooks{
+		SessionShares:       func() error { return nil },
+		NotificationSubjs:   func() error { return nil },
+		BlankThinking:       func() bool { return true },
+		ChatPreviews:        func() bool { return true },
+		ThinkingFromContent: func() bool { return true },
+		SaveMetadata:        func(int64, *ai.Metadata) error { return nil },
+		UpsertToolCall: func(int64, string, string, string, []byte, string, string, string, bool, int) error {
+			return nil
+		},
+	})
+}
+
 func runSessionSharesMigration() error {
 	if migrationHooks.SessionShares == nil {
 		return nil
@@ -208,6 +256,17 @@ func ResetSchemaMigrationsForTest() {
 // from previous crashes are cleaned up. When false (CLI subcommand), cleanup
 
 func InitDB(runFromServer ...bool) error { //nolint:gocognit,gocyclo // multi-table schema migration
+	// Fail closed: a missing hook used to mean "this migration is done", which
+	// silently skipped the conversion. The service package installs them from
+	// its init(), so any caller that bypasses it is a bug, not a supported mode.
+	if missing := missingMigrationHooks(); len(missing) > 0 {
+		return fmt.Errorf("db.InitDB: migration hooks not installed (%s); call db.SetMigrationHooks from the service package", strings.Join(missing, ", "))
+	}
+	isServerStartup := len(runFromServer) > 0 && runFromServer[0]
+	if isServerStartup && doStartupRecovery == nil {
+		return fmt.Errorf("db.InitDB: startup recovery hook not installed; call db.SetStartupRecovery from the service package")
+	}
+
 	dbDir := model.DataDir
 	if err := os.MkdirAll(dbDir, 0o755); err != nil {
 		return fmt.Errorf("failed to create db directory: %w", err)
@@ -2143,7 +2202,6 @@ func InitDB(runFromServer ...bool) error { //nolint:gocognit,gocyclo // multi-ta
 	// an interrupted state instead of silently completing.
 	// SKIP when called from CLI subcommands (task/rag) — the server process
 	// may still be actively streaming, and these are NOT orphaned messages.
-	isServerStartup := len(runFromServer) > 0 && runFromServer[0]
 
 	// Migrate: replace old tts_summaries table (cache_key) with new schema (message_id).
 	// The old table has cache_key as primary key; the new table uses message_id.

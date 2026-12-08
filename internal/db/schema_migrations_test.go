@@ -106,3 +106,34 @@ func TestInitDB_DataMigrationsAreGatedByLedger(t *testing.T) {
 		assert.True(t, IsMigrationApplied(name), "清台账后应重新记账: %s", name)
 	}
 }
+
+// TestInitDBRefusesWithoutHooks guards the fail-closed rule: a nil hook used to
+// mean "skip the conversion and record it as done", which lost data silently.
+func TestInitDBRefusesWithoutHooks(t *testing.T) {
+	saved := migrationHooks
+	SetMigrationHooks(MigrationHooks{})
+	t.Cleanup(func() { SetMigrationHooks(saved) })
+
+	err := InitDB()
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "migration hooks not installed")
+	assert.Contains(t, err.Error(), "ThinkingFromContent", "the message must name what is missing")
+}
+
+// TestInitDBRefusesServerStartWithoutRecovery guards the same rule for the
+// restart-recovery hook: a server start that cannot rewrite orphaned streaming
+// rows must not proceed as if nothing was wrong.
+func TestInitDBRefusesServerStartWithoutRecovery(t *testing.T) {
+	saved := doStartupRecovery
+	SetStartupRecovery(nil)
+	t.Cleanup(func() { SetStartupRecovery(saved) })
+
+	err := InitDB(true)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "startup recovery hook not installed")
+
+	// A CLI subcommand (no runFromServer) does not need it.
+	withTempDataDir(t)
+	t.Cleanup(store.Close)
+	require.NoError(t, InitDB())
+}

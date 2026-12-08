@@ -267,3 +267,75 @@ func TestPatchAgentDelegates(t *testing.T) {
 	assert.Equal(t, "claude-opus", loaded[0].PreferredModel)
 	assert.Equal(t, "high", loaded[0].PreferredThinkingEffort)
 }
+
+func TestUsageQueriesReportMissingTables(t *testing.T) {
+	// Only the agents table exists here, so both queries must surface the error
+	// instead of returning a zero count that looks like "never used".
+	setupDB(t)
+	_, err := GetAgentUsage("a1")
+	assert.Error(t, err)
+	_, err = GetAllAgentUsage()
+	assert.Error(t, err)
+}
+
+func TestDuplicateUnknownAgent(t *testing.T) {
+	setupDB(t)
+	_, err := DuplicateAgent("does-not-exist", "Copy")
+	assert.Error(t, err)
+}
+
+func TestCustomACPAgentRejectsDuplicateName(t *testing.T) {
+	setupDB(t)
+	_, err := CreateCustomACPAgent("Mine", "agent --acp")
+	require.NoError(t, err)
+
+	_, err = CreateCustomACPAgent("Mine", "other --acp")
+	require.Error(t, err)
+	assert.ErrorIs(t, err, ErrAgentNameTaken)
+}
+
+func TestPatchRejectsDuplicateName(t *testing.T) {
+	setupDB(t)
+	require.NoError(t, SaveAgent(store.WriteDB(), &model.Agent{ID: "a1", Name: "One", Backend: "claude"}))
+	require.NoError(t, SaveAgent(store.WriteDB(), &model.Agent{ID: "a2", Name: "Two", Backend: "claude"}))
+
+	taken := "One"
+	err := PatchAgentFields("a2", AgentPatch{Name: &taken})
+	require.Error(t, err)
+	assert.ErrorIs(t, err, ErrAgentNameTaken)
+}
+
+func TestPatchRejectsInvalidToolPolicy(t *testing.T) {
+	setupDB(t)
+	require.NoError(t, SaveAgent(store.WriteDB(), &model.Agent{ID: "a1", Name: "One", Backend: "claude"}))
+
+	bad := model.ToolPolicy{MaxRounds: -1}
+	err := PatchAgentFields("a1", AgentPatch{ToolPolicy: &bad})
+	assert.Error(t, err)
+}
+
+func TestPatchProjectAndProviderScope(t *testing.T) {
+	setupDB(t)
+	require.NoError(t, SaveAgent(store.WriteDB(), &model.Agent{ID: "a1", Name: "One", Backend: "claude"}))
+
+	pid := int64(7)
+	require.NoError(t, PatchAgentFields("a1", AgentPatch{ProjectID: &pid}))
+	loaded, err := LoadAgentsFromDB()
+	require.NoError(t, err)
+	require.NotNil(t, loaded[0].ProjectID)
+	assert.Equal(t, int64(7), *loaded[0].ProjectID)
+
+	provID := int64(3)
+	require.NoError(t, PatchAgentFields("a1", AgentPatch{ProviderID: &provID}))
+	loaded, err = LoadAgentsFromDB()
+	require.NoError(t, err)
+	require.NotNil(t, loaded[0].ProviderID)
+	assert.Equal(t, int64(3), *loaded[0].ProviderID)
+
+	// Clearing is a distinct flag: the column becomes NULL, not "untouched".
+	require.NoError(t, PatchAgentFields("a1", AgentPatch{ClearProjectID: true, ClearProviderID: true}))
+	loaded, err = LoadAgentsFromDB()
+	require.NoError(t, err)
+	assert.Nil(t, loaded[0].ProjectID)
+	assert.Nil(t, loaded[0].ProviderID)
+}
