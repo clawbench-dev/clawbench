@@ -744,11 +744,12 @@ describe('CodeLinkPreview.vue', () => {
 
     const detailsBtn = floating?.querySelector('button[title="View details / Download"]')
     expect(detailsBtn).not.toBeNull()
-    // Still one icon button: the only text it can carry is the shared
-    // `.action-label` (shown when the row is wide enough), never a bespoke wide
-    // text button of its own.
+    // Still one bare icon button: the tooltip carries the wording, never a
+    // bespoke wide text button of its own (the 111px text button it replaced
+    // broke the icon strip).
     expect(detailsBtn?.querySelector('svg')).not.toBeNull()
-    expect(detailsBtn?.querySelector('.action-label')?.textContent?.trim()).toBe('Details')
+    expect(detailsBtn?.querySelector('.action-label')).toBeNull()
+    expect(detailsBtn?.textContent?.trim()).toBe('')
     // No second, plain "Open file" button appears alongside it.
     expect(floating?.querySelector('button[title="Open file"]')).toBeNull()
   })

@@ -51,8 +51,15 @@ vi.mock('lucide-vue-next', () => {
     MessageSquare: stub('MessageSquare'),
     AlertCircle: stub('AlertCircle'),
     Activity: stub('Activity'),
+    Languages: stub('Languages'),
   }
 })
+
+// ForgeDetail now imports apiPost for the translate action, and api.ts
+// reads the i18n singleton for its locale header — which builds a real
+// vue-i18n instance. Mocking the module keeps this file on its own mocks
+// (the translate flow has its own spec).
+vi.mock('@/utils/api', () => ({ apiPost: vi.fn(), apiGet: vi.fn(), apiFetch: vi.fn() }))
 
 vi.mock('@/composables/useMarkdownRenderer', () => ({
   renderMarkdownHtml: () => ({ html: '', detectedPaths: [], detectedSHAs: [] }),

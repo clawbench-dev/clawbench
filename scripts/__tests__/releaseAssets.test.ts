@@ -198,14 +198,14 @@ describe('desktop asset names match the Go download URLs', () => {
     // agree. A Go constant without the tag would 404 for every user even though
     // the URL is well-formed — and the Go test that pins the names would need
     // updating in lockstep, which is the point of asserting it here as well.
-    const go = readFileSync(repoPath('internal/service/desktop_upgrade.go'), 'utf8')
+    const go = readFileSync(repoPath('internal/upgrade/desktop_upgrade.go'), 'utf8')
     expect(go).toMatch(/base\s*\+\s*"-"\s*\+\s*tag\s*\+\s*"\.zip"/)
   })
 
   it('has no unversioned desktop asset name left in the Go source', () => {
     // The pre-fix shape, asserted gone so it cannot be reintroduced as a
     // literal map value.
-    const go = readFileSync(repoPath('internal/service/desktop_upgrade.go'), 'utf8')
+    const go = readFileSync(repoPath('internal/upgrade/desktop_upgrade.go'), 'utf8')
     expect(go).not.toMatch(/clawbench-desktop-[a-z0-9-]+\.zip"/)
   })
 })
@@ -216,7 +216,7 @@ describe('integrated package names match the Go download URLs', () => {
     // here makes every in-app upgrade 404 while the URL still looks
     // well-formed. Every desktop platform publishes one, so every basename the
     // server advertises must be assembled by the workflow — and nothing else.
-    const go = readFileSync(repoPath('internal/service/desktop_upgrade.go'), 'utf8')
+    const go = readFileSync(repoPath('internal/upgrade/desktop_upgrade.go'), 'utf8')
     const block = /desktopIntegratedAssetBase\s*=\s*map\[string\]string\{([\s\S]*?)\n\}/.exec(go)?.[1] ?? ''
     const bases = [...block.matchAll(/"([a-z0-9-]+-local)"/g)].map((m) => m[1])
     expect(bases).toEqual([
@@ -294,7 +294,7 @@ describe('desktop SHA256SUMS', () => {
   })
 
   it('the server fetches the manifest directly from github.com, not a proxy', () => {
-    const go = readFileSync(repoPath('internal/service/desktop_checksums.go'), 'utf8')
+    const go = readFileSync(repoPath('internal/upgrade/desktop_checksums.go'), 'utf8')
     expect(go).toContain('https://github.com/')
     expect(go).toContain('SHA256SUMS')
     expect(go).not.toContain('gh-proxy')

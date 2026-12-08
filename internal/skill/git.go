@@ -133,8 +133,27 @@ func authURL(repo model.SkillRepo) string {
 		return raw
 	}
 	// Build via url.URL so an "@" or ":" inside the token cannot break parsing.
-	u.User = url.UserPassword("x-access-token", token)
+	u.User = url.UserPassword(gitAuthUser(u.Hostname()), token)
 	return u.String()
+}
+
+// gitAuthUser returns the username to pair with a token in an https remote URL.
+//
+// Git servers disagree on this. GitHub accepts the token as the password with
+// the fixed user "x-access-token"; Gitee rejects that user outright and wants
+// "oauth2". Sending the GitHub spelling to a Gitee remote made every fetch fail
+// with 403 and — worse — a global `credential.helper=store` then saved the bogus
+// user into ~/.git-credentials, poisoning later Gitee HTTPS access (issue #796).
+func gitAuthUser(host string) string {
+	// url.URL.Hostname() keeps the spelling as written while ForgeToken
+	// normalizes it, so normalize here too: an upper-case or "www." host would
+	// otherwise find the token yet still send the GitHub username.
+	switch strings.TrimPrefix(strings.ToLower(host), "www.") {
+	case "gitee.com":
+		return "oauth2"
+	default:
+		return "x-access-token"
+	}
 }
 
 // runGit executes a git command, optionally inside dir.

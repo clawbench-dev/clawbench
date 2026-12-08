@@ -18,7 +18,19 @@ import (
 // write mutex held forever. Every later writer then blocked in Lock with no CPU
 // use and no error — the run died on the test timeout instead of reporting the
 // original panic.
+//
+// A handle has to be installed for this case to reach exec() at all: timedWrite
+// now reports ErrDBNotReady instead of dereferencing a nil *sql.DB (that
+// dereference is an access violation on Windows, not a recoverable panic). The
+// lock-release guarantee is about what happens once the statement runs, which
+// is what this pins.
 func TestTimedWrite_ReleasesLockOnPanic(t *testing.T) {
+	restore := SetDBForTest((*sql.DB)(nil), nil)
+	t.Cleanup(restore)
+	// Any non-nil handle is enough: exec() is the injected func, and it panics
+	// before touching the handle.
+	db = new(sql.DB)
+
 	assert.Panics(t, func() {
 		_, _ = timedWrite("SELECT 1", func() (sql.Result, error) {
 			panic("boom")

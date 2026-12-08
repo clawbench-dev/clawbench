@@ -2,6 +2,7 @@ package dingtalk
 
 import (
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -308,7 +309,7 @@ func TestSendToAllSubscribers_NoSubscribers(t *testing.T) {
 	defer func() { clientChecker = origChecker }()
 	RegisterClientChecker(&mockClientChecker{hasConnected: false})
 
-	if sendToAllSubscribers("Title", "Markdown") {
+	if sendToAllSubscribers("Title", func(string) string { return "Markdown" }) {
 		t.Error("expected false when no subscribers")
 	}
 }
@@ -328,7 +329,7 @@ func TestSendToAllSubscribers_NilManager(t *testing.T) {
 	defer func() { clientChecker = origChecker }()
 	RegisterClientChecker(&mockClientChecker{hasConnected: false})
 
-	if sendToAllSubscribers("Title", "Markdown") {
+	if sendToAllSubscribers("Title", func(string) string { return "Markdown" }) {
 		t.Error("expected false with nil manager")
 	}
 }
@@ -344,7 +345,7 @@ func TestSendToAllSubscribers_NativeMode(t *testing.T) {
 	defer func() { clientChecker = origChecker }()
 	RegisterClientChecker(&mockClientChecker{hasConnected: false})
 
-	if sendToAllSubscribers("Title", "Markdown") {
+	if sendToAllSubscribers("Title", func(string) string { return "Markdown" }) {
 		t.Error("expected false in native mode")
 	}
 }
@@ -356,7 +357,7 @@ func TestSendToAllSubscribers_DisabledMode(t *testing.T) {
 	defer func() { db = origDB }()
 	db = &mockDB{subscribers: []common.SubscriberInfo{{UserID: "user1"}}}
 
-	if sendToAllSubscribers("Title", "Markdown") {
+	if sendToAllSubscribers("Title", func(string) string { return "Markdown" }) {
 		t.Error("expected false in disabled mode")
 	}
 }
@@ -422,50 +423,50 @@ func TestFormatPermissionDetail(t *testing.T) {
 			name:      "only toolName",
 			toolName:  "Bash",
 			toolInput: "",
-			want:      "**操作**: Bash\n\n",
+			want:      "**操作**：Bash\n\n",
 		},
 		{
 			name:      "toolName with command",
 			toolName:  "Bash",
 			toolInput: `{"command":"rm -rf /tmp/test"}`,
-			want:      "**操作**: Bash\n\n**命令**: `rm -rf /tmp/test`\n\n",
+			want:      "**操作**：Bash\n\n**命令**：`rm -rf /tmp/test`\n\n",
 		},
 		{
 			name:      "toolName with file_path",
 			toolName:  "Read",
 			toolInput: `{"file_path":"/home/user/main.go"}`,
-			want:      "**操作**: Read\n\n**文件**: `/home/user/main.go`\n\n",
+			want:      "**操作**：Read\n\n**文件**：`/home/user/main.go`\n\n",
 		},
 		{
 			name:      "toolName with path instead of file_path",
 			toolName:  "Read",
 			toolInput: `{"path":"/home/user/main.go"}`,
-			want:      "**操作**: Read\n\n**文件**: `/home/user/main.go`\n\n",
+			want:      "**操作**：Read\n\n**文件**：`/home/user/main.go`\n\n",
 		},
 		{
 			name:      "toolName with both command and file_path",
 			toolName:  "Bash",
 			toolInput: `{"command":"cat foo.txt","file_path":"/home/user/foo.txt"}`,
-			want:      "**操作**: Bash\n\n**命令**: `cat foo.txt`\n\n**文件**: `/home/user/foo.txt`\n\n",
+			want:      "**操作**：Bash\n\n**命令**：`cat foo.txt`\n\n**文件**：`/home/user/foo.txt`\n\n",
 		},
 		{
 			name:      "invalid JSON toolInput",
 			toolName:  "Bash",
 			toolInput: "not-json",
-			want:      "**操作**: Bash\n\n",
+			want:      "**操作**：Bash\n\n",
 		},
 		{
 			name:      "toolInput with no command or file_path",
 			toolName:  "Bash",
 			toolInput: `{"timeout":30}`,
-			want:      "**操作**: Bash\n\n",
+			want:      "**操作**：Bash\n\n",
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := formatPermissionDetail(tt.toolName, tt.toolInput)
+			got := common.PermissionDetailMarkdown(tt.toolName, tt.toolInput)
 			if got != tt.want {
-				t.Errorf("formatPermissionDetail(%q, %q) = %q, want %q", tt.toolName, tt.toolInput, got, tt.want)
+				t.Errorf("common.PermissionDetailMarkdown(%q, %q) = %q, want %q", tt.toolName, tt.toolInput, got, tt.want)
 			}
 		})
 	}
@@ -563,7 +564,7 @@ func TestPushEvents_CardBodyCarriesTitle(t *testing.T) {
 		{"usage", "用量超出计划", "本周期已用 80%，应花 60%", ""},
 		{"app", "部署完成", "v1.2.3 已上线", ""},
 		{"app-without-body", "导出完成", "", "### 导出完成"},
-		{"forge", "acme/widgets 合并请求 #42 已合并", "**仓库**: acme/widgets", ""},
+		{"forge", "acme/widgets 合并请求 #42 已合并", "**仓库**：acme/widgets", ""},
 	}
 
 	for _, tc := range cases {
@@ -594,8 +595,7 @@ func TestPushEvents_CardBodyCarriesTitle(t *testing.T) {
 
 			mgr := NewManager(&model.DingTalkConfig{AppKey: "k"})
 			mgr.started = true
-			mgr.cachedToken = "test-access-token"
-			mgr.cachedExp = time.Now().Add(time.Hour)
+			mgr.tokens.Seed("test-access-token", time.Hour)
 			origMgr := GetManager()
 			SetManager(mgr)
 			defer SetManager(origMgr)
@@ -620,5 +620,50 @@ func TestPushEvents_CardBodyCarriesTitle(t *testing.T) {
 				t.Errorf("text = %q, want %q", param.Text, want)
 			}
 		})
+	}
+}
+
+// A user who has seen the list must be told the row THAT user holds: "reply 2"
+// is only useful if 2 is the session this notification is about.
+func TestPushSessionEvent_NamesTheRowTheUserSees(t *testing.T) {
+	defer setupPushMode("dingtalk")()
+	common.ForgetListsForTest()
+	defer common.ForgetListsForTest()
+	common.RememberListForTest("u1", []common.SessionInfo{
+		{ID: "other", Title: "Other", ProjectPath: "/p"},
+		{ID: "target", Title: "Target", ProjectPath: "/p"},
+	})
+
+	origChecker := clientChecker
+	defer func() { clientChecker = origChecker }()
+	RegisterClientChecker(&mockClientChecker{hasConnected: false})
+
+	origDB := db
+	defer func() { db = origDB }()
+	db = &mockDB{subscribers: []common.SubscriberInfo{{UserID: "u1"}}}
+
+	var received string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		received = string(body)
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"code":"0"}`))
+	}))
+	defer srv.Close()
+
+	mgr := NewManager(&model.DingTalkConfig{AppKey: "k", AppSecret: "s", AgentID: 1})
+	mgr.started = true
+	mgr.tokens.Seed("tok", time.Hour)
+	origSend := dingtalkRobotSendURL
+	dingtalkRobotSendURL = srv.URL
+	defer func() { dingtalkRobotSendURL = origSend }()
+	SetManager(mgr)
+	defer SetManager(nil)
+
+	if !PushSessionEvent("target", "completed", "Target", "done", "/p", "", "") {
+		t.Fatal("expected the push to succeed")
+	}
+	if !strings.Contains(received, "回复") || !strings.Contains(received, "2") {
+		t.Fatalf("hint should name the row this user holds (2), got %q", received)
 	}
 }

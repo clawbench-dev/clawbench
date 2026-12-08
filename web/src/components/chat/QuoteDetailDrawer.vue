@@ -307,7 +307,7 @@ function handleSave() {
   line-height: var(--line-height-normal);
   color: var(--text-secondary);
   white-space: pre-wrap;
-  word-break: break-word;
+  overflow-wrap: break-word;
 }
 
 .qd-note-input {
@@ -342,7 +342,7 @@ function handleSave() {
   line-height: var(--line-height-normal);
   color: var(--text-secondary);
   white-space: pre-wrap;
-  word-break: break-word;
+  overflow-wrap: break-word;
 }
 
 /* No annotation on a sent quote: say so rather than leaving the section

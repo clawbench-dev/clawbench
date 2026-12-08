@@ -10,7 +10,6 @@ vi.mock('@/utils/appLog', () => ({
 
 vi.mock('@/composables/useSettingsConfig', () => ({
   useSettingsConfig: () => ({
-    getServerValueWithDefault: (key: string) => (key === 'skills.enabled' ? true : undefined),
     setServerValue: vi.fn(),
   }),
 }))
@@ -55,7 +54,6 @@ const i18n = createI18n({
           skillsSourceShared: 'Generic',
           skillsOpenPath: 'Open in file manager',
           skillsPathMissing: 'File does not exist',
-          skillsAutoInjectDesc: 'automatic injection',
           skillsShadowed: 'Shadowed',
           skillsShadowedDesc: 'shadowed by {path}',
           skillsSkipped: 'Skills that failed to load ({count})',
@@ -71,7 +69,6 @@ function skillsResponse(skills: unknown[], extra: Record<string, unknown> = {}) 
     ok: true,
     json: async () => ({
       enabled: true,
-      project_auto_inject: false,
       disabled: [],
       dirs: [],
       refresh_hours: 6,
@@ -200,7 +197,7 @@ describe('SkillsDiscoveredSetting', () => {
     fetchMock.mockImplementation(async () => skillsResponse([
       row({ path: '/home/me/.agents/skills/fresh/SKILL.md' }),
     ]))
-    await loadSkills(true)
+    await loadSkills()
     await flushPromises()
 
     const btn = wrapper.find('.skills-item-path')
@@ -352,19 +349,16 @@ describe('SkillsDiscoveredSetting', () => {
     expect(wrapper.text()).toContain('missing description')
   })
 
-  // The per-row switch writes the canonical name into skills.disabled. The
-  // label says "automatic injection" because "#name" keeps working.
-  it('toggles automatic injection for one skill', async () => {
-    const fetchMock = vi.fn(async () => skillsResponse([row()]))
-    vi.stubGlobal('fetch', fetchMock)
+  it('puts the discovered rows in the shared capped scroll container', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => skillsResponse([row({ name: 'a' }), row({ name: 'b' })])))
     const wrapper = mountCard()
     await flushPromises()
 
-    await wrapper.find('.skills-item-switch input').setValue(false)
-
-    const patch = fetchMock.mock.calls.find((c) => (c[1] as RequestInit | undefined)?.method === 'PATCH')
-    expect(patch).toBeTruthy()
-    const body = JSON.parse((patch![1] as RequestInit).body as string)
-    expect(body).toEqual({ skills: { disabled: ['demo'] } })
+    const list = wrapper.find('.skills-discovered__list')
+    expect(list.exists()).toBe(true)
+    expect(list.classes()).toContain('settings-scroll-list')
+    expect(list.findAll('.skills-item')).toHaveLength(2)
+    // The search/rescan bar stays outside so it remains visible while scrolling.
+    expect(wrapper.find('.skills-discovered__head').element.contains(list.element)).toBe(false)
   })
 })

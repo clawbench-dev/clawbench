@@ -16,6 +16,8 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"clawbench/internal/dbschema"
+
 	"clawbench/internal/store"
 
 	"clawbench/internal/ai"
@@ -1386,7 +1388,7 @@ func SetDefaultProject(projectPath string) error {
 
 // generateSessionID generates a standard UUID v4 format session ID.
 func generateSessionID() string {
-	return generateUUID("", tableChatSessions, "id")
+	return generateUUID("", dbschema.TableChatSessions, "id")
 }
 
 // unreadCountSubquery is the per-session unread-reply count, correlated on the

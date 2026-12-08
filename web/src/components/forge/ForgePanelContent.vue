@@ -100,7 +100,6 @@
               @click="markAllRead"
             >
               <CheckCheck :size="14" />
-              <span class="action-label">{{ t('actionLabels.markAllRead') }}</span>
             </button>
             <RefreshButton
               class="forge-header-btn"
@@ -108,7 +107,6 @@
               :title="t('nav.refresh')"
               @click="onRefreshClick"
             >
-              <span class="action-label">{{ t('nav.refresh') }}</span>
             </RefreshButton>
           </ActionBar>
         </div>

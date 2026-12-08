@@ -98,18 +98,21 @@ func TestGetLastAssistantReply_SkipsStreaming(t *testing.T) {
 	}
 	const sid = "a1b2c3d4-0000-0000-0000-000000000000"
 	_, _ = store.WriteExec(
-		"INSERT INTO chat_sessions (id, project_id, title) VALUES (?, ?, ?)", sid, projectID, "T")
+		"INSERT INTO chat_sessions (id, project_id, title) VALUES (?, ?, ?)", sid, projectID, "T",
+	)
 
 	// An older finished reply, then a newer streaming one that must be ignored:
 	// a half-written answer is worse than "no reply yet".
 	_, _ = store.WriteExec(
 		`INSERT INTO chat_history (project_id, session_id, role, content, streaming)
 		 VALUES (?, ?, 'assistant', ?, 0)`, projectID, sid,
-		`{"blocks":[{"type":"text","text":"old answer"}]}`)
+		`{"blocks":[{"type":"text","text":"old answer"}]}`,
+	)
 	_, _ = store.WriteExec(
 		`INSERT INTO chat_history (project_id, session_id, role, content, streaming)
 		 VALUES (?, ?, 'assistant', ?, 1)`, projectID, sid,
-		`{"blocks":[{"type":"text","text":"still streaming"}]}`)
+		`{"blocks":[{"type":"text","text":"still streaming"}]}`,
+	)
 
 	text, ok, err := GetLastAssistantReply(sid)
 	if err != nil {
@@ -130,13 +133,15 @@ func TestGetLastAssistantReply_PrefersNewest(t *testing.T) {
 	projectID, _ := store.ProjectIDForPath("/tmp/push-proj2")
 	const sid = "b2c3d4e5-0000-0000-0000-000000000000"
 	_, _ = store.WriteExec(
-		"INSERT INTO chat_sessions (id, project_id, title) VALUES (?, ?, ?)", sid, projectID, "T")
+		"INSERT INTO chat_sessions (id, project_id, title) VALUES (?, ?, ?)", sid, projectID, "T",
+	)
 
 	for _, body := range []string{"first", "second"} {
 		_, _ = store.WriteExec(
 			`INSERT INTO chat_history (project_id, session_id, role, content, streaming)
 			 VALUES (?, ?, 'assistant', ?, 0)`, projectID, sid,
-			`{"blocks":[{"type":"text","text":"`+body+`"}]}`)
+			`{"blocks":[{"type":"text","text":"`+body+`"}]}`,
+		)
 	}
 
 	text, ok, err := GetLastAssistantReply(sid)
@@ -224,12 +229,14 @@ func TestStopAndClearSession_ClearsQueueWhenIdle(t *testing.T) {
 	projectID, _ := store.ProjectIDForPath("/tmp/push-stop")
 	const sid = "c3d4e5f6-0000-0000-0000-000000000000"
 	_, _ = store.WriteExec(
-		"INSERT INTO chat_sessions (id, project_id, title) VALUES (?, ?, ?)", sid, projectID, "T")
+		"INSERT INTO chat_sessions (id, project_id, title) VALUES (?, ?, ?)", sid, projectID, "T",
+	)
 
 	for _, qid := range []string{"q1", "q2"} {
 		_, _ = store.WriteExec(
 			`INSERT INTO queued_messages (session_id, project_id, queue_id, content)
-			 VALUES (?, ?, ?, 'msg')`, sid, projectID, qid)
+			 VALUES (?, ?, ?, 'msg')`, sid, projectID, qid,
+		)
 	}
 
 	wasRunning, cleared, err := StopAndClearSession(sid)
@@ -273,7 +280,8 @@ func TestGetLastAssistantReply_SkipsUnparsableRows(t *testing.T) {
 	projectID, _ := store.ProjectIDForPath("/tmp/push-bad-json")
 	const sid = "e5f6a7b8-0000-0000-0000-000000000000"
 	_, _ = store.WriteExec(
-		"INSERT INTO chat_sessions (id, project_id, title) VALUES (?, ?, ?)", sid, projectID, "T")
+		"INSERT INTO chat_sessions (id, project_id, title) VALUES (?, ?, ?)", sid, projectID, "T",
+	)
 
 	// The valid reply is OLDER; the malformed row is NEWEST. The walk starts at
 	// the newest row, so it must skip the corrupt one and keep going — putting
@@ -282,10 +290,12 @@ func TestGetLastAssistantReply_SkipsUnparsableRows(t *testing.T) {
 	_, _ = store.WriteExec(
 		`INSERT INTO chat_history (project_id, session_id, role, content, streaming)
 		 VALUES (?, ?, 'assistant', ?, 0)`, projectID, sid,
-		`{"blocks":[{"type":"text","text":"valid answer"}]}`)
+		`{"blocks":[{"type":"text","text":"valid answer"}]}`,
+	)
 	_, _ = store.WriteExec(
 		`INSERT INTO chat_history (project_id, session_id, role, content, streaming)
-		 VALUES (?, ?, 'assistant', 'not json at all', 0)`, projectID, sid)
+		 VALUES (?, ?, 'assistant', 'not json at all', 0)`, projectID, sid,
+	)
 
 	text, ok, err := GetLastAssistantReply(sid)
 	if err != nil {
@@ -365,17 +375,20 @@ func TestGetLastAssistantReply_SkipsEmptyBlocks(t *testing.T) {
 	projectID, _ := store.ProjectIDForPath("/tmp/push-empty-blocks")
 	const sid = "f6a7b8c9-0000-0000-0000-000000000000"
 	_, _ = store.WriteExec(
-		"INSERT INTO chat_sessions (id, project_id, title) VALUES (?, ?, ?)", sid, projectID, "T")
+		"INSERT INTO chat_sessions (id, project_id, title) VALUES (?, ?, ?)", sid, projectID, "T",
+	)
 
 	// A finalized row whose blocks carry no answer (a tool-only turn, or a
 	// summarized row stripped to empty) must not shadow the earlier real one.
 	_, _ = store.WriteExec(
 		`INSERT INTO chat_history (project_id, session_id, role, content, streaming)
-		 VALUES (?, ?, 'assistant', '{"blocks":[]}', 0)`, projectID, sid)
+		 VALUES (?, ?, 'assistant', '{"blocks":[]}', 0)`, projectID, sid,
+	)
 	_, _ = store.WriteExec(
 		`INSERT INTO chat_history (project_id, session_id, role, content, streaming)
 		 VALUES (?, ?, 'assistant', ?, 0)`, projectID, sid,
-		`{"blocks":[{"type":"text","text":"earlier answer"}]}`)
+		`{"blocks":[{"type":"text","text":"earlier answer"}]}`,
+	)
 
 	text, ok, err := GetLastAssistantReply(sid)
 	if err != nil {
@@ -480,7 +493,8 @@ func TestCreatePushSession_RespectsSessionCap(t *testing.T) {
 	// Fill the project up to the cap with an archived-free chat session.
 	_, _ = store.WriteExec(
 		"INSERT INTO chat_sessions (id, project_id, backend, title, session_type) VALUES (?, ?, ?, ?, 'chat')",
-		"existing-0000-0000-0000-000000000000", projectID, "codebuddy", "existing")
+		"existing-0000-0000-0000-000000000000", projectID, "codebuddy", "existing",
+	)
 
 	// IM is the only create path that could otherwise skip the cap, so a
 	// repeated "/new 1" must be refused here.
@@ -511,7 +525,8 @@ func TestCreatePushSession_CapZeroMeansUnlimited(t *testing.T) {
 	for i := range 3 {
 		_, _ = store.WriteExec(
 			"INSERT INTO chat_sessions (id, project_id, backend, title, session_type) VALUES (?, ?, ?, ?, 'chat')",
-			"filler-"+string(rune('a'+i))+"-0000-0000-0000-000000000000", projectID, "codebuddy", "filler")
+			"filler-"+string(rune('a'+i))+"-0000-0000-0000-000000000000", projectID, "codebuddy", "filler",
+		)
 	}
 
 	if _, _, err := CreatePushSession(projectPath); err != nil {
@@ -526,12 +541,14 @@ func TestStopAndClearSession_ReportsCountWhenDrainAlsoClears(t *testing.T) {
 	projectID, _ := store.ProjectIDForPath("/tmp/push-stop-race")
 	const sid = "a7b8c9d0-0000-0000-0000-000000000000"
 	_, _ = store.WriteExec(
-		"INSERT INTO chat_sessions (id, project_id, title) VALUES (?, ?, ?)", sid, projectID, "T")
+		"INSERT INTO chat_sessions (id, project_id, title) VALUES (?, ?, ?)", sid, projectID, "T",
+	)
 
 	for _, qid := range []string{"q1", "q2", "q3"} {
 		_, _ = store.WriteExec(
 			`INSERT INTO queued_messages (session_id, project_id, queue_id, content)
-			 VALUES (?, ?, ?, 'msg')`, sid, projectID, qid)
+			 VALUES (?, ?, ?, 'msg')`, sid, projectID, qid,
+		)
 	}
 
 	// The point of this test is the RACE the fix addresses: a live runner's
@@ -790,7 +807,8 @@ func TestCreatePushSession_EmptyPathRefused(t *testing.T) {
 	// Nothing may have been created in the global scope either.
 	var n int
 	if err := store.ReadDB().QueryRow(
-		"SELECT COUNT(*) FROM chat_sessions WHERE project_id = 0").Scan(&n); err != nil {
+		"SELECT COUNT(*) FROM chat_sessions WHERE project_id = 0",
+	).Scan(&n); err != nil {
 		t.Fatalf("count global sessions: %v", err)
 	}
 	if n != 0 {
@@ -809,7 +827,8 @@ func TestGetLastAssistantReply_JoinsAllAnswerBlocks(t *testing.T) {
 	projectID, _ := store.ProjectIDForPath("/tmp/push-multi-block")
 	const sid = "aa11bb22-0000-0000-0000-000000000000"
 	_, _ = store.WriteExec(
-		"INSERT INTO chat_sessions (id, project_id, title) VALUES (?, ?, ?)", sid, projectID, "T")
+		"INSERT INTO chat_sessions (id, project_id, title) VALUES (?, ?, ?)", sid, projectID, "T",
+	)
 
 	// The final answer is split across two text blocks separated by a thinking
 	// block; an earlier tool_use establishes the boundary.
@@ -822,7 +841,8 @@ func TestGetLastAssistantReply_JoinsAllAnswerBlocks(t *testing.T) {
 	]}`
 	_, _ = store.WriteExec(
 		`INSERT INTO chat_history (project_id, session_id, role, content, streaming)
-		 VALUES (?, ?, 'assistant', ?, 0)`, projectID, sid, content)
+		 VALUES (?, ?, 'assistant', ?, 0)`, projectID, sid, content,
+	)
 
 	text, ok, err := GetLastAssistantReply(sid)
 	if err != nil {
@@ -851,7 +871,8 @@ func TestGetLastAssistantReply_TerminalToolFallsBackToPrecedingText(t *testing.T
 	projectID, _ := store.ProjectIDForPath("/tmp/push-terminal-tool")
 	const sid = "bb22cc33-0000-0000-0000-000000000000"
 	_, _ = store.WriteExec(
-		"INSERT INTO chat_sessions (id, project_id, title) VALUES (?, ?, ?)", sid, projectID, "T")
+		"INSERT INTO chat_sessions (id, project_id, title) VALUES (?, ?, ?)", sid, projectID, "T",
+	)
 
 	content := `{"blocks":[
 	  {"type":"text","text":"the real answer"},
@@ -859,7 +880,8 @@ func TestGetLastAssistantReply_TerminalToolFallsBackToPrecedingText(t *testing.T
 	]}`
 	_, _ = store.WriteExec(
 		`INSERT INTO chat_history (project_id, session_id, role, content, streaming)
-		 VALUES (?, ?, 'assistant', ?, 0)`, projectID, sid, content)
+		 VALUES (?, ?, 'assistant', ?, 0)`, projectID, sid, content,
+	)
 
 	text, ok, err := GetLastAssistantReply(sid)
 	if err != nil || !ok {
@@ -879,16 +901,19 @@ func TestStopAndClearSession_ClearFailureIsLocalized(t *testing.T) {
 	projectID, _ := store.ProjectIDForPath("/tmp/push-clear-fail")
 	const sid = "c9d0e1f2-0000-0000-0000-000000000000"
 	_, _ = store.WriteExec(
-		"INSERT INTO chat_sessions (id, project_id, title) VALUES (?, ?, ?)", sid, projectID, "T")
+		"INSERT INTO chat_sessions (id, project_id, title) VALUES (?, ?, ?)", sid, projectID, "T",
+	)
 	_, _ = store.WriteExec(
 		`INSERT INTO queued_messages (session_id, project_id, queue_id, content)
-		 VALUES (?, ?, 'q1', 'msg')`, sid, projectID)
+		 VALUES (?, ?, 'q1', 'msg')`, sid, projectID,
+	)
 
 	// A trigger makes the DELETE fail while the SELECT (the pre-cancel snapshot)
 	// keeps working — that is the only way to reach the second error branch.
 	if _, err := store.WriteExec(
 		`CREATE TRIGGER block_queue_delete BEFORE DELETE ON queued_messages
-		 BEGIN SELECT RAISE(ABORT, 'blocked'); END`); err != nil {
+		 BEGIN SELECT RAISE(ABORT, 'blocked'); END`,
+	); err != nil {
 		t.Fatalf("create trigger: %v", err)
 	}
 
@@ -1032,5 +1057,128 @@ func TestCreatePushSession_RefusalDoesNotBroadcast(t *testing.T) {
 		if m.Event == "session_title_update" {
 			t.Fatalf("refused create broadcast a session event: %+v", m.Data)
 		}
+	}
+}
+
+// A turn that ends on a question card and says nothing else must still answer
+// /show: the card IS the reply. Before this, the row yielded no text, the walk
+// skipped it, and /show reported the PREVIOUS turn's answer as the latest.
+func TestGetLastAssistantReply_AsksWithCardAndNoProse(t *testing.T) {
+	teardown := setupTestDBForPushCommands(t)
+	defer teardown()
+
+	projectID, _ := store.ProjectIDForPath("/tmp/push-askq-only")
+	const sid = "cc33dd44-0000-0000-0000-000000000000"
+	_, _ = store.WriteExec(
+		"INSERT INTO chat_sessions (id, project_id, title) VALUES (?, ?, ?)", sid, projectID, "T")
+
+	// An older real answer that must NOT be reported as the latest reply.
+	_, _ = store.WriteExec(
+		`INSERT INTO chat_history (project_id, session_id, role, content, streaming)
+		 VALUES (?, ?, 'assistant', ?, 0)`, projectID, sid,
+		`{"blocks":[{"type":"text","text":"OLD ANSWER MUST NOT WIN"}]}`)
+	// The newest turn: a card, nothing else.
+	_, _ = store.WriteExec(
+		`INSERT INTO chat_history (project_id, session_id, role, content, streaming)
+		 VALUES (?, ?, 'assistant', ?, 0)`, projectID, sid,
+		`{"blocks":[{"type":"tool_use","name":"AskUserQuestion","input":{"questions":[
+		   {"question":"Ship it?","options":[{"label":"Yes"},{"label":"No"}]}]}}]}`)
+
+	text, ok, err := GetLastAssistantReply(sid)
+	if err != nil || !ok {
+		t.Fatalf("ok=%v err=%v", ok, err)
+	}
+	if strings.Contains(text, "OLD ANSWER MUST NOT WIN") {
+		t.Errorf("/show reported the previous turn instead of the card:\n%s", text)
+	}
+	for _, want := range []string{"Ship it?", "Yes", "No"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("card content %q missing from /show:\n%s", want, text)
+		}
+	}
+}
+
+// The tag form is what the system prompt actually asks the model to write. A
+// reader that only understood the tool-block form missed every one of these.
+func TestGetLastAssistantReply_AsksWithTagForm(t *testing.T) {
+	teardown := setupTestDBForPushCommands(t)
+	defer teardown()
+
+	projectID, _ := store.ProjectIDForPath("/tmp/push-askq-tag")
+	const sid = "dd44ee55-0000-0000-0000-000000000000"
+	_, _ = store.WriteExec(
+		"INSERT INTO chat_sessions (id, project_id, title) VALUES (?, ?, ?)", sid, projectID, "T")
+
+	content := `{"blocks":[{"type":"text","text":"<clawbench-ask-question>\n**Approach**\nWhich approach?\n- Option A — fast\n- Option B\n</clawbench-ask-question>"}]}`
+	_, _ = store.WriteExec(
+		`INSERT INTO chat_history (project_id, session_id, role, content, streaming)
+		 VALUES (?, ?, 'assistant', ?, 0)`, projectID, sid, content)
+
+	text, ok, err := GetLastAssistantReply(sid)
+	if err != nil || !ok {
+		t.Fatalf("ok=%v err=%v", ok, err)
+	}
+	for _, want := range []string{"Which approach?", "Option A — fast", "Option B"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("card content %q missing from /show:\n%s", want, text)
+		}
+	}
+	if strings.Contains(text, "clawbench-ask-question") {
+		t.Errorf("raw tag leaked into /show:\n%s", text)
+	}
+}
+
+// Prose AND card must both survive: /show promises the whole reply, and a turn
+// that explains something and then asks owes the user both halves.
+func TestGetLastAssistantReply_KeepsProseAndCard(t *testing.T) {
+	teardown := setupTestDBForPushCommands(t)
+	defer teardown()
+
+	projectID, _ := store.ProjectIDForPath("/tmp/push-askq-both")
+	const sid = "ee55ff66-0000-0000-0000-000000000000"
+	_, _ = store.WriteExec(
+		"INSERT INTO chat_sessions (id, project_id, title) VALUES (?, ?, ?)", sid, projectID, "T")
+
+	content := `{"blocks":[
+	  {"type":"text","text":"I read the code and found two options."},
+	  {"type":"tool_use","name":"AskUserQuestion","input":{"questions":[
+	     {"question":"Which one?","options":[{"label":"Refactor"},{"label":"Patch"}]}]}}
+	]}`
+	_, _ = store.WriteExec(
+		`INSERT INTO chat_history (project_id, session_id, role, content, streaming)
+		 VALUES (?, ?, 'assistant', ?, 0)`, projectID, sid, content)
+
+	text, ok, err := GetLastAssistantReply(sid)
+	if err != nil || !ok {
+		t.Fatalf("ok=%v err=%v", ok, err)
+	}
+	for _, want := range []string{"I read the code and found two options.", "Which one?", "Refactor", "Patch"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("missing %q from /show:\n%s", want, text)
+		}
+	}
+}
+
+// A plain reply with no card must be returned exactly as before — the card
+// append must not add a stray heading to every ordinary answer.
+func TestGetLastAssistantReply_NoCardUnchanged(t *testing.T) {
+	teardown := setupTestDBForPushCommands(t)
+	defer teardown()
+
+	projectID, _ := store.ProjectIDForPath("/tmp/push-askq-none")
+	const sid = "ff667788-0000-0000-0000-000000000000"
+	_, _ = store.WriteExec(
+		"INSERT INTO chat_sessions (id, project_id, title) VALUES (?, ?, ?)", sid, projectID, "T")
+	_, _ = store.WriteExec(
+		`INSERT INTO chat_history (project_id, session_id, role, content, streaming)
+		 VALUES (?, ?, 'assistant', ?, 0)`, projectID, sid,
+		`{"blocks":[{"type":"text","text":"just an answer"}]}`)
+
+	text, ok, err := GetLastAssistantReply(sid)
+	if err != nil || !ok {
+		t.Fatalf("ok=%v err=%v", ok, err)
+	}
+	if text != "just an answer" {
+		t.Errorf("text = %q, want the reply verbatim", text)
 	}
 }

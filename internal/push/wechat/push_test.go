@@ -86,7 +86,7 @@ func TestFormatPermissionDetail(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := formatPermissionDetail(tt.toolName, tt.toolInput)
+			got := common.PermissionDetailText(tt.toolName, tt.toolInput)
 			for _, w := range tt.want {
 				assert.Contains(t, got, w)
 			}
@@ -116,7 +116,14 @@ func TestPushSessionEvent_SendsPlainText(t *testing.T) {
 	text := textOf((*bodies)[0])
 	assert.Contains(t, text, "My Session")
 	assert.Contains(t, text, "done with code", "Markdown markers must be stripped")
-	assert.Contains(t, text, "直接回复", "the reply hint must tell the user to just type")
+	// This user ran no /ls, so the session has no row to name: the hint must
+	// tell them how to continue instead of offering a number that would
+	// resolve to a different session. Asserted as behavior (says how to
+	// continue, offers no row number) rather than as fixed wording, so the
+	// copy can be reworded without breaking the contract.
+	assert.Contains(t, text, "直接回复这条消息就能接着聊", "the fallback hint must tell the user how to continue")
+	assert.NotContains(t, text, "回复 1", "no row number can be offered when the user has no list")
+	assert.NotContains(t, text, "`", "WeChat renders no Markdown: backticks would show literally")
 	assert.NotContains(t, text, "**")
 }
 

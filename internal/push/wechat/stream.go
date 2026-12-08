@@ -2,6 +2,7 @@ package wechat
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strings"
@@ -321,10 +322,8 @@ var wechatCommandStyle = common.CommandStyle{
 	TitleInBody:         false,
 	HelpTitleInBody:     true,
 	ListTitleInBody:     false,
-	BoldProject:         false,
-	BoldTitle:           false,
 	RunningMark:         " *",
-	IntroKey:            "PushSessionListIntroWechat",
+	IntroKey:            "PushSessionListIntro",
 	NoAvailableKey:      "PushSubscribedNoAvailableWechat",
 	ListFailedKey:       "PushSubscribedListFailedWechat",
 	NoSessionsKey:       "PushSubscribedNoSessionsWechat",
@@ -339,11 +338,15 @@ func (m *Manager) deliverToSession(ctx context.Context, userID, token string, ro
 	sessionID, sessionTitle, err := common.ResolveTarget(sessionMessenger, route, sticky)
 	if err != nil {
 		slog.Warn("wechat: session command resolve failed", "error", err, "session_id", route.SessionID)
+		// The stored session was deleted: report it AND hand back a fresh list,
+		// because every number past the deleted one has shifted.
+		if errors.Is(err, common.ErrSessionGone) {
+			m.commandRunner(userID, token).SendList(ctx, common.T("PushPickSessionGone"))
+			return
+		}
 		_ = m.SendText(ctx, userID, err.Error(), token)
 		return
 	}
-
-	sessionLabel := common.FormatSessionLabel(sessionID, sessionTitle)
 
 	// SendMessageToSession routes through the unified enqueue path: running
 	// sessions get the message queued for the drain loop, idle sessions start an
@@ -358,8 +361,14 @@ func (m *Manager) deliverToSession(ctx context.Context, userID, token string, ro
 	m.rememberSession(userID, sessionID)
 
 	slog.Info("wechat: message sent to session", "session_id", sessionID, "msg", route.Message)
-	_ = m.SendText(ctx, userID,
-		common.T("PushSentToSessionPlain", map[string]any{"Label": sessionLabel}), token)
+	// The receipt names the project, so read it back: the reply is how the user
+	// confirms the message went to the session they meant.
+	projectPath := ""
+	if info, infoErr := sessionMessenger.GetSessionInfo(sessionID); infoErr == nil {
+		projectPath = info.ProjectPath
+	}
+	reply := common.BuildSentReply(sessionID, sessionTitle, projectPath, nil)
+	_ = m.SendText(ctx, userID, reply.Body, token)
 }
 
 // replyUnsupported tells the user the message type is not handled, instead of
@@ -370,27 +379,12 @@ func (m *Manager) replyUnsupported(ctx context.Context, userID, kind, token stri
 		common.T("PushUnsupportedMsgType", map[string]any{"Type": kind}), token)
 }
 
-// lastSessionID reads the user's sticky target, treating any failure as "none
-// recorded" so the caller falls back to the "/ls" hint.
+// lastSessionID reads the user's sticky target ("" = none recorded).
 func (m *Manager) lastSessionID(userID string) string {
-	if db == nil {
-		return ""
-	}
-	id, err := db.GetLastSessionID(userID)
-	if err != nil {
-		slog.Warn("wechat: read last session id failed", "error", err, "user_id", userID)
-		return ""
-	}
-	return id
+	return common.ReadStickyTarget("wechat", db, userID)
 }
 
-// rememberSession records the sticky target. A failure is logged but not
-// surfaced: the message was already sent.
+// rememberSession records the sticky target; a failure is only logged.
 func (m *Manager) rememberSession(userID, sessionID string) {
-	if db == nil {
-		return
-	}
-	if err := db.SetLastSessionID(userID, sessionID); err != nil {
-		slog.Warn("wechat: record last session id failed", "error", err, "user_id", userID)
-	}
+	common.WriteStickyTarget("wechat", db, userID, sessionID)
 }

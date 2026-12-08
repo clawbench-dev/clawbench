@@ -34,7 +34,8 @@ func TestScheduler_SetEnabledFalseCancelsWithoutRestartResume(t *testing.T) {
 
 	// A row the shutdown path would mark, to prove this path does not.
 	_, err := store.WriteExec(
-		`INSERT INTO task_executions (task_id, session_id, trigger_type, status) VALUES (1, 'sess-switch', 'manual', 'running')`)
+		`INSERT INTO task_executions (task_id, session_id, trigger_type, status) VALUES (1, 'sess-switch', 'manual', 'running')`,
+	)
 	require.NoError(t, err)
 
 	s := NewScheduler()
@@ -228,7 +229,8 @@ func TestScheduler_SetTimezoneReschedulesHealthyTasks(t *testing.T) {
 	// the next tick: the history list renders the column directly.
 	var stored string
 	require.NoError(t, store.ReadDB().QueryRow(
-		`SELECT COALESCE(next_run_at, '') FROM scheduled_tasks WHERE id = ?`, taskID).Scan(&stored))
+		`SELECT COALESCE(next_run_at, '') FROM scheduled_tasks WHERE id = ?`, taskID,
+	).Scan(&stored))
 	require.NotEmpty(t, stored, "the stored next_run_at must be refreshed")
 	assert.NotEqual(t, "0001-01-01 00:00:00+00:00", stored)
 }
@@ -238,7 +240,8 @@ func insertScheduledTaskRow(t *testing.T, name, expr string) (int64, error) {
 	t.Helper()
 	res, err := store.WriteExec(
 		`INSERT INTO scheduled_tasks (project_id, name, cron_expr, agent_id, prompt, status, session_id)
-		 VALUES (1, ?, ?, 'a', 'p', 'active', '')`, name, expr)
+		 VALUES (1, ?, ?, 'a', 'p', 'active', '')`, name, expr,
+	)
 	if err != nil {
 		return 0, err
 	}

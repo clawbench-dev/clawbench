@@ -118,15 +118,16 @@ describe('conversation share in the input action bar', () => {
     expect(app).not.toContain('<SessionShareDialog')
   })
 
-  it('has the wide-screen label in both locales', () => {
-    // The label renders inside the action bar's short-label set; a missing key
-    // would show the raw key string instead of a word.
+  it('names the share button in both locales', () => {
+    // The buttons are icon-only, so the tooltip is the whole labelling. A
+    // missing key would show the raw key string instead of a word.
     for (const locale of ['zh', 'en']) {
       const src = readWebFile(`src/i18n/locales/${locale}.ts`)
-      const start = src.indexOf('wideLabels: {')
-      expect(start, `wideLabels must exist in ${locale}`).toBeGreaterThan(-1)
-      const block = src.slice(start, src.indexOf('},', start))
-      expect(block, `wideLabels.share missing in ${locale}`).toMatch(/^\s*share:/m)
+      for (const key of ['shareSession', 'noSessionToShare', 'actionSession', 'actionCreate', 'actionSearch', 'actionJump', 'actionSync', 'actionRefresh']) {
+        expect(src, `chat.actions.${key} missing in ${locale}`).toMatch(new RegExp(`^\\s*${key}:`, 'm'))
+      }
+      // The old on-button label set is gone.
+      expect(src, `wideLabels should be gone from ${locale}`).not.toContain('wideLabels: {')
     }
   })
 })

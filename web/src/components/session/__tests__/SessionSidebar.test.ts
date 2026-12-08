@@ -2,6 +2,7 @@ import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest'
 import { mount } from '@vue/test-utils'
 import { defineComponent, h, ref } from 'vue'
 import SessionSidebar from '@/components/session/SessionSidebar.vue'
+import { readWebFile } from '@/testUtils/readWebFile'
 import { SIDEBAR_MIN_WIDTH, SIDEBAR_MAX_WIDTH } from '@/composables/useSessionSidebar'
 
 // Partial mock: SessionSidebar pulls in BottomSheet (via the session drawer
@@ -109,6 +110,22 @@ describe('SessionSidebar', () => {
     const wrapper = mountSidebar()
     await wrapper.find('.sidebar-close-btn').trigger('click')
     expect(wrapper.emitted('close')).toBeTruthy()
+  })
+
+  // The close button must mirror the chat title bar's re-open button: that one
+  // shows PanelLeftOpen (sidebar collapsed → "open the left panel"), so this one
+  // has to be PanelLeftClose rather than a bare X, which reads as "close the
+  // app". Both are tooltip-only affordances, so the glyph is the whole message.
+  it('uses the panel-collapse glyph, not a bare X', () => {
+    const src = readWebFile('src/components/session/SessionSidebar.vue')
+    const start = src.indexOf('class="header-action-btn sidebar-close-btn"')
+    expect(start, 'the close button must exist').toBeGreaterThan(-1)
+    const end = src.indexOf('</button>', start)
+    const button = src.slice(start, end)
+
+    expect(button).toContain('<PanelLeftClose')
+    expect(button).not.toContain('<X ')
+    expect(src).toMatch(/import\s*\{[^}]*\bPanelLeftClose\b[^}]*\}\s*from\s*'lucide-vue-next'/)
   })
 
   it('refresh button reloads the session list', async () => {

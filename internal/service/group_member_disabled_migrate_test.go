@@ -3,6 +3,8 @@ package service
 import (
 	"testing"
 
+	"clawbench/internal/db"
+
 	"clawbench/internal/store"
 )
 
@@ -42,7 +44,7 @@ func TestMigrateGroupMemberDisabled(t *testing.T) {
 		t.Fatalf("ArchiveSession: %v", err)
 	}
 
-	if !MigrateGroupMemberDisabled() {
+	if !db.MigrateGroupMemberDisabled() {
 		t.Fatal("migration must report success")
 	}
 
@@ -79,7 +81,7 @@ func TestMigrateGroupMemberDisabled(t *testing.T) {
 	}
 
 	// Idempotent: a second run changes nothing.
-	if !MigrateGroupMemberDisabled() {
+	if !db.MigrateGroupMemberDisabled() {
 		t.Fatal("second run must report success")
 	}
 	if err := store.ReadDB().QueryRow("SELECT archived, disabled FROM chat_sessions WHERE id = ?", legacyID).Scan(&archived, &disabled); err != nil {

@@ -39,7 +39,8 @@ func TestDeleteExpiredTaskExecutions(t *testing.T) {
 
 	var running int
 	require.NoError(t, store.ReadDB().QueryRow(
-		`SELECT COUNT(*) FROM task_executions WHERE session_id = 'old-running'`).Scan(&running))
+		`SELECT COUNT(*) FROM task_executions WHERE session_id = 'old-running'`,
+	).Scan(&running))
 	assert.Equal(t, 1, running, "a running execution must never be purged")
 }
 
@@ -49,7 +50,8 @@ func TestMaybeCleanupTaskExecutions_DisabledDoesNothing(t *testing.T) {
 
 	_, err := store.WriteExec(
 		`INSERT INTO task_executions (task_id, session_id, trigger_type, status, created_at)
-		 VALUES (1, 'old', 'auto', 'completed', datetime('now', '-100 days'))`)
+		 VALUES (1, 'old', 'auto', 'completed', datetime('now', '-100 days'))`,
+	)
 	require.NoError(t, err)
 
 	orig := model.ConfigInstance

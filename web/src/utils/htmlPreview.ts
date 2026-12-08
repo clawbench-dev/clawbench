@@ -23,6 +23,7 @@
 import { isAbsolutePath } from '@/utils/path'
 import { buildLocalFileUrl } from '@/utils/download'
 import { openExternalUrl } from '@/utils/externalLink'
+import { SEARCH_HIGHLIGHT_ACTIVE_NAME, SEARCH_HIGHLIGHT_NAME } from '@/utils/documentSearch'
 // The app's own bar (css/scrollbar.css), injected into the preview document so
 // its scrollbars follow the same logic as the app. `?raw` because the preview is
 // a separate document that cannot link the app's stylesheets.
@@ -49,6 +50,25 @@ export function buildHtmlPreviewSrc(path: string, timestamp: number): string {
   if (isAbsolutePath(path)) return ''
   const base = buildLocalFileUrl(path)
   return base + (base.includes('?') ? '&' : '?') + `t=${timestamp}`
+}
+
+/**
+ * Build the URL for a TRANSLATED preview of an HTML file.
+ *
+ * The server returns the document with its text replaced and a `<base>` pointing
+ * at the original directory, so relative stylesheets and images keep working.
+ * `refresh` asks it to bypass its content-hash cache.
+ */
+export function buildTranslatedHtmlPreviewSrc(
+  path: string,
+  lang: string,
+  timestamp: number,
+  refresh = false,
+): string {
+  if (!path) return ''
+  const params = new URLSearchParams({ path, lang, t: String(timestamp) })
+  if (refresh) params.set('refresh', '1')
+  return `/api/ai/translate/html-preview?${params.toString()}`
 }
 
 /** Marks the style element we inject, so a reload does not stack copies. */
@@ -189,11 +209,12 @@ const SEARCH_STYLE_ATTR = 'data-clawbench-search'
 /**
  * Search-match highlight colours for the previewed document.
  *
- * Mirrors PreviewSearchBar's `.markdown-body mark.md-search-match` rules
- * (search-bar.css) so a find in an HTML preview looks exactly like a find in a
- * rendered markdown preview. The mark classes are shared via documentSearch.ts;
- * only the stylesheet lives here, because a preview document cannot link the
- * app's CSS — so the accent is resolved from the host and inlined.
+ * Mirrors PreviewSearchBar's highlight rules (both the ::highlight() registry
+ * entries and the <mark> fallback) so a find in an HTML preview looks exactly
+ * like a find in a rendered markdown preview. The mark classes are shared via
+ * documentSearch.ts; only the stylesheet lives here, because a preview
+ * document cannot link the app's CSS — so the accent is resolved from the host
+ * and inlined.
  *
  * The active-match flash needs its own copy of the keyframes: `line-flash`
  * lives in the HOST document (assets/code-viewer.css) and does not apply
@@ -202,6 +223,14 @@ const SEARCH_STYLE_ATTR = 'data-clawbench-search'
  */
 function searchHighlightCss(accent: string): string {
   return `
+::highlight(${SEARCH_HIGHLIGHT_NAME}) {
+  background-color: color-mix(in srgb, ${accent} 28%, transparent);
+  color: inherit;
+}
+::highlight(${SEARCH_HIGHLIGHT_ACTIVE_NAME}) {
+  background-color: color-mix(in srgb, ${accent} 55%, transparent);
+  color: inherit;
+}
 mark.md-search-match {
   background: color-mix(in srgb, ${accent} 28%, transparent);
   color: inherit;

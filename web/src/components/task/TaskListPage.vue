@@ -8,15 +8,12 @@
       <TaskBreadcrumb />
       <ActionBar class="list-header-actions" mode="menu" align="end" size="header">
         <RefreshButton class="header-btn refresh-btn" :loading="loading" :disabled="loading" :title="t('common.refresh')" @click="refresh">
-          <span class="action-label">{{ t('common.refresh') }}</span>
         </RefreshButton>
         <button class="header-btn clear-unread-btn" :class="{ active: hasUnread }" :disabled="!hasUnread" @click="markAllTasksRead" :title="t('task.clearUnread')">
           <CheckCheck :size="14" />
-          <span class="action-label">{{ t('actionLabels.markAllRead') }}</span>
         </button>
         <button class="create-btn is-primary" @click="$emit('create')" :title="t('task.form.createTitle')">
           <Plus :size="16" />
-          <span class="action-label">{{ t('task.form.createTitle') }}</span>
         </button>
       </ActionBar>
     </div>

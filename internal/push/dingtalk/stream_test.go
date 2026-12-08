@@ -720,8 +720,10 @@ func TestOnChatBotMessage_SessionList_NoProjectAndNoTitle(t *testing.T) {
 	}
 
 	body := string(replyBody)
-	if !strings.Contains(body, "（无项目）") {
-		t.Error("expected '（无项目）' for session with empty project path")
+	// No project heading anymore (the list is flat and project-sorted), so an
+	// empty project path must simply leave the path out of the row.
+	if strings.Contains(body, common.T("PushNoProject")) {
+		t.Errorf("the flat list must not carry a project heading, got %q", body)
 	}
 	if !strings.Contains(body, "（无标题）") {
 		t.Error("expected '（无标题）' for session with empty title")
@@ -1003,8 +1005,7 @@ func TestOnChatBotMessage_FileGoesToStickySessionAsAttachment(t *testing.T) {
 	mgr, _, _ := stickyTestEnv(t, "a1b2c3d4-1111-1111-1111-111111111111", sessions)
 	mgr.httpClient = srv.Client()
 	mgr.cfg = &model.DingTalkConfig{AppKey: "test-app-key"}
-	mgr.cachedToken = "test-access-token"
-	mgr.cachedExp = time.Now().Add(2 * time.Hour)
+	mgr.tokens.Seed("test-access-token", 2*time.Hour)
 
 	sentCh := make(chan struct {
 		sid   string
@@ -1108,8 +1109,8 @@ func TestOnChatBotMessage_FileWithUnavailableStickySession(t *testing.T) {
 	if *gotCode != "" {
 		t.Errorf("must not download when the sticky session is gone, got code %q", *gotCode)
 	}
-	if !strings.Contains(string(*reply), "/ls") {
-		t.Errorf("reply should point at /ls, got %s", string(*reply))
+	if !strings.Contains(string(*reply), common.T("PushPickSessionGone")) {
+		t.Errorf("reply should say the session is gone and carry a fresh list, got %s", string(*reply))
 	}
 }
 
@@ -1151,8 +1152,7 @@ func TestOnChatBotMessage_FileDownloadFailureReplies(t *testing.T) {
 	mgr, reply, _ := stickyTestEnv(t, "a1b2c3d4-1111-1111-1111-111111111111", sessions)
 	mgr.httpClient = srv.Client()
 	mgr.cfg = &model.DingTalkConfig{AppKey: "test-app-key"}
-	mgr.cachedToken = "test-access-token"
-	mgr.cachedExp = time.Now().Add(2 * time.Hour)
+	mgr.tokens.Seed("test-access-token", 2*time.Hour)
 
 	sent := make(chan []model.FileEntry, 1)
 	sessionMessenger.(*mockSessionMessenger).SendMessageFn = func(_, _ string, files []model.FileEntry) error {
@@ -1199,8 +1199,7 @@ func TestOnChatBotMessage_FileTooLargeRepliesWithSizeLimit(t *testing.T) {
 	mgr, reply, _ := stickyTestEnv(t, "a1b2c3d4-1111-1111-1111-111111111111", sessions)
 	mgr.httpClient = srv.Client()
 	mgr.cfg = &model.DingTalkConfig{AppKey: "test-app-key"}
-	mgr.cachedToken = "test-access-token"
-	mgr.cachedExp = time.Now().Add(2 * time.Hour)
+	mgr.tokens.Seed("test-access-token", 2*time.Hour)
 
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		*reply, _ = io.ReadAll(r.Body)
@@ -1232,8 +1231,7 @@ func TestOnChatBotMessage_FileSendFailureReplies(t *testing.T) {
 	mgr, reply, setCalls := stickyTestEnv(t, "a1b2c3d4-1111-1111-1111-111111111111", sessions)
 	mgr.httpClient = srv.Client()
 	mgr.cfg = &model.DingTalkConfig{AppKey: "test-app-key"}
-	mgr.cachedToken = "test-access-token"
-	mgr.cachedExp = time.Now().Add(2 * time.Hour)
+	mgr.tokens.Seed("test-access-token", 2*time.Hour)
 
 	sessionMessenger.(*mockSessionMessenger).SendMessageFn = func(_, _ string, _ []model.FileEntry) error {
 		return fmt.Errorf("session busy")
@@ -1328,8 +1326,7 @@ func richTextEnv(t *testing.T) (*Manager, *[]byte, chan sentMessage, *stickyReco
 	mgr, reply, setCalls := stickyTestEnv(t, "a1b2c3d4-1111-1111-1111-111111111111", sessions)
 	mgr.httpClient = srv.Client()
 	mgr.cfg = &model.DingTalkConfig{AppKey: "test-app-key"}
-	mgr.cachedToken = "test-access-token"
-	mgr.cachedExp = time.Now().Add(2 * time.Hour)
+	mgr.tokens.Seed("test-access-token", 2*time.Hour)
 
 	sent := make(chan sentMessage, 4)
 	sessionMessenger.(*mockSessionMessenger).SendMessageFn = func(sid, msg string, files []model.FileEntry) error {
@@ -1553,8 +1550,7 @@ func TestOnChatBotMessage_RichTextPartialDownloadSendsRest(t *testing.T) {
 	mgr, reply, _ := stickyTestEnv(t, "a1b2c3d4-1111-1111-1111-111111111111", sessions)
 	mgr.httpClient = srv.Client()
 	mgr.cfg = &model.DingTalkConfig{AppKey: "test-app-key"}
-	mgr.cachedToken = "test-access-token"
-	mgr.cachedExp = time.Now().Add(2 * time.Hour)
+	mgr.tokens.Seed("test-access-token", 2*time.Hour)
 
 	sent := make(chan []model.FileEntry, 1)
 	sessionMessenger.(*mockSessionMessenger).SendMessageFn = func(_, _ string, files []model.FileEntry) error {
@@ -2210,5 +2206,58 @@ func TestHandleIncomingWithMedia_ListSessionsWithAttachmentIsRefused(t *testing.
 	}
 	if strings.Contains(got, common.T("PushSessionListIntro")) {
 		t.Errorf("the list must not be answered when the attachment is refused, got %s", got)
+	}
+}
+
+// An ordinary message to a sticky session that has been deleted must hand back
+// a refreshed list with a note, not just the "unavailable" error text: every
+// number past the deleted row has shifted, so the user must re-pick against a
+// live table.
+func TestDeliverToSession_DeadStickySessionRefreshesList(t *testing.T) {
+	origDB := db
+	defer func() { db = origDB }()
+	db = &mockDBWithCallback{
+		upsertFn:  func(_, _, _, _ string) error { return nil },
+		getLastFn: func(string) (string, error) { return "dead-session-id", nil },
+	}
+
+	origMessenger := sessionMessenger
+	defer func() { sessionMessenger = origMessenger }()
+
+	// The list the messenger can produce: only the live session.
+	sessionMessenger = &mockSessionMessenger{
+		runningSessions: []common.SessionInfo{},
+		allSessions: []common.SessionInfo{
+			{ID: "live-session-id", Title: "Live", ProjectPath: "/proj/live"},
+		},
+	}
+
+	var replyBody []byte
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		replyBody, _ = io.ReadAll(r.Body)
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer server.Close()
+
+	mgr := &Manager{}
+	data := &chatbot.BotCallbackDataModel{
+		ConversationType: "1",
+		SenderStaffId:    "staff123",
+		SenderNick:       "TestUser",
+		ConversationId:   "conv1",
+		SessionWebhook:   server.URL,
+		Text:             chatbot.BotCallbackDataTextModel{Content: "hi"},
+	}
+
+	if _, err := mgr.onChatBotMessage(context.Background(), data); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	body := string(replyBody)
+	if !strings.Contains(body, common.T("PushPickSessionGone")) {
+		t.Errorf("reply must say the session is gone:\n%s", body)
+	}
+	if !strings.Contains(body, "Live") {
+		t.Errorf("reply must carry the refreshed list:\n%s", body)
 	}
 }

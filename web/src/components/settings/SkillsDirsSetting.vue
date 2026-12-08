@@ -101,7 +101,7 @@ import {
 } from '@/composables/useSkillsState'
 
 const { t } = useI18n()
-const { getServerValueWithDefault, setServerValue } = useSettingsConfig()
+const { setServerValue } = useSettingsConfig()
 const {
   dirs,
   projectDirs,
@@ -137,7 +137,7 @@ const currentProjectName = computed(() => {
 const mergedError = computed(() => dirsError.value || projectDirsError.value)
 
 function load() {
-  return loadSkills(getServerValueWithDefault('skills.enabled') !== false)
+  return loadSkills()
 }
 
 /**

@@ -1451,7 +1451,7 @@ function speakReplyIfPending() {
   return true
 }
 
-// ── Free-dialog mode (UI name: 连续对话) ────────────────
+// ── Free-dialog mode (UI name: 语音对话) ────────────────
 // The loop itself lives in useFreeDialog (a module singleton); this is the
 // panel-side wiring: what to send, when a turn has finished, and when the user
 // switched sessions out from under it.

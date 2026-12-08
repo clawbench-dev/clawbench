@@ -22,7 +22,6 @@
           :title="t('shareCenter.refresh')"
           @click="reload"
         >
-          <span class="action-label">{{ t('shareCenter.refresh') }}</span>
         </RefreshButton>
         <button
           class="header-btn is-danger"
@@ -32,7 +31,6 @@
           @click="clearAll"
         >
           <Trash2 :size="14" />
-          <span class="action-label">{{ t('shareCenter.clearAll') }}</span>
         </button>
       </ActionBar>
     </div>
@@ -149,17 +147,24 @@
                 class="fbtn"
                 type="button"
                 data-action="open-source"
+                :title="t(sourceLabelKey(item))"
+                :aria-label="t(sourceLabelKey(item))"
                 @click="openSource(item)"
               >
                 <Folder v-if="item.kind === 'dir'" :size="14" />
                 <FileText v-else-if="item.kind === 'file'" :size="14" />
                 <MessageSquareShare v-else-if="item.kind === 'session'" :size="14" />
                 <component :is="MEETING_ICON" v-else :size="14" />
-                <span class="action-label">{{ t(sourceLabelKey(item)) }}</span>
               </button>
-              <button class="fbtn" type="button" data-action="open-page" @click="openLink">
+              <button
+                class="fbtn"
+                type="button"
+                data-action="open-page"
+                :title="t('shareCenter.openPage')"
+                :aria-label="t('shareCenter.openPage')"
+                @click="openLink"
+              >
                 <ExternalLink :size="14" />
-                <span class="action-label">{{ t('shareCenter.openPage') }}</span>
               </button>
               <!-- The page link and the file itself are two different URLs, and
                    "I want to download it directly" is a different intent from
@@ -179,7 +184,6 @@
                 @click="copyDirectLink(item)"
               >
                 <Download :size="14" />
-                <span class="action-label">{{ t('shareCenter.copyDirectLink') }}</span>
               </button>
               <button
                 class="fbtn"
@@ -189,11 +193,16 @@
                 @click="shareTo(item)"
               >
                 <Share2 :size="14" />
-                <span class="action-label">{{ canShare ? t('shareCenter.shareTo') : t('shareCenter.copy') }}</span>
               </button>
-              <button class="fbtn" type="button" data-action="mail" @click="sendByMail(item)">
+              <button
+                class="fbtn"
+                type="button"
+                data-action="mail"
+                :title="t('shareCenter.mail')"
+                :aria-label="t('shareCenter.mail')"
+                @click="sendByMail(item)"
+              >
                 <Mail :size="14" />
-                <span class="action-label">{{ t('shareCenter.mail') }}</span>
               </button>
               <!-- Meetings have no "revoke": the link IS the record. Unpublishing
                    is the closest thing, and it only affects the post-meeting
@@ -202,10 +211,11 @@
                 class="fbtn fbtn-danger"
                 type="button"
                 data-action="revoke"
+                :title="t('shareCenter.revoke')"
+                :aria-label="t('shareCenter.revoke')"
                 @click="revokeOne(item)"
               >
                 <Trash2 :size="14" />
-                <span class="action-label">{{ t('shareCenter.revoke') }}</span>
               </button>
             </ActionBar>
           </div>

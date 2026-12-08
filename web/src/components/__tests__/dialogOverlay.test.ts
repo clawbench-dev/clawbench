@@ -352,9 +352,12 @@ describe('DialogOverlay', () => {
       const msg = $('.dlg-msg')
       expect(msg).toBeTruthy()
       expect(msg?.textContent).toContain(longPath)
-      // Verify word-break style is applied via CSS
+      // Verify the long path can wrap. The rule is `overflow-wrap: break-word`,
+      // not the deprecated `word-break: break-word` (which is a non-standard
+      // synonym the CSS Validator rejects; `word-break` has no `break-word`
+      // keyword — the break-word behavior lives in `overflow-wrap`).
       const style = getComputedStyle(msg!)
-      expect(style.wordBreak).toBe('break-word')
+      expect(style.overflowWrap || style.getPropertyValue('overflow-wrap')).toBe('break-word')
     })
   })
 

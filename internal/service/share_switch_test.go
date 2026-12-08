@@ -36,13 +36,16 @@ func TestRevokeAllShares_RevokesAllThreeKinds(t *testing.T) {
 	defer func() { _ = db.Close() }()
 
 	_, err := db.Exec(
-		`INSERT INTO file_shares (token, path, name, root, project_id) VALUES ('ftoken', '/p/a.md', 'a.md', '/p', 0)`)
+		`INSERT INTO file_shares (token, path, name, root, project_id) VALUES ('ftoken', '/p/a.md', 'a.md', '/p', 0)`,
+	)
 	require.NoError(t, err)
 	_, err = db.Exec(
-		`INSERT INTO session_shares (token, session_id, message_ids) VALUES ('stoken', 'sess-1', '[1,2]')`)
+		`INSERT INTO session_shares (token, session_id, message_ids) VALUES ('stoken', 'sess-1', '[1,2]')`,
+	)
 	require.NoError(t, err)
 	_, err = db.Exec(
-		`INSERT INTO live_notes (token, project_id, title, status, share_enabled) VALUES ('mtoken', 1, 'Meeting', 'ready', 1)`)
+		`INSERT INTO live_notes (token, project_id, title, status, share_enabled) VALUES ('mtoken', 1, 'Meeting', 'ready', 1)`,
+	)
 	require.NoError(t, err)
 
 	res, err := service.RevokeAllShares()

@@ -20,20 +20,6 @@ import (
 // project_id is NULL for "global" (the same convention as terminal_quick_commands):
 // commands imported from a shell's history file cannot be attributed to a
 // project, while commands captured from a live session can.
-const TerminalHistoryDDL = `
-CREATE TABLE IF NOT EXISTS terminal_command_history (
-	id           INTEGER PRIMARY KEY AUTOINCREMENT,
-	command      TEXT NOT NULL,
-	project_id   INTEGER DEFAULT NULL,
-	use_count    INTEGER NOT NULL DEFAULT 1,
-	last_used_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-	created_at   DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
-);
-CREATE UNIQUE INDEX IF NOT EXISTS idx_terminal_history_command
-	ON terminal_command_history(COALESCE(project_id, 0), command);
-CREATE INDEX IF NOT EXISTS idx_terminal_history_recent
-	ON terminal_command_history(last_used_at DESC);
-`
 
 const (
 	// terminalHistoryMaxRows / MaxAgeDays bound the table. Recall value drops off

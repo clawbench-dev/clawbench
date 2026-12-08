@@ -268,7 +268,8 @@ func RunTaskScript(ctx context.Context, script string, workDir string, timeout t
 	}
 
 	// Never log the script body at Info level — it may contain secrets.
-	slog.Info("task script finished",
+	slog.Info(
+		"task script finished",
 		slog.String("outcome", scriptOutcomeName(res.Outcome)),
 		slog.Int("exit_code", res.ExitCode),
 		slog.Bool("wait_delay_expired", waitDelayExpired),

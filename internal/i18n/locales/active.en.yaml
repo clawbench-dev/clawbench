@@ -232,43 +232,58 @@ MailNotifyMoreItems: '- …and {{.Count}} more'
 # separate to preserve each platform's existing output.
 PushLabelSession: Session
 PushLabelProject: Project
+# Heading of the question card rendered as text. The card is a row of buttons in
+# the UI; IM has no such card, so the push body becomes "question + options" and
+# this line says what the list under it is.
+PushLabelQuestion: Waiting for your choice
 PushLabelTask: Task
 PushLabelAction: Action
 PushLabelCommand: Command
 PushLabelFile: File
-PushReplyHintSend: 'Just reply to continue this session'
-PushReplyHintQueue: 'Just reply to add it to the queue'
+# The "label: value" join. The colon belongs to the copy, not to a format string
+# in Go: Chinese writes it full-width (：) and English half-width (:), so a
+# literal in the code is necessarily wrong for one of the two. Bold is for the
+# Markdown channels, Plain for WeChat (which renders no Markdown).
+PushLabelValue: '**{{.Label}}**: {{.Value}}'
+PushLabelValuePlain: '{{.Label}}: {{.Value}}'
+# The heading of a labelled block, where the content follows on its own lines
+# rather than after the separator (the question card is the case).
+PushLabelHeading: '**{{.Label}}**:'
+PushLabelHeadingPlain: '{{.Label}}:'
+PushReplyHintSend: 'Reply {{.Row}} to continue this session'
+PushReplyHintSendPlain: 'Reply {{.Row}} to continue this session'
+PushReplyHintSendNoRow: 'Just reply to this message to continue. Send /ls to see your other sessions.'
+PushReplyHintQueue: 'Reply {{.Row}} to continue this session (it will be queued)'
+PushReplyHintQueuePlain: 'Reply {{.Row}} to continue this session (it will be queued)'
+PushReplyHintQueueNoRow: 'Just reply to this message to continue (it will be queued). Send /ls to see your other sessions.'
 PushSessionServiceUnavailableCommand: The session service is unavailable right now. Please try again shortly.
 PushSessionUnavailableCommand: This session is unavailable right now. Send /ls to pick another.
 PushSessionServiceUnavailable: Session service unavailable; file not sent.
 PushSessionUnavailable: Session unavailable; file not sent.
 PushSendFileFailed: 'Failed to send file: '
-PushFileSent: File sent
 PushFileTooLarge: File exceeds the size limit ({{.MaxMB}} MB); not sent.
 PushFilesDownloadFailed: Failed to download {{.Count}} files; not sent.
 PushFileDownloadFailed: Failed to download the file; not sent.
-PushSentToSessionBold: Sent to session **{{.Label}}**; the AI is processing it
-PushSentToSessionPlain: Sent to session {{.Label}}; the AI is processing it
+PushSentToSession: 'Sent to session {{.Label}}.'
 PushFilesCount: ({{.Count}} files)
 PushPartialDownloadFailed: '⚠️ {{.Count}} files failed to download; not sent.'
 PushAttachmentsTruncated: '⚠️ Attachment count exceeds the limit ({{.Max}}); only the first {{.Sent}} were sent.'
 PushUnsupportedMsgType: Unsupported message type ({{.Type}}). Please send text, an image, or a file.
 PushSendMessageFailed: 'Failed to send message: '
 PushMessageSent: Message sent
+PushNoProjectName: No project
 PushNoSessionSelected: 'No session selected yet. Send /ls to list sessions and reply with a row number to pick one. Send /help for all commands.'
 PushErrorTitle: Error
+PushReplyNoticeTitle: ClawBench
 PushUnsupportedTitle: Unsupported
 PushSelectSessionTitle: Select a session
 PushSubscribedTitle: Subscribed
 PushSessionListTitle: Session list
 PushStatusTitle: Session status
 PushStatusBody: |-
-  Current session: **{{.Label}}**
-
-  Project: **{{.Project}}**
+  Current session: {{.Label}}
 
   Status: {{.State}}
-PushUntitledSession: a new session that has no title yet
 PushStatusRunning: Processing
 PushStatusIdle: Idle
 PushModelTitle: 'Available models for {{.Label}}:'
@@ -277,27 +292,32 @@ PushModelSelectHint: Send /model <number> or /model <name> to switch.
 PushModelUnknown: '"{{.Value}}" was not found; choose 1-{{.Count}}. Send /model to list them.'
 PushModelListFailed: The model list is unavailable right now. Try again shortly.
 PushModelSwitchFailed: 'Failed to switch the model:'
-PushModelSelected: Model for {{.Session}} switched to {{.Model}}. It applies from your next message.
+PushModelSelected: Switched the model of session {{.Session}} to {{.Model}}. It applies from your next message.
 PushNoModelsAvailable: The agent for {{.Label}} has not reported any models yet.
 PushCommandUnsupportedHere: This push channel does not support {{.Command}} yet.
-PushPickListExpired: The session list has expired. Send /ls to see it again.
+PushPickNoList: There is no session list yet. Send /ls to see it.
 PushInvalidPick: '{{.Value}} is not a row number. Send /ls and reply with a row.'
 PushPickOutOfRange: Row out of range ({{.Count}} total). Send /ls to see the list.
-PushPickSessionGone: That session has been deleted. Send /ls to pick another.
-PushSelectedSession: Selected session **{{.Label}}**. Just type to continue.
-PushSessionListIntro: 'Reply with a row number to select a session; **@N message** sends one message to that row:'
-PushSessionListIntroFeishu: 'Reply with a row number to select a session; **@N** message sends one message to that row:'
+PushPickSessionGone: 'That session has been deleted. Here is the refreshed list — reply with a row number to pick another:'
+PushSelectedSession: 'Selected session {{.Label}}. Just type to continue.'
+PushSessionListIntro: 'Reply with a row number to switch session; `@N` alone just switches, `@N message` sends one message to that row:'
 PushNoProject: (no project)
 PushNoTitle: (untitled)
-PushSessionLabelPrefix: 'Session '
+PushSessionLabelWithProject: '{{.Project}} / {{.Label}}'
 PushSubscribedNoAvailableDingtalk: Subscribed to ClawBench notifications. No sessions available.
 PushSubscribedNoAvailableFeishu: ClawBench notifications subscribed. No sessions available.
 PushSubscribedListFailedDingtalk: Subscribed to ClawBench notifications. Failed to list sessions.
 PushSubscribedListFailedFeishu: ClawBench notifications subscribed. Failed to list sessions.
 PushSubscribedNoSessionsDingtalk: Subscribed to ClawBench notifications. No sessions.
 PushSubscribedNoSessionsFeishu: ClawBench notifications subscribed. No sessions.
-PushSessionListIntroWechat: 'Reply with a row number to select a session; @N message sends one message to that row:'
 PushSubscribedNoAvailableWechat: WeChat notifications subscribed. No sessions available.
+# Feishu QR onboarding (POST /api/push/feishu/login/*) failure messages. They are
+# built here and returned in the JSON body the settings page displays verbatim,
+# which is why they go through the locale tables rather than a Go literal.
+FeishuSetupDenied: Creation was cancelled on the phone
+FeishuSetupExpired: The QR code expired; generate a new one
+FeishuSetupCancelled: Cancelled
+FeishuSetupNoQR: Could not generate a QR code; check the network and try again
 PushSubscribedListFailedWechat: WeChat notifications subscribed. Failed to list sessions.
 PushSubscribedNoSessionsWechat: WeChat notifications subscribed. No sessions.
 PushWeChatNotLoggedIn: WeChat push is selected but not logged in. Scan the QR code in Settings → Notifications.
@@ -307,14 +327,14 @@ PushMultipleRunningSessions: 'Multiple running sessions matched; use a longer ID
 PushMultipleSessions: 'Multiple sessions matched; use a longer ID ({{.ID}}…)'
 PushSessionNotFound: Session {{.ID}} not found
 PushInvalidSessionID: 'Invalid session ID (8+ hex characters required): {{.ID}}'
-PushRecentSessionUnavailable: 'The recent session is unavailable; pick again with /ls: {{.Error}}'
+PushRecentSessionUnavailable: 'That session no longer exists.'
 PushShowTitle: Last reply
 PushShowEmpty: This session has no completed reply yet.
 PushShowRunning: 'A turn is still running; the reply below is the PREVIOUS completed one.'
-PushShowSessionLabel: 'Session **{{.Label}}**'
+PushShowSessionLabel: 'Session {{.Label}}'
 PushStoppedTitle: Stopped
-PushStoppedRunning: Stopped session **{{.Label}}** and cleared {{.Count}} queued messages.
-PushStoppedIdle: Session **{{.Label}}** was not running; cleared {{.Count}} queued messages.
+PushStoppedRunning: Stopped {{.Label}} and cleared {{.Count}} queued messages.
+PushStoppedIdle: '{{.Label}} was not running; cleared {{.Count}} queued messages.'
 PushNewTitle: New session
 PushNewCreated: 'Created a session in **{{.Project}}** and switched to it. Just type to continue; it appears in /ls with a title once the first turn runs.'
 PushNewListIntro: 'Send **/new <index>** or **/new <full path>** to create a session in a project:'
@@ -338,9 +358,10 @@ PushHelpBody: |-
   - **/status [N]** — show the session's project and whether a turn is running; omit N for the default session
   - **/model [number|name]** — list or switch the current session's model
   - **/help** — show this command reference
-  - **@N message** — send one message to row N
+  - **@N** — switch to row N without sending anything
+  - **@N message** — send one message to row N without changing your default session
 
-  Reply with a row number to switch your default session. Text and attachments without an @ go to that default: the one you last sent to successfully, or the one /new created. When there is no default (or it was archived/deleted), the bot does not guess: it replies with the session list, and you pick a row.
+  Reply with a row number to switch your default session, or send @N to switch directly. Text and attachments without an @ go to that default: the one you last sent to successfully, the one /new created, or the one you switched to with @N. When there is no default (or it was archived/deleted), the bot does not guess: it replies with the session list, and you pick a row.
 
   Commands only work at the start of a message, and cannot be sent together with attachments.
 PushSetupWelcome: "👋 Hi! I am your ClawBench assistant.\n\nThe DingTalk bot is authorized. Go back to ClawBench to confirm the connection; from then on, just message here to dispatch tasks, check progress and receive results.\n\nTry: analyze this code, fix a bug, run the tests."
@@ -607,6 +628,16 @@ MailNoRecipients: Add at least one recipient
 MailAttachmentTooLarge: An attachment cannot exceed {{.MaxMB}} MB
 MailUnsupportedAddress: The part of the address before @ contains non-ASCII characters and this mail server cannot carry that, so the message cannot be sent
 MailSyncBusy: This mailbox is already syncing
+MailTranslateBadLang: That target language is not supported
+MailTranslateNoModel: No summary model is configured yet — set one up in Settings
+MailTranslateNoBody: This message has no body to translate
+MailTranslateTooLong: This message is too large to translate
+MailTranslateFailed: Translation failed. Try again in a moment.
+TranslateBadLang: That target language is not supported
+TranslateNoModel: No summary model is configured yet — set one up in Settings
+TranslateEmptyText: There is nothing to translate
+TranslateTooLong: The content is too large to translate
+TranslateFailed: Translation failed. Try again in a moment.
 TaskTriggerModeInvalid: Trigger mode must be cron, event or email
 TaskMailAccountRequired: Choose a mailbox for an email-triggered task
 MailContextHeader: Email trigger

@@ -21,7 +21,7 @@ import (
 	gossh "golang.org/x/crypto/ssh"
 
 	"clawbench/internal/model"
-	"clawbench/internal/service"
+	"clawbench/internal/portregistry"
 )
 
 // ipRecord tracks failed authentication attempts from a single IP.
@@ -134,7 +134,7 @@ type Server struct {
 	hostKey          gossh.Signer
 	password         string
 	passwordIsSHA256 bool
-	portReg          *service.ProxyRegistry
+	portReg          *portregistry.Registry
 	done             chan struct{}
 	closeOnce        sync.Once
 	fingerprint      string
@@ -239,7 +239,7 @@ type forwardedTCPPayload struct {
 // NewServer creates a new SSH tunnel server.
 // When cfg.Port is 0 (unset), defaults to mainPort+1 so SSH runs on an
 // adjacent port without requiring explicit configuration.
-func NewServer(cfg model.PortForwardConfig, mainPort int, password string, portReg *service.ProxyRegistry) *Server {
+func NewServer(cfg model.PortForwardConfig, mainPort int, password string, portReg *portregistry.Registry) *Server {
 	sshPort := cfg.Port
 	if sshPort == 0 {
 		sshPort = mainPort + 1

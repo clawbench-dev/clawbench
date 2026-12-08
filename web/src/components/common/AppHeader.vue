@@ -2102,7 +2102,7 @@ useMenuKeyboard({ panelRef: branchDropdownPanelRef, isOpen: branchDropdownOpen }
     margin: 0 0 var(--space-7);
     line-height: var(--line-height-normal);
     white-space: pre-line;
-    word-break: break-word;
+    overflow-wrap: break-word;
 }
 
 .ht-dirty-actions {

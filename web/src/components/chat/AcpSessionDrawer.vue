@@ -402,7 +402,7 @@ onBeforeUnmount(teardownObserver)
   color: var(--text-primary, #1a1a1a);
   font-weight: var(--font-weight-medium);
   line-height: var(--line-height-snug);
-  word-break: break-word;
+  overflow-wrap: break-word;
 }
 
 .acp-session-item-meta {

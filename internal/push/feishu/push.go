@@ -2,10 +2,7 @@ package feishu
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
-	"log/slog"
-	"time"
 	"unicode/utf8"
 
 	"clawbench/internal/push/common"
@@ -36,63 +33,36 @@ func PushSessionEvent(sessionID, status, sessionTitle, responsePreview, projectP
 		return false
 	}
 
-	var title, content string
+	var title string
 
 	switch status {
-	case "completed":
-		title = common.T("PushSessionCompleted")
-		replyHint := "\n\n---\n" + common.T("PushReplyHintSend")
-		content = fmt.Sprintf("**%s**: %s\n\n**%s**: %s\n\n%s%s",
-			common.T("PushLabelSession"), sessionTitle,
-			common.T("PushLabelProject"), projectPath,
-			truncateForFeishu(responsePreview),
-			replyHint)
-	case "cancelled":
-		title = common.T("PushSessionCancelled")
-		replyHint := "\n\n---\n" + common.T("PushReplyHintSend")
-		content = fmt.Sprintf("**%s**: %s\n\n**%s**: %s\n\n%s%s",
-			common.T("PushLabelSession"), sessionTitle,
-			common.T("PushLabelProject"), projectPath,
-			truncateForFeishu(responsePreview),
-			replyHint)
+	case "completed", "cancelled":
+		if status == "completed" {
+			title = common.T("PushSessionCompleted")
+		} else {
+			title = common.T("PushSessionCancelled")
+		}
+		preview := truncateForFeishu(responsePreview)
+		return sendToAllSubscribers(title, func(userID string) string {
+			return fmt.Sprintf("%s\n\n%s\n\n%s\n\n---\n%s",
+				common.LabelValue(common.T("PushLabelSession"), sessionTitle),
+				common.LabelValue(common.T("PushLabelProject"), projectPath),
+				preview,
+				common.ReplyHint(userID, sessionID, "PushReplyHintSend"))
+		})
 	case "permission_pending":
 		title = common.T("PushActionRequired")
-		replyHint := "\n\n---\n" + common.T("PushReplyHintQueue")
-		detail := formatPermissionDetail(toolName, toolInput)
-		content = fmt.Sprintf("**%s**: %s\n\n**%s**: %s\n\n%s%s",
-			common.T("PushLabelSession"), sessionTitle,
-			common.T("PushLabelProject"), projectPath,
-			detail,
-			replyHint)
+		detail := common.PermissionDetailMarkdown(toolName, toolInput)
+		return sendToAllSubscribers(title, func(userID string) string {
+			return fmt.Sprintf("%s\n\n%s\n\n%s\n\n---\n%s",
+				common.LabelValue(common.T("PushLabelSession"), sessionTitle),
+				common.LabelValue(common.T("PushLabelProject"), projectPath),
+				detail,
+				common.ReplyHint(userID, sessionID, "PushReplyHintQueue"))
+		})
 	default:
 		return false
 	}
-
-	return sendToAllSubscribers(title, content)
-}
-
-// formatPermissionDetail formats toolName and toolInput for permission approval notifications.
-func formatPermissionDetail(toolName, toolInput string) string {
-	var detail string
-	if toolName != "" {
-		detail += fmt.Sprintf("**%s**: %s\n\n", common.T("PushLabelAction"), toolName)
-	}
-	if toolInput != "" {
-		var parsed map[string]any
-		if err := json.Unmarshal([]byte(toolInput), &parsed); err == nil {
-			if command, _ := parsed["command"].(string); command != "" {
-				detail += fmt.Sprintf("**%s**: `%s`\n\n", common.T("PushLabelCommand"), command)
-			}
-			filePath, _ := parsed["file_path"].(string)
-			if filePath == "" {
-				filePath, _ = parsed["path"].(string)
-			}
-			if filePath != "" {
-				detail += fmt.Sprintf("**%s**: `%s`\n\n", common.T("PushLabelFile"), filePath)
-			}
-		}
-	}
-	return detail
 }
 
 // PushTaskEvent sends a Feishu push notification for a task event.
@@ -106,78 +76,55 @@ func PushTaskEvent(taskID, status, taskName, responsePreview, projectPath string
 	switch status {
 	case "running":
 		title = common.T("PushTaskStarted")
-		content = fmt.Sprintf("**%s**: %s\n\n**%s**: %s",
-			common.T("PushLabelTask"), taskName,
-			common.T("PushLabelProject"), projectPath)
+		content = fmt.Sprintf("%s\n\n%s",
+			common.LabelValue(common.T("PushLabelTask"), taskName),
+			common.LabelValue(common.T("PushLabelProject"), projectPath))
 	case "completed":
 		title = common.T("PushTaskCompleted")
-		content = fmt.Sprintf("**%s**: %s\n\n**%s**: %s\n\n%s",
-			common.T("PushLabelTask"), taskName,
-			common.T("PushLabelProject"), projectPath,
+		content = fmt.Sprintf("%s\n\n%s\n\n%s",
+			common.LabelValue(common.T("PushLabelTask"), taskName),
+			common.LabelValue(common.T("PushLabelProject"), projectPath),
 			truncateForFeishu(responsePreview))
 	case "failed":
 		title = common.T("PushTaskFailed")
-		content = fmt.Sprintf("**%s**: %s\n\n**%s**: %s\n\n%s",
-			common.T("PushLabelTask"), taskName,
-			common.T("PushLabelProject"), projectPath,
+		content = fmt.Sprintf("%s\n\n%s\n\n%s",
+			common.LabelValue(common.T("PushLabelTask"), taskName),
+			common.LabelValue(common.T("PushLabelProject"), projectPath),
 			truncateForFeishu(responsePreview))
 	case "cancelled":
 		title = common.T("PushTaskCancelled")
-		content = fmt.Sprintf("**%s**: %s\n\n**%s**: %s\n\n%s",
-			common.T("PushLabelTask"), taskName,
-			common.T("PushLabelProject"), projectPath,
+		content = fmt.Sprintf("%s\n\n%s\n\n%s",
+			common.LabelValue(common.T("PushLabelTask"), taskName),
+			common.LabelValue(common.T("PushLabelProject"), projectPath),
 			truncateForFeishu(responsePreview))
 	default:
 		return false
 	}
 
-	return sendToAllSubscribers(title, content)
+	return sendToAllSubscribers(title, func(string) string { return content })
 }
 
 // sendToAllSubscribers sends a notification to all subscribed users directly.
 // Suppresses push when a WebSocket client is connected (user is viewing the UI).
 // Returns true if at least one subscriber received the notification.
-func sendToAllSubscribers(title, content string) bool {
-	// Only push in feishu mode
-	mode := GetPushMode()
-	if mode != "feishu" {
-		return false
-	}
-
-	// Suppress Feishu push when a client is actively connected via WebSocket.
-	if clientChecker != nil && clientChecker.HasConnectedClients() {
-		slog.Debug("feishu: suppressing push, client is connected", "title", title)
-		return false
-	}
-
-	subscribers, err := db.GetSubscribers()
-	if err != nil {
-		slog.Warn("feishu: get subscribers failed", "error", err)
-		return false
-	}
-	if len(subscribers) == 0 {
-		return false
-	}
-
+func sendToAllSubscribers(title string, render func(userID string) string) bool {
 	mgr := GetManager()
 	if mgr == nil {
 		return false
 	}
-
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-	defer cancel()
-
-	sent := 0
-	for _, sub := range subscribers {
-		if err := mgr.SendPostMessage(ctx, sub.UserID, title, content); err != nil {
-			slog.Warn("feishu: send failed", "error", err, "user_id", sub.UserID)
-		} else {
-			sent++
-		}
-	}
-
-	slog.Debug("feishu: sent notifications", "sent", sent, "total", len(subscribers), "title", title)
-	return sent > 0
+	// Suppression, the subscriber list and the per-recipient loop live in
+	// common.FanOut so all three channels behave identically.
+	return common.FanOut(context.Background(), common.FanOutArgs{
+		Channel:     "feishu",
+		Mode:        "feishu",
+		Title:       title,
+		Clients:     clientChecker,
+		Subscribers: db,
+		Send: func(ctx context.Context, sub common.SubscriberInfo) error {
+			// Rendered per recipient: "reply N" names the row THAT user holds.
+			return mgr.SendPostMessage(ctx, sub.UserID, title, render(sub.UserID))
+		},
+	})
 }
 
 // PushMessage sends a Feishu notification whose wording the caller rendered.
@@ -196,5 +143,5 @@ func PushMessage(title, body string) bool {
 	if content == "" {
 		content = title
 	}
-	return sendToAllSubscribers(title, content)
+	return sendToAllSubscribers(title, func(string) string { return content })
 }

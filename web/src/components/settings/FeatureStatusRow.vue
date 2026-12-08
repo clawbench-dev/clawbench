@@ -158,6 +158,6 @@ const enabled = computed(() => !!getServerValueWithDefault(props.enableKey))
   font-size: var(--font-size-sm);
   color: var(--text-muted);
   line-height: var(--line-height-normal);
-  word-break: break-word;
+  overflow-wrap: break-word;
 }
 </style>

@@ -115,6 +115,21 @@ export interface MailMessageDetail extends MailMessage {
   attachments: MailAttachment[]
 }
 
+/**
+ * One translated body, as cached by the server per (message, target language).
+ * `body` is plain text with the original paragraph breaks kept.
+ */
+export interface MailTranslation {
+  messageId: number
+  targetLang: string
+  body: string
+  /** Translated markup with the original images/links/layout kept. Empty when
+   *  the mail had no HTML part, or when alignment failed and text was used. */
+  bodyHtml: string
+  model: string
+  createdAt: number
+}
+
 export interface MailReplyContext {
   inReplyTo: string
   references: string
@@ -155,6 +170,11 @@ export function mailErrorMessage(err: unknown, t: (key: string) => string): stri
     MailSyncBusy: 'mail.err.busy',
     MailNoRecipients: 'mail.err.noRecipients',
     MailUnsupportedAddress: 'mail.err.unsupported',
+    MailTranslateBadLang: 'mail.err.translateBadLang',
+    MailTranslateNoModel: 'mail.err.translateNoModel',
+    MailTranslateNoBody: 'mail.err.translateNoBody',
+    MailTranslateTooLong: 'mail.err.translateTooLong',
+    MailTranslateFailed: 'mail.err.translateFailed',
   }
   const e = err as { msgKey?: string; message?: string } | null
   if (e?.msgKey && keyMap[e.msgKey]) return t(keyMap[e.msgKey])

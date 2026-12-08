@@ -37,7 +37,7 @@
         <!-- The checklist only matters in `selected` mode; in `all` every entry
              is enabled and in `none` none is, so showing checkboxes would imply
              a control that does not exist. -->
-        <div v-if="mode === 'selected'" class="agent-mcp__list">
+        <div v-if="mode === 'selected'" class="agent-mcp__list settings-scroll-list">
           <label
             v-for="srv in servers"
             :key="srv.name"

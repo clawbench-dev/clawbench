@@ -21,6 +21,7 @@ import (
 	"clawbench/internal/askquestion"
 	"clawbench/internal/model"
 	"clawbench/internal/push"
+	"clawbench/internal/push/common"
 	"clawbench/internal/summarize"
 	"clawbench/internal/ws"
 )
@@ -163,6 +164,7 @@ func buildSessionEventData(sessionID, status string, hasNewMessages bool, toolNa
 		// the frontend scrolls it). The plain-text variant stays truncated for
 		// push notifications.
 		responsePreviewRaw, messageID := getSessionResponsePreviewRawWithMessageID(sessionID)
+		responsePreviewRaw = withAskQuestionBody(sessionID, status, responsePreviewRaw)
 		data.ResponsePreview = responsePreviewRaw
 		data.MessageID = messageID
 		if responsePreviewRaw != "" {
@@ -195,6 +197,63 @@ func pushSessionEvent(sessionID, status string, msg ws.ServerMessage, data *ws.S
 		_ = DeletePendingEvent(msg.ID)
 	}
 }
+
+// withAskQuestionBody replaces preview with the rendered question card when the
+// AI's newest turn ended on one.
+//
+// Why it exists rather than living at each push call site: a completion is
+// emitted down TWO independent paths — emitSessionEvent (the WS broadcast +
+// pending event) and pushSessionTerminal (the terminal push) — and wiring only
+// one of them leaves the other sending an empty body. That is exactly what
+// happened: the card was rendered, tested, and never reached DingTalk.
+//
+// A turn that ends on a card usually carries no prose at all, so preview is ""
+// and the message arrives with a title and nothing under it. Only the card can
+// describe such a turn.
+func withAskQuestionBody(sessionID, status, preview string) string {
+	if status != statusCompleted {
+		return preview
+	}
+	if body := latestTurnAskQuestionBody(sessionID); body != "" {
+		return body
+	}
+	return preview
+}
+
+// latestTurnAskQuestionBody returns the question cards of the AI's newest turn,
+// rendered for the active IM channel, or "" when that turn ended without one.
+//
+// It deliberately does not go through the preview message id: the preview walk
+// skips rows that yield no text, and a "the AI just asks" turn is exactly such a
+// row, so the id it reports can belong to an earlier turn. Scanning the newest
+// row first and stopping at the first row that carries a card — or a finished
+// turn without one — keeps the answer on this turn.
+//
+// Rendered here rather than in each channel: the wording and the "no card, no
+// change" decision must be identical across DingTalk, Feishu and WeChat.
+func latestTurnAskQuestionBody(sessionID string) string {
+	if !store.ReadDBReady() {
+		return ""
+	}
+	contents, err := GetAssistantRawContents(sessionID)
+	if err != nil || len(contents) == 0 {
+		return ""
+	}
+	blocks, err := parseMessageBlocks(contents[0])
+	if err != nil || len(blocks) == 0 {
+		return ""
+	}
+	if model.ConfigInstance.PushMode == pushModeWechat {
+		return common.AskQuestionText(blocks)
+	}
+	return common.AskQuestionMarkdown(blocks)
+}
+
+// pushModeWechat is model.ConfigInstance.PushMode's value while the WeChat
+// channel is the active one. The model package exports only PushModeDisabled,
+// and the routing itself lives in internal/push; this is the one fact service
+// needs from it to pick the markup-free rendering.
+const pushModeWechat = "wechat"
 
 // EmitSessionPushNotification sends DingTalk/Feishu push for a session terminal event.
 // Extracted from EmitSessionEvent so markDoneAndSendFinal can also trigger push
@@ -278,6 +337,7 @@ func pushSessionTerminal(sessionID, status string) {
 	var messageID int64
 	if status == statusCompleted {
 		responsePreviewRaw, messageID = getSessionResponsePreviewRawWithMessageID(sessionID)
+		responsePreviewRaw = withAskQuestionBody(sessionID, status, responsePreviewRaw)
 	}
 
 	// One event id shared by the record and the pending event, so a re-emitted

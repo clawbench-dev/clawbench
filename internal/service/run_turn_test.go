@@ -295,7 +295,8 @@ func TestRunTurn_EmitsStreamStartAndPersistsReply(t *testing.T) {
 	var count int
 	require.NoError(t, db.QueryRow(
 		"SELECT COUNT(*) FROM chat_history WHERE session_id = ? AND role = 'assistant'",
-		sessionID).Scan(&count))
+		sessionID,
+	).Scan(&count))
 	assert.GreaterOrEqual(t, count, 1, "Finalize must persist the assistant reply")
 }
 
@@ -387,7 +388,8 @@ func TestRunTurn_BackendCreationFailure(t *testing.T) {
 	var streaming int
 	require.NoError(t, db.QueryRow(
 		"SELECT COUNT(*) FROM chat_history WHERE session_id = ? AND streaming = 1",
-		sessionID).Scan(&streaming))
+		sessionID,
+	).Scan(&streaming))
 	assert.Zero(t, streaming, "a failed start must not leave a streaming=1 row behind")
 }
 
@@ -439,7 +441,8 @@ func TestRunTurn_EmitsStreamStartBeforeContent(t *testing.T) {
 	var streaming int
 	require.NoError(t, db.QueryRow(
 		"SELECT COUNT(*) FROM chat_history WHERE session_id = ? AND streaming = 1",
-		sessionID).Scan(&streaming))
+		sessionID,
+	).Scan(&streaming))
 	assert.Zero(t, streaming, "the placeholder must have been finalized by the run")
 }
 
@@ -810,10 +813,12 @@ func TestRunTurnStart_OnStartedFiresBeforeEventLoop(t *testing.T) {
 			// so this read sees the placeholder exactly as created.
 			_ = db.QueryRow(
 				"SELECT COUNT(*) FROM chat_history WHERE session_id = ? AND role = 'assistant' AND streaming = 1",
-				sessionID).Scan(&placeholder)
+				sessionID,
+			).Scan(&placeholder)
 			_ = db.QueryRow(
 				"SELECT content FROM chat_history WHERE session_id = ? AND role = 'assistant'",
-				sessionID).Scan(&contentAtHook)
+				sessionID,
+			).Scan(&contentAtHook)
 		},
 	})
 	defer at.release()

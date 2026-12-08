@@ -85,7 +85,8 @@ func NewCruiseRunner(cfg CruiseRunnerConfig) func(attempt int, prev DrainResult)
 		// chat uses (chat.group_max_speeches, default 100) — no new knob.
 		if attempt-1 >= GetGroupMaxSpeeches() {
 			writeGroupSystemMessage(cfg.ProjectPath, cfg.SessionID, i18n.T(
-				i18n.LocalizerForLocale(model.Language), "CruiseMaxRounds"))
+				i18n.LocalizerForLocale(model.Language), "CruiseMaxRounds",
+			))
 			slog.Info("cruise: confirmation-round cap reached",
 				slog.String("session", cfg.SessionID),
 				slog.Int("rounds", attempt-1),
@@ -105,7 +106,8 @@ func NewCruiseRunner(cfg CruiseRunnerConfig) func(attempt int, prev DrainResult)
 		// never persisted). Written before the round so the timeline reads
 		// naturally: line, then the AI's confirmation reply.
 		writeGroupSystemMessage(cfg.ProjectPath, cfg.SessionID, i18n.T(
-			i18n.LocalizerForLocale(model.Language), "CruiseConfirming"))
+			i18n.LocalizerForLocale(model.Language), "CruiseConfirming",
+		))
 
 		// Close the previous turn's bubble BEFORE the confirmation round starts,
 		// so the frontend finalizes it without ending the run (the loading state

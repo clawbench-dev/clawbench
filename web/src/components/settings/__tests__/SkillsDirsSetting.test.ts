@@ -10,11 +10,9 @@ vi.mock('@/utils/appLog', () => ({
 // The local-directory card owns skills.dirs. The git-repo card is covered by
 // SkillsReposSetting.test.ts.
 const setServerValue = vi.fn(async () => ({ needsRestart: false, changedColdFields: [], warnings: [] }))
-let serverValues: Record<string, unknown> = {}
 
 vi.mock('@/composables/useSettingsConfig', () => ({
   useSettingsConfig: () => ({
-    getServerValueWithDefault: (key: string) => serverValues[key],
     setServerValue: (...a: unknown[]) => setServerValue(...(a as [])),
   }),
 }))
@@ -30,8 +28,6 @@ const i18n = createI18n({
     en: {
       settings: {
         items: {
-          skillsEnabled: 'Enable skill injection',
-          skillsEnabledDesc: 'desc',
           skillsDirs: 'Custom skill directories',
           skillsDirsDesc: 'desc',
           skillsDirPlaceholder: 'Absolute path',
@@ -92,7 +88,6 @@ function mountSetting() {
 describe('SkillsDirsSetting', () => {
   beforeEach(() => {
     vi.clearAllMocks()
-    serverValues = { 'skills.enabled': true }
     vi.stubGlobal('fetch', vi.fn(async () => skillsResponse()))
   })
 

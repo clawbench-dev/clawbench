@@ -90,7 +90,22 @@
       <AgentMCPSection :agent="agent ?? null" />
     </SettingsCard>
 
-    <!-- Copy / install / disable / delete on the same row -->
+    <!-- Per-agent skill whitelist. Which cross-agent skills may be injected
+         into this agent's prompt; its own built-in skills are shown read-only.
+         Shown for every backend: ClawBench does the injecting, not the CLI. -->
+    <SettingsCard :title="t('settings.items.skillsAgentSection')">
+      <AgentSkillsSection :agent="agent ?? null" />
+    </SettingsCard>
+
+    <!-- Copy / install / disable / delete on the same row. This page only ever
+         shows an agent that IS installed, so the install button is always the
+         "reinstall / upgrade" path here — the first-install entry is the welcome
+         panel. Labelled accordingly, and the hint underneath says what pressing
+         it does, because "Install" on a page full of installed agents reads as a
+         bug. -->
+    <div v-if="agent?.installCmd" class="settings-agent-detail__install-hint">
+      {{ t('settings.items.agentReinstallHint') }}
+    </div>
     <div class="settings-agent-detail__actions">
       <button class="fbtn settings-agent-detail__action-btn" @click="startCopy">
         <Copy :size="16" class="settings-agent-detail__action-icon" />
@@ -107,7 +122,7 @@
         @click="installDialogOpen = true"
       >
         <PackagePlus :size="16" class="settings-agent-detail__action-icon" />
-        <span>{{ t('settings.items.agentInstall') }}</span>
+        <span>{{ t('settings.items.agentReinstall') }}</span>
       </button>
       <!-- Disable / enable toggle. The default agent cannot be disabled (the
            backend refuses it too), so its button is inert with a tooltip. -->
@@ -238,6 +253,7 @@ import { useI18n } from 'vue-i18n'
 import SettingsItem from './SettingsItem.vue'
 import { CUSTOM_OPTION_VALUE } from './settingsFieldMap'
 import AgentMCPSection from './AgentMCPSection.vue'
+import AgentSkillsSection from './AgentSkillsSection.vue'
 import AgentToolPolicySection from './AgentToolPolicySection.vue'
 import SettingsCard from './SettingsCard.vue'
 import CopyAgentDialog from './CopyAgentDialog.vue'
@@ -1207,6 +1223,12 @@ async function handleDelete() {
   color: var(--text-hint);
   text-align: center;
   max-width: 32em;
+}
+
+.settings-agent-detail__install-hint {
+  margin-bottom: var(--space-2);
+  font-size: var(--font-size-sm);
+  color: var(--text-hint);
 }
 
 .settings-agent-detail__actions {

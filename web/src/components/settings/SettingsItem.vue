@@ -1225,7 +1225,7 @@ function confirmEdit() {
   font-size: var(--font-size-sm);
   color: var(--text-muted);
   line-height: var(--line-height-normal);
-  word-break: break-word;
+  overflow-wrap: break-word;
   margin-top: 0;
 }
 
@@ -1240,7 +1240,7 @@ function confirmEdit() {
   font-size: var(--font-size-sm);
   color: var(--text-muted);
   line-height: var(--line-height-normal);
-  word-break: break-word;
+  overflow-wrap: break-word;
   margin-top: var(--space-2);
 }
 .settings-item__note-icon {
@@ -1675,7 +1675,7 @@ function confirmEdit() {
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
   overflow: hidden;
-  word-break: break-word;
+  overflow-wrap: break-word;
 }
 
 .theme-picker-swatch--auto .theme-picker-swatch-label-text {

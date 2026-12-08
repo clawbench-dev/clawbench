@@ -237,7 +237,8 @@ func TestExecuteTask_ScriptGateClosed_NoSessionNoEvent(t *testing.T) {
 	// No session was created.
 	var sessionCount int
 	require.NoError(t, store.ReadDB().QueryRow(
-		"SELECT COUNT(*) FROM chat_sessions WHERE project_id = ?", store.ProjectIDForTest(t, task.ProjectPath)).Scan(&sessionCount))
+		"SELECT COUNT(*) FROM chat_sessions WHERE project_id = ?", store.ProjectIDForTest(t, task.ProjectPath),
+	).Scan(&sessionCount))
 	assert.Zero(t, sessionCount, "a gate-closed run must not create a chat session")
 
 	// No chat message was written.
@@ -251,7 +252,8 @@ func TestExecuteTask_ScriptGateClosed_NoSessionNoEvent(t *testing.T) {
 	var scriptExit int
 	require.NoError(t, store.ReadDB().QueryRow(
 		"SELECT status, session_id, script_exit_code, script_stdout FROM task_executions WHERE task_id = ? ORDER BY id DESC LIMIT 1",
-		task.ID).Scan(&status, &sessionID, &scriptExit, &scriptStdout))
+		task.ID,
+	).Scan(&status, &sessionID, &scriptExit, &scriptStdout))
 	assert.Equal(t, "skipped", status)
 	assert.Empty(t, sessionID, "a gate-closed run has no session")
 	assert.Equal(t, 1, scriptExit, "the script exit code must be persisted")
@@ -322,7 +324,8 @@ func TestExecuteTask_ScriptGateOpen_RunsAI(t *testing.T) {
 	var scriptExit int
 	require.NoError(t, store.ReadDB().QueryRow(
 		"SELECT status, script_exit_code FROM task_executions WHERE task_id = ? ORDER BY id DESC LIMIT 1",
-		task.ID).Scan(&status, &scriptExit))
+		task.ID,
+	).Scan(&status, &scriptExit))
 	assert.Equal(t, 0, scriptExit, "the AI-phase row must carry the script's exit code")
 }
 
@@ -441,7 +444,8 @@ func TestExecuteTask_ScriptPhase_Cancel(t *testing.T) {
 	var status, sessionID string
 	require.NoError(t, store.ReadDB().QueryRow(
 		"SELECT status, session_id FROM task_executions WHERE task_id = ? ORDER BY id DESC LIMIT 1",
-		task.ID).Scan(&status, &sessionID))
+		task.ID,
+	).Scan(&status, &sessionID))
 	assert.Equal(t, "cancelled", status)
 	assert.Empty(t, sessionID)
 
@@ -573,7 +577,8 @@ func TestExecuteTask_ScriptTemplate_InjectedIntoPrompt(t *testing.T) {
 	var content string
 	require.Eventually(t, func() bool {
 		err := store.ReadDB().QueryRow(
-			"SELECT content FROM chat_history WHERE role = 'user' ORDER BY id DESC LIMIT 1").Scan(&content)
+			"SELECT content FROM chat_history WHERE role = 'user' ORDER BY id DESC LIMIT 1",
+		).Scan(&content)
 		return err == nil && content != ""
 	}, 2*time.Second, 10*time.Millisecond, "the user prompt must be persisted")
 
@@ -672,7 +677,8 @@ func TestExecuteTask_EventTask_ScriptGateCloses(t *testing.T) {
 	var status, sessionID string
 	require.NoError(t, store.ReadDB().QueryRow(
 		"SELECT status, session_id FROM task_executions WHERE task_id = ? ORDER BY id DESC LIMIT 1",
-		task.ID).Scan(&status, &sessionID))
+		task.ID,
+	).Scan(&status, &sessionID))
 	assert.Equal(t, "skipped", status, "a closed gate must record a skipped run for an event task")
 	assert.Empty(t, sessionID)
 
@@ -718,7 +724,8 @@ func TestExecuteTask_EmailTask_ScriptGateCloses_StaysActive(t *testing.T) {
 
 	var status string
 	require.NoError(t, store.ReadDB().QueryRow(
-		"SELECT status FROM task_executions WHERE task_id = ? ORDER BY id DESC LIMIT 1", id).Scan(&status))
+		"SELECT status FROM task_executions WHERE task_id = ? ORDER BY id DESC LIMIT 1", id,
+	).Scan(&status))
 	assert.Equal(t, "skipped", status)
 
 	after, err := GetTaskByID(id)
@@ -836,7 +843,8 @@ func TestExecuteTask_ScriptPhase_CancelDoesNotConsumeRun(t *testing.T) {
 	// The cancelled execution row is still written, so the user can see it.
 	var status string
 	require.NoError(t, store.ReadDB().QueryRow(
-		"SELECT status FROM task_executions WHERE task_id = ? ORDER BY id DESC LIMIT 1", task.ID).Scan(&status))
+		"SELECT status FROM task_executions WHERE task_id = ? ORDER BY id DESC LIMIT 1", task.ID,
+	).Scan(&status))
 	assert.Equal(t, "cancelled", status)
 }
 

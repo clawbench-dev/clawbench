@@ -26,11 +26,26 @@ import { MAX_TABLE_COLUMNS, parseTable } from '@/utils/csvTable'
 
 const props = defineProps<{
   file: { name?: string; path?: string; content?: string | null; truncated?: boolean } | null
+  /** Translated cells, shown instead of the parsed file while the translated
+   *  view is active. Same shape the parser produces, so the table keeps its
+   *  columns and row order. */
+  translated?: { headers: string[]; rows: string[][] } | null
 }>()
 
 const { t } = useI18n()
 
-const parsed = computed(() => parseTable(props.file?.content ?? '', props.file?.name ?? ''))
+const parsed = computed(() => {
+  if (props.translated) {
+    return {
+      headers: props.translated.headers,
+      rows: props.translated.rows,
+      columnCount: props.translated.headers.length,
+      delimiter: ',',
+      columnsTruncated: false,
+    }
+  }
+  return parseTable(props.file?.content ?? '', props.file?.name ?? '')
+})
 
 const notices = computed(() => {
   const list: string[] = []

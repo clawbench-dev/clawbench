@@ -167,6 +167,80 @@ try {
   // vitest not available (e.g. typecheck-only mode) — skip cleanup
 }
 
+// ── CSS Custom Highlight API for jsdom ──
+//
+// jsdom has neither `Highlight` nor `CSS.highlights` (29.x verified).
+// documentSearch's registry path therefore reports "unsupported" and the
+// PreviewSearchBar silently exercises only its <mark> fallback in tests — the
+// production path would go untested until a real browser. This is a minimal,
+// faithful-enough stand-in: a `Highlight` constructor holding its Ranges and a
+// real Map on `CSS.highlights`.
+//
+// Per WINDOW, like the real thing: an iframe gets its own jsdom window and is
+// stubbed on first reach through `contentWindow`/`contentDocument`, so the host
+// and a frame never share entries — a single shared Map is exactly the bug the
+// cross-document tests exist to catch.
+//
+// It deliberately does NOT implement painting: the tests assert what is
+// registered and that the DOM stays untouched, not pixel output (jsdom has no
+// layout engine to paint into anyway).
+const HIGHLIGHT_INSTALLED = new WeakSet<object>()
+
+function installHighlightStubOn(win: (Window & { Highlight?: unknown; CSS?: { highlights?: unknown } }) | null | undefined) {
+  if (!win) return
+  if (HIGHLIGHT_INSTALLED.has(win)) return
+  if (typeof win.Highlight !== 'function') {
+    class HighlightStub {
+      ranges: Range[]
+      constructor(...ranges: Range[]) {
+        this.ranges = ranges
+      }
+    }
+    win.Highlight = HighlightStub
+  }
+  // The registry is `win.CSS.highlights` — one per window, NOT per document
+  // (see documentSearch.registryFor). Each jsdom window gets its own Map, so a
+  // host document and a preview iframe's can never share entries.
+  if (win.CSS && !('highlights' in win.CSS)) {
+    Object.defineProperty(win.CSS, 'highlights', { configurable: true, writable: true, value: new Map() })
+  } else if (!win.CSS) {
+    ;(win as { CSS?: unknown }).CSS = { highlights: new Map() }
+  }
+  HIGHLIGHT_INSTALLED.add(win)
+}
+
+/** Stub one window (the iframe `contentWindow` accessor path). */
+function ensureHighlightStubOn(win: (Window & { Highlight?: unknown; CSS?: { highlights?: unknown } }) | null | undefined): void {
+  if (!win || HIGHLIGHT_INSTALLED.has(win)) return
+  installHighlightStubOn(win)
+}
+
+installHighlightStubOn(typeof window !== 'undefined' ? (window as Window & { Highlight?: unknown; CSS?: { highlights?: unknown } }) : null)
+if (typeof HTMLIFrameElement !== 'undefined') {
+  const frameWin = Object.getOwnPropertyDescriptor(HTMLIFrameElement.prototype, 'contentWindow')
+  const frameDoc = Object.getOwnPropertyDescriptor(HTMLIFrameElement.prototype, 'contentDocument')
+  if (frameWin?.get) {
+    Object.defineProperty(HTMLIFrameElement.prototype, 'contentWindow', {
+      configurable: true,
+      get(this: HTMLIFrameElement) {
+        const w = frameWin.get!.call(this) as (Window & { Highlight?: unknown; CSS?: { highlights?: unknown } }) | null
+        ensureHighlightStubOn(w)
+        return w
+      },
+    })
+  }
+  if (frameDoc?.get) {
+    Object.defineProperty(HTMLIFrameElement.prototype, 'contentDocument', {
+      configurable: true,
+      get(this: HTMLIFrameElement) {
+        const doc = frameDoc.get!.call(this) as Document | null
+        if (doc) installHighlightStubOn(doc.defaultView as (Window & { Highlight?: unknown; CSS?: { highlights?: unknown } }) | null)
+        return doc
+      },
+    })
+  }
+}
+
 // ── Dock registry: install the real plugin-declared ids and master switches ──
 //
 // `dockTabs.ts` holds both as data pushed in from outside (it must stay

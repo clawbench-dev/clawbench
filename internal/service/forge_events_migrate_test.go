@@ -51,7 +51,8 @@ CREATE UNIQUE INDEX idx_forge_events_dedupe ON forge_events(dedupe_key);`)
 		_, err := legacy.Exec(
 			`INSERT INTO forge_events (platform, host, owner, repo, item_type, number, event_type, dedupe_key)
 			 VALUES ('github','github.com','acme','widgets',?,0,'pipeline_done',?)`,
-			itemType, dedupe)
+			itemType, dedupe,
+		)
 		require.NoError(t, err)
 	}
 }
@@ -107,13 +108,15 @@ func TestMigration_ForgeEventsItemKeyIdempotent(t *testing.T) {
 
 	var n int
 	require.NoError(t, store.UnsafeDBForTest().QueryRow(
-		`SELECT COUNT(*) FROM pragma_table_info('forge_events') WHERE name='item_key'`).Scan(&n))
+		`SELECT COUNT(*) FROM pragma_table_info('forge_events') WHERE name='item_key'`,
+	).Scan(&n))
 	require.Equal(t, 1, n)
 
 	// A live unread row.
 	_, err := store.WriteExec(
 		`INSERT INTO forge_events (platform, host, owner, repo, item_type, number, item_key, event_type, dedupe_key)
-		 VALUES ('github','github.com','acme','widgets','issue',1,'issue/1','opened','k')`)
+		 VALUES ('github','github.com','acme','widgets','issue',1,'issue/1','opened','k')`,
+	)
 	require.NoError(t, err)
 
 	// Second boot.
@@ -121,7 +124,8 @@ func TestMigration_ForgeEventsItemKeyIdempotent(t *testing.T) {
 
 	var unread int
 	require.NoError(t, store.UnsafeDBForTest().QueryRow(
-		`SELECT COUNT(*) FROM forge_events WHERE read_at IS NULL AND item_key = 'issue/1'`).Scan(&unread))
+		`SELECT COUNT(*) FROM forge_events WHERE read_at IS NULL AND item_key = 'issue/1'`,
+	).Scan(&unread))
 	assert.Equal(t, 1, unread, "re-running the migration must not retire live unread rows")
 }
 
@@ -160,7 +164,8 @@ VALUES (1, 's-legacy', 'auto', 'completed');`)
 	for _, col := range []string{"script_exit_code", "script_outcome", "script_stdout", "script_stderr", "script_duration_ms"} {
 		var n int
 		require.NoError(t, store.UnsafeDBForTest().QueryRow(
-			`SELECT COUNT(*) FROM pragma_table_info('task_executions') WHERE name=?`, col).Scan(&n))
+			`SELECT COUNT(*) FROM pragma_table_info('task_executions') WHERE name=?`, col,
+		).Scan(&n))
 		assert.Equal(t, 1, n, "the migration must add %s", col)
 	}
 
@@ -169,7 +174,8 @@ VALUES (1, 's-legacy', 'auto', 'completed');`)
 	var exitCode sql.NullInt64
 	var stdout string
 	require.NoError(t, store.UnsafeDBForTest().QueryRow(
-		"SELECT script_exit_code, script_stdout FROM task_executions WHERE session_id = 's-legacy'").Scan(&exitCode, &stdout))
+		"SELECT script_exit_code, script_stdout FROM task_executions WHERE session_id = 's-legacy'",
+	).Scan(&exitCode, &stdout))
 	assert.False(t, exitCode.Valid, "a legacy row has no script result")
 	assert.Equal(t, "", stdout)
 
@@ -199,7 +205,8 @@ func TestMigration_TaskUnreadBackfill(t *testing.T) {
 	_, err = raw.Exec(
 		`INSERT INTO scheduled_tasks (project_id, name, cron_expr, agent_id, prompt, session_id, status, repeat_mode, last_read_at, created_at, updated_at)
 		 VALUES (1,'Task','0 * * * *','agent1','p','','active','unlimited',?,?,?)`,
-		watermark, watermark, watermark)
+		watermark, watermark, watermark,
+	)
 	require.NoError(t, err)
 	var taskID int64
 	require.NoError(t, raw.QueryRow("SELECT id FROM scheduled_tasks LIMIT 1").Scan(&taskID))
@@ -213,7 +220,8 @@ func TestMigration_TaskUnreadBackfill(t *testing.T) {
 		_, err := raw.Exec(
 			`INSERT INTO task_executions (task_id, session_id, trigger_type, status, read_at, created_at)
 			 VALUES (?, ?, 'auto', ?, ?, ?)`,
-			taskID, session, status, readAt, createdAt)
+			taskID, session, status, readAt, createdAt,
+		)
 		require.NoError(t, err)
 	}
 	before := watermark.Add(-2 * time.Hour)
@@ -233,7 +241,8 @@ func TestMigration_TaskUnreadBackfill(t *testing.T) {
 		var n int
 		require.NoError(t, store.UnsafeDBForTest().QueryRow(
 			"SELECT COUNT(*) FROM task_executions WHERE session_id = ? AND read_at IS NOT NULL",
-			session).Scan(&n))
+			session,
+		).Scan(&n))
 		return n == 1
 	}
 
@@ -247,12 +256,14 @@ func TestMigration_TaskUnreadBackfill(t *testing.T) {
 	// The watermark is retired, which is what makes the backfill one-time.
 	var watermarkLeft int
 	require.NoError(t, store.UnsafeDBForTest().QueryRow(
-		"SELECT COUNT(*) FROM scheduled_tasks WHERE last_read_at IS NOT NULL").Scan(&watermarkLeft))
+		"SELECT COUNT(*) FROM scheduled_tasks WHERE last_read_at IS NOT NULL",
+	).Scan(&watermarkLeft))
 	assert.Equal(t, 0, watermarkLeft, "the retired watermark must be cleared")
 
 	// And the surviving unread is exactly the after-watermark execution.
 	var unread int
 	require.NoError(t, store.UnsafeDBForTest().QueryRow(
-		"SELECT COUNT(*) FROM task_executions WHERE read_at IS NULL AND status != 'running'").Scan(&unread))
+		"SELECT COUNT(*) FROM task_executions WHERE read_at IS NULL AND status != 'running'",
+	).Scan(&unread))
 	assert.Equal(t, 1, unread)
 }

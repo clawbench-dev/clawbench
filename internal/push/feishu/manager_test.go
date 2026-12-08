@@ -351,8 +351,7 @@ func TestManager_Stop_Started(t *testing.T) {
 	_ = mgr.Start()
 
 	// Pre-cache a token to verify it's cleared on stop
-	mgr.cachedToken = "t-to-clear"
-	mgr.cachedExp = time.Now().Add(1 * time.Hour)
+	mgr.tokens.Seed("t-to-clear", 1*time.Hour)
 
 	// Cancel context first to stop the goroutine before calling Stop
 	if mgr.cancel != nil {
@@ -365,7 +364,7 @@ func TestManager_Stop_Started(t *testing.T) {
 	if mgr.started {
 		t.Error("expected started=false after Stop")
 	}
-	if mgr.cachedToken != "" {
+	if mgr.tokens.Peek() != "" {
 		t.Error("expected cached token to be cleared on Stop")
 	}
 }

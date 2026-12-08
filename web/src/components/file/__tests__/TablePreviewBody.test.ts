@@ -50,4 +50,19 @@ describe('TablePreviewBody', () => {
     expect(wrapper.find('.dt-search input').element).not.toBe(document.activeElement)
     wrapper.unmount()
   })
+
+  it('renders translated cells instead of the parsed file', () => {
+    const wrapper = mount(TablePreviewBody, {
+      props: {
+        file: { name: 'data.csv', content: 'name,qty\napple,3' },
+        translated: { headers: ['名称', '数量'], rows: [['苹果', '3']] },
+      },
+      global: { plugins: [i18n], stubs: { teleport: true } },
+      attachTo: document.body,
+    })
+    expect(wrapper.text()).toContain('名称')
+    expect(wrapper.text()).toContain('苹果')
+    expect(wrapper.text()).not.toContain('apple')
+    wrapper.unmount()
+  })
 })

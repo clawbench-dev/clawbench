@@ -129,7 +129,7 @@ func TestSendToAllSubscribers_SkipsEmptyToken(t *testing.T) {
 	mgr, bodies := newSendServer(t, `{"ret":0}`)
 	SetManager(mgr)
 
-	if !sendToAllSubscribers("hello") {
+	if !sendToAllSubscribers(func(string) string { return "hello" }) {
 		t.Fatal("expected at least one successful send")
 	}
 	if len(*bodies) != 1 {
@@ -151,7 +151,7 @@ func TestSendToAllSubscribers_AllUnreachable(t *testing.T) {
 	mgr, bodies := newSendServer(t, `{"ret":0}`)
 	SetManager(mgr)
 
-	if sendToAllSubscribers("hello") {
+	if sendToAllSubscribers(func(string) string { return "hello" }) {
 		t.Fatal("no subscriber had a token; the call must report false")
 	}
 	if len(*bodies) != 0 {
@@ -166,7 +166,7 @@ func TestSendToAllSubscribers_PushModeGate(t *testing.T) {
 	mgr, bodies := newSendServer(t, `{"ret":0}`)
 	SetManager(mgr)
 
-	if sendToAllSubscribers("hello") {
+	if sendToAllSubscribers(func(string) string { return "hello" }) {
 		t.Fatal("push must be gated on push_mode == wechat")
 	}
 	if len(*bodies) != 0 {
@@ -185,7 +185,7 @@ func TestSendToAllSubscribers_SuppressedWhenClientOnline(t *testing.T) {
 	mgr, bodies := newSendServer(t, `{"ret":0}`)
 	SetManager(mgr)
 
-	if sendToAllSubscribers("hello") {
+	if sendToAllSubscribers(func(string) string { return "hello" }) {
 		t.Fatal("push must be suppressed while a client is connected")
 	}
 	if len(*bodies) != 0 {

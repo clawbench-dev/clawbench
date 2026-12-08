@@ -63,7 +63,9 @@ function mountReader() {
   const i18n = createI18n({ legacy: false, locale: 'en', messages: { en } })
   return mount(MailReader, {
     props: { messageId: 5 },
-    global: { plugins: [i18n] },
+    // PopupMenu teleports to <body>; render it in place so its options are
+    // queryable from the wrapper (same trick as MailFolderBar's test).
+    global: { plugins: [i18n], stubs: { Teleport: { template: '<div><slot /></div>' } } },
   })
 }
 
@@ -148,35 +150,54 @@ describe('MailReader', () => {
     expect(wrapper.emitted('back')).toHaveLength(1)
   })
 
-  it('names every action even while the label is hidden', async () => {
-    // Labels are only a wide-pane affordance; the icon alone must still be
+  it('names every action, since the icon is all there is', async () => {
+    // The buttons carry no visible text at all: the icon must still be
     // identifiable to the mouse (tooltip) and to a screen reader.
     apiGet.mockResolvedValue({ message: detail })
     const wrapper = mountReader()
     await flushPromises()
 
     const buttons = wrapper.find('.mail-reader__actions').findAll('button')
-    expect(buttons.length).toBe(6)
+    expect(buttons.length).toBe(8)
     for (const b of buttons) {
       expect(b.attributes('title'), 'every icon needs a tooltip').toBeTruthy()
       expect(b.attributes('aria-label'), 'every icon needs an accessible name').toBeTruthy()
       expect(
         b.find('.action-label').exists(),
-        'labels stay in the DOM so the row can be measured with them on',
-      ).toBe(true)
+        'labels were removed from the action bars',
+      ).toBe(false)
     }
   })
 
-  it('labels the actions when the row can hold them', async () => {
+  it('keeps the actions in one scrolling row', async () => {
     // The width decisions live in ActionBar (its own test covers them). This
-    // pins the wiring: every action carries a label and the bar owns the row.
+    // pins the wiring: the actions are one scroll-mode row.
     apiGet.mockResolvedValue({ message: detail })
     const wrapper = mountReader()
     await flushPromises()
 
     const row = wrapper.find('.mail-reader__actions')
     expect(row.classes()).toContain('ab--scroll')
-    expect(row.findAll('.action-label').length).toBeGreaterThanOrEqual(6)
+    expect(row.findAll('.action-label').length).toBe(0)
+  })
+
+  it('shows the read toggle as a checkmark, not an opened envelope', async () => {
+    // An opened envelope says "this mail has been read"; it does not say what
+    // the button does. Both states now carry the envelope plus a check or a
+    // strike, so the icon reads as a switch rather than as a state label.
+    apiGet.mockResolvedValue({ message: { ...detail, seen: true } })
+    const read = mountReader()
+    await flushPromises()
+    const readBtn = read.findAll('.mail-reader__actions button')[5]
+    expect(readBtn.find('svg.lucide-mail-check').exists()).toBe(true)
+    expect(readBtn.find('svg.lucide-mail-open').exists()).toBe(false)
+
+    apiGet.mockResolvedValue({ message: { ...detail, seen: false } })
+    const unread = mountReader()
+    await flushPromises()
+    const unreadBtn = unread.findAll('.mail-reader__actions button')[5]
+    expect(unreadBtn.find('svg.lucide-mail-x').exists()).toBe(true)
+    expect(unreadBtn.find('svg.lucide-mail-open').exists()).toBe(false)
   })
 
   it('toggles the star through the flags endpoint', async () => {
@@ -185,7 +206,8 @@ describe('MailReader', () => {
     const wrapper = mountReader()
     await flushPromises()
 
-    const star = wrapper.findAll('.mail-icon-btn')[1]
+    // The star sits in the tool row, right after mark read/unread.
+    const star = wrapper.findAll('.mail-reader__actions button')[6]
     await star.trigger('click')
     await flushPromises()
 
@@ -287,5 +309,124 @@ describe('MailReader', () => {
     expect(uploader.uploadAndAttach).not.toHaveBeenCalled()
     expect(toastShow).toHaveBeenCalled()
     vi.unstubAllGlobals()
+  })
+
+  it('translates the body and switches back to the original', async () => {
+    apiGet.mockResolvedValue({ message: detail })
+    apiPost.mockClear()
+    apiPost.mockResolvedValue({
+      translation: { messageId: 5, targetLang: 'zh', body: '第一行译文\n第二行译文', model: 'm', createdAt: 1 },
+    })
+
+    const wrapper = mountReader()
+    await flushPromises()
+
+    const translateBtn = wrapper.findAll('.mail-icon-btn').find((b) => b.attributes('title') === 'Translate')
+    expect(translateBtn).toBeTruthy()
+    await translateBtn!.trigger('click')
+    await nextTick()
+
+    const languages = wrapper.findAll('.mail-lang-item')
+    // Only the languages the UI ships with are offered.
+    expect(languages.map((l) => l.text())).toEqual(['简体中文', 'English'])
+    await languages[0].trigger('click')
+    await flushPromises()
+
+    expect(apiPost).toHaveBeenCalledWith('/api/mail/messages/5/translate', { targetLang: 'zh', refresh: false }, { timeoutMs: 1_800_000 })
+    expect(wrapper.find('.mail-reader__text').text()).toContain('第一行译文')
+
+    // The bar says which language is on screen and can go back to the source.
+    expect(wrapper.find('.mail-reader__translate-bar').text()).toContain('简体中文')
+    const chips = wrapper.findAll('.mail-reader__translate-bar .mail-chip')
+    await chips[0].trigger('click')
+    expect(wrapper.find('.mail-reader__text').text()).toContain('正文第一行')
+  })
+
+  it('shows the server message when translation fails', async () => {
+    apiGet.mockResolvedValue({ message: detail })
+    apiPost.mockClear()
+    toastShow.mockClear()
+    apiPost.mockRejectedValue({ msgKey: 'MailTranslateNoModel', message: 'raw' })
+
+    const wrapper = mountReader()
+    await flushPromises()
+    const translateBtn = wrapper.findAll('.mail-icon-btn').find((b) => b.attributes('title') === 'Translate')
+    await translateBtn!.trigger('click')
+    await nextTick()
+    await wrapper.findAll('.mail-lang-item')[0].trigger('click')
+    await flushPromises()
+
+    expect(toastShow).toHaveBeenCalledWith(
+      'No summary model is configured yet. Set one up in Settings.',
+      { type: 'error', icon: 'warning' },
+    )
+    // Nothing was rendered: the body stays the original.
+    expect(wrapper.find('.mail-reader__translate-bar').exists()).toBe(false)
+    expect(wrapper.find('.mail-reader__text').text()).toContain('正文第一行')
+  })
+
+  it('restores a cached translation when the mail is reopened', async () => {
+    const cached = { messageId: 5, targetLang: 'en', body: 'Translated body', model: 'm', createdAt: 1 }
+    apiGet.mockImplementation(async (url: string) =>
+      url.endsWith('/translate') ? { translation: cached } : { message: detail })
+    apiPost.mockClear()
+
+    const wrapper = mountReader()
+    await flushPromises()
+
+    // No click, no model call: the bar is there and the translation is shown.
+    expect(apiPost).not.toHaveBeenCalled()
+    expect(wrapper.find('.mail-reader__translate-bar').exists()).toBe(true)
+    expect(wrapper.find('.mail-reader__translate-bar').text()).toContain('English')
+    expect(wrapper.find('.mail-reader__text').text()).toContain('Translated body')
+
+    // The original is still one click away.
+    await wrapper.findAll('.mail-reader__translate-bar .mail-chip')[0].trigger('click')
+    expect(wrapper.find('.mail-reader__text').text()).toContain('正文第一行')
+  })
+
+  it('renders a translation that kept the mail markup', async () => {
+    const cached = {
+      messageId: 5,
+      targetLang: 'zh',
+      body: '你好 世界',
+      bodyHtml: '<p>你好 <b>世界</b></p>',
+      model: 'm',
+      createdAt: 1,
+    }
+    apiGet.mockImplementation(async (url: string) =>
+      url.endsWith('/translate') ? { translation: cached } : { message: detail })
+
+    const wrapper = mountReader()
+    await flushPromises()
+
+    // Markup translation renders in the same framed view as the original, so
+    // images, links and layout survive.
+    const frame = wrapper.find('iframe.mail-reader__frame')
+    expect(frame.exists()).toBe(true)
+    expect(frame.attributes('srcdoc')).toContain('你好')
+    expect(wrapper.find('pre.mail-reader__text').exists()).toBe(false)
+  })
+
+  it('drops a translation when another mail is opened', async () => {
+    apiGet.mockResolvedValue({ message: detail })
+    apiPost.mockResolvedValue({
+      translation: { messageId: 5, targetLang: 'zh', body: '译文', model: 'm', createdAt: 1 },
+    })
+    const wrapper = mountReader()
+    await flushPromises()
+
+    const translateBtn = wrapper.findAll('.mail-icon-btn').find((b) => b.attributes('title') === 'Translate')
+    await translateBtn!.trigger('click')
+    await nextTick()
+    await wrapper.findAll('.mail-lang-item')[0].trigger('click')
+    await flushPromises()
+    expect(wrapper.find('.mail-reader__translate-bar').exists()).toBe(true)
+
+    apiGet.mockResolvedValue({ message: { ...detail, id: 6, subject: '另一封' } })
+    await wrapper.setProps({ messageId: 6 })
+    await flushPromises()
+
+    expect(wrapper.find('.mail-reader__translate-bar').exists()).toBe(false)
   })
 })

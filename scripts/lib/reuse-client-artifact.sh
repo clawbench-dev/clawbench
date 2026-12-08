@@ -54,12 +54,28 @@ case "$cmd" in
     tmp=$(mktemp -d)
     trap 'rm -rf "$tmp"' EXIT
 
-    gh release download "$source_tag" --pattern "${asset_base}-*.zip" --dir "$tmp" \
+    # `<base>-<version>.zip` and `<base>-local-<version>.zip` both start with
+    # `<base>-`, so a plain `<base>-*.zip` glob can pick the INTEGRATED package
+    # and publish it as the thin one — that is exactly how v0.152.0 shipped
+    # `server/clawbench.exe` inside the non-local Windows and Linux x64 builds.
+    # Anchor the pattern so only the thin name can match: the character right
+    # after the base must start a version (`-v` for this repo, or a digit), not
+    # the `local` marker.
+    gh release download "$source_tag" --pattern "${asset_base}-[v0-9]*.zip" --dir "$tmp" \
       || die "no desktop package on release $source_tag"
 
     src=$(find "$tmp" -name '*.zip' -type f | head -1)
     [ -n "$src" ] || die "downloaded archive contained no .zip"
     [ "$(head -c 2 "$src")" = "PK" ] || die "$src is not a zip archive (corrupt download)"
+
+    # Belt and braces: the pattern above is the fix, this is the assertion that
+    # it worked. Two zips would also break `head -1` (the pick would be
+    # arbitrary), and a `-local-` name reassembled from a digest is unambiguous.
+    count=$(find "$tmp" -name '*.zip' -type f | wc -l | tr -d ' ')
+    [ "$count" = "1" ] || die "expected exactly one package for $asset_base on $source_tag, got $count"
+    case "$(basename "$src")" in
+      *-local-*) die "$src is the integrated package, not the thin one" ;;
+    esac
 
     mkdir -p "$(dirname "$dest_zip")"
     cp "$src" "$dest_zip"

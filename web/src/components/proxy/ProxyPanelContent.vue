@@ -18,11 +18,9 @@
         :title="t('common.refresh')"
         @click="refreshPortForward"
       >
-        <span class="action-label">{{ t('common.refresh') }}</span>
       </RefreshButton>
       <button class="header-btn" data-action="proxy-scan" @click="handleOpenScan" :title="t('proxy.scanTitle')">
         <Search :size="14" />
-        <span class="action-label">{{ t('actionLabels.scanPorts') }}</span>
       </button>
       <!-- Jump to the port-mapping settings panel. Dispatches an event rather
            than switching tabs directly so App.vue can record the proxy panel as
@@ -30,11 +28,9 @@
            here instead of on whatever tab preceded the jump. -->
       <button class="header-btn" data-action="proxy-open-settings" :title="t('proxy.openSettings')" @click="handleOpenSettings">
         <SettingsIcon :size="14" />
-        <span class="action-label">{{ t('actionLabels.portSettings') }}</span>
       </button>
       <button class="create-btn is-primary" data-action="proxy-add" @click="openAddForm" :title="t('proxy.addPort')">
         <Plus :size="16" />
-        <span class="action-label">{{ t('actionLabels.addPort') }}</span>
       </button>
     </ActionBar>
 

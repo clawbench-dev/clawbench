@@ -85,7 +85,8 @@ func (w *SessionCleanupWorker) Start() {
 	w.mu.Unlock()
 
 	go w.run()
-	slog.Info("session cleanup worker started",
+	slog.Info(
+		"session cleanup worker started",
 		slog.Bool("archive_retention_enabled", w.cfg.Session.ArchiveRetentionEnabled),
 		slog.Int("archive_retention_days", w.cfg.Session.ArchiveRetentionDays),
 	)
@@ -172,7 +173,8 @@ func (w *SessionCleanupWorker) cleanup() {
 		return
 	}
 
-	slog.Info("session cleanup: purged expired archived sessions",
+	slog.Info(
+		"session cleanup: purged expired archived sessions",
 		slog.Int64("sessions", sessionsPurged),
 		slog.Int64("messages", messagesPurged),
 		slog.Int64("chunks", chunksPurged),

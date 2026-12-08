@@ -7,7 +7,7 @@ import zh from '@/i18n/locales/zh'
  * refresh / pin). A missing key renders the raw key string as the tooltip
  * (e.g. "session.refresh"), so lock the set down for both locales.
  */
-const HEADER_ACTION_KEYS = ['title', 'newSession', 'refresh', 'pinToSidebar', 'unpinToSidebar', 'closeSidebar'] as const
+const HEADER_ACTION_KEYS = ['title', 'newSession', 'refresh', 'pinToSidebar', 'unpinToSidebar', 'closeSidebar', 'openSidebar'] as const
 
 describe('i18n session header action keys', () => {
   it('en defines every session header action key', () => {

@@ -984,7 +984,7 @@ defineExpose({ open, openDrill, closeDrill, drillCluster, representativeShare })
   font-size: var(--font-size-md);
   line-height: var(--line-height-normal);
   color: var(--text-primary);
-  word-break: break-word;
+  overflow-wrap: break-word;
 }
 
 /* ── Buttons ── */

@@ -37,7 +37,36 @@ const (
 	TemplateProject = "Project"
 	// TemplateCommand is the slash-command word placeholder.
 	TemplateCommand = "Command"
+	// TemplateValue is the value placeholder of a "label: value" line.
+	TemplateValue = "Value"
 )
+
+// LabelValue joins a localized label and its value into one line, taking the
+// separator from the locale table (see PushLabelValue).
+//
+// The separator has to live in the copy, not in a Go format string: Chinese
+// writes the full-width colon (：) and English the half-width one (:), so a
+// literal in code renders one of the two languages wrong. Every IM line of the
+// form "Session：…" / "Project：…" goes through here for that reason.
+func LabelValue(label, value string) string {
+	return T("PushLabelValue", map[string]any{TemplateLabel: label, TemplateValue: value})
+}
+
+// LabelValuePlain is LabelValue without the Markdown emphasis, for WeChat.
+func LabelValuePlain(label, value string) string {
+	return T("PushLabelValuePlain", map[string]any{TemplateLabel: label, TemplateValue: value})
+}
+
+// LabelHeading renders a label followed by a block of content on the following
+// lines, with the same locale-owned separator as LabelValue.
+func LabelHeading(label string) string {
+	return T("PushLabelHeading", map[string]any{TemplateLabel: label})
+}
+
+// LabelHeadingPlain is LabelHeading without the Markdown emphasis, for WeChat.
+func LabelHeadingPlain(label string) string {
+	return T("PushLabelHeadingPlain", map[string]any{TemplateLabel: label})
+}
 
 // CommandWithAttachmentText is the reply for a slash command that arrived
 // together with an attachment.

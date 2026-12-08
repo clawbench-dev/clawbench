@@ -48,12 +48,12 @@ body {
   font-size: 14px;
   line-height: 1.6;
   padding: 12px;
-  word-break: break-word;
+  overflow-wrap: break-word;
   overflow-wrap: anywhere;
 }
 img { max-width: 100%; height: auto; }
 table { max-width: 100%; }
-pre { white-space: pre-wrap; word-break: break-word; }
+pre { white-space: pre-wrap; overflow-wrap: break-word; }
 blockquote {
   margin: 8px 0; padding: 4px 0 4px 12px;
   border-left: 2px solid #d0d7de; color: #57606a;

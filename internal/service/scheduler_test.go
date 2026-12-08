@@ -2066,9 +2066,11 @@ func TestMarkTaskExecutionsRead_PerExecution(t *testing.T) {
 
 	var finishedRead, runningRead int
 	assert.NoError(t, store.UnsafeDBForTest().QueryRow(
-		"SELECT COUNT(*) FROM task_executions WHERE status='completed' AND read_at IS NOT NULL").Scan(&finishedRead))
+		"SELECT COUNT(*) FROM task_executions WHERE status='completed' AND read_at IS NOT NULL",
+	).Scan(&finishedRead))
 	assert.NoError(t, store.UnsafeDBForTest().QueryRow(
-		"SELECT COUNT(*) FROM task_executions WHERE status='running' AND read_at IS NOT NULL").Scan(&runningRead))
+		"SELECT COUNT(*) FROM task_executions WHERE status='running' AND read_at IS NOT NULL",
+	).Scan(&runningRead))
 
 	assert.Equal(t, 1, finishedRead, "the finished execution must be marked read")
 	assert.Equal(t, 0, runningRead, "a running execution must not be marked read — its outcome is unknown")

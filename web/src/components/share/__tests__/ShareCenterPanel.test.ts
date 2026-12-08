@@ -471,14 +471,14 @@ describe('ShareCenterPanel — opening the source', () => {
 
     // `share` as the source is what makes Back return to this panel.
     expect(h.openFilePath).toHaveBeenCalledWith('docs/report.md', undefined, undefined, 'share')
-    expect(wrapper.find('[data-action="open-source"]').text()).toBe('Open file')
+    expect(wrapper.find('[data-action="open-source"]').attributes('title')).toBe('Open file')
   })
 
   it('opens a shared folder the same way (the primitive picks the file manager)', async () => {
     stubWithDir()
     const wrapper = await openRow('docs')
 
-    expect(wrapper.find('[data-action="open-source"]').text()).toBe('Open folder')
+    expect(wrapper.find('[data-action="open-source"]').attributes('title')).toBe('Open folder')
     await wrapper.find('[data-action="open-source"]').trigger('click')
     expect(h.openFilePath).toHaveBeenCalledWith('docs', undefined, undefined, 'share')
   })
@@ -488,7 +488,7 @@ describe('ShareCenterPanel — opening the source', () => {
     const events = captureEvents(['clawbench-open-session'])
     try {
       const wrapper = await openRow('发版讨论')
-      expect(wrapper.find('[data-action="open-source"]').text()).toBe('Open conversation')
+      expect(wrapper.find('[data-action="open-source"]').attributes('title')).toBe('Open conversation')
 
       await wrapper.find('[data-action="open-source"]').trigger('click')
       expect(events.seen).toEqual([
@@ -504,7 +504,7 @@ describe('ShareCenterPanel — opening the source', () => {
     const events = captureEvents(['clawbench-open-meeting'])
     try {
       const wrapper = await openRow('周会')
-      expect(wrapper.find('[data-action="open-source"]').text()).toBe('Open meeting')
+      expect(wrapper.find('[data-action="open-source"]').attributes('title')).toBe('Open meeting')
 
       await wrapper.find('[data-action="open-source"]').trigger('click')
       expect(events.seen).toEqual([

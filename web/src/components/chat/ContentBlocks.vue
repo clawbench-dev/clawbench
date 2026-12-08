@@ -3031,7 +3031,7 @@ onUnmounted(() => {
   font-weight: var(--font-weight-medium);
   color: var(--color-yellow, #d97706);
   white-space: pre-wrap;
-  word-break: break-word;
+  overflow-wrap: break-word;
 }
 
 :root[data-theme-base="dark"] .chat-warning-card {
@@ -3222,7 +3222,7 @@ onUnmounted(() => {
   font-size: var(--font-size-sm);
   line-height: 1.65;
   color: var(--text-secondary);
-  word-break: break-word;
+  overflow-wrap: break-word;
 }
 
 /* Height governance across the block lifecycle:
@@ -4020,7 +4020,7 @@ onUnmounted(() => {
   font-size: var(--font-size-xs);
   line-height: var(--line-height-normal);
   white-space: pre-wrap;
-  word-break: break-word;
+  overflow-wrap: break-word;
 }
 
 .content-blocks .tool-detail .tool-output-content pre {
@@ -4186,7 +4186,7 @@ onUnmounted(() => {
   color: var(--text-secondary);
   margin-bottom: var(--space-2);
   white-space: pre-wrap;
-  word-break: break-word;
+  overflow-wrap: break-word;
 }
 
 .content-blocks .tool-detail .bash-terminal-body {
@@ -4197,7 +4197,7 @@ onUnmounted(() => {
   border-radius: var(--radius-xs);
   padding: var(--space-3) var(--space-4);
   white-space: pre-wrap;
-  word-break: break-word;
+  overflow-wrap: break-word;
 }
 
 .content-blocks .tool-detail .bash-prompt {
@@ -4372,7 +4372,7 @@ onUnmounted(() => {
   color: var(--text-primary);
   line-height: var(--line-height-normal);
   white-space: pre-wrap;
-  word-break: break-word;
+  overflow-wrap: break-word;
 }
 
 .content-blocks .tool-detail .ask-question-options {
@@ -4439,7 +4439,7 @@ onUnmounted(() => {
   font-weight: var(--font-weight-medium);
   color: var(--text-primary);
   white-space: pre-wrap;
-  word-break: break-word;
+  overflow-wrap: break-word;
 }
 
 .content-blocks .tool-detail .ask-option-desc {
@@ -4447,7 +4447,7 @@ onUnmounted(() => {
   color: var(--text-secondary);
   line-height: var(--line-height-snug);
   white-space: pre-wrap;
-  word-break: break-word;
+  overflow-wrap: break-word;
 }
 
 .content-blocks .tool-detail .ask-question-actions {
@@ -4637,7 +4637,7 @@ onUnmounted(() => {
   font-family: var(--font-mono);
   font-size: var(--font-size-xs);
   white-space: pre-wrap;
-  word-break: break-word;
+  overflow-wrap: break-word;
   color: var(--text-primary);
 }
 
@@ -4704,7 +4704,7 @@ onUnmounted(() => {
   font-family: var(--font-mono);
   font-size: var(--font-size-xs);
   white-space: pre-wrap;
-  word-break: break-word;
+  overflow-wrap: break-word;
   color: var(--text-primary);
 }
 
@@ -4729,7 +4729,7 @@ onUnmounted(() => {
 
 .content-blocks .tool-detail .web-search-text {
   white-space: pre-wrap;
-  word-break: break-word;
+  overflow-wrap: break-word;
 }
 
 /* ── WebFetch view ── */
@@ -4780,7 +4780,7 @@ onUnmounted(() => {
   font-family: var(--font-mono);
   font-size: var(--font-size-xs);
   white-space: pre-wrap;
-  word-break: break-word;
+  overflow-wrap: break-word;
   color: var(--text-primary);
 }
 
@@ -4788,7 +4788,7 @@ onUnmounted(() => {
   color: var(--text-secondary);
   font-size: var(--font-size-xs);
   white-space: pre-wrap;
-  word-break: break-word;
+  overflow-wrap: break-word;
 }
 
 /* ── Agent call view ── */
@@ -4831,7 +4831,7 @@ onUnmounted(() => {
   color: var(--text-secondary);
   font-size: var(--font-size-xs);
   white-space: normal;
-  word-break: break-word;
+  overflow-wrap: break-word;
   padding: var(--space-3) var(--space-4);
   background: var(--bg-tertiary);
   border-radius: var(--radius-xs);
@@ -4925,7 +4925,7 @@ onUnmounted(() => {
   color: var(--text-secondary);
   font-size: var(--font-size-xs);
   white-space: pre-wrap;
-  word-break: break-word;
+  overflow-wrap: break-word;
   padding: var(--space-2) var(--space-4);
   background: var(--bg-tertiary);
   border-radius: var(--radius-xs);
@@ -5017,7 +5017,7 @@ onUnmounted(() => {
   border-radius: 0;
   padding: calc(5 * var(--dp)) var(--space-4);
   white-space: pre-wrap;
-  word-break: break-word;
+  overflow-wrap: break-word;
 }
 
 .content-blocks .tool-detail .permission-options {

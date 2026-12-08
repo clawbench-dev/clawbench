@@ -59,12 +59,12 @@ func TestCanonicalSkillName(t *testing.T) {
 	}
 }
 
-func TestConfigDisabledSkillSet(t *testing.T) {
-	assert.Nil(t, (&Config{}).DisabledSkillSet(), "nothing disabled means no set")
+func TestAgentSkillAllowSet(t *testing.T) {
+	assert.Nil(t, (&Agent{}).SkillAllowSet(), "nothing allowed means no set")
 
-	cfg := Config{Skills: SkillsConfig{Disabled: []string{"/Noisy", " other ", ""}}}
-	set := cfg.DisabledSkillSet()
-	assert.Len(t, set, 2, "blank entries are not names")
+	a := Agent{SkillAllow: []string{"/Noisy", " other ", "", "OTHER"}}
+	set := a.SkillAllowSet()
+	assert.Len(t, set, 2, "blank entries and duplicates are not names")
 	assert.True(t, set["noisy"])
 	assert.True(t, set["other"])
 }

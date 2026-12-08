@@ -114,13 +114,7 @@ func (m *Manager) IsStarted() bool { return m.isStarted() }
 
 // GetPushMode returns the current push_mode from the global ConfigInstance.
 // Values: "native" (default), "dingtalk", "feishu", "wechat", "disabled".
-func GetPushMode() string {
-	mode := model.ConfigInstance.PushMode
-	if mode == "" {
-		return "native"
-	}
-	return mode
-}
+func GetPushMode() string { return common.PushMode() }
 
 // ReconfigureResult indicates whether the manager needs to be fully restarted.
 type ReconfigureResult struct {

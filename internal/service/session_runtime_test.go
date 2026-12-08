@@ -3350,3 +3350,169 @@ func TestEmitTurnTerminal_BroadcastsDoneAndCompleted(t *testing.T) {
 	assert.True(t, done, "the subscriber must receive a terminal done event")
 	assert.Equal(t, 1, pendingEventCount(t, db), "exactly one completion push must be issued")
 }
+
+// --- AskQuestion push body ---
+
+// latestAskQuestionBody renders the question cards of the message the
+// notification describes. WeChat gets the markup-free form: that channel
+// renders no Markdown at all.
+func TestLatestAskQuestionBody_RendersCardPerChannel(t *testing.T) {
+	db := setupPushNotificationTest(t, "session-askq-push")
+	content := map[string]any{"blocks": []model.ContentBlock{
+		{Type: "text", Text: "先确认一下："},
+		{Type: "tool_use", Name: "AskUserQuestion", Input: map[string]any{
+			"questions": []any{map[string]any{
+				"question": "用哪个方案？",
+				"options":  []any{"方案 A", "方案 B"},
+			}},
+		}},
+	}}
+	contentJSON, _ := json.Marshal(content)
+	insertTestMessage(t, db, "session-askq-push", "user", "开始")
+	insertTestMessage(t, db, "session-askq-push", "assistant", string(contentJSON))
+
+	origMode := model.ConfigInstance.PushMode
+	t.Cleanup(func() { model.ConfigInstance.PushMode = origMode })
+
+	model.ConfigInstance.PushMode = "dingtalk"
+	markdown := latestTurnAskQuestionBody("session-askq-push")
+	require.NotEmpty(t, markdown)
+	assert.Contains(t, markdown, "用哪个方案？")
+	assert.Contains(t, markdown, "方案 A")
+	assert.Contains(t, markdown, "**", "DingTalk/Feishu render Markdown and get the labeled form")
+
+	model.ConfigInstance.PushMode = "wechat"
+	plain := latestTurnAskQuestionBody("session-askq-push")
+	require.NotEmpty(t, plain)
+	assert.Contains(t, plain, "用哪个方案？")
+	assert.NotContains(t, plain, "**", "WeChat renders no Markdown")
+}
+
+// A reply without a card must produce nothing, so the caller keeps the ordinary
+// preview instead of replacing it with an empty body.
+func TestLatestAskQuestionBody_NoCard(t *testing.T) {
+	db := setupPushNotificationTest(t, "session-askq-none")
+	contentJSON, _ := json.Marshal(map[string]any{"blocks": []model.ContentBlock{
+		{Type: "text", Text: "普通回答"},
+	}})
+	insertTestMessage(t, db, "session-askq-none", "user", "问题")
+	insertTestMessage(t, db, "session-askq-none", "assistant", string(contentJSON))
+
+	assert.Equal(t, "", latestTurnAskQuestionBody("session-askq-none"))
+}
+
+// The defect this guards: the AI answers a question with a card and NO prose.
+// The preview walk yields "" for that row and skips to the PREVIOUS turn, so a
+// message-id-keyed lookup would return that older turn's card (or none) and the
+// notification body would be empty — which is what the user saw.
+func TestLatestAskQuestionBody_TurnWithNoProse(t *testing.T) {
+	db := setupPushNotificationTest(t, "session-askq-noprose")
+
+	questionOnly, _ := json.Marshal(map[string]any{"blocks": []model.ContentBlock{
+		{Type: "tool_use", Name: "AskUserQuestion", Input: map[string]any{
+			"questions": []any{map[string]any{
+				"question": "现在问的是哪个？",
+				"options":  []any{"新的", "旧的"},
+			}},
+		}},
+	}})
+	olderProse, _ := json.Marshal(map[string]any{"blocks": []model.ContentBlock{
+		{Type: "text", Text: "上一条回复的文字"},
+	}})
+
+	insertTestMessage(t, db, "session-askq-noprose", "user", "第一个问题")
+	insertTestMessage(t, db, "session-askq-noprose", "assistant", string(olderProse))
+	insertTestMessage(t, db, "session-askq-noprose", "user", "第二个问题")
+	insertTestMessage(t, db, "session-askq-noprose", "assistant", string(questionOnly))
+
+	// The preview walk skips the card-only row and reports the OLDER turn.
+	preview, reportedID := getSessionResponsePreviewRawWithMessageID("session-askq-noprose")
+	assert.Equal(t, "上一条回复的文字", preview, "preview still walks past a prose-less row")
+	assert.NotZero(t, reportedID)
+
+	// The card body must describe THIS turn regardless of what the walk found.
+	origMode := model.ConfigInstance.PushMode
+	t.Cleanup(func() { model.ConfigInstance.PushMode = origMode })
+	model.ConfigInstance.PushMode = "dingtalk"
+
+	body := latestTurnAskQuestionBody("session-askq-noprose")
+	require.NotEmpty(t, body, "a card-only turn must still produce a notification body")
+	assert.Contains(t, body, "现在问的是哪个？")
+}
+
+// A session with no finished reply has nothing to render.
+func TestLatestAskQuestionBody_Empty(t *testing.T) {
+	setupPushNotificationTest(t, "session-askq-zero")
+	assert.Equal(t, "", latestTurnAskQuestionBody("session-askq-zero"))
+}
+
+// The defect this guards is a WIRING defect, not a rendering one: the card
+// renderer existed and passed its unit tests while nothing called it, so
+// DingTalk received a completion whose body was empty. Testing the renderer
+// alone cannot catch that — these tests go through the real event builders.
+func TestBuildSessionEventData_CardOnlyTurnHasBody(t *testing.T) {
+	db := setupPushNotificationTest(t, "session-wire-card")
+
+	content := map[string]any{"blocks": []model.ContentBlock{
+		{Type: "tool_use", Name: "AskUserQuestion", Input: map[string]any{
+			"questions": []any{map[string]any{
+				"question": "你听歌更偏哪一类？",
+				"options":  []any{"流行情歌", "摇滚或说唱"},
+			}},
+		}},
+	}}
+	contentJSON, _ := json.Marshal(content)
+	insertTestMessage(t, db, "session-wire-card", "user", "推荐点歌")
+	insertTestMessage(t, db, "session-wire-card", "assistant", string(contentJSON))
+
+	data := buildSessionEventData("session-wire-card", statusCompleted, true)
+
+	require.NotEmpty(t, data.ResponsePreview,
+		"a card-only turn must produce a body; an empty one is what reached DingTalk")
+	assert.Contains(t, data.ResponsePreview, "你听歌更偏哪一类？")
+	assert.Contains(t, data.ResponsePreview, "流行情歌")
+	// The plain variant is what the phone-side popover and WeChat show.
+	assert.Contains(t, data.ResponsePreviewPlain, "你听歌更偏哪一类？")
+}
+
+// pushSessionTerminal is the OTHER path a completion takes. It must agree with
+// buildSessionEventData, or the notification and the broadcast disagree.
+func TestPushSessionTerminal_CardOnlyTurnHasBody(t *testing.T) {
+	db := setupPushNotificationTest(t, "session-wire-terminal")
+
+	content := map[string]any{"blocks": []model.ContentBlock{
+		{Type: "tool_use", Name: "AskUserQuestion", Input: map[string]any{
+			"questions": []any{map[string]any{
+				"question": "选哪个方案？",
+				"options":  []any{"方案 A", "方案 B"},
+			}},
+		}},
+	}}
+	contentJSON, _ := json.Marshal(content)
+	insertTestMessage(t, db, "session-wire-terminal", "user", "开始")
+	insertTestMessage(t, db, "session-wire-terminal", "assistant", string(contentJSON))
+
+	pushSessionTerminal("session-wire-terminal", statusCompleted)
+
+	// The pending event is the record of what was handed to the channel; its
+	// body being empty is exactly the reported symptom.
+	var payload string
+	require.NoError(t, db.QueryRow(
+		"SELECT payload FROM pending_events WHERE event_type = 'session_update' ORDER BY id DESC LIMIT 1",
+	).Scan(&payload))
+	assert.Contains(t, payload, "选哪个方案？", "the terminal path must also carry the card")
+	assert.Contains(t, payload, "方案 A")
+}
+
+// A normal prose reply must be untouched by the card wiring.
+func TestBuildSessionEventData_ProseReplyUnchanged(t *testing.T) {
+	db := setupPushNotificationTest(t, "session-wire-prose")
+	content := map[string]any{"blocks": []model.ContentBlock{{Type: "text", Text: "这是普通回答"}}}
+	contentJSON, _ := json.Marshal(content)
+	insertTestMessage(t, db, "session-wire-prose", "user", "问题")
+	insertTestMessage(t, db, "session-wire-prose", "assistant", string(contentJSON))
+
+	data := buildSessionEventData("session-wire-prose", statusCompleted, true)
+
+	assert.Equal(t, "这是普通回答", data.ResponsePreview)
+}

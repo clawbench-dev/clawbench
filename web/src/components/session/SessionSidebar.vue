@@ -14,12 +14,14 @@
         >
           <!-- Close sits in the trailing slot so it is the right-most control in
                the header, after create/search/refresh. It is a plain utility
-               action like refresh — no accent tint — and uses the close (X)
-               glyph so it reads as "collapse this panel". -->
+               action like refresh — no accent tint. Uses PanelLeftClose (lucide's
+               alias for SidebarClose): the left-panel glyph with an arrow
+               pointing back out, the exact counterpart of the PanelLeftOpen
+               button the chat title bar shows while this sidebar is collapsed.
+               A bare X reads as "close the app", not "collapse the panel". -->
           <template #actions-end>
             <button class="header-action-btn sidebar-close-btn" @click.stop="$emit('close')" :title="t('session.closeSidebar')">
-              <X :size="16" />
-              <span class="action-label">{{ t('session.closeSidebar') }}</span>
+              <PanelLeftClose :size="16" />
             </button>
           </template>
         </SessionListHeader>
@@ -49,7 +51,7 @@
 <script setup>
 import { ref, computed } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { X } from 'lucide-vue-next'
+import { PanelLeftClose } from 'lucide-vue-next'
 import SplitDivider from '@/components/common/SplitDivider.vue'
 import SessionList from '@/components/session/SessionList.vue'
 import SessionListTabs from '@/components/session/SessionListTabs.vue'

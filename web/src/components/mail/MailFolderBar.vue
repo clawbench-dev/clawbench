@@ -98,7 +98,6 @@
              Everything else here stays neutral. -->
         <button class="mail-icon-btn is-primary" :title="t('mail.bar.compose')" @click="emit('compose')">
           <PenLine />
-          <span class="action-label">{{ t('mail.bar.compose') }}</span>
         </button>
         <button
           class="mail-icon-btn"
@@ -108,10 +107,8 @@
           @click="openSearch"
         >
           <Search />
-          <span class="action-label">{{ t('mail.bar.search') }}</span>
         </button>
         <RefreshButton class="mail-icon-btn" :loading="refreshing" :title="t('mail.bar.refresh')" @click="emit('refresh')">
-          <span class="action-label">{{ t('mail.bar.refresh') }}</span>
         </RefreshButton>
         <button
           class="mail-icon-btn"
@@ -122,11 +119,9 @@
           @click="emit('mark-all-read')"
         >
           <MailCheck />
-          <span class="action-label">{{ t('mail.bar.markAllRead') }}</span>
         </button>
         <button class="mail-icon-btn" :title="t('mail.bar.manage')" @click="emit('setup')">
           <Settings />
-          <span class="action-label">{{ t('mail.bar.manage') }}</span>
         </button>
       </ActionBar>
     </div>

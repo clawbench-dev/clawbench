@@ -11,6 +11,8 @@ import (
 	"strings"
 	"sync"
 
+	"clawbench/internal/mailstore"
+
 	"clawbench/internal/mail"
 	"clawbench/internal/model"
 	"clawbench/internal/store"
@@ -423,9 +425,9 @@ func FetchOlderMailMessages(ctx context.Context, folderID int64) ([]MailMessage,
 }
 
 func oldestCachedMessage(folderID int64) (*MailMessage, error) {
-	row := store.ReadDB().QueryRow(`SELECT `+mailMessageColumns+` FROM mail_messages
+	row := store.ReadDB().QueryRow(`SELECT `+mailstore.MailMessageColumns+` FROM mail_messages
 		WHERE folder_id = ? ORDER BY sent_at ASC, id ASC LIMIT 1`, folderID)
-	m, err := scanMailMessage(row)
+	m, err := mailstore.ScanMailMessage(row)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}

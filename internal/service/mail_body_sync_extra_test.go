@@ -86,7 +86,8 @@ func TestFetchBodySeenPushFailureAborts(t *testing.T) {
 	f := newFakeClient()
 	f.raw[folder.Path] = map[uint32][]byte{msg.UID: []byte(
 		"From: a@example.com\r\nSubject: s\r\nMIME-Version: 1.0\r\n" +
-			"Content-Type: text/plain; charset=utf-8\r\n\r\nbody\r\n")}
+			"Content-Type: text/plain; charset=utf-8\r\n\r\nbody\r\n",
+	)}
 	f.failOn = "store"
 	installFakeDialer(t, f)
 
@@ -126,7 +127,8 @@ func TestOpenMailAttachmentWithoutMatchingPart(t *testing.T) {
 	f := newFakeClient()
 	f.raw[folder.Path] = map[uint32][]byte{msg.UID: []byte(
 		"From: a@example.com\r\nSubject: s\r\nMIME-Version: 1.0\r\n" +
-			"Content-Type: text/plain; charset=utf-8\r\n\r\nbody\r\n")}
+			"Content-Type: text/plain; charset=utf-8\r\n\r\nbody\r\n",
+	)}
 	installFakeDialer(t, f)
 	if err := SaveMailAttachments(msg.ID, []MailAttachment{{
 		MessageID: msg.ID, Filename: "gone.pdf", ContentType: "application/pdf", Size: 1,

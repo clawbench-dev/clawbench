@@ -734,7 +734,7 @@ defineExpose({
   font-size: var(--font-size-lg);
   margin-bottom: var(--space-8);
   max-width: calc(400 * var(--dp));
-  word-break: break-word;
+  overflow-wrap: break-word;
 }
 
 .office-error-actions {

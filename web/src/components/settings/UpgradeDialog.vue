@@ -398,7 +398,7 @@ watch(visible, (v) => {
   margin: var(--space-4) 0 0;
   font-size: var(--font-size-sm);
   color: var(--color-red);
-  word-break: break-word;
+  overflow-wrap: break-word;
 }
 
 /* Pre-flight install-directory warning (amber, non-fatal) */
@@ -432,7 +432,7 @@ watch(visible, (v) => {
   margin: 0 0 var(--space-3);
   font-size: var(--font-size-sm);
   color: var(--text-secondary);
-  word-break: break-word;
+  overflow-wrap: break-word;
 }
 
 .ug-warn-hint {
@@ -474,7 +474,7 @@ watch(visible, (v) => {
   margin: 0 0 var(--space-4);
   font-size: var(--font-size-sm);
   color: var(--text-secondary);
-  word-break: break-word;
+  overflow-wrap: break-word;
 }
 
 .ug-hint-cmd {

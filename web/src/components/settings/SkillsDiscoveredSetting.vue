@@ -23,87 +23,71 @@
       </button>
     </div>
 
-    <div v-if="!skills.length" class="skills-discovered__empty">
-      {{ t('settings.items.skillsEmpty') }}
-    </div>
-    <div v-else-if="!filteredSkills.length" class="skills-discovered__empty">
-      {{ t('settings.items.skillsNoMatch', { query: searchQuery }) }}
-    </div>
+    <div class="skills-discovered__list settings-scroll-list">
+      <div v-if="!skills.length" class="skills-discovered__empty">
+        {{ t('settings.items.skillsEmpty') }}
+      </div>
+      <div v-else-if="!filteredSkills.length" class="skills-discovered__empty">
+        {{ t('settings.items.skillsNoMatch', { query: searchQuery }) }}
+      </div>
 
-    <div
-      v-for="s in filteredSkills"
-      :key="s.path"
-      class="skills-item"
-      :class="{ 'is-shadowed': s.shadowed_by }"
-    >
-      <div class="skills-item-head">
-        <span class="skills-item-name">{{ s.name }}</span>
-        <!-- Native skills name their AI backend(s) on their own line below
-             (icon + name, one chip each); every other source keeps its text
-             label here. -->
-        <span v-if="!s.backends?.length" class="skills-item-source">{{ sourceLabel(s) }}</span>
-        <!-- The spec requires the frontmatter name to match the directory name;
-             an agent resolves a skill by directory, so a mismatch means this
-             skill cannot be offered as a slash command. -->
-        <span
-          v-if="s.name_mismatch"
-          class="skills-item-warn"
-          :title="t('settings.items.skillsNameMismatchDesc')"
-        >
-          <AlertTriangle :size="12" />
-          {{ t('settings.items.skillsNameMismatch') }}
-        </span>
-        <!-- Two skills can share a name; the listing shows both, but only the
-             winner is what "#name" resolves to. Without this label the two rows
-             look identical and the user cannot tell which one is live. -->
-        <span
-          v-if="s.shadowed_by"
-          class="skills-item-shadowed"
-          :title="t('settings.items.skillsShadowedDesc', { path: s.shadowed_by })"
-        >
-          {{ t('settings.items.skillsShadowed') }}
-        </span>
-        <!-- Per-skill opt-out from AUTOMATIC injection. An explicit "#name"
-             reference keeps working, hence the wording "自动注入" rather than
-             "启用". The switch geometry comes from the shared
-             .settings-item__switch rules in components.css — only the layout
-             (push to the right) lives here, so its size cannot drift from every
-             other switch in the settings panel. -->
-        <label
-          class="settings-item__switch skills-item-switch"
-          :title="t('settings.items.skillsAutoInjectDesc')"
-        >
-          <input
-            type="checkbox"
-            class="settings-item__switch-input"
-            :checked="isSkillInjected(s.name)"
-            @change="toggleInjected(s.name, ($event.target as HTMLInputElement).checked)"
-          />
-          <span class="settings-item__switch-track"></span>
-        </label>
-      </div>
-      <!-- One chip per backend, wrapping when the line runs out of width. No
-           "agent"/"backend" prefix: the icon already says which tool it is. -->
-      <div v-if="s.backends?.length" class="skills-item-backends">
-        <span v-for="b in s.backends" :key="b" class="skills-backend-chip">
-          <AgentIcon :backend="b" size="sm" />
-          {{ getBackendDisplayName(b) }}
-        </span>
-      </div>
-      <div class="skills-item-desc">{{ s.description }}</div>
-      <!-- Jump affordance, same contract as chat path annotations: the path
-           verifies asynchronously, is clickable only when it exists, and the
-           jump records a return origin so Back comes back to this page. -->
-      <button
-        class="skills-item-path"
-        type="button"
-        :disabled="!exists(s.path)"
-        :title="exists(s.path) ? t('settings.items.skillsOpenPath') : t('settings.items.skillsPathMissing')"
-        @click="openPath(s.path)"
+      <div
+        v-for="s in filteredSkills"
+        :key="s.path"
+        class="skills-item"
+        :class="{ 'is-shadowed': s.shadowed_by }"
       >
-        <span class="skills-item-path__text">{{ s.path }}</span>
-        <FolderOpen :size="12" class="skills-item-path__icon" />
-      </button>
+        <div class="skills-item-head">
+          <span class="skills-item-name">{{ s.name }}</span>
+          <!-- Native skills name their AI backend(s) on their own line below
+               (icon + name, one chip each); every other source keeps its text
+               label here. -->
+          <span v-if="!s.backends?.length" class="skills-item-source">{{ sourceLabel(s) }}</span>
+          <!-- The spec requires the frontmatter name to match the directory name;
+               an agent resolves a skill by directory, so a mismatch means this
+               skill cannot be offered as a slash command. -->
+          <span
+            v-if="s.name_mismatch"
+            class="skills-item-warn"
+            :title="t('settings.items.skillsNameMismatchDesc')"
+          >
+            <AlertTriangle :size="12" />
+            {{ t('settings.items.skillsNameMismatch') }}
+          </span>
+          <!-- Two skills can share a name; the listing shows both, but only the
+               winner is what "#name" resolves to. Without this label the two rows
+               look identical and the user cannot tell which one is live. -->
+          <span
+            v-if="s.shadowed_by"
+            class="skills-item-shadowed"
+            :title="t('settings.items.skillsShadowedDesc', { path: s.shadowed_by })"
+          >
+            {{ t('settings.items.skillsShadowed') }}
+          </span>
+        </div>
+        <!-- One chip per backend, wrapping when the line runs out of width. No
+             "agent"/"backend" prefix: the icon already says which tool it is. -->
+        <div v-if="s.backends?.length" class="skills-item-backends">
+          <span v-for="b in s.backends" :key="b" class="skills-backend-chip">
+            <AgentIcon :backend="b" size="sm" />
+            {{ getBackendDisplayName(b) }}
+          </span>
+        </div>
+        <div class="skills-item-desc">{{ s.description }}</div>
+        <!-- Jump affordance, same contract as chat path annotations: the path
+             verifies asynchronously, is clickable only when it exists, and the
+             jump records a return origin so Back comes back to this page. -->
+        <button
+          class="skills-item-path"
+          type="button"
+          :disabled="!exists(s.path)"
+          :title="exists(s.path) ? t('settings.items.skillsOpenPath') : t('settings.items.skillsPathMissing')"
+          @click="openPath(s.path)"
+        >
+          <span class="skills-item-path__text">{{ s.path }}</span>
+          <FolderOpen :size="12" class="skills-item-path__icon" />
+        </button>
+      </div>
     </div>
 
     <!-- Directories that look like a skill (they contain SKILL.md) but failed
@@ -137,24 +121,16 @@ import {
   loadSkills,
   rescanSkills,
   skillSourceLabel,
-  isSkillInjected,
-  setSkillInjected,
   type SkillRow,
 } from '@/composables/useSkillsState'
-import { useSettingsConfig } from '@/composables/useSettingsConfig'
 import { getBackendDisplayName } from '@/utils/backendNames'
 import { revealInFileManager, verifyFilePaths } from '@/composables/useFilePathAnnotation'
 
 const { t } = useI18n()
-const { getServerValueWithDefault } = useSettingsConfig()
 const { skills, skipped, rescanning } = useSkillsState()
 
 const searchQuery = ref('')
 const showSkipped = ref(false)
-
-function toggleInjected(name: string, injected: boolean) {
-  void setSkillInjected(name, injected)
-}
 
 // Stable codes from the server, localized here so the wire format never
 // depends on the server's language. An unknown code falls back to itself.
@@ -177,7 +153,7 @@ function sourceLabel(s: SkillRow): string {
 }
 
 async function rescan() {
-  await rescanSkills(getServerValueWithDefault('skills.enabled') !== false)
+  await rescanSkills()
 }
 
 // ── Path jump ──
@@ -194,7 +170,7 @@ function exists(p: string): boolean {
 }
 
 onMounted(async () => {
-  await loadSkills(getServerValueWithDefault('skills.enabled') !== false)
+  await loadSkills()
   await verifyPaths()
 })
 
@@ -273,6 +249,15 @@ function openPath(p: string) {
 /* Keep the inline spinner the button's own colour. */
 .skills-spin {
   --li-color: currentColor;
+}
+/* The rows live in one scroll container (see .settings-scroll-list in
+   components.css); this only supplies their stacking/spacing, so the head
+   (count, search, rescan) stays visible while the list scrolls. */
+.skills-discovered__list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  min-height: 0;
 }
 .skills-discovered__empty {
   padding: var(--space-6) var(--space-7);
@@ -382,13 +367,6 @@ function openPath(p: string) {
   opacity: var(--opacity-disabled);
 }
 .skills-item-path__icon {
-  flex-shrink: 0;
-}
-/* Layout only: the switch's geometry comes from the shared
-   .settings-item__switch rules (components.css). Re-declaring size here would
-   compile to a scoped 0,2,0 selector and silently outrank the shared one. */
-.skills-item-switch {
-  margin-left: auto;
   flex-shrink: 0;
 }
 /* A shadowed row stays in the list (the user needs to see everything that is

@@ -144,7 +144,7 @@ const durationLabel = computed(() => {
   border-radius: var(--radius-xs);
   padding: var(--space-3) var(--space-4);
   white-space: pre-wrap;
-  word-break: break-word;
+  overflow-wrap: break-word;
   max-height: calc(260 * var(--dp));
   overflow-y: auto;
   color: var(--text-primary);

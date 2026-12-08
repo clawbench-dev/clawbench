@@ -15,22 +15,6 @@ import (
 // ProjectForgesDDL creates the project_forges table and its indexes.
 // Exported so handler tests and other external packages can create this table
 // in their test databases, keeping one source of truth for the schema.
-const ProjectForgesDDL = `
-CREATE TABLE IF NOT EXISTS project_forges (
-	id         INTEGER PRIMARY KEY AUTOINCREMENT,
-	project_id INTEGER NOT NULL,
-	platform   TEXT NOT NULL,
-	host       TEXT NOT NULL,
-	scheme     TEXT NOT NULL DEFAULT '',
-	owner      TEXT NOT NULL,
-	repo       TEXT NOT NULL,
-	source     TEXT NOT NULL DEFAULT 'auto',
-	created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-	updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
-);
-CREATE UNIQUE INDEX IF NOT EXISTS idx_project_forges_path ON project_forges(project_id);
-CREATE INDEX IF NOT EXISTS idx_project_forges_repo ON project_forges(platform, host, owner, repo);
-`
 
 // ProjectForge is a persisted binding between a ClawBench project and a remote
 // repository.

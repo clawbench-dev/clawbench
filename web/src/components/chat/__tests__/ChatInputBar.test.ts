@@ -61,6 +61,7 @@ const i18n = createI18n({
           noSessionToArchive: 'No session',
           autoSpeech: 'Read aloud',
           reloadSession: 'Reopen session',
+          actionRefresh: 'Reload session',
           attachment: 'Attach',
         },
         create: { selectAgentOrLongPress: 'New' },
@@ -150,6 +151,10 @@ const i18n = createI18n({
         },
       },
       common: { copy: 'Copy', remove: 'Remove', cancel: 'Cancel' },
+      session: {
+        confirmDestroyCurrent: 'Remove the current session?',
+        confirmDestroyCurrentRunning: 'The current session is running. Remove it?',
+      },
       group: {
         cruiseLabel: 'Auto-cruise',
         cruiseHintHost: 'When on, the discussion ends only once the host confirms the task is complete.',
@@ -568,6 +573,7 @@ const stubs = {
   List: true,
   Plus: true,
   Archive: true,
+  Trash2: true,
   Search: true,
   Volume2: true,
   MessagesSquare: true,
@@ -1268,6 +1274,9 @@ describe('ChatInputBar', () => {
     expect(speakIdx).toBeGreaterThan(archiveIdx)
     // The button right before archive is another action button (not a group label).
     expect(children[archiveIdx - 1].classList.contains('chat-action-btn')).toBe(true)
+    // Remove (彻底删除) moved to the very end of the row — it is the one
+    // destructive action, so it stays away from the everyday toggles.
+    expect(children[children.length - 1].classList.contains('is-danger')).toBe(true)
   })
 
   it('archive button is enabled when currentSessionId exists', () => {
@@ -1588,7 +1597,10 @@ describe('ChatInputBar', () => {
     const wrapper = mountBar({ currentSessionId: 'sess-1' })
     const btn = wrapper.find('[data-action="refresh-session"]')
     expect(btn.exists()).toBe(true)
-    expect(btn.attributes('title')).toBe('Reopen session')
+    // The button's title is `chat.actions.actionRefresh` now; `reloadSession`
+    // is the leftover key of the older "Reopen session" label, and asserting it
+    // meant this case could only ever pass by rendering the raw i18n key.
+    expect(btn.attributes('title')).toBe('Reload session')
     const autoSpeechBtn = wrapper.find('.auto-speech-btn')
     // Refresh button sits after the auto-speech button in DOM order
     const doc = wrapper.element.ownerDocument
@@ -1631,6 +1643,44 @@ describe('ChatInputBar', () => {
     await archiveBtn.trigger('click')
     await wrapper.vm.$nextTick()
     expect(wrapper.emitted('archive-session')).toBeTruthy()
+  })
+
+  it('remove button is hidden and the row ends with it when a session exists', async () => {
+    const wrapper = mountBar({ currentSessionId: '' })
+    // Nothing to remove → no trash can at all. A greyed-out one would just be
+    // another disabled button in a row that already has some.
+    expect(wrapper.find('.chat-top-actions .chat-action-btn.is-danger').exists()).toBe(false)
+    expect(wrapper.emitted('destroy-session')).toBeFalsy()
+
+    const withSession = mountBar({ currentSessionId: 'sess-1' })
+    const children = Array.from(withSession.find('.chat-top-actions').element.children) as HTMLElement[]
+    const last = children[children.length - 1]
+    expect(last.classList.contains('is-danger')).toBe(true)
+    expect(last.classList.contains('chat-action-btn')).toBe(true)
+  })
+
+  it('remove button confirms against the current session and emits destroy-session', async () => {
+    mockDialogConfirm.mockResolvedValueOnce(true)
+    const wrapper = mountBar({ currentSessionId: 'sess-1' })
+    const removeBtn = wrapper.find('.chat-top-actions .chat-action-btn.is-danger')
+    await removeBtn.trigger('click')
+    await wrapper.vm.$nextTick()
+    // The button acts on the session being viewed, so it confirms WITHOUT a
+    // title placeholder (the list's context menu is the one that names it).
+    const [message, opts] = mockDialogConfirm.mock.calls.at(-1)!
+    expect(message).toBe('Remove the current session?')
+    expect(opts).toMatchObject({ dangerous: true })
+    expect(wrapper.emitted('destroy-session')).toBeTruthy()
+  })
+
+  it('remove button warns that a running session will be stopped', async () => {
+    mockDialogConfirm.mockResolvedValueOnce(false)
+    const wrapper = mountBar({ currentSessionId: 'sess-1', chatRunning: true })
+    await wrapper.find('.chat-top-actions .chat-action-btn.is-danger').trigger('click')
+    await wrapper.vm.$nextTick()
+    expect(mockDialogConfirm.mock.calls.at(-1)![0]).toBe('The current session is running. Remove it?')
+    // Dismissed → nothing emitted.
+    expect(wrapper.emitted('destroy-session')).toBeFalsy()
   })
 
   it('create button contextmenu emits create-session', async () => {
