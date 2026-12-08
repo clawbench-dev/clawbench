@@ -269,10 +269,16 @@ const (
 func removeAllWithRetry(dir string) error {
 	var err error
 	for range removeRetries {
-		if err = os.RemoveAll(dir); err == nil {
+		if err = removeAllFunc(dir); err == nil {
 			return nil
 		}
 		time.Sleep(removeRetryInterval)
 	}
 	return err
 }
+
+// removeAllFunc is the seam the retry loop calls. It exists so the "still held
+// open" retry can be exercised without a filesystem that actually refuses a
+// delete: that behavior is Windows-only, and faking it from a path shape is not
+// portable (os.RemoveAll reports "under a regular file" as already-gone there).
+var removeAllFunc = os.RemoveAll

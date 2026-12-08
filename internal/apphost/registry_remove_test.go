@@ -111,13 +111,38 @@ func TestRegistryRemove_GuardsMatchTheIdPattern(t *testing.T) {
 
 // A delete that cannot finish still reports the failure: the retry loop must
 // return the last error rather than swallowing it.
+//
+// The failure is forced with an injected remover instead of a filesystem trick:
+// "a path under a regular file" is not an error on Windows (os.RemoveAll treats
+// it as "already gone"), so the obvious fixture asserted a Linux-only fact.
 func TestRemoveAllWithRetry_ReturnsTheLastError(t *testing.T) {
-	// A path under a regular file cannot be removed on any platform, so the
-	// retries are exhausted and the error surfaces.
-	base := t.TempDir()
-	file := filepath.Join(base, "not-a-dir")
-	require.NoError(t, os.WriteFile(file, []byte("x"), 0o644))
+	prev := removeAllFunc
+	t.Cleanup(func() { removeAllFunc = prev })
 
-	err := removeAllWithRetry(filepath.Join(file, "child"))
-	require.Error(t, err)
+	calls := 0
+	removeAllFunc = func(string) error {
+		calls++
+		return assert.AnError
+	}
+
+	err := removeAllWithRetry(t.TempDir())
+	require.Error(t, err, "an exhausted retry loop must surface the error")
+	assert.ErrorIs(t, err, assert.AnError, "the last error is the one returned")
+	assert.Equal(t, removeRetries, calls, "every attempt must be tried")
+}
+
+// The loop stops at the first success: a delete that works costs one attempt,
+// which is the POSIX case and must not pay the Windows retry budget.
+func TestRemoveAllWithRetry_StopsAtTheFirstSuccess(t *testing.T) {
+	prev := removeAllFunc
+	t.Cleanup(func() { removeAllFunc = prev })
+
+	calls := 0
+	removeAllFunc = func(string) error {
+		calls++
+		return nil
+	}
+
+	require.NoError(t, removeAllWithRetry(t.TempDir()))
+	assert.Equal(t, 1, calls)
 }
