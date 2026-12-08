@@ -3272,7 +3272,7 @@ defineExpose({
   text-overflow: ellipsis;
   white-space: nowrap;
   cursor: pointer;
-  word-break: break-word;
+  overflow-wrap: break-word;
 }
 
 .recommendation-text.expanded {
