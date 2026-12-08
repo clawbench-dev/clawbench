@@ -224,6 +224,14 @@ const PROBE_TIMEOUT_MS = 1500
 // timers — the first verdict is the answer for that resume.
 let pendingProbe: { timer: ReturnType<typeof setTimeout>; onDead: () => void } | null = null
 
+// ── Diagnostics ─────────────────────────────────────────────────────────────
+// `wsDirty` marks "we sent something on this socket and have not seen a single
+// byte back since". A half-open socket is the shape Android leaves behind when
+// the page was frozen: writes go into a dead TCP connection and appear to
+// succeed. Recording it lets a close line say whether the socket was already
+// useless before it closed.
+let wsDirty = false
+
 // Client ID — identifies this browser/device across sessions.
 // Stored in localStorage so the server can track multiple tabs/devices independently.
 const CLIENT_ID_KEY = 'clawbench_client_id'
@@ -487,16 +495,21 @@ function connect(opts?: { resumed?: boolean }) {
 
     const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:'
     const url = `${protocol}//${location.host}/api/ai/events/ws?client_id=${clientId}`
-
-    ws = new WebSocket(url)
+    const priorState = ws ? ws.readyState : 'none'
+    appLog.i('GlobalEvents', `dial (resumed=${resumed} prev=${priorState}) ${url}`)
+    wsDirty = false
     connectStartedAt = Date.now()
     // Start monitoring at dial time, not at open time. A socket that never opens
     // is exactly the case that needs watching, so the tick has to be running
     // while the handshake is still in flight. One timer covers every state.
     startHeartbeat(checkInterval)
 
+    ws = new WebSocket(url)
+
     ws.onopen = () => {
         connected.value = true
+        appLog.i('GlobalEvents', `open after ${Date.now() - connectStartedAt}ms`
+            + ` (resumed=${resumed} prev=${priorState} isReconnect=${hasConnectedOnce.value})`)
         // True reconnect only if we've connected before — the app-startup first
         // connect already loads sessions/tasks/git, so dispatching here too
         // would duplicate those requests.
@@ -660,17 +673,32 @@ function connect(opts?: { resumed?: boolean }) {
         }
     }
 
-    ws.onclose = () => {
+    ws.onclose = (event) => {
+        // The CloseEvent is the single most valuable piece of evidence here and
+        // used to be dropped on the floor (the handler took no argument). Code
+        // 1006 = abnormal close with no close frame (typical mobile kill);
+        // reason "replaced" = this client_id was taken over by another
+        // connection — see internal/ws/manager.go Subscribe().
+        appLog.w('GlobalEvents', `close code=${event.code} reason=${event.reason || '-'}`
+            + ` clean=${event.wasClean} dirty=${wsDirty}`
+            + ` lived=${Date.now() - connectStartedAt}ms`
+            + ` sinceMsg=${lastMessageAt ? Date.now() - lastMessageAt : -1}ms`)
         connected.value = false
         stopHeartbeat()
 
         if (reconnect.shouldReconnect()) {
             reconnect.scheduleReconnect()
+        } else {
+            appLog.w('GlobalEvents', 'close: not scheduling a retry — reconnect is disabled')
         }
     }
 
     ws.onerror = () => {
-        // onclose will fire after this
+        // onclose will fire after this. Logged anyway: an error with no
+        // following close is the signature of a socket the network stack has
+        // already abandoned, and that absence is only visible if the error
+        // itself was recorded.
+        appLog.w('GlobalEvents', `socket error (readyState=${ws?.readyState ?? 'none'})`)
     }
 }
 
@@ -763,7 +791,14 @@ function socketFailure(now: number, verifyOpen = false): SocketFailure {
  * share one verdict, not stack timers.
  */
 function probeAlive(onDead: () => void) {
-    if (pendingProbe) return
+    if (pendingProbe) {
+        // Returning early here silently reuses the earlier verdict. If that
+        // earlier probe was started in a different situation (e.g. before a
+        // resume), the resume gets no probe of its own — worth seeing.
+        appLog.i('GlobalEvents', 'probe skipped — one already in flight')
+        return
+    }
+    appLog.i('GlobalEvents', `probe ping (readyState=${ws?.readyState ?? 'none'})`)
     const timer = setTimeout(() => {
         if (!pendingProbe) return
         pendingProbe = null
@@ -776,24 +811,31 @@ function probeAlive(onDead: () => void) {
 /** The pong arrived: the socket is alive, cancel the verdict timer. */
 function finishProbe() {
     if (!pendingProbe) return
+    appLog.i('GlobalEvents', 'probe pong — socket kept, no redial')
     clearTimeout(pendingProbe.timer)
     pendingProbe = null
 }
 
 function clearProbe() {
     if (!pendingProbe) return
+    appLog.i('GlobalEvents', 'probe cancelled')
     clearTimeout(pendingProbe.timer)
     pendingProbe = null
 }
 
 /** Drop the current socket and schedule one retry, whatever killed it. */
 function recycle(failure: Exclude<SocketFailure, null | 'probe'>) {
-    appLog.w('GlobalEvents', `connection ${failure} — reconnecting`)
+    appLog.w('GlobalEvents', `connection ${failure} — reconnecting`
+        + ` (${failure === 'handshake-timeout'
+            ? `connecting ${Date.now() - connectStartedAt}ms, bound ${handshakeTimeoutMs}ms`
+            : `silent ${Date.now() - lastMessageAt}ms, bound ${MESSAGE_STALE_MS}ms`})`)
     // disconnect() detaches onclose, so the abandoned socket cannot schedule a
     // competing reconnect; the explicit schedule below owns the retry.
     disconnect()
     if (reconnect.shouldReconnect()) {
         reconnect.scheduleReconnect()
+    } else {
+        appLog.w('GlobalEvents', `recycle(${failure}): no retry scheduled — reconnect is disabled`)
     }
 }
 
@@ -801,16 +843,26 @@ function disconnect() {
     stopHeartbeat()
     clearProbe()
     if (ws) {
+        // Deliberately not logged here: disconnect() is called on every dial and
+        // its callers log why they wanted the socket gone, which is the useful
+        // half of the fact.
         ws.onclose = null // prevent reconnect
         ws.close()
         ws = null
     }
     connected.value = false
+    wsDirty = false
 }
 
 function send(msg: ClientMessage) {
     if (ws && ws.readyState === WebSocket.OPEN) {
+        if (msg.type === 'pong' || msg.type === 'ping') wsDirty = true
         ws.send(JSON.stringify(msg))
+    } else {
+        // Dropped silently before. A ping that never left (the foreground probe
+        // goes through here) is exactly how a probe reports "dead" for the wrong
+        // reason, so the drop has to be visible.
+        appLog.w('GlobalEvents', `send ${msg.type} dropped — socket ${ws ? `readyState=${ws.readyState}` : 'absent'}`)
     }
 }
 
@@ -1234,6 +1286,13 @@ export function useGlobalEvents() {
         // One question, the same one the liveness tick asks — plus, when the
         // passive signals all say "fine", one round trip to prove it.
         const failure = socketFailure(now, true)
+        // Logged BEFORE acting, and with the state it was judged on: the
+        // decision (keep / probe / redial) is only meaningful next to whether
+        // there was a socket at all and in what state.
+        appLog.i('GlobalEvents', `resume: verdict=${failure ?? 'healthy'}`
+            + ` mobileApp=${mobileApp} readyState=${ws?.readyState ?? 'none'}`
+            + ` sinceMsg=${lastMessageAt ? now - lastMessageAt : -1}ms`
+            + ` sinceDial=${connectStartedAt ? now - connectStartedAt : -1}ms`)
         if (failure === 'probe') {
             probeAlive(() => {
                 appLog.w('GlobalEvents', 'resume: probe timed out — reconnecting')
@@ -1242,6 +1301,8 @@ export function useGlobalEvents() {
         } else if (failure) {
             appLog.w('GlobalEvents', `resume: ${failure} — reconnecting`)
             connect({ resumed: mobileApp })
+        } else {
+            appLog.i('GlobalEvents', 'resume: socket kept')
         }
         // Emit a custom event that other composables can listen to
         window.dispatchEvent(new CustomEvent('clawbench-foreground'))
@@ -1249,6 +1310,7 @@ export function useGlobalEvents() {
 
     function handleVisibilityChange() {
         if (document.visibilityState === 'visible') {
+            appLog.i('GlobalEvents', 'visibilitychange → visible, resyncing')
             resyncForeground()
         } else {
             if (isAppMode.value && !isDesktopApp.value) {
@@ -1256,6 +1318,11 @@ export function useGlobalEvents() {
                 // Disable reconnect to prevent the onclose handler from
                 // scheduling reconnects while backgrounded (the OS will
                 // just kill them again, wasting resources and battery).
+                // This is the first invisible step of every stuck-reconnect
+                // report — the matching foreground reset is the thing that has
+                // to clear `disabled`, so the pair is logged on both ends.
+                appLog.i('GlobalEvents', `visibilitychange → ${document.visibilityState},`
+                    + ' app mode: disconnecting + disabling reconnect')
                 disconnect()
                 reconnect.disable()
                 // No setTimeout(reset, 100) here — the foreground branch

@@ -4,6 +4,7 @@
  * useChatStream, and useFileWatch.
  */
 import { ref } from 'vue'
+import { appLog } from '@/utils/appLog'
 
 export interface ReconnectOptions {
   baseDelay?: number             // default 2000 (ms)
@@ -36,27 +37,47 @@ export function useReconnect(options: ReconnectOptions) {
   // Reactive reconnecting state — true when a reconnect is scheduled or in-progress
   const reconnecting = ref(false)
 
+  // Every state change below logs its CAUSE, its counter and its delay. The bug
+  // this exists for ("back from background, never recovers, only a force-quit
+  // fixes it") is a state-machine wedge: from the outside it looks identical to
+  // a healthy retry loop, so the only way to tell "ladder is running" from
+  // "ladder is stuck" after the fact is to have recorded who reset / cancelled
+  // / disabled what, and with which numbers.
+  function describe(): string {
+    return `attempts=${reconnectAttempts} base=${baseDelayOverride ?? options.baseDelay ?? 2000}`
+      + ` max=${options.maxDelay ?? 15000} disabled=${disabled}`
+  }
+
   function scheduleReconnect() {
     reconnecting.value = true
     const cappedDelay = options.maxDelay ?? 15000
     const base = baseDelayOverride ?? options.baseDelay ?? 2000
     const delay = Math.min(base * Math.pow(2, reconnectAttempts), cappedDelay)
+    appLog.i('Reconnect', `schedule attempt#${reconnectAttempts} in ${delay}ms (${describe()})`)
     reconnectTimer = setTimeout(() => {
       reconnectAttempts++
+      appLog.i('Reconnect', `firing attempt#${reconnectAttempts}`)
       options.onReconnect()
     }, delay)
   }
 
   function reset(overrides?: ResetOptions) {
+    const hadTimer = reconnectTimer !== null
+    const wasDisabled = disabled
     reconnectAttempts = 0
     disabled = false
     reconnecting.value = false
     baseDelayOverride = overrides?.baseDelay ?? null
     if (reconnectTimer) clearTimeout(reconnectTimer)
     reconnectTimer = null
+    // `wasDisabled` is the interesting bit: `disabled` is sticky and only this
+    // function clears it, so "did a reset actually happen on the way back to
+    // the foreground" is the first question for any stuck-reconnect report.
+    appLog.i('Reconnect', `reset (wasDisabled=${wasDisabled} hadTimer=${hadTimer}) → ${describe()}`)
   }
 
   function disable() {
+    appLog.i('Reconnect', `disable (hadTimer=${reconnectTimer !== null}) → ${describe()}`)
     disabled = true
     reconnecting.value = false
     if (reconnectTimer) clearTimeout(reconnectTimer)
@@ -76,14 +97,26 @@ export function useReconnect(options: ReconnectOptions) {
    * loop.
    */
   function cancelPending() {
+    const hadTimer = reconnectTimer !== null
     if (reconnectTimer) clearTimeout(reconnectTimer)
     reconnectTimer = null
+    // Logged on the EVENTS that matter rather than every call: connect() calls
+    // this unconditionally, so an always-on line would drown the outcome.
+    if (hadTimer) appLog.i('Reconnect', `cancelPending dropped a pending retry (${describe()})`)
   }
 
   function shouldReconnect(): boolean {
-    if (disabled) return false
+    // Every caller acts on a bare boolean (schedule a retry, or silently do
+    // nothing). A `false` here is that silent branch, so it has to say why.
+    if (disabled) {
+      appLog.w('Reconnect', `shouldReconnect=false — disabled (${describe()})`)
+      return false
+    }
     const fatalError = options.getFatalError?.()
-    if (fatalError !== undefined && fatalError !== null) return false
+    if (fatalError !== undefined && fatalError !== null) {
+      appLog.w('Reconnect', `shouldReconnect=false — fatal error set (${describe()})`)
+      return false
+    }
     return true
   }
 

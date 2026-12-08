@@ -2926,6 +2926,11 @@ public class MainActivity extends AppCompatActivity {
     protected void onPause() {
         super.onPause();
         isForeground = false;
+        // Logged unconditionally: the frontend's whole reconnect state machine
+        // hinges on this transition being paired with an onResume that clears
+        // it, and "the pause half never ran" is invisible without a native line.
+        AppLog.i(TAG, "MainActivity: onPause — isForeground=false, webViewConnected="
+                + webViewConnected);
         // Notify the frontend BEFORE pausing the WebView so the JS engine is
         // fully active when the foreground signal is processed. This is the
         // reliable foreground signal the completion paths use to decide whether
@@ -2951,6 +2956,8 @@ public class MainActivity extends AppCompatActivity {
     protected void onResume() {
         super.onResume();
         isForeground = true;
+        AppLog.i(TAG, "MainActivity: onResume — isForeground=true, webViewConnected="
+                + webViewConnected);
         resumeWebView();
         notifyFrontendAppForeground(true);
         // Unconditional resume signal. notifyFrontendAppForeground(true) above
@@ -2998,8 +3005,13 @@ public class MainActivity extends AppCompatActivity {
      */
     void notifyFrontendAppForeground(boolean foreground) {
         if (webView == null || !webViewConnected) {
+            // The frontend's foreground STATE never updates in this case, which
+            // makes a later resume look like a no-op. Worth a line.
+            AppLog.w(TAG, "notifyFrontendAppForeground(" + foreground
+                    + ") skipped — webView=" + (webView != null) + " connected=" + webViewConnected);
             return;
         }
+        AppLog.i(TAG, "notifyFrontendAppForeground(" + foreground + ") dispatched");
         try {
             webView.evaluateJavascript(
                     "if (typeof window.__setAppForeground === 'function') window.__setAppForeground(" + foreground + ")",
@@ -3023,8 +3035,11 @@ public class MainActivity extends AppCompatActivity {
      */
     void notifyFrontendAppResume() {
         if (webView == null || !webViewConnected) {
+            AppLog.w(TAG, "notifyFrontendAppResume skipped — webView=" + (webView != null)
+                    + " connected=" + webViewConnected);
             return;
         }
+        AppLog.i(TAG, "notifyFrontendAppResume dispatched");
         try {
             webView.evaluateJavascript(
                     "if (typeof window.__clawbenchAppResume === 'function') window.__clawbenchAppResume()",
@@ -3632,6 +3647,7 @@ public class MainActivity extends AppCompatActivity {
                 // This prevents the browser's built-in error page from flashing.
             } else {
                 // Remote page finished loading successfully — show the WebView.
+                AppLog.i(TAG, "onPageFinished main page: " + url);
                 // Note: do NOT dismiss native splash here; the JS app will call
                 // ClawBenchNative.dismissSplash() once Vue finishes mounting,
                 // so the splash covers the full gap from cold start to app ready.
@@ -3714,6 +3730,11 @@ public class MainActivity extends AppCompatActivity {
             super.onReceivedError(view, request, error);
             // Only handle main frame errors — show login page when the remote page fails to load.
             if (request.isForMainFrame()) {
+                // The page (the whole Vue app) failed to load in the main frame.
+                // This is the OTHER way "still reconnecting" happens: the JS never
+                // got a chance to run at all.
+                AppLog.w(TAG, "onReceivedError main frame: " + error.getErrorCode()
+                        + " " + error.getDescription() + " url=" + request.getUrl());
                 // Set flag immediately to block onPageFinished() from showing the WebView.
                 // Android WebView calls onPageFinished() even for failed loads, and without
                 // this flag the browser's built-in error page would flash before we can
