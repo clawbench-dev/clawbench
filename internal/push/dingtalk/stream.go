@@ -355,6 +355,12 @@ func (m *Manager) deliverToSession(ctx context.Context, data *chatbot.BotCallbac
 	// IsSessionRunning branching is needed here.
 	if err := sessionMessenger.SendMessageToSession(sessionID, route.Message, nil); err != nil {
 		slog.Warn("dingtalk: send message to session failed", "error", err, "session_id", sessionID)
+		// A session deleted after it was picked fails here. Tell the user, and
+		// hand back a fresh list: the numbers they hold no longer line up.
+		if _, gone := sessionMessenger.GetSessionInfo(sessionID); gone != nil {
+			m.commandRunner(data, staffID).SendList(ctx, common.T("PushPickSessionGone"))
+			return
+		}
 		_ = replier.SimpleReplyText(ctx, data.SessionWebhook, []byte(common.T("PushSendMessageFailed")+err.Error()))
 		return
 	}

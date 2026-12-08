@@ -278,10 +278,10 @@ PushModelSwitchFailed: '切换模型失败：'
 PushModelSelected: 已把会话「{{.Session}}」的模型切换为「{{.Model}}」，下一条消息起生效。
 PushNoModelsAvailable: 会话「{{.Label}}」的 Agent 还没有上报可用模型。
 PushCommandUnsupportedHere: 这个推送渠道还不支持 {{.Command}} 命令。
-PushPickListExpired: 会话列表已过期，请重新发送 /ls 查看。
+PushPickNoList: 还没有会话列表，请先发送 /ls 查看。
 PushInvalidPick: 无法识别「{{.Value}}」，请发送 /ls 查看列表后回复序号。
 PushPickOutOfRange: 序号超出范围（共 {{.Count}} 个），发送 /ls 查看列表。
-PushPickSessionGone: 这个会话已被删除，请发送 /ls 重新选择。
+PushPickSessionGone: 这个会话已被删除，下面是刷新后的列表，请回复序号重新选择：
 PushSelectedSession: 已选择会话 **{{.Label}}**，之后直接发消息即可。
 PushSessionListIntro: 回复序号选择会话，**@序号 消息** 只把这条消息发给对应会话：
 PushSessionListIntroFeishu: 回复序号选择会话，**@序号** 消息 只把这条消息发给对应会话：

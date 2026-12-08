@@ -280,10 +280,10 @@ PushModelSwitchFailed: 'Failed to switch the model:'
 PushModelSelected: Model for {{.Session}} switched to {{.Model}}. It applies from your next message.
 PushNoModelsAvailable: The agent for {{.Label}} has not reported any models yet.
 PushCommandUnsupportedHere: This push channel does not support {{.Command}} yet.
-PushPickListExpired: The session list has expired. Send /ls to see it again.
+PushPickNoList: There is no session list yet. Send /ls to see it.
 PushInvalidPick: '{{.Value}} is not a row number. Send /ls and reply with a row.'
 PushPickOutOfRange: Row out of range ({{.Count}} total). Send /ls to see the list.
-PushPickSessionGone: That session has been deleted. Send /ls to pick another.
+PushPickSessionGone: 'That session has been deleted. Here is the refreshed list — reply with a row number to pick another:'
 PushSelectedSession: Selected session **{{.Label}}**. Just type to continue.
 PushSessionListIntro: 'Reply with a row number to select a session; **@N message** sends one message to that row:'
 PushSessionListIntroFeishu: 'Reply with a row number to select a session; **@N** message sends one message to that row:'

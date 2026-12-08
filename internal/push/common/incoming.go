@@ -77,8 +77,8 @@ func selectRow(ctx context.Context, host IncomingHost, messenger SessionMessenge
 	sessions, ok := RecallList(scope)
 	if !ok {
 		// The caller only reaches here with a list present; this is the list
-		// disappearing underneath it, so point at "/ls" rather than guessing.
-		_ = host.ReplyText(ctx, T("PushPickNoList"))
+		// disappearing underneath it, so show one rather than guessing.
+		refreshList(ctx, host, messenger, T("PushPickNoList"))
 		return
 	}
 	if n > len(sessions) {
@@ -86,11 +86,12 @@ func selectRow(ctx context.Context, host IncomingHost, messenger SessionMessenge
 		return
 	}
 	session := sessions[n-1]
-	// The cached list can name a session deleted since it was shown. Selecting
-	// it would leave the next message pointing at nothing.
+	// The stored list can name a session deleted since it was shown. Answering
+	// with a notice alone leaves the user holding numbers that no longer line up
+	// with anything, so hand back a freshly numbered list instead.
 	if messenger != nil {
 		if _, err := messenger.GetSessionInfo(session.ID); err != nil {
-			_ = host.ReplyText(ctx, T("PushPickSessionGone"))
+			refreshList(ctx, host, messenger, T("PushPickSessionGone"))
 			return
 		}
 	}
@@ -98,4 +99,16 @@ func selectRow(ctx context.Context, host IncomingHost, messenger SessionMessenge
 	_ = host.ReplyText(ctx, T("PushSelectedSession", map[string]any{
 		TemplateLabel: FormatSessionLabel(session.ID, session.Title),
 	}))
+}
+
+// refreshList re-reads the session list and sends it, so the numbers the user
+// holds are replaced by ones that match the sessions that still exist. Used
+// whenever a stored row turns out to be dead: the alternative is leaving the
+// user with a table whose every number past the deleted one has shifted.
+func refreshList(ctx context.Context, host IncomingHost, messenger SessionMessenger, note string) {
+	if messenger == nil {
+		_ = host.ReplyText(ctx, note)
+		return
+	}
+	NewRunner(host, messenger).SendList(ctx, note)
 }

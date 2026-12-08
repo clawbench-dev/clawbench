@@ -9,6 +9,8 @@ import (
 type recordingHost struct {
 	sent       []recordedReply
 	texts      []string
+	delivered  []Route
+	noTarget   int
 	scope      string
 	target     string
 	remembered []string
@@ -37,6 +39,21 @@ func (h *recordingHost) Remember(sessionID string) { h.remembered = append(h.rem
 func (h *recordingHost) FormatReply(text string) string { return text }
 
 func (h *recordingHost) FormatText(text string, _ ...string) string { return text }
+
+func (h *recordingHost) Style() CommandStyle { return CommandStyle{} }
+
+func (h *recordingHost) Channel() string { return "test" }
+
+func (h *recordingHost) ReplyText(_ context.Context, body string) error {
+	h.texts = append(h.texts, body)
+	return nil
+}
+
+func (h *recordingHost) Deliver(_ context.Context, route Route) {
+	h.delivered = append(h.delivered, route)
+}
+
+func (h *recordingHost) NoTarget(context.Context) { h.noTarget++ }
 
 func newRunnerForTest(host CommandHost, messenger SessionMessenger) *Runner {
 	return &Runner{Host: host, Messenger: messenger, Channel: "test"}
@@ -251,5 +268,73 @@ func TestRunnerModelNoTarget(t *testing.T) {
 
 	if len(h.texts) != 1 || !strings.Contains(h.texts[0], T("PushNoSessionSelected")) {
 		t.Fatalf("no-target reply = %v, want the session hint", h.texts)
+	}
+}
+
+// Picking a row whose session was deleted must hand back a freshly numbered
+// list, not just a notice: the numbers the user holds have shifted, and a
+// notice alone leaves them picking against a table that no longer matches.
+func TestPickDeadSession_RefreshesList(t *testing.T) {
+	resetPickCacheForTest()
+
+	// The list the user saw names "gone"; the messenger no longer knows it.
+	stale := []SessionInfo{
+		{ID: "gone", Title: "Deleted session", ProjectPath: "/p/a"},
+		{ID: "live", Title: "Live session", ProjectPath: "/p/a"},
+	}
+	rememberList("chat", stale)
+
+	m := &mockMessenger{
+		sessions: []SessionInfo{
+			{ID: "live", Title: "Live session", ProjectPath: "/p/a"},
+		},
+		running: map[string]bool{},
+	}
+	h := &recordingHost{scope: "chat"}
+
+	HandleIncomingText(context.Background(), h, m, "1", "1")
+
+	if len(h.remembered) != 0 {
+		t.Fatalf("a dead row must not become the target, remembered %v", h.remembered)
+	}
+	if len(h.sent) != 1 {
+		t.Fatalf("replies = %d, want the refreshed list", len(h.sent))
+	}
+	body := h.sent[0].body
+	if !strings.Contains(body, T("PushPickSessionGone")) {
+		t.Errorf("refreshed list must say why it appeared:\n%s", body)
+	}
+	if !strings.Contains(body, "1. a：Live session") {
+		t.Errorf("refreshed list must be renumbered from 1:\n%s", body)
+	}
+
+	// The refreshed list replaces the stale one, so the next number is accurate.
+	if rows, ok := RecallList("chat"); !ok || len(rows) != 1 || rows[0].ID != "live" {
+		t.Fatalf("number table = %+v (ok=%v), want only the live session", rows, ok)
+	}
+}
+
+// A live row still just becomes the target: refreshing on every pick would
+// renumber under the user's feet.
+func TestPickLiveSession_DoesNotRefresh(t *testing.T) {
+	resetPickCacheForTest()
+	m := &mockMessenger{
+		sessions: []SessionInfo{
+			{ID: "s1", Title: "First", ProjectPath: "/p/a"},
+			{ID: "s2", Title: "Second", ProjectPath: "/p/a"},
+		},
+		running: map[string]bool{},
+	}
+	h := &recordingHost{scope: "chat"}
+	newRunnerForTest(h, m).List(context.Background())
+	h.sent = nil
+
+	HandleIncomingText(context.Background(), h, m, "2", "2")
+
+	if len(h.remembered) != 1 || h.remembered[0] != "s2" {
+		t.Fatalf("remembered = %v, want the picked row", h.remembered)
+	}
+	if len(h.sent) != 0 {
+		t.Fatalf("a live pick must not resend the list, got %+v", h.sent)
 	}
 }

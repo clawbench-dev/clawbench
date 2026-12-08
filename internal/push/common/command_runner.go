@@ -79,8 +79,19 @@ func NewRunner(host IncomingHost, messenger SessionMessenger) *Runner {
 	return &Runner{Host: host, Messenger: messenger, Style: host.Style(), Channel: host.Channel()}
 }
 
-// List replies with the recent sessions, grouped by project.
+// List replies with the recent sessions, sorted by project.
 func (r *Runner) List(ctx context.Context) {
+	r.SendList(ctx, "")
+}
+
+// SendList renders and sends the session list, replacing the stored number
+// table. note, when set, is prepended to the reply body so a refresh triggered
+// by a dead session explains why it appeared.
+//
+// Exported because every channel needs it outside a command: a stored session
+// that no longer exists must hand back a freshly numbered list, and the number
+// table lives here.
+func (r *Runner) SendList(ctx context.Context, note string) {
 	if r.Messenger == nil {
 		r.listError(ctx, T(r.Style.NoAvailableKey))
 		return
@@ -105,6 +116,9 @@ func (r *Runner) List(ctx context.Context) {
 
 	title := T("PushSessionListTitle")
 	body := r.renderList(ordered)
+	if note != "" {
+		body = note + "\n\n" + body
+	}
 	if r.Style.ListTitleInBody {
 		body = r.Style.HeadingPrefix + title + "\n" + body
 	}
