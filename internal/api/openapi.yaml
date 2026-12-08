@@ -1385,6 +1385,82 @@ paths:
         "401":
           $ref: "#/components/responses/Error"
 
+  # ── Feishu agent-app registration (one-click scan-to-create) ──────────────
+  /api/push/feishu/login:
+    post:
+      tags: [Config]
+      summary: 创建或复用飞书扫码建应用会话
+      operationId: feishuLoginStart
+      description: |
+        发起一次飞书「扫码创建应用」会话，返回供前端渲染二维码的 `qr_url` 与
+        用于轮询的 `login_id`。进行中重复调用返回**同一个**会话（幂等），避免
+        刷新页面把后台轮询丢成孤儿。
+
+        流程与飞书官方的「一键创建智能体应用」一致：服务端向飞书账号中心发起
+        设备码注册 → 前端展示二维码 → 手机飞书扫码并确认（可改应用名/头像）→
+        飞书在扫码人的企业下创建应用，并**预置**消息收发所需的权限、事件订阅与
+        卡片回调 → `GET` 轮询到 `state=success` 后，服务端把 `App ID` / `App
+        Secret` 写入 `config.yaml` 的 `feishu.app_id` / `app_secret`。
+
+        与钉钉的一处刻意差异：**不自动改写 `push_mode`**。扫码只负责把凭据备好，
+        是否启用飞书推送由设置页的开关决定，避免把正在用原生推送的用户切走。
+
+        二维码 10 分钟内有效且只能用一次。扫码不可用时仍可手工填写
+        `feishu.app_id` / `app_secret` 降级。
+      responses:
+        "202":
+          description: 扫码会话快照（新建或复用）
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FeishuLoginView"
+        "401":
+          $ref: "#/components/responses/Error"
+    get:
+      tags: [Config]
+      summary: 轮询飞书扫码建应用状态
+      operationId: feishuLoginPoll
+      parameters:
+        - name: id
+          in: query
+          required: true
+          description: POST 返回的 login_id
+          schema: { type: string }
+      responses:
+        "200":
+          description: |
+            当前快照。`state` 取 `waiting` / `success` / `failed` / `expired` /
+            `cancelled`；`waiting` 同时涵盖「未扫码」与「已扫码待手机端确认」，
+            真正落盘凭据只发生在 `success`。
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FeishuLoginView"
+        "400":
+          $ref: "#/components/responses/Error"
+        "404":
+          description: 未知或已被回收的会话（客户端应重新发起）
+        "401":
+          $ref: "#/components/responses/Error"
+    delete:
+      tags: [Config]
+      summary: 取消飞书扫码建应用会话
+      operationId: feishuLoginCancel
+      description: |
+        取消会话并停止后台轮询（幂等，未知 id 同样返回 204）。已经成功落盘的
+        凭据不会被清除。
+      parameters:
+        - name: id
+          in: query
+          required: true
+          description: POST 返回的 login_id
+          schema: { type: string }
+      responses:
+        "204":
+          description: 已取消（幂等）
+        "401":
+          $ref: "#/components/responses/Error"
+
   /api/system/resources:
     get:
       tags: [System]
@@ -2768,6 +2844,98 @@ paths:
       responses:
         "200":
           description: 思考内容
+
+  /api/ai/translate:
+    post:
+      tags: [Chat]
+      summary: 翻译一段文字
+      description: |
+        用「摘要模型」把传入的文字翻译成 `targetLang`，用于议题/合并请求正文与
+        评论。Markdown 结构原样保留，代码、路径、链接和编号不翻。结果按文字内容
+        哈希缓存，同一段文字同一种语言只翻译一次；`refresh=true` 强制重翻。
+      operationId: translateText
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [text, targetLang]
+              properties:
+                text:
+                  type: string
+                  description: 待翻译的文字（Markdown 原文）。
+                targetLang:
+                  type: string
+                  enum: [zh, en, ja, ko, de, fr, es, ru]
+                refresh:
+                  type: boolean
+                  description: 跳过缓存重新翻译。
+      responses:
+        "200":
+          description: 译文（targetLang / text / model / createdAt）
+        "400":
+          description: 语言不支持、没有配置摘要模型、内容为空或过长
+        "502":
+          description: 摘要模型调用失败
+
+  /api/ai/translate/fragments:
+    post:
+      tags: [Chat]
+      summary: 批量翻译文字片段
+      description: |
+        把一组独立字符串（如 CSV 单元格）翻译成 `targetLang`，返回等长、同序的数组。
+        每段单独按内容缓存，改一个单元格只重翻那一个。
+      operationId: translateFragments
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [fragments, targetLang]
+              properties:
+                fragments:
+                  type: array
+                  items: {type: string}
+                  description: 待翻译的片段；空串和纯数字会原样返回。
+                targetLang:
+                  type: string
+                  enum: [zh, en, ja, ko, de, fr, es, ru]
+                refresh: {type: boolean}
+      responses:
+        "200":
+          description: 等长译文数组（translations）
+        "400":
+          description: 语言不支持、没有配置摘要模型、内容为空或片段过多
+
+  /api/ai/translate/html-preview:
+    get:
+      tags: [Chat]
+      summary: 翻译 HTML 预览
+      description: |
+        读取一个 HTML 文件，翻译其中文字后原样返回（样式、脚本、图片引用不动），
+        并注入 `<base>` 让相对路径仍指向原文件目录。结果按文件内容缓存。
+      operationId: translateHtmlPreview
+      parameters:
+        - name: path
+          in: query
+          required: true
+          schema: {type: string}
+          description: 项目相对路径，或允许范围内的绝对路径。
+        - name: lang
+          in: query
+          required: true
+          schema: {type: string, enum: [zh, en, ja, ko, de, fr, es, ru]}
+        - name: refresh
+          in: query
+          schema: {type: string, enum: ["1"]}
+          description: 跳过缓存重新翻译。
+      responses:
+        "200":
+          description: 翻译后的 HTML 文档
+        "400":
+          description: 路径无效、文件过大、语言不支持或没有配置摘要模型
 
   /api/ai/permission/respond:
     post:
@@ -7244,9 +7412,13 @@ paths:
         优先级顺序：`own` > `user` > `project` > `git` > `other`。同名条目里只有一个会生效，
         其余行带 `shadowed_by` 指向生效那一条的路径。
 
+        **自动注入按智能体单独控制**：每个智能体在 `GET /api/agents/{id}/skills` 里配置
+        自己的白名单（`skill_allow`），没有全局总开关。智能体自己目录里的技能不会被注入，
+        显式 `#技能名` 引用始终有效。
+
         项目级来源（`project`）按请求项目的 Cookie 限定：只列出**当前项目**的
-        `<projectPath>/.agents/skills`，其他项目的技能不会出现。项目技能默认**不**自动注入
-        （`project_auto_inject` 为 false），清单仍照常列出。
+        `<projectPath>/.agents/skills`，其他项目的技能不会出现。项目技能也按各智能体的
+        白名单注入，清单照常列出。
 
         `skipped` 列出「有 SKILL.md 但加载失败」的目录，用来回答「装了为什么看不到」。
 
@@ -7259,21 +7431,6 @@ paths:
               schema:
                 type: object
                 properties:
-                  enabled:
-                    type: boolean
-                  project_auto_inject:
-                    type: boolean
-                    description: |
-                      是否把当前项目的 `.agents/skills` 自动注入系统提示。默认 false：项目技能
-                      来自工作目录（可能是刚 clone 的陌生仓库），描述会原文进入每轮提示。清单与
-                      `#技能名` 引用不受该开关影响。
-                  disabled:
-                    type: array
-                    items:
-                      type: string
-                    description: |
-                      不参与自动注入的技能名（已规范化：小写、去掉开头的 `/`）。与 `enabled`
-                      一样只管自动注入，显式 `#技能名` 引用仍然有效。
                   dirs:
                     type: array
                     items:
@@ -8218,13 +8375,23 @@ paths:
           description: 名称已被占用（`AgentNameTaken`），或等于群聊用户称谓（`AgentNameReserved`）
     patch:
       tags: [Agents]
-      summary: 更新 agent
+      # The full field contract below is for whoever reads the API docs. A prompt
+      # that runs /cb-agent or /cb-mcp needs the write shape and the few rules
+      # that change behaviour, not the avatar/ACP-ownership/name-uniqueness prose
+      # — rendering all of it pushed both commands over their size budgets.
+      x-prompt-note: |
+        body 含 `id`。可更新字段：`name`/`specialty`/`custom_system_prompt`/`preferred_model`/
+        `preferred_thinking_effort`/`preferred_mode`/`preferred_config_options`/`acp_command`/
+        `avatar`/`avatar_style`/`avatar_seed`/`sort_order`/`auto_approve`/`disabled`/
+        `project_scope`/`provider_id`/`mcp_servers`（`{"mode":"all"|"none"|"selected","names":[...]}`）/
+        `tool_policy`/`skip_project_context`/`skill_allow`（技能白名单，空数组＝不注入）。
+        名称全局唯一，冲突 409；默认智能体不能禁用或限定项目。`tool_policy` 只对内置智能体有效。
       description: |
         部分更新单个 agent（body 含 `id`）。可更新字段：
         `preferred_model`/`preferred_thinking_effort`/`preferred_mode`/`preferred_config_options`/
         `acp_command`/`name`/`specialty`/`custom_system_prompt`/
         `avatar`/`avatar_style`/`avatar_seed`/`sort_order`/`auto_approve`/`disabled`/`project_scope`/
-        `mcp_servers`/`provider_id`/`tool_policy`/`skip_project_context`。
+        `mcp_servers`/`provider_id`/`tool_policy`/`skip_project_context`/`skill_allow`。
         `avatar` 为原始 SVG 字符串或上传图片的 `data:image/...` URI；空串恢复内置图标，
         非空时校验大小、格式与安全性。`avatar_style`/`avatar_seed` 记录生成头像所用的
         DiceBear 风格与种子（上传图片与旧头像为空）；更换 `avatar` 时未同时提供的来源字段
@@ -8259,6 +8426,10 @@ paths:
         （默认）。**只对内置智能体（`backend=builtin`）有意义**：外部 CLI 自己会读
         这些文件。其余后端上也接受该字段（同 `tool_policy`），以便先配置再切换后端。
         改动下一轮生效，无需重启。
+
+        `skill_allow` 是技能白名单（字符串数组，写入时规范化）。只有名单里的技能会被
+        自动注入系统提示，空数组＝不注入。智能体自己目录里的技能不注入、也不用写进名单；
+        `#技能名` 引用不受影响。项目级技能同样按这份白名单注入。
 
         `name` 全局唯一（决策 #50）：改名撞上其它 agent 返回 `409` +
         `AgentNameTaken`；改成群聊用户称谓返回 `409` + `AgentNameReserved`。
@@ -8636,6 +8807,49 @@ paths:
       responses:
         "200":
           description: 深度自检结果
+
+  /api/agents/{id}/skills:
+    get:
+      tags: [Agents]
+      summary: 列出该智能体可用的 Skill
+      description: |
+        智能体配置页「技能」卡片的数据源，返回 `{builtin, others}`。
+
+        `builtin` 是该智能体自己目录里的技能（如 `.claude/skills`），**只读、不注入**：
+        智能体本来就有，ClawBench 再写一遍只会重复占用上下文。
+
+        `others` 是其他来源（用户目录、Git 仓库、共享 `.agents/skills`、其他智能体目录，
+        以及**当前项目**的工作树 / 项目仓库 / 项目目录——项目按请求 Cookie 限定）。
+        `selected` 表示该名字已在智能体的 `skill_allow` 白名单里；`locked` 表示它位于该
+        智能体自己会加载的目录（共享目录），勾选不会生效。
+
+        同名技能只返回优先级最高的那一个。
+      operationId: agentSkillsList
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          description: 该智能体的技能目录
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  builtin:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/AgentSkillRow"
+                  others:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/AgentSkillRow"
+                  project_path:
+                    type: string
+                    description: |
+                      本次包含的项目路径（来自项目 Cookie）。为空表示当前没有选中项目，
+                      项目技能不会出现在 `others` 里；界面据此提示用户先选项目。
+        "404":
+          description: 智能体不存在（`AgentNotFound`）
 
   /api/agents/reorder:
     put:
@@ -12017,6 +12231,55 @@ paths:
         "200":
           description: 收件人、主题、引用正文与线程头
 
+  /api/mail/messages/{id}/translate:
+    get:
+      tags: [Mail]
+      summary: 读取已缓存的译文
+      description: |
+        返回这封邮件最近一次生成的译文，供阅读器重新打开时直接恢复；没有译文时
+        `translation` 为 `null`（不是错误）。
+      operationId: mailMessageTranslateGet
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: {type: integer}
+      responses:
+        "200":
+          description: 最近的译文，或 null
+    post:
+      tags: [Mail]
+      summary: 翻译邮件正文
+      description: |
+        用「摘要模型」把正文翻译成 `targetLang`。结果按（邮件, 目标语言）缓存，
+        同一语言再次请求直接返回缓存；`refresh=true` 强制重新翻译。
+        HTML 邮件按原有排版翻译：只替换文字，图片、链接、表格留在原位，结果在
+        `bodyHtml`；片段对不齐时整封退回纯文本，此时 `bodyHtml` 为空、`body`
+        是纯文本译文（按原文段落保留换行）。
+      operationId: mailMessageTranslate
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: {type: integer}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [targetLang]
+              properties:
+                targetLang: {type: string, enum: [zh, en, ja, ko, de, fr, es, ru]}
+                refresh: {type: boolean, description: 跳过缓存重新翻译}
+      responses:
+        "200":
+          description: 译文（messageId / targetLang / body / bodyHtml / model / createdAt）
+        "400":
+          description: 语言不支持、没有配置摘要模型、正文为空或邮件过长
+        "502":
+          description: 摘要模型调用失败（网络、鉴权或模型返回空内容）
+
   /api/mail/messages/{id}/attachments/{attachmentId}:
     get:
       tags: [Mail]
@@ -12901,6 +13164,32 @@ components:
           description: Unix 毫秒时间戳
       required: [login_id, state]
 
+    FeishuLoginView:
+      type: object
+      description: |
+        飞书扫码建应用会话快照。`qr_url` 由前端渲染成二维码供手机飞书扫描；
+        `login_id` 用于 `GET` / `DELETE` 的 `id` 查询参数。
+
+        响应中**绝不包含 `App Secret`**：它只在成功时写入 `config.yaml` 的
+        `feishu.app_secret` 且不回读（`GET /api/config` 只回报掩码值）。
+
+        `state` 是收敛给前端的五种状态：`waiting` / `success` / `failed` /
+        `expired` / `cancelled`（`waiting` 同时涵盖「未扫码」与「已扫码待手机端
+        确认」）。`error` 是诊断码（如 `CHANNEL_SETUP_DENIED`），`message` 是
+        给用户看的具体说明。
+      properties:
+        login_id: { type: string }
+        state:
+          type: string
+          enum: [waiting, success, failed, expired, cancelled]
+        qr_url: { type: string }
+        message: { type: string }
+        error: { type: string }
+        expires_at:
+          type: integer
+          format: int64
+          description: Unix 毫秒时间戳
+
     DingTalkLoginView:
       type: object
       description: |
@@ -13121,3 +13410,40 @@ components:
         source:
           type: string
           description: "`android`、`js` 或 `electron`；缺省视为 `android`。"
+
+    AgentSkillRow:
+      type: object
+      description: |
+        智能体配置页「技能」卡片的一行。`builtin` 组里没有勾选框（只读、不注入）；
+        `others` 组里 `selected` 表示已在白名单，`locked` 表示该智能体自己会加载它、
+        勾选无效。
+      properties:
+        name:
+          type: string
+        description:
+          type: string
+        path:
+          type: string
+          description: SKILL.md 的绝对路径
+        source_kind:
+          type: string
+          enum: [own, user, project, git, other]
+        source_label:
+          type: string
+        backends:
+          type: array
+          items:
+            type: string
+          description: 技能所在原生目录对应的 AI 后端 id（用于显示图标）；非原生来源为空
+        shared:
+          type: boolean
+          description: 来自跨工具共享目录 `.agents/skills`
+        name_mismatch:
+          type: boolean
+          description: frontmatter 的 name 与目录名不一致（不会作为斜杠命令提供）
+        selected:
+          type: boolean
+          description: 该名字已在智能体的 `skill_allow` 白名单里
+        locked:
+          type: boolean
+          description: 该技能位于智能体自己会加载的目录，勾选不会生效

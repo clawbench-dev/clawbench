@@ -565,7 +565,7 @@ func TestHandleIncomingWithMedia_ListSessionsWithAttachmentIsRefused(t *testing.
 	require.Len(t, *bodies, 1)
 	got := textOf((*bodies)[0])
 	assert.Equal(t, common.CommandWithAttachmentText(common.SessionListCommand), got)
-	assert.NotContains(t, got, common.T("PushSessionListIntroWechat"),
+	assert.NotContains(t, got, common.T("PushSessionListIntro"),
 		"the list must not be answered when the attachment is refused")
 }
 

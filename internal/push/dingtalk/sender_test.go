@@ -39,8 +39,7 @@ func TestSendMarkdownMessage_Success(t *testing.T) {
 	}()
 
 	mgr := NewManager(&model.DingTalkConfig{AppKey: "test-app-key"})
-	mgr.cachedToken = "test-access-token"
-	mgr.cachedExp = time.Now().Add(2 * time.Hour)
+	mgr.tokens.Seed("test-access-token", 2*time.Hour)
 	defer resetTokenCache(mgr)
 
 	err := mgr.SendMarkdownMessage(context.Background(), "staff123", "Test Title", "## Hello")
@@ -76,8 +75,7 @@ func TestSendMarkdownMessage_TokenExpired401(t *testing.T) {
 	}()
 
 	mgr := NewManager(&model.DingTalkConfig{AppKey: "test-key"})
-	mgr.cachedToken = "expired-token"
-	mgr.cachedExp = time.Now().Add(2 * time.Hour)
+	mgr.tokens.Seed("expired-token", 2*time.Hour)
 	defer resetTokenCache(mgr)
 
 	err := mgr.SendMarkdownMessage(context.Background(), "staff123", "Title", "Text")
@@ -86,7 +84,7 @@ func TestSendMarkdownMessage_TokenExpired401(t *testing.T) {
 	}
 
 	// After 401 + retry (which also 401s), token should be invalidated
-	if mgr.cachedToken != "" {
+	if mgr.tokens.Peek() != "" {
 		t.Error("expected token to be invalidated after 401")
 	}
 }
@@ -108,8 +106,7 @@ func TestSendMarkdownMessage_InvalidAuthentication(t *testing.T) {
 	}()
 
 	mgr := NewManager(&model.DingTalkConfig{AppKey: "test-key"})
-	mgr.cachedToken = "bad-token"
-	mgr.cachedExp = time.Now().Add(2 * time.Hour)
+	mgr.tokens.Seed("bad-token", 2*time.Hour)
 	defer resetTokenCache(mgr)
 
 	err := mgr.SendMarkdownMessage(context.Background(), "staff123", "Title", "Text")
@@ -117,7 +114,7 @@ func TestSendMarkdownMessage_InvalidAuthentication(t *testing.T) {
 		t.Fatal("expected error for InvalidAuthentication, got nil")
 	}
 
-	if mgr.cachedToken != "" {
+	if mgr.tokens.Peek() != "" {
 		t.Error("expected token to be invalidated after InvalidAuthentication")
 	}
 }
@@ -139,8 +136,7 @@ func TestSendMarkdownMessage_APIError(t *testing.T) {
 	}()
 
 	mgr := NewManager(&model.DingTalkConfig{AppKey: "test-key"})
-	mgr.cachedToken = "valid-token"
-	mgr.cachedExp = time.Now().Add(2 * time.Hour)
+	mgr.tokens.Seed("valid-token", 2*time.Hour)
 	defer resetTokenCache(mgr)
 
 	err := mgr.SendMarkdownMessage(context.Background(), "staff123", "Title", "Text")
@@ -166,8 +162,7 @@ func TestSendMarkdownMessage_InvalidJSONResponse(t *testing.T) {
 	}()
 
 	mgr := NewManager(&model.DingTalkConfig{AppKey: "test-key"})
-	mgr.cachedToken = "valid-token"
-	mgr.cachedExp = time.Now().Add(2 * time.Hour)
+	mgr.tokens.Seed("valid-token", 2*time.Hour)
 	defer resetTokenCache(mgr)
 
 	err := mgr.SendMarkdownMessage(context.Background(), "staff123", "Title", "Text")

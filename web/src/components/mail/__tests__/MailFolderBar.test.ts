@@ -216,17 +216,22 @@ describe('MailFolderBar — search', () => {
   })
 })
 
-describe('MailFolderBar — action labels', () => {
-  it('shows its action labels when the row can hold them', async () => {
-    // jsdom has no layout: the row measures 0 wide and assumes room. The
-    // overflow maths lives in ActionBar.test.ts.
+describe('MailFolderBar — action buttons', () => {
+  it('names every row button through its tooltip', async () => {
+    // The buttons are icons only: `title` is the one place the wording lives,
+    // and it is also what ActionBar copies into the "more" menu.
     const wrapper = mountBar()
     await nextTick()
     // The row is not the ActionBar any more: the account/folder pickers sit
     // beside it, and only the icon buttons live inside.
     const row = wrapper.find('.mail-bar__actions')
-    expect(row.classes()).toContain('ab--labels')
-    expect(row.findAll('.action-label').length).toBe(5)
+    expect(row.classes()).not.toContain('ab--labels')
+    expect(row.findAll('.action-label').length).toBe(0)
+    const buttons = row.findAll('button')
+    expect(buttons.length).toBe(5)
+    for (const b of buttons) {
+      expect(b.attributes('title') || '', 'every button needs a tooltip').toBeTruthy()
+    }
     expect(wrapper.find('.mail-bar__top .menu-select').exists()).toBe(true)
     wrapper.unmount()
   })

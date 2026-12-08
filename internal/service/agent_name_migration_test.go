@@ -64,11 +64,13 @@ func TestSchema_AgentNameBackfillsMemberRows(t *testing.T) {
 	// `title` and agent_name empty, plus a plain chat row.
 	_, err := db.Exec(
 		`INSERT INTO chat_sessions (id, project_id, backend, title, agent_name, agent_id, session_type, group_id)
-		 VALUES ('m-old', 1, 'claude', 'Old Member', '', 'claude', 'group_member', 'g1')`)
+		 VALUES ('m-old', 1, 'claude', 'Old Member', '', 'claude', 'group_member', 'g1')`,
+	)
 	require.NoError(t, err)
 	_, err = db.Exec(
 		`INSERT INTO chat_sessions (id, project_id, backend, title, agent_name, agent_id, session_type)
-		 VALUES ('c-plain', 1, 'claude', 'A Chat', '', 'claude', 'chat')`)
+		 VALUES ('c-plain', 1, 'claude', 'A Chat', '', 'claude', 'chat')`,
+	)
 	require.NoError(t, err)
 
 	// Re-run InitDB: the guarded backfill runs because agent_name is still ''.
@@ -79,13 +81,15 @@ func TestSchema_AgentNameBackfillsMemberRows(t *testing.T) {
 	db = store.UnsafeDBForTest()
 	var memberName, memberTitle string
 	require.NoError(t, db.QueryRow(
-		"SELECT agent_name, title FROM chat_sessions WHERE id = 'm-old'").Scan(&memberName, &memberTitle))
+		"SELECT agent_name, title FROM chat_sessions WHERE id = 'm-old'",
+	).Scan(&memberName, &memberTitle))
 	assert.Equal(t, "Old Member", memberName, "member display name must be moved into agent_name")
 	assert.Equal(t, "", memberTitle, "member title must be cleared")
 
 	var chatName, chatTitle string
 	require.NoError(t, db.QueryRow(
-		"SELECT agent_name, title FROM chat_sessions WHERE id = 'c-plain'").Scan(&chatName, &chatTitle))
+		"SELECT agent_name, title FROM chat_sessions WHERE id = 'c-plain'",
+	).Scan(&chatName, &chatTitle))
 	assert.Equal(t, "", chatName, "a non-member row must not get an agent_name")
 	assert.Equal(t, "A Chat", chatTitle, "a non-member row's title must be untouched")
 
@@ -93,7 +97,8 @@ func TestSchema_AgentNameBackfillsMemberRows(t *testing.T) {
 	require.NoError(t, InitDB())
 	db = store.UnsafeDBForTest()
 	require.NoError(t, db.QueryRow(
-		"SELECT agent_name, title FROM chat_sessions WHERE id = 'm-old'").Scan(&memberName, &memberTitle))
+		"SELECT agent_name, title FROM chat_sessions WHERE id = 'm-old'",
+	).Scan(&memberName, &memberTitle))
 	assert.Equal(t, "Old Member", memberName)
 	assert.Equal(t, "", memberTitle)
 }

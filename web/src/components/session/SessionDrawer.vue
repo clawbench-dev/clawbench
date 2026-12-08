@@ -33,7 +33,6 @@
           <template #actions-end>
             <button v-if="isWideScreen" class="header-action-btn" data-action="pin" @click.stop="$emit('pin')" :title="t('session.pinToSidebar')">
               <PanelRight :size="16" />
-              <span class="action-label">{{ t('actionLabels.pin') }}</span>
             </button>
           </template>
         </SessionListHeader>

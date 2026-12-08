@@ -72,7 +72,8 @@ func setupCompactableGroup(t *testing.T, project string) (groupID, memberID stri
 	// binds may not be the seeded "codebuddy" row, so give it one explicitly.
 	agentID := ""
 	require.NoError(t, store.ReadDB().QueryRow(
-		"SELECT agent_id FROM chat_sessions WHERE id = ?", memberID).Scan(&agentID))
+		"SELECT agent_id FROM chat_sessions WHERE id = ?", memberID,
+	).Scan(&agentID))
 	if a := model.GetAgent(agentID); a != nil && a.AcpCommand == "" {
 		clone := *a
 		clone.AcpCommand = "codebuddy --acp"

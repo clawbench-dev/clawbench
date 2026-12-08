@@ -173,6 +173,6 @@ const sections = computed<HelpSection[]>(() => {
   flex: 1;
   text-align: right;
   color: var(--text-muted, #6c757d);
-  word-break: break-word;
+  overflow-wrap: break-word;
 }
 </style>

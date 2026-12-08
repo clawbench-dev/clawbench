@@ -25,15 +25,12 @@
            first button is the one that survives when the header gets narrow. -->
       <button class="header-action-btn is-primary" data-action="create" @click.stop="$emit('create')" :title="t('session.newSession')">
         <Plus :size="16" />
-        <span class="action-label">{{ t('session.newSession') }}</span>
       </button>
       <button class="header-action-btn" data-action="search" @click.stop="$emit('open-search')" :title="t('sessionSearch.title')">
         <Search :size="16" />
-        <span class="action-label">{{ t('sessionSearch.title') }}</span>
       </button>
       <template v-if="pinned">
         <RefreshButton :size="16" class="header-action-btn" data-action="refresh" :loading="refreshing" :disabled="refreshing" :title="t('session.refresh')" @click.stop="triggerRefresh">
-          <span class="action-label">{{ t('common.refresh') }}</span>
         </RefreshButton>
       </template>
       <!-- Trailing slot: hosts put the sidebar pin/close toggle here so it is the

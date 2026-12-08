@@ -1021,7 +1021,7 @@ defineExpose({ expanded, showCollapsed, expand, displayQuoteText, onVisibleChang
   white-space: pre-wrap;
   overflow-y: auto;
   text-overflow: clip;
-  word-break: break-word;
+  overflow-wrap: break-word;
   max-height: calc(120 * var(--dp));
   /* The expanded state reserves the copy button via max-width instead (see the
      geometry rule above). Keeping the base 24px here as well would subtract the

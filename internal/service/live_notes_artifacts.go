@@ -222,7 +222,8 @@ func ClaimArtifactJob(token string, plan []ArtifactKind, nowMS int64) (bool, err
 
 	cutoff := nowMS - liveNotesGeneratingStaleMS
 	var running int
-	if scanErr := tx.QueryRowContext(context.Background(),
+	if scanErr := tx.QueryRowContext(
+		context.Background(),
 		`SELECT COUNT(*) FROM live_notes_artifacts
 		  WHERE token = ? AND job_status IN (?, ?) AND job_at >= ?`,
 		token, ArtifactJobQueued, ArtifactJobRunning, cutoff,
@@ -246,7 +247,8 @@ func ClaimArtifactJob(token string, plan []ArtifactKind, nowMS int64) (bool, err
 		if i == 0 {
 			status = ArtifactJobRunning
 		}
-		if _, execErr := tx.ExecContext(context.Background(),
+		if _, execErr := tx.ExecContext(
+			context.Background(),
 			`INSERT INTO live_notes_artifacts
 			   (token, kind, job_status, error_code, error, detail, job_at, started_at)
 			 VALUES (?, ?, ?, '', '', '', ?, ?)
@@ -604,7 +606,8 @@ func RecordLiveNoteAudioChannels(token string, channels []LiveNoteAudioChannel) 
 		if ch.Channel == "" || ch.File == "" || ch.BaseAt <= 0 {
 			continue
 		}
-		if _, execErr := tx.ExecContext(context.Background(),
+		if _, execErr := tx.ExecContext(
+			context.Background(),
 			`INSERT INTO live_notes_audio (token, channel, file, base_at, duration_ms)
 			 VALUES (?, ?, ?, ?, ?)
 			 ON CONFLICT(token, channel) DO UPDATE SET
@@ -681,7 +684,8 @@ func ReplaceLiveNoteSegments(token string, projectID int64, segments []LiveNoteS
 		return fmt.Errorf("live notes: clear segments: %w", err)
 	}
 	for _, seg := range segments {
-		if _, err := tx.ExecContext(context.Background(),
+		if _, err := tx.ExecContext(
+			context.Background(),
 			`INSERT INTO live_notes_segments (token, project_id, channel, speaker, started_at, duration_ms, text)
 			 VALUES (?, ?, ?, ?, ?, ?, ?)`,
 			token, projectID, seg.Channel, seg.Speaker, seg.StartedAt, seg.DurationMS, seg.Text,
@@ -689,7 +693,8 @@ func ReplaceLiveNoteSegments(token string, projectID int64, segments []LiveNoteS
 			return fmt.Errorf("live notes: insert recognized segment: %w", err)
 		}
 	}
-	if _, err := tx.ExecContext(context.Background(),
+	if _, err := tx.ExecContext(
+		context.Background(),
 		`INSERT INTO live_notes_artifacts (token, kind, job_status, pending_asr_at, job_at)
 		 VALUES (?, ?, ?, ?, ?)
 		 ON CONFLICT(token, kind) DO UPDATE SET

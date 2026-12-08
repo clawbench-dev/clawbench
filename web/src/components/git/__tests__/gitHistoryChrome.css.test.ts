@@ -250,17 +250,19 @@ describe('the toolbar has exactly one branch glyph', () => {
 })
 
 describe('every toolbar button can become a menu item', () => {
-  it('gives each button an .action-label', () => {
-    // ActionBar builds the overflow menu from the buttons' `.action-label` (or
-    // their title). A button without one folds into the menu as an empty row,
-    // which is invisible until the bar actually gets narrow.
+  it('gives each button a title', () => {
+    // ActionBar builds the overflow menu entry from the button's `title` (or
+    // `aria-label`). A button without either folds into the menu as an empty
+    // row, which is invisible until the bar actually gets narrow. It also has
+    // no visible label of its own to fall back on — the bars are icon-only.
     const src = readWebFile('src/components/git/GitCommitList.vue')
     const bar = src.match(/<ActionBar[\s\S]*?<\/ActionBar>/)
     expect(bar, 'the toolbar must use ActionBar').not.toBeNull()
     const buttons = bar![0].match(/<(?:button|RefreshButton)\b[\s\S]*?<\/(?:button|RefreshButton)>/g) || []
     expect(buttons.length, 'the bar is expected to hold search/refresh/merge/manage').toBeGreaterThanOrEqual(4)
     for (const b of buttons) {
-      expect(b, 'a toolbar button is missing its .action-label').toContain('class="action-label"')
+      expect(b, 'a toolbar button has no name for the menu to show').toMatch(/:title=|\stitle=/)
+      expect(b, 'a toolbar button still carries a visible label').not.toContain('class="action-label"')
     }
   })
 })

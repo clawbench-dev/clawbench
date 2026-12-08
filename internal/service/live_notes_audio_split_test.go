@@ -17,7 +17,8 @@ func writeSplitFixture(t *testing.T, clusters ...testCluster) string {
 }
 
 func TestSplitLiveNoteAudio_CutsWindowsAndResetsTimecodes(t *testing.T) {
-	path := writeSplitFixture(t,
+	path := writeSplitFixture(
+		t,
 		testCluster{timecode: 0, blocks: [][]byte{{0x81, 0x00}}},
 		testCluster{timecode: 5_000, blocks: [][]byte{{0x81, 0x00}}},
 		testCluster{timecode: 10_000, blocks: [][]byte{{0x81, 0x00}}},
@@ -40,7 +41,8 @@ func TestSplitLiveNoteAudio_CutsWindowsAndResetsTimecodes(t *testing.T) {
 }
 
 func TestSplitLiveNoteAudio_ChunksAreSelfContainedWebM(t *testing.T) {
-	path := writeSplitFixture(t,
+	path := writeSplitFixture(
+		t,
 		testCluster{timecode: 0, blocks: [][]byte{{0x81, 0x00}}},
 		testCluster{timecode: 5_000, blocks: [][]byte{{0x81, 0x00}}},
 		testCluster{timecode: 25_000, blocks: [][]byte{{0x81, 0x00}}},

@@ -5,6 +5,8 @@ import (
 	"log/slog"
 	"strconv"
 
+	"clawbench/internal/dbschema"
+
 	"clawbench/internal/store"
 )
 
@@ -84,7 +86,7 @@ const tableScheduledTasks = "scheduled_tasks"
 var notificationSubjects = []notificationSubject{
 	{
 		kind:   NotificationKindSession,
-		table:  tableChatSessions,
+		table:  dbschema.TableChatSessions,
 		key:    "id",
 		repair: repairGroupMemberTargets,
 	},

@@ -53,19 +53,9 @@ func setupRegistry(t *testing.T) (ownDir, otherDir string, reg *Registry) {
 	// ~/.agents/skills, so without this the tests would pick up whatever the
 	// developer happens to have installed there.
 	setTestHome(t, t.TempDir())
-	// Enabled must be set explicitly: a zero-value SkillsConfig has
-	// Enabled=false (the field's default is applied by ApplyDefaults, which
-	// tests do not run).
+	// Injection is configured per agent now; a zero-value SkillsConfig is fine.
 	model.ConfigInstance = model.Config{
-		Skills: model.SkillsConfig{
-			Enabled: true,
-			// Project injection is off by default (a working tree may be an
-			// unread repository). The project-scoped tests below opt in
-			// explicitly; the default itself is pinned by
-			// TestInjectedForProject_DefaultOff.
-			ProjectAutoInject: true,
-			Dirs:              []string{filepath.Join(root, "user")},
-		},
+		Skills: model.SkillsConfig{Dirs: []string{filepath.Join(root, "user")}},
 	}
 
 	ownDir = filepath.Join(root, "own")
@@ -89,6 +79,16 @@ func setupRegistry(t *testing.T) (ownDir, otherDir string, reg *Registry) {
 	return ownDir, otherDir, reg
 }
 
+// allowSkills sets the "me" agent's skill whitelist and drops the cached
+// injection table, mirroring what the PATCH handler does.
+func allowSkills(t *testing.T, names ...string) {
+	t.Helper()
+	model.UpdateAgent("me", func(a *model.Agent) {
+		a.SkillAllow = append([]string(nil), names...)
+	})
+	Global().Invalidate()
+}
+
 // setSpecs installs the two fake backend specs used by these tests.
 func setSpecs(ownDir, otherDir string, ownAutoLoads bool) {
 	// Force the lazy once to fire first: assigning BackendRegistry before the
@@ -100,18 +100,16 @@ func setSpecs(ownDir, otherDir string, ownAutoLoads bool) {
 	}
 }
 
-func TestInjectedFor_OwnNativeWins(t *testing.T) {
+func TestInjectedFor_OwnNativeWinsButIsNeverInjected(t *testing.T) {
 	ownDir, otherDir, reg := setupRegistry(t)
 
 	writeSkill(t, ownDir, "shared", "---\nname: shared\ndescription: own version\n---\n")
 	writeSkill(t, otherDir, "shared", "---\nname: shared\ndescription: other version\n---\n")
 
 	reg.ScanAll()
-	got := reg.InjectedFor("me")
-
-	require.Len(t, got, 1, "same-named skills must collapse to one entry")
-	assert.Equal(t, "own version", got[0].Description)
-	assert.Equal(t, SourceOwnNative, got[0].Source.Kind)
+	// The own copy wins the dedup (so the other agent's copy must not sneak
+	// in), but built-in skills are never injected: the agent already has it.
+	assert.Empty(t, reg.InjectedFor("me"))
 }
 
 func TestInjectedFor_OwnNativeAutoLoadIsSkipped(t *testing.T) {
@@ -122,37 +120,39 @@ func TestInjectedFor_OwnNativeAutoLoadIsSkipped(t *testing.T) {
 
 	writeSkill(t, ownDir, "mine", "---\nname: mine\ndescription: own\n---\n")
 	writeSkill(t, otherDir, "theirs", "---\nname: theirs\ndescription: other\n---\n")
+	allowSkills(t, "theirs")
 
 	reg.ScanAll()
 	got := reg.InjectedFor("me")
 
-	// Own skill is skipped (the agent loads it), but another agent's skill is
-	// still injected.
+	// Own skill is skipped (built-in, never injected); another agent's skill is
+	// injected because it is whitelisted.
 	require.Len(t, got, 1)
 	assert.Equal(t, "theirs", got[0].Name)
 }
 
-func TestInjectedFor_OwnNativeNotAutoLoadedIsInjected(t *testing.T) {
+func TestInjectedFor_OwnNativeNotAutoLoadedIsStillNotInjected(t *testing.T) {
 	ownDir, _, reg := setupRegistry(t)
 
-	// The default spec has AutoLoadsNativeSkills == false, which is what keeps
-	// CodeBuddy's skills injected after the generic framework replaced the
-	// hardcoded CodeBuddy-only path.
+	// Built-in skills are never injected, even for a backend that does not scan
+	// its own directory: writing the same table into its prompt would duplicate
+	// context (and current CodeBuddy builds scan it themselves).
 	writeSkill(t, ownDir, "mine", "---\nname: mine\ndescription: own\n---\n")
+	allowSkills(t, "mine")
 	reg.ScanAll()
 
-	got := reg.InjectedFor("me")
-	require.Len(t, got, 1)
-	assert.Equal(t, "mine", got[0].Name)
-	assert.Equal(t, SourceOwnNative, got[0].Source.Kind)
+	assert.Empty(t, reg.InjectedFor("me"))
 }
 
-func TestInjectedFor_OwnNativeShadowsEvenWhenSkipped(t *testing.T) {
+func TestInjectedFor_OwnNativeShadowsLowerPriorityCopy(t *testing.T) {
 	ownDir, otherDir, reg := setupRegistry(t)
-	setSpecs(ownDir, otherDir, true)
+	// Auto-load is irrelevant now: built-in skills are always skipped, and they
+	// must still shadow a same-named lower-priority copy.
+	setSpecs(ownDir, otherDir, false)
 
 	writeSkill(t, ownDir, "shared", "---\nname: shared\ndescription: own\n---\n")
 	writeSkill(t, otherDir, "shared", "---\nname: shared\ndescription: other\n---\n")
+	allowSkills(t, "shared")
 
 	reg.ScanAll()
 	// The own skill wins the dedup and is then skipped, so the other agent's
@@ -165,7 +165,8 @@ func TestInjectedFor_UserDirBeatsOtherNative(t *testing.T) {
 
 	userDir := filepath.Join(model.DataDir, "user")
 	require.NoError(t, os.MkdirAll(userDir, 0o755))
-	model.ConfigInstance.Skills = model.SkillsConfig{Enabled: true, Dirs: []string{userDir}}
+	model.ConfigInstance.Skills = model.SkillsConfig{Dirs: []string{userDir}}
+	allowSkills(t, "shared")
 
 	writeSkill(t, userDir, "shared", "---\nname: shared\ndescription: user\n---\n")
 	writeSkill(t, otherDir, "shared", "---\nname: shared\ndescription: other\n---\n")
@@ -188,10 +189,10 @@ func TestInjectedFor_GitBeatsOtherNativeButLosesToUserDir(t *testing.T) {
 	require.NoError(t, os.MkdirAll(userDir, 0o755))
 
 	model.ConfigInstance.Skills = model.SkillsConfig{
-		Enabled: true,
-		Dirs:    []string{userDir},
-		Repos:   []model.SkillRepo{{URL: "https://example.com/team/skills.git", Slug: repoSlug}},
+		Dirs:  []string{userDir},
+		Repos: []model.SkillRepo{{URL: "https://example.com/team/skills.git", Slug: repoSlug}},
 	}
+	allowSkills(t, "shared", "git-only")
 
 	writeSkill(t, gitDir, "shared", "---\nname: shared\ndescription: git\n---\n")
 	writeSkill(t, otherDir, "shared", "---\nname: shared\ndescription: other\n---\n")
@@ -224,21 +225,27 @@ func TestInjectedFor_GitBeatsOtherNativeButLosesToUserDir(t *testing.T) {
 	assert.Equal(t, SourceUserDir, byName["shared"].Source.Kind)
 }
 
-func TestInjectedFor_DisabledInjectsNothing(t *testing.T) {
-	ownDir, _, reg := setupRegistry(t)
-	model.ConfigInstance.Skills = model.SkillsConfig{Enabled: false}
+func TestInjectedFor_EmptyWhitelistInjectsNothing(t *testing.T) {
+	_, _, reg := setupRegistry(t)
+	userDir := filepath.Join(model.DataDir, "user")
+	require.NoError(t, os.MkdirAll(userDir, 0o755))
+	model.ConfigInstance.Skills = model.SkillsConfig{Dirs: []string{userDir}}
 
-	writeSkill(t, ownDir, "mine", "---\nname: mine\ndescription: own\n---\n")
+	writeSkill(t, userDir, "mine", "---\nname: mine\ndescription: user\n---\n")
 	reg.ScanAll()
 
-	assert.Empty(t, reg.InjectedFor("me"))
+	assert.Empty(t, reg.InjectedFor("me"), "a zero-value whitelist must inject nothing")
 }
 
 func TestInjectedFor_DeterministicOrder(t *testing.T) {
-	ownDir, _, reg := setupRegistry(t)
-	writeSkill(t, ownDir, "zeta", "---\nname: zeta\ndescription: z\n---\n")
-	writeSkill(t, ownDir, "alpha", "---\nname: alpha\ndescription: a\n---\n")
-	writeSkill(t, ownDir, "mid", "---\nname: mid\ndescription: m\n---\n")
+	_, _, reg := setupRegistry(t)
+	userDir := filepath.Join(model.DataDir, "user")
+	require.NoError(t, os.MkdirAll(userDir, 0o755))
+	model.ConfigInstance.Skills = model.SkillsConfig{Dirs: []string{userDir}}
+	writeSkill(t, userDir, "zeta", "---\nname: zeta\ndescription: z\n---\n")
+	writeSkill(t, userDir, "alpha", "---\nname: alpha\ndescription: a\n---\n")
+	writeSkill(t, userDir, "mid", "---\nname: mid\ndescription: m\n---\n")
+	allowSkills(t, "zeta", "alpha", "mid")
 
 	reg.ScanAll()
 	got := reg.InjectedFor("me")
@@ -254,11 +261,15 @@ func TestInjectedFor_UnknownAgent(t *testing.T) {
 }
 
 func TestInvalidateDropsCache(t *testing.T) {
-	ownDir, _, reg := setupRegistry(t)
+	_, _, reg := setupRegistry(t)
+	userDir := filepath.Join(model.DataDir, "user")
+	require.NoError(t, os.MkdirAll(userDir, 0o755))
+	model.ConfigInstance.Skills = model.SkillsConfig{Dirs: []string{userDir}}
+	allowSkills(t, "new")
 	reg.ScanAll()
 	assert.Empty(t, reg.InjectedFor("me"))
 
-	writeSkill(t, ownDir, "new", "---\nname: new\ndescription: added later\n---\n")
+	writeSkill(t, userDir, "new", "---\nname: new\ndescription: added later\n---\n")
 	// Without a rescan the cached (empty) result is still returned...
 	assert.Empty(t, reg.InjectedFor("me"))
 
@@ -311,7 +322,8 @@ func TestInjectedFor_MultipleUserDirs(t *testing.T) {
 	dirB := filepath.Join(model.DataDir, "user-b")
 	require.NoError(t, os.MkdirAll(dirA, 0o755))
 	require.NoError(t, os.MkdirAll(dirB, 0o755))
-	model.ConfigInstance.Skills = model.SkillsConfig{Enabled: true, Dirs: []string{dirA, dirB}}
+	model.ConfigInstance.Skills = model.SkillsConfig{Dirs: []string{dirA, dirB}}
+	allowSkills(t, "from-a", "from-b")
 
 	writeSkill(t, dirA, "from-a", "---\nname: from-a\ndescription: a\n---\n")
 	writeSkill(t, dirB, "from-b", "---\nname: from-b\ndescription: b\n---\n")
@@ -341,11 +353,12 @@ func TestInjectedFor_MultipleUserDirsDedupe(t *testing.T) {
 
 	writeSkill(t, dirA, "shared", "---\nname: shared\ndescription: from-a\n---\n")
 	writeSkill(t, dirB, "shared", "---\nname: shared\ndescription: from-b\n---\n")
+	allowSkills(t, "shared")
 
 	// Both orders must produce the same winner: the tie-break is the directory
 	// path, not the list order.
 	for _, dirs := range [][]string{{dirA, dirB}, {dirB, dirA}} {
-		model.ConfigInstance.Skills = model.SkillsConfig{Enabled: true, Dirs: dirs}
+		model.ConfigInstance.Skills = model.SkillsConfig{Dirs: dirs}
 		reg.ScanAll()
 		got := reg.InjectedFor("me")
 		require.Len(t, got, 1, "same-named skills in two user dirs must collapse")
@@ -392,6 +405,7 @@ func TestInjectedFor_SharedSkillsDirAlwaysScanned(t *testing.T) {
 	home := os.Getenv("HOME")
 	shared := filepath.Join(home, SharedSkillsDir)
 	writeSkill(t, shared, "shared-skill", "---\nname: shared-skill\ndescription: from npx skills\n---\n")
+	allowSkills(t, "shared-skill")
 
 	// Neither fake backend declares .agents/skills.
 	reg.ScanAll()
@@ -469,10 +483,46 @@ func TestInjectedFor_NativeDirContainment(t *testing.T) {
 	require.Len(t, own, 1, "a skill below the declared dir is still the agent's own")
 	assert.Equal(t, "deep", own[0].Name)
 
-	// With auto-load on it must be skipped from injection (the agent has it).
+	// Built-in skills are never injected (regardless of auto-load), so the
+	// nested skill must not appear in the table.
 	setSpecsNestedAutoLoad(ownRoot)
 	reg.ScanAll()
 	assert.Empty(t, reg.InjectedFor("me"))
+}
+
+// TestInjectedFor_SharedDirDeclaredByAgent pins the shared-directory rule: it
+// is NOT built in, so it stays injectable by whitelist — unless the backend
+// loads that directory itself (AutoLoadsNativeSkills), in which case injecting
+// it would duplicate the agent's own table.
+func TestInjectedFor_SharedDirDeclaredByAgent(t *testing.T) {
+	ownDir, otherDir, reg := setupRegistry(t)
+	shared := filepath.Join(os.Getenv("HOME"), SharedSkillsDir)
+	writeSkill(t, shared, "shared-skill", "---\nname: shared-skill\ndescription: shared\n---\n")
+	allowSkills(t, "shared-skill")
+
+	// Declared by the agent, but NOT auto-loaded: ClawBench must inject it.
+	setSpecsShared(ownDir, otherDir, shared)
+	reg.ScanAll()
+	got := reg.InjectedFor("me")
+	require.Len(t, got, 1)
+	assert.Equal(t, "shared-skill", got[0].Name)
+
+	cat := reg.CatalogFor("me", "")
+	assert.False(t, cat.AutoLoads)
+	var inOthers bool
+	for _, s := range cat.Others {
+		if s.Name == "shared-skill" {
+			inOthers = true
+		}
+	}
+	assert.True(t, inOthers, "a shared skill is not built in")
+
+	// Now the backend loads its own directories: the shared copy is the
+	// agent's own and must not be injected again.
+	setSpecsSharedAutoLoad(ownDir, otherDir, shared)
+	reg.ScanAll()
+	assert.Empty(t, reg.InjectedFor("me"))
+	assert.True(t, reg.CatalogFor("me", "").AutoLoads)
 }
 
 // setSpecsShared installs specs where both agents also read the shared dir.
@@ -481,6 +531,16 @@ func setSpecsShared(ownDir, otherDir, shared string) {
 	model.BackendRegistry = []model.BackendSpec{
 		{ID: "me", Backend: "me", NativeSkillsDirs: []string{ownDir, shared}},
 		{ID: "them", Backend: "them", NativeSkillsDirs: []string{otherDir, shared}},
+	}
+}
+
+// setSpecsSharedAutoLoad is setSpecsShared with AutoLoadsNativeSkills on: the
+// backends read their declared directories themselves.
+func setSpecsSharedAutoLoad(ownDir, otherDir, shared string) {
+	model.GetBackendRegistry()
+	model.BackendRegistry = []model.BackendSpec{
+		{ID: "me", Backend: "me", NativeSkillsDirs: []string{ownDir, shared}, AutoLoadsNativeSkills: true},
+		{ID: "them", Backend: "them", NativeSkillsDirs: []string{otherDir, shared}, AutoLoadsNativeSkills: true},
 	}
 }
 
@@ -554,6 +614,7 @@ func TestInjectedForProject_ScansProjectDir(t *testing.T) {
 	projB := t.TempDir()
 	writeSkill(t, projectSkillsDir(projA), "only-a", "---\nname: only-a\ndescription: from a\n---\n")
 	writeSkill(t, projectSkillsDir(projB), "only-b", "---\nname: only-b\ndescription: from b\n---\n")
+	allowSkills(t, "only-a")
 
 	gotA := reg.InjectedForProject("me", projA)
 	namesA := map[string]SourceKind{}
@@ -571,24 +632,18 @@ func TestInjectedForProject_ScansProjectDir(t *testing.T) {
 	}
 }
 
-// TestInjectedForProject_DefaultOff pins the default: project skills are NOT
-// injected unless the user opts in.
-//
-// A project skill comes from the working tree, which may be a freshly cloned
-// repository; its description is copied verbatim into the system prompt on
-// every turn. The listing and "#name" resolution must keep working — only the
-// automatic table is off.
-func TestInjectedForProject_DefaultOff(t *testing.T) {
+// TestInjectedForProject_RequiresWhitelist pins the rule for project skills:
+// they are candidates like any other source, and are injected only when the
+// agent's whitelist contains the name. The listing and "#name" resolution keep
+// working regardless.
+func TestInjectedForProject_RequiresWhitelist(t *testing.T) {
 	_, _, reg := setupRegistry(t)
-	model.ConfigInstance.Skills.ProjectAutoInject = false
 	reg.ScanAll()
 
 	project := t.TempDir()
 	writeSkill(t, projectSkillsDir(project), "proj-skill", "---\nname: proj-skill\ndescription: p\n---\n")
 
-	for _, s := range reg.InjectedForProject("me", project) {
-		assert.NotEqual(t, "proj-skill", s.Name, "project skills must not be injected by default")
-	}
+	assert.Empty(t, reg.InjectedForProject("me", project), "an unticked project skill is not injected")
 
 	listed := false
 	for _, s := range reg.AllForProject(project) {
@@ -600,6 +655,11 @@ func TestInjectedForProject_DefaultOff(t *testing.T) {
 
 	_, ok := reg.ResolveForProject("proj-skill", project)
 	assert.True(t, ok, "an explicit #name reference must still resolve")
+
+	allowSkills(t, "proj-skill")
+	got := reg.InjectedForProject("me", project)
+	require.Len(t, got, 1)
+	assert.Equal(t, "proj-skill", got[0].Name)
 }
 
 // TestInjectedForProject_LosesToUserDirButBeatsNative pins the priority
@@ -616,6 +676,7 @@ func TestInjectedForProject_LosesToUserDirButBeatsNative(t *testing.T) {
 	userDir := filepath.Join(model.DataDir, "user")
 	require.NoError(t, os.MkdirAll(userDir, 0o755))
 	model.ConfigInstance.Skills.Dirs = []string{userDir}
+	allowSkills(t, "user-skill", "other-skill", "own-skill")
 
 	writeSkill(t, ownDir, "own-skill", "---\nname: own-skill\ndescription: own\n---\n")
 	writeSkill(t, userDir, "user-skill", "---\nname: user-skill\ndescription: user\n---\n")
@@ -642,9 +703,9 @@ func TestInjectedForProject_LosesToUserDirButBeatsNative(t *testing.T) {
 	require.Contains(t, byName, "other-skill")
 	assert.Equal(t, "project", byName["other-skill"].Description, "project must beat another agent's native dir")
 
-	require.Contains(t, byName, "own-skill")
-	assert.Equal(t, "own", byName["own-skill"].Description, "the agent's own native skill must still win")
-	assert.Equal(t, SourceOwnNative, byName["own-skill"].Source.Kind)
+	// The built-in copy wins the dedup and is then dropped (built-in skills are
+	// never injected), so the project copy must not sneak back in.
+	assert.NotContains(t, byName, "own-skill")
 }
 
 // TestInjectedForProject_AlwaysInjectedForAutoLoadBackend pins the deliberate
@@ -661,6 +722,7 @@ func TestInjectedForProject_AlwaysInjectedForAutoLoadBackend(t *testing.T) {
 
 	project := t.TempDir()
 	writeSkill(t, projectSkillsDir(project), "proj-skill", "---\nname: proj-skill\ndescription: p\n---\n")
+	allowSkills(t, "proj-skill")
 
 	reg.ScanAll()
 	got := reg.InjectedForProject("me", project)
@@ -683,6 +745,7 @@ func TestInjectedForProject_RefreshesWhenDirChanges(t *testing.T) {
 
 	project := t.TempDir()
 	writeSkill(t, projectSkillsDir(project), "cached", "---\nname: cached\ndescription: c\n---\n")
+	allowSkills(t, "cached", "later")
 
 	first := reg.InjectedForProject("me", project)
 	require.Len(t, first, 1)
@@ -847,10 +910,10 @@ func TestResolveForProject_HighestPriorityWins(t *testing.T) {
 	assert.Equal(t, SourceProject, s.Source.Kind)
 }
 
-// TestResolveForProject_IgnoresMasterSwitch is the regression guard for the
-// deliberate asymmetry: the master switch gates AUTOMATIC injection, but an
-// explicit "#name" reference must still resolve when it is off.
-func TestResolveForProject_IgnoresMasterSwitch(t *testing.T) {
+// TestResolveForProject_IgnoresWhitelist is the regression guard for the
+// deliberate asymmetry: the whitelist gates AUTOMATIC injection, but an
+// explicit "#name" reference must still resolve when the skill is not ticked.
+func TestResolveForProject_IgnoresWhitelist(t *testing.T) {
 	_, _, reg := setupRegistry(t)
 	userDir := filepath.Join(model.DataDir, "user")
 	require.NoError(t, os.MkdirAll(userDir, 0o755))
@@ -858,47 +921,73 @@ func TestResolveForProject_IgnoresMasterSwitch(t *testing.T) {
 	writeSkill(t, userDir, "manual-only", "---\nname: manual-only\ndescription: m\n---\n")
 	reg.ScanAll()
 
-	// Sanity: while the switch is on, the skill is injected automatically.
-	require.NotEmpty(t, reg.InjectedForProject("me", ""), "automatic injection must be on")
-
-	model.ConfigInstance.Skills.Enabled = false
-	reg.Invalidate()
-	assert.Empty(t, reg.InjectedForProject("me", ""), "automatic injection must be off when disabled")
+	assert.Empty(t, reg.InjectedForProject("me", ""), "a skill outside the whitelist is not injected automatically")
 
 	s, ok := reg.ResolveForProject("manual-only", "")
-	require.True(t, ok, "an explicit reference must resolve even when the switch is off")
+	require.True(t, ok, "an explicit reference must resolve even when not whitelisted")
 	assert.Equal(t, "manual-only", s.Name)
 }
 
-// TestInjectedFor_DisabledSkillIsNotInjected pins the per-skill opt-out: a name
-// in skills.disabled is dropped from the automatic table (from every source),
-// while an explicit "#name" reference still resolves it — the same asymmetry
-// the master switch has.
-func TestInjectedFor_DisabledSkillIsNotInjected(t *testing.T) {
-	ownDir, _, reg := setupRegistry(t)
-	writeSkill(t, ownDir, "noisy", "---\nname: noisy\ndescription: n\n---\n")
-	writeSkill(t, ownDir, "keep", "---\nname: keep\ndescription: k\n---\n")
+// TestInjectedFor_WhitelistFiltersSkills pins the whitelist contract: only the
+// ticked names are injected, while an explicit "#name" reference still resolves
+// an unticked one — the same asymmetry the old master switch had.
+func TestInjectedFor_WhitelistFiltersSkills(t *testing.T) {
+	_, _, reg := setupRegistry(t)
+	userDir := filepath.Join(model.DataDir, "user")
+	require.NoError(t, os.MkdirAll(userDir, 0o755))
+	model.ConfigInstance.Skills = model.SkillsConfig{Dirs: []string{userDir}}
 
-	// Stored names are canonicalized on write; reading tolerates a slash/case.
-	model.ConfigInstance.Skills.Disabled = []string{"/Noisy"}
+	writeSkill(t, userDir, "noisy", "---\nname: noisy\ndescription: n\n---\n")
+	writeSkill(t, userDir, "keep", "---\nname: keep\ndescription: k\n---\n")
+
+	// Names are canonicalized before comparison; a slash/case variant must match.
+	allowSkills(t, "/Keep")
 	reg.ScanAll()
 
 	names := map[string]bool{}
 	for _, s := range reg.InjectedFor("me") {
 		names[s.Name] = true
 	}
-	assert.False(t, names["noisy"], "a disabled skill must not be injected")
-	assert.True(t, names["keep"], "other skills must be unaffected")
+	assert.False(t, names["noisy"], "an unticked skill must not be injected")
+	assert.True(t, names["keep"], "a ticked skill must be injected")
 
 	_, ok := reg.ResolveForProject("noisy", "")
-	assert.True(t, ok, "an explicit #name reference must still resolve a disabled skill")
+	assert.True(t, ok, "an explicit #name reference must still resolve an unticked skill")
+}
+
+// TestInjectedFor_DeletedSkillKeepsWhitelistEntry pins the user-visible
+// contract for a removed skill: the whitelist is not rewritten (so the choice
+// is not silently forgotten), nothing is injected while it is gone, and it
+// resumes automatically when the skill comes back.
+func TestInjectedFor_DeletedSkillKeepsWhitelistEntry(t *testing.T) {
+	_, _, reg := setupRegistry(t)
+	userDir := filepath.Join(model.DataDir, "user")
+	require.NoError(t, os.MkdirAll(userDir, 0o755))
+	model.ConfigInstance.Skills = model.SkillsConfig{Dirs: []string{userDir}}
+	writeSkill(t, userDir, "ephemeral", "---\nname: ephemeral\ndescription: e\n---\n")
+	allowSkills(t, "ephemeral")
+	reg.ScanAll()
+
+	require.Len(t, reg.InjectedFor("me"), 1)
+
+	require.NoError(t, os.RemoveAll(filepath.Join(userDir, "ephemeral")))
+	reg.ScanAll()
+	assert.Empty(t, reg.InjectedFor("me"), "a deleted skill is not injected")
+	assert.Equal(t, []string{"ephemeral"}, model.GetAgent("me").SkillAllow,
+		"the whitelist entry must be kept, not garbage-collected")
+
+	writeSkill(t, userDir, "ephemeral", "---\nname: ephemeral\ndescription: e2\n---\n")
+	reg.ScanAll()
+	got := reg.InjectedFor("me")
+	require.Len(t, got, 1)
+	assert.Equal(t, "ephemeral", got[0].Name, "a returning skill resumes without re-ticking")
 }
 
 // TestEnsureFresh_PicksUpHandInstalledSkill pins the refresh chain: a skill
 // dropped into a watched root by hand shows up on the next lookup without any
 // explicit rescan, and a removed one disappears.
 func TestEnsureFresh_PicksUpHandInstalledSkill(t *testing.T) {
-	ownDir, _, reg := setupRegistry(t)
+	_, _, reg := setupRegistry(t)
 	prev := freshCheckInterval
 	freshCheckInterval = 0
 	t.Cleanup(func() { freshCheckInterval = prev })
@@ -906,12 +995,19 @@ func TestEnsureFresh_PicksUpHandInstalledSkill(t *testing.T) {
 	reg.ScanAll()
 	assert.Empty(t, reg.InjectedFor("me"))
 
-	writeSkill(t, ownDir, "late", "---\nname: late\ndescription: d\n---\n")
+	userDir := filepath.Join(model.DataDir, "user")
+	require.NoError(t, os.MkdirAll(userDir, 0o755))
+	model.ConfigInstance.Skills = model.SkillsConfig{Dirs: []string{userDir}}
+	allowSkills(t, "late")
+	reg.ScanAll()
+	assert.Empty(t, reg.InjectedFor("me"))
+
+	writeSkill(t, userDir, "late", "---\nname: late\ndescription: d\n---\n")
 	got := reg.InjectedFor("me")
 	require.Len(t, got, 1)
 	assert.Equal(t, "late", got[0].Name)
 
-	require.NoError(t, os.RemoveAll(filepath.Join(ownDir, "late")))
+	require.NoError(t, os.RemoveAll(filepath.Join(userDir, "late")))
 	assert.Empty(t, reg.InjectedFor("me"), "a removed skill must disappear without a manual rescan")
 }
 
@@ -1028,17 +1124,15 @@ func TestAllForProject_ProjectRepoIsScoped(t *testing.T) {
 	assert.NotContains(t, names(reg.AllForProject("")), "alpha")
 }
 
-// TestInjectedForProject_ProjectRepoIgnoresAutoInject pins the gating: a repo
-// the user configured for a project is an explicit act, so it is injected even
-// when working-tree project skills are switched off.
-func TestInjectedForProject_ProjectRepoIgnoresAutoInject(t *testing.T) {
+// TestInjectedForProject_ProjectRepoRequiresWhitelist pins the rule for
+// project-scoped repos: they are candidates like every other source, so the
+// agent still has to tick the name. The repo itself is not a global switch.
+func TestInjectedForProject_ProjectRepoRequiresWhitelist(t *testing.T) {
 	_, _, reg := setupRegistry(t)
-	model.ConfigInstance.Skills.ProjectAutoInject = false
 
 	proj := t.TempDir()
 	stubProjectIDs(t, map[string]int64{proj: 11})
 
-	// A working-tree skill (gated) and a project-repo skill (not gated).
 	writeSkill(t, filepath.Join(proj, ".agents", "skills"), "from-tree",
 		"---\nname: from-tree\ndescription: Tree\n---\nBody")
 	repo := model.SkillRepo{URL: "https://example.invalid/skills.git", Slug: "proj-repo", ProjectID: 11}
@@ -1046,14 +1140,16 @@ func TestInjectedForProject_ProjectRepoIgnoresAutoInject(t *testing.T) {
 	writeSkill(t, RepoDirFor(repo), "from-repo", "---\nname: from-repo\ndescription: Repo\n---\nBody")
 	reg.ScanAll()
 
+	assert.Empty(t, reg.InjectedForProject("me", proj), "nothing is injected until ticked")
+
+	allowSkills(t, "from-repo")
 	injected := reg.InjectedForProject("me", proj)
 	names := make([]string, 0, len(injected))
 	for _, s := range injected {
 		names = append(names, s.Name)
 	}
-	assert.Contains(t, names, "from-repo", "an explicitly configured repo is injected")
-	assert.NotContains(t, names, "from-tree",
-		"working-tree skills stay opt-in while project_auto_inject is off")
+	assert.Contains(t, names, "from-repo", "a ticked project-repo skill is injected")
+	assert.NotContains(t, names, "from-tree", "an unticked working-tree skill is not")
 }
 
 // TestAllForProject_ProjectDirIsScoped pins the directory twin of the repo
@@ -1094,13 +1190,11 @@ func TestAllForProject_ProjectDirIsScoped(t *testing.T) {
 	assert.False(t, ok)
 }
 
-// TestInjectedForProject_ProjectDirIgnoresAutoInject pins the gating: a
-// directory the user configured for a project is an explicit act (like a
-// project repo), so it is injected even when working-tree project skills are
-// switched off.
-func TestInjectedForProject_ProjectDirIgnoresAutoInject(t *testing.T) {
+// TestInjectedForProject_ProjectDirRequiresWhitelist is the directory twin:
+// a project-scoped directory is still just a source, and the agent's whitelist
+// decides what is injected.
+func TestInjectedForProject_ProjectDirRequiresWhitelist(t *testing.T) {
 	_, _, reg := setupRegistry(t)
-	model.ConfigInstance.Skills.ProjectAutoInject = false
 
 	proj := t.TempDir()
 	stubProjectIDs(t, map[string]int64{proj: 11})
@@ -1112,12 +1206,14 @@ func TestInjectedForProject_ProjectDirIgnoresAutoInject(t *testing.T) {
 		"---\nname: from-tree\ndescription: Tree\n---\nBody")
 	reg.ScanAll()
 
+	assert.Empty(t, reg.InjectedForProject("me", proj), "nothing is injected until ticked")
+
+	allowSkills(t, "from-dir")
 	injected := reg.InjectedForProject("me", proj)
 	names := make([]string, 0, len(injected))
 	for _, s := range injected {
 		names = append(names, s.Name)
 	}
-	assert.Contains(t, names, "from-dir", "an explicitly configured directory is injected")
-	assert.NotContains(t, names, "from-tree",
-		"working-tree skills stay opt-in while project_auto_inject is off")
+	assert.Contains(t, names, "from-dir", "a ticked project-directory skill is injected")
+	assert.NotContains(t, names, "from-tree", "an unticked working-tree skill is not")
 }

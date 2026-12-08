@@ -369,7 +369,7 @@ onUpdated(restoreAskStates)
   color: var(--text-secondary);
   font-size: var(--font-size-sm);
   white-space: normal;
-  word-break: break-word;
+  overflow-wrap: break-word;
   padding: var(--space-3) var(--space-4);
   background: var(--bg-tertiary);
   border-radius: 0;
@@ -545,7 +545,7 @@ onUpdated(restoreAskStates)
   font-size: var(--font-size-sm);
   line-height: var(--line-height-normal);
   white-space: pre-wrap;
-  word-break: break-word;
+  overflow-wrap: break-word;
 }
 
 .tool-detail-body .tool-output-content pre {
@@ -829,7 +829,7 @@ onUpdated(restoreAskStates)
   color: var(--text-secondary);
   margin-bottom: var(--space-3);
   white-space: pre-wrap;
-  word-break: break-word;
+  overflow-wrap: break-word;
 }
 
 .tool-detail-body .bash-terminal-body {
@@ -840,7 +840,7 @@ onUpdated(restoreAskStates)
   border-radius: 0;
   padding: var(--space-4) var(--space-5);
   white-space: pre-wrap;
-  word-break: break-word;
+  overflow-wrap: break-word;
 }
 
 .tool-detail-body .bash-prompt {
@@ -903,7 +903,7 @@ onUpdated(restoreAskStates)
   font-family: var(--font-mono);
   font-size: var(--font-size-sm);
   white-space: pre-wrap;
-  word-break: break-word;
+  overflow-wrap: break-word;
   color: var(--text-primary);
 }
 
@@ -970,7 +970,7 @@ onUpdated(restoreAskStates)
   font-family: var(--font-mono);
   font-size: var(--font-size-sm);
   white-space: pre-wrap;
-  word-break: break-word;
+  overflow-wrap: break-word;
   color: var(--text-primary);
 }
 
@@ -995,7 +995,7 @@ onUpdated(restoreAskStates)
 
 .tool-detail-body .web-search-text {
   white-space: pre-wrap;
-  word-break: break-word;
+  overflow-wrap: break-word;
 }
 
 /* WebFetch */
@@ -1046,7 +1046,7 @@ onUpdated(restoreAskStates)
   font-family: var(--font-mono);
   font-size: var(--font-size-sm);
   white-space: pre-wrap;
-  word-break: break-word;
+  overflow-wrap: break-word;
   color: var(--text-primary);
 }
 
@@ -1054,7 +1054,7 @@ onUpdated(restoreAskStates)
   color: var(--text-secondary);
   font-size: var(--font-size-sm);
   white-space: pre-wrap;
-  word-break: break-word;
+  overflow-wrap: break-word;
 }
 
 /* Agent call */
@@ -1097,7 +1097,7 @@ onUpdated(restoreAskStates)
   color: var(--text-secondary);
   font-size: var(--font-size-sm);
   white-space: normal;
-  word-break: break-word;
+  overflow-wrap: break-word;
   padding: var(--space-3) var(--space-5);
   background: var(--bg-tertiary);
   border-radius: 0;
@@ -1191,7 +1191,7 @@ onUpdated(restoreAskStates)
   color: var(--text-secondary);
   font-size: var(--font-size-sm);
   white-space: pre-wrap;
-  word-break: break-word;
+  overflow-wrap: break-word;
   padding: var(--space-3) var(--space-5);
   background: var(--bg-tertiary);
   border-radius: 0;
@@ -1206,7 +1206,7 @@ onUpdated(restoreAskStates)
   font-size: var(--font-size-md);
   line-height: var(--line-height-relaxed);
   white-space: pre-wrap;
-  word-break: break-word;
+  overflow-wrap: break-word;
   color: var(--text-secondary);
 }
 
@@ -1266,7 +1266,7 @@ onUpdated(restoreAskStates)
   line-height: var(--line-height-relaxed);
 }
 .tool-detail-body .todo-content {
-  word-break: break-word;
+  overflow-wrap: break-word;
   color: var(--text-primary);
 }
 .tool-detail-body .todo-done .todo-icon { color: #16a34a; }
@@ -1319,7 +1319,7 @@ onUpdated(restoreAskStates)
 }
 .tool-detail-body .task-field-value {
   color: var(--text-primary);
-  word-break: break-word;
+  overflow-wrap: break-word;
 }
 .tool-detail-body .task-tool-empty {
   color: var(--text-muted);
@@ -1379,7 +1379,7 @@ onUpdated(restoreAskStates)
   color: var(--text-secondary);
   font-size: var(--font-size-sm);
   white-space: pre-wrap;
-  word-break: break-word;
+  overflow-wrap: break-word;
   padding: var(--space-3) var(--space-5);
   background: var(--bg-tertiary);
   border-radius: 0;
@@ -1412,7 +1412,7 @@ onUpdated(restoreAskStates)
   color: var(--text-secondary);
   font-size: var(--font-size-sm);
   white-space: pre-wrap;
-  word-break: break-word;
+  overflow-wrap: break-word;
 }
 
 /* Team tool */
@@ -1450,7 +1450,7 @@ onUpdated(restoreAskStates)
   color: var(--text-secondary);
   font-size: var(--font-size-sm);
   white-space: pre-wrap;
-  word-break: break-word;
+  overflow-wrap: break-word;
   padding: var(--space-3) var(--space-5);
   background: var(--bg-tertiary);
   border-radius: 0;
@@ -1478,7 +1478,7 @@ onUpdated(restoreAskStates)
   color: var(--text-secondary);
   font-size: var(--font-size-sm);
   white-space: pre-wrap;
-  word-break: break-word;
+  overflow-wrap: break-word;
   padding: var(--space-3) var(--space-5);
   background: var(--bg-tertiary);
   border-radius: 0;
@@ -1511,7 +1511,7 @@ onUpdated(restoreAskStates)
 .tool-detail-body .structured-output-prompt {
   font-weight: var(--font-weight-medium);
   color: var(--text-primary);
-  word-break: break-word;
+  overflow-wrap: break-word;
 }
 
 /* Skill manage */
@@ -1565,7 +1565,7 @@ onUpdated(restoreAskStates)
   border-radius: 0;
   padding: var(--space-4) var(--space-5);
   white-space: pre-wrap;
-  word-break: break-word;
+  overflow-wrap: break-word;
 }
 
 /* ViewImage — the picture the model looked at, plus the question about it.
@@ -1637,7 +1637,7 @@ onUpdated(restoreAskStates)
 .tool-detail-body .image-gen-prompt {
   font-weight: var(--font-weight-medium);
   color: var(--text-primary);
-  word-break: break-word;
+  overflow-wrap: break-word;
 }
 .tool-detail-body .image-gen-size {
   font-size: var(--font-size-2xs);
@@ -1693,7 +1693,7 @@ onUpdated(restoreAskStates)
   border-radius: 0;
   padding: var(--space-4) var(--space-5);
   white-space: pre-wrap;
-  word-break: break-word;
+  overflow-wrap: break-word;
   flex: 1;
   min-width: 0;
 }
@@ -1941,7 +1941,7 @@ onUpdated(restoreAskStates)
   border-radius: 0;
   padding: calc(5 * var(--dp)) var(--space-4);
   white-space: pre-wrap;
-  word-break: break-word;
+  overflow-wrap: break-word;
 }
 .tool-detail-body .permission-options {
   display: flex;

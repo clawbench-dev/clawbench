@@ -204,6 +204,20 @@ describe('AgentMCPSection', () => {
     expect(wrapper.text()).toContain('还没有配置 MCP 服务')
   })
 
+  // A long server list must scroll inside the card; the mode radios above stay
+  // put so the user can still switch the policy without scrolling back up.
+  it('puts the selected-mode checklist in the shared capped scroll container', () => {
+    const wrapper = mountSection(
+      { id: 'a', backend: 'claude', mcpServers: { mode: 'selected', names: [] } },
+      [{ name: 'x', transport: 'stdio' }, { name: 'y', transport: 'http' }],
+    )
+    const list = wrapper.find('.agent-mcp__list')
+    expect(list.exists()).toBe(true)
+    expect(list.classes()).toContain('settings-scroll-list')
+    expect(list.findAll('input[type="checkbox"]')).toHaveLength(2)
+    expect(wrapper.find('.agent-mcp__modes').element.contains(list.element)).toBe(false)
+  })
+
   it('surfaces a save error instead of failing silently', async () => {
     mockPatchAgentField.mockRejectedValueOnce(new Error('mcp.servers[0].command not found in PATH'))
     const wrapper = mountSection({ id: 'agent-1', backend: 'claude', mcpServers: { mode: 'all' } }, [

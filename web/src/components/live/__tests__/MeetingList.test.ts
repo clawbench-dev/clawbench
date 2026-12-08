@@ -180,7 +180,7 @@ describe('MeetingList header', () => {
     expect(bar.exists()).toBe(true)
     expect(bar.find('[data-action="meeting-refresh"]').exists()).toBe(true)
     expect(bar.find('[data-action="meeting-clear-all"]').exists()).toBe(true)
-    expect(bar.find('[data-action="meeting-clear-all"]').text()).toBe(enMessages.meeting.list.clearAll)
+    expect(bar.find('[data-action="meeting-clear-all"]').attributes('title')).toBe(enMessages.meeting.list.clearAllTip)
     // Destructive, so it wears the shared danger colour.
     expect(bar.find('[data-action="meeting-clear-all"]').classes()).toContain('is-danger')
   })

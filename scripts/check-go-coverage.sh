@@ -106,12 +106,12 @@ exempt_files = {
     "internal/service/agent_store.go",       # new file: SaveAgent/PatchAgent DB error paths, JSON marshal paths
     "internal/service/crypto.go",            # new file: EncryptAPIKey cipher.NewGCM path, SaveAgentAPIKey DB error
     "internal/model/tls_generate.go",        # self-signed cert: the untested lines are stdlib/crypto failure returns (ecdsa.GenerateKey, rand.Int, x509.CreateCertificate, os.WriteFile) that need fault injection; the SAN assembly, DescribeTLSSANs and the happy path are covered
-    "internal/service/database.go",          # InitDB: file system + PRAGMA + DDL; reorder: tx error paths
-    "internal/service/projects_migrate.go",  # migrateProjectsToIDs: one-shot path→id schema conversion; the happy path is covered by the InitDB migration tests, but ~half the changed lines are tx/DDL error returns that need SQLite fault injection to reach
+    "internal/db/schema_init.go",            # InitDB: file system + PRAGMA + DDL; reorder: tx error paths (moved from internal/service/database.go)
+    "internal/db/projects_migrate.go",       # migrateProjectsToIDs: one-shot path→id schema conversion; the happy path is covered by the InitDB migration tests, but ~half the changed lines are tx/DDL error returns that need SQLite fault injection to reach
     "internal/service/testutil.go",          # new file: InitInMemoryDB sql.Open error path
     "internal/service/chat.go",              # new diff: session model/paged history error paths
     "internal/service/continue_conversation.go", # new diff: restoreArchivedSession/continue error paths
-    "internal/service/upgrade.go",             # upgrade: performUpgrade kills own process, exec.Command for subprocess replacement
+    "internal/upgrade/upgrade.go",             # upgrade: performUpgrade kills own process, exec.Command for subprocess replacement
     "internal/cli/upgrade.go",                 # upgrade-replace: kills parent process, binary replacement, untestable in unit tests
     "internal/platform/network.go",            # China detection: real TCP/HTTP probes to external services
     "internal/handler/settings.go",            # jsonKeyStatus constant addition: trivial change, existing test covers the endpoint
@@ -145,7 +145,7 @@ exempt_files = {
     "internal/ai/backends/codex/list_sessions.go",  # Codex on-disk session scan: rollout file-system error paths (UserHomeDir/entry.Info/readErr) require integration setup
     "internal/ai/backends/claude/discovery.go",  # Claude binary strings scanning: requires real claude binary
     "internal/ai/backends/qoder/discovery.go",  # Qoder dynamic-texts.json: requires ~/.qoder/.auth/dynamic-texts.json
-    "internal/service/proxy.go",            # Defensive reverse proxy error paths, port conflict, OS-specific port detection
+    "internal/portregistry/registry.go",    # Defensive proxy error paths, port conflict, OS-specific port detection
     "internal/handler/file_ops.go",         # File move/copy: symlink escape, directory tree removal
     "internal/handler/project.go",          # ServeRoots: platform-specific path resolution
 }

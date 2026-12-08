@@ -101,6 +101,7 @@ import {
     setVisibleMeetingToken,
     _resetMeetingVisibilityForTest,
 } from '@/utils/meetingVisibility'
+import { appLog } from '@/utils/appLog'
 
 // Mock WebSocket that captures constructor calls
 let mockWsInstances: MockWebSocket[] = []
@@ -694,6 +695,50 @@ describe('useGlobalEvents', () => {
             // wsStatus should be 'reconnecting' (not stuck at 'disconnected'
             // with disabled=true as in the old code)
             expect(events.wsStatus.value).toBe('reconnecting')
+        })
+    })
+
+    describe('diagnostic logging', () => {
+        // These lines are the only thing a field report from a real device gives
+        // us. They are asserted so a refactor cannot quietly drop the evidence
+        // that took several rounds of "still stuck after background" to identify.
+        it('records the close code and reason on ws.onclose', () => {
+            const warn = vi.spyOn(appLog, 'w').mockImplementation(() => {})
+            try {
+                events.init()
+                const ws = connectAndGetWs()
+                ws.readyState = MockWebSocket.CLOSED
+                // "replaced" is the exact reason internal/ws/manager.go sends when
+                // another connection takes over this client_id.
+                ws.onclose?.(new CloseEvent('close', {
+                    code: 1000, reason: 'replaced', wasClean: true,
+                }))
+
+                const lines = warn.mock.calls.map(c => String(c[1]))
+                expect(lines.some(l => l.includes('close code=1000 reason=replaced')
+                    && l.includes('clean=true'))).toBe(true)
+            } finally {
+                warn.mockRestore()
+            }
+        })
+
+        it('records the resume verdict and the socket it judged', () => {
+            const info = vi.spyOn(appLog, 'i').mockImplementation(() => {})
+            try {
+                appModeState.value = true
+                events.init()
+                connectAndGetWs()
+
+                fireAppResume()
+
+                const lines = info.mock.calls.map(c => String(c[1]))
+                // A live socket is asked, not rebuilt: the verdict line must show
+                // both the probe decision and mobileApp=true.
+                expect(lines.some(l => l.includes('resume: verdict=probe')
+                    && l.includes('mobileApp=true'))).toBe(true)
+            } finally {
+                info.mockRestore()
+            }
         })
     })
 

@@ -112,7 +112,7 @@ describe('PreviewSearchBar', () => {
     wrapper.unmount()
   })
 
-  it('wraps every match in a mark and flashes the active one (no line-flash)', async () => {
+  it('paints matches through the highlight registry (no DOM mutation) and flashes the active one', async () => {
     seedMarkdownBody('<p>alpha one</p><p>alpha two</p>')
     const wrapper = mountBar({ open: true })
     await sleep(20)
@@ -120,28 +120,75 @@ describe('PreviewSearchBar', () => {
     input.element.value = 'alpha'
     input.trigger('input')
     await sleep(20)
-    // Every match is wrapped in a <mark>.
-    const marks = document.querySelectorAll('.markdown-body mark.md-search-match')
-    expect(marks).toHaveLength(2)
-    // The first match is the active one (activeIndex starts at 0).
-    const active0 = document.querySelectorAll('.markdown-body mark.md-search-match-active')
-    expect(active0).toHaveLength(1)
+    // Registry path: two matches painted, the first active. NO <mark> is
+    // inserted — the tree stays untouched between keystrokes.
+    expect(document.querySelectorAll('.markdown-body mark.md-search-match')).toHaveLength(0)
+    const registry = (window as unknown as { CSS: { highlights: Map<string, { ranges: Range[] }> } }).CSS.highlights
+    const all = registry.get('cb-search-match')
+    expect(all?.ranges).toHaveLength(2)
+    const active = registry.get('cb-search-match-active')
+    expect(active?.ranges).toHaveLength(1)
+    expect(active?.ranges[0]).toBe(all?.ranges[0])
 
     input.trigger('keydown', { key: 'Enter' })
     await sleep(20)
-    // The active match is highlighted and flashes.
-    const active = document.querySelectorAll('.markdown-body mark.md-search-match-active')
-    expect(active).toHaveLength(1)
-    expect(active[0].classList.contains('search-match-flash')).toBe(true)
+    // Navigation repaints the registry with the SECOND match active.
+    const activeAfter = registry.get('cb-search-match-active')
+    expect(activeAfter?.ranges).toHaveLength(1)
+    expect(activeAfter?.ranges[0]).toBe(all?.ranges[1])
     // No whole-block flash remains.
     expect(document.querySelectorAll('.line-flash')).toHaveLength(0)
-    // The flash class is removed after the flash window (domFlash fallback
-    // timer: LINE_FLASH_MS + pad).
-    await sleep(1000)
-    expect(document.querySelectorAll('.search-match-flash')).toHaveLength(0)
-    // Active highlight persists after the flash.
-    expect(document.querySelectorAll('.markdown-body mark.md-search-match-active')).toHaveLength(1)
     wrapper.unmount()
+    // Unmount clears both registry entries.
+    expect(registry.has('cb-search-match')).toBe(false)
+    expect(registry.has('cb-search-match-active')).toBe(false)
+  })
+
+  it('falls back to <mark> wrapping on a document without the Highlight API', async () => {
+    seedMarkdownBody('<p>alpha one</p><p>alpha two</p>')
+    // Simulate an old browser: no Highlight constructor and no registry
+    // (`window.CSS.highlights`). Both must be gone — supportsHighlights needs
+    // BOTH, so hiding only one would leave this test quietly asserting the
+    // registry path instead of the fallback.
+    const H = (globalThis as { Highlight?: unknown }).Highlight
+    const docHighlights = (window.CSS as unknown as { highlights?: unknown }).highlights
+    delete (globalThis as { Highlight?: unknown }).Highlight
+    try {
+      Object.defineProperty(window.CSS, 'highlights', { configurable: true, value: undefined })
+      const wrapper = mountBar({ open: true })
+      await sleep(20)
+      const input = wrapper.find('input')
+      input.element.value = 'alpha'
+      input.trigger('input')
+      await sleep(20)
+      // Fallback path: marks wrapped, active class applied, registry unused.
+      const marks = document.querySelectorAll('.markdown-body mark.md-search-match')
+      expect(marks).toHaveLength(2)
+      expect(document.querySelectorAll('.markdown-body mark.md-search-match-active')).toHaveLength(1)
+
+      input.trigger('keydown', { key: 'Enter' })
+      await sleep(20)
+      const active = document.querySelectorAll('.markdown-body mark.md-search-match-active')
+      expect(active).toHaveLength(1)
+      // Enter advanced to the SECOND match (activeIndex starts at 0). Its
+      // <mark> keeps the STATIC active colour; the blink lives on a throwaway
+      // layer inside it, so navigating never dims the match it lands on.
+      expect(active[0].textContent).toBe('alpha')
+      expect(active[0].classList.contains('search-match-flash')).toBe(false)
+      const flashLayer = active[0].querySelector('mark.search-match-flash')
+      expect(flashLayer).not.toBeNull()
+      expect(flashLayer!.textContent).toBe('alpha')
+      // The flash class is removed after the flash window (domFlash fallback
+      // timer: LINE_FLASH_MS + pad).
+      await sleep(1000)
+      expect(document.querySelectorAll('.search-match-flash')).toHaveLength(0)
+      // Active highlight persists after the flash.
+      expect(document.querySelectorAll('.markdown-body mark.md-search-match-active')).toHaveLength(1)
+      wrapper.unmount()
+    } finally {
+      if (H !== undefined) (globalThis as { Highlight?: unknown }).Highlight = H
+      Object.defineProperty(window.CSS, 'highlights', { configurable: true, value: docHighlights })
+    }
   })
 
   it('renders prev/next/close buttons and disables prev/next without matches', async () => {
@@ -211,10 +258,13 @@ describe('PreviewSearchBar', () => {
     input.element.value = 'alpha'
     input.trigger('input')
     await sleep(20)
-    // Highlights appear in the passed container only.
-    expect(target.querySelectorAll('mark.md-search-match')).toHaveLength(1)
-    expect(other.querySelectorAll('mark.md-search-match')).toHaveLength(0)
-    // The sibling container's text stays untouched (no mark wrappers split it).
+    // Registry path: one match painted, the sibling untouched. (The registry is
+    // document-wide, but the Range only covers the passed container's text.)
+    const registry = (window as unknown as { CSS: { highlights: Map<string, { ranges: Range[] }> } }).CSS.highlights
+    expect(registry.get('cb-search-match')?.ranges).toHaveLength(1)
+    const r = registry.get('cb-search-match')!.ranges[0]
+    expect(r.startContainer.parentElement!.closest('.markdown-body')).toBe(target)
+    // The sibling container's text stays untouched.
     expect(other.textContent).toContain('alpha sibling')
     wrapper.unmount()
   })
@@ -233,7 +283,7 @@ describe('PreviewSearchBar', () => {
       return iframe
     }
 
-    it('finds and wraps matches inside the iframe document', async () => {
+    it('finds and paints matches inside the iframe document', async () => {
       const iframe = seedIframe('<p>alpha one</p><p>alpha two</p>')
       const wrapper = mountBar({ open: true, iframe })
       await sleep(20)
@@ -243,8 +293,10 @@ describe('PreviewSearchBar', () => {
       await sleep(20)
 
       expect(wrapper.find('.cm-search-match-info').text()).toBe('1/2')
-      // The marks must live in the IFRAME document, not the host one.
-      expect(iframe.contentDocument!.querySelectorAll('mark.md-search-match')).toHaveLength(2)
+      // The registry lives on the IFRAME document, not the host one, and the
+      // host document stays untouched.
+      const frameRegistry = (iframe.contentWindow as unknown as { CSS: { highlights: Map<string, { ranges: Range[] }> } }).CSS.highlights
+      expect(frameRegistry.get('cb-search-match')?.ranges).toHaveLength(2)
       expect(document.querySelectorAll('mark.md-search-match')).toHaveLength(0)
       wrapper.unmount()
     })
@@ -281,7 +333,7 @@ describe('PreviewSearchBar', () => {
       wrapper.unmount()
     })
 
-    it('unwraps the iframe marks on close, restoring the original text', async () => {
+    it('unwraps the iframe highlights on close', async () => {
       const iframe = seedIframe('<p>clawbench</p>')
       const wrapper = mountBar({ open: true, iframe })
       await sleep(20)
@@ -289,11 +341,13 @@ describe('PreviewSearchBar', () => {
       input.element.value = 'claw'
       input.trigger('input')
       await sleep(20)
-      expect(iframe.contentDocument!.querySelectorAll('mark.md-search-match')).toHaveLength(1)
+      const frameRegistry = (iframe.contentWindow as unknown as { CSS: { highlights: Map<string, unknown> } }).CSS.highlights
+      expect(frameRegistry.get('cb-search-match')).toBeDefined()
 
       input.trigger('keydown', { key: 'Escape' })
       await sleep(20)
-      expect(iframe.contentDocument!.querySelectorAll('mark.md-search-match')).toHaveLength(0)
+      expect(frameRegistry.has('cb-search-match')).toBe(false)
+      expect(frameRegistry.has('cb-search-match-active')).toBe(false)
       expect(iframe.contentDocument!.body.textContent).toBe('clawbench')
       wrapper.unmount()
     })
@@ -324,18 +378,19 @@ describe('PreviewSearchBar', () => {
       await sleep(20)
       expect(wrapper.find('.cm-search-match-info').text()).toBe('1/2')
 
-      // The file changed on disk: the old marks are gone, one match remains.
+      // The file changed on disk: the old document is gone, one match remains.
       await reloadIframe(iframe, '<p>alpha only</p>')
 
       expect(wrapper.find('.cm-search-match-info').text()).toBe('1/1')
-      const marks = iframe.contentDocument!.querySelectorAll('mark.md-search-match')
-      expect(marks).toHaveLength(1)
-      // The mark must belong to the CURRENT document, not the destroyed one.
-      expect(marks[0].isConnected).toBe(true)
+      const frameRegistry = (iframe.contentWindow as unknown as { CSS: { highlights: Map<string, { ranges: Range[] }> } }).CSS.highlights
+      const ranges = frameRegistry.get('cb-search-match')?.ranges ?? []
+      expect(ranges).toHaveLength(1)
+      // The range must belong to the CURRENT document, not the destroyed one.
+      expect(ranges[0].startContainer.isConnected).toBe(true)
       wrapper.unmount()
     })
 
-    it('keeps navigation working after a reload (marks are not stale)', async () => {
+    it('keeps navigation working after a reload (ranges are not stale)', async () => {
       const iframe = seedIframe('<p>alpha one</p><p>alpha two</p><p>alpha three</p>')
       const wrapper = mountBar({ open: true, iframe })
       await sleep(20)
@@ -349,14 +404,12 @@ describe('PreviewSearchBar', () => {
 
       // Counter reflects the new document…
       expect(wrapper.find('.cm-search-match-info').text()).toBe('1/2')
-      // …and "next" actually advances instead of no-oping on a detached mark.
+      // …and "next" actually advances instead of no-oping on a stale range.
       input.trigger('keydown', { key: 'Enter' })
       await sleep(20)
       expect(wrapper.find('.cm-search-match-info').text()).toBe('2/2')
-      // The active mark is live in the iframe document.
-      const active = iframe.contentDocument!.querySelector('mark.md-search-match-active')
-      expect(active).not.toBeNull()
-      expect(active!.isConnected).toBe(true)
+      const frameRegistry = (iframe.contentWindow as unknown as { CSS: { highlights: Map<string, unknown> } }).CSS.highlights
+      expect(frameRegistry.get('cb-search-match-active')).toBeDefined()
       wrapper.unmount()
     })
 
@@ -367,7 +420,8 @@ describe('PreviewSearchBar', () => {
 
       await reloadIframe(iframe, '<p>alpha two</p>')
 
-      expect(iframe.contentDocument!.querySelectorAll('mark.md-search-match')).toHaveLength(0)
+      const frameRegistry = (iframe.contentWindow as unknown as { CSS: { highlights: Map<string, unknown> } }).CSS.highlights
+      expect(frameRegistry.has('cb-search-match')).toBe(false)
       wrapper.unmount()
     })
 
@@ -382,9 +436,10 @@ describe('PreviewSearchBar', () => {
       wrapper.unmount()
 
       // A reload after unmount must not touch the document (the component is
-      // gone; wrapping marks now would be an orphaned write).
+      // gone; painting highlights now would be an orphaned write).
       await reloadIframe(iframe, '<p>alpha two</p>')
-      expect(iframe.contentDocument!.querySelectorAll('mark.md-search-match')).toHaveLength(0)
+      const frameRegistry = (iframe.contentWindow as unknown as { CSS: { highlights: Map<string, unknown> } }).CSS.highlights
+      expect(frameRegistry.has('cb-search-match')).toBe(false)
     })
   })
 })

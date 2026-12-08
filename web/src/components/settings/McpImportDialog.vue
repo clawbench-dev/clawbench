@@ -330,6 +330,6 @@ function handleClose() {
   color: var(--color-red);
   font-size: var(--font-size-sm);
   line-height: var(--line-height-normal);
-  word-break: break-word;
+  overflow-wrap: break-word;
 }
 </style>

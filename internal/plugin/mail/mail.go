@@ -14,6 +14,8 @@ import (
 
 	"clawbench/internal/httpx"
 	mailcore "clawbench/internal/mail"
+	"clawbench/internal/mailstore"
+	"clawbench/internal/mailtrans"
 	"clawbench/internal/service"
 )
 
@@ -354,6 +356,8 @@ func ServeMailMessageSubRoutes(w http.ResponseWriter, r *http.Request) {
 		serveMailMessageDelete(w, r, id)
 	case sub == "reply-context":
 		serveMailReplyContext(w, r, id)
+	case sub == "translate":
+		serveMailMessageTranslate(w, r, id)
 	case strings.HasPrefix(sub, "attachments/"):
 		attID, err := strconv.ParseInt(strings.TrimPrefix(sub, "attachments/"), 10, 64)
 		if err != nil || attID <= 0 {
@@ -461,6 +465,65 @@ func serveMailReplyContext(w http.ResponseWriter, r *http.Request, id int64) {
 		return
 	}
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"context": ctx})
+}
+
+// serveMailMessageTranslate handles POST /api/mail/messages/{id}/translate.
+//
+// Translation goes through the shared summary model; the result is cached per
+// (message, language), so the second request for the same language returns
+// immediately. `refresh` is the reader's explicit "retranslate".
+// serveMailMessageTranslate handles /api/mail/messages/{id}/translate.
+//
+// GET returns the most recent cached translation (or null) so the reader can
+// restore it when the mail is reopened. POST translates: the result is cached
+// per (message, language), so asking for a language again returns immediately;
+// `refresh` is the reader's explicit "retranslate".
+func serveMailMessageTranslate(w http.ResponseWriter, r *http.Request, id int64) {
+	switch r.Method {
+	case http.MethodGet:
+		translation, found, err := mailstore.LatestMailTranslation(id)
+		if err != nil {
+			writeMailError(w, r, err)
+			return
+		}
+		var payload any
+		if found {
+			rewriteTranslationCids(&translation, id)
+			payload = translation
+		}
+		httpx.WriteJSON(w, http.StatusOK, map[string]any{"translation": payload})
+	case http.MethodPost:
+		var req struct {
+			TargetLang string `json:"targetLang"`
+			Refresh    bool   `json:"refresh"`
+		}
+		if !httpx.DecodeJSON(w, r, &req) {
+			return
+		}
+		translation, err := mailtrans.Translate(r.Context(), id, req.TargetLang, req.Refresh)
+		if err != nil {
+			writeMailError(w, r, err)
+			return
+		}
+		rewriteTranslationCids(&translation, id)
+		httpx.WriteJSON(w, http.StatusOK, map[string]any{"translation": translation})
+	default:
+		httpx.WriteLocalizedErrorf(w, r, http.StatusMethodNotAllowed, "MethodNotAllowed")
+	}
+}
+
+// rewriteTranslationCids points inline images in a translated body at the
+// attachment endpoint, exactly as the detail response does: the stored markup
+// still carries the original cid: URLs.
+func rewriteTranslationCids(tr *mailstore.MailTranslation, id int64) {
+	if tr.BodyHTML == "" || !strings.Contains(strings.ToLower(tr.BodyHTML), "cid:") {
+		return
+	}
+	atts, err := mailstore.ListMailAttachments(id)
+	if err != nil {
+		return
+	}
+	tr.BodyHTML = rewriteCidURLs(tr.BodyHTML, id, atts)
 }
 
 func serveMailAttachment(w http.ResponseWriter, r *http.Request, messageID, attID int64) {
@@ -620,6 +683,9 @@ func writeMailError(w http.ResponseWriter, r *http.Request, err error) {
 		httpx.WriteLocalizedErrorf(w, r, http.StatusBadRequest, "MailAttachmentTooLarge",
 			map[string]any{"MaxMB": service.MailMaxAttachmentBytes() / (1024 * 1024)})
 	default:
+		if writeMailTranslateError(w, r, err) {
+			return
+		}
 		switch mailcore.KindOf(err) {
 		case mailcore.KindAuth:
 			httpx.WriteLocalizedErrorf(w, r, http.StatusBadRequest, "MailAuthFailed")
@@ -637,4 +703,26 @@ func writeMailError(w http.ResponseWriter, r *http.Request, err error) {
 			httpx.WriteLocalizedErrorf(w, r, http.StatusBadGateway, "MailServerError")
 		}
 	}
+}
+
+// writeMailTranslateError maps a translation failure. Kept out of
+// writeMailError so that switch stays readable (and under the complexity gate);
+// it reports whether it answered, so the caller can fall through when the error
+// is not ours.
+func writeMailTranslateError(w http.ResponseWriter, r *http.Request, err error) bool {
+	switch {
+	case errors.Is(err, mailtrans.ErrUnsupportedLang):
+		httpx.WriteLocalizedErrorf(w, r, http.StatusBadRequest, "MailTranslateBadLang")
+	case errors.Is(err, mailtrans.ErrNoModel):
+		httpx.WriteLocalizedErrorf(w, r, http.StatusBadRequest, "MailTranslateNoModel")
+	case errors.Is(err, mailtrans.ErrNoBody):
+		httpx.WriteLocalizedErrorf(w, r, http.StatusBadRequest, "MailTranslateNoBody")
+	case errors.Is(err, mailtrans.ErrTooLong):
+		httpx.WriteLocalizedErrorf(w, r, http.StatusBadRequest, "MailTranslateTooLong")
+	case errors.Is(err, mailtrans.ErrModelFailed):
+		httpx.WriteLocalizedErrorf(w, r, http.StatusBadGateway, "MailTranslateFailed")
+	default:
+		return false
+	}
+	return true
 }

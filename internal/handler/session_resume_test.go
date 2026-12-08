@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -1126,6 +1127,15 @@ func TestServeACPSessions_DedupDuplicateSessionIds(t *testing.T) {
 func TestServeACPLoadSession_SuccessWithReplay(t *testing.T) {
 	env, teardown := setupTestEnv(t)
 	defer teardown()
+
+	// The title is derived from the replay, but deriveSessionTitleForAgent
+	// prefers a real transcript at ~/.claude/projects/<munged cwd>/<id>.jsonl when
+	// one exists. Without an empty HOME this case asserts against whatever the
+	// machine running it happens to have there — green locally, red on a runner
+	// whose home directory already holds a transcript for this id. Point HOME at
+	// an empty directory so the transcript source cannot win.
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("USERPROFILE", os.Getenv("HOME"))
 
 	agentID := "acp-load-replay"
 	acpSessionID := "acp-sid-replay-001"

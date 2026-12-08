@@ -24,11 +24,11 @@ import (
 	gossh "golang.org/x/crypto/ssh"
 
 	"clawbench/internal/model"
-	"clawbench/internal/service"
+	"clawbench/internal/portregistry"
 )
 
 // testServerHelper creates and starts an SSH server on a random port for testing.
-func testServerHelper(t *testing.T, password string, portReg *service.ProxyRegistry) *Server {
+func testServerHelper(t *testing.T, password string, portReg *portregistry.Registry) *Server {
 	t.Helper()
 	srv := NewServer(model.PortForwardConfig{Enabled: true, Port: 0}, 0, password, portReg)
 
@@ -130,9 +130,9 @@ func startEchoServer(t *testing.T) int {
 	return port
 }
 
-func newTestRegistry(t *testing.T) *service.ProxyRegistry {
+func newTestRegistry(t *testing.T) *portregistry.Registry {
 	t.Helper()
-	r := service.NewProxyRegistry(0)
+	r := portregistry.NewProxyRegistry(0)
 	t.Cleanup(func() { r.Stop() })
 	return r
 }
@@ -296,7 +296,7 @@ func TestSSHPortForward_AllowedButUnregisteredPortWorks(t *testing.T) {
 
 func TestSSHPortForward_DisallowedPortRejectedByTunnel(t *testing.T) {
 	// Create a registry that only allows specific ports
-	r := service.NewProxyRegistry(0)
+	r := portregistry.NewProxyRegistry(0)
 	r.SetAllowedPorts("3000-4000")
 	defer r.Stop()
 
@@ -389,7 +389,7 @@ func TestSSHPortForward_MultiplePorts(t *testing.T) {
 
 func TestSSHPortForward_DisallowedPortRejected(t *testing.T) {
 	// Create a registry that only allows specific ports
-	r := service.NewProxyRegistry(0)
+	r := portregistry.NewProxyRegistry(0)
 	r.SetAllowedPorts("3000-4000")
 	defer r.Stop()
 

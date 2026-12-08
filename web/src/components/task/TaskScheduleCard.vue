@@ -76,7 +76,7 @@ const nextRunAt = computed(() => props.task.nextRunAt as string | undefined)
   font-size: var(--font-size-md);
   color: var(--text-primary, #1a1a1a);
   text-align: right;
-  word-break: break-word;
+  overflow-wrap: break-word;
 }
 .overview-value.font-mono {
   font-family: var(--font-mono);

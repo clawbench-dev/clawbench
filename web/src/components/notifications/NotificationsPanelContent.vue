@@ -14,7 +14,6 @@
         :title="t('notifications.refresh')"
         @click="refresh"
       >
-        <span class="action-label">{{ t('notifications.refresh') }}</span>
       </RefreshButton>
       <button
         class="header-btn"
@@ -24,7 +23,6 @@
         @click="onClear"
       >
         <Trash2 :size="14" />
-        <span class="action-label">{{ t('notifications.clear') }}</span>
       </button>
     </ActionBar>
 

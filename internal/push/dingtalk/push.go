@@ -2,10 +2,7 @@ package dingtalk
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
-	"log/slog"
-	"time"
 	"unicode/utf8"
 
 	"clawbench/internal/push/common"
@@ -37,68 +34,38 @@ func PushSessionEvent(sessionID, status, sessionTitle, responsePreview, projectP
 		return false
 	}
 
-	var title, markdown string
+	var title string
 
 	switch status {
-	case "completed":
-		title = common.T("PushSessionCompleted")
-		replyHint := "\n\n---\n" + common.T("PushReplyHintSend")
-		markdown = fmt.Sprintf("### %s\n**%s**: %s\n\n**%s**: %s\n\n%s%s",
-			title,
-			common.T("PushLabelSession"), sessionTitle,
-			common.T("PushLabelProject"), projectPath,
-			truncateForDingTalk(responsePreview),
-			replyHint)
-	case "cancelled":
-		title = common.T("PushSessionCancelled")
-		replyHint := "\n\n---\n" + common.T("PushReplyHintSend")
-		markdown = fmt.Sprintf("### %s\n**%s**: %s\n\n**%s**: %s\n\n%s%s",
-			title,
-			common.T("PushLabelSession"), sessionTitle,
-			common.T("PushLabelProject"), projectPath,
-			truncateForDingTalk(responsePreview),
-			replyHint)
+	case "completed", "cancelled":
+		if status == "completed" {
+			title = common.T("PushSessionCompleted")
+		} else {
+			title = common.T("PushSessionCancelled")
+		}
+		preview := truncateForDingTalk(responsePreview)
+		return sendToAllSubscribers(title, func(userID string) string {
+			return fmt.Sprintf("### %s\n%s\n\n%s\n\n%s%s",
+				title,
+				common.LabelValue(common.T("PushLabelSession"), sessionTitle),
+				common.LabelValue(common.T("PushLabelProject"), projectPath),
+				preview,
+				"\n\n---\n"+common.ReplyHint(userID, sessionID, "PushReplyHintSend"))
+		})
 	case "permission_pending":
 		title = common.T("PushActionRequired")
-		replyHint := "\n\n---\n" + common.T("PushReplyHintQueue")
-		detail := formatPermissionDetail(toolName, toolInput)
-		markdown = fmt.Sprintf("### %s\n**%s**: %s\n\n**%s**: %s\n\n%s%s",
-			title,
-			common.T("PushLabelSession"), sessionTitle,
-			common.T("PushLabelProject"), projectPath,
-			detail,
-			replyHint)
+		detail := common.PermissionDetailMarkdown(toolName, toolInput)
+		return sendToAllSubscribers(title, func(userID string) string {
+			return fmt.Sprintf("### %s\n%s\n\n%s\n\n%s%s",
+				title,
+				common.LabelValue(common.T("PushLabelSession"), sessionTitle),
+				common.LabelValue(common.T("PushLabelProject"), projectPath),
+				detail,
+				"\n\n---\n"+common.ReplyHint(userID, sessionID, "PushReplyHintQueue"))
+		})
 	default:
 		return false
 	}
-
-	return sendToAllSubscribers(title, markdown)
-}
-
-// formatPermissionDetail formats toolName and toolInput into DingTalk Markdown
-// for permission approval notifications. Parses toolInput JSON to extract
-// command and file_path, matching the frontend PermissionApproval card logic.
-func formatPermissionDetail(toolName, toolInput string) string {
-	var detail string
-	if toolName != "" {
-		detail += fmt.Sprintf("**%s**: %s\n\n", common.T("PushLabelAction"), toolName)
-	}
-	if toolInput != "" {
-		var parsed map[string]any
-		if err := json.Unmarshal([]byte(toolInput), &parsed); err == nil {
-			if command, _ := parsed["command"].(string); command != "" {
-				detail += fmt.Sprintf("**%s**: `%s`\n\n", common.T("PushLabelCommand"), command)
-			}
-			filePath, _ := parsed["file_path"].(string)
-			if filePath == "" {
-				filePath, _ = parsed["path"].(string)
-			}
-			if filePath != "" {
-				detail += fmt.Sprintf("**%s**: `%s`\n\n", common.T("PushLabelFile"), filePath)
-			}
-		}
-	}
-	return detail
 }
 
 // PushTaskEvent sends a DingTalk push notification for a task event.
@@ -114,93 +81,64 @@ func PushTaskEvent(taskID, status, taskName, responsePreview, projectPath string
 	switch status {
 	case "running":
 		title = common.T("PushTaskStarted")
-		markdown = fmt.Sprintf("### %s\n**%s**: %s\n\n**%s**: %s",
+		markdown = fmt.Sprintf("### %s\n%s\n\n%s",
 			title,
-			common.T("PushLabelTask"), taskName,
-			common.T("PushLabelProject"), projectPath)
+			common.LabelValue(common.T("PushLabelTask"), taskName),
+			common.LabelValue(common.T("PushLabelProject"), projectPath))
 	case "completed":
 		title = common.T("PushTaskCompleted")
-		markdown = fmt.Sprintf("### %s\n**%s**: %s\n\n**%s**: %s\n\n%s",
+		markdown = fmt.Sprintf("### %s\n%s\n\n%s\n\n%s",
 			title,
-			common.T("PushLabelTask"), taskName,
-			common.T("PushLabelProject"), projectPath,
+			common.LabelValue(common.T("PushLabelTask"), taskName),
+			common.LabelValue(common.T("PushLabelProject"), projectPath),
 			truncateForDingTalk(responsePreview))
 	case "failed":
 		title = common.T("PushTaskFailed")
-		markdown = fmt.Sprintf("### %s\n**%s**: %s\n\n**%s**: %s\n\n%s",
+		markdown = fmt.Sprintf("### %s\n%s\n\n%s\n\n%s",
 			title,
-			common.T("PushLabelTask"), taskName,
-			common.T("PushLabelProject"), projectPath,
+			common.LabelValue(common.T("PushLabelTask"), taskName),
+			common.LabelValue(common.T("PushLabelProject"), projectPath),
 			truncateForDingTalk(responsePreview))
 	case "cancelled":
 		title = common.T("PushTaskCancelled")
-		markdown = fmt.Sprintf("### %s\n**%s**: %s\n\n**%s**: %s\n\n%s",
+		markdown = fmt.Sprintf("### %s\n%s\n\n%s\n\n%s",
 			title,
-			common.T("PushLabelTask"), taskName,
-			common.T("PushLabelProject"), projectPath,
+			common.LabelValue(common.T("PushLabelTask"), taskName),
+			common.LabelValue(common.T("PushLabelProject"), projectPath),
 			truncateForDingTalk(responsePreview))
 	default:
 		return false
 	}
 
-	return sendToAllSubscribers(title, markdown)
+	// A task notification names no session, so there is no row to reply to.
+	return sendToAllSubscribers(title, func(string) string { return markdown })
 }
 
 // sendToAllSubscribers sends a notification to all subscribed users directly.
 // Fire-and-forget: success or failure is logged, no retry or DB persistence.
 // Suppresses push when a WebSocket client is connected (user is viewing the UI).
 // Returns true if at least one subscriber received the notification.
-func sendToAllSubscribers(title, markdown string) bool {
-	// Only push in dingtalk mode
-	mode := GetPushMode()
-	if mode != "dingtalk" {
-		return false
-	}
-
-	// Suppress DingTalk push when a client is actively connected via WebSocket.
-	// Consistent with native notification logic: if the user is viewing the UI,
-	// no push notification is needed. HasConnectedClients() returns true when
-	// at least one browser/WebView WS is active (i.e., user is in foreground).
-	//
-	// NOTE: On desktop browsers, WS connections persist when the tab is backgrounded,
-	// so DingTalk notifications may be over-suppressed. This is acceptable because:
-	// 1. On Android (primary DingTalk use case), WS disconnects on background,
-	//    so foreground detection is accurate.
-	// 2. On desktop, native browser notifications are the primary channel
-	//    (push_mode=native), so DingTalk over-suppression is a non-issue.
-	if clientChecker != nil && clientChecker.HasConnectedClients() {
-		slog.Debug("dingtalk: suppressing push, client is connected", "title", title)
-		return false
-	}
-
-	subscribers, err := db.GetSubscribers()
-	if err != nil {
-		slog.Warn("dingtalk: get subscribers failed", "error", err)
-		return false
-	}
-	if len(subscribers) == 0 {
-		return false
-	}
-
+func sendToAllSubscribers(title string, render func(userID string) string) bool {
 	mgr := GetManager()
 	if mgr == nil {
 		return false
 	}
-
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-	defer cancel()
-
-	sent := 0
-	for _, sub := range subscribers {
-		if err := mgr.SendMarkdownMessage(ctx, sub.UserID, title, markdown); err != nil {
-			slog.Warn("dingtalk: send failed", "error", err, "user_id", sub.UserID)
-		} else {
-			sent++
-		}
-	}
-
-	slog.Debug("dingtalk: sent notifications", "sent", sent, "total", len(subscribers), "title", title)
-	return sent > 0
+	// Suppression, the subscriber list and the per-recipient loop live in
+	// common.FanOut so all three channels behave identically (see the note
+	// there about deliberate over-suppression on desktop).
+	return common.FanOut(context.Background(), common.FanOutArgs{
+		Channel:     "dingtalk",
+		Mode:        "dingtalk",
+		Title:       title,
+		Clients:     clientChecker,
+		Subscribers: db,
+		Send: func(ctx context.Context, sub common.SubscriberInfo) error {
+			// Rendered per recipient: the "reply N" hint names the row THAT user
+			// holds, and two users who ran /ls at different moments hold
+			// different numbering for the same session.
+			return mgr.SendMarkdownMessage(ctx, sub.UserID, title, render(sub.UserID))
+		},
+	})
 }
 
 // PushMessage sends a DingTalk notification whose wording the caller rendered.
@@ -222,5 +160,5 @@ func PushMessage(title, body string) bool {
 	if body != "" {
 		card += "\n\n" + body
 	}
-	return sendToAllSubscribers(title, card)
+	return sendToAllSubscribers(title, func(string) string { return card })
 }

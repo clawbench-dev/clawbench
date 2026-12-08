@@ -708,14 +708,14 @@ describe('FileManagerContent — preview mode', () => {
 
   it('keeps preview mode reachable when the toolbar runs out of room', async () => {
     // The folding itself is ActionBar's job (covered by its own test). Here we
-    // pin that the toggle is a labelled toolbar button, which is what the menu
-    // entry is built from.
+    // pin that the toggle is a toolbar button with a title, which is what the
+    // menu entry is built from.
     mocks.mockIsTouchPrimary.value = false
     const wrapper = mountContent()
 
     const toggle = wrapper.findAll('.toolbar-btn').find(b => (b.attributes('title') ?? '').includes('预览'))
     expect(toggle).toBeTruthy()
-    expect(toggle!.find('.action-label').exists()).toBe(true)
+    expect(toggle!.attributes('title')).toBeTruthy()
 
     await toggle!.trigger('click')
     expect(mocks.mockLocalConfig.filePreviewMode).toBe(true)
@@ -2050,15 +2050,102 @@ describe('thumbnail lazy mounting', () => {
 
 // ── Content (grep) search dialog wiring ──
 
-describe('FileManagerContent — toolbar labels', () => {
-  it('labels the browse toolbar when the row can hold them', async () => {
-    // jsdom has no layout: the toolbar measures 0 wide and assumes room. The
-    // overflow maths lives in ActionBar.test.ts; this pins the wiring.
+describe('FileManagerContent — toolbar buttons', () => {
+  it('names every browse-toolbar button through its tooltip', async () => {
+    // The buttons are icons only: `title` is the one place the wording lives,
+    // and it is also what ActionBar copies into the "more" menu. The overflow
+    // maths lives in ActionBar.test.ts; this pins the wiring.
     const wrapper = mountContent()
     await nextTick()
     const bar = wrapper.find('.dir-toolbar-btns:not(.ms-toolbar-btns)')
-    expect(bar.classes()).toContain('ab--labels')
-    expect(bar.findAll('.action-label').length).toBeGreaterThanOrEqual(5)
+    expect(bar.classes()).not.toContain('ab--labels')
+    expect(bar.findAll('.action-label').length).toBe(0)
+    const buttons = bar.findAll('button')
+    expect(buttons.length).toBeGreaterThanOrEqual(5)
+    for (const b of buttons) {
+      expect(b.attributes('title') || '', 'every button needs a tooltip').toBeTruthy()
+    }
+    wrapper.unmount()
+  })
+})
+
+/**
+ * The browse toolbar's switches (preview, multi-select, hidden files, grid/list)
+ * only change the colour of their own icon. Each click must say what it just
+ * did — and say WHICH switch, since they sit next to each other.
+ */
+describe('FileManagerContent — switch click feedback', () => {
+  function titleOf(mockCalls: unknown[][], index = 0): string {
+    return String(mockCalls[index]?.[0] ?? '')
+  }
+
+  it('reports preview mode with the switch named', async () => {
+    mocks.mockToastShow.mockClear()
+    const wrapper = mountContent()
+    await nextTick()
+
+    const preview = wrapper.findAll('.dir-toolbar-btns button')
+      .find(b => (b.attributes('title') ?? '').includes('预览'))
+    expect(preview, 'the preview switch must exist').toBeTruthy()
+    await preview!.trigger('click')
+    await nextTick()
+
+    expect(mocks.mockToastShow).toHaveBeenCalled()
+    expect(titleOf(mocks.mockToastShow.mock.calls)).toBe('file.toggleToast.on')
+
+    // Clicking again reports the other state, not the same one twice.
+    mocks.mockToastShow.mockClear()
+    await preview!.trigger('click')
+    await nextTick()
+    expect(titleOf(mocks.mockToastShow.mock.calls)).toBe('file.toggleToast.off')
+    wrapper.unmount()
+  })
+
+  it('reports multi-select as a named switch', async () => {
+    mocks.mockToastShow.mockClear()
+    const wrapper = mountContent()
+    await nextTick()
+
+    const multi = wrapper.findAll('.dir-toolbar-btns button')
+      .find(b => (b.attributes('title') ?? '').includes('多选'))
+    expect(multi, 'the multi-select switch must exist').toBeTruthy()
+    await multi!.trigger('click')
+    await nextTick()
+
+    expect(titleOf(mocks.mockToastShow.mock.calls)).toBe('file.toggleToast.on')
+    wrapper.unmount()
+  })
+
+  it('reports hidden files through the state word, not on/off', async () => {
+    // "Hidden files: on" would read as "hidden files are now visible". The name
+    // is the noun, so the value has to be the state word instead.
+    mocks.mockToastShow.mockClear()
+    const wrapper = mountContent({ showHidden: false })
+    await nextTick()
+
+    const hidden = wrapper.findAll('.dir-toolbar-btns button')
+      .find(b => (b.attributes('title') ?? '').includes('隐藏文件'))
+    expect(hidden, 'the hidden-files switch must exist').toBeTruthy()
+    await hidden!.trigger('click')
+    await nextTick()
+
+    expect(titleOf(mocks.mockToastShow.mock.calls)).toBe('file.toggleToast.onAlternate')
+    expect(wrapper.emitted('toggleHidden')).toBeTruthy()
+    wrapper.unmount()
+  })
+
+  it('reports the view switch with the view it landed on', async () => {
+    mocks.mockToastShow.mockClear()
+    const wrapper = mountContent()
+    await nextTick()
+
+    const view = wrapper.findAll('.dir-toolbar-btns button')
+      .find(b => (b.attributes('title') ?? '') === '网格')
+    expect(view, 'the view switch must exist').toBeTruthy()
+    await view!.trigger('click')
+    await nextTick()
+
+    expect(titleOf(mocks.mockToastShow.mock.calls)).toBe('file.toggleToast.onAlternate')
     wrapper.unmount()
   })
 })

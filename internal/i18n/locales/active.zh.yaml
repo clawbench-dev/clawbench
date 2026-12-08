@@ -230,97 +230,113 @@ MailNotifyMoreItems: '- …另有 {{.Count}} 封'
 # 交互式卡片，少数文案仅强调或语序不同，故按平台分列以保留各自既有输出。
 PushLabelSession: 会话
 PushLabelProject: 项目
+# 提问卡片的标题行。提问卡片在界面上是一排按钮，IM 里没有这种卡片，
+# 所以推送正文改写成「问题 + 选项」的文本，这一行说明下面问的是什么。
+PushLabelQuestion: 需要你选择
 PushLabelTask: 任务
 PushLabelAction: 操作
 PushLabelCommand: 命令
 PushLabelFile: 文件
-PushReplyHintSend: 直接回复消息即可继续这个会话
-PushReplyHintQueue: 直接回复消息即可排进队列
+# 「标签：值」的拼接。冒号必须跟着语言走（中文全角、英文半角），
+# 所以它属于文案而不是代码里的格式串——写在代码里就必然有一边是错的。
+# Bold 版用于 Markdown 渠道，Plain 版用于微信（纯文本）。
+PushLabelValue: '**{{.Label}}**：{{.Value}}'
+PushLabelValuePlain: '{{.Label}}：{{.Value}}'
+# 只有标签、下面跟一块内容时用的标题行（提问卡片就是这样）。
+PushLabelHeading: '**{{.Label}}**：'
+PushLabelHeadingPlain: '{{.Label}}：'
+PushReplyHintSend: 回复 `{{.Row}}` 继续这个会话
+PushReplyHintSendPlain: 回复 {{.Row}} 继续这个会话
+PushReplyHintSendNoRow: 直接回复这条消息就能接着聊。想切换到其他会话，发 /ls 看列表。
+PushReplyHintQueue: 回复 `{{.Row}}` 继续这个会话（会排进队列）
+PushReplyHintQueuePlain: 回复 {{.Row}} 继续这个会话（会排进队列）
+PushReplyHintQueueNoRow: 直接回复这条消息就能接着聊（会排进队列）。想切换到其他会话，发 /ls 看列表。
 PushSessionServiceUnavailableCommand: 会话服务不可用，请稍后再试。
 PushSessionUnavailableCommand: 会话不可用，请发送 /ls 重新选择。
 PushSessionServiceUnavailable: 会话服务不可用，文件未发送。
 PushSessionUnavailable: 会话不可用，文件未发送。
-PushSendFileFailed: '发送文件失败: '
-PushFileSent: 文件已发送
+PushSendFileFailed: '发送文件失败：'
 PushFileTooLarge: 文件超过大小上限（{{.MaxMB}} MB），未发送。
 PushFilesDownloadFailed: 文件下载失败，未发送（{{.Count}} 个）。
 PushFileDownloadFailed: 文件下载失败，未发送。
-PushSentToSessionBold: 已发送到会话 **{{.Label}}**，AI 正在处理
-PushSentToSessionPlain: 已发送到会话 {{.Label}}，AI 正在处理
+PushSentToSession: 已发送到会话 {{.Label}}。
 PushFilesCount: （共 {{.Count}} 个文件）
 PushPartialDownloadFailed: '⚠️ 有 {{.Count}} 个文件下载失败，未发送。'
 PushAttachmentsTruncated: '⚠️ 附件数量超过上限（{{.Max}}），仅发送前 {{.Sent}} 个。'
 PushUnsupportedMsgType: 暂不支持该消息类型（{{.Type}}）。请发送文字、图片或文件。
-PushSendMessageFailed: '发送消息失败: '
+PushSendMessageFailed: '发送消息失败：'
 PushMessageSent: 消息已发送
-PushNoSessionSelected: 尚未选择会话。发送 /ls 查看会话列表，回复序号即可选择；发 /help 查看全部命令。
+PushNoProjectName: （无项目）
+PushNoSessionSelected: 尚未选择会话。发送 `/ls` 查看会话列表，回复序号即可选择；发送 `/help` 查看全部命令。
 PushErrorTitle: 错误
+PushReplyNoticeTitle: ClawBench
 PushUnsupportedTitle: 暂不支持
 PushSelectSessionTitle: 请选择会话
 PushSubscribedTitle: 已订阅
 PushSessionListTitle: 会话列表
 PushStatusTitle: 会话状态
 PushStatusBody: |-
-  当前会话：**{{.Label}}**
-
-  所在项目：**{{.Project}}**
+  当前会话：{{.Label}}
 
   处理状态：{{.State}}
-PushUntitledSession: 一个还没有标题的新会话
 PushStatusRunning: 正在处理
 PushStatusIdle: 空闲
-PushModelTitle: 会话「{{.Label}}」可用模型：
+PushModelTitle: '{{.Label}} 的可用模型：'
 PushModelCurrentMark: （当前）
-PushModelSelectHint: 发送 /model 序号 或 /model 模型名 切换。
-PushModelUnknown: 没找到「{{.Value}}」，可选 1–{{.Count}}。发送 /model 查看列表。
+PushModelSelectHint: 发送 `/model 序号` 或 `/model 模型名` 切换。
+PushModelUnknown: 没找到「{{.Value}}」，可选 1–{{.Count}}。发送 `/model` 查看列表。
 PushModelListFailed: 暂时取不到模型列表，请稍后再试。
 PushModelSwitchFailed: '切换模型失败：'
-PushModelSelected: 已把会话「{{.Session}}」的模型切换为「{{.Model}}」，下一条消息起生效。
-PushNoModelsAvailable: 会话「{{.Label}}」的 Agent 还没有上报可用模型。
-PushCommandUnsupportedHere: 这个推送渠道还不支持 {{.Command}} 命令。
-PushPickListExpired: 会话列表已过期，请重新发送 /ls 查看。
-PushInvalidPick: 无法识别「{{.Value}}」，请发送 /ls 查看列表后回复序号。
-PushPickOutOfRange: 序号超出范围（共 {{.Count}} 个），发送 /ls 查看列表。
-PushPickSessionGone: 这个会话已被删除，请发送 /ls 重新选择。
-PushSelectedSession: 已选择会话 **{{.Label}}**，之后直接发消息即可。
-PushSessionListIntro: 回复序号选择会话，**@序号 消息** 只把这条消息发给对应会话：
-PushSessionListIntroFeishu: 回复序号选择会话，**@序号** 消息 只把这条消息发给对应会话：
+PushModelSelected: 已切换会话「{{.Session}}」的模型为「{{.Model}}」，下一条消息起生效。
+PushNoModelsAvailable: '{{.Label}} 当前没有可选的模型。请在 ClawBench 里为该智能体的模型提供商配置模型后重试。'
+PushCommandUnsupportedHere: 这里还不支持 `{{.Command}}` 命令。
+PushPickNoList: 还没有会话列表。发送 `/ls` 查看。
+PushInvalidPick: 无法识别「{{.Value}}」。发送 `/ls` 查看列表，再回复序号。
+PushPickOutOfRange: 序号超出范围（共 {{.Count}} 个）。发送 `/ls` 查看列表。
+PushPickSessionGone: 这个会话已被删除。下面是刷新后的列表，回复序号重新选择：
+PushSelectedSession: 已选择 {{.Label}}。之后直接发消息即可。
+PushSessionListIntro: 回复序号即可切换会话；发送 `@序号` 只切换不发消息，发送 `@序号 消息` 只把这条消息发给对应会话：
 PushNoProject: （无项目）
 PushNoTitle: （无标题）
-PushSessionLabelPrefix: '会话 '
+PushSessionLabelWithProject: 「{{.Project}} / {{.Label}}」
 PushSubscribedNoAvailableDingtalk: 已订阅 ClawBench 通知。暂无可用会话。
 PushSubscribedNoAvailableFeishu: ClawBench 通知已订阅。暂无可用会话。
 PushSubscribedListFailedDingtalk: 已订阅 ClawBench 通知。获取会话列表失败。
 PushSubscribedListFailedFeishu: ClawBench 通知已订阅。获取会话列表失败。
 PushSubscribedNoSessionsDingtalk: 已订阅 ClawBench 通知。暂无会话。
 PushSubscribedNoSessionsFeishu: ClawBench 通知已订阅。暂无会话。
-PushSessionListIntroWechat: 回复序号选择会话，@序号 消息 只把这条消息发给对应会话：
 PushSubscribedNoAvailableWechat: ClawBench 微信通知已订阅。暂无可用会话。
 PushSubscribedListFailedWechat: ClawBench 微信通知已订阅。获取会话列表失败。
 PushSubscribedNoSessionsWechat: ClawBench 微信通知已订阅。暂无会话。
 PushWeChatNotLoggedIn: 已选择微信推送但尚未登录，请在「设置 → 推送通知」中扫码登录。
+# 飞书扫码建应用（POST /api/push/feishu/login/*）的失败提示。这几句只在这里
+# 拼一次、随 JSON 返回给设置页原样显示，所以必须走本地化表；前端不重写它们。
+FeishuSetupDenied: 手机上取消了创建
+FeishuSetupExpired: 二维码已过期，请重新生成
+FeishuSetupCancelled: 已取消
+FeishuSetupNoQR: 无法生成二维码，请检查网络后重试
 PushQuoteLabel: 引用
 PushQuoteMedia: 媒体
 PushMultipleRunningSessions: 匹配到多个正在运行的会话，请使用更长的 ID（{{.ID}}…）
 PushMultipleSessions: 匹配到多个会话，请使用更长的 ID（{{.ID}}…）
 PushSessionNotFound: 未找到会话 {{.ID}}
 PushInvalidSessionID: '会话 ID 格式无效（需 8 位以上十六进制）：{{.ID}}'
-PushRecentSessionUnavailable: 最近会话不可用，请用 /ls 重新选择：{{.Error}}
+PushRecentSessionUnavailable: 会话已不存在。
 PushShowTitle: 最近回复
 PushShowEmpty: 该会话还没有已完成的回复。
 PushShowRunning: 当前回合仍在生成，以下为**上一条**已完成的回复。
-PushShowSessionLabel: 会话 **{{.Label}}**
+PushShowSessionLabel: '{{.Label}}'
 PushStoppedTitle: 已停止
-PushStoppedRunning: 已停止会话 **{{.Label}}**，清空 {{.Count}} 条排队消息。
-PushStoppedIdle: 会话 **{{.Label}}** 未在运行，清空 {{.Count}} 条排队消息。
+PushStoppedRunning: 已停止 {{.Label}}，清空 {{.Count}} 条排队消息。
+PushStoppedIdle: '{{.Label}} 未在运行，清空 {{.Count}} 条排队消息。'
 PushNewTitle: 新建会话
-PushNewCreated: 已在 **{{.Project}}** 新建会话并切到它。直接发消息即可继续；它会带着标题出现在 /ls 列表里。
-PushNewListIntro: 发送 **/new 序号** 或 **/new 完整路径** 在指定项目下新建会话：
-PushNewListUsage: '用法：/new 1'
-PushNewListTruncated: '仅显示前 {{.Count}} 个（共 {{.Total}} 个），其余项目请直接用完整路径：/new /完整/路径'
+PushNewCreated: 已在项目「{{.Project}}」新建会话并切到它。直接发消息即可继续；它会带着标题出现在 `/ls` 列表里。
+PushNewListIntro: 发送 `/new 序号` 或 `/new 完整路径` 在指定项目下新建会话：
+PushNewListUsage: '用法：`/new 1`'
+PushNewListTruncated: '仅显示前 {{.Count}} 个（共 {{.Total}} 个），其余项目请直接用完整路径：`/new /完整/路径`'
 PushNewNoProjects: （暂无项目）
-PushNewProjectNotFound: 未找到该项目（只支持完整路径或列表序号）。发送 /new 查看项目列表。
-PushNewProjectOutOfRange: 项目序号超出范围（共 {{.Count}} 个），发送 /new 查看列表。
+PushNewProjectNotFound: 未找到该项目（只支持完整路径或列表序号）。发送 `/new` 查看项目列表。
+PushNewProjectOutOfRange: 项目序号超出范围（共 {{.Count}} 个）。发送 `/new` 查看列表。
 PushNewProjectMissingDir: '⚠️ 该项目的目录已不存在，会话已创建但可能无法执行。'
 PushNewNoAgent: 该项目下没有可用的智能体。
 PushNewListFailed: 获取项目列表失败，请稍后重试。
@@ -336,9 +352,10 @@ PushHelpBody: |-
   - **/status [序号]** — 查看会话所在项目和处理状态；不带序号看默认会话
   - **/model [序号|名称]** — 查看或切换当前会话的模型
   - **/help** — 显示这份命令说明
-  - **@序号 消息** — 只把这条消息发给第 N 个会话
+  - **@序号** — 只切换到第 N 个会话，不发消息
+  - **@序号 消息** — 只把这条消息发给第 N 个会话，不改变默认会话
 
-  回复序号即可切换默认会话；不带 @ 的文本和附件会发给默认会话：你上次发送成功或 /new 新建的那个。没有默认会话（或它已被归档、删除）时，机器人不会替你猜，而是回一份会话列表，你回复序号选择。
+  回复序号即可切换默认会话；也可以发 @序号 直接切换。不带 @ 的文本和附件会发给默认会话：你上次发送成功、/new 新建，或 @序号 切换过去的那个。没有默认会话（或它已被归档、删除）时，机器人不会替你猜，而是回一份会话列表，你回复序号选择。
 
   命令只在消息开头生效，且不能和附件一起发送。
 PushSetupWelcome: "👋 你好！我是你的 ClawBench 助手。\n\n钉钉机器人已授权。请回到 ClawBench 确认连接状态，之后在这里发消息即可派发任务、查看进度和接收结果。\n\n你可以试试：帮我分析代码、修复问题、运行测试。"
@@ -594,6 +611,16 @@ MailNoRecipients: 请至少填一个收件人
 MailAttachmentTooLarge: 单个附件不能超过 {{.MaxMB}} MB
 MailUnsupportedAddress: 邮箱地址里 @ 前面那部分含中文等非 ASCII 字符，当前邮件服务器不支持这种地址，这封邮件发不出去
 MailSyncBusy: 这个邮箱正在同步中
+MailTranslateBadLang: 不支持翻译成这个语言
+MailTranslateNoModel: 还没有配置摘要模型，请先到「设置」里配置
+MailTranslateNoBody: 这封邮件没有可翻译的正文
+MailTranslateTooLong: 这封邮件太大，超出翻译上限
+MailTranslateFailed: 翻译失败，请稍后重试
+TranslateBadLang: 不支持翻译成这个语言
+TranslateNoModel: 还没有配置摘要模型，请先到「设置」里配置
+TranslateEmptyText: 没有可翻译的内容
+TranslateTooLong: 内容太大，超出翻译上限
+TranslateFailed: 翻译失败，请稍后重试
 TaskTriggerModeInvalid: 触发方式只能是定时、仓库事件或邮件
 TaskMailAccountRequired: 邮件触发需要选择一个邮箱账号
 MailContextHeader: 邮件触发

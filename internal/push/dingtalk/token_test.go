@@ -14,35 +14,30 @@ import (
 )
 
 func resetTokenCache(mgr *Manager) {
-	mgr.tokenMu.Lock()
-	mgr.cachedToken = ""
-	mgr.cachedExp = time.Time{}
-	mgr.tokenMu.Unlock()
+	mgr.tokens.Invalidate()
 }
 
 func TestTokenInvalidate(t *testing.T) {
 	mgr := NewManager(&model.DingTalkConfig{AppKey: "k", AppSecret: "s"})
 
 	// Set some cached values
-	mgr.cachedToken = "test-token"
-	mgr.cachedExp = time.Now().Add(2 * time.Hour)
+	mgr.tokens.Seed("test-token", 2*time.Hour)
 
 	// Invalidate
 	mgr.invalidateToken()
 
-	if mgr.cachedToken != "" {
-		t.Errorf("expected empty token after invalidation, got %q", mgr.cachedToken)
+	if mgr.tokens.Peek() != "" {
+		t.Errorf("expected empty token after invalidation, got %q", mgr.tokens.Peek())
 	}
-	if !mgr.cachedExp.IsZero() {
-		t.Errorf("expected zero expiry time, got %v", mgr.cachedExp)
+	if !mgr.tokens.Expiry().IsZero() {
+		t.Errorf("expected zero expiry time, got %v", mgr.tokens.Expiry())
 	}
 }
 
 func TestGetAccessToken_Cached(t *testing.T) {
 	mgr := NewManager(&model.DingTalkConfig{AppKey: "k", AppSecret: "s"})
 
-	mgr.cachedToken = "cached-test-token"
-	mgr.cachedExp = time.Now().Add(2 * time.Hour)
+	mgr.tokens.Seed("cached-test-token", 2*time.Hour)
 	defer resetTokenCache(mgr)
 
 	token, err := mgr.getAccessToken(context.Background())
@@ -60,8 +55,7 @@ func TestGetAccessToken_DoubleCheckLock(t *testing.T) {
 	mgr := NewManager(&model.DingTalkConfig{AppKey: "k", AppSecret: "s"})
 
 	// Pre-populate with an about-to-expire token to force entering write lock
-	mgr.cachedToken = "expiring-double-check"
-	mgr.cachedExp = time.Now().Add(3 * time.Minute) // Within refresh buffer
+	mgr.tokens.Seed("expiring-double-check", 3*time.Minute) // Within refresh buffer
 	defer resetTokenCache(mgr)
 
 	// This enters the write lock path (near expiry), then tries to hit the real API.
@@ -104,8 +98,8 @@ func TestGetAccessToken_RefreshSuccess(t *testing.T) {
 	}
 
 	// Verify cache was set
-	if mgr.cachedToken != "mock-refreshed-token" {
-		t.Errorf("expected cached token to be set, got %q", mgr.cachedToken)
+	if mgr.tokens.Peek() != "mock-refreshed-token" {
+		t.Errorf("expected cached token to be set, got %q", mgr.tokens.Peek())
 	}
 }
 
@@ -143,8 +137,8 @@ func TestGetAccessToken_RefreshDefaultExpiry(t *testing.T) {
 	}
 
 	// Verify the default expiry was set (approximately 2 hours from now)
-	if time.Until(mgr.cachedExp) < 1*time.Hour || time.Until(mgr.cachedExp) > 3*time.Hour {
-		t.Errorf("expected default expiry ~2h, got %v", time.Until(mgr.cachedExp))
+	if time.Until(mgr.tokens.Expiry()) < 1*time.Hour || time.Until(mgr.tokens.Expiry()) > 3*time.Hour {
+		t.Errorf("expected default expiry ~2h, got %v", time.Until(mgr.tokens.Expiry()))
 	}
 }
 
@@ -218,8 +212,7 @@ func TestGetAccessToken_InvalidJSONResponse(t *testing.T) {
 func TestGetAccessToken_NearExpiryCache(t *testing.T) {
 	mgr := NewManager(&model.DingTalkConfig{AppKey: "k", AppSecret: "s"})
 
-	mgr.cachedToken = "expiring-token"
-	mgr.cachedExp = time.Now().Add(3 * time.Minute) // Less than tokenRefreshBuffer (5 min)
+	mgr.tokens.Seed("expiring-token", 3*time.Minute) // Less than tokenRefreshBuffer (5 min)
 	defer resetTokenCache(mgr)
 
 	// Will try to refresh but fail against real API (no mock server)
@@ -231,16 +224,15 @@ func TestGetAccessToken_NearExpiryCache(t *testing.T) {
 
 func TestInvalidateToken_ClearsBothFields(t *testing.T) {
 	mgr := NewManager(&model.DingTalkConfig{AppKey: "k", AppSecret: "s"})
-	mgr.cachedToken = "token-to-clear"
-	mgr.cachedExp = time.Now().Add(1 * time.Hour)
+	mgr.tokens.Seed("token-to-clear", 1*time.Hour)
 
 	mgr.invalidateToken()
 
-	if mgr.cachedToken != "" {
-		t.Errorf("expected empty token, got %q", mgr.cachedToken)
+	if mgr.tokens.Peek() != "" {
+		t.Errorf("expected empty token, got %q", mgr.tokens.Peek())
 	}
-	if !mgr.cachedExp.IsZero() {
-		t.Errorf("expected zero expiry, got %v", mgr.cachedExp)
+	if !mgr.tokens.Expiry().IsZero() {
+		t.Errorf("expected zero expiry, got %v", mgr.tokens.Expiry())
 	}
 }
 
@@ -251,13 +243,12 @@ func TestInvalidateToken_GlobalFallback(t *testing.T) {
 
 	// When a manager is set, it should delegate to the instance
 	mgr := NewManager(&model.DingTalkConfig{AppKey: "k", AppSecret: "s"})
-	mgr.cachedToken = "t-fallback"
-	mgr.cachedExp = time.Now().Add(1 * time.Hour)
+	mgr.tokens.Seed("t-fallback", 1*time.Hour)
 	SetManager(mgr)
 	defer SetManager(nil)
 
 	InvalidateToken()
-	if mgr.cachedToken != "" {
+	if mgr.tokens.Peek() != "" {
 		t.Error("expected token to be cleared via global InvalidateToken")
 	}
 }

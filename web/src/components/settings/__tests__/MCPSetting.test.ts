@@ -394,6 +394,19 @@ describe('MCPSetting test button', () => {
     expect(wrapper.find('.mcp-test-result').text()).toContain('network down')
   })
 
+  it('puts the server list in the shared capped scroll container', () => {
+    const wrapper = mountSetting([
+      { name: 'alpha', transport: 'stdio', command: 'node' },
+      { name: 'beta', transport: 'http', url: 'https://example.invalid/mcp' },
+    ])
+    const list = wrapper.find('.mcp-list')
+    expect(list.exists()).toBe(true)
+    expect(list.classes()).toContain('settings-scroll-list')
+    expect(list.findAll('.mcp-row')).toHaveLength(2)
+    // The add form stays visible below the scroll area.
+    expect(wrapper.find('.mcp-add').element.contains(list.element)).toBe(false)
+  })
+
   it('drops the stored result when the server is removed', async () => {
     // The list is re-read from the server after a save, so the row disappearing
     // is the server's doing; what this test pins is that the RESULT is dropped

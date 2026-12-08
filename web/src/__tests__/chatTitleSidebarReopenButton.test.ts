@@ -1,0 +1,86 @@
+import { describe, it, expect } from 'vitest'
+import { readWebFile } from '@/testUtils/readWebFile'
+
+/**
+ * Guard: collapsing the pinned session sidebar must not leave the user with no
+ * way back inside the chat column. The bar gets a "show session list" button,
+ * rendered ONLY while the sidebar is closed (its own header already carries the
+ * close (X) when open, so an always-on toggle would show two controls for one
+ * panel).
+ *
+ * App.vue is the whole application and has no mount test, and the icon is a
+ * component tag rather than a literal in the bundle, so this is asserted at the
+ * source level (same approach as chatTitleRenameButton.test.ts).
+ */
+describe('chat title bar session-sidebar re-open button', () => {
+  const APP = 'src/App.vue'
+
+  /** Slice the `.chat-title-bar` block out of the template, bounded by the chat
+   *  TabPanel that follows it, so the assertions cannot match anything else. */
+  function titleBarBlock(src: string): string {
+    const open = src.indexOf('<div class="chat-title-bar">')
+    expect(open, '.chat-title-bar must exist').toBeGreaterThan(-1)
+    const close = src.indexOf('<TabPanel class="chat-tab-panel"', open)
+    expect(close, '.chat-title-bar must be followed by the chat TabPanel').toBeGreaterThan(open)
+    return src.slice(open, close)
+  }
+
+  /** Just the re-open button, so the pencil's margin-left:auto cannot satisfy
+   *  the ordering assertions below. */
+  function sidebarButtonBlock(src: string): string {
+    const start = src.indexOf('data-action="open-session-sidebar"')
+    expect(start, 'the re-open button must exist').toBeGreaterThan(-1)
+    const btnStart = src.lastIndexOf('<button', start)
+    const btnEnd = src.indexOf('</button>', start)
+    expect(btnStart).toBeGreaterThan(-1)
+    expect(btnEnd).toBeGreaterThan(start)
+    return src.slice(btnStart, btnEnd)
+  }
+
+  it('is hidden while the sidebar is open, and on narrow screens', () => {
+    const block = sidebarButtonBlock(titleBarBlock(readWebFile(APP)))
+
+    expect(block).toContain('v-if="isWideScreen && !sessionSidebar.open.value"')
+  })
+
+  it('sits to the RIGHT of the rename pencil', () => {
+    const block = titleBarBlock(readWebFile(APP))
+    const reopen = block.indexOf('data-action="open-session-sidebar"')
+    const rename = block.indexOf('data-action="rename-session"')
+
+    expect(reopen).toBeGreaterThan(-1)
+    expect(rename).toBeGreaterThan(-1)
+    expect(reopen).toBeGreaterThan(rename)
+  })
+
+  it('re-opens the pinned sidebar through the shared composable', () => {
+    const block = sidebarButtonBlock(titleBarBlock(readWebFile(APP)))
+
+    // openSidebar() (not toggleSidebar()) so a double click can never close it.
+    expect(block).toContain('@click.stop="sessionSidebar.openSidebar()"')
+  })
+
+  it('uses the PanelLeftOpen icon and is labelled for accessibility', () => {
+    const src = readWebFile(APP)
+    const block = sidebarButtonBlock(titleBarBlock(src))
+
+    expect(block).toContain('<PanelLeftOpen')
+    // Icon-only: a title is required for hover and screen readers, and the
+    // label must also be mirrored into aria-label.
+    expect(block).toContain(':title="t(\'session.openSidebar\')"')
+    expect(block).toContain(':aria-label="t(\'session.openSidebar\')"')
+    // …and the icon must actually be imported, or the template fails to render.
+    expect(src).toMatch(/import\s*\{[^}]*\bPanelLeftOpen\b[^}]*\}\s*from\s*'lucide-vue-next'/)
+  })
+
+  it('takes the push-to-the-right even when the pencil is absent', () => {
+    const src = readWebFile(APP)
+    const start = src.indexOf('.chat-title-sidebar-btn {')
+    expect(start, '.chat-title-sidebar-btn rule must exist').toBeGreaterThan(-1)
+    const end = src.indexOf('}', start)
+
+    expect(src.slice(start, end)).toContain('margin-left: auto')
+    // With both present the pencil must not open a gap between the two icons.
+    expect(src).toContain('.chat-title-edit-btn + .chat-title-sidebar-btn {')
+  })
+})

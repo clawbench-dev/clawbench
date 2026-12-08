@@ -161,59 +161,66 @@ describe('SessionListHeader', () => {
   })
 })
 
-describe('SessionListHeader — action labels', () => {
-  it('shows the action labels when the header can hold them', async () => {
-    // jsdom has no layout, so the header measures 0 wide and assumes there is
-    // room — the wide-header case. The measure/overflow maths lives in
-    // ActionBar.test.ts; this pins the wiring.
+describe('SessionListHeader — action buttons', () => {
+  it('names its action buttons through tooltips', async () => {
+    // The buttons are icons only: `title` is the one place the wording lives,
+    // and it is also what ActionBar copies into the "more" menu. The
+    // measure/overflow maths lives in ActionBar.test.ts; this pins the wiring.
     const wrapper = mountHeader()
-    // The measurement runs on mount and flips the flag on the next render.
     await nextTick()
     const content = wrapper.find('.session-header-actions')
-    expect(content.classes()).toContain('ab--labels')
-    expect(wrapper.findAll('.header-action-btn .action-label').length).toBeGreaterThanOrEqual(2)
+    expect(content.classes()).not.toContain('ab--labels')
+    expect(wrapper.findAll('.header-action-btn .action-label').length).toBe(0)
+    const buttons = wrapper.findAll('.header-action-btn')
+    expect(buttons.length).toBeGreaterThanOrEqual(2)
+    for (const b of buttons) {
+      expect(b.attributes('title') || '', 'every button needs a tooltip').toBeTruthy()
+    }
   })
 
-  it('labels the refresh action too when the sidebar is pinned', async () => {
+  it('names the refresh action too when the sidebar is pinned', async () => {
     const wrapper = mountHeader({ pinned: true })
     await nextTick()
     const refresh = wrapper.find('.header-action-btn[data-action="refresh"]')
-    expect(refresh.find('.action-label').exists()).toBe(true)
+    expect(refresh.find('.action-label').exists()).toBe(false)
+    expect(refresh.attributes('title')).toBeTruthy()
   })
 })
 
 describe('SessionListHeader — slot buttons', () => {
-  it('host-injected buttons carry labels too', async () => {
+  it('host-injected buttons live in the same row', async () => {
     // The shared-sessions / pin / unpin buttons are injected by the parent
-    // through the header's slots; they must follow the same labelling contract
-    // as the built-in buttons.
+    // through the header's slots. They are plain icon buttons now: ActionBar
+    // adds neither a label nor a label-revealing class to them.
     const wrapper = mount(SessionListHeader, {
       props: { sessionCount: 0, sessionMaxCount: 10 },
       slots: {
-        actions: '<button class="header-action-btn"><span class="action-label">已分享</span></button>',
-        'actions-end': '<button class="header-action-btn"><span class="action-label">固定</span></button>',
+        actions: '<button class="header-action-btn" title="已分享"><svg /></button>',
+        'actions-end': '<button class="header-action-btn" title="固定"><svg /></button>',
       },
     })
-    // The measurement runs on mount and flips the flag on the next render.
     await nextTick()
     const bar = wrapper.find('.session-header-actions')
-    // Labels on slot buttons are shown/hidden by the same `.ab--labels` class.
-    expect(bar.classes()).toContain('ab--labels')
-    expect(wrapper.findAll('.header-action-btn .action-label').length).toBe(4)
+    expect(bar.classes()).not.toContain('ab--labels')
+    expect(wrapper.findAll('.header-action-btn .action-label').length).toBe(0)
+    // Both injected buttons survive alongside the two built-in ones.
+    expect(wrapper.findAll('.header-action-btn').length).toBe(4)
   })
 })
 
 describe('SessionListHeader — action row cannot ratchet the sidebar width', () => {
-  it('caps the action row at the header, so a narrowed sidebar folds the labels', () => {
+  it('caps the action row at the header, so a narrowed sidebar folds buttons', () => {
     // jsdom does not lay out or load SFC <style>, so the two facts that make the
     // fold reversible are asserted against the source:
-    //   1. the row's `min-width: min-content` floor must not outgrow the header
-    //      (`max-width: 100%`), or the bar reports the labelled width for ever;
+    //   1. the row must not outgrow the header (`max-width: 100%`);
     //   2. ActionBar clamps the room to its parent (see ActionBar.test.ts).
+    // The `min-width: min-content` floor used to be the ratchet: it grew to the
+    // LABELLED button width, so a narrowed sidebar left the row reporting that
+    // width for ever. With icon-only buttons the floor is the icon row itself —
+    // the width the bar measures anyway — so it is harmless and stays.
     const src = readWebFile('src/components/session/SessionListHeader.vue')
     const rule = src.match(/\.session-header-actions\s*\{([^}]*)\}/)
     expect(rule, '.session-header-actions rule must exist').not.toBeNull()
-    expect(rule![1]).toMatch(/min-width:\s*min-content/)
     expect(rule![1]).toMatch(/max-width:\s*100%/)
   })
 })

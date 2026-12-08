@@ -993,6 +993,20 @@
   accent-color: var(--accent-color);
 }
 
+/* A long checklist inside a settings card (per-agent skills, per-agent MCP
+   servers). Cap the height and scroll INSIDE, so the card header, the hint and
+   the search / mode controls stay put while the page keeps scrolling. Without
+   the cap a large install pushes the rest of the agent page off-screen.
+
+   `overscroll-behavior: contain` keeps a flick at the end of the list from
+   scrolling the whole settings page underneath it (the classic nested-scroll
+   jump on touch). The height is in design pixels so it follows the UI scale. */
+.settings-scroll-list {
+  max-height: calc(360 * var(--dp));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
 /* Slider row: numeric readout + range + resident reset button. */
 .settings-item__slider-value {
   font-size: var(--font-size-md);
@@ -1544,44 +1558,16 @@
 }
 
 /* ==========================================================================
-   Action-bar labels
-   Used by: every icon row that shows its labels when there is room (all of them
-            go through components/common/ActionBar.vue)
+   Action-bar labels — REMOVED
 
-   GLOBAL, not per component: the display toggle and the label typography must
-   be identical everywhere, and a scoped rule would have to be re-declared by
-   each adopter. Only the geometry of a labelled button (how wide it grows, how
-   much padding it gains) stays in the bar's own stylesheet, because that
-   depends on the button shape it already has.
-
-   Contract:
-     - the bar carries `.ab--labels` when the labels fit;
-     - the bar briefly carries `.ab-measuring` while being measured (same
-       visual rule, so the measurement sees the final layout);
-     - every label is `<span class="action-label">`.
+   A bar button used to be able to carry a `<span class="action-label">` that
+   appeared only when the row had room. It is gone: the button is an icon, its
+   wording lives in `title` (and `aria-label` where the host has a phone), and
+   the "more" menu spells the folded actions out. Hosts must NOT re-introduce
+   the class — a label widens the button, which changes the row's `min-width`
+   and makes the fold decision depend on its own previous state.
    See docs/spec/client/design-guide.md 「图标按钮：统一用 ActionBar」.
    ========================================================================== */
-.action-label {
-    display: none;
-    font-size: var(--font-size-xs);
-    line-height: 1;
-    white-space: nowrap;
-    flex-shrink: 0;
-}
-.ab--labels .action-label,
-.ab-measuring .action-label {
-    display: inline;
-}
-
-/* CopyButton renders its own label span (it owns the glyph swap). Inside an
-   ActionBar it follows the same rule as `.action-label`. */
-.ab .copy-btn-label {
-    display: none;
-}
-.ab--labels .copy-btn-label,
-.ab-measuring .copy-btn-label {
-    display: inline;
-}
 
 /* ==========================================================================
    ActionBar menu (the "more" popup)
@@ -1680,8 +1666,10 @@
     min-width: calc(2 * var(--ab-btn-size) + 8 * var(--dp));
 }
 
-/* One shape for icon-only and labelled alike: a rounded square. A labelled
-   button grows, it does not change silhouette.
+/* One shape for icon-only and labelled alike: a rounded square. (There are no
+   labelled buttons any more — see "Action-bar labels — REMOVED" — so a button
+   never grows. The padding and gap a bar declares below are what keeps the
+   glyph centred in the square.)
    Descendant rather than child: a host may put a button inside a container of
    its own (the multi-select row, a popup anchor). Such a button must still get
    the shared size and shape — but note that ActionBar's own folding logic only
@@ -1702,20 +1690,6 @@
 .ab--bar button:not([data-ab-more]) svg {
     width: var(--ab-icon-size);
     height: var(--ab-icon-size);
-}
-
-/* A labelled button must be allowed to grow. Bars style their buttons with a
-   fixed square size; leaving that in place would clip the label instead of
-   widening the button (the bug this control exists to prevent). The padding and
-   gap come with it: keeping the square button's `0` would push the text against
-   the icon (the notifications header shipped like that). */
-.ab--header.ab--labels button:not([data-ab-more]),
-.ab--header.ab-measuring button:not([data-ab-more]),
-.ab--bar.ab--labels button:not([data-ab-more]),
-.ab--bar.ab-measuring button:not([data-ab-more]) {
-    width: auto;
-    padding: 0 var(--ab-btn-pad);
-    gap: var(--ab-btn-gap);
 }
 
 /* The bar's own overflow button follows the same language, otherwise it reads
@@ -1816,17 +1790,6 @@
 }
 .ab button.is-danger:not([data-ab-more]):active:not(:disabled) {
     background: color-mix(in srgb, var(--color-red) 14%, transparent);
-}
-
-/* No transitions while measuring.
-   A width transition on the buttons makes the forced-on layout report the
-   PRE-animation width, so a bar that is actually too narrow looks like it fits;
-   the labels then turn on, the buttons finish growing, and the next measurement
-   turns them off again — the two states flicker. The class is only present for
-   one synchronous measurement, so nothing is seen. */
-.ab-measuring,
-.ab-measuring * {
-    transition: none !important;
 }
 
 /* ==========================================================================

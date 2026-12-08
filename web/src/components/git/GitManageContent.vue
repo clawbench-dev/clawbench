@@ -613,7 +613,7 @@ defineExpose({
   margin: 0 0 var(--space-7);
   line-height: var(--line-height-normal);
   white-space: pre-line;
-  word-break: break-word;
+  overflow-wrap: break-word;
   max-height: 40vh;
   overflow-y: auto;
 }

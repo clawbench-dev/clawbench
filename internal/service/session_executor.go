@@ -331,6 +331,14 @@ type SessionExecutor struct {
 	// turn is over). Only the event-loop goroutine touches both fields.
 	genMs        int64
 	genSpanStart time.Time
+	// toolPending records that a tool call was announced and the model has not
+	// produced output since; toolStartAt is when it was announced. The next
+	// delta (or the tool_result) then closes the burst at toolStartAt, so the
+	// stretch the tool occupied stays out of the denominator — including for
+	// backends that never emit tool_result, where that delta is the only
+	// evidence the tool finished.
+	toolPending bool
+	toolStartAt time.Time
 	// lastFlush is the last time flushStreamingMessage wrote to the DB.
 	// Used to rate-limit streaming persistence (flushInterval) so a burst of
 	// incremental events (e.g. ACP thinking deltas) does not saturate the
@@ -1269,11 +1277,27 @@ func (e *SessionExecutor) captureExternalSessionID(externalID string) {
 
 // trackGenerationSpan records whether the model is currently producing output.
 //
-// A span opens on the first content/thinking delta and closes when the model
-// hands control back to a tool (or the turn ends). Several spans add up: one
-// agentic turn that talks, calls a tool, then talks again reports only the
-// talking. The alternative denominator (wall time) charges tool execution to
-// the model and makes a fast model look slow.
+// A span opens on the first content/thinking delta. Several spans add up. The
+// alternative denominator (wall time) charges tool execution to the model and
+// makes a fast model look slow.
+//
+// One rule decides every boundary: a span covers exactly the stretches whose
+// tokens count toward OutputTokens, and nothing else.
+//
+//   - tool_use must NOT close a span. A tool_use event with done=true means the
+//     model has finished writing the call and the tool is only now starting
+//     (see trackToolDuration), so the time spent generating the tool's
+//     ARGUMENTS sits BEFORE that event and those tokens are already in
+//     OutputTokens. Closing there dropped that stretch out of the denominator
+//     while leaving its tokens in the numerator, which reported absurd speeds on
+//     long agentic turns (one 151-step turn read 260 tok/s: 150 model calls'
+//     worth of "writing a tool call" divided by a few seconds of prose).
+//   - the tool's own run must not be in it either. Two boundaries close the
+//     span, whichever arrives first: tool_result, and the first delta after the
+//     call (some backends never emit tool_result, so that delta is the only
+//     evidence the tool finished). Both close at the tool's START time, not
+//     "now" — the stretch between the call announcement and its result belongs
+//     to the tool, and charging it here would let tool execution back in.
 //
 // `now` is passed in rather than read here so tests can feed synthetic times.
 // Only the event-loop goroutine calls this.
@@ -1283,11 +1307,26 @@ func (e *SessionExecutor) trackGenerationSpan(event ai.StreamEvent, now time.Tim
 		if event.Content == "" {
 			return
 		}
+		// Resumed after a tool call: the stretch since the call belonged to the
+		// tool, so close the open burst at the call's start before opening a
+		// fresh one below.
+		if e.toolPending {
+			e.toolPending = false
+			e.closeGenerationSpan(e.toolStartAt)
+		}
 		if e.genSpanStart.IsZero() {
 			e.genSpanStart = now
 		}
-	case eventTypeToolUse, eventTypeToolResult:
-		e.closeGenerationSpan(now)
+	case eventTypeToolUse:
+		if event.Tool != nil {
+			e.toolPending = true
+			e.toolStartAt = now
+		}
+	case eventTypeToolResult:
+		if e.toolPending {
+			e.toolPending = false
+			e.closeGenerationSpan(e.toolStartAt)
+		}
 	}
 }
 
@@ -1310,6 +1349,8 @@ func (e *SessionExecutor) closeGenerationSpan(now time.Time) {
 func (e *SessionExecutor) resetGenerationSpans() {
 	e.genMs = 0
 	e.genSpanStart = time.Time{}
+	e.toolPending = false
+	e.toolStartAt = time.Time{}
 }
 
 // trackToolDuration records tool start times and injects the computed wall-clock

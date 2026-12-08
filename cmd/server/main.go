@@ -153,6 +153,7 @@ func pushModelOptions(sessionID string) ([]common.ModelOption, string, error) {
 			models = a.Models
 		}
 	}
+	current := service.GetSessionModel(sessionID)
 	out := make([]common.ModelOption, 0, len(models))
 	for _, m := range models {
 		label := m.Name
@@ -161,7 +162,22 @@ func pushModelOptions(sessionID string) ([]common.ModelOption, string, error) {
 		}
 		out = append(out, common.ModelOption{ID: m.ID, Label: label})
 	}
-	return out, service.GetSessionModel(sessionID), nil
+	if len(out) == 0 {
+		// The agent never reported a model list (the built-in agent does not:
+		// its models belong to the provider). Fall back to exactly what the web
+		// picker offers, so "/model" cannot claim there is nothing to pick on a
+		// session whose model is plainly set, and so the two agree on the ids.
+		if a := agentForPush(info.AgentID); a != nil {
+			for _, m := range a.ProviderPickerModels() {
+				label := m.Name
+				if label == "" {
+					label = m.ID
+				}
+				out = append(out, common.ModelOption{ID: m.ID, Label: label})
+			}
+		}
+	}
+	return out, current, nil
 }
 
 // setPushModel applies a model the same way the web picker does: push it to
@@ -654,6 +670,46 @@ func toDingTalkLoginView(s dingtalk.SetupView) handler.DingTalkLoginView {
 		ExpiresAt:      s.ExpiresAt,
 		PollIntervalMs: s.PollIntervalMs,
 	}
+}
+
+// feishuSetupAdapter bridges the Feishu QR registration engine (push package) to
+// the handler-local view type. Same reason as dingTalkSetupAdapter: the handler
+// package cannot import internal/push/* without an import cycle.
+type feishuSetupAdapter struct {
+	setup *feishu.SetupService
+}
+
+func (a feishuSetupAdapter) Start(ctx context.Context) handler.FeishuLoginView {
+	return toFeishuLoginView(a.setup.Start(ctx))
+}
+
+func (a feishuSetupAdapter) Poll(id string) (handler.FeishuLoginView, bool) {
+	v, ok := a.setup.Poll(id)
+	if !ok {
+		return handler.FeishuLoginView{}, false
+	}
+	return toFeishuLoginView(v), true
+}
+
+func (a feishuSetupAdapter) Cancel(id string) { a.setup.Cancel(id) }
+
+func toFeishuLoginView(s feishu.SetupSnapshot) handler.FeishuLoginView {
+	return handler.FeishuLoginView{
+		LoginID:   s.ID,
+		State:     string(s.State),
+		QRURL:     s.QRURL,
+		Message:   s.Message,
+		Error:     s.Error,
+		ExpiresAt: s.ExpiresAt.UnixMilli(),
+	}
+}
+
+// persistFeishuLogin adapts the push package's result type to the handler's.
+func persistFeishuLogin(r feishu.SetupResult) error {
+	return handler.PersistFeishuLogin(handler.FeishuCredentials{
+		AppID:     r.AppID,
+		AppSecret: r.AppSecret,
+	})
 }
 
 // persistWeChatLogin adapts the push package's result type to the handler's.
@@ -1745,6 +1801,16 @@ func main() { //nolint:gocognit,gocyclo // complex startup orchestration
 	// Feishu is disabled by default; requires app_id + app_secret configuration.
 	feishu.RegisterDBAdapter(&feishuDBAdapter{})
 	feishu.RegisterSessionMessenger(&feishuSessionMessenger{})
+	// Feishu scan-to-connect: the same one-click app creation Feishu's own SDK
+	// offers, so the user scans a QR code instead of copying App ID / App Secret
+	// out of the developer console. Registered unconditionally — a user can set
+	// the bot up from settings at any time, and the resulting credentials take
+	// effect through hot-reload.
+	feishuSetup := feishu.NewSetupService(feishu.SetupOptions{
+		Persist: persistFeishuLogin,
+		Reload:  handler.TriggerReconfigure,
+	})
+	handler.SetFeishuLoginService(feishuSetupAdapter{setup: feishuSetup})
 	if cfg.PushMode == "feishu" && cfg.Feishu.AppID != "" && cfg.Feishu.AppSecret != "" {
 		feishuMgr := feishu.NewManager(&cfg.Feishu)
 		feishu.SetManager(feishuMgr)
@@ -1790,6 +1856,7 @@ func main() { //nolint:gocognit,gocyclo // complex startup orchestration
 	}
 	defer func() {
 		wechatLogin.CancelAll()
+		feishuSetup.CancelAll()
 		if mgr := wechat.GetManager(); mgr != nil {
 			mgr.Stop()
 		}

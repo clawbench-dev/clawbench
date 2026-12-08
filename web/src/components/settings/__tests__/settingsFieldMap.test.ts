@@ -1382,8 +1382,8 @@ describe('placeholder items (section openers)', () => {
   // A section header may exist only to open a card that a dedicated component
   // fills. Such an entry must carry NO rendered row: SettingsCategory renders
   // the generic rows AFTER the body component, so a leftover placeholder shows
-  // up at the bottom of the card with no control and (for skillsCard) a second
-  // copy of the description paragraph.
+  // up at the bottom of the card with no control and a second copy of the
+  // description paragraph.
   //
   // The contract is `cardBody`: the settings module skips any item that
   // declares one. Which component fills which card is NOT in SettingsCategory
@@ -1392,11 +1392,12 @@ describe('placeholder items (section openers)', () => {
   it('declares the skills card bodies with no rendered row', () => {
     const entries = categoryItems['skills'].filter((e) => e.type === 'item')
     const keys = entries.map((e) => (e.type === 'item' ? e.spec.key : ''))
-    // Both placeholders must exist (they open the two cards)...
-    expect(keys).toContain('skillsCard')
+    // The three remaining cards: directories, repositories, discovered list.
+    // The old cross-agent/master-switch card is gone — injection is per agent.
+    expect(keys).not.toContain('skillsCard')
     expect(keys).toContain('skillsDiscovered')
-    // ...and each must declare its body instead of rendering a row.
-    for (const key of ['skillsCard', 'skillsDirs', 'skillsRepos', 'skillsDiscovered']) {
+    // Each must declare its body instead of rendering a row.
+    for (const key of ['skillsDirs', 'skillsRepos', 'skillsDiscovered']) {
       const entry = categoryItems['skills'].find((e) => e.type === 'item' && e.spec.key === key)
       expect(entry, key).toBeDefined()
       expect(entry!.type === 'item' && typeof entry!.spec.cardBody?.load, `${key} must declare a cardBody`).toBe('function')

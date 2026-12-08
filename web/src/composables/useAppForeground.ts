@@ -1,4 +1,5 @@
 import { ref } from 'vue'
+import { appLog } from '@/utils/appLog'
 
 // Module-level singleton — all consumers share the same state.
 const appInForeground = ref(true)
@@ -46,7 +47,14 @@ const RESUME_DEDUPE_MS = 1000
 let lastResumeAt = 0
 
 function setForeground(fg: boolean) {
-  if (appInForeground.value === fg) return
+  if (appInForeground.value === fg) {
+    // Logged even when nothing changes: "the signal arrived but was a no-op" is
+    // exactly what a lost-background-signal report looks like from inside, and
+    // it is indistinguishable from "the signal never arrived" without this.
+    appLog.i('AppForeground', `setAppForeground(${fg}) — no change (already ${fg})`)
+    return
+  }
+  appLog.i('AppForeground', `setAppForeground(${fg}) — ${appInForeground.value} → ${fg}`)
   appInForeground.value = fg
 }
 
@@ -55,8 +63,16 @@ function fireResume() {
   // Math.max guards against a backward wall-clock jump (NTP): a negative delta
   // would otherwise read as "within the dedupe window" and suppress resumes
   // until the clock caught up.
-  if (Math.max(0, now - lastResumeAt) < RESUME_DEDUPE_MS) return
+  const sinceLast = Math.max(0, now - lastResumeAt)
+  if (sinceLast < RESUME_DEDUPE_MS) {
+    // A suppressed resume is a real candidate cause for "came back and nothing
+    // ran" (the two signals Android can emit for one resume are meant to
+    // collapse, but a genuine second `onResume` this close together is dropped).
+    appLog.i('AppForeground', `resume suppressed — ${sinceLast}ms since last (dedupe ${RESUME_DEDUPE_MS}ms)`)
+    return
+  }
   lastResumeAt = now
+  appLog.i('AppForeground', `resume firing → ${resumeListeners.length} listener(s)`)
   for (const cb of resumeListeners) {
     try {
       cb()
@@ -72,6 +88,7 @@ function fireResume() {
  * onPause notification ever reached JS.
  */
 function notifyAppResume() {
+  appLog.i('AppForeground', 'native resume hook called')
   setForeground(true)
   fireResume()
 }
@@ -117,9 +134,11 @@ export function useAppForeground() {
     // `visible` is treated as a resume (not merely a state change) so desktop
     // browsers and the Electron shell still re-sync on tab/window return.
     document.addEventListener('visibilitychange', () => {
+      appLog.i('AppForeground', `visibilitychange → ${document.visibilityState}`)
       if (document.visibilityState === 'visible') notifyAppResume()
       else setForeground(false)
     })
+    appLog.i('AppForeground', 'native hooks installed (__setAppForeground / __clawbenchAppResume)')
   }
   return { appInForeground }
 }

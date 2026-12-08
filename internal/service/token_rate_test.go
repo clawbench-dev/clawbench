@@ -12,9 +12,10 @@ import (
 )
 
 // The generation-span accounting is what makes the reported speed honest:
-// tool execution and waiting time must never end up in the denominator.
-// Synthetic timestamps keep this test deterministic — a sleep-based version
-// would assert machine load, not behavior.
+// tool execution and waiting time must never end up in the denominator, while
+// the time spent generating tool ARGUMENTS must stay in it (their tokens are
+// in the numerator). Synthetic timestamps keep this test deterministic — a
+// sleep-based version would assert machine load, not behavior.
 func TestSessionExecutor_TrackGenerationSpan(t *testing.T) {
 	e := &SessionExecutor{}
 	t0 := time.Unix(1_700_000_000, 0)
@@ -23,10 +24,13 @@ func TestSessionExecutor_TrackGenerationSpan(t *testing.T) {
 	e.trackGenerationSpan(ai.StreamEvent{Type: "content", Content: "hello"}, t0)
 	e.trackGenerationSpan(ai.StreamEvent{Type: "content", Content: " world"}, t0.Add(50*time.Millisecond))
 	e.trackGenerationSpan(ai.StreamEvent{Type: eventTypeToolUse, Tool: &ai.ToolCall{ID: "tool-1"}}, t0.Add(100*time.Millisecond))
-	require.Equal(t, int64(100), e.genMs)
+	// The tool starting does NOT close the span: the model may have spent the
+	// stretch up to this very event writing the tool's arguments.
+	require.Zero(t, e.genMs)
+	require.False(t, e.genSpanStart.IsZero())
 
-	// Tool runs for 800ms — none of it may count. The tool_result event closes
-	// nothing because no span is open.
+	// The tool then runs for 800ms. None of it may count: the burst is closed
+	// at the tool's START (100ms), not at the result.
 	e.trackGenerationSpan(ai.StreamEvent{Type: eventTypeToolResult, Tool: &ai.ToolCall{ID: "tool-1"}}, t0.Add(900*time.Millisecond))
 	require.Equal(t, int64(100), e.genMs)
 
@@ -38,6 +42,82 @@ func TestSessionExecutor_TrackGenerationSpan(t *testing.T) {
 	// Idempotent: a second close must not add anything.
 	e.closeGenerationSpan(t0.Add(2 * time.Second))
 	require.Equal(t, int64(250), e.genMs)
+}
+
+// The regression this accounting exists for, driven through the REAL event
+// loop (not trackGenerationSpan directly): the model writes a tool call, the
+// tool runs, the model resumes. Tool execution must stay out of GenMs.
+//
+// Deterministic by construction: the stream pauses until the test releases it,
+// and the assertion is taken while the executor is STILL blocked inside the
+// tool window. If tool execution were charged to the model, GenMs at that
+// instant would already be growing; if it is excluded, GenMs cannot exceed the
+// microseconds the two text events cost. No sleep, no dependence on machine
+// speed.
+func TestSessionExecutor_RunWithChannel_ToolExecutionStaysOutOfDenominator(t *testing.T) {
+	ch := make(chan ai.StreamEvent, 8)
+	cfg := RunConfig{
+		Mode:        ModeScheduled,
+		ProjectPath: "/test",
+		BackendName: "test",
+		SessionID:   "sess-gen-span-tool",
+		AgentID:     "test",
+		ChatRequest: ai.ChatRequest{Prompt: "hello"},
+	}
+	executor := NewSessionExecutor(context.Background(), cfg)
+	// midTool is closed once the executor has consumed the tool_use event and
+	// is parked waiting for the next one; release lets the stream continue.
+	midTool := make(chan struct{})
+	release := make(chan struct{})
+	go func() {
+		ch <- ai.StreamEvent{Type: "content", Content: "let me look"}
+		ch <- ai.StreamEvent{Type: eventTypeToolUse, Tool: &ai.ToolCall{ID: "t1", Name: "bash", Done: true}}
+		close(midTool)
+		<-release
+		ch <- ai.StreamEvent{Type: eventTypeToolResult, Tool: &ai.ToolCall{ID: "t1", Name: "bash", Done: true}}
+		ch <- ai.StreamEvent{Type: "content", Content: "done"}
+		ch <- ai.StreamEvent{Type: "done"}
+		close(ch)
+	}()
+
+	// Snapshot GenMs at the moment the stream is parked inside the tool window.
+	sampled := make(chan int64, 1)
+	go func() {
+		<-midTool
+		executor.mu.Lock()
+		gen := executor.genMs
+		executor.mu.Unlock()
+		sampled <- gen
+		close(release)
+	}()
+
+	result := executor.RunWithChannel(ch)
+	require.NotNil(t, result.Metadata)
+	require.Equal(t, int64(0), <-sampled,
+		"a span still open while the tool runs means tool execution is being charged to the model")
+	require.Less(t, result.Metadata.GenMs, 1000,
+		"the whole turn's text costs microseconds; GenMs near a second means the tool window leaked in (genMs=%d)",
+		result.Metadata.GenMs)
+}
+
+// Same accounting for the backends that never emit tool_result: the first
+// delta after the call is the only evidence the tool finished, and it must
+// close the burst at the call's start rather than at its own arrival.
+func TestSessionExecutor_TrackGenerationSpan_ResumeWithoutToolResult(t *testing.T) {
+	e := &SessionExecutor{}
+	t0 := time.Unix(1_700_000_000, 0)
+
+	e.trackGenerationSpan(ai.StreamEvent{Type: "content", Content: "let me look"}, t0)
+	// The model writes the call over the next 9s; the tool then runs for 30s
+	// with no result event at all.
+	e.trackGenerationSpan(ai.StreamEvent{Type: eventTypeToolUse, Tool: &ai.ToolCall{ID: "t1", Done: true}}, t0.Add(10*time.Second))
+	// The model resumes: the burst closes at the call's start (10s), so the
+	// 30s the tool occupied is excluded while the 9s of argument-writing stays.
+	e.trackGenerationSpan(ai.StreamEvent{Type: "content", Content: "done"}, t0.Add(40*time.Second))
+	e.closeGenerationSpan(t0.Add(41 * time.Second))
+
+	require.Equal(t, int64(11_000), e.genMs,
+		"10s of model output (1s prose + 9s arguments) plus 1s after the resume; the 30s tool run excluded")
 }
 
 // An empty delta must not open a span: agents emit empty chunks to mark block

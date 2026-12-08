@@ -253,7 +253,8 @@ func deleteAgentTakeoverTx(old *model.Agent, replacement *model.Agent, reuseNati
 	// the group, and the UPDATE below deliberately leaves them untouched so past
 	// speech keeps its original attribution.
 	var sessionCount int
-	if countErr := tx.QueryRowContext(ctx, `
+	if countErr := tx.QueryRowContext(
+		ctx, `
 		SELECT
 			(SELECT COUNT(*) FROM chat_sessions WHERE agent_id = ? AND session_type = ?) +
 			(SELECT COUNT(*) FROM chat_sessions WHERE agent_id = ? AND session_type = ? AND archived = 0 AND removed = 0)`,
@@ -272,7 +273,8 @@ func deleteAgentTakeoverTx(old *model.Agent, replacement *model.Agent, reuseNati
 	// (ShouldInjectSystemPrompt is false on resume), so the replacement's own
 	// instructions would never reach the model on backends that only inject on a
 	// fresh session. The flag is consumed by exactly one turn.
-	_, err = tx.ExecContext(ctx, `
+	_, err = tx.ExecContext(
+		ctx, `
 		UPDATE chat_sessions SET
 			agent_id = ?,
 			backend = ?,
@@ -306,7 +308,8 @@ func deleteAgentTakeoverTx(old *model.Agent, replacement *model.Agent, reuseNati
 	// agent_id left dangling makes every future run fail. They move with the
 	// sessions rather than being paused: the user asked for a takeover, not for
 	// their schedules to silently stop.
-	taskRes, err := tx.ExecContext(ctx,
+	taskRes, err := tx.ExecContext(
+		ctx,
 		"UPDATE scheduled_tasks SET agent_id = ?, updated_at = CURRENT_TIMESTAMP WHERE agent_id = ?",
 		replacement.ID, agentID,
 	)
@@ -333,7 +336,8 @@ func deleteAgentTakeoverTx(old *model.Agent, replacement *model.Agent, reuseNati
 // sessions are filtered out post-commit in writeTakeoverNotices so a missing or
 // broken chat_history table never aborts the deletion transaction itself.
 func collectTakeoverNoticesTx(ctx context.Context, tx *sql.Tx, agentID string) ([]takeoverNotice, error) {
-	rows, err := tx.QueryContext(ctx, `
+	rows, err := tx.QueryContext(
+		ctx, `
 		SELECT s.id, s.session_type, COALESCE(s.group_id, ''), COALESCE(s.agent_name, ''),
 		       COALESCE(p.path, ''), s.archived
 		  FROM chat_sessions s
@@ -372,7 +376,8 @@ func collectTakeoverNoticesTx(ctx context.Context, tx *sql.Tx, agentID string) (
 
 // affectedGroupIDsTx returns the group rows whose roster contained agentID.
 func affectedGroupIDsTx(ctx context.Context, tx *sql.Tx, agentID string) ([]string, error) {
-	rows, err := tx.QueryContext(ctx, `
+	rows, err := tx.QueryContext(
+		ctx, `
 		SELECT DISTINCT group_id FROM chat_sessions
 		 WHERE agent_id = ? AND session_type = ? AND group_id != '' AND removed = 0`,
 		agentID, store.SessionTypeGroupMember,
@@ -398,7 +403,8 @@ func affectedGroupIDsTx(ctx context.Context, tx *sql.Tx, agentID string) ([]stri
 // mode, the first member in free mode. A group with no members left is skipped.
 func recomputeGroupIdentityTx(ctx context.Context, tx *sql.Tx, groupID string) error {
 	var hostMemberID, currentAgent, currentBackend string
-	err := tx.QueryRowContext(ctx,
+	err := tx.QueryRowContext(
+		ctx,
 		`SELECT COALESCE(json_extract(context_state, '$.host_member_id'), ''), agent_id, backend
 		   FROM chat_sessions WHERE id = ?`, groupID,
 	).Scan(&hostMemberID, &currentAgent, &currentBackend)
@@ -417,7 +423,8 @@ func recomputeGroupIdentityTx(ctx context.Context, tx *sql.Tx, groupID string) e
 		// has second precision, and a group's members are inserted in one
 		// transaction, so every row ties) and not id (a random UUID, which would
 		// pick an arbitrary member).
-		err = tx.QueryRowContext(ctx,
+		err = tx.QueryRowContext(
+			ctx,
 			`SELECT id FROM chat_sessions
 			  WHERE group_id = ? AND session_type = ? AND removed = 0
 			  ORDER BY rowid ASC LIMIT 1`,
@@ -432,7 +439,8 @@ func recomputeGroupIdentityTx(ctx context.Context, tx *sql.Tx, groupID string) e
 	}
 
 	var memberAgent, memberBackend string
-	err = tx.QueryRowContext(ctx,
+	err = tx.QueryRowContext(
+		ctx,
 		"SELECT agent_id, backend FROM chat_sessions WHERE id = ?", memberID,
 	).Scan(&memberAgent, &memberBackend)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -444,7 +452,8 @@ func recomputeGroupIdentityTx(ctx context.Context, tx *sql.Tx, groupID string) e
 	if memberAgent == currentAgent && memberBackend == currentBackend {
 		return nil
 	}
-	if _, err := tx.ExecContext(ctx,
+	if _, err := tx.ExecContext(
+		ctx,
 		"UPDATE chat_sessions SET agent_id = ?, backend = ? WHERE id = ?",
 		memberAgent, memberBackend, groupID,
 	); err != nil {

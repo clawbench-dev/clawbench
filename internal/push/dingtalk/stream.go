@@ -54,6 +54,15 @@ func (m *Manager) onChatBotMessage(ctx context.Context, data *chatbot.BotCallbac
 		"text", data.Text.Content,
 	)
 
+	// DingTalk redelivers a frame when its ack does not arrive quickly enough.
+	// Without this the same sentence opens a second turn, which the user sees as
+	// the AI answering twice. An unnamed frame has no identity to dedupe on, so
+	// it is always accepted.
+	if !markInboundSeen(data.MsgId) {
+		slog.Info("dingtalk: duplicate frame ignored", "msg_id", data.MsgId, "text", data.Text.Content)
+		return []byte(""), nil
+	}
+
 	if data.ConversationType != "1" {
 		slog.Debug("dingtalk: ignoring non-single-chat message", "type", data.ConversationType)
 		return []byte(""), nil
@@ -84,6 +93,10 @@ func (m *Manager) onChatBotMessage(ctx context.Context, data *chatbot.BotCallbac
 	// (audio, video, unknown types) must not become an empty send. Tell the
 	// user instead of silently posting a blank message.
 	if strings.TrimSpace(text) == "" && len(media) == 0 {
+		// Nothing to act on, so the id must not stay claimed: a redelivery of an
+		// unsupported frame would otherwise be swallowed silently if the user
+		// resends the same message.
+		unmarkInboundSeen(data.MsgId)
 		m.replyUnsupported(ctx, data)
 		return []byte(""), nil
 	}
@@ -194,6 +207,12 @@ func (m *Manager) handleIncomingWithMedia(ctx context.Context, data *chatbot.Bot
 	sessionID, sessionTitle, err := common.ResolveTarget(sessionMessenger, route, sticky)
 	if err != nil {
 		slog.Warn("dingtalk: session command resolve failed", "error", err, "session_id", route.SessionID)
+		// The stored session was deleted: report it AND hand back a fresh list,
+		// because every number past the deleted one has shifted.
+		if errors.Is(err, common.ErrSessionGone) {
+			m.commandRunner(data, staffID).SendList(ctx, common.T("PushPickSessionGone"))
+			return
+		}
 		_ = replier.SimpleReplyText(ctx, data.SessionWebhook, []byte(err.Error()))
 		return
 	}
@@ -204,7 +223,7 @@ func (m *Manager) handleIncomingWithMedia(ctx context.Context, data *chatbot.Bot
 	info, err := sessionMessenger.GetSessionInfo(sessionID)
 	if err != nil {
 		slog.Warn("dingtalk: session unavailable", "error", err, "session_id", sessionID)
-		_ = replier.SimpleReplyText(ctx, data.SessionWebhook, []byte(common.T("PushSessionUnavailable")))
+		m.commandRunner(data, staffID).SendList(ctx, common.T("PushPickSessionGone"))
 		return
 	}
 
@@ -212,7 +231,7 @@ func (m *Manager) handleIncomingWithMedia(ctx context.Context, data *chatbot.Bot
 	if len(entries) == 0 {
 		// Nothing downloadable: report why rather than sending an empty message.
 		slog.Warn("dingtalk: all media downloads failed",
-			"session_id", sessionID, "requested", len(media), "failed", dl.failed)
+			"session_id", sessionID, "requested", len(media), "failed", dl.Failed)
 		_ = replier.SimpleReplyText(ctx, data.SessionWebhook, []byte(m.downloadFailureText(dl)))
 		return
 	}
@@ -236,46 +255,22 @@ func (m *Manager) handleIncomingWithMedia(ctx context.Context, data *chatbot.Bot
 	slog.Info("dingtalk: attachment sent to session",
 		"session_id", sessionID, "count", len(entries), "paths", paths, "staff_id", staffID)
 
+	// The title is the same one a plain message gets (see SentTitleKey): the
+	// user's question is "did it go through, and where", not "was it a file".
 	_ = replier.SimpleReplyMarkdown(ctx, data.SessionWebhook,
-		[]byte(common.T("PushFileSent")),
-		[]byte(m.attachmentSentMarkdown(sessionID, sessionTitle, len(entries), dl)))
-}
-
-// downloadOutcome summarizes a batch download for the user-facing reply.
-type downloadOutcome struct {
-	sent      int  // files that downloaded and were handed to the session
-	failed    int  // files that could not be downloaded
-	truncated bool // the request exceeded the per-message count cap
-	tooLarge  bool // at least one failure was the size limit
+		[]byte(common.T(common.SentTitleKey)),
+		[]byte(m.attachmentSentMarkdown(sessionID, sessionTitle, info.ProjectPath, len(entries), dl)))
 }
 
 // downloadAll downloads every code into projectPath.
 //
-// A partial failure is not fatal: the caller still sends what did download, so
-// one bad image cannot discard a message that also carried a valid one.
-func (m *Manager) downloadAll(ctx context.Context, media []mediaRef, projectPath string) (entries []model.FileEntry, out downloadOutcome) {
-	maxFiles := common.AttachmentMaxFiles()
-	if len(media) > maxFiles {
-		slog.Warn("dingtalk: truncating attachments to the configured cap",
-			"requested", len(media), "max", maxFiles)
-		media = media[:maxFiles]
-		out.truncated = true
-	}
-
-	for _, ref := range media {
-		entry, err := m.downloadRef(ctx, ref, projectPath)
-		if err != nil {
-			slog.Warn("dingtalk: media download failed", "error", err, "filename", ref.filename)
-			out.failed++
-			if errors.Is(err, common.ErrAttachmentTooLarge) {
-				out.tooLarge = true
-			}
-			continue
-		}
-		entries = append(entries, entry)
-	}
-	out.sent = len(entries)
-	return entries, out
+// A partial failure is not fatal: see common.DownloadBatch, which owns the cap
+// and the accounting; only "how to fetch one" is channel-specific here.
+func (m *Manager) downloadAll(ctx context.Context, media []mediaRef, projectPath string) ([]model.FileEntry, common.BatchOutcome) {
+	return common.DownloadBatch(ctx, "dingtalk", media, projectPath,
+		func(ctx context.Context, ref mediaRef, projectPath string) (model.FileEntry, error) {
+			return m.downloadRef(ctx, ref, projectPath)
+		})
 }
 
 // downloadRef resolves one media reference and saves it under its filename.
@@ -291,37 +286,32 @@ func (m *Manager) downloadRef(ctx context.Context, ref mediaRef, projectPath str
 	return entry, nil
 }
 
-// downloadFailureText explains why nothing could be sent. The size-limit case
-// names the configured cap, which is the actionable part for the user.
-func (m *Manager) downloadFailureText(out downloadOutcome) string {
-	if out.tooLarge {
-		return common.T("PushFileTooLarge", map[string]any{"MaxMB": common.AttachmentMaxBytes() / (1024 * 1024)})
-	}
-	if out.failed > 1 {
-		return common.T("PushFilesDownloadFailed", map[string]any{common.TemplateCount: out.failed})
-	}
-	return common.T("PushFileDownloadFailed")
+// downloadFailureText explains why nothing could be sent.
+func (m *Manager) downloadFailureText(out common.BatchOutcome) string {
+	return common.DownloadFailureText(out)
 }
 
 // attachmentSentMarkdown builds the success reply, noting any partial failure
 // or truncation so the user knows the message was not delivered in full.
-func (m *Manager) attachmentSentMarkdown(sessionID, sessionTitle string, sent int, out downloadOutcome) string {
-	var sb strings.Builder
-	fmt.Fprintf(&sb, "### %s\n%s",
-		common.T("PushFileSent"),
-		common.T("PushSentToSessionBold", map[string]any{common.TemplateLabel: common.FormatSessionLabel(sessionID, sessionTitle)}))
+//
+// The title and the "sent to" line come from common.BuildSentReply, so an
+// attachment receipt reads exactly like a plain-message receipt; only the
+// attachment notes are added here.
+func (m *Manager) attachmentSentMarkdown(sessionID, sessionTitle, projectPath string, sent int, out common.BatchOutcome) string {
+	var notes []string
 	if sent > 1 {
-		fmt.Fprintf(&sb, "%s", common.T("PushFilesCount", map[string]any{common.TemplateCount: sent}))
+		notes = append(notes, common.T("PushFilesCount", map[string]any{common.TemplateCount: sent}))
 	}
-	if out.failed > 0 {
-		fmt.Fprintf(&sb, "\n\n%s", common.T("PushPartialDownloadFailed", map[string]any{common.TemplateCount: out.failed}))
+	if out.Failed > 0 {
+		notes = append(notes, common.T("PushPartialDownloadFailed", map[string]any{common.TemplateCount: out.Failed}))
 	}
-	if out.truncated {
-		fmt.Fprintf(&sb, "\n\n%s", common.T("PushAttachmentsTruncated", map[string]any{
+	if out.Truncated {
+		notes = append(notes, common.T("PushAttachmentsTruncated", map[string]any{
 			"Max": common.AttachmentMaxFiles(), "Sent": sent,
 		}))
 	}
-	return sb.String()
+	reply := common.BuildSentReply(sessionID, sessionTitle, projectPath, notes)
+	return "### " + reply.Title + "\n" + reply.Body
 }
 
 // replyUnsupported tells the user the message type is not handled, instead of
@@ -342,11 +332,15 @@ func (m *Manager) deliverToSession(ctx context.Context, data *chatbot.BotCallbac
 	sessionID, sessionTitle, err := common.ResolveTarget(sessionMessenger, route, sticky)
 	if err != nil {
 		slog.Warn("dingtalk: session command resolve failed", "error", err, "session_id", route.SessionID)
+		// The stored session was deleted: report it AND hand back a fresh list,
+		// because every number past the deleted one has shifted.
+		if errors.Is(err, common.ErrSessionGone) {
+			m.commandRunner(data, staffID).SendList(ctx, common.T("PushPickSessionGone"))
+			return
+		}
 		_ = replier.SimpleReplyText(ctx, data.SessionWebhook, []byte(err.Error()))
 		return
 	}
-
-	sessionLabel := common.FormatSessionLabel(sessionID, sessionTitle)
 
 	// SendMessageToSession routes through the unified enqueue path
 	// (EnqueueAndMaybeStart): if the session is running the message is queued
@@ -355,6 +349,12 @@ func (m *Manager) deliverToSession(ctx context.Context, data *chatbot.BotCallbac
 	// IsSessionRunning branching is needed here.
 	if err := sessionMessenger.SendMessageToSession(sessionID, route.Message, nil); err != nil {
 		slog.Warn("dingtalk: send message to session failed", "error", err, "session_id", sessionID)
+		// A session deleted after it was picked fails here. Tell the user, and
+		// hand back a fresh list: the numbers they hold no longer line up.
+		if _, gone := sessionMessenger.GetSessionInfo(sessionID); gone != nil {
+			m.commandRunner(data, staffID).SendList(ctx, common.T("PushPickSessionGone"))
+			return
+		}
 		_ = replier.SimpleReplyText(ctx, data.SessionWebhook, []byte(common.T("PushSendMessageFailed")+err.Error()))
 		return
 	}
@@ -364,38 +364,25 @@ func (m *Manager) deliverToSession(ctx context.Context, data *chatbot.BotCallbac
 	m.rememberSession(staffID, sessionID)
 
 	slog.Info("dingtalk: message sent to session", "session_id", sessionID, "msg", route.Message)
+	// The receipt names the project, so read it back: the reply is how the user
+	// confirms the message went to the session they meant.
+	projectPath := ""
+	if info, infoErr := sessionMessenger.GetSessionInfo(sessionID); infoErr == nil {
+		projectPath = info.ProjectPath
+	}
+	reply := common.BuildSentReply(sessionID, sessionTitle, projectPath, nil)
 	_ = replier.SimpleReplyMarkdown(ctx, data.SessionWebhook,
-		[]byte(common.T("PushMessageSent")),
-		[]byte(fmt.Sprintf("### %s\n%s",
-			common.T("PushMessageSent"),
-			common.T("PushSentToSessionBold", map[string]any{common.TemplateLabel: sessionLabel}))))
+		[]byte(reply.Title), []byte("### "+reply.Title+"\n"+reply.Body))
 }
 
-// lastSessionID reads the user's sticky target, treating any failure as "none
-// recorded" so the caller falls back to the "/ls" hint instead of failing the
-// whole message.
+// lastSessionID reads the user's sticky target ("" = none recorded).
 func (m *Manager) lastSessionID(staffID string) string {
-	if db == nil {
-		return ""
-	}
-	id, err := db.GetLastSessionID(staffID)
-	if err != nil {
-		slog.Warn("dingtalk: read last session id failed", "error", err, "staff_id", staffID)
-		return ""
-	}
-	return id
+	return common.ReadStickyTarget("dingtalk", db, staffID)
 }
 
-// rememberSession records the sticky target. A failure is logged but not
-// surfaced: the message was already sent, and the user simply gets the "/ls"
-// hint on their next unprefixed message.
+// rememberSession records the sticky target; a failure is only logged.
 func (m *Manager) rememberSession(staffID, sessionID string) {
-	if db == nil {
-		return
-	}
-	if err := db.SetLastSessionID(staffID, sessionID); err != nil {
-		slog.Warn("dingtalk: record last session id failed", "error", err, "staff_id", staffID)
-	}
+	common.WriteStickyTarget("dingtalk", db, staffID, sessionID)
 }
 
 // commandRunner wires this channel's send/target/format behavior into the
@@ -443,8 +430,6 @@ var dingtalkCommandStyle = common.CommandStyle{
 	HelpTitleInBody:     true,
 	ListTitleInBody:     true,
 	HeadingPrefix:       "### ",
-	BoldProject:         true,
-	BoldTitle:           true,
 	RunningMark:         " 🟢",
 	IntroKey:            "PushSessionListIntro",
 	NoAvailableKey:      "PushSubscribedNoAvailableDingtalk",

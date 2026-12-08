@@ -41,7 +41,19 @@ describe('WS liveness is decided in exactly one place', () => {
   }
 
   /** Names of the functions whose bodies read `readyState`. */
-  function functionsReadingReadyState(src: string): string[] {
+  /**
+   * Names of the functions whose bodies JUDGE `readyState` — not merely print
+   * it.
+   *
+   * A comparison against a state constant (`readyState === WebSocket.OPEN`) is
+   * the judgement; a bare read inside a log line (`readyState=${ws?.readyState}`)
+   * only records what the value was. The distinction is the whole point of the
+   * guard: diagnosis was added to this file (2026-12: dial/close/error/probe/
+   * resume lines) so a stuck socket leaves evidence in client.log, and counting
+   * those reads as extra decision points would force the logging to be removed
+   * or the guard to be weakened by hand.
+   */
+  function functionsJudgingReadyState(src: string): string[] {
     const code = stripComments(src)
     const owners: string[] = []
     const re = /function\s+(\w+)\s*\(/g
@@ -52,7 +64,13 @@ describe('WS liveness is decided in exactly one place', () => {
     for (let i = 0; i < starts.length; i++) {
       const from = starts[i].index
       const to = i + 1 < starts.length ? starts[i + 1].index : code.length
-      if (code.slice(from, to).includes('readyState')) owners.push(starts[i].name)
+      const body = code.slice(from, to)
+      // `readyState` carrying a `===`/`!==`/`switch` comparison. Interpolated
+      // log strings never compare, so they do not count.
+      if (/readyState\s*(?:===|!==|==|!=)|(?:===|!==|==|!=)\s*[\w.?]*readyState/.test(body)
+        || /switch\s*\(\s*[\w.?]*readyState\s*\)/.test(body)) {
+        owners.push(starts[i].name)
+      }
     }
     return owners
   }
@@ -60,12 +78,24 @@ describe('WS liveness is decided in exactly one place', () => {
   it('parses the source it is supposed to guard (guard is actually armed)', () => {
     // Without this, a rename or a moved file makes every assertion below pass
     // on an empty list — the classic "filtered to zero matches" false green.
-    const owners = functionsReadingReadyState(readWebFile(SOURCE))
+    const owners = functionsJudgingReadyState(readWebFile(SOURCE))
     expect(owners).toContain('socketFailure')
   })
 
-  it('only the classifier and send() read socket state', () => {
-    expect(functionsReadingReadyState(readWebFile(SOURCE)).sort()).toEqual(['send', 'socketFailure'])
+  it('diagnostics may read socket state but must not judge it', () => {
+    // The log lines are the only other readers allowed: if one of them starts
+    // comparing states, it has become a detector and the assertions below must
+    // fail rather than be relaxed again.
+    const code = stripComments(readWebFile(SOURCE))
+    const logLines = code.split('\n').filter((l) => l.includes('appLog.') && l.includes('readyState'))
+    expect(logLines.length).toBeGreaterThan(0)
+    for (const line of logLines) {
+      expect(line).not.toMatch(/readyState\s*(?:===|!==|==|!=)/)
+    }
+  })
+
+  it('only the classifier and send() judge socket state', () => {
+    expect(functionsJudgingReadyState(readWebFile(SOURCE)).sort()).toEqual(['send', 'socketFailure'])
   })
 
   it('the classifier is the single definition of "usable"', () => {

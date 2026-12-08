@@ -1,5 +1,5 @@
 /**
- * Free-dialog mode (shown as 连续对话 in the UI): the microphone stays open,
+ * Free-dialog mode (shown as 语音对话 in the UI): the microphone stays open,
  * the user talks, and a turn is sent to the assistant when they say a trigger
  * word or simply stop talking. Once the reply has been read out, listening
  * resumes — and if the user starts speaking while it is still being generated

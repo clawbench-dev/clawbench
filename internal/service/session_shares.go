@@ -27,16 +27,6 @@ import (
 // second one would be unreachable by session id). There is no foreign key to
 // chat_sessions because a share must survive the session being archived (only a
 // hard delete revokes it).
-const SessionSharesDDL = `
-CREATE TABLE IF NOT EXISTS session_shares (
-	token TEXT PRIMARY KEY,
-	session_id TEXT NOT NULL,
-	message_ids TEXT NOT NULL DEFAULT '[]',
-	expires_at DATETIME,
-	created_at DATETIME DEFAULT CURRENT_TIMESTAMP
-);
-CREATE UNIQUE INDEX IF NOT EXISTS idx_session_shares_session ON session_shares(session_id);
-`
 
 // migrateSessionSharesToIDOnly rebuilds session_shares without the snapshot
 // columns and DISCARDS every existing row.
@@ -131,7 +121,8 @@ func UpsertSessionShare(sessionID string, messageIDs []int64) (token string, cre
 	if _, err := tx.ExecContext(ctx, "DELETE FROM session_shares WHERE session_id = ?", sessionID); err != nil {
 		return "", false, fmt.Errorf("delete stale session share: %w", err)
 	}
-	if _, err := tx.ExecContext(ctx,
+	if _, err := tx.ExecContext(
+		ctx,
 		"INSERT INTO session_shares (token, session_id, message_ids, expires_at) VALUES (?, ?, ?, ?)",
 		token, sessionID, string(encoded), shareLinkExpiry(),
 	); err != nil {

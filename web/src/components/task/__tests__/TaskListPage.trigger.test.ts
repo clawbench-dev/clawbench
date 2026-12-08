@@ -288,15 +288,19 @@ describe('TaskListPage — header labels', () => {
     vi.clearAllMocks()
   })
 
-  it('shows the action labels when the header can hold them', async () => {
-    // jsdom has no layout, so the header measures 0 wide and assumes there is
-    // room — the wide-pane case. The width decisions live in ActionBar; this
-    // pins the wiring (label spans + the class that reveals them).
+  it('names its header buttons through tooltips', async () => {
+    // The buttons are icons only: `title` is the one place the wording lives,
+    // and it is also what ActionBar copies into the "more" menu.
     const wrapper = await mountWith([])
     // The row itself is not the ActionBar any more: the breadcrumb sits beside
     // it, and only the icon buttons live inside.
     const header = wrapper.find('.list-header-actions')
-    expect(header.classes()).toContain('ab--labels')
-    expect(header.findAll('.action-label').length).toBeGreaterThanOrEqual(2)
+    expect(header.classes()).not.toContain('ab--labels')
+    expect(header.findAll('.action-label').length).toBe(0)
+    const buttons = header.findAll('button')
+    expect(buttons.length).toBeGreaterThanOrEqual(2)
+    for (const b of buttons) {
+      expect(b.attributes('title') || '', 'every button needs a tooltip').toBeTruthy()
+    }
   })
 })

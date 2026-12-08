@@ -38,24 +38,6 @@ import (
 // decimal text). The per-kind columns this replaced (session_id / task_id /
 // forge_item_key / meeting_token / mail_message_id) are migrated into it and
 // dropped, so a new kind needs no schema change. See notification_subjects.go.
-const NotificationsDDL = `
-CREATE TABLE IF NOT EXISTS notifications (
-	id             INTEGER PRIMARY KEY AUTOINCREMENT,
-	event_id       TEXT NOT NULL UNIQUE,
-	kind           TEXT NOT NULL,
-	event_type     TEXT NOT NULL,
-	title          TEXT NOT NULL,
-	body           TEXT NOT NULL DEFAULT '',
-	project_id     INTEGER NOT NULL DEFAULT 0,
-	subject_id     TEXT NOT NULL DEFAULT '',
-	execution_id   TEXT NOT NULL DEFAULT '',
-	agent_id       TEXT NOT NULL DEFAULT '',
-	created_at     TEXT NOT NULL
-);
-CREATE UNIQUE INDEX IF NOT EXISTS idx_notifications_event ON notifications(event_id);
-CREATE INDEX IF NOT EXISTS idx_notifications_created ON notifications(created_at DESC, id DESC);
-CREATE INDEX IF NOT EXISTS idx_notifications_filter ON notifications(project_id, kind, created_at);
-`
 
 // Notification kinds. Kept as constants so the writer and the API filter agree.
 const (

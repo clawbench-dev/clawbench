@@ -6,39 +6,41 @@
   <div class="mcp-setting">
     <div class="mcp-hint">{{ t('settings.items.mcpDesc') }}</div>
 
-    <div v-if="servers.length === 0" class="mcp-empty">
-      {{ t('settings.items.mcpEmpty') }}
-    </div>
-
-    <div v-for="(srv, idx) in servers" :key="srv.name + idx" class="mcp-row">
-      <div class="mcp-row-head">
-        <span class="mcp-name">{{ srv.name }}</span>
-        <span class="mcp-transport">{{ srv.transport }}</span>
-        <!-- Test runs the real MCP handshake (initialize + tools/list), which
-             is the only check that distinguishes a working server from one
-             that merely starts. Saving a definition does not prove it works. -->
-        <button
-          class="fbtn mcp-test-btn"
-          :disabled="testingName !== null"
-          :title="t('settings.items.mcpTestHint')"
-          @click="testServer(srv)"
-        >
-          <component :is="testingName === srv.name ? Loader2 : PlugZap" :size="13" :class="{ 'mcp-spin': testingName === srv.name }" />
-          {{ testingName === srv.name ? t('settings.items.mcpTesting') : t('settings.items.mcpTest') }}
-        </button>
-        <button class="fbtn" @click="removeServer(idx)">
-          <Trash2 :size="13" />
-          {{ t('settings.items.mcpRemove') }}
-        </button>
+    <div class="mcp-list settings-scroll-list">
+      <div v-if="servers.length === 0" class="mcp-empty">
+        {{ t('settings.items.mcpEmpty') }}
       </div>
-      <div class="mcp-summary">{{ describe(srv) }}</div>
-      <div
-        v-if="testResults[srv.name]"
-        class="mcp-test-result"
-        :class="testResults[srv.name].success ? 'mcp-test-result--ok' : 'mcp-test-result--fail'"
-      >
-        <component :is="testResults[srv.name].success ? CheckCircle2 : AlertCircle" :size="13" />
-        <span>{{ testResults[srv.name].message }}</span>
+
+      <div v-for="(srv, idx) in servers" :key="srv.name + idx" class="mcp-row">
+        <div class="mcp-row-head">
+          <span class="mcp-name">{{ srv.name }}</span>
+          <span class="mcp-transport">{{ srv.transport }}</span>
+          <!-- Test runs the real MCP handshake (initialize + tools/list), which
+               is the only check that distinguishes a working server from one
+               that merely starts. Saving a definition does not prove it works. -->
+          <button
+            class="fbtn mcp-test-btn"
+            :disabled="testingName !== null"
+            :title="t('settings.items.mcpTestHint')"
+            @click="testServer(srv)"
+          >
+            <component :is="testingName === srv.name ? Loader2 : PlugZap" :size="13" :class="{ 'mcp-spin': testingName === srv.name }" />
+            {{ testingName === srv.name ? t('settings.items.mcpTesting') : t('settings.items.mcpTest') }}
+          </button>
+          <button class="fbtn" @click="removeServer(idx)">
+            <Trash2 :size="13" />
+            {{ t('settings.items.mcpRemove') }}
+          </button>
+        </div>
+        <div class="mcp-summary">{{ describe(srv) }}</div>
+        <div
+          v-if="testResults[srv.name]"
+          class="mcp-test-result"
+          :class="testResults[srv.name].success ? 'mcp-test-result--ok' : 'mcp-test-result--fail'"
+        >
+          <component :is="testResults[srv.name].success ? CheckCircle2 : AlertCircle" :size="13" />
+          <span>{{ testResults[srv.name].message }}</span>
+        </div>
       </div>
     </div>
 
@@ -328,6 +330,12 @@ onMounted(() => {
   flex-direction: column;
   gap: var(--space-4);
 }
+.mcp-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  min-height: 0;
+}
 .mcp-hint,
 .mcp-empty {
   color: var(--text-muted);
@@ -374,7 +382,7 @@ onMounted(() => {
   gap: var(--space-3);
   font-size: var(--font-size-sm);
   line-height: var(--line-height-normal);
-  word-break: break-word;
+  overflow-wrap: break-word;
 }
 .mcp-test-result--ok {
   color: var(--color-green);

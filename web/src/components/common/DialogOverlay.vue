@@ -254,7 +254,7 @@ onBeforeUnmount(() => {
   line-height: var(--line-height-normal);
   margin-bottom: calc(14 * var(--dp));
   white-space: pre-line;
-  word-break: break-word;
+  overflow-wrap: break-word;
   max-height: 40vh;
   overflow-y: auto;
 }
@@ -278,7 +278,7 @@ onBeforeUnmount(() => {
   min-height: calc(84 * var(--dp));
   line-height: var(--line-height-normal);
   white-space: pre-wrap;
-  word-break: break-word;
+  overflow-wrap: break-word;
 }
 
 .dlg-input:focus {

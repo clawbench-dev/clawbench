@@ -234,8 +234,7 @@ func ResolveTarget(messenger SessionMessenger, route Route, stickySessionID stri
 		}
 		info, infoErr := messenger.GetSessionInfo(route.SessionID)
 		if infoErr != nil {
-			return "", "", fmt.Errorf("%s: %w",
-				T("PushRecentSessionUnavailable", map[string]any{"Error": infoErr.Error()}), infoErr)
+			return "", "", fmt.Errorf("%w: %w", ErrSessionGone, infoErr)
 		}
 		return info.ID, info.Title, nil
 	}
@@ -251,11 +250,16 @@ func ResolveTarget(messenger SessionMessenger, route Route, stickySessionID stri
 		// Keep the underlying error reachable via errors.Is/As: the localized
 		// message is what the user sees, but callers may still want to match the
 		// cause. Wrapping with %w (not errors.New) preserves that.
-		return "", "", fmt.Errorf("%s: %w",
-			T("PushRecentSessionUnavailable", map[string]any{"Error": err.Error()}), err)
+		return "", "", fmt.Errorf("%w: %w", ErrSessionGone, err)
 	}
 	return info.ID, info.Title, nil
 }
+
+// ErrSessionGone marks a resolve failure whose stored session no longer exists
+// (deleted or archived since it was shown). Channels match it with errors.Is to
+// refresh the numbered list instead of only reporting the failure: the numbers
+// the user holds shifted with the deletion.
+var ErrSessionGone = errors.New("session gone")
 
 // ResolveCommandTarget resolves the target of a /show or /stop command.
 //
@@ -276,7 +280,7 @@ func ResolveCommandTarget(messenger SessionMessenger, scopeKey, arg, stickySessi
 		// row 3 of a list the user had never seen.
 		sessions, ok := pickableList(scopeKey, messenger)
 		if !ok {
-			return "", "", errors.New(T("PushPickListExpired"))
+			return "", "", errors.New(T("PushPickNoList"))
 		}
 		if n > len(sessions) {
 			return "", "", errors.New(T("PushPickOutOfRange", map[string]any{TemplateCount: len(sessions)}))
@@ -293,8 +297,27 @@ func ResolveCommandTarget(messenger SessionMessenger, scopeKey, arg, stickySessi
 // to read. An untitled session falls back to the untitled placeholder rather
 // than to its ID, for the same reason.
 func FormatSessionLabel(sessionID, sessionTitle string) string {
-	if title := strings.TrimSpace(sessionTitle); title != "" {
+	return FormatSessionLabelIn("", sessionTitle)
+}
+
+// FormatSessionLabelIn is FormatSessionLabel with the session's project, so the
+// same label shape is used wherever a session is named.
+//
+// The project leads because it is what tells two identically titled sessions
+// apart; a notification that says only "fix the bug" leaves the user guessing
+// which project ran it. The separator is a slash, and the project is its short
+// name — the same one "/ls" prints, so the chat and the list never disagree.
+func FormatSessionLabelIn(projectPath, sessionTitle string) string {
+	title := strings.TrimSpace(sessionTitle)
+	if title == "" {
+		title = T("PushNoTitle")
+	}
+	project := ProjectShortName(projectPath)
+	if project == "" {
 		return title
 	}
-	return T("PushNoTitle")
+	return T("PushSessionLabelWithProject", map[string]any{
+		"Project":     project,
+		TemplateLabel: title,
+	})
 }

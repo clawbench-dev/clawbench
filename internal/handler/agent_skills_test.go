@@ -1,0 +1,213 @@
+package handler
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"clawbench/internal/model"
+	"clawbench/internal/service"
+	"clawbench/internal/skill"
+	"clawbench/internal/store"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+// setupAgentSkillEnv builds a skill world with two backends:
+//   - "me"   owns native dir <root>/own (its own skills, shown as built-in)
+//   - "them" owns native dir <root>/other (another agent's skills)
+//
+// A user directory supplies one injectable skill. The agent "me" is the one the
+// tests configure; "them" exists so its directory is scanned as "another
+// agent's native skills".
+func setupAgentSkillEnv(t *testing.T) {
+	t.Helper()
+	isolateSkillGlobals(t)
+
+	root := t.TempDir()
+	model.DataDir = root
+	setSkillTestHome(t, t.TempDir())
+
+	own := filepath.Join(root, "own")
+	other := filepath.Join(root, "other")
+	userDir := filepath.Join(root, "user")
+	for _, d := range []string{own, other, userDir} {
+		require.NoError(t, os.MkdirAll(d, 0o755))
+	}
+
+	model.ConfigInstance = model.Config{}
+	model.BackendRegistry = []model.BackendSpec{
+		{ID: "me", Backend: "me", NativeSkillsDirs: []string{own}},
+		{ID: "them", Backend: "them", NativeSkillsDirs: []string{other}},
+	}
+
+	me := &model.Agent{ID: "me", Name: "Me", Backend: "me"}
+	them := &model.Agent{ID: "them", Name: "Them", Backend: "them"}
+	// Persist them like production agents and publish from the DB, so the PATCH
+	// path is exercised end to end (a handler that only mutates the in-memory
+	// copy would otherwise look correct).
+	require.NoError(t, service.SaveAgent(store.WriteDB(), me))
+	require.NoError(t, service.SaveAgent(store.WriteDB(), them))
+	require.NoError(t, service.LoadAgentsIntoMemory())
+
+	writeHandlerSkill(t, own, "builtin-one")
+	writeHandlerSkill(t, other, "theirs")
+	model.ConfigInstance.Skills = model.SkillsConfig{Dirs: []string{userDir}}
+	writeHandlerSkill(t, userDir, "user-skill")
+
+	skill.ResetForTest()
+	skill.Global().ScanAll()
+}
+
+// patchAgentAllow sends the settings page's skill_allow PATCH.
+func patchAgentAllow(t *testing.T, id string, names ...string) *httptest.ResponseRecorder {
+	t.Helper()
+	raw, err := json.Marshal(names)
+	require.NoError(t, err)
+	body := []byte(`{"id":"` + id + `","skill_allow":` + string(raw) + `}`)
+	req := newRequest(t, http.MethodPatch, "/api/agents", json.RawMessage(body))
+	req = withAuthCookie(req, model.SessionToken)
+	rec := httptest.NewRecorder()
+	ServeAgents(rec, req)
+	return rec
+}
+
+func TestServeAgentSkills_SplitsBuiltinFromOthers(t *testing.T) {
+	defer setupAgentTestEnv(t)()
+	setupAgentSkillEnv(t)
+
+	// The built-in skill is read-only and does not need an entry; tick the user
+	// skill so the response has one selected row.
+	require.Equal(t, http.StatusOK, patchAgentAllow(t, "me", "user-skill").Code)
+
+	req := httptest.NewRequest(http.MethodGet, "/api/agents/me/skills", http.NoBody)
+	req = withAuthCookie(req, model.SessionToken)
+	w := callHandler(ServeAgentSubRoutes, req)
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+
+	var resp agentSkillsResponse
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
+
+	require.Len(t, resp.Builtin, 1, "the agent's own skill is built-in")
+	assert.Equal(t, "builtin-one", resp.Builtin[0].Name)
+	assert.True(t, resp.Builtin[0].Locked)
+
+	byName := map[string]agentSkillJSON{}
+	for _, s := range resp.Others {
+		byName[s.Name] = s
+	}
+	require.Contains(t, byName, "user-skill")
+	assert.True(t, byName["user-skill"].Selected, "a ticked skill reports selected")
+	assert.False(t, byName["user-skill"].Locked)
+
+	require.Contains(t, byName, "theirs")
+	assert.False(t, byName["theirs"].Selected)
+	assert.False(t, byName["theirs"].Locked, "another agent's directory is tickable")
+	assert.NotContains(t, byName, "builtin-one", "a built-in skill must not be listed twice")
+}
+
+// TestServeAgentSkills_IncludesCurrentProject pins the project scope: the
+// catalog carries the current project's working-tree skills (cookie-scoped),
+// and ticking one makes it injectable for that project.
+func TestServeAgentSkills_IncludesCurrentProject(t *testing.T) {
+	defer setupAgentTestEnv(t)()
+	setupAgentSkillEnv(t)
+
+	project := t.TempDir()
+	writeHandlerSkill(t, filepath.Join(project, ".agents", "skills"), "proj-one")
+
+	req := httptest.NewRequest(http.MethodGet, "/api/agents/me/skills", http.NoBody)
+	req = withAuthCookie(req, model.SessionToken)
+	req = withProjectCookie(req, project)
+	w := callHandler(ServeAgentSubRoutes, req)
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+
+	var resp agentSkillsResponse
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
+	byName := map[string]agentSkillJSON{}
+	for _, s := range resp.Others {
+		byName[s.Name] = s
+	}
+	require.Contains(t, byName, "proj-one")
+	assert.Equal(t, "project", byName["proj-one"].SourceKind)
+	assert.False(t, byName["proj-one"].Selected)
+	// macOS reports t.TempDir() as /var/folders/... while the resolved path is
+	// /private/var/folders/..., so the two disagree on a string compare even
+	// though they are the same directory. Compare the real paths (same idiom as
+	// the git handler's path tests).
+	wantProject, err := filepath.EvalSymlinks(project)
+	require.NoError(t, err)
+	gotProject, err := filepath.EvalSymlinks(resp.ProjectPath)
+	require.NoError(t, err)
+	assert.Equal(t, wantProject, gotProject, "the response names the project it included")
+
+	require.Equal(t, http.StatusOK, patchAgentAllow(t, "me", "proj-one").Code)
+	names := map[string]bool{}
+	for _, s := range skill.Global().InjectedForProject("me", project) {
+		names[s.Name] = true
+	}
+	assert.True(t, names["proj-one"], "a ticked project skill is injected")
+}
+
+// TestServeAgentSkills_PatchNormalizesWhitelist pins the write path: names are
+// canonicalized, deduplicated and sorted, and the change takes effect on the
+// next injection lookup without a rescan.
+func TestServeAgentSkills_PatchNormalizesWhitelist(t *testing.T) {
+	defer setupAgentTestEnv(t)()
+	setupAgentSkillEnv(t)
+
+	require.Equal(t, http.StatusOK, patchAgentAllow(t, "me", "User-Skill", "/user-skill", "theirs").Code)
+
+	agent := model.GetAgent("me")
+	require.NotNil(t, agent)
+	assert.Equal(t, []string{"theirs", "user-skill"}, agent.SkillAllow)
+
+	// The value must survive a DB round-trip, not just the in-memory publish:
+	// agentstore and model.refresh are two separate loaders, and missing either
+	// one is silent.
+	require.NoError(t, service.LoadAgentsIntoMemory())
+	stored := model.GetAgent("me")
+	require.NotNil(t, stored)
+	assert.Equal(t, []string{"theirs", "user-skill"}, stored.SkillAllow)
+
+	injected := skill.Global().InjectedFor("me")
+	names := map[string]bool{}
+	for _, s := range injected {
+		names[s.Name] = true
+	}
+	assert.True(t, names["user-skill"])
+	assert.True(t, names["theirs"])
+	assert.False(t, names["builtin-one"], "built-in skills are never injected")
+}
+
+// TestServeAgentSkills_PatchRejectsBadShape pins that a non-array payload is a
+// 400 rather than a silent no-op.
+func TestServeAgentSkills_PatchRejectsBadShape(t *testing.T) {
+	defer setupAgentTestEnv(t)()
+	setupAgentSkillEnv(t)
+
+	for _, body := range []string{
+		`{"id":"me","skill_allow":"user-skill"}`,
+		`{"id":"me","skill_allow":[1,2]}`,
+	} {
+		req := newRequest(t, http.MethodPatch, "/api/agents", json.RawMessage(body))
+		req = withAuthCookie(req, model.SessionToken)
+		rec := httptest.NewRecorder()
+		ServeAgents(rec, req)
+		assert.Equal(t, http.StatusBadRequest, rec.Code, body)
+	}
+}
+
+func TestServeAgentSkills_UnknownAgent(t *testing.T) {
+	defer setupAgentTestEnv(t)()
+	setupAgentSkillEnv(t)
+
+	req := httptest.NewRequest(http.MethodGet, "/api/agents/nobody/skills", http.NoBody)
+	req = withAuthCookie(req, model.SessionToken)
+	w := callHandler(ServeAgentSubRoutes, req)
+	assert.Equal(t, http.StatusNotFound, w.Code)
+}

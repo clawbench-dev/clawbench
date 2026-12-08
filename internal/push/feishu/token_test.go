@@ -13,8 +13,7 @@ import (
 
 func TestToken_Cached(t *testing.T) {
 	mgr := &Manager{cfg: &model.FeishuConfig{AppID: "test", AppSecret: "test"}}
-	mgr.cachedToken = "t-test-token"
-	mgr.cachedExp = time.Now().Add(2 * time.Hour)
+	mgr.tokens.Seed("t-test-token", 2*time.Hour)
 
 	token, err := mgr.getAccessToken(testContext(t))
 	if err != nil {
@@ -27,28 +26,26 @@ func TestToken_Cached(t *testing.T) {
 
 func TestToken_Expired(t *testing.T) {
 	mgr := &Manager{cfg: &model.FeishuConfig{AppID: "test", AppSecret: "test"}}
-	mgr.cachedToken = "t-old-token"
-	mgr.cachedExp = time.Now().Add(-10 * time.Minute)
+	mgr.tokens.Seed("t-old-token", -10*time.Minute)
 
 	// Without a real server, this will fail — but that's expected.
 	// We just verify invalidateToken works.
 	mgr.invalidateToken()
-	if mgr.cachedToken != "" {
+	if mgr.tokens.Peek() != "" {
 		t.Error("expected token to be cleared after invalidation")
 	}
 }
 
 func TestInvalidateToken(t *testing.T) {
 	mgr := &Manager{cfg: &model.FeishuConfig{AppID: "test", AppSecret: "test"}}
-	mgr.cachedToken = "t-some-token"
-	mgr.cachedExp = time.Now().Add(1 * time.Hour)
+	mgr.tokens.Seed("t-some-token", 1*time.Hour)
 
 	mgr.invalidateToken()
 
-	if mgr.cachedToken != "" {
+	if mgr.tokens.Peek() != "" {
 		t.Error("expected token to be empty after invalidation")
 	}
-	if !mgr.cachedExp.IsZero() {
+	if !mgr.tokens.Expiry().IsZero() {
 		t.Error("expected expiration to be zero after invalidation")
 	}
 }
@@ -60,13 +57,12 @@ func TestInvalidateToken_GlobalFallback(t *testing.T) {
 
 	// When a manager is set, it should delegate to the instance
 	mgr := &Manager{cfg: &model.FeishuConfig{AppID: "test", AppSecret: "test"}}
-	mgr.cachedToken = "t-fallback"
-	mgr.cachedExp = time.Now().Add(1 * time.Hour)
+	mgr.tokens.Seed("t-fallback", 1*time.Hour)
 	SetManager(mgr)
 	defer SetManager(nil)
 
 	InvalidateToken()
-	if mgr.cachedToken != "" {
+	if mgr.tokens.Peek() != "" {
 		t.Error("expected token to be cleared via global InvalidateToken")
 	}
 }
@@ -115,11 +111,11 @@ func TestGetAccessToken_RefreshWithServer(t *testing.T) {
 		t.Errorf("expected t-refreshed, got %q", token)
 	}
 	// Verify token was cached
-	if mgr.cachedToken != "t-refreshed" {
-		t.Errorf("expected cached token t-refreshed, got %q", mgr.cachedToken)
+	if mgr.tokens.Peek() != "t-refreshed" {
+		t.Errorf("expected cached token t-refreshed, got %q", mgr.tokens.Peek())
 	}
 	// Verify expiration was set
-	if mgr.cachedExp.IsZero() {
+	if mgr.tokens.Expiry().IsZero() {
 		t.Error("expected cached expiration to be set")
 	}
 }
@@ -139,8 +135,7 @@ func TestGetAccessToken_ExpiredTokenRefreshes(t *testing.T) {
 
 	mgr := NewManager(&model.FeishuConfig{AppID: "test", AppSecret: "test"})
 	// Set expired cached token
-	mgr.cachedToken = "t-old"
-	mgr.cachedExp = time.Now().Add(-1 * time.Hour)
+	mgr.tokens.Seed("t-old", -1*time.Hour)
 
 	token, err := mgr.getAccessToken(context.Background())
 	if err != nil {
@@ -173,7 +168,7 @@ func TestGetAccessToken_DefaultExpiry(t *testing.T) {
 		t.Errorf("expected t-default-exp, got %q", token)
 	}
 	// Expiry should be approximately 2 hours from now
-	expDiff := time.Until(mgr.cachedExp)
+	expDiff := time.Until(mgr.tokens.Expiry())
 	if expDiff < 1*time.Hour || expDiff > 3*time.Hour {
 		t.Errorf("expected expiry ~2h, got %v", expDiff)
 	}
@@ -197,7 +192,7 @@ func TestGetAccessToken_ServerError(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected error for server error response")
 	}
-	if mgr.cachedToken != "" {
+	if mgr.tokens.Peek() != "" {
 		t.Error("expected cached token to be empty on error")
 	}
 }
@@ -252,8 +247,7 @@ func TestGetAccessToken_CacheNearExpiry(t *testing.T) {
 
 	mgr := NewManager(&model.FeishuConfig{AppID: "test", AppSecret: "test"})
 	// Set token that expires within the 5-minute buffer
-	mgr.cachedToken = "t-near-expiry"
-	mgr.cachedExp = time.Now().Add(3 * time.Minute) // less than tokenRefreshBuffer (5 min)
+	mgr.tokens.Seed("t-near-expiry", 3*time.Minute) // less than tokenRefreshBuffer (5 min)
 
 	token, err := mgr.getAccessToken(context.Background())
 	if err != nil {

@@ -45,10 +45,9 @@ type Manager struct {
 	// consistent. Nil until the first use (see larkClient).
 	larkCli *lark.Client
 
-	// Per-instance token cache (C2 fix: avoids race during hot-reload credential change)
-	tokenMu     sync.RWMutex
-	cachedToken string
-	cachedExp   time.Time
+	// Per-instance token cache (C2 fix: avoids race during hot-reload credential
+	// change). The caching itself lives in common.TokenCache.
+	tokens common.TokenCache
 }
 
 var (
@@ -101,13 +100,7 @@ func IsStarted() bool {
 
 // GetPushMode returns the current push_mode from the global ConfigInstance.
 // Values: "native" (default), "dingtalk", "feishu", "disabled".
-func GetPushMode() string {
-	mode := model.ConfigInstance.PushMode
-	if mode == "" {
-		return "native"
-	}
-	return mode
-}
+func GetPushMode() string { return common.PushMode() }
 
 // ReconfigureResult indicates whether the manager needs to be fully restarted.
 type ReconfigureResult struct {

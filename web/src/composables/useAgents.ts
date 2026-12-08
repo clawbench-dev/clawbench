@@ -164,6 +164,13 @@ interface AgentRecord {
   /** Tool grant (built-in backend only). Zero value grants nothing. */
   toolPolicy?: ToolPolicy
   /**
+   * Canonical names of the cross-agent skills this agent may have injected into
+   * its system prompt automatically. Empty / absent means "inject none" — the
+   * settings default, because a skill's description is copied verbatim into
+   * every prompt. The agent's own built-in skills never need an entry.
+   */
+  skillAllow?: string[]
+  /**
    * Do not inject the project's AGENTS.md / CLAUDE.md into this agent's system
    * prompt (built-in backend only). Absent / false means "inject".
    */

@@ -1,9 +1,28 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest'
+
+// appLog in the test environment reaches no console (test-setup silences it) and
+// its output shape is not what these assertions are about — mock the module and
+// assert on the calls themselves.
+vi.mock('@/utils/appLog', () => ({
+  appLog: { d: vi.fn(), i: vi.fn(), w: vi.fn(), e: vi.fn() },
+}))
+
+import { appLog } from '@/utils/appLog'
 import { useReconnect, type ReconnectOptions } from '@/composables/useReconnect'
 
 describe('useReconnect', () => {
+  // Collected appLog messages (second argument), tag dropped.
+  function logged(): string[] {
+    return [...vi.mocked(appLog.i).mock.calls, ...vi.mocked(appLog.w).mock.calls]
+      .map(c => String(c[1]))
+  }
+
   beforeEach(() => {
     vi.useFakeTimers()
+    vi.mocked(appLog.d).mockClear()
+    vi.mocked(appLog.i).mockClear()
+    vi.mocked(appLog.w).mockClear()
+    vi.mocked(appLog.e).mockClear()
   })
 
   afterEach(() => {
@@ -251,6 +270,34 @@ describe('useReconnect', () => {
       expect(reconnect.getAttempts()).toBe(1)
       reconnect.reset()
       expect(reconnect.getAttempts()).toBe(0)
+    })
+  })
+
+  describe('reconnect diagnostics', () => {
+    // The stuck-reconnect reports are diagnosed from client.log alone, so the
+    // lines that answer "was the ladder running, and did the resume clear the
+    // sticky disabled flag" are load-bearing. Pin them.
+    it('logs the attempt number and the actual backoff delay on each schedule', () => {
+      const { reconnect } = createReconnect({ baseDelay: 1000, maxDelay: 8000 })
+
+      reconnect.scheduleReconnect()
+      vi.advanceTimersByTime(1000)
+      reconnect.scheduleReconnect()
+      vi.advanceTimersByTime(2000)
+      reconnect.scheduleReconnect()
+
+      const lines = logged()
+      expect(lines.some(l => l.includes('schedule attempt#0 in 1000ms'))).toBe(true)
+      expect(lines.some(l => l.includes('schedule attempt#1 in 2000ms'))).toBe(true)
+      expect(lines.some(l => l.includes('schedule attempt#2 in 4000ms'))).toBe(true)
+    })
+
+    it('logs that a reset cleared a disabled flag', () => {
+      const { reconnect } = createReconnect()
+      reconnect.disable()
+      reconnect.reset()
+
+      expect(logged().some(l => l.includes('reset (wasDisabled=true'))).toBe(true)
     })
   })
 

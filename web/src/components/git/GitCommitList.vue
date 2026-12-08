@@ -155,7 +155,6 @@
             @click.stop="openSearch"
           >
             <Search :size="14" />
-            <span class="action-label">{{ t('git.commitList.search') }}</span>
           </button>
           <!-- Fetch from every remote. Only the remote-tracking refs move, so this
                is safe to press at any time — the working tree and the current
@@ -172,7 +171,6 @@
           >
             <LoadingIndicator v-if="fetching" size="sm" inline />
             <CloudDownload v-else :size="14" />
-            <span class="action-label">{{ t('git.fetch.title') }}</span>
           </button>
           <RefreshButton
             v-if="commits.length > 0"
@@ -184,7 +182,6 @@
             :title="t('git.commitList.refresh')"
             @click.stop="handleRefresh"
           >
-            <span class="action-label">{{ t('git.commitList.refresh') }}</span>
           </RefreshButton>
           <!-- Merge-commit filter. A merge row lists every file both sides touched,
                so in a history full of branch merges the interesting commits drown.
@@ -197,10 +194,9 @@
             :aria-label="hideMerges ? t('git.commitList.showMerges') : t('git.commitList.hideMerges')"
             :aria-pressed="hideMerges"
             data-action="toggle-merge-commits"
-            @click.stop="hideMerges = !hideMerges"
+            @click.stop="toggleHideMerges"
           >
             <GitMerge :size="14" />
-            <span class="action-label">{{ t('git.commitList.mergeFilter') }}</span>
           </button>
           <!-- No manage button here: the branch picker's menu already carries
                one, and a second entry to the same panel sat at the far end of
@@ -769,6 +765,15 @@ const isSearching = computed(() => commitSearch.value.trim().length > 0)
  * temporary override for the current view; the setting is what the list opens
  * with, so flipping it in settings re-seeds an already-mounted list.
  */
+/** Merge filter: hiding rows is a view switch whose only cue is icon colour. */
+function toggleHideMerges() {
+  hideMerges.value = !hideMerges.value
+  toast.show(
+    t(hideMerges.value ? 'file.toggleToast.on' : 'file.toggleToast.off', { name: t('file.toggleNames.mergeCommits') }),
+    { icon: hideMerges.value ? 'eye' : 'blocked', type: 'info', duration: 1800 },
+  )
+}
+
 const hideMerges = ref(localConfig.gitHistoryHideMerges === true)
 watch(() => localConfig.gitHistoryHideMerges, (v) => {
   hideMerges.value = v === true

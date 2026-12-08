@@ -469,6 +469,25 @@
                     >
                       <PencilLine :size="16" />
                     </button>
+                    <!-- Re-open affordance for the session sidebar, right-most in
+                         the bar. ONLY rendered while the sidebar is collapsed on
+                         a wide screen: when it is open, its own header carries
+                         the close (X) button, so a second control here would
+                         duplicate it. Narrow screens get the session drawer
+                         instead (the sidebar is not rendered at all there) —
+                         hence the isWideScreen check. PanelLeftOpen (lucide's
+                         alias for SidebarOpen) is the counterpart of that X:
+                         "open the left panel". -->
+                    <button
+                      v-if="isWideScreen && !sessionSidebar.open.value"
+                      class="chat-title-edit-btn chat-title-sidebar-btn"
+                      data-action="open-session-sidebar"
+                      :title="t('session.openSidebar')"
+                      :aria-label="t('session.openSidebar')"
+                      @click.stop="sessionSidebar.openSidebar()"
+                    >
+                      <PanelLeftOpen :size="16" />
+                    </button>
                   </div>
                   <!-- Chat Tab (title bar is now the shared one above) -->
                   <TabPanel class="chat-tab-panel" noHeader tabId="chat" :activeTab="chatActive">
@@ -823,7 +842,7 @@ import { maybePromptStartupUIScale } from '@/composables/useStartupUIScalePrompt
 import { readAppliedUIScale, UI_SCALE_EVENT } from '@/utils/uiScale'
 import { useAnimatedWallpaperParams } from '@/composables/useAnimatedWallpaperParams'
 import { applyFontConfig, ensureSelectedBundledFontsLoaded } from '@/utils/fontConfig'
-import { MessageSquare, FolderOpen, MoreHorizontal, Paperclip, FileText, X, PencilLine, Star, Clock } from 'lucide-vue-next'
+import { MessageSquare, FolderOpen, MoreHorizontal, Paperclip, FileText, X, PencilLine, Star, Clock, PanelLeftOpen } from 'lucide-vue-next'
 import AppHeader from './components/common/AppHeader.vue'
 import TabPanel from './components/common/TabPanel.vue'
 import DockPanelHost from './components/dock/DockPanelHost.vue'
@@ -5869,6 +5888,17 @@ onUnmounted(() => {
         color: var(--accent-color, #0066cc);
         background: rgba(0, 102, 204, 0.1);
     }
+}
+/* Re-open button for the collapsed session sidebar, right-most in the bar.
+   Shares the pencil's muted look but owns `margin-left: auto`: the pencil only
+   shows when a session is selected, this one does not depend on that, so the
+   push-to-the-right has to live on whichever control is last. With both
+   present the pencil must not open an extra gap between the two icons. */
+.chat-title-sidebar-btn {
+    margin-left: auto;
+}
+.chat-title-edit-btn + .chat-title-sidebar-btn {
+    margin-left: 0;
 }
 /* Keyboard users get the same reveal as hover — otherwise the button is
    permanently low-contrast while tabbing through it. */

@@ -80,6 +80,8 @@ vi.mock('vue-i18n', async (importOriginal) => {
         'settings.items.agentTaskCountDesc': 'Tasks using this agent',
         'settings.items.agentTaskCount': `${params?.count ?? 0} tasks`,
         'settings.items.agentAcpCommand': 'ACP Command',
+        'settings.items.agentReinstall': 'Reinstall / Upgrade',
+        'settings.items.agentReinstallHint': 'Runs the install command again to overwrite the installed CLI with the latest version; also the way to repair a broken one',
         'settings.items.agentSelfTest': 'Run Integration Test',
         'settings.items.agentSelfTestRunning': 'Testing…',
         'settings.items.agentSelfTestStatusOk': 'OK',
@@ -708,12 +710,27 @@ describe('SettingsAgentDetail', () => {
   })
 
   // ─── One-click install ───────────────────────────────────────────────
-  // The same dialog the welcome panel uses, opened from the agent's own page
-  // (the "reinstall / upgrade" path for an agent that is already detected).
+  // The same dialog the welcome panel uses, opened from the agent's own page.
+  // This page only lists agents that are already installed, so the button is
+  // labelled "Reinstall / Upgrade" here, not "Install".
   describe('install button', () => {
     it('is hidden when the backend ships no installer', () => {
       const wrapper = mountDetail({ installCmd: '' })
       expect(wrapper.find('[data-action="agent-install"]').exists()).toBe(false)
+    })
+
+    it('is labelled as a reinstall and says what it does', () => {
+      const wrapper = mountDetail({ installCmd: 'npm install -g x' })
+      const btn = wrapper.find('[data-action="agent-install"]')
+      // "Install" on an installed agent is what made users report a bug.
+      expect(btn.text()).toBe('Reinstall / Upgrade')
+      expect(wrapper.find('.settings-agent-detail__install-hint').text())
+        .toBe('Runs the install command again to overwrite the installed CLI with the latest version; also the way to repair a broken one')
+    })
+
+    it('shows no hint without an installer either', () => {
+      const wrapper = mountDetail({ installCmd: '' })
+      expect(wrapper.find('.settings-agent-detail__install-hint').exists()).toBe(false)
     })
 
     it('opens the install dialog with the backend id and its command', async () => {

@@ -5,28 +5,25 @@
       <button class="chat-action-btn" data-action="session"
         :class="{ 'has-unread': chatUnreadCount > 0, 'has-running': chatRunning }"
         @click="$emit('open-session-tab', 'sessions')"
-        :title="t('chat.actions.session')">
+        :title="t('chat.actions.actionSession')">
         <List :size="14" />
-        <span class="action-label">{{ t('chat.actions.wideLabels.session') }}</span>
       </button>
       <button class="chat-action-btn"
         @click="handleCreateClick"
         @contextmenu.prevent="emit('create-session')"
-        :title="t('chat.create.selectAgentOrLongPress')">
+        :title="t('chat.actions.actionCreate')"
+        :aria-label="t('chat.actions.actionCreate')">
         <Plus :size="14" />
-        <span class="action-label">{{ t('chat.actions.wideLabels.create') }}</span>
       </button>
       <button class="chat-action-btn"
         @click="$emit('open-session-search')"
-        :title="t('chat.actions.sessionSearch')">
+        :title="t('chat.actions.actionSearch')">
         <Search :size="14" />
-        <span class="action-label">{{ t('chat.actions.wideLabels.search') }}</span>
       </button>
       <button class="chat-action-btn"
         @click="$emit('open-user-msg-index')"
-        :title="t('chat.actions.userMsgIndex')">
+        :title="t('chat.actions.actionJump')">
         <MessagesSquare :size="14" />
-        <span class="action-label">{{ t('chat.actions.wideLabels.jump') }}</span>
       </button>
       <!-- Archive is the destructive/terminal action on the session, so it is
            separated from the navigation buttons that precede it. -->
@@ -34,13 +31,11 @@
         @click="handleArchive"
         :title="currentSessionId ? t('chat.actions.archiveCurrentSession') : t('chat.actions.noSessionToArchive')">
         <Archive :size="14" />
-        <span class="action-label">{{ t('chat.actions.wideLabels.archive') }}</span>
       </button>
       <button class="chat-action-btn auto-speech-btn" :class="{ active: autoSpeechEnabled }"
-        @click="$emit('toggle-auto-speech')"
+        @click="toggleAutoSpeechWithToast"
         :title="t('chat.actions.autoSpeech')">
         <Volume2 :size="14" />
-        <span class="action-label">{{ t('chat.actions.wideLabels.speak') }}</span>
       </button>
       <!-- Continuous conversation mode: keep the microphone open, send on a
            trigger word or a pause, and resume listening once the reply has been
@@ -59,10 +54,8 @@
         <Mic v-else-if="freeDialogPhase === 'listening'" :size="14" class="free-dialog-mic" />
         <AudioLines v-else-if="freeDialogPhase === 'speaking'" :size="14" />
         <MessageCircleMore v-else :size="14" />
-        <span class="action-label">{{ t('chat.actions.wideLabels.freeDialog') }}</span>
       </button>
-      <RefreshButton v-if="currentSessionId" data-action="refresh-session" class="chat-action-btn" :loading="refreshingSession" :title="t('chat.actions.reloadSession')" @click="$emit('refresh-session')">
-        <span class="action-label">{{ t('chat.actions.wideLabels.refresh') }}</span>
+      <RefreshButton v-if="currentSessionId" data-action="refresh-session" class="chat-action-btn" :loading="refreshingSession" :title="t('chat.actions.actionRefresh')" @click="$emit('refresh-session')">
       </RefreshButton>
       <!-- Share and ACP sync are the two least-used actions here, so they sit at
            the tail: in menu mode these are the first to drop into the overflow
@@ -71,7 +64,6 @@
         @click="handleShare"
         :title="currentSessionId ? t('chat.actions.shareSession') : t('chat.actions.noSessionToShare')">
         <MessageSquareShare :size="14" />
-        <span class="action-label">{{ t('chat.actions.wideLabels.share') }}</span>
       </button>
       <button
         v-if="isACP && !isGroupSession"
@@ -80,11 +72,22 @@
         :disabled="acpSyncDisabled"
         @click="!acpSyncDisabled && $emit('sync-acp-session')"
         :title="acpSyncTitle"
-        :aria-label="t('chat.actions.acpSync')"
+        :aria-label="t('chat.actions.actionSync')"
       >
         <LoadingIndicator v-if="props.acpSyncing" size="sm" inline />
         <ArrowRightLeft v-else :size="14" :stroke-width="1.5" />
-        <span class="action-label">{{ t('chat.actions.wideLabels.sync') }}</span>
+      </button>
+      <!-- Remove (彻底删除会话) closes the row: it is the one destructive button
+           here, so it stays away from the everyday toggles and is the first to
+           fold into the overflow menu on a narrow row. Only rendered when there
+           is a session to remove — unlike archive, a disabled trash can has no
+           meaning. `is-danger` paints it with `--color-red` from the shared
+           recipe in css/components.css, so it cannot drift to another red. -->
+      <button v-if="currentSessionId" class="chat-action-btn is-danger"
+        @click="handleDestroy"
+        :title="t('chat.actions.destroyCurrentSession')"
+        :aria-label="t('chat.actions.destroyCurrentSession')">
+        <Trash2 :size="14" />
       </button>
     </ActionBar>
     <!-- Free-dialog status strip: what the microphone is hearing right now.
@@ -404,7 +407,7 @@
 import { ref, computed, nextTick, watch, onBeforeUnmount, onMounted, defineAsyncComponent } from 'vue'
 import { pendingChatInput as pendingChatInputRef, consumePendingChatInput } from '@/utils/chatInputInjection'
 import { useI18n } from 'vue-i18n'
-import { List, Plus, Search, Archive, Volume2, Paperclip, Inbox, Send, Square, Zap, Activity, MessagesSquare, Sparkles, ArrowRightLeft, Settings, TextCursorInput, MessageSquareShare, Check, Users, Navigation, ShieldAlert, Mic, MessageCircleMore, AudioLines, Timer, Clock, AlertTriangle } from 'lucide-vue-next'
+import { List, Plus, Search, Archive, Trash2, Volume2, Paperclip, Inbox, Send, Square, Zap, Activity, MessagesSquare, Sparkles, ArrowRightLeft, Settings, TextCursorInput, MessageSquareShare, Check, Users, Navigation, ShieldAlert, Mic, MessageCircleMore, AudioLines, Timer, Clock, AlertTriangle } from 'lucide-vue-next'
 import { computeRecentReferencedFiles, isImeCompositionEvent } from '@/utils/chatInputUtils.ts'
 import { measureCaretVisualRows } from '@/utils/textareaVisualRows.ts'
 import { fuzzyMatch, parseAtQuery, parseHashQuery, parseSlashQuery, buildFileCandidates } from '@/utils/completionMatch.ts'
@@ -465,6 +468,16 @@ const { t } = useI18n()
 const { availableCommands, availableModes, autoApprove, toggleAutoApprove, cruise, toggleCruise, contextUsed, contextSize, contextInputTokens, contextOutputTokens, contextTotalTokens, contextCachedReadTokens, contextCachedWriteTokens, contextThoughtTokens, contextCost, contextCurrency, contextCacheCreationTokens, contextCacheHitTokens, contextCacheMissTokens, contextCredit, contextUsageByCategory } = useSessionIdentity()
 const { supportsACP, hasPreferredMode, getAgentAvatar, isBuiltinAgent } = useAgents()
 const toast = useToast()
+
+/** Auto read-aloud: the button only tints when on, so the click says which. */
+function toggleAutoSpeechWithToast() {
+  const next = !props.autoSpeechEnabled
+  emit('toggle-auto-speech')
+  toast.show(
+    t(next ? 'file.toggleToast.on' : 'file.toggleToast.off', { name: t('file.toggleNames.autoSpeech') }),
+    { icon: next ? 'sound' : 'mute', type: 'info', duration: 1800 },
+  )
+}
 const { uploadAndAttach, pendingFiles, removeFile } = useFileUpload()
 
 // isACP: true when the current agent supports ACP (has acpCommand). This is the
@@ -2095,6 +2108,22 @@ async function handleArchive() {
   }
 }
 
+/** Remove (彻底删除) the current conversation. Confirms first — this drops the
+ *  history for good, unlike archive which only hides it. The copy has no title
+ *  placeholder: the button acts on "the session you are looking at", which is
+ *  what the user is already reading. Only the parent owns the draft bookkeeping,
+ *  so the delete itself is emitted. */
+async function handleDestroy() {
+  if (!props.currentSessionId) return
+  const key = props.chatRunning ? 'session.confirmDestroyCurrentRunning' : 'session.confirmDestroyCurrent'
+  const confirmed = await dialog.confirm(t(key), {
+    confirmText: t('common.remove'),
+    title: t('common.remove'),
+    dangerous: true,
+  })
+  if (confirmed) emit('destroy-session')
+}
+
 /** Share the current conversation. The parent owns the dialog and snapshots the
  *  session id, so switching sessions while it is open cannot retarget it. */
 function handleShare() {
@@ -3243,7 +3272,7 @@ defineExpose({
   text-overflow: ellipsis;
   white-space: nowrap;
   cursor: pointer;
-  word-break: break-word;
+  overflow-wrap: break-word;
 }
 
 .recommendation-text.expanded {

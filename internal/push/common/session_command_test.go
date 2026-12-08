@@ -1,10 +1,10 @@
 package common
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
-	"time"
 
 	"clawbench/internal/model"
 )
@@ -102,8 +102,11 @@ func TestResolveTarget(t *testing.T) {
 		if err == nil {
 			t.Fatal("expected an error for an unavailable sticky session")
 		}
-		if !strings.Contains(err.Error(), "/ls") {
-			t.Errorf("error should point the user at /ls, got %v", err)
+		// The channels match the sentinel, not the wording: the message carries
+		// the provider's raw error for the log, and users never see it (they get
+		// the refreshed list instead).
+		if !errors.Is(err, ErrSessionGone) {
+			t.Errorf("error must carry ErrSessionGone so channels refresh the list, got %v", err)
 		}
 	})
 }
@@ -384,17 +387,21 @@ func TestPickState(t *testing.T) {
 		t.Fatalf("never shown = %v, want PickUnavailable", got)
 	}
 
-	rememberList("fresh", sessions)
-	if got := PickStateFor("fresh"); got != PickFresh {
-		t.Fatalf("fresh = %v, want PickFresh", got)
+	rememberList("shown", sessions)
+	if got := PickStateFor("shown"); got != PickFresh {
+		t.Fatalf("shown = %v, want PickFresh", got)
 	}
 
-	// An entry older than commandListTTL but younger than pickNoticeTTL: the
-	// number is refused with "expired" rather than delivered as a message.
-	sharedListCache.Store("expired", commandListEntry{sessions: sessions, at: time.Now().Add(-11 * time.Minute)})
-	sharedListShown.Store("expired", time.Now().Add(-11*time.Minute))
-	if got := PickStateFor("expired"); got != PickExpired {
-		t.Fatalf("expired = %v, want PickExpired", got)
+	// A list does not go stale: it stays the numbering the user read until the
+	// next "/ls" replaces it, so a pick hours later still resolves the same row.
+	if got, ok := RecallList("shown"); !ok || len(got) != 1 || got[0].ID != "a1" {
+		t.Fatalf("recall = %v (ok=%v), want the stored row", got, ok)
+	}
+
+	// The next list replaces the previous one outright.
+	rememberList("shown", []SessionInfo{{ID: "b2", Title: "B"}})
+	if got, _ := RecallList("shown"); got[0].ID != "b2" {
+		t.Fatalf("recall = %+v, want the newer list", got)
 	}
 }
 
@@ -432,5 +439,33 @@ func TestClassifyIncoming_MessageKeepsTrailingBlock(t *testing.T) {
 	}
 	if route.Message != text {
 		t.Errorf("message = %q, want the whole text %q", route.Message, text)
+	}
+}
+
+// An explicit target that no longer exists carries both the sentinel and the
+// cause: channels match ErrSessionGone to refresh the list, while the log keeps
+// the provider's own error.
+func TestResolveTarget_ExplicitDeadSessionMarksSessionGone(t *testing.T) {
+	m := &mockMessenger{running: map[string]bool{}}
+
+	_, _, err := ResolveTarget(m, Route{Kind: RouteToSession, SessionID: "deadbeef00000000"}, "")
+	if !errors.Is(err, ErrSessionGone) {
+		t.Fatalf("error = %v, want ErrSessionGone", err)
+	}
+	// %w on both verbs keeps the underlying cause reachable; %v would drop it.
+	if !strings.Contains(err.Error(), "not found") {
+		t.Errorf("error = %v, want the provider's cause preserved", err)
+	}
+}
+
+// A nil messenger with an explicit target is a wiring failure, not a missing
+// session, so it must not be reported as one.
+func TestResolveTarget_NilMessengerWithExplicitTarget(t *testing.T) {
+	_, _, err := ResolveTarget(nil, Route{Kind: RouteToSession, SessionID: "a1b2c3d4e5f60001"}, "")
+	if err == nil {
+		t.Fatal("expected an error without a messenger")
+	}
+	if errors.Is(err, ErrSessionGone) {
+		t.Errorf("error = %v, must not claim the session is gone", err)
 	}
 }

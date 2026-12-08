@@ -2029,21 +2029,23 @@ describe('ForgePanelContent forge deep-link', () => {
   })
 })
 
-describe('ForgePanelContent — header labels', () => {
-  it('shows its header labels when the row can hold them', async () => {
+describe('ForgePanelContent — header buttons', () => {
+  it('names its header buttons through tooltips', async () => {
     state.binding.value = { platform: 'github', host: 'github.com', owner: 'acme', repo: 'widgets', slug: 'acme/widgets' }
     state.isBound.value = true
     const wrapper = await mountOnIssues()
     await nextTick()
 
-    // `.ab--labels` lives on the ActionBar itself, not on the row that wraps it
-    // (same split as the task / notification headers).
+    // The buttons are icons only: `title` is the one place the wording lives,
+    // and it is also what ActionBar copies into the "more" menu.
     const header = wrapper.find('.forge-header')
     const bar = wrapper.find('.forge-header-actions')
-    expect(bar.classes()).toContain('ab--labels')
+    expect(bar.classes()).not.toContain('ab--labels')
     // RefreshButton is stubbed (`true`) in this suite, so only the mark-all-read
-    // label is in the DOM; assert that one explicitly.
-    expect(header.find('.clear-unread-btn .action-label').exists()).toBe(true)
+    // button is in the DOM; assert that one explicitly.
+    const clear = header.find('.clear-unread-btn')
+    expect(clear.find('.action-label').exists()).toBe(false)
+    expect(clear.attributes('title')).toBeTruthy()
   })
 })
 

@@ -19,14 +19,6 @@ import (
 // times its folder is re-synced (every sync re-reads the newest 100 headers,
 // and a restart re-reads them again). The primary key is the whole guarantee:
 // the insert either claims the pair or reports that someone else did.
-const MailTaskTriggerDDL = `
-CREATE TABLE IF NOT EXISTS mail_task_triggers (
-	task_id    INTEGER NOT NULL,
-	message_id INTEGER NOT NULL,
-	fired_at   INTEGER NOT NULL,
-	PRIMARY KEY (task_id, message_id)
-);
-`
 
 // mailTriggerMaxPerTask caps how many messages one task may fire on in a single
 // sync pass. A mailbox that suddenly receives 200 matching messages (a

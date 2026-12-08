@@ -464,10 +464,17 @@ public class MainActivityConnectionRecoveryTest {
         WebResourceRequest mockRequest = mock(WebResourceRequest.class);
         when(mockRequest.isForMainFrame()).thenReturn(true);
 
-        // Capture the postDelayed Runnable to verify showLoginPage is called
-        final Runnable[] capturedRunnable = new Runnable[1];
+        // Capture EVERY postDelayed Runnable, not just the first one.
+        //
+        // onReceivedError is not the only thing that schedules work on the
+        // WebView (there is a separate deferred check on the same view), so a
+        // single-slot capture records whichever call happens to come first and
+        // then asserts about that one — the test passes or fails on `view`
+        // rather than on this handler. Running them in order and looking for the
+        // one that navigates keeps the assertion about loadErrorPending.
+        final java.util.List<Runnable> scheduled = new java.util.ArrayList<>();
         doAnswer(invocation -> {
-            capturedRunnable[0] = invocation.getArgument(0);
+            scheduled.add(invocation.getArgument(0));
             return true;
         }).when(mockWebView).postDelayed(any(Runnable.class), any(long.class));
 
@@ -480,9 +487,12 @@ public class MainActivityConnectionRecoveryTest {
         assertTrue(getBooleanField(activity, "loadErrorPending"));
         verify(mockWebView).setVisibility(android.view.View.GONE);
 
-        // Execute the captured runnable to verify showLoginPage is called
-        assertNotNull("postDelayed runnable should be captured", capturedRunnable[0]);
-        capturedRunnable[0].run();
+        // Running every captured runnable must reach the login page: the
+        // deferred navigation is the whole point of setting loadErrorPending.
+        assertFalse("postDelayed should have been called", scheduled.isEmpty());
+        for (Runnable r : scheduled) {
+            r.run();
+        }
         verify(mockWebView).loadUrl(LOGIN_HTML_URL);
     }
 

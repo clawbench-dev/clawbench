@@ -89,8 +89,7 @@ func TestSendPostMessage_TokenErrorThenRetry(t *testing.T) {
 
 	mgr := NewManager(&model.FeishuConfig{AppID: "test", AppSecret: "test"})
 	// Pre-cache a stale token — it will be invalidated on 401
-	mgr.cachedToken = "t-stale"
-	mgr.cachedExp = time.Now().Add(1 * time.Hour)
+	mgr.tokens.Seed("t-stale", 1*time.Hour)
 
 	err := mgr.SendPostMessage(context.Background(), "ou_test_user", "Title", "Content")
 	if err != nil {
@@ -100,8 +99,8 @@ func TestSendPostMessage_TokenErrorThenRetry(t *testing.T) {
 		t.Errorf("expected 2 message API calls (initial + retry), got %d", callCount)
 	}
 	// Token should have been refreshed (cleared and re-fetched)
-	if mgr.cachedToken != "t-refreshed" {
-		t.Errorf("expected token to be refreshed, got %q", mgr.cachedToken)
+	if mgr.tokens.Peek() != "t-refreshed" {
+		t.Errorf("expected token to be refreshed, got %q", mgr.tokens.Peek())
 	}
 }
 

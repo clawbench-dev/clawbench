@@ -25,17 +25,12 @@ func TestCanonicalSkillName_TrimsCaseAndOneSlash(t *testing.T) {
 	}
 }
 
-// TestDisabledSkillSet covers the read side of the per-skill opt-out: an empty
-// list is nil (callers use `if set == nil` to skip the lookup), names are
-// canonicalised on read, duplicates collapse, and blank entries cannot produce a
-// match-everything key.
-func TestDisabledSkillSet(t *testing.T) {
-	var cfg Config
-	require.Nil(t, cfg.DisabledSkillSet(), "an empty list must be nil, not an empty map")
+// TestNormalizeSkillNames covers the write side of the per-agent whitelist:
+// names are canonicalised, blanks and duplicates drop, and the result is
+// sorted so a save/load round-trip is stable.
+func TestNormalizeSkillNames(t *testing.T) {
+	require.Equal(t, []string{}, NormalizeSkillNames(nil), "empty input must marshal as []")
 
-	cfg.Skills.Disabled = []string{"  Git-Commit ", "/my-skill", "MY-SKILL", "", "  "}
-	set := cfg.DisabledSkillSet()
-	require.Equal(t, map[string]bool{"git-commit": true, "my-skill": true}, set)
-	require.True(t, set[CanonicalSkillName("/Git-Commit")],
-		"a name written by the UI in any casing must match the stored one")
+	got := NormalizeSkillNames([]string{"  Git-Commit ", "/my-skill", "MY-SKILL", "", "  "})
+	require.Equal(t, []string{"git-commit", "my-skill"}, got)
 }

@@ -739,7 +739,7 @@ func loadAgentsFromDBRows(db dbutil.Reader) ([]*Agent, error) {
 		custom_system_prompt, avatar, avatar_style, avatar_seed, models, models_auto_detected, sort_order,
 		acp_command, auto_approve, disabled, project_id,
 		provider_id, thinking_effort_by_model, preferred_config_options, mcp_servers, tool_policy,
-		skip_project_context, acp_initialized
+		skill_allow, skip_project_context, acp_initialized
 		FROM agents ORDER BY id`)
 	if err != nil {
 		return nil, err
@@ -761,6 +761,7 @@ func loadAgentsFromDBRows(db dbutil.Reader) ([]*Agent, error) {
 func scanAgentRow(rows *sql.Rows) (*Agent, error) {
 	agent := &Agent{}
 	var modelsJSON, levelsJSON, effortByModelJSON, configOptionsJSON, mcpServersJSON, toolPolicyJSON string
+	var skillAllowJSON string
 	var autoDetected, autoApprove, disabled, skipProjectContext, acpInitialized int
 	var projectID, providerID sql.NullInt64
 
@@ -769,8 +770,8 @@ func scanAgentRow(rows *sql.Rows) (*Agent, error) {
 		&agent.PreferredMode, &agent.PreferredModel, &agent.PreferredThinkingEffort,
 		&agent.CustomSystemPrompt, &agent.Avatar, &agent.AvatarStyle, &agent.AvatarSeed, &modelsJSON, &autoDetected,
 		&agent.SortOrder, &agent.AcpCommand, &autoApprove, &disabled, &projectID,
-		&providerID, &effortByModelJSON, &configOptionsJSON, &mcpServersJSON, &toolPolicyJSON, &skipProjectContext,
-		&acpInitialized); err != nil {
+		&providerID, &effortByModelJSON, &configOptionsJSON, &mcpServersJSON, &toolPolicyJSON,
+		&skillAllowJSON, &skipProjectContext, &acpInitialized); err != nil {
 		return nil, err
 	}
 
@@ -791,6 +792,14 @@ func scanAgentRow(rows *sql.Rows) (*Agent, error) {
 
 	decodeAgentColumns(agent, modelsJSON, levelsJSON, effortByModelJSON, configOptionsJSON, mcpServersJSON)
 	agent.ToolPolicy = DecodeToolPolicy(toolPolicyJSON)
+	// Unreadable whitelist degrades to "inject nothing" — the safe direction for
+	// a value that copies text into every system prompt.
+	if skillAllowJSON != "" && skillAllowJSON != "null" {
+		var names []string
+		if err := json.Unmarshal([]byte(skillAllowJSON), &names); err == nil {
+			agent.SkillAllow = NormalizeSkillNames(names)
+		}
+	}
 	return agent, nil
 }
 

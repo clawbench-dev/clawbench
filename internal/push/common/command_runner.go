@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"sort"
 	"strconv"
 	"strings"
 )
@@ -27,9 +28,6 @@ type CommandStyle struct {
 	ListTitleInBody bool
 	// HeadingPrefix is "### " for Markdown channels and "" for plain text.
 	HeadingPrefix string
-	// BoldProject and BoldTitle wrap names in ** for Markdown channels.
-	BoldProject bool
-	BoldTitle   bool
 	// RunningMark follows a session that has a live turn (" 🟢" / " *").
 	RunningMark string
 	// IntroKey is the per-channel list intro.
@@ -81,8 +79,19 @@ func NewRunner(host IncomingHost, messenger SessionMessenger) *Runner {
 	return &Runner{Host: host, Messenger: messenger, Style: host.Style(), Channel: host.Channel()}
 }
 
-// List replies with the recent sessions, grouped by project.
+// List replies with the recent sessions, sorted by project.
 func (r *Runner) List(ctx context.Context) {
+	r.SendList(ctx, "")
+}
+
+// SendList renders and sends the session list, replacing the stored number
+// table. note, when set, is prepended to the reply body so a refresh triggered
+// by a dead session explains why it appeared.
+//
+// Exported because every channel needs it outside a command: a stored session
+// that no longer exists must hand back a freshly numbered list, and the number
+// table lives here.
+func (r *Runner) SendList(ctx context.Context, note string) {
 	if r.Messenger == nil {
 		r.listError(ctx, T(r.Style.NoAvailableKey))
 		return
@@ -98,10 +107,18 @@ func (r *Runner) List(ctx context.Context) {
 		return
 	}
 
-	rememberList(r.Host.ScopeKey(), sessions)
+	// The rows are numbered exactly as they are printed, so the table the
+	// numbers resolve against IS the list the user read. Building the display
+	// order first and storing that order is what makes "1" mean the first row on
+	// screen rather than the first row of the raw feed.
+	ordered := orderForList(sessions)
+	rememberList(r.Host.ScopeKey(), ordered)
 
 	title := T("PushSessionListTitle")
-	body := r.renderList(sessions)
+	body := r.renderList(ordered)
+	if note != "" {
+		body = note + "\n\n" + body
+	}
 	if r.Style.ListTitleInBody {
 		body = r.Style.HeadingPrefix + title + "\n" + body
 	}
@@ -122,7 +139,7 @@ func (r *Runner) Show(ctx context.Context, arg string) {
 		return
 	}
 
-	label := FormatSessionLabel(sessionID, title)
+	label := FormatSessionLabelIn(r.sessionProject(sessionID), title)
 	// Sample the running state BEFORE the read so the note and the text describe
 	// the same moment: a turn that finishes in between would otherwise be
 	// labeled "still running" while the text already includes it.
@@ -175,7 +192,7 @@ func (r *Runner) Stop(ctx context.Context, arg string) {
 	if wasRunning {
 		key = "PushStoppedRunning"
 	}
-	label := FormatSessionLabel(sessionID, title)
+	label := FormatSessionLabelIn(r.sessionProject(sessionID), title)
 	body := r.Host.FormatText(T(key, map[string]any{
 		TemplateLabel: label,
 		TemplateCount: cleared,
@@ -283,65 +300,145 @@ func (r *Runner) listError(ctx context.Context, text string) {
 	_ = r.Host.SendText(ctx, text)
 }
 
-// renderList renders the sessions grouped by project, numbered across the
-// whole list. The number is the session's index in the input slice, so a pick
-// resolved against that slice always names the session the user saw.
+// orderForList returns the sessions in the order they will be printed: grouped
+// by project path, stable within a project so the most recently updated session
+// of each project stays first. This slice is what gets stored as the number
+// table, so row n of the printed list is exactly sessions[n-1].
+//
+// Sessions with no project go last: an empty path sorts before every real one,
+// which would put the project-less sessions on top of the list.
+func orderForList(sessions []SessionInfo) []SessionInfo {
+	ordered := make([]SessionInfo, len(sessions))
+	copy(ordered, sessions)
+	sort.SliceStable(ordered, func(i, j int) bool {
+		pi, pj := ordered[i].ProjectPath, ordered[j].ProjectPath
+		if (pi == "") != (pj == "") {
+			return pj == ""
+		}
+		return pi < pj
+	})
+	return ordered
+}
+
+// renderList renders the sessions in the given order, numbered 1..N.
+//
+// The number is the row's position, so the list always starts at 1 and counts
+// up — the caller stores this same order as the number table, which is what
+// keeps "@N" and a bare N pointing at the row the user actually read.
+//
+// Project headings are deliberately gone: they used to put the rows of one
+// project into a separate block, and DingTalk renumbers a block like that to a
+// single value, so every row of a project showed the same number. For the same
+// reason each row is written as "1. title" with no leading "-": a Markdown list
+// item is what lets the client take the numbering over.
+//
+// The project is named, not pathed, and leads the row: a full path crowds out
+// the title in the chat window. Only names that collide are widened by one
+// parent segment each time, so two projects called "clawbench" still tell apart.
 func (r *Runner) renderList(sessions []SessionInfo) string {
+	names := projectShortNames(sessions)
+
 	var sb strings.Builder
 	sb.WriteString(T(r.Style.IntroKey) + "\n\n")
-
-	type group struct {
-		project string
-		idxs    []int
-	}
-	var groups []group
-	groupIdx := map[string]int{}
 	for i, s := range sessions {
-		project := s.ProjectPath
-		if project == "" {
-			project = T("PushNoProject")
+		title := s.Title
+		if title == "" {
+			title = T("PushNoTitle")
 		}
-		if gi, ok := groupIdx[project]; ok {
-			groups[gi].idxs = append(groups[gi].idxs, i)
-		} else {
-			groupIdx[project] = len(groups)
-			groups = append(groups, group{project: project, idxs: []int{i}})
+		running := ""
+		if r.Messenger.IsSessionRunning(s.ID) {
+			running = r.Style.RunningMark
 		}
-	}
-
-	for _, g := range groups {
-		if r.Style.BoldProject {
-			fmt.Fprintf(&sb, "**%s**\n", g.project)
-		} else {
-			fmt.Fprintf(&sb, "%s\n", g.project)
+		label := title + running
+		if name := names[s.ProjectPath]; name != "" {
+			// The separator is locale-owned: a list row is copy, not a format
+			// string, and Chinese writes it full-width.
+			label = LabelValuePlain(name, title) + running
 		}
-		for _, i := range g.idxs {
-			s := sessions[i]
-			title := s.Title
-			if title == "" {
-				title = T("PushNoTitle")
-			}
-			// A bullet with the number written out, not a Markdown ordered
-			// list: an ordered list restarts at 1 for every block, so the
-			// second project would show 1 again and the number on screen would
-			// stop matching the index a pick resolves.
-			running := ""
-			if r.Messenger.IsSessionRunning(s.ID) {
-				running = r.Style.RunningMark
-			}
-			fmt.Fprintf(&sb, "- %d. %s%s\n", i+1, r.projectTitle(title), running)
-		}
-		sb.WriteString("\n")
+		fmt.Fprintf(&sb, "%d. %s\n", i+1, label)
 	}
 	return sb.String()
 }
 
-// projectTitle wraps a session title the way the channel renders emphasis.
-func (r *Runner) projectTitle(title string) string {
-	if r.Style.BoldTitle {
-		return "**" + title + "**"
+// projectShortNames maps each project path to the name shown next to a session.
+//
+// Every project starts as its last path segment. When two DIFFERENT paths share
+// a name, each of them grows one parent segment ("beta/clawbench"), and the
+// collision test runs again, so "a/x/clawbench" and "b/x/clawbench" end up with
+// "a/x/clawbench" and "b/x/clawbench" instead of two identical labels. A path
+// that is already shown in full stops growing.
+func projectShortNames(sessions []SessionInfo) map[string]string {
+	names := make(map[string]string, len(sessions))
+	var paths []string
+	seen := make(map[string]bool, len(sessions))
+	for _, s := range sessions {
+		if s.ProjectPath == "" || seen[s.ProjectPath] {
+			continue
+		}
+		seen[s.ProjectPath] = true
+		paths = append(paths, s.ProjectPath)
 	}
-	return title
+
+	depth := make(map[string]int, len(paths))
+	for _, p := range paths {
+		depth[p] = 1
+	}
+	for {
+		for _, p := range paths {
+			names[p] = tailSegments(p, depth[p])
+		}
+		grew := false
+		for _, p := range paths {
+			if depth[p] >= segmentCount(p) {
+				continue
+			}
+			for _, q := range paths {
+				if p != q && names[p] == names[q] {
+					depth[p]++
+					grew = true
+					break
+				}
+			}
+		}
+		if !grew {
+			return names
+		}
+	}
+}
+
+// segmentCount is how many path segments p has, ignoring empty ones.
+func segmentCount(p string) int {
+	n := 0
+	for _, seg := range strings.FieldsFunc(p, func(r rune) bool { return r == '/' || r == '\\' }) {
+		if seg != "" {
+			n++
+		}
+	}
+	return n
+}
+
+// tailSegments returns the last n non-empty segments of p joined by "/", or the
+// whole path when n covers all of them. Both separators are accepted so a
+// Windows project path still yields a readable name.
+func tailSegments(p string, n int) string {
+	segs := strings.FieldsFunc(p, func(r rune) bool { return r == '/' || r == '\\' })
+	if n > 0 && n < len(segs) {
+		segs = segs[len(segs)-n:]
+	}
+	return strings.Join(segs, "/")
+}
+
+// sessionProject reads a session's project path for labeling, or "" when it
+// cannot be read (the label then shows the title alone rather than failing).
+func (r *Runner) sessionProject(sessionID string) string {
+	if r.Messenger == nil {
+		return ""
+	}
+	info, err := r.Messenger.GetSessionInfo(sessionID)
+	if err != nil {
+		return ""
+	}
+	return info.ProjectPath
 }
 
 // Status reports the target session, its project and whether a turn is running.
@@ -360,23 +457,13 @@ func (r *Runner) Status(ctx context.Context, arg string) {
 	if r.Messenger.IsSessionRunning(sessionID) {
 		state = T("PushStatusRunning")
 	}
-	// The project is what tells two similarly named sessions apart, so read it
-	// from the session's own record rather than leaving it out.
-	project := T("PushNoProject")
-	if info, infoErr := r.Messenger.GetSessionInfo(sessionID); infoErr == nil && strings.TrimSpace(info.ProjectPath) != "" {
-		project = info.ProjectPath
-	}
-	// An untitled session is named by its state, not by the untitled
-	// placeholder: "当前会话：（无标题）" reads as a missing value, while the real
-	// reason is simply that the first turn has not produced a title yet.
-	label := T("PushUntitledSession")
-	if title = strings.TrimSpace(title); title != "" {
-		label = title
-	}
+	// One name for a session everywhere. The project is inside that label, so
+	// the body does not repeat it as a separate line: a status block that says
+	// the project twice reads as two different values that happen to match.
+	label := FormatSessionLabelIn(r.sessionProject(sessionID), title)
 	r.send(ctx, T("PushStatusTitle"), T("PushStatusBody", map[string]any{
-		"Label":   label,
-		"State":   state,
-		"Project": project,
+		"Label": label,
+		"State": state,
 	}))
 }
 
@@ -405,7 +492,7 @@ func (r *Runner) Model(ctx context.Context, selector string) {
 		r.fail(ctx, T("PushModelListFailed"))
 		return
 	}
-	label := FormatSessionLabel(sessionID, info.Title)
+	label := FormatSessionLabelIn(info.ProjectPath, info.Title)
 	if len(models) == 0 {
 		r.fail(ctx, T("PushNoModelsAvailable", map[string]any{TemplateLabel: label}))
 		return
@@ -480,4 +567,14 @@ func (r *Runner) Handle(ctx context.Context, route Route) {
 	case RouteNoTarget:
 		r.NoTarget(ctx)
 	}
+}
+
+// ProjectShortName returns the project's display name for one path: the last
+// path segment, e.g. "/home/me/projects/clawbench" → "clawbench".
+//
+// This is the same naming the "/ls" list uses (there a name collision widens by
+// parent segments; with a single path there is nothing to collide with, so the
+// bare segment is always enough).
+func ProjectShortName(path string) string {
+	return tailSegments(path, 1)
 }

@@ -37,10 +37,9 @@
     </div>
 
     <!-- Region 2: Toolbar (ResizeObserver target) -->
-    <ActionBar ref="actionsRef" class="header-actions" mode="menu" align="end" size="header" always-more>
+    <ActionBar ref="actionsRef" class="header-actions" mode="menu" align="end" size="header" always-more :submenu="translateSubmenu">
       <!-- Refresh button — first in the toolbar, and the last to collapse. -->
       <RefreshButton v-if="hasTextContent && !isUntitled" data-toolbar-id="refresh" icon="RotateCw" class="file-header-btn" :loading="refreshing" :disabled="refreshing" :title="t('nav.refresh')" @click.stop="handleRefresh">
-        <span class="action-label">{{ t('nav.refresh') }}</span>
       </RefreshButton>
 
       <!-- Collapse / restore the chat pane used to live here. It is now the
@@ -50,37 +49,38 @@
       <!-- TOC button (only for file types that support TOC) -->
       <button v-if="hasToc" data-toolbar-id="toc" class="file-header-btn" :class="{ active: tocOpen }" @click.stop="handleToggleToc" :title="t('file.header.toc')">
         <List :size="14" />
-        <span class="action-label">{{ t('file.header.toc') }}</span>
       </button>
 
       <!-- Search button (only for file types that support search) -->
       <button v-if="hasSearch && !visualEditing" data-toolbar-id="search" class="file-header-btn" :class="{ active: searchOpen }" @click.stop="handleToggleSearch" :title="t('file.header.search')">
         <Search :size="14" />
-        <span class="action-label">{{ t('file.header.search') }}</span>
       </button>
 
       <!-- Element inspect mode (rendered HTML only): hover to outline, click to
            quote the element. Placed with the other view tools (search / fit)
            rather than at the tail, so a narrow header does not fold it away —
            it is the only entry point to the mode. -->
-      <button v-if="isHtml && isMarkdownRendered" data-toolbar-id="inspectHtml" class="file-header-btn" :class="{ active: htmlInspectActive }" :aria-pressed="htmlInspectActive" @click.stop="$emit('toggleHtmlInspect')" :title="t('file.header.inspectElement')" :aria-label="t('file.header.inspectElement')">
+      <button v-if="isHtml && isMarkdownRendered" data-toolbar-id="inspectHtml" class="file-header-btn" :class="{ active: htmlInspectActive }" :aria-pressed="htmlInspectActive" @click.stop="handleToggleHtmlInspect" :title="t('file.header.inspectElement')" :aria-label="t('file.header.inspectElement')">
         <ScanSearch :size="14" />
-        <span class="action-label">{{ t('file.header.inspectElement') }}</span>
       </button>
 
       <!-- Fit-width / reset zoom button (for PDF) -->
       <button v-if="hasFitWidth" data-toolbar-id="fitWidth" class="file-header-btn" @click.stop="handleFitWidth" :title="t('file.header.fitWidth')">
         <MoveHorizontal :size="14" />
-        <span class="action-label">{{ t('file.header.fitWidth') }}</span>
       </button>
 
       <!-- Quote in chat: opens the shared quote composer with this file attached,
            matching the issue/PR detail header. Not a toggle — the composer is the
            single entry point, and an attached file is removed from its chip in
            the chat input. -->
+      <!-- Translate the previewed document. Read-only views only: an editor's
+           content must not be swapped under the user's cursor. -->
+      <button v-if="canTranslate" ref="translateBtnRef" data-toolbar-id="translate" class="file-header-btn" :disabled="translateBusy" @click.stop="translateOpen = true" :title="t('file.header.translate')" :aria-label="t('file.header.translate')">
+        <LoadingIndicator v-if="translateBusy" size="sm" inline />
+        <Languages v-else :size="14" />
+      </button>
       <button v-if="!isUntitled" ref="attachBtnRef" data-toolbar-id="attach" class="file-header-btn" @click.stop="handleQuoteInChat" :title="t('file.header.quoteInChat')" :aria-label="t('file.header.quoteInChat')">
         <MessageSquare :size="14" />
-        <span class="action-label">{{ t('file.header.quoteInChat') }}</span>
       </button>
 
       <!-- Send by email: stages this file (or packs it, for a directory) and
@@ -90,7 +90,6 @@
            when the header runs out of room. -->
       <button v-if="!isUntitled && !editing && mailEnabled" data-toolbar-id="sendByMail" class="file-header-btn" @click.stop="handleSendByMail" :title="t('file.header.sendByMail')" :aria-label="t('file.header.sendByMail')">
         <Mail :size="14" />
-        <span class="action-label">{{ t('file.header.sendByMail') }}</span>
       </button>
 
       <!-- Lightbox view button (image / svg files only): opens the image full-size
@@ -98,7 +97,6 @@
            same header — no need for a per-image header. -->
       <button v-if="isImageFile" data-toolbar-id="viewImage" class="file-header-btn" @click.stop="handleViewImage" :title="t('imageBlock.view')">
         <Maximize2 :size="14" />
-        <span class="action-label">{{ t('imageBlock.view') }}</span>
       </button>
 
       <!-- Toggle view button (source/rendered). Always an eye icon: highlighted
@@ -106,13 +104,11 @@
            disabled while editing so the edit button stays the sole relevant control. -->
       <button v-if="canToggleView" data-toolbar-id="toggleView" class="file-header-btn" :class="{ active: effectiveViewMode === 'rendered' }" :disabled="editing" @click.stop="handleToggleView" :title="effectiveViewMode === 'rendered' ? t('file.header.sourceView') : t('file.header.renderedView')">
         <Eye :size="14" />
-        <span class="action-label">{{ effectiveViewMode === 'rendered' ? t('file.header.sourceView') : t('file.header.renderedView') }}</span>
       </button>
 
       <!-- Edit toggle button — always directly beside the preview toggle -->
       <button v-if="isEditable" data-toolbar-id="edit" class="file-header-btn" :class="{ active: editing }" @click.stop="handleToggleEdit" :title="editing ? t('file.header.finishEditing') : t('file.header.edit')">
         <Pencil :size="14" />
-        <span class="action-label">{{ editing ? t('file.header.finishEditing') : t('file.header.edit') }}</span>
       </button>
 
       <!-- Visual (WYSIWYG) markdown editing — the second editing mode. Only
@@ -121,7 +117,6 @@
            unsaved text between two different document models. -->
       <button v-if="canWysiwygEdit" data-toolbar-id="wysiwygEdit" class="file-header-btn" @click.stop="handleWysiwygEdit" :title="t('file.header.wysiwygEdit')">
         <PenLine :size="14" />
-        <span class="action-label">{{ t('file.header.wysiwygEdit') }}</span>
       </button>
 
       <!-- Word wrap / line numbers / sticky scroll moved to the More menu
@@ -131,7 +126,6 @@
       <!-- Download button -->
       <button v-if="!isUntitled" data-toolbar-id="download" class="file-header-btn" @click.stop="handleDownload" :title="t('common.download')">
         <Download :size="14" />
-        <span class="action-label">{{ t('common.download') }}</span>
       </button>
 
       <!-- Low-frequency actions (details, delete, editor preferences) live in
@@ -197,6 +191,10 @@
       </template>
     </ActionBar>
 
+    <PopupMenu v-model:show="translateOpen" :target-element="translateBtnRef" :menu-items-count="SUPPORTED_LOCALES.length">
+      <div v-for="lang in SUPPORTED_LOCALES" :key="lang.code" class="file-lang-item" @click="pickTranslateLang(lang.code)">{{ lang.label }}</div>
+    </PopupMenu>
+
     <!-- Region 3: Overlay nav (close only, always present, fixed size).
          Narrow: the overlay is the whole page and this filled block is its only
          way out — the red is the signal that it matters.
@@ -232,8 +230,11 @@ import RefreshButton from '@/components/common/RefreshButton.vue'
 import ActionBar from '@/components/common/ActionBar.vue'
 import ExternalBadge from '@/components/file/ExternalBadge.vue'
 import { isAbsolutePath } from '@/utils/path.ts'
+import PopupMenu from '@/components/common/PopupMenu.vue'
+import LoadingIndicator from '@/components/common/LoadingIndicator.vue'
+import { SUPPORTED_LOCALES } from '@/i18n/locales.ts'
 import { useI18n } from 'vue-i18n'
-import { List, Search, Download, Trash2, GitBranch, TextWrap, Hash, Pin, X, MessageSquare, Share2, ScreenShare, FileOutput, Eye, MoveHorizontal, FolderOpen, Pencil, PenLine, Code2, Info, Image, ArrowLeft, ArrowRight, Maximize2, Mail, FileText, ScanSearch } from 'lucide-vue-next'
+import { List, Search, Download, Trash2, GitBranch, TextWrap, Hash, Pin, X, MessageSquare, Share2, ScreenShare, FileOutput, Eye, MoveHorizontal, FolderOpen, Pencil, PenLine, Code2, Info, Image, ArrowLeft, ArrowRight, Maximize2, Mail, FileText, ScanSearch, Languages} from 'lucide-vue-next'
 import { getFileType } from '@/utils/fileType.ts'
 import { fileSupportsToc } from '@/utils/tocSupport.ts'
 import { useAppMode } from '@/composables/useAppMode.ts'
@@ -270,11 +271,16 @@ const props = defineProps({
     backLabel: String,
     /** Element inspect mode is on (HTML rendered preview only). */
     htmlInspectActive: Boolean,
+    /** A read-only preview whose text can be translated. */
+    canTranslate: Boolean,
+    /** A translation is in flight. */
+    translateBusy: Boolean,
 })
-const emit = defineEmits(['delete', 'toggleView', 'showDetails', 'openGitHistory', 'toggleToc', 'toggleSearch', 'openAsText', 'toggleWordWrap', 'toggleLineNumbers', 'toggleStickyScroll', 'refresh', 'overlayClose', 'shareExternal', 'shareLink', 'exportHtml', 'exportDrawio', 'fitWidth', 'toggleEdit', 'editWysiwyg', 'setAsBackground', 'navigateBack', 'navigateForward', 'quoteInChat', 'toggleHtmlInspect'])
+const emit = defineEmits(['delete', 'toggleView', 'showDetails', 'openGitHistory', 'toggleToc', 'toggleSearch', 'openAsText', 'toggleWordWrap', 'toggleLineNumbers', 'toggleStickyScroll', 'refresh', 'overlayClose', 'shareExternal', 'shareLink', 'exportHtml', 'exportDrawio', 'fitWidth', 'toggleEdit', 'editWysiwyg', 'setAsBackground', 'navigateBack', 'navigateForward', 'quoteInChat', 'toggleHtmlInspect', 'translate'])
 
 const { isAppMode } = useAppMode()
 const { t } = useI18n()
+const toast = useToast()
 const { isWideScreen } = getWideScreenState()
 const { refreshFileShare, isFileShared } = useFileShare()
 // Master switches from 功能编排 — see useFeatureFlags. The share and mail
@@ -313,7 +319,24 @@ watch(() => props.file?.path, (path) => {
 }, { immediate: true })
 
 const attachBtnRef = ref(null)
+const translateBtnRef = ref(null)
 const actionsRef = ref(null)
+const translateOpen = ref(false)
+
+function pickTranslateLang(code) {
+  translateOpen.value = false
+  emit('translate', code)
+}
+
+/**
+ * When the translate button is folded into the "more" menu, its row opens the
+ * language list as a second level — the button's own popup is anchored to a
+ * hidden element and would land nowhere.
+ */
+function translateSubmenu(el) {
+  if (el.getAttribute('data-toolbar-id') !== 'translate') return null
+  return SUPPORTED_LOCALES.map((l) => ({ label: l.label, run: () => emit('translate', l.code) }))
+}
 
 /** The More menu belongs to ActionBar; outside-click, Escape and positioning are
  *  the popup's own job. Kept as a named function (not an inline expose) so the
@@ -453,10 +476,14 @@ const permanentMenuIds = computed(() => {
 })
 
 function handleToggleView() {
+    // `effectiveViewMode === 'rendered'` means the RENDERED preview is up, so
+    // the switch is "on" for rendered and off for source.
+    reportToggle('file.toggleNames.renderedView', effectiveViewMode.value !== 'rendered')
     emit('toggleView')
 }
 
 function handleToggleEdit() {
+    reportToggle('file.toggleNames.edit', !props.editing)
     emit('toggleEdit')
 }
 
@@ -480,12 +507,33 @@ function handleFitWidth() {
     emit('fitWidth')
 }
 
+/**
+ * Click feedback for the header's toggles.
+ *
+ * Every one of them shows its state only as the colour of its own icon, so a
+ * click has to say what it just did. `next` is the state the click PRODUCES,
+ * computed before the emit (the parent owns the real value).
+ */
+function reportToggle(nameKey, next) {
+    toast.show(
+        t(next ? 'file.toggleToast.on' : 'file.toggleToast.off', { name: t(nameKey) }),
+        { icon: next ? 'eye' : 'blocked', type: 'info', duration: 1800 },
+    )
+}
+
 function handleToggleToc() {
+    reportToggle('file.toggleNames.toc', !props.tocOpen)
     emit('toggleToc')
 }
 
 function handleToggleSearch() {
+    reportToggle('file.toggleNames.search', !props.searchOpen)
     emit('toggleSearch')
+}
+
+function handleToggleHtmlInspect() {
+    reportToggle('file.toggleNames.inspectElement', !props.htmlInspectActive)
+    emit('toggleHtmlInspect')
 }
 
 function handleOpenAsText() {
@@ -610,6 +658,17 @@ function handleFileNameDragEnd() {
 </script>
 
 <style scoped>
+.file-lang-item {
+  padding: calc(5 * var(--dp)) calc(10 * var(--dp));
+  font-size: var(--font-size-sm, 12px);
+  color: var(--text-primary);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.file-lang-item:hover {
+  background: var(--bg-hover, rgba(128, 128, 128, 0.12));
+}
+
 .file-header-bar {
     display: flex;
     align-items: center;

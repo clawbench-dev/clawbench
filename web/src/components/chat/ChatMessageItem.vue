@@ -1223,7 +1223,7 @@ const copyPayload = quotableText
 .msg-bcc-entry-content {
   font-size: var(--font-size-sm);
   color: var(--text-primary);
-  word-break: break-word;
+  overflow-wrap: break-word;
 }
 </style>
 
@@ -1237,8 +1237,7 @@ const copyPayload = quotableText
     font-size: var(--font-size-md);
     line-height: var(--line-height-snug);
     min-width: 0;
-    word-wrap: break-word;
-    word-break: break-word;
+    overflow-wrap: break-word;
     max-width: 100%;
     box-sizing: border-box;
     contain: style;
@@ -1578,7 +1577,7 @@ const copyPayload = quotableText
     max-width: 100%;
     box-sizing: border-box;
     word-break: normal;
-    word-wrap: normal;
+    overflow-wrap: normal;
     white-space: pre;
     background: rgba(0, 0, 0, 0.15);
 }
@@ -1685,7 +1684,7 @@ const copyPayload = quotableText
     max-width: 100%;
     box-sizing: border-box;
     word-break: normal;
-    word-wrap: normal;
+    overflow-wrap: normal;
     white-space: pre;
 }
 

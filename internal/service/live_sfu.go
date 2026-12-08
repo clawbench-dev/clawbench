@@ -22,15 +22,6 @@ import (
 // copied, backed up and pasted into chat far more often than a database file is.
 // The HTTP layer returns it only on an explicit `?reveal=1` — see
 // handler/live_sfu.go.
-const LiveSFUDDL = `
-CREATE TABLE IF NOT EXISTS live_sfu_config (
-	id INTEGER PRIMARY KEY CHECK (id = 1),
-	url TEXT NOT NULL DEFAULT '',
-	api_key TEXT NOT NULL DEFAULT '',
-	api_secret TEXT NOT NULL DEFAULT '',
-	updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
-);
-`
 
 // LiveSFUConfig is the stored relay endpoint plus its credential.
 //
@@ -62,9 +53,9 @@ func (c LiveSFUConfig) APIBaseURL() string {
 	}
 	switch u.Scheme {
 	case "wss":
-		u.Scheme = schemeHTTPS
+		u.Scheme = "https"
 	case "ws":
-		u.Scheme = schemeHTTP
+		u.Scheme = "http"
 	default:
 		return ""
 	}

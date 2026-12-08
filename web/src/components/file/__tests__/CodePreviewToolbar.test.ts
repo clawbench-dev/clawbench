@@ -30,33 +30,32 @@ function mountToolbar() {
   })
 }
 
-describe('CodePreviewToolbar labels', () => {
-  it('shows its labels when the row can hold them', async () => {
-    // jsdom has no layout: the row measures 0 wide and assumes room, which is
-    // the wide-sheet case. The overflow maths lives in
-    // ActionBar.test.ts; this pins the wiring.
+describe('CodePreviewToolbar tool buttons', () => {
+  it('runs the tools in one bar', async () => {
     const wrapper = mountToolbar()
     await nextTick()
-    // jsdom has no layout, so the row measures 0 wide and assumes room — the
-    // wide-sheet case. The width decisions live in ActionBar's own test.
     const row = wrapper.find('.code-preview-meta')
     expect(row.classes()).toContain('ab')
-    expect(row.findAll('.action-label, .copy-btn-label').length).toBeGreaterThan(5)
+    // No visible labels anywhere: the bars are icon-only now.
+    expect(row.findAll('.action-label, .copy-btn-label').length).toBe(0)
   })
 
-  it('labels every tool, including the copy buttons', async () => {
-    // CopyButton owns its own label span (`.copy-btn-label`), the rest use the
-    // shared `.action-label`. A button without either would be icon-only while
-    // its neighbours are not, which is the drift this guards.
+  it('names every tool through a tooltip', async () => {
+    // The icon is all there is, so every tool needs a title — that is what the
+    // user reads on hover AND what ActionBar copies into the "more" menu. A
+    // button without one is an unreadable row in both places.
     const wrapper = mountToolbar()
     await nextTick()
 
     const buttons = wrapper.findAll('.code-preview-meta .code-preview-btn')
     expect(buttons.length).toBeGreaterThan(5)
     for (const b of buttons) {
-      const hasLabel =
-        b.find('.action-label').exists() || b.find('.copy-btn-label').exists()
-      expect(hasLabel, `unlabelled tool: ${b.attributes('title') || b.html().slice(0, 60)}`).toBe(true)
+      const name = b.attributes('title') || b.attributes('aria-label') || ''
+      expect(name, `unnamed tool: ${b.html().slice(0, 60)}`).toBeTruthy()
+      expect(
+        b.find('.action-label').exists() || b.find('.copy-btn-label').exists(),
+        `this tool still carries a visible label: ${name}`,
+      ).toBe(false)
     }
   })
 })

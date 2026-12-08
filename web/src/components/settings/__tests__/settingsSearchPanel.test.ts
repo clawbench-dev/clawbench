@@ -135,8 +135,26 @@ describe('SettingsGroupPanel search filter', () => {
 
   it('renders only the rows of the selected mode without a filter', () => {
     const wrapper = mountPanel(pushPanel())
-    expect(rowKeys(wrapper)).toEqual(['feishu.app_id'])
+    // Feishu opens on its scan tab, which hides the credentials the QR flow
+    // writes: two visible App ID fields would make it unclear which one is
+    // authoritative. The manual tab is where the search test below finds them.
+    expect(rowKeys(wrapper)).toEqual([])
     expect(wrapper.find('[data-settings-key="push_mode"]').exists()).toBe(true)
+  })
+
+  it('shows the credential rows on the manual tab', async () => {
+    const wrapper = mountPanel(pushPanel())
+    const manual = wrapper.find('[data-tab="manual"]')
+    expect(manual.exists()).toBe(true)
+    await manual.trigger('click')
+    expect(rowKeys(wrapper)).toEqual(['feishu.app_id'])
+  })
+
+  it('a search bypasses the tab, so a credential is findable from either one', () => {
+    // The point of bypassing: the user searches for an App ID while the scan
+    // tab is showing, and must still land on the field.
+    const wrapper = mountPanel(pushPanel(), ['feishu.app_id'])
+    expect(wrapper.find('[data-key="feishu.app_id"]').exists()).toBe(true)
   })
 
   it('forces a row in that the current mode hides, and marks it read-only', () => {
