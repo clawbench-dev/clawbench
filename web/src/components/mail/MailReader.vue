@@ -350,6 +350,29 @@ async function translate(code: string, refresh = false): Promise<void> {
   }
 }
 
+/**
+ * Show the translation this mail already has, if any.
+ *
+ * Translations are cached server-side per (mail, language). Restoring the most
+ * recent one means reopening a mail lands on the translated body the reader saw
+ * last time, without another model call; the bar still offers the original.
+ */
+async function restoreTranslation(gen: number, id: number): Promise<void> {
+  try {
+    const data = await apiGet<{ translation: MailTranslation | null }>(
+      `/api/mail/messages/${id}/translate`,
+    )
+    // A late answer must not land on a different mail.
+    if (gen !== generation || detail.value?.id !== id) return
+    if (!data.translation) return
+    translation.value = data.translation
+    showTranslated.value = true
+  } catch (e) {
+    // Restoring is an optimisation: a failure here must not disturb the reader.
+    appLog.w('MailReader', 'restore translation failed', e)
+  }
+}
+
 // ── Selecting the body ─────────────────────────────────────────
 const bodyFrameRef = ref<HTMLIFrameElement | null>(null)
 
@@ -478,6 +501,8 @@ async function load(): Promise<void> {
     emit('updated', data.message)
     // Same for the dock badge and the folder counters.
     void refreshMailUnread()
+    // Bring back the translation this mail already has (see the function).
+    void restoreTranslation(gen, data.message.id)
   } catch (e) {
     if (gen !== generation) return
     appLog.w('MailReader', 'load failed', e)

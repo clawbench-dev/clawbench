@@ -40,6 +40,28 @@ func GetMailTranslation(messageID int64, targetLang string) (MailTranslation, bo
 	return t, true, nil
 }
 
+// LatestMailTranslation returns the most recently produced translation of a
+// message, whichever language it is in.
+//
+// The reader uses it to restore the translation it showed last time: reopening
+// a mail must not start from an empty state when the work was already done.
+func LatestMailTranslation(messageID int64) (MailTranslation, bool, error) {
+	t := MailTranslation{MessageID: messageID}
+	err := store.ReadDB().QueryRowContext(
+		context.Background(),
+		`SELECT target_lang, body, model, created_at FROM mail_translations
+		 WHERE message_id = ? ORDER BY created_at DESC, target_lang LIMIT 1`,
+		messageID,
+	).Scan(&t.TargetLang, &t.Body, &t.Model, &t.CreatedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return MailTranslation{}, false, nil
+	}
+	if err != nil {
+		return MailTranslation{}, false, err
+	}
+	return t, true, nil
+}
+
 // SaveMailTranslation upserts a translation. Translating the same message into
 // the same language again (the explicit "retranslate" action) replaces the row
 // instead of accumulating history.

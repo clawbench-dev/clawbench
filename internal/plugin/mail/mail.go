@@ -14,6 +14,7 @@ import (
 
 	"clawbench/internal/httpx"
 	mailcore "clawbench/internal/mail"
+	"clawbench/internal/mailstore"
 	"clawbench/internal/mailtrans"
 	"clawbench/internal/service"
 )
@@ -471,23 +472,42 @@ func serveMailReplyContext(w http.ResponseWriter, r *http.Request, id int64) {
 // Translation goes through the shared summary model; the result is cached per
 // (message, language), so the second request for the same language returns
 // immediately. `refresh` is the reader's explicit "retranslate".
+// serveMailMessageTranslate handles /api/mail/messages/{id}/translate.
+//
+// GET returns the most recent cached translation (or null) so the reader can
+// restore it when the mail is reopened. POST translates: the result is cached
+// per (message, language), so asking for a language again returns immediately;
+// `refresh` is the reader's explicit "retranslate".
 func serveMailMessageTranslate(w http.ResponseWriter, r *http.Request, id int64) {
-	if !httpx.RequireMethod(w, r, http.MethodPost) {
-		return
+	switch r.Method {
+	case http.MethodGet:
+		translation, found, err := mailstore.LatestMailTranslation(id)
+		if err != nil {
+			writeMailError(w, r, err)
+			return
+		}
+		var payload any
+		if found {
+			payload = translation
+		}
+		httpx.WriteJSON(w, http.StatusOK, map[string]any{"translation": payload})
+	case http.MethodPost:
+		var req struct {
+			TargetLang string `json:"targetLang"`
+			Refresh    bool   `json:"refresh"`
+		}
+		if !httpx.DecodeJSON(w, r, &req) {
+			return
+		}
+		translation, err := mailtrans.Translate(r.Context(), id, req.TargetLang, req.Refresh)
+		if err != nil {
+			writeMailError(w, r, err)
+			return
+		}
+		httpx.WriteJSON(w, http.StatusOK, map[string]any{"translation": translation})
+	default:
+		httpx.WriteLocalizedErrorf(w, r, http.StatusMethodNotAllowed, "MethodNotAllowed")
 	}
-	var req struct {
-		TargetLang string `json:"targetLang"`
-		Refresh    bool   `json:"refresh"`
-	}
-	if !httpx.DecodeJSON(w, r, &req) {
-		return
-	}
-	translation, err := mailtrans.Translate(r.Context(), id, req.TargetLang, req.Refresh)
-	if err != nil {
-		writeMailError(w, r, err)
-		return
-	}
-	httpx.WriteJSON(w, http.StatusOK, map[string]any{"translation": translation})
 }
 
 func serveMailAttachment(w http.ResponseWriter, r *http.Request, messageID, attID int64) {

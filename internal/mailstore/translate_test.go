@@ -46,6 +46,24 @@ func TestMailTranslationRoundTrip(t *testing.T) {
 	assert.Equal(t, "Hello", en.Body)
 }
 
+func TestLatestMailTranslation(t *testing.T) {
+	setupDB(t)
+
+	_, found, err := LatestMailTranslation(1)
+	require.NoError(t, err)
+	assert.False(t, found)
+
+	require.NoError(t, SaveMailTranslation(MailTranslation{MessageID: 1, TargetLang: "zh", Body: "你好", CreatedAt: 100}))
+	require.NoError(t, SaveMailTranslation(MailTranslation{MessageID: 1, TargetLang: "en", Body: "Hello", CreatedAt: 200}))
+
+	// The reader restores what it showed last time, whichever language that was.
+	got, found, err := LatestMailTranslation(1)
+	require.NoError(t, err)
+	require.True(t, found)
+	assert.Equal(t, "en", got.TargetLang)
+	assert.Equal(t, "Hello", got.Body)
+}
+
 func TestDeleteMailMessageRowDropsTranslations(t *testing.T) {
 	setupDB(t)
 	_, err := store.WriteExec(

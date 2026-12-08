@@ -345,6 +345,26 @@ describe('MailReader', () => {
     expect(wrapper.find('.mail-reader__text').text()).toContain('正文第一行')
   })
 
+  it('restores a cached translation when the mail is reopened', async () => {
+    const cached = { messageId: 5, targetLang: 'en', body: 'Translated body', model: 'm', createdAt: 1 }
+    apiGet.mockImplementation(async (url: string) =>
+      url.endsWith('/translate') ? { translation: cached } : { message: detail })
+    apiPost.mockClear()
+
+    const wrapper = mountReader()
+    await flushPromises()
+
+    // No click, no model call: the bar is there and the translation is shown.
+    expect(apiPost).not.toHaveBeenCalled()
+    expect(wrapper.find('.mail-reader__translate-bar').exists()).toBe(true)
+    expect(wrapper.find('.mail-reader__translate-bar').text()).toContain('English')
+    expect(wrapper.find('.mail-reader__text').text()).toContain('Translated body')
+
+    // The original is still one click away.
+    await wrapper.findAll('.mail-reader__translate-bar .mail-chip')[0].trigger('click')
+    expect(wrapper.find('.mail-reader__text').text()).toContain('正文第一行')
+  })
+
   it('drops a translation when another mail is opened', async () => {
     apiGet.mockResolvedValue({ message: detail })
     apiPost.mockResolvedValue({

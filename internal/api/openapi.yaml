@@ -12094,6 +12094,21 @@ paths:
           description: 收件人、主题、引用正文与线程头
 
   /api/mail/messages/{id}/translate:
+    get:
+      tags: [Mail]
+      summary: 读取已缓存的译文
+      description: |
+        返回这封邮件最近一次生成的译文，供阅读器重新打开时直接恢复；没有译文时
+        `translation` 为 `null`（不是错误）。
+      operationId: mailMessageTranslateGet
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: {type: integer}
+      responses:
+        "200":
+          description: 最近的译文，或 null
     post:
       tags: [Mail]
       summary: 翻译邮件正文
