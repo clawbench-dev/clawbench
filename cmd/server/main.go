@@ -672,6 +672,46 @@ func toDingTalkLoginView(s dingtalk.SetupView) handler.DingTalkLoginView {
 	}
 }
 
+// feishuSetupAdapter bridges the Feishu QR registration engine (push package) to
+// the handler-local view type. Same reason as dingTalkSetupAdapter: the handler
+// package cannot import internal/push/* without an import cycle.
+type feishuSetupAdapter struct {
+	setup *feishu.SetupService
+}
+
+func (a feishuSetupAdapter) Start(ctx context.Context) handler.FeishuLoginView {
+	return toFeishuLoginView(a.setup.Start(ctx))
+}
+
+func (a feishuSetupAdapter) Poll(id string) (handler.FeishuLoginView, bool) {
+	v, ok := a.setup.Poll(id)
+	if !ok {
+		return handler.FeishuLoginView{}, false
+	}
+	return toFeishuLoginView(v), true
+}
+
+func (a feishuSetupAdapter) Cancel(id string) { a.setup.Cancel(id) }
+
+func toFeishuLoginView(s feishu.SetupSnapshot) handler.FeishuLoginView {
+	return handler.FeishuLoginView{
+		LoginID:   s.ID,
+		State:     string(s.State),
+		QRURL:     s.QRURL,
+		Message:   s.Message,
+		Error:     s.Error,
+		ExpiresAt: s.ExpiresAt.UnixMilli(),
+	}
+}
+
+// persistFeishuLogin adapts the push package's result type to the handler's.
+func persistFeishuLogin(r feishu.SetupResult) error {
+	return handler.PersistFeishuLogin(handler.FeishuCredentials{
+		AppID:     r.AppID,
+		AppSecret: r.AppSecret,
+	})
+}
+
 // persistWeChatLogin adapts the push package's result type to the handler's.
 func persistWeChatLogin(r wechat.LoginResult) error {
 	return handler.PersistWeChatLogin(handler.WeChatCredentials{
@@ -1761,6 +1801,16 @@ func main() { //nolint:gocognit,gocyclo // complex startup orchestration
 	// Feishu is disabled by default; requires app_id + app_secret configuration.
 	feishu.RegisterDBAdapter(&feishuDBAdapter{})
 	feishu.RegisterSessionMessenger(&feishuSessionMessenger{})
+	// Feishu scan-to-connect: the same one-click app creation Feishu's own SDK
+	// offers, so the user scans a QR code instead of copying App ID / App Secret
+	// out of the developer console. Registered unconditionally — a user can set
+	// the bot up from settings at any time, and the resulting credentials take
+	// effect through hot-reload.
+	feishuSetup := feishu.NewSetupService(feishu.SetupOptions{
+		Persist: persistFeishuLogin,
+		Reload:  handler.TriggerReconfigure,
+	})
+	handler.SetFeishuLoginService(feishuSetupAdapter{setup: feishuSetup})
 	if cfg.PushMode == "feishu" && cfg.Feishu.AppID != "" && cfg.Feishu.AppSecret != "" {
 		feishuMgr := feishu.NewManager(&cfg.Feishu)
 		feishu.SetManager(feishuMgr)
@@ -1806,6 +1856,7 @@ func main() { //nolint:gocognit,gocyclo // complex startup orchestration
 	}
 	defer func() {
 		wechatLogin.CancelAll()
+		feishuSetup.CancelAll()
 		if mgr := wechat.GetManager(); mgr != nil {
 			mgr.Stop()
 		}

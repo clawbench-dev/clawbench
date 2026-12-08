@@ -61,6 +61,39 @@
          server, which must not receive any of it. -->
     <WeChatLoginPanel v-if="isWeChatPushMode" />
 
+    <!-- Feishu has the same two setup paths as DingTalk: QR scan-to-create and
+         manual credentials. They live on separate tabs for the same reason —
+         with both on screen the App ID appears twice and it is unclear which one
+         is authoritative. -->
+    <div v-if="isFeishuPushMode" class="group-panel__tabs" role="tablist">
+      <button
+        type="button"
+        class="group-panel__tab"
+        :class="{ 'group-panel__tab--on': feishuTab === 'scan' }"
+        role="tab"
+        :aria-selected="feishuTab === 'scan'"
+        data-tab="scan"
+        @click="feishuTab = 'scan'"
+      >
+        {{ t('settings.items.feishuLogin.tabScan') }}
+      </button>
+      <button
+        type="button"
+        class="group-panel__tab"
+        :class="{ 'group-panel__tab--on': feishuTab === 'manual' }"
+        role="tab"
+        :aria-selected="feishuTab === 'manual'"
+        data-tab="manual"
+        @click="feishuTab = 'manual'"
+      >
+        {{ t('settings.items.feishuLogin.tabManual') }}
+      </button>
+    </div>
+
+    <!-- All QR session state stays inside the component — never in localValues
+         (it must not be PATCHed to the server). -->
+    <FeishuLoginPanel v-if="isFeishuPushMode && feishuTab === 'scan'" />
+
     <!-- DingTalk has two independent setup paths: QR auto-connect and manual
          credentials. Keep them on separate tabs so a failed scan never buries
          the manual fallback (and vice versa). The tab only exists while
@@ -291,6 +324,7 @@ import { SORTED_THEME_IDS, buildTerminalThemePreviews, formatThemeName, loadThem
 import type { TerminalPreview } from './SettingsItem.vue'
 import WeChatLoginPanel from './WeChatLoginPanel.vue'
 import DingTalkLoginPanel from './DingTalkLoginPanel.vue'
+import FeishuLoginPanel from './FeishuLoginPanel.vue'
 import STTEnhancementDialog from './STTEnhancementDialog.vue'
 import NativeNotificationStatus from './NativeNotificationStatus.vue'
 import { appLog } from '@/utils/appLog'
@@ -641,14 +675,30 @@ const renderList = computed((): RenderEntry[] => {
  */
 const dingTalkTab = ref<'scan' | 'manual'>('scan')
 
+/**
+ * The Feishu split, mirroring DingTalk: the scan tab shows only the QR panel,
+ * the manual tab only the credential fields. A settings search must still find
+ * a credential even when another tab is active, so search results bypass it.
+ */
+const feishuTab = ref<'scan' | 'manual'>('scan')
+
+function isFeishuCredentialKey(key: string): boolean {
+  return key.startsWith('feishu.')
+}
+
 function isDingTalkCredentialKey(key: string): boolean {
   return key.startsWith('dingtalk.') || key === 'rag.status.dingtalkLoginHint'
 }
 
 const visibleEntries = computed((): RenderEntry[] => {
-  if (localValues.push_mode !== 'dingtalk' || props.searchKeys) return renderList.value
-  if (dingTalkTab.value === 'scan') {
+  // Search results always show everything: a credential must be findable even
+  // while the other tab is active.
+  if (props.searchKeys) return renderList.value
+  if (localValues.push_mode === 'dingtalk' && dingTalkTab.value === 'scan') {
     return renderList.value.filter(e => !isDingTalkCredentialKey(e.key))
+  }
+  if (localValues.push_mode === 'feishu' && feishuTab.value === 'scan') {
+    return renderList.value.filter(e => !isFeishuCredentialKey(e.key))
   }
   return renderList.value
 })
@@ -816,6 +866,7 @@ const { isWebApp } = usePlatformDetect()
 // The WeChat QR login block replaces the credential fields for that channel:
 // its "configuration" is a scan, not a value to type.
 const isWeChatPushMode = computed(() => localValues.push_mode === 'wechat')
+const isFeishuPushMode = computed(() => localValues.push_mode === 'feishu')
 
 // The DingTalk QR login block is the scan tab; the manual tab keeps the
 // credential fields. Both paths write the same config keys.

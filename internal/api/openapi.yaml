@@ -1385,6 +1385,82 @@ paths:
         "401":
           $ref: "#/components/responses/Error"
 
+  # ── Feishu agent-app registration (one-click scan-to-create) ──────────────
+  /api/push/feishu/login:
+    post:
+      tags: [Config]
+      summary: 创建或复用飞书扫码建应用会话
+      operationId: feishuLoginStart
+      description: |
+        发起一次飞书「扫码创建应用」会话，返回供前端渲染二维码的 `qr_url` 与
+        用于轮询的 `login_id`。进行中重复调用返回**同一个**会话（幂等），避免
+        刷新页面把后台轮询丢成孤儿。
+
+        流程与飞书官方的「一键创建智能体应用」一致：服务端向飞书账号中心发起
+        设备码注册 → 前端展示二维码 → 手机飞书扫码并确认（可改应用名/头像）→
+        飞书在扫码人的企业下创建应用，并**预置**消息收发所需的权限、事件订阅与
+        卡片回调 → `GET` 轮询到 `state=success` 后，服务端把 `App ID` / `App
+        Secret` 写入 `config.yaml` 的 `feishu.app_id` / `app_secret`。
+
+        与钉钉的一处刻意差异：**不自动改写 `push_mode`**。扫码只负责把凭据备好，
+        是否启用飞书推送由设置页的开关决定，避免把正在用原生推送的用户切走。
+
+        二维码 10 分钟内有效且只能用一次。扫码不可用时仍可手工填写
+        `feishu.app_id` / `app_secret` 降级。
+      responses:
+        "202":
+          description: 扫码会话快照（新建或复用）
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FeishuLoginView"
+        "401":
+          $ref: "#/components/responses/Error"
+    get:
+      tags: [Config]
+      summary: 轮询飞书扫码建应用状态
+      operationId: feishuLoginPoll
+      parameters:
+        - name: id
+          in: query
+          required: true
+          description: POST 返回的 login_id
+          schema: { type: string }
+      responses:
+        "200":
+          description: |
+            当前快照。`state` 取 `waiting` / `success` / `failed` / `expired` /
+            `cancelled`；`waiting` 同时涵盖「未扫码」与「已扫码待手机端确认」，
+            真正落盘凭据只发生在 `success`。
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FeishuLoginView"
+        "400":
+          $ref: "#/components/responses/Error"
+        "404":
+          description: 未知或已被回收的会话（客户端应重新发起）
+        "401":
+          $ref: "#/components/responses/Error"
+    delete:
+      tags: [Config]
+      summary: 取消飞书扫码建应用会话
+      operationId: feishuLoginCancel
+      description: |
+        取消会话并停止后台轮询（幂等，未知 id 同样返回 204）。已经成功落盘的
+        凭据不会被清除。
+      parameters:
+        - name: id
+          in: query
+          required: true
+          description: POST 返回的 login_id
+          schema: { type: string }
+      responses:
+        "204":
+          description: 已取消（幂等）
+        "401":
+          $ref: "#/components/responses/Error"
+
   /api/system/resources:
     get:
       tags: [System]
@@ -12900,6 +12976,32 @@ components:
           type: integer
           description: Unix 毫秒时间戳
       required: [login_id, state]
+
+    FeishuLoginView:
+      type: object
+      description: |
+        飞书扫码建应用会话快照。`qr_url` 由前端渲染成二维码供手机飞书扫描；
+        `login_id` 用于 `GET` / `DELETE` 的 `id` 查询参数。
+
+        响应中**绝不包含 `App Secret`**：它只在成功时写入 `config.yaml` 的
+        `feishu.app_secret` 且不回读（`GET /api/config` 只回报掩码值）。
+
+        `state` 是收敛给前端的五种状态：`waiting` / `success` / `failed` /
+        `expired` / `cancelled`（`waiting` 同时涵盖「未扫码」与「已扫码待手机端
+        确认」）。`error` 是诊断码（如 `CHANNEL_SETUP_DENIED`），`message` 是
+        给用户看的具体说明。
+      properties:
+        login_id: { type: string }
+        state:
+          type: string
+          enum: [waiting, success, failed, expired, cancelled]
+        qr_url: { type: string }
+        message: { type: string }
+        error: { type: string }
+        expires_at:
+          type: integer
+          format: int64
+          description: Unix 毫秒时间戳
 
     DingTalkLoginView:
       type: object
