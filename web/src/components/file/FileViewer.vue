@@ -193,7 +193,10 @@
         />
         <!-- Source/raw mode: a single CodeMirrorViewer for both browse and edit
              (editable toggles), so scroll survives the edit toggle. -->
-        <pre v-if="!editing && showingTranslation && textTranslation" class="file-translate-text">{{ textTranslation }}</pre>
+        <!-- Source view with a translation: show the translated text instead of
+             the raw source. Rendered markdown already gets the translated file
+             above, so this branch is only reachable in source mode. -->
+        <pre v-else-if="!editing && showingTranslation && textTranslation" class="file-translate-text">{{ textTranslation }}</pre>
         <CodeMirrorViewer
           v-else
           ref="cmEditorRef"

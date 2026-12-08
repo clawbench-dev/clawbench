@@ -177,35 +177,49 @@ func TranslateFragments(ctx context.Context, fragments []string, targetLang stri
 	// Batch the misses by size, translate each batch, then write the results
 	// back into their original positions.
 	for start := 0; start < len(misses); {
-		end := start
-		runes := 0
-		for end < len(misses) {
-			n := utf8.RuneCountInString(strings.TrimSpace(fragments[misses[end]]))
-			if end > start && (runes+n > fragmentBatchRunes || end-start >= fragmentBatchCount) {
-				break
-			}
-			runes += n
-			end++
-		}
-		idx := misses[start:end]
-		texts := make([]string, len(idx))
-		for k, i := range idx {
-			texts[k] = strings.TrimSpace(fragments[i])
-		}
-		translated, err := askFragments(callCtx, s, modelID, "", texts, langName, systemPrompt+"\n\n"+FragmentRule)
-		if err != nil {
+		end := nextBatchEnd(misses, fragments, start)
+		if err := translateFragmentBatch(callCtx, s, modelID, langName, lang, fragments, misses[start:end], out); err != nil {
 			return nil, err
-		}
-		for k, i := range idx {
-			out[i] = translated[k]
-			hash := contentHash(strings.TrimSpace(fragments[i]))
-			if err := saveCached(hash, Translation{TargetLang: lang, Text: translated[k], Model: modelID, CreatedAt: time.Now().Unix()}); err != nil {
-				slog.Warn("text translation: cache write failed", "lang", lang, "err", err)
-			}
 		}
 		start = end
 	}
 	return out, nil
+}
+
+// nextBatchEnd returns the exclusive end index of the batch starting at start,
+// bounded by the rune budget and the fragment count.
+func nextBatchEnd(misses []int, fragments []string, start int) int {
+	end := start
+	runes := 0
+	for end < len(misses) {
+		n := utf8.RuneCountInString(strings.TrimSpace(fragments[misses[end]]))
+		if end > start && (runes+n > fragmentBatchRunes || end-start >= fragmentBatchCount) {
+			break
+		}
+		runes += n
+		end++
+	}
+	return end
+}
+
+// translateFragmentBatch translates one batch and writes the answers into out.
+func translateFragmentBatch(ctx context.Context, s summarize.Summarizer, modelID, langName, lang string, fragments []string, idx []int, out []string) error {
+	texts := make([]string, len(idx))
+	for k, i := range idx {
+		texts[k] = strings.TrimSpace(fragments[i])
+	}
+	translated, err := askFragments(ctx, s, modelID, "", texts, langName, systemPrompt+"\n\n"+FragmentRule)
+	if err != nil {
+		return err
+	}
+	for k, i := range idx {
+		out[i] = translated[k]
+		hash := contentHash(strings.TrimSpace(fragments[i]))
+		if err := saveCached(hash, Translation{TargetLang: lang, Text: translated[k], Model: modelID, CreatedAt: time.Now().Unix()}); err != nil {
+			slog.Warn("text translation: cache write failed", "lang", lang, "err", err)
+		}
+	}
+	return nil
 }
 
 // parseFragment parses a document without wrapping it in <html>/<body>: the

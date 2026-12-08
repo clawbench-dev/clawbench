@@ -152,7 +152,9 @@ func ServeTranslateHTMLPreview(w http.ResponseWriter, r *http.Request) {
 
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
-	_, _ = w.Write([]byte(htmlOut))
+	// The response IS the user's own HTML file, translated; serving it as HTML
+	// is the entire point of this endpoint (same as /api/fs/raw/).
+	_, _ = w.Write([]byte(htmlOut)) //nolint:gosec // serving the requested file's own markup
 }
 
 // rawFileBaseHref builds the directory URL the preview's relative references

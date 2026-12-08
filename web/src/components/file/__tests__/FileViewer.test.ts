@@ -39,6 +39,11 @@ vi.mock('@/composables/useAppMode.ts', () => ({
   useAppMode: () => ({ isAppMode: { value: false }, isDesktopApp: { value: false } }),
 }))
 
+const mockApiPost = vi.hoisted(() => vi.fn())
+vi.mock('@/utils/api', () => ({
+  apiPost: (...args: unknown[]) => mockApiPost(...args),
+}))
+
 const mockToastShow = vi.hoisted(() => vi.fn())
 vi.mock('@/composables/useToast.ts', () => ({
   useToast: () => ({ show: mockToastShow }),
@@ -277,7 +282,7 @@ const milkdownEditorStub = {
 // The CSV table owns its own search box; the viewer only forwards to it.
 const tablePreviewStub = {
   name: 'TablePreviewBody',
-  props: ['file'],
+  props: ['file', 'translated'],
   template: '<div class="table-preview-stub" />',
   methods: {
     focusSearch: () => mockTableFocusSearch(),
@@ -1469,6 +1474,86 @@ describe('FileViewer', () => {
       expect(ss.isCodeMirrorView).toBe(false)
       ss.handleToggleSearch()
       expect(mockOpenSearch).not.toHaveBeenCalled()
+    })
+  })
+  describe('translation', () => {
+    const mdFile = { name: 'readme.md', path: 'readme.md', content: '# Title\n\nHello' }
+    const codeFile = { name: 'main.ts', path: 'main.ts', content: 'const x = 1' }
+    const csvFile = { name: 'data.csv', path: 'data.csv', content: 'name,qty\napple,3' }
+    const htmlFile = { name: 'index.html', path: 'docs/index.html', content: '<p>Hello</p>' }
+
+    beforeEach(() => {
+      mockApiPost.mockReset()
+    })
+
+    it('translates markdown and switches back to the original', async () => {
+      mockApiPost.mockResolvedValue({ translation: { text: '# 标题\n\n你好' } })
+      const wrapper = mountViewer({ file: mdFile })
+      await wrapper.findComponent({ name: 'FileHeader' }).vm.$emit('translate', 'zh')
+      await flushPromises()
+
+      expect(mockApiPost).toHaveBeenCalledWith('/api/ai/translate', {
+        text: '# Title\n\nHello', targetLang: 'zh', refresh: false,
+      })
+      expect(wrapper.findComponent({ name: 'MarkdownPreview' }).props('file').content).toBe('# 标题\n\n你好')
+      expect(wrapper.find('.file-translate-bar').exists()).toBe(true)
+
+      await wrapper.findAll('.file-translate-chip')[0].trigger('click')
+      expect(wrapper.findComponent({ name: 'MarkdownPreview' }).props('file').content).toBe('# Title\n\nHello')
+    })
+
+    it('shows translated text instead of the code editor, and back', async () => {
+      mockApiPost.mockResolvedValue({ translation: { text: '常量 x 等于 1' } })
+      const wrapper = mountViewer({ file: codeFile })
+      await wrapper.findComponent({ name: 'FileHeader' }).vm.$emit('translate', 'zh')
+      await flushPromises()
+
+      expect(wrapper.find('.file-translate-text').text()).toContain('常量 x 等于 1')
+      expect(wrapper.findComponent({ name: 'CodeMirrorViewer' }).exists()).toBe(false)
+
+      await wrapper.findAll('.file-translate-chip')[0].trigger('click')
+      expect(wrapper.find('.file-translate-text').exists()).toBe(false)
+      expect(wrapper.findComponent({ name: 'CodeMirrorViewer' }).exists()).toBe(true)
+    })
+
+    it('translates a CSV by cell and keeps the table shape', async () => {
+      mockApiPost.mockResolvedValue({ translations: ['名称', '数量', '苹果', '3'] })
+      const wrapper = mountViewer({ file: csvFile })
+      await wrapper.findComponent({ name: 'FileHeader' }).vm.$emit('translate', 'zh')
+      await flushPromises()
+
+      expect(mockApiPost).toHaveBeenCalledWith('/api/ai/translate/fragments', {
+        fragments: ['name', 'qty', 'apple', '3'], targetLang: 'zh', refresh: false,
+      })
+      expect(wrapper.findComponent({ name: 'TablePreviewBody' }).props('translated')).toEqual({
+        headers: ['名称', '数量'],
+        rows: [['苹果', '3']],
+      })
+    })
+
+    it('loads a translated HTML preview through the server', async () => {
+      const wrapper = mountViewer({ file: htmlFile })
+      await wrapper.findComponent({ name: 'FileHeader' }).vm.$emit('translate', 'zh')
+      await flushPromises()
+
+      const src = wrapper.find('iframe.html-preview-iframe').attributes('src') || ''
+      expect(src).toContain('/api/ai/translate/html-preview')
+      expect(src).toContain('lang=zh')
+      expect(src).toContain('path=docs%2Findex.html')
+
+      await wrapper.findAll('.file-translate-chip')[0].trigger('click')
+      await flushPromises()
+      expect(wrapper.find('iframe.html-preview-iframe').attributes('src') || '').not.toContain('translate/html-preview')
+    })
+
+    it('reports a failed translation instead of leaving a blank pane', async () => {
+      mockApiPost.mockRejectedValue(new Error('还没有配置摘要模型'))
+      const wrapper = mountViewer({ file: codeFile })
+      await wrapper.findComponent({ name: 'FileHeader' }).vm.$emit('translate', 'zh')
+      await flushPromises()
+
+      expect(mockToastShow).toHaveBeenCalledWith('还没有配置摘要模型', { type: 'error', icon: 'warning' })
+      expect(wrapper.find('.file-translate-text').exists()).toBe(false)
     })
   })
 })
