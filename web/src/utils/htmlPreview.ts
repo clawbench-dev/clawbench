@@ -23,6 +23,7 @@
 import { isAbsolutePath } from '@/utils/path'
 import { buildLocalFileUrl } from '@/utils/download'
 import { openExternalUrl } from '@/utils/externalLink'
+import { SEARCH_HIGHLIGHT_ACTIVE_NAME, SEARCH_HIGHLIGHT_NAME } from '@/utils/documentSearch'
 // The app's own bar (css/scrollbar.css), injected into the preview document so
 // its scrollbars follow the same logic as the app. `?raw` because the preview is
 // a separate document that cannot link the app's stylesheets.
@@ -189,11 +190,12 @@ const SEARCH_STYLE_ATTR = 'data-clawbench-search'
 /**
  * Search-match highlight colours for the previewed document.
  *
- * Mirrors PreviewSearchBar's `.markdown-body mark.md-search-match` rules
- * (search-bar.css) so a find in an HTML preview looks exactly like a find in a
- * rendered markdown preview. The mark classes are shared via documentSearch.ts;
- * only the stylesheet lives here, because a preview document cannot link the
- * app's CSS — so the accent is resolved from the host and inlined.
+ * Mirrors PreviewSearchBar's highlight rules (both the ::highlight() registry
+ * entries and the <mark> fallback) so a find in an HTML preview looks exactly
+ * like a find in a rendered markdown preview. The mark classes are shared via
+ * documentSearch.ts; only the stylesheet lives here, because a preview
+ * document cannot link the app's CSS — so the accent is resolved from the host
+ * and inlined.
  *
  * The active-match flash needs its own copy of the keyframes: `line-flash`
  * lives in the HOST document (assets/code-viewer.css) and does not apply
@@ -202,6 +204,14 @@ const SEARCH_STYLE_ATTR = 'data-clawbench-search'
  */
 function searchHighlightCss(accent: string): string {
   return `
+::highlight(${SEARCH_HIGHLIGHT_NAME}) {
+  background-color: color-mix(in srgb, ${accent} 28%, transparent);
+  color: inherit;
+}
+::highlight(${SEARCH_HIGHLIGHT_ACTIVE_NAME}) {
+  background-color: color-mix(in srgb, ${accent} 55%, transparent);
+  color: inherit;
+}
 mark.md-search-match {
   background: color-mix(in srgb, ${accent} 28%, transparent);
   color: inherit;

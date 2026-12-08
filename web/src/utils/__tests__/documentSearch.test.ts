@@ -1,8 +1,14 @@
 import { describe, expect, it } from 'vitest'
 import {
+  SEARCH_HIGHLIGHT_ACTIVE_NAME,
+  SEARCH_HIGHLIGHT_NAME,
   SEARCH_MARK_CLASS,
   buildSearchRegex,
+  clearSearchHighlights,
   collectTextMatches,
+  matchRange,
+  setSearchHighlights,
+  supportsHighlights,
   unwrapSearchMarks,
   wrapTextMatch,
 } from '@/utils/documentSearch'
@@ -170,3 +176,77 @@ describe('wrapTextMatch / unwrapSearchMarks', () => {
     iframe.remove()
   })
 })
+
+/**
+ * The Highlight-API path: painting matches must NOT touch the tree.
+ *
+ * This is the whole point of the switch — the <mark> path froze the UI between
+ * keystrokes on a large rendered document (measured 2258ms for one common
+ * letter; 23ms through the registry). The assertions therefore check BOTH
+ * halves: the ranges are registered, and no element was inserted.
+ */
+describe('highlight registry', () => {
+  it('supportsHighlights is true in this environment', () => {
+    expect(supportsHighlights(document)).toBe(true)
+  })
+
+  it('registers every match plus a separate active range, without mutating the DOM', () => {
+    const root = makeRoot('<p>alpha one</p><p>alpha two</p>')
+    const before = root.querySelectorAll('*').length
+    const matches = collectTextMatches(root, buildSearchRegex('alpha'))
+    const ranges = matches.map(matchRange)
+
+    expect(setSearchHighlights(document, ranges, ranges[1])).toBe(true)
+
+    expect(root.querySelectorAll('mark')).toHaveLength(0)
+    expect(root.querySelectorAll('*')).toHaveLength(before)
+    expect(root.textContent).toBe('alpha onealpha two')
+
+    const reg = registry()
+    expect(reg.get(SEARCH_HIGHLIGHT_NAME)?.ranges).toHaveLength(2)
+    expect(reg.get(SEARCH_HIGHLIGHT_ACTIVE_NAME)?.ranges).toHaveLength(1)
+    // The active entry points at the SECOND match, not a copy of it.
+    expect(reg.get(SEARCH_HIGHLIGHT_ACTIVE_NAME)!.ranges[0]).toBe(ranges[1])
+    clearSearchHighlights(document)
+  })
+
+  it('clearSearchHighlights drops both entries', () => {
+    const root = makeRoot('<p>alpha</p>')
+    const ranges = collectTextMatches(root, buildSearchRegex('alpha')).map(matchRange)
+    setSearchHighlights(document, ranges, ranges[0])
+    expect(registry().size).toBeGreaterThanOrEqual(2)
+
+    clearSearchHighlights(document)
+    expect(registry().has(SEARCH_HIGHLIGHT_NAME)).toBe(false)
+    expect(registry().has(SEARCH_HIGHLIGHT_ACTIVE_NAME)).toBe(false)
+  })
+
+  it('paints into the document that owns the ranges (iframe)', () => {
+    const iframe = document.createElement('iframe')
+    document.body.appendChild(iframe)
+    const doc = iframe.contentDocument!
+    doc.body.innerHTML = '<p>iframe alpha</p>'
+
+    const ranges = collectTextMatches(doc.body, buildSearchRegex('alpha')).map(matchRange)
+    expect(setSearchHighlights(doc, ranges, ranges[0])).toBe(true)
+
+    const frameReg = (iframe.contentWindow as unknown as { CSS: { highlights: Map<string, { ranges: Range[] }> } }).CSS.highlights
+    expect(frameReg.get(SEARCH_HIGHLIGHT_NAME)?.ranges).toHaveLength(1)
+    // The host registry stays empty: re-using the host document would paint
+    // nothing inside the frame (and swallow the fallback).
+    expect(registry().has(SEARCH_HIGHLIGHT_NAME)).toBe(false)
+    iframe.remove()
+  })
+
+  it('matchRange slices exactly the matched text', () => {
+    const root = makeRoot('<p>xx alpha yy</p>')
+    const [m] = collectTextMatches(root, buildSearchRegex('alpha'))
+    const r = matchRange(m)
+    expect(r.toString()).toBe('alpha')
+  })
+})
+
+/** The host window's highlight registry, typed for the assertions above. */
+function registry(): Map<string, { ranges: Range[] }> {
+  return (window as unknown as { CSS: { highlights: Map<string, { ranges: Range[] }> } }).CSS.highlights
+}

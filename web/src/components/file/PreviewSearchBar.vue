@@ -30,7 +30,10 @@ import {
     SEARCH_MARK_ACTIVE_CLASS,
     SEARCH_MARK_CLASS,
     buildSearchRegex,
+    clearSearchHighlights,
     collectTextMatches,
+    matchRange,
+    setSearchHighlights,
     unwrapSearchMarks,
     wrapTextMatch,
     type TextMatch,
@@ -100,7 +103,11 @@ const activeIndex = ref(0)
 
 const matches = ref<TextMatch[]>([])
 
-// All highlighted <mark> elements (one per match), parallel to `matches`.
+/** A match's Range, for the highlight registry (built once per match). */
+const ranges = ref<Range[]>([])
+
+// Fallback path only (documents without the Highlight API): every highlighted
+// <mark>, one per match, parallel to `matches`.
 const marks = ref<HTMLElement[]>([])
 
 /**
@@ -199,16 +206,23 @@ function collectMatches(q: string): TextMatch[] {
     }))
 }
 
-// ── DOM-based match highlighting ────────────────────────────────────────────
-// Wraps every match in a <mark class="md-search-match">. DOM wrapping is used
-// (instead of the CSS Custom Highlight API) because ::highlight() fails to
-// render inside the file overlay's `isolation: isolate` stacking context in
-// Chromium, leaving matches visually unhighlighted.
+// ── Match highlighting ──────────────────────────────────────────────────────
 //
-// Query the live DOM rather than trusting a cached array: wrapping mutates the
-// tree, so cached references can go stale between onInput calls. Scoped to the
+// Preferred: the CSS Custom Highlight API (setSearchHighlights). It paints
+// match rectangles from Ranges WITHOUT mutating the tree, so re-running the
+// search between keystrokes is a walk + a registry set — measured 23ms where
+// the <mark> path took 2258ms (see documentSearch.ts for the numbers).
+//
+// Fallback (no Highlight API, e.g. older Safari): wrap every match in a
+// <mark class="md-search-match">. Reverse document order keeps the offsets of
+// earlier matches valid while later ones split their text node. Scoped to the
 // resolved root only — never globally, so a sibling .markdown-body
 // (SessionSearchDrawer, TaskOverviewTab, …) can't be touched.
+//
+// ::highlight() failed to render inside the file overlay's `isolation: isolate`
+// stacking context in an older Chromium (the reason the mark path was chosen
+// originally); verified rendering again in the current target browser before
+// the switch (2026-12: Chromium 141).
 function unwrapAllMarks() {
     const root = searchRoot()
     if (root) unwrapSearchMarks(root, SEARCH_MARK_CLASS)
@@ -216,11 +230,21 @@ function unwrapAllMarks() {
 }
 
 function applyHighlights() {
-    // Reset DOM to its pre-mark state before re-wrapping.
+    const q = query.value
+    matches.value = q.trim() ? collectMatches(q) : []
+    ranges.value = matches.value.map(matchRange)
+
+    const root = searchRoot()
+    const doc = root ? (root.ownerDocument ?? document) : document
+    if (setSearchHighlights(doc, ranges.value, ranges.value[activeIndex.value] ?? null)) {
+        // Registry path: nothing was wrapped, so there is nothing to unwrap.
+        marks.value = []
+        applyActive()
+        return
+    }
+
+    // Fallback: reset the DOM to its pre-mark state, then wrap back-to-front.
     unwrapAllMarks()
-    matches.value = collectMatches(query.value)
-    // Wrap in reverse document order: collecting marks mutates the DOM, but
-    // wrapping back-to-front keeps the offsets of earlier matches valid.
     const newMarks: (HTMLElement | null)[] = []
     for (let i = matches.value.length - 1; i >= 0; i--) {
         const mark = wrapTextMatch(matches.value[i], SEARCH_MARK_CLASS)
@@ -230,8 +254,14 @@ function applyHighlights() {
     applyActive()
 }
 
-// Add/remove the active class on the mark matching the current activeIndex.
+// Toggle the active match's emphasis. Registry path: repaint the two registry
+// entries (a Highlight object is immutable, so the active one must be rebuilt).
+// Fallback path: flip the class on the parallel <mark>.
 function applyActive() {
+    const root = searchRoot()
+    if (setSearchHighlights(root?.ownerDocument ?? document, ranges.value, ranges.value[activeIndex.value] ?? null)) {
+        return
+    }
     marks.value.forEach((mark, i) => {
         mark.classList.toggle(SEARCH_MARK_ACTIVE_CLASS, i === activeIndex.value)
     })
@@ -242,10 +272,12 @@ function onInput() {
     applyHighlights()
 }
 
-// Clear all highlights (marks unwrapped + state reset).
+// Clear all highlights (registry entries dropped + any fallback marks unwrapped).
 function clearHighlights() {
     unwrapAllMarks()
+    clearSearchHighlights(searchRoot()?.ownerDocument ?? document)
     matches.value = []
+    ranges.value = []
     marks.value = []
 }
 
@@ -257,18 +289,54 @@ const countText = computed(() => {
     return `${activeIndex.value + 1}/${matches.value.length}`
 })
 
+/**
+ * Scroll to (and flash) the match at `index`.
+ *
+ * Registry path: the active Range's start node — a coordinate-only highlight
+ * paints but cannot be scrolled to.
+ *
+ * Fallback path: the wrapped <mark>. Re-adding the flash class to it would be
+ * wrong: `mark.md-search-match-active` is a STATIC background and the flash
+ * animation paints the non-active colour, so the match the user just navigated
+ * to would dim for the whole blink. A throwaway flash layer is wrapped around
+ * the match instead — it inherits the match colours, disappears when the blink
+ * ends, and any flash still running on the now-detached match is cleaned up by
+ * domFlash on its own timer.
+ */
+function revealMatch(index: number) {
+    const range = ranges.value[index]
+    if (!range) return
+    const root = searchRoot()
+    const node = range.startContainer
+    const el = (node.nodeType === Node.ELEMENT_NODE ? node : node.parentElement) as HTMLElement | null
+    el?.scrollIntoView({ behavior: 'auto', block: 'center' })
+    // Registry path carries no element to animate; the repainted active entry
+    // is the feedback.
+    if (setSearchHighlights(root?.ownerDocument ?? document, ranges.value, range) || !root) return
+
+    // Re-collect the match: the offsets in `matches` were taken before the
+    // fallback wrapped every hit, so they no longer point at the live text.
+    // A fresh walk over the (already wrapped) container is safe — marks hold
+    // their own text nodes.
+    const [live] = collectMatches(query.value).slice(index, index + 1)
+    if (!live) return
+    const flash = wrapTextMatch(live, 'search-match-flash')
+    if (!flash) return
+    flashElement(flash, { className: 'search-match-flash' })
+}
+
 function goNext() {
     if (!matches.value.length) return
     activeIndex.value = (activeIndex.value + 1) % matches.value.length
     applyActive()
-    jumpTo(marks.value[activeIndex.value])
+    revealMatch(activeIndex.value)
 }
 
 function goPrev() {
     if (!matches.value.length) return
     activeIndex.value = (activeIndex.value - 1 + matches.value.length) % matches.value.length
     applyActive()
-    jumpTo(marks.value[activeIndex.value])
+    revealMatch(activeIndex.value)
 }
 
 // ── Jump: instant center scroll + match-text flash ──────────────────────────
@@ -276,16 +344,6 @@ function goPrev() {
 onBeforeUnmount(() => {
     clearHighlights()
 })
-
-function jumpTo(mark: HTMLElement | null | undefined) {
-    if (!mark || !mark.isConnected) return
-    // Flash the active match text. The scroll is a single instant jump
-    // (behavior:'auto' centers immediately — no animation, no settle loop).
-    mark.scrollIntoView({ behavior: 'auto', block: 'center' })
-    // Aligned to the canonical line-flash (assets/code-viewer.css) — the
-    // class cleanup + reduced-motion handling live in domFlash.
-    flashElement(mark, { className: 'search-match-flash' })
-}
 
 function close() {
     clearHighlights()
@@ -300,10 +358,22 @@ defineExpose({
 </script>
 
 <style>
-/* Match highlighting via DOM <mark> wrappers (global — the marks live inside
-   .markdown-body, outside this component's scoped styles). The opacity values
-   mirror the CodeMirror .cm-searchMatch / .cm-searchMatch-selected styles in
-   search-bar.css so both search UIs look identical. */
+/* Match highlighting (global — the ranges live inside .markdown-body, outside
+   this component's scoped styles). Two mechanisms, same colours:
+   - ::highlight() for the registry path (setSearchHighlights);
+   - mark.md-search-match for the fallback path (documents without the API).
+   The opacity values mirror the CodeMirror .cm-searchMatch /
+   .cm-searchMatch-selected styles in search-bar.css so every search UI looks
+   identical. ::highlight() accepts only a handful of properties — background
+   and colour are the portable pair. */
+.markdown-body::highlight(cb-search-match) {
+  background-color: color-mix(in srgb, var(--accent-color, #4a90d9) 28%, transparent);
+  color: inherit;
+}
+.markdown-body::highlight(cb-search-match-active) {
+  background-color: color-mix(in srgb, var(--accent-color, #4a90d9) 55%, transparent);
+  color: inherit;
+}
 .markdown-body mark.md-search-match {
   background: color-mix(in srgb, var(--accent-color, #4a90d9) 28%, transparent);
   color: inherit;
@@ -311,5 +381,15 @@ defineExpose({
 }
 .markdown-body mark.md-search-match-active {
   background: color-mix(in srgb, var(--accent-color, #4a90d9) 55%, transparent);
+}
+/* Fallback path's throwaway flash layer (see revealMatch): the rule in
+   search-bar.css only animates `.markdown-body mark.md-search-match-active`,
+   which would repaint the active match in the NON-active colour for the whole
+   blink. This layer sits inside the match, so transparent is what preserves
+   the colour underneath. */
+.markdown-body mark.search-match-flash {
+  background: transparent;
+  color: inherit;
+  padding: 0;
 }
 </style>

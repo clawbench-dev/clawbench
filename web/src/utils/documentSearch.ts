@@ -22,7 +22,28 @@ export interface TextMatch {
   length: number
 }
 
-/** Marks we wrap matches in. Shared so callers can unwrap what we wrapped. */
+/**
+ * Highlight registry names, for the two modern call sites (PreviewSearchBar's
+ * markdown preview and the HTML preview iframe).
+ *
+ * WHY NOT THE <mark> WRAPPING BELOW
+ * ---------------------------------
+ * Wrapping is a MUTATION PER MATCH: a one-character query in a 306 KB rendered
+ * document produced 3741 `<mark>` elements plus a full tree re-flow, and the
+ * next keystroke had to unwrap every one of them again. Measured on
+ * docs/dev/docs_audit_2026_10_21.md: 991ms for "d", 6368ms for "da", and 2258ms
+ * for a single common letter in a smaller file — the UI froze between
+ * keystrokes. The Highlight API paints the same rectangles from Ranges without
+ * touching the tree: the same one-character search measures 23ms.
+ *
+ * The wrapping primitives stay for the PDF text layer, which needs real
+ * elements (its stylesheet targets them and the text is transparent over the
+ * canvas) and whose per-page text is small.
+ */
+export const SEARCH_HIGHLIGHT_NAME = 'cb-search-match'
+
+/** Registry entry carrying only the active (currently navigated-to) match. */
+export const SEARCH_HIGHLIGHT_ACTIVE_NAME = 'cb-search-match-active'/** Marks we wrap matches in. Shared so callers can unwrap what we wrapped. */
 export const SEARCH_MARK_CLASS = 'md-search-match'
 
 /** The active (currently navigated-to) match additionally carries this class. */
@@ -100,6 +121,72 @@ export function collectTextMatches(root: ParentNode, re: RegExp): TextMatch[] {
     }
   }
   return out
+}
+
+/** One match as a Range, for the Highlight API. */
+export function matchRange(match: TextMatch): Range {
+  const doc = match.textNode.ownerDocument
+  const range = doc.createRange()
+  const end = Math.min(match.offset + match.length, match.textNode.textContent?.length || 0)
+  range.setStart(match.textNode, match.offset)
+  range.setEnd(match.textNode, end)
+  return range
+}
+
+/**
+ * The registry the paint goes through, or null when unsupported.
+ *
+ * The registry is `CSS.highlights` — ONE per WINDOW (it belongs to the CSS
+ * namespace, not to a Document), and `Range`s from that window's document are
+ * what it accepts. An iframe therefore has its own: reaching for the host's
+ * `CSS.highlights` paints nothing inside the frame.
+ *
+ * (Measured the hard way: `document.highlights` does not exist in Chromium, so
+ * probing it reports "unsupported" and every search silently takes the <mark>
+ * fallback.)
+ */
+interface HighlightRegistryLike {
+  set(name: string, highlight: unknown): void
+  delete(name: string): void
+  has(name: string): boolean
+}
+
+function registryFor(win: (Window & { Highlight?: unknown; CSS?: { highlights?: HighlightRegistryLike } }) | null | undefined): HighlightRegistryLike | null {
+  const registry = win?.CSS?.highlights
+  return typeof win?.Highlight === 'function' && registry ? registry : null
+}
+
+/** Whether `doc`'s window supports the Highlight API (Chromium 105+, Safari 17.2+). */
+export function supportsHighlights(doc: Document | null | undefined = typeof document !== 'undefined' ? document : null): boolean {
+  if (!doc) return false
+  return registryFor(doc.defaultView as Parameters<typeof registryFor>[0]) !== null
+}
+
+/**
+ * Repaint `all` and highlight `active` through the document's highlight
+ * registry. Returns false when the document has no registry, so callers can
+ * fall back to `<mark>` wrapping.
+ *
+ * Ranges (not matches) are passed in: the caller has already walked the text,
+ * and reusing it to build the Ranges keeps this a pure "paint" step.
+ */
+export function setSearchHighlights(doc: Document, all: Range[], active: Range | null): boolean {
+  const win = doc.defaultView as Window & { Highlight: new (...r: Range[]) => unknown }
+  const registry = registryFor(doc.defaultView as Parameters<typeof registryFor>[0])
+  if (!registry) return false
+  if (all.length === 0) registry.delete(SEARCH_HIGHLIGHT_NAME)
+  else registry.set(SEARCH_HIGHLIGHT_NAME, new win.Highlight(...all))
+  if (active) registry.set(SEARCH_HIGHLIGHT_ACTIVE_NAME, new win.Highlight(active))
+  else registry.delete(SEARCH_HIGHLIGHT_ACTIVE_NAME)
+  return true
+}
+
+/** Drop both registry entries. Safe on a document without a registry. */
+export function clearSearchHighlights(doc: Document): void {
+  const registry = registryFor(doc.defaultView as Parameters<typeof registryFor>[0])
+  if (!registry) return
+  registry.delete(SEARCH_HIGHLIGHT_NAME)
+  registry.delete(SEARCH_HIGHLIGHT_ACTIVE_NAME)
 }
 
 /**
