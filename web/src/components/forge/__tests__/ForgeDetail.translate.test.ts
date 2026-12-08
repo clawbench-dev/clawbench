@@ -142,9 +142,11 @@ describe('ForgeDetail translation', () => {
     apiPost.mockReset()
   })
 
-  it('translates the body into the picked language and switches back', async () => {
+  it('translates the title and body, then switches both back', async () => {
     mockDetail.item.value = item({ body: 'Hello body' })
-    apiPost.mockResolvedValue({ translation: { text: '你好正文' } })
+    apiPost.mockImplementation(async (_url: string, body: { text: string }) => ({
+      translation: { text: `译:${body.text}` },
+    }))
 
     const w = mountDetail()
     await nextTick()
@@ -158,16 +160,37 @@ describe('ForgeDetail translation', () => {
     await langs[0].trigger('click')
     await nextTick()
 
+    // A foreign issue is unreadable from the title alone, so both go together.
+    expect(apiPost).toHaveBeenCalledWith('/api/ai/translate', {
+      text: 'Fix the thing', targetLang: 'zh', refresh: false,
+    }, { timeoutMs: 1_800_000 })
     expect(apiPost).toHaveBeenCalledWith('/api/ai/translate', {
       text: 'Hello body', targetLang: 'zh', refresh: false,
     }, { timeoutMs: 1_800_000 })
-    expect(w.find('.forge-detail-content').text()).toContain('你好正文')
+    expect(w.find('.forge-detail-title').text()).toBe('译:Fix the thing')
+    expect(w.find('.forge-detail-content').text()).toContain('译:Hello body')
 
     // The bar offers the original, and switching back is local (no new call).
     const chips = w.findAll('.forge-translate-chip')
     await chips[0].trigger('click')
+    expect(w.find('.forge-detail-title').text()).toBe('Fix the thing')
     expect(w.find('.forge-detail-content').text()).toContain('Hello body')
+    expect(apiPost).toHaveBeenCalledTimes(2)
+  })
+
+  it('translates a title-only item', async () => {
+    mockDetail.item.value = item({ body: '' })
+    apiPost.mockResolvedValue({ translation: { text: '标题译文' } })
+
+    const w = mountDetail()
+    await nextTick()
+    await w.findAll('.forge-icon-btn').find((b) => b.attributes('title') === 'forge.detail.translate')!.trigger('click')
+    await w.findAll('.forge-lang-item')[0].trigger('click')
+    await nextTick()
+
     expect(apiPost).toHaveBeenCalledTimes(1)
+    expect(w.find('.forge-detail-title').text()).toBe('标题译文')
+    expect(w.find('.forge-translate-bar').exists()).toBe(true)
   })
 
   it('translates one comment at a time and toggles it', async () => {
@@ -204,7 +227,8 @@ describe('ForgeDetail translation', () => {
     await w.findAll('.forge-lang-item')[0].trigger('click')
     await nextTick()
 
-    expect(apiPost).toHaveBeenCalledTimes(1)
+    // Title + body, and no call for the comment.
+    expect(apiPost).toHaveBeenCalledTimes(2)
     expect(w.find('.forge-comment-body').text()).toContain('Comment text')
   })
 

@@ -14,7 +14,7 @@
         <!-- Translate the body with the summary model. The menu picks the
              target language; the result keeps the markdown layout. -->
         <button
-          v-if="detail.item.value?.body"
+          v-if="detail.item.value"
           ref="translateBtnRef"
           class="forge-icon-btn"
           :title="t('forge.detail.translate')"
@@ -57,7 +57,7 @@
         v-for="lang in SUPPORTED_LOCALES"
         :key="lang.code"
         class="forge-lang-item"
-        :class="{ 'is-current': bodyTranslation?.lang === lang.code }"
+        :class="{ 'is-current': translateLang === lang.code }"
         @click="chooseLang(lang.code)"
       >
         {{ lang.label }}
@@ -94,7 +94,7 @@
         <div class="forge-detail-title-row">
           <span class="forge-state-dot" :class="`state-${detail.item.value.state}`"></span>
           <div class="forge-detail-title-main">
-            <h2 class="forge-detail-title">{{ detail.item.value.title }}</h2>
+            <h2 class="forge-detail-title">{{ displayedTitle }}</h2>
             <div class="forge-detail-meta">
               <span class="forge-detail-number">#{{ detail.item.value.number }}</span>
               <span class="forge-meta-sep">·</span>
@@ -111,7 +111,7 @@
         <!-- Translation exists: switch between the original body and the
              translated one. The translation keeps the markdown layout, so
              headings, lists, tables and code blocks stay where they were. -->
-        <div v-if="bodyTranslation" class="forge-translate-bar">
+        <div v-if="hasTranslation" class="forge-translate-bar">
           <button
             class="forge-translate-chip"
             :class="{ 'is-active': !showBodyTranslation }"
@@ -122,12 +122,12 @@
             :class="{ 'is-active': showBodyTranslation }"
             @click="showBodyTranslation = true"
           >{{ t('forge.detail.translation') }}</button>
-          <span class="forge-translate-lang">{{ langLabel(bodyTranslation.lang) }}</span>
+          <span class="forge-translate-lang">{{ langLabel(translateLang) }}</span>
           <span class="forge-translate-spacer" />
           <button
             class="forge-translate-chip"
             :disabled="bodyTranslating"
-            @click="translateBody(bodyTranslation.lang, true)"
+            @click="retranslate"
           >{{ t('forge.detail.retranslate') }}</button>
         </div>
 
@@ -308,6 +308,8 @@ watch(() => [props.type, props.number] as const, () => {
   ciOpen.value = false
   // A different item must not inherit the previous one's translations.
   bodyTranslation.value = null
+  titleTranslation.value = ''
+  translateLang.value = ''
   showBodyTranslation.value = false
   commentTranslations.value = {}
   showCommentTranslation.value = {}
@@ -320,7 +322,11 @@ watch(() => [props.type, props.number] as const, () => {
 const translateBtnRef = ref<HTMLElement | null>(null)
 const showTranslateMenu = ref(false)
 const bodyTranslating = ref(false)
+/** Target language of the current translation (title + body share it). */
+const translateLang = ref('')
+const titleTranslation = ref<string>('')
 const bodyTranslation = ref<{ lang: string; text: string } | null>(null)
+/** True while the translated view (title and body together) is on screen. */
 const showBodyTranslation = ref(false)
 const commentTranslations = ref<Record<number, { lang: string; text: string }>>({})
 const showCommentTranslation = ref<Record<number, boolean>>({})
@@ -333,7 +339,7 @@ function langLabel(code: string): string {
 /** The language a comment translates into: the one picked for the body, or the
  *  interface language when the user has not picked one yet. */
 function commentTargetLang(): string {
-  return bodyTranslation.value?.lang || (locale.value as string) || 'en'
+  return translateLang.value || (locale.value as string) || 'en'
 }
 
 async function requestTranslation(text: string, lang: string, refresh = false): Promise<string> {
@@ -355,19 +361,42 @@ function chooseLang(code: string): void {
   void translateBody(code)
 }
 
+const hasTranslation = computed(() => !!titleTranslation.value || !!bodyTranslation.value)
+
+/** The title follows the same 原文/译文 switch as the body. */
+const displayedTitle = computed(() => {
+  const it = detail.item.value
+  if (!it) return ''
+  return showBodyTranslation.value && titleTranslation.value ? titleTranslation.value : it.title
+})
+
+/**
+ * Translate the title AND the body in one go: a foreign issue is unreadable
+ * from the title alone, and the bar switches both together.
+ */
 async function translateBody(lang: string, refresh = false): Promise<void> {
-  const body = detail.item.value?.body
-  if (!body || bodyTranslating.value) return
+  const it = detail.item.value
+  if (!it || bodyTranslating.value) return
+  if (!it.title && !it.body) return
   bodyTranslating.value = true
   try {
-    const text = await requestTranslation(body, lang, refresh)
-    bodyTranslation.value = { lang, text }
+    const [title, body] = await Promise.all([
+      it.title ? requestTranslation(it.title, lang, refresh) : Promise.resolve(''),
+      it.body ? requestTranslation(it.body, lang, refresh) : Promise.resolve(''),
+    ])
+    titleTranslation.value = title
+    if (body) bodyTranslation.value = { lang, text: body }
+    translateLang.value = lang
     showBodyTranslation.value = true
   } catch (err) {
     translateFailed(err)
   } finally {
     bodyTranslating.value = false
   }
+}
+
+function retranslate(): void {
+  if (translateLang.value) void translateBody(translateLang.value, true)
 }
 
 function commentTranslateTitle(id: number): string {
