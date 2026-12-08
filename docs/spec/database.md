@@ -5,7 +5,7 @@ RAG：同一数据库文件，独立连接池
 
 > 项目身份统一为整数 `project_id`（`projects` 表），所有项目作用域表存 id 而非路径——改名/移动目录只需一条 UPDATE。`project_id=0` 是保留哨兵（全局标签、无法归属的分享），故不声明外键。
 >
-> 本文档按**全新安装**跑完 `service.InitDB()` 后的实际 schema 描述（`sqlite_master` + `pragma_table_info` 实测），共 **58 张表**（含迁移台账 `schema_migrations`）。RAG 的三张表与知识库的五张表由各自的连接池创建，单列于文末。
+> 本文档按**全新安装**跑完 `db.InitDB()` 后的实际 schema 描述（`sqlite_master` + `pragma_table_info` 实测），共 **60 张表**（含迁移台账 `schema_migrations`）。RAG 的三张表与知识库的五张表由各自的连接池创建，单列于文末。
 >
 > 升级路径上的列由 `database.go` 的 `ALTER TABLE ... ADD COLUMN` 补齐（102 条），最终形状与本文件一致；但 `CREATE TABLE IF NOT EXISTS` 对已存在的表是空操作，**所以老库不会自动获得新列，只能靠 ALTER**。改 schema 时必须两条路一起改。
 
@@ -1025,6 +1025,31 @@ UNIQUE：`(type, key_id)`
 | updated_at | INTEGER | NOT NULL | `0` | 最后保存时间 |
 
 索引：`idx_mail_drafts_account(account_id)`
+
+### mail_translations（邮件译文缓存）
+
+一封邮件对每种目标语言只存一份译文。翻译要花一次模型调用，所以结果留在这里：重开同一封邮件、原文与译文来回切都不再请求。`body_html` 是当时之后补的列（更早只存纯文本译文），老库启动时自动补。
+
+| 列名 | 类型 | 约束 | 默认值 | 说明 |
+|---|---|---|---|---|
+| message_id | INTEGER | PRIMARY KEY（与 target_lang 联合） | — | 本地邮件行 id |
+| target_lang | TEXT | PRIMARY KEY（与 message_id 联合） | — | 目标语言代码 |
+| body | TEXT | NOT NULL | `''` | 纯文本译文 |
+| body_html | TEXT | NOT NULL | `''` | 保留原排版的 HTML 译文；为空表示只有纯文本版本 |
+| model | TEXT | NOT NULL | `''` | 生成它的模型 |
+| created_at | INTEGER | NOT NULL | `0` | 生成时间 |
+
+### text_translations（任意文本译文缓存）
+
+议题正文、评论、文件预览等「任意文本」的译文，按**内容哈希 + 目标语言**缓存——同一段话不论出现在哪个条目、被谁翻译都只付一次费；内容一变哈希就变，自然失效。
+
+| 列名 | 类型 | 约束 | 默认值 | 说明 |
+|---|---|---|---|---|
+| content_hash | TEXT | PRIMARY KEY（与 target_lang 联合） | — | 原文内容哈希 |
+| target_lang | TEXT | PRIMARY KEY（与 content_hash 联合） | — | 目标语言代码 |
+| body | TEXT | NOT NULL | `''` | 译文 |
+| model | TEXT | NOT NULL | `''` | 生成它的模型 |
+| created_at | INTEGER | NOT NULL | `0` | 生成时间 |
 
 ### schema_migrations（数据转换迁移台账）
 
