@@ -104,6 +104,12 @@ func setupAgentTestEnv(t *testing.T) func() {
 	model.AgentList = []*model.Agent{codebuddyAgent, claudeAgent}
 
 	teardown := func() {
+		// A capability probe this fixture started persists acp_initialized
+		// AFTER its own work returns. Restoring the DB handle underneath it
+		// makes store.WriteExec dereference a nil pool and kills the whole
+		// package with a SIGSEGV in an unrelated test. Same wait as
+		// setupTestEnv's teardown.
+		waitAutoProbesIdle(t)
 		model.Agents = origAgents
 		model.AgentList = origAgentList
 		if hadCodebuddy {
