@@ -49,9 +49,24 @@ func (c AISummaryConfig) SummaryEndpoint() (baseURL, key, format string, ok bool
 	return c.API.BaseURL, c.API.Key, c.Format, true
 }
 
-// SummaryModel returns the model id the summarizer should request. It is a
-// free-form string: providers expose different catalogs and some gateways do
-// not publish one at all.
+// SummaryModel returns the model id the summarizer should request.
+//
+// An explicitly configured model always wins. When it is empty and a provider
+// is bound, the provider's own default model is used: Normalized() keeps that
+// value inside the provider's model list, so it is one the endpoint serves.
+// A model name hardcoded in the summarizer cannot make that promise — it goes
+// stale the day the vendor retires it (issue #786: the old Anthropic default
+// was retired and every summary failed with 404 not_found_error).
+//
+// Empty means "no preference"; only then may the caller fall back to its own
+// constant. That happens for a legacy endpoint block (no provider) or for a
+// provider that curates no model list.
 func (c AISummaryConfig) SummaryModel() string {
-	return c.Model
+	if c.Model != "" {
+		return c.Model
+	}
+	if p := c.SummaryProvider(); p != nil {
+		return p.DefaultModel
+	}
+	return ""
 }

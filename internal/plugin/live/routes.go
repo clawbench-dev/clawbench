@@ -68,6 +68,10 @@ func MountLiveRoutes(m plugins.Mount) {
 	// default: the token is minted automatically for viewers to join, which is
 	// not the same as publishing the archived record.
 	m.Auth("/api/live-share/notes/sessions/share", ServeLiveNotesShare)
+	// Per-meeting "split a channel that carries several people" switch and its
+	// manual re-run. The heavy work happens after the meeting ends.
+	m.Auth("/api/live-share/notes/sessions/diarize", ServeLiveNotesDiarize)
+	m.Auth("/api/live-share/notes/sessions/diarize/run", ServeLiveNotesDiarizeRun)
 	// Clear every record of this project in one call. Its own path (not a query
 	// flag on the single delete) because the two answer differently: one either
 	// deletes or refuses, the other deletes what it can and reports the rest.

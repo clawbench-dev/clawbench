@@ -546,7 +546,7 @@ describe('buildMessageQuote', () => {
 describe('quotableMessageText (private notes must not be quoted)', () => {
   it('strips a well-formed private mention from an assistant message (group)', () => {
     const blocks = [{ type: 'text', text: '前言 <clawbench-mention targets="A" private>只有A看</clawbench-mention> 后记' }]
-    const t = quotableMessageText('assistant', blocks, '', '', true)
+    const t = quotableMessageText('assistant', blocks, '', true)
     expect(t).not.toContain('只有A看')
     expect(t).not.toContain('clawbench-mention')
     expect(t).toContain('前言')
@@ -555,18 +555,13 @@ describe('quotableMessageText (private notes must not be quoted)', () => {
 
   it('strips a malformed private mention too (fail-closed: quoting feeds injection)', () => {
     const blocks = [{ type: 'text', text: "前言 <clawbench-mention targets='A' private>秘密</clawbench-mention> 后记" }]
-    const t = quotableMessageText('assistant', blocks, '', '', true)
+    const t = quotableMessageText('assistant', blocks, '', true)
     expect(t).not.toContain('秘密')
   })
 
   it('keeps a user message verbatim (no notes in user rows)', () => {
-    const t = quotableMessageText('user', [{ type: 'text', text: '用户原话' }], '用户原话', '', true)
+    const t = quotableMessageText('user', [{ type: 'text', text: '用户原话' }], '用户原话', true)
     expect(t).toBe('用户原话')
-  })
-
-  it('falls back to the summary for an assistant message with no blocks', () => {
-    const t = quotableMessageText('assistant', [], '', '摘要内容', true)
-    expect(t).toBe('摘要内容')
   })
 
   // A single chat has no group protocol: stripping has zero security value and
@@ -574,7 +569,7 @@ describe('quotableMessageText (private notes must not be quoted)', () => {
   // unclosed literal `<clawbench-mention` in prose dropped the whole tail).
   it('does NOT strip for a single-chat session (literal tag in discussion survives)', () => {
     const blocks = [{ type: 'text', text: '用户的消息里写 `<clawbench-mention private>` 不会被落库，后面的内容必须保留' }]
-    const t = quotableMessageText('assistant', blocks, '', '', false)
+    const t = quotableMessageText('assistant', blocks, '', false)
     expect(t).toContain('后面的内容必须保留')
     expect(t).toContain('clawbench-mention')
   })
@@ -584,14 +579,14 @@ describe('quotableMessageText (private notes must not be quoted)', () => {
   // (and hence the next prompt) or the clipboard.
   it('strips the auto-cruise completion tag for a single-chat session', () => {
     const blocks = [{ type: 'text', text: '最终结论：已修复。<clawbench-goal-satisfied/>' }]
-    const t = quotableMessageText('assistant', blocks, '', '', false)
+    const t = quotableMessageText('assistant', blocks, '', false)
     expect(t).not.toContain('clawbench-goal-satisfied')
     expect(t).toBe('最终结论：已修复。')
   })
 
   it('keeps single-chat mention prose intact while stripping only the signal', () => {
     const blocks = [{ type: 'text', text: '用 <clawbench-mention targets="A"> 点名 <clawbench-goal-satisfied/>' }]
-    const t = quotableMessageText('assistant', blocks, '', '', false)
+    const t = quotableMessageText('assistant', blocks, '', false)
     expect(t).toContain('clawbench-mention')
     expect(t).not.toContain('clawbench-goal-satisfied')
   })

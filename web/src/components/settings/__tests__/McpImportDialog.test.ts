@@ -58,7 +58,7 @@ describe('McpImportDialog', () => {
     await wrapper.find('.mcp-import__text').setValue(CONFIG)
 
     expect(wrapper.findAll('.mcp-import__row')).toHaveLength(2)
-    const boxes = wrapper.findAll('.mcp-import__check')
+    const boxes = wrapper.findAll('.settings-item__choice')
     expect(boxes.every((box) => (box.element as HTMLInputElement).checked)).toBe(true)
     expect(wrapper.find('.fbtn-primary').text()).toContain('导入 2 条')
   })
@@ -83,10 +83,10 @@ describe('McpImportDialog', () => {
 
     const row = wrapper.findAll('.mcp-import__row')[0]
     expect(row.text()).toContain('已存在')
-    expect((row.find('.mcp-import__check').element as HTMLInputElement).checked).toBe(false)
+    expect((row.find('.settings-item__choice').element as HTMLInputElement).checked).toBe(false)
     expect(wrapper.find('.fbtn-primary').text()).toContain('导入 1 条')
 
-    await row.find('.mcp-import__check').setValue(true)
+    await row.find('.settings-item__choice').setValue(true)
     expect(wrapper.find('.fbtn-primary').text()).toContain('导入 2 条')
   })
 

@@ -71,9 +71,19 @@ describe('ask-card submit shortcut wiring', () => {
     const clickEnd = src.indexOf('\n})\n', clickStart)
     const clickBody = src.slice(clickStart, clickEnd)
     expect(clickBody, 'the Submit click must delegate to submitAskView').toContain('submitAskView(view, emit)')
-    // Only ONE place may persist `submitted: true` for the submit path.
-    const occurrences = src.split("patchAskState(cardKey, { selected: readSelectedFromDom(view), submitted: true })").length - 1
-    expect(occurrences, 'submitted:true must be persisted in exactly one place').toBe(1)
+    // Only ONE place may persist `submitted: true` for the submit path. That
+    // place is commitAskSubmission (the shared helper), which submitAskView
+    // calls and every card exit goes through.
+    const commitStart = src.indexOf('function commitAskSubmission(')
+    expect(commitStart, 'commitAskSubmission must exist').toBeGreaterThan(-1)
+    const commitBody = src.slice(commitStart, src.indexOf('\n}\n', commitStart))
+    expect(commitBody, 'the submit path must persist submitted:true').toContain('submitted: true')
+    expect(
+      (src.match(/submitted: true/g) ?? []).length,
+      'submitted:true must be persisted in exactly two places: commitAskSubmission and the recommend branch',
+    ).toBe(2)
+    const submitStart = src.indexOf('function submitAskView(')
+    expect(src.slice(submitStart, src.indexOf('\n}\n', submitStart))).toContain('commitAskSubmission(view)')
   })
 
   it('read-only (share) mode never dispatches the shortcut', () => {

@@ -121,6 +121,8 @@ vi.mock('@/composables/useCommitNavigation', () => ({
     handleDrillBackToCommits: vi.fn(),
     fetchCommitInfo: vi.fn(),
   }),
+  consumePendingCommitNav: vi.fn().mockReturnValue(null),
+  pendingCommitNav: ref(null),
   consumePendingCommitNavigation: vi.fn().mockReturnValue(null),
   pendingSha: ref(null),
   consumePendingManageNavigation: vi.fn().mockReturnValue(null),
@@ -443,6 +445,18 @@ describe('GitHistoryContent — files view rendering', () => {
     expect(item.find('.git-file-name').text()).toBe('foo.ts')
     expect(item.find('.git-file-dir').text()).toBe('web/src')
     expect(item.text()).not.toContain('web/src/foo.ts')
+    wrapper.unmount()
+  })
+
+  // Same invariant as the mobile drawer: the meta panel scrolls WITH the list.
+  // A long commit message must never squeeze the list out of the page.
+  it('keeps the commit meta panel inside the scrolling body', async () => {
+    const wrapper = await showFilesView([{ path: 'web/src/foo.ts', type: 'M', staged: false }])
+
+    // The meta component is stubbed here; what matters is where its host sits.
+    expect(wrapper.find('.drilldown-body .commit-meta-stub').exists()).toBe(true)
+    const outside = [...wrapper.find('.drilldown-page').element.children]
+    expect(outside.some(el => el.classList.contains('commit-meta-stub'))).toBe(false)
     wrapper.unmount()
   })
 

@@ -13,6 +13,7 @@
 package compaction
 
 import (
+	"fmt"
 	"strings"
 
 	"clawbench/internal/agentcore/llm"
@@ -50,30 +51,118 @@ var (
 
 	// MaxSummaryTokens caps the summary's length.
 	//
-	// A summary that is allowed to grow to the size of the conversation it
-	// replaced has not saved anything, so this is a hard cap rather than a
-	// target.
-	MaxSummaryTokens = 1200
+	// It matches pi's default: 0.8 * reserveTokens (16384) = 13107. A summary
+	// capped at 1200 tokens could not carry the decisions, paths and open work
+	// a long session needs; the point of a summary is to be the ONLY record of
+	// everything it replaced.
+	//
+	// SummaryTokenBudget lowers this for a small window: a 13k-token summary
+	// does not fit a 4k model at all.
+	MaxSummaryTokens = 13107
 
-	// SummaryPrompt is the instruction given to the model when compacting.
-	SummaryPrompt = `You are compacting a conversation so it can continue in a smaller context window.
+	// SummarySystemPrompt is the fixed instruction that keeps the summarizer
+	// from answering the conversation instead of summarizing it. Copied from
+	// pi (pi-mono packages/coding-agent/src/core/compaction/utils.ts).
+	SummarySystemPrompt = `You are a context summarization assistant. Your task is to read a conversation between a user and an AI coding assistant, then produce a structured summary following the exact format specified.
 
-Write a summary of the conversation below that lets the conversation continue without the original messages.
+Do NOT continue the conversation. Do NOT respond to any questions in the conversation. ONLY output the structured summary.`
 
-Include, when present:
-- What the user is trying to accomplish, in their own terms.
-- Decisions already made and the reasoning behind them.
-- Facts established about the codebase/files under discussion (paths, names, values).
-- What was tried and did not work, so it is not retried.
-- Anything still open or pending.
+	// SummaryPrompt is the instruction given on the FIRST compaction. Copied
+	// from pi (pi-mono packages/coding-agent/src/core/compaction/compaction.ts),
+	// including the section list and the "preserve exact paths / names / errors"
+	// rule. The conversation is placed ABOVE this text, which is why it opens
+	// with "The messages above".
+	SummaryPrompt = `The messages above are a conversation to summarize. Create a structured context checkpoint summary that another LLM will use to continue the work.
 
-Omit:
-- Greetings, acknowledgements, and other pleasantries.
-- The full text of files that were read (say which file and what mattered in it).
-- Your own reasoning process.
+Use this EXACT format:
 
-Write in the same language the user has been using. Be specific and factual: a later turn will rely on this summary as its only record of what happened.`
+## Goal
+[What is the user trying to accomplish? Can be multiple items if the session covers different tasks.]
+
+## Constraints & Preferences
+- [Any constraints, preferences, or requirements mentioned by user]
+- [Or "(none)" if none were mentioned]
+
+## Progress
+### Done
+- [x] [Completed tasks/changes]
+
+### In Progress
+- [ ] [Current work]
+
+### Blocked
+- [Issues preventing progress, if any]
+
+## Key Decisions
+- **[Decision]**: [Brief rationale]
+
+## Next Steps
+1. [Ordered list of what should happen next]
+
+## Critical Context
+- [Any data, examples, or references needed to continue]
+- [Or "(none)" if not applicable]
+
+Keep each section concise. Preserve exact file paths, function names, and error messages.`
+
+	// UpdateSummaryPrompt is used when a previous summary exists. Rewriting the
+	// summary from scratch would lose everything folded by earlier compactions;
+	// this tells the model to UPDATE the old one instead. Also copied from pi.
+	UpdateSummaryPrompt = `The messages above are NEW conversation messages to incorporate into the existing summary provided in <previous-summary> tags.
+
+Update the existing structured summary with new information. RULES:
+- PRESERVE all existing information from the previous summary
+- ADD new progress, decisions, and context from the new messages
+- UPDATE the Progress section: move items from "In Progress" to "Done" when completed
+- UPDATE "Next Steps" based on what was accomplished
+- PRESERVE exact file paths, function names, and error messages
+- If something is no longer relevant, you may remove it
+
+Use this EXACT format:
+
+## Goal
+[Preserve existing goals, add new ones if the task expanded]
+
+## Constraints & Preferences
+- [Preserve existing, add new ones discovered]
+
+## Progress
+### Done
+- [x] [Include previously done items AND newly completed items]
+
+### In Progress
+- [ ] [Current work - update based on progress]
+
+### Blocked
+- [Current blockers - remove if resolved]
+
+## Key Decisions
+- **[Decision]**: [Brief rationale] (preserve all previous, add new)
+
+## Next Steps
+1. [Update based on current state]
+
+## Critical Context
+- [Preserve important context, add new if needed]
+
+Keep each section concise. Preserve exact file paths, function names, and error messages.`
 )
+
+// SummaryTokenBudget returns the output-token ceiling for a summary.
+//
+// pi derives it from its reserve (0.8 * 16384). We have no reserve setting, so
+// the same ceiling is used directly, but never more than a quarter of the
+// window: on a 4k model a 13k summary cannot fit alongside the kept turns, and
+// compaction would never get under the limit.
+func SummaryTokenBudget(windowTokens int) int {
+	if windowTokens <= 0 {
+		return MaxSummaryTokens
+	}
+	if quarter := windowTokens / 4; quarter < MaxSummaryTokens {
+		return quarter
+	}
+	return MaxSummaryTokens
+}
 
 // EstimateTokens approximates the token count of a string.
 //
@@ -190,9 +279,23 @@ func ShouldCompact(system string, messages []llm.Message, windowTokens int) bool
 // from the assistant turn that asked for it. Cutting between a tool call and its
 // result produces a conversation the API rejects outright.
 //
-// A return of 0 means "nothing to compact" (everything fits the keep budget, or
-// there is only one exchange).
+// A return of 0 means "nothing to compact" (everything fits the keep budget).
+//
+// A single oversized turn has no exchange boundary, so it is cut inside itself
+// by ToolResultCutToWindow; such a split lands on a TOOL-RESULT message, which
+// callers use to tell the two cases apart (see IsToolResultOnly).
 func SplitPoint(messages []llm.Message, keepBudgetTokens int) int {
+	return SplitPointWithWindow(messages, keepBudgetTokens, keepBudgetTokens)
+}
+
+// SplitPointWithWindow is SplitPoint with the single-turn rule spelled out:
+// when there is no older exchange, the turn is cut by ToolResultCutToWindow,
+// which only cuts when folding gains at least excessTokens.
+//
+// excessTokens is how far over the window the conversation is. Callers pass
+// "conversation - window"; SplitPoint passes keepBudgetTokens, which keeps its
+// historical behavior for callers that only want a split point.
+func SplitPointWithWindow(messages []llm.Message, keepBudgetTokens, excessTokens int) int {
 	if len(messages) == 0 || keepBudgetTokens <= 0 {
 		return 0
 	}
@@ -203,13 +306,33 @@ func SplitPoint(messages []llm.Message, keepBudgetTokens int) int {
 	// tool round as several exchanges).
 	var starts []int
 	for i := len(messages) - 1; i >= 0; i-- {
-		if messages[i].Role == llm.RoleUser && !isToolResultOnly(messages[i]) {
-			starts = append(starts, i)
+		if messages[i].Role != llm.RoleUser || isToolResultOnly(messages[i]) {
+			continue
 		}
+		// A compaction summary is synthetic context, not a user turn. Counting
+		// it as one made SplitPoint cut at the summary itself once the current
+		// turn was large: the "older part" became just that summary, which has
+		// nothing new to summarize, so the turn's own tool results were never
+		// folded and compaction could not make progress.
+		//
+		// Only the FIRST message can be the summary (it is always prepended).
+		// Skipping a later marker-looking message would drop a real user turn.
+		if i == 0 {
+			if _, isSummary := SummaryText(messages[i]); isSummary {
+				continue
+			}
+		}
+		starts = append(starts, i)
 	}
 	if len(starts) < 2 {
-		// One exchange (or none): there is no "older part" to summarize.
-		return 0
+		// No older exchange to fold. This turn grew over the window on its own,
+		// so the earlier tool rounds inside it are what has to go — but only
+		// when they can BRING it under: a cut that removes less than the excess
+		// is a summary call per round that lands in the same place next time.
+		//
+		// A forked session made this concrete: its history was ONE turn of 2400
+		// tool rounds, so this returned 0 and every compaction folded nothing.
+		return ToolResultCutToWindow(messages, keepBudgetTokens, excessTokens)
 	}
 
 	// starts[0] is the newest exchange's start, starts[1] the one before it, and
@@ -239,6 +362,50 @@ func SplitPoint(messages []llm.Message, keepBudgetTokens int) int {
 	// whole conversation exceeds the window). Split at the oldest boundary so
 	// progress is made instead of looping.
 	return starts[len(starts)-1]
+}
+
+// ToolResultCutToWindow is the cut inside a single oversized turn that keeps as
+// many recent tool results as needed to bring the turn to `keepBudgetTokens`.
+//
+// It is not "fold everything older than the last N rounds": on a long tool loop
+// every round adds a large result, and folding all of them on the first pass
+// would throw away the drill-down the model is in the middle of. The walk keeps
+// the newest results while they still fit the budget, and stops at the first
+// one that does not.
+//
+// Returns 0 when the newer results ALONE still exceed the budget, or when
+// folding what remains would not remove at least excessTokens. Both mean this
+// cut would not help: the conversation would come back to the same size after
+// (the summary and the new round roughly replace what was folded), and a pass
+// that removes nothing is exactly the loop this guard exists for.
+func ToolResultCutToWindow(messages []llm.Message, keepBudgetTokens, excessTokens int) int {
+	if excessTokens <= 0 {
+		return 0
+	}
+	kept := 0
+	for i := len(messages) - 1; i >= 0; i-- {
+		m := messages[i]
+		if !isToolResultOnly(m) {
+			continue
+		}
+		cost := MessageTokens(m)
+		if kept+cost > keepBudgetTokens {
+			// Every message before i is folded; the results kept are
+			// messages[i+1:]. Folding them must actually gain room.
+			var folded int
+			for _, older := range messages[:i] {
+				if isToolResultOnly(older) {
+					folded += MessageTokens(older)
+				}
+			}
+			if folded < excessTokens {
+				return 0
+			}
+			return i
+		}
+		kept += cost
+	}
+	return 0
 }
 
 // messagesTokens sums the token estimate of a message range.
@@ -312,6 +479,13 @@ func FoldToolResults(messages []llm.Message, upTo int) []llm.Message {
 	return out
 }
 
+// IsToolResultOnly reports whether a message carries only tool results.
+//
+// Exported for the engine: a split that lands on such a message came from the
+// single-turn path, which folds tool bodies rather than whole exchanges, and
+// that distinction decides how much history the summary claims to cover.
+func IsToolResultOnly(m llm.Message) bool { return isToolResultOnly(m) }
+
 // isToolResultOnly reports whether a message carries only tool results.
 //
 // Both wire protocols deliver tool results inside a user-role message
@@ -332,12 +506,20 @@ func isToolResultOnly(m llm.Message) bool {
 	return sawResult
 }
 
+// summaryToolResultMaxRunes matches pi's serialization cap: tool results are
+// the biggest contributors to a summary request (a read or a test run), so
+// they are cut at 2000 characters — but ONLY here, while building the summary
+// input. The live conversation keeps them in full.
+const summaryToolResultMaxRunes = 2000
+
 // RenderForSummary renders the messages being dropped into a single text block
 // for the summarizer.
 //
-// Tool calls are rendered by name and arguments (never by their full output):
-// the point of the summary is to record what was DONE, and a file's whole
-// contents would make the summary as large as the conversation it replaces.
+// Tool calls keep their FULL arguments (pi does the same): a path or a command
+// is exactly the kind of fact the summary must preserve, and truncating it to
+// 300 runes used to cut commands in half. Tool RESULTS are capped at 2000
+// characters with an explicit "how much was cut" marker, so the summarizer can
+// see that a file was large without paying for the whole body.
 func RenderForSummary(messages []llm.Message) string {
 	var b strings.Builder
 	for _, m := range messages {
@@ -348,7 +530,7 @@ func RenderForSummary(messages []llm.Message) string {
 				b.WriteString(p.ToolCall.Name)
 				if args := strings.TrimSpace(p.ToolCall.Arguments); args != "" {
 					b.WriteString(" ")
-					b.WriteString(truncate(args, 300))
+					b.WriteString(args)
 				}
 				b.WriteString("\n")
 			case p.ToolResult != nil:
@@ -357,7 +539,7 @@ func RenderForSummary(messages []llm.Message) string {
 				if text == "" {
 					b.WriteString("(empty)")
 				} else {
-					b.WriteString(truncate(text, 300))
+					b.WriteString(truncateForSummary(text, summaryToolResultMaxRunes))
 				}
 				b.WriteString("\n")
 			case p.Image != nil:
@@ -403,6 +585,17 @@ func truncate(s string, n int) string {
 	return string(runes[:n]) + "…"
 }
 
+// truncateForSummary mirrors pi's summarization cap: keep the beginning and
+// say exactly how much was removed. The marker matters — without it the
+// summarizer cannot tell a short tool result from a cut one.
+func truncateForSummary(s string, n int) string {
+	runes := []rune(s)
+	if len(runes) <= n {
+		return s
+	}
+	return string(runes[:n]) + fmt.Sprintf("\n\n[... %d more characters truncated]", len(runes)-n)
+}
+
 // SummaryMessage renders a compaction summary as the message that replaces the
 // dropped turns.
 //
@@ -413,7 +606,64 @@ func truncate(s string, n int) string {
 // makes its role unmistakable to the model.
 func SummaryMessage(summary string) llm.Message {
 	return llm.TextMessage(llm.RoleUser,
-		"[Summary of the earlier conversation, which was compacted to fit the context window. "+
-			"Treat this as established context.]\n\n"+strings.TrimSpace(summary)+
-			"\n\n[End of summary. The conversation continues below.]")
+		summaryOpenMarker+"\n\n"+strings.TrimSpace(summary)+"\n\n"+summaryCloseMarker)
+}
+
+const (
+	summaryOpenMarker  = "[Summary of the earlier conversation, which was compacted to fit the context window. Treat this as established context.]"
+	summaryCloseMarker = "[End of summary. The conversation continues below.]"
+)
+
+// SummaryText returns the body carried by a synthetic summary message.
+//
+// The match requires the marker line AND the blank line after it, which is the
+// exact shape SummaryMessage writes. A user message that merely quotes the
+// marker is not a summary; treating it as one would drop real content.
+func SummaryText(m llm.Message) (string, bool) {
+	if m.Role != llm.RoleUser || len(m.Parts) != 1 {
+		return "", false
+	}
+	text := m.Parts[0].Text
+	prefix := summaryOpenMarker + "\n\n"
+	if !strings.HasPrefix(text, prefix) {
+		return "", false
+	}
+	body := strings.TrimPrefix(text, prefix)
+	if i := strings.LastIndex(body, summaryCloseMarker); i >= 0 {
+		body = body[:i]
+	}
+	return strings.TrimSpace(body), true
+}
+
+// SplitSummary removes the synthetic summary message from the front of messages
+// and returns its body.
+//
+// Only the first message is considered: a compaction summary is always
+// prepended, and scanning the whole slice would misfire on a user message that
+// happens to quote the marker.
+func SplitSummary(messages []llm.Message) (string, []llm.Message) {
+	if len(messages) == 0 {
+		return "", messages
+	}
+	if text, ok := SummaryText(messages[0]); ok {
+		return text, messages[1:]
+	}
+	return "", messages
+}
+
+// RemoveSummary drops the synthetic summary at the FRONT of messages.
+//
+// It is used after a compaction prepends the NEW summary: the old one it just
+// folded must not stay behind, or the model would see two summaries and treat
+// the stale one as context. Only the front is considered — a summary is always
+// prepended, and scanning the whole slice would delete a user message that
+// happens to quote the marker.
+func RemoveSummary(messages []llm.Message) []llm.Message {
+	if len(messages) == 0 {
+		return messages
+	}
+	if _, ok := SummaryText(messages[0]); ok {
+		return messages[1:]
+	}
+	return messages
 }

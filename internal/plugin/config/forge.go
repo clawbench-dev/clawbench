@@ -23,7 +23,7 @@ var Forge = &Feature{
 }
 
 func applyForge(cfg *model.Config, patch map[string]any) {
-	forgeMap, ok := patch["forge"].(map[string]any)
+	forgeMap, ok := section(patch, "forge")
 	if !ok {
 		return
 	}

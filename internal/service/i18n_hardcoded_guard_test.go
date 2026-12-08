@@ -43,6 +43,27 @@ var cjkRe = regexp.MustCompile(`[\x{4e00}-\x{9fff}\x{3000}-\x{303f}\x{ff00}-\x{f
 // (an AI prompt, a parser regex, a font probe — never a string shown to a human
 // user). Keep this list small and justified.
 var allowedCJKFiles = map[string]string{
+	// Capability summaries are developer documentation rendered in the app-dev
+	// docs and the capability table's own tests, not user-facing UI copy; the
+	// developer audience of this project writes them in Chinese.
+	"internal/apphost/capabilities.go": "capability summaries for app developers (docs), not UI copy",
+	// The bundled todo sample is a STANDALONE program (its own binary, run by
+	// the app supervisor). It ships as a directory in {data-dir}/apps, so it
+	// cannot call the platform's T(...) and has no locale table of its own.
+	// Its Chinese is that sample's own copy — a notification body, an empty
+	// state, and an AI prompt. Translating it here would mean translating a
+	// demo's source code, which is not what these tables are for.
+	"internal/apphost/builtin/todo-app/main.go": "bundled sample app's own copy (standalone program, no access to platform locales)",
+
+	// DingTalk QR-onboarding failures are classified by matching the Chinese
+	// substrings the external DingTalk API returns (未加入组织, 权限, 创建应用 …).
+	// These are parser patterns against external data, never UI copy — every
+	// message shown to the user in this file comes from common.T(...).
+	"internal/push/dingtalk/registration.go": "DingTalk API error-text match patterns (external data, not UI copy)",
+	// The "@N" picker normalizes full-width characters produced by a Chinese
+	// IME (＠, ０-９) before routing. They are matched and rewritten, never shown.
+	"internal/push/common/pick.go": "full-width ＠ and digits normalized from IME input (matched, not displayed)",
+
 	// AI-facing system/role prompts. The models are told to reply in the
 	// user's language; the instruction text itself is authored in Chinese and
 	// is not rendered to any user.
@@ -78,9 +99,19 @@ var allowedCJKFiles = map[string]string{
 	"web/src/composables/useSettingsConfig.ts": "the same defaults mirrored for the client-side fallback",
 	"internal/service/live_notes_revise.go":    "AI proofreading prompt (replacement-pair format) and its NO_CHANGES sentinel",
 	"internal/service/live_notes_context.go":   "AI prompt blocks (glossary, meeting info, chat, key frames, previous todos); not user-visible",
-	"internal/summarize/task.go":               "AI summarization prompt",
-	"internal/summarize/recommend.go":          "AI recommendation prompt + its quick-command header",
-	"internal/summarize/title.go":              "AI title-output prefix stripping (标题：)",
+	// Speech recognition enhancement: the context prompt is an instruction to
+	// the summary model, and the heading filter list is matched against a
+	// project document — neither is rendered. The user-facing labels live in
+	// the locale tables.
+	"internal/service/stt_enhance.go": "AI recognition-context prompt + generic-heading filter (never rendered)",
+	// CJK separators in the hotword list (，；、) are matched, not displayed;
+	// Whisper's prompt joins words with 、 and sends them to the model.
+	"internal/stt/enhance.go":  "hotword list separators (CJK comma/semicolon) are matched, never displayed",
+	"internal/stt/vllm_stt.go": "Whisper prompt word separator (、), sent to the model",
+
+	"internal/summarize/task.go":      "AI summarization prompt",
+	"internal/summarize/recommend.go": "AI recommendation prompt + its quick-command header",
+	"internal/summarize/title.go":     "AI title-output prefix stripping (标题：)",
 	// The built-in backend's BackendSpec.Specialty. It is shipped data that the
 	// client renders as-is for the agent card, exactly like every other
 	// backend's specialty (claude, codex, …) — those are Chinese literals in
@@ -376,8 +407,14 @@ func TestNoNewHardcodedUserVisibleCJKFrontend(t *testing.T) {
 	// Frontend files whose CJK is legitimate. Each entry states why.
 	allow := map[string]string{
 		// Frontend mirrors of backend parser regexes / probes.
-		"utils/askQuestion.ts":      "ordered-list marker regex (mirrors internal/askquestion)",
-		"utils/groupRouting.ts":     "mention-tag parser (mirrors internal/grouprouting)",
+		"utils/askQuestion.ts":  "ordered-list marker regex (mirrors internal/askquestion)",
+		"utils/groupRouting.ts": "mention-tag parser (mirrors internal/grouprouting)",
+		// Not copy: these are PATTERNS matched against an agent CLI's own error
+		// prose to decide whether the failure means "sign in". The Chinese
+		// alternatives exist because a backend or proxy may answer in Chinese; no
+		// branch of this file renders a string to the user (the toast itself is
+		// chat.session.createSessionNeedsLogin).
+		"utils/agentAuthError.ts":   "auth-error recognition regexes (zh + en), nothing rendered",
 		"utils/fontConfig.ts":       "CJK font-availability probe text",
 		"utils/doubleClickUtils.ts": "leading-marker stripper regex (CJK numerals/punctuation)",
 		// Not copy: the punctuation a dictation fragment may start with, used to

@@ -50,6 +50,10 @@ func setupLiveNotesDB(t *testing.T) *sql.DB {
 	require.NoError(t, err)
 	_, err = db.Exec(service.LiveNotesDDL)
 	require.NoError(t, err)
+	// Deleting a meeting also removes its diarization rows; production creates
+	// this table in InitDB, so the fixture must mirror that schema.
+	_, err = db.Exec(service.LiveNoteDiarizationDDL)
+	require.NoError(t, err)
 	// Meeting events are recorded in the notification log (the durable half of
 	// a meeting notification), so the schema has to be there for any test that
 	// drives a meeting socket.
@@ -3097,4 +3101,24 @@ func TestSameProjectPath(t *testing.T) {
 	assert.False(t, sameProjectPath(dir, t.TempDir()), "different dirs do not match")
 	assert.False(t, sameProjectPath("", dir), "empty never matches")
 	assert.False(t, sameProjectPath("", ""), "two empties are not a project")
+}
+
+// The create form's "区分说话人" choice must be on the row by the time the
+// publisher attaches; otherwise the post-meeting job never starts.
+func TestStartLiveMeetingRecord_PersistsCreateTimeDiarize(t *testing.T) {
+	setupLiveNotesDB(t)
+	resetLiveRegistry(t)
+	project := t.TempDir()
+	pid := cacheProjectID(t, project)
+
+	room, err := createLiveShareRoom(project, "周会")
+	require.NoError(t, err)
+	t.Cleanup(func() { LiveRegistry.Delete(room.Token()) })
+	pendingDiarize.Store(room.Token(), true)
+
+	got := startLiveMeetingRecord(room.Token(), project, room)
+	require.Equal(t, pid, got)
+	on, err := service.MeetingDiarizeEnabled(room.Token())
+	require.NoError(t, err)
+	assert.True(t, on, "the switch must be on before any audio arrives")
 }

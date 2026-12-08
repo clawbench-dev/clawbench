@@ -108,6 +108,7 @@ const chatSessionsDDL = `
 			project_id INTEGER NOT NULL,
 			role TEXT NOT NULL CHECK(role IN ('user', 'assistant', 'system')),
 			content TEXT NOT NULL,
+			preview TEXT NOT NULL DEFAULT '',
 			files TEXT,
 			session_id TEXT,
 			backend TEXT NOT NULL DEFAULT 'claude',
@@ -130,6 +131,7 @@ const chatSessionsDDL = `
 			files TEXT,
 			source       TEXT NOT NULL DEFAULT '',
 			execution_id INTEGER NOT NULL DEFAULT 0,
+			sort_order INTEGER NOT NULL DEFAULT 0,
 			created_at DATETIME DEFAULT CURRENT_TIMESTAMP
 		);
 		CREATE INDEX IF NOT EXISTS idx_queued_session ON queued_messages(session_id, id);
@@ -233,15 +235,6 @@ const chatSessionsDDL = `
 			message_id INTEGER NOT NULL DEFAULT 0,
 			recommendation TEXT NOT NULL,
 			created_at DATETIME DEFAULT CURRENT_TIMESTAMP
-		);
-		CREATE TABLE IF NOT EXISTS summaries (
-			id INTEGER PRIMARY KEY AUTOINCREMENT,
-			target_type TEXT NOT NULL,
-			target_id   INTEGER NOT NULL,
-			summary     TEXT NOT NULL,
-			summary_cards TEXT NOT NULL DEFAULT '',
-			created_at  DATETIME DEFAULT CURRENT_TIMESTAMP,
-			UNIQUE(target_type, target_id)
 		);
 		CREATE TABLE IF NOT EXISTS tts_summaries (
 			id INTEGER PRIMARY KEY AUTOINCREMENT,

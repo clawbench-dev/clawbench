@@ -234,10 +234,11 @@ describe('wide dock tooltip wiring', () => {
   const button = readWebFile('src/components/dock/DockTabButton.vue')
 
   it('labels the wide-dock button with the shared lookup', () => {
-    // The wide dock is ONE ordered list now (the fixed head is gone), and every
-    // entry renders through DockTabButton — which owns the chip.
+    // The wide dock is ONE ordered list (the fixed head is gone), split by the
+    // measured height; every entry renders through DockTabButton (or
+    // HostAppTabButton) — which owns the chip.
     const wideDock = app.slice(app.indexOf('class="wide-dock"'), app.indexOf('class="content-area"'))
-    expect(wideDock).toContain('v-for="tab in visibleDockTabs"')
+    expect(wideDock).toContain('v-for="entry in wideInlineEntries"')
     expect(wideDock).toContain('<DockTabButton')
     expect(button).toContain('v-dock-tip="variant === \'wide\' ? title : \'\'"')
     // Accessible name has to survive dropping the native title attribute.

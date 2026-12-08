@@ -8,6 +8,7 @@ import (
 
 	"clawbench/internal/agentcore/compaction"
 	"clawbench/internal/ai"
+	"clawbench/internal/askquestion"
 	"clawbench/internal/model"
 	"clawbench/internal/store"
 
@@ -60,6 +61,7 @@ func setupTestDBForBuiltinHistory(t *testing.T) {
 			project_id INTEGER NOT NULL,
 			role TEXT NOT NULL,
 			content TEXT NOT NULL,
+			preview TEXT NOT NULL DEFAULT '',
 			files TEXT,
 			session_id TEXT,
 			backend TEXT NOT NULL DEFAULT 'claude',
@@ -512,6 +514,10 @@ func TestTruncateTurnText_UserTurnKeepsItsHead(t *testing.T) {
 // repeated "提问 ✕" card: the card is stored as a done tool call named
 // AskUserQuestion, but this backend has no such tool. Replaying it taught the
 // model to call it, so the card must come back as text and never as a call.
+//
+// The text must be the block the system prompt tells the model to write, not a
+// prose paraphrase: a paraphrase is a second example of "what a card looks
+// like", and the model copied that one instead.
 func TestBuildBuiltinHistory_ReplaysQuestionCardsAsText(t *testing.T) {
 	setupTestDBForBuiltinHistory(t)
 
@@ -526,7 +532,7 @@ func TestBuildBuiltinHistory_ReplaysQuestionCardsAsText(t *testing.T) {
 		t.Fatal(err)
 	}
 	cardInput := `{"questions":[{"header":"这份 PPT 给谁看","multiSelect":false,` +
-		`"options":[{"label":"你自己讲课用"},{"label":"发给学员"}]}]}`
+		`"options":[{"label":"你自己讲课用","description":"当提词板"},{"label":"发给学员"}]}]}`
 	if err := UpsertToolCall(msgID, "s-card", "ask-1", "AskUserQuestion",
 		json.RawMessage(cardInput), "", "", "", true, 0); err != nil {
 		t.Fatal(err)
@@ -543,10 +549,54 @@ func TestBuildBuiltinHistory_ReplaysQuestionCardsAsText(t *testing.T) {
 	if strings.Contains(text, "AskUserQuestion") {
 		t.Fatalf("the tool name must not reach the model, got %q", text)
 	}
-	for _, want := range []string{"这条得你先定", "这份 PPT 给谁看", "你自己讲课用", "发给学员"} {
+	if strings.Contains(text, "I asked the user") {
+		t.Fatalf("a card must replay as a tag block, not as prose, got %q", text)
+	}
+	for _, want := range []string{
+		"<clawbench-ask-question>",
+		"**这份 PPT 给谁看**",
+		"- 你自己讲课用 — 当提词板",
+		"- 发给学员",
+		"</clawbench-ask-question>",
+	} {
 		if !strings.Contains(text, want) {
-			t.Fatalf("the card's context must survive as text, missing %q in %q", want, text)
+			t.Fatalf("the card must replay in the tag format, missing %q in %q", want, text)
 		}
+	}
+}
+
+// The block must be something the model could legally have written: parsing the
+// replayed text back yields the same question. Otherwise the "example" teaches a
+// shape the parser rejects.
+func TestBuildBuiltinHistory_ReplayedCardParsesBack(t *testing.T) {
+	setupTestDBForBuiltinHistory(t)
+
+	content, _ := json.Marshal(map[string]any{
+		"blocks": []map[string]any{{"type": "tool_use", "name": "AskUserQuestion", "id": "ask-3"}},
+	})
+	msgID, err := AddChatMessage("/tmp/p", "builtin", "s-card2", roleAssistant, string(content), nil, false, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cardInput := `{"questions":[{"header":"选哪个","multiSelect":true,"question":"两种都可以，你定。",` +
+		`"options":[{"label":"甲","description":"快"},{"label":"乙"}]}]}`
+	if err := UpsertToolCall(msgID, "s-card2", "ask-3", "AskUserQuestion",
+		json.RawMessage(cardInput), "", "", "", true, 0); err != nil {
+		t.Fatal(err)
+	}
+
+	text := segmentText(buildBuiltinHistory("s-card2", 0, builtinSummary{})[0])
+	matches := askquestion.Extract(text)
+	items := askquestion.AllItems(matches)
+	if len(items) != 1 {
+		t.Fatalf("the replayed card must parse back as one question, got %d (%q)", len(items), text)
+	}
+	it := items[0]
+	if it.Header != "选哪个" || it.Question != "两种都可以，你定。" || !it.MultiSelect {
+		t.Fatalf("header/question/multiSelect lost in the round trip: %+v", it)
+	}
+	if len(it.Options) != 2 || it.Options[0].Label != "甲" || it.Options[0].Description != "快" {
+		t.Fatalf("options lost in the round trip: %+v", it.Options)
 	}
 }
 

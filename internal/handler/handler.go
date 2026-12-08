@@ -404,6 +404,19 @@ func RegisterRoutes(mux *http.ServeMux) {
 	// version is already inferable from the publicly downloadable APK.
 	registerPublic("/api/health", ServeHealth)
 	registerPublic("/api/me", ServeAuthCheck)
+	// Enterprise login. These four must be public because the browser reaches
+	// them BEFORE it has a session: the login page asks which methods exist,
+	// then either posts credentials to the directory or is bounced through the
+	// identity provider and back. Everything that reveals or changes settings
+	// (`/api/auth/enterprise/config`, `/test`) and the identity snapshot
+	// (`/api/auth/identity`) stays authenticated below.
+	registerPublic("/api/auth/methods", ServeAuthMethods)
+	registerPublic("/api/auth/enterprise/login", ServeEnterpriseLogin)
+	registerPublic("/api/auth/enterprise/start", ServeEnterpriseOIDCStart)
+	registerPublic("/api/auth/enterprise/callback", ServeEnterpriseOIDCCallback)
+	register("/api/auth/identity", ServeAuthIdentity)
+	register("/api/auth/enterprise/config", ServeEnterpriseConfig)
+	register("/api/auth/enterprise/test", ServeEnterpriseTest)
 	// Feature registry: which features exist, whether each is switched on, and
 	// whether this server can run it at all. Authenticated like /api/config —
 	// the answers are server configuration, not public capabilities.
@@ -424,6 +437,7 @@ func RegisterRoutes(mux *http.ServeMux) {
 	register("/api/config/tls/self-signed", ServeTLSGenerateSelfSigned)
 	register("/api/config/tls/delete", ServeTLSDelete)
 	register("/api/push/wechat/login", ServeWeChatLogin)
+	register("/api/push/dingtalk/login", ServeDingTalkLogin)
 	register("/api/push/wechat/status", ServeWeChatStatus)
 	register("/api/push/wechat/logout", ServeWeChatLogout)
 	register("/api/fonts/list", ServeFontsList)
@@ -439,6 +453,8 @@ func RegisterRoutes(mux *http.ServeMux) {
 	register("/api/projects/detail", ServeProjectRegistryDetail)
 	register("/api/project", ServeProjectSet)
 	register("/api/ai/chat", AIChat)
+	register("/api/cards/act", ServeCardAct)
+	register("/api/cards/decisions", ServeCardDecisions)
 	register("/api/ai/chat/cancel", CancelChat)
 	register("/api/ai/chat/quote", UpdateChatQuoteNote)
 	register("/api/ai/chat/read", MarkChatRead)
@@ -446,6 +462,7 @@ func RegisterRoutes(mux *http.ServeMux) {
 	register("/api/ai/queue/inject", QueueInjectHandler)
 	register("/api/ai/queue/interrupt", QueueInterruptHandler)
 	register("/api/ai/queue/merge", QueueMergeHandler)
+	register("/api/ai/queue/reorder", QueueReorderHandler)
 	register("/api/ai/scheduled", ScheduledMessageHandler)
 	register("/api/ai/session/update", ServeAISessionUpdate)
 	register("/api/ai/session/settings", ServeSessionSettingsRoute)
@@ -512,6 +529,7 @@ func RegisterRoutes(mux *http.ServeMux) {
 	register("/api/git/project-history", ServeGitProjectHistory)
 	register("/api/git/file-diff", ServeGitFileDiff)
 	register("/api/git/commit-files", ServeGitCommitFiles)
+	register("/api/git/commit-detail", ServeGitCommitDetail)
 	register("/api/git/history", ServeGitHistory)
 	register("/api/git/diff", ServeGitDiff)
 	register("/api/git/working-tree", ServeGitWorkingTreeFiles)
@@ -560,9 +578,12 @@ func RegisterRoutes(mux *http.ServeMux) {
 	register("/api/voice/turn/ws", VoiceTurnWS)
 	register("/api/stt/transcribe", STTTranscribe)
 	register("/api/stt/transcribe/ws", STTTranscribeWS)
+	register("/api/stt/enhancement", STTEnhancementPreview)
+	register("/api/stt/enhancement/refresh", STTEnhancementPreview)
+	register("/api/voiceprint", ServeVoiceprint)
+	register("/api/voiceprint/", ServeVoiceprintSub)
 	register("/api/rag/search", ServeRAGSearch)
 	register("/api/rag/message", ServeRAGMessage)
-	register("/api/rag/message/summarize", ServeMessageSummarize)
 	register("/api/rag/message-index-status", ServeRAGMessageIndexStatus)
 	register("/api/rag/session", ServeRAGSession)
 	register("/api/rag/status", ServeRAGStatus)
@@ -725,18 +746,19 @@ func RegisterRoutes(mux *http.ServeMux) {
 	// 平台能力接口：两条调用方都能来——浏览器（登录态）和**应用后端**（只有平台
 	// 发的令牌，没有 cookie，见 apps_platform.go 的 appRequestAllowed）。
 	//
-	// 单独注册成精确路径而不是从 /api/apps/ 前缀里再分：路由表是"哪些路径需要
-	// 登录"的唯一清单，让一条路径同时有两种进门方式，最清楚的写法是把它自己列
-	// 出来，而不是在前缀 handler 里开分支。
-	registerRaw("/api/apps/_ask", appTokenAllowed(ServeAppAsk))
-	registerRaw("/api/apps/_notify", appTokenAllowed(ServeAppNotify))
-	registerRaw("/api/apps/_share", appTokenAllowed(ServeAppShare))
-	registerRaw("/api/apps/_script", appTokenAllowed(ServeAppScript))
-	registerRaw("/api/apps/_chat/inject", appTokenAllowed(ServeAppChatInject))
-	registerRaw("/api/apps/_upload", appTokenAllowed(ServeAppUpload))
-	registerRaw("/api/apps/_task", appTokenAllowed(ServeAppTaskCreate))
-	registerRaw("/api/apps/_task/list", appTokenAllowed(ServeAppTaskList))
-	registerRaw("/api/apps/_task/delete", appTokenAllowed(ServeAppTaskDelete))
+	// 平台能力接口的精确路径从 appPlatformRoutes 一张表生成：路由表是"哪些
+	// 路径需要登录"的唯一清单，能力表是"哪些能力允许应用令牌"的唯一清单，
+	// 两者在 appPlatformRoutes 里对上，新增能力不再需要在这里补一行。
+	for _, route := range appPlatformRoutes {
+		if !route.Exact {
+			continue
+		}
+		if route.TokenAuth {
+			registerRaw(route.Path, appTokenAllowed(route.Handler))
+		} else {
+			register(route.Path, route.Handler)
+		}
+	}
 	register("/api/apps/", ServeAppPrefix)
 
 	// 应用页面用的客户端脚本。**公开**：页面是 opaque origin（沙箱），加载脚本时

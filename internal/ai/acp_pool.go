@@ -1215,6 +1215,10 @@ type ACPConn struct {
 	// completed before it.
 	adoptedTurnRequestID string
 
+	// thinkingClose remembers which parents have already had their reasoning
+	// announced as done this turn (see completeThinking in stream_seq.go).
+	thinkingClose thinkingCloseState
+
 	// compactReported is set once this connection has emitted its
 	// compact_detected signal for the current compaction. CodeBuddy stamps the
 	// compaction flag onto EVERY session update emitted while it compacts, so
@@ -2278,6 +2282,26 @@ func (c *ACPConn) getLastCompletedRequestID() string {
 //
 // An empty rid is never a match (a chunk without trace identity cannot be
 // attributed to a turn).
+// isCurrentTurnRequestID reports whether rid was already seen during the turn
+// that is running now.
+//
+// It is what keeps the replay filter from eating real output: a chunk whose id
+// the CURRENT turn has already used belongs to this turn by definition, so it
+// must never be classified as a replay of the previous one. CodeBuddy reuses
+// request ids across turns (the agent-initiated drain turn does it by design),
+// and a mid-reply chunk carrying a reused id used to be dropped as "stale" —
+// the reply then lost that stretch on screen AND in the database, because the
+// accumulator reads the same filtered stream.
+func (c *ACPConn) isCurrentTurnRequestID(rid string) bool {
+	if rid == "" {
+		return false
+	}
+	c.metaMu.Lock()
+	defer c.metaMu.Unlock()
+	_, ok := c.turnRequestIDs[rid]
+	return ok
+}
+
 func (c *ACPConn) isCompletedTurnRequestID(rid string) bool {
 	if rid == "" {
 		return false
@@ -3178,6 +3202,35 @@ func (m *ACPConnManager) InjectAliveConnForTest(clawbenchSID string, agent *mode
 // Production code must not use this.
 func NewACPConnForTest(agent *model.Agent, clawbenchSID string) *ACPConn {
 	return newACPConn(agent, clawbenchSID)
+}
+
+// NoteTurnRequestIDForTest records a requestId as observed during the current
+// turn, exactly as the meta accumulator does in production. Production code
+// must not use this.
+func (c *ACPConn) NoteTurnRequestIDForTest(rid string) {
+	c.metaMu.Lock()
+	defer c.metaMu.Unlock()
+	if c.turnRequestIDs == nil {
+		c.turnRequestIDs = make(map[string]struct{})
+	}
+	c.turnRequestIDs[rid] = struct{}{}
+}
+
+// ResetTurnRequestIDsForTest starts a fresh turn's observed-id set, as the
+// prompt path does. Production code must not use this.
+func (c *ACPConn) ResetTurnRequestIDsForTest() {
+	c.resetTurnRequestIDs()
+}
+
+// SetLastCompletedRequestIDsForTest seeds the completed-turn baseline that the
+// replay filter compares against. Production code must not use this.
+func (c *ACPConn) SetLastCompletedRequestIDsForTest(ids []string) {
+	c.metaMu.Lock()
+	defer c.metaMu.Unlock()
+	c.lastCompletedRequestIDs = make(map[string]struct{}, len(ids))
+	for _, id := range ids {
+		c.lastCompletedRequestIDs[id] = struct{}{}
+	}
 }
 
 // LastUsedForTest reports the connection's lastUsed stamp.

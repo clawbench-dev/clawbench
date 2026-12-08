@@ -36,7 +36,7 @@ const liveNoteShotRefMaxRunes = 1024
 // detail view localize it. A closed set keeps a typo from becoming an
 // unlabelled row nobody can explain later.
 const (
-	LiveNoteShotReasonManual = "manual"
+	LiveNoteShotReasonManual = sourceManual
 	LiveNoteShotReasonFile   = "file"
 	LiveNoteShotReasonSharer = "sharer"
 	LiveNoteShotReasonSwitch = "switch"

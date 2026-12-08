@@ -115,7 +115,48 @@ func managedNodeBinDir() string {
 // resolved against this Node, and a system Node too old for them would fail at
 // spawn time with a syntax error rather than something actionable.
 func PrependManagedNodePath() bool {
-	dir := managedNodeBinDir()
+	return prependPathDir(managedNodeBinDir())
+}
+
+// ManagedNpmPrefix is ClawBench's own npm global prefix — where one-click agent
+// installs put their packages.
+//
+// An explicit prefix instead of npm's default, because the default belongs to
+// whichever npm is first on PATH. When Node.js came from the system package
+// manager that directory is root-owned, so `npm install -g` fails with EACCES
+// unless the server itself runs as root. A prefix under ManagedNodeHome is
+// writable by whoever runs ClawBench, so the install never needs elevation.
+// It is also the prefix the one-line installer uses for the clawbench package
+// itself, so both live in the same place.
+func ManagedNpmPrefix() string {
+	return filepath.Join(ManagedNodeHome(), "npm")
+}
+
+// managedNpmBinDir is where the shims of packages installed into
+// ManagedNpmPrefix land. Windows puts them at the prefix root.
+func managedNpmBinDir() string {
+	if IsWindows() {
+		return ManagedNpmPrefix()
+	}
+	return filepath.Join(ManagedNpmPrefix(), "bin")
+}
+
+// PrependManagedNpmPath puts the managed npm prefix's bin directory on this
+// process's PATH. Reports whether PATH changed.
+//
+// This is what makes a freshly installed agent CLI visible to the rescan that
+// follows the install, and to the processes that later spawn it. Call it AFTER
+// PrependManagedNodePath at startup: each prepends, so the npm prefix ends up in
+// front of the private Node.js's own bin directory, where agents installed by
+// older versions sit. A fresh install must win over that stale copy.
+func PrependManagedNpmPath() bool {
+	return prependPathDir(managedNpmBinDir())
+}
+
+// prependPathDir puts dir first on PATH unless it is already there. Returns
+// whether PATH changed. A missing directory is a no-op rather than an empty PATH
+// entry, which would mean "the current directory".
+func prependPathDir(dir string) bool {
 	info, err := os.Stat(dir)
 	if err != nil || !info.IsDir() {
 		return false
@@ -135,11 +176,53 @@ func PrependManagedNodePath() bool {
 		next = dir + string(os.PathListSeparator) + current
 	}
 	if err := os.Setenv("PATH", next); err != nil {
-		slog.Warn("could not add the private Node.js to PATH", "dir", dir, "error", err)
+		slog.Warn("could not prepend a directory to PATH", "dir", dir, "error", err)
 		return false
 	}
-	slog.Info("added the private Node.js to PATH", "dir", dir)
+	slog.Info("prepended a directory to PATH", "dir", dir)
 	return true
+}
+
+// WithManagedNpmPrefix points a global `npm install` at ManagedNpmPrefix.
+//
+// Everything else is returned unchanged: only a global npm install has a prefix
+// to choose, and adding a flag to an `npx` or `curl | bash` installer would
+// change what it does.
+func WithManagedNpmPrefix(command string) string {
+	if !isGlobalNpmInstall(command) || strings.Contains(command, "--prefix") {
+		return command
+	}
+	return command + " --prefix " + quoteShellArg(ManagedNpmPrefix())
+}
+
+// isGlobalNpmInstall reports whether command is `npm install|i|add … -g`.
+func isGlobalNpmInstall(command string) bool {
+	fields := strings.Fields(command)
+	if len(fields) < 3 || fields[0] != "npm" {
+		return false
+	}
+	switch fields[1] {
+	case "install", "i", "add":
+	default:
+		return false
+	}
+	for _, field := range fields[2:] {
+		if field == "-g" || field == "--global" {
+			return true
+		}
+	}
+	return false
+}
+
+// quoteShellArg quotes a path for the interpreter that runs install commands
+// (the user's login shell, or cmd.exe on Windows without $SHELL). Home
+// directories routinely contain spaces, and an unquoted --prefix would split
+// into two arguments.
+func quoteShellArg(arg string) string {
+	if IsWindows() {
+		return `"` + arg + `"`
+	}
+	return "'" + strings.ReplaceAll(arg, "'", `'\''`) + "'"
 }
 
 // EnsureNodeRuntime makes `node` and `npm` usable, downloading a private Node.js

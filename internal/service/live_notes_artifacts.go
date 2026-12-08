@@ -124,6 +124,27 @@ func ArtifactStatesForToken(token string) (map[ArtifactKind]ArtifactState, error
 	return byToken[token], nil
 }
 
+// MeetingArtifactJobRunning reports whether an artifact job still owns the
+// meeting.
+//
+// A detached job renders transcript.vtt from the rows it read when it started.
+// Anything else that wants to rewrite that file (the speaker split) has to wait
+// for it, otherwise the job's older snapshot lands on top a moment later. An
+// abandoned heartbeat counts as settled — the process that owned it is gone.
+func MeetingArtifactJobRunning(token string) (bool, error) {
+	states, err := ArtifactStatesForToken(token)
+	if err != nil {
+		return false, err
+	}
+	nowMS := time.Now().UnixMilli()
+	for _, state := range states {
+		if NormalizeArtifactState(state, nowMS).Active() {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 // ArtifactStatesForTokens returns every artifact state for the given meetings
 // in one query. The meeting list uses this instead of one query per record.
 func ArtifactStatesForTokens(tokens []string) (map[string]map[ArtifactKind]ArtifactState, error) {

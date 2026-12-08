@@ -10,6 +10,7 @@ import (
 
 	"github.com/nicksnyder/go-i18n/v2/i18n"
 	"github.com/stretchr/testify/assert"
+	"gopkg.in/yaml.v3"
 )
 
 func TestBundleLoaded(t *testing.T) {
@@ -263,6 +264,7 @@ func TestT_AllKeysPresentInBothLanguages(t *testing.T) {
 		"BuiltinMaxRoundsNotice",
 		"BuiltinMaxToolCallsNotice",
 		"BuiltinTruncatedNotice",
+		"BuiltinOutputLimitNotice",
 		"GroupCruiseSatisfied",
 		"GroupMemberJoined",
 		"GroupMemberDisabled",
@@ -350,7 +352,6 @@ func TestT_AllKeysPresentInBothLanguages(t *testing.T) {
 		"PushCommandWithAttachment",
 		"PushHelpTitle",
 		"PushHelpBody",
-		"PushInvalidSessionID",
 		"PushShowRunning",
 	}
 
@@ -459,7 +460,7 @@ func TestLocalizerForLocale_PushNotificationKeys(t *testing.T) {
 		"PushUnsupportedMsgType", "PushSendMessageFailed", "PushMessageSent",
 		"PushNoSessionSelected", "PushErrorTitle", "PushUnsupportedTitle",
 		"PushSelectSessionTitle", "PushSubscribedTitle", "PushSessionListTitle",
-		"PushSessionListIntro", "PushSessionListIntroFeishu", "PushNoProject", "PushNoTitle", "PushSessionLabelPrefix",
+		"PushSessionListIntro", "PushSessionListIntroFeishu", "PushNoProject", "PushNoTitle",
 		"PushSubscribedNoAvailableDingtalk", "PushSubscribedNoAvailableFeishu",
 		"PushSubscribedListFailedDingtalk", "PushSubscribedListFailedFeishu",
 		"PushSubscribedNoSessionsDingtalk", "PushSubscribedNoSessionsFeishu",
@@ -508,11 +509,10 @@ func TestPushTemplatesKeepPlaceholders(t *testing.T) {
 		"PushShowSessionLabel":      {"Label": "L"},
 		"PushStoppedRunning":        {"Label": "L", "Count": 2},
 		"PushStoppedIdle":           {"Label": "L", "Count": 0},
-		"PushNewCreated":            {"Project": "/p", "ID": "abc"},
+		"PushNewCreated":            {"Project": "/p"},
 		"PushNewProjectOutOfRange":  {"Count": 3},
 		"PushNewListTruncated":      {"Count": 2, "Total": 9},
 		"PushCommandWithAttachment": {"Command": "/new"},
-		"PushInvalidSessionID":      {"ID": "abc"},
 	}
 	for key, data := range withData {
 		for _, loc := range []string{"en", "zh"} {
@@ -560,6 +560,37 @@ func TestMeetingAttendeeNameKeyPresent(t *testing.T) {
 		}
 		if !strings.Contains(msg, "32") {
 			t.Errorf("%s: Max must be interpolated, got %q", loc, msg)
+		}
+	}
+}
+
+// The hand-written key lists above are samples, not a guard: a key added to one
+// locale only ships as its raw ID in the other, and a key deleted from both
+// while still being called ships as the ID too. This reads both files and
+// checks the full sets, so "成对" is enforced rather than spot-checked.
+func TestLocaleFilesHaveMatchingKeys(t *testing.T) {
+	load := func(path string) map[string]string {
+		raw, err := localeFS.ReadFile(path)
+		if err != nil {
+			t.Fatalf("read %s: %v", path, err)
+		}
+		out := map[string]string{}
+		if err := yaml.Unmarshal(raw, &out); err != nil {
+			t.Fatalf("parse %s: %v", path, err)
+		}
+		return out
+	}
+	en := load("locales/active.en.yaml")
+	zh := load("locales/active.zh.yaml")
+
+	for key := range zh {
+		if _, ok := en[key]; !ok {
+			t.Errorf("%s is missing from active.en.yaml", key)
+		}
+	}
+	for key := range en {
+		if _, ok := zh[key]; !ok {
+			t.Errorf("%s is missing from active.zh.yaml", key)
 		}
 	}
 }

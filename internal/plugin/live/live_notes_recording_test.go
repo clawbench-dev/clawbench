@@ -2,6 +2,7 @@ package live
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -49,6 +50,16 @@ func recordingUpload(t *testing.T, project, token, id string, seq int, body []by
 	return req
 }
 
+// stubSealRecording replaces the container rewrite for one test. The upload
+// tests send placeholder bytes, not a real WebM, so the real sealer would (by
+// design) refuse them.
+func stubSealRecording(t *testing.T, fn func(string) error) {
+	t.Helper()
+	previous := sealRecording
+	sealRecording = fn
+	t.Cleanup(func() { sealRecording = previous })
+}
+
 func recordingFinish(t *testing.T, project, token, id string) *http.Request {
 	t.Helper()
 	payload, err := json.Marshal(map[string]string{"token": token, "recordingId": id})
@@ -71,6 +82,12 @@ func TestServeLiveShareNoteRecording_AppendsOrderedChunks(t *testing.T) {
 	resetLiveRecordings(t)
 	project := recordingProject(t)
 	token := createShotMeeting(t, project)
+
+	var sealedPaths []string
+	stubSealRecording(t, func(path string) error {
+		sealedPaths = append(sealedPaths, path)
+		return nil
+	})
 
 	var last struct {
 		FileName string `json:"fileName"`
@@ -121,6 +138,41 @@ func TestServeLiveShareNoteRecording_AppendsOrderedChunks(t *testing.T) {
 	require.Equal(t, http.StatusOK, w.Code)
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &done))
 	assert.Empty(t, done.FileName)
+
+	// The file the client is told about is the one that was closed, and the
+	// second finish (session already gone) must not try again.
+	require.Len(t, sealedPaths, 1)
+	assert.Equal(t,
+		filepath.Join(service.MeetingDirPath(project, mustMeetingDir(t, token)), last.FileName),
+		sealedPaths[0])
+}
+
+// A failed rewrite must not cost the client the path of a file that is still
+// playable: the response stays a success.
+func TestServeLiveShareNoteRecordingFinish_SealFailureStillReportsTheFile(t *testing.T) {
+	db := setupLiveNotesDB(t)
+	defer func() { _ = db.Close() }()
+	resetLiveRegistry(t)
+	resetLiveRecordings(t)
+	project := recordingProject(t)
+	token := createShotMeeting(t, project)
+
+	stubSealRecording(t, func(string) error { return errors.New("seal failed") })
+
+	w := httptest.NewRecorder()
+	ServeLiveShareNoteRecording(w, recordingUpload(t, project, token, "rec-seal", 0, []byte("x")))
+	require.Equal(t, http.StatusOK, w.Code)
+
+	w = httptest.NewRecorder()
+	ServeLiveShareNoteRecordingFinish(w, recordingFinish(t, project, token, "rec-seal"))
+	require.Equal(t, http.StatusOK, w.Code)
+	var done struct {
+		FileName string `json:"fileName"`
+		Bytes    int64  `json:"bytes"`
+	}
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &done))
+	assert.Contains(t, done.FileName, "recording/")
+	assert.Equal(t, int64(1), done.Bytes)
 }
 
 // A gap means the server lost the session (restart) or the client skipped a
@@ -351,13 +403,26 @@ func TestServeLiveShareNoteRecordingFinish_ValidatesInput(t *testing.T) {
 	assert.Equal(t, http.StatusNotFound, w.Code)
 }
 
-// Ending a meeting forgets its recordings: a leftover session would make a
-// later recording with the same id append into the old file.
+// Ending a meeting closes and forgets its recordings: a leftover session would
+// make a later recording with the same id append into the old file, and a
+// client that died without calling /recording/finish would leave the container
+// open forever.
 func TestDropLiveNoteRecordingSessions_ForgetsOnlyThatMeeting(t *testing.T) {
 	resetLiveRecordings(t)
+	var sealed []string
+	stubSealRecording(t, func(path string) error {
+		sealed = append(sealed, path)
+		return nil
+	})
 	liveRecordingMu.Lock()
-	liveRecordingSessions[liveRecordingKey("tok-a", "1")] = &liveRecordingSession{fileName: "recording/a.webm"}
-	liveRecordingSessions[liveRecordingKey("tok-b", "1")] = &liveRecordingSession{fileName: "recording/b.webm"}
+	liveRecordingSessions[liveRecordingKey("tok-a", "1")] = &liveRecordingSession{
+		fileName: "recording/a.webm",
+		path:     "/meetings/a/recording/a.webm",
+	}
+	liveRecordingSessions[liveRecordingKey("tok-b", "1")] = &liveRecordingSession{
+		fileName: "recording/b.webm",
+		path:     "/meetings/b/recording/b.webm",
+	}
 	liveRecordingMu.Unlock()
 
 	dropLiveNoteRecordingSessions("tok-a")
@@ -368,6 +433,7 @@ func TestDropLiveNoteRecordingSessions_ForgetsOnlyThatMeeting(t *testing.T) {
 	liveRecordingMu.Unlock()
 	assert.False(t, keptA)
 	assert.True(t, keptB)
+	assert.Equal(t, []string{"/meetings/a/recording/a.webm"}, sealed)
 }
 
 func TestPruneLiveRecordingSessions_DropsOnlyExpired(t *testing.T) {

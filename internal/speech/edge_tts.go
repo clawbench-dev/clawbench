@@ -16,6 +16,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"time"
+	"unicode"
 
 	"github.com/gorilla/websocket"
 )
@@ -117,7 +118,31 @@ const (
 	// Deliberately a lower bound, so a fast or unusually short reading still
 	// passes; only a fragment is caught.
 	edgeMinBytesPerRune = 6
+
+	// edgeMinSpokenRatio is how much of a segment's speakable characters the
+	// service may leave out of its word boundaries and still count as complete.
+	// Word boundaries only cover words — letters and digits — while punctuation
+	// and whitespace are spoken but never counted; tokenisation can also differ
+	// on numbers or spaces. A real half-sentence is missing the words at its
+	// end, which falls well below this. The floor is deliberately loose: a
+	// reading missing only its last word (≈85%) is let through on purpose, since
+	// the tolerance has to absorb tokenisation differences. Percent, to keep the
+	// check integer.
+	edgeMinSpokenRatio = 80
 )
+
+// edgeSpeakableRunes counts the characters a word boundary can cover: letters
+// and digits. This is the denominator for the spoken-count check — comparing
+// against every rune made any text with punctuation look truncated (issue #784).
+func edgeSpeakableRunes(text string) int {
+	n := 0
+	for _, r := range text {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) {
+			n++
+		}
+	}
+	return n
+}
 
 // synthesizeText splits text into speech-sized segments and sends one Edge TTS
 // request per segment, writing all of them into the same writer.
@@ -155,13 +180,13 @@ func (p *EdgeTTSProvider) synthesizeText(ctx context.Context, text string, w io.
 // by this package, so this cannot match anything but the segment's own text.
 var edgeSSMLTextPattern = regexp.MustCompile(`(?s)<prosody[^>]*>(.*)</prosody>`)
 
-// edgeSSMLText returns the number of characters of text carried by ssml.
-func edgeSSMLText(ssml string) int {
+// edgeSSMLText returns the text carried by ssml.
+func edgeSSMLText(ssml string) string {
 	m := edgeSSMLTextPattern.FindStringSubmatch(ssml)
 	if m == nil {
-		return 0
+		return ""
 	}
-	return len([]rune(m[1]))
+	return m[1]
 }
 
 // checkSegmentAudio rejects a segment whose audio is only a fraction of what its
@@ -169,17 +194,21 @@ func edgeSSMLText(ssml string) int {
 // half spoken. Such a fragment is not a short answer — the text it was asked to
 // say is right there — so it must fail the job rather than be played back.
 //
-// runes is what the segment asked the service to say, bytes what came back, and
-// heard how much of it the service reported as spoken. A service that reports
-// word boundaries is the authority: a segment it admitted to covering only part
-// of is rejected at any size. When it reports nothing, only the byte floor
-// applies.
-func checkSegmentAudio(runes, bytes, heard int) error {
+// text is what the segment asked the service to say, bytes what came back, and
+// heard how much of it the service reported as spoken. The service reports word
+// boundaries, which cover only letters and digits — punctuation and whitespace
+// are spoken but never counted — so the comparison is against the segment's
+// speakable characters, with a small tolerance, not against every rune
+// (issue #784: any text with punctuation looked truncated and read-aloud failed
+// for almost every message). The byte floor keeps its rune count: it is a bound
+// on audio length, and punctuation is time in the audio too.
+func checkSegmentAudio(text string, bytes, heard int) error {
+	runes := len([]rune(text))
 	if runes <= 0 || bytes <= 0 {
 		return fmt.Errorf("no audio received from service")
 	}
-	if heard > 0 && heard < runes {
-		return fmt.Errorf("truncated: service spoke %d of %d runes", heard, runes)
+	if speakable := edgeSpeakableRunes(text); heard > 0 && heard*100 < speakable*edgeMinSpokenRatio {
+		return fmt.Errorf("truncated: service spoke %d of %d speakable runes", heard, speakable)
 	}
 	if minBytes := runes * edgeMinBytesPerRune; bytes < minBytes {
 		return fmt.Errorf("truncated: %d bytes of audio for %d runes (below %d)", bytes, runes, minBytes)

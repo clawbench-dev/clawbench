@@ -309,7 +309,9 @@ func (t *translator) doneEvents(ev agentcore.Event) []ai.StreamEvent {
 // one message. A normal completion returns none.
 func (t *translator) doneNotices(ev agentcore.Event) []string {
 	var out []string
-	if ev.Truncated {
+	// StopOutputLimit already says the cap was hit and that nothing ran; the
+	// generic "may be incomplete" line would only repeat it.
+	if ev.Truncated && ev.StopReason != agentcore.StopOutputLimit {
 		out = append(out, t.localize("BuiltinTruncatedNotice"))
 	}
 	switch ev.StopReason {
@@ -317,6 +319,8 @@ func (t *translator) doneNotices(ev agentcore.Event) []string {
 		out = append(out, t.localize("BuiltinMaxRoundsNotice", map[string]any{"Rounds": ev.Limit}))
 	case agentcore.StopMaxToolCalls:
 		out = append(out, t.localize("BuiltinMaxToolCallsNotice", map[string]any{"ToolCalls": ev.Limit}))
+	case agentcore.StopOutputLimit:
+		out = append(out, t.localize("BuiltinOutputLimitNotice"))
 	}
 	return out
 }

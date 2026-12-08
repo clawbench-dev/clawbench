@@ -931,50 +931,6 @@ func TestGroupOrchestrator_AbortsAfterTwoParseFailures(t *testing.T) {
 	}
 }
 
-// A group turn must summarize the discussion — member turns deliberately skip
-// it (decision #55), so this is the only place it happens. It must run on the
-// LIVE path (RunGroupTurnDrain → runLoop); the standalone entry that used to
-// carry it was dead code (review C1), which is exactly the regression this pins.
-func TestGroupTurn_SummarizesOnce(t *testing.T) {
-	setupGroupDB(t)
-	project := "/tmp/gorch-summarize"
-	if _, err := store.ProjectIDForPath(project); err != nil {
-		t.Fatalf("ProjectIDForPath: %v", err)
-	}
-	groupID, hostID, err := CreateGroup(project, "G", "codebuddy", "agent-host", "Host")
-	if err != nil {
-		t.Fatalf("CreateGroup: %v", err)
-	}
-
-	// A turn that leaves a finalized assistant row on the timeline (the row is
-	// what gets summarized).
-	runner := func(ctx context.Context, gid string, turn groupMemberTurn) groupMemberResult {
-		if turn.MemberRowID == hostID {
-			_, _ = AddChatMessageWithAgent(project, "codebuddy", groupID, "assistant",
-				`{"blocks":[{"type":"text","text":"结论：可以发布。<clawbench-group-end/>"}]}`, nil, false, "", hostID)
-		}
-		return groupMemberResult{}
-	}
-	o := NewGroupOrchestrator(groupID)
-	o.runTurn = runner
-	_ = runGroupTurnForTest(t, o, project, "开始", nil)
-
-	// A summary must now exist for the host's reply (triggerChatSummarization ran).
-	msgs, _ := GetMessagesBySessionIDRaw(groupID)
-	found := false
-	for _, m := range msgs {
-		if m.Role != "assistant" {
-			continue
-		}
-		if s, ok := GetSummary("chat_message", m.ID); ok && s != "" {
-			found = true
-		}
-	}
-	if !found {
-		t.Fatal("a group turn must summarize the discussion (decision #55) on the live path")
-	}
-}
-
 // A group member turn that fails early must persist its warning block
 // attributed to THAT member (decision #51), exactly like single chat. The
 // member path builds its TurnSpec via buildMemberTurnSpec, so this pins that
@@ -1977,4 +1933,14 @@ func TestGroupOrchestrator_OneCleanSpeechKeepsTheTurnClean(t *testing.T) {
 
 	assert.True(t, res.clean(), "one clean answer makes it a real discussion")
 	assert.Empty(t, res.AbnormalReason)
+}
+
+// containsString reports whether target is present in list.
+func containsString(list []string, target string) bool {
+	for _, v := range list {
+		if v == target {
+			return true
+		}
+	}
+	return false
 }

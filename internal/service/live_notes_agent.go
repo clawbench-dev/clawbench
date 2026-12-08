@@ -6,7 +6,6 @@ import (
 	"strings"
 	"time"
 
-	"clawbench/internal/agentcore/compaction"
 	"clawbench/internal/model"
 )
 
@@ -33,6 +32,14 @@ import (
 // wanders the project for twenty minutes is worse than a mediocre summary now.
 // Generous enough for a few file reads, short enough to fail visibly.
 const liveNotesAgentTimeout = 5 * time.Minute
+
+// liveNotesChunkMaxTokens caps one transcript chunk's extracted output.
+//
+// Deliberately NOT compaction.MaxSummaryTokens: that budget is sized for a
+// conversation summary (pi's 13k), while a chunk is a short extraction whose
+// result is fed into the next stage. Sharing the constant made a 10x larger
+// request every time the compaction budget changed.
+const liveNotesChunkMaxTokens = 1200
 
 // agentMinutesPolicy is the tool grant for minutes generation.
 //
@@ -97,7 +104,7 @@ func generateLiveNotesMinutesWithAgent(
 				SystemPrompt:    agentMinutesSystemPrompt + "\n\n" + self.withPrompt(liveNotesChunkPrompt),
 				WorkDir:         workDir,
 				Policy:          policy,
-				MaxOutputTokens: compaction.MaxSummaryTokens,
+				MaxOutputTokens: liveNotesChunkMaxTokens,
 				Timeout:         liveNotesAgentTimeout,
 			})
 			if err != nil {

@@ -237,6 +237,71 @@ describe('renderKatexInString', () => {
     expect(result).toContain('<code>$$formula$$\n$inline$</code>')
     expect(mockKatexRenderToString).not.toHaveBeenCalled()
   })
+
+  // --- No-formula short circuit ---
+  //
+  // A document with no `$` has no math to render, yet the old implementation
+  // still ran both whole-string regexes and then re-scanned the whole HTML once
+  // per code span to put them back. These two tests pin the short circuit's
+  // correctness: the output is EXACTLY the input, and KaTeX is never asked.
+
+  it('short-circuits without touching math when there is no formula and no delimiter', () => {
+    // Carries code spans on purpose: the short circuit must skip the
+    // code-swap/restore round trip entirely, and the block text must survive.
+    const input = '<p>use <code>renderKatexInString</code> and <code>a &lt; b</code></p>'
+    const result = renderKatexInString(input, [])
+    expect(result).toBe(input)
+    expect(mockKatexRenderToString).not.toHaveBeenCalled()
+  })
+
+  it('does not short-circuit on a backslash, so bracket math still renders', () => {
+    // The guard must not key on `$` alone: `\[…\]` and `\(…\)` have no dollar
+    // sign, and skipping them would silently leave raw delimiters on screen.
+    expect(renderKatexInString('<p>\\[x^2\\]</p>', [])).toContain('display:x^2')
+    expect(renderKatexInString('<p>\\(y^2\\)</p>', [])).toContain('inline:y^2')
+  })
+
+  it('does not short-circuit when a $ is present, so escaped dollars still unescape', () => {
+    // The guard keys on `$`, so this path must still go through the
+    // placeholder encoding and come out with a literal dollar sign.
+    const result = renderKatexInString('<p>cost \\$5</p>', [])
+    expect(result).toBe('<p>cost $5</p>')
+  })
+
+  it('restores code spans with no stray zero-width characters left behind', () => {
+    // The restore scan must consume exactly the placeholder it encoded. A wider
+    // pattern ate the outer halves of the surrounding placeholders and left a
+    // zero-width pair (ZWSP+ZWNJ / ZWNJ+ZWSP) around every restored span —
+    // invisible on screen but not equal to the input, which breaks any
+    // exact-string comparison downstream.
+    const input = '<p>$x^2$</p>' + Array.from({ length: 5 }, (_, i) => `<code>c${i}</code>`).join('-')
+    const result = renderKatexInString(input)
+    expect(result).not.toContain('\u200B')
+    expect(result).not.toContain('\u200C')
+    expect(result).not.toContain('\u200D')
+    expect(result).toContain('<code>c0</code>-<code>c1</code>-<code>c2</code>-<code>c3</code>-<code>c4</code>')
+  })
+
+  // --- Code block restore ---
+
+  it('restores many code spans verbatim, including $& and $$ sequences', () => {
+    // The restore used to run one whole-string replace per code span. It is now
+    // a single scan over unique placeholders; this pins that the substituted
+    // text is inserted literally (no $-pattern expansion) and that spans keep
+    // their own content when several are present.
+    const spans = []
+    for (let i = 0; i < 25; i++) {
+      spans.push(`<code>$& ${i} $$</code>`)
+    }
+    const input = `<p>formula $x^2$ between</p>${spans.join('-')}<p>tail</p>`
+    const result = renderKatexInString(input)
+
+    expect(result).toContain('inline:x^2')
+    for (let i = 0; i < 25; i++) {
+      expect(result).toContain(`<code>$& ${i} $$</code>`)
+    }
+    expect(result).not.toContain('CODE')
+  })
 })
 
 // --- Math block protection (extractMathBlocks before marked.parse) ---

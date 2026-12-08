@@ -25,6 +25,7 @@ import (
 	"clawbench/internal/avatar"
 	"clawbench/internal/middleware"
 	"clawbench/internal/model"
+	"clawbench/internal/platform"
 	"clawbench/internal/platform/source"
 	"clawbench/internal/service"
 )
@@ -234,6 +235,19 @@ func visibleDefaultAgent(defaultAgent string, agents []*model.Agent, projectPath
 // An unconfirmed ACP agent has no trustworthy model list yet, so a pick from
 // it could hand the turn a model the agent will reject.
 func acpModelsUnconfirmed(a *model.Agent) bool {
+	// Deliberately NOT `!a.ACPInitialized`: that answers "have we asked yet",
+	// which is a different question from "is this list one the runtime can run".
+	//
+	// A probe that SUCCEEDS with zero models (kimi, openclaw, qodercn) sets
+	// ACPInitialized but leaves HasConfirmedACPModels false. Treating that as
+	// confirmed served the CLI-discovered guess as if the runtime had vouched
+	// for it, and the next turn then sent a model id the agent may reject —
+	// the exact failure this gate exists to prevent. The wait is over, but the
+	// list is still a guess.
+	//
+	// The chat surface no longer reads this flag for its waiting mask; that is
+	// ModelsSyncing. So keeping the narrow predicate here cannot resurrect the
+	// permanent lock this change set out to remove.
 	return a != nil && a.SupportsACP() && !ai.HasConfirmedACPModels(a.ID)
 }
 
@@ -249,6 +263,18 @@ func gateUnconfirmedACPModels(a *model.Agent) *model.Agent {
 	clone := *a
 	clone.Models = []model.AgentModel{}
 	clone.CatalogModels = catalogModelsForAgent(a)
+	// "Asking right now" is what draws the waiting mask. Opening an existing
+	// session starts no probe, so an agent that was never asked still reports
+	// false here — the user gets the normal surface immediately instead of
+	// watching "syncing…" for something that is not running.
+	clone.ModelsSyncing = autoProbeRunning(a.ID)
+	// The reason the last attempt failed, so the mask can say what went wrong
+	// instead of just disappearing. Empty once an attempt succeeds.
+	clone.ModelsSyncError = autoProbeFailure(a.ID)
+	// Which attempt the reason belongs to. The client keys its "already
+	// dismissed" memory on this, so an identical message from a NEW attempt is
+	// reported again instead of being swallowed.
+	clone.ModelsSyncAttempt = autoProbeAttemptNo(a.ID)
 	return &clone
 }
 
@@ -485,22 +511,28 @@ func applyModelPrices(agents []*model.Agent, states map[string]*acpState) {
 	}
 }
 
-// backendInstallCmd returns the backend's built-in install command as-is, or ""
-// when it has none.
+// backendInstallCmd returns the backend's built-in install command with the
+// managed npm prefix applied, or "" when it has none.
 //
 // Deliberately no source: the registry is chosen by probing at install time
 // (resolveInstallCmd), so a command shown now cannot name it. Appending the
 // first candidate would be wrong whenever that candidate is unreachable.
 //
-// One implementation for both surfaces that show it: GET /api/backends (the
-// welcome panel's per-backend row) and GET /api/agents (an agent's settings
-// page), so the two cannot disagree.
+// The --prefix IS part of the string: it is known up front, and the row is also
+// the manual fallback the user can copy into a terminal. Without it that copy
+// would install into npm's system-wide prefix and need sudo, which is exactly
+// what the one-click path avoids.
+//
+// One transformation for both surfaces that show it — this function for
+// GET /api/agents (an agent's settings page) and platform.WithManagedNpmPrefix
+// directly in GET /api/backends (the welcome panel's per-backend row) — so the
+// two cannot disagree.
 func backendInstallCmd(backend string) string {
 	spec := model.FindSpecByBackend(backend)
 	if spec == nil {
 		return ""
 	}
-	return spec.InstallCmd
+	return platform.WithManagedNpmPrefix(spec.InstallCmd)
 }
 
 func serveAgentsGet(w http.ResponseWriter, r *http.Request) {
@@ -637,6 +669,8 @@ func serveAgentsCreate(w http.ResponseWriter, r *http.Request, name, acpCommand 
 	// CanRefreshModels/ThinkingEffortLevels stay at their zero values and every
 	// capability arrives from the agent itself over ACP.
 	created.SupportsMidTurn = model.BackendSupportsMidTurn(created.Backend)
+	created.SupportsQRLogin = model.BackendSupportsQRLogin(created.Backend)
+	created.LoginHint = model.BackendLoginHint(created.Backend)
 	// A custom agent's backend is deliberately absent from the registry, so
 	// discovery does not own its command and the settings UI may edit it.
 	created.BackendHasSpec = model.FindSpecByBackend(created.Backend) != nil
@@ -682,6 +716,8 @@ func serveAgentsDuplicate(w http.ResponseWriter, r *http.Request, sourceID, name
 	// be the same publish-then-mutate race this file was fixed for elsewhere.
 	if spec := model.FindSpecByBackend(clone.Backend); spec != nil {
 		clone.BackendHasSpec = true
+		clone.SupportsQRLogin = spec.QRLoginCmd != ""
+		clone.LoginHint = spec.LoginHint
 		if model.CanDiscoverModels(*spec) {
 			clone.CanRefreshModels = true
 		}
@@ -1841,8 +1877,9 @@ func refreshViaACPProbe(w http.ResponseWriter, r *http.Request, agent *model.Age
 	// The probe spawns an agent process and waits for its command push, which is
 	// far longer than the 10s default client budget. The request context is the
 	// right cancellation source (closing the drawer aborts the probe and its
-	// process).
-	ctx, cancel := context.WithTimeout(r.Context(), acpProbeTimeout)
+	// process). This is the MANUAL budget — the user asked for it and is watching
+	// a spinner, so it may legitimately outlast the automatic one.
+	ctx, cancel := context.WithTimeout(r.Context(), acpManualProbeTimeout)
 	defer cancel()
 
 	start := time.Now()
@@ -1857,6 +1894,13 @@ func refreshViaACPProbe(w http.ResponseWriter, r *http.Request, agent *model.Age
 	// the capability registry, which persists them on its own. The agent row is
 	// deliberately left alone: `agents.models` is the last list the agent
 	// reported, and resolution happens per read, exactly like GET /api/agents.
+	//
+	// Record "we asked and it answered" here too. This runs the SAME probe as
+	// the automatic one, so leaving it unmarked made a manual refresh advance
+	// nothing: the next new session probed AGAIN and flashed the mask for an
+	// agent the user had just refreshed by hand.
+	markACPInitialized(agent.ID)
+
 	current := model.GetAgent(agent.ID)
 	if current == nil {
 		writeLocalizedErrorf(w, r, http.StatusNotFound, "AgentNotFound")
@@ -1914,11 +1958,38 @@ func refreshViaACPProbe(w http.ResponseWriter, r *http.Request, agent *model.Age
 	})
 }
 
-// acpProbeTimeout bounds one refresh probe. It has to cover process start,
-// session/new (which starts MCP servers) and the command settle window
-// (codebuddyPluginLoadDelay for CodeBuddy), so it is well above the per-RPC
-// deadlines; the per-RPC timeouts still fire first and surface a real reason.
-const acpProbeTimeout = 150 * time.Second
+// acpProbeTimeout bounds ONE automatic probe, i.e. the one the user did not ask
+// for.
+//
+// 180s: an ACP adapter may be an `npx -y …@latest` download on its first run
+// (claude, codex, pi, zcode). A clean-cache install of the claude adapter
+// measured ~113s for 115 packages (~477 MB), so the old 30s budget killed the
+// probe before the adapter existed — and the next session repeated the same
+// cold start and killed it again, so it never got a chance to warm up. 180s
+// leaves room for session/new and the command settle window on top of the
+// download.
+//
+// The mask stays up while this runs, so this is a real user wait. The copy and
+// the spinner make that explicit; a shorter budget is worse than waiting,
+// because it guarantees the cold start never completes.
+//
+// There is deliberately NO per-RPC timeout on session/new, so this is the only
+// deadline on the handshake — a backend that accepts the connection and then
+// goes quiet is cut off here and nowhere else. (The 10s bound on the closing
+// session/delete probe is the one exception, and it fires only afterwards, so a
+// timed-out automatic probe can occupy its in-flight slot slightly longer than
+// this constant.)
+const acpProbeTimeout = 180 * time.Second
+
+// acpManualProbeTimeout bounds the probe behind the manual "refresh models"
+// button.
+//
+// Longer than the automatic one on purpose: the user asked for this and is
+// watching a spinner, so the cost of waiting is theirs to choose — while the cost
+// of giving up early is a refresh that WOULD have succeeded. A cold `npx`
+// install alone measured ~113s here, and session/new still starts MCP servers
+// plus CodeBuddy's plugin load on top of that.
+const acpManualProbeTimeout = 240 * time.Second
 
 // resolveRefreshedModels turns a freshly discovered CLI list into the list the
 // refresh endpoint should report.
@@ -2613,7 +2684,7 @@ func ServeBackends(w http.ResponseWriter, r *http.Request) {
 			Specialty:            spec.Specialty,
 			DefaultCmd:           spec.DefaultCmd,
 			ThinkingEffortLevels: spec.ThinkingEffortLevels,
-			InstallCmd:           spec.InstallCmd,
+			InstallCmd:           platform.WithManagedNpmPrefix(spec.InstallCmd),
 		})
 	}
 

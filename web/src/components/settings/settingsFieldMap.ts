@@ -332,6 +332,9 @@ export const categoryItems: Record<string, CategoryEntry[]> = {
     { type: 'item', spec: { labelKey: 'settings.items.wallpaperPanelOpacity', key: 'panelOpacity', type: 'slider', source: 'local', min: 0, max: 1, step: 0.01, defaultValue: 0.7, displayFormat: 'percent', sectionHeader: 'settings.items.wallpaperSection', cardBody: { load: () => import('./WallpaperSetting.vue'), descriptionKey: 'settings.items.wallpaperDesc' } }},
   ],
   agents: [],
+  // 声纹 page: a custom component (VoiceprintSetting.vue) that owns its own
+  // record/upload flow; the empty entry only keeps the category table complete.
+  voiceprint: [],
   // 聊天 owns what a turn looks like and how it behaves: reading aloud, the
   // transcript, the context window, recommended replies and group discussion.
   // The session LIST and the session lifecycle moved to `sessions` — they are
@@ -340,11 +343,6 @@ export const categoryItems: Record<string, CategoryEntry[]> = {
   chat: [
     { type: 'item', spec: { labelKey: 'settings.items.autoSpeech', descriptionKey: 'settings.items.autoSpeechDesc', key: 'autoSpeech', type: 'switch', source: 'local', sectionHeader: 'settings.items.chatInteractionSection' } },
     { type: 'item', spec: { labelKey: 'settings.items.preventScreenLock', descriptionKey: 'settings.items.preventScreenLockDesc', key: 'preventScreenLock', type: 'switch', source: 'local', sectionHeader: 'settings.items.chatInteractionSection' } },
-    { type: 'item', spec: { labelKey: 'settings.items.messageDisplayMode', descriptionKey: 'settings.items.messageDisplayModeDesc', key: 'messageDisplayMode', type: 'select', source: 'local', sectionHeader: 'settings.items.chatMessageSection', options: [
-      { labelKey: 'settings.items.messageDisplayModeMixed', value: 'mixed' },
-      { labelKey: 'settings.items.messageDisplayModeSummary', value: 'summary' },
-      { labelKey: 'settings.items.messageDisplayModeOriginal', value: 'original' },
-    ]}},
     // Fold a run of tool calls into one "ran N operations" row. On by default:
     // a long turn otherwise becomes a wall of full-width pills. The per-tool
     // detail is one click away (the row unfolds in place).
@@ -471,6 +469,10 @@ export const categoryItems: Record<string, CategoryEntry[]> = {
     // `appOnly` keeps it out of the browser, `hideInAndroidApp` out of Android,
     // which never persists the answer (it re-asks on every connection).
     { type: 'item', spec: { labelKey: 'settings.items.trustedCerts', descriptionKey: 'settings.items.trustedCertsDesc', key: 'trustedCerts', type: 'action', source: 'local', appOnly: true, hideInAndroidApp: true, sectionHeader: 'settings.items.securitySection' } },
+    // Enterprise login (LDAP/AD or company SSO). Its own card body; the row
+    // only opens the section. Saved through its own endpoint, not the generic
+    // config PATCH, because the response is masked (secrets never come back).
+    { type: 'item', spec: { labelKey: 'settings.items.enterpriseLogin', descriptionKey: 'settings.items.enterpriseLoginShortDesc', key: 'enterpriseLogin', type: 'info', source: 'server', sectionHeader: 'settings.items.enterpriseLoginSection', cardBody: { load: () => import('./EnterpriseLoginSetting.vue') } } },
   ],
   skills: [
     // Cross-agent skill discovery, split into one card per concern. Each entry
@@ -859,6 +861,7 @@ export const categoryItems: Record<string, CategoryEntry[]> = {
         { labelKey: 'settings.items.sttEnablePunc', descriptionKey: 'settings.items.sttEnablePuncDesc', key: 'stt.alibaba.enable_punc', type: 'switch', source: 'server', dependsOn: { key: 'stt.provider', value: 'alibaba' } },
         { labelKey: 'settings.items.sttEnableDdc', descriptionKey: 'settings.items.sttEnableDdcDesc', key: 'stt.alibaba.enable_ddc', type: 'switch', source: 'server', dependsOn: { key: 'stt.provider', value: 'alibaba' } },
         { labelKey: 'settings.items.sttEndWindowSize', descriptionKey: 'settings.items.sttEndWindowSizeDesc', key: 'stt.alibaba.end_window_size', type: 'number', source: 'server', min: 300, max: 5000, step: 100, dependsOn: { key: 'stt.provider', value: 'alibaba' } },
+        { labelKey: 'settings.items.sttHotwordTableId', descriptionKey: 'settings.items.sttAlibabaHotwordTableIdDesc', key: 'stt.alibaba.hotword_table_id', type: 'text', source: 'server', dependsOn: { key: 'stt.provider', value: 'alibaba' } },
 
         // Tencent Cloud signs every request with a SecretId/SecretKey pair; the
         // realtime API additionally needs the numeric AppID in its URL path.
@@ -872,6 +875,24 @@ export const categoryItems: Record<string, CategoryEntry[]> = {
         { labelKey: 'settings.items.sttEnableItn', descriptionKey: 'settings.items.sttEnableItnDesc', key: 'stt.tencent.enable_itn', type: 'switch', source: 'server', dependsOn: { key: 'stt.provider', value: 'tencent' } },
         { labelKey: 'settings.items.sttEnableDdc', descriptionKey: 'settings.items.sttEnableDdcDesc', key: 'stt.tencent.enable_ddc', type: 'switch', source: 'server', dependsOn: { key: 'stt.provider', value: 'tencent' } },
         { labelKey: 'settings.items.sttTencentEndWindowSize', descriptionKey: 'settings.items.sttTencentEndWindowSizeDesc', key: 'stt.tencent.end_window_size', type: 'number', source: 'server', min: 500, max: 2000, step: 100, dependsOn: { key: 'stt.provider', value: 'tencent' } },
+        { labelKey: 'settings.items.sttHotwordTableId', descriptionKey: 'settings.items.sttTencentHotwordTableIdDesc', key: 'stt.tencent.hotword_table_id', type: 'text', source: 'server', dependsOn: { key: 'stt.provider', value: 'tencent' } },
+
+        // Recognition enhancement. One setting for every engine: an engine that
+        // supports it receives the list/context, an engine that only takes a
+        // console vocabulary ignores the list (it has its own row above).
+        { labelKey: 'settings.items.sttHotwordMode', descriptionKey: 'settings.items.sttHotwordModeDesc', key: 'stt.hotword_mode', type: 'select', source: 'server', sectionHeader: 'settings.items.sttEnhanceHeader', options: [
+          { labelKey: 'settings.items.sttEnhanceOff', value: 'off' },
+          { labelKey: 'settings.items.sttEnhanceAuto', value: 'auto' },
+          { labelKey: 'settings.items.sttEnhanceManual', value: 'manual' },
+        ] },
+        { labelKey: 'settings.items.sttHotwords', descriptionKey: 'settings.items.sttHotwordsDesc', key: 'stt.hotwords', type: 'textarea', source: 'server', maxLength: 4000, dependsOn: { key: 'stt.hotword_mode', value: 'manual' } },
+        { labelKey: 'settings.items.sttContextMode', descriptionKey: 'settings.items.sttContextModeDesc', key: 'stt.context_mode', type: 'select', source: 'server', options: [
+          { labelKey: 'settings.items.sttEnhanceOff', value: 'off' },
+          { labelKey: 'settings.items.sttEnhanceAuto', value: 'auto' },
+          { labelKey: 'settings.items.sttEnhanceManual', value: 'manual' },
+        ] },
+        { labelKey: 'settings.items.sttContextText', descriptionKey: 'settings.items.sttContextTextDesc', key: 'stt.context_text', type: 'textarea', source: 'server', maxLength: 4000, dependsOn: { key: 'stt.context_mode', value: 'manual' } },
+        { labelKey: 'settings.items.sttEnhancePreview', descriptionKey: 'settings.items.sttEnhancePreviewDesc', key: 'sttEnhancePreview', type: 'action', source: 'local' },
 
         // Recorded, not typed: click the row and press the combination. The
         // stored value is still `Ctrl+M`-style text, so old configs keep working.

@@ -22,6 +22,7 @@ import {
   _resetAskStatesForTesting,
 } from '@/utils/askQuestionState.ts'
 import i18n from '@/i18n'
+import { gt } from '@/composables/useLocale'
 
 // ── Mock for useAppMode (controlled via mutable ref) ──
 // `vi.hoisted` is required: vi.mock calls are hoisted above ordinary const
@@ -1041,13 +1042,30 @@ describe('AskUserQuestion renderer (deep)', () => {
     expect(html).toContain('ask-supplementary-input')
   })
 
+  it('renders one supplementary box per question, inside that question', () => {
+    // A single shared box cannot say which question a note answers. Each box is
+    // nested in its own .ask-question-item and carries the question index.
+    const html = formatToolInput({
+      questions: [
+        { question: 'First', options: ['A'] },
+        { question: 'Second', options: ['B'] },
+      ],
+    }, 'AskUserQuestion')
+    const container = document.createElement('div')
+    container.innerHTML = html
+    const items = [...container.querySelectorAll('.ask-question-item')]
+    expect(items).toHaveLength(2)
+    expect(items[0].querySelector('.ask-supplementary-input')?.getAttribute('data-qi')).toBe('0')
+    expect(items[1].querySelector('.ask-supplementary-input')?.getAttribute('data-qi')).toBe('1')
+  })
+
   // The note field is a textarea, not a single-line input: a long answer is
   // unreadable in one line. It starts at one row and is grown by the handler.
   it('renders the supplementary field as a one-row textarea', () => {
     const html = formatToolInput({
       questions: [{ question: 'Pick one', options: ['A'] }],
     }, 'AskUserQuestion')
-    expect(html).toContain('<textarea class="ask-supplementary-input" rows="1"')
+    expect(html).toContain('<textarea class="ask-supplementary-input" data-qi="0" rows="1"')
     // A leftover type="text" would render a single-line input that silently
     // clips everything past the first line.
     expect(html).not.toContain('<input class="ask-supplementary-input"')
@@ -1133,7 +1151,8 @@ describe('AskUserQuestion action handler', () => {
     const container = document.createElement('div')
     container.className = 'ask-question-view'
     container.innerHTML = `
-      <div class="ask-question-item" data-multi="${multiSelect}">
+      <div class="ask-question-item" data-multi="${multiSelect}" data-qi="0">
+        <div class="ask-question-text">Pick one</div>
         <div class="ask-question-options">
           <div class="ask-question-option" data-qi="0" data-oi="0" data-label="Option A">
             <span class="ask-option-indicator ${multiSelect ? 'ask-option-indicator--checkbox' : 'ask-option-indicator--radio'}"></span>
@@ -1148,10 +1167,10 @@ describe('AskUserQuestion action handler', () => {
             </div>
           </div>
         </div>
-      </div>
-      <div class="ask-question-supplementary">
-        <label class="ask-supplementary-label">Additional info</label>
-        <textarea class="ask-supplementary-input" rows="1" placeholder="Optional"></textarea>
+        <div class="ask-question-supplementary">
+          <label class="ask-supplementary-label">Additional info</label>
+          <textarea class="ask-supplementary-input" data-qi="0" rows="1" placeholder="Optional"></textarea>
+        </div>
       </div>
       <button class="ask-question-submit" disabled>Submit</button>
     `
@@ -1334,7 +1353,7 @@ describe('AskUserQuestion action handler', () => {
       Object.defineProperty(clickSubmit, 'target', { value: submitBtn, writable: false })
       handleToolAction('AskUserQuestion', clickSubmit, emit)
 
-      expect(emit).toHaveBeenCalledWith('send-message', '- Option A')
+      expect(emit).toHaveBeenCalledWith('send-message', `**1. Pick one**\n${gt('tool.askUser.answerPrefix')}Option A`)
       cleanup(container)
     })
 
@@ -1356,7 +1375,10 @@ describe('AskUserQuestion action handler', () => {
       Object.defineProperty(clickSubmit, 'target', { value: submitBtn, writable: false })
       handleToolAction('AskUserQuestion', clickSubmit, emit)
 
-      expect(emit).toHaveBeenCalledWith('send-message', '- Option A\n\nextra context')
+      expect(emit).toHaveBeenCalledWith(
+        'send-message',
+        `**1. Pick one**\n${gt('tool.askUser.answerPrefix')}Option A\n${gt('tool.askUser.supplementaryPrefix')}extra context`,
+      )
       cleanup(container)
     })
 
@@ -1497,8 +1519,11 @@ describe('AskUserQuestion action handler', () => {
       Object.defineProperty(clickSubmit, 'target', { value: submitBtn, writable: false })
       handleToolAction('AskUserQuestion', clickSubmit, emit)
 
-      // Should emit with only the supplementary text
-      expect(emit).toHaveBeenCalledWith('send-message', 'I want something else')
+      // Should emit with only the supplementary text, attributed to its question
+      expect(emit).toHaveBeenCalledWith(
+        'send-message',
+        `**1. Pick one**\n${gt('tool.askUser.answerPrefix')}I want something else`,
+      )
       cleanup(container)
     })
 
@@ -3580,7 +3605,8 @@ describe('AskUserQuestion action handler (uncovered branches)', () => {
     const container = document.createElement('div')
     container.className = 'ask-question-view'
     container.innerHTML = `
-      <div class="ask-question-item" data-multi="${multiSelect}">
+      <div class="ask-question-item" data-multi="${multiSelect}" data-qi="0">
+        <div class="ask-question-text">Pick one</div>
         <div class="ask-question-options">
           <div class="ask-question-option" data-qi="0" data-oi="0" data-label="Option A">
             <span class="ask-option-indicator ${multiSelect ? 'ask-option-indicator--checkbox' : 'ask-option-indicator--radio'}"></span>
@@ -3595,10 +3621,10 @@ describe('AskUserQuestion action handler (uncovered branches)', () => {
             </div>
           </div>
         </div>
-      </div>
-      <div class="ask-question-supplementary">
-        <label class="ask-supplementary-label">Additional info</label>
-        <textarea class="ask-supplementary-input" rows="1" placeholder="Optional"></textarea>
+        <div class="ask-question-supplementary">
+          <label class="ask-supplementary-label">Additional info</label>
+          <textarea class="ask-supplementary-input" data-qi="0" rows="1" placeholder="Optional"></textarea>
+        </div>
       </div>
       <button class="ask-question-submit" disabled>Submit</button>
     `
@@ -3629,7 +3655,10 @@ describe('AskUserQuestion action handler (uncovered branches)', () => {
     Object.defineProperty(clickSubmit, 'target', { value: submitBtn, writable: false })
     handleToolAction('AskUserQuestion', clickSubmit, emit)
 
-    expect(emit).toHaveBeenCalledWith('send-message', '- Option A\n\nsome extra details')
+    expect(emit).toHaveBeenCalledWith(
+      'send-message',
+      `**1. Pick one**\n${gt('tool.askUser.answerPrefix')}Option A\n${gt('tool.askUser.supplementaryPrefix')}some extra details`,
+    )
     cleanup(container)
   })
 
@@ -3693,7 +3722,8 @@ describe('AskUserQuestion answer state persistence', () => {
     const container = document.createElement('div')
     container.innerHTML = `
       <div class="ask-question-view" data-ask-key="${key}">
-        <div class="ask-question-item" data-multi="${multiSelect}">
+        <div class="ask-question-item" data-multi="${multiSelect}" data-qi="0">
+          <div class="ask-question-text">Pick one</div>
           <div class="ask-question-options">
             <div class="ask-question-option" data-qi="0" data-oi="0" data-label="Option A">
               <span class="ask-option-indicator ${multiSelect ? 'ask-option-indicator--checkbox' : 'ask-option-indicator--radio'}"></span>
@@ -3702,9 +3732,9 @@ describe('AskUserQuestion answer state persistence', () => {
               <span class="ask-option-indicator ${multiSelect ? 'ask-option-indicator--checkbox' : 'ask-option-indicator--radio'}"></span>
             </div>
           </div>
-        </div>
-        <div class="ask-question-supplementary">
-          <textarea class="ask-supplementary-input" rows="1"></textarea>
+          <div class="ask-question-supplementary">
+            <textarea class="ask-supplementary-input" data-qi="0" rows="1"></textarea>
+          </div>
         </div>
         <div class="ask-question-actions">
           <button class="ask-question-recommend">Recommend</button>
@@ -3788,7 +3818,7 @@ describe('AskUserQuestion answer state persistence', () => {
       const { container, view } = createCard('tool:tu-1')
       typeInto(view.querySelector('.ask-supplementary-input') as HTMLTextAreaElement, 'my notes')
 
-      expect(getAskState('tool:tu-1')?.supplementary).toBe('my notes')
+      expect(getAskState('tool:tu-1')?.supplementary['0']).toBe('my notes')
       container.remove()
     })
 
@@ -3798,7 +3828,7 @@ describe('AskUserQuestion answer state persistence', () => {
       typeInto(input, 'my notes')
       typeInto(input, '')
 
-      expect(getAskState('tool:tu-1')?.supplementary ?? '').toBe('')
+      expect(getAskState('tool:tu-1')?.supplementary['0'] ?? '').toBe('')
       container.remove()
     })
 
@@ -3847,8 +3877,8 @@ describe('AskUserQuestion answer state persistence', () => {
       typeInto(a.view.querySelector('.ask-supplementary-input') as HTMLTextAreaElement, 'note A')
       typeInto(b.view.querySelector('.ask-supplementary-input') as HTMLTextAreaElement, 'note B')
 
-      expect(getAskState('tool:tu-a')?.supplementary).toBe('note A')
-      expect(getAskState('tool:tu-b')?.supplementary).toBe('note B')
+      expect(getAskState('tool:tu-a')?.supplementary['0']).toBe('note A')
+      expect(getAskState('tool:tu-b')?.supplementary['0']).toBe('note B')
       a.container.remove()
       b.container.remove()
     })
@@ -4162,7 +4192,7 @@ describe('AskUserQuestion answer state persistence', () => {
       const st = getAskState('tool:tu-1')
       expect(st?.submitted).toBe(false)
       expect(st?.selected['0']).toEqual(['Option A'])
-      expect(st?.supplementary).toBe('my notes')
+      expect(st?.supplementary['0']).toBe('my notes')
       container.remove()
     })
 
@@ -4301,7 +4331,7 @@ describe('AskUserQuestion answer state persistence', () => {
       input.dispatchEvent(ev)
 
       expect(handleAskSupplementaryInput(ev)).toBe(true)
-      expect(getAskState('tool:tu-1')?.supplementary).toBe('typed')
+      expect(getAskState('tool:tu-1')?.supplementary['0']).toBe('typed')
       card.container.remove()
     })
   })
@@ -4318,14 +4348,15 @@ describe('AskUserQuestion submit carries the card key', () => {
     const container = document.createElement('div')
     container.innerHTML = `
       <div class="ask-question-view" data-ask-key="${key}">
-        <div class="ask-question-item" data-multi="false">
+        <div class="ask-question-item" data-multi="false" data-qi="0">
+          <div class="ask-question-text">Pick one</div>
           <div class="ask-question-options">
             <div class="ask-question-option" data-qi="0" data-oi="0" data-label="Option A">
               <span class="ask-option-indicator ask-option-indicator--radio"></span>
             </div>
           </div>
+          <div class="ask-question-supplementary"><textarea class="ask-supplementary-input" data-qi="0" rows="1"></textarea></div>
         </div>
-        <div class="ask-question-supplementary"><textarea class="ask-supplementary-input" rows="1"></textarea></div>
         <button class="ask-question-submit" disabled>Submit</button>
       </div>
     `
@@ -4352,7 +4383,7 @@ describe('AskUserQuestion submit carries the card key', () => {
     clickOn(view.querySelectorAll('.ask-question-option')[0], emit)
     clickOn(view.querySelector('.ask-question-submit')!, emit)
 
-    expect(emit).toHaveBeenCalledWith('send-message', '- Option A', 'sess-1|tool:ask-1')
+    expect(emit).toHaveBeenCalledWith('send-message', `**1. Pick one**\n${gt('tool.askUser.answerPrefix')}Option A`, 'sess-1|tool:ask-1')
     container.remove()
   })
 
@@ -4363,7 +4394,8 @@ describe('AskUserQuestion submit carries the card key', () => {
     const container = document.createElement('div')
     container.innerHTML = `
       <div class="ask-question-view">
-        <div class="ask-question-item" data-multi="false">
+        <div class="ask-question-item" data-multi="false" data-qi="0">
+          <div class="ask-question-text">Pick one</div>
           <div class="ask-question-options">
             <div class="ask-question-option" data-qi="0" data-oi="0" data-label="Option A"><span class="ask-option-indicator ask-option-indicator--radio"></span></div>
           </div>
@@ -4376,7 +4408,7 @@ describe('AskUserQuestion submit carries the card key', () => {
     clickOn(view.querySelectorAll('.ask-question-option')[0], emit)
     clickOn(view.querySelector('.ask-question-submit')!, emit)
 
-    expect(emit).toHaveBeenCalledWith('send-message', '- Option A')
+    expect(emit).toHaveBeenCalledWith('send-message', `**1. Pick one**\n${gt('tool.askUser.answerPrefix')}Option A`)
     expect(emit.mock.calls[0]).toHaveLength(2)
     container.remove()
   })
@@ -4395,14 +4427,15 @@ describe('AskUserQuestion revert clears the DOM as well as the store', () => {
     const container = document.createElement('div')
     container.innerHTML = `
       <div class="ask-question-view" data-ask-key="${key}">
-        <div class="ask-question-item" data-multi="false">
+        <div class="ask-question-item" data-multi="false" data-qi="0">
+          <div class="ask-question-text">Pick one</div>
           <div class="ask-question-options">
             <div class="ask-question-option" data-qi="0" data-oi="0" data-label="Option A">
               <span class="ask-option-indicator ask-option-indicator--radio"></span>
             </div>
           </div>
+          <div class="ask-question-supplementary"><textarea class="ask-supplementary-input" data-qi="0" rows="1"></textarea></div>
         </div>
-        <div class="ask-question-supplementary"><textarea class="ask-supplementary-input" rows="1"></textarea></div>
         <button class="ask-question-recommend">Recommend</button>
         <button class="ask-question-submit" disabled>Submit</button>
       </div>
@@ -4530,7 +4563,8 @@ describe('AskUserQuestion Ctrl/Cmd+Enter submit', () => {
     const container = document.createElement('div')
     container.innerHTML = `
       <div class="ask-question-view" data-ask-key="${key}" tabindex="-1">
-        <div class="ask-question-item" data-multi="false">
+        <div class="ask-question-item" data-multi="false" data-qi="0">
+          <div class="ask-question-text">Pick one</div>
           <div class="ask-question-options">
             <div class="ask-question-option" data-qi="0" data-oi="0" data-label="Option A">
               <span class="ask-option-indicator ask-option-indicator--radio"></span>
@@ -4539,8 +4573,8 @@ describe('AskUserQuestion Ctrl/Cmd+Enter submit', () => {
               <span class="ask-option-indicator ask-option-indicator--radio"></span>
             </div>
           </div>
+          <div class="ask-question-supplementary"><textarea class="ask-supplementary-input" data-qi="0" rows="1"></textarea></div>
         </div>
-        <div class="ask-question-supplementary"><textarea class="ask-supplementary-input" rows="1"></textarea></div>
         <div class="ask-question-actions">
           <button class="ask-question-recommend">Recommend</button>
           <button class="ask-question-submit" disabled>Submit</button>
@@ -4617,7 +4651,7 @@ describe('AskUserQuestion Ctrl/Cmd+Enter submit', () => {
     const ev = new KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true, bubbles: true, cancelable: true })
     document.activeElement!.dispatchEvent(ev)
 
-    expect(emit).toHaveBeenCalledWith('send-message', '- Option A', 'sess-1|tool:ask-1')
+    expect(emit).toHaveBeenCalledWith('send-message', `**1. Pick one**\n${gt('tool.askUser.answerPrefix')}Option A`, 'sess-1|tool:ask-1')
     expect(ev.defaultPrevented).toBe(true)
     container.remove()
   })
@@ -4648,7 +4682,7 @@ describe('AskUserQuestion Ctrl/Cmd+Enter submit', () => {
     const ev = new KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true, bubbles: true, cancelable: true })
     document.activeElement!.dispatchEvent(ev)
 
-    expect(emit).toHaveBeenCalledWith('send-message', '- Option A', 'sess-1|tool:real')
+    expect(emit).toHaveBeenCalledWith('send-message', `**1. Pick one**\n${gt('tool.askUser.answerPrefix')}Option A`, 'sess-1|tool:real')
     expect(ev.defaultPrevented).toBe(true)
     container.remove()
   })
@@ -4687,7 +4721,7 @@ describe('AskUserQuestion Ctrl/Cmd+Enter submit', () => {
     const { container, input, emit } = createCard('sess-1|tool:ask-1')
     const ev = pressChord(input, { key: 'Enter', ctrlKey: true })
 
-    expect(emit).toHaveBeenCalledWith('send-message', '- Option A', 'sess-1|tool:ask-1')
+    expect(emit).toHaveBeenCalledWith('send-message', `**1. Pick one**\n${gt('tool.askUser.answerPrefix')}Option A`, 'sess-1|tool:ask-1')
     expect(ev.defaultPrevented).toBe(true)
     container.remove()
   })
@@ -4696,7 +4730,7 @@ describe('AskUserQuestion Ctrl/Cmd+Enter submit', () => {
     const { container, input, emit } = createCard('sess-1|tool:ask-1')
     pressChord(input, { key: 'Enter', metaKey: true })
 
-    expect(emit).toHaveBeenCalledWith('send-message', '- Option A', 'sess-1|tool:ask-1')
+    expect(emit).toHaveBeenCalledWith('send-message', `**1. Pick one**\n${gt('tool.askUser.answerPrefix')}Option A`, 'sess-1|tool:ask-1')
     container.remove()
   })
 
@@ -4773,7 +4807,11 @@ describe('AskUserQuestion Ctrl/Cmd+Enter submit', () => {
     input.value = 'just a note'
     pressChord(input, { key: 'Enter', ctrlKey: true })
 
-    expect(emit).toHaveBeenCalledWith('send-message', 'just a note', 'sess-1|tool:ask-1')
+    expect(emit).toHaveBeenCalledWith(
+      'send-message',
+      `**1. Pick one**\n${gt('tool.askUser.answerPrefix')}just a note`,
+      'sess-1|tool:ask-1',
+    )
     container.remove()
   })
 
@@ -4832,17 +4870,20 @@ describe('AskUserQuestion Ctrl/Cmd+Enter submit', () => {
       const container = document.createElement('div')
       container.innerHTML = `
         <div class="ask-question-view" data-ask-key="${key}" tabindex="-1">
-          <div class="ask-question-item" data-multi="false">
+          <div class="ask-question-item" data-multi="false" data-qi="0">
+            <div class="ask-question-text">First question</div>
             <div class="ask-question-options">
               <div class="ask-question-option selected" data-qi="0" data-oi="0" data-label="Q1-A"></div>
             </div>
+            <div class="ask-question-supplementary"><textarea class="ask-supplementary-input" data-qi="0" rows="1"></textarea></div>
           </div>
-          <div class="ask-question-item" data-multi="false">
+          <div class="ask-question-item" data-multi="false" data-qi="1">
+            <div class="ask-question-text">Second question</div>
             <div class="ask-question-options">
               <div class="ask-question-option" data-qi="1" data-oi="0" data-label="Q2-A"></div>
             </div>
+            <div class="ask-question-supplementary"><textarea class="ask-supplementary-input" data-qi="1" rows="1"></textarea></div>
           </div>
-          <div class="ask-question-supplementary"><textarea class="ask-supplementary-input" rows="1"></textarea></div>
           <div class="ask-question-actions">
             <button class="ask-question-recommend">Recommend</button>
             <button class="ask-question-submit" disabled>Submit</button>
@@ -4892,21 +4933,31 @@ describe('AskUserQuestion Ctrl/Cmd+Enter submit', () => {
       pressChord(input, { key: 'Enter', ctrlKey: true })
 
       expect(emit).toHaveBeenCalledTimes(1)
-      expect(emit).toHaveBeenCalledWith('send-message', '- Q1-A\n\n- Q2-A', 'sess-1|tool:half')
+      expect(emit).toHaveBeenCalledWith(
+        'send-message',
+        `**1. First question**\n${gt('tool.askUser.answerPrefix')}Q1-A\n\n**2. Second question**\n${gt('tool.askUser.answerPrefix')}Q2-A`,
+        'sess-1|tool:half',
+      )
       expect(view.classList.contains('ask-submitted')).toBe(true)
       container.remove()
     })
 
-    it('a note alone still unlocks the card (the note IS the answer)', () => {
-      // The button has always allowed "no option picked, but a note typed"; the
-      // shared predicate must keep that.
-      const { container, input, submit, emit } = createTwoQuestionCard('sess-1|tool:note')
-      input.value = 'none of the above'
-      updateAskSubmitState(container.querySelector('.ask-question-view') as Element)
+    it('a note in a question\'s own box is that question\'s answer', () => {
+      // Every question has its own note box, so a note answers exactly the
+      // question it sits under — it is not a card-wide substitute for the other
+      // questions. Question 1 is picked; question 2 is answered by its note.
+      const { container, view, submit, emit } = createTwoQuestionCard('sess-1|tool:note')
+      const notes = [...view.querySelectorAll('.ask-supplementary-input')] as HTMLTextAreaElement[]
+      notes[1].value = 'none of the above'
+      updateAskSubmitState(view)
       expect(submit.disabled).toBe(false)
 
-      pressChord(input, { key: 'Enter', ctrlKey: true })
-      expect(emit).toHaveBeenCalledTimes(1)
+      pressChord(notes[1], { key: 'Enter', ctrlKey: true })
+      expect(emit).toHaveBeenCalledWith(
+        'send-message',
+        `**1. First question**\n${gt('tool.askUser.answerPrefix')}Q1-A\n\n**2. Second question**\n${gt('tool.askUser.answerPrefix')}none of the above`,
+        'sess-1|tool:note',
+      )
       container.remove()
     })
   })
@@ -4926,12 +4977,13 @@ describe('AskUserQuestion submit chord hint lives outside the button', () => {
     const container = document.createElement('div')
     container.innerHTML = `
       <div class="ask-question-view" data-ask-key="${key}">
-        <div class="ask-question-item" data-multi="false">
+        <div class="ask-question-item" data-multi="false" data-qi="0">
+          <div class="ask-question-text">Pick one</div>
           <div class="ask-question-options">
             <div class="ask-question-option" data-qi="0" data-oi="0" data-label="Option A"><span class="ask-option-indicator ask-option-indicator--radio"></span></div>
           </div>
+          <div class="ask-question-supplementary"><textarea class="ask-supplementary-input" data-qi="0" rows="1"></textarea></div>
         </div>
-        <div class="ask-question-supplementary"><textarea class="ask-supplementary-input" rows="1"></textarea></div>
         <div class="ask-question-actions">
           <kbd class="ask-submit-kbd">Submit (Ctrl+Enter)</kbd>
           <button class="ask-question-recommend">Recommend</button>

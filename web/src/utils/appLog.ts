@@ -74,6 +74,14 @@ export function setLogCaptureEnabled(enabled: boolean): void {
   }
 }
 
+/**
+ * Whether appLog lines currently reach the server. Read by diagnostics that
+ * would otherwise add a second, redundant copy through `diagLog`.
+ */
+export function isLogCaptureEnabled(): boolean {
+  return httpRelayEnabled
+}
+
 function isNativeApp(): boolean {
   try {
     return nativeBridgeIsNativeApp()

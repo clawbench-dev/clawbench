@@ -100,6 +100,11 @@ func TestMaybeAutoProbeAgentState_NeedsAnAgentAndAProject(t *testing.T) {
 // session creations in a row must not spawn three agent processes. The slot is
 // released when the probe finishes, so the NEXT attempt does run.
 func TestMaybeAutoProbeAgentState_DedupesWhileInFlightAndReleasesTheSlot(t *testing.T) {
+	// The probe the test starts ends in markACPInitialized, which WRITES to the
+	// agents table. Without a database of its own this test borrowed whatever
+	// global handle the previous test left behind, so it panicked as soon as the
+	// fixture stopped leaking one.
+	defer setupAgentTestEnv(t)()
 	resetAutoProbeState(t)
 	agent := &model.Agent{ID: "probe-dedupe", Backend: "claude", AcpCommand: "claude --acp", Transport: "acp-stdio"}
 	reg := ai.GetAgentCapabilityRegistry()
@@ -171,6 +176,9 @@ func TestMaybeAutoProbeAgentState_DedupesWhileInFlightAndReleasesTheSlot(t *test
 // without a reload. The manager is process-global, so the test installs one and
 // reads what the probe broadcast.
 func TestMaybeAutoProbeAgentState_BroadcastsAgentsUpdatedOnSuccess(t *testing.T) {
+	// Same reason as the dedupe test above: a finished probe persists
+	// acp_initialized, so this test needs its own database.
+	defer setupAgentTestEnv(t)()
 	resetAutoProbeState(t)
 	agent := &model.Agent{ID: "probe-broadcast", Backend: "claude", AcpCommand: "claude --acp", Transport: "acp-stdio"}
 	reg := ai.GetAgentCapabilityRegistry()
@@ -310,11 +318,20 @@ func resetAutoProbeState(t *testing.T) {
 	t.Helper()
 	autoProbeMu.Lock()
 	prev := autoProbeInFlight
+	prevErrors := autoProbeLastError
+	prevAttempts := autoProbeAttempt
 	autoProbeInFlight = map[string]bool{}
+	// The recorded failure reason must be reset too: without it a test that makes
+	// an agent fail leaves the reason behind for the NEXT test reusing that id,
+	// turning a clean assertion into an order-dependent one.
+	autoProbeLastError = map[string]string{}
+	autoProbeAttempt = map[string]int{}
 	autoProbeMu.Unlock()
 	t.Cleanup(func() {
 		autoProbeMu.Lock()
 		autoProbeInFlight = prev
+		autoProbeLastError = prevErrors
+		autoProbeAttempt = prevAttempts
 		autoProbeMu.Unlock()
 	})
 }

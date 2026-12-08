@@ -950,9 +950,15 @@ export async function initSessionFromAPI(preferredSessionId?: string | null) {
         if (Array.isArray(data.commands) && data.commands.length > 0 && availableCommands.value.length === 0) {
           availableCommands.value = data.commands
         }
-        // Initialize mode: from ACP state or agent preference
-        // Only populate mode state for ACP-capable agents — CLI backends don't support modes
-        if (agentsApi.supportsACP(data.agentId || '')) {
+        // Initialize mode: from server state or the agent's remembered preference.
+        // The gate is "this agent offers selectable modes", not "this agent
+        // speaks ACP": the built-in agent has no ACP handshake but its modes are
+        // fixed by this build, and the server publishes them in the same shape an
+        // ACP snapshot has. Gating on supportsACP alone left its mode list empty
+        // on the first load, so the session-info drawer said "not available" and
+        // the mode could not be changed at all. A plain CLI backend still has no
+        // mode channel, so it keeps skipping this.
+        if (agentsApi.supportsACP(data.agentId || '') || agentsApi.isBuiltinAgent(data.agentId || '')) {
           modeState.clear()
           modeState.syncAndFallback(data.modeState?.currentModeId || '', data.modeState?.availableModes || [], data.agentId || '')
         }

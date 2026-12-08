@@ -61,6 +61,28 @@ func waitPrompt(t *testing.T, got chan ai.ChatRequest) ai.ChatRequest {
 	}
 }
 
+// waitTurnEnd blocks until the turn has persisted its reply and its goroutine
+// has unregistered.
+//
+// waitPrompt is a MID-turn signal: it fires when the backend is asked to run,
+// before the reply is handled, written and finalized. Returning there leaves
+// the turn writing through the fixture DB while teardown restores the global
+// handles — the reason the two attachment tests used to blow up the rest of the
+// package. Every test that waits on waitPrompt must wait here as well.
+func waitTurnEnd(t *testing.T, sessionID string) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) {
+		// Executor finished Finalize (or never started).
+		service.WaitSessionStreamDrained(sessionID, time.Until(deadline))
+		if !sessionStillRunning(sessionID) {
+			return
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	t.Fatalf("turn for session %s never finished", sessionID)
+}
+
 func TestAIChat_AbsoluteDirAttachment_Accepted(t *testing.T) {
 	env, sessionID, got := setupAbsAttach(t)
 	dir := filepath.Join(env.ProjectDir, "sub")
@@ -84,6 +106,7 @@ func TestAIChat_AbsoluteDirAttachment_Accepted(t *testing.T) {
 	assert.Contains(t, prompt, "[Current directory: "+dir+"]",
 		"an absolute directory attachment must reach the AI as a directory, not 404 the send")
 	assert.Contains(t, prompt, "看看这个目录", "the user's own text must survive")
+	waitTurnEnd(t, sessionID)
 }
 
 func TestAIChat_AbsoluteFileAttachment_Accepted(t *testing.T) {
@@ -103,6 +126,7 @@ func TestAIChat_AbsoluteFileAttachment_Accepted(t *testing.T) {
 
 	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 	assert.Contains(t, waitPrompt(t, got).Prompt, "[Current file: "+file+"]")
+	waitTurnEnd(t, sessionID)
 }
 
 // An absolute attachment path is accepted when it sits under a configured root.
@@ -150,6 +174,7 @@ func TestAIChat_AbsoluteAttachmentOutsideProject_AcceptedUnderAnyRoot(t *testing
 
 			require.Equal(t, http.StatusOK, w.Code, w.Body.String())
 			assert.Contains(t, waitPrompt(t, got).Prompt, "[Current file: "+outside+"]")
+			waitTurnEnd(t, sessionID)
 		})
 	}
 }
@@ -198,6 +223,7 @@ func TestAIChat_RelativeDirAttachment_StillResolvedAgainstProject(t *testing.T) 
 
 	assert.Contains(t, waitPrompt(t, got).Prompt,
 		"[Current directory: "+filepath.Join(env.ProjectDir, "sub")+"]")
+	waitTurnEnd(t, sessionID)
 }
 
 // The queue endpoint shares the same validation, so a queued message that

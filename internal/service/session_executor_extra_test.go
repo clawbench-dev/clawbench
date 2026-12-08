@@ -699,6 +699,24 @@ func TestSessionExecutor_InjectSessionMetadata_WithSessionModel(t *testing.T) {
 	assert.Equal(t, "custom-model", meta.Model)
 }
 
+// A backend that reports no metadata leaves responseMetadata nil; Finalize calls
+// this unconditionally. Dereferencing it took the whole turn down, so a nil
+// metadata must be an explicit no-op rather than "impossible".
+func TestSessionExecutor_InjectSessionMetadata_NilMetadataIsNoOp(t *testing.T) {
+	setupExecutorDB(t)
+	defer func() { model.Agents = nil }()
+
+	executor := NewSessionExecutor(context.Background(), RunConfig{
+		Mode:        ModeInteractive,
+		ProjectPath: "/test",
+		BackendName: "test",
+		SessionID:   "nil-metadata-session",
+		AgentID:     "test-agent",
+	})
+
+	assert.NotPanics(t, func() { executor.injectSessionMetadata(nil) })
+}
+
 // --- captureExternalSessionID additional coverage ---
 
 func TestSessionExecutor_CaptureExternalSessionID_AlreadySet(t *testing.T) {

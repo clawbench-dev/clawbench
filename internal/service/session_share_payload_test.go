@@ -19,7 +19,7 @@ import (
 
 // setupTestDBForSessionSharePayload creates an in-memory DB with every table the
 // snapshot builder reads: chat_sessions, chat_history, chat_tool_calls,
-// chat_thinking and summaries.
+// chat_thinking.
 func setupTestDBForSessionSharePayload(t *testing.T) *sql.DB {
 	t.Helper()
 
@@ -97,15 +97,6 @@ CREATE TABLE IF NOT EXISTS chat_sessions (
 			created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
 			UNIQUE(think_id, message_id, seq)
 		)`,
-		`CREATE TABLE IF NOT EXISTS summaries (
-			id INTEGER PRIMARY KEY AUTOINCREMENT,
-			target_type TEXT NOT NULL,
-			target_id INTEGER NOT NULL,
-			summary TEXT NOT NULL DEFAULT '',
-			summary_cards TEXT NOT NULL DEFAULT '',
-			created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-			UNIQUE(target_type, target_id)
-		)`,
 		`CREATE TABLE IF NOT EXISTS queued_messages (
 			id INTEGER PRIMARY KEY AUTOINCREMENT,
 			session_id TEXT NOT NULL,
@@ -113,9 +104,11 @@ CREATE TABLE IF NOT EXISTS chat_sessions (
 			backend TEXT NOT NULL DEFAULT '',
 			queue_id TEXT NOT NULL,
 			content TEXT NOT NULL,
+			preview TEXT NOT NULL DEFAULT '',
 			files TEXT,
 			source       TEXT NOT NULL DEFAULT '',
 			execution_id INTEGER NOT NULL DEFAULT 0,
+			sort_order INTEGER NOT NULL DEFAULT 0,
 			created_at DATETIME DEFAULT CURRENT_TIMESTAMP
 		)`,
 	} {
@@ -287,61 +280,6 @@ func TestSessionSharePayload_ServesOversizedToolOutputVerbatim(t *testing.T) {
 // which pinned a sanitizer that could never be complete: it only rewrote strings
 // matching the project root / home dir, so tool output, credentials and file
 // contents sailed past it. Serving the transcript as-is is the honest contract.
-func TestSessionSharePayload_ServesSummaryTextVerbatim(t *testing.T) {
-	db := setupTestDBForSessionSharePayload(t)
-	defer func() { _ = db.Close() }()
-
-	seedSession(t, db, "s1")
-	msgID := seedMessage(t, db, "s1", "assistant", `{"blocks":[{"type":"text","text":"done"}],"metadata":{}}`, 0, 0)
-
-	const summary = "I edited /home/u/proj/src/secret.ts and read /home/u/.ssh/id_rsa"
-	_, err := db.Exec(
-		`INSERT INTO summaries (target_type, target_id, summary) VALUES ('chat_message', ?, ?)`,
-		msgID, summary,
-	)
-	require.NoError(t, err)
-
-	raw, _, err := buildAllForSession(t, "s1")
-	require.NoError(t, err)
-
-	msg := payloadMessages(t, raw)[0]
-	got, _ := msg["summary"].(string)
-	assert.Equal(t, summary, got, "the summary must be exactly what the agent wrote")
-}
-
-func TestSessionSharePayload_ServesSummaryCardInputsVerbatim(t *testing.T) {
-	db := setupTestDBForSessionSharePayload(t)
-	defer func() { _ = db.Close() }()
-
-	seedSession(t, db, "s1")
-	msgID := seedMessage(t, db, "s1", "assistant", `{"blocks":[{"type":"text","text":"done"}],"metadata":{}}`, 0, 0)
-
-	cards := `{
-		"tools": [{"name":"Read","id":"t1","input":{"file_path":"/home/u/proj/src/a.ts","command":"cat /home/u/.ssh/id_rsa"}}],
-		"askQuestions": [{
-			"header":"Pick","multiSelect":false,
-			"question":"should I edit /home/u/proj/src/secret.ts ?",
-			"options":[{"label":"/home/u/proj/src/x.ts","description":"touch /home/u/proj/src/y.ts"}]
-		}]
-	}`
-	_, err := db.Exec(
-		`INSERT INTO summaries (target_type, target_id, summary, summary_cards)
-		 VALUES ('chat_message', ?, 'a summary', ?)`,
-		msgID, cards,
-	)
-	require.NoError(t, err)
-
-	raw, _, err := buildAllForSession(t, "s1")
-	require.NoError(t, err)
-
-	assert.Contains(t, raw, "/home/u/proj/src/a.ts")
-	assert.Contains(t, raw, "cat /home/u/.ssh/id_rsa")
-	assert.Contains(t, raw, "/home/u/proj/src/secret.ts")
-	assert.Contains(t, raw, "/home/u/proj/src/y.ts")
-}
-
-// A tool_use block's INLINE input (AskUserQuestion / PermissionApproval keep it
-// inline and have no chat_tool_calls row) must survive for the card to render.
 func TestSessionSharePayload_KeepsInteractiveToolInlineInput(t *testing.T) {
 	db := setupTestDBForSessionSharePayload(t)
 	defer func() { _ = db.Close() }()
@@ -415,55 +353,6 @@ func TestSessionSharePayload_InlinesToolIOAndThinkingText(t *testing.T) {
 
 // Both the summary AND the original content must be present, otherwise the share
 // page cannot offer the summary/original toggle the app has.
-func TestSessionSharePayload_IncludesSummaryAndOriginal(t *testing.T) {
-	db := setupTestDBForSessionSharePayload(t)
-	defer func() { _ = db.Close() }()
-
-	seedSession(t, db, "s1")
-	msgID := seedMessage(t, db, "s1", "assistant", `{"blocks":[{"type":"text","text":"The full answer."}]}`, 0, 0)
-
-	_, err := db.Exec(
-		`INSERT INTO summaries (target_type, target_id, summary, summary_cards) VALUES ('chat_message', ?, ?, ?)`,
-		msgID, "A short summary.", `{"tools":[{"name":"Read","id":"t1"}]}`,
-	)
-	require.NoError(t, err)
-
-	raw, _, err := buildAllForSession(t, "s1")
-	require.NoError(t, err)
-
-	msg := payloadMessages(t, raw)[0]
-	assert.Equal(t, "A short summary.", msg["summary"])
-	assert.NotNil(t, msg["summaryCards"])
-	// The original blocks are still there alongside the summary.
-	assert.Equal(t, "The full answer.", contentBlocks(t, msg)[0]["text"])
-}
-
-// Scheduled-task cards cannot work on the share page (no /api/tasks access), so
-// TaskIDs must be stripped from the snapshot rather than left to render as a
-// permanently-loading skeleton.
-func TestSessionSharePayload_StripsTaskIDs(t *testing.T) {
-	db := setupTestDBForSessionSharePayload(t)
-	defer func() { _ = db.Close() }()
-
-	seedSession(t, db, "s1")
-	msgID := seedMessage(t, db, "s1", "assistant", `{"blocks":[]}`, 0, 0)
-
-	_, err := db.Exec(
-		`INSERT INTO summaries (target_type, target_id, summary, summary_cards) VALUES ('chat_message', ?, ?, ?)`,
-		msgID, "s", `{"taskIDs":[7,8],"tools":[{"name":"Read"}]}`,
-	)
-	require.NoError(t, err)
-
-	raw, _, err := buildAllForSession(t, "s1")
-	require.NoError(t, err)
-
-	cards := payloadMessages(t, raw)[0]["summaryCards"].(map[string]any)
-	assert.Nil(t, cards["taskIDs"], "taskIDs must not reach the snapshot")
-	assert.NotNil(t, cards["tools"], "other cards must be preserved")
-}
-
-// In-flight messages must never enter the snapshot: freezing a half-written
-// reply would show the viewer a truncated answer.
 func TestSessionSharePayload_ExcludesStreamingAndQueued(t *testing.T) {
 	db := setupTestDBForSessionSharePayload(t)
 	defer func() { _ = db.Close() }()

@@ -19,6 +19,7 @@
     >
       <input
         type="checkbox"
+        class="settings-item__choice"
         :checked="granted.includes(cap.id)"
         :disabled="cap.locked || saving"
         @change="toggle(cap.id, ($event.target as HTMLInputElement).checked)"
@@ -49,6 +50,7 @@
       <label class="agent-tools__row">
         <input
           type="checkbox"
+          class="settings-item__choice"
           :checked="allowOutsideWorkDir"
           :disabled="saving"
           @change="saveOutsideAccess(($event.target as HTMLInputElement).checked)"
@@ -120,6 +122,7 @@
       <label class="agent-tools__row">
         <input
           type="checkbox"
+          class="settings-item__choice"
           :checked="!props.agent?.skipProjectContext"
           :disabled="saving"
           @change="saveProjectContext(($event.target as HTMLInputElement).checked)"
@@ -387,6 +390,9 @@ watch(
   font-size: var(--font-size-md);
   line-height: var(--line-height-normal);
 }
+/* Layout only: the tick box's size and accent come from `.settings-item__choice`
+   (css/components.css). A scoped size here would win at (0,2,0) and quietly give
+   this panel a second checkbox size — the KB card above it uses the shared one. */
 .agent-tools__row {
   display: flex;
   align-items: flex-start;
@@ -395,7 +401,9 @@ watch(
 }
 .agent-tools__row--locked {
   cursor: default;
-  opacity: 0.75;
+  /* --opacity-disabled (0.4) reads as "gone", which this row is not: it is still
+     a readable explanation of a permission the user cannot change here. */
+  opacity: var(--opacity-soft);
 }
 .agent-tools__body {
   display: flex;

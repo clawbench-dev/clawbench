@@ -6,7 +6,6 @@ import { useDialog } from '@/composables/useDialog.ts'
 import { useTaskTab } from '@/composables/useTaskTab.ts'
 import { useChatRender } from '@/composables/useChatRender.ts'
 import { gt } from '@/composables/useLocale'
-import { stripMarkdownPreview } from '@/utils/format.ts'
 import { appLog } from '@/utils/appLog'
 
 const TAG = 'TaskHistory'
@@ -21,7 +20,6 @@ interface TaskExecution {
   createdAt: string
   sessionId: string
   content: string
-  summary: string
   isUnread: boolean
   startedAt?: string
   ID?: number
@@ -374,14 +372,8 @@ export function useTaskHistory(options: UseTaskHistoryOptions) {
     openExecDetail(String(exec.id), exec)
   }
 
-  /** Extract a short preview string for the execution list.
-   *  Keeps the original `summary` field intact for the detail view. */
+  /** Extract a short preview string for the execution list. */
   function extractPreview(exec: TaskExecution): string {
-    // Prefer backend-provided summary (truncated for list preview)
-    if (exec.summary != null && exec.summary !== '') {
-      return stripMarkdownPreview(exec.summary, 120)
-    }
-    // Fallback: extract first text block from content
     const { blocks } = chatRender.parseAssistantContent(exec.content)
     for (const block of blocks) {
       if (block.type === 'text' && block.text) {

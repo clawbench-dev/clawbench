@@ -36,7 +36,10 @@ const PAGE_ROOTS: Array<[file: string, selector: string]> = [
   ['src/components/settings/SettingsCategory.vue', '.settings-category'],
   ['src/components/settings/SettingsAgentsIndex.vue', '.settings-agents-index'],
   ['src/components/settings/SettingsAgentDetail.vue', '.settings-agent-detail'],
-  ['src/components/settings/DockPluginSetting.vue', '.dock-plugins'],
+  ['src/components/settings/VoiceprintSetting.vue', '.vp-page'],
+  // DockPluginSetting is NOT a page root: it renders inside SettingsCategory's
+  // `.settings-category`, which owns the surface (see
+  // DockPluginSettingNesting.test.ts).
 ]
 
 /** Card surfaces: the step above the page surface. One per tab that has cards. */

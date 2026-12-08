@@ -164,6 +164,39 @@ func TestServeSessionRewind_SuccessTruncatesAndResetsSession(t *testing.T) {
 		2*time.Second, 10*time.Millisecond, "ACP connection should be closed by rewind")
 }
 
+// TestServeSessionRewind_AnnouncesDataChanged 确认回退成功会通知页面去重取。
+//
+// 回退会把对话里的内容（含 AI 引用/落盘的文件、应用数据）一起退回去，而左侧
+// 页签不会自己去查，界面就会一直停在回退前的样子。
+func TestServeSessionRewind_AnnouncesDataChanged(t *testing.T) {
+	env, teardown := setupTestEnv(t)
+	defer teardown()
+
+	sessionID, err := service.CreateSession(env.ProjectDir, "claude", "Rewind announce", "claude", "", "default", "chat")
+	require.NoError(t, err)
+	_, err = service.AddChatMessage(env.ProjectDir, "claude", sessionID, "user", "Q1", nil, false, "")
+	require.NoError(t, err)
+	asstID, err := service.AddChatMessage(env.ProjectDir, "claude", sessionID, "assistant", "A1", nil, false, "")
+	require.NoError(t, err)
+	_, err = service.AddChatMessage(env.ProjectDir, "claude", sessionID, "user", "Q2", nil, false, "")
+	require.NoError(t, err)
+
+	var announced []string
+	restore := service.SetDataChangedBroadcasterForTest(func(projectPath, scope, appID, sessionID string) {
+		announced = append(announced, projectPath+"|"+scope+"|"+sessionID)
+	})
+	defer restore()
+
+	body := map[string]any{"sessionId": sessionID, "beforeMessageId": asstID}
+	req := newRequest(t, http.MethodPost, "/api/ai/session/rewind", body)
+	req = withProjectCookie(req, env.ProjectDir)
+	w := callHandler(ServeSessionRewind, req)
+	assertOK(t, w)
+
+	require.Len(t, announced, 1, "a rewind must tell pages that project data may have changed")
+	assert.Equal(t, env.ProjectDir+"|project|"+sessionID, announced[0])
+}
+
 func TestServeSessionRewind_NoConnIsStillOK(t *testing.T) {
 	env, teardown := setupTestEnv(t)
 	defer teardown()

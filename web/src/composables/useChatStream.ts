@@ -1,5 +1,7 @@
 import { onUnmounted, watch, type Ref } from 'vue'
 import { appLog, diagLog } from '@/utils/appLog'
+import { jankMark } from '@/utils/jankMonitor'
+import { isStreamSeqGap } from '@/utils/chatStreamSeq'
 import { StreamFrameScheduler } from '@/utils/streamFrameScheduler'
 import { useGlobalEvents } from './useGlobalEvents'
 import { gt } from '@/composables/useLocale'
@@ -13,7 +15,7 @@ import type { FileEntry } from '@/utils/fileAttachmentUtils'
 import type { ChatStreamEventData } from '@/utils/chatStreamUtils.ts'
 import { ToolUseWatchdog } from '@/utils/toolUseWatchdog'
 import { markCancelRequested, reportCancelRoundTrip } from '@/utils/cancelRoundTrip'
-import { addQueued, removeQueued, removeQueuedMany, getQueue } from '@/composables/useMessageQueue.ts'
+import { addQueued, removeQueued, removeQueuedMany, getQueue, setQueueOrder } from '@/composables/useMessageQueue.ts'
 import { clearThinkingCache } from '@/composables/useThinkingContent.ts'
 import { showRetryNotice, clearRetryNotice } from '@/composables/useRetryNotice'
 
@@ -542,6 +544,22 @@ export function useChatStream(options: UseChatStreamOptions) {
   /** Foreign session ids already reported — see handleChatStreamEvent. */
   const foreignSessionsSeen = new Set<string>()
 
+  /** Last stream_seq seen per session (see the gap check in handleChatStreamEvent). */
+  const sessionSeq = new Map<string, number>()
+  let streamGapReloadAt = 0
+  const STREAM_GAP_RELOAD_COOLDOWN_MS = 3000
+
+  /** Fetch history once per burst after a detected hole in the stream. */
+  function noteStreamGap(sessionId: string) {
+    const now = Date.now()
+    if (now - streamGapReloadAt < STREAM_GAP_RELOAD_COOLDOWN_MS) return
+    streamGapReloadAt = now
+    appLog.w(TAG, `stream gap detected (session ${sessionId}) — reloading history to recover the missing stretch`)
+    Promise.resolve()
+      .then(() => onLoadHistory())
+      .catch(() => { /* the re-render from DB is best-effort */ })
+  }
+
   // Content events that arrived before their placeholder existed.
   //
   // `content` / `thinking` / tool events carry no message id, so the only way to
@@ -686,6 +704,26 @@ export function useChatStream(options: UseChatStreamOptions) {
     const streamMsgId = csData.message_id || undefined
     const sessionChanged = () => currentSessionId.value !== sessionId
 
+    // A stretch of this stream never arrived. The server numbers every event of
+    // a session and resends what a queue refused, so a hole that still reaches
+    // here means the live path cannot hand over the rest: fetch history, which
+    // holds the authoritative text, instead of leaving the reply looking
+    // complete with its middle missing (the "a few list items are gone" report).
+    // Debounced: one hole usually means the whole tail is missing, and every
+    // event after it would read as another hole.
+    if (csData.event_type === 'stream_start') {
+      // A stream_start begins a new stretch (a new turn, or the re-announcement
+      // after a reconnect), so it must not be compared against the previous
+      // stretch — the server's recovery copy is numbered from a different
+      // range. Drop the baseline here rather than in the branch below: the gap
+      // check runs before dispatch, and would otherwise fire on the very event
+      // that is telling us "start over".
+      sessionSeq.delete(sessionId)
+    } else if (isStreamSeqGap(sessionSeq.get(sessionId), csData.stream_seq)) {
+      noteStreamGap(sessionId)
+    }
+    if (csData.stream_seq) sessionSeq.set(sessionId, csData.stream_seq)
+
     // Any event for OUR session proves the subscription is alive — including one
     // we end up discarding (e.g. a tool event for a placeholder that is gone).
     //
@@ -772,6 +810,17 @@ export function useChatStream(options: UseChatStreamOptions) {
         // applied. Scoped to THIS stream's id so a sibling's buffered deltas are
         // not drained into the wrong bubble.
         replayBufferedEvents(messageId)
+        // "This stretch starts here." A stream_start is either a new turn or a
+        // re-subscribe after a reconnect (the server re-announces the live
+        // stream), and in both cases the events before it were NOT a
+        // continuous stretch this client was meant to receive: a new turn
+        // starts over, and a reconnect skipped whatever arrived while the
+        // socket was down. Comparing across that boundary reported a "missing
+        // stretch" that never existed, and every reconnect paid for an extra
+        // history fetch (measured: 5 false reports in one morning, each right
+        // after "WS reconnected"). Reset the baseline; a real gap INSIDE one
+        // stretch is still caught.
+        sessionSeq.delete(sessionId)
         break
       }
 
@@ -962,6 +1011,19 @@ export function useChatStream(options: UseChatStreamOptions) {
         break
       }
 
+      case 'final_blocks': {
+        if (sessionChanged()) return
+        // The turn is persisted and this is its authoritative content, sent
+        // before the terminal event. Adopt it instead of leaving the bubble to
+        // be reconciled against the DB snapshot by text comparison (see the
+        // ws_final_blocks reducer and mergeStreamBlocks).
+        const finalBlocks = Array.isArray(payload.blocks) ? (payload.blocks as ContentBlock[]) : []
+        if (finalBlocks.length === 0) break
+        dispatch({ type: 'ws_final_blocks', messageId: streamMsgId, blocks: finalBlocks })
+        onRenderNeeded()
+        break
+      }
+
       case 'done': {
         if (sessionChanged()) return
         // Caught-up history, not a live completion: the frame came from the
@@ -1099,7 +1161,7 @@ export function useChatStream(options: UseChatStreamOptions) {
         // assistant, or to the last assistant when the stream already ended
         // (backend crash after done) — so the user never needs a reload to see
         // it.
-        dispatch({ type: 'ws_error', messageId: streamMsgId, text: errorData?.error || 'Unknown error', reason: errorData?.reason, errorCode: errorData?.error_code, httpStatus: errorData?.http_status, errorSource: errorData?.error_source, errorDetail: errorData?.error_detail, loginCmd: errorData?.login_cmd, backend: errorData?.backend, loginQR: errorData?.login_qr })
+        dispatch({ type: 'ws_error', messageId: streamMsgId, text: errorData?.error || 'Unknown error', reason: errorData?.reason, errorCode: errorData?.error_code, httpStatus: errorData?.http_status, errorSource: errorData?.error_source, errorDetail: errorData?.error_detail, loginCmd: errorData?.login_cmd, loginHint: errorData?.login_hint, backend: errorData?.backend, loginQR: errorData?.login_qr })
         _forceCleanupStreamingState(messages.value, { onRenderNeeded, onExtractScheduledTasks }, streamMsgId)
         loading.value = false
         onStreamEnd?.('error', { replayed: isReplayingEvents.value })
@@ -1115,8 +1177,8 @@ export function useChatStream(options: UseChatStreamOptions) {
       case 'warning': {
         if (sessionChanged()) return
         if (!resolveStreamingMsg(messages.value, streamMsgId)) { noteDroppedEvent('warning', 'no streaming placeholder'); return }
-        const warningData = payload as { text?: string; reason?: string; error_code?: number; http_status?: number; error_source?: string; error_detail?: string; login_cmd?: string; backend?: string; login_qr?: boolean }
-        dispatch({ type: 'ws_warning', messageId: streamMsgId, text: warningData.text || '', reason: warningData.reason, errorCode: warningData.error_code, httpStatus: warningData.http_status, errorSource: warningData.error_source, errorDetail: warningData.error_detail, loginCmd: warningData.login_cmd, backend: warningData.backend, loginQR: warningData.login_qr })
+        const warningData = payload as { text?: string; reason?: string; error_code?: number; http_status?: number; error_source?: string; error_detail?: string; login_cmd?: string; login_hint?: string; backend?: string; login_qr?: boolean }
+        dispatch({ type: 'ws_warning', messageId: streamMsgId, text: warningData.text || '', reason: warningData.reason, errorCode: warningData.error_code, httpStatus: warningData.http_status, errorSource: warningData.error_source, errorDetail: warningData.error_detail, loginCmd: warningData.login_cmd, loginHint: warningData.login_hint, backend: warningData.backend, loginQR: warningData.login_qr })
         if (isOpen.value) {
           onRenderNeeded()
         }
@@ -1393,6 +1455,20 @@ export function useChatStream(options: UseChatStreamOptions) {
         break
       }
 
+      case 'queue_reordered': {
+        // Another device dragged the queue. The payload is the FULL order, so
+        // it is applied wholesale — a from/to pair would drift whenever a
+        // client missed one frame.
+        const reorderData = payload as { sessionId?: string; queueIds?: string[] }
+        const eventSessionId = reorderData.sessionId || sessionId
+        if (eventSessionId !== currentSessionId.value) break
+        if (reorderData.queueIds && reorderData.queueIds.length > 0) {
+          setQueueOrder(eventSessionId, reorderData.queueIds)
+          onRenderNeeded()
+        }
+        break
+      }
+
       case 'queue_cancel': {
         const cancelData = payload as { sessionId?: string; queueIds?: string[] }
         const eventSessionId = cancelData.sessionId || sessionId
@@ -1434,6 +1510,13 @@ export function useChatStream(options: UseChatStreamOptions) {
     clearBufferedEvents()
     // The stall window is per-turn state: a new session starts a fresh one.
     resetStallWatch()
+    // A gap check compares against the last event of the previous VIEW, not of
+    // the stream: while another session was open its events were dropped as
+    // foreign, and the switch itself loads the authoritative history. Keeping
+    // the old baseline made the first live event after every switch read as a
+    // hole, so the just-loaded conversation was re-fetched and re-rendered a
+    // second time (a visible hitch on switching back to a running session).
+    if (sid) sessionSeq.delete(sid)
     if (sid) subscribe(sid)
   }, { immediate: true })
 
@@ -1483,6 +1566,7 @@ export function useChatStream(options: UseChatStreamOptions) {
   const stopConnectedWatch = watch(connected, (isConnected) => {
     if (isConnected && isSubscribed && subscribedSessionId) {
       appLog.i(TAG, 'WS reconnected, re-subscribing to session stream')
+      jankMark('ws:reconnect', subscribedSessionId)
       sendWsMessage({ type: 'subscribe', session_id: subscribedSessionId })
     }
   })

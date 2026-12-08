@@ -34,7 +34,8 @@ func init() {
 	backends.Register(&backends.BackendPlugin{
 		ID: "trae",
 		Spec: model.BackendSpec{
-			ID: "trae", Backend: "trae", DefaultCmd: "traecli", Name: "TRAE",
+			LoginHint: "运行 traecli login",
+			ID:        "trae", Backend: "trae", DefaultCmd: "traecli", Name: "TRAE",
 			Specialty:  "字节 TRAE 企业版编码智能体",
 			AcpCommand: TraeACPCommand,
 			// initialize advertises loadSession:true (measured), so the

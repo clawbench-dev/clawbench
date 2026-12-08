@@ -111,7 +111,12 @@ type Spec struct {
 	// Summarize produces a summary of the given conversation text. When nil,
 	// compaction still runs but falls back to a deterministic digest that
 	// records what happened without asking a model — worse prose, same facts.
-	Summarize func(ctx context.Context, text string) (string, error)
+	//
+	// previousSummary is the summary this pass replaces ("" on the first
+	// compaction). The backend uses it to UPDATE the existing summary instead
+	// of writing a new one, which is what keeps facts from earlier compactions
+	// from being re-derived or lost.
+	Summarize func(ctx context.Context, conversation, previousSummary string) (string, error)
 }
 
 // EventKind discriminates a run Event.
@@ -277,7 +282,7 @@ type RunResult struct {
 	Usage llm.Usage
 	// StopReason explains why the run ended: "complete" when the model
 	// answered on its own, otherwise "max_rounds" / "max_tool_calls" /
-	// "timeout" / "cancelled" / "error".
+	// "output_limit" / "timeout" / "cancelled" / "error".
 	StopReason string
 	// Summary is the latest compaction summary, or "" when the run never
 	// compacted. A caller persists it so the next turn starts from the
@@ -295,7 +300,10 @@ const (
 	StopComplete     = "complete"
 	StopMaxRounds    = "max_rounds"
 	StopMaxToolCalls = "max_tool_calls"
-	StopError        = "error"
+	// StopOutputLimit means the model kept cutting its reply off at the
+	// output cap while asking for tool calls, so none of them could run.
+	StopOutputLimit = "output_limit"
+	StopError       = "error"
 )
 
 // Run executes one turn, streaming events on the returned channel.
@@ -400,6 +408,11 @@ type runner struct {
 	// truncations counts how many times a reply was continued after the
 	// endpoint cut it off at the output cap.
 	truncations int
+	// truncatedToolRounds counts consecutive rounds that were cut off at the
+	// output cap WHILE asking for tool calls. Such a round runs nothing, so a
+	// model that keeps re-issuing the same oversized batch makes no progress;
+	// see maxTruncatedToolRounds.
+	truncatedToolRounds int
 	// lastTruncated records that the most recent round was cut off at the
 	// output cap, so the terminal event can say the answer may be incomplete.
 	lastTruncated bool
@@ -429,6 +442,16 @@ const maxEmptyRoundNudges = 1
 // turn. Two continuations cover a long answer split into three parts; past that
 // the run ends and says the reply may be incomplete.
 const maxTruncationContinuations = 2
+
+// maxTruncatedToolRounds bounds how many rounds in a row may be cut off at the
+// output cap while asking for tool calls.
+//
+// Such a round executes nothing, so a model that answers the refusal by
+// re-issuing the same oversized batch makes no progress — and the round budget
+// is unlimited by default, so it would spin until the user stops it. Three
+// rounds is enough for a model that listens to the "one call per reply" hint
+// and still splits a batch; past that the turn ends and says why.
+const maxTruncatedToolRounds = 3
 
 // truncationNudge asks the model to carry on from a cut-off reply.
 //
@@ -519,15 +542,18 @@ func (r *runner) run(ctx context.Context) {
 
 		out, err := r.runModelRound(runCtx, system, true, round)
 		if err != nil {
-			if runCtx.Err() != nil {
-				r.finishCancelled()
-				return
-			}
-			r.fail(err)
+			r.endRoundWithError(runCtx, err)
 			return
 		}
 
 		r.lastTruncated = out.truncated
+		// A cut-off round that asked for tools runs none of them, so this is the
+		// only path where a model can repeat itself without making progress.
+		if out.truncated && len(out.calls) > 0 {
+			r.truncatedToolRounds++
+		} else {
+			r.truncatedToolRounds = 0
+		}
 		r.recordAssistantTurn(out.texts, out.calls, out.thinking)
 
 		// No tool calls means the model is answering. That is the normal end —
@@ -555,17 +581,44 @@ func (r *runner) run(ctx context.Context) {
 		// from dying at round 3 of a task that would have finished at round 5.
 		r.compactIfNeeded(runCtx, system)
 
-		if r.toolCallsExhausted() {
-			// The budget is spent. Do one last model round WITHOUT tools so the
-			// model has a chance to summarize what it found instead of the turn
-			// ending with a bare tool result the user never sees.
+		// Two conditions stop the loop before the next tool round: the model
+		// kept exceeding the cap so every call was refused and nothing ran (stop
+		// instead of re-refusing the same batch), or the per-turn tool budget is
+		// spent. Either way the closing round says what happened.
+		if reason := r.stopReason(); reason != "" {
 			r.closed = true
-			if r.finishWithClosing(runCtx, StopMaxToolCalls, system) {
+			if r.finishWithClosing(runCtx, reason, system) {
 				return
 			}
 			continue
 		}
 	}
+}
+
+// endRoundWithError ends the turn after a failed model round: a cancelled
+// context is reported as a cancellation, anything else as a failure.
+func (r *runner) endRoundWithError(ctx context.Context, err error) {
+	if ctx.Err() != nil {
+		r.finishCancelled()
+		return
+	}
+	r.fail(err)
+}
+
+// stopReason reports why the loop must stop before the next tool round, or ""
+// when it may continue.
+//
+// The output-limit case exists because a cut-off round that asked for tools runs
+// none of them, so the model can repeat itself without making progress. The
+// budget case is the per-turn tool-call cap.
+func (r *runner) stopReason() string {
+	if r.truncatedToolRounds >= maxTruncatedToolRounds {
+		return StopOutputLimit
+	}
+	if r.toolCallsExhausted() {
+		return StopMaxToolCalls
+	}
+	return ""
 }
 
 // beginRound decides whether the turn can run another model round. It reports
@@ -814,12 +867,18 @@ func filterVisionlessRead(list []tools.Tool) []tools.Tool {
 // is ignored rather than announced, so the UI never shows a card whose result
 // will never arrive.
 func (r *runner) runModelRound(ctx context.Context, system string, allowTools bool, round int) (roundOutput, error) {
+	return r.runModelRoundWith(ctx, system, allowTools, round, r.spec.MaxOutputTokens, r.spec.ThinkingEffort)
+}
+
+// runModelRoundWith is runModelRound with the per-request knobs exposed, so the
+// closing round can ask for a short answer without reasoning.
+func (r *runner) runModelRoundWith(ctx context.Context, system string, allowTools bool, round, maxTokens int, effort string) (roundOutput, error) {
 	stream, err := r.spec.Client.Stream(ctx, llm.Request{
 		System:          system,
 		Messages:        r.messages,
 		Tools:           r.toolSpecs(allowTools),
-		MaxOutputTokens: r.spec.MaxOutputTokens,
-		ReasoningEffort: r.spec.ThinkingEffort,
+		MaxOutputTokens: maxTokens,
+		ReasoningEffort: effort,
 		SessionID:       r.spec.SessionID,
 	})
 	if err != nil {
@@ -887,8 +946,11 @@ type roundAccumulator struct {
 	// allowTools is false for the closing round: tool calls are dropped instead
 	// of announced.
 	allowTools bool
-	texts      []string
-	calls      []llm.ToolCall
+	// texts holds the round's text runs, one entry per contiguous run — NOT one
+	// per stream delta. See the KindText case in apply for why the distinction
+	// matters on the wire.
+	texts []string
+	calls []llm.ToolCall
 	// partial holds each call's argument fragments by SLOT (the position of the
 	// call in calls), not by the provider's index: a provider may number its
 	// slots however it likes.
@@ -920,7 +982,24 @@ func newRoundAccumulator(allowTools bool) *roundAccumulator {
 func (a *roundAccumulator) apply(ev llm.Event, r *runner) error {
 	switch ev.Kind {
 	case llm.KindText:
-		a.texts = append(a.texts, ev.Text)
+		// One text DELTA is not one text BLOCK.
+		//
+		// Deltas arrive per token ("构建", "和", "重启"), and recording each as
+		// its own entry made recordAssistantTurn hand the provider one message
+		// part per token. The Anthropic wire renders each part as its own
+		// content block, so from the second round on the model was sent its own
+		// reply as dozens of two-character blocks. Gateways concatenate them
+		// today, but a model that reads block boundaries as paragraph breaks
+		// sees a fragmented transcript and can imitate that formatting.
+		//
+		// A round's text runs are contiguous, so merging into the last entry
+		// loses nothing: recordAssistantTurn already places all text before all
+		// calls of the round.
+		if n := len(a.texts); n > 0 {
+			a.texts[n-1] += ev.Text
+		} else {
+			a.texts = append(a.texts, ev.Text)
+		}
 		r.emit(Event{Kind: EventText, Text: ev.Text})
 
 	case llm.KindReasoning:
@@ -1111,7 +1190,9 @@ func (r *runner) compactOnce(ctx context.Context, system string) bool {
 	historySnapshot := r.historyPrefix()
 
 	before := compaction.ConversationTokens(system, r.messages)
-	split := compaction.SplitPoint(r.messages, compaction.KeepBudget(r.spec.ContextWindow))
+	split := compaction.SplitPointWithWindow(r.messages,
+		compaction.KeepBudget(r.spec.ContextWindow),
+		before-r.spec.ContextWindow)
 	var (
 		older  []llm.Message
 		recent []llm.Message
@@ -1119,6 +1200,10 @@ func (r *runner) compactOnce(ctx context.Context, system string) bool {
 	)
 	if split > 0 {
 		older, recent = r.messages[:split], r.messages[split:]
+		// A split on a tool result is the single-turn path: only tool bodies
+		// were folded, so the summary does NOT stand for the replayed history
+		// and must not claim a boundary inside it (see historyBoundary).
+		folded = compaction.IsToolResultOnly(r.messages[split])
 	} else {
 		// No old exchange to fold: this single turn overflowed on its own. Cut
 		// inside it by folding the earlier TOOL RESULTS, keeping the calls that
@@ -1140,25 +1225,47 @@ func (r *runner) compactOnce(ctx context.Context, system string) bool {
 		recent = append(recent, r.messages[cut:]...)
 	}
 
-	summary, err := r.summarize(ctx, older)
+	// The previous summary is the ONLY record of everything folded by earlier
+	// compactions. Split it out of the messages being summarized so the backend
+	// can UPDATE it (pi's update prompt) instead of writing a fresh summary
+	// that knows nothing about the earlier part of the session. Passing it both
+	// as a message AND as previous-summary would show it twice.
+	dropped := len(older)
+	previous, older := compaction.SplitSummary(older)
+
+	summary, err := r.summarize(ctx, older, previous)
 	if err != nil {
 		slog.Warn("agentcore: compaction failed, continuing without it",
-			"err", err, "dropped", len(older))
+			"err", err, "dropped", dropped)
 		return false
 	}
 	if strings.TrimSpace(summary) == "" {
 		slog.Warn("agentcore: compaction produced an empty summary, continuing without it",
-			"dropped", len(older))
+			"dropped", dropped)
 		return false
 	}
 
-	// A second pass must not lose the first pass's summary: it is the only
-	// record of everything folded before this call. Folding it into the new
-	// summary keeps the record complete instead of summarizing only the tail of
-	// what was already summarized.
-	if r.summary != "" && r.summary != summary {
-		summary = mergeSummaries(r.summary, summary)
+	// The deterministic digest cannot update a previous summary — it only
+	// rewrites the text it was given. Merge the old one in so a session without
+	// a summarizer still accumulates instead of forgetting each compaction.
+	// With a model the update prompt already carried the old summary, and
+	// merging again would duplicate it.
+	if r.spec.Summarize == nil {
+		base := previous
+		if base == "" {
+			base = r.summary
+		}
+		if base != "" && base != summary {
+			summary = mergeSummaries(base, summary, compaction.SummaryTokenBudget(r.spec.ContextWindow))
+		}
 	}
+
+	// File lists are code-appended, never model-appended: a forgotten path is
+	// silent context loss. They are cumulative across compactions — the
+	// previous summary's tags are the only record of the files folded earlier.
+	ops := compaction.ParseFileOps(previous)
+	ops.Merge(compaction.ExtractFileOps(older))
+	summary = compaction.AppendFileOps(compaction.StripFileOps(summary), ops)
 
 	// HOW MUCH HISTORY the summary now stands for. Measured HERE, before the
 	// conversation is rewritten: the kept tail is assembled from copies below, so
@@ -1166,12 +1273,19 @@ func (r *runner) compactOnce(ctx context.Context, system string) bool {
 	// position.
 	through, throughID := r.historyBoundary(historySnapshot, folded)
 
+	// The new summary replaces the old one. In the tool-results-only path the
+	// old summary sits at the front of `recent` as well, and leaving it there
+	// would give the model two summaries — the stale one still claiming to be
+	// current context.
+	if previous != "" {
+		recent = compaction.RemoveSummary(recent)
+	}
 	r.messages = append([]llm.Message{compaction.SummaryMessage(summary)}, recent...)
 	r.summary = summary
 
 	after := compaction.ConversationTokens(system, r.messages)
 	slog.Info("agentcore: compacted conversation",
-		"dropped", len(older), "kept", len(recent),
+		"dropped", dropped, "kept", len(recent),
 		"tokens_before", before, "tokens_after", after,
 		"window", r.spec.ContextWindow, "tool_results_folded", folded,
 		"history_through", through)
@@ -1179,7 +1293,7 @@ func (r *runner) compactOnce(ctx context.Context, system string) bool {
 	r.emit(Event{
 		Kind:                      EventCompacted,
 		Summary:                   summary,
-		Dropped:                   len(older),
+		Dropped:                   dropped,
 		CompactedThroughHistory:   through,
 		CompactedThroughMessageID: throughID,
 		SummaryTokens:             after,
@@ -1218,11 +1332,12 @@ func (r *runner) historyBoundary(history []llm.Message, toolResultsOnly bool) (i
 	}
 	// Every replayed turn is still in the conversation.
 	if toolResultsOnly {
-		// The fold landed on this turn's own tool output, which it replaced with
-		// notes; nothing of the stored history was touched. Reporting an ID here
-		// told the next turn to skip messages that are still there — the defect
-		// this boundary exists to prevent — so it is index-only.
-		return len(history) - 1, 0
+		// A fold inside one stored turn cannot be expressed as a turn boundary:
+		// every message of that turn carries the SAME id, so claiming coverage
+		// would skip the results this fold deliberately KEPT. Report no boundary
+		// at all — the next turn replays and compacts again, which costs one
+		// summary call but never drops content.
+		return -1, 0
 	}
 	// The whole history was folded into the summary.
 	return len(history) - 1, r.historyIDAt(len(history) - 1)
@@ -1287,13 +1402,13 @@ func (r *runner) historyIDAt(i int) int64 {
 // dedicated prompt). Without one the deterministic digest below is used: it is
 // worse prose but it is not worse INFORMATION, and a background task that never
 // configured a summarizer still gets compaction instead of a hard failure.
-func (r *runner) summarize(ctx context.Context, messages []llm.Message) (string, error) {
+func (r *runner) summarize(ctx context.Context, messages []llm.Message, previousSummary string) (string, error) {
 	text := compaction.RenderForSummary(messages)
 	if strings.TrimSpace(text) == "" {
 		return "", nil
 	}
 	if r.spec.Summarize != nil {
-		return r.spec.Summarize(ctx, text)
+		return r.spec.Summarize(ctx, text, previousSummary)
 	}
 	return compaction.DigestSummary(text), nil
 }
@@ -1312,9 +1427,9 @@ func (r *runner) summarize(ctx context.Context, messages []llm.Message) (string,
 // summary itself overflow the window — the compaction would then be the thing
 // that does not fit. Past the cap the OLDER half is dropped with a note, which
 // loses the distant past while keeping the recent past and the boundary honest.
-func mergeSummaries(previous, next string) string {
+func mergeSummaries(previous, next string, limitTokens int) string {
 	combined := strings.TrimSpace(previous) + "\n\n" + strings.TrimSpace(next)
-	limit := compaction.MaxSummaryTokens * 4 // rough runes-per-token, biased high
+	limit := limitTokens * 4 // rough runes-per-token, biased high
 	if len([]rune(combined)) <= limit {
 		return combined
 	}
@@ -1374,8 +1489,23 @@ func (r *runner) executeTools(env tools.Env, out roundOutput) []*llm.ToolResult 
 
 // truncatedCallRefusal is what the model reads instead of a tool result when the
 // round that asked for the call was cut off at the output cap.
-const truncatedCallRefusal = "Tool call %q was not executed: the reply hit the output-token " +
-	"limit, so its arguments may be truncated. Re-issue the call with complete arguments."
+//
+// The batch size is part of the message on purpose. A model that packed five
+// large calls into one reply will pack them again when merely told to
+// "re-issue", and each attempt truncates the same way — the turn then burns its
+// whole round budget without running a single tool. Naming the cause (too many
+// calls in one reply) and the remedy (one call per reply) is what breaks that
+// loop.
+func truncatedCallRefusal(name string, batch int) string {
+	if batch > 1 {
+		return fmt.Sprintf("Tool call %q was not executed: this reply asked for %d tool calls and hit the "+
+			"output-token limit, so their arguments may be truncated. "+
+			"Re-issue them ONE call per reply, with complete arguments.", name, batch)
+	}
+	return fmt.Sprintf("Tool call %q was not executed: the reply hit the output-token limit, so its "+
+		"arguments may be truncated. Re-issue the call with complete arguments; "+
+		"if the arguments are too long, split the work into smaller steps.", name)
+}
 
 // skippedCallRefusal is the result for a call left over after an earlier call
 // in the same batch ended it.
@@ -1395,7 +1525,7 @@ const budgetExhaustedRefusal = "Tool call budget for this turn is exhausted; no 
 func (r *runner) rejectTruncatedCalls(calls []llm.ToolCall) []*llm.ToolResult {
 	results := make([]*llm.ToolResult, 0, len(calls))
 	for _, c := range calls {
-		results = append(results, r.refuseTool(c, fmt.Sprintf(truncatedCallRefusal, c.Name)))
+		results = append(results, r.refuseTool(c, truncatedCallRefusal(c.Name, len(calls))))
 	}
 	return results
 }
@@ -1619,6 +1749,12 @@ func (r *runner) finishCancelled() {
 // three questions are the three things a user needs from a turn that stopped
 // early: what got done, what is left, what would come next.
 func closingPrompt(reason string) string {
+	if reason == StopOutputLimit {
+		return "Your replies kept hitting the model's output limit before the tool calls were complete, " +
+			"so none of them ran this turn. Reply to the user in a few sentences: what you have actually " +
+			"completed, what is still missing, and how the work should be split into smaller steps " +
+			"(for example one sub-agent at a time). Do not claim anything you did not actually do."
+	}
 	limit := "step budget for this turn"
 	if reason == StopMaxToolCalls {
 		limit = "tool-call budget for this turn"
@@ -1627,6 +1763,22 @@ func closingPrompt(reason string) string {
 		"Reply to the user in a few sentences: what you have actually completed, " +
 		"what is still missing, and what the next step would be. " +
 		"Do not claim anything you did not actually do."
+}
+
+// closingRoundMaxTokens caps the closing summary's reply. The round only has to
+// carry a few sentences (what was done, what is missing, the next step), so a
+// small cap is enough — and a small cap is what keeps a model that had been
+// burning the full budget on reasoning from doing it once more and producing no
+// visible text at all.
+const closingRoundMaxTokens = 2048
+
+// closingOutputLimit picks the cap for the closing round: never more than the
+// small closing budget, and never more than the operator configured.
+func closingOutputLimit(configured int) int {
+	if configured <= 0 || configured > closingRoundMaxTokens {
+		return closingRoundMaxTokens
+	}
+	return configured
 }
 
 // finishWithClosing ends a budget-stopped run with one last model call that has
@@ -1657,9 +1809,16 @@ func (r *runner) finishWithClosing(ctx context.Context, reason, system string) b
 	}
 	// Counted in Rounds because it really is a model call; the budget is
 	// already spent, so this is deliberately the one call past the cap.
+	//
+	// It does NOT reuse the normal per-reply budget or the user's reasoning
+	// level. This round exists to say what happened in a few sentences, and the
+	// reason it runs at all is usually that the model kept spending the whole
+	// budget on reasoning; giving it the same budget lets it do that again, and
+	// the turn ends with no visible text — the one outcome this round is here
+	// to prevent.
 	round := r.spec.Budget.AddRound()
 	r.messages = append(r.messages, llm.TextMessage(llm.RoleUser, closingPrompt(reason)))
-	if out, err := r.runModelRound(ctx, system, false, round); err != nil {
+	if out, err := r.runModelRoundWith(ctx, system, false, round, closingOutputLimit(r.spec.MaxOutputTokens), ""); err != nil {
 		// Pressing stop during the closing round is still a cancellation, not
 		// a completed turn that happened to run out of budget.
 		if ctx.Err() != nil {

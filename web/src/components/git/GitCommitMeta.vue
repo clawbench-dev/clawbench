@@ -59,16 +59,36 @@
         <span class="diff-meta-label">{{ t('git.commitMeta.description') }}</span>
         <span class="diff-meta-value">{{ commit.msg }}</span>
       </div>
+      <!-- Body and line counts come from the same commit-detail endpoint the
+           chat hash card uses (shared cache), so the panel states what the
+           commit actually did instead of only its subject line. -->
+      <div v-if="bodyHtml" class="diff-meta-row">
+        <span class="diff-meta-label">{{ t('git.commitMeta.body') }}</span>
+        <!-- Markdown, same renderer and same options as the chat hash card's
+             body (utils/commitMessage.ts) — the two surfaces must agree on what
+             a commit body looks like. -->
+        <div class="diff-meta-value diff-meta-body markdown-body" v-html="bodyHtml" />
+      </div>
+      <div v-if="detail && detail.totalFiles > 0" class="diff-meta-row">
+        <span class="diff-meta-label">{{ t('git.commitMeta.changes') }}</span>
+        <span class="diff-meta-value">
+          {{ t('git.commitMeta.fileCount', { n: detail.totalFiles }) }}
+          <span v-if="detail.added" class="diff-meta-add">+{{ detail.added }}</span>
+          <span v-if="detail.deleted" class="diff-meta-del">-{{ detail.deleted }}</span>
+        </span>
+      </div>
     </template>
   </div>
 </template>
 
 <script setup>
-import { ref, computed } from 'vue'
+import { ref, computed, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { copyText } from '@/utils/clipboard.ts'
 import { baseName } from '@/utils/path.ts'
 import { FILE_OPEN_ICON_SVG } from '@/composables/useFilePathAnnotation.ts'
+import { fetchCommitDetail } from '@/composables/useCommitDetailPopover.ts'
+import { renderCommitMessageHtml } from '@/utils/commitMessage.ts'
 const { t, locale } = useI18n()
 
 const props = defineProps({
@@ -93,6 +113,32 @@ const props = defineProps({
 const emit = defineEmits(['open-file', 'reveal-file'])
 
 const shaCopied = ref(false)
+
+/**
+ * Commit body and line counts for the selected commit.
+ *
+ * Loaded here rather than passed down: four hosts render this panel (history
+ * tab, mobile sheet, and each one's file view) and all of them already have the
+ * list's `commit` object, which carries only the subject line. The endpoint's
+ * response is cached per SHA and shared with the chat hash card, so opening the
+ * same commit in both places costs one request.
+ */
+const detail = ref(null)
+
+/** The message body, rendered once per distinct text (see commitMessage.ts). */
+const bodyHtml = computed(() => renderCommitMessageHtml(detail.value?.body ?? ''))
+
+watch(
+  () => [props.isWorkingTree, props.commit?.sha],
+  async ([isWorkingTree, sha]) => {
+    detail.value = null
+    if (isWorkingTree || !sha) return
+    const loaded = await fetchCommitDetail(sha)
+    // The selection may have moved while the request was in flight.
+    if (props.commit?.sha === sha) detail.value = loaded
+  },
+  { immediate: true }
+)
 
 // Show file name only when the path is available — the meta row renders
 // whatever per-file info exists and hides the rest.
@@ -188,6 +234,50 @@ function formatDate(dateStr) {
 
 .diff-meta-row-msg .diff-meta-value {
   font-weight: var(--font-weight-medium);
+}
+
+/* Rendered Markdown, a step quieter than the subject above it.
+   `word-break: break-all` comes from .diff-meta-value (fine for a bare path,
+   wrong for prose — it breaks mid-word); `overflow-wrap: anywhere` still keeps a
+   stray long URL inside the panel without mangling every line. */
+.diff-meta-body {
+  flex: 1;
+  min-width: 0;
+  word-break: normal;
+  overflow-wrap: anywhere;
+  font-weight: 400;
+  color: var(--text-secondary, #495057);
+  font-size: var(--font-size-sm);
+  /* The markdown-body defaults are sized for a page, not for a meta row. */
+  max-width: none;
+  margin: 0;
+  padding: 0;
+  background: transparent;
+}
+
+.diff-meta-body :deep(> :last-child) {
+  margin-bottom: 0;
+}
+
+.diff-meta-body :deep(pre) {
+  margin: var(--space-2) 0;
+  padding: var(--space-2) var(--space-4);
+  font-size: var(--font-size-xs);
+}
+
+.diff-meta-add,
+.diff-meta-del {
+  margin-left: var(--space-2);
+  font-family: var(--font-mono);
+  font-size: var(--font-size-sm);
+}
+
+.diff-meta-add {
+  color: var(--color-green, #16a34a);
+}
+
+.diff-meta-del {
+  color: var(--color-red, #dc2626);
 }
 
 .diff-meta-file-name {

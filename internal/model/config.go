@@ -182,6 +182,9 @@ type Config struct {
 	// the profile is injected into every agent's system prompt so an agent can
 	// understand who it is working with.
 	User UserConfig `yaml:"user"`
+	// Auth holds the login configuration. The local password above stays the
+	// emergency way in; Auth.Enterprise adds the company directory on top.
+	Auth AuthConfig `yaml:"auth"`
 	Chat struct {
 		InitialMessages          int  `yaml:"initial_messages"`           // Number of messages to load initially (default: 20)
 		PageSize                 int  `yaml:"page_size"`                  // Number of messages per lazy-load batch (default: 20)
@@ -566,10 +569,10 @@ type ShareConfig struct {
 // WebDAVConfig is the WebDAV share: one server-side directory, mounted by an
 // external file manager (Finder, Explorer, a phone app) as a network drive.
 //
-// Every default here is CLOSED, which is the opposite of the other features.
-// A share exposes the server's own filesystem, so an install that never wrote
-// this section must serve nothing at all: Enabled false, Root empty (and an
-// empty Root means "not configured", not "the filesystem root").
+// The one thing that stays CLOSED is what gets served: an install that never
+// wrote this section must serve nothing at all. Empty Root means "not
+// configured", not "the filesystem root", so enabling the feature cannot by
+// itself publish the filesystem.
 type WebDAVConfig struct {
 	// Enabled is the feature switch. Defaults to FALSE — see the note above.
 	Enabled bool `yaml:"enabled"`
@@ -598,8 +601,9 @@ type WebDAVConfig struct {
 	PasswordAuto bool `yaml:"password_auto"`
 
 	// ReadOnly refuses every mutating verb (PUT, DELETE, MKCOL, MOVE, COPY,
-	// PROPPATCH). Defaults to TRUE: mounting a drive should not be one typo
-	// away from deleting the source tree.
+	// PROPPATCH). Defaults to FALSE: a mounted drive that silently refuses to
+	// create or rename files reads as broken, not as a safety default. An
+	// install that wants a read-only share opts in explicitly.
 	ReadOnly bool `yaml:"read_only"`
 
 	// Hide is a list of path-component names never listed and never served at
@@ -771,6 +775,14 @@ type STTConfig struct {
 	IdleExitSeconds    int    `yaml:"idle_exit_seconds"`    // Leave the mode after this long with no recognized words, 0 = never (default: 60)
 	BargeIn            string `yaml:"barge_in"`             // off | any | keyword (default: any)
 	BargeInWords       string `yaml:"barge_in_words"`       // Comma-separated interrupt words (default: 等等,停一下)
+
+	// Recognition enhancement, shared by every engine that supports it. The
+	// engine decides how to deliver it (inline words, a pre-built table, a
+	// prompt); the user only picks where the content comes from.
+	HotwordMode string `yaml:"hotword_mode"` // off | auto | manual (default: off)
+	Hotwords    string `yaml:"hotwords"`     // manual list, comma/newline separated
+	ContextMode string `yaml:"context_mode"` // off | auto | manual (default: off)
+	ContextText string `yaml:"context_text"` // manual context
 }
 
 // STTEngineConfig is the OpenAI-compatible (vLLM Whisper, or any server that
@@ -836,6 +848,9 @@ type STTAlibabaConfig struct {
 	EndWindowSize int  `yaml:"end_window_size"` // Streaming VAD silence threshold in ms (default: 800)
 	// Streaming is the client-facing switch; this engine streams natively.
 	Streaming bool `yaml:"streaming"` // true=streaming incremental, false=non-streaming full (default: false)
+	// HotwordTableID is a hotword vocabulary id from the console. This engine
+	// takes hotwords only by table id.
+	HotwordTableID string `yaml:"hotword_table_id"`
 }
 
 // STTTencentConfig is the Tencent Cloud (腾讯云语音识别) engine's own config.
@@ -856,7 +871,10 @@ type STTTencentConfig struct {
 	// text while the user is still speaking. Turning it off works too — the
 	// browser converts its recording to WAV for the whole-file API, which
 	// rejects the WebM container the recorder would otherwise produce.
-	Streaming bool `yaml:"streaming"` // true=streaming incremental (default: true)
+	// HotwordTableID is a hotword vocabulary id from the console; this engine
+	// takes hotwords only by table id.
+	Streaming      bool   `yaml:"streaming"` // true=streaming incremental (default: true)
+	HotwordTableID string `yaml:"hotword_table_id"`
 }
 
 // FileSearchConfig holds configuration for the file search feature.

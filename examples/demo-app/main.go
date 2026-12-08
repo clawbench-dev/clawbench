@@ -432,21 +432,12 @@ func handleTask(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"task": task})
 }
 
-// handleTaskList 列出这个应用自己注册的任务。
+// handleTaskList 说明"列任务"不是平台能力。
+//
+// 应用注册任务时平台会回 taskId；要回看自己的任务，用返回的 id 在任务页面
+// 里找。平台没有给应用开放"列全部任务"的接口——那是用户视角的数据。
 func handleTaskList(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		writeErr(w, http.StatusMethodNotAllowed, fmt.Errorf("POST only"))
-		return
-	}
-	client, err := app.FromRequest(r)
-	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err)
-		return
-	}
-	tasks, err := client.ListTasks(r.Context())
-	if err != nil {
-		writePlatformErr(w, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"tasks": tasks})
+	writeJSON(w, http.StatusNotImplemented, map[string]any{
+		"error": "there is no platform API for listing tasks; keep the taskId returned by CreateTask",
+	})
 }

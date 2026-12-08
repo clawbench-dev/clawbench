@@ -46,6 +46,21 @@ export interface ClawbenchContext {
   uiScale: number
 }
 
+/** 拖到聊天区时交给平台的一条内容（标题 + 正文 + 图片合成一条附件）。 */
+export interface ClawbenchDragItem {
+  /** 卡片上最大的一行文字，通常是这条东西的名字。 */
+  title?: string
+  /** 卡片上的次要一行（例如「待办 · 未完成」）。 */
+  subtitle?: string
+  /** 正文，原样交给 AI。 */
+  text?: string
+  /**
+   * 图片路径，只能用 `upload()` 返回的值（如 `.clawbench/uploads/<哈希>.png`）。
+   * 平台只接受自己分配的上传文件；卡片展示第一张，其余照样随条目一起发送。
+   */
+  images?: string[]
+}
+
 /** 流式调用的取消选项。 */
 export interface ClawbenchStreamOptions {
   signal?: AbortSignal
@@ -74,6 +89,13 @@ export interface ClawbenchClient {
   getContext(): ClawbenchContext | null
   /** 订阅宿主环境变化；注册时已有值会立刻回调一次，返回取消订阅函数。 */
   onContext(fn: (ctx: ClawbenchContext) => void): () => void
+  /**
+   * 订阅"数据可能变了"：AI 完成一轮对话、或同一应用的其它视图改过数据时触发。
+   * 回调里重新取一次自己的数据即可；返回取消订阅函数。
+   */
+  onDataChange(fn: () => void): () => void
+  /** 告诉宿主"我刚改了自己的数据"，让同一应用的其它视图重新取数。 */
+  dataChanged(): void
   /** 流式调平台代发的能力（目前只有 `ai.ask` 支持）。 */
   invokeStream(
     capability: string,
@@ -97,6 +119,18 @@ export interface ClawbenchClient {
     file: Blob,
     filename?: string,
   ): Promise<T>
+  /**
+   * 把一条内容写成拖拽载荷：在页面自己的 `dragstart` 里调用。
+   *
+   * ⚠️ 沙箱页面里**不生效**：页面在不带 `allow-same-origin` 的 iframe 里，对主界面
+   * 来说是跨源文档，浏览器不会把拖拽事件投递给父页面。要真正实现"从应用里拖一条
+   * 到聊天区"，用指针事件驱动并把坐标 postMessage 给父页面，见内置 `todo-app`。
+   *
+   * 返回是否写成功（合成事件里可能没有 `dataTransfer`）。
+   */
+  dragItem(event: DragEvent, item: ClawbenchDragItem): boolean
+  /** 告诉平台这次拖拽结束了（在页面自己的 `dragend` 里调用，可选）。 */
+  dragItemEnd(): void
   /** 把文字和/或图片放进聊天输入框（只放进去，不发送）。 */
   injectChat(text: string, files?: Array<string | { path: string }>): void
 }
@@ -114,6 +148,8 @@ export declare function invoke<T = unknown>(capability: string, payload?: unknow
 export declare function list(path?: string): Promise<ClawbenchDirListing>
 export declare function getContext(): ClawbenchContext | null
 export declare function onContext(fn: (ctx: ClawbenchContext) => void): () => void
+export declare function onDataChange(fn: () => void): () => void
+export declare function dataChanged(): void
 export declare function invokeStream(
   capability: string,
   payload: unknown,
@@ -128,6 +164,8 @@ export declare function requestStream(
   options?: ClawbenchStreamOptions,
 ): Promise<ClawbenchStreamResult>
 export declare function request<T = unknown>(method: string, path: string, body?: unknown): Promise<T>
+export declare function dragItem(event: DragEvent, item: ClawbenchDragItem): boolean
+export declare function dragItemEnd(): void
 export declare function injectChat(text: string, files?: Array<string | { path: string }>): void
 export declare function upload<T = { path: string; name: string; size: number; deduped: boolean }>(
   file: Blob,
@@ -140,9 +178,13 @@ declare const _default: {
   list: typeof list
   getContext: typeof getContext
   onContext: typeof onContext
+  onDataChange: typeof onDataChange
+  dataChanged: typeof dataChanged
   invokeStream: typeof invokeStream
   requestStream: typeof requestStream
   request: typeof request
+  dragItem: typeof dragItem
+  dragItemEnd: typeof dragItemEnd
   injectChat: typeof injectChat
   upload: typeof upload
 }

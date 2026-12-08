@@ -195,7 +195,12 @@ const i18n = createI18n({
     },
     tool: {
       askUser: { name: 'Ask' },
-      permission: { title: 'Permission Request' },
+      permission: {
+        title: 'Permission Request',
+        approved: 'Approved',
+        denied: 'Denied',
+        autoApproved: 'Auto-approved',
+      },
     },
     task: {
       form: {
@@ -528,6 +533,150 @@ describe('ContentBlocks', () => {
       })
       expect(done.find('.tool-spinner').exists()).toBe(false)
       expect(done.find('.tool-check').exists()).toBe(true)
+    })
+
+    it('collapses an approved PermissionApproval into a normal tool pill', async () => {
+      // Once approved, the request is settled work, not a question: it must read
+      // like every other tool call — one pill with the name and the requested
+      // command, not the big interactive card.
+      const wrapper = mountBlocks({
+        toolCallSummary: (b: any) => b?.summary || '',
+        blocks: [{
+          type: 'tool_use', name: 'PermissionApproval', done: true, status: 'success', id: 'perm-ok',
+          output: 'Approved', summary: 'npm test',
+          input: { toolName: 'Bash', toolInput: '{"command":"npm test"}', options: [{ name: 'Allow', kind: 'allow_once', optionId: 'a1' }] },
+        }],
+      })
+      await nextTick()
+      expect(wrapper.find('.tool-detail.chat-inline-card').exists()).toBe(false)
+      const pill = wrapper.find('.chat-tool-call')
+      expect(pill.exists()).toBe(true)
+      expect(pill.find('.tool-name').text()).toBe('PermissionApproval')
+      // The requested detail rides along in the pill; CSS ellipsises overflow.
+      expect(pill.find('.tool-summary').text()).toBe('npm test')
+      // Approved vs denied must read differently: a green badge vs a red one.
+      expect(pill.attributes('data-permission-result')).toBe('approved')
+      expect(pill.find('.permission-pill-result').classes()).toContain('is-approved')
+      expect(pill.find('.permission-pill-result').text()).toBe('Approved')
+    })
+
+    it('opens the detail drawer when an approved permission pill is clicked', async () => {
+      const wrapper = mountBlocks({
+        blocks: [{
+          type: 'tool_use', name: 'PermissionApproval', done: true, status: 'success', id: 'perm-ok',
+          output: 'Approved',
+          input: { toolName: 'Bash', options: [{ name: 'Allow', kind: 'allow_once', optionId: 'a1' }] },
+        }],
+      })
+      await nextTick()
+      await wrapper.find('.chat-tool-call').trigger('click')
+      // An approved permission is not an interactive card any more, so the
+      // click opens the drawer instead of the (no-op) inline toggle.
+      expect(wrapper.emitted('toggle-tool')).toBeFalsy()
+      const events = wrapper.emitted('show-tool-detail')
+      expect(events).toBeTruthy()
+      expect((events!.at(-1)![0] as any).tool_id).toBe('perm-ok')
+    })
+
+    it('collapses the card immediately after the user allows it (no reload)', async () => {
+      // The live block never receives the result output from the server, so the
+      // click itself must settle it — otherwise the card would stay until a
+      // reload re-read the DB block. Reactive array: a real message's blocks are
+      // reactive, and the collapse relies on the mutation re-rendering.
+      const blocks = reactive([{
+        type: 'tool_use', name: 'PermissionApproval', done: false, status: '', id: 'perm-click',
+        input: { toolName: 'Bash', options: [{ name: 'Allow', kind: 'allow_once', optionId: 'a1' }] },
+      }])
+      vi.mocked(handleToolAction).mockReturnValue(true)
+      try {
+        const wrapper = mountBlocks({
+          blocks,
+          formatToolInput: () => '<div class="permission-approval-view"><button class="permission-btn" data-kind="allow_once" data-option-id="a1">Allow</button></div>',
+        })
+        await nextTick()
+        expect(wrapper.find('.tool-detail.chat-inline-card').exists()).toBe(true)
+        await wrapper.find('.permission-btn').trigger('click')
+        await nextTick()
+        expect((blocks[0] as any).done).toBe(true)
+        expect((blocks[0] as any).status).toBe('success')
+        expect((blocks[0] as any).output).toBe('Approved')
+        expect(wrapper.find('.tool-detail.chat-inline-card').exists()).toBe(false)
+        const pill = wrapper.find('.chat-tool-call')
+        expect(pill.exists()).toBe(true)
+        expect(pill.find('.permission-pill-result').classes()).toContain('is-approved')
+      } finally {
+        vi.mocked(handleToolAction).mockReturnValue(false)
+      }
+    })
+
+    it('collapses the card immediately after the user denies it (no reload)', async () => {
+      const blocks = reactive([{
+        type: 'tool_use', name: 'PermissionApproval', done: false, status: '', id: 'perm-click-no',
+        input: { toolName: 'Bash', options: [{ name: 'Deny', kind: 'reject_once', optionId: 'r1' }] },
+      }])
+      vi.mocked(handleToolAction).mockReturnValue(true)
+      try {
+        const wrapper = mountBlocks({
+          blocks,
+          formatToolInput: () => '<div class="permission-approval-view"><button class="permission-btn" data-kind="reject_once" data-option-id="r1">Deny</button></div>',
+        })
+        await nextTick()
+        await wrapper.find('.permission-btn').trigger('click')
+        await nextTick()
+        expect((blocks[0] as any).done).toBe(true)
+        expect((blocks[0] as any).status).toBe('error')
+        expect((blocks[0] as any).output).toBe('Cancelled')
+        expect(wrapper.find('.tool-detail.chat-inline-card').exists()).toBe(false)
+        const pill = wrapper.find('.chat-tool-call')
+        expect(pill.find('.permission-pill-result').classes()).toContain('is-denied')
+      } finally {
+        vi.mocked(handleToolAction).mockReturnValue(false)
+      }
+    })
+
+    it('collapses a DENIED request into a pill with a distinct "denied" badge', () => {
+      // A denial settles the block (done + output) with status "error". It
+      // collapses like an approval, but must read differently: a red "denied"
+      // badge (and red status glyph), not the green approved one.
+      const wrapper = mountBlocks({
+        blocks: [{
+          type: 'tool_use', name: 'PermissionApproval', done: true, status: 'error', id: 'perm-no',
+          output: 'Cancelled',
+          input: { toolName: 'Bash', options: [{ name: 'Deny', kind: 'reject_once', optionId: 'r1' }] },
+        }],
+      })
+      expect(wrapper.find('.tool-detail.chat-inline-card').exists()).toBe(false)
+      const pill = wrapper.find('.chat-tool-call')
+      expect(pill.exists()).toBe(true)
+      expect(pill.attributes('data-permission-result')).toBe('denied')
+      expect(pill.find('.permission-pill-result').classes()).toContain('is-denied')
+      expect(pill.find('.permission-pill-result').text()).toBe('Denied')
+      expect(pill.find('.tool-error-icon').exists()).toBe(true)
+    })
+
+    it('keeps the card (not a pill) for a request that still needs an answer', () => {
+      const wrapper = mountBlocks({
+        blocks: [{
+          type: 'tool_use', name: 'PermissionApproval', done: false, status: '', id: 'perm-wait',
+          input: { toolName: 'Bash', options: [{ name: 'Allow', kind: 'allow_once', optionId: 'a1' }] },
+        }],
+      })
+      expect(wrapper.find('.tool-detail.chat-inline-card').exists()).toBe(true)
+      expect(wrapper.find('.chat-tool-call').exists()).toBe(false)
+    })
+
+    it('keeps the card when done was set without a real answer (cleanup, no output)', () => {
+      // Cleanup/timeout marks the block done without a response; the request is
+      // still unanswered, so it must keep its buttons rather than collapse into
+      // a pill that implies it was approved.
+      const wrapper = mountBlocks({
+        blocks: [{
+          type: 'tool_use', name: 'PermissionApproval', done: true, status: 'success', id: 'perm-cleanup',
+          input: { toolName: 'Bash', options: [{ name: 'Allow', kind: 'allow_once', optionId: 'a1' }] },
+        }],
+      })
+      expect(wrapper.find('.tool-detail.chat-inline-card').exists()).toBe(true)
+      expect(wrapper.find('.chat-tool-call').exists()).toBe(false)
     })
 
     it('sets data-category on tool call', () => {
@@ -951,6 +1100,18 @@ describe('ContentBlocks', () => {
 
     // Without a structured command (backends that do not declare LoginCmd) the
     // banner keeps only the prose instruction: no dead button.
+    it('renders the backend-declared login hint under the error', () => {
+      const wrapper = mountBlocks({
+        blocks: [{
+          type: 'error',
+          reason: 'auth_required',
+          text: 'The agent is not signed in.',
+          login_hint: '运行 claude 登录（TUI 里输入 /login）',
+        }],
+      })
+      expect(wrapper.find('.error-login-hint').text()).toBe('运行 claude 登录（TUI 里输入 /login）')
+    })
+
     it('omits the login button when the backend declares no command', () => {
       const wrapper = mountBlocks({
         blocks: [{ type: 'error', reason: 'auth_required', text: 'Not signed in. Sign in with its CLI.' }],
@@ -959,20 +1120,6 @@ describe('ContentBlocks', () => {
       expect(wrapper.find('.warning-login-btn').exists()).toBe(false)
     })
 
-    // The summary view strips content blocks and rebuilds banners from
-    // summaryCards.warnings, so the action has to survive that path too.
-    it('offers the login command in the summary view as well', () => {
-      const wrapper = mountBlocks({
-        blocks: [],
-        summary: 'Summary text',
-        showingSummary: true,
-        summaryCards: {
-          warnings: [{ type: 'error', reason: 'auth_required', text: 'Not signed in', login_cmd: 'cmdc login' }],
-        },
-      })
-      expect(wrapper.find('.warning-reset-btn').exists()).toBe(false)
-      expect(wrapper.find('.warning-login-btn').exists()).toBe(true)
-    })
 
     // A backend that can sign in from the app carries `login_qr` + its backend
     // id, and the banner then offers the QR action next to the copy command.
@@ -1005,24 +1152,6 @@ describe('ContentBlocks', () => {
       expect(wrapper.find('.warning-qr-btn').exists()).toBe(false)
     })
 
-    it('offers the in-app QR sign-in in the summary view as well', () => {
-      const wrapper = mountBlocks({
-        blocks: [],
-        summary: 'Summary text',
-        showingSummary: true,
-        summaryCards: {
-          warnings: [{
-            type: 'error',
-            reason: 'auth_required',
-            text: 'Not signed in',
-            login_cmd: 'doubao login',
-            backend: 'doubao',
-            login_qr: true,
-          }],
-        },
-      })
-      expect(wrapper.find('.warning-qr-btn').exists()).toBe(true)
-    })
   })
 
   // ── Read-only host: session actions must not render ──
@@ -1084,27 +1213,6 @@ describe('ContentBlocks', () => {
       expect(wrapper.find('.warning-qr-btn').exists()).toBe(false)
     })
 
-    it('hides both actions in the summary view (summaryCards.warnings path)', () => {
-      // 分享页可能以摘要态打开（后端 Finalize 后 content 被剥离成 {"blocks":[]}），
-      // 此时横幅来自 summaryCards.warnings —— 这条分支必须同样受门控，否则
-      // 换个视图按钮就又冒出来了。
-      const wrapper = mountBlocks({
-        readOnly: true,
-        blocks: [],
-        summary: 'Summary text',
-        showingSummary: true,
-        summaryCards: {
-          warnings: [
-            { type: 'warning', reason: 'restart', text: 'Server restarted' },
-            { type: 'error', reason: 'backend_exit', text: 'AI backend exited' },
-          ],
-        },
-      })
-      expect(wrapper.find('.chat-warning-card').exists()).toBe(true)
-      expect(wrapper.find('.chat-error-card').exists()).toBe(true)
-      expect(wrapper.find('.warning-continue-btn').exists()).toBe(false)
-      expect(wrapper.find('.warning-reset-btn').exists()).toBe(false)
-    })
 
     it('still renders both actions in the interactive app', () => {
       // 反证：不能因为加了 readOnly 门控就把正常聊天里的恢复入口也藏了。
@@ -1215,439 +1323,6 @@ describe('ContentBlocks', () => {
         cancelled: true,
       })
       expect(wrapper.find('.chat-cancelled-mark-inline').exists()).toBe(true)
-    })
-  })
-
-  // ── Summary mode ──
-
-  describe('summary mode', () => {
-    it('shows summary text when showingSummary and summary are set', () => {
-      const wrapper = mountBlocks({
-        blocks: [{ type: 'text', text: 'Original content' }],
-        summary: 'Summary text',
-        showingSummary: true,
-      })
-      expect(wrapper.html()).toContain('Summary text')
-    })
-
-    // 默认「混合」模式下除最后一条回复外都显示摘要，而摘要正文和原文是同一份
-    // markdown HTML。摘要必须走 RichTextBlock，否则里面的表格停在旧表头、
-    // 没有「简单表 / 数据表」切换（用户 2026-11-17 报告）。
-    it('renders tables in the summary body through the shared DataTable', () => {
-      const tableHtml = '<div class="table-block-wrapper word-wrap">'
-        + '<div class="table-block-header"><span class="table-block-label">Table</span></div>'
-        + '<div class="table-wrap"><table><thead><tr><th>region</th><th>q1</th></tr></thead>'
-        + '<tbody><tr><td>East</td><td>10</td></tr><tr><td>West</td><td>5</td></tr></tbody></table></div></div>'
-      const wrapper = mountBlocks({
-        blocks: [],
-        summary: 'Summary with table',
-        showingSummary: true,
-        renderTextBlock: () => tableHtml,
-      })
-      expect(wrapper.find('.dt').exists()).toBe(true)
-      expect(wrapper.find('.dt-mode-btn').exists()).toBe(true)
-      expect(wrapper.find('.dt-grid tbody tr').exists()).toBe(true)
-    })
-
-    it('renders restart warning banner from summaryCards.warnings (summary view)', async () => {
-      const wrapper = mountBlocks({
-        blocks: [],
-        summary: 'Summary text',
-        showingSummary: true,
-        summaryCards: {
-          warnings: [{ type: 'warning', reason: 'restart', text: 'Server restarted, AI response interrupted' }],
-        },
-      })
-      const card = wrapper.find('.chat-warning-card')
-      expect(card.exists()).toBe(true)
-      expect(card.text()).toContain('Server restarted, AI response interrupted')
-      const btn = card.find('.warning-continue-btn')
-      expect(btn.exists()).toBe(true)
-      await btn.trigger('click')
-      expect(wrapper.emitted('send-message')).toBeTruthy()
-      expect(wrapper.emitted('send-message')![0]).toEqual(['Continue'])
-    })
-
-    it('renders error banner from summaryCards.warnings with reset button', async () => {
-      const wrapper = mountBlocks({
-        blocks: [],
-        summary: 'Summary text',
-        showingSummary: true,
-        summaryCards: {
-          warnings: [{ type: 'error', reason: 'backend_exit', text: 'AI backend exited' }],
-        },
-      })
-      const card = wrapper.find('.chat-error-card')
-      expect(card.exists()).toBe(true)
-      expect(card.text()).toContain('AI backend exited')
-      const btn = card.find('.warning-reset-btn')
-      expect(btn.exists()).toBe(true)
-      await btn.trigger('click')
-      expect(wrapper.emitted('reset-session')).toBeTruthy()
-      expect(wrapper.emitted('reset-session')![0]).toEqual([{ reason: 'backend_exit' }])
-    })
-
-    it('renders severe warning (disconnect/timeout/panic) as error-level card from summaryCards.warnings', async () => {
-      const wrapper = mountBlocks({
-        blocks: [],
-        summary: 'Summary text',
-        showingSummary: true,
-        summaryCards: {
-          warnings: [{ type: 'warning', reason: 'disconnect', text: 'Connection lost' }],
-        },
-      })
-      // isSevereWarning({reason:'disconnect'}) → red error card, not amber.
-      const card = wrapper.find('.chat-error-card')
-      expect(card.exists()).toBe(true)
-      expect(card.text()).toContain('Connection lost')
-      const btn = card.find('.warning-reset-btn')
-      expect(btn.exists()).toBe(true)
-      await btn.trigger('click')
-      expect(wrapper.emitted('reset-session')).toBeTruthy()
-      expect(wrapper.emitted('reset-session')![0]).toEqual([{ reason: 'disconnect' }])
-    })
-
-    it('does not render warning banners when summaryCards has no warnings', () => {
-      const wrapper = mountBlocks({
-        blocks: [],
-        summary: 'Summary text',
-        showingSummary: true,
-        summaryCards: { tools: [], taskIDs: [], askQuestions: [] },
-      })
-      expect(wrapper.find('.chat-warning-card').exists()).toBe(false)
-      expect(wrapper.find('.chat-error-card').exists()).toBe(false)
-    })
-
-    it('does not render summary warnings in original mode (blocks branch)', () => {
-      const wrapper = mountBlocks({
-        blocks: [{ type: 'text', text: 'Original content' }],
-        summary: 'Summary text',
-        showingSummary: false,
-        summaryCards: { warnings: [{ type: 'warning', reason: 'restart', text: 'Server restarted' }] },
-      })
-      // Summary-only warnings must not leak into the original-content view.
-      expect(wrapper.html()).toContain('Original content')
-      expect(wrapper.find('.chat-warning-card').exists()).toBe(false)
-    })
-
-    it('hides summary when showingSummary is false', () => {
-      const wrapper = mountBlocks({
-        blocks: [{ type: 'text', text: 'Original content' }],
-        summary: 'Summary text',
-        showingSummary: false,
-      })
-      // Summary div should be hidden via v-show
-      const summaryDiv = wrapper.find('[v-show]')
-      // The original content should be visible
-      expect(wrapper.html()).toContain('Original content')
-    })
-
-    it('renders summary text and a tool card from summaryCards.tools (no block traversal)', () => {
-      const wrapper = mountBlocks({
-        blocks: [],
-        summary: 'sum text',
-        showingSummary: true,
-        summaryCards: {
-          tools: [{ name: 'AskUserQuestion', id: 't1', input: { question: 'go?' } }],
-          taskIDs: [],
-          askQuestions: [],
-        },
-      })
-      expect(wrapper.html()).toContain('sum text')
-      expect(wrapper.html()).toContain('AskUserQuestion')
-      // Auto-expand tool from summary cards renders as a unified inline card
-      expect(wrapper.find('.tool-detail.chat-inline-card').exists()).toBe(true)
-    })
-
-    // Same contract as the original-content path: the summary card's payload must
-    // carry the elapsed time itself. The share page opens on summaries and has no
-    // live-block watcher to fill the gap, so this path is the one a reader
-    // actually clicks.
-    it('carries duration_ms on a summary tool card click', async () => {
-      const wrapper = mountBlocks({
-        blocks: [],
-        summary: 'sum text',
-        showingSummary: true,
-        summaryCards: {
-          tools: [{ name: 'Bash', id: 'tool-sum-dur', done: true, status: 'success', duration_ms: 4321 }],
-          taskIDs: [],
-          askQuestions: [],
-        },
-      })
-      const card = wrapper.findAll('.chat-tool-call').find((c) => c.text().includes('Bash'))
-      expect(card, 'a clickable Bash pill must render in the summary view').toBeTruthy()
-      await card!.trigger('click')
-      const detail = wrapper.emitted('show-tool-detail')!.at(-1)![0] as any
-      expect(detail.duration_ms).toBe(4321)
-    })
-
-    // `ti` indexes summaryCards.tools, NOT the message's blocks. Passing it as
-    // blockIdx made the drawer's live-block watcher read whatever block sat at
-    // that position in the message and copy ITS done/status/duration onto this
-    // card — a summary pill then showed "still executing" because an unrelated,
-    // unfinished tool happened to share the index.
-    it('shows the tool summary on a summary-view pill', async () => {
-      // The original-view pill carries the step's own line ("Read file ·
-      // utils/path.ts"); the summary view rebuilt the same pill without it, so
-      // every row read as a bare tool name.
-      const wrapper = mountBlocks({
-        blocks: [],
-        summary: 'sum text',
-        showingSummary: true,
-        toolCallSummary: (b: any) => b?.summary || '',
-        summaryCards: {
-          tools: [{ name: 'Read', id: 'tool-sum', done: true, status: 'success', summary: 'utils/path.ts' }],
-          taskIDs: [],
-          askQuestions: [],
-        },
-      })
-      const card = wrapper.findAll('.chat-tool-call').find((c) => c.text().includes('Read'))
-      expect(card).toBeTruthy()
-      expect(card!.find('.tool-summary').text()).toBe('utils/path.ts')
-    })
-
-    it('does not hand a block index to the drawer for a summary tool card', async () => {
-      const wrapper = mountBlocks({
-        blocks: [{ type: 'tool_use', name: 'Bash', id: 'tool-live', done: false }],
-        summary: 'sum text',
-        showingSummary: true,
-        summaryCards: {
-          tools: [{ name: 'Read', id: 'tool-sum', done: true, status: 'success' }],
-          taskIDs: [],
-          askQuestions: [],
-        },
-      })
-      const card = wrapper.findAll('.chat-tool-call').find((c) => c.text().includes('Read'))
-      expect(card, 'a clickable Read pill must render in the summary view').toBeTruthy()
-      await card!.trigger('click')
-
-      const detail = wrapper.emitted('show-tool-detail')!.at(-1)![0] as any
-      expect(detail.tool_id).toBe('tool-sum')
-      expect(detail.blockIdx).toBeUndefined()
-    })
-
-    it('hides PermissionApproval cards in summary view (actionable-only, no dead buttons)', () => {
-      const wrapper = mountBlocks({
-        blocks: [],
-        summary: 'sum text',
-        showingSummary: true,
-        summaryCards: {
-          tools: [
-            { name: 'PermissionApproval', id: 'perm-s', done: true, status: 'error', output: 'Cancelled', input: { toolName: 'Bash' } },
-            { name: 'AskUserQuestion', id: 'ask-s', input: { question: 'go?' } },
-          ],
-          taskIDs: [],
-          askQuestions: [],
-        },
-      })
-      // Only the AskUserQuestion card survives; the permission card is dropped.
-      expect(wrapper.html()).not.toContain('Permission Request')
-      expect(wrapper.findAll('.tool-detail.chat-inline-card')).toHaveLength(1)
-      expect(wrapper.html()).toContain('AskUserQuestion')
-    })
-
-    it('filters PermissionApproval case-insensitively regardless of list order', () => {
-      const wrapper = mountBlocks({
-        blocks: [],
-        summary: 'sum text',
-        showingSummary: true,
-        summaryCards: {
-          tools: [
-            { name: 'permissionapproval', id: 'perm-lc', input: { toolName: 'Bash' } },
-            { name: 'AskUserQuestion', id: 'ask-a', input: { question: 'first?' } },
-            { name: 'PERMISSIONAPPROVAL', id: 'perm-uc', input: { toolName: 'Read' } },
-            { name: 'AskUserQuestion', id: 'ask-b', input: { question: 'second?' } },
-          ],
-          taskIDs: [],
-          askQuestions: [],
-        },
-      })
-      // Both casings of the permission card are dropped; both ask cards remain.
-      expect(wrapper.findAll('.tool-detail.chat-inline-card')).toHaveLength(2)
-      expect(wrapper.html()).not.toContain('Permission Request')
-    })
-
-    it('renders no permission card when summaryCards.tools only holds PermissionApproval', () => {
-      const wrapper = mountBlocks({
-        blocks: [],
-        summary: 'sum text',
-        showingSummary: true,
-        summaryCards: {
-          tools: [{ name: 'PermissionApproval', id: 'perm-only', done: true, status: 'success', output: 'ok', input: { toolName: 'Bash' } }],
-          taskIDs: [],
-          askQuestions: [],
-        },
-      })
-      expect(wrapper.find('.tool-detail.chat-inline-card').exists()).toBe(false)
-      expect(wrapper.find('.chat-tool-call').exists()).toBe(false)
-      expect(wrapper.html()).not.toContain('Permission Request')
-    })
-
-    it('handles summaryCards.tools being null/absent without crashing', () => {
-      const wrapper = mountBlocks({
-        blocks: [],
-        summary: 'sum text',
-        showingSummary: true,
-        summaryCards: { taskIDs: [], askQuestions: [] },
-      })
-      expect(wrapper.find('.tool-detail.chat-inline-card').exists()).toBe(false)
-      expect(wrapper.html()).toContain('sum text')
-    })
-
-    // Real shape from message 65835: the terminal tool_use was AskUserQuestion
-    // whose only question had an EMPTY `question` field (a header plus options,
-    // no prompt). The summary card must still render from the options — the
-    // user reported this as "the message with the question card is blank".
-    it('renders an ask card whose question text is empty but options exist', () => {
-      const formatToolInput = vi.fn((input: any) => JSON.stringify(input))
-      const wrapper = mountBlocks({
-        blocks: [],
-        summary: 'Reasoning prose that is NOT the answer',
-        showingSummary: true,
-        summaryCards: {
-          tools: [{
-            name: 'AskUserQuestion',
-            id: 'ask-19c87d02',
-            done: true,
-            input: {
-              questions: [{
-                header: '接下来怎么修？',
-                multiSelect: false,
-                question: '',
-                options: [
-                  { label: '改代理', description: '只动我们自己的 Go 代码' },
-                  { label: '改客户端', description: '在 ACP 消费处兼容' },
-                ],
-              }],
-            },
-          }],
-          taskIDs: [],
-          askQuestions: [],
-        },
-        formatToolInput,
-      })
-
-      expect(wrapper.find('.tool-detail.chat-inline-card').exists()).toBe(true)
-      expect(wrapper.html()).toContain('接下来怎么修？')
-      expect(wrapper.html()).not.toBe('')
-    })
-
-    it('renders an ask-question card from summaryCards.askQuestions via formatToolInput', () => {
-      const formatToolInput = vi.fn((input: any) => JSON.stringify(input))
-      const wrapper = mountBlocks({
-        blocks: [],
-        summary: 'sum text',
-        showingSummary: true,
-        summaryCards: {
-          tools: [],
-          taskIDs: [],
-          askQuestions: [{ header: '', multiSelect: false, question: 'Continue?', options: [{ label: 'Yes' }] }],
-        },
-        formatToolInput,
-      })
-      // The card also receives an askKey so its answer state can be restored
-      // after a re-render (see askQuestionState.ts).
-      expect(formatToolInput).toHaveBeenCalledWith(
-        { questions: [{ header: '', multiSelect: false, question: 'Continue?', options: [{ label: 'Yes' }] }] },
-        'AskUserQuestion',
-        { askKey: 'no-session|summary:msg-1' },
-      )
-      expect(wrapper.html()).toContain('Continue?')
-      // summaryCards.askQuestions renders as a unified inline card
-      expect(wrapper.find('.tool-detail.chat-inline-card').exists()).toBe(true)
-    })
-
-    it('renders a scheduled-task card from summaryCards.taskIDs with fetched task data', async () => {
-      const apiGetMock = vi.mocked(apiGet)
-      apiGetMock.mockResolvedValue({
-        tasks: [
-          { id: 42, name: 'Nightly', status: 'active', cronExpr: '0 0 * * *', agentId: 'a1', repeatMode: 'once', maxRuns: 1, lastRunAt: '', nextRunAt: '' },
-        ],
-      })
-      const wrapper = mountBlocks({
-        blocks: [],
-        summary: 'sum text',
-        showingSummary: true,
-        summaryCards: {
-          tools: [],
-          taskIDs: [42],
-          askQuestions: [],
-        },
-      })
-      await flushPromises()
-      await nextTick()
-      const card = wrapper.find('.scheduled-task-card')
-      expect(card.exists()).toBe(true)
-      expect(card.html()).toContain('Nightly')
-
-      // Clicking the card emits task-card-click with the task id.
-      await card.trigger('click')
-      expect(wrapper.emitted('task-card-click')).toBeTruthy()
-      expect(wrapper.emitted('task-card-click')![0][0]).toBe(42)
-    })
-
-    it('renders an event task card with its subscription rather than cron-only fields', async () => {
-      // The card was extracted from this component precisely so both trigger
-      // modes render from one implementation; this pins the summary-mode wiring
-      // (data fetched from /api/tasks) to the event branch.
-      const apiGetMock = vi.mocked(apiGet)
-      apiGetMock.mockResolvedValue({
-        tasks: [
-          {
-            id: 41, name: 'Review new PRs', status: 'active', agentId: 'a1',
-            triggerMode: 'event', eventTypes: 'pr.opened',
-            // Inert for event tasks — must not be rendered as the trigger.
-            cronExpr: '', repeatMode: 'unlimited', maxRuns: 0, lastRunAt: '', nextRunAt: '',
-          },
-        ],
-      })
-      const wrapper = mountBlocks({
-        blocks: [],
-        summary: 'sum text',
-        showingSummary: true,
-        summaryCards: { tools: [], taskIDs: [41], askQuestions: [] },
-      })
-      await flushPromises()
-      await nextTick()
-      const card = wrapper.find('.scheduled-task-card')
-      expect(card.exists()).toBe(true)
-      expect(card.classes()).toContain('is-event')
-      expect(card.find('.stask-chip').text()).toContain('Opened')
-      expect(card.text()).toContain('Events to watch')
-      // No blank schedule line, no fabricated repeat mode, no "next run: none".
-      expect(card.text()).not.toContain('Frequency')
-      expect(card.text()).not.toContain('Repeat')
-      expect(card.text()).not.toContain('Next run')
-    })
-
-    it('does NOT mark a summary task deleted when the store list is empty (app reset / not yet populated)', async () => {
-      const apiGetMock = vi.mocked(apiGet)
-      apiGetMock.mockResolvedValue({
-        tasks: [
-          { id: 99, name: 'KeepMe', status: 'active', cronExpr: '0 0 * * *', agentId: 'a1', repeatMode: 'once', maxRuns: 1, lastRunAt: '', nextRunAt: '' },
-        ],
-      })
-      const wrapper = mountBlocks({
-        blocks: [],
-        summary: 'sum text',
-        showingSummary: true,
-        summaryCards: {
-          tools: [],
-          taskIDs: [99],
-          askQuestions: [],
-        },
-      })
-      await flushPromises()
-      await nextTick()
-      expect(wrapper.find('.scheduled-task-card').exists()).toBe(true)
-      expect(wrapper.html()).toContain('KeepMe')
-
-      // Simulate an app reset / empty global store list — must NOT mark the task deleted.
-      store.state.tasks = []
-      await nextTick()
-      await flushPromises()
-      expect(wrapper.html()).toContain('KeepMe')
-      expect(wrapper.html()).not.toContain('taskDeleted')
     })
   })
 
@@ -1985,17 +1660,6 @@ describe('ContentBlocks', () => {
   })
 })
 
-describe('summary mode with empty blocks (backend stripped content)', () => {
-  it('renders summary text even when blocks are empty', () => {
-    const wrapper = mountBlocks({
-      blocks: [],
-      summary: 'Service currently serves new bundle index-DVJhC1nf.js',
-      showingSummary: true,
-    })
-    expect(wrapper.html()).toContain('index-DVJhC1nf.js')
-    expect(wrapper.html()).toContain('Service currently')
-  })
-})
 
 describe('handleToolDetailInput', () => {
   beforeEach(() => {
@@ -2269,103 +1933,10 @@ describe('ContentBlocks — multiple ask cards merged into one', () => {
     expect(wrapper.html()).toContain('ToolQ')
   })
 
-  it('merges multiple AskUserQuestion cards in summary view', () => {
-    const wrapper = mountBlocks({
-      blocks: [],
-      summary: 'sum text',
-      showingSummary: true,
-      summaryCards: {
-        tools: [
-          { name: 'AskUserQuestion', id: 'ask-a', input: { questions: [{ question: 'SQ1', options: [{ label: 'A' }] }] } },
-          { name: 'AskUserQuestion', id: 'ask-b', input: { questions: [{ question: 'SQ2', options: [{ label: 'B' }] }] } },
-        ],
-        taskIDs: [],
-        askQuestions: [],
-      },
-      formatToolInput: echoFormat,
-    })
-    expect(wrapper.findAll('.tool-detail.chat-inline-card')).toHaveLength(1)
-    expect(wrapper.findAll('.ask-question-item')).toHaveLength(2)
-    expect(wrapper.html()).toContain('SQ1')
-    expect(wrapper.html()).toContain('SQ2')
-  })
 
-  it('merges summaryCards.askQuestions with summaryCards.tools ask cards in summary view', () => {
-    const wrapper = mountBlocks({
-      blocks: [],
-      summary: 'sum text',
-      showingSummary: true,
-      summaryCards: {
-        tools: [
-          { name: 'AskUserQuestion', id: 'ask-t', input: { questions: [{ question: 'ToolQ', options: [{ label: 'A' }] }] } },
-        ],
-        taskIDs: [],
-        askQuestions: [{ question: 'XmlQ', options: [{ label: 'B' }] }],
-      },
-      formatToolInput: echoFormat,
-    })
-    expect(wrapper.findAll('.tool-detail.chat-inline-card')).toHaveLength(1)
-    expect(wrapper.findAll('.ask-question-item')).toHaveLength(2)
-    expect(wrapper.html()).toContain('ToolQ')
-    expect(wrapper.html()).toContain('XmlQ')
-  })
 
-  it('does not list a question twice when both summary sources carry the same card', () => {
-    // A summary written from the pre-conversion blocks keeps the text-card copy
-    // in askQuestions AND the converted tool block in tools — one card described
-    // twice. The merged card must show each question once.
-    const same = { header: 'H', question: 'SameQ', options: [{ label: 'A' }, { label: 'B' }] }
-    const wrapper = mountBlocks({
-      blocks: [],
-      summary: 'sum text',
-      showingSummary: true,
-      summaryCards: {
-        tools: [{ name: 'AskUserQuestion', id: 'ask-t', input: { questions: [same] } }],
-        taskIDs: [],
-        askQuestions: [same],
-      },
-      formatToolInput: echoFormat,
-    })
-    expect(wrapper.findAll('.ask-question-item')).toHaveLength(1)
-    expect(wrapper.html()).toContain('SameQ')
-  })
 
-  it('renders a single summary ask card unchanged when there is only one source', () => {
-    const wrapper = mountBlocks({
-      blocks: [],
-      summary: 'sum text',
-      showingSummary: true,
-      summaryCards: {
-        tools: [],
-        taskIDs: [],
-        askQuestions: [{ question: 'SoloQ', options: [{ label: 'B' }] }],
-      },
-      formatToolInput: echoFormat,
-    })
-    expect(wrapper.findAll('.tool-detail.chat-inline-card')).toHaveLength(1)
-    expect(wrapper.findAll('.ask-question-item')).toHaveLength(1)
-    expect(wrapper.html()).toContain('SoloQ')
-  })
 
-  it('keeps a malformed ask tool card visible in summary view (only valid ask tools merge)', () => {
-    const wrapper = mountBlocks({
-      blocks: [],
-      summary: 'sum text',
-      showingSummary: true,
-      summaryCards: {
-        tools: [
-          { name: 'AskUserQuestion', id: 'ask-good', input: { questions: [{ question: 'GoodQ', options: [{ label: 'A' }] }] } },
-          { name: 'AskUserQuestion', id: 'ask-bad', input: { ask: '<item>broken</tool>' } },
-        ],
-        taskIDs: [],
-        askQuestions: [],
-      },
-      formatToolInput: echoFormat,
-    })
-    // Merged card (from the valid tool) + the malformed tool's own card.
-    expect(wrapper.findAll('.tool-detail.chat-inline-card')).toHaveLength(2)
-    expect(wrapper.html()).toContain('GoodQ')
-  })
 
   it('does not merge a top-level ask card with a sub-agent ask card (group boundary)', () => {
     // A sub-agent's question renders nested under its Agent group; the main
@@ -3115,28 +2686,6 @@ describe('AskUserQuestion card identity', () => {
     expect(keys).toContain('sess-1|text:msg-1-0')
   })
 
-  it('keys a summary-view tool card by its tool id', async () => {
-    const formatToolInput = vi.fn(() => '<div class="ask-question-view"></div>')
-    mountBlocks({
-      sessionId: 'sess-1',
-      blocks: [],
-      summary: 'sum',
-      showingSummary: true,
-      summaryCards: {
-        tools: [{ name: 'AskUserQuestion', id: 'ask-s1', input: { questions: [{ header: 'H', options: [{ label: 'A' }] }] } }],
-        taskIDs: [],
-        askQuestions: [],
-      },
-      formatToolInput,
-    })
-    await nextTick()
-
-    expect(formatToolInput).toHaveBeenCalledWith(
-      expect.anything(),
-      'AskUserQuestion',
-      expect.objectContaining({ askKey: 'sess-1|tool:ask-s1' }),
-    )
-  })
 
   it('falls back to a positional key when a tool block carries no id', async () => {
     // Slim blocks loaded before their input is fetched have no id yet. The card
@@ -4309,6 +3858,57 @@ describe('compact tool calls', () => {
     expect(strip.find('.tool-group-chevron').exists()).toBe(true)
   })
 
+  it('streams a live thought\'s reasoning under the folded row', async () => {
+    // The row IS that chip's header, so folding the reasoning away hides
+    // exactly what the reader is watching. It streams directly under the row
+    // (same look as a standalone thinking chip), while the chevron still
+    // unfolds the WHOLE run.
+    const wrapper = mountBlocks({
+      streaming: true,
+      blocks: [
+        tool('Read', 't1'),
+        { type: 'thinking', text: 'considering the next move', done: false },
+      ],
+    })
+    await nextTick()
+    const live = wrapper.find('.chat-tool-group-live-thinking')
+    expect(live.exists()).toBe(true)
+    expect(live.classes()).toContain('thinking-streaming')
+    expect(live.find('.thinking-inline-content').text()).toContain('considering the next move')
+    // The row stays the chip's header — no duplicate header inside the body.
+    expect(live.find('.thinking-header').exists()).toBe(false)
+    expect(wrapper.find('.chat-tool-group-strip .tool-group-chevron').exists()).toBe(true)
+  })
+
+  it('drops the live reasoning once the thought finishes', async () => {
+    const wrapper = mountBlocks({
+      streaming: true,
+      blocks: [tool('Read', 't1'), { type: 'thinking', text: 'thinking…', done: false }],
+    })
+    await nextTick()
+    expect(wrapper.find('.chat-tool-group-live-thinking').exists()).toBe(true)
+    await wrapper.setProps({
+      blocks: [tool('Read', 't1'), { type: 'thinking', text: 'thinking…', done: true }],
+    })
+    await nextTick()
+    expect(wrapper.find('.chat-tool-group-live-thinking').exists()).toBe(false)
+  })
+
+  it('hands the reasoning back to the body once the run is unfolded', async () => {
+    const wrapper = mountBlocks({
+      streaming: true,
+      blocks: [tool('Read', 't1'), { type: 'thinking', text: 'thinking…', done: false }],
+    })
+    await nextTick()
+    expect(wrapper.find('.chat-tool-group-live-thinking').exists()).toBe(true)
+    await wrapper.find('.chat-tool-group-strip').trigger('click')
+    await nextTick()
+    // The unfolded body renders the chip normally (with its own header); the
+    // under-row preview must not double it.
+    expect(wrapper.find('.chat-tool-group-live-thinking').exists()).toBe(false)
+    expect(wrapper.find('.chat-run-body .chat-thinking').exists()).toBe(true)
+  })
+
   it('rolls ONE label through the state switches instead of snapping', async () => {
     // The label goes Bash → 深度思考 → counts as a run moves on. Each switch is
     // a text change on the same RollingText, which holds the old line for its
@@ -4717,6 +4317,59 @@ describe('compact tool calls', () => {
     await nextTick()
     // The two plain tools fold; the ask card renders on its own.
     expect(wrapper.find('[data-tool-group]').attributes('data-tool-count')).toBe('2')
+    expect(wrapper.find('.tool-detail.chat-inline-card').exists()).toBe(true)
+  })
+
+  it('folds an approved permission request into the run, like any other tool call', async () => {
+    // An approved (or auto-approved) request is settled work. It must join the
+    // compact run; only a request still waiting for an answer stays out as a
+    // standalone card.
+    const approved = {
+      type: 'tool_use', name: 'PermissionApproval', id: 'perm1', done: true, status: 'success',
+      output: 'Approved', summary: 'npm test',
+      input: { toolName: 'Bash', toolInput: '{"command":"npm test"}', options: [{ name: 'Allow', kind: 'allow_once', optionId: 'a1' }] },
+    }
+    const wrapper = mountBlocks({
+      toolCallSummary: (b: any) => b?.summary || '',
+      blocks: [tool('Read', 't1'), approved],
+    })
+    await nextTick()
+    expect(wrapper.find('[data-tool-group]').attributes('data-tool-count')).toBe('2')
+    expect(wrapper.find('.tool-detail.chat-inline-card').exists()).toBe(false)
+  })
+
+  it('folds a DENIED permission request into the run without counting it as failed', async () => {
+    // A denial is a decision, not a failed step — the command never ran because
+    // the user said no. It folds like an approval, but must not make the row
+    // claim "1 failed".
+    const denied = {
+      type: 'tool_use', name: 'PermissionApproval', id: 'perm1', done: true, status: 'error',
+      output: 'Cancelled',
+      input: { toolName: 'Bash', options: [{ name: 'Deny', kind: 'reject_once', optionId: 'r1' }] },
+    }
+    const wrapper = mountBlocks({
+      blocks: [tool('Read', 't1'), denied],
+    })
+    await nextTick()
+    const row = wrapper.find('[data-tool-group]')
+    expect(row.exists()).toBe(true)
+    expect(row.attributes('data-tool-count')).toBe('2')
+    expect(row.attributes('data-tool-failed')).toBe('0')
+    // No red "failed" verdict on the row.
+    expect(row.find('.tool-group-failed').exists()).toBe(false)
+  })
+
+  it('keeps an unanswered permission request out of the run', async () => {
+    const pending = {
+      type: 'tool_use', name: 'PermissionApproval', id: 'perm1', done: false, status: '',
+      input: { toolName: 'Bash', options: [{ name: 'Allow', kind: 'allow_once', optionId: 'a1' }] },
+    }
+    const wrapper = mountBlocks({
+      blocks: [tool('Read', 't1'), pending],
+    })
+    await nextTick()
+    // Only the plain Read call is foldable, and a one-step run is left alone.
+    expect(wrapper.find('[data-tool-group]').exists()).toBe(false)
     expect(wrapper.find('.tool-detail.chat-inline-card').exists()).toBe(true)
   })
 })

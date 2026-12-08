@@ -160,7 +160,15 @@ func (c *ACPConn) applyModelSelection(ctx context.Context, acpSID, value string)
 		return nil
 	}
 	if c.keepUnlistedModel(value) {
-		return nil
+		// A value stored before the picker learned to fill the empty variant
+		// slot (issue #791) is no longer advertised, yet it names a model the
+		// agent DOES offer — as its thinking sibling. Heal it here instead of
+		// leaving the session pinned to a value the agent rejects.
+		healed, ok := c.advertisedVariantSibling(value)
+		if !ok {
+			return nil
+		}
+		value = healed
 	}
 	if method := c.modelSwitchMethodFor(); method != "" {
 		return c.applyModelViaSetModel(ctx, acpSID, method, value)
@@ -170,6 +178,30 @@ func (c *ACPConn) applyModelSelection(ctx context.Context, acpSID, value string)
 		value:    value,
 		label:    "model",
 	})
+}
+
+// advertisedVariantSibling returns the advertised id naming the same model with
+// an explicit reasoning variant, for a stored id whose encoded variant slot is
+// empty (`m:<provider>:<model>:v:`).
+//
+// MiniMax Code (mcode) rejects the empty slot on a switch with
+// `-32603 Invalid model reasoning` (issue #791), and sessions created before
+// the picker filled that slot still have it stored. Only an id the agent really
+// advertises is returned, so this never invents a value the agent cannot run.
+func (c *ACPConn) advertisedVariantSibling(value string) (string, bool) {
+	agentID := c.AgentID()
+	if agentID == "" || !strings.HasPrefix(value, "m:") || !strings.HasSuffix(value, ":v:") {
+		return "", false
+	}
+	reg := GetAgentCapabilityRegistry()
+	if !reg.HasModelList(agentID) {
+		return "", false
+	}
+	filled := value + defaultModelVariant
+	if !reg.IsModelAvailable(agentID, filled) {
+		return "", false
+	}
+	return filled, true
 }
 
 // keepUnlistedModel reports whether value must be left alone because it is a
@@ -309,7 +341,11 @@ func (c *ACPConn) reapplyModelSelection(ctx context.Context, acpSID, value strin
 	// reroute the next turn. Safe under c.mu — keepUnlistedModel only takes the
 	// leaf stateMu.
 	if c.keepUnlistedModel(value) {
-		return
+		healed, ok := c.advertisedVariantSibling(value)
+		if !ok {
+			return
+		}
+		value = healed
 	}
 	method := c.modelSwitchMethodFor()
 	if method == "" {

@@ -17,6 +17,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"path/filepath"
 	"strings"
 	"time"
@@ -396,6 +397,14 @@ func buildSpec(req ai.ChatRequest) (agentcore.Spec, error) {
 		}
 	}
 
+	// The lookup takes the id AS THE REQUEST CARRIES IT, not the bare name
+	// buildClient hands the wire: a picker id carries a "p<id>:" scope the
+	// catalog does not know, and an UNKNOWN window turns compaction off — the
+	// conversation then grows until the endpoint refuses it.
+	window := model.ModelTokenWindow(req.Model)
+	if req.Model == "" {
+		window = model.ModelContextWindow(modelID)
+	}
 	return agentcore.Spec{
 		Client:       client,
 		SystemPrompt: req.SystemPrompt,
@@ -419,12 +428,12 @@ func buildSpec(req ai.ChatRequest) (agentcore.Spec, error) {
 		// The window comes from the model catalog. Zero means "unknown", which
 		// disables compaction rather than guessing: compacting a conversation
 		// that fits loses information for nothing.
-		ContextWindow: model.ModelContextWindow(modelID),
+		ContextWindow: window,
 		// A summary stored by an earlier turn replaces the turns it stood for,
 		// so a long session compacts once instead of re-summarizing the same
 		// history on every turn.
 		PriorSummary: req.PriorSummary,
-		Summarize:    summarizer(client),
+		Summarize:    summarizer(client, window),
 	}, nil
 }
 
@@ -437,34 +446,165 @@ func buildSpec(req ai.ChatRequest) (agentcore.Spec, error) {
 //
 // The system prompt is fixed and separate from the agent's own: compaction is a
 // mechanical transcription task, and handing it the agent's persona would make
-// it answer the conversation instead of summarizing it.
+// it answer the conversation instead of summarizing it. It explicitly says
+// "do not continue the conversation", because a summary request looks exactly
+// like a chat turn to the model.
+//
+// The layout follows pi: the conversation comes first inside <conversation>
+// tags, the previous summary (when there is one) inside <previous-summary>,
+// and the instruction LAST. The instruction begins with "The messages above",
+// so putting it first would point at nothing.
 //
 // The model is the client's own: buildClient already resolved the turn's model
 // into its Config, so there is no separate override to apply here.
-func summarizer(client llm.Client) func(context.Context, string) (string, error) {
-	return func(ctx context.Context, text string) (string, error) {
-		stream, err := client.Stream(ctx, llm.Request{
-			System:          compaction.SummaryPrompt,
-			Messages:        []llm.Message{llm.TextMessage(llm.RoleUser, text)},
-			MaxOutputTokens: compaction.MaxSummaryTokens,
-			// Summarizing is transcription, not composition: a low temperature
-			// keeps it from embellishing facts a later turn will rely on.
-			Temperature: 0.1,
-		})
-		if err != nil {
-			return "", err
+func summarizer(client llm.Client, windowTokens int) func(context.Context, string, string) (string, error) {
+	return func(ctx context.Context, conversation, previousSummary string) (string, error) {
+		prompt := compaction.SummaryPrompt
+		if previousSummary != "" {
+			prompt = compaction.UpdateSummaryPrompt
 		}
-		var b strings.Builder
-		for ev := range stream {
-			switch ev.Kind {
-			case llm.KindText:
-				b.WriteString(ev.Text)
-			case llm.KindError:
-				return "", ev.Err
-			}
+		var request strings.Builder
+		request.WriteString("<conversation>\n")
+		request.WriteString(conversation)
+		request.WriteString("\n</conversation>\n\n")
+		if previousSummary != "" {
+			request.WriteString("<previous-summary>\n")
+			request.WriteString(previousSummary)
+			request.WriteString("\n</previous-summary>\n\n")
 		}
-		return b.String(), nil
+		request.WriteString(prompt)
+
+		// The summary is an output, so it also has to fit the model's own
+		// output ceiling. A 13k request against a model that caps at 4k is a
+		// rejected call, and compaction would then fail every turn.
+		maxTokens := compaction.SummaryTokenBudget(windowTokens)
+		if out := model.OutputTokenBudget(client.Model()); out > 0 && out < maxTokens {
+			maxTokens = out
+		}
+
+		return summarizeWithFittingInput(ctx, client, maxTokens, request.String())
 	}
+}
+
+// summarizeWithFittingInput requests the summary, shrinking the conversation
+// part when the endpoint refuses the request for its size.
+//
+// The conversation IS the dropped part of the history, and by definition it did
+// not fit the window: compaction fires at 75%, and a turn that read several
+// large files can be several times over the window. Sending it whole is how a
+// forked session failed with "prompt is too long: 1293839 tokens > 1048576
+// maximum" — the summary request itself was the oversized request, every pass
+// failed the same way, and the turn ended with nothing.
+//
+// This is not a retry for transient failures. Each attempt halves the
+// conversation text, keeping the TAIL (the most recent part, the same way
+// SplitPoint keeps the newest turns) and saying how much was left out. The
+// previous summary and the instruction stay whole: they are small, and they are
+// what makes the output a summary rather than a reply.
+func summarizeWithFittingInput(ctx context.Context, client llm.Client, maxTokens int, request string) (string, error) {
+	const maxAttempts = 4
+	for attempt := 1; ; attempt++ {
+		summary, err := streamSummary(ctx, client, maxTokens, request)
+		if err == nil || attempt >= maxAttempts || !isPromptTooLong(err) {
+			return summary, err
+		}
+		dropped, smaller := halveSummaryConversation(request)
+		if dropped == "" {
+			// Not the shape this can shrink (no <conversation> body); retrying
+			// would send the identical request again.
+			return summary, err
+		}
+		slog.Info("builtin: summary input too long, retrying with less conversation",
+			"attempt", attempt, "dropped_runes", len([]rune(dropped)))
+		request = smaller
+	}
+}
+
+// streamSummary performs one summary request and collects the streamed text.
+func streamSummary(ctx context.Context, client llm.Client, maxTokens int, request string) (string, error) {
+	stream, err := client.Stream(ctx, llm.Request{
+		System:          compaction.SummarySystemPrompt,
+		Messages:        []llm.Message{llm.TextMessage(llm.RoleUser, request)},
+		MaxOutputTokens: maxTokens,
+		// Summarizing is transcription, not composition: a low temperature
+		// keeps it from embellishing facts a later turn will rely on.
+		Temperature: 0.1,
+	})
+	if err != nil {
+		return "", err
+	}
+	var b strings.Builder
+	for ev := range stream {
+		switch ev.Kind {
+		case llm.KindText:
+			b.WriteString(ev.Text)
+		case llm.KindError:
+			return "", ev.Err
+		}
+	}
+	return b.String(), nil
+}
+
+// isPromptTooLong reports whether err is the endpoint refusing the request for
+// its SIZE, rather than any other 400.
+//
+// The status alone is not enough — a 400 also covers bad parameters, which
+// shrinking the input would never fix — so the message has to say so too.
+// Gateways word it "prompt is too long", "context length exceeded", "input is
+// too long" or "maximum context length"; a streaming endpoint can also report
+// it after the headers, as an in-stream error or as a body that simply ends
+// early with no [DONE].
+func isPromptTooLong(err error) bool {
+	if err == nil {
+		return false
+	}
+	var httpErr *llm.HTTPError
+	if errors.As(err, &httpErr) && httpErr.Status != http.StatusBadRequest && httpErr.Status != http.StatusRequestEntityTooLarge {
+		return false
+	}
+	msg := strings.ToLower(err.Error())
+	for _, marker := range []string{
+		"prompt is too long",
+		"context length",
+		"context_length_exceeded",
+		"maximum context",
+		"input is too long",
+		"request too large",
+		"ended before [done]",
+	} {
+		if strings.Contains(msg, marker) {
+			return true
+		}
+	}
+	return false
+}
+
+// halveSummaryConversation cuts the <conversation> body roughly in half,
+// keeping its TAIL, and returns the dropped text plus the shrunk request.
+//
+// Everything after </conversation> — the previous summary and the instruction —
+// is kept verbatim. A request without that shape returns an empty dropped text,
+// so the caller stops instead of resending the same input forever.
+func halveSummaryConversation(request string) (string, string) {
+	const openTag = "<conversation>\n"
+	if !strings.HasPrefix(request, openTag) {
+		return "", request
+	}
+	end := strings.Index(request, "\n</conversation>")
+	if end < 0 {
+		return "", request
+	}
+	body := request[len(openTag):end]
+	tail := request[end:]
+
+	runes := []rune(body)
+	if len(runes) < 2 {
+		return "", request
+	}
+	keep := len(runes) / 2
+	dropped := string(runes[:len(runes)-keep])
+	note := fmt.Sprintf("[The earliest %d characters of the conversation were left out because it is too large to summarize in one request.]\n\n", len([]rune(dropped)))
+	return dropped, openTag + note + string(runes[len(runes)-keep:]) + tail
 }
 
 // buildClient resolves the model endpoint for one turn.

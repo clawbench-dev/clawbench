@@ -58,7 +58,7 @@ func sessionToken() string {
 // access: with no token configured there is nothing to validate against, and
 // refusing would make the capability unreachable rather than safer.
 func IsAuthenticated(r *http.Request) bool {
-	if model.SessionToken == "" && model.CookieToken == "" {
+	if !model.AuthRequired() {
 		return true
 	}
 	if IsAITokenRequest(r) {
@@ -75,8 +75,8 @@ func IsAuthenticated(r *http.Request) bool {
 // request requires a valid "clawbench_session" cookie.
 func Auth(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		// No password configured — open access
-		if model.SessionToken == "" && model.CookieToken == "" {
+		// No password and no enterprise login — open access
+		if !model.AuthRequired() {
 			next.ServeHTTP(w, r)
 			return
 		}

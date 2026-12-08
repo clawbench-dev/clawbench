@@ -53,7 +53,12 @@ type QueuedRow struct {
 	// reply to that execution, even when the drain loop or the reaper launches
 	// it long after the enqueue.
 	ExecutionID int64
-	CreatedAt   time.Time
+	// SortOrder is the row's place in the session's manual send order. It is
+	// written on enqueue (MAX+1) and rewritten 1..N by a drag; queries order by
+	// (sort_order, id), so a queue that was never reordered still drains
+	// oldest-first.
+	SortOrder int64
+	CreatedAt time.Time
 }
 
 // ToModel converts a QueuedRow to the wire type used by the queue API and by
@@ -61,7 +66,9 @@ type QueuedRow struct {
 func (r QueuedRow) ToModel() model.QueuedMessage {
 	paths := make([]string, 0, len(r.Files))
 	for _, f := range r.Files {
-		if f.IsQuote() {
+		// Quotes and items carry no path of their own (a label / pictures), so
+		// emitting Path would put a bogus "" in the legacy channel.
+		if f.IsQuote() || f.IsItem() {
 			continue
 		}
 		paths = append(paths, f.Path)
@@ -151,8 +158,12 @@ func addQueuedMessage(projectPath, backend, sessionID, content string, files []m
 		return 0, idErr
 	}
 	res, err := store.WriteExec(
-		"INSERT INTO queued_messages (session_id, project_id, backend, queue_id, content, files, source, execution_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-		sessionID, projectID, backend, queueID, content, filesJSON, msgSource, executionID,
+		// sort_order is allocated in the same statement: MAX+1 under the write
+		// mutex keeps enqueues strictly after everything already queued, while
+		// staying independent of id (a reorder rewrites it 1..N).
+		`INSERT INTO queued_messages (session_id, project_id, backend, queue_id, content, files, source, execution_id, sort_order)
+		 SELECT ?, ?, ?, ?, ?, ?, ?, ?, COALESCE(MAX(sort_order), 0) + 1 FROM queued_messages WHERE session_id = ?`,
+		sessionID, projectID, backend, queueID, content, filesJSON, msgSource, executionID, sessionID,
 	)
 	if err != nil {
 		return 0, err
@@ -187,14 +198,14 @@ func addQueuedMessage(projectPath, backend, sessionID, content string, files []m
 // take the same row.
 //
 // orderClause / whereClause let the three public variants share this body:
-//   - next:   ORDER BY id ASC LIMIT 1
+//   - next:   ORDER BY sort_order, id ASC LIMIT 1
 //   - by id:  WHERE id = ?
 //   - by qid: WHERE queue_id = ?
 //
 // Returns ok=false when nothing matched (queue empty, or the row was already
 // claimed). A real DB error is returned as err.
 func claimQueuedRowTx(tx *sql.Tx, sessionID string, where string, args ...any) (QueuedRow, bool, error) {
-	query := `SELECT q.id, q.session_id, q.project_id, COALESCE(p.path, ''), q.backend, q.queue_id, q.content, q.files, q.source, q.execution_id, q.created_at
+	query := `SELECT q.id, q.session_id, q.project_id, COALESCE(p.path, ''), q.backend, q.queue_id, q.content, q.files, q.source, q.execution_id, q.sort_order, q.created_at
 		FROM queued_messages q
 		LEFT JOIN projects p ON p.id = q.project_id
 		WHERE q.session_id = ?`
@@ -206,12 +217,12 @@ func claimQueuedRowTx(tx *sql.Tx, sessionID string, where string, args ...any) (
 		query += " AND " + where
 		qargs = append(qargs, args...)
 	}
-	query += " ORDER BY q.id ASC LIMIT 1"
+	query += " ORDER BY q.sort_order ASC, q.id ASC LIMIT 1"
 
 	var row QueuedRow
 	var filesJSON sql.NullString
 	err := tx.QueryRowContext(context.Background(), query, qargs...).Scan(
-		&row.ID, &row.SessionID, &row.ProjectID, &row.ProjectPath, &row.Backend, &row.QueueID, &row.Content, &filesJSON, &row.Source, &row.ExecutionID, &row.CreatedAt,
+		&row.ID, &row.SessionID, &row.ProjectID, &row.ProjectPath, &row.Backend, &row.QueueID, &row.Content, &filesJSON, &row.Source, &row.ExecutionID, &row.SortOrder, &row.CreatedAt,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
 		return QueuedRow{}, false, nil
@@ -336,8 +347,10 @@ func RequeueMaterialized(row QueuedRow, msgID int64) error {
 	}
 	if _, err := tx.ExecContext(
 		context.Background(),
-		"INSERT INTO queued_messages (session_id, project_id, backend, queue_id, content, files, source, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-		row.SessionID, row.ProjectID, row.Backend, row.QueueID, row.Content, filesJSON, row.Source, row.CreatedAt,
+		// sort_order is restored too: a declined injection must return to the
+		// place the user put it, not to the end of the queue.
+		"INSERT INTO queued_messages (session_id, project_id, backend, queue_id, content, files, source, sort_order, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+		row.SessionID, row.ProjectID, row.Backend, row.QueueID, row.Content, filesJSON, row.Source, row.SortOrder, row.CreatedAt,
 	); err != nil {
 		return err
 	}
@@ -378,7 +391,7 @@ func ClearQueuedMessagesAndNotify(sessionID string) error {
 func GetQueuedQueueIDs(sessionID string) ([]string, error) {
 	rows, err := store.ReadDB().QueryContext(
 		context.Background(),
-		"SELECT queue_id FROM queued_messages WHERE session_id = ? AND queue_id != '' ORDER BY id ASC",
+		"SELECT queue_id FROM queued_messages WHERE session_id = ? AND queue_id != '' ORDER BY sort_order ASC, id ASC",
 		sessionID,
 	)
 	if err != nil {
@@ -403,14 +416,93 @@ func GetQueuedCount(sessionID string) int {
 	return count
 }
 
-// GetQueuedMessages returns the queued messages of a session, oldest first.
+// ErrQueueOrderMismatch is returned by ReorderQueuedMessages when the supplied
+// order is not exactly the session's current queue.
+//
+// Strict on purpose: a client that drags while another device enqueues or
+// drains would otherwise write a partial order that silently pins an unsent
+// message to a slot, or moves a message that is already gone. The caller
+// answers 409 and the client re-reads the queue.
+var ErrQueueOrderMismatch = errors.New("queue order does not match the queued messages")
+
+// ReorderQueuedMessages rewrites the manual send order of a session's queue.
+//
+// orderedQueueIDs must be a permutation of the queue's current queue ids —
+// same length, same members, no duplicates. Rows are written 1..N under the
+// write mutex, so a concurrent drain sees either the old order or the new one,
+// never a half-applied mix.
+func ReorderQueuedMessages(sessionID string, orderedQueueIDs []string) error {
+	if sessionID == "" {
+		return fmt.Errorf("reorder: empty session id")
+	}
+	tx, err := store.WriteBegin()
+	if err != nil {
+		return err
+	}
+	defer store.WriteUnlock()
+	defer func() { _ = tx.Rollback() }()
+
+	// Read the current order inside the same transaction: the comparison below
+	// and the updates must see one consistent snapshot.
+	rows, err := tx.QueryContext(context.Background(),
+		"SELECT queue_id FROM queued_messages WHERE session_id = ? ORDER BY sort_order ASC, id ASC", sessionID)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = rows.Close() }()
+	var current []string
+	for rows.Next() {
+		var id string
+		if scanErr := rows.Scan(&id); scanErr != nil {
+			return scanErr
+		}
+		current = append(current, id)
+	}
+	if rowsErr := rows.Err(); rowsErr != nil {
+		return rowsErr
+	}
+
+	if !sameQueueIDs(current, orderedQueueIDs) {
+		return ErrQueueOrderMismatch
+	}
+	for i, id := range orderedQueueIDs {
+		if _, uErr := tx.ExecContext(
+			context.Background(),
+			"UPDATE queued_messages SET sort_order = ? WHERE session_id = ? AND queue_id = ?",
+			i+1, sessionID, id,
+		); uErr != nil {
+			return uErr
+		}
+	}
+	return tx.Commit()
+}
+
+// sameQueueIDs reports whether a and b are the same multiset of queue ids.
+func sameQueueIDs(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	remaining := make(map[string]int, len(a))
+	for _, id := range a {
+		remaining[id]++
+	}
+	for _, id := range b {
+		if remaining[id] == 0 {
+			return false
+		}
+		remaining[id]--
+	}
+	return true
+}
+
+// GetQueuedMessages returns the queued messages of a session in send order.
 func GetQueuedMessages(sessionID string) ([]model.QueuedMessage, error) {
 	rows, err := store.ReadDB().QueryContext(
 		context.Background(),
-		`SELECT q.id, q.session_id, q.project_id, COALESCE(p.path, ''), q.backend, q.queue_id, q.content, q.files, q.source, q.created_at
+		`SELECT q.id, q.session_id, q.project_id, COALESCE(p.path, ''), q.backend, q.queue_id, q.content, q.files, q.source, q.sort_order, q.created_at
 		   FROM queued_messages q
 		   LEFT JOIN projects p ON p.id = q.project_id
-		  WHERE q.session_id = ? ORDER BY q.id ASC`,
+		  WHERE q.session_id = ? ORDER BY q.sort_order ASC, q.id ASC`,
 		sessionID,
 	)
 	if err != nil {
@@ -421,7 +513,7 @@ func GetQueuedMessages(sessionID string) ([]model.QueuedMessage, error) {
 	for rows.Next() {
 		var row QueuedRow
 		var filesJSON sql.NullString
-		if err := rows.Scan(&row.ID, &row.SessionID, &row.ProjectID, &row.ProjectPath, &row.Backend, &row.QueueID, &row.Content, &filesJSON, &row.Source, &row.CreatedAt); err != nil {
+		if err := rows.Scan(&row.ID, &row.SessionID, &row.ProjectID, &row.ProjectPath, &row.Backend, &row.QueueID, &row.Content, &filesJSON, &row.Source, &row.SortOrder, &row.CreatedAt); err != nil {
 			return nil, err
 		}
 		if filesJSON.Valid && filesJSON.String != "" {
@@ -475,12 +567,12 @@ func GetQueuedMessage(sessionID, queueID string) (model.QueuedMessage, bool, err
 	var filesJSON sql.NullString
 	err := store.ReadDB().QueryRowContext(
 		context.Background(),
-		`SELECT q.id, q.session_id, q.project_id, COALESCE(p.path, ''), q.backend, q.queue_id, q.content, q.files, q.created_at
+		`SELECT q.id, q.session_id, q.project_id, COALESCE(p.path, ''), q.backend, q.queue_id, q.content, q.files, q.sort_order, q.created_at
 		   FROM queued_messages q
 		   LEFT JOIN projects p ON p.id = q.project_id
 		  WHERE q.session_id = ? AND q.queue_id = ?`,
 		sessionID, queueID,
-	).Scan(&row.ID, &row.SessionID, &row.ProjectID, &row.ProjectPath, &row.Backend, &row.QueueID, &row.Content, &filesJSON, &row.CreatedAt)
+	).Scan(&row.ID, &row.SessionID, &row.ProjectID, &row.ProjectPath, &row.Backend, &row.QueueID, &row.Content, &filesJSON, &row.SortOrder, &row.CreatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return model.QueuedMessage{}, false, nil
 	}
@@ -533,12 +625,12 @@ func UpdateQueuedMessage(sessionID, queueID, content string, files []model.FileE
 	// read after the update.
 	qErr := tx.QueryRowContext(
 		context.Background(),
-		`SELECT q.id, q.session_id, q.project_id, COALESCE(p.path, ''), q.backend, q.queue_id, q.content, q.files, q.created_at
+		`SELECT q.id, q.session_id, q.project_id, COALESCE(p.path, ''), q.backend, q.queue_id, q.content, q.files, q.sort_order, q.created_at
 		   FROM queued_messages q
 		   LEFT JOIN projects p ON p.id = q.project_id
 		  WHERE q.session_id = ? AND q.queue_id = ?`,
 		sessionID, queueID,
-	).Scan(&row.ID, &row.SessionID, &row.ProjectID, &row.ProjectPath, &row.Backend, &row.QueueID, &row.Content, &filesJSON, &row.CreatedAt)
+	).Scan(&row.ID, &row.SessionID, &row.ProjectID, &row.ProjectPath, &row.Backend, &row.QueueID, &row.Content, &filesJSON, &row.SortOrder, &row.CreatedAt)
 	if errors.Is(qErr, sql.ErrNoRows) {
 		return model.QueuedMessage{}, false, nil
 	}
@@ -587,16 +679,17 @@ func UpdateQueuedMessage(sessionID, queueID, content string, files []model.FileE
 	return row.ToModel(), true, nil
 }
 
-// loadQueuedParts reads every queued message of a session in queue (DB-id)
-// order. The caller must already hold the write mutex/transaction so no drain
-// can claim a row between this read and the delete that follows the merge.
+// loadQueuedParts reads every queued message of a session in queue
+// (sort_order) order. The caller must already hold the write mutex/transaction
+// so no drain can claim a row between this read and the delete that follows the
+// merge.
 func loadQueuedParts(tx *sql.Tx, sessionID string) ([]QueuedRow, error) {
 	rows, err := tx.QueryContext(
 		context.Background(),
-		`SELECT q.id, q.session_id, q.project_id, COALESCE(p.path, ''), q.backend, q.queue_id, q.content, q.files, q.created_at
+		`SELECT q.id, q.session_id, q.project_id, COALESCE(p.path, ''), q.backend, q.queue_id, q.content, q.files, q.sort_order, q.created_at
 		   FROM queued_messages q
 		   LEFT JOIN projects p ON p.id = q.project_id
-		  WHERE q.session_id = ? ORDER BY q.id ASC`,
+		  WHERE q.session_id = ? ORDER BY q.sort_order ASC, q.id ASC`,
 		sessionID,
 	)
 	if err != nil {
@@ -608,7 +701,7 @@ func loadQueuedParts(tx *sql.Tx, sessionID string) ([]QueuedRow, error) {
 	for rows.Next() {
 		var row QueuedRow
 		var filesJSON sql.NullString
-		if scanErr := rows.Scan(&row.ID, &row.SessionID, &row.ProjectID, &row.ProjectPath, &row.Backend, &row.QueueID, &row.Content, &filesJSON, &row.CreatedAt); scanErr != nil {
+		if scanErr := rows.Scan(&row.ID, &row.SessionID, &row.ProjectID, &row.ProjectPath, &row.Backend, &row.QueueID, &row.Content, &filesJSON, &row.SortOrder, &row.CreatedAt); scanErr != nil {
 			return nil, scanErr
 		}
 		if filesJSON.Valid && filesJSON.String != "" {
@@ -642,7 +735,7 @@ func mergeQueuedFiles(parts []QueuedRow) []model.FileEntry {
 // produces duplicates or loses a message. Here the old rows are only gone if
 // the merged row committed.
 //
-// Content is the rows' text joined in DB-id order (which is queue order) with a
+// Content is the rows' text joined in queue order with a
 // blank line between parts; empty parts (attachment-only entries) are skipped so
 // a file-only message does not inject stray blank lines. Attachments are
 // concatenated in the same order and deduped by identity (model.DedupeFileEntries).
@@ -709,8 +802,10 @@ func MergeQueuedMessages(sessionID, queueID string) (merged QueuedRow, oldQueueI
 
 	res, err := tx.ExecContext(
 		context.Background(),
-		"INSERT INTO queued_messages (session_id, project_id, backend, queue_id, content, files) VALUES (?, ?, ?, ?, ?, ?)",
-		sessionID, head.ProjectID, head.Backend, queueID, mergedContent, filesJSON,
+		// The merged row takes the head's sort_order: it must stay where the
+		// user saw the first of the merged messages, not jump to the end.
+		"INSERT INTO queued_messages (session_id, project_id, backend, queue_id, content, files, sort_order) VALUES (?, ?, ?, ?, ?, ?, ?)",
+		sessionID, head.ProjectID, head.Backend, queueID, mergedContent, filesJSON, head.SortOrder,
 	)
 	if err != nil {
 		return QueuedRow{}, nil, false, err

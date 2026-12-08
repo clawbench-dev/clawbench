@@ -500,3 +500,97 @@ describe('QuoteQuestionBar — element inspect mode', () => {
     expect(wrapper.findAll('.quote-bar-action')).toHaveLength(3)
   })
 })
+
+describe('QuoteQuestionBar — hold to send to another conversation', () => {
+  /**
+   * A hold (long-press) ends in TWO events: the pointer release, then the click
+   * the browser dispatches immediately afterwards. Only one of them may commit.
+   *
+   * The guard against the second is a one-shot latch, and the ONE thing it must
+   * never do is stay armed: a latch nobody clears eats every later tap on 引用
+   * with no feedback at all, which looks exactly like a dead button. The reset
+   * therefore lives in a `finally` around the commit, so a throw, a skip or a
+   * teardown cannot leave it behind.
+   *
+   * Event order matters in these tests and mirrors a real browser: the tail
+   * click arrives BEFORE the deferred commit (it is dispatched synchronously
+   * after the release; the commit is queued as a task).
+   */
+  beforeEach(() => {
+    vi.useFakeTimers()
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  /** The 引用 action: copy / comment / quote, in that order. */
+  function quoteAction(wrapper: ReturnType<typeof mountBar>) {
+    return wrapper.findAll('.quote-bar-action')[2]
+  }
+
+  /** Press and hold past the threshold, then release — without a tail click. */
+  async function hold(btn: ReturnType<typeof quoteAction>) {
+    await btn.trigger('mousedown')
+    await vi.advanceTimersByTimeAsync(600) // past HOLD_MS
+    await btn.trigger('mouseup')
+  }
+
+  it('commits once on a hold, then swallows the click it causes', async () => {
+    const wrapper = mountBar({ quoteData: QUOTE })
+    const btn = quoteAction(wrapper)
+
+    await hold(btn)
+    // The click the browser fires right after the release belongs to the same
+    // gesture and must not commit a second time.
+    await btn.trigger('click')
+    await vi.advanceTimersByTimeAsync(0) // let the deferred commit run
+
+    expect(wrapper.emitted('add')).toHaveLength(1)
+    // pickTarget → the session picker, i.e. "another conversation".
+    expect(wrapper.emitted('add')[0][1]).toEqual({ pickTarget: true })
+  })
+
+  it('clears the latch even when no tail click ever arrived', async () => {
+    // A touch hold calls preventDefault, which cancels the synthetic click. The
+    // latch is still armed at that point, and if the commit path does not clear
+    // it the user's NEXT tap is swallowed silently — the dead-button symptom.
+    const wrapper = mountBar({ quoteData: QUOTE })
+    const btn = quoteAction(wrapper)
+
+    await hold(btn)
+    await vi.advanceTimersByTimeAsync(0) // commit runs, latch cleared here
+
+    expect(wrapper.emitted('add')).toHaveLength(1)
+
+    await btn.trigger('click')
+    expect(wrapper.emitted('add')).toHaveLength(2)
+    // A plain tap goes to the active conversation, not the picker.
+    expect(wrapper.emitted('add')[1][1]).toEqual({ pickTarget: false })
+  })
+
+  it('swallows at most ONE click per hold', async () => {
+    const wrapper = mountBar({ quoteData: QUOTE })
+    const btn = quoteAction(wrapper)
+
+    await hold(btn)
+    await btn.trigger('click') // the hold's tail — swallowed
+    await vi.advanceTimersByTimeAsync(0)
+
+    await btn.trigger('click') // a fresh tap — must commit
+    expect(wrapper.emitted('add')).toHaveLength(2)
+  })
+
+  it('treats a short tap as a plain commit, not a hold', async () => {
+    const wrapper = mountBar({ quoteData: QUOTE })
+    const btn = quoteAction(wrapper)
+
+    await btn.trigger('mousedown')
+    await vi.advanceTimersByTimeAsync(100) // below HOLD_MS
+    await btn.trigger('mouseup')
+    await btn.trigger('click')
+
+    expect(wrapper.emitted('add')).toHaveLength(1)
+    expect(wrapper.emitted('add')[0][1]).toEqual({ pickTarget: false })
+  })
+})

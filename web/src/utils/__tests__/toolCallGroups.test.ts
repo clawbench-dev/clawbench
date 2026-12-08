@@ -52,6 +52,17 @@ describe('buildToolCallGroups', () => {
     expect(groups[0]).toMatchObject({ toolCount: 3, failedCount: 2 })
   })
 
+  it('honours an isFailure override so a denial is not counted as a failure', () => {
+    // The caller marks denied PermissionApprovals as non-failures: status is
+    // "error" but the command never ran because the user said no.
+    const denial = tool('denied', { status: 'error', name: 'PermissionApproval' })
+    const { groups } = buildToolCallGroups(
+      [tool('a'), denial, tool('b', { status: 'error' })],
+      { ...opts, isFailure: (b: any) => b?.status === 'error' && b?.name !== 'PermissionApproval' },
+    )
+    expect(groups[0]).toMatchObject({ toolCount: 3, failedCount: 1 })
+  })
+
   it('counts interrupted tools separately from failures', () => {
     // Nothing failed here — the turn stopped waiting for them. The strip must
     // not report them as failures, and must not report them as success either.

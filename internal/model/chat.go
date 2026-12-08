@@ -19,7 +19,7 @@ const PushPreviewMaxRunes = 200
 
 // FileEntry represents a file or directory attachment with metadata.
 //
-// Kind distinguishes three shapes:
+// Kind distinguishes four shapes:
 //   - "file" (default, empty): a local file/directory, resolved against the
 //     project and validated with os.Stat;
 //   - "url": an external address (a forge issue/PR), carried in URL and never
@@ -28,14 +28,19 @@ const PushPreviewMaxRunes = 200
 //     another chat message, plus their annotation. It carries its payload in
 //     Text/Note and is never resolved against the filesystem either — its Path
 //     is only a human-readable label and may legitimately be empty.
+//   - "item": one structured thing dragged out of a hosted app (a todo, a
+//     task, a mail row): a title, an optional subtitle, its own text, and the
+//     pictures that belong to it. It is ONE attachment — the text and the
+//     pictures are the same piece of content and must not be split into two
+//     cards, which is why it is not a quote plus image entries.
 //
-// Both non-file kinds must skip path validation, or the entry would 404.
+// Every non-file kind must skip path validation, or the entry would 404.
 type FileEntry struct {
 	Path      string `json:"path"`
 	IsDir     bool   `json:"isDir"`
 	StartLine int    `json:"startLine,omitempty"`
 	EndLine   int    `json:"endLine,omitempty"`
-	// Kind is "file" (default, empty means file), "url", or "quote".
+	// Kind is "file" (default, empty means file), "url", "quote", or "item".
 	Kind string `json:"kind,omitempty"`
 	// URL is the external address for Kind == "url".
 	URL string `json:"url,omitempty"`
@@ -44,7 +49,9 @@ type FileEntry struct {
 	// post-send annotation edit can address the entry without relying on its
 	// array index (which drifts as entries are added/removed).
 	ID string `json:"id,omitempty"`
-	// Text is the quoted content for Kind == "quote".
+	// Text is the quoted content for Kind == "quote", and the item's own
+	// content for Kind == "item". One field for both because it is the same
+	// thing in both shapes: the verbatim payload the AI has to read.
 	Text string `json:"text,omitempty"`
 	// Note is the user's annotation on a Kind == "quote" entry.
 	Note string `json:"note,omitempty"`
@@ -79,6 +86,28 @@ type FileEntry struct {
 	// reload nothing else identifies which commit, task, session or message a
 	// sent quote came from, so dropping one makes the quote silently unjumpable.
 	Locators map[string]string `json:"locators,omitempty"`
+	// Title is the display name of a Kind == "item" entry (e.g. the todo's
+	// text). It is what the card shows large, and what the prompt names the
+	// item after.
+	Title string `json:"title,omitempty"`
+	// Subtitle is the item's one-line secondary label ("待办 · 未完成"),
+	// supplied by the app in the user's language. Display only.
+	Subtitle string `json:"subtitle,omitempty"`
+	// Images are the pictures a Kind == "item" entry carries, in the app's
+	// order. Only the platform's own uploads are accepted (validatedItemEntry):
+	// an app must not be able to point at an arbitrary project file.
+	//
+	// A LIST because one item can legitimately own several pictures; the card
+	// shows the first one, the AI is given all of them.
+	Images []string `json:"images,omitempty"`
+	// AppID is the hosted app a Kind == "item" entry came from. Clicking the
+	// card opens that app, so it must survive a reload — which is why it is
+	// persisted rather than re-derived (nothing in the title or the pictures
+	// says which app produced them).
+	//
+	// Stamped by the platform (HostAppFrame), never trusted from the page: an
+	// app must not be able to make its card open a different app.
+	AppID string `json:"appId,omitempty"`
 }
 
 // IsURL reports whether the entry is an external URL rather than a local path.
@@ -90,6 +119,13 @@ func (f FileEntry) IsURL() bool { return f.Kind == "url" && f.URL != "" }
 // (the user may have staged it before typing, or quoted whitespace), and
 // treating it as a file would send an empty path into path validation.
 func (f FileEntry) IsQuote() bool { return f.Kind == "quote" }
+
+// IsItem reports whether the entry is a structured item dragged in from a
+// hosted app (Kind == "item").
+//
+// Keyed on Kind alone for the same reason as IsQuote: an item has NO path at
+// all, so treating one as a file would send "" into path validation.
+func (f FileEntry) IsItem() bool { return f.Kind == "item" }
 
 // FileEntriesFromPaths creates []FileEntry from plain paths with isDir=false.
 // Used for backward-compatible construction when isDir is unknown.
@@ -110,13 +146,16 @@ func FileEntriesFromPaths(paths []string) []FileEntry {
 // A path may carry MULTIPLE independent references — a whole-file attach plus
 // one or more distinct line ranges — so path alone is not an identity: using it
 // would collapse genuinely different attachments. URLs key on their address,
-// quotes on their stable id plus content, plain files on path + line range.
+// quotes on their stable id plus content, items on their whole payload (two
+// todos may share a title), plain files on path + line range.
 func FileEntryIdentity(f FileEntry) string {
 	switch {
 	case f.IsURL():
 		return "url|" + f.URL
 	case f.IsQuote():
 		return fmt.Sprintf("quote|%s|%s|%d|%d|%s", f.ID, f.Path, f.StartLine, f.EndLine, f.Text)
+	case f.IsItem():
+		return fmt.Sprintf("item|%s|%s|%s|%s|%s", f.AppID, f.Title, f.Subtitle, f.Text, strings.Join(f.Images, ","))
 	default:
 		return fmt.Sprintf("%s|%d|%d", f.Path, f.StartLine, f.EndLine)
 	}
@@ -184,118 +223,13 @@ type ChatMessage struct {
 	// this conversation ("in-chat" mode). Empty when the user typed the message
 	// here. The bubble shows a badge so a task prompt does not read as the
 	// user's own message.
-	Source       string        `json:"source,omitempty"`
-	CreatedAt    time.Time     `json:"createdAt"`
-	Summary      *string       `json:"summary,omitempty"`      // reading summary (nil=not summarized, ""=too short, non-empty=summary)
-	SummaryCards *SummaryCards `json:"summaryCards,omitempty"` // structured card metadata for summary view
-}
-
-// SummaryTool is a compact record of a tool_use block present in a reading
-// summary view. Only answerable interactive tools (AskUserQuestion) are
-// captured: input is needed for card rendering, and done/status/output carry
-// the final state. Actionable-only tools whose buttons need live session
-// context (PermissionApproval) are intentionally excluded from summary view.
-type SummaryTool struct {
-	Name   string         `json:"name"`
-	ID     string         `json:"id,omitempty"`
-	Input  map[string]any `json:"input,omitempty"`
-	Done   bool           `json:"done,omitempty"`
-	Status string         `json:"status,omitempty"`
-	Output string         `json:"output,omitempty"`
-}
-
-// AskQuestionOption is a single option in a clawbench-ask-question card.
-type AskQuestionOption struct {
-	Label       string `json:"label"`
-	Description string `json:"description,omitempty"`
-}
-
-// AskQuestionCard is a single question item in an <clawbench-ask-question> block,
-// shaped to match the frontend AskItem used by renderAskUserQuestion
-// (web/src/utils/xmlParser.ts). A frontend caller renders it via
-// formatToolInput({ questions: summaryCards.askQuestions }, 'AskUserQuestion').
-type AskQuestionCard struct {
-	Header      string              `json:"header"`
-	MultiSelect bool                `json:"multiSelect"`
-	Question    string              `json:"question"`
-	Options     []AskQuestionOption `json:"options"`
-}
-
-// SummaryFileChange ties a created/modified file path to the Write/Edit tool
-// call IDs that produced it. ToolIDs let the frontend fetch the diff content
-// on demand (GET /api/ai/chat/tool-call) in summary-only view, where content
-// blocks are slim and carry no input/output.
-type SummaryFileChange struct {
-	Path    string   `json:"path"`
-	ToolIDs []string `json:"toolIDs,omitempty"`
-}
-
-// SummaryFileChanges is a []SummaryFileChange that also decodes the legacy
-// []string format (plain paths) stored by older versions.
-type SummaryFileChanges []SummaryFileChange
-
-// SummaryWarning is a compact record of a warning/error content block present
-// in a message. Carried in summaryCards so the summary view can still surface
-// error banners (e.g. "Server restarted, AI response interrupted") when the
-// heavy content was stripped by summarizeContentForView. Mirrors the block
-// fields the frontend banner renderer reads.
-type SummaryWarning struct {
-	Type        string `json:"type"`                   // "warning" | "error"
-	Text        string `json:"text,omitempty"`         // display text / fallback
-	Reason      string `json:"reason,omitempty"`       // structured reason for i18n (e.g. "restart")
-	ErrorCode   int    `json:"error_code,omitempty"`   // structured error code (e.g. ACP JSON-RPC -32603)
-	HTTPStatus  int    `json:"http_status,omitempty"`  // upstream HTTP status when available (e.g. 500)
-	ErrorSource string `json:"error_source,omitempty"` // "agent" | "clawbench" | "network"
-	ErrorDetail string `json:"error_detail,omitempty"` // agent's own failure reason when the code alone is uninformative (e.g. CodeBuddy reports -32603 for every internal error)
-	// LoginCmd mirrors ContentBlock.LoginCmd: the banner survives the summary
-	// view through this struct, so an auth_required banner must keep its copy
-	// action there too. Backend / LoginQR travel with it for the same reason:
-	// dropping them in the summary view would hide the in-app sign-in button.
-	LoginCmd string `json:"login_cmd,omitempty"`
-	Backend  string `json:"backend,omitempty"`
-	LoginQR  bool   `json:"login_qr,omitempty"`
-}
-
-// UnmarshalJSON accepts both the current object format
-// ([{"path":...,"toolIDs":[...]}]) and the legacy plain-path format
-// (["path1","path2"]).
-func (s *SummaryFileChanges) UnmarshalJSON(data []byte) error {
-	var objs []SummaryFileChange
-	if err := json.Unmarshal(data, &objs); err == nil {
-		*s = objs
-		return nil
-	}
-	var paths []string
-	if err := json.Unmarshal(data, &paths); err != nil {
-		return err
-	}
-	out := make(SummaryFileChanges, 0, len(paths))
-	for _, p := range paths {
-		out = append(out, SummaryFileChange{Path: p})
-	}
-	*s = out
-	return nil
-}
-
-// SummaryCards holds the structured card metadata persisted alongside the
-// reading summary text. Tools are auto-expand tool_use blocks; TaskIDs are the
-// scheduled-task IDs referenced by <scheduled-task> tags; AskQuestions are
-// <clawbench-ask-question> XML cards. Populated at summarization time and stored in the
-// summaries.summary_cards column.
-type SummaryCards struct {
-	Tools        []SummaryTool     `json:"tools,omitempty"`
-	TaskIDs      []int64           `json:"taskIDs,omitempty"`
-	AskQuestions []AskQuestionCard `json:"askQuestions,omitempty"`
-	// CreatedFiles / ModifiedFiles hold the file paths written (Write) or edited
-	// (Edit) by the message, plus the tool call IDs. They restore the
-	// file-changes banner in summary-only view (where full content blocks are
-	// omitted) and enable on-demand diff fetching via the tool call IDs.
-	CreatedFiles  SummaryFileChanges `json:"createdFiles,omitempty"`
-	ModifiedFiles SummaryFileChanges `json:"modifiedFiles,omitempty"`
-	// Warnings carry the warning/error blocks of a message so the summary view
-	// (where content blocks are stripped) still renders error banners — the
-	// same role CreatedFiles/ModifiedFiles play for the file-changes banner.
-	Warnings []SummaryWarning `json:"warnings,omitempty"`
+	Source    string    `json:"source,omitempty"`
+	CreatedAt time.Time `json:"createdAt"`
+	// Preview is the one-line text the conversation index (message rail) shows
+	// for an assistant reply. It is stored on chat_history.preview when the
+	// reply is finalized; it is NOT a stored reading summary (that feature was
+	// removed).
+	Preview string `json:"preview,omitempty"`
 }
 
 // UnmarshalJSON implements custom deserialization for ChatMessage.
@@ -457,7 +391,7 @@ type ScheduledMessage struct {
 // ContentBlock represents a typed block within an assistant message's content.
 // Stored as JSON in the chat_history.content column.
 type ContentBlock struct {
-	Type    string `json:"type"`               // "thinking", "tool_use", "text", "warning", "error"
+	Type    string `json:"type"`               // "thinking", "tool_use", "text", "card", "warning", "error"
 	Text    string `json:"text,omitempty"`     // thinking, text, or warning/error content
 	ThinkID string `json:"think_id,omitempty"` // thinking: stable ID for chat_thinking upsert (full text lives there; content keeps this slim marker)
 	// InProgress marks a thinking slim marker whose block is STILL STREAMING.
@@ -479,6 +413,9 @@ type ContentBlock struct {
 	// re-authenticating is the ONLY fix, and retyping it from localized prose is
 	// error-prone. Empty for every other reason.
 	LoginCmd string `json:"login_cmd,omitempty"`
+	// LoginHint is the backend-declared sign-in instruction carried on the same
+	// auth_required block. Unlike LoginCmd it is prose, not a shell command.
+	LoginHint string `json:"login_hint,omitempty"`
 	// Backend is the failing agent's backend id, set together with LoginCmd.
 	// The in-app sign-in is keyed by backend (one CLI account per machine), so
 	// the banner needs the id to call it.

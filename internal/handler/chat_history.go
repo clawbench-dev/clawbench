@@ -10,7 +10,7 @@ import (
 )
 
 // ServeConversationIndex returns lightweight rows for every finalized message in
-// a session (user messages and assistant summaries), ordered by id ASC. Used for
+// a session (user messages and assistant previews), ordered by id ASC. Used for
 // the conversation index navigation feature.
 func ServeConversationIndex(w http.ResponseWriter, r *http.Request) {
 	if !requireMethod(w, r, http.MethodGet) {

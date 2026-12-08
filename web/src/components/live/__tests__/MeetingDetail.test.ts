@@ -40,6 +40,15 @@ vi.mock('@/utils/appLog', () => ({
   appLog: { d: vi.fn(), i: vi.fn(), w: vi.fn(), e: vi.fn() },
 }))
 
+// The split component asks the server for its state (and for the labels from
+// before the split, which is what the 区分前 view is drawn from).
+const diarizeStateMock = vi.hoisted(() => ({ value: null as unknown }))
+vi.mock('@/utils/api', () => ({
+  apiGet: vi.fn(async () => diarizeStateMock.value),
+  apiPost: vi.fn(async () => ({ ok: true })),
+  apiPatch: vi.fn(async () => ({ ok: true })),
+}))
+
 vi.mock('@/utils/attachDrag', () => ({
   cleanupDragGhost: vi.fn(),
   buildAttachDragImage: vi.fn(),
@@ -181,6 +190,28 @@ const VTT = `WEBVTT
 mic
 00:00:00.000 --> 00:00:01.000
 <v 我>hi
+`
+
+/**
+ * Two microphones, one of them split in two.
+ *
+ * The cue id is the channel (`mic`, `viewer-2`); the voice span is the label the
+ * split wrote. That split is why 区分前 needs a second source: the file only
+ * knows the names it was rendered with.
+ */
+const VTT_SPLIT = `WEBVTT
+
+mic
+00:00:00.000 --> 00:00:03.000
+<v 张三>先说一句
+
+mic
+00:00:03.000 --> 00:00:06.000
+<v 张三 2>另一个人接话
+
+viewer-2
+00:00:06.000 --> 00:00:09.000
+<v 李四>我是观众
 `
 
 /** One stored proofread transcript, exactly as the server writes it. */
@@ -957,5 +988,144 @@ describe('MeetingDetail rename', () => {
       expect.objectContaining({ type: 'error' }),
     )
     expect(w.find('.meeting-header__title').text()).toBe('Release review')
+  })
+})
+
+/**
+ * 区分前 / 区分后 是同一份转写的两种读法，不是两份数据。
+ *
+ * The split rewrites the rows in place, so 区分前 can only be drawn because the
+ * pre-split labels are remembered per channel — and the cue id is that channel.
+ */
+describe('MeetingDetail speaker views', () => {
+  const splitState = {
+    enabled: true,
+    ready: true,
+    split: true,
+    job: { running: false, phase: 'done', done: 1, total: 1, speakers: 2, changed: 1 },
+    channels: { mic: '张三', 'viewer-2': '李四' },
+  }
+
+  beforeEach(() => {
+    diarizeStateMock.value = splitState
+    artifactMock.mockImplementation(async (_token: string, kind: string) => {
+      if (kind === 'minutes') return { content: '# MINUTES', file: 'minutes.md' }
+      if (kind === 'transcript') return { content: VTT_SPLIT, file: 'transcript.vtt' }
+      return null
+    })
+  })
+
+  const speakersOf = (w: ReturnType<typeof mountDetail>) =>
+    w.findAll('.transcript__speaker').map((n) => n.text())
+
+  const pickSpeaker = async (w: ReturnType<typeof mountDetail>, name: string) => {
+    const select = w.findComponent({ name: 'MenuSelect' })
+    expect(select.exists()).toBe(true)
+    select.vm.$emit('update:modelValue', name)
+    await flushPromises()
+  }
+
+  it('draws the split names by default and the channel names on 区分前', async () => {
+    const w = mountDetail('transcript')
+    await flushPromises()
+
+    expect(speakersOf(w)).toContain('张三 2')
+    expect(speakersOf(w)).toContain('李四')
+
+    await w.get('[data-role="transcript-view-raw"]').trigger('click')
+    await flushPromises()
+
+    // Both channels collapse to one name each: before the split that microphone
+    // was one person as far as the file knew.
+    expect(speakersOf(w)).toContain('张三')
+    expect(speakersOf(w)).not.toContain('张三 2')
+    expect(speakersOf(w)).toContain('李四')
+  })
+
+  it('hides the view switch until a split exists, because there is one transcript', async () => {
+    diarizeStateMock.value = {
+      enabled: false,
+      ready: true,
+      split: false,
+      job: { running: false, phase: '', done: 0, total: 0, speakers: 0, changed: 0 },
+      channels: { mic: '张三' },
+    }
+    const w = mountDetail('transcript')
+    await flushPromises()
+
+    expect(w.find('[data-role="transcript-view-split"]').exists()).toBe(false)
+    // Filtering still earns its place: several speakers is several speakers,
+    // whether or not a split produced them.
+    expect(w.find('[data-role="transcript-speaker-filter"]').exists()).toBe(true)
+  })
+
+  it('keeps the toolbar out of the way when there is only one speaker', async () => {
+    diarizeStateMock.value = {
+      enabled: false,
+      ready: true,
+      split: false,
+      job: { running: false, phase: '', done: 0, total: 0, speakers: 0, changed: 0 },
+      channels: { mic: '我' },
+    }
+    artifactMock.mockImplementation(async (_token: string, kind: string) => {
+      if (kind === 'minutes') return { content: '# MINUTES', file: 'minutes.md' }
+      if (kind === 'transcript') return { content: VTT, file: 'transcript.vtt' }
+      return null
+    })
+    const w = mountDetail('transcript')
+    await flushPromises()
+
+    expect(w.find('[data-role="transcript-tools"]').exists()).toBe(false)
+    // The rows are still there; only the controls that had nothing to choose
+    // between are gone.
+    expect(w.findAll('.transcript__row').length).toBeGreaterThan(0)
+  })
+
+  it('filters to one speaker without rewriting the transcript', async () => {
+    const w = mountDetail('transcript')
+    await flushPromises()
+    const before = w.findAll('.transcript__row').length
+    expect(before).toBeGreaterThan(1)
+
+    await pickSpeaker(w, '张三 2')
+
+    const names = speakersOf(w)
+    expect(names.length).toBeGreaterThan(0)
+    expect(names.every((name) => name === '张三 2')).toBe(true)
+    // Fewer rows, same source: the filter narrows what is drawn.
+    expect(w.findAll('.transcript__row').length).toBeLessThan(before)
+  })
+
+  it('drops a filter that this view cannot honour, instead of hiding every row', async () => {
+    const w = mountDetail('transcript')
+    await flushPromises()
+
+    // 张三 2 only exists after the split.
+    await pickSpeaker(w, '张三 2')
+    expect(speakersOf(w).every((name) => name === '张三 2')).toBe(true)
+
+    await w.get('[data-role="transcript-view-raw"]').trigger('click')
+    await flushPromises()
+
+    // The name is gone from this view, so the filter is cleared rather than
+    // leaving a blank pane that looks like the transcript failed to load.
+    expect(w.find('[data-role="transcript-filter-empty"]').exists()).toBe(false)
+    expect(speakersOf(w)).toContain('张三')
+    expect(w.findAll('.transcript__row').length).toBeGreaterThan(1)
+  })
+
+  it('keeps working in the 区分前 view when the split never touched a channel', async () => {
+    // A channel that was never split still carries its own name in the file, so
+    // 区分前 must show it unchanged rather than blank.
+    diarizeStateMock.value = { ...splitState, channels: { 'viewer-2': '李四' } }
+    const w = mountDetail('transcript')
+    await flushPromises()
+
+    await w.get('[data-role="transcript-view-raw"]').trigger('click')
+    await flushPromises()
+
+    const names = speakersOf(w)
+    expect(names).toContain('张三')
+    expect(names).toContain('李四')
   })
 })

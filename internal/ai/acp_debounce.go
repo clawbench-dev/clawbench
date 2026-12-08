@@ -22,7 +22,11 @@ type toolCallDebouncer struct {
 	mu      sync.Mutex
 	pending map[string]*pendingToolUpdate // toolCallID → accumulated update
 	ch      chan<- StreamEvent
-	conn    *ACPConn
+	// emit overrides ch when set (the session's event pump, see acp_pump.go):
+	// a tool update must go through the same ordered destination as the content
+	// around it, otherwise it can overtake the text it belongs between.
+	emit func(StreamEvent)
+	conn *ACPConn
 }
 
 type pendingToolUpdate struct {
@@ -42,6 +46,24 @@ func newToolCallDebouncer(ch chan<- StreamEvent, conn *ACPConn) *toolCallDebounc
 	}
 }
 
+// newToolCallDebouncerWithSink is newToolCallDebouncer with an explicit
+// destination (the session's event pump). ch is kept for the rare paths that
+// still write it directly.
+func newToolCallDebouncerWithSink(ch chan<- StreamEvent, emit func(StreamEvent), conn *ACPConn) *toolCallDebouncer {
+	d := newToolCallDebouncer(ch, conn)
+	d.emit = emit
+	return d
+}
+
+// send forwards one event to whichever destination this debouncer was built for.
+func (d *toolCallDebouncer) send(ev StreamEvent) {
+	if d.emit != nil {
+		d.emit(ev)
+		return
+	}
+	forwardACPEvent(d.ch, ev)
+}
+
 // handleToolCallUpdate processes a ToolCallUpdate through the debouncer.
 // Returns true if the event was buffered (caller should NOT forward it directly).
 func (d *toolCallDebouncer) handleToolCallUpdate(tcu acp.SessionToolCallUpdate) bool {
@@ -55,7 +77,7 @@ func (d *toolCallDebouncer) handleToolCallUpdate(tcu acp.SessionToolCallUpdate) 
 	// Terminal events (completed/failed) flush immediately.
 	if event.Tool != nil && event.Tool.Done {
 		d.flushToolID(toolCallID)
-		forwardACPEvent(d.ch, event)
+		d.send(event)
 		return true
 	}
 
@@ -123,7 +145,7 @@ func (d *toolCallDebouncer) flushToolID(toolCallID string) {
 	if pending.timer != nil {
 		pending.timer.Stop()
 	}
-	forwardACPEvent(d.ch, pending.event)
+	d.send(pending.event)
 }
 
 // flushAll sends all pending events immediately. Called when the session ends.
@@ -140,6 +162,6 @@ func (d *toolCallDebouncer) flushAll() {
 		if pending.timer != nil {
 			pending.timer.Stop()
 		}
-		forwardACPEvent(d.ch, pending.event)
+		d.send(pending.event)
 	}
 }

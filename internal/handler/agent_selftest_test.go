@@ -498,6 +498,10 @@ func TestCheckAcpState_NoHandshakeIsWarning(t *testing.T) {
 	agent := model.GetAgent("claude")
 	require.NotNil(t, agent)
 
+	// The capability registry is process-wide: an earlier test that recorded a
+	// handshake for "claude" would leave data behind and turn this into an OK.
+	ai.GetAgentCapabilityRegistry().ResetForTest(agent.ID)
+
 	run := &selfTestRun{res: AgentSelfTestResult{AgentID: agent.ID}}
 	checkAcpState(run, agent, transportInProcess)
 	assert.Empty(t, run.res.Checks, "an in-process agent has no ACP state to report")

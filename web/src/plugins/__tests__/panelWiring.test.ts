@@ -122,7 +122,11 @@ describe('plugin panel wiring', () => {
     expect(openSettingsCategory).toHaveBeenCalledWith('meeting')
   })
 
-  it('leaves the panel import to the host (no module pulled in at manifest load)', async () => {
+  // 20s: this is the first test to import each manifest, and a manifest's own
+  // imports (store, composables) make that a cold module-graph load. The
+  // assertion is deterministic — only the cost depends on machine load — so the
+  // default 5s budget turned a slow machine into a red suite.
+  it('leaves the panel import to the host (no module pulled in at manifest load)', { timeout: 20_000 }, async () => {
     for (const id of PANELS_WITH_COMPONENT) {
       const plugin = await load(id)
       // A manifest that imported its panel eagerly would pull the whole panel

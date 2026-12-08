@@ -15,6 +15,7 @@ import (
 
 	"clawbench/internal/ai"
 	"clawbench/internal/model"
+	"clawbench/internal/voiceprint"
 
 	_ "modernc.org/sqlite" // register SQLite driver
 )
@@ -38,34 +39,31 @@ const (
 	// 就会静默漏掉历史。
 	tableChatHistory        = "chat_history"
 	migMetadataFromContent  = "2026-09-29_migrate_metadata_from_content"
-	migTaskExecSummaries    = "2026-09-29_migrate_task_execution_summaries"
 	migToolCallsFromContent = "2026-09-29_migrate_tool_calls_from_content"
 	migThinkingFromContent  = "2026-09-29_migrate_thinking_from_content"
-	migAskCardDone          = "2026-10-16_normalize_ask_summary_cards_done"
 	migEffortPickFlag       = "2026-10-18_mark_legacy_effort_picks"
 	migUsageLedgerHeal      = "2026-10-19_heal_usage_ledger"
 	migLedgerWallClock      = "2026-10-25_backfill_ledger_wall_clock"
-	migTransportSinglePath  = "2026-11-22_transport_single_path_v2"
 	migGroupMemberDisabled  = "2026-10-28_group_member_disabled"
 	migBlankThinking        = "2026-11-13_drop_blank_thinking_blocks"
 	migTaskExecMessageID    = "2026-11-29_backfill_task_execution_message_id"
+	migChatPreviews         = "2026-12-02_backfill_chat_message_previews"
+	migDropChatSummaries    = "2026-12-02_drop_chat_summaries"
 )
 
 // dataMigrationNames 是上表的名字集合，供测试遍历。
 var dataMigrationNames = []string{
 	migMetadataFromContent,
-	migTaskExecSummaries,
 	migToolCallsFromContent,
 	migThinkingFromContent,
-	migAskCardDone,
 	migEffortPickFlag,
 	migUsageLedgerHeal,
 	migLedgerWallClock,
-	migTransportSinglePath,
-	migTransportSinglePath + "_sessions",
 	migGroupMemberDisabled,
 	migBlankThinking,
 	migTaskExecMessageID,
+	migChatPreviews,
+	migDropChatSummaries,
 }
 
 // ensureSchemaMigrationsTable 幂等建台账表。必须在任何 runOnce 之前调用。
@@ -516,6 +514,10 @@ func InitDB(runFromServer ...bool) error { //nolint:gocognit,gocyclo // multi-ta
 			-- role='assistant', so system events never register as unread.
 			role TEXT NOT NULL CHECK(role IN ('user', 'assistant', 'system')),
 			content TEXT NOT NULL,
+			-- preview is the conversation-index line for an assistant reply,
+			-- derived from its conclusion at write time so reading the index
+			-- never parses every message body. Empty for user/system rows.
+			preview TEXT NOT NULL DEFAULT '',
 			files TEXT,
 			session_id TEXT,
 			backend TEXT NOT NULL DEFAULT 'claude',
@@ -753,6 +755,12 @@ func InitDB(runFromServer ...bool) error { //nolint:gocognit,gocyclo // multi-ta
 			files        TEXT,
 			source       TEXT NOT NULL DEFAULT '',
 			execution_id INTEGER NOT NULL DEFAULT 0,
+			-- Manual send order within the session. 0 means "never explicitly
+			-- ordered" (the upgrade migration backfills it to id, preserving the
+			-- historical oldest-first behavior). Enqueue writes MAX+1; a drag
+			-- rewrites 1..N. ORDER BY sort_order, id is what makes a reordered
+			-- queue drain in the order the user sees.
+			sort_order   INTEGER NOT NULL DEFAULT 0,
 			created_at   DATETIME DEFAULT CURRENT_TIMESTAMP
 		);
 		CREATE INDEX IF NOT EXISTS idx_queued_session ON queued_messages(session_id, id);
@@ -832,16 +840,6 @@ func InitDB(runFromServer ...bool) error { //nolint:gocognit,gocyclo // multi-ta
 		-- Without this, idx_sessions_type covers WHERE but requires a filesort for ORDER BY.
 		CREATE INDEX IF NOT EXISTS idx_sessions_order ON chat_sessions(session_type, project_id, archived, created_at DESC, id DESC);
 
-		CREATE TABLE IF NOT EXISTS summaries (
-			id INTEGER PRIMARY KEY AUTOINCREMENT,
-			target_type TEXT NOT NULL,
-			target_id   INTEGER NOT NULL,
-			summary     TEXT NOT NULL,
-			summary_cards TEXT NOT NULL DEFAULT '',
-			created_at  DATETIME DEFAULT CURRENT_TIMESTAMP,
-			UNIQUE(target_type, target_id)
-		);
-
 		CREATE TABLE IF NOT EXISTS forwarded_ports (
 			local_port INTEGER PRIMARY KEY,
 			port INTEGER NOT NULL,
@@ -905,7 +903,6 @@ func InitDB(runFromServer ...bool) error { //nolint:gocognit,gocyclo // multi-ta
 			message_id INTEGER PRIMARY KEY,
 			mode TEXT DEFAULT '',
 			thinking_effort TEXT DEFAULT '',
-			transport TEXT DEFAULT '',
 			model TEXT DEFAULT '',
 			input_tokens INTEGER DEFAULT 0,
 			output_tokens INTEGER DEFAULT 0,
@@ -963,6 +960,23 @@ func InitDB(runFromServer ...bool) error { //nolint:gocognit,gocyclo // multi-ta
 		CREATE UNIQUE INDEX IF NOT EXISTS idx_pending_event_id ON pending_events(event_id);
 		CREATE INDEX IF NOT EXISTS idx_pending_expires ON pending_events(expires_at);
 		CREATE INDEX IF NOT EXISTS idx_pending_created ON pending_events(created_at);
+
+		-- Card decisions: the latest action a user took on one card. The next
+		-- model request carries every undelivered decision as a status notice,
+		-- then marks it delivered.
+		CREATE TABLE IF NOT EXISTS card_decisions (
+			id INTEGER PRIMARY KEY AUTOINCREMENT,
+			session_id TEXT NOT NULL,
+			card_id TEXT NOT NULL,
+			action TEXT NOT NULL,
+			title TEXT NOT NULL DEFAULT '',
+			phase TEXT NOT NULL,
+			data TEXT NOT NULL DEFAULT '',
+			created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+			notified_at DATETIME
+		);
+		CREATE UNIQUE INDEX IF NOT EXISTS idx_card_decision_card ON card_decisions(session_id, card_id);
+		CREATE INDEX IF NOT EXISTS idx_card_decision_pending ON card_decisions(session_id, notified_at);
 
 		-- DingTalk subscriber management (added 2026-07)
 		CREATE TABLE IF NOT EXISTS dingtalk_subscribers (
@@ -1090,6 +1104,28 @@ func InitDB(runFromServer ...bool) error { //nolint:gocognit,gocyclo // multi-ta
 			return fmt.Errorf("failed to add %s.%s column: %w", m.table, m.col, err)
 		}
 	}
+	// Migrate: queued_messages gained a manual sort order (the queue panel's
+	// drag-to-reorder). The DDL above only helps a fresh database; an upgraded
+	// one needs the column added, and every existing row backfilled to its id so
+	// the queue keeps draining oldest-first until someone reorders it.
+	//
+	// Probed rather than recorded in schema_migrations (the repo's rule for
+	// shape-only migrations: a column probe is self-healing). The backfill is
+	// idempotent — a reordered queue has no 0 rows, so it updates nothing.
+	{
+		var hasSortOrder int
+		_ = store.ReadDB().QueryRow(
+			"SELECT COUNT(*) FROM pragma_table_info('queued_messages') WHERE name = 'sort_order'",
+		).Scan(&hasSortOrder)
+		if hasSortOrder == 0 {
+			if _, err := store.WriteExec("ALTER TABLE queued_messages ADD COLUMN sort_order INTEGER NOT NULL DEFAULT 0"); err != nil {
+				return fmt.Errorf("failed to add queued_messages.sort_order: %w", err)
+			}
+		}
+		if _, err := store.WriteExec("UPDATE queued_messages SET sort_order = id WHERE sort_order = 0"); err != nil {
+			return fmt.Errorf("failed to backfill queued_messages.sort_order: %w", err)
+		}
+	}
 	// AI 听记 transcripts and generated minutes for live shares. Defined in
 	// live_notes.go so the handler tests can create the same schema.
 	//
@@ -1114,7 +1150,6 @@ func InitDB(runFromServer ...bool) error { //nolint:gocognit,gocyclo // multi-ta
 
 	for col, stmt := range map[string]string{
 		"file_path": "ALTER TABLE live_notes ADD COLUMN file_path TEXT NOT NULL DEFAULT ''",
-		"dir_path":  "ALTER TABLE live_notes ADD COLUMN dir_path TEXT NOT NULL DEFAULT ''",
 		"revised":   "ALTER TABLE live_notes ADD COLUMN revised TEXT NOT NULL DEFAULT ''",
 		// Matches the DDL default: an untouched share has never been proofread.
 		"revise_status": "ALTER TABLE live_notes ADD COLUMN revise_status TEXT NOT NULL DEFAULT 'idle'",
@@ -1143,6 +1178,10 @@ func InitDB(runFromServer ...bool) error { //nolint:gocognit,gocyclo // multi-ta
 		// existing row: those links were created under "never expire" and must
 		// not be retroactively killed.
 		"share_expires_at": "ALTER TABLE live_notes ADD COLUMN share_expires_at DATETIME",
+		// Per-meeting switch for splitting a channel that carries several
+		// people. Existing meetings default to off: their transcripts already
+		// carry the participant label and re-running diarization is a choice.
+		"diarize_enabled": "ALTER TABLE live_notes ADD COLUMN diarize_enabled INTEGER NOT NULL DEFAULT 0",
 	} {
 		var present int
 		_ = store.ReadDB().QueryRow(
@@ -1252,6 +1291,12 @@ func InitDB(runFromServer ...bool) error { //nolint:gocognit,gocyclo // multi-ta
 	}
 	// Notification-center log. Defined in notifications.go as a constant so
 	// tests share one source of truth for the schema.
+	if err := voiceprint.EnsureSchema(); err != nil {
+		return fmt.Errorf("failed to create voiceprint tables: %w", err)
+	}
+	if _, err := store.WriteExec(LiveNoteDiarizationDDL); err != nil {
+		return fmt.Errorf("failed to create live_notes_diarization table: %w", err)
+	}
 	if _, err := store.WriteExec(NotificationsDDL); err != nil {
 		return fmt.Errorf("failed to create notifications table: %w", err)
 	}
@@ -1481,6 +1526,7 @@ func InitDB(runFromServer ...bool) error { //nolint:gocognit,gocyclo // multi-ta
 	// are user-typed, so the defaults are correct for them.
 	for _, col := range []struct{ table, name, ddl string }{
 		{"chat_history", "source", "ALTER TABLE chat_history ADD COLUMN source TEXT NOT NULL DEFAULT ''"},
+		{"chat_history", "preview", "ALTER TABLE chat_history ADD COLUMN preview TEXT NOT NULL DEFAULT ''"},
 		{"queued_messages", "source", "ALTER TABLE queued_messages ADD COLUMN source TEXT NOT NULL DEFAULT ''"},
 		{"queued_messages", "execution_id", "ALTER TABLE queued_messages ADD COLUMN execution_id INTEGER NOT NULL DEFAULT 0"},
 	} {
@@ -1576,24 +1622,6 @@ func InitDB(runFromServer ...bool) error { //nolint:gocognit,gocyclo // multi-ta
 		}
 	}
 
-	// Migrate: add summary column for task execution summarization
-	var hasSummary int
-	_ = store.ReadDB().QueryRow("SELECT COUNT(*) FROM pragma_table_info('task_executions') WHERE name='summary'").Scan(&hasSummary)
-	if hasSummary == 0 {
-		if _, err := store.WriteExec("ALTER TABLE task_executions ADD COLUMN summary TEXT"); err != nil {
-			return fmt.Errorf("failed to add summary column: %w", err)
-		}
-	}
-
-	// Migrate: add summary_cards column for structured summary card metadata
-	var hasSummaryCards int
-	_ = store.ReadDB().QueryRow("SELECT COUNT(*) FROM pragma_table_info('summaries') WHERE name='summary_cards'").Scan(&hasSummaryCards)
-	if hasSummaryCards == 0 {
-		if _, err := store.WriteExec("ALTER TABLE summaries ADD COLUMN summary_cards TEXT NOT NULL DEFAULT ''"); err != nil {
-			return fmt.Errorf("failed to add summary_cards column: %w", err)
-		}
-	}
-
 	// Migrate: chat_metadata extended token/trace columns (per-agent _meta
 	// extensions — CodeBuddy cache detail + trace identity, Claude/Codex
 	// reasoning tokens). All default to zero/empty so existing rows remain valid.
@@ -1660,15 +1688,6 @@ func InitDB(runFromServer ...bool) error { //nolint:gocognit,gocyclo // multi-ta
 		}
 	}
 
-	// Migrate: add source_session_id column for "continue conversation" feature
-	var hasTransport int
-	_ = store.ReadDB().QueryRow("SELECT COUNT(*) FROM pragma_table_info('chat_sessions') WHERE name='transport'").Scan(&hasTransport)
-	if hasTransport == 0 {
-		if _, err := store.WriteExec("ALTER TABLE chat_sessions ADD COLUMN transport TEXT DEFAULT ''"); err != nil {
-			return fmt.Errorf("failed to add transport column: %w", err)
-		}
-	}
-
 	// Migrate: add auto_approve column for per-session auto-approve (甩手掌柜) mode
 	var hasAutoApprove int
 	_ = store.ReadDB().QueryRow("SELECT COUNT(*) FROM pragma_table_info('chat_sessions') WHERE name='auto_approve'").Scan(&hasAutoApprove)
@@ -1730,7 +1749,7 @@ func InitDB(runFromServer ...bool) error { //nolint:gocognit,gocyclo // multi-ta
 	// DeleteAgentWithTakeover). It is not a display-only field: BuildChatRequest
 	// uses it (together with an empty external_session_id) to force a FRESH
 	// native session on the first turn after the swap. Without that, CLI backends
-	// whose resume fallback is "--continue" (deepseek/codewhale, pi) would attach
+	// whose resume fallback is "--continue" (pi) would attach
 	// the new agent to whatever session that CLI last ran in the working
 	// directory — an unrelated transcript, silently.
 	//
@@ -1761,37 +1780,25 @@ func InitDB(runFromServer ...bool) error { //nolint:gocognit,gocyclo // multi-ta
 		}
 	}
 
-	// Migrate: add title_renamed column. Set to 1 when the user manually renames
-	// a session, so the first-message auto-title does not overwrite their choice.
-	// DEPRECATED: superseded by title_source below; retained for old readers only.
-	var hasTitleRenamed int
-	_ = store.ReadDB().QueryRow("SELECT COUNT(*) FROM pragma_table_info('chat_sessions') WHERE name='title_renamed'").Scan(&hasTitleRenamed)
-	if hasTitleRenamed == 0 {
-		if _, err := store.WriteExec("ALTER TABLE chat_sessions ADD COLUMN title_renamed INTEGER NOT NULL DEFAULT 0"); err != nil {
-			return fmt.Errorf("failed to add title_renamed column: %w", err)
-		}
-	}
-
 	// Migrate: add title_source column — the source/priority of the session
 	// title: 'placeholder' (auto placeholder like "New Session 3", replaceable
 	// by the first message) < 'auto' (derived from the first user message) <
 	// 'custom' (deliberately chosen: manual rename, meaningful title at
 	// creation, task name, fork, imported title). A write may only overwrite a
 	// title of strictly lower rank, so a custom title is never clobbered by the
-	// first-message auto-title. This replaces title_renamed as the source of
-	// truth (see the deprecation note on title_renamed above).
+	// first-message auto-title.
 	var hasTitleSource int
 	_ = store.ReadDB().QueryRow("SELECT COUNT(*) FROM pragma_table_info('chat_sessions') WHERE name='title_source'").Scan(&hasTitleSource)
 	if hasTitleSource == 0 {
 		if _, err := store.WriteExec("ALTER TABLE chat_sessions ADD COLUMN title_source TEXT NOT NULL DEFAULT ''"); err != nil {
 			return fmt.Errorf("failed to add title_source column: %w", err)
 		}
-		// Backfill existing rows: title_renamed=1 -> custom; otherwise a session
-		// with at least one user message was auto-titled -> auto; a session with
-		// no user messages still holds its creation placeholder -> placeholder.
-		// (title_renamed alone cannot distinguish placeholder from auto.)
+		// Backfill existing rows: a session with at least one user message was
+		// auto-titled -> auto; a session with no user messages still holds its
+		// creation placeholder -> placeholder. Manual renames are carried over
+		// from the retired title_renamed flag by dropRetiredColumns, which runs
+		// after this backfill and before the flag is dropped.
 		if _, err := store.WriteExec(`UPDATE chat_sessions SET title_source = CASE
-			WHEN title_renamed = 1 THEN 'custom'
 			WHEN EXISTS (SELECT 1 FROM chat_history h WHERE h.session_id = chat_sessions.id AND h.role = 'user') THEN 'auto'
 			ELSE 'placeholder' END`); err != nil {
 			return fmt.Errorf("failed to backfill title_source: %w", err)
@@ -2218,13 +2225,10 @@ func InitDB(runFromServer ...bool) error { //nolint:gocognit,gocyclo // multi-ta
 		}
 	}
 
-	// Migrate: add ACP transport columns to agents table.
-	var hasTransportCol int
-	_ = store.ReadDB().QueryRow("SELECT COUNT(*) FROM pragma_table_info('agents') WHERE name='transport'").Scan(&hasTransportCol)
-	if hasTransportCol == 0 {
-		if _, err := store.WriteExec("ALTER TABLE agents ADD COLUMN transport TEXT NOT NULL DEFAULT 'cli'"); err != nil {
-			return fmt.Errorf("failed to add transport column: %w", err)
-		}
+	// Migrate: add the ACP command column to the agents table.
+	var hasACPCommand int
+	_ = store.ReadDB().QueryRow("SELECT COUNT(*) FROM pragma_table_info('agents') WHERE name='acp_command'").Scan(&hasACPCommand)
+	if hasACPCommand == 0 {
 		if _, err := store.WriteExec("ALTER TABLE agents ADD COLUMN acp_command TEXT NOT NULL DEFAULT ''"); err != nil {
 			return fmt.Errorf("failed to add acp_command column: %w", err)
 		}
@@ -2238,9 +2242,6 @@ func InitDB(runFromServer ...bool) error { //nolint:gocognit,gocyclo // multi-ta
 		if _, err := store.WriteExec("ALTER TABLE agents ADD COLUMN acp_available_modes TEXT NOT NULL DEFAULT '[]'"); err != nil {
 			return fmt.Errorf("failed to add acp_available_modes column: %w", err)
 		}
-		if _, err := store.WriteExec("ALTER TABLE agents ADD COLUMN acp_available_thinking_efforts TEXT NOT NULL DEFAULT '[]'"); err != nil {
-			return fmt.Errorf("failed to add acp_available_thinking_efforts column: %w", err)
-		}
 		if _, err := store.WriteExec("ALTER TABLE agents ADD COLUMN acp_available_commands TEXT NOT NULL DEFAULT '[]'"); err != nil {
 			return fmt.Errorf("failed to add acp_available_commands column: %w", err)
 		}
@@ -2250,14 +2251,11 @@ func InitDB(runFromServer ...bool) error { //nolint:gocognit,gocyclo // multi-ta
 	}
 
 	// Migrate: per-model thinking-effort levels (issue #637). Some agents
-	// (OpenCode) advertise a different level set for each model, so the single
-	// agent-level list above cannot answer for a session — it only remembers
-	// whichever model reported last. Keyed by model id, the same model looks
-	// identical in every session and entry point.
-	//
-	// No data migration is possible: the existing column does not record which
-	// model its list came from. It stays as the fallback for agents whose levels
-	// are model-independent, and this column fills up as sessions report.
+	// (OpenCode) advertise a different level set for each model, so a single
+	// agent-level list cannot answer for a session — it only remembers whichever
+	// model reported last. Keyed by model id, the same model looks identical in
+	// every session and entry point. No data migration is possible: the retired
+	// agent-level column did not record which model its list came from.
 	var hasEffortByModelLevels int
 	_ = store.ReadDB().QueryRow("SELECT COUNT(*) FROM pragma_table_info('agents') WHERE name='acp_thinking_efforts_by_model'").Scan(&hasEffortByModelLevels)
 	if hasEffortByModelLevels == 0 {
@@ -2297,6 +2295,17 @@ func InitDB(runFromServer ...bool) error { //nolint:gocognit,gocyclo // multi-ta
 	if hasACPModels == 0 {
 		if _, err := store.WriteExec("ALTER TABLE agents ADD COLUMN acp_available_models TEXT NOT NULL DEFAULT '[]'"); err != nil {
 			return fmt.Errorf("failed to add acp_available_models column: %w", err)
+		}
+	}
+
+	// Migrate: whether the runtime has ever answered a capability probe. This is
+	// the persisted "already set up?" answer, replacing an in-memory map that
+	// reset on every restart and re-locked agents that had already answered.
+	var hasACPInitialized int
+	_ = store.ReadDB().QueryRow("SELECT COUNT(*) FROM pragma_table_info('agents') WHERE name='acp_initialized'").Scan(&hasACPInitialized)
+	if hasACPInitialized == 0 {
+		if _, err := store.WriteExec("ALTER TABLE agents ADD COLUMN acp_initialized INTEGER NOT NULL DEFAULT 0"); err != nil {
+			return fmt.Errorf("failed to add acp_initialized column: %w", err)
 		}
 	}
 
@@ -2613,12 +2622,6 @@ func InitDB(runFromServer ...bool) error { //nolint:gocognit,gocyclo // multi-ta
 	// to chat_metadata automatically via SaveMetadata().
 	runOnce(migMetadataFromContent, MigrateMetadataFromContent)
 
-	// Migrate: convert task_execution summaries to chat_message summaries.
-	// Tasks now store summaries as target_type='chat_message' keyed by
-	// the assistant message ID (chat_history.id), same as interactive sessions.
-	// This converts any existing 'task_execution' summaries to the new format.
-	runOnce(migTaskExecSummaries, MigrateTaskExecutionSummaries)
-
 	// Migrate: extract tool_use input/output from chat_history.content into
 	// chat_tool_calls table and rewrite content to slim format (no input/output).
 	runOnce(migToolCallsFromContent, MigrateToolCallsFromContent)
@@ -2633,14 +2636,6 @@ func InitDB(runFromServer ...bool) error { //nolint:gocognit,gocyclo // multi-ta
 	// Migrate: extract thinking text from chat_history.content into chat_thinking
 	// and rewrite content to slim format (think_id instead of text).
 	runOnce(migThinkingFromContent, MigrateThinkingFromContent)
-
-	// Migrate: force done=true on AskUserQuestion entries in already-persisted
-	// summary_cards. The flag used to be copied from a block that never receives
-	// a tool_result, so it persisted as absent/false and the summary view showed
-	// the card's spinner forever. Rows written before the writer fix are never
-	// rewritten by the summarization paths (they skip messages that already have
-	// a summary), so they must be healed here.
-	runOnce(migAskCardDone, MigrateAskSummaryCardsDone)
 
 	// Migrate: mark already-persisted effort values as user picks. Before the
 	// per-model memory (issue #552) the same context_state slot received both
@@ -2661,8 +2656,6 @@ func InitDB(runFromServer ...bool) error { //nolint:gocognit,gocyclo // multi-ta
 	// sees the repaired created_at values — a re-stamped row would otherwise
 	// derive a runtime of hours.
 	runOnce(migLedgerWallClock, MigrateLedgerWallClock)
-	runOnce(migTransportSinglePath, MigrateTransportToSinglePath)
-	runOnce(migTransportSinglePath+"_sessions", MigrateSessionTransportColumns)
 
 	// Migrate: archived group MEMBER rows (the old "removed from the group"
 	// representation) become disabled rows. Runs last so it sees rows created by any
@@ -2684,7 +2677,111 @@ func InitDB(runFromServer ...bool) error { //nolint:gocognit,gocyclo // multi-ta
 	// nothing. Runs last: it reads the final shape of chat_history.
 	runOnce(migTaskExecMessageID, MigrateTaskExecutionMessageIDs)
 
+	// Migrate: fill chat_history.preview for assistant rows written before the
+	// column existed, so the conversation index can read the stored line
+	// instead of parsing every message body on every open.
+	runOnce(migChatPreviews, MigrateChatMessagePreviews)
+
+	// Migrate: drop the reading-summary table. The feature was removed: the UI
+	// always renders full text and read-aloud condenses from the message blocks
+	// with its own cache (tts_summaries). Rows are derived data, so dropping the
+	// table loses nothing that cannot be recomputed.
+	runOnce(migDropChatSummaries, dropChatSummariesTable)
+
+	// Migrate: drop columns nothing reads or writes any more. Runs last: every
+	// earlier migration (and the title_source backfill) may still touch them.
+	if err := dropRetiredColumns(); err != nil {
+		return err
+	}
+
 	return nil
+}
+
+// retiredColumn is one column that no longer exists in the current DDL.
+type retiredColumn struct {
+	table  string
+	column string
+}
+
+// retiredColumns are columns the schema no longer defines. Each is probed and
+// dropped in place rather than recorded in schema_migrations: a column probe is
+// self-healing, so a half-applied upgrade simply finishes on the next start.
+//
+// Dropping is deliberate and one-way. These columns are either never read or
+// written (leftovers from the persona-era and the old transport selector), or
+// write-only duplicates of data that is already persisted in the message's own
+// content JSON. Older binaries that still SELECT them will fail against a
+// migrated database — that is the accepted cost of removing them.
+var retiredColumns = []retiredColumn{
+	// agents: superseded by acp_command (transport is derived), by the avatar
+	// columns (icon), and by acp_thinking_efforts_by_model (the agent-level
+	// effort list). command was a CLI binary override that the upsert merely
+	// reset to '' on every save.
+	{"agents", "icon"},
+	{"agents", "command"},
+	{"agents", "transport"},
+	{"agents", "acp_available_thinking_efforts"},
+	// chat_sessions: transport was never populated (0 of 2375 rows) and the
+	// path is derived from the agent's acp_command; title_renamed was replaced
+	// by title_source.
+	{tableChatSessions, "transport"},
+	{tableChatSessions, "title_renamed"},
+	// chat_metadata: transport was written but never queried. The same value is
+	// still persisted in the message content JSON and displayed from there.
+	{tableChatMetadata, "transport"},
+	// live_notes: the recorder writes dir_name; dir_path only ever appeared on
+	// old test rows and went stale as soon as a project was renamed.
+	{"live_notes", "dir_path"},
+	// voiceprint_settings: the global on/off switch is gone. Diarization is
+	// gated by the meeting's own toggle, so a second global switch had no
+	// reader left.
+	{"voiceprint_settings", "enabled"},
+}
+
+func dropRetiredColumns() error {
+	// Carry the one fact title_renamed alone recorded into title_source before
+	// dropping it: rows the user had manually renamed. The backfill above has
+	// already given every row a source, so this only upgrades the rows that were
+	// really custom. Probed because fresh databases never create the column.
+	if tableHasColumn(tableChatSessions, "title_renamed") {
+		if _, err := store.WriteExec(
+			`UPDATE chat_sessions SET title_source = 'custom'
+			  WHERE title_renamed = 1 AND title_source <> 'custom'`,
+		); err != nil {
+			return fmt.Errorf("failed to carry title_renamed into title_source: %w", err)
+		}
+	}
+	for _, rc := range retiredColumns {
+		if !tableHasColumn(rc.table, rc.column) {
+			continue
+		}
+		if _, err := store.WriteExec(
+			fmt.Sprintf("ALTER TABLE %s DROP COLUMN %s", rc.table, rc.column),
+		); err != nil {
+			return fmt.Errorf("failed to drop %s.%s: %w", rc.table, rc.column, err)
+		}
+	}
+	return nil
+}
+
+// tableHasColumn reports whether table has the named column. Table and column
+// come from retiredColumns, never from user input.
+func tableHasColumn(table, column string) bool {
+	var n int
+	_ = store.ReadDB().QueryRow(
+		"SELECT COUNT(*) FROM pragma_table_info(?) WHERE name = ?", table, column,
+	).Scan(&n)
+	return n > 0
+}
+
+// dropChatSummariesTable removes the reading-summary table. The feature was
+// removed; rows are derived data, so nothing irreplaceable is lost.
+func dropChatSummariesTable() bool {
+	if _, err := store.WriteExec("DROP TABLE IF EXISTS summaries"); err != nil {
+		slog.Error("drop summaries table failed", slog.String("err", err.Error()))
+		return false
+	}
+	return true
 }
 
 // migrateChatMetadataLedger converts chat_metadata into a standalone usage
@@ -2761,7 +2858,7 @@ func migrateChatMetadataLedger() error {
 // foreign key, preserving every row. Must run after the ALTER TABLE column
 // additions so the source table already carries all current columns.
 func rebuildChatMetadataWithoutFK() error {
-	const cols = "message_id, mode, thinking_effort, transport, model, input_tokens, output_tokens, " +
+	const cols = "message_id, mode, thinking_effort, model, input_tokens, output_tokens, " +
 		"duration_ms, wall_ms, cost_usd, stop_reason, is_error, error_message, " +
 		"cached_read_tokens, cached_write_tokens, thought_tokens, total_tokens, " +
 		"cache_creation_tokens, cache_hit_tokens, cache_miss_tokens, credit, " +
@@ -2780,7 +2877,6 @@ func rebuildChatMetadataWithoutFK() error {
 		message_id INTEGER PRIMARY KEY,
 		mode TEXT DEFAULT '',
 		thinking_effort TEXT DEFAULT '',
-		transport TEXT DEFAULT '',
 		model TEXT DEFAULT '',
 		input_tokens INTEGER DEFAULT 0,
 		output_tokens INTEGER DEFAULT 0,
@@ -2928,7 +3024,7 @@ func migrateChatThinkingSeq() error {
 // rebuildChatHistoryRoleCheckIfNeeded), so a legacy database that predates an
 // optional column is migrated rather than rejected.
 var chatHistoryRoleCheckMigrationCols = []string{
-	"id", "project_id", "role", contentKeyContent, "files", "session_id",
+	"id", "project_id", "role", contentKeyContent, "preview", "files", "session_id",
 	"backend", "agent_id", "injected", "source", "streaming", "indexed", "external_message_id",
 	"created_at", "completed_at",
 }
@@ -2943,6 +3039,7 @@ const chatHistoryRoleCheckMigrationDDL = `
 		project_id INTEGER NOT NULL,
 		role TEXT NOT NULL CHECK(role IN ('user', 'assistant', 'system')),
 		content TEXT NOT NULL,
+		preview TEXT NOT NULL DEFAULT '',
 		files TEXT,
 		session_id TEXT,
 		backend TEXT NOT NULL DEFAULT 'claude',
@@ -3317,93 +3414,6 @@ func migrateMetadataBatch(batchSize, offset int) ([]struct {
 	return batch, nil
 }
 
-// MigrateTaskExecutionSummaries converts existing target_type='task_execution'
-// summaries to target_type='chat_message' summaries keyed by the assistant
-// message ID in chat_history. After this migration, all summaries use the same
-// target_type, and ContinueFromExecution no longer needs to convert between types.
-//
-// For each task_execution summary, the migration:
-//  1. Finds the corresponding chat_history assistant message via session_id
-//  2. Inserts a 'chat_message' summary keyed by ch.id (if not already present)
-//  3. Deletes the old 'task_execution' summary
-func MigrateTaskExecutionSummaries() bool {
-	// Check if there are any task_execution summaries to migrate
-	var count int
-	if err := store.ReadDB().QueryRow("SELECT COUNT(*) FROM summaries WHERE target_type = 'task_execution'").Scan(&count); err != nil {
-		slog.Error("task_execution summary migration: count failed", slog.String("err", err.Error()))
-		return false
-	}
-	if count == 0 {
-		return true
-	}
-	slog.Info("migrating task_execution summaries to chat_message", slog.Int("count", count))
-
-	// For each task_execution summary, find the corresponding assistant message
-	// and create a chat_message summary.
-	// Collect all rows first to avoid holding the read connection while writing
-	// (SQLite single-writer lock would deadlock if DBRead and DB share the same conn).
-	rows, err := store.ReadDB().Query(`
-		SELECT sm.target_id, sm.summary, te.session_id
-		FROM summaries sm
-		JOIN task_executions te ON te.id = sm.target_id
-		WHERE sm.target_type = 'task_execution'
-	`)
-	if err != nil {
-		slog.Error("task_execution summary migration: query failed", slog.String("err", err.Error()))
-		return false
-	}
-
-	type migrationRow struct {
-		ExecID    int64
-		Summary   string
-		SessionID string
-	}
-	var migrations []migrationRow
-	for rows.Next() {
-		var m migrationRow
-		if err := rows.Scan(&m.ExecID, &m.Summary, &m.SessionID); err != nil {
-			slog.Error("task_execution summary migration: scan failed", slog.String("err", err.Error()))
-			continue
-		}
-		migrations = append(migrations, m)
-	}
-	defer func() { _ = rows.Close() }()
-
-	migrated := 0
-	for _, m := range migrations {
-		// Find the last non-streaming assistant message for this session
-		var msgID int64
-		if err := store.ReadDB().QueryRow(
-			"SELECT id FROM chat_history WHERE session_id = ? AND role = 'assistant' AND streaming = 0 ORDER BY id DESC LIMIT 1",
-			m.SessionID,
-		).Scan(&msgID); err != nil {
-			// No assistant message found — delete the orphaned task_execution summary
-			// to prevent it from sticking around forever (it can never be migrated).
-			_, _ = store.WriteExec(
-				"DELETE FROM summaries WHERE target_type = 'task_execution' AND target_id = ?",
-				m.ExecID,
-			)
-			continue
-		}
-
-		// Insert as chat_message summary (if not already present)
-		_, _ = store.WriteExec(
-			"INSERT OR IGNORE INTO summaries (target_type, target_id, summary, created_at) VALUES ('chat_message', ?, ?, CURRENT_TIMESTAMP)",
-			msgID, m.Summary,
-		)
-
-		// Delete the old task_execution summary
-		_, _ = store.WriteExec(
-			"DELETE FROM summaries WHERE target_type = 'task_execution' AND target_id = ?",
-			m.ExecID,
-		)
-		migrated++
-	}
-
-	slog.Info("task_execution summary migration complete", slog.Int("migrated", migrated), slog.Int("total", count))
-	return true
-}
-
 // MigrateLegacyAgentPrompts drops the legacy agents.system_prompt column on the
 // package database. Exported for tests; InitDB uses migrateLegacyAgentPrompts so
 // it can act on the handle it is currently opening.
@@ -3566,6 +3576,13 @@ func migrateQueuedMessagesToOwnTable() error {
 		                              THEN 'q-migrated-' || h.id ELSE h.queue_id END
 		  )`); err != nil {
 		return fmt.Errorf("copy queued rows into queued_messages: %w", err)
+	}
+	// The copied rows carry no manual order (the column is new), and a 0 would
+	// sort them AHEAD of any row that was ever reordered. Backfill from id —
+	// the same idempotent rule the column migration uses — so these historic
+	// messages keep their original relative order.
+	if _, err := tx.Exec("UPDATE queued_messages SET sort_order = id WHERE sort_order = 0"); err != nil {
+		return fmt.Errorf("backfill queued_messages.sort_order: %w", err)
 	}
 
 	// Delete the moved rows from chat_history. They are not conversation
@@ -3822,58 +3839,6 @@ func rebuildSessionOrderIndexIfNeeded() error {
 		return fmt.Errorf("failed to create new idx_sessions_order: %w", err)
 	}
 	return nil
-}
-
-// GetSummary looks up a reading summary by target type and target ID.
-// Returns (summary, found). Empty summary = text was too short.
-func GetSummary(targetType string, targetID int64) (string, bool) {
-	s, _, ok := GetSummaryWithCards(targetType, targetID)
-	return s, ok
-}
-
-// SaveSummary persists a reading summary for a target (chat message or task execution).
-// summary = "" means text was too short; non-empty is the actual summary.
-func SaveSummary(targetType string, targetID int64, summary string) error {
-	return SaveSummaryWithCards(targetType, targetID, summary, nil)
-}
-
-// GetSummaryWithCards returns summary text and card metadata.
-// Returns (summary, cards, found). cards is nil when no cards persisted.
-func GetSummaryWithCards(targetType string, targetID int64) (string, *model.SummaryCards, bool) {
-	var summary string
-	var cardsJSON string
-	err := store.ReadDB().QueryRow(
-		"SELECT summary, COALESCE(summary_cards, '') FROM summaries WHERE target_type = ? AND target_id = ?",
-		targetType, targetID,
-	).Scan(&summary, &cardsJSON)
-	if err != nil {
-		return "", nil, false
-	}
-	var cards *model.SummaryCards
-	if cardsJSON != "" {
-		cards = &model.SummaryCards{}
-		if jerr := json.Unmarshal([]byte(cardsJSON), cards); jerr != nil {
-			cards = nil
-		}
-	}
-	return summary, cards, true
-}
-
-// SaveSummaryWithCards persists summary text and card metadata.
-func SaveSummaryWithCards(targetType string, targetID int64, summary string, cards *model.SummaryCards) error {
-	cardsJSON := ""
-	if cards != nil {
-		raw, err := json.Marshal(cards)
-		if err != nil {
-			return err
-		}
-		cardsJSON = string(raw)
-	}
-	_, err := store.WriteExec(
-		"INSERT OR REPLACE INTO summaries (target_type, target_id, summary, summary_cards, created_at) VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP)",
-		targetType, targetID, summary, cardsJSON,
-	)
-	return err
 }
 
 // GetTTSSummaryByMessageID looks up a TTS summary by message ID.

@@ -7,6 +7,7 @@ import (
 	"clawbench/internal/agentcore"
 	"clawbench/internal/agentcore/compaction"
 	"clawbench/internal/ai"
+	"clawbench/internal/askquestion"
 	"clawbench/internal/model"
 	"clawbench/internal/store"
 )
@@ -45,8 +46,19 @@ func isBuiltinBackend(backendID string) bool {
 // Tool calls ride along. Dropping them was the root of the 2026-11-20
 // hallucination: the model saw a transcript of its own claims ("I changed the
 // file", "tests pass") with no tool record to contradict it, so it continued
-// the fiction. Inputs and outputs are truncated per call so one large file read
-// cannot eat the whole budget.
+// the fiction.
+//
+// Payloads are replayed IN FULL when the budget is unlimited (the model's
+// window is known). That follows pi: it only truncates tool results while
+// building a summary, never in the live context. Capping every replayed result
+// at 2000 runes meant a file the agent had read survived as its first 2000
+// characters forever — the agent "forgot" what it had just read, and the
+// context grew much more slowly than the conversation. The engine's compaction
+// is what bounds a known window, so a second silent cut here is pure loss.
+//
+// The fallback budget (unknown window) still caps payloads: without a known
+// window nothing else bounds the replay, and one large read would otherwise be
+// sent on every turn.
 func buildBuiltinHistory(sessionID string, beforeMessageID int64, summary builtinSummary) []ai.HistoryMessage {
 	return buildBuiltinHistoryWithBudget(sessionID, beforeMessageID, summary, builtinHistoryFallbackTokens)
 }
@@ -68,7 +80,7 @@ func buildBuiltinHistoryWithBudget(sessionID string, beforeMessageID int64, summ
 		return nil
 	}
 
-	calls, cards := builtinToolCalls(messages)
+	calls, cards := builtinToolCalls(messages, budgetTokens > 0)
 	turns := collectBuiltinTurns(messages, beforeMessageID, summary, calls, cards)
 	if len(turns) == 0 {
 		return nil
@@ -207,7 +219,8 @@ func countReplayableTurns(sessionID string, anchorID int64) int {
 	if err != nil || len(messages) == 0 {
 		return 0
 	}
-	calls, cards := builtinToolCalls(messages)
+	// Payload size is irrelevant here: this only counts turns.
+	calls, cards := builtinToolCalls(messages, false)
 	return len(collectBuiltinTurns(messages, anchorID+1, builtinSummary{}, calls, cards))
 }
 
@@ -226,11 +239,19 @@ func countReplayableTurns(sessionID string, anchorID int64) int {
 // corrected itself into a tag. Removing the name from the prompt (2026-11-30)
 // did not help, because the example lives in the data, not the prompt.
 //
-// So a card is replayed as TEXT — the question and its options, in the
-// assistant's own voice — and never as a tool call. The text form keeps the
-// context (what was asked, and therefore what the user's answer refers to)
-// without showing the model a tool it could call.
-func builtinToolCalls(messages []model.ChatMessage) (map[int64]map[string]ai.HistoryToolCall, map[int64]map[string]string) {
+// So a card is replayed as TEXT — never as a tool call, because this backend
+// has no such tool — but in the exact shape the system prompt tells the model
+// to write: a <clawbench-ask-question> block with Markdown inside. Rendering it
+// as prose instead ("I asked the user via question card: …") handed the model a
+// second, conflicting example of what a card looks like, and it imitated that
+// one. The stored fields are complete (header, question, options, descriptions,
+// multi-select), so the block can be rebuilt exactly.
+//
+// capPayloads is the unknown-window fallback: the caller is already cutting
+// whole turns to a token budget, and a single 200k-rune file read would defeat
+// that budget on its own. With a known window the engine compacts instead, and
+// the full payload is replayed (see buildBuiltinHistory).
+func builtinToolCalls(messages []model.ChatMessage, capPayloads bool) (map[int64]map[string]ai.HistoryToolCall, map[int64]map[string]string) {
 	ids := make([]int64, 0, len(messages))
 	for _, m := range messages {
 		if m.Role == roleAssistant {
@@ -270,15 +291,20 @@ func builtinToolCalls(messages []model.ChatMessage) (map[int64]map[string]ai.His
 		}
 		// Keyed by call id, not by position: the segments are cut from the
 		// stored blocks, so the block's own id is what places a call.
-		out[r.MessageID][r.ToolID] = ai.HistoryToolCall{
-			ID:    r.ToolID,
-			Name:  r.Name,
-			Input: truncateRunes(string(r.Input), builtinToolInputMaxRunes),
-			// A task call's output is the child's report — the deliverable,
-			// not a file body — so it keeps the larger cap.
-			Output:  truncateRunes(r.Output, builtinOutputCap(r.Name)),
+		call := ai.HistoryToolCall{
+			ID:      r.ToolID,
+			Name:    r.Name,
+			Input:   string(r.Input),
+			Output:  r.Output,
 			IsError: strings.EqualFold(r.Status, "error"),
 		}
+		if capPayloads {
+			call.Input = truncateRunes(call.Input, builtinToolInputMaxRunes)
+			// A task call's output is the child's report — the deliverable,
+			// not a file body — so it keeps the larger cap.
+			call.Output = truncateRunes(call.Output, builtinOutputCap(call.Name))
+		}
+		out[r.MessageID][r.ToolID] = call
 	}
 	return out, cards
 }
@@ -367,47 +393,48 @@ func isCardToolName(name string) bool {
 	return strings.EqualFold(name, "AskUserQuestion") || strings.EqualFold(name, "PermissionApproval")
 }
 
-// cardAsText renders a question card's input as one line of assistant text.
+// cardAsText renders a stored question card as the <clawbench-ask-question>
+// block the model is told to emit.
 //
 // PermissionApproval carries another tool's request rather than a question, so
 // it degrades to nothing: the surrounding prose already says what was approved.
+//
+// A card whose stored fields do not describe a question (no options at all)
+// cannot be expressed as a tag — the parser only accepts a payload that carries
+// a list — so it falls back to a plain line rather than emitting a block the
+// model could never legally produce.
 func cardAsText(input []byte) string {
-	var payload struct {
-		Questions []struct {
-			Header   string `json:"header"`
-			Question string `json:"question"`
-			Options  []struct {
-				Label string `json:"label"`
-			} `json:"options"`
-		} `json:"questions"`
-	}
-	if err := json.Unmarshal(input, &payload); err != nil || len(payload.Questions) == 0 {
+	var payload map[string]any
+	if err := json.Unmarshal(input, &payload); err != nil {
 		return ""
 	}
-	lines := make([]string, 0, len(payload.Questions))
-	for _, q := range payload.Questions {
-		title := strings.TrimSpace(q.Header)
-		if s := strings.TrimSpace(q.Question); s != "" && s != title {
-			if title == "" {
-				title = s
+	items := askquestion.NormalizeInput(payload)
+	if len(items) == 0 {
+		return ""
+	}
+	renderable := true
+	for _, it := range items {
+		if len(it.Options) == 0 {
+			renderable = false
+			break
+		}
+	}
+	if renderable {
+		return askquestion.Markdown(items)
+	}
+	lines := make([]string, 0, len(items))
+	for _, it := range items {
+		text := strings.TrimSpace(it.Question)
+		if h := strings.TrimSpace(it.Header); h != "" {
+			if text == "" || text == h {
+				text = h
 			} else {
-				title += ": " + s
+				text = h + ": " + text
 			}
 		}
-		if title == "" {
-			continue
+		if text != "" {
+			lines = append(lines, text)
 		}
-		line := "(I asked the user via question card: " + title
-		labels := make([]string, 0, len(q.Options))
-		for _, o := range q.Options {
-			if label := strings.TrimSpace(o.Label); label != "" {
-				labels = append(labels, label)
-			}
-		}
-		if len(labels) > 0 {
-			line += "; options: " + strings.Join(labels, " / ")
-		}
-		lines = append(lines, line+")")
 	}
 	return strings.Join(lines, "\n")
 }

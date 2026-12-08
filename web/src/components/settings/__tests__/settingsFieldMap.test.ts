@@ -434,18 +434,6 @@ describe('settingsFieldMap', () => {
     expect(categoryItems['dingtalk']).toBeUndefined()
   })
 
-  it('chat category has a local messageDisplayMode select with mixed/summary/original options', () => {
-    const chatEntries = categoryItems['chat']
-    const entry = chatEntries.find(e => e.type === 'item' && e.spec.key === 'messageDisplayMode')
-    expect(entry).toBeDefined()
-    if (entry!.type !== 'item') throw new Error('expected item')
-    expect(entry.spec.source).toBe('local')
-    expect(entry.spec.type).toBe('select')
-    expect(entry.spec.sectionHeader).toBe('settings.items.chatMessageSection')
-    const values = (entry.spec.options ?? []).map(o => o.value)
-    expect(values).toEqual(['mixed', 'summary', 'original'])
-  })
-
   it('chat category has a local switch for folding tool calls', () => {
     // Local, not server: folding a run of tool calls is purely how this screen
     // draws a transcript, and a phone may reasonably want it while a desktop
@@ -1647,7 +1635,6 @@ describe('chat and session management are separate pages', () => {
     expect(keys).toEqual(expect.arrayContaining([
       'autoSpeech',
       'preventScreenLock',
-      'messageDisplayMode',
       'compactToolCalls',
       'mobileEnterToSend',
       'chat.initial_messages',

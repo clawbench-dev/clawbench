@@ -467,3 +467,124 @@ func TestExecuteTools_ParallelBatchCannotOverspendBudget(t *testing.T) {
 		t.Fatalf("ledger = %d, want 1", got)
 	}
 }
+
+// TestRejectTruncatedCalls_NamesTheBatchSize pins the half of the refusal that
+// stops the loop: a model that packed several calls into one reply must be told
+// the batch size and that only one call per reply will fit. "Re-issue the call"
+// alone made it send the same oversized batch again.
+func TestRejectTruncatedCalls_NamesTheBatchSize(t *testing.T) {
+	r, _ := batchRunner()
+	results := r.rejectTruncatedCalls([]llm.ToolCall{
+		{ID: "c1", Name: "task"},
+		{ID: "c2", Name: "task"},
+		{ID: "c3", Name: "task"},
+	})
+	if len(results) != 3 {
+		t.Fatalf("every call needs a result, got %d", len(results))
+	}
+	for _, res := range results {
+		text := resultText(res)
+		if !strings.Contains(text, "3 tool calls") {
+			t.Fatalf("the refusal must name the batch size, got %q", text)
+		}
+		if !strings.Contains(text, "ONE call per reply") {
+			t.Fatalf("the refusal must say how to fit, got %q", text)
+		}
+	}
+
+	single, _ := batchRunner()
+	one := single.rejectTruncatedCalls([]llm.ToolCall{{ID: "c1", Name: "task"}})
+	if text := resultText(one[0]); !strings.Contains(text, "split the work into smaller steps") {
+		t.Fatalf("a single oversized call must be told to split, got %q", text)
+	}
+}
+
+// TestRun_StopsAfterRepeatedTruncatedToolRounds pins the bound on a model that
+// ignores the refusal.
+//
+// A truncated round with tool calls runs nothing, and the round budget is
+// unlimited by default — so a model that keeps re-issuing the same oversized
+// batch would spin forever. After maxTruncatedToolRounds the turn ends with its
+// own stop reason instead.
+func TestRun_StopsAfterRepeatedTruncatedToolRounds(t *testing.T) {
+	truncatedCall := func(llm.Request) []llm.Event {
+		return []llm.Event{
+			{Kind: llm.KindToolCallStart, ToolCall: &llm.ToolCall{ID: "c1", Name: "write"}},
+			{Kind: llm.KindToolCallDelta, ToolCall: &llm.ToolCall{Arguments: `{"path":"made.txt","content":"x"}`}},
+			{Kind: llm.KindDone, Truncated: true},
+		}
+	}
+	rounds := make([]func(llm.Request) []llm.Event, 0, maxTruncatedToolRounds+1)
+	for range maxTruncatedToolRounds + 1 {
+		rounds = append(rounds, truncatedCall)
+	}
+	client := &scriptedClient{rounds: rounds}
+
+	terminal, _ := collect(t, Run(context.Background(), Spec{
+		Client: client, Prompt: "write the file", WorkDir: t.TempDir(),
+		Policy: model.ToolPolicy{Allow: []string{model.CapFSWrite}},
+	}))
+
+	if terminal.Kind != EventDone {
+		t.Fatalf("expected the run to finish, got %v (%v)", terminal.Kind, terminal.Err)
+	}
+	if terminal.StopReason != StopOutputLimit {
+		t.Fatalf("stop reason = %q, want %q", terminal.StopReason, StopOutputLimit)
+	}
+	// maxTruncatedToolRounds refusals, then the closing round. Without the bound
+	// the client's extra scripted rounds would all have been consumed.
+	if got := client.roundCount(); got != maxTruncatedToolRounds+1 {
+		t.Fatalf("rounds = %d, want %d", got, maxTruncatedToolRounds+1)
+	}
+}
+
+// TestRun_ClosingRoundCapsOutputAndDropsReasoning pins the shape of the closing
+// request.
+//
+// The closing round is the last chance to tell the user what happened. Reusing
+// the normal reply budget and the user's reasoning level defeats it: the usual
+// reason a turn lands here is that the model spent the whole budget thinking,
+// and given the same knobs it does so again, leaving no visible text. The
+// closing call therefore asks for a short answer with reasoning switched off,
+// while normal rounds keep the configured values.
+func TestRun_ClosingRoundCapsOutputAndDropsReasoning(t *testing.T) {
+	truncatedCall := func(llm.Request) []llm.Event {
+		return []llm.Event{
+			{Kind: llm.KindToolCallStart, ToolCall: &llm.ToolCall{ID: "c1", Name: "write"}},
+			{Kind: llm.KindToolCallDelta, ToolCall: &llm.ToolCall{Arguments: `{"path":"made.txt","content":"x"}`}},
+			{Kind: llm.KindDone, Truncated: true},
+		}
+	}
+	rounds := make([]func(llm.Request) []llm.Event, 0, maxTruncatedToolRounds+1)
+	for range maxTruncatedToolRounds + 1 {
+		rounds = append(rounds, truncatedCall)
+	}
+	client := &scriptedClient{rounds: rounds}
+
+	terminal, _ := collect(t, Run(context.Background(), Spec{
+		Client: client, Prompt: "write the file", WorkDir: t.TempDir(),
+		Policy:          model.ToolPolicy{Allow: []string{model.CapFSWrite}},
+		MaxOutputTokens: 16000,
+		ThinkingEffort:  "high",
+	}))
+	if terminal.Kind != EventDone {
+		t.Fatalf("expected the run to finish, got %v (%v)", terminal.Kind, terminal.Err)
+	}
+
+	first := client.request(0)
+	if first.MaxOutputTokens != 16000 || first.ReasoningEffort != "high" {
+		t.Fatalf("normal round knobs = %d/%q, want the configured 16000/high",
+			first.MaxOutputTokens, first.ReasoningEffort)
+	}
+
+	last := client.request(client.roundCount() - 1)
+	if last.MaxOutputTokens != closingRoundMaxTokens {
+		t.Fatalf("closing round max tokens = %d, want %d", last.MaxOutputTokens, closingRoundMaxTokens)
+	}
+	if last.ReasoningEffort != "" {
+		t.Fatalf("closing round reasoning = %q, want it switched off", last.ReasoningEffort)
+	}
+	if len(last.Tools) != 0 {
+		t.Fatalf("closing round declared %d tools, want none", len(last.Tools))
+	}
+}

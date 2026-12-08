@@ -94,8 +94,8 @@ func (c *summaryClient) summaryCount() int {
 // Without it the engine falls back to DigestSummary (a deterministic digest
 // used when no summarizer is configured), which is correct behavior but does
 // not exercise the model-summary path these tests are about.
-func withSummary(c llm.Client) func(context.Context, string) (string, error) {
-	return func(ctx context.Context, text string) (string, error) {
+func withSummary(c llm.Client) func(context.Context, string, string) (string, error) {
+	return func(ctx context.Context, text, _ string) (string, error) {
 		stream, err := c.Stream(ctx, llm.Request{
 			System:   "You are compacting a conversation so it can continue.",
 			Messages: []llm.Message{llm.TextMessage(llm.RoleUser, text)},
@@ -318,7 +318,7 @@ func TestRun_CompactionFailureIsNotFatal(t *testing.T) {
 		WorkDir:       t.TempDir(),
 		Policy:        model.ToolPolicy{Allow: []string{model.CapFSRead}},
 		ContextWindow: 8000,
-		Summarize: func(context.Context, string) (string, error) {
+		Summarize: func(context.Context, string, string) (string, error) {
 			return "", errors.New("summarizer exploded")
 		},
 	}, nil)
@@ -382,5 +382,75 @@ func TestRun_EmptySummaryDoesNotDropHistory(t *testing.T) {
 	req := client.roundRequests[len(client.roundRequests)-1]
 	if len(req.Messages) < 10 {
 		t.Fatalf("an empty summary must not discard the conversation, kept only %d messages", len(req.Messages))
+	}
+}
+
+// TestRun_CompactionUpdatesThePreviousSummaryAndTracksFiles pins the pi-aligned
+// contract: the stored summary is handed to the summarizer as the thing to
+// UPDATE (not re-derived from scratch), and the file lists are appended by the
+// engine so a forgotten path cannot silently drop context.
+func TestRun_CompactionUpdatesThePreviousSummaryAndTracksFiles(t *testing.T) {
+	client := &summaryClient{
+		rounds:         []func(llm.Request) []llm.Event{textRound("done")},
+		summaryReplies: []string{"## Goal\nkeep going"},
+	}
+	var firstPrevious string
+	var calls int
+	history := append([]llm.Message{
+		llm.TextMessage(llm.RoleUser, "read it "+strings.Repeat("word ", 4000)),
+		{Role: llm.RoleAssistant, Parts: []llm.Part{
+			{ToolCall: &llm.ToolCall{ID: "c1", Name: "read", Arguments: `{"path":"src/a.go"}`}},
+		}},
+		{Role: llm.RoleTool, Parts: []llm.Part{
+			{ToolResult: &llm.ToolResult{CallID: "c1", Parts: []llm.Part{{Text: strings.Repeat("x", 8000)}}}},
+		}},
+	}, manyTurns(6, 16000)...)
+
+	compacted := collectCompacted(t, Spec{
+		Client:        client,
+		Prompt:        "go",
+		History:       history,
+		PriorSummary:  "old summary",
+		WorkDir:       t.TempDir(),
+		Policy:        model.ToolPolicy{Allow: []string{model.CapFSRead}},
+		ContextWindow: 2000,
+		Summarize: func(_ context.Context, _, previous string) (string, error) {
+			calls++
+			if calls == 1 {
+				firstPrevious = previous
+			}
+			return "## Goal\nkeep going", nil
+		},
+	})
+	if calls == 0 || len(compacted) == 0 {
+		t.Fatal("the overflowing history must be compacted")
+	}
+	if firstPrevious != "old summary" {
+		t.Fatalf("the first pass must receive the stored summary, got %q", firstPrevious)
+	}
+	if !strings.Contains(compacted[0].Summary, "<read-files>") ||
+		!strings.Contains(compacted[0].Summary, "src/a.go") {
+		t.Fatalf("the summary must carry the cumulative file list, got:\n%s", compacted[0].Summary)
+	}
+}
+
+// TestMergeSummaries_CapsAndKeepsTheTail pins the digest fallback's bound: the
+// concatenation cannot grow without limit, and what is kept is the RECENT half
+// because that is what the next reply depends on.
+func TestMergeSummaries_CapsAndKeepsTheTail(t *testing.T) {
+	previous := strings.Repeat("旧", 1000)
+	next := strings.Repeat("新", 1000)
+	got := mergeSummaries(previous, next, 100) // 400 runes
+	if len([]rune(got)) > 400 {
+		t.Fatalf("merged summary must be capped, got %d runes", len([]rune(got)))
+	}
+	if !strings.HasPrefix(got, "[The earliest part") {
+		t.Fatalf("the cut must be marked, got %q", got[:20])
+	}
+	if !strings.HasSuffix(got, strings.Repeat("新", 10)) {
+		t.Fatal("the tail must be the recent summary")
+	}
+	if got := mergeSummaries("a", "b", 100); got != "a\n\nb" {
+		t.Fatalf("under the cap the texts must be kept verbatim, got %q", got)
 	}
 }

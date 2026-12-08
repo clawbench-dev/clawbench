@@ -55,6 +55,7 @@ func setupTestDBForDiscovery(t *testing.T) *sql.DB {
 			acp_available_thinking_efforts TEXT NOT NULL DEFAULT '[]',
 			acp_available_commands TEXT NOT NULL DEFAULT '[]',
 			acp_available_models TEXT NOT NULL DEFAULT '[]',
+			acp_initialized INTEGER NOT NULL DEFAULT 0,
 			acp_config_options TEXT NOT NULL DEFAULT '',
 			acp_extra_config_options TEXT NOT NULL DEFAULT '{}',
 			auto_approve INTEGER NOT NULL DEFAULT 0,
@@ -138,6 +139,30 @@ func TestLoadAgentsIntoMemoryFromDB_SortsBySortOrder(t *testing.T) {
 		got = append(got, a.ID)
 	}
 	assert.Equal(t, []string{"a", "b", "c"}, got, "equal sort_order falls back to id")
+}
+
+// A backend that declares QRLoginCmd must surface it as a capability on the
+// loaded agent, so the client can offer "scan to sign in" next to a terminal
+// command (doubao is the only one today).
+func TestLoadAgentsIntoMemoryFromDB_SetsSupportsQRLogin(t *testing.T) {
+	db := setupTestDBForDiscovery(t)
+	isolateAgentGlobals(t)
+	withBackendSpec(t, BackendSpec{Backend: "qr-backend", QRLoginCmd: "x login --qr=png", LoginHint: "运行 x login"})
+	withBackendSpec(t, BackendSpec{Backend: "plain-backend"})
+
+	_, err := db.Exec(`INSERT INTO agents (id, name, backend) VALUES
+		('qr', 'QR', 'qr-backend'),
+		('plain', 'Plain', 'plain-backend')`)
+	require.NoError(t, err)
+	require.NoError(t, LoadAgentsIntoMemoryFromDB(db))
+
+	qr := GetAgent("qr")
+	require.NotNil(t, qr)
+	assert.True(t, qr.SupportsQRLogin, "a backend with QRLoginCmd must surface the capability")
+	assert.Equal(t, "运行 x login", qr.LoginHint, "the backend's login hint must reach the agent record")
+	plain := GetAgent("plain")
+	require.NotNil(t, plain)
+	assert.False(t, plain.SupportsQRLogin, "a backend without one must not offer the action")
 }
 
 // TestSortAgentsByOrder pins the shared comparator used by BOTH the DB load

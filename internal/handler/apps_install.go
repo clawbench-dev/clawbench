@@ -1,0 +1,108 @@
+//nolint:goconst // JSON 字段名是领域字符串，不是配置常量
+package handler
+
+import (
+	"errors"
+	"log/slog"
+	"net/http"
+	"os"
+
+	"clawbench/internal/apphost"
+)
+
+// 安装入口不是应用能力：能力是应用调平台，方向相反。这里是登录用户在设置里给
+// 平台装东西，所以不接应用令牌，也不进能力表——一条令牌能装应用，等于一个应用
+// 能给自己提权。
+
+// appInstallUploadSlack 是 multipart 头部与字段名的余量，避免一个正好等于上限
+// 的包因为几十字节的头部被拒。
+const appInstallUploadSlack = 1 << 20
+
+// ServeAppInstall 装一个上传上来的应用：multipart，字段 `file`，内容是 zip。
+func ServeAppInstall(w http.ResponseWriter, r *http.Request) {
+	if !requireAppHost(w) {
+		return
+	}
+	if !requireMethod(w, r, http.MethodPost) {
+		return
+	}
+
+	r.Body = http.MaxBytesReader(w, r.Body, apphost.MaxInstallArchiveBytes+appInstallUploadSlack)
+	file, header, err := r.FormFile("file")
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{
+			strReqError: "missing file field, or the upload is not a form / larger than 50MB",
+		})
+		return
+	}
+	defer func() { _ = file.Close() }()
+
+	if header.Size > apphost.MaxInstallArchiveBytes {
+		writeJSON(w, http.StatusRequestEntityTooLarge, map[string]string{
+			strReqError: "the archive is larger than 50MB",
+		})
+		return
+	}
+
+	// 先落到临时文件：解 zip 需要随机读（zip.Reader 要 ReaderAt），而请求体
+	// 是一次性的流。临时文件在系统临时目录，不在应用目录里——解压失败时用户
+	// 不会在应用列表里看到一个半成品。
+	tmp, err := os.CreateTemp("", "clawbench-app-*.zip")
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{strReqError: err.Error()})
+		return
+	}
+	tmpPath := tmp.Name()
+	defer func() {
+		_ = tmp.Close()
+		_ = os.Remove(tmpPath)
+	}()
+	if _, copyErr := tmp.ReadFrom(file); copyErr != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{strReqError: "could not read the upload: " + copyErr.Error()})
+		return
+	}
+	_ = tmp.Close()
+
+	staged, err := appHost.Registry.StageArchive(tmpPath)
+	if err != nil {
+		writeInstallError(w, err)
+		return
+	}
+	defer staged.Cleanup()
+	commitAppInstall(w, r, staged)
+}
+
+// commitAppInstall 落位，并在覆盖前先停掉正在跑的旧版本。
+func commitAppInstall(w http.ResponseWriter, r *http.Request, staged *apphost.Staged) {
+	if staged.Replaced && appHost.Supervisor != nil {
+		// 顺序和删除一致：先停进程，再换目录。反过来等于在一棵正在被执行的目录树上
+		// 换内容——进程还占着端口，平台却已经指向新目录，谁也说不清现在跑的是哪个。
+		// 停不下来不该挡安装（Stop 是幂等的，进程本来就可能没在跑），但要留一行日志：
+		// 之后如果出现"改了没生效"，第一个要确认的就是它。
+		if _, err := appHost.Supervisor.Stop(r.Context(), staged.ID); err != nil {
+			slog.Warn("install: could not stop the previous copy", "app", staged.ID, "error", err)
+		}
+	}
+	if err := staged.Commit(); err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{strReqError: err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"id":       staged.ID,
+		"name":     staged.Name,
+		"kind":     staged.Kind,
+		"replaced": staged.Replaced,
+	})
+}
+
+// writeInstallError 把安装失败分成"给的东西不对"和"服务端出错"两类。
+//
+// 分不清的后果是具体的：用户把压缩包选错了、忘了放 manifest，得到的是 500，
+// 看起来像程序坏了；而真正的磁盘满/权限问题被报成 400，看起来像自己填错了。
+func writeInstallError(w http.ResponseWriter, err error) {
+	if errors.Is(err, apphost.ErrNotAnApp) {
+		writeJSON(w, http.StatusBadRequest, map[string]string{strReqError: err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusInternalServerError, map[string]string{strReqError: err.Error()})
+}

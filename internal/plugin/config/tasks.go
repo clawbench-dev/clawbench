@@ -26,7 +26,7 @@ var Tasks = &Feature{
 }
 
 func validateTasks(patch map[string]any) error {
-	tasksCfg, ok := patch["tasks"].(map[string]any)
+	tasksCfg, ok := section(patch, "tasks")
 	if !ok {
 		return nil
 	}
@@ -48,7 +48,7 @@ func validateTasks(patch map[string]any) error {
 // The destructive side effects (cancelling runs) run AFTER the config write
 // succeeds — see applyPluginDisableEffects / TasksSwitchEffect.
 func applyTasks(cfg *model.Config, patch map[string]any) {
-	tasksMap, ok := patch["tasks"].(map[string]any)
+	tasksMap, ok := section(patch, "tasks")
 	if !ok {
 		return
 	}

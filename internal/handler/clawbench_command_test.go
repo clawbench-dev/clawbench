@@ -4,12 +4,15 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
 	"time"
 
 	userguide "clawbench/docs/user-guide"
+	"clawbench/internal/apphost"
+	"clawbench/internal/cardkit"
 	"clawbench/internal/middleware"
 	"clawbench/internal/model"
 	"clawbench/internal/rag"
@@ -500,7 +503,8 @@ func TestProcessClawbenchCommand_ChatSearchContainsNaturalFormat(t *testing.T) {
 // rules that are not derivable from the spec.
 func TestProcessClawbenchCommand_TaskKeepsBehaviourRules(t *testing.T) {
 	withServerPort(t, 20000)
-
+	// No card registry is installed: the completion marker is part of this
+	// template, not something an app has to declare.
 	result, err := processClawbenchCommand("/cb-task test task", "/project", "session-123")
 	require.NoError(t, err)
 
@@ -992,7 +996,7 @@ func TestProcessClawbenchCommand_MCPDocumentsBackendLimits(t *testing.T) {
 	result, err := processClawbenchCommand("/cb-mcp enable for all agents", "/p", "s")
 	require.NoError(t, err)
 
-	for _, backend := range []string{"dsh", "deepseek", "pi"} {
+	for _, backend := range []string{"dsh", "pi"} {
 		assert.Containsf(t, result, backend, "backend %q ignores MCP and must be named", backend)
 	}
 	assert.Contains(t, result, "sse", "the sse transport restriction must be stated")
@@ -1031,4 +1035,41 @@ func TestClawbenchCommandPrecheck_KBSearchRequiresAvailability(t *testing.T) {
 		w.WriteHeader(http.StatusOK)
 	}, req)
 	require.Equal(t, http.StatusServiceUnavailable, w.Code, w.Body.String())
+}
+
+func TestProcessClawbenchCommand_TodoInjects(t *testing.T) {
+	withServerPort(t, 20000)
+	root := t.TempDir()
+	appDir := filepath.Join(root, "todo-app")
+	if err := os.MkdirAll(appDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	manifest := `{"id":"todo-app","name":"Todo","kind":"hosted","command":["true"],
+		"card":{"tag":"todo","title":"Todo","fallback":"Todo #{{id}}",
+		"attributes":[{"name":"id","required":true,"type":"number"}],
+		"readPath":"/api/todos/{{id}}","prompt":"emit >>> <todo id=\"7\" /> <<<","promptScope":"command:cb-todo"}}`
+	if err := os.WriteFile(filepath.Join(appDir, "manifest.json"), []byte(manifest), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	reg := apphost.NewRegistry(root)
+	if err := reg.Reload(); err != nil {
+		t.Fatal(err)
+	}
+	SetAppHost(&AppHostRuntime{Registry: reg})
+	t.Cleanup(func() {
+		SetAppHost(nil)
+		cardkit.ResetForTest()
+	})
+
+	result, err := processClawbenchCommand("/cb-todo 买牛奶", "/project", "session-1")
+	require.NoError(t, err)
+	assert.Contains(t, result, "POST /api/apps/todo-app/api/todos")
+	assert.Contains(t, result, "clawbench_project=/project")
+	// The card instruction comes from the manifest, not from this file.
+	assert.Contains(t, result, `<todo id="7" />`)
+	assert.NotContains(t, result, "/cb-todo 买牛奶")
+
+	if !IsClawbenchCommand("/cb-todo x") {
+		t.Fatal("/cb-todo must be treated as a ClawBench command")
+	}
 }

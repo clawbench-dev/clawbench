@@ -49,6 +49,11 @@ type AttachmentPromptParts struct {
 	// read. Kept in their own bucket so a quote's Path is never emitted as a
 	// [User uploaded ...] file label.
 	Quotes []QuotePrompt
+	// Items are structured items dragged in from a hosted app (Kind ==
+	// "item"). Also rendered blocks: an item has no Path at all, and its
+	// pictures live in Images rather than in Path, so no other bucket can
+	// carry them.
+	Items []ItemPrompt
 }
 
 // QuotePrompt is one quote entry reduced to what the prompt renderer needs.
@@ -84,6 +89,20 @@ type QuotePrompt struct {
 	Locators map[string]string
 }
 
+// ItemPrompt is one item entry reduced to what the prompt renderer needs.
+type ItemPrompt struct {
+	// Title is the item's name as the app supplied it ("把导出功能补上").
+	Title string
+	// Subtitle is the app's one-line label ("待办 · 未完成"). May be empty.
+	Subtitle string
+	// Text is the item's own content, verbatim. May be empty: an item can be
+	// nothing but a picture.
+	Text string
+	// Images are the picture paths that belong to this item, already resolved
+	// to absolute paths inside the project so the AI can open them itself.
+	Images []string
+}
+
 // ClassifyAttachments splits entries into prompt buckets. excludePaths holds
 // paths already carried by the legacy filePaths channel; those are skipped so
 // the same path is not prefixed twice.
@@ -106,6 +125,18 @@ func ClassifyAttachments(entries []FileEntry, excludePaths map[string]struct{}) 
 				EndLine:   f.EndLine,
 				// Copied whole: a new locator key needs no change here.
 				Locators: f.Locators,
+			})
+			continue
+		}
+		if f.IsItem() {
+			// Checked before excludePaths for the same reason as quotes: an
+			// item has no path, and skipping it there would drop its text and
+			// its pictures from the prompt entirely.
+			parts.Items = append(parts.Items, ItemPrompt{
+				Title:    f.Title,
+				Subtitle: f.Subtitle,
+				Text:     f.Text,
+				Images:   f.Images,
 			})
 			continue
 		}
@@ -150,6 +181,20 @@ const QuotePromptPrefix = "[Quote "
 // sentence — or as part of the quoted content. The label states that it belongs
 // to the quote above it.
 const QuoteNotePrefix = "[Note] "
+
+// ItemPromptPrefix is the machine header for an item dragged in from a hosted
+// app, opening a numbered envelope: "[Item 1/2] 把导出功能补上 (待办 · 未完成)".
+//
+// Exported for the same reason as QuotePromptPrefix: it must be registered in
+// clientInjectedStripRules, or the header becomes the session title.
+const ItemPromptPrefix = "[Item "
+
+// ItemImagesPrefix labels an item's picture list.
+//
+// Its own constant (and its own strip rule) because it sits on a SEPARATE line
+// from the header, and stripToNewline consumes exactly one line: without a rule
+// of its own this line would leak into a derived session title.
+const ItemImagesPrefix = "[Images: "
 
 // locatorKeyOrder is the canonical rendering order for known locator keys.
 //
@@ -276,6 +321,38 @@ func RenderQuoteBlock(q QuotePrompt) string {
 	return fmt.Sprintf("```%s%s%s\n%s\n```", langPrefix, q.Label, lineSuffix, q.Text)
 }
 
+// itemHeader renders an item's header line, e.g.
+//
+//	[Item 1/2] 把导出功能补上 (待办 · 未完成)
+//
+// The title falls back to the item's first text line when the app supplied
+// none, so an unnamed item is still recognizable instead of reaching the AI as
+// an empty bracket. Everything stays on ONE line: the session-title stripper
+// consumes exactly one line per rule.
+func itemHeader(it ItemPrompt, index, total int) string {
+	label := strings.TrimSpace(it.Title)
+	if label == "" {
+		label = firstLine(it.Text)
+	}
+	if label == "" {
+		label = "(untitled)"
+	}
+	if sub := strings.TrimSpace(it.Subtitle); sub != "" {
+		label = fmt.Sprintf("%s (%s)", label, sub)
+	}
+	return fmt.Sprintf("%s%d/%d] %s", ItemPromptPrefix, index, total, label)
+}
+
+// firstLine returns the first non-empty line of s, trimmed.
+func firstLine(s string) string {
+	for _, line := range strings.Split(s, "\n") {
+		if t := strings.TrimSpace(line); t != "" {
+			return t
+		}
+	}
+	return ""
+}
+
 // ApplyAttachmentPrefixes prepends the attachment headers to the prompt.
 //
 // Every header is a single line so the session-title stripper can drop it with
@@ -314,48 +391,93 @@ func ApplyAttachmentPrefixes(prompt string, filePaths, dirPaths []string, parts 
 	// alone gave no cue for where one quote ended and the next began, and a bare
 	// annotation line read as either a stray sentence or part of the content.
 	if len(parts.Quotes) > 0 {
-		var b strings.Builder
-		b.WriteString(prompt)
-		total := len(parts.Quotes)
-		for i, q := range parts.Quotes {
-			// Separate only when something precedes it — a quote-only message
-			// must not open with blank lines, or the title stripper's trim
-			// would be doing load-bearing work it was not written for.
-			if b.Len() > 0 {
-				b.WriteString("\n\n")
-			}
-			b.WriteString(quoteHeader(q, i+1, total))
-			if note := strings.TrimSpace(q.Note); note != "" {
-				b.WriteString("\n")
-				b.WriteString(QuoteNotePrefix)
-				b.WriteString(note)
-			}
-			// A fence only when there IS quoted content. A whole-file or
-			// whole-issue quote references the object instead of inlining it,
-			// so it emits the path/address above and nothing else — an empty
-			// fence would be noise and would misrepresent "reference this file"
-			// as "here is its (empty) content".
-			if q.Text != "" {
-				b.WriteString("\n\n")
-				b.WriteString(RenderQuoteBlock(q))
-			}
-		}
-		prompt = b.String()
+		prompt = appendQuoteBlocks(prompt, parts.Quotes)
+	}
+	// Items last: they are the subject of the message like quotes are, and the
+	// numbered envelope keeps consecutive items separable.
+	if len(parts.Items) > 0 {
+		prompt = appendItemBlocks(prompt, parts.Items)
 	}
 	return prompt
+}
+
+// appendQuoteBlocks renders every quote under a numbered envelope.
+//
+// Each quote is wrapped in a NUMBERED envelope ("[Quote i/n] …") and its
+// annotation is labeled ("[Note] …"). Both exist because the same blank line
+// separates every structural boundary here — between quotes, between a header
+// and its note, and between a note and the content — so the layout alone gave
+// no cue for where one quote ended and the next began, and a bare annotation
+// line read as either a stray sentence or part of the content.
+func appendQuoteBlocks(prompt string, quotes []QuotePrompt) string {
+	var b strings.Builder
+	b.WriteString(prompt)
+	total := len(quotes)
+	for i, q := range quotes {
+		// Separate only when something precedes it — a quote-only message must
+		// not open with blank lines, or the title stripper's trim would be doing
+		// load-bearing work it was not written for.
+		if b.Len() > 0 {
+			b.WriteString("\n\n")
+		}
+		b.WriteString(quoteHeader(q, i+1, total))
+		if note := strings.TrimSpace(q.Note); note != "" {
+			b.WriteString("\n")
+			b.WriteString(QuoteNotePrefix)
+			b.WriteString(note)
+		}
+		// A fence only when there IS quoted content. A whole-file or
+		// whole-issue quote references the object instead of inlining it, so it
+		// emits the path/address above and nothing else — an empty fence would
+		// be noise and would misrepresent "reference this file" as "here is its
+		// (empty) content".
+		if q.Text != "" {
+			b.WriteString("\n\n")
+			b.WriteString(RenderQuoteBlock(q))
+		}
+	}
+	return b.String()
+}
+
+// appendItemBlocks renders every dragged-in item under a numbered envelope.
+func appendItemBlocks(prompt string, items []ItemPrompt) string {
+	var b strings.Builder
+	b.WriteString(prompt)
+	total := len(items)
+	for i, it := range items {
+		if b.Len() > 0 {
+			b.WriteString("\n\n")
+		}
+		b.WriteString(itemHeader(it, i+1, total))
+		// The pictures are named as PATHS on their own line: that is the handle
+		// the AI opens them with, and a comma-joined list inside the header
+		// would blur with the title.
+		if len(it.Images) > 0 {
+			b.WriteString("\n")
+			b.WriteString(ItemImagesPrefix)
+			b.WriteString(strings.Join(it.Images, ", "))
+			b.WriteString("]")
+		}
+		if body := strings.TrimSpace(it.Text); body != "" {
+			b.WriteString("\n\n")
+			b.WriteString(body)
+		}
+	}
+	return b.String()
 }
 
 // HasAttachmentEntries reports whether any attachment entry was supplied.
 // It is the single definition of "this message carries attachments", used to
 // gate the media-handling rules injection.
 //
-// Quote-only messages are NOT counted. A quote does reference a file or an
-// issue/PR, but it is an explicit "look at this" from the user, whereas the
-// media rules exist to stop the AI from reading media files on an ambiguous
-// request — so injecting them here would contradict the quote itself.
+// Quote-only and item-only messages are NOT counted. Both DO reference
+// something concrete (a file, an issue/PR, a todo with a screenshot), but they
+// are an explicit "look at this" from the user, whereas the media rules exist
+// to stop the AI from reading media files on an ambiguous request — so
+// injecting them here would contradict the attachment itself.
 func HasAttachmentEntries(entries []FileEntry) bool {
 	for _, f := range entries {
-		if !f.IsQuote() {
+		if !f.IsQuote() && !f.IsItem() {
 			return true
 		}
 	}

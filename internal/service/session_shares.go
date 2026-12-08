@@ -16,8 +16,7 @@ import (
 //
 // A row records only WHICH messages a link exposes — never their content. The
 // JSON is assembled on every public request (see session_share_payload.go), so
-// a shared conversation keeps reflecting edits, summaries that landed later,
-// avatar changes and deletions. Only the SELECTION is frozen: message_ids is
+// a shared conversation keeps reflecting edits, avatar changes and deletions. Only the SELECTION is frozen: message_ids is
 // always the resolved, explicit, chronological id list, never an empty array
 // meaning "all" — storing "all" would make the link silently grow as the
 // conversation continues, which is exactly what a share must not do.

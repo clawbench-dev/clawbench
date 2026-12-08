@@ -211,8 +211,8 @@ func (c *anthropicClient) Stream(ctx context.Context, req Request) (<-chan Event
 	}
 	if resp.StatusCode != http.StatusOK {
 		defer func() { _ = resp.Body.Close() }()
-		detail, _ := io.ReadAll(io.LimitReader(resp.Body, 1024))
-		return nil, &HTTPError{Status: resp.StatusCode, Body: strings.TrimSpace(string(detail)), RetryAfter: retryAfterFromHeader(resp.Header)}
+		detail, _ := io.ReadAll(io.LimitReader(resp.Body, errorBodyLimit))
+		return nil, &HTTPError{Status: resp.StatusCode, Body: readErrorBody(detail), RetryAfter: retryAfterFromHeader(resp.Header)}
 	}
 
 	ch := make(chan Event, 64)

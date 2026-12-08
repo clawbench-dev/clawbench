@@ -58,8 +58,15 @@
           @click.stop="onFilesRefresh"
         />
       </div>
-      <GitCommitMeta :commit="selectedCommit" :is-working-tree="isWorkingTree" @open-file="onOpenFile" @reveal-file="onRevealFile" />
+      <!-- The meta panel goes INSIDE .drilldown-body, not beside it.
+           .drilldown-page is `overflow: hidden` and .diff-meta-panel is
+           `flex-shrink: 0`, so a long commit message (the body row) used to
+           grow the panel past the page height and squeeze the file list to
+           0px — with the page itself unable to scroll, so the list was simply
+           unreachable. Inside the scrolling body the two scroll together and
+           nothing is clipped. The diff view below has always done this. -->
       <div class="drilldown-body">
+        <GitCommitMeta :commit="selectedCommit" :is-working-tree="isWorkingTree" @open-file="onOpenFile" @reveal-file="onRevealFile" />
         <div v-if="filesLoading" class="git-history-loading git-history-loading--skeleton">
           <PanelSkeleton variant="list" :rows="8" :meta="true" :label="t('common.loading')" />
         </div>
@@ -174,7 +181,7 @@ import GitDiffView from './GitDiffView.vue'
 import GitBreadcrumb from './GitBreadcrumb.vue'
 import RefreshButton from '@/components/common/RefreshButton.vue'
 import { store } from '@/stores/app.ts'
-import { consumePendingCommitNavigation } from '@/composables/useCommitNavigation.ts'
+import { consumePendingCommitNav } from '@/composables/useCommitNavigation.ts'
 import { useFeatureBackHandler, PRIORITY_OVERLAY } from '@/composables/useEdgeSwipeBack'
 import { useGitHistoryView } from '@/composables/useGitHistoryView'
 import { revealInFileManager } from '@/composables/useFilePathAnnotation.ts'
@@ -288,10 +295,10 @@ watch(() => props.open, async (val) => {
     lastFilePath.value = currentFile
   }
 
-  // Check for pending commit navigation (from chat hash links)
-  const pendingSha = consumePendingCommitNavigation()
-  if (pendingSha) {
-    await navigateToCommit(pendingSha)
+  // Check for pending commit navigation (from chat hash links / commit card)
+  const pending = consumePendingCommitNav()
+  if (pending) {
+    await navigateToCommit(pending.sha, pending.filePath)
     setTimeout(() => commitListRef.value?.observeList(), 100)
     return
   }

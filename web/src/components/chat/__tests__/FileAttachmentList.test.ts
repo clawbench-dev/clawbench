@@ -151,6 +151,31 @@ describe('FileAttachmentList', () => {
     expect(link.classes()).toContain('attachment-url-inert')
   })
 
+  // 应用条目（拖进来的待办）：一条附件同时有文字和图片。卡片左侧是缩略图，
+  // 右侧是标题 + 副标题；点它不开文件（背后没有文件），只显示当时发出去的内容。
+  it('renders an app item as one card with a thumbnail and its title', async () => {
+    const png = '.clawbench/uploads/' + 'a'.repeat(64) + '.png'
+    const wrapper = mountList([{
+      path: '',
+      kind: 'item',
+      title: '把导出功能补上',
+      subtitle: '待办 · 未完成',
+      text: '待办 #12',
+      images: [png, '.clawbench/uploads/' + 'b'.repeat(64) + '.png'],
+    }])
+    const card = wrapper.find('.attachment-item')
+    expect(card.exists()).toBe(true)
+    // 缩略图走的是平台的缩略图接口，路径被编码进查询参数。
+    expect(decodeURIComponent(card.find('.attachment-thumb-img').attributes('src') || '')).toContain(png)
+    expect(card.findAll('.attachment-thumb-img')).toHaveLength(1)
+    expect(card.find('.attachment-item-title').text()).toBe('把导出功能补上')
+    expect(card.find('.attachment-item-sub').text()).toBe('待办 · 未完成')
+    // 没有空药丸文件名，也不发 file-tag-click。
+    expect(wrapper.find('.attachment-filename').exists()).toBe(false)
+    await card.trigger('click')
+    expect(wrapper.emitted('file-tag-click')).toBeFalsy()
+  })
+
   it('renders URL and file attachments side by side', () => {
     const wrapper = mountList([
       { path: 'acme/widgets#451', kind: 'url', url: 'https://github.com/acme/widgets/issues/451' },
@@ -159,5 +184,32 @@ describe('FileAttachmentList', () => {
     expect(wrapper.findAll('.chat-file-attachment').length).toBe(2)
     expect(wrapper.find('a.chat-file-attachment').exists()).toBe(true)
     expect(wrapper.find('span.chat-file-attachment').exists()).toBe(true)
+  })
+})
+
+// 已发送消息里的条目卡：点它要能把"打开哪个应用"这件事交出去。
+// 这条曾经静默失效——组件的 defineEmits 返回值没接住，脚本里调 emit 直接抛，
+// 卡片看着可点、点了没反应，也没有任何报错提示。
+describe('FileAttachmentList 条目卡点击', () => {
+  const png = '.clawbench/uploads/' + 'a'.repeat(64) + '.png'
+  // 这个块在原来那个 describe 之外，用它内部的 mountList 拿不到，自己挂一份。
+  const mountList = (files: any[] = []) =>
+    mount(FileAttachmentList, { props: { files }, global: { plugins: [i18n] } })
+
+  it('点有来源应用的条目卡会发出 file-tag-click', async () => {
+    const wrapper = mountList([{ path: '', kind: 'item', title: '把导出功能补上', appId: 'todo-app', images: [png] }])
+    const card = wrapper.find('.attachment-item')
+    expect(card.classes()).toContain('attachment-item-linked')
+    await card.trigger('click')
+    const sent = wrapper.emitted('file-tag-click')?.[0]?.[0] as { kind?: string; appId?: string }
+    expect(sent.kind).toBe('item')
+    expect(sent.appId).toBe('todo-app')
+  })
+
+  it('没有来源应用的条目卡不发事件（它打不开任何东西）', async () => {
+    const wrapper = mountList([{ path: '', kind: 'item', title: '带图待办' }])
+    expect(wrapper.find('.attachment-item').classes()).not.toContain('attachment-item-linked')
+    await wrapper.find('.attachment-item').trigger('click')
+    expect(wrapper.emitted('file-tag-click')).toBeFalsy()
   })
 })

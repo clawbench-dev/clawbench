@@ -85,7 +85,9 @@ func TestClawBenchACPClient_RegisterSession_Overwrite(t *testing.T) {
 // --- SessionUpdate routing tests ---
 
 func TestClawBenchACPClient_SessionUpdate_RoutesToCorrectSession(t *testing.T) {
+	conn := &ACPConn{clawbenchSID: "sess-1"}
 	c := NewClawBenchACPClient()
+	c.connRef = conn
 	ch1 := make(chan StreamEvent, 10)
 	ch2 := make(chan StreamEvent, 10)
 

@@ -23,6 +23,11 @@
   'use strict'
 
   var KEY = '__clawbenchHostApp'
+  /**
+   * 拖拽载荷的 MIME 类型，和主界面 `web/src/utils/itemDrag.ts` 里的
+   * ITEM_DRAG_MIME 是同一份契约（页面在 iframe 里，import 不到那边）。
+   */
+  var ITEM_DRAG_MIME = 'application/x-clawbench-item'
   var TIMEOUT_MS = 60000
   var seq = 0
   var pending = {}
@@ -31,6 +36,8 @@
   /** 最近一次从父页面收到的宿主环境（主题/语言/缩放）。 */
   var contextValue = null
   var contextHandlers = []
+  /** 数据可能变了的订阅者（AI 每轮结束、或同一应用的其它视图改过数据）。 */
+  var dataHandlers = []
 
   /** 父页面；被当普通网页直接打开时返回 null。 */
   function host() {
@@ -78,6 +85,10 @@
       for (var i = 0; i < contextHandlers.length; i++) contextHandlers[i](contextValue)
       return
     }
+    if (data[KEY] === 'dataChanged') {
+      for (var k = 0; k < dataHandlers.length; k++) dataHandlers[k]()
+      return
+    }
     if (data[KEY] === 'streamChunk') {
       var stream = streams[data.id]
       if (stream && stream.onDelta && typeof data.text === 'string' && data.text) stream.onDelta(data.text)
@@ -100,6 +111,26 @@
    *   - 纯前端应用只允许 'invoke'（平台的能力代发入口）；
    *   - 带后台的应用可以访问自己的任意接口，例如 'api/self'。
    */
+  /**
+   * 从一次失败响应里取出"给人看的"那句话。
+   *
+   * 三层优先级：传输层的 error（连不上、路径不合法等，父页面直接给的）→
+   * 响应体的 error 字段（平台接口的正常错误形状）→ `HTTP <code>`。
+   *
+   * 只取第一层是不够的：应用自己的后端回 `{"error":"项目里没有 TODO.md…"}` 时
+   * msg.error 是空的，用户界面上就只剩一个 `HTTP 404`，真正的原因被扔掉了。
+   */
+  function errorMessage(msg) {
+    if (msg && typeof msg.error === 'string' && msg.error) return msg.error
+    var body = msg && msg.body
+    if (typeof body === 'string' && body) return body
+    if (body && typeof body === 'object') {
+      if (typeof body.error === 'string' && body.error) return body.error
+      if (typeof body.message === 'string' && body.message) return body.message
+    }
+    return 'HTTP ' + (msg && msg.status)
+  }
+
   function request(method, path, body) {
     return send({
       method: method || 'GET',
@@ -107,7 +138,7 @@
       body: body,
     }).then(function (msg) {
       if (!msg.ok) {
-        var err = new Error(msg.error || 'HTTP ' + msg.status)
+        var err = new Error(errorMessage(msg))
         err.status = msg.status
         err.body = msg.body
         throw err
@@ -158,7 +189,7 @@
             })
             return
           }
-          var err = new Error(msg.error || 'HTTP ' + msg.status)
+          var err = new Error(errorMessage(msg))
           err.status = msg.status
           err.aborted = !!msg.aborted
           reject(err)
@@ -247,6 +278,32 @@
       }
     },
 
+    /**
+     * 订阅"数据可能变了"：AI 完成一轮对话、或同一应用的其它视图（聊天卡片、
+     * 别的窗口）改过数据时触发。回调里重新取一次自己的数据即可；平台不知道
+     * 数据内容，只转发"变了"这件事。
+     *
+     * 返回取消订阅的函数。
+     */
+    onDataChange: function (fn) {
+      if (typeof fn !== 'function') return function () {}
+      dataHandlers.push(fn)
+      return function () {
+        var i = dataHandlers.indexOf(fn)
+        if (i >= 0) dataHandlers.splice(i, 1)
+      }
+    },
+
+    /**
+     * 告诉宿主"我刚改了自己的数据"，让同一应用的其它视图（左栏页面、卡片）
+     * 重新取数。页面自己改完后端之后调一次。
+     */
+    dataChanged: function () {
+      var target = host()
+      if (!target) return
+      target.postMessage({ __clawbenchHostApp: 'dataChanged' }, '*')
+    },
+
     /** 调应用自己的后端（带后台的应用才需要）。 */
     request: request,
 
@@ -268,7 +325,7 @@
         filename: filename || file.name || 'image',
       }).then(function (msg) {
         if (!msg.ok) {
-          var err = new Error(msg.error || 'HTTP ' + msg.status)
+          var err = new Error(errorMessage(msg))
           err.status = msg.status
           err.body = msg.body
           throw err
@@ -283,6 +340,95 @@
      * `files` 是 `upload` 返回的路径数组（也可以传 `{ path }`）。只挂到待发送区，
      * 用户确认后才发。
      */
+    /**
+     * 把一条内容写成拖拽载荷：在页面自己的 dragstart 里调用。
+     *
+     * ⚠️ **沙箱页面里不生效**：页面跑在不带 allow-same-origin 的 iframe 里
+     * （origin 是 opaque），对主界面来说是跨源文档，浏览器**不会把拖拽事件投递给
+     * 父页面** —— 实测同源 iframe 父页面能收到 dragenter/dragover，沙箱 iframe
+     * 一个都收不到，于是"松手落在聊天区"永远不会发生。
+     *
+     * 想真正实现"从应用里拖一条到聊天区"，用指针事件自己驱动：pointerdown +
+     * setPointerCapture，pointermove/pointerup 里把坐标用 postMessage 交给父页面
+     * （`__clawbenchHostApp: 'itemDragStart' | 'itemDragMove' | 'itemDragEnd'`，
+     * 载荷字段与本方法一致）。完整实现见内置样例 `todo-app` 的 index.html
+     * （搜 attachPointerDrag）。
+     *
+     *   row.addEventListener('dragstart', (e) => {
+     *     clawbench.dragItem(e, { title: '把导出功能补上', subtitle: '待办 · 未完成',
+     *                             text: '待办 #12', images: [uploaded.path] })
+     *   })
+     *
+     * `event` 是本页面的 dragstart（里面的 `dataTransfer` 必须有），`item` 是
+     * `{title, subtitle, text, images}`。文字和图片是同一条附件：落到聊天区是一张
+     * 卡片（左侧缩略图取 images[0]），不是"一张图 + 一段字"两条。
+     *
+     * `images` 只能用 `upload()` 返回的路径：平台只接受自己分配的上传文件，其它
+     * 路径会在发送时被服务端拒掉（条目的图片不允许指向项目里的任意文件）。
+     *
+     * 不需要清单声明能力：它只往 dataTransfer 里写数据，收下并校验的是主界面。
+     * 返回是否真的写成功（合成事件里可能没有 dataTransfer）。
+     */
+    dragItem: function (event, item) {
+      var dt = event && event.dataTransfer
+      if (!dt || !item) return false
+      var images = []
+      if (Object.prototype.toString.call(item.images) === '[object Array]') {
+        for (var i = 0; i < item.images.length; i++) {
+          var img = item.images[i]
+          if (typeof img === 'string' && img) images.push(img)
+        }
+      }
+      // 去掉首尾空白再判断"有没有内容"：只填了空格的行不该开始一次空拖拽。
+      var title = String(item.title == null ? '' : item.title).trim()
+      var text = String(item.text == null ? '' : item.text).trim()
+      if (!title && !text && !images.length) return false
+      var payload = {
+        title: title,
+        subtitle: String(item.subtitle == null ? '' : item.subtitle).trim(),
+        text: text,
+        images: images,
+      }
+      // 真正的载荷走 postMessage 交给主界面。为什么不能只放 dataTransfer：页面
+      // 跑在 sandbox iframe 里（origin 是 opaque），对主页面来说是跨源拖拽，
+      // 浏览器可能不允许主页面读自定义 MIME —— 那样落点根本认不出这是条目。
+      // 这条消息比用户把指针移到聊天区要早得多（dragstart 里同步发出），
+      // 所以落点时主界面手上已经有了。没有宿主时（页面被单独打开）忽略即可。
+      var target = host()
+      if (target) {
+        try {
+          target.postMessage({ __clawbenchHostApp: 'dragItem', item: payload }, '*')
+        } catch (err) {
+          // postMessage 失败不影响下面写 dataTransfer：同源时那条路仍然通。
+        }
+      }
+      try {
+        dt.setData(ITEM_DRAG_MIME, JSON.stringify(payload))
+        // 拖到普通文本落点时至少还有标题/正文可用。
+        dt.setData('text/plain', title || text)
+        if ('effectAllowed' in dt) dt.effectAllowed = 'copy'
+      } catch (err) {
+        return false
+      }
+      return true
+    },
+
+    /**
+     * 告诉主界面"这次拖拽结束了"（在页面自己的 dragend 里调用）。
+     *
+     * 可选：主界面那边十秒后也会自己丢掉这份载荷。调一下只是让它更早清掉，
+     * 避免用户取消一次拖拽后马上拖别的东西时读到上一次的内容。
+     */
+    dragItemEnd: function () {
+      var target = host()
+      if (!target) return
+      try {
+        target.postMessage({ __clawbenchHostApp: 'dragItemEnd' }, '*')
+      } catch (err) {
+        // 忽略：这只是一次清理提示。
+      }
+    },
+
     injectChat: function (text, files) {
       var target = host()
       if (!target) return

@@ -146,6 +146,8 @@ type liveShareCreateOptions struct {
 	// Chosen at creation and never changed: switching topologies rebuilds every
 	// connection, which blacks the room out for seconds.
 	useRelay bool
+	// diarize asks for the after-meeting speaker split.
+	diarize bool
 }
 
 // liveShareCreateBody derives the share title, the capture flags and the
@@ -174,6 +176,9 @@ func liveShareCreateBody(r *http.Request) liveShareCreateOptions {
 		// UseRelay opts this meeting into the relay. Absent means "p2p", which
 		// is what every client that predates the relay asked for.
 		UseRelay *bool `json:"useRelay"`
+		// Diarize asks for the after-meeting speaker split. It is stored on the
+		// meeting row at creation; the audio stream never has to carry it.
+		Diarize bool `json:"diarize"`
 	}
 	opts := liveShareCreateOptions{video: true}
 	if r.Body != nil {
@@ -195,6 +200,7 @@ func liveShareCreateBody(r *http.Request) liveShareCreateOptions {
 	opts.allowTalk = body.AllowTalk != nil && *body.AllowTalk
 	opts.allowMemberScreen = body.AllowMemberScreen != nil && *body.AllowMemberScreen
 	opts.useRelay = body.UseRelay != nil && *body.UseRelay
+	opts.diarize = body.Diarize
 	opts.title = strings.TrimSpace(body.Title)
 	if opts.title != "" {
 		opts.title = truncateRunes(opts.title, 80)
@@ -286,6 +292,13 @@ func serveLiveShareCreate(w http.ResponseWriter, r *http.Request, projectPath st
 		// frames so the two paths cannot drift (they are the same switch).
 		applySetTalkEnabled(room, opts.allowTalk)
 		applySetScreenEnabled(room, opts.allowMemberScreen)
+		// The meeting row is created when the publisher attaches, later than
+		// this request. Hand the choice across so the row is born with it. Only
+		// a room that is still starting accepts it: a second POST during the
+		// meeting must not re-arm a switch the user has since turned off.
+		if opts.diarize {
+			pendingDiarize.Store(room.Token(), true)
+		}
 	}
 
 	resp := liveShareManageResponse{
@@ -499,6 +512,13 @@ func startLiveMeetingRecord(token, projectPath string, room *liveshare.Room) int
 	// not a property of the record, and it can change a second later.
 	if startErr := service.StartLiveNote(token, projectID, room.Title(), time.Now().UnixMilli()); startErr != nil {
 		slog.Warn("liveshare: meeting record start failed", "err", startErr)
+		return projectID
+	}
+	// The create form's choice, stored before the row existed.
+	if split, _ := pendingDiarize.LoadAndDelete(token); split == true {
+		if err := service.SetMeetingDiarizeEnabled(projectID, token, true); err != nil {
+			slog.Warn("liveshare: set diarize failed", "err", err)
+		}
 	}
 	return projectID
 }
@@ -603,6 +623,9 @@ func endPublisherSocket(room *liveshare.Room, sink *liveSink, token string, proj
 // token to disappear would otherwise return while the record is still being
 // written, and read a half-closed meeting.
 func endPublisherSession(room *liveshare.Room, token string, projectID int64, projectPath string) {
+	// Nothing attached to consume it, so it would otherwise sit until the token
+	// is reused.
+	pendingDiarize.Delete(token)
 	room.BroadcastToViewers(liveshare.ViewerMessage{Type: liveshare.MsgPublisherGone, Reason: "ended"}, "")
 	// Close the record and archive the chat while the project path is still
 	// known. Best effort: losing the archive must not keep the meeting open.

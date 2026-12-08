@@ -6,7 +6,7 @@ A: 支持 Linux（x86_64 / ARM64）、macOS（Apple Silicon / Intel）和 Window
 
 **Q: 支持哪些 AI 后端？**
 
-A: 支持 ClawBench Agent（内置）、CodeBuddy、Claude Code、OpenCode、Codex、Qoder CLI、Qoder CN（国内版）、CodeWhale、DeepSeek Harness、MiMo-Code、Pi、Kimi、Antigravity、Grok Build、ZCode、Cursor、Hermes Agent、Command Code、OpenClaw、Qwen Code、Cline、GitHub Copilot、MiniMax Code、Kiro、TRAE 二十五种后端，外部后端统一走 ACP 协议。可在 Web UI 中实时切换，会话数据隔离。需确保对应 CLI 已安装并在 PATH 中可用；内置智能体零依赖，不需要安装任何 CLI。OpenClaw 走 ACP 桥接，需要先跑起它自己的 Gateway（`openclaw gateway start`），否则桥连不上会表现为「Agent 启动超时」。
+A: 支持 ClawBench Agent（内置）、CodeBuddy、Claude Code、OpenCode、Codex、Qoder CLI、Qoder CN（国内版）、DeepSeek Harness、MiMo-Code、Pi、Kimi、Antigravity、Grok Build、ZCode、Cursor、Hermes Agent、Command Code、OpenClaw、Qwen Code、Cline、GitHub Copilot、MiniMax Code、Kiro、TRAE 二十四种后端，外部后端统一走 ACP 协议。可在 Web UI 中实时切换，会话数据隔离。需确保对应 CLI 已安装并在 PATH 中可用；内置智能体零依赖，不需要安装任何 CLI。OpenClaw 走 ACP 桥接，需要先跑起它自己的 Gateway（`openclaw gateway start`），否则桥连不上会表现为「Agent 启动超时」。
 
 **Q: 如何添加新的智能体？**
 
@@ -14,7 +14,7 @@ A: 从欢迎屏幕安装智能体，或在 Web UI 中创建新智能体，选择
 
 **Q: 是否需要配置 API Key？**
 
-A: 不需要。ClawBench 通过调用本地已装好的后端（内置的 ClawBench Agent、CodeBuddy、Claude Code、OpenCode、Codex、Qoder CLI、Qoder CN（国内版）、CodeWhale、DeepSeek Harness、MiMo-Code、Pi、Kimi、Antigravity、Grok Build、ZCode、Cursor、Hermes Agent、Command Code、OpenClaw、Qwen Code、Cline、GitHub Copilot、MiniMax Code、Kiro、TRAE 共 25 种）实现 AI 功能，凭据由这些工具自己管理；ClawBench 只在「创建智能体」时让你填 LLM 提供商的 API Key（用于标题生成、摘要等旁路能力）。个别后端需要额外前置条件——例如 OpenClaw 走 ACP 桥接，要先跑起它自己的 Gateway（`openclaw gateway start`），否则表现为「Agent 启动超时」。
+A: 不需要。ClawBench 通过调用本地已装好的后端（内置的 ClawBench Agent、CodeBuddy、Claude Code、OpenCode、Codex、Qoder CLI、Qoder CN（国内版）、DeepSeek Harness、MiMo-Code、Pi、Kimi、Antigravity、Grok Build、ZCode、Cursor、Hermes Agent、Command Code、OpenClaw、Qwen Code、Cline、GitHub Copilot、MiniMax Code、Kiro、TRAE 共 24 种）实现 AI 功能，凭据由这些工具自己管理；ClawBench 只在「创建智能体」时让你填 LLM 提供商的 API Key（用于标题生成、摘要等旁路能力）。个别后端需要额外前置条件——例如 OpenClaw 走 ACP 桥接，要先跑起它自己的 Gateway（`openclaw gateway start`），否则表现为「Agent 启动超时」。
 
 **Q: TTS 语音合成可以使用本地模型吗？**
 
@@ -179,6 +179,8 @@ A: 都在会议页签的那条记录里（详情五个页签：资源 / 纪要 /
 **Q: 观众说连不上会议。**
 
 A: 默认是点对点直连，**只在同一局域网内可用**（没有 TURN），上限 8 人。跨网段、公网、或路由器开了「客户端隔离」都连不上——这种场景用**中继**：先去「设置 → 视频会议」填 LiveKit 地址与密钥、点「保存并测试连接」，再在创建会议时勾上「本次使用中继服务」，媒体改由中继转发，不再有人数上限。观众要发言还需要用 HTTPS 打开分享页（会议页上的「生成证书并重启」一键就能做）。
+
+如果是**同一局域网、人也不多，却黑屏或连不上**：多半是 Chrome 的本地地址隐私保护（mDNS）把真实内网 IP 藏了，而点对点没有中继兜底，解析不出来就建不起连接。长期解法是用中继；临时可以让每个参会的人把 `chrome://flags/#enable-webrtc-hide-local-ips-with-mdns` 设成 **Disabled** 后重启浏览器（这个开关显示 Default 就是开，Chrome 76 起默认开）。详细原因和处置顺序见 [会议与 AI 听记 → 常见问题](meeting.md#常见问题)。
 
 **Q: 模型提供商和「身份与偏好」是什么？**
 

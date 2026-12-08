@@ -124,6 +124,16 @@ func emitSessionEvent(sessionID, status string, hasNewMessages bool, pushEnabled
 	}
 	if wsBroadcastEnabled {
 		mgr.BroadcastEvent(msg)
+		// 一轮对话结束，项目里的文件、应用数据、任务都可能被 AI 改过，而左侧
+		// 页签没有别的途径知道（AI 改托管应用的数据时是直接打应用自己的
+		// 接口，平台看不到）。这里只发一条静默提示，页面自己决定要不要重取。
+		//
+		// 跟随"这次真的广播了终态"而不是"这次负责推送"：交互式回合结束走的是
+		// EmitSessionEventWSOnly（推送由另一个调用负责），只认 pushEnabled 会让
+		// 最常见的那条路一条提示都不发。
+		if turnTerminalStatus(status) && data.ProjectPath != "" {
+			dataChangedBroadcaster(data.ProjectPath, ws.DataScopeProject, "", sessionID)
+		}
 	}
 
 	if !pushEnabled {
@@ -366,13 +376,8 @@ func getSessionResponsePreviewRaw(sessionID string) string {
 // messages that yield no text, so "the newest assistant row" is not necessarily
 // the row the preview describes.
 func getSessionResponsePreviewRawWithMessageID(sessionID string) (string, int64) {
-	// Read raw assistant contents directly from chat_history. GetMessagesBySessionID
-	// cannot be used here: enrichMessagesWithSummaries strips heavy content from
-	// summarized non-streaming assistant messages (summarizeContentForView replaces
-	// blocks with an empty array), which would make every push preview empty once
-	// a reading summary exists for the last message.
-	// Contents are newest-first; walk forward to find the most recent message
-	// that yields a preview.
+	// Read assistant contents directly from chat_history, newest first, and walk
+	// forward to find the most recent message that yields a preview.
 	contents, err := GetAssistantRawContentsWithIDs(sessionID)
 	if err != nil {
 		slog.Debug("session_event: failed to get messages for preview", "session_id", sessionID, "error", err)
@@ -597,7 +602,10 @@ func finalizeOrphanedStreamingMessages(sessionID string, cancelReason string) {
 		if cancelReason == cancelReasonUser {
 			completedAtSet = "completed_at = NULL"
 		}
-		if _, err := store.WriteExec("UPDATE chat_history SET content = ?, streaming = 0, "+completedAtSet+" WHERE id = ?", string(updatedContent), m.id); err != nil {
+		if _, err := store.WriteExec(
+			"UPDATE chat_history SET content = ?, preview = ?, streaming = 0, "+completedAtSet+" WHERE id = ?",
+			string(updatedContent), chatMessagePreviewForSession(sessionID, string(updatedContent)), m.id,
+		); err != nil {
 			slog.Error("failed to finalize orphaned streaming message on session stop",
 				slog.Int64("id", m.id),
 				slog.String("session", sessionID),
@@ -906,6 +914,14 @@ func CancelSession(sessionID string) bool {
 	// Take the runner out of the registry atomically. Removing it is what marks
 	// the session as not running, and the entry always carries a cancel func, so
 	// the old "running but nothing to cancel" branch is no longer reachable.
+	//
+	// Deliberately before the turn goroutine has unwound: the runner in the
+	// registry answers "who does the next message go to" as well as "can this
+	// session be cancelled", so a message sent a second after cancelling must
+	// get a fresh runner, not this dying one. The cost is that an empty
+	// registry does NOT mean no turn is running — the goroutine here keeps
+	// writing to the DB for a while. To wait for that, use the package-level
+	// turnInFlightCount in run_turn.go (beginTurn), not this registry.
 	runner, ok := takeRunner(sessionID)
 	if !ok {
 		// Not running — already cancelled (idempotent).
@@ -1012,115 +1028,46 @@ func ForceCancelSession(sessionID string) {
 	}()
 }
 
-// triggerChatSummarization triggers summarization for every assistant message
-// in a session that does not yet have a summary.
-// Skipped for cancelled/disconnected sessions (those use skipEvent=true in SetSessionRunning).
-// Reading summaries always extract the conclusion (no AI), matching tasks.
+// triggerPostTurnRecommendation fires the next-step recommendation (推荐回复)
+// for the session's newest assistant reply. It used to also generate a reading
+// summary for every reply; that feature was removed, so only the recommendation
+// remains.
 //
-// Summarizing all (not just the last) assistant messages is important because
-// queued/drained messages share the same session goroutine: when a long reply
-// completes and a queued message is drained immediately, only the final reply
-// used to get a summary and every intermediate reply was skipped. Summarizing
-// each missing message closes that gap.
-func triggerChatSummarization(ctx context.Context, sessionID string) {
+// Called synchronously from Finalize. The recommendation itself runs in a
+// detached goroutine: RecommendNextStep is a blocking LLM call (up to its own
+// 60s timeout) that would otherwise stall Finalize and delay the terminal
+// 'done' event, leaving the session looking "running" and the row streaming.
+func triggerPostTurnRecommendation(ctx context.Context, sessionID string) {
 	if !store.ReadDBReady() {
 		return
 	}
-	began := time.Now()
-	projectPath := GetSessionProjectPath(sessionID)
-	// Use the RAW reader (no enrichment): this function summarizes every
-	// unsummarized assistant message itself, so it must not go through
-	// GetMessagesBySessionID, whose enrichMessagesWithSummaries spawns a
-	// background backfillMissingSummaries goroutine over the SAME messages.
-	// Both paths summarize via summarizeMessageOnce's shared summaryInFlight
-	// guard, so the background goroutine could win the guard and the synchronous
-	// save here would be skipped — a race that intermittently dropped the
-	// summary (and, under test, let the goroutine write after teardown closed
-	// the DB). The raw reader also keeps the real content blocks (enrichment
-	// strips summarized messages), which the block-parse below needs.
 	messages, err := GetMessagesBySessionIDRaw(sessionID)
 	if err != nil || len(messages) == 0 {
 		return
 	}
-	readElapsed := time.Since(began)
-
-	lastAssistant := (*model.ChatMessage)(nil)
-	summarized := 0
+	var lastAssistant *model.ChatMessage
 	for i := range messages {
-		if messages[i].Role != "assistant" {
-			continue
+		if messages[i].Role == "assistant" {
+			lastAssistant = &messages[i]
 		}
-		lastAssistant = &messages[i]
-		blocks, err := parseMessageBlocks(messages[i].Content)
-		if err != nil || len(blocks) == 0 {
-			continue
-		}
-		if _, found := GetSummary("chat_message", messages[i].ID); found {
-			continue
-		}
-		summarizeMessageOnce(messages[i].ID, blocks, projectPath, sessionID)
-		summarized++
 	}
-
-	// This loop runs synchronously inside Finalize, on the path a user cancel
-	// must complete before the UI can clear its "stopping" state. Each missing
-	// summary costs a read plus a write on the shared write mutex, so a long
-	// session with many unsummarized replies turns one cancel into many
-	// serialized writes. Report the cost so the contribution is measurable
-	// rather than inferred.
-	if elapsed := time.Since(began); elapsed >= slowSummarizeThreshold {
-		slog.Warn("summarize: slow",
-			slog.String("session", sessionID),
-			slog.Int("messages", len(messages)),
-			slog.Int("summarized", summarized),
-			slog.Duration("read_messages", readElapsed),
-			slog.Duration("total", elapsed))
-	}
-
-	// 推荐回复: only for the last assistant message. If enabled, generate a
-	// next-step recommendation from its conclusion and emit it to the frontend
-	// (auto-fill/建议 chip).
 	if lastAssistant == nil {
 		return
 	}
-	// Re-read the last assistant message's raw content from DB. GetMessagesBySessionID
-	// goes through enrichMessagesWithSummaries, which strips the blocks of any
-	// assistant message that already has a reading summary (summarizeContentForView
-	// replaces them with an empty {"blocks":[]}). Without this, the recommendation
-	// silently stops firing once a reply's summary exists — every subsequent
-	// lastAssistant.Content would parse to zero blocks and the len(blocks) > 0
-	// guard below would skip the recommendation every time.
+	projectPath := GetSessionProjectPath(sessionID)
 	if blocks, err := rawAssistantBlocks(ctx, lastAssistant.ID, lastAssistant.Content); err == nil && len(blocks) > 0 {
-		// Run the recommendation in a background goroutine: RecommendNextStep makes
-		// a blocking LLM call (up to the 60s internal timeout) that would otherwise
-		// stall Finalize() and delay the terminal 'done' WS event by seconds. The
-		// frontend keys the message meta bar AND the completion sound to that 'done'
-		// event, so an inline call here makes the whole reply feel laggy after the
-		// content stops streaming. It also leaves the session reporting running=true
-		// and the DB message streaming=1 for the duration, which surfaces a phantom
-		// "loading" placeholder when the user switches to the session meanwhile. The
-		// recommendation chip is a nice-to-have and can arrive whenever the LLM
-		// responds. blocks is a fresh slice parsed above — safe to hand to the goroutine.
-		//
-		// The session's ctx is cancelled as soon as the handler goroutine returns
-		// (defer cancel() in the AI goroutine). Without stripping the cancellation
-		// signal, the recommendation's LLM call — which legitimately outlives the
-		// reply stream — would be aborted almost immediately, so recommendations
-		// would silently never appear. The detached ctx still carries no deadline
-		// of its own; triggerChatRecommendation applies its own 60s timeout.
+		// The session's ctx is cancelled as soon as the handler goroutine
+		// returns; the recommendation legitimately outlives the reply stream, so
+		// hand it a context without the cancellation signal. It still carries no
+		// deadline of its own — triggerChatRecommendation applies its 60s timeout.
 		go triggerChatRecommendation(context.WithoutCancel(ctx), sessionID, projectPath, lastAssistant.ID, blocks)
 	}
 }
 
 // rawAssistantBlocks returns the parsed ContentBlock array of an assistant
-// message, preferring the raw (unmodified) content from DB over the possibly
-// summary-stripped view. GetMessagesBySessionID goes through
-// enrichMessagesWithSummaries, which strips the blocks of any assistant message
-// that already has a reading summary (summarizeContentForView replaces them
-// with an empty {"blocks":[]}). The recommendation feature needs the real
-// blocks to extract the assistant's latest conclusion, so when the provided
-// view content parses to zero blocks it falls back to the DB content. Returns
-// an empty slice when the message is missing, still streaming, or unparsable.
+// message, falling back to a DB read when the supplied content parses to zero
+// blocks. Returns an empty slice when the message is missing, still streaming,
+// or unparsable.
 func rawAssistantBlocks(ctx context.Context, messageID int64, viewContent string) ([]model.ContentBlock, error) {
 	if blocks, err := parseMessageBlocks(viewContent); err == nil && len(blocks) > 0 {
 		return blocks, nil
@@ -1128,8 +1075,8 @@ func rawAssistantBlocks(ctx context.Context, messageID int64, viewContent string
 	if !store.ReadDBReady() {
 		return nil, nil
 	}
-	// Filter streaming = 0 in SQL (matching backfillMissingSummaries) so a
-	// half-persisted placeholder row can never be read as the final answer.
+	// Filter streaming = 0 in SQL so a half-persisted placeholder row can never
+	// be read as the final answer.
 	var content string
 	if err := store.ReadDB().QueryRowContext(
 		ctx,
@@ -1156,7 +1103,7 @@ func parseMessageBlocks(content string) ([]model.ContentBlock, error) {
 // an assistant reply completes, using the shared ai_summary LLM config. Emits a
 // chat_recommendation WS event when a recommendation is produced.
 //
-// ctx comes from the caller: triggerChatSummarization hands over a context
+// ctx comes from the caller: triggerPostTurnRecommendation hands over a context
 // derived with context.WithoutCancel, so the session's cancel() does not abort
 // this goroutine's LLM call (which legitimately outlives the reply stream).
 // The call is bounded by the 60s timeout established inside this function; a
@@ -1290,10 +1237,6 @@ func recentConversation(ctx context.Context, sessionID string, n int) []string {
 		case "user":
 			text = ExtractPlainText(messages[i].Content)
 		case "assistant":
-			// GetMessagesBySessionID strips the blocks of any assistant message
-			// that already has a reading summary (summarizeContentForView yields
-			// an empty {"blocks":[]}). Re-read the raw content so the conclusion
-			// the recommendation LLM sees is the real answer, not nothing.
 			blocks, _ := rawAssistantBlocks(ctx, messages[i].ID, messages[i].Content)
 			text = assistantConclusionFromBlocks(sessionID, blocks)
 			// Legacy assistant content that is not blocks JSON (bare content
@@ -1331,56 +1274,46 @@ func assistantConclusionFromBlocks(sessionID string, blocks []model.ContentBlock
 }
 
 // askQuestionText renders any AskUserQuestion cards in the assistant blocks as
-// plain text, reusing extractSummaryCards to parse them. Covers both the
-// <clawbench-ask-question> tag form (cards.AskQuestions) and the converted AskUserQuestion
-// tool_use form (cards.Tools[].Input["questions"]). Only AskUserQuestion ever
-// lands in cards.Tools (see isSummaryCardTool), so the input key check below is
-// what guards against non-question tools.
+// plain text so the recommendation prompt can reference the options. Covers
+// both the <clawbench-ask-question> tag form (parsed out of text blocks) and the
+// converted AskUserQuestion tool_use form. Sub-agent blocks are skipped: their
+// cards are not the main agent's question.
 func askQuestionText(blocks []model.ContentBlock) string {
-	cards := extractSummaryCards(blocks)
-	var qs []model.AskQuestionCard
-	qs = append(qs, cards.AskQuestions...)
-	for _, tool := range cards.Tools {
-		// Normalize first: a tool input may use a malformed shape (flat
-		// question+options, an items wrapper, choices instead of options) that
-		// the strict JSON decode below would reject, silently dropping the
-		// questions from the recommendation prompt.
-		for _, item := range askquestion.NormalizeInput(tool.Input) {
-			card := model.AskQuestionCard{
-				Header:      item.Header,
-				MultiSelect: item.MultiSelect,
-				Question:    item.Question,
+	var items []askquestion.Item
+	for _, b := range blocks {
+		if b.ParentToolCallID != "" {
+			continue
+		}
+		switch b.Type {
+		case eventTypeToolUse:
+			if strings.EqualFold(b.Name, "AskUserQuestion") {
+				items = append(items, askquestion.NormalizeInput(b.Input)...)
 			}
-			for _, opt := range item.Options {
-				card.Options = append(card.Options, model.AskQuestionOption{
-					Label:       opt.Label,
-					Description: opt.Description,
-				})
-			}
-			qs = append(qs, card)
+		case contentKeyText:
+			items = append(items, askquestion.AllItems(askquestion.Extract(b.Text))...)
 		}
 	}
-	if len(qs) == 0 {
+	if len(items) == 0 {
 		return ""
 	}
-	var b strings.Builder
-	b.WriteString("\n[AI asks the user to choose]\n")
-	for _, q := range qs {
+	var out strings.Builder
+	out.WriteString("\n[AI asks the user to choose]\n")
+	for _, q := range items {
 		if q.Question != "" {
-			b.WriteString("Question: " + q.Question + "\n")
+			out.WriteString("Question: " + q.Question + "\n")
 		}
 		for _, o := range q.Options {
 			if o.Label == "" {
 				continue
 			}
 			if o.Description != "" {
-				b.WriteString("- " + o.Label + " (" + o.Description + ")\n")
+				out.WriteString("- " + o.Label + " (" + o.Description + ")\n")
 			} else {
-				b.WriteString("- " + o.Label + "\n")
+				out.WriteString("- " + o.Label + "\n")
 			}
 		}
 	}
-	return b.String()
+	return out.String()
 }
 
 // quickCommandList returns the quick-send command bodies available for a

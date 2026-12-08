@@ -1,5 +1,5 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest'
-import { formatToolInput, handleToolAction } from '@/utils/renderToolDetail.ts'
+import { formatToolInput, handleToolAction, updateAskSubmitState } from '@/utils/renderToolDetail.ts'
 import { useToast } from '@/composables/useToast'
 import { gt } from '@/composables/useLocale'
 import '@/i18n'
@@ -135,12 +135,11 @@ describe('elicitation ask card', () => {
     expect(body.content).toEqual({ name: '泷泽' })
   })
 
-  it('drops the shared note on a multi-question form and refuses a partial submit', () => {
-    // The agent wants one value per schema property, so the note has no property
-    // to live in. It used to be rendered anyway: typing in it unlocked Submit
-    // with the other questions unanswered, the form went out half-filled, and
-    // the agent reported the missing answers as "Unanswered" and asked the same
-    // questions again — an endless loop on multi-question cards.
+  it('gives each question its own note box and attributes the note to that question', () => {
+    // A note used to be a single shared box that could not be attributed to one
+    // of N questions, so it was dropped on a multi-question form. Now the box
+    // lives inside its question item, so the note goes to THAT question's
+    // "other" field and the form still cannot be submitted half-answered.
     const twoQuestions = {
       elicitationId: 'elic_5_5',
       questions: [
@@ -150,7 +149,8 @@ describe('elicitation ask card', () => {
     }
     const { view, emit } = mount(twoQuestions)
 
-    expect(view.querySelector('.ask-supplementary-input')).toBeNull()
+    const notes = [...view.querySelectorAll('.ask-supplementary-input')] as HTMLTextAreaElement[]
+    expect(notes).toHaveLength(2)
 
     const items = [...view.querySelectorAll('.ask-question-item')] as HTMLElement[]
     const submit = view.querySelector('.ask-question-submit') as HTMLButtonElement
@@ -161,11 +161,14 @@ describe('elicitation ask card', () => {
     expect(submit.disabled).toBe(true)
 
     click(items[1].querySelector('.ask-question-option') as HTMLElement, emit)
+    notes[1].value = '要详细日志'
+    updateAskSubmitState(view)
     expect(submit.disabled).toBe(false)
 
     click(submit, emit)
     const body = JSON.parse(elicitationCall()[1].body)
-    expect(body.content).toEqual({ q0: 'docker', q1: 'yes' })
+    // The note under q1 lands on q1_custom, never on q0.
+    expect(body.content).toEqual({ q0: 'docker', q1: 'yes', q1_custom: '要详细日志' })
   })
 
   it('keeps the note on a multi-question card once the request is gone (chat-message exit)', () => {
@@ -244,10 +247,9 @@ describe('elicitation ask card', () => {
     expect(body.content).toEqual({ q0: ['logs', 'metrics'] })
   })
 
-  it('has no shared note box when several questions could claim it', () => {
-    // One box cannot be attributed to one of N questions; guessing would send
-    // the user's sentence to the wrong property, so the box is not offered at
-    // all (see the partial-submit test above).
+  it('attributes each note to its own question when several questions offer one', () => {
+    // One box per question means there is nothing to guess: q0's note goes to
+    // q0_custom and q1's note to q1_custom.
     const { view, emit } = mount({
       elicitationId: 'elic_3_3',
       questions: [
@@ -255,17 +257,20 @@ describe('elicitation ask card', () => {
         { key: 'q1', question: 'B?', customKey: 'q1_custom', options: [{ label: 'b', value: 'b' }] },
       ],
     })
-    expect(view.querySelector('.ask-supplementary-input')).toBeNull()
+    const notes = [...view.querySelectorAll('.ask-supplementary-input')] as HTMLTextAreaElement[]
+    expect(notes).toHaveLength(2)
 
     const items = [...view.querySelectorAll('.ask-question-item')] as HTMLElement[]
     const submit = view.querySelector('.ask-question-submit') as HTMLElement
 
     click(items[0].querySelector('.ask-question-option') as HTMLElement, emit)
     click(items[1].querySelector('.ask-question-option') as HTMLElement, emit)
+    notes[0].value = 'note A'
+    notes[1].value = 'note B'
     click(submit, emit)
 
     const body = JSON.parse(elicitationCall()[1].body)
-    expect(body.content).toEqual({ q0: 'a', q1: 'b' })
+    expect(body.content).toEqual({ q0: 'a', q0_custom: 'note A', q1: 'b', q1_custom: 'note B' })
   })
 
   it('reverts the card when the respond call fails', async () => {
@@ -311,7 +316,10 @@ describe('elicitation ask card', () => {
     expect(option.classList.contains('selected')).toBe(true)
 
     click(submit, emit)
-    expect(emit).toHaveBeenCalledWith('send-message', '- Docker')
+    expect(emit).toHaveBeenCalledWith(
+      'send-message',
+      `**1. 你想怎么部署？**\n${gt('tool.askUser.answerPrefix')}Docker`,
+    )
     // No RPC attempt: the request is known to be gone.
     expect((fetch as any).mock.calls.some((c: any[]) => c[0] === '/api/ai/elicitation/respond')).toBe(false)
     expect(view.classList.contains('ask-submitted')).toBe(true)

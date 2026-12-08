@@ -95,12 +95,12 @@ func (d *ForgeEventDispatcher) HandleChange(_ context.Context, repo ForgeRepoRef
 				"project_path": repo.ProjectPath,
 			},
 			"item": map[string]any{
-				contentKeyType: string(item.Type),
-				"number":       item.Number,
-				"title":        item.Title,
-				"url":          item.URL,
-				"state":        string(item.State),
-				"author":       item.Author.Login,
+				contentKeyType:  string(item.Type),
+				"number":        item.Number,
+				contentKeyTitle: item.Title,
+				"url":           item.URL,
+				"state":         string(item.State),
+				"author":        item.Author.Login,
 			},
 		})
 	}

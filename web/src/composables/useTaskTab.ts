@@ -210,6 +210,10 @@ async function loadTasks() {
             currentTasks.every((t, i) => sameTask(t as unknown as Record<string, unknown>, newTasks[i] as unknown as Record<string, unknown>))
         if (!tasksUnchanged) {
             store.state.tasks = newTasks as unknown as Array<Record<string, unknown>>
+            // Cards render their own module and read once on mount; tell them
+            // the list changed so a deleted task can flip to "已删除" without a
+            // page reload.
+            window.dispatchEvent(new CustomEvent('clawbench-tasks-changed'))
         }
         // The list is now authoritative for this project: a task absent from it
         // is genuinely deleted, not merely unloaded. The detail view keys its

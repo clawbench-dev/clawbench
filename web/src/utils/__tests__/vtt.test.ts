@@ -58,14 +58,14 @@ describe('vttToPlainText', () => {
 describe('parseVttCues', () => {
   it('reads the speaker from the voice span and the position from the timing line', () => {
     expect(parseVttCues(sample)).toEqual([
-      { speaker: '我', text: '第一句', startMs: 0, endMs: 1500 },
-      { speaker: '张三', text: '第二句', startMs: 2000, endMs: 4000 },
+      { speaker: '我', text: '第一句', startMs: 0, endMs: 1500, channel: 'mic' },
+      { speaker: '张三', text: '第二句', startMs: 2000, endMs: 4000, channel: 'viewer:v1' },
     ])
   })
 
   it('leaves the speaker empty when the writer emitted no voice span', () => {
     expect(parseVttCues('WEBVTT\n\n00:00:00.000 --> 00:00:01.000\n没有标注')).toEqual([
-      { speaker: '', text: '没有标注', startMs: 0, endMs: 1000 },
+      { speaker: '', text: '没有标注', startMs: 0, endMs: 1000, channel: '' },
     ])
   })
 
@@ -74,7 +74,7 @@ describe('parseVttCues', () => {
       'WEBVTT\n\nfile\n00:00:05.000 --> 00:00:07.000\n<v 文件>打开 docs/a.md\n',
     )
     expect(cues).toEqual([
-      { speaker: '文件', text: '打开 docs/a.md', startMs: 5000, endMs: 7000, kind: 'file' },
+      { speaker: '文件', text: '打开 docs/a.md', startMs: 5000, endMs: 7000, channel: '', kind: 'file' },
     ])
     // A speech cue keeps no kind at all, so a caller can test `=== undefined`.
     expect(parseVttCues(sample)[0].kind).toBeUndefined()
@@ -85,7 +85,7 @@ describe('parseVttCues', () => {
       'WEBVTT\n\nscreen\n00:00:05.000 --> 00:00:07.000\n<v 屏幕>张三 开始共享屏幕\n',
     )
     expect(cues).toEqual([
-      { speaker: '屏幕', text: '张三 开始共享屏幕', startMs: 5000, endMs: 7000, kind: 'screen' },
+      { speaker: '屏幕', text: '张三 开始共享屏幕', startMs: 5000, endMs: 7000, channel: '', kind: 'screen' },
     ])
   })
 
@@ -98,7 +98,7 @@ describe('parseVttCues', () => {
 
   it('skips NOTE blocks, cue ids and empty payloads', () => {
     const vtt = 'WEBVTT\n\nNOTE 备注\n\nmic\n00:00:00.000 --> 00:00:01.000\n\n\n00:00:01.000 --> 00:00:02.000\n真内容'
-    expect(parseVttCues(vtt)).toEqual([{ speaker: '', text: '真内容', startMs: 1000, endMs: 2000 }])
+    expect(parseVttCues(vtt)).toEqual([{ speaker: '', text: '真内容', startMs: 1000, endMs: 2000, channel: '' }])
   })
 
   it('tolerates cue settings after the end time and short (MM:SS) stamps', () => {

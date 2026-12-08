@@ -51,8 +51,14 @@ describe('docked code-preview pane must not out-stack the split divider', () => 
   it('still sets a high z-index while floating', () => {
     // The reset must be scoped to the docked variant — a floating card still
     // has to sit above the app, or the fix trades one bug for another.
-    const floating = declsOf('.code-link-preview-floating')
-    expect(floating).toMatch(/z-index:\s*var\(--z-sheet\)/)
+    //
+    // The floating tier lives in the SHARED anchored-card shell now (the commit
+    // detail card is the same box), so that is where the declaration is read
+    // from. The docked reset above still out-ranks it: two classes beat one.
+    const shell = readFileSync(resolve(__dirname, '../../../assets/anchored-card.css'), 'utf8')
+    const m = shell.match(/\.anchored-card\s*\{([^}]*)\}/)
+    expect(m, '.anchored-card rule must exist').not.toBeNull()
+    expect(m![1]).toMatch(/z-index:\s*var\(--z-sheet\)/)
   })
 
   it('keeps the divider below the pane unless the pane opts out', () => {

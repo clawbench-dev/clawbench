@@ -126,6 +126,8 @@ const i18n = createI18n({
           providerTestConn: '测试连接',
           providerTestingConn: '测试中…',
           providerDeleteConfirm: '删除 {name}？',
+          providerDeleteConfirmDetach: '删除 {name}？\n\n以下 {count} 个智能体正在引用它：\n{agents}',
+          providerDeleteConfirmDetachUnnamed: '删除 {name}？有 {count} 个智能体正在引用它',
           providerTest: '测试',
           providerTesting: '测试中',
           providerTestHint: '诊断',
@@ -644,6 +646,30 @@ describe('ProviderSetting', () => {
     await remove().trigger('click')
     await flushPromises()
     expect(mockDelete).toHaveBeenCalledWith('/api/providers/3')
+  })
+
+  it('names the bound agents and detaches them instead of refusing the delete', async () => {
+    // The old flow refused a referenced delete and sent the user off to unbind
+    // each agent by hand. The confirmation now carries the list and the delete
+    // clears the bindings server-side.
+    const wrapper = mountSetting([
+      {
+        id: 6, name: 'Busy', protocol: 'openai', baseUrl: 'https://x', authMode: 'auto',
+        hasKey: true, agentCount: 2, agents: ['甲智能体', '乙智能体'],
+      },
+    ])
+    await flushPromises()
+
+    mockConfirm.mockResolvedValueOnce(true)
+    await wrapper.find('.provider-row[data-provider-id="6"] [data-action="provider-remove"]').trigger('click')
+    await flushPromises()
+
+    const message = String(mockConfirm.mock.calls[0][0])
+    expect(message).toContain('甲智能体')
+    expect(message).toContain('乙智能体')
+    expect(message).toContain('2')
+    expect(mockDelete).toHaveBeenCalledWith('/api/providers/6?detachAgents=1')
+    expect(mockLoadAgents).toHaveBeenCalled()
   })
 
   it('does not open the editor when a row action is tapped', async () => {

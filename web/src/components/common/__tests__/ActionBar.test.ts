@@ -332,6 +332,58 @@ describe('ActionBar — folding (menu mode)', () => {
   })
 })
 
+describe('ActionBar — the fold boundary does not flicker', () => {
+  /**
+   * The fold count is a step function of the bar's width. When the width sits
+   * exactly on a boundary and wobbles by a pixel or two — live content
+   * resizing a sibling, a webfont swap, an IME opening — the same button was
+   * promoted and demoted every frame, so the toolbar visibly flickered
+   * between "the icons are there" and "the icons are in the more menu".
+   *
+   * Promoting one more button now needs real spare room; demoting stays
+   * unconditional (a too-wide row clips its first button).
+   */
+  it('keeps the fold count steady while the width wobbles around a boundary', async () => {
+    const { bar, measure } = mountBar({ count: 3, sizes: { icon: 300, labelled: 400, available: 500 } })
+    const visible = () => Array.from(bar.children).filter(
+      el => el instanceof HTMLElement && el.tagName === 'BUTTON' && !el.hasAttribute('data-ab-more') && el.style.display !== 'none',
+    ).length
+    const setWidth = (w: number) => Object.defineProperty(bar, 'clientWidth', { configurable: true, value: w })
+
+    // Find the width at which the row starts folding the last button, by
+    // walking down from "everything fits".
+    let boundary = 0
+    for (let w = 500; w >= 100; w -= 1) {
+      setWidth(w)
+      measure()
+      await nextTick()
+      if (visible() < 3) { boundary = w; break }
+    }
+    expect(boundary, 'a fold boundary must exist for this test to mean anything').toBeGreaterThan(0)
+
+    // At the boundary the row is folded. Wobbling across it must not promote
+    // the button back: the extra room is a coincidence, not real spare room.
+    setWidth(boundary)
+    measure()
+    await nextTick()
+    const folded = visible()
+    expect(folded).toBeLessThan(3)
+
+    for (const w of [boundary + 1, boundary, boundary + 2, boundary + 1, boundary, boundary + 2, boundary + 1]) {
+      setWidth(w)
+      measure()
+      await nextTick()
+      expect(visible(), `the fold count changed at width ${w}`).toBe(folded)
+    }
+
+    // Real spare room DOES promote it again.
+    setWidth(500)
+    measure()
+    await nextTick()
+    expect(visible(), 'genuine spare room promotes the next button').toBe(3)
+  })
+})
+
 describe('ActionBar — the bar shrinking by a hair', () => {
   /**
    * A fold decision goes stale when the bar's width creeps down in steps the

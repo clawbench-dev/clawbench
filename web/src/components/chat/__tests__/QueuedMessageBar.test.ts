@@ -806,3 +806,72 @@ describe('QueuedMessageBar (attachments reuse the input cards)', () => {
     expect(wrapper.find('.queued-bar-remove').exists()).toBe(true)
   })
 })
+
+/**
+ * Reordering with the up/down arrows. The bar never writes the store: a click
+ * emits the WHOLE id list, so the parent can apply it optimistically and roll
+ * back if the server refuses.
+ */
+describe('QueuedMessageBar (reorder arrows)', () => {
+  beforeEach(() => resetQueuesForTest())
+
+  async function mountExpanded(texts: string[]) {
+    setActiveQueueSession('s1')
+    texts.forEach((text, i) => addQueued('s1', { queueId: `q${i + 1}`, text }))
+    const wrapper = mount(Host, { global: { plugins: [i18n] } })
+    await nextTick()
+    await wrapper.find('.queued-bar-header').trigger('click')
+    await nextTick()
+    return wrapper
+  }
+
+  it('emits the whole new order when a row is moved up', async () => {
+    const wrapper = await mountExpanded(['one', 'two', 'three'])
+    const bar = wrapper.findComponent(QueuedMessageBar)
+    // Two buttons per row: up then down.
+    const buttons = wrapper.findAll('.queued-bar-move-btn')
+    expect(buttons).toHaveLength(6)
+
+    await buttons[4].trigger('click') // third row, up
+
+    const emitted = bar.emitted('reorder')
+    expect(emitted, 'a click must emit the order').toBeTruthy()
+    expect(emitted![0][0]).toEqual(['q1', 'q3', 'q2'])
+  })
+
+  it('emits the whole new order when a row is moved down', async () => {
+    const wrapper = await mountExpanded(['one', 'two', 'three'])
+    const bar = wrapper.findComponent(QueuedMessageBar)
+
+    await wrapper.findAll('.queued-bar-move-btn')[1].trigger('click') // first row, down
+
+    expect(bar.emitted('reorder')![0][0]).toEqual(['q2', 'q1', 'q3'])
+  })
+
+  it('disables the two ends so the boundaries are visible', async () => {
+    const wrapper = await mountExpanded(['one', 'two', 'three'])
+    const buttons = wrapper.findAll('.queued-bar-move-btn')
+
+    expect(buttons[0].attributes('disabled')).toBeDefined() // first row cannot go up
+    expect(buttons[1].attributes('disabled')).toBeUndefined()
+    expect(buttons[2].attributes('disabled')).toBeUndefined()
+    expect(buttons[3].attributes('disabled')).toBeUndefined()
+    expect(buttons[4].attributes('disabled')).toBeUndefined()
+    expect(buttons[5].attributes('disabled')).toBeDefined() // last row cannot go down
+  })
+
+  it('highlights the moved row so the click has visible feedback', async () => {
+    const wrapper = await mountExpanded(['one', 'two', 'three'])
+    await wrapper.findAll('.queued-bar-move-btn')[4].trigger('click')
+
+    const moved = wrapper.findAll('.queued-bar-item').filter((row) => row.classes().includes('queued-bar-item-moved'))
+    expect(moved, 'exactly the clicked row is highlighted').toHaveLength(1)
+    expect(moved[0].attributes('data-queue-id')).toBe('q3')
+  })
+
+  it('renders no controls when there is only one queued message', async () => {
+    const wrapper = await mountExpanded(['only'])
+    expect(wrapper.findAll('.queued-bar-item')).toHaveLength(1)
+    expect(wrapper.find('.queued-bar-move').exists(), 'nothing to reorder').toBe(false)
+  })
+})

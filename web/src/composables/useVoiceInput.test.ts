@@ -263,6 +263,9 @@ describe('useVoiceInput', () => {
 
   /** A focused textarea with its caret where the caller wants it. */
   function makeField(value: string, caret = value.length): HTMLTextAreaElement {
+    // One composer per test: it is found by attribute, so a leftover from an
+    // earlier case would be the one that answers.
+    document.querySelectorAll('[data-voice-chat-input]').forEach((n) => n.remove())
     const el = document.createElement('textarea')
     el.value = value
     document.body.appendChild(el)
@@ -270,6 +273,84 @@ describe('useVoiceInput', () => {
     el.setSelectionRange(caret, caret)
     return el
   }
+
+  /**
+   * A visible-but-unfocused chat composer: the global shortcut's fallback
+   * destination when no writable field holds the caret.
+   */
+  function makeComposer(value = ''): HTMLTextAreaElement {
+    document.querySelectorAll('[data-voice-chat-input]').forEach((n) => n.remove())
+    const el = document.createElement('textarea')
+    el.setAttribute('data-voice-chat-input', '')
+    el.value = value
+    document.body.appendChild(el)
+    el.getBoundingClientRect = () => ({
+      width: 600, height: 40,
+      top: 0, left: 0, right: 600, bottom: 40, x: 0, y: 0,
+      toJSON: () => ({}),
+    }) as DOMRect
+    return el
+  }
+
+  it('startGlobal with no caret dictates into the visible chat composer', async () => {
+    const { serverConfig } = await import('./useSettingsConfig')
+    serverConfig.value = { stt: { provider: 'doubao', doubao: { streaming: true } } }
+    const env = stubStreamingEnv()
+    const el = makeComposer('已输入')
+    // Nothing is focused — the exact situation that used to open the capsule.
+    expect(document.activeElement).not.toBe(el)
+
+    const { useVoiceInput } = await import('./useVoiceInput')
+    const v = useVoiceInput()
+    await v.startGlobal()
+    // Field mode, anchored to the composer, not the capsule buffer.
+    expect(v.mode.value).toBe('field')
+    expect(v.targetEl.value).toBe(el)
+    // The words land in the box at its caret, on top of what was already typed.
+    env.getWS()!.onopen!()
+    await vi.waitFor(() => expect(env.getWS()!.send).toHaveBeenCalled())
+    env.getWS()!.onmessage!({ data: JSON.stringify({ type: 'partial', text: '再说一句' }) })
+    expect(el.value).toBe('已输入再说一句')
+    v.cancel()
+    expect(el.value).toBe('已输入')
+  })
+
+  it('startGlobal still uses the capsule when the composer is off screen', async () => {
+    const { serverConfig } = await import('./useSettingsConfig')
+    serverConfig.value = { stt: { provider: 'doubao', doubao: { streaming: true } } }
+    // Another tab keeps the composer mounted but hidden (v-show → 0×0).
+    const el = makeComposer()
+    el.getBoundingClientRect = () => ({
+      width: 0, height: 0,
+      top: 0, left: 0, right: 0, bottom: 0, x: 0, y: 0,
+      toJSON: () => ({}),
+    }) as DOMRect
+    stubStreamingEnv()
+
+    const { useVoiceInput } = await import('./useVoiceInput')
+    const v = useVoiceInput()
+    await v.startGlobal()
+    expect(v.mode.value).toBe('buffer')
+    expect(v.targetEl.value).toBeNull()
+    v.cancel()
+    expect(el.value).toBe('')
+  })
+
+  it('a focused writable field still wins over the composer', async () => {
+    const { serverConfig } = await import('./useSettingsConfig')
+    serverConfig.value = { stt: { provider: 'doubao', doubao: { streaming: true } } }
+    const focused = makeField('别处的文字', 2)
+    makeComposer('')
+    stubStreamingEnv()
+
+    const { useVoiceInput } = await import('./useVoiceInput')
+    const v = useVoiceInput()
+    await v.startGlobal()
+    expect(v.mode.value).toBe('field')
+    expect(v.targetEl.value).toBe(focused)
+    v.cancel()
+    expect(focused.value).toBe('别处的文字')
+  })
 
   it('does not announce 「已写入」 when the engine recognised nothing', async () => {
     const track = { stop: vi.fn() }

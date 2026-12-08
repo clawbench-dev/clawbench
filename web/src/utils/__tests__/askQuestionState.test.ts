@@ -20,9 +20,9 @@ describe('askQuestionState', () => {
     expect(getAskState('tool:abc')).toBeUndefined()
   })
 
-  it('stores and reads a supplementary note', () => {
-    patchAskState('tool:abc', { supplementary: 'my notes' })
-    expect(getAskState('tool:abc')?.supplementary).toBe('my notes')
+  it('stores and reads a supplementary note under its question index', () => {
+    patchAskState('tool:abc', { supplementary: { '0': 'my notes' } })
+    expect(getAskState('tool:abc')?.supplementary['0']).toBe('my notes')
   })
 
   it('stores selections per question index', () => {
@@ -33,38 +33,44 @@ describe('askQuestionState', () => {
   })
 
   it('merges patches instead of replacing the whole state', () => {
-    patchAskState('tool:abc', { supplementary: 'note' })
+    patchAskState('tool:abc', { supplementary: { '0': 'note' } })
     patchAskState('tool:abc', { submitted: true })
     const st = getAskState('tool:abc')
     // The earlier note must survive a later unrelated patch — the DOM
     // restoration path patches one field at a time.
-    expect(st?.supplementary).toBe('note')
+    expect(st?.supplementary['0']).toBe('note')
     expect(st?.submitted).toBe(true)
   })
 
   it('lets a later patch overwrite an earlier value for the same field', () => {
-    patchAskState('tool:abc', { supplementary: 'first' })
-    patchAskState('tool:abc', { supplementary: 'second' })
-    expect(getAskState('tool:abc')?.supplementary).toBe('second')
+    patchAskState('tool:abc', { supplementary: { '0': 'first' } })
+    patchAskState('tool:abc', { supplementary: { '0': 'second' } })
+    expect(getAskState('tool:abc')?.supplementary['0']).toBe('second')
   })
 
   it('keeps cards independent', () => {
-    patchAskState('tool:a', { supplementary: 'A' })
-    patchAskState('tool:b', { supplementary: 'B' })
-    expect(getAskState('tool:a')?.supplementary).toBe('A')
-    expect(getAskState('tool:b')?.supplementary).toBe('B')
+    patchAskState('tool:a', { supplementary: { '0': 'A' } })
+    patchAskState('tool:b', { supplementary: { '0': 'B' } })
+    expect(getAskState('tool:a')?.supplementary['0']).toBe('A')
+    expect(getAskState('tool:b')?.supplementary['0']).toBe('B')
   })
 
   it('drops the entry when a patch leaves it empty', () => {
-    patchAskState('tool:abc', { supplementary: 'note' })
+    patchAskState('tool:abc', { supplementary: { '0': 'note' } })
     expect(_askStateCountForTesting()).toBe(1)
-    patchAskState('tool:abc', { supplementary: '' })
+    patchAskState('tool:abc', { supplementary: {} })
+    expect(getAskState('tool:abc')).toBeUndefined()
+    expect(_askStateCountForTesting()).toBe(0)
+  })
+
+  it('treats a blank note as no note', () => {
+    patchAskState('tool:abc', { supplementary: { '0': '' } })
     expect(getAskState('tool:abc')).toBeUndefined()
     expect(_askStateCountForTesting()).toBe(0)
   })
 
   it('does not create an entry for an empty patch on an untouched card', () => {
-    patchAskState('tool:never-touched', { supplementary: '' })
+    patchAskState('tool:never-touched', { supplementary: {} })
     expect(_askStateCountForTesting()).toBe(0)
   })
 
@@ -96,38 +102,38 @@ describe('askQuestionState', () => {
       // `submitted`, and no path can leave a stale marker that would make a
       // rebuilt card re-apply the recommend terminal look. The note keeps the
       // entry alive so the marker is what is being asserted, not the deletion.
-      patchAskState('tool:abc', { supplementary: 'note', submitted: true, viaRecommend: true })
+      patchAskState('tool:abc', { supplementary: { '0': 'note' }, submitted: true, viaRecommend: true })
       patchAskState('tool:abc', { submitted: false })
       expect(getAskState('tool:abc')?.submitted).toBe(false)
       expect(getAskState('tool:abc')?.viaRecommend).toBe(false)
     })
 
     it('ignores a marker set without being submitted', () => {
-      patchAskState('tool:abc', { supplementary: 'note', viaRecommend: true })
+      patchAskState('tool:abc', { supplementary: { '0': 'note' }, viaRecommend: true })
       expect(getAskState('tool:abc')?.viaRecommend).toBe(false)
     })
   })
 
   it('clearAskState drops only the named card', () => {
-    patchAskState('tool:a', { supplementary: 'A' })
-    patchAskState('tool:b', { supplementary: 'B' })
+    patchAskState('tool:a', { supplementary: { '0': 'A' } })
+    patchAskState('tool:b', { supplementary: { '0': 'B' } })
     clearAskState('tool:a')
     expect(getAskState('tool:a')).toBeUndefined()
-    expect(getAskState('tool:b')?.supplementary).toBe('B')
+    expect(getAskState('tool:b')?.supplementary['0']).toBe('B')
   })
 
   it('clearAskStatesByPrefix drops matching cards only', () => {
-    patchAskState('sess-1|tool:a', { supplementary: 'A' })
-    patchAskState('sess-1|tool:b', { supplementary: 'B' })
-    patchAskState('sess-2|tool:c', { supplementary: 'C' })
+    patchAskState('sess-1|tool:a', { supplementary: { '0': 'A' } })
+    patchAskState('sess-1|tool:b', { supplementary: { '0': 'B' } })
+    patchAskState('sess-2|tool:c', { supplementary: { '0': 'C' } })
     clearAskStatesByPrefix('sess-1|')
     expect(getAskState('sess-1|tool:a')).toBeUndefined()
     expect(getAskState('sess-1|tool:b')).toBeUndefined()
-    expect(getAskState('sess-2|tool:c')?.supplementary).toBe('C')
+    expect(getAskState('sess-2|tool:c')?.supplementary['0']).toBe('C')
   })
 
   it('ignores empty keys rather than creating an unreachable entry', () => {
-    patchAskState('', { supplementary: 'orphan' })
+    patchAskState('', { supplementary: { '0': 'orphan' } })
     expect(_askStateCountForTesting()).toBe(0)
     expect(getAskState('')).toBeUndefined()
     expect(() => clearAskState('')).not.toThrow()
@@ -137,8 +143,8 @@ describe('askQuestionState', () => {
   it('state lives at module scope, so it outlives any caller (remount)', () => {
     // The whole point of hoisting the store: a fresh component instance after a
     // list remount reads the same Map and can restore the card's DOM from it.
-    patchAskState('tool:abc', { supplementary: 'survives remount', submitted: true })
-    expect(getAskState('tool:abc')?.supplementary).toBe('survives remount')
+    patchAskState('tool:abc', { supplementary: { '0': 'survives remount' }, submitted: true })
+    expect(getAskState('tool:abc')?.supplementary['0']).toBe('survives remount')
     expect(getAskState('tool:abc')?.submitted).toBe(true)
   })
 
@@ -165,20 +171,20 @@ describe('askQuestionState', () => {
     })
 
     it('bulk cleanup via the session prefix clears exactly that session', () => {
-      patchAskState(askCardKey('sess-1', 'tool', 'a'), { supplementary: 'A' })
-      patchAskState(askCardKey('sess-1', 'msg', 'b'), { supplementary: 'B' })
-      patchAskState(askCardKey('sess-2', 'tool', 'c'), { supplementary: 'C' })
+      patchAskState(askCardKey('sess-1', 'tool', 'a'), { supplementary: { '0': 'A' } })
+      patchAskState(askCardKey('sess-1', 'msg', 'b'), { supplementary: { '0': 'B' } })
+      patchAskState(askCardKey('sess-2', 'tool', 'c'), { supplementary: { '0': 'C' } })
 
       clearAskStatesByPrefix(askSessionPrefix('sess-1'))
 
       expect(getAskState(askCardKey('sess-1', 'tool', 'a'))).toBeUndefined()
       expect(getAskState(askCardKey('sess-1', 'msg', 'b'))).toBeUndefined()
-      expect(getAskState(askCardKey('sess-2', 'tool', 'c'))?.supplementary).toBe('C')
+      expect(getAskState(askCardKey('sess-2', 'tool', 'c'))?.supplementary['0']).toBe('C')
     })
 
     it('hasAskStatesForPrefix reports whether a session has any card state', () => {
       expect(hasAskStatesForPrefix(askSessionPrefix('sess-1'))).toBe(false)
-      patchAskState(askCardKey('sess-1', 'tool', 'a'), { supplementary: 'A' })
+      patchAskState(askCardKey('sess-1', 'tool', 'a'), { supplementary: { '0': 'A' } })
       expect(hasAskStatesForPrefix(askSessionPrefix('sess-1'))).toBe(true)
       expect(hasAskStatesForPrefix(askSessionPrefix('sess-2'))).toBe(false)
       expect(hasAskStatesForPrefix('')).toBe(false)

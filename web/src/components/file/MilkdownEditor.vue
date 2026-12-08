@@ -2,10 +2,72 @@
   <div class="md-editor">
     <div ref="hostRef" class="md-editor-host markdown-body" :data-file-path="file?.path || ''"></div>
 
+    <!-- Table bar: shown while the caret sits inside a table. mousedown.prevent
+         keeps the editor's selection alive, so the command applies to the cell
+         the user was in instead of the collapsed caret. -->
+    <div
+      v-if="tableCtx && tableStyle"
+      class="md-float-bar md-table-bar"
+      :style="tableStyle"
+      @mousedown.prevent
+    >
+      <button class="md-bar-btn" :title="t('file.editor.table.rowAbove')" @click="handleTableAction('row-above')">
+        <ArrowUpToLine :size="14" /><span>{{ t('file.editor.table.row') }}</span>
+      </button>
+      <button class="md-bar-btn" :title="t('file.editor.table.rowBelow')" @click="handleTableAction('row-below')">
+        <ArrowDownToLine :size="14" /><span>{{ t('file.editor.table.row') }}</span>
+      </button>
+      <button class="md-bar-btn" :title="t('file.editor.table.deleteRow')" :disabled="!tableCtx.canDeleteRow" @click="handleTableAction('row-delete')">
+        <Trash2 :size="14" /><span>{{ t('file.editor.table.row') }}</span>
+      </button>
+      <span class="md-bar-sep"></span>
+      <button class="md-bar-btn" :title="t('file.editor.table.colLeft')" @click="handleTableAction('col-left')">
+        <ArrowLeftToLine :size="14" /><span>{{ t('file.editor.table.col') }}</span>
+      </button>
+      <button class="md-bar-btn" :title="t('file.editor.table.colRight')" @click="handleTableAction('col-right')">
+        <ArrowRightToLine :size="14" /><span>{{ t('file.editor.table.col') }}</span>
+      </button>
+      <button class="md-bar-btn" :title="t('file.editor.table.deleteCol')" :disabled="!tableCtx.canDeleteCol" @click="handleTableAction('col-delete')">
+        <Trash2 :size="14" /><span>{{ t('file.editor.table.col') }}</span>
+      </button>
+      <span class="md-bar-sep"></span>
+      <button class="md-bar-btn" :class="{ active: tableCtx.alignment === 'left' }" :title="t('file.editor.table.alignLeft')" @click="handleTableAction('align-left')">
+        <TextAlignStart :size="14" />
+      </button>
+      <button class="md-bar-btn" :class="{ active: tableCtx.alignment === 'center' }" :title="t('file.editor.table.alignCenter')" @click="handleTableAction('align-center')">
+        <TextAlignCenter :size="14" />
+      </button>
+      <button class="md-bar-btn" :class="{ active: tableCtx.alignment === 'right' }" :title="t('file.editor.table.alignRight')" @click="handleTableAction('align-right')">
+        <TextAlignEnd :size="14" />
+      </button>
+      <span class="md-bar-sep"></span>
+      <button class="md-bar-btn is-danger" :title="t('file.editor.table.deleteTable')" @click="handleTableAction('table-delete')">
+        <Table :size="14" />
+      </button>
+    </div>
+
+    <!-- Inline format bar: shown for a non-empty text selection. -->
+    <div
+      v-if="formatCtx && formatStyle"
+      class="md-float-bar md-format-bar"
+      :style="formatStyle"
+      @mousedown.prevent
+    >
+      <button class="md-bar-btn" :title="t('file.editor.format.bold')" @click="handleFormat('bold')"><Bold :size="14" /></button>
+      <button class="md-bar-btn" :title="t('file.editor.format.italic')" @click="handleFormat('italic')"><Italic :size="14" /></button>
+      <button class="md-bar-btn" :title="t('file.editor.format.strikethrough')" @click="handleFormat('strike')"><Strikethrough :size="14" /></button>
+      <button class="md-bar-btn" :title="t('file.editor.format.code')" @click="handleFormat('code')"><Code :size="14" /></button>
+      <span class="md-bar-sep"></span>
+      <button class="md-bar-btn" :title="t('file.editor.format.link')" @click="handleFormat('link')"><Link :size="14" /></button>
+    </div>
+
     <div class="code-editor-actions">
       <span class="code-editor-status">
         <span class="dirty-dot" v-if="dirty"></span>
       </span>
+      <button class="editor-btn icon-btn" :disabled="saving || !canInsertTable" @mousedown.prevent @click="handleInsertTable" :title="t('file.editor.table.insert')">
+        <Table :size="16" />
+      </button>
       <button class="editor-btn icon-btn" :disabled="saving" @mousedown.prevent @click="handleUndo" :title="t('file.editor.undo')">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" width="16" height="16"><path d="M3 10h13a4 4 0 0 1 0 8H9"/><path d="M3 10l5-5M3 10l5 5"/></svg>
       </button>
@@ -40,20 +102,49 @@
  * normal form. Table column padding and list markers can shift; that is why
  * FileViewer refuses files whose structure would be destroyed (frontmatter).
  */
-import { ref, shallowRef, onMounted, onBeforeUnmount, watch } from 'vue'
+import { ref, shallowRef, onMounted, onBeforeUnmount, watch, nextTick } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { Editor, rootCtx, defaultValueCtx, editorViewOptionsCtx, prosePluginsCtx } from '@milkdown/kit/core'
-import { commonmark } from '@milkdown/kit/preset/commonmark'
-import { gfm } from '@milkdown/kit/preset/gfm'
+import {
+    ArrowDownToLine,
+    ArrowLeftToLine,
+    ArrowRightToLine,
+    ArrowUpToLine,
+    Bold,
+    Code,
+    Italic,
+    Link,
+    Strikethrough,
+    Table,
+    TextAlignCenter,
+    TextAlignEnd,
+    TextAlignStart,
+    Trash2,
+} from 'lucide-vue-next'
+import { Editor, rootCtx, defaultValueCtx, editorViewOptionsCtx, prosePluginsCtx, editorViewCtx } from '@milkdown/kit/core'
+import {
+    commonmark,
+    imageSchema,
+    toggleEmphasisCommand,
+    toggleInlineCodeCommand,
+    toggleLinkCommand,
+    toggleStrongCommand,
+} from '@milkdown/kit/preset/commonmark'
+import { gfm, insertTableCommand, toggleStrikethroughCommand } from '@milkdown/kit/preset/gfm'
 import { history, undoCommand, redoCommand } from '@milkdown/kit/plugin/history'
 import { listener, listenerCtx } from '@milkdown/kit/plugin/listener'
 import { callCommand, getMarkdown, $view, replaceAll } from '@milkdown/kit/utils'
-import { imageSchema } from '@milkdown/kit/preset/commonmark'
 import { resolveMarkdownImageSrc } from '@/utils/markdownImageSrc.ts'
 import { createMathPlugins } from './milkdownMath.ts'
 import { createCodeBlockView, createHighlightPlugin } from './milkdownCodeBlock.ts'
 import { createHtmlBlockView } from './milkdownHtmlBlock.ts'
 import { createHeadingAnchorPlugin } from './milkdownHeadingAnchors.ts'
+import {
+    createSelectionPlugin,
+    createTableContextPlugin,
+    readSelection,
+    readTableContext,
+    runTableAction,
+} from './milkdownTable.ts'
 import { useDialog } from '@/composables/useDialog.ts'
 import { appLog } from '@/utils/appLog.ts'
 
@@ -72,6 +163,15 @@ const dialog = useDialog()
 const hostRef = ref(null)
 const editor = shallowRef(null)
 const dirty = ref(false)
+/** Caret's table context, reported by the table plugin. */
+const tableCtx = ref(null)
+/** Viewport-relative style for the table bar; null hides it. */
+const tableStyle = ref(null)
+/** Non-empty text selection the format bar serves; null hides it. */
+const formatCtx = ref(null)
+const formatStyle = ref(null)
+/** A table may be inserted at the caret (plain paragraph, not a cell). */
+const canInsertTable = ref(false)
 /** Last persisted text. Saving rewrites props.content, which advances this. */
 const baseline = ref(props.content || '')
 /**
@@ -107,6 +207,147 @@ function handleUndo() {
 }
 function handleRedo() {
     editor.value?.action(callCommand(redoCommand.key))
+}
+
+/** The box the floating bars are positioned inside (`.md-editor`). */
+function editorBox() {
+    return hostRef.value?.parentElement?.getBoundingClientRect() ?? null
+}
+
+/**
+ * Anchor the table bar above the table's top edge, right-aligned to it. Both
+ * coordinates are recomputed on scroll: the bar is absolutely positioned in the
+ * editor box while the document scrolls inside it, so a CSS anchor would drift.
+ * When the table scrolls out of the reading area the bar follows it out of the
+ * box and the editor's overflow clips it — no explicit visibility test needed.
+ */
+function updateTablePosition() {
+    const ctx = tableCtx.value
+    const view = editor.value?.ctx.get(editorViewCtx)
+    const box = editorBox()
+    if (!ctx || !view || !box) {
+        tableStyle.value = null
+        return
+    }
+    const dom = view.nodeDOM(ctx.tablePos)
+    if (!(dom instanceof HTMLElement)) {
+        tableStyle.value = null
+        return
+    }
+    const tableRect = dom.getBoundingClientRect()
+    // No room above (the table starts the document): sit on its first row
+    // instead of being clipped by the editor's overflow.
+    const above = tableRect.top - box.top >= 40
+    const top = above ? tableRect.top - box.top - 6 : tableRect.top - box.top + 2
+    const right = tableRect.right - box.left
+    const left = tableRect.left - box.left
+    // Right-aligned to the table's edge when there is room for the bar to the
+    // left of it; otherwise it hangs off the table's left edge, but never so
+    // far right that the bar would be cut off by the editor's overflow.
+    const alignRight = right > 360
+    const x = alignRight ? right : Math.max(0, Math.min(left, box.width - 360))
+    tableStyle.value = {
+        top: `${top}px`,
+        left: `${x}px`,
+        transform: `translate(${alignRight ? '-100%' : '0'}, ${above ? '-100%' : '0'})`,
+    }
+}
+
+/** Same idea for the inline format bar, anchored to the selection's top edge. */
+function updateFormatPosition() {
+    const info = formatCtx.value
+    const view = editor.value?.ctx.get(editorViewCtx)
+    const box = editorBox()
+    if (!info || !view || !box) {
+        formatStyle.value = null
+        return
+    }
+    const start = view.coordsAtPos(info.from)
+    const end = view.coordsAtPos(info.to)
+    const above = Math.min(start.top, end.top) - box.top >= 40
+    const top = above
+        ? Math.min(start.top, end.top) - box.top - 6
+        : Math.max(start.bottom, end.bottom) - box.top + 6
+    formatStyle.value = {
+        top: `${top}px`,
+        left: `${(start.left + end.right) / 2 - box.left}px`,
+        transform: `translate(-50%, ${above ? '-100%' : '0'})`,
+    }
+}
+
+let positionFrame = 0
+function refreshPositions() {
+    if (positionFrame) return
+    positionFrame = requestAnimationFrame(() => {
+        positionFrame = 0
+        updateTablePosition()
+        updateFormatPosition()
+    })
+}
+
+const tableContextPlugin = createTableContextPlugin((ctx) => {
+    tableCtx.value = ctx
+    void nextTick(updateTablePosition)
+})
+
+/** Both pieces of chrome derive from one selection report. */
+function applySelection(ctx) {
+    formatCtx.value = !ctx.empty && !ctx.blocked ? { from: ctx.from, to: ctx.to } : null
+    canInsertTable.value = ctx.canInsertBlock
+    void nextTick(updateFormatPosition)
+}
+const selectionPlugin = createSelectionPlugin(applySelection)
+
+/**
+ * The plugins report on every change, but their first report runs while
+ * `editor` is still being assigned — a document that opens with the caret in a
+ * table (or with a selection) would never position its bar. Re-read both
+ * contexts once the editor exists.
+ */
+function refreshChrome() {
+    const view = editor.value?.ctx.get(editorViewCtx)
+    if (!view) return
+    tableCtx.value = readTableContext(view.state)
+    applySelection(readSelection(view.state))
+    void nextTick(() => {
+        updateTablePosition()
+        updateFormatPosition()
+    })
+}
+
+function handleTableAction(action) {
+    const view = editor.value?.ctx.get(editorViewCtx)
+    if (!view) return
+    runTableAction(view, action)
+    void nextTick(updateTablePosition)
+}
+
+function handleInsertTable() {
+    if (!canInsertTable.value) return
+    editor.value?.action(callCommand(insertTableCommand.key, { row: 3, col: 3 }))
+    editor.value?.ctx.get(editorViewCtx)?.focus()
+}
+
+const FORMAT_COMMANDS = {
+    bold: toggleStrongCommand,
+    italic: toggleEmphasisCommand,
+    strike: toggleStrikethroughCommand,
+    code: toggleInlineCodeCommand,
+}
+
+async function handleFormat(kind) {
+    if (!editor.value) return
+    if (kind === 'link') {
+        const href = await dialog.prompt(t('file.editor.format.linkPrompt'), {
+            title: t('file.editor.format.link'),
+            value: 'https://',
+        })
+        if (!href) return
+        editor.value.action(callCommand(toggleLinkCommand.key, { href }))
+    } else {
+        editor.value.action(callCommand(FORMAT_COMMANDS[kind].key))
+    }
+    editor.value?.ctx.get(editorViewCtx)?.focus()
 }
 
 /**
@@ -212,6 +453,8 @@ onMounted(async () => {
     const host = hostRef.value
     if (!host) return
     host.addEventListener('keydown', handleKeydown)
+    host.addEventListener('scroll', refreshPositions, { passive: true })
+    window.addEventListener('resize', refreshPositions)
     try {
         editor.value = await Editor.make()
             .config((ctx) => {
@@ -222,7 +465,13 @@ onMounted(async () => {
                     dirty.value = markdown !== baseline.value
                 })
                 // ProseMirror plugins (not Milkdown plugins) go through this ctx.
-                ctx.update(prosePluginsCtx, (plugins) => [...plugins, highlightPlugin, headingAnchorPlugin])
+                ctx.update(prosePluginsCtx, (plugins) => [
+                    ...plugins,
+                    highlightPlugin,
+                    headingAnchorPlugin,
+                    tableContextPlugin,
+                    selectionPlugin,
+                ])
             })
             .use(commonmark)
             .use(gfm)
@@ -245,6 +494,7 @@ onMounted(async () => {
             // "save changes?" before the user touched anything.
             baseline.value = getValue()
             dirty.value = false
+            refreshChrome()
         }
     } catch (err) {
         // Creating the editor must never leave the user stuck in a blank pane:
@@ -257,6 +507,9 @@ onMounted(async () => {
 onBeforeUnmount(() => {
     mounted = false
     hostRef.value?.removeEventListener('keydown', handleKeydown)
+    hostRef.value?.removeEventListener('scroll', refreshPositions)
+    window.removeEventListener('resize', refreshPositions)
+    if (positionFrame) cancelAnimationFrame(positionFrame)
     const ed = editor.value
     editor.value = null
     if (ed) void ed.destroy()
@@ -306,7 +559,13 @@ watch(() => props.content, (next) => {
     }
 })
 
-defineExpose({ getValue, isDirty, handleExit })
+defineExpose({
+    getValue,
+    isDirty,
+    handleExit,
+    /** The Milkdown instance; tests drive ProseMirror state through it. */
+    getEditor: () => editor.value,
+})
 </script>
 
 <style scoped>
@@ -325,6 +584,68 @@ defineExpose({ getValue, isDirty, handleExit })
     min-height: 0;
     overflow-y: auto;
     overflow-x: hidden;
+}
+/* Floating editing bars (table controls, inline format). Their coordinates are
+   computed from the anchored DOM node on scroll, so they stay put relative to
+   the document instead of the editor box. width: max-content overrides the
+   shrink-to-fit rule for absolute elements — anchored at the table's right
+   edge, the available space to the right is near zero and the buttons would
+   wrap into a vertical column. max-width still folds it on narrow screens. */
+.md-float-bar {
+    position: absolute;
+    z-index: 20;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: calc(2 * var(--dp));
+    width: max-content;
+    max-width: calc(100% - 16px);
+    padding: calc(3 * var(--dp));
+    border: 1px solid var(--border-color);
+    border-radius: var(--radius-lg);
+    background: var(--bg-elevated);
+    box-shadow: var(--shadow-md);
+    user-select: none;
+}
+.md-bar-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: calc(3 * var(--dp));
+    min-width: calc(26 * var(--dp));
+    height: calc(26 * var(--dp));
+    padding: 0 calc(6 * var(--dp));
+    border: none;
+    border-radius: var(--radius-md);
+    background: transparent;
+    color: var(--text-secondary);
+    font-size: var(--font-size-xs);
+    line-height: 1;
+    cursor: pointer;
+}
+@media (hover: hover) {
+    .md-bar-btn:hover:not(:disabled) {
+        color: var(--text-primary);
+        background: color-mix(in srgb, var(--text-primary) 12%, transparent);
+    }
+}
+.md-bar-btn.active {
+    color: var(--text-primary);
+    background: color-mix(in srgb, var(--accent-color) 14%, transparent);
+}
+.md-bar-btn.is-danger:not(:disabled) {
+    color: var(--color-red);
+}
+.md-bar-btn:disabled {
+    opacity: var(--opacity-muted);
+    cursor: default;
+    pointer-events: none;
+}
+.md-bar-sep {
+    width: 1px;
+    height: calc(16 * var(--dp));
+    margin: 0 calc(2 * var(--dp));
+    background: var(--border-color);
 }
 .code-editor-actions {
     display: flex;
@@ -396,6 +717,18 @@ defineExpose({ getValue, isDirty, handleExit })
 }
 .md-editor-host .ProseMirror-selectednode {
     outline: 2px solid var(--accent-color);
+}
+/* ProseMirror wraps every cell's text in a paragraph, and the reading view's
+   `p { margin-bottom: 1em }` would add an empty line under each cell — every
+   table row would grow ~1em taller than the same table in the preview (whose
+   cells are plain text). Only spacing between paragraphs inside a cell stays. */
+.md-editor-host .ProseMirror th p,
+.md-editor-host .ProseMirror td p {
+    margin: 0;
+}
+.md-editor-host .ProseMirror th p + p,
+.md-editor-host .ProseMirror td p + p {
+    margin-top: 0.5em;
 }
 .md-editor-host .md-editor-image {
     max-width: 100%;

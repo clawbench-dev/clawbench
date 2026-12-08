@@ -6,7 +6,6 @@ import { getNative } from '@/utils/clawbenchNative'
 import { syncServerLanguage } from '@/utils/serverLanguage'
 import { resolveThemeId, applyThemeAttributes, onSystemColorSchemeChange } from '@/utils/themeMeta'
 import { applyFontConfig } from '@/utils/fontConfig'
-import { normalizeDisplayMode } from '@/utils/chatSessionUtils'
 import { resolveUIScale, computeAutoUIScale, currentScreenShortEdge, applyUIScale, readAppliedUIScale } from '@/utils/uiScale'
 import { setLayoutScopeMode } from '@/utils/panelState'
 import { setDefaultBlockWrap } from '@/utils/blockWrapPref'
@@ -461,7 +460,6 @@ const localDefaults: Record<string, string | boolean | number | null> = {
   // one shared record for every project, or one per project. Default 'global'
   // keeps the pre-existing behaviour.
   layoutMemory: 'global',
-  messageDisplayMode: 'mixed',
   // Fold a run of tool calls into one "ran N operations" row (设置 → 聊天 → 消息).
   // On by default: a long turn otherwise becomes a wall of full-width pills.
   // Per device: it is purely how this screen draws a transcript.
@@ -606,17 +604,6 @@ for (const key of Object.keys(localDefaults)) {
 // it arrives. Until then, project-scoped reads fall back to defaults, which is
 // exactly the pre-load behaviour.
 setLayoutScopeMode(localConfig.layoutMemory === 'project' ? 'project' : 'global')
-// Sanitize: an invalid persisted value for messageDisplayMode falls back to
-// the default ('mixed'). Valid legacy values ('summary'/'original') are kept —
-// users may have picked them explicitly before 'mixed' existed.
-{
-  const normalized = normalizeDisplayMode(localConfig.messageDisplayMode)
-  if (normalized !== localConfig.messageDisplayMode) {
-    localConfig.messageDisplayMode = normalized
-    try { localStorage.setItem(LOCAL_PREFIX + 'messageDisplayMode', JSON.stringify(normalized)) } catch { /* ignore */ }
-  }
-}
-
 /** Set a local config value, persisting to both prefixed and legacy localStorage keys. */
 export function setLocalConfig(key: string, value: string | boolean | number | null) {
   localConfig[key] = value
@@ -698,16 +685,17 @@ const serverDefaults: Record<string, unknown> = {
   'share.allow_download': true,
   'share.link_ttl_days': 0,
   'share.show_project_name': true,
-  // WebDAV share. Mirrors model.ApplyDefaults, which is the one feature whose
-  // defaults are all CLOSED: an install that never wrote this section must not
-  // offer a network drive, and a share that is on is read-only until the user
-  // says otherwise. Without these the status row reads an absent key as off
-  // even after the switch was turned on.
+  // WebDAV share. Mirrors model.ApplyDefaults: an install that never wrote this
+  // section must not offer a network drive (root stays empty, so nothing is
+  // served even when the switch is on). Writes are allowed by default — a
+  // mounted drive that cannot create or rename files reads as broken.
+  // Without these the status row reads an absent key as off even after the
+  // switch was turned on.
   'webdav.enabled': false,
   'webdav.root': '',
   'webdav.username': 'clawbench',
   'webdav.password': '',
-  'webdav.read_only': true,
+  'webdav.read_only': false,
   'webdav.hide': ['.git', 'node_modules', '.env', '.ssh', 'config'],
   // Git history page size — the `git log -N` argument, hardcoded to 30 before
   // this page existed.

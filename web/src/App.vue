@@ -55,34 +55,72 @@
       <main class="main-content" :class="{ 'wide-screen': isWideScreen }">
         <!-- Wide-screen vertical dock (non-chat tabs only) -->
         <div v-show="isWideScreen" class="wide-dock">
-          <div class="wide-dock-center">
+          <div ref="wideDockRef" class="wide-dock-center">
             <div class="dock-active-indicator wide-dock-active-indicator" v-show="!leftCollapsed" :style="wideDockIndicatorStyle"></div>
             <!-- ONE ordered list: every left-column tab, in the user's order.
                  There is no fixed head any more — the manager can drag any
                  entry (including settings) anywhere. Each button carries its
-                 own badge/dot/state classes from the plugin's declaration. -->
-            <DockTabButton
-              v-for="tab in visibleDockTabs"
-              :key="tab"
-              :tab="tab"
-              variant="wide"
-              :active="leftTab === tab && !leftCollapsed"
-              :suppress-badge="leftTab === tab"
-              @click="handleWideDockTabClick(tab)"
-            />
-            <!-- 运行期装进来的应用，排在编译期页签之后。它们是数据不是代码，
-                 所以不参与排序/预设/开关那一套——那套的管理器只认识插件。 -->
+                 own badge/dot/state classes from the plugin's declaration.
+                 Only the first N entries that fit the rail's height render
+                 inline; the rest move into the overflow menu, exactly like the
+                 narrow bottom dock. -->
+            <template v-for="entry in wideInlineEntries" :key="entry.tab">
+              <HostAppTabButton
+                v-if="entry.app"
+                :tab="entry.tab"
+                :title="entry.app.name"
+                :icon="entry.app.icon"
+                variant="wide"
+                :active="leftTab === entry.tab && !leftCollapsed"
+                :bad="hostAppBadReason(entry.app)"
+                @click="handleHostAppTabClick(entry.app.id)"
+              />
+              <DockTabButton
+                v-else
+                :tab="entry.tab"
+                variant="wide"
+                :active="leftTab === entry.tab && !leftCollapsed"
+                :suppress-badge="leftTab === entry.tab"
+                @click="handleWideDockTabClick(entry.tab)"
+              />
+            </template>
+            <!-- Single remaining popup item shown directly (no overflow menu) -->
             <HostAppTabButton
-              v-for="app in dockHostAppEntries"
-              :key="hostAppTabId(app.id)"
-              :tab="hostAppTabId(app.id)"
-              :title="app.name"
-              :icon="app.icon"
+              v-if="wideSingleDirectEntry?.app"
+              :tab="wideSingleDirectEntry.tab"
+              :title="wideSingleDirectEntry.app.name"
+              :icon="wideSingleDirectEntry.app.icon"
               variant="wide"
-              :active="leftTab === hostAppTabId(app.id) && !leftCollapsed"
-              :bad="hostAppBadReason(app)"
-              @click="handleHostAppTabClick(app.id)"
+              :active="leftTab === wideSingleDirectEntry.tab && !leftCollapsed"
+              :bad="hostAppBadReason(wideSingleDirectEntry.app)"
+              @click="handleHostAppTabClick(wideSingleDirectEntry.app.id)"
             />
+            <DockTabButton
+              v-else-if="wideSingleDirectEntry"
+              :tab="wideSingleDirectEntry.tab"
+              variant="wide"
+              :active="leftTab === wideSingleDirectEntry.tab && !leftCollapsed"
+              :suppress-badge="leftTab === wideSingleDirectEntry.tab"
+              @click="handleWideDockTabClick(wideSingleDirectEntry.tab)"
+            />
+            <!-- Overflow button (popup has >1 items). Gated on the layout too:
+                 both docks stay mounted, and a hidden duplicate would make
+                 `.dock-overflow-btn` ambiguous (E2E locators, strict mode). -->
+            <div v-if="isWideScreen && wideShowOverflowButton" class="dock-overflow-wrapper">
+              <button
+                ref="wideOverflowBtnRef"
+                class="dock-btn dock-overflow-btn"
+                :class="{ active: isWideOverflowTabActive }"
+                v-dock-tip="wideOverflowButtonTitle"
+                :aria-label="wideOverflowButtonTitle"
+                :aria-expanded="wideOverflowMenuOpen"
+                aria-haspopup="menu"
+                @click.stop="toggleWideOverflowMenu"
+              >
+                <component :is="wideOverflowButtonIcon" />
+              </button>
+              <span v-if="wideOverflowBadgeCount > 0 && !isWideOverflowTabActive" class="dock-badge dock-badge-count count-badge" :class="{ 'dock-badge-pop': wideOverflowPop }" @animationend="onWideOverflowBadgeAnimEnd">{{ formatBadgeCount(wideOverflowBadgeCount) }}</span>
+            </div>
           </div>
         </div>
 
@@ -449,6 +487,7 @@
                       :resolve-group-speaker-by-name="resolveGroupSpeakerByName"
                       @open="switchTab('chat')"
                       @task-card-click="onTaskCardClick"
+                      @open-app="onOpenApp"
                       @open-session-search="sessionSearchDrawer.open()"
                       @open-group-settings="openGroupSettings"
                       @refresh-group-members="refreshGroupMembers(sessionIdentity.currentSessionId.value)"
@@ -665,8 +704,10 @@
               :active="activeTab === singleDirectEntry.tab"
               @click="activateDockTab(singleDirectEntry.tab)"
             />
-            <!-- Overflow button (popup has >1 items) -->
-            <div v-if="showOverflowButton" class="dock-overflow-wrapper">
+            <!-- Overflow button (popup has >1 items). Same layout gate as the
+                 wide rail: only the visible dock may own a
+                 `.dock-overflow-btn`. -->
+            <div v-if="!isWideScreen && showOverflowButton" class="dock-overflow-wrapper">
               <button
                 ref="overflowBtnRef"
                 class="dock-btn dock-overflow-btn"
@@ -712,6 +753,35 @@
       </Transition>
     </Teleport>
 
+    <!-- Wide-screen dock overflow: a flyout to the RIGHT of the vertical rail,
+         bottom-aligned with the overflow button (the button is the last item,
+         so the menu grows upwards). Same rows as the bottom dock's popup. -->
+    <Teleport to="body">
+      <Transition name="dock-popup">
+        <div v-if="wideOverflowMenuOpen" class="dock-overflow-popup dock-overflow-popup--side" :style="wideOverflowPopupStyle" @keydown.escape="wideOverflowMenuOpen = false">
+          <template v-for="entry in widePopupEntries" :key="entry.tab">
+            <HostAppTabButton
+              v-if="entry.app"
+              :tab="entry.tab"
+              :title="entry.app.name"
+              :icon="entry.app.icon"
+              variant="popup"
+              :active="leftTab === entry.tab"
+              :bad="hostAppBadReason(entry.app)"
+              @click="handleWideOverflowSelect(entry)"
+            />
+            <DockTabButton
+              v-else
+              :tab="entry.tab"
+              variant="popup"
+              :active="leftTab === entry.tab"
+              @click="handleWideOverflowSelect(entry)"
+            />
+          </template>
+        </div>
+      </Transition>
+    </Teleport>
+
     <!-- Download progress. Floats just under the app header and is taken out
          of flow, so a download never pushes the layout around. Sits at the
          root (not inside .app-container) because the login page downloads the
@@ -727,6 +797,7 @@
     />
 
     <ToastNotification :toast="toast" />
+    <CommitDetailPopover />
     <VoiceOverlay />
     <CompletionPopover />
     <DialogOverlay />
@@ -738,6 +809,7 @@
 <script setup lang="ts">
 import { ref, computed, watch, onMounted, onUnmounted, provide, nextTick, type CSSProperties } from 'vue'
 import { appLog, setLogCaptureEnabled, stopFlushTimer } from '@/utils/appLog'
+import { jankMark } from '@/utils/jankMonitor'
 import { setAuthRedirectEnabled } from '@/utils/authExpiry'
 import { getNative } from '@/utils/clawbenchNative'
 import { attemptSavedPasswordLogin } from '@/utils/savedPasswordLogin'
@@ -780,6 +852,7 @@ import VoiceOverlay from './components/voice/VoiceOverlay.vue'
 import DownloadProgressBar from './components/common/DownloadProgressBar.vue'
 import { useDownloadProgress } from '@/composables/useDownloadProgress'
 import CompletionPopover from './components/common/CompletionPopover.vue'
+import CommitDetailPopover from './components/git/CommitDetailPopover.vue'
 import DialogOverlay from './components/common/DialogOverlay.vue'
 import UploadConflictDialog from './components/common/UploadConflictDialog.vue'
 import SessionDrawer from './components/session/SessionDrawer.vue'
@@ -795,6 +868,7 @@ import { useChatBridge, setChatRevealHandler } from './composables/useChatBridge
 import { setOpenSessionHandler, usePendingTarget, usePickerIntent, confirmTarget, cancelTarget } from './composables/useConversationTarget.ts'
 import SessionPickerDialog from './components/common/SessionPickerDialog.vue'
 import { useTaskTab, registerSwitchTab, onTaskEvent } from '@/composables/useTaskTab.ts'
+import { appDataScope, bumpDataRevision, useDataRefresh } from '@/composables/useDataRevision'
 import { setPendingMessageNavigation } from '@/composables/useMessageNavigation.ts'
 import { useTabDrawer, onTabSwitch, resetTabDrawerState } from '@/composables/useTabDrawer.ts'
 import { resetAgents, useAgents } from '@/composables/useAgents'
@@ -811,6 +885,11 @@ import { resetTaskTabState } from './composables/useTaskTab.ts'
 import { clearPlanState } from './composables/usePlanProgress.ts'
 import { clearTeamState } from './composables/useTeamState.ts'
 import { useToast } from './composables/useToast.ts'
+// Only `state` is read from it, but the check has to be synchronous and inline
+// in hotSwitchProject (see the meeting guard there). The composable is already
+// in the initial bundle: dockPluginRuntime eagerly globs every plugin manifest,
+// and plugins/live/plugin.ts imports it.
+import { useLiveShare } from '@/composables/useLiveShare'
 import { buildRenameGenerateOptions } from '@/utils/sessionRename'
 import { useDialog } from './composables/useDialog.ts'
 import { gt } from './composables/useLocale'
@@ -888,6 +967,7 @@ import { forgeTargetItemKey } from './composables/useForge.ts'
 import { useFileUpload } from './composables/useFileUpload.ts'
 import { injectChatInput } from './utils/chatInputInjection'
 import { readAttachDragData, hasAttachDragData, attachDragTargets } from './utils/attachDrag'
+import { readItemDragData, hasItemDragData, hasPendingItemDrag, takePendingItemDrag, clearPendingItemDrag } from './utils/itemDrag'
 import { readQuoteDragData, hasQuoteDragData, type QuoteDragPayload } from './utils/quoteDrag'
 // Side-effect import: registers the hydrators that fill in a dragged quote's
 // content (a meeting token / a mail id carries no text). Must load before any
@@ -896,6 +976,7 @@ import { readQuoteDragData, hasQuoteDragData, type QuoteDragPayload } from './ut
 import './utils/quoteHydrators'
 import { hydrateDraggedQuote } from './utils/quoteHydrate'
 import type { QuoteData } from '@/composables/useChatContext'
+import type { FileEntry } from '@/utils/fileAttachmentUtils'
 import SplitView from './components/common/SplitView.vue'
 import {
   useWideScreenLayout,
@@ -974,6 +1055,23 @@ const switchingProject = ref(false)
 const navigationByProject = new Map()
 
 async function hotSwitchProject(newProjectPath: string, pendingSessionId?: string | null, pendingTaskNav?: { taskId: string; executionId?: string } | null) {
+  // A live meeting cannot survive a project switch, so the switch is refused
+  // until it ends. Every audio segment the recorder uploads and the transcript
+  // socket are answered for the CURRENT project only — the server resolves
+  // "which project is this?" from the project cookie on each request (see
+  // internal/plugin/live/live_notes.go: liveNotesProject). Once the cookie
+  // points elsewhere every remaining upload answers 404, the recorder retries it
+  // three times and then counts it as lost: a permanent hole in the transcript
+  // AND in the recording, with nothing on screen saying so. Refusing here — the
+  // single funnel every caller goes through — is the only outcome that costs
+  // nothing; ending the meeting is still one click away.
+  //
+  // Deliberately synchronous: the session id below must be captured before the
+  // first await of this function.
+  if (useLiveShare().state.value !== 'idle') {
+    toast.show(t('appHeader.switchProjectBlockedByMeeting'), { icon: 'warning', type: 'error', duration: 4000 })
+    return
+  }
   // Capture the session being left BEFORE any await. Two awaits below
   // (confirmLeave, setProject) can each let the current subtree's in-flight
   // loadHistory resolve a session id — and setProject flips the project cookie
@@ -1294,7 +1392,9 @@ const { apps: hostApps, broken: brokenHostApps } = useHostApps()
  * 坏的也要出现——用户装了一个应用、它坏了，如果它从栏里静静消失，他只会以为
  * "没装上"，而真正该看到的是"装上了但坏了"。点进去会显示原因。
  */
-const hostAppEntries = computed<HostApp[]>(() => [...hostApps.value, ...brokenHostApps.value])
+const hostAppEntries = computed<HostApp[]>(() =>
+  [...hostApps.value, ...brokenHostApps.value].filter((a) => !a.hidden),
+)
 
 /**
  * 真正要出现在左栏的应用：再按"用户把它收起来了"过滤一次。
@@ -1364,8 +1464,15 @@ function onHostAppDragDrop(ev: Event): void {
     /** 已由 HostAppFrame 用 attachDragTargets 展开（多选逐项、带行范围的保留范围）。 */
     attach?: { path: string; isDir: boolean; startLine?: number; endLine?: number }[] | null
     quote?: QuoteDragPayload | null
+    /** 应用里的一个条目：标题 + 正文 + 图片，合成一条附件（已由 HostAppFrame 校验）。 */
+    item?: FileEntry | null
   }>).detail
   if (!detail) return
+  if (detail.item) {
+    if (!addItemAttachment(detail.item)) {
+      toast.show(t('chat.attach.alreadyAttached'), { icon: 'attach', type: 'info', duration: 1500 })
+    }
+  }
   if (detail.attach) {
     // 展开发生在 HostAppFrame（它持有原始 dataTransfer），这里只负责逐项落进待发送区。
     // 不要再调一次 attachDragTargets：那会对已经展开过的数组再展开一遍，
@@ -1377,11 +1484,62 @@ function onHostAppDragDrop(ev: Event): void {
   if (detail.quote) void stageDraggedQuote(detail.quote as unknown as QuoteData)
 }
 
+/**
+ * 应用页用指针驱动的一次拖拽（见 HostAppFrame 的说明：沙箱 iframe 里的 HTML5
+ * 拖拽投递不到父页面，所以坐标是应用报上来的）。
+ *
+ * 这里只做落点判定："指针在这个位置时，它是不是落在聊天区上"。哪个元素算聊天区
+ * 是界面的知识，应用容器不该知道。
+ */
+const ITEM_POINTER_DRAG_EVENT = 'clawbench-item-pointer-drag'
+
+/** 该页面坐标是否落在聊天列上。 */
+function isOverChatColumn(x: number, y: number): boolean {
+  if (typeof document === 'undefined') return false
+  const el = document.elementFromPoint(x, y)
+  return !!(el && el.closest('.chat-col'))
+}
+
+function onHostAppItemPointerDrag(ev: Event): void {
+  const detail = (ev as CustomEvent<{
+    phase: 'move' | 'end' | 'cancel'
+    x?: number
+    y?: number
+    item?: FileEntry | null
+  }>).detail
+  if (!detail) return
+  const { x, y } = detail
+  if (detail.phase === 'move') {
+    if (typeof x !== 'number' || typeof y !== 'number') return
+    if (isOverChatColumn(x, y)) {
+      chatDropKind.value = 'attach'
+      chatDropActive.value = true
+      markChatDropHover(ITEM_POINTER_GRACE_MS)
+    } else if (chatDropActive.value) {
+      resetChatDrop()
+    }
+    return
+  }
+
+  // end / cancel：提示一律收掉，然后（仅 end）看落在哪儿。
+  resetChatDrop()
+  if (detail.phase !== 'end' || !detail.item) return
+  if (typeof x !== 'number' || typeof y !== 'number') return
+  if (!isOverChatColumn(x, y)) return
+  if (addItemAttachment(detail.item)) {
+    toast.show(t('chat.attach.addedToChat'), { icon: 'attach', type: 'success', duration: 1500 })
+  } else {
+    toast.show(t('chat.attach.alreadyAttached'), { icon: 'attach', type: 'info', duration: 1500 })
+  }
+}
+
 onMounted(() => {
   window.addEventListener('clawbench-host-app-drop', onHostAppDragDrop)
+  window.addEventListener(ITEM_POINTER_DRAG_EVENT, onHostAppItemPointerDrag)
 })
 onUnmounted(() => {
   window.removeEventListener('clawbench-host-app-drop', onHostAppDragDrop)
+  window.removeEventListener(ITEM_POINTER_DRAG_EVENT, onHostAppItemPointerDrag)
 })
 
 function applyPanelTab(tab: string) {
@@ -1442,55 +1600,6 @@ registerChatPanelVisibility(() =>
     chatCollapsed: chatCollapsed.value,
     activeTab: activeTab.value,
   }),
-)
-
-/**
- * "The chat panel just became visible showing the current session" ⇒ mark it
- * read. The counterpart of the gate above, and the reason the gate is safe.
- *
- * Every gated read answers "was the panel on screen WHEN this event happened?".
- * That deliberately leaves a badge lit when the answer was no — but the user
- * may then reveal the panel themselves (switch to the chat tab, expand the
- * collapsed column, open the session list and pick the row). Without this
- * watcher none of those paths mark read:
- *   - `switchTab('chat')` only reloads the session list;
- *   - ChatPanelContent's `watch(props.active)` only calls `loadHistory`;
- *   - clicking the ALREADY-current row early-returns in handleSessionSelect.
- * The badge would then stay lit while the user is staring at the reply — the
- * exact symptom the gate was introduced to prevent, just from the other side.
- *
- * Both dependencies matter: the panel can become visible because the tab/column
- * changed, and it can start showing a DIFFERENT session while already visible
- * (the list click path, where the panel never toggles). Watching the composite
- * key covers both with one trigger.
- *
- * `switchSession` also marks read on its own, so a list click issues the read
- * twice. That is deliberate and harmless: UpdateLastRead is idempotent
- * (`MAX(now, newest completed_at)`), and dropping this watcher to avoid the
- * duplicate would leave the tab-switch and column-expand paths uncovered.
- */
-watch(
-  () => [
-    isChatPanelVisible({
-      isWideScreen: isWideScreen.value,
-      chatCollapsed: chatCollapsed.value,
-      activeTab: activeTab.value,
-    }),
-    sessionIdentity.currentSessionId.value,
-  ] as const,
-  ([visible, sid]) => {
-    if (!visible || !sid) return
-    // Deferred one tick: this fires mid-transition (the session was just set,
-    // the panel is mounting), and issuing the read before the panel's own
-    // loadHistory has settled would race the list refresh against a list
-    // response that still carries the old unread count.
-    nextTick(() => {
-      void markVisibleSessionRead(sid, {
-        onMarked: () => { loadSessionsOnce() },
-      }).catch(() => {})
-    })
-  },
-  { flush: 'post' },
 )
 
 /**
@@ -1902,6 +2011,60 @@ const { downloadVisible, downloadFileName, downloadReceived, downloadTotal, down
 const sessionIdentity = useSessionIdentity()
 const { getAgentBackend, getAgentName, getAgentAvatar } = useAgents()
 
+/**
+ * "The chat panel just became visible showing the current session" ⇒ mark it
+ * read. The counterpart of the gate above, and the reason the gate is safe.
+ *
+ * Declared AFTER `sessionIdentity`: a watch getter is evaluated once at creation
+ * time, so sitting above the `const` threw `Cannot access '<var>' before
+ * initialization` on every startup (caught by Vue, so only a red console line —
+ * but it also cost the watcher its baseline). Keep this below the declaration.
+ *
+ * Every gated read answers "was the panel on screen WHEN this event happened?".
+ * That deliberately leaves a badge lit when the answer was no — but the user
+ * may then reveal the panel themselves (switch to the chat tab, expand the
+ * collapsed column, open the session list and pick the row). Without this
+ * watcher none of those paths mark read:
+ *   - `switchTab('chat')` only reloads the session list;
+ *   - ChatPanelContent's `watch(props.active)` only calls `loadHistory`;
+ *   - clicking the ALREADY-current row early-returns in handleSessionSelect.
+ * The badge would then stay lit while the user is staring at the reply — the
+ * exact symptom the gate was introduced to prevent, just from the other side.
+ *
+ * Both dependencies matter: the panel can become visible because the tab/column
+ * changed, and it can start showing a DIFFERENT session while already visible
+ * (the list click path, where the panel never toggles). Watching the composite
+ * key covers both with one trigger.
+ *
+ * `switchSession` also marks read on its own, so a list click issues the read
+ * twice. That is deliberate and harmless: UpdateLastRead is idempotent
+ * (`MAX(now, newest completed_at)`), and dropping this watcher to avoid the
+ * duplicate would leave the tab-switch and column-expand paths uncovered.
+ */
+watch(
+  () => [
+    isChatPanelVisible({
+      isWideScreen: isWideScreen.value,
+      chatCollapsed: chatCollapsed.value,
+      activeTab: activeTab.value,
+    }),
+    sessionIdentity.currentSessionId.value,
+  ] as const,
+  ([visible, sid]) => {
+    if (!visible || !sid) return
+    // Deferred one tick: this fires mid-transition (the session was just set,
+    // the panel is mounting), and issuing the read before the panel's own
+    // loadHistory has settled would race the list refresh against a list
+    // response that still carries the old unread count.
+    nextTick(() => {
+      void markVisibleSessionRead(sid, {
+        onMarked: () => { loadSessionsOnce() },
+      }).catch(() => {})
+    })
+  },
+  { flush: 'post' },
+)
+
 // Group roster for the chat header's avatar stack. Single owner here (the header
 // lives in App.vue); ChatPanelContent receives it via props so the roster is
 // fetched once, not twice.
@@ -2310,6 +2473,27 @@ const removeTaskHandler = onEvent((event, data) => {
     }
 })
 
+// 一轮 AI 结束（或托管应用报告自己的数据变了）：通知所有"按项目取数"的界面。
+//
+// 不按"AI 具体改了什么"分类：它可能直接打应用自己的接口、也可能用 shell 改
+// 文件，平台都看不到。给一个粗粒度的"这个项目可能变了"，页面自己决定重取
+// 什么。别的事件（running / permission_pending）不发，避免边流边刷。
+const removeDataChangedHandler = onEvent((event, data) => {
+    if (event !== 'data_changed') return
+    const payload = (data || {}) as Record<string, unknown>
+    const project = typeof payload.project_path === 'string' ? payload.project_path : ''
+    if (project && store.state.projectRoot && project !== store.state.projectRoot) return
+    const appId = typeof payload.app_id === 'string' ? payload.app_id : ''
+    bumpDataRevision('project', appId ? appDataScope(appId) : '')
+})
+
+// 原生页签的用法示例：任务页跟着"项目可能变了"刷新，只在它开着的时候取数。
+// 其它页签需要同样的行为时，照抄这一句即可（总面对内部插件和内嵌应用是同一个）。
+useDataRefresh(['project'], () => {
+    const current = isWideScreen.value ? leftTab.value : activeTab.value
+    if (current === 'tasks') void loadTasks()
+})
+
 // 应用内完成通知：会话/任务/仓库事件到达时，若用户当前未在查看该会话，
 // 入队弹出一张纯通知卡片（标题 + 单行摘要 + 跳转 + 关闭，5 秒自动消失）。
 //
@@ -2541,6 +2725,10 @@ const removeCompletionHandler = onEvent((event, data) => {
 // disconnect→reconnect can make state stale).
 const handleReconnect = () => {
     if (!isAuthenticated.value) return
+    // A reconnect re-syncs everything at once (project, files, sessions, tasks,
+    // terminal, preview). That burst is a plausible stall source, so leave a
+    // mark: a report right after it names the trigger.
+    jankMark('ws:reconnect:resync')
     // Re-establish project cookie — server restart invalidates the session
     // cookie, and without it all /api/dir, /api/file, /api/ai/chat calls
     // return 403 (requireProject: "project cookie is empty").
@@ -3292,6 +3480,7 @@ async function handleLoginSuccess() {
     applyEffectiveUIScale()
     applyFontConfig()
     startDockResize()
+    startWideDockResize()
     // Measure dock height and set --dock-height CSS variable for fixed-position elements
     const dockWrapper = document.querySelector<HTMLElement>('.bottom-dock-wrapper')
     if (dockWrapper) {
@@ -3743,6 +3932,12 @@ async function handleFileHistoryForward() {
 
 
 
+function onOpenApp(appId: string) {
+    if (!appId) return
+    beginExternalJump('chat', surfaceLabel('chat'), { tab: 'chat' })
+    switchTab(hostAppTabId(appId))
+}
+
 // Task cards carry a numeric task id: ContentBlocks emits summaryTaskIDs
 // (taskIDs?: number[]) and blockTasks[].taskId, both numbers end-to-end from
 // the backend's TaskIDs []int64. No coercion needed.
@@ -3860,11 +4055,104 @@ const singleDirectEntry = computed(() =>
   singleDirectTab.value ? { tab: singleDirectTab.value, app: hostAppByTabId(singleDirectTab.value) } : null,
 )
 
-// Wide-screen vertical dock: all tabs are always shown inline (the ordered
-// list). No height measurement, no overflow popup — the vertical dock has
-// plenty of space on wide screens, and the container scrolls
-// if the window is ever too short. The dock's availability is never dependent
-// on runtime geometry, so it cannot collapse on mount/login/resize.
+// Wide-screen vertical dock overflow — the SAME measured split as the bottom
+// dock, on the other axis. The rail measures its own height and only promotes
+// as many entries as fit; the rest move into a flyout menu. Before this the
+// rail simply ran past the bottom of the window, so on a short window the last
+// tabs were unreachable.
+const wideDockRef = ref<HTMLElement | null>(null)
+const {
+  inlineOverflowTabs: wideInlineTabs,
+  popupOverflowTabs: widePopupTabs,
+  singleDirectTab: wideSingleDirectTab,
+  showOverflowButton: wideShowOverflowButton,
+  startObserving: startWideDockResize,
+  stopObserving: stopWideDockResize,
+} = useDockOverflow(
+  () => wideDockRef.value,
+  () => [...visibleDockTabs.value, ...dockHostAppEntries.value.map((a) => hostAppTabId(a.id))],
+  // No pinned entry: the vertical rail has no chat button, so every tab takes
+  // part in the measured split.
+  { direction: 'vertical', primaryCount: 0 },
+)
+
+const wideInlineEntries = computed(() =>
+  wideInlineTabs.value.map((tab) => ({ tab, app: hostAppByTabId(tab) })),
+)
+const widePopupEntries = computed(() =>
+  widePopupTabs.value.map((tab) => ({ tab, app: hostAppByTabId(tab) })),
+)
+const wideSingleDirectEntry = computed(() =>
+  wideSingleDirectTab.value
+    ? { tab: wideSingleDirectTab.value, app: hostAppByTabId(wideSingleDirectTab.value) }
+    : null,
+)
+
+// The flyout keeps its own state: both docks stay mounted (v-show), and one
+// template ref cannot point at two buttons.
+const wideOverflowMenuOpen = ref(false)
+const wideOverflowBtnRef = ref<HTMLElement | null>(null)
+
+const isWideOverflowTabActive = computed(() => widePopupTabs.value.includes(leftTab.value))
+
+const wideOverflowPopupStyle = computed<CSSProperties>(() => {
+  const btn = wideOverflowBtnRef.value
+  if (!btn) return {}
+  const rect = btn.getBoundingClientRect()
+  const vp = getZoomedViewport()
+  return {
+    position: 'fixed',
+    // Right of the rail, bottom-aligned with the button. The overflow button is
+    // the last item, so the menu grows upwards.
+    left: `${toFixedCSS(rect.right + 8)}px`,
+    bottom: `${toFixedCSS(vp.height - rect.bottom)}px`,
+    // A long menu must not run past the top of the window.
+    maxHeight: `${toFixedCSS(vp.height - 16)}px`,
+    overflowY: 'auto',
+  }
+})
+
+const wideOverflowButtonIcon = computed(() => {
+  // If the active tab is in the popup, show its icon on the overflow button.
+  if (widePopupTabs.value.includes(leftTab.value)) {
+    return dockTabIcon(leftTab.value) ?? MoreHorizontal
+  }
+  return MoreHorizontal
+})
+
+const wideOverflowBadgeCount = computed(() =>
+  widePopupTabs.value.reduce((sum, tab) => sum + (resolveDockBadge(tab)?.count ?? 0), 0),
+)
+
+const { popping: wideOverflowPop, onBadgeAnimEnd: onWideOverflowBadgeAnimEnd } = useBadgePop(
+  () => wideOverflowBadgeCount.value,
+)
+
+const wideOverflowButtonTitle = computed(() => {
+  if (widePopupTabs.value.includes(leftTab.value)) {
+    return dockTabTitle(leftTab.value) || t('nav.more')
+  }
+  return t('nav.more')
+})
+
+function toggleWideOverflowMenu() {
+  wideOverflowMenuOpen.value = !wideOverflowMenuOpen.value
+}
+
+function handleWideOverflowSelect(entry: { tab: string; app?: HostApp }) {
+  wideOverflowMenuOpen.value = false
+  // Already on this tab: the menu was the whole point of the click.
+  if (leftTab.value === entry.tab) return
+  // Same activation as the inline buttons: runtime apps go through the app
+  // switch, plugin tabs through the wide-dock click (collapse/expand aware).
+  if (entry.app) handleHostAppTabClick(entry.app.id)
+  else handleWideDockTabClick(entry.tab)
+}
+
+// Close the flyout when layout changes (resize promotes/demotes items).
+watch(() => wideInlineTabs.value.length, () => {
+  wideOverflowMenuOpen.value = false
+})
 
 // Close overflow popup when layout changes (resize promotes/demotes items)
 watch(() => inlineOverflowTabs.value.length, () => {
@@ -3909,6 +4197,7 @@ watch(isSoftKeyboardOpen, (open) => {
 watch([() => localConfig.uiScale], () => {
   requestAnimationFrame(() => {
     startDockResize()
+    startWideDockResize()
     // Also update --dock-height CSS variable for fixed-position elements
     const dw = document.querySelector<HTMLElement>('.bottom-dock-wrapper')
     if (dw) {
@@ -3994,6 +4283,9 @@ watch(isWideScreen, (val) => {
     if (enteredTab !== 'chat') setLeftCollapsed(false)
     onTabSwitch('chat')
     overflowMenuOpen.value = false
+    // The rail becomes visible here — measure its height once layout settles
+    // (the observer may miss the display:none → visible transition).
+    nextTick(() => startWideDockResize())
     // Focus continuity: the pane the user was working in becomes the active one.
     // If the chat pane is collapsed (persisted), focus must stay on the left
     // pane — the chat pane is invisible, so right-pane shortcuts would fire
@@ -4004,6 +4296,8 @@ watch(isWideScreen, (val) => {
     document.documentElement.style.setProperty('--dock-height', '0px')
   } else {
     onTabSwitch(activeTab.value)
+    // The rail is hidden — its flyout must not linger over the bottom dock.
+    wideOverflowMenuOpen.value = false
     // Bottom dock visible again — re-measure (ResizeObserver may miss the
     // display:none → visible transition, see the keyboard safety-net comment).
     nextTick(() => {
@@ -4054,7 +4348,7 @@ function handleWideDockTabClick(tab: string) {
 }
 
 // ── Drag file/dir onto the chat panel → show the panel-wide overlay and attach/upload ──
-const { addAttachedFile, restoreAttachments } = useChatContext()
+const { addAttachedFile, addItemAttachment, restoreAttachments } = useChatContext()
 const { refresh: refreshForgeUnread } = useForgeUnread()
 // The forge dock icon reflects the bound platform (GitHub vs GitLab).
 const { refresh: refreshForgePlatform } = useForgeBinding()
@@ -4163,6 +4457,11 @@ const chatDropKind = ref('attach')
  * timer only hides after a grace period longer than the normal inter-event gap.
  */
 const DROP_HOVER_GRACE_MS = 260
+
+// 指针拖拽用更长的宽限：它每来一次移动都是一次心跳，而用户把指针停在聊天区
+// 上方"瞄准"时本来就不会动。用 260ms 会让提示在他们眼前闪掉一下（看着像"这里
+// 接不了"）。拖拽结束有明确事件，这个超时只是应用中途死掉的兜底。
+const ITEM_POINTER_GRACE_MS = 1500
 let chatDropHoverTimer: ReturnType<typeof setTimeout> | null = null
 
 /** Hide the chat drop overlay. Every path that ends a drag funnels through here. */
@@ -4175,12 +4474,12 @@ function resetChatDrop() {
 }
 
 /** Mark the pointer as currently over the column; arms the staleness timer. */
-function markChatDropHover() {
+function markChatDropHover(graceMs: number = DROP_HOVER_GRACE_MS) {
   if (chatDropHoverTimer) clearTimeout(chatDropHoverTimer)
   chatDropHoverTimer = setTimeout(() => {
     chatDropHoverTimer = null
     chatDropActive.value = false
-  }, DROP_HOVER_GRACE_MS)
+  }, graceMs)
 }
 
 /**
@@ -4199,18 +4498,25 @@ function markChatDropHover() {
  */
 function onGlobalDragEnd() {
   resetChatDrop()
+  // 这一次拖拽没落到任何落点上（取消了、或者落在别处）：把应用交过来的条目
+  // 载荷丢掉。不清的话它会留在那里，最多十秒内被下一次落点误用。
+  clearPendingItemDrag()
 }
 
 function onChatColDragEnter(e: DragEvent) {
   const internal = hasAttachDragData(e.dataTransfer)
+  // 条目：dataTransfer 里认不出来时，还有应用通过 postMessage 交过来的那一份
+  // （沙箱 iframe 跨源，自定义 MIME 可能读不到，见 utils/itemDrag.ts）。
+  const item = hasItemDragData(e.dataTransfer) || hasPendingItemDrag()
   const quote = hasQuoteDragData(e.dataTransfer)
   const osFiles = isOSFileDrop(e)
   if (internal && !isWideScreen.value) return
-  if (!internal && !quote && !osFiles) return
+  if (!internal && !item && !quote && !osFiles) return
   // A quote drag and an attach drag produce completely different things (a quote
   // card vs an attachment), so the hint has to say which — the ghost looks the
-  // same for both.
-  chatDropKind.value = quote && !internal ? 'quote' : 'attach'
+  // same for both. An item (dragged out of a hosted app) lands in the same place
+  // as an attachment, so it shares that hint.
+  chatDropKind.value = quote && !internal && !item ? 'quote' : 'attach'
   chatDropActive.value = true
   markChatDropHover()
 }
@@ -4230,14 +4536,15 @@ function onChatColDragOver(e: DragEvent) {
   // in the drop handler is how the two drift apart. This handler only has to
   // accept what a source was willing to start.
   const internal = hasAttachDragData(e.dataTransfer)
+  const item = hasItemDragData(e.dataTransfer) || hasPendingItemDrag()
   const quote = hasQuoteDragData(e.dataTransfer)
   const osFiles = isOSFileDrop(e)
   if (internal && !isWideScreen.value) return
-  if (internal || quote || osFiles) {
+  if (internal || item || quote || osFiles) {
     e.preventDefault()
     // The heartbeat: every `dragover` means the pointer is over the column
     // RIGHT NOW. When they stop arriving the staleness timer hides the hint.
-    chatDropKind.value = quote && !internal ? 'quote' : 'attach'
+    chatDropKind.value = quote && !internal && !item ? 'quote' : 'attach'
     chatDropActive.value = true
     markChatDropHover()
   }
@@ -4258,6 +4565,19 @@ function onChatColDragLeave(e: DragEvent) {
 
 function onChatColDrop(e: DragEvent) {
   resetChatDrop()
+  // An item dragged out of a hosted app → one attachment that carries its title,
+  // its text AND its pictures. Checked before the attach branch because an item
+  // has no path: parsed as an attachment it would contribute an empty path.
+  const item = readItemDragData(e.dataTransfer) ?? takePendingItemDrag()
+  if (item) {
+    e.preventDefault()
+    if (addItemAttachment(item)) {
+      toast.show(t('chat.attach.addedToChat'), { icon: 'attach', type: 'success', duration: 1500 })
+    } else {
+      toast.show(t('chat.attach.alreadyAttached'), { icon: 'attach', type: 'info', duration: 1500 })
+    }
+    return
+  }
   // Internal attach drag (from the file manager) → attach the referenced path(s).
   const internal = hasAttachDragData(e.dataTransfer)
   if (internal) {
@@ -4297,17 +4617,19 @@ function onChatColDrop(e: DragEvent) {
   }
 }
 
-// 宽栏实际渲染的顺序：先插件页签，再运行期应用（与模板里的两个 v-for 一致）。
-// 指示器要按这条列表定位，否则切到应用时 indexOf 返回 -1、高亮跳回第一项。
-const wideDockTabIds = computed(() => [
-  ...visibleDockTabs.value,
-  ...dockHostAppEntries.value.map((a) => hostAppTabId(a.id)),
-])
+// 宽栏实际渲染的顺序：内联页签（插件 + 运行期应用，按用户排序）→ 单独剩下的
+// 那一项 → 溢出按钮。指示器按这条列表定位；页签被收进溢出菜单时，高亮落在
+// 溢出按钮上（与底部 Dock 同一规则）。
+const wideDockRenderedTabs = computed(() => {
+  const tabs = wideInlineTabs.value.slice()
+  if (wideSingleDirectTab.value) tabs.push(wideSingleDirectTab.value)
+  return tabs
+})
 
 const wideDockActiveIndex = computed(() => {
-  // The rendered dock IS the ordered list — no head/tail concatenation.
-  const i = wideDockTabIds.value.indexOf(leftTab.value)
-  return i >= 0 ? i : 0
+  const i = wideDockRenderedTabs.value.indexOf(leftTab.value)
+  if (i >= 0) return i
+  return wideShowOverflowButton.value ? wideDockRenderedTabs.value.length : 0
 })
 const wideDockIndicatorStyle = computed(() => ({
   // .wide-dock-center has a top padding (v-bind WIDE_DOCK_PAD_TOP); the
@@ -4381,6 +4703,9 @@ function handleOverflowOutsideClick(e: MouseEvent) {
   const target = e.target as Element | null
   if (overflowMenuOpen.value && !target?.closest('.dock-overflow-popup') && !target?.closest('.dock-overflow-btn')) {
     overflowMenuOpen.value = false
+  }
+  if (wideOverflowMenuOpen.value && !target?.closest('.dock-overflow-popup') && !target?.closest('.dock-overflow-btn')) {
+    wideOverflowMenuOpen.value = false
   }
   // Close any open table block copy menus (dropdowns injected into markdown)
   if (!target?.closest('.table-block-copy-menu') && !target?.closest('.table-block-copy-btn')) {
@@ -4617,7 +4942,9 @@ function handleCloseUntitled() {
 }
 
 function handleNavigateToCommit(e: Event) {
-    const sha = (e as CustomEvent<{ sha?: string }>)?.detail?.sha
+    // `path` is optional: the commit card's file rows ask for one file's diff,
+    // the chip's own button asks for the commit's file list.
+    const { sha, path } = (e as CustomEvent<{ sha?: string; path?: string }>)?.detail ?? {}
     if (!sha) return
     // Record the surface this commit jump came from so Back (header / edge
     // swipe / Android) returns the user straight there. Chat/task/history jumps
@@ -4638,7 +4965,7 @@ function handleNavigateToCommit(e: Event) {
       fileNav.closeOverlay()
       browseFileSession.value = false
     }
-    setPendingCommitNavigation(sha)
+    setPendingCommitNavigation(sha, path ?? '')
     switchTab('history')
 }
 
@@ -4776,6 +5103,7 @@ onMounted(async () => {
     applyEffectiveUIScale()
     applyFontConfig()
     startDockResize()
+    startWideDockResize()
     // 应用清单（运行期数据）。失败不阻塞启动：拉不到就只是左栏少几项，
     // lastError 留给将来的应用管理界面用。
     void loadHostApps()
@@ -5144,7 +5472,9 @@ onUnmounted(() => {
     stopExternalLinkClick = null
     activeLineScrollCancel?.()
     stopDockResize()
+    stopWideDockResize()
     removeTaskHandler()
+    removeDataChangedHandler()
     removeCompletionHandler()
     completionPopover.reset()
     disposeAndroidBackPress()
@@ -5654,8 +5984,9 @@ onUnmounted(() => {
     /* Keep in sync with the JS constant WIDE_DOCK_PAD_TOP_DESIGN — the absolute
        active indicator offsets by the same design value (through `dp()`). */
     padding-top: calc(v-bind(WIDE_DOCK_PAD_TOP_DESIGN) * var(--dp));
-    /* All tabs are always rendered inline; on a very short window the dock
-       scrolls instead of collapsing buttons into a menu. */
+    /* Only the entries that fit the measured height render inline; the rest go
+       to the overflow flyout. `auto` is a last-resort fallback for a window so
+       short that even one button cannot fit (the scrollbar stays hidden). */
     overflow-y: auto;
     scrollbar-width: none;
 }
@@ -5865,6 +6196,17 @@ onUnmounted(() => {
     border-right: 1px solid color-mix(in srgb, var(--border-color) 60%, transparent);
     border-bottom: 1px solid color-mix(in srgb, var(--border-color) 60%, transparent);
     transform: rotate(45deg);
+}
+
+/* Wide-dock flyout: opens to the RIGHT of the rail, so the pointer sits on the
+   popup's left edge instead of its bottom edge. */
+.dock-overflow-popup--side::after {
+    bottom: calc(12 * var(--dp));
+    left: calc(-6 * var(--dp));
+    right: auto;
+    border-right: none;
+    border-left: 1px solid color-mix(in srgb, var(--border-color) 60%, transparent);
+    border-bottom: 1px solid color-mix(in srgb, var(--border-color) 60%, transparent);
 }
 
 /* Popup transition */

@@ -301,6 +301,14 @@ let onSend: ((text: string) => void) | null = null
  * back to listening.
  */
 let onSpeakPendingReply: (() => boolean) | null = null
+/**
+ * Whether the turn the loop is waiting for is still running.
+ *
+ * Supplied by the owner (the chat panel) because only it can see the stream.
+ * `true` when a turn is in flight, `false` when it has settled. Used by the
+ * poll above so a missed `loading` edge cannot strand the loop.
+ */
+let isTurnRunning: (() => boolean) | null = null
 /** Cancels a turn that is still running when the user interrupts it. */
 let onInterrupt: (() => void) | null = null
 /** Whether a turn is currently in flight (set by the owner via `setThinking`). */
@@ -395,6 +403,19 @@ let listenGen = 0
  */
 let settleTimer: ReturnType<typeof setTimeout> | null = null
 const SETTLE_GRACE_MS = 600
+/**
+ * Watches for a turn that has ended without the loop being told.
+ *
+ * `loading` is the panel's turn boundary, but its FALLING EDGE is not
+ * guaranteed: a mid-turn history sync can clear it while the reply is still
+ * being generated, and the terminal handler then sets it false again — no edge,
+ * no `setThinking(false)`, and the loop sits in 'thinking' with no playback and
+ * no microphone. Polling the same fact costs one function call per second and
+ * makes "the turn is over" a state we can observe instead of an event we must
+ * receive.
+ */
+const TURN_END_POLL_MS = 1000
+let turnPollTimer: ReturnType<typeof setInterval> | null = null
 /** Generation guard: every stop() bumps this so late async work bails out. */
 let gen = 0
 
@@ -475,6 +496,53 @@ function clearSettleTimer() {
     clearTimeout(settleTimer)
     settleTimer = null
   }
+}
+
+/** Stops the turn-end poll — see `TURN_END_POLL_MS`. */
+function stopTurnPoll() {
+  if (turnPollTimer !== null) {
+    clearInterval(turnPollTimer)
+    turnPollTimer = null
+  }
+}
+
+/**
+ * Starts the turn-end poll for this session.
+ *
+ * Inert until a turn is actually in flight, so it costs one guard read per
+ * second while listening. Stopped in `stop()` together with everything else.
+ */
+function startTurnPoll() {
+  stopTurnPoll()
+  const myGen = gen
+  turnPollTimer = setInterval(() => {
+    if (myGen !== gen) return
+    // Both phases a reply can be awaited in: 'thinking' (the loop sent the
+    // turn) and 'speaking' (the mode was opened while a turn was already
+    // running). `settleTurnEnd` bails out on its own while something plays.
+    if (phase.value !== 'thinking' && phase.value !== 'speaking') return
+    if (!turnInFlight) return
+    if (!isTurnRunning) return
+    if (isTurnRunning()) return
+    appLog.w(TAG, 'turn is over but no terminal edge arrived; settling it')
+    // Clear the flag BEFORE settling: if something is still playing, the settle
+    // path bails out and `settleAfterPlayback` owns the read once that ends.
+    // Leaving it set would re-log this line every second for the whole read.
+    turnInFlight = false
+    setFreeDialogThinking(false)
+  }, TURN_END_POLL_MS)
+}
+
+/**
+ * Asks the owner whether this turn's reply still needs reading out.
+ *
+ * Returns true when the owner started (or queued) playback.
+ */
+function askOwnerToSpeak(): boolean {
+  if (!onSpeakPendingReply) return false
+  if (!onSpeakPendingReply()) return false
+  appLog.i(TAG, 'turn settled with no playback; asked the panel to read the reply')
+  return true
 }
 
 function clearBargeArmTimer() {
@@ -703,6 +771,7 @@ export function stop(options: { notify?: boolean; silent?: boolean } = {}): void
   clearIdleExitTimer()
   clearReopenTimer()
   clearSettleTimer()
+  stopTurnPoll()
   clearWakeLockWarningTimer()
   // A pending finalize must not send into a mode the user has just left.
   clearFinalizeWait()
@@ -720,6 +789,7 @@ export function stop(options: { notify?: boolean; silent?: boolean } = {}): void
   autoSpeechTurnedOnByUs = false
   onInterrupt = null
   onSpeakPendingReply = null
+  isTurnRunning = null
   if (restoreSpeech) autoSpeech.setEnabled(false, { silent: true })
   // The closing cue: the user asked to be told when the mode ends, and the
   // automatic exit (nothing heard for a while) is exactly the case where
@@ -1312,6 +1382,12 @@ export async function startFreeDialog(opts: {
    * the terminal `done` event alone.
    */
   onSpeakPendingReply?: () => boolean
+  /**
+   * Whether the turn the loop is waiting for is still running. Lets the loop
+   * observe a turn end whose `loading` edge never reached it (see
+   * `TURN_END_POLL_MS`); when omitted the poll is simply inert.
+   */
+  isTurnRunning?: () => boolean
 }): Promise<void> {
   // Reset without announcing: "closed" followed immediately by "opened" is
   // noise, and the toast slot only holds one message anyway. The cue is
@@ -1329,6 +1405,8 @@ export async function startFreeDialog(opts: {
   onSend = opts.onSend
   onInterrupt = opts.onInterrupt ?? null
   onSpeakPendingReply = opts.onSpeakPendingReply ?? null
+  isTurnRunning = opts.isTurnRunning ?? null
+  startTurnPoll()
   lastError.value = ''
   // The usage figure belongs to one conversation, so it is cleared on entry to
   // the next one — NOT in `stop()`: the closing toast is shown from there and
@@ -1366,6 +1444,31 @@ export async function startFreeDialog(opts: {
       phase.value = 'speaking'
       void openBargeListener()
     }
+    useToast().show(
+      gt(tuning.bargeIn === 'off' ? 'chat.voice.freeDialogOnWaitingQuiet' : 'chat.voice.freeDialogOnWaiting'),
+      { icon: 'chat', type: 'info', duration: 2500 },
+    )
+    return
+  }
+
+  // The assistant may still be reading an EARLIER reply out loud. The mode is
+  // usually opened the moment the user wants to talk, which is exactly while
+  // that read is going.
+  //
+  // Starting the dictation path here has two consequences, and the second is
+  // the one reported as "it stopped reading out answers":
+  //   1. The microphone transcribes the assistant's own voice, and
+  //   2. the user's next sentence becomes a turn while the old read is still
+  //      playing, so that turn's answer is queued BEHIND it (auto-speech
+  //      queues rather than preempts) and is only heard when the old read
+  //      ends — or never, if the user leaves first (the queue belongs to the
+  //      session being left and is cleared).
+  //
+  // Join as 'speaking' instead: the microphone is only used to cut in, and
+  // listening starts on its own once the read finishes.
+  if (autoSpeech.isBusy()) {
+    phase.value = 'speaking'
+    if (tuning.bargeIn !== 'off') void openBargeListener()
     useToast().show(
       gt(tuning.bargeIn === 'off' ? 'chat.voice.freeDialogOnWaitingQuiet' : 'chat.voice.freeDialogOnWaiting'),
       { icon: 'chat', type: 'info', duration: 2500 },
@@ -1423,29 +1526,45 @@ export function setFreeDialogThinking(thinking: boolean): void {
   settleTimer = setTimeout(() => {
     settleTimer = null
     if (myGen !== gen) return
-    if (phase.value !== 'thinking' && phase.value !== 'speaking') return
-    if (autoSpeech.isBusy()) return
-    // The user cut this turn short: the half-written reply is exactly what they
-    // wanted to stop, so it must not be read out now.
-    if (turnCancelledByUser) {
-      turnCancelledByUser = false
-      appLog.i(TAG, 'turn was interrupted; not reading its truncated reply')
-      resumeListening()
-      return
-    }
-    // Nothing is being read out. Ask the owner whether this turn's reply still
-    // needs speaking before going back to listening: the terminal `done` is the
-    // only thing that normally starts TTS, and it is dropped whenever the
-    // stream subscription is missing (a WS reconnect mid-turn is enough — the
-    // screen stays on, the app stays in the foreground). The turn then ends via
-    // a session-state update or a history reload, and the loop would otherwise
-    // move on in silence.
-    if (onSpeakPendingReply?.()) {
-      appLog.i(TAG, 'turn settled with no playback; asked the panel to read the reply')
-      return
-    }
-    resumeListening()
+    settleTurnEnd()
   }, SETTLE_GRACE_MS)
+}
+
+/**
+ * Decides what follows "the turn is over and nothing is playing".
+ *
+ * Two answers matter:
+ *   - the user cancelled this turn → never read the truncated reply;
+ *   - the reply still needs reading → ask the owner, then keep the microphone
+ *     closed while it is read.
+ *
+ * This is also reached from `settleAfterPlayback`, which is the ONLY path that
+ * can notice "the turn ended while an older read was playing, that read has now
+ * finished, and this turn's reply was never spoken" — the settle window is
+ * cancelled whenever playback is in flight, so without the ask there the reply
+ * would be skipped silently.
+ */
+function settleTurnEnd(): void {
+  if (phase.value !== 'thinking' && phase.value !== 'speaking') return
+  if (autoSpeech.isBusy()) return
+  // The user cut this turn short: the half-written reply is exactly what they
+  // wanted to stop, so it must not be read out now.
+  if (turnCancelledByUser) {
+    turnCancelledByUser = false
+    appLog.i(TAG, 'turn was interrupted; not reading its truncated reply')
+    resumeListening()
+    return
+  }
+  // Nothing is being read out. Ask the owner whether this turn's reply still
+  // needs speaking before going back to listening: the terminal `done` is the
+  // only thing that normally starts TTS, and it is dropped whenever the
+  // stream subscription is missing (a WS reconnect mid-turn is enough — the
+  // screen stays on, the app stays in the foreground). The turn then ends via
+  // a session-state update or a history reload, and the loop would otherwise
+  // move on in silence.
+  if (askOwnerToSpeak()) return
+  appLog.i(TAG, 'turn settled with nothing playing and nothing to read; resuming dictation')
+  resumeListening()
 }
 
 /** Hands the microphone back to dictation after the reply has been dealt with. */
@@ -1528,6 +1647,14 @@ watch(
  * middle of the second item and transcribes it.
  */
 function settleAfterPlayback(): void {
+  // A read that ended because the user interrupted it must not be restarted:
+  // the reply is what they asked to stop.
+  if (turnCancelledByUser) {
+    turnCancelledByUser = false
+    appLog.i(TAG, 'turn was interrupted; not reading its truncated reply')
+    resumeListening()
+    return
+  }
   if (turnInFlight) {
     phase.value = 'thinking'
     return
@@ -1536,6 +1663,11 @@ function settleAfterPlayback(): void {
     phase.value = 'speaking'
     return
   }
+  // The turn is over and the last read has finished. If THIS turn's reply was
+  // never spoken (the settle window was cancelled while that read was in
+  // flight), this is the only place that can notice — ask before reopening the
+  // microphone, or the reply would be skipped silently.
+  if (askOwnerToSpeak()) return
   resumeListening()
 }
 

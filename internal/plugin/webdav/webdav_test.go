@@ -156,6 +156,90 @@ func TestHandler_OptionsExemptionDoesNotLeakContent(t *testing.T) {
 	}
 }
 
+// OPTIONS 的能力声明必须和真实权限一致。
+//
+// 两个方向都是实际会坏事的：
+//
+//   - 可写时目录没报 PUT / MKCOL（x/net 上游对目录的固定清单就是这样），
+//     Windows 资源管理器会把整个共享判成只读盘——新建文件、新建文件夹、
+//     拖拽上传全部不可用，而服务器其实接受这些请求。
+//   - 只读时报了 DELETE / MOVE / PROPPATCH，客户端会照着去做，然后一直收到
+//     403 重试。
+func TestHandler_OptionsAdvertisesActualCapabilities(t *testing.T) {
+	root := tempRoot(t)
+
+	cases := []struct {
+		name     string
+		readOnly bool
+		target   string
+		want     []string
+		notWant  []string
+	}{
+		{
+			name:    "writable directory",
+			target:  "/dav/",
+			want:    []string{"PUT", "MKCOL", "DELETE", "MOVE", "PROPPATCH", "PROPFIND"},
+			notWant: nil,
+		},
+		{
+			name:   "writable file",
+			target: "/dav/hello.txt",
+			want:   []string{"GET", "HEAD", "PUT", "DELETE", "COPY", "MOVE"},
+		},
+		{
+			// 新建之前的探测：目标还不存在，要能报出创建它的方法。
+			name:   "writable path that does not exist yet",
+			target: "/dav/fresh.txt",
+			want:   []string{"PUT", "MKCOL"},
+		},
+		{
+			name:     "read-only directory",
+			readOnly: true,
+			target:   "/dav/",
+			want:     []string{"OPTIONS", "GET", "HEAD", "PROPFIND"},
+			notWant:  []string{"PUT", "MKCOL", "DELETE", "MOVE", "COPY", "PROPPATCH"},
+		},
+		{
+			name:     "read-only file",
+			readOnly: true,
+			target:   "/dav/hello.txt",
+			want:     []string{"GET", "HEAD", "PROPFIND"},
+			notWant:  []string{"PUT", "DELETE", "MOVE", "PROPPATCH"},
+		},
+	}
+
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			cfg := enabledConfig(root)
+			cfg.ReadOnly = c.readOnly
+			setConfig(t, cfg)
+
+			rec := doRequest(t, http.MethodOptions, c.target, model.DefaultWebDAVUsername, "s3cret")
+			if rec.Code != http.StatusOK {
+				t.Fatalf("got %d, want 200", rec.Code)
+			}
+			allow := rec.Header().Get("Allow")
+			for _, m := range c.want {
+				if !strings.Contains(allow, m) {
+					t.Errorf("Allow %q is missing %s", allow, m)
+				}
+			}
+			for _, m := range c.notWant {
+				if strings.Contains(allow, m) {
+					t.Errorf("Allow %q must not advertise %s in read-only mode", allow, m)
+				}
+			}
+			// 客户端靠这两个头认出这是 WebDAV，任何分支都不能省。
+			if dav := rec.Header().Get("DAV"); !strings.Contains(dav, "1") {
+				t.Errorf("DAV = %q, want a compliance class", dav)
+			}
+			if via := rec.Header().Get("MS-Author-Via"); via != "DAV" {
+				t.Errorf("MS-Author-Via = %q, want DAV", via)
+			}
+		})
+	}
+}
+
 // 密码错也一样是 401。
 func TestHandler_WrongPasswordRejected(t *testing.T) {
 	root := tempRoot(t)

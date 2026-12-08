@@ -168,7 +168,7 @@ func MergeFeishuConfigSubscribers(users []string) {
 		if u == "" {
 			continue
 		}
-		if err := UpsertFeishuSubscriber(u, "", "", "manual"); err != nil {
+		if err := UpsertFeishuSubscriber(u, "", "", sourceManual); err != nil {
 			slog.Warn("feishu_subscribers: merge upsert failed", "error", err, "user_id", u)
 		}
 	}

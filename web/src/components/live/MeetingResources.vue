@@ -84,6 +84,11 @@
         </div>
       </div>
 
+      <!-- Per-meeting speaker split lives on the 转写 tab, next to the rows it
+           rewrites (MeetingDiarizeBar). It used to be a card here, beside the
+           share card, where it read as a second publish toggle that changed
+           nothing on this page. -->
+
       <div v-if="folderPath || total > 0" class="res-head">
         <span class="res-head__icon"><Folder :size="15" /></span>
         <div class="res-head__main">
@@ -415,6 +420,7 @@ function metaFor(item: MeetingResourceItem): string {
   if (item.kind === 'dir') return item.typeLabel
   return parts.join(' · ')
 }
+
 </script>
 
 <style scoped>

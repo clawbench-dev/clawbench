@@ -28,9 +28,9 @@ function leaves(tree: Tree, prefix = ''): Map<string, unknown> {
 describe('应用中心文案', () => {
   it('是顶层命名空间，不在 settings 里', () => {
     expect(zh).toHaveProperty('hostApps.start')
-    expect(zh).toHaveProperty('appCenter.desc')
+    expect(zh).toHaveProperty('appCenter.installedTitle')
     expect(en).toHaveProperty('hostApps.start')
-    expect(en).toHaveProperty('appCenter.desc')
+    expect(en).toHaveProperty('appCenter.installedTitle')
 
     expect((zh.settings as Tree).hostApps).toBeUndefined()
     expect((zh.settings as Tree).appCenter).toBeUndefined()

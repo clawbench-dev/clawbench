@@ -169,6 +169,69 @@ func (c *Client) Notify(ctx context.Context, n Notification) error {
 	return c.post(ctx, "/api/apps/_notify", n, nil)
 }
 
+// SelfInfo 是"我是谁"。
+type SelfInfo struct {
+	AppID   string   `json:"appId"`
+	AppName string   `json:"appName"`
+	Kind    string   `json:"kind"`
+	// ProjectPath 是这次请求所属的项目目录。
+	ProjectPath  string   `json:"projectPath"`
+	Capabilities []string `json:"capabilities"`
+	// Workspace 是应用的私有目录；纯前端应用为 nil。
+	Workspace *string `json:"workspace"`
+}
+
+// Self 问平台"我是谁、在哪个项目、有哪些能力"（需要 app.self 能力）。
+func (c *Client) Self(ctx context.Context) (SelfInfo, error) {
+	var out SelfInfo
+	err := c.post(ctx, "/api/apps/_self", payload(map[string]any{}), &out)
+	return out, err
+}
+
+// FileContent 是读到的一个文件。
+type FileContent struct {
+	Path    string `json:"path"`
+	Content string `json:"content"`
+	// Truncated 表示文件超过 256KB，Content 只是前面一段。
+	Truncated bool `json:"truncated"`
+}
+
+// ReadFile 读项目里的一个文件（需要 file.read 能力）。
+//
+// path 相对项目根目录；越界（含通过符号链接越界）会被拒绝。最多返回 256KB。
+func (c *Client) ReadFile(ctx context.Context, path string) (FileContent, error) {
+	var out FileContent
+	err := c.post(ctx, "/api/apps/_read", payload(map[string]string{"path": path}), &out)
+	return out, err
+}
+
+// DirEntry 是目录里的一项。
+type DirEntry struct {
+	Name string `json:"name"`
+	Path string `json:"path"`
+	// Type 是文件类型：file / dir / symlink 等。
+	Type  string `json:"type"`
+	Size  int64  `json:"size"`
+	Mtime int64  `json:"mtime"`
+}
+
+// FileList 是列目录的结果。
+type FileList struct {
+	Path  string     `json:"path"`
+	Items []DirEntry `json:"items"`
+	// Total 是目录里的条目总数；Truncated 表示 Items 只是前面一段。
+	Total     int  `json:"total"`
+	Truncated bool `json:"truncated"`
+}
+
+// ListFiles 列项目里的一层目录（需要 file.list 能力）。dir 为空表示项目根。
+func (c *Client) ListFiles(ctx context.Context, dir string) (FileList, error) {
+	body := map[string]any{"path": dir}
+	var out FileList
+	err := c.post(ctx, "/api/apps/_list", payload(body), &out)
+	return out, err
+}
+
 // ShareLink 是一个免登录只读链接。
 type ShareLink struct {
 	Token string `json:"token"`
@@ -332,18 +395,3 @@ func (c *Client) CreateTask(ctx context.Context, spec TaskSpec) (Task, error) {
 	return out.Task, nil
 }
 
-// ListTasks 列出这个应用创建的任务（需要 task.write 能力）。
-func (c *Client) ListTasks(ctx context.Context) ([]Task, error) {
-	var out struct {
-		Tasks []Task `json:"tasks"`
-	}
-	if err := c.post(ctx, "/api/apps/_task/list", payload(map[string]any{}), &out); err != nil {
-		return nil, err
-	}
-	return out.Tasks, nil
-}
-
-// DeleteTask 删掉一个任务；别人的任务一律按不存在处理（需要 task.write 能力）。
-func (c *Client) DeleteTask(ctx context.Context, id int64) error {
-	return c.post(ctx, "/api/apps/_task/delete", payload(map[string]int64{"id": id}), nil)
-}

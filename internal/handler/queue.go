@@ -3,6 +3,7 @@ package handler
 
 import (
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"net/http"
 	"os"
@@ -282,6 +283,89 @@ func QueueMergeHandler(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// QueueReorderHandler applies a new manual order to a session's queue. It backs
+// the queue panel's drag-to-reorder.
+//
+// POST /api/ai/queue/reorder?session_id=xxx
+//
+// Body: {"queueIds": ["q-…", "q-…"]} — the WHOLE queue in its new order.
+//
+// A stale list (another device enqueued, or a message was drained between the
+// drag and the drop) is refused with 409 rather than partially applied: writing
+// half an order would silently pin the wrong message to the next turn. The
+// client answers by re-reading the queue, which is the only state it can trust.
+func QueueReorderHandler(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeLocalizedErrorf(w, r, http.StatusMethodNotAllowed, "MethodNotAllowed")
+		return
+	}
+
+	projectPath, ok := requireProject(w, r)
+	if !ok {
+		return
+	}
+
+	sessionID := r.URL.Query().Get("session_id")
+	if sessionID == "" {
+		writeLocalizedErrorf(w, r, http.StatusBadRequest, "SessionIdRequired")
+		return
+	}
+
+	if !requireSessionOwnership(w, r, sessionID, projectPath) {
+		return
+	}
+
+	var req struct {
+		QueueIDs []string `json:"queueIds"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeLocalizedErrorf(w, r, http.StatusBadRequest, "InvalidRequestBody")
+		return
+	}
+	if len(req.QueueIDs) == 0 {
+		writeLocalizedErrorf(w, r, http.StatusBadRequest, "InvalidRequestBody")
+		return
+	}
+
+	err := service.ReorderQueuedMessages(sessionID, req.QueueIDs)
+	if errors.Is(err, service.ErrQueueOrderMismatch) {
+		// Benign: the queue moved under the client. 409 so the client refreshes
+		// instead of showing an order the server never accepted.
+		writeJSON(w, http.StatusConflict, map[string]any{"reordered": false, "reason": "stale"})
+		return
+	}
+	if err != nil {
+		slog.Error("queue: reorder failed",
+			slog.String("session", sessionID),
+			slog.String("error", err.Error()))
+		writeLocalizedErrorf(w, r, http.StatusInternalServerError, "QueueReorderFailed")
+		return
+	}
+
+	// No wake here on purpose. A reorder adds no work: whichever consumer picks
+	// the queue next (the live runner at its turn boundary, or the reaper after
+	// a restart) reads the new order when it claims. And if a drain claimed the
+	// old head between the drag and this request, the set comparison above fails
+	// with 409 and the client rolls back — so "the message I dragged to the top
+	// still went second" cannot happen silently.
+
+	// The acting device already shows the new order (it dragged it), so this
+	// event only matters for the others. No SenderClientID: applying the same
+	// order twice is a no-op.
+	ws.EmitToSession(sessionID, ai.StreamEvent{
+		Type: "queue_reordered",
+		QueueReordered: &ai.QueueReorderedData{
+			SessionID: sessionID,
+			QueueIDs:  req.QueueIDs,
+		},
+	})
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"reordered": true,
+		"queueIds":  req.QueueIDs,
+	})
+}
+
 func handleQueueEnqueue(w http.ResponseWriter, r *http.Request) {
 	projectPath, ok := requireProject(w, r)
 	if !ok {
@@ -440,6 +524,16 @@ func validateQueueFiles(w http.ResponseWriter, r *http.Request, projectPath stri
 
 	// files (structured entries with optional line ranges) → validated entries.
 	for _, fEntry := range fileEntries {
+		// Item entries carry a title, text and pictures — no path at all, so
+		// resolving one would 404 the whole enqueue.
+		if fEntry.IsItem() {
+			entry, ok := validatedItemEntry(w, r, basePath, fEntry)
+			if !ok {
+				return nil, false
+			}
+			validated = append(validated, entry)
+			continue
+		}
 		// Quote entries carry text, not a path. Their Path is a label and may
 		// be empty, so resolving it would 404 the whole enqueue.
 		if fEntry.IsQuote() {

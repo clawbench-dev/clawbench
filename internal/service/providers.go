@@ -1,6 +1,7 @@
 package service
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -368,28 +369,75 @@ func applyProviderPatch(current model.Provider, patch ProviderPatch) model.Provi
 	return next.Normalized()
 }
 
-// DeleteProvider removes a provider. It refuses while agents still reference it
-// so no agent is left pointing at a missing row.
-func DeleteProvider(id int64) error {
+// DeleteProvider removes a provider.
+//
+// detachAgents is the settings page's "delete anyway": the user has been shown
+// which agents reference the provider and confirmed, so those bindings are
+// cleared in the same transaction (provider_id = NULL, the agents fall back to
+// their CLI's own config). Without it a referenced provider is refused, so a
+// caller that did not ask cannot leave an agent pointing at a missing row.
+func DeleteProvider(id int64, detachAgents bool) error {
 	count, err := CountAgentsByProvider(id)
 	if err != nil {
 		return err
 	}
-	if count > 0 {
+	if count > 0 && !detachAgents {
 		return ErrProviderInUse
 	}
 	if summaryUsesProvider(id) {
 		return ErrProviderUsedBySummary
 	}
-	res, err := store.WriteExec("DELETE FROM providers WHERE id = ?", id)
-	if err != nil {
-		return fmt.Errorf("delete provider: %w", err)
-	}
-	if rows, _ := res.RowsAffected(); rows == 0 {
-		return ErrProviderNotFound
+	detached := count > 0
+	// The transaction is its own function so the write mutex is released before
+	// the cache reload and config reconcile below — those touch files and the
+	// model cache, and must not block every other DB writer.
+	if err := deleteProviderRow(id, detached); err != nil {
+		return err
 	}
 	if err := LoadProvidersIntoMemory(); err != nil {
 		slog.Warn("provider cache reload failed", "error", err)
+	}
+	if detached {
+		// The bindings are gone from the DB; the in-memory agent cache and any
+		// config file / private config dir still carrying this provider's
+		// endpoint and key must follow. Reconcile is the same path an explicit
+		// unbind takes, so a leftover plaintext key is removed too.
+		if err := LoadAgentsIntoMemory(); err != nil {
+			slog.Warn("agent cache reload after provider detach failed", "error", err)
+		}
+		if err := ReconcileProviderConfigs(); err != nil {
+			slog.Warn("reconcile provider configs after provider detach failed", "error", err)
+		}
+	}
+	return nil
+}
+
+// deleteProviderRow clears the bindings (when asked) and removes the provider in
+// one transaction, so a failure cannot leave agents unbound but the provider
+// still present.
+func deleteProviderRow(id int64, detachAgents bool) error {
+	tx, err := store.WriteBegin()
+	if err != nil {
+		return fmt.Errorf("delete provider: %w", err)
+	}
+	defer store.WriteUnlock()
+	if detachAgents {
+		if _, execErr := tx.ExecContext(context.Background(), "UPDATE agents SET provider_id = NULL WHERE provider_id = ?", id); execErr != nil {
+			_ = tx.Rollback()
+			return fmt.Errorf("detach agents from provider: %w", execErr)
+		}
+	}
+	res, err := tx.ExecContext(context.Background(), "DELETE FROM providers WHERE id = ?", id)
+	if err != nil {
+		_ = tx.Rollback()
+		return fmt.Errorf("delete provider: %w", err)
+	}
+	if rows, _ := res.RowsAffected(); rows == 0 {
+		_ = tx.Rollback()
+		return ErrProviderNotFound
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("delete provider: %w", err)
 	}
 	return nil
 }
@@ -524,9 +572,13 @@ func (e *ProviderFieldError) Error() string {
 // caller (writeProviderError, tests).
 func (e *ProviderFieldError) Unwrap() error { return ErrProviderInvalid }
 
-// fieldBackend is the API field name of a provider's backend, used in the
-// field errors below (and by the client to highlight the control).
-const fieldBackend = "backend"
+// fieldBackend / fieldDeployment are the API field names of a provider's
+// backend and edition, used in the field errors below (and by the client to
+// highlight the control).
+const (
+	fieldBackend    = "backend"
+	fieldDeployment = "deployment"
+)
 
 func validateProviderFields(p model.Provider) error {
 	if p.Name == "" {
@@ -558,13 +610,13 @@ func validateProviderFields(p model.Provider) error {
 		return &ProviderFieldError{Field: "wireApi", Reason: fmt.Sprintf("unknown wire api %q", p.WireAPI)}
 	}
 	if !model.ValidDeployment(p.Deployment) {
-		return &ProviderFieldError{Field: "deployment", Reason: fmt.Sprintf("unknown deployment %q", p.Deployment)}
+		return &ProviderFieldError{Field: fieldDeployment, Reason: fmt.Sprintf("unknown deployment %q", p.Deployment)}
 	}
 	// An edition only means something for the backend's own service; on a
 	// third-party endpoint it would sit there looking configured and change
 	// nothing.
 	if p.Deployment != "" && p.Protocol != model.ProviderProtocolPrivate {
-		return &ProviderFieldError{Field: "deployment", Reason: "only the private protocol selects a deployment"}
+		return &ProviderFieldError{Field: fieldDeployment, Reason: "only the private protocol selects a deployment"}
 	}
 	return nil
 }
@@ -587,7 +639,7 @@ func validatePrivateProvider(p model.Provider) error {
 		return &ProviderFieldError{Field: fieldBackend, Reason: fmt.Sprintf("backend %q has no own service", p.Backend)}
 	}
 	if p.Deployment != "" && !model.ProviderSupportsDeployment(p.Backend) {
-		return &ProviderFieldError{Field: "deployment", Reason: fmt.Sprintf("backend %q has no selectable edition", p.Backend)}
+		return &ProviderFieldError{Field: fieldDeployment, Reason: fmt.Sprintf("backend %q has no selectable edition", p.Backend)}
 	}
 	// An enterprise edition of the backend's own service lives at an address
 	// the customer defines, so it MUST carry one. Every other edition must not:

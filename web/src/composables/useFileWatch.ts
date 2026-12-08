@@ -1,6 +1,7 @@
 import { watch, onUnmounted, type Ref } from 'vue'
 import { store } from '@/stores/app.ts'
 import { refreshCurrentFile, wasRecentlySaved } from '@/composables/useFileRefresh.ts'
+import { useDataRefresh } from '@/composables/useDataRevision'
 import { appLog } from '@/utils/appLog'
 import { useReconnect } from './useReconnect'
 import { onAppResume, useAppForeground } from './useAppForeground'
@@ -267,6 +268,34 @@ export function useFileWatch(options: UseFileWatchOptions) {
   }
 
   /**
+   * Re-read what the panel shows, the same way opening it or reconnecting does.
+   *
+   * Used when the panel may have fallen behind for a reason no file event
+   * reports: an AI turn that created a directory through a command. fsnotify
+   * reports that once and never replays, so a lost event would strand the
+   * listing until the user hits refresh.
+   */
+  function reloadPanel() {
+    if (currentFile.value?.path) {
+      void refreshCurrentFile({ clearOnError: true, loadDir: true })
+      return
+    }
+    void store.loadFiles(currentDir.value || '', false, 0, true)
+  }
+
+  // A finished AI turn is the other moment the panel can fall behind: the turn
+  // may have created a directory through a command (git clone, mkdir, unzip)
+  // that never produces a listing event the panel can act on — fsnotify reports
+  // only once and does not replay. The server's data_changed says "this project
+  // may have changed"; the panel re-reads once, the same way it does after a
+  // reconnect. Only while the panel is on screen: a refetch it cannot see is
+  // wasted.
+  useDataRefresh(['project'], () => {
+    if (!fileManagerOpen.value) return
+    reloadPanel()
+  })
+
+  /**
    * On return to the foreground, rebuild the socket.
    *
    * Waiting for the periodic stale check costs up to STALE_CHECK_MS plus the
@@ -324,6 +353,10 @@ export function useFileWatch(options: UseFileWatchOptions) {
       disconnect()
     }
   }, { immediate: true })
+
+  // Opening the panel or switching back to its tab is handled by the dock
+  // lifecycle's `onEnter` (browse reloads the listing, view reloads the open
+  // file), so there is no watcher here — keeping both would double-fetch.
 
   // Update watched paths on navigation
   watch([currentDir, () => currentFile.value?.path], () => {

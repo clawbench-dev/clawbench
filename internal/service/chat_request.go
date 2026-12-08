@@ -205,7 +205,7 @@ func BuildChatRequest(prompt, sessionID, projectPath, backendName, agentID, mode
 	// to the one running now (see DeleteAgentWithTakeover). Its native session id
 	// was cleared, and the history is injected as background by the fork path
 	// above — but resume must ALSO be false, which that path only guarantees for
-	// ACP. Several CLI backends (deepseek/codewhale, pi) fall back to
+	// ACP. Several CLI backends (pi) fall back to
 	// "--continue" when asked to resume without an id, which attaches the NEW
 	// agent to whatever session that CLI last ran in the working directory: an
 	// unrelated transcript, silently. A fresh session is the only safe answer.
@@ -296,6 +296,8 @@ func BuildChatRequest(prompt, sessionID, projectPath, backendName, agentID, mode
 		}
 	}
 
+	prompt = prependCardNotices(prompt, sessionID)
+
 	req := ai.ChatRequest{
 		Prompt:                 prompt,
 		SessionID:              effectiveSessionID,
@@ -333,7 +335,7 @@ func BuildChatRequest(prompt, sessionID, projectPath, backendName, agentID, mode
 		// scoped form the picker hands out (issue #753). Looking up the scoped
 		// id would answer "unknown window" and silently fall back to the local
 		// token budget instead of letting the engine compact.
-		if model.ModelContextWindow(model.ProviderModelName(agentModel)) > 0 {
+		if model.ModelTokenWindow(agentModel) > 0 {
 			budget = 0
 		}
 		req.History = buildBuiltinHistoryWithBudget(sessionID, reqOpts.currentMessageID, prior, budget)
@@ -742,6 +744,20 @@ func extractMessageParts(blocks []model.ContentBlock, toolCallMap map[string]*To
 		}
 	}
 	return parts
+}
+
+// prependCardNotices puts the user's card actions in front of the next prompt.
+// A slash command must stay the first token, so the notice is skipped there;
+// the decision stays undelivered and rides the next real turn.
+func prependCardNotices(prompt, sessionID string) string {
+	if ai.IsACPSlashCommand(prompt) {
+		return prompt
+	}
+	notice := TakeCardNotices(sessionID)
+	if notice == "" {
+		return prompt
+	}
+	return notice + "\n\n" + prompt
 }
 
 // appendMediaPrompt appends the media handling rules to a system prompt when

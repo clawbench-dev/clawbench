@@ -259,3 +259,171 @@ test('upload 拒绝非 Blob 参数', async () => {
   await assert.rejects(client.upload('not a file'), /expects a File or Blob/)
 })
 
+
+test('onDataChange 收到宿主的“数据变了”，取消后不再收到', () => {
+  const { client, listeners } = setup()
+
+  let calls = 0
+  const off = client.onDataChange(() => { calls++ })
+
+  for (const listener of listeners) listener({ data: { __clawbenchHostApp: 'dataChanged' } })
+  assert.equal(calls, 1)
+
+  off()
+  for (const listener of listeners) listener({ data: { __clawbenchHostApp: 'dataChanged' } })
+  assert.equal(calls, 1, '取消订阅后不该再被通知')
+})
+
+test('dataChanged 告诉宿主自己改过数据，不经过平台接口', () => {
+  const { client, posted } = setup()
+
+  client.dataChanged()
+
+  assert.equal(posted.length, 1)
+  assert.equal(posted[0].__clawbenchHostApp, 'dataChanged')
+})
+
+test('不在应用框架里时 dataChanged 静默无害', () => {
+  const { client } = setup({ noHost: true })
+  assert.doesNotThrow(() => client.dataChanged())
+})
+
+/** 造一个只记录写入的 dataTransfer。 */
+function fakeDataTransfer() {
+  const store = {}
+  return {
+    store,
+    effectAllowed: 'uninitialized',
+    setData(type, value) { store[type] = value },
+  }
+}
+
+test('dragItem 把标题、正文和图片写成一个条目载荷', () => {
+  const { client } = setup()
+  const dt = fakeDataTransfer()
+  const png = '.clawbench/uploads/' + 'a'.repeat(64) + '.png'
+
+  const ok = client.dragItem({ dataTransfer: dt }, {
+    title: '把导出功能补上',
+    subtitle: '待办 · 未完成',
+    text: '待办 #12',
+    images: [png, '', 42],
+  })
+
+  assert.equal(ok, true)
+  assert.equal(dt.effectAllowed, 'copy')
+  const payload = JSON.parse(dt.store['application/x-clawbench-item'])
+  assert.deepEqual(payload, {
+    title: '把导出功能补上',
+    subtitle: '待办 · 未完成',
+    text: '待办 #12',
+    // 非字符串项被丢掉：载荷里只保留路径本身。
+    images: [png],
+  })
+  // 落到普通文本落点时至少还有标题可用。
+  assert.equal(dt.store['text/plain'], '把导出功能补上')
+})
+
+test('dragItem 什么都不带时返回 false，不写脏载荷', () => {
+  const { client } = setup()
+  const dt = fakeDataTransfer()
+
+  assert.equal(client.dragItem({ dataTransfer: dt }, { title: '  ' }), false)
+  assert.equal(client.dragItem({ dataTransfer: dt }, null), false)
+  assert.equal(client.dragItem({}, { title: 'x' }), false)
+  assert.deepEqual(dt.store, {})
+})
+
+test('dragItem 不经过平台接口：没有 dataTransfer 时安静失败', () => {
+  const { client, posted } = setup()
+  assert.equal(client.dragItem({ dataTransfer: null }, { title: 'x' }), false)
+  assert.equal(posted.length, 0, '拖拽是纯前端动作，不该产生 postMessage')
+})
+
+test('dragItem 同时把条目交给主界面：跨源拖拽时 dataTransfer 可能读不到', async () => {
+  const { client, posted } = setup()
+  const dt = fakeDataTransfer()
+  const png = '.clawbench/uploads/' + 'b'.repeat(64) + '.png'
+
+  client.dragItem({ dataTransfer: dt }, { title: '把导出功能补上', subtitle: '待办 · 未完成', text: '待办 #12', images: [png] })
+
+  const handoff = posted.find((m) => m.__clawbenchHostApp === 'dragItem')
+  assert.ok(handoff, '必须有一条 dragItem 交接消息')
+  // 跨 vm 边界的对象原型不同，deepStrictEqual 会比原型：先落成普通 JSON。
+  assert.deepEqual(JSON.parse(JSON.stringify(handoff.item)), {
+    title: '把导出功能补上',
+    subtitle: '待办 · 未完成',
+    text: '待办 #12',
+    images: [png],
+  })
+})
+
+test('dragItemEnd 通知主界面这次拖拽结束', async () => {
+  const { client, posted } = setup()
+  client.dragItemEnd()
+  assert.equal(posted.length, 1)
+  assert.equal(posted[0].__clawbenchHostApp, 'dragItemEnd')
+})
+
+test('页面被单独打开（没有宿主）时 dragItem 仍然写 dataTransfer，不抛错', async () => {
+  const { client } = setup({ noHost: true })
+  const dt = fakeDataTransfer()
+  assert.equal(client.dragItem({ dataTransfer: dt }, { title: 'x' }), true)
+  assert.deepEqual(JSON.parse(dt.store['application/x-clawbench-item']), { title: 'x', subtitle: '', text: '', images: [] })
+  assert.doesNotThrow(() => client.dragItemEnd())
+})
+
+// 应用自己的后端常常回 {"error": "..."}，而传输层的 msg.error 是空的。
+// 只读 msg.error 的话，界面上就只剩一个 `HTTP 404`，真正的原因被扔掉了——
+// 用户看到的就是「导入 TODO.md → HTTP 404」，不知道该改什么。
+test('错误说明优先取响应体里的 error 字段，而不是只报状态码', async () => {
+  const { client } = setup({
+    respond: (msg) => ({
+      __clawbenchHostApp: 'response',
+      id: msg.id,
+      ok: false,
+      status: 404,
+      // 传输层没有 error（不是"连不上"，是后端正常回了一个错误体）
+      body: { error: '项目里没有 TODO.md。这里要填相对项目根目录的路径。' },
+    }),
+  })
+
+  await assert.rejects(client.request('POST', 'api/import', { path: 'TODO.md' }), (err) => {
+    assert.equal(err.message, '项目里没有 TODO.md。这里要填相对项目根目录的路径。')
+    assert.equal(err.status, 404)
+    assert.deepEqual(err.body, { error: '项目里没有 TODO.md。这里要填相对项目根目录的路径。' })
+    return true
+  })
+})
+
+test('响应体是纯文本时，用它当消息', async () => {
+  const { client } = setup({
+    respond: (msg) => ({
+      __clawbenchHostApp: 'response',
+      id: msg.id,
+      ok: false,
+      status: 500,
+      body: 'plain failure text',
+    }),
+  })
+  await assert.rejects(client.request('GET', 'api/x'), (err) => {
+    assert.equal(err.message, 'plain failure text')
+    return true
+  })
+})
+
+test('响应体里也没有可用说明时，退回 HTTP 状态码', async () => {
+  const { client } = setup({
+    respond: (msg) => ({
+      __clawbenchHostApp: 'response',
+      id: msg.id,
+      ok: false,
+      status: 502,
+      body: {},
+    }),
+  })
+  await assert.rejects(client.request('GET', 'api/x'), (err) => {
+    assert.equal(err.message, 'HTTP 502')
+    return true
+  })
+})

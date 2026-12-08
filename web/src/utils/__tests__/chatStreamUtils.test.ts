@@ -875,44 +875,10 @@ describe('extractFileChanges', () => {
     expect(extractFileChanges(blocks)).toEqual({ created: [], modified: [] })
   })
 
-  it('falls back to summaryCards plain-path arrays when blocks are empty', () => {
-    const summaryCards = {
-      createdFiles: ['web/src/new.ts'],
-      modifiedFiles: ['web/src/a.ts', 'web/src/b.ts'],
-    }
-    expect(extractFileChanges([], summaryCards)).toEqual({
-      created: [fc('web/src/new.ts')],
-      modified: [fc('web/src/a.ts'), fc('web/src/b.ts')],
-    })
-  })
 
-  it('captures tool IDs from summaryCards object form (summary-only view)', () => {
-    const summaryCards = {
-      createdFiles: [{ path: 'web/src/new.ts', toolIDs: ['w1', 'w2'] }],
-      modifiedFiles: [{ path: 'web/src/a.ts', toolIDs: ['e1'] }],
-    }
-    expect(extractFileChanges([], summaryCards)).toEqual({
-      created: [fc('web/src/new.ts', ['w1', 'w2'])],
-      modified: [fc('web/src/a.ts', ['e1'])],
-    })
-  })
 
-  it('merges blocks and summaryCards with dedup', () => {
-    const blocks = [
-      { type: 'tool_use', name: 'Write', done: true, file_path: 'web/src/new.ts', id: 'w1' },
-      { type: 'tool_use', name: 'Edit', done: true, file_path: 'web/src/a.ts', id: 'e1' },
-    ]
-    const summaryCards = {
-      createdFiles: [{ path: 'web/src/new.ts', toolIDs: ['w1'] }, 'web/src/other.ts'],
-      modifiedFiles: [{ path: 'web/src/a.ts', toolIDs: ['e1'] }],
-    }
-    expect(extractFileChanges(blocks, summaryCards)).toEqual({
-      created: [fc('web/src/new.ts', ['w1']), fc('web/src/other.ts')],
-      modified: [fc('web/src/a.ts', ['e1'])],
-    })
-  })
 
-  it('returns empty when blocks and summaryCards are both empty', () => {
+  it('returns empty when there are no blocks', () => {
     expect(extractFileChanges([], {})).toEqual({ created: [], modified: [] })
   })
 })
@@ -1224,102 +1190,7 @@ describe('duplicate message root causes (regression)', () => {
     expect((reply.blocks || []).filter((b: any) => b.type === 'tool_use' && b.id === 'tu-1')).toHaveLength(1)
   })
 
-  it('clears the stale prefix when the finalized row is SUMMARY-STRIPPED (the real resume shape)', () => {
-    // The dominant shape on resume, and the one that kept this bug alive: the
-    // backend runs summarization synchronously inside Finalize, and
-    // summarizeContentForView replaces the content of a summarized
-    // non-streaming assistant row with {"blocks":[]} — the summary itself lives
-    // in a separate table. So the snapshot carries NO blocks.
-    //
-    // Both merge branches require db.blocks to be non-empty, so a stripped row
-    // skipped them and the stale pre-disconnect prefix survived. Worse, because
-    // blocks were then non-empty, shouldShowSummary AND needsLazyOriginal both
-    // concluded "content is present": the summary was not shown and the full
-    // content was never lazily fetched. Net effect = completed-looking bubble
-    // showing a truncated reply, fixed only by switching sessions (which
-    // rebuilds the array straight from the DB row).
-    const messages: any[] = [
-      { role: 'user', id: 1, content: 'hi', blocks: [{ type: 'text', text: 'hi' }] },
-      { role: 'assistant', id: 46, content: '', blocks: [{ type: 'text', text: 'Hello world' }], streaming: true, parentQueueId: '1' },
-    ]
-    const dbMsgs: any[] = [
-      { role: 'user', id: 1, content: 'hi', blocks: [{ type: 'text', text: 'hi' }] },
-      {
-        role: 'assistant', id: 46,
-        content: '{"blocks":[]}',   // stripped by the backend
-        blocks: [],                 // parsed result
-        summary: 'A summary of the whole reply',
-        // no `streaming` — parseMessages deleted it (session not running)
-      },
-    ]
 
-    const merged = rebuildFromDb(messages, dbMsgs as any, false)
-    const reply = merged.find((m: any) => m.role === 'assistant')!
-
-    // Content must be cleared, NOT the stale prefix.
-    expect(reply.blocks ?? []).toEqual([])
-    expect(reply.content || '').toBe('')
-    // The summary must be present so the bubble renders something meaningful…
-    expect(reply.summary).toBe('A summary of the whole reply')
-    // …and the spinner must be gone (it is a finished turn).
-    expect(reply.streaming).toBeFalsy()
-  })
-
-  it('keeps the JUST-FINISHED live blocks when the DB row is summary-stripped (no collapse flicker)', () => {
-    // The `done` handler finalizes the bubble FIRST (forceCleanupStreamingState
-    // deletes `streaming`) and only then calls loadHistory. By that point the
-    // backend has already run summarization synchronously inside Finalize, so
-    // the snapshot's row is summary-stripped (`blocks: []`) even though this
-    // client holds the COMPLETE reply it just received.
-    //
-    // rebuildFromDb located the live placeholder via `m.streaming`, which is now
-    // gone → the placeholder fell through to "drop everything not in the DB" and
-    // the stripped row took its place. The bubble collapsed to just the summary
-    // for a frame (measured: message 126px → 66px, meta bar top 275 → 214), then
-    // the lazy-original refetch restored it — the two-step flicker users see as a
-    // duplicated duration/time line under the action bar.
-    //
-    // Distinguishing this from the resume case above: there the client holds a
-    // STALE PREFIX from before a disconnect and the DB is the only complete
-    // copy. Here the live object is the complete copy and the DB row is empty.
-    const messages: any[] = [
-      { role: 'user', id: 1, content: 'hi', blocks: [{ type: 'text', text: 'hi' }] },
-      {
-        role: 'assistant', id: 46, content: '', parentQueueId: '1', streaming: true,
-        blocks: [
-          { type: 'thinking', text: 'reasoning', done: true },
-          { type: 'tool_use', id: 'tu-1', name: 'Read', done: true },
-          { type: 'text', text: 'The complete reply' },
-        ],
-      },
-    ]
-    // Go through the REAL terminal path: the done handler finalizes the bubble
-    // (which deletes `streaming`) and only then calls loadHistory.
-    forceCleanupStreamingState(messages as any, { onRenderNeeded: () => {} })
-    expect((messages[1] as any).streaming).toBeUndefined()
-    const dbMsgs: any[] = [
-      { role: 'user', id: 1, content: 'hi', blocks: [{ type: 'text', text: 'hi' }] },
-      {
-        role: 'assistant', id: 46,
-        content: '{"blocks":[]}',
-        blocks: [],
-        summary: 'A summary of the whole reply',
-      },
-    ]
-
-    const merged = rebuildFromDb(messages, dbMsgs as any, false)
-    const reply = merged.find((m: any) => m.role === 'assistant')!
-
-    // The complete reply this client just rendered must survive: dropping it is
-    // what makes the bubble collapse and then pop back.
-    const text = (reply.blocks || []).filter((b: any) => b.type === 'text').map((b: any) => b.text).join('')
-    expect(text).toBe('The complete reply')
-    expect((reply.blocks || []).some((b: any) => b.type === 'thinking')).toBe(true)
-    expect((reply.blocks || []).some((b: any) => b.type === 'tool_use')).toBe(true)
-    // The summary still arrives so the toggle works without another round-trip.
-    expect(reply.summary).toBe('A summary of the whole reply')
-    expect(reply.streaming).toBeFalsy()
-  })
 
   it('does NOT clear a live prefix when the DB row has real blocks (stripped-clear must not overreach)', () => {
     // Guard for the branch above: clearing is only correct when the DB row is
@@ -2871,6 +2742,18 @@ describe('ws_error / ws_warning structured error fields', () => {
     expect(s[0].blocks[0].login_cmd).toBe('cmdc login')
   })
 
+  it('ws_error carries the backend-declared login hint', () => {
+    let s: any[] = [{ role: 'assistant', id: 1, content: '', blocks: [], streaming: true }]
+    s = chatMessageReducer(s, {
+      type: 'ws_error',
+      text: 'Not signed in',
+      reason: 'auth_required',
+      loginCmd: 'cmdc login',
+      loginHint: '运行 cmdc login',
+    })
+    expect(s[0].blocks[0].login_hint).toBe('运行 cmdc login')
+  })
+
   it('ws_warning carries the structured login command', () => {
     let s: any[] = [{ role: 'assistant', id: 1, content: '', blocks: [], streaming: true }]
     s = chatMessageReducer(s, {
@@ -4419,5 +4302,91 @@ describe('group chat: per-member stream lifecycle', () => {
     // Only the newest bubble is still streaming.
     expect(a.streaming).toBeFalsy()
     expect(b.streaming).toBe(true)
+  })
+})
+
+// ── final_blocks handover ──
+//
+// The backend hands the client a finished turn's FINAL blocks right after it
+// persists the row. The client adopts them and must NOT reconcile the live copy
+// against the DB snapshot afterwards: the live copy and the row are the same
+// reply in different shapes (the live one still carries the raw
+// <clawbench-ask-question> span), and the old text comparison could conclude
+// "unrelated" and prepend the whole DB copy — the reply rendered twice.
+describe('final_blocks handover', () => {
+  const converted = [
+    { type: 'text', text: '先说结论。' },
+    {
+      type: 'tool_use',
+      name: 'AskUserQuestion',
+      id: 'ask-1',
+      input: { questions: [{ header: '确认', question: '继续吗？', options: [{ label: '继续' }] }] },
+      done: true,
+    },
+    { type: 'text', text: '后面还有正文。' },
+  ]
+
+  it('adopts the server blocks wholesale and keeps client-side error banners', () => {
+    const state: any[] = [
+      {
+        role: 'assistant',
+        id: 42,
+        content: '',
+        streaming: true,
+        blocks: [
+          { type: 'text', text: '先说结论。\n<clawbench-ask-question>x</clawbench-ask-question>\n后面还有正文。' },
+          { type: 'error', text: '连接已断开' },
+        ],
+      },
+    ]
+
+    chatMessageReducer(state, { type: 'ws_final_blocks', messageId: 42, blocks: converted as any })
+
+    const blocks = state[0].blocks as any[]
+    expect(blocks.filter((b) => b.type === 'text').map((b) => b.text))
+      .toEqual(['先说结论。', '后面还有正文。'])
+    expect(blocks.some((b) => b.type === 'tool_use' && b.name === 'AskUserQuestion')).toBe(true)
+    expect(blocks[blocks.length - 1]).toMatchObject({ type: 'error', text: '连接已断开' })
+    expect(state[0]._blocksFinal).toBe(true)
+  })
+
+  it('a following DB rebuild leaves the adopted blocks alone (no second copy)', () => {
+    const live: any[] = [
+      { role: 'user', id: 1, content: 'go', blocks: [{ type: 'text', text: 'go' }] },
+      {
+        role: 'assistant',
+        id: 42,
+        content: '',
+        streaming: true,
+        blocks: [{ type: 'text', text: '先说结论。\n<clawbench-ask-question>x</clawbench-ask-question>\n后面还有正文。' }],
+      },
+    ]
+    chatMessageReducer(live, { type: 'ws_final_blocks', messageId: 42, blocks: converted as any })
+
+    // A stale/odd snapshot that would previously be PREPENDED (its tool block is
+    // missing from live, so mergeStreamBlocks fell through to case 2).
+    const dbMsgs: any[] = [
+      { role: 'user', id: 1, content: 'go', blocks: [{ type: 'text', text: 'go' }] },
+      {
+        role: 'assistant',
+        id: 42,
+        content: '',
+        blocks: [
+          { type: 'text', text: '旧快照里的一段话。' },
+          { type: 'tool_use', name: 'AskUserQuestion', id: 'ask-old', input: {}, done: true },
+        ],
+      },
+    ]
+
+    const merged = rebuildFromDb(live, dbMsgs)
+    const reply = merged.find((m) => m.role === 'assistant') as any
+    const text = (reply.blocks || [])
+      .filter((b: any) => b.type === 'text')
+      .map((b: any) => b.text)
+      .join('')
+    expect(text).toBe('先说结论。后面还有正文。')
+    expect(text).not.toContain('旧快照里的一段话。')
+    // The flag only describes the rebuild that consumed it.
+    expect(reply._blocksFinal).toBeUndefined()
   })
 })

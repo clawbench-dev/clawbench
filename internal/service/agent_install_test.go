@@ -3,9 +3,12 @@ package service
 import (
 	"context"
 	"errors"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
+	"clawbench/internal/platform"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -94,6 +97,7 @@ func TestInstallAgent_EmptyCommand(t *testing.T) {
 }
 
 func TestInstallAgent_ReportsOutputAndDuration(t *testing.T) {
+	t.Setenv("CLAWBENCH_HOME", t.TempDir())
 	stubInstallLookPath(t, func(string) (string, error) { return "/usr/bin/npm", nil })
 	stubInstallRun(t, func(context.Context, string) (string, error) {
 		return "added 1 package in 3s", nil
@@ -103,8 +107,40 @@ func TestInstallAgent_ReportsOutputAndDuration(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "claude", res.Backend)
 	assert.Equal(t, "added 1 package in 3s", res.Output)
-	assert.Equal(t, "npm install -g @anthropic-ai/claude-code", res.Command)
+	assert.Equal(t, platform.WithManagedNpmPrefix("npm install -g @anthropic-ai/claude-code"), res.Command)
 	assert.GreaterOrEqual(t, res.DurationMs, int64(0))
+}
+
+// The installed CLI must land in ClawBench's own npm prefix: npm's default
+// global prefix is root-owned whenever Node.js came from the system package
+// manager, which made the one-click install fail with EACCES unless the server
+// ran as root. This is the property, pinned at the command that actually runs.
+func TestInstallAgent_InstallsIntoTheManagedNpmPrefix(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("CLAWBENCH_HOME", home)
+	stubInstallLookPath(t, func(string) (string, error) { return "/usr/bin/npm", nil })
+
+	var ran string
+	stubInstallRun(t, func(_ context.Context, command string) (string, error) {
+		ran = command
+		return "ok", nil
+	})
+
+	_, err := InstallAgent("claude", "npm install -g @anthropic-ai/claude-code")
+	require.NoError(t, err)
+	assert.Contains(t, ran, "--prefix")
+	assert.Contains(t, ran, filepath.Join(home, "npm"))
+}
+
+// A shell installer or npx command has no npm prefix to choose; adding the flag
+// would change what it does.
+func TestInstallAgent_LeavesNonGlobalCommandsAlone(t *testing.T) {
+	stubInstallRun(t, func(_ context.Context, command string) (string, error) { return "ok", nil })
+
+	res, err := InstallAgent("cursor", "curl https://cursor.com/install -fsS | bash")
+	require.NoError(t, err)
+	assert.Equal(t, "curl https://cursor.com/install -fsS | bash", res.Command)
+	assert.NotContains(t, res.Command, "--prefix")
 }
 
 func TestInstallAgent_CommandFailureCarriesOutput(t *testing.T) {

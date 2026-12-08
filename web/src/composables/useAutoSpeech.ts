@@ -241,6 +241,26 @@ let screenLockSuppressed = false
 const TAG = 'AutoSpeech'
 
 /**
+ * Compares a message id against `activeId`.
+ *
+ * Message ids are `string | number` depending on where the row came from: the
+ * DB snapshot hands out numbers, while the auto-speech paths
+ * (`pickUnspokenReply`, the streaming placeholder) carry strings. `===` then
+ * silently fails — which is exactly what "the read-aloud button never changes
+ * state while the reply is being spoken" was: auto-read spoke id "81292" while
+ * the message rendered id 81292, so `isActive` was false, the icon stayed
+ * Volume2 and a click restarted the read instead of stopping it. Normalize on
+ * both sides of every comparison.
+ */
+function sameMessageId(a: string | number | undefined | null, b: string | number | undefined | null): boolean {
+  if (a == null || b == null) return false
+  const left = String(a)
+  const right = String(b)
+  // '' is the "nothing is playing" sentinel, never a real id.
+  return left !== '' && left === right
+}
+
+/**
  * Suppresses the change-listener's toast while `setEnabled` is the one writing.
  *
  * `saveState()` dispatches `clawbench-autospeech-change`, whose listener shows a
@@ -335,13 +355,17 @@ export function useAutoSpeech() {
   }
 
   /** Append an auto-speech item and play it now when nothing is in flight. */
-  function enqueueOrPlay(id: string, text: string, speakerName?: string) {
+  function enqueueOrPlay(id: string | number, text: string, speakerName?: string) {
     if (!text) return
+    // Normalize here so the queue and `activeId` only ever hold strings; the
+    // ids arrive as numbers from the DB snapshot and as strings from the
+    // streaming paths (see `sameMessageId`).
+    const key = String(id)
     if (isBusy()) {
-      autoQueue.push({ id, text, speakerName })
+      autoQueue.push({ id: key, text, speakerName })
       return
     }
-    void _speak(id, text, speakerName)
+    void _speak(key, text, speakerName)
   }
 
   /** Play the next queued item (if any). Called when a cycle ends. */
@@ -844,28 +868,28 @@ export function useAutoSpeech() {
    * already being read (a group run triggers this once per member). No-op when
    * auto-speech is disabled.
    */
-  function speakMessage(id: string, text: string, speakerName?: string) {
+  function speakMessage(id: string | number, text: string, speakerName?: string) {
     if (!enabled.value) return
     enqueueOrPlay(id, text, speakerName)
   }
 
   /** Manual playback (read-aloud button): a deliberate user action, so it
    *  preempts whatever is playing and clears any pending auto queue. */
-  function speakText(id: string, text: string) {
+  function speakText(id: string | number, text: string) {
     autoQueue = []
-    void _speak(id, text)
+    void _speak(String(id), text)
   }
 
-  function isActive(id: string): boolean {
-    return activeId.value === id && state.value !== 'idle'
+  function isActive(id: string | number): boolean {
+    return sameMessageId(activeId.value, id) && state.value !== 'idle'
   }
 
-  function getSummary(id: string): string {
-    return activeId.value === id ? playingSummary.value : ''
+  function getSummary(id: string | number): string {
+    return sameMessageId(activeId.value, id) ? playingSummary.value : ''
   }
 
-  function getPhaseLabel(id: string): string {
-    if (activeId.value !== id) return ''
+  function getPhaseLabel(id: string | number): string {
+    if (!sameMessageId(activeId.value, id)) return ''
     switch (state.value) {
       case 'summarizing': return 'summarizing'
       case 'synthesizing': return 'synthesizing'
@@ -874,13 +898,13 @@ export function useAutoSpeech() {
     }
   }
 
-  function isGeneratingText(id: string): boolean {
-    return activeId.value === id
+  function isGeneratingText(id: string | number): boolean {
+    return sameMessageId(activeId.value, id)
       && (state.value === 'summarizing' || state.value === 'synthesizing')
   }
 
-  function isPlayingAudio(id: string): boolean {
-    return activeId.value === id && state.value === 'playing'
+  function isPlayingAudio(id: string | number): boolean {
+    return sameMessageId(activeId.value, id) && state.value === 'playing'
   }
 
   // --- Screen Lock ---

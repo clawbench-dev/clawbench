@@ -1306,7 +1306,7 @@ func (c *ACPConn) spawnLocked(ctx context.Context) (err error) {
 	client := newConnClient(c)
 
 	// Wrap stdout to fix common ACP protocol violations:
-	// - CodeWhale/codewhale returns string IDs ("1") for numeric requests (1)
+	// - some agents return string IDs ("1") for numeric requests (1)
 	// - Some agents emit terminal escape sequences on stdout
 	stdoutFilter := newACPStdoutFilter(stdoutPipe)
 

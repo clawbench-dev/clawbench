@@ -150,6 +150,60 @@
           </template>
 
           <template v-else-if="activeTab === 'transcript'">
+            <!-- The speaker split rewrites THESE rows, so its control lives
+                 here, above them: on the 资源 tab it was a card next to the share
+                 toggle and looked like it did nothing at all. -->
+            <MeetingDiarizeBar
+              v-if="showDiarize"
+              :token="props.token"
+              :has-downstream="hasDownstreamText"
+              :speaker-count="transcriptSpeakers.length"
+              @finished="onDiarizeFinished"
+              @state="onDiarizeState"
+            />
+            <!-- Reading controls, directly above the rows they act on. The view
+                 switch only exists when a split landed (before that there is one
+                 transcript, not two); the filter is worth having either way,
+                 because one microphone can still be several people. -->
+            <div v-if="showSpeakerTools" class="tr-tools" data-role="transcript-tools">
+              <div
+                v-if="diarizeState.split"
+                class="tr-seg"
+                role="group"
+                :aria-label="t('meeting.detail.diarizeTitle')"
+              >
+                <button
+                  type="button"
+                  class="tr-seg__btn"
+                  :class="{ 'tr-seg__btn--on': speakerView === 'split' }"
+                  :aria-pressed="speakerView === 'split'"
+                  data-role="transcript-view-split"
+                  @click="speakerView = 'split'"
+                >
+                  {{ t('meeting.detail.transcriptViewSplit') }}
+                </button>
+                <button
+                  type="button"
+                  class="tr-seg__btn"
+                  :class="{ 'tr-seg__btn--on': speakerView === 'raw' }"
+                  :aria-pressed="speakerView === 'raw'"
+                  data-role="transcript-view-raw"
+                  @click="speakerView = 'raw'"
+                >
+                  {{ t('meeting.detail.transcriptViewRaw') }}
+                </button>
+              </div>
+              <!-- MenuSelect has two root nodes (trigger + popup), so a class or
+                   data-role on it is dropped: Vue cannot merge attributes into a
+                   fragment. The wrapper is what carries them. -->
+              <div class="tr-filter" data-role="transcript-speaker-filter">
+                <MenuSelect
+                  v-model="speakerFilter"
+                  :options="speakerOptions"
+                  :trigger-title="t('meeting.detail.transcriptFilter')"
+                />
+              </div>
+            </div>
             <!-- The same rows the live 转写 tab drew, from the stored artifact:
                  the cue's voice span gives the speaker back. Do NOT write the
                  timing arrow as its two-dash form in this comment: an HTML
@@ -161,6 +215,22 @@
               data-role="transcript"
               @shot-delete="removeShot"
             />
+            <!-- Filtering to someone who said nothing must not read as "this
+                 meeting has no transcript" — the rows are there, this name is
+                 not. -->
+            <EmptyState
+              v-else-if="speakerFilter && transcriptRows.length"
+              :icon="Captions"
+              :title="t('meeting.detail.transcriptFilterEmptyTitle', { name: speakerFilter })"
+              :desc="t('meeting.detail.transcriptFilterEmptyDesc')"
+              data-role="transcript-filter-empty"
+            >
+              <template #action>
+                <button class="fbtn" type="button" data-role="transcript-filter-clear" @click="speakerFilter = ''">
+                  {{ t('meeting.detail.transcriptAllSpeakers') }}
+                </button>
+              </template>
+            </EmptyState>
             <!-- Same as the minutes tab: the strip above owns the "running"
                  message, and this branch keeps the empty states (and their
                  buttons) out of the way until the transcript arrives. -->
@@ -347,6 +417,8 @@ import MeetingMarkdown from './MeetingMarkdown.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
 import MeetingResources from './MeetingResources.vue'
 import MeetingArtifactBar from './MeetingArtifactBar.vue'
+import MeetingDiarizeBar, { type DiarizeState } from './MeetingDiarizeBar.vue'
+import MenuSelect, { type MenuSelectOption } from '@/components/common/MenuSelect.vue'
 import MeetingRegenerateSheet from './MeetingRegenerateSheet.vue'
 import { useDialog } from '@/composables/useDialog'
 import { useSettingsConfig } from '@/composables/useSettingsConfig'
@@ -442,6 +514,16 @@ const transcriptText = ref('')
 const revisedText = ref('')
 /** The stored cues, kept structured so the tab can draw speaker rows. */
 const transcriptCues = ref<VttCue[]>([])
+/** What the split component reports: the pre-split labels and whether it ran. */
+const diarizeState = ref<DiarizeState>({ split: false, running: false, ready: false, channels: {} })
+/**
+ * Which transcript the reader asked for: 区分后 is the file as it stands, 区分前
+ * puts each channel's own name back. The split rewrites the rows in place, so
+ * the second view only exists because the pre-split labels are remembered.
+ */
+const speakerView = ref<'split' | 'raw'>('split')
+/** One speaker's name, or '' for everyone. */
+const speakerFilter = ref('')
 const transcriptFile = ref('')
 const revisedFile = ref('')
 const chat = ref<MeetingChatMessage[]>([])
@@ -582,30 +664,64 @@ function kindLabel(kind: MeetingArtifactKind): string {
 }
 
 /**
- * The stored cues as speaker turns.
- *
- * The cue's voice span is the speaker, so the record shows the same rows the
- * live panel showed. Consecutive lines from one speaker are merged by the same
- * rule the live transcript uses (`groupNoteSegments`) — not by a second one
- * that would split the conversation differently on the two surfaces.
- */
-/**
  * The stored cues as speaker turns, with the key frames merged in.
  *
  * The merge itself is shared with the live panel and the member's record
  * (`withMeetingShots`): all three must order and label frames the same way, and
  * a second implementation here is exactly how those surfaces drift apart.
  */
+const transcriptRows = computed<NoteTimelineRow[]>(() => {
+  const channels = diarizeState.value.channels
+  return transcriptCues.value.map((cue, i) => {
+    const speaker = speakerFor(cue, channels)
+    return {
+      id: i + 1,
+      // The merge treats this as the TURN identity, not the recording channel:
+      // two lines belong to one block when the same person kept talking. Using
+      // the channel here merged different speakers of one microphone into a
+      // single paragraph (which is exactly what a split produces).
+      channel: speaker || 'unknown',
+      speaker,
+      startedAt: cue.startMs,
+      durationMs: Math.max(0, cue.endMs - cue.startMs),
+      text: cue.text,
+      ...(cue.kind ? { kind: cue.kind } : {}),
+    }
+  })
+})
+
+/**
+ * Which name this view shows for one cue.
+ *
+ * 区分后 is the split's output, which is what the file already holds. 区分前
+ * puts the channel's own name back, looked up by the cue's channel — the cue id,
+ * which is the only identity a renamed or reused display name cannot corrupt.
+ * An event cue (`file` / `screen`) has no channel and keeps its label.
+ */
+function speakerFor(cue: VttCue, channels: Record<string, string>): string {
+  if (speakerView.value === 'raw' && cue.channel) {
+    const raw = channels[cue.channel]
+    if (raw) return raw
+  }
+  return cue.speaker
+}
+
+/** Every name this view can be filtered by, in the order the rows show them. */
+const transcriptSpeakers = computed<string[]>(() => {
+  const seen = new Set<string>()
+  for (const row of transcriptRows.value) {
+    if (row.kind || !row.speaker) continue
+    seen.add(row.speaker)
+  }
+  return [...seen]
+})
+
+/** The rows on screen: the current view, narrowed to one speaker if asked. */
 const transcriptLines = computed<NoteBlock[]>(() => {
-  const rows: NoteTimelineRow[] = transcriptCues.value.map((cue, i) => ({
-    id: i + 1,
-    channel: cue.speaker || 'unknown',
-    speaker: cue.speaker,
-    startedAt: cue.startMs,
-    durationMs: Math.max(0, cue.endMs - cue.startMs),
-    text: cue.text,
-    ...(cue.kind ? { kind: cue.kind } : {}),
-  }))
+  const filter = speakerFilter.value
+  const rows = filter
+    ? transcriptRows.value.filter((row) => row.speaker === filter)
+    : transcriptRows.value
   return groupNoteSegments(
     withMeetingShots(
       rows,
@@ -643,6 +759,61 @@ const revisedLines = computed<NoteBlock[]>(() =>
     })),
   ),
 )
+
+/** The filter's options, with the "everyone" row first. */
+const speakerOptions = computed<MenuSelectOption[]>(() => [
+  { value: '', label: t('meeting.detail.transcriptAllSpeakers') },
+  ...transcriptSpeakers.value.map((name) => ({ value: name, label: name })),
+])
+
+/**
+ * A filter that names someone this view does not have would hide every row.
+ *
+ * That happens on switching views (the split's names do not exist before it) and
+ * after a re-run (the suffixes move). Dropping the filter is the honest result:
+ * the reader asked to see one person, and that person is gone from this view.
+ */
+watch([speakerView, transcriptSpeakers], () => {
+  if (speakerFilter.value && !transcriptSpeakers.value.includes(speakerFilter.value)) {
+    speakerFilter.value = ''
+  }
+})
+
+/** The toolbar earns its place once there is something to choose between. */
+const showSpeakerTools = computed(
+  () => diarizeState.value.split || transcriptSpeakers.value.length > 1,
+)
+
+/**
+ * The speaker split is only offered where its result is visible: the rows it
+ * rewrites. Without a transcript there is nothing to relabel.
+ */
+const showDiarize = computed(() => transcriptRows.value.length > 0)
+
+/**
+ * Whether a downstream artifact already exists. The proofread transcript and the
+ * minutes carry the pre-split speaker labels, so after a split they have to be
+ * regenerated — and they now read as stale, because the re-render advanced
+ * `content_at` on the transcript.
+ */
+const hasDownstreamText = computed(() => artifactStateOf(record.value, 'revised').hasContent
+  || artifactStateOf(record.value, 'minutes').hasContent)
+
+function onDiarizeState(state: DiarizeState): void {
+  diarizeState.value = state
+  // A meeting with no split has only one transcript to show; the forced view
+  // also covers diarization rows that were since dropped.
+  if (!state.split) speakerView.value = 'split'
+}
+
+/**
+ * The split rewrote `transcript.vtt`; re-read the artifacts so the rows on
+ * screen are the new ones. Silent — a skeleton over a file we already hold
+ * would make a background rewrite look like a page load.
+ */
+function onDiarizeFinished(): void {
+  void load(true)
+}
 
 /**
  * How long after the end of a meeting an absent transcript is still "on its
@@ -1290,6 +1461,59 @@ onMounted(() => {
   background: var(--accent-color); color: #fff;
   font-size: var(--font-size-2xs); line-height: calc(14 * var(--dp)); text-align: center;
 }
+
+/* Reading controls for the transcript tab: which transcript, and whose lines.
+   One row, aligned to the cards above it. */
+.tr-tools {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  flex: 0 0 auto;
+  flex-wrap: wrap;
+}
+/* Segmented switch. Two mutually exclusive views of the same rows, so they read
+   as one control rather than two buttons that could both be "on". */
+.tr-seg {
+  display: inline-flex;
+  padding: calc(2 * var(--dp));
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+  background: var(--bg-secondary);
+}
+.tr-seg__btn {
+  height: calc(22 * var(--dp));
+  padding: 0 var(--space-4);
+  border: none;
+  border-radius: calc(var(--radius-sm) - 2 * var(--dp));
+  background: transparent;
+  color: var(--text-muted);
+  font-size: var(--font-size-2xs);
+  font-weight: 600;
+  cursor: pointer;
+  transition: background var(--duration-fast) ease, color var(--duration-fast) ease;
+}
+.tr-seg__btn:hover { color: var(--text-primary); }
+.tr-seg__btn--on {
+  /* Accent tint, not --bg-primary: on the dark themes primary and secondary are
+     two near-identical greys (40,40,40 on 29,32,33 in gruvbox-dark), so the
+     selected half of the switch was only distinguishable by its brighter label.
+     Every other "this one is chosen" surface in the app tints with the accent. */
+  background: color-mix(in srgb, var(--accent-color) 18%, transparent);
+  color: var(--text-primary);
+}
+/* The dropdown is a FILTER, not a form field: MenuSelect's default padding and
+   13px label are sized for settings forms, and next to the segmented switch they
+   made the two controls 9px apart in height with neither aligned to the other. */
+.tr-filter { flex-shrink: 0; }
+.tr-filter :deep(.menu-select) {
+  height: calc(28 * var(--dp));
+  padding: 0 var(--space-4);
+  border-radius: var(--radius-sm);
+  font-size: var(--font-size-2xs);
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+.tr-filter :deep(.menu-select-caret) { width: calc(12 * var(--dp)); height: calc(12 * var(--dp)); }
 
 .meeting-tabpanel {
   display: flex; flex-direction: column; flex: 1; min-height: 0;

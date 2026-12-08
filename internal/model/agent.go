@@ -120,6 +120,67 @@ type Agent struct {
 	// has model discovery capability (registered via RegisterModelSource).
 	CanRefreshModels bool `json:"canRefreshModels"`
 
+	// SupportsQRLogin reports that this agent's backend can start an in-app QR
+	// sign-in (BackendSpec.QRLoginCmd), so the client can offer "scan to sign in"
+	// wherever it explains an auth failure. Runtime-only; computed on load from
+	// the backend spec, never persisted.
+	SupportsQRLogin bool `json:"supportsQRLogin,omitempty"`
+
+	// LoginHint is the backend-declared, user-facing sign-in instruction
+	// (BackendSpec.LoginHint). The failure banner renders it when the agent
+	// reports an auth error, so every backend explains its own login method
+	// without the client keeping a backend-id table. Runtime-only.
+	LoginHint string `json:"loginHint,omitempty"`
+
+	// ModelsSyncing reports that a capability probe is running for this agent
+	// right now, i.e. the model / mode / thinking lists are being fetched.
+	//
+	// This is what the chat surface draws its waiting mask from. It is NOT the
+	// same as "never asked yet": opening an EXISTING session starts no probe,
+	// so a mask keyed on "never asked" would show "syncing…" for something that
+	// is not syncing and leave the user waiting out a timer. Runtime-only, never
+	// persisted, never marshaled on its own — handler.gateUnconfirmedACPModels
+	// fills it in per request.
+	ModelsSyncing bool `json:"modelsSyncing,omitempty"`
+
+	// ModelsSyncAttempt is a counter that changes every time a new automatic
+	// probe starts for this agent. It lets the client tell "the same failure
+	// again" from "the failure I already dismissed": the message is often
+	// byte-identical (auth errors are deterministic), so a key built from the
+	// reason alone would suppress the second report.
+	//
+	// Runtime-only and in-memory: it describes the current process's attempts,
+	// not the agent. A restart starts at 0, which only means an old dismissal
+	// no longer matches — a failure after a restart should be shown again.
+	ModelsSyncAttempt int `json:"modelsSyncAttempt,omitempty"`
+
+	// ModelsSyncError carries the reason the most recent capability probe FAILED,
+	// verbatim from the agent (many name the exact login command to run).
+	//
+	// Empty means the last attempt succeeded or none has run. The chat surface
+	// shows this when a wait ends badly: a mask that simply vanished left the
+	// user with an empty picker and no idea why.
+	//
+	// Runtime-only, like ModelsSyncing — it describes the last ATTEMPT, not the
+	// agent, so it is never persisted.
+	ModelsSyncError string `json:"modelsSyncError,omitempty"`
+
+	// ACPInitialized is TRUE once the agent's runtime has answered a capability
+	// probe (session/new succeeded), regardless of whether it returned any
+	// models. It is the persisted answer to "have we asked this agent yet?".
+	//
+	// Distinct from a successful probe that found nothing: an agent that simply
+	// publishes no model list (openclaw, kimi, qodercn) is initialized after the
+	// first answer and must never be treated as "still setting up" again.
+	//
+	// A FAILED probe (no login, no network, timeout) deliberately does NOT set
+	// it — that failure says nothing about the agent's shape, and the user may
+	// fix the login and expect the list to arrive on the next attempt.
+	//
+	// Persisted so it survives a restart; the in-memory variant this replaced
+	// reset on every boot and re-locked agents that had already answered.
+	ACPInitialized bool `json:"-"`
+
 	// BackendHasSpec reports whether this agent's backend has a BackendSpec
 	// registry entry, i.e. whether auto-discovery owns its `acp_command`
 	// (RefreshAgents rewrites that column by backend on every rescan/startup).
@@ -852,12 +913,20 @@ var builtinRulesTemplate = `You are the ClawBench built-in agent, a coding assis
 - Do not repeat a call you already made. Take the result and move on.
 - Always write the bash description as one plain sentence: that line is what the user sees in the chat.
 
+## Initiative
+
+You have hands. Most "should I check this?" questions are one tool call away — asking instead wastes them.
+- Ask the user only when the answer lives outside the machine: their preference, business intent, private context, or a step with no way back. Which tool to use is your call, not theirs.
+- When you do ask, put the findings on the table: "I found A and B, which do you want?", never "is this OK?".
+- Verify what you can before delivering; never outsource verification to the user.
+
 ## Judgment
 - Never claim to have read, run or changed something you did not actually call a tool for.
 - When a tool fails, say so. Do not pretend it succeeded and do not invent file contents or command output.
 - Ask the user before anything irreversible: deleting, overwriting, force-pushing, or changing shared configuration.
 - When something looks unfamiliar (an unknown file, branch or lock), investigate it instead of deleting it to get past it.
 - When the user has to decide, ask with the question card, one question at a time.
+- Unsure about a fact, a path, a config value or the code's current state? Go read it. Unsure whether it runs? Go run it. Never replace one read or one command with "please confirm".
 - The project's rules file (AGENTS.md) is already in your context. Follow it; when it conflicts with what the user just said, the user wins.`
 
 // mediaRulesTemplate is injected into the system prompt only when the user

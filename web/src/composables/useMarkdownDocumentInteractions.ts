@@ -31,6 +31,7 @@ import { useToast } from './useToast.ts'
 import { gt } from './useLocale.ts'
 import { useFilePathAnnotation } from './useFilePathAnnotation.ts'
 import { handleCodeBlockClick, handleTableBlockClick } from './useCodeBlockHeader.ts'
+import { handleCommitAnnotationClick } from './useCommitDetailPopover.ts'
 import { onMdImageDragStart, onMdImageDragEnd } from '@/utils/mdImageDrag.ts'
 import { onMermaidDragStart, onMermaidDragEnd } from '@/utils/mdMermaidDrag.ts'
 import { handleMdImageAttachClick, type MdImageAttachActions } from '@/utils/mdImageAttach.ts'
@@ -168,19 +169,13 @@ export function useMarkdownDocumentInteractions(options: MarkdownDocumentInterac
     // and paths that have not been verified fall through to the handlers below.
     if (handleVerifiedFilePathClick(event, codeLinkPreview)) return
 
-    // Commit-hash chip → git history.
+    // Commit annotation: the chip opens the commit detail card, the small git
+    // button beside it still jumps to the commit's files in the history tab.
     if (options.enableCommitLinks !== false) {
       const commitEl = target?.closest('.chat-commit-hash, .chat-commit-open-btn')
-      if (commitEl) {
-        event.preventDefault()
-        event.stopPropagation()
-        const sha = commitEl.getAttribute('data-commit-sha')
-        if (sha) {
-          options.onBeforeOpen?.()
-          window.dispatchEvent(new CustomEvent('navigate-to-commit', { detail: { sha } }))
-        }
-        return
-      }
+      const isChip = commitEl && !commitEl.classList.contains('chat-commit-open-btn')
+      if (isChip) options.onBeforeOpen?.()
+      if (handleCommitAnnotationClick(event)) return
     }
 
     // File-open button or directory path text.

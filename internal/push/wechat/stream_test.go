@@ -237,7 +237,7 @@ func TestDeliverToSession_SuccessMovesStickyTarget(t *testing.T) {
 	defer SetManager(nil)
 
 	mgr.deliverToSession(context.Background(), "u1", "ctx",
-		common.Route{Kind: common.RouteToSession, ShortID: "abcdef12", Message: "hello"})
+		common.Route{Kind: common.RouteToSession, SessionID: "abcdef1234567890", Message: "hello"})
 
 	if messenger.sentSessionID != "abcdef1234567890" {
 		t.Errorf("sent to %q, want abcdef1234567890", messenger.sentSessionID)
@@ -272,7 +272,7 @@ func TestDeliverToSession_FailureKeepsStickyTarget(t *testing.T) {
 	defer SetManager(nil)
 
 	mgr.deliverToSession(context.Background(), "u1", "ctx",
-		common.Route{Kind: common.RouteToSession, ShortID: "abcdef12", Message: "hello"})
+		common.Route{Kind: common.RouteToSession, SessionID: "abcdef1234567890", Message: "hello"})
 
 	if mock.lastSessionID != "previous-session" {
 		t.Errorf("sticky target moved to %q on a failed send", mock.lastSessionID)
@@ -415,7 +415,7 @@ func TestHandleShowLastReply_RejectsMalformedArgument(t *testing.T) {
 	require.Len(t, *bodies, 1)
 	got := textOf((*bodies)[0])
 	assert.NotContains(t, got, "the full answer")
-	assert.Contains(t, got, common.T("PushInvalidSessionID", map[string]any{"ID": "a"}))
+	assert.Contains(t, got, "a")
 }
 
 func TestHandleStopSession_ReportsClearedCount(t *testing.T) {

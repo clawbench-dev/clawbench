@@ -81,9 +81,6 @@ const (
 	AcpUnrecoverableSessionError      = "UnrecoverableSessionError"
 	AcpTransportSwitchACPtoCLItoACP   = "TransportSwitchACPtoCLItoACP"
 	AcpSessionCapabilities            = "SessionCapabilities"
-	AcpCodeWhaleBasicSession          = "CodeWhaleBasicSession"
-	AcpCodeWhaleMultiTurnContext      = "CodeWhaleMultiTurnContext"
-	AcpCodeWhaleMultiTurnResume       = "CodeWhaleMultiTurnResume"
 	AcpStateModeThinkingCommands      = "StateModeThinkingCommands"
 	AcpStateReemittedOnSecondPrompt   = "StateReemittedOnSecondPrompt"
 )
@@ -223,21 +220,6 @@ var acpBackends = []acpTestConfig{
 		ThinkingLevels: []string{"low", "medium", "high"},
 		SupportedTests: withACPConfigTestPoints(allACPTestPoints()),
 	},
-	// DeepSeek (CodeWhale) — uses ChatRequest.Resume/SystemPrompt fields, separate test points
-	{
-		ID:             "deepseek",
-		Backend:        "deepseek",
-		AcpCommand:     "codewhale serve --acp",
-		DefaultCmd:     "codewhale",
-		Timeout:        150 * time.Second,
-		HasThinking:    false,
-		SupportsConfig: false,
-		SupportedTests: map[string]bool{
-			AcpCodeWhaleBasicSession:     true,
-			AcpCodeWhaleMultiTurnContext: true,
-			AcpCodeWhaleMultiTurnResume:  true,
-		},
-	},
 	// Pi — ACP bridge adapter (pi-acp).
 	//
 	// Pi was removed from ACP on 2026-07-26 ("Pi 无 ACP 支持（已移除，降级 CLI）",
@@ -369,13 +351,6 @@ func requireACPBackendAvailable(t *testing.T, cfg acpTestConfig) {
 	cmd := cfg.DefaultCmd
 	path, err := exec.LookPath(cmd)
 	if err != nil {
-		// Try known alternative names for deepseek
-		if cfg.ID == "deepseek" {
-			if _, err2 := exec.LookPath("deepseek"); err2 != nil {
-				t.Skipf("%s/%s CLI not available, skipping ACP integration test", cmd, "deepseek")
-			}
-			return
-		}
 		t.Skipf("%s CLI not available, skipping ACP integration test", cmd)
 	}
 	// Cursor's ACP server requires auth: session/new answers
@@ -458,9 +433,6 @@ var acpTestCases = []acpTestCase{
 	{Name: AcpUnrecoverableSessionError, ShouldRun: supportsACPTest(AcpUnrecoverableSessionError), Run: testACPUnrecoverableSessionError},
 	{Name: AcpTransportSwitchACPtoCLItoACP, ShouldRun: supportsACPTest(AcpTransportSwitchACPtoCLItoACP), Run: testACPTransportSwitchACPtoCLItoACP},
 	{Name: AcpSessionCapabilities, ShouldRun: supportsACPTest(AcpSessionCapabilities), Run: testACPSessionCapabilities},
-	{Name: AcpCodeWhaleBasicSession, ShouldRun: supportsACPTest(AcpCodeWhaleBasicSession), Run: testACPCodeWhaleBasicSession},
-	{Name: AcpCodeWhaleMultiTurnContext, ShouldRun: supportsACPTest(AcpCodeWhaleMultiTurnContext), Run: testACPCodeWhaleMultiTurnContext},
-	{Name: AcpCodeWhaleMultiTurnResume, ShouldRun: supportsACPTest(AcpCodeWhaleMultiTurnResume), Run: testACPCodeWhaleMultiTurnResume},
 	{Name: AcpStateModeThinkingCommands, ShouldRun: supportsACPTest(AcpStateModeThinkingCommands), Run: testACPStateModeThinkingCommands},
 	{Name: AcpStateReemittedOnSecondPrompt, ShouldRun: supportsACPTest(AcpStateReemittedOnSecondPrompt), Run: testACPStateReemittedOnSecondPrompt},
 }
@@ -503,9 +475,6 @@ func validateACPTestCoverage(t *testing.T) {
 		AcpUnrecoverableSessionError:      AcpUnrecoverableSessionError,
 		AcpTransportSwitchACPtoCLItoACP:   AcpTransportSwitchACPtoCLItoACP,
 		AcpSessionCapabilities:            AcpSessionCapabilities,
-		AcpCodeWhaleBasicSession:          AcpCodeWhaleBasicSession,
-		AcpCodeWhaleMultiTurnContext:      AcpCodeWhaleMultiTurnContext,
-		AcpCodeWhaleMultiTurnResume:       AcpCodeWhaleMultiTurnResume,
 		AcpStateModeThinkingCommands:      AcpStateModeThinkingCommands,
 		AcpStateReemittedOnSecondPrompt:   AcpStateReemittedOnSecondPrompt,
 	}
@@ -2221,161 +2190,6 @@ func testACPCancelAndCrashResume(t *testing.T, cfg acpTestConfig) {
 	t.Logf("After crash memory check: %q", content5)
 	assert.True(t, strings.Contains(content5, "1234"),
 		"AI should remember the password '1234' after cancel+crash+resume, got: %s", content5)
-}
-
-// ---------------------------------------------------------------------------
-// CodeWhale (DeepSeek) ACP Integration Tests
-// ---------------------------------------------------------------------------
-
-// CW1: Basic session — create, prompt, stream content back
-func testACPCodeWhaleBasicSession(t *testing.T, cfg acpTestConfig) {
-	requireACPBackendAvailable(t, cfg)
-	env := setupACPTestEnvForConfig(t, cfg)
-
-	sessionID := acpSessionID()
-
-	backend, err := NewACPBackend(env.agent)
-	require.NoError(t, err, "NewACPBackend should succeed for CodeWhale")
-
-	events := sendACPPrompt(t, backend, sessionID, "说一句话证明你是AI", cfg.Timeout)
-	t.Logf("CodeWhale ACP: got %d events, types: %v", len(events), acpEventTypes(events))
-
-	// Should have at least content and done events
-	contentEvents := findACPEvents(events, "content")
-	assert.NotEmpty(t, contentEvents, "expected content events from CodeWhale ACP")
-
-	doneEvents := findACPEvents(events, "done")
-	assert.NotEmpty(t, doneEvents, "expected done event from CodeWhale ACP")
-
-	// Log the content for debugging
-	content := concatACPContent(events)
-	t.Logf("CodeWhale ACP content: %q", truncate(content, 300))
-}
-
-// CW2: Multi-turn context — arithmetic chain proves conversation memory
-func testACPCodeWhaleMultiTurnContext(t *testing.T, cfg acpTestConfig) {
-	requireACPBackendAvailable(t, cfg)
-	env := setupACPTestEnvForConfig(t, cfg)
-
-	sessionID := acpSessionID()
-
-	backend, err := NewACPBackend(env.agent)
-	require.NoError(t, err)
-
-	// Turn 1: 1+1 → expect "2"
-	events1 := sendACPPrompt(t, backend, sessionID, "1+1等于几？只回答数字", cfg.Timeout)
-	requireDoneEvent(t, events1)
-
-	captureEvents := findACPEvents(events1, "session_capture")
-	if len(captureEvents) > 0 {
-		env.storeSID(sessionID, captureEvents[0].Content)
-		t.Logf("CodeWhale ACP captured session ID: %s", captureEvents[0].Content)
-	}
-
-	content1 := concatACPContent(events1)
-	t.Logf("Turn 1 (1+1): %q", truncate(content1, 200))
-	assert.True(t, strings.Contains(content1, "2"),
-		"Turn 1: AI should answer '2' for 1+1, got: %s", content1)
-
-	// Turn 2: add one → expect "3" (requires context: previous answer was 2)
-	events2 := sendACPPrompt(t, backend, sessionID, "再加一等于几？只回答数字", cfg.Timeout)
-	requireDoneEvent(t, events2)
-
-	content2 := concatACPContent(events2)
-	t.Logf("Turn 2 (add one): %q", truncate(content2, 200))
-	assert.True(t, strings.Contains(content2, "3"),
-		"Turn 2: AI should answer '3' for (1+1)+1, proving multi-turn context. Got: %s", content2)
-
-	// Turn 3: add one again → expect "4" (requires context: all previous turns)
-	events3 := sendACPPrompt(t, backend, sessionID, "再加一等于几？只回答数字", cfg.Timeout)
-	requireDoneEvent(t, events3)
-
-	content3 := concatACPContent(events3)
-	t.Logf("Turn 3 (add one again): %q", truncate(content3, 200))
-	assert.True(t, strings.Contains(content3, "4"),
-		"Turn 3: AI should answer '4' for ((1+1)+1)+1, proving stable multi-turn context. Got: %s", content3)
-}
-
-// CW3: Multi-turn with Resume=true, SystemPrompt, AssistantMessageCount
-func testACPCodeWhaleMultiTurnResume(t *testing.T, cfg acpTestConfig) {
-	requireACPBackendAvailable(t, cfg)
-	env := setupACPTestEnvForConfig(t, cfg)
-
-	sessionID := acpSessionID()
-
-	backend, err := NewACPBackend(env.agent)
-	require.NoError(t, err)
-
-	// Turn 1: Resume=false, SystemPrompt injected (first message)
-	ctx1, cancel1 := context.WithTimeout(context.Background(), cfg.Timeout)
-	defer cancel1()
-
-	ch1, err := backend.ExecuteStream(ctx1, ChatRequest{
-		Prompt:       "1+1等于几？只回答数字",
-		SessionID:    sessionID,
-		WorkDir:      acpTestWorkDir(),
-		Resume:       false,
-		SystemPrompt: "You are a helpful assistant. Reply concisely.",
-	})
-	require.NoError(t, err)
-
-	events1 := collectACPEvents(t, ch1, cfg.Timeout)
-	requireDoneEvent(t, events1)
-
-	captureEvents := findACPEvents(events1, "session_capture")
-	if len(captureEvents) > 0 {
-		env.storeSID(sessionID, captureEvents[0].Content)
-		t.Logf("CodeWhale ACP captured session ID: %s", captureEvents[0].Content)
-	}
-
-	content1 := concatACPContent(events1)
-	t.Logf("Turn 1 (1+1, Resume=false): %q", truncate(content1, 200))
-	assert.True(t, strings.Contains(content1, "2"),
-		"Turn 1: AI should answer '2' for 1+1, got: %s", content1)
-
-	// Turn 2: Resume=true (has 1 assistant message)
-	ctx2, cancel2 := context.WithTimeout(context.Background(), cfg.Timeout)
-	defer cancel2()
-
-	ch2, err := backend.ExecuteStream(ctx2, ChatRequest{
-		Prompt:                "再加一等于几？只回答数字",
-		SessionID:             sessionID,
-		WorkDir:               acpTestWorkDir(),
-		Resume:                true,
-		SystemPrompt:          "You are a helpful assistant. Reply concisely.",
-		AssistantMessageCount: 1,
-	})
-	require.NoError(t, err)
-
-	events2 := collectACPEvents(t, ch2, cfg.Timeout)
-	requireDoneEvent(t, events2)
-
-	content2 := concatACPContent(events2)
-	t.Logf("Turn 2 (add one, Resume=true): %q", truncate(content2, 200))
-	assert.True(t, strings.Contains(content2, "3"),
-		"Turn 2: AI should answer '3' for (1+1)+1, proving multi-turn context with Resume=true. Got: %s", content2)
-
-	// Turn 3: Resume=true (has 2 assistant messages)
-	ctx3, cancel3 := context.WithTimeout(context.Background(), cfg.Timeout)
-	defer cancel3()
-
-	ch3, err := backend.ExecuteStream(ctx3, ChatRequest{
-		Prompt:                "再加一等于几？只回答数字",
-		SessionID:             sessionID,
-		WorkDir:               acpTestWorkDir(),
-		Resume:                true,
-		SystemPrompt:          "You are a helpful assistant. Reply concisely.",
-		AssistantMessageCount: 2,
-	})
-	require.NoError(t, err)
-
-	events3 := collectACPEvents(t, ch3, cfg.Timeout)
-	requireDoneEvent(t, events3)
-
-	content3 := concatACPContent(events3)
-	t.Logf("Turn 3 (add one again, Resume=true): %q", truncate(content3, 200))
-	assert.True(t, strings.Contains(content3, "4"),
-		"Turn 3: AI should answer '4' for ((1+1)+1)+1, proving stable multi-turn context with Resume=true. Got: %s", content3)
 }
 
 // ===========================================================================

@@ -63,11 +63,14 @@ const i18n = createI18n({
   },
 })
 
-/** Every fetch the login flow itself made, with the /api/health version probe
- *  filtered out — that probe is unrelated to the add-server assertions and
- *  would otherwise shift every call index. */
+/** Every fetch the login flow itself made, with the two page-load probes
+ *  (/api/health version, /api/auth/methods login modes) filtered out — they are
+ *  unrelated to the add-server assertions and would shift every call index. */
 function loginFetches() {
-  return vi.mocked(fetch).mock.calls.filter(c => !String(c[0]).includes('/api/health'))
+  return vi.mocked(fetch).mock.calls.filter(c => {
+    const url = String(c[0])
+    return !url.includes('/api/health') && !url.includes('/api/auth/methods')
+  })
 }
 
 function mountLogin() {

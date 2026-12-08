@@ -168,7 +168,7 @@ func MergeDingTalkConfigSubscribers(users []string) {
 		if u == "" {
 			continue
 		}
-		if err := UpsertDingTalkSubscriber(u, "", "", "manual"); err != nil {
+		if err := UpsertDingTalkSubscriber(u, "", "", sourceManual); err != nil {
 			slog.Warn("dingtalk_subscribers: merge upsert failed", "error", err, "user_id", u)
 		}
 	}

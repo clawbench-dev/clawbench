@@ -47,6 +47,7 @@ func (s *fakeStreamSession) Finish() error {
 
 func (s *fakeStreamSession) Results() <-chan stt.StreamResult { return s.results }
 func (s *fakeStreamSession) Close()                           {}
+func (s *fakeStreamSession) Utterances() bool                 { return false }
 
 func (s *fakeStreamSession) written() [][]byte {
 	s.mu.Lock()
@@ -163,6 +164,68 @@ func TestSTTTranscribeWS_EndWithoutAudio(t *testing.T) {
 	assert.Empty(t, m.Final)
 }
 
+// TestSTTTranscribeWS_StartWithoutAudioSkipsThePad covers the case the eager
+// dial created: `start` opens an engine session, and a release before the first
+// audio frame leaves that session empty. Padding silence into it would make the
+// engine recognize the pad and hand back text nobody said.
+func TestSTTTranscribeWS_StartWithoutAudioSkipsThePad(t *testing.T) {
+	old := GetSTTProvider()
+	defer SetSTTProvider(old)
+
+	session := &fakeStreamSession{
+		results: make(chan stt.StreamResult, 8),
+		finish:  make(chan struct{}),
+	}
+	SetSTTProvider(&fakeStreamProvider{session: session})
+
+	srv := httptest.NewServer(http.HandlerFunc(STTTranscribeWS))
+	defer srv.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	conn, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(srv.URL, "http"), nil)
+	require.NoError(t, err)
+	defer func() { _ = conn.CloseNow() }()
+
+	require.NoError(t, conn.Write(ctx, websocket.MessageText, []byte(`{"type":"start","sampleRate":16000}`)))
+	require.NoError(t, conn.Write(ctx, websocket.MessageText, []byte(`{"type":"end"}`)))
+
+	_, data, err := conn.Read(ctx)
+	require.NoError(t, err)
+	var m sttWSServerMsg
+	require.NoError(t, json.Unmarshal(data, &m))
+	assert.Equal(t, sttWSDone, m.Type)
+	assert.Empty(t, m.Final)
+
+	assert.Empty(t, session.written(), "an empty session must not be fed the end-window pad")
+	select {
+	case <-session.finish:
+		t.Fatal("Finish must not be sent to a session that never received audio")
+	default:
+	}
+}
+
+// TestSTTRelayStartDialsTheEngine: the engine handshake takes 100-300 ms, and
+// waiting for the first audio frame to start it delays the first characters of
+// every recording. `start` is the earliest point the options are known.
+func TestSTTRelayStartDialsTheEngine(t *testing.T) {
+	session := &fakeStreamSession{
+		results: make(chan stt.StreamResult, 8),
+		finish:  make(chan struct{}),
+	}
+	relay := &sttStreamRelay{provider: &fakeStreamProvider{session: session}}
+
+	done, err := relay.handleControl(context.Background(),
+		[]byte(`{"type":"start","sampleRate":16000,"channels":1,"bits":16}`))
+
+	require.NoError(t, err)
+	assert.False(t, done)
+	require.NotNil(t, relay.session, "the engine session must be open before any audio arrives")
+	assert.Equal(t, 16000, relay.opts.SampleRate)
+	close(session.results) // let the forwarder exit
+}
+
 // errStreamSession reports a terminal engine failure (bad key, quota, rejected
 // frame) on the first audio frame, the way the Doubao session does when it
 // receives a 0xF error frame.
@@ -182,6 +245,7 @@ func (s *errStreamSession) Write([]byte) error {
 func (s *errStreamSession) Finish() error                    { return nil }
 func (s *errStreamSession) Results() <-chan stt.StreamResult { return s.results }
 func (s *errStreamSession) Close()                           {}
+func (s *errStreamSession) Utterances() bool                 { return false }
 
 // TestSTTTranscribeWS_EngineErrorSurfaces covers the failure path: an engine
 // error must reach the client as {"type":"error"} instead of a clean
@@ -422,9 +486,10 @@ func TestSTTRelayEndPadsTheEngineWindow(t *testing.T) {
 		opts:        stt.StreamOptions{SampleRate: 16000, Channels: 1, Bits: 16},
 		session:     session,
 		endWindowMs: 300,
+		total:       1600, // one 100 ms frame already reached the engine
 	}
 
-	done, err := relay.handleControl([]byte(`{"type":"end"}`))
+	done, err := relay.handleControl(context.Background(), []byte(`{"type":"end"}`))
 	require.NoError(t, err)
 	assert.True(t, done)
 
@@ -448,10 +513,11 @@ func TestSTTRelayEndPadsInPacketsNotOneBurst(t *testing.T) {
 		opts:        stt.StreamOptions{SampleRate: 16000, Channels: 1, Bits: 16},
 		session:     session,
 		endWindowMs: 300,
+		total:       1600,
 	}
 
 	started := time.Now()
-	_, err := relay.handleControl([]byte(`{"type":"end"}`))
+	_, err := relay.handleControl(context.Background(), []byte(`{"type":"end"}`))
 	require.NoError(t, err)
 
 	require.Len(t, session.written(), 3)
@@ -468,9 +534,10 @@ func TestSTTRelayEndSkipsThePadWithoutAWindow(t *testing.T) {
 	relay := &sttStreamRelay{
 		opts:    stt.StreamOptions{SampleRate: 16000, Channels: 1, Bits: 16},
 		session: session,
+		total:   1600,
 	}
 
-	_, err := relay.handleControl([]byte(`{"type":"end"}`))
+	_, err := relay.handleControl(context.Background(), []byte(`{"type":"end"}`))
 	require.NoError(t, err)
 	assert.Empty(t, session.written())
 }
@@ -512,6 +579,7 @@ func (s *writeErrSession) Write([]byte) error {
 func (s *writeErrSession) Finish() error                    { return nil }
 func (s *writeErrSession) Results() <-chan stt.StreamResult { return nil }
 func (s *writeErrSession) Close()                           {}
+func (s *writeErrSession) Utterances() bool                 { return false }
 
 // A dead session must not turn `end` into a long stall: the first failed write
 // aborts the pad instead of sleeping through the remaining packets.
@@ -531,4 +599,45 @@ func TestSTTRelayEndPadStopsOnWriteError(t *testing.T) {
 	session.mu.Unlock()
 	assert.Equal(t, 1, writes, "must stop after the first failed write")
 	assert.Less(t, time.Since(started), 2*sttEndWindowPadGap)
+}
+
+// tailSTTProvider returns a fixed text and counts calls.
+type tailSTTProvider struct {
+	text  string
+	calls int
+}
+
+func (p *tailSTTProvider) Transcribe(context.Context, io.Reader, string) (string, error) {
+	p.calls++
+	return p.text, nil
+}
+
+// Audio the chunker never flushed (a sentence shorter than a chunk) must still
+// be transcribed when the client says "end", not dropped.
+func TestFlushBufferedSTTSendsTail(t *testing.T) {
+	const rate = 16000
+	spoken := make([]byte, 400*rate/1000*2) // 0.4 s — under one chunk, but voiced
+	for i := 0; i+1 < len(spoken); i += 2 {
+		spoken[i+1] = 0x20
+	}
+	state := &sttStreamState{sampleRate: rate, voiceSeen: true}
+	state.buffer.Write(spoken)
+	state.voiceBytes = len(spoken)
+	provider := &tailSTTProvider{text: "好的"}
+
+	var sent []sttWSServerMsg
+	flushBufferedSTT(context.Background(), state, provider, func(m sttWSServerMsg) { sent = append(sent, m) }, "", sttEnhancement{})
+
+	state.mu.Lock()
+	left := state.buffer.Len() - state.offset
+	state.mu.Unlock()
+	if left != 0 {
+		t.Fatalf("tail not consumed: %d bytes left", left)
+	}
+	if provider.calls != 1 {
+		t.Fatalf("recogniser calls = %d, want 1 (the tail must not be dropped)", provider.calls)
+	}
+	if len(sent) != 1 || sent[0].Type != sttWSText || sent[0].Text != "好的" {
+		t.Fatalf("sent = %+v, want one text message", sent)
+	}
 }

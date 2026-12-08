@@ -123,16 +123,16 @@ func runDeepSelfTest(ctx context.Context, agent *model.Agent, projectPath string
 	defer cancel()
 
 	res := service.RunTurn(service.TurnSpec{
-		Ctx:                   turnCtx,
-		Mode:                  service.ModeInteractive,
-		ProjectPath:           projectPath,
-		BackendName:           agent.Backend,
-		SessionID:             sessionID,
-		AgentID:               agent.ID,
-		ChatReq:               req,
-		FileDir:               service.ResolveFileDir(projectPath),
-		DrainOnFinalize:       true,
-		SuppressSummarization: true,
+		Ctx:                    turnCtx,
+		Mode:                   service.ModeInteractive,
+		ProjectPath:            projectPath,
+		BackendName:            agent.Backend,
+		SessionID:              sessionID,
+		AgentID:                agent.ID,
+		ChatReq:                req,
+		FileDir:                service.ResolveFileDir(projectPath),
+		DrainOnFinalize:        true,
+		SuppressRecommendation: true,
 	})
 	out.DurationMs = time.Since(start).Milliseconds()
 
@@ -181,7 +181,7 @@ func runDeepSelfTest(ctx context.Context, agent *model.Agent, projectPath string
 //
 // Content is `{"blocks":[...],"metadata":{...}}`. The summary pass can replace
 // blocks with [] once a reading summary exists, but this session is never
-// summarized (SuppressSummarization), so blocks are always present here — the
+// recommended (SuppressRecommendation), so blocks are always present here — the
 // metadata is still read from the same place to keep one parser.
 func parseSelfTestReply(content string) (reply, transport, stopReason string) {
 	var doc struct {

@@ -92,6 +92,7 @@ import {
   Boxes,
   ChevronRight,
   UserRound,
+  Fingerprint,
 } from 'lucide-vue-next'
 import { useI18n } from 'vue-i18n'
 import SettingsCard from './SettingsCard.vue'
@@ -173,6 +174,7 @@ const groupDefs = [
       { id: 'embedding', icon: ScanText },
       { id: 'tts', icon: Volume2 },
       { id: 'stt', icon: Mic },
+      { id: 'voiceprint', icon: Fingerprint },
     ],
   },
   {

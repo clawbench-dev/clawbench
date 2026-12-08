@@ -19,7 +19,7 @@ import (
 //     tests seed that table explicitly to pin it.
 
 func TestGetLastUserMessagePlain_ReturnsLatestUserMessage(t *testing.T) {
-	_, teardown := setupTestDBForChatSummary(t)
+	_, teardown := setupTestDBForRecommend(t)
 	defer teardown()
 
 	sessionID := "sess-1"
@@ -41,7 +41,7 @@ func TestGetLastUserMessagePlain_ReturnsLatestUserMessage(t *testing.T) {
 }
 
 func TestGetLastUserMessagePlain_ExtractsPlainTextFromBlocks(t *testing.T) {
-	_, teardown := setupTestDBForChatSummary(t)
+	_, teardown := setupTestDBForRecommend(t)
 	defer teardown()
 
 	sessionID := "sess-2"
@@ -56,7 +56,7 @@ func TestGetLastUserMessagePlain_ExtractsPlainTextFromBlocks(t *testing.T) {
 }
 
 func TestGetLastUserMessagePlain_SkipsStreamingAndQueued(t *testing.T) {
-	_, teardown := setupTestDBForChatSummary(t)
+	_, teardown := setupTestDBForRecommend(t)
 	defer teardown()
 
 	sessionID := "sess-3"
@@ -83,7 +83,7 @@ func TestGetLastUserMessagePlain_SkipsStreamingAndQueued(t *testing.T) {
 }
 
 func TestGetLastUserMessagePlain_EmptyWhenNoUserMessage(t *testing.T) {
-	_, teardown := setupTestDBForChatSummary(t)
+	_, teardown := setupTestDBForRecommend(t)
 	defer teardown()
 
 	sessionID := "sess-4"
@@ -98,7 +98,7 @@ func TestGetLastUserMessagePlain_EmptyWhenNoUserMessage(t *testing.T) {
 }
 
 func TestGetLastUserMessageMeta_ReturnsPlainAndNoFiles(t *testing.T) {
-	_, teardown := setupTestDBForChatSummary(t)
+	_, teardown := setupTestDBForRecommend(t)
 	defer teardown()
 
 	sessionID := "sess-m1"
@@ -114,7 +114,7 @@ func TestGetLastUserMessageMeta_ReturnsPlainAndNoFiles(t *testing.T) {
 }
 
 func TestGetLastUserMessageMeta_ReportsFilesWhenPresent(t *testing.T) {
-	_, teardown := setupTestDBForChatSummary(t)
+	_, teardown := setupTestDBForRecommend(t)
 	defer teardown()
 
 	sessionID := "sess-m2"
@@ -130,7 +130,7 @@ func TestGetLastUserMessageMeta_ReportsFilesWhenPresent(t *testing.T) {
 }
 
 func TestGetLastUserMessageMeta_AttachmentOnlyMessage(t *testing.T) {
-	_, teardown := setupTestDBForChatSummary(t)
+	_, teardown := setupTestDBForRecommend(t)
 	defer teardown()
 
 	sessionID := "sess-m3"
@@ -147,7 +147,7 @@ func TestGetLastUserMessageMeta_AttachmentOnlyMessage(t *testing.T) {
 }
 
 func TestGetLastUserMessageMeta_EmptyFilesArrayMeansNoAttachments(t *testing.T) {
-	_, teardown := setupTestDBForChatSummary(t)
+	_, teardown := setupTestDBForRecommend(t)
 	defer teardown()
 
 	sessionID := "sess-m4"
@@ -163,7 +163,7 @@ func TestGetLastUserMessageMeta_EmptyFilesArrayMeansNoAttachments(t *testing.T) 
 }
 
 func TestGetLastUserMessageMeta_SkipsStreamingAndQueued(t *testing.T) {
-	_, teardown := setupTestDBForChatSummary(t)
+	_, teardown := setupTestDBForRecommend(t)
 	defer teardown()
 
 	sessionID := "sess-m5"
@@ -190,7 +190,7 @@ func TestGetLastUserMessageMeta_SkipsStreamingAndQueued(t *testing.T) {
 }
 
 func TestGetLastUserMessageMeta_CollapsesMultiBlockToSingleLine(t *testing.T) {
-	_, teardown := setupTestDBForChatSummary(t)
+	_, teardown := setupTestDBForRecommend(t)
 	defer teardown()
 
 	sessionID := "sess-m6"
@@ -208,7 +208,7 @@ func TestGetLastUserMessageMeta_CollapsesMultiBlockToSingleLine(t *testing.T) {
 }
 
 func TestGetLastUserMessageMeta_FlattensEmbeddedNewlinesToSpaces(t *testing.T) {
-	_, teardown := setupTestDBForChatSummary(t)
+	_, teardown := setupTestDBForRecommend(t)
 	defer teardown()
 
 	sessionID := "sess-m7"

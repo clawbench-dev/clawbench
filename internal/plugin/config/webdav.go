@@ -11,10 +11,11 @@ import (
 
 // WebDAV 的配置声明。
 //
-// 默认值是"开关开、目录空、只读"：开关跟着功能编排的「开发」档案（出厂档案
+// 默认值是"开关开、目录空、可写"：开关跟着功能编排的「开发」档案（出厂档案
 // 就是它，其余功能也都默认开），但 root 留空意味着一个字节都不提供——默认开
-// 不等于默认共享，共享要用户自己选目录。read_only=true 是同样的道理：写权限
-// 必须显式打开。
+// 不等于默认共享，共享要用户自己选目录。写权限默认打开：挂载盘建不了文件、
+// 文件夹时，用户第一反应是功能坏了，而不是去设置里找开关；要只读的安装显式
+// 打开那一项即可。
 //
 // 用户名不在 Fields 里：它是固定的（model.DefaultWebDAVUsername）。允许
 // PATCH 只会让设置页多一个改不动的输入框，或者让手改 config.yaml 的人以为
@@ -68,7 +69,7 @@ func generateWebDAVPassword() (string, error) {
 //
 // 用户名不在这里检查：它是固定的，PATCH 根本改不到（见 Fields）。
 func validateWebDAV(patch map[string]any) error {
-	davCfg, ok := patch["webdav"].(map[string]any)
+	davCfg, ok := section(patch, "webdav")
 	if !ok {
 		return nil
 	}
@@ -150,7 +151,7 @@ func parseHideForApply(raw any) []string {
 }
 
 func applyWebDAV(cfg *model.Config, patch map[string]any) {
-	davMap, ok := patch["webdav"].(map[string]any)
+	davMap, ok := section(patch, "webdav")
 	if !ok {
 		return
 	}
@@ -217,9 +218,9 @@ func defaultWebDAV(cfg *model.Config, present func(string) bool) {
 	if !present("webdav.hide") {
 		cfg.WebDAV.Hide = append([]string(nil), model.DefaultWebDAVHide...)
 	}
-	if !present("webdav.read_only") {
-		cfg.WebDAV.ReadOnly = true
-	}
+	// read_only 不设默认值：零值 false 就是"可写"。这里刻意不强制只读——
+	// 挂载盘不能新建、改名、删除时，用户会当成功能坏了，而不是去设置里找
+	// 开关。想只读的安装显式写 read_only: true 就行。
 	// 用户名是固定的，不看 present、也不看文件里写了什么：旧版本允许改，
 	// 那些安装的 config.yaml 里可能还留着别的值，启动时统一覆盖掉。
 	cfg.WebDAV.Username = model.DefaultWebDAVUsername

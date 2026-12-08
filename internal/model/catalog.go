@@ -221,24 +221,30 @@ func CatalogOutputLimitForModel(modelID string) int {
 // to", and that default is often smaller than one reasoning round: a reasoning
 // model spends the budget thinking first, so the endpoint returns empty content
 // (or a half-written answer) with finish_reason=length. Asking for the model's
-// own limit fixes that; the ceiling keeps one call from asking for hundreds of
-// thousands of tokens, which some endpoints reject or reserve quota for.
+// own limit fixes that.
 //
-// An unknown model (a local proxy, an id the catalog has never seen) gets the
-// ceiling, which is only an upper bound — a model that does not need it stops
-// earlier.
+// A published limit is used AS-IS, with no ceiling of our own. The old 16k cap
+// turned an ordinary reply that asked for several large tool calls at once into
+// finish_reason=length: every call in it was then refused as "truncated" while
+// the model could have written all of them. pi requests the model's own number
+// here for the same reason.
+//
+// An unknown model (a local proxy, an id the catalog has never seen) gets
+// DefaultOutputTokenBudget, which is only an upper bound — a model that does not
+// need it stops earlier.
 func OutputTokenBudget(modelID string) int {
-	if limit := CatalogOutputLimitForModel(modelID); limit > 0 && limit < MaxOutputTokenBudget {
+	if limit := CatalogOutputLimitForModel(modelID); limit > 0 {
 		return limit
 	}
-	return MaxOutputTokenBudget
+	return DefaultOutputTokenBudget
 }
 
-// MaxOutputTokenBudget is the ceiling OutputTokenBudget will request.
+// DefaultOutputTokenBudget is what a model with no catalog entry gets.
 //
-// 16384 covers a long reasoning round plus a long answer without asking an
-// endpoint for a number it may reject or reserve quota against.
-const MaxOutputTokenBudget = 16384
+// It is a fallback, not a ceiling: 16384 covers a long reasoning round plus a
+// long answer without asking an endpoint for a number it may reject or reserve
+// quota against.
+const DefaultOutputTokenBudget = 16384
 
 // ModelContextWindow returns the context window (in tokens) the catalog
 // publishes for a model id, or 0 when the snapshot has no entry for it.
@@ -252,6 +258,9 @@ const MaxOutputTokenBudget = 16384
 //
 // Zero means "unknown", and callers must treat it as such rather than as a
 // tiny window: guessing low would compact conversations that fit perfectly.
+//
+// The id must be the model's OWN name. A picker-style id ("p6:<model>") is not
+// understood here — ModelTokenWindow is the entry point for those.
 func ModelContextWindow(modelID string) int {
 	cat := CatalogSnapshot()
 	if cat == nil || modelID == "" {
@@ -270,6 +279,24 @@ func ModelContextWindow(modelID string) int {
 		}
 	}
 	return window
+}
+
+// ModelTokenWindow is ModelContextWindow for any of the id forms a request
+// carries: a picker id ("p6:<model>", see ProviderScopedModelID), a
+// "<provider>/<model>" id, or a bare name.
+//
+// A picker id is looked up by the model's own name AFTER the scope is
+// stripped. Looking up the scoped form answers "unknown" for every pick made
+// through the picker, and "unknown" turns compaction off — the conversation
+// then grows unchecked until the endpoint rejects it.
+func ModelTokenWindow(id string) int {
+	if pid, bare, ok := ParseProviderScopedModelID(id); ok {
+		if pid <= 0 {
+			return 0
+		}
+		return ModelContextWindow(bare)
+	}
+	return ModelContextWindow(id)
 }
 
 // bareModelID strips a "<provider>/" prefix when it names a catalog provider.

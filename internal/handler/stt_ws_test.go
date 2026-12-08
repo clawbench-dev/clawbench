@@ -213,7 +213,7 @@ func TestTranscribeBufferedChunk_WrapsWAV(t *testing.T) {
 	provider := &sttTestProvider{text: "你好"}
 	conn := newTestWSConn(t)
 
-	abort := transcribeBufferedChunkIfDue(context.Background(), state, provider, conn, "zh", 200)
+	abort := transcribeBufferedChunkIfDue(context.Background(), state, provider, conn, "zh", 200, sttEnhancement{})
 	assert.False(t, abort)
 
 	provider.mu.Lock()
@@ -235,7 +235,7 @@ func TestTranscribeBufferedChunk_WaitsForPause(t *testing.T) {
 	provider := &sttTestProvider{text: "x"}
 	conn := newTestWSConn(t)
 
-	assert.False(t, transcribeBufferedChunkIfDue(context.Background(), state, provider, conn, "zh", 1000))
+	assert.False(t, transcribeBufferedChunkIfDue(context.Background(), state, provider, conn, "zh", 1000, sttEnhancement{}))
 
 	provider.mu.Lock()
 	defer provider.mu.Unlock()
@@ -255,7 +255,7 @@ func TestTranscribeBufferedChunk_TooShort(t *testing.T) {
 	provider := &sttTestProvider{text: "x"}
 	conn := newTestWSConn(t)
 
-	assert.False(t, transcribeBufferedChunkIfDue(context.Background(), state, provider, conn, "zh", 1000))
+	assert.False(t, transcribeBufferedChunkIfDue(context.Background(), state, provider, conn, "zh", 1000, sttEnhancement{}))
 
 	provider.mu.Lock()
 	defer provider.mu.Unlock()
@@ -275,7 +275,7 @@ func TestTranscribeBufferedChunk_PauseEndsChunk(t *testing.T) {
 	provider := &sttTestProvider{text: "你好"}
 	conn := newTestWSConn(t)
 
-	assert.False(t, transcribeBufferedChunkIfDue(context.Background(), state, provider, conn, "zh", 10000))
+	assert.False(t, transcribeBufferedChunkIfDue(context.Background(), state, provider, conn, "zh", 10000, sttEnhancement{}))
 
 	provider.mu.Lock()
 	defer provider.mu.Unlock()
@@ -295,7 +295,7 @@ func TestTranscribeBufferedChunk_ForcesLongChunk(t *testing.T) {
 	provider := &sttTestProvider{text: "你好"}
 	conn := newTestWSConn(t)
 
-	assert.False(t, transcribeBufferedChunkIfDue(context.Background(), state, provider, conn, "zh", 200))
+	assert.False(t, transcribeBufferedChunkIfDue(context.Background(), state, provider, conn, "zh", 200, sttEnhancement{}))
 
 	provider.mu.Lock()
 	defer provider.mu.Unlock()
@@ -431,7 +431,7 @@ func TestTranscribeBufferedChunk_DropsSilence(t *testing.T) {
 	provider := &sttTestProvider{text: "谢谢观看"}
 	conn := newTestWSConn(t)
 
-	assert.False(t, transcribeBufferedChunkIfDue(context.Background(), state, provider, conn, "zh", 1000))
+	assert.False(t, transcribeBufferedChunkIfDue(context.Background(), state, provider, conn, "zh", 1000, sttEnhancement{}))
 
 	provider.mu.Lock()
 	defer provider.mu.Unlock()
@@ -452,7 +452,7 @@ func TestTranscribeBufferedChunk_DropsLoneKeepalive(t *testing.T) {
 	provider := &sttTestProvider{text: "谢谢观看"}
 	conn := newTestWSConn(t)
 
-	assert.False(t, transcribeBufferedChunkIfDue(context.Background(), state, provider, conn, "zh", 200))
+	assert.False(t, transcribeBufferedChunkIfDue(context.Background(), state, provider, conn, "zh", 200, sttEnhancement{}))
 
 	provider.mu.Lock()
 	defer provider.mu.Unlock()
@@ -470,7 +470,7 @@ func TestTranscribeBufferedChunk_Done(t *testing.T) {
 	provider := &sttTestProvider{text: "x"}
 	conn := newTestWSConn(t)
 
-	assert.False(t, transcribeBufferedChunkIfDue(context.Background(), state, provider, conn, "zh", 1000))
+	assert.False(t, transcribeBufferedChunkIfDue(context.Background(), state, provider, conn, "zh", 1000, sttEnhancement{}))
 	provider.mu.Lock()
 	defer provider.mu.Unlock()
 	assert.Empty(t, provider.audio)
@@ -486,7 +486,7 @@ func TestTranscribeBufferedChunk_TranscribeError(t *testing.T) {
 	state.mu.Unlock()
 	conn := newTestWSConn(t)
 
-	assert.False(t, transcribeBufferedChunkIfDue(context.Background(), state, &sttTestProvider{errText: "boom"}, conn, "zh", 200))
+	assert.False(t, transcribeBufferedChunkIfDue(context.Background(), state, &sttTestProvider{errText: "boom"}, conn, "zh", 200, sttEnhancement{}))
 }
 
 // feedBufferedChunk stages one pause-terminated chunk of speech.
@@ -508,11 +508,11 @@ func TestTranscribeBufferedChunk_FailsAfterStreak(t *testing.T) {
 
 	for i := 1; i < sttBufferedFailStreakLimit; i++ {
 		feedBufferedChunk(state)
-		assert.False(t, transcribeBufferedChunkIfDue(context.Background(), state, provider, conn, "zh", 200),
+		assert.False(t, transcribeBufferedChunkIfDue(context.Background(), state, provider, conn, "zh", 200, sttEnhancement{}),
 			"hiccup %d must not end the conversation", i)
 	}
 	feedBufferedChunk(state)
-	assert.True(t, transcribeBufferedChunkIfDue(context.Background(), state, provider, conn, "zh", 200),
+	assert.True(t, transcribeBufferedChunkIfDue(context.Background(), state, provider, conn, "zh", 200, sttEnhancement{}),
 		"a streak of failures must surface")
 }
 
@@ -527,13 +527,13 @@ func TestTranscribeBufferedChunk_SuccessResetsStreak(t *testing.T) {
 
 	for i := 1; i < sttBufferedFailStreakLimit; i++ {
 		feedBufferedChunk(state)
-		assert.False(t, transcribeBufferedChunkIfDue(context.Background(), state, failing, conn, "zh", 200))
+		assert.False(t, transcribeBufferedChunkIfDue(context.Background(), state, failing, conn, "zh", 200, sttEnhancement{}))
 	}
 	feedBufferedChunk(state)
-	assert.False(t, transcribeBufferedChunkIfDue(context.Background(), state, working, conn, "zh", 200))
+	assert.False(t, transcribeBufferedChunkIfDue(context.Background(), state, working, conn, "zh", 200, sttEnhancement{}))
 
 	feedBufferedChunk(state)
-	assert.False(t, transcribeBufferedChunkIfDue(context.Background(), state, failing, conn, "zh", 200),
+	assert.False(t, transcribeBufferedChunkIfDue(context.Background(), state, failing, conn, "zh", 200, sttEnhancement{}),
 		"the streak restarted, so one failure is a hiccup again")
 }
 
@@ -550,7 +550,7 @@ func TestTranscribeBufferedChunk_WriteError(t *testing.T) {
 	// Closing the connection forces the subsequent write to fail.
 	require.NoError(t, conn.Close(websocket.StatusNormalClosure, ""))
 
-	assert.True(t, transcribeBufferedChunkIfDue(context.Background(), state, &sttTestProvider{text: "hello"}, conn, "zh", 200))
+	assert.True(t, transcribeBufferedChunkIfDue(context.Background(), state, &sttTestProvider{text: "hello"}, conn, "zh", 200, sttEnhancement{}))
 }
 
 // TestSTTTranscribeWS_SurvivesIdleTicks is the regression test for continuous

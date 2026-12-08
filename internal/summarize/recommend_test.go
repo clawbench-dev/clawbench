@@ -45,6 +45,35 @@ func TestNewAISummarizer_FormatAnthropic(t *testing.T) {
 	}
 }
 
+// Regression for #786: with a provider bound and no model configured, the
+// request must carry the provider's own default model instead of the
+// summarizer's hardcoded last-resort name.
+func TestNewAISummarizer_UsesProviderDefaultModel(t *testing.T) {
+	var receivedReq anthropicRequest
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assert.NoError(t, json.NewDecoder(r.Body).Decode(&receivedReq))
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(anthropicResponse{
+			Content: []anthropicContentBlock{{Type: "text", Text: "总结。"}},
+		})
+	}))
+	defer server.Close()
+
+	pid := int64(46)
+	model.ReplaceProviders([]*model.Provider{{
+		ID: pid, Name: "GW", Protocol: model.ProviderProtocolAnthropic,
+		BaseURL: server.URL, APIKey: "k", AuthMode: model.ProviderAuthAuto,
+		Models: []string{"claude-haiku-4-5", "claude-sonnet-4-5"}, DefaultModel: "claude-sonnet-4-5",
+	}})
+	t.Cleanup(func() { model.ReplaceProviders(nil) })
+
+	s := NewAISummarizer(model.AISummaryConfig{ProviderID: &pid})
+	require.NotNil(t, s)
+	_, err := s.Summarize(context.Background(), "短文本", "zh")
+	require.NoError(t, err)
+	assert.Equal(t, "claude-sonnet-4-5", receivedReq.Model)
+}
+
 func TestNewAISummarizer_AutoDetectFromURL(t *testing.T) {
 	// Empty format + anthropic URL → AnthropicSummarizer
 	s := NewAISummarizer(model.AISummaryConfig{

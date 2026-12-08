@@ -4,7 +4,7 @@
        definitions are global so a key is edited in one place.
 
        Transport support is per backend and was measured, not assumed:
-         - dsh / deepseek / pi accept the field and ignore it entirely
+         - dsh / pi accept the field and ignore it entirely
          - codex and commandcode do not support SSE; sending one fails session/new
        Entries that cannot work are grayed out AND disabled rather than left
        tickable: a tick that silently does nothing is worse than a disabled one. -->
@@ -24,6 +24,8 @@
           <label v-for="opt in modeOptions" :key="opt.value" class="agent-mcp__mode">
             <input
               type="radio"
+              class="settings-item__choice"
+              name="agent-mcp-mode"
               :value="opt.value"
               :checked="mode === opt.value"
               @change="setMode(opt.value)"
@@ -44,6 +46,7 @@
           >
             <input
               type="checkbox"
+              class="settings-item__choice"
               :checked="selectedNames.includes(srv.name)"
               :disabled="!transportSupported(srv.transport)"
               @change="toggle(srv.name, ($event.target as HTMLInputElement).checked)"

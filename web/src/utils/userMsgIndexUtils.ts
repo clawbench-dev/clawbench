@@ -142,7 +142,7 @@ export interface IndexRowLabels {
 /** A conversation-index row: role + content + attachments (legacy string[] or FileEntry-like objects). */
 type IndexMsg = {
   role?: string
-  summary?: string
+  preview?: string
   content?: string
   /** In-memory chat messages carry parsed blocks instead of raw JSON content. */
   blocks?: Array<{ type?: string; text?: string }>
@@ -164,17 +164,14 @@ function blocksText(blocks?: Array<{ type?: string; text?: string }>): string {
 /**
  * Display text for an assistant index row.
  *
- * The index shows the stored reading summary when one exists. Summaries are
- * generated asynchronously (and backfilled on read), so an older reply may not
- * have one yet — in that case the reply's own text is used as a fallback so the
- * row is never blank for a reply that does have content. Returns "" only when
- * the reply carries no text at all (e.g. a tool-call-only turn).
- *
- * The fallback reads both `content` (raw JSON / plain text, as the API returns)
- * and `blocks` (already-parsed in-memory messages used by the offline fallback).
+ * The index shows a bounded preview derived from the reply's conclusion. The
+ * fallback reads both `content` (raw JSON / plain text, as the API returns) and
+ * `blocks` (already-parsed in-memory messages used by the offline fallback).
+ * Returns "" only when the reply carries no text at all (e.g. a tool-call-only
+ * turn).
  */
-export function assistantIndexText(msg: { summary?: string; content?: string; blocks?: Array<{ type?: string; text?: string }> }): string {
-  return extractPlainText(msg.summary || '')
+export function assistantIndexText(msg: { preview?: string; content?: string; blocks?: Array<{ type?: string; text?: string }> }): string {
+  return extractPlainText(msg.preview || '')
     || extractPlainText(msg.content || '')
     || blocksText(msg.blocks)
 }
@@ -184,7 +181,7 @@ export function assistantIndexText(msg: { summary?: string; content?: string; bl
  *
  * User rows show their own text truncated to INDEX_TEXT_MAX_LENGTH, or the
  * `[Attachment]` label for attachment-only messages. Assistant rows show their
- * summary (or fallback reply text), or the `noText` placeholder when the reply
+ * preview (or fallback reply text), or the `noText` placeholder when the reply
  * has no text. Search matching still runs against the untruncated text (see
  * matchIndexMsg), so a query hitting text past the cap still surfaces the row.
  */
@@ -210,7 +207,7 @@ export function formatIndexMsg(
  *
  * Matching semantics:
  *   - The message haystack is the same extraction the index row displays (user
- *     text, or an assistant reply's summary/fallback text), so any text visible
+ *     text, or an assistant reply's preview/fallback text), so any text visible
  *     in a row is searchable.
  *   - Attachments match on the full normalized path (so a query like "src/foo"
  *     finds "src/foo/bar.ts") and on the basename; both case-insensitively.

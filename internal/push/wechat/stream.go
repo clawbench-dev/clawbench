@@ -98,8 +98,8 @@ type mediaRef struct {
 // that Feishu needs collapses into a single string.
 //
 // A quoted message (RefMsg) contributes a prefix. ilink.ExtractText prepends it,
-// but that would push a leading "@{shortID}" off the start of the string and
-// defeat the ^-anchored command match — so the quote is appended at the END
+// but that would push a leading "@N" off the start of the string and
+// defeat the ^-anchored address match — so the quote is appended at the END
 // instead, where it cannot break routing.
 func parseInbound(msg ilink.WeixinMessage) (text string, media []mediaRef) {
 	var parts []string
@@ -256,173 +256,79 @@ func describeUnsupported(msg ilink.WeixinMessage) string {
 
 // handleIncomingText routes a text message.
 func (m *Manager) handleIncomingText(ctx context.Context, userID, token, text string) {
-	sticky := m.lastSessionID(userID)
-	route := common.ClassifyIncoming(text, sticky)
-
-	switch route.Kind {
-	case common.RouteListSessions:
-		m.handleSessionList(ctx, userID, token)
-	case common.RouteShowLastReply:
-		m.handleShowLastReply(ctx, userID, token, route.Arg)
-	case common.RouteStopSession:
-		m.handleStopSession(ctx, userID, token, route.Arg)
-	case common.RouteNewSession:
-		m.handleNewSession(ctx, userID, token, route.Arg)
-	case common.RouteHelp:
-		m.handleHelp(ctx, userID, token)
-	case common.RouteNoTarget:
-		m.replyNoTarget(ctx, userID, token)
-	case common.RouteToSession:
-		m.deliverToSession(ctx, userID, token, route)
-	}
+	common.HandleIncomingText(ctx, m.commandHost(userID, token), sessionMessenger, text, text)
 }
 
-// handleShowLastReply resends the target session's last finalized AI reply.
-//
-// The target is the command's argument or the sticky session. A session with no
-// finished reply gets an explicit hint rather than an empty message, and the
-// text is the whole final answer — /show exists because the push preview is
-// truncated.
-//
-// WeChat is a plain-text channel: the template strings carry Markdown emphasis
-// (`**上一条**`), so the composed body goes through stripMarkdownForWeChat. The
-// answer itself is capped by truncateForWeChat, which is the channel's
-// single-message ceiling (~2000 runes), not an arbitrary preview budget.
-func (m *Manager) handleShowLastReply(ctx context.Context, userID, token, arg string) {
-	if sessionMessenger == nil {
-		_ = m.SendText(ctx, userID, common.T("PushSessionServiceUnavailable"), token)
-		return
-	}
-
-	sessionID, title, err := common.ResolveCommandTarget(sessionMessenger, arg, m.lastSessionID(userID))
-	if err != nil {
-		slog.Warn("wechat: show target resolve failed", "error", err, "arg", arg)
-		_ = m.SendText(ctx, userID, err.Error(), token)
-		return
-	}
-
-	label := common.FormatSessionLabel(sessionID, title)
-	// Sample the running state BEFORE the read so the note and the text describe
-	// the same moment (mirrors the DingTalk/Feishu handlers).
-	running := sessionMessenger.IsSessionRunning(sessionID)
-	text, ok, err := sessionMessenger.LastAssistantReply(sessionID)
-	if err != nil {
-		slog.Warn("wechat: read last reply failed", "error", err, "session_id", sessionID)
-		_ = m.SendText(ctx, userID, common.T("PushSessionUnavailable"), token)
-		return
-	}
-
-	// Strip each segment on its own: the answer already went through
-	// truncateForWeChat (which strips once, protecting fenced code). Stripping the
-	// composed body again would run the emphasis rules over code that is already
-	// plain text, turning "def __init__" into "def init".
-	var sb strings.Builder
-	sb.WriteString(stripMarkdownKeeping(
-		common.T("PushShowSessionLabel", map[string]any{common.TemplateLabel: label}), label) + "\n\n")
-	if ok && running {
-		// The streaming row is deliberately excluded, so the text below belongs
-		// to the PREVIOUS turn; without this note the user reads it as the answer
-		// to the question they just asked.
-		sb.WriteString(stripMarkdownForWeChat(common.T("PushShowRunning")) + "\n\n")
-	}
-	if !ok {
-		sb.WriteString(stripMarkdownForWeChat(common.T("PushShowEmpty")))
-	} else {
-		sb.WriteString(truncateForWeChat(text))
-	}
-	_ = m.SendText(ctx, userID, sb.String(), token)
+// commandRunner wires this channel's send/target/format behavior into the
+// shared command logic (see internal/push/common/command_runner.go).
+func (m *Manager) commandHost(userID, token string) wechatCommandHost {
+	return wechatCommandHost{m: m, userID: userID, token: token}
 }
 
-// handleStopSession stops the target session and drops its queue.
-//
-// The reply distinguishes "was running" from "already idle": a silent success on
-// an idle session looks identical to a failed cancel, and the cleared count is
-// the only evidence the queue was touched.
-func (m *Manager) handleStopSession(ctx context.Context, userID, token, arg string) {
-	if sessionMessenger == nil {
-		_ = m.SendText(ctx, userID, common.T("PushSessionServiceUnavailable"), token)
-		return
-	}
-
-	sessionID, title, err := common.ResolveCommandTarget(sessionMessenger, arg, m.lastSessionID(userID))
-	if err != nil {
-		slog.Warn("wechat: stop target resolve failed", "error", err, "arg", arg)
-		_ = m.SendText(ctx, userID, err.Error(), token)
-		return
-	}
-
-	wasRunning, cleared, err := sessionMessenger.StopAndClearSession(sessionID)
-	if err != nil {
-		slog.Warn("wechat: stop session failed", "error", err, "session_id", sessionID)
-		_ = m.SendText(ctx, userID, err.Error(), token)
-		return
-	}
-
-	key := "PushStoppedIdle"
-	if wasRunning {
-		key = "PushStoppedRunning"
-	}
-	label := common.FormatSessionLabel(sessionID, title)
-	body := common.T(key, map[string]any{
-		common.TemplateLabel: label,
-		common.TemplateCount: cleared,
-	})
-	_ = m.SendText(ctx, userID, stripMarkdownKeeping(body, label), token)
+func (m *Manager) commandRunner(userID, token string) *common.Runner {
+	return common.NewRunner(m.commandHost(userID, token), sessionMessenger)
 }
 
-// handleNewSession renders the project list for a bare "/new", or creates an
-// empty session in the selected project and makes it the sticky target.
-func (m *Manager) handleNewSession(ctx context.Context, userID, token, arg string) {
-	if sessionMessenger == nil {
-		_ = m.SendText(ctx, userID, common.T("PushSessionServiceUnavailable"), token)
-		return
-	}
+// wechatCommandHost is the only channel-specific part of the commands: WeChat
+// has no message titles, and every body must be flattened to plain text.
+type wechatCommandHost struct {
+	m      *Manager
+	userID string
+	token  string
+}
 
-	projects, err := sessionMessenger.ListProjects()
-	if err != nil {
-		slog.Warn("wechat: list projects failed", "error", err)
-		_ = m.SendText(ctx, userID, common.T("PushNewListFailed"), token)
-		return
-	}
+func (h wechatCommandHost) Send(ctx context.Context, _, body string) error {
+	return h.m.SendText(ctx, h.userID, body, h.token)
+}
 
-	if strings.TrimSpace(arg) == "" {
-		// The budget is applied BEFORE stripping Markdown, which only shortens the
-		// text, so the stripped result stays under the ceiling. The paths are data:
-		// stripping would eat the underscores in "/srv/my_project", and the user is
-		// told to type a path back.
-		paths := make([]string, 0, len(projects))
-		for _, r := range projects {
-			paths = append(paths, r.Path)
-		}
-		_ = m.SendText(ctx, userID,
-			stripMarkdownKeeping(common.RenderProjectList(projects, wechatPreviewMaxRunes), paths...), token)
-		return
-	}
+func (h wechatCommandHost) SendText(ctx context.Context, body string) error {
+	return h.m.SendText(ctx, h.userID, body, h.token)
+}
 
-	path, ref, err := common.SelectProject(projects, arg)
-	if err != nil {
-		slog.Warn("wechat: project selector failed", "error", err, "arg", arg)
-		_ = m.SendText(ctx, userID, err.Error(), token)
-		return
-	}
+func (h wechatCommandHost) Target() string { return h.m.lastSessionID(h.userID) }
 
-	sessionID, _, err := sessionMessenger.CreateSessionInProject(path)
-	if err != nil {
-		slog.Warn("wechat: create session failed", "error", err, "path", path)
-		_ = m.SendText(ctx, userID, err.Error(), token)
-		return
-	}
-	// Only a successful create moves the sticky target, mirroring deliverToSession.
-	m.rememberSession(userID, sessionID)
+func (h wechatCommandHost) Remember(sessionID string) {
+	h.m.rememberSession(h.userID, sessionID)
+}
 
-	body := common.T("PushNewCreated", map[string]any{
-		common.TemplateProject: path,
-		common.TemplateID:      common.ShortSessionID(sessionID),
-	})
-	if !ref.Exists {
-		body += "\n\n" + common.T("PushNewProjectMissingDir")
-	}
-	_ = m.SendText(ctx, userID, stripMarkdownKeeping(body, path), token)
+func (h wechatCommandHost) FormatReply(text string) string { return truncateForWeChat(text) }
+
+func (h wechatCommandHost) FormatText(text string, keep ...string) string {
+	return stripMarkdownKeeping(text, keep...)
+}
+
+func (h wechatCommandHost) ScopeKey() string { return h.userID }
+
+func (h wechatCommandHost) ReplyText(ctx context.Context, body string) error {
+	return h.SendText(ctx, body)
+}
+
+func (h wechatCommandHost) Deliver(ctx context.Context, route common.Route) {
+	h.m.deliverToSession(ctx, h.userID, h.token, route)
+}
+
+func (h wechatCommandHost) NoTarget(ctx context.Context) {
+	h.m.commandRunner(h.userID, h.token).NoTarget(ctx)
+}
+
+func (h wechatCommandHost) Style() common.CommandStyle { return wechatCommandStyle }
+
+func (h wechatCommandHost) Channel() string { return "wechat" }
+
+// wechatCommandStyle keeps WeChat's existing rendering: plain text, no message
+// title on the list, and a plain running marker.
+var wechatCommandStyle = common.CommandStyle{
+	TitleInBody:         false,
+	HelpTitleInBody:     true,
+	ListTitleInBody:     false,
+	BoldProject:         false,
+	BoldTitle:           false,
+	RunningMark:         " *",
+	IntroKey:            "PushSessionListIntroWechat",
+	NoAvailableKey:      "PushSubscribedNoAvailableWechat",
+	ListFailedKey:       "PushSubscribedListFailedWechat",
+	NoSessionsKey:       "PushSubscribedNoSessionsWechat",
+	MaxProjectListRunes: wechatPreviewMaxRunes,
 }
 
 // deliverToSession resolves the route's target, sends the message, then records
@@ -432,7 +338,7 @@ func (m *Manager) deliverToSession(ctx context.Context, userID, token string, ro
 
 	sessionID, sessionTitle, err := common.ResolveTarget(sessionMessenger, route, sticky)
 	if err != nil {
-		slog.Warn("wechat: session command resolve failed", "error", err, "short_id", route.ShortID)
+		slog.Warn("wechat: session command resolve failed", "error", err, "session_id", route.SessionID)
 		_ = m.SendText(ctx, userID, err.Error(), token)
 		return
 	}
@@ -454,80 +360,6 @@ func (m *Manager) deliverToSession(ctx context.Context, userID, token string, ro
 	slog.Info("wechat: message sent to session", "session_id", sessionID, "msg", route.Message)
 	_ = m.SendText(ctx, userID,
 		common.T("PushSentToSessionPlain", map[string]any{"Label": sessionLabel}), token)
-}
-
-// handleSessionList replies with the recent sessions grouped by project.
-func (m *Manager) handleSessionList(ctx context.Context, userID, token string) {
-	if sessionMessenger == nil {
-		_ = m.SendText(ctx, userID, common.T("PushSubscribedNoAvailableWechat"), token)
-		return
-	}
-
-	sessions, err := sessionMessenger.ListRecentSessions(10)
-	if err != nil {
-		slog.Warn("wechat: list sessions failed", "error", err)
-		_ = m.SendText(ctx, userID, common.T("PushSubscribedListFailedWechat"), token)
-		return
-	}
-
-	if len(sessions) == 0 {
-		_ = m.SendText(ctx, userID, common.T("PushSubscribedNoSessionsWechat"), token)
-		return
-	}
-
-	var sb strings.Builder
-	sb.WriteString(common.T("PushSessionListIntroWechat") + "\n\n")
-
-	type group struct {
-		project string
-		items   []common.SessionInfo
-	}
-	var groups []group
-	groupIdx := map[string]int{}
-	for _, s := range sessions {
-		project := s.ProjectPath
-		if project == "" {
-			project = common.T("PushNoProject")
-		}
-		if idx, ok := groupIdx[project]; ok {
-			groups[idx].items = append(groups[idx].items, s)
-		} else {
-			groupIdx[project] = len(groups)
-			groups = append(groups, group{project: project, items: []common.SessionInfo{s}})
-		}
-	}
-
-	for _, g := range groups {
-		fmt.Fprintf(&sb, "%s\n", g.project)
-		for _, s := range g.items {
-			title := s.Title
-			if title == "" {
-				title = common.T("PushNoTitle")
-			}
-			running := ""
-			if sessionMessenger.IsSessionRunning(s.ID) {
-				running = " *"
-			}
-			fmt.Fprintf(&sb, "- @%s %s%s\n", common.ShortSessionID(s.ID), title, running)
-		}
-		sb.WriteString("\n")
-	}
-
-	_ = m.SendText(ctx, userID, sb.String(), token)
-}
-
-// handleHelp replies with the command reference.
-//
-// WeChat renders no Markdown, so the shared body goes through
-// stripMarkdownForWeChat: without it the user sees literal "**/ls**" markers.
-func (m *Manager) handleHelp(ctx context.Context, userID, token string) {
-	body := common.T("PushHelpTitle") + "\n\n" + stripMarkdownForWeChat(common.HelpText())
-	_ = m.SendText(ctx, userID, body, token)
-}
-
-// replyNoTarget tells the user how to pick a session.
-func (m *Manager) replyNoTarget(ctx context.Context, userID, token string) {
-	_ = m.SendText(ctx, userID, common.T("PushNoSessionSelected"), token)
 }
 
 // replyUnsupported tells the user the message type is not handled, instead of

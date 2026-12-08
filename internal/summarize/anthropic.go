@@ -14,11 +14,19 @@ import (
 	"clawbench/internal/providerhttp"
 )
 
+// DefaultAnthropicModel is the LAST-RESORT model, used only when neither the
+// config nor a bound provider names one. Provider-bound setups resolve the
+// provider's own default first (model.AISummaryConfig.SummaryModel), so this
+// constant only covers a legacy endpoint block or an uncurated provider. Claude
+// 3.5 Haiku, the old value, was retired on 2026-02-19 and made every summary
+// fail with 404 not_found_error.
+const DefaultAnthropicModel = "claude-haiku-4-5"
+
 // AnthropicSummarizer implements Summarizer using the Anthropic Messages API format.
 type AnthropicSummarizer struct {
 	BaseURL    string       // Resolved endpoint URL (base URL completed by BuildEndpointURL)
 	Key        string       // API key (sent as x-api-key header)
-	Model      string       // Model name (default: "claude-3-5-haiku-latest")
+	Model      string       // Model name (default: DefaultAnthropicModel)
 	HTTPClient *http.Client // Shared HTTP client with timeout
 	gs         summarizePipeline
 	// sessionID is resolved once so a multi-pass summary keeps one provider
@@ -29,10 +37,10 @@ type AnthropicSummarizer struct {
 // NewAnthropic creates an AnthropicSummarizer with the given configuration.
 // baseURL may be a bare host, a partial base (e.g. "https://api.anthropic.com/v1"),
 // or the full endpoint; BuildEndpointURL normalizes all of them. Empty model
-// defaults to "claude-3-5-haiku-latest".
+// defaults to DefaultAnthropicModel.
 func NewAnthropic(baseURL, key, model string) *AnthropicSummarizer {
 	if model == "" {
-		model = "claude-3-5-haiku-latest"
+		model = DefaultAnthropicModel
 	}
 	s := &AnthropicSummarizer{
 		BaseURL: BuildEndpointURL(baseURL, AnthropicMessagesPath),

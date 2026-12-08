@@ -1,143 +1,14 @@
 <template>
   <div class="content-blocks" :class="{ 'content-blocks-nested': nested }" ref="contentRootRef">
-    <!-- Summary mode: render summary as a single text block.
-         Using v-show for summary to avoid Vue Fragment patching issues when
-         switching between v-if/v-else branches with nested template v-for.
-         Previously, v-if/v-else with template wrappers caused the v-else
-         branch to render as an empty comment node because Vue 3's patch
-         algorithm fails to correctly transition between different Fragment
-         structures (summary div vs blocks template v-for). -->
-    <div v-if="!nested" v-show="showingSummary && summary">
-      <!-- 摘要正文也要走 RichTextBlock：默认的「混合」模式下除最后一条回复外
-           都显示摘要，而摘要里的 markdown 表格和原文是同一份 HTML。裸 v-html
-           会让这些表格停在旧表头（没有「简单表 / 数据表」切换）。 -->
-      <RichTextBlock :html="renderTextBlock(summary || '', msgId, 0, false)" />
-    </div>
-    <!-- Summary mode: render structured cards (tools / tasks / ask-questions)
-         directly from summaryCards — NOT by traversing blocks (which may be empty in
-         summary-first loading). -->
-    <template v-if="!nested && showingSummary && summary">
-      <!-- Warning/error banners from summaryCards.warnings — the summary view
-           renders with stripped content blocks ({"blocks":[]}), so warning/error
-           banners are carried here to stay visible (mirrors file-changes cards). -->
-      <template v-for="(w, wi) in summaryWarnings" :key="'sum-warn-' + wi">
-        <!-- Error block -->
-        <div v-if="w.type === 'error'" class="chat-error-card">
-          <AlertTriangle :size="14" class="error-icon" />
-          <span class="error-text">{{ getWarningText(w) }}</span>
-          <span v-if="errorSourceLabel(w)" class="error-source-chip" :class="'src-' + (w.error_source || '')">{{ errorSourceLabel(w) }}</span>
-          <LoginCommandButton v-if="w.login_cmd" :command="w.login_cmd" />
-          <LoginQRButton v-if="w.login_qr && w.backend && !readOnly" :backend="w.backend" />
-          <!-- 只读宿主（公开会话分享页 / btw 抽屉）不绑定 reset-session，渲染出来就是个死按钮 -->
-          <button v-else-if="isResetableReason(w.reason) && !isGroupSession && !readOnly" class="warning-reset-btn" @click.stop="$emit('reset-session', { reason: w.reason })">
-            {{ t('chat.contentBlocks.resetSession') }}
-          </button>
-        </div>
-        <!-- Warning block: severe (disconnect/timeout/restart) renders as error-level red -->
-        <div v-else-if="w.type === 'warning' && isSevereWarning(w)" class="chat-error-card">
-          <AlertTriangle :size="14" class="error-icon" />
-          <span class="error-text">{{ getWarningText(w) }}</span>
-          <span v-if="errorSourceLabel(w)" class="error-source-chip" :class="'src-' + (w.error_source || '')">{{ errorSourceLabel(w) }}</span>
-          <LoginCommandButton v-if="w.login_cmd" :command="w.login_cmd" />
-          <LoginQRButton v-if="w.login_qr && w.backend && !readOnly" :backend="w.backend" />
-          <!-- 只读宿主（公开会话分享页 / btw 抽屉）不绑定 reset-session，渲染出来就是个死按钮 -->
-          <button v-else-if="isResetableReason(w.reason) && !isGroupSession && !readOnly" class="warning-reset-btn" @click.stop="$emit('reset-session', { reason: w.reason })">
-            {{ t('chat.contentBlocks.resetSession') }}
-          </button>
-        </div>
-        <!-- Warning block: normal (parse errors, stderr) renders as amber -->
-        <div v-else-if="w.type === 'warning'" class="chat-warning-card">
-          <AlertCircle :size="14" class="warning-icon" />
-          <span class="warning-text">{{ getWarningText(w) }}</span>
-          <span v-if="errorSourceLabel(w)" class="error-source-chip" :class="'src-' + (w.error_source || '')">{{ errorSourceLabel(w) }}</span>
-          <!-- 继续 = 往会话里发一条消息；只读宿主（分享页）没有 send-message 监听者 -->
-          <button v-if="w.reason === 'restart' && !readOnly" class="warning-continue-btn" @click.stop="$emit('send-message', t('chat.contentBlocks.continue'))">
-            {{ t('chat.contentBlocks.continue') }}
-          </button>
-          <LoginCommandButton v-if="w.login_cmd" :command="w.login_cmd" />
-          <LoginQRButton v-if="w.login_qr && w.backend && !readOnly" :backend="w.backend" />
-          <!-- 只读宿主（公开会话分享页 / btw 抽屉）不绑定 reset-session，渲染出来就是个死按钮 -->
-          <button v-else-if="isResetableReason(w.reason) && !isGroupSession && !readOnly" class="warning-reset-btn" @click.stop="$emit('reset-session', { reason: w.reason })">
-            {{ t('chat.contentBlocks.resetSession') }}
-          </button>
-        </div>
-      </template>
-      <!-- Tool cards from summaryCards.tools (AskUserQuestion only —
-           PermissionApproval is filtered out upstream in summaryTools) -->
-      <template v-for="(tool, ti) in summaryTools" :key="'sum-tool-' + ti">
-        <!-- Ask tool absorbed into the merged summary ask card below (only when it
-             actually contributed questions; a malformed ask tool keeps its own card).
-             A live elicitation never contributes to the merged card (see
-             summaryAskSources), so absorbing it would hide it entirely. -->
-        <template v-if="isAskQuestion(tool.name || '') && !tool.input?.elicitationId && shouldMergeSummaryAskCards && extractAskQuestions(tool.input).length > 0"></template>
-        <!-- Answerable interactive tool: unified card
-             (header strip + body in one box). -->
-        <div v-else-if="shouldAutoExpandTool(tool.name || '') && isUnifiedCardTool(tool.name)" class="tool-detail chat-inline-card" :class="!tool.done ? 'is-pending' : ''" :data-tool-name="tool.name" :data-category="getToolIcon(tool.name).category" @click="handleToolDetailClick" @input="handleToolDetailInput" @keydown="handleToolDetailKeydown">
-          <div class="chat-card-strip" @click.stop="handleSummaryToolClick(tool, ti)">
-            <component :is="getToolIcon(tool.name).icon" :size="12" class="tool-icon" />
-            <span class="tool-name">{{ unifiedCardTitle(tool.name, tool.input, tool.display_name) }}</span>
-            <span v-if="toolCallSummary(tool)" class="tool-summary">{{ toolCallSummary(tool) }}</span>
-            <!-- Pending spinner: only meaningful when the tool is actually answerable. -->
-            <LoadingIndicator v-if="showAskPending(tool)" class="tool-spinner" size="sm" inline />
-            <!-- Done: green check -->
-            <CheckCircle2 v-else :size="14" color="#22c55e" class="tool-check" />
-          </div>
-          <div class="chat-card-body">
-            <div v-html="formatToolInput(tool.input || {}, tool.name, { done: tool.done, status: tool.status, output: tool.output, askKey: askKeyForSummaryTool(tool) })"></div>
-          </div>
-        </div>
-        <template v-else>
-          <!-- All auto-expand tools render as unified cards above, so this
-               branch only sees click-to-open pills (opens the detail drawer). -->
-          <div class="chat-tool-call done" :data-category="getToolIcon(tool.name).category" @click.stop="handleSummaryToolClick(tool, ti)">
-            <component :is="getToolIcon(tool.name).icon" :size="12" class="tool-icon" />
-            <span class="tool-name">{{ toolDisplayName(tool.name, tool.input, tool.display_name) }}</span>
-            <span v-if="toolCallSummary(tool)" class="tool-summary">{{ toolCallSummary(tool) }}</span>
-            <XCircle v-if="tool.status === 'error'" :size="14" color="#ef4444" class="tool-error-icon" />
-            <CircleSlash v-else-if="isToolInterrupted(tool)" :size="14" color="#f59e0b" class="tool-interrupted-icon" :title="t('chat.contentBlocks.toolInterrupted')" />
-            <CheckCircle2 v-else :size="14" color="#22c55e" class="tool-check" />
-          </div>
-        </template>
-      </template>
-      <!-- Task cards from summaryCards.taskIDs (task data fetched in real time) -->
-      <template v-for="tid in summaryTaskIDs" :key="'sum-task-' + tid">
-        <TaskChatCard
-          :task="summaryTaskData[tid]?.task"
-          :loading="!!summaryTaskData[tid]?.loading"
-          :deleted="!!summaryTaskData[tid]?.deleted"
-          :get-agent-backend="getAgentBackend"
-          :get-agent-name="getAgentName"
-          :get-agent-avatar="getAgentAvatar"
-          @select="$emit('task-card-click', tid)"
-        />
-      </template>
-      <!-- Ask-question card. Sources: summaryCards.askQuestions (<clawbench-ask-question>
-           cards, already aggregated into one array) and AskUserQuestion tool cards
-           whose input carries questions. When more than one source exists they are
-           merged into this single card so every question is answered with one submit. -->
-      <template v-if="summaryAskQuestions.length || shouldMergeSummaryAskCards">
-        <div class="tool-detail chat-inline-card done" data-category="ask" data-tool-name="AskUserQuestion" @click="handleToolDetailClick" @input="handleToolDetailInput" @keydown="handleToolDetailKeydown">
-          <div class="chat-card-strip" @click.stop="$emit('toggle-tool', 'summary-ask')">
-            <component :is="getToolIcon('AskUserQuestion').icon" :size="12" class="tool-icon" />
-            <span class="tool-name">{{ t('tool.askUser.name') }}</span>
-            <CheckCircle2 :size="14" color="#f59e0b" class="tool-warn" />
-          </div>
-          <div class="chat-card-body">
-            <div v-html="formatToolInput({ questions: mergedSummaryAskQuestions }, 'AskUserQuestion', { askKey: summaryAskKey })"></div>
-          </div>
-        </div>
-      </template>
-    </template>
     <!-- Original content mode -->
-    <template v-if="nested || !showingSummary || !summary">
-    <template v-for="{ block, bi, kind, group, itemKey } in renderItems" :key="itemKey">
+    <template v-for="{ block, bi, kind, group, liveThinking, itemKey } in renderItems" :key="itemKey">
       <!-- Compact tool calls: one row replaces a whole run of tool pills.
            Clicking it unfolds the run in place — the member blocks then render
            through the exact same branches as before, so nothing else changes. -->
       <div
         v-if="kind === 'group' && group"
         class="chat-tool-group chat-run-group"
-        :class="{ 'is-open': isToolGroupOpen(group) }"
+        :class="{ 'is-open': isToolGroupOpen(group), 'is-thinking-live': !isToolGroupOpen(group) && !!liveThinking }"
         data-tool-group="1"
         :data-tool-count="group.toolCount"
         :data-thinking-count="group.thinkingCount"
@@ -245,6 +116,25 @@
             <ChevronUp v-if="isToolGroupOpen(group)" :size="12" class="tool-group-chevron" />
             <ChevronDown v-else :size="12" class="tool-group-chevron" />
           </span>
+        </div>
+        <!-- A live thought inside a folded run streams its reasoning right
+             under the row. The row already IS that chip's header (brain +
+             深度思考 + ring), so only the content is added here — reusing the
+             chip's own content wrapper/scroll so it looks and follows exactly
+             like a standalone streaming thought. The chevron above still
+             unfolds the WHOLE run (the tools too). -->
+        <div
+          v-if="!isToolGroupOpen(group) && liveThinking"
+          class="chat-thinking thinking-streaming chat-tool-group-live-thinking"
+        >
+          <div class="thinking-content-wrapper thinking-content-open">
+            <div
+              class="thinking-inline-content"
+              :ref="(el) => setThinkingInlineRef('tg-live-' + liveThinking!.bi, el)"
+              @scroll="handleThinkingInlineScroll('tg-live-' + liveThinking!.bi, $event)"
+              v-html="getThinkingHtml(liveThinking!.bi, liveThinking!.block)"
+            ></div>
+          </div>
         </div>
         <!-- The run's content is rendered by a nested ContentBlocks instance,
              exactly like a sub-agent group: one real container, so the rail is a
@@ -416,13 +306,18 @@
           ></div>
         </div>
       </div>
+      <!-- Card block: a tag the model wrote, rendered by the app that declared it. -->
+      <CardHost v-else-if="block.type === 'card'" :block="block" :session-id="sessionId" :read-only="readOnly" @task-card-click="$emit('task-card-click', $event)" @open-app="$emit('open-app', $event)" />
       <!-- Tool use block -->
       <template v-else-if="block.type === 'tool_use'">
         <!-- Ask card absorbed into the merged card rendered at the anchor block -->
         <template v-if="isSuppressedAskCard(bi)"></template>
         <!-- AskUserQuestion / PermissionApproval: unified interactive card
-             (status strip + body in one box). -->
-        <div v-else-if="shouldAutoExpand(block) && isUnifiedCardTool(block.name)" class="tool-detail chat-inline-card" :class="!block.done ? 'is-pending' : ''" :data-tool-name="block.name" :data-category="getToolIcon(block.name).category" :data-session-id="sessionId" :data-tool-call-id="block.id" @click="handleToolDetailClick" @input="handleToolDetailInput" @keydown="handleToolDetailKeydown">
+             (status strip + body in one box). A permission request that has
+             already been answered (approved or denied) drops to the normal pill
+             below — it needs no buttons and should read like any other tool
+             call. -->
+        <div v-else-if="shouldAutoExpand(block) && isUnifiedCardTool(block.name) && !isPermissionResolved(block)" class="tool-detail chat-inline-card" :class="!block.done ? 'is-pending' : ''" :data-tool-name="block.name" :data-category="getToolIcon(block.name).category" :data-session-id="sessionId" :data-tool-call-id="block.id" @click="handleToolDetailClick" @input="handleToolDetailInput" @keydown="handleToolDetailKeydown">
           <div class="chat-card-strip" @click.stop="handleToolClick(block, key(bi), absIdx(bi))">
             <component :is="getToolIcon(block.name).icon" :size="12" class="tool-icon" />
             <span class="tool-name">{{ unifiedCardTitle(block.name, block.input, block.display_name) }}</span>
@@ -445,7 +340,7 @@
           </div>
         </div>
         <template v-else>
-          <div :ref="(el) => setSubagentPillRef(subagentGroupKey(bi, block), el)" class="chat-tool-call chat-run-head" :class="{ done: block.done, 'chat-tool-call-group': hasSubagentGroup(block), 'chat-tool-call-group-open': hasSubagentGroup(block) && isSubagentGroupOpen(bi, block) }" :data-category="getToolIcon(block.name).category" :style="memberPillStyle(block)" @click.stop="handleToolClick(block, key(bi), absIdx(bi))">
+          <div :ref="(el) => setSubagentPillRef(subagentGroupKey(bi, block), el)" class="chat-tool-call chat-run-head" :class="{ done: block.done, 'chat-tool-call-group': hasSubagentGroup(block), 'chat-tool-call-group-open': hasSubagentGroup(block) && isSubagentGroupOpen(bi, block) }" :data-category="getToolIcon(block.name).category" :data-permission-result="permissionResult(block) || undefined" :style="memberPillStyle(block)" @click.stop="handleToolClick(block, key(bi), absIdx(bi))">
             <!-- A team member's card wears the team glyph, exactly like the
                  member fallback group header below. Two paths render the same
                  member, so they must look identical: before this, the card
@@ -456,6 +351,9 @@
             <component v-else :is="getToolIcon(block.name).icon" :size="12" class="tool-icon" />
             <span class="tool-name">{{ isAgentCardWithMembers(block) ? agentPillTitle(block) : toolDisplayName(block.name, block.input, block.display_name) }}</span>
             <span v-if="pillSummary(block)" class="tool-summary">{{ pillSummary(block) }}</span>
+            <!-- Answered permission: an explicit allowed / rejected badge, so the
+                 two read differently at a glance and without relying on hue. -->
+            <span v-if="permissionResultLabel(block)" class="permission-pill-result" :class="'is-' + permissionResult(block)">{{ permissionResultLabel(block) }}</span>
             <!-- Sub-agent: step count + expand/collapse toggle live IN the pill,
                  so the Agent call and its sub-agent work are one row instead of
                  two stacked bars showing the same name. -->
@@ -562,7 +460,7 @@
       <!-- Error block -->
       <div v-else-if="block.type === 'error'" class="chat-error-card">
         <AlertTriangle :size="14" class="error-icon" />
-        <span class="error-text">{{ getWarningText(block) }}</span>
+        <span class="error-text">{{ getWarningText(block) }}<span v-if="block.login_hint" class="error-login-hint">{{ block.login_hint }}</span></span>
         <span v-if="errorSourceLabel(block)" class="error-source-chip" :class="'src-' + (block.error_source || '')">{{ errorSourceLabel(block) }}</span>
         <LoginCommandButton v-if="block.login_cmd" :command="block.login_cmd" />
         <LoginQRButton v-if="block.login_qr && block.backend && !readOnly" :backend="block.backend" />
@@ -574,7 +472,7 @@
       <!-- Warning block: severe (disconnect/timeout/restart) renders as error-level red -->
       <div v-else-if="block.type === 'warning' && isSevereWarning(block)" class="chat-error-card">
         <AlertTriangle :size="14" class="error-icon" />
-        <span class="error-text">{{ getWarningText(block) }}</span>
+        <span class="error-text">{{ getWarningText(block) }}<span v-if="block.login_hint" class="error-login-hint">{{ block.login_hint }}</span></span>
         <span v-if="errorSourceLabel(block)" class="error-source-chip" :class="'src-' + (block.error_source || '')">{{ errorSourceLabel(block) }}</span>
         <LoginCommandButton v-if="block.login_cmd" :command="block.login_cmd" />
         <LoginQRButton v-if="block.login_qr && block.backend && !readOnly" :backend="block.backend" />
@@ -586,7 +484,7 @@
       <!-- Warning block: normal (parse errors, stderr) renders as amber -->
       <div v-else-if="block.type === 'warning'" class="chat-warning-card">
         <AlertCircle :size="14" class="warning-icon" />
-        <span class="warning-text">{{ getWarningText(block) }}</span>
+        <span class="warning-text">{{ getWarningText(block) }}<span v-if="block.login_hint" class="error-login-hint">{{ block.login_hint }}</span></span>
         <span v-if="errorSourceLabel(block)" class="error-source-chip" :class="'src-' + (block.error_source || '')">{{ errorSourceLabel(block) }}</span>
         <button v-if="block.reason === 'restart' && !readOnly" class="warning-continue-btn" @click.stop="$emit('send-message', t('chat.contentBlocks.continue'))">
           {{ t('chat.contentBlocks.continue') }}
@@ -668,9 +566,8 @@
       <!-- 数字表换成 DataTable（和 CSV 预览同一个控件），其余 HTML 原样渲染 -->
       <RichTextBlock v-else-if="block.type === 'text'" :html="getBlockHtml(bi, block)" :streaming="streaming" />
     </template>
-    </template>
-    <!-- Loading dots while AI is still streaming (not when cancelled, and not when showing summary) -->
-    <div v-if="!nested && streaming && !cancelled && !(showingSummary && summary)" class="streaming-status">
+    <!-- Loading dots while AI is still streaming (not when cancelled) -->
+    <div v-if="!nested && streaming && !cancelled" class="streaming-status">
       <div class="placeholder-dots"><span></span><span></span><span></span></div>
       <span class="streaming-elapsed" role="timer">{{ elapsedLabel }}</span>
     </div>
@@ -693,6 +590,7 @@ import { toolCardSummary } from '@/utils/toolCardSummary'
 import { teamMemberColorVar } from '@/utils/teamMemberColor'
 import { Brain, ChevronDown, ChevronUp, AlertCircle, AlertTriangle, XCircle, CheckCircle2, CircleSlash, Bot, Wrench, Sparkles, Users, Layers, Clock } from 'lucide-vue-next'
 import RichTextBlock from '@/components/chat/RichTextBlock.vue'
+import CardHost from '@/components/chat/CardHost.vue'
 import TaskChatCard from '@/components/chat/TaskChatCard.vue'
 import LoginCommandButton from '@/components/chat/LoginCommandButton.vue'
 import LoginQRButton from '@/components/chat/LoginQRButton.vue'
@@ -701,7 +599,6 @@ import RollingText from '@/components/common/RollingText.vue'
 import { renderMarkdownHtml, renderMermaidInElement } from '@/composables/useMarkdownRenderer.ts'
 import { store } from '@/stores/app.ts'
 import { getShareToolCall } from '@/share/shareMode'
-import { apiGet } from '@/utils/api'
 import { appLog } from '@/utils/appLog'
 import { StreamFrameScheduler } from '@/utils/streamFrameScheduler'
 import { useThinkingContent } from '@/composables/useThinkingContent.ts'
@@ -893,6 +790,57 @@ function isPermissionApproval(name: string) {
   return (name || '').toLowerCase() === 'permissionapproval'
 }
 
+/**
+ * Whether a PermissionApproval request has already been answered — approved,
+ * auto-approved, or denied — so it can collapse into a normal tool pill and
+ * fold into the compact tool run. Only a request still waiting for the user
+ * keeps the standalone card with its buttons.
+ *
+ * `done` alone is not enough: cleanup/timeout marks a block done without a real
+ * answer, and that must stay a card (it still shows its options). A real answer
+ * always carries `output` ("Approved" / "Cancelled"), and auto-approve is the
+ * other settled shape (no user answer will ever arrive).
+ */
+function isPermissionResolved(block: any): boolean {
+  if (block?.type !== 'tool_use' || !isPermissionApproval(block.name || '')) return false
+  if (block.input?.autoApproved === true) return true
+  return !!(block.done && block.output)
+}
+
+/**
+ * Whether a PermissionApproval was DENIED (the user rejected it).
+ *
+ * Denied requests collapse like approved ones, but they are not a tool
+ * FAILURE: the command never ran because the user said no. They must be kept
+ * out of the compact run's "N failed" count, or the row would claim a failure
+ * that never happened.
+ */
+function isDeniedPermission(block: any): boolean {
+  if (block?.type !== 'tool_use' || !isPermissionApproval(block.name || '')) return false
+  return !!(block.done && block.output && block.status === 'error')
+}
+
+/**
+ * Result of an answered permission request, for the collapsed pill's badge:
+ * `'approved'` (including auto-approved) or `'denied'`; `''` while it still
+ * needs an answer (the card, not a pill, is shown then).
+ */
+function permissionResult(block: any): 'approved' | 'denied' | '' {
+  if (!isPermissionResolved(block)) return ''
+  return isDeniedPermission(block) ? 'denied' : 'approved'
+}
+
+/** Localized badge text for a resolved permission, so an allowed request and a
+ *  rejected one read differently even for someone who cannot use hue. */
+function permissionResultLabel(block: any): string {
+  const result = permissionResult(block)
+  if (result === 'denied') return t('tool.permission.denied')
+  if (result === 'approved') {
+    return block.input?.autoApproved === true ? t('tool.permission.autoApproved') : t('tool.permission.approved')
+  }
+  return ''
+}
+
 /** Auto-expand interactive tools rendered as ONE unified inline card:
  *  header strip + body inside a single bordered box. AskUserQuestion and
  *  PermissionApproval share this visual language. */
@@ -982,8 +930,10 @@ function showAskPending(block: any) {
 
 /** Handle tool call bar click: open overlay for regular tools, toggle inline for AskUserQuestion. */
 function handleToolClick(block: any, blockKeyStr: string, blockIdx: number) {
-  // AskUserQuestion stays inline — toggle expand state
-  if (shouldAutoExpand(block)) {
+  // AskUserQuestion stays inline — toggle expand state. An answered permission
+  // pill is a normal tool pill now, so clicking it opens the detail drawer
+  // instead (a pending request keeps the card and its no-op toggle).
+  if (shouldAutoExpand(block) && !isPermissionResolved(block)) {
     emit('toggle-tool', blockKeyStr)
     return
   }
@@ -1022,9 +972,6 @@ const props = defineProps({
   // A group-chat member's speech was stopped on purpose (distinct from a
   // cancelled turn). Only used when the tail block is folded into a run.
   stopped: { type: Boolean, default: false },
-  summary: { type: String as () => string | null, default: null },
-  summaryCards: { type: Object as () => Record<string, any> | null, default: null },
-  showingSummary: { type: Boolean, default: false },
   // Render functions
   renderTextBlock: { type: Function as any, required: true },
   formatToolInput: { type: Function as any, required: true },
@@ -1067,7 +1014,7 @@ const props = defineProps({
   role: { type: String, default: '' },
 })
 
-const emit = defineEmits(['toggle-tool', 'show-tool-detail', 'task-card-click', 'send-message', 'render-flush', 'resume-session', 'reset-session'])
+const emit = defineEmits(['toggle-tool', 'show-tool-detail', 'task-card-click', 'open-app', 'send-message', 'render-flush', 'resume-session', 'reset-session'])
 
 /** Command badges are a user-message affordance only (see the `role` prop). */
 const isUserMessage = computed(() => props.role === 'user')
@@ -1365,13 +1312,6 @@ function scheduledTaskKeys(bi: number) {
   return scheduledTaskKeysUtil(taskKeyIndex.value, bi)
 }
 
-// ── Summary-mode structured cards (rendered from summaryCards, no block traversal) ──
-// PermissionApproval is filtered out: it is an actionable-only card (its buttons
-// need the live session ID + tool call ID, which the read-only summary view does
-// not carry), so in summary mode it would only render dead buttons. Older
-// persisted summaries may still contain it, hence the defensive filter.
-const summaryTools = computed(() => (props.summaryCards?.tools || []).filter((t: any) => !isPermissionApproval(t?.name || '')))
-
 /**
  * TaskOutput / TaskStop summaries, borrowed from the Bash block of THIS message
  * that launched the same background task (issue #682). The lookup blocks carry
@@ -1391,52 +1331,6 @@ const summaryTools = computed(() => (props.summaryCards?.tools || []).filter((t:
  * change, not a render-side guess.
  */
 const backgroundTaskLabelByCallId = computed(() => backgroundTaskLabels(rootBlocksResolved.value))
-const summaryTaskIDs = computed(() => props.summaryCards?.taskIDs || [])
-const summaryAskQuestions = computed(() => props.summaryCards?.askQuestions || [])
-const summaryWarnings = computed(() => props.summaryCards?.warnings || [])
-
-// Summary mode has no content blocks, so its ask cards come from two places:
-// summaryCards.askQuestions (<clawbench-ask-question> cards) and summaryCards.tools
-// entries whose input carries a questions array (AskUserQuestion tool calls).
-// When a message has more than one such card, merge them into ONE card so the
-// user can answer every question with a single submit (mirrors block mode).
-//
-// A question present in BOTH sources is one card described twice: the backend
-// converts a text card into an AskUserQuestion tool block at Finalize, and a
-// summary written from the pre-conversion blocks keeps the text-card copy
-// alongside it. Both sources stay counted (that is what suppresses the separate
-// tool card in favour of the merged one), but the merged body lists each
-// question once — the tool block's copy wins, being the durable form.
-const summaryAskSources = computed<Array<Record<string, unknown>>>(() => {
-  const sources: Array<Record<string, unknown>> = []
-  if (summaryAskQuestions.value.length > 0) {
-    sources.push({ questions: summaryAskQuestions.value })
-  }
-  for (const tool of summaryTools.value) {
-    if (!isAskQuestion(tool?.name || '')) continue
-    // Same reason as answerableAskIndices: a live elicitation is answered by
-    // its own card, never by the merged one.
-    if (tool?.input?.elicitationId) continue
-    const questions = extractAskQuestions(tool.input)
-    if (questions.length > 0) sources.push({ questions })
-  }
-  return sources
-})
-const shouldMergeSummaryAskCards = computed(() => summaryAskSources.value.length > 1)
-const mergedSummaryAskQuestions = computed(() => {
-  const out: Array<Record<string, unknown>> = []
-  const seen = new Set<string>()
-  for (const src of summaryAskSources.value) {
-    for (const q of src.questions as Array<Record<string, unknown>>) {
-      const sig = askQuestionSignature(q)
-      if (seen.has(sig)) continue
-      seen.add(sig)
-      out.push(q)
-    }
-  }
-  return out
-})
-
 // ── Ask-card identity for the answer-state store ──
 //
 // The card body is rendered through `v-html`, so its selection / note /
@@ -1460,10 +1354,6 @@ function mergedAskKey(bi: number): string {
 function askKeyForTextBlock(bi: number): string {
   return askCardKey(props.sessionId, 'text', String(blockTaskKey(bi)))
 }
-function askKeyForSummaryTool(tool: any): string {
-  return askCardKey(props.sessionId, 'tool', String(tool?.id || tool?.name || 'unknown'))
-}
-const summaryAskKey = computed(() => askCardKey(props.sessionId, 'summary', String(props.msgId || 'summary')))
 
 // ── Sub-agent grouping (recursive) ──
 // Blocks carrying a `parent_tool_call_id` were produced by a sub-agent spawned
@@ -1873,90 +1763,6 @@ function forwardSubagentToolDetail(payload: any) {
 
 
 
-// Local map of scheduled-task data keyed by task id, fetched in real time when the
-// summary is visible with taskIDs. Unlike blockTasks (which scans text blocks), summary
-// mode has empty blocks, so we fetch directly from the /api/tasks list API.
-const summaryTaskData: Record<string, any> = reactive({})
-
-async function fetchSummaryTaskData() {
-  const ids = summaryTaskIDs.value
-  if (!ids || ids.length === 0) return
-  const pending = ids.filter((id: string) => !summaryTaskData[id]?.task && !summaryTaskData[id]?.loading && !summaryTaskData[id]?.deleted)
-  if (pending.length === 0) return
-  for (const id of pending) {
-    summaryTaskData[id] = { taskId: id, task: null, loading: true, deleted: false }
-  }
-  try {
-    const data: any = await apiGet('/api/tasks')
-    const taskMap = new Map((data.tasks || []).map((t: any) => [t.id, t]))
-    for (const id of pending) {
-      const entry = summaryTaskData[id]
-      entry.loading = false
-      const task = taskMap.get(id)
-      if (task) entry.task = task
-      else entry.deleted = true
-    }
-  } catch (error) {
-    appLog.e(TAG, '[ContentBlocks] fetchSummaryTaskData failed', error)
-    for (const id of pending) summaryTaskData[id].loading = false
-  }
-}
-
-watch(summaryTaskIDs, fetchSummaryTaskData, { immediate: true })
-
-// Keep summary task cards in sync with store.state.tasks (global polling) so status
-// changes refresh in real time. Deletion is owned by fetchSummaryTaskData (which uses
-// the authoritative /api/tasks list); the store watch only syncs status. It must NOT
-// mark tasks deleted when the store list is empty — an empty list can be an app reset
-// or a not-yet-populated store, not an actual deletion.
-watch(
-  () => store.state.tasks,
-  (tasks: any[]) => {
-    const ids = summaryTaskIDs.value
-    if (!ids || ids.length === 0) return
-    const taskMap = new Map((tasks || []).map((t: any) => [t.id, t]))
-    for (const id of ids) {
-      const entry = summaryTaskData[id]
-      if (!entry || entry.deleted) continue
-      const updated = taskMap.get(id)
-      if (updated) {
-        entry.task = updated
-        entry.loading = false
-      }
-    }
-  },
-  { deep: true },
-)
-
-function handleSummaryToolClick(tool: any, ti: number) {
-  const name = tool.name || ''
-  if (shouldAutoExpandTool(name)) {
-    emit('toggle-tool', `summary-tool-${ti}`)
-    return
-  }
-  emit('show-tool-detail', {
-    name,
-    input: tool.input,
-    output: tool.output,
-    // The card's own verdict, not a blanket "success": the drawer paints its
-    // header from this before the detail fetch lands.
-    status: tool.status || '',
-    done: true,
-    display_name: tool.display_name,
-    tool_id: tool.id,
-    // Same reason as handleToolClick: the summary card's payload must carry the
-    // elapsed time itself, not rely on a watcher that only some hosts install.
-    duration_ms: tool.duration_ms,
-    msgId: props.msgId,
-    // Deliberately NO blockIdx: `ti` indexes summaryCards.tools, not the
-    // message's blocks, so handing it over made the drawer's live-block watcher
-    // read whatever block happened to sit at that position and copy ITS
-    // done/status/duration onto this tool. A summary card has no live block by
-    // definition (it is built after the turn ended), so the watcher must stay
-    // inert here.
-  })
-}
-
 /** Generate a stable key for a block, used for v-for :key and animation state.
  *  tool_use: block.id (unique tool call ID from backend)
  *  thinking: block.think_id (the identity the backend mints when the block
@@ -2013,17 +1819,24 @@ function stableBlockKey(bi: number, block: any) {
 // into ONE row that reports the count; clicking it unfolds the run in place.
 //
 // What must never fold:
-//  * interactive cards (AskUserQuestion / PermissionApproval) — the user has to
-//    answer them;
+//  * an UNANSWERED interactive card (AskUserQuestion / PermissionApproval) —
+//    the user has to answer it;
 //  * an Agent card hosting a sub-agent group — it already has its own fold and
 //    its step count is the only sign of what the sub-agent did;
 //  * anything the member fallback group replaced with its own header.
+//
+// A PermissionApproval that has already been answered (approved or denied) is
+// NOT in that list: it is settled work like any other tool call, so it folds
+// into the run. Only requests still waiting for an answer stay standalone.
 function isFoldableTool(block: any, bi: number): boolean {
+  // A card is content the model wrote, not a tool call: never fold it into
+  // the "N steps" run.
+  if (block?.type === 'card') return false
   if (block?.type !== 'tool_use') return false
   if (isChildBlock(block)) return false
   if (memberGroupNameOf(block)) return false
   if (isSuppressedAskCard(bi)) return false
-  if (shouldAutoExpand(block) && isUnifiedCardTool(block.name)) return false
+  if (shouldAutoExpand(block) && isUnifiedCardTool(block.name) && !isPermissionResolved(block)) return false
   if (hasSubagentGroup(block)) return false
   if (getToolIcon(block.name).category === 'agent') return false
   return true
@@ -2041,9 +1854,6 @@ function isFoldableThinking(block: any): boolean {
 const toolGroups = computed(() => {
   if (props.disableToolGroups) return { groups: [], byIndex: new Map<number, ToolCallGroup>() }
   if (!localConfig.compactToolCalls) return { groups: [], byIndex: new Map<number, ToolCallGroup>() }
-  if (props.showingSummary && props.summary && !props.nested) {
-    return { groups: [], byIndex: new Map<number, ToolCallGroup>() }
-  }
   return buildToolCallGroups(props.blocks, {
     isTool: isFoldableTool,
     isThinking: isFoldableThinking,
@@ -2060,6 +1870,9 @@ const toolGroups = computed(() => {
     // instead of in the row on every streamed frame.
     displayName: (block) => toolDisplayName(block.name, block.input, block.display_name),
     summarize: (block) => cardSummary(block),
+    // A denied permission carries status 'error' but is not a failure — the
+    // user rejected it, the command never ran. Keep it out of "N failed".
+    isFailure: (block) => block?.status === 'error' && !isDeniedPermission(block),
   })
 })
 
@@ -2208,6 +2021,26 @@ function groupHidesTailThinking(group: ToolCallGroup): boolean {
   return group.end === props.blocks.length - 1 && props.blocks[group.end]?.type === 'thinking'
 }
 
+/** The thinking chip inside this run that is streaming right now, if any.
+ *
+ *  A folded run hides its body, so a live thought would leave nothing but the
+ *  row's ring — the reasoning disappears exactly while it is being produced.
+ *  The row therefore streams that chip's content underneath itself (the row
+ *  already IS the chip's header), and the chevron still unfolds the whole run.
+ *
+ *  Only when NO tool runs: a live thought between steps is the run's current
+ *  step, but once a tool takes over the row is that tool's pill and the
+ *  reasoning is no longer what the reader is watching. */
+function liveThinkingOf(group: ToolCallGroup): { bi: number; block: any } | null {
+  if (!props.streaming) return null
+  if (group.runningIndex) return null
+  for (let bi = group.end; bi >= group.start; bi--) {
+    const block = props.blocks[bi]
+    if (block?.type === 'thinking' && !block.done) return { bi, block }
+  }
+  return null
+}
+
 // Open state lives on the component, not in `expandedTools`: it is a reading
 // preference for this transcript, and it must not collide with tool-detail keys.
 const openToolGroups = ref<Record<string, boolean>>({})
@@ -2249,6 +2082,7 @@ const renderItems = computed(() => {
     block: any
     bi: number
     group?: ToolCallGroup
+    liveThinking?: { bi: number; block: any } | null
     itemKey: string
   }> = []
   const { byIndex } = toolGroups.value
@@ -2265,6 +2099,10 @@ const renderItems = computed(() => {
         block,
         bi,
         group,
+        // Resolved here, once per rebuild, for the same reason as the head
+        // parts: the row re-renders per streamed frame and the template has no
+        // local to hold it.
+        liveThinking: liveThinkingOf(group),
         itemKey: 'tg-' + stableBlockKey(bi, block),
       })
     }
@@ -2433,13 +2271,43 @@ function handleToolDetailClick(event: Event) {
   // Try tool-specific action handler first (via data-tool-name on the .tool-detail container)
   const el = event.currentTarget as HTMLElement | null
   const toolName = el?.dataset?.toolName
-  if (toolName && handleToolAction(toolName, event as any, emit as any)) return
+  if (toolName && handleToolAction(toolName, event as any, emit as any)) {
+    if (isPermissionApproval(toolName)) settlePermissionFromClick(el, event)
+    return
+  }
   // Allow file-open buttons, file-path spans, commit-hash elements, and table rows to bubble
   const target = event.target as HTMLElement
   if (target.closest('.chat-file-open-btn') || target.closest('.chat-file-path') || target.closest('a[href]') || target.closest('.chat-commit-hash, .chat-commit-open-btn') || target.closest('.chat-worktree-btn') || target.closest('tbody tr[data-row-idx]')) {
     return
   }
   event.stopPropagation()
+}
+
+/**
+ * Settle the permission block the moment the user answers it, so the card
+ * collapses into its pill immediately (approved → green badge, denied → red).
+ *
+ * The server's tool_result frame carries no `output` (toolResultPayload omits
+ * it for every tool), so the live block would only ever learn `done = true` and
+ * `isPermissionResolved` would stay false — the card would sit there until a
+ * reload re-read the DB block, which DOES carry the output. The action handler
+ * only paints the DOM, so the block itself has to be updated here.
+ *
+ * A failed POST leaves this optimistic state; that matches the existing
+ * optimistic button text, and the next reload reconciles with the server.
+ */
+function settlePermissionFromClick(cardEl: HTMLElement | null, event: Event) {
+  const btn = (event.target as HTMLElement | null)?.closest?.('.permission-btn') as HTMLElement | null
+  if (!btn) return
+  const id = cardEl?.dataset?.toolCallId
+  if (!id) return
+  const block = props.blocks.find((b) => b?.type === 'tool_use' && b.id === id)
+  if (!block) return
+  const kind = btn.dataset?.kind || ''
+  const denied = kind === 'reject_once' || kind === 'reject_always'
+  block.done = true
+  block.status = denied ? 'error' : 'success'
+  block.output = denied ? 'Cancelled' : 'Approved'
 }
 
 function handleToolDetailInput(event: Event) {
@@ -3116,6 +2984,17 @@ onUnmounted(() => {
   color: var(--color-red, #dc2626);
 }
 
+/* The backend-declared sign-in instruction sits under the raw error, on its own
+   line, in normal text colour: the error says what broke, this says what to do. */
+.chat-error-card .error-login-hint,
+.chat-warning-card .error-login-hint {
+  display: block;
+  margin-top: calc(3 * var(--dp));
+  color: var(--text-primary);
+  font-weight: var(--font-weight-normal);
+  user-select: text;
+}
+
 :root[data-theme-base="dark"] .chat-error-card {
   border-left-color: var(--color-red, #f87171);
   background: color-mix(in srgb, var(--color-red, #f87171) 10%, transparent);
@@ -3559,6 +3438,30 @@ onUnmounted(() => {
   white-space: nowrap;
 }
 
+/* Answered permission pill: a small badge saying approved / denied. The two
+   outcomes must be distinguishable at a glance, so each wears its own theme
+   token (success / red) instead of the shared permission accent. */
+.chat-tool-call .permission-pill-result {
+  flex-shrink: 0;
+  padding: 0 calc(5 * var(--dp));
+  border-radius: var(--radius-full);
+  font-size: var(--font-size-xs);
+  font-weight: var(--font-weight-semibold);
+  line-height: 1.5;
+  white-space: nowrap;
+  border: 1px solid transparent;
+}
+.chat-tool-call .permission-pill-result.is-approved {
+  color: var(--color-success);
+  background: color-mix(in srgb, var(--color-success) 14%, transparent);
+  border-color: color-mix(in srgb, var(--color-success) 32%, transparent);
+}
+.chat-tool-call .permission-pill-result.is-denied {
+  color: var(--color-red);
+  background: color-mix(in srgb, var(--color-red) 14%, transparent);
+  border-color: color-mix(in srgb, var(--color-red) 32%, transparent);
+}
+
 /* Compact tool calls: the row that replaces a whole run of tool pills. It
    reuses the pill shell so it reads as "a tool". At rest it stays neutral —
    a finished run mixes categories (file / bash / search), so no single accent
@@ -3711,6 +3614,35 @@ onUnmounted(() => {
   border-bottom-color: transparent;
   border-left-width: 2px;
   border-left-color: var(--run-rail);
+}
+
+/* A live thought inside a FOLDED run: the row already IS that chip's header
+   (brain + 深度思考 + ring), so it squares its bottom and the reasoning streams
+   directly under it, reading as ONE callout — exactly like a standalone
+   streaming thinking chip. The chevron stays in the row's tail: that is the
+   "unfold the whole run" affordance, not a per-chip collapse. */
+.chat-tool-group.is-thinking-live > .chat-tool-group-strip {
+  border-radius: var(--radius-sm) var(--radius-sm) 0 0;
+  margin-bottom: 0;
+  border-bottom-color: transparent;
+}
+
+.chat-tool-group-live-thinking {
+  /* The row already paints the violet tint/border for the thinking category
+     (`data-category="thinking"` → 6% / 15% of #8b5cf6), so this is the SAME
+     box continued: same accent, no second top border, bottom corners only.
+     Literal #8b5cf6 (not --thinking-accent) on purpose — the seam has to match
+     the row above, which uses that fixed hue in every theme. */
+  margin: 0 0 var(--space-3);
+  background: color-mix(in srgb, #8b5cf6 6%, var(--bg-secondary));
+  border: 1px solid color-mix(in srgb, #8b5cf6 15%, var(--border-color));
+  border-top: none;
+  border-radius: 0 0 var(--radius-sm) var(--radius-sm);
+}
+
+/* The shared wrapper's own top spacing would leave a gap under the row. */
+.chat-tool-group-live-thinking .thinking-content-wrapper.thinking-content-open {
+  padding-top: calc(1 * var(--dp));
 }
 
 /* ── A "run": a foldable sequence of steps ──
@@ -4347,6 +4279,32 @@ onUnmounted(() => {
 .content-blocks .tool-detail.chat-inline-card .chat-card-strip .tool-spinner {
   flex-shrink: 0;
   margin-left: auto;
+}
+
+/* App cards reuse the old scheduled-task card look: accent tint, a tinted
+   header strip and one card body — not a tool pill stacked on top of the
+   module's own header. */
+.content-blocks .card-host {
+  --tool-accent: var(--accent-color);
+  border-color: color-mix(in srgb, var(--accent-color) 30%, var(--border-color));
+  background: color-mix(in srgb, var(--accent-color) 6%, var(--bg-primary));
+}
+
+.content-blocks .card-host .chat-card-strip {
+  padding: var(--space-2) var(--space-5);
+  background: color-mix(in srgb, var(--accent-color) 12%, transparent);
+  border-bottom-color: color-mix(in srgb, var(--accent-color) 15%, var(--border-color));
+  color: var(--accent-color);
+  font-size: var(--font-size-sm);
+}
+
+.content-blocks .card-host .chat-card-strip .tool-name {
+  color: var(--accent-color);
+  font-size: var(--font-size-sm);
+}
+
+.content-blocks .card-host .chat-card-strip .tool-summary {
+  color: var(--text-secondary);
 }
 
 .content-blocks .tool-detail.chat-inline-card .chat-card-body {

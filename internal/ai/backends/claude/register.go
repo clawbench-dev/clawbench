@@ -10,7 +10,8 @@ func init() {
 	backends.Register(&backends.BackendPlugin{
 		ID: "claude",
 		Spec: model.BackendSpec{
-			ID: "claude", Backend: "claude", DefaultCmd: "claude", Name: "Claude", Specialty: "代码编写与推理",
+			LoginHint: "运行 claude 登录（TUI 里输入 /login）",
+			ID:        "claude", Backend: "claude", DefaultCmd: "claude", Name: "Claude", Specialty: "代码编写与推理",
 			ThinkingEffortLevels: []string{"low", "medium", "high", "xhigh", "max"},
 			AcpCommand:           "npx -y @agentclientprotocol/claude-agent-acp@latest",
 			ACPLoadSession:       true,

@@ -366,7 +366,6 @@ func TestIsNotifiableEvent(t *testing.T) {
 		{"task_update", &ws.TaskUpdateData{Status: "failed"}, true},
 		{"task_update", &ws.TaskUpdateData{Status: "cancelled"}, true},
 		{"task_update", &ws.TaskUpdateData{Status: "running"}, false},
-		{"summary_update", &ws.SummaryUpdateData{}, false},
 		{"session_update", map[string]any{"status": "completed"}, true},
 		{"session_update", map[string]any{"status": "running"}, false},
 		// Edge cases
@@ -1064,6 +1063,7 @@ CREATE TABLE IF NOT EXISTS chat_sessions (
 			project_id INTEGER NOT NULL,
 			role TEXT NOT NULL,
 			content TEXT NOT NULL,
+			preview TEXT NOT NULL DEFAULT '',
 			session_id TEXT,
 			backend TEXT NOT NULL DEFAULT 'claude',
 			agent_id TEXT DEFAULT '',

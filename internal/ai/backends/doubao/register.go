@@ -33,7 +33,8 @@ func init() {
 	backends.Register(&backends.BackendPlugin{
 		ID: "doubao",
 		Spec: model.BackendSpec{
-			ID: "doubao", Backend: "doubao",
+			LoginHint: "运行 doubao login，或点下方扫码",
+			ID:        "doubao", Backend: "doubao",
 			DefaultCmd: "doubao",
 			Name:       "Doubao", Specialty: "豆包官方编码智能体",
 			AcpCommand:     "doubao --acp",

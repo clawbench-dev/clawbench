@@ -148,7 +148,6 @@
         :agents="agents"
         :staticBlockCache="staticBlockCache"
         :active="active"
-        :isLastAssistant="isLastAssistant(msg, i)"
         :isLastMessage="i === messages.length - 1"
         :forkingMessageId="forkingMessageId"
         :resolveSpeaker="resolveSpeaker"
@@ -164,10 +163,9 @@
         @quote-message="(msg, el) => $emit('quote-message', msg, el)"
         @save-to-kb="(msg) => $emit('save-to-kb', msg)"
         @task-card-click="$emit('task-card-click', $event)"
+        @open-app="$emit('open-app', $event)"
         @send-message="(text, cardKey) => $emit('send-message', text, cardKey)"
         @render-flush="emit('render-flush')"
-        @toggle-summary="$emit('toggle-summary', $event)"
-        @ensure-content="$emit('ensure-content', $event)"
         @resume-session="$emit('resume-session', $event)"
         @reset-session="$emit('reset-session', $event)"
         @fork-from-message="$emit('fork-from-message', $event)"
@@ -295,6 +293,7 @@ import { GROUP_USER_TARGET_NAME } from '@/utils/groupRouting.ts'
 import TableRowModal from '@/components/common/TableRowModal.vue'
 import CodeLinkPreview from '@/components/file/CodeLinkPreview.vue'
 import { useCodeLinkPreview, handleVerifiedFilePathClick } from '@/composables/useCodeLinkPreview.ts'
+import { handleCommitAnnotationClick } from '@/composables/useCommitDetailPopover.ts'
 import { useChatMessageInteractions } from '@/composables/useChatMessageInteractions.ts'
 import { useFilePathAnnotation } from '@/composables/useFilePathAnnotation.ts'
 import { useLocalhostUrlClickHandler } from '@/composables/useLocalhostAnnotation.ts'
@@ -308,7 +307,6 @@ import { StreamFrameScheduler } from '@/utils/streamFrameScheduler'
 import { isUserScrolling, shouldPin, isUserAwayFromBottom, shouldLoadOlderHistory, shouldShowStreamPill, SCROLL_STOP_MS, NEAR_BOTTOM_PX, RESUME_FOLLOW_PX, STREAM_PILL_FAREWELL_MS } from '@/utils/scrollState'
 import { saveChatScrollPosition, clearChatScrollPosition, getChatScrollPosition, hasChatScrollPosition } from '@/utils/chatScrollMemory'
 import { runningSessions } from '@/composables/useSessionIdentity'
-import { isLastAssistantMessage } from '@/utils/chatSessionUtils'
 import { flashElement } from '@/utils/domFlash'
 
 const { t } = useI18n()
@@ -363,7 +361,7 @@ const props = defineProps({
   userNickname: { type: String, default: GROUP_USER_TARGET_NAME },
 })
 
-const emit = defineEmits(['toggle-tool', 'show-tool-detail', 'show-metadata', 'file-tag-click', 'quote-message', 'save-to-kb', 'file-open', 'load-more', 'task-card-click', 'send-message', 'render-flush', 'toggle-summary', 'ensure-content', 'resume-session', 'fork-from-message', 'rewind-from-message', 'reset-session', 'open-btw', 'open-agent-config'])
+const emit = defineEmits(['toggle-tool', 'show-tool-detail', 'show-metadata', 'file-tag-click', 'quote-message', 'save-to-kb', 'file-open', 'load-more', 'task-card-click', 'open-app', 'send-message', 'render-flush', 'resume-session', 'fork-from-message', 'rewind-from-message', 'reset-session', 'open-btw', 'open-agent-config'])
 
 const messagesRef = ref(null)
 
@@ -420,13 +418,6 @@ const { openFilePath, readLineTargetFromEl } = useFilePathAnnotation()
 const dialog = useDialog()
 const { handleLocalhostUrlClick } = useLocalhostUrlClickHandler()
 const codeLinkPreview = useCodeLinkPreview({ containerRef: messagesRef, source: 'chat' })
-
-// Whether a message is the most recent assistant reply (drives the 'mixed'
-// display mode: the last assistant reply renders as original text, older ones
-// as summaries). Identity comparison against the full ordered list.
-function isLastAssistant(msg, _i) {
-  return isLastAssistantMessage(props.messages, msg)
-}
 
 // Speaking group members shaped for AvatarStack (the host gets the accent ring).
 // Disabled members are excluded — they are still in the group, but disabled.
@@ -663,20 +654,9 @@ async function handleChatClick(event) {
     return
   }
 
-  // 4. Commit hash click (span or button) — check before file-path to prevent
-  //    7-char hex hashes from being misinterpreted as file paths.
-  //    Note: do NOT call navigateToFileViewer() here — handleNavigateToCommit
-  //    in App.vue switches to the history tab which hides the chat panel.
-  const commitEl = (event.target).closest('.chat-commit-hash, .chat-commit-open-btn')
-  if (commitEl) {
-    event.preventDefault()
-    event.stopPropagation()
-    const sha = commitEl.getAttribute('data-commit-sha')
-    if (sha) {
-      window.dispatchEvent(new CustomEvent('navigate-to-commit', { detail: { sha } }))
-    }
-    return
-  }
+  // 4. Commit annotation (chip → detail card, git button → commit files).
+  //    Checked before file-path so a 7-char hex hash is never read as a path.
+  if (handleCommitAnnotationClick(event)) return
 
   // 5. File open button OR directory path text click
   const btn = (event.target).closest('.chat-file-open-btn')
@@ -899,7 +879,7 @@ function handleScroll() {
 
   const distFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight
   // Generous band: drives the cached isAtBottom flag consumed by external
-  // callers (load-more anchoring, summary updates). The follow latch below uses
+  // callers (load-more anchoring). The follow latch below uses
   // the tighter RESUME_FOLLOW_PX instead.
   const nearBottom = distFromBottom <= NEAR_BOTTOM_PX
   const nearTop = el.scrollTop < NEAR_TOP_THRESHOLD

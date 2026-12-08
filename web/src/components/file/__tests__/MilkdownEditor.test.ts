@@ -1,6 +1,8 @@
 import { describe, expect, it, beforeEach, afterEach, vi } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
 import { createI18n } from 'vue-i18n'
+import { editorViewCtx } from '@milkdown/kit/core'
+import { TextSelection } from '@milkdown/kit/prose/state'
 import MilkdownEditor from '../MilkdownEditor.vue'
 
 // The double-click handler asks for the new source through the shared dialog;
@@ -26,6 +28,29 @@ const i18n = createI18n({
                     exitEdit: 'Exit edit',
                     confirmExit: 'Save changes?',
                     dontSave: "Don't save",
+                    table: {
+                        insert: 'Insert table',
+                        row: 'Row',
+                        col: 'Column',
+                        rowAbove: 'Insert row above',
+                        rowBelow: 'Insert row below',
+                        deleteRow: 'Delete row',
+                        colLeft: 'Insert column left',
+                        colRight: 'Insert column right',
+                        deleteCol: 'Delete column',
+                        alignLeft: 'Align left',
+                        alignCenter: 'Align center',
+                        alignRight: 'Align right',
+                        deleteTable: 'Delete table',
+                    },
+                    format: {
+                        bold: 'Bold',
+                        italic: 'Italic',
+                        strikethrough: 'Strikethrough',
+                        code: 'Inline code',
+                        link: 'Link',
+                        linkPrompt: 'Link URL',
+                    },
                 },
             },
             common: { cancel: 'Cancel', confirm: 'Confirm' },
@@ -276,6 +301,179 @@ describe('MilkdownEditor', () => {
             },
             { timeout: 3000, interval: 50 },
         )
+
+        wrapper.unmount()
+    })
+})
+
+/** The live ProseMirror view: the bars' commands act on it, not on the DOM. */
+function editorView(wrapper: ReturnType<typeof mount>) {
+    return wrapper.vm.getEditor().ctx.get(editorViewCtx)
+}
+
+/** Put the caret inside the cell at [row, col]; row 0 is the header row. */
+function caretInCell(wrapper: ReturnType<typeof mount>, row: number, col: number) {
+    const view = editorView(wrapper)
+    const cells = wrapper.findAll('.ProseMirror table tr')[row].findAll('th, td')
+    // posAtDOM lands on the cell's content start; +1 steps inside its paragraph.
+    const pos = view.posAtDOM(cells[col].element, 0) + 1
+    view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, pos)))
+    return view
+}
+
+/** A bar button found by its tooltip, which survives icon-only layouts. */
+function barButton(wrapper: ReturnType<typeof mount>, bar: string, title: string) {
+    return wrapper.findAll(`${bar} .md-bar-btn`).find((btn) => btn.attributes('title') === title)
+}
+
+const TABLE = '| 名称 | 数量 |\n|---|---|\n| 苹果 | 3 |\n| 香蕉 | 5 |\n'
+
+describe('MilkdownEditor table controls', () => {
+    beforeEach(() => {
+        document.body.innerHTML = ''
+    })
+    afterEach(() => {
+        document.body.innerHTML = ''
+    })
+
+    it('shows the table bar only while the caret is inside a table', async () => {
+        const wrapper = mountEditor(`# 标题\n\n${TABLE}`)
+        await waitForEditor(wrapper)
+
+        expect(wrapper.find('.md-table-bar').exists()).toBe(false)
+
+        caretInCell(wrapper, 1, 0)
+        await flushPromises()
+        expect(wrapper.find('.md-table-bar').exists()).toBe(true)
+
+        // Moving the caret into the heading leaves the table: the bar goes away.
+        const view = editorView(wrapper)
+        view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, 1)))
+        await flushPromises()
+        expect(wrapper.find('.md-table-bar').exists()).toBe(false)
+
+        wrapper.unmount()
+    })
+
+    it('deletes the row under the caret and keeps the header', async () => {
+        const wrapper = mountEditor(TABLE)
+        await waitForEditor(wrapper)
+
+        caretInCell(wrapper, 1, 0) // 苹果
+        await flushPromises()
+        barButton(wrapper, '.md-table-bar', 'Delete row')!.trigger('click')
+        await flushPromises()
+
+        const value = wrapper.vm.getValue()
+        expect(value).not.toContain('苹果')
+        expect(value).toContain('香蕉')
+        expect(value).toContain('名称')
+
+        wrapper.unmount()
+    })
+
+    it('disables deleting the header row and the last body row', async () => {
+        const wrapper = mountEditor('| A | B |\n|---|---|\n| 1 | 2 |\n')
+        await waitForEditor(wrapper)
+
+        caretInCell(wrapper, 0, 0) // header
+        await flushPromises()
+        expect(barButton(wrapper, '.md-table-bar', 'Delete row')!.attributes('disabled')).toBeDefined()
+
+        caretInCell(wrapper, 1, 0) // the only body row
+        await flushPromises()
+        expect(barButton(wrapper, '.md-table-bar', 'Delete row')!.attributes('disabled')).toBeDefined()
+
+        wrapper.unmount()
+    })
+
+    it('inserts a row below the caret and above a body row', async () => {
+        const wrapper = mountEditor(TABLE)
+        await waitForEditor(wrapper)
+
+        caretInCell(wrapper, 1, 0)
+        await flushPromises()
+        barButton(wrapper, '.md-table-bar', 'Insert row below')!.trigger('click')
+        await flushPromises()
+        expect(wrapper.findAll('.ProseMirror table tr').length).toBe(4)
+
+        caretInCell(wrapper, 2, 0)
+        await flushPromises()
+        barButton(wrapper, '.md-table-bar', 'Insert row above')!.trigger('click')
+        await flushPromises()
+        expect(wrapper.findAll('.ProseMirror table tr').length).toBe(5)
+        // The header row is still first: "above" never lands in front of it.
+        expect(wrapper.find('.ProseMirror table tr').attributes('data-is-header')).toBe('true')
+
+        wrapper.unmount()
+    })
+
+    it('deletes a column and writes the column alignment into the delimiter row', async () => {
+        const wrapper = mountEditor(TABLE)
+        await waitForEditor(wrapper)
+
+        caretInCell(wrapper, 1, 0)
+        await flushPromises()
+        barButton(wrapper, '.md-table-bar', 'Delete column')!.trigger('click')
+        await flushPromises()
+        expect(wrapper.findAll('.ProseMirror table tr')[0].findAll('th, td').length).toBe(1)
+        expect(wrapper.vm.getValue()).not.toContain('名称')
+        // A one-column table cannot lose another column.
+        expect(barButton(wrapper, '.md-table-bar', 'Delete column')!.attributes('disabled')).toBeDefined()
+
+        caretInCell(wrapper, 1, 0)
+        await flushPromises()
+        barButton(wrapper, '.md-table-bar', 'Align center')!.trigger('click')
+        await flushPromises()
+        expect(wrapper.vm.getValue()).toContain(':-:')
+
+        wrapper.unmount()
+    })
+
+    it('formats a text selection from the inline bar', async () => {
+        const wrapper = mountEditor('Hello world\n')
+        await waitForEditor(wrapper)
+
+        const view = editorView(wrapper)
+        view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, 1, 6)))
+        await flushPromises()
+        expect(wrapper.find('.md-format-bar').exists()).toBe(true)
+
+        barButton(wrapper, '.md-format-bar', 'Bold')!.trigger('click')
+        await flushPromises()
+        expect(wrapper.vm.getValue()).toContain('**Hello** world')
+
+        wrapper.unmount()
+    })
+
+    it('inserts a table from the editor toolbar', async () => {
+        const wrapper = mountEditor('段落\n')
+        await waitForEditor(wrapper)
+
+        const button = wrapper.find('.code-editor-actions button[title="Insert table"]')
+        expect(button.attributes('disabled')).toBeUndefined()
+        button.trigger('click')
+        await flushPromises()
+
+        expect(wrapper.findAll('.ProseMirror table tr').length).toBe(3)
+        expect(wrapper.vm.getValue()).toContain('| :- |')
+
+        wrapper.unmount()
+    })
+
+    it('disables table insertion inside a cell, where it would split the table', async () => {
+        const wrapper = mountEditor(TABLE)
+        await waitForEditor(wrapper)
+
+        caretInCell(wrapper, 1, 0)
+        await flushPromises()
+
+        const button = wrapper.find('.code-editor-actions button[title="Insert table"]')
+        expect(button.attributes('disabled')).toBeDefined()
+        // Clicking anyway must not touch the document.
+        button.trigger('click')
+        await flushPromises()
+        expect(wrapper.findAll('.ProseMirror table').length).toBe(1)
 
         wrapper.unmount()
     })

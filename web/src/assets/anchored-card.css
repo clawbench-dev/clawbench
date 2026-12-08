@@ -1,0 +1,43 @@
+/**
+ * The anchored floating card shell.
+ *
+ * One box, two consumers:
+ *   - the file quick-preview (CodeLinkPreview.vue) — `.code-link-preview-floating`
+ *   - the commit detail card (CommitDetailPopover.vue)
+ *
+ * Both sit next to the thing that was clicked, so they must be the same box:
+ * same width, same height cap, same radius / shadow / background / stacking
+ * tier. They used to be two independent declarations, which is how the commit
+ * card ended up narrower, softer-shadowed and at a different z-index than the
+ * preview it was meant to look like.
+ *
+ * Variants live with their own component (`.code-link-preview-floating.is-docked`
+ * resets the floating role for the file manager's docked pane, `.is-media`
+ * lifts the height cap). Nothing shape-specific belongs here.
+ */
+
+.anchored-card {
+  position: fixed;
+  z-index: var(--z-sheet);
+  display: flex;
+  flex-direction: column;
+  width: min(calc(720 * var(--dp)), calc(100vw - calc(24 * var(--dp))));
+  max-height: min(65vh, calc(480 * var(--dp)));
+  min-height: 0;
+  background: var(--bg-primary, #ffffff);
+  border: 1px solid var(--border-color, #e0e0e0);
+  border-radius: var(--radius-sm);
+  box-shadow: 0 calc(8 * var(--dp)) calc(24 * var(--dp)) rgba(0, 0, 0, 0.16);
+  color: var(--text-primary, #202124);
+  font-family: var(--font-ui);
+  font-size: var(--font-size-md);
+  overflow: hidden;
+  transition: box-shadow var(--duration-base) ease;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .anchored-card {
+    transition: none !important;
+    animation: none !important;
+  }
+}

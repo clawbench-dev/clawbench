@@ -150,6 +150,16 @@ let stopDrag: (() => void) | null = null
 let observer: ResizeObserver | null = null
 let frame = 0
 let lastWidth = -1
+/**
+ * Spare room required before one more button is promoted out of the "more"
+ * menu (CSS px). The fold boundary is a step function of the bar's width, so
+ * without this band any width source that oscillates by a pixel or two — live
+ * content, a webfont, an IME — flips the same button in and out every frame.
+ * Mirrors `TURN_ON_SLACK_PX`, which does the same job for the labels.
+ */
+const FOLD_HYST_PX = 8
+/** The fold decision the hysteresis compares against (-1 = none yet). */
+let lastFoldCount = -1
 
 /** Spare room required before labels are turned on (CSS px). */
 const TURN_ON_SLACK_PX = 12
@@ -273,8 +283,8 @@ function measure(): void {
   let visibleCount = kids.length
   if (props.mode === 'menu') {
     const total = widths.reduce((a, b) => a + b, 0) + gap * (kids.length - 1)
+    const reserve = designPx(props.moreWidth) + gap
     if (total > availableWidth) {
-      const reserve = designPx(props.moreWidth) + gap
       const available = Math.max(0, availableWidth - reserve)
       let used = 0
       visibleCount = 0
@@ -287,6 +297,32 @@ function measure(): void {
       // At least one button stays: a row of only "more" is useless.
       visibleCount = Math.max(1, visibleCount)
     }
+    // Hysteresis on the fold boundary.
+    //
+    // The fold count is a step function of the bar's available width, and that
+    // width is not stable: a sibling that sizes itself against the row (a file
+    // name, a live transcript title), a webfont swap, or an IME opening moves
+    // it a pixel or two at a time. On a boundary those pixels flip the same
+    // button in and out of the "more" menu on every frame — the row visibly
+    // flickers between "the icons are there" and "the icons are in the menu".
+    if (lastFoldCount >= 0 && lastFoldCount !== visibleCount) {
+      // The room `n` buttons need, including the "more" button that replaces
+      // whatever is still folded. The "more" button takes room whenever it
+      // will be rendered: anything still folded, or a host that always shows
+      // it (the file header keeps permanent menu entries there).
+      const needed = (n: number) => {
+        const used = widths.slice(0, n).reduce((a, b) => a + b, 0) + gap * Math.max(0, n - 1)
+        return used + (n < kids.length || props.alwaysMore ? reserve : 0)
+      }
+      if (visibleCount > lastFoldCount) {
+        // Promoting one more button only when the extra room is real, not a
+        // boundary coincidence: below the band the row keeps the folded state.
+        // Demotion stays unconditional — a demoted row never clips, and with
+        // the promotion band alone the boundary settles on the folded side.
+        if (availableWidth - needed(visibleCount) < FOLD_HYST_PX) visibleCount = lastFoldCount
+      }
+    }
+    lastFoldCount = visibleCount
   }
   kids.forEach((k, i) => { k.style.display = i < visibleCount ? '' : 'none' })
 
@@ -318,6 +354,10 @@ function measure(): void {
       kids.forEach((k, i) => { k.style.display = i < visibleCount ? '' : 'none' })
       firstRect = firstVisible()?.getBoundingClientRect()
     }
+    // The band above may have kept a button that the real layout says must go:
+    // record what was actually painted, or the next pass would compare against
+    // a count the row never showed.
+    lastFoldCount = visibleCount
   }
   const hidden = kids.slice(visibleCount)
 

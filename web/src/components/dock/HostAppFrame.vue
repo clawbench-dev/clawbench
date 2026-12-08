@@ -4,60 +4,185 @@
     @dragover="onDragOver"
     @drop="onDrop"
   >
-    <!-- 清单读不起来：说清坏在哪，而不是给一张 404 页面。 -->
-    <div v-if="app.broken" class="host-app-notice">
-      <p class="host-app-notice-title">{{ t('hostApps.broken') }}</p>
-      <p class="host-app-notice-detail">{{ app.broken }}</p>
-    </div>
-
-    <!-- 带后台但没启动：先给一个按钮，而不是让用户撞上转发层的 409。 -->
-    <div v-else-if="needsStart" class="host-app-notice">
-      <p class="host-app-notice-title">{{ t('hostApps.notRunning') }}</p>
-      <p v-if="app.runtime.lastError" class="host-app-notice-detail">{{ app.runtime.lastError }}</p>
-      <button class="host-app-btn" :disabled="busy" @click="onStart">
-        {{ busy ? t('hostApps.starting') : t('hostApps.start') }}
-      </button>
-    </div>
-
     <!--
-      应用页面。
+      面板头部：和其它左侧面板同一条 36dp 的行（应用中心 / 通知中心 / 任务
+      面板都是这个形状）。左边是**应用自己的图标**，右边接着应用名。
 
-      沙箱刻意**没有** allow-same-origin：有它，页面就和主站同源，能读登录态、
-      能发任意请求。不给它，页面就是一个真正的外来者——它拿不到 cookie，
-      所有能力必须走 /invoke 由平台代发。这条是这个功能的安全底线，任何
-      "让它好用一点"的改动都不能把它加回来。
+      为什么要有它：应用页面是用户自己写的，页面顶部通常还自带一个标题栏。
+      平台不给一条自己的头部，那块区域就完全由应用决定——同一个面板，装的应用
+      不同、头部就忽有忽无、忽高忽低，和其它页签放一起像另一个程序。
 
-      allow-forms 是给应用里自己的表单用的（登录别人的服务不算：那个需要联网，
-      而这里没有 allow-same-origin，跨站请求会被 CORS 挡下）。
-
-      没有 allow-popups：应用不需要开新窗口，而一旦能开，它就能把 `opener` 交给
-      一个外站页面；那个页面发回来的 postMessage，其 `source` 同样是这个 iframe
-      的窗口，父侧按窗口身份认人的校验便形同虚设。要开窗先改这条。
+      高度、左右内边距、底色、底部分隔线都由全局的
+      `.col-left .tab-panel :is(… .list-header …)` 提供，宽屏下也自动给窗口控制
+      让出右边那 52dp。这里只写这一行自己的排布，不重述几何——一旦重述，窄屏和
+      宽屏迟早会长得不一样。
     -->
-    <iframe
-      v-else
-      :key="reloadKey"
-      ref="frameRef"
-      class="host-app-iframe"
-      :src="src"
-      sandbox="allow-scripts allow-forms"
-      :title="app.name"
-      @load="onFrameLoad"
-    />
+    <ActionBar class="list-header host-app-header" mode="menu" size="header">
+      <div class="host-app-heading" data-role="host-app-heading">
+        <img
+          v-if="app.icon"
+          class="host-app-heading-icon"
+          :src="app.icon"
+          alt=""
+          aria-hidden="true"
+        />
+        <Boxes v-else :size="14" class="panel-header-icon" aria-hidden="true" />
+        <span class="host-app-heading-name" :title="app.name">{{ app.name }}</span>
+      </div>
+    </ActionBar>
+
+    <!-- 头部之外的全部内容。单独一层是为了让"页面加载占位"能只盖住内容区：
+         它是 `position: absolute; inset: 0`，直接挂在 frame 上的话会连头部一起
+         盖住，加载那几秒里连"这是哪个应用"都看不见。 -->
+    <div class="host-app-body">
+      <!-- 清单读不起来：说清坏在哪，而不是给一张 404 页面。
+           和"起不来"用同一条警告横幅——两者都是"这东西现在用不了，原因在下面"，
+           没有理由一个用红字、一个用横幅。 -->
+      <div v-if="app.broken" class="host-app-broken">
+        <WarningBanner :title="t('hostApps.broken')" :text="app.broken" />
+      </div>
+
+      <!--
+        等一个还不知道长什么样的页面：先给一块骨架。
+
+        为什么不是转圈：环只说"在等"，不说"要来的是一块内容"，而这正是全站对
+        「等待一块内容」的规定用法（见 design-guide 的加载环一节）。而这里连骨架
+        的形状都猜不出来——应用页面是用户自己写的，所以走 mermaid 那条路：图标坐在
+        一块骨架色块上，扫光由色块承载。图标是**水印**，不参与动画（笔画太细，
+        单独给图标做脉冲肉眼看不出来）。
+
+        三种场合共用这一块，只有文案不同：
+          - 启动进程的那几秒（还没有 iframe）；
+          - 页面在 iframe 里加载的那几秒（盖在 iframe 上）——这一段常常比启动还长，
+            因为它要跑应用自己的后端；
+          - 服务端已经报 starting（别处发起的启动）。
+      -->
+      <div
+        v-if="!app.broken && waitLabel"
+        class="host-app-wait"
+        :class="{ 'host-app-wait-cover': !needsStart }"
+        role="status"
+        aria-live="polite"
+      >
+        <span class="skeleton-block host-app-tile" aria-hidden="true">
+          <img v-if="app.icon" class="host-app-tile-icon" :src="app.icon" alt="" />
+          <Boxes v-else class="host-app-tile-icon" />
+        </span>
+        <p class="host-app-wait-label">{{ waitLabel }}</p>
+      </div>
+
+      <!--
+        带后台但没在跑：打开这个页签就自动起，不再要用户点第二次。
+
+        只在"这一次打开"里自动试一次，失败就停在下面这个空状态上（写清为什么没起来 +
+        一个启动按钮），不自己循环重试：起不来的应用会变成每隔几秒弹一次同样的错，
+        用户也分不清是自己在点还是平台在乱试。转发层那边仍然是 409（启动是显式动作，
+        不能把等健康检查的 30 秒藏进一次普通请求里）——这里自动启动是界面的动作，
+        不是转发层的动作。
+
+        用共享的 EmptyState 而不是自拼一块：全站「这里还没有东西」只有这一个形状。
+      -->
+      <EmptyState
+        v-if="!app.broken && needsStart && !waitLabel"
+        :title="t('hostApps.startTitle')"
+      >
+        <template #icon>
+          <img
+            v-if="app.icon"
+            class="empty-state__icon host-app-empty-icon"
+            :src="app.icon"
+            alt=""
+            aria-hidden="true"
+          />
+          <Boxes v-else class="empty-state__icon" aria-hidden="true" />
+        </template>
+        <template #desc>
+          <!--
+            没起来的原因走共享的 `WarningBanner`（图标 + 标题 + 正文），不用一行红字。
+
+            红字只表达"这里有问题"，说不出"问题是什么、有多少"。启动失败的原因常常
+            是服务端拼回来的长句（端口被占、健康检查超时、应用自己打的日志），一行
+            红色正文既读不下去、也和全站其它"警告"长得不一样。同一条横幅还用在
+            清单读不起来（坏应用）和应用中心列表里。
+          -->
+          <WarningBanner
+            v-if="failureReason"
+            :title="t('hostApps.startFailed')"
+            :text="failureReason"
+          />
+          <span v-else>{{ t('hostApps.notRunning') }}</span>
+        </template>
+        <template #action>
+          <button class="fbtn fbtn-primary" :disabled="busy" @click="onStart">
+            {{ t('hostApps.start') }}
+          </button>
+        </template>
+      </EmptyState>
+
+      <!--
+        拖拽时跟手的标签。
+
+        为什么由父页面画：应用页在 iframe 里，它自己画的东西出不了 iframe 的边界，
+        拖到聊天区的路上就"消失"了。标签由父页面按页面坐标定位，跨出边界仍然看得见。
+        纯装饰：不接收指针事件，否则它会挡住 elementFromPoint 的落点判定。
+      -->
+      <div
+        v-if="dragGhost"
+        class="host-app-drag-ghost"
+        :style="{ left: dragGhost.x + 'px', top: dragGhost.y + 'px' }"
+        aria-hidden="true"
+      >
+        <Boxes class="host-app-drag-ghost-icon" />
+        <span class="host-app-drag-ghost-title">{{ dragGhost.title }}</span>
+      </div>
+
+      <!--
+        应用页面。
+
+        沙箱刻意**没有** allow-same-origin：有它，页面就和主站同源，能读登录态、
+        能发任意请求。不给它，页面就是一个真正的外来者——它拿不到 cookie，
+        所有能力必须走 /invoke 由平台代发。这条是这个功能的安全底线，任何
+        "让它好用一点"的改动都不能把它加回来。
+
+        allow-forms 是给应用里自己的表单用的（登录别人的服务不算：那个需要联网，
+        而这里没有 allow-same-origin，跨站请求会被 CORS 挡下）。
+
+        没有 allow-popups：应用不需要开新窗口，而一旦能开，它就能把 `opener` 交给
+        一个外站页面；那个页面发回来的 postMessage，其 `source` 同样是这个 iframe
+        的窗口，父侧按窗口身份认人的校验便形同虚设。要开窗先改这条。
+      -->
+      <iframe
+        v-if="!app.broken && !needsStart"
+        :key="reloadKey"
+        ref="frameRef"
+        class="host-app-iframe"
+        :src="src"
+        sandbox="allow-scripts allow-forms"
+        :title="app.name"
+        @load="onFrameLoad"
+      />
+    </div>
   </div>
 </template>
 
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { Boxes } from 'lucide-vue-next'
 import type { HostApp } from '@/composables/useHostApps'
 import { hostAppURL, isHostAppOpenable, startHostApp } from '@/composables/useHostApps'
+import EmptyState from '@/components/common/EmptyState.vue'
+import WarningBanner from '@/components/common/WarningBanner.vue'
+import ActionBar from '@/components/common/ActionBar.vue'
+import '@/assets/modal-footer-btn.css'
 import { localConfig } from '@/composables/useSettingsConfig'
 import { useUiScale } from '@/composables/useUiScale'
 import { attachVoiceBridge } from '@/utils/voiceBridge'
 import { isDarkTheme } from '@/utils/themeMeta'
 import { ATTACH_DRAG_MIME, attachDragTargets, readAttachDragData } from '@/utils/attachDrag'
 import { QUOTE_DRAG_MIME, readQuoteDragData } from '@/utils/quoteDrag'
+import { ITEM_DRAG_MIME, hasPendingItemDrag, itemEntryFromPayload, readItemDragData, setPendingItemDrag, takePendingItemDrag, useAppScopedItem } from '@/utils/itemDrag'
+import { appDataScope, bumpDataRevision, dataRevision } from '@/composables/useDataRevision'
 
 /**
  * 把一个托管应用渲染进左栏面板。
@@ -84,7 +209,7 @@ const props = defineProps<{
 }>()
 
 const emit = defineEmits<{
-  /** 起停成功：外层据此重拉清单（App.vue 会把新 props 传回来重建本组件）。 */
+  /** 起停有了结果（成功或服务端报失败）：外层据此重拉清单，拿到新运行态。 */
   (e: 'runtime-changed'): void
   /** 应用请求把文字/图片放进聊天输入框（不发送）。 */
   (e: 'inject-chat', payload: { text: string; files: string[] }): void
@@ -94,23 +219,74 @@ const { t, locale } = useI18n()
 const uiScale = useUiScale()
 
 const busy = ref(false)
+/** 这一次启动失败的原因。props 里的 runtime 是打开那一刻的快照，装不下它。 */
+const startError = ref<string | null>(null)
 /** 起停后换 key 强制重建 iframe，否则页面还停在启动前的失败态。 */
 const reloadKey = ref(0)
+/**
+ * iframe 里的页面加载完了没有。
+ *
+ * 从 false 开始：应用在跑的时候这一段也是空白——页面要由应用自己的后端吐出来，
+ * 不给占位就是一片纯白，用户分不清"在加载"和"没有内容"。
+ */
+const frameReady = ref(false)
 const frameRef = ref<HTMLIFrameElement | null>(null)
 let detachBridge: (() => void) | null = null
+/**
+ * 这一次打开是否已经自动启动过。
+ *
+ * 一次打开只试一次：失败后停手，等用户自己去点按钮，或者切走再切回来（那算
+ * 新的一次打开）。不做自动重试——起不来的应用会变成不停地起、不停地弹同一个错。
+ */
+let autoStarted = false
 
 const src = computed(() => hostAppURL(props.app))
 const needsStart = computed(() => props.app.kind === 'hosted' && !isHostAppOpenable(props.app))
 
+/**
+ * 正在起：自己刚发起的启动，或服务端说它已经在起（别处点的、上一次没结束）。
+ *
+ * 两种都要显示"正在启动"，不能因为本地没在等就画一个"没有在运行 + 启动按钮"——
+ * 用户点下去只会得到一句"它已经在起了"。
+ */
+const starting = computed(() => busy.value || props.app.runtime.state === 'starting')
+
+/** 这一次启动失败的原因：本次请求带回来的，或服务端记着的。 */
+const failureReason = computed(() => startError.value || props.app.runtime.lastError || '')
+
+/**
+ * 占位块上的文案；空串表示不显示占位块。
+ *
+ * 启动那几秒说"正在启动"，页面加载那几秒说"加载中"——两者是不同的事，后者还
+ * 要等应用自己的后端把页面吐出来，常常比启动更慢。
+ */
+const waitLabel = computed(() => {
+  if (needsStart.value) return starting.value ? t('hostApps.starting') : ''
+  return frameReady.value ? '' : t('common.loading')
+})
+
+/** 打开即起：只在页签是当前页、应用确实没在跑、这一次还没试过的时候动手。 */
+async function maybeAutoStart(): Promise<void> {
+  if (autoStarted || busy.value || !props.active || !needsStart.value) return
+  autoStarted = true
+  await onStart()
+}
+
 async function onStart(): Promise<void> {
   if (busy.value) return
   busy.value = true
+  startError.value = null
   try {
-    const { runtime } = await startHostApp(props.app.id)
+    const { runtime, error } = await startHostApp(props.app.id)
     if (runtime?.state === 'running') {
       reloadKey.value++
       emit('runtime-changed')
+      return
     }
+    startError.value = error || runtime?.lastError || null
+    // 失败也要重拉清单：左栏的状态点、服务端记的失败原因都在那一份里，
+    // 不拉的话用户离开再回来还是看到"没启动"却不知道为什么。
+    if (runtime) emit('runtime-changed')
   } finally {
     busy.value = false
   }
@@ -181,6 +357,42 @@ function onThemeChange(ev: Event): void {
 
 watch(hostAppContext, () => postContext())
 
+/**
+ * 应用自己的数据变了（用户点了应用页面上的按钮），通知同一应用的其它视图
+ * （聊天里的卡片、另一个窗口）重新取数。
+ *
+ * 只在本机广播：数据本身存在应用后端，平台不知道内容，也不需要知道。
+ */
+function onAppDataChanged(): void {
+  bumpDataRevision(appDataScope(props.app.id))
+  // 这次变化就是本页自己发起的：别再把同一条提示原样推回给它，否则页面
+  // 会自己触发自己无限刷新。
+  markPosted()
+}
+
+/** 把"数据可能变了"推给应用页面；页面用 `clawbench.onDataChange` 接。 */
+function postDataChanged(): void {
+  const win = frameRef.value?.contentWindow
+  if (!win) return
+  win.postMessage({ [HOST_APP_MESSAGE_KEY]: 'dataChanged' }, '*')
+}
+
+/** 已经推给页面的版本号：只在总线真的变了时才推，避免重复通知。 */
+let posted = { project: 0, app: 0 }
+function markPosted(): void {
+  posted = { project: dataRevision('project'), app: dataRevision(appDataScope(props.app.id)) }
+}
+
+watch(
+  () => [dataRevision('project'), dataRevision(appDataScope(props.app.id))],
+  ([project, app]) => {
+    if (project === posted.project && app === posted.app) return
+    posted = { project, app }
+    postDataChanged()
+  },
+  { immediate: true },
+)
+
 function onWindowMessage(ev: MessageEvent): void {
   if (!frameRef.value || ev.source !== frameRef.value.contentWindow) return
   const data = ev.data as Record<string, unknown> | null
@@ -198,9 +410,28 @@ function onWindowMessage(ev: MessageEvent): void {
     void handleAppStream(ev.source as Window, data)
     return
   }
+  if (kind === 'dataChanged') {
+    onAppDataChanged()
+    return
+  }
   if (kind === 'streamCancel') {
     const id = typeof data.id === 'string' ? data.id : ''
     if (id) activeStreams.get(id)?.abort()
+    return
+  }
+  if (kind === 'itemDragStart' || kind === 'itemDragMove' || kind === 'itemDragEnd' || kind === 'itemDragCancel') {
+    onItemPointerDrag(kind, data)
+    return
+  }
+  if (kind === 'dragItem') {
+    // 应用开始拖一条内容出来（HTML5 那条路）。沙箱 iframe 与主页面跨源，浏览器
+    // 不会把拖拽事件投递给父页面，所以这条路只在未沙箱时有意义；载荷照样先收下，
+    // 落点时先读 dataTransfer、读不到再用这一份。
+    setPendingItemDrag(useAppScopedItem(itemEntryFromPayload(data.item), props.app.id))
+    return
+  }
+  if (kind === 'dragItemEnd') {
+    setPendingItemDrag(null)
     return
   }
   if (kind !== 'injectChat') return
@@ -219,6 +450,75 @@ function onWindowMessage(ev: MessageEvent): void {
  * 只放行平台上传接口分配的那种路径：`.clawbench/uploads/<64 位内容哈希>.<图片扩展名>`。
  * 不能放宽成"uploads 目录下的任意文件名"：那里还有用户自己粘贴上传的文件。
  */
+/**
+ * 应用页用指针驱动的一次拖拽。
+ *
+ * 为什么不是 HTML5 拖拽：应用页在沙箱 iframe 里（origin 是 opaque），对主界面
+ * 来说是跨源文档，浏览器**根本不把拖拽事件投递给父页面**——实测同源 iframe 父页面
+ * 能收到 dragenter/dragover，沙箱 iframe 一个都收不到，于是"松手落在聊天区"永远
+ * 不会发生。指针事件没有这个限制：按住时事件仍回到按下它的元素（哪怕指针已经
+ * 离开 iframe）。
+ *
+ * 所以坐标由应用报上来（iframe 内的 clientX/clientY），这里加上 iframe 在页面里的
+ * 位置换成页面坐标，再广播给界面自己判断落点。落点判定不在这里做：哪个元素算
+ * "聊天区"、哪些算"会话行"是界面的知识，不是应用容器的。
+ */
+const ITEM_POINTER_DRAG_EVENT = 'clawbench-item-pointer-drag'
+
+interface DragGhostState {
+  title: string
+  x: number
+  y: number
+}
+
+const dragGhost = ref<DragGhostState | null>(null)
+
+/** 应用报上来的 iframe 内坐标 → 页面坐标。拿不到 iframe 或坐标不合法时返回 null。 */
+function toPageCoords(data: Record<string, unknown>): { x: number; y: number } | null {
+  const frame = frameRef.value
+  if (!frame) return null
+  const x = typeof data.x === 'number' ? data.x : Number.NaN
+  const y = typeof data.y === 'number' ? data.y : Number.NaN
+  if (!Number.isFinite(x) || !Number.isFinite(y)) return null
+  const rect = frame.getBoundingClientRect()
+  return { x: rect.left + x, y: rect.top + y }
+}
+
+function onItemPointerDrag(kind: string, data: Record<string, unknown>): void {
+  if (kind === 'itemDragStart') {
+    // 来源应用由这里盖章：只有容器知道这次拖拽来自哪个 iframe。
+    const entry = useAppScopedItem(itemEntryFromPayload(data.item), props.app.id)
+    // 校验不过（比如图片指向项目里任意文件）就当这次拖拽不存在：界面不该为一条
+    // 落不了地的拖拽亮起落点提示。
+    if (!entry) return
+    setPendingItemDrag(entry)
+    const pos = toPageCoords(data)
+    dragGhost.value = { title: entry.title || entry.text || '', x: pos?.x ?? 0, y: pos?.y ?? 0 }
+    return
+  }
+
+  if (kind === 'itemDragMove') {
+    const pos = toPageCoords(data)
+    if (!pos) return
+    if (dragGhost.value) dragGhost.value = { ...dragGhost.value, x: pos.x, y: pos.y }
+    window.dispatchEvent(new CustomEvent(ITEM_POINTER_DRAG_EVENT, {
+      detail: { phase: 'move', x: pos.x, y: pos.y },
+    }))
+    return
+  }
+
+  dragGhost.value = null
+  const pos = toPageCoords(data)
+  const entry = takePendingItemDrag()
+  if (kind === 'itemDragEnd' && pos && entry) {
+    window.dispatchEvent(new CustomEvent(ITEM_POINTER_DRAG_EVENT, {
+      detail: { phase: 'end', x: pos.x, y: pos.y, item: entry },
+    }))
+    return
+  }
+  window.dispatchEvent(new CustomEvent(ITEM_POINTER_DRAG_EVENT, { detail: { phase: 'cancel' } }))
+}
+
 const INJECT_FILE_RE = /^\.clawbench\/uploads\/[0-9a-f]{64}\.(?:png|jpe?g|gif|webp)$/
 const INJECT_MAX_FILES = 4
 
@@ -601,6 +901,8 @@ async function handleAppStream(target: Window, data: Record<string, unknown>): P
 onMounted(() => {
   window.addEventListener('message', onWindowMessage)
   window.addEventListener('clawbench-theme-change', onThemeChange)
+  // 冷启动恢复出来的页签、以及第一次点开：都在这里起。
+  void maybeAutoStart()
 })
 
 onBeforeUnmount(() => {
@@ -618,6 +920,7 @@ onBeforeUnmount(() => {
  * 每次换 key 重建 iframe 都要重挂，所以要先把上一条卸掉。
  */
 function onFrameLoad(): void {
+  frameReady.value = true
   detachBridge?.()
   detachBridge = null
   // 页面被重建了：旧页面收不到任何东西，继续跑只是白烧模型。
@@ -636,7 +939,7 @@ function onFrameLoad(): void {
  *
  * 应用**没法**直接往聊天区拖：它自己那个文档的 drop 事件发生在边界内部，聊天区
  * 收不到。所以应用把要丢的内容写成聊天区认识的格式（见 `attachDrag.ts` /
- * `quoteDrag.ts`），父文档这边接住后再转交。
+ * `quoteDrag.ts` / `itemDrag.ts`），父文档这边接住后再转交。
  *
  * 不拦文件本体（`dataTransfer.files`）：那需要同源才拿得到，而这条路上本来
  * 就传不过来——应用该传的是**路径**。
@@ -644,7 +947,7 @@ function onFrameLoad(): void {
 function onDragOver(ev: DragEvent): void {
   const types = ev.dataTransfer?.types
   if (!types) return
-  if (types.includes(ATTACH_DRAG_MIME) || types.includes(QUOTE_DRAG_MIME)) {
+  if (types.includes(ATTACH_DRAG_MIME) || types.includes(QUOTE_DRAG_MIME) || types.includes(ITEM_DRAG_MIME) || hasPendingItemDrag()) {
     // 只有认得的格式才 preventDefault，否则会让外层的拖拽落点以为这里不接。
     ev.preventDefault()
     if (ev.dataTransfer) ev.dataTransfer.dropEffect = 'copy'
@@ -655,7 +958,8 @@ function onDrop(ev: DragEvent): void {
   const dt = ev.dataTransfer
   if (!dt) return
   const types = Array.from(dt.types ?? [])
-  if (!types.includes(ATTACH_DRAG_MIME) && !types.includes(QUOTE_DRAG_MIME)) return
+  const known = types.includes(ATTACH_DRAG_MIME) || types.includes(QUOTE_DRAG_MIME) || types.includes(ITEM_DRAG_MIME)
+  if (!known && !hasPendingItemDrag()) return
 
   // 两种格式**互斥解析**：先试引用，只有它为空才试附件。
   //
@@ -664,12 +968,19 @@ function onDrop(ev: DragEvent): void {
   // 附件，发送时整个请求 404。引用优先，因为它是更具体的那一种。
   //
   // 解析一律走现成的读取函数，不在这里自己 JSON.parse：什么样算合法的附件／引用
-  // 已经写在 attachDrag / quoteDrag 里，抄一份就多一处会和它们不一致的规则。
+  // 已经写在 attachDrag / quoteDrag / itemDrag 里，抄一份就多一处会和它们不一致的规则。
+  //
+  // 条目排在附件之前、引用之后：条目自带标题和图片（比"一个路径"更具体），
+  // 但它没有路径，被当成附件解析只会得到一条空路径。
   const quote = readQuoteDragData(dt)
-  const attach = quote ? null : readAttachDragData(dt)
+  // 条目：先读 dataTransfer，读不到就用应用通过 postMessage 交过来的那一份
+  // （沙箱 iframe 跨源，自定义 MIME 可能读不到）。来源应用一律以本容器为准。
+  const direct = quote ? null : readItemDragData(dt)
+  const item = quote ? null : useAppScopedItem(direct ?? takePendingItemDrag(), props.app.id)
+  const attach = quote || item ? null : readAttachDragData(dt)
   ev.preventDefault()
   ev.stopPropagation()
-  if (!quote && !attach) return
+  if (!quote && !item && !attach) return
   window.dispatchEvent(new CustomEvent('clawbench-host-app-drop', {
     detail: {
       appId: props.app.id,
@@ -677,18 +988,35 @@ function onDrop(ev: DragEvent): void {
       // `onChatColDrop` 的 `attachDragTargets` 同一套判定）。
       attach: attach ? attachDragTargets(attach) : null,
       quote,
+      // 条目（应用里的待办、任务……）：一条附件同时带标题、正文和图片，
+      // 已经由 readItemDragData 校验过（图片只收平台上传），这里原样转交。
+      item,
     },
   }))
 }
 
-// 切到别处再回来时，状态可能已经在后台变了（被停掉了）。重新打开就重挂一次，
-// 免得留下一张写着"未启动"却还在请求旧页面的空壳。
+// 切到别处再回来时，状态可能已经在后台变了（被停掉了 / 被闲置回收了）。回来
+// 就是一个新的"这一次打开"：没在跑就自动起，在跑就重挂页面，免得留下一张写着
+// "未启动"却还在请求旧页面的空壳。
 watch(
   () => props.active,
   (nowActive) => {
-    if (nowActive && !needsStart.value) reloadKey.value++
+    if (!nowActive) {
+      autoStarted = false
+      return
+    }
+    if (!needsStart.value) {
+      reloadKey.value++
+      return
+    }
+    void maybeAutoStart()
   },
 )
+
+// 换 key 就是重建 iframe：新页面从零开始加载，占位块要跟着回来。
+watch(reloadKey, () => {
+  frameReady.value = false
+})
 
 onBeforeUnmount(() => {
   detachBridge?.()
@@ -704,12 +1032,97 @@ defineExpose({
 </script>
 
 <style scoped>
+/* 拖拽时跟手的标签：定位在页面坐标（left/top 由模板给），不接收指针事件，
+   否则 elementFromPoint 会命中它自己，落点判定永远失败。 */
+.host-app-drag-ghost {
+  position: fixed;
+  z-index: var(--z-popover, 9999);
+  transform: translate(12px, 10px);
+  display: inline-flex;
+  align-items: center;
+  gap: calc(6 * var(--dp));
+  max-width: calc(240 * var(--dp));
+  padding: calc(6 * var(--dp)) calc(10 * var(--dp));
+  border-radius: var(--radius-md, 10px);
+  background: var(--bg-elevated, #fff);
+  border: 1px solid var(--border-color);
+  box-shadow: 0 calc(6 * var(--dp)) calc(20 * var(--dp)) rgba(0, 0, 0, 0.18);
+  font-size: var(--font-size-sm);
+  color: var(--text-primary);
+  pointer-events: none;
+}
+
+.host-app-drag-ghost-icon {
+  width: calc(14 * var(--dp));
+  height: calc(14 * var(--dp));
+  flex: none;
+  opacity: 0.7;
+}
+
+.host-app-drag-ghost-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .host-app-frame {
+  position: relative;
   display: flex;
   flex-direction: column;
   width: 100%;
   height: 100%;
   min-height: 0;
+}
+
+/* ---- 面板头部 ------------------------------------------------------------
+
+   高度、左右内边距、底色、底部分隔线、宽屏下给窗口控制留的右边距，全部由
+   `css/components.css` 的 `.col-left .tab-panel :is(… .list-header …)` 提供。
+   这里只补这一行自己的排布——一旦重述几何，窄屏和宽屏就会各长一样。 */
+.host-app-header {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+/* 图标 + 名称。`min-width: 0` 是关键：名字再长也只会被省略号截断，不会把
+   右边的窗口控制顶出去。字号与颜色对齐应用中心 / 通知中心的面包屑。 */
+.host-app-heading {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  flex: 1;
+  min-width: 0;
+  font-size: var(--font-size-md);
+  font-weight: var(--font-weight-semibold);
+  color: var(--text-primary);
+}
+
+/* 应用自带图标是图片：和左栏按钮同一个 16dp 方块。图片比同尺寸的字形看起来
+   小一圈，所以比 14dp 的 lucide 大一号（应用中心列表 32dp / 26dp 是同一个
+   比例）。 */
+.host-app-heading-icon {
+  flex: 0 0 auto;
+  width: calc(16 * var(--dp));
+  height: calc(16 * var(--dp));
+  object-fit: contain;
+  border-radius: var(--radius-sm);
+}
+
+.host-app-heading-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 头部之外的内容区。单独一层，是为了让"页面加载占位"只盖住这一块（见下）。 */
+.host-app-body {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
 }
 
 .host-app-iframe {
@@ -720,36 +1133,83 @@ defineExpose({
   background: var(--bg-primary, #fff);
 }
 
-.host-app-notice {
+/* ---- 等待中的占位 --------------------------------------------------------
+
+   一块骨架色块 + 应用图标当水印，扫光由色块承载（`.skeleton-block` 是全局
+   原语，这里只给几何——`--skeleton-radius` 是它自己的变量）。
+
+   色块必须是横向的：渐变是 90deg，太窄就没有行程，扫光会退化成"呼吸"。
+   `min()` 让窄屏上不会顶出边界（`100%` 是长度，不与裸数字混用）。 */
+.host-app-wait {
+  flex: 1;
+  min-height: 0;
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  align-items: flex-start;
-  padding: 16px;
-  font-size: 0.875rem;
+  align-items: center;
+  justify-content: center;
+  gap: calc(16 * var(--dp));
+  padding: calc(24 * var(--dp));
 }
 
-.host-app-notice-title {
+/* 盖在 iframe 上：页面加载的那几秒里 iframe 已经在 DOM 里了（不然它不会开始
+   加载），所以占位只能叠在它上面，不能在它旁边。它挂在 `.host-app-body` 里，
+   所以 `inset: 0` 盖的是内容区，头部照常显示——加载那几秒里用户仍然看得到
+   自己打开的是哪个应用。 */
+.host-app-wait-cover {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  background: var(--bg-primary, #fff);
+}
+
+.host-app-tile {
+  --skeleton-radius: var(--radius-md);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: min(calc(300 * var(--dp)), 100%);
+  height: calc(190 * var(--dp));
+}
+
+/* 图标是水印，不参与动画：笔画只有一两个像素，单独给它做脉冲肉眼看不出来。 */
+.host-app-tile-icon {
+  width: var(--empty-icon-size);
+  height: var(--empty-icon-size);
+  color: var(--text-muted);
+  opacity: var(--opacity-muted);
+  object-fit: contain;
+}
+
+.host-app-wait-label {
   margin: 0;
-  color: var(--text-secondary, #666);
+  font-size: var(--font-size-sm);
+  color: var(--text-muted);
 }
 
-.host-app-notice-detail {
-  margin: 0;
-  color: var(--color-red, #c0392b);
-  word-break: break-all;
+/* 自定义图标是图片：和字形同一个尺寸位，但要按比例塞进去，不能拉伸。 */
+.host-app-empty-icon {
+  object-fit: contain;
 }
 
-.host-app-btn {
-  padding: 6px 14px;
-  border: 1px solid var(--border-color, #ddd);
-  border-radius: 6px;
-  background: var(--bg-secondary, #f5f5f5);
-  cursor: pointer;
+/* 空状态的说明区默认收在 280dp（一句话的宽度）。这里放进来的是一条横幅，
+   服务端报错常常带完整地址，280dp 会折成十来行，所以给宽一档。
+   `:deep()` 是因为 `.empty-state__desc` 属于共享组件内部，只有从容器这一侧
+   够得到它。 */
+.host-app-frame :deep(.empty-state__desc) {
+  max-width: calc(440 * var(--dp));
 }
 
-.host-app-btn:disabled {
-  cursor: default;
-  opacity: 0.6;
+/* 清单读不起来。它不是空状态（这里确实有东西，只是坏的），所以不用
+   `EmptyState`，但居中和字号沿用同一套，不在角落堆两行小字。 */
+.host-app-broken {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-4);
+  padding: calc(32 * var(--dp)) var(--space-8);
 }
+
 </style>

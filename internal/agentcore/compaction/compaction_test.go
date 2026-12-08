@@ -1,6 +1,7 @@
 package compaction
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 
@@ -198,13 +199,17 @@ func TestRenderForSummary_OmitsFullToolOutput(t *testing.T) {
 	}
 
 	rendered := RenderForSummary(msgs)
-	if len(rendered) > 2000 {
+	// pi's cap: 2000 characters of the result plus the labels around it.
+	if len(rendered) > 2400 {
 		t.Fatalf("rendered summary input must be bounded, got %d chars", len(rendered))
 	}
 	if !strings.Contains(rendered, "read") {
 		t.Fatal("the tool NAME must survive so the summary records what was done")
 	}
-	if strings.Count(rendered, "FILE-CONTENT-") > 40 {
+	if !strings.Contains(rendered, "more characters truncated") {
+		t.Fatal("a cut result must say how much was removed")
+	}
+	if strings.Count(rendered, "FILE-CONTENT-") > 160 {
 		t.Fatal("the tool output must be truncated, not sent in full")
 	}
 }
@@ -369,7 +374,8 @@ func TestToolResultSplitPoint_KeepsExactlyKResults(t *testing.T) {
 	msgs = append(msgs, userMsg("read four files"))
 	for i := range 4 {
 		id := string(rune('a' + i))
-		msgs = append(msgs,
+		msgs = append(
+			msgs,
 			llm.Message{Role: llm.RoleAssistant, Parts: []llm.Part{
 				{ToolCall: &llm.ToolCall{ID: id, Name: "read", Arguments: `{}`}},
 			}},
@@ -397,4 +403,216 @@ func TestToolResultSplitPoint_KeepsExactlyKResults(t *testing.T) {
 	if kept != KeepRecentToolRounds {
 		t.Fatalf("expected the last %d results verbatim, got %d (cut=%d)", KeepRecentToolRounds, kept, cut)
 	}
+}
+
+// TestSummaryTokenBudget_FollowsPiButShrinksForSmallWindows pins the ceiling:
+// pi's 0.8 * reserveTokens is 13107, but a 13k summary cannot fit a small
+// window, so the budget is capped at a quarter of it.
+func TestSummaryTokenBudget_FollowsPiButShrinksForSmallWindows(t *testing.T) {
+	if got := SummaryTokenBudget(0); got != MaxSummaryTokens {
+		t.Fatalf("unknown window must use the full budget, got %d", got)
+	}
+	if got := SummaryTokenBudget(65536); got != MaxSummaryTokens {
+		t.Fatalf("a large window must use pi's ceiling, got %d", got)
+	}
+	if got := SummaryTokenBudget(4000); got != 1000 {
+		t.Fatalf("a 4k window must cap the summary at a quarter, got %d", got)
+	}
+}
+
+// TestSummaryMessage_RoundTrips pins the marker used to split the previous
+// summary out of the messages before the update prompt.
+func TestSummaryMessage_RoundTrips(t *testing.T) {
+	msg := SummaryMessage("## Goal\nship it")
+	text, ok := SummaryText(msg)
+	if !ok || text != "## Goal\nship it" {
+		t.Fatalf("summary text = %q, ok=%v", text, ok)
+	}
+	previous, rest := SplitSummary([]llm.Message{msg, userMsg("next")})
+	if previous != "## Goal\nship it" || len(rest) != 1 || rest[0].Parts[0].Text != "next" {
+		t.Fatalf("split = %q, %+v", previous, rest)
+	}
+	if _, ok := SummaryText(userMsg("just a user message")); ok {
+		t.Fatal("a normal user message must not look like a summary")
+	}
+}
+
+// TestSplitPoint_IgnoresTheSummaryAsAnExchange pins the fix that lets a turn
+// fold its own tool results: the synthetic summary is context, not a user turn.
+func TestSplitPoint_IgnoresTheSummaryAsAnExchange(t *testing.T) {
+	msgs := []llm.Message{
+		SummaryMessage("old context"),
+		userMsg("do the thing"),
+		assistantMsg("working"),
+	}
+	if got := SplitPoint(msgs, 1000); got != 0 {
+		t.Fatalf("one real exchange must not be split at the summary, got %d", got)
+	}
+}
+
+// TestRemoveSummary_DropsOnlyTheFrontSummary pins that a stale summary is
+// removed when the new one replaces it, while a later message that merely looks
+// like one (a user quoting the marker) is left alone.
+func TestRemoveSummary_DropsOnlyTheFrontSummary(t *testing.T) {
+	second := SummaryMessage("second")
+	msgs := []llm.Message{SummaryMessage("old"), userMsg("hi"), second}
+	out := RemoveSummary(msgs)
+	if len(out) != 2 || out[0].Parts[0].Text != "hi" {
+		t.Fatalf("only the front summary may be removed, got %+v", out)
+	}
+	if out[1].Parts[0].Text != second.Parts[0].Text {
+		t.Fatalf("a later marker-looking message must survive, got %+v", out)
+	}
+}
+
+// TestSplitSummary_EmptyAndPlain covers the two "no summary here" shapes.
+func TestSplitSummary_EmptyAndPlain(t *testing.T) {
+	if prev, rest := SplitSummary(nil); prev != "" || len(rest) != 0 {
+		t.Fatalf("nil = %q, %+v", prev, rest)
+	}
+	if prev, rest := SplitSummary([]llm.Message{userMsg("hi")}); prev != "" || len(rest) != 1 {
+		t.Fatalf("plain message = %q, %+v", prev, rest)
+	}
+}
+
+// TestSummaryText_ToleratesAMissingCloseMarker pins the fallback: a stored
+// summary written before the marker existed must still yield its body.
+func TestSummaryText_ToleratesAMissingCloseMarker(t *testing.T) {
+	m := llm.TextMessage(llm.RoleUser, summaryOpenMarker+"\n\nbody only")
+	text, ok := SummaryText(m)
+	if !ok || text != "body only" {
+		t.Fatalf("text = %q, ok=%v", text, ok)
+	}
+}
+
+// TestSummaryText_RejectsAQuotedMarker pins the exact shape: the marker alone,
+// without the blank line SummaryMessage writes, is not a summary.
+func TestSummaryText_RejectsAQuotedMarker(t *testing.T) {
+	m := llm.TextMessage(llm.RoleUser, summaryOpenMarker+" but not a summary")
+	if _, ok := SummaryText(m); ok {
+		t.Fatal("a quoted marker without the blank line must not be treated as a summary")
+	}
+}
+
+// TestToolResultSplitPoint_KeptTailKeepsCallsAndResultsTogether pins the wire
+// invariant of the tool-results path: every kept result still has the assistant
+// call that issued it in the same tail. Cutting between them is what the API
+// rejects.
+func TestToolResultSplitPoint_KeptTailKeepsCallsAndResultsTogether(t *testing.T) {
+	msgs := make([]llm.Message, 0, 8)
+	for i := range 4 {
+		id := fmt.Sprintf("c%d", i)
+		msgs = append(
+			msgs,
+			llm.Message{Role: llm.RoleAssistant, Parts: []llm.Part{
+				{ToolCall: &llm.ToolCall{ID: id, Name: "read", Arguments: `{"path":"f"}`}},
+			}},
+			llm.Message{Role: llm.RoleTool, Parts: []llm.Part{
+				{ToolResult: &llm.ToolResult{CallID: id, Parts: []llm.Part{{Text: strings.Repeat("x", 100)}}}},
+			}},
+		)
+	}
+	cut := ToolResultSplitPoint(msgs)
+	if cut <= 0 {
+		t.Fatal("expected a cut with more results than KeepRecentToolRounds")
+	}
+	// Mirrors compactOnce's tool-results path.
+	prefix := append([]llm.Message{}, msgs[:cut]...)
+	recent := append(FoldToolResults(prefix, cut), msgs[cut:]...)
+
+	calls := map[string]bool{}
+	for _, m := range recent {
+		for _, p := range m.Parts {
+			if p.ToolCall != nil {
+				calls[p.ToolCall.ID] = true
+			}
+		}
+	}
+	for _, m := range recent {
+		for _, p := range m.Parts {
+			if p.ToolResult != nil && !calls[p.ToolResult.CallID] {
+				t.Fatalf("kept result %q has no matching call in the tail", p.ToolResult.CallID)
+			}
+		}
+	}
+}
+
+// TestToolResultCutToWindow_CutsOnlyWhenItGainsRoom pins the single-turn rule
+// a forked session exposed: its history was ONE assistant turn of 2400 tool
+// rounds, so there was no exchange boundary to split at, and compaction folded
+// nothing on every turn.
+//
+// The cut keeps as many of the NEWEST results as fit and folds the rest — but
+// only when folding actually removes as much as the conversation is over. A cut
+// that removes less is a summary call per round that lands back at the same
+// size.
+func TestToolResultCutToWindow_CutsOnlyWhenItGainsRoom(t *testing.T) {
+	turnWithRounds := func(rounds int, size int) []llm.Message {
+		msgs := make([]llm.Message, 0, 1+2*rounds)
+		msgs = append(msgs, userMsg("carry on"))
+		for i := range rounds {
+			id := string(rune('a' + i))
+			msgs = append(
+				msgs,
+				llm.Message{Role: llm.RoleAssistant, Parts: []llm.Part{
+					{ToolCall: &llm.ToolCall{ID: id, Name: "read", Arguments: `{"path":"f"}`}},
+				}},
+				llm.Message{Role: llm.RoleTool, Parts: []llm.Part{
+					{ToolResult: &llm.ToolResult{CallID: id, Parts: []llm.Part{{Text: strings.Repeat("x", size)}}}},
+				}},
+			)
+		}
+		return msgs
+	}
+
+	// 8 rounds of ~2.5k tokens each (10k runes of ASCII): over by more than the
+	// newest rounds cost, so the fold gains real room.
+	msgs := turnWithRounds(8, 10000)
+	cut := ToolResultCutToWindow(msgs, 2000, 5000)
+	if cut <= 0 {
+		t.Fatal("a single turn of many large rounds must be foldable")
+	}
+	// The engine reaches this rule through SplitPoint itself: one exchange, no
+	// boundary, and the fallback is what makes the turn shrinkable at all.
+	excess := ConversationTokens("", msgs) - 20000
+	if viaSplit := SplitPointWithWindow(msgs, 2000, excess); viaSplit != cut {
+		t.Fatalf("SplitPointWithWindow must route a single exchange here, got %d want %d", viaSplit, cut)
+	}
+	if !isToolResultOnly(msgs[cut]) {
+		t.Fatalf("the cut must land on a tool result, got role %q", msgs[cut].Role)
+	}
+	// The newest result must survive: it is what the model is reading now.
+	if after := FoldToolResults(msgs, cut); !messageHasTheText(after[len(after)-1], strings.Repeat("x", 10000)) ||
+		messageHasTheText(after[len(after)-1], foldNoteText) || len(after) != len(msgs) {
+		t.Fatal("folding must keep every call paired and the newest result verbatim")
+	}
+
+	// One small round over a huge excess is not worth a summary call.
+	if got := ToolResultCutToWindow(turnWithRounds(6, 100), 2000, 200000); got != 0 {
+		t.Fatalf("a cut that removes less than the excess must not happen, got %d", got)
+	}
+	// No tool results at all is a no-op, not a panic.
+	if got := ToolResultCutToWindow([]llm.Message{userMsg("q"), assistantMsg("a")}, 10, 100); got != 0 {
+		t.Fatalf("nothing to fold must yield 0, got %d", got)
+	}
+}
+
+// foldNoteText is the marker FoldToolResults writes in place of a folded body.
+const foldNoteText = "[tool output omitted to fit the context window; it was folded into the summary above]"
+
+// messageHasTheText reports whether m carries the given text part.
+func messageHasTheText(m llm.Message, text string) bool {
+	for _, p := range m.Parts {
+		if p.Text == text {
+			return true
+		}
+		if p.ToolResult != nil {
+			for _, rp := range p.ToolResult.Parts {
+				if rp.Text == text {
+					return true
+				}
+			}
+		}
+	}
+	return false
 }

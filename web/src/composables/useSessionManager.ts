@@ -7,7 +7,7 @@ import { buildSendChannels, dedupeFiles, type FileEntry } from '@/utils/fileAtta
 import type { ChatMessageAction } from '@/utils/chatStreamUtils.ts'
 import { isSubagentToolName, closeToolAsInterrupted } from '@/utils/chatStreamUtils.ts'
 import { clearAskStatesByPrefix, askSessionPrefix } from '@/utils/askQuestionState.ts'
-import { addQueued, clearQueue, getQueue, removeQueued, removeQueuedMany, updateQueuedText } from '@/composables/useMessageQueue.ts'
+import { addQueued, clearQueue, getQueue, removeQueued, removeQueuedMany, setQueueOrder, updateQueuedText } from '@/composables/useMessageQueue.ts'
 import type { ForkTarget } from '@/composables/useChatSession.ts'
 
 /**
@@ -384,8 +384,50 @@ export function useSessionManager(options: UseSessionManagerOptions) {
     }
   }
 
-  // ── Cleanup ──
+  /**
+   * Apply a manual reorder (the queue panel's drag) to a session's queue.
+   *
+   * Optimistic on purpose: the card already renders the dragged order, so the
+   * store is updated before the request and rolled back to the previous order
+   * if the server refuses. The server refuses (409) when the queue changed
+   * underneath us — another device enqueued, or the drain loop claimed a
+   * message mid-drag — because a partial order would pin the wrong message to
+   * the next turn. In that case the next queue event / history load brings the
+   * real order; we only need to undo the local guess.
+   */
+  async function reorderQueuedMessages(sessionId: string, orderedIds: string[]): Promise<boolean> {
+    if (!sessionId || orderedIds.length < 2) return false
+    const previous = getQueue(sessionId).map((m) => m.queueId)
+    if (previous.length === 0) return false
 
+    setQueueOrder(sessionId, orderedIds)
+    try {
+      const resp = await fetch(
+        `/api/ai/queue/reorder?session_id=${encodeURIComponent(sessionId)}`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ queueIds: orderedIds }),
+        },
+      )
+      if (resp.ok) return true
+
+      setQueueOrder(sessionId, previous)
+      toast.show(
+        resp.status === 409
+          ? gt('chat.pending.reorderStale')
+          : gt('chat.pending.reorderFailed'),
+        { icon: 'warning', type: resp.status === 409 ? 'info' : 'error' },
+      )
+      return false
+    } catch {
+      setQueueOrder(sessionId, previous)
+      toast.show(gt('chat.pending.reorderFailed'), { icon: 'warning', type: 'error' })
+      return false
+    }
+  }
+
+  // ── Cleanup ──
   /**
    * Clean up streaming state when the operation is about to disturb the
    * session the panel is currently showing (switch/create/fork/rewind, or
@@ -591,6 +633,7 @@ export function useSessionManager(options: UseSessionManagerOptions) {
     editQueuedMessage,
     handlePendingAction,
     handleMergeQueue,
+    reorderQueuedMessages,
     // Unified session operations
     switchSession,
     createSession,

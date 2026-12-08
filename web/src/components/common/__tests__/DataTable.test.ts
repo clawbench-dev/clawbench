@@ -69,12 +69,20 @@ async function pickMode(wrapper: TableWrapper, label: string) {
   await menuItem(wrapper, label).trigger('click')
 }
 
+/** 工具条默认收起：先点表头的开关把它展开。 */
+async function openToolbar(wrapper: TableWrapper) {
+  const btn = wrapper.find('.dt-bar-toggle')
+  expect(btn.exists()).toBe(true)
+  await btn.trigger('click')
+}
+
 describe('DataTable', () => {
-  it('renders a numeric table as a data table with totals', () => {
+  it('renders a numeric table as a data table with totals', async () => {
     const wrapper = mountTable(NUMERIC_HEADERS, NUMERIC_ROWS)
     expect(wrapper.find('.dt').classes()).toContain('is-data')
     expect(wrapper.findAll('.dt-grid thead th')).toHaveLength(3)
     expect(wrapper.findAll('.dt-grid tbody tr')).toHaveLength(4)
+    await openToolbar(wrapper)
     expect(wrapper.find('.dt-count').text()).toContain('4 rows')
     // q1 = 10+5+3+7 = 25, q2 = 20+7+9+11 = 47
     expect(wrapper.find('.dt-grid tfoot').text()).toContain('25')
@@ -118,6 +126,7 @@ describe('DataTable', () => {
     )
     expect(wrapper.find('.dt').classes()).not.toContain('is-data')
     expect(wrapper.find('.dt-bar').exists()).toBe(false)
+    expect(wrapper.find('.dt-bar-toggle').exists()).toBe(false)
     wrapper.unmount()
   })
 
@@ -126,10 +135,44 @@ describe('DataTable', () => {
     expect(wrapper.find('.dt-bar').exists()).toBe(false)
 
     await pickMode(wrapper, 'Data table')
+    // 工具条默认收起，只在表头留一个开关
+    expect(wrapper.find('.dt-bar').exists()).toBe(false)
+    await openToolbar(wrapper)
     expect(wrapper.find('.dt-bar').exists()).toBe(true)
     expect(wrapper.findAll('.dt-funnel')).toHaveLength(2)
     // 没有数字列，不画合计行
     expect(wrapper.find('.dt-grid tfoot').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('collapses the toolbar from the header button and flags active filters', async () => {
+    const wrapper = mountTable(NUMERIC_HEADERS, NUMERIC_ROWS)
+    const btn = wrapper.find('.dt-bar-toggle')
+    expect(btn.attributes('aria-expanded')).toBe('false')
+
+    await btn.trigger('click')
+    expect(wrapper.find('.dt-bar').exists()).toBe(true)
+    expect(wrapper.find('.dt-bar-toggle').attributes('aria-expanded')).toBe('true')
+    expect(wrapper.find('.dt-bar-toggle .dt-badge').exists()).toBe(false)
+
+    await wrapper.find('.dt-search input').setValue('west')
+    await wrapper.find('.dt-bar-toggle').trigger('click')
+    // 收起后表仍然被筛着：按钮点亮并带角标，不能让人以为筛选没了
+    expect(wrapper.find('.dt-bar').exists()).toBe(false)
+    expect(wrapper.find('.dt-bar-toggle').classes()).toContain('has-active')
+    expect(wrapper.find('.dt-bar-toggle .dt-badge').text()).toBe('1')
+    expect(firstColumn(wrapper)).toEqual(['West'])
+    wrapper.unmount()
+  })
+
+  it('closing the toolbar also closes the filter row', async () => {
+    const wrapper = mountTable(NUMERIC_HEADERS, NUMERIC_ROWS)
+    await openToolbar(wrapper)
+    await wrapper.findAll('.dt-tool')[0].trigger('click')
+    expect(wrapper.findAll('.dt-filter-input')).toHaveLength(3)
+
+    await wrapper.find('.dt-bar-toggle').trigger('click')
+    expect(wrapper.findAll('.dt-filter-input')).toHaveLength(0)
     wrapper.unmount()
   })
 
@@ -214,6 +257,7 @@ describe('DataTable', () => {
 
   it('searches every column and reports the narrowed count', async () => {
     const wrapper = mountTable(NUMERIC_HEADERS, NUMERIC_ROWS)
+    await openToolbar(wrapper)
     await wrapper.find('.dt-search input').setValue('west')
     expect(firstColumn(wrapper)).toEqual(['West'])
     expect(wrapper.find('.dt-count').text()).toContain('1 / 4 rows')
@@ -222,6 +266,7 @@ describe('DataTable', () => {
 
   it('shows a no-match message when the search excludes everything', async () => {
     const wrapper = mountTable(NUMERIC_HEADERS, NUMERIC_ROWS)
+    await openToolbar(wrapper)
     await wrapper.find('.dt-search input').setValue('zzz')
     expect(wrapper.find('.dt-empty').text()).toBe('No matching rows')
     wrapper.unmount()
@@ -229,6 +274,7 @@ describe('DataTable', () => {
 
   it('filters a single column from the filter row', async () => {
     const wrapper = mountTable(NUMERIC_HEADERS, NUMERIC_ROWS)
+    await openToolbar(wrapper)
     expect(wrapper.find('.dt-filter-input').exists()).toBe(false)
 
     await wrapper.findAll('.dt-tool')[0].trigger('click')
@@ -301,6 +347,7 @@ describe('DataTable', () => {
 
   it('hides columns from the columns menu and restores them', async () => {
     const wrapper = mountTable(NUMERIC_HEADERS, NUMERIC_ROWS)
+    await openToolbar(wrapper)
     await wrapper.findAll('.dt-tool')[1].trigger('click')
 
     const boxes = wrapper.findAll('.dt-pop-check input')
@@ -390,6 +437,8 @@ describe('DataTable', () => {
     await nextTick()
 
     expect(wrapper.find('.dt').classes()).toContain('is-data')
+    // 搜索意图明确，工具条要自己展开，不能聚焦一个看不见的输入框
+    expect(wrapper.find('.dt-bar').exists()).toBe(true)
     expect(document.activeElement).toBe(wrapper.find('.dt-search input').element)
     wrapper.unmount()
   })

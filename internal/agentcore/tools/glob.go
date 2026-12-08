@@ -208,8 +208,10 @@ func literalPrefix(pattern string) string {
 		}
 		literal = append(literal, p)
 	}
-	// The last literal segment is the file name itself, not a directory.
-	if len(literal) > 0 && !strings.HasSuffix(pattern, "/") {
+	// The last literal segment is the file name itself only when no wildcard
+	// stopped the loop. When one did, that segment is a directory: dropping it
+	// would widen the walk for nothing ("sub/*.go" -> "sub", not "").
+	if len(literal) == len(parts) && !strings.HasSuffix(pattern, "/") {
 		literal = literal[:len(literal)-1]
 	}
 	return strings.Join(literal, "/")

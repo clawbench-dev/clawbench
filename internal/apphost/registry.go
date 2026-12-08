@@ -7,8 +7,11 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
+
+	"clawbench/internal/cardkit"
 )
 
 // ManifestFileName 是应用目录里清单的文件名。
@@ -57,6 +60,7 @@ func (r *Registry) Reload() error {
 			r.apps = make(map[string]*Manifest)
 			r.broken = make(map[string]error)
 			r.mu.Unlock()
+			_ = cardkit.Set(nil)
 			return nil
 		}
 		return fmt.Errorf("read apps dir: %w", err)
@@ -68,6 +72,13 @@ func (r *Registry) Reload() error {
 	for _, e := range entries {
 		// 只认目录。根目录里可能有人放了 README，忽略它而不是报错。
 		if !e.IsDir() {
+			continue
+		}
+		// 点开头的是平台自己的东西：安装过程中的暂存目录（.install-*）和
+		// .builtin-seeded 这类标记。应用 id 不允许以点开头（见 idPattern），
+		// 所以跳过它们不会漏掉任何真实应用——而被当成坏应用列出来就会在
+		// 用户装到一半时先弹一条"装得不对"。
+		if strings.HasPrefix(e.Name(), ".") {
 			continue
 		}
 		id := e.Name()
@@ -93,6 +104,13 @@ func (r *Registry) Reload() error {
 	for id, err := range broken {
 		slog.Warn("app manifest is unusable", "app", id, "error", err)
 	}
+
+	// The card registry is derived from the manifests, so it is refreshed
+	// here rather than at each call site. Installing or deleting an app then
+	// takes effect without a restart, and the two registries cannot drift.
+	if err := cardkit.Set(r.CardSpecs()); err != nil {
+		slog.Warn("card registry rejected app declarations", "err", err.Error())
+	}
 	return nil
 }
 
@@ -102,6 +120,28 @@ func (r *Registry) Get(id string) (*Manifest, bool) {
 	defer r.mu.RUnlock()
 	m, ok := r.apps[id]
 	return m, ok
+}
+
+// CardSpecs returns every card declaration among the installed apps.
+//
+// Broken apps contribute nothing: their manifest could not be read, so there
+// is no trustworthy declaration to act on.
+func (r *Registry) CardSpecs() []cardkit.Spec {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	out := make([]cardkit.Spec, 0)
+	for _, m := range r.apps {
+		spec, ok := m.CardSpec()
+		if !ok {
+			continue
+		}
+		if info, err := os.Stat(filepath.Join(r.Dir(m.ID), spec.EntryFile())); err == nil {
+			spec.Version = strconv.FormatInt(info.ModTime().UnixNano(), 10)
+		}
+		out = append(out, spec)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Tag < out[j].Tag })
+	return out
 }
 
 // maxIconBytes 是允许内联的图标上限。图标是给左栏小按钮用的，不需要大图；

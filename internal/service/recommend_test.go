@@ -14,7 +14,7 @@ import (
 )
 
 func setupRecommendTest(t *testing.T) (*ws.ClientSubscription, func()) {
-	db, teardown := setupTestDBForChatSummary(t)
+	db, teardown := setupTestDBForRecommend(t)
 	_ = db
 
 	mgr := ws.NewManagerForTest()
@@ -110,7 +110,7 @@ func TestTriggerChatRecommendation_EmptyConclusion(t *testing.T) {
 }
 
 func TestRecentConversation_LimitsAndOrders(t *testing.T) {
-	db, teardown := setupTestDBForChatSummary(t)
+	db, teardown := setupTestDBForRecommend(t)
 	defer teardown()
 
 	sessionID := "sess-rec-ctx"
@@ -134,15 +134,13 @@ func TestRecentConversation_LimitsAndOrders(t *testing.T) {
 // fall back to the DB raw content so the recommendation LLM still sees the
 // assistant's real conclusion instead of nothing.
 func TestRecentConversation_ReadsRawConclusionFromStrippedMessage(t *testing.T) {
-	db, teardown := setupTestDBForChatSummary(t)
+	db, teardown := setupTestDBForRecommend(t)
 	defer teardown()
 
 	sessionID := "sess-rec-stripped-ctx"
 	_, _ = db.Exec("INSERT INTO chat_sessions (id, project_id, backend, title) VALUES (?, 1, 'claude', 't')", sessionID)
 	_, _ = db.Exec("INSERT INTO chat_history (id, project_id, role, content, session_id, streaming) VALUES (400, 1, 'user', 'please fix', ?, 0)", sessionID)
 	_, _ = db.Exec("INSERT INTO chat_history (id, project_id, role, content, session_id, streaming) VALUES (401, 1, 'assistant', '{\"blocks\":[{\"type\":\"text\",\"text\":\"Fixed. Run the tests to confirm.\"},{\"type\":\"tool_use\",\"name\":\"Bash\",\"input\":{\"command\":\"go test\"}}]}', ?, 0)", sessionID)
-	// The summary exists → enrichMessagesWithSummaries strips the blocks view.
-	_, _ = db.Exec("INSERT INTO summaries (target_type, target_id, summary) VALUES ('chat_message', 401, 'Fixed. Run the tests to confirm.')", sessionID)
 
 	got := recentConversation(context.Background(), sessionID, 2)
 	// The assistant conclusion (text after the last tool_use → no trailing text,
@@ -152,7 +150,7 @@ func TestRecentConversation_ReadsRawConclusionFromStrippedMessage(t *testing.T) 
 }
 
 func TestSaveAndLatestChatRecommendation(t *testing.T) {
-	db, teardown := setupTestDBForChatSummary(t)
+	db, teardown := setupTestDBForRecommend(t)
 	defer teardown()
 	_ = db
 
@@ -166,7 +164,7 @@ func TestSaveAndLatestChatRecommendation(t *testing.T) {
 }
 
 func TestLatestChatRecommendation_RejectsStaleMessage(t *testing.T) {
-	db, teardown := setupTestDBForChatSummary(t)
+	db, teardown := setupTestDBForRecommend(t)
 	defer teardown()
 	_ = db
 
@@ -195,7 +193,7 @@ func TestTriggerChatRecommendation_SurvivesSummaryStrippedContent(t *testing.T) 
 	}))
 	defer srv.Close()
 
-	db, teardown := setupTestDBForChatSummary(t)
+	db, teardown := setupTestDBForRecommend(t)
 	defer teardown()
 	_ = db
 
@@ -213,17 +211,12 @@ func TestTriggerChatRecommendation_SurvivesSummaryStrippedContent(t *testing.T) 
 
 	sessionID := "sess-rec-stripped"
 	_, _ = db.Exec("INSERT INTO chat_sessions (id, project_id, backend, title) VALUES (?, 1, 'claude', 't')", sessionID)
-	// Assistant message whose reading summary ALREADY exists — exactly the state
-	// where GetMessagesBySessionID returns stripped (empty-blocks) content.
 	_, _ = db.Exec(
 		"INSERT INTO chat_history (id, project_id, role, content, session_id, streaming) VALUES (401, 1, 'assistant', '{\"blocks\":[{\"type\":\"text\",\"text\":\"The build passed.\"},{\"type\":\"text\",\"text\":\"Now verify the fix.\"}]}', ?, 0)",
 		sessionID,
 	)
-	_, _ = db.Exec(
-		"INSERT INTO summaries (target_type, target_id, summary) VALUES ('chat_message', 401, 'The build passed. Now verify the fix.')",
-	)
 
-	triggerChatSummarization(context.Background(), sessionID)
+	triggerPostTurnRecommendation(context.Background(), sessionID)
 
 	// The recommendation runs in an async goroutine. Wait until it persists its
 	// result (SaveChatRecommendation) before inspecting buffered WS events.
@@ -273,7 +266,7 @@ func TestTriggerChatSummarization_RecommendSurvivesCancelledCtx(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	db, teardown := setupTestDBForChatSummary(t)
+	db, teardown := setupTestDBForRecommend(t)
 	defer teardown()
 	_ = db
 
@@ -298,7 +291,7 @@ func TestTriggerChatSummarization_RecommendSurvivesCancelledCtx(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 
-	triggerChatSummarization(ctx, sessionID)
+	triggerPostTurnRecommendation(ctx, sessionID)
 
 	// Wait for the detached goroutine to persist its recommendation.
 	waitCtx, waitCancel := context.WithTimeout(context.Background(), 3*time.Second)

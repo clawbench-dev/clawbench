@@ -204,3 +204,43 @@ func TestPatch_FailsWhenConfigPathIsADirectory(t *testing.T) {
 
 	assert.Error(t, Patch(map[string]any{"chat": map[string]any{"page_size": 1}}))
 }
+
+// TestPatch_RefusesEnterpriseLoginWithoutLocalPassword covers the invariant that
+// enterprise login must never be the only way in.
+//
+// The settings endpoint refuses to turn the switch on without a local password;
+// this is the other half, so no later write can take that password away. Only
+// writes that touch `auth` or `password` are gated: an unrelated save must still
+// work on a deployment that was already misconfigured by hand, otherwise the
+// user cannot fix it from the UI.
+func TestPatch_RefusesEnterpriseLoginWithoutLocalPassword(t *testing.T) {
+	dir := withDataDir(t)
+	origCfg := model.ConfigInstance
+	origSession, origCookie, origHash := model.SessionToken, model.CookieToken, model.PasswordHash
+	t.Cleanup(func() {
+		model.ConfigInstance = origCfg
+		model.SessionToken, model.CookieToken, model.PasswordHash = origSession, origCookie, origHash
+	})
+
+	model.ConfigInstance = model.Config{}
+	model.ConfigInstance.Auth.Enterprise.Enabled = true
+	model.SessionToken, model.CookieToken, model.PasswordHash = "", "", nil
+
+	// An auth write would leave the deployment with directory login only.
+	err := Patch(map[string]any{"auth": map[string]any{"enterprise": map[string]any{"default": true}}})
+	assert.ErrorIs(t, err, ErrEnterpriseNeedsLocalPassword)
+	_, statErr := os.Stat(filepath.Join(dir, "config", "config.yaml"))
+	assert.True(t, os.IsNotExist(statErr), "a refused patch must not write anything")
+
+	// A patch that carries a password is the fix, not the risk.
+	require.NoError(t, Patch(map[string]any{"password": "sha256:abc"}))
+
+	// Unrelated writes are never gated: a hand-edited broken config must remain
+	// fixable from the settings UI.
+	require.NoError(t, Patch(map[string]any{"mail": map[string]any{"enabled": true}}))
+
+	// Once the local password exists (the handler updates memory before
+	// writing), auth writes go through again.
+	model.SessionToken = "sha256:abc"
+	require.NoError(t, Patch(map[string]any{"auth": map[string]any{"enterprise": map[string]any{"default": true}}}))
+}

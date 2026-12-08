@@ -1123,44 +1123,6 @@ describe('useGlobalEvents', () => {
         })
     })
 
-    describe('summary_update event dispatch', () => {
-        it('dispatches clawbench-summary-update custom event for chat_message summary_update', () => {
-            const dispatchSpy = vi.spyOn(window, 'dispatchEvent')
-            const ws = connectAndGetWs()
-
-            ws.receive({
-                type: 'event',
-                id: nextId(),
-                event: 'summary_update',
-                data: { targetType: 'chat_message', sessionId: 's1' },
-            })
-
-            expect(dispatchSpy).toHaveBeenCalledWith(
-                expect.objectContaining({ type: 'clawbench-summary-update' })
-            )
-            dispatchSpy.mockRestore()
-        })
-
-        it('does not dispatch custom event for non-chat_message summary_update', () => {
-            const dispatchSpy = vi.spyOn(window, 'dispatchEvent')
-            const ws = connectAndGetWs()
-            ws.sentMessages = [] // clear
-
-            ws.receive({
-                type: 'event',
-                id: nextId(),
-                event: 'summary_update',
-                data: { targetType: 'task_execution' },
-            })
-
-            const customEvents = dispatchSpy.mock.calls.filter(
-                (call: any[]) => call[0]?.type === 'clawbench-summary-update'
-            )
-            expect(customEvents).toHaveLength(0)
-            dispatchSpy.mockRestore()
-        })
-    })
-
     describe('session_title_update event dispatch', () => {
         it('dispatches clawbench-session-title-update with the new title', () => {
             const dispatchSpy = vi.spyOn(window, 'dispatchEvent')

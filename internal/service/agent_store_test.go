@@ -284,8 +284,8 @@ func TestAgentSchemaMatchesProduction(t *testing.T) {
 
 	// Check agents table columns
 	expectedColumns := map[string]bool{
-		"id": true, "name": true, "icon": true, "specialty": true, "backend": true,
-		"command": true, "thinking_effort": true, "thinking_effort_levels": true,
+		"id": true, "name": true, "specialty": true, "backend": true,
+		"thinking_effort": true, "thinking_effort_levels": true,
 		"preferred_mode": true, "preferred_model": true, "preferred_thinking_effort": true,
 		"thinking_effort_by_model": true,
 		// Per-model picks among the agent's own config options (issue #746).
@@ -293,12 +293,16 @@ func TestAgentSchemaMatchesProduction(t *testing.T) {
 		"custom_system_prompt":     true, "avatar": true,
 		"avatar_style": true, "avatar_seed": true,
 		"models": true, "models_auto_detected": true, "sort_order": true,
-		"transport": true, "acp_command": true,
-		"acp_available_modes": true, "acp_available_thinking_efforts": true, "acp_available_commands": true,
+		"acp_command":         true,
+		"acp_available_modes": true, "acp_available_commands": true,
 		// Per-model thinking levels (issue #637): some agents advertise a
 		// different level set per model, so the list is keyed by model id.
 		"acp_thinking_efforts_by_model": true,
 		"acp_available_models":          true,
+		// Whether the runtime has ever ANSWERED a capability probe (set on
+		// success only, including a success with zero models). Persisted so a
+		// restart cannot re-lock an agent that already answered.
+		"acp_initialized": true,
 		// Per-model generic config option lists (issue #746): the "advanced" tab
 		// must be renderable before a session's first message.
 		"acp_extra_config_options": true,

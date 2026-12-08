@@ -96,6 +96,48 @@
 
 > 界面入口：设置 → 身份与偏好。改完下一轮生效，不用重启。
 
+### 企业登录 `auth.enterprise`
+
+用公司的账号目录来验证「你是谁」。**本地密码始终保留**，是公司服务器不可达时的应急入口；这一段只决定「登录页是否多一个企业账号入口」。
+
+| 字段 | 默认 | 说明 |
+|---|---|---|
+| `enabled` | `false` | 开启后登录页多出「企业账号登录」。开着且本地密码为空时，必须登录才能用（不会因为空密码直接放行） |
+| `kind` | `ldap` | 接入方式：`ldap`（域账号 / AD）或 `oidc`（公司统一登录）。一次只用一种，另一种的设置保留着 |
+| `default` | `false` | 登录页是否默认展示企业登录。关着时先显示本地密码，企业入口在下方 |
+| `offline_grace_days` | `0`（按 7 天） | 连不上公司服务器时，最近验证过的账号还能进多少天。`-1`＝不允许离线登录，最大 90 |
+| `ldap.url` | 空 | `ldaps://主机:636` 或 `ldap://主机:389` |
+| `ldap.start_tls` | `false` | 在 `ldap://` 上把连接升级为加密；与 `ldaps://` 不能同时用 |
+| `ldap.insecure_skip_verify` | `false` | 接受自签证书。只在公司用自己的证书时打开 |
+| `ldap.bind_dn` | 空 | 查询用的只读账号。空＝匿名查询（多数目录不允许） |
+| `ldap.bind_password` | 空 | 查询账号密码。**只写不读**，留空＝沿用已存的 |
+| `ldap.base_dn` | 空 | 从哪个目录往下找人，如 `dc=corp,dc=example` |
+| `ldap.user_filter` | `(sAMAccountName={{username}})` | 怎么按账号找人；`{{username}}` 会被替换成员工输入的公司账号 |
+| `ldap.attr_display_name` | `displayName` | 显示名字段（会议里露出的名字取这个） |
+| `ldap.attr_email` | `mail` | 邮箱字段 |
+| `ldap.attr_department` | `department` | 部门字段 |
+| `ldap.attr_employee_id` | `employeeID` | 工号字段 |
+| `ldap.attr_title` | `title` | 职位字段 |
+| `oidc.issuer` | 空 | 公司统一登录的服务地址，如 `https://login.corp.example`（必须是 https） |
+| `oidc.client_id` | 空 | IT 在统一登录系统里登记给 ClawBench 的应用 ID |
+| `oidc.client_secret` | 空 | 应用密钥。**只写不读**，留空＝沿用已存的 |
+| `oidc.scopes` | `openid profile email` | 要申请的授权范围，`openid` 总会自动加上 |
+| `oidc.redirect_url` | 空 | 回调地址，要交给 IT 登记；空＝按当前访问地址自动推导 |
+| `oidc.claim_display_name` | `name` | 显示名取的字段名 |
+| `oidc.claim_email` | `email` | 邮箱取的字段名 |
+| `oidc.claim_department` | `department` | 部门取的字段名 |
+| `oidc.claim_employee_id` | `employee_id` | 工号取的字段名 |
+| `oidc.claim_title` | `title` | 职位取的字段名 |
+| `identity.username` | 空 | 上次验证通过的公司账号 |
+| `identity.display_name` | 空 | 上次验证通过拿到的显示名 |
+| `identity.email` | 空 | 上次验证通过拿到的邮箱 |
+| `identity.department` | 空 | 上次验证通过拿到的部门 |
+| `identity.employee_id` | 空 | 上次验证通过拿到的工号 |
+| `identity.title` | 空 | 上次验证通过拿到的职位 |
+| `identity.source` | 空 | 身份来自哪种接入方式（`ldap` / `oidc`） |
+
+> 界面入口：设置 → 安全 → 企业账号登录。填完可以先点「测试连接」确认地址、查询账号和字段映射都对，再保存。会议参会称呼为空时会自动采用显示名，已经填了的不覆盖。
+
 ### 聊天 `chat`
 
 | 字段 | 默认 | 说明 |
@@ -178,6 +220,10 @@
 | `idle_exit_seconds` | `60` | 多久没听到话就退出连续对话。`0`＝不自动退出 |
 | `barge_in` | `any` | 回答期间怎么插话：`off` / `any` / `keyword` |
 | `barge_in_words` | `等等,停一下` | 选 `keyword` 时用的打断词 |
+| `hotword_mode` | `off` | 热词增强：`off` 关闭 / `auto` 从项目文档（`AGENTS.md` 等）自动提取 / `manual` 用手填的 `hotwords` |
+| `hotwords` | 空 | `manual` 时的热词，逗号或换行分隔。只写说话时真会出现的专有名词，别放「项目」「配置」这类通用词 |
+| `context_mode` | `off` | 上下文增强：`off` 关闭 / `auto` 自动读项目文档生成一句项目说明 / `manual` 用 `context_text` |
+| `context_text` | 空 | `manual` 时的项目说明，帮识别同音词；超过 800 字会被截断 |
 
 每个引擎各有一套自己的配置，切引擎不会覆盖另一个引擎已填的内容：
 
@@ -205,6 +251,7 @@
 | `alibaba.enable_ddc` | `false` | 顺滑处理 |
 | `alibaba.end_window_size` | `800` | 流式判停的静音阈值（毫秒）。松手后引擎也要等够这段静音才交出最后一句，值越大出字越慢 |
 | `alibaba.streaming` | `false` | 边录边传 |
+| `alibaba.hotword_table_id` | 空 | 控制台建的热词表 id。阿里云只认表 id，逐条热词和上下文对它无效 |
 | `tencent.secret_id` | 空 | 腾讯云 API 密钥的 SecretId |
 | `tencent.secret_key` | 空 | 与 SecretId 配对的 SecretKey |
 | `tencent.app_id` | 空 | 账号数字 AppID，**留空即可**：实时识别会用上面的密钥自动查出账号 APPID；密钥无权读取账号信息时才需要手填 |
@@ -213,6 +260,7 @@
 | `tencent.enable_ddc` | `false` | 顺滑处理，去口头语（`filter_modal`） |
 | `tencent.end_window_size` | `1000` | 流式判停的静音阈值，500–2000 毫秒（`vad_silence_time`）。松手后引擎也要等够这段静音，值越大出字越慢 |
 | `tencent.streaming` | `true` | 边录边传。**默认开**；关掉后浏览器把录音转成 WAV 上传（整段识别单次最多 60 秒） |
+| `tencent.hotword_table_id` | 空 | 控制台建的热词表 id。腾讯云只认表 id，逐条热词和上下文对它无效 |
 
 > 界面入口：设置 → 语音识别。麦克风处理与「安静时不送」这几项，会议听记也共用同一份。
 
@@ -257,7 +305,7 @@
 
 | 字段 | 默认 | 说明 |
 |---|---|---|
-| `app_idle_stop_minutes` | `30` | 自己装进来的应用（`{data-dir}/apps/` 下的那些）没人用多久之后自动停掉，把端口和内存收回去。应用是"有人打开才启动"的，这一项是反方向的另一半。写 `0` 表示**永不回收**，应用会一直跑到主服务退出 |
+| `app_idle_stop_minutes` | `30` | 自己装进来的应用（`{data-dir}/apps/` 下的那些）没人用多久之后自动停掉，把端口和内存收回去。应用是"打开页签就启动"的，这一项是反方向的另一半。写 `0` 表示**永不回收**，应用会一直跑到主服务退出 |
 
 > 判据是"最后一次被用到"：启动成功算一次，之后每个转发进来的请求都刷新它。
 > 正在启动的应用不算闲置——启动要几秒的应用，那几秒里它确实还没服务任何人。
@@ -415,7 +463,7 @@
 | `username` | `clawbench` | 挂载时用的用户名。**固定为 `clawbench`，不可修改**：即使手写 `config.yaml` 填了别的值，启动时也会被覆盖回默认值。**与应用登录密码无关**：应用只有一个登录密码、没有用户名，而且它的校验值只存在内存里，服务一重启就会失效，那样会让挂载毫无征兆地开始报 401 |
 | `password` | 空 | 挂载时用的密码。明文存在 `config.yaml`（权限 0600），因为 Basic 认证需要原值本身。**打开共享时如果它是空的，服务端会自动生成一个随机密码**并写进配置，同时 `password_auto` 置 `true`。设置页始终可以查看（默认打码，点眼睛显示）和复制；点「修改」可以自己设一个，**留空保存会重新生成**。密码为空时所有请求都被拒 |
 | `password_auto` | `false` | 只读标记：`true` 表示当前密码是服务端生成的。设置页只用它显示「自动生成 / 我自己设的」这个来源标签，不影响认证 |
-| `read_only` | `true` | 只读。开着时只能浏览和下载；关掉后才能上传、修改、删除 |
+| `read_only` | `false` | 只读。**默认关闭＝可以上传、修改、删除**；打开后只能浏览和下载 |
 | `hide` | `.git`、`node_modules`、`.env`、`.ssh`、`config` | 任何层级都不列出、也访问不到的名字（按目录名 / 文件名匹配，不区分大小写）。写成 `hide: []` 表示什么都不隐藏。设置页里用英文逗号分隔填写 |
 
 > 界面入口：设置 → 功能编排（开关）与 设置 → WebDAV 共享（目录、连接信息、权限）。

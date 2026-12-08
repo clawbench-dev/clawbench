@@ -35,5 +35,12 @@ func isReplayedTurnMeta(conn *ai.ACPConn, payload map[string]any) bool {
 	if rid == "" {
 		return false
 	}
+	// Already used by the turn that is running: this is its own output, not a
+	// replay of the previous one. Without this, a chunk carrying a reused id
+	// mid-reply was dropped as "stale" — the reply lost that stretch both on
+	// screen and in the DB (the accumulator reads the same filtered stream).
+	if ai.ACPConnIsCurrentTurnRequestID(conn, rid) {
+		return false
+	}
 	return ai.ACPConnIsCompletedTurnRequestID(conn, rid)
 }

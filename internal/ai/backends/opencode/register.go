@@ -12,7 +12,8 @@ func init() {
 	backends.Register(&backends.BackendPlugin{
 		ID: "opencode",
 		Spec: model.BackendSpec{
-			ID: "opencode", Backend: "opencode", DefaultCmd: "opencode", Name: "OpenCode", Specialty: "终端编码工具",
+			LoginHint: "运行 opencode auth login",
+			ID:        "opencode", Backend: "opencode", DefaultCmd: "opencode", Name: "OpenCode", Specialty: "终端编码工具",
 			ThinkingEffortLevels: []string{"minimal", "high", "max"},
 			// OpenCode loads its own skills (verified in the shipped binary:
 			// ".config/opencode/skill", ".opencode/skills", the shared

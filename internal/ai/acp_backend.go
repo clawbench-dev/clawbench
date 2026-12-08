@@ -134,6 +134,7 @@ func (b *ACPBackend) ExecuteStream(ctx context.Context, req ChatRequest) (<-chan
 					ErrorCode:   authErr.Code,
 					ErrorSource: "agent",
 					LoginCmd:    acpLoginCommand(b.agent),
+					LoginHint:   acpLoginHint(b.agent),
 					Backend:     b.agent.Backend,
 					LoginQR:     acpLoginQRSupported(b.agent),
 				})
@@ -668,4 +669,13 @@ func acpLoginQRSupported(agent *model.Agent) bool {
 	}
 	spec := model.FindSpecByBackend(agent.Backend)
 	return spec != nil && spec.QRLoginCmd != ""
+}
+
+// acpLoginHint returns the backend-declared sign-in instruction carried on an
+// auth_required event. Empty for agents without a backend spec (custom ACP).
+func acpLoginHint(agent *model.Agent) string {
+	if agent == nil {
+		return ""
+	}
+	return model.BackendLoginHint(agent.Backend)
 }

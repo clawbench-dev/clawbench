@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"sync"
 	"time"
@@ -13,6 +14,8 @@ import (
 	"clawbench/internal/ai"
 	"clawbench/internal/model"
 	"clawbench/internal/ws"
+
+	"github.com/google/uuid"
 )
 
 // activeStreams tracks all in-flight SessionExecutor instances. It lets the
@@ -75,6 +78,10 @@ const (
 	eventTypeContentReset = "content_reset"
 	// eventTypeDone is the stream event type for stream completion.
 	eventTypeDone = "done"
+	// eventTypeFinalBlocks carries a finished turn's final content blocks so the
+	// client can adopt them instead of reconciling its live copy against the DB
+	// snapshot. Emitted by runTurnFinalize right after Finalize.
+	eventTypeFinalBlocks = "final_blocks"
 
 	// aiInternalErrorMessage is the fallback shown to the user when a turn
 	// panics; the emitter and the test that pins the message share one copy so
@@ -113,6 +120,13 @@ const (
 	contentKeyType = "type"
 	// contentKeyReason is the JSON key for reason in content blocks.
 	contentKeyReason = "reason"
+	// contentKeyTitle is the JSON key for title in payload maps.
+	contentKeyTitle = "title"
+	// sourceManual / sourceAuto are the two provenance values shared by task
+	// triggers, subscription sources and the STT mode settings: set by hand
+	// versus derived automatically.
+	sourceManual = "manual"
+	sourceAuto   = "auto"
 
 	// flushInterval rate-limits streaming persistence of the assistant message.
 	// ACP backends emit bursts of incremental events (thinking/content deltas)
@@ -155,11 +169,6 @@ const (
 	// terminal WS event the frontend waits on, so a slow one is exactly the
 	// "cancel hangs for seconds" symptom. Normal finalize is well under this.
 	slowFinalizeThreshold = 500 * time.Millisecond
-
-	// slowSummarizeThreshold is how long triggerChatSummarization may take
-	// before it is reported. It is called synchronously from Finalize, so its
-	// duration is added directly to how long a cancel takes to appear finished.
-	slowSummarizeThreshold = 200 * time.Millisecond
 
 	// slowCancelThreshold is how long CancelSession may spend on the caller's
 	// goroutine (the WS read loop) before it is reported. Cancelling the agent
@@ -237,12 +246,12 @@ type RunConfig struct {
 	// SpeakerID mirrors TurnSpec.SpeakerID (member row id) for attribution.
 	SpeakerID string
 
-	// SuppressSummarization mirrors TurnSpec.SuppressSummarization: skip the
+	// SuppressRecommendation mirrors TurnSpec.SuppressRecommendation: skip the
 	// post-finalize summarization/recommendation for this run. Set for group
 	// member turns, which write to the group timeline and are summarized once
 	// by the orchestrator instead (decision #55). Keeps the executor free of
 	// group knowledge.
-	SuppressSummarization bool
+	SuppressRecommendation bool
 
 	// --- ModeInteractive only ---
 	// LocalizeError formats error messages for display.
@@ -293,6 +302,10 @@ type RunResult struct {
 type SessionExecutor struct {
 	cfg RunConfig
 	ctx context.Context
+	// cardIDPrefix prefixes every card block this executor creates. It is
+	// derived once per message id so buildResult and Finalize agree; when no
+	// id exists (bare tests) a uuid keeps two executors from colliding.
+	cardIDPrefix string
 
 	// mu guards the accumulated state below. It is normally owned by the single
 	// event-loop goroutine (handleNonTerminalEvent/buildResult/Finalize all run
@@ -365,6 +378,11 @@ type SessionExecutor struct {
 	// the ticker in RunWithChannel), so it needs no lock of its own.
 	coalescer *streamCoalescer
 
+	// connKey is the session id the stream_seq numbers are keyed by (set at
+	// construction; timelineSID() needs the executor to be complete, so it is
+	// cached rather than recomputed per event).
+	connKey string
+
 	// steerSplit records that this turn's reply was split at a mid-turn
 	// injection. The injection could only have been made from this session's own
 	// UI, so the user is provably looking at it: Finalize must re-anchor
@@ -410,7 +428,16 @@ func NewSessionExecutor(ctx context.Context, cfg RunConfig) *SessionExecutor {
 	// The coalescer forwards merged deltas through the real WS fan-out. Injected
 	// as a callback so the coalescer stays free of executor state and can be
 	// unit-tested on its own.
-	e.coalescer = &streamCoalescer{emit: e.emitStreamEvent}
+	// Coalesced deltas go through the delivery-aware sink when the WS layer is
+	// activated: a frame whose subscriber queue was full is then resent in place
+	// instead of vanishing ("a few list items are missing"). Without activation
+	// the plain emit path is used, exactly as before.
+	e.coalescer = &streamCoalescer{emit: e.emitStreamEvent, sessionID: e.timelineSID(), deliver: e.deliverCoalesced}
+	// Every event this executor forwards carries the timeline's stream_seq, so
+	// that a stretch of content that never reached the client (a full channel on
+	// the ACP notification goroutine, a WebSocket queue that was full) is
+	// detectable instead of silently absent from the reply.
+	e.connKey = e.timelineSID()
 	// Resolve the streaming row ONCE when the caller did not supply one. The
 	// production caller (run_turn.go) always passes the placeholder id it just
 	// created, because content writes must target THAT row even when several
@@ -423,6 +450,7 @@ func NewSessionExecutor(ctx context.Context, cfg RunConfig) *SessionExecutor {
 	if e.cfg.StreamingMessageID <= 0 && store.DBReady() {
 		e.cfg.StreamingMessageID = GetStreamingMessageID(e.cfg.effectiveTimelineSessionID())
 	}
+	e.refreshCardIDPrefix()
 	// Register so graceful shutdown can flush this stream's accumulated blocks.
 	// Removed by unregisterActiveStream once the executor has finished.
 	activeStreams.Store(cfg.SessionID, e)
@@ -430,7 +458,7 @@ func NewSessionExecutor(ctx context.Context, cfg RunConfig) *SessionExecutor {
 }
 
 // timelineSID is the session this run writes its timeline to (chat_history
-// rows, thinking, tool calls, summaries) and broadcasts WS events on. It equals
+// rows, thinking, tool calls) and broadcasts WS events on. It equals
 // cfg.SessionID unless a group turn redirected it to the group session.
 //
 // Connection semantics (external_session_id, transport, model, cancel reason,
@@ -444,6 +472,32 @@ func (e *SessionExecutor) timelineSID() string {
 // transport are separable (and so emit never re-enters the coalescer).
 func (e *SessionExecutor) emitStreamEvent(event ai.StreamEvent) {
 	ws.EmitToSession(e.timelineSID(), event)
+}
+
+// deliverCoalesced hands one flushed batch to the WS delivery layer.
+//
+// Returns the number of frames the client did not receive. Only the frame-level
+// queue is involved here: the batch has already been numbered at creation, so a
+// resend carries the same numbers and the client sees a continuous stream.
+// Without an activated delivery layer this is a no-op and emitStreamEvent (the
+// coalescer's own emit) does the fan-out.
+func (e *SessionExecutor) deliverCoalesced(sessionID string, events []ai.StreamEvent) int {
+	if !ai.SessionHasSubscriber(sessionID) {
+		// Nobody subscribed: the client loads history when it subscribes, so this
+		// is not a loss a user ever saw.
+		for _, ev := range events {
+			_ = ai.DeliverSessionEvent(sessionID, ev)
+		}
+		return 0
+	}
+	for _, ev := range events {
+		if !ai.DeliverSessionEvent(sessionID, ev) {
+			// No delivery layer wired (tests): fall back to the plain fan-out,
+			// which is what the coalescer's own emit did.
+			e.emitStreamEvent(ev)
+		}
+	}
+	return 0
 }
 
 // flushCoalesced pushes any buffered delta to WS clients immediately.
@@ -496,13 +550,15 @@ func FlushStreamingNow() {
 // streaming=0. So an empty registry means every known stream has been fully
 // persisted.
 //
-// One caveat: RunWithChannel's deferred unregister runs between the event loop
-// exiting and Finalize running, so an executor can be briefly absent from the
-// registry before its streaming=0 is written. If this wait lands in that tiny
-// window it may return "drained" early. That is safe in the shutdown sequence
-// because FlushStreamingNow has already snapshotted the streaming row (with
-// thinking) and Finalize does not depend on the AI process staying alive —
-// the stream still finalizes while the process shuts down.
+// One caveat, and it is about the START of a turn, not its end: an entry is
+// absent both BEFORE NewSessionExecutor runs and after Finalize. A turn that has
+// claimed its session but not yet built its executor (placeholder insert,
+// backend create, ExecuteStream) is invisible here, so "the registry is empty"
+// does not mean "no turn is running" — a caller that needs that guarantee (test
+// fixtures restoring global state) must also check service.TurnActivityForTest.
+// The reverse direction is exact: entries are removed by unregisterActiveStream
+// as the LAST statement of Finalize and by abandonTurn, never on RunWithChannel's
+// exit, so an empty registry really does mean every known stream is persisted.
 //
 // Polling is used instead of a condition variable because the registry is a
 // sync.Map with no add/remove hooks; 25ms is far below the 500ms flush window
@@ -845,6 +901,12 @@ func (e *SessionExecutor) handleNonTerminalEvent(event ai.StreamEvent) {
 // flush window via persistContextStateToPending — see handleNonTerminalEvent.
 func (e *SessionExecutor) forwardEvent(event ai.StreamEvent) {
 	forwardEvent := event
+	if forwardEvent.StreamSeq == 0 {
+		// Numbered here when the backend did not (the built-in agent, CLI
+		// parsers): a numbered stretch after an unnumbered one is what lets the
+		// delivery layer, and the client, tell that something is missing.
+		ai.NumberStreamEventForSession(&forwardEvent, e.connKey)
+	}
 	if (event.Type == eventTypeToolUse || event.Type == eventTypeToolResult) && event.Tool != nil {
 		meta := ai.ExtractToolCallMeta(event)
 		forwardEvent.ToolMeta = &meta
@@ -1021,6 +1083,20 @@ func warningFromTerminalError(event ai.StreamEvent) ai.StreamEvent {
 	return warn
 }
 
+// refreshCardIDPrefix keeps card ids stable within one message and distinct
+// across messages. Called at construction and after a steer split.
+//
+// With no message id the prefix carries a uuid. The ownership check cannot
+// trace such a card (there is no message to look up), so it accepts it; the
+// uuid keeps two id-less executors from overwriting each other's decisions.
+func (e *SessionExecutor) refreshCardIDPrefix() {
+	if e.cfg.StreamingMessageID > 0 {
+		e.cardIDPrefix = fmt.Sprintf("card-%d", e.cfg.StreamingMessageID)
+		return
+	}
+	e.cardIDPrefix = "card-local-" + uuid.New().String()
+}
+
 // postProcessBlocks applies finalize post-processing on blocks:
 // clawbench-ask-question conversion, rejected-tool removal, thinking-block merging,
 // terminal thinking completion, and terminal tool completion.
@@ -1033,7 +1109,13 @@ func warningFromTerminalError(event ai.StreamEvent) ai.StreamEvent {
 // and CloseUnfinishedTools correct here: nothing can still be running once the
 // turn is over. Neither is applied on the streaming flush path, where done=false
 // is a real, current fact.
-func (e *SessionExecutor) postProcessBlocks(blocks []model.ContentBlock) []model.ContentBlock {
+func (e *SessionExecutor) postProcessBlocks(blocks []model.ContentBlock, allowCards bool) []model.ContentBlock {
+	// Declared card tags become card blocks. A cancelled turn produced no
+	// usable answer, so its tags must not become cards the user can act on.
+	if allowCards {
+		blocks = ai.ConvertCardBlocks(blocks, e.cardIDPrefix)
+	}
+
 	// Ask-question detection (interactive mode only)
 	if e.cfg.Mode == ModeInteractive {
 		if ai.StringsContainsAnyBlock(blocks, "<clawbench-ask-question") {
@@ -1101,7 +1183,7 @@ func (e *SessionExecutor) buildResult(receivedTerminal bool, wallStart time.Time
 	wallMs := int(time.Since(wallStart).Milliseconds())
 
 	// Apply finalize post-processing on blocks
-	blocks := e.postProcessBlocks(e.blocks)
+	blocks := e.postProcessBlocks(e.blocks, true)
 
 	// Inject WallMs into metadata
 	if e.responseMetadata == nil {
@@ -1599,6 +1681,7 @@ func (e *SessionExecutor) splitAtSteerBoundaryLocked(queueID string) bool {
 // Caller holds e.mu.
 func (e *SessionExecutor) resetForSplitLocked(newMessageID int64) {
 	e.cfg.StreamingMessageID = newMessageID
+	e.refreshCardIDPrefix()
 	e.blocks = nil
 	e.responseMetadata = nil
 	e.lastWrittenContent = ""
@@ -1621,7 +1704,7 @@ func (e *SessionExecutor) resetForSplitLocked(newMessageID int64) {
 // a normal finalize, so the completed half is indistinguishable from any other
 // finalized assistant message. Caller holds e.mu.
 func (e *SessionExecutor) buildSplitContentLocked() string {
-	blocks := e.postProcessBlocks(e.blocks)
+	blocks := e.postProcessBlocks(e.blocks, true)
 	// Mirror Finalize: ConvertAskQuestionBlocks creates ask-* tool blocks that
 	// the normal upsert path never saw, and CloseUnfinishedTools closed the tools
 	// this half will never see a result for — persist the whole set against the
@@ -1783,6 +1866,13 @@ func (e *SessionExecutor) flushStreamingLocked(includeThinking bool) {
 // injectSessionMetadata populates ACP mode, thinking effort, transport, and model
 // into the response metadata from session-level state.
 func (e *SessionExecutor) injectSessionMetadata(meta *ai.Metadata) {
+	// Metadata may be absent: a backend that reports none leaves responseMetadata
+	// nil, and every field below is a plain assignment into it. Callers therefore
+	// must not be required to synthesize an empty struct, and this function is a
+	// no-op without one.
+	if meta == nil {
+		return
+	}
 	if s := ai.GetACPConnManager().GetCachedStateByClawbenchSID(e.cfg.SessionID); s.Mode != nil || s.Effort != nil {
 		if s.Mode != nil && s.Mode.CurrentModeID != "" {
 			meta.Mode = s.Mode.CurrentModeID
@@ -2059,7 +2149,7 @@ func (e *SessionExecutor) Finalize(result RunResult, eventCh <-chan ai.StreamEve
 	// unconverted blocks and the frontend renders clawbench-ask-question as plain text
 	// instead of an interactive card.
 	donePost := ft.phase("post_process")
-	blocks = e.postProcessBlocks(blocks)
+	blocks = e.postProcessBlocks(blocks, result.CancelReason == "")
 
 	// Persist the terminal tool-call rows (see persistToolCalls): converted ask
 	// blocks, plus every tool the streaming flush wrote while it was still
@@ -2144,22 +2234,20 @@ func (e *SessionExecutor) Finalize(result RunResult, eventCh <-chan ai.StreamEve
 			slog.String("err", err.Error()))
 	}
 
-	// Trigger summarization for all assistant messages in this session that
-	// don't yet have a summary. SetSessionRunning(false) uses skipEvent=true
-	// (the caller emits its own terminal event), so triggerChatSummarization
-	// would never be reached via that path. Call it here instead, right after
-	// the message is finalized and streaming=0 is persisted.
-	doneSummarize := ft.phase("summarize")
-	if msgID > 0 && !e.cfg.SuppressSummarization {
-		// Group member turns write to the GROUP timeline, so summarizing here
-		// would run once per member per round (N LLM calls) and emit a
-		// recommendation for every member's reply. The group orchestrator sets
-		// SuppressSummarization for member turns and summarizes once at the end
+	// Fire the post-turn recommendation. SetSessionRunning(false) uses
+	// skipEvent=true (the caller emits its own terminal event), so this hook is
+	// never reached via that path; call it here, right after the message is
+	// finalized and streaming=0 is persisted.
+	doneRecommend := ft.phase("recommend")
+	if msgID > 0 && !e.cfg.SuppressRecommendation {
+		// Group member turns write to the GROUP timeline, so firing here would
+		// emit a recommendation for every member's reply. The group orchestrator
+		// sets SuppressRecommendation for member turns and fires once at the end
 		// instead (decision #55). The flag keeps this executor free of group
 		// knowledge — it must not query session_type.
-		triggerChatSummarization(e.ctx, e.timelineSID())
+		triggerPostTurnRecommendation(e.ctx, e.timelineSID())
 	}
-	doneSummarize()
+	doneRecommend()
 
 	// Save metadata to dedicated table for analytical queries
 	doneMeta := ft.phase("save_metadata")

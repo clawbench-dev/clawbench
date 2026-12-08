@@ -32,6 +32,7 @@ import { installMediaFullscreenGuard } from './utils/mediaFullscreenGuard.ts'
 import { installInlineZoom } from './utils/inlineZoom.ts'
 import { installSvgMediaAutoFit } from './utils/svgMediaFit.ts'
 import { installChunkLoadRecovery } from './utils/chunkLoadRecovery.ts'
+import { installJankMonitor } from './utils/jankMonitor.ts'
 import { renderCrashRecovery } from './utils/renderCrashRecovery.ts'
 
 configureMarkedRenderer()
@@ -244,6 +245,11 @@ async function bootstrap() {
   })
 
   app.mount('#app')
+
+  // Installed AFTER mount: the initial evaluation + first render are a known
+  // one-off cost, and reporting them on every load would be noise. From here on
+  // a main-thread stall is unexpected and gets one line (see utils/jankMonitor).
+  installJankMonitor()
 
   // Register the PWA service worker, subject to the gates in the helper (secure
   // context, top-level frame, not the native app, and /sw.js actually served as

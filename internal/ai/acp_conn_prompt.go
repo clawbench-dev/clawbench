@@ -57,6 +57,7 @@ func (c *ACPConn) Prompt(ctx context.Context, prompt []acp.ContentBlock, streamC
 	// THIS turn only, since it becomes the replay baseline when the turn
 	// completes (see ACPConn.turnRequestIDs).
 	c.resetTurnRequestIDs()
+	c.resetThinkingCloseState()
 
 	c.mu.Lock()
 	client := c.client
@@ -644,6 +645,11 @@ func (c *ACPConn) emitPromptResponseUsage(usage *acp.Usage, respMeta map[string]
 	// ratio the frontend renders. A size stays 0 until a real notification
 	// reports the window (the frontend drops size=0 events, so a fresh session
 	// simply shows no context chip until then).
+	//
+	// The exception is a backend that never sends usage_update at all (Qoder,
+	// issue #790): there it derives used/size from this turn's own input —
+	// see applyTurnInputAsContext.
+	applyTurnInputAsContext(usageState, acc, backendID)
 	if usageState.Used <= 0 {
 		if sum := sumCategory(usageState.UsageByCategory); sum > 0 {
 			usageState.Used = int(sum)
@@ -654,6 +660,60 @@ func (c *ACPConn) emitPromptResponseUsage(usage *acp.Usage, respMeta map[string]
 	// whose cached window was regressed to 0 must not wipe a previously-known
 	// non-zero window still held by the connection.
 	c.SetCachedUsageState(MergeUsageState(c.GetCachedUsageState(), usageState))
+}
+
+// contextWindowForBackend is the context window assumed for backends that
+// report token counts without ever reporting a window. Qoder's ACP adapter
+// sends no usage_update at all (issue #790), so the chip would otherwise have a
+// used number and no size. 200k matches the CLI's own transcript math
+// (context_usage_ratio = input_tokens / 200000, checked against real Qoder
+// transcripts) and its default model's window.
+func contextWindowForBackend(backendID string) int {
+	switch backendID {
+	case "qoder", "qodercn":
+		return 200000
+	}
+	return 0
+}
+
+// applyTurnInputAsContext fills used/size from the turn's input when the agent
+// never reported a context window (see contextWindowForBackend).
+//
+// used = the LAST model call's input tokens. The merged accumulators report the
+// turn SUM (that is deliberate — the token ledger wants the sum), and the
+// PromptResponse.Usage snapshot is also a sum over the turn's calls, so
+// neither can stand in for occupancy. The per-model _meta counter is the one
+// snapshot latest-merge keeps, i.e. the final call. It is only used when it
+// cannot exceed the turn's own total, so a backend whose "sum" is really just
+// the last call (single-call turn) still works.
+func applyTurnInputAsContext(state *UsageState, acc *MetaExtraction, backendID string) {
+	if state == nil || state.Size > 0 {
+		return
+	}
+	size := contextWindowForBackend(backendID)
+	if size <= 0 {
+		return
+	}
+	used := 0
+	if acc != nil && acc.Usage != nil {
+		used = acc.Usage.InputTokens
+	}
+	if used > state.InputTokens {
+		// The snapshot outgrew the turn total — it describes a different
+		// request than this turn; do not trust it as occupancy.
+		used = 0
+	}
+	if used <= 0 {
+		// Last resort: the turn made a single call, so its total input is
+		// that call's input. Avoid claiming a window the used side cannot
+		// back (the frontend would draw a full bar at 0%).
+		used = state.InputTokens
+	}
+	if used <= 0 || used > size {
+		return
+	}
+	state.Used = used
+	state.Size = size
 }
 
 // ptrIntVal dereferences a *int, returning 0 for nil.

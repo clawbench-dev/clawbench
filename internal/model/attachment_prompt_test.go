@@ -507,3 +507,62 @@ func TestQuotePromptPrefix_IsRegisteredAsStripRule(t *testing.T) {
 	assert.Equal(t, "[Quote ", QuotePromptPrefix)
 	assert.True(t, strings.HasPrefix(QuotePromptPrefix, "["))
 }
+
+// TestClassifyAttachments_ItemIsItsOwnBucket 钉住"应用条目不走文件/URL 桶"。
+//
+// 条目没有 Path（它的内容是标题 + 正文 + 图片路径列表）。掉进文件桶会让 AI 去
+// 读一个空路径，掉进 URL 桶会让它把标题当地址。
+func TestClassifyAttachments_ItemIsItsOwnBucket(t *testing.T) {
+	entries := []FileEntry{{
+		Kind:     "item",
+		Title:    "把导出功能补上",
+		Subtitle: "待办 · 未完成",
+		Text:     "待办 #12：把导出功能补上",
+		Images:   []string{"/p/.clawbench/uploads/ab.png", "/p/.clawbench/uploads/cd.png"},
+	}}
+	parts := ClassifyAttachments(entries, nil)
+
+	assert.Empty(t, parts.FileLabels)
+	assert.Empty(t, parts.DirPaths)
+	assert.Empty(t, parts.URLs)
+	require.Len(t, parts.Items, 1)
+	assert.Equal(t, "把导出功能补上", parts.Items[0].Title)
+	assert.Equal(t, []string{"/p/.clawbench/uploads/ab.png", "/p/.clawbench/uploads/cd.png"}, parts.Items[0].Images)
+}
+
+// TestApplyAttachmentPrefixes_ItemRendersTitleImagesAndText 钉住条目的 prompt 形状。
+//
+// 三件事一起断：编号信封、图片路径单独一行、正文原样跟在后面。少任何一条都是
+// 静默失败——AI 只看到标题就答，或者图片永远没被打开。
+func TestApplyAttachmentPrefixes_ItemRendersTitleImagesAndText(t *testing.T) {
+	parts := AttachmentPromptParts{Items: []ItemPrompt{{
+		Title:    "把导出功能补上",
+		Subtitle: "待办 · 未完成",
+		Text:     "待办 #12：把导出功能补上\n状态：未完成",
+		Images:   []string{"/p/.clawbench/uploads/ab.png"},
+	}}}
+
+	got := ApplyAttachmentPrefixes("帮我看看这个", nil, nil, parts)
+
+	assert.Contains(t, got, "[Item 1/1] 把导出功能补上 (待办 · 未完成)")
+	assert.Contains(t, got, "[Images: /p/.clawbench/uploads/ab.png]")
+	assert.Contains(t, got, "待办 #12：把导出功能补上\n状态：未完成")
+	assert.True(t, strings.HasPrefix(got, "帮我看看这个"), "用户自己的话仍在前")
+}
+
+// TestItemHeaderFallsBackToTextAndStaysOneLine：没有标题时用正文首行，且永远
+// 只有一行——标题剥离规则是 stripToNewline，多一行就会漏进会话标题。
+func TestItemHeaderFallsBackToTextAndStaysOneLine(t *testing.T) {
+	header := itemHeader(ItemPrompt{Text: "\n\n第一行正文\n第二行"}, 1, 2)
+	assert.Equal(t, "[Item 1/2] 第一行正文", header)
+	assert.NotContains(t, header, "\n")
+
+	assert.Equal(t, "[Item 1/1] (untitled)", itemHeader(ItemPrompt{}, 1, 1))
+}
+
+// TestHasAttachmentEntries_IgnoresItemOnly 与引用同理：条目是用户明确指过来的
+// 东西，不该触发"别乱读媒体文件"那套规则。
+func TestHasAttachmentEntries_IgnoresItemOnly(t *testing.T) {
+	assert.False(t, HasAttachmentEntries([]FileEntry{{Kind: "item", Title: "x"}}))
+	assert.True(t, HasAttachmentEntries([]FileEntry{{Kind: "item", Title: "x"}, {Path: "/a.png"}}))
+}

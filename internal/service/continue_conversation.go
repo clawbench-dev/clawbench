@@ -66,14 +66,14 @@ func CheckContinueSession(execID int64) (bool, string, error) {
 }
 
 // ContinueFromExecution creates a new chat session from a task execution,
-// copying the original session's chat_history and summaries. If a continued session
+// copying the original session's chat_history. If a continued session
 // already exists (and is not archived), it returns the existing session ID with
 // alreadyExists=true.
 //
 // In production, DB has MaxOpenConns=1 so all writes are serialized through a single
 // connection — this provides the same atomicity guarantee as BEGIN IMMEDIATE without
 // the risk of connection-pool deadlocks in test environments.
-func ContinueFromExecution(execID int64, projectPath string) (sessionID string, alreadyExists bool, err error) { //nolint:gocognit,gocyclo // multi-step session continuation with dedup
+func ContinueFromExecution(execID int64, projectPath string) (sessionID string, alreadyExists bool, err error) { //nolint:gocyclo // multi-step session continuation with dedup
 	// 1. Get execution info
 	var sourceSessionID string
 	var taskID int64
@@ -212,7 +212,7 @@ func ContinueFromExecution(execID int64, projectPath string) (sessionID string, 
 	// h.created_at > s2.last_read_at). Instead, we let the database assign CURRENT_TIMESTAMP,
 	// which guarantees format consistency. Message ordering relies on auto-increment id, not created_at.
 	rows, err := store.ReadDB().Query(
-		"SELECT id, project_id, role, content, files, backend, agent_id FROM chat_history WHERE session_id = ? AND streaming = 0 ORDER BY id",
+		"SELECT id, project_id, role, content, preview, files, backend, agent_id FROM chat_history WHERE session_id = ? AND streaming = 0 ORDER BY id",
 		sourceSessionID,
 	)
 	if err != nil {
@@ -225,6 +225,7 @@ func ContinueFromExecution(execID int64, projectPath string) (sessionID string, 
 		projectID int64
 		role      string
 		content   string
+		preview   string
 		files     sql.NullString
 		backend   string
 		agentID   string
@@ -232,18 +233,18 @@ func ContinueFromExecution(execID int64, projectPath string) (sessionID string, 
 	var messages []sourceMsg
 	for rows.Next() {
 		var m sourceMsg
-		if err := rows.Scan(&m.id, &m.projectID, &m.role, &m.content, &m.files, &m.backend, &m.agentID); err != nil {
+		if err := rows.Scan(&m.id, &m.projectID, &m.role, &m.content, &m.preview, &m.files, &m.backend, &m.agentID); err != nil {
 			return "", false, fmt.Errorf("failed to scan source message: %w", err)
 		}
 		messages = append(messages, m)
 	}
 
-	// Insert messages and build old ID -> new ID mapping for summaries
+	// Insert messages and build the old -> new id mapping for detail rows.
 	idMap := make(map[int64]int64)
 	for _, m := range messages {
 		result, err := store.WriteExec(
-			"INSERT INTO chat_history (project_id, role, content, files, session_id, backend, streaming, agent_id) VALUES (?, ?, ?, ?, ?, ?, 0, ?)",
-			m.projectID, m.role, m.content, m.files, newSessionID, m.backend, m.agentID,
+			"INSERT INTO chat_history (project_id, role, content, preview, files, session_id, backend, streaming, agent_id) VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?)",
+			m.projectID, m.role, m.content, m.preview, m.files, newSessionID, m.backend, m.agentID,
 		)
 		if err != nil {
 			return "", false, fmt.Errorf("failed to copy message %d: %w", m.id, err)
@@ -252,29 +253,6 @@ func ContinueFromExecution(execID int64, projectPath string) (sessionID string, 
 		idMap[m.id] = newID
 	}
 
-	// 10. Copy summaries (chat_message type — covers both interactive and
-	// scheduled sessions since the scheduler now stores summaries as "chat_message"
-	// keyed by the assistant message ID, same as interactive sessions).
-	for oldID, newID := range idMap {
-		var summary string
-		err := store.ReadDB().QueryRow(
-			"SELECT summary FROM summaries WHERE target_type = 'chat_message' AND target_id = ?",
-			oldID,
-		).Scan(&summary)
-		if errors.Is(err, sql.ErrNoRows) {
-			continue
-		}
-		if err != nil {
-			return "", false, fmt.Errorf("failed to query summary for message %d: %w", oldID, err)
-		}
-		_, err = store.WriteExec(
-			"INSERT OR REPLACE INTO summaries (target_type, target_id, summary, created_at) VALUES ('chat_message', ?, ?, CURRENT_TIMESTAMP)",
-			newID, summary,
-		)
-		if err != nil {
-			return "", false, fmt.Errorf("failed to copy summary for message %d: %w", oldID, err)
-		}
-	}
 	if err := copySessionDetailTables(idMap, sourceSessionID, newSessionID); err != nil {
 		return "", false, err
 	}
@@ -328,7 +306,7 @@ type ForkRequest struct {
 }
 
 // ForkSession creates a new single-chat session by copying non-streaming
-// messages and summaries from the source session. Unlike ContinueFromExecution,
+// messages from the source session. Unlike ContinueFromExecution,
 // this does NOT copy external_session_id — the forked session starts fresh.
 // If beforeMessageID > 0, only messages up to and including the assistant reply
 // following the specified user message are copied. The title is provided by the caller.
@@ -531,7 +509,7 @@ const (
 )
 
 // forkChatWithCopiedMessages is the original fork path: copy the source's
-// messages, summaries and detail rows into a new single-chat session.
+// messages and detail rows into a new single-chat session.
 func forkChatWithCopiedMessages(req ForkRequest, projectID int64, backend, agentID, agentSource, modelName string, cutBeforeID int64) (string, error) {
 	// sort_order stays at its default 0 so the fork lands at the top of the
 	// manual order (#492) via the updated_at DESC tiebreak.
@@ -561,9 +539,6 @@ func forkChatWithCopiedMessages(req ForkRequest, projectID int64, backend, agent
 
 	idMap, err := copySessionMessages(req.SourceSessionID, newSessionID, cutBeforeID)
 	if err != nil {
-		return "", err
-	}
-	if err := copySessionSummaries(idMap); err != nil {
 		return "", err
 	}
 	if err := copySessionDetailTables(idMap, req.SourceSessionID, newSessionID); err != nil {
@@ -623,7 +598,7 @@ func checkSessionLimit(projectPath string) error {
 // If beforeMessageID > 0, only messages with id <= beforeMessageID are copied.
 // Returns a map from old message IDs to new message IDs.
 func copySessionMessages(sourceSessionID, newSessionID string, beforeMessageID int64) (map[int64]int64, error) {
-	query := "SELECT id, project_id, role, content, files, backend, agent_id FROM chat_history WHERE session_id = ? AND streaming = 0"
+	query := "SELECT id, project_id, role, content, preview, files, backend, agent_id FROM chat_history WHERE session_id = ? AND streaming = 0"
 	args := []any{sourceSessionID}
 	if beforeMessageID > 0 {
 		query += " AND id <= ?"
@@ -641,6 +616,7 @@ func copySessionMessages(sourceSessionID, newSessionID string, beforeMessageID i
 		projectID int64
 		role      string
 		content   string
+		preview   string
 		files     sql.NullString
 		backend   string
 		agentID   string
@@ -648,7 +624,7 @@ func copySessionMessages(sourceSessionID, newSessionID string, beforeMessageID i
 	var messages []sourceMsg
 	for rows.Next() {
 		var m sourceMsg
-		if err := rows.Scan(&m.id, &m.projectID, &m.role, &m.content, &m.files, &m.backend, &m.agentID); err != nil {
+		if err := rows.Scan(&m.id, &m.projectID, &m.role, &m.content, &m.preview, &m.files, &m.backend, &m.agentID); err != nil {
 			return nil, fmt.Errorf("failed to scan source message: %w", err)
 		}
 		messages = append(messages, m)
@@ -657,8 +633,8 @@ func copySessionMessages(sourceSessionID, newSessionID string, beforeMessageID i
 	idMap := make(map[int64]int64)
 	for _, m := range messages {
 		result, err := store.WriteExec(
-			"INSERT INTO chat_history (project_id, role, content, files, session_id, backend, streaming, agent_id) VALUES (?, ?, ?, ?, ?, ?, 0, ?)",
-			m.projectID, m.role, m.content, m.files, newSessionID, m.backend, m.agentID,
+			"INSERT INTO chat_history (project_id, role, content, preview, files, session_id, backend, streaming, agent_id) VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?)",
+			m.projectID, m.role, m.content, m.preview, m.files, newSessionID, m.backend, m.agentID,
 		)
 		if err != nil {
 			return nil, fmt.Errorf("failed to copy message %d: %w", m.id, err)
@@ -667,31 +643,6 @@ func copySessionMessages(sourceSessionID, newSessionID string, beforeMessageID i
 		idMap[m.id] = newID
 	}
 	return idMap, nil
-}
-
-// copySessionSummaries copies summaries from old message IDs to new message IDs.
-func copySessionSummaries(idMap map[int64]int64) error {
-	for oldID, newID := range idMap {
-		var summary string
-		err := store.ReadDB().QueryRow(
-			"SELECT summary FROM summaries WHERE target_type = 'chat_message' AND target_id = ?",
-			oldID,
-		).Scan(&summary)
-		if errors.Is(err, sql.ErrNoRows) {
-			continue
-		}
-		if err != nil {
-			return fmt.Errorf("failed to query summary for message %d: %w", oldID, err)
-		}
-		_, err = store.WriteExec(
-			"INSERT OR REPLACE INTO summaries (target_type, target_id, summary, created_at) VALUES ('chat_message', ?, ?, CURRENT_TIMESTAMP)",
-			newID, summary,
-		)
-		if err != nil {
-			return fmt.Errorf("failed to copy summary for message %d: %w", oldID, err)
-		}
-	}
-	return nil
 }
 
 // copySessionDetailTables copies chat_tool_calls and chat_thinking rows from the
@@ -1057,11 +1008,7 @@ func TruncateSessionAfterMessage(sessionID string, anchorID int64) (RewindResult
 	// under-count usage. Re-sending after a rewind creates fresh message ids
 	// (AUTOINCREMENT never reuses ids) and therefore fresh ledger rows, so the
 	// preserved rows never double-count.
-	// summaries / tts_summaries: no FK on target_id / message_id.
-	_, _ = tx.Exec(
-		"DELETE FROM summaries WHERE target_type = 'chat_message' AND target_id IN ("+childPred+")",
-		sessionID, anchorID,
-	)
+	// tts_summaries: no FK on message_id.
 	_, _ = tx.Exec(
 		"DELETE FROM tts_summaries WHERE message_id IN ("+childPred+")",
 		sessionID, anchorID,

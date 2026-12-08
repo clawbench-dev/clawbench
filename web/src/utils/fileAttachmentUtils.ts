@@ -2,21 +2,25 @@
  * Pure functions extracted from FileAttachmentList.vue for testability.
  */
 
-/** FileEntry represents a file, directory, external URL, or quoted snippet.
+/** FileEntry represents a file, directory, external URL, quoted snippet, or an
+ *  item dragged out of a hosted app.
  *
- * `kind` distinguishes three shapes:
+ * `kind` distinguishes four shapes:
  * - "file" (default): a local path;
  * - "url": an external address in `url`, never treated as a filesystem path by
  *   the backend;
  * - "quote": a quoted snippet — its payload is `text` + `note`, and `path` is
  *   only a human-readable label (empty for a quote taken from a chat message),
- *   so it is likewise never resolved as a path. */
+ *   so it is likewise never resolved as a path.
+ * - "item": one structured thing dragged out of a hosted app (a todo, a task,
+ *   a mail row) — `title` + `subtitle` + `text` + `images`. It has NO path at
+ *   all, so it must never reach path resolution either. */
 export interface FileEntry {
   path: string
   isDir?: boolean
   startLine?: number
   endLine?: number
-  kind?: 'file' | 'url' | 'quote'
+  kind?: 'file' | 'url' | 'quote' | 'item'
   url?: string
   /** Quote-only: stable identity, used to edit the annotation after sending. */
   id?: string
@@ -55,6 +59,31 @@ export interface FileEntry {
    * sent quote came from.
    */
   locators?: Record<string, string>
+  /** Item-only: the display title ("把导出功能补上"). */
+  title?: string
+  /** Item-only: the app's one-line secondary label ("待办 · 未完成"). */
+  subtitle?: string
+  /**
+   * Item-only: the pictures the item carries, in the app's order.
+   *
+   * A LIST because one item can legitimately own several pictures. The card
+   * shows only the first (a card is one row tall), the AI is given all of them
+   * — dropping the rest here would lose content the user thinks they attached.
+   */
+  images?: string[]
+  /**
+   * Item-only: the hosted app this item came from. Clicking the card opens it.
+   *
+   * Stamped by the platform, never by the page: an app must not be able to make
+   * its card open a different app. Persisted with the message so a card from a
+   * reloaded conversation still opens the right app.
+   */
+  appId?: string
+}
+
+/** Whether an entry is a structured item dragged out of a hosted app. */
+export function isItemEntry(f: FileEntry): boolean {
+  return f.kind === 'item'
 }
 
 /** Whether an entry is a quoted snippet rather than a file or URL. */
@@ -115,6 +144,13 @@ export function normalizeFileEntry(f: string | FileEntry): FileEntry {
     // only the jump target was gone. Copying the bag means a new locator key
     // survives without anyone remembering to add a line here.
     ...(f.locators ? { locators: { ...f.locators } } : {}),
+    // Item payloads: dropping title/subtitle/images here would leave a card
+    // that renders as an empty pill in the composer and sends nothing — the
+    // same silent-loss shape as the quote fields above.
+    ...(f.title ? { title: f.title } : {}),
+    ...(f.subtitle ? { subtitle: f.subtitle } : {}),
+    ...(f.images?.length ? { images: [...f.images] } : {}),
+    ...(f.appId ? { appId: f.appId } : {}),
   }
 }
 
@@ -151,6 +187,13 @@ export function fileEntryKey(f: FileEntry): string {
   // different text/notes are genuinely different attachments and must both
   // survive, so path+range would be wrong here.
   if (isQuoteEntry(f)) return `quote|${f.id ?? ''}|${f.path}|${f.startLine ?? 0}|${f.endLine ?? 0}|${f.text ?? ''}`
+  // Items have no path: two different todos may share a title, so identity is
+  // the whole payload. Mirrors model.FileEntryIdentity (internal/model/chat.go).
+  if (isItemEntry(f)) {
+    // The source app is part of the identity: two apps may stage an item with
+    // the same title, and clicking them must not both open the same app.
+    return `item|${f.appId ?? ''}|${f.title ?? ''}|${f.subtitle ?? ''}|${f.text ?? ''}|${(f.images ?? []).join(',')}`
+  }
   return `${f.path}|${f.startLine ?? 0}|${f.endLine ?? 0}`
 }
 
@@ -241,6 +284,13 @@ export function buildSendChannels(files: FileEntry[]): { filePaths: string[]; en
     // so it would otherwise be pushed as an empty string into filePaths, and
     // the backend would reject the whole send resolving "" as a path.
     if (isQuoteEntry(norm)) {
+      entries.push(norm)
+      continue
+    }
+    // Same for items: they have no path at all, only a title and pictures, so
+    // the legacy channel would carry "" — and the backend would 404 the send
+    // looking for a file named nothing.
+    if (isItemEntry(norm)) {
       entries.push(norm)
       continue
     }

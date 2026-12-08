@@ -160,13 +160,14 @@ describe('DockPluginSetting', () => {
   it('renders the three presets and a row for every feature, tabs and backend-only alike', () => {
     const wrapper = mountSetting()
     expect(wrapper.findAll('.preset-card')).toHaveLength(3)
-    // 15 left-dock tabs + the backend-only features (WebDAV), which have a
-    // switch here but no tab. Both are features, so both get a row.
+    // Left-dock tabs + the features without one (WebDAV, and the app center
+    // since it lost its tab). All are features, so all get a row.
     for (const tab of [...DOCK_TABS, ...DOCK_BACKEND_ONLY_TABS]) {
       expect(row(wrapper, tab.id).exists(), `${tab.id} row missing`).toBe(true)
     }
-    expect(DOCK_TABS).toHaveLength(15)
-    expect(DOCK_BACKEND_ONLY_TABS.map((t) => t.id)).toEqual(['webdav'])
+    expect(DOCK_TABS).toHaveLength(14)
+    // 应用中心 has no tab any more: its settings page is the only way in.
+    expect(DOCK_BACKEND_ONLY_TABS.map((t) => t.id)).toEqual(['webdav', 'appcenter'])
     expect(wrapper.findAll('[data-dock-plugin]')).toHaveLength(16)
   })
 
@@ -196,20 +197,33 @@ describe('DockPluginSetting', () => {
   // A backend-only feature (WebDAV) keeps its switch here but owns no left-dock
   // tab, so its row is the only one carrying the 「仅后台」 label. Labelling the
   // others would repeat an entry the user can already see in the left column.
-  it('labels only backend-only features, and labels every one of them', () => {
+  it('labels every feature without a left-column tab', () => {
     const wrapper = mountSetting()
-    const expected = DOCK_BACKEND_ONLY_TABS.map((tab) => tab.id)
-    expect(expected, 'webdav is the only backend-only feature').toEqual(['webdav'])
+    const labelled = DOCK_BACKEND_ONLY_TABS.map((tab) => tab.id)
+    expect(labelled, 'webdav and the app center have no tab').toEqual(['webdav', 'appcenter'])
 
     for (const tab of [...DOCK_TABS, ...DOCK_BACKEND_ONLY_TABS]) {
       const chip = row(wrapper, tab.id).find('[data-dock-surface="backend"]')
-      if (expected.includes(tab.id)) {
-        expect(chip.exists(), `${tab.id} should be labelled 仅后台`).toBe(true)
-        expect(chip.text()).toBe('仅后台')
+      if (labelled.includes(tab.id)) {
+        expect(chip.exists(), `${tab.id} should be labelled`).toBe(true)
+        // 两种标签说的是两件事：有总开关的写「仅后台」，连开关都没有的
+        // （应用中心）写「仅设置页」——它这一行只是进设置页的入口。
+        expect(chip.text()).toBe(tab.id === 'appcenter' ? '仅设置页' : '仅后台')
       } else {
-        expect(chip.exists(), `${tab.id} must NOT carry the 仅后台 label`).toBe(false)
+        expect(chip.exists(), `${tab.id} must NOT carry the label`).toBe(false)
       }
     }
+  })
+
+  it('gives the app center row no switch — there is nothing it could switch', () => {
+    const wrapper = mountSetting()
+    const appCenterRow = row(wrapper, 'appcenter')
+    expect(appCenterRow.exists()).toBe(true)
+    // 没有页签（setDockTabVisible 会直接返回）、也没有总开关：画出开关就是
+    // 一个点了没反应的控件。
+    expect(appCenterRow.find('.plugin-switch').exists()).toBe(false)
+    // 但它是进设置页的唯一入口，所以齿轮必须在。
+    expect(appCenterRow.find('.plugin-gear').exists()).toBe(true)
   })
 
   // A backend-only feature has no tab, so the visibility half of the switch
@@ -547,5 +561,81 @@ describe('DockPluginSetting', () => {
       // …and every real row is still there.
       for (const tab of DOCK_TABS) expect(row(wrapper, tab.id).exists()).toBe(true)
     })
+  })
+})
+
+// ── Installed apps: runtime rows appended after the compile-time features ──
+//
+// They belong on this page because "should it appear in the left column" is the
+// same question every other switch here answers. The mock owns the list so the
+// component never reaches the network.
+vi.mock('@/composables/useHostApps', async () => {
+  const { ref } = await import('vue')
+  const list = ref<Array<Record<string, unknown>>>([])
+  const hidden = ref<Record<string, boolean>>({})
+  return {
+    __hostApps: { list, hidden },
+    loadHostApps: vi.fn(async () => {}),
+    useHostApps: () => ({
+      apps: list,
+      isHidden: (id: string) => hidden.value[id] === true,
+      setHidden: (id: string, value: boolean) => {
+        hidden.value = { ...hidden.value, [id]: value }
+      },
+    }),
+  }
+})
+
+describe('DockPluginSetting — installed apps', () => {
+  async function hostAppsMock() {
+    const mod = (await import('@/composables/useHostApps')) as unknown as {
+      __hostApps: {
+        list: { value: Array<Record<string, unknown>> }
+        hidden: { value: Record<string, boolean> }
+      }
+    }
+    return mod.__hostApps
+  }
+
+  beforeEach(async () => {
+    const { list, hidden } = await hostAppsMock()
+    list.value = []
+    hidden.value = {}
+  })
+
+  it('lists an installed app with the 应用 chip, no drag handle', async () => {
+    const { list } = await hostAppsMock()
+    list.value = [{ id: 'todo-app', name: '待办', kind: 'hosted', runtime: { appId: 'todo-app', state: 'stopped' } }]
+
+    const wrapper = mountSetting()
+    const appRow = wrapper.find('[data-dock-plugin="app:todo-app"]')
+    expect(appRow.exists()).toBe(true)
+    expect(appRow.text()).toContain('待办')
+    expect(appRow.find('[data-dock-surface="app"]').text()).toBe('应用')
+    // 排序只对编译期页签有意义：应用在 `order` 里没有槽位，拖了只会被弹回。
+    expect(appRow.find('.plugin-drag-handle--placeholder').exists()).toBe(true)
+    expect(appRow.find('.plugin-drag-handle:not(.plugin-drag-handle--placeholder)').exists()).toBe(false)
+  })
+
+  it('is enabled by default and the switch hides it without uninstalling', async () => {
+    const { list, hidden } = await hostAppsMock()
+    list.value = [{ id: 'todo-app', name: '待办', kind: 'hosted', runtime: { appId: 'todo-app', state: 'stopped' } }]
+
+    const wrapper = mountSetting()
+    const appRow = wrapper.find('[data-dock-plugin="app:todo-app"]')
+    const box = appRow.find('input[type="checkbox"]')
+    expect((box.element as HTMLInputElement).checked).toBe(true)
+
+    await box.trigger('change')
+    expect(hidden.value).toEqual({ 'todo-app': true })
+  })
+
+  it('opens the app center from an app row', async () => {
+    const { list } = await hostAppsMock()
+    list.value = [{ id: 'todo-app', name: '待办', kind: 'frontend', runtime: { appId: 'todo-app', state: 'stopped' } }]
+
+    const wrapper = mountSetting()
+    await wrapper.find('[data-dock-plugin="app:todo-app"] .plugin-gear').trigger('click')
+    expect(wrapper.emitted('navigate')).toEqual([['appcenter']])
   })
 })

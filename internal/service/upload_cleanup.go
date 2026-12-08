@@ -435,6 +435,12 @@ func attachmentPathsFromColumn(raw string) []string {
 	if err := json.Unmarshal([]byte(raw), &entries); err == nil {
 		paths := make([]string, 0, len(entries))
 		for _, e := range entries {
+			// An item's pictures ARE references to uploads that must survive
+			// cleanup — they are the only thing keeping the file alive.
+			if e.IsItem() {
+				paths = append(paths, e.Images...)
+				continue
+			}
 			// Quote/URL entries carry a label or an address, not a local file.
 			if e.IsQuote() || e.IsURL() {
 				continue

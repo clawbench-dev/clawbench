@@ -80,7 +80,8 @@ func init() {
 	backends.Register(&backends.BackendPlugin{
 		ID: "copilot",
 		Spec: model.BackendSpec{
-			ID: "copilot", Backend: "copilot", DefaultCmd: "copilot", Name: "GitHub Copilot",
+			LoginHint: "运行 copilot login",
+			ID:        "copilot", Backend: "copilot", DefaultCmd: "copilot", Name: "GitHub Copilot",
 			Specialty: "GitHub 官方编码智能体",
 			// Measured: initialize advertises loadSession:true and
 			// sessionCapabilities {close, list}, so the explicit acp-load /

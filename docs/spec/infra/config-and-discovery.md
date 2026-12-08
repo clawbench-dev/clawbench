@@ -63,7 +63,7 @@ flowchart TD
 - **零配置启动**：没有 `config.yaml` 也能运行，系统自动填充所有默认值（端口、密码、TTS 引擎等）。`config.yaml` 是可选的增强，不是必须的前置步骤
 - **首次访问欢迎面板**：用户首次访问时显示 `WelcomeOverlay`（不是分步向导）。[WelcomeOverlay 详情](../features/setup-wizard.md)。Agent 创建通过自动发现或 `AgentInstallDialog` 完成，不存在 `/api/setup/*` 端点
 - **Agent 自动发现**：启动时检测 PATH 中是否存在 AI CLI 工具，为新发现的工具自动在数据库中创建 Agent（含 ACP 命令检测，即检查后端规格中的 `AcpCommand` 字段）。用户安装新 CLI 后重启即自动识别
-- **传输只有一条**：有 `acp_command` 的智能体一律走 ACP stdio，`Transport` 是推导值（`Agent.DeriveTransport()`），库里那列只剩兼容占位、不再读。没有 ACP 命令的智能体根本跑不起来，所以不存在传输切换（PATCH `transport` 会被 400 拒绝）。唯一的例外是内置智能体，它的值是 `in-process`（进程内实现，不走 CLI 也不走 ACP）。已移除后端（vecli）的清理迁移曾经存在，现已随代码一起删除；老库里如果还留着这类没有 ACP、也没有进程内实现的条目，它们跑不动，需要手动删除（删除时按删除接口同一套接管把会话交给存活智能体）
+- **传输只有一条**：有 `acp_command` 的智能体一律走 ACP stdio，`Transport` 是推导值（`Agent.DeriveTransport()`），库里那列已删除。没有 ACP 命令的智能体根本跑不起来，所以不存在传输切换（PATCH `transport` 会被 400 拒绝）。唯一的例外是内置智能体，它的值是 `in-process`（进程内实现，不走 CLI 也不走 ACP）。已移除后端（vecli）的清理迁移曾经存在，现已随代码一起删除；老库里如果还留着这类没有 ACP、也没有进程内实现的条目，它们跑不动，需要手动删除（删除时按删除接口同一套接管把会话交给存活智能体）
 - **Model 自动发现**：每个后端在自己的包内注册一个 `model.ModelSource`（`RegisterModelSource`），共两种形态：
   - `StaticSource` —— 内置清单，仅在该 CLI 存在时可用（kimi / mimo）
   - `PluginSource` —— 自定义探测，应对单一命令无法覆盖的布局（codebuddy 读 product JSON 与运行时缓存、codex 读缓存并扫描二进制字符串、claude 扫描二进制 + 读取 settings.json 覆盖、qoder / qodercn 读本地缓存）
@@ -137,7 +137,7 @@ flowchart TD
 - **多实例 Cookie 隔离**：`ScopedCookieName()`（`internal/model/config.go`）为非默认端口实例的 Cookie 名添加前缀——端口 20300 的 `clawbench_session` 变为 `cb20300_clawbench_session`。默认端口 20000 保持原名称（向后兼容）。前端 `scopedCookieKey()`（`web/src/i18n/index.ts`）镜像相同逻辑。不同端口实例可安全共存于同一浏览器
 - **项目 id 化注册表**：每个项目在 `projects` 表里有一个稳定的整数 id（`path` 唯一、按 `NormalizeProjectPath` 规范化存储，绝对路径 + 解析软链 + 清理），所有项目作用域表（`chat_history`、`chat_sessions`、`scheduled_tasks`、`queued_messages`、`session_tags`、`project_forges`、`file_shares`、`chat_metadata`、RAG chunks 等）存 `project_id` 而非项目路径。重命名或移动项目目录因此只是对 `projects` 表的一条 UPDATE，而不是重写约 15 张表；**修改路径**（`service.RenameProjectData`，`PATCH /api/projects/detail?id=`）就是把这个能力接到用户面：只改注册表、不移动磁盘目录，要求目标存在且为目录、未被其他项目占用、项目没有运行中会话，并在改名的是当前项目时重写 `clawbench_project` cookie（否则下一次请求仍按旧路径解析）。`project_id = 0` 是保留哨兵（全局会话标签、无法归属的文件分享），因此其他表**不声明外键**（真实 FK 需要一行 id=0 的合成项目行）。原 `project_meta` 表并入 `projects`（其 `next_session_number` 是死列，已删）
 - **项目注册表的管理面**：`projects` 表既是身份来源，也是「设置 → 项目」列出的项目清单。`service.ListAllProjects`（列表）对每行只做一次 `os.Stat` 判目录是否存在，不遍历目录、不读 git——因此即便注册了很多项目也保持轻量；`service.GetProjectDetail`（详情）在此之上补 `DetectRepoLayout` 得出的仓库类型（主仓库 / 工作树 / 子目录 / 普通目录）。**删除项目**（`service.DeleteProjectData`）在同一事务里清理约 15 张项目作用域表及其子表，刻意保留全局哨兵（`project_id=0`）的数据；拒绝删除当前项目与有运行中会话的项目。两个顺序陷阱：运行中会话守卫必须在取写锁**之后**判（否则窗口期起 run 会让删除清掉活 runner），而 `rag.DeleteProjectData` 必须在事务提交**之后**调（RAG 自有连接池与 service 共用同一把非可重入写锁，持锁调用会自死锁）；删除成功后调 `store.ForgetProjectPath` 逐出 path→id 缓存，否则重新注册同一目录会解析到悬空 id
-- **Schema 迁移双机制**：加列 / 建索引类迁移采用列检测模式（`internal/service/database.go`）——每条迁移通过 `pragma_table_info('table')` 或 `sqlite_master` 查询是否已存在，不存在才执行 `ALTER TABLE` / `CREATE INDEX`。此方式天然幂等，无需台账。`InitDB()` 先用 `CREATE TABLE IF NOT EXISTS` 创建最新表结构，再依次运行增量迁移（如 `summary` 列、`transport` 列、`custom_system_prompt` 列、`avatar` 列、ACP 相关列含 `acp_available_models`、`indexed` 列用于 RAG 索引进度跟踪等）。**项目路径→id 转换（`migrateProjectsToIDs`）也是列探针迁移**：只要任一项目作用域表仍带 `project_path` 列即触发，全新安装建表即带 `project_id` 故整体跳过；它必须跑在 `createTables` 之前，因为后者的 `CREATE INDEX` 已改名 `project_id`，在老库上会因列不存在而中止整个 Exec。**数据转换类**迁移（`MigrateMetadataFromContent`、`MigrateTaskExecutionSummaries`、`MigrateToolCallsFromContent`、`MigrateThinkingFromContent`、`MigrateTaskExecutionMessageIDs`）无法用列探针判断是否完成，改由 `schema_migrations` 台账按名记账（详见下节）
+- **Schema 迁移双机制**：加列 / 建索引类迁移采用列检测模式（`internal/service/database.go`）——每条迁移通过 `pragma_table_info('table')` 或 `sqlite_master` 查询是否已存在，不存在才执行 `ALTER TABLE` / `CREATE INDEX`。此方式天然幂等，无需台账。`InitDB()` 先用 `CREATE TABLE IF NOT EXISTS` 创建最新表结构，再依次运行增量迁移（如 `summary` 列、`custom_system_prompt` 列、`avatar` 列、ACP 相关列含 `acp_available_models`、`indexed` 列用于 RAG 索引进度跟踪等）。**项目路径→id 转换（`migrateProjectsToIDs`）也是列探针迁移**：只要任一项目作用域表仍带 `project_path` 列即触发，全新安装建表即带 `project_id` 故整体跳过；它必须跑在 `createTables` 之前，因为后者的 `CREATE INDEX` 已改名 `project_id`，在老库上会因列不存在而中止整个 Exec。**数据转换类**迁移（`MigrateMetadataFromContent`、`MigrateToolCallsFromContent`、`MigrateThinkingFromContent`、`MigrateTaskExecutionMessageIDs`）无法用列探针判断是否完成，改由 `schema_migrations` 台账按名记账（详见下节）
 - **覆盖率门禁**：两层强制执行，每次 PR/push 到 main 分支触发（`scripts/check-go-coverage.sh`、`scripts/check-frontend-coverage.sh`、`scripts/check-android-coverage.sh`）：
   - **Tier 1 项目门禁**：当前包覆盖率 `>= 基线% - 1.5%`（`TIER1_TOLERANCE = 1.5`）
   - **Tier 2 Diff 覆盖率**：变更行覆盖率 `>= 80%`（`DIFF_THRESHOLD = 80.0`）
@@ -187,15 +187,11 @@ flowchart TD
 | 迁移 | 转换内容 |
 |---|---|
 | `MigrateMetadataFromContent` | `chat_history.content` 中的 metadata → `chat_metadata` 表 |
-| `MigrateTaskExecutionSummaries` | `task_execution` 摘要 → `chat_message` 形式的摘要 |
 | `MigrateToolCallsFromContent` | `tool_use` 的 input/output → `chat_tool_calls`，content 改写为 slim 格式 |
 | `MigrateThinkingFromContent` | thinking 文本 → `chat_thinking`，content 改写为 slim 格式（只留 `think_id`） |
-| `MigrateAskSummaryCardsDone` | 摘要卡里的 ask 块补 `done: true`（旧写入把 false 当零值丢了，前端会永久转圈） |
 | `MigrateLegacyThinkingEffortPicks` | 旧会话补「用户显式选过思考深度」标记，避免升级后回落到智能体默认 |
 | `MigrateUsageLedger` | 用量台账按实测缺陷逐项修数（累计成本改单轮增量、累计输入改增量、补 total/model、归一缓存拆分、群成员归属、恢复 created_at） |
 | `MigrateLedgerWallClock` | 用已有时间字段回填 `wall_ms = 0` 的行（AI 工作时长） |
-| `MigrateTransportToSinglePath` | `agents.transport` 归一为 `acp-stdio` / `in-process`（CLI 传输已移除） |
-| `MigrateSessionTransportColumns` | 清空 `chat_sessions.transport`（同一列的会话级残留） |
 | `MigrateGroupMemberDisabled` | 群成员行 `archived = 1` 归一到禁用标记，避免旧成员被复活 |
 
 顺序上有一处硬约束：建索引类迁移 `migrateChatThinkingSeq()`（给 `chat_thinking` 加

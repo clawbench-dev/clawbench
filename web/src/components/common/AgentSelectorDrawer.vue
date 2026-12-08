@@ -771,7 +771,7 @@ watch(() => props.open, async (val) => {
 }
 
 /* Single/group segmented switch (create page). Same connected-tab language as
-   SessionListTabs / SummaryToggle, compacted for the header line. */
+   SessionListTabs, compacted for the header line. */
 /* Layout only — the control itself is SegmentedTabs. Placed on the component
    root (Vue forwards the class), so the switch keeps the trailing edge of the
    header without the shared component knowing about this header. */

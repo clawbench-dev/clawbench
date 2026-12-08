@@ -151,6 +151,42 @@ describe('useChatContext', () => {
     })
   })
 
+  // 应用条目：没有 path 的附件。它的身份是整个载荷，所以去重和移除都不能按路径走。
+  describe('item attachments', () => {
+    const item = { path: '', kind: 'item' as const, title: '把导出功能补上', subtitle: '待办 · 未完成', text: '待办 #12', images: ['a.png'] }
+
+    it('addItemAttachment 把条目放进待发送区', () => {
+      expect(ctx.addItemAttachment(item)).toBe(true)
+      expect(ctx.attachedFiles.value).toEqual([item])
+    })
+
+    it('同一条待办拖两次只留一条', () => {
+      ctx.addItemAttachment(item)
+      expect(ctx.addItemAttachment({ ...item, images: [...item.images] })).toBe(false)
+      expect(ctx.attachedFiles.value).toHaveLength(1)
+    })
+
+    it('标题相同但内容不同的两条待办都保留（身份是整个载荷）', () => {
+      ctx.addItemAttachment(item)
+      expect(ctx.addItemAttachment({ ...item, images: ['b.png'] })).toBe(true)
+      expect(ctx.attachedFiles.value).toHaveLength(2)
+    })
+
+    it('只有空白内容的条目不收', () => {
+      expect(ctx.addItemAttachment({ path: '', kind: 'item', title: '  ' })).toBe(false)
+      // 有图片也算有内容（一张截图单独成条是合法的）。
+      expect(ctx.addItemAttachment({ path: '', kind: 'item', images: ['a.png'] })).toBe(true)
+    })
+
+    it('removeAttachedEntry 按身份移除，不会误删别的空路径条目', () => {
+      ctx.addItemAttachment(item)
+      ctx.addItemAttachment({ ...item, images: ['c.png'] })
+      ctx.removeAttachedEntry(item)
+      expect(ctx.attachedFiles.value).toHaveLength(1)
+      expect(ctx.attachedFiles.value[0].images).toEqual(['c.png'])
+    })
+  })
+
   describe('quoteData', () => {
     it('setQuoteData sets quote data', () => {
       const data = { text: 'hello', filePath: '/foo.ts', language: 'typescript', startLine: 1, endLine: 5 }
@@ -730,5 +766,24 @@ describe('attachment draft persistence', () => {
       pctx.restoreAttachments('persist-4')
     }).not.toThrow()
     expect(pctx.attachedFiles.value.map(f => f.path)).toEqual(['/w.txt'])
+  })
+})
+
+// 来源应用必须活下来：它决定卡片点开能不能回到那个应用。
+// 这条曾被 field-by-field 重建条目时悄悄丢掉——卡片照常显示、照常发送，点了一下没反应。
+describe('item attachment keeps its source app', () => {
+  it('addItemAttachment 保留 appId', () => {
+    const ctx = useChatContext()
+    ctx.clearAll()
+    expect(ctx.addItemAttachment({ path: '', kind: 'item', title: 'x', appId: 'todo-app' })).toBe(true)
+    expect(ctx.attachedFiles.value[0].appId).toBe('todo-app')
+  })
+
+  it('来源应用不同的同名条目不算重复', () => {
+    const ctx = useChatContext()
+    ctx.clearAll()
+    ctx.addItemAttachment({ path: '', kind: 'item', title: '同名', appId: 'app-a' })
+    expect(ctx.addItemAttachment({ path: '', kind: 'item', title: '同名', appId: 'app-b' })).toBe(true)
+    expect(ctx.attachedFiles.value).toHaveLength(2)
   })
 })

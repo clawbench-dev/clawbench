@@ -2277,9 +2277,26 @@ func TestQueueMergeHandler_MergeFailureIs500(t *testing.T) {
 	env, teardown := setupTestEnv(t)
 	defer teardown()
 
+	// The invariant this test exists to protect: once it is over, the broken
+	// write handle must be gone and the global handles released. Cleanups run
+	// after the deferred teardown, so this is the only place that can observe
+	// the state the NEXT test starts from.
+	t.Cleanup(func() {
+		// A teardown whose wait timed out kept the handles installed ON PURPOSE
+		// (the leaked goroutine would otherwise dereference nil) and already
+		// reported why. Asserting here would report the same leak a second time,
+		// as a red this test did not cause.
+		if env.handlesLeftInstalled != nil && *env.handlesLeftInstalled {
+			return
+		}
+		assert.Nil(t, store.UnsafeDBForTest(), "the broken write handle must not outlive the test")
+		assert.Nil(t, store.UnsafeReadDBForTest(), "the read handle must not outlive the test")
+	})
+
 	sessionID := "q-merge-write-error"
 	createQueueSession(t, env, sessionID)
-	breakWrites(t, env.ProjectDir)
+	restoreWrites := breakWrites(t, env.ProjectDir)
+	defer restoreWrites()
 
 	req := newRequest(t, http.MethodPost, "/api/ai/queue/merge?session_id="+sessionID, nil)
 	req = withProjectCookie(req, env.ProjectDir)
@@ -2311,7 +2328,8 @@ func TestQueueHandler_Enqueue_PersistFailureIs500(t *testing.T) {
 
 	sessionID := "q-enqueue-write-error"
 	createQueueSession(t, env, sessionID)
-	breakWrites(t, env.ProjectDir)
+	restoreWrites := breakWrites(t, env.ProjectDir)
+	defer restoreWrites()
 
 	req := newRequest(t, http.MethodPost, "/api/ai/queue?session_id="+sessionID, map[string]any{"message": "hi"})
 	req = withProjectCookie(req, env.ProjectDir)
@@ -2327,7 +2345,8 @@ func TestQueueHandler_GroupEnqueueFailureIs500(t *testing.T) {
 
 	groupID, _, err := service.CreateGroup(env.ProjectDir, "g", "codebuddy", "codebuddy", "Host")
 	require.NoError(t, err)
-	breakWrites(t, env.ProjectDir)
+	restoreWrites := breakWrites(t, env.ProjectDir)
+	defer restoreWrites()
 
 	req := newRequest(t, http.MethodPost, "/api/ai/queue?session_id="+groupID, map[string]any{"message": "群消息"})
 	req = withProjectCookie(req, env.ProjectDir)
@@ -2402,7 +2421,8 @@ func TestQueueHandler_Delete_QueueIDWriteFailureIs500(t *testing.T) {
 
 	sessionID := "q-delete-write-error"
 	createQueueSession(t, env, sessionID)
-	breakWrites(t, env.ProjectDir)
+	restoreWrites := breakWrites(t, env.ProjectDir)
+	defer restoreWrites()
 
 	req := newRequest(t, http.MethodDelete, "/api/ai/queue?session_id="+sessionID+"&queueId=q-1", nil)
 	req = withProjectCookie(req, env.ProjectDir)
@@ -2416,7 +2436,8 @@ func TestQueueHandler_Delete_ClearAllWriteFailureIs500(t *testing.T) {
 
 	sessionID := "q-clear-write-error"
 	createQueueSession(t, env, sessionID)
-	breakWrites(t, env.ProjectDir)
+	restoreWrites := breakWrites(t, env.ProjectDir)
+	defer restoreWrites()
 
 	req := newRequest(t, http.MethodDelete, "/api/ai/queue?session_id="+sessionID, nil)
 	req = withProjectCookie(req, env.ProjectDir)

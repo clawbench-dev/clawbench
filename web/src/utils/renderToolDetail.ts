@@ -573,6 +573,23 @@ function askSubmitHint(): string {
 }
 
 /**
+ * Whether a question can accept a free-text note of its own.
+ *
+ * An ordinary card sends the note as part of a chat message, so every question
+ * gets a box. A LIVE elicitation has to put the note into the agent's
+ * JSON-schema form instead: only a question with an "other" companion field
+ * (`customKey`) or a free-text question (no options) has somewhere to put it.
+ * A multiple-choice field without one would reject the text as an invalid
+ * option, so it gets no box at all (see submitElicitation for the same rule).
+ */
+function noteDeliverableFor(q: Record<string, unknown>, live: boolean): boolean {
+  if (!live) return true
+  if (!str(q.key)) return false
+  const options = Array.isArray(q.options) ? q.options : []
+  return !!str(q.customKey) || options.length === 0
+}
+
+/**
  * Render AskUserQuestion tool input as an interactive question card.
  * Shows question header, question text, and selectable option buttons.
  * Clicking an option is handled by the AskUserQuestion action handler
@@ -613,15 +630,6 @@ function renderAskUserQuestion(input: ToolInput, blockCtx?: ToolBlockCtx): strin
   const liveAttr = live ? ' data-elicitation-live="1"' : ''
   const readOnly = answered
   const readOnlyAttr = readOnly ? ' data-readonly="1"' : ''
-  // The note box has to have somewhere to go: on an elicitation it becomes the
-  // single question's "other" value (`customKey`) or the answer of a free-text
-  // question. On a multi-question form, or a single multiple-choice question
-  // without an "other" field, the agent would reject it — so it is not offered
-  // (see askViewReady and submitElicitation for the same rule).
-  const onlyQuestion = questions.length === 1 ? questions[0] : null
-  const noteDeliverable = !!onlyQuestion
-    && (!!str(onlyQuestion.customKey) || !Array.isArray(onlyQuestion.options) || onlyQuestion.options.length === 0)
-  const showSupplementaryNote = !(live && !noteDeliverable)
 
   // `tabindex="-1"` makes the card programmatically focusable (not tab-reachable,
   // so it does not add a stop to keyboard navigation). This is what lets the
@@ -642,7 +650,7 @@ function renderAskUserQuestion(input: ToolInput, blockCtx?: ToolBlockCtx): strin
     const fieldKey = str(q.key)
     const customKey = str(q.customKey)
 
-    html += `<div class="ask-question-item" data-multi="${multiSelect}"`
+    html += `<div class="ask-question-item" data-multi="${multiSelect}" data-qi="${qi}"`
     if (fieldKey) html += ` data-key="${escapeHtml(fieldKey)}"`
     if (customKey) html += ` data-custom-key="${escapeHtml(customKey)}"`
     html += '>'
@@ -687,27 +695,29 @@ function renderAskUserQuestion(input: ToolInput, blockCtx?: ToolBlockCtx): strin
       html += '</div>'
     }
 
+    // Every question carries its own note box, directly under that question, so
+    // a multi-question card never has to guess which question a note belongs to.
+    // A live elicitation only offers it where the agent's form can accept it
+    // (see noteDeliverableFor).
+    if (!readOnly && noteDeliverableFor(q, live)) {
+      html += '<div class="ask-question-supplementary">'
+      html += `<label class="ask-supplementary-label">${escapeHtml(gt('tool.askUser.supplementary'))}</label>`
+      // A textarea (not an input) so the note can run to several lines — a long
+      // answer is unreadable in a single-line field. `rows="1"` + the auto-grow
+      // in fitAskSupplementaryInput give the one-line look until the text wraps;
+      // Enter inserts a newline (submission stays on the button), which is the
+      // expectation a multiline box sets up. `data-qi` ties the box to its
+      // question so the answer state and the submitted message can attribute it.
+      html += `<textarea class="ask-supplementary-input" data-qi="${qi}" rows="1" placeholder="${escapeHtml(gt('tool.askUser.supplementaryPlaceholder'))}"></textarea>`
+      html += '</div>'
+    }
+
     html += '</div>'
   }
 
   // A read-only elicitation card (already answered) shows the questions as a
   // record: no note field and no buttons, since the pending request is gone.
   if (!readOnly) {
-    // Only offered when the note can actually be delivered (see
-    // showSupplementaryNote above).
-    if (showSupplementaryNote) {
-      html += '<div class="ask-question-supplementary">'
-      html += `<label class="ask-supplementary-label">${escapeHtml(gt('tool.askUser.supplementary'))}</label>`
-      // A textarea (not an input) so the note can run to several lines — a long
-      // answer is unreadable in a single-line field. `rows="1"` + the auto-grow in
-      // fitAskSupplementaryInput give the one-line look until the text wraps;
-      // Enter inserts a newline (submission stays on the button), which is the
-      // expectation a multiline box sets up. The class name is kept because every
-      // read/write site (value, disabled) treats both elements identically.
-      html += `<textarea class="ask-supplementary-input" rows="1" placeholder="${escapeHtml(gt('tool.askUser.supplementaryPlaceholder'))}"></textarea>`
-      html += '</div>'
-    }
-
     html += '<div class="ask-question-actions">'
     // The chord hint sits in the empty space to the LEFT of the buttons (the row
     // is right-aligned, so `margin-right: auto` parks it against the far edge).
@@ -2218,13 +2228,21 @@ function askKeyOf(view: Element): string {
 }
 
 /**
- * The card's supplementary-note field. Rendered as a <textarea> so the note can
- * wrap onto several lines; typed as HTMLTextAreaElement for the height control
- * in fitAskSupplementaryInput. Every call site only touches `value`/`disabled`,
+ * Every per-question supplementary-note field in the card, in DOM order.
+ *
+ * The card renders one box inside each question item, so a multi-question card
+ * has several. Rendered as <textarea>s so a note can wrap onto several lines;
+ * typed as HTMLTextAreaElement for the height control in
+ * fitAskSupplementaryInput. Every call site only touches `value`/`disabled`,
  * which the two elements share.
  */
-function askSupplementaryField(view: Element): HTMLTextAreaElement | null {
-  return view.querySelector('.ask-supplementary-input') as HTMLTextAreaElement | null
+function askSupplementaryFields(view: Element): HTMLTextAreaElement[] {
+  return [...view.querySelectorAll('.ask-supplementary-input')] as HTMLTextAreaElement[]
+}
+
+/** The note field belonging to one question item, if that question offers one. */
+function askSupplementaryFieldOfItem(item: Element): HTMLTextAreaElement | null {
+  return item.querySelector('.ask-supplementary-input') as HTMLTextAreaElement | null
 }
 
 /**
@@ -2277,6 +2295,20 @@ function readSelectedFromDom(view: Element): Record<string, string[]> {
 }
 
 /**
+ * Read the current note of every question out of the DOM, keyed by question
+ * index (`data-qi`). Empty notes are omitted so the map only carries text that
+ * is actually part of the answer.
+ */
+function readSupplementaryFromDom(view: Element): Record<string, string> {
+  const out: Record<string, string> = {}
+  for (const input of askSupplementaryFields(view)) {
+    if (!input.value) continue
+    out[input.dataset.qi ?? '0'] = input.value
+  }
+  return out
+}
+
+/**
  * Persist the card's current answer state into the module-level store.
  * Called after every user interaction with the card so a later re-render can
  * rebuild it (see askQuestionState.ts for why the state cannot stay in the DOM).
@@ -2286,7 +2318,7 @@ function persistAskState(view: Element): void {
   if (!key) return
   patchAskState(key, {
     selected: readSelectedFromDom(view),
-    supplementary: askSupplementaryField(view)?.value ?? '',
+    supplementary: readSupplementaryFromDom(view),
   })
 }
 
@@ -2319,13 +2351,15 @@ export function restoreAskStateFromStore(view: Element): void {
     el.classList.toggle('selected', isSelected)
   }
 
-  // 2. Supplementary text. The field is a textarea, so a restored multi-line
-  //    note needs its height re-fitted — the freshly-rendered one is rows="1".
-  const input = askSupplementaryField(view)
-  if (input && input.value !== state.supplementary) {
-    input.value = state.supplementary
+  // 2. Supplementary text. Each note box belongs to one question (`data-qi`),
+  //    and a restored multi-line note needs its height re-fitted — the freshly
+  //    rendered one is rows="1".
+  const noteInputs = askSupplementaryFields(view)
+  for (const input of noteInputs) {
+    const value = state.supplementary[input.dataset.qi ?? '0'] ?? ''
+    if (input.value !== value) input.value = value
+    fitAskSupplementaryInput(input)
   }
-  fitAskSupplementaryInput(input)
 
   // 3. Submitted — mirror the terminal look the handler applies on submit:
   //    badge class, non-interactive options, disabled input, disabled submit.
@@ -2336,7 +2370,7 @@ export function restoreAskStateFromStore(view: Element): void {
       el.style.pointerEvents = 'none'
       if (!el.classList.contains('selected')) el.style.opacity = 'var(--opacity-disabled)'
     }
-    if (input) {
+    for (const input of noteInputs) {
       input.disabled = true
       input.style.opacity = 'var(--opacity-muted)'
     }
@@ -2410,8 +2444,7 @@ function makeAskViewAnswerable(view: Element): void {
     el.style.opacity = ''
   }
 
-  const input = askSupplementaryField(view)
-  if (input) {
+  for (const input of askSupplementaryFields(view)) {
     input.disabled = false
     input.style.opacity = ''
   }
@@ -2469,8 +2502,7 @@ export function revertAskSubmission(key: string): void {
 }
 
 /**
- * Whether an ask card can be submitted at all: every question answered, OR a
- * note typed in the supplementary field.
+ * Whether an ask card can be submitted at all: every question has an answer.
  *
  * One predicate, because two paths gate the same action: the Submit button's
  * `disabled` and the Ctrl/Cmd+Enter shortcut. They were written separately and
@@ -2479,42 +2511,28 @@ export function revertAskSubmission(key: string): void {
  * keyboard, and `submitAskView` then marked it terminal, permanently locking the
  * remaining questions. The user got no error: the card just said "Submitted".
  *
+ * "Answered" means the question has a selected option OR a non-empty note in
+ * ITS OWN supplementary box. The note is a valid substitute answer (that is how
+ * a free-text question is answered at all); because the box now lives inside
+ * the question item, there is no ambiguity about which question it answers.
+ *
  * A card with no questions (a malformed/empty card renders no actions row at
  * all) counts as answered, matching the historical button state; `submitAskView`
- * still refuses to send when there is no answer and no note.
- *
- * The note is only a substitute answer when it has somewhere to go. A native
- * card sends it as a chat message, so anything works; an ACP elicitation can
- * carry it only as the question's "other" property (`customKey`) or as the
- * answer of a free-text question. Sending it as the value of a multiple-choice
- * field is rejected by the agent ("Invalid option for form field: …"), and on a
- * multi-question form it is dropped, so the form goes out half-filled and the
- * agent asks the same questions again.
+ * still refuses to send when there is no answer.
  */
 function askViewReady(view: Element): boolean {
   const items = view.querySelectorAll('.ask-question-item')
-  let allAnswered = true
   for (const item of items) {
-    if (!item.querySelector('.ask-question-option.selected')) {
-      allAnswered = false
-      break
-    }
+    if (item.querySelector('.ask-question-option.selected')) continue
+    if (!askSupplementaryFieldOfItem(item)?.value?.trim()) return false
   }
-  if (allAnswered) return true
-  const supplementaryInput = askSupplementaryField(view)
-  if (!supplementaryInput?.value?.trim()) return false
-  const elicitationId = (view as HTMLElement).dataset?.elicitationId || ''
-  if (!elicitationId) return true
-  if (items.length !== 1) return false
-  const el = items[0] as HTMLElement
-  return !!el.dataset.customKey || el.querySelectorAll('.ask-question-option').length === 0
+  return true
 }
 
 export function updateAskSubmitState(view: Element) {
-  const supplementaryInput = askSupplementaryField(view)
   // Re-fit here too: this runs on every note input and on every restore, which
-  // are the two moments the textarea's content can change behind a fixed height.
-  fitAskSupplementaryInput(supplementaryInput)
+  // are the two moments a textarea's content can change behind a fixed height.
+  for (const input of askSupplementaryFields(view)) fitAskSupplementaryInput(input)
   const submitBtn = view.querySelector('.ask-question-submit') as HTMLButtonElement | null
   if (submitBtn) {
     submitBtn.disabled = !askViewReady(view)
@@ -2587,10 +2605,9 @@ registerToolActionHandler('AskUserQuestion', (event, emit) => {
         submitBtn.disabled = true
         submitBtn.style.display = 'none'
       }
-      const supplementaryInput = askSupplementaryField(view)
-      if (supplementaryInput) {
-        supplementaryInput.disabled = true
-        supplementaryInput.style.opacity = 'var(--opacity-muted)'
+      for (const input of askSupplementaryFields(view)) {
+        input.disabled = true
+        input.style.opacity = 'var(--opacity-muted)'
       }
       recommendBtn.textContent = gt('tool.askUser.recommended')
       recommendBtn.style.pointerEvents = 'none'
@@ -2662,10 +2679,9 @@ function markAskViewSubmitted(view: Element): void {
       ;(opt as HTMLElement).style.opacity = 'var(--opacity-disabled)'
     }
   }
-  const supplementaryInput = askSupplementaryField(view)
-  if (supplementaryInput) {
-    supplementaryInput.disabled = true
-    supplementaryInput.style.opacity = 'var(--opacity-muted)'
+  for (const input of askSupplementaryFields(view)) {
+    input.disabled = true
+    input.style.opacity = 'var(--opacity-muted)'
   }
   const submitBtn = view.querySelector('.ask-question-submit') as HTMLButtonElement | null
   if (submitBtn) {
@@ -2695,7 +2711,11 @@ function markAskViewSubmitted(view: Element): void {
 function commitAskSubmission(view: Element): string {
   markAskViewSubmitted(view)
   const cardKey = askKeyOf(view)
-  patchAskState(cardKey, { selected: readSelectedFromDom(view), submitted: true })
+  patchAskState(cardKey, {
+    selected: readSelectedFromDom(view),
+    supplementary: readSupplementaryFromDom(view),
+    submitted: true,
+  })
   return cardKey
 }
 
@@ -2707,10 +2727,11 @@ function commitAskSubmission(view: Element): string {
  * `data-value` (the schema `const`), never by the visible label — the two only
  * coincide by convention.
  *
- * The single supplementary box doubles as the "type your own answer" field when
- * the form has exactly one question that carries one (OpenCode always adds such
- * a companion field). With several questions one shared box cannot be attributed
- * to a question, so it is ignored rather than guessed at.
+ * Each question has its own note box, so a note is always attributable: it
+ * becomes the question's "other" value (`customKey`) when the form has one, or
+ * the answer itself for a free-text question. A multiple-choice question
+ * without a companion field gets no box at all (see noteDeliverableFor) — the
+ * agent rejects free text there ("Invalid option for form field: …").
  *
  * When the server says the request is gone, the answer is NOT re-submitted as
  * a chat message: the turn that asked is usually still running, so the message
@@ -2730,27 +2751,24 @@ function submitElicitation(
     const values = [...item.querySelectorAll('.ask-question-option.selected')]
       .map(o => (o as HTMLElement).dataset.value ?? (o as HTMLElement).dataset.label ?? '')
       .filter(v => v !== '')
-    if (values.length === 0) continue
-    content[key] = el.dataset.multi === 'true' ? values : values[values.length - 1]
-  }
+    if (values.length > 0) {
+      content[key] = el.dataset.multi === 'true' ? values : values[values.length - 1]
+    }
 
-  const note = askSupplementaryField(view)?.value?.trim() || ''
-  if (note && items.length === 1) {
-    const el = items[0] as HTMLElement
+    const note = askSupplementaryFieldOfItem(el)?.value?.trim() || ''
+    if (!note) continue
     const customKey = el.dataset.customKey || ''
-    const fieldKey = el.dataset.key || ''
     if (customKey) content[customKey] = note
     // A free-text question (a schema property with no options) has no companion
     // field — the note IS its answer. Without this the card would show an
     // enabled Submit that silently sends nothing.
     //
     // A multiple-choice question is the opposite case: the note is NOT one of
-    // its options, and the agent rejects it outright ("Invalid option for form
-    // field: …"). Never let it stand in for a choice the user did not make —
-    // `askViewReady` already keeps Submit locked, this is the wire-payload
-    // guard for the same rule.
-    else if (fieldKey && content[fieldKey] === undefined && !el.querySelector('.ask-question-option')) {
-      content[fieldKey] = note
+    // its options, and the agent rejects it outright. Never let it stand in for
+    // a choice the user did not make — `askViewReady` already keeps Submit
+    // locked, this is the wire-payload guard for the same rule.
+    else if (content[key] === undefined && !el.querySelector('.ask-question-option')) {
+      content[key] = note
     }
   }
 
@@ -2786,6 +2804,23 @@ function submitElicitation(
 }
 
 /**
+ * The question text that heads one answer block in the submitted message.
+ *
+ * Read back from the rendered card rather than from the tool input: this is the
+ * same string the user just read, so the answer and the question cannot drift.
+ * Whitespace is collapsed because a heading sits on one Markdown line, and a
+ * multi-line question would break the bold run. Falls back to the short header
+ * (a question with no body) and then to a localized "Question N".
+ */
+function askQuestionHeading(item: Element): string {
+  const question = item.querySelector('.ask-question-text')?.textContent?.replace(/\s+/g, ' ').trim()
+  if (question) return question
+  const header = item.querySelector('.ask-question-header')?.textContent?.replace(/\s+/g, ' ').trim()
+  if (header) return header
+  return gt('tool.askUser.questionFallback')
+}
+
+/**
  * Submit an ask card: collect the answer, mark the card terminal, persist the
  * state and emit `send-message`.
  *
@@ -2818,22 +2853,30 @@ function submitAskView(view: Element, emit: (type: string, payload?: unknown, de
   const elicitationId = viewEl.dataset?.elicitationId || ''
   if (elicitationId && viewEl.dataset?.elicitationLive === '1') return submitElicitation(view, elicitationId)
 
-  const answers: string[] = []
+  // One block per question, so the message reads as "this question → this
+  // answer" instead of a flat pile of labels with no attribution. The question
+  // text is read back from the card (the note is already part of that item).
+  const blocks: string[] = []
   const items = view.querySelectorAll('.ask-question-item')
   for (const item of items) {
-    const selected = item.querySelectorAll('.ask-question-option.selected')
-    const labels = [...selected].map(el => (el as HTMLElement).dataset.label)
+    const labels = [...item.querySelectorAll('.ask-question-option.selected')]
+      .map(el => (el as HTMLElement).dataset.label || '')
+      .filter(l => l !== '')
+    const note = askSupplementaryFieldOfItem(item)?.value?.trim() || ''
+    if (labels.length === 0 && !note) continue
+
+    const lines = [`**${blocks.length + 1}. ${askQuestionHeading(item)}**`]
     if (labels.length > 0) {
-      answers.push(labels.map(l => `- ${l}`).join('\n'))
+      lines.push(`${gt('tool.askUser.answerPrefix')}${labels.join(gt('tool.askUser.answerJoin'))}`)
     }
+    if (note) {
+      // With a selection the note is extra context; without one it IS the answer.
+      const prefix = labels.length > 0 ? gt('tool.askUser.supplementaryPrefix') : gt('tool.askUser.answerPrefix')
+      lines.push(`${prefix}${note}`)
+    }
+    blocks.push(lines.join('\n'))
   }
-  // Append supplementary text as a separate paragraph
-  const supplementaryInput = askSupplementaryField(view)
-  const supplementaryText = supplementaryInput?.value?.trim()
-  if (supplementaryText) {
-    answers.push(supplementaryText)
-  }
-  if (answers.length === 0) return false
+  if (blocks.length === 0) return false
 
   // Mark as submitted
   const cardKey = commitAskSubmission(view)
@@ -2841,8 +2884,9 @@ function submitAskView(view: Element, emit: (type: string, payload?: unknown, de
   // The card key rides along so the caller can revert this submission if
   // the send fails (see revertAskSubmission). Sent only when the card has a
   // key, so every other send-message emit keeps its single-argument shape.
-  if (cardKey) emit('send-message', answers.join('\n\n'), cardKey)
-  else emit('send-message', answers.join('\n\n'))
+  const message = blocks.join('\n\n')
+  if (cardKey) emit('send-message', message, cardKey)
+  else emit('send-message', message)
   return true
 }
 

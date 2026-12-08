@@ -1371,6 +1371,10 @@ func ServeLiveNotesAudioMerge(w http.ResponseWriter, r *http.Request) {
 	}
 	slog.Info("live notes: merged meeting audio",
 		"segments", merged.Segments, "channels", len(merged.Channels), "meeting", merged.Meeting != "")
+	// The merge is the moment the per-channel files exist, so it is the only
+	// safe point to start diarization: running at "meeting ended" would race the
+	// merge and see no audio at all.
+	maybeDiarizeAfterEnd(body.Token)
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"ok": true, "artifacts": liveNoteArtifactsOf(dir)})
 }
 
@@ -2476,7 +2480,11 @@ func persistAndFoldLiveNoteAudio(token string, projectID int64, projectPath, tit
 // The append is best-effort: on failure the segment simply stays on disk and the
 // end-of-meeting merge picks it up, which is exactly the old behavior.
 func persistLiveNoteAudio(token string, projectID int64, projectPath, title, channel string, startedAt int64, audio []byte) (service.LiveNotesPaths, string) {
-	paths, err := service.EnsureMeetingDir(token, projectID, projectPath, title, startedAt)
+	// The audio stream knows the meeting's "区分说话人" choice before the row
+	// exists (the row is created by the first segment). Carry it across here so
+	// the INSERT records it; later toggles go through the record's own switch.
+	split, _ := pendingDiarize.LoadAndDelete(token)
+	paths, err := service.EnsureMeetingDir(token, projectID, projectPath, title, startedAt, split == true)
 	if err != nil {
 		slog.Warn("live notes: meeting folder unavailable", "err", err)
 		return service.LiveNotesPaths{}, ""

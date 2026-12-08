@@ -952,6 +952,47 @@
   transform: translateX(calc(18 * var(--dp)));
 }
 
+/* A switch that cannot be flipped must look like it, or the row reads as
+   broken. One rule for every switch (the token is the shared "unusable"
+   opacity), instead of each component dimming its own copy. */
+.settings-item__switch-input:disabled + .settings-item__switch-track {
+  opacity: var(--opacity-disabled);
+  cursor: not-allowed;
+}
+
+/* The input is a 0×0 transparent proxy for `v-model`, so a native focus ring
+   would be drawn on nothing. The switch IS the visible control, so the ring goes
+   on the track — otherwise tabbing through a panel gives no indication of where
+   you are, which was free while these were real 18dp tick boxes.
+   Keyboard-only: `:focus-visible`, not `:focus`, or every mouse click leaves a
+   ring behind. */
+.settings-item__switch-input:focus-visible + .settings-item__switch-track {
+  outline: calc(2 * var(--dp)) solid var(--accent-color);
+  outline-offset: calc(2 * var(--dp));
+}
+
+/* Native radio / checkbox ("pick one of three", "pick some of these").
+   Deliberately NOT the 44x26 switch: the shape is the only thing that tells a
+   two-state toggle apart from a list of choices, so collapsing them into one
+   control would erase that. Sized 18dp to match the boxes already used in
+   ProviderModelsPicker / SettingsItem / GroupMemberPanel
+   (there is no 16 anywhere — do not introduce one).
+   EnterpriseLoginSetting used to be on this list because it had its own 38x22
+   switch; that copy is gone and it now wears `.settings-item__switch`, so do not
+   read its name here as evidence that a settings page wants a box.
+
+   `margin: 0` is load-bearing: a native tick ships ~3px of UA margin, which
+   makes rows drift out of alignment with their neighbours.
+   `accent-color` uses the theme token; a hardcoded fallback is not part of any
+   theme and glares in the dark ones. */
+.settings-item__choice {
+  width: calc(18 * var(--dp));
+  height: calc(18 * var(--dp));
+  margin: 0;
+  flex: none;
+  accent-color: var(--accent-color);
+}
+
 /* Slider row: numeric readout + range + resident reset button. */
 .settings-item__slider-value {
   font-size: var(--font-size-md);

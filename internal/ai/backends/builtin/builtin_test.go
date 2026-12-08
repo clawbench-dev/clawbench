@@ -284,16 +284,16 @@ func TestOutputBudget(t *testing.T) {
 	t.Cleanup(func() { model.ReplaceCatalog(nil) })
 
 	if got := model.OutputTokenBudget("small-output"); got != 8192 {
-		t.Fatalf("a published limit below the ceiling must be used as-is, got %d", got)
+		t.Fatalf("a published limit must be used as-is, got %d", got)
 	}
-	if got := model.OutputTokenBudget("huge-output"); got != model.MaxOutputTokenBudget {
-		t.Fatalf("a huge published limit must be capped at the ceiling, got %d", got)
+	if got := model.OutputTokenBudget("huge-output"); got != 384000 {
+		t.Fatalf("the model's own limit must be requested, got %d", got)
 	}
-	if got := model.OutputTokenBudget("never-heard-of-it"); got != model.MaxOutputTokenBudget {
-		t.Fatalf("an unknown model must get the ceiling, got %d", got)
+	if got := model.OutputTokenBudget("never-heard-of-it"); got != model.DefaultOutputTokenBudget {
+		t.Fatalf("an unknown model must get the fallback, got %d", got)
 	}
-	if got := model.OutputTokenBudget(""); got != model.MaxOutputTokenBudget {
-		t.Fatalf("an empty model id must get the ceiling, got %d", got)
+	if got := model.OutputTokenBudget(""); got != model.DefaultOutputTokenBudget {
+		t.Fatalf("an empty model id must get the fallback, got %d", got)
 	}
 }
 

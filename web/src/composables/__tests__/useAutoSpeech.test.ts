@@ -508,6 +508,84 @@ describe('useAutoSpeech._speak — TTS body includes messageId', () => {
   })
 })
 
+// ── The read-aloud button must follow the state regardless of id type ──
+//
+// Message ids are `string | number`: the DB snapshot hands out numbers, while
+// the auto-read paths (`pickUnspokenReply`, the streaming placeholder) carry
+// strings. A strict `===` left the message's read-aloud button on "idle"
+// (Volume2) for the whole auto-read, and a click restarted the read instead of
+// stopping it — reported as "it reads by itself now, but the icon never
+// changes".
+
+describe('useAutoSpeech — reading state is id-type agnostic', () => {
+  let fetchSpy: ReturnType<typeof vi.fn>
+
+  beforeEach(() => {
+    fetchSpy = vi.fn()
+    globalThis.fetch = fetchSpy
+    // `speakMessage` is the auto-read entry point and is a no-op while
+    // read-aloud is off; the module starts with it off in this harness.
+    useAutoSpeech().setEnabled(true, { silent: true })
+  })
+
+  afterEach(() => {
+    const { stopAudio, setEnabled } = useAutoSpeech()
+    stopAudio()
+    setEnabled(false, { silent: true })
+    vi.restoreAllMocks()
+  })
+
+  /** Plays the cached-audio path, which reaches 'playing' without SSE/MSE. */
+  function stubCachedPlayback() {
+    fetchSpy.mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({ cached: true, audioPath: '/tts/test.mp3' }),
+    })
+    vi.stubGlobal('Audio', vi.fn(function (this: any) {
+      this.play = vi.fn().mockResolvedValue(undefined)
+      this.pause = vi.fn()
+      this.onended = null
+      this.onerror = null
+      this.currentTime = 0
+      this.duration = 0
+      this.buffered = { length: 0 }
+      this.addEventListener = vi.fn()
+      this.removeEventListener = vi.fn()
+    }))
+  }
+
+  it('reports playing when auto-speech keyed the read by a string id and the message id is a number', async () => {
+    stubCachedPlayback()
+    const { speakMessage, isActive, isPlayingAudio, isGeneratingText, getPhaseLabel } = useAutoSpeech()
+
+    speakMessage('81292', 'reply text')
+
+    await vi.waitFor(() => expect(getPhaseLabel(81292)).toBe('playing'))
+    expect(isActive(81292)).toBe(true)
+    expect(isPlayingAudio(81292)).toBe(true)
+    expect(isGeneratingText(81292)).toBe(false)
+    // The same id as a string keeps working too.
+    expect(isActive('81292')).toBe(true)
+  })
+
+  it('reports playing when the read was started with a numeric id', async () => {
+    stubCachedPlayback()
+    const { speakText, isActive } = useAutoSpeech()
+
+    speakText(81293, 'reply text')
+
+    await vi.waitFor(() => expect(isActive('81293')).toBe(true))
+    expect(isActive(81293)).toBe(true)
+  })
+
+  it('does not treat the empty "nothing playing" sentinel as a match', () => {
+    const { stopAudio, isActive, isPlayingAudio } = useAutoSpeech()
+    stopAudio()
+    expect(isActive('')).toBe(false)
+    expect(isPlayingAudio(0)).toBe(false)
+  })
+})
+
 // ── Toggle toast notifications ──
 
 describe('useAutoSpeech.toggle — toast notifications', () => {

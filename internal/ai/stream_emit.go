@@ -24,6 +24,16 @@ import (
 // connection on overflow — see criticalEventBlockingSafe), so it cannot use the
 // blocking path anyway. The producers instead retry: they latch only after
 // tryForwardACPEvent confirms delivery.
+//
+// `thinking` and `thinking_done` ARE here, added after a production report of
+// reasoning blocks arriving blank or half-empty. They are not high-frequency
+// per-se: a thinking delta is batched by the executor every 50ms before it
+// reaches the channel, and thinking_done is one event per block. Losing the
+// batch lost 50ms of reasoning with nothing to recover it; losing
+// thinking_done left the client holding a mid-stream prefix forever (the client
+// fetches the full text on that event). Content deltas stay non-critical on
+// purpose — they are per-token, and the executor's DB copy is the complete
+// text.
 var criticalStreamEvents = map[string]struct{}{
 	"stream_start":  {},
 	"done":          {},
@@ -34,6 +44,19 @@ var criticalStreamEvents = map[string]struct{}{
 	"queue_drain":   {},
 	"queue_cancel":  {},
 	"stream_split":  {},
+	// final_blocks is the server's authoritative copy of a finished turn. Losing
+	// it does not hang the UI, but it drops the client back onto the string
+	// reconciliation this event exists to replace — the path that rendered a
+	// reply twice. One frame per turn, so making it undroppable is cheap.
+	"final_blocks": {},
+	// Reasoning arrives in two shapes and both losses are visible: a batched
+	// "thinking" delta is 50ms of reasoning with nothing to recover it, and
+	// "thinking_done" is the client's only cue to fetch the finished text.
+	"thinking":      {},
+	"thinking_done": {},
+	// content deltas are per-token and deliberately stay droppable: the
+	// executor's DB copy holds the complete text, and blocking per token on the
+	// SDK's shared notification goroutine is what the blocking ban exists for.
 }
 
 // IsCriticalStreamEvent reports whether losing this event type is user-visible.

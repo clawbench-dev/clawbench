@@ -789,6 +789,7 @@ func (a *mockACPAgent) simulateTurn(ctx context.Context, sid string, params acp.
 	} else if tag := freeMemberReply(sid, userText); tag != "" {
 		response = tag
 	}
+	fast := strings.Contains(userText, acpMockFastMarker)
 	words := strings.Fields(response)
 	for i, word := range words {
 		select {
@@ -806,7 +807,11 @@ func (a *mockACPAgent) simulateTurn(ctx context.Context, sid string, params acp.
 		}); err != nil {
 			return err
 		}
-		if err := pause(ctx, 30*time.Millisecond); err != nil {
+		delay := 30 * time.Millisecond
+		if fast {
+			delay = 0
+		}
+		if err := pause(ctx, delay); err != nil {
 			return err
 		}
 	}
@@ -915,7 +920,25 @@ func (a *mockACPAgent) replayHistory(ctx context.Context, sid string) error {
 	return nil
 }
 
+// acpMockFastMarker makes that turn stream its reply as fast as the wire allows.
+// Used to fill the client's stream channel faster than it drains, which is how a
+// delivery defect (a dropped stretch of the reply) reproduces deterministically.
+const acpMockFastMarker = "[mock:fast-reply]"
+
+// maxMockPause caps the per-word delay so a fast turn can actually saturate.
+func maxMockPause() time.Duration {
+	if v := os.Getenv("ACP_MOCK_MAX_PAUSE_MS"); v != "" {
+		if ms, err := strconv.Atoi(v); err == nil && ms >= 0 {
+			return time.Duration(ms) * time.Millisecond
+		}
+	}
+	return time.Hour
+}
+
 func pause(ctx context.Context, d time.Duration) error {
+	if limit := maxMockPause(); d > limit {
+		d = limit
+	}
 	t := time.NewTimer(d)
 	defer t.Stop()
 	select {

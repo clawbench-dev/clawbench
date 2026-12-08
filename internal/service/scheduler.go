@@ -707,7 +707,7 @@ func (s *Scheduler) TriggerTask(id int64) error {
 	if _, loaded := s.taskRunning.LoadOrStore(id, struct{}{}); loaded {
 		return fmt.Errorf("task %d already has a running execution", id)
 	}
-	go s.executeTask(task, task.ProjectPath, "manual", nil, nil)
+	go s.executeTask(task, task.ProjectPath, sourceManual, nil, nil)
 	return nil
 }
 
@@ -1015,7 +1015,7 @@ func (s *Scheduler) cronJob(task *model.ScheduledTask) cron.Job {
 			)
 			return
 		}
-		s.executeTask(current, projectPath, "auto", nil, nil)
+		s.executeTask(current, projectPath, sourceAuto, nil, nil)
 	})
 }
 
@@ -1216,6 +1216,21 @@ func abandonTurn(executor *SessionExecutor, eventCh <-chan ai.StreamEvent, sessi
 // variables are rendered into the prompt and its payload is persisted on the
 // execution record for traceability.
 func (s *Scheduler) executeTask(task *model.ScheduledTask, projectPath string, triggerType string, eventCtx *EventContext, mailCtx *MailEventContext) { //nolint:gocognit,gocyclo // task execution with session lifecycle
+	// Counted from the FIRST statement, not from the runTurn boundary inside
+	// runTaskTurns: before a turn exists this body creates the session, writes
+	// the execution row, builds the chat request (BuildStandaloneTaskRequest
+	// reads the session's history) and registers the cancel context. That is the
+	// same pre-turn window LaunchSessionExecution counts its goroutine for, and
+	// a fixture that restored the global handles inside it had nothing to wait
+	// on. See beginTurn.
+	//
+	// All three trigger paths (manual / mail goroutines, the event drain and the
+	// cron tick, the last two calling this synchronously) own this execution for
+	// its whole life, so there is exactly one count per execution: runTaskTurns
+	// deliberately does NOT count again.
+	doneTurn := beginTurn()
+	defer doneTurn()
+
 	// Ensure taskRunning flag is always cleaned up, even on early-return
 	// paths (agent not found, session creation failure, backend creation failure).
 	// Without this, the task is permanently stuck — no future execution possible (ISS-303).

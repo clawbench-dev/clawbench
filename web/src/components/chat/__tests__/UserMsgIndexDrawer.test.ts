@@ -127,7 +127,7 @@ describe('UserMsgIndexDrawer', () => {
     it('offers no fork button (forking lives on the chat message itself)', () => {
       const messages = [
         { id: 1, content: 'Hello', role: 'user' },
-        { id: 2, content: 'World', role: 'assistant', summary: 'Hi' },
+        { id: 2, content: 'World', role: 'assistant', preview: 'Hi' },
       ]
       const wrapper = mountSheet({ messages })
       expect(wrapper.findAll('.msg-fork-btn')).toHaveLength(0)
@@ -414,7 +414,7 @@ describe('UserMsgIndexDrawer', () => {
   describe('role-aware timeline', () => {
     const bothRoles = [
       { id: 1, role: 'user', content: 'Fix the login bug' },
-      { id: 2, role: 'assistant', summary: 'Patched the auth guard' },
+      { id: 2, role: 'assistant', preview: 'Patched the auth guard' },
       { id: 3, role: 'user', content: 'Thanks' },
     ]
 
@@ -470,7 +470,7 @@ describe('UserMsgIndexDrawer', () => {
       expect(items[1].classes()).toContain('msg-item--assistant')
     })
 
-    it('falls back to the reply content when an assistant row has no summary', () => {
+    it('falls back to the reply content when an assistant row has no preview', () => {
       const wrapper = mountSheet({ messages: [
         { id: 1, role: 'assistant', content: 'plain reply' },
       ] })
@@ -486,7 +486,7 @@ describe('UserMsgIndexDrawer', () => {
       expect(text.classes()).toContain('msg-text--muted')
     })
 
-    it('searches across both user text and assistant summaries', async () => {
+    it('searches across both user text and assistant previews', async () => {
       const wrapper = mountSheet({ messages: bothRoles })
       await wrapper.find('.search-stub').setValue('patched')
       const items = wrapper.findAll('.msg-item')

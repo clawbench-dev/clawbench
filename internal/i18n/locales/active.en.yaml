@@ -27,6 +27,7 @@ ShareSessionInvalidSelection: Some selected messages cannot be shared (they may 
 QueueIdRequired: queueId required
 QueueInjectStranded: Insert failed and the message could not be re-queued — please resend it
 QueueMergeFailed: Failed to merge queued messages
+QueueReorderFailed: Failed to reorder the queue, please retry
 QueueUpdateFailed: Failed to edit the queued message
 QueueAlreadyDrained: This message has already been sent and can no longer be edited
 EnqueueFailed: Failed to send the message, please retry
@@ -121,6 +122,7 @@ MissingCapability: Missing capability
 InvalidJSON: Invalid JSON body
 InvalidLineRange: Invalid line range
 InvalidURLAttachment: URL attachments must be an http(s) address
+EmptyItemAttachment: The app item is empty (no title, text or image)
 FileTooLargeOrInvalid: File too large or invalid form
 NoFileProvided: No file provided
 WriteFailed: "Failed to save: {{.Error}}"
@@ -192,6 +194,7 @@ ProviderConfigConflict: Agent(s) {{.Agents}} are bound to another provider; this
 ProviderConfigConsentRequired: "This agent needs a config file change to apply the provider: {{.Files}}. Confirm and retry"
 ProviderModelsRequired: "Agent(s) {{.Agents}} use a backend that must declare at least one model; the model list cannot be emptied"
 InvalidSHA: Invalid commit SHA format
+CommitNotFound: Commit not found or already deleted
 InvalidBranchName: Invalid branch name
 UnknownBranch: This branch no longer exists
 ModelDiscoveryNotSupported: This agent does not support model discovery
@@ -233,8 +236,10 @@ PushLabelTask: Task
 PushLabelAction: Action
 PushLabelCommand: Command
 PushLabelFile: File
-PushReplyHintSend: 'Send `@{{.ID}} <message>` to send a message to the session'
-PushReplyHintQueue: 'Send `@{{.ID}} <message>` to append it to the queue'
+PushReplyHintSend: 'Just reply to continue this session'
+PushReplyHintQueue: 'Just reply to add it to the queue'
+PushSessionServiceUnavailableCommand: The session service is unavailable right now. Please try again shortly.
+PushSessionUnavailableCommand: This session is unavailable right now. Send /ls to pick another.
 PushSessionServiceUnavailable: Session service unavailable; file not sent.
 PushSessionUnavailable: Session unavailable; file not sent.
 PushSendFileFailed: 'Failed to send file: '
@@ -250,14 +255,38 @@ PushAttachmentsTruncated: '⚠️ Attachment count exceeds the limit ({{.Max}});
 PushUnsupportedMsgType: Unsupported message type ({{.Type}}). Please send text, an image, or a file.
 PushSendMessageFailed: 'Failed to send message: '
 PushMessageSent: Message sent
-PushNoSessionSelected: 'No session selected yet. Send /ls to list sessions, then use @sessionID <message> to pick one. Send /help for all commands.'
+PushNoSessionSelected: 'No session selected yet. Send /ls to list sessions and reply with a row number to pick one. Send /help for all commands.'
 PushErrorTitle: Error
 PushUnsupportedTitle: Unsupported
 PushSelectSessionTitle: Select a session
 PushSubscribedTitle: Subscribed
 PushSessionListTitle: Session list
-PushSessionListIntro: 'Send **@sessionID <message>** to send a message to a session:'
-PushSessionListIntroFeishu: 'Send **@sessionID** <message> to send a message to a session:'
+PushStatusTitle: Session status
+PushStatusBody: |-
+  Current session: **{{.Label}}**
+
+  Project: **{{.Project}}**
+
+  Status: {{.State}}
+PushUntitledSession: a new session that has no title yet
+PushStatusRunning: Processing
+PushStatusIdle: Idle
+PushModelTitle: 'Available models for {{.Label}}:'
+PushModelCurrentMark: (current)
+PushModelSelectHint: Send /model <number> or /model <name> to switch.
+PushModelUnknown: '"{{.Value}}" was not found; choose 1-{{.Count}}. Send /model to list them.'
+PushModelListFailed: The model list is unavailable right now. Try again shortly.
+PushModelSwitchFailed: 'Failed to switch the model:'
+PushModelSelected: Model for {{.Session}} switched to {{.Model}}. It applies from your next message.
+PushNoModelsAvailable: The agent for {{.Label}} has not reported any models yet.
+PushCommandUnsupportedHere: This push channel does not support {{.Command}} yet.
+PushPickListExpired: The session list has expired. Send /ls to see it again.
+PushInvalidPick: '{{.Value}} is not a row number. Send /ls and reply with a row.'
+PushPickOutOfRange: Row out of range ({{.Count}} total). Send /ls to see the list.
+PushPickSessionGone: That session has been deleted. Send /ls to pick another.
+PushSelectedSession: Selected session **{{.Label}}**. Just type to continue.
+PushSessionListIntro: 'Reply with a row number to select a session; **@N message** sends one message to that row:'
+PushSessionListIntroFeishu: 'Reply with a row number to select a session; **@N** message sends one message to that row:'
 PushNoProject: (no project)
 PushNoTitle: (untitled)
 PushSessionLabelPrefix: 'Session '
@@ -267,7 +296,7 @@ PushSubscribedListFailedDingtalk: Subscribed to ClawBench notifications. Failed 
 PushSubscribedListFailedFeishu: ClawBench notifications subscribed. Failed to list sessions.
 PushSubscribedNoSessionsDingtalk: Subscribed to ClawBench notifications. No sessions.
 PushSubscribedNoSessionsFeishu: ClawBench notifications subscribed. No sessions.
-PushSessionListIntroWechat: 'Send @sessionID <message> to send a message to a session:'
+PushSessionListIntroWechat: 'Reply with a row number to select a session; @N message sends one message to that row:'
 PushSubscribedNoAvailableWechat: WeChat notifications subscribed. No sessions available.
 PushSubscribedListFailedWechat: WeChat notifications subscribed. Failed to list sessions.
 PushSubscribedNoSessionsWechat: WeChat notifications subscribed. No sessions.
@@ -287,7 +316,7 @@ PushStoppedTitle: Stopped
 PushStoppedRunning: Stopped session **{{.Label}}** and cleared {{.Count}} queued messages.
 PushStoppedIdle: Session **{{.Label}}** was not running; cleared {{.Count}} queued messages.
 PushNewTitle: New session
-PushNewCreated: 'Created a session in **{{.Project}}** (`{{.ID}}`). Send `@{{.ID}} <message>` or just type to continue.'
+PushNewCreated: 'Created a session in **{{.Project}}** and switched to it. Just type to continue; it appears in /ls with a title once the first turn runs.'
 PushNewListIntro: 'Send **/new <index>** or **/new <full path>** to create a session in a project:'
 PushNewListUsage: 'Usage: /new 1'
 PushNewListTruncated: 'Showing the first {{.Count}} of {{.Total}} projects. For the rest, use the full path: /new /full/path'
@@ -302,16 +331,33 @@ PushStopFailed: Failed to stop the session; please try again.
 PushCommandWithAttachment: 'The command `{{.Command}}` cannot be sent together with attachments. Send the command on its own first, then the files.'
 PushHelpTitle: Commands
 PushHelpBody: |-
-  - **/ls** — list recent sessions (each with an 8-character short ID)
-  - **/show [ID]** — resend the target session's last complete AI reply; omit the ID for your default session
-  - **/stop [ID]** — stop the target session's running turn and clear its queue; omit the ID for your default session
+  - **/ls** — list recent sessions, each with a row number
+  - **/show [N]** — resend the target session's last complete AI reply; omit N for your default session
+  - **/stop [N]** — stop the target session's running turn and clear its queue; omit N for your default session
   - **/new [index|path]** — list projects when sent bare; create a session in the given project otherwise
+  - **/status [N]** — show the session's project and whether a turn is running; omit N for the default session
+  - **/model [number|name]** — list or switch the current session's model
   - **/help** — show this command reference
-  - **@ID message** — send to a specific session; this wins over every command
+  - **@N message** — send one message to row N
 
-  Text and attachments without an @ go to your default session: the one you last sent to successfully, or the one /new created — until you name another with @.
+  Reply with a row number to switch your default session. Text and attachments without an @ go to that default: the one you last sent to successfully, or the one /new created. When there is no default (or it was archived/deleted), the bot does not guess: it replies with the session list, and you pick a row.
 
   Commands only work at the start of a message, and cannot be sent together with attachments.
+PushSetupWelcome: "👋 Hi! I am your ClawBench assistant.\n\nThe DingTalk bot is authorized. Go back to ClawBench to confirm the connection; from then on, just message here to dispatch tasks, check progress and receive results.\n\nTry: analyze this code, fix a bug, run the tests."
+PushSetupScan: Scan the QR code with DingTalk to connect the bot
+PushSetupSessionExpired: This session has expired. Please start over.
+PushSetupQRExpired: The QR code has expired. Please start over.
+PushSetupWaitingAuth: Waiting for the scan and authorization…
+PushSetupInvalidCredentials: DingTalk returned unusable credentials. Please try again.
+PushSetupSaveFailed: Could not save the connection settings. Please try again.
+PushSetupConnected: DingTalk bot connected
+PushSetupConnecting: Connecting, please wait…
+PushSetupTimeout: The connection timed out. Please start over.
+PushSetupRejected: DingTalk rejected the bot connection. Make sure the current organization allows creating apps, or scan again with an account that has developer access.
+PushSetupNoOrg: This account is not in a DingTalk organization. Create or join one in the DingTalk mobile app first, then scan again with that account.
+PushSetupNoPermission: This account or organization cannot create bots. Ask an organization admin for developer access, or create/switch to an organization that has it, then scan again.
+PushSetupOrgRestricted: This organization restricts creating apps/bots. Create or switch to another organization in the DingTalk mobile app first (creating one must be done by you — the program cannot do it), then scan again.
+PushSetupReasonHint: ' (DingTalk said: {{.Reason}})'
 NotFound: Not found
 PermissionNotFound: No pending permission request found
 ACPSessionNotFound: ACP session no longer exists on the agent side
@@ -358,6 +404,7 @@ CruiseMaxRounds: "Auto-cruise: reached the confirmation-round limit"
 BuiltinMaxRoundsNotice: "This turn reached its limit of {{.Rounds}} model rounds, so the agent wrapped up early. Reply \"continue\" to keep going."
 BuiltinMaxToolCallsNotice: "This turn reached its limit of {{.ToolCalls}} tool calls, so the agent wrapped up early. Reply \"continue\" to keep going."
 BuiltinTruncatedNotice: "This reply hit the model's output limit, so it may be incomplete. Reply \"continue\" to have it carry on."
+BuiltinOutputLimitNotice: "This turn hit the model's output limit several times in a row, so its tool calls did not run. Try again with the work split into smaller steps — for example, one sub-agent at a time."
 # Group-timeline system rows. These are WRITTEN (not rendered) in the active
 # locale: the text is persisted to chat_history and ALSO injected into every
 # member's context as "[系统] <text>" (group_inject.go), so it must be a
@@ -530,6 +577,10 @@ MeetingEventRevisedFailed: Proofread transcript failed to generate
 MeetingEventTranscriptReady: Meeting transcript is ready
 MeetingEventTranscriptFailed: Meeting transcript failed to generate
 MeetingSpeakerUnknown: Speaker
+# The speaker the voiceprint enrols: written into live_notes_segments.speaker
+# by the diarization job and rendered verbatim as a speaker name in the
+# transcript and the public share page, so it follows the UI language.
+MeetingSpeakerSelf: Me
 MeetingProgressFinal: Summarizing
 # Meeting artifacts written into the project (minutes.md, chat.md,
 # transcript-revised.md) and the transcript line format. Localized from the
@@ -610,3 +661,7 @@ ScheduledSendAtInPast: The send time must be later than now
 ScheduledSendAtTooFar: The send time can be at most one month ahead
 ScheduledNotFound: This scheduled message was already sent or cancelled
 ScheduledSending: This scheduled message is being sent right now and cannot be cancelled
+# Voiceprint
+VoiceprintModelMissing: The voiceprint model is not ready yet
+VoiceprintTooShort: Recording is too short; please read for at least 5 seconds
+VoiceprintEmbedFailed: Could not compute the voiceprint; please try again

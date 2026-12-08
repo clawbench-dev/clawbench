@@ -74,8 +74,6 @@ func TestBackendRegistry_SpecificValues(t *testing.T) {
 	assert.Equal(t, "opencode", specs["opencode"].DefaultCmd)
 	assert.Equal(t, "codex", specs["codex"].DefaultCmd)
 	assert.Equal(t, "qodercli", specs["qoder"].DefaultCmd)
-	assert.Equal(t, "codewhale", specs["deepseek"].DefaultCmd)
-	assert.Equal(t, "deepseek", specs["deepseek"].AltCmd)
 	assert.Equal(t, "pi", specs["pi"].DefaultCmd)
 
 	// Verify install command on opencode BackendSpec
@@ -151,7 +149,6 @@ func TestBackendRegistry_ModelDiscoveryConfig(t *testing.T) {
 	// source; the ones that used to shell out, scan a binary, or reverse a UI
 	// string table now rely on ACP.
 	assert.False(t, model.CanDiscoverModels(specs["opencode"]), "opencode no longer probes a command")
-	assert.False(t, model.CanDiscoverModels(specs["deepseek"]), "deepseek no longer probes a command")
 	assert.False(t, model.CanDiscoverModels(specs["qoder"]),
 		"qoder's only local source was its dynamic-texts UI table, which is not a model list")
 	assert.False(t, model.CanDiscoverModels(specs["qodercn"]), "same source as qoder")

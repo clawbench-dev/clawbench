@@ -1,6 +1,7 @@
 package model
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -125,4 +126,32 @@ func TestBuildCommonPrompt_MediaEmbedRules(t *testing.T) {
 	// An absolute path works (the render layer serves it via ?target=), so the
 	// prompt must not forbid what the implementation supports.
 	assert.NotContains(t, prompt, "No absolute paths")
+}
+
+// The built-in agent has to be told to settle things itself before it asks.
+//
+// The shared prefix already pushes hard the other way ("anything that expects a
+// user response MUST use a question card", and it is marked Highest Priority),
+// and the Judgment list said only "when the user has to decide, ask" — so the
+// model read every uncertainty as a decision the user had to make and asked
+// instead of spending one tool call. The Initiative section and the go-read-it
+// line are what push back; without them the question habit wins on position.
+func TestBuildBuiltinPrompt_AsksOnlyWhenToolsCannotAnswer(t *testing.T) {
+	prompt := BuildBuiltinPrompt()
+
+	assert.Contains(t, prompt, "## Initiative")
+	assert.Contains(t, prompt, "Which tool to use is your call, not theirs")
+	assert.Contains(t, prompt, "Never replace one read or one command with \"please confirm\"")
+	assert.Contains(t, prompt, "never outsource verification to the user")
+
+	// Initiative must come before Judgment: the model weighs earlier sections
+	// more heavily, and a rule filed after the ask-the-user line loses to it.
+	assert.Less(t,
+		strings.Index(prompt, "## Initiative"),
+		strings.Index(prompt, "## Judgment"),
+		"the Initiative section must precede Judgment, not be appended after it")
+
+	// It stays out of the shared prefix: external backends bring their own
+	// prompt and would get a second set of behavioral rules.
+	assert.NotContains(t, BuildCommonPrompt(), "## Initiative")
 }

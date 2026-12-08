@@ -64,8 +64,20 @@ function ruleDecls(css: string, selector: string): string {
   return css.slice(open + 1, close)
 }
 
+/** Drop the floating-popup thin-bar rule. It is a deliberate second tier for
+ *  menus / dropdowns / dialog bodies, not the document bar the terminal has to
+ *  match — leaving it in would make the "one width per tier" equality below
+ *  fail for a reason that says nothing about the terminal. */
+function withoutPopupRule(css: string): string {
+  const at = css.indexOf('.popup-menu::-webkit-scrollbar')
+  if (at < 0) return css
+  const open = css.indexOf('{', at)
+  const close = css.indexOf('}', open)
+  return css.slice(0, at) + css.slice(close + 1)
+}
+
 const globalCoarseBlock = mediaBlock(globalScrollbarCss, 'pointer: coarse')
-const globalBaseWidths = widths(globalScrollbarCss.replace(globalCoarseBlock, ''))
+const globalBaseWidths = widths(withoutPopupRule(globalScrollbarCss.replace(globalCoarseBlock, '')))
 const globalCoarseWidths = widths(globalCoarseBlock)
 
 describe('terminal scrollbar width', () => {

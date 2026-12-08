@@ -13,7 +13,8 @@ func init() {
 	backends.Register(&backends.BackendPlugin{
 		ID: "mimo",
 		Spec: model.BackendSpec{
-			ID: "mimo", Backend: "mimo", DefaultCmd: "mimo", Name: "MiMo-Code", Specialty: "小米 MiMo 编码助手",
+			LoginHint: "运行 mimo auth login",
+			ID:        "mimo", Backend: "mimo", DefaultCmd: "mimo", Name: "MiMo-Code", Specialty: "小米 MiMo 编码助手",
 			ThinkingEffortLevels: []string{"minimal", "high", "max"},
 			// MiMo-Code is an OpenCode fork and inherits its skills subsystem
 			// (verified in the shipped binary: ".mimocode/skills",

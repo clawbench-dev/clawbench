@@ -71,11 +71,16 @@ describe('bottom dock paint clip (Android WebView GPU ghost)', () => {
       const hostsPopup = teleports.filter(([, attrs, body]) =>
         /to\s*=\s*["']body["']/.test(attrs) && body.includes('dock-overflow-popup'),
       )
+      // There are two menus now — the bottom dock's and the wide-screen
+      // rail's — and BOTH must escape the clip, so the count is derived from
+      // the template rather than pinned to a number that silently goes stale.
+      const popupCount = (appSource.match(/class="[^"]*dock-overflow-popup/g) ?? []).length
+      expect(popupCount, 'both dock overflow menus must exist').toBe(2)
       expect(
         hostsPopup.length,
         '.dock-overflow-popup must be teleported to <body>: .bottom-dock-wrapper has ' +
         '`contain: paint` in app mode, which clips any descendant overlay',
-      ).toBe(1)
+      ).toBe(popupCount)
     })
 
     it('does not also render the popup inside the dock wrapper', () => {

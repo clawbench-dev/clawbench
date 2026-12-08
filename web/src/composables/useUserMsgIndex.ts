@@ -47,7 +47,7 @@ export function useUserMsgIndex(options: {
   const loadingTarget = ref(false)
   const loadingIndex = ref(false)
 
-  function formatIndexLabel(msg: { role?: string; summary?: string; content?: string; files?: string[] }) {
+  function formatIndexLabel(msg: { role?: string; preview?: string; content?: string; files?: string[] }) {
     return formatIndexMsg(msg, {
       attachment: t('chat.messageList.userMsgIndexAttachment'),
       noText: t('chat.messageList.conversationIndexNoText'),

@@ -84,7 +84,7 @@ import type { SpeakerIdentity } from '@/utils/speakerIdentity'
 interface IndexMsg {
   id?: number | string
   role?: string
-  summary?: string
+  preview?: string
   content?: string
   createdAt?: string
   blocks?: Array<{ type?: string; text?: string }>

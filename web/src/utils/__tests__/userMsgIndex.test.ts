@@ -270,11 +270,11 @@ describe('matchIndexMsg — legacy matchUserMsg coverage', () => {
 })
 
 describe('assistantIndexText', () => {
-  it('prefers the stored summary over the reply content', () => {
-    expect(assistantIndexText({ summary: 'the summary', content: 'the full reply' })).toBe('the summary')
+  it('prefers the preview over the reply content', () => {
+    expect(assistantIndexText({ preview: 'the summary', content: 'the full reply' })).toBe('the summary')
   })
 
-  it('falls back to the reply content when no summary exists', () => {
+  it('falls back to the reply content when no preview exists', () => {
     expect(assistantIndexText({ content: 'the full reply' })).toBe('the full reply')
   })
 
@@ -283,7 +283,7 @@ describe('assistantIndexText', () => {
     expect(assistantIndexText({ content })).toBe('block answer')
   })
 
-  it('returns empty when neither summary nor content carries text', () => {
+  it('returns empty when neither preview nor content carries text', () => {
     expect(assistantIndexText({})).toBe('')
     expect(assistantIndexText({ content: '' })).toBe('')
     // A tool-only turn has no answer text.
@@ -305,8 +305,8 @@ describe('assistantIndexText', () => {
     expect(assistantIndexText({ blocks })).toBe('the answer')
   })
 
-  it('prefers summary over blocks', () => {
-    expect(assistantIndexText({ summary: 'sum', blocks: [{ type: 'text', text: 'blocks' }] })).toBe('sum')
+  it('prefers the preview over blocks', () => {
+    expect(assistantIndexText({ preview: 'sum', blocks: [{ type: 'text', text: 'blocks' }] })).toBe('sum')
   })
 })
 
@@ -324,16 +324,16 @@ describe('formatIndexMsg', () => {
     expect(formatIndexMsg({ role: 'user', content: '', files: ['f.go'] }, labels)).toBe('[Attachment]')
   })
 
-  it('formats an assistant row from its summary', () => {
-    expect(formatIndexMsg({ role: 'assistant', summary: 'Done, tests pass' }, labels)).toBe('Done, tests pass')
+  it('formats an assistant row from its preview', () => {
+    expect(formatIndexMsg({ role: 'assistant', preview: 'Done, tests pass' }, labels)).toBe('Done, tests pass')
   })
 
-  it('falls back to the reply content for an assistant row with no summary', () => {
+  it('falls back to the reply content for an assistant row with no preview', () => {
     expect(formatIndexMsg({ role: 'assistant', content: 'fallback text' }, labels)).toBe('fallback text')
   })
 
   it('truncates an assistant row at the cap', () => {
-    const result = formatIndexMsg({ role: 'assistant', summary: 'b'.repeat(200) }, labels)
+    const result = formatIndexMsg({ role: 'assistant', preview: 'b'.repeat(200) }, labels)
     expect(result).toBe('b'.repeat(INDEX_TEXT_MAX_LENGTH) + '…')
   })
 
@@ -348,7 +348,7 @@ describe('formatIndexMsg', () => {
 
 describe('matchIndexMsg', () => {
   it('matches everything for an empty query', () => {
-    expect(matchIndexMsg({ role: 'assistant', summary: 'x' }, '')).toBe(true)
+    expect(matchIndexMsg({ role: 'assistant', preview: 'x' }, '')).toBe(true)
     expect(matchIndexMsg({ role: 'user', content: 'x' }, '   ')).toBe(true)
   })
 
@@ -357,17 +357,17 @@ describe('matchIndexMsg', () => {
     expect(matchIndexMsg({ role: 'user', content: 'Fix the Parser' }, 'zzz')).toBe(false)
   })
 
-  it('matches an assistant row on its summary', () => {
-    expect(matchIndexMsg({ role: 'assistant', summary: 'Refactored the parser' }, 'refactor')).toBe(true)
+  it('matches an assistant row on its preview', () => {
+    expect(matchIndexMsg({ role: 'assistant', preview: 'Refactored the parser' }, 'refactor')).toBe(true)
   })
 
-  it('matches an assistant row on its fallback content when there is no summary', () => {
+  it('matches an assistant row on its fallback content when there is no preview', () => {
     expect(matchIndexMsg({ role: 'assistant', content: 'fallback needle' }, 'needle')).toBe(true)
   })
 
-  it('does not match an assistant row on content when a summary is present', () => {
-    // The row displays the summary; content is not visible, so it must not match.
-    expect(matchIndexMsg({ role: 'assistant', summary: 'visible', content: 'hidden needle' }, 'needle')).toBe(false)
+  it('does not match an assistant row on content when a preview is present', () => {
+    // The row displays the preview; content is not visible, so it must not match.
+    expect(matchIndexMsg({ role: 'assistant', preview: 'visible', content: 'hidden needle' }, 'needle')).toBe(false)
   })
 
   it('matches the no-text placeholder when provided', () => {

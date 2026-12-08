@@ -1648,3 +1648,26 @@ func TestStreamEventToPayload_RetryNoticeWithoutDetail(t *testing.T) {
 	assert.True(t, ok, "payload must be a map, got %T", payload)
 	assert.Empty(t, m)
 }
+
+// A manual queue reorder carries the WHOLE order. Clients replace their local
+// order wholesale, so a dropped frame cannot leave two devices disagreeing
+// about which message runs next.
+func TestStreamEventToPayload_QueueReordered(t *testing.T) {
+	payload := StreamEventToPayload(ai.StreamEvent{
+		Type: "queue_reordered",
+		QueueReordered: &ai.QueueReorderedData{
+			SessionID: "s1",
+			QueueIDs:  []string{"q3", "q1", "q2"},
+		},
+	})
+	m, ok := payload.(map[string]any)
+	require.True(t, ok)
+	assert.Equal(t, "s1", m["sessionId"])
+	assert.Equal(t, []string{"q3", "q1", "q2"}, m["queueIds"])
+}
+
+// A missing payload must yield nil (Emit skips the frame) rather than a
+// `{"queueIds":null}` frame the client would apply as an empty order.
+func TestStreamEventToPayload_QueueReorderedNilPayload(t *testing.T) {
+	assert.Nil(t, StreamEventToPayload(ai.StreamEvent{Type: "queue_reordered"}))
+}

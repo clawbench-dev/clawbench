@@ -58,13 +58,16 @@ func main() {
 
 | 方法 | 清单里要声明 | 说明 |
 |---|---|---|
-| `Ask` | `ai.ask` | 一次性问答，不建会话、不写历史 |
+| `Ask` / `AskStream` | `ai.ask` | 一次性问答，不建会话、不写历史；`AskStream` 边收边给 `onDelta` |
 | `Notify` | `notify.write` | 往通知中心写一条 |
+| `Self` | `app.self` | 问平台「我是谁、在哪个项目、有哪些能力」 |
+| `ReadFile` | `file.read` | 读当前项目里的一个文件（最多 256KB） |
+| `ListFiles` | `file.list` | 列当前项目里的一层目录 |
 | `Share` | `share.link` | 给 workspace 里的文件生成只读链接 |
 | `RunScript` | `script.run` | 在 workspace 里跑脚本（**不是沙箱**） |
 | `UploadImage` | `file.upload` | 上传一张图片（2MB、图片白名单、按内容哈希去重） |
 | `InjectChat` / `InjectChatWithFiles` | `chat.inject` | 把文字（可带图片）放进聊天输入框，不发送 |
-| `CreateTask` / `ListTasks` / `DeleteTask` | `task.write` | 只跑脚本的定时任务 |
+| `CreateTask` | `task.write` | 只跑脚本的定时任务 |
 | `Call` | — | 兜底：自己拼路径和请求体 |
 
 失败返回 `*app.Error`，带 HTTP 状态码、文案和 `MsgKey`；403 表示清单里没声明这项
@@ -124,9 +127,25 @@ npm install @xulongzhe/clawbench-app-sdk
 ```ts
 invoke<T>(capability: string, payload?: unknown): Promise<T>
 request<T>(method: string, path: string, body?: unknown): Promise<T>
-injectChat(text: string): void
+upload(file: Blob, filename?: string): Promise<{ path: string }>
+injectChat(text: string, files?: Array<string | { path: string }>): void
+dragItem(event: DragEvent, item: ClawbenchDragItem): boolean
 getClient(): ClawbenchClient
 ```
+
+⚠️ **`dragItem` 在沙箱页面里不生效。** 页面跑在不带 `allow-same-origin` 的
+iframe 里，对主界面来说是跨源文档，浏览器不会把拖拽事件投递给父页面（同源 iframe
+能，沙箱 iframe 一个都收不到），因此"松手落在聊天区"永远不会发生。要真正实现这个
+交互，用指针事件自己驱动：`pointerdown` + `setPointerCapture`，在
+`pointermove` / `pointerup` 里把坐标用 `postMessage` 交给父页面
+（`{ __clawbenchHostApp: 'itemDragStart' | 'itemDragMove' | 'itemDragEnd', item, x, y }`）。
+完整实现见内置样例 `todo-app` 的 `index.html`（搜 `attachPointerDrag`）。
+
+`dragItem` 用来把应用里的一条东西写成拖拽载荷：在页面自己的 `dragstart` 里调用，
+`item` 是 `{ title, subtitle, text, images }`，落到聊天区是**一张**附件卡片（左侧
+缩略图取 `images[0]`，右侧是标题和它的副标题），文字和图片不会拆成两条。`images`
+只能用 `upload()` 返回的路径。它不需要清单声明能力——只往 `dataTransfer` 里写数据，
+真正的校验在平台侧。
 
 `path` 相对于应用前缀：`request('GET', 'api/self')` 实际请求
 `/api/apps/<你的应用 id>/api/self`。

@@ -759,6 +759,7 @@ func setupCapabilityDB(t *testing.T) *sql.DB {
 		acp_thinking_efforts_by_model TEXT NOT NULL DEFAULT '{}',
 		acp_available_commands TEXT NOT NULL DEFAULT '[]',
 		acp_available_models TEXT NOT NULL DEFAULT '[]',
+			acp_initialized INTEGER NOT NULL DEFAULT 0,
 		acp_extra_config_options TEXT NOT NULL DEFAULT '{}',
 		acp_config_options TEXT NOT NULL DEFAULT '',
 		acp_load_session BOOLEAN NOT NULL DEFAULT false,
@@ -822,6 +823,59 @@ func TestRegistry_LoadFromDB_EmptyModelList(t *testing.T) {
 	require.NotNil(t, got, "other capability data still loads")
 	assert.Empty(t, got.AvailableModels)
 	assert.Len(t, got.AvailableModes, 1)
+}
+
+// TestRegistry_Get_StaticOptionsSurviveAnEmptyPersistedRow pins that a backend's
+// fixed option set cannot be erased by its OWN database row.
+//
+// The row LoadFromDB restores is the ACP-reported snapshot, and the built-in
+// agent never reports one (it has no handshake). An Update persisted the empty
+// mode list, so on the next start the row came back saying "no modes" and
+// REPLACED the backend's static capability: GetModeState answered nil,
+// /api/agents shipped no modeState for the agent, and the chat drawer's mode tab
+// read "not available" while the mode could not be changed at all. A fresh data
+// directory was unaffected, which is why it only showed up on long-lived installs.
+func TestRegistry_Get_StaticOptionsSurviveAnEmptyPersistedRow(t *testing.T) {
+	const backendID = "test-static-backend"
+	const agentID = "test-static-agent"
+
+	RegisterStaticCapabilities(backendID, &AgentCapability{
+		AvailableModes: []ModeDef{
+			{ID: "read", Name: "Read only"},
+			{ID: "full", Name: "Full access"},
+		},
+		AvailableThinkingEfforts: []ThinkingEffortDef{{ID: "low", Name: "Low"}},
+	})
+	t.Cleanup(func() { staticCapabilities.Delete(backendID) })
+
+	if model.Agents == nil {
+		model.Agents = map[string]*model.Agent{}
+	}
+	prev, had := model.Agents[agentID]
+	model.Agents[agentID] = &model.Agent{ID: agentID, Backend: backendID, BuiltinBackend: true}
+	t.Cleanup(func() {
+		if had {
+			model.Agents[agentID] = prev
+			return
+		}
+		delete(model.Agents, agentID)
+	})
+
+	db := setupCapabilityDB(t)
+	_, err := db.Exec(`INSERT INTO agents (id, transport, acp_available_modes) VALUES (?, '', '[]')`, agentID)
+	require.NoError(t, err)
+
+	reg := resetGlobalRegistryForTest(t)
+	reg.LoadFromDB(db)
+
+	modes := reg.GetModeState(agentID, "")
+	require.NotNil(t, modes, "the backend's static modes must survive an empty persisted row")
+	assert.Len(t, modes.AvailableModes, 2)
+	assert.NotEmpty(t, modes.CurrentModeID, "a built-in agent still needs a default selection")
+
+	efforts := reg.GetThinkingEffortState(agentID, "")
+	require.NotNil(t, efforts)
+	assert.Len(t, efforts.AvailableLevels, 1)
 }
 
 // TestRegistry_LoadFromDB_RestoresExtrasWithoutTransportColumn pins that a row

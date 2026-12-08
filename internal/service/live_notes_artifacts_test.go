@@ -4,6 +4,8 @@ import (
 	"testing"
 	"time"
 
+	"clawbench/internal/store"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -33,6 +35,42 @@ func TestClaimArtifactJob_SingleJobPerMeeting(t *testing.T) {
 	ok, err = ClaimArtifactJob("tok", []ArtifactKind{ArtifactMinutes}, now+liveNotesGeneratingStaleMS+1)
 	require.NoError(t, err)
 	assert.True(t, ok)
+}
+
+// The speaker split has to wait for a running artifact job, because that job
+// renders transcript.vtt from the rows it read when it started. This answers
+// "is anyone holding the meeting right now".
+func TestMeetingArtifactJobRunning(t *testing.T) {
+	setupTestDBForLiveNotes(t)
+
+	running, err := MeetingArtifactJobRunning("tok")
+	require.NoError(t, err)
+	require.False(t, running, "a meeting nobody is working on is free")
+
+	now := time.Now().UnixMilli()
+	ok, err := ClaimArtifactJob("tok", []ArtifactKind{ArtifactTranscript, ArtifactMinutes}, now)
+	require.NoError(t, err)
+	require.True(t, ok)
+	running, err = MeetingArtifactJobRunning("tok")
+	require.NoError(t, err)
+	assert.True(t, running)
+
+	require.NoError(t, SetArtifactSucceeded("tok", ArtifactTranscript, 0, now))
+	running, err = MeetingArtifactJobRunning("tok")
+	require.NoError(t, err)
+	assert.True(t, running, "one settled step must not hide the queued one")
+
+	// An abandoned heartbeat is not a running job: the process that owned it is
+	// gone, so waiting for it would wait forever.
+	if _, err := store.WriteExec(
+		`UPDATE live_notes_artifacts SET job_at = ? WHERE token = ?`,
+		now-liveNotesGeneratingStaleMS-1, "tok",
+	); err != nil {
+		t.Fatal(err)
+	}
+	running, err = MeetingArtifactJobRunning("tok")
+	require.NoError(t, err)
+	assert.False(t, running)
 }
 
 func TestClaimArtifactJob_DeduplicatesPlan(t *testing.T) {

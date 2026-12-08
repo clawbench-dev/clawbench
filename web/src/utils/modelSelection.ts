@@ -9,6 +9,8 @@
  *
  * The rule set:
  *  - a candidate the list still offers wins (its display name is refreshed);
+ *  - an explicitly configured preferred model is a PIN and is kept even when a
+ *    populated list does not advertise it (out-of-band / enterprise catalogue);
  *  - a candidate a POPULATED list no longer offers is retired — fall back to
  *    the agent's default, because the runtime cannot run it (ACP would
  *    silently keep its own model; a CLI backend would receive a dead id);
@@ -47,19 +49,59 @@ export function bareModelId(id: string): string {
 /**
  * Pick the agent's default model id.
  *
- * Priority: `preferredModel` (the user's choice) > first entry flagged
- * `default` > first in the list. The preference only wins while the list can
- * still run it — an empty list means "not discovered yet", so it still wins
- * there (there is no evidence it was retired).
+ * Priority: `preferredModel` (the user's explicit choice) > first entry flagged
+ * `default` > first in the list.
+ *
+ * An explicit preference is a PIN, so it wins even when the list does not
+ * advertise it. The list is not the set of values a session may legitimately
+ * run: enterprise CodeBuddy deployments resolve their catalogue per account and
+ * can advertise a smaller list than the one the CLI itself is logged in with,
+ * and BYOK bindings are configured out of band entirely. The backend already
+ * treats such a value as a pin (`keepUnlistedModel` refuses to push it over
+ * ACP); dropping it here made the chip and the next request fall back to the
+ * list's default, which is exactly how a manually chosen default reverted.
+ *
+ * The exception is a provider-scoped id (`p<providerId>:…`): it only exists
+ * while that provider is bound, so a scoped pin missing from the list is dead
+ * and must fall through.
+ *
+ * An empty list means "not discovered yet" and keeps the preference for the
+ * same reason (there is no evidence it was retired).
  */
 export function pickDefaultModelId(models: ModelChoice[], preferredModel: string): string {
   const preferred = (preferredModel || '').trim()
-  if (preferred && (models.length === 0 || models.some(m => m.id === preferred))) {
-    return preferred
+  if (preferred) {
+    if (models.length === 0 || models.some(m => m.id === preferred)) {
+      return preferred
+    }
+    // A non-scoped id is the backend's own / an out-of-band pin: keep it.
+    // A scoped id whose provider is gone cannot run; fall through.
+    if (bareModelId(preferred) === preferred) return preferred
   }
   if (models.length === 0) return ''
   const defaultModel = models.find(m => m.default)
   return defaultModel ? defaultModel.id : models[0].id
+}
+
+/**
+ * isModelUnlisted reports whether `modelId` is missing from a POPULATED list.
+ *
+ * This is the companion to the pin rule above: an explicit preference is kept
+ * even when the list does not advertise it, but the chip should not present
+ * that silently — a model the provider really retired looks identical to a
+ * BYOK/enterprise model that is configured out of band. The UI uses this to
+ * add a "not in the current list" marker while leaving the choice untouched.
+ *
+ * An empty list means "not discovered yet" and never counts as unlisted. The
+ * comparison mirrors resolveModelSelection: a bare id and its single scoped
+ * form (`p2:<same name>`) are the same model.
+ */
+export function isModelUnlisted(models: ModelChoice[], modelId: string): boolean {
+  const id = (modelId || '').trim()
+  if (!id || models.length === 0) return false
+  if (models.some(m => m.id === id)) return false
+  const bare = bareModelId(id)
+  return !models.some(m => bareModelId(m.id) === bare)
 }
 
 /**
@@ -100,6 +142,19 @@ export function resolveModelSelection(
     const sameName = models.filter(m => bareModelId(m.id) === bare)
     if (sameName.length === 1) {
       return { modelId: sameName[0].id, modelName: sameName[0].name || bare, retired: false }
+    }
+    // The agent's explicitly configured default is a PIN, not a stale pick:
+    // keep it even though this list cannot express it. This is the enterprise
+    // case — the deployment's catalogue is resolved per account and may be a
+    // subset of what the CLI is actually logged in with — and the BYOK case
+    // the backend already honors in `keepUnlistedModel`. Retiring it here is
+    // what made a manually chosen default silently move to the list default.
+    //
+    // Provider-scoped ids are excluded: `pN:…` only exists while that provider
+    // is bound, so a missing scoped pin really is dead.
+    const pref = (preferredModel || '').trim()
+    if (pref && candidate === pref && bareModelId(pref) === pref) {
+      return { modelId: candidate, modelName: nameOf?.(candidate) || candidate, retired: false }
     }
     const modelId = pickDefaultModelId(models, preferredModel)
     const fallback = models.find(m => m.id === modelId)

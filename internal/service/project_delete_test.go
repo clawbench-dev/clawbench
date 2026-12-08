@@ -75,9 +75,6 @@ func TestDeleteProjectData_RemovesAllProjectScopedRows(t *testing.T) {
 	// belongs to the deleted project's session but carries project_id=0. Its
 	// summary/TTS rows must still be removed.
 	exec("INSERT INTO chat_history (id, project_id, backend, session_id, role, content) VALUES (102, 0, 'claude', 'sess-1', 'assistant', 'mis-attributed')")
-	exec("INSERT INTO summaries (target_type, target_id, summary) VALUES ('chat_message', 101, 's1')")
-	exec("INSERT INTO summaries (target_type, target_id, summary) VALUES ('chat_message', 102, 's-mis')")
-	exec("INSERT INTO summaries (target_type, target_id, summary) VALUES ('chat_message', 201, 's-other')")
 	exec("INSERT INTO tts_summaries (message_id, tts_summary) VALUES (101, 'tts1')")
 	exec("INSERT INTO tts_summaries (message_id, tts_summary) VALUES (102, 'tts-mis')")
 	exec("INSERT INTO tts_summaries (message_id, tts_summary) VALUES (201, 'tts-other')")
@@ -106,11 +103,16 @@ func TestDeleteProjectData_RemovesAllProjectScopedRows(t *testing.T) {
 	// written by the meeting itself, so a delete that forgets them orphans them
 	// permanently — nothing else in the codebase deletes from them.
 	exec("INSERT INTO live_notes (token, project_id, title) VALUES ('ln-tok', ?, 'm')", id)
+	exec("INSERT INTO live_notes (token, project_id, title) VALUES ('ln-other', ?, 'm')", otherID)
 	exec("INSERT INTO live_notes_segments (token, project_id, channel, text) VALUES ('ln-tok', ?, 'mic', 'x')", id)
 	exec("INSERT INTO live_notes_chat (token, project_id, client_msg_id, text) VALUES ('ln-tok', ?, 'c1', 'x')", id)
 	exec("INSERT INTO live_notes_files (token, project_id, path, opened_at) VALUES ('ln-tok', ?, '/p', 1)", id)
 	exec("INSERT INTO live_notes_screen (token, project_id, sharer, started_at) VALUES ('ln-tok', ?, 'host', 1)", id)
 	exec("INSERT INTO live_notes_screen (token, project_id, sharer, started_at) VALUES ('ln-other', ?, 'host', 1)", otherID)
+	// Diarization is token-scoped with no project_id: only the token subquery
+	// can remove it, and it must not touch another project's token.
+	exec("INSERT INTO live_notes_diarization (token, channel, result) VALUES ('ln-tok', 'mic', '[]')")
+	exec("INSERT INTO live_notes_diarization (token, channel, result) VALUES ('ln-other', 'mic', '[]')")
 	// Rows belonging to the OTHER project, to prove isolation.
 	exec("INSERT INTO chat_history (project_id, backend, session_id, role, content) VALUES (?, 'claude', 'sess-other', 'assistant', 'keep')", otherID)
 	exec("INSERT INTO recent_projects (project_id) VALUES (?)", otherID)
@@ -147,11 +149,13 @@ func TestDeleteProjectData_RemovesAllProjectScopedRows(t *testing.T) {
 	assert.Zero(t, n, "session_tag_links rows must be deleted")
 	require.NoError(t, store.ReadDB().QueryRow("SELECT COUNT(*) FROM group_pending_bcc WHERE group_id = 'sess-1'").Scan(&n))
 	assert.Zero(t, n, "a group's pending private notes must be deleted with the project")
+	require.NoError(t, store.ReadDB().QueryRow("SELECT COUNT(*) FROM live_notes_diarization WHERE token = 'ln-tok'").Scan(&n))
+	assert.Zero(t, n, "diarization rows must be deleted with the meeting's project")
+	require.NoError(t, store.ReadDB().QueryRow("SELECT COUNT(*) FROM live_notes_diarization WHERE token = 'ln-other'").Scan(&n))
+	assert.Equal(t, 1, n, "another project's diarization rows must survive")
 
-	// summaries / tts_summaries key on chat_history.id — including the
-	// mis-attributed row (project_id=0 but session in the deleted project).
-	require.NoError(t, store.ReadDB().QueryRow("SELECT COUNT(*) FROM summaries WHERE target_id IN (101, 102)").Scan(&n))
-	assert.Zero(t, n, "summaries of the project's messages must be deleted, including the mis-attributed one")
+	// tts_summaries keys on chat_history.id — including the mis-attributed row
+	// (project_id=0 but session in the deleted project).
 	require.NoError(t, store.ReadDB().QueryRow("SELECT COUNT(*) FROM tts_summaries WHERE message_id IN (101, 102)").Scan(&n))
 	assert.Zero(t, n, "tts_summaries of the project's messages must be deleted, including the mis-attributed one")
 
@@ -160,8 +164,6 @@ func TestDeleteProjectData_RemovesAllProjectScopedRows(t *testing.T) {
 	assert.Equal(t, 2, countRows(t, "chat_history", otherID), "other project's history must survive")
 	assert.Equal(t, 1, countRows(t, "recent_projects", otherID), "other project's recent entry must survive")
 	assert.Equal(t, 1, countRows(t, "session_tags", otherID), "other project's tag must survive")
-	require.NoError(t, store.ReadDB().QueryRow("SELECT COUNT(*) FROM summaries WHERE target_id = 201").Scan(&n))
-	assert.Equal(t, 1, n, "other project's summary must survive")
 	require.NoError(t, store.ReadDB().QueryRow("SELECT COUNT(*) FROM tts_summaries WHERE message_id = 201").Scan(&n))
 	assert.Equal(t, 1, n, "other project's tts summary must survive")
 	// The other project's meeting rows must survive the delete as well.

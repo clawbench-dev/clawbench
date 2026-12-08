@@ -212,6 +212,16 @@ html  { font-size: calc(15px * var(--ui-scale, 1)); }
 - 多行说明用 `#desc` 插槽，操作入口用 `#action` 插槽。
 - 字号、间距、内边距都在组件里，调用方**不要再声明** `.empty-state` 或自造 `.xxx-empty` 块——守卫会拒绝重复声明（`.share-hint` / `.notif-state` 只剩错误分支，不算空状态）。
 
+### 「出了什么事」也只有一种形状：`WarningBanner`
+
+「这功能现在用不了，原因在下面」一律用 `components/common/WarningBanner.vue`，**不要写一行红色正文**：
+
+- 形状固定为「图标 → 标题 → 正文」，整块是一张橙色底、45% 描边、`--radius-md` 圆角的卡片。`role="alert"` 挂在横幅上（它常在异步失败之后才出现，读屏用户需要被主动通知），图标 `aria-hidden`（信息在文字里）。
+- **标题必填，正文可选**。标题回答"是哪一类问题"（启动失败 / 装得不对），正文给服务端原文（端口被占、清单哪个字段错了）。没有标题的横幅读起来就是"一坨红字"——那正是它要取代的东西。
+- **橙色而不是红色**：红色在本项目里是终态色（已删除、已失败），横幅说的大多是"没成，但能再试一次"。配色与 `HttpsNotice`（会议页那条 HTTPS 提示）同源，两处放一起看不出是两套。
+- 用在空状态里时它会落在 `EmptyState` 的 `#desc` 位，那里默认 `text-align: center`；横幅自己已经把正文拉回左对齐。说明区默认只有 280dp 宽，放横幅的调用方要在自己的 scoped 块里用 `:deep(.empty-state__desc)` 放宽（托管应用放到 440dp），否则一段带完整 URL 的报错会折成十来行。
+- 它取代的三个历史写法：托管应用的「启动失败」、托管应用的「清单坏了」、应用中心列表里的 `appcenter-reason`——同一句"装得不对"曾经在左栏和应用中心是两种红字。
+
 ---
 
 ## 主题系统
@@ -439,14 +449,74 @@ html  { font-size: calc(15px * var(--ui-scale, 1)); }
 里逐字重复（开关还多出第三份 `.group-panel__switch`），改尺寸要改 2~3 处且漏一处就静默发散。
 
 - 开关 **44×26**（滑块 22px、位移 18px = 44−22−2×2）；滑块宽 **100px**；重置按钮 **26×26**。
+- **键盘焦点环由共享表画在 track 上**：`.settings-item__switch-input` 是 `opacity: 0` + 0×0 的
+  `v-model` 代理，原生焦点框没有地方落笔。用 `:focus-visible`（**不是** `:focus`，否则鼠标点一下也留一圈）
+  给 `-track` 加 `outline` + `outline-offset`。这条以前是免费的——`.persona-check` 是真勾选框，
+  浏览器自己会画；换成开关后没人补，整组开关 Tab 过去毫无反馈。
 - **必须全局，不能 scoped**：scoped 规则编译成 `.foo[data-v-x]`（0,2,0），特异性**高于**全局单类（0,1,0），
   scoped 里残留的任何几何声明都会静默压过共享尺寸（同[红线 2](#红线-2共享类必须全局而且基规则也必须全局)）。
   组件里只留布局。守卫 `settingsControls.css.test.ts` 同时钉「形状只在全局」与「scoped 不得重加几何」。
+- **换类名复制一份也是同一类错，而且名字守卫抓不住**（`.ent-switch` 38×22 就活在 `settings/` 里）：所以
+  守卫从「点名黑名单」改成两条正向规则——①模板级：`settings/` **和每一个穿了共享控件的文件**里，每个原生
+  `input[type=checkbox|radio]` 必须挂 `settings-item__choice` 或 `settings-item__switch-input`，
+  没挂就是 UA 的 13px + 3px 外边距，谁都看不出来；②形状级兜底：scoped 块里凡是 `width`+`height`
+  的比例撞上共享开关（含旧 38×22）的，一律报错。**18×18 的形状不查**——`.models-check` / `.theme-picker-cell-check`
+  / `.vp-slot-index` / `.appcenter-toggle-icon` 四个合法的 18dp 方块都不是勾选框（也穿不上 `accent-color`），
+  硬拦只会逼下一个人往守卫里加白名单。
+- **已知缺口：`div`/`span` 手画的 18dp 勾选框，两道网都漏。** 模板级只认 `<input>`，形状级只认开关比例；
+  而 `.ent-switch` 已经证明同一双手可以用 `span` 手画开关，这个组合今天没有副本，接受，别写成「已覆盖」。
+- **两条网扫同一份文件集（`filesWithSharedControls()`），这不是洁癖**：`components/settings/` 加上任何已经
+  穿了 `.settings-item__switch*` / `__choice` 的 `.vue`（穿了共享控件就得穿齐，`TaskFormPage.vue`、
+  `GroupSettingsSheet.vue` 就是这么被纳入的）。**只扩模板级那半等于没扩**：形状网留在 `settings/` 里的话，
+  `TaskFormPage.vue` 那个「14dp + `accent-color: var(--accent-color, #0066cc)`」可以原样塞回去而全绿——
+  实测过一次，所以现在三条 scoped 检查（共享控件尺寸、勾选框 `width`/`height`/`margin`/`accent-color`、
+  开关比例兜底）都调同一个函数。两个条件都不满足的页面不在网里。
+- **模板级的边界是「字面量能抓、动态绑定抓不到」**：`type="checkbox"` / `type='radio'`（单双引号都认）能抓；
+  `:type="kind === 'a' ? 'radio' : 'checkbox'"`、`v-bind:type="kind"` 漏。顺带纠正一个容易读错的实测现象：
+  `:type="checkbox"` 那种写法其实**也**会被命中，但那只是 `\b` 落在冒号上的巧合，**不能**当成「绑定已覆盖」的
+  证据。今天全仓没有任何原生 `<input>` 用动态 `type`（动态 `:type=` 的地方是 `text`/`password` 切换和
+  `<SettingsItem>` 的 prop），所以这个残差没有副本，和上面手画勾选框同一档。
 - **输入框是刻意的例外：保持圆角矩形**（`--radius-sm`），不跟随药丸——否则「可输入」与「可点击」在形状上无法区分。
   高度仍对齐 30px 基准；**字号不缩**（输入值不得小于其标签，见 `settingsRowTypography.css.test.ts`）。
 - **非设置页也能复用**：任务表单的门控脚本开关（`TaskFormPage.vue`）直接用
   `.settings-item__switch` / `-input` / `-track` 三个类，只在自己的 scoped 块里加
-  行布局（`.script-switch-row`），不复制几何。需要开关时照此办理，别再写第四份。
+  行布局（`.script-switch-row`），不复制几何；同一文件里的勾选框/单选框直接挂 `.settings-item__choice`。
+  需要开关时照此办理，别再写第四份。
+
+**形状区分「这是什么控件」，不要统一成一种。** 三种控件、三种含义：
+
+| 控件 | 用于 | 形状 |
+| --- | --- | --- |
+| `.settings-item__switch` | 真假判断（开 / 关） | 44×26 开关 |
+| `.settings-item__choice` | 多选一、多选（三档模式、勾选清单） | 18dp 原生方框 |
+| `.settings-item__*-input` | 可输入的值 | 30px 高圆角矩形 |
+
+- `.settings-item__choice` 加在原生 `input[type=radio]` / `input[type=checkbox]` 上：**18dp**
+  （仓库既有尺寸，别引入 16）、`margin: 0`（原生自带约 3px 外边距，这是行与行对不齐的第二个来源）、
+  `accent-color: var(--accent-color)`。
+- **三档（继承 / 全部 / 指定）不能用开关表达**：开关只有两态，硬套会把「继承」藏进二级层。
+- **不要写 `--color-primary` 再兜底十六进制色**（`#007aff` 之类）：那个颜色不属于任何一个主题，
+  深色主题下会格外跳。
+- 行内间距 `--space-2`，列表行 / 模式行按 30dp 控件基准（`min-height: calc(30 * var(--dp))`）。
+- 守卫 `settingsControls.css.test.ts` 扫 `components/settings/` **加上每一个穿了共享类的 `.vue`**
+  （`filesWithSharedControls()`，见上文）：模板级要求每个原生勾选框
+  / 单选框挂上共享类（见上一条 ①），scoped 块里任何指向 checkbox / radio 的 selector 只要声明
+  `width` / `height` / `margin` / `accent-color` 就失败——`.persona-check` 那种「类名挂勾选框」的写法、
+  以及 `TaskFormPage.vue` 那个 `14dp` + 写死 `#0066cc` 兜底的规则，都是它抓住的。
+  但那条模板级检查是按**本文件模板里**的原生 `<input>` 认勾选框的：`GroupSettingsSheet.vue`、
+  `AgentGrantPicker.vue` 这类只把类穿在**子组件**上的文件，本地一个勾选框都没有，它认不出来。
+  所以 `margin` / `accent-color` 同时进了共享尺寸表——那张表只看 selector，不看模板。
+  实测过：只加模板级那半的话，`GroupSettingsSheet.vue` 里写 `.settings-item__choice { accent-color: #0066cc }`
+  是**全绿**的。
+- **那张表按 selector 的最后一个复合选择器认控件，不是按整串相等**：`.gm-setting .settings-item__choice`、
+  `.a > .b:hover` 这种带限定词的写法同样算——它们编译出来是（0,3,0）起，比裸单类更容易压过共享表，
+  而 `GroupSettingsSheet.vue:873` 的 `.gm-setting .settings-item__switch` 就是现成的写法范例。
+  实测过：只认整串相等的版本对上一条那种后代写法是**全绿**的（`margin` / `accent-color` 都放行）；
+  改成认最后一个复合选择器后，同一注入报两条，现有代码仍 20/20 绿——因为那条合法的后代规则只声明
+  `flex-shrink`，不在形状表里。合法同伴（`.settings-item__slider-row` 之类）判据同上：只有形状属性才报。
+- **禁用态、焦点态、锁定态都走 token**：灰显用 `--opacity-disabled`（禁用）/ `--opacity-soft`（锁定但仍可读），
+  不要在组件里写 `opacity: 0.75`——那个数不属于任何一档。
+- **不许写裸 px**：`--dp` 是 `calc(1rem / 15)`，只有跟着 `--dp` 走才会跟着界面缩放走。
 
 ### 自定义卡片块的横向内边距（不要和 `SettingsItem` 叠一层）
 
@@ -569,6 +639,7 @@ html  { font-size: calc(15px * var(--ui-scale, 1)); }
 - **粗细由比例推导，全站只有一个比例**：`--li-border: calc(var(--li-size) / 6)`。**调用方只能设 `--li-size`，绝不要写死 `--li-border`**——写死会静默偏离比例，且不对比两个环根本看不出来。守卫 `sharedRingUnification.test.ts` 会走查全部源码，出现字面量 `--li-border` 即失败。
 - **颜色**：`--li-color`（转动的弧）/ `--li-track-color`（静止底环），都回退主题 token。原 SVG 是 `stroke="currentColor"` 的站点用 `--li-color: currentColor` 承接，外观零变化。
 - **速度**：默认 `--li-duration: 0.8s`；从旧实现迁移来的站点（tool-call / url-btn）保留各自的 `0.6s`，**统一形状不等于统一节奏**。
+- **环永不 opt-out `prefers-reduced-motion`**：转动的弧是「在跑」与「卡住」的唯一通道（见下条），冻结它就读作后者——与 `BusyBar` 同一个理由，也与 `RefreshButton`、会话行扫光（走 WAAPI，从不查该偏好）保持一致。**唯一一个例外过又撤掉的地方**是「正在初始化智能体」遮罩：它冻结过，用户反馈「就这个环不动」，已去掉（守卫 `chatPanelBusyWiring.test.ts`）。**全站只有一个环的行为**——"增加一处 opt-out" 等于把这个环变成另一个控件。
 - 覆盖类规则**必须带祖先部分**（如 `.chat-url-open-btn .chat-url-open-btn-spinner`）：`.li-spinner` 是单类 (0,1,0)，写成单类会与之打平，胜负取决于打包 chunk 顺序 → 尺寸会随构建**静默回退 28px**。
 - **环只用于「等待一个点状结果」，不用于「等待一块内容」**：占位对象是一个**有形状的块**（面板、消息区）时用骨架屏——环只说「在等」，不说「要来的长什么样」，还会让容器塌成一个字形。这条已落地在 `PanelSkeleton`（dock 面板）与 `ChatSkeleton`（消息区）。
   - **Mermaid 的加载占位用现成图标，不要手绘骨架**：图表的真实形状在渲染前是未知的，任何自造的节点布局都是猜测——而用灰条画出来的猜测只会读作「一坨图表格的东西」。
@@ -732,6 +803,8 @@ background: color-mix(in srgb, var(--text-primary) 8%, var(--bg-secondary));
 
 **两档宽度，按输入设备而非宿主/视口**：`(pointer: coarse)`（触屏/笔）**4px**（移动端原样），其余（鼠标/触控板）**10px**。**必须是整数 CSS 像素**：Chromium 会把计算出的条宽截断到整像素（实测 9.6px 只画出 9px），所以「比 8px 加 20%」只能落成 10px——写 9.6px 会静默吃掉这次加宽。选 `(pointer: coarse)` 是因为它是唯一能随样式表走的判据——iframe 与导出文档既无宿主信息也无可靠视口宽度，而媒体特性由浏览器在各文档内各自求值；它也是分割条触屏感应区用的同一条轴。守卫 `__tests__/scrollbarNoArrowButtons.test.ts` 拒绝任何重新引入的分档：任何一份文档重写 `::-webkit-scrollbar { width }`、出现 `--scrollbar-size`、变量缺 fallback、或少了 coarse 覆盖都会失败。
 
+**小浮层用更细的第三档：4px，且只认一个 token `--scrollbar-popup-width`**（`css/variables.css`，共享文件里 `var(…, 4px)` 带 fallback）。范围只有**浮在内容上的小弹层**——`.popup-menu`（所有 teleport 菜单/选择器）、`.app-menu`（头部下拉）、`.context-menu`、`.toolbar-dropdown`，连内部滚动区一起。理由：它们浮在内容之上，10px 的槽是压在内容上的厚重边框；文档滚动条靠可抓宽度换取鼠标好点，小菜单不需要。**对话框 / 底部抽屉的正文（`.modal-body` / `.bs-body`）仍用常规档**：它们是整页级表面，滚动条是正常的外框；尤其 `.bs-body` 还是左侧 dock 页签（`TabPanel`）的正文类名，按它收细会把会话列表的滚动条一起变细（踩过）。侧边抽屉与 dock 面板同理。守卫同上文件：多一份 `::-webkit-scrollbar { width }`、把 token 写死进组件、或把 `.modal-body` / `.bs-body` 拉进弹层列表都会失败。
+
 **HTML 文件预览套用同一套逻辑**：预览文档按 URL 加载（独立文档，链接不到 app 样式表），`load` 时由 `installPreviewScrollbar` 注入共享样式表。**插在 `<head>` 最前**（不是 append），因此预览文件自己写的滚动条规则（内联 / `<style>` / 外链）在源码顺序上更靠后、**优先级更高**——契约是「仅在预览文件未自定义滚动条时生效」，预览不该覆盖被预览文档自己的样式。注入是幂等的（按 `data-clawbench-scrollbar` 标记查重），两个预览面（全屏 FileViewer 与代码链接预览 `HtmlPreviewBody`）都接了 `@load`。
 
 **预览的滚动条要连配色一起套，否则只是「同款几何、别人的颜色」**：共享文件里的 `var(--scrollbar-thumb, …)` 在预览文档里取不到 app 的 `:root`，只剩中性灰 fallback。因此 `readHostScrollbarPalette()` 从宿主 `getComputedStyle(documentElement)` 读出三个值并**烘进注入的样式表**：
@@ -821,7 +894,7 @@ background: color-mix(in srgb, var(--text-primary) 8%, var(--bg-secondary));
 
 - [ ] 时长用 `--duration-*` token
 - [ ] 优先复用现成 keyframes；刷新类一律用 `.refresh-spin` + `RefreshButton`
-- [ ] 处理 `prefers-reduced-motion`——**除非该动效承载信息且无法替代**（如会话行状态槽，见「动效」一节）
+- [ ] 处理 `prefers-reduced-motion`——**除非该动效承载信息且无法替代**（会话行状态槽、加载环，见「动效」与「加载环」两节）
 - [ ] 闪烁/跳转类加源码守卫测试
 
 ### 任何 UI 改动

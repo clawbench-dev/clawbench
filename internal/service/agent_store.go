@@ -80,10 +80,8 @@ const AgentDDL = `
 CREATE TABLE IF NOT EXISTS agents (
 	id TEXT PRIMARY KEY,
 	name TEXT NOT NULL,
-	icon TEXT NOT NULL DEFAULT '',  -- deprecated: kept for SQLite <3.35 compat; not read or written
 	specialty TEXT NOT NULL DEFAULT '',
 	backend TEXT NOT NULL,
-	command TEXT NOT NULL DEFAULT '',  -- retired: CLI-transport binary override; never read or written
 	thinking_effort TEXT NOT NULL DEFAULT '',
 	thinking_effort_levels TEXT NOT NULL DEFAULT '[]',
 	preferred_mode TEXT NOT NULL DEFAULT '',
@@ -98,13 +96,16 @@ CREATE TABLE IF NOT EXISTS agents (
 	models TEXT NOT NULL DEFAULT '[]',
 	models_auto_detected INTEGER NOT NULL DEFAULT 0,
 	sort_order INTEGER NOT NULL DEFAULT 0,
-	transport TEXT NOT NULL DEFAULT '',  -- retired: derived from acp_command / builtin (model.Agent.DeriveTransport); kept for old DBs, never read or written
 	acp_command TEXT NOT NULL DEFAULT '',
 	acp_available_modes TEXT NOT NULL DEFAULT '[]',
-	acp_available_thinking_efforts TEXT NOT NULL DEFAULT '[]',  -- legacy: no longer read or written (issue #637); per-model lists live in acp_thinking_efforts_by_model
 	acp_thinking_efforts_by_model TEXT NOT NULL DEFAULT '{}',
 	acp_available_commands TEXT NOT NULL DEFAULT '[]',
 	acp_available_models TEXT NOT NULL DEFAULT '[]',
+	-- 1 = the runtime has answered a capability probe (session/new succeeded),
+	-- whether or not it returned any models. 0 = never asked successfully, so a
+	-- later session must ask again. A FAILED probe leaves this at 0 on purpose:
+	-- the user may fix a missing login, and their model list has to arrive then.
+	acp_initialized INTEGER NOT NULL DEFAULT 0,
 	acp_config_options TEXT NOT NULL DEFAULT '',
 	acp_extra_config_options TEXT NOT NULL DEFAULT '{}',  -- per-model generic option lists (issue #746)
 	acp_mcp_http INTEGER NOT NULL DEFAULT 0,
@@ -135,7 +136,7 @@ func LoadAgentsFromDB() ([]*model.Agent, error) {
 			sort_order,
 			acp_command, auto_approve, disabled, project_id,
 			provider_id, thinking_effort_by_model, preferred_config_options, mcp_servers, tool_policy,
-			skip_project_context
+			skip_project_context, acp_initialized
 		FROM agents ORDER BY id
 	`)
 	if err != nil {
@@ -147,7 +148,7 @@ func LoadAgentsFromDB() ([]*model.Agent, error) {
 	for rows.Next() {
 		a := &model.Agent{}
 		var modelsJSON, levelsJSON, effortByModelJSON, configOptionsJSON, mcpServersJSON, toolPolicyJSON string
-		var modelsAutoDetected, autoApprove, disabled, skipProjectContext int
+		var modelsAutoDetected, autoApprove, disabled, skipProjectContext, acpInitialized int
 		var projectID, providerID sql.NullInt64
 
 		err := rows.Scan(
@@ -158,11 +159,13 @@ func LoadAgentsFromDB() ([]*model.Agent, error) {
 			&a.SortOrder,
 			&a.AcpCommand, &autoApprove, &disabled, &projectID,
 			&providerID, &effortByModelJSON, &configOptionsJSON, &mcpServersJSON, &toolPolicyJSON,
-			&skipProjectContext,
+			&skipProjectContext, &acpInitialized,
 		)
 		if err != nil {
 			return nil, fmt.Errorf("scan agent: %w", err)
 		}
+
+		a.ACPInitialized = acpInitialized == 1
 
 		a.ModelsAutoDetected = modelsAutoDetected == 1
 		a.AutoApprove = autoApprove == 1
@@ -266,7 +269,6 @@ func SaveAgent(db dbutil.Writer, agent *model.Agent) error {
 			name = excluded.name,
 			specialty = excluded.specialty,
 			backend = excluded.backend,
-			command = excluded.command,
 			thinking_effort = excluded.thinking_effort,
 			thinking_effort_levels = excluded.thinking_effort_levels,
 			preferred_mode = excluded.preferred_mode,
@@ -531,6 +533,25 @@ func GetAllAgentUsage() (map[string]AgentUsageCounts, error) {
 	}
 
 	return out, nil
+}
+
+// MarkAgentACPInitialized records that the runtime answered a capability probe.
+//
+// Called ONLY on a probe that SUCCEEDED, including one that returned no models:
+// "we asked and it answered" is what initialization means, and an agent that
+// publishes no list (openclaw, kimi, qodercn) must not be asked again forever.
+//
+// A failed probe must NOT call this. A failure (no login, no network, timeout)
+// is evidence about the attempt, not about the agent; marking it would stop the
+// automatic sync exactly where the user is about to fix the cause.
+//
+// Best-effort: a write failure only means the agent is asked once more.
+func MarkAgentACPInitialized(id string) error {
+	_, err := store.WriteExec("UPDATE agents SET acp_initialized = 1 WHERE id = ?", id)
+	if err != nil {
+		return fmt.Errorf("mark agent acp_initialized: %w", err)
+	}
+	return nil
 }
 
 // PatchAgent updates only the original user-editable fields (preferred_model,

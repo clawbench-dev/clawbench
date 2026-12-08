@@ -1,0 +1,209 @@
+package handler
+
+import (
+	"archive/zip"
+	"bytes"
+	"encoding/json"
+	"mime/multipart"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"clawbench/internal/apphost"
+)
+
+// withInstallHost 装配一个只带清单注册表的应用托管（起停器为空——安装流程
+// 对没在跑的应用不需要它）。
+func withInstallHost(t *testing.T) *apphost.Registry {
+	t.Helper()
+	reg := apphost.NewRegistry(t.TempDir())
+	SetAppHost(&AppHostRuntime{Registry: reg})
+	t.Cleanup(func() { SetAppHost(nil) })
+	return reg
+}
+
+// zipBody 造一个 multipart 请求体，`file` 字段是一份 zip。
+func zipBody(t *testing.T, entries map[string]string) (*bytes.Buffer, string) {
+	t.Helper()
+	var archive bytes.Buffer
+	zw := zip.NewWriter(&archive)
+	for name, body := range entries {
+		w, err := zw.Create(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := w.Write([]byte(body)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	var form bytes.Buffer
+	mw := multipart.NewWriter(&form)
+	fw, err := mw.CreateFormFile("file", "app.zip")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fw.Write(archive.Bytes()); err != nil {
+		t.Fatal(err)
+	}
+	if err := mw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return &form, mw.FormDataContentType()
+}
+
+func postInstall(t *testing.T, form *bytes.Buffer, contentType string) *httptest.ResponseRecorder {
+	t.Helper()
+	req := httptest.NewRequest(http.MethodPost, "/api/apps/_install", form)
+	req.Header.Set("Content-Type", contentType)
+	rec := httptest.NewRecorder()
+	ServeAppInstall(rec, req)
+	return rec
+}
+
+const testAppManifest = `{"id":"hello","name":"Hello","kind":"frontend","entry":"index.html"}`
+
+func TestServeAppInstallUploadsAnArchive(t *testing.T) {
+	reg := withInstallHost(t)
+	form, ct := zipBody(t, map[string]string{
+		"hello/manifest.json": testAppManifest,
+		"hello/index.html":    "<h1>hi</h1>",
+	})
+
+	rec := postInstall(t, form, ct)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	var body struct {
+		ID       string `json:"id"`
+		Name     string `json:"name"`
+		Replaced bool   `json:"replaced"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	if body.ID != "hello" || body.Name != "Hello" || body.Replaced {
+		t.Fatalf("body = %+v", body)
+	}
+	if _, ok := reg.Get("hello"); !ok {
+		t.Fatal("the app was not registered")
+	}
+	if _, err := os.Stat(filepath.Join(reg.Root(), "hello", "index.html")); err != nil {
+		t.Fatalf("page missing: %v", err)
+	}
+}
+
+func TestServeAppInstallOverwritesTheSameApp(t *testing.T) {
+	reg := withInstallHost(t)
+	form, ct := zipBody(t, map[string]string{
+		"hello/manifest.json": testAppManifest,
+		"hello/index.html":    "old",
+	})
+	if rec := postInstall(t, form, ct); rec.Code != http.StatusOK {
+		t.Fatalf("first install: %d %s", rec.Code, rec.Body.String())
+	}
+
+	form2, ct2 := zipBody(t, map[string]string{
+		"hello/manifest.json": testAppManifest,
+		"hello/index.html":    "new",
+	})
+	rec := postInstall(t, form2, ct2)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("second install: %d %s", rec.Code, rec.Body.String())
+	}
+	var body struct {
+		Replaced bool `json:"replaced"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &body)
+	if !body.Replaced {
+		t.Fatal("an overwrite must report replaced=true")
+	}
+	got, err := os.ReadFile(filepath.Join(reg.Root(), "hello", "index.html"))
+	if err != nil || string(got) != "new" {
+		t.Fatalf("page = %q, err = %v", got, err)
+	}
+}
+
+func TestServeAppInstallRejectsJunk(t *testing.T) {
+	withInstallHost(t)
+
+	t.Run("no file field", func(t *testing.T) {
+		var form bytes.Buffer
+		mw := multipart.NewWriter(&form)
+		if err := mw.Close(); err != nil {
+			t.Fatal(err)
+		}
+		rec := postInstall(t, &form, mw.FormDataContentType())
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("status = %d, want 400", rec.Code)
+		}
+	})
+
+	t.Run("not a zip", func(t *testing.T) {
+		var form bytes.Buffer
+		mw := multipart.NewWriter(&form)
+		fw, err := mw.CreateFormFile("file", "app.zip")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := fw.Write([]byte("definitely not a zip")); err != nil {
+			t.Fatal(err)
+		}
+		if err := mw.Close(); err != nil {
+			t.Fatal(err)
+		}
+		rec := postInstall(t, &form, mw.FormDataContentType())
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+		}
+		if !bytes.Contains(rec.Body.Bytes(), []byte("not a readable zip")) {
+			t.Fatalf("body = %s", rec.Body.String())
+		}
+	})
+
+	t.Run("no manifest", func(t *testing.T) {
+		form, ct := zipBody(t, map[string]string{"hello/index.html": "x"})
+		rec := postInstall(t, form, ct)
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+		}
+	})
+
+	t.Run("wrong method", func(t *testing.T) {
+		rec := httptest.NewRecorder()
+		ServeAppInstall(rec, httptest.NewRequest(http.MethodGet, "/api/apps/_install", http.NoBody))
+		if rec.Code != http.StatusMethodNotAllowed {
+			t.Fatalf("status = %d, want 405", rec.Code)
+		}
+	})
+
+	t.Run("hosting off", func(t *testing.T) {
+		SetAppHost(nil)
+		form, ct := zipBody(t, map[string]string{"hello/manifest.json": testAppManifest})
+		rec := postInstall(t, form, ct)
+		if rec.Code != http.StatusServiceUnavailable {
+			t.Fatalf("status = %d, want 503", rec.Code)
+		}
+		SetAppHost(&AppHostRuntime{Registry: apphost.NewRegistry(t.TempDir())})
+	})
+}
+
+// 路由：安装请求必须由平台路由接住，而不是被当成"某个应用 id 是 _install"
+// 转发出去。走真实的分派函数，因为生产里路径就是唯一的决定者。
+func TestInstallRoutesReachThePlatformHandler(t *testing.T) {
+	withInstallHost(t)
+
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, "/api/apps/_install", http.NoBody)
+	testRouter(req).ServeHTTP(rec, req)
+	// 空请求体只会得到"缺 file 字段"的 400；落到转发层会是 404（没有这个
+	// 应用）或 409（没在跑），都不是这个码。
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+}

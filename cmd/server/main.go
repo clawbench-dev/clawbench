@@ -135,6 +135,67 @@ func (dingtalkDBAdapter) SetLastSessionID(userID, sessionID string) error {
 
 // dingtalkSessionMessenger bridges the dingtalk package's SessionMessenger interface
 // to service package functions, avoiding import cycles (service → dingtalk → service).
+// pushModelOptions returns the models a session's agent offers for the IM
+// "/model" command. What the running agent reported wins; the stored agent
+// record is the fallback, because a session that never started has no live
+// capability entry yet.
+func pushModelOptions(sessionID string) ([]common.ModelOption, string, error) {
+	info, err := service.GetSessionInfoForPush(sessionID)
+	if err != nil {
+		return nil, "", err
+	}
+	var models []model.AgentModel
+	if live := ai.GetAgentCapabilityRegistry().Get(info.AgentID); live != nil {
+		models = live.AvailableModels
+	}
+	if len(models) == 0 {
+		if a := agentForPush(info.AgentID); a != nil {
+			models = a.Models
+		}
+	}
+	out := make([]common.ModelOption, 0, len(models))
+	for _, m := range models {
+		label := m.Name
+		if label == "" {
+			label = m.ID
+		}
+		out = append(out, common.ModelOption{ID: m.ID, Label: label})
+	}
+	return out, service.GetSessionModel(sessionID), nil
+}
+
+// setPushModel applies a model the same way the web picker does: push it to
+// the live agent first so a hard rejection reaches the user, then persist the
+// choice so the next prompt re-applies it. A busy or unstarted agent defers,
+// which is still the outcome the user asked for.
+func setPushModel(sessionID, modelID string) error {
+	if conn := ai.GetACPConnManager().GetConn(sessionID); conn != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 35*time.Second)
+		defer cancel()
+		if err := conn.ApplyModel(ctx, modelID); err != nil && !ai.IsModelSwitchRetryable(err) {
+			return err
+		}
+	}
+	return service.UpdateSessionModel(sessionID, modelID)
+}
+
+// agentForPush resolves one agent record for the push bridges. nil when unknown.
+func agentForPush(agentID string) *model.Agent {
+	if agentID == "" {
+		return nil
+	}
+	agents, err := service.LoadAgentsFromDB()
+	if err != nil {
+		return nil
+	}
+	for _, a := range agents {
+		if a.ID == agentID {
+			return a
+		}
+	}
+	return nil
+}
+
 type dingtalkSessionMessenger struct{}
 
 func (dingtalkSessionMessenger) FindSessionsByPrefix(prefix string, runningOnly bool) ([]common.SessionInfo, error) {
@@ -218,6 +279,14 @@ func (dingtalkSessionMessenger) ListProjects() ([]common.ProjectRef, error) {
 
 func (dingtalkSessionMessenger) CreateSessionInProject(projectPath string) (string, string, error) {
 	return service.CreatePushSession(projectPath)
+}
+
+func (m dingtalkSessionMessenger) ListSessionModels(sessionID string) ([]common.ModelOption, string, error) {
+	return pushModelOptions(sessionID)
+}
+
+func (m dingtalkSessionMessenger) SetSessionModel(sessionID, modelID string) error {
+	return setPushModel(sessionID, modelID)
 }
 
 // feishuDBAdapter bridges the feishu package's DB interface to service package
@@ -346,6 +415,14 @@ func (feishuSessionMessenger) ListProjects() ([]common.ProjectRef, error) {
 
 func (feishuSessionMessenger) CreateSessionInProject(projectPath string) (string, string, error) {
 	return service.CreatePushSession(projectPath)
+}
+
+func (m feishuSessionMessenger) ListSessionModels(sessionID string) ([]common.ModelOption, string, error) {
+	return pushModelOptions(sessionID)
+}
+
+func (m feishuSessionMessenger) SetSessionModel(sessionID, modelID string) error {
+	return setPushModel(sessionID, modelID)
 }
 
 // listProjectsForPush adapts the service-level project list to the push
@@ -502,6 +579,14 @@ func (wechatSessionMessenger) CreateSessionInProject(projectPath string) (string
 	return service.CreatePushSession(projectPath)
 }
 
+func (m wechatSessionMessenger) ListSessionModels(sessionID string) ([]common.ModelOption, string, error) {
+	return pushModelOptions(sessionID)
+}
+
+func (m wechatSessionMessenger) SetSessionModel(sessionID, modelID string) error {
+	return setPushModel(sessionID, modelID)
+}
+
 // wechatLoginAdapter adapts wechat.LoginService to the handler's view types,
 // keeping internal/handler free of any internal/push import.
 type wechatLoginAdapter struct {
@@ -534,6 +619,40 @@ func toWeChatLoginView(s wechat.LoginSnapshot) handler.WeChatLoginView {
 		Message:    s.Message,
 		Error:      s.Error,
 		ExpiresAt:  s.ExpiresAt.UnixMilli(),
+	}
+}
+
+// dingTalkSetupAdapter bridges the DingTalk QR registration engine (push
+// package) to the handler-local view type. The handler package cannot import
+// internal/push/* without an import cycle, so the conversion lives here.
+type dingTalkSetupAdapter struct {
+	setup *dingtalk.Setup
+}
+
+func (a dingTalkSetupAdapter) Start(ctx context.Context) handler.DingTalkLoginView {
+	return toDingTalkLoginView(a.setup.Begin(ctx))
+}
+
+func (a dingTalkSetupAdapter) Poll(id string) (handler.DingTalkLoginView, bool) {
+	v, ok := a.setup.Poll(id)
+	if !ok {
+		return handler.DingTalkLoginView{}, false
+	}
+	return toDingTalkLoginView(v), true
+}
+
+func (a dingTalkSetupAdapter) Cancel(id string) { a.setup.Cancel(id) }
+
+func toDingTalkLoginView(s dingtalk.SetupView) handler.DingTalkLoginView {
+	return handler.DingTalkLoginView{
+		LoginID:        s.LoginID,
+		State:          s.State,
+		QRURL:          s.QRURL,
+		Stage:          s.Stage,
+		Message:        s.Message,
+		Error:          s.Error,
+		ExpiresAt:      s.ExpiresAt,
+		PollIntervalMs: s.PollIntervalMs,
 	}
 }
 
@@ -1001,6 +1120,13 @@ func main() { //nolint:gocognit,gocyclo // complex startup orchestration
 	// 让更旧的系统 Node 抢先会在启动时报语法错误。目录不存在时什么也不做。
 	// 必须在 InheritUserPath 之前：那个函数按「当前 PATH 里有没有」去重。
 	platform.PrependManagedNodePath()
+
+	// 智能体装进 ClawBench 自己的 npm 前缀（$CLAWBENCH_HOME/npm），不走系统
+	// 全局前缀——那是 root 拥有的目录，普通用户 npm install -g 直接 EACCES。
+	// 这里把它放到 PATH 更前面（后调用的 prepend 排在最前），因为老版本把智能体
+	// 装进了私有 Node 的 bin 目录：重装到新前缀后必须让新的一份赢，否则用户
+	// 升级了却还在跑旧二进制。目录不存在时什么也不做。
+	platform.PrependManagedNpmPath()
 
 	// 把用户 shell 的 PATH 目录补到本进程 PATH 后面。
 	//
@@ -1509,7 +1635,13 @@ func main() { //nolint:gocognit,gocyclo // complex startup orchestration
 	// 端口，下次启动分到同一个端口就直接失败。
 	// 令牌签发器起不来（拿不到随机数）时整条功能不启用：没有令牌，应用就无法
 	// 证明"我是谁"，转发出去只会得到一堆 401。宁可整块关掉，也不留半个。
-	appReg := apphost.NewRegistry(filepath.Join(model.DataDir, "apps"))
+	appsDir := filepath.Join(model.DataDir, "apps")
+	// 第一次运行把内置示例应用放进去，用户装好就有可用的卡片。已有的目录
+	// 永远优先：用户改过的、或故意删掉的，不会被重启覆盖回来。
+	if err := apphost.SeedBuiltinApps(appsDir); err != nil {
+		slog.Warn("seed builtin apps failed", slog.String("err", err.Error()))
+	}
+	appReg := apphost.NewRegistry(appsDir)
 	if err := appReg.Reload(); err != nil {
 		slog.Warn("app registry load failed", slog.String("err", err.Error()))
 	}
@@ -1588,6 +1720,26 @@ func main() { //nolint:gocognit,gocyclo // complex startup orchestration
 			mgr.Stop()
 		}
 	}()
+
+	// DingTalk scan-to-connect (device-code registration, the same protocol the
+	// DingTalk desktop connector uses). Registered unconditionally so a user can
+	// connect a bot from settings at any time; a successful scan writes the
+	// credentials into the single-bot DingTalk config, and the normal hot-reload
+	// path applies them.
+	dingTalkSetup := dingtalk.NewSetup(func(appKey, appSecret string, agentID int64) error {
+		if err := handler.PersistDingTalkLogin(handler.DingTalkCredentials{
+			AppKey:    appKey,
+			AppSecret: appSecret,
+			AgentID:   agentID,
+		}); err != nil {
+			return err
+		}
+		// TriggerReconfigure takes configMutex itself, so it must run only after
+		// PersistDingTalkLogin has released the lock.
+		handler.TriggerReconfigure()
+		return nil
+	})
+	handler.SetDingTalkLoginService(dingTalkSetupAdapter{setup: dingTalkSetup})
 
 	// Initialize Feishu push notifications (enterprise internal bot via WebSocket).
 	// Feishu is disabled by default; requires app_id + app_secret configuration.
@@ -1722,6 +1874,12 @@ func main() { //nolint:gocognit,gocyclo // complex startup orchestration
 	// cycle between ws and service). StreamHub.Emit stores user_message before
 	// broadcast so offline clients can recover them after reconnect.
 	ws.GetManager().StreamHub().SetEventStoreFunc(service.StoreNotifiableEvent)
+
+	// Per-session ordered stream delivery + the integrity hooks internal/ai asks
+	// for (must-deliver classification, subscriber presence). Must be installed
+	// before any turn starts: once a session has a sender, EVERY event of that
+	// session goes through it, so the frames and their stream_seq stay in order.
+	ws.ActivateStreamIntegrity(ws.GetManager().StreamHub())
 
 	// Push system-resource metrics over WS while (and only while) a client
 	// declares interest. Started after ws.InitManager so GetManager is non-nil.
@@ -2766,6 +2924,7 @@ func newSTTProvider(cfg model.Config) stt.STTProvider {
 		p.EnablePunc = cfg.STT.Alibaba.EnablePunc
 		p.EnableDDC = cfg.STT.Alibaba.EnableDDC
 		p.EndWindowSize = cfg.STT.Alibaba.EndWindowSize
+		p.VocabularyID = cfg.STT.Alibaba.HotwordTableID
 		return p
 	case "":
 		// No engine selected: voice input stays off instead of silently pointing
@@ -2781,6 +2940,7 @@ func newSTTProvider(cfg model.Config) stt.STTProvider {
 		p.EnableITN = cfg.STT.Tencent.EnableITN
 		p.EnableDDC = cfg.STT.Tencent.EnableDDC
 		p.EndWindowSize = cfg.STT.Tencent.EndWindowSize
+		p.HotwordID = cfg.STT.Tencent.HotwordTableID
 		return p
 	default:
 		return stt.NewVLLMProvider(

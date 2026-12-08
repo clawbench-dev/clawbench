@@ -61,6 +61,11 @@ const (
 	notesStreamMaxAudioBytes = 64 << 20
 )
 
+// pendingDiarize carries the create-time "区分说话人" choice from the audio
+// stream to the segment upload that creates the meeting row. Deleted on first
+// use.
+var pendingDiarize sync.Map
+
 // notesStreamSampleRate is the PCM rate the client is told to send and the
 // rate the buffered path labels its WAV with.
 const notesStreamSampleRate = 16000
@@ -75,8 +80,16 @@ type notesStreamRelay struct {
 
 	streaming stt.StreamingSTTProvider
 	session   stt.StreamSession
+	// utterances is the session's capability bit. When the engine closes one
+	// sentence at a time, that boundary IS the line; when it does not, the line
+	// has to be guessed from silence and length below.
+	utterances bool
 
 	mu sync.Mutex
+	// commitMu serializes the writes. Two goroutines can commit now — the
+	// results reader on a sentence boundary and the ticker on the length cap —
+	// and an interleaved pair would store the lines out of order.
+	commitMu sync.Mutex
 	// current is the engine's latest full text for the line being spoken.
 	current string
 	// committed is how much of `current` already went to the database. A
@@ -140,6 +153,10 @@ func LiveNotesStreamWS(w http.ResponseWriter, r *http.Request) {
 		channel:   channel,
 		speaker:   truncateRunes(strings.TrimSpace(r.URL.Query().Get("speaker")), liveNoteSpeakerMaxRunes),
 	}
+	// The meeting row is created before this socket attaches and already carries
+	// the "区分说话人" choice, so nothing is seeded here. A `diarize=1` query
+	// parameter is ignored on purpose.
+	defer pendingDiarize.Delete(token)
 	if s, isStreaming := provider.(stt.StreamingSTTProvider); isStreaming {
 		relay.streaming = s
 	}
@@ -163,8 +180,9 @@ func (n *notesStreamRelay) run(ctx context.Context) error {
 			return err
 		}
 		n.session = session
+		n.utterances = session.Utterances()
 		defer session.Close()
-		go n.forwardResults()
+		go n.forwardResults(ctx)
 	}
 
 	go n.tick(ctx)
@@ -229,8 +247,40 @@ func (n *notesStreamRelay) writeAudio(pcm []byte) error {
 	return n.session.Write(pcm)
 }
 
-// forwardResults mirrors the engine's revisions to the client.
-func (n *notesStreamRelay) forwardResults() {
+// liveNoteLineDelta returns the part of the engine's text that has not been
+// stored yet.
+//
+// A streaming engine re-sends the WHOLE session's text on every update, so the
+// new line is normally `full` minus the prefix already committed. The engine
+// also revises text it emitted a while ago ("呃，成龙" later arriving as the
+// same sentence with 嗯), and then the committed text is no longer a prefix at
+// all. Subtracting nothing in that case stored the entire meeting again as one
+// row: a real meeting ended up with 14 such rows, one of them 2001 characters
+// of re-emitted speech, which is what made the transcript read as one person
+// repeating themselves and what buried the speaker labels.
+//
+// The line therefore starts where the two texts stop agreeing. Rows already
+// written cannot be corrected retroactively, so the text the engine reworded
+// after that point appears twice — a sentence's worth at most, instead of the
+// whole meeting. Runes, not bytes: slicing mid-rune would store invalid UTF-8.
+func liveNoteLineDelta(committed, full string) string {
+	if committed == "" {
+		return full
+	}
+	if rest, ok := strings.CutPrefix(full, committed); ok {
+		return rest
+	}
+	a, b := []rune(committed), []rune(full)
+	agree := 0
+	for agree < len(a) && agree < len(b) && a[agree] == b[agree] {
+		agree++
+	}
+	return string(b[agree:])
+}
+
+// forwardResults mirrors the engine's revisions to the client, and stores a line
+// the moment the engine closes a sentence.
+func (n *notesStreamRelay) forwardResults(ctx context.Context) {
 	for res := range n.session.Results() {
 		if res.Err != nil {
 			_ = sendNotesStreamMsg(n.conn, map[string]any{sttWSType: strReqError, messageKey: res.Err.Error()})
@@ -244,8 +294,17 @@ func (n *notesStreamRelay) forwardResults() {
 		n.lastResultAt = time.Now()
 		// The engine returns the WHOLE session's text every time, so what is new
 		// is the part after what has already been stored.
-		partial := strings.TrimPrefix(res.Text, n.committed)
+		partial := liveNoteLineDelta(n.committed, res.Text)
+		startedAt := n.lineStart
 		n.mu.Unlock()
+		if res.Utterance != "" {
+			// The engine closed a sentence. Commit on that, not on a silence
+			// guess: a line that waits for 1.2s of quiet runs past the end of the
+			// sentence and swallows the next speaker's first words, which is what
+			// made every row look like the same person talking.
+			n.commit(ctx, res.Text, startedAt)
+			continue
+		}
 		if partial != "" {
 			_ = sendNotesStreamMsg(n.conn, map[string]any{sttWSType: "partial", liveNoteTextKey: partial})
 		}
@@ -268,6 +327,11 @@ func (n *notesStreamRelay) tick(ctx context.Context) {
 
 // commitIfDue stores the current line when the engine has settled, or when the
 // line has run long enough that waiting for silence would never end it.
+//
+// The settle rule only applies to engines that do NOT close sentences: there the
+// end of a line can only be inferred from the engine going quiet. An engine that
+// reports utterances has already said where the sentence ended, so settling on
+// top of it would cut one sentence into two.
 func (n *notesStreamRelay) commitIfDue(ctx context.Context) {
 	if n.streaming == nil {
 		n.commitBufferedIfDue(ctx)
@@ -276,8 +340,12 @@ func (n *notesStreamRelay) commitIfDue(ctx context.Context) {
 	now := time.Now()
 	n.mu.Lock()
 	full := n.current
-	text := strings.TrimSpace(strings.TrimPrefix(full, n.committed))
-	settled := !n.lastResultAt.IsZero() && now.Sub(n.lastResultAt) >= notesStreamCommitAfterMS*time.Millisecond
+	text := strings.TrimSpace(liveNoteLineDelta(n.committed, full))
+	settled := !n.utterances && !n.lastResultAt.IsZero() &&
+		now.Sub(n.lastResultAt) >= notesStreamCommitAfterMS*time.Millisecond
+	// The length cap stays either way: an engine that never closes a sentence
+	// (someone reading aloud) must not leave the transcript empty until the
+	// meeting ends.
 	tooLong := !n.lineStart.IsZero() && now.Sub(n.lineStart) >= notesStreamMaxLineMS*time.Millisecond
 	var startedAt time.Time
 	if settled || tooLong {
@@ -321,19 +389,40 @@ func (n *notesStreamRelay) commitBufferedIfDue(ctx context.Context) {
 		return
 	}
 	_ = sendNotesStreamMsg(n.conn, map[string]any{sttWSType: "partial", liveNoteTextKey: text})
-	n.commit(ctx, text, from)
+	n.commitChunk(ctx, text, from)
 }
 
-// commit stores one line and tells the client it is final.
+// commit stores the part of the engine's session text that has not been stored
+// yet.
 //
-// `full` is the engine's whole-session text; the line is the part that has not
-// been stored yet. Remembering `full` is what keeps the second line from
-// repeating the first.
+// `full` is the engine's whole-session text. Remembering it is what keeps the
+// next line from repeating this one.
 func (n *notesStreamRelay) commit(ctx context.Context, full string, startedAt time.Time) {
-	text := strings.TrimSpace(strings.TrimPrefix(full, n.committed))
-	if text == "" {
-		return
-	}
+	n.commitMu.Lock()
+	defer n.commitMu.Unlock()
+	n.mu.Lock()
+	text := strings.TrimSpace(liveNoteLineDelta(n.committed, full))
+	// Remember the session text before the write: a slow database must not make
+	// the next line inherit this one's text.
+	n.committed = full
+	n.mu.Unlock()
+	n.storeLine(ctx, text, startedAt)
+}
+
+// commitChunk stores one chunk a buffered engine transcribed on its own.
+//
+// There is no session text to subtract: each chunk was recognized in isolation.
+// Running it through the delta dropped a chunk whose transcription happened to
+// begin with the previous one ("谢谢大家" said twice).
+func (n *notesStreamRelay) commitChunk(ctx context.Context, text string, startedAt time.Time) {
+	n.commitMu.Lock()
+	defer n.commitMu.Unlock()
+	n.storeLine(ctx, strings.TrimSpace(text), startedAt)
+}
+
+// storeLine writes one line and tells the client it is final. The caller holds
+// commitMu.
+func (n *notesStreamRelay) storeLine(ctx context.Context, text string, startedAt time.Time) {
 	n.mu.Lock()
 	if n.closed {
 		n.mu.Unlock()
@@ -347,12 +436,16 @@ func (n *notesStreamRelay) commit(ctx context.Context, full string, startedAt ti
 	}
 	duration := time.Since(startedAt).Milliseconds()
 	// Reset before the write: a slow database must not make the next line
-	// inherit this one's text.
-	n.committed = full
+	// inherit this one's text. An empty line resets too — a sentence boundary
+	// whose text was already stored as a prefix still ends the line.
 	n.current = ""
 	n.lastResultAt = time.Time{}
 	n.lineStart = time.Time{}
 	n.mu.Unlock()
+
+	if text == "" {
+		return
+	}
 
 	seg := service.LiveNoteSegment{
 		Channel:    n.channel,
@@ -434,7 +527,7 @@ func (n *notesStreamRelay) flushBuffered(ctx context.Context) {
 		return
 	}
 	_ = sendNotesStreamMsg(n.conn, map[string]any{sttWSType: "partial", liveNoteTextKey: text})
-	n.commit(ctx, text, from)
+	n.commitChunk(ctx, text, from)
 }
 
 // notesStreamSilenceFloor is the peak level below which a frame carries no

@@ -7,6 +7,7 @@ import { onAppResume } from '@/composables/useAppForeground'
 import { useAppMode } from '@/composables/useAppMode'
 import { useGlobalEvents } from '@/composables/useGlobalEvents'
 import { appLog } from '@/utils/appLog'
+import { beginHeavyOp, endHeavyOp, jankMark } from '@/utils/jankMonitor'
 import { reportCancelRoundTrip } from '@/utils/cancelRoundTrip'
 
 const TAG = 'ChatSession'
@@ -16,6 +17,7 @@ import { clearPlanState, updatePlanEntries } from '@/composables/usePlanProgress
 import { discardPendingMessageNavigation } from '@/composables/useMessageNavigation'
 import { clearTeamState, updateTeamState } from '@/composables/useTeamState'
 import { useAgents, restoreACPModelView, getAgentThinkingEffortLevels, populateACPStateFromCache, updateACPModelList, applyResolvedModelList } from '@/composables/useAgents'
+import { looksLikeAgentAuthError } from '@/utils/agentAuthError'
 import { resolveModelSelection } from '@/utils/modelSelection'
 import { store } from '@/stores/app.ts'
 import { buildMessageSnapshot, parseMessages } from '@/utils/chatSessionUtils.ts'
@@ -328,7 +330,7 @@ export function useChatSession(options: UseChatSessionOptions) {
       expandedTools.value = {}
     }
     Object.keys(blockAskQuestions).forEach(k => delete blockAskQuestions[k])
-    const parsed = parseMessages(rawMsgs, onParseAssistantContent, messages.value, isRunning)
+    const parsed = parseMessages(rawMsgs, onParseAssistantContent, isRunning)
 
     // Merge DB rows into the current array via the reducer (single write
     // channel). rebuildFromDb rebuilds the array from the authoritative DB
@@ -676,6 +678,10 @@ export function useChatSession(options: UseChatSessionOptions) {
     if (showOverlay || immediate) switching.value = true
     // immediate mode (switchSession): lock input to prevent stale messages
     if (immediate) inputDisabled.value = true
+    // Wrapped for the stall watchdog: fetch + parse + the render that follows
+    // is the heaviest routine in the app, and a freeze that lands inside it
+    // leaves this operation open in the report.
+    beginHeavyOp('loadHistory', `session=${currentSessionId.value || '-'}`)
     try {
       // Warm worktree cache so annotateWorktreePaths has data when rendering messages
       warmWorktreeCache(store.state.projectRoot)
@@ -914,6 +920,7 @@ export function useChatSession(options: UseChatSessionOptions) {
         loadHistoryDeferred = null
       }
     } finally {
+      endHeavyOp('loadHistory', `msgs=${messages.value.length}`)
       // Safety net: always reset in-flight state and resolve deferred on any
       // exit path (early returns via loadHistorySeq guard, etc.) so callers
       // aren't stuck awaiting and future loadHistory calls aren't blocked.
@@ -953,7 +960,7 @@ export function useChatSession(options: UseChatSessionOptions) {
       const resp = await fetch(`/api/ai/chat?session_id=${encodeURIComponent(currentSessionId.value)}&limit=${pageSize}&before_id=${beforeId}&view=summary`)
       if (!resp.ok) return
       const data = await resp.json()
-      const olderMsgs = parseMessages(data.messages || [], onParseAssistantContent, undefined, data.running)
+      const olderMsgs = parseMessages(data.messages || [], onParseAssistantContent, data.running)
       if (olderMsgs.length > 0) {
         dispatch({ type: 'prepend_older', olderMsgs: olderMsgs as ChatMessage[] })
         // Advance the loaded-window cursor to the oldest newly-loaded row.
@@ -1081,6 +1088,7 @@ export function useChatSession(options: UseChatSessionOptions) {
   })
 
   async function switchSession(sessionId: string, projectPath?: string) {
+    jankMark('switchSession', sessionId)
     // Bump loadHistorySeq so any in-flight loadHistory results are discarded
     // (switchSession takes priority over stale loadHistory responses).
     // loadHistory's own mySeq check handles the actual guard.
@@ -1313,7 +1321,25 @@ export function useChatSession(options: UseChatSessionOptions) {
     } catch (err: unknown) {
       appLog.e(TAG, 'Failed to create session:', err)
       const _msg = err instanceof Error ? err.message : ''
-      toast.show(_msg ? gt('chat.session.createSessionFailedDetail', { error: _msg }) : gt('chat.session.createSessionFailed'), { icon: 'warning', type: 'error' })
+      // An agent that has never been signed in answers with its own English
+      // prose ("Authentication required: Run `mcode login` and try again.").
+      // Showing that verbatim says WHAT broke but not what to DO, and the action
+      // is always the same: sign that agent in. Every other failure keeps its
+      // original text, where the prose IS the useful part.
+      if (looksLikeAgentAuthError(_msg)) {
+        // Name the agent when one is known, so the user knows WHICH CLI to sign
+        // in. A bare "not signed in" with several installed agents leaves them
+        // guessing.
+        const who = agentId || currentAgentId.value
+        toast.show(
+          who
+            ? gt('chat.session.createSessionNeedsLogin', { agent: getAgentName(who) })
+            : gt('chat.session.createSessionNeedsLoginGeneric'),
+          { icon: 'warning', type: 'error', duration: 6000 },
+        )
+      } else {
+        toast.show(_msg ? gt('chat.session.createSessionFailedDetail', { error: _msg }) : gt('chat.session.createSessionFailed'), { icon: 'warning', type: 'error' })
+      }
       // Reset switching/input state on failure — switchSession won't run so
       // its finally block won't fire. On success, switchSession's finally
       // handles the reset.

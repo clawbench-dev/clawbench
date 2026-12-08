@@ -138,11 +138,11 @@ const SearchInputStub = {
 }
 
 describe('SettingsIndex', () => {
-  it('renders 34 category rows', () => {
+  it('renders 35 category rows', () => {
     const wrapper = mountIndex()
 
     const rows = wrapper.findAll('.settings-index__row')
-    expect(rows.length).toBe(34)
+    expect(rows.length).toBe(35)
   })
 
   it('renders category labels', () => {
@@ -196,8 +196,8 @@ describe('SettingsIndex', () => {
     //   会话列表, 会话索引), then one page per dock plugin in DOCK order,
     //   then 消息推送 and 用量监控 (features with a page but no dock entry).
     // 系统 (3): 调试, 安全, 关于.
-    expect(perCard).toEqual([2, 4, 4, 21, 3])
-    expect(perCard.reduce((a, b) => a + b, 0)).toBe(34)
+    expect(perCard).toEqual([2, 5, 4, 21, 3])
+    expect(perCard.reduce((a, b) => a + b, 0)).toBe(35)
   })
 
   // The dock tab, the meeting list header and the quote chip all draw
@@ -235,7 +235,7 @@ describe('SettingsIndex', () => {
       // 项目与外观
       'project', 'appearance',
       // 模型
-      'providers', 'embedding', 'tts', 'stt',
+      'providers', 'embedding', 'tts', 'stt', 'voiceprint',
       // 智能体
       'identity', 'agents', 'skills', 'mcp',
       // 功能
@@ -293,7 +293,7 @@ describe('SettingsIndex — features switched off in 功能编排', () => {
 
     expect(wrapper.find('[data-category="terminal"]').exists()).toBe(false)
     // Gone, not merely hidden: it does not count towards the row total either.
-    expect(wrapper.findAll('.settings-index__row')).toHaveLength(33)
+    expect(wrapper.findAll('.settings-index__row')).toHaveLength(34)
     expect(wrapper.findAll('.settings-index__label').map(el => el.text())).not.toContain('终端')
   })
 
@@ -359,16 +359,22 @@ describe('SettingsIndex — features switched off in 功能编排', () => {
   })
 
   it('removes the row of a feature the user hid in 功能编排', () => {
-    // These four have no server switch at all — hiding the dock entry is the
+    // These three have no server switch at all — hiding the dock entry is the
     // only way to turn them off, and the settings home page must follow it or
     // it becomes the back door to an entry the user closed.
-    const hidden = ['notifications', 'stats', 'appcenter', 'live'] as const
+    //
+    // 应用中心 is deliberately NOT in this list: it has no left-column tab any
+    // more, so there is nothing to hide (its row in 功能编排 has no switch).
+    // Its settings page is the ONLY way to install or remove an app, which is
+    // exactly why it must stay listed.
+    const hidden = ['notifications', 'stats', 'live'] as const
     for (const id of hidden) setDockTabVisible(id, false)
     const wrapper = mountIndex()
 
     for (const id of hidden) {
       expect(wrapper.find(`[data-category="${id}"]`).exists(), id).toBe(false)
     }
+    expect(wrapper.find('[data-category="appcenter"]').exists()).toBe(true)
     // The rest of the page is untouched, manager included.
     for (const id of ['dockPlugins', 'mail', 'kb', 'terminal']) {
       expect(wrapper.find(`[data-category="${id}"]`).exists(), id).toBe(true)
@@ -623,7 +629,7 @@ describe('SettingsIndex search', () => {
     await typeQuery(wrapper, '邮件')
     await typeQuery(wrapper, '')
 
-    expect(wrapper.findAll('.settings-index__row').length).toBe(34)
+    expect(wrapper.findAll('.settings-index__row').length).toBe(35)
   })
 })
 

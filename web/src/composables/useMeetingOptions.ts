@@ -32,9 +32,14 @@ const notes = ref(true)
  * because the whole point is that nobody has to remember to press anything.
  */
 const shots = ref(true)
+/**
+ * Split a channel that carries several people into separate speakers after the
+ * meeting (the enrolled voice is labelled "我"). Per meeting, off by default.
+ */
+const diarize = ref(false)
 
 export function useMeetingOptions() {
-  return { micChoice, cameraChoice, notes, shots }
+  return { micChoice, cameraChoice, notes, shots, diarize }
 }
 
 /**
@@ -55,4 +60,5 @@ export function _resetMeetingOptions(): void {
   cameraChoice.value = ''
   notes.value = true
   shots.value = true
+  diarize.value = false
 }

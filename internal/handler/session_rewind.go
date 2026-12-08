@@ -9,6 +9,7 @@ import (
 	"clawbench/internal/ai"
 	"clawbench/internal/model"
 	"clawbench/internal/service"
+	"clawbench/internal/ws"
 )
 
 // ServeSessionRewind handles POST /api/ai/session/rewind — the "回溯/Rewind"
@@ -166,6 +167,9 @@ func ServeSessionRewind(w http.ResponseWriter, r *http.Request) {
 	// Broadcast a session_update so other open clients reload the truncated
 	// history. WS-only: no push notification, no pending event.
 	service.EmitSessionEventWSOnly(req.SessionID, "rewound", true)
+	// 回退会把对话里的内容（含 AI 落盘的文件引用、应用数据）一起退回去，
+	// 左侧页签看到的还是回退前的样子，给它们一次"去重取"的机会。
+	service.BroadcastDataChanged(projectPath, ws.DataScopeProject, "", req.SessionID)
 
 	slog.Info("session rewound",
 		slog.String("session", req.SessionID),

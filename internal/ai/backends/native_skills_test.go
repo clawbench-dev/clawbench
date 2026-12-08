@@ -28,7 +28,6 @@ var skillAwareBackends = map[string]bool{
 	"qoder":       true, // .qoder/skills + .agents/skills
 	"qodercn":     true, // .qoder-cn/skills + .agents/skills (user root follows the brand; project root stays .qoder)
 	"dsh":         true, // .dsh/skills + .agents/skills
-	"deepseek":    true, // CodeWhale: .codewhale/skills + .agents/skills
 	"pi":          true, // ~/.pi/agent/skills + <available_skills> injection
 	"hermes":      true, // ~/.hermes/skills (hermes-acp toolset: skills_list/skill_view/skill_manage); does NOT read ~/.agents/skills by default
 	"commandcode": true, // .commandcode/skills + .agents/skills (cli.mjs resolveSkillLoadPlan adds both at the user tier)
@@ -138,7 +137,7 @@ func TestSharedSkillsDirDeclaredWhereReadable(t *testing.T) {
 	// Verified by grepping each shipped CLI for ".agents/skills".
 	readsShared := map[string]bool{
 		"codex": true, "opencode": true,
-		"mimo": true, "qoder": true, "qodercn": true, "dsh": true, "deepseek": true,
+		"mimo": true, "qoder": true, "qodercn": true, "dsh": true,
 		"cursor": true, "commandcode": true, "openclaw": true,
 		"qwen": true, "cline": true, "copilot": true,
 	}

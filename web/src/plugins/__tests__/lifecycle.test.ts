@@ -16,14 +16,19 @@ import { ref } from 'vue'
 const state = {
   currentDir: '/tmp/dir',
   currentSession: null as string | null,
+  currentFile: null as { path: string } | null,
 }
 const loadFiles = vi.fn()
 const loadSessionsOnce = vi.fn()
+const refreshCurrentFile = vi.fn()
 const runningSessions = ref(new Set<string>())
 const mailTotal = ref(0)
 const startMailUnreadPolling = vi.fn()
 
 vi.mock('@/stores/app', () => ({ store: { state, loadFiles } }))
+vi.mock('@/composables/useFileRefresh', () => ({
+  refreshCurrentFile: (...args: unknown[]) => refreshCurrentFile(...args),
+}))
 vi.mock('@/composables/useChatSession', () => ({ loadSessionsOnce }))
 vi.mock('@/composables/useSessionIdentity', () => ({
   useSessionIdentity: () => ({ runningSessions }),
@@ -67,6 +72,26 @@ describe('dock lifecycle hooks', () => {
     // The file manager is the one tab whose content is a directory listing: a
     // stale list after an external change is the bug this reload prevents.
     expect(loadFiles).toHaveBeenCalledWith('/tmp/dir', false, 0, true)
+  })
+
+  it('re-reads the open file on entering the viewer', async () => {
+    refreshCurrentFile.mockClear()
+    state.currentFile = { path: '/tmp/dir/a.md' }
+    const view = await load('view')
+    view.onEnter?.()
+    // TabPanel hides the viewer instead of destroying it, so switching back
+    // would otherwise show content from before the switch. The same call also
+    // refreshes the listing beside it.
+    expect(refreshCurrentFile).toHaveBeenCalledWith({ clearOnError: true, loadDir: true })
+  })
+
+  it('does nothing on entering an empty viewer', async () => {
+    refreshCurrentFile.mockClear()
+    state.currentFile = null
+    const view = await load('view')
+    view.onEnter?.()
+    // No file is open: there is nothing to re-read and no error to surface.
+    expect(refreshCurrentFile).not.toHaveBeenCalled()
   })
 
   it('loads the session list once on entering chat', async () => {

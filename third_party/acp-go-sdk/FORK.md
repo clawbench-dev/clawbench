@@ -13,8 +13,8 @@
 - 仓库：https://github.com/coder/acp-go-sdk
 - 基线：v0.13.5（2026-06-02），对应 ACP schema 0.13.5
 - 随后在仓内升级到 schema 1.32.0（对应上游 v0.20.0 的生成物）：
-  上游文件**逐字节一致，只有两处刻意改动**：新增 `rawcall.go`、`unhandled.go`，
-  并在 `connection.go` 的入站通知分支加了 6 行（见下）
+  上游文件**逐字节一致，只有三处刻意改动**：新增 `rawcall.go`、`unhandled.go`，
+  在 `connection.go` 的入站通知分支加了 6 行，并把通知队列容量从 1024 提到 16384（见下）
 - 升级的破坏性变更见同目录 `MIGRATION_v0.20.md`
 - 许可证：Apache-2.0，见同目录 `LICENSE`
 
@@ -56,6 +56,14 @@ if c.unhandled != nil && (err.Code == -32601 || err.Code == -32602) {
 「哪些变体算标准」两张白名单（原来 `acp_raw_notification.go` 的整套分发已删除）。
 **这是唯一一处改到上游文件的地方**；升级 schema 时重新打这一处即可（6 行，位置
 在 `handleInbound` 的 notification 分支）。
+
+### connection.go 的通知队列容量
+
+`defaultMaxQueuedNotifications` 从上游的 1024 提到 16384（标 `// ClawBench:`）。
+接收协程解析并入队的速度快于通知处理协程，上游在队列满时直接关闭连接；一次正常
+的长回复（几千个 session/update 帧连发）就会撞上，表现为回复尾部丢失
+（macOS 实测 2000 条只到 1979 条）。队列空转时为零成本，16384 足够装下一整次突发。
+升级时重新打这一处即可（一个常量）。
 
 ## 改动规则
 

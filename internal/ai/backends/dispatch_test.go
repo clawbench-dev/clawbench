@@ -78,6 +78,64 @@ func TestExtractMetaUsage_Dispatch(t *testing.T) {
 	assert.Nil(t, ai.ExtractMetaUsageForTest("opencode", map[string]any{"timestamp": "t"}))
 }
 
+// TestExtractMetaUsage_QoderSnakeCaseKeys pins issue #790's key convention:
+// Qoder's quota.token_count uses snake_case (input_tokens /
+// cache_read_input_tokens / cache_creation_input_tokens), not the camelCase
+// the Claude/Codex bridges send. The dedicated claude-family parser reads
+// camelCase only, so the extraction must be non-nil with no counter silently
+// mis-mapped — otherwise the turn's usage is stored as zeros.
+func TestExtractMetaUsage_QoderSnakeCaseKeys(t *testing.T) {
+	snake := func() map[string]any {
+		return map[string]any{"quota": map[string]any{
+			"token_count": map[string]any{
+				"input_tokens":                21951,
+				"output_tokens":               3,
+				"cache_read_input_tokens":     21945,
+				"cache_creation_input_tokens": 0,
+			},
+		}}
+	}
+
+	// Qoder re-exports claude's dedicated parser, so the snake_case payload
+	// must land on the same counters a camelCase one does: Qoder omits
+	// totalTokens, and with cache counters present the parser normalizes input
+	// to the full prompt and derives the total — same as before the fix, when
+	// the counters simply read 0.
+	for _, backend := range []string{"claude", "qoder", "qodercn"} {
+		ext := ai.ExtractMetaUsageForTest(backend, snake())
+		require.NotNil(t, ext, backend)
+		require.NotNil(t, ext.Usage, backend)
+		assert.Equal(t, 21951+21945, ext.Usage.InputTokens, backend)
+		assert.Equal(t, 21951+21945+3, ext.Usage.TotalTokens, backend)
+		assert.Equal(t, 21945, ext.Usage.CacheHitTokens, backend)
+		assert.Equal(t, 21951, ext.Usage.CacheMissTokens, backend)
+		assert.Equal(t, 3, ext.Usage.OutputTokens, backend)
+		assert.Equal(t, 21945, ext.Usage.CachedReadTokens, backend)
+	}
+}
+
+// TestExtractMetaUsage_CamelCaseStillWinsOverSnakeCase guards the fallback's
+// direction: the snake_case spelling is only read when the camelCase key is
+// absent, so a payload carrying both (a bridge that later adds a snake_case
+// mirror) must not be read twice or have one overwrite the other.
+func TestExtractMetaUsage_CamelCaseStillWinsOverSnakeCase(t *testing.T) {
+	ext := ai.ExtractMetaUsageForTest("qoder", map[string]any{"quota": map[string]any{
+		"token_count": map[string]any{
+			"inputTokens":             100,
+			"input_tokens":            9999,
+			"outputTokens":            7,
+			"cache_read_input_tokens": 50,
+		},
+	}})
+	require.NotNil(t, ext)
+	require.NotNil(t, ext.Usage)
+	assert.Equal(t, 100, ext.Usage.CacheMissTokens, "the camelCase input wins, normalized as the full prompt")
+	assert.Equal(t, 100+50, ext.Usage.InputTokens)
+	assert.Equal(t, 7, ext.Usage.OutputTokens)
+	assert.Equal(t, 50, ext.Usage.CachedReadTokens,
+		"a camelCase-only field still falls back to its snake_case spelling")
+}
+
 // TestExtractMetaUsage_GenericScanIsNotTheClaudeAnswer pins the difference the
 // previous fixture hid: the generic scan reads whichever token_count key it
 // reaches first (map order → sometimes the aggregate, sometimes the per-model

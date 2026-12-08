@@ -26,6 +26,7 @@ const payloadKeyMessageID = "messageId"
 const (
 	payloadKeyMessageIDSnake = "message_id"
 	payloadKeyContent        = "content"
+	payloadKeySessionID      = "sessionId"
 )
 
 // eventTypeUserMessage is the chat_stream event type announcing a user row that
@@ -205,21 +206,37 @@ func (h *StreamHub) SubscriberCount(sessionID string) int {
 }
 
 // Emit fans out a streaming event to all subscribed WS clients for a session.
+//
+// Ordering: events reach this function from the executor's single event-loop
+// goroutine, already in arrival order (streamCoalescer flushes on that same
+// goroutine), and a WebSocket is an ordered stream — the write order IS the
+// client's render order. Nothing here may be handed to another goroutine.
+//
+// There used to be a per-session ordered sender in front of this (a queue
+// drained by one goroutine per session, with a resend buffer). It was never
+// constructed — hub.sender had zero call sites since the day it landed — so this
+// inline fan-out was already the only path in production. A dropped stretch is
+// recovered by the delivery layer's replay buffer and by the client noticing a
+// stream_seq gap, not by that layer.
 func (h *StreamHub) Emit(sessionID string, event ai.StreamEvent) {
-	msg, ok := buildChatStreamMessage(sessionID, event)
-	if !ok {
-		return
-	}
+	emitChatStreamInline(h, sessionID, event)
+}
 
-	// Write-ahead: persist notifiable events (user_message) before broadcast so
-	// offline clients can recover them after reconnect.
-	h.storeEventIfNotifiable(msg, event.Type)
-
+// deliverSubscribers hands one already-built envelope to every subscriber of
+// the session.
+//
+// It no longer reports delivery: the only caller fans out inline on the
+// producer's goroutine, and a client that misses a frame (its send queue was
+// full) re-reads it from the replay buffer on reconnect. The bool this used to
+// return existed for the per-session resend loop, which is gone.
+func (h *StreamHub) deliverSubscribers(sessionID string, msg ServerMessage) {
 	// Fan out to subscribers
 	h.mu.RLock()
 	subs, ok := h.subscribers[sessionID]
 	if !ok || len(subs) == 0 {
 		h.mu.RUnlock()
+		// No subscriber: nothing to deliver. The client fetches history when it
+		// subscribes, so an unwatched session never loses anything.
 		return
 	}
 	// Copy subscriber list to avoid holding lock during sends
@@ -251,6 +268,7 @@ func buildChatStreamMessage(sessionID string, event ai.StreamEvent) (ServerMessa
 			EventType: event.Type,
 			Payload:   payload,
 			MessageID: event.StreamingMessageID,
+			StreamSeq: event.StreamSeq,
 		},
 	}, true
 }
@@ -378,6 +396,13 @@ func StreamEventToPayload(event ai.StreamEvent) any { //nolint:gocyclo // one br
 		return streamSplitPayload(event)
 	case "stream_finalize":
 		return streamFinishPayload(event)
+	case "final_blocks":
+		// The turn's finalized content, handed over by the service layer after
+		// Finalize. The client adopts it wholesale; without a payload builder
+		// Emit would skip the frame and the client would fall back to
+		// reconciling live text against the DB snapshot (which can duplicate a
+		// reply — see mergeStreamBlocks).
+		return map[string]any{"blocks": event.Blocks}
 	case "queue_drain":
 		return queueDrainPayload(event)
 	case "queue_inject":
@@ -386,6 +411,8 @@ func StreamEventToPayload(event ai.StreamEvent) any { //nolint:gocyclo // one br
 		return queueCancelPayload(event)
 	case "queue_added":
 		return queueAddedPayload(event)
+	case "queue_reordered":
+		return queueReorderedPayload(event)
 	case "team_update":
 		return event.Team
 	case "retry_notice":
@@ -663,6 +690,19 @@ func queueAddedPayload(event ai.StreamEvent) any {
 	return payload
 }
 
+// queueReorderedPayload carries the queue's full new order. It is deliberately
+// the whole list rather than a moved id: every device replaces its local order,
+// so clients cannot drift apart when one of them missed the drag.
+func queueReorderedPayload(event ai.StreamEvent) any {
+	if event.QueueReordered == nil {
+		return nil
+	}
+	return map[string]any{
+		payloadKeySessionID: event.QueueReordered.SessionID,
+		"queueIds":          event.QueueReordered.QueueIDs,
+	}
+}
+
 func errorPayload(event ai.StreamEvent) any {
 	payload := map[string]any{"error": event.Error}
 	if event.Reason != "" {
@@ -682,6 +722,9 @@ func errorPayload(event ai.StreamEvent) any {
 	}
 	if event.LoginCmd != "" {
 		payload["login_cmd"] = event.LoginCmd
+	}
+	if event.LoginHint != "" {
+		payload["login_hint"] = event.LoginHint
 	}
 	if event.Backend != "" {
 		payload["backend"] = event.Backend
@@ -712,6 +755,9 @@ func warningPayload(event ai.StreamEvent) any {
 	if event.LoginCmd != "" {
 		payload["login_cmd"] = event.LoginCmd
 	}
+	if event.LoginHint != "" {
+		payload["login_hint"] = event.LoginHint
+	}
 	if event.Backend != "" {
 		payload["backend"] = event.Backend
 	}
@@ -726,7 +772,7 @@ func queueDrainPayload(event ai.StreamEvent) any {
 		return nil
 	}
 	return map[string]any{
-		"sessionId":         event.QueueEvent.SessionID,
+		payloadKeySessionID: event.QueueEvent.SessionID,
 		"queueId":           event.QueueEvent.QueueID,
 		payloadKeyMessageID: event.QueueEvent.MessageID,
 	}
@@ -740,7 +786,7 @@ func queueInjectPayload(event ai.StreamEvent) any {
 		return nil
 	}
 	return map[string]any{
-		"sessionId":         event.QueueEvent.SessionID,
+		payloadKeySessionID: event.QueueEvent.SessionID,
 		"queueId":           event.QueueEvent.QueueID,
 		payloadKeyMessageID: event.QueueEvent.MessageID,
 	}
@@ -751,7 +797,7 @@ func queueCancelPayload(event ai.StreamEvent) any {
 		return nil
 	}
 	payload := map[string]any{
-		"sessionId": event.QueueEvent.SessionID,
+		payloadKeySessionID: event.QueueEvent.SessionID,
 	}
 	if len(event.QueueEvent.QueueIDs) > 0 {
 		payload["queueIds"] = event.QueueEvent.QueueIDs
@@ -897,6 +943,10 @@ func (h *StreamHub) EmitLiveRunStateToClient(clientID, sessionID string) {
 
 // emitStateEvent sends a single chat_stream state event to a specific client.
 func (h *StreamHub) emitStateEvent(clientID, sessionID, eventType string, payload any) {
+	// Numbered like every other event of the session (see stream_seq.go): the
+	// client's gap check must not see these as an unnumbered hole, and a client
+	// that subscribes mid-flight must treat what it got as "from here on".
+	seq := internalStreamSeq(sessionID)
 	msg := ServerMessage{
 		Type:  MessageTypeEvent,
 		ID:    GenerateEventID(),
@@ -905,7 +955,24 @@ func (h *StreamHub) emitStateEvent(clientID, sessionID, eventType string, payloa
 			SessionID: sessionID,
 			EventType: eventType,
 			Payload:   payload,
+			StreamSeq: seq,
 		},
 	}
 	h.mgr.SendToClient(clientID, msg)
 }
+
+// internalStreamSeq numbers an event the ws layer produces itself (subscribe-time
+// recovery). It is a plain per-session counter kept here, NOT ai's: these events
+// are not part of the producing turn's stream, they only must not look like an
+// unnumbered hole to the client.
+func internalStreamSeq(sessionID string) int64 {
+	internalSeqMu.Lock()
+	defer internalSeqMu.Unlock()
+	internalSeq++
+	return ai.StreamSessionBase(sessionID) + ai.StreamSeqLaneSpan() + internalSeq
+}
+
+var (
+	internalSeqMu sync.Mutex
+	internalSeq   int64
+)

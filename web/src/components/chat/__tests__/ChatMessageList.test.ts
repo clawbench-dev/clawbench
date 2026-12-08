@@ -129,15 +129,6 @@ describe('ChatMessageList — scroll sticky抖动 fix', () => {
   })
 })
 
-describe('ChatMessageList — ensure-content event pass-through', () => {
-  it('ChatMessageList source defines ensure-content emit', async () => {
-    // Verify the emit is defined by reading the raw source
-    const mod = await import('@/components/chat/ChatMessageList.vue?raw')
-    const source = typeof mod.default === 'string' ? mod.default : ''
-    expect(source).toContain("'ensure-content'")
-  })
-})
-
 describe('ChatMessageList — rewind event pass-through', () => {
   it('re-emits rewind-from-message from ChatMessageItem and declares the emit', async () => {
     const mod = await import('@/components/chat/ChatMessageList.vue?raw')

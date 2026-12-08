@@ -46,6 +46,7 @@ var criticalEventTypes = map[string]struct{}{
 	"queue_inject":  {},
 	"queue_cancel":  {},
 	"stream_split":  {},
+	"final_blocks":  {},
 }
 
 // IsCriticalEvent reports whether losing this event type is user-visible.

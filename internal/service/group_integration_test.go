@@ -143,12 +143,12 @@ func TestGroupOrchestrator_DefaultRunnerWiring(t *testing.T) {
 	if !spec.DrainOnFinalize {
 		t.Error("DrainOnFinalize must be true for member turns")
 	}
-	// The executor must NOT summarize per member (N LLM calls per round); the
-	// orchestrator summarizes once at the end. This flag is the ONLY signal the
-	// executor has (it no longer queries session_type), so its absence here is
-	// the exact regression that would restore per-member summarization.
-	if !spec.SuppressSummarization {
-		t.Error("SuppressSummarization must be true for member turns (else every member reply is summarized)")
+	// The executor must NOT fire a recommendation per member; the orchestrator
+	// fires once at the end. This flag is the ONLY signal the executor has (it
+	// no longer queries session_type), so its absence here is the exact
+	// regression that would restore per-member recommendations.
+	if !spec.SuppressRecommendation {
+		t.Error("SuppressRecommendation must be true for member turns (else every member reply is recommended)")
 	}
 }
 

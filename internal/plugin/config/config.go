@@ -52,6 +52,18 @@ type Feature struct {
 	Apply func(cfg *model.Config, patch map[string]any)
 }
 
+// section 取出一次 PATCH 里某个功能的配置段。
+//
+// Validate 和 Apply 的开头是同一段样板（12 处），抄一遍就多一处把段名写错的
+// 位置——段名与 Feature.ID 不一致时不会报错，只会静默不生效。收在一个函数里，
+// 至少类型断言只有一份。
+//
+// 段不存在（或不是对象）时返回 ok=false，调用方按"这次没改这个功能"处理。
+func section(patch map[string]any, id string) (map[string]any, bool) {
+	m, ok := patch[id].(map[string]any)
+	return m, ok
+}
+
 // all 是全部功能的配置声明。
 //
 // 加一个带配置的功能：新建 <id>.go 并在下面加一行。漏加的表现是它的字段

@@ -39,6 +39,8 @@ const mockGetEffectiveThinkingEffortForModel = vi.fn().mockReturnValue('')
 const mockAgentHeaderTitle = vi.fn().mockReturnValue('🤖 Test')
 
 const mockGetAgentThinkingEffortLevels = vi.fn().mockReturnValue([])
+const mockSupportsACP = vi.fn().mockReturnValue(true)
+const mockIsBuiltinAgent = vi.fn().mockReturnValue(false)
 
 vi.mock('@/composables/useAgents', () => ({
     useAgents: () => ({
@@ -51,7 +53,8 @@ vi.mock('@/composables/useAgents', () => ({
         getEffectiveThinkingEffortForModel: mockGetEffectiveThinkingEffortForModel,
         getAgentThinkingEffortLevels: mockGetAgentThinkingEffortLevels,
         agentHeaderTitle: mockAgentHeaderTitle,
-        supportsACP: vi.fn().mockReturnValue(true),
+        supportsACP: mockSupportsACP,
+        isBuiltinAgent: mockIsBuiltinAgent,
     }),
     registerIdentityUpdaters: vi.fn(),
 }))
@@ -90,6 +93,10 @@ describe('useSessionIdentity', () => {
         // so a fixture set by one test cannot decide another's model resolution.
         mockGetAgent.mockReturnValue(null)
         mockGetAgentModel.mockReturnValue(undefined)
+        // Agent-kind flags: a test that flips them must not decide the next
+        // test's mode gate.
+        mockSupportsACP.mockReturnValue(true)
+        mockIsBuiltinAgent.mockReturnValue(false)
     })
 
     // ── Identity refs ──
@@ -780,6 +787,71 @@ describe('useSessionIdentity', () => {
             vi.unstubAllGlobals()
         })
 
+        // The built-in agent never speaks ACP, but its modes are fixed by this
+        // build and the server returns them in the same shape an ACP snapshot
+        // has. Gating the init on supportsACP() alone left the session-info
+        // drawer's mode tab empty ("not available") until the user switched
+        // sessions, which reads as "the mode cannot be changed".
+        it('populates the built-in agent\'s modes without an ACP handshake', async () => {
+            const identity = useSessionIdentity()
+            mockSupportsACP.mockReturnValue(false)
+            mockIsBuiltinAgent.mockReturnValue(true)
+            clearModeState()
+
+            const mockFetch = vi.fn().mockResolvedValue({
+                ok: true,
+                json: () => Promise.resolve({
+                    sessionId: 'builtin-session',
+                    backend: 'builtin',
+                    agentId: 'builtin',
+                    modeState: {
+                        currentModeId: 'read',
+                        availableModes: [
+                            { id: 'read', name: 'Read only' },
+                            { id: 'write', name: 'Read & write' },
+                            { id: 'full', name: 'Full access' },
+                        ],
+                    },
+                }),
+            })
+            vi.stubGlobal('fetch', mockFetch)
+
+            await initSessionFromAPI()
+
+            expect(identity.availableModes.value.map(m => m.id)).toEqual(['read', 'write', 'full'])
+            expect(identity.currentModeId.value).toBe('read')
+            expect(identity.currentModeName.value).toBe('Read only')
+
+            vi.unstubAllGlobals()
+        })
+
+        it('leaves a plain CLI agent without modes', async () => {
+            const identity = useSessionIdentity()
+            mockSupportsACP.mockReturnValue(false)
+            mockIsBuiltinAgent.mockReturnValue(false)
+            // Start from a known-empty state: the refs are module singletons and
+            // an earlier test may have left a mode list behind.
+            clearModeState()
+
+            const mockFetch = vi.fn().mockResolvedValue({
+                ok: true,
+                json: () => Promise.resolve({
+                    sessionId: 'cli-session',
+                    backend: 'codex',
+                    agentId: 'codex',
+                    modeState: { currentModeId: 'plan', availableModes: [{ id: 'plan', name: 'Plan' }] },
+                }),
+            })
+            vi.stubGlobal('fetch', mockFetch)
+
+            await initSessionFromAPI()
+
+            expect(identity.availableModes.value).toEqual([])
+            expect(identity.currentModeId.value).toBe('')
+
+            vi.unstubAllGlobals()
+        })
+
         it('handles API failure gracefully', async () => {
             const identity = useSessionIdentity()
             identity.currentSessionId.value = 'existing'
@@ -1019,7 +1091,7 @@ describe('useSessionIdentity', () => {
             vi.stubGlobal('fetch', mockFetch)
 
             mockGetAgent.mockReturnValue({
-                preferredModel: 'stale-model',
+                preferredModel: '',
                 // A populated list that no longer offers the saved model: the
                 // preference is genuinely retired, so the default wins.
                 models: [{ id: 'default-model', name: 'Default', default: true }],
@@ -1030,6 +1102,34 @@ describe('useSessionIdentity', () => {
 
             expect(identity.currentModelId.value).toBe('default-model')
             expect(identity.currentModelName.value).toBe('Default')
+
+            vi.unstubAllGlobals()
+        })
+
+        it('keeps an explicit preferred model the list does not advertise', async () => {
+            // Enterprise / BYOK: the agent's manual default is a pin even when
+            // the account-scoped catalogue cannot express it. The backend
+            // keeps it (keepUnlistedModel), so the chip must not drop it.
+            const identity = useSessionIdentity()
+
+            const mockFetch = vi.fn().mockResolvedValue({
+                ok: true,
+                json: () => Promise.resolve({
+                    sessionId: 'api-session',
+                    agentId: 'agent-1',
+                }),
+            })
+            vi.stubGlobal('fetch', mockFetch)
+
+            mockGetAgent.mockReturnValue({
+                preferredModel: 'enterprise-model',
+                models: [{ id: 'default-model', name: 'Default', default: true }],
+            })
+            mockGetAgentModel.mockReturnValue(null)
+
+            await initSessionFromAPI()
+
+            expect(identity.currentModelId.value).toBe('enterprise-model')
 
             vi.unstubAllGlobals()
         })

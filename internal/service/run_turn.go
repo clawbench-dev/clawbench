@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"log/slog"
 	"path/filepath"
+	"sync/atomic"
 	"time"
 
 	"clawbench/internal/ai"
@@ -61,14 +62,13 @@ type TurnSpec struct {
 	// resolution): never pass SpeakerID where AgentID is expected.
 	SpeakerID string
 
-	// SuppressSummarization skips the post-finalize summarization/recommendation
-	// for this turn. The group orchestrator sets it for member turns: they write
-	// to the GROUP timeline, so summarizing per member would run N LLM calls per
-	// round and emit a recommendation for every member's reply — the group turn
-	// summarizes once at the end instead (decision #55). Carrying it on the spec
-	// keeps the executor free of any group knowledge (it must not query
-	// session_type).
-	SuppressSummarization bool
+	// SuppressRecommendation skips the post-finalize recommendation for this
+	// turn. The group orchestrator sets it for member turns: they write to the
+	// GROUP timeline, so firing per member would emit a recommendation for every
+	// member's reply — the group turn fires once at the end instead (decision
+	// #55). Carrying it on the spec keeps the executor free of any group
+	// knowledge (it must not query session_type).
+	SuppressRecommendation bool
 
 	// ChatReq is the already-built request. Callers build it via
 	// BuildChatRequest / BuildChatRequestForQueue so resume and fork handling
@@ -360,21 +360,21 @@ func runTurnStart(spec TurnSpec) *activeTurn {
 	})
 
 	execCfg := RunConfig{
-		Mode:                  spec.Mode,
-		ProjectPath:           spec.ProjectPath,
-		BackendName:           spec.BackendName,
-		SessionID:             spec.SessionID,
-		TimelineSessionID:     spec.effectiveTimelineSessionID(),
-		SpeakerID:             spec.SpeakerID,
-		SuppressSummarization: spec.SuppressSummarization,
-		AgentID:               agentID,
-		ChatRequest:           spec.ChatReq,
-		FileDir:               spec.FileDir,
-		StreamingMessageID:    streamingMsgID,
-		LocalizeError:         spec.LocalizeError,
-		TaskID:                spec.TaskID,
-		ExecutionID:           spec.ExecutionID,
-		TriggerType:           spec.TriggerType,
+		Mode:                   spec.Mode,
+		ProjectPath:            spec.ProjectPath,
+		BackendName:            spec.BackendName,
+		SessionID:              spec.SessionID,
+		TimelineSessionID:      spec.effectiveTimelineSessionID(),
+		SpeakerID:              spec.SpeakerID,
+		SuppressRecommendation: spec.SuppressRecommendation,
+		AgentID:                agentID,
+		ChatRequest:            spec.ChatReq,
+		FileDir:                spec.FileDir,
+		StreamingMessageID:     streamingMsgID,
+		LocalizeError:          spec.LocalizeError,
+		TaskID:                 spec.TaskID,
+		ExecutionID:            spec.ExecutionID,
+		TriggerType:            spec.TriggerType,
 	}
 	at.executor = NewSessionExecutor(turnCtx, execCfg)
 	// The turn is under way but not yet run. Fired before the blocking event
@@ -416,6 +416,31 @@ func (at *activeTurn) runTurnFinalize() TurnResult {
 	}
 	at.runResult = at.executor.Finalize(at.runResult, finalizeCh)
 	emitDrainEvent(at.spec.effectiveTimelineSessionID(), ai.StreamEvent{Type: contentKeyMetadata, Meta: at.runResult.Metadata})
+	// Hand the client the row's FINAL content before the terminal event.
+	//
+	// Until this existed, a client that watched a turn to the end kept its own
+	// live copy and had to reconcile it against the DB snapshot afterwards.
+	// The two copies are NOT the same shape: Finalize converts
+	// <clawbench-ask-question> spans into tool blocks and trims text, while the
+	// live copy still carries the raw span. The reconciliation compared text to
+	// guess whether the snapshot described the same reply, and when it guessed
+	// "unrelated" it prepended the DB copy — the reply rendered twice
+	// ("the text before the card repeats after it"), healed only by a session
+	// switch that rebuilt everything from the DB.
+	//
+	// With this event the client ADOPTS the server's copy and never reconciles
+	// a finished turn again. Emitted after Finalize (so it is exactly what the
+	// row holds, including warning blocks Finalize appended) and before the
+	// terminal event (so the bubble is still streaming and the content applies
+	// to it). Blocks keep the full thinking text; only the persisted copy is
+	// slimmed.
+	if at.msgID > 0 && len(at.runResult.Blocks) > 0 {
+		emitDrainEvent(at.spec.effectiveTimelineSessionID(), ai.StreamEvent{
+			Type:               eventTypeFinalBlocks,
+			StreamingMessageID: at.msgID,
+			Blocks:             at.runResult.Blocks,
+		})
+	}
 
 	runResult := at.runResult
 	result := TurnResult{
@@ -441,7 +466,8 @@ func (at *activeTurn) runTurnFinalize() TurnResult {
 	// only present after Finalize). Auto-continue policy lives in
 	// classifyTurnAbnormality — see auto_continue.go for the exclusions.
 	result.AbnormalReason = classifyTurnAbnormality(
-		runResult.CancelReason, runResult.ReceivedTerminal, runResult.Empty, runResult.Blocks)
+		runResult.CancelReason, runResult.ReceivedTerminal, runResult.Empty, runResult.Blocks,
+	)
 
 	// The auto-cruise completion signal, read from this turn's FINAL answer.
 	// ExtractLastAnswerFromBlocks is the same extractor the summary/preview
@@ -450,7 +476,8 @@ func (at *activeTurn) runTurnFinalize() TurnResult {
 	// cancelled/empty turn has no conclusion to confirm.
 	if result.CancelReason == "" && result.Err == "" && !result.Empty {
 		result.GoalSatisfied = grouprouting.Parse(
-			summarize.ExtractLastAnswerFromBlocks(runResult.Blocks)).GoalSatisfied
+			summarize.ExtractLastAnswerFromBlocks(runResult.Blocks),
+		).GoalSatisfied
 	}
 
 	slog.Info("ai stream run done",
@@ -489,10 +516,113 @@ func (s TurnSpec) effectiveTimelineSessionID() string {
 	return s.SessionID
 }
 
+// Turn-activity counters. TEST SEAM, not application state.
+//
+// A turn outlives the request that started it: the HTTP handler returns as soon
+// as the session is claimed and the goroutine keeps writing to the DB afterwards
+// — the streaming placeholder, the in-turn flushes, and Finalize (streaming=0,
+// metadata, the created-files notification). The runner registry cannot answer
+// "is anything still running" for that window, because CancelSession takes the
+// runner out of it BEFORE the goroutine has unwound (session_runtime.go,
+// takeRunner). So test fixtures that restore the process-global DB handles at
+// teardown had no exact signal to wait for and had to guess with a sleep.
+//
+// started is monotonic: a fixture records it at setup and can answer "this test
+// started no turn at all" without paying any wait.
+//
+// inFlight is a NESTING count, not a goroutine count. A funnel counts the whole
+// DB-touching life of the run it owns, and runTurn separately counts the turn
+// inside it, so a run that reaches runTurn contributes TWO while that turn runs.
+// Where the funnel runs its turns one at a time and never nests them, the
+// reading is a CONSTANT 2 and never 2 + N: the interactive handler goroutine
+// holds 1 for its whole goroutine (chat.go:772) and each turn — the first one,
+// every drained message, every auto-continue retry — adds 1 only for its own
+// duration (its drain loop at chat.go:870 is sequential, one message at a
+// time), so the reading returns to 2 after each one. LaunchSessionExecution has
+// the same shape (session_command.go:291, drain loop at :335 is sequential too).
+// A group drain loop is the exception among the counted paths: it is 1 plus one
+// per member turn running RIGHT NOW — not a serial 2, because a parallel group
+// launches its members concurrently through an errgroup
+// (group_orchestrator.go:1057), at most maxParallelLaunches = 3 at a time
+// (group_orchestrator.go:1008), so its peak is 1 + min(members,
+// maxParallelLaunches): a two-member parallel group reads 3, and 4 is the
+// ceiling for a group of 3+, not a formula that holds on its own. Only the
+// scheduler funnels count exactly once per execution, because runTaskTurns
+// drives the two-phase API itself and never enters runTurn.
+//
+// So "back at zero" means "no turn is running" only on a path whose funnel is
+// counted — it is NOT the same reading everywhere. known gap: the IM/push group
+// drain goroutine (session_command.go:672) takes no BeginSessionRunActivity, so
+// on that path a member turn reads 0 + the number of members running, and
+// between member turns the count falls back to 0 while the loop is still
+// reading and writing the DB — a fixture that waits for zero there would tear
+// the handles down mid-run. Reported separately, not fixed here: counting that
+// goroutine is a behavior change, not a comment fix. A magnitude is meaningful
+// only on a path known to count once, so any sample or delta against these
+// numbers assumes exactly that — it does not hold in general, and a baseline
+// comparison on an interactive path counts the same goroutine twice.
+//
+// What a count covers is the whole DB-touching lifetime of its run, not the
+// runTurn call, and the distinction is not pedantic: every funnel except runTurn
+// touches the DB before a turn exists (executeTask creates the session and
+// writes the execution row; resumeExecution rewrites that row and closes the
+// previous attempt's streaming reply; LaunchSessionExecution, the interactive
+// goroutine and the group drain loop build requests that read the session's
+// history; RunBackgroundTurn resolves its target), and several keep writing
+// after their last turn returns (the interactive handler goroutine and
+// LaunchSessionExecution end in a queue drain loop, and the group handler
+// goroutine is that loop; executeTask settles the execution row and emits task
+// events). Counting only runTurn left a window a
+// test binary really fell into — a nil-pointer panic inside
+// LaunchSessionExecution's goroutine, before its first turn had started.
+//
+// The bookkeeping therefore sits on the funnels that OWN one run from end to
+// end, not at every caller: runTurn (every in-service caller),
+// Scheduler.executeTask, its restart counterpart Scheduler.resumeExecution (a
+// separate funnel — it goes runResumedExecution → runTaskTurns and never passes
+// through executeTask), RunBackgroundTurn, LaunchSessionExecution, and — via
+// BeginSessionRunActivity — the handler's two long-lived turn goroutines. Two of
+// these own an execution rather than a goroutine: executeTask is also called
+// synchronously by the cron tick and the event drain, and resumeExecution runs
+// on the startup goroutine that walks the interrupted rows one at a time. That
+// is why the unit is "one run", not "one goroutine".
+var (
+	turnStartedCount  atomic.Uint64
+	turnInFlightCount atomic.Int64
+)
+
+// beginTurn records that a session-run goroutine is in flight. The returned func
+// must be called (deferred) once the goroutine is done touching the DB.
+func beginTurn() func() {
+	turnStartedCount.Add(1)
+	turnInFlightCount.Add(1)
+	return func() { turnInFlightCount.Add(-1) }
+}
+
+// BeginSessionRunActivity marks a session-run goroutine as in flight and returns
+// the function that clears it, for callers outside this package.
+//
+// internal/handler owns two such goroutines (the interactive turn and the group
+// drain loop) and both read the DB before calling RunTurn, so they cannot rely on
+// RunTurn to count them. Pair every call with a defer.
+func BeginSessionRunActivity() func() {
+	return beginTurn()
+}
+
+// TurnActivityForTest reports (turns started so far, turns currently in flight).
+// Test-only: production code has no use for either number.
+func TurnActivityForTest() (started uint64, inFlight int) {
+	return turnStartedCount.Load(), int(turnInFlightCount.Load())
+}
+
 // runTurn runs one complete AI turn. It does NOT send a terminal WS event — the
 // caller decides what terminal event to emit, because that differs between the
 // interactive drain loop and the scheduler.
 func runTurn(spec TurnSpec) TurnResult {
+	// Covers start + finalize: the whole lifetime of this goroutine's DB use.
+	doneTurn := beginTurn()
+	defer doneTurn()
+
 	at := runTurnStart(spec)
 	// Released after classification (runTurnFinalize reads turnCtx.Err()) and
 	// also on the early-failure paths, so the context never leaks.

@@ -149,7 +149,7 @@ func TestCapabilities_EveryBackendIsCovered(t *testing.T) {
 // every backend as plain (offering sse everywhere, hiding no placeholder).
 func TestSpecFacts_ReachTheModelRegistries(t *testing.T) {
 	// MCPUnsupported: probe measured accept-and-ignore.
-	for _, backend := range []string{"dsh", "deepseek", "pi"} {
+	for _, backend := range []string{"dsh", "pi"} {
 		assert.False(t, model.BackendSupportsMCP(backend),
 			"%s must report MCP as unsupported", backend)
 	}
@@ -175,4 +175,15 @@ func TestSpecFacts_ReachTheModelRegistries(t *testing.T) {
 	assert.True(t, model.BackendListSessionsOmitsEmptyTitle("codex"),
 		"codex lists untitled placeholders that the drawer must hide")
 	assert.False(t, model.BackendListSessionsOmitsEmptyTitle("claude"))
+}
+
+// Every external backend must declare its own sign-in instruction: the client
+// renders the string verbatim and is not allowed to keep a backend-id table.
+func TestLoginHint_DeclaredForEveryBackend(t *testing.T) {
+	for _, spec := range model.GetBackendRegistry() {
+		if spec.ID == "" || spec.ID == "builtin" {
+			continue
+		}
+		assert.NotEmpty(t, spec.LoginHint, "backend %q must declare LoginHint", spec.ID)
+	}
 }

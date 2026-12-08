@@ -65,16 +65,16 @@ func TestRunTurn_PinsReplyToTheExecution(t *testing.T) {
 	require.NoError(t, err)
 
 	res := runTurn(TurnSpec{
-		Ctx:                   context.Background(),
-		Mode:                  ModeInteractive,
-		ProjectPath:           "/tmp",
-		BackendName:           backendName,
-		SessionID:             "s-pin-turn",
-		AgentID:               "pin-agent",
-		ChatReq:               ai.ChatRequest{Prompt: "hi"},
-		DrainOnFinalize:       true,
-		SuppressSummarization: true,
-		ExecutionID:           execID,
+		Ctx:                    context.Background(),
+		Mode:                   ModeInteractive,
+		ProjectPath:            "/tmp",
+		BackendName:            backendName,
+		SessionID:              "s-pin-turn",
+		AgentID:                "pin-agent",
+		ChatReq:                ai.ChatRequest{Prompt: "hi"},
+		DrainOnFinalize:        true,
+		SuppressRecommendation: true,
+		ExecutionID:            execID,
 	})
 	require.Zero(t, res.Err)
 	require.NotZero(t, res.MsgID, "the turn must have persisted its reply")
@@ -220,16 +220,16 @@ func TestRunTurn_PinsTheStreamingRowBeforeAnyContent(t *testing.T) {
 	done := make(chan TurnResult, 1)
 	go func() {
 		done <- runTurn(TurnSpec{
-			Ctx:                   context.Background(),
-			Mode:                  ModeScheduled,
-			ProjectPath:           "/tmp",
-			BackendName:           backendName,
-			SessionID:             "s-early-pin",
-			AgentID:               "early-pin-agent",
-			ChatReq:               ai.ChatRequest{Prompt: "hi"},
-			DrainOnFinalize:       true,
-			SuppressSummarization: true,
-			ExecutionID:           execID,
+			Ctx:                    context.Background(),
+			Mode:                   ModeScheduled,
+			ProjectPath:            "/tmp",
+			BackendName:            backendName,
+			SessionID:              "s-early-pin",
+			AgentID:                "early-pin-agent",
+			ChatReq:                ai.ChatRequest{Prompt: "hi"},
+			DrainOnFinalize:        true,
+			SuppressRecommendation: true,
+			ExecutionID:            execID,
 		})
 	}()
 

@@ -1,5 +1,5 @@
-import { readFileSync } from 'node:fs'
-import { resolve } from 'node:path'
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { dirname, resolve } from 'node:path'
 
 /**
  * Read a file from the repository, tolerating either working directory the test
@@ -25,4 +25,26 @@ export function readWebFile(relPath: string): string {
     }
   }
   throw new Error(`${relPath} not found from cwd: ${process.cwd()}`)
+}
+
+/**
+ * Write a file from the repository, resolving `relPath` the same way
+ * `readWebFile` does.
+ *
+ * Only used by generators that live inside a spec (the dock registry list has to
+ * come from the plugin manifests, and those are only loadable through the vite
+ * module graph — a plain node script cannot import them). The directory must
+ * already exist: a generator is not allowed to invent new directories, only to
+ * rewrite a file that is checked in.
+ */
+export function writeWebFile(relPath: string, contents: string): string {
+  const candidates = [process.cwd(), resolve(process.cwd(), 'web'), resolve(process.cwd(), '../web')]
+  for (const base of candidates) {
+    const target = resolve(base, relPath)
+    if (existsSync(dirname(target))) {
+      writeFileSync(target, contents)
+      return target
+    }
+  }
+  throw new Error(`no directory for ${relPath} from cwd: ${process.cwd()}`)
 }

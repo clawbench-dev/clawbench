@@ -67,8 +67,8 @@ export default [
     },
   },
   {
-    // Defaults to ON. Mounting a drive must not be one typo away from deleting
-    // the source tree, so the dangerous direction is the one you opt into.
+    // Defaults to OFF (writable). A mounted drive that cannot create or rename
+    // files reads as broken; a user who wants a read-only share turns this on.
     type: 'item',
     spec: {
       labelKey: 'settings.items.webdavReadOnly',
@@ -76,7 +76,7 @@ export default [
       key: 'webdav.read_only',
       type: 'switch',
       source: 'server',
-      defaultValue: true,
+      defaultValue: false,
       sectionHeader: 'settings.items.webdavWriteSection',
     },
   },

@@ -61,6 +61,7 @@ vi.mock('@/composables/useCommitNavigation.ts', () => ({
     navigateToCommit: mockNavigateToCommit,
     handleDrillBackToCommits: mockHandleDrillBackToCommits,
   }),
+  consumePendingCommitNav: () => null,
   consumePendingCommitNavigation: () => null,
   consumePendingManageNavigation: () => false,
 }))
@@ -372,6 +373,22 @@ describe('GitHistoryDrawer — files view rendering', () => {
     const item = wrapper.find('.drilldown-item')
     expect(item.find('.git-file-name').text()).toBe('foo.ts')
     expect(item.find('.git-file-dir').text()).toBe('src')
+  })
+
+  // A commit message can be dozens of lines. The meta panel is `flex-shrink: 0`
+  // and `.drilldown-page` is `overflow: hidden`, so while the panel sat OUTSIDE
+  // `.drilldown-body` a long message pushed the file list to 0px height and the
+  // page could not scroll at all — the list was simply unreachable.
+  it('keeps the commit meta panel inside the scrolling body, not beside it', async () => {
+    const wrapper = await showCommitFiles([{ path: 'src/foo.ts', type: 'M', staged: false }])
+
+    // GitCommitMeta is stubbed in this file, so the assertion is about the DOM
+    // position of its host element, not the panel's own class names.
+    expect(wrapper.find('.drilldown-body .git-commit-meta-stub').exists()).toBe(true)
+    // Direct children of the page: the header bar and the one scrolling body.
+    const page = wrapper.find('.drilldown-page')
+    const outside = [...page.element.children]
+    expect(outside.some(el => el.classList.contains('git-commit-meta-stub'))).toBe(false)
   })
 
   it('renders merge-group files as two-line items', async () => {

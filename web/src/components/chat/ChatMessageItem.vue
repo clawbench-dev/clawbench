@@ -83,9 +83,6 @@
         :startedAt="msg.createdAt"
         :cancelled="msg.cancelled"
         :stopped="msg.stopped"
-        :summary="msg.summary"
-        :summaryCards="msg.summaryCards"
-        :showingSummary="showSummary"
         :renderTextBlock="renderTextBlock"
         :formatToolInput="formatToolInput"
         :toolCallSummary="toolCallSummary"
@@ -101,9 +98,9 @@
         @toggle-tool="$emit('toggle-tool', $event)"
         @show-tool-detail="$emit('show-tool-detail', $event)"
         @task-card-click="$emit('task-card-click', $event)"
+        @open-app="$emit('open-app', $event)"
         @send-message="(text, cardKey) => $emit('send-message', text, cardKey)"
         @render-flush="$emit('render-flush')"
-        @toggle-summary="$emit('toggle-summary', msg.id)"
         @resume-session="$emit('resume-session', $event)"
         @reset-session="$emit('reset-session', $event)"
 
@@ -233,20 +230,6 @@
         </span>
       </span>
       <div class="chat-meta-actions">
-        <!-- Summary/original toggle — deliberately FIRST in the row. It is the
-             reading-mode control for this message (which view of the reply you
-             are looking at), so it leads; everything after it is an action *on*
-             the message. Assistant-only, and hidden while streaming since there
-             is no settled content to toggle yet. -->
-        <template v-if="msg.role === 'assistant'">
-          <span v-if="canUseLocalActions && !msg.streaming && canToggleSummary" ref="toggleWrapRef" class="chat-summary-anchor">
-            <SummaryToggle v-if="!msg._summarizing" mode="button" :showing-summary="showSummary" i18n-prefix="chat.message" @toggle="handleToggleSummary" />
-            <LoadingIndicator v-else size="sm" inline />
-          </span>
-          <span v-if="msg._loadingOriginal" class="chat-summary-anchor">
-            <LoadingIndicator size="sm" inline />
-          </span>
-        </template>
         <!-- Quote this message as a whole. Rendered for BOTH roles: quoting a
              user message (e.g. to re-ask about it) is as useful as quoting a
              reply. Gated like the rest of the meta bar, and skipped for queued
@@ -286,9 +269,8 @@
             <!-- Every phase carries NO text — the glyph alone says which one it
                  is, so the action row never changes width mid-speech (that
                  shove is what the removed `--wide` variant used to cause).
-                 Generating: summarizing breathes a Sparkles in place (the same
-                 glyph SummaryToggle uses for "summary"); synthesizing uses the
-                 app's one shared loading ring — the same "still working, not
+                 Generating: summarizing breathes a Sparkles in place;
+                 synthesizing uses the app's one shared loading ring — the same "still working, not
                  playing" language the input bar's voice button uses for its
                  transcribing state. Waveform bars would be wrong here: they
                  already mean "audio is playing" (the input bar's recording
@@ -374,7 +356,7 @@
 </template>
 
 <script setup>
-import { ref, inject, computed, nextTick, watch } from 'vue'
+import { ref, inject, computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Sparkles, Pause, Volume2, Info, FileDiff, Split, Rewind, MessageSquare, ChevronDown, Lock, User, Crown, Megaphone, CornerDownRight, Check, Coins, ArrowUp, ArrowDown, BookOpen, AlarmClock } from 'lucide-vue-next'
 import { formatDuration, formatRelativeTime } from '@/utils/format.ts'
@@ -391,8 +373,6 @@ import { startQuoteDrag } from '@/utils/quoteDrag'
 import { cleanupDragGhost } from '@/utils/attachDrag'
 import { useSessionIdentity } from '@/composables/useSessionIdentity.ts'
 import { useWideScreenLayout } from '@/composables/useWideScreenLayout.ts'
-import { isShowingSummary, normalizeDisplayMode } from '@/utils/chatSessionUtils.ts'
-import { localConfig } from '@/composables/useSettingsConfig'
 import { openFilePath } from '@/composables/useFilePathAnnotation.ts'
 import { store } from '@/stores/app.ts'
 import ContentBlocks from './ContentBlocks.vue'
@@ -401,7 +381,6 @@ import FileAttachmentList from './FileAttachmentList.vue'
 import FileChangesDrawer from './FileChangesDrawer.vue'
 import FileDiffsDrawer from './FileDiffsDrawer.vue'
 import { useTabDrawer } from '@/composables/useTabDrawer'
-import SummaryToggle from '@/components/common/SummaryToggle.vue'
 import CopyButton from '@/components/common/CopyButton.vue'
 import LoadingIndicator from '@/components/common/LoadingIndicator.vue'
 import AgentIcon from '@/components/common/AgentIcon.vue'
@@ -419,7 +398,6 @@ const props = defineProps({
   staticBlockCache: Object,
   active: { type: Boolean, default: true },
   /** True when this message is the most recent assistant reply in the list (drives the 'mixed' display mode). */
-  isLastAssistant: { type: Boolean, default: false },
   /** True when this message is the very last entry in the rendered list — rewind
    *  has nothing to truncate after it, so the rewind button is disabled. */
   isLastMessage: { type: Boolean, default: false },
@@ -479,7 +457,7 @@ const props = defineProps({
   userNickname: { type: String, default: GROUP_USER_TARGET_NAME },
 })
 
-const emit = defineEmits(['toggle-tool', 'show-tool-detail', 'show-metadata', 'file-tag-click', 'task-card-click', 'send-message', 'render-flush', 'toggle-summary', 'ensure-content', 'resume-session', 'fork-from-message', 'rewind-from-message', 'reset-session', 'quote-message', 'save-to-kb', 'open-agent-config'])
+defineEmits(['toggle-tool', 'show-tool-detail', 'show-metadata', 'file-tag-click', 'task-card-click', 'open-app', 'send-message', 'render-flush', 'resume-session', 'fork-from-message', 'rewind-from-message', 'reset-session', 'quote-message', 'save-to-kb', 'open-agent-config'])
 
 const kbEnabled = useFeatureFlag('kb.enabled')
 
@@ -504,23 +482,10 @@ const isHostMessage = computed(() => !!props.msg?.agentId && props.msg.agentId =
 // open) so a share viewer never sees a dead button.
 const canOpenAgentConfig = computed(() => !props.readOnly && !!speaker.value?.agentId)
 
-// Actions that work without auth and without a live session: copy, view-details
-// and the summary/original toggle. Everything else keeps its own `!readOnly`
-// gate (quote needs a composer, speak needs the TTS endpoints, fork/rewind need
-// a live session).
+// Actions that work without auth and without a live session: copy and
+// view-details. Everything else keeps its own `!readOnly` gate (quote needs a
+// composer, speak needs the TTS endpoints, fork/rewind need a live session).
 const canUseLocalActions = computed(() => !props.readOnly || props.allowLocalActions)
-
-// Whether the summary toggle can do anything.
-//
-// In the interactive app a message with no summary still gets a button: clicking
-// it GENERATES one (ChatPanelContent.handleToggleSummary). A read-only host has
-// no such path — SessionShareView's handler returns immediately when
-// msg.summary is empty — so showing the button there would be a control that
-// looks live and does nothing, the same defect this change set fixes elsewhere.
-const canToggleSummary = computed(() => {
-  if (!props.readOnly) return true
-  return props.msg?.summary != null && props.msg.summary !== ''
-})
 
 // Group-chat mention parsing. In BOTH modes an agent's speech may carry
 // <clawbench-mention> tags: host mode's routing, free mode's @-relay. A USER
@@ -581,66 +546,15 @@ const mentionTargets = computed(() => {
 const autoSpeech = inject('autoSpeech')
 const wrapperRef = ref(null)
 const speakBtnRef = ref(null)
-const toggleWrapRef = ref(null)
-
 /** True while THIS message's fork is in flight (id match against the parent's
  *  in-flight marker). Drives the button's spinner + disabled state. */
 const isForking = computed(() => props.forkingMessageId != null && String(props.forkingMessageId) === String(props.msg?.id))
 
-// ── Summary/original toggle scroll anchoring ──
-// The toggle button sits in the bottom meta bar, BELOW the message content.
-// Switching summary↔original changes the content height, which would push/pull
-// the button vertically and force the user to scroll to find it again. Instead
-// we record the button's viewport top + the scroll container's scrollTop before
-// toggling, then after the re-render adjust scrollTop so the button stays pinned
-// to the exact same screen position.
-function handleToggleSummary() {
-  const wrap = toggleWrapRef.value
-  const scroller = wrap?.closest('.chat-messages')
-  const anchor = wrap?.getBoundingClientRect().top
-  const baseScroll = scroller?.scrollTop ?? 0
-  if (!wrap || !scroller || anchor == null) {
-    emit('toggle-summary', props.msg?.id)
-    return
-  }
-  // Guard: if the user has manually scrolled since toggling, stop re-anchoring
-  // so we don't fight the user's scroll gesture.
-  const toggleStartScroll = scroller.scrollTop
-  const SCROLL_DRIFT_GUARD = 20
-  const adjust = () => {
-    if (Math.abs(scroller.scrollTop - toggleStartScroll) > SCROLL_DRIFT_GUARD) return
-    const newTop = wrap.getBoundingClientRect().top
-    scroller.scrollTop = baseScroll + (newTop - anchor)
-  }
-  emit('toggle-summary', props.msg?.id)
-  nextTick(adjust)
-  // The original view may load lazily (content fetched after nextTick), resizing
-  // the message later. Watch the content wrapper briefly and keep re-anchoring
-  // until the height settles.
-  const contentEl = wrapperRef.value
-  if (contentEl && typeof ResizeObserver !== 'undefined') {
-    let settled = false
-    const ro = new ResizeObserver(() => { if (!settled) adjust() })
-    ro.observe(contentEl)
-    setTimeout(() => { settled = true; ro.disconnect() }, 600)
-  }
-}
-
 // Extract text content from message blocks for TTS.
 // Uses extractSpeakableText to include AskUserQuestion blocks.
-// Falls back to the summary text when blocks are empty (summary-first loading
-// strips content), so the read-aloud button stays available in summary view.
-// Global display mode: 'summary' | 'original' | 'mixed'. In 'mixed' the LAST
-// assistant reply renders full text (behaves like 'original'), older messages
-// render their summaries (behaves like 'summary').
-const displayMode = computed(() => normalizeDisplayMode(localConfig.messageDisplayMode))
-
 const msgText = computed(() => {
   if (props.msg?.role !== 'assistant') return ''
-  const text = extractSpeakableText(props.msg?.blocks || [])
-  if (text) return text
-  if (showSummary.value && props.msg?.summary) return props.msg.summary
-  return ''
+  return extractSpeakableText(props.msg?.blocks || [])
 })
 
 // The text the user READS/HEARS: the same as msgText, minus any private notes
@@ -676,7 +590,7 @@ const showDuration = computed(() => props.msg?.role === 'assistant' && !!props.m
 const hasTiming = computed(() => showDuration.value || !!relativeTime.value)
 
 // Copyable text for a user message — the raw content (blocks are the same text
-// for user rows; `content` survives summary-stripped payloads).
+// for user rows).
 const copyableUserText = computed(() => {
   if (props.msg?.role !== 'user') return ''
   return extractSpeakableText(props.msg?.blocks || []) || (props.msg?.content || '')
@@ -757,7 +671,7 @@ const showMetaBar = computed(() => {
   if (props.msg?.role === 'assistant') {
     // Shown while streaming too: whatever information already exists (model,
     // duration so far, the detail entry) is worth showing.
-    return !!(props.msg.streaming || speakableText.value || props.msg.blocks?.length || props.msg.summary)
+    return !!(props.msg.streaming || speakableText.value || props.msg.blocks?.length)
   }
   if (props.msg?.role !== 'user' || props.msg.streaming) return false
   return !!(relativeTime.value || copyableUserText.value)
@@ -774,7 +688,7 @@ const showMetaBar = computed(() => {
 // private notes identically (a quote feeds a member's injected context). Only a
 // group session has the protocol, so the strip is gated on it (a single chat's
 // prose must not be truncated by a literal tag mentioned in discussion).
-const quotableText = computed(() => quotableMessageText(props.msg?.role, props.msg?.blocks, props.msg?.content, props.msg?.summary, props.isGroupSession))
+const quotableText = computed(() => quotableMessageText(props.msg?.role, props.msg?.blocks, props.msg?.content, props.isGroupSession))
 
 /**
  * Whether the quote button can be DRAGGED into the chat.
@@ -825,51 +739,6 @@ const speakBtnLabel = computed(() => {
   }
   return t('chat.message.readAloud')
 })
-
-// Whether to render the summary view. Computed from message state (summary
-// exists, content stripped), the user's explicit preference, and the global
-// default display mode. While the full text is being lazily fetched in
-// original (or mixed-last-assistant) view, keep showing the summary as a
-// placeholder so the message bubble is never blank.
-const showSummary = computed(() => {
-  if (!props.msg) return false
-  const hasBlocks = !!props.msg.blocks?.length
-  const hasSummary = props.msg.summary != null && props.msg.summary !== ""
-
-  // Plain read-only host (btw drawer, task execution detail) always renders the
-  // ORIGINAL content: there is no toggle, so nothing else could select the
-  // summary. Never render blank, though: a message with a summary but no blocks
-  // (rare — the agent emitted metadata only) still shows its summary.
-  if (props.readOnly && !props.allowLocalActions) return !hasBlocks && hasSummary
-
-  const showing = isShowingSummary(props.msg, displayMode.value, { isLastAssistant: props.isLastAssistant })
-  // A read-only host has no lazy-fetch path, so a summary-only message must never
-  // render blank when the reader is on the original view.
-  if (props.readOnly && !hasBlocks) return hasSummary
-  return showing
-})
-
-// A summarized message whose content was stripped by the backend has nothing
-// to render in original view — request the full text once. Only applies when
-// this message is actually rendered as original: global 'original' mode, or
-// 'mixed' mode where this is the most recent assistant reply. Older messages
-// in 'mixed' show summaries and must NOT trigger lazy fetches (that would pull
-// the full content of every summarized message on screen).
-// Guarded by _loadingOriginal, blocks-present, and _loadAttempted (latch set
-// after the first fetch completes) to fire exactly once even on failure.
-const wantsOriginal = computed(() => displayMode.value === 'original' || (displayMode.value === 'mixed' && !!props.isLastAssistant))
-const needsLazyOriginal = computed(() =>
-  wantsOriginal.value &&
-  props.msg?.summary != null && props.msg.summary !== '' &&
-  (!props.msg.blocks || props.msg.blocks.length === 0) &&
-  props.msg.showingSummary === undefined &&
-  props.msg._loadingOriginal !== true &&
-  props.msg._loadAttempted !== true
-)
-
-watch(needsLazyOriginal, (needs) => {
-  if (needs && props.msg) emit('ensure-content', props.msg)
-}, { immediate: true })
 
 // Handle speak button click: play or stop (no popover)
 function handleSpeak() {
@@ -933,10 +802,9 @@ const bccToUser = computed(() => bccEntries.value.filter((e) => e.toUser))
 const bccToMembers = computed(() => bccEntries.value.filter((e) => !e.toUser))
 
 // File changes extraction (Write → created, Edit → modified).
-// Uses summaryCards as fallback when blocks are empty (summary-only view).
 const fileChanges = computed(() => {
   if (props.msg?.role !== 'assistant' || props.msg.streaming) return { created: [], modified: [] }
-  return extractFileChanges(props.msg?.blocks || [], props.msg?.summaryCards)
+  return extractFileChanges(props.msg?.blocks || [])
 })
 const hasFileChanges = computed(() => fileChanges.value.created.length > 0 || fileChanges.value.modified.length > 0)
 
@@ -1241,12 +1109,6 @@ const copyPayload = quotableText
     display: flex;
     align-items: center;
     gap: var(--space-1);
-}
-
-/* Wrapper around the summary/original toggle button — used as the scroll anchor */
-.chat-summary-anchor {
-    display: inline-flex;
-    align-items: center;
 }
 
 /* Speak button: the "summarizing" phase breathes its glyph in place. This is

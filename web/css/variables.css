@@ -233,6 +233,17 @@
        fallback there. Declared so the token is not a dangling reference. ── */
     --scrollbar-track: transparent;
 
+    /* ── Thin scrollbar for floating popups. Menus, dropdowns and dialog
+       bodies paint a much thinner bar than the document bar: their gutter
+       sits ON TOP of content (fixed-position popups) and a 10px slab there
+       reads as chunky chrome, while a document bar earns its width by being
+       grabbed with the mouse. ONE token so every popup surface stays the
+       same thickness — consumed (with this same value as a literal fallback)
+       by css/scrollbar.css, which is also inlined into standalone documents
+       that never see this :root. Not scaled with --dp, same reason as the
+       document bar above. ── */
+    --scrollbar-popup-width: 4px;
+
     /* ── Transition durations for colour / opacity / small state changes.
        Longer durations are deliberately NOT tokenized: the 0.25s+ values
        drive transforms, widths and max-height, where the extra time is the

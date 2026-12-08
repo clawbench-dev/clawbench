@@ -23,11 +23,7 @@ func TestForkSession_NormalFlow(t *testing.T) {
 	// Add messages to the source session (AddChatMessage auto-updates title to first user message)
 	_, err := service.AddChatMessage("/project", "claude", sessID, "user", "Hello AI", nil, false, "")
 	assert.NoError(t, err)
-	asstID, err := service.AddChatMessage("/project", "claude", sessID, "assistant", "Hi there!", nil, false, "")
-	assert.NoError(t, err)
-
-	// Add a summary to the assistant message
-	err = service.SaveSummary("chat_message", asstID, "Greeting exchange")
+	_, err = service.AddChatMessage("/project", "claude", sessID, "assistant", "Hi there!", nil, false, "")
 	assert.NoError(t, err)
 
 	// Fork with title prefix from handler (i18n would be "[Fork] " in English)
@@ -56,12 +52,6 @@ func TestForkSession_NormalFlow(t *testing.T) {
 	assert.Equal(t, "Hello AI", msgs[0].Content)
 	assert.Equal(t, "assistant", msgs[1].Role)
 	assert.Equal(t, "Hi there!", msgs[1].Content)
-
-	// Summary should be copied
-	newAsstID := msgs[1].ID
-	summary, found := service.GetSummary("chat_message", newAsstID)
-	assert.True(t, found)
-	assert.Equal(t, "Greeting exchange", summary)
 }
 
 // ---------- ForkSession: copies /btw questions, re-anchored ----------
@@ -347,37 +337,6 @@ func TestForkSession_CopiedMessagesGetNewIDs(t *testing.T) {
 	assert.NotEqual(t, origMsgID, msgs[0].ID)
 }
 
-// ---------- ForkSession: does NOT copy task_execution summaries ----------
-
-func TestForkSession_DoesNotCopyTaskExecutionSummaries(t *testing.T) {
-	setupDB(t)
-
-	sessID := helperCreateSession(t, "/project", "claude", "Original")
-	asstID, err := service.AddChatMessage("/project", "claude", sessID, "user", "prompt", nil, false, "")
-	assert.NoError(t, err)
-
-	// Add chat_message summary
-	err = service.SaveSummary("chat_message", asstID, "Chat summary")
-	assert.NoError(t, err)
-
-	// Add task_execution summary (should NOT be copied since it's keyed by different target_type)
-	err = service.SaveSummary("task_execution", asstID, "Task summary")
-	assert.NoError(t, err)
-
-	newSessID, err := service.ForkSession(sessID, "/project", "[Fork] prompt", 0, "")
-	assert.NoError(t, err)
-
-	msgs, err := service.GetChatHistory("/project", "claude", newSessID)
-	assert.NoError(t, err)
-	assert.Len(t, msgs, 1)
-
-	// chat_message summary should be copied
-	newMsgID := msgs[0].ID
-	summary, found := service.GetSummary("chat_message", newMsgID)
-	assert.True(t, found)
-	assert.Equal(t, "Chat summary", summary)
-}
-
 // ---------- ForkSession: with beforeMessageID truncation ----------
 
 func TestForkSession_BeforeMessageID(t *testing.T) {
@@ -392,15 +351,11 @@ func TestForkSession_BeforeMessageID(t *testing.T) {
 	assert.NoError(t, err)
 	user2ID, err := service.AddChatMessage("/project", "claude", sessID, "user", "Second question", nil, false, "")
 	assert.NoError(t, err)
-	asst2ID, err := service.AddChatMessage("/project", "claude", sessID, "assistant", "Second answer", nil, false, "")
+	_, err = service.AddChatMessage("/project", "claude", sessID, "assistant", "Second answer", nil, false, "")
 	assert.NoError(t, err)
 	_, err = service.AddChatMessage("/project", "claude", sessID, "user", "Third question", nil, false, "")
 	assert.NoError(t, err)
 	_, err = service.AddChatMessage("/project", "claude", sessID, "assistant", "Third answer", nil, false, "")
-	assert.NoError(t, err)
-
-	// Add a summary to the second assistant message
-	err = service.SaveSummary("chat_message", asst2ID, "Second answer summary")
 	assert.NoError(t, err)
 
 	// Fork from user2 (second user message) — should include user1, asst1, user2, asst2
@@ -419,13 +374,6 @@ func TestForkSession_BeforeMessageID(t *testing.T) {
 	assert.Equal(t, "Second question", msgs[2].Content)
 	assert.Equal(t, "assistant", msgs[3].Role)
 	assert.Equal(t, "Second answer", msgs[3].Content)
-
-	// Summary of asst2 should be copied (asst2 is included in the fork)
-	// asst2's summary should be copied
-	asst2NewID := msgs[3].ID
-	summary, found := service.GetSummary("chat_message", asst2NewID)
-	assert.True(t, found)
-	assert.Equal(t, "Second answer summary", summary)
 }
 
 // ---------- ForkSession: beforeMessageID = first user message ----------

@@ -303,14 +303,19 @@ type deliveryOptions struct {
 var (
 	// replayableDelivery is the semantics every ordered event family uses.
 	replayableDelivery = deliveryOptions{buffer: true, closeOnOverflow: true}
+	// ephemeralDelivery is for hints that are worthless once late: they are not
+	// buffered for reconnect (a stale "data may have changed" would make every
+	// page refetch on reconnect), and a full queue must not tear down the
+	// connection over one lost hint.
+	ephemeralDelivery = deliveryOptions{buffer: false, closeOnOverflow: false}
 	// telemetryDelivery is for high-frequency, droppable, non-replayable data.
 	telemetryDelivery = deliveryOptions{buffer: false, closeOnOverflow: false, metricsWatcherOnly: true}
 )
 
 // SendToClient sends a ServerMessage to a specific client by clientID.
 // If the client is connected, sends via WS. If disconnected, buffers for replay.
-func (m *Manager) SendToClient(clientID string, msg ServerMessage) {
-	m.broadcastToSubscription(clientID, msg)
+func (m *Manager) SendToClient(clientID string, msg ServerMessage) bool {
+	return m.broadcastToSubscription(clientID, msg)
 }
 
 // BroadcastEvent sends an event to all connected clients, or buffers for replay.
@@ -357,8 +362,27 @@ func (m *Manager) BroadcastToMetricsWatchers(msg ServerMessage) int {
 
 // broadcastToSubscription handles event delivery for a single subscription
 // using the replayable-event semantics.
-func (m *Manager) broadcastToSubscription(key string, msg ServerMessage) {
-	m.deliverToSubscription(key, msg, replayableDelivery)
+func (m *Manager) broadcastToSubscription(key string, msg ServerMessage) bool {
+	return m.deliverToSubscription(key, msg, replayableDelivery)
+}
+
+// BroadcastEphemeral sends a droppable hint to every connected client.
+//
+// Use it for signals that only make sense while they are fresh — "this project
+// may have changed, refetch if you show it". Unlike BroadcastEvent it does not
+// enter the reconnect replay buffer: a replayed hint is noise, and at one per
+// turn it would evict real events from that buffer.
+func (m *Manager) BroadcastEphemeral(msg ServerMessage) {
+	m.mu.Lock()
+	keys := make([]string, 0, len(m.subscriptions))
+	for k := range m.subscriptions {
+		keys = append(keys, k)
+	}
+	m.mu.Unlock()
+
+	for _, key := range keys {
+		m.deliverToSubscription(key, msg, ephemeralDelivery)
+	}
 }
 
 // deliverToSubscription is the single delivery path. It reports whether the

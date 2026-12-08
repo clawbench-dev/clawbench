@@ -23,7 +23,7 @@ const i18n = createI18n({
 const DialogStub = {
   name: 'AgentQRLoginDialog',
   props: ['backendId', 'backendName'],
-  emits: ['close'],
+  emits: ['close', 'success'],
   template: '<div class="dialog-stub" />',
 }
 
@@ -54,5 +54,12 @@ describe('LoginQRButton', () => {
     await w.find('button').trigger('click')
     await w.findComponent(DialogStub).vm.$emit('close')
     expect(w.find('.dialog-stub').exists()).toBe(false)
+  })
+
+  it('forwards a completed sign-in so the caller can clear its stale hint', async () => {
+    const w = mountButton()
+    await w.find('button').trigger('click')
+    await w.findComponent(DialogStub).vm.$emit('success')
+    expect(w.emitted('success')).toHaveLength(1)
   })
 })

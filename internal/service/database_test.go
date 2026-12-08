@@ -46,20 +46,12 @@ func setupTestDBForTTS(t *testing.T) (*sql.DB, func()) {
 			created_at   DATETIME DEFAULT CURRENT_TIMESTAMP,
 			UNIQUE(message_id)
 		);
-		CREATE TABLE IF NOT EXISTS summaries (
-			id INTEGER PRIMARY KEY AUTOINCREMENT,
-			target_type TEXT NOT NULL,
-			target_id   INTEGER NOT NULL,
-			summary     TEXT NOT NULL,
-			summary_cards TEXT NOT NULL DEFAULT '',
-			created_at  DATETIME DEFAULT CURRENT_TIMESTAMP,
-			UNIQUE(target_type, target_id)
-		);
 		CREATE TABLE IF NOT EXISTS chat_history (
 			id INTEGER PRIMARY KEY AUTOINCREMENT,
 			project_id INTEGER NOT NULL,
 			role TEXT NOT NULL CHECK(role IN ('user', 'assistant', 'system')),
 			content TEXT NOT NULL,
+			preview TEXT NOT NULL DEFAULT '',
 			files TEXT,
 			session_id TEXT,
 			backend TEXT NOT NULL DEFAULT 'claude',
@@ -328,9 +320,11 @@ func TestSchema_SessionTypeColumnExists(t *testing.T) {
 	assert.Contains(t, columns, "session_type", "chat_sessions should have session_type column")
 }
 
-// TestSchema_TitleRenamedColumnExists verifies the additive migration that
-// backs the "manual rename must not be overwritten" fix.
-func TestSchema_TitleRenamedColumnExists(t *testing.T) {
+// TestSchema_RetiredColumnsAreDropped pins the one-way cleanup of columns that
+// nothing reads or writes any more. They are gone from the DDL, so a fresh
+// database must never create them; dropRetiredColumns must remove them from an
+// upgraded one. Running InitDB twice also proves the probe is idempotent.
+func TestSchema_RetiredColumnsAreDropped(t *testing.T) {
 	tmpDir := t.TempDir()
 	origBinDir := model.BinDir
 	origDataDir := model.DataDir
@@ -341,17 +335,28 @@ func TestSchema_TitleRenamedColumnExists(t *testing.T) {
 	restoreDB := store.SnapshotDBForTest()
 	defer restoreDB()
 
-	err := InitDB()
-	assert.NoError(t, err)
+	require.NoError(t, InitDB())
+	require.NoError(t, InitDB())
 	defer store.Close()
 
-	columns := getTableColumns(t, store.UnsafeDBForTest(), "chat_sessions")
-	assert.Contains(t, columns, "title_renamed", "chat_sessions should have title_renamed column")
+	want := map[string][]string{
+		"agents":        {"icon", "command", "transport", "acp_available_thinking_efforts"},
+		"chat_sessions": {"transport", "title_renamed"},
+		"chat_metadata": {"transport"},
+		"live_notes":    {"dir_path"},
+	}
+	for table, cols := range want {
+		got := getTableColumns(t, store.UnsafeDBForTest(), table)
+		for _, col := range cols {
+			assert.NotContains(t, got, col, "%s.%s must be dropped", table, col)
+		}
+	}
 }
 
-// TestSchema_TitleRenamedMigration_Idempotent verifies that running InitDB twice
-// does not fail on the already-present title_renamed column.
-func TestSchema_TitleRenamedMigration_Idempotent(t *testing.T) {
+// TestSchema_TitleRenamedCarriedIntoTitleSource verifies that the one fact the
+// retired title_renamed flag recorded is not lost: a manually renamed session
+// keeps its custom title source when the column is dropped.
+func TestSchema_TitleRenamedCarriedIntoTitleSource(t *testing.T) {
 	tmpDir := t.TempDir()
 	origBinDir := model.BinDir
 	origDataDir := model.DataDir
@@ -362,16 +367,29 @@ func TestSchema_TitleRenamedMigration_Idempotent(t *testing.T) {
 	restoreDB := store.SnapshotDBForTest()
 	defer restoreDB()
 
-	err := InitDB()
-	assert.NoError(t, err)
-	// Re-run against the same data dir: the pragma_table_info guard must skip
-	// the ALTER instead of erroring.
-	err = InitDB()
-	assert.NoError(t, err)
+	require.NoError(t, InitDB())
+	store.Close()
+
+	// Re-create the retired column on the migrated database and mark one row,
+	// then let the next InitDB carry it into title_source before dropping it.
+	raw, err := sql.Open("sqlite", filepath.Join(model.DataDir, "ClawBench.db"))
+	require.NoError(t, err)
+	_, err = raw.Exec("ALTER TABLE chat_sessions ADD COLUMN title_renamed INTEGER NOT NULL DEFAULT 0")
+	require.NoError(t, err)
+	_, err = raw.Exec("INSERT INTO chat_sessions (id, project_id, backend, title, title_source, title_renamed) VALUES ('renamed', 1, 'claude', 'Mine', 'auto', 1)")
+	require.NoError(t, err)
+	raw.Close()
+
+	require.NoError(t, InitDB())
 	defer store.Close()
 
+	var source string
+	require.NoError(t, store.UnsafeDBForTest().QueryRow(
+		"SELECT title_source FROM chat_sessions WHERE id = 'renamed'",
+	).Scan(&source))
+	assert.Equal(t, "custom", source)
 	columns := getTableColumns(t, store.UnsafeDBForTest(), "chat_sessions")
-	assert.Contains(t, columns, "title_renamed")
+	assert.NotContains(t, columns, "title_renamed")
 }
 
 // TestSchema_TitleSourceColumnExists verifies the additive migration that
@@ -396,8 +414,9 @@ func TestSchema_TitleSourceColumnExists(t *testing.T) {
 }
 
 // TestSchema_TitleSourceBackfill verifies the one-time backfill maps existing
-// rows to the correct source: title_renamed=1 -> custom; otherwise a session
-// with a user message -> auto; a session with no user messages -> placeholder.
+// rows to the correct source: a session with a user message -> auto; a session
+// with no user messages -> placeholder. (Manual renames are carried over from
+// the retired title_renamed flag — see TestSchema_TitleRenamedCarriedIntoTitleSource.)
 func TestSchema_TitleSourceBackfill(t *testing.T) {
 	tmpDir := t.TempDir()
 	origBinDir := model.BinDir
@@ -418,16 +437,13 @@ func TestSchema_TitleSourceBackfill(t *testing.T) {
 
 	raw, err := sql.Open("sqlite", filepath.Join(model.DataDir, "ClawBench.db"))
 	require.NoError(t, err)
-	// custom: renamed by the user.
-	_, err = raw.Exec("INSERT INTO chat_sessions (id, project_id, backend, title, title_renamed) VALUES ('s-custom', 1, 'claude', 'Mine', 1)")
-	require.NoError(t, err)
-	// auto: has a user message, not renamed.
-	_, err = raw.Exec("INSERT INTO chat_sessions (id, project_id, backend, title, title_renamed) VALUES ('s-auto', 1, 'claude', 'Auto', 0)")
+	// auto: has a user message.
+	_, err = raw.Exec("INSERT INTO chat_sessions (id, project_id, backend, title) VALUES ('s-auto', 1, 'claude', 'Auto')")
 	require.NoError(t, err)
 	_, err = raw.Exec("INSERT INTO chat_history (project_id, role, content, session_id) VALUES (1, 'user', 'hi', 's-auto')")
 	require.NoError(t, err)
-	// placeholder: no messages, not renamed.
-	_, err = raw.Exec("INSERT INTO chat_sessions (id, project_id, backend, title, title_renamed) VALUES ('s-ph', 1, 'claude', 'New Session 1', 0)")
+	// placeholder: no messages.
+	_, err = raw.Exec("INSERT INTO chat_sessions (id, project_id, backend, title) VALUES ('s-ph', 1, 'claude', 'New Session 1')")
 	require.NoError(t, err)
 	_, err = raw.Exec("ALTER TABLE chat_sessions DROP COLUMN title_source")
 	require.NoError(t, err)
@@ -447,7 +463,6 @@ func TestSchema_TitleSourceBackfill(t *testing.T) {
 		got[id] = source
 	}
 	require.NoError(t, rows.Err())
-	assert.Equal(t, "custom", got["s-custom"])
 	assert.Equal(t, "auto", got["s-auto"])
 	assert.Equal(t, "placeholder", got["s-ph"])
 }
@@ -990,7 +1005,7 @@ func getTableColumns(t *testing.T, db *sql.DB, table string) map[string]bool {
 	return cols
 }
 
-func TestSchema_SummariesTable(t *testing.T) {
+func TestSchema_SummariesTableIsGone(t *testing.T) {
 	tmpDir := t.TempDir()
 	origBinDir := model.BinDir
 	origDataDir := model.DataDir
@@ -1006,9 +1021,26 @@ func TestSchema_SummariesTable(t *testing.T) {
 	defer store.Close()
 
 	columns := getTableColumns(t, store.UnsafeDBForTest(), "summaries")
-	assert.Contains(t, columns, "target_type", "summaries should have target_type column")
-	assert.Contains(t, columns, "target_id", "summaries should have target_id column")
-	assert.Contains(t, columns, "summary", "summaries should have summary column")
+	assert.Empty(t, columns, "the reading-summary table must not exist (feature removed)")
+}
+
+func TestDropChatSummariesTable(t *testing.T) {
+	db, err := sql.Open("sqlite", ":memory:")
+	if err != nil {
+		t.Fatalf("failed to open in-memory db: %v", err)
+	}
+	defer db.Close()
+	cleanup := store.SetDBForTest(db, db)
+	defer cleanup()
+
+	if _, err := db.Exec(`CREATE TABLE summaries (id INTEGER PRIMARY KEY, summary TEXT)`); err != nil {
+		t.Fatalf("create legacy summaries table: %v", err)
+	}
+	if !dropChatSummariesTable() {
+		t.Fatal("dropChatSummariesTable returned false")
+	}
+	columns := getTableColumns(t, db, "summaries")
+	assert.Empty(t, columns, "the legacy summaries table must be dropped")
 }
 
 func TestSchema_TTSSummariesNewSchema(t *testing.T) {
@@ -2410,6 +2442,7 @@ func TestSchema_ForwardedPortsMigration_HostColumnFromOldSchema(t *testing.T) {
 			project_id INTEGER NOT NULL,
 			role TEXT NOT NULL CHECK(role IN ('user', 'assistant', 'system')),
 			content TEXT NOT NULL,
+			preview TEXT NOT NULL DEFAULT '',
 			session_id TEXT,
 			backend TEXT NOT NULL DEFAULT 'claude',
 			agent_id TEXT DEFAULT '',
@@ -2519,115 +2552,6 @@ func TestSchema_ForwardedPortsMigration_HostColumnFromOldSchema(t *testing.T) {
 
 // ---------- Summaries (unified reading summaries) ----------
 
-// setupTestDBForSummaries creates an in-memory SQLite database with the summaries table
-// for testing SaveSummary and GetSummary.
-func setupTestDBForSummaries(t *testing.T) func() {
-	t.Helper()
-
-	db, err := sql.Open("sqlite", ":memory:")
-	if err != nil {
-		t.Fatalf("failed to open in-memory db: %v", err)
-	}
-	db.SetMaxOpenConns(1)
-	db.Exec("PRAGMA journal_mode=WAL")
-	db.Exec("PRAGMA busy_timeout=5000")
-
-	_, err = db.Exec(`
-		CREATE TABLE IF NOT EXISTS summaries (
-			id INTEGER PRIMARY KEY AUTOINCREMENT,
-			target_type TEXT NOT NULL,
-			target_id   INTEGER NOT NULL,
-			summary     TEXT NOT NULL,
-			summary_cards TEXT NOT NULL DEFAULT '',
-			created_at  DATETIME DEFAULT CURRENT_TIMESTAMP,
-			UNIQUE(target_type, target_id)
-		);
-	`)
-	if err != nil {
-		t.Fatalf("failed to create tables: %v", err)
-	}
-
-	cleanup := store.SetDBForTest(db, db)
-	teardown := func() {
-		cleanup()
-		_ = db.Close()
-	}
-	return teardown
-}
-
-func TestGetSummary_NotFound(t *testing.T) {
-	teardown := setupTestDBForSummaries(t)
-	defer teardown()
-
-	summary, found := GetSummary("chat_message", 42)
-	assert.Equal(t, "", summary)
-	assert.False(t, found)
-}
-
-func TestSaveSummary_AndGetSummary(t *testing.T) {
-	teardown := setupTestDBForSummaries(t)
-	defer teardown()
-
-	err := SaveSummary("chat_message", 123, "This is a summary")
-	assert.NoError(t, err)
-
-	summary, found := GetSummary("chat_message", 123)
-	assert.Equal(t, "This is a summary", summary)
-	assert.True(t, found)
-}
-
-func TestSaveSummary_ShortText(t *testing.T) {
-	teardown := setupTestDBForSummaries(t)
-	defer teardown()
-
-	// Short text: save empty string
-	err := SaveSummary("chat_message", 456, "")
-	assert.NoError(t, err)
-
-	summary, found := GetSummary("chat_message", 456)
-	assert.Equal(t, "", summary)
-	assert.True(t, found)
-}
-
-func TestSaveSummary_DifferentTargetTypes(t *testing.T) {
-	teardown := setupTestDBForSummaries(t)
-	defer teardown()
-
-	// Same target_id, different target_type → different rows
-	err := SaveSummary("chat_message", 1, "chat summary")
-	assert.NoError(t, err)
-
-	err = SaveSummary("task_execution", 1, "task summary")
-	assert.NoError(t, err)
-
-	chatSummary, chatFound := GetSummary("chat_message", 1)
-	assert.Equal(t, "chat summary", chatSummary)
-	assert.True(t, chatFound)
-
-	taskSummary, taskFound := GetSummary("task_execution", 1)
-	assert.Equal(t, "task summary", taskSummary)
-	assert.True(t, taskFound)
-}
-
-func TestSaveSummary_Upsert(t *testing.T) {
-	teardown := setupTestDBForSummaries(t)
-	defer teardown()
-
-	err := SaveSummary("chat_message", 789, "version 1")
-	assert.NoError(t, err)
-
-	err = SaveSummary("chat_message", 789, "version 2")
-	assert.NoError(t, err)
-
-	summary, found := GetSummary("chat_message", 789)
-	assert.Equal(t, "version 2", summary)
-	assert.True(t, found)
-}
-
-// ---------- TTS Summaries (new table with message_id) ----------
-
-// setupTestDBForNewTTSSummaries creates an in-memory SQLite database with the new tts_summaries table
-// for testing GetTTSSummary and SaveTTSSummary with message_id.
 func setupTestDBForNewTTSSummaries(t *testing.T) func() {
 	t.Helper()
 
@@ -2801,6 +2725,7 @@ func TestSchema_DropHistoryDeletedColumn_FromOldSchema(t *testing.T) {
 			project_id INTEGER NOT NULL,
 			role TEXT NOT NULL CHECK(role IN ('user', 'assistant', 'system')),
 			content TEXT NOT NULL,
+			preview TEXT NOT NULL DEFAULT '',
 			session_id TEXT,
 			backend TEXT NOT NULL DEFAULT 'claude',
 			agent_id TEXT DEFAULT '',
@@ -2840,11 +2765,6 @@ func TestSchema_DropHistoryDeletedColumn_FromOldSchema(t *testing.T) {
 		CREATE TABLE IF NOT EXISTS recent_projects (
 			id INTEGER PRIMARY KEY AUTOINCREMENT, project_id INTEGER NOT NULL,
 			accessed_at DATETIME DEFAULT CURRENT_TIMESTAMP
-		);
-		CREATE TABLE IF NOT EXISTS summaries (
-			id INTEGER PRIMARY KEY AUTOINCREMENT, target_type TEXT NOT NULL,
-			target_id INTEGER NOT NULL, summary TEXT NOT NULL,
-			summary_cards TEXT NOT NULL DEFAULT '', created_at DATETIME DEFAULT CURRENT_TIMESTAMP, UNIQUE(target_type, target_id)
 		);
 		CREATE TABLE IF NOT EXISTS tts_summaries (
 			id INTEGER PRIMARY KEY AUTOINCREMENT, message_id INTEGER NOT NULL,
@@ -3078,6 +2998,7 @@ func TestSchema_DropsLegacyRawResponsesTable(t *testing.T) {
 			project_id INTEGER NOT NULL,
 			role TEXT NOT NULL,
 			content TEXT NOT NULL,
+			preview TEXT NOT NULL DEFAULT '',
 			session_id TEXT,
 			backend TEXT NOT NULL DEFAULT 'claude',
 			agent_id TEXT DEFAULT '',
@@ -3793,6 +3714,17 @@ func TestSchema_AgentDisabledMigration_FromOldSchema(t *testing.T) {
 		QueryRow("SELECT disabled FROM agents WHERE id = 'legacy'").Scan(&disabled))
 	assert.Equal(t, 0, disabled, "pre-existing agents must default to enabled after migration")
 
+	// acp_initialized is added to an already-populated table by its own ALTER, and
+	// this is the only test that starts from a schema WITHOUT that column — so it
+	// is the only thing proving the migration runs at all. Keeping the column in
+	// the fixture above would make the pragma check pass and skip the ALTER.
+	assert.Contains(t, columns, "acp_initialized", "acp_initialized column should exist after migration")
+	var acpInitialized int
+	require.NoError(t, store.UnsafeDBForTest().
+		QueryRow("SELECT acp_initialized FROM agents WHERE id = 'legacy'").Scan(&acpInitialized))
+	assert.Equal(t, 0, acpInitialized,
+		"an existing agent must default to NOT initialized, so it gets probed once")
+
 	// Idempotent: a second InitDB must not error on the already-present column.
 	assert.NoError(t, InitDB())
 }
@@ -3849,6 +3781,7 @@ func setupTestDBForToolCallMigration(t *testing.T) func() {
 			project_id INTEGER NOT NULL,
 			role TEXT NOT NULL CHECK(role IN ('user', 'assistant', 'system')),
 			content TEXT NOT NULL,
+			preview TEXT NOT NULL DEFAULT '',
 			session_id TEXT,
 			backend TEXT NOT NULL DEFAULT 'claude',
 			agent_id TEXT DEFAULT '',
@@ -4213,6 +4146,7 @@ func setupTestDBForMessageStats(t *testing.T) func() {
 			project_id INTEGER NOT NULL,
 			role TEXT NOT NULL CHECK(role IN ('user', 'assistant', 'system')),
 			content TEXT NOT NULL,
+			preview TEXT NOT NULL DEFAULT '',
 			files TEXT,
 			session_id TEXT,
 			backend TEXT NOT NULL DEFAULT 'claude',
@@ -4602,46 +4536,6 @@ func TestGetQuickSendCommands_Empty(t *testing.T) {
 
 	commands := GetQuickSendCommands()
 	assert.Nil(t, commands)
-}
-
-func TestSaveGetSummaryWithCards(t *testing.T) {
-	writeDB, err := sql.Open("sqlite", ":memory:")
-	if err != nil {
-		t.Fatalf("failed to open in-memory db: %v", err)
-	}
-	defer writeDB.Close()
-	writeDB.SetMaxOpenConns(1)
-	_, err = writeDB.Exec(`
-		CREATE TABLE IF NOT EXISTS summaries (
-			id INTEGER PRIMARY KEY AUTOINCREMENT,
-			target_type TEXT NOT NULL,
-			target_id   INTEGER NOT NULL,
-			summary     TEXT NOT NULL,
-			summary_cards TEXT NOT NULL DEFAULT '',
-			created_at  DATETIME DEFAULT CURRENT_TIMESTAMP,
-			UNIQUE(target_type, target_id)
-		);
-	`)
-	if err != nil {
-		t.Fatalf("failed to create summaries table: %v", err)
-	}
-	cleanup := store.SetDBForTest(writeDB, writeDB)
-	defer cleanup()
-
-	cards := &model.SummaryCards{TaskIDs: []int64{7, 8}}
-	if err := SaveSummaryWithCards("chat_message", 9001, "summary text", cards); err != nil {
-		t.Fatalf("SaveSummaryWithCards: %v", err)
-	}
-	gotSummary, gotCards, found := GetSummaryWithCards("chat_message", 9001)
-	if !found {
-		t.Fatalf("expected found")
-	}
-	if gotSummary != "summary text" {
-		t.Fatalf("summary mismatch: %q", gotSummary)
-	}
-	if gotCards == nil || len(gotCards.TaskIDs) != 2 {
-		t.Fatalf("cards mismatch: %+v", gotCards)
-	}
 }
 
 // TestSchema_ProjectForgesTableExists verifies the project_forges table and its
@@ -5245,4 +5139,63 @@ func TestSchema_ProviderBackendBackfill(t *testing.T) {
 	require.Contains(t, byName, "Cursor key")
 	assert.Equal(t, "cursor", byName["Cursor key"].Backend, "the bound agent names the owner")
 	assert.Empty(t, byName["Orphan"].Backend, "an unbound row stays unassigned")
+}
+
+// TestSchema_QueuedMessageSortOrderMigration covers the upgrade path for the
+// manual queue order: a database written before the column existed must gain
+// sort_order AND have every row backfilled to its id, so the queue keeps
+// draining oldest-first instead of collapsing to one tie broken arbitrarily.
+func TestSchema_QueuedMessageSortOrderMigration(t *testing.T) {
+	tmpDir := t.TempDir()
+	origBinDir := model.BinDir
+	origDataDir := model.DataDir
+	model.BinDir = tmpDir
+	model.DataDir = filepath.Join(tmpDir, ".clawbench")
+	defer func() { model.BinDir = origBinDir; model.DataDir = origDataDir }()
+
+	restoreDB := store.SnapshotDBForTest()
+	defer restoreDB()
+
+	// Phase 1: current schema, then drop the column to simulate an old install.
+	require.NoError(t, InitDB())
+	store.Close()
+
+	raw, err := sql.Open("sqlite", filepath.Join(model.DataDir, "ClawBench.db"))
+	require.NoError(t, err)
+	for i, text := range []string{"first", "second", "third"} {
+		_, err = raw.Exec(
+			"INSERT INTO queued_messages (session_id, project_id, backend, queue_id, content) VALUES ('s1', 1, 'claude', ?, ?)",
+			fmt.Sprintf("q-%d", i+1), text,
+		)
+		require.NoError(t, err)
+	}
+	_, err = raw.Exec("ALTER TABLE queued_messages DROP COLUMN sort_order")
+	require.NoError(t, err)
+	raw.Close()
+
+	// Phase 2: InitDB re-adds the column and backfills it from id.
+	require.NoError(t, InitDB())
+	defer store.Close()
+
+	assert.Contains(t, getTableColumns(t, store.UnsafeDBForTest(), "queued_messages"), "sort_order")
+
+	msgs, err := GetQueuedMessages("s1")
+	require.NoError(t, err)
+	require.Len(t, msgs, 3)
+	assert.Equal(t, []string{"first", "second", "third"}, []string{msgs[0].Text, msgs[1].Text, msgs[2].Text},
+		"migrated rows must keep their oldest-first order")
+	var mismatched int
+	require.NoError(t, store.UnsafeDBForTest().QueryRow(
+		"SELECT COUNT(*) FROM queued_messages WHERE sort_order <> id",
+	).Scan(&mismatched))
+	assert.Zero(t, mismatched, "every migrated row must be backfilled to its id")
+
+	// Idempotent: a second InitDB must not renumber a reordered queue.
+	require.NoError(t, ReorderQueuedMessages("s1", []string{"q-3", "q-1", "q-2"}))
+	require.NoError(t, InitDB())
+	msgs, err = GetQueuedMessages("s1")
+	require.NoError(t, err)
+	require.Len(t, msgs, 3)
+	assert.Equal(t, []string{"third", "first", "second"}, []string{msgs[0].Text, msgs[1].Text, msgs[2].Text},
+		"a restart must not undo the user's order")
 }

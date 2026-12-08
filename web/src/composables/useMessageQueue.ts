@@ -292,6 +292,38 @@ export function updateQueuedText(
   bump()
 }
 
+/**
+ * Replace a session's queue order with the given queue ids (a manual drag).
+ *
+ * Unknown ids are ignored and entries absent from `ids` keep their current
+ * relative order at the end: a reorder frame that raced an enqueue or a drain
+ * must never make a queued message disappear from the panel. Publishes a NEW
+ * array for the same reason addQueued does — `queuedMessages` is a computed
+ * returning the stored array, and Vue skips notifying when the reference is
+ * unchanged.
+ */
+export function setQueueOrder(sessionId: string, orderedIds: string[]): void {
+  if (!sessionId || orderedIds.length === 0) return
+  const list = queues.get(sessionId)
+  if (!list || list.length === 0) return
+
+  const byId = new Map(list.map((m) => [m.queueId, m]))
+  const next: QueuedMessage[] = []
+  for (const id of orderedIds) {
+    const entry = byId.get(id)
+    if (!entry) continue
+    byId.delete(id)
+    next.push(entry)
+  }
+  for (const entry of list) {
+    if (byId.has(entry.queueId)) next.push(entry)
+  }
+  if (next.length === list.length && next.every((m, i) => m.queueId === list[i].queueId)) return
+
+  queues.set(sessionId, next)
+  bump()
+}
+
 /** Remove several queued messages at once (queue_cancel). */
 export function removeQueuedMany(sessionId: string, queueIds: string[]): void {
   if (!sessionId || !queueIds || queueIds.length === 0) return
@@ -345,6 +377,7 @@ export function useMessageQueue() {
     syncFromHistory,
     addQueued,
     updateQueuedText,
+    setQueueOrder,
     removeQueued,
     removeQueuedMany,
     clearQueue,

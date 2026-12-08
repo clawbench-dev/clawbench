@@ -670,7 +670,6 @@ type Execution struct {
 	TriggerType string  `json:"triggerType"`
 	Status      string  `json:"status"`
 	Content     *string `json:"content"`
-	Summary     *string `json:"summary"`
 	CreatedAt   string  `json:"createdAt"`
 	IsUnread    bool    `json:"isUnread"`
 	// EventURL/EventSummary identify the forge event that triggered this run,
@@ -686,19 +685,18 @@ type Execution struct {
 // scanExecutionRow reads one joined execution row into its response shape.
 //
 // Extracted from serveTaskExecutions: the row has enough nullable columns
-// (content, summary, read_at, message id, script exit code) that inlining the
-// scan pushes the handler past its cognitive-complexity budget, and the mapping
-// is a self-contained concern worth naming.
+// (content, read_at, message id, script exit code) that inlining the scan
+// pushes the handler past its cognitive-complexity budget, and the mapping is a
+// self-contained concern worth naming.
 func scanExecutionRow(rows *sql.Rows) (Execution, error) {
 	var exec Execution
 	var content sql.NullString
-	var summary sql.NullString
 	var readAt sql.NullTime
 	var messageID sql.NullInt64
 	var scriptExitCode sql.NullInt64
 	var scriptStdout, scriptStderr string
 	var scriptDurationMs int64
-	if err := rows.Scan(&exec.ID, &messageID, &exec.SessionID, &exec.TriggerType, &exec.Status, &exec.CreatedAt, &readAt, &summary, &exec.EventURL, &exec.EventSummary,
+	if err := rows.Scan(&exec.ID, &messageID, &exec.SessionID, &exec.TriggerType, &exec.Status, &exec.CreatedAt, &readAt, &exec.EventURL, &exec.EventSummary,
 		&scriptExitCode, &scriptStdout, &scriptStderr, &scriptDurationMs, &content, &exec.SessionType); err != nil {
 		return exec, err
 	}
@@ -707,9 +705,6 @@ func scanExecutionRow(rows *sql.Rows) (Execution, error) {
 	}
 	if content.Valid {
 		exec.Content = &content.String
-	}
-	if summary.Valid {
-		exec.Summary = &summary.String
 	}
 	// A NULL exit code means the task had no gating script (or the row predates
 	// the column), so the card is omitted entirely rather than shown as
@@ -770,7 +765,7 @@ func serveTaskExecutions(w http.ResponseWriter, r *http.Request, taskID int64, p
 
 	query := `
 		SELECT te.id, ch.id, te.session_id, te.trigger_type, te.status, te.created_at,
-		       te.read_at, sm.summary, te.event_url, te.event_summary,
+		       te.read_at, te.event_url, te.event_summary,
 		       te.script_exit_code, te.script_stdout, te.script_stderr, te.script_duration_ms,
 		       ch.content AS assistant_content, COALESCE(cs.session_type, '') AS session_type
 		FROM task_executions te
@@ -787,7 +782,6 @@ func serveTaskExecutions(w http.ResponseWriter, r *http.Request, taskID int64, p
 		-- one-shot backfill (MigrateTaskExecutionMessageIDs); the ones that
 		-- cannot be resolved without guessing stay empty on purpose.
 		LEFT JOIN chat_history ch ON ch.id = te.message_id
-		LEFT JOIN summaries sm ON sm.target_type = 'chat_message' AND sm.target_id = ch.id
 		WHERE te.task_id = ?`
 	args := []any{taskID}
 

@@ -99,7 +99,7 @@ Rules:
 // 16384 covers the worst case this pipeline can be handed: inputs are capped at
 // MaxSummarizeRunes (10000 runes), reasoning costs roughly 1.2 tokens per input
 // rune (measured), and the answer itself is a few hundred tokens.
-const summarizeBudgetCeiling = model.MaxOutputTokenBudget
+const summarizeBudgetCeiling = model.DefaultOutputTokenBudget
 
 // summarizePassBudget returns the max_tokens to request for one summarization
 // pass of modelID (auto: the model's own limit, capped at the ceiling).
@@ -122,7 +122,13 @@ func summarizePassBudget(modelID string) int {
 // need it simply stops earlier.
 func OutputBudgetForModel(modelID string, requested int) int {
 	if requested <= 0 {
-		return model.OutputTokenBudget(modelID)
+		// Summarization has its own ceiling: the inputs here are capped at
+		// MaxSummarizeRunes, so asking a 384k-output model for its full limit
+		// would only reserve quota this pipeline never uses.
+		if limit := model.OutputTokenBudget(modelID); limit > 0 && limit < summarizeBudgetCeiling {
+			return limit
+		}
+		return summarizeBudgetCeiling
 	}
 	if limit := model.CatalogOutputLimitForModel(modelID); limit > 0 && limit < requested {
 		return limit

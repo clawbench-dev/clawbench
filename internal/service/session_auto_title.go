@@ -106,16 +106,30 @@ func userMessageTitleText(content string, files []model.FileEntry) string {
 	}
 }
 
-// quoteTitleBlocks renders every quote entry of one message as a labeled
-// block. The label (Path) is the quote's human-readable name — for a quote
-// taken from another chat it is that session's title, which is frequently the
-// best topic hint available; for a whole-file quote it is the only content
+// quoteTitleBlocks renders every quote or item entry of one message as a
+// labeled block. The label (Path) is the quote's human-readable name — for a
+// quote taken from another chat it is that session's title, which is frequently
+// the best topic hint available; for a whole-file quote it is the only content
 // there is (Text is empty by design when the AI is meant to read the source
-// itself). Non-quote attachments (files, directories, URLs) are skipped: their
-// names say nothing about the topic.
+// itself). An item is named by its Title, which is exactly the thing the user
+// dragged in ("把导出功能补上"). Plain file/directory/URL attachments are
+// skipped: their names say nothing about the topic.
 func quoteTitleBlocks(files []model.FileEntry) string {
 	var parts []string
 	for _, f := range files {
+		if f.IsItem() {
+			label := strings.TrimSpace(f.Title)
+			body := strings.TrimSpace(f.Text)
+			switch {
+			case label != "" && body != "":
+				parts = append(parts, "[Item] "+label+"\n"+body)
+			case body != "":
+				parts = append(parts, "[Item]\n"+body)
+			case label != "":
+				parts = append(parts, "[Item] "+label)
+			}
+			continue
+		}
 		if !f.IsQuote() {
 			continue
 		}

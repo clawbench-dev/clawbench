@@ -72,6 +72,12 @@ export interface ContentBlock {
    */
   login_cmd?: string
   /**
+   * Backend-declared, human-readable sign-in instruction carried on the same
+   * `auth_required` block (e.g. "运行 claude 登录"). Unlike login_cmd it is
+   * prose, not necessarily a shell command.
+   */
+  login_hint?: string
+  /**
    * Backend id of the agent that produced an `auth_required` banner (e.g.
    * "doubao"). The in-app sign-in is keyed by backend because the CLI account
    * is per machine, not per agent.
@@ -126,6 +132,16 @@ export interface ChatMessage {
   /** Producer of a non-user-typed message: 'scheduled' for an in-chat task run
    *  posted into this conversation. Mirrors backend chat_history.source. */
   source?: string
+  /**
+   * The backend handed this bubble the turn's FINAL content (the
+   * `final_blocks` event, emitted right after Finalize). Set on the live object
+   * so the loadHistory that follows adopts identity/metadata but does NOT
+   * reconcile its blocks against the DB row by text comparison — the two are
+   * the same content by construction, and the comparison is what rendered a
+   * reply twice when their shapes differed (raw ask-question spans live vs
+   * converted blocks in the DB). Cleared by that same rebuild.
+   */
+  _blocksFinal?: boolean
   createdAt?: string
   files?: FileEntry[]
   /**
@@ -246,6 +262,12 @@ export interface ChatStreamEventData {
    * block-level events to the correct bubble under concurrent streams.
    */
   message_id?: number
+  /**
+   * The event's place in this session's stream (server-side stream_seq).
+   * Numbers are contiguous unless the server lost a stretch; `eventSeqGap`
+   * decides which jumps mean a loss.
+   */
+  stream_seq?: number
 }
 
 /** Queue event data (queue_drain / queue_inject). */
@@ -264,6 +286,7 @@ export interface ErrorEventData {
   error_source?: string
   error_detail?: string
   login_cmd?: string
+  login_hint?: string
   backend?: string
   login_qr?: boolean
 }
@@ -395,60 +418,12 @@ export interface FileChange {
 }
 
 /**
- * Structured summary card metadata. Mirrors the backend model.SummaryCards.
- * createdFiles/modifiedFiles restore the file-changes banner in summary-only
- * view, where full content blocks are omitted and cannot be traversed.
- * Each entry is either a legacy plain path string or an object carrying the
- * path plus the Write/Edit tool call IDs ({ path, toolIDs }).
- */
-export interface SummaryCards {
-  tools?: Array<Record<string, unknown>>
-  taskIDs?: number[]
-  askQuestions?: Array<Record<string, unknown>>
-  createdFiles?: Array<string | { path: string; toolIDs?: string[] }>
-  modifiedFiles?: Array<string | { path: string; toolIDs?: string[] }>
-  /** Warning/error banners carried into summary view, where content blocks are
-   *  stripped. Mirrors the ContentBlock fields the banner renderer reads. */
-  warnings?: Array<{
-    type?: 'warning' | 'error'
-    text?: string
-    reason?: string
-    error_code?: number
-    http_status?: number
-    error_source?: string
-    error_detail?: string
-    login_cmd?: string
-    backend?: string
-    login_qr?: boolean
-  }>
-}
-
-// Merge a summaryCards file-change entry into a map of FileChange objects.
-function mergeSummaryFileChanges(list: Array<string | { path: string; toolIDs?: string[] }> | undefined, map: Map<string, FileChange>): void {
-  for (const item of list || []) {
-    const path = typeof item === 'string' ? item : item?.path
-    if (!path) continue
-    let fc = map.get(path)
-    if (!fc) {
-      fc = { path, toolIds: [] }
-      map.set(path, fc)
-    }
-    const ids = typeof item === 'string' ? [] : (item?.toolIDs || [])
-    for (const id of ids) {
-      if (id && !fc.toolIds.includes(id)) fc.toolIds.push(id)
-    }
-  }
-}
-
-/**
  * Extract file changes (created/modified) from tool_use blocks.
  * Write → created, Edit → modified. Deduplicates by file path.
  * Only considers blocks where done=true. For each file, collects the tool call
  * IDs so the diff drill-down can fetch content on demand.
- * When blocks are absent (summary-only view), falls back to the file-change
- * lists carried in summaryCards (which carry tool IDs from the backend).
  */
-export function extractFileChanges(blocks: ContentBlock[], summaryCards?: SummaryCards | null): { created: FileChange[]; modified: FileChange[] } {
+export function extractFileChanges(blocks: ContentBlock[]): { created: FileChange[]; modified: FileChange[] } {
   const created = new Map<string, FileChange>()
   const modified = new Map<string, FileChange>()
   for (const block of blocks) {
@@ -466,10 +441,6 @@ export function extractFileChanges(blocks: ContentBlock[], summaryCards?: Summar
       map.set(filePath, fc)
     }
     if (block.id && !fc.toolIds.includes(block.id)) fc.toolIds.push(block.id)
-  }
-  if (summaryCards) {
-    mergeSummaryFileChanges(summaryCards.createdFiles, created)
-    mergeSummaryFileChanges(summaryCards.modifiedFiles, modified)
   }
   return { created: [...created.values()], modified: [...modified.values()] }
 }
@@ -829,8 +800,11 @@ export type ChatMessageAction =
   // A role='system' timeline row (group membership change) written by the
   // backend. Deduped by DB id so a duplicate delivery renders once.
   | { type: 'ws_system_message'; data: { messageId?: number; content?: string } }
-  | { type: 'ws_error'; messageId?: number; text: string; reason?: string; errorCode?: number; httpStatus?: number; errorSource?: string; errorDetail?: string; loginCmd?: string; backend?: string; loginQR?: boolean }
+  | { type: 'ws_error'; messageId?: number; text: string; reason?: string; errorCode?: number; httpStatus?: number; errorSource?: string; errorDetail?: string; loginCmd?: string; loginHint?: string; backend?: string; loginQR?: boolean }
   | { type: 'stream_finalize'; messageId?: number }
+  // The turn's authoritative final content, sent by the backend right after it
+  // persisted the row and before the terminal event. Adopt it wholesale.
+  | { type: 'ws_final_blocks'; messageId?: number; blocks: ContentBlock[] }
   // ── WS block-level (in-place blocks mutation, same array reference) ──
   // Each carries an optional `messageId` (the backend-stamped owning row) so it
   // can be routed to the correct bubble under concurrent streams. Absent ⇒
@@ -842,7 +816,7 @@ export type ChatMessageAction =
   | { type: 'ws_tool_use'; messageId?: number; data: ToolUseEventData }
   | { type: 'ws_tool_result'; messageId?: number; data: ToolUseEventData }
   | { type: 'ws_metadata'; messageId?: number; metadata: Record<string, unknown> }
-  | { type: 'ws_warning'; messageId?: number; text: string; reason?: string; errorCode?: number; httpStatus?: number; errorSource?: string; errorDetail?: string; loginCmd?: string; backend?: string; loginQR?: boolean }
+  | { type: 'ws_warning'; messageId?: number; text: string; reason?: string; errorCode?: number; httpStatus?: number; errorSource?: string; errorDetail?: string; loginCmd?: string; loginHint?: string; backend?: string; loginQR?: boolean }
   // ── DB rebuild (loadHistory) ──
   // `sessionRunning` lets the rebuild distinguish a stale snapshot (fetched
   // before the backend committed the streaming row) from real convergence —
@@ -1674,9 +1648,7 @@ export function rebuildFromDb(state: ChatMessage[], dbMessages: ChatMessage[], s
       // too so it renders as a normal reply (identical content, stable v-for
       // key). When the row is still streaming=1, keep streaming.
       if (db.streaming !== true) delete live.streaming
-      // Merge DB fields (summary, metadata, files) onto the live object.
-      if (db.summary) live.summary = db.summary
-      if (db.summaryCards) live.summaryCards = db.summaryCards
+      // Merge DB fields (metadata, files) onto the live object.
       if (db.metadata && !live.metadata) live.metadata = db.metadata
       if (db.files) live.files = db.files
       // The cancelled badge is DB-only state on this path. The terminal
@@ -1723,57 +1695,8 @@ export function rebuildFromDb(state: ChatMessage[], dbMessages: ChatMessage[], s
       // bubble keeps its own). Without this the avatar/name vanish on every
       // switch-away-and-back and only a full reload restores them.
       if (db.agentId && !live.agentId) live.agentId = db.agentId
-      // A FINALIZED, summary-stripped row is the whole record of a turn that is
-      // already over, and it carries NO blocks on purpose: the backend replaces
-      // the content of a summarized non-streaming assistant row with
-      // {"blocks":[]} (summarizeContentForView) and keeps the summary in a
-      // separate table. Summarization runs synchronously inside Finalize, so by
-      // the time a backgrounded client resumes, the reply it missed has already
-      // been summarized and stripped.
-      //
-      // The live placeholder must therefore be EMPTIED rather than merged. Both
-      // merge branches below require db.blocks to be non-empty, so a stripped
-      // row skipped them entirely and the stale pre-disconnect prefix survived.
-      // That produced the reported symptom twice over: the reply rendered
-      // truncated (in 'mixed'/'original' mode the last reply renders as
-      // original, i.e. exactly those stale blocks), AND because blocks were
-      // non-empty, `shouldShowSummary` and `needsLazyOriginal` both concluded
-      // "content is present" — so neither the summary was shown nor the full
-      // content lazily fetched. Switching sessions rebuilds the array from the
-      // DB row, which is why that appeared to fix it.
-      //
-      // Clearing blocks + content restores the intended contract: empty content
-      // + a summary is exactly the state that renders the summary and triggers
-      // the lazy original fetch. This must be an exclusive branch — falling
-      // through to the backfill below would copy db.content (which IS the
-      // stripped `{"blocks":[]}` JSON) straight back in.
-      const dbBlocksEmpty = !Array.isArray(db.blocks) || db.blocks.length === 0
       const liveIsEmpty = (live.blocks ?? []).length === 0 && messageText(live) === ''
-      // A bubble this client finalized moments ago already holds the COMPLETE
-      // turn, so an empty DB row carries no information the client lacks — the
-      // backend's synchronous Finalize summarized the row and replaced its
-      // content with {"blocks":[]}. Clearing here would collapse the bubble to
-      // the summary for a frame (measured 126px → 66px, meta bar 275 → 214) and
-      // the lazy-original refetch would restore it: the collapse/expand flicker.
-      //
-      // This is the mirror image of the resume case above, where the client
-      // holds only a stale prefix and the DB row is the complete copy. The
-      // `_finalizedLocally` flag is what tells them apart — it is set by
-      // forceCleanupStreamingState, i.e. only for a turn THIS client watched to
-      // completion.
-      //
-      // Keeping the live blocks is safe only because the server never strips
-      // the NEWEST assistant reply (enrichMessagesWithSummaries): its blocks are
-      // the authoritative copy, and the merge branch below uses them whenever
-      // they are a superset of what the live stream delivered. Without that
-      // guarantee a live bubble that lost its tail had no repair path at all —
-      // this branch kept the prefix, and non-empty blocks suppressed both the
-      // summary view and the lazy-original fetch.
-      const locallyComplete = live._finalizedLocally === true && !liveIsEmpty
-      if (db.streaming !== true && dbBlocksEmpty && db.summary && !locallyComplete) {
-        live.blocks = []
-        live.content = ''
-      } else if (liveIsEmpty) {
+      if (liveIsEmpty) {
         // Backfill partial content: if the live placeholder is empty (e.g. freshly
         // created by a stream_start event after a re-subscribe) but the DB row has
         // already-flushed content, copy it in so previously-streamed text isn't lost.
@@ -1784,6 +1707,13 @@ export function rebuildFromDb(state: ChatMessage[], dbMessages: ChatMessage[], s
         } else if (db.content) {
           live.content = db.content
         }
+      } else if (live._blocksFinal === true) {
+        // The backend already handed this bubble the turn's final blocks (the
+        // `final_blocks` event emitted right after Finalize). The DB row is the
+        // same content — its thinking text is slimmed, so the live copy is
+        // actually richer — and there is nothing to reconcile. Skip the text
+        // comparison entirely: that comparison is what prepended a second copy
+        // of the reply when the two shapes disagreed.
       } else if (Array.isArray(db.blocks) && db.blocks.length > 0 && Array.isArray(live.blocks)) {
         // Live placeholder already holds streamed content, but the DB row may
         // still carry earlier flushed history the live stream lacks — e.g. the
@@ -1807,6 +1737,7 @@ export function rebuildFromDb(state: ChatMessage[], dbMessages: ChatMessage[], s
       // The flag describes ONE rebuild: the next loadHistory must judge the
       // bubble by what it holds then, not by the turn it once finished.
       delete live._finalizedLocally
+      delete live._blocksFinal
       merged.push(live)
       continue
     }
@@ -2182,6 +2113,31 @@ export function chatMessageReducer(state: ChatMessage[], action: ChatMessageActi
       forceCleanupStreamingState(state, { onRenderNeeded: () => {} }, action.messageId)
       return state
     }
+    case 'ws_final_blocks': {
+      // The server has persisted this turn and is handing over the row's final
+      // content. Adopt it verbatim: the live copy and the DB row are the same
+      // reply in different shapes (the live one still carries raw
+      // <clawbench-ask-question> spans), and comparing those shapes by text is
+      // what used to render the reply twice.
+      //
+      // Resolve by id against ANY assistant message, not just a streaming one:
+      // a group member's stream_finalize can land before this frame, and the
+      // content is still the same row.
+      const target = action.messageId
+        ? state.find((m) => m.role === 'assistant' && String(m.id) === String(action.messageId))
+        : findStreamingMsg(state)
+      if (!target) return state
+      // Client-synthesized error banners (ws_error) are not part of the
+      // server's reply — the executor never accumulated them, so the DB row
+      // cannot carry them. Dropping them here would erase the only explanation
+      // the user got for a failed turn.
+      const liveErrors = (target.blocks ?? []).filter(
+        (b) => b.type === 'error' && !action.blocks.some((nb) => nb.type === 'error' && nb.text === b.text),
+      )
+      target.blocks = [...action.blocks.map((b) => ({ ...b })), ...liveErrors]
+      target._blocksFinal = true
+      return state
+    }
     // ── Block-level: mutate the streaming message's blocks in place ──
     case 'ws_content': {
       const sm = resolveStreamingMsg(state, action.messageId)
@@ -2248,6 +2204,7 @@ export function chatMessageReducer(state: ChatMessage[], action: ChatMessageActi
       if (action.errorSource) errorBlock.error_source = action.errorSource
       if (action.errorDetail) errorBlock.error_detail = action.errorDetail
       if (action.loginCmd) errorBlock.login_cmd = action.loginCmd
+      if (action.loginHint) errorBlock.login_hint = action.loginHint
       if (action.backend) errorBlock.backend = action.backend
       if (action.loginQR) errorBlock.login_qr = true
       // Route to the erroring stream when its id is known (concurrent streams:
@@ -2389,6 +2346,7 @@ export function chatMessageReducer(state: ChatMessage[], action: ChatMessageActi
       if (action.errorSource) warningBlock.error_source = action.errorSource
       if (action.errorDetail) warningBlock.error_detail = action.errorDetail
       if (action.loginCmd) warningBlock.login_cmd = action.loginCmd
+      if (action.loginHint) warningBlock.login_hint = action.loginHint
       if (action.backend) warningBlock.backend = action.backend
       if (action.loginQR) warningBlock.login_qr = true
       sm.blocks!.push(warningBlock)

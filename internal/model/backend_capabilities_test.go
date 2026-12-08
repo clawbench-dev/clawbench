@@ -15,7 +15,6 @@ func TestProviderMethods(t *testing.T) {
 	}{
 		// Env variables only.
 		{"zcode", []string{ProviderMethodEnv}},
-		{"deepseek", []string{ProviderMethodEnv}},
 		{"grok", []string{ProviderMethodEnv}},
 		// Env + a private config directory.
 		{"claude", []string{ProviderMethodEnv, ProviderMethodConfigDir}},

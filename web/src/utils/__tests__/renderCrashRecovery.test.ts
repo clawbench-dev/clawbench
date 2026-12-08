@@ -197,6 +197,23 @@ describe('renderCrashRecovery — known corruption signature', () => {
     expect(reload).toHaveBeenCalledTimes(1)
   })
 
+  it('reloads on the FIRST nextSibling error (the reported crash)', () => {
+    const { recovery, reload } = setup()
+    expect(recovery.note("Cannot read properties of null (reading 'nextSibling')", 'MarkdownPreview')).toBe(true)
+    expect(reload).toHaveBeenCalledTimes(1)
+  })
+
+  it('does NOT reload on the first generic null read (a store lookup, not a corrupt tree)', () => {
+    // store.ts does `find(...).type` on data it does not own; that arrives as a
+    // `component update` error but leaves every tree intact. Reloading on it
+    // would throw away whatever the user was typing.
+    const { recovery, reload, advance } = setup()
+    expect(recovery.note("Cannot read properties of null (reading 'type')", 'ChatPanelContent')).toBe(false)
+    advance(1_000)
+    expect(recovery.note("Cannot read properties of null (reading 'type')", 'ChatPanelContent')).toBe(true)
+    expect(reload).toHaveBeenCalledTimes(1)
+  })
+
   it('still respects the reload budget for the immediate path', () => {
     const { recovery, reload, advance, storage } = setup()
     recovery.note("Cannot read properties of null (reading 'emitsOptions')", 'App')

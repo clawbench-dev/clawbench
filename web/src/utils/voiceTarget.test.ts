@@ -1,10 +1,12 @@
 import { describe, it, expect, beforeEach, afterEach } from 'vitest'
 import {
   createVoiceTarget,
+  findChatVoiceTarget,
   findVoiceTarget,
   registerVoiceHost,
   removeVoiceText,
   textBeforeTarget,
+  voiceSurfaceVisible,
   writeVoiceText,
   type VoiceTargetHost,
 } from './voiceTarget'
@@ -64,6 +66,72 @@ describe('voiceTarget', () => {
     el.value = ''
     writeVoiceText(t, '新的听写')
     expect(el.value).toBe('新的听写')
+  })
+
+  // Someone correcting a word with the arrow keys while the recogniser is still
+  // revising is the normal way to use this: every rewrite ends with the caret
+  // after the transcript, so dragging it back made the next keystroke land in
+  // the wrong place — and the final text of a take arrives right after the
+  // button is released, which is exactly when people start editing.
+  it('keeps the caret where the user moved it', () => {
+    const el = textarea('', 0)
+    const t = createVoiceTarget(el)!
+    writeVoiceText(t, '你好世界')
+    expect(el.selectionStart).toBe(4)
+
+    // Left twice: the user is positioning the caret inside their own text.
+    el.setSelectionRange(2, 2)
+    writeVoiceText(t, '你好世界啊')
+    expect(el.value).toBe('你好世界啊')
+    expect(el.selectionStart).toBe(2)
+  })
+
+  it('keeps a caret that sits before the transcript', () => {
+    const el = textarea('结尾', 0)
+    const t = createVoiceTarget(el)!
+    writeVoiceText(t, '听写')
+    expect(el.value).toBe('听写结尾')
+
+    el.setSelectionRange(0, 0)
+    writeVoiceText(t, '听写完成')
+    expect(el.value).toBe('听写完成结尾')
+    expect(el.selectionStart).toBe(0)
+  })
+
+  it('shifts a caret that sits after the transcript', () => {
+    const el = textarea('', 0)
+    const t = createVoiceTarget(el)!
+    writeVoiceText(t, '听写')
+    // The user typed their own words after the dictation and stayed there.
+    el.value = '听写尾注'
+    el.setSelectionRange(6, 6)
+    writeVoiceText(t, '听写完成')
+    expect(el.value).toBe('听写完成尾注')
+    expect(el.selectionStart).toBe(6) // still after 尾注, not dragged back into the transcript
+  })
+
+  // Typing in front of the transcript used to make the next partial splice a
+  // second copy of everything at the caret.
+  it('follows the transcript when the user typed in front of it', () => {
+    const el = textarea('', 0)
+    const t = createVoiceTarget(el)!
+    writeVoiceText(t, '你好')
+    el.value = '前缀你好'
+    el.setSelectionRange(2, 2)
+    writeVoiceText(t, '你好世界')
+    expect(el.value).toBe('前缀你好世界')
+  })
+
+  it('does not duplicate when the same words appear twice around the transcript', () => {
+    const el = textarea('', 0)
+    const t = createVoiceTarget(el)!
+    writeVoiceText(t, '好')
+    // Ambiguous: "好" is no longer uniquely locatable, so continuing from the
+    // caret is the only safe answer — but it must not repeat the transcript.
+    el.value = '好'
+    el.setSelectionRange(1, 1)
+    writeVoiceText(t, '好呀')
+    expect(el.value).toBe('好呀')
   })
 
   it('does not delete the user\'s own edit when cancelling', () => {
@@ -239,5 +307,65 @@ describe('voiceTarget', () => {
 
     alive = true
     expect(createVoiceTarget(content)).not.toBeNull()
+  })
+
+  /**
+   * The chat composer is the default destination when no caret can take the
+   * text: dictating with nothing focused used to land in the capsule, which
+   * the user then had to copy into the box by hand.
+   */
+  describe('chat composer fallback', () => {
+    /** A visible composer. jsdom lays nothing out, so the box is faked. */
+    function composer(value = '', visible = true): HTMLTextAreaElement {
+      const el = document.createElement('textarea')
+      el.setAttribute('data-voice-chat-input', '')
+      el.value = value
+      document.body.appendChild(el)
+      el.getBoundingClientRect = () => ({
+        width: visible ? 600 : 0,
+        height: visible ? 40 : 0,
+        top: 0, left: 0, right: visible ? 600 : 0, bottom: visible ? 40 : 0,
+        x: 0, y: 0,
+        toJSON: () => ({}),
+      }) as DOMRect
+      return el
+    }
+
+    it('resolves the composer even though nothing has focus', () => {
+      const el = composer('已有')
+      expect(document.activeElement).not.toBe(el)
+      const t = findChatVoiceTarget()!
+      expect(t.el).toBe(el)
+      // The caret is at the end of what is already typed: dictation continues
+      // the sentence instead of overwriting it.
+      expect(t.start).toBe(2)
+      writeVoiceText(t, '接着说的话')
+      expect(el.value).toBe('已有接着说的话')
+    })
+
+    it('is not offered while the composer is off screen', () => {
+      // v-show keeps the composer mounted on another tab; zero size is the only
+      // honest signal that nobody can see where the text is going.
+      composer('', false)
+      expect(findChatVoiceTarget()).toBeNull()
+      expect(voiceSurfaceVisible(document.querySelector('[data-voice-chat-input]'))).toBe(false)
+    })
+
+    it('is not offered when the composer is disabled', () => {
+      composer('').disabled = true
+      expect(findChatVoiceTarget()).toBeNull()
+    })
+
+    it('is not offered when no composer is mounted at all', () => {
+      expect(findChatVoiceTarget()).toBeNull()
+    })
+
+    it('does not hijack focus: the caret stays where the user left it', () => {
+      const other = textarea('别处', 0)
+      const el = composer('')
+      findChatVoiceTarget()
+      expect(document.activeElement).toBe(other)
+      expect(el.value).toBe('')
+    })
   })
 })

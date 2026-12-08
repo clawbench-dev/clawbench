@@ -4,7 +4,9 @@
 # Tier 1 — Project Gate: current statements% >= baseline% - 1.5% tolerance
 # Tier 2 — Diff Coverage: changed lines coverage >= 80% (strict)
 #
-# Excluded: src/i18n/locales (translation dictionaries)
+# Excluded: src/i18n/locales (translation dictionaries), src/testUtils (test
+# scaffolding: it reads/writes repo files for the source-contract guards, is
+# never shipped, and its own coverage says nothing about product code)
 #
 # Usage:
 #   ./scripts/check-frontend-coverage.sh              # run tests + check
@@ -288,7 +290,7 @@ FE_EXEMPT_FILES = {
     "web/src/composables/useSessionIdentity.ts",   # session: reactive state sync, complex composable with many deps
     "web/src/composables/useAgents.ts",            # agents: ACP state cache, model list sync, complex composable
 }
-EXCLUDED = {"src/i18n"}  # i18n locale dict aggregation directory
+EXCLUDED = {"src/i18n", "src/testUtils"}  # i18n locale dicts, test scaffolding
 
 # Individual files to exclude from Tier 1 coverage calculation.
 # These have intrinsically low coverage (DOM/IPC deps, CLI subprocess, etc.)
@@ -635,6 +637,10 @@ else:
         print(f"{'─'*25} {'─'*8} {'─'*8} {'─'*8}  {'─'*8}")
 
         for dir_name in sorted(dir_diff_stats.keys()):
+            # Same exclusions as Tier 1 (i18n dictionaries, test scaffolding):
+            # neither is shipped code, so neither is gated.
+            if dir_name in EXCLUDED:
+                continue
             stats = dir_diff_stats[dir_name]
             total = stats["total"]
             covered = stats["covered"]
@@ -644,8 +650,8 @@ else:
                 tier2_pass = False
             print(f"{dir_name:<25} {covered:>8} {total:>8} {pct:>7.1f}%  {pass_fail(passed)}")
 
-        total_all = sum(s["total"] for s in dir_diff_stats.values())
-        covered_all = sum(s["covered"] for s in dir_diff_stats.values())
+        total_all = sum(s["total"] for d, s in dir_diff_stats.items() if d not in EXCLUDED)
+        covered_all = sum(s["covered"] for d, s in dir_diff_stats.items() if d not in EXCLUDED)
         overall_pct = (covered_all / total_all * 100) if total_all > 0 else 100.0
         overall_pass = overall_pct >= DIFF_THRESHOLD
         if not overall_pass:

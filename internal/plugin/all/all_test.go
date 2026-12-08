@@ -22,7 +22,7 @@ func TestRegisterAll(t *testing.T) {
 	assert.NotEmpty(t, all)
 	for _, id := range []string{
 		"forge", "kb", "mail", "share", "tasks",
-		"terminal", "live", "notifications", "stats",
+		"terminal", "live", "notifications", "stats", "webdav",
 	} {
 		assert.NotNilf(t, plugins.Lookup(id), "plugin %q was not registered by RegisterAll", id)
 	}

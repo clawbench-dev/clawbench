@@ -40,6 +40,13 @@ func RunBackgroundTurn(sessionID string, events <-chan ai.StreamEvent, end func(
 	if end != nil {
 		defer end()
 	}
+	// An adopted turn builds its executor directly instead of going through
+	// runTurn, so it needs its own in-flight record. It also waits for the
+	// agent's first frame, which is why a fixture must cancel the session rather
+	// than merely wait: see beginTurn.
+	doneTurn := beginTurn()
+	defer doneTurn()
+
 	if sessionID == "" || events == nil {
 		return
 	}
@@ -146,10 +153,10 @@ func RunBackgroundTurn(sessionID string, events <-chan ai.StreamEvent, end func(
 		SpeakerID:          speakerID,
 		AgentID:            ResolveAgentID(sessionID, ""),
 		StreamingMessageID: msgID,
-		// A group member's turn is summarized once by the orchestrator at the
-		// end of the discussion; summarizing per member here would run one LLM
-		// call per background turn on the shared group timeline (decision #55).
-		SuppressSummarization: isGroupMember,
+		// A group member's turn gets its recommendation from the orchestrator at
+		// the end of the discussion; firing per member here would emit one per
+		// background turn on the shared group timeline (decision #55).
+		SuppressRecommendation: isGroupMember,
 	})
 	result := executor.RunWithChannel(replayFirstBackgroundEvent(ctx, first, events))
 	result = executor.Finalize(result, nil)

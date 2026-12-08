@@ -19,7 +19,6 @@ func PushSessionEvent(sessionID, status, sessionTitle, responsePreview, projectP
 	}
 
 	var body string
-	shortID := common.ShortSessionID(sessionID)
 
 	switch status {
 	case "completed":
@@ -28,21 +27,21 @@ func PushSessionEvent(sessionID, status, sessionTitle, responsePreview, projectP
 			common.T("PushLabelSession"), sessionTitle,
 			common.T("PushLabelProject"), projectPath,
 			truncateForWeChat(responsePreview),
-			common.T("PushReplyHintSend", map[string]any{"ID": shortID}))
+			common.T("PushReplyHintSend"))
 	case "cancelled":
 		body = fmt.Sprintf("%s\n%s: %s\n%s: %s\n\n%s\n\n---\n%s",
 			common.T("PushSessionCancelled"),
 			common.T("PushLabelSession"), sessionTitle,
 			common.T("PushLabelProject"), projectPath,
 			truncateForWeChat(responsePreview),
-			common.T("PushReplyHintSend", map[string]any{"ID": shortID}))
+			common.T("PushReplyHintSend"))
 	case "permission_pending":
 		body = fmt.Sprintf("%s\n%s: %s\n%s: %s\n\n%s\n\n---\n%s",
 			common.T("PushActionRequired"),
 			common.T("PushLabelSession"), sessionTitle,
 			common.T("PushLabelProject"), projectPath,
 			formatPermissionDetail(toolName, toolInput),
-			common.T("PushReplyHintQueue", map[string]any{"ID": shortID}))
+			common.T("PushReplyHintQueue"))
 	default:
 		return false
 	}

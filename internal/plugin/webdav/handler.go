@@ -67,6 +67,17 @@ func handler(w http.ResponseWriter, r *http.Request) {
 	}
 
 	fs := &rootedFS{root: root, hidden: hidden}
+	// OPTIONS 的能力声明由我们自己给，不用 x/net 那份固定清单。
+	//
+	// 客户端（尤其是 Windows 资源管理器）就是看 Allow 判断"这个盘能不能写"：
+	// 目录上没报 PUT / MKCOL，整个盘会被当成只读——新建文件、新建文件夹、
+	// 拖拽上传全部变灰，哪怕 read_only 已经关掉。x/net 对目录的清单恰好漏了
+	// 这两个（见 webdav.handleOptions）。反方向也不对：只读模式下它照旧报
+	// DELETE / MOVE / PROPPATCH，而我们随后会 403，客户端会一直重试。
+	if r.Method == http.MethodOptions {
+		serveOptions(w, r, fs, rel, cfg.ReadOnly)
+		return
+	}
 	// 浏览器直接打开目录时给一个可点的列表；协议请求原样落到下面的
 	// webdav.Handler（挂载行为不受影响）。
 	if serveListing(w, r, fs, rel) {
@@ -96,6 +107,41 @@ func handler(w http.ResponseWriter, r *http.Request) {
 		},
 	}
 	inner.ServeHTTP(w, r)
+}
+
+// serveOptions 按当前权限声明能力（Allow / DAV / MS-Author-Via）。
+//
+// 只读与可写报的是两套清单，且必须和真实行为一致：
+//
+//   - 只读：只报读方法。DELETE / MOVE / PROPPATCH 这些会被 403，报了等于骗
+//     客户端去重试。
+//   - 可写：目录也要报 PUT / MKCOL。少了它们，Windows 资源管理器会把整个
+//     共享当成只读盘（不能新建文件、新建文件夹、拖拽上传）。
+//   - 目标还不存在（新建前的能力探测）：报能创建它的那一组。
+//
+// DAV 级别与 MS-Author-Via 不能省：Windows 的 WebDAV 客户端拿不到它们就
+// 不认这个地址是 WebDAV。
+func serveOptions(w http.ResponseWriter, r *http.Request, fs *rootedFS, rel string, readOnly bool) {
+	info, err := fs.Stat(r.Context(), "/"+rel)
+	var allow string
+	switch {
+	case readOnly:
+		allow = "OPTIONS, GET, HEAD, PROPFIND"
+	case err != nil:
+		// Stat 失败在 cleanRequestPath 与隐藏检查之后只剩"还不存在"这一种：
+		// 这正是 PUT 新文件 / MKCOL 新目录之前的探测。
+		allow = "OPTIONS, PUT, MKCOL, LOCK, UNLOCK"
+	case info.IsDir():
+		allow = "OPTIONS, GET, HEAD, PROPFIND, PUT, MKCOL, DELETE, PROPPATCH, COPY, MOVE, LOCK, UNLOCK"
+	default:
+		allow = "OPTIONS, GET, HEAD, POST, PROPFIND, PUT, DELETE, PROPPATCH, COPY, MOVE, LOCK, UNLOCK"
+	}
+	w.Header().Set("Allow", allow)
+	// http://www.webdav.org/specs/rfc4918.html#dav.compliance.classes
+	w.Header().Set("DAV", "1, 2")
+	// http://msdn.microsoft.com/en-au/library/cc250217.aspx
+	w.Header().Set("MS-Author-Via", "DAV")
+	w.WriteHeader(http.StatusOK)
 }
 
 // davPrefix 是挂载点。用常量而不是字面量，是因为它同时出现在路由注册、

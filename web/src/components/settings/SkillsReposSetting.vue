@@ -6,9 +6,19 @@
        cookie. There are deliberately no separate "global" / "project" cards:
        one list, one switch per row. -->
   <div class="skills-repos-setting">
-    <div v-for="(row, idx) in rows" :key="row.repo.url + idx" class="skills-repo">
+    <div
+      v-for="(row, idx) in rows"
+      :key="row.repo.url + idx"
+      class="skills-repo"
+    >
       <div class="skills-repo-head">
-        <span class="skills-repo-url">{{ row.repo.url }}</span>
+        <!-- The host/path above the URL is what tells two repos apart. The
+             URL itself is long and gets ellipsized on narrow screens, so the
+             readable name is on its own line and is never truncated. -->
+        <div class="skills-repo-id">
+          <span class="skills-repo-name">{{ row.name }}</span>
+          <span class="skills-repo-url" :title="row.repo.url" dir="auto">{{ row.repo.url }}</span>
+        </div>
         <span v-if="row.repo.has_token" class="skills-repo-badge">
           <KeyRound :size="12" />
           {{ t('settings.items.skillsRepoTokenSet') }}
@@ -139,6 +149,8 @@ import {
 interface RepoListRow {
   repo: RepoRow
   projectOnly: boolean
+  /** Precomputed readable name; the URL is parsed once per row, not per render. */
+  name: string
 }
 
 const { t } = useI18n()
@@ -167,8 +179,8 @@ const newRepoProjectOnly = ref(false)
 
 /** The list the user sees: global repos first, then this project's. */
 const rows = computed<RepoListRow[]>(() => [
-  ...repos.value.map((repo) => ({ repo, projectOnly: false })),
-  ...projectRepos.value.map((repo) => ({ repo, projectOnly: true })),
+  ...repos.value.map((repo) => ({ repo, projectOnly: false, name: repoName(repo.url) })),
+  ...projectRepos.value.map((repo) => ({ repo, projectOnly: true, name: repoName(repo.url) })),
 ])
 
 /** Targeting a project needs a selected one: the server scopes by cookie. */
@@ -179,6 +191,29 @@ const currentProjectName = computed(() => {
   const parts = projectPath.value.split(/[\\/]/).filter(Boolean)
   return parts.length ? parts[parts.length - 1] : projectPath.value
 })
+
+/**
+ * Readable repo name — the host plus every path segment ("github.com/org/skills"):
+ * the last segment alone is ambiguous when several repos share a repo name
+ * (org/skills vs team/skills). Handles https URLs, ssh URLs
+ * (git@host:org/repo.git) and local bare paths alike; ".git" and any trailing
+ * "/" are dropped. Used as the untruncated title line; the raw URL stays below.
+ */
+function repoName(url: string): string {
+  let s = url.trim().replace(/\/+$/, '')
+  s = s.replace(/\.git$/i, '')
+  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(s)) {
+    s = s.replace(/^[a-z][a-z0-9+.-]*:\/\//i, '')
+    const slash = s.indexOf('/')
+    if (slash >= 0) s = s.slice(0, slash) + s.slice(slash).replace(':', '/')
+  } else {
+    // scp-like ssh separates host from path with ':' (git@host:org/repo).
+    const at = s.indexOf('@')
+    if (at >= 0 && (s.indexOf('/') < 0 || at < s.indexOf('/'))) s = s.slice(at + 1)
+    s = s.replace(/^([^/]*):\/?/, '$1/')
+  }
+  return s.replace(/^\/+/, '').replace(/\/{2,}/g, '/')
+}
 
 const lastSyncText = computed(() => {
   if (!lastSyncAt.value) return ''
@@ -392,11 +427,26 @@ onMounted(load)
   gap: var(--space-5);
   flex-wrap: wrap;
 }
-.skills-repo-url {
+.skills-repo-id {
   flex: 1;
   min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: calc(2 * var(--dp));
+}
+/* The name is the identity of the row: never ellipsized, it wraps instead so
+   the whole "host/org/repo" is readable even on a phone. */
+.skills-repo-name {
   font-family: var(--font-mono);
   font-size: var(--font-size-md);
+  font-weight: var(--font-weight-semibold);
+  word-break: break-all;
+}
+.skills-repo-url {
+  min-width: 0;
+  font-family: var(--font-mono);
+  font-size: var(--font-size-sm);
+  color: var(--text-muted);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

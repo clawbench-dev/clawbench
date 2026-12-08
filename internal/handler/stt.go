@@ -6,13 +6,17 @@ import (
 	"embed"
 	"encoding/json"
 	"errors"
+	"io"
 	"log/slog"
 	"math"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 
+	"clawbench/internal/middleware"
 	"clawbench/internal/model"
+	"clawbench/internal/service"
 	"clawbench/internal/stt"
 
 	"github.com/coder/websocket"
@@ -50,6 +54,36 @@ const sttMaxBodyBytes = 10 << 20
 
 // STTTranscribe handles POST /api/stt/transcribe (non-streaming).
 // Multipart fields: file (audio), language (optional).
+// sttEnhancement is the hotwords/context computed for one recognition session.
+type sttEnhancement struct {
+	hotwords []string
+	context  string
+}
+
+// sttEnhancementFor derives the hint from the current project. An empty project
+// (no cookie) or both modes off yields the zero value, which every engine
+// treats as "no hint".
+func sttEnhancementFor(r *http.Request, provider stt.STTProvider) sttEnhancement {
+	hotwords, contextText := service.STTEnhancement(
+		middleware.GetProjectFromCookie(r),
+		stt.EnhancementOf(provider).Limits(),
+	)
+	return sttEnhancement{hotwords: hotwords, context: contextText}
+}
+
+// transcribeWithEnhancement runs a whole-file transcription with the hint when
+// the engine supports one. Engines that only take a table id (Alibaba, Tencent)
+// keep using their own configured vocabulary and ignore the hint.
+func transcribeWithEnhancement(ctx context.Context, provider stt.STTProvider, audio io.Reader, language string, enh sttEnhancement) (string, error) {
+	if c, ok := provider.(stt.ContextualTranscriber); ok {
+		return c.TranscribeContext(ctx, audio, language, stt.StreamOptions{
+			Context:  enh.context,
+			Hotwords: enh.hotwords,
+		})
+	}
+	return provider.Transcribe(ctx, audio, language)
+}
+
 func STTTranscribe(w http.ResponseWriter, r *http.Request) {
 	if !requireMethod(w, r, http.MethodPost) {
 		return
@@ -75,7 +109,7 @@ func STTTranscribe(w http.ResponseWriter, r *http.Request) {
 	}
 	defer func() { _ = file.Close() }()
 
-	text, err := provider.Transcribe(r.Context(), file, language)
+	text, err := transcribeWithEnhancement(r.Context(), provider, file, language, sttEnhancementFor(r, provider))
 	if err != nil {
 		slog.Error("stt: transcribe failed", slog.String("error", err.Error()))
 		writeJSON(w, http.StatusInternalServerError, map[string]any{strReqError: "transcription failed"})
@@ -83,6 +117,29 @@ func STTTranscribe(w http.ResponseWriter, r *http.Request) {
 	}
 
 	writeJSON(w, http.StatusOK, map[string]any{sttWSText: text})
+}
+
+// STTEnhancementPreview answers the settings page: the hotwords and context the
+// recogniser would receive for this project.
+//
+// GET returns the current answer (waiting for the model if it has not run yet —
+// the user asked to see it). POST re-runs it after dropping the cache, which is
+// the "重新生成" button.
+func STTEnhancementPreview(w http.ResponseWriter, r *http.Request) {
+	if !requireMethod(w, r, http.MethodGet, http.MethodPost) {
+		return
+	}
+	provider := GetSTTProvider()
+	if provider == nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]any{strReqError: "speech recognition is not configured"})
+		return
+	}
+	view := service.STTEnhancementPreview(
+		middleware.GetProjectFromCookie(r),
+		stt.EnhancementOf(provider).Limits(),
+		r.Method == http.MethodPost,
+	)
+	writeJSON(w, http.StatusOK, view)
 }
 
 // sttWSWriteTimeout is the timeout for individual WebSocket writes.
@@ -237,11 +294,12 @@ func STTTranscribeWS(w http.ResponseWriter, r *http.Request) {
 		_ = sendSTTMsg(conn, sttWSServerMsg{Type: sttWSError, Message: "speech recognition is not configured"})
 		return
 	}
+	enh := sttEnhancementFor(r, provider)
 	if streaming, ok := provider.(stt.StreamingSTTProvider); ok {
-		serveStreamingSTT(r.Context(), conn, streaming, model.ConfigInstance)
+		serveStreamingSTT(r.Context(), conn, streaming, model.ConfigInstance, enh)
 		return
 	}
-	serveBufferedSTT(r.Context(), conn, provider, model.ConfigInstance)
+	serveBufferedSTT(r.Context(), conn, provider, model.ConfigInstance, enh)
 }
 
 // serveBufferedSTT handles engines that can only transcribe a complete audio
@@ -250,7 +308,7 @@ func STTTranscribeWS(w http.ResponseWriter, r *http.Request) {
 // is every engine except the two streaming ones — including the default
 // OpenAI-compatible engine, so this is the path continuous-conversation mode
 // uses there.
-func serveBufferedSTT(ctx context.Context, conn *websocket.Conn, provider stt.STTProvider, cfg model.Config) {
+func serveBufferedSTT(ctx context.Context, conn *websocket.Conn, provider stt.STTProvider, cfg model.Config, enh sttEnhancement) {
 	chunkMs := cfg.STT.VLLM.ChunkMs
 	if chunkMs <= 0 {
 		chunkMs = 1000
@@ -281,7 +339,7 @@ func serveBufferedSTT(ctx context.Context, conn *websocket.Conn, provider stt.ST
 				return
 			case <-ticker.C:
 			}
-			if transcribeBufferedChunkIfDue(ctx, state, provider, conn, cfg.STT.ActiveLanguage(), forceMs) {
+			if transcribeBufferedChunkIfDue(ctx, state, provider, conn, cfg.STT.ActiveLanguage(), forceMs, enh) {
 				cancel()
 				return
 			}
@@ -319,6 +377,16 @@ func serveBufferedSTT(ctx context.Context, conn *websocket.Conn, provider stt.ST
 	cancel()
 	<-tickDone
 
+	// The chunker leaves a short tail in the buffer waiting for the next chunk.
+	// When the user stops right after speaking, that tail is the last chance to
+	// be heard: transcribe it once here instead of dropping it because the pause
+	// never came before "end".
+	flushCtx, cancelFlush := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+	flushBufferedSTT(flushCtx, state, provider, func(m sttWSServerMsg) {
+		_ = sendSTTMsg(conn, m)
+	}, cfg.STT.ActiveLanguage(), enh)
+	cancelFlush()
+
 	// Final answer. Only a whole-buffer re-transcription can span the chunk
 	// boundaries, so it is what makes the final text more coherent than the
 	// chunks the client accumulated — but it is a second pass over the entire
@@ -333,7 +401,7 @@ func serveBufferedSTT(ctx context.Context, conn *websocket.Conn, provider stt.ST
 		state.mu.Unlock()
 
 		if len(full) > 0 && heard {
-			text, terr := provider.Transcribe(context.WithoutCancel(ctx), bytes.NewReader(stt.WAVFromPCM(full, rate)), cfg.STT.ActiveLanguage())
+			text, terr := transcribeWithEnhancement(context.WithoutCancel(ctx), provider, bytes.NewReader(stt.WAVFromPCM(full, rate)), cfg.STT.ActiveLanguage(), enh)
 			if terr == nil {
 				finalText = text
 			}
@@ -343,6 +411,29 @@ func serveBufferedSTT(ctx context.Context, conn *websocket.Conn, provider stt.ST
 	msg := sttWSServerMsg{Type: sttWSDone, Final: finalText}
 	data, _ := json.Marshal(msg)
 	_ = writeSTTWSText(conn, data)
+}
+
+// flushBufferedSTT transcribes the audio left in the buffer — the chunker's
+// "not due yet" tail — after the client said "end". A sentence shorter than a
+// chunk would otherwise never be sent to the engine, so the last thing the user
+// said would silently vanish.
+func flushBufferedSTT(ctx context.Context, state *sttStreamState, provider stt.STTProvider, send func(sttWSServerMsg), language string, enh sttEnhancement) {
+	state.mu.Lock()
+	rate := state.rateLocked()
+	pending := state.buffer.Bytes()[state.offset:]
+	voiced := state.voiceBytes >= rate/1000*sttBufferedMinVoiceMs*2
+	state.offset = state.buffer.Len()
+	state.voiceBytes = 0
+	state.mu.Unlock()
+	if len(pending) < sttBufferedMinChunkMs*rate/1000*2 || !voiced {
+		return
+	}
+	seg := append([]byte(nil), pending...)
+	text, err := transcribeWithEnhancement(ctx, provider, bytes.NewReader(stt.WAVFromPCM(seg, rate)), language, enh)
+	if err != nil || strings.TrimSpace(text) == "" {
+		return
+	}
+	send(sttWSServerMsg{Type: sttWSText, Text: text})
 }
 
 // bufferedForceCutMs is how long a chunk may run while the speaker keeps
@@ -369,7 +460,7 @@ func bufferedForceCutMs(chunkMs, silenceSendSeconds int) int {
 // A chunk ends on a pause — that is where a word boundary actually is — or when
 // it has run past forceMs. Returns abort=true when the connection can no longer
 // be written to.
-func transcribeBufferedChunkIfDue(ctx context.Context, state *sttStreamState, provider stt.STTProvider, conn *websocket.Conn, language string, forceMs int) bool {
+func transcribeBufferedChunkIfDue(ctx context.Context, state *sttStreamState, provider stt.STTProvider, conn *websocket.Conn, language string, forceMs int, enh sttEnhancement) bool {
 	state.mu.Lock()
 	if state.done {
 		state.mu.Unlock()
@@ -401,7 +492,7 @@ func transcribeBufferedChunkIfDue(ctx context.Context, state *sttStreamState, pr
 	// Buffered engines take a file, not a byte stream: headerless samples are
 	// either rejected or decoded as silence. This is the whole reason the
 	// OpenAI-compatible path could not transcribe continuous conversation.
-	text, terr := provider.Transcribe(ctx, bytes.NewReader(stt.WAVFromPCM(seg, rate)), language)
+	text, terr := transcribeWithEnhancement(ctx, provider, bytes.NewReader(stt.WAVFromPCM(seg, rate)), language, enh)
 	if terr != nil {
 		// A single failure is not worth ending the conversation — a gateway
 		// hiccup would otherwise close the mode mid-sentence. A streak is: the
@@ -540,14 +631,17 @@ const sttEndWindowPadFrameMs = 100
 // Client → server: optional {"type":"start",...}, then binary PCM frames, then
 // {"type":"end"}. Server → client: {"type":"partial","text":<text so far>}
 // while speaking, then {"type":"done","final":<final text>}.
-func serveStreamingSTT(ctx context.Context, conn *websocket.Conn, provider stt.StreamingSTTProvider, cfg model.Config) {
+func serveStreamingSTT(ctx context.Context, conn *websocket.Conn, provider stt.StreamingSTTProvider, cfg model.Config, enh sttEnhancement) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
 	relay := &sttStreamRelay{
-		conn:        conn,
-		provider:    provider,
-		opts:        stt.StreamOptions{SampleRate: sttDefaultSampleRate, Channels: 1, Bits: 16},
+		conn:     conn,
+		provider: provider,
+		opts: stt.StreamOptions{
+			SampleRate: sttDefaultSampleRate, Channels: 1, Bits: 16,
+			Context: enh.context, Hotwords: enh.hotwords,
+		},
 		endWindowMs: cfg.STT.ActiveEndWindowMs(),
 	}
 	defer relay.close()
@@ -574,7 +668,7 @@ func (r *sttStreamRelay) handle(ctx context.Context, mt websocket.MessageType, m
 	case websocket.MessageBinary:
 		return false, r.writeAudio(ctx, msg)
 	case websocket.MessageText:
-		return r.handleControl(msg)
+		return r.handleControl(ctx, msg)
 	default:
 		return false, nil
 	}
@@ -633,7 +727,7 @@ func (r *sttStreamRelay) padEndWindow() {
 }
 
 // handleControl applies a start frame or finishes the stream.
-func (r *sttStreamRelay) handleControl(msg []byte) (bool, error) {
+func (r *sttStreamRelay) handleControl(ctx context.Context, msg []byte) (bool, error) {
 	var ctl sttWSControl
 	if err := json.Unmarshal(msg, &ctl); err != nil {
 		// A malformed control frame must not kill the audio path.
@@ -642,9 +736,22 @@ func (r *sttStreamRelay) handleControl(msg []byte) (bool, error) {
 	switch ctl.Type {
 	case sttWSStartCtl:
 		r.opts = applySTTStreamOptions(r.opts, ctl)
+		// Dial the engine here rather than on the first audio frame. The
+		// handshake takes 100-300 ms and used to start only once the user was
+		// already speaking, so the first characters waited for it. The client
+		// sends `start` before any audio, which makes this the earliest point
+		// the options are known.
+		if r.session == nil {
+			if err := r.openSession(ctx); err != nil {
+				return false, err
+			}
+		}
 		return false, nil
 	case sttWSEndCtl:
-		if r.session == nil {
+		// Nothing ever reached the engine (a tap, or a release right after
+		// `start`). Padding silence into a session that heard no audio would
+		// only make it recognize the pad.
+		if r.session == nil || r.total == 0 {
 			_ = sendSTTMsg(r.conn, sttWSServerMsg{Type: sttWSDone, Final: ""})
 			return true, nil
 		}

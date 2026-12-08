@@ -480,25 +480,36 @@ function buildTocStandalone(container: HTMLElement, locale: string, displayName:
     const isZh = locale === 'zh'
     const tocTitle = isZh ? '目录' : 'Table of Contents'
     const tocToggleTitle = isZh ? '收起目录' : 'Collapse TOC'
+    const tocDockLeftTitle = isZh ? '目录停靠到左侧' : 'Dock TOC left'
+    const tocDockRightTitle = isZh ? '目录停靠到右侧' : 'Dock TOC right'
+    const tocSearchPlaceholder = isZh ? '搜索目录' : 'Search headings'
+    const tocSearchClearTitle = isZh ? '清空搜索' : 'Clear search'
+    const tocEmptyText = isZh ? '没有匹配的标题' : 'No matching headings'
+    const tocResizeTitle = isZh ? '拖动调整目录宽度' : 'Drag to resize'
 
     // Level-based indentation mirrors the share page (level 1 is flush).
     const tocItemsHtml = entries.map(e =>
         `<button type="button" class="share-toc-item" data-level="${e.level}" data-target="#${escapeHtml(e.id)}" style="padding-left:${8 + (e.level - 1) * 14}px">${escapeHtml(e.text)}</button>`
     ).join('\n')
 
-    // Top bar — file name on the left + the sole TOC open/close toggle button
-    // in .share-top-actions (same skeleton as ShareView.vue). The single list
-    // icon is the share page's TOC affordance; no download action — the offline
-    // .html already holds everything.
-    const topbarHtml = `<div class="share-topbar"><img class="share-logo" src="${shareLogoDataUri}" alt="ClawBench"><span class="share-file-name">${escapeHtml(displayName)}</span><span class="share-spacer"></span><div class="share-top-actions"><button id="toc-toggle" class="share-btn" type="button" title="${tocToggleTitle}" aria-expanded="true" aria-controls="share-toc">
+    // Top bar — file name on the left + the TOC side toggle and open/close
+    // toggle in .share-top-actions (same skeleton as ShareView.vue). No
+    // download action — the offline .html already holds everything.
+    const topbarHtml = `<div class="share-topbar"><img class="share-logo" src="${shareLogoDataUri}" alt="ClawBench"><span class="share-file-name">${escapeHtml(displayName)}</span><span class="share-spacer"></span><div class="share-top-actions"><button id="toc-side-toggle" class="share-btn" type="button" title="${tocDockLeftTitle}" aria-pressed="false">
+<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="15" y1="3" x2="15" y2="21"/></svg>
+</button><button id="toc-toggle" class="share-btn" type="button" title="${tocToggleTitle}" aria-expanded="true" aria-controls="share-toc">
 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg>
 </button></div></div>`
 
     const viewOpenHtml = `<div class="share-view">`
-    const shellOpenHtml = `<div class="share-body" data-toc-open="true">`
+    const shellOpenHtml = `<div class="share-body" data-toc-open="true" data-toc-side="right">`
     const contentOpenHtml = `<div class="share-content">`
     const contentCloseHtml = `</div>`
-    const sidebarHtml = `<aside id="share-toc" class="share-toc"><div class="share-toc-title">${tocTitle}</div>${tocItemsHtml}</aside>`
+    // The rail mirrors the in-app TocDock: a drag divider on its content-side
+    // edge, a search box above the list (same filter semantics as TocPanel),
+    // and an empty-state hint. All of it is plain inline markup — the export
+    // stays a single self-contained file.
+    const sidebarHtml = `<div class="share-toc-divider" id="share-toc-divider" role="separator" aria-orientation="vertical" title="${tocResizeTitle}"></div><aside id="share-toc" class="share-toc" aria-label="${tocTitle}"><div class="share-toc-title">${tocTitle}</div><div class="share-toc-search"><input id="share-toc-search" type="text" autocomplete="off" spellcheck="false" placeholder="${tocSearchPlaceholder}" aria-label="${tocSearchPlaceholder}"><button type="button" class="share-toc-search-clear" id="share-toc-search-clear" title="${tocSearchClearTitle}" hidden><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg></button></div><div class="share-toc-empty" id="share-toc-empty" hidden>${tocEmptyText}</div><div class="share-toc-list" id="share-toc-list">${tocItemsHtml}</div></aside>`
     const shellCloseHtml = `</div>`
     const viewCloseHtml = `</div>`
 
@@ -525,6 +536,145 @@ function buildTocStandalone(container: HTMLElement, locale: string, displayName:
         }
     }
     toggle.addEventListener('click', function() { setState(!open); });
+
+    // ── Side (left/right) + width, remembered in localStorage ──
+    // The exported file is opened from file:// as often as from a host, where
+    // localStorage access can throw — every access is guarded so a blocked
+    // storage never breaks the TOC.
+    var STORE_SIDE = 'clawbench-export-toc-side';
+    var STORE_WIDTH = 'clawbench-export-toc-width';
+    function readStore(key) { try { return window.localStorage.getItem(key); } catch (e) { return null; } }
+    function writeStore(key, value) { try { window.localStorage.setItem(key, value); } catch (e) {} }
+
+    var sideBtn = document.getElementById('toc-side-toggle');
+    function setSide(side) {
+        var left = side === 'left';
+        body.setAttribute('data-toc-side', left ? 'left' : 'right');
+        if (sideBtn) {
+            sideBtn.setAttribute('aria-pressed', left ? 'true' : 'false');
+            sideBtn.setAttribute('title', left ? '${tocDockRightTitle}' : '${tocDockLeftTitle}');
+        }
+    }
+    setSide(readStore(STORE_SIDE) === 'left' ? 'left' : 'right');
+    if (sideBtn) sideBtn.addEventListener('click', function() {
+        var next = body.getAttribute('data-toc-side') === 'left' ? 'right' : 'left';
+        setSide(next);
+        writeStore(STORE_SIDE, next);
+    });
+
+    // Drag divider: mirrors TocDock — on the right dock it is the rail's LEFT
+    // edge (dragging left widens), on the left dock its RIGHT edge (dragging
+    // right widens). Width is clamped to the same 200–400dp range.
+    var divider = document.getElementById('share-toc-divider');
+    var MIN_WIDTH = 200;
+    var MAX_WIDTH = 400;
+    // Persist what was APPLIED (the clamped value), not a measurement of the
+    // rail — the latter can read 0 before layout settles.
+    var appliedWidth = 0;
+    function applyWidth(px) {
+        var w = Math.max(MIN_WIDTH, Math.min(MAX_WIDTH, px));
+        appliedWidth = w;
+        body.style.setProperty('--share-toc-width', w + 'px');
+        return w;
+    }
+    var storedWidth = parseInt(readStore(STORE_WIDTH), 10);
+    if (storedWidth > 0) applyWidth(storedWidth);
+    if (divider) {
+        var dragging = false;
+        var startX = 0;
+        var startWidth = 0;
+        divider.addEventListener('pointerdown', function(e) {
+            if (e.button !== undefined && e.button !== 0) return;
+            dragging = true;
+            startX = e.clientX;
+            startWidth = sidebar.getBoundingClientRect().width;
+            divider.classList.add('dragging');
+            document.body.classList.add('share-toc-resizing');
+            if (divider.setPointerCapture) divider.setPointerCapture(e.pointerId);
+            e.preventDefault();
+        });
+        divider.addEventListener('pointermove', function(e) {
+            if (!dragging) return;
+            var delta = e.clientX - startX;
+            applyWidth(body.getAttribute('data-toc-side') === 'left' ? startWidth + delta : startWidth - delta);
+        });
+        function endDrag(e) {
+            if (!dragging) return;
+            dragging = false;
+            divider.classList.remove('dragging');
+            document.body.classList.remove('share-toc-resizing');
+            if (divider.releasePointerCapture) divider.releasePointerCapture(e.pointerId);
+            if (appliedWidth > 0) writeStore(STORE_WIDTH, String(Math.round(appliedWidth)));
+        }
+        divider.addEventListener('pointerup', endDrag);
+        divider.addEventListener('pointercancel', endDrag);
+    }
+
+    // ── Search filter + ↑/↓/Enter, same semantics as TocPanel ──
+    // Case-insensitive substring match on the heading text; arrow keys wrap
+    // around the visible rows and Enter jumps to the highlighted (or first)
+    // one.
+    var search = document.getElementById('share-toc-search');
+    var clearBtn = document.getElementById('share-toc-search-clear');
+    var emptyHint = document.getElementById('share-toc-empty');
+    var list = document.getElementById('share-toc-list');
+    // Named tocRows, NOT items: the scroll-follow block below redeclares
+    // var items (same function scope), which would clobber this array.
+    var tocRows = Array.prototype.slice.call(sidebar.querySelectorAll('.share-toc-item'));
+    var navIndex = -1;
+    function visibleItems() {
+        return tocRows.filter(function(item) { return !item.classList.contains('is-hidden'); });
+    }
+    function setNav(list, index) {
+        for (var i = 0; i < tocRows.length; i++) tocRows[i].classList.remove('nav-focus');
+        navIndex = index;
+        if (index >= 0 && list[index]) {
+            list[index].classList.add('nav-focus');
+            list[index].scrollIntoView({ block: 'nearest' });
+        }
+    }
+    function filter() {
+        var query = (search.value || '').toLowerCase().trim();
+        for (var i = 0; i < tocRows.length; i++) {
+            var text = (tocRows[i].textContent || '').toLowerCase();
+            tocRows[i].classList.toggle('is-hidden', !!query && text.indexOf(query) === -1);
+        }
+        var visible = visibleItems();
+        if (emptyHint) emptyHint.hidden = visible.length > 0;
+        if (clearBtn) clearBtn.hidden = !(search.value || '').trim();
+        setNav(visible, -1);
+        if (list) list.scrollTop = 0;
+    }
+    if (search) {
+        search.addEventListener('input', filter);
+        search.addEventListener('keydown', function(e) {
+            var visible = visibleItems();
+            if (e.key === 'ArrowDown') {
+                e.preventDefault();
+                if (!visible.length) return;
+                setNav(visible, navIndex < 0 ? 0 : (navIndex + 1) % visible.length);
+            } else if (e.key === 'ArrowUp') {
+                e.preventDefault();
+                if (!visible.length) return;
+                setNav(visible, navIndex < 0 ? visible.length - 1 : (navIndex - 1 + visible.length) % visible.length);
+            } else if (e.key === 'Enter') {
+                // Ignore the Enter that commits an IME composition (pinyin).
+                if (e.isComposing) return;
+                e.preventDefault();
+                var target = navIndex >= 0 ? visible[navIndex] : visible[0];
+                if (target) target.click();
+            } else if (e.key === 'Escape') {
+                e.preventDefault();
+                search.value = '';
+                filter();
+            }
+        });
+    }
+    if (clearBtn) clearBtn.addEventListener('click', function() {
+        search.value = '';
+        filter();
+        search.focus();
+    });
     // Click a TOC entry: smooth-scroll to the heading + keep it highlighted
     // for a short window so the scroll-follow observer does not steal it.
     var holdUntil = 0;
@@ -598,7 +748,97 @@ html, body { height: 100%; margin: 0; }
 @media (max-width: 899px) {
     .share-toc { display: none !important; }
     .share-body[data-toc-open="true"] .share-toc { display: block !important; }
-}`
+}
+
+/* ─── TOC rail: draggable width + left/right docking + search (issue #781) ───
+   The shared share-chrome.css pins the rail to a fixed 240dp right rail. These
+   overrides turn it into the in-app TocDock: width driven by
+   --share-toc-width (set by the drag divider, clamped 200–400dp), and the
+   whole body row reversed when docked left so the rail and its border swap
+   sides. --dp itself is defined once in the document root (see the base
+   typography block above). */
+.share-body { --share-toc-width: calc(240 * var(--dp)); }
+.share-toc {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+    flex: 0 0 var(--share-toc-width);
+    width: var(--share-toc-width);
+    min-width: calc(200 * var(--dp));
+    max-width: calc(400 * var(--dp));
+}
+/* Only the item list scrolls; the title and search box stay put. */
+.share-toc-list { flex: 1; min-height: 0; overflow-y: auto; }
+.share-body[data-toc-side="left"] { flex-direction: row-reverse; }
+.share-body[data-toc-side="left"] .share-toc {
+    border-left: none;
+    border-right: 1px solid var(--border-color, rgba(128, 128, 128, .25));
+}
+.share-body[data-toc-side="left"] #toc-side-toggle svg { transform: scaleX(-1); }
+
+/* Drag divider (mirrors TocDock): 1px line between the reading column and the
+   rail, ±4px invisible grab band, accent on hover/drag. A flex sibling rather
+   than an absolutely-positioned child of the rail — the rail scrolls its own
+   content, which would carry an absolute divider out of view. */
+.share-toc-divider {
+    flex: 0 0 1px;
+    align-self: stretch;
+    position: relative;
+    width: 1px;
+    cursor: col-resize;
+    touch-action: none;
+    background: var(--border-color, rgba(128, 128, 128, .25));
+    z-index: 5;
+}
+.share-toc-divider::before {
+    content: '';
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: calc(-4 * var(--dp));
+    right: calc(-4 * var(--dp));
+}
+.share-toc-divider:hover,
+.share-toc-divider.dragging {
+    background: var(--accent-color, #0969da);
+}
+.share-body[data-toc-open="false"] .share-toc-divider { display: none; }
+body.share-toc-resizing { cursor: col-resize; user-select: none; }
+@media (max-width: 899px) {
+    .share-toc-divider { display: none; }
+}
+
+/* Search box above the list — same role as TocPanel's SearchInput. */
+.share-toc-search { position: relative; display: flex; align-items: center; margin-bottom: var(--space-2); }
+.share-toc-search input {
+    width: 100%; box-sizing: border-box;
+    padding: calc(4 * var(--dp)) calc(26 * var(--dp)) calc(4 * var(--dp)) calc(8 * var(--dp));
+    font-size: var(--font-size-sm); font-family: inherit;
+    color: var(--text-primary);
+    background: var(--bg-secondary, #f6f8fa);
+    border: 1px solid var(--border-color, rgba(128, 128, 128, .25));
+    border-radius: var(--radius-sm, 4px);
+    outline: none;
+}
+.share-toc-search input:focus { border-color: var(--accent-color, #0969da); }
+.share-toc-search-clear {
+    position: absolute; right: calc(3 * var(--dp)); top: 50%;
+    transform: translateY(-50%);
+    display: inline-flex; align-items: center; justify-content: center;
+    width: calc(18 * var(--dp)); height: calc(18 * var(--dp));
+    padding: 0; border: none; border-radius: 50%;
+    background: transparent; color: var(--text-muted, #6e7781); cursor: pointer;
+}
+.share-toc-search-clear:hover { background: var(--bg-tertiary, #eaeef2); color: var(--text-primary); }
+/* [hidden] must win over the inline-flex above — same trap as the filtered rows. */
+.share-toc-search-clear[hidden] { display: none; }
+.share-toc-empty { padding: var(--space-2) 0; color: var(--text-muted, #6e7781); font-size: var(--font-size-sm); }
+/* Filtered-out rows + keyboard-highlighted row. The class (not [hidden]) is
+   required: .share-toc-item is display:block, which outranks the UA [hidden]
+   rule. */
+.share-toc-item.is-hidden { display: none !important; }
+.share-toc-item.nav-focus { outline: 1px solid var(--accent-color, #0969da); outline-offset: -1px; }`
 
     return { viewOpenHtml, topbarHtml, shellOpenHtml, contentOpenHtml, contentCloseHtml, sidebarHtml, shellCloseHtml, viewCloseHtml, tocCss, tocJs }
 }
@@ -1642,6 +1882,13 @@ export async function exportMarkdownToHtml(options: ExportOptions): Promise<Expo
 <style>
 /* ─── Base document typography (mirrors app base.css html/body) ─── */
 html, body { margin: 0; padding: 0; font-size: 15px; line-height: 1.6; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, Cantarell, 'Helvetica Neue', sans-serif; background: var(--bg-primary); color: var(--text-primary); }
+
+/* ─── Design pixel (mirrors css/variables.css) ───
+   The shared share-chrome.css measures its chrome in --dp, but the export
+   never defined it — every calc(N * var(--dp)) was invalid at computed-value
+   time and fell back to auto sizing (the TOC rail's "fixed 240dp" never
+   actually held). Define it from the same 15px base this document uses. */
+:root { --dp: calc(1rem / 15); }
 
 /* ─── Universal box-sizing reset (matches app base.css) ─── */
 *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }

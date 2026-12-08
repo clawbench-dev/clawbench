@@ -644,6 +644,204 @@ func ServeGitCommitFiles(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, files)
 }
 
+// commitDetailFile is one changed path in a commit-detail response.
+type commitDetailFile struct {
+	Path    string `json:"path"`
+	Type    string `json:"type"` // A=added, M=modified, D=deleted
+	Added   int    `json:"added"`
+	Deleted int    `json:"deleted"`
+	// Binary files have no line counts — git prints "-" for both. The card
+	// hides the numbers rather than claiming "0 added".
+	Binary bool `json:"binary,omitempty"`
+}
+
+// commitDetail is everything the commit-hash popover shows, in one response.
+type commitDetail struct {
+	SHA     string             `json:"sha"`
+	Subject string             `json:"subject"`
+	Body    string             `json:"body"` // message minus the subject line
+	Author  string             `json:"author"`
+	Date    string             `json:"date"`
+	Refs    []string           `json:"refs"`
+	Parents []string           `json:"parents"`
+	IsMerge bool               `json:"isMerge"`
+	Files   []commitDetailFile `json:"files"`
+	// TotalFiles counts every changed path, even past the cap on Files, so the
+	// card can say "共 N 个文件" without shipping all of them.
+	TotalFiles int `json:"totalFiles"`
+	Added      int `json:"added"`
+	Deleted    int `json:"deleted"`
+}
+
+// commitDetailFieldSep separates the fields of the single `git log` line.
+// 0x1f (unit separator) never occurs in commit text, so a multi-line message
+// body survives — the line format used by parseGitLog splits on "|" and would
+// break on a body containing one.
+const commitDetailFieldSep = "\x1f"
+
+// maxCommitDetailFiles caps the file list shipped to the popover. A branch
+// merge can touch thousands of paths; the card shows a handful and offers the
+// full list through the history view.
+const maxCommitDetailFiles = 200
+
+// ServeGitCommitDetail returns one commit's metadata plus the files it changed,
+// with per-file line counts.
+//
+// Separate from /api/git/verify-commits (which stays a cheap batched existence
+// check for the annotation pass — a body per SHA there would be paid on every
+// render) and from /api/git/commit-files (whose merge response is grouped by
+// parent for the history view). The popover calls this once, when it opens.
+func ServeGitCommitDetail(w http.ResponseWriter, r *http.Request) {
+	if !requireMethod(w, r, http.MethodGet) {
+		return
+	}
+	projectPath, ok := requireGitRoot(w, r)
+	if !ok {
+		return
+	}
+	if !isGitRepo(projectPath) {
+		writeLocalizedErrorf(w, r, http.StatusBadRequest, "NotAGitRepoShort")
+		return
+	}
+
+	sha := r.URL.Query().Get("sha")
+	if sha == "" {
+		writeLocalizedErrorf(w, r, http.StatusBadRequest, "MissingSha")
+		return
+	}
+	if !isValidGitSHA(sha) {
+		writeLocalizedErrorf(w, r, http.StatusBadRequest, "InvalidSHA")
+		return
+	}
+
+	detail, found := readCommitDetail(projectPath, sha)
+	if !found {
+		writeLocalizedErrorf(w, r, http.StatusNotFound, "CommitNotFound")
+		return
+	}
+	writeJSON(w, http.StatusOK, detail)
+}
+
+// readCommitDetail reads one commit's metadata and its changed files.
+// Returns false when the SHA does not resolve to a commit.
+func readCommitDetail(projectPath, sha string) (commitDetail, bool) {
+	format := strings.Join([]string{"%H", "%P", "%an", "%ad", "%s", "%b", "%d"}, commitDetailFieldSep)
+	cmd := exec.Command("git", "-c", "core.quotePath=false", "log", "-1", "--date=iso-strict", "--format="+format, sha, "--")
+	cmd.Dir = projectPath
+	output, err := cmd.Output()
+	if err != nil {
+		return commitDetail{}, false
+	}
+	parts := strings.SplitN(strings.TrimRight(string(output), "\n"), commitDetailFieldSep, 7)
+	if len(parts) != 7 {
+		return commitDetail{}, false
+	}
+
+	detail := commitDetail{
+		SHA:     parts[0],
+		Author:  parts[2],
+		Date:    parts[3],
+		Subject: parts[4],
+		Body:    strings.TrimRight(parts[5], "\n"),
+		Refs:    parseDecorateRefs(strings.TrimSpace(parts[6])),
+	}
+	if p := strings.TrimSpace(parts[1]); p != "" {
+		detail.Parents = strings.Fields(p)
+	}
+	detail.IsMerge = len(detail.Parents) >= 2
+	if detail.Refs == nil {
+		detail.Refs = []string{}
+	}
+
+	files, total, added, deleted := readCommitFileCounts(projectPath, detail.SHA, detail.Parents)
+	detail.Files = files
+	detail.TotalFiles = total
+	detail.Added = added
+	detail.Deleted = deleted
+	return detail, true
+}
+
+// readCommitFileCounts lists a commit's changed paths with per-file line
+// counts, plus the totals over every path.
+//
+// A merge commit diffs against its FIRST parent: `git diff-tree` on a merge
+// prints nothing (the change is the merge's, not a patch), and the first-parent
+// view is what the history view and GitHub both show. Rename detection is off
+// on purpose — a rename then arrives as an added + a deleted path, which keeps
+// the two git commands below keyed by the same path.
+func readCommitFileCounts(projectPath, sha string, parents []string) (files []commitDetailFile, total, added, deleted int) {
+	statusArgs := []string{"-c", "core.quotePath=false"}
+	numstatArgs := []string{"-c", "core.quotePath=false"}
+	if len(parents) > 0 {
+		statusArgs = append(statusArgs, "diff", "--name-status", parents[0], sha)
+		numstatArgs = append(numstatArgs, "diff", "--numstat", parents[0], sha)
+	} else {
+		// Root commit: nothing to diff against, so diff-tree against the empty
+		// tree via --root.
+		statusArgs = append(statusArgs, "diff-tree", "--root", "-r", "--no-commit-id", "--name-status", sha)
+		numstatArgs = append(numstatArgs, "diff-tree", "--root", "-r", "--no-commit-id", "--numstat", sha)
+	}
+
+	counts := make(map[string]commitDetailFile, 16)
+	numstat := exec.Command("git", numstatArgs...)
+	numstat.Dir = projectPath
+	if out, err := numstat.Output(); err == nil {
+		for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
+			fields := strings.Split(line, "\t")
+			if len(fields) < 3 {
+				continue
+			}
+			entry := commitDetailFile{Path: unescapeGitPath(fields[2])}
+			// "-" for a text-unsupported (binary) file.
+			if fields[0] == "-" || fields[1] == "-" {
+				entry.Binary = true
+			} else {
+				entry.Added, _ = strconv.Atoi(fields[0])
+				entry.Deleted, _ = strconv.Atoi(fields[1])
+			}
+			counts[entry.Path] = entry
+		}
+	}
+
+	status := exec.Command("git", statusArgs...)
+	status.Dir = projectPath
+	out, err := status.Output()
+	if err != nil {
+		return []commitDetailFile{}, 0, 0, 0
+	}
+	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
+		if line == "" {
+			continue
+		}
+		// "<status>\t<path>"; a rename/copy would add a second path, but
+		// rename detection is off, so the last field is always the path.
+		fields := strings.Split(line, "\t")
+		if len(fields) < 2 {
+			continue
+		}
+		path := unescapeGitPath(fields[len(fields)-1])
+		entry, ok := counts[path]
+		if !ok {
+			// numstat and name-status disagree (e.g. a file only one of them
+			// reports); keep the row, with zero counts.
+			entry = commitDetailFile{Path: path}
+		}
+		entry.Type = strings.TrimSpace(fields[0])
+		files = append(files, entry)
+		total++
+		added += entry.Added
+		deleted += entry.Deleted
+	}
+
+	if files == nil {
+		files = []commitDetailFile{}
+	}
+	if len(files) > maxCommitDetailFiles {
+		files = files[:maxCommitDetailFiles]
+	}
+	return files, total, added, deleted
+}
+
 // getCommitParents returns the parent SHAs of a commit.
 func getCommitParents(projectPath, sha string) []string {
 	cmd := exec.Command("git", "cat-file", "-p", sha)

@@ -17,7 +17,8 @@ import (
 func TestNewAnthropic_Defaults(t *testing.T) {
 	s := NewAnthropic("https://api.anthropic.com/v1/messages", "sk-ant-test", "")
 	assert.Equal(t, "https://api.anthropic.com/v1/messages", s.BaseURL)
-	assert.Equal(t, "claude-3-5-haiku-latest", s.Model)
+	assert.Equal(t, DefaultAnthropicModel, s.Model)
+	assert.Equal(t, "claude-haiku-4-5", DefaultAnthropicModel)
 	assert.Equal(t, "sk-ant-test", s.Key)
 	assert.NotNil(t, s.HTTPClient)
 }
@@ -27,6 +28,25 @@ func TestNewAnthropic_CustomConfig(t *testing.T) {
 	assert.Equal(t, "https://custom.api.com/v1/messages", s.BaseURL) // trailing slash trimmed
 	assert.Equal(t, "claude-3-opus-latest", s.Model)
 	assert.Equal(t, "key-abc", s.Key)
+}
+
+// Regression for #786: the default model must be one the Messages API still
+// serves, and it must reach the wire (the 404 came from the request body).
+func TestAnthropicSummarizer_DefaultModelIsSentOnTheWire(t *testing.T) {
+	var receivedReq anthropicRequest
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assert.NoError(t, json.NewDecoder(r.Body).Decode(&receivedReq))
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(anthropicResponse{
+			Content: []anthropicContentBlock{{Type: "text", Text: "总结。"}},
+		})
+	}))
+	defer server.Close()
+
+	s := NewAnthropic(server.URL, "key", "")
+	_, err := s.Summarize(context.Background(), "短文本", "zh")
+	require.NoError(t, err)
+	assert.Equal(t, "claude-haiku-4-5", receivedReq.Model)
 }
 
 func TestAnthropicSummarizer_ShortText_StillCallsLLM(t *testing.T) {

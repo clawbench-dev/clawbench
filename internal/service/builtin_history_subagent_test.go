@@ -87,7 +87,7 @@ func TestBuiltinToolCalls_TaskReportKeepsItsOwnCap(t *testing.T) {
 		t.Fatalf("seed read call: %v", err)
 	}
 
-	calls, _ := builtinToolCalls([]model.ChatMessage{{ID: msgID, Role: "assistant", Content: content}})
+	calls, _ := builtinToolCalls([]model.ChatMessage{{ID: msgID, Role: "assistant", Content: content}}, true)
 	outputs := map[string]string{}
 	for _, c := range calls[msgID] {
 		outputs[c.Name] = c.Output
@@ -97,6 +97,48 @@ func TestBuiltinToolCalls_TaskReportKeepsItsOwnCap(t *testing.T) {
 	}
 	if !strings.Contains(outputs["read"], "...(truncated)") {
 		t.Fatalf("a file-body output must still be capped, got %d runes", len([]rune(outputs["read"])))
+	}
+}
+
+// TestBuiltinHistoryReplay_UnlimitedKeepsFullToolOutput pins the pi-aligned
+// behavior: with a known window the caller passes no budget, and a tool result
+// must be replayed in full. Capping it here was what made a file the agent had
+// read survive as its first 2000 characters for the rest of the session.
+func TestBuiltinHistoryReplay_UnlimitedKeepsFullToolOutput(t *testing.T) {
+	setupTestDBForBuiltinHistory(t)
+
+	const sessionID = "s-full"
+	if _, err := store.WriteExec(
+		`INSERT OR IGNORE INTO chat_sessions (id, project_id, backend, title) VALUES (?, 0, 'builtin', '')`,
+		sessionID,
+	); err != nil {
+		t.Fatalf("seed session: %v", err)
+	}
+	content := `{"blocks":[{"type":"tool_use","id":"call_read","name":"read"}]}`
+	msgID, err := AddChatMessage("/tmp/p", "builtin", sessionID, "assistant", content, nil, false, "")
+	if err != nil {
+		t.Fatalf("seed message: %v", err)
+	}
+	long := strings.Repeat("a", 3000)
+	if err := UpsertToolCall(msgID, sessionID, "call_read", "read", []byte(`{"path":"big.txt"}`), long, "success", "", true, 0); err != nil {
+		t.Fatalf("seed read call: %v", err)
+	}
+
+	full := buildBuiltinHistoryWithBudget(sessionID, 0, builtinSummary{}, 0)
+	if len(full) != 1 {
+		t.Fatalf("expected one replayed turn, got %d: %+v", len(full), full)
+	}
+	tools := segmentTools(full[0])
+	if len(tools) != 1 || tools[0].Output != long {
+		t.Fatalf("unlimited replay must keep the whole tool output, got %d runes", len([]rune(tools[0].Output)))
+	}
+
+	// The unknown-window fallback keeps the old protection: it is cutting whole
+	// turns to a token budget, and one huge read would defeat that on its own.
+	capped := buildBuiltinHistoryWithBudget(sessionID, 0, builtinSummary{}, builtinHistoryFallbackTokens)
+	tools = segmentTools(capped[0])
+	if !strings.Contains(tools[0].Output, "...(truncated)") {
+		t.Fatalf("the fallback budget must still cap a file body, got %d runes", len([]rune(tools[0].Output)))
 	}
 }
 

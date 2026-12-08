@@ -22,7 +22,8 @@ func init() {
 	backends.Register(&backends.BackendPlugin{
 		ID: "dsh",
 		Spec: model.BackendSpec{
-			ID: "dsh", Backend: "dsh", DefaultCmd: "dsh", Name: "DeepSeek Harness",
+			LoginHint: "设置 DEEPSEEK_API_KEY",
+			ID:        "dsh", Backend: "dsh", DefaultCmd: "dsh", Name: "DeepSeek Harness",
 			Specialty:  "DeepSeek 官方编码智能体",
 			AcpCommand: "dsh --profile acp",
 			// dsh answers session/load with -32601 (the automation-only surface

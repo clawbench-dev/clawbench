@@ -660,6 +660,11 @@ type StreamEvent struct {
 	// offer a "copy the command" action instead of making the user retype it
 	// out of the prose message. Empty when the backend declares no LoginCmd.
 	LoginCmd string
+	// LoginHint is the backend-declared, human-readable sign-in instruction
+	// (e.g. "运行 claude 登录"). Set on the same auth_required event as
+	// LoginCmd so every backend can explain its own login method; the client
+	// renders it verbatim and keeps no backend-id table.
+	LoginHint string
 	// Backend is the agent's backend id (e.g. "doubao"). Carried on the
 	// auth_required event so the client can act on the backend's own sign-in
 	// flow without knowing which agent produced the error.
@@ -696,8 +701,17 @@ type StreamEvent struct {
 	// same turn, 0 when unknown. It is the boundary the executor records; the
 	// index is the fallback.
 	CompactedThroughMessageID int64
-	QueueAdded                *QueueAddedData  // A message was enqueued (Type=queue_added)
-	StreamStart               *StreamStartData // Stream start (Type=stream_start) — carries streaming message DB id
+	QueueAdded                *QueueAddedData     // A message was enqueued (Type=queue_added)
+	QueueReordered            *QueueReorderedData // The queue's manual order changed (Type=queue_reordered)
+	StreamStart               *StreamStartData    // Stream start (Type=stream_start) — carries streaming message DB id
+	// Blocks is set on a "final_blocks" event: the turn's FINAL content, exactly
+	// what Finalize wrote to the row (thinking text included; only the persisted
+	// copy is slimmed). It is emitted after Finalize and before the terminal
+	// event, so a client can ADOPT the server's copy instead of reconciling its
+	// live text against the DB snapshot by string comparison — the reconciliation
+	// is what rendered a reply twice when the two shapes disagreed (ask-question
+	// spans live vs converted blocks in the DB). See runTurnFinalize.
+	Blocks []model.ContentBlock
 	// StreamFinish is set on a "stream_finalize" event: ONE producer turn has
 	// ended and its streaming bubble should be finalized, WITHOUT ending the
 	// whole run. Used by group chats, where each member turn must close its own
@@ -747,6 +761,12 @@ type StreamEvent struct {
 	// 0 means "not stamped" (e.g. session-level events with no owning row), and
 	// the frontend then falls back to single-stream resolution.
 	StreamingMessageID int64 `json:"streaming_message_id,omitempty"`
+	// StreamSeq is this event's place in its session's stream, stamped once when
+	// the event is CREATED (see stream_seq.go). The delivery layer uses it to
+	// notice a missing stretch of a reply and resend it, and ships it to the
+	// client so a gap is visible instead of silently rendered as "that text
+	// never existed". Zero when the producer does not number its events.
+	StreamSeq int64 `json:"stream_seq,omitempty"`
 }
 
 // StreamStartData carries the streaming message DB id for the stream_start event.
@@ -897,6 +917,16 @@ type UserMessageData struct {
 	// this conversation ("in-chat" mode). Empty when the user typed it here.
 	// Mirrors chat_history.source so the bubble can say where it came from.
 	Source string `json:"source,omitempty"`
+}
+
+// QueueReorderedData announces the new manual order of a session's queue.
+//
+// The whole order is carried, not a from/to pair: every device applies it
+// wholesale, so a dropped or out-of-order frame can never leave two clients
+// disagreeing about which message runs next.
+type QueueReorderedData struct {
+	SessionID string   `json:"sessionId"`
+	QueueIDs  []string `json:"queueIds"`
 }
 
 // SystemMessageData carries a role='system' timeline event (a membership change)

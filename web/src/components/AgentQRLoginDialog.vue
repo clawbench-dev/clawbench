@@ -56,7 +56,7 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted } from 'vue'
+import { onMounted, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import ModalDialog from '@/components/common/ModalDialog.vue'
 import LoadingIndicator from '@/components/common/LoadingIndicator.vue'
@@ -69,10 +69,16 @@ const props = defineProps<{
   backendName: string
 }>()
 
-const emit = defineEmits<{ close: [] }>()
+const emit = defineEmits<{ close: []; success: [] }>()
 
 const { t } = useI18n()
 const { state, image, message, error, starting, start } = useAgentQRLogin(props.backendId)
+
+// The scan landed. The surface that opened this dialog may still be showing the
+// failure that sent the user here, so tell it to drop that stale verdict.
+watch(state, (now) => {
+  if (now === 'success') emit('success')
+})
 
 function close() {
   emit('close')

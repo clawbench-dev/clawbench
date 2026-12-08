@@ -28,10 +28,6 @@ import (
 //     cards, so this file works on map[string]any and never round-trips through
 //     ContentBlock.
 //
-//  2. Both the reading summary AND the original blocks are included, so the
-//     share page can offer the same summary/original toggle as the app without
-//     a second request.
-//
 // Because the assembly is live, it must be DETERMINISTIC: two requests for an
 // unchanged conversation have to produce byte-identical output, or the ETag the
 // handler derives from it never matches and every request pays full cost. That
@@ -152,10 +148,8 @@ type SessionShareMessage struct {
 	Files   []model.FileEntry `json:"files,omitempty"`
 	// AgentID is the speaker's group-member row id (group chats only; empty
 	// for ordinary sessions). Preserves speaker attribution in a shared group.
-	AgentID      string              `json:"agentId,omitempty"`
-	CreatedAt    time.Time           `json:"createdAt"`
-	Summary      *string             `json:"summary,omitempty"`
-	SummaryCards *model.SummaryCards `json:"summaryCards,omitempty"`
+	AgentID   string    `json:"agentId,omitempty"`
+	CreatedAt time.Time `json:"createdAt"`
 	// SkippedBefore is how many of the session's messages sit between the
 	// PREVIOUS shared message and this one, i.e. how many were left out of the
 	// selection. Zero for the first shared message and for any run of adjacent
@@ -342,11 +336,6 @@ func BuildSessionSharePayload(sessionID string, messageIDs []int64, createdAt ti
 	if err != nil {
 		return "", 0, err
 	}
-	summaries, cards, err := loadSummariesForMessages(selectedIDs)
-	if err != nil {
-		return "", 0, err
-	}
-
 	// The viewer has no other way to resolve a speaker's custom avatar (it cannot
 	// call /api/agents), so every identity carries it. resolveSessionSpeakersWithInfo
 	// is used instead of the exported wrapper because it must accept an ARCHIVED
@@ -389,7 +378,7 @@ func BuildSessionSharePayload(sessionID string, messageIDs []int64, createdAt ti
 	}
 	skipped := skippedCountsFor(allIDs, messages)
 	for i := range messages {
-		item := buildShareMessage(messages[i], toolCalls, thinking, summaries, cards)
+		item := buildShareMessage(messages[i], toolCalls, thinking)
 		item.SkippedBefore = skipped[i]
 		out.Messages = append(out.Messages, item)
 	}
@@ -402,14 +391,11 @@ func BuildSessionSharePayload(sessionID string, messageIDs []int64, createdAt ti
 }
 
 // buildShareMessage prepares one message: its content is rewritten with the full
-// tool/thinking payload inlined. An assistant turn additionally carries its
-// reading summary and cards.
+// tool/thinking payload inlined.
 func buildShareMessage(
 	msg model.ChatMessage,
 	toolCalls map[toolCallKey]ToolCallRecord,
 	thinking map[thinkingKey]string,
-	summaries map[int64]string,
-	cards map[int64]*model.SummaryCards,
 ) SessionShareMessage {
 	// Assistant content is a JSON wrapper; rewrite it with the full payload
 	// inlined. User content may be plain text or the same wrapper, so it goes
@@ -423,15 +409,6 @@ func buildShareMessage(
 	}
 	if len(msg.Files) > 0 {
 		item.Files = msg.Files
-	}
-	if msg.Role != roleAssistant {
-		return item
-	}
-	if s, ok := summaries[msg.ID]; ok {
-		item.Summary = &s
-	}
-	if c, ok := cards[msg.ID]; ok {
-		item.SummaryCards = prepareSummaryCards(c)
 	}
 	return item
 }
@@ -531,60 +508,6 @@ func loadThinkingByMessage(messageIDs []int64) (map[thinkingKey]string, error) {
 	return out, nil
 }
 
-// loadSummariesForMessages reads the reading summaries for the given messages.
-//
-// Deliberately NOT enrichMessagesWithSummaries: that helper strips the message
-// content (summarizeContentForView) and fires an async backfill goroutine, both
-// of which are wrong here — the payload needs the full content AND the summary
-// side by side, and a share request must not trigger background work.
-func loadSummariesForMessages(messageIDs []int64) (map[int64]string, map[int64]*model.SummaryCards, error) {
-	summaries := map[int64]string{}
-	cards := map[int64]*model.SummaryCards{}
-	if len(messageIDs) == 0 {
-		return summaries, cards, nil
-	}
-
-	query := "SELECT target_id, summary, COALESCE(summary_cards, '') FROM summaries WHERE target_type = 'chat_message' AND target_id IN ("
-	args := make([]any, len(messageIDs))
-	for i, id := range messageIDs {
-		if i > 0 {
-			query += ","
-		}
-		query += "?"
-		args[i] = id
-	}
-	query += ")"
-
-	rows, err := store.ReadDB().Query(query, args...)
-	if err != nil {
-		return nil, nil, fmt.Errorf("load session summaries: %w", err)
-	}
-	defer func() { _ = rows.Close() }()
-
-	for rows.Next() {
-		var (
-			targetID  int64
-			summary   string
-			cardsJSON string
-		)
-		if err := rows.Scan(&targetID, &summary, &cardsJSON); err != nil {
-			return nil, nil, fmt.Errorf("scan session summary: %w", err)
-		}
-		summaries[targetID] = summary
-		if cardsJSON != "" {
-			var c model.SummaryCards
-			if json.Unmarshal([]byte(cardsJSON), &c) == nil {
-				cards[targetID] = &c
-			}
-		}
-	}
-	return summaries, cards, rows.Err()
-}
-
-// inlineMessageContent rewrites a message's stored content so the payload is
-// self-contained: tool_use blocks regain their input/output and thinking blocks
-// regain their text.
-//
 // Works on map[string]any on purpose. Round-tripping through model.ContentBlock
 // would re-apply the slimming MarshalJSON and drop exactly the fields being
 // restored here.
@@ -718,21 +641,6 @@ func inlineToolUseBlock(
 	if rec.Summary != "" {
 		block["summary"] = rec.Summary
 	}
-}
-
-// prepareSummaryCards prepares summary cards for the payload.
-//
-// TaskIDs are dropped: scheduled-task cards are out of scope for the share page
-// (the viewer cannot reach /api/tasks, and a task card would render as a
-// permanent "loading" skeleton). Everything else the summary view needs —
-// tools, warnings, ask-questions, file changes — is kept verbatim.
-func prepareSummaryCards(cards *model.SummaryCards) *model.SummaryCards {
-	if cards == nil {
-		return nil
-	}
-	out := *cards
-	out.TaskIDs = nil
-	return &out
 }
 
 // clipRunes returns at most n runes of s, rune-safe so multi-byte text is

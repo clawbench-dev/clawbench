@@ -45,7 +45,10 @@ describe('quote drag drop wiring', () => {
     // `if (internal || quote || osFiles) e.preventDefault()`; the heartbeat
     // refactor split the block, so the assertion checks the condition rather
     // than the line shape.)
-    expect(body, 'dragover must allow quote drags').toMatch(/if \((?:internal \|\| )?quote(?: \|\| osFiles)?\)/)
+    // The condition also names `item` (hosted-app drags) now, so match the
+    // shape rather than one fixed order: quote must be one of the admitted
+    // kinds.
+    expect(body, 'dragover must allow quote drags').toMatch(/if \([^)]*\bquote\b[^)]*\)\s*\{/)
     expect(body).toContain('preventDefault()')
   })
 
@@ -55,7 +58,7 @@ describe('quote drag drop wiring', () => {
 
     expect(body).toContain('hasQuoteDragData(e.dataTransfer)')
     // The guard that decides whether to highlight must actually consult it.
-    expect(body).toMatch(/if \(!internal && !quote && !osFiles\) return/)
+    expect(body).toMatch(/if \(!internal && !item && !quote && !osFiles\) return/)
   })
 })
 

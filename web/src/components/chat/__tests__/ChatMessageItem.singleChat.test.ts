@@ -41,7 +41,6 @@ vi.mock('@/composables/useFileChanges', () => ({ useFileChanges: () => ({ open: 
 vi.mock('@/components/chat/ContentBlocks.vue', () => ({ default: { name: 'ContentBlocks', props: ['isGroupSession'], template: '<div class="cb-stub" />' } }))
 vi.mock('@/components/common/AgentIcon.vue', () => ({ default: { name: 'AgentIcon', props: ['backend', 'name'], template: '<span class="agent-icon-stub" />' } }))
 vi.mock('@/components/common/LoadingIndicator.vue', () => ({ default: { template: '<span />' } }))
-vi.mock('@/components/common/SummaryToggle.vue', () => ({ default: { template: '<span />' } }))
 vi.mock('@/components/common/CopyButton.vue', () => ({ default: { template: '<span />' } }))
 vi.mock('@/components/chat/FileAttachmentList.vue', () => ({ default: { template: '<span />' } }))
 vi.mock('@/components/chat/FileChangesDrawer.vue', () => ({ default: { template: '<span />' } }))

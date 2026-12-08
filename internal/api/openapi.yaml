@@ -120,17 +120,391 @@ paths:
         "401":
           $ref: "#/components/responses/Error"
 
+  # ── 企业登录 ───────────────────────────────────────────────────────────────
+  # 本地密码始终保留（应急入口）；企业登录只是在其之上再加一条权威的认人通道。
+  # 前四个端点必须在登录前可用：登录页要先问「有哪些登录方式」，然后才能提交
+  # 账号密码或跳转企业统一登录页。
+  /api/auth/methods:
+    get:
+      tags: [Auth]
+      summary: 可用的登录方式
+      description: 免鉴权。登录页据此决定首屏显示企业登录还是本地密码。
+      operationId: authMethods
+      security: []
+      responses:
+        "200":
+          description: 登录方式
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  local:
+                    type: boolean
+                  local_password_set:
+                    type: boolean
+                  enterprise:
+                    type: object
+                    properties:
+                      enabled:
+                        type: boolean
+                      kind:
+                        type: string
+                        enum: [ldap, oidc]
+                      default:
+                        type: boolean
+                      display_name:
+                        type: string
+
+  /api/auth/enterprise/login:
+    post:
+      tags: [Auth]
+      summary: 企业账号登录（LDAP/AD）
+      description: |
+        免鉴权。用域账号密码向企业目录校验，成功后下发与本地登录相同的会话
+        Cookie。空密码一律拒绝（目录会把空密码当作匿名绑定并返回成功）。
+        失败按原因返回不同错误码：`invalid_credentials` / `password_expired` /
+        `password_must_change` / `account_locked` / `account_disabled` /
+        `account_ambiguous` / `directory_unavailable` / `too_many_attempts`。
+        只有真正的凭证错误才计入限流，目录故障不会把用户锁在外面。
+      operationId: enterpriseLogin
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [username, password]
+              properties:
+                username:
+                  type: string
+                password:
+                  type: string
+      responses:
+        "200":
+          description: 登录成功，设置会话 Cookie
+        "401":
+          $ref: "#/components/responses/Error"
+
+  /api/auth/enterprise/start:
+    get:
+      tags: [Auth]
+      summary: 开始企业统一登录（OIDC）
+      description: 免鉴权。302 跳转到企业身份提供方的登录页，并带上 state / nonce / PKCE。
+      operationId: enterpriseStart
+      security: []
+      responses:
+        "302":
+          description: 跳转到企业登录页
+
+  /api/auth/enterprise/callback:
+    get:
+      tags: [Auth]
+      summary: 企业统一登录回调（OIDC）
+      description: |
+        免鉴权。校验 state（一次性）与 ID Token，成功后下发会话 Cookie 并回到
+        首页；失败则回到 `/login?sso_error=<原因>`，不回显原始错误文本。
+      operationId: enterpriseCallback
+      security: []
+      parameters:
+        - name: code
+          in: query
+          schema:
+            type: string
+        - name: state
+          in: query
+          schema:
+            type: string
+      responses:
+        "302":
+          description: 回到首页或登录页
+
+  /api/auth/identity:
+    get:
+      tags: [Auth]
+      summary: 当前企业身份
+      description: 最近一次校验通过后保存的身份快照（姓名、部门等）。需要登录。
+      operationId: authIdentity
+      responses:
+        "200":
+          description: 身份快照
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok:
+                    type: boolean
+                  display_name:
+                    type: string
+                  identity:
+                    type: object
+
+  /api/auth/enterprise/config:
+    get:
+      tags: [Auth]
+      summary: 读取企业登录配置
+      description: 密钥字段只返回 `*_set` 布尔值，绝不回传明文。需要登录。
+      operationId: enterpriseConfigGet
+      responses:
+        "200":
+          description: 企业登录配置
+    put:
+      tags: [Auth]
+      summary: 保存企业登录配置
+      description: |
+        覆盖式保存（密码类字段留空表示保留原值）。只校验当前选中的接入方式；
+        另一种方式半填也能保存，便于切换时保留设置。
+      operationId: enterpriseConfigPut
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                enabled:
+                  type: boolean
+                kind:
+                  type: string
+                  enum: [ldap, oidc]
+                default:
+                  type: boolean
+                offline_grace_days:
+                  type: integer
+                ldap:
+                  type: object
+                oidc:
+                  type: object
+      responses:
+        "200":
+          description: 保存后的配置
+        "400":
+          $ref: "#/components/responses/Error"
+
+  /api/auth/enterprise/test:
+    post:
+      tags: [Auth]
+      summary: 测试企业登录连接
+      description: |
+        不需要用户密码即可验证：目录可达、TLS、服务账号绑定、base_dn 是否存在，
+        可选地用样例用户名验证过滤器并把映射出的字段回显给设置面板。
+      operationId: enterpriseTest
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                sample_username:
+                  type: string
+      responses:
+        "200":
+          description: 连接正常
+        "400":
+          $ref: "#/components/responses/Error"
+
   /api/apps:
     get:
       tags: [Apps]
       summary: 列出已安装的应用
-      description: 包含读不起来的应用（broken 字段给出原因），不隐藏它们。
+      description: >
+        包含读不起来的应用（broken 字段给出原因），不隐藏它们。
+        响应里的 `appsDir` 是应用目录本身，设置页把它显示给用户
+        （手动放目录是最后一条安装路径）。
       operationId: appsList
       responses:
         "200":
           description: 应用列表
         "503":
           description: 应用托管未启用
+
+  /api/apps/_install:
+    post:
+      tags: [Apps]
+      summary: 上传一个 zip 安装应用
+      description: >
+        multipart，字段 `file`，内容是含 `manifest.json` 的 zip，上限 50MB
+        （解开后上限 200MB / 5000 个文件）。包内顶层目录会被自动抹平，用户不必
+        先解压再挑目录。同名应用**先停进程再覆盖**，等于升级；覆盖失败会把旧版本
+        放回去。条目的越界路径（`../`、绝对路径、盘符）一律拒绝。
+      operationId: appsInstall
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              properties:
+                file:
+                  type: string
+                  format: binary
+      responses:
+        "200":
+          description: 已安装（`replaced` 表示覆盖了旧的同名应用）
+        "400":
+          $ref: "#/components/responses/Error"
+        "413":
+          description: 压缩包超过上限
+        "503":
+          description: 应用托管未启用
+
+  /api/apps/_cards:
+    get:
+      tags: [Apps]
+      summary: 列出当前安装的卡片类型
+      description: >
+        每个条目来自一个应用清单的 card 声明：标签名、负责渲染的应用、模块入口、
+        数据来源。前端渲染卡片块之前用它把标签映射到应用。
+      operationId: appsCards
+      responses:
+        "200":
+          description: 卡片类型列表
+        "503":
+          description: 应用托管未启用
+
+  /api/cards/act:
+    post:
+      tags: [Cards]
+      summary: 记录用户对一张卡片的动作
+      description: >
+        支持 `dismiss`、`complete`、`reopen`。决定按会话保存，下一次模型请求会
+        带上一条卡片状态回执；同一张卡只保留最新一条。
+      operationId: cardsAct
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [sessionId, cardId, action]
+              properties:
+                sessionId:
+                  type: string
+                cardId:
+                  type: string
+                action:
+                  type: string
+                title:
+                  type: string
+                verb:
+                  type: string
+                  description: 省略时按 `dismiss` 处理（卡片右上角的忽略按钮不带 verb）。
+                  enum: [dismiss, complete, reopen]
+                payload:
+                  type: object
+      responses:
+        "200":
+          description: 已记录
+        "400":
+          description: 参数不完整或动作不支持
+        "403":
+          description: 没有选项目
+        "404":
+          description: 会话或卡片不属于当前项目
+
+  /api/cards/decisions:
+    get:
+      tags: [Cards]
+      summary: 读取一个会话里已记录的卡片决定
+      description: 刷新后用它把已忽略的卡片恢复成已忽略状态。
+      operationId: cardsDecisions
+      parameters:
+        - name: session_id
+          in: query
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: 按 cardId 索引的决定
+        "400":
+          description: 缺 session_id
+        "403":
+          description: 没有选项目
+        "404":
+          description: 会话不属于当前项目
+
+  /api/apps/_self:
+    post:
+      tags: [Apps]
+      summary: 应用后端问"我是谁"
+      description: 返回应用 id、形态、当前项目、已声明能力与私有目录（纯前端为 null）。需应用令牌。
+      operationId: appsSelf
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                appId:
+                  type: string
+      responses:
+        "200":
+          description: appId、appName、kind、projectPath、capabilities、workspace
+        "403":
+          $ref: "#/components/responses/Error"
+
+  /api/apps/_list:
+    post:
+      tags: [Apps]
+      summary: 列项目里的一层目录
+      description: 带后台应用凭令牌调用；默认最多 500 条，truncated 表示后面还有。
+      operationId: appsListDir
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                appId:
+                  type: string
+                payload:
+                  type: object
+                  properties:
+                    path:
+                      type: string
+                    limit:
+                      type: integer
+      responses:
+        "200":
+          description: path、parent、items、total、truncated
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+
+  /api/apps/_read:
+    post:
+      tags: [Apps]
+      summary: 读项目里的一个文件
+      description: 带后台应用凭令牌调用；路径限制在当前项目内（含软链接），最多返回 256KB。
+      operationId: appsRead
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                appId:
+                  type: string
+                payload:
+                  type: object
+                  properties:
+                    path:
+                      type: string
+      responses:
+        "200":
+          description: path、content 与 truncated
+        "403":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
 
   /api/apps/_share:
     post:
@@ -323,65 +697,6 @@ paths:
         "403":
           $ref: "#/components/responses/Error"
 
-  /api/apps/_task/list:
-    post:
-      tags: [Apps]
-      summary: 列出应用自己注册的定时任务
-      operationId: appsTaskList
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required: [appId]
-              properties:
-                appId:
-                  type: string
-                  description: 应用 id。带令牌调用时可省略，身份以令牌为准。
-      responses:
-        "200":
-          description: 任务列表
-        "400":
-          $ref: "#/components/responses/Error"
-        "403":
-          description: 清单里没有声明 task.write
-
-  /api/apps/_task/delete:
-    post:
-      tags: [Apps]
-      summary: 删除应用自己注册的定时任务
-      description: 只能删自己的；别人的任务一律按不存在处理。
-      operationId: appsTaskDelete
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              required: [appId, payload]
-              properties:
-                appId:
-                  type: string
-                  description: 应用 id。带令牌调用时可省略，身份以令牌为准。
-                payload:
-                  type: object
-                  required: [id]
-                  properties:
-                    id:
-                      type: integer
-                      format: int64
-                      description: 任务 id。
-      responses:
-        "200":
-          description: 已删除
-        "400":
-          $ref: "#/components/responses/Error"
-        "403":
-          description: 清单里没有声明 task.write
-        "404":
-          $ref: "#/components/responses/Error"
-
   /api/apps/_ask:
     post:
       tags: [Apps]
@@ -512,6 +827,7 @@ paths:
         纯前端应用没有自己的进程，请求由平台以当前登录用户的身份代发。
         能力名必须在应用清单里声明过，否则 403。
         `ai.ask` 的 payload 可带 `stream: true`，此时响应是 `text/event-stream`。
+        `card.read` 的 payload 是 `{card, id}`：只读当前项目里、这张卡指向的记录。
       operationId: appsInvoke
       parameters:
         - name: id
@@ -764,6 +1080,15 @@ paths:
     post:
       tags: [Auth]
       summary: 修改密码
+      description: |
+        新密码至少 8 位、最多 32 位，且必须同时含字母与数字。
+
+        `current_password` 在**当前用的是服务端自动生成的密码**时可以留空
+        （`GET /api/config` 的 `password_auto_generated` 为 true）：那个字符串是
+        首次启动时服务端自己造的（存在数据目录的 `auto-password`、打印在启动横幅里），
+        用户从没选过它，而本接口本来就在登录鉴权之后，再要一遍只是让人重打一串随机
+        hex。用户自己设过密码之后（标记为 false）留空一律 `400` `empty_password`。
+        成功即改写 `session_token` 与 cookie 令牌，旧会话失效，无需重启。
       operationId: configPassword
       requestBody:
         required: true
@@ -774,6 +1099,7 @@ paths:
               properties:
                 current_password:
                   type: string
+                  description: 当前密码；服务端自动生成的密码可以留空
                 new_password:
                   type: string
       responses:
@@ -980,6 +1306,85 @@ paths:
           $ref: "#/components/responses/Error"
 
   # ── System ────────────────────────────────────────────────────────────────
+  # ── DingTalk QR registration (device-code flow) ───────────────────────────
+  /api/push/dingtalk/login:
+    post:
+      tags: [Config]
+      summary: 创建或复用钉钉扫码注册会话
+      operationId: dingtalkLoginStart
+      description: |
+        发起一次钉钉「扫码接入」会话，返回供前端渲染二维码的 `qr_url` 与用于
+        轮询的 `login_id`。进行中重复调用返回**同一个**会话（幂等），避免刷新
+        页面把后台轮询丢成孤儿。
+
+        流程：取二维码 → 手机钉钉扫码并在**扫码账号的当前组织**下创建企业内部
+        应用与机器人 → 手机端确认 → `GET` 轮询到 `state=success` 后，服务端把
+        凭据写入 `config.yaml` 的 `dingtalk.app_key` / `app_secret`（有 `agent_id`
+        时一并写入），自动启用 `push_mode=dingtalk` 并触发 Stream 重连。
+
+        创建组织没有服务端 API：若默认组织不允许建应用，必须先用手机钉钉新建
+        或切换到新组织再扫码（AppLink `https://applink.dingtalk.com/page/createorg`，
+        Android / iOS 客户端 ≥ 6.5.45），这一步只能由用户本人完成；应用归属创建
+        它的组织，建错组织无法迁移。
+
+        **响应中绝不包含 `client_secret` 或 `device_code`**：前者只写盘不回读，
+        后者是服务端持有的轮询凭据，不下发给浏览器。扫码失败时仍可手工填写
+        `dingtalk.app_key` / `app_secret` 降级。
+      responses:
+        "202":
+          description: 扫码会话快照（新建或复用）
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DingTalkLoginView"
+        "401":
+          $ref: "#/components/responses/Error"
+    get:
+      tags: [Config]
+      summary: 轮询钉钉扫码注册状态
+      operationId: dingtalkLoginPoll
+      parameters:
+        - name: id
+          in: query
+          required: true
+          description: POST 返回的 login_id
+          schema: { type: string }
+      responses:
+        "200":
+          description: |
+            当前快照。`state` 取 `waiting` / `success` / `failed` / `expired`；
+            `waiting` 同时涵盖「未扫码」与「已扫码待手机端确认」两段，真正落盘
+            凭据只发生在 `success`。`stage` 是钉钉注册流程的原始阶段码，供展示
+            进度与排障，业务判定只看 `state`。
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/DingTalkLoginView"
+        "400":
+          $ref: "#/components/responses/Error"
+        "404":
+          description: 未知或已被回收的会话（客户端应重新发起）
+        "401":
+          $ref: "#/components/responses/Error"
+    delete:
+      tags: [Config]
+      summary: 取消钉钉扫码注册会话
+      operationId: dingtalkLoginCancel
+      description: |
+        取消会话并停止后台轮询（幂等，未知 id 同样返回 204）。取消后前端应停止
+        按 `poll_interval_ms` 轮询；已经成功落盘的凭据不会被清除。
+      parameters:
+        - name: id
+          in: query
+          required: true
+          description: POST 返回的 login_id
+          schema: { type: string }
+      responses:
+        "204":
+          description: 已取消（幂等）
+        "401":
+          $ref: "#/components/responses/Error"
+
   /api/system/resources:
     get:
       tags: [System]
@@ -1292,8 +1697,10 @@ paths:
       tags: [Config]
       summary: 读取服务端配置
       description: |
-        返回完整配置（密码等敏感字段被剥离）。`appearance` 只含服务端持有的共享壁纸
-        资源；来源 / 总开关 / 选中项是每台设备的浏览器偏好，不在配置中。
+        返回完整配置（密码等敏感字段被剥离）。`has_password` 表示是否配了登录密码；
+        `password_auto_generated` 表示当前密码是服务端首次启动时自动生成的那个
+        （见 `POST /api/config/password`：这种状态下改密码不用填旧密码）。`appearance`
+        只含服务端持有的共享壁纸资源；来源 / 总开关 / 选中项是每台设备的浏览器偏好，不在配置中。
 
         `port_forward` 段只有 `enabled` / `port` / `transport`（`host_key` 与
         `allowed_ports` 不下发），`enabled` **恒为 `true`**。
@@ -1324,7 +1731,8 @@ paths:
         `webdav` 段是 WebDAV 共享（把一个服务端目录挂成网络盘）：`enabled` 是总开关
         （默认 `false`，与其他功能相反）、`root` 是共享目录的绝对路径（空 = 不共享）、
         `username` / `password` 是挂载凭据（明文返回，与 `stt` / `rag` / `mcp` 的密钥一致）、
-        `password_auto` 表示密码由服务端生成、`read_only` 默认 `true`、`hide` 是按路径分量
+        `password_auto` 表示密码由服务端生成、`read_only` 默认 `false`（可写；置 `true`
+        才变成只读）、`hide` 是按路径分量
         匹配的隐藏名单。`enabled` 必须出现在这里：设置页的功能状态行读的是本端点，不是
         `/api/features`。
 
@@ -1343,6 +1751,11 @@ paths:
         `proofread`（默认 `true`）、`language`（`""` / `zh` / `en`）、`file_excerpts`
         （默认 `true`）、`minutes_max_tokens`（默认 `3000`，范围 `1000`–`8000`）。
         它**不含模型字段**：纪要复用 `ai_summary`，与其共享一次改动。
+
+        `ai_summary.model` 下发的是**实际会请求的模型**：绑定了 `provider_id` 却没有
+        显式选模型时，取该 provider 的默认模型（保证在其模型清单内），而不是空串；
+        只有旧写法（只配 `ai_summary.api.base_url`、不绑 provider）才回退到内置默认值。
+        设置页的摘要模型行按它显示。
 
         `mcp.servers` 是全局 MCP 服务列表，供所有走 ACP 的智能体使用（内置智能体
         是进程内实现，不接 MCP 客户端）。`env` / `headers` **明文返回**，与 `stt` / `rag` /
@@ -3547,7 +3960,7 @@ paths:
         - `message`：正文，去除首尾空白后写入。
         - `files`：**全量替换**的附件列表。请求体省略该键时附件保持不变（纯文本编辑）；
           显式传 `[]` 表示删除全部附件。每个条目都会走与入队相同的校验
-          （路径必须存在于项目内、`quote`/`url` 条目不做路径解析），并按身份去重。
+          （路径必须存在于项目内、`quote`/`url`/`item` 条目不做路径解析），并按身份去重。
 
         若该消息已被 drain 取走（或已被取消），返回 **409 `QueueAlreadyDrained`**：
         消息已经以**旧正文**发出，必须让调用方能区分「已保存」与「太晚了」。
@@ -3659,7 +4072,7 @@ paths:
       description: |
         把一条消息存为待发送，到 `sendAt` 时自动发进 `session_id` 指定的会话。
 
-        附件与排队/发送接口走同一套校验（路径必须存在于项目内、`quote`/`url` 条目
+        附件与排队/发送接口走同一套校验（路径必须存在于项目内、`quote`/`url`/`item` 条目
         不做路径解析），因此到点投递时无需重新解析。`sendAt` 必须晚于当前时间
         （允许一分钟内的时钟误差），最远一个月。
 
@@ -3875,6 +4288,47 @@ paths:
           description: 队列不足两条，无可合并内容
         "500":
           description: 合并失败（事务已回滚，队列保持原样）
+
+  /api/ai/queue/reorder:
+    post:
+      tags: [Queue]
+      summary: 调整排队顺序
+      description: |
+        把该会话的排队消息重排成请求里的顺序（拖动排序）。`queueIds` 必须是**当前
+        整个队列**的 queueId 列表：长度、成员都要与库里的排队行完全一致，不允许重复。
+
+        顺序在一个事务内写成 1..N，随后排队的消息就按这个顺序逐条发出；服务端同时
+        广播 `queue_reordered`（带完整新顺序）供其他设备同步。
+
+        队列在拖动期间发生变化（其他设备入队、或有消息被发出）时返回 409
+        （`reason: "stale"`），不会只写入一部分顺序；客户端应重新拉取队列。
+      operationId: queueReorder
+      parameters:
+        - name: session_id
+          in: query
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [queueIds]
+              properties:
+                queueIds:
+                  type: array
+                  items:
+                    type: string
+                  description: 当前队列全部 queueId，按新的发送顺序排列
+      responses:
+        "200":
+          description: 已按新顺序保存
+        "409":
+          description: 队列已变化（stale），未做任何修改
+        "500":
+          description: 保存失败（事务已回滚，顺序保持原样）
 
   # ── Events ────────────────────────────────────────────────────────────────
   /api/ai/events/ws:
@@ -4214,6 +4668,29 @@ paths:
       responses:
         "200":
           description: 文件列表
+
+  /api/git/commit-detail:
+    get:
+      tags: [Git]
+      summary: 单条提交的详情
+      description: |
+        聊天里 commit hash 弹卡的唯一数据来源：提交元信息（标题、正文、作者、
+        时间、分支标签、父提交）与变更文件清单（含每个文件的增删行数）。
+        与 `/api/git/verify-commits`（批量存在性校验）和 `/api/git/commit-files`
+        （历史视图按父提交分组的文件列表）分开，避免每次渲染都带上正文。
+      operationId: gitCommitDetail
+      parameters:
+        - $ref: "#/components/parameters/GitRepo"
+        - name: sha
+          in: query
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: 提交详情
+        "404":
+          description: 提交不存在或已被删除
 
   /api/git/working-tree:
     get:
@@ -5102,6 +5579,11 @@ paths:
                 notes:
                   type: boolean
                   description: 是否开启 AI 听记（观众据此显示转写入口）
+                diarize:
+                  type: boolean
+                  description: |
+                    是否在会后自动区分说话人。只在 `notes` 开启时有意义；
+                    服务端在会议记录创建时写入，会后自动跑分人任务。
                 video:
                   type: boolean
                   default: true
@@ -5978,9 +6460,13 @@ paths:
       tags: [LiveShare]
       summary: 结束一段屏幕录制
       description: |
-        关闭服务端为这段录制保留的会话并回报文件状态。**文件在最后一片写入时就
-        已完整**，这个调用只负责停止记忆会话、让前端拿到落盘路径；重复调用（或
-        会议已结束、会话已被清理）返回空 `fileName`，不报错。
+        关闭服务端为这段录制保留的会话，并把文件封口后回报状态。
+
+        `MediaRecorder` 写的是直播流：Segment 没有长度、没有 Duration、也没有
+        Cues 索引，播放器因此不知道总时长、进度条拖不动。这个调用会在关闭会话
+        前把文件重封装成闭合的 WebM（只改容器框架，不转码）。封口失败时原文件
+        保留、仍可播放，响应照常成功。重复调用（或会议已结束、会话已被清理）
+        返回空 `fileName`，不报错。
       operationId: liveShareNoteRecordingFinish
       requestBody:
         required: true
@@ -8074,17 +8560,28 @@ paths:
     delete:
       tags: [Providers]
       summary: 删除模型提供商
-      description: 仍被智能体引用时拒绝删除（`409` + `ProviderInUse`）。
+      description: |
+        默认仍被智能体引用时拒绝删除（`409` + `ProviderInUse`）。
+        `detachAgents=1` 表示用户在确认框里看过这些智能体并同意解除引用：
+        绑定在同一事务里清空（`provider_id = NULL`，智能体回落到自己的默认配置），
+        随后删除提供商。摘要模型仍在使用时一律拒绝（`ProviderUsedBySummary`）。
       operationId: providersDelete
       parameters:
         - $ref: "#/components/parameters/Id"
+        - name: detachAgents
+          in: query
+          required: false
+          description: 传 `1` 时先解除引用该提供商的智能体绑定，再删除
+          schema:
+            type: string
+            enum: ["1"]
       responses:
         "204":
           description: 已删除
         "404":
           description: 不存在（`ProviderNotFound`）
         "409":
-          description: 仍被引用（`ProviderInUse`）
+          description: 仍被引用（`ProviderInUse`）或被摘要模型使用（`ProviderUsedBySummary`）
 
   /api/providers/{id}/models:
     get:
@@ -8177,7 +8674,8 @@ paths:
           description: |
             后端列表，每项含 `id/name/specialty/default_cmd/thinking_effort_levels?/
             install_cmd?`。`install_cmd` 是后端注册表里内置的安装命令（国内会自动追加
-            npm 镜像源），与 `POST /api/backends/{id}/install` 实际执行的命令**同源**。
+            npm 镜像源；全局 npm 安装还带 `--prefix`，装进 ClawBench 自己的前缀，
+            不需要 root），与 `POST /api/backends/{id}/install` 实际执行的命令**同源**。
 
   /api/backends/{id}/install:
     post:
@@ -8438,6 +8936,49 @@ paths:
       responses:
         "200":
           description: 识别文本
+
+  /api/stt/enhancement:
+    get:
+      tags: [STT]
+      summary: 当前项目的识别增强内容
+      description: |
+        返回当前项目自动提取的热词和上下文——就是实际会发给识别引擎的内容。
+        设置页用它做预览；会等待摘要模型（首次可能几秒），同时把结果写进缓存，
+        因此下一次开麦是即时的。
+      operationId: sttEnhancementPreview
+      responses:
+        "200":
+          description: 热词与上下文
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  hotwords:
+                    type: array
+                    items: { type: string }
+                  context: { type: string }
+                  source:
+                    type: string
+                    enum: [off, manual, extract, model]
+                  model_ready: { type: boolean }
+                  document: { type: string }
+                  hotword_mode: { type: string }
+                  context_mode: { type: string }
+        "503":
+          description: 未配置语音识别引擎
+
+  /api/stt/enhancement/refresh:
+    post:
+      tags: [STT]
+      summary: 重新生成当前项目的识别增强内容
+      description: 丢掉缓存后重新提取并调用摘要模型，返回与 GET 相同的结果。
+      operationId: sttEnhancementRefresh
+      responses:
+        "200":
+          description: 重新生成后的热词与上下文
+        "503":
+          description: 未配置语音识别引擎
 
   /api/stt/transcribe/ws:
     get:
@@ -9082,23 +9623,6 @@ paths:
       responses:
         "200":
           description: 索引状态
-
-  /api/rag/message/summarize:
-    post:
-      tags: [RAG]
-      summary: 摘要消息
-      operationId: ragMessageSummarize
-      description: 为指定消息按需生成阅读摘要并返回。
-      parameters:
-        - name: id
-          in: query
-          required: true
-          description: 消息数据库 ID。
-          schema:
-            type: integer
-      responses:
-        "200":
-          description: 摘要结果
 
   /api/rag/rebuild:
     post:
@@ -11630,6 +12154,192 @@ paths:
         "200":
           description: 删除成功
 
+  /api/voiceprint:
+    get:
+      tags: [Voiceprint]
+      summary: 声纹状态与已录入段落
+      description: |
+        返回本地工具/模型的安装状态、是否正在下载，以及已经录入的朗读段落。
+        声纹只存在本机，不上传。
+
+        `helperState` 取值：
+        - `missing`：未安装，界面显示「一键安装」
+        - `outdated`：装的是上一个服务端版本的，需要重装
+        - `ready`：可用
+        - `unavailable`：当前是未发布的开发版构建，没有可下载的安装包
+      operationId: voiceprintStatus
+      responses:
+        "200":
+          description: 状态、设置与已录入段落
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: object
+                    properties:
+                      helper: { type: boolean }
+                      helperState: { type: string, enum: [missing, outdated, ready, unavailable] }
+                      helperVersion: { type: string }
+                      campplus: { type: boolean }
+                      pyannote: { type: boolean }
+                      installTarget: { type: string, enum: [helper, models] }
+                      downloading: { type: boolean }
+                      bytes: { type: integer }
+                      total: { type: integer }
+                      error: { type: string }
+                  settings:
+                    type: object
+                    properties:
+                      sensitivity: { type: string, enum: [strict, standard, loose] }
+                  samples:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        slot: { type: integer }
+                        durationMs: { type: integer }
+                  seconds: { type: integer }
+    delete:
+      tags: [Voiceprint]
+      summary: 清空全部声纹
+      operationId: voiceprintClear
+      responses:
+        "200": { description: 已清空 }
+
+  /api/voiceprint/download:
+    post:
+      tags: [Voiceprint]
+      summary: 一键安装本地工具与模型
+      description: |
+        先安装本地工具（跟服务端版本一起发布的压缩包，校验后解压），再下载模型。
+        进度通过 `GET /api/voiceprint` 的 `status` 轮询。
+      operationId: voiceprintDownload
+      responses:
+        "202": { description: 已开始 }
+
+  /api/voiceprint/:
+    post:
+      tags: [Voiceprint]
+      summary: 上传一段朗读并计算声纹
+      description: |
+        请求体是 16 kHz 单声道 16 位 WAV（浏览器端已经用 PcmStreamer 采集并编码）。
+        只保存 192 维向量，不保存原始录音。
+      operationId: voiceprintUpload
+      parameters:
+        - name: slot
+          in: query
+          required: true
+          schema: { type: integer, enum: [1, 2, 3] }
+      requestBody:
+        required: true
+        content:
+          audio/wav:
+            schema: { type: string, format: binary }
+      responses:
+        "200": { description: 已保存 }
+        "400": { description: 录音太短或格式不对 }
+        "503": { description: 模型尚未下载 }
+    patch:
+      tags: [Voiceprint]
+      summary: 灵敏度
+      operationId: voiceprintConfig
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                sensitivity: { type: string, enum: [strict, standard, loose] }
+      responses:
+        "200": { description: 已保存 }
+        "400": { description: 灵敏度取值不合法 }
+
+  /api/live-share/notes/sessions/diarize:
+    get:
+      tags: [LiveShare]
+      summary: 会议的分人开关与进度
+      operationId: liveShareNotesDiarizeStatus
+      parameters:
+        - name: token
+          in: query
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: 开关、任务进度与模型是否就绪
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  enabled: { type: boolean }
+                  ready: { type: boolean }
+                  job:
+                    type: object
+                    properties:
+                      running: { type: boolean }
+                      phase: { type: string }
+                      done: { type: integer }
+                      total: { type: integer }
+                      speakers:
+                        type: integer
+                        description: 单条音轨里认出的人声数（取各音轨的最大值），0 = 没跑或没认出
+                      changed:
+                        type: integer
+                        description: 实际改写的转写行数，0 = 这条音轨里只有一个人
+                      error: { type: string }
+                  split:
+                    type: boolean
+                    description: |
+                      是否已经分过人（`live_notes_diarization` 里有行）。
+                      和 `enabled` 不是一回事：`enabled` 是「会后自动跑」的标记，
+                      服务端只在录音合并那一刻读一次，会议结束后改它不影响任何东西。
+                  channels:
+                    type: object
+                    additionalProperties: { type: string }
+                    description: |
+                      信道 → 分人前的标签（`base_speaker`；没分过的信道取它第一行的说话人）。
+                      「区分前」视图靠它还原：分人是就地改写 `live_notes_segments.speaker`，
+                      而 `transcript.vtt` 的 cue id 正是信道，所以这是唯一能对回去的键。
+    patch:
+      tags: [LiveShare]
+      summary: 设置会议结束后是否按说话人拆分音轨
+      operationId: liveShareNotesDiarizeToggle
+      parameters:
+        - name: token
+          in: query
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [enabled]
+              properties:
+                enabled: { type: boolean }
+      responses:
+        "200": { description: 已更新 }
+        "503": { description: 分人模型尚未下载 }
+
+  /api/live-share/notes/sessions/diarize/run:
+    post:
+      tags: [LiveShare]
+      summary: 手动重新区分说话人
+      operationId: liveShareNotesDiarizeRun
+      parameters:
+        - name: token
+          in: query
+          required: true
+          schema: { type: string }
+      responses:
+        "202": { description: 已开始，进度通过 GET 查询 }
+        "503": { description: 分人模型尚未下载 }
+
 components:
   securitySchemes:
     cookieAuth:
@@ -12006,6 +12716,11 @@ components:
           description: |
             会议结束后这条记录的公开链接是否仍可访问。默认 false：token 是开会时
             自动分配的（观众靠它加入），不等于把纪要公开出去。开会期间不受它影响。
+        diarizeEnabled:
+          type: boolean
+          description: |
+            是否在会后按说话人拆分音轨。默认 false；创建会议时随 `diarize`
+            写入，之后可在会议详情页切换。
       required: [token, title, startedAt, endedAt, hasMinutes, hasTranscript, hasRevised, audioFiles, chatCount, hasSegments, hasAudio, artifacts, updatedAt, shareEnabled]
 
     LiveNoteChatMessage:
@@ -12186,6 +12901,37 @@ components:
           description: Unix 毫秒时间戳
       required: [login_id, state]
 
+    DingTalkLoginView:
+      type: object
+      description: |
+        钉钉扫码注册会话快照。`qr_url` 由前端渲染成二维码供手机钉钉扫描；
+        `login_id` 用于 `GET` / `DELETE` 的 `id` 查询参数。
+
+        响应中**绝不包含 `client_secret` 或 `device_code`**：`client_secret` 只在
+        成功时写入 `config.yaml` 的 `dingtalk.app_secret` 且不回读；`device_code`
+        是服务端持有的设备码轮询凭据，不下发给浏览器。
+
+        `state` 是收敛给前端的四种状态：`waiting` / `success` / `failed` /
+        `expired`（`waiting` 同时涵盖「未扫码」与「已扫码待手机端确认」）。
+        `stage` 是钉钉注册流程原始阶段码，仅用于展示进度与排障，业务判定只看
+        `state`。
+      properties:
+        login_id: { type: string }
+        state:
+          type: string
+          enum: [waiting, success, failed, expired]
+        qr_url: { type: string }
+        stage: { type: string }
+        message: { type: string }
+        error: { type: string }
+        expires_at:
+          type: integer
+          format: int64
+          description: Unix 毫秒时间戳
+        poll_interval_ms:
+          type: integer
+          description: 前端下次轮询应等待的毫秒数
+
     ErrorResponse:
       type: object
       description: 统一错误体。
@@ -12204,7 +12950,8 @@ components:
     FileEntry:
       type: object
       description: |
-        附件条目，可为本地文件/目录、**外部链接**（`kind=url`），或**引用**（`kind=quote`）。
+        附件条目，可为本地文件/目录、**外部链接**（`kind=url`）、**引用**（`kind=quote`），
+        或**应用条目**（`kind=item`，从应用里拖出来的一条东西：标题 + 副标题 + 正文 + 图片）。
         链接条目不参与文件系统校验，且其地址会以
         `[Referenced external link: <url>]` 前缀注入 AI 的 prompt。
         引用条目同样不参与文件系统校验，注入 prompt 的形态取决于是否有 `text`。
@@ -12228,8 +12975,8 @@ components:
           type: integer
         kind:
           type: string
-          enum: [file, url, quote]
-          description: 缺省为本地文件；`url` 表示外部地址；`quote` 表示引用。
+          enum: [file, url, quote, item]
+          description: 缺省为本地文件；`url` 表示外部地址；`quote` 表示引用；`item` 表示应用条目。
         url:
           type: string
           description: 外部地址，仅当 `kind=url` 时使用；只接受 http(s)。
@@ -12238,7 +12985,9 @@ components:
           description: 仅 `kind=quote`：引用条目的稳定身份，用于发送后修改批注。
         text:
           type: string
-          description: 仅 `kind=quote`：引用原文。
+          description: |
+            `kind=quote` 时为引用原文，`kind=item` 时为该条目的正文。两者是同一件事：
+            需要原样交给 AI 读的内容。
         note:
           type: string
           description: 仅 `kind=quote`：用户对该引用的批注。
@@ -12256,6 +13005,32 @@ components:
             该字段会随 `files` 持久化：`selection`/`terminal` 与 `message` 都没有 path 与 url，
             不存下来刷新后就无法区分，抽屉会把终端引用误标为「聊天消息」。
             缺省（旧数据）由前端按 url/path 推断。
+        title:
+          type: string
+          description: |
+            仅 `kind=item`：卡片上最大的一行文字。注入 prompt 时作为条目的名字
+            （`[Item 1/1] <title> (<subtitle>)`），为空则退回正文首行。
+        subtitle:
+          type: string
+          description: 仅 `kind=item`：次要一行（如「待办 · 未完成」），由应用按用户语言给。
+        images:
+          type: array
+          items:
+            type: string
+          description: |
+            仅 `kind=item`：这条内容带的图片，按应用给的顺序。
+            **只接受平台分配的上传路径**（`.clawbench/uploads/<64 位哈希>.<png|jpg|jpeg|gif|webp>`），
+            项目里的其它文件一律 403——用户看到的是缩略图和标题，不是「这条消息还夹了什么」。
+            卡片只显示第一张（一张卡片只有一行高），但**每一张**都会进 prompt 并被 AI 打开。
+            最多 8 张。
+            注入形态：`[Item i/n] <title> (<subtitle>)` + `[Images: <path>, ...]` + 正文。
+        appId:
+          type: string
+          description: |
+            仅 `kind=item`：这条内容来自哪个托管应用。客户端据此把卡片点开时切回那个应用。
+            **由平台盖章，不信任页面自报**——否则一张卡片就能被指到任意应用上。
+            随 `files` 持久化：标题和图片里都没有来源信息，不存下来刷新后就点不回去了。
+            应用已卸载时这个 id 打不开任何页签，属于正常情况。
         locators:
           type: object
           additionalProperties:

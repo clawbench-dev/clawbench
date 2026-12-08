@@ -17,7 +17,7 @@ import {
 } from '@/composables/dockPluginRuntime'
 import { dockPresetPlan } from '@/composables/useDockPlugins'
 import { categoryItems } from '@/components/settings/settingsFieldMap'
-import { readWebFile } from '@/testUtils/readWebFile'
+import { readWebFile, writeWebFile } from '@/testUtils/readWebFile'
 import en from '@/i18n/locales/en'
 import zh from '@/i18n/locales/zh'
 
@@ -40,6 +40,71 @@ const PLUGIN_DIRS = Object.keys(PLUGIN_MODULES)
   .map((path) => path.match(/\/plugins\/([^/]+)\/plugin\.ts$/)?.[1])
   .filter((id): id is string => !!id)
   .sort()
+
+/** The manifest fields this file derives lists from. */
+interface ManifestFields {
+  id?: string
+  order?: number
+  dockTab?: boolean
+  feature?: string
+}
+
+/** One `plugin.ts` module, with its directory name — the manifest as declared. */
+interface ManifestEntry {
+  dir: string
+  plugin: ManifestFields
+}
+
+/**
+ * Every manifest that carries a dock manifest (`order`), in the plugin-declared
+ * order the runtime uses: `order` ascending, ties broken by id.
+ *
+ * Derived straight from the glob, NOT from what `dockTabs.ts` was told. Reading
+ * the installed lists back would make the assertions below restate their own
+ * input (`dockPluginRuntime` installs the very ids it derived), so a broken
+ * derivation would still be green.
+ */
+function manifestEntries(): ManifestEntry[] {
+  return Object.entries(PLUGIN_MODULES)
+    .map(([path, mod]) => ({
+      dir: path.match(/\/plugins\/([^/]+)\/plugin\.ts$/)?.[1] ?? '',
+      plugin: (mod?.default ?? {}) as ManifestFields,
+    }))
+    .filter((e) => !!e.dir && !!e.plugin.id && typeof e.plugin.order === 'number')
+    .sort((a, b) => {
+      const diff = (a.plugin.order as number) - (b.plugin.order as number)
+      return diff !== 0 ? diff : a.dir < b.dir ? -1 : a.dir > b.dir ? 1 : 0
+    })
+}
+
+/**
+ * The dock ids and master switches the manifests declare, in registry order.
+ *
+ * `chat` is the right-hand pane, not a left-dock entry; `dockTab: false` marks a
+ * backend-only feature (webdav) that keeps its switch but owns no tab.
+ */
+function registryFromManifests(): { tabIds: string[]; features: string[] } {
+  const entries = manifestEntries()
+  return {
+    tabIds: entries
+      .filter((e) => e.dir !== 'chat' && e.plugin.dockTab !== false)
+      .map((e) => e.dir),
+    features: entries.map((e) => e.plugin.feature).filter((f): f is string => !!f),
+  }
+}
+
+/**
+ * The server-side plugin registry, snapshotted from Go.
+ *
+ * Written by `internal/plugin/all/registry_snapshot_test.go` (which fails when
+ * the file is stale), read here so a `feature` key can be checked against the
+ * real registry instead of against a second hand-written list. This is the
+ * cross-language half: the switch keys are plain strings on both sides, and
+ * nothing but this file connects them.
+ */
+const SERVER_REGISTRY = JSON.parse(readWebFile('src/testUtils/pluginSections.json')) as {
+  plugins: { id: string; section: string }[]
+}
 
 function resolveKey(messages: unknown, key: string): unknown {
   return key
@@ -243,6 +308,12 @@ describe('feature switches', () => {
   it('gates only on switches the server registry knows', () => {
     // A typo'd switch key reads as "on" forever (the reader falls back to the
     // default), so the tab would never disappear when the server feature is off.
+    //
+    // The local half (the key is one a manifest declares) is not enough, because
+    // both sides of that comparison come from the same glob. The load-bearing
+    // check is the cross-language one below it: `forge.enabled` is a plain
+    // string, and the server only knows it if a registered plugin declares the
+    // section `forge`.
     for (const tab of DOCK_TABS) {
       if (!tab.feature) continue
       expect(
@@ -250,13 +321,45 @@ describe('feature switches', () => {
         `${tab.id} gates on unknown feature "${tab.feature}"`,
       ).toContain(tab.feature)
     }
+
+    expect(SERVER_REGISTRY.plugins.length, 'the Go snapshot is empty').toBeGreaterThan(0)
+    const sections = new Set(
+      SERVER_REGISTRY.plugins.map((p) => p.section).filter((section) => !!section),
+    )
+    for (const entry of manifestEntries()) {
+      const feature = entry.plugin.feature
+      if (!feature) continue
+      // The contract on both sides: `feature` is `<server config section>.enabled`
+      // — see 05-pitfalls.md. The server answers that switch only because a plugin
+      // declared the section (plugins.IsFeatureSwitchPath), and the plugin that
+      // owns a tab names the section after itself.
+      expect(feature, `${entry.dir}: "${feature}" is not <id>.enabled`).toMatch(/^[a-z0-9_]+\.enabled$/)
+      const prefix = feature.slice(0, -'.enabled'.length)
+      expect(prefix, `${entry.dir}: feature "${feature}" does not name its own plugin`).toBe(entry.dir)
+      expect(
+        [...sections],
+        `${entry.dir}: feature "${feature}" gates on a section no server plugin declares`,
+      ).toContain(prefix)
+    }
   })
 
-  it('declares the six server-switch tabs', () => {
-    const featureTabs = DOCK_TABS.filter((t) => t.feature).map((t) => t.id)
-    expect(new Set(featureTabs)).toEqual(
-      new Set(['forge', 'mail', 'terminal', 'kb', 'tasks', 'share']),
-    )
+  it('derives the server-switch tabs from the manifests', () => {
+    // This used to be a hand-written six-element set. It was already a
+    // description of the manifests rather than a rule, and it drifted the moment
+    // webdav declared a switch with no tab — with no failure anywhere. Derived
+    // now, so the only way to change it is to change a manifest.
+    const switchedTabs = manifestEntries()
+      .filter((e) => e.dir !== 'chat' && e.plugin.dockTab !== false && !!e.plugin.feature)
+      .map((e) => e.dir)
+    // Vacuity guard: an empty manifest set would make the equality below pass
+    // for the wrong reason.
+    expect(switchedTabs.length).toBeGreaterThan(0)
+    expect(DOCK_TABS.filter((t) => t.feature).map((t) => t.id)).toEqual(switchedTabs)
+    // And a backend-only plugin's switch is NOT a tab gate — it has no tab.
+    for (const entry of manifestEntries()) {
+      if (entry.plugin.dockTab !== false) continue
+      expect(DOCK_TABS.map((t) => t.id)).not.toContain(entry.dir)
+    }
   })
 
   it('exposes exactly the switches the manifests declare', () => {
@@ -365,13 +468,78 @@ describe('dockTabs.ts stays import-free', () => {
 })
 
 describe('test registry helper', () => {
+  /**
+   * Render `testUtils/dockRegistryIds.ts` from the manifests.
+   *
+   * It stays a plain literal file (rather than a glob evaluated in
+   * `test-setup.ts`) because the setup file runs before a spec's `vi.mock`
+   * factories resolve: pulling the plugin graph in there evaluates modules the
+   * spec is about to mock, which fails at load with "Cannot access 'X' before
+   * initialization". Plain data has no such ordering problem.
+   *
+   * What changed is that nobody edits it any more: the list is generated from
+   * the same manifests the app reads, and this spec fails when the checked-in
+   * copy no longer matches. Adding a plugin is again "add a directory" — the
+   * only difference is one regeneration command.
+   */
+  function renderRegistryFile(): string {
+    const { tabIds, features } = registryFromManifests()
+    const listed = (items: string[]) => items.map((item) => `  '${item}',`).join('\n')
+    return [
+      '// Code generated from the plugin manifests. DO NOT EDIT.',
+      '//',
+      '// Regenerate (from the repo root) after adding, removing or reordering a',
+      '// plugin:',
+      '//',
+      '//   UPDATE_DOCK_REGISTRY=1 npx vitest run web/src/composables/__tests__/dockPluginManifest.test.ts',
+      '//',
+      '// WHY A CHECKED-IN LIST AT ALL: `test-setup.ts` imports this module, and it',
+      '// runs before any spec\'s `vi.mock` factories resolve. Globbing the plugin',
+      '// modules there would evaluate the plugin graph too early and break specs',
+      '// that mock something a plugin imports (`useWideScreenLayout`, the store, …)',
+      '// with "Cannot access \'X\' before initialization". Plain data has no such',
+      '// ordering problem.',
+      '//',
+      '// WHY IT CANNOT DRIFT: `dockPluginManifest.test.ts` ("test registry helper")',
+      '// re-derives both lists from the manifests and fails when this file differs,',
+      '// in either direction. Only `web/src/test-setup.ts` should import it.',
+      'export const TEST_DOCK_TAB_IDS: readonly string[] = [',
+      listed(tabIds),
+      ']',
+      '',
+      '/**',
+      ' * The server master switches the plugins declare.',
+      ' *',
+      ' * Needed by tests that APPLY a preset: a preset writes exactly this list, so',
+      ' * an empty one makes "turn every feature off" a no-op that still passes a',
+      ' * shallow assertion. Includes backend-only plugins (webdav) that own no tab.',
+      ' */',
+      'export const TEST_DOCK_FEATURES: readonly string[] = [',
+      listed(features),
+      ']',
+      '',
+    ].join('\n')
+  }
+
+  it('is generated from the manifests, and up to date', () => {
+    const rendered = renderRegistryFile()
+    if (process.env.UPDATE_DOCK_REGISTRY) {
+      writeWebFile('src/testUtils/dockRegistryIds.ts', rendered)
+      return
+    }
+    const checkedIn = readWebFile('src/testUtils/dockRegistryIds.ts')
+    expect(
+      checkedIn.replace(/\r\n/g, '\n'),
+      'testUtils/dockRegistryIds.ts is stale — regenerate with ' +
+        'UPDATE_DOCK_REGISTRY=1 npx vitest run web/src/composables/__tests__/dockPluginManifest.test.ts',
+    ).toBe(rendered)
+  })
+
   it('lists exactly the plugin-declared ids and switches', async () => {
-    // `testUtils/dockRegistryIds.ts` restates the ids and switches so tests can
-    // install them without globbing the plugin modules (a static glob breaks the
-    // `vi.mock` hoisting order in component specs). Restating them is only safe
-    // if the two cannot drift — which is what this pins.
+    // The generated file is what test-setup installs, so it must also agree with
+    // the real runtime's order (a sorted-comparison-only check would hide a
+    // reordered tab).
     const { TEST_DOCK_TAB_IDS, TEST_DOCK_FEATURES } = await import('@/testUtils/dockRegistryIds')
-    expect([...TEST_DOCK_TAB_IDS].sort()).toEqual([...dockTabIdsInDefaultOrder()].sort())
     expect([...TEST_DOCK_TAB_IDS]).toEqual([...dockTabIdsInDefaultOrder()])
     expect([...TEST_DOCK_FEATURES].sort()).toEqual([...dockFeatures()].sort())
   })

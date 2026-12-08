@@ -14,7 +14,7 @@ type BackendSpec struct {
 	ID                   string   // agent id, e.g. "claude"
 	Backend              string   // backend type, e.g. "claude"
 	DefaultCmd           string   // command to detect on PATH, e.g. "claude"
-	AltCmd               string   // fallback CLI command (e.g. "deepseek" when primary is "codewhale"); used for detection if DefaultCmd not found
+	AltCmd               string   // fallback CLI command (e.g. "qodercn" when primary is "qoderclicn"); used for detection if DefaultCmd not found
 	NoCLI                bool     // if true, this backend has no CLI binary (the built-in agent); always considered "present"
 	Name                 string   // display name, e.g. "Claude"
 	Specialty            string   // short description, e.g. "代码编写与推理"
@@ -75,7 +75,13 @@ type BackendSpec struct {
 	// LoginCmd. The command is looked up in the registry by the server and is
 	// never accepted from a request body.
 	QRLoginCmd string
-	SortOrder  int // display/registration order for deterministic BackendRegistry ordering
+	// LoginHint is the one-line, user-facing sign-in instruction shown when an
+	// agent reports an auth failure. It lives next to LoginCmd/QRLoginCmd so a
+	// backend's whole login surface is declared in one place; the client must
+	// never keep its own backend-id → hint table. Empty = this backend does not
+	// gate sessions on a sign-in.
+	LoginHint string
+	SortOrder int // display/registration order for deterministic BackendRegistry ordering
 	// HideTerminalCapability suppresses the ACP Terminal capability for agents
 	// whose own background-task registry cannot see host-created terminals
 	// (CodeBuddy: every TaskOutput would answer "Background task not found").
@@ -269,6 +275,26 @@ func FindSpecByBackend(backend string) *BackendSpec {
 		}
 	}
 	return nil
+}
+
+// BackendSupportsQRLogin reports whether the backend can start an in-app QR
+// sign-in (BackendSpec.QRLoginCmd) instead of only printing a terminal command.
+// The client uses it to decide whether an auth failure can offer "scan to sign
+// in"; today doubao is the only backend that declares one.
+func BackendSupportsQRLogin(backend string) bool {
+	spec := FindSpecByBackend(backend)
+	return spec != nil && spec.QRLoginCmd != ""
+}
+
+// BackendLoginHint returns the backend's declared sign-in instruction, or ""
+// when it needs no sign-in. The client renders this verbatim; it must not
+// reconstruct one from the backend id.
+func BackendLoginHint(backend string) string {
+	spec := FindSpecByBackend(backend)
+	if spec == nil {
+		return ""
+	}
+	return spec.LoginHint
 }
 
 // FindBackendSpecByDefaultCmd resolves a backend by the command it is detected

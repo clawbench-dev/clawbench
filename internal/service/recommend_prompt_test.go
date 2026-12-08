@@ -102,7 +102,7 @@ func TestAssistantConclusion_UnknownSessionKeepsLiteralTag(t *testing.T) {
 // the policy: a group timeline's private note must never reach the summary /
 // preview / TTS text (fail-closed), while public prose survives.
 func TestAssistantConclusion_GroupSessionStripsPrivateNote(t *testing.T) {
-	db, teardown := setupTestDBForChatSummary(t)
+	db, teardown := setupTestDBForRecommend(t)
 	defer teardown()
 
 	_, err := db.Exec(

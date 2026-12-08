@@ -119,4 +119,11 @@ describe('AgentQRLoginDialog', () => {
     await w.findAll('button')[0].trigger('click')
     expect(w.emitted('close')).toHaveLength(1)
   })
+
+  it('emits success when the scan lands after the dialog opened', async () => {
+    const w = mountDialog()
+    state.value = 'success'
+    await w.vm.$nextTick()
+    expect(w.emitted('success')).toHaveLength(1)
+  })
 })

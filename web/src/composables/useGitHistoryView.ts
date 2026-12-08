@@ -149,7 +149,7 @@ export interface UseGitHistoryViewReturn {
   onCommitSelect: (c: GitCommit) => void
   drillBack: (view: GitHistoryView) => void
   drillToFile: (f: GitFile) => void
-  navigateToCommit: (sha: string) => Promise<void>
+  navigateToCommit: (sha: string, filePath?: string) => Promise<void>
 }
 
 /**
@@ -780,13 +780,27 @@ export function useGitHistoryView(options: UseGitHistoryViewOptions): UseGitHist
   // Lives here (not in the hosts) because its callbacks are exactly this
   // composable's own loaders.
 
-  const { navigateToCommit, handleDrillBackToCommits } = useCommitNavigation({
+  const { navigateToCommit: openCommitFiles, handleDrillBackToCommits } = useCommitNavigation({
     commits,
     selectedSHA,
     currentView,
     loadCommitFiles,
     loadProjectHistory,
   })
+
+  /**
+   * Jump to a commit — and, when `filePath` is given, straight into that file's
+   * diff.
+   *
+   * The two steps are one function on purpose: a caller that has to remember
+   * "navigate, then drill, then load the diff" is a caller that will get the
+   * order wrong. `loadDiff` reads `selectedSHA`/`selectedFilePath`, both of
+   * which the navigate step has already set by the time it returns.
+   */
+  async function navigateToCommit(sha: string, filePath = ''): Promise<void> {
+    await openCommitFiles(sha)
+    if (filePath) drillToFile({ path: filePath, type: '' })
+  }
 
   return {
     loading, fullReloading, error, commits, hasMore, searchLoading, loadingMore, isGit, untracked,

@@ -3,6 +3,7 @@ package qodercn
 import (
 	"testing"
 
+	"clawbench/internal/ai"
 	"clawbench/internal/ai/backends"
 	// Blank import for its init(): two tests below compare the CN spec
 	// against the international build, which only exists once that package
@@ -93,4 +94,17 @@ func TestQoderCNBackendPlugin_DeclaresCNSkillsDirs(t *testing.T) {
 
 	assert.True(t, plugin.Spec.AutoLoadsNativeSkills)
 	assert.Equal(t, []string{".qoder-cn/skills", ".agents/skills"}, plugin.Spec.NativeSkillsDirs)
+}
+
+// Same reason as the international build (issue #790), but the CN binary reads
+// the CN-prefixed variable: sharing the international QODER_EXPOSE_TOKEN_USAGE
+// leaves the context panel empty.
+func TestQoderCNBackendPlugin_ExposesTokenUsage(t *testing.T) {
+	plugin := backends.Lookup("qodercn")
+	require.NotNil(t, plugin)
+	require.NotNil(t, plugin.ACP, "qodercn needs an ACP plugin for its spawn hook")
+	require.NotNil(t, plugin.ACP.SpawnHooks, "qodercn must declare spawn hooks")
+	require.NotNil(t, plugin.ACP.SpawnHooks.Env)
+	assert.Equal(t, []string{"QODERCN_EXPOSE_TOKEN_USAGE=1"},
+		plugin.ACP.SpawnHooks.Env(ai.ACPSpawnContext{}))
 }

@@ -186,6 +186,66 @@ function removeAttachedFile(index: number) {
 }
 
 /**
+ * Attach a structured item dragged out of a hosted app (a todo, a task, …).
+ *
+ * The entry has NO path: its identity is the whole payload (see
+ * `fileEntryKey`), because two different todos may share a title. Returns
+ * whether it was added — false when the same item is already staged, so the
+ * drop handler can say "already attached" instead of silently doing nothing.
+ */
+function addItemAttachment(entry: FileEntry): boolean {
+  if (!entry || entry.kind !== 'item') return false
+  // Title/subtitle are trimmed (they are single-line labels); the body keeps its
+  // own line breaks because it is the item's verbatim content.
+  const title = (entry.title ?? '').trim()
+  const subtitle = (entry.subtitle ?? '').trim()
+  const text = entry.text ?? ''
+  const images = [...(entry.images ?? [])]
+  // Nothing to show and nothing to send → do not stage an empty card.
+  if (!title && !text.trim() && images.length === 0) return false
+  // `appId` must survive: it is what makes the card open the app it came from.
+  // This copy used to rebuild the entry field by field, which silently dropped
+  // it — the card rendered and sent fine, and clicking it did nothing.
+  const appId = (entry.appId ?? '').trim()
+  const candidate: FileEntry = {
+    path: '',
+    kind: 'item',
+    title,
+    subtitle,
+    text,
+    images,
+    ...(appId ? { appId } : {}),
+  }
+  if (attachedFiles.value.some(f => sameItem(f, candidate))) return false
+  attachedFiles.value.push(candidate)
+  return true
+}
+
+/** Identity of an item entry: the whole payload, never just the title.
+ *  The source app is part of it — two apps may stage an item with the same
+ *  title, and they are different attachments. */
+function sameItem(a: FileEntry, b: FileEntry): boolean {
+  if (a.kind !== 'item' || b.kind !== 'item') return false
+  return (a.appId ?? '') === (b.appId ?? '')
+    && (a.title ?? '') === (b.title ?? '')
+    && (a.subtitle ?? '') === (b.subtitle ?? '')
+    && (a.text ?? '') === (b.text ?? '')
+    && (a.images ?? []).join(',') === (b.images ?? []).join(',')
+}
+
+/**
+ * Remove an attached entry by its IDENTITY rather than its path.
+ *
+ * Item cards (and any future pathless kind) cannot be removed through
+ * `removeAttachedFileByPath`: `path` is empty, so it would match the first
+ * empty-path entry and silently remove the wrong thing — or nothing at all.
+ */
+function removeAttachedEntry(entry: FileEntry) {
+  const idx = attachedFiles.value.findIndex(f => sameItem(f, entry))
+  if (idx >= 0) attachedFiles.value.splice(idx, 1)
+}
+
+/**
  * Remove an attached file entry.
  * With a line range, only the entry whose range matches exactly is removed
  * (a whole-file entry for the same path stays). Without lines, the first
@@ -483,10 +543,15 @@ function stageQuoteIntoDraft(sessionId: string, data: QuoteData, note = ''): Sta
  * a caller can report "already attached" instead of silently double-adding.
  */
 function stageAttachmentIntoDraft(sessionId: string, entry: FileEntry): boolean {
-  if (!sessionId || !entry?.path) return false
+  if (!sessionId || !entry) return false
+  // An item has no path, so the path guard below would reject it and the same
+  // item dragged onto a session row would silently go nowhere.
+  const item = entry.kind === 'item'
+  if (!item && !entry.path) return false
   const snap = ensureAttachmentDraft(sessionId)
-  if (snap.files.some(f => sameEntry(f, entry))) return false
-  snap.files.push({ ...entry })
+  const duplicate = item ? snap.files.some(f => sameItem(f, entry)) : snap.files.some(f => sameEntry(f, entry))
+  if (duplicate) return false
+  snap.files.push({ ...entry, ...(entry.images ? { images: [...entry.images] } : {}) })
   persistAttachmentDrafts()
   return true
 }
@@ -513,7 +578,9 @@ export function useChatContext() {
     stagedMentions,
     addAttachedFile,
     addUrlAttachment,
+    addItemAttachment,
     removeAttachedFile,
+    removeAttachedEntry,
     removeAttachedFileByPath,
     toggleAttachedFile,
     hasAttachedFile,

@@ -27,6 +27,7 @@ ShareSessionInvalidSelection: 部分选中的消息无法分享（可能仍在�
 QueueIdRequired: queueId 为必填项
 QueueInjectStranded: 插入失败且消息无法回到队列，请重新发送该消息
 QueueMergeFailed: 合并排队消息失败
+QueueReorderFailed: 调整排队顺序失败，请重试
 QueueUpdateFailed: 修改排队消息失败
 QueueAlreadyDrained: 这条消息已经发出，无法再修改
 EnqueueFailed: 发送失败，请重试
@@ -120,6 +121,7 @@ MissingCapability: 缺少能力名
 InvalidJSON: JSON 格式无效
 InvalidLineRange: 无效的行范围
 InvalidURLAttachment: URL 附件必须是 http(s) 地址
+EmptyItemAttachment: 应用条目里没有内容（标题、正文、图片都是空的）
 FileTooLargeOrInvalid: 文件过大或格式无效
 NoFileProvided: 未提供文件
 WriteFailed: "保存失败: {{.Error}}"
@@ -191,6 +193,7 @@ ProviderConfigConflict: 智能体 {{.Agents}} 已绑定其他提供商；该后�
 ProviderConfigConsentRequired: 该智能体需要修改配置文件才能生效：{{.Files}}。请确认后重试
 ProviderModelsRequired: 智能体 {{.Agents}} 绑定的这个后端必须列出至少一个模型，不能清空模型清单
 InvalidSHA: 无效的提交SHA格式
+CommitNotFound: 提交不存在或已被删除
 InvalidBranchName: 无效的分支名
 UnknownBranch: 该分支不存在或已被删除
 ModelDiscoveryNotSupported: 该智能体不支持模型自动发现
@@ -231,8 +234,10 @@ PushLabelTask: 任务
 PushLabelAction: 操作
 PushLabelCommand: 命令
 PushLabelFile: 文件
-PushReplyHintSend: 发送 `@{{.ID}} <消息>` 向会话发送消息
-PushReplyHintQueue: 发送 `@{{.ID}} <消息>` 追加消息到队列
+PushReplyHintSend: 直接回复消息即可继续这个会话
+PushReplyHintQueue: 直接回复消息即可排进队列
+PushSessionServiceUnavailableCommand: 会话服务不可用，请稍后再试。
+PushSessionUnavailableCommand: 会话不可用，请发送 /ls 重新选择。
 PushSessionServiceUnavailable: 会话服务不可用，文件未发送。
 PushSessionUnavailable: 会话不可用，文件未发送。
 PushSendFileFailed: '发送文件失败: '
@@ -248,14 +253,38 @@ PushAttachmentsTruncated: '⚠️ 附件数量超过上限（{{.Max}}），仅�
 PushUnsupportedMsgType: 暂不支持该消息类型（{{.Type}}）。请发送文字、图片或文件。
 PushSendMessageFailed: '发送消息失败: '
 PushMessageSent: 消息已发送
-PushNoSessionSelected: 尚未选择会话。发送 /ls 查看会话列表，然后用 @会话ID <消息> 选择；发 /help 查看全部命令。
+PushNoSessionSelected: 尚未选择会话。发送 /ls 查看会话列表，回复序号即可选择；发 /help 查看全部命令。
 PushErrorTitle: 错误
 PushUnsupportedTitle: 暂不支持
 PushSelectSessionTitle: 请选择会话
 PushSubscribedTitle: 已订阅
 PushSessionListTitle: 会话列表
-PushSessionListIntro: 发送 **@会话ID <消息>** 向会话发送消息：
-PushSessionListIntroFeishu: 发送 **@会话ID** <消息> 向会话发送消息：
+PushStatusTitle: 会话状态
+PushStatusBody: |-
+  当前会话：**{{.Label}}**
+
+  所在项目：**{{.Project}}**
+
+  处理状态：{{.State}}
+PushUntitledSession: 一个还没有标题的新会话
+PushStatusRunning: 正在处理
+PushStatusIdle: 空闲
+PushModelTitle: 会话「{{.Label}}」可用模型：
+PushModelCurrentMark: （当前）
+PushModelSelectHint: 发送 /model 序号 或 /model 模型名 切换。
+PushModelUnknown: 没找到「{{.Value}}」，可选 1–{{.Count}}。发送 /model 查看列表。
+PushModelListFailed: 暂时取不到模型列表，请稍后再试。
+PushModelSwitchFailed: '切换模型失败：'
+PushModelSelected: 已把会话「{{.Session}}」的模型切换为「{{.Model}}」，下一条消息起生效。
+PushNoModelsAvailable: 会话「{{.Label}}」的 Agent 还没有上报可用模型。
+PushCommandUnsupportedHere: 这个推送渠道还不支持 {{.Command}} 命令。
+PushPickListExpired: 会话列表已过期，请重新发送 /ls 查看。
+PushInvalidPick: 无法识别「{{.Value}}」，请发送 /ls 查看列表后回复序号。
+PushPickOutOfRange: 序号超出范围（共 {{.Count}} 个），发送 /ls 查看列表。
+PushPickSessionGone: 这个会话已被删除，请发送 /ls 重新选择。
+PushSelectedSession: 已选择会话 **{{.Label}}**，之后直接发消息即可。
+PushSessionListIntro: 回复序号选择会话，**@序号 消息** 只把这条消息发给对应会话：
+PushSessionListIntroFeishu: 回复序号选择会话，**@序号** 消息 只把这条消息发给对应会话：
 PushNoProject: （无项目）
 PushNoTitle: （无标题）
 PushSessionLabelPrefix: '会话 '
@@ -265,7 +294,7 @@ PushSubscribedListFailedDingtalk: 已订阅 ClawBench 通知。获取会话列�
 PushSubscribedListFailedFeishu: ClawBench 通知已订阅。获取会话列表失败。
 PushSubscribedNoSessionsDingtalk: 已订阅 ClawBench 通知。暂无会话。
 PushSubscribedNoSessionsFeishu: ClawBench 通知已订阅。暂无会话。
-PushSessionListIntroWechat: 发送 @会话ID <消息> 向会话发送消息：
+PushSessionListIntroWechat: 回复序号选择会话，@序号 消息 只把这条消息发给对应会话：
 PushSubscribedNoAvailableWechat: ClawBench 微信通知已订阅。暂无可用会话。
 PushSubscribedListFailedWechat: ClawBench 微信通知已订阅。获取会话列表失败。
 PushSubscribedNoSessionsWechat: ClawBench 微信通知已订阅。暂无会话。
@@ -285,7 +314,7 @@ PushStoppedTitle: 已停止
 PushStoppedRunning: 已停止会话 **{{.Label}}**，清空 {{.Count}} 条排队消息。
 PushStoppedIdle: 会话 **{{.Label}}** 未在运行，清空 {{.Count}} 条排队消息。
 PushNewTitle: 新建会话
-PushNewCreated: 已在 **{{.Project}}** 创建会话（`{{.ID}}`），发送 `@{{.ID}} <消息>` 或直接发消息继续。
+PushNewCreated: 已在 **{{.Project}}** 新建会话并切到它。直接发消息即可继续；它会带着标题出现在 /ls 列表里。
 PushNewListIntro: 发送 **/new 序号** 或 **/new 完整路径** 在指定项目下新建会话：
 PushNewListUsage: '用法：/new 1'
 PushNewListTruncated: '仅显示前 {{.Count}} 个（共 {{.Total}} 个），其余项目请直接用完整路径：/new /完整/路径'
@@ -300,16 +329,33 @@ PushStopFailed: 停止会话失败，请稍后重试。
 PushCommandWithAttachment: '命令 `{{.Command}}` 不能和附件一起发送。请先单独发送命令，再发送文件。'
 PushHelpTitle: 命令说明
 PushHelpBody: |-
-  - **/ls** — 列出最近会话（每条带 8 位短 ID）
-  - **/show [短ID]** — 重发目标会话最后一条完整的 AI 回复；不带 ID 用默认会话
-  - **/stop [短ID]** — 停止目标会话正在跑的回合并清空排队消息；不带 ID 用默认会话
+  - **/ls** — 列出最近会话，每条带一个序号
+  - **/show [序号]** — 重发目标会话最后一条完整的 AI 回复；不带序号用默认会话
+  - **/stop [序号]** — 停止目标会话正在跑的回合并清空排队消息；不带序号用默认会话
   - **/new [序号|路径]** — 不带参数列出项目；带参数在指定项目下新建会话
+  - **/status [序号]** — 查看会话所在项目和处理状态；不带序号看默认会话
+  - **/model [序号|名称]** — 查看或切换当前会话的模型
   - **/help** — 显示这份命令说明
-  - **@短ID 消息** — 点名发给某个会话，优先级高于所有命令
+  - **@序号 消息** — 只把这条消息发给第 N 个会话
 
-  不带 @ 的文本和附件会发给「默认会话」：你上次发送成功或 /new 新建的那个，直到你用 @ 指定别的。
+  回复序号即可切换默认会话；不带 @ 的文本和附件会发给默认会话：你上次发送成功或 /new 新建的那个。没有默认会话（或它已被归档、删除）时，机器人不会替你猜，而是回一份会话列表，你回复序号选择。
 
   命令只在消息开头生效，且不能和附件一起发送。
+PushSetupWelcome: "👋 你好！我是你的 ClawBench 助手。\n\n钉钉机器人已授权。请回到 ClawBench 确认连接状态，之后在这里发消息即可派发任务、查看进度和接收结果。\n\n你可以试试：帮我分析代码、修复问题、运行测试。"
+PushSetupScan: 请用钉钉扫描二维码完成机器人连接
+PushSetupSessionExpired: 会话已失效，请重新发起连接
+PushSetupQRExpired: 二维码已过期，请重新发起连接
+PushSetupWaitingAuth: 等待扫码与授权…
+PushSetupInvalidCredentials: 钉钉返回的凭据无效，请重试
+PushSetupSaveFailed: 无法保存连接配置，请重试
+PushSetupConnected: 钉钉机器人连接成功
+PushSetupConnecting: 正在连接，请稍候…
+PushSetupTimeout: 连接超时，请重新发起连接
+PushSetupRejected: 钉钉拒绝了机器人连接。请确认当前组织允许创建应用，或改用有开发者权限的账号重新扫码。
+PushSetupNoOrg: 当前账号未加入钉钉组织。请先在手机钉钉创建或加入一个组织，再用该账号重新扫码。
+PushSetupNoPermission: 当前账号或组织没有创建机器人的权限。请让组织管理员授予开发者权限，或创建/切换到有权限的新组织后重新扫码。
+PushSetupOrgRestricted: 当前组织限制了创建应用/机器人。请先在手机钉钉创建或切换到新组织（建组织需本人完成，程序无法代做），再重新扫码。
+PushSetupReasonHint: （钉钉提示：{{.Reason}}）
 NotFound: 未找到
 PermissionNotFound: 未找到待审批的权限请求
 ACPSessionNotFound: 该会话在智能体端已不存在
@@ -355,6 +401,7 @@ CruiseMaxRounds: '自动巡航：已达确认轮数上限'
 BuiltinMaxRoundsNotice: '本轮已达到 {{.Rounds}} 轮模型往返上限，智能体已提前收尾。回复「继续」可接着做。'
 BuiltinMaxToolCallsNotice: '本轮已达到 {{.ToolCalls}} 次工具调用上限，智能体已提前收尾。回复「继续」可接着做。'
 BuiltinTruncatedNotice: '这条回复达到模型单次输出上限，内容可能不完整。回复「继续」可以让它接着写。'
+BuiltinOutputLimitNotice: '这轮回复连续多次达到模型的单次输出上限，工具调用没有执行。请把任务拆小一些重试，比如一次只派一个子智能体。'
 # 群时间线的系统行。这些文案是「写入时」按当前语言本地化并持久化到 chat_history，
 # 同时还会以 "[系统] <文案>" 注入每个成员的上下文（group_inject.go），因此必须是
 # 可读句子、绝不能是键名。切换语言不会追溯翻译历史（与决策 96b 一致）。
@@ -518,6 +565,10 @@ MeetingEventRevisedFailed: 会议校对稿生成失败
 MeetingEventTranscriptReady: 会议转写已生成
 MeetingEventTranscriptFailed: 会议转写生成失败
 MeetingSpeakerUnknown: 说话人
+# 声纹认出来的那个人（「区分说话人」跑完写进 live_notes_segments.speaker，
+# 转写稿和公开分享页都把它当说话人名字原样显示）。所以它必须是本地化文案，
+# 不能是写死的中文：英文界面里那几行会原样露出中文。
+MeetingSpeakerSelf: 我
 MeetingProgressFinal: 汇总中
 # 会议产物（minutes.md / chat.md / transcript-revised.md）与转写行格式。纪要
 # 任务没有 HTTP 请求在作用域内，所以按配置的界面语言渲染。
@@ -597,3 +648,7 @@ ScheduledSendAtInPast: 发送时间必须晚于当前时间
 ScheduledSendAtTooFar: 发送时间最远只能设到一个月后
 ScheduledNotFound: 这条定时消息已发出或已取消
 ScheduledSending: 这条定时消息正在发送，无法取消
+# 声纹识别
+VoiceprintModelMissing: 声纹模型还没下载完
+VoiceprintTooShort: 录音太短，请至少读 5 秒
+VoiceprintEmbedFailed: 声纹计算失败，请重试

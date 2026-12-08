@@ -530,11 +530,12 @@ func RunDrainLoop(cfg DrainConfig, result DrainResult) {
 // the legacy field populated).
 //
 // Quote entries are skipped: their Path is a label (often empty), and emitting
-// it would surface a bogus "" path in the legacy channel.
+// it would surface a bogus "" path in the legacy channel. Items are skipped for
+// the same reason — an item has no path at all, only pictures.
 func filePathsFromFiles(files []model.FileEntry) []string {
 	paths := make([]string, 0, len(files))
 	for _, f := range files {
-		if f.IsQuote() {
+		if f.IsQuote() || f.IsItem() {
 			continue
 		}
 		paths = append(paths, f.Path)

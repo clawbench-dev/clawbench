@@ -16,7 +16,7 @@ var Terminal = &Feature{
 }
 
 func applyTerminal(cfg *model.Config, patch map[string]any) {
-	terminal, ok := patch["terminal"].(map[string]any)
+	terminal, ok := section(patch, "terminal")
 	if !ok {
 		return
 	}

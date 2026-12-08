@@ -30,6 +30,8 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+
+	"clawbench/internal/cardkit"
 )
 
 // Kind 是应用的形态。零值不是任何一种合法形态，故意如此：
@@ -99,6 +101,54 @@ type Manifest struct {
 
 	// Entry 是 KindFrontend 的入口页面，相对应用目录解析，默认 "index.html"。
 	Entry string `json:"entry,omitempty"`
+
+	// Hidden 表示这个应用不出现在左栏的应用列表里。卡片专用应用用它：
+	// 它只负责在聊天里渲染卡片，作为一个可打开的页签没有意义。
+	Hidden bool `json:"hidden,omitempty"`
+
+	// Card 把这个应用声明成一种聊天卡片。两种形态都可以声明：卡片是一个同页
+	// 模块，不需要进程；带后台的应用可以让模块通过 request 读自己的后端。
+	//
+	// 声明之后，模型按 Prompt 的格式输出标签，平台在回合结束时把标签换成卡片块，
+	// 聊天里再加载这个应用的模块来渲染。卡片长什么样、点了做什么都在应用里，
+	// 平台只负责"哪张卡、什么数据、能做什么"。
+	Card *Card `json:"card,omitempty"`
+}
+
+// Card 是应用清单里的卡片声明。
+type Card struct {
+	// Tag 是模型要输出的标签名，如 "scheduled-task"。
+	Tag string `json:"tag"`
+	// Title 是卡片没有数据时的显示名。
+	Title string `json:"title,omitempty"`
+	// Fallback 是应用加载失败时显示的纯文本模板，属性用 {{name}} 占位。
+	Fallback string `json:"fallback,omitempty"`
+	// Attributes 声明标签允许携带的属性。
+	Attributes []CardAttribute `json:"attributes,omitempty"`
+	// Prompt 是注入给模型的格式说明。
+	Prompt string `json:"prompt"`
+	// PromptScope 决定注入位置："always" 或 "command:<name>"。
+	PromptScope string `json:"promptScope"`
+	// DataSource 非空表示卡片只带 id，数据由平台按这个来源读取。
+	DataSource string `json:"dataSource,omitempty"`
+	// Icon 是卡片头部的小图标，目前支持 "clock"（定时任务）；未知值退回
+	// 通用卡片图标，不影响可用性。
+	Icon string `json:"icon,omitempty"`
+	// Entry 是卡片模块，相对应用目录，默认 "card.js"。
+	Entry string `json:"entry,omitempty"`
+	// IDField 是 details 里表示记录 id 的字段，默认 "id"。
+	IDField string `json:"idField,omitempty"`
+	// ReadPath 是带后台应用按 id 取卡片数据的相对路径模板，如
+	// "/api/todos/{{id}}"。设置后卡片模块的 readCard() 会通过平台代理请求
+	// 应用自己的后端；纯前端应用没有后端，改用 DataSource。
+	ReadPath string `json:"readPath,omitempty"`
+}
+
+// CardAttribute 声明一个标签属性。
+type CardAttribute struct {
+	Name     string `json:"name"`
+	Required bool   `json:"required,omitempty"`
+	Type     string `json:"type,omitempty"`
 }
 
 // 应用 id 允许的字符。刻意收窄到小写+数字+连字符：id 同时是目录名、
@@ -121,6 +171,34 @@ func (m *Manifest) Validate() error {
 		return fmt.Errorf("name is required")
 	}
 
+	if err := m.validateKindFields(); err != nil {
+		return err
+	}
+
+	if m.Hidden && m.Card == nil {
+		return fmt.Errorf("hidden requires a card declaration: a hidden app with no card is unreachable")
+	}
+
+	// 能力名必须出现在能力表里。写错一个字母时，应用会在第一次调用才 403；
+	// 这里在装的时候就报出来，并告诉它有哪些可选。
+	for _, name := range m.Capabilities {
+		if !IsKnownCapability(name) {
+			return fmt.Errorf("capabilities: %q is unknown (known: %s)", name, strings.Join(KnownCapabilities(), ", "))
+		}
+	}
+
+	if m.Card != nil {
+		if err := m.validateCard(); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+// validateKindFields checks the fields that only make sense for one kind.
+// Split out of Validate to keep that function's branching readable.
+func (m *Manifest) validateKindFields() error {
 	switch m.Kind {
 	case KindHosted:
 		if len(m.Command) == 0 {
@@ -150,8 +228,87 @@ func (m *Manifest) Validate() error {
 			return fmt.Errorf("kind %q must not set healthPath (it has no process to check)", KindFrontend)
 		}
 	}
-
 	return nil
+}
+
+func (m *Manifest) validateCard() error {
+	spec, _ := m.CardSpec()
+	if err := cardkit.Validate(spec); err != nil {
+		return err
+	}
+	// An id-only card cannot render without a reader, and a reader is a
+	// capability. Requiring the declaration here turns "the card silently
+	// shows nothing" into a manifest error at install time.
+	if m.Card.DataSource != "" {
+		if m.Kind != KindFrontend {
+			return fmt.Errorf("card dataSource %q requires kind %q: hosted apps use readPath", m.Card.DataSource, KindFrontend)
+		}
+		if !m.HasCapability(CapabilityCardRead) {
+			return fmt.Errorf("card dataSource %q requires capability %q", m.Card.DataSource, CapabilityCardRead)
+		}
+	}
+	if m.Card.ReadPath != "" {
+		if m.Kind != KindHosted {
+			return fmt.Errorf("card readPath requires kind %q: only a hosted app has a backend to read", KindHosted)
+		}
+		if m.Card.DataSource != "" {
+			return fmt.Errorf("card cannot set both readPath and dataSource")
+		}
+		if err := validateCardReadPath(m.Card.ReadPath); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// validateCardReadPath keeps the path a card module can ask the host to fetch
+// inside its own app. The proxy already authenticates, but a card must not be
+// able to reach another app or a platform route by writing "../".
+func validateCardReadPath(path string) error {
+	if !strings.HasPrefix(path, "/") {
+		return fmt.Errorf("card readPath %q must start with /", path)
+	}
+	if !strings.Contains(path, "{{id}}") {
+		return fmt.Errorf("card readPath %q must contain {{id}}", path)
+	}
+	lower := strings.ToLower(path)
+	for _, bad := range []string{"..", "//", "\\", "%2e", "%2f", "%5c"} {
+		if strings.Contains(lower, bad) {
+			return fmt.Errorf("card readPath %q must not contain %q", path, bad)
+		}
+	}
+	return nil
+}
+
+// CardSpec returns this app's card declaration in the form the card registry
+// consumes.
+func (m *Manifest) CardSpec() (cardkit.Spec, bool) {
+	if m.Card == nil {
+		return cardkit.Spec{}, false
+	}
+	attrs := make([]cardkit.Attr, 0, len(m.Card.Attributes))
+	for _, a := range m.Card.Attributes {
+		typ := cardkit.AttrType(a.Type)
+		if typ == "" {
+			typ = cardkit.AttrString
+		}
+		attrs = append(attrs, cardkit.Attr{Name: a.Name, Required: a.Required, Type: typ})
+	}
+	return cardkit.Spec{
+		Tag:          m.Card.Tag,
+		App:          m.ID,
+		Title:        m.Card.Title,
+		Fallback:     m.Card.Fallback,
+		Attributes:   attrs,
+		DataSource:   m.Card.DataSource,
+		ReadPath:     m.Card.ReadPath,
+		Kind:         string(m.Kind),
+		Icon:         m.Card.Icon,
+		Entry:        m.Card.Entry,
+		Prompt:       m.Card.Prompt,
+		PromptScope:  m.Card.PromptScope,
+		Capabilities: m.Capabilities,
+	}, true
 }
 
 // envAppPort 是平台分配给应用进程的端口变量名。

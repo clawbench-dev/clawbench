@@ -38,19 +38,18 @@ import { stripGroupProtocolTags, stripGoalSatisfiedTag } from '@/utils/groupRout
  * the next prompt). `stripGoalSatisfiedTag` touches ONLY that tag — it never
  * truncates mention-like prose, so 58879 cannot recur.
  *
- *   - assistant: the speakable text (skips tool/thinking noise), else the summary;
+ *   - assistant: the speakable text (skips tool/thinking noise);
  *   - user: the message content.
  */
 export function quotableMessageText(
   role: string | undefined,
   blocks: Array<Record<string, unknown>> | undefined,
   content: string | undefined,
-  summary: string | undefined,
   isGroup: boolean,
 ): string {
   const raw = role === 'user'
     ? extractSpeakableText(blocks || []) || content || ''
-    : extractSpeakableText(blocks || []) || summary || ''
+    : extractSpeakableText(blocks || [])
   return (isGroup ? stripGroupProtocolTags(raw) : stripGoalSatisfiedTag(raw)).trim()
 }
 

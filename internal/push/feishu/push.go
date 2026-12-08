@@ -37,30 +37,29 @@ func PushSessionEvent(sessionID, status, sessionTitle, responsePreview, projectP
 	}
 
 	var title, content string
-	shortID := common.ShortSessionID(sessionID)
 
 	switch status {
 	case "completed":
 		title = common.T("PushSessionCompleted")
-		replyHint := "\n\n---\n" + common.T("PushReplyHintSend", map[string]any{"ID": shortID})
-		content = fmt.Sprintf("**%s**: %s\n**%s**: %s\n\n%s%s",
+		replyHint := "\n\n---\n" + common.T("PushReplyHintSend")
+		content = fmt.Sprintf("**%s**: %s\n\n**%s**: %s\n\n%s%s",
 			common.T("PushLabelSession"), sessionTitle,
 			common.T("PushLabelProject"), projectPath,
 			truncateForFeishu(responsePreview),
 			replyHint)
 	case "cancelled":
 		title = common.T("PushSessionCancelled")
-		replyHint := "\n\n---\n" + common.T("PushReplyHintSend", map[string]any{"ID": shortID})
-		content = fmt.Sprintf("**%s**: %s\n**%s**: %s\n\n%s%s",
+		replyHint := "\n\n---\n" + common.T("PushReplyHintSend")
+		content = fmt.Sprintf("**%s**: %s\n\n**%s**: %s\n\n%s%s",
 			common.T("PushLabelSession"), sessionTitle,
 			common.T("PushLabelProject"), projectPath,
 			truncateForFeishu(responsePreview),
 			replyHint)
 	case "permission_pending":
 		title = common.T("PushActionRequired")
-		replyHint := "\n\n---\n" + common.T("PushReplyHintQueue", map[string]any{"ID": shortID})
+		replyHint := "\n\n---\n" + common.T("PushReplyHintQueue")
 		detail := formatPermissionDetail(toolName, toolInput)
-		content = fmt.Sprintf("**%s**: %s\n**%s**: %s\n\n%s%s",
+		content = fmt.Sprintf("**%s**: %s\n\n**%s**: %s\n\n%s%s",
 			common.T("PushLabelSession"), sessionTitle,
 			common.T("PushLabelProject"), projectPath,
 			detail,
@@ -107,24 +106,24 @@ func PushTaskEvent(taskID, status, taskName, responsePreview, projectPath string
 	switch status {
 	case "running":
 		title = common.T("PushTaskStarted")
-		content = fmt.Sprintf("**%s**: %s\n**%s**: %s",
+		content = fmt.Sprintf("**%s**: %s\n\n**%s**: %s",
 			common.T("PushLabelTask"), taskName,
 			common.T("PushLabelProject"), projectPath)
 	case "completed":
 		title = common.T("PushTaskCompleted")
-		content = fmt.Sprintf("**%s**: %s\n**%s**: %s\n\n%s",
+		content = fmt.Sprintf("**%s**: %s\n\n**%s**: %s\n\n%s",
 			common.T("PushLabelTask"), taskName,
 			common.T("PushLabelProject"), projectPath,
 			truncateForFeishu(responsePreview))
 	case "failed":
 		title = common.T("PushTaskFailed")
-		content = fmt.Sprintf("**%s**: %s\n**%s**: %s\n\n%s",
+		content = fmt.Sprintf("**%s**: %s\n\n**%s**: %s\n\n%s",
 			common.T("PushLabelTask"), taskName,
 			common.T("PushLabelProject"), projectPath,
 			truncateForFeishu(responsePreview))
 	case "cancelled":
 		title = common.T("PushTaskCancelled")
-		content = fmt.Sprintf("**%s**: %s\n**%s**: %s\n\n%s",
+		content = fmt.Sprintf("**%s**: %s\n\n**%s**: %s\n\n%s",
 			common.T("PushLabelTask"), taskName,
 			common.T("PushLabelProject"), projectPath,
 			truncateForFeishu(responsePreview))

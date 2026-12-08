@@ -187,6 +187,7 @@ import { renderMarkdownHtml } from '@/composables/useMarkdownRenderer'
 import { useFilePathAnnotation } from '@/composables/useFilePathAnnotation'
 import { verifyCommitHashes } from '@/composables/useCommitHashAnnotation'
 import { useCodeLinkPreview, handleVerifiedFilePathClick } from '@/composables/useCodeLinkPreview'
+import { handleCommitAnnotationClick } from '@/composables/useCommitDetailPopover'
 import { useLocalhostUrlClickHandler } from '@/composables/useLocalhostAnnotation'
 import { handleCodeBlockClick, handleTableBlockClick } from '@/composables/useCodeBlockHeader'
 import { useDoubleClickCopy } from '@/composables/useDoubleClickCopy'
@@ -332,14 +333,8 @@ function handleContentClick(event: MouseEvent) {
 
   const target = event.target as HTMLElement | null
 
-  const commitEl = target?.closest('.chat-commit-hash, .chat-commit-open-btn')
-  if (commitEl) {
-    event.preventDefault()
-    event.stopPropagation()
-    const sha = commitEl.getAttribute('data-commit-sha')
-    if (sha) window.dispatchEvent(new CustomEvent('navigate-to-commit', { detail: { sha } }))
-    return
-  }
+  // Commit annotation: chip → detail card, git button → commit files.
+  if (handleCommitAnnotationClick(event)) return
 
   const btn = target?.closest<HTMLElement>('.chat-file-open-btn[data-file-path]')
   const dirEl = target?.closest<HTMLElement>('.chat-file-path[data-file-path][data-path-type="dir"]')

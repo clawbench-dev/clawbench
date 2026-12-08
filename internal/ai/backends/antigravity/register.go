@@ -30,7 +30,8 @@ func init() {
 	backends.Register(&backends.BackendPlugin{
 		ID: "antigravity",
 		Spec: model.BackendSpec{
-			ID: "antigravity", Backend: "antigravity", DefaultCmd: "agy", Name: "Antigravity", Specialty: "Google 编码代理",
+			LoginHint: "运行 agy acp --login",
+			ID:        "antigravity", Backend: "antigravity", DefaultCmd: "agy", Name: "Antigravity", Specialty: "Google 编码代理",
 			ThinkingEffortLevels: []string{"low", "medium", "high"},
 			AcpCommand:           "agy acp",
 			ACPLoadSession:       true,

@@ -165,6 +165,13 @@ func InstallAgent(backendID, command string) (*AgentInstallResult, error) {
 		return nil, ErrAgentInstallEmptyCommand
 	}
 
+	// Agent CLIs go into ClawBench's own npm prefix, never npm's default global
+	// prefix. The default belongs to whichever npm is first on PATH and is
+	// root-owned whenever Node.js came from the system package manager — that is
+	// what made the one-click install demand sudo. The managed prefix is
+	// writable by the user running ClawBench, so no elevation is ever needed.
+	command = platform.WithManagedNpmPrefix(command)
+
 	agentInstallMu.Lock()
 	if agentInstallRunning {
 		agentInstallMu.Unlock()
@@ -224,6 +231,12 @@ func InstallAgent(backendID, command string) (*AgentInstallResult, error) {
 		"backend", backendID,
 		"elapsed", elapsed,
 		"output_tail", output)
+
+	// The install just created the prefix's bin directory. Put it on PATH now,
+	// before the caller rescans: discovery resolves CLIs through this process's
+	// PATH, and without this the new agent stays invisible until a restart.
+	platform.PrependManagedNpmPath()
+
 	return &AgentInstallResult{
 		Backend:    backendID,
 		Command:    command,

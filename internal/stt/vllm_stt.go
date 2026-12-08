@@ -53,6 +53,30 @@ func NewVLLMProvider(baseURL, model, apiKey, language string) *VLLMProvider {
 	}
 }
 
+// whisperPromptLimit bounds the hint. Whisper keeps about 224 tokens of
+// prompt; a Chinese character is roughly one token, so this is deliberately
+// conservative — the beginning of the list is the part that survives.
+const whisperPromptLimit = 400
+
+// whisperPrompt joins the dialog context and the preferred spellings into one
+// prompt. The words go last: a truncated prompt keeps the context, and the
+// list is ordered by importance already.
+func whisperPrompt(contextText string, hotwords []string) string {
+	parts := make([]string, 0, 2)
+	if c := strings.TrimSpace(contextText); c != "" {
+		parts = append(parts, c)
+	}
+	if len(hotwords) > 0 {
+		parts = append(parts, strings.Join(hotwords, "、"))
+	}
+	prompt := strings.Join(parts, "\n")
+	runes := []rune(prompt)
+	if len(runes) > whisperPromptLimit {
+		prompt = string(runes[:whisperPromptLimit])
+	}
+	return strings.TrimSpace(prompt)
+}
+
 // openaiTranscribeResponse is the OpenAI-compatible transcription response.
 type openaiTranscribeResponse struct {
 	Text string `json:"text"`
@@ -79,6 +103,16 @@ func buildSTTEndpointURL(baseURL, defaultPath string) string {
 
 // Transcribe recognizes speech from audioReader and returns the text.
 func (p *VLLMProvider) Transcribe(ctx context.Context, audioReader io.Reader, language string) (string, error) {
+	return p.TranscribeContext(ctx, audioReader, language, StreamOptions{})
+}
+
+// TranscribeContext is Transcribe plus the recognition hint.
+//
+// Whisper has no hotword list; it has a free-text prompt that biases decoding.
+// Context and the project's own spellings therefore travel together in one
+// `prompt` field. It is a hint, not a constraint: a long prompt is truncated by
+// the model, so the list is capped here.
+func (p *VLLMProvider) TranscribeContext(ctx context.Context, audioReader io.Reader, language string, opts StreamOptions) (string, error) {
 	lang := p.Language
 	if language != "" {
 		lang = language
@@ -103,6 +137,9 @@ func (p *VLLMProvider) Transcribe(ctx context.Context, audioReader io.Reader, la
 	}
 	if lang != "" {
 		_ = writer.WriteField("language", lang)
+	}
+	if prompt := whisperPrompt(opts.Context, opts.Hotwords); prompt != "" {
+		_ = writer.WriteField("prompt", prompt)
 	}
 	if err = writer.Close(); err != nil {
 		return "", fmt.Errorf("stt: close multipart: %w", err)

@@ -11,7 +11,8 @@ func init() {
 	backends.Register(&backends.BackendPlugin{
 		ID: "qoder",
 		Spec: model.BackendSpec{
-			ID: "qoder", Backend: "qoder", DefaultCmd: "qodercli", Name: "Qoder", Specialty: "AI 编码助手",
+			LoginHint: "运行 qodercli login",
+			ID:        "qoder", Backend: "qoder", DefaultCmd: "qodercli", Name: "Qoder", Specialty: "AI 编码助手",
 			AcpCommand:     "qodercli --acp",
 			ACPLoadSession: true,
 			InstallCmd:     "curl -fsSL https://qoder.com/install | bash",
@@ -35,6 +36,11 @@ func init() {
 			ParseToolCall:       claude.ParseACPToolCall,
 			ParseToolCallUpdate: claude.ParseACPToolCallUpdate,
 			ExtractMeta:         claude.ExtractMeta,
+		},
+		ACP: &backends.ACPPlugin{
+			// SpawnHooks turns on the CLI's token reporting; without it every
+			// turn's usage is zero (see spawn.go).
+			SpawnHooks: spawnHooks(),
 		},
 		// No ModelSource: the only local source was Qoder's localized
 		// dynamic-texts table, which is a UI string table rather than a model

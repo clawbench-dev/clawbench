@@ -233,7 +233,7 @@
   >
     <div
       ref="cardRef"
-      class="code-link-preview-floating"
+      class="code-link-preview-floating anchored-card"
       :class="{
         'is-dragging': isDraggingCard,
         'is-resizing': isResizingCard,
@@ -579,14 +579,17 @@ import { getFileType } from '@/utils/fileType'
 import { copyText } from '@/utils/clipboard'
 import { buildLocalFileUrl, downloadFileByPath } from '@/utils/download'
 import { buildHtmlPreviewSrc } from '@/utils/htmlPreview'
-import { clampCardPosition, splitHighlightedHtml, getAppHeaderBottom, SCROLL_LOAD_STEP } from '@/utils/codeLinkPreview'
-import { toFixedCSS, useSettingsConfig, getZoomedViewport } from '@/composables/useSettingsConfig'
-import { designToCss } from '@/utils/uiScale'
+import { splitHighlightedHtml, SCROLL_LOAD_STEP } from '@/utils/codeLinkPreview'
+import { useSettingsConfig } from '@/composables/useSettingsConfig'
 import { useQuoteQuestion } from '@/composables/useQuoteQuestion'
+import { useAnchoredCard } from '@/composables/useAnchoredCard'
 import { quoteItemFromTarget } from '@/utils/quoteItem.ts'
 import { store } from '@/stores/app'
 import { navToFileInManager } from '@/composables/useFilePathAnnotation'
 import type { useCodeLinkPreview } from '@/composables/useCodeLinkPreview'
+// The box (size/radius/shadow/stacking) is the shared anchored-card shell; the
+// preview's own stylesheet below only carries its variants and inner chrome.
+import '@/assets/anchored-card.css'
 import '@/assets/code-link-preview.css'
 
 const props = withDefaults(defineProps<{
@@ -1154,205 +1157,37 @@ const onCardPointerLeave = () => {
   props.preview.onCardPointerLeave()
 }
 
-// Dragging coordinates in viewport pixels
-const dragX = ref<number | null>(null)
-const dragY = ref<number | null>(null)
-const isDraggingCard = ref(false)
-let isDragging = false
-let isDragMoved = false
-let cachedCardWidth = 0
-let cachedCardHeight = 0
-let dragTarget: HTMLElement | null = null
-let dragPointerId: number | null = null
-let startPointerX = 0
-let startPointerY = 0
-let startCardX = 0
-let startCardY = 0
+// Drag, resize and the inline box come from the shared anchored-card
+// composable — the commit-detail card is the other consumer, and the two must
+// behave identically (not just look alike). See useAnchoredCard.
+const {
+  dragX,
+  dragY,
+  cardW,
+  cardH,
+  isDraggingCard,
+  isResizingCard,
+  cachedCardWidth,
+  cardStyle,
+  onDragPointerDown,
+  onResizePointerDown,
+  resetCard,
+  syncPlacementWithCard,
+  clampCurrentPosition,
+  bindAnchor,
+} = useAnchoredCard({
+  cardRef,
+  enabled: () => !props.docked,
+  placement: props.preview.placement,
+  updatePlacement: (anchor, width, height) => props.preview.updatePlacement(anchor, width, height),
+  pin: () => props.preview.pin(),
+  onDragStart: () => hideTooltip(true),
+  growsToAvailableHeight: () => growsToAvailableHeight.value,
+})
+bindAnchor(() => props.preview.target.value?.anchorEl)
+
+/** Observes the card box so a content-driven size change re-clamps placement. */
 let resizeObserver: ResizeObserver | null = null
-let dragEffectiveMaxY = 0
-let dragEffectiveMinY = 0
-let dragEffectiveMaxX = 0
-let dragEffectiveMinX = 0
-let dragRafId: number | null = null
-let pendingPointerX = 0
-let pendingPointerY = 0
-
-// ── User resize (drag the bottom-right corner) ─────────────────────────────
-// The card is content-sized: without an explicit size its height is whatever
-// the body happens to be (a 150px iframe, three lines of code, a long
-// document). Dragging the grip pins the box so the user decides how much room
-// the preview gets, and the body scrolls inside it from then on.
-//
-// Both axes are stored in viewport pixels (the same space as dragX/dragY and
-// getBoundingClientRect) and converted through toFixedCSS on the way into CSS,
-// so the size survives a UI-scale change like every other inline coordinate.
-//
-// `null` means "not user-sized yet" — the card keeps its content-driven size
-// and the CSS caps apply.
-const cardW = ref<number | null>(null)
-const cardH = ref<number | null>(null)
-const isResizingCard = ref(false)
-
-/**
- * Floor for a resized card, in DESIGN px. Below this the header, the tool row
- * and a couple of body lines no longer fit.
- *
- * Design px, not viewport px: the card's own header/rows are sized through
- * `--dp`, so they grow with the UI scale while the viewport does not. Compared
- * raw against `vp.width` (CSS px), a 200% user could drag the card down to
- * 320 CSS px = 160 design px and the title row would collide with the tool row.
- * Every comparison therefore goes through `minCardWidth()` / `minCardHeight()`.
- */
-const MIN_CARD_WIDTH = 320
-const MIN_CARD_HEIGHT = 160
-
-/** The design floors converted to the CSS px `cardW`/`cardH` are stored in. */
-const minCardWidth = () => designToCss(MIN_CARD_WIDTH)
-const minCardHeight = () => designToCss(MIN_CARD_HEIGHT)
-
-let resizeStartWidth = 0
-let resizeStartHeight = 0
-let resizeStartPointerX = 0
-let resizeStartPointerY = 0
-let resizePointerId: number | null = null
-let resizeTarget: HTMLElement | null = null
-let resizeRafId: number | null = null
-let pendingResizeX = 0
-let pendingResizeY = 0
-/** Timestamp of the previous grip pointerdown, for the double-click reset. */
-let lastGripDownAt = 0
-/** Whether the previous grip gesture actually resized (a tap must not reset). */
-let lastGripMoved = false
-
-/** Double-click / double-tap window on the grip, matching the platform feel. */
-const GRIP_DOUBLE_TAP_MS = 350
-
-/** Reset a user-sized card back to its content-driven size (grip dblclick). */
-const resetCardSize = () => {
-  cardW.value = null
-  cardH.value = null
-  nextTick(() => {
-    // Placement was computed against the old box; re-derive it so the card
-    // does not stay clamped to a size it no longer has.
-    syncPlacementWithCard(true)
-  })
-}
-
-const updateResizeSize = () => {
-  resizeRafId = null
-  if (!isResizingCard.value) return
-
-  const vp = typeof window !== 'undefined' ? getZoomedViewport() : { width: 1024, height: 768 }
-  const topSafe = (typeof window !== 'undefined' ? getAppHeaderBottom() : 40) + 12
-  const left = dragX.value ?? 12
-  const top = dragY.value ?? topSafe
-  // Never grow past the viewport from the card's own origin: the card is
-  // anchored top-left, so the room it has is what is left to its right/bottom.
-  const maxW = Math.max(minCardWidth(), vp.width - left - 12)
-  const maxH = Math.max(minCardHeight(), vp.height - top - 12)
-
-  const nextW = resizeStartWidth + (pendingResizeX - resizeStartPointerX)
-  const nextH = resizeStartHeight + (pendingResizeY - resizeStartPointerY)
-  cardW.value = Math.round(Math.min(Math.max(nextW, minCardWidth()), maxW))
-  cardH.value = Math.round(Math.min(Math.max(nextH, minCardHeight()), maxH))
-}
-
-const onResizePointerDown = (e: PointerEvent) => {
-  if (props.docked) return
-  if (e.button !== 0 && e.button !== undefined) return
-  if (!cardRef.value) return
-  // The grip sits inside the card, whose outside-click handler would otherwise
-  // close it on pointerdown. Stop the propagation and the text selection a
-  // pointer drag would otherwise start.
-  e.preventDefault()
-  e.stopPropagation()
-
-  // Double-click (or double-tap on a coarse pointer) resets the box. Handled
-  // here rather than with @dblclick because a touch device never fires it: the
-  // first tap of the pair goes through this same pointerdown path.
-  const now = Date.now()
-  if (now - lastGripDownAt < GRIP_DOUBLE_TAP_MS && !lastGripMoved) {
-    lastGripDownAt = 0
-    lastGripMoved = false
-    resetCardSize()
-    return
-  }
-  lastGripDownAt = now
-  lastGripMoved = false
-
-  hideTooltip(true)
-  // Resizing implies the user wants this card to stay put.
-  props.preview.pin()
-
-  const rect = cardRef.value.getBoundingClientRect()
-  resizeStartWidth = rect.width
-  resizeStartHeight = rect.height
-  resizeStartPointerX = e.clientX
-  resizeStartPointerY = e.clientY
-  pendingResizeX = e.clientX
-  pendingResizeY = e.clientY
-  // Anchor the card where it currently sits so the pinned size has a fixed
-  // origin; a still-anchored card would otherwise re-place itself mid-drag.
-  if (dragX.value === null) dragX.value = rect.left
-  if (dragY.value === null) dragY.value = rect.top
-
-  isResizingCard.value = true
-  resizeTarget = e.currentTarget as HTMLElement
-  resizePointerId = e.pointerId
-  try {
-    resizeTarget?.setPointerCapture?.(e.pointerId)
-  } catch {
-    // ignore
-  }
-
-  resizeTarget?.addEventListener('pointerup', onResizePointerUp, { once: true })
-  resizeTarget?.addEventListener('pointercancel', onResizePointerUp, { once: true })
-  window.addEventListener('pointermove', onResizePointerMove)
-  window.addEventListener('pointerup', onResizePointerUp, { once: true })
-  window.addEventListener('pointercancel', onResizePointerUp, { once: true })
-
-  document.body.classList.add('code-preview-resizing')
-}
-
-const onResizePointerMove = (e: PointerEvent) => {
-  if (!isResizingCard.value) return
-  // A gesture that moves is a resize, never the first half of a double-tap.
-  if (Math.abs(e.clientX - resizeStartPointerX) > 2 || Math.abs(e.clientY - resizeStartPointerY) > 2) {
-    lastGripMoved = true
-  }
-  pendingResizeX = e.clientX
-  pendingResizeY = e.clientY
-  if (resizeRafId === null) {
-    resizeRafId = requestAnimationFrame(updateResizeSize)
-  }
-}
-
-const stopResizing = (e?: PointerEvent) => {
-  if (!isResizingCard.value) return
-  isResizingCard.value = false
-  document.body.classList.remove('code-preview-resizing')
-  window.removeEventListener('pointermove', onResizePointerMove)
-  if (resizeRafId !== null) {
-    cancelAnimationFrame(resizeRafId)
-    resizeRafId = null
-  }
-
-  const target = (e?.currentTarget as HTMLElement) || resizeTarget
-  const pointerId = e?.pointerId ?? resizePointerId
-  if (target && pointerId !== null) {
-    try {
-      target?.releasePointerCapture?.(pointerId)
-    } catch {
-      // ignore
-    }
-  }
-  resizeTarget = null
-  resizePointerId = null
-}
-
-const onResizePointerUp = (e: PointerEvent) => {
-  stopResizing(e)
-}
 
 const targetFilePath = computed(() => props.preview.target.value?.filePath || '')
 
@@ -1435,7 +1270,7 @@ let tooltipWarmTimer: ReturnType<typeof setTimeout> | null = null
 let isTooltipWarm = false
 
 const tooltipStyle = computed(() => {
-  const cardW = cachedCardWidth || (cardRef.value ? cardRef.value.offsetWidth : 600)
+  const cardW = cachedCardWidth() || (cardRef.value ? cardRef.value.offsetWidth : 600)
   const x = tooltipState.x
   const y = tooltipState.y
   const isTop = tooltipState.placement === 'top'
@@ -1695,71 +1530,6 @@ const scrollToTargetLine = () => {
 const growsToAvailableHeight = computed(
   () => isMediaView.value || (isRenderedView.value && isHtmlView.value),
 )
-const mediaMaxHeightCss = (clampPx: number) =>
-  growsToAvailableHeight.value
-    ? `${clampPx}px`
-    : `min(65vh, 480px, ${clampPx}px)`
-
-const cardStyle = computed(() => {
-  // Docked: the pane owns position/size (flex + split ratio), so no inline
-  // float styles — CSS handles it entirely.
-  if (props.docked) return {}
-
-  const style: Record<string, string> = {}
-  const userSized = cardW.value !== null || cardH.value !== null
-  // A user-dragged size is authoritative on the axis it was set: the
-  // stylesheet caps (720px wide, min(65vh, 480px) / 88vh tall) are
-  // content-driven defaults, and an inline `height` alone would still be
-  // clipped by them. Only the viewport remains as a bound.
-  if (cardW.value !== null) {
-    style.width = `${toFixedCSS(cardW.value)}px`
-    style.maxWidth = 'calc(100vw - 24px)'
-  }
-  if (cardH.value !== null) {
-    style.height = `${toFixedCSS(cardH.value)}px`
-    style.maxHeight = 'calc(100vh - 24px)'
-  }
-
-  if (dragX.value !== null && dragY.value !== null) {
-    style.left = `${toFixedCSS(dragX.value)}px`
-    style.top = `${toFixedCSS(dragY.value)}px`
-    // 拖拽期间锁定高度尺寸，作为整体刚体平移，彻底消除每帧 reflow 和底部粘滞拉伸感
-    if (isDraggingCard.value && cachedCardHeight > 0) {
-      style.height = `${toFixedCSS(cachedCardHeight)}px`
-      style.maxHeight = `${toFixedCSS(cachedCardHeight)}px`
-    } else if (!userSized) {
-      const vp = typeof window !== 'undefined' ? getZoomedViewport() : { width: 1024, height: 768 }
-      const edgeMargin = 12
-      const availableBelow = Math.max(120, vp.height - dragY.value - edgeMargin)
-      const plcMaxHeight = props.preview.placement.value?.maxHeight
-      const dynamicMaxHeight = plcMaxHeight
-        ? Math.min(availableBelow, Math.max(plcMaxHeight, availableBelow))
-        : availableBelow
-      style.maxHeight = mediaMaxHeightCss(toFixedCSS(dynamicMaxHeight))
-    }
-    return style
-  }
-  const plc = props.preview.placement.value
-  if (plc) {
-    style.left = plc.cssLeft
-    style.top = plc.cssTop
-    if (!userSized && plc.maxHeight && plc.maxHeight > 0) {
-      style.maxHeight = mediaMaxHeightCss(toFixedCSS(plc.maxHeight))
-    }
-    return style
-  }
-  const anchor = props.preview.target.value?.anchorEl
-  if (anchor && typeof anchor.getBoundingClientRect === 'function') {
-    const r = anchor.getBoundingClientRect()
-    style.left = `${toFixedCSS(Math.max(16, r.left))}px`
-    style.top = `${toFixedCSS(r.bottom + 8)}px`
-    return style
-  }
-  style.left = '16px'
-  style.top = '60px'
-  return style
-})
-
 const handleCopy = () => {
   const code = props.preview.slicedCode.value?.code
   if (!code) return
@@ -1817,209 +1587,6 @@ const onDocumentPointerDown = (e: PointerEvent) => {
   props.preview.close()
 }
 
-// Drag handling
-const updateDragPosition = () => {
-  dragRafId = null
-  if (!cardRef.value || !isDragging) return
-  const deltaX = pendingPointerX - startPointerX
-  const deltaY = pendingPointerY - startPointerY
-  const nextX = startCardX + deltaX
-  const nextY = startCardY + deltaY
-
-  const vp = typeof window !== 'undefined' ? getZoomedViewport() : { width: 1024, height: 768 }
-  const topSafe = (typeof window !== 'undefined' ? getAppHeaderBottom() : 40) + 12
-  const normalMaxY = Math.max(topSafe, vp.height - cachedCardHeight - 12)
-  const normalMaxX = Math.max(12, vp.width - cachedCardWidth - 12)
-
-  // Monotonic convergence towards normal bounds: prevent step jump / jitter on first frame
-  if (nextY <= normalMaxY) {
-    dragEffectiveMaxY = normalMaxY
-  } else {
-    dragEffectiveMaxY = Math.min(dragEffectiveMaxY, Math.max(normalMaxY, nextY))
-  }
-
-  if (nextY >= topSafe) {
-    dragEffectiveMinY = topSafe
-  } else {
-    dragEffectiveMinY = Math.max(dragEffectiveMinY, Math.min(topSafe, nextY))
-  }
-
-  if (nextX <= normalMaxX) {
-    dragEffectiveMaxX = normalMaxX
-  } else {
-    dragEffectiveMaxX = Math.min(dragEffectiveMaxX, Math.max(normalMaxX, nextX))
-  }
-
-  if (nextX >= 12) {
-    dragEffectiveMinX = 12
-  } else {
-    dragEffectiveMinX = Math.max(dragEffectiveMinX, Math.min(12, nextX))
-  }
-
-  const clampedX = Math.min(Math.max(nextX, dragEffectiveMinX), dragEffectiveMaxX)
-  const clampedY = Math.min(Math.max(nextY, dragEffectiveMinY), dragEffectiveMaxY)
-
-  dragX.value = clampedX
-  dragY.value = clampedY
-}
-
-const onDragPointerDown = (e: PointerEvent) => {
-  // A docked pane is not draggable — it is laid out by the caller's split.
-  if (props.docked) return
-  if (e.button !== 0 && e.button !== undefined) return
-  if (!cardRef.value) return
-
-  // Ignore clicks on actionable buttons/inputs
-  const targetEl = e.target as HTMLElement | null
-  if (targetEl?.closest('button, input, a, .code-preview-btn')) return
-
-  hideTooltip(true)
-  props.preview.pin()
-
-  const cardRect = cardRef.value.getBoundingClientRect()
-  cachedCardWidth = cardRect.width
-  cachedCardHeight = cardRect.height
-  startPointerX = e.clientX
-  startPointerY = e.clientY
-  pendingPointerX = e.clientX
-  pendingPointerY = e.clientY
-  startCardX = dragX.value !== null ? dragX.value : cardRect.left
-  startCardY = dragY.value !== null ? dragY.value : cardRect.top
-
-  dragX.value = startCardX
-  dragY.value = startCardY
-  isDragging = true
-  isDraggingCard.value = true
-  isDragMoved = false
-
-  const vp = typeof window !== 'undefined' ? getZoomedViewport() : { width: 1024, height: 768 }
-  const topSafe = (typeof window !== 'undefined' ? getAppHeaderBottom() : 40) + 12
-  const normalMaxY = Math.max(topSafe, vp.height - cachedCardHeight - 12)
-  const normalMaxX = Math.max(12, vp.width - cachedCardWidth - 12)
-
-  // Initialize monotonic convergence bounds: if already outside safe area, smoothly converge without step jump
-  dragEffectiveMaxY = Math.max(normalMaxY, startCardY)
-  dragEffectiveMinY = Math.min(topSafe, startCardY)
-  dragEffectiveMaxX = Math.max(normalMaxX, startCardX)
-  dragEffectiveMinX = Math.min(12, startCardX)
-
-  dragTarget = e.currentTarget as HTMLElement
-  dragPointerId = e.pointerId
-  try {
-    dragTarget?.setPointerCapture?.(e.pointerId)
-  } catch {
-    // ignore
-  }
-
-  dragTarget?.addEventListener('pointerup', onDragPointerUp, { once: true })
-  dragTarget?.addEventListener('pointercancel', onDragPointerCancel, { once: true })
-  window.addEventListener('pointermove', onDragPointerMove)
-  window.addEventListener('pointerup', onDragPointerUp, { once: true })
-  window.addEventListener('pointercancel', onDragPointerCancel, { once: true })
-
-  document.body.classList.add('code-preview-dragging')
-}
-
-const onDragPointerMove = (e: PointerEvent) => {
-  if (!isDragging || !cardRef.value) return
-  pendingPointerX = e.clientX
-  pendingPointerY = e.clientY
-  if (!isDragMoved && (Math.abs(e.clientX - startPointerX) > 5 || Math.abs(e.clientY - startPointerY) > 5)) {
-    isDragMoved = true
-  }
-
-  if (dragRafId === null) {
-    dragRafId = requestAnimationFrame(updateDragPosition)
-  }
-}
-
-const stopDragging = (e?: PointerEvent) => {
-  if (!isDragging) return
-  isDragging = false
-  isDraggingCard.value = false
-  document.body.classList.remove('code-preview-dragging')
-  window.removeEventListener('pointermove', onDragPointerMove)
-
-  if (dragRafId !== null) {
-    cancelAnimationFrame(dragRafId)
-    dragRafId = null
-  }
-
-  const target = (e?.currentTarget as HTMLElement) || dragTarget
-  const pointerId = e?.pointerId ?? dragPointerId
-  if (target && pointerId !== null) {
-    try {
-      target?.releasePointerCapture?.(pointerId)
-    } catch {
-      // ignore
-    }
-  }
-  dragTarget = null
-  dragPointerId = null
-}
-
-const onDragPointerUp = (e: PointerEvent) => {
-  stopDragging(e)
-}
-
-const onDragPointerCancel = (e: PointerEvent) => {
-  stopDragging(e)
-}
-
-const syncPlacementWithCard = (force = false) => {
-  // Docked panes have no float placement to sync.
-  if (props.docked) return
-  if (!cardRef.value || dragX.value !== null || dragY.value !== null) return
-  const isPinned = props.preview.mode.value === 'pinned'
-  const cardRect = cardRef.value.getBoundingClientRect()
-  if (cardRect.width <= 0 || cardRect.height <= 0) return
-
-  // If pinned and already has placement, keep current position so it doesn't jump on document scroll.
-  // Exception: if forced (e.g. content first loaded/measured) or card overflows viewport bounds, adjust it.
-  if (!force && isPinned && props.preview.placement.value) {
-    const vp = typeof window !== 'undefined' ? getZoomedViewport() : { width: 1024, height: 768 }
-    const edgeMargin = 12
-    const isOverflowing = cardRect.bottom > vp.height - edgeMargin || cardRect.right > vp.width - edgeMargin
-    if (!isOverflowing) {
-      return
-    }
-  }
-
-  const anchor = props.preview.target.value?.anchorEl
-  if (!anchor || typeof anchor.getBoundingClientRect !== 'function') return
-  props.preview.updatePlacement(anchor, cardRect.width, cardRect.height)
-}
-
-const clampCurrentPosition = () => {
-  // Docked panes are sized by the split layout, never clamped to the viewport.
-  if (props.docked) return
-  if (!cardRef.value) return
-
-  // A user-chosen size can go out of bounds when the viewport shrinks (window
-  // resize, UI-scale change, rotation). Clamp the SIZE first so the position
-  // clamp below measures the box the card will actually have.
-  if (cardW.value !== null || cardH.value !== null) {
-    const vp = typeof window !== 'undefined' ? getZoomedViewport() : { width: 1024, height: 768 }
-    const left = dragX.value ?? 12
-    const top = dragY.value ?? (typeof window !== 'undefined' ? getAppHeaderBottom() : 40) + 12
-    if (cardW.value !== null) {
-      cardW.value = Math.round(Math.min(cardW.value, Math.max(minCardWidth(), vp.width - left - 12)))
-    }
-    if (cardH.value !== null) {
-      cardH.value = Math.round(Math.min(cardH.value, Math.max(minCardHeight(), vp.height - top - 12)))
-    }
-  }
-
-  const cardRect = cardRef.value.getBoundingClientRect()
-  if (dragX.value !== null && dragY.value !== null) {
-    const clamped = clampCardPosition(dragX.value, dragY.value, cardRect.width, cardRect.height)
-    dragX.value = clamped.viewportX
-    dragY.value = clamped.viewportY
-  } else {
-    syncPlacementWithCard()
-  }
-}
-
 // Reset custom dragged position when closing
 watch(
   () => props.preview.visible.value,
@@ -2030,14 +1597,10 @@ watch(
       // this, a tooltip shown over the close button can reappear on the next
       // preview instance.
       hideTooltip(true)
-      dragX.value = null
-      dragY.value = null
-      stopDragging()
       // The dragged position resets on close, so the user-chosen size does too:
       // a preview of a different file should open at its natural size, not
       // inherit a box chosen for the previous one.
-      cardW.value = null
-      cardH.value = null
+      resetCard()
     } else {
       if (props.preview.status.value === 'ready') {
         scrollToTargetLine()
@@ -2197,8 +1760,7 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
-  stopDragging()
-  stopResizing()
+  resetCard()
   hideTooltip(true)
   if (pathCopiedTimer) {
     clearTimeout(pathCopiedTimer)

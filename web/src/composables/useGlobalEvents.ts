@@ -54,6 +54,11 @@ export interface ServerEvent {
         // handler (it casts to ChatStreamEventData and guards session_id).
         event_type?: string
         payload?: unknown
+        // stream_seq: the event's place in its session's stream (server-side
+        // ai.StreamEvent.StreamSeq). Contiguous unless something was lost; the
+        // chat stream uses a gap to fetch history instead of rendering a reply
+        // whose middle is silently absent.
+        stream_seq?: number
         // forge_event body (ForgeEventDispatcher.HandleChange): the derived
         // change plus the item it belongs to. Optional/loose for the same
         // reason as above — only the forge branch reads them.
@@ -575,11 +580,6 @@ function connect(opts?: { resumed?: boolean }) {
                         d.task_id as string | undefined,
                         d.session_id as string | undefined,
                     )
-                }
-
-                // Dispatch summary_update as a custom event for ChatPanelContent
-                if (msg.event === 'summary_update' && (msg.data as Record<string, unknown>)?.targetType === 'chat_message') {
-                    window.dispatchEvent(new CustomEvent('clawbench-summary-update', { detail: msg.data }))
                 }
 
                 // Dispatch chat_recommendation for the chat input bar to auto-fill / show a suggestion chip

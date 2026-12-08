@@ -25,7 +25,7 @@ type PushDB interface {
 	DeleteSubscriber(userID string) error
 
 	// GetLastSessionID / SetLastSessionID implement the per-user sticky target:
-	// a message carrying no "@{shortID}" prefix goes to the session this user
+	// a message carrying no "@N" prefix goes to the session this user
 	// last addressed. GetLastSessionID returns "" when nothing was recorded
 	// (never addressed a session, or a pre-migration row) — the caller must
 	// then ask the user to pick via "/ls" rather than choose for them.
@@ -52,6 +52,25 @@ type ProjectRef struct {
 	Index  int
 	Path   string
 	Exists bool // directory still present on disk
+}
+
+// ModelOption is one selectable model in the IM "/model" list.
+type ModelOption struct {
+	ID    string
+	Label string
+}
+
+// ModelSwitcher is the OPTIONAL SessionMessenger capability behind "/model".
+// A channel whose messenger does not implement it reports the command as
+// unsupported instead of pretending the list exists.
+type ModelSwitcher interface {
+	// ListSessionModels returns the models the session's agent offers, in
+	// picker order, plus the model currently in effect.
+	ListSessionModels(sessionID string) (models []ModelOption, current string, err error)
+	// SetSessionModel switches the session's model. A live agent is told to
+	// apply it now; a busy or unstarted agent keeps the choice for the next
+	// prompt, which is still a success for the user.
+	SetSessionModel(sessionID, modelID string) error
 }
 
 // SessionMessenger abstracts session operations needed by push backends.

@@ -259,6 +259,12 @@ func ApplyDefaults(cfg *Config, presence map[string]bool) string { //nolint:goco
 	if runes := []rune(cfg.User.Profile); len(runes) > MaxUserProfileRunes {
 		cfg.User.Profile = string(runes[:MaxUserProfileRunes])
 	}
+	// --- Enterprise login ---
+	// Fill the optional directory fields with the defaults the settings UI
+	// shows as placeholders. The block is inert unless Enabled is set, so this
+	// cannot change the behavior of a deployment that never configured it.
+	cfg.Auth.Enterprise.ApplyEnterpriseDefaults()
+
 	// GroupMaxSpeeches: the member-to-member speech cap for a group turn.
 	// A non-positive value is nonsensical (it would stop the discussion before
 	// anyone spoke), so it falls back to the default. The default is generous
@@ -380,7 +386,7 @@ func ApplyDefaults(cfg *Config, presence map[string]bool) string { //nolint:goco
 	// with nothing bound, which read as a broken configuration forever).
 	agentBackends := map[string]bool{
 		"claude": true, "codebuddy": true, "opencode": true, "codex": true,
-		"qoder": true, "deepseek": true, "pi": true, "mimo": true,
+		"qoder": true, "pi": true, "mimo": true,
 	}
 	if agentBackends[cfg.Summarize.TTSBackend] {
 		slog.Warn("summarize.tts_backend is a removed agent backend, falling back to simple", slog.String("old", cfg.Summarize.TTSBackend))
@@ -530,6 +536,15 @@ func ApplyDefaults(cfg *Config, presence map[string]bool) string { //nolint:goco
 	}
 	if cfg.STT.Tencent.Model == "" {
 		cfg.STT.Tencent.Model = "16k_zh"
+	}
+	// Recognition enhancement is on by default: the recogniser gets the
+	// project's own spellings and a short context blurb without anyone having to
+	// find the setting. An explicit "off" in config.yaml still wins.
+	if cfg.STT.HotwordMode == "" {
+		cfg.STT.HotwordMode = "auto"
+	}
+	if cfg.STT.ContextMode == "" {
+		cfg.STT.ContextMode = "auto"
 	}
 	// Bool zero-value trap: ITN and punctuation default to ON, so only an
 	// explicit value in config.yaml may turn them off. The presence map uses the

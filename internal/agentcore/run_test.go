@@ -226,6 +226,56 @@ func TestRun_ToolCallFeedsResultBack(t *testing.T) {
 	}
 }
 
+// TestRun_StreamedTextIsOneBlockNotOnePerDelta pins the shape of the assistant
+// turn handed back to the provider: a streamed reply arrives as many small
+// deltas ("构建" / "和" / "重启"), but it is ONE text block, not one per delta.
+//
+// Recording each delta as its own part made the Anthropic client emit dozens of
+// two-character content blocks on the next request. Gateways concatenate them
+// today, but the wire shape is wrong: a model that reads block boundaries as
+// paragraph breaks sees its own reply fragmented and can imitate it.
+func TestRun_StreamedTextIsOneBlockNotOnePerDelta(t *testing.T) {
+	client := &scriptedClient{rounds: []func(llm.Request) []llm.Event{
+		func(llm.Request) []llm.Event {
+			return []llm.Event{
+				{Kind: llm.KindText, Text: "构建"},
+				{Kind: llm.KindText, Text: "和"},
+				{Kind: llm.KindText, Text: "重启"},
+				{Kind: llm.KindText, Text: "都成功了。"},
+				{Kind: llm.KindToolCallStart, ToolCall: &llm.ToolCall{ID: "c1", Name: "read"}},
+				{Kind: llm.KindToolCallDelta, ToolCall: &llm.ToolCall{Arguments: `{"path":"a.txt"}`}},
+				{Kind: llm.KindDone},
+			}
+		},
+		textRound("ok"),
+	}}
+	root := t.TempDir()
+	writeFile(t, root, "file body")
+
+	_, _ = collect(t, Run(context.Background(), Spec{
+		Client: client, Prompt: "check", WorkDir: root,
+		Policy: model.ToolPolicy{Allow: []string{model.CapFSRead}},
+	}))
+
+	var texts []string
+	for _, m := range client.request(1).Messages {
+		if m.Role != llm.RoleAssistant {
+			continue
+		}
+		for _, p := range m.Parts {
+			if p.Text != "" {
+				texts = append(texts, p.Text)
+			}
+		}
+	}
+	if len(texts) != 1 {
+		t.Fatalf("the streamed reply must come back as ONE text part, got %d: %q", len(texts), texts)
+	}
+	if texts[0] != "构建和重启都成功了。" {
+		t.Fatalf("the text part must be the whole reply, got %q", texts[0])
+	}
+}
+
 // TestRun_DeniedCapabilityRemovesToolFromSpec pins the safety model: a denied
 // capability means the tool is ABSENT, not merely refused at call time. A model
 // that is told "write is not allowed" can argue; one that never sees a write

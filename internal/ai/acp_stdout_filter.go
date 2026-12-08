@@ -22,7 +22,7 @@ const (
 // acpStdoutFilter wraps an io.Reader (agent stdout) and produces a filtered
 // io.Reader that fixes common ACP protocol violations. Currently handles:
 //
-//  1. String-number ID mismatch: Some agents (e.g., CodeWhale/codewhale) return
+//  1. String-number ID mismatch: Some agents return
 //     JSON-RPC response IDs as strings ("1") when the request sent numeric IDs (1).
 //     The ACP SDK uses strict canonical ID matching, so "1" != 1, causing responses
 //     to be silently dropped. This filter converts string-number IDs back to numbers.
@@ -164,7 +164,7 @@ var stringNumericIDRe = regexp.MustCompile(`"id"\s*:\s*"(\d+)"`)
 
 // fixStringNumericID converts string-number IDs to numeric IDs in a JSON-RPC message.
 // E.g., {"id":"1",...} → {"id":1,...}
-// This fixes the CodeWhale/codewhale bug where numeric request IDs are returned as strings.
+// This fixes the case where numeric request IDs are returned as strings.
 func fixStringNumericID(line []byte) []byte {
 	if !bytes.Contains(line, []byte(`"id"`)) {
 		return line

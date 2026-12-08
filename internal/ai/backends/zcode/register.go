@@ -17,7 +17,8 @@ func init() {
 	backends.Register(&backends.BackendPlugin{
 		ID: "zcode",
 		Spec: model.BackendSpec{
-			ID: "zcode", Backend: "zcode", DefaultCmd: "zcode-acp-server", Name: "ZCode", Specialty: "智谱 GLM 编码代理",
+			LoginHint: "在 ZCode 里登录 Z.ai 账号，或填 GLM API Key",
+			ID:        "zcode", Backend: "zcode", DefaultCmd: "zcode-acp-server", Name: "ZCode", Specialty: "智谱 GLM 编码代理",
 			ThinkingEffortLevels: []string{"low", "high", "max"},
 			AcpCommand:           "npx -y zcode-acp-server",
 			ACPLoadSession:       true,

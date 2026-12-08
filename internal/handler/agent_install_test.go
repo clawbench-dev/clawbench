@@ -11,6 +11,7 @@ import (
 
 	"clawbench/internal/ai"
 	"clawbench/internal/model"
+	"clawbench/internal/platform"
 	"clawbench/internal/platform/source"
 	"clawbench/internal/service"
 
@@ -88,7 +89,9 @@ func TestServeBackendInstall_IgnoresClientSuppliedCommand(t *testing.T) {
 
 	spec := model.FindSpecByBackend("claude")
 	require.NotNil(t, spec)
-	assert.Equal(t, spec.InstallCmd+" --registry="+source.NpmMirrorBase, ranCommand)
+	assert.Equal(t,
+		platform.WithManagedNpmPrefix(spec.InstallCmd+" --registry="+source.NpmMirrorBase),
+		ranCommand)
 	assert.NotContains(t, ranCommand, "rm -rf")
 }
 
@@ -264,13 +267,42 @@ func TestServeAgentsGet_CarriesBackendInstallCmd(t *testing.T) {
 		found = true
 		spec := model.FindSpecByBackend("claude")
 		require.NotNil(t, spec)
-		assert.Equal(t, spec.InstallCmd, a.InstallCmd)
+		assert.Equal(t, platform.WithManagedNpmPrefix(spec.InstallCmd), a.InstallCmd)
 	}
 	assert.True(t, found, "the claude agent must be in the fixture")
 }
 
-// ── first-session auto probe ────────────────────────────────────────────────
+// The welcome panel reads install_cmd from GET /api/backends, not from
+// GET /api/agents. It must carry the same managed prefix, or the command it
+// shows would be the one that needs sudo.
+func TestServeBackends_CarriesTheManagedPrefix(t *testing.T) {
+	req := newRequest(t, http.MethodGet, "/api/backends", nil)
+	w := callHandler(ServeBackends, req)
+	require.Equal(t, http.StatusOK, w.Code)
 
+	var resp struct {
+		Backends []struct {
+			ID         string `json:"id"`
+			InstallCmd string `json:"install_cmd"`
+		} `json:"backends"`
+	}
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
+
+	var found bool
+	for _, b := range resp.Backends {
+		if b.ID != "claude" {
+			continue
+		}
+		found = true
+		spec := model.FindSpecByBackend("claude")
+		require.NotNil(t, spec)
+		assert.Equal(t, platform.WithManagedNpmPrefix(spec.InstallCmd), b.InstallCmd)
+		assert.NotContains(t, b.InstallCmd, "--registry")
+	}
+	assert.True(t, found, "the claude backend must be in the registry")
+}
+
+// ── first-session auto probe ────────────────────────────────────────────────
 // The whole point: a session created for an agent that has never reported its
 // capabilities starts the probe, so the pickers are not empty.
 func TestCreateSession_AutoProbesAgentWithNoCapabilities(t *testing.T) {

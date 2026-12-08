@@ -29,7 +29,15 @@ type downloadOutcome struct {
 // not detached: Stop must abort an in-flight download.
 func (m *Manager) handleIncomingWithMedia(ctx context.Context, userID, token, text string, media []mediaRef) {
 	sticky := m.lastSessionID(userID)
+	pick := common.ResolveAtPick(text, userID, sessionMessenger)
+	if pick.Kind == common.AtMiss {
+		_ = m.SendText(ctx, userID, pick.Notice, token)
+		return
+	}
 	route := common.ClassifyIncoming(text, sticky)
+	if pick.Kind == common.AtHit {
+		route = pick.Route
+	}
 
 	// A command never routes to a session (Route.Message is empty), so sending
 	// the attachments on would deliver them with no text — and silently drop the
@@ -44,7 +52,7 @@ func (m *Manager) handleIncomingWithMedia(ctx context.Context, userID, token, te
 		return
 	}
 	if route.Kind == common.RouteNoTarget {
-		m.replyNoTarget(ctx, userID, token)
+		m.commandRunner(userID, token).NoTarget(ctx)
 		return
 	}
 
@@ -56,7 +64,7 @@ func (m *Manager) handleIncomingWithMedia(ctx context.Context, userID, token, te
 
 	sessionID, sessionTitle, err := common.ResolveTarget(sessionMessenger, route, sticky)
 	if err != nil {
-		slog.Warn("wechat: session command resolve failed", "error", err, "short_id", route.ShortID)
+		slog.Warn("wechat: session command resolve failed", "error", err, "session_id", route.SessionID)
 		_ = m.SendText(ctx, userID, err.Error(), token)
 		return
 	}

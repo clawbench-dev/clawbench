@@ -357,6 +357,46 @@ describe('SessionList', () => {
       expect(request.quotes).toHaveLength(0)
     })
 
+    // An item dragged out of a hosted app (a todo, a task) is ONE attachment
+    // that carries its own text and pictures. The row must hand it over whole:
+    // reading it as an attach payload would contribute an empty path, and
+    // splitting it would lose the "these pictures belong to this todo" link.
+    const ITEM_MIME = 'application/x-clawbench-item'
+    const png = '.clawbench/uploads/' + 'a'.repeat(64) + '.png'
+
+    function itemDragEvent(payload: Record<string, unknown>) {
+      return {
+        types: [ITEM_MIME],
+        getData: (type: string) => (type === ITEM_MIME ? JSON.stringify(payload) : ''),
+        dropEffect: '',
+      }
+    }
+
+    it('accepts an app item drag', async () => {
+      const wrapper = await mountWithRow()
+      const row = wrapper.find('.session-row')
+
+      await row.trigger('dragover', { dataTransfer: itemDragEvent({ title: '把导出功能补上' }) })
+      expect(row.classes()).toContain('is-quote-drop')
+    })
+
+    it('stages a dropped app item as one attachment with its picture', async () => {
+      const wrapper = await mountWithRow()
+      const row = wrapper.find('.session-row')
+
+      await row.trigger('drop', {
+        dataTransfer: itemDragEvent({ title: '把导出功能补上', subtitle: '待办 · 未完成', text: '待办 #12', images: [png] }),
+      })
+      await flushPromises()
+
+      expect(delivery.dispatchToTarget).toHaveBeenCalledTimes(1)
+      const [target, request] = delivery.dispatchToTarget.mock.calls[0]
+      expect(target).toEqual({ kind: 'session', id: 's1' })
+      expect(request.attachments).toEqual([
+        { path: '', kind: 'item', title: '把导出功能补上', subtitle: '待办 · 未完成', text: '待办 #12', images: [png] },
+      ])
+    })
+
     it('attaches a whole multi-selection, not just the item under the cursor', async () => {
       const wrapper = await mountWithRow()
       const row = wrapper.find('.session-row')
@@ -374,6 +414,86 @@ describe('SessionList', () => {
         { path: '/repo/a.ts', isDir: false },
         { path: '/repo/b.ts', isDir: false },
       ])
+    })
+  })
+
+  // ── 指针拖拽（应用页拖出来的条目） ──
+  //
+  // 沙箱 iframe 里的 HTML5 拖拽投递不到父页面，所以拖拽由指针事件驱动、坐标经
+  // postMessage 报上来，界面自己判定落点。这里验"落在某一行上"的那一半。
+  describe('pointer drag from a hosted app', () => {
+    const EVENT = 'clawbench-item-pointer-drag'
+    const item = {
+      path: '', kind: 'item', title: '把导出功能补上',
+      subtitle: '待办 · 未完成', text: '待办 #12', images: [],
+    }
+
+    async function mountWithRow() {
+      mockFetch.mockResolvedValue({ ok: true, json: () => Promise.resolve({ sessions: [sessionsFixture().s1], hasMore: false }) })
+      const wrapper = await mountList()
+      await wrapper.vm.loadSessions()
+      await flushPromises()
+      return wrapper
+    }
+
+    /** 让 elementFromPoint 落在第 N 行上（jsdom 没有布局，也没有这个方法）。 */
+    function stubElementFromPoint(row: Element | null) {
+      const original = document.elementFromPoint
+      document.elementFromPoint = () => row as Element
+      return () => { document.elementFromPoint = original }
+    }
+
+    beforeEach(() => {
+      delivery.dispatchToTarget.mockClear()
+      delivery.requestTarget.mockClear()
+    })
+
+    it('指针移到某一行上方时高亮那一行', async () => {
+      const wrapper = await mountWithRow()
+      const row = wrapper.find('.session-row')
+      const restore = stubElementFromPoint(row.element)
+      try {
+        window.dispatchEvent(new CustomEvent(EVENT, { detail: { phase: 'move', x: 10, y: 20 } }))
+        await flushPromises()
+        expect(row.classes()).toContain('is-quote-drop')
+      } finally {
+        restore()
+      }
+    })
+
+    it('在行上松手就把条目挂到那个会话的草稿里', async () => {
+      const wrapper = await mountWithRow()
+      const row = wrapper.find('.session-row')
+      const restore = stubElementFromPoint(row.element)
+      try {
+        window.dispatchEvent(new CustomEvent(EVENT, { detail: { phase: 'end', x: 10, y: 20, item } }))
+        await flushPromises()
+
+        // 本文件的其它用例没有卸载组件，它们的监听器也会收到这条事件；这里对每
+        // 一次投递都做同样的断言，而不是数次数——重点是没有一次投错目标或把条目
+        // 拆成两条。
+        const calls = delivery.dispatchToTarget.mock.calls
+        expect(calls.length).toBeGreaterThan(0)
+        for (const [target, request] of calls) {
+          expect(target).toEqual({ kind: 'session', id: 's1' })
+          // 一条条目就是一条附件，整体交过去（不能拆成图片 + 文字两条）。
+          expect(request.attachments).toEqual([item])
+        }
+      } finally {
+        restore()
+      }
+    })
+
+    it('松手的位置不在任何行上时什么都不做', async () => {
+      await mountWithRow()
+      const restore = stubElementFromPoint(document.body)
+      try {
+        window.dispatchEvent(new CustomEvent(EVENT, { detail: { phase: 'end', x: 10, y: 20, item } }))
+        await flushPromises()
+        expect(delivery.dispatchToTarget).not.toHaveBeenCalled()
+      } finally {
+        restore()
+      }
     })
   })
 

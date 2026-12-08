@@ -144,7 +144,6 @@ vi.mock('@/components/chat/ChatMessageItem.vue', () => ({
 }))
 vi.mock('@/components/chat/ToolDetailDrawer.vue', () => ({ default: { template: '<div />' } }))
 vi.mock('@/components/chat/ChatMetadataModal.vue', () => ({ default: { template: '<div />' } }))
-vi.mock('@/components/common/SummaryToggle.vue', () => ({ default: { template: '<div />' } }))
 vi.mock('@/components/common/TableRowModal.vue', () => ({ default: { template: '<div />' } }))
 vi.mock('@/components/file/CodeLinkPreview.vue', () => ({ default: { template: '<div />' } }))
 
@@ -201,23 +200,6 @@ describe('TaskExecDetail cancelled message', () => {
     const wrapper = mountWith(exec)
 
     expect(wrapper.find('.msg-stub').attributes('data-cancelled')).toBe('false')
-  })
-
-  it('keeps the badge on the summary tab (same reply, different view)', () => {
-    const exec = {
-      id: 45,
-      status: 'cancelled',
-      createdAt: '2026-10-22T20:29:20Z',
-      sessionId: 's-45',
-      messageId: 64574,
-      summary: 'a short summary of the partial answer',
-      content: JSON.stringify({ blocks: [{ type: 'text', text: 'partial answer' }], cancelled: true }),
-    }
-    const wrapper = mountWith(exec)
-
-    // A summary exists, so the detail page opens on the 摘要 tab.
-    expect(wrapper.find('.exec-detail-tabs').exists()).toBe(true)
-    expect(wrapper.find('.msg-stub').attributes('data-cancelled')).toBe('true')
   })
 
   it('stamps the badge immediately after a successful terminate, before the row carries the flag', async () => {

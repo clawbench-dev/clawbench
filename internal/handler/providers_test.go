@@ -146,6 +146,30 @@ func TestProvidersAPI_DeleteInUseConflicts(t *testing.T) {
 	assert.Contains(t, rec.Body.String(), "ProviderInUse")
 }
 
+// detachAgents=1 is the settings page's confirmed delete: the referenced
+// provider is removed and the binding is cleared instead of refused.
+func TestProvidersAPI_DeleteDetachesReferencedAgents(t *testing.T) {
+	setupProvidersHandlerTest(t)
+	clearSummaryBinding(t)
+
+	p, err := service.CreateProvider(model.Provider{Name: "Detach", Protocol: model.ProviderProtocolAnthropic})
+	require.NoError(t, err)
+	require.NoError(t, service.SaveAgent(store.WriteDB(), &model.Agent{
+		ID: "a1", Name: "A1", Backend: "claude", ProviderID: &p.ID,
+	}))
+
+	rec := doProviderRequest(t, ServeProviderSubRoutes, http.MethodDelete,
+		fmt.Sprintf("/api/providers/%d?detachAgents=1", p.ID), nil)
+	require.Equal(t, http.StatusNoContent, rec.Code, rec.Body.String())
+
+	_, err = service.GetProvider(p.ID)
+	assert.ErrorIs(t, err, service.ErrProviderNotFound)
+
+	agent := model.GetAgent("a1")
+	require.NotNil(t, agent)
+	assert.Nil(t, agent.ProviderID, "the binding must be cleared with the provider")
+}
+
 func TestProvidersAPI_Presets(t *testing.T) {
 	setupProvidersHandlerTest(t)
 	rec := doProviderRequest(t, ServeProviderSubRoutes, http.MethodGet, "/api/providers/presets", nil)
@@ -871,7 +895,7 @@ func TestAgentPatch_RejectsProviderWhoseAuthModeTheBackendCannotExpress(t *testi
 	require.NotNil(t, legacy)
 	require.Equal(t, model.ProviderAuthBearer, legacy.AuthMode)
 
-	agent := &model.Agent{ID: "ds-agent", Name: "DeepSeek", Backend: "deepseek"}
+	agent := &model.Agent{ID: "oc-agent", Name: "OpenCode", Backend: "opencode"}
 	model.ReplaceAgents(map[string]*model.Agent{agent.ID: agent}, []*model.Agent{agent})
 
 	rec := doProviderRequest(t, ServeAgents, http.MethodPatch, "/api/agents", map[string]any{

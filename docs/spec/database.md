@@ -5,7 +5,7 @@ RAG：同一数据库文件，独立连接池
 
 > 项目身份统一为整数 `project_id`（`projects` 表），所有项目作用域表存 id 而非路径——改名/移动目录只需一条 UPDATE。`project_id=0` 是保留哨兵（全局标签、无法归属的分享），故不声明外键。
 >
-> 本文档按**全新安装**跑完 `service.InitDB()` 后的实际 schema 描述（`sqlite_master` + `pragma_table_info` 实测），共 **59 张表**（含迁移台账 `schema_migrations`）。RAG 的三张表与知识库的五张表由各自的连接池创建，单列于文末。
+> 本文档按**全新安装**跑完 `service.InitDB()` 后的实际 schema 描述（`sqlite_master` + `pragma_table_info` 实测），共 **58 张表**（含迁移台账 `schema_migrations`）。RAG 的三张表与知识库的五张表由各自的连接池创建，单列于文末。
 >
 > 升级路径上的列由 `database.go` 的 `ALTER TABLE ... ADD COLUMN` 补齐（102 条），最终形状与本文件一致；但 `CREATE TABLE IF NOT EXISTS` 对已存在的表是空操作，**所以老库不会自动获得新列，只能靠 ALTER**。改 schema 时必须两条路一起改。
 
@@ -33,13 +33,11 @@ RAG：同一数据库文件，独立连接池
 | created_at | DATETIME | | CURRENT_TIMESTAMP | 创建时间 |
 | updated_at | DATETIME | | CURRENT_TIMESTAMP | 更新时间 |
 | source_session_id | TEXT | | `NULL` | 派生来源。三种写入方共用：分叉/任务续接写源会话 ID，ACP 载入写标记串 `acp:{acpSessionId}`（非会话 ID，消费时须跳过该前缀）。部分索引 `idx_sessions_source_session ... WHERE source_session_id IS NOT NULL` |
-| transport | TEXT | | `''` | **已废弃**：传输由 agent 的 `acp_command` 推导（`acp-stdio` / `in-process`），数据迁移已清空此列，代码不再读写 |
 | auto_approve | INTEGER | NOT NULL | `0` | 自动批准模式 |
 | context_state | TEXT | | `''` | 会话级上下文状态 JSON（模式、思考档位等）。drain/续接路径靠它避免回落到默认值 |
 | agent_name | TEXT | NOT NULL | `''` | **群成员行的显示名（权威快照）**：首个实例=智能体本名，重复实例=名池名（池尽回退 `本名 序号`）。非成员行留空；成员行的 `title` 留空 |
 | agent_avatar | TEXT | NOT NULL | `''` | **群成员行自身的头像 SVG 快照**（前端 DiceBear 按成员名从角色子集固定风格生成，带柔和底色）。仅同一智能体的第 2+ 个实例写入（用于区分副本）；第 1 个/唯一实例留空，回退智能体头像 |
 | compacted | INTEGER | NOT NULL | `0` | 上下文刚被压缩：下一轮需重注入系统提示（`MarkSessionCompacted`） |
-| title_renamed | INTEGER | NOT NULL | `0` | 用户是否手工改过标题 |
 | title_source | TEXT | NOT NULL | `''` | 标题来源等级：`''`/`placeholder`(0) < `auto`(1) < `custom`(2)。自动改名按此等级决定能否覆盖（`titleSourceRank`） |
 | pinned | INTEGER | NOT NULL | `0` | 置顶标记（排序第一优先） |
 | sort_order | INTEGER | NOT NULL | `0` | 手工排序序号（置顶之后、创建时间之前） |
@@ -58,6 +56,7 @@ UNIQUE：`(backend, id)`
 | project_id | INTEGER | NOT NULL | — | 项目 id（逻辑关联 `projects.id`） |
 | role | TEXT | NOT NULL, CHECK(role IN ('user','assistant','system')) | — | 消息角色（`system` 用于群成员增删的系统事件，**不是 AI 回复**，未读子查询只数 `assistant`） |
 | content | TEXT | NOT NULL | — | 消息内容 |
+| preview | TEXT | NOT NULL | `''` | 助手回复的一行预览（会话索引用，写入时从结论抽取并截断；用户/系统消息为空） |
 | files | TEXT | | — | 附件 JSON |
 | session_id | TEXT | | — | 逻辑关联 `chat_sessions.id`（**无 DB 外键**，见下） |
 | backend | TEXT | NOT NULL | `'claude'` | AI 后端名称 |
@@ -82,7 +81,6 @@ UNIQUE：`(backend, id)`
 | message_id | INTEGER | PRIMARY KEY | — | 原 chat_history.id（仅作标识，无 FK） |
 | mode | TEXT | | `''` | 模式：chat / plan / code |
 | thinking_effort | TEXT | | `''` | 思考力度等级 |
-| transport | TEXT | | `''` | **已废弃**：传输由 agent 的 `acp_command` 推导（`acp-stdio` / `in-process`），数据迁移已清空此列，代码不再读写 |
 | model | TEXT | | `''` | 使用的模型 |
 | input_tokens | INTEGER | | `0` | 输入 token 数 |
 | output_tokens | INTEGER | | `0` | 输出 token 数 |
@@ -157,19 +155,6 @@ UNIQUE：`(tool_id, message_id)`
 
 UNIQUE：`(think_id, message_id, seq)`
 索引：`idx_thinking_message(message_id)`、`idx_thinking_session(session_id, created_at DESC)`
-
-### summaries（摘要）
-
-| 列名 | 类型 | 约束 | 默认值 | 说明 |
-|---|---|---|---|---|
-| id | INTEGER | PRIMARY KEY AUTOINCREMENT | — | |
-| target_type | TEXT | NOT NULL | — | 目标类型：chat_message / task_execution |
-| target_id | INTEGER | NOT NULL | — | 多态外键（应用层） |
-| summary | TEXT | NOT NULL | — | 摘要文本 |
-| summary_cards | TEXT | NOT NULL | `''` | 结构化摘要卡片元数据 JSON（如提问卡片的 done 标记） |
-| created_at | DATETIME | | CURRENT_TIMESTAMP | 创建时间 |
-
-UNIQUE：`(target_type, target_id)`
 
 ### tts_summaries（TTS 摘要）
 
@@ -257,10 +242,8 @@ UNIQUE：`(message_id)`
 |---|---|---|---|---|
 | id | TEXT | PRIMARY KEY | — | Agent 标识符 |
 | name | TEXT | NOT NULL | — | 显示名称 |
-| icon | TEXT | NOT NULL | `''` | 已废弃：仅为 SQLite <3.35 兼容保留，不读不写 |
 | specialty | TEXT | NOT NULL | `''` | 专长描述 |
 | backend | TEXT | NOT NULL | — | AI 后端 |
-| command | TEXT | NOT NULL | `''` | **已废弃**：CLI 传输时代的二进制覆盖路径，代码不再读写，列只为老库兼容保留 |
 | thinking_effort | TEXT | NOT NULL | `''` | 默认思考力度 |
 | thinking_effort_levels | TEXT | NOT NULL | `'[]'` | 可选力度等级 JSON |
 | preferred_mode | TEXT | NOT NULL | `''` | 首选模式 |
@@ -274,10 +257,8 @@ UNIQUE：`(message_id)`
 | models | TEXT | NOT NULL | `'[]'` | 可用模型列表 JSON |
 | models_auto_detected | INTEGER | NOT NULL | `0` | 自动检测模型标记 |
 | sort_order | INTEGER | NOT NULL | `0` | 排序顺序 |
-| transport | TEXT | NOT NULL | `''` | **已废弃**：由 `acp_command` / `builtin` 推导（`Agent.DeriveTransport()`），列只为老库兼容保留，不再写入 |
 | acp_command | TEXT | NOT NULL | `''` | ACP 命令 |
 | acp_available_modes | TEXT | NOT NULL | `'[]'` | ACP 可用模式 JSON |
-| acp_available_thinking_efforts | TEXT | NOT NULL | `'[]'` | ACP 可选力度 JSON |
 | acp_available_commands | TEXT | NOT NULL | `'[]'` | ACP 可用命令 JSON |
 | acp_available_models | TEXT | NOT NULL | `'[]'` | ACP 上报的模型列表 JSON（重启后仍可见） |
 | acp_config_options | TEXT | NOT NULL | `''` | ACP 配置选项 |
@@ -467,7 +448,6 @@ UNIQUE：`(session_id, tag_id)`
 | minutes | TEXT | NOT NULL | `''` | 生成的 Markdown 纪要 |
 | error | TEXT | NOT NULL | `''` | 失败原因（仅 `failed`） |
 | file_path | TEXT | NOT NULL | `''` | 纪要 Markdown 在项目内的落盘路径 |
-| dir_path | TEXT | NOT NULL | `''` | **已停用**：绝对路径，项目改名后失效；目录改由 `dir_name` 表达 |
 | revised | TEXT | NOT NULL | `''` | 校对版转写（结合项目上下文修正听写错误与专有名词） |
 | revise_status | TEXT | NOT NULL | `idle` | 校对阶段状态 |
 | revise_error | TEXT | NOT NULL | `''` | 校对失败原因 |
@@ -475,10 +455,51 @@ UNIQUE：`(session_id, tag_id)`
 | ended_at | INTEGER | NOT NULL | 0 | 会议结束；0 表示还在进行 |
 | dir_name | TEXT | NOT NULL | `''` | 会议目录**名**（不是路径）；空表示还没有产物 |
 | hidden | INTEGER | NOT NULL | 0 | 1 = 升级清理时判定为「上一版遗留、无法归属」的记录，列表与单条查询都不再返回；行与转写片段保留，不物理删除 |
+| diarize_enabled | INTEGER | NOT NULL | 0 | 1 = 会后把每条音轨按说话人拆开并回填 `live_notes_segments.speaker`；创建会议时写入，详情页可切换 |
 | created_at | DATETIME | | CURRENT_TIMESTAMP | |
 | updated_at | DATETIME | | CURRENT_TIMESTAMP | |
 
 索引：`idx_live_notes_updated(updated_at)`、`idx_live_notes_project_started(project_id, started_at)`。
+
+### live_notes_diarization（会议分人结果）
+
+每条音轨一行，保存模型原始分段结果。重跑分人时直接复用，不必重新跑模型；`base_speaker` 是拆分前的信道标签，避免重跑把「张三 2」再叠成「张三 2 2」。
+
+| 列名 | 类型 | 约束 | 默认值 | 说明 |
+|---|---|---|---|---|
+| token | TEXT | NOT NULL | — | 会议 token |
+| channel | TEXT | NOT NULL | — | 音轨（`system` / `mic` / `viewer:<id>` / `mix`） |
+| result | TEXT | NOT NULL | — | 模型结果 JSON（每段 start/end/speaker） |
+| speakers | INTEGER | NOT NULL | 0 | 识别出的说话人数 |
+| base_speaker | TEXT | NOT NULL | `''` | 拆分前的信道标签 |
+| created_at | DATETIME | | CURRENT_TIMESTAMP | |
+
+主键：`PRIMARY KEY(token, channel)`。随会议记录一起删除。
+
+### voiceprint_samples（本机声纹样本）
+
+只保存声纹向量，不保存原始录音。`is_self = 1` 表示用户本人录入的样本，`slot` 是朗读段落编号（1–3）。
+
+| 列名 | 类型 | 约束 | 默认值 | 说明 |
+|---|---|---|---|---|
+| id | INTEGER | PRIMARY KEY AUTOINCREMENT | — | 服务端顺序 |
+| name | TEXT | NOT NULL | `''` | 展示名（当前只用于本人样本） |
+| is_self | INTEGER | NOT NULL | 0 | 1 = 本人样本 |
+| slot | INTEGER | NOT NULL | 0 | 朗读段落编号 |
+| vector | BLOB | NOT NULL | — | 192 维 float32 小端向量 |
+| duration_ms | INTEGER | NOT NULL | 0 | 录音时长 |
+| created_at | DATETIME | | CURRENT_TIMESTAMP | |
+
+唯一索引：`idx_voiceprint_self_slot(is_self, slot)`。
+
+### voiceprint_settings（声纹设置）
+
+单行表（`id = 1`），只保存灵敏度；是否启用分人由会议自己的开关决定，没有全局开关。
+
+| 列名 | 类型 | 约束 | 默认值 | 说明 |
+|---|---|---|---|---|
+| id | INTEGER | PRIMARY KEY CHECK (id = 1) | — | 固定 1 |
+| sensitivity | TEXT | NOT NULL | `'standard'` | `strict` / `standard` / `loose`，只影响本人匹配阈值 |
 
 ### live_notes_files（会议期间打开的文件区间）
 
@@ -724,6 +745,24 @@ IM 机器人推送的暂存队列（**不是**通知中心的数据源，两者�
 | created_at | DATETIME | | CURRENT_TIMESTAMP | 创建时间 |
 
 索引：`idx_pending_created(created_at)`、`idx_pending_event_id UNIQUE(event_id)`、`idx_pending_expires(expires_at)`
+
+### card_decisions（卡片动作）
+
+用户对一张聊天卡片做过什么。同一张卡只保留最新一条；`notified_at` 为空表示还没随下一轮请求告诉模型。
+
+| 列名 | 类型 | 约束 | 默认值 | 说明 |
+|---|---|---|---|---|
+| id | INTEGER | PRIMARY KEY AUTOINCREMENT | — | |
+| session_id | TEXT | NOT NULL | — | 所属会话 |
+| card_id | TEXT | NOT NULL | — | 卡片块 id |
+| action | TEXT | NOT NULL | — | 卡片类型（如 `scheduled-task`） |
+| title | TEXT | NOT NULL | `''` | 卡片标题，回执里用 |
+| phase | TEXT | NOT NULL | — | 当前阶段（目前只有 `dismissed`） |
+| data | TEXT | NOT NULL | `''` | 动作附加数据 JSON |
+| created_at | DATETIME | | CURRENT_TIMESTAMP | 创建时间 |
+| notified_at | DATETIME | | — | 已随请求投递的时间；空=待投递 |
+
+索引：`idx_card_decision_card UNIQUE(session_id, card_id)`、`idx_card_decision_pending(session_id, notified_at)`
 
 ### dingtalk_subscribers（钉钉订阅者）
 
@@ -1012,12 +1051,10 @@ UNIQUE：`(type, key_id)`
 | 子表列 | 父表 | 说明 |
 |---|---|---|
 | chat_metadata.message_id | chat_history.id | 独立用量台账（刻意不级联，会话删除后保留） |
-| chat_history.session_id | chat_sessions.id | 无 DB 外键；删除顺序 tool_calls → summaries → tts_summaries → history → sessions |
+| chat_history.session_id | chat_sessions.id | 无 DB 外键；删除顺序 tool_calls → tts_summaries → history → sessions |
 | chat_tool_calls.session_id | chat_sessions.id | 逻辑关联 |
 | tts_summaries.message_id | chat_history.id | 逻辑关联 |
 | task_executions.task_id | scheduled_tasks.id | 逻辑关联 |
-| summaries.target_id（target_type=chat_message） | chat_history.id | 应用层 |
-| summaries.target_id（target_type=task_execution） | task_executions.id | 应用层 |
 | chat_sessions.agent_id | agents.id | 逻辑关联（无外键） |
 | scheduled_tasks.agent_id | agents.id | 逻辑关联（无外键） |
 | rag_chunks.session_id / message_id | chat_sessions.id / chat_history.id | 应用层（独立连接池） |
@@ -1187,13 +1224,11 @@ erDiagram
         DATETIME created_at
         DATETIME updated_at
         TEXT source_session_id
-        TEXT transport
         INTEGER auto_approve
         TEXT context_state
         TEXT agent_name
         TEXT agent_avatar
         INTEGER compacted
-        INTEGER title_renamed
         TEXT title_source
         INTEGER pinned
         INTEGER sort_order
@@ -1220,7 +1255,6 @@ erDiagram
         INTEGER message_id PK
         TEXT mode
         TEXT thinking_effort
-        TEXT transport
         TEXT model
         INTEGER input_tokens
         INTEGER output_tokens
@@ -1268,15 +1302,6 @@ erDiagram
         INTEGER id PK
         INTEGER message_id
         TEXT tts_summary
-        DATETIME created_at
-    }
-
-    summaries {
-        INTEGER id PK
-        TEXT target_type
-        INTEGER target_id
-        TEXT summary
-        TEXT summary_cards
         DATETIME created_at
     }
 
@@ -1340,10 +1365,8 @@ erDiagram
         TEXT models
         INTEGER models_auto_detected
         INTEGER sort_order
-        TEXT transport
         TEXT acp_command
         TEXT acp_available_modes
-        TEXT acp_available_thinking_efforts
         TEXT acp_available_commands
         TEXT acp_available_models
         TEXT acp_config_options
@@ -1683,7 +1706,5 @@ erDiagram
     projects ||--o{ chat_sessions : "project_id logical"
     projects ||--o{ recent_projects : "project_id logical"
     projects ||--o{ project_forges : "project_id logical"
-    chat_history ||--o| summaries : "target_type=chat_message app-level"
-    task_executions ||--o| summaries : "target_type=task_execution app-level"
     rag_chunks }o--|| chat_history : "message_id app-level"
 ```

@@ -232,6 +232,9 @@ func TestServeLogin_RemoteAddrNoPort(t *testing.T) {
 	model.SessionToken = hashPassword("testpass")
 	bcryptHash, _ := bcrypt.GenerateFromPassword([]byte("testpass"), bcrypt.MinCost)
 	model.PasswordHash = bcryptHash
+	// The login limiter is process-wide: failures another test recorded for this
+	// address would answer 429 instead of the success under test.
+	getLoginLimiter().reset("192.0.2.1")
 
 	req := newRequest(t, http.MethodPost, "/login", map[string]string{
 		"password": "testpass",

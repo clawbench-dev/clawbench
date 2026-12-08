@@ -50,7 +50,7 @@ func TestProviderConfigDirModelsError(t *testing.T) {
 
 	// Backends that do not write a file are unaffected: env-driven ones have no
 	// such requirement, and codex's managed block does not declare models.
-	for _, backend := range []string{"claude", "opencode", "deepseek", "codex"} {
+	for _, backend := range []string{"claude", "opencode", "codex"} {
 		assert.NoError(t, model.ProviderConfigDirModelsError(backend, &empty), backend)
 	}
 }
@@ -70,7 +70,7 @@ func TestProviderUsesConfigDir(t *testing.T) {
 	assert.False(t, model.ProviderUsesConfigDir("codex"))
 	assert.True(t, model.ProviderUsesConfigFile("codex"))
 	// Env-driven backends need no file at all.
-	for _, backend := range []string{"opencode", "deepseek", "zcode", "cursor", "qoder"} {
+	for _, backend := range []string{"opencode", "zcode", "cursor", "qoder"} {
 		assert.False(t, model.ProviderNeedsConfigWrite(backend), backend)
 	}
 }
