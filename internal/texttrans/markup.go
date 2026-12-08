@@ -59,8 +59,30 @@ type fragment struct {
 // systemPrompt must be a full translator prompt: the fragment protocol is
 // appended by the caller (see FragmentRule).
 func TranslateMarkupSegments(ctx context.Context, s summarize.Summarizer, modelID, subject, htmlBody, langName, systemPrompt string) (string, string, error) {
-	roots, err := parseFragment(htmlBody)
-	if err != nil {
+	return translateSegments(ctx, s, modelID, subject, htmlBody, langName, systemPrompt, false)
+}
+
+// TranslateDocumentSegments is TranslateMarkupSegments for a COMPLETE document:
+// the whole file is parsed and rebuilt, so <head> content (charset, stylesheets,
+// inline styles, scripts) survives. Fragment parsing — right for an email body —
+// silently drops all of it.
+func TranslateDocumentSegments(ctx context.Context, s summarize.Summarizer, modelID, subject, htmlBody, langName, systemPrompt string) (string, string, error) {
+	return translateSegments(ctx, s, modelID, subject, htmlBody, langName, systemPrompt, true)
+}
+
+func translateSegments(ctx context.Context, s summarize.Summarizer, modelID, subject, htmlBody, langName, systemPrompt string, document bool) (string, string, error) {
+	var roots []*html.Node
+	var err error
+	if document {
+		var doc *html.Node
+		doc, err = html.Parse(strings.NewReader(htmlBody))
+		if doc != nil {
+			roots = []*html.Node{doc}
+		}
+	} else {
+		roots, err = parseFragment(htmlBody)
+	}
+	if err != nil || len(roots) == 0 {
 		return "", "", ErrHTMLMismatch
 	}
 	frags := collectFragments(roots)
@@ -117,7 +139,7 @@ func TranslateMarkup(ctx context.Context, htmlBody, targetLang string, refresh b
 	callCtx, cancel := context.WithTimeout(ctx, Budget(utf8.RuneCountInString(htmlBody)/fragmentBatchRunes+1))
 	defer cancel()
 
-	markup, _, err := TranslateMarkupSegments(callCtx, s, modelID, "", htmlBody, langName, systemPrompt+"\n\n"+FragmentRule)
+	markup, _, err := TranslateDocumentSegments(callCtx, s, modelID, "", htmlBody, langName, systemPrompt+"\n\n"+FragmentRule)
 	if err != nil {
 		return "", err
 	}

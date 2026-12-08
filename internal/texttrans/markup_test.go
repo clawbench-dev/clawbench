@@ -158,3 +158,24 @@ func TestTranslateMarkupHandlesManyBatches(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 25, calls)
 }
+
+// A full HTML file must keep its <head>: charset, stylesheets and inline styles
+// are what make the page look like itself. Fragment parsing (right for an email
+// body) drops all of it.
+func TestTranslateMarkupKeepsDocumentHead(t *testing.T) {
+	setupDB(t)
+	stubFragments(t, nil, nil)
+
+	doc := `<!doctype html><html><head><meta charset="utf-8"><title>T</title>` +
+		`<link rel="stylesheet" href="a.css"><style>.x{color:red}</style></head>` +
+		`<body><p>Hello</p><script src="app.js"></script></body></html>`
+	out, err := TranslateMarkup(context.Background(), doc, "zh", false)
+	require.NoError(t, err)
+
+	assert.Contains(t, out, "<head>")
+	assert.Contains(t, out, `charset="utf-8"`)
+	assert.Contains(t, out, `rel="stylesheet"`)
+	assert.Contains(t, out, "<style>")
+	assert.Contains(t, out, `src="app.js"`)
+	assert.Contains(t, out, "译:Hello")
+}
