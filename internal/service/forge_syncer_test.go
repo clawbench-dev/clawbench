@@ -400,7 +400,8 @@ func TestForgeSyncer_StateOnlyFirstPassDoesNotReplayComments(t *testing.T) {
 	// Simulate the poller's startup ordering: a state-only pass runs first
 	// (IncludeComments=false) while the watermark is still zero.
 	require.NoError(t, syncer.SyncRepoWithOptions(
-		context.Background(), binding, service.SyncOptions{IncludeComments: false}))
+		context.Background(), binding, service.SyncOptions{IncludeComments: false},
+	))
 
 	// The first pass must establish the baseline silently, even without
 	// comment data.
@@ -408,7 +409,8 @@ func TestForgeSyncer_StateOnlyFirstPassDoesNotReplayComments(t *testing.T) {
 
 	// A subsequent comment-inclusive pass must not resurrect the old comment.
 	require.NoError(t, syncer.SyncRepoWithOptions(
-		context.Background(), binding, service.SyncOptions{IncludeComments: true}))
+		context.Background(), binding, service.SyncOptions{IncludeComments: true},
+	))
 	assert.Empty(t, sink.events,
 		"a pre-existing comment must not be reported as new after the baseline")
 
@@ -416,7 +418,8 @@ func TestForgeSyncer_StateOnlyFirstPassDoesNotReplayComments(t *testing.T) {
 	t2 := t1.Add(time.Hour)
 	provider.comments[1] = []forge.Comment{{ID: 501, UpdatedAt: t2}}
 	require.NoError(t, syncer.SyncRepoWithOptions(
-		context.Background(), binding, service.SyncOptions{IncludeComments: true}))
+		context.Background(), binding, service.SyncOptions{IncludeComments: true},
+	))
 	require.Len(t, sink.events, 1)
 	assert.Equal(t, forge.EventCommented, sink.events[0].Type)
 }

@@ -310,7 +310,8 @@ func TestDatabaseDocListsExactlyTheRealTables(t *testing.T) {
 	setupGroupDB(t) // fresh InitDB in a temp data dir, restored on cleanup
 
 	rows, err := store.ReadDB().Query(
-		`SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name`)
+		`SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name`,
+	)
 	if err != nil {
 		t.Fatalf("query sqlite_master: %v", err)
 	}

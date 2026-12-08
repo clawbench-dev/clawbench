@@ -22,25 +22,6 @@ import (
 // definition lives here (one row, one key); an agent only stores the reference,
 // so rotating a key is one edit instead of one edit per agent — the same split
 // MCP servers use.
-const ProvidersDDL = `
-CREATE TABLE IF NOT EXISTS providers (
-	id INTEGER PRIMARY KEY AUTOINCREMENT,
-	name TEXT NOT NULL COLLATE NOCASE,
-	protocol TEXT NOT NULL DEFAULT 'anthropic',
-	base_url TEXT NOT NULL DEFAULT '',
-	api_key TEXT NOT NULL DEFAULT '',
-	auth_mode TEXT NOT NULL DEFAULT 'auto',
-	preset_id TEXT NOT NULL DEFAULT '',
-	models TEXT NOT NULL DEFAULT '[]',
-	default_model TEXT NOT NULL DEFAULT '',
-	wire_api TEXT NOT NULL DEFAULT 'responses',
-	deployment TEXT NOT NULL DEFAULT '',
-	backend TEXT NOT NULL DEFAULT '',
-	created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-	updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
-);
-CREATE UNIQUE INDEX IF NOT EXISTS idx_providers_name ON providers(name);
-`
 
 // providerWriteMu serializes provider read-modify-write sequences.
 var providerWriteMu sync.Mutex

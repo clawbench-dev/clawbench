@@ -47,7 +47,8 @@ func withShareTTL(t *testing.T, days int) {
 func expireRow(t *testing.T, table, keyCol, token string) {
 	t.Helper()
 	_, err := store.WriteExec(
-		"UPDATE "+table+" SET expires_at = datetime('now', '-1 hour') WHERE "+keyCol+" = ?", token)
+		"UPDATE "+table+" SET expires_at = datetime('now', '-1 hour') WHERE "+keyCol+" = ?", token,
+	)
 	require.NoError(t, err)
 }
 

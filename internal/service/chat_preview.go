@@ -137,7 +137,8 @@ func backfillPreviewBatch(groupBySession map[string]bool, lastID int64, batchSiz
 		if preview == "" {
 			continue
 		}
-		if _, err := tx.ExecContext(ctx,
+		if _, err := tx.ExecContext(
+			ctx,
 			"UPDATE chat_history SET preview = ? WHERE id = ? AND COALESCE(preview, '') = ''",
 			preview, c.id,
 		); err != nil {

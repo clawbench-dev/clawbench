@@ -8,6 +8,8 @@ import (
 	"log/slog"
 	"strings"
 
+	"clawbench/internal/dbschema"
+
 	"clawbench/internal/model"
 	"clawbench/internal/rag"
 	"clawbench/internal/store"
@@ -154,7 +156,8 @@ func moveChatToProject(sessionID string, targetProjectID int64, sortOrder int) (
 	if err := moveInTransaction(func(tx *sql.Tx) error {
 		stateExpr := `CASE WHEN context_state = '' OR context_state IS NULL THEN '{}' ELSE context_state END`
 		if forkContext == "" {
-			if _, err := tx.ExecContext(context.Background(),
+			if _, err := tx.ExecContext(
+				context.Background(),
 				"UPDATE chat_sessions SET project_id = ?, sort_order = ?, external_session_id = '' WHERE id = ?",
 				targetProjectID, sortOrder, sessionID,
 			); err != nil {
@@ -165,7 +168,8 @@ func moveChatToProject(sessionID string, targetProjectID int64, sortOrder int) (
 			if err != nil {
 				return fmt.Errorf("encode moved session history: %w", err)
 			}
-			if _, err := tx.ExecContext(context.Background(),
+			if _, err := tx.ExecContext(
+				context.Background(),
 				`UPDATE chat_sessions
 				    SET project_id = ?, sort_order = ?, external_session_id = '',
 				        context_state = json_set(`+stateExpr+`, '$.fork_context', json(?))
@@ -203,7 +207,8 @@ func moveGroupToProject(groupID string, targetProjectID int64, sortOrder int) (b
 		// A pending fork background is dropped too: after the move every member
 		// re-reads the real timeline (cursors reset below), so keeping the old
 		// fork text would inject the same history twice.
-		if _, err := tx.ExecContext(context.Background(),
+		if _, err := tx.ExecContext(
+			context.Background(),
 			`UPDATE chat_sessions
 			    SET project_id = ?, sort_order = ?, external_session_id = '',
 			        context_state = json_remove(
@@ -219,7 +224,8 @@ func moveGroupToProject(groupID string, targetProjectID int64, sortOrder int) (b
 		// their next speech receives the full timeline just like a member who
 		// joined an existing group. Disabled members reset too: enabling them
 		// later must not start them with no memory of the group.
-		if _, err := tx.ExecContext(context.Background(),
+		if _, err := tx.ExecContext(
+			context.Background(),
 			`UPDATE chat_sessions
 			    SET project_id = ?, external_session_id = '',
 			        context_state = CASE
@@ -297,7 +303,8 @@ func moveSessionRowsTx(tx *sql.Tx, sessionIDs []string, targetProjectID int64) e
 		// EVERY row, including a still-streaming one: the caller refuses to move a
 		// running session, but a reply finalized in a concurrent request just
 		// before must not be stranded under the old project.
-		if _, err := tx.ExecContext(context.Background(),
+		if _, err := tx.ExecContext(
+			context.Background(),
 			"UPDATE chat_history SET project_id = ? WHERE session_id = ?",
 			targetProjectID, sessionID,
 		); err != nil {
@@ -308,7 +315,8 @@ func moveSessionRowsTx(tx *sql.Tx, sessionIDs []string, targetProjectID int64) e
 		// here: the ledger row also carries a per-message wall-clock created_at the
 		// migration code considers; rewriting through the same subquery keeps the
 		// two consistent. Rows without a surviving message keep 0 (unattributable).
-		if _, err := tx.ExecContext(context.Background(),
+		if _, err := tx.ExecContext(
+			context.Background(),
 			`UPDATE chat_metadata
 			    SET project_id = COALESCE((SELECT h.project_id FROM chat_history h WHERE h.id = chat_metadata.message_id), 0)
 			  WHERE message_id IN (SELECT id FROM chat_history WHERE session_id = ?)`,
@@ -321,8 +329,9 @@ func moveSessionRowsTx(tx *sql.Tx, sessionIDs []string, targetProjectID int64) e
 		// behind would strand that message under the old project (invisible in the
 		// moved conversation). /btw records render their stored project path, and
 		// recommendations are written with the project that produced them.
-		for _, table := range []string{tableQueuedMessages, tableBtwQuestions, tableChatRecommendations, tableScheduledMessages} {
-			if _, err := tx.ExecContext(context.Background(),
+		for _, table := range []string{dbschema.TableQueuedMessages, dbschema.TableBtwQuestions, dbschema.TableChatRecommendations, dbschema.TableScheduledMessages} {
+			if _, err := tx.ExecContext(
+				context.Background(),
 				"UPDATE "+table+" SET project_id = ? WHERE session_id = ?",
 				targetProjectID, sessionID,
 			); err != nil {
@@ -340,7 +349,8 @@ func moveSessionRowsTx(tx *sql.Tx, sessionIDs []string, targetProjectID int64) e
 // with a label the new project cannot list or filter by. Global tags are
 // project-independent and stay attached.
 func clearProjectTagLinks(tx *sql.Tx, sessionID string) error {
-	if _, err := tx.ExecContext(context.Background(),
+	if _, err := tx.ExecContext(
+		context.Background(),
 		`DELETE FROM session_tag_links
 		  WHERE session_id = ?
 		    AND tag_id IN (SELECT id FROM session_tags WHERE scope <> 'global')`,

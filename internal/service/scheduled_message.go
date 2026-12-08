@@ -163,7 +163,8 @@ func ListScheduledMessages(sessionID string) ([]model.ScheduledMessage, error) {
 	if sessionID == "" {
 		return []model.ScheduledMessage{}, nil
 	}
-	rows, err := store.ReadDB().QueryContext(context.Background(),
+	rows, err := store.ReadDB().QueryContext(
+		context.Background(),
 		`SELECT s.id, s.session_id, COALESCE(cs.title, ''), s.project_id, s.backend,
 		        s.content, s.files, s.send_at, s.status, s.error, s.created_at, s.sent_at
 		   FROM scheduled_messages s
@@ -334,7 +335,8 @@ func CancelPendingScheduledMessages(sessionID, reason string) error {
 // told which one happened.
 func GetScheduledMessageStatus(sessionID string, id int64) (string, bool) {
 	var status string
-	err := store.ReadDB().QueryRowContext(context.Background(),
+	err := store.ReadDB().QueryRowContext(
+		context.Background(),
 		"SELECT status FROM scheduled_messages WHERE id = ? AND session_id = ?", id, sessionID,
 	).Scan(&status)
 	if err != nil {
@@ -399,7 +401,8 @@ func DeliverDueScheduledMessages(now time.Time) {
 
 // dueScheduledMessages returns pending rows whose time has come, oldest first.
 func dueScheduledMessages(now time.Time) ([]ScheduledMessageRow, error) {
-	rows, err := store.ReadDB().QueryContext(context.Background(),
+	rows, err := store.ReadDB().QueryContext(
+		context.Background(),
 		`SELECT s.id, s.session_id, '', s.project_id, s.backend,
 		        s.content, s.files, s.send_at, s.status, s.error, s.created_at, s.sent_at
 		   FROM scheduled_messages s

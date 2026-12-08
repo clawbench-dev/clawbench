@@ -1,0 +1,577 @@
+// Package dbschema holds the CREATE TABLE / CREATE INDEX statements for every
+// ClawBench table. They are plain strings with no imports so that both
+// internal/db (which executes them at startup) and the test fixtures (which
+// build an in-memory database with a subset of the schema) can reference the
+// same text without a dependency edge.
+package dbschema
+
+const FileSharesDDL = `
+CREATE TABLE IF NOT EXISTS file_shares (
+	token TEXT PRIMARY KEY,
+	path TEXT NOT NULL,
+	name TEXT NOT NULL,
+	root TEXT NOT NULL DEFAULT '',
+	project_id INTEGER NOT NULL DEFAULT 0,
+	expires_at DATETIME,
+	created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_file_shares_path ON file_shares(path);
+CREATE INDEX IF NOT EXISTS idx_file_shares_project ON file_shares(project_id);
+`
+
+const ForgeItemsDDL = `
+CREATE TABLE IF NOT EXISTS forge_items (
+	platform                TEXT NOT NULL,
+	host                    TEXT NOT NULL,
+	owner                   TEXT NOT NULL,
+	repo                    TEXT NOT NULL,
+	item_type               TEXT NOT NULL,
+	number                  INTEGER NOT NULL,
+	state                   TEXT NOT NULL,
+	merged                  INTEGER NOT NULL DEFAULT 0,
+	last_comment_id         INTEGER NOT NULL DEFAULT 0,
+	last_comment_updated_at DATETIME,
+	comments_baselined      INTEGER NOT NULL DEFAULT 0,
+	item_updated_at         DATETIME,
+	seen_at                 DATETIME DEFAULT CURRENT_TIMESTAMP,
+	PRIMARY KEY (platform, host, owner, repo, item_type, number)
+);
+CREATE INDEX IF NOT EXISTS idx_forge_items_repo ON forge_items(platform, host, owner, repo);
+`
+
+const ForgeSyncStateDDL = `
+CREATE TABLE IF NOT EXISTS forge_sync_state (
+	platform        TEXT NOT NULL,
+	host            TEXT NOT NULL,
+	owner           TEXT NOT NULL,
+	repo            TEXT NOT NULL,
+	issue_watermark DATETIME,
+	pr_watermark    DATETIME,
+	last_error      TEXT NOT NULL DEFAULT '',
+	last_error_at   DATETIME,
+	updated_at      DATETIME DEFAULT CURRENT_TIMESTAMP,
+	PRIMARY KEY (platform, host, owner, repo)
+);
+`
+
+const ForgePipelineRunsDDL = `
+CREATE TABLE IF NOT EXISTS forge_pipeline_runs (
+	platform TEXT NOT NULL,
+	host     TEXT NOT NULL,
+	owner    TEXT NOT NULL,
+	repo     TEXT NOT NULL,
+	run_id   INTEGER NOT NULL,
+	seen_at  DATETIME DEFAULT CURRENT_TIMESTAMP,
+	PRIMARY KEY (platform, host, owner, repo, run_id)
+);
+CREATE INDEX IF NOT EXISTS idx_forge_pipeline_runs_seen ON forge_pipeline_runs(platform, host, owner, repo, seen_at);
+`
+
+const ForgeEventDDL = `
+CREATE TABLE IF NOT EXISTS forge_events (
+	id             INTEGER PRIMARY KEY AUTOINCREMENT,
+	platform       TEXT NOT NULL,
+	host           TEXT NOT NULL,
+	owner          TEXT NOT NULL,
+	repo           TEXT NOT NULL,
+	item_type      TEXT NOT NULL,
+	number         INTEGER NOT NULL,
+	item_key       TEXT NOT NULL DEFAULT '',
+	event_type     TEXT NOT NULL,
+	dedupe_key     TEXT NOT NULL,
+	payload        TEXT NOT NULL DEFAULT '',
+	read_at        DATETIME,
+	created_at     DATETIME DEFAULT CURRENT_TIMESTAMP
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_forge_events_dedupe ON forge_events(dedupe_key);
+CREATE INDEX IF NOT EXISTS idx_forge_events_unread ON forge_events(read_at);
+CREATE INDEX IF NOT EXISTS idx_forge_events_repo ON forge_events(platform, host, owner, repo, id);
+`
+
+const ForgeEventItemIndexDDL = `
+CREATE INDEX IF NOT EXISTS idx_forge_events_item ON forge_events(platform, host, owner, repo, item_key, read_at);
+`
+
+const LiveNotesTablesDDL = `
+CREATE TABLE IF NOT EXISTS live_notes_segments (
+	id INTEGER PRIMARY KEY AUTOINCREMENT,
+	token TEXT NOT NULL,
+	project_id INTEGER NOT NULL DEFAULT 0,
+	channel TEXT NOT NULL,
+	speaker TEXT NOT NULL DEFAULT '',
+	started_at INTEGER NOT NULL DEFAULT 0,
+	duration_ms INTEGER NOT NULL DEFAULT 0,
+	text TEXT NOT NULL,
+	created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS live_notes (
+	token TEXT PRIMARY KEY,
+	project_id INTEGER NOT NULL DEFAULT 0,
+	title TEXT NOT NULL DEFAULT '',
+	status TEXT NOT NULL DEFAULT 'idle',
+	minutes TEXT NOT NULL DEFAULT '',
+	error TEXT NOT NULL DEFAULT '',
+	file_path TEXT NOT NULL DEFAULT '',
+	revised TEXT NOT NULL DEFAULT '',
+	revise_status TEXT NOT NULL DEFAULT 'idle',
+	revise_error TEXT NOT NULL DEFAULT '',
+	started_at INTEGER NOT NULL DEFAULT 0,
+	ended_at INTEGER NOT NULL DEFAULT 0,
+	dir_name TEXT NOT NULL DEFAULT '',
+	kind TEXT NOT NULL DEFAULT '',
+	-- hidden keeps a pre-record meeting (started_at = 0, from before the
+	-- meeting-record model) out of the list without deleting its transcript.
+	-- Production databases get this column from the ALTER probe in InitDB; it is
+	-- declared here too so the DDL constant used by tests is self-contained.
+	hidden INTEGER NOT NULL DEFAULT 0,
+	-- share_enabled is the owner's opt-in for "this meeting's link keeps working
+	-- after the meeting ends". DEFAULT 0 on purpose: the share token is minted
+	-- automatically when the meeting starts (viewers need it to join), so
+	-- without an explicit opt-in every finished meeting would be publicly
+	-- readable forever just because it happened to be held.
+	--
+	-- It does NOT gate the live room: joining an in-progress meeting is the
+	-- reason the link exists. Only the archived record endpoints check it.
+	share_enabled INTEGER NOT NULL DEFAULT 0,
+	-- share_expires_at bounds the publication when share.link_ttl_days is set.
+	-- NULL means "no expiry" (the default, and every row created before the
+	-- setting existed).
+	share_expires_at DATETIME,
+	-- diarize_enabled asks the server to split each channel by speaker once the
+	-- meeting ends. Off by default: a channel is one participant's microphone,
+	-- and most of the time that is already the correct answer.
+	diarize_enabled INTEGER NOT NULL DEFAULT 0,
+	created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+	updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS live_notes_chat (
+	id INTEGER PRIMARY KEY AUTOINCREMENT,
+	token TEXT NOT NULL,
+	project_id INTEGER NOT NULL DEFAULT 0,
+	client_msg_id TEXT NOT NULL,
+	speaker TEXT NOT NULL DEFAULT '',
+	viewer_id TEXT NOT NULL DEFAULT '',
+	text TEXT NOT NULL,
+	created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+	UNIQUE(token, client_msg_id)
+);
+
+CREATE TABLE IF NOT EXISTS live_notes_files (
+	id INTEGER PRIMARY KEY AUTOINCREMENT,
+	token TEXT NOT NULL,
+	project_id INTEGER NOT NULL DEFAULT 0,
+	owner TEXT NOT NULL DEFAULT 'host',
+	owner_name TEXT NOT NULL DEFAULT '',
+	path TEXT NOT NULL,
+	opened_at INTEGER NOT NULL,
+	closed_at INTEGER NOT NULL DEFAULT 0,
+	source TEXT NOT NULL DEFAULT '',
+	created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+	UNIQUE(token, owner, path, opened_at)
+);
+
+CREATE TABLE IF NOT EXISTS live_notes_screen (
+	id INTEGER PRIMARY KEY AUTOINCREMENT,
+	token TEXT NOT NULL,
+	project_id INTEGER NOT NULL DEFAULT 0,
+	sharer TEXT NOT NULL,
+	sharer_name TEXT NOT NULL DEFAULT '',
+	started_at INTEGER NOT NULL,
+	ended_at INTEGER NOT NULL DEFAULT 0,
+	created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+);
+
+-- One row per regenerable artifact (transcript / revised / minutes). Two axes
+-- live here on purpose: content_at says when the content last CHANGED (drives
+-- staleness), while job_status/job_at describe the last attempt (drives
+-- "generating" and the 10-minute interruption rule). A single status cannot
+-- express "regenerating while the old content is still on screen".
+CREATE TABLE IF NOT EXISTS live_notes_artifacts (
+	token      TEXT NOT NULL,
+	kind       TEXT NOT NULL,
+	job_status TEXT NOT NULL DEFAULT 'idle',
+	error_code TEXT NOT NULL DEFAULT '',
+	error      TEXT NOT NULL DEFAULT '',
+	detail     TEXT NOT NULL DEFAULT '',
+	content_at INTEGER NOT NULL DEFAULT 0,
+	job_at     INTEGER NOT NULL DEFAULT 0,
+	started_at INTEGER NOT NULL DEFAULT 0,
+	-- transcript only: ASR finished but the VTT has not been written yet. A
+	-- retry renders instead of paying for the whole recognition again.
+	pending_asr_at INTEGER NOT NULL DEFAULT 0,
+	PRIMARY KEY (token, kind)
+);
+
+-- The absolute time each merged channel file starts at. Leading silent chunks
+-- never become live_notes_segments rows, so MIN(started_at) cannot reconstruct
+-- this origin; re-recognition needs it to place the new segments on the
+-- timeline. Filled by the merge, not by the recording path.
+CREATE TABLE IF NOT EXISTS live_notes_audio (
+	token       TEXT NOT NULL,
+	channel     TEXT NOT NULL,
+	file        TEXT NOT NULL,
+	base_at     INTEGER NOT NULL DEFAULT 0,
+	duration_ms INTEGER NOT NULL DEFAULT 0,
+	PRIMARY KEY (token, channel)
+);
+
+-- live_notes_shots holds the key frames captured during a meeting. The file
+-- itself lives in <meeting dir>/shots; this row is the timeline entry, so the
+-- record can place a frame between two transcript lines.
+CREATE TABLE IF NOT EXISTS live_notes_shots (
+	id INTEGER PRIMARY KEY AUTOINCREMENT,
+	token TEXT NOT NULL,
+	project_id INTEGER NOT NULL DEFAULT 0,
+	client_shot_id TEXT NOT NULL,
+	at_ms INTEGER NOT NULL,
+	reason TEXT NOT NULL,
+	ref TEXT NOT NULL DEFAULT '',
+	file_name TEXT NOT NULL,
+	width INTEGER NOT NULL DEFAULT 0,
+	height INTEGER NOT NULL DEFAULT 0,
+	bytes INTEGER NOT NULL DEFAULT 0,
+	hash TEXT NOT NULL DEFAULT '',
+	created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+	UNIQUE(token, client_shot_id)
+);
+`
+
+const LiveNotesIndexesDDL = `
+CREATE INDEX IF NOT EXISTS idx_live_note_segments_token ON live_notes_segments(token, started_at);
+CREATE INDEX IF NOT EXISTS idx_live_notes_updated ON live_notes(updated_at);
+CREATE INDEX IF NOT EXISTS idx_live_notes_project_started ON live_notes(project_id, started_at);
+CREATE INDEX IF NOT EXISTS idx_live_note_chat_token ON live_notes_chat(token, id);
+CREATE INDEX IF NOT EXISTS idx_live_note_chat_project ON live_notes_chat(project_id, token);
+CREATE INDEX IF NOT EXISTS idx_live_note_files_token ON live_notes_files(token, opened_at);
+CREATE INDEX IF NOT EXISTS idx_live_note_screen_token ON live_notes_screen(token, started_at);
+CREATE INDEX IF NOT EXISTS idx_live_note_artifacts_token ON live_notes_artifacts(token);
+CREATE INDEX IF NOT EXISTS idx_live_note_audio_token ON live_notes_audio(token);
+CREATE INDEX IF NOT EXISTS idx_live_note_shots_token ON live_notes_shots(token, at_ms);
+`
+
+const LiveSFUDDL = `
+CREATE TABLE IF NOT EXISTS live_sfu_config (
+	id INTEGER PRIMARY KEY CHECK (id = 1),
+	url TEXT NOT NULL DEFAULT '',
+	api_key TEXT NOT NULL DEFAULT '',
+	api_secret TEXT NOT NULL DEFAULT '',
+	updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+);
+`
+
+const MailDDL = `
+CREATE TABLE IF NOT EXISTS mail_accounts (
+	id             INTEGER PRIMARY KEY AUTOINCREMENT,
+	name           TEXT NOT NULL DEFAULT '',
+	email          TEXT NOT NULL DEFAULT '',
+	username       TEXT NOT NULL DEFAULT '',
+	password       TEXT NOT NULL DEFAULT '',
+	imap_host      TEXT NOT NULL DEFAULT '',
+	imap_port      INTEGER NOT NULL DEFAULT 993,
+	imap_security  TEXT NOT NULL DEFAULT 'tls',
+	smtp_host      TEXT NOT NULL DEFAULT '',
+	smtp_port      INTEGER NOT NULL DEFAULT 465,
+	smtp_security  TEXT NOT NULL DEFAULT 'tls',
+	insecure_tls   INTEGER NOT NULL DEFAULT 0,
+	enabled        INTEGER NOT NULL DEFAULT 1,
+	sort_order     INTEGER NOT NULL DEFAULT 0,
+	last_sync_at   INTEGER NOT NULL DEFAULT 0,
+	last_error     TEXT NOT NULL DEFAULT '',
+	created_at     INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS mail_folders (
+	id             INTEGER PRIMARY KEY AUTOINCREMENT,
+	account_id     INTEGER NOT NULL,
+	path           TEXT NOT NULL,
+	name           TEXT NOT NULL DEFAULT '',
+	delimiter      TEXT NOT NULL DEFAULT '/',
+	special_use    TEXT NOT NULL DEFAULT '',
+	uid_validity   INTEGER NOT NULL DEFAULT 0,
+	uid_next       INTEGER NOT NULL DEFAULT 0,
+	last_seen_uid  INTEGER NOT NULL DEFAULT 0,
+	unread         INTEGER NOT NULL DEFAULT 0,
+	total          INTEGER NOT NULL DEFAULT 0,
+	sort_order     INTEGER NOT NULL DEFAULT 0,
+	UNIQUE(account_id, path)
+);
+CREATE INDEX IF NOT EXISTS idx_mail_folders_account ON mail_folders(account_id);
+
+CREATE TABLE IF NOT EXISTS mail_messages (
+	id              INTEGER PRIMARY KEY AUTOINCREMENT,
+	account_id      INTEGER NOT NULL,
+	folder_id       INTEGER NOT NULL,
+	uid             INTEGER NOT NULL,
+	message_id      TEXT NOT NULL DEFAULT '',
+	subject         TEXT NOT NULL DEFAULT '',
+	from_name       TEXT NOT NULL DEFAULT '',
+	from_addr       TEXT NOT NULL DEFAULT '',
+	to_addrs        TEXT NOT NULL DEFAULT '[]',
+	cc_addrs        TEXT NOT NULL DEFAULT '[]',
+	reply_to        TEXT NOT NULL DEFAULT '',
+	in_reply_to     TEXT NOT NULL DEFAULT '',
+	refs            TEXT NOT NULL DEFAULT '',
+	sent_at         INTEGER NOT NULL DEFAULT 0,
+	size            INTEGER NOT NULL DEFAULT 0,
+	seen            INTEGER NOT NULL DEFAULT 0,
+	flagged         INTEGER NOT NULL DEFAULT 0,
+	answered        INTEGER NOT NULL DEFAULT 0,
+	has_attachments INTEGER NOT NULL DEFAULT 0,
+	snippet         TEXT NOT NULL DEFAULT '',
+	body_text       TEXT,
+	body_html       TEXT,
+	body_fetched    INTEGER NOT NULL DEFAULT 0,
+	UNIQUE(account_id, folder_id, uid)
+);
+CREATE INDEX IF NOT EXISTS idx_mail_messages_list ON mail_messages(folder_id, sent_at DESC, id DESC);
+CREATE INDEX IF NOT EXISTS idx_mail_messages_account ON mail_messages(account_id);
+
+CREATE TABLE IF NOT EXISTS mail_attachments (
+	id           INTEGER PRIMARY KEY AUTOINCREMENT,
+	message_id   INTEGER NOT NULL,
+	part_id      TEXT NOT NULL DEFAULT '',
+	filename     TEXT NOT NULL DEFAULT '',
+	content_type TEXT NOT NULL DEFAULT '',
+	size         INTEGER NOT NULL DEFAULT 0,
+	content_id   TEXT NOT NULL DEFAULT '',
+	inline       INTEGER NOT NULL DEFAULT 0,
+	local_path   TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_mail_attachments_msg ON mail_attachments(message_id);
+
+CREATE TABLE IF NOT EXISTS mail_drafts (
+	id          INTEGER PRIMARY KEY AUTOINCREMENT,
+	account_id  INTEGER NOT NULL,
+	to_addrs    TEXT NOT NULL DEFAULT '',
+	cc_addrs    TEXT NOT NULL DEFAULT '',
+	bcc_addrs   TEXT NOT NULL DEFAULT '',
+	subject     TEXT NOT NULL DEFAULT '',
+	body_text   TEXT NOT NULL DEFAULT '',
+	body_html   TEXT NOT NULL DEFAULT '',
+	in_reply_to TEXT NOT NULL DEFAULT '',
+	refs        TEXT NOT NULL DEFAULT '',
+	attachments TEXT NOT NULL DEFAULT '[]',
+	updated_at  INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_mail_drafts_account ON mail_drafts(account_id);
+`
+
+const MailTaskTriggerDDL = `
+CREATE TABLE IF NOT EXISTS mail_task_triggers (
+	task_id    INTEGER NOT NULL,
+	message_id INTEGER NOT NULL,
+	fired_at   INTEGER NOT NULL,
+	PRIMARY KEY (task_id, message_id)
+);
+`
+
+const NotificationsDDL = `
+CREATE TABLE IF NOT EXISTS notifications (
+	id             INTEGER PRIMARY KEY AUTOINCREMENT,
+	event_id       TEXT NOT NULL UNIQUE,
+	kind           TEXT NOT NULL,
+	event_type     TEXT NOT NULL,
+	title          TEXT NOT NULL,
+	body           TEXT NOT NULL DEFAULT '',
+	project_id     INTEGER NOT NULL DEFAULT 0,
+	subject_id     TEXT NOT NULL DEFAULT '',
+	execution_id   TEXT NOT NULL DEFAULT '',
+	agent_id       TEXT NOT NULL DEFAULT '',
+	created_at     TEXT NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_notifications_event ON notifications(event_id);
+CREATE INDEX IF NOT EXISTS idx_notifications_created ON notifications(created_at DESC, id DESC);
+CREATE INDEX IF NOT EXISTS idx_notifications_filter ON notifications(project_id, kind, created_at);
+`
+
+const ProjectForgesDDL = `
+CREATE TABLE IF NOT EXISTS project_forges (
+	id         INTEGER PRIMARY KEY AUTOINCREMENT,
+	project_id INTEGER NOT NULL,
+	platform   TEXT NOT NULL,
+	host       TEXT NOT NULL,
+	scheme     TEXT NOT NULL DEFAULT '',
+	owner      TEXT NOT NULL,
+	repo       TEXT NOT NULL,
+	source     TEXT NOT NULL DEFAULT 'auto',
+	created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+	updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_project_forges_path ON project_forges(project_id);
+CREATE INDEX IF NOT EXISTS idx_project_forges_repo ON project_forges(platform, host, owner, repo);
+`
+
+const ProvidersDDL = `
+CREATE TABLE IF NOT EXISTS providers (
+	id INTEGER PRIMARY KEY AUTOINCREMENT,
+	name TEXT NOT NULL COLLATE NOCASE,
+	protocol TEXT NOT NULL DEFAULT 'anthropic',
+	base_url TEXT NOT NULL DEFAULT '',
+	api_key TEXT NOT NULL DEFAULT '',
+	auth_mode TEXT NOT NULL DEFAULT 'auto',
+	preset_id TEXT NOT NULL DEFAULT '',
+	models TEXT NOT NULL DEFAULT '[]',
+	default_model TEXT NOT NULL DEFAULT '',
+	wire_api TEXT NOT NULL DEFAULT 'responses',
+	deployment TEXT NOT NULL DEFAULT '',
+	backend TEXT NOT NULL DEFAULT '',
+	created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+	updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_providers_name ON providers(name);
+`
+
+const SessionSharesDDL = `
+CREATE TABLE IF NOT EXISTS session_shares (
+	token TEXT PRIMARY KEY,
+	session_id TEXT NOT NULL,
+	message_ids TEXT NOT NULL DEFAULT '[]',
+	expires_at DATETIME,
+	created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_session_shares_session ON session_shares(session_id);
+`
+
+const TerminalHistoryDDL = `
+CREATE TABLE IF NOT EXISTS terminal_command_history (
+	id           INTEGER PRIMARY KEY AUTOINCREMENT,
+	command      TEXT NOT NULL,
+	project_id   INTEGER DEFAULT NULL,
+	use_count    INTEGER NOT NULL DEFAULT 1,
+	last_used_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+	created_at   DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_terminal_history_command
+	ON terminal_command_history(COALESCE(project_id, 0), command);
+CREATE INDEX IF NOT EXISTS idx_terminal_history_recent
+	ON terminal_command_history(last_used_at DESC);
+`
+
+const AgentDDL = `
+CREATE TABLE IF NOT EXISTS agents (
+	id TEXT PRIMARY KEY,
+	name TEXT NOT NULL,
+	specialty TEXT NOT NULL DEFAULT '',
+	backend TEXT NOT NULL,
+	thinking_effort TEXT NOT NULL DEFAULT '',
+	thinking_effort_levels TEXT NOT NULL DEFAULT '[]',
+	preferred_mode TEXT NOT NULL DEFAULT '',
+	preferred_model TEXT NOT NULL DEFAULT '',
+	preferred_thinking_effort TEXT NOT NULL DEFAULT '',
+	thinking_effort_by_model TEXT NOT NULL DEFAULT '{}',
+	preferred_config_options TEXT NOT NULL DEFAULT '{}',  -- per-model agent-config-option picks (issue #746)
+	custom_system_prompt TEXT NOT NULL DEFAULT '',
+	avatar TEXT NOT NULL DEFAULT '',
+	avatar_style TEXT NOT NULL DEFAULT '',
+	avatar_seed TEXT NOT NULL DEFAULT '',
+	models TEXT NOT NULL DEFAULT '[]',
+	models_auto_detected INTEGER NOT NULL DEFAULT 0,
+	sort_order INTEGER NOT NULL DEFAULT 0,
+	acp_command TEXT NOT NULL DEFAULT '',
+	acp_available_modes TEXT NOT NULL DEFAULT '[]',
+	acp_thinking_efforts_by_model TEXT NOT NULL DEFAULT '{}',
+	acp_available_commands TEXT NOT NULL DEFAULT '[]',
+	acp_available_models TEXT NOT NULL DEFAULT '[]',
+	-- 1 = the runtime has answered a capability probe (session/new succeeded),
+	-- whether or not it returned any models. 0 = never asked successfully, so a
+	-- later session must ask again. A FAILED probe leaves this at 0 on purpose:
+	-- the user may fix a missing login, and their model list has to arrive then.
+	acp_initialized INTEGER NOT NULL DEFAULT 0,
+	acp_config_options TEXT NOT NULL DEFAULT '',
+	acp_extra_config_options TEXT NOT NULL DEFAULT '{}',  -- per-model generic option lists (issue #746)
+	acp_mcp_http INTEGER NOT NULL DEFAULT 0,
+	acp_mcp_sse INTEGER NOT NULL DEFAULT 0,
+	acp_delete_session_probed INTEGER NOT NULL DEFAULT 0,  -- 1 = the session/delete probe got an answer (issue #707)
+	acp_delete_session_confirmed INTEGER NOT NULL DEFAULT 0,  -- 1 = session/delete works, even when not advertised
+	auto_approve INTEGER NOT NULL DEFAULT 0,
+	disabled INTEGER NOT NULL DEFAULT 0,
+	project_id INTEGER DEFAULT NULL,  -- NULL = global; value = project-only (see model.Agent.ProjectID)
+	provider_id INTEGER DEFAULT NULL,  -- NULL = use the CLI's own config; value = row in providers
+	mcp_servers TEXT NOT NULL DEFAULT '{"mode":"all","names":[]}',  -- per-agent MCP policy (see model.MCPServerPolicy)
+	tool_policy TEXT NOT NULL DEFAULT '{"allow":[]}',  -- tool grant for the built-in backend (see model.ToolPolicy); empty = no tools
+	skip_project_context INTEGER NOT NULL DEFAULT 0,  -- 1 = do not inject AGENTS.md/CLAUDE.md (built-in backend only)
+	created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+	updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_agents_backend ON agents(backend);
+CREATE INDEX IF NOT EXISTS idx_agents_sort ON agents(sort_order);
+`
+
+const BtwQuestionsDDL = `
+CREATE TABLE IF NOT EXISTS btw_questions (
+	id INTEGER PRIMARY KEY AUTOINCREMENT,
+	session_id TEXT NOT NULL,
+	project_id INTEGER NOT NULL DEFAULT 0,
+	anchor_message_id INTEGER NOT NULL DEFAULT 0,
+	question TEXT NOT NULL,
+	answer TEXT NOT NULL DEFAULT '',
+	model TEXT NOT NULL DEFAULT '',
+	error TEXT NOT NULL DEFAULT '',
+	created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_btw_questions_session ON btw_questions(session_id, anchor_message_id, id);
+`
+
+const LiveNoteDiarizationDDL = `
+CREATE TABLE IF NOT EXISTS live_notes_diarization (
+	token        TEXT NOT NULL,
+	channel      TEXT NOT NULL,
+	result       TEXT NOT NULL,
+	speakers     INTEGER NOT NULL DEFAULT 0,
+	-- base_speaker is the label the channel had BEFORE the first split. Re-runs
+	-- must derive names from it, otherwise "张三 2" would become "张三 2 2".
+	base_speaker TEXT NOT NULL DEFAULT '',
+	created_at   DATETIME DEFAULT CURRENT_TIMESTAMP,
+	PRIMARY KEY (token, channel)
+);`
+
+const ChatHistoryRoleCheckMigrationDDL = `
+	CREATE TABLE chat_history_new (
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		project_id INTEGER NOT NULL,
+		role TEXT NOT NULL CHECK(role IN ('user', 'assistant', 'system')),
+		content TEXT NOT NULL,
+		preview TEXT NOT NULL DEFAULT '',
+		files TEXT,
+		session_id TEXT,
+		backend TEXT NOT NULL DEFAULT 'claude',
+		agent_id TEXT DEFAULT '',
+		injected INTEGER NOT NULL DEFAULT 0,
+		source TEXT NOT NULL DEFAULT '',
+		streaming INTEGER NOT NULL DEFAULT 0,
+		indexed INTEGER NOT NULL DEFAULT 0,
+		external_message_id TEXT DEFAULT '',
+		created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+		completed_at DATETIME
+	)`
+
+// LiveNotesDDL is the full schema for a fresh database (tables then indexes).
+// Tests use it as their fixture; InitDB applies the two halves separately
+// because the index references started_at, which an ALTER adds on an old DB.
+const LiveNotesDDL = LiveNotesTablesDDL + LiveNotesIndexesDDL
+
+// Table names used by the migration layer. Kept here rather than at each call
+// site so a rename cannot drift between the DDL and the migrations that
+// rewrite those tables.
+const (
+	TableChatHistory           = "chat_history"
+	TableChatSessions          = "chat_sessions"
+	TableChatMetadata          = "chat_metadata"
+	TableChatQuickSend         = "chat_quick_send"
+	TableRecentProjects        = "recent_projects"
+	TableProjectForges         = "project_forges"
+	TableSessionTags           = "session_tags"
+	TableTerminalQuickCommands = "terminal_quick_commands"
+	TableChatRecommendations   = "chat_recommendations"
+	TableQueuedMessages        = "queued_messages"
+	TableScheduledMessages     = "scheduled_messages"
+	TableBtwQuestions          = "btw_questions"
+)
+
+var ChatHistoryRoleCheckMigrationCols = []string{
+	"id", "project_id", "role", "content", "preview", "files", "session_id",
+	"backend", "agent_id", "injected", "source", "streaming", "indexed", "external_message_id",
+	"created_at", "completed_at",
+}

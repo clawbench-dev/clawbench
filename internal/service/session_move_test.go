@@ -155,12 +155,14 @@ func TestMoveSessionToProject_MovesSessionMessagesAndLedger(t *testing.T) {
 	}
 	// One tag definition from the source project, one global tag.
 	localTag, err := store.WriteExec(
-		"INSERT INTO session_tags (name, scope, project_id) VALUES ('local', 'project', ?)", srcID)
+		"INSERT INTO session_tags (name, scope, project_id) VALUES ('local', 'project', ?)", srcID,
+	)
 	require.NoError(t, err)
 	localTagID, err := localTag.LastInsertId()
 	require.NoError(t, err)
 	globalTag, err := store.WriteExec(
-		"INSERT INTO session_tags (name, scope, project_id) VALUES ('global', 'global', NULL)")
+		"INSERT INTO session_tags (name, scope, project_id) VALUES ('global', 'global', NULL)",
+	)
 	require.NoError(t, err)
 	globalTagID, err := globalTag.LastInsertId()
 	require.NoError(t, err)
@@ -176,18 +178,22 @@ func TestMoveSessionToProject_MovesSessionMessagesAndLedger(t *testing.T) {
 	var sessionProject, historyProject, metaProject int64
 	var sortOrder int
 	require.NoError(t, store.ReadDB().QueryRow(
-		"SELECT project_id, sort_order FROM chat_sessions WHERE id = 's1'").Scan(&sessionProject, &sortOrder))
+		"SELECT project_id, sort_order FROM chat_sessions WHERE id = 's1'",
+	).Scan(&sessionProject, &sortOrder))
 	require.NoError(t, store.ReadDB().QueryRow(
-		"SELECT project_id FROM chat_history WHERE session_id = 's1'").Scan(&historyProject))
+		"SELECT project_id FROM chat_history WHERE session_id = 's1'",
+	).Scan(&historyProject))
 	require.NoError(t, store.ReadDB().QueryRow(
-		"SELECT project_id FROM chat_metadata WHERE message_id = ?", msgID).Scan(&metaProject))
+		"SELECT project_id FROM chat_metadata WHERE message_id = ?", msgID,
+	).Scan(&metaProject))
 
 	assert.Equal(t, dstID, sessionProject)
 	assert.Equal(t, dstID, historyProject, "history queries filter on project_id too — the messages must follow")
 	assert.Equal(t, dstID, metaProject, "the usage ledger is re-attributed to the new project")
 	var scheduledProject int64
 	require.NoError(t, store.ReadDB().QueryRow(
-		"SELECT project_id FROM scheduled_messages WHERE session_id = 's1'").Scan(&scheduledProject))
+		"SELECT project_id FROM scheduled_messages WHERE session_id = 's1'",
+	).Scan(&scheduledProject))
 	assert.Equal(t, dstID, scheduledProject, "a waiting timed message must follow its conversation, or the old project's delete would sweep it")
 	assert.Less(t, sortOrder, 0, "a moved conversation joins the target list above its existing rows")
 
@@ -207,7 +213,8 @@ func TestMoveSessionToProject_MovesSessionMessagesAndLedger(t *testing.T) {
 	// The source project's tag cannot exist in the target project; the global
 	// tag is project-independent and stays attached.
 	rows, err := store.ReadDB().Query(
-		"SELECT tag_id FROM session_tag_links WHERE session_id = 's1' ORDER BY tag_id")
+		"SELECT tag_id FROM session_tag_links WHERE session_id = 's1' ORDER BY tag_id",
+	)
 	require.NoError(t, err)
 	defer rows.Close()
 	var linked []int64
@@ -224,7 +231,8 @@ func TestMoveSessionToProject_MovesSessionMessagesAndLedger(t *testing.T) {
 	// the next turn injects (the fork mechanism).
 	var externalID string
 	require.NoError(t, store.ReadDB().QueryRow(
-		"SELECT external_session_id FROM chat_sessions WHERE id = 's1'").Scan(&externalID))
+		"SELECT external_session_id FROM chat_sessions WHERE id = 's1'",
+	).Scan(&externalID))
 	assert.Empty(t, externalID, "the old native session must not be resumed under the new directory")
 	assert.NotEmpty(t, GetForkContext("s1"), "the next turn must carry the existing history as context")
 }
@@ -259,7 +267,8 @@ func TestMoveSessionToProject_RefusesNonConversation(t *testing.T) {
 
 			var projectID int64
 			require.NoError(t, store.ReadDB().QueryRow(
-				"SELECT project_id FROM chat_sessions WHERE id = 's1'").Scan(&projectID))
+				"SELECT project_id FROM chat_sessions WHERE id = 's1'",
+			).Scan(&projectID))
 			assert.Equal(t, srcID, projectID, "a refused move must not touch the row")
 		})
 	}
@@ -282,21 +291,25 @@ func seedGroupForMove(t *testing.T, srcID int64) {
 	t.Helper()
 	_, err := store.WriteExec(
 		`INSERT INTO chat_sessions (id, project_id, backend, title, session_type, external_session_id)
-		 VALUES ('g1', ?, 'claude', 'group', 'group', 'native-group')`, srcID)
+		 VALUES ('g1', ?, 'claude', 'group', 'group', 'native-group')`, srcID,
+	)
 	require.NoError(t, err)
 	_, err = store.WriteExec(
 		`INSERT INTO chat_sessions (id, project_id, backend, title, session_type, group_id, agent_id, agent_name, external_session_id, context_state)
-		 VALUES ('m1', ?, 'claude', 'Alice', 'group_member', 'g1', 'global-a', 'Alice', 'native-m1', '{"seen_cursor": 42}')`, srcID)
+		 VALUES ('m1', ?, 'claude', 'Alice', 'group_member', 'g1', 'global-a', 'Alice', 'native-m1', '{"seen_cursor": 42}')`, srcID,
+	)
 	require.NoError(t, err)
 	// A REMOVED member: its row must follow (chat_history.agent_id points at it)
 	// but its cursor is irrelevant, so it keeps whatever it had.
 	_, err = store.WriteExec(
 		`INSERT INTO chat_sessions (id, project_id, backend, title, session_type, group_id, agent_id, agent_name, removed, external_session_id, context_state)
-		 VALUES ('m2', ?, 'claude', 'Bob', 'group_member', 'g1', 'global-b', 'Bob', 1, 'native-m2', '{"seen_cursor": 7}')`, srcID)
+		 VALUES ('m2', ?, 'claude', 'Bob', 'group_member', 'g1', 'global-b', 'Bob', 1, 'native-m2', '{"seen_cursor": 7}')`, srcID,
+	)
 	require.NoError(t, err)
 	_, err = store.WriteExec(
 		"INSERT INTO chat_history (project_id, role, content, session_id, backend) VALUES (?, 'user', 'group hello', 'g1', 'claude')",
-		srcID)
+		srcID,
+	)
 	require.NoError(t, err)
 }
 
@@ -316,7 +329,8 @@ func TestMoveSessionToProject_MovesWholeGroup(t *testing.T) {
 	var groupProject int64
 	var groupExternal string
 	require.NoError(t, store.ReadDB().QueryRow(
-		"SELECT project_id, external_session_id FROM chat_sessions WHERE id = 'g1'").Scan(&groupProject, &groupExternal))
+		"SELECT project_id, external_session_id FROM chat_sessions WHERE id = 'g1'",
+	).Scan(&groupProject, &groupExternal))
 	assert.Equal(t, dstID, groupProject)
 	assert.Empty(t, groupExternal)
 
@@ -325,13 +339,15 @@ func TestMoveSessionToProject_MovesWholeGroup(t *testing.T) {
 	var memberProject int64
 	var memberExternal string
 	require.NoError(t, store.ReadDB().QueryRow(
-		"SELECT project_id, external_session_id FROM chat_sessions WHERE id = 'm1'").Scan(&memberProject, &memberExternal))
+		"SELECT project_id, external_session_id FROM chat_sessions WHERE id = 'm1'",
+	).Scan(&memberProject, &memberExternal))
 	assert.Equal(t, dstID, memberProject, "member rows must not be left under the old project")
 	assert.Empty(t, memberExternal, "a member's native session was created for the old directory")
 	assert.Equal(t, int64(0), memberCursor(t, "m1"), "a moved member re-reads the timeline like a newly joined one")
 
 	require.NoError(t, store.ReadDB().QueryRow(
-		"SELECT project_id, external_session_id FROM chat_sessions WHERE id = 'm2'").Scan(&memberProject, &memberExternal))
+		"SELECT project_id, external_session_id FROM chat_sessions WHERE id = 'm2'",
+	).Scan(&memberProject, &memberExternal))
 	assert.Equal(t, dstID, memberProject, "removed members must follow too (their ids attribute past speech)")
 	assert.Empty(t, memberExternal)
 	assert.Equal(t, int64(7), memberCursor(t, "m2"), "a removed member's cursor is irrelevant and untouched")
@@ -339,7 +355,8 @@ func TestMoveSessionToProject_MovesWholeGroup(t *testing.T) {
 	// The group timeline's messages keep rendering after the move.
 	var historyProject int64
 	require.NoError(t, store.ReadDB().QueryRow(
-		"SELECT project_id FROM chat_history WHERE session_id = 'g1'").Scan(&historyProject))
+		"SELECT project_id FROM chat_history WHERE session_id = 'g1'",
+	).Scan(&historyProject))
 	assert.Equal(t, dstID, historyProject)
 }
 
@@ -366,7 +383,8 @@ func TestMoveSessionToProject_RefusesGroupWithUnavailableMembers(t *testing.T) {
 	for _, id := range []string{"g1", "m1", "m2"} {
 		var projectID int64
 		require.NoError(t, store.ReadDB().QueryRow(
-			"SELECT project_id FROM chat_sessions WHERE id = ?", id).Scan(&projectID))
+			"SELECT project_id FROM chat_sessions WHERE id = ?", id,
+		).Scan(&projectID))
 		assert.Equal(t, srcID, projectID, "%s must stay put when the move is refused", id)
 	}
 }
@@ -418,10 +436,12 @@ func TestMoveSessionToProject_RollsBackWhenRowsCannotMove(t *testing.T) {
 	_, dstPath, srcID, dstID := setupMoveTest(t)
 
 	_, err := store.WriteExec(
-		"INSERT INTO chat_sessions (id, project_id, backend, title) VALUES ('s-broken', ?, 'claude', 't')", srcID)
+		"INSERT INTO chat_sessions (id, project_id, backend, title) VALUES ('s-broken', ?, 'claude', 't')", srcID,
+	)
 	require.NoError(t, err)
 	_, err = store.WriteExec(
-		"INSERT INTO chat_history (project_id, role, content, session_id, backend) VALUES (?, 'user', 'hi', 's-broken', 'claude')", srcID)
+		"INSERT INTO chat_history (project_id, role, content, session_id, backend) VALUES (?, 'user', 'hi', 's-broken', 'claude')", srcID,
+	)
 	require.NoError(t, err)
 	_, err = store.WriteExec("DROP TABLE chat_metadata")
 	require.NoError(t, err)
@@ -432,7 +452,8 @@ func TestMoveSessionToProject_RollsBackWhenRowsCannotMove(t *testing.T) {
 
 	var projectID int64
 	require.NoError(t, store.ReadDB().QueryRow(
-		"SELECT project_id FROM chat_sessions WHERE id = 's-broken'").Scan(&projectID))
+		"SELECT project_id FROM chat_sessions WHERE id = 's-broken'",
+	).Scan(&projectID))
 	assert.Equal(t, srcID, projectID, "the session row must not move when its history cannot")
 }
 
@@ -442,10 +463,12 @@ func TestMoveSessionToProject_RollsBackWhenTagLinksCannotBeCleared(t *testing.T)
 	_, dstPath, srcID, dstID := setupMoveTest(t)
 
 	_, err := store.WriteExec(
-		"INSERT INTO chat_sessions (id, project_id, backend, title) VALUES ('s-tags', ?, 'claude', 't')", srcID)
+		"INSERT INTO chat_sessions (id, project_id, backend, title) VALUES ('s-tags', ?, 'claude', 't')", srcID,
+	)
 	require.NoError(t, err)
 	_, err = store.WriteExec(
-		"INSERT INTO chat_history (project_id, role, content, session_id, backend) VALUES (?, 'user', 'hi', 's-tags', 'claude')", srcID)
+		"INSERT INTO chat_history (project_id, role, content, session_id, backend) VALUES (?, 'user', 'hi', 's-tags', 'claude')", srcID,
+	)
 	require.NoError(t, err)
 	_, err = store.WriteExec("DROP TABLE session_tag_links")
 	require.NoError(t, err)
@@ -456,7 +479,8 @@ func TestMoveSessionToProject_RollsBackWhenTagLinksCannotBeCleared(t *testing.T)
 
 	var projectID int64
 	require.NoError(t, store.ReadDB().QueryRow(
-		"SELECT project_id FROM chat_sessions WHERE id = 's-tags'").Scan(&projectID))
+		"SELECT project_id FROM chat_sessions WHERE id = 's-tags'",
+	).Scan(&projectID))
 	assert.Equal(t, srcID, projectID)
 }
 
@@ -471,10 +495,12 @@ func TestMoveSessionToProject_FailsWhenSessionRowCannotBeUpdated(t *testing.T) {
 	_, dstPath, srcID, dstID := setupMoveTest(t)
 
 	_, err := store.WriteExec(
-		"INSERT INTO chat_sessions (id, project_id, backend, title) VALUES ('s-locked', ?, 'claude', 't')", srcID)
+		"INSERT INTO chat_sessions (id, project_id, backend, title) VALUES ('s-locked', ?, 'claude', 't')", srcID,
+	)
 	require.NoError(t, err)
 	_, err = store.WriteExec(
-		"INSERT INTO chat_history (project_id, role, content, session_id, backend) VALUES (?, 'user', 'hi', 's-locked', 'claude')", srcID)
+		"INSERT INTO chat_history (project_id, role, content, session_id, backend) VALUES (?, 'user', 'hi', 's-locked', 'claude')", srcID,
+	)
 	require.NoError(t, err)
 	_, err = store.WriteExec(`CREATE TRIGGER block_session_move BEFORE UPDATE ON chat_sessions
 		BEGIN SELECT RAISE(ABORT, 'blocked'); END`)
@@ -491,10 +517,12 @@ func TestMoveSessionToProject_FailsWhenHistoryCannotBeUpdated(t *testing.T) {
 	_, dstPath, srcID, dstID := setupMoveTest(t)
 
 	_, err := store.WriteExec(
-		"INSERT INTO chat_sessions (id, project_id, backend, title) VALUES ('s-hist', ?, 'claude', 't')", srcID)
+		"INSERT INTO chat_sessions (id, project_id, backend, title) VALUES ('s-hist', ?, 'claude', 't')", srcID,
+	)
 	require.NoError(t, err)
 	_, err = store.WriteExec(
-		"INSERT INTO chat_history (project_id, role, content, session_id, backend) VALUES (?, 'user', 'hi', 's-hist', 'claude')", srcID)
+		"INSERT INTO chat_history (project_id, role, content, session_id, backend) VALUES (?, 'user', 'hi', 's-hist', 'claude')", srcID,
+	)
 	require.NoError(t, err)
 	_, err = store.WriteExec(`CREATE TRIGGER block_history_move BEFORE UPDATE ON chat_history
 		BEGIN SELECT RAISE(ABORT, 'blocked'); END`)
@@ -506,7 +534,8 @@ func TestMoveSessionToProject_FailsWhenHistoryCannotBeUpdated(t *testing.T) {
 
 	var projectID int64
 	require.NoError(t, store.ReadDB().QueryRow(
-		"SELECT project_id FROM chat_sessions WHERE id = 's-hist'").Scan(&projectID))
+		"SELECT project_id FROM chat_sessions WHERE id = 's-hist'",
+	).Scan(&projectID))
 	assert.Equal(t, srcID, projectID, "the session must not move without its history")
 }
 
@@ -524,7 +553,8 @@ func chatProjectID(t *testing.T, sessionID string) int64 {
 	t.Helper()
 	var projectID int64
 	require.NoError(t, store.ReadDB().QueryRow(
-		"SELECT project_id FROM chat_sessions WHERE id = ?", sessionID).Scan(&projectID))
+		"SELECT project_id FROM chat_sessions WHERE id = ?", sessionID,
+	).Scan(&projectID))
 	return projectID
 }
 
@@ -535,11 +565,13 @@ func TestMoveSessionToProject_RefusesChatWithProjectScopedAgent(t *testing.T) {
 	})
 	_, err := store.WriteExec(
 		`INSERT INTO chat_sessions (id, project_id, backend, title, agent_id, external_session_id)
-		 VALUES ('s1', ?, 'claude', 'scoped', 'scoped', 'native-old-cwd')`, srcID)
+		 VALUES ('s1', ?, 'claude', 'scoped', 'scoped', 'native-old-cwd')`, srcID,
+	)
 	require.NoError(t, err)
 	_, err = store.WriteExec(
 		"INSERT INTO chat_history (project_id, role, content, session_id, backend) VALUES (?, 'user', 'hi', 's1', 'claude')",
-		srcID)
+		srcID,
+	)
 	require.NoError(t, err)
 
 	moved, err := MoveSessionToProject("s1", dstPath, dstID)
@@ -554,11 +586,13 @@ func TestMoveSessionToProject_RefusesChatWithProjectScopedAgent(t *testing.T) {
 	assert.Equal(t, srcID, chatProjectID(t, "s1"))
 	var historyProject int64
 	require.NoError(t, store.ReadDB().QueryRow(
-		"SELECT project_id FROM chat_history WHERE session_id = 's1'").Scan(&historyProject))
+		"SELECT project_id FROM chat_history WHERE session_id = 's1'",
+	).Scan(&historyProject))
 	assert.Equal(t, srcID, historyProject)
 	var external string
 	require.NoError(t, store.ReadDB().QueryRow(
-		"SELECT external_session_id FROM chat_sessions WHERE id = 's1'").Scan(&external))
+		"SELECT external_session_id FROM chat_sessions WHERE id = 's1'",
+	).Scan(&external))
 	assert.Equal(t, "native-old-cwd", external)
 }
 
@@ -567,7 +601,8 @@ func TestMoveSessionToProject_MovesChatWithGlobalAgent(t *testing.T) {
 	setMoveTestAgents(t, map[string]*model.Agent{"global-a": {ID: "global-a", Name: "Global"}})
 	_, err := store.WriteExec(
 		`INSERT INTO chat_sessions (id, project_id, backend, title, agent_id)
-		 VALUES ('s1', ?, 'claude', 'global', 'global-a')`, srcID)
+		 VALUES ('s1', ?, 'claude', 'global', 'global-a')`, srcID,
+	)
 	require.NoError(t, err)
 
 	moved, err := MoveSessionToProject("s1", dstPath, dstID)
@@ -584,7 +619,8 @@ func TestMoveSessionToProject_DeletedChatAgentDoesNotBlockMove(t *testing.T) {
 	setMoveTestAgents(t, map[string]*model.Agent{})
 	_, err := store.WriteExec(
 		`INSERT INTO chat_sessions (id, project_id, backend, title, agent_id)
-		 VALUES ('s1', ?, 'claude', 'orphan', 'deleted-agent')`, srcID)
+		 VALUES ('s1', ?, 'claude', 'orphan', 'deleted-agent')`, srcID,
+	)
 	require.NoError(t, err)
 
 	moved, err := MoveSessionToProject("s1", dstPath, dstID)

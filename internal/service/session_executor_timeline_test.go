@@ -107,6 +107,7 @@ func TestExecutorTimelineRedirectsPersistence(t *testing.T) {
 	// It must NOT appear on the member's timeline.
 	var onMember int
 	require.NoError(t, store.ReadDB().QueryRow(
-		"SELECT COUNT(*) FROM chat_history WHERE session_id = ?", memberSID).Scan(&onMember))
+		"SELECT COUNT(*) FROM chat_history WHERE session_id = ?", memberSID,
+	).Scan(&onMember))
 	assert.Equal(t, 0, onMember, "member timeline must have no chat_history rows")
 }

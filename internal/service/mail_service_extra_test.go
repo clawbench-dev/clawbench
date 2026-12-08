@@ -463,7 +463,8 @@ func TestOpenMailAttachmentMaterializesMissingFile(t *testing.T) {
 			"--B\r\nContent-Type: text/plain\r\n\r\nhello\r\n" +
 			"--B\r\nContent-Type: application/pdf; name=\"doc.pdf\"\r\n" +
 			"Content-Disposition: attachment; filename=\"doc.pdf\"\r\n" +
-			"Content-Transfer-Encoding: base64\r\n\r\nJVBERi0=\r\n--B--\r\n")}
+			"Content-Transfer-Encoding: base64\r\n\r\nJVBERi0=\r\n--B--\r\n",
+	)}
 	f.status["INBOX"] = mail.Status{Messages: 1, UIDNext: 2, UIDValidity: 1}
 	installFakeDialer(t, f)
 	if _, err := SyncMailAccount(context.Background(), acc.ID); err != nil {
@@ -946,7 +947,8 @@ func TestBuildMailReplyContextModes(t *testing.T) {
 		"From: Boss <boss@example.com>\r\nTo: me@example.com\r\nSubject: 周报\r\n" +
 			"Message-ID: <m1@example.com>\r\nReferences: <root@example.com>\r\n" +
 			"Date: Mon, 3 Nov 2025 10:24:00 +0800\r\nMIME-Version: 1.0\r\n" +
-			"Content-Type: text/plain; charset=utf-8\r\n\r\n原文\r\n")}
+			"Content-Type: text/plain; charset=utf-8\r\n\r\n原文\r\n",
+	)}
 	f.status["INBOX"] = mail.Status{Messages: 1, UIDNext: 2, UIDValidity: 1}
 	installFakeDialer(t, f)
 	if _, err := SyncMailAccount(context.Background(), acc.ID); err != nil {

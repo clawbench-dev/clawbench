@@ -510,7 +510,8 @@ func TestFileShares_RootDefaultsEmptyForLegacyRows(t *testing.T) {
 	// Simulate a row written before the root column existed.
 	_, err := store.WriteExec(
 		"INSERT INTO file_shares (token, path, name) VALUES (?, ?, ?)",
-		"legacytoken", "/proj/docs/old.md", "old.md")
+		"legacytoken", "/proj/docs/old.md", "old.md",
+	)
 	require.NoError(t, err)
 
 	_, _, root, ok, err := service.GetFileShareByToken("legacytoken")
@@ -525,7 +526,8 @@ func TestFileSharesDDL_HasRootColumn(t *testing.T) {
 
 	var hasRoot int
 	require.NoError(t, db.QueryRow(
-		"SELECT COUNT(*) FROM pragma_table_info('file_shares') WHERE name='root'").Scan(&hasRoot))
+		"SELECT COUNT(*) FROM pragma_table_info('file_shares') WHERE name='root'",
+	).Scan(&hasRoot))
 	assert.Equal(t, 1, hasRoot, "file_shares must define the root column")
 }
 
@@ -585,7 +587,8 @@ func TestGetFileShareProjectByToken_GlobalScopeRow(t *testing.T) {
 
 	_, err := store.WriteExec(
 		"INSERT INTO file_shares (token, path, name, root, project_id) VALUES (?, ?, ?, ?, ?)",
-		"globaltoken", "/tmp/global.md", "global.md", "/tmp", store.GlobalScopeProjectID)
+		"globaltoken", "/tmp/global.md", "global.md", "/tmp", store.GlobalScopeProjectID,
+	)
 	require.NoError(t, err)
 
 	owner, ok, err := service.GetFileShareProjectByToken("globaltoken")

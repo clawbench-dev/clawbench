@@ -604,13 +604,15 @@ func TestDeleteAgentWithTakeover_RecomputesGroupFromFirstMember(t *testing.T) {
 
 	var agentID, backend string
 	require.NoError(t, db.QueryRow(
-		"SELECT agent_id, backend FROM chat_sessions WHERE id = 'g-drift'").Scan(&agentID, &backend))
+		"SELECT agent_id, backend FROM chat_sessions WHERE id = 'g-drift'",
+	).Scan(&agentID, &backend))
 	assert.Equal(t, "codebuddy", agentID, "the group must follow its first member, not keep naming a stale agent")
 	assert.Equal(t, "codebuddy", backend)
 
 	// The surviving member keeps its own identity.
 	require.NoError(t, db.QueryRow(
-		"SELECT agent_id FROM chat_sessions WHERE id = 'm-drift-second'").Scan(&agentID))
+		"SELECT agent_id FROM chat_sessions WHERE id = 'm-drift-second'",
+	).Scan(&agentID))
 	assert.Equal(t, "other", agentID)
 }
 
