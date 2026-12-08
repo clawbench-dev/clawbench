@@ -20,21 +20,21 @@ func PushSessionEvent(sessionID, status, sessionTitle, responsePreview, projectP
 
 	switch status {
 	case "completed":
-		body = fmt.Sprintf("%s\n%s: %s\n%s: %s\n\n%s\n\n---\n%s",
+		body = fmt.Sprintf("%s\n%s：%s\n%s：%s\n\n%s\n\n---\n%s",
 			common.T("PushSessionCompleted"),
 			common.T("PushLabelSession"), sessionTitle,
 			common.T("PushLabelProject"), projectPath,
 			truncateForWeChat(responsePreview),
 			common.T("PushReplyHintSend"))
 	case "cancelled":
-		body = fmt.Sprintf("%s\n%s: %s\n%s: %s\n\n%s\n\n---\n%s",
+		body = fmt.Sprintf("%s\n%s：%s\n%s：%s\n\n%s\n\n---\n%s",
 			common.T("PushSessionCancelled"),
 			common.T("PushLabelSession"), sessionTitle,
 			common.T("PushLabelProject"), projectPath,
 			truncateForWeChat(responsePreview),
 			common.T("PushReplyHintSend"))
 	case "permission_pending":
-		body = fmt.Sprintf("%s\n%s: %s\n%s: %s\n\n%s\n\n---\n%s",
+		body = fmt.Sprintf("%s\n%s：%s\n%s：%s\n\n%s\n\n---\n%s",
 			common.T("PushActionRequired"),
 			common.T("PushLabelSession"), sessionTitle,
 			common.T("PushLabelProject"), projectPath,
@@ -57,24 +57,24 @@ func PushTaskEvent(taskID, status, taskName, responsePreview, projectPath string
 
 	switch status {
 	case "running":
-		body = fmt.Sprintf("%s\n%s: %s\n%s: %s",
+		body = fmt.Sprintf("%s\n%s：%s\n%s：%s",
 			common.T("PushTaskStarted"),
 			common.T("PushLabelTask"), taskName,
 			common.T("PushLabelProject"), projectPath)
 	case "completed":
-		body = fmt.Sprintf("%s\n%s: %s\n%s: %s\n\n%s",
+		body = fmt.Sprintf("%s\n%s：%s\n%s：%s\n\n%s",
 			common.T("PushTaskCompleted"),
 			common.T("PushLabelTask"), taskName,
 			common.T("PushLabelProject"), projectPath,
 			truncateForWeChat(responsePreview))
 	case "failed":
-		body = fmt.Sprintf("%s\n%s: %s\n%s: %s\n\n%s",
+		body = fmt.Sprintf("%s\n%s：%s\n%s：%s\n\n%s",
 			common.T("PushTaskFailed"),
 			common.T("PushLabelTask"), taskName,
 			common.T("PushLabelProject"), projectPath,
 			truncateForWeChat(responsePreview))
 	case "cancelled":
-		body = fmt.Sprintf("%s\n%s: %s\n%s: %s\n\n%s",
+		body = fmt.Sprintf("%s\n%s：%s\n%s：%s\n\n%s",
 			common.T("PushTaskCancelled"),
 			common.T("PushLabelTask"), taskName,
 			common.T("PushLabelProject"), projectPath,

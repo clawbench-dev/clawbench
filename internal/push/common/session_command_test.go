@@ -102,10 +102,9 @@ func TestResolveTarget(t *testing.T) {
 		if err == nil {
 			t.Fatal("expected an error for an unavailable sticky session")
 		}
-		if !strings.Contains(err.Error(), "no longer exists") &&
-			!strings.Contains(err.Error(), "不存在") {
-			t.Errorf("error should say the session is gone, got %v", err)
-		}
+		// The channels match the sentinel, not the wording: the message carries
+		// the provider's raw error for the log, and users never see it (they get
+		// the refreshed list instead).
 		if !errors.Is(err, ErrSessionGone) {
 			t.Errorf("error must carry ErrSessionGone so channels refresh the list, got %v", err)
 		}

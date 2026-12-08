@@ -117,7 +117,7 @@ func markdownStyle() CommandStyle {
 
 func plainStyle() CommandStyle {
 	return CommandStyle{
-		IntroKey:       "PushSessionListIntroWechat",
+		IntroKey:       "PushSessionListIntro",
 		NoAvailableKey: "PushSubscribedNoAvailableWechat",
 		ListFailedKey:  "PushSubscribedListFailedWechat",
 		NoSessionsKey:  "PushSubscribedNoSessionsWechat",

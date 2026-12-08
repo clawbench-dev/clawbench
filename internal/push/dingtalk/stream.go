@@ -310,7 +310,7 @@ func (m *Manager) attachmentSentMarkdown(sessionID, sessionTitle, projectPath st
 			"Max": common.AttachmentMaxFiles(), "Sent": sent,
 		}))
 	}
-	reply := common.BuildSentReply(sessionID, sessionTitle, projectPath, notes, true)
+	reply := common.BuildSentReply(sessionID, sessionTitle, projectPath, notes)
 	return "### " + reply.Title + "\n" + reply.Body
 }
 
@@ -370,7 +370,7 @@ func (m *Manager) deliverToSession(ctx context.Context, data *chatbot.BotCallbac
 	if info, infoErr := sessionMessenger.GetSessionInfo(sessionID); infoErr == nil {
 		projectPath = info.ProjectPath
 	}
-	reply := common.BuildSentReply(sessionID, sessionTitle, projectPath, nil, true)
+	reply := common.BuildSentReply(sessionID, sessionTitle, projectPath, nil)
 	_ = replier.SimpleReplyMarkdown(ctx, data.SessionWebhook,
 		[]byte(reply.Title), []byte("### "+reply.Title+"\n"+reply.Body))
 }

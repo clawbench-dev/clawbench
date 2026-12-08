@@ -323,7 +323,7 @@ var wechatCommandStyle = common.CommandStyle{
 	HelpTitleInBody:     true,
 	ListTitleInBody:     false,
 	RunningMark:         " *",
-	IntroKey:            "PushSessionListIntroWechat",
+	IntroKey:            "PushSessionListIntro",
 	NoAvailableKey:      "PushSubscribedNoAvailableWechat",
 	ListFailedKey:       "PushSubscribedListFailedWechat",
 	NoSessionsKey:       "PushSubscribedNoSessionsWechat",
@@ -367,7 +367,7 @@ func (m *Manager) deliverToSession(ctx context.Context, userID, token string, ro
 	if info, infoErr := sessionMessenger.GetSessionInfo(sessionID); infoErr == nil {
 		projectPath = info.ProjectPath
 	}
-	reply := common.BuildSentReply(sessionID, sessionTitle, projectPath, nil, false)
+	reply := common.BuildSentReply(sessionID, sessionTitle, projectPath, nil)
 	_ = m.SendText(ctx, userID, reply.Body, token)
 }
 

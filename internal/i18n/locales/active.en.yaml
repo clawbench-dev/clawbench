@@ -243,12 +243,10 @@ PushSessionUnavailableCommand: This session is unavailable right now. Send /ls t
 PushSessionServiceUnavailable: Session service unavailable; file not sent.
 PushSessionUnavailable: Session unavailable; file not sent.
 PushSendFileFailed: 'Failed to send file: '
-PushFileSent: Message sent
 PushFileTooLarge: File exceeds the size limit ({{.MaxMB}} MB); not sent.
 PushFilesDownloadFailed: Failed to download {{.Count}} files; not sent.
 PushFileDownloadFailed: Failed to download the file; not sent.
-PushSentToSessionBold: Sent to session **{{.Label}}** in **{{.Project}}**; the AI is processing it
-PushSentToSessionPlain: Sent to session {{.Label}} in {{.Project}}; the AI is processing it
+PushSentToSession: 'Sent to session {{.Label}} in project {{.Project}}.'
 PushFilesCount: ({{.Count}} files)
 PushPartialDownloadFailed: '⚠️ {{.Count}} files failed to download; not sent.'
 PushAttachmentsTruncated: '⚠️ Attachment count exceeds the limit ({{.Max}}); only the first {{.Sent}} were sent.'
@@ -269,7 +267,6 @@ PushStatusBody: |-
   Project: **{{.Project}}**
 
   Status: {{.State}}
-PushUntitledSession: a new session that has no title yet
 PushStatusRunning: Processing
 PushStatusIdle: Idle
 PushModelTitle: 'Available models for {{.Label}}:'
@@ -278,16 +275,15 @@ PushModelSelectHint: Send /model <number> or /model <name> to switch.
 PushModelUnknown: '"{{.Value}}" was not found; choose 1-{{.Count}}. Send /model to list them.'
 PushModelListFailed: The model list is unavailable right now. Try again shortly.
 PushModelSwitchFailed: 'Failed to switch the model:'
-PushModelSelected: Model for {{.Session}} switched to {{.Model}}. It applies from your next message.
+PushModelSelected: Switched the model of session {{.Session}} to {{.Model}}. It applies from your next message.
 PushNoModelsAvailable: The agent for {{.Label}} has not reported any models yet.
 PushCommandUnsupportedHere: This push channel does not support {{.Command}} yet.
 PushPickNoList: There is no session list yet. Send /ls to see it.
 PushInvalidPick: '{{.Value}} is not a row number. Send /ls and reply with a row.'
 PushPickOutOfRange: Row out of range ({{.Count}} total). Send /ls to see the list.
 PushPickSessionGone: 'That session has been deleted. Here is the refreshed list — reply with a row number to pick another:'
-PushSelectedSession: Selected session **{{.Label}}**. Just type to continue.
-PushSessionListIntro: 'Reply with a row number to select a session; **@N message** sends one message to that row:'
-PushSessionListIntroFeishu: 'Reply with a row number to select a session; **@N** message sends one message to that row:'
+PushSelectedSession: 'Selected session {{.Label}}. Just type to continue.'
+PushSessionListIntro: 'Reply with a row number to select a session; `@N message` sends one message to that row:'
 PushNoProject: (no project)
 PushNoTitle: (untitled)
 PushSessionLabelPrefix: 'Session '
@@ -297,7 +293,6 @@ PushSubscribedListFailedDingtalk: Subscribed to ClawBench notifications. Failed 
 PushSubscribedListFailedFeishu: ClawBench notifications subscribed. Failed to list sessions.
 PushSubscribedNoSessionsDingtalk: Subscribed to ClawBench notifications. No sessions.
 PushSubscribedNoSessionsFeishu: ClawBench notifications subscribed. No sessions.
-PushSessionListIntroWechat: 'Reply with a row number to select a session; @N message sends one message to that row:'
 PushSubscribedNoAvailableWechat: WeChat notifications subscribed. No sessions available.
 PushSubscribedListFailedWechat: WeChat notifications subscribed. Failed to list sessions.
 PushSubscribedNoSessionsWechat: WeChat notifications subscribed. No sessions.
@@ -308,11 +303,11 @@ PushMultipleRunningSessions: 'Multiple running sessions matched; use a longer ID
 PushMultipleSessions: 'Multiple sessions matched; use a longer ID ({{.ID}}…)'
 PushSessionNotFound: Session {{.ID}} not found
 PushInvalidSessionID: 'Invalid session ID (8+ hex characters required): {{.ID}}'
-PushRecentSessionUnavailable: 'That session no longer exists: {{.Error}}'
+PushRecentSessionUnavailable: 'That session no longer exists.'
 PushShowTitle: Last reply
 PushShowEmpty: This session has no completed reply yet.
 PushShowRunning: 'A turn is still running; the reply below is the PREVIOUS completed one.'
-PushShowSessionLabel: 'Session **{{.Label}}**'
+PushShowSessionLabel: 'Session {{.Label}}'
 PushStoppedTitle: Stopped
 PushStoppedRunning: Stopped session **{{.Label}}** and cleared {{.Count}} queued messages.
 PushStoppedIdle: Session **{{.Label}}** was not running; cleared {{.Count}} queued messages.

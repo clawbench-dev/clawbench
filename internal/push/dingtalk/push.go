@@ -40,7 +40,7 @@ func PushSessionEvent(sessionID, status, sessionTitle, responsePreview, projectP
 	case "completed":
 		title = common.T("PushSessionCompleted")
 		replyHint := "\n\n---\n" + common.T("PushReplyHintSend")
-		markdown = fmt.Sprintf("### %s\n**%s**: %s\n\n**%s**: %s\n\n%s%s",
+		markdown = fmt.Sprintf("### %s\n**%s**：%s\n\n**%s**：%s\n\n%s%s",
 			title,
 			common.T("PushLabelSession"), sessionTitle,
 			common.T("PushLabelProject"), projectPath,
@@ -49,7 +49,7 @@ func PushSessionEvent(sessionID, status, sessionTitle, responsePreview, projectP
 	case "cancelled":
 		title = common.T("PushSessionCancelled")
 		replyHint := "\n\n---\n" + common.T("PushReplyHintSend")
-		markdown = fmt.Sprintf("### %s\n**%s**: %s\n\n**%s**: %s\n\n%s%s",
+		markdown = fmt.Sprintf("### %s\n**%s**：%s\n\n**%s**：%s\n\n%s%s",
 			title,
 			common.T("PushLabelSession"), sessionTitle,
 			common.T("PushLabelProject"), projectPath,
@@ -59,7 +59,7 @@ func PushSessionEvent(sessionID, status, sessionTitle, responsePreview, projectP
 		title = common.T("PushActionRequired")
 		replyHint := "\n\n---\n" + common.T("PushReplyHintQueue")
 		detail := common.PermissionDetailMarkdown(toolName, toolInput)
-		markdown = fmt.Sprintf("### %s\n**%s**: %s\n\n**%s**: %s\n\n%s%s",
+		markdown = fmt.Sprintf("### %s\n**%s**：%s\n\n**%s**：%s\n\n%s%s",
 			title,
 			common.T("PushLabelSession"), sessionTitle,
 			common.T("PushLabelProject"), projectPath,
@@ -85,27 +85,27 @@ func PushTaskEvent(taskID, status, taskName, responsePreview, projectPath string
 	switch status {
 	case "running":
 		title = common.T("PushTaskStarted")
-		markdown = fmt.Sprintf("### %s\n**%s**: %s\n\n**%s**: %s",
+		markdown = fmt.Sprintf("### %s\n**%s**：%s\n\n**%s**：%s",
 			title,
 			common.T("PushLabelTask"), taskName,
 			common.T("PushLabelProject"), projectPath)
 	case "completed":
 		title = common.T("PushTaskCompleted")
-		markdown = fmt.Sprintf("### %s\n**%s**: %s\n\n**%s**: %s\n\n%s",
+		markdown = fmt.Sprintf("### %s\n**%s**：%s\n\n**%s**：%s\n\n%s",
 			title,
 			common.T("PushLabelTask"), taskName,
 			common.T("PushLabelProject"), projectPath,
 			truncateForDingTalk(responsePreview))
 	case "failed":
 		title = common.T("PushTaskFailed")
-		markdown = fmt.Sprintf("### %s\n**%s**: %s\n\n**%s**: %s\n\n%s",
+		markdown = fmt.Sprintf("### %s\n**%s**：%s\n\n**%s**：%s\n\n%s",
 			title,
 			common.T("PushLabelTask"), taskName,
 			common.T("PushLabelProject"), projectPath,
 			truncateForDingTalk(responsePreview))
 	case "cancelled":
 		title = common.T("PushTaskCancelled")
-		markdown = fmt.Sprintf("### %s\n**%s**: %s\n\n**%s**: %s\n\n%s",
+		markdown = fmt.Sprintf("### %s\n**%s**：%s\n\n**%s**：%s\n\n%s",
 			title,
 			common.T("PushLabelTask"), taskName,
 			common.T("PushLabelProject"), projectPath,

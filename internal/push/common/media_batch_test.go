@@ -78,7 +78,7 @@ func TestDownloadFailureText_PlainVSMultiple(t *testing.T) {
 // similarly named sessions apart.
 func TestBuildSentReply_NamesProjectAndSession(t *testing.T) {
 	notes := []string{T("PushFilesCount", map[string]any{TemplateCount: 2})}
-	got := BuildSentReply("sess-id", "My Session", "/home/me/projects/clawbench", notes, true)
+	got := BuildSentReply("sess-id", "My Session", "/home/me/projects/clawbench", notes)
 
 	if got.Title != T(SentTitleKey) {
 		t.Errorf("title = %q, want the shared sent title", got.Title)
@@ -95,7 +95,7 @@ func TestBuildSentReply_NamesProjectAndSession(t *testing.T) {
 
 // A session with no project still gets a readable receipt rather than a blank.
 func TestBuildSentReply_NoProject(t *testing.T) {
-	got := BuildSentReply("sess-id", "My Session", "", nil, false)
+	got := BuildSentReply("sess-id", "My Session", "", nil)
 	if !strings.Contains(got.Body, T("PushNoProjectName")) {
 		t.Errorf("receipt should name the missing project: %q", got.Body)
 	}
@@ -107,8 +107,8 @@ func TestBuildSentReply_NoProject(t *testing.T) {
 // An attachment receipt and a plain-message receipt must share one title, or
 // the user has to re-read the heading to learn the same thing.
 func TestSentReply_TitleIsShared(t *testing.T) {
-	attachment := BuildSentReply("s", "T", "/p/x", []string{"note"}, true)
-	plain := BuildSentReply("s", "T", "/p/x", nil, true)
+	attachment := BuildSentReply("s", "T", "/p/x", []string{"note"})
+	plain := BuildSentReply("s", "T", "/p/x", nil)
 	if attachment.Title != plain.Title {
 		t.Fatalf("attachment title %q != plain title %q", attachment.Title, plain.Title)
 	}
@@ -117,25 +117,19 @@ func TestSentReply_TitleIsShared(t *testing.T) {
 	}
 }
 
-// The project and the session are the two facts a user checks, so they are
-// bolded where the channel renders Markdown — and left as plain words where it
-// does not, because WeChat would print the asterisks literally.
-func TestBuildSentReply_MarksProjectAndSession(t *testing.T) {
-	md := BuildSentReply("s", "My Session", "/p/clawbench", nil, true)
-	if !strings.Contains(md.Body, "**clawbench**") {
-		t.Errorf("markdown receipt should bold the project: %q", md.Body)
-	}
-	if !strings.Contains(md.Body, "**My Session**") {
-		t.Errorf("markdown receipt should bold the session: %q", md.Body)
-	}
+// The project and the session are the two facts a user checks, so both are
+// wrapped in 「」. Not bold: WeChat strips Markdown, so a bolded name arrives
+// there as bare text and the three channels look like three products.
+func TestBuildSentReply_MarksProjectAndSessionWithQuotes(t *testing.T) {
+	got := BuildSentReply("s", "My Session", "/p/clawbench", nil)
 
-	plain := BuildSentReply("s", "My Session", "/p/clawbench", nil, false)
-	if strings.Contains(plain.Body, "**") {
-		t.Errorf("plain receipt must not contain asterisks: %q", plain.Body)
+	if !strings.Contains(got.Body, "「clawbench」") {
+		t.Errorf("receipt should quote the project: %q", got.Body)
 	}
-	for _, want := range []string{"clawbench", "My Session"} {
-		if !strings.Contains(plain.Body, want) {
-			t.Errorf("plain receipt is missing %q: %q", want, plain.Body)
-		}
+	if !strings.Contains(got.Body, "「My Session」") {
+		t.Errorf("receipt should quote the session: %q", got.Body)
+	}
+	if strings.Contains(got.Body, "**") {
+		t.Errorf("receipt must not rely on Markdown emphasis: %q", got.Body)
 	}
 }

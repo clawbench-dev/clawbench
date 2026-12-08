@@ -200,5 +200,5 @@ func (m *Manager) attachmentSentText(sessionID, sessionTitle, projectPath string
 			"Max": common.AttachmentMaxFiles(), "Sent": sent,
 		}))
 	}
-	return common.BuildSentReply(sessionID, sessionTitle, projectPath, notes, false)
+	return common.BuildSentReply(sessionID, sessionTitle, projectPath, notes)
 }

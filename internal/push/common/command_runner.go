@@ -448,13 +448,9 @@ func (r *Runner) Status(ctx context.Context, arg string) {
 	if info, infoErr := r.Messenger.GetSessionInfo(sessionID); infoErr == nil && strings.TrimSpace(info.ProjectPath) != "" {
 		project = info.ProjectPath
 	}
-	// An untitled session is named by its state, not by the untitled
-	// placeholder: "当前会话：（无标题）" reads as a missing value, while the real
-	// reason is simply that the first turn has not produced a title yet.
-	label := T("PushUntitledSession")
-	if title = strings.TrimSpace(title); title != "" {
-		label = title
-	}
+	// One name for a session everywhere: the same placeholder the list uses,
+	// so "/status" and "/ls" cannot make the user think there are two sessions.
+	label := FormatSessionLabel(sessionID, title)
 	r.send(ctx, T("PushStatusTitle"), T("PushStatusBody", map[string]any{
 		"Label":   label,
 		"State":   state,
