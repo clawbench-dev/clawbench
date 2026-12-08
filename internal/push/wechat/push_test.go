@@ -116,9 +116,13 @@ func TestPushSessionEvent_SendsPlainText(t *testing.T) {
 	text := textOf((*bodies)[0])
 	assert.Contains(t, text, "My Session")
 	assert.Contains(t, text, "done with code", "Markdown markers must be stripped")
-	// This user ran no /ls, so the session has no row to name: the hint says so
-	// instead of offering a number that would resolve to a different session.
-	assert.Contains(t, text, "不在你最近查看的列表里", "the fallback hint must explain why there is no number")
+	// This user ran no /ls, so the session has no row to name: the hint must
+	// tell them how to continue instead of offering a number that would
+	// resolve to a different session. Asserted as behavior (says how to
+	// continue, offers no row number) rather than as fixed wording, so the
+	// copy can be reworded without breaking the contract.
+	assert.Contains(t, text, "直接回复这条消息就能接着聊", "the fallback hint must tell the user how to continue")
+	assert.NotContains(t, text, "回复 1", "no row number can be offered when the user has no list")
 	assert.NotContains(t, text, "`", "WeChat renders no Markdown: backticks would show literally")
 	assert.NotContains(t, text, "**")
 }

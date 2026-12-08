@@ -247,10 +247,10 @@ PushLabelHeading: '**{{.Label}}**：'
 PushLabelHeadingPlain: '{{.Label}}：'
 PushReplyHintSend: 回复 `{{.Row}}` 继续这个会话
 PushReplyHintSendPlain: 回复 {{.Row}} 继续这个会话
-PushReplyHintSendNoRow: 这个会话不在你最近查看的列表里。发送 /ls 查看并选择其他会话；要回到这个会话，请在 ClawBench 里打开它
+PushReplyHintSendNoRow: 直接回复这条消息就能接着聊。想切换到其他会话，发 /ls 看列表。
 PushReplyHintQueue: 回复 `{{.Row}}` 继续这个会话（会排进队列）
 PushReplyHintQueuePlain: 回复 {{.Row}} 继续这个会话（会排进队列）
-PushReplyHintQueueNoRow: 这个会话不在你最近查看的列表里。发送 /ls 查看并选择其他会话；要回到这个会话，请在 ClawBench 里打开它
+PushReplyHintQueueNoRow: 直接回复这条消息就能接着聊（会排进队列）。想切换到其他会话，发 /ls 看列表。
 PushSessionServiceUnavailableCommand: 会话服务不可用，请稍后再试。
 PushSessionUnavailableCommand: 会话不可用，请发送 /ls 重新选择。
 PushSessionServiceUnavailable: 会话服务不可用，文件未发送。

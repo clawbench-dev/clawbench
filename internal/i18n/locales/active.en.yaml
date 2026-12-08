@@ -252,10 +252,10 @@ PushLabelHeading: '**{{.Label}}**:'
 PushLabelHeadingPlain: '{{.Label}}:'
 PushReplyHintSend: 'Reply {{.Row}} to continue this session'
 PushReplyHintSendPlain: 'Reply {{.Row}} to continue this session'
-PushReplyHintSendNoRow: 'This session is not in the list you last viewed. Send /ls to pick another; to get back to this one, open it in ClawBench'
+PushReplyHintSendNoRow: 'Just reply to this message to continue. Send /ls to see your other sessions.'
 PushReplyHintQueue: 'Reply {{.Row}} to continue this session (it will be queued)'
 PushReplyHintQueuePlain: 'Reply {{.Row}} to continue this session (it will be queued)'
-PushReplyHintQueueNoRow: 'This session is not in the list you last viewed. Send /ls to pick another; to get back to this one, open it in ClawBench'
+PushReplyHintQueueNoRow: 'Just reply to this message to continue (it will be queued). Send /ls to see your other sessions.'
 PushSessionServiceUnavailableCommand: The session service is unavailable right now. Please try again shortly.
 PushSessionUnavailableCommand: This session is unavailable right now. Send /ls to pick another.
 PushSessionServiceUnavailable: Session service unavailable; file not sent.

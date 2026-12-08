@@ -164,6 +164,7 @@ func buildSessionEventData(sessionID, status string, hasNewMessages bool, toolNa
 		// the frontend scrolls it). The plain-text variant stays truncated for
 		// push notifications.
 		responsePreviewRaw, messageID := getSessionResponsePreviewRawWithMessageID(sessionID)
+		responsePreviewRaw = withAskQuestionBody(sessionID, status, responsePreviewRaw)
 		data.ResponsePreview = responsePreviewRaw
 		data.MessageID = messageID
 		if responsePreviewRaw != "" {
@@ -195,6 +196,28 @@ func pushSessionEvent(sessionID, status string, msg ws.ServerMessage, data *ws.S
 	if push.SessionEvent(sessionID, status, data.SessionTitle, responsePreviewRaw, data.ProjectPath, data.ToolName, data.ToolInput) {
 		_ = DeletePendingEvent(msg.ID)
 	}
+}
+
+// withAskQuestionBody replaces preview with the rendered question card when the
+// AI's newest turn ended on one.
+//
+// Why it exists rather than living at each push call site: a completion is
+// emitted down TWO independent paths — emitSessionEvent (the WS broadcast +
+// pending event) and pushSessionTerminal (the terminal push) — and wiring only
+// one of them leaves the other sending an empty body. That is exactly what
+// happened: the card was rendered, tested, and never reached DingTalk.
+//
+// A turn that ends on a card usually carries no prose at all, so preview is ""
+// and the message arrives with a title and nothing under it. Only the card can
+// describe such a turn.
+func withAskQuestionBody(sessionID, status, preview string) string {
+	if status != statusCompleted {
+		return preview
+	}
+	if body := latestTurnAskQuestionBody(sessionID); body != "" {
+		return body
+	}
+	return preview
 }
 
 // latestTurnAskQuestionBody returns the question cards of the AI's newest turn,
@@ -314,6 +337,7 @@ func pushSessionTerminal(sessionID, status string) {
 	var messageID int64
 	if status == statusCompleted {
 		responsePreviewRaw, messageID = getSessionResponsePreviewRawWithMessageID(sessionID)
+		responsePreviewRaw = withAskQuestionBody(sessionID, status, responsePreviewRaw)
 	}
 
 	// One event id shared by the record and the pending event, so a re-emitted

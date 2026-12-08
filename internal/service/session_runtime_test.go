@@ -3445,3 +3445,74 @@ func TestLatestAskQuestionBody_Empty(t *testing.T) {
 	setupPushNotificationTest(t, "session-askq-zero")
 	assert.Equal(t, "", latestTurnAskQuestionBody("session-askq-zero"))
 }
+
+// The defect this guards is a WIRING defect, not a rendering one: the card
+// renderer existed and passed its unit tests while nothing called it, so
+// DingTalk received a completion whose body was empty. Testing the renderer
+// alone cannot catch that — these tests go through the real event builders.
+func TestBuildSessionEventData_CardOnlyTurnHasBody(t *testing.T) {
+	db := setupPushNotificationTest(t, "session-wire-card")
+
+	content := map[string]any{"blocks": []model.ContentBlock{
+		{Type: "tool_use", Name: "AskUserQuestion", Input: map[string]any{
+			"questions": []any{map[string]any{
+				"question": "你听歌更偏哪一类？",
+				"options":  []any{"流行情歌", "摇滚或说唱"},
+			}},
+		}},
+	}}
+	contentJSON, _ := json.Marshal(content)
+	insertTestMessage(t, db, "session-wire-card", "user", "推荐点歌")
+	insertTestMessage(t, db, "session-wire-card", "assistant", string(contentJSON))
+
+	data := buildSessionEventData("session-wire-card", statusCompleted, true)
+
+	require.NotEmpty(t, data.ResponsePreview,
+		"a card-only turn must produce a body; an empty one is what reached DingTalk")
+	assert.Contains(t, data.ResponsePreview, "你听歌更偏哪一类？")
+	assert.Contains(t, data.ResponsePreview, "流行情歌")
+	// The plain variant is what the phone-side popover and WeChat show.
+	assert.Contains(t, data.ResponsePreviewPlain, "你听歌更偏哪一类？")
+}
+
+// pushSessionTerminal is the OTHER path a completion takes. It must agree with
+// buildSessionEventData, or the notification and the broadcast disagree.
+func TestPushSessionTerminal_CardOnlyTurnHasBody(t *testing.T) {
+	db := setupPushNotificationTest(t, "session-wire-terminal")
+
+	content := map[string]any{"blocks": []model.ContentBlock{
+		{Type: "tool_use", Name: "AskUserQuestion", Input: map[string]any{
+			"questions": []any{map[string]any{
+				"question": "选哪个方案？",
+				"options":  []any{"方案 A", "方案 B"},
+			}},
+		}},
+	}}
+	contentJSON, _ := json.Marshal(content)
+	insertTestMessage(t, db, "session-wire-terminal", "user", "开始")
+	insertTestMessage(t, db, "session-wire-terminal", "assistant", string(contentJSON))
+
+	pushSessionTerminal("session-wire-terminal", statusCompleted)
+
+	// The pending event is the record of what was handed to the channel; its
+	// body being empty is exactly the reported symptom.
+	var payload string
+	require.NoError(t, db.QueryRow(
+		"SELECT payload FROM pending_events WHERE event_type = 'session_update' ORDER BY id DESC LIMIT 1",
+	).Scan(&payload))
+	assert.Contains(t, payload, "选哪个方案？", "the terminal path must also carry the card")
+	assert.Contains(t, payload, "方案 A")
+}
+
+// A normal prose reply must be untouched by the card wiring.
+func TestBuildSessionEventData_ProseReplyUnchanged(t *testing.T) {
+	db := setupPushNotificationTest(t, "session-wire-prose")
+	content := map[string]any{"blocks": []model.ContentBlock{{Type: "text", Text: "这是普通回答"}}}
+	contentJSON, _ := json.Marshal(content)
+	insertTestMessage(t, db, "session-wire-prose", "user", "问题")
+	insertTestMessage(t, db, "session-wire-prose", "assistant", string(contentJSON))
+
+	data := buildSessionEventData("session-wire-prose", statusCompleted, true)
+
+	assert.Equal(t, "这是普通回答", data.ResponsePreview)
+}
