@@ -33,39 +33,36 @@ func PushSessionEvent(sessionID, status, sessionTitle, responsePreview, projectP
 		return false
 	}
 
-	var title, content string
+	var title string
 
 	switch status {
-	case "completed":
-		title = common.T("PushSessionCompleted")
-		replyHint := "\n\n---\n" + common.T("PushReplyHintSend")
-		content = fmt.Sprintf("**%s**：%s\n\n**%s**：%s\n\n%s%s",
-			common.T("PushLabelSession"), sessionTitle,
-			common.T("PushLabelProject"), projectPath,
-			truncateForFeishu(responsePreview),
-			replyHint)
-	case "cancelled":
-		title = common.T("PushSessionCancelled")
-		replyHint := "\n\n---\n" + common.T("PushReplyHintSend")
-		content = fmt.Sprintf("**%s**：%s\n\n**%s**：%s\n\n%s%s",
-			common.T("PushLabelSession"), sessionTitle,
-			common.T("PushLabelProject"), projectPath,
-			truncateForFeishu(responsePreview),
-			replyHint)
+	case "completed", "cancelled":
+		if status == "completed" {
+			title = common.T("PushSessionCompleted")
+		} else {
+			title = common.T("PushSessionCancelled")
+		}
+		preview := truncateForFeishu(responsePreview)
+		return sendToAllSubscribers(title, func(userID string) string {
+			return fmt.Sprintf("**%s**：%s\n\n**%s**：%s\n\n%s\n\n---\n%s",
+				common.T("PushLabelSession"), sessionTitle,
+				common.T("PushLabelProject"), projectPath,
+				preview,
+				common.ReplyHint(userID, sessionID, "PushReplyHintSend"))
+		})
 	case "permission_pending":
 		title = common.T("PushActionRequired")
-		replyHint := "\n\n---\n" + common.T("PushReplyHintQueue")
 		detail := common.PermissionDetailMarkdown(toolName, toolInput)
-		content = fmt.Sprintf("**%s**：%s\n\n**%s**：%s\n\n%s%s",
-			common.T("PushLabelSession"), sessionTitle,
-			common.T("PushLabelProject"), projectPath,
-			detail,
-			replyHint)
+		return sendToAllSubscribers(title, func(userID string) string {
+			return fmt.Sprintf("**%s**：%s\n\n**%s**：%s\n\n%s\n\n---\n%s",
+				common.T("PushLabelSession"), sessionTitle,
+				common.T("PushLabelProject"), projectPath,
+				detail,
+				common.ReplyHint(userID, sessionID, "PushReplyHintQueue"))
+		})
 	default:
 		return false
 	}
-
-	return sendToAllSubscribers(title, content)
 }
 
 // PushTaskEvent sends a Feishu push notification for a task event.
@@ -104,13 +101,13 @@ func PushTaskEvent(taskID, status, taskName, responsePreview, projectPath string
 		return false
 	}
 
-	return sendToAllSubscribers(title, content)
+	return sendToAllSubscribers(title, func(string) string { return content })
 }
 
 // sendToAllSubscribers sends a notification to all subscribed users directly.
 // Suppresses push when a WebSocket client is connected (user is viewing the UI).
 // Returns true if at least one subscriber received the notification.
-func sendToAllSubscribers(title, content string) bool {
+func sendToAllSubscribers(title string, render func(userID string) string) bool {
 	mgr := GetManager()
 	if mgr == nil {
 		return false
@@ -124,7 +121,8 @@ func sendToAllSubscribers(title, content string) bool {
 		Clients:     clientChecker,
 		Subscribers: db,
 		Send: func(ctx context.Context, sub common.SubscriberInfo) error {
-			return mgr.SendPostMessage(ctx, sub.UserID, title, content)
+			// Rendered per recipient: "reply N" names the row THAT user holds.
+			return mgr.SendPostMessage(ctx, sub.UserID, title, render(sub.UserID))
 		},
 	})
 }
@@ -145,5 +143,5 @@ func PushMessage(title, body string) bool {
 	if content == "" {
 		content = title
 	}
-	return sendToAllSubscribers(title, content)
+	return sendToAllSubscribers(title, func(string) string { return content })
 }

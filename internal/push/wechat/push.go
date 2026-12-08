@@ -16,35 +16,34 @@ func PushSessionEvent(sessionID, status, sessionTitle, responsePreview, projectP
 		return false
 	}
 
-	var body string
-
 	switch status {
-	case "completed":
-		body = fmt.Sprintf("%s\n%s：%s\n%s：%s\n\n%s\n\n---\n%s",
-			common.T("PushSessionCompleted"),
-			common.T("PushLabelSession"), sessionTitle,
-			common.T("PushLabelProject"), projectPath,
-			truncateForWeChat(responsePreview),
-			common.T("PushReplyHintSend"))
-	case "cancelled":
-		body = fmt.Sprintf("%s\n%s：%s\n%s：%s\n\n%s\n\n---\n%s",
-			common.T("PushSessionCancelled"),
-			common.T("PushLabelSession"), sessionTitle,
-			common.T("PushLabelProject"), projectPath,
-			truncateForWeChat(responsePreview),
-			common.T("PushReplyHintSend"))
+	case "completed", "cancelled":
+		head := common.T("PushSessionCompleted")
+		if status == "cancelled" {
+			head = common.T("PushSessionCancelled")
+		}
+		preview := truncateForWeChat(responsePreview)
+		return sendToAllSubscribers(func(userID string) string {
+			return fmt.Sprintf("%s\n%s：%s\n%s：%s\n\n%s\n\n---\n%s",
+				head,
+				common.T("PushLabelSession"), sessionTitle,
+				common.T("PushLabelProject"), projectPath,
+				preview,
+				common.ReplyHintPlain(userID, sessionID, "PushReplyHintSend"))
+		})
 	case "permission_pending":
-		body = fmt.Sprintf("%s\n%s：%s\n%s：%s\n\n%s\n\n---\n%s",
-			common.T("PushActionRequired"),
-			common.T("PushLabelSession"), sessionTitle,
-			common.T("PushLabelProject"), projectPath,
-			common.PermissionDetailText(toolName, toolInput),
-			common.T("PushReplyHintQueue"))
+		detail := common.PermissionDetailText(toolName, toolInput)
+		return sendToAllSubscribers(func(userID string) string {
+			return fmt.Sprintf("%s\n%s：%s\n%s：%s\n\n%s\n\n---\n%s",
+				common.T("PushActionRequired"),
+				common.T("PushLabelSession"), sessionTitle,
+				common.T("PushLabelProject"), projectPath,
+				detail,
+				common.ReplyHintPlain(userID, sessionID, "PushReplyHintQueue"))
+		})
 	default:
 		return false
 	}
-
-	return sendToAllSubscribers(body)
 }
 
 // PushTaskEvent sends a WeChat notification for a task event.
@@ -83,7 +82,8 @@ func PushTaskEvent(taskID, status, taskName, responsePreview, projectPath string
 		return false
 	}
 
-	return sendToAllSubscribers(body)
+	// A task notification names no session, so there is no row to reply to.
+	return sendToAllSubscribers(func(string) string { return body })
 }
 
 // PushMessage sends a WeChat notification whose wording the caller rendered.
@@ -99,9 +99,9 @@ func PushMessage(title, body string) bool {
 		return false
 	}
 	if body == "" {
-		return sendToAllSubscribers(stripMarkdownForWeChat(title))
+		return sendToAllSubscribers(func(string) string { return stripMarkdownForWeChat(title) })
 	}
-	return sendToAllSubscribers(joinTitleBody(title, body))
+	return sendToAllSubscribers(func(string) string { return joinTitleBody(title, body) })
 }
 
 // joinTitleBody composes a plain-text message from a service-provided title and
@@ -116,7 +116,7 @@ func joinTitleBody(title, content string) string {
 // sendToAllSubscribers sends a notification to every subscribed user.
 // Suppresses push when a WebSocket client is connected (the user is viewing the
 // UI). Returns true if at least one subscriber received the notification.
-func sendToAllSubscribers(body string) bool {
+func sendToAllSubscribers(render func(userID string) string) bool {
 	mgr := GetManager()
 	if mgr == nil {
 		return false
@@ -142,7 +142,8 @@ func sendToAllSubscribers(body string) bool {
 			return false
 		},
 		Send: func(ctx context.Context, sub common.SubscriberInfo) error {
-			return mgr.SendText(ctx, sub.UserID, body, sub.ContextToken)
+			// Rendered per recipient: "reply N" names the row THAT user holds.
+			return mgr.SendText(ctx, sub.UserID, render(sub.UserID), sub.ContextToken)
 		},
 	})
 }

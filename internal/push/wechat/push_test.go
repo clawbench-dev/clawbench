@@ -116,7 +116,10 @@ func TestPushSessionEvent_SendsPlainText(t *testing.T) {
 	text := textOf((*bodies)[0])
 	assert.Contains(t, text, "My Session")
 	assert.Contains(t, text, "done with code", "Markdown markers must be stripped")
-	assert.Contains(t, text, "直接回复", "the reply hint must tell the user to just type")
+	// This user ran no /ls, so the session has no row to name: the hint says so
+	// instead of offering a number that would resolve to a different session.
+	assert.Contains(t, text, "不在你最近查看的列表里", "the fallback hint must explain why there is no number")
+	assert.NotContains(t, text, "`", "WeChat renders no Markdown: backticks would show literally")
 	assert.NotContains(t, text, "**")
 }
 

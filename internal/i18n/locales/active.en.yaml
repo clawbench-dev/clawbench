@@ -236,8 +236,12 @@ PushLabelTask: Task
 PushLabelAction: Action
 PushLabelCommand: Command
 PushLabelFile: File
-PushReplyHintSend: 'Just reply to continue this session'
-PushReplyHintQueue: 'Just reply to add it to the queue'
+PushReplyHintSend: 'Reply {{.Row}} to continue this session'
+PushReplyHintSendPlain: 'Reply {{.Row}} to continue this session'
+PushReplyHintSendNoRow: 'This session is not in the list you last viewed. Send /ls to pick another; to get back to this one, open it in ClawBench'
+PushReplyHintQueue: 'Reply {{.Row}} to continue this session (it will be queued)'
+PushReplyHintQueuePlain: 'Reply {{.Row}} to continue this session (it will be queued)'
+PushReplyHintQueueNoRow: 'This session is not in the list you last viewed. Send /ls to pick another; to get back to this one, open it in ClawBench'
 PushSessionServiceUnavailableCommand: The session service is unavailable right now. Please try again shortly.
 PushSessionUnavailableCommand: This session is unavailable right now. Send /ls to pick another.
 PushSessionServiceUnavailable: Session service unavailable; file not sent.

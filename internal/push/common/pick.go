@@ -202,3 +202,65 @@ func PickPayload(deliveryText, routingText, rest string) string {
 	}
 	return prefix + rest
 }
+
+// RowForSession returns the row number this chat scope last saw sessionID at,
+// or 0 when the session is not in the list the user holds.
+//
+// The number is per scope because the list is: two users who ran "/ls" at
+// different moments hold different numbering, so a notification telling them
+// "reply 3" has to compute 3 separately for each.
+func RowForSession(scopeKey, sessionID string) int {
+	if sessionID == "" {
+		return 0
+	}
+	sessions, ok := RecallList(scopeKey)
+	if !ok {
+		return 0
+	}
+	for i, s := range sessions {
+		if s.ID == sessionID {
+			return i + 1
+		}
+	}
+	return 0
+}
+
+// ReplyHint renders the "what to do next" line a notification ends with.
+//
+// hintKey is the base key ("PushReplyHintSend" / "PushReplyHintQueue"). The row
+// number comes from THIS user's own list, so the hint is computed per recipient
+// rather than once for the broadcast; when the session is not in that list, the
+// sentence points at /ls instead of naming a number that would resolve to a
+// different session.
+func ReplyHint(userID, sessionID, hintKey string) string {
+	return ReplyHintFor(userID, sessionID, hintKey, false)
+}
+
+// ReplyHintPlain is ReplyHint for a channel that renders no Markdown (WeChat):
+// the row number goes without the backticks that would show up literally.
+func ReplyHintPlain(userID, sessionID, hintKey string) string {
+	return ReplyHintFor(userID, sessionID, hintKey, true)
+}
+
+func ReplyHintFor(userID, sessionID, hintKey string, plain bool) string {
+	row := RowForSession(userID, sessionID)
+	if row == 0 {
+		return T(hintKey + "NoRow")
+	}
+	if plain {
+		return T(hintKey+"Plain", map[string]any{"Row": row})
+	}
+	return T(hintKey, map[string]any{"Row": row})
+}
+
+// RememberListForTest stores a numbered list for one scope. Exported so the
+// channel packages can set up "this user has seen /ls" without duplicating the
+// cache, which lives here.
+func RememberListForTest(scopeKey string, sessions []SessionInfo) {
+	rememberList(scopeKey, sessions)
+}
+
+// ForgetListsForTest drops every stored list, so cases start from a clean slate.
+func ForgetListsForTest() {
+	resetPickCacheForTest()
+}

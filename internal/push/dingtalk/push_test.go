@@ -2,6 +2,7 @@ package dingtalk
 
 import (
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -308,7 +309,7 @@ func TestSendToAllSubscribers_NoSubscribers(t *testing.T) {
 	defer func() { clientChecker = origChecker }()
 	RegisterClientChecker(&mockClientChecker{hasConnected: false})
 
-	if sendToAllSubscribers("Title", "Markdown") {
+	if sendToAllSubscribers("Title", func(string) string { return "Markdown" }) {
 		t.Error("expected false when no subscribers")
 	}
 }
@@ -328,7 +329,7 @@ func TestSendToAllSubscribers_NilManager(t *testing.T) {
 	defer func() { clientChecker = origChecker }()
 	RegisterClientChecker(&mockClientChecker{hasConnected: false})
 
-	if sendToAllSubscribers("Title", "Markdown") {
+	if sendToAllSubscribers("Title", func(string) string { return "Markdown" }) {
 		t.Error("expected false with nil manager")
 	}
 }
@@ -344,7 +345,7 @@ func TestSendToAllSubscribers_NativeMode(t *testing.T) {
 	defer func() { clientChecker = origChecker }()
 	RegisterClientChecker(&mockClientChecker{hasConnected: false})
 
-	if sendToAllSubscribers("Title", "Markdown") {
+	if sendToAllSubscribers("Title", func(string) string { return "Markdown" }) {
 		t.Error("expected false in native mode")
 	}
 }
@@ -356,7 +357,7 @@ func TestSendToAllSubscribers_DisabledMode(t *testing.T) {
 	defer func() { db = origDB }()
 	db = &mockDB{subscribers: []common.SubscriberInfo{{UserID: "user1"}}}
 
-	if sendToAllSubscribers("Title", "Markdown") {
+	if sendToAllSubscribers("Title", func(string) string { return "Markdown" }) {
 		t.Error("expected false in disabled mode")
 	}
 }
@@ -619,5 +620,50 @@ func TestPushEvents_CardBodyCarriesTitle(t *testing.T) {
 				t.Errorf("text = %q, want %q", param.Text, want)
 			}
 		})
+	}
+}
+
+// A user who has seen the list must be told the row THAT user holds: "reply 2"
+// is only useful if 2 is the session this notification is about.
+func TestPushSessionEvent_NamesTheRowTheUserSees(t *testing.T) {
+	defer setupPushMode("dingtalk")()
+	common.ForgetListsForTest()
+	defer common.ForgetListsForTest()
+	common.RememberListForTest("u1", []common.SessionInfo{
+		{ID: "other", Title: "Other", ProjectPath: "/p"},
+		{ID: "target", Title: "Target", ProjectPath: "/p"},
+	})
+
+	origChecker := clientChecker
+	defer func() { clientChecker = origChecker }()
+	RegisterClientChecker(&mockClientChecker{hasConnected: false})
+
+	origDB := db
+	defer func() { db = origDB }()
+	db = &mockDB{subscribers: []common.SubscriberInfo{{UserID: "u1"}}}
+
+	var received string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		received = string(body)
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"code":"0"}`))
+	}))
+	defer srv.Close()
+
+	mgr := NewManager(&model.DingTalkConfig{AppKey: "k", AppSecret: "s", AgentID: 1})
+	mgr.started = true
+	mgr.tokens.Seed("tok", time.Hour)
+	origSend := dingtalkRobotSendURL
+	dingtalkRobotSendURL = srv.URL
+	defer func() { dingtalkRobotSendURL = origSend }()
+	SetManager(mgr)
+	defer SetManager(nil)
+
+	if !PushSessionEvent("target", "completed", "Target", "done", "/p", "", "") {
+		t.Fatal("expected the push to succeed")
+	}
+	if !strings.Contains(received, "回复") || !strings.Contains(received, "2") {
+		t.Fatalf("hint should name the row this user holds (2), got %q", received)
 	}
 }

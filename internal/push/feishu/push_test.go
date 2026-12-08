@@ -399,7 +399,7 @@ func TestSendToAllSubscribers_NoSubscribers(t *testing.T) {
 	defer func() { db = origDB }()
 	db = &mockDB{subscribers: []common.SubscriberInfo{}} // empty
 
-	if sendToAllSubscribers("Title", "Content") {
+	if sendToAllSubscribers("Title", func(string) string { return "Content" }) {
 		t.Error("expected false when no subscribers")
 	}
 }
@@ -419,7 +419,7 @@ func TestSendToAllSubscribers_GetSubscribersError(t *testing.T) {
 		},
 	}
 
-	if sendToAllSubscribers("Title", "Content") {
+	if sendToAllSubscribers("Title", func(string) string { return "Content" }) {
 		t.Error("expected false when GetSubscribers fails")
 	}
 }
@@ -437,7 +437,7 @@ func TestSendToAllSubscribers_NilManager(t *testing.T) {
 
 	SetManager(nil)
 
-	if sendToAllSubscribers("Title", "Content") {
+	if sendToAllSubscribers("Title", func(string) string { return "Content" }) {
 		t.Error("expected false when no manager")
 	}
 }
@@ -449,7 +449,7 @@ func TestSendToAllSubscribers_DingtalkMode(t *testing.T) {
 	defer func() { db = origDB }()
 	db = &mockDB{subscribers: []common.SubscriberInfo{{UserID: "ou_user1"}}}
 
-	if sendToAllSubscribers("Title", "Content") {
+	if sendToAllSubscribers("Title", func(string) string { return "Content" }) {
 		t.Error("expected false in dingtalk mode")
 	}
 }
@@ -465,7 +465,7 @@ func TestSendToAllSubscribers_ClientConnected(t *testing.T) {
 	defer func() { db = origDB }()
 	db = &mockDB{subscribers: []common.SubscriberInfo{{UserID: "ou_user1"}}}
 
-	if sendToAllSubscribers("Title", "Content") {
+	if sendToAllSubscribers("Title", func(string) string { return "Content" }) {
 		t.Error("expected false when client is connected")
 	}
 }

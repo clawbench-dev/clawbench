@@ -34,42 +34,38 @@ func PushSessionEvent(sessionID, status, sessionTitle, responsePreview, projectP
 		return false
 	}
 
-	var title, markdown string
+	var title string
 
 	switch status {
-	case "completed":
-		title = common.T("PushSessionCompleted")
-		replyHint := "\n\n---\n" + common.T("PushReplyHintSend")
-		markdown = fmt.Sprintf("### %s\n**%s**：%s\n\n**%s**：%s\n\n%s%s",
-			title,
-			common.T("PushLabelSession"), sessionTitle,
-			common.T("PushLabelProject"), projectPath,
-			truncateForDingTalk(responsePreview),
-			replyHint)
-	case "cancelled":
-		title = common.T("PushSessionCancelled")
-		replyHint := "\n\n---\n" + common.T("PushReplyHintSend")
-		markdown = fmt.Sprintf("### %s\n**%s**：%s\n\n**%s**：%s\n\n%s%s",
-			title,
-			common.T("PushLabelSession"), sessionTitle,
-			common.T("PushLabelProject"), projectPath,
-			truncateForDingTalk(responsePreview),
-			replyHint)
+	case "completed", "cancelled":
+		if status == "completed" {
+			title = common.T("PushSessionCompleted")
+		} else {
+			title = common.T("PushSessionCancelled")
+		}
+		preview := truncateForDingTalk(responsePreview)
+		return sendToAllSubscribers(title, func(userID string) string {
+			return fmt.Sprintf("### %s\n**%s**：%s\n\n**%s**：%s\n\n%s%s",
+				title,
+				common.T("PushLabelSession"), sessionTitle,
+				common.T("PushLabelProject"), projectPath,
+				preview,
+				"\n\n---\n"+common.ReplyHint(userID, sessionID, "PushReplyHintSend"))
+		})
 	case "permission_pending":
 		title = common.T("PushActionRequired")
-		replyHint := "\n\n---\n" + common.T("PushReplyHintQueue")
 		detail := common.PermissionDetailMarkdown(toolName, toolInput)
-		markdown = fmt.Sprintf("### %s\n**%s**：%s\n\n**%s**：%s\n\n%s%s",
-			title,
-			common.T("PushLabelSession"), sessionTitle,
-			common.T("PushLabelProject"), projectPath,
-			detail,
-			replyHint)
+		return sendToAllSubscribers(title, func(userID string) string {
+			return fmt.Sprintf("### %s\n**%s**：%s\n\n**%s**：%s\n\n%s%s",
+				title,
+				common.T("PushLabelSession"), sessionTitle,
+				common.T("PushLabelProject"), projectPath,
+				detail,
+				"\n\n---\n"+common.ReplyHint(userID, sessionID, "PushReplyHintQueue"))
+		})
 	default:
 		return false
 	}
-
-	return sendToAllSubscribers(title, markdown)
 }
 
 // PushTaskEvent sends a DingTalk push notification for a task event.
@@ -114,14 +110,15 @@ func PushTaskEvent(taskID, status, taskName, responsePreview, projectPath string
 		return false
 	}
 
-	return sendToAllSubscribers(title, markdown)
+	// A task notification names no session, so there is no row to reply to.
+	return sendToAllSubscribers(title, func(string) string { return markdown })
 }
 
 // sendToAllSubscribers sends a notification to all subscribed users directly.
 // Fire-and-forget: success or failure is logged, no retry or DB persistence.
 // Suppresses push when a WebSocket client is connected (user is viewing the UI).
 // Returns true if at least one subscriber received the notification.
-func sendToAllSubscribers(title, markdown string) bool {
+func sendToAllSubscribers(title string, render func(userID string) string) bool {
 	mgr := GetManager()
 	if mgr == nil {
 		return false
@@ -136,7 +133,10 @@ func sendToAllSubscribers(title, markdown string) bool {
 		Clients:     clientChecker,
 		Subscribers: db,
 		Send: func(ctx context.Context, sub common.SubscriberInfo) error {
-			return mgr.SendMarkdownMessage(ctx, sub.UserID, title, markdown)
+			// Rendered per recipient: the "reply N" hint names the row THAT user
+			// holds, and two users who ran /ls at different moments hold
+			// different numbering for the same session.
+			return mgr.SendMarkdownMessage(ctx, sub.UserID, title, render(sub.UserID))
 		},
 	})
 }
@@ -160,5 +160,5 @@ func PushMessage(title, body string) bool {
 	if body != "" {
 		card += "\n\n" + body
 	}
-	return sendToAllSubscribers(title, card)
+	return sendToAllSubscribers(title, func(string) string { return card })
 }

@@ -445,3 +445,45 @@ func TestAtPick_WhitespaceOnlyIsStillASwitch(t *testing.T) {
 		t.Fatalf("remembered = %v, want a switch to row 2", h.remembered)
 	}
 }
+
+// A notification names the row THIS user holds, because the numbering is
+// per scope: two users who ran /ls at different moments hold different numbers
+// for the same session, and a shared "reply 3" would send one of them to the
+// wrong session.
+func TestRowForSession_IsPerScope(t *testing.T) {
+	resetPickCacheForTest()
+	userA := []SessionInfo{
+		{ID: "s1", Title: "First", ProjectPath: "/p/a"},
+		{ID: "s2", Title: "Second", ProjectPath: "/p/a"},
+	}
+	userB := []SessionInfo{
+		{ID: "s2", Title: "Second", ProjectPath: "/p/a"},
+		{ID: "s1", Title: "First", ProjectPath: "/p/a"},
+	}
+	rememberList("userA", userA)
+	rememberList("userB", userB)
+
+	if got := RowForSession("userA", "s2"); got != 2 {
+		t.Errorf("userA sees s2 at row %d, want 2", got)
+	}
+	if got := RowForSession("userB", "s2"); got != 1 {
+		t.Errorf("userB sees s2 at row %d, want 1", got)
+	}
+}
+
+// A session the user never saw a number for yields 0, so the hint falls back to
+// a sentence instead of naming a row that would resolve to someone else.
+func TestRowForSession_UnknownCases(t *testing.T) {
+	resetPickCacheForTest()
+	rememberList("chat", []SessionInfo{{ID: "s1", Title: "First", ProjectPath: "/p/a"}})
+
+	if got := RowForSession("chat", "never-listed"); got != 0 {
+		t.Errorf("a session outside the list must yield 0, got %d", got)
+	}
+	if got := RowForSession("no-list-at-all", "s1"); got != 0 {
+		t.Errorf("a user who never ran /ls must yield 0, got %d", got)
+	}
+	if got := RowForSession("chat", ""); got != 0 {
+		t.Errorf("an empty session id must yield 0, got %d", got)
+	}
+}
