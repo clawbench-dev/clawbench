@@ -2,6 +2,7 @@ package quickaccess
 
 import (
 	"database/sql"
+	"path/filepath"
 	"testing"
 
 	"clawbench/internal/store"
@@ -9,6 +10,17 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+// projectPath builds a path the store will accept on EVERY platform.
+//
+// A literal like "/srv/app" is not portable: NormalizeProjectPath turns it into
+// "D:\\srv\\app" on Windows, so the row is stored under a different project than
+// the one the test reads back. Deriving it from t.TempDir() keeps the case about
+// the where, not about the OS.
+func projectPath(t *testing.T, name string) string {
+	t.Helper()
+	return filepath.Join(t.TempDir(), name)
+}
 
 // closedDB installs a pool whose queries all fail, so the error branch of each
 // read can be reached without a real fault-injection framework.
@@ -29,15 +41,16 @@ func TestList_UnknownProjectSeesGlobalRowsOnly(t *testing.T) {
 
 	_, err := AddQuickCommand("Global", "ls", false, false, "")
 	require.NoError(t, err)
-	_, err = AddQuickCommand("Scoped", "make", false, false, "/srv/app")
+	app := projectPath(t, "app")
+	_, err = AddQuickCommand("Scoped", "make", false, false, app)
 	require.NoError(t, err)
 
-	scoped, err := GetQuickCommands("/srv/app")
+	scoped, err := GetQuickCommands(app)
 	require.NoError(t, err)
 	require.Len(t, scoped, 2)
 
 	// A project nobody ever scoped a row to still sees the global ones.
-	other, err := GetQuickCommands("/srv/other")
+	other, err := GetQuickCommands(projectPath(t, "other"))
 	require.NoError(t, err)
 	require.Len(t, other, 1)
 	assert.Equal(t, "Global", other[0].Label)
@@ -48,11 +61,12 @@ func TestList_UnknownProjectSeesGlobalRowsOnly(t *testing.T) {
 func TestList_ReadDoesNotRegisterTheProject(t *testing.T) {
 	setupDB(t)
 
-	_, err := GetQuickCommands("/srv/never-used")
+	unused := projectPath(t, "never-used")
+	_, err := GetQuickCommands(unused)
 	require.NoError(t, err)
 
 	var count int
-	require.NoError(t, store.ReadDB().QueryRow("SELECT COUNT(*) FROM projects WHERE path = ?", "/srv/never-used").Scan(&count))
+	require.NoError(t, store.ReadDB().QueryRow("SELECT COUNT(*) FROM projects WHERE path = ?", unused).Scan(&count))
 	assert.Zero(t, count, "a read must not insert a project row")
 }
 
@@ -61,18 +75,19 @@ func TestList_ReadDoesNotRegisterTheProject(t *testing.T) {
 func TestInsert_ScopedWriteRegistersTheProject(t *testing.T) {
 	setupDB(t)
 
-	_, err := AddQuickCommand("Build", "make", false, false, "/srv/fresh")
+	fresh := projectPath(t, "fresh")
+	_, err := AddQuickCommand("Build", "make", false, false, fresh)
 	require.NoError(t, err)
 
 	var count int
-	require.NoError(t, store.ReadDB().QueryRow("SELECT COUNT(*) FROM projects WHERE path = ?", "/srv/fresh").Scan(&count))
+	require.NoError(t, store.ReadDB().QueryRow("SELECT COUNT(*) FROM projects WHERE path = ?", fresh).Scan(&count))
 	assert.Equal(t, 1, count)
 
-	list, err := GetQuickCommands("/srv/fresh")
+	list, err := GetQuickCommands(fresh)
 	require.NoError(t, err)
 	require.Len(t, list, 1)
 	assert.True(t, list[0].ProjectOnly)
-	assert.Equal(t, "/srv/fresh", list[0].ProjectPath)
+	assert.Equal(t, fresh, list[0].ProjectPath)
 }
 
 // Global-scope auto-execute exclusivity takes the excludeID=0 branch, which has
@@ -81,7 +96,8 @@ func TestInsert_ScopedWriteRegistersTheProject(t *testing.T) {
 func TestInsert_GlobalAutoExecuteClearsOnlyTheGlobalScope(t *testing.T) {
 	setupDB(t)
 
-	projectID, err := AddQuickCommand("ProjectAuto", "make", false, true, "/srv/app")
+	app := projectPath(t, "app")
+	projectID, err := AddQuickCommand("ProjectAuto", "make", false, true, app)
 	require.NoError(t, err)
 	globalID, err := AddQuickCommand("GlobalAuto", "ls", false, true, "")
 	require.NoError(t, err)
@@ -93,7 +109,7 @@ func TestInsert_GlobalAutoExecuteClearsOnlyTheGlobalScope(t *testing.T) {
 	assert.True(t, global[0].AutoExecute)
 
 	// The project's own auto-execute row is untouched by a global insert.
-	scoped, err := GetQuickCommands("/srv/app")
+	scoped, err := GetQuickCommands(app)
 	require.NoError(t, err)
 	var found bool
 	for _, c := range scoped {
