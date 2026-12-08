@@ -84,6 +84,9 @@ npm test                                # Vitest
 
 **改 HTTP 接口必须同步 `internal/api/openapi.yaml`。** 字段名、参数名、方法**必须从 handler 代码里抄**，禁止凭路由名望文生义。路由唯一来源是 `RegisterRoutes`，`openapi_drift_test.go` 双向校验路径与鉴权（不校验字段名）。
 
+**依赖方向由 `internal/archguard` 钉住**（`go test ./internal/archguard/`，扫描生产代码的 import，测试文件不受约束）：`internal/service` 不许引 handler / plugin / plugins / api / middleware；插件之间只许引 `internal/plugin/config` 与 `internal/plugins` 接口包（`internal/plugin/all` 是注册表，天然例外）；`handler` 不许新增对 `internal/store` 的直接依赖。现有违规登记在 `layering_test.go` 的白名单里，**白名单只能删不能加**——要加必须在这一行旁边的注释里写清理由。新功能默认开新包，不要往 `internal/service` 里继续堆文件。
+
+
 **功能和 Bug 修复必须带单元测试**（Go `*_test.go`，前端 `.test.ts`，放代码旁），验证具体行为而非快乐路径。遇到脆皮测试当场修掉——脆皮 = **结果取决于与断言无关的因素**；修法是消除不确定性，**不是**调大超时压绿；若超出任务范围，留 `TODO(flaky): <原因>` 并在交付说明里点出。
 
 **E2E**（`e2e/`，Playwright）：涉及跨组件流程或真实后端行为时补 spec。CI 每 PR 跑全量 3 浏览器（3 个并行 job，约 13 分钟）；**本地只跑本次新增或受影响的 spec**，全量约 33 分钟且会与并发 agent 争资源。改了 Go 代码先 `go build -o clawbench ./cmd/server && go build -o acp-mock ./cmd/acp-mock`，否则跑的是旧二进制。
