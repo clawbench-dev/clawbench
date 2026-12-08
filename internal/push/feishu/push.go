@@ -4,8 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"log/slog"
-	"time"
 	"unicode/utf8"
 
 	"clawbench/internal/push/common"
@@ -138,46 +136,22 @@ func PushTaskEvent(taskID, status, taskName, responsePreview, projectPath string
 // Suppresses push when a WebSocket client is connected (user is viewing the UI).
 // Returns true if at least one subscriber received the notification.
 func sendToAllSubscribers(title, content string) bool {
-	// Only push in feishu mode
-	mode := GetPushMode()
-	if mode != "feishu" {
-		return false
-	}
-
-	// Suppress Feishu push when a client is actively connected via WebSocket.
-	if clientChecker != nil && clientChecker.HasConnectedClients() {
-		slog.Debug("feishu: suppressing push, client is connected", "title", title)
-		return false
-	}
-
-	subscribers, err := db.GetSubscribers()
-	if err != nil {
-		slog.Warn("feishu: get subscribers failed", "error", err)
-		return false
-	}
-	if len(subscribers) == 0 {
-		return false
-	}
-
 	mgr := GetManager()
 	if mgr == nil {
 		return false
 	}
-
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-	defer cancel()
-
-	sent := 0
-	for _, sub := range subscribers {
-		if err := mgr.SendPostMessage(ctx, sub.UserID, title, content); err != nil {
-			slog.Warn("feishu: send failed", "error", err, "user_id", sub.UserID)
-		} else {
-			sent++
-		}
-	}
-
-	slog.Debug("feishu: sent notifications", "sent", sent, "total", len(subscribers), "title", title)
-	return sent > 0
+	// Suppression, the subscriber list and the per-recipient loop live in
+	// common.FanOut so all three channels behave identically.
+	return common.FanOut(context.Background(), common.FanOutArgs{
+		Channel:     "feishu",
+		Mode:        "feishu",
+		Title:       title,
+		Clients:     clientChecker,
+		Subscribers: db,
+		Send: func(ctx context.Context, sub common.SubscriberInfo) error {
+			return mgr.SendPostMessage(ctx, sub.UserID, title, content)
+		},
+	})
 }
 
 // PushMessage sends a Feishu notification whose wording the caller rendered.

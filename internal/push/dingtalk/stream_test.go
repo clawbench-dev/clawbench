@@ -1005,8 +1005,7 @@ func TestOnChatBotMessage_FileGoesToStickySessionAsAttachment(t *testing.T) {
 	mgr, _, _ := stickyTestEnv(t, "a1b2c3d4-1111-1111-1111-111111111111", sessions)
 	mgr.httpClient = srv.Client()
 	mgr.cfg = &model.DingTalkConfig{AppKey: "test-app-key"}
-	mgr.cachedToken = "test-access-token"
-	mgr.cachedExp = time.Now().Add(2 * time.Hour)
+	mgr.tokens.Seed("test-access-token", 2*time.Hour)
 
 	sentCh := make(chan struct {
 		sid   string
@@ -1153,8 +1152,7 @@ func TestOnChatBotMessage_FileDownloadFailureReplies(t *testing.T) {
 	mgr, reply, _ := stickyTestEnv(t, "a1b2c3d4-1111-1111-1111-111111111111", sessions)
 	mgr.httpClient = srv.Client()
 	mgr.cfg = &model.DingTalkConfig{AppKey: "test-app-key"}
-	mgr.cachedToken = "test-access-token"
-	mgr.cachedExp = time.Now().Add(2 * time.Hour)
+	mgr.tokens.Seed("test-access-token", 2*time.Hour)
 
 	sent := make(chan []model.FileEntry, 1)
 	sessionMessenger.(*mockSessionMessenger).SendMessageFn = func(_, _ string, files []model.FileEntry) error {
@@ -1201,8 +1199,7 @@ func TestOnChatBotMessage_FileTooLargeRepliesWithSizeLimit(t *testing.T) {
 	mgr, reply, _ := stickyTestEnv(t, "a1b2c3d4-1111-1111-1111-111111111111", sessions)
 	mgr.httpClient = srv.Client()
 	mgr.cfg = &model.DingTalkConfig{AppKey: "test-app-key"}
-	mgr.cachedToken = "test-access-token"
-	mgr.cachedExp = time.Now().Add(2 * time.Hour)
+	mgr.tokens.Seed("test-access-token", 2*time.Hour)
 
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		*reply, _ = io.ReadAll(r.Body)
@@ -1234,8 +1231,7 @@ func TestOnChatBotMessage_FileSendFailureReplies(t *testing.T) {
 	mgr, reply, setCalls := stickyTestEnv(t, "a1b2c3d4-1111-1111-1111-111111111111", sessions)
 	mgr.httpClient = srv.Client()
 	mgr.cfg = &model.DingTalkConfig{AppKey: "test-app-key"}
-	mgr.cachedToken = "test-access-token"
-	mgr.cachedExp = time.Now().Add(2 * time.Hour)
+	mgr.tokens.Seed("test-access-token", 2*time.Hour)
 
 	sessionMessenger.(*mockSessionMessenger).SendMessageFn = func(_, _ string, _ []model.FileEntry) error {
 		return fmt.Errorf("session busy")
@@ -1330,8 +1326,7 @@ func richTextEnv(t *testing.T) (*Manager, *[]byte, chan sentMessage, *stickyReco
 	mgr, reply, setCalls := stickyTestEnv(t, "a1b2c3d4-1111-1111-1111-111111111111", sessions)
 	mgr.httpClient = srv.Client()
 	mgr.cfg = &model.DingTalkConfig{AppKey: "test-app-key"}
-	mgr.cachedToken = "test-access-token"
-	mgr.cachedExp = time.Now().Add(2 * time.Hour)
+	mgr.tokens.Seed("test-access-token", 2*time.Hour)
 
 	sent := make(chan sentMessage, 4)
 	sessionMessenger.(*mockSessionMessenger).SendMessageFn = func(sid, msg string, files []model.FileEntry) error {
@@ -1555,8 +1550,7 @@ func TestOnChatBotMessage_RichTextPartialDownloadSendsRest(t *testing.T) {
 	mgr, reply, _ := stickyTestEnv(t, "a1b2c3d4-1111-1111-1111-111111111111", sessions)
 	mgr.httpClient = srv.Client()
 	mgr.cfg = &model.DingTalkConfig{AppKey: "test-app-key"}
-	mgr.cachedToken = "test-access-token"
-	mgr.cachedExp = time.Now().Add(2 * time.Hour)
+	mgr.tokens.Seed("test-access-token", 2*time.Hour)
 
 	sent := make(chan []model.FileEntry, 1)
 	sessionMessenger.(*mockSessionMessenger).SendMessageFn = func(_, _ string, files []model.FileEntry) error {

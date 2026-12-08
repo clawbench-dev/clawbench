@@ -48,8 +48,7 @@ func newMediaManager(t *testing.T) *Manager {
 	// Each test gets its own Manager, so the per-instance token cache needs no
 	// cleanup — the cache is a field, not package state.
 	mgr := NewManager(&model.FeishuConfig{AppID: "test-app", AppSecret: "test-secret"})
-	mgr.cachedToken = "test-tenant-token"
-	mgr.cachedExp = time.Now().Add(2 * time.Hour)
+	mgr.tokens.Seed("test-tenant-token", 2*time.Hour)
 	return mgr
 }
 

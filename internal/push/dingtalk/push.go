@@ -4,8 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"log/slog"
-	"time"
 	"unicode/utf8"
 
 	"clawbench/internal/push/common"
@@ -151,56 +149,23 @@ func PushTaskEvent(taskID, status, taskName, responsePreview, projectPath string
 // Suppresses push when a WebSocket client is connected (user is viewing the UI).
 // Returns true if at least one subscriber received the notification.
 func sendToAllSubscribers(title, markdown string) bool {
-	// Only push in dingtalk mode
-	mode := GetPushMode()
-	if mode != "dingtalk" {
-		return false
-	}
-
-	// Suppress DingTalk push when a client is actively connected via WebSocket.
-	// Consistent with native notification logic: if the user is viewing the UI,
-	// no push notification is needed. HasConnectedClients() returns true when
-	// at least one browser/WebView WS is active (i.e., user is in foreground).
-	//
-	// NOTE: On desktop browsers, WS connections persist when the tab is backgrounded,
-	// so DingTalk notifications may be over-suppressed. This is acceptable because:
-	// 1. On Android (primary DingTalk use case), WS disconnects on background,
-	//    so foreground detection is accurate.
-	// 2. On desktop, native browser notifications are the primary channel
-	//    (push_mode=native), so DingTalk over-suppression is a non-issue.
-	if clientChecker != nil && clientChecker.HasConnectedClients() {
-		slog.Debug("dingtalk: suppressing push, client is connected", "title", title)
-		return false
-	}
-
-	subscribers, err := db.GetSubscribers()
-	if err != nil {
-		slog.Warn("dingtalk: get subscribers failed", "error", err)
-		return false
-	}
-	if len(subscribers) == 0 {
-		return false
-	}
-
 	mgr := GetManager()
 	if mgr == nil {
 		return false
 	}
-
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-	defer cancel()
-
-	sent := 0
-	for _, sub := range subscribers {
-		if err := mgr.SendMarkdownMessage(ctx, sub.UserID, title, markdown); err != nil {
-			slog.Warn("dingtalk: send failed", "error", err, "user_id", sub.UserID)
-		} else {
-			sent++
-		}
-	}
-
-	slog.Debug("dingtalk: sent notifications", "sent", sent, "total", len(subscribers), "title", title)
-	return sent > 0
+	// Suppression, the subscriber list and the per-recipient loop live in
+	// common.FanOut so all three channels behave identically (see the note
+	// there about deliberate over-suppression on desktop).
+	return common.FanOut(context.Background(), common.FanOutArgs{
+		Channel:     "dingtalk",
+		Mode:        "dingtalk",
+		Title:       title,
+		Clients:     clientChecker,
+		Subscribers: db,
+		Send: func(ctx context.Context, sub common.SubscriberInfo) error {
+			return mgr.SendMarkdownMessage(ctx, sub.UserID, title, markdown)
+		},
+	})
 }
 
 // PushMessage sends a DingTalk notification whose wording the caller rendered.

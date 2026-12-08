@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
-	"time"
 
 	"clawbench/internal/push/common"
 )
@@ -148,51 +147,32 @@ func joinTitleBody(title, content string) string {
 // Suppresses push when a WebSocket client is connected (the user is viewing the
 // UI). Returns true if at least one subscriber received the notification.
 func sendToAllSubscribers(body string) bool {
-	if GetPushMode() != "wechat" {
-		return false
-	}
-
-	// Suppress when a client is actively connected via WebSocket — consistent
-	// with DingTalk/Feishu and with native notification behavior.
-	if clientChecker != nil && clientChecker.HasConnectedClients() {
-		slog.Debug("wechat: suppressing push, client is connected")
-		return false
-	}
-
-	subscribers, err := db.GetSubscribers()
-	if err != nil {
-		slog.Warn("wechat: get subscribers failed", "error", err)
-		return false
-	}
-	if len(subscribers) == 0 {
-		return false
-	}
-
 	mgr := GetManager()
 	if mgr == nil {
 		return false
 	}
-
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-	defer cancel()
-
-	sent := 0
-	for _, sub := range subscribers {
-		// A subscriber without a context token is unreachable by protocol, not
-		// a bug: the platform only mints tokens on inbound messages, so a row
-		// from before this user's first message (or one cleared by logout)
-		// simply cannot be pushed to.
-		if sub.ContextToken == "" {
-			slog.Debug("wechat: skipping subscriber", "reason", "no_context_token", "user_id", sub.UserID)
-			continue
-		}
-		if err := mgr.SendText(ctx, sub.UserID, body, sub.ContextToken); err != nil {
-			slog.Warn("wechat: send failed", "error", err, "user_id", sub.UserID)
-		} else {
-			sent++
-		}
-	}
-
-	slog.Debug("wechat: sent notifications", "sent", sent, "total", len(subscribers))
-	return sent > 0
+	// Suppression, the subscriber list and the per-recipient loop live in
+	// common.FanOut so all three channels behave identically. WeChat adds one
+	// rule no other channel has: a subscriber without a context token cannot be
+	// pushed to at all.
+	return common.FanOut(context.Background(), common.FanOutArgs{
+		Channel:     "wechat",
+		Mode:        "wechat",
+		Clients:     clientChecker,
+		Subscribers: db,
+		SkipUser: func(sub common.SubscriberInfo) bool {
+			// A subscriber without a context token is unreachable by protocol,
+			// not a bug: the platform only mints tokens on inbound messages, so
+			// a row from before this user's first message (or one cleared by
+			// logout) simply cannot be pushed to.
+			if sub.ContextToken == "" {
+				slog.Debug("wechat: skipping subscriber", "reason", "no_context_token", "user_id", sub.UserID)
+				return true
+			}
+			return false
+		},
+		Send: func(ctx context.Context, sub common.SubscriberInfo) error {
+			return mgr.SendText(ctx, sub.UserID, body, sub.ContextToken)
+		},
+	})
 }

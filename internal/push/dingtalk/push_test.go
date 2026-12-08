@@ -594,8 +594,7 @@ func TestPushEvents_CardBodyCarriesTitle(t *testing.T) {
 
 			mgr := NewManager(&model.DingTalkConfig{AppKey: "k"})
 			mgr.started = true
-			mgr.cachedToken = "test-access-token"
-			mgr.cachedExp = time.Now().Add(time.Hour)
+			mgr.tokens.Seed("test-access-token", time.Hour)
 			origMgr := GetManager()
 			SetManager(mgr)
 			defer SetManager(origMgr)

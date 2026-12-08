@@ -218,7 +218,7 @@ func (m *Manager) handleIncomingWithMedia(ctx context.Context, data *chatbot.Bot
 	if len(entries) == 0 {
 		// Nothing downloadable: report why rather than sending an empty message.
 		slog.Warn("dingtalk: all media downloads failed",
-			"session_id", sessionID, "requested", len(media), "failed", dl.failed)
+			"session_id", sessionID, "requested", len(media), "failed", dl.Failed)
 		_ = replier.SimpleReplyText(ctx, data.SessionWebhook, []byte(m.downloadFailureText(dl)))
 		return
 	}
@@ -247,41 +247,15 @@ func (m *Manager) handleIncomingWithMedia(ctx context.Context, data *chatbot.Bot
 		[]byte(m.attachmentSentMarkdown(sessionID, sessionTitle, len(entries), dl)))
 }
 
-// downloadOutcome summarizes a batch download for the user-facing reply.
-type downloadOutcome struct {
-	sent      int  // files that downloaded and were handed to the session
-	failed    int  // files that could not be downloaded
-	truncated bool // the request exceeded the per-message count cap
-	tooLarge  bool // at least one failure was the size limit
-}
-
 // downloadAll downloads every code into projectPath.
 //
-// A partial failure is not fatal: the caller still sends what did download, so
-// one bad image cannot discard a message that also carried a valid one.
-func (m *Manager) downloadAll(ctx context.Context, media []mediaRef, projectPath string) (entries []model.FileEntry, out downloadOutcome) {
-	maxFiles := common.AttachmentMaxFiles()
-	if len(media) > maxFiles {
-		slog.Warn("dingtalk: truncating attachments to the configured cap",
-			"requested", len(media), "max", maxFiles)
-		media = media[:maxFiles]
-		out.truncated = true
-	}
-
-	for _, ref := range media {
-		entry, err := m.downloadRef(ctx, ref, projectPath)
-		if err != nil {
-			slog.Warn("dingtalk: media download failed", "error", err, "filename", ref.filename)
-			out.failed++
-			if errors.Is(err, common.ErrAttachmentTooLarge) {
-				out.tooLarge = true
-			}
-			continue
-		}
-		entries = append(entries, entry)
-	}
-	out.sent = len(entries)
-	return entries, out
+// A partial failure is not fatal: see common.DownloadBatch, which owns the cap
+// and the accounting; only "how to fetch one" is channel-specific here.
+func (m *Manager) downloadAll(ctx context.Context, media []mediaRef, projectPath string) ([]model.FileEntry, common.BatchOutcome) {
+	return common.DownloadBatch(ctx, "dingtalk", media, projectPath,
+		func(ctx context.Context, ref mediaRef, projectPath string) (model.FileEntry, error) {
+			return m.downloadRef(ctx, ref, projectPath)
+		})
 }
 
 // downloadRef resolves one media reference and saves it under its filename.
@@ -297,21 +271,14 @@ func (m *Manager) downloadRef(ctx context.Context, ref mediaRef, projectPath str
 	return entry, nil
 }
 
-// downloadFailureText explains why nothing could be sent. The size-limit case
-// names the configured cap, which is the actionable part for the user.
-func (m *Manager) downloadFailureText(out downloadOutcome) string {
-	if out.tooLarge {
-		return common.T("PushFileTooLarge", map[string]any{"MaxMB": common.AttachmentMaxBytes() / (1024 * 1024)})
-	}
-	if out.failed > 1 {
-		return common.T("PushFilesDownloadFailed", map[string]any{common.TemplateCount: out.failed})
-	}
-	return common.T("PushFileDownloadFailed")
+// downloadFailureText explains why nothing could be sent.
+func (m *Manager) downloadFailureText(out common.BatchOutcome) string {
+	return common.DownloadFailureText(out)
 }
 
 // attachmentSentMarkdown builds the success reply, noting any partial failure
 // or truncation so the user knows the message was not delivered in full.
-func (m *Manager) attachmentSentMarkdown(sessionID, sessionTitle string, sent int, out downloadOutcome) string {
+func (m *Manager) attachmentSentMarkdown(sessionID, sessionTitle string, sent int, out common.BatchOutcome) string {
 	var sb strings.Builder
 	fmt.Fprintf(&sb, "### %s\n%s",
 		common.T("PushFileSent"),
@@ -319,10 +286,10 @@ func (m *Manager) attachmentSentMarkdown(sessionID, sessionTitle string, sent in
 	if sent > 1 {
 		fmt.Fprintf(&sb, "%s", common.T("PushFilesCount", map[string]any{common.TemplateCount: sent}))
 	}
-	if out.failed > 0 {
-		fmt.Fprintf(&sb, "\n\n%s", common.T("PushPartialDownloadFailed", map[string]any{common.TemplateCount: out.failed}))
+	if out.Failed > 0 {
+		fmt.Fprintf(&sb, "\n\n%s", common.T("PushPartialDownloadFailed", map[string]any{common.TemplateCount: out.Failed}))
 	}
-	if out.truncated {
+	if out.Truncated {
 		fmt.Fprintf(&sb, "\n\n%s", common.T("PushAttachmentsTruncated", map[string]any{
 			"Max": common.AttachmentMaxFiles(), "Sent": sent,
 		}))
@@ -389,31 +356,14 @@ func (m *Manager) deliverToSession(ctx context.Context, data *chatbot.BotCallbac
 			common.T("PushSentToSessionBold", map[string]any{common.TemplateLabel: sessionLabel}))))
 }
 
-// lastSessionID reads the user's sticky target, treating any failure as "none
-// recorded" so the caller falls back to the "/ls" hint instead of failing the
-// whole message.
+// lastSessionID reads the user's sticky target ("" = none recorded).
 func (m *Manager) lastSessionID(staffID string) string {
-	if db == nil {
-		return ""
-	}
-	id, err := db.GetLastSessionID(staffID)
-	if err != nil {
-		slog.Warn("dingtalk: read last session id failed", "error", err, "staff_id", staffID)
-		return ""
-	}
-	return id
+	return common.ReadStickyTarget("dingtalk", db, staffID)
 }
 
-// rememberSession records the sticky target. A failure is logged but not
-// surfaced: the message was already sent, and the user simply gets the "/ls"
-// hint on their next unprefixed message.
+// rememberSession records the sticky target; a failure is only logged.
 func (m *Manager) rememberSession(staffID, sessionID string) {
-	if db == nil {
-		return
-	}
-	if err := db.SetLastSessionID(staffID, sessionID); err != nil {
-		slog.Warn("dingtalk: record last session id failed", "error", err, "staff_id", staffID)
-	}
+	common.WriteStickyTarget("dingtalk", db, staffID, sessionID)
 }
 
 // commandRunner wires this channel's send/target/format behavior into the

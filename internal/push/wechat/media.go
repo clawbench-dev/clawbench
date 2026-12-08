@@ -3,24 +3,14 @@ package wechat
 import (
 	"bytes"
 	"context"
-	"errors"
 	"fmt"
 	"log/slog"
-	"strings"
 
 	"clawbench/internal/model"
 	"clawbench/internal/push/common"
 
 	ilink "github.com/openilink/openilink-sdk-go"
 )
-
-// downloadOutcome summarizes a batch download for the user-facing reply.
-type downloadOutcome struct {
-	sent      int  // files that downloaded and were handed to the session
-	failed    int  // files that could not be downloaded
-	truncated bool // the request exceeded the per-message count cap
-	tooLarge  bool // at least one failure was the size limit
-}
 
 // handleIncomingWithMedia downloads the message's attachments and sends them,
 // together with any accompanying text, to the resolved target session.
@@ -82,7 +72,7 @@ func (m *Manager) handleIncomingWithMedia(ctx context.Context, userID, token, te
 	entries, out := m.downloadAll(ctx, media, info.ProjectPath)
 	if len(entries) == 0 {
 		slog.Warn("wechat: all media downloads failed",
-			"session_id", sessionID, "requested", len(media), "failed", out.failed)
+			"session_id", sessionID, "requested", len(media), "failed", out.Failed)
 		_ = m.SendText(ctx, userID, m.downloadFailureText(out), token)
 		return
 	}
@@ -110,46 +100,38 @@ func (m *Manager) handleIncomingWithMedia(ctx context.Context, userID, token, te
 
 // downloadAll downloads every reference into projectPath.
 //
-// A partial failure is not fatal: the caller still sends what did download, so
-// one bad image cannot discard a message that also carried a valid one.
-func (m *Manager) downloadAll(ctx context.Context, media []mediaRef, projectPath string) (entries []model.FileEntry, out downloadOutcome) {
-	maxFiles := common.AttachmentMaxFiles()
-	if len(media) > maxFiles {
-		slog.Warn("wechat: truncating attachments to the configured cap",
-			"requested", len(media), "max", maxFiles)
-		media = media[:maxFiles]
-		out.truncated = true
-	}
-
+// A partial failure is not fatal: see common.DownloadBatch, which owns the cap
+// and the accounting. WeChat adds one step no other channel has — the declared
+// size is known BEFORE downloading, so an oversize item is rejected up front.
+func (m *Manager) downloadAll(ctx context.Context, media []mediaRef, projectPath string) ([]model.FileEntry, common.BatchOutcome) {
 	maxBytes := common.AttachmentMaxBytes()
+	// Reject on the declared size before buffering: DownloadMedia returns the
+	// whole payload as []byte, so the disk cap alone does not bound memory.
+	//
+	// The declared size comes from the message payload and is a HINT, not a
+	// guarantee — it is absent (0) on some items and a sender could understate
+	// it. The SDK exposes no streaming download, so a lie is only caught after
+	// the allocation (the len(data) check in downloadOne).
+	kept := make([]mediaRef, 0, len(media))
+	declaredTooLarge := 0
 	for _, ref := range media {
-		// Reject on the declared size before buffering: DownloadMedia returns the
-		// whole payload as []byte, so the disk cap alone does not bound memory.
-		//
-		// The declared size comes from the message payload and is a HINT, not a
-		// guarantee — it is absent (0) on some items and a sender could understate
-		// it. The SDK exposes no streaming download, so a lie is only caught after
-		// the allocation (the len(data) check in downloadOne).
 		if ref.declaredSize > maxBytes {
 			slog.Warn("wechat: attachment rejected on declared size",
 				"kind", ref.kind, "declared", ref.declaredSize, "max", maxBytes)
-			out.failed++
-			out.tooLarge = true
+			declaredTooLarge++
 			continue
 		}
-
-		entry, err := m.downloadOne(ctx, ref, projectPath, maxBytes)
-		if err != nil {
-			slog.Warn("wechat: media download failed", "error", err, "kind", ref.kind)
-			out.failed++
-			if errors.Is(err, common.ErrAttachmentTooLarge) {
-				out.tooLarge = true
-			}
-			continue
-		}
-		entries = append(entries, entry)
+		kept = append(kept, ref)
 	}
-	out.sent = len(entries)
+
+	entries, out := common.DownloadBatch(ctx, "wechat", kept, projectPath,
+		func(ctx context.Context, ref mediaRef, projectPath string) (model.FileEntry, error) {
+			return m.downloadOne(ctx, ref, projectPath, maxBytes)
+		})
+	if declaredTooLarge > 0 {
+		out.Failed += declaredTooLarge
+		out.TooLarge = true
+	}
 	return entries, out
 }
 
@@ -194,37 +176,13 @@ func mediaOf(item ilink.MessageItem) *ilink.CDNMedia {
 	return nil
 }
 
-// downloadFailureText explains why nothing could be sent. The size-limit case
-// names the configured cap, which is the actionable part for the user.
-func (m *Manager) downloadFailureText(out downloadOutcome) string {
-	if out.tooLarge {
-		return common.T("PushFileTooLarge", map[string]any{
-			"MaxMB": common.AttachmentMaxBytes() / (1024 * 1024),
-		})
-	}
-	if out.failed > 1 {
-		return common.T("PushFilesDownloadFailed", map[string]any{"Count": out.failed})
-	}
-	return common.T("PushFileDownloadFailed")
+// downloadFailureText explains why nothing could be sent.
+func (m *Manager) downloadFailureText(out common.BatchOutcome) string {
+	return common.DownloadFailureText(out)
 }
 
 // attachmentSentText builds the success reply, noting any partial failure or
 // truncation so the user knows the message was not delivered in full.
-func (m *Manager) attachmentSentText(sessionID, sessionTitle string, sent int, out downloadOutcome) string {
-	var sb strings.Builder
-	sb.WriteString(common.T("PushSentToSessionPlain",
-		map[string]any{"Label": common.FormatSessionLabel(sessionID, sessionTitle)}))
-	if sent > 1 {
-		sb.WriteString(common.T("PushFilesCount", map[string]any{"Count": sent}))
-	}
-	if out.failed > 0 {
-		fmt.Fprintf(&sb, "\n\n%s",
-			common.T("PushPartialDownloadFailed", map[string]any{"Count": out.failed}))
-	}
-	if out.truncated {
-		fmt.Fprintf(&sb, "\n\n%s", common.T("PushAttachmentsTruncated", map[string]any{
-			"Max": common.AttachmentMaxFiles(), "Sent": sent,
-		}))
-	}
-	return sb.String()
+func (m *Manager) attachmentSentText(sessionID, sessionTitle string, sent int, out common.BatchOutcome) string {
+	return common.AttachmentSentText(sessionID, sessionTitle, sent, out)
 }

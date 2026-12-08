@@ -678,8 +678,7 @@ func TestOnMessageReceive_FileGoesToStickySessionAsAttachment(t *testing.T) {
 		{ID: "abc12345-1111-1111-1111-111111111111", Title: "Sticky Session", ProjectPath: project},
 	}
 	mgr, _ := stickyTestEnv(t, "abc12345-1111-1111-1111-111111111111", sessions)
-	mgr.cachedToken = "test-tenant-token"
-	mgr.cachedExp = time.Now().Add(2 * time.Hour)
+	mgr.tokens.Seed("test-tenant-token", 2*time.Hour)
 
 	sentCh := make(chan struct {
 		sid   string
@@ -752,8 +751,7 @@ func TestOnMessageReceive_ImageGoesToStickySessionAsAttachment(t *testing.T) {
 		{ID: "abc12345-1111-1111-1111-111111111111", Title: "Sticky Session", ProjectPath: project},
 	}
 	mgr, _ := stickyTestEnv(t, "abc12345-1111-1111-1111-111111111111", sessions)
-	mgr.cachedToken = "test-tenant-token"
-	mgr.cachedExp = time.Now().Add(2 * time.Hour)
+	mgr.tokens.Seed("test-tenant-token", 2*time.Hour)
 
 	sentCh := make(chan []model.FileEntry, 1)
 	sessionMessenger.(*mockSessionMessenger).SendFn = func(_ string, _ string, files []model.FileEntry) error {
@@ -806,8 +804,7 @@ func TestOnMessageReceive_FileWithNoStickyTarget(t *testing.T) {
 	reply := replyCapture(t)
 	mgr, _ := stickyTestEnv(t, "", nil)
 	// A cached token lets the no-target reply reach the stub without a refresh.
-	mgr.cachedToken = "test-tenant-token"
-	mgr.cachedExp = time.Now().Add(2 * time.Hour)
+	mgr.tokens.Seed("test-tenant-token", 2*time.Hour)
 
 	sent := false
 	sessionMessenger.(*mockSessionMessenger).SendFn = func(string, string, []model.FileEntry) error {
@@ -920,8 +917,7 @@ func TestOnMessageReceive_FileWithUnavailableStickySession(t *testing.T) {
 	reply := replyCapture(t)
 
 	mgr, _ := stickyTestEnv(t, "deadbeef00000000", stickySessions)
-	mgr.cachedToken = "test-tenant-token"
-	mgr.cachedExp = time.Now().Add(2 * time.Hour)
+	mgr.tokens.Seed("test-tenant-token", 2*time.Hour)
 
 	sent := false
 	sessionMessenger.(*mockSessionMessenger).SendFn = func(string, string, []model.FileEntry) error {
@@ -947,8 +943,7 @@ func TestOnMessageReceive_FileWithNoMessenger(t *testing.T) {
 	reply := replyCapture(t)
 
 	mgr, _ := stickyTestEnv(t, "abc12345-1111-1111-1111-111111111111", stickySessions)
-	mgr.cachedToken = "test-tenant-token"
-	mgr.cachedExp = time.Now().Add(2 * time.Hour)
+	mgr.tokens.Seed("test-tenant-token", 2*time.Hour)
 	sessionMessenger = nil
 
 	if err := mgr.onMessageReceive(context.TODO(), fileEvent(`{"file_key":"file_abc","file_name":"a.txt"}`)); err != nil {
@@ -979,8 +974,7 @@ func TestOnMessageReceive_FileDownloadFailure(t *testing.T) {
 		{ID: "abc12345-1111-1111-1111-111111111111", Title: "Sticky Session", ProjectPath: t.TempDir()},
 	}
 	mgr, _ := stickyTestEnv(t, "abc12345-1111-1111-1111-111111111111", sessions)
-	mgr.cachedToken = "test-tenant-token"
-	mgr.cachedExp = time.Now().Add(2 * time.Hour)
+	mgr.tokens.Seed("test-tenant-token", 2*time.Hour)
 
 	sent := false
 	sessionMessenger.(*mockSessionMessenger).SendFn = func(string, string, []model.FileEntry) error {
@@ -1012,8 +1006,7 @@ func TestOnMessageReceive_FileTooLarge(t *testing.T) {
 		{ID: "abc12345-1111-1111-1111-111111111111", Title: "Sticky Session", ProjectPath: t.TempDir()},
 	}
 	mgr, _ := stickyTestEnv(t, "abc12345-1111-1111-1111-111111111111", sessions)
-	mgr.cachedToken = "test-tenant-token"
-	mgr.cachedExp = time.Now().Add(2 * time.Hour)
+	mgr.tokens.Seed("test-tenant-token", 2*time.Hour)
 
 	sent := false
 	sessionMessenger.(*mockSessionMessenger).SendFn = func(string, string, []model.FileEntry) error {
@@ -1041,8 +1034,7 @@ func TestOnMessageReceive_FileSendFailure(t *testing.T) {
 		{ID: "abc12345-1111-1111-1111-111111111111", Title: "Sticky Session", ProjectPath: t.TempDir()},
 	}
 	mgr, setCalls := stickyTestEnv(t, "abc12345-1111-1111-1111-111111111111", sessions)
-	mgr.cachedToken = "test-tenant-token"
-	mgr.cachedExp = time.Now().Add(2 * time.Hour)
+	mgr.tokens.Seed("test-tenant-token", 2*time.Hour)
 
 	sessionMessenger.(*mockSessionMessenger).SendFn = func(string, string, []model.FileEntry) error {
 		return fmt.Errorf("session busy")
@@ -1234,8 +1226,7 @@ func TestOnMessageReceive_PostWithImageDownloadsAndSends(t *testing.T) {
 		{ID: "abc12345-1111-1111-1111-111111111111", Title: "Sticky Session", ProjectPath: project},
 	}
 	mgr, _ := stickyTestEnv(t, "abc12345-1111-1111-1111-111111111111", sessions)
-	mgr.cachedToken = "test-tenant-token"
-	mgr.cachedExp = time.Now().Add(2 * time.Hour)
+	mgr.tokens.Seed("test-tenant-token", 2*time.Hour)
 
 	sentCh := make(chan struct {
 		sid   string
@@ -1287,8 +1278,7 @@ func TestOnMessageReceive_PostTitledBodyRoutesExplicitTarget(t *testing.T) {
 	}
 	// Sticky points elsewhere, so only a correctly parsed @id reaches `named`.
 	mgr, setCalls := stickyTestEnv(t, "abc12345-1111-1111-1111-111111111111", sessions)
-	mgr.cachedToken = "test-tenant-token"
-	mgr.cachedExp = time.Now().Add(2 * time.Hour)
+	mgr.tokens.Seed("test-tenant-token", 2*time.Hour)
 
 	sentCh := make(chan struct {
 		sid   string
@@ -1337,8 +1327,7 @@ func TestOnMessageReceive_PostTitledBodyRoutesExplicitTarget(t *testing.T) {
 func TestOnMessageReceive_UnsupportedTypeRepliesInsteadOfEmptySend(t *testing.T) {
 	box := replyCapture(t)
 	mgr, _ := stickyTestEnv(t, "abc12345-1111-1111-1111-111111111111", stickySessions)
-	mgr.cachedToken = "test-tenant-token"
-	mgr.cachedExp = time.Now().Add(2 * time.Hour)
+	mgr.tokens.Seed("test-tenant-token", 2*time.Hour)
 
 	sentCh := make(chan string, 1)
 	sessionMessenger.(*mockSessionMessenger).SendFn = func(sid, msg string, files []model.FileEntry) error {
@@ -1470,8 +1459,7 @@ func feishuCommandEnv(t *testing.T, m *mockSessionMessenger) (*Manager, *replyBo
 
 	box := replyCapture(t)
 	mgr := NewManager(&model.FeishuConfig{AppID: "test", AppSecret: "test"})
-	mgr.cachedToken = "test-tenant-token"
-	mgr.cachedExp = time.Now().Add(2 * time.Hour)
+	mgr.tokens.Seed("test-tenant-token", 2*time.Hour)
 	return mgr, box
 }
 
@@ -1567,8 +1555,7 @@ func TestOnMessageReceive_NewCreatesSessionAndMovesSticky(t *testing.T) {
 	}
 	mgr, setCalls := stickyTestEnv(t, "abc12345-1111-1111-1111-111111111111", stickySessions)
 	sessionMessenger = m
-	mgr.cachedToken = "test-tenant-token"
-	mgr.cachedExp = time.Now().Add(2 * time.Hour)
+	mgr.tokens.Seed("test-tenant-token", 2*time.Hour)
 	box := replyCapture(t)
 
 	_ = mgr.onMessageReceive(context.TODO(), textEvent("/new 1"))
@@ -1769,8 +1756,7 @@ func postCommandEnv(t *testing.T, sticky string) (*Manager, *replyBox, chan stri
 		{ID: "abc12345-1111-1111-1111-111111111111", Title: "Sticky Session", ProjectPath: project},
 	}
 	mgr, _ := stickyTestEnv(t, sticky, sessions)
-	mgr.cachedToken = "test-tenant-token"
-	mgr.cachedExp = time.Now().Add(2 * time.Hour)
+	mgr.tokens.Seed("test-tenant-token", 2*time.Hour)
 
 	sent := make(chan string, 2)
 	sessionMessenger.(*mockSessionMessenger).SendFn = func(sid, msg string, _ []model.FileEntry) error {

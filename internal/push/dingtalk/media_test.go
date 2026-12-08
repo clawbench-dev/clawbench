@@ -57,8 +57,7 @@ func mediaTestServer(t *testing.T, downloadBody string, downloadStatus int) (*ht
 func newMediaManager(t *testing.T) *Manager {
 	t.Helper()
 	mgr := NewManager(&model.DingTalkConfig{AppKey: "test-app-key"})
-	mgr.cachedToken = "test-access-token"
-	mgr.cachedExp = time.Now().Add(2 * time.Hour)
+	mgr.tokens.Seed("test-access-token", 2*time.Hour)
 	t.Cleanup(func() { resetTokenCache(mgr) })
 	return mgr
 }

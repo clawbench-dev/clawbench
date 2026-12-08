@@ -57,7 +57,7 @@ func TestDownloadOne_ImageUsesFallbackName(t *testing.T) {
 
 	entry, err := mgr.downloadOne(context.Background(), ref, projectPath, common.AttachmentMaxBytes())
 	if err != nil {
-		t.Fatalf("downloadOne failed: %v", err)
+		t.Fatalf("downloadOne Failed: %v", err)
 	}
 	if filepath.Ext(entry.Path) != ".png" {
 		t.Errorf("saved as %q, want a .png", entry.Path)
@@ -93,7 +93,7 @@ func TestDownloadOne_FileUsesProvidedName(t *testing.T) {
 
 	entry, err := mgr.downloadOne(context.Background(), ref, projectPath, common.AttachmentMaxBytes())
 	if err != nil {
-		t.Fatalf("downloadOne failed: %v", err)
+		t.Fatalf("downloadOne Failed: %v", err)
 	}
 	if filepath.Base(entry.Path) != "report.pdf" {
 		t.Errorf("saved as %q, want report.pdf", filepath.Base(entry.Path))
@@ -122,7 +122,7 @@ func TestDownloadAll_RejectsDeclaredOversize(t *testing.T) {
 	if len(entries) != 0 {
 		t.Fatalf("expected no entries, got %d", len(entries))
 	}
-	if out.failed != 1 || !out.tooLarge {
+	if out.Failed != 1 || !out.TooLarge {
 		t.Errorf("outcome = %+v, want 1 failed with tooLarge", out)
 	}
 }
@@ -159,7 +159,7 @@ func TestDownloadAll_PartialFailureKeepsGoodOnes(t *testing.T) {
 	if len(entries) != 1 {
 		t.Fatalf("expected 1 successful entry, got %d", len(entries))
 	}
-	if out.failed != 1 || out.sent != 1 {
+	if out.Failed != 1 || out.Sent != 1 {
 		t.Errorf("outcome = %+v, want 1 sent and 1 failed", out)
 	}
 }
@@ -183,11 +183,11 @@ func TestDownloadAll_TruncatesToCap(t *testing.T) {
 	}
 
 	_, out := mgr.downloadAll(context.Background(), refs, t.TempDir())
-	if !out.truncated {
+	if !out.Truncated {
 		t.Error("expected the outcome to report truncation")
 	}
-	if out.failed != common.AttachmentMaxFiles() {
-		t.Errorf("attempted %d, want the cap %d", out.failed, common.AttachmentMaxFiles())
+	if out.Failed != common.AttachmentMaxFiles() {
+		t.Errorf("attempted %d, want the cap %d", out.Failed, common.AttachmentMaxFiles())
 	}
 }
 
@@ -212,8 +212,8 @@ func TestDownloadAll_ExactlyAtCapIsNotTruncated(t *testing.T) {
 	}
 
 	_, out := mgr.downloadAll(context.Background(), refs, t.TempDir())
-	assert.False(t, out.truncated, "exactly at the cap must not be reported as truncated")
-	assert.Equal(t, n, out.failed, "every attachment must be attempted")
+	assert.False(t, out.Truncated, "exactly at the cap must not be reported as truncated")
+	assert.Equal(t, n, out.Failed, "every attachment must be attempted")
 }
 
 // ── handleIncomingWithMedia ────────────────────────────────────────────────
@@ -391,15 +391,15 @@ func TestHandleIncomingWithMedia_SendsFilesAndText(t *testing.T) {
 func TestDownloadFailureText_NamesTheReason(t *testing.T) {
 	mgr := NewManager(&model.WeChatConfig{BotToken: "tok"})
 
-	if got := mgr.downloadFailureText(downloadOutcome{tooLarge: true}); !strings.Contains(got, common.T("PushFileTooLarge", map[string]any{
+	if got := mgr.downloadFailureText(common.BatchOutcome{TooLarge: true}); !strings.Contains(got, common.T("PushFileTooLarge", map[string]any{
 		"MaxMB": common.AttachmentMaxBytes() / (1024 * 1024),
 	})) {
 		t.Fatalf("size limit must be named, got %q", got)
 	}
-	if got := mgr.downloadFailureText(downloadOutcome{failed: 2}); !strings.Contains(got, common.T("PushFilesDownloadFailed", map[string]any{"Count": 2})) {
+	if got := mgr.downloadFailureText(common.BatchOutcome{Failed: 2}); !strings.Contains(got, common.T("PushFilesDownloadFailed", map[string]any{"Count": 2})) {
 		t.Fatalf("the count must be named, got %q", got)
 	}
-	if got := mgr.downloadFailureText(downloadOutcome{failed: 1}); got != common.T("PushFileDownloadFailed") {
+	if got := mgr.downloadFailureText(common.BatchOutcome{Failed: 1}); got != common.T("PushFileDownloadFailed") {
 		t.Fatalf("a single failure uses the singular wording, got %q", got)
 	}
 }
@@ -407,7 +407,7 @@ func TestDownloadFailureText_NamesTheReason(t *testing.T) {
 func TestAttachmentSentText_NotesPartialFailuresAndTruncation(t *testing.T) {
 	mgr := NewManager(&model.WeChatConfig{BotToken: "tok"})
 
-	got := mgr.attachmentSentText("abcdef1234567890", "会话", 3, downloadOutcome{failed: 1, truncated: true})
+	got := mgr.attachmentSentText("abcdef1234567890", "会话", 3, common.BatchOutcome{Failed: 1, Truncated: true})
 	if !strings.Contains(got, common.T("PushFilesCount", map[string]any{"Count": 3})) {
 		t.Fatalf("the file count must be shown, got %q", got)
 	}
@@ -421,7 +421,7 @@ func TestAttachmentSentText_NotesPartialFailuresAndTruncation(t *testing.T) {
 	}
 
 	// A single file with no problems gets no extra lines.
-	if got := mgr.attachmentSentText("abcdef1234567890", "会话", 1, downloadOutcome{}); strings.Contains(got, "\n\n") {
+	if got := mgr.attachmentSentText("abcdef1234567890", "会话", 1, common.BatchOutcome{}); strings.Contains(got, "\n\n") {
 		t.Fatalf("a clean send needs no extra lines, got %q", got)
 	}
 }

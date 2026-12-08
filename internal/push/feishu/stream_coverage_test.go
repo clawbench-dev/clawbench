@@ -24,21 +24,21 @@ func TestDownloadFailureText(t *testing.T) {
 	mgr := NewManager(&model.FeishuConfig{AppID: "t", AppSecret: "t"})
 
 	t.Run("too large names the cap", func(t *testing.T) {
-		got := mgr.downloadFailureText(downloadOutcome{tooLarge: true, failed: 3})
+		got := mgr.downloadFailureText(common.BatchOutcome{TooLarge: true, Failed: 3})
 		if !strings.Contains(got, "大小上限") {
 			t.Errorf("size-limit reply should name the cap, got %q", got)
 		}
 	})
 
 	t.Run("multiple failures are counted", func(t *testing.T) {
-		got := mgr.downloadFailureText(downloadOutcome{failed: 2})
+		got := mgr.downloadFailureText(common.BatchOutcome{Failed: 2})
 		if !strings.Contains(got, "（2 个）") {
 			t.Errorf("reply should count the failures, got %q", got)
 		}
 	})
 
 	t.Run("single failure is plain", func(t *testing.T) {
-		got := mgr.downloadFailureText(downloadOutcome{failed: 1})
+		got := mgr.downloadFailureText(common.BatchOutcome{Failed: 1})
 		if got != "文件下载失败，未发送。" {
 			t.Errorf("reply = %q, want the plain single-failure form", got)
 		}
@@ -53,28 +53,28 @@ func TestAttachmentSentText(t *testing.T) {
 	const sid = "abc12345-1111-1111-1111-111111111111"
 
 	t.Run("single file has no count", func(t *testing.T) {
-		got := mgr.attachmentSentText(sid, "My Session", 1, downloadOutcome{sent: 1})
+		got := mgr.attachmentSentText(sid, "My Session", 1, common.BatchOutcome{Sent: 1})
 		if strings.Contains(got, "共") {
 			t.Errorf("a single file must not print a count, got %q", got)
 		}
 	})
 
 	t.Run("multiple files are counted", func(t *testing.T) {
-		got := mgr.attachmentSentText(sid, "My Session", 3, downloadOutcome{sent: 3})
+		got := mgr.attachmentSentText(sid, "My Session", 3, common.BatchOutcome{Sent: 3})
 		if !strings.Contains(got, "（共 3 个文件）") {
 			t.Errorf("reply should count the files, got %q", got)
 		}
 	})
 
 	t.Run("partial failure is warned", func(t *testing.T) {
-		got := mgr.attachmentSentText(sid, "My Session", 2, downloadOutcome{sent: 2, failed: 1})
+		got := mgr.attachmentSentText(sid, "My Session", 2, common.BatchOutcome{Sent: 2, Failed: 1})
 		if !strings.Contains(got, "有 1 个文件下载失败") {
 			t.Errorf("reply should warn about the failed file, got %q", got)
 		}
 	})
 
 	t.Run("truncation is warned with the cap", func(t *testing.T) {
-		got := mgr.attachmentSentText(sid, "My Session", 5, downloadOutcome{sent: 5, truncated: true})
+		got := mgr.attachmentSentText(sid, "My Session", 5, common.BatchOutcome{Sent: 5, Truncated: true})
 		if !strings.Contains(got, "附件数量超过上限") {
 			t.Errorf("reply should warn about truncation, got %q", got)
 		}
@@ -148,8 +148,7 @@ func TestHandleIncomingWithMedia_ListSessionsWithAttachmentIsRefused(t *testing.
 	t.Cleanup(func() { feishuOpenBaseURL, feishuMessageURL = origBase, origURL })
 
 	mgr, _ := stickyTestEnv(t, "abc12345-1111-1111-1111-111111111111", stickySessions)
-	mgr.cachedToken = "test-tenant-token"
-	mgr.cachedExp = time.Now().Add(2 * time.Hour)
+	mgr.tokens.Seed("test-tenant-token", 2*time.Hour)
 
 	var sentTo string
 	sessionMessenger.(*mockSessionMessenger).SendFn = func(sid, _ string, _ []model.FileEntry) error {
@@ -178,8 +177,7 @@ func TestHandleIncomingWithMedia_NoTargetRepliesHint(t *testing.T) {
 	mediaTestServer(t, "image-bytes")
 	// Sticky is empty → routing yields RouteNoTarget.
 	mgr, _ := stickyTestEnv(t, "", stickySessions)
-	mgr.cachedToken = "test-tenant-token"
-	mgr.cachedExp = time.Now().Add(2 * time.Hour)
+	mgr.tokens.Seed("test-tenant-token", 2*time.Hour)
 
 	sent := make(chan string, 1)
 	sessionMessenger.(*mockSessionMessenger).SendFn = func(_ string, msg string, _ []model.FileEntry) error {
@@ -207,8 +205,7 @@ func TestHandleIncomingWithMedia_NoTargetRepliesHint(t *testing.T) {
 func TestHandleIncomingWithMedia_UnresolvableTargetNotSent(t *testing.T) {
 	mediaTestServer(t, "image-bytes")
 	mgr, _ := stickyTestEnv(t, "abc12345-1111-1111-1111-111111111111", stickySessions)
-	mgr.cachedToken = "test-tenant-token"
-	mgr.cachedExp = time.Now().Add(2 * time.Hour)
+	mgr.tokens.Seed("test-tenant-token", 2*time.Hour)
 
 	sent := make(chan string, 1)
 	sessionMessenger.(*mockSessionMessenger).SendFn = func(_ string, msg string, _ []model.FileEntry) error {
@@ -259,8 +256,7 @@ func TestHandleIncomingWithMedia_ResolveSucceedsThenSessionGone(t *testing.T) {
 	box := replyCapture(t)
 
 	mgr, _ := stickyTestEnv(t, "", stickySessions)
-	mgr.cachedToken = "test-tenant-token"
-	mgr.cachedExp = time.Now().Add(2 * time.Hour)
+	mgr.tokens.Seed("test-tenant-token", 2*time.Hour)
 	origSM := sessionMessenger
 	t.Cleanup(func() { sessionMessenger = origSM })
 	sessionMessenger = &mockResolveThenFail{
@@ -309,11 +305,11 @@ func TestDownloadAll_TruncatesToCap(t *testing.T) {
 	if len(entries) != 1 {
 		t.Errorf("entries = %d, want the cap of 1", len(entries))
 	}
-	if !out.truncated {
+	if !out.Truncated {
 		t.Error("outcome should flag truncation")
 	}
-	if out.sent != 1 {
-		t.Errorf("outcome.sent = %d, want 1", out.sent)
+	if out.Sent != 1 {
+		t.Errorf("outcome.sent = %d, want 1", out.Sent)
 	}
 }
 
@@ -332,8 +328,8 @@ func TestDownloadAll_PartialFailureStillSendsTheRest(t *testing.T) {
 	if len(entries) != 1 {
 		t.Errorf("entries = %d, want the one good download", len(entries))
 	}
-	if out.failed != 1 {
-		t.Errorf("outcome.failed = %d, want 1", out.failed)
+	if out.Failed != 1 {
+		t.Errorf("outcome.failed = %d, want 1", out.Failed)
 	}
 }
 
@@ -355,8 +351,7 @@ func TestOnMessageReceive_PostOverCapWarnsUser(t *testing.T) {
 		{ID: "abc12345-1111-1111-1111-111111111111", Title: "Sticky Session", ProjectPath: project},
 	}
 	mgr, _ := stickyTestEnv(t, "abc12345-1111-1111-1111-111111111111", sessions)
-	mgr.cachedToken = "test-tenant-token"
-	mgr.cachedExp = time.Now().Add(2 * time.Hour)
+	mgr.tokens.Seed("test-tenant-token", 2*time.Hour)
 
 	sentCh := make(chan int, 1)
 	sessionMessenger.(*mockSessionMessenger).SendFn = func(_ string, _ string, files []model.FileEntry) error {
