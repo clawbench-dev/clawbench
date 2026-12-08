@@ -174,6 +174,44 @@ func TestAuthURL(t *testing.T) {
 		assert.Contains(t, got, "forge-token")
 	})
 
+	t.Run("gitee remotes use the oauth2 username", func(t *testing.T) {
+		// Regression pin for issue #796: "x-access-token" is GitHub-only. Gitee
+		// rejects it with 403 and the credential helper then poisons
+		// ~/.git-credentials with that user.
+		model.ConfigInstance = model.Config{}
+		got := authURL(model.SkillRepo{URL: "https://gitee.com/copy_Soft/skills.git", Token: "secret"})
+		assert.Contains(t, got, "oauth2:secret@gitee.com")
+		assert.NotContains(t, got, "x-access-token")
+		assert.Contains(t, got, "/copy_Soft/skills.git")
+	})
+
+	t.Run("gitee forge credential uses the oauth2 username", func(t *testing.T) {
+		model.ConfigInstance = model.Config{
+			Forge: model.ForgeConfig{Credentials: map[string]string{"gitee.com": "forge-token"}},
+		}
+		got := authURL(model.SkillRepo{URL: "https://gitee.com/a/b.git"})
+		assert.Contains(t, got, "oauth2:forge-token@gitee.com")
+	})
+
+	t.Run("host match ignores case", func(t *testing.T) {
+		model.ConfigInstance = model.Config{}
+		// url.URL preserves the host spelling, so the match must normalize it.
+		got := authURL(model.SkillRepo{URL: "https://GITEE.COM/a/b.git", Token: "secret"})
+		assert.Contains(t, got, "oauth2:secret@")
+		assert.NotContains(t, got, "x-access-token")
+	})
+
+	t.Run("gitee host spelling does not change the username", func(t *testing.T) {
+		// The token lookup normalizes the host, so the username must follow:
+		// "GITEE.COM" or "www.gitee.com" still use the Gitee spelling.
+		model.ConfigInstance = model.Config{}
+		for _, href := range []string{"https://GITEE.COM/a/b.git", "https://www.gitee.com/a/b.git"} {
+			got := authURL(model.SkillRepo{URL: href, Token: "secret"})
+			assert.NotContains(t, got, "x-access-token", href)
+			assert.Contains(t, got, "oauth2:secret@", href)
+		}
+	})
+
 	t.Run("ssh remotes are not rewritten", func(t *testing.T) {
 		model.ConfigInstance = model.Config{
 			Forge: model.ForgeConfig{Credentials: map[string]string{"github.com": "forge-token"}},
