@@ -181,6 +181,25 @@ describe('MailReader', () => {
     expect(row.findAll('.action-label').length).toBe(0)
   })
 
+  it('shows the read toggle as a checkmark, not an opened envelope', async () => {
+    // An opened envelope says "this mail has been read"; it does not say what
+    // the button does. Both states now carry the envelope plus a check or a
+    // strike, so the icon reads as a switch rather than as a state label.
+    apiGet.mockResolvedValue({ message: { ...detail, seen: true } })
+    const read = mountReader()
+    await flushPromises()
+    const readBtn = read.findAll('.mail-reader__actions button')[5]
+    expect(readBtn.find('svg.lucide-mail-check').exists()).toBe(true)
+    expect(readBtn.find('svg.lucide-mail-open').exists()).toBe(false)
+
+    apiGet.mockResolvedValue({ message: { ...detail, seen: false } })
+    const unread = mountReader()
+    await flushPromises()
+    const unreadBtn = unread.findAll('.mail-reader__actions button')[5]
+    expect(unreadBtn.find('svg.lucide-mail-x').exists()).toBe(true)
+    expect(unreadBtn.find('svg.lucide-mail-open').exists()).toBe(false)
+  })
+
   it('toggles the star through the flags endpoint', async () => {
     apiGet.mockResolvedValue({ message: detail })
     apiPost.mockResolvedValue({ message: { ...detail, flagged: true } })

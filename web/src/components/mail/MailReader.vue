@@ -47,8 +47,8 @@
       <button class="mail-icon-btn" :title="detail?.seen ? t('mail.reader.markUnread') : t('mail.reader.markRead')"
         :aria-label="detail?.seen ? t('mail.reader.markUnread') : t('mail.reader.markRead')"
         :disabled="busy" @click="toggleSeen">
-        <Mail v-if="detail?.seen" />
-        <MailOpen v-else />
+        <MailCheck v-if="detail?.seen" />
+        <MailX v-else />
       </button>
       <button class="mail-icon-btn" :title="detail?.flagged ? t('mail.reader.unstar') : t('mail.reader.star')"
         :aria-label="detail?.flagged ? t('mail.reader.unstar') : t('mail.reader.star')"
@@ -176,7 +176,7 @@
 import { computed, onBeforeUnmount, ref, watch, type Component } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { mailAttachmentKind, mailHue, mailInitial } from '@/utils/mailColors'
-import { ArrowLeft, Forward, FileArchive, FileImage, FileSpreadsheet, FileText, Languages, Mail, MailOpen, MessageSquare, MessageSquarePlus, Paperclip, Reply, ReplyAll, Star, Trash2, TriangleAlert } from 'lucide-vue-next'
+import { ArrowLeft, Forward, FileArchive, FileImage, FileSpreadsheet, FileText, Languages, Mail, MailCheck, MailOpen, MailX, MessageSquare, MessageSquarePlus, Paperclip, Reply, ReplyAll, Star, Trash2, TriangleAlert } from 'lucide-vue-next'
 import EmptyState from '@/components/common/EmptyState.vue'
 import LoadingIndicator from '@/components/common/LoadingIndicator.vue'
 import PopupMenu from '@/components/common/PopupMenu.vue'
