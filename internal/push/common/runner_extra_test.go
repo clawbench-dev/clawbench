@@ -103,8 +103,6 @@ func markdownStyle() CommandStyle {
 		HelpTitleInBody:     true,
 		ListTitleInBody:     true,
 		HeadingPrefix:       "### ",
-		BoldProject:         true,
-		BoldTitle:           true,
 		RunningMark:         " 🟢",
 		IntroKey:            "PushSessionListIntroDingTalk",
 		NoAvailableKey:      "PushSubscribedNoAvailableDingTalk",
@@ -129,7 +127,10 @@ func plainStyle() CommandStyle {
 
 // --- List -------------------------------------------------------------------
 
-func TestListGroupsByProjectAndMarksRunningSessions(t *testing.T) {
+// The list is flat and project-sorted: there is no project heading and no
+// Markdown bullet in front of a row, because a client that sees one takes the
+// numbering over and prints the same number for the whole block.
+func TestListIsProjectSortedAndMarksRunningSessions(t *testing.T) {
 	m := newMessenger(t)
 	h := &recordingHost{scope: "chat"}
 	r := newRunnerForTest(h, m)
@@ -143,13 +144,17 @@ func TestListGroupsByProjectAndMarksRunningSessions(t *testing.T) {
 	body := h.sent[0].body
 	for _, want := range []string{
 		"### " + T("PushSessionListTitle"), // title folded into the body
-		"**/proj/a**",                      // bold project heading
-		"- 1. **First**",
-		"- 2. **" + T("PushNoTitle") + "** 🟢", // running mark on the live one
-		"**" + T("PushNoProject") + "**",
+		"1. a：First",
+		"2. a：" + T("PushNoTitle") + " 🟢", // running mark on the live one
+		"3. Third",                       // no project path: title only
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("list body is missing %q:\n%s", want, body)
+		}
+	}
+	for _, unwanted := range []string{"**", "- 1.", "/proj/a"} {
+		if strings.Contains(body, unwanted) {
+			t.Errorf("list body must not contain %q:\n%s", unwanted, body)
 		}
 	}
 	if len(h.remembered) != 0 {
