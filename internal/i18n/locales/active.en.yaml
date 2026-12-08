@@ -283,10 +283,9 @@ PushInvalidPick: '{{.Value}} is not a row number. Send /ls and reply with a row.
 PushPickOutOfRange: Row out of range ({{.Count}} total). Send /ls to see the list.
 PushPickSessionGone: 'That session has been deleted. Here is the refreshed list — reply with a row number to pick another:'
 PushSelectedSession: 'Selected session {{.Label}}. Just type to continue.'
-PushSessionListIntro: 'Reply with a row number to select a session; `@N message` sends one message to that row:'
+PushSessionListIntro: 'Reply with a row number to switch session; `@N` alone just switches, `@N message` sends one message to that row:'
 PushNoProject: (no project)
 PushNoTitle: (untitled)
-PushSessionLabelPrefix: 'Session '
 PushSubscribedNoAvailableDingtalk: Subscribed to ClawBench notifications. No sessions available.
 PushSubscribedNoAvailableFeishu: ClawBench notifications subscribed. No sessions available.
 PushSubscribedListFailedDingtalk: Subscribed to ClawBench notifications. Failed to list sessions.
@@ -334,9 +333,10 @@ PushHelpBody: |-
   - **/status [N]** — show the session's project and whether a turn is running; omit N for the default session
   - **/model [number|name]** — list or switch the current session's model
   - **/help** — show this command reference
-  - **@N message** — send one message to row N
+  - **@N** — switch to row N without sending anything
+  - **@N message** — send one message to row N without changing your default session
 
-  Reply with a row number to switch your default session. Text and attachments without an @ go to that default: the one you last sent to successfully, or the one /new created. When there is no default (or it was archived/deleted), the bot does not guess: it replies with the session list, and you pick a row.
+  Reply with a row number to switch your default session, or send @N to switch directly. Text and attachments without an @ go to that default: the one you last sent to successfully, the one /new created, or the one you switched to with @N. When there is no default (or it was archived/deleted), the bot does not guess: it replies with the session list, and you pick a row.
 
   Commands only work at the start of a message, and cannot be sent together with attachments.
 PushSetupWelcome: "👋 Hi! I am your ClawBench assistant.\n\nThe DingTalk bot is authorized. Go back to ClawBench to confirm the connection; from then on, just message here to dispatch tasks, check progress and receive results.\n\nTry: analyze this code, fix a bug, run the tests."

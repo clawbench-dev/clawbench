@@ -281,10 +281,9 @@ PushInvalidPick: 无法识别「{{.Value}}」。发送 `/ls` 查看列表，再�
 PushPickOutOfRange: 序号超出范围（共 {{.Count}} 个）。发送 `/ls` 查看列表。
 PushPickSessionGone: 这个会话已被删除。下面是刷新后的列表，回复序号重新选择：
 PushSelectedSession: 已选择会话「{{.Label}}」。之后直接发消息即可。
-PushSessionListIntro: 回复序号即可选择会话；发送 `@序号 消息` 时只把这条消息发给对应会话：
+PushSessionListIntro: 回复序号即可切换会话；发送 `@序号` 只切换不发消息，发送 `@序号 消息` 只把这条消息发给对应会话：
 PushNoProject: （无项目）
 PushNoTitle: （无标题）
-PushSessionLabelPrefix: '会话 '
 PushSubscribedNoAvailableDingtalk: 已订阅 ClawBench 通知。暂无可用会话。
 PushSubscribedNoAvailableFeishu: ClawBench 通知已订阅。暂无可用会话。
 PushSubscribedListFailedDingtalk: 已订阅 ClawBench 通知。获取会话列表失败。
@@ -332,9 +331,10 @@ PushHelpBody: |-
   - **/status [序号]** — 查看会话所在项目和处理状态；不带序号看默认会话
   - **/model [序号|名称]** — 查看或切换当前会话的模型
   - **/help** — 显示这份命令说明
-  - **@序号 消息** — 只把这条消息发给第 N 个会话
+  - **@序号** — 只切换到第 N 个会话，不发消息
+  - **@序号 消息** — 只把这条消息发给第 N 个会话，不改变默认会话
 
-  回复序号即可切换默认会话；不带 @ 的文本和附件会发给默认会话：你上次发送成功或 /new 新建的那个。没有默认会话（或它已被归档、删除）时，机器人不会替你猜，而是回一份会话列表，你回复序号选择。
+  回复序号即可切换默认会话；也可以发 @序号 直接切换。不带 @ 的文本和附件会发给默认会话：你上次发送成功、/new 新建，或 @序号 切换过去的那个。没有默认会话（或它已被归档、删除）时，机器人不会替你猜，而是回一份会话列表，你回复序号选择。
 
   命令只在消息开头生效，且不能和附件一起发送。
 PushSetupWelcome: "👋 你好！我是你的 ClawBench 助手。\n\n钉钉机器人已授权。请回到 ClawBench 确认连接状态，之后在这里发消息即可派发任务、查看进度和接收结果。\n\n你可以试试：帮我分析代码、修复问题、运行测试。"
