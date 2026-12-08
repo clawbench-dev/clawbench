@@ -46,26 +46,11 @@ export default {
   },
   // 图标工具栏上的短标签（见设计手册「图标按钮：空间够就带上文字标签」）。
   // 这些标签最宽只有四个字，完整说明留在各自的 title / aria-label 里。
+  // Only the empty-state button in the file manager still uses this group.
+  // Every other key went away with the action-bar labels: those actions are
+  // icon-only buttons now and carry their wording in `title`.
   actionLabels: {
     newFolder: '新建目录',
-    uploadFolder: '上传目录',
-    previewOn: '开启预览',
-    previewOff: '关闭预览',
-    hideHidden: '隐藏文件',
-    showHidden: '显示文件',
-    contentSearch: '内容搜索',
-    viewDetails: '查看详情',
-    markAllRead: '全部已读',
-    showChat: '显示聊天',
-    hideChat: '隐藏聊天',
-    help: '帮助',
-    keyConfig: '按键配置',
-    openDir: '打开目录',
-    pin: '固定',
-    quote: '引用',
-    scanPorts: '端口扫描',
-    portSettings: '端口设置',
-    addPort: '添加端口',
   },
   codeBlock: {
     wrapOn: '自动换行已开启',
@@ -1212,19 +1197,15 @@ export default {
       acpSyncRunning: '会话运行中，暂不可同步',
       acpSyncEmpty: '空会话无法同步',
       acpSyncSyncing: '正在同步...',
-      // 宽屏模式下的短标签（聊天 actionbar 按钮文字）
-      wideLabels: {
-        session: '列表',
-        create: '创建',
-        search: '搜索',
-        jump: '跳转',
-        sync: '同步',
-        archive: '归档',
-        share: '分享',
-        speak: '朗读',
-        freeDialog: '语音对话',
-        refresh: '刷新',
-      },
+      // Tooltips for the chat action bar. These were the short on-button labels
+      // of the old wide mode; the buttons are icons now, so the same wording is
+      // the only thing that says what they do.
+      actionSession: '会话列表',
+      actionCreate: '创建会话',
+      actionSearch: '搜索会话',
+      actionJump: '跳转到消息',
+      actionSync: '同步到 ACP 客户端',
+      actionRefresh: '刷新会话',
     },
     sessionInfo: {
       default: '默认',

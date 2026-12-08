@@ -4,7 +4,6 @@
     class="ab"
     :class="[
       {
-        'ab--labels': showLabels,
         'ab--scroll': mode === 'scroll',
         'ab--overflowing': overflowing,
         'ab-dragging': dragging,
@@ -62,17 +61,21 @@
 /**
  * ActionBar — the one control for a row of icon buttons.
  *
- * Three behaviours live here and nowhere else:
- *   1. labels: shown only when the row can hold them (`.action-label` spans in
- *      the slotted buttons, toggled by `.ab--labels` on the root);
- *   2. overflow: `mode="menu"` hides the buttons that do not fit and lists them
+ * Two behaviours live here and nowhere else:
+ *   1. overflow: `mode="menu"` hides the buttons that do not fit and lists them
  *      in a "more" menu; `mode="scroll"` keeps them all and lets the row scroll;
- *   3. scroll affordances (scroll mode): drag-to-scroll with a mask fade on the
+ *   2. scroll affordances (scroll mode): drag-to-scroll with a mask fade on the
  *      side that still has hidden content.
  *
- * Call sites only provide plain `<button>`s; each button that wants a label puts
- * `<span class="action-label">…</span>` inside it. The width a labelled button
- * needs is therefore measured from the real DOM, not estimated.
+ * Buttons are ICONS ONLY. There was a third behaviour once — each button could
+ * carry a `<span class="action-label">` that appeared when the row had room —
+ * and it cost more than it was worth: a labelled button changes the row's
+ * `min-width`, so the row's own width became a ratchet that had to be measured
+ * off the parent; the measurement had to force the labels on and pin every
+ * non-button child to its natural width; and the fold decision had to run first
+ * because a row that had already hidden buttons could never look roomy enough
+ * for labels. Every button therefore carries a `title` (and hosts with a real
+ * phone may add `aria-label`), and the "more" menu spells the actions out.
  *
  * The gap between buttons is owned here too. It used to be left to each host's
  * CSS and one row ended up at 0: as soon as a button's background lit up (hover
@@ -131,7 +134,6 @@ const moreText = computed(() => props.moreLabel || t('nav.more'))
 const rootRef = ref<HTMLElement | null>(null)
 const moreBtnRef = ref<HTMLElement | null>(null)
 
-const showLabels = ref(false)
 const overflowing = ref(false)
 const dragging = ref(false)
 const menuOpen = ref(false)
@@ -155,14 +157,10 @@ let lastWidth = -1
  * menu (CSS px). The fold boundary is a step function of the bar's width, so
  * without this band any width source that oscillates by a pixel or two — live
  * content, a webfont, an IME — flips the same button in and out every frame.
- * Mirrors `TURN_ON_SLACK_PX`, which does the same job for the labels.
  */
 const FOLD_HYST_PX = 8
 /** The fold decision the hysteresis compares against (-1 = none yet). */
 let lastFoldCount = -1
-
-/** Spare room required before labels are turned on (CSS px). */
-const TURN_ON_SLACK_PX = 12
 
 function gapPx(el: HTMLElement): number {
   const gap = getComputedStyle(el).columnGap
@@ -185,16 +183,12 @@ function designPx(value: number): number {
 /**
  * The room the buttons really have, not what the bar reports about itself.
  *
- * A row's own `clientWidth` is a ratchet: once its labels are on, its
- * `min-width: min-content` floor grows to the LABELLED width, so when its
- * container gets narrower the row keeps reporting the labelled width, overflows
- * its parent — and every later measurement concludes "the labels still fit", so
- * they never come back off (measured on the session-list header: 220px sidebar,
- * bar still reporting 236px, labels stuck on and clipped by the header).
- *
- * The parent's content box is the honest ceiling; when the bar was already wider
- * than it, the bar is what has to be measured down. A parent that is not laid
- * out yet reports 0 (jsdom, a hidden pane) and is ignored.
+ * A row's own `clientWidth` can over-report: `min-width: min-content` puts a
+ * floor under the row, so a bar squeezed inside a narrower container keeps
+ * reporting its floor while overflowing what is actually painted. The parent's
+ * content box is the honest ceiling; when the bar was already wider than it,
+ * the bar is what has to be measured down. A parent that is not laid out yet
+ * reports 0 (jsdom, a hidden pane) and is ignored.
  */
 function usableWidth(el: HTMLElement): number {
   const own = el.clientWidth
@@ -222,9 +216,7 @@ function buttons(): HTMLElement[] {
 }
 
 /**
- * One synchronous pass: decide how many buttons stay inline, then whether the
- * labels of those buttons fit. Both decisions are made with the labels forced
- * on, so the answer never depends on the state we are about to set.
+ * One synchronous pass: decide how many buttons stay inline.
  */
 function measure(): void {
   const root = rootRef.value
@@ -234,7 +226,6 @@ function measure(): void {
   const fixed = items().filter(el => !isButton(el))
   if (kids.length === 0) {
     hiddenItems.value = []
-    showLabels.value = false
     // A row may legitimately hold no direct buttons — the code preview groups
     // them in a wrapper. Scroll mode still has to report its overflow, or the
     // fade hints and drag-to-scroll never turn on and the row just clips.
@@ -244,8 +235,8 @@ function measure(): void {
 
   const gap = gapPx(root)
   // Content box, not border box: the bar's own horizontal padding is not room
-  // the buttons can use, and counting it lets a labelled row overflow by exactly
-  // that much.
+  // the buttons can use, and counting it lets the row overflow by exactly that
+  // much.
   const cs = getComputedStyle(root)
   const innerWidth = usableWidth(root) - (parseFloat(cs.paddingLeft) || 0) - (parseFloat(cs.paddingRight) || 0)
   if (innerWidth <= 0) {
@@ -254,7 +245,6 @@ function measure(): void {
     // "there is more this way" from the last time it was visible.
     kids.forEach(k => { k.style.display = '' })
     hiddenItems.value = []
-    showLabels.value = true
     overflowing.value = false
     return
   }
@@ -271,14 +261,12 @@ function measure(): void {
     fixed.reduce((sum, el) => sum + el.getBoundingClientRect().width, 0) + gap * fixed.length
   const availableWidth = Math.max(0, innerWidth - fixedWidth)
 
-  // ── 1. Which buttons stay inline (icon widths) ──
-  // Both classes must be off: if the labels are currently showing, their widths
-  // would be measured as "icon width" and the row would fold far too early.
-  const hadLabels = root.classList.contains('ab--labels')
-  root.classList.remove('ab-measuring', 'ab--labels')
+  // ── 1. Which buttons stay inline ──
+  // Every button is measured where it can be seen: a button still folded away
+  // keeps `display: none`, so unhide the whole row for the read and re-fold it
+  // below.
   kids.forEach(k => { k.style.display = '' })
   const widths = kids.map(k => k.getBoundingClientRect().width)
-  if (hadLabels) root.classList.add('ab--labels')
 
   let visibleCount = kids.length
   if (props.mode === 'menu') {
@@ -361,42 +349,17 @@ function measure(): void {
   }
   const hidden = kids.slice(visibleCount)
 
-  // ── 2. Do the labels of the inline buttons fit? ──
-  // Measure EVERY child, not just the buttons: the gaps between them, the fixed
-  // children (a breadcrumb, a sort dropdown) and the bar's own padding all take
-  // room. Adding up button widths alone missed those terms and let a row turn its
-  // labels on while it was still a couple of pixels too wide.
-  //
-  // BOTH classes are required: `ab-measuring` only turns transitions off, while
-  // the bars' own "grow when labelled" rules key on `.ab--labels`. Forcing only
-  // the former measured icon widths, concluded "the labels fit", and turned them
-  // on over a row that then stuck out of the bar.
-  root.classList.add('ab--labels', 'ab-measuring')
-  const all = items()
-  const neededWithLabels =
-    all.reduce((sum, el) => sum + el.getBoundingClientRect().width, 0) +
-    gap * Math.max(0, all.length - 1)
-  root.classList.remove('ab--labels', 'ab-measuring')
-  if (hadLabels) root.classList.add('ab--labels')
-
-  const overflow = neededWithLabels - innerWidth
-  // Asymmetric on purpose: a bar dragged across the boundary would otherwise
-  // flip at every pixel (on → 2px narrower → off → on).
-  const roomForLabels = showLabels.value ? overflow <= 0 : overflow <= -TURN_ON_SLACK_PX
-  // Degradation order is labels → icons → more menu: labels are the FIRST thing
-  // sacrificed. A row that already had to fold buttons away is by definition
-  // short of room, so showing labels on the few survivors would read as "there
-  // is space to spare" while most of the toolbar is hidden in the menu.
-  showLabels.value = hidden.length > 0 ? false : roomForLabels
-
   pinned.forEach(({ el, prev }) => { el.style.flex = prev })
 
-  // ── 3. Menu items + scroll affordances ──
+  // ── 2. Menu items + scroll affordances ──
+  // The menu entry's text is the button's own `title` / `aria-label`: with no
+  // visible label anywhere, that is the only place the wording lives, and the
+  // menu is where the user needs it spelled out.
   hiddenItems.value = hidden
-    .filter(el => el.querySelector('.action-label') || el.getAttribute('title'))
+    .filter(el => el.getAttribute('title') || el.getAttribute('aria-label'))
     .map((el, i) => ({
     key: i,
-    label: el.querySelector('.action-label')?.textContent?.trim() || el.getAttribute('title') || '',
+    label: el.getAttribute('title') || el.getAttribute('aria-label') || '',
     iconHtml: el.querySelector('svg')?.outerHTML || '',
     disabled: (el as HTMLButtonElement).disabled === true,
     run: () => el.click(),

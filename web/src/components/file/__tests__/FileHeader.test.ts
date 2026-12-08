@@ -1323,11 +1323,12 @@ describe('FileHeader — close placement follows the layout', () => {
   })
 })
 
-describe('FileHeader — toolbar labels', () => {
-  it('labels the inline tools and the More button when the row can hold them', async () => {
-    // jsdom has no layout: the toolbar measures 0 wide and assumes room. The
-    // overflow maths lives in ActionBar.test.ts; this pins the wiring,
-    // including the More button (always inline, never demoted).
+describe('FileHeader — toolbar buttons', () => {
+  it('names the inline tools through tooltips and keeps the More button', async () => {
+    // The buttons are icons only: `title` is the one place the wording lives,
+    // and it is also what ActionBar copies into the "more" menu. The overflow
+    // maths lives in ActionBar.test.ts; this pins the wiring, including the
+    // More button (always inline, never demoted).
     const wrapper = mount(FileHeader, {
       props: {
         file: { name: 'main.ts', path: '/tmp/main.ts', content: 'const x = 1' },
@@ -1343,8 +1344,13 @@ describe('FileHeader — toolbar labels', () => {
     })
     await nextTick()
     const bar = wrapper.find('.header-actions')
-    expect(bar.classes()).toContain('ab--labels')
-    expect(bar.findAll('.action-label').length).toBeGreaterThanOrEqual(5)
+    expect(bar.classes()).not.toContain('ab--labels')
+    expect(bar.findAll('.action-label').length).toBe(0)
+    const tools = bar.findAll('button:not([data-ab-more])')
+    expect(tools.length).toBeGreaterThanOrEqual(5)
+    for (const b of tools) {
+      expect(b.attributes('title') || '', 'every button needs a tooltip').toBeTruthy()
+    }
     expect(wrapper.find('[data-ab-more]').exists()).toBe(true)
   })
 })

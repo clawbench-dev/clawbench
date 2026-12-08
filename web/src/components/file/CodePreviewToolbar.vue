@@ -34,7 +34,6 @@
       @click="$emit('toggle-render-view')"
     >
       <Eye :size="12" />
-      <span class="action-label">{{ isRenderedView ? t('file.codePreview.sourceView') : t('file.codePreview.renderedView') }}</span>
     </button>
     <!-- Element inspect mode (rendered HTML only): hover to outline, click to
          quote the element. Sits beside the render toggle because it only means
@@ -52,7 +51,6 @@
       @click="$emit('toggle-inspect')"
     >
       <ScanSearch :size="12" />
-      <span class="action-label">{{ t('file.header.inspectElement') }}</span>
     </button>
     <!-- Viewer Tools: Find, Wrap, Line Numbers, Refresh (code-slice view only) -->
     <button
@@ -68,7 +66,6 @@
       @click="$emit('toggle-search')"
     >
       <Search :size="12" />
-      <span class="action-label">{{ t('file.codePreview.findInPreview') }}</span>
     </button>
     <button
       v-if="showTextTools && !isRenderedView"
@@ -83,7 +80,6 @@
       @click="$emit('toggle-word-wrap')"
     >
       <TextWrap :size="12" />
-      <span class="action-label">{{ isWordWrap ? t('file.codePreview.unwrap') : t('file.codePreview.wrap') }}</span>
     </button>
     <button
       v-if="showTextTools && !isRenderedView"
@@ -98,7 +94,6 @@
       @click="$emit('toggle-line-numbers')"
     >
       <Hash :size="12" />
-      <span class="action-label">{{ t('file.header.lineNumbers') }}</span>
     </button>
     <button
       class="code-preview-btn"
@@ -110,7 +105,6 @@
       @click="$emit('refresh')"
     >
       <RefreshCw :size="12" />
-      <span class="action-label">{{ t('file.codePreview.refresh') }}</span>
     </button>
 
     <span class="code-preview-actions-divider" />
@@ -129,13 +123,11 @@
       @click="$emit('quote')"
     >
       <MessageSquare :size="12" />
-      <span class="action-label">{{ t('file.codePreview.quoteToChat') }}</span>
     </button>
     <CopyButton
       v-if="showTextTools && !isRenderedView"
       :copied="copied"
       :size="12"
-      :label="copied ? t('file.codePreview.copied') : t('file.codePreview.copy')"
       title-key="file.codePreview.copy"
       copied-key="file.codePreview.copied"
       class="code-preview-btn"
@@ -149,7 +141,6 @@
     <CopyButton
       :copied="isPathCopied"
       :size="12"
-      :label="isPathCopied ? t('file.codePreview.pathCopied') : t('file.codePreview.copyPath')"
       title-key="file.codePreview.copyPath"
       copied-key="file.codePreview.pathCopied"
       class="code-preview-btn copy-path-btn"
@@ -169,7 +160,6 @@
       @click="$emit('reveal')"
     >
       <Folder :size="12" />
-      <span class="action-label">{{ t('file.codePreview.revealInTree') }}</span>
     </button>
     <!-- Open File / View Details.
          A too-large file used to swap this for a wide text button reading
@@ -190,7 +180,6 @@
       @click="$emit('open-full')"
     >
       <ExternalLink :size="12" />
-      <span class="action-label">{{ tooLarge ? t('actionLabels.viewDetails') : t('file.codePreview.openFull') }}</span>
     </button>
     <!-- Zoom image (image targets only): opens the shared Lightbox.
          Sits directly beside Open File — both are file-level actions, so
@@ -206,7 +195,6 @@
       @click="$emit('view-lightbox')"
     >
       <Maximize2 :size="12" />
-      <span class="action-label">{{ t('file.codePreview.openLightbox') }}</span>
     </button>
   </ActionBar>
 </template>

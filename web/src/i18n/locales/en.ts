@@ -48,26 +48,11 @@ export default {
   // Short labels for icon toolbars (see the design guide's
   // "icon buttons grow a label when there is room" section). Max four
   // characters; the full wording stays in each button's title / aria-label.
+  // Only the empty-state button in the file manager still uses this group.
+  // Every other key went away with the action-bar labels: those actions are
+  // icon-only buttons now and carry their wording in `title`.
   actionLabels: {
     newFolder: 'New folder',
-    uploadFolder: 'Upload folder',
-    previewOn: 'Preview on',
-    previewOff: 'Preview off',
-    hideHidden: 'Hide files',
-    showHidden: 'Show files',
-    contentSearch: 'Search contents',
-    viewDetails: 'Details',
-    markAllRead: 'Mark all read',
-    showChat: 'Show chat',
-    hideChat: 'Hide chat',
-    help: 'Help',
-    keyConfig: 'Key config',
-    openDir: 'Open folder',
-    pin: 'Pin',
-    quote: 'Quote',
-    scanPorts: 'Scan',
-    portSettings: 'Settings',
-    addPort: 'Add port',
   },
   codeBlock: {
     wrapOn: 'Word wrap on',
@@ -1210,19 +1195,15 @@ export default {
       acpSyncRunning: 'Session running, cannot sync',
       acpSyncEmpty: 'Empty session, nothing to sync',
       acpSyncSyncing: 'Syncing...',
-      // Wide-screen short labels (actionbar button text)
-      wideLabels: {
-        session: 'List',
-        create: 'Create',
-        search: 'Search',
-        jump: 'Jump',
-        sync: 'Sync',
-        archive: 'Archive',
-        share: 'Share',
-        speak: 'Speak',
-        freeDialog: 'Voice',
-        refresh: 'Refresh',
-      },
+      // Tooltips for the chat action bar. These were the short on-button labels
+      // of the old wide mode; the buttons are icons now, so the same wording is
+      // the only thing that says what they do.
+      actionSession: 'Session list',
+      actionCreate: 'Create session',
+      actionSearch: 'Search sessions',
+      actionJump: 'Jump to message',
+      actionSync: 'Sync to ACP client',
+      actionRefresh: 'Reload session',
     },
     sessionInfo: {
       default: 'Default',

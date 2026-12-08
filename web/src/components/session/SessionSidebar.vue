@@ -22,7 +22,6 @@
           <template #actions-end>
             <button class="header-action-btn sidebar-close-btn" @click.stop="$emit('close')" :title="t('session.closeSidebar')">
               <PanelLeftClose :size="16" />
-              <span class="action-label">{{ t('session.closeSidebar') }}</span>
             </button>
           </template>
         </SessionListHeader>

@@ -7,24 +7,33 @@ import ActionBar from '@/components/common/ActionBar.vue'
 const i18n = createI18n({ legacy: false, locale: 'en', messages: { en: { nav: { more: 'More' } } } })
 
 /**
- * ActionBar is the single control behind every icon row: it decides the labels,
- * the folding (menu mode) and the drag/fade (scroll mode). jsdom has no layout,
- * so the widths are supplied by hand — the point of these tests is the
- * DECISION, which is exactly the part that used to be duplicated per bar.
+ * ActionBar is the single control behind every icon row: it decides the folding
+ * (menu mode) and the drag/fade (scroll mode). jsdom has no layout, so the
+ * widths are supplied by hand — the point of these tests is the DECISION, which
+ * is exactly the part that used to be duplicated per bar.
+ *
+ * Buttons are icons only and carry their wording in `title`; that is also what
+ * the "more" menu lists, so the mount helper gives every button one.
  */
 
 interface Sizes {
-  /** Width the buttons need with labels OFF. */
+  /** Width one button needs. */
   icon: number
-  /** Width the buttons need with labels ON. */
-  labelled: number
   /** Room the bar has. */
   available: number
 }
 
-function mountBar(opts: { mode?: 'menu' | 'scroll'; sizes?: Sizes; count?: number; alwaysMore?: boolean } = {}) {
+function mountBar(opts: {
+  mode?: 'menu' | 'scroll'
+  sizes?: Sizes
+  count?: number
+  alwaysMore?: boolean
+  /** Give every button a title (default). Turn off to cover untitled buttons. */
+  titled?: boolean
+} = {}) {
   const count = opts.count ?? 3
-  const sizes: Sizes = opts.sizes ?? { icon: 100, labelled: 200, available: 500 }
+  const titled = opts.titled ?? true
+  const sizes: Sizes = opts.sizes ?? { icon: 100, available: 500 }
 
   const barRef = ref<{ measure: () => void } | null>(null)
 
@@ -35,10 +44,7 @@ function mountBar(opts: { mode?: 'menu' | 'scroll'; sizes?: Sizes; count?: numbe
         { ref: barRef, mode: opts.mode ?? 'menu', alwaysMore: opts.alwaysMore },
         {
           default: () => Array.from({ length: count }, (_, i) =>
-            h('button', { class: 'btn', title: `Action ${i + 1}` }, [
-              h('span', { class: 'icon' }),
-              h('span', { class: 'action-label' }, `Action ${i + 1}`),
-            ]),
+            h('button', { class: 'btn', title: titled ? `Action ${i + 1}` : undefined }, [h('span', { class: 'icon' })]),
           ),
           'menu-extra': () => h('button', { class: 'dropdown-item' }, 'Delete'),
         },
@@ -50,30 +56,16 @@ function mountBar(opts: { mode?: 'menu' | 'scroll'; sizes?: Sizes; count?: numbe
   const bar = wrapper.element as HTMLElement
 
   Object.defineProperty(bar, 'clientWidth', { configurable: true, value: sizes.available })
-  // jsdom reports 0 for scrollWidth. The component asks the browser how wide the
-  // row becomes WITH labels, so the fake has to answer the same question: the
-  // labelled total while `.ab--labels` is on, the icon total otherwise.
-  Object.defineProperty(bar, 'scrollWidth', {
-    configurable: true,
-    get: () => (bar.classList.contains('ab--labels') ? sizes.labelled : sizes.icon),
-  })
+  // jsdom reports 0 for scrollWidth; the row's icon total is what scroll mode
+  // compares against its own width.
+  Object.defineProperty(bar, 'scrollWidth', { configurable: true, value: sizes.icon })
   const buttons = Array.from(bar.children).filter(
     (el): el is HTMLElement => el instanceof HTMLElement && el.tagName === 'BUTTON' && !el.hasAttribute('data-ab-more'),
   )
   const perIcon = sizes.icon / Math.max(1, buttons.length)
-  const perLabel = sizes.labelled / Math.max(1, buttons.length)
   buttons.forEach((b, i) => {
-    // Evaluated per call: the width depends on the label state, which the bar
-    // flips while measuring.
-    b.getBoundingClientRect = () => {
-      // Only `.ab--labels` widens a button, exactly like the real stylesheets:
-      // `.ab-measuring` merely disables transitions. A fake that also reacted to
-      // `.ab-measuring` hid a real defect — the measurement saw label widths that
-      // the real page would never apply, so it always concluded "fits".
-      const withLabels = bar.classList.contains('ab--labels')
-      const width = withLabels ? perLabel : perIcon
-      return { left: i * width, right: (i + 1) * width, width, top: 0, bottom: 0, height: 0, x: 0, y: 0, toJSON: () => ({}) } as DOMRect
-    }
+    b.getBoundingClientRect = () =>
+      ({ left: i * perIcon, right: (i + 1) * perIcon, width: perIcon, top: 0, bottom: 0, height: 0, x: 0, y: 0, toJSON: () => ({}) }) as DOMRect
   })
 
   return { wrapper, bar, measure: () => barRef.value?.measure() }
@@ -87,80 +79,61 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-describe('ActionBar — labels', () => {
-  it('shows the labels when the row can hold them', async () => {
-    const { bar, measure } = mountBar({ sizes: { icon: 90, labelled: 200, available: 500 } })
+describe('ActionBar — buttons are icons only', () => {
+  // A `.action-label` inside a button used to be shown when the row had room.
+  // It is gone: the bar never adds a label class and never measures one. This
+  // pins the removal, because re-introducing the class silently brings back the
+  // whole "measure the labelled width" machinery the fold no longer does.
+  it('never adds a label or measuring class to the bar', async () => {
+    const { bar, measure } = mountBar({ sizes: { icon: 90, available: 500 } })
     measure()
     await nextTick()
-    expect(bar.classList.contains('ab--labels')).toBe(true)
+    expect(bar.className).not.toContain('ab--labels')
+    expect(bar.className).not.toContain('ab-measuring')
   })
+})
 
-  it('never leaves the labels on in a row that overflows', async () => {
-    // Regression: the measurement used to force only `.ab-measuring`, which
-    // does NOT widen the buttons. It therefore measured icon widths, concluded
-    // "the labels fit", turned them on — and the row then stuck out of the bar.
-    const cases: Sizes[] = [
-      { icon: 90, labelled: 700, available: 500 },
-      { icon: 90, labelled: 505, available: 500 },
-      { icon: 90, labelled: 1200, available: 500 },
-    ]
-    for (const sizes of cases) {
-      const { bar, measure } = mountBar({ sizes })
-      measure()
-      await nextTick()
-      if (!bar.classList.contains('ab--labels')) continue
-      const kids = Array.from(bar.children).filter(
-        (el): el is HTMLElement => el instanceof HTMLElement && el.tagName === 'BUTTON' && !el.hasAttribute('data-ab-more'),
-      )
-      const total = kids.reduce((sum, k) => sum + k.getBoundingClientRect().width, 0)
-      expect(total, 'labels are on but the row is wider than the bar').toBeLessThanOrEqual(bar.clientWidth)
-    }
-  })
-
-  it('drops the labels when they do not fit, keeping the icons', async () => {
-    const { bar, measure } = mountBar({ sizes: { icon: 90, labelled: 600, available: 500 } })
+describe('ActionBar — the bar cannot see past its parent', () => {
+  // `min-width: min-content` puts a floor under the row, so a bar squeezed
+  // inside a narrower parent keeps reporting its floor while what it paints
+  // spills out and gets clipped. The parent's content box is the honest
+  // ceiling, and ignoring it folded nothing (measured on the session-list
+  // header: 220px sidebar, bar still reporting 236px).
+  it('uses the parent’s width when the bar reports more than it has', async () => {
+    // 5 × 100 = 500 in a 500px bar, so nothing is folded to begin.
+    const { bar, measure } = mountBar({ count: 5, sizes: { icon: 500, available: 500 } })
+    const hiddenCount = () => Array.from(bar.children).filter(
+      el => el instanceof HTMLElement && el.tagName === 'BUTTON' && !el.hasAttribute('data-ab-more') && el.style.display === 'none',
+    ).length
     measure()
     await nextTick()
-    expect(bar.classList.contains('ab--labels')).toBe(false)
-  })
+    expect(hiddenCount()).toBe(0)
 
-  it('needs real spare room before turning them back on (no boundary flicker)', async () => {
-    // Without the dead zone a bar dragged across the boundary toggles at almost
-    // every pixel: on → 2px narrower → off → 2px wider → on.
-    const { bar, measure } = mountBar({ sizes: { icon: 90, labelled: 600, available: 500 } })
+    const parent = bar.parentElement as HTMLElement
+    Object.defineProperty(parent, 'clientWidth', { configurable: true, value: 220 })
+    // The bar itself keeps lying about its width, exactly like the real one.
     measure()
     await nextTick()
-    expect(bar.classList.contains('ab--labels')).toBe(false)
-
-    // Start from the OFF state, then check that 1px of slack is not enough to
-    // turn them back on. (A bar that is already ON only turns off on overflow.)
-    const tight = mountBar({ sizes: { icon: 90, labelled: 499, available: 500 } })
-    Object.defineProperty(tight.bar, 'clientWidth', { configurable: true, value: 200 })
-    tight.measure()
-    await nextTick()
-    expect(tight.bar.classList.contains('ab--labels')).toBe(false)
-    Object.defineProperty(tight.bar, 'clientWidth', { configurable: true, value: 500 })
-    tight.measure()
-    await nextTick()
-    expect(tight.bar.classList.contains('ab--labels')).toBe(false)
-
-    // Real slack is.
-    const roomy = mountBar({ sizes: { icon: 90, labelled: 470, available: 500 } })
-    roomy.measure()
-    await nextTick()
-    expect(roomy.bar.classList.contains('ab--labels')).toBe(true)
+    expect(hiddenCount(), 'the bar must fold down to the room its parent really gives it').toBeGreaterThan(0)
   })
 
+  it('ignores a parent that has no layout (jsdom, a hidden pane)', async () => {
+    const { bar, measure } = mountBar({ count: 3, sizes: { icon: 90, available: 500 } })
+    const parent = bar.parentElement as HTMLElement
+    Object.defineProperty(parent, 'clientWidth', { configurable: true, value: 0 })
+    measure()
+    await nextTick()
+    const hidden = Array.from(bar.children).filter(el => (el as HTMLElement).style.display === 'none')
+    expect(hidden.length).toBe(0)
+  })
+})
+
+describe('ActionBar — the room a bar has', () => {
   it('subtracts the bar’s own padding from the room it has', async () => {
-    // Padding is not room the buttons can use; counting it lets a labelled row
+    // Padding is not room the buttons can use; counting it lets the row
     // overflow by exactly that much.
-    const { bar, measure } = mountBar({ sizes: { icon: 90, labelled: 480, available: 500 } })
-    // jsdom does not compute `padding: 20px` from inline styles for
-    // getComputedStyle in every case; set the resolved values directly.
-    bar.style.padding = '0 20px'
-    // A spy (not a hand-rolled defineProperty): it has to be undone after this
-    // test, or every later bar in the file reads `padding: 20px` and folds a row
-    // that fits — a failure that looks like a product bug.
+    // 5 × 100 = 500 in a 500px bar: fits with no padding, must fold with 40px.
+    const { bar, measure } = mountBar({ count: 5, sizes: { icon: 500, available: 500 } })
     vi.spyOn(window, 'getComputedStyle').mockReturnValue({
       paddingLeft: '20px',
       paddingRight: '20px',
@@ -169,37 +142,10 @@ describe('ActionBar — labels', () => {
     } as unknown as CSSStyleDeclaration)
     measure()
     await nextTick()
-    expect(bar.classList.contains('ab--labels')).toBe(false)
-  })
-})
-
-describe('ActionBar — the bar cannot see past its parent', () => {
-  // The session-list header's ratchet: once the labels were on, the row's
-  // `min-width: min-content` floor grew to the labelled width, so a narrower
-  // parent did not shrink the row — it spilled out and got clipped, while the
-  // row kept reporting the labelled width. Every later measurement agreed the
-  // labels "fit" and they never came back off.
-  it('falls back to icons when the parent is narrower than the bar reports', async () => {
-    const { bar, measure } = mountBar({ sizes: { icon: 90, labelled: 470, available: 500 } })
-    measure()
-    await nextTick()
-    expect(bar.classList.contains('ab--labels')).toBe(true)
-
-    const parent = bar.parentElement as HTMLElement
-    Object.defineProperty(parent, 'clientWidth', { configurable: true, value: 220 })
-    // The bar itself keeps lying about its width, exactly like the real one.
-    measure()
-    await nextTick()
-    expect(bar.classList.contains('ab--labels')).toBe(false)
-  })
-
-  it('ignores a parent that has no layout (jsdom, a hidden pane)', async () => {
-    const { bar, measure } = mountBar({ sizes: { icon: 90, labelled: 200, available: 500 } })
-    const parent = bar.parentElement as HTMLElement
-    Object.defineProperty(parent, 'clientWidth', { configurable: true, value: 0 })
-    measure()
-    await nextTick()
-    expect(bar.classList.contains('ab--labels')).toBe(true)
+    const hidden = Array.from(bar.children).filter(
+      el => el instanceof HTMLElement && el.tagName === 'BUTTON' && !el.hasAttribute('data-ab-more') && el.style.display === 'none',
+    )
+    expect(hidden.length).toBeGreaterThan(0)
   })
 })
 
@@ -208,7 +154,7 @@ describe('ActionBar — folding (menu mode)', () => {
     // 5 buttons × 60 = 300 > 200 available.
     const { bar, wrapper, measure } = mountBar({
       count: 5,
-      sizes: { icon: 300, labelled: 400, available: 200 },
+      sizes: { icon: 300, available: 200 },
     })
     measure()
     await nextTick()
@@ -219,18 +165,32 @@ describe('ActionBar — folding (menu mode)', () => {
     expect(hidden.length).toBeGreaterThan(0)
   })
 
-  it('never shows labels once buttons had to be folded away', async () => {
-    // Degradation order is labels → icons → more menu. A row that already hid
-    // buttons is short of room by definition, so labelling the survivors would
-    // claim space that is actually occupied by the hidden ones.
-    const { bar, measure } = mountBar({ count: 5, sizes: { icon: 300, labelled: 400, available: 200 } })
+  it('leaves an untitled button out of the menu instead of listing a blank row', async () => {
+    // The menu entry's text is the button's own title/aria-label. A button with
+    // neither has nothing to say in the menu, so it must not render a row the
+    // user cannot read. Mixed row on purpose: the titled one must still be
+    // listed, which proves the filter is per button and not per bar.
+    const { bar, wrapper, measure } = mountBar({ count: 3, sizes: { icon: 300, available: 100 } })
+    const buttons = Array.from(bar.children).filter(
+      (el): el is HTMLElement => el instanceof HTMLElement && el.tagName === 'BUTTON' && !el.hasAttribute('data-ab-more'),
+    )
+    // Everything folds at 100px, so all three land in the menu — two of them
+    // with their titles stripped.
+    buttons[0].removeAttribute('title')
+    buttons[2].removeAttribute('title')
     measure()
     await nextTick()
-    expect(bar.classList.contains('ab--labels')).toBe(false)
+    await wrapper.find('[data-ab-more]').trigger('click')
+    await flushPromises()
+    await nextTick()
+    await nextTick()
+
+    const items = Array.from(document.body.querySelectorAll('.ab-menu-item'))
+    expect(items.map(el => (el.textContent ?? '').trim())).toEqual(['Action 2'])
   })
 
   it('keeps every button inline when nothing overflows', async () => {
-    const { bar, wrapper, measure } = mountBar({ count: 3, sizes: { icon: 90, labelled: 200, available: 500 } })
+    const { bar, wrapper, measure } = mountBar({ count: 3, sizes: { icon: 90, available: 500 } })
     measure()
     await nextTick()
     expect(wrapper.find('[data-ab-more]').exists()).toBe(false)
@@ -241,7 +201,7 @@ describe('ActionBar — folding (menu mode)', () => {
   it('offers the folded buttons (and the host’s own entries) in the menu', async () => {
     const { wrapper, measure } = mountBar({
       count: 5,
-      sizes: { icon: 300, labelled: 400, available: 200 },
+      sizes: { icon: 300, available: 200 },
       alwaysMore: true,
     })
     measure()
@@ -260,7 +220,7 @@ describe('ActionBar — folding (menu mode)', () => {
   })
 
   it('shows the more button even with nothing folded when the host owns menu entries', async () => {
-    const { wrapper, measure } = mountBar({ count: 2, sizes: { icon: 60, labelled: 120, available: 500 }, alwaysMore: true })
+    const { wrapper, measure } = mountBar({ count: 2, sizes: { icon: 60, available: 500 }, alwaysMore: true })
     measure()
     await nextTick()
     expect(wrapper.find('[data-ab-more]').exists()).toBe(true)
@@ -344,7 +304,7 @@ describe('ActionBar — the fold boundary does not flicker', () => {
    * unconditional (a too-wide row clips its first button).
    */
   it('keeps the fold count steady while the width wobbles around a boundary', async () => {
-    const { bar, measure } = mountBar({ count: 3, sizes: { icon: 300, labelled: 400, available: 500 } })
+    const { bar, measure } = mountBar({ count: 3, sizes: { icon: 300, available: 500 } })
     const visible = () => Array.from(bar.children).filter(
       el => el instanceof HTMLElement && el.tagName === 'BUTTON' && !el.hasAttribute('data-ab-more') && el.style.display !== 'none',
     ).length
@@ -415,7 +375,7 @@ describe('ActionBar — the bar shrinking by a hair', () => {
     try {
       // 5 × 100 = 500 fills the 500px bar exactly; one pixel narrower and a
       // button has to go. The old 2px dead-band swallowed that pixel.
-      const { bar, measure } = mountBar({ count: 5, sizes: { icon: 500, labelled: 700, available: 500 } })
+      const { bar, measure } = mountBar({ count: 5, sizes: { icon: 500, available: 500 } })
       await nextTick()
       // Deterministic starting point: fold decided at width 500, nothing hidden.
       // (mountBar installs the fake clientWidth AFTER mounting, so the mount's
@@ -455,7 +415,7 @@ describe('ActionBar — the bar shrinking by a hair', () => {
 
 describe('ActionBar — scrolling (scroll mode)', () => {
   it('never folds a button away', async () => {
-    const { bar, wrapper, measure } = mountBar({ mode: 'scroll', count: 5, sizes: { icon: 400, labelled: 600, available: 200 } })
+    const { bar, wrapper, measure } = mountBar({ mode: 'scroll', count: 5, sizes: { icon: 400, available: 200 } })
     measure()
     await nextTick()
     expect(wrapper.find('[data-ab-more]').exists()).toBe(false)
@@ -463,7 +423,7 @@ describe('ActionBar — scrolling (scroll mode)', () => {
   })
 
   it('reports overflow only when the row really scrolls', async () => {
-    const { bar, measure } = mountBar({ mode: 'scroll', count: 3, sizes: { icon: 90, labelled: 200, available: 500 } })
+    const { bar, measure } = mountBar({ mode: 'scroll', count: 3, sizes: { icon: 90, available: 500 } })
     measure()
     await nextTick()
     expect(bar.classList.contains('ab--overflowing')).toBe(false)
@@ -475,7 +435,7 @@ describe('ActionBar — scrolling (scroll mode)', () => {
   })
 
   it('marks the side that still has content behind it', async () => {
-    const { bar, measure } = mountBar({ mode: 'scroll', count: 3, sizes: { icon: 90, labelled: 200, available: 500 } })
+    const { bar, measure } = mountBar({ mode: 'scroll', count: 3, sizes: { icon: 90, available: 500 } })
     Object.defineProperty(bar, 'scrollWidth', { configurable: true, value: 900 })
     measure()
     await nextTick()

@@ -40,7 +40,6 @@
           @click="onQuote"
         >
           <MessageSquare :size="14" />
-          <span class="action-label">{{ t('actionLabels.quote') }}</span>
         </button>
         <button
           v-if="record && kbEnabled && minutesText"
@@ -51,7 +50,6 @@
           @click="onSaveToKB"
         >
           <BookOpen :size="14" />
-          <span class="action-label">{{ t('meeting.detail.saveToKB') }}</span>
         </button>
       </ActionBar>
     </div>

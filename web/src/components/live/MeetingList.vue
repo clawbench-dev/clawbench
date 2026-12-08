@@ -25,7 +25,6 @@
           data-action="meeting-refresh"
           @click="reload"
         >
-          <span class="action-label">{{ t('common.refresh') }}</span>
         </RefreshButton>
         <!-- Clear-all sits beside the refresh it complements: one re-reads the
              list, the other empties it. Disabled while there is nothing to
@@ -40,7 +39,6 @@
           @click="askClearAll"
         >
           <Trash2 :size="14" />
-          <span class="action-label">{{ t('meeting.list.clearAll') }}</span>
         </button>
       </ActionBar>
     </div>

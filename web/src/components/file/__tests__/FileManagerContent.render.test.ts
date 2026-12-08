@@ -708,14 +708,14 @@ describe('FileManagerContent — preview mode', () => {
 
   it('keeps preview mode reachable when the toolbar runs out of room', async () => {
     // The folding itself is ActionBar's job (covered by its own test). Here we
-    // pin that the toggle is a labelled toolbar button, which is what the menu
-    // entry is built from.
+    // pin that the toggle is a toolbar button with a title, which is what the
+    // menu entry is built from.
     mocks.mockIsTouchPrimary.value = false
     const wrapper = mountContent()
 
     const toggle = wrapper.findAll('.toolbar-btn').find(b => (b.attributes('title') ?? '').includes('预览'))
     expect(toggle).toBeTruthy()
-    expect(toggle!.find('.action-label').exists()).toBe(true)
+    expect(toggle!.attributes('title')).toBeTruthy()
 
     await toggle!.trigger('click')
     expect(mocks.mockLocalConfig.filePreviewMode).toBe(true)
@@ -2050,15 +2050,21 @@ describe('thumbnail lazy mounting', () => {
 
 // ── Content (grep) search dialog wiring ──
 
-describe('FileManagerContent — toolbar labels', () => {
-  it('labels the browse toolbar when the row can hold them', async () => {
-    // jsdom has no layout: the toolbar measures 0 wide and assumes room. The
-    // overflow maths lives in ActionBar.test.ts; this pins the wiring.
+describe('FileManagerContent — toolbar buttons', () => {
+  it('names every browse-toolbar button through its tooltip', async () => {
+    // The buttons are icons only: `title` is the one place the wording lives,
+    // and it is also what ActionBar copies into the "more" menu. The overflow
+    // maths lives in ActionBar.test.ts; this pins the wiring.
     const wrapper = mountContent()
     await nextTick()
     const bar = wrapper.find('.dir-toolbar-btns:not(.ms-toolbar-btns)')
-    expect(bar.classes()).toContain('ab--labels')
-    expect(bar.findAll('.action-label').length).toBeGreaterThanOrEqual(5)
+    expect(bar.classes()).not.toContain('ab--labels')
+    expect(bar.findAll('.action-label').length).toBe(0)
+    const buttons = bar.findAll('button')
+    expect(buttons.length).toBeGreaterThanOrEqual(5)
+    for (const b of buttons) {
+      expect(b.attributes('title') || '', 'every button needs a tooltip').toBeTruthy()
+    }
     wrapper.unmount()
   })
 })

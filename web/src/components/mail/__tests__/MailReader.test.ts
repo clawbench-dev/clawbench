@@ -150,8 +150,8 @@ describe('MailReader', () => {
     expect(wrapper.emitted('back')).toHaveLength(1)
   })
 
-  it('names every action even while the label is hidden', async () => {
-    // Labels are only a wide-pane affordance; the icon alone must still be
+  it('names every action, since the icon is all there is', async () => {
+    // The buttons carry no visible text at all: the icon must still be
     // identifiable to the mouse (tooltip) and to a screen reader.
     apiGet.mockResolvedValue({ message: detail })
     const wrapper = mountReader()
@@ -164,21 +164,21 @@ describe('MailReader', () => {
       expect(b.attributes('aria-label'), 'every icon needs an accessible name').toBeTruthy()
       expect(
         b.find('.action-label').exists(),
-        'labels stay in the DOM so the row can be measured with them on',
-      ).toBe(true)
+        'labels were removed from the action bars',
+      ).toBe(false)
     }
   })
 
-  it('labels the actions when the row can hold them', async () => {
+  it('keeps the actions in one scrolling row', async () => {
     // The width decisions live in ActionBar (its own test covers them). This
-    // pins the wiring: every action carries a label and the bar owns the row.
+    // pins the wiring: the actions are one scroll-mode row.
     apiGet.mockResolvedValue({ message: detail })
     const wrapper = mountReader()
     await flushPromises()
 
     const row = wrapper.find('.mail-reader__actions')
     expect(row.classes()).toContain('ab--scroll')
-    expect(row.findAll('.action-label').length).toBeGreaterThanOrEqual(6)
+    expect(row.findAll('.action-label').length).toBe(0)
   })
 
   it('toggles the star through the flags endpoint', async () => {

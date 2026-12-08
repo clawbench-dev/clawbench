@@ -3,16 +3,15 @@ import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 /**
- * Every `.header-btn` must centre its icon and label.
+ * Every `.header-btn` must centre its icon.
  *
- * A <button> defaults to `display: inline-block`, so a lucide <svg> and a
- * `<span class="action-label">` inside it are laid out as inline content on the
- * text baseline. As long as the ActionBar has no room for labels nobody notices
- * (the icon is alone and centred by the fixed square size). The moment the bar
- * widens enough to show labels, the glyph sits visibly high next to the word —
- * the knowledge-base header shipped exactly that way, because its `.header-btn`
- * rule only declared `border` and `cursor` while every other adopter of the
- * shared class also declared the flex centring.
+ * A <button> defaults to `display: inline-block`, so a lucide <svg> inside it is
+ * laid out as inline content on the text baseline — measured high in its square.
+ * This first bit the knowledge-base header when its `.header-btn` rule only
+ * declared `border` and `cursor` while every other adopter also declared the
+ * flex centring. (It originally bit as an icon sitting high *next to a word*;
+ * the bars are icon-only now, and the centred-baseline problem did not go away
+ * with the words — the glyph alone is still laid out off-centre.)
  *
  * jsdom has no CSS engine, so this is a source-sniffing guard (same pattern as
  * settingsHeaderAlignment.css.test.ts). cwd differs between a bare `vitest` run
@@ -95,7 +94,7 @@ const adopters = vueFilesUnder(join(src, 'components')).filter((file) =>
   usesHeaderBtn(readFileSync(file, 'utf8')),
 )
 
-describe('ActionBar `.header-btn` icon/label alignment', () => {
+describe('ActionBar `.header-btn` icon alignment', () => {
   it('finds the adopters (guards against a silent empty scan)', () => {
     // A scan that matches nothing would make every assertion below vacuous.
     expect(adopters.length).toBeGreaterThanOrEqual(5)
@@ -110,7 +109,7 @@ describe('ActionBar `.header-btn` icon/label alignment', () => {
       expect(decls, 'must be a flex box, not the inline-block default').toMatch(
         /display:\s*(inline-)?flex/,
       )
-      expect(decls, 'must centre the icon against the label').toMatch(/align-items:\s*center/)
+      expect(decls, 'must centre the icon in its square').toMatch(/align-items:\s*center/)
     },
   )
 })

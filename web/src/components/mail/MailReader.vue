@@ -24,17 +24,14 @@
       <button class="mail-icon-btn" :title="t('mail.reader.reply')" :aria-label="t('mail.reader.reply')"
         :disabled="busy" @click="emit('reply', 'reply')">
         <Reply />
-        <span class="action-label">{{ t('mail.reader.reply') }}</span>
       </button>
       <button class="mail-icon-btn" :title="t('mail.reader.replyAll')" :aria-label="t('mail.reader.replyAll')"
         :disabled="busy" @click="emit('reply', 'replyAll')">
         <ReplyAll />
-        <span class="action-label">{{ t('mail.reader.replyAll') }}</span>
       </button>
       <button class="mail-icon-btn" :title="t('mail.reader.forward')" :aria-label="t('mail.reader.forward')"
         :disabled="busy" @click="emit('reply', 'forward')">
         <Forward />
-        <span class="action-label">{{ t('mail.reader.forward') }}</span>
       </button>
       <!-- Quote this email into a conversation. It goes through the SAME quote
            bar as a commit / task / issue, so it can carry an annotation and be
@@ -42,7 +39,6 @@
       <button class="mail-icon-btn" :title="t('mail.reader.quoteToChat')" :aria-label="t('mail.reader.quoteToChat')"
         @click="quoteToChat">
         <MessageSquare />
-        <span class="action-label">{{ t('mail.reader.quoteToChat') }}</span>
       </button>
       <!-- Translate the body with the summary model. The menu picks the target
            language; the result is cached server-side per (mail, language). -->
@@ -50,7 +46,6 @@
         :aria-label="t('mail.reader.translate')" :disabled="busy || translating" @click="showTranslateMenu = true">
         <LoadingIndicator v-if="translating" size="sm" inline />
         <Languages v-else />
-        <span class="action-label">{{ t('mail.reader.translate') }}</span>
       </button>
       <span class="mail-reader__spacer" />
       <button class="mail-icon-btn" :title="detail?.seen ? t('mail.reader.markUnread') : t('mail.reader.markRead')"
@@ -58,12 +53,10 @@
         :disabled="busy" @click="toggleSeen">
         <Mail v-if="detail?.seen" />
         <MailOpen v-else />
-        <span class="action-label">{{ detail?.seen ? t('mail.reader.markUnread') : t('mail.reader.markRead') }}</span>
       </button>
       <button class="mail-icon-btn is-danger" :title="t('mail.reader.delete')"
         :aria-label="t('mail.reader.delete')" :disabled="busy" @click="remove">
         <Trash2 />
-        <span class="action-label">{{ t('mail.reader.delete') }}</span>
       </button>
     </ActionBar>
 

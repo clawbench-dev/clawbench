@@ -17,10 +17,8 @@
       <ActionBar class="kb-header-actions" mode="menu" align="end" size="header">
         <button class="header-btn is-primary" type="button" data-action="kb-new" :title="t('kb.newCollection')" @click="openCreate">
           <Plus :size="15" />
-          <span class="action-label">{{ t('kb.newCollection') }}</span>
         </button>
         <RefreshButton class="header-btn" :loading="loadingCollections" :disabled="loadingCollections" :title="t('kb.refresh')" @click="refresh(split)">
-          <span class="action-label">{{ t('kb.refresh') }}</span>
         </RefreshButton>
       </ActionBar>
     </div>
@@ -255,7 +253,6 @@
                 <ActionBar v-if="!selectMode" class="kb-main-actions" mode="menu" align="start" size="bar">
                   <button class="header-btn is-primary" type="button" data-action="kb-add" :title="t('kb.addFile')" @click="openAdd">
                     <Plus :size="15" />
-                    <span class="action-label">{{ t('kb.addFile') }}</span>
                   </button>
                   <button class="header-btn" type="button" data-action="kb-paste-text" :title="t('kb.pasteTitle')" @click="openText">
                     <ClipboardPaste :size="14" />
@@ -280,7 +277,6 @@
                 <ActionBar v-else class="kb-main-actions" mode="menu" align="start" size="bar">
                   <button class="header-btn" type="button" data-action="kb-select-all" :title="t('kb.selectAll')" @click="toggleSelectAll">
                     <ListChecks :size="14" />
-                    <span class="action-label">{{ allShownSelected ? t('kb.selectNone') : t('kb.selectAll') }}</span>
                   </button>
                   <button
                     class="header-btn"

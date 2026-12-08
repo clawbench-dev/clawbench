@@ -40,7 +40,6 @@
     <ActionBar ref="actionsRef" class="header-actions" mode="menu" align="end" size="header" always-more>
       <!-- Refresh button — first in the toolbar, and the last to collapse. -->
       <RefreshButton v-if="hasTextContent && !isUntitled" data-toolbar-id="refresh" icon="RotateCw" class="file-header-btn" :loading="refreshing" :disabled="refreshing" :title="t('nav.refresh')" @click.stop="handleRefresh">
-        <span class="action-label">{{ t('nav.refresh') }}</span>
       </RefreshButton>
 
       <!-- Collapse / restore the chat pane used to live here. It is now the
@@ -50,13 +49,11 @@
       <!-- TOC button (only for file types that support TOC) -->
       <button v-if="hasToc" data-toolbar-id="toc" class="file-header-btn" :class="{ active: tocOpen }" @click.stop="handleToggleToc" :title="t('file.header.toc')">
         <List :size="14" />
-        <span class="action-label">{{ t('file.header.toc') }}</span>
       </button>
 
       <!-- Search button (only for file types that support search) -->
       <button v-if="hasSearch && !visualEditing" data-toolbar-id="search" class="file-header-btn" :class="{ active: searchOpen }" @click.stop="handleToggleSearch" :title="t('file.header.search')">
         <Search :size="14" />
-        <span class="action-label">{{ t('file.header.search') }}</span>
       </button>
 
       <!-- Element inspect mode (rendered HTML only): hover to outline, click to
@@ -65,13 +62,11 @@
            it is the only entry point to the mode. -->
       <button v-if="isHtml && isMarkdownRendered" data-toolbar-id="inspectHtml" class="file-header-btn" :class="{ active: htmlInspectActive }" :aria-pressed="htmlInspectActive" @click.stop="$emit('toggleHtmlInspect')" :title="t('file.header.inspectElement')" :aria-label="t('file.header.inspectElement')">
         <ScanSearch :size="14" />
-        <span class="action-label">{{ t('file.header.inspectElement') }}</span>
       </button>
 
       <!-- Fit-width / reset zoom button (for PDF) -->
       <button v-if="hasFitWidth" data-toolbar-id="fitWidth" class="file-header-btn" @click.stop="handleFitWidth" :title="t('file.header.fitWidth')">
         <MoveHorizontal :size="14" />
-        <span class="action-label">{{ t('file.header.fitWidth') }}</span>
       </button>
 
       <!-- Quote in chat: opens the shared quote composer with this file attached,
@@ -80,7 +75,6 @@
            the chat input. -->
       <button v-if="!isUntitled" ref="attachBtnRef" data-toolbar-id="attach" class="file-header-btn" @click.stop="handleQuoteInChat" :title="t('file.header.quoteInChat')" :aria-label="t('file.header.quoteInChat')">
         <MessageSquare :size="14" />
-        <span class="action-label">{{ t('file.header.quoteInChat') }}</span>
       </button>
 
       <!-- Send by email: stages this file (or packs it, for a directory) and
@@ -90,7 +84,6 @@
            when the header runs out of room. -->
       <button v-if="!isUntitled && !editing && mailEnabled" data-toolbar-id="sendByMail" class="file-header-btn" @click.stop="handleSendByMail" :title="t('file.header.sendByMail')" :aria-label="t('file.header.sendByMail')">
         <Mail :size="14" />
-        <span class="action-label">{{ t('file.header.sendByMail') }}</span>
       </button>
 
       <!-- Lightbox view button (image / svg files only): opens the image full-size
@@ -98,7 +91,6 @@
            same header — no need for a per-image header. -->
       <button v-if="isImageFile" data-toolbar-id="viewImage" class="file-header-btn" @click.stop="handleViewImage" :title="t('imageBlock.view')">
         <Maximize2 :size="14" />
-        <span class="action-label">{{ t('imageBlock.view') }}</span>
       </button>
 
       <!-- Toggle view button (source/rendered). Always an eye icon: highlighted
@@ -106,13 +98,11 @@
            disabled while editing so the edit button stays the sole relevant control. -->
       <button v-if="canToggleView" data-toolbar-id="toggleView" class="file-header-btn" :class="{ active: effectiveViewMode === 'rendered' }" :disabled="editing" @click.stop="handleToggleView" :title="effectiveViewMode === 'rendered' ? t('file.header.sourceView') : t('file.header.renderedView')">
         <Eye :size="14" />
-        <span class="action-label">{{ effectiveViewMode === 'rendered' ? t('file.header.sourceView') : t('file.header.renderedView') }}</span>
       </button>
 
       <!-- Edit toggle button — always directly beside the preview toggle -->
       <button v-if="isEditable" data-toolbar-id="edit" class="file-header-btn" :class="{ active: editing }" @click.stop="handleToggleEdit" :title="editing ? t('file.header.finishEditing') : t('file.header.edit')">
         <Pencil :size="14" />
-        <span class="action-label">{{ editing ? t('file.header.finishEditing') : t('file.header.edit') }}</span>
       </button>
 
       <!-- Visual (WYSIWYG) markdown editing — the second editing mode. Only
@@ -121,7 +111,6 @@
            unsaved text between two different document models. -->
       <button v-if="canWysiwygEdit" data-toolbar-id="wysiwygEdit" class="file-header-btn" @click.stop="handleWysiwygEdit" :title="t('file.header.wysiwygEdit')">
         <PenLine :size="14" />
-        <span class="action-label">{{ t('file.header.wysiwygEdit') }}</span>
       </button>
 
       <!-- Word wrap / line numbers / sticky scroll moved to the More menu
@@ -131,7 +120,6 @@
       <!-- Download button -->
       <button v-if="!isUntitled" data-toolbar-id="download" class="file-header-btn" @click.stop="handleDownload" :title="t('common.download')">
         <Download :size="14" />
-        <span class="action-label">{{ t('common.download') }}</span>
       </button>
 
       <!-- Low-frequency actions (details, delete, editor preferences) live in

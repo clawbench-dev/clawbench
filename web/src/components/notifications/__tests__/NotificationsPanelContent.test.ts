@@ -703,17 +703,18 @@ describe('NotificationsPanelContent', () => {
   })
 })
 
-describe('NotificationsPanelContent — header labels', () => {
-  it('shows the header labels when the row can hold them', async () => {
-    // jsdom has no layout: the header measures 0 wide and assumes room, which is
-    // the wide-pane case. The overflow maths lives in ActionBar.test.ts.
+describe('NotificationsPanelContent — header buttons', () => {
+  it('names the header buttons through tooltips', async () => {
+    // The buttons are icons only: `title` is the one place the wording lives,
+    // and it is also what ActionBar copies into the "more" menu.
     const wrapper = mountPanel()
     await nextTick()
     const header = wrapper.find('.list-header')
-    expect(header.classes()).toContain('ab--labels')
-    // RefreshButton is stubbed above without a slot, so only the clear button's
-    // label is in this DOM; assert that one explicitly.
-    expect(header.find('[data-action="clear"] .action-label').exists()).toBe(true)
+    expect(header.classes()).not.toContain('ab--labels')
+    expect(header.find('[data-action="clear"] .action-label').exists()).toBe(false)
+    // RefreshButton is stubbed above without a slot, so only the clear button
+    // is in this DOM; assert that one explicitly.
+    expect(header.find('[data-action="clear"]').attributes('title')).toBeTruthy()
     wrapper.unmount()
   })
 })

@@ -94,7 +94,6 @@
             @click="openInHistory"
           >
             <FileDiff :size="12" />
-            <span class="action-label">{{ t('git.commitDetail.viewChanges') }}</span>
           </button>
         </ActionBar>
 

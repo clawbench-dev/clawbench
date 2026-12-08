@@ -155,7 +155,6 @@
             @click.stop="openSearch"
           >
             <Search :size="14" />
-            <span class="action-label">{{ t('git.commitList.search') }}</span>
           </button>
           <!-- Fetch from every remote. Only the remote-tracking refs move, so this
                is safe to press at any time — the working tree and the current
@@ -172,7 +171,6 @@
           >
             <LoadingIndicator v-if="fetching" size="sm" inline />
             <CloudDownload v-else :size="14" />
-            <span class="action-label">{{ t('git.fetch.title') }}</span>
           </button>
           <RefreshButton
             v-if="commits.length > 0"
@@ -184,7 +182,6 @@
             :title="t('git.commitList.refresh')"
             @click.stop="handleRefresh"
           >
-            <span class="action-label">{{ t('git.commitList.refresh') }}</span>
           </RefreshButton>
           <!-- Merge-commit filter. A merge row lists every file both sides touched,
                so in a history full of branch merges the interesting commits drown.
@@ -200,7 +197,6 @@
             @click.stop="hideMerges = !hideMerges"
           >
             <GitMerge :size="14" />
-            <span class="action-label">{{ t('git.commitList.mergeFilter') }}</span>
           </button>
           <!-- No manage button here: the branch picker's menu already carries
                one, and a second entry to the same panel sat at the far end of

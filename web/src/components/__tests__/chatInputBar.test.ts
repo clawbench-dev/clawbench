@@ -97,16 +97,12 @@ const i18n = createI18n({
           sessionSearch: '搜索会话',
           acpSync: 'ACP 同步',
           reloadSession: '重新打开会话',
-          wideLabels: {
-            session: '列表',
-            create: '创建',
-            search: '搜索',
-            jump: '跳转',
-            sync: '同步',
-            archive: '归档',
-            speak: '朗读',
-            refresh: '刷新',
-          },
+          actionSession: '会话列表',
+          actionCreate: '创建会话',
+          actionSearch: '搜索会话',
+          actionJump: '跳转到消息',
+          actionSync: '同步到 ACP 客户端',
+          actionRefresh: '刷新会话',
         },
         create: { selectAgentOrLongPress: '选择Agent' },
         delete: { confirm: '确认删除？' },
@@ -614,7 +610,7 @@ describe('ChatInputBar — user message index button', () => {
   it('shows the user message index button for a non-ACP agent', () => {
     const wrapper = mountInputBar({})
     const buttons = wrapper.findAll('.chat-action-btn')
-    const indexBtn = buttons.find(b => b.attributes('title')?.includes('消息索引') || b.attributes('title')?.includes('Message index'))
+    const indexBtn = buttons.find(b => b.attributes('title')?.includes('跳转到消息') || b.attributes('title')?.includes('Jump to message'))
     expect(indexBtn).toBeDefined()
   })
 
@@ -622,14 +618,14 @@ describe('ChatInputBar — user message index button', () => {
     mockAcpAgentIds.add('agent-1')
     const wrapper = mountInputBar({})
     const buttons = wrapper.findAll('.chat-action-btn')
-    const indexBtn = buttons.find(b => b.attributes('title')?.includes('消息索引') || b.attributes('title')?.includes('Message index'))
+    const indexBtn = buttons.find(b => b.attributes('title')?.includes('跳转到消息') || b.attributes('title')?.includes('Jump to message'))
     expect(indexBtn).toBeDefined()
   })
 
   it('emits open-user-msg-index when index button is clicked', async () => {
     const wrapper = mountInputBar({})
     const buttons = wrapper.findAll('.chat-action-btn')
-    const indexBtn = buttons.find(b => b.attributes('title')?.includes('消息索引') || b.attributes('title')?.includes('Message index'))
+    const indexBtn = buttons.find(b => b.attributes('title')?.includes('跳转到消息') || b.attributes('title')?.includes('Jump to message'))
     expect(indexBtn).toBeDefined()
 
     await indexBtn!.trigger('click')
@@ -637,50 +633,52 @@ describe('ChatInputBar — user message index button', () => {
   })
 })
 
-describe('ChatInputBar — action bar labels', () => {
+describe('ChatInputBar — action bar tooltips', () => {
   function actionBar(wrapper: ReturnType<typeof mount>) {
     return wrapper.find('.chat-top-actions')
   }
-  function labelTexts(wrapper: ReturnType<typeof mount>) {
-    return wrapper.findAll('.action-label').map(el => el.text())
+  function titles(wrapper: ReturnType<typeof mount>) {
+    return actionBar(wrapper).findAll('button').map(el => el.attributes('title') ?? '')
   }
 
-  it('shows the short labels for every action button', async () => {
-    // jsdom has no layout: ActionBar measures 0 wide and assumes there is room,
-    // which is the wide-pane case. The width decisions live in ActionBar's own
-    // test; this pins the wiring (labels present, class that reveals them).
+  it('names every action button through its tooltip', async () => {
+    // The buttons are icons only, so the tooltip is the only thing that says
+    // what one does — and it is what ActionBar copies into the "more" menu.
     const wrapper = mountInputBar({}, { deep: true })
     await nextTick()
 
-    expect(actionBar(wrapper).classes()).toContain('ab--labels')
-    const texts = labelTexts(wrapper)
-    // 列表、创建、搜索、跳转、归档、朗读、刷新 always render; 同步 only for an
+    expect(actionBar(wrapper).classes()).not.toContain('ab--labels')
+    const texts = titles(wrapper)
+    // 会话列表、创建、搜索、跳转、归档、朗读、刷新 always render; 同步 only for an
     // agent with an ACP command (supportsACP). agent-1 has none here.
-    expect(texts).toContain('列表')
-    expect(texts).toContain('创建')
-    expect(texts).toContain('搜索')
-    expect(texts).toContain('跳转')
-    expect(texts).toContain('归档')
-    expect(texts).toContain('朗读')
-    expect(texts).toContain('刷新')
-    expect(texts).not.toContain('同步')
+    expect(texts.some(t => t.includes('会话列表'))).toBe(true)
+    expect(texts.some(t => t.includes('创建会话'))).toBe(true)
+    expect(texts.some(t => t.includes('搜索会话'))).toBe(true)
+    expect(texts.some(t => t.includes('跳转到消息'))).toBe(true)
+    expect(texts.some(t => t.includes('归档'))).toBe(true)
+    expect(texts.some(t => t.includes('朗读'))).toBe(true)
+    expect(texts.some(t => t.includes('刷新会话'))).toBe(true)
+    expect(texts.some(t => t.includes('同步到 ACP'))).toBe(false)
   })
 
-  it('shows the sync label for an ACP agent', async () => {
+  it('adds the sync button for an ACP agent, with its own state-aware tooltip', async () => {
     mockAcpAgentIds.add('agent-1')
     const wrapper = mountInputBar({}, { deep: true })
     await nextTick()
 
-    expect(actionBar(wrapper).classes()).toContain('ab--labels')
-    const texts = labelTexts(wrapper)
-    expect(texts).toContain('同步')
-    expect(texts).toContain('跳转')
+    expect(actionBar(wrapper).classes()).not.toContain('ab--labels')
+    const sync = actionBar(wrapper).find('[data-action], .acp-sync-btn')
+    expect(sync.exists()).toBe(true)
+    // `acpSyncTitle` says why the button is unavailable, so it is NOT the shared
+    // action label — but it must still be a tooltip.
+    expect(sync.attributes('title')).toBeTruthy()
+    expect(titles(wrapper).some(t => t.includes('跳转到消息'))).toBe(true)
   })
 
   it('renders the actions flat — no grouping wrapper or group label', async () => {
     const wrapper = mountInputBar({}, { deep: true })
     await nextTick()
-    expect(actionBar(wrapper).classes()).toContain('ab--labels')
+    expect(actionBar(wrapper).classes()).not.toContain('ab--labels')
     // Buttons are direct children of the action bar; no group container/label.
     expect(wrapper.find('.chat-action-group').exists()).toBe(false)
     expect(wrapper.find('.chat-group-label').exists()).toBe(false)

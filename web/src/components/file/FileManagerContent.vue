@@ -41,7 +41,6 @@
           <button ref="sortBtnRef" class="toolbar-btn" @click="sortMenuOpen = !sortMenuOpen" :title="t('file.sortDefault')">
             <ArrowDownAz v-if="!sortField || sortDir === 'asc'" :size="16" />
             <ArrowUpZa v-else :size="16" />
-            <span class="action-label">{{ t('file.sortDefault') }}</span>
           </button>
           <Teleport to="body">
             <div v-if="sortMenuOpen" class="toolbar-dropdown" :style="sortMenuStyle" @click.stop>
@@ -72,7 +71,6 @@
           </div>
           </Teleport>
           <RefreshButton icon="RotateCw" :size="16" class="toolbar-btn" :loading="dirRefreshing" :disabled="dirRefreshing" :title="t('nav.refresh')" @click="triggerRefresh()">
-            <span class="action-label">{{ t('nav.refresh') }}</span>
           </RefreshButton>
           <!-- Favorites sits beside refresh: both act on the directory that is
                currently open, not on a file row. -->
@@ -81,45 +79,35 @@
                current state. -->
           <button class="toolbar-btn" data-action="favorites" :title="t('file.favorite.title')" @click="openFavorites">
             <Star :size="16" />
-            <span class="action-label">{{ t('file.favorite.title') }}</span>
           </button>
           <button class="toolbar-btn" @click="doNewFile()" :title="t('file.context.newFile')">
             <FilePlus :size="16" />
-            <span class="action-label">{{ t('file.context.newFile') }}</span>
           </button>
           <button class="toolbar-btn" @click="doNewFolder()" :title="t('file.context.newFolder')">
             <FolderPlus :size="16" />
-            <span class="action-label">{{ t('actionLabels.newFolder') }}</span>
           </button>
           <button class="toolbar-btn" :disabled="dirUploading" @click="triggerUpload()" :title="t('file.uploadHere')">
             <Upload :size="16" />
-            <span class="action-label">{{ t('file.uploadHere') }}</span>
           </button>
           <button v-if="!isAndroidApp" class="toolbar-btn" :disabled="dirUploading" @click="triggerFolderUpload()" :title="t('file.uploadFolder')">
             <FolderUp :size="16" />
-            <span class="action-label">{{ t('actionLabels.uploadFolder') }}</span>
           </button>
           <button class="toolbar-btn" @click="openContentSearch()" :title="t('file.contentSearch.button')">
             <SearchCode :size="16" />
-            <span class="action-label">{{ t('actionLabels.contentSearch') }}</span>
           </button>
           <button class="toolbar-btn" @click="viewMode = viewMode === 'grid' ? 'list' : 'grid'" :title="viewMode === 'grid' ? t('file.viewList') : t('file.viewGrid')">
             <LayoutGrid v-if="viewMode === 'list'" :size="16" />
             <LayoutList v-else :size="16" />
-            <span class="action-label">{{ viewMode === 'grid' ? t('file.viewList') : t('file.viewGrid') }}</span>
           </button>
           <button class="toolbar-btn" :class="{ active: filePreviewMode }" @click="togglePreviewMode()" :title="filePreviewMode ? t('file.previewModeOff') : t('file.previewModeOn')">
             <ScanEye :size="16" />
-            <span class="action-label">{{ filePreviewMode ? t('actionLabels.previewOff') : t('actionLabels.previewOn') }}</span>
           </button>
           <button class="toolbar-btn" :class="{ active: multiSelect.active }" @click="multiSelect.active ? exitMultiSelect() : enterMultiSelect()" :title="multiSelect.active ? t('file.multiSelect.exit') : t('file.multiSelect.enter')">
             <CheckSquare :size="16" />
-            <span class="action-label">{{ multiSelect.active ? t('file.multiSelect.exit') : t('file.multiSelect.enter') }}</span>
           </button>
           <button class="toolbar-btn" @click="$emit('toggleHidden')" :title="showHidden ? t('file.hideHiddenFiles') : t('file.showHiddenFiles')">
             <EyeOff v-if="!showHidden" :size="16" />
             <Eye v-else :size="16" />
-            <span class="action-label">{{ showHidden ? t('actionLabels.hideHidden') : t('actionLabels.showHidden') }}</span>
           </button>
         </ActionBar>
       </div>

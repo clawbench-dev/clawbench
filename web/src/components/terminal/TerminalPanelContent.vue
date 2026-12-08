@@ -189,29 +189,23 @@
           <div class="key-group btn-func-group">
             <button ref="clipboardBtnRef" class="toolbar-btn btn-action btn-func" @click="openInput" :title="t('terminal.input')">
               <PenLineIcon :size="14" />
-              <span class="action-label">{{ t('terminal.input') }}</span>
             </button>
             <button ref="cmdBtnRef" class="toolbar-btn btn-action btn-func" @click="openCommands" :title="t('terminal.quickCommands')">
               <ZapIcon :size="14" />
-              <span class="action-label">{{ t('terminal.quickCommands') }}</span>
             </button>
             <button v-if="cwdProbeSupported === true" class="toolbar-btn btn-action btn-func" @click="openCurrentDirInFileManager" :title="t('terminal.openCurrentDir')">
               <FolderOpenIcon :size="14" />
-              <span class="action-label">{{ t('actionLabels.openDir') }}</span>
             </button>
             <button class="toolbar-btn btn-action btn-func" @click="openThemeMenu" :title="t('terminal.theme')">
               <PaletteIcon :size="14" />
-              <span class="action-label">{{ t('terminal.theme') }}</span>
             </button>
             <!-- Settings button (always present) -->
             <button class="toolbar-btn btn-action btn-func" @click="keyConfigDrawer.open()" :title="t('terminal.keyConfigTitle')">
               <KeyboardIcon :size="14" />
-              <span class="action-label">{{ t('actionLabels.keyConfig') }}</span>
             </button>
             <!-- Help button -->
             <button class="toolbar-btn btn-action btn-func" @click="helpDrawer.open()" :title="t('terminal.helpTitle')">
               <CircleHelpIcon :size="14" />
-              <span class="action-label">{{ t('actionLabels.help') }}</span>
             </button>
           </div>
         </ActionBar>
