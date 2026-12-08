@@ -1887,6 +1887,8 @@ export default {
     forkGenerationTitle: 'Forked {n} generation(s) from the session above',
     takeoverBadge: 'Taken over',
     takeoverBadgeTip: 'Was served by "{name}", which has been deleted; the default agent now continues this session',
+    confirmDestroyCurrent: 'Remove the current session from the session list? The on-disk transcript stays intact and can be reloaded from the recovery zone.',
+    confirmDestroyCurrentRunning: 'The current session is running. Removing will terminate it and delete the session. Remove it? The on-disk transcript stays intact and can be reloaded from the recovery zone.',
   },
   sessionTags: {
     title: 'Set tags',

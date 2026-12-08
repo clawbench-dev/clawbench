@@ -77,6 +77,18 @@
         <LoadingIndicator v-if="props.acpSyncing" size="sm" inline />
         <ArrowRightLeft v-else :size="14" :stroke-width="1.5" />
       </button>
+      <!-- Remove (彻底删除会话) closes the row: it is the one destructive button
+           here, so it stays away from the everyday toggles and is the first to
+           fold into the overflow menu on a narrow row. Only rendered when there
+           is a session to remove — unlike archive, a disabled trash can has no
+           meaning. `is-danger` paints it with `--color-red` from the shared
+           recipe in css/components.css, so it cannot drift to another red. -->
+      <button v-if="currentSessionId" class="chat-action-btn is-danger"
+        @click="handleDestroy"
+        :title="t('chat.actions.destroyCurrentSession')"
+        :aria-label="t('chat.actions.destroyCurrentSession')">
+        <Trash2 :size="14" />
+      </button>
     </ActionBar>
     <!-- Free-dialog status strip: what the microphone is hearing right now.
          Without it the mode is a black box — the transcript was collected but
@@ -395,7 +407,7 @@
 import { ref, computed, nextTick, watch, onBeforeUnmount, onMounted, defineAsyncComponent } from 'vue'
 import { pendingChatInput as pendingChatInputRef, consumePendingChatInput } from '@/utils/chatInputInjection'
 import { useI18n } from 'vue-i18n'
-import { List, Plus, Search, Archive, Volume2, Paperclip, Inbox, Send, Square, Zap, Activity, MessagesSquare, Sparkles, ArrowRightLeft, Settings, TextCursorInput, MessageSquareShare, Check, Users, Navigation, ShieldAlert, Mic, MessageCircleMore, AudioLines, Timer, Clock, AlertTriangle } from 'lucide-vue-next'
+import { List, Plus, Search, Archive, Trash2, Volume2, Paperclip, Inbox, Send, Square, Zap, Activity, MessagesSquare, Sparkles, ArrowRightLeft, Settings, TextCursorInput, MessageSquareShare, Check, Users, Navigation, ShieldAlert, Mic, MessageCircleMore, AudioLines, Timer, Clock, AlertTriangle } from 'lucide-vue-next'
 import { computeRecentReferencedFiles, isImeCompositionEvent } from '@/utils/chatInputUtils.ts'
 import { measureCaretVisualRows } from '@/utils/textareaVisualRows.ts'
 import { fuzzyMatch, parseAtQuery, parseHashQuery, parseSlashQuery, buildFileCandidates } from '@/utils/completionMatch.ts'
@@ -2094,6 +2106,22 @@ async function handleArchive() {
   if (confirmed) {
     emit('archive-session')
   }
+}
+
+/** Remove (彻底删除) the current conversation. Confirms first — this drops the
+ *  history for good, unlike archive which only hides it. The copy has no title
+ *  placeholder: the button acts on "the session you are looking at", which is
+ *  what the user is already reading. Only the parent owns the draft bookkeeping,
+ *  so the delete itself is emitted. */
+async function handleDestroy() {
+  if (!props.currentSessionId) return
+  const key = props.chatRunning ? 'session.confirmDestroyCurrentRunning' : 'session.confirmDestroyCurrent'
+  const confirmed = await dialog.confirm(t(key), {
+    confirmText: t('common.remove'),
+    title: t('common.remove'),
+    dangerous: true,
+  })
+  if (confirmed) emit('destroy-session')
 }
 
 /** Share the current conversation. The parent owns the dialog and snapshots the

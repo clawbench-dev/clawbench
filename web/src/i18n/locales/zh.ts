@@ -1895,6 +1895,8 @@ export default {
     forkGenerationTitle: '自上一级会话分叉出的第 {n} 代',
     takeoverBadge: '已接管',
     takeoverBadgeTip: '原由「{name}」提供，该智能体已删除；本会话现由默认智能体继续',
+    confirmDestroyCurrent: '从会话列表中移除当前会话？磁盘上的转录文件保持原样，可从外部恢复区重新载入。',
+    confirmDestroyCurrentRunning: '当前会话正在运行中，移除将终止运行并删除该会话。确定移除？磁盘上的转录文件保持原样，可从外部恢复区重新载入。',
   },
   sessionTags: {
     title: '设置标签',
