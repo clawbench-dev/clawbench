@@ -3,7 +3,6 @@ package common
 import (
 	"context"
 	"errors"
-	"fmt"
 	"log/slog"
 	"strings"
 
@@ -69,23 +68,42 @@ func DownloadFailureText(out BatchOutcome) string {
 	return T("PushFileDownloadFailed")
 }
 
-// AttachmentSentText builds the plain success reply, noting any partial failure
-// or truncation so the user knows the message was not delivered in full.
-func AttachmentSentText(sessionID, sessionTitle string, sent int, out BatchOutcome) string {
-	var sb strings.Builder
-	sb.WriteString(T("PushSentToSessionPlain",
-		map[string]any{"Label": FormatSessionLabel(sessionID, sessionTitle)}))
-	if sent > 1 {
-		sb.WriteString(T("PushFilesCount", map[string]any{TemplateCount: sent}))
+// SentReply is the receipt shown after a message or attachment reaches a
+// session. Every channel renders the same shape so the user recognises it:
+// one title, then the project and session, then any attachment notes.
+type SentReply struct {
+	Title string
+	Body  string
+}
+
+// SentTitle is the receipt's title. It deliberately does not distinguish an
+// attachment from a plain message: the user's question is "did it go through
+// and to where", and a differently worded title only forces them to re-read.
+const SentTitleKey = "PushMessageSent"
+
+// BuildSentReply renders the receipt for a delivered message or attachment.
+//
+// projectPath is shown as the project's short name (see projectShortNames) so a
+// session is identified the way the user named it in "/ls"; notes carries the
+// attachment-specific extras ("2 files", "one failed", "truncated").
+func BuildSentReply(sessionID, sessionTitle, projectPath string, notes []string) SentReply {
+	proj := ProjectShortName(projectPath)
+	if proj == "" {
+		proj = T("PushNoProjectName")
 	}
-	if out.Failed > 0 {
-		fmt.Fprintf(&sb, "\n\n%s",
-			T("PushPartialDownloadFailed", map[string]any{TemplateCount: out.Failed}))
+	label := FormatSessionLabel(sessionID, sessionTitle)
+
+	sb := strings.Builder{}
+	sb.WriteString(T("PushSentToSessionPlain", map[string]any{
+		"Project":     proj,
+		TemplateLabel: label,
+	}))
+	for _, n := range notes {
+		if n == "" {
+			continue
+		}
+		sb.WriteString("\n\n")
+		sb.WriteString(n)
 	}
-	if out.Truncated {
-		fmt.Fprintf(&sb, "\n\n%s", T("PushAttachmentsTruncated", map[string]any{
-			"Max": AttachmentMaxFiles(), "Sent": sent,
-		}))
-	}
-	return sb.String()
+	return SentReply{Title: T(SentTitleKey), Body: sb.String()}
 }

@@ -73,19 +73,46 @@ func TestDownloadFailureText_PlainVSMultiple(t *testing.T) {
 	}
 }
 
-// The success reply must mention a partial failure, otherwise the user believes
-// the whole message arrived and never re-sends the missing file.
-func TestAttachmentSentText_NotesPartialAndTruncated(t *testing.T) {
-	got := AttachmentSentText("sess-id", "My Session", 2, BatchOutcome{
-		Sent: 2, Failed: 1, Truncated: true,
-	})
-	if !strings.Contains(got, "My Session") {
-		t.Errorf("reply should name the session: %q", got)
+// A receipt must name the project and the session: it is how the user confirms
+// the message went where they meant, and the project is what tells two
+// similarly named sessions apart.
+func TestBuildSentReply_NamesProjectAndSession(t *testing.T) {
+	notes := []string{T("PushFilesCount", map[string]any{TemplateCount: 2})}
+	got := BuildSentReply("sess-id", "My Session", "/home/me/projects/clawbench", notes)
+
+	if got.Title != T(SentTitleKey) {
+		t.Errorf("title = %q, want the shared sent title", got.Title)
 	}
-	if !strings.Contains(got, T("PushPartialDownloadFailed", map[string]any{TemplateCount: 1})) {
-		t.Errorf("reply should report the partial failure: %q", got)
+	for _, want := range []string{"My Session", "clawbench", "（共 2 个文件）"} {
+		if !strings.Contains(got.Body, want) {
+			t.Errorf("receipt is missing %q:\n%s", want, got.Body)
+		}
 	}
-	if !strings.Contains(got, "1") {
-		t.Errorf("reply should report the failed count: %q", got)
+	if strings.Contains(got.Body, "/home/me/projects/") {
+		t.Errorf("a full path must not be printed:\n%s", got.Body)
+	}
+}
+
+// A session with no project still gets a readable receipt rather than a blank.
+func TestBuildSentReply_NoProject(t *testing.T) {
+	got := BuildSentReply("sess-id", "My Session", "", nil)
+	if !strings.Contains(got.Body, T("PushNoProjectName")) {
+		t.Errorf("receipt should name the missing project: %q", got.Body)
+	}
+	if !strings.Contains(got.Body, "My Session") {
+		t.Errorf("receipt should still name the session: %q", got.Body)
+	}
+}
+
+// An attachment receipt and a plain-message receipt must share one title, or
+// the user has to re-read the heading to learn the same thing.
+func TestSentReply_TitleIsShared(t *testing.T) {
+	attachment := BuildSentReply("s", "T", "/p/x", []string{"note"})
+	plain := BuildSentReply("s", "T", "/p/x", nil)
+	if attachment.Title != plain.Title {
+		t.Fatalf("attachment title %q != plain title %q", attachment.Title, plain.Title)
+	}
+	if attachment.Title != T("PushMessageSent") {
+		t.Fatalf("title = %q, want the message-sent wording", attachment.Title)
 	}
 }

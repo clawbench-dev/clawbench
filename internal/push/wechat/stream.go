@@ -348,8 +348,6 @@ func (m *Manager) deliverToSession(ctx context.Context, userID, token string, ro
 		return
 	}
 
-	sessionLabel := common.FormatSessionLabel(sessionID, sessionTitle)
-
 	// SendMessageToSession routes through the unified enqueue path: running
 	// sessions get the message queued for the drain loop, idle sessions start an
 	// execution. Its B2 self-heal covers the drain-loop exit race.
@@ -363,8 +361,14 @@ func (m *Manager) deliverToSession(ctx context.Context, userID, token string, ro
 	m.rememberSession(userID, sessionID)
 
 	slog.Info("wechat: message sent to session", "session_id", sessionID, "msg", route.Message)
-	_ = m.SendText(ctx, userID,
-		common.T("PushSentToSessionPlain", map[string]any{"Label": sessionLabel}), token)
+	// The receipt names the project, so read it back: the reply is how the user
+	// confirms the message went to the session they meant.
+	projectPath := ""
+	if info, infoErr := sessionMessenger.GetSessionInfo(sessionID); infoErr == nil {
+		projectPath = info.ProjectPath
+	}
+	reply := common.BuildSentReply(sessionID, sessionTitle, projectPath, nil)
+	_ = m.SendText(ctx, userID, reply.Body, token)
 }
 
 // replyUnsupported tells the user the message type is not handled, instead of

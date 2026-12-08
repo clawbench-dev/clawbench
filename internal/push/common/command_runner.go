@@ -563,3 +563,13 @@ func (r *Runner) Handle(ctx context.Context, route Route) {
 		r.NoTarget(ctx)
 	}
 }
+
+// ProjectShortName returns the project's display name for one path: the last
+// path segment, e.g. "/home/me/projects/clawbench" → "clawbench".
+//
+// This is the same naming the "/ls" list uses (there a name collision widens by
+// parent segments; with a single path there is nothing to collide with, so the
+// bare segment is always enough).
+func ProjectShortName(path string) string {
+	return tailSegments(path, 1)
+}

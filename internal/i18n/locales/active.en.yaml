@@ -243,18 +243,19 @@ PushSessionUnavailableCommand: This session is unavailable right now. Send /ls t
 PushSessionServiceUnavailable: Session service unavailable; file not sent.
 PushSessionUnavailable: Session unavailable; file not sent.
 PushSendFileFailed: 'Failed to send file: '
-PushFileSent: File sent
+PushFileSent: Message sent
 PushFileTooLarge: File exceeds the size limit ({{.MaxMB}} MB); not sent.
 PushFilesDownloadFailed: Failed to download {{.Count}} files; not sent.
 PushFileDownloadFailed: Failed to download the file; not sent.
-PushSentToSessionBold: Sent to session **{{.Label}}**; the AI is processing it
-PushSentToSessionPlain: Sent to session {{.Label}}; the AI is processing it
+PushSentToSessionBold: Sent to session **{{.Label}}** in **{{.Project}}**; the AI is processing it
+PushSentToSessionPlain: Sent to session {{.Label}} in {{.Project}}; the AI is processing it
 PushFilesCount: ({{.Count}} files)
 PushPartialDownloadFailed: '⚠️ {{.Count}} files failed to download; not sent.'
 PushAttachmentsTruncated: '⚠️ Attachment count exceeds the limit ({{.Max}}); only the first {{.Sent}} were sent.'
 PushUnsupportedMsgType: Unsupported message type ({{.Type}}). Please send text, an image, or a file.
 PushSendMessageFailed: 'Failed to send message: '
 PushMessageSent: Message sent
+PushNoProjectName: No project
 PushNoSessionSelected: 'No session selected yet. Send /ls to list sessions and reply with a row number to pick one. Send /help for all commands.'
 PushErrorTitle: Error
 PushUnsupportedTitle: Unsupported

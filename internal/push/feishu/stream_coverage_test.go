@@ -53,32 +53,32 @@ func TestAttachmentSentText(t *testing.T) {
 	const sid = "abc12345-1111-1111-1111-111111111111"
 
 	t.Run("single file has no count", func(t *testing.T) {
-		got := mgr.attachmentSentText(sid, "My Session", 1, common.BatchOutcome{Sent: 1})
-		if strings.Contains(got, "共") {
+		got := mgr.attachmentSentText(sid, "My Session", "/p/myproj", 1, common.BatchOutcome{Sent: 1})
+		if strings.Contains(got.Body, "共") {
 			t.Errorf("a single file must not print a count, got %q", got)
 		}
 	})
 
 	t.Run("multiple files are counted", func(t *testing.T) {
-		got := mgr.attachmentSentText(sid, "My Session", 3, common.BatchOutcome{Sent: 3})
-		if !strings.Contains(got, "（共 3 个文件）") {
+		got := mgr.attachmentSentText(sid, "My Session", "/p/myproj", 3, common.BatchOutcome{Sent: 3})
+		if !strings.Contains(got.Body, "（共 3 个文件）") {
 			t.Errorf("reply should count the files, got %q", got)
 		}
 	})
 
 	t.Run("partial failure is warned", func(t *testing.T) {
-		got := mgr.attachmentSentText(sid, "My Session", 2, common.BatchOutcome{Sent: 2, Failed: 1})
-		if !strings.Contains(got, "有 1 个文件下载失败") {
+		got := mgr.attachmentSentText(sid, "My Session", "/p/myproj", 2, common.BatchOutcome{Sent: 2, Failed: 1})
+		if !strings.Contains(got.Body, "有 1 个文件下载失败") {
 			t.Errorf("reply should warn about the failed file, got %q", got)
 		}
 	})
 
 	t.Run("truncation is warned with the cap", func(t *testing.T) {
-		got := mgr.attachmentSentText(sid, "My Session", 5, common.BatchOutcome{Sent: 5, Truncated: true})
-		if !strings.Contains(got, "附件数量超过上限") {
+		got := mgr.attachmentSentText(sid, "My Session", "/p/myproj", 5, common.BatchOutcome{Sent: 5, Truncated: true})
+		if !strings.Contains(got.Body, "附件数量超过上限") {
 			t.Errorf("reply should warn about truncation, got %q", got)
 		}
-		if !strings.Contains(got, "仅发送前 5 个") {
+		if !strings.Contains(got.Body, "仅发送前 5 个") {
 			t.Errorf("reply should say how many were sent, got %q", got)
 		}
 	})

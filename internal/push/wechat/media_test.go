@@ -407,21 +407,21 @@ func TestDownloadFailureText_NamesTheReason(t *testing.T) {
 func TestAttachmentSentText_NotesPartialFailuresAndTruncation(t *testing.T) {
 	mgr := NewManager(&model.WeChatConfig{BotToken: "tok"})
 
-	got := mgr.attachmentSentText("abcdef1234567890", "会话", 3, common.BatchOutcome{Failed: 1, Truncated: true})
-	if !strings.Contains(got, common.T("PushFilesCount", map[string]any{"Count": 3})) {
+	got := mgr.attachmentSentText("abcdef1234567890", "会话", "/p/proj", 3, common.BatchOutcome{Failed: 1, Truncated: true})
+	if !strings.Contains(got.Body, common.T("PushFilesCount", map[string]any{"Count": 3})) {
 		t.Fatalf("the file count must be shown, got %q", got)
 	}
-	if !strings.Contains(got, common.T("PushPartialDownloadFailed", map[string]any{"Count": 1})) {
+	if !strings.Contains(got.Body, common.T("PushPartialDownloadFailed", map[string]any{"Count": 1})) {
 		t.Fatalf("partial failure must be shown, got %q", got)
 	}
-	if !strings.Contains(got, common.T("PushAttachmentsTruncated", map[string]any{
+	if !strings.Contains(got.Body, common.T("PushAttachmentsTruncated", map[string]any{
 		"Max": common.AttachmentMaxFiles(), "Sent": 3,
 	})) {
 		t.Fatalf("truncation must be shown, got %q", got)
 	}
 
 	// A single file with no problems gets no extra lines.
-	if got := mgr.attachmentSentText("abcdef1234567890", "会话", 1, common.BatchOutcome{}); strings.Contains(got, "\n\n") {
+	if got := mgr.attachmentSentText("abcdef1234567890", "会话", "/p/proj", 1, common.BatchOutcome{}); strings.Contains(got.Body, "\n\n") {
 		t.Fatalf("a clean send needs no extra lines, got %q", got)
 	}
 }

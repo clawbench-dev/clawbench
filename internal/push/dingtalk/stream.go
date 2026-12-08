@@ -242,9 +242,11 @@ func (m *Manager) handleIncomingWithMedia(ctx context.Context, data *chatbot.Bot
 	slog.Info("dingtalk: attachment sent to session",
 		"session_id", sessionID, "count", len(entries), "paths", paths, "staff_id", staffID)
 
+	// The title is the same one a plain message gets (see SentTitleKey): the
+	// user's question is "did it go through, and where", not "was it a file".
 	_ = replier.SimpleReplyMarkdown(ctx, data.SessionWebhook,
-		[]byte(common.T("PushFileSent")),
-		[]byte(m.attachmentSentMarkdown(sessionID, sessionTitle, len(entries), dl)))
+		[]byte(common.T(common.SentTitleKey)),
+		[]byte(m.attachmentSentMarkdown(sessionID, sessionTitle, info.ProjectPath, len(entries), dl)))
 }
 
 // downloadAll downloads every code into projectPath.
@@ -278,23 +280,25 @@ func (m *Manager) downloadFailureText(out common.BatchOutcome) string {
 
 // attachmentSentMarkdown builds the success reply, noting any partial failure
 // or truncation so the user knows the message was not delivered in full.
-func (m *Manager) attachmentSentMarkdown(sessionID, sessionTitle string, sent int, out common.BatchOutcome) string {
-	var sb strings.Builder
-	fmt.Fprintf(&sb, "### %s\n%s",
-		common.T("PushFileSent"),
-		common.T("PushSentToSessionBold", map[string]any{common.TemplateLabel: common.FormatSessionLabel(sessionID, sessionTitle)}))
+//
+// The title and the "sent to" line come from common.BuildSentReply, so an
+// attachment receipt reads exactly like a plain-message receipt; only the
+// attachment notes are added here.
+func (m *Manager) attachmentSentMarkdown(sessionID, sessionTitle, projectPath string, sent int, out common.BatchOutcome) string {
+	var notes []string
 	if sent > 1 {
-		fmt.Fprintf(&sb, "%s", common.T("PushFilesCount", map[string]any{common.TemplateCount: sent}))
+		notes = append(notes, common.T("PushFilesCount", map[string]any{common.TemplateCount: sent}))
 	}
 	if out.Failed > 0 {
-		fmt.Fprintf(&sb, "\n\n%s", common.T("PushPartialDownloadFailed", map[string]any{common.TemplateCount: out.Failed}))
+		notes = append(notes, common.T("PushPartialDownloadFailed", map[string]any{common.TemplateCount: out.Failed}))
 	}
 	if out.Truncated {
-		fmt.Fprintf(&sb, "\n\n%s", common.T("PushAttachmentsTruncated", map[string]any{
+		notes = append(notes, common.T("PushAttachmentsTruncated", map[string]any{
 			"Max": common.AttachmentMaxFiles(), "Sent": sent,
 		}))
 	}
-	return sb.String()
+	reply := common.BuildSentReply(sessionID, sessionTitle, projectPath, notes)
+	return "### " + reply.Title + "\n" + reply.Body
 }
 
 // replyUnsupported tells the user the message type is not handled, instead of
@@ -325,8 +329,6 @@ func (m *Manager) deliverToSession(ctx context.Context, data *chatbot.BotCallbac
 		return
 	}
 
-	sessionLabel := common.FormatSessionLabel(sessionID, sessionTitle)
-
 	// SendMessageToSession routes through the unified enqueue path
 	// (EnqueueAndMaybeStart): if the session is running the message is queued
 	// and the drain loop picks it up; if not, the execution is started. The B2
@@ -349,11 +351,15 @@ func (m *Manager) deliverToSession(ctx context.Context, data *chatbot.BotCallbac
 	m.rememberSession(staffID, sessionID)
 
 	slog.Info("dingtalk: message sent to session", "session_id", sessionID, "msg", route.Message)
+	// The receipt names the project, so read it back: the reply is how the user
+	// confirms the message went to the session they meant.
+	projectPath := ""
+	if info, infoErr := sessionMessenger.GetSessionInfo(sessionID); infoErr == nil {
+		projectPath = info.ProjectPath
+	}
+	reply := common.BuildSentReply(sessionID, sessionTitle, projectPath, nil)
 	_ = replier.SimpleReplyMarkdown(ctx, data.SessionWebhook,
-		[]byte(common.T("PushMessageSent")),
-		[]byte(fmt.Sprintf("### %s\n%s",
-			common.T("PushMessageSent"),
-			common.T("PushSentToSessionBold", map[string]any{common.TemplateLabel: sessionLabel}))))
+		[]byte(reply.Title), []byte("### "+reply.Title+"\n"+reply.Body))
 }
 
 // lastSessionID reads the user's sticky target ("" = none recorded).

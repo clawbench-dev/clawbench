@@ -286,8 +286,8 @@ func (m *Manager) handleIncomingWithMedia(ctx context.Context, openID, text, bod
 	}
 	slog.Info("feishu: attachment sent to session",
 		"session_id", sessionID, "count", len(entries), "paths", paths, "open_id", openID)
-	_ = m.SendPostMessage(ctx, openID, common.T("PushFileSent"),
-		m.attachmentSentText(sessionID, sessionTitle, len(entries), out))
+	reply := m.attachmentSentText(sessionID, sessionTitle, info.ProjectPath, len(entries), out)
+	_ = m.SendPostMessage(ctx, openID, reply.Title, reply.Body)
 }
 
 // downloadAll downloads every reference into projectPath.
@@ -308,8 +308,24 @@ func (m *Manager) downloadFailureText(out common.BatchOutcome) string {
 
 // attachmentSentText builds the success reply, noting any partial failure or
 // truncation so the user knows the message was not delivered in full.
-func (m *Manager) attachmentSentText(sessionID, sessionTitle string, sent int, out common.BatchOutcome) string {
-	return common.AttachmentSentText(sessionID, sessionTitle, sent, out)
+//
+// The title and the "sent to" line come from common.BuildSentReply, so an
+// attachment receipt reads exactly like a plain-message receipt; only the
+// attachment notes are added here.
+func (m *Manager) attachmentSentText(sessionID, sessionTitle, projectPath string, sent int, out common.BatchOutcome) common.SentReply {
+	var notes []string
+	if sent > 1 {
+		notes = append(notes, common.T("PushFilesCount", map[string]any{common.TemplateCount: sent}))
+	}
+	if out.Failed > 0 {
+		notes = append(notes, common.T("PushPartialDownloadFailed", map[string]any{common.TemplateCount: out.Failed}))
+	}
+	if out.Truncated {
+		notes = append(notes, common.T("PushAttachmentsTruncated", map[string]any{
+			"Max": common.AttachmentMaxFiles(), "Sent": sent,
+		}))
+	}
+	return common.BuildSentReply(sessionID, sessionTitle, projectPath, notes)
 }
 
 // replyUnsupported tells the user the message type is not handled, instead of
@@ -338,8 +354,6 @@ func (m *Manager) deliverToSession(ctx context.Context, openID string, route com
 		return
 	}
 
-	sessionLabel := common.FormatSessionLabel(sessionID, sessionTitle)
-
 	// SendMessageToSession routes through the unified enqueue path
 	// (EnqueueAndMaybeStart): running sessions get the message queued for the
 	// drain loop, non-running sessions start execution. The B2 self-heal inside
@@ -354,8 +368,14 @@ func (m *Manager) deliverToSession(ctx context.Context, openID string, route com
 	m.rememberSession(openID, sessionID)
 
 	slog.Info("feishu: message sent to session", "session_id", sessionID, "msg", route.Message)
-	_ = m.SendPostMessage(ctx, openID, common.T("PushMessageSent"),
-		common.T("PushSentToSessionPlain", map[string]any{common.TemplateLabel: sessionLabel}))
+	// The receipt names the project, so read it back: the reply is how the user
+	// confirms the message went to the session they meant.
+	projectPath := ""
+	if info, infoErr := sessionMessenger.GetSessionInfo(sessionID); infoErr == nil {
+		projectPath = info.ProjectPath
+	}
+	reply := common.BuildSentReply(sessionID, sessionTitle, projectPath, nil)
+	_ = m.SendPostMessage(ctx, openID, reply.Title, reply.Body)
 }
 
 // lastSessionID reads the user's sticky target ("" = none recorded).

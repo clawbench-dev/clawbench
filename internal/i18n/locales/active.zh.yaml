@@ -241,18 +241,19 @@ PushSessionUnavailableCommand: 会话不可用，请发送 /ls 重新选择。
 PushSessionServiceUnavailable: 会话服务不可用，文件未发送。
 PushSessionUnavailable: 会话不可用，文件未发送。
 PushSendFileFailed: '发送文件失败: '
-PushFileSent: 文件已发送
+PushFileSent: 消息已发送
 PushFileTooLarge: 文件超过大小上限（{{.MaxMB}} MB），未发送。
 PushFilesDownloadFailed: 文件下载失败，未发送（{{.Count}} 个）。
 PushFileDownloadFailed: 文件下载失败，未发送。
-PushSentToSessionBold: 已发送到会话 **{{.Label}}**，AI 正在处理
-PushSentToSessionPlain: 已发送到会话 {{.Label}}，AI 正在处理
+PushSentToSessionBold: 已发送到 **{{.Project}}** 的会话 **{{.Label}}**，AI 正在处理
+PushSentToSessionPlain: 已发送到 {{.Project}} 的会话 {{.Label}}，AI 正在处理
 PushFilesCount: （共 {{.Count}} 个文件）
 PushPartialDownloadFailed: '⚠️ 有 {{.Count}} 个文件下载失败，未发送。'
 PushAttachmentsTruncated: '⚠️ 附件数量超过上限（{{.Max}}），仅发送前 {{.Sent}} 个。'
 PushUnsupportedMsgType: 暂不支持该消息类型（{{.Type}}）。请发送文字、图片或文件。
 PushSendMessageFailed: '发送消息失败: '
 PushMessageSent: 消息已发送
+PushNoProjectName: 未归类项目
 PushNoSessionSelected: 尚未选择会话。发送 /ls 查看会话列表，回复序号即可选择；发 /help 查看全部命令。
 PushErrorTitle: 错误
 PushUnsupportedTitle: 暂不支持
