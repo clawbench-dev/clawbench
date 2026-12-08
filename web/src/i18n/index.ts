@@ -3,6 +3,7 @@ import zh from './locales/zh'
 import en from './locales/en'
 import { mergePluginMessages } from './pluginMessages'
 import { storageGet } from '@/utils/safeStorage'
+import { SUPPORTED_LOCALES } from './locales'
 
 const STORAGE_KEY = 'clawbench-locale'
 const BASE_COOKIE_KEY = 'clawbench-locale'
@@ -17,7 +18,7 @@ function scopedCookieKey(): string {
 
 function detectLocale(): string {
   const saved = storageGet(STORAGE_KEY)
-  if (saved && ['zh', 'en'].includes(saved)) return saved
+  if (saved && SUPPORTED_LOCALES.some((l) => l.code === saved)) return saved
   const nav = navigator.language || ''
   return nav.startsWith('zh') ? 'zh' : 'en'
 }

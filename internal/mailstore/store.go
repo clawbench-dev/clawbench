@@ -12,7 +12,7 @@ import (
 	"clawbench/internal/store"
 )
 
-// MailDDL creates the four tables behind the mail client.
+// MailDDL creates the tables behind the mail client.
 //
 // These tables are GLOBAL, not project-scoped: a mailbox belongs to the person,
 // not to a repository, and the same inbox has to be visible from every project.
@@ -271,6 +271,10 @@ func DeleteMailAccount(id int64) error {
 		(SELECT id FROM mail_messages WHERE account_id = ?)`, id); err != nil {
 		return err
 	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM mail_translations WHERE message_id IN
+		(SELECT id FROM mail_messages WHERE account_id = ?)`, id); err != nil {
+		return err
+	}
 	for _, q := range []string{
 		`DELETE FROM mail_messages WHERE account_id = ?`,
 		`DELETE FROM mail_folders WHERE account_id = ?`,
@@ -379,6 +383,10 @@ var ErrMailFolderNotFound = errors.New("mail folder not found")
 // server's UIDVALIDITY changes: old UIDs no longer identify the same messages.
 func ClearMailFolderMessages(folderID int64) error {
 	if _, err := store.WriteExec(`DELETE FROM mail_attachments WHERE message_id IN
+		(SELECT id FROM mail_messages WHERE folder_id = ?)`, folderID); err != nil {
+		return err
+	}
+	if _, err := store.WriteExec(`DELETE FROM mail_translations WHERE message_id IN
 		(SELECT id FROM mail_messages WHERE folder_id = ?)`, folderID); err != nil {
 		return err
 	}
@@ -585,9 +593,13 @@ func SetMailMessageHasAttachments(id int64) error {
 	return err
 }
 
-// DeleteMailMessageRow removes one cached message (and its attachment rows).
+// DeleteMailMessageRow removes one cached message (and its attachment and
+// translation rows).
 func DeleteMailMessageRow(id int64) error {
 	if _, err := store.WriteExec(`DELETE FROM mail_attachments WHERE message_id = ?`, id); err != nil {
+		return err
+	}
+	if _, err := store.WriteExec(`DELETE FROM mail_translations WHERE message_id = ?`, id); err != nil {
 		return err
 	}
 	_, err := store.WriteExec(`DELETE FROM mail_messages WHERE id = ?`, id)

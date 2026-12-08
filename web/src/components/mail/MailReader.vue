@@ -44,6 +44,14 @@
         <MessageSquare />
         <span class="action-label">{{ t('mail.reader.quoteToChat') }}</span>
       </button>
+      <!-- Translate the body with the summary model. The menu picks the target
+           language; the result is cached server-side per (mail, language). -->
+      <button ref="translateBtnRef" class="mail-icon-btn" :title="t('mail.reader.translate')"
+        :aria-label="t('mail.reader.translate')" :disabled="busy || translating" @click="showTranslateMenu = true">
+        <LoadingIndicator v-if="translating" size="sm" inline />
+        <Languages v-else />
+        <span class="action-label">{{ t('mail.reader.translate') }}</span>
+      </button>
       <span class="mail-reader__spacer" />
       <button class="mail-icon-btn" :title="detail?.seen ? t('mail.reader.markUnread') : t('mail.reader.markRead')"
         :aria-label="detail?.seen ? t('mail.reader.markUnread') : t('mail.reader.markRead')"
@@ -58,6 +66,18 @@
         <span class="action-label">{{ t('mail.reader.delete') }}</span>
       </button>
     </ActionBar>
+
+    <PopupMenu v-model:show="showTranslateMenu" :target-element="translateBtnRef" :menu-items-count="TRANSLATE_LANGS.length">
+      <div
+        v-for="lang in TRANSLATE_LANGS"
+        :key="lang.code"
+        class="mail-lang-item"
+        :class="{ 'is-current': translation?.targetLang === lang.code }"
+        @click="chooseLang(lang.code)"
+      >
+        {{ lang.label }}
+      </div>
+    </PopupMenu>
 
     <div class="mail-reader__meta">
       <div class="mail-reader__from">
@@ -88,9 +108,23 @@
           <span>{{ t('mail.reader.imagesBlocked') }}</span>
           <button class="mail-chip" @click="allowRemoteImages = true">{{ t('mail.reader.showImages') }}</button>
         </div>
+        <!-- Translation exists: switch between the original body and the
+             translated one. The original stays the default so the reader never
+             silently replaces what the sender wrote. -->
+        <div v-if="translation" class="mail-reader__translate-bar">
+          <button class="mail-chip" :class="{ 'is-active': !showTranslated }"
+            @click="showTranslated = false">{{ t('mail.reader.original') }}</button>
+          <button class="mail-chip" :class="{ 'is-active': showTranslated }"
+            @click="showTranslated = true">{{ t('mail.reader.translation') }}</button>
+          <span class="mail-reader__translate-lang">{{ langLabel(translation.targetLang) }}</span>
+          <span class="mail-reader__spacer" />
+          <button class="mail-chip" :disabled="translating"
+            @click="translate(translation.targetLang, true)">{{ t('mail.reader.retranslate') }}</button>
+        </div>
         <div v-bind="quoteRegionAttrs" class="mail-reader__body-region">
+          <pre v-if="showTranslated && translation" class="mail-reader__text">{{ translation.body }}</pre>
           <iframe
-            v-if="docSource"
+            v-else-if="docSource"
             ref="bodyFrameRef"
             class="mail-reader__frame"
             sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox"
@@ -148,9 +182,10 @@
 import { computed, onBeforeUnmount, ref, watch, type Component } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { mailAttachmentKind, mailHue, mailInitial } from '@/utils/mailColors'
-import { ArrowLeft, Forward, FileArchive, FileImage, FileSpreadsheet, FileText, Mail, MailOpen, MessageSquare, MessageSquarePlus, Paperclip, Reply, ReplyAll, Star, Trash2, TriangleAlert } from 'lucide-vue-next'
+import { ArrowLeft, Forward, FileArchive, FileImage, FileSpreadsheet, FileText, Languages, Mail, MailOpen, MessageSquare, MessageSquarePlus, Paperclip, Reply, ReplyAll, Star, Trash2, TriangleAlert } from 'lucide-vue-next'
 import EmptyState from '@/components/common/EmptyState.vue'
 import LoadingIndicator from '@/components/common/LoadingIndicator.vue'
+import PopupMenu from '@/components/common/PopupMenu.vue'
 import { apiGet, apiPost } from '@/utils/api'
 import { appLog } from '@/utils/appLog'
 import { buildMailDocument, hasRemoteImages } from '@/utils/mailHtml'
@@ -162,6 +197,7 @@ import {
   type MailAttachment,
   type MailMessage,
   type MailMessageDetail,
+  type MailTranslation,
 } from '@/utils/mailTypes'
 import { refreshMailUnread } from '@/composables/useMailUnread'
 import ActionBar from '@/components/common/ActionBar.vue'
@@ -171,6 +207,7 @@ import { useFileUpload } from '@/composables/useFileUpload'
 import { useToast } from '@/composables/useToast'
 import { buildMailQuote, mailQuoteLabel } from '@/utils/mailQuote'
 import { localConfig } from '@/composables/useSettingsConfig'
+import { SUPPORTED_LOCALES } from '@/i18n/locales'
 
 const props = defineProps<{ messageId: number }>()
 const emit = defineEmits<{
@@ -261,6 +298,56 @@ function quoteToChat(): void {
   // One shared builder: dropping a mail row on the chat produces the same card.
   const quote = buildMailQuote(d, t('mail.list.noSubject'))
   quoteQuestion.openComposer({ quote, label: quote.filePath })
+}
+
+// ── Translating the body ──────────────────────────────────────
+/** Target languages are the languages the UI ships with: the reader must not
+ *  offer a translation the rest of the interface cannot be read in. */
+const TRANSLATE_LANGS = SUPPORTED_LOCALES
+
+const translateBtnRef = ref<HTMLElement | null>(null)
+const showTranslateMenu = ref(false)
+const translating = ref(false)
+/** The current translation, or null when the mail has not been translated. */
+const translation = ref<MailTranslation | null>(null)
+/** Which body is on screen once a translation exists. */
+const showTranslated = ref(false)
+
+function langLabel(code: string): string {
+  return TRANSLATE_LANGS.find((l) => l.code === code)?.label ?? code
+}
+
+function chooseLang(code: string): void {
+  void translate(code)
+}
+
+/**
+ * Translate the body into `code`.
+ *
+ * `refresh` re-runs the model even when the server already has this language
+ * cached (the bar's "retranslate"). The server caches per (mail, language), so
+ * picking a language the user already translated is instant.
+ */
+async function translate(code: string, refresh = false): Promise<void> {
+  const d = detail.value
+  if (!d || translating.value) return
+  translating.value = true
+  try {
+    const data = await apiPost<{ translation: MailTranslation }>(
+      `/api/mail/messages/${d.id}/translate`,
+      { targetLang: code, refresh },
+    )
+    // The user may have moved to another mail while the model was working; a
+    // late answer must not land on the new message.
+    if (detail.value?.id !== d.id) return
+    translation.value = data.translation
+    showTranslated.value = true
+  } catch (e) {
+    appLog.w('MailReader', 'translate failed', e)
+    toast.show(mailErrorMessage(e, t), { type: 'error', icon: 'warning' })
+  } finally {
+    translating.value = false
+  }
 }
 
 // ── Selecting the body ─────────────────────────────────────────
@@ -360,7 +447,7 @@ const sentAtLabel = computed(() =>
   detail.value ? mailFullTimestamp(detail.value.sentAt) : '',
 )
 const showImagesBar = computed(
-  () => !!detail.value?.bodyHtml && hasRemoteImages(detail.value.bodyHtml) && !imagesAllowed.value,
+  () => !showTranslated.value && !!detail.value?.bodyHtml && hasRemoteImages(detail.value.bodyHtml) && !imagesAllowed.value,
 )
 const docSource = computed(() => {
   if (!detail.value?.bodyHtml) return ''
@@ -376,6 +463,11 @@ async function load(): Promise<void> {
   // The override is per message: moving to another mail re-applies the
   // configured default instead of carrying the previous message's answer.
   allowRemoteImages.value = false
+  // Translations are per message too: a stale translation must never be shown
+  // under a different mail's subject.
+  translation.value = null
+  showTranslated.value = false
+  showTranslateMenu.value = false
   try {
     const data = await apiGet<{ message: MailMessageDetail }>(`/api/mail/messages/${props.messageId}`)
     if (gen !== generation) return
@@ -496,6 +588,37 @@ async function remove(): Promise<void> {
 .mail-chip:disabled {
   opacity: 0.5;
   cursor: default;
+}
+/* "原文 / 译文": the active one is tinted with the accent so the body's
+   provenance is obvious at a glance. */
+.mail-chip.is-active {
+  color: var(--accent-color, #0066cc);
+  background: color-mix(in srgb, var(--accent-color, #0066cc) 14%, transparent);
+}
+.mail-reader__translate-bar {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2, 4px);
+  padding: var(--space-2, 4px) var(--space-3, 6px);
+  border-bottom: 1px solid var(--border-color);
+  flex-shrink: 0;
+}
+.mail-reader__translate-lang {
+  font-size: var(--font-size-xs, 11px);
+  color: var(--text-hint);
+}
+.mail-lang-item {
+  padding: calc(5 * var(--dp)) calc(10 * var(--dp));
+  font-size: var(--font-size-sm, 12px);
+  color: var(--text-primary);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.mail-lang-item:hover {
+  background: var(--bg-hover, rgba(128, 128, 128, 0.12));
+}
+.mail-lang-item.is-current {
+  color: var(--accent-color, #0066cc);
 }
 .mail-reader__meta {
   display: flex;

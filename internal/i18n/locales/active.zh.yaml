@@ -611,6 +611,11 @@ MailNoRecipients: 请至少填一个收件人
 MailAttachmentTooLarge: 单个附件不能超过 {{.MaxMB}} MB
 MailUnsupportedAddress: 邮箱地址里 @ 前面那部分含中文等非 ASCII 字符，当前邮件服务器不支持这种地址，这封邮件发不出去
 MailSyncBusy: 这个邮箱正在同步中
+MailTranslateBadLang: 不支持翻译成这个语言
+MailTranslateNoModel: 还没有配置摘要模型，请先到「设置」里配置
+MailTranslateNoBody: 这封邮件没有可翻译的正文
+MailTranslateTooLong: 这封邮件太长，一次翻译没有完成；可以把它引用到对话里分段翻译
+MailTranslateFailed: 翻译失败，请稍后重试
 TaskTriggerModeInvalid: 触发方式只能是定时、仓库事件或邮件
 TaskMailAccountRequired: 邮件触发需要选择一个邮箱账号
 MailContextHeader: 邮件触发

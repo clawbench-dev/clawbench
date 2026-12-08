@@ -63,7 +63,9 @@ function mountReader() {
   const i18n = createI18n({ legacy: false, locale: 'en', messages: { en } })
   return mount(MailReader, {
     props: { messageId: 5 },
-    global: { plugins: [i18n] },
+    // PopupMenu teleports to <body>; render it in place so its options are
+    // queryable from the wrapper (same trick as MailFolderBar's test).
+    global: { plugins: [i18n], stubs: { Teleport: { template: '<div><slot /></div>' } } },
   })
 }
 
@@ -156,7 +158,7 @@ describe('MailReader', () => {
     await flushPromises()
 
     const buttons = wrapper.find('.mail-reader__actions').findAll('button')
-    expect(buttons.length).toBe(6)
+    expect(buttons.length).toBe(7)
     for (const b of buttons) {
       expect(b.attributes('title'), 'every icon needs a tooltip').toBeTruthy()
       expect(b.attributes('aria-label'), 'every icon needs an accessible name').toBeTruthy()
@@ -287,5 +289,81 @@ describe('MailReader', () => {
     expect(uploader.uploadAndAttach).not.toHaveBeenCalled()
     expect(toastShow).toHaveBeenCalled()
     vi.unstubAllGlobals()
+  })
+
+  it('translates the body and switches back to the original', async () => {
+    apiGet.mockResolvedValue({ message: detail })
+    apiPost.mockClear()
+    apiPost.mockResolvedValue({
+      translation: { messageId: 5, targetLang: 'zh', body: '第一行译文\n第二行译文', model: 'm', createdAt: 1 },
+    })
+
+    const wrapper = mountReader()
+    await flushPromises()
+
+    const translateBtn = wrapper.findAll('.mail-icon-btn').find((b) => b.attributes('title') === 'Translate')
+    expect(translateBtn).toBeTruthy()
+    await translateBtn!.trigger('click')
+    await nextTick()
+
+    const languages = wrapper.findAll('.mail-lang-item')
+    // Only the languages the UI ships with are offered.
+    expect(languages.map((l) => l.text())).toEqual(['简体中文', 'English'])
+    await languages[0].trigger('click')
+    await flushPromises()
+
+    expect(apiPost).toHaveBeenCalledWith('/api/mail/messages/5/translate', { targetLang: 'zh', refresh: false })
+    expect(wrapper.find('.mail-reader__text').text()).toContain('第一行译文')
+
+    // The bar says which language is on screen and can go back to the source.
+    expect(wrapper.find('.mail-reader__translate-bar').text()).toContain('简体中文')
+    const chips = wrapper.findAll('.mail-reader__translate-bar .mail-chip')
+    await chips[0].trigger('click')
+    expect(wrapper.find('.mail-reader__text').text()).toContain('正文第一行')
+  })
+
+  it('shows the server message when translation fails', async () => {
+    apiGet.mockResolvedValue({ message: detail })
+    apiPost.mockClear()
+    toastShow.mockClear()
+    apiPost.mockRejectedValue({ msgKey: 'MailTranslateNoModel', message: 'raw' })
+
+    const wrapper = mountReader()
+    await flushPromises()
+    const translateBtn = wrapper.findAll('.mail-icon-btn').find((b) => b.attributes('title') === 'Translate')
+    await translateBtn!.trigger('click')
+    await nextTick()
+    await wrapper.findAll('.mail-lang-item')[0].trigger('click')
+    await flushPromises()
+
+    expect(toastShow).toHaveBeenCalledWith(
+      'No summary model is configured yet. Set one up in Settings.',
+      { type: 'error', icon: 'warning' },
+    )
+    // Nothing was rendered: the body stays the original.
+    expect(wrapper.find('.mail-reader__translate-bar').exists()).toBe(false)
+    expect(wrapper.find('.mail-reader__text').text()).toContain('正文第一行')
+  })
+
+  it('drops a translation when another mail is opened', async () => {
+    apiGet.mockResolvedValue({ message: detail })
+    apiPost.mockResolvedValue({
+      translation: { messageId: 5, targetLang: 'zh', body: '译文', model: 'm', createdAt: 1 },
+    })
+    const wrapper = mountReader()
+    await flushPromises()
+
+    const translateBtn = wrapper.findAll('.mail-icon-btn').find((b) => b.attributes('title') === 'Translate')
+    await translateBtn!.trigger('click')
+    await nextTick()
+    await wrapper.findAll('.mail-lang-item')[0].trigger('click')
+    await flushPromises()
+    expect(wrapper.find('.mail-reader__translate-bar').exists()).toBe(true)
+
+    apiGet.mockResolvedValue({ message: { ...detail, id: 6, subject: '另一封' } })
+    await wrapper.setProps({ messageId: 6 })
+    await flushPromises()
+
+    expect(wrapper.find('.mail-reader__translate-bar').exists()).toBe(false)
   })
 })
