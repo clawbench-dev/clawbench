@@ -37,22 +37,42 @@
       v-if="mode === 'menu' && (alwaysMore || hiddenItems.length > 0)"
       v-model:show="menuOpen"
       :target-element="moreBtnRef"
-      :menu-items-count="hiddenItems.length + 4"
+      :menu-items-count="menuItemCount"
       anchor="right"
     >
-      <button
-        v-for="item in hiddenItems"
-        :key="item.key"
-        class="ab-menu-item"
-        :disabled="item.disabled"
-        @click="runItem(item)"
-      >
-        <span class="ab-menu-icon" v-html="item.iconHtml" />
-        <span class="ab-menu-text">{{ item.label }}</span>
-      </button>
-      <!-- Permanent menu entries the caller owns (e.g. a file's "delete"),
-           rendered in the same popup so there is one "more" affordance. -->
-      <slot name="menu-extra" />
+      <!-- Second level: a row whose action opens a list of its own (the file
+           header's "translate" → languages). Drill-down instead of a flyout:
+           one popup, works on touch, and no second panel to position. -->
+      <template v-if="activeSub">
+        <button class="ab-menu-item ab-menu-item--back" @click.stop="activeSub = null">
+          <ChevronLeft :size="14" class="ab-menu-chevron" />
+          <span class="ab-menu-text">{{ t('common.back') }}</span>
+        </button>
+        <button
+          v-for="(child, i) in activeSub.children"
+          :key="i"
+          class="ab-menu-item"
+          @click.stop="runChild(child)"
+        >
+          <span class="ab-menu-text">{{ child.label }}</span>
+        </button>
+      </template>
+      <template v-else>
+        <button
+          v-for="item in hiddenItems"
+          :key="item.key"
+          class="ab-menu-item"
+          :disabled="item.disabled"
+          @click.stop="onItemClick(item)"
+        >
+          <span class="ab-menu-icon" v-html="item.iconHtml" />
+          <span class="ab-menu-text">{{ item.label }}</span>
+          <ChevronRight v-if="item.children" :size="14" class="ab-menu-chevron" />
+        </button>
+        <!-- Permanent menu entries the caller owns (e.g. a file's "delete"),
+             rendered in the same popup so there is one "more" affordance. -->
+        <slot name="menu-extra" />
+      </template>
     </PopupMenu>
   </div>
 </template>
@@ -84,9 +104,9 @@
  * Design notes: docs/spec/client/design-guide.md
  * 「图标按钮：空间够就带上文字标签」.
  */
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { MoreHorizontal } from 'lucide-vue-next'
+import { ChevronLeft, ChevronRight, MoreHorizontal } from 'lucide-vue-next'
 import PopupMenu from '@/components/common/PopupMenu.vue'
 import { attachDragScroll, canDragScroll } from '@/utils/dragScroll'
 
@@ -116,6 +136,13 @@ const props = withDefaults(
      * permanent menu entries (a file's delete, details, …).
      */
     alwaysMore?: boolean
+    /**
+     * Optional second level for a menu row. Return the entries to turn that
+     * row into a nested list (its own button is not clicked then), or null to
+     * leave it a plain item. Only rows that were folded into the menu consult
+     * this — a visible button keeps its own popup.
+     */
+    submenu?: (el: HTMLElement) => { label: string; run: () => void }[] | null
   }>(),
   {
     mode: 'menu',
@@ -138,15 +165,33 @@ const overflowing = ref(false)
 const dragging = ref(false)
 const menuOpen = ref(false)
 
+interface MenuChild {
+  label: string
+  run: () => void
+}
+
 interface HiddenItem {
   key: number
   label: string
   iconHtml: string
   disabled: boolean
   run: () => void
+  /** Present when this row opens a second level instead of acting itself. */
+  children?: MenuChild[]
 }
 
 const hiddenItems = ref<HiddenItem[]>([])
+/** The row whose second level is on screen, or null for the first level. */
+const activeSub = ref<HiddenItem | null>(null)
+const menuItemCount = computed(() =>
+  activeSub.value ? (activeSub.value.children?.length ?? 0) + 1 : hiddenItems.value.length + 4,
+)
+
+// Reopening the menu must start at the first level, never on the language
+// list the user happened to open last time.
+watch(menuOpen, (open) => {
+  if (!open) activeSub.value = null
+})
 
 let stopDrag: (() => void) | null = null
 let observer: ResizeObserver | null = null
@@ -357,13 +402,17 @@ function measure(): void {
   // menu is where the user needs it spelled out.
   hiddenItems.value = hidden
     .filter(el => el.getAttribute('title') || el.getAttribute('aria-label'))
-    .map((el, i) => ({
-    key: i,
-    label: el.getAttribute('title') || el.getAttribute('aria-label') || '',
-    iconHtml: el.querySelector('svg')?.outerHTML || '',
-    disabled: (el as HTMLButtonElement).disabled === true,
-    run: () => el.click(),
-  }))
+    .map((el, i) => {
+    const children = props.submenu?.(el) || undefined
+    return {
+      key: i,
+      label: el.getAttribute('title') || el.getAttribute('aria-label') || '',
+      iconHtml: el.querySelector('svg')?.outerHTML || '',
+      disabled: (el as HTMLButtonElement).disabled === true,
+      run: () => el.click(),
+      ...(children && children.length > 0 ? { children } : {}),
+    }
+  })
   if (hiddenItems.value.length === 0 && !props.alwaysMore) menuOpen.value = false
 
   updateScrollState()
@@ -454,6 +503,20 @@ function onResize(): void {
 function runItem(item: HiddenItem): void {
   menuOpen.value = false
   item.run()
+}
+
+/** A row with a second level opens it; every other row acts immediately. */
+function onItemClick(item: HiddenItem): void {
+  if (item.children && item.children.length > 0) {
+    activeSub.value = item
+    return
+  }
+  runItem(item)
+}
+
+function runChild(child: MenuChild): void {
+  menuOpen.value = false
+  child.run()
 }
 
 onMounted(() => {

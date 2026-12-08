@@ -37,7 +37,7 @@
     </div>
 
     <!-- Region 2: Toolbar (ResizeObserver target) -->
-    <ActionBar ref="actionsRef" class="header-actions" mode="menu" align="end" size="header" always-more>
+    <ActionBar ref="actionsRef" class="header-actions" mode="menu" align="end" size="header" always-more :submenu="translateSubmenu">
       <!-- Refresh button — first in the toolbar, and the last to collapse. -->
       <RefreshButton v-if="hasTextContent && !isUntitled" data-toolbar-id="refresh" icon="RotateCw" class="file-header-btn" :loading="refreshing" :disabled="refreshing" :title="t('nav.refresh')" @click.stop="handleRefresh">
       </RefreshButton>
@@ -326,6 +326,16 @@ const translateOpen = ref(false)
 function pickTranslateLang(code) {
   translateOpen.value = false
   emit('translate', code)
+}
+
+/**
+ * When the translate button is folded into the "more" menu, its row opens the
+ * language list as a second level — the button's own popup is anchored to a
+ * hidden element and would land nowhere.
+ */
+function translateSubmenu(el) {
+  if (el.getAttribute('data-toolbar-id') !== 'translate') return null
+  return SUPPORTED_LOCALES.map((l) => ({ label: l.label, run: () => emit('translate', l.code) }))
 }
 
 /** The More menu belongs to ActionBar; outside-click, Escape and positioning are

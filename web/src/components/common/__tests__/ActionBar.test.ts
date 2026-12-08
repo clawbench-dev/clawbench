@@ -4,7 +4,11 @@ import { createI18n } from 'vue-i18n'
 import { defineComponent, h, nextTick, ref } from 'vue'
 import ActionBar from '@/components/common/ActionBar.vue'
 
-const i18n = createI18n({ legacy: false, locale: 'en', messages: { en: { nav: { more: 'More' } } } })
+const i18n = createI18n({
+  legacy: false,
+  locale: 'en',
+  messages: { en: { nav: { more: 'More' }, common: { back: 'Back' } } },
+})
 
 /**
  * ActionBar is the single control behind every icon row: it decides the folding
@@ -30,6 +34,8 @@ function mountBar(opts: {
   alwaysMore?: boolean
   /** Give every button a title (default). Turn off to cover untitled buttons. */
   titled?: boolean
+  /** Second level for a folded row (see ActionBar's `submenu`). */
+  submenu?: (el: HTMLElement) => { label: string; run: () => void }[] | null
 } = {}) {
   const count = opts.count ?? 3
   const titled = opts.titled ?? true
@@ -41,7 +47,7 @@ function mountBar(opts: {
     render() {
       return h(
         ActionBar,
-        { ref: barRef, mode: opts.mode ?? 'menu', alwaysMore: opts.alwaysMore },
+        { ref: barRef, mode: opts.mode ?? 'menu', alwaysMore: opts.alwaysMore, submenu: opts.submenu },
         {
           default: () => Array.from({ length: count }, (_, i) =>
             h('button', { class: 'btn', title: titled ? `Action ${i + 1}` : undefined }, [h('span', { class: 'icon' })]),
@@ -491,5 +497,101 @@ describe('ActionBar — row gap', () => {
   it('lets a keyboard-like strip ask for zero', () => {
     const wrapper = mountWith({ gap: 0 })
     expect((wrapper.element as HTMLElement).style.gap).toBe('calc(0 * var(--dp))')
+  })
+})
+
+describe('ActionBar — second level', () => {
+  // A folded row may own a list of its own (the file header's translate →
+  // languages). Its button is display:none, so its own popup would anchor to a
+  // zero-size box; the menu has to offer the list itself.
+  it('opens a nested list instead of clicking the hidden button', async () => {
+    const runLang = vi.fn()
+    const { wrapper, measure } = mountBar({
+      count: 5,
+      sizes: { icon: 300, available: 100 },
+      submenu: el => (el.getAttribute('title') === 'Action 3'
+        ? [
+            { label: '简体中文', run: runLang },
+            { label: 'English', run: () => {} },
+          ]
+        : null),
+    })
+    measure()
+    await nextTick()
+    await wrapper.find('[data-ab-more]').trigger('click')
+    await flushPromises()
+    await nextTick()
+    await nextTick()
+
+    const rows = () => Array.from(document.body.querySelectorAll('.ab-menu-item'))
+    const parent = rows().find(el => (el.textContent ?? '').includes('Action 3'))
+    expect(parent, 'the row is listed').toBeTruthy()
+    expect(parent!.querySelector('.ab-menu-chevron'), 'the row shows it has a list').toBeTruthy()
+
+    ;(parent as HTMLElement).click()
+    await nextTick()
+    await nextTick()
+    const labels = rows().map(el => (el.textContent ?? '').trim())
+    expect(labels).toContain('简体中文')
+    expect(labels, 'the first level is replaced, not stacked').not.toContain('Action 3')
+
+    const zh = rows().find(el => (el.textContent ?? '').includes('简体中文')) as HTMLElement
+    zh.click()
+    await flushPromises()
+    expect(runLang).toHaveBeenCalledTimes(1)
+    expect(document.body.querySelector('.popup-menu'), 'picking closes the menu').toBeNull()
+  })
+
+  it('returns to the first level without running anything', async () => {
+    const runLang = vi.fn()
+    const { wrapper, measure } = mountBar({
+      count: 5,
+      sizes: { icon: 300, available: 100 },
+      submenu: el => (el.getAttribute('title') === 'Action 2'
+        ? [{ label: '简体中文', run: runLang }]
+        : null),
+    })
+    measure()
+    await nextTick()
+    await wrapper.find('[data-ab-more]').trigger('click')
+    await flushPromises()
+    await nextTick()
+    await nextTick()
+
+    const rows = () => Array.from(document.body.querySelectorAll('.ab-menu-item'))
+    ;(rows().find(el => (el.textContent ?? '').includes('Action 2')) as HTMLElement).click()
+    await nextTick()
+    ;(rows().find(el => (el.textContent ?? '').includes('Back')) as HTMLElement).click()
+    await nextTick()
+
+    const labels = rows().map(el => (el.textContent ?? '').trim())
+    expect(labels.some(l => l.includes('Action 5')), 'first level is back').toBe(true)
+    expect(runLang).not.toHaveBeenCalled()
+    expect(document.body.querySelector('.popup-menu'), 'going back keeps the menu open').not.toBeNull()
+  })
+
+  it('leaves plain rows acting immediately', async () => {
+    const runAction = vi.fn()
+    const { bar, wrapper, measure } = mountBar({
+      count: 3,
+      sizes: { icon: 300, available: 100 },
+    })
+    const buttons = Array.from(bar.children).filter(
+      (el): el is HTMLElement => el instanceof HTMLElement && el.tagName === 'BUTTON' && !el.hasAttribute('data-ab-more'),
+    )
+    buttons[1].addEventListener('click', runAction)
+    measure()
+    await nextTick()
+    await wrapper.find('[data-ab-more]').trigger('click')
+    await flushPromises()
+    await nextTick()
+    await nextTick()
+
+    const row = Array.from(document.body.querySelectorAll('.ab-menu-item'))
+      .find(el => (el.textContent ?? '').includes('Action 2')) as HTMLElement
+    row.click()
+    await flushPromises()
+    expect(runAction).toHaveBeenCalledTimes(1)
+    expect(document.body.querySelector('.popup-menu')).toBeNull()
   })
 })

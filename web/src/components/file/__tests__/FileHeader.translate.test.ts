@@ -103,4 +103,23 @@ describe('FileHeader translate', () => {
     const w = mountHeader({ canTranslate: true, translateBusy: true })
     expect(w.find('[data-toolbar-id="translate"]').attributes('disabled')).toBeDefined()
   })
+
+  it('gives the folded translate row the language list as a second level', () => {
+    const w = mountHeader({ canTranslate: true })
+    const submenu = w.findComponent({ name: 'ActionBar' }).props('submenu')
+    expect(typeof submenu).toBe('function')
+
+    // Only the translate row opens a list; every other folded row keeps acting.
+    const other = document.createElement('button')
+    other.setAttribute('data-toolbar-id', 'search')
+    expect(submenu(other)).toBeNull()
+
+    const el = document.createElement('button')
+    el.setAttribute('data-toolbar-id', 'translate')
+    const entries = submenu(el)
+    expect(entries.map((e: { label: string }) => e.label)).toEqual(['简体中文', 'English'])
+
+    entries[0].run()
+    expect(w.emitted('translate')).toEqual([['zh']])
+  })
 })
