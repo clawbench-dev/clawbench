@@ -194,6 +194,12 @@ func (m *Manager) handleIncomingWithMedia(ctx context.Context, data *chatbot.Bot
 	sessionID, sessionTitle, err := common.ResolveTarget(sessionMessenger, route, sticky)
 	if err != nil {
 		slog.Warn("dingtalk: session command resolve failed", "error", err, "session_id", route.SessionID)
+		// The stored session was deleted: report it AND hand back a fresh list,
+		// because every number past the deleted one has shifted.
+		if errors.Is(err, common.ErrSessionGone) {
+			m.commandRunner(data, staffID).SendList(ctx, common.T("PushPickSessionGone"))
+			return
+		}
 		_ = replier.SimpleReplyText(ctx, data.SessionWebhook, []byte(err.Error()))
 		return
 	}
@@ -204,7 +210,7 @@ func (m *Manager) handleIncomingWithMedia(ctx context.Context, data *chatbot.Bot
 	info, err := sessionMessenger.GetSessionInfo(sessionID)
 	if err != nil {
 		slog.Warn("dingtalk: session unavailable", "error", err, "session_id", sessionID)
-		_ = replier.SimpleReplyText(ctx, data.SessionWebhook, []byte(common.T("PushSessionUnavailable")))
+		m.commandRunner(data, staffID).SendList(ctx, common.T("PushPickSessionGone"))
 		return
 	}
 
@@ -342,6 +348,12 @@ func (m *Manager) deliverToSession(ctx context.Context, data *chatbot.BotCallbac
 	sessionID, sessionTitle, err := common.ResolveTarget(sessionMessenger, route, sticky)
 	if err != nil {
 		slog.Warn("dingtalk: session command resolve failed", "error", err, "session_id", route.SessionID)
+		// The stored session was deleted: report it AND hand back a fresh list,
+		// because every number past the deleted one has shifted.
+		if errors.Is(err, common.ErrSessionGone) {
+			m.commandRunner(data, staffID).SendList(ctx, common.T("PushPickSessionGone"))
+			return
+		}
 		_ = replier.SimpleReplyText(ctx, data.SessionWebhook, []byte(err.Error()))
 		return
 	}

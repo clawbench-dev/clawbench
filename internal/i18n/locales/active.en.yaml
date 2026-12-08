@@ -307,7 +307,7 @@ PushMultipleRunningSessions: 'Multiple running sessions matched; use a longer ID
 PushMultipleSessions: 'Multiple sessions matched; use a longer ID ({{.ID}}…)'
 PushSessionNotFound: Session {{.ID}} not found
 PushInvalidSessionID: 'Invalid session ID (8+ hex characters required): {{.ID}}'
-PushRecentSessionUnavailable: 'The recent session is unavailable; pick again with /ls: {{.Error}}'
+PushRecentSessionUnavailable: 'That session no longer exists: {{.Error}}'
 PushShowTitle: Last reply
 PushShowEmpty: This session has no completed reply yet.
 PushShowRunning: 'A turn is still running; the reply below is the PREVIOUS completed one.'

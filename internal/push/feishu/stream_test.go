@@ -935,8 +935,8 @@ func TestOnMessageReceive_FileWithUnavailableStickySession(t *testing.T) {
 	if sent {
 		t.Error("a file whose sticky session is gone must not be sent anywhere")
 	}
-	if !strings.Contains(got, "/ls") {
-		t.Errorf("reply should point at /ls, got %s", got)
+	if !strings.Contains(got, common.T("PushPickSessionGone")) {
+		t.Errorf("reply should say the session is gone and carry a fresh list, got %s", got)
 	}
 }
 

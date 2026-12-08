@@ -242,6 +242,12 @@ func (m *Manager) handleIncomingWithMedia(ctx context.Context, openID, text, bod
 	sessionID, sessionTitle, err := common.ResolveTarget(sessionMessenger, route, sticky)
 	if err != nil {
 		slog.Warn("feishu: session command resolve failed", "error", err, "session_id", route.SessionID)
+		// The stored session was deleted: report it AND hand back a fresh list,
+		// because every number past the deleted one has shifted.
+		if errors.Is(err, common.ErrSessionGone) {
+			m.commandRunner(openID).SendList(ctx, common.T("PushPickSessionGone"))
+			return
+		}
 		_ = m.SendPostMessage(ctx, openID, common.T("PushErrorTitle"), err.Error())
 		return
 	}
@@ -369,6 +375,12 @@ func (m *Manager) deliverToSession(ctx context.Context, openID string, route com
 	sessionID, sessionTitle, err := common.ResolveTarget(sessionMessenger, route, sticky)
 	if err != nil {
 		slog.Warn("feishu: session command resolve failed", "error", err, "session_id", route.SessionID)
+		// The stored session was deleted: report it AND hand back a fresh list,
+		// because every number past the deleted one has shifted.
+		if errors.Is(err, common.ErrSessionGone) {
+			m.commandRunner(openID).SendList(ctx, common.T("PushPickSessionGone"))
+			return
+		}
 		_ = m.SendPostMessage(ctx, openID, common.T("PushErrorTitle"), err.Error())
 		return
 	}

@@ -2,6 +2,7 @@ package wechat
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strings"
@@ -337,6 +338,12 @@ func (m *Manager) deliverToSession(ctx context.Context, userID, token string, ro
 	sessionID, sessionTitle, err := common.ResolveTarget(sessionMessenger, route, sticky)
 	if err != nil {
 		slog.Warn("wechat: session command resolve failed", "error", err, "session_id", route.SessionID)
+		// The stored session was deleted: report it AND hand back a fresh list,
+		// because every number past the deleted one has shifted.
+		if errors.Is(err, common.ErrSessionGone) {
+			m.commandRunner(userID, token).SendList(ctx, common.T("PushPickSessionGone"))
+			return
+		}
 		_ = m.SendText(ctx, userID, err.Error(), token)
 		return
 	}

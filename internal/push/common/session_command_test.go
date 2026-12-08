@@ -1,6 +1,7 @@
 package common
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -101,8 +102,12 @@ func TestResolveTarget(t *testing.T) {
 		if err == nil {
 			t.Fatal("expected an error for an unavailable sticky session")
 		}
-		if !strings.Contains(err.Error(), "/ls") {
-			t.Errorf("error should point the user at /ls, got %v", err)
+		if !strings.Contains(err.Error(), "no longer exists") &&
+			!strings.Contains(err.Error(), "不存在") {
+			t.Errorf("error should say the session is gone, got %v", err)
+		}
+		if !errors.Is(err, ErrSessionGone) {
+			t.Errorf("error must carry ErrSessionGone so channels refresh the list, got %v", err)
 		}
 	})
 }

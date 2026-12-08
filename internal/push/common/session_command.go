@@ -235,7 +235,7 @@ func ResolveTarget(messenger SessionMessenger, route Route, stickySessionID stri
 		info, infoErr := messenger.GetSessionInfo(route.SessionID)
 		if infoErr != nil {
 			return "", "", fmt.Errorf("%s: %w",
-				T("PushRecentSessionUnavailable", map[string]any{"Error": infoErr.Error()}), infoErr)
+				T("PushRecentSessionUnavailable", map[string]any{"Error": infoErr.Error()}), ErrSessionGone)
 		}
 		return info.ID, info.Title, nil
 	}
@@ -252,10 +252,16 @@ func ResolveTarget(messenger SessionMessenger, route Route, stickySessionID stri
 		// message is what the user sees, but callers may still want to match the
 		// cause. Wrapping with %w (not errors.New) preserves that.
 		return "", "", fmt.Errorf("%s: %w",
-			T("PushRecentSessionUnavailable", map[string]any{"Error": err.Error()}), err)
+			T("PushRecentSessionUnavailable", map[string]any{"Error": err.Error()}), ErrSessionGone)
 	}
 	return info.ID, info.Title, nil
 }
+
+// ErrSessionGone marks a resolve failure whose stored session no longer exists
+// (deleted or archived since it was shown). Channels match it with errors.Is to
+// refresh the numbered list instead of only reporting the failure: the numbers
+// the user holds shifted with the deletion.
+var ErrSessionGone = errors.New("session gone")
 
 // ResolveCommandTarget resolves the target of a /show or /stop command.
 //

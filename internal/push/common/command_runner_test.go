@@ -2,6 +2,7 @@ package common
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 )
@@ -336,5 +337,31 @@ func TestPickLiveSession_DoesNotRefresh(t *testing.T) {
 	}
 	if len(h.sent) != 0 {
 		t.Fatalf("a live pick must not resend the list, got %+v", h.sent)
+	}
+}
+
+// A resolve against a deleted session must carry ErrSessionGone: the channels
+// match that marker with errors.Is to refresh the numbered list instead of only
+// reporting the failure (the numbers the user holds shifted with the deletion).
+func TestResolveTarget_DeadSessionMarksSessionGone(t *testing.T) {
+	m := &mockMessenger{
+		sessions: []SessionInfo{{ID: "live", Title: "Still here", ProjectPath: "/p/a"}},
+	}
+
+	// An explicit target that is gone.
+	_, _, err := ResolveTarget(m, Route{Kind: RouteToSession, SessionID: "gone"}, "")
+	if !errors.Is(err, ErrSessionGone) {
+		t.Fatalf("explicit dead target err = %v, want ErrSessionGone", err)
+	}
+
+	// A sticky target that is gone (the ordinary-message path).
+	_, _, err = ResolveTarget(m, Route{Kind: RouteToSession}, "gone")
+	if !errors.Is(err, ErrSessionGone) {
+		t.Fatalf("sticky dead target err = %v, want ErrSessionGone", err)
+	}
+
+	// A live sticky target must not carry the marker.
+	if _, _, err := ResolveTarget(m, Route{Kind: RouteToSession}, "live"); err != nil {
+		t.Fatalf("live target err = %v, want nil", err)
 	}
 }

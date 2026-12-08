@@ -1110,8 +1110,8 @@ func TestOnChatBotMessage_FileWithUnavailableStickySession(t *testing.T) {
 	if *gotCode != "" {
 		t.Errorf("must not download when the sticky session is gone, got code %q", *gotCode)
 	}
-	if !strings.Contains(string(*reply), "/ls") {
-		t.Errorf("reply should point at /ls, got %s", string(*reply))
+	if !strings.Contains(string(*reply), common.T("PushPickSessionGone")) {
+		t.Errorf("reply should say the session is gone and carry a fresh list, got %s", string(*reply))
 	}
 }
 
@@ -2212,5 +2212,58 @@ func TestHandleIncomingWithMedia_ListSessionsWithAttachmentIsRefused(t *testing.
 	}
 	if strings.Contains(got, common.T("PushSessionListIntro")) {
 		t.Errorf("the list must not be answered when the attachment is refused, got %s", got)
+	}
+}
+
+// An ordinary message to a sticky session that has been deleted must hand back
+// a refreshed list with a note, not just the "unavailable" error text: every
+// number past the deleted row has shifted, so the user must re-pick against a
+// live table.
+func TestDeliverToSession_DeadStickySessionRefreshesList(t *testing.T) {
+	origDB := db
+	defer func() { db = origDB }()
+	db = &mockDBWithCallback{
+		upsertFn:  func(_, _, _, _ string) error { return nil },
+		getLastFn: func(string) (string, error) { return "dead-session-id", nil },
+	}
+
+	origMessenger := sessionMessenger
+	defer func() { sessionMessenger = origMessenger }()
+
+	// The list the messenger can produce: only the live session.
+	sessionMessenger = &mockSessionMessenger{
+		runningSessions: []common.SessionInfo{},
+		allSessions: []common.SessionInfo{
+			{ID: "live-session-id", Title: "Live", ProjectPath: "/proj/live"},
+		},
+	}
+
+	var replyBody []byte
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		replyBody, _ = io.ReadAll(r.Body)
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer server.Close()
+
+	mgr := &Manager{}
+	data := &chatbot.BotCallbackDataModel{
+		ConversationType: "1",
+		SenderStaffId:    "staff123",
+		SenderNick:       "TestUser",
+		ConversationId:   "conv1",
+		SessionWebhook:   server.URL,
+		Text:             chatbot.BotCallbackDataTextModel{Content: "hi"},
+	}
+
+	if _, err := mgr.onChatBotMessage(context.Background(), data); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	body := string(replyBody)
+	if !strings.Contains(body, common.T("PushPickSessionGone")) {
+		t.Errorf("reply must say the session is gone:\n%s", body)
+	}
+	if !strings.Contains(body, "Live") {
+		t.Errorf("reply must carry the refreshed list:\n%s", body)
 	}
 }
