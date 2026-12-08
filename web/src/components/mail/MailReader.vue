@@ -181,6 +181,7 @@ import EmptyState from '@/components/common/EmptyState.vue'
 import LoadingIndicator from '@/components/common/LoadingIndicator.vue'
 import PopupMenu from '@/components/common/PopupMenu.vue'
 import { apiGet, apiPost } from '@/utils/api'
+import { TRANSLATE_TIMEOUT_MS } from '@/utils/apiTimeouts'
 import { appLog } from '@/utils/appLog'
 import { buildMailDocument, hasRemoteImages } from '@/utils/mailHtml'
 import {
@@ -330,6 +331,7 @@ async function translate(code: string, refresh = false): Promise<void> {
     const data = await apiPost<{ translation: MailTranslation }>(
       `/api/mail/messages/${d.id}/translate`,
       { targetLang: code, refresh },
+      { timeoutMs: TRANSLATE_TIMEOUT_MS },
     )
     // The user may have moved to another mail while the model was working; a
     // late answer must not land on the new message.

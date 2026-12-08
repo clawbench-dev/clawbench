@@ -332,7 +332,7 @@ describe('MailReader', () => {
     await languages[0].trigger('click')
     await flushPromises()
 
-    expect(apiPost).toHaveBeenCalledWith('/api/mail/messages/5/translate', { targetLang: 'zh', refresh: false })
+    expect(apiPost).toHaveBeenCalledWith('/api/mail/messages/5/translate', { targetLang: 'zh', refresh: false }, { timeoutMs: 1_800_000 })
     expect(wrapper.find('.mail-reader__text').text()).toContain('第一行译文')
 
     // The bar says which language is on screen and can go back to the source.

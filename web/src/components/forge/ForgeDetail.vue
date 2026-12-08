@@ -265,6 +265,7 @@ import CodeLinkPreview from '@/components/file/CodeLinkPreview.vue'
 import { appLog } from '@/utils/appLog'
 import RichTextBlock from '@/components/chat/RichTextBlock.vue'
 import { apiPost } from '@/utils/api'
+import { TRANSLATE_TIMEOUT_MS } from '@/utils/apiTimeouts'
 import { useToast } from '@/composables/useToast'
 import { SUPPORTED_LOCALES } from '@/i18n/locales'
 
@@ -340,7 +341,7 @@ async function requestTranslation(text: string, lang: string, refresh = false): 
     text,
     targetLang: lang,
     refresh,
-  })
+  }, { timeoutMs: TRANSLATE_TIMEOUT_MS })
   return data.translation.text
 }
 

@@ -1494,7 +1494,7 @@ describe('FileViewer', () => {
 
       expect(mockApiPost).toHaveBeenCalledWith('/api/ai/translate', {
         text: '# Title\n\nHello', targetLang: 'zh', refresh: false,
-      })
+      }, { timeoutMs: 1_800_000 })
       expect(wrapper.findComponent({ name: 'MarkdownPreview' }).props('file').content).toBe('# 标题\n\n你好')
       expect(wrapper.find('.file-translate-bar').exists()).toBe(true)
 
@@ -1524,7 +1524,7 @@ describe('FileViewer', () => {
 
       expect(mockApiPost).toHaveBeenCalledWith('/api/ai/translate/fragments', {
         fragments: ['name', 'qty', 'apple', '3'], targetLang: 'zh', refresh: false,
-      })
+      }, { timeoutMs: 1_800_000 })
       expect(wrapper.findComponent({ name: 'TablePreviewBody' }).props('translated')).toEqual({
         headers: ['名称', '数量'],
         rows: [['苹果', '3']],

@@ -160,7 +160,7 @@ describe('ForgeDetail translation', () => {
 
     expect(apiPost).toHaveBeenCalledWith('/api/ai/translate', {
       text: 'Hello body', targetLang: 'zh', refresh: false,
-    })
+    }, { timeoutMs: 1_800_000 })
     expect(w.find('.forge-detail-content').text()).toContain('你好正文')
 
     // The bar offers the original, and switching back is local (no new call).
@@ -185,7 +185,7 @@ describe('ForgeDetail translation', () => {
     // No language picked yet: the interface language is the target.
     expect(apiPost).toHaveBeenCalledWith('/api/ai/translate', {
       text: 'Comment text', targetLang: 'zh', refresh: false,
-    })
+    }, { timeoutMs: 1_800_000 })
     expect(w.find('.forge-comment-body').text()).toContain('评论译文')
 
     await w.find('.forge-comment-translate').trigger('click')

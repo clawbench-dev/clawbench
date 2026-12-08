@@ -390,6 +390,7 @@ import TocDock from './TocDock.vue'
 import { getFileType } from '@/utils/fileType.ts'
 import { parseTable } from '@/utils/csvTable'
 import { apiPost } from '@/utils/api'
+import { TRANSLATE_TIMEOUT_MS } from '@/utils/apiTimeouts'
 import { SUPPORTED_LOCALES } from '@/i18n/locales'
 import { store } from '@/stores/app.ts'
 import { useAppMode } from '@/composables/useAppMode.ts'
@@ -540,7 +541,7 @@ async function translateTo(lang, refresh = false) {
                 fragments: cells,
                 targetLang: lang,
                 refresh,
-            })
+            }, { timeoutMs: TRANSLATE_TIMEOUT_MS })
             const headers = res.translations.slice(0, parsed.headers.length)
             const rows = []
             let at = parsed.headers.length
@@ -554,7 +555,7 @@ async function translateTo(lang, refresh = false) {
                 text: f.content ?? '',
                 targetLang: lang,
                 refresh,
-            })
+            }, { timeoutMs: TRANSLATE_TIMEOUT_MS })
             textTranslation.value = res.translation.text
         }
         translateLang.value = lang
