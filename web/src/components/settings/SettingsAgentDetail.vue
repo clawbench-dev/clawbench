@@ -90,6 +90,13 @@
       <AgentMCPSection :agent="agent ?? null" />
     </SettingsCard>
 
+    <!-- Per-agent skill whitelist. Which cross-agent skills may be injected
+         into this agent's prompt; its own built-in skills are shown read-only.
+         Shown for every backend: ClawBench does the injecting, not the CLI. -->
+    <SettingsCard :title="t('settings.items.skillsAgentSection')">
+      <AgentSkillsSection :agent="agent ?? null" />
+    </SettingsCard>
+
     <!-- Copy / install / disable / delete on the same row. This page only ever
          shows an agent that IS installed, so the install button is always the
          "reinstall / upgrade" path here — the first-install entry is the welcome
@@ -246,6 +253,7 @@ import { useI18n } from 'vue-i18n'
 import SettingsItem from './SettingsItem.vue'
 import { CUSTOM_OPTION_VALUE } from './settingsFieldMap'
 import AgentMCPSection from './AgentMCPSection.vue'
+import AgentSkillsSection from './AgentSkillsSection.vue'
 import AgentToolPolicySection from './AgentToolPolicySection.vue'
 import SettingsCard from './SettingsCard.vue'
 import CopyAgentDialog from './CopyAgentDialog.vue'

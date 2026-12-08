@@ -71,7 +71,7 @@ func setupSkillsEnv(t *testing.T) {
 	// installed skills.
 	setSkillTestHome(t, t.TempDir())
 	model.ConfigInstance = model.Config{
-		Skills: model.SkillsConfig{Enabled: true, Dirs: []string{filepath.Join(root, "user")}, RefreshHours: 6},
+		Skills: model.SkillsConfig{Dirs: []string{filepath.Join(root, "user")}, RefreshHours: 6},
 	}
 
 	native := filepath.Join(root, "native")
@@ -102,7 +102,6 @@ func TestServeSkills_List(t *testing.T) {
 
 	var resp skillsListResponse
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
-	assert.True(t, resp.Enabled)
 	assert.Equal(t, 6, resp.RefreshHours)
 	require.Len(t, resp.Skills, 1)
 	assert.Equal(t, "demo", resp.Skills[0].Name)
@@ -124,7 +123,7 @@ func TestServeSkills_BackendsResolveThroughAgent(t *testing.T) {
 	root := t.TempDir()
 	model.DataDir = root
 	setSkillTestHome(t, t.TempDir())
-	model.ConfigInstance = model.Config{Skills: model.SkillsConfig{Enabled: true}}
+	model.ConfigInstance = model.Config{Skills: model.SkillsConfig{}}
 
 	native := filepath.Join(root, "native")
 	writeSkillMD(t, filepath.Join(native, "demo"), "demo")
@@ -160,7 +159,7 @@ func TestServeSkills_SharedHasNoBackends(t *testing.T) {
 	model.DataDir = root
 	home := t.TempDir()
 	setSkillTestHome(t, home)
-	model.ConfigInstance = model.Config{Skills: model.SkillsConfig{Enabled: true}}
+	model.ConfigInstance = model.Config{Skills: model.SkillsConfig{}}
 
 	shared := filepath.Join(home, skill.SharedSkillsDir)
 	writeSkillMD(t, filepath.Join(shared, "generic"), "generic")
@@ -197,7 +196,7 @@ func TestServeSkills_ListsCurrentProjectSkills(t *testing.T) {
 	isolateSkillGlobals(t)
 	model.DataDir = t.TempDir()
 	setSkillTestHome(t, t.TempDir())
-	model.ConfigInstance = model.Config{Skills: model.SkillsConfig{Enabled: true}}
+	model.ConfigInstance = model.Config{Skills: model.SkillsConfig{}}
 	model.GetBackendRegistry()
 	model.BackendRegistry = nil
 	model.ReplaceAgents(nil, nil)
@@ -233,7 +232,7 @@ func TestServeSkills_NoProjectCookieOmitsProjectSkills(t *testing.T) {
 	isolateSkillGlobals(t)
 	model.DataDir = t.TempDir()
 	setSkillTestHome(t, t.TempDir())
-	model.ConfigInstance = model.Config{Skills: model.SkillsConfig{Enabled: true}}
+	model.ConfigInstance = model.Config{Skills: model.SkillsConfig{}}
 	model.GetBackendRegistry()
 	model.BackendRegistry = nil
 	model.ReplaceAgents(nil, nil)
@@ -365,7 +364,7 @@ func TestServeSkills_ListSortsByNameThenPath(t *testing.T) {
 	isolateSkillGlobals(t)
 	model.DataDir = root
 	setSkillTestHome(t, t.TempDir())
-	model.ConfigInstance = model.Config{Skills: model.SkillsConfig{Enabled: true}}
+	model.ConfigInstance = model.Config{Skills: model.SkillsConfig{}}
 
 	// Two sources, each with a "zeta" skill; plus one "alpha". Different dirs
 	// give the same-name entries distinct paths.
@@ -412,7 +411,6 @@ func TestPersistSkillSyncState_WritesOutcome(t *testing.T) {
 	model.DataDir = t.TempDir()
 	model.ConfigInstance = model.Config{
 		Skills: model.SkillsConfig{
-			Enabled: true,
 			Repos: []model.SkillRepo{
 				{URL: "https://example.com/a.git", Slug: "a", LastError: "old"},
 				{URL: "https://example.com/b.git", Slug: "b"},
@@ -450,7 +448,6 @@ func TestPersistSkillSyncState_RestoresConfigOnWriteFailure(t *testing.T) {
 
 	model.ConfigInstance = model.Config{
 		Skills: model.SkillsConfig{
-			Enabled:    true,
 			LastError:  "at-entry",
 			LastSyncAt: 7,
 		},
@@ -481,8 +478,9 @@ func TestServeConfig_Patch_SkillsApplied(t *testing.T) {
 	dirsJSON, err := json.Marshal([]string{dirA, dirB})
 	require.NoError(t, err)
 	body := fmt.Sprintf(
-		`{"skills":{"enabled":true,"dirs":%s,"refresh_hours":3,"repos":[{"url":"https://github.com/org/skills.git"}]}}`,
-		dirsJSON)
+		`{"skills":{"dirs":%s,"refresh_hours":3,"repos":[{"url":"https://github.com/org/skills.git"}]}}`,
+		dirsJSON,
+	)
 	req := httptest.NewRequest(http.MethodPatch, "/api/config", strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	withAuthCookie(req, model.SessionToken)
@@ -490,7 +488,6 @@ func TestServeConfig_Patch_SkillsApplied(t *testing.T) {
 
 	require.Equal(t, http.StatusOK, w.Code)
 
-	assert.True(t, model.ConfigInstance.Skills.Enabled)
 	assert.Equal(t, []string{dirA, dirB}, model.ConfigInstance.Skills.Dirs)
 	assert.Equal(t, 3, model.ConfigInstance.Skills.RefreshHours)
 	require.Len(t, model.ConfigInstance.Skills.Repos, 1)
@@ -498,7 +495,7 @@ func TestServeConfig_Patch_SkillsApplied(t *testing.T) {
 	// A slug is derived so the checkout directory is stable.
 	assert.NotEmpty(t, model.ConfigInstance.Skills.Repos[0].Slug)
 
-	// All four fields are hot-reloadable — no restart dialog.
+	// Every field is hot-reloadable — no restart dialog.
 	var resp map[string]any
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
 	assert.False(t, resp["needs_restart"].(bool))
@@ -525,7 +522,7 @@ func TestServeConfig_Patch_SkillsDirsTriggersScan(t *testing.T) {
 	setSkillTestHome(t, t.TempDir())
 	model.BackendRegistry = []model.BackendSpec{}
 	model.ReplaceAgents(nil, nil)
-	model.ConfigInstance = model.Config{Skills: model.SkillsConfig{Enabled: true}}
+	model.ConfigInstance = model.Config{Skills: model.SkillsConfig{}}
 	skill.ResetForTest()
 
 	// A directory that does not exist yet at PATCH time, so the discovery
@@ -655,9 +652,8 @@ func TestServeConfig_Get_SkillsNeverLeaksToken(t *testing.T) {
 	model.DataDir = t.TempDir()
 	model.ConfigInstance = model.Config{
 		Skills: model.SkillsConfig{
-			Enabled: true,
-			Dirs:    []string{"/tmp/skills"},
-			Repos:   []model.SkillRepo{{URL: "https://github.com/a/b.git", Slug: "b-1234", Token: "top-secret"}},
+			Dirs:  []string{"/tmp/skills"},
+			Repos: []model.SkillRepo{{URL: "https://github.com/a/b.git", Slug: "b-1234", Token: "top-secret"}},
 		},
 	}
 
@@ -691,7 +687,7 @@ func TestServeSkills_SharedOmitsAgentID(t *testing.T) {
 	home := t.TempDir()
 	setSkillTestHome(t, home)
 	model.ConfigInstance = model.Config{
-		Skills: model.SkillsConfig{Enabled: true, Dirs: []string{filepath.Join(root, "user")}},
+		Skills: model.SkillsConfig{Dirs: []string{filepath.Join(root, "user")}},
 	}
 
 	sharedRoot := filepath.Join(home, skill.SharedSkillsDir)
@@ -804,55 +800,6 @@ func TestServeSkills_ReportsShadowedAndSkipped(t *testing.T) {
 	require.Len(t, resp.Skipped, 1)
 	assert.Equal(t, skill.SkipMissingDescription, resp.Skipped[0].Reason)
 	assert.Contains(t, resp.Skipped[0].Path, "broken")
-}
-
-// TestServeConfig_Patch_SkillsDisabled pins the per-skill opt-out write path:
-// names are canonicalized (lowercased, leading slash stripped) and deduped, so
-// the stored list matches what the registry compares at injection time.
-func TestServeConfig_Patch_SkillsDisabled(t *testing.T) {
-	_, teardown := setupTestEnv(t)
-	defer teardown()
-	isolateSkillGlobals(t)
-
-	model.ConfigInstance = model.Config{}
-	model.DataDir = t.TempDir()
-	// The PATCH triggers a rescan; isolate the home directory so it does not
-	// walk the developer's own ~/.codebuddy/skills.
-	setSkillTestHome(t, t.TempDir())
-
-	body := `{"skills":{"project_auto_inject":true,"disabled":["/Noisy","noisy"," keep "]}}`
-	req := httptest.NewRequest(http.MethodPatch, "/api/config", strings.NewReader(body))
-	req.Header.Set("Content-Type", "application/json")
-	withAuthCookie(req, model.SessionToken)
-	w := callHandler(ServeConfig, req)
-	require.Equal(t, http.StatusOK, w.Code)
-
-	assert.True(t, model.ConfigInstance.Skills.ProjectAutoInject)
-	assert.Equal(t, []string{"noisy", "keep"}, model.ConfigInstance.Skills.Disabled)
-
-	var resp map[string]any
-	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
-	assert.False(t, resp["needs_restart"].(bool), "both switches are hot-reloadable")
-}
-
-// TestServeConfig_Patch_SkillsRejectsEmptyDisabled pins the validation: an
-// empty name can never match a skill, so accepting it would silently store a
-// no-op entry.
-func TestServeConfig_Patch_SkillsRejectsEmptyDisabled(t *testing.T) {
-	_, teardown := setupTestEnv(t)
-	defer teardown()
-	isolateSkillGlobals(t)
-
-	model.ConfigInstance = model.Config{}
-	model.DataDir = t.TempDir()
-	setSkillTestHome(t, t.TempDir())
-
-	body := `{"skills":{"disabled":["  "]}}`
-	req := httptest.NewRequest(http.MethodPatch, "/api/config", strings.NewReader(body))
-	req.Header.Set("Content-Type", "application/json")
-	withAuthCookie(req, model.SessionToken)
-	w := callHandler(ServeConfig, req)
-	assert.Equal(t, http.StatusBadRequest, w.Code)
 }
 
 // setupSkillRepoDB gives the test an in-memory projects table, which is what

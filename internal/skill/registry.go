@@ -433,13 +433,13 @@ func stampsEqual(a, b map[string]dirStamp) bool {
 // Dedup rule (by canonical name, priority = SourceKind order):
 //   - own native > user dir > project > git > other agent's native
 //   - when several entries share a name, the highest-priority one wins
-//   - names listed in config skills.disabled are dropped entirely
-//   - if the winner is the agent's OWN native skill AND the backend loads that
-//     directory itself, nothing is injected for that name (the agent already
-//     has it). If the backend does NOT auto-load (e.g. CodeBuddy's ACP
-//     process), the skill is injected as usual.
+//   - the agent's OWN native skills are never injected (the agent already has
+//     them); they still shadow same-named entries from lower-priority sources
+//   - only names in the agent's skill whitelist (Agent.SkillAllow) are injected
+//     from GLOBAL sources; project-scoped entries are governed by
+//     skills.project_auto_inject instead
 //
-// Returns nil when skills are disabled or nothing applies.
+// Returns nil when nothing applies.
 func (r *Registry) InjectedFor(agentID string) []Skill {
 	return r.InjectedForProject(agentID, "")
 }
@@ -462,6 +462,10 @@ func (r *Registry) InjectedFor(agentID string) []Skill {
 // declared per backend via NativeSkillsDirs), the project directory is not a
 // declared native dir, so dedupe never treats it as own.
 //
+// The per-agent whitelist does NOT apply to project-scoped entries: the project
+// directory and the project's repos/dirs are explicit configuration, and the
+// working tree keeps its own opt-in switch.
+//
 // An empty projectPath is exactly InjectedFor.
 func (r *Registry) InjectedForProject(agentID, projectPath string) []Skill {
 	agent := model.GetAgent(agentID)
@@ -473,24 +477,20 @@ func (r *Registry) InjectedForProject(agentID, projectPath string) []Skill {
 	r.EnsureFresh()
 	spec := model.FindSpecByBackend(agent.Backend)
 	var ownDirs []string
+	var autoLoads bool
 	if spec != nil {
 		ownDirs = ResolveNativeSkillsDirs(spec.NativeSkillsDirs)
+		autoLoads = spec.AutoLoadsNativeSkills
 	}
-	autoLoads := spec != nil && spec.AutoLoadsNativeSkills
 
-	enabled := model.ConfigInstance.Skills.Enabled
 	projectInject := model.ConfigInstance.Skills.ProjectAutoInject
 
 	// Scan the project directories before reading the injection cache: the scan
 	// is stamp-validated (steady state: a stat + readdir per root) and is what
 	// drops this project's cached tables when a skill appears or disappears
-	// mid-session. Project-scoped repos are scanned whenever skills are on
-	// (they are an explicit user configuration, like a global repo); the
-	// working-tree directory only matters when it can be injected.
-	var project projectScan
-	if enabled {
-		project = r.scanProject(projectPath)
-	}
+	// mid-session. Project-scoped repos and user directories are explicit user
+	// configuration, like a global entry, so they are always scanned.
+	project := r.scanProject(projectPath)
 
 	cacheKey := agentID + "\x00" + projectPath
 	r.mu.RLock()
@@ -500,11 +500,18 @@ func (r *Registry) InjectedForProject(agentID, projectPath string) []Skill {
 	}
 	r.mu.RUnlock()
 
-	if !enabled {
-		return nil
-	}
+	// Global candidates first. The agent's own dot-directory is never injected
+	// (it already has those skills). The cross-tool shared directory is not
+	// "built in", so it is injected unless the backend loads it itself — that
+	// is what AutoLoadsNativeSkills decides (see dedupe).
+	global := dedupe(r.candidatesFor(ownDirs), ownDirs, autoLoads)
+	// The per-agent whitelist governs GLOBAL sources only. Project-scoped
+	// entries (project working tree, project repos, project user dirs) are
+	// explicit configuration and stay governed by ProjectAutoInject, exactly as
+	// before.
+	global = filterByAllow(global, agent.SkillAllowSet())
 
-	candidates := r.candidatesFor(ownDirs)
+	candidates := global
 	// A repo or directory the user configured FOR THIS PROJECT is an explicit
 	// act, so it is injected like a global one — the ProjectAutoInject switch
 	// exists for working-tree skills the user never read, not for these.
@@ -518,13 +525,29 @@ func (r *Registry) InjectedForProject(agentID, projectPath string) []Skill {
 	if projectInject {
 		candidates = append(candidates, project.dirSkills...)
 	}
-	injected := dedupe(candidates, ownDirs, autoLoads, model.ConfigInstance.DisabledSkillSet())
+	injected := dedupe(candidates, ownDirs, autoLoads)
 
 	r.mu.Lock()
 	r.injectedProject[cacheKey] = injected
 	r.mu.Unlock()
 
 	return injected
+}
+
+// filterByAllow keeps only the skills whose canonical name is in the agent's
+// whitelist. An empty set allows nothing (the safe default for a value that
+// copies text into every system prompt).
+func filterByAllow(skills []Skill, allow map[string]bool) []Skill {
+	if len(allow) == 0 {
+		return nil
+	}
+	out := make([]Skill, 0, len(skills))
+	for _, s := range skills {
+		if allow[canonicalName(s.Name)] {
+			out = append(out, s)
+		}
+	}
+	return out
 }
 
 // candidatesFor collects every skill entry visible to an agent, re-tagging the
@@ -565,21 +588,13 @@ func isUnderAny(path string, dirs []string) bool {
 	return false
 }
 
-// dedupe groups candidates by canonical name, picks the highest-priority entry
-// per group, drops names the agent already loads natively, drops names the user
-// switched off, and returns the survivors sorted by name.
-//
-// A winner is dropped when it is one of the agent's own native skills AND the
-// backend loads its own directories: re-injecting it would duplicate the table
-// the backend already built.
-//
-// disabled is applied BEFORE grouping, so switching a name off silences every
-// source carrying it — which is what a user means by "turn this skill off".
-func dedupe(candidates []Skill, ownDirs []string, autoLoads bool, disabled map[string]bool) []Skill {
+// dedupeWinners groups candidates by canonical name and keeps the
+// highest-priority entry per name, sorted by name then path.
+func dedupeWinners(candidates []Skill) []Skill {
 	best := make(map[string]Skill, len(candidates))
 	for _, s := range candidates {
 		key := canonicalName(s.Name)
-		if key == "" || disabled[key] {
+		if key == "" {
 			continue
 		}
 		cur, exists := best[key]
@@ -590,19 +605,43 @@ func dedupe(candidates []Skill, ownDirs []string, autoLoads bool, disabled map[s
 
 	out := make([]Skill, 0, len(best))
 	for _, s := range best {
-		if s.Source.Kind == SourceOwnNative && autoLoads && isUnderAny(s.Path, ownDirs) {
-			// The agent loads this directory itself; injecting would duplicate it.
-			continue
-		}
 		out = append(out, s)
 	}
-
 	sort.Slice(out, func(i, j int) bool {
 		if out[i].Name != out[j].Name {
 			return out[i].Name < out[j].Name
 		}
 		return out[i].Path < out[j].Path
 	})
+	return out
+}
+
+// dedupe is dedupeWinners plus the injection rule.
+//
+// The agent's OWN dot-directory is never injected: the agent already has those
+// skills, and re-injecting would duplicate the table it built itself.
+//
+// A skill from the cross-tool SHARED directory is treated differently: it is
+// not "built in" to the agent, so it stays injectable unless the backend loads
+// that directory itself (AutoLoadsNativeSkills). That flag is what keeps a
+// backend that really does read .agents/skills from receiving a second copy,
+// while a backend that does not read it can still get the skill by whitelist.
+func dedupe(candidates []Skill, ownDirs []string, autoLoads bool) []Skill {
+	winners := dedupeWinners(candidates)
+	out := make([]Skill, 0, len(winners))
+	for _, s := range winners {
+		if s.Source.Kind == SourceOwnNative && isUnderAny(s.Path, ownDirs) {
+			if !s.Source.Shared {
+				// The agent's own dot-directory: built in, never injected.
+				continue
+			}
+			if autoLoads {
+				// Shared directory, loaded by the agent itself.
+				continue
+			}
+		}
+		out = append(out, s)
+	}
 	return out
 }
 
@@ -653,6 +692,55 @@ func (r *Registry) OwnNative(agentID string) []Skill {
 		}
 		return out[i].Path < out[j].Path
 	})
+	return out
+}
+
+// Catalog is the per-agent skill view rendered by the agent settings panel.
+//
+// Builtin lists the agent's own skills (its native directory, excluding the
+// cross-tool shared directory). They are shown read-only: ClawBench never
+// injects them, because the agent already has them.
+//
+// Others lists every other global source. A row is "locked" when it belongs to
+// one of the agent's native directories but is not its own dot-directory (the
+// shared .agents/skills that several backends load themselves) — the checkbox
+// would have no effect there.
+type Catalog struct {
+	Builtin []Skill
+	Others  []Skill
+	// AutoLoads reports whether the backend loads its native directories
+	// itself. A shared-directory row in Others is "locked" (the checkbox has no
+	// effect) exactly when this is true; the agent's own dot-directory rows are
+	// in Builtin and are locked regardless.
+	AutoLoads bool
+}
+
+// CatalogFor returns the deduplicated GLOBAL skill set visible to agentID,
+// split into built-in and other sources.
+//
+// Project-scoped skills are deliberately absent: the agent settings page
+// configures the agent itself, and project entries stay governed by
+// skills.project_auto_inject rather than the per-agent whitelist.
+func (r *Registry) CatalogFor(agentID string) Catalog {
+	agent := model.GetAgent(agentID)
+	if agent == nil {
+		return Catalog{}
+	}
+	r.EnsureFresh()
+	spec := model.FindSpecByBackend(agent.Backend)
+	var ownDirs []string
+	if spec != nil {
+		ownDirs = ResolveNativeSkillsDirs(spec.NativeSkillsDirs)
+	}
+
+	out := Catalog{AutoLoads: spec != nil && spec.AutoLoadsNativeSkills}
+	for _, s := range dedupeWinners(r.candidatesFor(ownDirs)) {
+		if s.Source.Kind == SourceOwnNative && !s.Source.Shared {
+			out.Builtin = append(out.Builtin, s)
+			continue
+		}
+		out.Others = append(out.Others, s)
+	}
 	return out
 }
 
@@ -779,9 +867,9 @@ func EffectivePathsFrom(skills []Skill) map[string]string {
 // <projectPath>/.agents/skills).
 //
 // This backs the user's explicit "#name" reference in the chat input. It is
-// deliberately NOT gated by Skills.Enabled: that switch controls AUTOMATIC
-// injection (InjectedForProject), whereas an explicit reference is a direct
-// user instruction and must keep working when automatic injection is off.
+// deliberately NOT gated by the per-agent whitelist: that list controls
+// AUTOMATIC injection (InjectedForProject), whereas an explicit reference is a
+// direct user instruction and must keep working regardless of configuration.
 // Both callers rely on this asymmetry, so do not add the gate here.
 //
 // Name comparison uses canonicalName (lowercased, leading "/" stripped), the

@@ -2591,6 +2591,20 @@ func InitDB(runFromServer ...bool) error { //nolint:gocognit,gocyclo // multi-ta
 		}
 	}
 
+	// Migrate: per-agent skill whitelist.
+	//
+	// Default '[]' = inject NO cross-agent skill. That is the safe direction:
+	// automatic injection spends prompt context and copies a skill's description
+	// verbatim, so it must be an explicit choice per agent. Scanning, the
+	// listing and the explicit "#name" reference are unaffected.
+	var hasAgentSkillAllow int
+	_ = store.ReadDB().QueryRow("SELECT COUNT(*) FROM pragma_table_info('agents') WHERE name='skill_allow'").Scan(&hasAgentSkillAllow)
+	if hasAgentSkillAllow == 0 {
+		if _, err := store.WriteExec(`ALTER TABLE agents ADD COLUMN skill_allow TEXT NOT NULL DEFAULT '[]'`); err != nil {
+			return fmt.Errorf("failed to add skill_allow column to agents: %w", err)
+		}
+	}
+
 	// Migrate: ensure the project scope column on the quick-send /
 	// quick-command tables (project-scoped / 仅本项目 items). NULL means global;
 	// a value scopes the item to that project only.

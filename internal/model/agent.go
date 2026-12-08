@@ -323,6 +323,20 @@ type Agent struct {
 	// server does not require ticking every agent.
 	MCPServers MCPServerPolicy `json:"mcpServers"`
 
+	// SkillAllow is this agent's whitelist of skill names it may have injected
+	// into its system prompt automatically.
+	//
+	// Only names the user explicitly ticked are here; the zero value (nil) means
+	// NO cross-agent skill is injected, which is the safe default: a skill's
+	// description is copied verbatim into the prompt on every turn. The agent's
+	// own native skills are never injected and never need an entry — see
+	// internal/skill.InjectedForProject.
+	//
+	// Stored as canonical names (model.CanonicalSkillName). An entry whose skill
+	// disappears is harmless and is kept, so a skill that comes back (a repo
+	// re-cloned, a directory restored) resumes without being re-ticked.
+	SkillAllow []string `json:"skillAllow"`
+
 	// ToolPolicy is the tool grant for backends whose tools ClawBench itself
 	// implements (the built-in agent). It is ignored by every external backend:
 	// their tools live inside the CLI, so the only way to restrict them is a
@@ -341,6 +355,21 @@ type Agent struct {
 	// Zero value means "inject", i.e. the pi-compatible default: a row written
 	// before this column existed must not lose its project rules.
 	SkipProjectContext bool `json:"skipProjectContext"`
+}
+
+// SkillAllowSet returns the canonical names in this agent's skill whitelist as
+// a set, for the injection filter. Nil means nothing is allowed.
+func (a *Agent) SkillAllowSet() map[string]bool {
+	if a == nil || len(a.SkillAllow) == 0 {
+		return nil
+	}
+	out := make(map[string]bool, len(a.SkillAllow))
+	for _, name := range a.SkillAllow {
+		if key := CanonicalSkillName(name); key != "" {
+			out[key] = true
+		}
+	}
+	return out
 }
 
 // DefaultModelID returns the default model ID for this agent.

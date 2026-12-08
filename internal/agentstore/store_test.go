@@ -339,3 +339,58 @@ func TestPatchProjectAndProviderScope(t *testing.T) {
 	assert.Nil(t, loaded[0].ProjectID)
 	assert.Nil(t, loaded[0].ProviderID)
 }
+
+// TestSkillAllowRoundTrip pins the per-agent skill whitelist storage: it
+// survives save/load, is canonicalized and sorted on write, and a row written
+// without it reads back as an empty list (inject nothing), never as null.
+func TestSkillAllowRoundTrip(t *testing.T) {
+	setupDB(t)
+
+	require.NoError(t, SaveAgent(store.WriteDB(), &model.Agent{
+		ID: "a1", Name: "One", Backend: "claude",
+		SkillAllow: []string{"Zeta", "/alpha", "ALPHA", " beta "},
+	}))
+	require.NoError(t, SaveAgent(store.WriteDB(), &model.Agent{ID: "a2", Name: "Two", Backend: "claude"}))
+
+	loaded, err := LoadAgentsFromDB()
+	require.NoError(t, err)
+	require.Len(t, loaded, 2)
+	assert.Equal(t, []string{"alpha", "beta", "zeta"}, loaded[0].SkillAllow)
+	assert.Empty(t, loaded[1].SkillAllow, "a row without a whitelist injects nothing")
+
+	// Patch replaces the list wholesale; an empty slice clears it.
+	cleared := []string{}
+	require.NoError(t, PatchAgentFields("a1", AgentPatch{SkillAllow: &cleared}))
+	loaded, err = LoadAgentsFromDB()
+	require.NoError(t, err)
+	assert.Empty(t, loaded[0].SkillAllow)
+
+	set := []string{"only"}
+	require.NoError(t, PatchAgentFields("a1", AgentPatch{SkillAllow: &set}))
+	loaded, err = LoadAgentsFromDB()
+	require.NoError(t, err)
+	assert.Equal(t, []string{"only"}, loaded[0].SkillAllow)
+}
+
+// TestDuplicateAgentCopiesSkillAllow pins that a duplicate behaves like the
+// original (same reasoning as the per-model effort picks).
+func TestDuplicateAgentCopiesSkillAllow(t *testing.T) {
+	setupDB(t)
+	require.NoError(t, SaveAgent(store.WriteDB(), &model.Agent{
+		ID: "claude-1", Name: "Original", Backend: "claude",
+		SkillAllow: []string{"alpha"},
+	}))
+	require.NoError(t, LoadAgentsIntoMemory())
+
+	dup, err := DuplicateAgent("claude-1", "Copy")
+	require.NoError(t, err)
+	assert.Equal(t, []string{"alpha"}, dup.SkillAllow)
+
+	loaded, err := LoadAgentsFromDB()
+	require.NoError(t, err)
+	for _, a := range loaded {
+		if a.ID == dup.ID {
+			assert.Equal(t, []string{"alpha"}, a.SkillAllow)
+		}
+	}
+}

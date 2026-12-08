@@ -87,7 +87,7 @@ func LoadAgentsFromDB() ([]*model.Agent, error) {
 			sort_order,
 			acp_command, auto_approve, disabled, project_id,
 			provider_id, thinking_effort_by_model, preferred_config_options, mcp_servers, tool_policy,
-			skip_project_context, acp_initialized
+			skill_allow, skip_project_context, acp_initialized
 		FROM agents ORDER BY id
 	`)
 	if err != nil {
@@ -98,7 +98,7 @@ func LoadAgentsFromDB() ([]*model.Agent, error) {
 	var agents []*model.Agent
 	for rows.Next() {
 		a := &model.Agent{}
-		var modelsJSON, levelsJSON, effortByModelJSON, configOptionsJSON, mcpServersJSON, toolPolicyJSON string
+		var modelsJSON, levelsJSON, effortByModelJSON, configOptionsJSON, mcpServersJSON, toolPolicyJSON, skillAllowJSON string
 		var modelsAutoDetected, autoApprove, disabled, skipProjectContext, acpInitialized int
 		var projectID, providerID sql.NullInt64
 
@@ -110,7 +110,7 @@ func LoadAgentsFromDB() ([]*model.Agent, error) {
 			&a.SortOrder,
 			&a.AcpCommand, &autoApprove, &disabled, &projectID,
 			&providerID, &effortByModelJSON, &configOptionsJSON, &mcpServersJSON, &toolPolicyJSON,
-			&skipProjectContext, &acpInitialized,
+			&skillAllowJSON, &skipProjectContext, &acpInitialized,
 		)
 		if err != nil {
 			return nil, fmt.Errorf("scan agent: %w", err)
@@ -142,6 +142,14 @@ func LoadAgentsFromDB() ([]*model.Agent, error) {
 		}
 		// Unreadable tool policy degrades to "no tools", never to "all tools".
 		a.ToolPolicy = model.DecodeToolPolicy(toolPolicyJSON)
+		// Unreadable skill whitelist degrades to "inject nothing", the safe
+		// direction for a value that puts text into every system prompt.
+		if skillAllowJSON != "" && skillAllowJSON != jsonNull {
+			var names []string
+			if err := json.Unmarshal([]byte(skillAllowJSON), &names); err == nil {
+				a.SkillAllow = model.NormalizeSkillNames(names)
+			}
+		}
 
 		agents = append(agents, a)
 	}
@@ -214,8 +222,8 @@ func SaveAgent(db dbutil.Writer, agent *model.Agent) error {
 			sort_order,
 			acp_command, auto_approve, disabled, project_id,
 			provider_id, thinking_effort_by_model, preferred_config_options, mcp_servers, tool_policy,
-			skip_project_context)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			skill_allow, skip_project_context)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(id) DO UPDATE SET
 			name = excluded.name,
 			specialty = excluded.specialty,
@@ -241,6 +249,7 @@ func SaveAgent(db dbutil.Writer, agent *model.Agent) error {
 			preferred_config_options = excluded.preferred_config_options,
 			mcp_servers = excluded.mcp_servers,
 			tool_policy = excluded.tool_policy,
+			skill_allow = excluded.skill_allow,
 			skip_project_context = excluded.skip_project_context,
 			updated_at = CURRENT_TIMESTAMP
 	`, agentInsertArgs(agent, cols)...)
@@ -259,6 +268,7 @@ type agentJSONColumns struct {
 	configOptions string
 	mcpServers    string
 	toolPolicy    string
+	skillAllow    string
 }
 
 // encodeAgentJSONColumns marshals the JSON-backed agent columns and normalizes
@@ -307,6 +317,12 @@ func encodeAgentJSONColumns(agent *model.Agent) (agentJSONColumns, error) {
 	if err != nil {
 		return agentJSONColumns{}, err
 	}
+	// Normalize before encoding so the column never holds duplicates, mixed
+	// case, or the literal "null"; [] means "inject no cross-agent skills".
+	skillAllow, err := json.Marshal(model.NormalizeSkillNames(agent.SkillAllow))
+	if err != nil {
+		return agentJSONColumns{}, fmt.Errorf("marshal skill_allow: %w", err)
+	}
 
 	return agentJSONColumns{
 		models:        string(modelsJSON),
@@ -315,6 +331,7 @@ func encodeAgentJSONColumns(agent *model.Agent) (agentJSONColumns, error) {
 		configOptions: string(configOptionsJSON),
 		mcpServers:    mcpServers,
 		toolPolicy:    toolPolicy,
+		skillAllow:    string(skillAllow),
 	}, nil
 }
 
@@ -328,7 +345,7 @@ func agentInsertArgs(agent *model.Agent, cols agentJSONColumns) []any {
 		agent.SortOrder,
 		agent.AcpCommand, boolToInt(agent.AutoApprove), boolToInt(agent.Disabled),
 		nullableIDArg(agent.ProjectID), nullableIDArg(agent.ProviderID), cols.effortByModel, cols.configOptions,
-		cols.mcpServers, cols.toolPolicy, boolToInt(agent.SkipProjectContext),
+		cols.mcpServers, cols.toolPolicy, cols.skillAllow, boolToInt(agent.SkipProjectContext),
 	}
 }
 
@@ -554,6 +571,9 @@ type AgentPatch struct {
 	MCPServers *model.MCPServerPolicy
 	// ToolPolicy replaces the agent's tool grant (built-in backend only).
 	ToolPolicy *model.ToolPolicy
+	// SkillAllow replaces the agent's skill whitelist (canonical names). Nil
+	// leaves it untouched; an empty slice clears it (inject nothing).
+	SkillAllow *[]string
 	// SkipProjectContext turns AGENTS.md / CLAUDE.md injection off (or back on)
 	// for this agent. Built-in backend only — external backends read those
 	// files themselves.
@@ -653,12 +673,43 @@ func buildAgentSetClauses(id string, patch AgentPatch) ([]string, []any, error) 
 	if patch.SkipProjectContext != nil {
 		addSet("skip_project_context", boolToInt(*patch.SkipProjectContext))
 	}
+	policySets, policyArgs, err := agentPolicySetClauses(patch)
+	if err != nil {
+		return nil, nil, err
+	}
+	setClauses = append(setClauses, policySets...)
+	args = append(args, policyArgs...)
+	setClauses, args = applyProjectScopeSet(patch, setClauses, args)
+	setClauses, args = applyProviderSet(patch, setClauses, args)
+	return setClauses, args, nil
+}
+
+// agentPolicySetClauses translates the JSON-backed policy columns (MCP policy,
+// skill whitelist, tool grant). Split out of buildAgentSetClauses because each
+// branch needs its own encode/validate step, which would push that function
+// over the complexity gate.
+//
+// Clauses and args are returned in the same order, so the caller appends both.
+func agentPolicySetClauses(patch AgentPatch) ([]string, []any, error) {
+	var clauses []string
+	var args []any
+	addSet := func(column string, value any) {
+		clauses = append(clauses, column+" = ?")
+		args = append(args, value)
+	}
 	if patch.MCPServers != nil {
 		encoded, err := encodeMCPPolicy(*patch.MCPServers)
 		if err != nil {
 			return nil, nil, err
 		}
 		addSet("mcp_servers", encoded)
+	}
+	if patch.SkillAllow != nil {
+		encoded, err := json.Marshal(model.NormalizeSkillNames(*patch.SkillAllow))
+		if err != nil {
+			return nil, nil, fmt.Errorf("marshal skill_allow: %w", err)
+		}
+		addSet("skill_allow", string(encoded))
 	}
 	if patch.ToolPolicy != nil {
 		if err := model.ValidateToolPolicy(*patch.ToolPolicy); err != nil {
@@ -670,9 +721,7 @@ func buildAgentSetClauses(id string, patch AgentPatch) ([]string, []any, error) 
 		}
 		addSet("tool_policy", encoded)
 	}
-	setClauses, args = applyProjectScopeSet(patch, setClauses, args)
-	setClauses, args = applyProviderSet(patch, setClauses, args)
-	return setClauses, args, nil
+	return clauses, args, nil
 }
 
 // agentStringField is one column that is written verbatim from the patch.
@@ -1065,6 +1114,11 @@ func DuplicateAgent(sourceID, newName string) (*model.Agent, error) {
 		// Disabled is deliberately NOT copied: a duplicate is a new, usable
 		// agent — inheriting "disabled" would hand the user a copy that is
 		// invisible in every picker with no hint why.
+		//
+		// The skill whitelist IS copied: it describes which skills this
+		// backend+agent may use, and a duplicate is meant to behave like the
+		// original (same reasoning as the per-model effort picks below).
+		SkillAllow: append([]string(nil), source.SkillAllow...),
 	}
 	copy(clone.ThinkingEffortLevels, source.ThinkingEffortLevels)
 	// Per-model effort picks ARE copied: they describe this backend+model pair

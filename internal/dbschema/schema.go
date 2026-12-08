@@ -517,6 +517,7 @@ CREATE TABLE IF NOT EXISTS agents (
 	provider_id INTEGER DEFAULT NULL,  -- NULL = use the CLI's own config; value = row in providers
 	mcp_servers TEXT NOT NULL DEFAULT '{"mode":"all","names":[]}',  -- per-agent MCP policy (see model.MCPServerPolicy)
 	tool_policy TEXT NOT NULL DEFAULT '{"allow":[]}',  -- tool grant for the built-in backend (see model.ToolPolicy); empty = no tools
+	skill_allow TEXT NOT NULL DEFAULT '[]',  -- per-agent skill whitelist (canonical names); empty = inject no cross-agent skills
 	skip_project_context INTEGER NOT NULL DEFAULT 0,  -- 1 = do not inject AGENTS.md/CLAUDE.md (built-in backend only)
 	created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
 	updated_at DATETIME DEFAULT CURRENT_TIMESTAMP

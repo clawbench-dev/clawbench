@@ -33,7 +33,7 @@ func setupWorkerEnv(t *testing.T) {
 	model.DataDir = root
 	setTestHome(t, t.TempDir())
 	model.ConfigInstance = model.Config{
-		Skills: model.SkillsConfig{Enabled: true},
+		Skills: model.SkillsConfig{},
 	}
 	ResetSyncForTest()
 	ResetForTest()

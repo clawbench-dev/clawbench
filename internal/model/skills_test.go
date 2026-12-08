@@ -110,18 +110,6 @@ func TestApplyDefaults_SkillsMigratesLegacyDir(t *testing.T) {
 		assert.Empty(t, cfg.Skills.Dirs, "there is no default directory to synthesize")
 	})
 
-	t.Run("enabled defaults to false (auto-injection is opt-in)", func(t *testing.T) {
-		cfg := Config{}
-		ApplyDefaults(&cfg, nil)
-		assert.False(t, cfg.Skills.Enabled)
-	})
-
-	t.Run("an explicit enable is respected", func(t *testing.T) {
-		cfg := Config{Skills: SkillsConfig{Enabled: true}}
-		ApplyDefaults(&cfg, map[string]bool{"skills.enabled": true})
-		assert.True(t, cfg.Skills.Enabled)
-	})
-
 	t.Run("refresh_hours defaults to 6 but 0 is expressible", func(t *testing.T) {
 		cfg := Config{}
 		ApplyDefaults(&cfg, nil)

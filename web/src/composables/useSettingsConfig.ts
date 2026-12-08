@@ -744,8 +744,6 @@ const serverDefaults: Record<string, unknown> = {
   'terminal.idle_timeout': '10m',
   'terminal.max_sessions': 10,
   'terminal.buffer_lines': 2000,
-  // Auto-injection of discovered skills is opt-in (mirrors the server default).
-  'skills.enabled': false,
   'default_agent': '',
   'tts.engine': 'edge',
   'tts.format': '',
@@ -900,8 +898,9 @@ export async function patchAgentField(
   agentId: string,
   field: string,
   // Objects are allowed for structured fields (mcp_servers carries the policy
-  // object). Everything else stays scalar, which is what the call sites rely on.
-  value: string | boolean | number | null | Record<string, unknown>,
+  // object), arrays for list fields (skill_allow carries a list of names).
+  // Everything else stays scalar, which is what the call sites rely on.
+  value: string | boolean | number | null | Record<string, unknown> | string[],
 ): Promise<void> {
   await apiPatch('/api/agents', { id: agentId, [field]: value })
   const { updateAgentField, loadAgents } = useAgents()
@@ -940,6 +939,12 @@ export async function patchAgentField(
   // raw payload would leave the UI showing "exec only" while the agent can also
   // write, which is exactly the lie this editor exists to avoid.
   if (field === 'tool_policy') {
+    await loadAgents(true)
+    return
+  }
+  // skill_allow: the server canonicalizes and sorts the names, so mirroring the
+  // payload could leave a tick the server did not store. Re-fetch.
+  if (field === 'skill_allow') {
     await loadAgents(true)
     return
   }

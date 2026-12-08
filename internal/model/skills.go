@@ -3,6 +3,7 @@ package model
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"sort"
 	"strings"
 )
 
@@ -56,13 +57,6 @@ func SkillSlug(url string) string {
 // internal/skill). Which directory a skill came from only affects dedup
 // priority, not visibility.
 type SkillsConfig struct {
-	// Enabled is the master switch for AUTOMATIC injection. It defaults to
-	// false (opt-in): injecting every discovered skill spends context on every
-	// turn, so the user must turn it on. When false, no skills section is
-	// injected into any system prompt (scanning and the UI listing still work),
-	// but an explicit "#skill" reference is unaffected — it is a direct user
-	// instruction, not automatic injection.
-	Enabled bool `yaml:"enabled"`
 	// ProjectAutoInject controls whether the session project's
 	// <projectPath>/.agents/skills entries are injected into the system prompt
 	// automatically.
@@ -74,14 +68,6 @@ type SkillsConfig struct {
 	// (GET /api/skills) still shows these skills, and an explicit "#name"
 	// reference still resolves them; only the automatic table is off.
 	ProjectAutoInject bool `yaml:"project_auto_inject"`
-	// Disabled lists skill names (canonical form: lowercased, no leading "/")
-	// that must NOT be injected automatically.
-	//
-	// It is a per-skill version of Enabled: the master switch is all-or-nothing,
-	// and a user with thirty skills needs to silence one noisy row without
-	// losing the rest. Like Enabled, this governs AUTOMATIC injection only — an
-	// explicit "#name" reference is a direct user instruction and keeps working.
-	Disabled []string `yaml:"disabled"`
 	// Dirs are the user's own skill directories, scanned in order. Each is an
 	// absolute path; a skill found in more than one is deduplicated by name
 	// (all of them share SourceUserDir priority, so the first in this list
@@ -232,18 +218,24 @@ func CanonicalSkillName(name string) string {
 	return strings.ToLower(strings.TrimPrefix(strings.TrimSpace(name), "/"))
 }
 
-// DisabledSkillSet returns the canonical names excluded from automatic
-// injection. The map is rebuilt per call (the list is tiny); callers hold no
-// config lock by convention, matching how Skills.Enabled is read elsewhere.
-func (c *Config) DisabledSkillSet() map[string]bool {
-	if len(c.Skills.Disabled) == 0 {
-		return nil
+// NormalizeSkillNames canonicalizes a skill-name list for storage: trims,
+// lowercases, drops a leading "/", removes empties and duplicates, and sorts.
+// The sorted order makes the stored value stable so a round-trip does not look
+// like a change.
+func NormalizeSkillNames(names []string) []string {
+	if len(names) == 0 {
+		return []string{}
 	}
-	out := make(map[string]bool, len(c.Skills.Disabled))
-	for _, name := range c.Skills.Disabled {
-		if key := CanonicalSkillName(name); key != "" {
-			out[key] = true
+	seen := make(map[string]bool, len(names))
+	out := make([]string, 0, len(names))
+	for _, name := range names {
+		key := CanonicalSkillName(name)
+		if key == "" || seen[key] {
+			continue
 		}
+		seen[key] = true
+		out = append(out, key)
 	}
+	sort.Strings(out)
 	return out
 }

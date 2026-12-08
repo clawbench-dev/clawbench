@@ -28,6 +28,7 @@ import (
 	"clawbench/internal/platform"
 	"clawbench/internal/platform/source"
 	"clawbench/internal/service"
+	"clawbench/internal/skill"
 )
 
 // installSourceCandidates is a variable so handler tests can pin the source
@@ -76,6 +77,13 @@ func ServeAgentSubRoutes(w http.ResponseWriter, r *http.Request) {
 	}
 	if strings.HasSuffix(path, "/acp-sessions") && r.Method == http.MethodGet {
 		ServeACPSessions(w, r)
+		return
+	}
+	// The per-agent skill catalog for the settings panel. Forwarded regardless
+	// of method so a wrong one answers 405 instead of 404 (same rationale as the
+	// self-test routes below).
+	if strings.HasSuffix(path, "/skills") {
+		ServeAgentSkills(w, r)
 		return
 	}
 	// Forwarded regardless of method so a wrong one answers 405 instead of
@@ -1361,6 +1369,31 @@ func serveAgentsPatch(w http.ResponseWriter, r *http.Request) { //nolint:gocogni
 		ap.ToolPolicy = &normalized
 	}
 
+	// Skill whitelist: the names this agent may have injected automatically.
+	// Names are canonicalized and sorted on write so the stored value is stable.
+	// An empty array means "inject no cross-agent skills" — the safe default,
+	// because a skill's description is copied verbatim into every system prompt.
+	// Built-in (the agent's own) skills never need an entry and are never
+	// injected by ClawBench.
+	if v, exists := patch["skill_allow"]; exists {
+		raw, ok := v.([]any)
+		if !ok {
+			writeLocalizedErrorf(w, r, http.StatusBadRequest, "InvalidRequestBody")
+			return
+		}
+		names := make([]string, 0, len(raw))
+		for _, item := range raw {
+			name, ok := item.(string)
+			if !ok {
+				writeLocalizedErrorf(w, r, http.StatusBadRequest, "InvalidRequestBody")
+				return
+			}
+			names = append(names, name)
+		}
+		normalized := model.NormalizeSkillNames(names)
+		ap.SkillAllow = &normalized
+	}
+
 	// Validate and apply project_scope (仅当前项目). true binds the agent to the
 	// caller's current project; false clears the scope back to global. The
 	// default agent must stay globally visible, so scoping it is refused —
@@ -1588,6 +1621,11 @@ func serveAgentsPatch(w http.ResponseWriter, r *http.Request) { //nolint:gocogni
 			policy.Allow = append([]string(nil), policy.Allow...)
 			agent.ToolPolicy = policy
 		}
+		if ap.SkillAllow != nil {
+			// Copy: the caller's slice must not be shared with the published
+			// agent (same reasoning as the MCP/tool policies above).
+			agent.SkillAllow = append([]string(nil), (*ap.SkillAllow)...)
+		}
 		if ap.ClearProjectID {
 			agent.ProjectID = nil
 		} else if ap.ProjectID != nil {
@@ -1609,6 +1647,13 @@ func serveAgentsPatch(w http.ResponseWriter, r *http.Request) { //nolint:gocogni
 		// the day that stops being true.
 		writeLocalizedErrorf(w, r, http.StatusNotFound, "AgentNotFound")
 		return
+	}
+
+	// The per-agent skill whitelist changed, so its cached injection table is
+	// stale. Cheap: this only drops the per-agent cache, and the next turn
+	// rebuilds it.
+	if ap.SkillAllow != nil {
+		skill.Global().Invalidate()
 	}
 
 	// The new command is now published, so closing the old ACP connections
