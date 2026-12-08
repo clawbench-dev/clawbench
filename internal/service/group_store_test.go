@@ -5,7 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"path/filepath"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -22,12 +22,23 @@ import (
 func setupGroupDB(t *testing.T) {
 	t.Helper()
 	tmpDir := t.TempDir()
+	// The data directory deliberately does NOT live under t.TempDir(): SQLite's
+	// WAL files (and any worker an earlier test left running) can be touched
+	// while the framework walks the temp tree, and t.TempDir's own RemoveAll
+	// then fails the test with "directory not empty". CI hit this on several
+	// group tests (ubuntu and macOS). A private directory keeps that race from
+	// failing a test; cleanup is best-effort and the OS reclaims it.
+	dataDir, err := os.MkdirTemp("", "clawbench-groupdata-*")
+	if err != nil {
+		t.Fatalf("data dir: %v", err)
+	}
 	origBinDir, origDataDir := model.BinDir, model.DataDir
 	model.BinDir = tmpDir
-	model.DataDir = filepath.Join(tmpDir, ".clawbench")
+	model.DataDir = dataDir
 	t.Cleanup(func() {
 		model.BinDir = origBinDir
 		model.DataDir = origDataDir
+		_ = os.RemoveAll(dataDir)
 	})
 	restoreDB := store.SnapshotDBForTest()
 	t.Cleanup(restoreDB)
