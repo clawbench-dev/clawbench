@@ -180,9 +180,7 @@ func TestAuthURL(t *testing.T) {
 		// ~/.git-credentials with that user.
 		model.ConfigInstance = model.Config{}
 		got := authURL(model.SkillRepo{URL: "https://gitee.com/copy_Soft/skills.git", Token: "secret"})
-		assert.Contains(t, got, "oauth2:secret@gitee.com")
-		assert.NotContains(t, got, "x-access-token")
-		assert.Contains(t, got, "/copy_Soft/skills.git")
+		assert.Equal(t, "https://oauth2:secret@gitee.com/copy_Soft/skills.git", got)
 	})
 
 	t.Run("gitee forge credential uses the oauth2 username", func(t *testing.T) {
@@ -191,14 +189,6 @@ func TestAuthURL(t *testing.T) {
 		}
 		got := authURL(model.SkillRepo{URL: "https://gitee.com/a/b.git"})
 		assert.Contains(t, got, "oauth2:forge-token@gitee.com")
-	})
-
-	t.Run("host match ignores case", func(t *testing.T) {
-		model.ConfigInstance = model.Config{}
-		// url.URL preserves the host spelling, so the match must normalize it.
-		got := authURL(model.SkillRepo{URL: "https://GITEE.COM/a/b.git", Token: "secret"})
-		assert.Contains(t, got, "oauth2:secret@")
-		assert.NotContains(t, got, "x-access-token")
 	})
 
 	t.Run("gitee host spelling does not change the username", func(t *testing.T) {
