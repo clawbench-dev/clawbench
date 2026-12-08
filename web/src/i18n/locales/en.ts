@@ -4252,6 +4252,8 @@ export default {
       agentNoAgents: 'No agents',
       agentCopy: 'Copy',
       agentInstall: 'Install',
+      agentReinstall: 'Reinstall / Upgrade',
+      agentReinstallHint: 'Runs the install command again to overwrite the installed CLI with the latest version; also the way to repair a broken one',
       agentInstallable: 'Available to install',
       agentInstalled: 'Installed',
       agentInstallNone: 'All known agents are already installed',

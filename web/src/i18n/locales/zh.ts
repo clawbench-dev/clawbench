@@ -4249,6 +4249,8 @@ export default {
       agentNoAgents: '暂无智能体',
       agentCopy: '复制',
       agentInstall: '安装',
+      agentReinstall: '重装/升级',
+      agentReinstallHint: '重装或升级已安装的 CLI：会运行一遍安装命令，把它覆盖成最新版，装坏了也可以用这里修',
       agentInstallable: '可安装',
       agentInstalled: '已安装',
       agentInstallNone: '所有已知智能体都已安装',
