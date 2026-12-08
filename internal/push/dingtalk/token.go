@@ -10,11 +10,10 @@ import (
 	"time"
 )
 
-var (
-	// dingtalkTokenURL is the DingTalk API for getting an access token.
-	//nolint:gosec // G101: this is a public API endpoint URL, not a credential
-	dingtalkTokenURL = "https://oapi.dingtalk.com/gettoken"
-)
+// dingtalkTokenURL is the DingTalk API for getting an access token.
+//
+//nolint:gosec // G101: this is a public API endpoint URL, not a credential
+var dingtalkTokenURL = "https://oapi.dingtalk.com/gettoken"
 
 // tokenResponse is the DingTalk gettoken API response.
 type tokenResponse struct {

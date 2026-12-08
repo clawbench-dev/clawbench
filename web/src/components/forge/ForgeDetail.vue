@@ -267,7 +267,7 @@ import RichTextBlock from '@/components/chat/RichTextBlock.vue'
 import { apiPost } from '@/utils/api'
 import { TRANSLATE_TIMEOUT_MS } from '@/utils/apiTimeouts'
 import { useToast } from '@/composables/useToast'
-import { SUPPORTED_LOCALES } from '@/i18n/locales'
+import { SUPPORTED_LOCALES } from '@/i18n/locales.ts'
 
 const TAG = 'ForgeDetail'
 const props = defineProps<{

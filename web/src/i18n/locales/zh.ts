@@ -5177,6 +5177,7 @@ export default {
       mcpAgentUnsupported: '该智能体不支持 MCP，配置不会生效',
       mcpAgentTransportUnsupported: '该智能体不支持 {transport} 型，这一项不会生效',
       mcpAgentSlowStart: '首次对话可能拿不到工具（该智能体异步挂载 MCP），再发一次即可',
+      skillsSection: '技能扫描',
 
       skillsAgentSection: '技能',
       skillsAgentBuiltin: '内置技能（{count}）',

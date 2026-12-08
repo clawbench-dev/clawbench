@@ -250,6 +250,15 @@ function openPath(p: string) {
 .skills-spin {
   --li-color: currentColor;
 }
+/* The rows live in one scroll container (see .settings-scroll-list in
+   components.css); this only supplies their stacking/spacing, so the head
+   (count, search, rescan) stays visible while the list scrolls. */
+.skills-discovered__list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  min-height: 0;
+}
 .skills-discovered__empty {
   padding: var(--space-6) var(--space-7);
   color: var(--text-muted);

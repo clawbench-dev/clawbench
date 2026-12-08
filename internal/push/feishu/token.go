@@ -11,11 +11,10 @@ import (
 	"time"
 )
 
-var (
-	// feishuTokenURL is the Feishu API for getting a tenant access token.
-	//nolint:gosec // G101: this is a public API endpoint URL, not a credential
-	feishuTokenURL = "https://open.feishu.cn/open-apis/auth/v3/tenant_access_token/internal"
-)
+// feishuTokenURL is the Feishu API for getting a tenant access token.
+//
+//nolint:gosec // G101: this is a public API endpoint URL, not a credential
+var feishuTokenURL = "https://open.feishu.cn/open-apis/auth/v3/tenant_access_token/internal"
 
 // feishuTokenResponse is the Feishu tenant_access_token API response.
 type feishuTokenResponse struct {

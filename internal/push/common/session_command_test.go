@@ -441,3 +441,31 @@ func TestClassifyIncoming_MessageKeepsTrailingBlock(t *testing.T) {
 		t.Errorf("message = %q, want the whole text %q", route.Message, text)
 	}
 }
+
+// An explicit target that no longer exists carries both the sentinel and the
+// cause: channels match ErrSessionGone to refresh the list, while the log keeps
+// the provider's own error.
+func TestResolveTarget_ExplicitDeadSessionMarksSessionGone(t *testing.T) {
+	m := &mockMessenger{running: map[string]bool{}}
+
+	_, _, err := ResolveTarget(m, Route{Kind: RouteToSession, SessionID: "deadbeef00000000"}, "")
+	if !errors.Is(err, ErrSessionGone) {
+		t.Fatalf("error = %v, want ErrSessionGone", err)
+	}
+	// %w on both verbs keeps the underlying cause reachable; %v would drop it.
+	if !strings.Contains(err.Error(), "not found") {
+		t.Errorf("error = %v, want the provider's cause preserved", err)
+	}
+}
+
+// A nil messenger with an explicit target is a wiring failure, not a missing
+// session, so it must not be reported as one.
+func TestResolveTarget_NilMessengerWithExplicitTarget(t *testing.T) {
+	_, _, err := ResolveTarget(nil, Route{Kind: RouteToSession, SessionID: "a1b2c3d4e5f60001"}, "")
+	if err == nil {
+		t.Fatal("expected an error without a messenger")
+	}
+	if errors.Is(err, ErrSessionGone) {
+		t.Errorf("error = %v, must not claim the session is gone", err)
+	}
+}

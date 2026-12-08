@@ -3379,7 +3379,7 @@ func TestLatestAskQuestionBody_RendersCardPerChannel(t *testing.T) {
 	require.NotEmpty(t, markdown)
 	assert.Contains(t, markdown, "用哪个方案？")
 	assert.Contains(t, markdown, "方案 A")
-	assert.Contains(t, markdown, "**", "DingTalk/Feishu render Markdown and get the labelled form")
+	assert.Contains(t, markdown, "**", "DingTalk/Feishu render Markdown and get the labeled form")
 
 	model.ConfigInstance.PushMode = "wechat"
 	plain := latestTurnAskQuestionBody("session-askq-push")

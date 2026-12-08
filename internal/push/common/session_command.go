@@ -234,7 +234,7 @@ func ResolveTarget(messenger SessionMessenger, route Route, stickySessionID stri
 		}
 		info, infoErr := messenger.GetSessionInfo(route.SessionID)
 		if infoErr != nil {
-			return "", "", fmt.Errorf("%w: %v", ErrSessionGone, infoErr)
+			return "", "", fmt.Errorf("%w: %w", ErrSessionGone, infoErr)
 		}
 		return info.ID, info.Title, nil
 	}
@@ -250,7 +250,7 @@ func ResolveTarget(messenger SessionMessenger, route Route, stickySessionID stri
 		// Keep the underlying error reachable via errors.Is/As: the localized
 		// message is what the user sees, but callers may still want to match the
 		// cause. Wrapping with %w (not errors.New) preserves that.
-		return "", "", fmt.Errorf("%w: %v", ErrSessionGone, err)
+		return "", "", fmt.Errorf("%w: %w", ErrSessionGone, err)
 	}
 	return info.ID, info.Title, nil
 }

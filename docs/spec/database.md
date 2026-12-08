@@ -1026,6 +1026,30 @@ UNIQUE：`(type, key_id)`
 
 索引：`idx_mail_drafts_account(account_id)`
 
+### mail_translations（邮件正文译文缓存）
+
+一次翻译就是一次模型调用，所以译文按「邮件 + 目标语言」留存：重新打开同一封邮件、或在两种语言之间来回切，都不再翻第二遍。
+
+| 列名 | 类型 | 约束 | 默认值 | 说明 |
+|---|---|---|---|---|
+| message_id | INTEGER | PRIMARY KEY（复合） | — | `mail_messages.id` |
+| target_lang | TEXT | PRIMARY KEY（复合） | — | 目标语言代码 |
+| body / body_html | TEXT | NOT NULL | `''` | 译文纯文本 / 富文本 |
+| model | TEXT | NOT NULL | `''` | 产生这条译文的模型 |
+| created_at | INTEGER | NOT NULL | `0` | 生成时间（unix 秒） |
+
+### text_translations（任意文本译文缓存）
+
+议题正文与评论这类不属于邮件的文本，按**内容哈希 + 目标语言**缓存，同一段话只付一次模型费用。
+
+| 列名 | 类型 | 约束 | 默认值 | 说明 |
+|---|---|---|---|---|
+| content_hash | TEXT | PRIMARY KEY（复合） | — | 原文哈希 |
+| target_lang | TEXT | PRIMARY KEY（复合） | — | 目标语言代码 |
+| body | TEXT | NOT NULL | `''` | 译文 |
+| model | TEXT | NOT NULL | `''` | 产生这条译文的模型 |
+| created_at | INTEGER | NOT NULL | `0` | 生成时间（unix 秒） |
+
 ### schema_migrations（数据转换迁移台账）
 
 按名字记账，保证数据转换类迁移只跑一次。**名字一旦发布不得再改**——改了等于让所有已升级的库重跑一次全表扫描。

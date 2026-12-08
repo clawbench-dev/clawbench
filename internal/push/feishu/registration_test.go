@@ -15,11 +15,10 @@ import (
 // fakeRegister drives RegisterApp's contract without a live tenant: it hands the
 // QR URL to the callback, then returns whatever the test scripted.
 type fakeRegister struct {
-	qrURL   string
-	expire  int
-	result  *registration.RegisterAppResult
-	err     error
-	panicOn bool
+	qrURL  string
+	expire int
+	result *registration.RegisterAppResult
+	err    error
 }
 
 func (f *fakeRegister) run(ctx context.Context, opts *registration.Options) (*registration.RegisterAppResult, error) {

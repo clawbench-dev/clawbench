@@ -69,7 +69,7 @@ func DownloadFailureText(out BatchOutcome) string {
 }
 
 // SentReply is the receipt shown after a message or attachment reaches a
-// session. Every channel renders the same shape so the user recognises it:
+// session. Every channel renders the same shape so the user recognizes it:
 // one title, then the project and session, then any attachment notes.
 type SentReply struct {
 	Title string

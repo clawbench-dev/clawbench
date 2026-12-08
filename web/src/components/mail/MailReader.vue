@@ -202,7 +202,7 @@ import { useFileUpload } from '@/composables/useFileUpload'
 import { useToast } from '@/composables/useToast'
 import { buildMailQuote, mailQuoteLabel } from '@/utils/mailQuote'
 import { localConfig } from '@/composables/useSettingsConfig'
-import { SUPPORTED_LOCALES } from '@/i18n/locales'
+import { SUPPORTED_LOCALES } from '@/i18n/locales.ts'
 
 const props = defineProps<{ messageId: number }>()
 const emit = defineEmits<{

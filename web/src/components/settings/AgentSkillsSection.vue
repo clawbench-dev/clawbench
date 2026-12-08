@@ -147,9 +147,13 @@ const rows = computed<AgentSkillRow[]>(() =>
 
 const selectedCount = computed(() => rows.value.filter((s) => s.selected).length)
 
-function matches(s: AgentSkillRow, term: string): boolean {
-  if (!term) return true
-  return s.name.toLowerCase().includes(term) || (s.description ?? '').toLowerCase().includes(term)
+// The parameter is named `needle`, not `term`: a local variable with the same
+// name as the `term` ref makes the bare-ref guard (noBareRefOperand) unable to
+// tell the string parameter from the ref, and the shadowing is easy to misread
+// by hand too.
+function matches(s: AgentSkillRow, needle: string): boolean {
+  if (!needle) return true
+  return s.name.toLowerCase().includes(needle) || (s.description ?? '').toLowerCase().includes(needle)
 }
 
 const term = computed(() => query.value.trim().toLowerCase())

@@ -32,7 +32,7 @@ func TestMarkInboundSeen_DedupesSameID(t *testing.T) {
 // message to solve a problem only identified frames can cause.
 func TestMarkInboundSeen_EmptyIDAlwaysAccepted(t *testing.T) {
 	resetInboundSeenForTest()
-	for i := 0; i < 3; i++ {
+	for range 3 {
 		if !markInboundSeen("") {
 			t.Fatal("an unnamed frame must always be accepted")
 		}
@@ -41,7 +41,7 @@ func TestMarkInboundSeen_EmptyIDAlwaysAccepted(t *testing.T) {
 
 func TestMarkInboundSeen_EvictsOldest(t *testing.T) {
 	resetInboundSeenForTest()
-	for i := 0; i < inboundSeenCap+5; i++ {
+	for i := range inboundSeenCap + 5 {
 		markInboundSeen(fmt.Sprintf("msg-%d", i))
 	}
 	// The oldest fell out of the window, so it is new again; a recent one is not.

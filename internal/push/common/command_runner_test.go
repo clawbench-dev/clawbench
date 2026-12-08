@@ -222,6 +222,7 @@ func TestProjectShortNames_WidensUntilUnique(t *testing.T) {
 		}
 	}
 }
+
 func TestRunnerModelList(t *testing.T) {
 	resetPickCacheForTest()
 	m := &mockMessenger{

@@ -3,6 +3,7 @@ package common
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -19,7 +20,7 @@ func TestTokenCache_ReusesFreshToken(t *testing.T) {
 		return "tok-1", time.Hour, nil
 	}
 
-	for i := 0; i < 3; i++ {
+	for range 3 {
 		got, err := c.Get(context.Background(), fetch)
 		if err != nil || got != "tok-1" {
 			t.Fatalf("Get = %q, %v", got, err)
@@ -75,7 +76,7 @@ func TestTokenCache_InvalidateForcesRefetch(t *testing.T) {
 	var calls int32
 	fetch := func(context.Context) (string, time.Duration, error) {
 		n := atomic.AddInt32(&calls, 1)
-		return "tok-" + string(rune('0'+n)), time.Hour, nil
+		return fmt.Sprintf("tok-%d", n), time.Hour, nil
 	}
 
 	if _, err := c.Get(context.Background(), fetch); err != nil {
@@ -108,14 +109,16 @@ func TestTokenCache_FetchErrorIsReturned(t *testing.T) {
 func TestTokenCache_ConcurrentCallersFetchOnce(t *testing.T) {
 	var c TokenCache
 	var calls int32
-	fetch := func(context.Context) (string, time.Duration, error) {
+	// The third result is part of the TokenFetch contract and deliberately nil
+	// here: this test is about how many times the cache calls fetch.
+	fetch := func(context.Context) (string, time.Duration, error) { //nolint:unparam // the error is part of TokenFetch's signature
 		atomic.AddInt32(&calls, 1)
 		time.Sleep(20 * time.Millisecond)
 		return "tok", time.Hour, nil
 	}
 
 	var wg sync.WaitGroup
-	for i := 0; i < 20; i++ {
+	for range 20 {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()

@@ -428,7 +428,7 @@ func tailSegments(p string, n int) string {
 	return strings.Join(segs, "/")
 }
 
-// sessionProject reads a session's project path for labelling, or "" when it
+// sessionProject reads a session's project path for labeling, or "" when it
 // cannot be read (the label then shows the title alone rather than failing).
 func (r *Runner) sessionProject(sessionID string) string {
 	if r.Messenger == nil {

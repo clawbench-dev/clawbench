@@ -18,12 +18,10 @@ type commandListEntry struct {
 	sessions []SessionInfo
 }
 
-var (
-	// sharedListCache is the numbered list each chat scope last saw. It is
-	// process-wide because the same chat can be reached through more than one
-	// manager instance after a hot reload.
-	sharedListCache sync.Map // scopeKey -> commandListEntry
-)
+// sharedListCache is the numbered list each chat scope last saw. It is
+// process-wide because the same chat can be reached through more than one
+// manager instance after a hot reload.
+var sharedListCache sync.Map // scopeKey -> commandListEntry
 
 // PickState is how a bare number from one chat scope must be read.
 type PickState int
