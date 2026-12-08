@@ -18,8 +18,11 @@ func TestScriptIsGeneratedFromSDK(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read sdk/js/client.js: %v", err)
 	}
-	want := append([]byte(sdkGeneratedStamp+"\n"), src...)
-	got := Script()
+	// Compare content, not checkout line endings: on Windows both files are
+	// written with CRLF, and the generated stamp stays LF.
+	lf := func(b []byte) []byte { return bytes.ReplaceAll(b, []byte("\r\n"), []byte("\n")) }
+	want := append([]byte(sdkGeneratedStamp+"\n"), lf(src)...)
+	got := lf(Script())
 	if !bytes.Equal(got, want) {
 		t.Fatalf("internal/handler/appclient/client.js is stale: run ./scripts/sync-app-sdk.sh")
 	}

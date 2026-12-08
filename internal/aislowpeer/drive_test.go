@@ -47,6 +47,10 @@ func TestACPBackend_NoStretchOfTheReplyIsLost(t *testing.T) {
 
 	backend, err := ai.NewACPBackend(agent)
 	require.NoError(t, err)
+	// The peer process runs with the temp dir as its working directory; on
+	// Windows an open cwd blocks t.TempDir's RemoveAll. Closing the connection
+	// kills the process before cleanup runs.
+	t.Cleanup(func() { ai.GetACPConnManager().CloseConnsByAgentID(agent.ID) })
 	req := ai.ChatRequest{
 		SessionID: "slowpeer-session",
 		WorkDir:   t.TempDir(),

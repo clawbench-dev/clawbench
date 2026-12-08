@@ -73,7 +73,8 @@ func TestUnpackHelperInstallsBinaryAndLibraries(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if st.Mode().Perm()&0o100 == 0 {
+	if runtime.GOOS != "windows" && st.Mode().Perm()&0o100 == 0 {
+		// Windows has no executable bit; os.Stat reports 0666 there.
 		t.Fatalf("helper is not executable: %v", st.Mode())
 	}
 	if !fileExists(filepath.Join(LibDir(), "libonnxruntime.so")) {

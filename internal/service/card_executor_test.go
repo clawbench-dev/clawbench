@@ -13,15 +13,7 @@ import (
 // that the message belongs to the session. A uuid prefix would turn that check
 // into a no-op for every card.
 func TestPostProcessBlocks_CardIDIsTraceableToMessage(t *testing.T) {
-	orig := model.DataDir
-	model.DataDir = t.TempDir()
-	t.Cleanup(func() {
-		model.DataDir = orig
-		_ = InitDB()
-	})
-	if err := InitDB(); err != nil {
-		t.Fatalf("InitDB: %v", err)
-	}
+	withOwnedTempDataDir(t)
 	setCardSpecsForTest(t)
 
 	const sessionID = "sess-card-id"
