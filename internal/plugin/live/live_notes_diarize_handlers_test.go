@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -206,6 +207,11 @@ var _ = binary.LittleEndian
 // TestRunDiarizeSplitsAChannel drives the whole offline pass: a recorded
 // channel, a fake helper that reports two voices, and the relabelled transcript.
 func TestRunDiarizeSplitsAChannel(t *testing.T) {
+	// The channel is normalized to 16 kHz mono through ffmpeg before the model
+	// sees it; without the binary the pass cannot run at all.
+	if _, err := exec.LookPath("ffmpeg"); err != nil {
+		t.Skip("ffmpeg is not installed")
+	}
 	orig := model.DataDir
 	model.DataDir = t.TempDir()
 	t.Cleanup(func() { model.DataDir = orig })
