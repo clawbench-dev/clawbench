@@ -41,7 +41,8 @@ func blockTypes(t *testing.T, msgID int64) []string {
 	t.Helper()
 	var content string
 	require.NoError(t, store.UnsafeDBForTest().QueryRow(
-		"SELECT content FROM chat_history WHERE id = ?", msgID).Scan(&content))
+		"SELECT content FROM chat_history WHERE id = ?", msgID,
+	).Scan(&content))
 	var parsed struct {
 		Blocks []map[string]any `json:"blocks"`
 	}
@@ -58,7 +59,8 @@ func thinkingRowCount(t *testing.T, msgID int64) int {
 	t.Helper()
 	var n int
 	require.NoError(t, store.UnsafeDBForTest().QueryRow(
-		"SELECT COUNT(*) FROM chat_thinking WHERE message_id = ?", msgID).Scan(&n))
+		"SELECT COUNT(*) FROM chat_thinking WHERE message_id = ?", msgID,
+	).Scan(&n))
 	return n
 }
 
@@ -70,7 +72,8 @@ func TestMigrateBlankThinkingBlocks_DropsWhitespaceOnlyBlock(t *testing.T) {
 	teardown := setupTestDBForThinkingMigration(t)
 	defer teardown()
 	_, err := store.UnsafeDBForTest().Exec(
-		"INSERT INTO chat_sessions (id, project_id, backend, title) VALUES ('" + testSessionID + "', 1, 'claude', 'Test')")
+		"INSERT INTO chat_sessions (id, project_id, backend, title) VALUES ('" + testSessionID + "', 1, 'claude', 'Test')",
+	)
 	require.NoError(t, err)
 
 	msgID := insertAssistantMsg(t, `{"blocks":[
@@ -89,7 +92,8 @@ func TestMigrateBlankThinkingBlocks_DropsWhitespaceOnlyBlock(t *testing.T) {
 
 	var thinkID string
 	require.NoError(t, store.UnsafeDBForTest().QueryRow(
-		"SELECT think_id FROM chat_thinking WHERE message_id = ?", msgID).Scan(&thinkID))
+		"SELECT think_id FROM chat_thinking WHERE message_id = ?", msgID,
+	).Scan(&thinkID))
 	assert.Equal(t, "th_real", thinkID, "the surviving row must be the real one")
 }
 
@@ -98,7 +102,8 @@ func TestMigrateBlankThinkingBlocks_AllWhitespaceShapes(t *testing.T) {
 	teardown := setupTestDBForThinkingMigration(t)
 	defer teardown()
 	_, err := store.UnsafeDBForTest().Exec(
-		"INSERT INTO chat_sessions (id, project_id, backend, title) VALUES ('" + testSessionID + "', 1, 'claude', 'Test')")
+		"INSERT INTO chat_sessions (id, project_id, backend, title) VALUES ('" + testSessionID + "', 1, 'claude', 'Test')",
+	)
 	require.NoError(t, err)
 
 	msgID := insertAssistantMsg(t, `{"blocks":[
@@ -123,7 +128,8 @@ func TestMigrateBlankThinkingBlocks_DropsInlineWhitespaceWithNoRow(t *testing.T)
 	teardown := setupTestDBForThinkingMigration(t)
 	defer teardown()
 	_, err := store.UnsafeDBForTest().Exec(
-		"INSERT INTO chat_sessions (id, project_id, backend, title) VALUES ('" + testSessionID + "', 1, 'claude', 'Test')")
+		"INSERT INTO chat_sessions (id, project_id, backend, title) VALUES ('" + testSessionID + "', 1, 'claude', 'Test')",
+	)
 	require.NoError(t, err)
 
 	msgID := insertAssistantMsg(t, `{"blocks":[
@@ -143,7 +149,8 @@ func TestMigrateBlankThinkingBlocks_KeepsMarkerWithRealRow(t *testing.T) {
 	teardown := setupTestDBForThinkingMigration(t)
 	defer teardown()
 	_, err := store.UnsafeDBForTest().Exec(
-		"INSERT INTO chat_sessions (id, project_id, backend, title) VALUES ('" + testSessionID + "', 1, 'claude', 'Test')")
+		"INSERT INTO chat_sessions (id, project_id, backend, title) VALUES ('" + testSessionID + "', 1, 'claude', 'Test')",
+	)
 	require.NoError(t, err)
 
 	msgID := insertAssistantMsg(t,
@@ -163,7 +170,8 @@ func TestMigrateBlankThinkingBlocks_KeepsMarkerWithMissingRow(t *testing.T) {
 	teardown := setupTestDBForThinkingMigration(t)
 	defer teardown()
 	_, err := store.UnsafeDBForTest().Exec(
-		"INSERT INTO chat_sessions (id, project_id, backend, title) VALUES ('" + testSessionID + "', 1, 'claude', 'Test')")
+		"INSERT INTO chat_sessions (id, project_id, backend, title) VALUES ('" + testSessionID + "', 1, 'claude', 'Test')",
+	)
 	require.NoError(t, err)
 
 	msgID := insertAssistantMsg(t,
@@ -181,7 +189,8 @@ func TestMigrateBlankThinkingBlocks_KeepsMarkerResolvedBySession(t *testing.T) {
 	teardown := setupTestDBForThinkingMigration(t)
 	defer teardown()
 	_, err := store.UnsafeDBForTest().Exec(
-		"INSERT INTO chat_sessions (id, project_id, backend, title) VALUES ('" + testSessionID + "', 1, 'claude', 'Test')")
+		"INSERT INTO chat_sessions (id, project_id, backend, title) VALUES ('" + testSessionID + "', 1, 'claude', 'Test')",
+	)
 	require.NoError(t, err)
 
 	// The text row hangs off a DIFFERENT message of the same session.
@@ -203,7 +212,8 @@ func TestMigrateBlankThinkingBlocks_KeepsMessageWhenNothingWouldRemain(t *testin
 	teardown := setupTestDBForThinkingMigration(t)
 	defer teardown()
 	_, err := store.UnsafeDBForTest().Exec(
-		"INSERT INTO chat_sessions (id, project_id, backend, title) VALUES ('" + testSessionID + "', 1, 'claude', 'Test')")
+		"INSERT INTO chat_sessions (id, project_id, backend, title) VALUES ('" + testSessionID + "', 1, 'claude', 'Test')",
+	)
 	require.NoError(t, err)
 
 	msgID := insertAssistantMsg(t,
@@ -222,7 +232,8 @@ func TestMigrateBlankThinkingBlocks_SkipsStreamingRows(t *testing.T) {
 	teardown := setupTestDBForThinkingMigration(t)
 	defer teardown()
 	_, err := store.UnsafeDBForTest().Exec(
-		"INSERT INTO chat_sessions (id, project_id, backend, title) VALUES ('" + testSessionID + "', 1, 'claude', 'Test')")
+		"INSERT INTO chat_sessions (id, project_id, backend, title) VALUES ('" + testSessionID + "', 1, 'claude', 'Test')",
+	)
 	require.NoError(t, err)
 
 	msgID := insertAssistantMsg(t,
@@ -242,7 +253,8 @@ func TestMigrateBlankThinkingBlocks_IgnoresNonBlocksContent(t *testing.T) {
 	teardown := setupTestDBForThinkingMigration(t)
 	defer teardown()
 	_, err := store.UnsafeDBForTest().Exec(
-		"INSERT INTO chat_sessions (id, project_id, backend, title) VALUES ('" + testSessionID + "', 1, 'claude', 'Test')")
+		"INSERT INTO chat_sessions (id, project_id, backend, title) VALUES ('" + testSessionID + "', 1, 'claude', 'Test')",
+	)
 	require.NoError(t, err)
 
 	prose := `{"blocks":[{"type":"text","text":"the think_id column, and a \"text\":\" \" quote"}]}`
@@ -252,7 +264,8 @@ func TestMigrateBlankThinkingBlocks_IgnoresNonBlocksContent(t *testing.T) {
 
 	var content string
 	require.NoError(t, store.UnsafeDBForTest().QueryRow(
-		"SELECT content FROM chat_history WHERE id = ?", msgID).Scan(&content))
+		"SELECT content FROM chat_history WHERE id = ?", msgID,
+	).Scan(&content))
 	assert.Equal(t, prose, content, "a text block is never touched")
 }
 
@@ -263,7 +276,8 @@ func TestMigrateBlankThinkingBlocks_DeletesOrphanWhitespaceRow(t *testing.T) {
 	teardown := setupTestDBForThinkingMigration(t)
 	defer teardown()
 	_, err := store.UnsafeDBForTest().Exec(
-		"INSERT INTO chat_sessions (id, project_id, backend, title) VALUES ('" + testSessionID + "', 1, 'claude', 'Test')")
+		"INSERT INTO chat_sessions (id, project_id, backend, title) VALUES ('" + testSessionID + "', 1, 'claude', 'Test')",
+	)
 	require.NoError(t, err)
 
 	content := `{"blocks":[{"type":"text","text":"answer"}]}`
@@ -276,7 +290,8 @@ func TestMigrateBlankThinkingBlocks_DeletesOrphanWhitespaceRow(t *testing.T) {
 
 	var got string
 	require.NoError(t, store.UnsafeDBForTest().QueryRow(
-		"SELECT content FROM chat_history WHERE id = ?", msgID).Scan(&got))
+		"SELECT content FROM chat_history WHERE id = ?", msgID,
+	).Scan(&got))
 	assert.Equal(t, content, got, "content with no marker must not be rewritten")
 }
 
@@ -286,7 +301,8 @@ func TestMigrateBlankThinkingBlocks_KeepsBlockWithMixedChunks(t *testing.T) {
 	teardown := setupTestDBForThinkingMigration(t)
 	defer teardown()
 	_, err := store.UnsafeDBForTest().Exec(
-		"INSERT INTO chat_sessions (id, project_id, backend, title) VALUES (?, 1, 'claude', 'Test')", testSessionID)
+		"INSERT INTO chat_sessions (id, project_id, backend, title) VALUES (?, 1, 'claude', 'Test')", testSessionID,
+	)
 	require.NoError(t, err)
 
 	msgID := insertAssistantMsg(t,
@@ -294,7 +310,8 @@ func TestMigrateBlankThinkingBlocks_KeepsBlockWithMixedChunks(t *testing.T) {
 	insertThinkingRow(t, msgID, "th_mixed", " ")
 	_, err = store.UnsafeDBForTest().Exec(
 		"INSERT INTO chat_thinking (message_id, session_id, think_id, seq, text) VALUES (?, ?, ?, 1, ?)",
-		msgID, testSessionID, "th_mixed", "real reasoning")
+		msgID, testSessionID, "th_mixed", "real reasoning",
+	)
 	require.NoError(t, err)
 
 	require.True(t, MigrateBlankThinkingBlocks())
@@ -302,7 +319,8 @@ func TestMigrateBlankThinkingBlocks_KeepsBlockWithMixedChunks(t *testing.T) {
 	assert.Equal(t, []string{"thinking", "text"}, blockTypes(t, msgID))
 	var n int
 	require.NoError(t, store.UnsafeDBForTest().QueryRow(
-		"SELECT COUNT(*) FROM chat_thinking WHERE message_id = ?", msgID).Scan(&n))
+		"SELECT COUNT(*) FROM chat_thinking WHERE message_id = ?", msgID,
+	).Scan(&n))
 	assert.Equal(t, 2, n, "both chunks must survive")
 }
 
@@ -399,7 +417,8 @@ func TestMigrateBlankThinkingBlocks_Idempotent(t *testing.T) {
 	teardown := setupTestDBForThinkingMigration(t)
 	defer teardown()
 	_, err := store.UnsafeDBForTest().Exec(
-		"INSERT INTO chat_sessions (id, project_id, backend, title) VALUES ('" + testSessionID + "', 1, 'claude', 'Test')")
+		"INSERT INTO chat_sessions (id, project_id, backend, title) VALUES ('" + testSessionID + "', 1, 'claude', 'Test')",
+	)
 	require.NoError(t, err)
 
 	msgID := insertAssistantMsg(t,

@@ -8,6 +8,8 @@ import (
 	"log/slog"
 	"strings"
 
+	"clawbench/internal/dbschema"
+
 	"clawbench/internal/kb"
 	"clawbench/internal/rag"
 	"clawbench/internal/skill"
@@ -29,13 +31,13 @@ var (
 // projectScopedDeleteTables are the tables whose ownership is the project
 // itself (no session linkage), so a plain project_id match is exact.
 var projectScopedDeleteTables = []string{
-	tableChatQuickSend,
-	tableRecentProjects,
+	dbschema.TableChatQuickSend,
+	dbschema.TableRecentProjects,
 	"file_shares",
-	tableProjectForges,
-	tableSessionTags,
+	dbschema.TableProjectForges,
+	dbschema.TableSessionTags,
 	"scheduled_tasks",
-	tableTerminalQuickCommands,
+	dbschema.TableTerminalQuickCommands,
 	// Command history is scoped per project too (global rows have project_id
 	// NULL and are deliberately untouched). Without this the rows survive the
 	// project forever: project_id no longer resolves, so nothing can list them.
@@ -73,12 +75,12 @@ var projectTokenScopedDeleteTables = []string{
 // idx_history_sess_unread), so a project_id-only match would leave rows behind
 // while deleting their session. Matching both sides covers either attribution.
 var sessionLinkedDeleteTables = []string{
-	tableChatHistory,
-	tableChatMetadata,
-	tableChatRecommendations,
-	tableQueuedMessages,
-	tableBtwQuestions,
-	tableScheduledMessages,
+	dbschema.TableChatHistory,
+	dbschema.TableChatMetadata,
+	dbschema.TableChatRecommendations,
+	dbschema.TableQueuedMessages,
+	dbschema.TableBtwQuestions,
+	dbschema.TableScheduledMessages,
 }
 
 // DeleteProjectData permanently removes a project and every row scoped to it.

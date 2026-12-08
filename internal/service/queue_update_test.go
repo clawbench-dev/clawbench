@@ -212,7 +212,8 @@ func TestUpdateQueuedMessage_TextOnlyEditDoesNotRewriteFilesColumn(t *testing.T)
 	_, err := service.AddQueuedMessage("/project", "claude", sid, "text", nil, "q-1", "")
 	require.NoError(t, err)
 	_, err = store.UnsafeDBForTest().Exec(
-		"UPDATE queued_messages SET files = ? WHERE queue_id = ?", "{not valid json", "q-1")
+		"UPDATE queued_messages SET files = ? WHERE queue_id = ?", "{not valid json", "q-1",
+	)
 	require.NoError(t, err)
 
 	updated, ok, err := service.UpdateQueuedMessage(sid, "q-1", "new text", nil)
@@ -222,7 +223,8 @@ func TestUpdateQueuedMessage_TextOnlyEditDoesNotRewriteFilesColumn(t *testing.T)
 
 	var raw string
 	require.NoError(t, store.ReadDB().QueryRow(
-		"SELECT files FROM queued_messages WHERE queue_id = ?", "q-1").Scan(&raw))
+		"SELECT files FROM queued_messages WHERE queue_id = ?", "q-1",
+	).Scan(&raw))
 	assert.Equal(t, "{not valid json", raw, "a text-only edit must leave the stored blob untouched")
 }
 

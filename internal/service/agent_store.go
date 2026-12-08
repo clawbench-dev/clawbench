@@ -73,58 +73,9 @@ func AgentNameTaken(name, excludeID string) bool {
 	return count > 0
 }
 
-// AgentDDL creates the agents table.
+// AgentDDL (internal/dbschema) creates the agents table.
 // Exported so handler tests and other external packages can create these tables
 // in their test databases.
-const AgentDDL = `
-CREATE TABLE IF NOT EXISTS agents (
-	id TEXT PRIMARY KEY,
-	name TEXT NOT NULL,
-	specialty TEXT NOT NULL DEFAULT '',
-	backend TEXT NOT NULL,
-	thinking_effort TEXT NOT NULL DEFAULT '',
-	thinking_effort_levels TEXT NOT NULL DEFAULT '[]',
-	preferred_mode TEXT NOT NULL DEFAULT '',
-	preferred_model TEXT NOT NULL DEFAULT '',
-	preferred_thinking_effort TEXT NOT NULL DEFAULT '',
-	thinking_effort_by_model TEXT NOT NULL DEFAULT '{}',
-	preferred_config_options TEXT NOT NULL DEFAULT '{}',  -- per-model agent-config-option picks (issue #746)
-	custom_system_prompt TEXT NOT NULL DEFAULT '',
-	avatar TEXT NOT NULL DEFAULT '',
-	avatar_style TEXT NOT NULL DEFAULT '',
-	avatar_seed TEXT NOT NULL DEFAULT '',
-	models TEXT NOT NULL DEFAULT '[]',
-	models_auto_detected INTEGER NOT NULL DEFAULT 0,
-	sort_order INTEGER NOT NULL DEFAULT 0,
-	acp_command TEXT NOT NULL DEFAULT '',
-	acp_available_modes TEXT NOT NULL DEFAULT '[]',
-	acp_thinking_efforts_by_model TEXT NOT NULL DEFAULT '{}',
-	acp_available_commands TEXT NOT NULL DEFAULT '[]',
-	acp_available_models TEXT NOT NULL DEFAULT '[]',
-	-- 1 = the runtime has answered a capability probe (session/new succeeded),
-	-- whether or not it returned any models. 0 = never asked successfully, so a
-	-- later session must ask again. A FAILED probe leaves this at 0 on purpose:
-	-- the user may fix a missing login, and their model list has to arrive then.
-	acp_initialized INTEGER NOT NULL DEFAULT 0,
-	acp_config_options TEXT NOT NULL DEFAULT '',
-	acp_extra_config_options TEXT NOT NULL DEFAULT '{}',  -- per-model generic option lists (issue #746)
-	acp_mcp_http INTEGER NOT NULL DEFAULT 0,
-	acp_mcp_sse INTEGER NOT NULL DEFAULT 0,
-	acp_delete_session_probed INTEGER NOT NULL DEFAULT 0,  -- 1 = the session/delete probe got an answer (issue #707)
-	acp_delete_session_confirmed INTEGER NOT NULL DEFAULT 0,  -- 1 = session/delete works, even when not advertised
-	auto_approve INTEGER NOT NULL DEFAULT 0,
-	disabled INTEGER NOT NULL DEFAULT 0,
-	project_id INTEGER DEFAULT NULL,  -- NULL = global; value = project-only (see model.Agent.ProjectID)
-	provider_id INTEGER DEFAULT NULL,  -- NULL = use the CLI's own config; value = row in providers
-	mcp_servers TEXT NOT NULL DEFAULT '{"mode":"all","names":[]}',  -- per-agent MCP policy (see model.MCPServerPolicy)
-	tool_policy TEXT NOT NULL DEFAULT '{"allow":[]}',  -- tool grant for the built-in backend (see model.ToolPolicy); empty = no tools
-	skip_project_context INTEGER NOT NULL DEFAULT 0,  -- 1 = do not inject AGENTS.md/CLAUDE.md (built-in backend only)
-	created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
-	updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
-);
-CREATE INDEX IF NOT EXISTS idx_agents_backend ON agents(backend);
-CREATE INDEX IF NOT EXISTS idx_agents_sort ON agents(sort_order);
-`
 
 // LoadAgentsFromDB loads all agents from the database and returns them sorted by ID.
 func LoadAgentsFromDB() ([]*model.Agent, error) {

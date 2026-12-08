@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"clawbench/internal/db"
+
 	"clawbench/internal/store"
 
 	"clawbench/internal/model"
@@ -1025,21 +1027,21 @@ func TestSchema_SummariesTableIsGone(t *testing.T) {
 }
 
 func TestDropChatSummariesTable(t *testing.T) {
-	db, err := sql.Open("sqlite", ":memory:")
+	sqlDB, err := sql.Open("sqlite", ":memory:")
 	if err != nil {
 		t.Fatalf("failed to open in-memory db: %v", err)
 	}
-	defer db.Close()
-	cleanup := store.SetDBForTest(db, db)
+	defer sqlDB.Close()
+	cleanup := store.SetDBForTest(sqlDB, sqlDB)
 	defer cleanup()
 
-	if _, err := db.Exec(`CREATE TABLE summaries (id INTEGER PRIMARY KEY, summary TEXT)`); err != nil {
+	if _, err := sqlDB.Exec(`CREATE TABLE summaries (id INTEGER PRIMARY KEY, summary TEXT)`); err != nil {
 		t.Fatalf("create legacy summaries table: %v", err)
 	}
-	if !dropChatSummariesTable() {
+	if !db.DropChatSummariesTableForTest() {
 		t.Fatal("dropChatSummariesTable returned false")
 	}
-	columns := getTableColumns(t, db, "summaries")
+	columns := getTableColumns(t, sqlDB, "summaries")
 	assert.Empty(t, columns, "the legacy summaries table must be dropped")
 }
 
@@ -3845,7 +3847,7 @@ func TestMigrateToolCallsFromContent_ExtractsToolCalls(t *testing.T) {
 	msgID, _ := res.LastInsertId()
 
 	// Run migration
-	MigrateToolCallsFromContent()
+	db.MigrateToolCallsFromContent()
 
 	// Verify chat_tool_calls row was created
 	var count int
@@ -3915,7 +3917,7 @@ func TestMigrateToolCallsFromContent_MultipleToolUseBlocks(t *testing.T) {
 	assert.NoError(t, err)
 	msgID, _ := res.LastInsertId()
 
-	MigrateToolCallsFromContent()
+	db.MigrateToolCallsFromContent()
 
 	// Should have 3 tool call records
 	var count int
@@ -3959,8 +3961,8 @@ func TestMigrateToolCallsFromContent_Idempotent(t *testing.T) {
 	assert.NoError(t, err)
 
 	// Run migration twice
-	MigrateToolCallsFromContent()
-	MigrateToolCallsFromContent()
+	db.MigrateToolCallsFromContent()
+	db.MigrateToolCallsFromContent()
 
 	// Should still have exactly 1 tool call record (not duplicated)
 	var count int
@@ -3987,7 +3989,7 @@ func TestMigrateToolCallsFromContent_SkipsSlimFormat(t *testing.T) {
 	)
 	assert.NoError(t, err)
 
-	MigrateToolCallsFromContent()
+	db.MigrateToolCallsFromContent()
 
 	// Should not create any tool call records (content is already slim)
 	var count int
@@ -4010,7 +4012,7 @@ func TestMigrateToolCallsFromContent_SkipsUserMessages(t *testing.T) {
 	)
 	assert.NoError(t, err)
 
-	MigrateToolCallsFromContent()
+	db.MigrateToolCallsFromContent()
 
 	var count int
 	store.UnsafeDBForTest().QueryRow("SELECT COUNT(*) FROM chat_tool_calls").Scan(&count)
@@ -4036,7 +4038,7 @@ func TestMigrateToolCallsFromContent_SkipsStreamingMessages(t *testing.T) {
 	)
 	assert.NoError(t, err)
 
-	MigrateToolCallsFromContent()
+	db.MigrateToolCallsFromContent()
 
 	var count int
 	store.UnsafeDBForTest().QueryRow("SELECT COUNT(*) FROM chat_tool_calls").Scan(&count)
@@ -4058,7 +4060,7 @@ func TestMigrateToolCallsFromContent_NoToolUseBlocks(t *testing.T) {
 	)
 	assert.NoError(t, err)
 
-	MigrateToolCallsFromContent()
+	db.MigrateToolCallsFromContent()
 
 	var count int
 	store.UnsafeDBForTest().QueryRow("SELECT COUNT(*) FROM chat_tool_calls").Scan(&count)
@@ -4087,7 +4089,7 @@ func TestMigrateToolCallsFromContent_MoreThanOneBatch(t *testing.T) {
 		assert.NoError(t, err)
 	}
 
-	MigrateToolCallsFromContent()
+	db.MigrateToolCallsFromContent()
 
 	var count int
 	err = store.UnsafeDBForTest().QueryRow("SELECT COUNT(*) FROM chat_tool_calls").Scan(&count)

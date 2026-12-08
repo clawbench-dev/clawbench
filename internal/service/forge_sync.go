@@ -17,25 +17,6 @@ import (
 // the basis for event derivation: the poller compares the freshly fetched state
 // against the stored row and emits created/closed/merged/reopened/commented.
 // Exported so tests can create the table in their own databases.
-const ForgeItemsDDL = `
-CREATE TABLE IF NOT EXISTS forge_items (
-	platform                TEXT NOT NULL,
-	host                    TEXT NOT NULL,
-	owner                   TEXT NOT NULL,
-	repo                    TEXT NOT NULL,
-	item_type               TEXT NOT NULL,
-	number                  INTEGER NOT NULL,
-	state                   TEXT NOT NULL,
-	merged                  INTEGER NOT NULL DEFAULT 0,
-	last_comment_id         INTEGER NOT NULL DEFAULT 0,
-	last_comment_updated_at DATETIME,
-	comments_baselined      INTEGER NOT NULL DEFAULT 0,
-	item_updated_at         DATETIME,
-	seen_at                 DATETIME DEFAULT CURRENT_TIMESTAMP,
-	PRIMARY KEY (platform, host, owner, repo, item_type, number)
-);
-CREATE INDEX IF NOT EXISTS idx_forge_items_repo ON forge_items(platform, host, owner, repo);
-`
 
 // ForgeItemSnapshot is the persisted state of a single issue or PR, used to
 // derive events by comparison on the next poll.
@@ -360,20 +341,6 @@ func GetForgeSyncFailure(repo ForgeRepoKey) (*ForgeSyncFailure, error) {
 // last_error / last_error_at record WHY the most recent poll failed, and are
 // cleared by the next success. They live here rather than in a table of their
 // own because the row's identity is already exactly right: one repository.
-const ForgeSyncStateDDL = `
-CREATE TABLE IF NOT EXISTS forge_sync_state (
-	platform        TEXT NOT NULL,
-	host            TEXT NOT NULL,
-	owner           TEXT NOT NULL,
-	repo            TEXT NOT NULL,
-	issue_watermark DATETIME,
-	pr_watermark    DATETIME,
-	last_error      TEXT NOT NULL DEFAULT '',
-	last_error_at   DATETIME,
-	updated_at      DATETIME DEFAULT CURRENT_TIMESTAMP,
-	PRIMARY KEY (platform, host, owner, repo)
-);
-`
 
 // ForgePipelineRunsDDL creates the per-run ledger for CI events.
 //
@@ -394,18 +361,6 @@ CREATE TABLE IF NOT EXISTS forge_sync_state (
 // finishing first would advance the watermark past run 100; when 100 later
 // finishes it would be below the watermark and silently dropped. A row per run
 // id is immune to that, and to out-of-order completion and pagination.
-const ForgePipelineRunsDDL = `
-CREATE TABLE IF NOT EXISTS forge_pipeline_runs (
-	platform TEXT NOT NULL,
-	host     TEXT NOT NULL,
-	owner    TEXT NOT NULL,
-	repo     TEXT NOT NULL,
-	run_id   INTEGER NOT NULL,
-	seen_at  DATETIME DEFAULT CURRENT_TIMESTAMP,
-	PRIMARY KEY (platform, host, owner, repo, run_id)
-);
-CREATE INDEX IF NOT EXISTS idx_forge_pipeline_runs_seen ON forge_pipeline_runs(platform, host, owner, repo, seen_at);
-`
 
 // RecordPipelineRun records that a run has been handled, returning true when
 // this is the first sighting. A false return means the run was already recorded
@@ -524,26 +479,6 @@ func ListForgePipelineRuns(repo ForgeRepoKey) ([]int64, error) {
 // dedupe_key. So the key is stored explicitly:
 //
 //	issue/<number>, pr/<number>, pipeline/run:<runID>
-const ForgeEventDDL = `
-CREATE TABLE IF NOT EXISTS forge_events (
-	id             INTEGER PRIMARY KEY AUTOINCREMENT,
-	platform       TEXT NOT NULL,
-	host           TEXT NOT NULL,
-	owner          TEXT NOT NULL,
-	repo           TEXT NOT NULL,
-	item_type      TEXT NOT NULL,
-	number         INTEGER NOT NULL,
-	item_key       TEXT NOT NULL DEFAULT '',
-	event_type     TEXT NOT NULL,
-	dedupe_key     TEXT NOT NULL,
-	payload        TEXT NOT NULL DEFAULT '',
-	read_at        DATETIME,
-	created_at     DATETIME DEFAULT CURRENT_TIMESTAMP
-);
-CREATE UNIQUE INDEX IF NOT EXISTS idx_forge_events_dedupe ON forge_events(dedupe_key);
-CREATE INDEX IF NOT EXISTS idx_forge_events_unread ON forge_events(read_at);
-CREATE INDEX IF NOT EXISTS idx_forge_events_repo ON forge_events(platform, host, owner, repo, id);
-`
 
 // ForgeEventItemIndexDDL creates the item_key index.
 //
@@ -552,9 +487,6 @@ CREATE INDEX IF NOT EXISTS idx_forge_events_repo ON forge_events(platform, host,
 // index over item_key would be created before the migration has added the
 // column — failing the whole batch with "no such column". The migration adds the
 // column first, then runs this.
-const ForgeEventItemIndexDDL = `
-CREATE INDEX IF NOT EXISTS idx_forge_events_item ON forge_events(platform, host, owner, repo, item_key, read_at);
-`
 
 // ForgeEvent is a derived change event persisted for notification + unread.
 type ForgeEvent struct {

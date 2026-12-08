@@ -20,7 +20,8 @@ func scheduledRows(t *testing.T, sessionID string) []service.ScheduledMessageRow
 	t.Helper()
 	rows, err := store.UnsafeDBForTest().Query(
 		`SELECT id, session_id, project_id, backend, content, send_at, status, error
-		   FROM scheduled_messages WHERE session_id = ? ORDER BY id ASC`, sessionID)
+		   FROM scheduled_messages WHERE session_id = ? ORDER BY id ASC`, sessionID,
+	)
 	require.NoError(t, err)
 	defer func() { _ = rows.Close() }()
 

@@ -218,7 +218,8 @@ func TestSyncPipelines_CancelledAndSkippedDoNotFire(t *testing.T) {
 	syncer := service.NewForgeSyncer(func(service.ProjectForge) (forge.Provider, error) { return provider, nil }, sink)
 	require.NoError(t, syncer.SyncRepoWithOptions(context.Background(), testBinding(), pipelineSyncOptions()))
 
-	provider.runs = append(provider.runs,
+	provider.runs = append(
+		provider.runs,
 		pipelineRun(101, forge.PipelineCancelled, now.Add(time.Minute)),
 		pipelineRun(102, forge.PipelineSkipped, now.Add(2*time.Minute)),
 		pipelineRun(103, forge.PipelineUnknown, now.Add(3*time.Minute)),

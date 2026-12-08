@@ -22,19 +22,6 @@ import (
 // read endpoints have no cookie and therefore cannot recompute the project
 // boundary. An empty root means "legacy row" — readers fall back to the shared
 // file's own directory (fail closed).
-const FileSharesDDL = `
-CREATE TABLE IF NOT EXISTS file_shares (
-	token TEXT PRIMARY KEY,
-	path TEXT NOT NULL,
-	name TEXT NOT NULL,
-	root TEXT NOT NULL DEFAULT '',
-	project_id INTEGER NOT NULL DEFAULT 0,
-	expires_at DATETIME,
-	created_at DATETIME DEFAULT CURRENT_TIMESTAMP
-);
-CREATE INDEX IF NOT EXISTS idx_file_shares_path ON file_shares(path);
-CREATE INDEX IF NOT EXISTS idx_file_shares_project ON file_shares(project_id);
-`
 
 // shareLinkExpiry returns the absolute expiry for a link created NOW, based on
 // the current share.link_ttl_days setting. nil means "never expires".

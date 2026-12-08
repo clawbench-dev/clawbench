@@ -11,7 +11,8 @@ import (
 
 func TestParseSTTEnrichmentAcceptsTheDocumentedShape(t *testing.T) {
 	ctx, terms, err := service.ParseSTTEnrichmentForTest(
-		"这里是答案：\n" + `{"context":"  本项目讨论语音识别  ","terms":["ClawBench","clawbench",""," 热词 "]}` + "\n以上。")
+		"这里是答案：\n" + `{"context":"  本项目讨论语音识别  ","terms":["ClawBench","clawbench",""," 热词 "]}` + "\n以上。",
+	)
 	require.NoError(t, err)
 	assert.Equal(t, "本项目讨论语音识别", ctx)
 	// Blanks are dropped; dedupe is exact, so a different spelling is kept (the

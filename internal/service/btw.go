@@ -14,7 +14,7 @@ import (
 	"clawbench/internal/summarize"
 )
 
-// BtwQuestionsDDL creates the table holding "/btw" side questions.
+// BtwQuestionsDDL (internal/dbschema) creates the table holding "/btw" side questions.
 //
 // Each row records one side question asked while the user was at a particular
 // point in the conversation. anchor_message_id is the message the question was
@@ -31,20 +31,6 @@ import (
 // rewind legitimately deletes the anchored message while the /btw record is
 // cleaned up by the same statement. session_id is indexed so every
 // session-deletion path can clean up in one statement.
-const BtwQuestionsDDL = `
-CREATE TABLE IF NOT EXISTS btw_questions (
-	id INTEGER PRIMARY KEY AUTOINCREMENT,
-	session_id TEXT NOT NULL,
-	project_id INTEGER NOT NULL DEFAULT 0,
-	anchor_message_id INTEGER NOT NULL DEFAULT 0,
-	question TEXT NOT NULL,
-	answer TEXT NOT NULL DEFAULT '',
-	model TEXT NOT NULL DEFAULT '',
-	error TEXT NOT NULL DEFAULT '',
-	created_at DATETIME DEFAULT CURRENT_TIMESTAMP
-);
-CREATE INDEX IF NOT EXISTS idx_btw_questions_session ON btw_questions(session_id, anchor_message_id, id);
-`
 
 // BtwQuestion is one stored "/btw" side question.
 type BtwQuestion struct {

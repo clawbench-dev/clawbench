@@ -17,18 +17,6 @@ import (
 
 // LiveNoteDiarizationDDL stores one channel's speaker split. Keeping the raw
 // result means a re-label can be redone without re-running the model.
-const LiveNoteDiarizationDDL = `
-CREATE TABLE IF NOT EXISTS live_notes_diarization (
-	token        TEXT NOT NULL,
-	channel      TEXT NOT NULL,
-	result       TEXT NOT NULL,
-	speakers     INTEGER NOT NULL DEFAULT 0,
-	-- base_speaker is the label the channel had BEFORE the first split. Re-runs
-	-- must derive names from it, otherwise "张三 2" would become "张三 2 2".
-	base_speaker TEXT NOT NULL DEFAULT '',
-	created_at   DATETIME DEFAULT CURRENT_TIMESTAMP,
-	PRIMARY KEY (token, channel)
-);`
 
 // SetMeetingDiarizeEnabled flips the per-meeting switch.
 func SetMeetingDiarizeEnabled(projectID int64, token string, enabled bool) error {

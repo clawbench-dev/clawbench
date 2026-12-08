@@ -246,7 +246,8 @@ func TestForgePoller_SyncNowClearsRecordedFailure(t *testing.T) {
 	service.RecordForgeSyncFailure(repoKey, assert.AnError)
 
 	syncer := service.NewForgeSyncer(
-		func(service.ProjectForge) (forge.Provider, error) { return &recordingProvider{}, nil }, nil)
+		func(service.ProjectForge) (forge.Provider, error) { return &recordingProvider{}, nil }, nil,
+	)
 	poller := service.NewForgePoller(syncer, forge.NewLimiter(1000, 1000, 4), forgeEnabledCfg)
 	poller.SyncNow()
 

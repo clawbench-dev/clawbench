@@ -75,7 +75,8 @@ func MigrateBlankThinkingBlocks() bool {
 		  )`
 
 	var needed int
-	if err := store.ReadDB().QueryRowContext(context.Background(),
+	if err := store.ReadDB().QueryRowContext(
+		context.Background(),
 		"SELECT COUNT(*) FROM chat_history h WHERE "+candidateWhere,
 	).Scan(&needed); err != nil {
 		slog.Error("blank thinking migration: count failed", slog.String("err", err.Error()))
@@ -294,7 +295,8 @@ func writeBlankThinkingCleanup(msgID int64, updated string, blankIDs map[string]
 
 	ctx := context.Background()
 	for thinkID := range blankIDs {
-		if _, err := tx.ExecContext(ctx,
+		if _, err := tx.ExecContext(
+			ctx,
 			"DELETE FROM chat_thinking WHERE message_id = ? AND think_id = ?", msgID, thinkID,
 		); err != nil {
 			return err
@@ -304,7 +306,8 @@ func writeBlankThinkingCleanup(msgID int64, updated string, blankIDs map[string]
 	// deleted without touching the message; rewriting identical content would
 	// only cost a pointless full-row write.
 	if blocksChanged {
-		if _, err := tx.ExecContext(ctx,
+		if _, err := tx.ExecContext(
+			ctx,
 			"UPDATE chat_history SET content = ? WHERE id = ?", updated, msgID,
 		); err != nil {
 			return err

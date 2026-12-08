@@ -68,11 +68,13 @@ func TestBuildChatRequest_ForcesFreshSessionAfterTakeover(t *testing.T) {
 		require.NoError(t, err)
 		_, err = db.Exec(
 			`INSERT INTO chat_history (project_id, session_id, role, content, backend) VALUES (1, ?, 'user', 'hi', 'codebuddy')`,
-			sessionID)
+			sessionID,
+		)
 		require.NoError(t, err)
 		_, err = db.Exec(
 			`INSERT INTO chat_history (project_id, session_id, role, content, backend) VALUES (1, ?, 'assistant', '{"blocks":[{"type":"text","text":"hello"}]}', 'codebuddy')`,
-			sessionID)
+			sessionID,
+		)
 		require.NoError(t, err)
 	}
 
