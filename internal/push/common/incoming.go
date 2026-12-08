@@ -104,7 +104,7 @@ func selectRow(ctx context.Context, host IncomingHost, messenger SessionMessenge
 	}
 	host.Remember(session.ID)
 	_ = host.ReplyText(ctx, T("PushSelectedSession", map[string]any{
-		TemplateLabel: FormatSessionLabel(session.ID, session.Title),
+		TemplateLabel: FormatSessionLabelIn(session.ProjectPath, session.Title),
 	}))
 }
 

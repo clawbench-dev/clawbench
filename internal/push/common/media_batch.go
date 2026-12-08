@@ -90,15 +90,12 @@ const SentTitleKey = "PushMessageSent"
 // bold word arrives there as bare text and the three channels end up looking
 // like three different products. 「」 survives every renderer.
 func BuildSentReply(sessionID, sessionTitle, projectPath string, notes []string) SentReply {
-	proj := ProjectShortName(projectPath)
-	if proj == "" {
-		proj = T("PushNoProjectName")
-	}
-	label := FormatSessionLabel(sessionID, sessionTitle)
+	// One shape for every "sent to" reply, copied from the shared label so the
+	// project leads here exactly as it does in /show, /stop and the list.
+	label := FormatSessionLabelIn(projectPath, sessionTitle)
 
 	sb := strings.Builder{}
 	sb.WriteString(T("PushSentToSession", map[string]any{
-		"Project":     proj,
 		TemplateLabel: label,
 	}))
 	for _, n := range notes {

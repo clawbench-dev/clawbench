@@ -74,7 +74,9 @@ func TestRunnerStatus(t *testing.T) {
 		t.Fatalf("replies = %d, want 1", len(h.sent))
 	}
 	body := h.sent[0].body
-	for _, want := range []string{"My Session", "/proj/a", T("PushStatusRunning")} {
+	// The project is inside the session label now, not a separate line, and it
+	// is the short name the list prints — not the full path.
+	for _, want := range []string{"「a / My Session」", T("PushStatusRunning")} {
 		if !strings.Contains(body, want) {
 			t.Errorf("status body %q must contain %q", body, want)
 		}
@@ -485,5 +487,54 @@ func TestRowForSession_UnknownCases(t *testing.T) {
 	}
 	if got := RowForSession("chat", ""); got != 0 {
 		t.Errorf("an empty session id must yield 0, got %d", got)
+	}
+}
+
+// Every reply that names a session must name its project too, in the same
+// shape: one label, one pair of quotes. Two identically titled sessions in
+// different projects are otherwise indistinguishable to the user.
+func TestSessionReplies_NameProjectAndSession(t *testing.T) {
+	resetPickCacheForTest()
+	m := &mockMessenger{
+		sessions: []SessionInfo{
+			{ID: "s1", Title: "修复登录 bug", ProjectPath: "/home/me/work/clawbench"},
+		},
+		running:     map[string]bool{},
+		lastReply:   "done",
+		lastReplyOK: true,
+	}
+	want := "「clawbench / 修复登录 bug」"
+
+	cases := []struct {
+		name string
+		run  func(h *recordingHost, r *Runner)
+	}{
+		{"show", func(h *recordingHost, r *Runner) { r.Show(context.Background(), "") }},
+		{"stop", func(h *recordingHost, r *Runner) { r.Stop(context.Background(), "") }},
+		{"status", func(h *recordingHost, r *Runner) { r.Status(context.Background(), "") }},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			h := &recordingHost{scope: "chat", target: "s1"}
+			tc.run(h, newRunnerForTest(h, m))
+			var body string
+			for _, reply := range h.sent {
+				body += reply.body
+			}
+			body += strings.Join(h.texts, "\n")
+			if !strings.Contains(body, want) {
+				t.Errorf("/%s reply must name the project and the session (%q), got:\n%s", tc.name, want, body)
+			}
+		})
+	}
+
+	// Picking a row says the same thing.
+	h := &recordingHost{scope: "chat", target: "s1"}
+	newRunnerForTest(h, m).List(context.Background())
+	h.texts = nil
+	HandleIncomingText(context.Background(), h, m, "1", "1")
+	if len(h.texts) != 1 || !strings.Contains(h.texts[0], want) {
+		t.Errorf("picking a row must name the project too, got %v", h.texts)
 	}
 }

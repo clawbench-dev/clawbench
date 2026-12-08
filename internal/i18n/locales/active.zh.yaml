@@ -248,7 +248,7 @@ PushSendFileFailed: '发送文件失败：'
 PushFileTooLarge: 文件超过大小上限（{{.MaxMB}} MB），未发送。
 PushFilesDownloadFailed: 文件下载失败，未发送（{{.Count}} 个）。
 PushFileDownloadFailed: 文件下载失败，未发送。
-PushSentToSession: 已发送到项目「{{.Project}}」的会话「{{.Label}}」。
+PushSentToSession: 已发送到会话 {{.Label}}。
 PushFilesCount: （共 {{.Count}} 个文件）
 PushPartialDownloadFailed: '⚠️ 有 {{.Count}} 个文件下载失败，未发送。'
 PushAttachmentsTruncated: '⚠️ 附件数量超过上限（{{.Max}}），仅发送前 {{.Sent}} 个。'
@@ -264,30 +264,29 @@ PushSubscribedTitle: 已订阅
 PushSessionListTitle: 会话列表
 PushStatusTitle: 会话状态
 PushStatusBody: |-
-  当前会话：「{{.Label}}」
-
-  所在项目：{{.Project}}
+  当前会话：{{.Label}}
 
   处理状态：{{.State}}
 PushStatusRunning: 正在处理
 PushStatusIdle: 空闲
-PushModelTitle: 会话「{{.Label}}」可用模型：
+PushModelTitle: '{{.Label}} 的可用模型：'
 PushModelCurrentMark: （当前）
 PushModelSelectHint: 发送 `/model 序号` 或 `/model 模型名` 切换。
 PushModelUnknown: 没找到「{{.Value}}」，可选 1–{{.Count}}。发送 `/model` 查看列表。
 PushModelListFailed: 暂时取不到模型列表，请稍后再试。
 PushModelSwitchFailed: '切换模型失败：'
 PushModelSelected: 已切换会话「{{.Session}}」的模型为「{{.Model}}」，下一条消息起生效。
-PushNoModelsAvailable: 会话「{{.Label}}」当前没有可选的模型。请在 ClawBench 里为该智能体的模型提供商配置模型后重试。
+PushNoModelsAvailable: '{{.Label}} 当前没有可选的模型。请在 ClawBench 里为该智能体的模型提供商配置模型后重试。'
 PushCommandUnsupportedHere: 这里还不支持 `{{.Command}}` 命令。
 PushPickNoList: 还没有会话列表。发送 `/ls` 查看。
 PushInvalidPick: 无法识别「{{.Value}}」。发送 `/ls` 查看列表，再回复序号。
 PushPickOutOfRange: 序号超出范围（共 {{.Count}} 个）。发送 `/ls` 查看列表。
 PushPickSessionGone: 这个会话已被删除。下面是刷新后的列表，回复序号重新选择：
-PushSelectedSession: 已选择会话「{{.Label}}」。之后直接发消息即可。
+PushSelectedSession: 已选择 {{.Label}}。之后直接发消息即可。
 PushSessionListIntro: 回复序号即可切换会话；发送 `@序号` 只切换不发消息，发送 `@序号 消息` 只把这条消息发给对应会话：
 PushNoProject: （无项目）
 PushNoTitle: （无标题）
+PushSessionLabelWithProject: 「{{.Project}} / {{.Label}}」
 PushSubscribedNoAvailableDingtalk: 已订阅 ClawBench 通知。暂无可用会话。
 PushSubscribedNoAvailableFeishu: ClawBench 通知已订阅。暂无可用会话。
 PushSubscribedListFailedDingtalk: 已订阅 ClawBench 通知。获取会话列表失败。
@@ -308,10 +307,10 @@ PushRecentSessionUnavailable: 会话已不存在。
 PushShowTitle: 最近回复
 PushShowEmpty: 该会话还没有已完成的回复。
 PushShowRunning: 当前回合仍在生成，以下为**上一条**已完成的回复。
-PushShowSessionLabel: 会话「{{.Label}}」
+PushShowSessionLabel: '{{.Label}}'
 PushStoppedTitle: 已停止
-PushStoppedRunning: 已停止会话 **{{.Label}}**，清空 {{.Count}} 条排队消息。
-PushStoppedIdle: 会话 **{{.Label}}** 未在运行，清空 {{.Count}} 条排队消息。
+PushStoppedRunning: 已停止 {{.Label}}，清空 {{.Count}} 条排队消息。
+PushStoppedIdle: '{{.Label}} 未在运行，清空 {{.Count}} 条排队消息。'
 PushNewTitle: 新建会话
 PushNewCreated: 已在项目「{{.Project}}」新建会话并切到它。直接发消息即可继续；它会带着标题出现在 `/ls` 列表里。
 PushNewListIntro: 发送 `/new 序号` 或 `/new 完整路径` 在指定项目下新建会话：

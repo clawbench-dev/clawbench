@@ -297,8 +297,27 @@ func ResolveCommandTarget(messenger SessionMessenger, scopeKey, arg, stickySessi
 // to read. An untitled session falls back to the untitled placeholder rather
 // than to its ID, for the same reason.
 func FormatSessionLabel(sessionID, sessionTitle string) string {
-	if title := strings.TrimSpace(sessionTitle); title != "" {
+	return FormatSessionLabelIn("", sessionTitle)
+}
+
+// FormatSessionLabelIn is FormatSessionLabel with the session's project, so the
+// same label shape is used wherever a session is named.
+//
+// The project leads because it is what tells two identically titled sessions
+// apart; a notification that says only "fix the bug" leaves the user guessing
+// which project ran it. The separator is a slash, and the project is its short
+// name — the same one "/ls" prints, so the chat and the list never disagree.
+func FormatSessionLabelIn(projectPath, sessionTitle string) string {
+	title := strings.TrimSpace(sessionTitle)
+	if title == "" {
+		title = T("PushNoTitle")
+	}
+	project := ProjectShortName(projectPath)
+	if project == "" {
 		return title
 	}
-	return T("PushNoTitle")
+	return T("PushSessionLabelWithProject", map[string]any{
+		"Project":     project,
+		TemplateLabel: title,
+	})
 }

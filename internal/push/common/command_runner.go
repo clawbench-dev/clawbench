@@ -139,7 +139,7 @@ func (r *Runner) Show(ctx context.Context, arg string) {
 		return
 	}
 
-	label := FormatSessionLabel(sessionID, title)
+	label := FormatSessionLabelIn(r.sessionProject(sessionID), title)
 	// Sample the running state BEFORE the read so the note and the text describe
 	// the same moment: a turn that finishes in between would otherwise be
 	// labeled "still running" while the text already includes it.
@@ -192,7 +192,7 @@ func (r *Runner) Stop(ctx context.Context, arg string) {
 	if wasRunning {
 		key = "PushStoppedRunning"
 	}
-	label := FormatSessionLabel(sessionID, title)
+	label := FormatSessionLabelIn(r.sessionProject(sessionID), title)
 	body := r.Host.FormatText(T(key, map[string]any{
 		TemplateLabel: label,
 		TemplateCount: cleared,
@@ -426,6 +426,19 @@ func tailSegments(p string, n int) string {
 	return strings.Join(segs, "/")
 }
 
+// sessionProject reads a session's project path for labelling, or "" when it
+// cannot be read (the label then shows the title alone rather than failing).
+func (r *Runner) sessionProject(sessionID string) string {
+	if r.Messenger == nil {
+		return ""
+	}
+	info, err := r.Messenger.GetSessionInfo(sessionID)
+	if err != nil {
+		return ""
+	}
+	return info.ProjectPath
+}
+
 // Status reports the target session, its project and whether a turn is running.
 func (r *Runner) Status(ctx context.Context, arg string) {
 	sessionID, title, err := ResolveCommandTarget(r.Messenger, r.Host.ScopeKey(), strings.TrimSpace(arg), r.Host.Target())
@@ -442,19 +455,13 @@ func (r *Runner) Status(ctx context.Context, arg string) {
 	if r.Messenger.IsSessionRunning(sessionID) {
 		state = T("PushStatusRunning")
 	}
-	// The project is what tells two similarly named sessions apart, so read it
-	// from the session's own record rather than leaving it out.
-	project := T("PushNoProject")
-	if info, infoErr := r.Messenger.GetSessionInfo(sessionID); infoErr == nil && strings.TrimSpace(info.ProjectPath) != "" {
-		project = info.ProjectPath
-	}
-	// One name for a session everywhere: the same placeholder the list uses,
-	// so "/status" and "/ls" cannot make the user think there are two sessions.
-	label := FormatSessionLabel(sessionID, title)
+	// One name for a session everywhere. The project is inside that label, so
+	// the body does not repeat it as a separate line: a status block that says
+	// the project twice reads as two different values that happen to match.
+	label := FormatSessionLabelIn(r.sessionProject(sessionID), title)
 	r.send(ctx, T("PushStatusTitle"), T("PushStatusBody", map[string]any{
-		"Label":   label,
-		"State":   state,
-		"Project": project,
+		"Label": label,
+		"State": state,
 	}))
 }
 
@@ -483,7 +490,7 @@ func (r *Runner) Model(ctx context.Context, selector string) {
 		r.fail(ctx, T("PushModelListFailed"))
 		return
 	}
-	label := FormatSessionLabel(sessionID, info.Title)
+	label := FormatSessionLabelIn(info.ProjectPath, info.Title)
 	if len(models) == 0 {
 		r.fail(ctx, T("PushNoModelsAvailable", map[string]any{TemplateLabel: label}))
 		return

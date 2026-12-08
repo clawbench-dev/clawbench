@@ -93,14 +93,15 @@ func TestBuildSentReply_NamesProjectAndSession(t *testing.T) {
 	}
 }
 
-// A session with no project still gets a readable receipt rather than a blank.
+// A session with no project still gets a readable receipt naming the session,
+// rather than a dangling separator or the "no project" placeholder.
 func TestBuildSentReply_NoProject(t *testing.T) {
 	got := BuildSentReply("sess-id", "My Session", "", nil)
-	if !strings.Contains(got.Body, T("PushNoProjectName")) {
-		t.Errorf("receipt should name the missing project: %q", got.Body)
-	}
 	if !strings.Contains(got.Body, "My Session") {
 		t.Errorf("receipt should still name the session: %q", got.Body)
+	}
+	if strings.Contains(got.Body, "/") || strings.Contains(got.Body, T("PushNoProjectName")) {
+		t.Errorf("no project means no separator and no placeholder: %q", got.Body)
 	}
 }
 
@@ -123,11 +124,9 @@ func TestSentReply_TitleIsShared(t *testing.T) {
 func TestBuildSentReply_MarksProjectAndSessionWithQuotes(t *testing.T) {
 	got := BuildSentReply("s", "My Session", "/p/clawbench", nil)
 
-	if !strings.Contains(got.Body, "「clawbench」") {
-		t.Errorf("receipt should quote the project: %q", got.Body)
-	}
-	if !strings.Contains(got.Body, "「My Session」") {
-		t.Errorf("receipt should quote the session: %q", got.Body)
+	// One label, one pair of quotes: "project / session".
+	if !strings.Contains(got.Body, "「clawbench / My Session」") {
+		t.Errorf("receipt should quote project and session together: %q", got.Body)
 	}
 	if strings.Contains(got.Body, "**") {
 		t.Errorf("receipt must not rely on Markdown emphasis: %q", got.Body)

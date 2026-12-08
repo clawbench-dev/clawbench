@@ -250,7 +250,7 @@ PushSendFileFailed: 'Failed to send file: '
 PushFileTooLarge: File exceeds the size limit ({{.MaxMB}} MB); not sent.
 PushFilesDownloadFailed: Failed to download {{.Count}} files; not sent.
 PushFileDownloadFailed: Failed to download the file; not sent.
-PushSentToSession: 'Sent to session {{.Label}} in project {{.Project}}.'
+PushSentToSession: 'Sent to session {{.Label}}.'
 PushFilesCount: ({{.Count}} files)
 PushPartialDownloadFailed: '⚠️ {{.Count}} files failed to download; not sent.'
 PushAttachmentsTruncated: '⚠️ Attachment count exceeds the limit ({{.Max}}); only the first {{.Sent}} were sent.'
@@ -266,9 +266,7 @@ PushSubscribedTitle: Subscribed
 PushSessionListTitle: Session list
 PushStatusTitle: Session status
 PushStatusBody: |-
-  Current session: **{{.Label}}**
-
-  Project: **{{.Project}}**
+  Current session: {{.Label}}
 
   Status: {{.State}}
 PushStatusRunning: Processing
@@ -290,6 +288,7 @@ PushSelectedSession: 'Selected session {{.Label}}. Just type to continue.'
 PushSessionListIntro: 'Reply with a row number to switch session; `@N` alone just switches, `@N message` sends one message to that row:'
 PushNoProject: (no project)
 PushNoTitle: (untitled)
+PushSessionLabelWithProject: '{{.Project}} / {{.Label}}'
 PushSubscribedNoAvailableDingtalk: Subscribed to ClawBench notifications. No sessions available.
 PushSubscribedNoAvailableFeishu: ClawBench notifications subscribed. No sessions available.
 PushSubscribedListFailedDingtalk: Subscribed to ClawBench notifications. Failed to list sessions.
@@ -312,8 +311,8 @@ PushShowEmpty: This session has no completed reply yet.
 PushShowRunning: 'A turn is still running; the reply below is the PREVIOUS completed one.'
 PushShowSessionLabel: 'Session {{.Label}}'
 PushStoppedTitle: Stopped
-PushStoppedRunning: Stopped session **{{.Label}}** and cleared {{.Count}} queued messages.
-PushStoppedIdle: Session **{{.Label}}** was not running; cleared {{.Count}} queued messages.
+PushStoppedRunning: Stopped {{.Label}} and cleared {{.Count}} queued messages.
+PushStoppedIdle: '{{.Label}} was not running; cleared {{.Count}} queued messages.'
 PushNewTitle: New session
 PushNewCreated: 'Created a session in **{{.Project}}** and switched to it. Just type to continue; it appears in /ls with a title once the first turn runs.'
 PushNewListIntro: 'Send **/new <index>** or **/new <full path>** to create a session in a project:'
