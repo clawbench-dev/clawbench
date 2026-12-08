@@ -677,6 +677,7 @@ func TestHelperStateMatrix(t *testing.T) {
 }
 
 func TestInstallHelperFromALocalArchive(t *testing.T) {
+	requireHelperInstallSupported(t)
 	tempDataDir(t)
 	resetDownloadState()
 	archive := filepath.Join(t.TempDir(), "helper.tar.gz")
@@ -713,6 +714,7 @@ func TestInstallHelperFromALocalArchive(t *testing.T) {
 }
 
 func TestInstallHelperFromAnHTTPArchive(t *testing.T) {
+	requireHelperInstallSupported(t)
 	tempDataDir(t)
 	resetDownloadState()
 	archive := filepath.Join(t.TempDir(), "helper.tar.gz")
@@ -742,6 +744,7 @@ func TestInstallHelperFromAnHTTPArchive(t *testing.T) {
 }
 
 func TestInstallHelperRejectsAnArchiveWithoutTheBinary(t *testing.T) {
+	requireHelperInstallSupported(t)
 	tempDataDir(t)
 	archive := filepath.Join(t.TempDir(), "helper.tar.gz")
 	writeTarGz(t, archive, map[string]string{"lib/libfoo.so": "x"})
@@ -754,6 +757,7 @@ func TestInstallHelperRejectsAnArchiveWithoutTheBinary(t *testing.T) {
 }
 
 func TestInstallHelperWithoutASource(t *testing.T) {
+	requireHelperInstallSupported(t)
 	tempDataDir(t)
 	origVersion := version.Version
 	version.Version = ""
@@ -918,6 +922,7 @@ func writeTarGz(t *testing.T, path string, files map[string]string) {
 // --- end-to-end install -----------------------------------------------------
 
 func TestStartDownloadInstallsTheHelperAndTheEmbeddingModel(t *testing.T) {
+	requireHelperInstallSupported(t)
 	tempDataDir(t)
 	resetDownloadState()
 	t.Cleanup(resetDownloadState)

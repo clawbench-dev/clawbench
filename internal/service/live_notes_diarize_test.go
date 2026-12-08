@@ -388,7 +388,10 @@ func TestMeetingDiarizeTarget(t *testing.T) {
 		t.Fatalf("EnsureMeetingDir: %v", err)
 	}
 	id, dir, ok, err := MeetingDiarizeTarget("tok-real")
-	if err != nil || !ok || id != pid || dir != paths.Dir {
+	// Compare canonical forms: the projects table stores the canonical path
+	// (macOS /var → /private/var) while EnsureMeetingDir was handed the raw
+	// temp dir, so a plain string compare is platform-dependent.
+	if err != nil || !ok || id != pid || resolveCanon(t, dir) != resolveCanon(t, paths.Dir) {
 		t.Fatalf("real target = %d %q %v %v, want %d %q", id, dir, ok, err, pid, paths.Dir)
 	}
 	if _, _, ok, err := MeetingDiarizeTarget("missing"); err != nil || ok {

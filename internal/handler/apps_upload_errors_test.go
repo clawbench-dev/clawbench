@@ -101,7 +101,7 @@ func TestServeAppUpload_RequiresProject(t *testing.T) {
 
 	w := httptest.NewRecorder()
 	// 不带项目 cookie、也不带令牌：项目归属无从谈起，必须拒绝而不是写到某个默认目录。
-	r := withoutToken(multipartUploadRequest(t, "/api/apps/_upload", "up", testPNG(t), "a.png"))
+	r := withoutToken(multipartUploadRequest(t, "/api/apps/_upload", "up", testPNG(t)))
 	testRouter(r).ServeHTTP(w, r)
 	// 平台接口不接受没有登录态、也没有令牌的请求：项目归属无从谈起。
 	if w.Code != http.StatusForbidden {
@@ -121,7 +121,7 @@ func TestServeAppUpload_StoreFailureIsReported(t *testing.T) {
 
 	w := httptest.NewRecorder()
 	ServeAppUpload(w, withProjectCookie(
-		multipartUploadRequest(t, "/api/apps/_upload", "up", testPNG(t), "a.png"), projectDir))
+		multipartUploadRequest(t, "/api/apps/_upload", "up", testPNG(t)), projectDir))
 	if w.Code != http.StatusInternalServerError {
 		t.Fatalf("status %d, want 500 (%s)", w.Code, w.Body.String())
 	}
@@ -259,7 +259,7 @@ func TestServeAppUpload_WithoutAppHost(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			w := httptest.NewRecorder()
-			r := multipartUploadRequest(t, "/api/apps/_upload", "up", testPNG(t), "a.png")
+			r := multipartUploadRequest(t, "/api/apps/_upload", "up", testPNG(t))
 			fn(w, withProjectCookie(r, t.TempDir()))
 			if w.Code != http.StatusServiceUnavailable {
 				t.Fatalf("status %d, want 503 (%s)", w.Code, w.Body.String())
@@ -305,7 +305,7 @@ func TestServeAppUploadByID_MissingAppID(t *testing.T) {
 	setupAppHost(t)
 
 	w := httptest.NewRecorder()
-	r := multipartUploadRequest(t, "/api/apps/_upload", "", testPNG(t), "a.png")
+	r := multipartUploadRequest(t, "/api/apps/_upload", "", testPNG(t))
 	ServeAppUploadByID(w, withProjectCookie(r, t.TempDir()))
 	if w.Code != http.StatusNotFound {
 		t.Fatalf("status %d, want 404 (%s)", w.Code, w.Body.String())
@@ -333,7 +333,7 @@ func TestServeAppUpload_UnwritableUploadDir(t *testing.T) {
 
 	w := httptest.NewRecorder()
 	ServeAppUpload(w, withProjectCookie(
-		multipartUploadRequest(t, "/api/apps/_upload", "up", testPNG(t), "a.png"), projectDir))
+		multipartUploadRequest(t, "/api/apps/_upload", "up", testPNG(t)), projectDir))
 	if w.Code != http.StatusInternalServerError {
 		t.Fatalf("status %d, want 500 (%s)", w.Code, w.Body.String())
 	}
