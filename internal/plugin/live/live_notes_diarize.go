@@ -300,7 +300,7 @@ func diarizeChannel(token, dirPath string, ch service.LiveNoteChannelFile) (diar
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
 	defer cancel()
 
-	wav, cleanup, err := convertToWav(ctx, src)
+	wav, cleanup, err := convertChannelToWav(ctx, src)
 	if err != nil {
 		return diarizeOutcome{}, err
 	}
@@ -572,6 +572,11 @@ func clusterClip(pcm []byte, bytesPerSecond int, res voiceprint.DiarizeResult, c
 	}
 	return out
 }
+
+// convertChannelToWav normalizes a recorded channel to 16 kHz mono before the
+// model sees it. A variable so tests can pass an already-normalized fixture
+// through the whole pass without requiring ffmpeg on the build machine.
+var convertChannelToWav = convertToWav
 
 // convertToWav normalizes to 16 kHz mono PCM. `aresample=async` pads the gaps
 // between recorded chunks with silence so the timestamps still line up with the

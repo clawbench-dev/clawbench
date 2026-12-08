@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -156,6 +155,7 @@ func fakeVoiceprintHelper(t *testing.T, embedBody string) {
 }
 
 func TestLikelyMultipleSpeakers(t *testing.T) {
+	requirePosixShell(t)
 	orig := model.DataDir
 	model.DataDir = t.TempDir()
 	t.Cleanup(func() { model.DataDir = orig })
@@ -207,11 +207,16 @@ var _ = binary.LittleEndian
 // TestRunDiarizeSplitsAChannel drives the whole offline pass: a recorded
 // channel, a fake helper that reports two voices, and the relabelled transcript.
 func TestRunDiarizeSplitsAChannel(t *testing.T) {
-	// The channel is normalized to 16 kHz mono through ffmpeg before the model
-	// sees it; without the binary the pass cannot run at all.
-	if _, err := exec.LookPath("ffmpeg"); err != nil {
-		t.Skip("ffmpeg is not installed")
+	requirePosixShell(t)
+	// The production path normalizes the channel through ffmpeg before the
+	// model sees it. The fixture below is already 16 kHz mono, so hand it to
+	// the pass directly: requiring the binary would skip the whole test (and
+	// the lines it covers) on every CI runner.
+	prevConvert := convertChannelToWav
+	convertChannelToWav = func(_ context.Context, src string) (string, func(), error) {
+		return src, func() {}, nil
 	}
+	t.Cleanup(func() { convertChannelToWav = prevConvert })
 	orig := model.DataDir
 	model.DataDir = t.TempDir()
 	t.Cleanup(func() { model.DataDir = orig })
@@ -272,6 +277,7 @@ done
 // TestStartDiarizeRunsTheJobInTheBackground covers the job lifecycle: the state
 // flips to running, the pass completes, and the final state records the result.
 func TestStartDiarizeRunsTheJobInTheBackground(t *testing.T) {
+	requirePosixShell(t)
 	orig := model.DataDir
 	model.DataDir = t.TempDir()
 	t.Cleanup(func() { model.DataDir = orig })
