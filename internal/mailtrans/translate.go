@@ -42,10 +42,6 @@ var (
 // Long bodies are translated paragraph by paragraph instead of being cut at a
 // character limit: a silently shortened translation is worse than a slower one.
 //
-// translateTimeout bounds one translation. The handler has no deadline of its
-// own, and a stalled provider must not pin the request forever.
-const translateTimeout = 5 * time.Minute
-
 // translateSystemPrompt is the English form of the reviewed Chinese draft.
 const translateSystemPrompt = `You are a professional email translator. Translate the email body the user provides into the target language.
 
@@ -102,7 +98,11 @@ func Translate(ctx context.Context, messageID int64, targetLang string, refresh 
 		return mailstore.MailTranslation{}, err
 	}
 
-	callCtx, cancel := context.WithTimeout(ctx, translateTimeout)
+	// Long mail is translated in many chunks; the deadline has to cover them.
+	callCtx, cancel := context.WithTimeout(ctx, texttrans.Budget(
+		utf8.RuneCountInString(body)/texttrans.ChunkRunes+
+			utf8.RuneCountInString(htmlBody)/1200+2,
+	))
 	defer cancel()
 
 	result := mailstore.MailTranslation{

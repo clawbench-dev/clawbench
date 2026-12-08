@@ -142,3 +142,19 @@ func TestTranslateFragmentsRefreshBypassesCache(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 2, calls)
 }
+
+// A long HTML page is split into as many batches as it needs; the old ceiling
+// was 20.
+func TestTranslateMarkupHandlesManyBatches(t *testing.T) {
+	setupDB(t)
+	var b strings.Builder
+	for i := range fragmentBatchCount * 25 {
+		fmt.Fprintf(&b, "<p>para %d</p>", i)
+	}
+	calls := 0
+	stubFragments(t, &calls, nil)
+
+	_, err := TranslateMarkup(context.Background(), b.String(), "zh", false)
+	require.NoError(t, err)
+	assert.Equal(t, 25, calls)
+}

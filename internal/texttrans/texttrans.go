@@ -34,11 +34,32 @@ const (
 	// ChunkRunes is the size of one request. Long text is translated in
 	// paragraph-sized pieces instead of being cut at a character limit.
 	ChunkRunes = 3000
-	// MaxChunks bounds the work one request may trigger.
-	MaxChunks = 8
-	// translateTimeout bounds the whole translation (all chunks).
-	translateTimeout = 5 * time.Minute
+	// MaxChunks is a safety valve, not a product limit: long documents are
+	// translated in as many chunks as they need (the user should never have to
+	// split anything by hand). Only absurd input hits this.
+	MaxChunks = 200
 )
+
+const (
+	// The deadline grows with the work: one model call per chunk, plus room for
+	// the provider being slow. A fixed timeout would fail a long document
+	// halfway and throw away every chunk already translated.
+	minTranslateTimeout = 3 * time.Minute
+	perChunkTimeout     = 45 * time.Second
+	maxTranslateTimeout = 30 * time.Minute
+)
+
+// Budget returns how long a translation of `steps` model calls may take.
+func Budget(steps int) time.Duration {
+	if steps < 1 {
+		steps = 1
+	}
+	d := minTranslateTimeout + time.Duration(steps)*perChunkTimeout
+	if d > maxTranslateTimeout {
+		return maxTranslateTimeout
+	}
+	return d
+}
 
 // promptVersion is mixed into the cache key: changing the prompt must not keep
 // serving answers produced by the old one.
@@ -136,7 +157,7 @@ func Translate(ctx context.Context, text, targetLang string, refresh bool) (Tran
 		return Translation{}, ErrTooLong
 	}
 
-	callCtx, cancel := context.WithTimeout(ctx, translateTimeout)
+	callCtx, cancel := context.WithTimeout(ctx, Budget(len(chunks)))
 	defer cancel()
 
 	parts := make([]string, 0, len(chunks))

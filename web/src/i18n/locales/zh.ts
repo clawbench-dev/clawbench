@@ -262,7 +262,7 @@ export default {
       translateBadLang: '不支持翻译成这个语言。',
       translateNoModel: '还没有配置摘要模型，请先到「设置」里配置。',
       translateNoBody: '这封邮件没有可翻译的正文。',
-      translateTooLong: '这封邮件太长，一次翻译没有完成；可以把它引用到对话里分段翻译。',
+      translateTooLong: '这封邮件太大，超出翻译上限。',
       translateFailed: '翻译失败，请稍后重试。',
       generic: '操作失败，请稍后重试。',
     },

@@ -57,10 +57,9 @@ func writeTranslateError(w http.ResponseWriter, r *http.Request, err error) {
 	}
 }
 
-// maxTranslateFragments caps one fragment request. A CSV preview can have
-// thousands of cells; past this the request is refused instead of spending a
-// minute on model calls.
-const maxTranslateFragments = 5000
+// maxTranslateFragments is a safety valve for absurd input (a 20k-cell table),
+// not a product limit: normal tables are translated whole.
+const maxTranslateFragments = 20000
 
 // ServeTranslateFragments handles POST /api/ai/translate/fragments: translate a
 // list of independent strings (table cells) and return them in the same order.

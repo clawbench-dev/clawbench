@@ -614,12 +614,12 @@ MailSyncBusy: 这个邮箱正在同步中
 MailTranslateBadLang: 不支持翻译成这个语言
 MailTranslateNoModel: 还没有配置摘要模型，请先到「设置」里配置
 MailTranslateNoBody: 这封邮件没有可翻译的正文
-MailTranslateTooLong: 这封邮件太长，一次翻译没有完成；可以把它引用到对话里分段翻译
+MailTranslateTooLong: 这封邮件太大，超出翻译上限
 MailTranslateFailed: 翻译失败，请稍后重试
 TranslateBadLang: 不支持翻译成这个语言
 TranslateNoModel: 还没有配置摘要模型，请先到「设置」里配置
 TranslateEmptyText: 没有可翻译的内容
-TranslateTooLong: 内容太长，一次翻译没有完成；可以分段再试
+TranslateTooLong: 内容太大，超出翻译上限
 TranslateFailed: 翻译失败，请稍后重试
 TaskTriggerModeInvalid: 触发方式只能是定时、仓库事件或邮件
 TaskMailAccountRequired: 邮件触发需要选择一个邮箱账号

@@ -34,9 +34,9 @@ const (
 	fragmentBatchRunes = 1200
 	// fragmentBatchCount bounds how many fragments go into one request.
 	fragmentBatchCount = 40
-	// maxFragmentBatches bounds the work one document may trigger. Past this
-	// the document is a newsletter nobody reads to the end.
-	maxFragmentBatches = 20
+	// maxFragmentBatches is a safety valve, like MaxChunks: a long document is
+	// translated in as many batches as it needs.
+	maxFragmentBatches = 200
 )
 
 // fragment is one translatable text node, with the whitespace that surrounded
@@ -114,7 +114,7 @@ func TranslateMarkup(ctx context.Context, htmlBody, targetLang string, refresh b
 		return "", ErrNoModel
 	}
 	modelID := model.ConfigInstance.AISummary.SummaryModel()
-	callCtx, cancel := context.WithTimeout(ctx, translateTimeout)
+	callCtx, cancel := context.WithTimeout(ctx, Budget(utf8.RuneCountInString(htmlBody)/fragmentBatchRunes+1))
 	defer cancel()
 
 	markup, _, err := TranslateMarkupSegments(callCtx, s, modelID, "", htmlBody, langName, systemPrompt+"\n\n"+FragmentRule)
@@ -171,7 +171,7 @@ func TranslateFragments(ctx context.Context, fragments []string, targetLang stri
 		return nil, ErrNoModel
 	}
 	modelID := model.ConfigInstance.AISummary.SummaryModel()
-	callCtx, cancel := context.WithTimeout(ctx, translateTimeout)
+	callCtx, cancel := context.WithTimeout(ctx, Budget(len(misses)/fragmentBatchCount+1))
 	defer cancel()
 
 	// Batch the misses by size, translate each batch, then write the results

@@ -631,12 +631,12 @@ MailSyncBusy: This mailbox is already syncing
 MailTranslateBadLang: That target language is not supported
 MailTranslateNoModel: No summary model is configured yet — set one up in Settings
 MailTranslateNoBody: This message has no body to translate
-MailTranslateTooLong: This message is too long to translate in one go; quote it into a chat and translate it in parts
+MailTranslateTooLong: This message is too large to translate
 MailTranslateFailed: Translation failed. Try again in a moment.
 TranslateBadLang: That target language is not supported
 TranslateNoModel: No summary model is configured yet — set one up in Settings
 TranslateEmptyText: There is nothing to translate
-TranslateTooLong: The text is too long to translate in one go; try a smaller part
+TranslateTooLong: The content is too large to translate
 TranslateFailed: Translation failed. Try again in a moment.
 TaskTriggerModeInvalid: Trigger mode must be cron, event or email
 TaskMailAccountRequired: Choose a mailbox for an email-triggered task

@@ -180,3 +180,21 @@ func TestSplitChunksKeepsEverything(t *testing.T) {
 	require.Len(t, long, 2)
 	assert.Equal(t, ChunkRunes*2, len([]rune(strings.Join(long, ""))))
 }
+
+// Long documents are split automatically: the user must never have to cut one
+// by hand. 12 chunks is past the old 8-chunk ceiling.
+func TestTranslateSplitsArbitrarilyLongText(t *testing.T) {
+	setupDB(t)
+	var b strings.Builder
+	for range 12 {
+		b.WriteString(strings.Repeat("x", ChunkRunes-1))
+		b.WriteString("\n")
+	}
+	calls := 0
+	stubAsk(t, "译", nil, &calls, nil)
+
+	got, err := Translate(context.Background(), b.String(), "zh", false)
+	require.NoError(t, err)
+	assert.Equal(t, 12, calls, "every chunk is translated in one request")
+	assert.Equal(t, 12, len(strings.Split(got.Text, "\n\n")))
+}

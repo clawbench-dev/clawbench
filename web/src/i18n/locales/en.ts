@@ -265,7 +265,7 @@ export default {
       translateBadLang: 'That target language is not supported.',
       translateNoModel: 'No summary model is configured yet. Set one up in Settings.',
       translateNoBody: 'This message has no body to translate.',
-      translateTooLong: 'This message is too long to translate in one go. Quote it into a chat and translate it in parts.',
+      translateTooLong: 'This message is too large to translate.',
       translateFailed: 'Translation failed. Try again in a moment.',
       generic: 'Something went wrong. Try again.',
     },
