@@ -161,7 +161,7 @@ func TestSetChecksumFetchForTest_NilRestoresTheRealFetcher(t *testing.T) {
 	assert.Equal(t, map[string]string{"x": "y"}, desktopChecksumsFetch("v1"))
 
 	SetChecksumFetchForTest(nil)
-	// Compare by behaviour, not by pointer: the real fetcher is the one that
+	// Compare by behavior, not by pointer: the real fetcher is the one that
 	// reaches the network, so it must not be the stub's map.
 	assert.NotEqual(t, map[string]string{"x": "y"}, desktopChecksumsFetch("v1"))
 }

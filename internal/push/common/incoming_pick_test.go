@@ -36,7 +36,7 @@ func TestResolveAtPick_BuildsListOnDemand(t *testing.T) {
 	resetPickCacheForTest()
 
 	// Nothing is remembered for this scope, so the rows have to be read. The
-	// limit is honoured: ListRecentSessions caps the slice it returns.
+	// limit is honored: ListRecentSessions caps the slice it returns.
 	m := &mockMessenger{sessions: []SessionInfo{
 		{ID: "first", Title: "First"},
 		{ID: "second", Title: "Second"},
