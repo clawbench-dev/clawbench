@@ -74,7 +74,7 @@ func TestRemoveAllWithRetry_ReportsAStuckFile(t *testing.T) {
 	assert.True(t, os.IsNotExist(err))
 }
 
-// The containment check is a second line of defence behind the id pattern.
+// The containment check is a second line of defense behind the id pattern.
 //
 // With a well-formed id it can never fire (Dir joins one segment under the
 // root), so the case that matters is that the two guards agree: an id the
