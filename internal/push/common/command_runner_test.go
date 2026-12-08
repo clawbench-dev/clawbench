@@ -365,3 +365,83 @@ func TestResolveTarget_DeadSessionMarksSessionGone(t *testing.T) {
 		t.Fatalf("live target err = %v, want nil", err)
 	}
 }
+
+// "@2" with nothing after it names the session to talk to, so it switches and
+// says so. Delivering it would post an empty turn and make the AI answer
+// nothing — the user has not asked anything yet.
+func TestAtPick_BareNumberSwitchesWithoutSending(t *testing.T) {
+	resetPickCacheForTest()
+	m := &mockMessenger{
+		sessions: []SessionInfo{
+			{ID: "s1", Title: "First", ProjectPath: "/p/a"},
+			{ID: "s2", Title: "Second", ProjectPath: "/p/a"},
+		},
+		running: map[string]bool{},
+	}
+	h := &recordingHost{scope: "chat", target: "s1"}
+	newRunnerForTest(h, m).List(context.Background())
+	h.sent, h.texts = nil, nil
+
+	HandleIncomingText(context.Background(), h, m, "@2", "@2")
+
+	if len(h.delivered) != 0 {
+		t.Fatalf("a bare @N must not deliver a message, delivered %+v", h.delivered)
+	}
+	if len(h.remembered) != 1 || h.remembered[0] != "s2" {
+		t.Fatalf("remembered = %v, want the named row to become the target", h.remembered)
+	}
+	if len(h.texts) != 1 || !strings.Contains(h.texts[0], "Second") {
+		t.Fatalf("replies = %v, want a confirmation naming the session", h.texts)
+	}
+}
+
+// The same address WITH content still delivers, so the switch rule cannot eat
+// a real message.
+func TestAtPick_NumberWithMessageStillDelivers(t *testing.T) {
+	resetPickCacheForTest()
+	m := &mockMessenger{
+		sessions: []SessionInfo{
+			{ID: "s1", Title: "First", ProjectPath: "/p/a"},
+			{ID: "s2", Title: "Second", ProjectPath: "/p/a"},
+		},
+		running: map[string]bool{},
+	}
+	h := &recordingHost{scope: "chat", target: "s1"}
+	newRunnerForTest(h, m).List(context.Background())
+	h.sent, h.texts = nil, nil
+
+	HandleIncomingText(context.Background(), h, m, "@2 你好", "@2 你好")
+
+	if len(h.delivered) != 1 {
+		t.Fatalf("delivered = %+v, want exactly one message", h.delivered)
+	}
+	got := h.delivered[0]
+	if got.SessionID != "s2" || got.Message != "你好" {
+		t.Fatalf("delivered = %+v, want the payload without the address", got)
+	}
+}
+
+// Whitespace after the number is still a switch: a Chinese IME inserts a
+// full-width space, and a stray one must not become an empty message.
+func TestAtPick_WhitespaceOnlyIsStillASwitch(t *testing.T) {
+	resetPickCacheForTest()
+	m := &mockMessenger{
+		sessions: []SessionInfo{
+			{ID: "s1", Title: "First", ProjectPath: "/p/a"},
+			{ID: "s2", Title: "Second", ProjectPath: "/p/a"},
+		},
+		running: map[string]bool{},
+	}
+	h := &recordingHost{scope: "chat", target: "s1"}
+	newRunnerForTest(h, m).List(context.Background())
+	h.sent, h.texts = nil, nil
+
+	HandleIncomingText(context.Background(), h, m, "@2　", "@2　")
+
+	if len(h.delivered) != 0 {
+		t.Fatalf("whitespace is not a message, delivered %+v", h.delivered)
+	}
+	if len(h.remembered) != 1 || h.remembered[0] != "s2" {
+		t.Fatalf("remembered = %v, want a switch to row 2", h.remembered)
+	}
+}

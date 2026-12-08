@@ -47,6 +47,13 @@ func HandleIncomingText(ctx context.Context, host IncomingHost, messenger Sessio
 
 	if pick := ResolveAtPick(bodyText, scope, messenger); pick.Kind == AtHit {
 		pick.Route.Message = PickPayload(text, bodyText, pick.Route.Message)
+		// "@2" on its own is a switch, not a message: the user named the
+		// session they want to talk to and said nothing yet. Delivering would
+		// post an empty turn and make the AI answer nothing.
+		if strings.TrimSpace(pick.Route.Message) == "" {
+			selectRow(ctx, host, messenger, scope, pick.Row)
+			return
+		}
 		host.Deliver(ctx, pick.Route)
 		return
 	} else if pick.Kind == AtMiss {

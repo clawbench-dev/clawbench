@@ -103,6 +103,10 @@ type AtPick struct {
 	Kind   AtPickKind
 	Route  Route
 	Notice string
+	// Row is the 1-based row the address named (0 when it named none). An "@N"
+	// with no payload is a switch, and switching reuses the row-number path, so
+	// the number has to survive resolution.
+	Row int
 }
 
 // ResolveAtPick turns "@3 你好" into a route targeting the third session of the
@@ -139,6 +143,7 @@ func ResolveAtPick(text, scopeKey string, messenger SessionMessenger) AtPick {
 	return AtPick{
 		Kind:  AtHit,
 		Route: Route{Kind: RouteToSession, SessionID: sessions[n-1].ID, Message: m[2]},
+		Row:   n,
 	}
 }
 
