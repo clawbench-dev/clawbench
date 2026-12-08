@@ -260,6 +260,7 @@ PushMessageSent: Message sent
 PushNoProjectName: No project
 PushNoSessionSelected: 'No session selected yet. Send /ls to list sessions and reply with a row number to pick one. Send /help for all commands.'
 PushErrorTitle: Error
+PushReplyNoticeTitle: ClawBench
 PushUnsupportedTitle: Unsupported
 PushSelectSessionTitle: Select a session
 PushSubscribedTitle: Subscribed

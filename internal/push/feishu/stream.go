@@ -405,31 +405,10 @@ func extractTextContent(content, msgType string) string {
 		}
 	}
 
-	// Handle post (rich text) messages — extract all text elements
+	// Handle post (rich text) messages — same two shapes as parsePost.
 	if msgType == "post" {
-		var postMsg struct {
-			ZhCn struct {
-				Title   string          `json:"title"`
-				Content [][]postElement `json:"content"`
-			} `json:"zh_cn"`
-		}
-		if err := json.Unmarshal([]byte(content), &postMsg); err == nil {
-			var sb strings.Builder
-			if postMsg.ZhCn.Title != "" {
-				sb.WriteString(postMsg.ZhCn.Title)
-				sb.WriteString("\n")
-			}
-			for i, row := range postMsg.ZhCn.Content {
-				if i > 0 {
-					sb.WriteString("\n")
-				}
-				for _, elem := range row {
-					if elem.Tag == "text" && elem.Text != "" {
-						sb.WriteString(elem.Text)
-					}
-				}
-			}
-			return sb.String()
+		if text, _, _, ok := parsePost(content); ok {
+			return text
 		}
 	}
 
@@ -455,26 +434,50 @@ type postElement struct {
 // falls back to the full text for the sticky/"/ls" cases so a title is still
 // sent when the user did not name a session.
 //
-// ok is false when content is not a post object (malformed or unexpected).
+// ok is false when content carries no readable body at all (malformed, or a
+// message this bot cannot read).
+//
+// Feishu sends a "post" in two shapes: the classic one nests the body under
+// "zh_cn", the newer one puts the same "title" / "content" fields at the top
+// level. Reading only the nested shape made an ordinary image+text message
+// parse to nothing, which then got refused as an unsupported type.
 func parsePost(content string) (text, bodyText string, imageKeys []string, ok bool) {
 	if content == "" {
 		return "", "", nil, false
 	}
 
 	var postMsg struct {
-		ZhCn struct {
-			Title   string          `json:"title"`
-			Content [][]postElement `json:"content"`
-		} `json:"zh_cn"`
+		ZhCn postBody `json:"zh_cn"`
+		postBody
 	}
 	if err := json.Unmarshal([]byte(content), &postMsg); err != nil {
 		slog.Warn("feishu: post content parse failed", "error", err)
 		return "", "", nil, false
 	}
 
-	var body strings.Builder
+	for _, body := range []postBody{postMsg.ZhCn, postMsg.postBody} {
+		if len(body.Content) == 0 {
+			continue
+		}
+		return renderPostBody(body)
+	}
+	slog.Warn("feishu: post content has no readable body")
+	return "", "", nil, false
+}
+
+// postBody is one layer of a post message: an optional title plus rows of
+// elements.
+type postBody struct {
+	Title   string          `json:"title"`
+	Content [][]postElement `json:"content"`
+}
+
+// renderPostBody flattens one layer into the text that gets sent, the
+// title-less text used for routing, and the image keys to download.
+func renderPostBody(body postBody) (text, bodyText string, imageKeys []string, ok bool) {
+	var sb strings.Builder
 	seen := make(map[string]struct{})
-	for _, row := range postMsg.ZhCn.Content {
+	for _, row := range body.Content {
 		// Build the row first so a row that contributes no text (an image-only
 		// row) does not leave a stray blank line behind.
 		var rowText strings.Builder
@@ -496,15 +499,15 @@ func parsePost(content string) (text, bodyText string, imageKeys []string, ok bo
 		if rowText.Len() == 0 {
 			continue
 		}
-		if body.Len() > 0 {
-			body.WriteString("\n")
+		if sb.Len() > 0 {
+			sb.WriteString("\n")
 		}
-		body.WriteString(rowText.String())
+		sb.WriteString(rowText.String())
 	}
 
-	bodyText = body.String()
-	if postMsg.ZhCn.Title != "" {
-		return postMsg.ZhCn.Title + "\n" + bodyText, bodyText, imageKeys, true
+	bodyText = sb.String()
+	if body.Title != "" {
+		return body.Title + "\n" + bodyText, bodyText, imageKeys, true
 	}
 	return bodyText, bodyText, imageKeys, true
 }
@@ -531,7 +534,7 @@ func (h feishuCommandHost) Send(ctx context.Context, title, body string) error {
 }
 
 func (h feishuCommandHost) SendText(ctx context.Context, body string) error {
-	return h.m.SendPostMessage(ctx, h.openID, common.T("PushErrorTitle"), body)
+	return h.m.SendPostMessage(ctx, h.openID, "", body)
 }
 
 func (h feishuCommandHost) Target() string { return h.m.lastSessionID(h.openID) }
@@ -563,7 +566,7 @@ var feishuCommandStyle = common.CommandStyle{
 func (h feishuCommandHost) ScopeKey() string { return h.openID }
 
 func (h feishuCommandHost) ReplyText(ctx context.Context, body string) error {
-	return h.m.SendPostMessage(ctx, h.openID, common.T("PushErrorTitle"), body)
+	return h.m.SendPostMessage(ctx, h.openID, common.T("PushReplyNoticeTitle"), body)
 }
 
 func (h feishuCommandHost) Deliver(ctx context.Context, route common.Route) {

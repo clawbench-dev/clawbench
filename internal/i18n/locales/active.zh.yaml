@@ -258,6 +258,7 @@ PushMessageSent: 消息已发送
 PushNoProjectName: （无项目）
 PushNoSessionSelected: 尚未选择会话。发送 `/ls` 查看会话列表，回复序号即可选择；发送 `/help` 查看全部命令。
 PushErrorTitle: 错误
+PushReplyNoticeTitle: ClawBench
 PushUnsupportedTitle: 暂不支持
 PushSelectSessionTitle: 请选择会话
 PushSubscribedTitle: 已订阅

@@ -459,6 +459,7 @@ func TestLocalizerForLocale_PushNotificationKeys(t *testing.T) {
 		"PushPartialDownloadFailed", "PushAttachmentsTruncated",
 		"PushUnsupportedMsgType", "PushSendMessageFailed", "PushMessageSent",
 		"PushNoSessionSelected", "PushErrorTitle", "PushUnsupportedTitle",
+		"PushReplyNoticeTitle",
 		"PushSelectSessionTitle", "PushSubscribedTitle", "PushSessionListTitle",
 		"PushSessionListIntro", "PushNoProject", "PushNoTitle",
 		"PushSubscribedNoAvailableDingtalk", "PushSubscribedNoAvailableFeishu",
