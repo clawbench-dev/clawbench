@@ -356,6 +356,18 @@ CREATE TABLE IF NOT EXISTS mail_drafts (
 	updated_at  INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS idx_mail_drafts_account ON mail_drafts(account_id);
+
+-- One translated body per (message, target language). Translation costs a model
+-- call, so the result is kept: reopening the same mail or switching back and
+-- forth must not translate twice.
+CREATE TABLE IF NOT EXISTS mail_translations (
+	message_id  INTEGER NOT NULL,
+	target_lang TEXT NOT NULL,
+	body        TEXT NOT NULL DEFAULT '',
+	model       TEXT NOT NULL DEFAULT '',
+	created_at  INTEGER NOT NULL DEFAULT 0,
+	PRIMARY KEY (message_id, target_lang)
+);
 `
 
 const MailTaskTriggerDDL = `

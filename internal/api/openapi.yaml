@@ -12093,6 +12093,38 @@ paths:
         "200":
           description: 收件人、主题、引用正文与线程头
 
+  /api/mail/messages/{id}/translate:
+    post:
+      tags: [Mail]
+      summary: 翻译邮件正文
+      description: |
+        用「摘要模型」把正文翻译成 `targetLang`。结果按（邮件, 目标语言）缓存，
+        同一语言再次请求直接返回缓存；`refresh=true` 强制重新翻译。
+        译文是纯文本，`body` 按原文段落保留换行。
+      operationId: mailMessageTranslate
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: {type: integer}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [targetLang]
+              properties:
+                targetLang: {type: string, enum: [zh, en, ja, ko, de, fr, es, ru]}
+                refresh: {type: boolean, description: 跳过缓存重新翻译}
+      responses:
+        "200":
+          description: 译文（messageId / targetLang / body / model / createdAt）
+        "400":
+          description: 语言不支持、没有配置摘要模型、正文为空或邮件过长
+        "502":
+          description: 摘要模型调用失败（网络、鉴权或模型返回空内容）
+
   /api/mail/messages/{id}/attachments/{attachmentId}:
     get:
       tags: [Mail]

@@ -628,6 +628,11 @@ MailNoRecipients: Add at least one recipient
 MailAttachmentTooLarge: An attachment cannot exceed {{.MaxMB}} MB
 MailUnsupportedAddress: The part of the address before @ contains non-ASCII characters and this mail server cannot carry that, so the message cannot be sent
 MailSyncBusy: This mailbox is already syncing
+MailTranslateBadLang: That target language is not supported
+MailTranslateNoModel: No summary model is configured yet — set one up in Settings
+MailTranslateNoBody: This message has no body to translate
+MailTranslateTooLong: This message is too long to translate in one go; quote it into a chat and translate it in parts
+MailTranslateFailed: Translation failed. Try again in a moment.
 TaskTriggerModeInvalid: Trigger mode must be cron, event or email
 TaskMailAccountRequired: Choose a mailbox for an email-triggered task
 MailContextHeader: Email trigger
