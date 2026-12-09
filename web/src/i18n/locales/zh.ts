@@ -5171,6 +5171,7 @@ export default {
       mcpToolsSelectAll: '全选',
       mcpToolsSelectNone: '全不选',
       mcpToolsSelectReadOnly: '只选只读',
+      mcpToolsToggleGroup: '全选或取消本组',
       mcpToolsLoadFailed: '加载工具列表失败，请关闭后重试。',
       mcpToolsSaveFailed: '保存失败：{reason}',
       mcpToolsSelected: '已选 {count} 个工具',

@@ -94,10 +94,10 @@ func TestCatalogShape(t *testing.T) {
 		require.False(t, m.ReadOnly, "%s 不应同时标为只读", name)
 	}
 
-	// 默认值：只读全开，写与删全关。
+	// 默认值：全部启用。
 	def := toSet(defaultEnabledNames())
 	for _, e := range entries {
-		require.Equal(t, e.ReadOnly, def[e.Name], "%s 的默认启用状态应为 %v", e.Name, e.ReadOnly)
+		require.True(t, def[e.Name], "%s 默认应启用", e.Name)
 	}
 }
 

@@ -26,14 +26,11 @@ func withDataDir(t *testing.T) string {
 func TestLoadEnabledCreatesDefaults(t *testing.T) {
 	dir := withDataDir(t)
 
-	// 文件不存在：只读全开，写与删全关，并落盘。
+	// 文件不存在：全部启用，并落盘。
 	enabled, err := LoadEnabled(dir)
 	require.NoError(t, err)
-	for _, name := range []string{"list_tasks", "get_task", "search_conversations", "query_usage", "read_user_guide"} {
-		require.True(t, enabled[name], "%s 默认应启用（只读）", name)
-	}
-	for _, name := range []string{"create_task", "update_task", "delete_task", "delete_agent", "delete_todo", "update_mcp_servers"} {
-		require.False(t, enabled[name], "%s 默认应关闭（写/删）", name)
+	for _, name := range toolNames() {
+		require.True(t, enabled[name], "%s 默认应启用", name)
 	}
 	_, statErr := os.Stat(ToolsPath(dir))
 	require.NoError(t, statErr, "默认值应写入 mcp-tools.json")

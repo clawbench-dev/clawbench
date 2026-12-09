@@ -30,16 +30,28 @@
 
       <div v-else class="mcp-tools__groups">
         <section v-for="g in groups" :key="g.key" class="mcp-tools__group">
-          <button
-            type="button"
-            class="mcp-tools__group-head"
-            :aria-expanded="!collapsed[g.key]"
-            @click="toggleGroup(g.key)"
-          >
-            <ChevronRight :size="14" class="mcp-tools__chevron" :class="{ 'mcp-tools__chevron--open': !collapsed[g.key] }" />
-            <span class="mcp-tools__group-name">{{ t(`settings.items.mcpToolGroup.${g.key}`) }}</span>
-            <span class="mcp-tools__group-count">{{ countIn(g.items) }}/{{ g.items.length }}</span>
-          </button>
+          <!-- 组级勾选：点方框整组开关；点组名仍只折叠，互不干扰 -->
+          <div class="mcp-tools__group-top">
+            <input
+              type="checkbox"
+              class="mcp-tools__group-check"
+              :checked="allIn(g.items)"
+              :indeterminate="someIn(g.items)"
+              :disabled="busy"
+              :aria-label="t('settings.items.mcpToolsToggleGroup')"
+              @change="setGroup(g.items, ($event.target as HTMLInputElement).checked)"
+            />
+            <button
+              type="button"
+              class="mcp-tools__group-head"
+              :aria-expanded="!collapsed[g.key]"
+              @click="toggleGroup(g.key)"
+            >
+              <ChevronRight :size="14" class="mcp-tools__chevron" :class="{ 'mcp-tools__chevron--open': !collapsed[g.key] }" />
+              <span class="mcp-tools__group-name">{{ t(`settings.items.mcpToolGroup.${g.key}`) }}</span>
+              <span class="mcp-tools__group-count">{{ countIn(g.items) }}/{{ g.items.length }}</span>
+            </button>
+          </div>
 
           <div v-if="!collapsed[g.key]" class="mcp-tools__rows">
             <label v-for="tool in g.items" :key="tool.name" class="mcp-tools__row">
@@ -127,6 +139,21 @@ const selectedCount = computed(() => tools.value.filter((t) => draft[t.name]).le
 
 function countIn(items: McpTool[]): number {
     return items.filter((t) => draft[t.name]).length
+}
+
+/** 整组都选中了没有。空组按未选中处理。 */
+function allIn(items: McpTool[]): boolean {
+    return items.length > 0 && items.every((t) => draft[t.name])
+}
+
+/** 部分选中：方框显示成半选，提示「这组还有没勾的」。 */
+function someIn(items: McpTool[]): boolean {
+    return !allIn(items) && items.some((t) => draft[t.name])
+}
+
+/** 组级开关：整组一次性选中或取消。 */
+function setGroup(items: McpTool[], checked: boolean) {
+    for (const tool of items) draft[tool.name] = checked
 }
 
 function toggleGroup(key: string) {
@@ -221,6 +248,19 @@ watch(
   background: var(--bg-secondary);
   padding: var(--space-3) var(--space-4);
 }
+.mcp-tools__group-top {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.mcp-tools__group-check {
+  flex: none;
+  width: 15px;
+  height: 15px;
+  margin: 0;
+  cursor: pointer;
+  accent-color: var(--accent-color);
+}
 .mcp-tools__group-head {
   display: flex;
   align-items: center;
@@ -232,7 +272,7 @@ watch(
   color: var(--text-primary);
   font-size: var(--font-size-md);
   font-weight: var(--font-weight-medium);
-  width: 100%;
+  flex: 1;
   text-align: left;
 }
 .mcp-tools__chevron {

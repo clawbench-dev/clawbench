@@ -5164,6 +5164,7 @@ export default {
       mcpToolsSelectAll: 'Select all',
       mcpToolsSelectNone: 'Select none',
       mcpToolsSelectReadOnly: 'Read-only only',
+      mcpToolsToggleGroup: 'Select or clear this group',
       mcpToolsLoadFailed: 'Failed to load the tool list. Close and try again.',
       mcpToolsSaveFailed: 'Save failed: {reason}',
       mcpToolsSelected: '{count} tools selected',

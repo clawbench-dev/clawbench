@@ -46,6 +46,7 @@ const i18n = createI18n({
           mcpToolsSelectAll: 'Select all',
           mcpToolsSelectNone: 'Select none',
           mcpToolsSelectReadOnly: 'Read-only only',
+          mcpToolsToggleGroup: 'Toggle group',
           mcpToolsLoadFailed: 'load failed',
           mcpToolsSaveFailed: 'Save failed: {reason}',
           mcpToolsSelected: '{count} tools selected',
@@ -129,12 +130,37 @@ describe('McpToolsDialog', () => {
     await wrapper.setProps({ open: true })
     await flush()
 
-    const boxes = wrapper.findAll('input[type="checkbox"]')
+    // 只取工具行里的勾选框：组头也有一个「整组开关」，按全局索引取会错位。
+    const boxes = wrapper.findAll('.mcp-tools__row input[type="checkbox"]')
     // 第三个是 delete_task（未勾选）
     await boxes[2].setValue(true)
     await nextTick()
 
     expect(wrapper.text()).toContain('3 tools selected')
+  })
+
+  it('组头勾选框：整组一次选中或取消', async () => {
+    const wrapper = mountDialog()
+    await wrapper.setProps({ open: false })
+    await wrapper.setProps({ open: true })
+    await flush()
+
+    const heads = wrapper.findAll('.mcp-tools__group-check')
+    expect(heads).toHaveLength(2)
+
+    // search 组两个都启用 → 组头选中；task 组未启用 → 未选中
+    expect((heads[0].element as HTMLInputElement).checked).toBe(true)
+    expect((heads[1].element as HTMLInputElement).checked).toBe(false)
+
+    // 选中 task 组 → delete_task 被勾上
+    await heads[1].setValue(true)
+    await nextTick()
+    expect(wrapper.text()).toContain('3 tools selected')
+
+    // 取消 search 组 → 整组两个都取消，只剩 delete_task
+    await heads[0].setValue(false)
+    await nextTick()
+    expect(wrapper.text()).toContain('1 tools selected')
   })
 
   it('保存发出正确的 enabled 列表并关闭', async () => {
@@ -147,7 +173,8 @@ describe('McpToolsDialog', () => {
     await flush()
 
     // 取消 delete_task 之外的第二个（list_projects）
-    const boxes = wrapper.findAll('input[type="checkbox"]')
+    // 只取工具行里的勾选框：组头也有一个「整组开关」，按全局索引取会错位。
+    const boxes = wrapper.findAll('.mcp-tools__row input[type="checkbox"]')
     await boxes[1].setValue(false)
     await nextTick()
 
