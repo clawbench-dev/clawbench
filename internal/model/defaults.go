@@ -696,6 +696,9 @@ func ApplyDefaults(cfg *Config, presence map[string]bool) string { //nolint:goco
 	// leftover bot_token would silently re-enable a channel the user logged out
 	// of (or whose token the server has since expired).
 
+	// --- Webhook ---
+	NormalizeWebhook(&cfg.Webhook)
+
 	// --- Forge (GitHub / GitLab integration) ---
 	// 开关与通知默认值在 internal/plugin/config/forge.go（功能自己声明）。
 	// 这里只做加载期的 key 迁移：老配置里主机名的大小写/别名要收敛成规范
@@ -852,4 +855,42 @@ func normalizeForgeHostKeys(in map[string]string, label string) map[string]strin
 		return in
 	}
 	return out
+}
+
+// NormalizeWebhook fills in the Webhook channel's defaults. It runs both when
+// the config is loaded and right after a settings PATCH, because
+// applyConfigPatch does not re-run ApplyDefaults — without the second call a
+// freshly saved panel would keep zero values in memory until restart.
+//
+// Method and format are canonicalized in spelling but never silently corrected:
+// an unknown value is a configuration error the sender reports, not something
+// to guess at.
+func NormalizeWebhook(cfg *WebhookConfig) {
+	cfg.Method = strings.ToUpper(strings.TrimSpace(cfg.Method))
+	if cfg.Method == "" {
+		cfg.Method = "POST"
+	}
+	cfg.Format = strings.ToLower(strings.TrimSpace(cfg.Format))
+	if cfg.Format == "" {
+		cfg.Format = "json"
+	}
+	cfg.URL = strings.TrimSpace(cfg.URL)
+	if cfg.TitleField == "" {
+		cfg.TitleField = "title"
+	}
+	if cfg.BodyField == "" {
+		cfg.BodyField = "body"
+	}
+	if cfg.TimeoutSeconds <= 0 {
+		cfg.TimeoutSeconds = 10
+	}
+	if cfg.TimeoutSeconds > 60 {
+		cfg.TimeoutSeconds = 60
+	}
+	if cfg.RetryCount < 0 {
+		cfg.RetryCount = 0
+	}
+	if cfg.RetryCount > 3 {
+		cfg.RetryCount = 3
+	}
 }

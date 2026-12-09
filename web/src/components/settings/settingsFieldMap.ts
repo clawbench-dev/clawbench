@@ -557,6 +557,9 @@ export const categoryItems: Record<string, CategoryEntry[]> = {
           // login block instead (see WeChatLoginPanel), so it has no
           // optionSubFields entry and is excluded from requiredFields.
           { labelKey: 'settings.items.pushModeWechat', value: 'wechat' },
+          // Generic Webhook: one HTTP request per notification, for self-hosted
+          // services (ntfy, Bark, ServerChan, a relay). Configured by hand.
+          { labelKey: 'settings.items.pushModeWebhook', value: 'webhook' },
           { labelKey: 'settings.items.pushModeDisabled', value: 'disabled' },
         ],
         defaultValue: 'native',
@@ -572,12 +575,31 @@ export const categoryItems: Record<string, CategoryEntry[]> = {
           { labelKey: 'settings.items.feishuAppId', descriptionKey: 'settings.items.feishuAppIdDesc', key: 'feishu.app_id', type: 'text', source: 'server' },
           { labelKey: 'settings.items.feishuAppSecret', descriptionKey: 'settings.items.feishuAppSecretDesc', key: 'feishu.app_secret', type: 'password', source: 'server' },
         ]},
+        { when: 'webhook', fields: [
+          { labelKey: 'settings.items.webhookUrl', descriptionKey: 'settings.items.webhookUrlDesc', key: 'webhook.url', type: 'text', source: 'server' },
+          { labelKey: 'settings.items.webhookMethod', descriptionKey: 'settings.items.webhookMethodDesc', key: 'webhook.method', type: 'select', source: 'server', defaultValue: 'POST', options: [
+            { labelKey: 'settings.items.webhookMethodPost', value: 'POST' },
+            { labelKey: 'settings.items.webhookMethodGet', value: 'GET' },
+            { labelKey: 'settings.items.webhookMethodPut', value: 'PUT' },
+          ] },
+          { labelKey: 'settings.items.webhookFormat', descriptionKey: 'settings.items.webhookFormatDesc', key: 'webhook.format', type: 'select', source: 'server', defaultValue: 'json', options: [
+            { labelKey: 'settings.items.webhookFormatJson', value: 'json' },
+            { labelKey: 'settings.items.webhookFormatForm', value: 'form' },
+          ] },
+          { labelKey: 'settings.items.webhookTitleField', descriptionKey: 'settings.items.webhookTitleFieldDesc', key: 'webhook.title_field', type: 'text', source: 'server' },
+          { labelKey: 'settings.items.webhookBodyField', descriptionKey: 'settings.items.webhookBodyFieldDesc', key: 'webhook.body_field', type: 'text', source: 'server' },
+          { labelKey: 'settings.items.webhookHeaders', descriptionKey: 'settings.items.webhookHeadersDesc', key: 'webhook.headers', type: 'textarea', source: 'server', maxLength: 2000 },
+          { labelKey: 'settings.items.webhookFields', descriptionKey: 'settings.items.webhookFieldsDesc', key: 'webhook.fields', type: 'textarea', source: 'server', maxLength: 2000 },
+          { labelKey: 'settings.items.webhookTimeout', descriptionKey: 'settings.items.webhookTimeoutDesc', key: 'webhook.timeout_seconds', type: 'number', source: 'server', min: 1, max: 60 },
+          { labelKey: 'settings.items.webhookRetry', descriptionKey: 'settings.items.webhookRetryDesc', key: 'webhook.retry_count', type: 'number', source: 'server', min: 0, max: 3 },
+        ]},
       ],
-      requiredFields: ['dingtalk.app_key', 'dingtalk.app_secret', 'dingtalk.agent_id', 'feishu.app_id', 'feishu.app_secret'],
-      hasConnectivityTest: (values) => values.push_mode === 'dingtalk' || values.push_mode === 'feishu',
+      requiredFields: ['dingtalk.app_key', 'dingtalk.app_secret', 'dingtalk.agent_id', 'feishu.app_id', 'feishu.app_secret', 'webhook.url'],
+      hasConnectivityTest: (values) => values.push_mode === 'dingtalk' || values.push_mode === 'feishu' || values.push_mode === 'webhook',
       getTestCategories: (values) => {
         if (values.push_mode === 'dingtalk') return [{ category: 'dingtalk', values }]
         if (values.push_mode === 'feishu') return [{ category: 'feishu', values }]
+        if (values.push_mode === 'webhook') return [{ category: 'webhook', values }]
         return []
       },
       afterSave(changedKeys, values) {

@@ -233,16 +233,27 @@ var hotReloadFields = map[string]bool{
 	"feishu.app_id":            true,
 	"feishu.app_secret":        true,
 	"feishu.users":             true,
-	"push_mode":                true,
-	"forge.enabled":            true,
-	"forge.insecure_tls":       true,
-	"forge.notify.opened":      true,
-	"forge.notify.closed":      true,
-	"forge.notify.merged":      true,
-	"forge.notify.reopened":    true,
-	"forge.notify.commented":   true,
-	"forge.notify.pipeline":    true,
-	"forge.pause_event_tasks":  true,
+	// Webhook is stateless: every send reads the live config, so a saved change
+	// takes effect on the next notification without a restart.
+	"webhook.url":             true,
+	"webhook.method":          true,
+	"webhook.format":          true,
+	"webhook.title_field":     true,
+	"webhook.body_field":      true,
+	"webhook.headers":         true,
+	"webhook.fields":          true,
+	"webhook.timeout_seconds": true,
+	"webhook.retry_count":     true,
+	"push_mode":               true,
+	"forge.enabled":           true,
+	"forge.insecure_tls":      true,
+	"forge.notify.opened":     true,
+	"forge.notify.closed":     true,
+	"forge.notify.merged":     true,
+	"forge.notify.reopened":   true,
+	"forge.notify.commented":  true,
+	"forge.notify.pipeline":   true,
+	"forge.pause_event_tasks": true,
 	// Mail — the worker re-reads these on every poll/pass, so a change
 	// applies without a restart.
 	"mail.enabled":               true,
@@ -424,6 +435,7 @@ type configResponse struct {
 	DingTalk              configDingTalk       `json:"dingtalk"`
 	Feishu                configFeishu         `json:"feishu"`
 	WeChat                configWeChat         `json:"wechat"`
+	Webhook               configWebhook        `json:"webhook"`
 	PushMode              string               `json:"push_mode"`
 	FileSearch            configFileSearch     `json:"file_search"`
 	TLS                   configTLS            `json:"tls"`
@@ -806,6 +818,22 @@ type configWeChat struct {
 	HasToken bool   `json:"has_token"`
 	BotID    string `json:"bot_id"`
 	UserID   string `json:"user_id"`
+}
+
+// configWebhook exposes the generic Webhook channel. Every field is editable
+// text, so unlike the IM credentials nothing is masked — the URL itself often
+// carries the only secret (a token in its path), and hiding it would leave the
+// form unable to show what is currently configured.
+type configWebhook struct {
+	URL            string `json:"url"`
+	Method         string `json:"method"`
+	Format         string `json:"format"`
+	TitleField     string `json:"title_field"`
+	BodyField      string `json:"body_field"`
+	Headers        string `json:"headers"`
+	Fields         string `json:"fields"`
+	TimeoutSeconds int    `json:"timeout_seconds"`
+	RetryCount     int    `json:"retry_count"`
 }
 
 // configForge exposes the GitHub/GitLab integration settings. Credentials are
@@ -1393,6 +1421,15 @@ var PatchableConfigPaths = map[string]bool{
 	"feishu.app_id":                          true,
 	"feishu.app_secret":                      true,
 	"feishu.users":                           true,
+	"webhook.url":                            true,
+	"webhook.method":                         true,
+	"webhook.format":                         true,
+	"webhook.title_field":                    true,
+	"webhook.body_field":                     true,
+	"webhook.headers":                        true,
+	"webhook.fields":                         true,
+	"webhook.timeout_seconds":                true,
+	"webhook.retry_count":                    true,
 	"push_mode":                              true,
 	// Master switches for scheduled tasks and public share links. Both are
 	// destructive when set to false (cancel runs / revoke links) — see the
@@ -1735,6 +1772,17 @@ func serveConfigGet(w http.ResponseWriter, _ *http.Request) {
 			HasToken: cfg.WeChat.BotToken != "",
 			BotID:    cfg.WeChat.BotID,
 			UserID:   cfg.WeChat.UserID,
+		},
+		Webhook: configWebhook{
+			URL:            cfg.Webhook.URL,
+			Method:         cfg.Webhook.Method,
+			Format:         cfg.Webhook.Format,
+			TitleField:     cfg.Webhook.TitleField,
+			BodyField:      cfg.Webhook.BodyField,
+			Headers:        cfg.Webhook.Headers,
+			Fields:         cfg.Webhook.Fields,
+			TimeoutSeconds: cfg.Webhook.TimeoutSeconds,
+			RetryCount:     cfg.Webhook.RetryCount,
 		},
 		PushMode: cfg.PushMode,
 		FileSearch: configFileSearch{
@@ -3118,8 +3166,22 @@ func validatePatchValues(patch map[string]any) error { //nolint:gocognit,gocyclo
 
 	// Validate push_mode value
 	if v, ok := patch["push_mode"].(string); ok {
-		if v != "native" && v != "dingtalk" && v != "feishu" && v != "wechat" && v != "disabled" {
-			return fmt.Errorf("push_mode must be one of: native, dingtalk, feishu, wechat, disabled")
+		if v != "native" && v != "dingtalk" && v != "feishu" && v != "wechat" && v != "webhook" && v != "disabled" {
+			return fmt.Errorf("push_mode must be one of: native, dingtalk, feishu, wechat, webhook, disabled")
+		}
+		// Selecting Webhook without a URL would leave the channel "on" and
+		// silently sending nothing. The settings form blocks Save, but an API
+		// client can reach this path directly, so refuse it here too.
+		if v == "webhook" {
+			url := model.ConfigInstance.Webhook.URL
+			if wh, ok := patch["webhook"].(map[string]any); ok {
+				if s, ok := wh["url"].(string); ok {
+					url = s
+				}
+			}
+			if strings.TrimSpace(url) == "" {
+				return fmt.Errorf("webhook.url is required when push_mode is webhook")
+			}
 		}
 	}
 
@@ -3135,6 +3197,17 @@ func validatePatchValues(patch map[string]any) error { //nolint:gocognit,gocyclo
 			}
 			if !model.IsValidPortForwardTransport(v) {
 				return fmt.Errorf("port_forward.transport must be one of: ssh,h2,both")
+			}
+		}
+	}
+
+	if wh, ok := patch["webhook"].(map[string]any); ok {
+		if v, ok := wh["url"].(string); ok && strings.TrimSpace(v) != "" {
+			// Trim before parsing: a pasted URL often carries a leading space,
+			// and NormalizeWebhook trims it on apply anyway.
+			u, err := url.Parse(strings.TrimSpace(v))
+			if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+				return fmt.Errorf("webhook.url must be an absolute http(s) URL")
 			}
 		}
 	}
@@ -3684,6 +3757,40 @@ func applyConfigPatch(patch map[string]any) { //nolint:gocognit,gocyclo // exhau
 			}
 			cfg.Feishu.Users = users
 		}
+	}
+
+	if wh, ok := patch["webhook"].(map[string]any); ok {
+		if v, ok := wh["url"].(string); ok {
+			cfg.Webhook.URL = v
+		}
+		if v, ok := wh["method"].(string); ok {
+			cfg.Webhook.Method = v
+		}
+		if v, ok := wh["format"].(string); ok {
+			cfg.Webhook.Format = v
+		}
+		if v, ok := wh["title_field"].(string); ok {
+			cfg.Webhook.TitleField = v
+		}
+		if v, ok := wh["body_field"].(string); ok {
+			cfg.Webhook.BodyField = v
+		}
+		if v, ok := wh["headers"].(string); ok {
+			cfg.Webhook.Headers = v
+		}
+		if v, ok := wh["fields"].(string); ok {
+			cfg.Webhook.Fields = v
+		}
+		if v, ok := wh["timeout_seconds"].(float64); ok {
+			cfg.Webhook.TimeoutSeconds = int(v)
+		}
+		if v, ok := wh["retry_count"].(float64); ok {
+			cfg.Webhook.RetryCount = int(v)
+		}
+		// Fill defaults and clamp now: this function does not re-run
+		// ApplyDefaults, so a blank method would otherwise stay blank in memory
+		// until the next restart.
+		model.NormalizeWebhook(&cfg.Webhook)
 	}
 
 	if fs, ok := patch["file_search"].(map[string]any); ok {
