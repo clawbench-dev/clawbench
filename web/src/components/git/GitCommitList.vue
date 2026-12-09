@@ -966,11 +966,20 @@ defineExpose({ observeList, unobserveList, commitSearch })
 .git-toolbar {
   /* .drilldown-header already supplies height/padding/gap. */
   position: relative;
+  /* One row, never two: the pickers give way (they ellipsize), the buttons
+     fold. Without this the row would grow tall enough to wrap the count badge
+     onto a second line inside a fixed-height header, and be clipped. */
+  flex-wrap: nowrap;
 }
 
 .branch-picker {
   position: relative;
-  flex: none;
+  /* May shrink — the chip inside it ellipsizes (see .branch-chip). */
+  flex: 0 1 auto;
+  min-width: 0;
+  /* Never a flex item's own floor: a chip whose content is wider than the
+     space left would otherwise keep the row at its own `min-content` width. */
+  max-width: 100%;
   display: flex;
   align-items: center;
 }
@@ -1003,7 +1012,14 @@ defineExpose({ observeList, unobserveList, commitSearch })
 
 /* ─── Branch picker ──────────────────────────────────────────────────────
    Amber once the view no longer matches the workspace, because that mismatch
-   is the one thing a user must not lose track of. */
+   is the one thing a user must not lose track of.
+
+   The two pickers are the only shrinkable things in this row. They used to be
+   `flex: none`, which made a long branch name (or a long repository name) claim
+   its whole 190dp: on a phone that left the ActionBar a few pixels, and the
+   buttons — search first — were clipped away entirely. The chips still start at
+   their natural width and the buttons still take their room first; only what is
+   left over comes out of the names, which ellipsize inside the chip. */
 .branch-chip {
   display: inline-flex;
   align-items: center;
@@ -1018,7 +1034,8 @@ defineExpose({ observeList, unobserveList, commitSearch })
   font-size: var(--font-size-sm);
   font-weight: var(--font-weight-semibold);
   cursor: pointer;
-  flex: none;
+  flex: 0 1 auto;
+  min-width: 0;
 }
 
 .branch-chip:hover {

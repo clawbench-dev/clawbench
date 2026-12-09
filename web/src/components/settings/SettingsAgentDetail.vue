@@ -262,6 +262,7 @@ import AgentInstallDialog from '@/components/AgentInstallDialog.vue'
 import AgentIcon from '@/components/common/AgentIcon.vue'
 import RefreshButton from '@/components/common/RefreshButton.vue'
 import { bareModelId } from '@/utils/modelSelection'
+import { modeDisplayName } from '@/utils/modeDisplay'
 import { useAgents, populateACPStateFromCache } from '@/composables/useAgents'
 import { useAgentRefresh } from '@/composables/useAgentRefresh'
 import { patchAgentField, patchAgentFields } from '@/composables/useSettingsConfig'
@@ -623,7 +624,9 @@ const items = computed<AgentItem[]>(() => {
       label: t('settings.items.agentPreferredMode'),
       description: a.builtinBackend ? t('settings.items.agentPreferredModeDesc') : undefined,
       type: 'select',
-      options: availableModes.map((m: { name: string; id: string }) => ({ label: m.name || m.id, value: m.id })),
+      // 档位名而不是 agent 自己的英文名（Accept Edits / Bypass permissions），
+      // 与抽屉、输入栏小标签用同一份规则；认不出档位的照旧显示原名。
+      options: availableModes.map((m: { name?: string; id: string; tier?: number }) => ({ label: modeDisplayName(m), value: m.id })),
       patchField: 'preferred_mode',
     })
   }

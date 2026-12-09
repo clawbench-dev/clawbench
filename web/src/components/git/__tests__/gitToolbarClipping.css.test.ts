@@ -1,0 +1,90 @@
+import { describe, expect, it } from 'vitest'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+
+/**
+ * Regression guard: the git history toolbar must never clip its buttons.
+ *
+ * Why this exists: on a phone the header row is narrow, and the two pickers
+ * (project, branch) used to be unsquashable (`flex: none`), so a long branch
+ * name claimed its full 190dp and left the ActionBar about 20px. The bar's own
+ * `overflow: hidden` then cut the row's FIRST button — the search icon — in
+ * half at the START edge, because a right-aligned overflowing row spills
+ * outwards on the start side, where the clip is.
+ *
+ * Two rules make it impossible:
+ *   1. the pickers may shrink (their text ellipsizes inside the chip);
+ *   2. the ActionBar keeps a floor of one button + the "more" button, so it
+ *      can never be narrower than what it must be able to show.
+ *
+ * jsdom has no CSS engine, so these are source checks — the same pattern as
+ * actionBarVisualContract.test.ts / gitHistoryChrome.css.test.ts.
+ */
+
+function readWebFile(relPath: string): string {
+  for (const base of [process.cwd(), join(process.cwd(), 'web')]) {
+    try {
+      return readFileSync(join(base, relPath), 'utf8')
+    } catch {
+      // try the next candidate root
+    }
+  }
+  throw new Error(`${relPath} not found from cwd: ` + process.cwd())
+}
+
+/** Strip comments so a commented-out rule can never satisfy an assertion. */
+function stripComments(css: string): string {
+  return css.replace(/\/\*[\s\S]*?\*\//g, '')
+}
+
+/** The declaration block of the first rule whose selector is exactly `.cls`. */
+function baseRule(css: string, cls: string): string | null {
+  const m = stripComments(css).match(
+    new RegExp(`(?:^|[\\n},])\\s*\\.${cls}\\s*\\{([^}]*)\\}`),
+  )
+  return m ? m[1] : null
+}
+
+const commitList = readWebFile('src/components/git/GitCommitList.vue')
+const actionBar = readWebFile('src/components/common/ActionBar.vue')
+const componentsCss = readWebFile('css/components.css')
+
+describe('the git toolbar gives way instead of clipping its buttons', () => {
+  it('lets the pickers shrink so their names ellipsize', () => {
+    for (const cls of ['branch-picker', 'branch-chip']) {
+      const decls = baseRule(commitList, cls)
+      expect(decls, `.${cls} rule must exist`).not.toBeNull()
+      expect(decls, `.${cls} must be allowed to shrink`).toMatch(/flex:\s*0 1 auto/)
+      expect(decls, `.${cls} must not be pinned to its content width`).not.toMatch(
+        /flex:\s*none/,
+      )
+    }
+    // A shrinking chip needs a floor of its own, or it collapses to nothing.
+    expect(baseRule(commitList, 'branch-chip')).toMatch(/min-width:\s*0/)
+    // The name is what ellipsizes.
+    expect(baseRule(commitList, 'branch-chip-name')).toMatch(/text-overflow:\s*ellipsis/)
+  })
+
+  it('keeps the toolbar on one row', () => {
+    expect(baseRule(commitList, 'git-toolbar')).toMatch(/flex-wrap:\s*nowrap/)
+  })
+})
+
+describe('an ActionBar is never narrower than what it must show', () => {
+  it('does not cancel the shared floor with a scoped min-width', () => {
+    // The shared floor lives in css/components.css (`.ab--header` /
+    // `.ab--bar`). A scoped `min-width: 0` on `.ab` outranked it, so the row
+    // could shrink below one button and clip it.
+    const decls = baseRule(actionBar, 'ab')
+    expect(decls, '.ab rule must exist').not.toBeNull()
+    expect(decls, '.ab must not force its own min-width').not.toMatch(/min-width:\s*0/)
+  })
+
+  it('still declares the floor on both size rows', () => {
+    for (const cls of ['ab--header', 'ab--bar']) {
+      expect(baseRule(componentsCss, cls), `.${cls} must declare a floor`).toMatch(
+        /min-width:\s*calc\(2 \* var\(--ab-btn-size\) \+ 8 \* var\(--dp\)\)/,
+      )
+    }
+  })
+})

@@ -2706,6 +2706,11 @@ type ModeStatePersist struct {
 type ModeDef struct {
 	ID   string `json:"id"`
 	Name string `json:"name,omitempty"`
+	// Tier is the permission level (model.TierReadOnly … model.TierFullAccess)
+	// or 0 for modes off the scale. Copied verbatim on the way IN and out of
+	// context_state: dropping it here is what made a session with a persisted
+	// mode list lose the tier grouping and fall back to the agent's own names.
+	Tier int `json:"tier,omitempty"`
 }
 
 // ThinkingEffortPersist is the DB-persisted form of ai.ThinkingEffortState.
@@ -2816,7 +2821,7 @@ func convertModeDefsFromAI(modes []ai.ModeDef) []ModeDef {
 	}
 	result := make([]ModeDef, len(modes))
 	for i, m := range modes {
-		result[i] = ModeDef{ID: m.ID, Name: m.Name}
+		result[i] = ModeDef{ID: m.ID, Name: m.Name, Tier: m.Tier}
 	}
 	return result
 }

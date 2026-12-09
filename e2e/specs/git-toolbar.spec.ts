@@ -89,6 +89,29 @@ test.describe('Git history toolbar', () => {
     await expect(page.locator('.branch-bar')).toHaveCount(0)
   })
 
+  test('never clips the first action button, even on a narrow phone', async ({ page }) => {
+    // The pickers used to be unsquashable (`flex: none`), so a long branch name
+    // on a 360-wide viewport left the ActionBar ~20px and the search button —
+    // the row's first button — was cut in half by the bar's own
+    // `overflow: hidden` at its START edge. The chip now gives way (it
+    // ellipsizes) and the bar floors at one button + "more", so the first
+    // button always paints whole. Read back the painted boxes instead of
+    // trusting widths: this is exactly what the user sees.
+    await page.setViewportSize({ width: 360, height: 800 })
+    await expect(page.locator('.git-toolbar')).toBeVisible()
+
+    const bar = page.locator('.git-actions')
+    await expect(bar.locator('[data-action="search"]')).toBeVisible()
+    const clipped = await bar.evaluate((el) => {
+      const barRect = el.getBoundingClientRect()
+      const btn = el.querySelector<HTMLElement>('[data-action="search"]')
+      if (!btn) return true
+      const r = btn.getBoundingClientRect()
+      return r.width === 0 || r.left < barRect.left - 0.5 || r.right > barRect.right + 0.5
+    })
+    expect(clipped).toBe(false)
+  })
+
   test('opens the search field in place and closes it again', async ({ page }) => {
     const field = page.locator('.git-search-row .search-pill input')
     await expect(field).toHaveCount(0)

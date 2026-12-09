@@ -186,32 +186,35 @@
       </div>
       <template v-else>
       <div class="model-list">
-        <div
-          v-for="(mode, idx) in effectiveModes"
-          :key="mode.id"
-          class="model-item-wrapper"
-        >
-          <button
-            class="thinking-item"
-            :class="{ current: mode.id === effectiveModeId, 'is-default': mode.id === defaultModeId, 'nav-active': listNav.activeIndex.value === idx }"
-            @click="selectMode(mode)"
-            @contextmenu.prevent="showModeDefaultMenu(mode)"
-            @touchstart.passive="onTouchStartMode(mode, $event)"
-            @touchend="onTouchEnd"
-            @touchmove.passive="onTouchMove"
-          >
-            <span class="model-item-indicator" :class="{ active: mode.id === effectiveModeId }"></span>
-            <span class="model-item-name">{{ mode.name || mode.id }}</span>
-            <span v-if="mode.id === defaultModeId" class="default-label">
-              <span class="default-text">{{ t('chat.sessionSetting.defaultBadge') }}</span>
-              <span class="default-star"><Star :size="12" fill="currentColor" /></span>
-            </span>
-            <button v-if="mode.id !== defaultModeId" class="set-default-btn" @click.stop="setDefaultMode(mode)" :title="t('chat.sessionSetting.setAsDefault')" :aria-label="t('chat.sessionSetting.setAsDefault')" :aria-pressed="false">
-              <Star :size="12" />
+        <template v-for="row in modeRows" :key="row.key">
+          <div class="model-item-wrapper">
+            <button
+              class="thinking-item"
+              :class="{ current: row.m.id === effectiveModeId, 'is-default': row.m.id === defaultModeId, 'nav-active': listNav.activeIndex.value === row.idx }"
+              @click="selectMode(row.m)"
+              @contextmenu.prevent="showModeDefaultMenu(row.m)"
+              @touchstart.passive="onTouchStartMode(row.m, $event)"
+              @touchend="onTouchEnd"
+              @touchmove.passive="onTouchMove"
+            >
+              <span class="model-item-indicator" :class="{ active: row.m.id === effectiveModeId }"></span>
+              <!-- 归入四档的模式显示档位的统一名字，认不出的模式原文显示：
+                   档位名说的是权限宽窄，而 "Guarded" / "Auto review" 这类
+                   说的不是这件事，翻译过来会凭空声明一个没核实过的权限级别。
+                   id 一律用灰字附在下面（复用模型行的两行标签），你排查时
+                   不用去翻库就能看到各家自己叫它什么。 -->
+              <ModelRow :name="row.name" :model-id="row.m.id" :active="row.m.id === effectiveModeId" />
+              <span v-if="row.m.id === defaultModeId" class="default-label">
+                <span class="default-text">{{ t('chat.sessionSetting.defaultBadge') }}</span>
+                <span class="default-star"><Star :size="12" fill="currentColor" /></span>
+              </span>
+              <button v-if="row.m.id !== defaultModeId" class="set-default-btn" @click.stop="setDefaultMode(row.m)" :title="t('chat.sessionSetting.setAsDefault')" :aria-label="t('chat.sessionSetting.setAsDefault')" :aria-pressed="false">
+                <Star :size="12" />
+              </button>
             </button>
-          </button>
-          <div v-if="idx < effectiveModes.length - 1" class="model-divider"></div>
-        </div>
+            <div v-if="row.idx < modeRows.length - 1" class="model-divider"></div>
+          </div>
+        </template>
       </div>
       <!-- Auto-Approve toggle (embedded in Mode tab) -->
       <div class="auto-approve-section">
@@ -327,6 +330,7 @@ import BottomSheet from '@/components/common/BottomSheet.vue'
 import PopupMenu from '@/components/common/PopupMenu.vue'
 import RefreshButton from '@/components/common/RefreshButton.vue'
 import ModelRow from '@/components/common/ModelRow.vue'
+import { modeDisplayName } from '@/utils/modeDisplay'
 import SearchInput from '@/components/common/SearchInput.vue'
 import ContextUsageDetail from '@/components/chat/ContextUsageDetail.vue'
 import { apiGet, apiPatch } from '@/utils/api'
@@ -679,6 +683,28 @@ const modelRows = computed(() => {
   })
   return rows
 })
+
+/**
+ * 模式列表，平铺一层，不分组。
+ *
+ * 档位只用来决定每一行叫什么（有档位显示档位名，认不出显示原名），
+ * 不再决定顺序，也不画组标题：多数后端一档只有一个模式，标题会和
+ * 它下面那行的名字一模一样，等于把三行写成六行。
+ *
+ * 顺序保持各家 CLI 自己给的先后——那是它们认为最常用的排列，我们
+ * 重排反而会让老用户找不到自己习惯的那个。
+ *
+ * idx 是键盘上下选中的下标，必须对应 effectiveModes 的原始位置，
+ * 否则回车会选中错的那一行。
+ */
+const modeRows = computed(() =>
+  effectiveModes.value.map((m, idx) => ({
+    key: m.id,
+    m,
+    idx,
+    name: modeDisplayName(m),
+  })),
+)
 
 // ── Keyboard ↑/↓ + Enter navigation over the active tab's list ──
 const listNav = useListNav({
@@ -1072,6 +1098,10 @@ defineExpose({
   selectThinkingEffort,
   _setActiveTab(val) { activeTab.value = val },
   _setSearchQuery(val) { searchQuery.value = val },
+  // The mode ids in the order the list is drawn (tiered first, then singletons).
+  // Exposed so a test can prove keyboard navigation follows the VISUAL order
+  // rather than the server's original index.
+  _getModeRowsOrder() { return modeRows.value.map(r => r.m.id) },
   _getActiveTab() { return activeTab.value },
   _getFilteredModels() { return filteredModels.value },
   _getSearchQuery() { return searchQuery.value },

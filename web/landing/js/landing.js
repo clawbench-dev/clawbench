@@ -102,12 +102,10 @@
       'Need an older version or the changelog? <a href="https://github.com/clawbench-dev/clawbench/releases" target="_blank" rel="noopener">Browse all releases</a>.',
     'dl.integrated': 'Integrated',
     'dl.integratedNote': 'Ships the server inside the client — install it and you are done, no separate deployment.',
-    'dl.integratedDesktopOnly': 'The integrated package is for desktop. On a phone, use the split setup.',
     'dl.integratedMacNote': 'After unzipping, keep ClawBench.app and the server folder together.',
+    'dl.androidNote': 'The phone app connects to a machine that already runs the server — enter its address and password.',
     'dl.splitNote': 'Client only — it connects to a server you install separately (the server package in step 1, or another machine).',
     'dl.recommended': 'Recommended',
-    'dl.switchToSplit': 'On a phone or tablet? Switch to separate client and server',
-    'dl.moreAndroid': 'Phone (Android)',
 
     'feat.kicker': 'Features',
     'feat.title': 'Not a chat box.<br>A whole workflow.',
@@ -184,6 +182,7 @@
     'mode.split.d':
       'The server runs on one machine; desktop, phone and browser connect from elsewhere. Best for development and tinkering — long jobs keep running on the server while you pick them up from anywhere.',
     'mode.split.fit': 'Windows / macOS / Linux / Android · works across devices',
+    'mode.phoneNote': 'The integrated package is for desktop only — phones cannot install it, so this page opens on the split setup for you.',
     'dep.tab.script': 'One-line',
     'dep.tab.binary': 'Binary',
     'dep.copy': 'Copy',
@@ -502,24 +501,14 @@
   renderReleaseLinks();
   window.__clawbenchRenderReleaseLinks = renderReleaseLinks;
 
-  /* ── 部署向导：「其他平台」折叠 + 安装方式切换 + 当前平台高亮 ──────
-     英文页也要折叠（收起只是少占地方，与语种无关），所以这段不做
-     zh-only 判断。高亮只是加一层描边，不隐藏别的卡——按 UA 猜错系统
-     的代价不能是「看不到自己该下的包」。
+  /* ── 部署向导：安装方式切换 + 当前平台高亮 ────────────────────────
+     这段不做 zh-only 判断：两种语种处理一致。高亮只是加一层描边，不隐藏
+     别的卡——按 UA 猜错系统的代价不能是「看不到自己该下的包」。
 
      向导的默认值按访客系统给：桌面系统（Windows / macOS / Linux）默认看到
      整合包（他要的东西就在这个包里），手机默认看到分开装（整合包是桌面
      版，给手机默认选一个点下去没得下的方案等于第一步就撞墙）。选定后用户
      可以改，改完记住——同一次访问里刷新页面不该又跳回去。 */
-  var dlMore = document.getElementById('dlMore');
-  var dlMoreBody = document.getElementById('dlMoreBody');
-  if (dlMore && dlMoreBody) {
-    dlMore.addEventListener('click', function () {
-      var open = dlMore.getAttribute('aria-expanded') === 'true';
-      dlMore.setAttribute('aria-expanded', open ? 'false' : 'true');
-      dlMoreBody.hidden = open;
-    });
-  }
 
   function guessOS() {
     var ua = (navigator.userAgent || '').toLowerCase();
@@ -544,8 +533,6 @@
   var stepServer = document.getElementById('step-server');
   var stepClient = document.getElementById('step-client');
   var modeCards = Array.prototype.slice.call(document.querySelectorAll('.mode-card'));
-  var splitPanel = document.querySelector('[data-mode-panel="split"]');
-  var integratedPanel = document.querySelector('[data-mode-panel="integrated"]');
   // 面板不止一个：客户端的下载网格、以及只对分开装成立的说明文字。
   // 逐个按 currentMode 的归属显隐，新增一条提示不用再改这里。
   var modePanels = Array.prototype.slice.call(document.querySelectorAll('[data-mode-panel]'));
@@ -554,27 +541,6 @@
   var modeBridge = document.getElementById('modeBridge');
   var stepClientFrom = document.getElementById('stepClientFrom');
   var mode = '';
-
-  /* 整合包覆盖三个桌面系统，但装不了手机。手机访客选了它，卡要留着（他能
-     看到有这么个东西、也能改主意），但下载芯片灰掉并写明原因——藏起来会
-     让他以为整合包不存在。 */
-  function markIntegratedAvailability() {
-    if (!integratedPanel) return;
-    var blocked = os === 'android';
-    integratedPanel.classList.toggle('is-unavailable', !!blocked);
-    integratedPanel.querySelectorAll('.dl-card-warn, .dl-card-altswap').forEach(function (el) {
-      el.hidden = !blocked;
-    });
-    integratedPanel.querySelectorAll('a[data-asset]').forEach(function (a) {
-      if (blocked) {
-        a.setAttribute('aria-disabled', 'true');
-        a.setAttribute('tabindex', '-1');
-      } else {
-        a.removeAttribute('aria-disabled');
-        a.removeAttribute('tabindex');
-      }
-    });
-  }
 
   function applyMode(next, scroll) {
     mode = next;
@@ -630,7 +596,6 @@
     // 重译必须在上面所有 data-i18n / data-i18n-html 都改成新键之后再做。
     // 放在改键之前，新键会拿不到值，页面上停在上一个方案的文案。
     if (chosen && window.__clawbenchApplyLang) apply(window.__clawbenchApplyLang);
-    markIntegratedAvailability();
 
     if (scroll) {
       // 选完直接把人带到结果上，不用自己去滚。目标是该方案的「第一个」步骤：
@@ -654,15 +619,15 @@
         if (first && first.scrollIntoView) first.scrollIntoView({ behavior: 'smooth', block: 'start' });
       });
     }
-    integratedPanel &&
-      integratedPanel.querySelectorAll('[data-switch-to]').forEach(function (btn) {
-        btn.addEventListener('click', function () { applyMode(btn.dataset.switchTo, false); });
-      });
 
     // 默认先不选：让人看到两个选项，再自己点。但首次进入直接按系统
     // 需要的那条选中——「先看到选项」和「少点一次」可以同时满足：
     // 选中态本身就是两个选项并排呈现。
     applyMode(os === 'android' ? 'split' : 'integrated', false);
+
+    // 手机访客看不到整合包那块，得在选项区先交代一句它为什么不在。
+    var phoneNote = document.getElementById('modePhoneNote');
+    if (phoneNote) phoneNote.hidden = os !== 'android';
   }
 
   if (releaseLinks.length && typeof fetch === 'function') {
