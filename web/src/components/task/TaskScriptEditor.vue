@@ -29,6 +29,9 @@ const props = defineProps({
   language: { type: String, default: 'shell' },
   placeholder: { type: String, default: '' },
   disabled: { type: Boolean, default: false },
+  // Soft-wrap long lines. Off by default: a script is easier to scan with
+  // horizontal scrolling, while a short template/preview reads better wrapped.
+  wrap: { type: Boolean, default: false },
 })
 const emit = defineEmits(['update:modelValue'])
 
@@ -101,6 +104,7 @@ function buildExtensions() {
     langCompartment.of([]),
     placeholderCompartment.of(placeholderExt()),
     syntaxHighlighting(codeHighlightStyle),
+    props.wrap ? EditorView.lineWrapping : [],
     keymap.of([...defaultKeymap, ...historyKeymap, indentWithTab]),
     editorTheme,
     EditorView.updateListener.of((update) => {

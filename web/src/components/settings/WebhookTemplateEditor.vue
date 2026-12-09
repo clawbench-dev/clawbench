@@ -10,6 +10,7 @@
     <TaskScriptEditor
       :model-value="effectiveTemplate"
       :language="editorLanguage"
+      wrap
       @update:model-value="(v: string) => emit('update:modelValue', v)"
     />
 
@@ -36,6 +37,7 @@
         :model-value="previewText"
         :language="previewLanguage"
         disabled
+        wrap
       />
     </div>
 
@@ -156,10 +158,15 @@ const previewLanguage = computed(() =>
   border-bottom: 1px solid var(--border-color);
 }
 
-/* Align the editor's text with the surrounding rows: CodeMirror pads the top
-   and bottom itself but leaves the content flush against the gutter. */
+/* Align the editor's text with the surrounding rows. The gutter is hidden: a
+   template is a few lines, so line numbers add an indent (and width on a
+   phone) without helping. What is left starts at the card's own padding. */
+.webhook-template :deep(.cm-gutters) {
+  display: none;
+}
+
 .webhook-template :deep(.cm-content) {
-  padding: var(--space-3);
+  padding: var(--space-4) calc(var(--space-7) - 1px);
 }
 
 .wt-head {
@@ -179,8 +186,9 @@ const previewLanguage = computed(() =>
   display: grid;
   grid-template-columns: max-content 1fr;
   gap: var(--space-1) var(--space-3);
+  /* Same left edge as the field labels above (card padding). */
   margin: 0;
-  padding: 0;
+  padding: 0 0 0 var(--space-7);
   list-style: none;
 }
 
@@ -203,6 +211,8 @@ const previewLanguage = computed(() =>
   font-size: var(--font-size-xs);
   color: var(--text-muted);
   align-self: center;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .wt-preview {
@@ -239,8 +249,13 @@ const previewLanguage = computed(() =>
 }
 
 .wt-preview :deep(.cm-content) {
-  padding: var(--space-3);
+  padding: var(--space-4) calc(var(--space-7) - 1px);
   min-height: 0;
+}
+
+/* Wrapped preview lines must not be cut off at the card edge. */
+.wt-preview :deep(.cm-scroller) {
+  overflow-x: hidden;
 }
 
 .wt-note {
