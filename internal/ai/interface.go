@@ -393,6 +393,20 @@ func (s SelectState) ToModeState() *ModeState {
 	return ms
 }
 
+// ToModeStateWithTiers is ToModeState with the shared permission scale applied.
+// Config-option (ACP v2) mode lists travel through SelectState, which carries
+// only {id, name}; without this pass the mode_update events built from it
+// reach the client tier-less, and the UI falls back to the agent's English
+// names for every mode the special-name table does not cover.
+func (s SelectState) ToModeStateWithTiers(backendID string) *ModeState {
+	ms := s.ToModeState()
+	if ms == nil {
+		return nil
+	}
+	ms.AvailableModes = WithModeTiers(backendID, ms.AvailableModes)
+	return ms
+}
+
 // ToThinkingEffortState converts SelectState to a ThinkingEffortState for JSON serialization.
 // Returns nil if the state is empty.
 func (s SelectState) ToThinkingEffortState() *ThinkingEffortState {

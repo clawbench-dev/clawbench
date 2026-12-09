@@ -1189,7 +1189,7 @@ export function useChatStream(options: UseChatStreamOptions) {
         if (sessionChanged()) return
         const modeData = payload as Record<string, unknown>
         if (modeData.currentModeId || (modeData.availableModes as unknown[])?.length > 0) {
-          updateModeState(modeData.currentModeId as string || '', (modeData.availableModes || []) as { id: string; name: string }[])
+          updateModeState(modeData.currentModeId as string || '', (modeData.availableModes || []) as { id: string; name: string; tier?: number }[])
         }
         break
       }

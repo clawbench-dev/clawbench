@@ -824,8 +824,8 @@ func handleConfigOptionSelect(sel SelectState, conn *ACPConn, ch chan<- StreamEv
 	forwarded := make([]string, 0, 1)
 
 	if conn == nil {
-		// No connection → always forward
-		muxSend(ch, conn, buildStreamEventFromSelectState(sel))
+		// No connection → always forward (no backend to resolve a tier from).
+		muxSend(ch, conn, buildStreamEventFromSelectState(sel, ""))
 		return []string{streamEventTypeFromCategory(sel.Category)}
 	}
 
@@ -848,7 +848,7 @@ func handleConfigOptionSelect(sel SelectState, conn *ACPConn, ch chan<- StreamEv
 	// while the session is being established (see configSelectDisposition).
 	forward, updateCache := configSelectDisposition(conn, sel.Category)
 	if forward {
-		evt := buildStreamEventFromSelectState(sel)
+		evt := buildStreamEventFromSelectState(sel, conn.BackendID())
 		muxSend(ch, conn, evt)
 		forwarded = append(forwarded, streamEventTypeFromCategory(sel.Category))
 	}
@@ -939,10 +939,14 @@ func isSessionScopedConfigCategory(category string) bool {
 // buildStreamEventFromSelectState creates the appropriate StreamEvent for a
 // SelectState based on its category. This preserves JSON API compatibility
 // by using the domain-specific serialization types.
-func buildStreamEventFromSelectState(sel SelectState) StreamEvent {
+//
+// backendID is only consulted for the mode category, to fill the shared
+// permission tier (see SelectState.ToModeStateWithTiers). "" means unknown and
+// leaves every mode at TierUnknown.
+func buildStreamEventFromSelectState(sel SelectState, backendID string) StreamEvent {
 	switch sel.Category {
 	case "mode":
-		return StreamEvent{Type: "mode_update", Mode: sel.ToModeState()}
+		return StreamEvent{Type: "mode_update", Mode: sel.ToModeStateWithTiers(backendID)}
 	case "thought_level":
 		return StreamEvent{Type: "thinking_effort_update", ThinkingEffort: sel.ToThinkingEffortState()}
 	default:

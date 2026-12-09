@@ -493,7 +493,7 @@ func (c *ACPConn) EmitSessionStateEvents(ch chan<- StreamEvent) {
 	reg := GetAgentCapabilityRegistry()
 
 	if sel := reg.GetSelectState(agentID, "mode", c.GetCurrentSelection("mode")); sel != nil && !sel.IsEmpty() {
-		if ms := sel.ToModeState(); ms != nil {
+		if ms := sel.ToModeStateWithTiers(c.BackendID()); ms != nil {
 			slog.Info("acp: emitting mode_update for new session", "current_mode", ms.CurrentModeID, "available", len(ms.AvailableModes))
 			forwardACPEvent(ch, StreamEvent{Type: "mode_update", Mode: ms})
 		}
