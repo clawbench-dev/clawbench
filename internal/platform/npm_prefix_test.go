@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 )
 
@@ -32,7 +33,7 @@ func TestManagedNpmPrefix_IsUnderTheManagedHome(t *testing.T) {
 func TestWithManagedNpmPrefix(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("CLAWBENCH_HOME", home)
-	suffix := " --prefix " + quoteShellArg(filepath.Join(home, "npm"))
+	suffix := " " + prefixFlag(filepath.Join(home, "npm"))
 
 	cases := []struct {
 		name string
@@ -90,9 +91,50 @@ func TestWithManagedNpmPrefix(t *testing.T) {
 	}
 }
 
-// The prefix ends up inside a shell command, and home directories contain
-// spaces. Quoting is pinned separately from the command shaping above so a
-// broken quote cannot hide behind a matching expectation.
+// The prefix is appended as a single `--prefix=<path>` token. Issue #802 was
+// the two-token `--prefix "C:\…\npm"` form: on Windows none of cmd.exe, the
+// npm.cmd batch file or npm itself strips the quotes, so npm mkdir'd a
+// directory literally named `"C:\…\npm"` relative to the working directory.
+func TestWithManagedNpmPrefix_AppendsAnEqualsFormFlag(t *testing.T) {
+	t.Setenv("CLAWBENCH_HOME", t.TempDir())
+
+	got := WithManagedNpmPrefix("npm install -g pkg")
+	if strings.Contains(got, `" --prefix`) || strings.Contains(got, `--prefix "`) {
+		t.Fatalf("prefix must not be a separate, quoted argument: %q", got)
+	}
+	if want := " " + prefixFlag(ManagedNpmPrefix()); !strings.HasSuffix(got, want) {
+		t.Fatalf("WithManagedNpmPrefix() = %q, want it to end with %q", got, want)
+	}
+}
+
+// prefixFlag renders one `--prefix="<path>"` token, never the two-token
+// `--prefix "<path>"` form that made npm mkdir a directory literally named
+// `"C:\…\npm"` (issue #802). The expectation is spelled out per platform so
+// the Linux CI run also pins the Windows shape through quoteShellArg.
+func TestPrefixFlag(t *testing.T) {
+	const dir = `C:\Users\Admin\AppData\Local\clawbench\npm`
+	if got, want := prefixFlag(dir), "--prefix="+quoteShellArg(dir); got != want {
+		t.Fatalf("prefixFlag() = %q, want %q", got, want)
+	}
+	if got := prefixFlag(dir); !strings.HasPrefix(got, `--prefix=`) || !strings.ContainsRune(`"'`, rune(got[len("--prefix=")])) {
+		t.Fatalf("prefixFlag() = %q, want the value quoted as part of the same token", got)
+	}
+	if IsWindows() {
+		if got, want := prefixFlag(`C:\Users\Zhang San\clawbench\npm`), `--prefix="C:\Users\Zhang San\clawbench\npm"`; got != want {
+			t.Fatalf("prefixFlag() with a space = %q, want %q", got, want)
+		}
+		return
+	}
+	if got, want := prefixFlag("/home/z hang/npm"), "--prefix='/home/z hang/npm'"; got != want {
+		t.Fatalf("prefixFlag() = %q, want %q", got, want)
+	}
+	if got, want := prefixFlag("it's"), `--prefix='it'\''s'`; got != want {
+		t.Fatalf("prefixFlag() = %q, want %q", got, want)
+	}
+}
+
+// The value is quoted for the shell that runs install commands, so a home
+// directory with a space does not split into two arguments.
 func TestQuoteShellArg(t *testing.T) {
 	if IsWindows() {
 		if got, want := quoteShellArg(`C:\Users\Zhang San\clawbench\npm`), `"C:\Users\Zhang San\clawbench\npm"`; got != want {
