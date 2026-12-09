@@ -152,13 +152,14 @@ type toolMeta struct {
 	Dangerous bool
 }
 
-// 分组名固定五类。前端按这个顺序展示。
+// 分组键固定五类。**必须是英文 key**：前端用它查 i18n 文案，也用它做分组
+// 匹配；返回中文会让前端全部落到「其他」兜底组。
 const (
-	GroupSearch = "检索与知识库"
-	GroupTask   = "任务"
-	GroupAgent  = "智能体"
-	GroupConfig = "配置"
-	GroupTodo   = "待办"
+	GroupSearch = "search"
+	GroupTask   = "task"
+	GroupAgent  = "agent"
+	GroupConfig = "config"
+	GroupTodo   = "todo"
 )
 
 // Groups 返回分组顺序。
