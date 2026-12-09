@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 
+	"clawbench/internal/model"
 	"golang.org/x/net/webdav"
 )
 
@@ -27,47 +28,8 @@ func handler(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("DAV", "1, 2")
 
 	cfg := current()
-	if !cfg.Enabled {
-		writeDAVError(w, http.StatusForbidden, "webdav disabled")
-		return
-	}
-	root := configuredRoot(cfg)
-	if root == "" {
-		writeDAVError(w, http.StatusForbidden, "webdav root not configured")
-		return
-	}
-	// OPTIONS 不要求认证：Windows 的 WebDAV 客户端（资源管理器「映射网络驱动器」
-	// 和「添加网络位置向导」）第一步就是匿名 OPTIONS，拿到 401 后不会带着凭据
-	// 重试，直接报「输入的文件夹似乎无效」。放行它只暴露能力（Allow / DAV
-	// 级别），不碰任何文件内容；真正的读写仍然要 Basic 认证。
-	if r.Method != http.MethodOptions && !authorized(r, cfg) {
-		// realm 不能省：没有它 Finder 不会弹出输入框，只报一次匿名失败。
-		//
-		// 不要加 charset="UTF-8"：RFC 7617 允许，但 Windows 的 WebDAV 客户端
-		// 解析不了这个参数，会当成没有可用的认证方式而放弃（实测：匿名
-		// OPTIONS 收到带 charset 的 401 后不再重试，向导报「文件夹无效」）。
-		w.Header().Set("WWW-Authenticate", `Basic realm="ClawBench WebDAV"`)
-		writeDAVError(w, http.StatusUnauthorized, "authentication required")
-		return
-	}
-	if cfg.ReadOnly && !readOnlyAllowed(r.Method) {
-		// 403 而不是 405：客户端要能分清"这台不让写"与"这个动作不存在"。
-		writeDAVError(w, http.StatusForbidden, "webdav is read-only")
-		return
-	}
-
-	reqPath := strings.TrimPrefix(r.URL.Path, davPrefix)
-	if reqPath == "" {
-		reqPath = "/"
-	}
-	rel, ok := cleanRequestPath(reqPath)
+	root, rel, hidden, ok := authorizeAndResolve(w, r, cfg)
 	if !ok {
-		writeDAVError(w, http.StatusForbidden, "invalid path")
-		return
-	}
-	hidden := hiddenNames(cfg)
-	if isHiddenPath(rel, hidden) {
-		writeDAVError(w, http.StatusNotFound, "not found")
 		return
 	}
 
@@ -104,7 +66,7 @@ func handler(w http.ResponseWriter, r *http.Request) {
 	inner := &webdav.Handler{
 		Prefix:     davPrefix,
 		FileSystem: fs,
-		// x/net 的 If 头只认锁令牌，VNote 的 MOVE 目标 ETag 条件靠它兜住。
+		// x/net 的 If 头只认锁令牌，带资源标签的条件靠它兜住。
 		LockSystem: &etagLockSystem{LockSystem: lockSystem, fs: fs},
 		// 协议层的异常（"invalid memory lock request" 这类）走 slog，与全项目
 		// 的日志口径一致；裸 fmt 会让这些行绕过日志文件。
@@ -125,6 +87,56 @@ func handler(w http.ResponseWriter, r *http.Request) {
 		},
 	}
 	inner.ServeHTTP(w, r)
+}
+
+// authorizeAndResolve 依次执行开关、root、认证、只读、路径与隐藏清单检查。
+// 顺序是硬性的：认证必须在任何"路径是否存在"的判断之前，匿名请求才会得到
+// 统一的错误码，不会靠差异探出目录结构。返回 ok=false 表示已经写出错误响应。
+func authorizeAndResolve(w http.ResponseWriter, r *http.Request, cfg model.WebDAVConfig) (root, rel string, hidden map[string]bool, ok bool) {
+	if !cfg.Enabled {
+		writeDAVError(w, http.StatusForbidden, "webdav disabled")
+		return "", "", nil, false
+	}
+	root = configuredRoot(cfg)
+	if root == "" {
+		writeDAVError(w, http.StatusForbidden, "webdav root not configured")
+		return "", "", nil, false
+	}
+	// OPTIONS 不要求认证：Windows 的 WebDAV 客户端（资源管理器「映射网络驱动器」
+	// 和「添加网络位置向导」）第一步就是匿名 OPTIONS，拿到 401 后不会带着凭据
+	// 重试，直接报「输入的文件夹似乎无效」。放行它只暴露能力（Allow / DAV
+	// 级别），不碰任何文件内容；真正的读写仍然要 Basic 认证。
+	if r.Method != http.MethodOptions && !authorized(r, cfg) {
+		// realm 不能省：没有它 Finder 不会弹出输入框，只报一次匿名失败。
+		//
+		// 不要加 charset="UTF-8"：RFC 7617 允许，但 Windows 的 WebDAV 客户端
+		// 解析不了这个参数，会当成没有可用的认证方式而放弃（实测：匿名
+		// OPTIONS 收到带 charset 的 401 后不再重试，向导报「文件夹无效」）。
+		w.Header().Set("WWW-Authenticate", `Basic realm="ClawBench WebDAV"`)
+		writeDAVError(w, http.StatusUnauthorized, "authentication required")
+		return "", "", nil, false
+	}
+	if cfg.ReadOnly && !readOnlyAllowed(r.Method) {
+		// 403 而不是 405：客户端要能分清"这台不让写"与"这个动作不存在"。
+		writeDAVError(w, http.StatusForbidden, "webdav is read-only")
+		return "", "", nil, false
+	}
+
+	reqPath := strings.TrimPrefix(r.URL.Path, davPrefix)
+	if reqPath == "" {
+		reqPath = "/"
+	}
+	rel, ok = cleanRequestPath(reqPath)
+	if !ok {
+		writeDAVError(w, http.StatusForbidden, "invalid path")
+		return "", "", nil, false
+	}
+	hidden = hiddenNames(cfg)
+	if isHiddenPath(rel, hidden) {
+		writeDAVError(w, http.StatusNotFound, "not found")
+		return "", "", nil, false
+	}
+	return root, rel, hidden, true
 }
 
 // serveOptions 按当前权限声明能力（Allow / DAV / MS-Author-Via）。
@@ -375,7 +387,7 @@ var lockSystem = webdav.NewMemLS()
 var davWriteMu sync.Mutex
 
 // needsWriteLock 列出必须把条件判定与实际落盘圈进同一临界区的方法。
-// MOVE 进来是因为 VNote 用它做「写暂存文件 + 原子替换」。
+// MOVE 进来是因为客户端常用它做「写暂存文件 + 原子替换」。
 func needsWriteLock(method string) bool {
 	return method == http.MethodPut || method == http.MethodDelete || method == "MOVE"
 }

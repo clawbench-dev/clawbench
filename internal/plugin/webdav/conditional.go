@@ -109,8 +109,8 @@ func ifNoneMatchSatisfied(header string, exists bool, current string) bool {
 // 注意认证、只读、路径与隐藏清单的判定都在调用方之前完成，匿名请求无法靠
 // 412 与 404 的差别探测目标是否存在。
 func checkWritePreconditions(w http.ResponseWriter, r *http.Request, fs *rootedFS, rel string) bool {
-	// MOVE 的 If-Match 作用于源资源（VNote 会带上它做源版本校验）；目标
-	// 的 ETag 条件在 If 头里，由 etagLockSystem 处理。
+	// MOVE 的 If-Match 作用于源资源；目标的 ETag 条件在 If 头里，
+	// 由 etagLockSystem 处理。
 	switch r.Method {
 	case http.MethodPut, http.MethodDelete, "MOVE":
 	default:

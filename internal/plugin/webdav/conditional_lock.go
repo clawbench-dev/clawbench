@@ -11,9 +11,9 @@ import (
 //
 // x/net 能完整解析 `If: <target> (["etag"])`，但 memLS.lookup 的 TODO
 // 让它只看锁令牌（见 lock.go:193）：带 ETag 的条件要么被当成"没有匹配的
-// 锁"而回 412，要么被静默忽略。VNote 的同步客户端正是用这个头给 MOVE
-// 做目标版本校验——它先写入能力探测文件，再要求「ETag 不匹配必须 412、
-// 匹配必须成功」。不补这一层，ClawBench 会被 VNote 判定为不支持同步。
+// 锁"而回 412，要么被静默忽略。RFC 4918 §10.4 允许客户端用资源标签做
+// 乐观并发校验（MOVE 的目标版本检查是典型用法）：不匹配必须 412、
+// 匹配必须成功。不补这一层，带标签的条件请求得不到正确结果。
 //
 // 锁令牌条件原样交给内层，ETag 条件在这里按当前文件状态判定。
 type etagLockSystem struct {
@@ -30,8 +30,9 @@ func (ls *etagLockSystem) Confirm(now time.Time, name0, name1 string, conditions
 			tokens = append(tokens, c)
 			continue
 		}
-		// 带资源标签时 name0 就是标签指向的资源（VNote 的 MOVE 里是目标）；
-		// 不带标签时按 RFC 作用于请求 URI，也就是 name0，退化情形用 name1。
+		// 带资源标签时 name0 就是标签指向的资源（x/net 的 confirmLocks
+		// 把它解成 name0）；不带标签时按 RFC 作用于请求 URI，
+		// 也就是 name0，退化情形用 name1。
 		name := name0
 		if name == "" {
 			name = name1

@@ -9,30 +9,31 @@ import (
 	"testing"
 )
 
-// 这个用例逐行复刻 VNote 同步后端 Initialize() 里的 capability probe
-// （libs/vxcore/src/sync/webdav/webdav_sync_backend.cpp:495-570）。
-// 任何一步不符合，VNote 都会把这个 WebDAV 端点判定为"不支持安全同步"。
-func TestVNoteCapabilityProbe(t *testing.T) {
+// TestConditionalWriteWorkflow 覆盖一套完整的条件写流程：创建、回读、
+// 乐观并发保护、带资源标签的 MOVE、Overwrite 语义与条件删除。
+//
+// 这些都是 RFC 4918 定义的标准语义，文件管理器和同步类客户端依赖它们做
+// 安全的并发写；任一步不符合，条件请求就形同虚设。
+func TestConditionalWriteWorkflow(t *testing.T) {
 	root := tempRoot(t)
 	setConfig(t, writableConfig(root))
 
-	// 探测文件写在自己的目录里，避免跟 tempRoot 的 hello.txt 混淆。
-	const dir = "probe"
+	const dir = "workflow"
 	const a, b, c = dir + "/a.md", dir + "/b.md", dir + "/c.md"
 	bodyA, bodyB := "revision A\n", "revision B\n"
 
 	mustMkcol(t, dir)
-	etagA := vnotePutCreate(t, a, bodyA)
-	etagB := vnotePutCreate(t, b, bodyB)
+	etagA := putCreate(t, a, bodyA)
+	etagB := putCreate(t, b, bodyB)
 
-	// PROPFIND/GET 读回：ETag 必须是强标签，内容必须与写入一致。
-	if got := vnotePropfindETag(t, a); got != etagA {
+	// 回读：ETag 必须是强标签，且 GET / PROPFIND / PUT 共用同一来源。
+	if got := propfindETag(t, a); got != etagA {
 		t.Fatalf("PROPFIND a etag = %q, want %q", got, etagA)
 	}
 	assertStrongETag(t, etagA)
 	assertStrongETag(t, etagB)
-	vnoteRequireBody(t, root, a, bodyA)
-	vnoteRequireBody(t, root, b, bodyB)
+	requireBody(t, root, a, bodyA)
+	requireBody(t, root, b, bodyB)
 
 	reject := func(step string, rec *httpResult) {
 		t.Helper()
@@ -41,50 +42,50 @@ func TestVNoteCapabilityProbe(t *testing.T) {
 		}
 	}
 
-	// create-if-absent：已存在时必须 412，且内容不能被覆盖。
+	// 已存在时 If-None-Match: * 必须失败，且不能覆盖原内容。
 	t.Log("step: create-if-absent protection (PUT with If-None-Match: *)")
-	reject("create-if-absent", vnotePut(t, a, bodyB, map[string]string{"If-None-Match": "*"}))
-	vnoteRequireBody(t, root, a, bodyA)
+	reject("create-if-absent", putWith(t, a, bodyB, map[string]string{"If-None-Match": "*"}))
+	requireBody(t, root, a, bodyA)
 
-	// 目标 ETag 不匹配：MOVE 必须 412，源和目标都不能动。
+	// MOVE 的目标 ETag 不匹配必须 412，源和目标都不能动。
 	t.Log("step: destination ETag protection (MOVE with tagged If)")
-	reject("bad destination etag", vnoteMove(t, a, etagA, b, `"vnote-invalid-etag"`))
-	vnoteRequireBody(t, root, a, bodyA)
-	vnoteRequireBody(t, root, b, bodyB)
+	reject("bad destination etag", moveWith(t, a, etagA, b, `"stale-etag"`))
+	requireBody(t, root, a, bodyA)
+	requireBody(t, root, b, bodyB)
 
-	// Overwrite: F 且目标存在：必须 412。
+	// Overwrite: F 且目标已存在：必须 412。
 	t.Log("step: no-overwrite protection (MOVE with Overwrite: F)")
-	reject("overwrite F", vnoteMove(t, a, etagA, b, ""))
-	vnoteRequireBody(t, root, a, bodyA)
-	vnoteRequireBody(t, root, b, bodyB)
+	reject("overwrite F", moveWith(t, a, etagA, b, ""))
+	requireBody(t, root, a, bodyA)
+	requireBody(t, root, b, bodyB)
 
-	// 目标 ETag 匹配 + Overwrite: T：必须成功，这就是 VNote 的原子替换。
-	t.Log("step: replacing probe file (MOVE with matching ETags)")
-	rec := vnoteMove(t, a, etagA, b, etagB)
+	// 目标 ETag 匹配 + Overwrite: T：原子替换必须成功。
+	t.Log("step: replacing target (MOVE with matching ETags)")
+	rec := moveWith(t, a, etagA, b, etagB)
 	if rec.code != http.StatusCreated && rec.code != http.StatusNoContent {
 		t.Fatalf("matching ETags MOVE: got %d, want 201/204; body=%s", rec.code, rec.body)
 	}
-	vnoteRequireBody(t, root, b, bodyA)
+	requireBody(t, root, b, bodyA)
 	if _, err := os.Stat(filepath.Join(root, filepath.FromSlash(a))); !os.IsNotExist(err) {
 		t.Fatalf("source still exists after MOVE: %v", err)
 	}
 
-	// 删除保护：If-Match 不匹配必须 412。
+	// DELETE 的 If-Match 不匹配必须 412。
 	t.Log("step: deletion protection (DELETE with If-Match)")
-	reject("bad delete etag", vnoteDelete(t, b, `"vnote-invalid-etag"`))
-	vnoteRequireBody(t, root, b, bodyA)
+	reject("bad delete etag", deleteWith(t, b, `"stale-etag"`))
+	requireBody(t, root, b, bodyA)
 
-	// Overwrite: F 且目标不存在：应该新建成功。
-	t.Log("step: moving probe file (MOVE with Overwrite: F)")
-	rec = vnoteMove(t, b, etagA, c, "")
+	// Overwrite: F 且目标不存在：新建成功。
+	t.Log("step: moving to absent target (MOVE with Overwrite: F)")
+	rec = moveWith(t, b, etagA, c, "")
 	if rec.code != http.StatusCreated && rec.code != http.StatusNoContent {
 		t.Fatalf("move to absent: got %d, want 201/204; body=%s", rec.code, rec.body)
 	}
-	vnoteRequireBody(t, root, c, bodyA)
+	requireBody(t, root, c, bodyA)
 
 	// 带正确 ETag 的 DELETE 必须成功。
-	t.Log("step: removing probe files (DELETE with If-Match)")
-	rec = vnoteDelete(t, c, vnotePropfindETag(t, c))
+	t.Log("step: conditional DELETE (DELETE with If-Match)")
+	rec = deleteWith(t, c, propfindETag(t, c))
 	if rec.code != http.StatusNoContent {
 		t.Fatalf("matching DELETE: got %d, want 204; body=%s", rec.code, rec.body)
 	}
@@ -107,7 +108,7 @@ func mustMkcol(t *testing.T, path string) {
 	}
 }
 
-func vnotePutCreate(t *testing.T, path, body string) string {
+func putCreate(t *testing.T, path, body string) string {
 	t.Helper()
 	rec := doDAVRequest(t, http.MethodPut, "/dav/"+path, body, map[string]string{"If-None-Match": "*"})
 	if rec.Code != http.StatusCreated && rec.Code != http.StatusNoContent {
@@ -118,15 +119,15 @@ func vnotePutCreate(t *testing.T, path, body string) string {
 	return etag
 }
 
-func vnotePut(t *testing.T, path, body string, headers map[string]string) *httpResult {
+func putWith(t *testing.T, path, body string, headers map[string]string) *httpResult {
 	t.Helper()
 	rec := doDAVRequest(t, http.MethodPut, "/dav/"+path, body, headers)
 	return &httpResult{code: rec.Code, body: rec.Body.String(), etag: rec.Header().Get("ETag")}
 }
 
-// vnoteMove 复刻 WebDavTransport::Move 的请求头：源 If-Match、目标 If 标签、
-// 以及按目标 ETag 是否为空选择 Overwrite: T / F。
-func vnoteMove(t *testing.T, src, srcETag, dst, dstETag string) *httpResult {
+// moveWith 带上源 If-Match、目标资源标签与按目标 ETag 是否为空选择的
+// Overwrite: T / F，对应 RFC 4918 的带条件 MOVE。
+func moveWith(t *testing.T, src, srcETag, dst, dstETag string) *httpResult {
 	t.Helper()
 	headers := map[string]string{
 		"Destination": "http://example.com/dav/" + dst,
@@ -141,14 +142,14 @@ func vnoteMove(t *testing.T, src, srcETag, dst, dstETag string) *httpResult {
 	return &httpResult{code: rec.Code, body: rec.Body.String(), etag: rec.Header().Get("ETag")}
 }
 
-func vnoteDelete(t *testing.T, path, etag string) *httpResult {
+func deleteWith(t *testing.T, path, etag string) *httpResult {
 	t.Helper()
 	rec := doDAVRequest(t, http.MethodDelete, "/dav/"+path, "",
 		map[string]string{"If-Match": etag})
 	return &httpResult{code: rec.Code, body: rec.Body.String(), etag: rec.Header().Get("ETag")}
 }
 
-func vnotePropfindETag(t *testing.T, path string) string {
+func propfindETag(t *testing.T, path string) string {
 	t.Helper()
 	body := `<?xml version="1.0" encoding="utf-8" ?>` +
 		`<D:propfind xmlns:D="DAV:"><D:prop><D:resourcetype/><D:getetag/>` +
@@ -166,7 +167,7 @@ func vnotePropfindETag(t *testing.T, path string) string {
 	return match[1]
 }
 
-func vnoteRequireBody(t *testing.T, root, path, want string) {
+func requireBody(t *testing.T, root, path, want string) {
 	t.Helper()
 	body, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(path)))
 	if err != nil {
