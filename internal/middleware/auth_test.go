@@ -360,3 +360,41 @@ func TestGetProjectFromCookie_MalformedEscapeFallsBackToRaw(t *testing.T) {
 	result := middleware.GetProjectFromCookie(req)
 	assert.Equal(t, model.NormalizeProjectPath("%zz"), result)
 }
+
+// --- Auth: MCP subprocess token ---
+
+// MCP 子进程带长期令牌回调主进程，在开了密码的部署里也必须放行。
+// 而且它必须在 Auth 这一层就放行：路由是 middleware.Auth(confirm.Guard(h))，
+// Auth 在外层，它不放行危险动作的确认闸就没机会跑。
+func TestAuth_LocalhostWithMCPToken_PassThrough(t *testing.T) {
+	withSavedToken(func() {
+		model.SessionToken = "valid-token"
+		middleware.SetMCPToken("mcp-token-value")
+		t.Cleanup(func() { middleware.SetMCPToken("") })
+
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodDelete, "/api/tasks/1", http.NoBody)
+		req.RemoteAddr = "127.0.0.1:12345"
+		req.Header.Set(middleware.MCPTokenHeader, "mcp-token-value")
+
+		middleware.Auth(okHandler).ServeHTTP(rec, req)
+		assert.Equal(t, http.StatusOK, rec.Code)
+		assert.True(t, middleware.IsAuthenticated(req))
+	})
+}
+
+func TestAuth_WrongMCPToken_Returns401(t *testing.T) {
+	withSavedToken(func() {
+		model.SessionToken = "valid-token"
+		middleware.SetMCPToken("mcp-token-value")
+		t.Cleanup(func() { middleware.SetMCPToken("") })
+
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodDelete, "/api/tasks/1", http.NoBody)
+		req.RemoteAddr = "127.0.0.1:12345"
+		req.Header.Set(middleware.MCPTokenHeader, "guess")
+
+		middleware.Auth(okHandler).ServeHTTP(rec, req)
+		assert.Equal(t, http.StatusUnauthorized, rec.Code)
+	})
+}

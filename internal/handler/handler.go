@@ -5,7 +5,9 @@ import (
 	"path/filepath"
 	"strings"
 
+	"clawbench/internal/confirm"
 	"clawbench/internal/frontend"
+	"clawbench/internal/mcpserver"
 	"clawbench/internal/middleware"
 	"clawbench/internal/model"
 	"clawbench/internal/platform"
@@ -371,7 +373,9 @@ func RegisterRoutes(mux *http.ServeMux) {
 				writeLocalizedErrorf(w, r, status, msgKey)
 			})
 		}
-		registerRoute(mux, pattern, middleware.Auth(h))
+		// 危险动作的确认闸：只对持有 MCP 令牌的工具请求生效，其余请求原样放行。
+		// 放在 Auth 里面，未登录的调用方连确认请求都发不出来。
+		registerRoute(mux, pattern, middleware.Auth(confirm.Guard(h)))
 		routeTable = append(routeTable, Route{Pattern: pattern, Authenticated: true})
 	}
 
@@ -565,6 +569,12 @@ func RegisterRoutes(mux *http.ServeMux) {
 	register(legacyLocalFilePrefix, ServeLocalFile)
 	register("/api/agents", ServeAgents)
 	register("/api/agents/", ServeAgentSubRoutes)
+
+	// MCP 工具的确认回答：人在界面上点按钮，走普通登录鉴权（不是 MCP 令牌）。
+	// 危险动作清单与卡点都在 internal/confirm。
+	register("/api/mcp/confirm", confirm.Handler)
+	// 工具级开关：浏览器勾选哪些 MCP 工具暴露给模型。走普通登录态。
+	register("/api/mcp/tools", mcpserver.ServeTools)
 	// Model providers: definitions + presets + connectivity probe.
 	register("/api/providers", ServeProviders)
 	register("/api/providers/", ServeProviderSubRoutes)

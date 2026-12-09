@@ -1,0 +1,117 @@
+package mcpserver
+
+import (
+	"sort"
+	"testing"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/stretchr/testify/require"
+)
+
+// withTempRegistry 用临时注册表替换全局注册表，结束后恢复。
+//
+// 目录缓存（catalogOnce 等）是进程级的，替换注册表时必须一并冲掉，
+// 否则后面的测试会看到临时注册表算出来的目录。
+func withTempRegistry(t *testing.T, fns ...RegisterFunc) {
+	t.Helper()
+	origRegistry, origDefs, origCatalog, origReadOnly := registry, catalogDefs, catalog, readOnlyNames
+	t.Cleanup(func() {
+		registry, catalogDefs, catalog, readOnlyNames = origRegistry, origDefs, origCatalog, origReadOnly
+	})
+	resetCaches()
+	registry = fns
+}
+
+func TestRegisterAndRegisterAll(t *testing.T) {
+	var order []string
+	withTempRegistry(t,
+		func(srv *mcp.Server, _ *Gateway) {
+			require.NotNil(t, srv)
+			order = append(order, "a")
+		},
+		func(_ *mcp.Server, _ *Gateway) { order = append(order, "b") },
+	)
+
+	require.Len(t, allRegistrations(), 2)
+
+	// allRegistrations 返回副本：改动返回值不能影响注册表。
+	got := allRegistrations()
+	got[0] = nil
+	require.NotNil(t, allRegistrations()[0])
+
+	srv := mcp.NewServer(&mcp.Implementation{Name: "t", Version: "0"}, nil)
+	registerAll(srv, &Gateway{}, nil)
+	require.Equal(t, []string{"a", "b"}, order, "注册函数须按注册顺序执行")
+}
+
+// 目录里每个工具都必须有元数据，元数据里也不能有根本不存在的工具。
+func TestCatalogMatchesRegisteredTools(t *testing.T) {
+	defs := collectAll()
+	registered := make([]string, 0, len(defs))
+	for _, d := range defs {
+		registered = append(registered, d.tool.Name)
+	}
+	sort.Strings(registered)
+
+	names := toolNames()
+	sort.Strings(names)
+	require.Equal(t, registered, names, "Catalog 与真实注册的工具必须一一对应")
+
+	metas := make([]string, 0, len(toolMetas))
+	for name := range toolMetas {
+		metas = append(metas, name)
+	}
+	sort.Strings(metas)
+	require.Equal(t, registered, metas, "metas 里不能多出或缺少工具")
+
+	// 业务工具数量固定为 33（不含已删除的 ping 验证工具）。
+	require.Len(t, registered, 33)
+}
+
+func TestCatalogShape(t *testing.T) {
+	entries := catalogEntries()
+	groups := map[string]bool{}
+	for _, g := range Groups() {
+		groups[g] = true
+	}
+	for _, e := range entries {
+		require.True(t, groups[e.Group], "%s 的分组 %q 不在固定五类里", e.Name, e.Group)
+		require.NotEmpty(t, e.Label)
+		require.Greater(t, e.Bytes, 0, "%s 的定义字节数应为正", e.Name)
+	}
+
+	// 只读 / 危险的划分按约定。
+	require.True(t, isReadOnly("list_tasks"))
+	require.True(t, isReadOnly("get_task"))
+	require.True(t, isReadOnly("search_conversations"))
+	require.True(t, isReadOnly("query_usage"))
+	require.True(t, isReadOnly("read_user_guide"))
+	require.True(t, isReadOnly("list_task_executions"))
+	require.True(t, isReadOnly("get_forge_binding"))
+	for _, name := range []string{"delete_task", "delete_agent", "delete_todo", "update_mcp_servers", "update_agent_mcp_policy", "update_agent"} {
+		m := toolMetas[name]
+		require.True(t, m.Dangerous, "%s 应为危险操作", name)
+		require.False(t, m.ReadOnly, "%s 不应同时标为只读", name)
+	}
+
+	// 默认值：只读全开，写与删全关。
+	def := toSet(defaultEnabledNames())
+	for _, e := range entries {
+		require.Equal(t, e.ReadOnly, def[e.Name], "%s 的默认启用状态应为 %v", e.Name, e.ReadOnly)
+	}
+}
+
+func TestCatalogEnabledFlag(t *testing.T) {
+	all := Catalog(nil)
+	for _, tool := range all {
+		require.True(t, tool.Enabled)
+	}
+	one := Catalog(map[string]bool{"list_tasks": true})
+	for _, tool := range one {
+		require.Equal(t, tool.Name == "list_tasks", tool.Enabled)
+	}
+}
+
+func isReadOnly(name string) bool {
+	return toolMetas[name].ReadOnly
+}

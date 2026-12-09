@@ -32,10 +32,13 @@ import (
 	_ "clawbench/internal/ai/backends/all"
 	"clawbench/internal/apphost"
 	"clawbench/internal/cli"
+	"clawbench/internal/confirm"
 	"clawbench/internal/frontend"
 	"clawbench/internal/handler"
 	"clawbench/internal/kb"
 	"clawbench/internal/mcp"
+	"clawbench/internal/mcpserver"
+	"clawbench/internal/middleware"
 	"clawbench/internal/model"
 	"clawbench/internal/platform"
 	pluginall "clawbench/internal/plugin/all"
@@ -916,6 +919,9 @@ func main() { //nolint:gocognit,gocyclo // complex startup orchestration
 		fmt.Println("                    that holds the pipe; the desktop shell does not use it)")
 		fmt.Println("  --managed         Refuse self-upgrade and in-app restart (the")
 		fmt.Println("                    embedding program owns the binary)")
+		fmt.Println("  --mcp-server      Run as a stdio MCP server that forwards tool calls")
+		fmt.Println("                    to a running ClawBench (started by AI agents;")
+		fmt.Println("                    honours --data-dir)")
 		fmt.Println("  --gen-cert        Generate a self-signed HTTPS certificate and exit")
 		fmt.Println("                    (add --host IP[,IP] for addresses to cover)")
 		fmt.Println("  --version         Print version and exit")
@@ -993,6 +999,20 @@ func main() { //nolint:gocognit,gocyclo // complex startup orchestration
 			os.Exit(1)
 		}
 		model.DataDir = filepath.Join(homeDir, ".clawbench")
+	}
+
+	// --mcp-server：以 stdio 跑 MCP 服务端，由智能体启动。
+	//
+	// 必须在任何数据库、端口、实例锁之前分派：MCP 子进程只读令牌文件、
+	// 回调主进程，自己不开库、不监听端口、不拿 .instance.lock——否则会和
+	// 主进程抢同一个数据目录（一个数据目录只能跑一个服务）。
+	if hasFlag("--mcp-server") {
+		slog.SetDefault(slog.New(slog.NewTextHandler(os.Stderr, nil)))
+		if err := mcpserver.Run(context.Background(), model.DataDir); err != nil {
+			fmt.Fprintf(os.Stderr, "Error: %v\n", err)
+			os.Exit(1)
+		}
+		os.Exit(0)
 	}
 
 	// Give the resolver Termux's DNS configuration when Go cannot read the
@@ -1964,6 +1984,12 @@ func main() { //nolint:gocognit,gocyclo // complex startup orchestration
 	// declares interest. Started after ws.InitManager so GetManager is non-nil.
 	service.StartMetricsPusher()
 
+	// MCP 危险动作的确认通道：退出时让等待中的确认立刻返回「服务端正在退出」，
+	// 而不是让 MCP 进程干等到 2 分钟超时。
+	defer confirm.Default().Close()
+	// 确认弹窗里要写清动的是哪个任务（「每日备份」每天 18:00）。
+	confirm.SetTaskLookup(service.GetTaskByID)
+
 	mux := http.NewServeMux()
 	handler.RegisterRoutes(mux)
 
@@ -2004,10 +2030,10 @@ func main() { //nolint:gocognit,gocyclo // complex startup orchestration
 	// Wire up the user-message command renderer for GROUP host prompts. The
 	// templates live in the handler package (OpenAPI-rendered), and the group
 	// orchestrator is in service, which cannot import handler — so the renderer
-	// is injected here (same pattern as SetPersistBingStateFn). It covers every
-	// injection kind: the built-in "/cb-*" commands and the explicit "#skill"
-	// reference.
-	service.SetRenderGroupCommandFn(handler.RenderCommandInjection)
+	// is injected here (same pattern as SetPersistBingStateFn). Only the
+	// explicit "#skill" reference remains; the old /cb-* commands now go
+	// through MCP tools.
+	service.SetRenderGroupCommandFn(handler.RenderSkillInjection)
 
 	// Cross-agent skill discovery: scan every agent's native skill directory
 	// (plus the user's own directory and cloned git repos) so a skill installed
@@ -2126,6 +2152,22 @@ func main() { //nolint:gocognit,gocyclo // complex startup orchestration
 		StartupDuration: time.Since(startTime),
 		FrontendMode:    frontend.ModeLabel(),
 	})
+
+	// MCP 子进程的令牌：此刻端口已定（可能被 --port / PORT 改过），
+	// 令牌文件里的 base_url 才能写对。MCP 子进程每次请求都重读令牌文件，
+	// 所以主进程重启换了令牌后，不用重启子进程。
+	//
+	// 失败不致命：健康检查用不了 MCP，但其余功能照常。
+	if mcpToken, err := mcpserver.GenerateToken(); err != nil {
+		slog.Error("生成 MCP 令牌失败，MCP 服务端将不可用", slog.String("err", err.Error()))
+	} else {
+		mcpBaseURL := fmt.Sprintf("%s://127.0.0.1:%d", scheme, port)
+		if err := mcpserver.WriteTokenFile(model.DataDir, mcpBaseURL, mcpToken); err != nil {
+			slog.Error("写入 MCP 令牌文件失败，MCP 服务端将不可用", slog.String("err", err.Error()))
+		} else {
+			middleware.SetMCPToken(mcpToken)
+		}
+	}
 
 	// Graceful shutdown on SIGINT/SIGTERM
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)

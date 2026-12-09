@@ -2040,14 +2040,14 @@ describe('ChatInputBar', () => {
     expect(true).toBe(true)
   })
 
-  it('command menu shows ClawBench commands when input starts with /', async () => {
+  it('command menu shows the /btw built-in when input starts with /', async () => {
     const wrapper = mountBar()
-    wrapper.vm.inputText = '/cb-chat'
+    wrapper.vm.inputText = '/bt'
     await wrapper.vm.$nextTick()
-    // The unified menu fuzzy-filters ClawBench built-ins by input
+    // The unified menu fuzzy-filters the remaining ClawBench built-in (/btw)
     const items = wrapper.findAll('.completion-item')
     expect(items.length).toBeGreaterThan(0)
-    expect(items[0].find('.completion-label').text()).toContain('/cb-chatsearch')
+    expect(items[0].find('.completion-label').text()).toContain('/btw')
   })
 
   it('command menu does NOT show for @ input (merged into / only)', async () => {
@@ -2073,12 +2073,12 @@ describe('ChatInputBar', () => {
 
   it('handleCommandSelect sets input text and closes menu', async () => {
     const wrapper = mountBar()
-    wrapper.vm.inputText = '/cb-chatsearch'
+    wrapper.vm.inputText = '/btw'
     await wrapper.vm.$nextTick()
     // The menu item mousedown routes through the composable's select path
     await wrapper.findAll('.completion-item')[0].trigger('mousedown')
     await wrapper.vm.$nextTick()
-    expect(wrapper.vm.inputText).toBe('/cb-chatsearch ')
+    expect(wrapper.vm.inputText).toBe('/btw ')
     expect(wrapper.vm.showCommandMenu).toBe(false)
   })
 
@@ -2100,12 +2100,12 @@ describe('ChatInputBar', () => {
 
   it('hides an agent command that collides with a ClawBench built-in', async () => {
     mockSupportsACP.mockReturnValue(true)
-    // An agent command literally named /cb-task collides with the built-in.
-    // ClawBench intercepts /cb-task before it can reach the agent, so the
-    // agent's copy could never run — only the ClawBench entry is shown.
-    mockAvailableCommands.value = [{ name: 'cb-task', description: 'Agent task', inputHint: '' }]
+    // An agent command literally named btw collides with the ClawBench /btw.
+    // ClawBench intercepts /btw before it can reach the agent, so the agent's
+    // copy could never run — only the ClawBench entry is shown.
+    mockAvailableCommands.value = [{ name: 'btw', description: 'Agent side question', inputHint: '' }]
     const wrapper = mountBar()
-    wrapper.vm.inputText = '/cb-task'
+    wrapper.vm.inputText = '/btw'
     await wrapper.vm.$nextTick()
     const items = wrapper.findAll('.completion-item')
     expect(items).toHaveLength(1)
@@ -2145,13 +2145,13 @@ describe('ChatInputBar', () => {
     mockSupportsACP.mockReturnValue(false)
   })
 
-  it('offers the /cb-user-guide built-in', async () => {
+  it('no longer offers the removed built-in commands', async () => {
     const wrapper = mountBar()
-    wrapper.vm.inputText = '/cb-user'
+    wrapper.vm.inputText = '/cb-'
     await wrapper.vm.$nextTick()
-    const items = wrapper.findAll('.completion-item--clawbench')
-    expect(items).toHaveLength(1)
-    expect(items[0].find('.completion-label').text()).toContain('/cb-user-guide')
+    // The /cb-* built-ins became MCP tools; none may appear in the menu.
+    expect(wrapper.findAll('.completion-item--clawbench')).toHaveLength(0)
+    expect(wrapper.findAll('.completion-item')).toHaveLength(0)
   })
 
   it('still shows unrelated agent commands', async () => {
@@ -2559,7 +2559,7 @@ describe('ChatInputBar', () => {
     // The inputText watcher should open the unified command menu
     expect(wrapper.vm.showCommandMenu).toBe(true)
     // Type a space → the input is no longer a bare command token, menu closes
-    wrapper.vm.inputText = '/cb-chatsearch '
+    wrapper.vm.inputText = '/btw '
     await wrapper.vm.$nextTick()
     expect(wrapper.vm.showCommandMenu).toBe(false)
   })
@@ -2585,7 +2585,7 @@ describe('ChatInputBar', () => {
     // Only "/hello" is the query — the trailing text stays out of the filter,
     // so the built-in commands are still listed.
     const labels = wrapper.findAll('.completion-label').map(i => i.text())
-    expect(labels.some(l => l.includes('/cb-chatsearch'))).toBe(true)
+    expect(labels.some(l => l.includes('/btw'))).toBe(true)
   })
 
   it('selecting a command mid-text replaces only the typed token', async () => {
@@ -2604,8 +2604,8 @@ describe('ChatInputBar', () => {
     await wrapper.findAll('.completion-item')[0].trigger('mousedown')
     await flushPromises()
     await wrapper.vm.$nextTick()
-    // "/" → "/cb-chatsearch ", the trailing "hello world" preserved.
-    expect(wrapper.vm.inputText).toBe('/cb-chatsearch hello world')
+    // "/" → "/btw ", the trailing "hello world" preserved.
+    expect(wrapper.vm.inputText).toBe('/btw hello world')
     expect(wrapper.vm.showCommandMenu).toBe(false)
   })
 
@@ -3196,7 +3196,7 @@ describe('ChatInputBar', () => {
     await wrapper.find('.chat-textarea').trigger('keydown', { key: 'Enter' })
     await flushPromises()
     await wrapper.vm.$nextTick()
-    expect(wrapper.vm.inputText).toBe('/cb-chatsearch ')
+    expect(wrapper.vm.inputText).toBe('/btw ')
     expect(wrapper.vm.showCommandMenu).toBe(false)
   })
 
@@ -3208,7 +3208,7 @@ describe('ChatInputBar', () => {
     await wrapper.find('.chat-textarea').trigger('keydown', { key: 'Tab' })
     await flushPromises()
     await wrapper.vm.$nextTick()
-    expect(wrapper.vm.inputText).toBe('/cb-chatsearch ')
+    expect(wrapper.vm.inputText).toBe('/btw ')
     expect(wrapper.vm.showCommandMenu).toBe(false)
   })
 
@@ -3245,10 +3245,17 @@ describe('ChatInputBar', () => {
     // Production PopupMenu Teleports the slot to <body>, so menu items are NOT
     // descendants of the component root — the scroll watcher must query from
     // document instead of rootRef (regression: scrollbar didn't follow highlight).
+    //
+    // Only one ClawBench built-in (/btw) is left and the menu always
+    // pre-selects index 0, so highlighting index 1 needs an agent command too.
+    mockSupportsACP.mockReturnValue(true)
+    mockAvailableCommands.value = [{ name: 'help', description: 'Show help', inputHint: '' }]
     const qs = vi.spyOn(document, 'querySelector')
     const wrapper = mountBar()
     wrapper.vm.inputText = '/'
     await wrapper.vm.$nextTick()
+    expect(wrapper.findAll('.completion-item').length).toBeGreaterThan(1)
+    qs.mockClear()
     // First item is pre-selected at index 0; ArrowDown moves to index 1
     await wrapper.find('.chat-textarea').trigger('keydown', { key: 'ArrowDown' })
     await flushPromises()
@@ -3256,6 +3263,8 @@ describe('ChatInputBar', () => {
     expect(qs).toHaveBeenCalledWith('[data-completion-idx="1"]')
     qs.mockRestore()
     wrapper.unmount()
+    mockAvailableCommands.value = []
+    mockSupportsACP.mockReturnValue(false)
   })
 
   it('command menu dedupes agent commands that differ only by slash prefix', async () => {
@@ -3775,10 +3784,10 @@ describe('ChatInputBar', () => {
     it('loading a history entry starting with a command does not pop the menu', async () => {
       const wrapper = mountBar({
         currentSessionId: 's1',
-        messages: [{ id: 1, role: 'user', content: '/cb-chatsearch query' }],
+        messages: [{ id: 1, role: 'user', content: '/btw query' }],
       })
       await pressArrow(wrapper, 'ArrowUp')
-      expect(wrapper.vm.inputText).toBe('/cb-chatsearch query')
+      expect(wrapper.vm.inputText).toBe('/btw query')
       expect(wrapper.vm.showCommandMenu).toBe(false)
       wrapper.unmount()
     })

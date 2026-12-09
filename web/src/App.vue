@@ -631,6 +631,9 @@
         @close="cancelTarget()"
       />
 
+      <!-- MCP 危险动作确认：只展示队首请求，答复后自动弹下一条 -->
+      <McpToolConfirmDialog />
+
       <!-- Session drawer — bound to chat tab, auto-closes when leaving chat -->
       <SessionDrawer
         ref="sessionDrawerRef"
@@ -886,6 +889,8 @@ import { useQuoteQuestion } from './composables/useQuoteQuestion.ts'
 import { useChatBridge, setChatRevealHandler } from './composables/useChatBridge.ts'
 import { setOpenSessionHandler, usePendingTarget, usePickerIntent, confirmTarget, cancelTarget } from './composables/useConversationTarget.ts'
 import SessionPickerDialog from './components/common/SessionPickerDialog.vue'
+import McpToolConfirmDialog from './components/McpToolConfirmDialog.vue'
+import { parseConfirmRequest, useMcpConfirm } from './composables/useMcpConfirm'
 import { useTaskTab, registerSwitchTab, onTaskEvent } from '@/composables/useTaskTab.ts'
 import { appDataScope, bumpDataRevision, useDataRefresh } from '@/composables/useDataRevision'
 import { setPendingMessageNavigation } from '@/composables/useMessageNavigation.ts'
@@ -2497,6 +2502,15 @@ const removeTaskHandler = onEvent((event, data) => {
 // 不按"AI 具体改了什么"分类：它可能直接打应用自己的接口、也可能用 shell 改
 // 文件，平台都看不到。给一个粗粒度的"这个项目可能变了"，页面自己决定重取
 // 什么。别的事件（running / permission_pending）不发，避免边流边刷。
+// MCP 危险动作确认：AI 要删除任务 / 智能体、发邮件、改配置等动作前，后端先推
+// 一条 mcp_tool_confirm，用户允许后才执行。重放事件也入队——那是本次会话里真实
+// 待答复的请求（没答复就没人执行），不能当历史忽略。去重由 useMcpConfirm 负责。
+const removeMcpConfirmHandler = onEvent((event, data) => {
+    if (event !== 'mcp_tool_confirm') return
+    const req = parseConfirmRequest(data)
+    if (req) useMcpConfirm().enqueue(req)
+})
+
 const removeDataChangedHandler = onEvent((event, data) => {
     if (event !== 'data_changed') return
     const payload = (data || {}) as Record<string, unknown>
@@ -5494,6 +5508,7 @@ onUnmounted(() => {
     stopWideDockResize()
     removeTaskHandler()
     removeDataChangedHandler()
+    removeMcpConfirmHandler()
     removeCompletionHandler()
     completionPopover.reset()
     disposeAndroidBackPress()

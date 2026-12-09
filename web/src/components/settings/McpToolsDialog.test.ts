@@ -1,0 +1,204 @@
+import { describe, expect, it, vi, beforeEach } from 'vitest'
+import { mount } from '@vue/test-utils'
+import { createI18n } from 'vue-i18n'
+import { defineComponent, h, nextTick } from 'vue'
+import McpToolsDialog from '@/components/settings/McpToolsDialog.vue'
+import { _resetMcpToolsForTesting, useMcpTools } from '@/composables/useMcpTools'
+
+/**
+ * 契约：内置工具面板的勾选只影响「保存时发什么」；统计与列表以后端返回为准；
+ * 保存失败必须让用户看见。
+ */
+
+vi.mock('@/components/common/ModalDialog.vue', () => ({
+  default: defineComponent({
+    name: 'ModalDialog',
+    props: ['open', 'title', 'size', 'zIndex', 'fullHeight'],
+    emits: ['close'],
+    setup(props, { slots, emit }) {
+      return () =>
+        h('div', { class: 'modal-stub', 'data-open': String(!!props.open) }, [
+          typeof slots.default === 'function' ? slots.default() : null,
+          typeof slots.footer === 'function' ? slots.footer() : null,
+          h('button', { class: 'stub-close', onClick: () => emit('close') }),
+        ])
+    },
+  }),
+}))
+
+const apiGet = vi.fn()
+const apiPut = vi.fn()
+vi.mock('@/utils/api', () => ({
+  apiGet: (...a: unknown[]) => apiGet(...a),
+  apiPut: (...a: unknown[]) => apiPut(...a),
+}))
+
+const i18n = createI18n({
+  legacy: false,
+  locale: 'en',
+  messages: {
+    en: {
+      common: { loading: 'Loading', cancel: 'Cancel', save: 'Save', close: 'Close' },
+      settings: {
+        items: {
+          mcpToolsTitle: 'ClawBench tools',
+          mcpToolsIntro: 'intro',
+          mcpToolsSelectAll: 'Select all',
+          mcpToolsSelectNone: 'Select none',
+          mcpToolsSelectReadOnly: 'Read-only only',
+          mcpToolsLoadFailed: 'load failed',
+          mcpToolsSaveFailed: 'Save failed: {reason}',
+          mcpToolsSelected: '{count} tools selected',
+          mcpToolDanger: 'Dangerous',
+          mcpToolGroup: {
+            search: 'Search',
+            task: 'Tasks',
+            agent: 'Agents',
+            config: 'Config',
+            todo: 'Todos',
+            other: 'Other',
+          },
+        },
+      },
+    },
+  },
+})
+
+function tool(name: string, over: Record<string, unknown> = {}) {
+  return {
+    name,
+    label: name,
+    group: 'search',
+    description: '',
+    readOnly: true,
+    dangerous: false,
+    bytes: 100,
+    enabled: false,
+    ...over,
+  }
+}
+
+const payload = {
+  tools: [
+    tool('search_sessions', { label: '搜索会话', enabled: true }),
+    tool('list_projects', { label: '列出项目', readOnly: false, enabled: true }),
+    tool('delete_task', { label: '删除任务', group: 'task', readOnly: false, dangerous: true, enabled: false }),
+  ],
+  enabledCount: 2,
+  totalCount: 3,
+}
+
+/** watch 是异步触发的：让 load() 的 Promise 链先走完（多次微任务）。 */
+async function flush() {
+  for (let i = 0; i < 8; i++) await new Promise((r) => setTimeout(r, 0))
+}
+
+function mountDialog(props = { open: true }) {
+  return mount(McpToolsDialog, { props, global: { plugins: [i18n] } })
+}
+
+describe('McpToolsDialog', () => {
+  beforeEach(() => {
+    _resetMcpToolsForTesting()
+    apiGet.mockReset()
+    apiPut.mockReset()
+    apiGet.mockResolvedValue(structuredClone(payload))
+  })
+
+  it('打开时拉取列表并渲染五组之一（实际用到的）与危险标记', async () => {
+    const wrapper = mountDialog()
+    // 初始 open=true 时 watch 不会触发（未 immediate）；与真实用法一致：
+    // 弹窗先挂载为关闭，用户点开后变 true。这里显式走一遍开→关→开。
+    await wrapper.setProps({ open: false })
+    await wrapper.setProps({ open: true })
+    await flush()
+
+
+    expect(apiGet).toHaveBeenCalledWith('/api/mcp/tools')
+    expect(wrapper.text()).toContain('搜索会话')
+    expect(wrapper.text()).toContain('delete_task')
+    expect(wrapper.text()).toContain('Dangerous')
+    expect(wrapper.text()).toContain('2 tools selected')
+  })
+
+  it('勾选后底部统计变化', async () => {
+    const wrapper = mountDialog()
+    // 初始 open=true 时 watch 不会触发（未 immediate）；与真实用法一致：
+    // 弹窗先挂载为关闭，用户点开后变 true。这里显式走一遍开→关→开。
+    await wrapper.setProps({ open: false })
+    await wrapper.setProps({ open: true })
+    await flush()
+
+    const boxes = wrapper.findAll('input[type="checkbox"]')
+    // 第三个是 delete_task（未勾选）
+    await boxes[2].setValue(true)
+    await nextTick()
+
+    expect(wrapper.text()).toContain('3 tools selected')
+  })
+
+  it('保存发出正确的 enabled 列表并关闭', async () => {
+    apiPut.mockResolvedValue(structuredClone({ ...payload, enabledCount: 1, totalCount: 3 }))
+    const wrapper = mountDialog()
+    // 初始 open=true 时 watch 不会触发（未 immediate）；与真实用法一致：
+    // 弹窗先挂载为关闭，用户点开后变 true。这里显式走一遍开→关→开。
+    await wrapper.setProps({ open: false })
+    await wrapper.setProps({ open: true })
+    await flush()
+
+    // 取消 delete_task 之外的第二个（list_projects）
+    const boxes = wrapper.findAll('input[type="checkbox"]')
+    await boxes[1].setValue(false)
+    await nextTick()
+
+    const saveBtn = wrapper.findAll('button').find((b) => b.text() === 'Save')!
+    await saveBtn.trigger('click')
+    await flush()
+
+    expect(apiPut).toHaveBeenCalledWith('/api/mcp/tools', { enabled: ['search_sessions'] })
+    expect(wrapper.emitted('saved')).toBeTruthy()
+    expect(wrapper.emitted('close')).toBeTruthy()
+  })
+
+  it('保存失败显示原因且不关闭', async () => {
+    apiPut.mockRejectedValueOnce(new Error('server exploded'))
+    const wrapper = mountDialog()
+    // 初始 open=true 时 watch 不会触发（未 immediate）；与真实用法一致：
+    // 弹窗先挂载为关闭，用户点开后变 true。这里显式走一遍开→关→开。
+    await wrapper.setProps({ open: false })
+    await wrapper.setProps({ open: true })
+    await flush()
+
+    const saveBtn = wrapper.findAll('button').find((b) => b.text() === 'Save')!
+    await saveBtn.trigger('click')
+    await flush()
+
+    expect(wrapper.text()).toContain('Save failed: server exploded')
+    expect(wrapper.emitted('close')).toBeFalsy()
+  })
+
+  it('只选只读：危险工具与可写工具都不选', async () => {
+    const wrapper = mountDialog()
+    // 初始 open=true 时 watch 不会触发（未 immediate）；与真实用法一致：
+    // 弹窗先挂载为关闭，用户点开后变 true。这里显式走一遍开→关→开。
+    await wrapper.setProps({ open: false })
+    await wrapper.setProps({ open: true })
+    await flush()
+
+    const roBtn = wrapper.findAll('button').find((b) => b.text() === 'Read-only only')!
+    await roBtn.trigger('click')
+    await nextTick()
+
+    // 只有 search_sessions 是 readOnly && 非危险
+    expect(wrapper.text()).toContain('1 tools selected')
+  })
+
+  it('useMcpTools：字段缺失按安全默认（false + 兜底分组）', async () => {
+    apiGet.mockResolvedValueOnce({ tools: [{ name: 'delete_todo' }], enabledCount: 0, totalCount: 1 })
+    const { load, tools } = useMcpTools()
+    await load()
+    expect(tools.value[0]).toMatchObject({ name: 'delete_todo', enabled: false, dangerous: false, readOnly: false })
+    // 本地兜底表里 delete_todo 属于待办
+    expect(tools.value[0].group).toBe('todo')
+  })
+})

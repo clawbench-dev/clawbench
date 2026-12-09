@@ -18,6 +18,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -31,6 +32,7 @@ import (
 	"clawbench/internal/ai/backends"
 	"clawbench/internal/i18n"
 	"clawbench/internal/mcp"
+	"clawbench/internal/mcpserver"
 	"clawbench/internal/model"
 )
 
@@ -328,6 +330,22 @@ func (b *Backend) ExecuteStream(ctx context.Context, req ai.ChatRequest) (<-chan
 // same gate ACP backends use for servers they cannot accept.
 func attachMCP(ctx context.Context, req ai.ChatRequest, client llm.Client) ([]tools.Tool, []string, func()) {
 	servers := model.ResolveMCPServers(req.AgentID, model.MCPCapabilities{HTTP: true})
+	// 是否挂内置工具服务看的是「这个智能体有没有把 MCP 整个关掉」，而不是
+	// ResolveMCPServers 是否返回了服务：mode=all 且用户没配任何服务时，
+	// 内置那条才是唯一能用的。mode=none 是用户的明确关闭，要尊重。
+	// 找不到智能体记录时 ResolveMCPServers 返回 nil（没有策略可遵循），
+	// 这时也不能凭空挂上一条：没有归属的会话不该悄悄多出一个工具服务。
+	attachBuiltin := false
+	if agent := model.GetAgent(req.AgentID); agent != nil {
+		attachBuiltin = agent.MCPServers.Normalized().Mode != model.MCPPolicyNone
+	}
+	if attachBuiltin {
+		if s, ok := builtinMCPServer(servers); ok {
+			// 只在本轮内存里追加：不落库、不进用户的 MCP 配置。
+			// 用户自己配了同名服务时 builtinMCPServer 返回 ok=false（尊重用户）。
+			servers = append(servers, s)
+		}
+	}
 	if len(servers) == 0 {
 		return nil, nil, nil
 	}
@@ -346,6 +364,58 @@ func attachMCP(ctx context.Context, req ai.ChatRequest, client llm.Client) ([]to
 	notes = append(append([]string(nil), bundle.Notes...), notes...)
 	return toolList, notes, bundle.Release
 }
+
+// builtinMCPServer 决定要不要给这一轮挂上 ClawBench 自己的工具服务。
+//
+// 背景：这些能力以前靠 /cb-* 斜杠命令自动获得，改成 MCP 后需要「挂一个 MCP
+// 服务」。用户不该手动配，所以内置智能体每轮自动挂一个指向本进程的 stdio 服务。
+//
+// 返回 ok=false 的三种情况：
+//   - 用户已经配了一个同名（clawbench）的服务 → 尊重用户，不追加；
+//   - 工具开关里一个都没启用 → 挂上去只会白起一个进程，还占一次握手；
+//   - 读开关失败 / 拿不到可执行文件 → 记一条 Warn，按「没有内置服务」继续。
+//     工具不可用比整轮对话失败好。
+//
+// 条目只在内存里，绝不写回数据库或 MCP 配置。
+func builtinMCPServer(existing []model.MCPServer) (model.MCPServer, bool) {
+	const name = "clawbench"
+	for _, s := range existing {
+		if s.Name == name {
+			return model.MCPServer{}, false
+		}
+	}
+
+	if builtinMCPServerForTest != nil {
+		return builtinMCPServerForTest()
+	}
+
+	enabled, err := mcpserver.LoadEnabled(model.DataDir)
+	if err != nil {
+		slog.Warn("builtin: 读取 MCP 工具开关失败，本轮不挂内置工具服务", "err", err)
+		return model.MCPServer{}, false
+	}
+	if len(enabled) == 0 {
+		return model.MCPServer{}, false
+	}
+
+	exe, err := os.Executable()
+	if err != nil || exe == "" {
+		slog.Warn("builtin: 找不到当前可执行文件，本轮不挂内置工具服务", "err", err)
+		return model.MCPServer{}, false
+	}
+
+	return model.MCPServer{
+		Name:      name,
+		Transport: model.MCPTransportStdio,
+		Command:   exe,
+		Args:      []string{"--mcp-server", "--data-dir", model.DataDir},
+	}, true
+}
+
+// builtinMCPServerForTest 只给测试用：非 nil 时代替 builtinMCPServer 的
+// 「读开关 + 取可执行文件」这段，让单测能确定性地控制内置服务挂不挂。
+// 生产路径恒为 nil。
+var builtinMCPServerForTest func() (model.MCPServer, bool)
 
 // buildSpec resolves everything a run needs from the agent and the request.
 func buildSpec(req ai.ChatRequest) (agentcore.Spec, error) {

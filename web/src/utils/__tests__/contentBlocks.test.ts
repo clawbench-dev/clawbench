@@ -464,7 +464,6 @@ describe('extractSlashCommand', () => {
     expect(result).not.toBeNull()
     expect(result!.command).toBe('/commit')
     expect(result!.rest).toBe(' fix auth bug')
-    expect(result!.clawbench).toBe(false)
   })
 
   it('detects /commit without rest text', () => {
@@ -479,81 +478,6 @@ describe('extractSlashCommand', () => {
     expect(result).not.toBeNull()
     expect(result!.command).toBe('/superpowers:brainstorm')
     expect(result!.rest).toBe(' design')
-  })
-
-  it('marks ClawBench /cb-chatsearch as clawbench', () => {
-    const result = extractSlashCommand('/cb-chatsearch how to fix bug')
-    expect(result).not.toBeNull()
-    expect(result!.command).toBe('/cb-chatsearch')
-    expect(result!.rest).toBe(' how to fix bug')
-    expect(result!.clawbench).toBe(true)
-  })
-
-  it('marks ClawBench /cb-kbsearch as clawbench', () => {
-    const result = extractSlashCommand('/cb-kbsearch 报销流程')
-    expect(result).not.toBeNull()
-    expect(result!.command).toBe('/cb-kbsearch')
-    expect(result!.rest).toBe(' 报销流程')
-    expect(result!.clawbench).toBe(true)
-  })
-
-  it('marks ClawBench /cb-task as clawbench (no rest)', () => {
-    const result = extractSlashCommand('/cb-task')
-    expect(result).not.toBeNull()
-    expect(result!.command).toBe('/cb-task')
-    expect(result!.rest).toBe('')
-    expect(result!.clawbench).toBe(true)
-  })
-
-  it('marks ClawBench /cb-usage as clawbench', () => {
-    const result = extractSlashCommand('/cb-usage last week by model')
-    expect(result).not.toBeNull()
-    expect(result!.command).toBe('/cb-usage')
-    expect(result!.rest).toBe(' last week by model')
-    expect(result!.clawbench).toBe(true)
-  })
-
-  it('marks ClawBench /cb-user-guide as clawbench', () => {
-    const result = extractSlashCommand('/cb-user-guide how do I archive a session')
-    expect(result).not.toBeNull()
-    expect(result!.command).toBe('/cb-user-guide')
-    expect(result!.rest).toBe(' how do I archive a session')
-    expect(result!.clawbench).toBe(true)
-  })
-
-  it('marks ClawBench /cb-agent as clawbench', () => {
-    const result = extractSlashCommand('/cb-agent create a code reviewer')
-    expect(result).not.toBeNull()
-    expect(result!.command).toBe('/cb-agent')
-    expect(result!.rest).toBe(' create a code reviewer')
-    expect(result!.clawbench).toBe(true)
-  })
-
-  it('marks ClawBench /cb-mcp as clawbench', () => {
-    // The backend names are a closed list, mirrored here. A missing name makes
-    // the badge render as an AGENT command, which is the visible symptom of the
-    // two sides drifting apart.
-    const result = extractSlashCommand('/cb-mcp add a websearch server')
-    expect(result).not.toBeNull()
-    expect(result!.command).toBe('/cb-mcp')
-    expect(result!.rest).toBe(' add a websearch server')
-    expect(result!.clawbench).toBe(true)
-  })
-
-  it('still treats a non-listed /cb-* as an agent command', () => {
-    // The list is explicit on purpose: an agent command that happens to start
-    // with "cb-" must keep its agent badge.
-    const result = extractSlashCommand('/cb-something do it')
-    expect(result).not.toBeNull()
-    expect(result!.clawbench).toBe(false)
-  })
-
-  it('does not mark a cb-prefixed agent command as clawbench', () => {
-    // Only the known built-ins are ClawBench commands; a hypothetical
-    // agent command named /cb-something must render as an agent badge.
-    const result = extractSlashCommand('/cb-something arg')
-    expect(result).not.toBeNull()
-    expect(result!.clawbench).toBe(false)
   })
 
   it('returns null for plain text', () => {

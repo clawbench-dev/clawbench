@@ -290,25 +290,6 @@ describe('ContentBlocks', () => {
       expect(wrapper.html()).toContain('Hello world')
     })
 
-    it('renders ClawBench badge for text starting with /cb-chatsearch', () => {
-      const wrapper = mountUserBlocks({
-        blocks: [{ type: 'text', text: '/cb-chatsearch how to do X' }],
-      })
-      const badge = wrapper.find('.slash-command-badge')
-      expect(badge.exists()).toBe(true)
-      expect(badge.text()).toBe('/cb-chatsearch')
-      expect(badge.classes()).toContain('clawbench-command-badge')
-    })
-
-    it('renders ClawBench badge for text starting with /cb-task', () => {
-      const wrapper = mountUserBlocks({
-        blocks: [{ type: 'text', text: '/cb-task run tests' }],
-      })
-      const badge = wrapper.find('.slash-command-badge')
-      expect(badge.exists()).toBe(true)
-      expect(badge.classes()).toContain('clawbench-command-badge')
-    })
-
     it('renders agent slash command badge for text starting with /', () => {
       const wrapper = mountUserBlocks({
         blocks: [{ type: 'text', text: '/commit fix bug' }],
@@ -316,7 +297,6 @@ describe('ContentBlocks', () => {
       const badge = wrapper.find('.slash-command-badge')
       expect(badge.exists()).toBe(true)
       expect(badge.text()).toBe('/commit')
-      expect(badge.classes()).not.toContain('clawbench-command-badge')
     })
 
     it('renders a skill badge for text starting with #name', () => {
@@ -333,12 +313,11 @@ describe('ContentBlocks', () => {
     })
 
     it('gives every badge kind its own distinguishing icon', () => {
-      // The icon (Bot / Wrench / Sparkles) is the primary cue the user asked
-      // for, so pin each kind to its own glyph — a shared or missing icon would
-      // collapse the distinction. lucide renders class="lucide lucide-<name>".
+      // The icon (Bot / Sparkles) is the primary cue the user asked for, so pin
+      // each kind to its own glyph — a shared or missing icon would collapse the
+      // distinction. lucide renders class="lucide lucide-<name>".
       const cases: Array<[string, string]> = [
         ['/commit fix', 'lucide-bot'],
-        ['/cb-task run', 'lucide-wrench'],
         ['#pdf do it', 'lucide-sparkles'],
       ]
       for (const [text, iconClass] of cases) {
@@ -361,14 +340,6 @@ describe('ContentBlocks', () => {
         blocks: [{ type: 'text', text: 'see issue #12' }],
       })
       expect(wrapper.find('.skill-command-badge').exists()).toBe(false)
-    })
-
-    it('renders a slash badge, not a skill badge, for /cb-* commands', () => {
-      const wrapper = mountUserBlocks({
-        blocks: [{ type: 'text', text: '/cb-task run tests' }],
-      })
-      expect(wrapper.find('.skill-command-badge').exists()).toBe(false)
-      expect(wrapper.find('.slash-command-badge').exists()).toBe(true)
     })
 
     it('does not badge an assistant reply that merely starts with a path', () => {

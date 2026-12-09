@@ -1103,14 +1103,6 @@ export default {
       stopUnknownMember: 'Member',
     },
     clawbenchCommand: {
-      chatsearchDesc: 'Search chat history',
-      kbsearchDesc: 'Search the knowledge base',
-      taskDesc: 'Manage tasks',
-      todoDesc: 'Create / view todos and render them as chat cards',
-      usageDesc: 'View token usage',
-      userGuideDesc: 'Look up the ClawBench user manual',
-      agentDesc: 'Create / manage agents and verify them with an integration test',
-      mcpDesc: 'Configure MCP servers and which agents may use them',
       btwDesc: 'Ask a side question (answered by the summary model, without disturbing this session)',
     },
     btw: {
@@ -2198,14 +2190,12 @@ export default {
     actionFailedDetail: 'Action failed: {error}',
     // Advisory hint shown before the manual create form. The example is a
     // plain everyday request (a daily report) rather than developer jargon, so
-    // it reads as "AI can schedule anything" — and the command shown is the
-    // real built-in "/cb-task" (a "/task" shorthand does not exist and would
-    // be forwarded to the agent as an unknown command).
+    // it reads as "AI can schedule anything".
     createHint: {
       title: 'Managing tasks with AI is easier',
       desc: 'Just say what you want the AI to do on a schedule — it creates the task for you, no form filling required.',
       exampleLabel: 'For example, type this in chat:',
-      exampleCommand: '/cb-task turn my work today into a daily report every day at 6pm',
+      exampleCommand: 'Create a task that turns my work today into a daily report at 6pm',
       manual: 'Create manually',
       dontShowAgain: "Don't show again",
     },
@@ -5166,6 +5156,26 @@ export default {
       mcpTest: 'Test',
       mcpTesting: 'Testing…',
       mcpTestHint: 'Connects for real: performs the MCP handshake and lists tools. Saving a definition does not prove it works.',
+      mcpBuiltIn: 'Built-in',
+      mcpBuiltInSummary: '{enabled}/{total} tools enabled',
+      mcpToolsConfigure: 'Configure tools',
+      mcpToolsTitle: 'ClawBench tools',
+      mcpToolsIntro: 'Unchecked tools are never shown to the model and take no context. After unchecking, a conversation already in progress needs a reconnect to take effect.',
+      mcpToolsSelectAll: 'Select all',
+      mcpToolsSelectNone: 'Select none',
+      mcpToolsSelectReadOnly: 'Read-only only',
+      mcpToolsLoadFailed: 'Failed to load the tool list. Close and try again.',
+      mcpToolsSaveFailed: 'Save failed: {reason}',
+      mcpToolsSelected: '{count} tools selected',
+      mcpToolDanger: 'Dangerous',
+      mcpToolGroup: {
+        search: 'Search & knowledge',
+        task: 'Tasks',
+        agent: 'Agents',
+        config: 'Config',
+        todo: 'Todos',
+        other: 'Other',
+      },
       mcpAgentSection: 'MCP Servers',
       toolPolicySection: 'Tool permissions',
       toolPolicyIntro: 'This agent\'s tools are implemented by ClawBench itself, so you can control exactly what it can reach. A capability that is not granted is never declared to the model — it does not even know the tool exists.',
@@ -6680,5 +6690,13 @@ export default {
     failed: 'Sign-in failed',
     expired: 'The QR code expired',
     retry: 'Get a new code',
+  },
+  mcpConfirm: {
+    title: 'Confirm this action',
+    countdown: 'Rejecting in {seconds}s',
+    expired: 'Timed out — action cancelled',
+    allow: 'Allow',
+    reject: 'Reject',
+    notDelivered: 'The confirmation did not reach the server — the action was cancelled',
   },
 } as const
