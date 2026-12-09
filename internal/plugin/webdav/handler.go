@@ -7,7 +7,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 
 	"golang.org/x/net/webdav"
 )
@@ -89,13 +88,18 @@ func handler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// 条件校验与真正的落盘必须在同一把锁里：两个并发的 If-None-Match: *
-	// 如果各自 Stat 到"不存在"再各自写入，就都通过了——看起来实现了条件
-	// 请求，实际上挡不住并发覆盖。锁只覆盖 needsWriteLock 列出的写方法，
-	// 读与其他方法不受影响。
-	if needsWriteLock(r.Method) {
-		davWriteMu.Lock()
-		defer davWriteMu.Unlock()
+	serveDAV(w, r, fs, rel)
+}
+
+// serveDAV 把请求交给 x/net 的 handler。
+//
+// 写方法先把「条件判定 + 落盘」圈进同一把路径锁：两个并发的
+// If-None-Match: * 如果各自 Stat 到"不存在"再各自写入，就都通过了——看起来
+// 实现了条件请求，实际上挡不住并发覆盖。锁按目标路径分（见 writelock.go），
+// 读与其它方法不受影响。
+func serveDAV(w http.ResponseWriter, r *http.Request, fs *rootedFS, rel string) {
+	if release := acquireWriteLock(r, rel); release != nil {
+		defer release()
 	}
 	if !checkWritePreconditions(w, r, fs, rel) {
 		return
@@ -369,13 +373,3 @@ func (f *rootedFile) Stat() (os.FileInfo, error) {
 // lockSystem 只建一次：锁表是跨请求状态，每次请求新建等于让客户端刚办的锁
 // 立刻失效，Windows 资源管理器会因此反复重连。
 var lockSystem = webdav.NewMemLS()
-
-// davWriteMu 让条件头的判定与目标的实际修改成为临界区。它是进程级的，
-// 因为 rootedFS 可能随热更新换成另一个根目录，而锁必须是全局不变量。
-var davWriteMu sync.Mutex
-
-// needsWriteLock 列出必须把条件判定与实际落盘圈进同一临界区的方法。
-// MOVE 进来是因为 VNote 用它做「写暂存文件 + 原子替换」。
-func needsWriteLock(method string) bool {
-	return method == http.MethodPut || method == http.MethodDelete || method == "MOVE"
-}

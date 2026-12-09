@@ -143,8 +143,9 @@ func TestETagLockSystem_NotConditionFailsOnMatch(t *testing.T) {
 	}
 }
 
-// Stat 返回非 NotExist 错误（这里用 ENOTDIR：路径中间是一 Regular 文件）时，
-// 普通条件必须失败，Not 条件成立。
+// Stat 返回非 NotExist 错误（这里用 ENOTDIR：路径中间是一 Regular 文件）时
+// 条件没法判定，普通条件和 Not 条件都必须失败——把这类错误当成"不存在"会让
+// Not 条件静默放行。
 func TestETagLockSystem_StatErrorBranches(t *testing.T) {
 	root := tempRoot(t)
 	if err := os.WriteFile(filepath.Join(root, "blocker"), []byte("x"), 0o644); err != nil {
@@ -156,7 +157,7 @@ func TestETagLockSystem_StatErrorBranches(t *testing.T) {
 		t.Fatalf("normal condition on stat error = %v, want ErrConfirmationFailed", err)
 	}
 	release, err := ls.Confirm(time.Now(), "/blocker/child", "", webdav.Condition{Not: true, ETag: `"x"`})
-	if err != nil || release == nil {
-		t.Fatalf("Not condition on stat error: release-nil=%t err=%v", release == nil, err)
+	if !errors.Is(err, webdav.ErrConfirmationFailed) || release != nil {
+		t.Fatalf("Not condition on stat error: release-nil=%t err=%v, want ErrConfirmationFailed", release == nil, err)
 	}
 }

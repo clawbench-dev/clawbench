@@ -2,6 +2,7 @@ package webdav
 
 import (
 	"context"
+	"os"
 	"time"
 
 	"golang.org/x/net/webdav"
@@ -38,8 +39,10 @@ func (ls *etagLockSystem) Confirm(now time.Time, name0, name1 string, conditions
 		}
 		fi, err := ls.fs.Stat(context.Background(), name)
 		if err != nil {
-			// Not 条件在"资源不存在"时成立；普通条件则不成立。
-			if c.Not {
+			// 只有"真的不存在"才有 RFC 4918 §10.4 的语义：普通条件不成立、
+			// Not 条件成立。ENOTDIR、权限、越界这些错误说明条件根本没法判定，
+			// 一律按失败处理——把它们当成"不存在"会让 Not 条件静默放行。
+			if os.IsNotExist(err) && c.Not {
 				continue
 			}
 			return nil, webdav.ErrConfirmationFailed
