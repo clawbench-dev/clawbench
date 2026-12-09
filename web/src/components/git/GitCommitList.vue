@@ -1006,7 +1006,17 @@ defineExpose({ observeList, unobserveList, commitSearch })
 }
 
 .git-actions {
-  flex: 1 1 0;
+  /* Shrink-only, never grow. The pickers (repo + branch names) are the row's
+     identity and this toolbar prefers them intact; the icon buttons are the
+     part that folds, and ActionBar already lists everything it hides in the
+     "more" menu.
+     `flex-shrink: 1` with a content-sized basis means: on a wide screen the row
+     takes exactly the width its visible buttons need; when space runs out, the
+     row gives way DOWN TO its shared floor (one button + "more", declared per
+     size in web/css/components.css) and the rest of the buttons fold. It must
+     not be `1 1 0`: a zero basis claims no width of its own, so the browser
+     squeezes the row first and it can end up with less than the floor. */
+  flex: 0 1 auto;
   gap: var(--space-2);
 }
 
@@ -1035,14 +1045,29 @@ defineExpose({ observeList, unobserveList, commitSearch })
    its whole 190dp: on a phone that left the ActionBar a few pixels, and the
    buttons — search first — were clipped away entirely. The chips still start at
    their natural width and the buttons still take their room first; only what is
-   left over comes out of the names, which ellipsize inside the chip. */
+   left over comes out of the names, which ellipsize inside the chip.
+
+   `min-width: 0` alone was not enough. A branch name is one unbroken token
+   (`feature/very-long-branch-name-…`), so the flex item's automatic minimum is
+   that whole word and the chip refused to go below ~190px however little room
+   was left — measured at 390px wide with a multi-repo picker AND a long branch:
+   the name kept 190, the count badge took 16, the ActionBar was left 7px, and
+   the search button was painted on top of the badge. The floor is now a couple
+   of characters plus the chevron: the name is meant to ellipsize, not to be
+   read in full (the menu and the title attribute carry it). */
 .branch-chip {
   display: inline-flex;
   align-items: center;
   gap: var(--space-2);
   height: calc(26 * var(--dp));
   padding: 0 var(--space-3);
+  /* The name is this row's identity, so the chip is NOT the thing that gives
+     way first: the buttons fold into the "more" menu instead (see .git-actions).
+     It still has a small floor and its name ellipsizes, so a pathological value
+     can never push the row past the panel width. */
   max-width: calc(190 * var(--dp));
+  /* Icon (12) + gap + chevron (10) + padding + about two characters. */
+  min-width: calc(64 * var(--dp));
   border: 1px solid transparent;
   border-radius: var(--radius-sm);
   background: var(--bg-secondary);
@@ -1051,7 +1076,6 @@ defineExpose({ observeList, unobserveList, commitSearch })
   font-weight: var(--font-weight-semibold);
   cursor: pointer;
   flex: 0 1 auto;
-  min-width: 0;
 }
 
 .branch-chip:hover {
@@ -1071,6 +1095,11 @@ defineExpose({ observeList, unobserveList, commitSearch })
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  /* The chip's name is what absorbs the shrink: without this it would keep its
+     `min-content` (one unbroken token, e.g. a 60-character branch) and push the
+     chip back to its max-width. */
+  min-width: 0;
+  flex: 0 1 auto;
 }
 
 /* Divergence from the upstream (↑ahead ↓behind), right after the branch chip.
@@ -1292,6 +1321,13 @@ defineExpose({ observeList, unobserveList, commitSearch })
   border-radius: var(--radius-md);
   background: var(--bg-primary);
   box-shadow: 0 calc(12 * var(--dp)) calc(28 * var(--dp)) rgba(0, 0, 0, 0.16);
+  /* The row count is the repo's, not ours: a monorepo or a fetched `origin/*`
+     set easily runs past the bottom of the window, and the bar this hangs from
+     does not clip. 360dp is the same ceiling the app-header dropdowns use
+     (`.app-menu-scroll`). */
+  max-height: min(calc(360 * var(--dp)), calc(100vh - 120 * var(--dp)));
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 
 .branch-menu-label {
@@ -1300,6 +1336,13 @@ defineExpose({ observeList, unobserveList, commitSearch })
   font-weight: var(--font-weight-bold);
   letter-spacing: 0.04em;
   color: var(--text-muted);
+  /* The menu scrolls now (long branch lists), so the "N branches" heading has
+     to stay put while the rows move under it — it is the only thing telling
+     the reader what the list below is. */
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--bg-primary);
 }
 
 .branch-menu-item {

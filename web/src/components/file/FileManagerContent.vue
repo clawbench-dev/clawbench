@@ -1080,15 +1080,51 @@ const sortMenuOpen = ref(false)
 const sortBtnRef = ref(null)
 const sortMenuStyle = ref({})
 
+/**
+ * Place the sort dropdown under its trigger, or above it when there is no room
+ * below.
+ *
+ * The old version only ever wrote `top = rect.bottom + 4`. Both toolbars this
+ * menu hangs from can sit near the bottom of the screen — the content-search
+ * dialog's footer and SplitView's `#bottom` preview pane — where "below the
+ * trigger" is off the window entirely, so the menu became unreachable. The flip
+ * mirrors what PopupMenu does for every other dropdown in the app.
+ *
+ * The space test uses the menu's real height whenever it is still in the DOM:
+ * a CLOSING menu stays mounted through its leave transition, which is exactly
+ * the case where the caller can measure it. On a cold open nothing is mounted
+ * yet, so it falls back to the height four rows need at the current scale —
+ * and since four rows never exceed the CSS ceiling, that estimate is also the
+ * largest the menu can ever be.
+ */
 function updateSortMenuStyle() {
   if (!sortBtnRef.value) return
   const rect = sortBtnRef.value.getBoundingClientRect()
-  sortMenuStyle.value = {
-    position: 'fixed',
-    top: `${toFixedCSS(rect.bottom + 4)}px`,
-    left: `${toFixedCSS(rect.left)}px`,
-    right: 'auto',
-  }
+  const vp = getZoomedViewport()
+  const gap = 4
+  const pad = 8
+  const viewportH = toFixedCSS(vp.height)
+  const mounted = document.querySelector('.toolbar-dropdown')
+  // 4 rows (~34dp) + 2×space-2 padding + 2px border, in design px then scaled
+  // the same way the trigger rect was.
+  const estimated = toFixedCSS(4 * 34 + 2 * 8 + 2)
+  const height = mounted?.offsetHeight || estimated
+  const spaceBelow = viewportH - toFixedCSS(rect.bottom) - gap - pad
+  const spaceAbove = toFixedCSS(rect.top) - gap - pad
+  const openAbove = spaceBelow < height && spaceAbove > spaceBelow
+  sortMenuStyle.value = openAbove
+    ? {
+        position: 'fixed',
+        bottom: `${toFixedCSS(vp.height - rect.top + gap)}px`,
+        left: `${toFixedCSS(rect.left)}px`,
+        right: 'auto',
+      }
+    : {
+        position: 'fixed',
+        top: `${toFixedCSS(rect.bottom + gap)}px`,
+        left: `${toFixedCSS(rect.left)}px`,
+        right: 'auto',
+      }
 }
 
 watch(sortMenuOpen, (open) => {
@@ -2875,7 +2911,14 @@ function metaText(entry) {
     return formatDate(entry.modified)
 }
 
-// Clamp menu position to stay within viewport on all sides
+// Clamp menu position to stay within viewport on all sides.
+//
+// `offsetHeight` is read AFTER the menu is painted, and the CSS caps it at the
+// viewport height — so `h` here is already the capped (scrollable) height, and
+// fitting `y + h` inside the viewport is what keeps the LAST row reachable.
+// Without the cap this arithmetic broke on tall menus: `vpH - h - pad` went
+// negative, `Math.max(pad, …)` pinned `y` to 8, and the bottom of the menu
+// simply hung off the screen.
 function clampCtxMenu() {
     const menu = document.querySelector('.context-menu.visible')
     if (!menu) return
@@ -2887,6 +2930,9 @@ function clampCtxMenu() {
     const vpW = toFixedCSS(vp.width)
     const vpH = toFixedCSS(vp.height)
     ctxMenu.x = Math.max(pad, Math.min(ctxMenu.x, vpW - w - pad))
+    // `vpH - h - pad` can still be < pad on a very short viewport where even the
+    // capped menu does not fit under the margin; Math.max keeps the menu's TOP
+    // on screen and the scrollable bottom absorbs the rest.
     ctxMenu.y = Math.max(pad, Math.min(ctxMenu.y, vpH - h - pad))
 }
 
@@ -4649,6 +4695,14 @@ function scrollSelectedIntoView(path) {
     position: fixed;
     z-index: var(--z-popover);
     min-width: calc(140 * var(--dp));
+    /* Ceiling + own scrollbar. Four rows fit anywhere, but the menu is placed by
+       `updateSortMenuStyle` (top = anchor bottom, no flip), so in a short pane
+       (the content-search dialog's footer toolbar, SplitView's bottom preview)
+       it can be handed very little room. Capping makes that a scroll instead of
+       rows hanging past the bottom edge. */
+    max-height: min(calc(320 * var(--dp)), calc(100vh - 16 * var(--dp)));
+    overflow-y: auto;
+    overscroll-behavior: contain;
     background: var(--bg-primary);
     border: 1px solid var(--border-color);
     border-radius: var(--radius-sm);

@@ -748,26 +748,28 @@
 
     <Teleport to="body">
       <Transition name="dock-popup">
-        <div v-if="overflowMenuOpen" class="dock-overflow-popup" :style="overflowPopupStyle" @keydown.escape="overflowMenuOpen = false">
-          <template v-for="entry in popupOverflowEntries" :key="entry.tab">
-            <HostAppTabButton
-              v-if="entry.app"
-              :tab="entry.tab"
-              :title="entry.app.name"
-              :icon="entry.app.icon"
-              variant="popup"
-              :active="activeTab === entry.tab"
-              :bad="hostAppBadReason(entry.app)"
-              @click="handleOverflowSelect(entry.tab)"
-            />
-            <DockTabButton
-              v-else
-              :tab="entry.tab"
-              variant="popup"
-              :active="activeTab === entry.tab"
-              @click="handleOverflowSelect(entry.tab)"
-            />
-          </template>
+        <div v-if="overflowMenuOpen" class="dock-overflow-popup dock-overflow-popup--stack" :style="overflowPopupStyle" @keydown.escape="overflowMenuOpen = false">
+          <div class="dock-overflow-popup-body">
+            <template v-for="entry in popupOverflowEntries" :key="entry.tab">
+              <HostAppTabButton
+                v-if="entry.app"
+                :tab="entry.tab"
+                :title="entry.app.name"
+                :icon="entry.app.icon"
+                variant="popup"
+                :active="activeTab === entry.tab"
+                :bad="hostAppBadReason(entry.app)"
+                @click="handleOverflowSelect(entry.tab)"
+              />
+              <DockTabButton
+                v-else
+                :tab="entry.tab"
+                variant="popup"
+                :active="activeTab === entry.tab"
+                @click="handleOverflowSelect(entry.tab)"
+              />
+            </template>
+          </div>
         </div>
       </Transition>
     </Teleport>
@@ -4668,6 +4670,17 @@ const overflowPopupStyle = computed<CSSProperties>(() => {
     position: 'fixed',
     bottom: `${toFixedCSS(vp.height - rect.top + 8)}px`,
     right: `${toFixedCSS(vp.width - rect.right)}px`,
+    // This menu grows UPWARD from the dock, so the top of the window is the
+    // edge it can run past — same rule as the wide flyout
+    // (wideOverflowPopupStyle). Without a cap every plugin + hosted app +
+    // group + meeting entry stacks past the top of a phone screen and the
+    // first few become unreachable.
+    //
+    // The cap is applied to the BODY (see `.dock-overflow-popup--stack`), not
+    // here: the root carries the little ::after arrow that points at the dock
+    // button, and scrolling the root would carry that arrow away with the
+    // content.
+    maxHeight: `${toFixedCSS(vp.height - 16)}px`,
   }
 })
 
@@ -6213,6 +6226,24 @@ onUnmounted(() => {
     box-shadow: 0 calc(4 * var(--dp)) calc(16 * var(--dp)) rgba(0, 0, 0, 0.2);
     z-index: var(--z-popover);
     min-width: calc(140 * var(--dp));
+}
+
+/* Bottom-dock overflow menu: the ROOT keeps the pointer arrow and the frame,
+   an inner box scrolls the rows. The root's `max-height` arrives inline from
+   `overflowPopupStyle`; handing `min-height: 0` + `flex` to the body is what
+   lets the rows give up height instead of overflowing the frame. Using a
+   scrollbar on the root instead would scroll the ::after arrow away from the
+   dock button it points at. */
+.dock-overflow-popup--stack {
+    display: flex;
+    flex-direction: column;
+}
+
+.dock-overflow-popup-body {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
 }
 
 .dock-overflow-popup::after {

@@ -74,7 +74,14 @@ describe('bottom dock paint clip (Android WebView GPU ghost)', () => {
       // There are two menus now — the bottom dock's and the wide-screen
       // rail's — and BOTH must escape the clip, so the count is derived from
       // the template rather than pinned to a number that silently goes stale.
-      const popupCount = (appSource.match(/class="[^"]*dock-overflow-popup/g) ?? []).length
+      // Matched as a whole class TOKEN inside a class attribute: preceded by the
+      // opening quote or a space, followed by a space or the closing quote.
+      // Two neighbours are deliberately excluded: `.dock-overflow-popup-body`
+      // (the inner scroll box) is a CHILD of a menu, not a menu, and the CSS
+      // selectors `.dock-overflow-popup--stack` / `--side` live in <style>.
+      // A modifier added with a space adds no token, so it cannot inflate the
+      // count either.
+      const popupCount = (appSource.match(/class="[^"]*(?<=["\s])dock-overflow-popup(?=[\s"])/g) ?? []).length
       expect(popupCount, 'both dock overflow menus must exist').toBe(2)
       expect(
         hostsPopup.length,
