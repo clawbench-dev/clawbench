@@ -558,7 +558,16 @@ let childObserver: MutationObserver | null = null
 .ab {
   display: flex;
   align-items: center;
-  min-width: 0;
+  /* NOT `min-width: 0`. The row may shrink down to what it must be able to
+     show (declared per size in web/css/components.css, e.g. `.ab--header`
+     floors at one button + the "more" button); below that the row would be
+     narrower than its content and `overflow: hidden` clips it — measured on a
+     phone: the git history header's own pickers took their full width, the bar
+     was left ~20px, and the first button (search) was cut in half at the START
+     edge. A scoped `min-width` wins over the shared rule, so this declaration
+     is what the floor needs. `auto` still lets content-driven roots (jsdom, a
+     bar with no floor) behave as before. */
+  min-width: auto;
   overflow: hidden;
 }
 /* Right-aligned bars (detail headers) hug the trailing edge; the "more" button
