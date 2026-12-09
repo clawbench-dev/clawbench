@@ -125,8 +125,8 @@ func TestPrefixFlag(t *testing.T) {
 		}
 		return
 	}
-	if got, want := prefixFlag("/home/z hang/npm"), "--prefix='/home/z hang/npm'"; got != want {
-		t.Fatalf("prefixFlag() = %q, want %q", got, want)
+	if got, want := prefixFlag(filepath.Join("/home/z hang", "npm")+"/"), "--prefix='/home/z hang/npm'"; got != want {
+		t.Fatalf("prefixFlag() drops a trailing separator = %q, want %q", got, want)
 	}
 	if got, want := prefixFlag("it's"), `--prefix='it'\''s'`; got != want {
 		t.Fatalf("prefixFlag() = %q, want %q", got, want)

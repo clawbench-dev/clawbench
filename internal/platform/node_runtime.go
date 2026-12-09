@@ -208,6 +208,10 @@ func WithManagedNpmPrefix(command string) string {
 // bare path. POSIX shells do not consume quotes inside a word, so there the
 // quotes are left for npm to strip, which its parser does for any quoted value.
 func prefixFlag(dir string) string {
+	// A trailing separator inside a quoted value would turn the closing quote
+	// into an escaped literal (`--prefix="C:\x\"`), so drop it: npm resolves
+	// `C:\x` and `C:\x\` to the same directory.
+	dir = strings.TrimSuffix(dir, string(filepath.Separator))
 	return "--prefix=" + quoteShellArg(dir)
 }
 
