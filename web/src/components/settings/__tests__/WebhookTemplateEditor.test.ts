@@ -102,6 +102,22 @@ describe('WebhookTemplateEditor', () => {
     expect(wrapper.find('.wt-note').text()).toBe('settings.items.webhookGetNoPlaceholder')
   })
 
+  it('colours the GET warning with a token that a theme actually declares', async () => {
+    // Regression: the note asked for `--warning-color`, which no theme defines,
+    // so it silently fell back to muted grey and the caveat read as plain help
+    // text. jsdom has no CSS engine — assert on the SFC source instead, the way
+    // the sibling *.css.test.ts guards do.
+    const src = String((await import('../WebhookTemplateEditor.vue?raw')).default)
+    const rule = /\.wt-note\s*\{[\s\S]*?\}/.exec(src)
+    expect(rule, '.wt-note must have a rule').not.toBeNull()
+    const body = rule![0].replace(/\/\*[\s\S]*?\*\//g, '')
+    expect(body).not.toContain('--warning-color')
+    expect(body).toContain('var(--color-orange)')
+    // And the token it now uses really is declared.
+    const variables = String((await import('../../../../css/variables.css?raw')).default)
+    expect(variables).toMatch(/--color-orange:\s*#/)
+  })
+
   it('exposes the placeholder names in the hint', () => {
     const wrapper = mountEditor({ modelValue: '', format: 'json' })
     const codes = wrapper.findAll('.wt-code').map((c) => c.text())

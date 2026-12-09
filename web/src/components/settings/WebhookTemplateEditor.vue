@@ -186,6 +186,9 @@ const rendered = computed(() => {
 
 .wt-note {
   font-size: var(--font-size-xs);
-  color: var(--warning-color, var(--text-muted));
+  /* `--warning-color` does not exist in any theme — the palette's warning slot
+     is `--color-orange` (css/variables.css). The old name silently fell back to
+     muted text on every theme, so this caveat read as ordinary help text. */
+  color: var(--color-orange);
 }
 </style>
