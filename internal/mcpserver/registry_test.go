@@ -2,6 +2,7 @@ package mcpserver
 
 import (
 	"sort"
+	"sync"
 	"testing"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -17,6 +18,9 @@ func withTempRegistry(t *testing.T, fns ...RegisterFunc) {
 	origRegistry, origDefs, origCatalog, origReadOnly := registry, catalogDefs, catalog, readOnlyNames
 	t.Cleanup(func() {
 		registry, catalogDefs, catalog, readOnlyNames = origRegistry, origDefs, origCatalog, origReadOnly
+		// 恢复后必须把 Once 也重置成「未执行」，否则后续 collectAll 看到的是
+		// 临时注册表算出的「已执行」状态，拿到的是错的目录。
+		catalogOnce, catalogEntryOnce = sync.Once{}, sync.Once{}
 	})
 	resetCaches()
 	registry = fns

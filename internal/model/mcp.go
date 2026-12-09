@@ -60,6 +60,28 @@ const (
 	MCPTransportSSE   = "sse"
 )
 
+// BuiltinMCPServerName 是 ClawBench 内置 MCP 服务的虚拟名字。
+//
+// 它是一条「虚拟服务」：不出现在用户配置的 mcp.servers 里（不落库），但
+// 智能体的策略 names 可以包含它——用户在可选服务列表里勾选它就等于启用。
+// ResolveMCPServers 遇到它时动态生成 stdio 配置（指向本进程的 --mcp-server）。
+const BuiltinMCPServerName = "clawbench"
+
+// builtinServerProvider 由 mcpserver 包在 init() 里注册，返回内置服务的
+// 具体配置（可执行文件路径等）。默认返回 false——model 不能 import
+// mcpserver（会成环），所以用这个回调绕开依赖方向。
+var builtinServerProvider = func() (MCPServer, bool) { return MCPServer{}, false }
+
+// RegisterBuiltinServer 由 mcpserver 在 init() 里调用，提供内置服务的构造。
+//
+// 必须在 ResolveMCPServers 第一次被调用之前完成——init() 满足这个时序
+// （包初始化先于 main）。未注册时内置服务不会出现，是安全的降级。
+func RegisterBuiltinServer(fn func() (MCPServer, bool)) {
+	if fn != nil {
+		builtinServerProvider = fn
+	}
+}
+
 // MCPPolicyMode is how an agent decides which global servers it receives.
 type MCPPolicyMode string
 
@@ -238,7 +260,7 @@ func ResolveMCPServers(agentID string, caps MCPCapabilities) []MCPServer {
 	}
 
 	servers := MCPServersSnapshot()
-	out := make([]MCPServer, 0, len(servers))
+	out := make([]MCPServer, 0, len(servers)+1)
 	for _, s := range servers {
 		if policy.Mode == MCPPolicySelected && !allowed[s.Name] {
 			continue
@@ -248,7 +270,23 @@ func ResolveMCPServers(agentID string, caps MCPCapabilities) []MCPServer {
 		}
 		out = append(out, s)
 	}
+	// 内置服务是虚拟的：不在用户配置里，只有 all 策略或用户显式勾选它时才出现。
+	// 它是 stdio，永远满足传输能力门。
+	if appendBuiltin(policy, allowed) {
+		if s, ok := builtinServerProvider(); ok {
+			out = append(out, s)
+		}
+	}
 	return out
+}
+
+// appendBuiltin 判断内置虚拟服务是否应该出现在这个策略下。
+//
+//   - All：出现（与用户配的服务一视同仁）；
+//   - Selected：仅当 names 里勾了 BuiltinMCPServerName；
+//   - None：不出现（前面已提前返回）。
+func appendBuiltin(policy MCPServerPolicy, allowed map[string]bool) bool {
+	return policy.Mode == MCPPolicyAll || allowed[BuiltinMCPServerName]
 }
 
 // transportAllowed applies the capability gate. stdio is always allowed; the
@@ -302,12 +340,20 @@ func MCPPolicyVersion(agentID string) string {
 	}
 
 	servers := MCPServersSnapshot()
-	selected := make([]MCPServer, 0, len(servers))
+	selected := make([]MCPServer, 0, len(servers)+1)
 	for _, s := range servers {
 		if policy.Mode == MCPPolicySelected && !allowed[s.Name] {
 			continue
 		}
 		selected = append(selected, s)
+	}
+	// 内置服务的勾选状态必须进版本号，否则用户勾上/取消后版本不变、会话不重建。
+	// 它的配置是稳定的（同一可执行文件路径），所以只要 provider 每次返回相同
+	// 内容，版本就不会每轮抖动。
+	if appendBuiltin(policy, allowed) {
+		if s, ok := builtinServerProvider(); ok {
+			selected = append(selected, s)
+		}
 	}
 	if len(selected) == 0 {
 		return ""

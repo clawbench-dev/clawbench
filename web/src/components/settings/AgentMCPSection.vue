@@ -15,51 +15,51 @@
     </div>
 
     <template v-else>
-      <div v-if="servers.length === 0" class="agent-mcp__hint">
-        {{ t('settings.items.mcpEmpty') }}
+      <!-- 列表里始终至少有一条内置服务，`servers` 不会为空，这里不再需要空态提示。
+           注意：这里**不能**再包一层裸 <template>——没有任何指令的 template 会被
+           编译成 HTML 原生 template 元素，其内容是惰性的（浏览器不渲染），
+           单选按钮和勾选列表会整块消失。单测按组件树找元素发现不了这个问题。 -->
+      <div class="agent-mcp__modes">
+        <label v-for="opt in modeOptions" :key="opt.value" class="agent-mcp__mode">
+          <input
+            type="radio"
+            class="settings-item__choice"
+            name="agent-mcp-mode"
+            :value="opt.value"
+            :checked="mode === opt.value"
+            @change="setMode(opt.value)"
+          />
+          <span>{{ opt.label }}</span>
+        </label>
       </div>
 
-      <template v-else>
-        <div class="agent-mcp__modes">
-          <label v-for="opt in modeOptions" :key="opt.value" class="agent-mcp__mode">
-            <input
-              type="radio"
-              class="settings-item__choice"
-              name="agent-mcp-mode"
-              :value="opt.value"
-              :checked="mode === opt.value"
-              @change="setMode(opt.value)"
-            />
-            <span>{{ opt.label }}</span>
-          </label>
-        </div>
-
-        <!-- The checklist only matters in `selected` mode; in `all` every entry
-             is enabled and in `none` none is, so showing checkboxes would imply
-             a control that does not exist. -->
-        <div v-if="mode === 'selected'" class="agent-mcp__list settings-scroll-list">
-          <label
-            v-for="srv in servers"
-            :key="srv.name"
-            class="agent-mcp__row"
-            :class="{ 'agent-mcp__row--off': !transportSupported(srv.transport) }"
-          >
-            <input
-              type="checkbox"
-              class="settings-item__choice"
-              :checked="selectedNames.includes(srv.name)"
-              :disabled="!transportSupported(srv.transport)"
-              @change="toggle(srv.name, ($event.target as HTMLInputElement).checked)"
-            />
-            <span class="agent-mcp__name">{{ srv.name }}</span>
-            <span class="agent-mcp__transport">{{ srv.transport }}</span>
-            <span
-              v-if="!transportSupported(srv.transport)"
-              class="agent-mcp__note"
-            >{{ t('settings.items.mcpAgentTransportUnsupported', { transport: srv.transport }) }}</span>
-          </label>
-        </div>
-      </template>
+      <!-- The checklist only matters in `selected` mode; in `all` every entry
+           is enabled and in `none` none is, so showing checkboxes would imply
+           a control that does not exist. -->
+      <div v-if="mode === 'selected'" class="agent-mcp__list settings-scroll-list">
+        <label
+          v-for="srv in servers"
+          :key="srv.name"
+          class="agent-mcp__row"
+          :class="{ 'agent-mcp__row--off': !transportSupported(srv.transport) }"
+        >
+          <input
+            type="checkbox"
+            class="settings-item__choice"
+            :checked="selectedNames.includes(srv.name)"
+            :disabled="!transportSupported(srv.transport)"
+            @change="toggle(srv.name, ($event.target as HTMLInputElement).checked)"
+          />
+          <span class="agent-mcp__name">{{ srv.name }}</span>
+          <!-- 内置服务不落库、只在本组件里补出来，不能编辑/删除。 -->
+          <span v-if="srv.builtin" class="agent-mcp__badge">{{ t('settings.items.mcpBuiltIn') }}</span>
+          <span class="agent-mcp__transport">{{ srv.transport }}</span>
+          <span
+            v-if="!transportSupported(srv.transport)"
+            class="agent-mcp__note"
+          >{{ t('settings.items.mcpAgentTransportUnsupported', { transport: srv.transport }) }}</span>
+        </label>
+      </div>
 
       <div v-if="showsSlowStartHint" class="agent-mcp__hint agent-mcp__hint--warn">
         {{ t('settings.items.mcpAgentSlowStart') }}
@@ -98,7 +98,12 @@ interface AgentLike {
 interface McpServerLike {
   name: string
   transport: string
+  /** 内置服务（进程内实现，不落库），只用于在列表里补一条可选行。 */
+  builtin?: boolean
 }
+
+/** 与后端 internal/mcpserver 的 BuiltinServerName 保持一致。 */
+const BUILTIN_MCP_NAME = 'clawbench'
 
 const props = defineProps<{ agent: AgentLike | null }>()
 const { t } = useI18n()
@@ -109,7 +114,11 @@ const saving = ref(false)
 
 const servers = computed<McpServerLike[]>(() => {
   const raw = getServerValue('mcp.servers')
-  return Array.isArray(raw) ? (raw as McpServerLike[]) : []
+  const list = Array.isArray(raw) ? (raw as McpServerLike[]) : []
+  // 内置服务不落库，这里补一条让用户能像普通服务一样勾选。
+  // 用户若自己配了同名服务，则沿用用户那条（与后端「同名即覆盖」一致）。
+  if (list.some((s) => s.name === BUILTIN_MCP_NAME)) return list
+  return [...list, { name: BUILTIN_MCP_NAME, transport: 'stdio', builtin: true }]
 })
 
 /**
@@ -244,6 +253,13 @@ watch(
 }
 .agent-mcp__name {
   color: var(--text-primary);
+}
+.agent-mcp__badge {
+  font-size: var(--font-size-sm);
+  color: var(--accent-color);
+  background: color-mix(in srgb, var(--accent-color) 15%, transparent);
+  border-radius: var(--radius-sm);
+  padding: 0 var(--space-2);
 }
 .agent-mcp__transport {
   font-size: var(--font-size-sm);

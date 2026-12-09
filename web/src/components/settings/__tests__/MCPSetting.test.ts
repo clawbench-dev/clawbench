@@ -122,6 +122,17 @@ describe('MCPSetting', () => {
     expect(rows[1].text()).toContain('https://x/mcp')
   })
 
+  it('hides a stored server named clawbench (the built-in row already represents it)', () => {
+    // 内置服务有单独的一行；用户列表里若残存同名条目，不能重复显示。
+    const wrapper = mountSetting([
+      { name: 'clawbench', transport: 'stdio', command: 'clawbench' },
+      { name: 'websearch', transport: 'stdio', command: 'node', args: ['a.js'] },
+    ])
+    const userRows = wrapper.findAll('.mcp-row:not(.mcp-row--builtin)')
+    expect(userRows).toHaveLength(1)
+    expect(userRows[0].text()).toContain('websearch')
+  })
+
   it('adds a stdio server with parsed args and env', async () => {
     const wrapper = mountSetting([])
     await wrapper.find('input[placeholder="名称"]').setValue('srv')

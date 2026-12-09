@@ -165,9 +165,15 @@ const testingName = ref<string | null>(null)
 /** Per-server result, keyed by name so it survives a re-render of the row. */
 const testResults = ref<Record<string, { success: boolean; message: string }>>({})
 
+/** 内置服务名：有单独的「内置」行展示，不应再出现在用户可编辑的服务列表里。 */
+const BUILTIN_MCP_NAME = 'clawbench'
+
 const servers = computed<McpServer[]>(() => {
   const raw = getServerValue('mcp.servers')
-  return Array.isArray(raw) ? (raw as McpServer[]) : []
+  const list = Array.isArray(raw) ? (raw as McpServer[]) : []
+  // 内置服务有自己的一行（.mcp-row--builtin），同名条目若混进用户列表就过滤掉，
+  // 免得同一个服务出现两遍。
+  return list.filter((s) => s.name !== BUILTIN_MCP_NAME)
 })
 
 const draft = reactive({

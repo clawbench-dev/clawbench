@@ -335,3 +335,67 @@ func TestMCPPolicyVersion_UnsupportedBackend(t *testing.T) {
 
 	require.Empty(t, MCPPolicyVersion("missing"), "unknown agent → no version")
 }
+
+// withBuiltinProvider 临时把内置服务 provider 换成一个固定桩，结束后恢复默认。
+func withBuiltinProvider(t *testing.T, srv MCPServer, ok bool) {
+	t.Helper()
+	orig := builtinServerProvider
+	RegisterBuiltinServer(func() (MCPServer, bool) { return srv, ok })
+	t.Cleanup(func() { builtinServerProvider = orig })
+}
+
+// 内置虚拟服务：all 策略出现；selected 勾了才出现；selected 没勾、none 不出现。
+func TestResolveMCPServers_BuiltinVirtualServer(t *testing.T) {
+	builtin := MCPServer{Name: BuiltinMCPServerName, Transport: MCPTransportStdio, Command: "clawbench"}
+	withBuiltinProvider(t, builtin, true)
+
+	caps := MCPCapabilities{HTTP: true, SSE: true}
+
+	t.Run("all 含内置", func(t *testing.T) {
+		withMCPTestState(t, nil, &Agent{ID: "ag", Backend: "codebuddy", MCPServers: MCPServerPolicy{Mode: MCPPolicyAll}})
+		got := ResolveMCPServers("ag", caps)
+		require.Len(t, got, 1)
+		require.Equal(t, BuiltinMCPServerName, got[0].Name)
+	})
+	t.Run("selected 勾了含", func(t *testing.T) {
+		withMCPTestState(t, nil, &Agent{ID: "ag", Backend: "codebuddy",
+			MCPServers: MCPServerPolicy{Mode: MCPPolicySelected, Names: []string{BuiltinMCPServerName}}})
+		got := ResolveMCPServers("ag", caps)
+		require.Len(t, got, 1)
+		require.Equal(t, BuiltinMCPServerName, got[0].Name)
+	})
+	t.Run("selected 没勾不含", func(t *testing.T) {
+		withMCPTestState(t, nil, &Agent{ID: "ag", Backend: "codebuddy",
+			MCPServers: MCPServerPolicy{Mode: MCPPolicySelected, Names: []string{"other"}}})
+		require.Empty(t, ResolveMCPServers("ag", caps))
+	})
+	t.Run("none 不含", func(t *testing.T) {
+		withMCPTestState(t, nil, &Agent{ID: "ag", Backend: "codebuddy", MCPServers: MCPServerPolicy{Mode: MCPPolicyNone}})
+		require.Empty(t, ResolveMCPServers("ag", caps))
+	})
+	t.Run("provider 未注册时不出现", func(t *testing.T) {
+		withBuiltinProvider(t, MCPServer{}, false)
+		withMCPTestState(t, nil, &Agent{ID: "ag", Backend: "codebuddy", MCPServers: MCPServerPolicy{Mode: MCPPolicyAll}})
+		require.Empty(t, ResolveMCPServers("ag", caps))
+	})
+}
+
+// 勾选状态变化必须改变版本号，否则会话不会重建。
+func TestMCPPolicyVersion_BuiltinToggleChangesVersion(t *testing.T) {
+	builtin := MCPServer{Name: BuiltinMCPServerName, Transport: MCPTransportStdio, Command: "clawbench"}
+	withBuiltinProvider(t, builtin, true)
+
+	withMCPTestState(t, nil, &Agent{ID: "ag", Backend: "codebuddy",
+		MCPServers: MCPServerPolicy{Mode: MCPPolicySelected, Names: []string{"other"}}})
+	without := MCPPolicyVersion("ag")
+
+	agentsMu.Lock()
+	Agents["ag"].MCPServers = MCPServerPolicy{Mode: MCPPolicySelected, Names: []string{"other", BuiltinMCPServerName}}
+	agentsMu.Unlock()
+	withBuiltin := MCPPolicyVersion("ag")
+
+	require.NotEqual(t, without, withBuiltin, "勾上内置后版本号必须变")
+
+	// 同一份配置重复算必须稳定（不抖动）。
+	require.Equal(t, withBuiltin, MCPPolicyVersion("ag"))
+}

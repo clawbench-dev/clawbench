@@ -6,10 +6,12 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/http/cookiejar"
 	"net/url"
@@ -72,10 +74,13 @@ func NewGateway(baseURL, dataDir string) *Gateway {
 
 // newGatewayTransport 构造回调用的 HTTP 传输。
 //
-// 主进程用 --gen-cert 生成的自签证书开启 HTTPS 时，base_url 是 https，
-// 子进程用默认信任链会报 x509: certificate signed by unknown authority。
-// 所以对 https 把主进程实际的证书（{certDir}/*.pem）加进 RootCAs——
-// **绝不**用 InsecureSkipVerify：那样等于对任何自签证书放行，中间人可乘。
+// 主进程用 HTTPS 时，base_url 是 https://127.0.0.1:<port>（回环地址，不经外网）。
+// 证书上写的是域名（例如 xulongzhe.top），于是链能验过、名字对不上，报
+// x509: certificate is valid for xulongzhe.top, not 127.0.0.1。
+//
+// 处理办法：**连接仍然打到 127.0.0.1**，只是把 TLS 校验用的 ServerName
+// 换成这张证书自己声明的域名。这样既不绕外网、也不关校验（**绝不**用
+// InsecureSkipVerify：那等于对任何自签证书放行，中间人可乘）。
 //
 // http 时返回默认传输（不需要额外信任）。
 func newGatewayTransport(baseURL, dataDir string) http.RoundTripper {
@@ -89,11 +94,111 @@ func newGatewayTransport(baseURL, dataDir string) http.RoundTripper {
 	// 与主进程/--gen-cert 用同一套目录解析：先看 config.yaml 的 tls.cert_dir，
 	// 再看默认的 {DataDir}/config/tls。子进程不加载完整配置，只读这一段。
 	dir := resolveCertDir(dataDir)
-	added := addPEMsToPool(pool, dir)
-	if added == 0 {
+	certs := loadCertificates(dir)
+	if len(certs) == 0 {
 		slog.Warn("mcp-server: HTTPS 已启用但没找到可信任的证书文件，回调可能失败", "dir", dir)
 	}
-	return &http.Transport{TLSClientConfig: &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12}}
+	for _, c := range certs {
+		pool.AddCert(c)
+	}
+	cfg := &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12}
+	if name := serverNameFor(baseURL, certs); name != "" {
+		cfg.ServerName = name
+	}
+	return &http.Transport{TLSClientConfig: cfg}
+}
+
+// serverNameFor 决定 TLS 校验该用哪个名字。
+//
+// 只在「base_url 的地址不被证书覆盖、但证书里有可用的域名」时才返回名字：
+//   - base_url 已经是域名且证书里有它 → 返回空，按默认行为校验；
+//   - base_url 是 IP 且证书的 IP 白名单里有它（--gen-cert 生成的自签证书
+//     就是这样）→ 返回空，同样不用改；
+//   - 否则取证书里第一个非通配的 DNS 名，交给 tls.Config.ServerName。
+//
+// 通配符（*.example.com）不能直接当 ServerName 用，所以跳过；找不到就返回空，
+// 让校验按原样失败，而不是悄悄放行。
+func serverNameFor(baseURL string, certs []*x509.Certificate) string {
+	u, err := url.Parse(baseURL)
+	if err != nil {
+		return ""
+	}
+	host := u.Hostname()
+	if host == "" {
+		return ""
+	}
+	now := time.Now()
+
+	// 证书已经覆盖这个地址（IP 或域名），不需要改名字。
+	for _, c := range certs {
+		if !certUsable(c, now) {
+			continue
+		}
+		if ip := net.ParseIP(host); ip != nil {
+			for _, certIP := range c.IPAddresses {
+				if certIP.Equal(ip) {
+					return ""
+				}
+			}
+			continue
+		}
+		if err := c.VerifyHostname(host); err == nil {
+			return ""
+		}
+	}
+
+	// 没覆盖：取一个能当 ServerName 用的域名（优先非通配）。
+	for _, c := range certs {
+		if !certUsable(c, now) {
+			continue
+		}
+		for _, name := range c.DNSNames {
+			if !strings.HasPrefix(name, "*.") {
+				return name
+			}
+		}
+	}
+	return ""
+}
+
+// certUsable 判断证书当前是否在有效期内。
+func certUsable(c *x509.Certificate, now time.Time) bool {
+	return !now.Before(c.NotBefore) && !now.After(c.NotAfter)
+}
+
+// loadCertificates 读出目录下所有 *.pem 里的 CERTIFICATE 块。
+// 私钥/非证书 PEM 块会被跳过；解析失败的文件整份忽略。
+func loadCertificates(dir string) []*x509.Certificate {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil
+	}
+	var out []*x509.Certificate
+	for _, e := range entries {
+		if e.IsDir() || !strings.HasSuffix(strings.ToLower(e.Name()), ".pem") {
+			continue
+		}
+		data, err := os.ReadFile(filepath.Join(dir, e.Name()))
+		if err != nil {
+			continue
+		}
+		for {
+			var block *pem.Block
+			block, data = pem.Decode(data)
+			if block == nil {
+				break
+			}
+			if block.Type != "CERTIFICATE" {
+				continue
+			}
+			c, err := x509.ParseCertificate(block.Bytes)
+			if err != nil {
+				continue
+			}
+			out = append(out, c)
+		}
+	}
+	return out
 }
 
 // resolveCertDir 与 cmd/server 的 certDirForCLI 同一逻辑：config.yaml 的
@@ -111,29 +216,6 @@ func resolveCertDir(dataDir string) string {
 		}
 	}
 	return filepath.Join(dataDir, "config", "tls")
-}
-
-// addPEMsToPool 把目录下所有 *.pem 的 CERTIFICATE 块加进 pool，返回加成功的
-// 文件数。私钥/非证书 PEM 块会被跳过。
-func addPEMsToPool(pool *x509.CertPool, dir string) int {
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return 0
-	}
-	added := 0
-	for _, e := range entries {
-		if e.IsDir() || !strings.HasSuffix(strings.ToLower(e.Name()), ".pem") {
-			continue
-		}
-		data, err := os.ReadFile(filepath.Join(dir, e.Name()))
-		if err != nil {
-			continue
-		}
-		if pool.AppendCertsFromPEM(data) {
-			added++
-		}
-	}
-	return added
 }
 
 // Project 返回当前项目路径。

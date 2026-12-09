@@ -100,6 +100,11 @@ func resetCaches() {
 // 处理器内部只在被调用时才用到 gw。
 func collectAll() []toolDef {
 	catalogOnce.Do(func() {
+		// 先清空登记表：collectAll 可能在被 resetCaches 冲掉缓存后重跑，
+		// 而 addTool 是往 registration 里**追加**的，不清就会把每个工具登记两遍。
+		regMu.Lock()
+		registration = nil
+		regMu.Unlock()
 		// 在一个临时 Server 上完整注册一次，让每个工具的 addTool 把定义与处理器
 		// 记进登记表。
 		tmp := mcp.NewServer(&mcp.Implementation{Name: "clawbench-catalog", Version: "0"}, nil)
@@ -108,7 +113,15 @@ func collectAll() []toolDef {
 		}
 		entries := registeredEntries()
 		catalogDefs = make([]toolDef, 0, len(entries))
+		// 按名字去重：登记表本身是按名字覆盖的，但测试会在替换注册表时
+		// 反复冲缓存，历史上出现过同一工具被记两次。去重放在这里最稳，
+		// 上层拿到的目录永远是「一个名字一条」。
+		seen := make(map[string]bool, len(entries))
 		for _, e := range entries {
+			if seen[e.tool.Name] {
+				continue
+			}
+			seen[e.tool.Name] = true
 			catalogDefs = append(catalogDefs, toolDef{tool: e.tool})
 		}
 	})
@@ -265,6 +278,10 @@ func toolNames() []string {
 // catalogEntries 返回按分组顺序排好的应用目录。
 func catalogEntries() []catalogEntry {
 	catalogEntryOnce.Do(func() {
+		// 先清空：缓存被测试冲掉后会重跑，而下面是 append，
+		// 不清就会把每个工具记两遍（目录里出现重复项）。
+		catalog = nil
+		readOnlyNames = nil
 		groupOrder := map[string]int{}
 		for i, g := range Groups() {
 			groupOrder[g] = i
