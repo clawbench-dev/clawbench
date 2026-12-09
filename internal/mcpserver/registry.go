@@ -1,0 +1,340 @@
+package mcpserver
+
+import (
+	"encoding/json"
+	"sort"
+	"sync"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+)
+
+// RegisterFunc 是一个工具模块的注册函数：拿到 server 与回调客户端后，
+// 自己调用 addTool 注册所负责的工具。
+//
+// 工具模块各占一个文件（tools_xxx.go），在 init() 里调 register(toolsXxx)。
+// 新增模块不需要改本文件，也就不会和并行开发的模块冲突。
+type RegisterFunc func(*mcp.Server, *Gateway)
+
+// toolDef 是一条工具定义（已由 SDK 构造好 schema）。
+type toolDef struct {
+	tool *mcp.Tool
+}
+
+// registry 保存全部模块注册函数。只在各模块的 init() 与测试里读写；
+// init 完成后就不再变化，无需加锁。
+var registry []RegisterFunc
+
+// register 由工具模块的 init() 调用。
+func register(f RegisterFunc) {
+	registry = append(registry, f)
+}
+
+// regEntry 是一条注册记录：工具定义 + 「把它注册到任意 server 上」的闭包。
+//
+// 存闭包而不是处理器，因为 mcp.AddTool 的处理器是 ToolHandlerFor[In,Out]，
+// 每经过一次泛型调用就变成一个与 In/Out 绑定的具体类型，无法统一成
+// mcp.ToolHandler；而闭包里已经捕获了具体的 In/Out，重新注册是类型安全的，
+// schema 也由 SDK 再算一次（与直接注册完全一致）。
+type regEntry struct {
+	tool    *mcp.Tool
+	install func(*mcp.Server)
+}
+
+// 登记表：addTool 每调用一次就追加一条（见 addtool.go）。
+//
+// 这是拿到「工具名 → 处理器」的唯一途径：SDK 的 mcp.AddTool 强制收
+// *mcp.Server，在别的类型上用同名方法截获不到；*mcp.Server 也不导出工具表
+// 或处理器。所以工具文件的注册入口改成 addTool，它先记在这里再交给 SDK。
+var (
+	regMu        sync.Mutex
+	registration []regEntry
+)
+
+// recordRegistration 记录一次注册；同名以最新一次为准（SDK 的 AddTool 是替换语义）。
+func recordRegistration(tool *mcp.Tool, install func(*mcp.Server)) {
+	regMu.Lock()
+	defer regMu.Unlock()
+	for i, e := range registration {
+		if e.tool.Name == tool.Name {
+			registration[i] = regEntry{tool: tool, install: install}
+			return
+		}
+	}
+	registration = append(registration, regEntry{tool: tool, install: install})
+}
+
+// registeredEntries 返回登记表副本。
+func registeredEntries() []regEntry {
+	regMu.Lock()
+	defer regMu.Unlock()
+	out := make([]regEntry, len(registration))
+	copy(out, registration)
+	return out
+}
+
+// allRegistrations 返回全部注册函数（按注册顺序的副本）。
+func allRegistrations() []RegisterFunc {
+	out := make([]RegisterFunc, len(registry))
+	copy(out, registry)
+	return out
+}
+
+var (
+	catalogOnce sync.Once
+	catalogDefs []toolDef
+)
+
+// resetCaches 清空全部派生缓存，只给测试用（替换注册表后必须一并清掉）。
+func resetCaches() {
+	catalogOnce = sync.Once{}
+	catalogEntryOnce = sync.Once{}
+	catalogDefs, catalog, readOnlyNames = nil, nil, nil
+	regMu.Lock()
+	registration = nil
+	regMu.Unlock()
+}
+
+// collectAll 跑一遍全部模块的注册，得到完整的工具定义表（不含任何过滤）。
+//
+// 模块注册函数拿到的 gw 是 nil：这是**纯登记**，不执行任何工具逻辑，
+// 处理器内部只在被调用时才用到 gw。
+func collectAll() []toolDef {
+	catalogOnce.Do(func() {
+		// 在一个临时 Server 上完整注册一次，让每个工具的 addTool 把定义与处理器
+		// 记进登记表。
+		tmp := mcp.NewServer(&mcp.Implementation{Name: "clawbench-catalog", Version: "0"}, nil)
+		for _, f := range allRegistrations() {
+			f(tmp, nil)
+		}
+		entries := registeredEntries()
+		catalogDefs = make([]toolDef, 0, len(entries))
+		for _, e := range entries {
+			catalogDefs = append(catalogDefs, toolDef{tool: e.tool})
+		}
+	})
+	return catalogDefs
+}
+
+// registerAll 把模块注册到真正的 server 上。
+//
+// enabled 为 nil 表示不过滤（全部注册）。这是**测试入口**用的语义，生产路径
+// 永远传非 nil 的 map：开关加载失败时 Run 直接报错退出，不会以「全开」兜底。
+//
+// enabled 非 nil 时只注册它点名的工具；**空 map 表示一个都不注册**——用户
+// 明确把工具全关掉就要真的全关，不能当成「没配置所以全开」。
+func registerAll(srv *mcp.Server, gw *Gateway, enabled map[string]bool) {
+	// 先把各模块完整跑一遍。其中的 addTool 会同时做两件事：记登记表，
+	// 并按下面的 enabled 决定要不要直接注册到 srv。
+	pass := srv
+	if enabled != nil {
+		pass = mcp.NewServer(&mcp.Implementation{Name: "clawbench-filter", Version: "0"}, nil)
+	}
+	for _, f := range allRegistrations() {
+		f(pass, gw)
+	}
+	if enabled == nil {
+		return
+	}
+	// 过滤：只把启用的工具重新注册到真正对外服务的 server 上。
+	for _, e := range registeredEntries() {
+		if !enabled[e.tool.Name] {
+			continue
+		}
+		e.install(srv)
+	}
+}
+
+// toolMeta 是工具的静态元数据（代码内维护，与开关无关）。
+type toolMeta struct {
+	Label     string
+	Group     string
+	ReadOnly  bool
+	Dangerous bool
+}
+
+// 分组键固定五类。**必须是英文 key**：前端用它查 i18n 文案，也用它做分组
+// 匹配；返回中文会让前端全部落到「其他」兜底组。
+const (
+	GroupSearch = "search"
+	GroupTask   = "task"
+	GroupAgent  = "agent"
+	GroupConfig = "config"
+	GroupTodo   = "todo"
+)
+
+// Groups 返回分组顺序。
+func Groups() []string {
+	return []string{GroupSearch, GroupTask, GroupAgent, GroupConfig, GroupTodo}
+}
+
+// toolMetas 是工具的静态分类表：中文标签、分组、是否只读、是否危险。
+//
+// 名字必须与 tools_*.go 里 AddTool 的 Name 一致；两者由测试钉住
+// （缺一条元数据或多一条不存在的工具都会红），所以新增工具的人必须在这里补一行。
+//
+// 只读：list_* / get_* / search_* / query_usage / read_user_guide。
+// 危险：删除类 + 改配置。危险的工具即便被勾选启用，执行时仍由
+// internal/confirm 强制弹窗——开关只决定「暴不暴露」，不放宽这一步。
+var toolMetas = map[string]toolMeta{
+	// 检索与知识库
+	"search_conversations":  {Label: "搜索历史对话", Group: GroupSearch, ReadOnly: true},
+	"list_projects":         {Label: "列出项目", Group: GroupSearch, ReadOnly: true},
+	"get_message":           {Label: "读取历史消息", Group: GroupSearch, ReadOnly: true},
+	"get_session":           {Label: "读取历史会话", Group: GroupSearch, ReadOnly: true},
+	"search_sessions":       {Label: "按会话搜索对话", Group: GroupSearch, ReadOnly: true},
+	"search_knowledge_base": {Label: "搜索知识库", Group: GroupSearch, ReadOnly: true},
+	"list_kb_collections":   {Label: "列出知识库合集", Group: GroupSearch, ReadOnly: true},
+	"list_kb_documents":     {Label: "列出知识库文档", Group: GroupSearch, ReadOnly: true},
+	"query_usage":           {Label: "查询用量与花费", Group: GroupSearch, ReadOnly: true},
+	"read_user_guide":       {Label: "阅读用户手册", Group: GroupSearch, ReadOnly: true},
+
+	// 任务 + Forge
+	"list_tasks":           {Label: "列出定时任务", Group: GroupTask, ReadOnly: true},
+	"get_task":             {Label: "查看定时任务", Group: GroupTask, ReadOnly: true},
+	"list_task_executions": {Label: "查看任务执行记录", Group: GroupTask, ReadOnly: true},
+	"get_forge_binding":    {Label: "查看仓库绑定", Group: GroupTask, ReadOnly: true},
+	"create_task":          {Label: "新建定时任务", Group: GroupTask},
+	"update_task":          {Label: "修改定时任务", Group: GroupTask},
+	"delete_task":          {Label: "删除定时任务", Group: GroupTask, Dangerous: true},
+
+	// 智能体
+	"list_agents":          {Label: "列出智能体", Group: GroupAgent, ReadOnly: true},
+	"get_agent":            {Label: "查看智能体", Group: GroupAgent, ReadOnly: true},
+	"create_agent":         {Label: "新建智能体", Group: GroupAgent},
+	"update_agent":         {Label: "修改智能体设置", Group: GroupAgent, Dangerous: true},
+	"delete_agent":         {Label: "删除智能体", Group: GroupAgent, Dangerous: true},
+	"self_test_agent":      {Label: "智能体自检", Group: GroupAgent},
+	"deep_self_test_agent": {Label: "智能体深度自检", Group: GroupAgent},
+
+	// 配置
+	"list_mcp_servers":        {Label: "列出 MCP 服务", Group: GroupConfig, ReadOnly: true},
+	"update_mcp_servers":      {Label: "修改 MCP 服务列表", Group: GroupConfig, Dangerous: true},
+	"get_agent_mcp_policy":    {Label: "查看智能体的 MCP 策略", Group: GroupConfig, ReadOnly: true},
+	"update_agent_mcp_policy": {Label: "修改智能体的 MCP 策略", Group: GroupConfig, Dangerous: true},
+
+	// 待办
+	"list_todos":  {Label: "列出待办", Group: GroupTodo, ReadOnly: true},
+	"get_todo":    {Label: "查看待办", Group: GroupTodo, ReadOnly: true},
+	"create_todo": {Label: "新建待办", Group: GroupTodo},
+	"toggle_todo": {Label: "切换待办完成状态", Group: GroupTodo},
+	"delete_todo": {Label: "删除待办", Group: GroupTodo, Dangerous: true},
+}
+
+// ToolInfo 是 GET/PUT /api/mcp/tools 里描述一个工具的形状。
+type ToolInfo struct {
+	Name        string `json:"name"`
+	Label       string `json:"label"`
+	Group       string `json:"group"`
+	Description string `json:"description"`
+	ReadOnly    bool   `json:"readOnly"`
+	Dangerous   bool   `json:"dangerous"`
+	// Bytes 是这个工具定义（名称 + 描述 + 输入 schema）序列化后的字节数，
+	// 用于让用户直观看到「勾选它要占多少上下文」。
+	Bytes   int  `json:"bytes"`
+	Enabled bool `json:"enabled"`
+}
+
+// catalogEntry 是 Catalog 的原始数据：某个工具的全部静态信息（enabled 由调用方决定）。
+type catalogEntry struct {
+	Name        string
+	Label       string
+	Group       string
+	Description string
+	ReadOnly    bool
+	Dangerous   bool
+	Bytes       int
+}
+
+// 目录与默认启用集合在进程内只算一次。
+var (
+	catalogEntryOnce sync.Once
+	catalog          []catalogEntry
+	readOnlyNames    []string
+)
+
+// toolNames 返回全部业务工具名（不含临时验证用的 ping）。
+func toolNames() []string {
+	entries := catalogEntries()
+	names := make([]string, 0, len(entries))
+	for _, e := range entries {
+		names = append(names, e.Name)
+	}
+	return names
+}
+
+// catalogEntries 返回按分组顺序排好的应用目录。
+func catalogEntries() []catalogEntry {
+	catalogEntryOnce.Do(func() {
+		groupOrder := map[string]int{}
+		for i, g := range Groups() {
+			groupOrder[g] = i
+		}
+		for _, d := range collectAll() {
+			name := d.tool.Name
+			if _, ok := toolMetas[name]; !ok {
+				// 有工具没登记元数据：宁可在启动期炸掉，也不要悄悄少一个工具
+				// 或让它落进哪个不知道的分组。测试会先一步抓到。
+				panic("mcpserver: 工具 " + name + " 缺少元数据（见 toolMetas）")
+			}
+			meta := toolMetas[name]
+			catalog = append(catalog, catalogEntry{
+				Name:        name,
+				Label:       meta.Label,
+				Group:       meta.Group,
+				Description: d.tool.Description,
+				ReadOnly:    meta.ReadOnly,
+				Dangerous:   meta.Dangerous,
+				Bytes:       toolDefBytes(d.tool),
+			})
+		}
+		sort.SliceStable(catalog, func(i, j int) bool {
+			gi, gj := groupOrder[catalog[i].Group], groupOrder[catalog[j].Group]
+			if gi != gj {
+				return gi < gj
+			}
+			return catalog[i].Name < catalog[j].Name
+		})
+		for _, e := range catalog {
+			if e.ReadOnly {
+				readOnlyNames = append(readOnlyNames, e.Name)
+			}
+		}
+	})
+	return catalog
+}
+
+// toolDefBytes 是工具定义序列化后的大小。
+func toolDefBytes(t *mcp.Tool) int {
+	b, err := json.Marshal(t)
+	if err != nil {
+		return 0
+	}
+	return len(b)
+}
+
+// Catalog 返回工具清单，enabled 为当前启用集合；enabled 为 nil 表示「全部」。
+func Catalog(enabled map[string]bool) []ToolInfo {
+	entries := catalogEntries()
+	out := make([]ToolInfo, 0, len(entries))
+	for _, e := range entries {
+		out = append(out, ToolInfo{
+			Name:        e.Name,
+			Label:       e.Label,
+			Group:       e.Group,
+			Description: e.Description,
+			ReadOnly:    e.ReadOnly,
+			Dangerous:   e.Dangerous,
+			Bytes:       e.Bytes,
+			Enabled:     enabled == nil || enabled[e.Name],
+		})
+	}
+	return out
+}
+
+// defaultEnabledNames 返回默认启用集合：全部工具。
+//
+// 默认全开是产品决定——开箱即用，不想用的由用户在设置页按组或逐个取消。
+// 之前默认只开只读，用户反馈那样等于「装了但一半功能用不了」，还要自己找。
+func defaultEnabledNames() []string {
+	return toolNames()
+}

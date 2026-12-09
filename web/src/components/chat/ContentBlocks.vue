@@ -535,18 +535,14 @@
         </template>
       </template>
 
-      <!-- Text block with slash command badge (agent /command or ClawBench /cb-* command).
-           The leading icon is what tells the kinds apart (Bot = agent command,
-           Wrench = ClawBench built-in) — colour alone was too subtle, and a
-           solid fill reads as heavy/ugly inside the user bubble.
-
+      <!-- Text block with slash command badge (agent /command).
            USER MESSAGES ONLY: the badge means "this is what the user sent as a
            command". An assistant reply starting with "/tmp 已 100% 满…" (a
            sentence beginning with a path) or "#1 …" would otherwise lose its
            Markdown rendering and show a bogus "/tmp" / "#1" command chip. -->
       <template v-else-if="block.type === 'text' && isUserMessage && extractSlashCommand(block.text || '')">
-        <span class="slash-command-badge" :class="{ 'clawbench-command-badge': extractSlashCommand(block.text)!.clawbench }">
-          <component :is="extractSlashCommand(block.text)!.clawbench ? Wrench : Bot" :size="12" class="command-badge-icon" />
+        <span class="slash-command-badge">
+          <Bot :size="12" class="command-badge-icon" />
           {{ extractSlashCommand(block.text)!.command }}
         </span>
         <span v-if="extractSlashCommand(block.text)!.rest.trim()" class="at-command-rest">{{ extractSlashCommand(block.text)!.rest.trim() }}</span>
@@ -588,7 +584,7 @@ import { getToolIcon, toolDisplayName } from '@/utils/icons'
 import { backgroundTaskLabels } from '@/utils/backgroundTaskLabels'
 import { toolCardSummary } from '@/utils/toolCardSummary'
 import { teamMemberColorVar } from '@/utils/teamMemberColor'
-import { Brain, ChevronDown, ChevronUp, AlertCircle, AlertTriangle, XCircle, CheckCircle2, CircleSlash, Bot, Wrench, Sparkles, Users, Layers, Clock } from 'lucide-vue-next'
+import { Brain, ChevronDown, ChevronUp, AlertCircle, AlertTriangle, XCircle, CheckCircle2, CircleSlash, Bot, Sparkles, Users, Layers, Clock } from 'lucide-vue-next'
 import RichTextBlock from '@/components/chat/RichTextBlock.vue'
 import CardHost from '@/components/chat/CardHost.vue'
 import TaskChatCard from '@/components/chat/TaskChatCard.vue'
@@ -3923,22 +3919,6 @@ onUnmounted(() => {
 
 /* Inside user bubble: use white-based palette for contrast against colored background */
 .chat-message.user .slash-command-badge {
-  background: rgba(255, 255, 255, 0.2);
-  color: rgba(255, 255, 255, 0.95);
-}
-
-/* ClawBench built-in command badge (/cb-*) — purple, distinct from agent blue */
-.slash-command-badge.clawbench-command-badge {
-  background: color-mix(in srgb, #8b5cf6 15%, transparent);
-  color: #8b5cf6;
-}
-
-:root[data-theme-base="dark"] .slash-command-badge.clawbench-command-badge {
-  background: color-mix(in srgb, #a78bfa 15%, transparent);
-  color: #a78bfa;
-}
-
-.chat-message.user .slash-command-badge.clawbench-command-badge {
   background: rgba(255, 255, 255, 0.2);
   color: rgba(255, 255, 255, 0.95);
 }

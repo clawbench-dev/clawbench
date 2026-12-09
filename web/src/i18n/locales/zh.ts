@@ -1105,14 +1105,6 @@ export default {
       stopUnknownMember: '成员',
     },
     clawbenchCommand: {
-      chatsearchDesc: '搜索聊天历史',
-      kbsearchDesc: '搜索知识库',
-      taskDesc: '管理任务',
-      todoDesc: '创建 / 查看待办，并在聊天里生成卡片',
-      usageDesc: '查看 token 用量',
-      userGuideDesc: '查阅 ClawBench 用户手册',
-      agentDesc: '创建 / 管理智能体，并跑集成测试验证',
-      mcpDesc: '配置 MCP 服务，并设置每个智能体能使用哪些',
       btwDesc: '顺便问一句（用摘要模型回答，不打扰当前会话）',
     },
     btw: {
@@ -2210,14 +2202,12 @@ export default {
     actionFailedDetail: '操作失败: {error}',
     // Advisory hint shown before the manual create form. The example is a
     // plain everyday request (a daily report) rather than developer jargon, so
-    // it reads as "AI can schedule anything" — and the command shown is the
-    // real built-in "/cb-task" (a "/task" shorthand does not exist and would
-    // be forwarded to the agent as an unknown command).
+    // it reads as "AI can schedule anything".
     createHint: {
       title: '使用 AI 管理任务更便捷',
       desc: '在对话中直接说出你想让 AI 定时做什么，它就会帮你创建好任务，不用逐项填表单。',
       exampleLabel: '比如在对话中输入：',
-      exampleCommand: '/cb-task 每天下午6点帮我把今天的工作整理成日报',
+      exampleCommand: '帮我建一个每天下午六点的日报任务',
       manual: '我要手动创建',
       dontShowAgain: '不再提示',
     },
@@ -5175,6 +5165,27 @@ export default {
       mcpTest: '测试',
       mcpTesting: '测试中…',
       mcpTestHint: '真实连接一次：完成 MCP 握手并列出工具。能保存不代表能用。',
+      mcpBuiltIn: '内置',
+      mcpBuiltInSummary: '已启用 {enabled}/{total} 个工具',
+      mcpToolsConfigure: '配置工具',
+      mcpToolsTitle: 'ClawBench 工具',
+      mcpToolsIntro: '不勾选的工具不会出现在模型面前，也不占上下文。取消勾选后，正在进行的对话需要重连才会生效。',
+      mcpToolsSelectAll: '全选',
+      mcpToolsSelectNone: '全不选',
+      mcpToolsSelectReadOnly: '只选只读',
+      mcpToolsToggleGroup: '全选或取消本组',
+      mcpToolsLoadFailed: '加载工具列表失败，请关闭后重试。',
+      mcpToolsSaveFailed: '保存失败：{reason}',
+      mcpToolsSelected: '已选 {count} 个工具',
+      mcpToolDanger: '危险',
+      mcpToolGroup: {
+        search: '检索与知识库',
+        task: '任务',
+        agent: '智能体',
+        config: '配置',
+        todo: '待办',
+        other: '其他',
+      },
       mcpAgentSection: 'MCP 服务',
       toolPolicySection: '工具权限',
       toolPolicyIntro: '这个智能体的工具由 ClawBench 自己实现，所以能精确控制它碰得到什么。不勾选的能力，工具根本不会给模型，模型也不知道它存在。',
@@ -6683,5 +6694,13 @@ export default {
     failed: '登录失败',
     expired: '二维码已过期',
     retry: '重新获取',
+  },
+  mcpConfirm: {
+    title: '需要你确认',
+    countdown: '{seconds} 秒后自动拒绝',
+    expired: '已超时，操作已取消',
+    allow: '允许',
+    reject: '拒绝',
+    notDelivered: '确认没送达，操作已取消',
   },
 } as const

@@ -69,6 +69,25 @@ func safeVersion(v string) string {
 	return v
 }
 
+// Locate returns the already-extracted manual directory without writing anything.
+//
+// It exists for the MCP subprocess: that process never runs Extract (Extract
+// removes the target directory and renames a temp copy into place, so two
+// processes doing it at once would destroy each other's copy). The subprocess
+// only needs to point read_user_guide at the copy the main server already
+// extracted.
+func Locate(dataDir, version string) (string, error) {
+	if dataDir == "" {
+		return "", fmt.Errorf("userguide: empty data dir")
+	}
+	dir := filepath.Join(dataDir, baseDirName, safeVersion(version))
+	info, err := os.Stat(dir)
+	if err != nil || !info.IsDir() {
+		return "", fmt.Errorf("userguide: 手册未提取（%s 不存在），请先启动 ClawBench 主服务", dir)
+	}
+	return dir, nil
+}
+
 // Extract writes the embedded manual to <dataDir>/user-guide/<version>/ and
 // removes every other version directory, returning the extracted path.
 //

@@ -1159,19 +1159,10 @@ function onUsagePopupUpdate(v) {
 //            (so `a@b` stays prose, but `请@某人` triggers); selecting
 //            attaches the file, removes the "@query" and keeps the menu open
 //            for multi-select.
-const clawbenchCommands = computed(() => {
-  return [
-    { key: '/cb-chatsearch', label: '/cb-chatsearch', description: t('chat.clawbenchCommand.chatsearchDesc') },
-    { key: '/cb-kbsearch', label: '/cb-kbsearch', description: t('chat.clawbenchCommand.kbsearchDesc') },
-    { key: '/cb-task', label: '/cb-task', description: t('chat.clawbenchCommand.taskDesc') },
-    { key: '/cb-todo', label: '/cb-todo', description: t('chat.clawbenchCommand.todoDesc') },
-    { key: '/cb-usage', label: '/cb-usage', description: t('chat.clawbenchCommand.usageDesc') },
-    { key: '/cb-user-guide', label: '/cb-user-guide', description: t('chat.clawbenchCommand.userGuideDesc') },
-    { key: '/cb-agent', label: '/cb-agent', description: t('chat.clawbenchCommand.agentDesc') },
-    { key: '/cb-mcp', label: '/cb-mcp', description: t('chat.clawbenchCommand.mcpDesc') },
-    { key: '/btw', label: '/btw', description: t('chat.clawbenchCommand.btwDesc') },
-  ]
-})
+// ClawBench 自己实现的斜杠命令（现在只剩 /btw；其余已改成 MCP 工具）。
+const clawbenchCommands = computed(() => [
+  { key: '/btw', label: '/btw', description: t('chat.clawbenchCommand.btwDesc') },
+])
 
 // ── /btw side question ──
 // "/btw <question>" is answered by ClawBench itself (the AI summary model) from

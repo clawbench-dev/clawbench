@@ -454,32 +454,16 @@ func AIChat(w http.ResponseWriter, r *http.Request) {
 	// Slash commands (e.g. /reload-plugins, /compact) must be sent as-is to ACP
 	// agents — they detect commands by the leading "/" prefix. Prepending file
 	// paths or system instructions would break command detection.
-	// ClawBench's own "/cb-*" commands share the "/" prefix but are NOT agent
-	// commands: they are injected locally below and must keep file prefixes.
-	isSlashCmd := ai.IsACPSlashCommand(req.Message) && !IsClawbenchCommand(req.Message)
+	isSlashCmd := ai.IsACPSlashCommand(req.Message)
 	if !isSlashCmd {
 		prompt = model.ApplyAttachmentPrefixes(prompt, validatedFilePaths, validatedDirPaths, attachmentParts)
 	}
 
-	// User-message command injection: detect on raw req.Message, prepend the
-	// rendered template to prompt. Must happen after file path prefixes are
-	// added so the AI sees both the injected context and file context, but
-	// detection is on raw req.Message (since file prefixes would break the
-	// "/cb-" prefix check and bury a leading "#").
-	//
-	// processCommandInjection dispatches every injection kind ("/cb-*" and the
-	// explicit "#skill" reference); a non-command is returned unchanged, which
-	// is read here as "no injection". The precondition check stays separate
-	// because it only applies to the built-in commands.
-	if IsClawbenchCommand(req.Message) && !clawbenchCommandPrecheck(w, r, req.Message) {
-		return
-	}
-	injected, injectErr := processCommandInjection(req.Message, projectPath, sessionID)
-	if injectErr != nil {
-		slog.Error("failed to render command injection", slog.String("err", injectErr.Error()))
-		writeLocalizedErrorf(w, r, http.StatusInternalServerError, "InternalError")
-		return
-	}
+	// User-message injection: the explicit "#skill" reference, detected on raw
+	// req.Message and prepended after the file path prefixes so the AI sees
+	// both. A message with no resolvable skill is returned unchanged, read here
+	// as "no injection".
+	injected := processSkillCommand(req.Message, projectPath)
 	if injected != req.Message {
 		prompt = injected + "\n\n" + prompt
 	}
@@ -1244,6 +1228,12 @@ func buildChatRequest(prompt, sessionID, projectPath, backendName, agentID, mode
 // table, and without the bound the question being answered is replayed as
 // context and reaches the model twice. A queued message is the one case where
 // the frontend cannot supply the id — it did not exist until the claim.
+//
+// The error result stays even though no branch currently fails: the direct-send
+// path returns one for injection rendering, and keeping the two builders the
+// same shape means a future failure path cannot silently drop the error here.
+//
+//nolint:unparam // error is part of the shared builder contract, see above
 func buildChatRequestFromQueue(qMsg model.QueuedMessage, msgID int64, sessionID, projectPath, backendName, agentID, fileDir string) (ai.ChatRequest, error) {
 	prompt := qMsg.Text
 	var filePaths, dirPaths []string
@@ -1282,15 +1272,9 @@ func buildChatRequestFromQueue(qMsg model.QueuedMessage, msgID int64, sessionID,
 	parts := model.ClassifyAttachments(qMsg.Files, lookup)
 	prompt = model.ApplyAttachmentPrefixes(prompt, filePaths, dirPaths, parts)
 
-	// User-message command injection for queued messages (same logic as the
-	// primary message path, via the shared dispatcher so the two cannot drift).
-	// A render failure means the embedded spec is unusable — surface it rather
-	// than sending the AI an incomplete contract.
-	injected, err := processCommandInjection(qMsg.Text, projectPath, sessionID)
-	if err != nil {
-		slog.Error("failed to render command injection", slog.String("err", err.Error()))
-		return ai.ChatRequest{}, err
-	}
+	// User-message injection for queued messages (same logic as the primary
+	// message path): only the explicit "#skill" reference remains.
+	injected := processSkillCommand(qMsg.Text, projectPath)
 	if injected != qMsg.Text {
 		prompt = injected + "\n\n" + prompt
 	}

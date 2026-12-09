@@ -1076,6 +1076,96 @@ paths:
                         defaultOn:
                           type: boolean
 
+  /api/mcp/tools:
+    get:
+      tags: [MCP]
+      summary: 列出 MCP 工具及其启用状态
+      description: |
+        返回全部 MCP 工具（名称、中文标签、分组、描述、是否只读、是否危险、
+        定义字节数、当前是否启用），以及启用数 / 总数。
+
+        工具级开关只控制「是否暴露给模型」：未启用的工具不会出现在 MCP 的
+        tools/list 里，也就不占上下文。**勾选不改变危险动作的执行前确认**——
+        delete_task 等勾上后照样会弹窗。配置变化需要新会话（MCP 子进程重连）
+        才生效。
+      operationId: mcpToolsList
+      responses:
+        "200":
+          description: 工具清单
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MCPTools"
+    put:
+      tags: [MCP]
+      summary: 保存 MCP 工具的启用集合
+      description: |
+        body 里 `enabled` 是启用工具的完整名单（不是增量）。未知工具名会被忽略；
+        `enabled: []` 表示一个都不启用（不是「全部启用」）。保存后返回与 GET
+        相同结构的当前状态。
+      operationId: mcpToolsUpdate
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [enabled]
+              properties:
+                enabled:
+                  type: array
+                  items: { type: string }
+                  description: 要启用的工具名完整列表
+      responses:
+        "200":
+          description: 保存后的工具清单
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MCPTools"
+        "400": { description: 请求体不合法（缺少 enabled 字段等） }
+        "500": { description: 读写开关文件失败 }
+  /api/mcp/confirm:
+    post:
+      tags: [MCP]
+      summary: 回答 MCP 危险动作的确认
+      description: |
+        用户在界面上点击「允许 / 拒绝」后调用，回答由 `mcp_tool_confirm`
+        WebSocket 事件推送过来的确认请求。
+
+        鉴权是普通登录态（与其它用户接口相同）：这个接口是人点按钮发起的，
+        不是工具进程发的，所以不接受 MCP 令牌。
+
+        返回 `404` 表示该确认不存在、已过期（2 分钟超时）或已被回答过——
+        重复点击不会让同一个危险动作执行两次。只是「确认请求」这一层，
+        真正执行仍由发起那个危险动作的 MCP 请求在放行后继续。
+      operationId: mcpConfirm
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [id, allow]
+              properties:
+                id:
+                  type: string
+                  description: 来自 mcp_tool_confirm 事件的 id
+                allow:
+                  type: boolean
+                  description: true 允许执行，false 拒绝
+      responses:
+        "200":
+          description: 已记录回答
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok: { type: boolean }
+        "400": { description: 请求体不合法 }
+        "404": { description: 确认不存在、已过期或已回答 }
+
   /api/config/password:
     post:
       tags: [Auth]
@@ -12654,6 +12744,26 @@ components:
             $ref: "#/components/schemas/ErrorResponse"
 
   schemas:
+    MCPTools:
+      type: object
+      required: [tools, enabledCount, totalCount]
+      properties:
+        tools:
+          type: array
+          items:
+            type: object
+            required: [name, label, group, description, readOnly, dangerous, bytes, enabled]
+            properties:
+              name: { type: string }
+              label: { type: string, description: 中文标签 }
+              group: { type: string, description: "固定五类之一：检索与知识库 / 任务 / 智能体 / 配置 / 待办" }
+              description: { type: string }
+              readOnly: { type: boolean }
+              dangerous: { type: boolean, description: 执行前需要用户在界面确认 }
+              bytes: { type: integer, description: 工具定义序列化后的字节数 }
+              enabled: { type: boolean }
+        enabledCount: { type: integer }
+        totalCount: { type: integer }
     KBCollection:
       type: object
       description: |

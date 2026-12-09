@@ -23,6 +23,10 @@ func ServeHealth(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// HealthResponse 公开给 MCP 服务端复用 /api/health 的响应形状
+// （internal/mcpserver 的 ping 工具），避免在那侧复制一份字段。
+type HealthResponse = healthResponse
+
 type healthResponse struct {
 	App     string `json:"app"`
 	Version string `json:"version"`

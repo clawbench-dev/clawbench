@@ -1,7 +1,6 @@
 package handler
 
 import (
-	"strings"
 	"testing"
 
 	"clawbench/internal/model"
@@ -9,20 +8,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
-
-// renderMCPTemplate must substitute every placeholder it advertises: a raw
-// "{{ENDPOINTS}}" reaching the AI would make the command useless, and a missing
-// auth block would 401 on every call.
-func TestRenderMCPTemplate_SubstitutesPlaceholders(t *testing.T) {
-	out, err := renderMCPTemplate("/tmp/proj")
-	require.NoError(t, err)
-	assert.NotContains(t, out, "{{ENDPOINTS}}")
-	assert.NotContains(t, out, "{{BASE_URL}}")
-	assert.NotContains(t, out, "{{PROJECT_COOKIE}}")
-	assert.NotContains(t, out, "{{PROJECT_PATH}}")
-	assert.Contains(t, out, "/tmp/proj")
-	assert.NotEmpty(t, strings.TrimSpace(out))
-}
 
 // explicitAgentRejection names the reason an agent cannot be used here, and
 // returns "" for the cases the caller handles itself (no id, unknown id) so the

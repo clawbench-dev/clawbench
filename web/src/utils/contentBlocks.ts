@@ -234,27 +234,15 @@ export function scheduledTaskKeys(
 /** Match slash command prefix at start of text: /command-name (with optional space+rest) */
 const SLASH_COMMAND_RE = /^\/(\w[\w:-]*)(\s[\s\S]*)?$/
 
-/**
- * ClawBench built-in commands are namespaced under "/cb-" so they can be
- * distinguished from the current agent's ACP commands (e.g. "/compact").
- * Mirrors the backend constants in internal/handler/clawbench_command.go.
- *
- * The names are listed explicitly rather than matched as a bare "/cb-" prefix:
- * an agent command that happens to start with "cb-" must still render as an
- * agent badge (see the /cb-something case in contentBlocks.test.ts).
- */
-const CLAWBENCH_COMMAND_RE = /^\/cb-(chatsearch|kbsearch|task|todo|usage|user-guide|agent|mcp)(\s|$)/
-
 export interface SlashCommandBadge {
   command: string    // e.g. "/commit"
   rest: string       // e.g. " fix auth bug" (including the leading space) or ""
-  clawbench: boolean // true for ClawBench built-in /cb-* commands
 }
 
 /**
  * Extract slash command prefix from a text block.
- * Returns null if the text doesn't start with a slash command.
- * Covers both agent commands (dynamic, from ACP) and ClawBench built-ins.
+ * Returns null if the text doesn't start with a slash command (agent / ACP
+ * slash commands only — ClawBench's own /cb-* built-ins are gone).
  */
 export function extractSlashCommand(text: string): SlashCommandBadge | null {
   if (!text.startsWith('/')) return null
@@ -263,7 +251,6 @@ export function extractSlashCommand(text: string): SlashCommandBadge | null {
   return {
     command: '/' + match[1],
     rest: match[2] || '',
-    clawbench: CLAWBENCH_COMMAND_RE.test(text),
   }
 }
 

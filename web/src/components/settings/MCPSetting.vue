@@ -7,8 +7,28 @@
     <div class="mcp-hint">{{ t('settings.items.mcpDesc') }}</div>
 
     <div class="mcp-list settings-scroll-list">
-      <div v-if="servers.length === 0" class="mcp-empty">
+      <div v-if="servers.length === 0 && !builtinReady" class="mcp-empty">
         {{ t('settings.items.mcpEmpty') }}
+      </div>
+
+      <!-- ClawBench 内置的 MCP 服务：进程内实现，不能删除也不能测试，
+           只能挑选哪些工具对模型可见。 -->
+      <div v-if="builtinReady" class="mcp-row mcp-row--builtin">
+        <div class="mcp-row-head">
+          <span class="mcp-name">ClawBench</span>
+          <span class="mcp-badge">{{ t('settings.items.mcpBuiltIn') }}</span>
+          <span class="mcp-transport">stdio</span>
+          <button class="fbtn" @click="toolsOpen = true">
+            <ListChecks :size="13" />
+            {{ t('settings.items.mcpToolsConfigure') }}
+          </button>
+        </div>
+        <div class="mcp-summary">
+          {{ t('settings.items.mcpBuiltInSummary', { enabled: enabledCount, total: totalCount }) }}
+        </div>
+        <div class="mcp-progress" :title="`${enabledCount}/${totalCount}`">
+          <div class="mcp-progress-bar" :style="{ width: builtinRatio }" />
+        </div>
       </div>
 
       <div v-for="(srv, idx) in servers" :key="srv.name + idx" class="mcp-row">
@@ -101,17 +121,25 @@
       @close="importOpen = false"
       @import="applyImport"
     />
+
+    <McpToolsDialog
+      :open="toolsOpen"
+      @close="toolsOpen = false"
+      @saved="onToolsSaved"
+    />
   </div>
 </template>
 
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { AlertCircle, CheckCircle2, FileJson, Loader2, PlugZap, Trash2 } from 'lucide-vue-next'
+import { AlertCircle, CheckCircle2, FileJson, ListChecks, Loader2, PlugZap, Trash2 } from 'lucide-vue-next'
 import '@/assets/modal-footer-btn.css'
 import { useSettingsConfig } from '@/composables/useSettingsConfig'
 import { useConnectivityTest } from '@/composables/useConnectivityTest'
+import { useMcpTools } from '@/composables/useMcpTools'
 import McpImportDialog from '@/components/settings/McpImportDialog.vue'
+import McpToolsDialog from '@/components/settings/McpToolsDialog.vue'
 import type { McpImportServer } from '@/utils/mcpImport'
 import { appLog } from '@/utils/appLog'
 
@@ -233,6 +261,28 @@ const importOpen = ref(false)
 /** Rejection text from the last import attempt; shown inside the dialog. */
 const importError = ref('')
 
+/*
+ * ClawBench 内置 MCP 服务：一行是否展示取决于后端是否就绪。拉失败（接口还没上）
+ * 时整行不出现，也不打扰用户——这是内置能力，不是用户配置错误。
+ */
+const toolsOpen = ref(false)
+const { enabledCount, totalCount, load: loadTools } = useMcpTools()
+const builtinReady = ref(false)
+const builtinRatio = computed(() => {
+  if (totalCount.value <= 0) return '0%'
+  return `${Math.round((enabledCount.value / totalCount.value) * 100)}%`
+})
+
+async function refreshTools() {
+  await loadTools()
+  builtinReady.value = totalCount.value > 0
+}
+
+/** 弹窗保存成功后，内置行重新取一次统计（后端返回的已是最新）。 */
+function onToolsSaved() {
+  builtinReady.value = true
+}
+
 function openImport() {
   importError.value = ''
   importOpen.value = true
@@ -319,6 +369,7 @@ onMounted(() => {
   // time the category is opened, which is exactly the moment the list must be
   // current.
   void loadConfig()
+  void refreshTools()
 })
 </script>
 
@@ -375,6 +426,27 @@ onMounted(() => {
 /* The second button in the pair must not re-apply the auto margin. */
 .mcp-row-head .fbtn + .fbtn {
   margin-left: 0;
+}
+/* 「内置」小徽章：accent 淡底，小字，不抢服务名。 */
+.mcp-badge {
+  font-size: var(--font-size-sm);
+  line-height: var(--line-height-normal);
+  color: var(--accent-color);
+  background: color-mix(in srgb, var(--accent-color) 15%, transparent);
+  border-radius: var(--radius-sm);
+  padding: 0 var(--space-2);
+}
+/* 内置服务的工具启用比例条。 */
+.mcp-progress {
+  height: calc(4 * var(--dp));
+  border-radius: var(--radius-sm);
+  background: var(--bg-tertiary);
+  overflow: hidden;
+}
+.mcp-progress-bar {
+  height: 100%;
+  background: var(--accent-color);
+  transition: width var(--duration-base) ease;
 }
 .mcp-test-result {
   display: flex;

@@ -375,6 +375,14 @@ func TestNoNewHardcodedUserVisibleCJK(t *testing.T) {
 		if strings.HasPrefix(rel, "internal/ai/backends/") {
 			return nil
 		}
+		// MCP 工具服务端与危险动作确认也是整类，不是逐个文件：工具定义、
+		// jsonschema 参数说明与错误文本绝大部分是给模型看的；确认弹窗的标题
+		// 与详情虽然给用户看，但和工具标签是同一件待定的事。它们的文案暂未
+		// 国际化，与 internal/ai/backends 的后端元数据同类，本地化作为独立
+		// 事项待定。这是有意的产品决策，不是遗漏。
+		if strings.HasPrefix(rel, "internal/mcpserver/") || strings.HasPrefix(rel, "internal/confirm/") {
+			return nil
+		}
 		b, err := os.ReadFile(path)
 		if err != nil {
 			return nil //nolint:nilerr // unreadable file is skipped, not a scan failure

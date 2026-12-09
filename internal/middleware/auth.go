@@ -61,7 +61,7 @@ func IsAuthenticated(r *http.Request) bool {
 	if !model.AuthRequired() {
 		return true
 	}
-	if IsAITokenRequest(r) {
+	if IsAITokenRequest(r) || IsMCPTokenRequest(r) {
 		return true
 	}
 	validateToken := sessionToken()
@@ -82,6 +82,13 @@ func Auth(next http.HandlerFunc) http.HandlerFunc {
 		}
 		// Local AI subprocess holding a short-lived signed token
 		if IsAITokenRequest(r) {
+			next.ServeHTTP(w, r)
+			return
+		}
+		// MCP 子进程持长期令牌回调主进程。必须在这里放行：路由上是
+		// middleware.Auth(confirm.Guard(h))，Auth 在外层，它不放行的话
+		// 危险动作的确认闸（Guard）根本没机会跑。
+		if IsMCPTokenRequest(r) {
 			next.ServeHTTP(w, r)
 			return
 		}
