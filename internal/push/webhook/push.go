@@ -5,6 +5,12 @@
 // gates every channel shares — push_mode must select it, and a connected UI
 // suppresses the send — so "I am looking at the app" behaves the same here as
 // it does for DingTalk/Feishu/WeChat.
+//
+// The request is a template rather than a fixed shape. Body (and the URL, and
+// each header value) may contain {{title}} and {{body}}, which are replaced
+// with the notification's text. That way a JSON API, a form endpoint and a
+// plain-text topic are all just different templates, with no per-service
+// adapter and no assumptions about field names.
 package webhook
 
 import (
@@ -17,6 +23,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -34,14 +41,14 @@ const previewMaxRunes = 4000
 // the error/log line.
 const responseSnippetMaxBytes = 512
 
-// clientChecker is set once at startup via RegisterClientChecker, then read-only.
-var clientChecker common.ConnectedClientChecker
-
 // sendBudget bounds one whole delivery, retries included. A notification that
 // has not landed in half a minute is stale anyway, and every producer calls
 // this synchronously, so an unbounded retry schedule would just hold that
 // goroutine. Hitting the budget drops the message, like common.FanOut does.
 const sendBudget = 30 * time.Second
+
+// clientChecker is set once at startup via RegisterClientChecker, then read-only.
+var clientChecker common.ConnectedClientChecker
 
 // retryBackoff waits before attempt N+1 and reports whether the budget still
 // allows another attempt. A variable so tests do not have to sleep.
@@ -55,6 +62,12 @@ var retryBackoff = func(ctx context.Context, attempt int) bool {
 		return true
 	}
 }
+
+// placeholder matches the two values a notification exposes. Anything else in
+// double braces is left untouched: a template may legitimately carry
+// {{something}} for a downstream system, and mangling it would be worse than
+// leaving it alone.
+var placeholder = regexp.MustCompile(`\{\{\s*(title|body)\s*\}\}`)
 
 // RegisterClientChecker wires the "a UI is open" probe used for suppression.
 func RegisterClientChecker(c common.ConnectedClientChecker) { clientChecker = c }
@@ -71,7 +84,7 @@ func PushMessage(title, body string) bool {
 
 // PushSessionEvent renders and sends a session terminal event. The three IM
 // channels each lay the card out differently; here the body is plain text
-// because the receiver's rendering is unknown.
+// because the receiver's rendering is unknown — the template decides the shape.
 func PushSessionEvent(sessionID, status, sessionTitle, responsePreview, projectPath, toolName, toolInput string) bool {
 	var title, body string
 	switch status {
@@ -144,16 +157,14 @@ func send(title, body string) bool {
 		slog.Info("webhook: push skipped", "reason", "client-online", "title", title)
 		return false
 	}
+	if strings.EqualFold(strings.TrimSpace(cfg.Method), http.MethodGet) && !placeholder.MatchString(cfg.URL) {
+		// GET has no body, so a template that only lives in Body would send
+		// nothing at all. Say so instead of quietly posting an empty request.
+		slog.Warn("webhook: GET request has no placeholders in the URL; the body template is not sent",
+			"host", safeHost(cfg.URL), "title", title)
+	}
 
-	payload := buildPayload(cfg, title, body)
-	headers := parsePairs(cfg.Headers, "headers")
 	attempts := cfg.RetryCount + 1
-
-	// One budget for the whole delivery, retries included. Every producer calls
-	// this synchronously (fire-and-forget), so an unbounded schedule would hold
-	// that goroutine for timeout×(retries+1) plus backoff — up to a minute with
-	// the maximum settings. Hitting the budget just drops the notification, the
-	// same way common.FanOut does.
 	ctx, cancel := context.WithTimeout(context.Background(), sendBudget)
 	defer cancel()
 
@@ -162,7 +173,7 @@ func send(title, body string) bool {
 		if attempt > 0 && !retryBackoff(ctx, attempt) {
 			break
 		}
-		err := deliver(ctx, cfg, payload, headers)
+		err := deliver(ctx, cfg, title, body)
 		if err == nil {
 			slog.Info("webhook: sent", "host", safeHost(cfg.URL), "title", title, "attempt", attempt+1)
 			return true
@@ -178,41 +189,14 @@ func send(title, body string) bool {
 }
 
 // deliver performs one HTTP attempt.
-func deliver(parent context.Context, cfg model.WebhookConfig, payload, headers map[string]string) error {
-	method := strings.ToUpper(strings.TrimSpace(cfg.Method))
-	body, contentType, err := encodeBody(cfg.Format, payload)
-	if err != nil {
-		return err
-	}
-
-	target := cfg.URL
-	// GET has no body: the same fields travel as query parameters. Sending a
-	// body on GET is ignored by many receivers (or rejected), so this is the
-	// only shape that works for the self-hosted services that ask for GET.
-	if method == http.MethodGet {
-		target, err = appendQuery(target, payload)
-		if err != nil {
-			return err
-		}
-		body = nil
-	} else if method != http.MethodPost && method != http.MethodPut {
-		return fmt.Errorf("unsupported method %q (expected POST, GET or PUT)", cfg.Method)
-	}
-
+func deliver(parent context.Context, cfg model.WebhookConfig, title, body string) error {
 	ctx, cancel := context.WithTimeout(parent, time.Duration(cfg.TimeoutSeconds)*time.Second)
 	defer cancel()
 
-	req, err := http.NewRequestWithContext(ctx, method, target, bytes.NewReader(body))
+	req, err := buildRequest(ctx, cfg, title, body)
 	if err != nil {
-		return fmt.Errorf("build request: %w", err)
+		return err
 	}
-	if body != nil {
-		req.Header.Set("Content-Type", contentType)
-	}
-	for key, value := range headers {
-		req.Header.Set(key, value)
-	}
-	req.Header.Set("User-Agent", "ClawBench-Webhook")
 
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
@@ -225,6 +209,130 @@ func deliver(parent context.Context, cfg model.WebhookConfig, payload, headers m
 	}
 	snippet, _ := io.ReadAll(io.LimitReader(resp.Body, responseSnippetMaxBytes))
 	return &statusError{code: resp.StatusCode, body: strings.TrimSpace(string(snippet))}
+}
+
+// buildRequest turns the configured template into one concrete request.
+func buildRequest(ctx context.Context, cfg model.WebhookConfig, title, body string) (*http.Request, error) {
+	method := strings.ToUpper(strings.TrimSpace(cfg.Method))
+	switch method {
+	case http.MethodPost, http.MethodPut, http.MethodGet:
+	default:
+		return nil, fmt.Errorf("unsupported method %q (expected POST, GET or PUT)", cfg.Method)
+	}
+
+	escape, err := escaper(cfg.Format)
+	if err != nil {
+		return nil, err
+	}
+
+	target := renderURL(cfg.URL, title, body)
+
+	// GET has no body: the same values must travel in the URL. Sending a body
+	// on GET is ignored by many receivers (or rejected).
+	var reqBody []byte
+	if method != http.MethodGet {
+		reqBody = []byte(render(cfg.Body, title, body, escape))
+	}
+
+	req, err := http.NewRequestWithContext(ctx, method, target, bytes.NewReader(reqBody))
+	if err != nil {
+		return nil, fmt.Errorf("build request: %w", err)
+	}
+	if method != http.MethodGet {
+		req.Header.Set("Content-Type", contentType(cfg.Format))
+	}
+	for key, value := range parsePairs(cfg.Headers, "headers") {
+		// Flatten AFTER substitution: the template's own text is not escaped by
+		// render, and a header value is single-line by definition.
+		req.Header.Set(key, singleLine(render(value, title, body, raw)))
+	}
+	req.Header.Set("User-Agent", "ClawBench-Webhook")
+	return req, nil
+}
+
+// escaper returns how a placeholder value must be escaped for the chosen body
+// format. An unknown format is a configuration error, not something to guess.
+func escaper(format string) (func(string) string, error) {
+	switch strings.ToLower(strings.TrimSpace(format)) {
+	case "", model.WebhookFormatJSON:
+		return escapeJSON, nil
+	case model.WebhookFormatForm:
+		return url.QueryEscape, nil
+	case model.WebhookFormatText:
+		return raw, nil
+	default:
+		return nil, fmt.Errorf("unsupported format %q (expected json, form or text)", format)
+	}
+}
+
+func contentType(format string) string {
+	switch strings.ToLower(strings.TrimSpace(format)) {
+	case model.WebhookFormatForm:
+		return "application/x-www-form-urlencoded"
+	case model.WebhookFormatText:
+		return "text/plain; charset=utf-8"
+	default:
+		return "application/json"
+	}
+}
+
+// render substitutes {{title}} / {{body}} in one pass. A single pass matters:
+// replacing title first would let a title that itself contains "{{body}}" pull
+// the body into the title's place.
+func render(tmpl, title, body string, escape func(string) string) string {
+	return placeholder.ReplaceAllStringFunc(tmpl, func(m string) string {
+		if strings.Contains(m, "title") {
+			return escape(title)
+		}
+		return escape(body)
+	})
+}
+
+// escapeJSON makes a value safe inside a JSON string literal (the quotes around
+// the placeholder in the template are the user's).
+//
+// HTML escaping is off so the result matches the settings page's preview, which
+// uses JSON.stringify: with the default encoder "<" would become "\u003c" on the
+// wire and stay "<" in the preview.
+func escapeJSON(s string) string {
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(s); err != nil {
+		return s
+	}
+	out := strings.TrimSuffix(buf.String(), "\n")
+	if len(out) < 2 {
+		return s
+	}
+	return out[1 : len(out)-1]
+}
+
+func raw(s string) string { return s }
+
+// singleLine flattens a value for use inside a header and removes the control
+// characters net/http refuses to write. A body with a NUL byte would otherwise
+// fail the whole request with a message that names no cause.
+func singleLine(s string) string {
+	flat := strings.NewReplacer("\r\n", " ", "\n", " ", "\r", " ").Replace(s)
+	return strings.Map(func(r rune) rune {
+		if r < 0x20 || r == 0x7f {
+			return -1
+		}
+		return r
+	}, flat)
+}
+
+// renderURL substitutes placeholders in the URL with the escaping that fits
+// where they land: a path segment needs PathEscape, a query value needs
+// QueryEscape (PathEscape leaves &, = and # untouched, which would split the
+// query and truncate it at the fragment).
+func renderURL(tmpl, title, body string) string {
+	if i := strings.IndexByte(tmpl, '?'); i >= 0 {
+		return render(tmpl[:i], title, body, url.PathEscape) +
+			render(tmpl[i:], title, body, url.QueryEscape)
+	}
+	return render(tmpl, title, body, url.PathEscape)
 }
 
 // statusError is a non-2xx response. 4xx is permanent (configuration), 5xx is
@@ -249,42 +357,12 @@ func retryable(err error) bool {
 	return true // network / timeout errors
 }
 
-// encodeBody returns the request body and Content-Type for one payload.
-func encodeBody(format string, payload map[string]string) ([]byte, string, error) {
-	switch strings.ToLower(strings.TrimSpace(format)) {
-	case "", "json":
-		b, err := json.Marshal(payload)
-		if err != nil {
-			return nil, "", fmt.Errorf("encode json: %w", err)
-		}
-		return b, "application/json", nil
-	case "form":
-		values := url.Values{}
-		for key, value := range payload {
-			values.Set(key, value)
-		}
-		return []byte(values.Encode()), "application/x-www-form-urlencoded", nil
-	default:
-		return nil, "", fmt.Errorf("unsupported format %q (expected json or form)", format)
-	}
-}
-
-// buildPayload assembles the fields sent for one notification. Constant fields
-// are laid down first so the title/body mapping always wins — a user who names
-// a constant field "title" meant to override the default name, not the content.
-func buildPayload(cfg model.WebhookConfig, title, body string) map[string]string {
-	payload := parsePairs(cfg.Fields, "fields")
-	payload[cfg.TitleField] = title
-	payload[cfg.BodyField] = body
-	return payload
-}
-
 // parsePairs turns "Key: Value" lines into a map. Blank lines are skipped; a
 // line without a colon cannot be represented, so it is logged (by line number,
 // never by content — a header line usually carries a token) and dropped.
-func parsePairs(raw, source string) map[string]string {
+func parsePairs(rawText, source string) map[string]string {
 	out := make(map[string]string)
-	for i, line := range strings.Split(raw, "\n") {
+	for i, line := range strings.Split(rawText, "\n") {
 		line = strings.TrimSpace(line)
 		if line == "" {
 			continue
@@ -300,25 +378,10 @@ func parsePairs(raw, source string) map[string]string {
 	return out
 }
 
-// appendQuery adds the payload to a URL's query string, preserving any query
-// the user already put in the URL (some services key on it).
-func appendQuery(raw string, payload map[string]string) (string, error) {
-	u, err := url.Parse(raw)
-	if err != nil {
-		return "", fmt.Errorf("parse url: %w", err)
-	}
-	q := u.Query()
-	for key, value := range payload {
-		q.Set(key, value)
-	}
-	u.RawQuery = q.Encode()
-	return u.String(), nil
-}
-
 // safeHost is what goes into logs: scheme and host only, because the URL may
 // carry a token in its path or query.
-func safeHost(raw string) string {
-	u, err := url.Parse(raw)
+func safeHost(rawURL string) string {
+	u, err := url.Parse(rawURL)
 	if err != nil {
 		return ""
 	}
@@ -346,7 +409,7 @@ func truncatePreview(text string) string {
 // bypassing the push-mode and client-online gates: the settings page calls it
 // before the values are saved, and the user is necessarily looking at the UI.
 //
-// It runs through the same payload assembly as a real notification so a
+// It runs through the same template assembly as a real notification so a
 // successful test means the real path works too.
 func TestSend(ctx context.Context, cfg model.WebhookConfig) error {
 	model.NormalizeWebhook(&cfg)
@@ -356,6 +419,5 @@ func TestSend(ctx context.Context, cfg model.WebhookConfig) error {
 	// A probe reports the first failure; waiting out a retry budget would just
 	// make the settings page spin.
 	cfg.RetryCount = 0
-	payload := buildPayload(cfg, common.T("PushWebhookTestTitle"), common.T("PushWebhookTestBody"))
-	return deliver(ctx, cfg, payload, parsePairs(cfg.Headers, "headers"))
+	return deliver(ctx, cfg, common.T("PushWebhookTestTitle"), common.T("PushWebhookTestBody"))
 }

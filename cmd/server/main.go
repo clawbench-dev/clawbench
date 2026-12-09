@@ -1889,10 +1889,8 @@ func main() { //nolint:gocognit,gocyclo // complex startup orchestration
 			URL:            cfg.URL,
 			Method:         cfg.Method,
 			Format:         cfg.Format,
-			TitleField:     cfg.TitleField,
-			BodyField:      cfg.BodyField,
+			Body:           cfg.Body,
 			Headers:        cfg.Headers,
-			Fields:         cfg.Fields,
 			TimeoutSeconds: cfg.TimeoutSeconds,
 		})
 	})

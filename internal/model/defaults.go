@@ -872,14 +872,11 @@ func NormalizeWebhook(cfg *WebhookConfig) {
 	}
 	cfg.Format = strings.ToLower(strings.TrimSpace(cfg.Format))
 	if cfg.Format == "" {
-		cfg.Format = "json"
+		cfg.Format = WebhookFormatJSON
 	}
 	cfg.URL = strings.TrimSpace(cfg.URL)
-	if cfg.TitleField == "" {
-		cfg.TitleField = "title"
-	}
-	if cfg.BodyField == "" {
-		cfg.BodyField = "body"
+	if strings.TrimSpace(cfg.Body) == "" {
+		cfg.Body = DefaultWebhookBody(cfg.Format)
 	}
 	if cfg.TimeoutSeconds <= 0 {
 		cfg.TimeoutSeconds = 10
@@ -892,5 +889,27 @@ func NormalizeWebhook(cfg *WebhookConfig) {
 	}
 	if cfg.RetryCount > 3 {
 		cfg.RetryCount = 3
+	}
+}
+
+// Webhook body formats. They decide both the Content-Type and how a placeholder
+// value is escaped when it is substituted into the template.
+const (
+	WebhookFormatJSON = "json"
+	WebhookFormatForm = "form"
+	WebhookFormatText = "text"
+)
+
+// DefaultWebhookBody is the template used when the user has not written one.
+// It is the shape most self-hosted services accept, so the channel works as
+// soon as a URL is entered; the user edits it for anything else.
+func DefaultWebhookBody(format string) string {
+	switch format {
+	case WebhookFormatForm:
+		return "title={{title}}&body={{body}}"
+	case WebhookFormatText:
+		return "{{title}}\n\n{{body}}"
+	default:
+		return `{"title":"{{title}}","body":"{{body}}"}`
 	}
 }

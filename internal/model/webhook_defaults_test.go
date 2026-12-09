@@ -9,11 +9,11 @@ func TestNormalizeWebhook_Defaults(t *testing.T) {
 	if cfg.Method != "POST" {
 		t.Errorf("Method = %q, want POST", cfg.Method)
 	}
-	if cfg.Format != "json" {
+	if cfg.Format != WebhookFormatJSON {
 		t.Errorf("Format = %q, want json", cfg.Format)
 	}
-	if cfg.TitleField != "title" || cfg.BodyField != "body" {
-		t.Errorf("field names = %q/%q, want title/body", cfg.TitleField, cfg.BodyField)
+	if cfg.Body != DefaultWebhookBody(WebhookFormatJSON) {
+		t.Errorf("Body = %q, want the JSON default", cfg.Body)
 	}
 	if cfg.TimeoutSeconds != 10 {
 		t.Errorf("TimeoutSeconds = %d, want 10", cfg.TimeoutSeconds)
@@ -23,21 +23,45 @@ func TestNormalizeWebhook_Defaults(t *testing.T) {
 	}
 }
 
+func TestNormalizeWebhook_DefaultBodyFollowsFormat(t *testing.T) {
+	cases := map[string]string{
+		WebhookFormatJSON: `{"title":"{{title}}","body":"{{body}}"}`,
+		WebhookFormatForm: "title={{title}}&body={{body}}",
+		WebhookFormatText: "{{title}}\n\n{{body}}",
+	}
+	for format, want := range cases {
+		cfg := WebhookConfig{Format: format}
+		NormalizeWebhook(&cfg)
+		if cfg.Body != want {
+			t.Errorf("%s: Body = %q, want %q", format, cfg.Body, want)
+		}
+	}
+}
+
+func TestNormalizeWebhook_KeepsUserTemplate(t *testing.T) {
+	cfg := WebhookConfig{Body: `{"text":"{{body}}"}`}
+	NormalizeWebhook(&cfg)
+
+	if cfg.Body != `{"text":"{{body}}"}` {
+		t.Errorf("Body = %q, want the user's template untouched", cfg.Body)
+	}
+}
+
 func TestNormalizeWebhook_CanonicalizesMethodAndFormat(t *testing.T) {
-	cfg := WebhookConfig{Method: " put ", Format: " FORM "}
+	cfg := WebhookConfig{Method: " put ", Format: " TEXT "}
 	NormalizeWebhook(&cfg)
 
 	if cfg.Method != "PUT" {
 		t.Errorf("Method = %q, want PUT", cfg.Method)
 	}
-	if cfg.Format != "form" {
-		t.Errorf("Format = %q, want form", cfg.Format)
+	if cfg.Format != "text" {
+		t.Errorf("Format = %q, want text", cfg.Format)
 	}
 }
 
 func TestNormalizeWebhook_DoesNotCorrectUnknownValues(t *testing.T) {
-	// An unknown method is a configuration error the sender reports. Silently
-	// rewriting it would hide the mistake.
+	// An unknown method/format is a configuration error the sender reports.
+	// Silently rewriting it would hide the mistake.
 	cfg := WebhookConfig{Method: "DELETE", Format: "xml"}
 	NormalizeWebhook(&cfg)
 

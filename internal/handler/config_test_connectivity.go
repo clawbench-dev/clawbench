@@ -1076,10 +1076,8 @@ type WebhookTestConfig struct {
 	URL            string
 	Method         string
 	Format         string
-	TitleField     string
-	BodyField      string
+	Body           string
 	Headers        string
-	Fields         string
 	TimeoutSeconds int
 }
 
@@ -1101,10 +1099,8 @@ func testWebhook(ctx context.Context, values map[string]any) ConnectivityTestRes
 		URL:            resolveStringValue(values, "webhook.url", current.URL),
 		Method:         resolveStringValue(values, "webhook.method", current.Method),
 		Format:         resolveStringValue(values, "webhook.format", current.Format),
-		TitleField:     resolveStringValue(values, "webhook.title_field", current.TitleField),
-		BodyField:      resolveStringValue(values, "webhook.body_field", current.BodyField),
+		Body:           resolveStringValue(values, "webhook.body", current.Body),
 		Headers:        resolveStringValue(values, "webhook.headers", current.Headers),
-		Fields:         resolveStringValue(values, "webhook.fields", current.Fields),
 		TimeoutSeconds: resolveIntValue(values, "webhook.timeout_seconds", current.TimeoutSeconds),
 	}
 	if cfg.URL == "" {

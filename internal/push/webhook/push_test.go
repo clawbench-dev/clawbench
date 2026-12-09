@@ -21,6 +21,7 @@ func setupWebhook(t *testing.T, cfg model.WebhookConfig) {
 	origMode := model.ConfigInstance.PushMode
 	origCfg := model.ConfigInstance.Webhook
 	model.ConfigInstance.PushMode = "webhook"
+	model.NormalizeWebhook(&cfg)
 	model.ConfigInstance.Webhook = cfg
 	t.Cleanup(func() {
 		model.ConfigInstance.PushMode = origMode
@@ -47,60 +48,71 @@ type fakeChecker bool
 
 func (f fakeChecker) HasConnectedClients() bool { return bool(f) }
 
-func TestPushMessage_JSONPayload(t *testing.T) {
+func TestPushMessage_DefaultJSONTemplate(t *testing.T) {
 	var got map[string]string
-	var contentType, method, userAgent string
-	var headerToken string
+	var contentType string
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		method = r.Method
 		contentType = r.Header.Get("Content-Type")
-		userAgent = r.Header.Get("User-Agent")
-		headerToken = r.Header.Get("X-Token")
 		body, _ := io.ReadAll(r.Body)
 		_ = json.Unmarshal(body, &got)
-		w.WriteHeader(http.StatusOK)
 	}))
 	defer srv.Close()
 
-	setupWebhook(t, model.WebhookConfig{
-		URL:            srv.URL,
-		Method:         "POST",
-		Format:         "json",
-		TitleField:     "title",
-		BodyField:      "body",
-		Headers:        "X-Token: secret\n",
-		Fields:         "source: clawbench\nlevel: info",
-		TimeoutSeconds: 5,
-	})
+	setupWebhook(t, model.WebhookConfig{URL: srv.URL})
 
 	if !PushMessage("hello", "world") {
 		t.Fatal("expected PushMessage to succeed")
 	}
-	if method != http.MethodPost {
-		t.Errorf("method = %q, want POST", method)
-	}
 	if contentType != "application/json" {
-		t.Errorf("Content-Type = %q, want application/json", contentType)
-	}
-	if headerToken != "secret" {
-		t.Errorf("X-Token = %q, want secret", headerToken)
-	}
-	if !strings.Contains(userAgent, "ClawBench") {
-		t.Errorf("User-Agent = %q, want ClawBench marker", userAgent)
+		t.Errorf("Content-Type = %q", contentType)
 	}
 	if got["title"] != "hello" || got["body"] != "world" {
 		t.Errorf("payload = %v, want title/body", got)
 	}
-	if got["source"] != "clawbench" || got["level"] != "info" {
-		t.Errorf("constant fields missing from payload: %v", got)
+}
+
+func TestPushMessage_CustomJSONTemplateEscapesValues(t *testing.T) {
+	var raw []byte
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, _ = io.ReadAll(r.Body)
+	}))
+	defer srv.Close()
+
+	setupWebhook(t, model.WebhookConfig{
+		URL: srv.URL,
+		// A nested shape the old field-mapping config could not express.
+		Body: `{"text":"{{title}}\n{{body}}","meta":{"source":"clawbench"}}`,
+	})
+
+	if !PushMessage(`say "hi"`, "line1\nline2 <tag>") {
+		t.Fatal("expected PushMessage to succeed")
+	}
+	// The body must still be valid JSON with the quotes/newlines escaped.
+	var got struct {
+		Text string `json:"text"`
+		Meta struct {
+			Source string `json:"source"`
+		} `json:"meta"`
+	}
+	if err := json.Unmarshal(raw, &got); err != nil {
+		t.Fatalf("body is not valid JSON: %v\n%s", err, raw)
+	}
+	if got.Text != "say \"hi\"\nline1\nline2 <tag>" {
+		t.Errorf("text = %q", got.Text)
+	}
+	if got.Meta.Source != "clawbench" {
+		t.Errorf("constant field lost: %+v", got)
+	}
+	// HTML escaping is off so the preview and the wire agree.
+	if strings.Contains(string(raw), `\u003c`) {
+		t.Errorf("body HTML-escaped: %s", raw)
 	}
 }
 
-func TestPushMessage_FormPayload(t *testing.T) {
+func TestPushMessage_FormTemplate(t *testing.T) {
 	var form url.Values
 	var contentType string
-
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		contentType = r.Header.Get("Content-Type")
 		_ = r.ParseForm()
@@ -109,22 +121,49 @@ func TestPushMessage_FormPayload(t *testing.T) {
 	defer srv.Close()
 
 	setupWebhook(t, model.WebhookConfig{
-		URL: srv.URL, Method: "POST", Format: "form",
-		TitleField: "title", BodyField: "body", TimeoutSeconds: 5,
+		URL:    srv.URL,
+		Format: model.WebhookFormatForm,
+		Body:   "title={{title}}&desp={{body}}",
 	})
 
-	if !PushMessage("hi", "there") {
+	if !PushMessage("hi there", "a&b") {
 		t.Fatal("expected PushMessage to succeed")
 	}
 	if contentType != "application/x-www-form-urlencoded" {
 		t.Errorf("Content-Type = %q", contentType)
 	}
-	if form.Get("title") != "hi" || form.Get("body") != "there" {
+	if form.Get("title") != "hi there" || form.Get("desp") != "a&b" {
 		t.Errorf("form = %v", form)
 	}
 }
 
-func TestPushMessage_GETPutsFieldsInQuery(t *testing.T) {
+func TestPushMessage_TextTemplate(t *testing.T) {
+	var body, contentType string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		contentType = r.Header.Get("Content-Type")
+		b, _ := io.ReadAll(r.Body)
+		body = string(b)
+	}))
+	defer srv.Close()
+
+	setupWebhook(t, model.WebhookConfig{
+		URL:    srv.URL,
+		Format: model.WebhookFormatText,
+		Body:   "{{title}}\n---\n{{body}}",
+	})
+
+	if !PushMessage("hi", `raw "quotes" & <tags>`) {
+		t.Fatal("expected PushMessage to succeed")
+	}
+	if contentType != "text/plain; charset=utf-8" {
+		t.Errorf("Content-Type = %q", contentType)
+	}
+	if body != "hi\n---\nraw \"quotes\" & <tags>" {
+		t.Errorf("body = %q", body)
+	}
+}
+
+func TestPushMessage_GETUsesURLPlaceholders(t *testing.T) {
 	var got url.Values
 	var method string
 	var hadBody bool
@@ -132,14 +171,14 @@ func TestPushMessage_GETPutsFieldsInQuery(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		method = r.Method
 		got = r.URL.Query()
-		body, _ := io.ReadAll(r.Body)
-		hadBody = len(body) > 0
+		b, _ := io.ReadAll(r.Body)
+		hadBody = len(b) > 0
 	}))
 	defer srv.Close()
 
 	setupWebhook(t, model.WebhookConfig{
-		URL: srv.URL + "?keep=1", Method: "GET", Format: "json",
-		TitleField: "title", BodyField: "body", TimeoutSeconds: 5,
+		URL:    srv.URL + "/push?keep=1&title={{title}}&body={{body}}",
+		Method: "GET",
 	})
 
 	if !PushMessage("hi", "there") {
@@ -159,7 +198,51 @@ func TestPushMessage_GETPutsFieldsInQuery(t *testing.T) {
 	}
 }
 
-func TestPushMessage_CustomFieldNames(t *testing.T) {
+func TestPushMessage_URLPlaceholderIsPathEscaped(t *testing.T) {
+	var path string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		path = r.URL.Path
+	}))
+	defer srv.Close()
+
+	setupWebhook(t, model.WebhookConfig{
+		URL:    srv.URL + "/{{title}}/{{body}}",
+		Method: "POST",
+	})
+
+	if !PushMessage("a b", "x/y") {
+		t.Fatal("expected PushMessage to succeed")
+	}
+	if path != "/a b/x/y" {
+		t.Errorf("decoded path = %q", path)
+	}
+}
+
+func TestPushMessage_HeaderPlaceholdersAreSingleLine(t *testing.T) {
+	var titleHeader, token string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		titleHeader = r.Header.Get("X-Title")
+		token = r.Header.Get("X-Token")
+	}))
+	defer srv.Close()
+
+	setupWebhook(t, model.WebhookConfig{
+		URL:     srv.URL,
+		Headers: "X-Title: {{title}}\nX-Token: abc",
+	})
+
+	if !PushMessage("line1\nline2", "body") {
+		t.Fatal("expected PushMessage to succeed")
+	}
+	if titleHeader != "line1 line2" {
+		t.Errorf("X-Title = %q, want newlines flattened", titleHeader)
+	}
+	if token != "abc" {
+		t.Errorf("X-Token = %q", token)
+	}
+}
+
+func TestPushMessage_TitleContainingPlaceholderIsNotExpandedTwice(t *testing.T) {
 	var got map[string]string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
@@ -167,19 +250,36 @@ func TestPushMessage_CustomFieldNames(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	setupWebhook(t, model.WebhookConfig{
-		URL: srv.URL, Method: "POST", Format: "json",
-		TitleField: "subject", BodyField: "message", TimeoutSeconds: 5,
-	})
+	setupWebhook(t, model.WebhookConfig{URL: srv.URL})
 
-	if !PushMessage("hello", "world") {
+	// A single replacement pass must keep "{{body}}" as literal text.
+	if !PushMessage("literal {{body}}", "real body") {
 		t.Fatal("expected PushMessage to succeed")
 	}
-	if got["subject"] != "hello" || got["message"] != "world" {
-		t.Errorf("payload = %v, want subject/message", got)
+	if got["title"] != "literal {{body}}" {
+		t.Errorf("title = %q", got["title"])
 	}
-	if _, ok := got["title"]; ok {
-		t.Error("default title field should not be sent when mapped elsewhere")
+}
+
+func TestPushMessage_UnknownPlaceholderLeftAlone(t *testing.T) {
+	var body string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		body = string(b)
+	}))
+	defer srv.Close()
+
+	setupWebhook(t, model.WebhookConfig{
+		URL:    srv.URL,
+		Format: model.WebhookFormatText,
+		Body:   "{{title}} {{downstream}}",
+	})
+
+	if !PushMessage("hi", "there") {
+		t.Fatal("expected PushMessage to succeed")
+	}
+	if body != "hi {{downstream}}" {
+		t.Errorf("body = %q", body)
 	}
 }
 
@@ -188,7 +288,7 @@ func TestPushMessage_SkippedWhenModeIsNotWebhook(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { called = true }))
 	defer srv.Close()
 
-	setupWebhook(t, model.WebhookConfig{URL: srv.URL, Method: "POST", Format: "json", TimeoutSeconds: 5})
+	setupWebhook(t, model.WebhookConfig{URL: srv.URL})
 	model.ConfigInstance.PushMode = "dingtalk"
 
 	if PushMessage("hello", "world") {
@@ -204,7 +304,7 @@ func TestPushMessage_SkippedWhenClientOnline(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { called = true }))
 	defer srv.Close()
 
-	setupWebhook(t, model.WebhookConfig{URL: srv.URL, Method: "POST", Format: "json", TimeoutSeconds: 5})
+	setupWebhook(t, model.WebhookConfig{URL: srv.URL})
 	setClientOnline(t, true)
 
 	if PushMessage("hello", "world") {
@@ -232,9 +332,7 @@ func TestPushMessage_RetriesOn5xx(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	setupWebhook(t, model.WebhookConfig{
-		URL: srv.URL, Method: "POST", Format: "json", TimeoutSeconds: 5, RetryCount: 1,
-	})
+	setupWebhook(t, model.WebhookConfig{URL: srv.URL, RetryCount: 1})
 
 	if !PushMessage("hello", "world") {
 		t.Fatal("expected the retry to succeed")
@@ -253,9 +351,7 @@ func TestPushMessage_DoesNotRetryOn4xx(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	setupWebhook(t, model.WebhookConfig{
-		URL: srv.URL, Method: "POST", Format: "json", TimeoutSeconds: 5, RetryCount: 3,
-	})
+	setupWebhook(t, model.WebhookConfig{URL: srv.URL, RetryCount: 3})
 
 	if PushMessage("hello", "world") {
 		t.Error("expected failure on 400")
@@ -270,10 +366,25 @@ func TestPushMessage_UnsupportedMethodFails(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { called = true }))
 	defer srv.Close()
 
-	setupWebhook(t, model.WebhookConfig{URL: srv.URL, Method: "DELETE", Format: "json", TimeoutSeconds: 5})
+	setupWebhook(t, model.WebhookConfig{URL: srv.URL, Method: "DELETE"})
 
 	if PushMessage("hello", "world") {
 		t.Error("expected failure for an unsupported method")
+	}
+	if called {
+		t.Error("request must not be sent")
+	}
+}
+
+func TestPushMessage_UnsupportedFormatFails(t *testing.T) {
+	called := false
+	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { called = true }))
+	defer srv.Close()
+
+	setupWebhook(t, model.WebhookConfig{URL: srv.URL, Format: "xml"})
+
+	if PushMessage("hello", "world") {
+		t.Error("expected failure for an unsupported format")
 	}
 	if called {
 		t.Error("request must not be sent")
@@ -288,7 +399,7 @@ func TestPushMessage_MalformedHeaderLineIsSkipped(t *testing.T) {
 	defer srv.Close()
 
 	setupWebhook(t, model.WebhookConfig{
-		URL: srv.URL, Method: "POST", Format: "json", TimeoutSeconds: 5,
+		URL:     srv.URL,
 		Headers: "this line has no colon\nX-Token: ok",
 	})
 
@@ -308,10 +419,7 @@ func TestPushSessionEvent_Completed(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	setupWebhook(t, model.WebhookConfig{
-		URL: srv.URL, Method: "POST", Format: "json",
-		TitleField: "title", BodyField: "body", TimeoutSeconds: 5,
-	})
+	setupWebhook(t, model.WebhookConfig{URL: srv.URL})
 
 	if !PushSessionEvent("s1", "completed", "My Session", "the answer", "/proj", "Bash", "") {
 		t.Fatal("expected PushSessionEvent to succeed")
@@ -331,7 +439,7 @@ func TestPushSessionEvent_UnknownStatusIgnored(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { called = true }))
 	defer srv.Close()
 
-	setupWebhook(t, model.WebhookConfig{URL: srv.URL, Method: "POST", Format: "json", TimeoutSeconds: 5})
+	setupWebhook(t, model.WebhookConfig{URL: srv.URL})
 
 	if PushSessionEvent("s1", "running", "S", "p", "/proj", "", "") {
 		t.Error("expected false for a non-terminal status")
@@ -349,10 +457,7 @@ func TestPushTaskEvent_Completed(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	setupWebhook(t, model.WebhookConfig{
-		URL: srv.URL, Method: "POST", Format: "json",
-		TitleField: "title", BodyField: "body", TimeoutSeconds: 5,
-	})
+	setupWebhook(t, model.WebhookConfig{URL: srv.URL})
 
 	if !PushTaskEvent("t1", "completed", "Nightly", "done", "/proj") {
 		t.Fatal("expected PushTaskEvent to succeed")
@@ -387,10 +492,7 @@ func TestTestSend_UsesFormValuesAndIgnoresGates(t *testing.T) {
 	})
 	setClientOnline(t, true)
 
-	err := TestSend(context.Background(), model.WebhookConfig{
-		URL: srv.URL, Method: "POST", Format: "json",
-		TitleField: "title", BodyField: "body", TimeoutSeconds: 5,
-	})
+	err := TestSend(context.Background(), model.WebhookConfig{URL: srv.URL})
 	if err != nil {
 		t.Fatalf("TestSend: %v", err)
 	}
@@ -405,5 +507,50 @@ func TestTestSend_UsesFormValuesAndIgnoresGates(t *testing.T) {
 func TestTestSend_RequiresURL(t *testing.T) {
 	if err := TestSend(context.Background(), model.WebhookConfig{}); err == nil {
 		t.Error("expected an error when URL is empty")
+	}
+}
+
+func TestPushMessage_GETQueryPlaceholderEscapesReservedChars(t *testing.T) {
+	var got url.Values
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = r.URL.Query()
+	}))
+	defer srv.Close()
+
+	setupWebhook(t, model.WebhookConfig{
+		URL:    srv.URL + "/push?title={{title}}&body={{body}}",
+		Method: "GET",
+	})
+
+	// "&", "=", "#" and spaces are common in session titles. Path escaping
+	// would leave "&"/"=" alone (splitting the query) and truncate at "#".
+	if !PushMessage("a&b=c#d e", "x") {
+		t.Fatal("expected PushMessage to succeed")
+	}
+	if got.Get("title") != "a&b=c#d e" {
+		t.Errorf("title = %q, want the full value", got.Get("title"))
+	}
+	if got.Get("body") != "x" {
+		t.Errorf("body = %q", got.Get("body"))
+	}
+}
+
+func TestPushMessage_HeaderValueDropsControlCharacters(t *testing.T) {
+	var header string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		header = r.Header.Get("X-Test")
+	}))
+	defer srv.Close()
+
+	setupWebhook(t, model.WebhookConfig{
+		URL:     srv.URL,
+		Headers: "X-Test: a\x00b\x1fc",
+	})
+
+	if !PushMessage("hello", "world") {
+		t.Fatal("expected PushMessage to succeed despite control characters")
+	}
+	if header != "abc" {
+		t.Errorf("X-Test = %q, want control characters removed", header)
 	}
 }

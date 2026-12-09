@@ -55,10 +55,8 @@ func TestTestWebhook_PassesFormValues(t *testing.T) {
 		"webhook.url":             "https://example.com/hook",
 		"webhook.method":          "PUT",
 		"webhook.format":          "form",
-		"webhook.title_field":     "subject",
-		"webhook.body_field":      "message",
+		"webhook.body":            `{"text":"{{title}}"}`,
 		"webhook.headers":         "X-Token: abc",
-		"webhook.fields":          "source: clawbench",
 		"webhook.timeout_seconds": float64(7),
 	})
 	if !result.Success {
@@ -67,11 +65,11 @@ func TestTestWebhook_PassesFormValues(t *testing.T) {
 	if got.URL != "https://example.com/hook" || got.Method != "PUT" || got.Format != "form" {
 		t.Errorf("cfg = %+v", got)
 	}
-	if got.TitleField != "subject" || got.BodyField != "message" {
-		t.Errorf("field mapping = %q/%q", got.TitleField, got.BodyField)
+	if got.Body != `{"text":"{{title}}"}` {
+		t.Errorf("Body = %q", got.Body)
 	}
-	if got.Headers != "X-Token: abc" || got.Fields != "source: clawbench" {
-		t.Errorf("headers/fields = %q/%q", got.Headers, got.Fields)
+	if got.Headers != "X-Token: abc" {
+		t.Errorf("Headers = %q", got.Headers)
 	}
 	if got.TimeoutSeconds != 7 {
 		t.Errorf("TimeoutSeconds = %d, want 7", got.TimeoutSeconds)

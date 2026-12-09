@@ -27,10 +27,8 @@ func TestServeConfig_Patch_Webhook(t *testing.T) {
 			"url": " https://example.com/hook ",
 			"method": "put",
 			"format": "form",
-			"title_field": "subject",
-			"body_field": "message",
+			"body": "subject={{title}}&message={{body}}",
 			"headers": "X-Token: abc",
-			"fields": "source: clawbench",
 			"timeout_seconds": 7,
 			"retry_count": 2
 		}
@@ -46,10 +44,8 @@ func TestServeConfig_Patch_Webhook(t *testing.T) {
 	assert.Equal(t, "https://example.com/hook", got.URL, "URL must be trimmed")
 	assert.Equal(t, "PUT", got.Method, "method must be canonicalized")
 	assert.Equal(t, "form", got.Format)
-	assert.Equal(t, "subject", got.TitleField)
-	assert.Equal(t, "message", got.BodyField)
+	assert.Equal(t, "subject={{title}}&message={{body}}", got.Body)
 	assert.Equal(t, "X-Token: abc", got.Headers)
-	assert.Equal(t, "source: clawbench", got.Fields)
 	assert.Equal(t, 7, got.TimeoutSeconds)
 	assert.Equal(t, 2, got.RetryCount)
 	assert.Equal(t, "webhook", model.ConfigInstance.PushMode)
@@ -78,8 +74,8 @@ func TestServeConfig_Patch_WebhookDefaults(t *testing.T) {
 	got := model.ConfigInstance.Webhook
 	assert.Equal(t, "POST", got.Method)
 	assert.Equal(t, "json", got.Format)
-	assert.Equal(t, "title", got.TitleField)
-	assert.Equal(t, "body", got.BodyField)
+	assert.Equal(t, model.DefaultWebhookBody(model.WebhookFormatJSON), got.Body,
+		"a blank template must come back as the default one")
 	assert.Equal(t, 10, got.TimeoutSeconds)
 }
 
@@ -125,4 +121,23 @@ func TestServeConfig_Patch_WebhookClearedURLRejected(t *testing.T) {
 	assert.Contains(t, w.Body.String(), "webhook.url is required")
 	assert.Equal(t, "https://old.example.com/hook", model.ConfigInstance.Webhook.URL,
 		"the rejected patch must not clear the stored URL")
+}
+
+// A template the user wrote must survive the PATCH untouched: NormalizeWebhook
+// only fills a blank body, it must never replace a real one.
+func TestServeConfig_Patch_WebhookKeepsCustomTemplate(t *testing.T) {
+	_, teardown := setupTestEnv(t)
+	defer teardown()
+
+	model.ConfigInstance = model.Config{}
+
+	body := `{"webhook":{"url":"https://example.com/hook","format":"text","body":"{{title}} only"}}`
+	req := httptest.NewRequest(http.MethodPatch, "/api/config", strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	withAuthCookie(req, model.SessionToken)
+	w := callHandler(ServeConfig, req)
+
+	assert.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	assert.Equal(t, "{{title}} only", model.ConfigInstance.Webhook.Body)
+	assert.Equal(t, "text", model.ConfigInstance.Webhook.Format)
 }

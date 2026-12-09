@@ -933,18 +933,20 @@ type WeChatConfig struct {
 // notification to a user-supplied URL, for self-hosted services (ntfy, Bark,
 // ServerChan, a relay, Alertmanager) that the three IM channels cannot reach.
 //
-// Headers and Fields are "Key: Value" lines rather than maps: the settings
-// panel edits them through a single textarea, and a map has no editable
-// representation there. They are parsed at send time; a malformed line is
-// reported in the log and skipped, never silently folded into another field.
+// The request is a TEMPLATE, not a fixed shape: Body is the raw request body
+// with {{title}} / {{body}} placeholders, so the receiver's field names, nesting
+// and content type are the user's business — a JSON API, a form endpoint and a
+// plain-text topic all fit without a per-service adapter.
+//
+// Headers are "Key: Value" lines rather than a map: the settings panel edits
+// them through a single textarea. They are parsed at send time; a malformed
+// line is reported in the log and skipped, never silently folded into another.
 type WebhookConfig struct {
-	URL            string `yaml:"url"`             // Target URL (required)
+	URL            string `yaml:"url"`             // Target URL (required); supports {{title}} / {{body}}
 	Method         string `yaml:"method"`          // "POST" (default), "GET", "PUT"
-	Format         string `yaml:"format"`          // "json" (default) or "form"
-	TitleField     string `yaml:"title_field"`     // Field name for the title (default "title")
-	BodyField      string `yaml:"body_field"`      // Field name for the body (default "body")
-	Headers        string `yaml:"headers"`         // Extra request headers, one "Key: Value" per line
-	Fields         string `yaml:"fields"`          // Extra constant fields, one "Key: Value" per line
+	Format         string `yaml:"format"`          // "json" (default), "form", "text" — decides placeholder escaping and Content-Type
+	Body           string `yaml:"body"`            // Request body template; empty = a format-appropriate default
+	Headers        string `yaml:"headers"`         // Extra request headers, one "Key: Value" per line; values support placeholders
 	TimeoutSeconds int    `yaml:"timeout_seconds"` // Per-attempt timeout; 0 = 10s
 	RetryCount     int    `yaml:"retry_count"`     // Retries after a network error or 5xx; 0 = none
 }

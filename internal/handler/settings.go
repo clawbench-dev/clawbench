@@ -238,10 +238,8 @@ var hotReloadFields = map[string]bool{
 	"webhook.url":             true,
 	"webhook.method":          true,
 	"webhook.format":          true,
-	"webhook.title_field":     true,
-	"webhook.body_field":      true,
+	"webhook.body":            true,
 	"webhook.headers":         true,
-	"webhook.fields":          true,
 	"webhook.timeout_seconds": true,
 	"webhook.retry_count":     true,
 	"push_mode":               true,
@@ -828,10 +826,8 @@ type configWebhook struct {
 	URL            string `json:"url"`
 	Method         string `json:"method"`
 	Format         string `json:"format"`
-	TitleField     string `json:"title_field"`
-	BodyField      string `json:"body_field"`
+	Body           string `json:"body"`
 	Headers        string `json:"headers"`
-	Fields         string `json:"fields"`
 	TimeoutSeconds int    `json:"timeout_seconds"`
 	RetryCount     int    `json:"retry_count"`
 }
@@ -1424,10 +1420,8 @@ var PatchableConfigPaths = map[string]bool{
 	"webhook.url":                            true,
 	"webhook.method":                         true,
 	"webhook.format":                         true,
-	"webhook.title_field":                    true,
-	"webhook.body_field":                     true,
+	"webhook.body":                           true,
 	"webhook.headers":                        true,
-	"webhook.fields":                         true,
 	"webhook.timeout_seconds":                true,
 	"webhook.retry_count":                    true,
 	"push_mode":                              true,
@@ -1777,10 +1771,8 @@ func serveConfigGet(w http.ResponseWriter, _ *http.Request) {
 			URL:            cfg.Webhook.URL,
 			Method:         cfg.Webhook.Method,
 			Format:         cfg.Webhook.Format,
-			TitleField:     cfg.Webhook.TitleField,
-			BodyField:      cfg.Webhook.BodyField,
+			Body:           cfg.Webhook.Body,
 			Headers:        cfg.Webhook.Headers,
-			Fields:         cfg.Webhook.Fields,
 			TimeoutSeconds: cfg.Webhook.TimeoutSeconds,
 			RetryCount:     cfg.Webhook.RetryCount,
 		},
@@ -3769,17 +3761,11 @@ func applyConfigPatch(patch map[string]any) { //nolint:gocognit,gocyclo // exhau
 		if v, ok := wh["format"].(string); ok {
 			cfg.Webhook.Format = v
 		}
-		if v, ok := wh["title_field"].(string); ok {
-			cfg.Webhook.TitleField = v
-		}
-		if v, ok := wh["body_field"].(string); ok {
-			cfg.Webhook.BodyField = v
+		if v, ok := wh["body"].(string); ok {
+			cfg.Webhook.Body = v
 		}
 		if v, ok := wh["headers"].(string); ok {
 			cfg.Webhook.Headers = v
-		}
-		if v, ok := wh["fields"].(string); ok {
-			cfg.Webhook.Fields = v
 		}
 		if v, ok := wh["timeout_seconds"].(float64); ok {
 			cfg.Webhook.TimeoutSeconds = int(v)

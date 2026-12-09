@@ -1144,10 +1144,12 @@ describe('settingsFieldMap', () => {
     expect(webhookSub).toBeDefined()
     expect(webhookSub!.fields.map(f => f.key)).toEqual([
       'webhook.url', 'webhook.method', 'webhook.format',
-      'webhook.title_field', 'webhook.body_field',
-      'webhook.headers', 'webhook.fields',
+      'webhook.body', 'webhook.headers',
       'webhook.timeout_seconds', 'webhook.retry_count',
     ])
+    // The template row is rendered by a dedicated component (highlighted
+    // editor + preview), not by the normal textarea control.
+    expect(webhookSub!.fields.find(f => f.key === 'webhook.body')!.custom).toBe('webhookTemplate')
 
     expect(cfg.requiredFields).toEqual(['dingtalk.app_key', 'dingtalk.app_secret', 'dingtalk.agent_id', 'feishu.app_id', 'feishu.app_secret', 'webhook.url'])
     expect(typeof cfg.hasConnectivityTest).toBe('function')

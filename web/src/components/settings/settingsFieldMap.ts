@@ -200,6 +200,13 @@ export interface ItemSpec {
    * placeholder: it opens the card and names it, but renders no row.
    */
   cardBody?: CardBody
+  /**
+   * Render a dedicated component in place of the normal row control, inside
+   * the panel's field list. Used where a single-line/textarea control cannot
+   * express the value — the Webhook request template needs highlighting and a
+   * live preview.
+   */
+  custom?: 'webhookTemplate'
 }
 
 // ── Group panel config types ─────────────────────────────
@@ -585,11 +592,13 @@ export const categoryItems: Record<string, CategoryEntry[]> = {
           { labelKey: 'settings.items.webhookFormat', descriptionKey: 'settings.items.webhookFormatDesc', key: 'webhook.format', type: 'select', source: 'server', defaultValue: 'json', options: [
             { labelKey: 'settings.items.webhookFormatJson', value: 'json' },
             { labelKey: 'settings.items.webhookFormatForm', value: 'form' },
+            { labelKey: 'settings.items.webhookFormatText', value: 'text' },
           ] },
-          { labelKey: 'settings.items.webhookTitleField', descriptionKey: 'settings.items.webhookTitleFieldDesc', key: 'webhook.title_field', type: 'text', source: 'server' },
-          { labelKey: 'settings.items.webhookBodyField', descriptionKey: 'settings.items.webhookBodyFieldDesc', key: 'webhook.body_field', type: 'text', source: 'server' },
+          // The template is edited in a dedicated component (highlighted editor
+          // + rendered preview); it still lives here so search and the panel's
+          // changed-key diff see it.
+          { labelKey: 'settings.items.webhookBody', descriptionKey: 'settings.items.webhookBodyDesc', key: 'webhook.body', type: 'textarea', source: 'server', custom: 'webhookTemplate' },
           { labelKey: 'settings.items.webhookHeaders', descriptionKey: 'settings.items.webhookHeadersDesc', key: 'webhook.headers', type: 'textarea', source: 'server', maxLength: 2000 },
-          { labelKey: 'settings.items.webhookFields', descriptionKey: 'settings.items.webhookFieldsDesc', key: 'webhook.fields', type: 'textarea', source: 'server', maxLength: 2000 },
           { labelKey: 'settings.items.webhookTimeout', descriptionKey: 'settings.items.webhookTimeoutDesc', key: 'webhook.timeout_seconds', type: 'number', source: 'server', min: 1, max: 60 },
           { labelKey: 'settings.items.webhookRetry', descriptionKey: 'settings.items.webhookRetryDesc', key: 'webhook.retry_count', type: 'number', source: 'server', min: 0, max: 3 },
         ]},
