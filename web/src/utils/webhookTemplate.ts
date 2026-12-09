@@ -1,16 +1,28 @@
 /**
  * Webhook request-template helpers, mirroring internal/push/webhook.
  *
- * The template is plain text with `{{title}}` / `{{body}}` placeholders. How a
- * value is escaped depends on the body format, so the same template stays valid
- * JSON / form / plain text without the user escaping anything by hand.
+ * The template is plain text with `{{title}}` / `{{body}}` / `{{project_name}}`
+ * / `{{project_path}}` placeholders. How a value is escaped depends on the body
+ * format, so the same template stays valid JSON / form / plain text without the
+ * user escaping anything by hand.
  *
- * Keep in sync with internal/push/webhook/push.go (escapeJSON / escaper /
- * DefaultWebhookBody). A drift here only affects the preview, never what is
- * actually sent — but a preview that disagrees with the wire is worse than no
- * preview, so the rules are deliberately identical.
+ * Keep in sync with internal/push/webhook/push.go (render / escapeJSON /
+ * escaper / DefaultWebhookBody). A drift here only affects the preview, never
+ * what is actually sent — but a preview that disagrees with the wire is worse
+ * than no preview, so the rules are deliberately identical.
  */
-const PLACEHOLDER = /\{\{\s*(title|body)\s*\}\}/g
+const PLACEHOLDER = /\{\{\s*(title|body|project_name|project_path)\s*\}\}/g
+
+export interface WebhookTemplateValues {
+  title: string
+  body: string
+  project_name: string
+  project_path: string
+}
+
+export function emptyWebhookValues(): WebhookTemplateValues {
+  return { title: '', body: '', project_name: '', project_path: '' }
+}
 
 export function defaultWebhookTemplate(format: string): string {
   switch (format) {
@@ -56,20 +68,26 @@ function escaper(format: string): (value: string) => string {
   return escapeJSON
 }
 
+function renderWith(
+  template: string,
+  values: WebhookTemplateValues,
+  escape: (value: string) => string,
+): string {
+  return template.replace(PLACEHOLDER, (_match, name: string) =>
+    escape(values[name as keyof WebhookTemplateValues] ?? ''),
+  )
+}
+
 /**
  * Render the template with one sample notification. A single pass matters: a
  * title that itself contains "{{body}}" must not pull the body in.
  */
 export function renderWebhookTemplate(
   template: string,
-  title: string,
-  body: string,
+  values: WebhookTemplateValues,
   format: string,
 ): string {
-  const escape = escaper(format)
-  return template.replace(PLACEHOLDER, (_match, name: string) =>
-    escape(name === 'title' ? title : body),
-  )
+  return renderWith(template, values, escaper(format))
 }
 
 /**
@@ -77,24 +95,13 @@ export function renderWebhookTemplate(
  * query value need different rules (an unescaped "&" or "#" would split or
  * truncate the query). Mirrors renderURL in internal/push/webhook.
  */
-export function renderWebhookURL(url: string, title: string, body: string): string {
+export function renderWebhookURL(url: string, values: WebhookTemplateValues): string {
   const queryAt = url.indexOf('?')
   if (queryAt >= 0) {
     return (
-      renderWith(url.slice(0, queryAt), title, body, encodeURIComponent) +
-      renderWith(url.slice(queryAt), title, body, escapeForm)
+      renderWith(url.slice(0, queryAt), values, encodeURIComponent) +
+      renderWith(url.slice(queryAt), values, escapeForm)
     )
   }
-  return renderWith(url, title, body, encodeURIComponent)
-}
-
-function renderWith(
-  template: string,
-  title: string,
-  body: string,
-  escape: (value: string) => string,
-): string {
-  return template.replace(PLACEHOLDER, (_match, name: string) =>
-    escape(name === 'title' ? title : body),
-  )
+  return renderWith(url, values, encodeURIComponent)
 }

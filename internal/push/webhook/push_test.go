@@ -554,3 +554,71 @@ func TestPushMessage_HeaderValueDropsControlCharacters(t *testing.T) {
 		t.Errorf("X-Test = %q, want control characters removed", header)
 	}
 }
+
+func TestPushSessionEvent_ProjectPlaceholders(t *testing.T) {
+	var body string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		body = string(b)
+	}))
+	defer srv.Close()
+
+	setupWebhook(t, model.WebhookConfig{
+		URL:    srv.URL,
+		Format: model.WebhookFormatText,
+		Body:   "{{project_name}}|{{project_path}}|{{title}}",
+	})
+
+	if !PushSessionEvent("s1", "completed", "S", "p", "/home/me/my-app", "", "") {
+		t.Fatal("expected PushSessionEvent to succeed")
+	}
+	if body != "my-app|/home/me/my-app|"+common.T("PushSessionCompleted") {
+		t.Errorf("body = %q", body)
+	}
+}
+
+func TestPushMessage_ProjectPlaceholdersAreEmpty(t *testing.T) {
+	var body string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		body = string(b)
+	}))
+	defer srv.Close()
+
+	setupWebhook(t, model.WebhookConfig{
+		URL:    srv.URL,
+		Format: model.WebhookFormatText,
+		Body:   "[{{project_name}}][{{project_path}}]",
+	})
+
+	if !PushMessage("hello", "world") {
+		t.Fatal("expected PushMessage to succeed")
+	}
+	// PushMessage carries rendered text only, so project placeholders render
+	// empty rather than leaking a previous notification's project.
+	if body != "[][]" {
+		t.Errorf("body = %q", body)
+	}
+}
+
+func TestPushTaskEvent_ProjectPlaceholder(t *testing.T) {
+	var body string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		body = string(b)
+	}))
+	defer srv.Close()
+
+	setupWebhook(t, model.WebhookConfig{
+		URL:    srv.URL,
+		Format: model.WebhookFormatText,
+		Body:   "{{project_name}}",
+	})
+
+	if !PushTaskEvent("t1", "completed", "Nightly", "done", "/srv/repos/billing") {
+		t.Fatal("expected PushTaskEvent to succeed")
+	}
+	if body != "billing" {
+		t.Errorf("body = %q", body)
+	}
+}

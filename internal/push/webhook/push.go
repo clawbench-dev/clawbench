@@ -23,6 +23,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"time"
@@ -63,11 +64,11 @@ var retryBackoff = func(ctx context.Context, attempt int) bool {
 	}
 }
 
-// placeholder matches the two values a notification exposes. Anything else in
-// double braces is left untouched: a template may legitimately carry
-// {{something}} for a downstream system, and mangling it would be worse than
-// leaving it alone.
-var placeholder = regexp.MustCompile(`\{\{\s*(title|body)\s*\}\}`)
+// placeholder matches the values a notification exposes: title, body, project
+// name and project path. Anything else in double braces is left untouched: a
+// template may legitimately carry {{something}} for a downstream system, and
+// mangling it would be worse than leaving it alone.
+var placeholder = regexp.MustCompile(`\{\{\s*(title|body|project_name|project_path)\s*\}\}`)
 
 // RegisterClientChecker wires the "a UI is open" probe used for suppression.
 func RegisterClientChecker(c common.ConnectedClientChecker) { clientChecker = c }
@@ -77,9 +78,11 @@ func IsStarted() bool {
 	return common.PushMode() == "webhook" && model.ConfigInstance.Webhook.URL != ""
 }
 
-// PushMessage sends a notification whose title and body the caller rendered.
+// PushMessage sends a notification whose wording the caller already rendered.
+// Project placeholders stay empty: only the session/task entry points know the
+// project, and this shape carries rendered text only.
 func PushMessage(title, body string) bool {
-	return send(title, body)
+	return send(title, body, "")
 }
 
 // PushSessionEvent renders and sends a session terminal event. The three IM
@@ -109,7 +112,7 @@ func PushSessionEvent(sessionID, status, sessionTitle, responsePreview, projectP
 	default:
 		return false
 	}
-	return send(title, body)
+	return send(title, body, projectPath)
 }
 
 // PushTaskEvent renders and sends a scheduled-task run event.
@@ -132,7 +135,7 @@ func PushTaskEvent(taskID, status, taskName, responsePreview, projectPath string
 		common.LabelValuePlain(common.T("PushLabelProject"), projectPath),
 		truncatePreview(responsePreview),
 	)
-	return send(title, body)
+	return send(title, body, projectPath)
 }
 
 // send gates the notification and delivers it, retrying as configured.
@@ -140,7 +143,7 @@ func PushTaskEvent(taskID, status, taskName, responsePreview, projectPath string
 // Retry policy: network errors and 5xx are retried; a 4xx is a client-side
 // configuration problem (bad URL, rejected token) that will fail identically
 // on every attempt, so it stops immediately.
-func send(title, body string) bool {
+func send(title, body, projectPath string) bool {
 	cfg := model.ConfigInstance.Webhook
 	if common.PushMode() != "webhook" {
 		slog.Info("webhook: push skipped", "reason", "push-mode", "mode", common.PushMode(), "title", title)
@@ -164,6 +167,7 @@ func send(title, body string) bool {
 			"host", safeHost(cfg.URL), "title", title)
 	}
 
+	values := webhookValues(title, body, projectPath)
 	attempts := cfg.RetryCount + 1
 	ctx, cancel := context.WithTimeout(context.Background(), sendBudget)
 	defer cancel()
@@ -173,7 +177,7 @@ func send(title, body string) bool {
 		if attempt > 0 && !retryBackoff(ctx, attempt) {
 			break
 		}
-		err := deliver(ctx, cfg, title, body)
+		err := deliver(ctx, cfg, values)
 		if err == nil {
 			slog.Info("webhook: sent", "host", safeHost(cfg.URL), "title", title, "attempt", attempt+1)
 			return true
@@ -189,11 +193,11 @@ func send(title, body string) bool {
 }
 
 // deliver performs one HTTP attempt.
-func deliver(parent context.Context, cfg model.WebhookConfig, title, body string) error {
+func deliver(parent context.Context, cfg model.WebhookConfig, values map[string]string) error {
 	ctx, cancel := context.WithTimeout(parent, time.Duration(cfg.TimeoutSeconds)*time.Second)
 	defer cancel()
 
-	req, err := buildRequest(ctx, cfg, title, body)
+	req, err := buildRequest(ctx, cfg, values)
 	if err != nil {
 		return err
 	}
@@ -212,7 +216,7 @@ func deliver(parent context.Context, cfg model.WebhookConfig, title, body string
 }
 
 // buildRequest turns the configured template into one concrete request.
-func buildRequest(ctx context.Context, cfg model.WebhookConfig, title, body string) (*http.Request, error) {
+func buildRequest(ctx context.Context, cfg model.WebhookConfig, values map[string]string) (*http.Request, error) {
 	method := strings.ToUpper(strings.TrimSpace(cfg.Method))
 	switch method {
 	case http.MethodPost, http.MethodPut, http.MethodGet:
@@ -225,13 +229,13 @@ func buildRequest(ctx context.Context, cfg model.WebhookConfig, title, body stri
 		return nil, err
 	}
 
-	target := renderURL(cfg.URL, title, body)
+	target := renderURL(cfg.URL, values)
 
 	// GET has no body: the same values must travel in the URL. Sending a body
 	// on GET is ignored by many receivers (or rejected).
 	var reqBody []byte
 	if method != http.MethodGet {
-		reqBody = []byte(render(cfg.Body, title, body, escape))
+		reqBody = []byte(render(cfg.Body, values, escape))
 	}
 
 	req, err := http.NewRequestWithContext(ctx, method, target, bytes.NewReader(reqBody))
@@ -244,7 +248,7 @@ func buildRequest(ctx context.Context, cfg model.WebhookConfig, title, body stri
 	for key, value := range parsePairs(cfg.Headers, "headers") {
 		// Flatten AFTER substitution: the template's own text is not escaped by
 		// render, and a header value is single-line by definition.
-		req.Header.Set(key, singleLine(render(value, title, body, raw)))
+		req.Header.Set(key, singleLine(render(value, values, raw)))
 	}
 	req.Header.Set("User-Agent", "ClawBench-Webhook")
 	return req, nil
@@ -276,16 +280,29 @@ func contentType(format string) string {
 	}
 }
 
-// render substitutes {{title}} / {{body}} in one pass. A single pass matters:
-// replacing title first would let a title that itself contains "{{body}}" pull
-// the body into the title's place.
-func render(tmpl, title, body string, escape func(string) string) string {
+// render substitutes the placeholders in one pass. A single pass matters: a
+// value that itself contains "{{body}}" must not be expanded again.
+func render(tmpl string, values map[string]string, escape func(string) string) string {
 	return placeholder.ReplaceAllStringFunc(tmpl, func(m string) string {
-		if strings.Contains(m, "title") {
-			return escape(title)
-		}
-		return escape(body)
+		name := strings.TrimSpace(strings.Trim(m, "{}"))
+		return escape(values[name])
 	})
+}
+
+// webhookValues collects everything a template can reference. The project name
+// is the last path segment: this package must not depend on the store, and the
+// directory name is what the user recognizes the project by anyway.
+func webhookValues(title, body, projectPath string) map[string]string {
+	values := map[string]string{
+		"title":        title,
+		"body":         body,
+		"project_name": "",
+		"project_path": projectPath,
+	}
+	if projectPath != "" {
+		values["project_name"] = filepath.Base(projectPath)
+	}
+	return values
 }
 
 // escapeJSON makes a value safe inside a JSON string literal (the quotes around
@@ -327,12 +344,12 @@ func singleLine(s string) string {
 // where they land: a path segment needs PathEscape, a query value needs
 // QueryEscape (PathEscape leaves &, = and # untouched, which would split the
 // query and truncate it at the fragment).
-func renderURL(tmpl, title, body string) string {
+func renderURL(tmpl string, values map[string]string) string {
 	if i := strings.IndexByte(tmpl, '?'); i >= 0 {
-		return render(tmpl[:i], title, body, url.PathEscape) +
-			render(tmpl[i:], title, body, url.QueryEscape)
+		return render(tmpl[:i], values, url.PathEscape) +
+			render(tmpl[i:], values, url.QueryEscape)
 	}
-	return render(tmpl, title, body, url.PathEscape)
+	return render(tmpl, values, url.PathEscape)
 }
 
 // statusError is a non-2xx response. 4xx is permanent (configuration), 5xx is
@@ -419,5 +436,10 @@ func TestSend(ctx context.Context, cfg model.WebhookConfig) error {
 	// A probe reports the first failure; waiting out a retry budget would just
 	// make the settings page spin.
 	cfg.RetryCount = 0
-	return deliver(ctx, cfg, common.T("PushWebhookTestTitle"), common.T("PushWebhookTestBody"))
+	return deliver(ctx, cfg, map[string]string{
+		"title":        common.T("PushWebhookTestTitle"),
+		"body":         common.T("PushWebhookTestBody"),
+		"project_name": "my-app",
+		"project_path": "/home/me/my-app",
+	})
 }

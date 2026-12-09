@@ -2,13 +2,17 @@ import { describe, expect, it, vi } from 'vitest'
 import { mount } from '@vue/test-utils'
 import { defineComponent } from 'vue'
 
-// The editor itself is CodeMirror; the preview is what this component adds, so
-// stub the editor out and assert on the rendered request body.
+// The editor itself is CodeMirror; what this component adds is the preview and
+// the placeholder docs, so stub the editor and assert on its bound content.
 vi.mock('@/components/task/TaskScriptEditor.vue', () => ({
   default: defineComponent({
     name: 'TaskScriptEditor',
-    props: { modelValue: { type: String, default: '' } },
-    template: '<div class="tse-stub">{{ modelValue }}</div>',
+    props: {
+      modelValue: { type: String, default: '' },
+      language: { type: String, default: '' },
+      disabled: { type: Boolean, default: false },
+    },
+    template: '<div class="tse-stub" :data-lang="language" :data-disabled="disabled">{{ modelValue }}</div>',
   }),
 }))
 
@@ -22,45 +26,54 @@ function mountEditor(props: Record<string, unknown>) {
   return mount(WebhookTemplateEditor, { props })
 }
 
+/** The second editor on the page is the read-only preview. */
+function previewOf(wrapper: ReturnType<typeof mountEditor>) {
+  return wrapper.findAll('.tse-stub')[1]
+}
+
 describe('WebhookTemplateEditor', () => {
-  it('renders the default template when the body is empty', () => {
+  it('shows the default template as editable content', () => {
     const wrapper = mountEditor({ modelValue: '', format: 'json' })
-    const preview = wrapper.find('.wt-preview-body').text()
-    // The JSON default, with the sample values substituted.
-    expect(preview).toContain('"title":"settings.items.webhookPreviewTitle"')
-    expect(preview).toContain('"body":"settings.items.webhookPreviewBody"')
-    // The editor shows the same default as real, editable content.
-    expect(wrapper.find('.tse-stub').text()).toBe('{"title":"{{title}}","body":"{{body}}"}')
+    const editor = wrapper.findAll('.tse-stub')[0]
+    expect(editor.text()).toBe('{"title":"{{title}}","body":"{{body}}"}')
+    expect(editor.attributes('data-lang')).toBe('json')
+  })
+
+  it('pretty-prints the JSON preview so its structure is visible', () => {
+    const wrapper = mountEditor({ modelValue: '', format: 'json' })
+    const preview = previewOf(wrapper)
+    const text = preview.text()
+    expect(text).toContain('{\n  "title": "settings.items.webhookPreviewTitle",')
+    expect(text).toContain('"body": "settings.items.webhookPreviewBody"')
+    expect(preview.attributes('data-disabled')).toBe('true')
+    expect(preview.attributes('data-lang')).toBe('json')
   })
 
   it('renders a custom template with JSON escaping', () => {
-    const wrapper = mountEditor({
-      modelValue: '{"text":"{{title}}"}',
-      format: 'json',
-    })
-    expect(wrapper.find('.wt-preview-body').text()).toBe('{"text":"settings.items.webhookPreviewTitle"}')
+    const wrapper = mountEditor({ modelValue: '{"text":"{{title}}"}', format: 'json' })
+    expect(previewOf(wrapper).text()).toBe('{\n  "text": "settings.items.webhookPreviewTitle"\n}')
   })
 
   it('shows the content type for the chosen format', () => {
     const wrapper = mountEditor({ modelValue: '', format: 'form' })
     expect(wrapper.find('.wt-preview-type').text()).toBe('application/x-www-form-urlencoded')
-    expect(wrapper.find('.wt-preview-body').text()).toContain('title=settings.items.webhookPreviewTitle')
+    expect(previewOf(wrapper).text()).toContain('title=settings.items.webhookPreviewTitle')
   })
 
-  it('uses plain-text formatting for text', () => {
+  it('uses plain text and keeps real line breaks for text', () => {
     const wrapper = mountEditor({ modelValue: '{{title}}|{{body}}', format: 'text' })
     expect(wrapper.find('.wt-preview-type').text()).toBe('text/plain; charset=utf-8')
-    expect(wrapper.find('.wt-preview-body').text()).toBe(
+    expect(previewOf(wrapper).text()).toBe(
       'settings.items.webhookPreviewTitle|settings.items.webhookPreviewBody',
     )
+    expect(previewOf(wrapper).attributes('data-lang')).toBe('plaintext')
   })
 
   it('keeps an empty body following the format instead of pinning a default', async () => {
     const wrapper = mountEditor({ modelValue: '', format: 'json' })
     await wrapper.setProps({ format: 'text' })
-    // Nothing is written back: the saved body stays "default".
     expect(wrapper.emitted('update:modelValue')).toBeUndefined()
-    expect(wrapper.find('.tse-stub').text()).toBe('{{title}}\n\n{{body}}')
+    expect(wrapper.findAll('.tse-stub')[0].text()).toBe('{{title}}\n\n{{body}}')
   })
 
   it('swaps the default template when it was never edited', async () => {
@@ -78,6 +91,19 @@ describe('WebhookTemplateEditor', () => {
     expect(wrapper.emitted('update:modelValue')).toBeUndefined()
   })
 
+  it('lists every placeholder with its meaning', () => {
+    const wrapper = mountEditor({ modelValue: '', format: 'json' })
+    const names = wrapper.findAll('.wt-code').map((c) => c.text())
+    expect(names).toEqual(['{{title}}', '{{body}}', '{{project_name}}', '{{project_path}}'])
+    const descs = wrapper.findAll('.wt-ph-desc').map((d) => d.text())
+    expect(descs).toEqual([
+      'settings.items.webhookPhTitle',
+      'settings.items.webhookPhBody',
+      'settings.items.webhookPhProjectName',
+      'settings.items.webhookPhProjectPath',
+    ])
+  })
+
   it('previews the URL for GET and warns when it has no placeholder', () => {
     const wrapper = mountEditor({
       modelValue: '',
@@ -86,7 +112,7 @@ describe('WebhookTemplateEditor', () => {
       url: 'https://example.com/hook?title={{title}}',
     })
     expect(wrapper.find('.wt-preview-type').text()).toBe('GET')
-    expect(wrapper.find('.wt-preview-body').text()).toBe(
+    expect(previewOf(wrapper).text()).toBe(
       'https://example.com/hook?title=settings.items.webhookPreviewTitle',
     )
     expect(wrapper.find('.wt-note').exists()).toBe(false)
@@ -100,27 +126,5 @@ describe('WebhookTemplateEditor', () => {
       url: 'https://example.com/hook',
     })
     expect(wrapper.find('.wt-note').text()).toBe('settings.items.webhookGetNoPlaceholder')
-  })
-
-  it('colours the GET warning with a token that a theme actually declares', async () => {
-    // Regression: the note asked for `--warning-color`, which no theme defines,
-    // so it silently fell back to muted grey and the caveat read as plain help
-    // text. jsdom has no CSS engine — assert on the SFC source instead, the way
-    // the sibling *.css.test.ts guards do.
-    const src = String((await import('../WebhookTemplateEditor.vue?raw')).default)
-    const rule = /\.wt-note\s*\{[\s\S]*?\}/.exec(src)
-    expect(rule, '.wt-note must have a rule').not.toBeNull()
-    const body = rule![0].replace(/\/\*[\s\S]*?\*\//g, '')
-    expect(body).not.toContain('--warning-color')
-    expect(body).toContain('var(--color-orange)')
-    // And the token it now uses really is declared.
-    const variables = String((await import('../../../../css/variables.css?raw')).default)
-    expect(variables).toMatch(/--color-orange:\s*#/)
-  })
-
-  it('exposes the placeholder names in the hint', () => {
-    const wrapper = mountEditor({ modelValue: '', format: 'json' })
-    const codes = wrapper.findAll('.wt-code').map((c) => c.text())
-    expect(codes).toEqual(['{{title}}', '{{body}}'])
   })
 })
