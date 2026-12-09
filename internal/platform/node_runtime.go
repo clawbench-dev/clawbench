@@ -192,7 +192,38 @@ func WithManagedNpmPrefix(command string) string {
 	if !isGlobalNpmInstall(command) || strings.Contains(command, "--prefix") {
 		return command
 	}
-	return command + " --prefix " + quoteShellArg(ManagedNpmPrefix())
+	return command + " " + prefixFlag(ManagedNpmPrefix())
+}
+
+// prefixFlag renders the --prefix argument as a single, quoted `--prefix=<path>`
+// token.
+//
+// It must not be the two-token `--prefix "C:\x"` form. On Windows npm is a
+// .cmd batch file that forwards `%*` verbatim and npm's option parser keeps a
+// quoted value as-is, so nothing between cmd.exe and npm strips the quotes:
+// the quoted path became the literal directory `"C:\…\npm"` and the install
+// failed with ENOENT (issue #802). With the `=` form the path is always quoted
+// — a path with spaces stays a single argument — while the quotes are part of
+// the token cmd.exe consumes when running the batch file, so npm receives the
+// bare path. POSIX shells do not consume quotes inside a word, so there the
+// quotes are left for npm to strip, which its parser does for any quoted value.
+func prefixFlag(dir string) string {
+	// A trailing separator inside a quoted value would turn the closing quote
+	// into an escaped literal (`--prefix="C:\x\"`), so drop it: npm resolves
+	// `C:\x` and `C:\x\` to the same directory.
+	dir = strings.TrimSuffix(dir, string(filepath.Separator))
+	return "--prefix=" + quoteShellArg(dir)
+}
+
+// quoteShellArg quotes a path for the interpreter that runs install commands
+// (the user's login shell, or cmd.exe on Windows without $SHELL). Home
+// directories routinely contain spaces, and an unquoted path would split into
+// two arguments.
+func quoteShellArg(arg string) string {
+	if IsWindows() {
+		return `"` + arg + `"`
+	}
+	return "'" + strings.ReplaceAll(arg, "'", `'\''`) + "'"
 }
 
 // isGlobalNpmInstall reports whether command is `npm install|i|add … -g`.
@@ -212,17 +243,6 @@ func isGlobalNpmInstall(command string) bool {
 		}
 	}
 	return false
-}
-
-// quoteShellArg quotes a path for the interpreter that runs install commands
-// (the user's login shell, or cmd.exe on Windows without $SHELL). Home
-// directories routinely contain spaces, and an unquoted --prefix would split
-// into two arguments.
-func quoteShellArg(arg string) string {
-	if IsWindows() {
-		return `"` + arg + `"`
-	}
-	return "'" + strings.ReplaceAll(arg, "'", `'\''`) + "'"
 }
 
 // EnsureNodeRuntime makes `node` and `npm` usable, downloading a private Node.js
