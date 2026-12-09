@@ -1248,46 +1248,8 @@ main {
   letter-spacing: 0.04em;
 }
 
-/* 「其他平台」折叠区：默认收起，只露一行按钮 */
-.dl-more {
-  margin-top: 12px;
-}
-
-.dl-more-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  padding: 8px 14px;
-  border: 1px dashed var(--line-strong);
-  border-radius: var(--radius);
-  background: transparent;
-  color: var(--fg-dim);
-  font-family: inherit;
-  font-size: 13px;
-  cursor: pointer;
-  transition: border-color 0.25s, color 0.25s, background 0.25s;
-}
-
-.dl-more-btn:hover {
-  border-color: rgba(254, 128, 25, 0.45);
-  background: var(--bg-card);
-  color: var(--fg);
-}
-
-.dl-more-caret {
-  transition: transform 0.25s;
-}
-
-.dl-more-btn[aria-expanded='true'] .dl-more-caret {
-  transform: rotate(180deg);
-}
-
-.dl-more > .dl-grid {
-  margin-top: 10px;
-}
-
 /* 当前平台的卡：访客不必在自己用不上的系统里挑。只加一层描边强调，
-   不隐藏其他平台——折叠区本来就已经按需展开了。 */
+   不隐藏其他平台——按 UA 猜错系统的代价不能是看不到自己该下的包。 */
 .dl-card[data-os].is-current {
   border-color: rgba(254, 128, 25, 0.28);
 }
@@ -1584,6 +1546,15 @@ main {
   color: var(--accent);
 }
 
+/* 手机访客的提示：他们一进来就落在「分开装」，整合包那块看不到，
+   所以要在选项区先说清整合包是桌面版，别让人到处找。 */
+.mode-phone-note {
+  margin: 14px 0 0;
+  color: var(--fg-faint);
+  font-size: 12.5px;
+  line-height: 1.6;
+}
+
 /* 每个步骤标题上的归属标签：说明它属于哪条路线、共几步，让「选了 A
    才出现这一步」这件事写在步骤自己身上 */
 .step-from {
@@ -1598,53 +1569,8 @@ main {
   letter-spacing: 0.03em;
 }
 
-/* 整合包装不了手机：手机访客看到的是三张写清原因的灰卡，
-   而不是点不动的按钮，也不是空白。is-unavailable 挂在网格上。 */
-.dl-grid.is-unavailable .dl-card,
-.dl-card.is-unavailable {
-  border-color: var(--line);
-  background: transparent;
-}
-
-.dl-grid.is-unavailable .dl-chip,
-.dl-card.is-unavailable .dl-chip {
-  border-color: var(--line);
-  background: transparent;
-  color: var(--fg-faint);
-  cursor: not-allowed;
-  pointer-events: none;
-}
-
-.dl-grid.is-unavailable .dl-icon,
-.dl-grid.is-unavailable .dl-name,
-.dl-card.is-unavailable .dl-icon,
-.dl-card.is-unavailable .dl-name {
-  color: var(--fg-faint);
-}
-
-.dl-card-warn {
-  margin: 0;
-  padding: 8px 10px;
-  border: 1px dashed var(--line-strong);
-  border-radius: 8px;
-  color: var(--fg-dim);
-  font-size: 12.5px;
-  line-height: 1.6;
-}
-
-.dl-card-altswap {
-  align-self: flex-start;
-  padding: 0;
-  border: none;
-  background: none;
-  color: var(--accent);
-  font-family: inherit;
-  font-size: 13px;
-  text-decoration: underline;
-  text-underline-offset: 3px;
-  cursor: pointer;
-}
-
+/* 整合包只列桌面系统：手机装不了桌面壳，手机该下的那份在「分开装」里。
+   所以这里不需要再解释「整合包装不上手机」。 */
 .step-back {
   margin-top: 24px;
   padding: 8px 14px;
@@ -2647,6 +2573,11 @@ main {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
+  /* 四张卡（三桌面 + 手机）在宽屏排成一行，两栏会剩一张独占半行 */
+  .dl-grid[data-mode-panel='integrated'] {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+
   /* 安装方式的两张卡是并列选项，宽屏才并排 */
   .mode-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -2685,11 +2616,6 @@ main {
   .mode-flow-end {
     padding: 3px 8px;
     font-size: 11.5px;
-  }
-
-  /* 「其他平台」是三张卡，两栏会剩一张独占半行，改三栏排一行 */
-  .dl-more > .dl-grid {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 
   .feat-grid {
