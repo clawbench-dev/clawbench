@@ -4,6 +4,7 @@ package tools
 
 import (
 	"os/exec"
+	"sync/atomic"
 	"syscall"
 )
 
@@ -13,19 +14,31 @@ import (
 // Without this, killing the shell leaves every child it spawned running: they
 // inherited the stdout/stderr pipes, so the read side never sees EOF and the
 // tool call hangs until its timeout instead of stopping.
-func setProcessGroup(cmd *exec.Cmd) {
+//
+// The returned pointer is set when the kill actually happens. exec calls Cancel
+// only when the context ends, so reading it after Wait tells "our timeout killed
+// this" apart from "the command finished on its own" — the context alone cannot,
+// because a deadline that elapses after the shell exited says nothing about how
+// the command ended.
+func setProcessGroup(cmd *exec.Cmd) *atomic.Bool {
+	var killed atomic.Bool
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error {
 		if cmd.Process == nil {
 			return nil
 		}
 		// Negative pid signals the group. ESRCH means it already exited, which
-		// is not a cancellation failure.
-		if err := syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL); err != nil && err != syscall.ESRCH {
+		// is not a cancellation failure — so it does not count as a kill either.
+		if err := syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL); err != nil {
+			if err == syscall.ESRCH {
+				return nil
+			}
 			return err
 		}
+		killed.Store(true)
 		return nil
 	}
+	return &killed
 }
 
 // shellCommand returns the interpreter and its "run this string" flag.
