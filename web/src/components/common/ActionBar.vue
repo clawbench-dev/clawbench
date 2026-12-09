@@ -318,7 +318,15 @@ function measure(): void {
     const total = widths.reduce((a, b) => a + b, 0) + gap * (kids.length - 1)
     const reserve = designPx(props.moreWidth) + gap
     if (total > availableWidth) {
-      const available = Math.max(0, availableWidth - reserve)
+      // `reserve` must be subtracted FIRST and the per-button loop runs on the
+      // remainder. This bar can legitimately end up narrower than one button +
+      // the "more" button (the git toolbar lets the pickers keep their names
+      // and folds EVERY button) — computing `available` as a floor-at-zero
+      // width lied to the loop, which then kept a button that does not fit and
+      // squeezed the "more" button itself out of the bar. When not even one
+      // button + "more" fits, fold everything: the menu is the only affordance
+      // left, and it is the one the user asked for ("buttons first to go").
+      const available = availableWidth - reserve
       let used = 0
       visibleCount = 0
       for (let i = 0; i < kids.length; i++) {
@@ -327,8 +335,11 @@ function measure(): void {
         used += add
         visibleCount++
       }
-      // At least one button stays: a row of only "more" is useless.
-      visibleCount = Math.max(1, visibleCount)
+      // At least one button stays — but only when it actually fits TOGETHER
+      // with the "more" button. A row of only "more" is not useless, it is the
+      // fold-everything state; a row with a button but NO "more" is, because
+      // the folded actions are then unreachable.
+      if (available >= designPx(props.moreWidth) && visibleCount === 0) visibleCount = 1
     }
     // Hysteresis on the fold boundary.
     //
@@ -558,16 +569,13 @@ let childObserver: MutationObserver | null = null
 .ab {
   display: flex;
   align-items: center;
-  /* NOT `min-width: 0`. The row may shrink down to what it must be able to
-     show (declared per size in web/css/components.css, e.g. `.ab--header`
-     floors at one button + the "more" button); below that the row would be
-     narrower than its content and `overflow: hidden` clips it — measured on a
-     phone: the git history header's own pickers took their full width, the bar
-     was left ~20px, and the first button (search) was cut in half at the START
-     edge. A scoped `min-width` wins over the shared rule, so this declaration
-     is what the floor needs. `auto` still lets content-driven roots (jsdom, a
-     bar with no floor) behave as before. */
-  min-width: auto;
+  /* No `min-width` here — not even `auto`. Any value on this scoped rule
+     outranks the shared per-size floors in web/css/components.css
+     (`.ab--header` / `.ab--bar` declare "one button + the more button"), so a
+     literal here silently disabled that floor: measured on a 390px phone, the
+     git toolbar's ActionBar shrank to 55px and the whole row of buttons was
+     pushed out of the panel. The default (no declaration) is `auto`, which is
+     exactly what the custom-size bars want, and the size-class floors win. */
   overflow: hidden;
 }
 /* Right-aligned bars (detail headers) hug the trailing edge; the "more" button

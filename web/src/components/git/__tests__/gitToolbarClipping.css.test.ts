@@ -60,9 +60,24 @@ describe('the git toolbar gives way instead of clipping its buttons', () => {
       )
     }
     // A shrinking chip needs a floor of its own, or it collapses to nothing.
-    expect(baseRule(commitList, 'branch-chip')).toMatch(/min-width:\s*0/)
-    // The name is what ellipsizes.
-    expect(baseRule(commitList, 'branch-chip-name')).toMatch(/text-overflow:\s*ellipsis/)
+    // It is a SMALL floor, not `min-width: 0`: the branch name is one unbroken
+    // token, so with `0` the chip still froze at its max-width and the buttons
+    // were painted over the count badge (measured, 390px wide, multi-repo +
+    // long branch: the ActionBar got 7px).
+    const chip = baseRule(commitList, 'branch-chip')
+    expect(chip, '.branch-chip must declare a floor').toMatch(
+      /min-width:\s*calc\(64 \* var\(--dp\)\)/,
+    )
+    // Exactly one `min-width` in that rule — a second one later in the block
+    // silently wins (it did: `min-width: 0` cancelled the floor above it).
+    expect(
+      (chip!.match(/min-width\s*:/g) ?? []).length,
+      '.branch-chip must declare min-width once',
+    ).toBe(1)
+    // The name is what absorbs the shrink.
+    const name = baseRule(commitList, 'branch-chip-name')
+    expect(name).toMatch(/text-overflow:\s*ellipsis/)
+    expect(name).toMatch(/min-width:\s*0/)
   })
 
   it('keeps the toolbar on one row', () => {
@@ -77,7 +92,9 @@ describe('an ActionBar is never narrower than what it must show', () => {
     // could shrink below one button and clip it.
     const decls = baseRule(actionBar, 'ab')
     expect(decls, '.ab rule must exist').not.toBeNull()
-    expect(decls, '.ab must not force its own min-width').not.toMatch(/min-width:\s*0/)
+    expect(decls, '.ab must not declare a min-width (it would outrank the shared floors)').not.toMatch(
+      /min-width\s*:/,
+    )
   })
 
   it('still declares the floor on both size rows', () => {
