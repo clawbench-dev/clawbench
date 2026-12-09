@@ -1989,6 +1989,15 @@ func main() { //nolint:gocognit,gocyclo // complex startup orchestration
 	defer confirm.Default().Close()
 	// 确认弹窗里要写清动的是哪个任务（「每日备份」每天 18:00）。
 	confirm.SetTaskLookup(service.GetTaskByID)
+	// 改 MCP 服务列表是整段替换，确认弹窗要能说出这次会删掉哪个服务。
+	confirm.SetMCPServerNamesLookup(func() []string {
+		servers := model.MCPServersSnapshot()
+		names := make([]string, 0, len(servers))
+		for _, s := range servers {
+			names = append(names, s.Name)
+		}
+		return names
+	})
 
 	mux := http.NewServeMux()
 	handler.RegisterRoutes(mux)
@@ -2157,17 +2166,20 @@ func main() { //nolint:gocognit,gocyclo // complex startup orchestration
 	// 令牌文件里的 base_url 才能写对。MCP 子进程每次请求都重读令牌文件，
 	// 所以主进程重启换了令牌后，不用重启子进程。
 	//
-	// 失败不致命：健康检查用不了 MCP，但其余功能照常。
-	if mcpToken, err := mcpserver.GenerateToken(); err != nil {
-		slog.Error("生成 MCP 令牌失败，MCP 服务端将不可用", slog.String("err", err.Error()))
-	} else {
-		mcpBaseURL := fmt.Sprintf("%s://127.0.0.1:%d", scheme, port)
-		if err := mcpserver.WriteTokenFile(model.DataDir, mcpBaseURL, mcpToken); err != nil {
-			slog.Error("写入 MCP 令牌文件失败，MCP 服务端将不可用", slog.String("err", err.Error()))
-		} else {
-			middleware.SetMCPToken(mcpToken)
-		}
+	// 这一步失败必须退出：令牌是 MCP 工具与危险动作确认闸的前提。没有它，
+	// 子进程无法回调、确认闸也无法 fail-closed 地校验。启动失败比「起来了
+	// 但所有 MCP 工具静默不可用」更容易发现。
+	mcpToken, err := mcpserver.GenerateToken()
+	if err != nil {
+		slog.Error("生成 MCP 令牌失败", slog.String("err", err.Error()))
+		os.Exit(1)
 	}
+	mcpBaseURL := fmt.Sprintf("%s://127.0.0.1:%d", scheme, port)
+	if err := mcpserver.WriteTokenFile(model.DataDir, mcpBaseURL, mcpToken); err != nil {
+		slog.Error("写入 MCP 令牌文件失败", slog.String("err", err.Error()))
+		os.Exit(1)
+	}
+	middleware.SetMCPToken(mcpToken)
 
 	// Graceful shutdown on SIGINT/SIGTERM
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)

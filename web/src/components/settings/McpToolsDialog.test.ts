@@ -220,12 +220,62 @@ describe('McpToolsDialog', () => {
     expect(wrapper.text()).toContain('1 tools selected')
   })
 
-  it('useMcpTools：字段缺失按安全默认（false + 兜底分组）', async () => {
+  it('useMcpTools：字段缺失按安全默认，缺 group 落「其他」', async () => {
     apiGet.mockResolvedValueOnce({ tools: [{ name: 'delete_todo' }], enabledCount: 0, totalCount: 1 })
     const { load, tools } = useMcpTools()
     await load()
     expect(tools.value[0]).toMatchObject({ name: 'delete_todo', enabled: false, dangerous: false, readOnly: false })
-    // 本地兜底表里 delete_todo 属于待办
-    expect(tools.value[0].group).toBe('todo')
+    // 后端不会缺 group（缺元数据启动即 panic），兜底统一归「其他」
+    expect(tools.value[0].group).toBe('other')
+  })
+
+  it('加载失败后不重建草稿、保存被禁用：绝不发出 PUT', async () => {
+    apiGet.mockRejectedValueOnce(new Error('network down'))
+    const wrapper = mountDialog()
+    await wrapper.setProps({ open: false })
+    await wrapper.setProps({ open: true })
+    await flush()
+
+    // 失败态要能看到（用户知道列表没加载出来）
+    expect(wrapper.text()).toContain('load failed')
+
+    const saveBtn = wrapper.findAll('button').find((b) => b.text() === 'Save')!
+    expect((saveBtn.element as HTMLButtonElement).disabled).toBe(true)
+    // 即使强制触发 click（禁用按钮真实点击不会触发，directive 兜底一次）也不能发 PUT
+    await saveBtn.trigger('click')
+    await flush()
+    expect(apiPut).not.toHaveBeenCalled()
+  })
+
+  it('统计优先用后端的 enabledCount / totalCount，而不是从 tools 重算', async () => {
+    // 服务端说 40 个里开了 12 个，但本次只下发了 2 个（且其中 1 个是开的）：
+    // 界面必须显示后端的 12/40，而不是 1/2。
+    apiGet.mockResolvedValueOnce({
+      tools: [
+        tool('search_sessions', { label: '搜索会话', enabled: true }),
+        tool('list_projects', { label: '列出项目', readOnly: false, enabled: false }),
+      ],
+      enabledCount: 12,
+      totalCount: 40,
+    })
+    const { load, enabledCount, totalCount } = useMcpTools()
+    const ok = await load()
+    expect(ok).toBe(true)
+    expect(enabledCount.value).toBe(12)
+    expect(totalCount.value).toBe(40)
+  })
+
+  it('统计字段缺失时回落到从 tools 重算', async () => {
+    apiGet.mockResolvedValueOnce({
+      tools: [
+        tool('a', { enabled: true }),
+        tool('b', { enabled: true }),
+        tool('c', { enabled: false }),
+      ],
+    })
+    const { load, enabledCount, totalCount } = useMcpTools()
+    await load()
+    expect(enabledCount.value).toBe(2)
+    expect(totalCount.value).toBe(3)
   })
 })

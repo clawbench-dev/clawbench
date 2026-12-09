@@ -245,6 +245,35 @@ func TestListTaskExecutionsLimitAndSummary(t *testing.T) {
 	require.NotContains(t, text, long, "长正文必须截断")
 }
 
+// 不传 limit 时不能默认拉全量：应固定请求最近 20 条。
+func TestListTaskExecutionsDefaultLimit(t *testing.T) {
+	main := &taskFakeMain{route: func(_, _ string, _ map[string]any) (int, string) {
+		return 0, `{"executions":[]}`
+	}}
+	cs := newTaskToolClient(t, main)
+
+	text, isErr := callTaskTool(t, cs, "list_task_executions", map[string]any{"id": 7})
+	require.False(t, isErr, text)
+	require.Equal(t, "/api/tasks/7/executions?limit=20", main.last(t).Path, "缺省必须是 20 而不是全量")
+}
+
+// 超过上限时被压到 100；非法负数回落到缺省值。
+func TestListTaskExecutionsClampsLimit(t *testing.T) {
+	cases := map[int]string{
+		500: "/api/tasks/7/executions?limit=100",
+		-3:  "/api/tasks/7/executions?limit=20",
+	}
+	for in, want := range cases {
+		main := &taskFakeMain{route: func(_, _ string, _ map[string]any) (int, string) {
+			return 0, `{"executions":[]}`
+		}}
+		cs := newTaskToolClient(t, main)
+		text, isErr := callTaskTool(t, cs, "list_task_executions", map[string]any{"id": 7, "limit": in})
+		require.False(t, isErr, text)
+		require.Equal(t, want, main.last(t).Path, "limit=%d", in)
+	}
+}
+
 func TestErrorFromBackendIsReadable(t *testing.T) {
 	main := &taskFakeMain{route: func(_, _ string, _ map[string]any) (int, string) {
 		return http.StatusBadRequest, `{"error":"TaskCronRequired"}`

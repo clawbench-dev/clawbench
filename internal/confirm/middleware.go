@@ -33,11 +33,24 @@ func Default() *Broker { return defaultBroker }
 //   - 未配置密码的部署里所有人都算「已登录」，若按 IsAuthenticated 判断，
 //     危险动作会全部直接放行，等于这道闸在这类部署里不存在。
 //
+// 三值分派（见 middleware.ClassifyMCPToken）：没带令牌=真浏览器放行；
+// 带且校验通过=推确认；带了但校验不过=直接拒绝，绝不当浏览器放行。
+//
 // 其余请求原样放行，不碰请求体、不加延迟。
 func Guard(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		auth := middleware.ClassifyMCPToken(r)
+		if auth == middleware.MCPAuthAttemptedInvalid {
+			// 带了令牌却校验不过：要么值错、要么 Origin 不对、要么主进程根本没
+			// 配好令牌。这类请求一律拒绝——危险动作的闸不能因此失效，更不能
+			// 当成浏览器放行。
+			slog.Warn("mcp confirm: 令牌校验失败，拒绝", "path", r.URL.Path, "method", r.Method)
+			model.WriteError(w, model.NewAppError(http.StatusUnauthorized, "MCP 令牌无效", nil))
+			return
+		}
+
 		rule, danger := Match(r.Method, r.URL.Path)
-		if !danger || !middleware.IsMCPTokenRequest(r) {
+		if !danger || auth != middleware.MCPAuthValid {
 			next.ServeHTTP(w, r)
 			return
 		}

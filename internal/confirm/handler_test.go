@@ -99,6 +99,33 @@ func TestDescribeEventAndEmailTask(t *testing.T) {
 	require.Contains(t, Describe(rule, httptest.NewRequest(http.MethodDelete, "/api/tasks/7", http.NoBody)), "邮件触发")
 }
 
+func TestDescribeConfigShowsMCPDiff(t *testing.T) {
+	orig := mcpServerNamesLookup
+	t.Cleanup(func() { mcpServerNamesLookup = orig })
+
+	rule, ok := Match(http.MethodPatch, "/api/config")
+	require.True(t, ok)
+
+	body := `{"mcp":{"servers":[{"name":"git"}]}}`
+	req := func() *http.Request {
+		return httptest.NewRequest(http.MethodPatch, "/api/config", strings.NewReader(body))
+	}
+
+	// 旧 [fs, db] → 新增 git、删除 fs 与 db：用户必须看到会少哪个服务。
+	SetMCPServerNamesLookup(func() []string { return []string{"fs", "db"} })
+	got := Describe(rule, req())
+	require.Contains(t, got, "新增 MCP 服务：git")
+	require.Contains(t, got, "删除 MCP 服务：fs、db")
+
+	// 名字完全一致时明确说没变化，而不是空着。
+	SetMCPServerNamesLookup(func() []string { return []string{"git"} })
+	require.Contains(t, Describe(rule, req()), "无变化")
+
+	// 请求没带 mcp.servers（改的是别的配置）时退回原描述。
+	other := httptest.NewRequest(http.MethodPatch, "/api/config", strings.NewReader(`{"language":"zh"}`))
+	require.Equal(t, "各项服务配置", Describe(rule, other))
+}
+
 func TestReadAndRestoreBodyTooLarge(t *testing.T) {
 	big := strings.Repeat("a", maxPeekBody+10)
 	r := httptest.NewRequest(http.MethodPost, "/x", strings.NewReader(big))

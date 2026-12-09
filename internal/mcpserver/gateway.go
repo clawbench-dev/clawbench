@@ -3,6 +3,8 @@ package mcpserver
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -12,10 +14,14 @@ import (
 	"net/http/cookiejar"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
+	"gopkg.in/yaml.v3"
+
 	"clawbench/internal/model"
+	"clawbench/internal/platform"
 )
 
 // gatewayTimeout 是单个回调请求的超时。工具的实现要在这段时间里答完；
@@ -60,8 +66,74 @@ func NewGateway(baseURL, dataDir string) *Gateway {
 		baseURL: strings.TrimRight(baseURL, "/"),
 		dataDir: dataDir,
 		project: project,
-		client:  &http.Client{Timeout: gatewayTimeout, Jar: jar},
+		client:  &http.Client{Timeout: gatewayTimeout, Jar: jar, Transport: newGatewayTransport(baseURL, dataDir)},
 	}
+}
+
+// newGatewayTransport 构造回调用的 HTTP 传输。
+//
+// 主进程用 --gen-cert 生成的自签证书开启 HTTPS 时，base_url 是 https，
+// 子进程用默认信任链会报 x509: certificate signed by unknown authority。
+// 所以对 https 把主进程实际的证书（{certDir}/*.pem）加进 RootCAs——
+// **绝不**用 InsecureSkipVerify：那样等于对任何自签证书放行，中间人可乘。
+//
+// http 时返回默认传输（不需要额外信任）。
+func newGatewayTransport(baseURL, dataDir string) http.RoundTripper {
+	if !strings.HasPrefix(strings.ToLower(baseURL), "https://") {
+		return http.DefaultTransport
+	}
+	pool, err := x509.SystemCertPool()
+	if err != nil || pool == nil {
+		pool = x509.NewCertPool()
+	}
+	// 与主进程/--gen-cert 用同一套目录解析：先看 config.yaml 的 tls.cert_dir，
+	// 再看默认的 {DataDir}/config/tls。子进程不加载完整配置，只读这一段。
+	dir := resolveCertDir(dataDir)
+	added := addPEMsToPool(pool, dir)
+	if added == 0 {
+		slog.Warn("mcp-server: HTTPS 已启用但没找到可信任的证书文件，回调可能失败", "dir", dir)
+	}
+	return &http.Transport{TLSClientConfig: &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12}}
+}
+
+// resolveCertDir 与 cmd/server 的 certDirForCLI 同一逻辑：config.yaml 的
+// tls.cert_dir 优先，否则默认 {DataDir}/config/tls。只解析 tls 段。
+func resolveCertDir(dataDir string) string {
+	path := platform.FindConfigPath(dataDir)
+	if data, err := os.ReadFile(path); err == nil {
+		var cfg struct {
+			TLS struct {
+				CertDir string `yaml:"cert_dir"`
+			} `yaml:"tls"`
+		}
+		if yaml.Unmarshal(data, &cfg) == nil && strings.TrimSpace(cfg.TLS.CertDir) != "" {
+			return cfg.TLS.CertDir
+		}
+	}
+	return filepath.Join(dataDir, "config", "tls")
+}
+
+// addPEMsToPool 把目录下所有 *.pem 的 CERTIFICATE 块加进 pool，返回加成功的
+// 文件数。私钥/非证书 PEM 块会被跳过。
+func addPEMsToPool(pool *x509.CertPool, dir string) int {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return 0
+	}
+	added := 0
+	for _, e := range entries {
+		if e.IsDir() || !strings.HasSuffix(strings.ToLower(e.Name()), ".pem") {
+			continue
+		}
+		data, err := os.ReadFile(filepath.Join(dir, e.Name()))
+		if err != nil {
+			continue
+		}
+		if pool.AppendCertsFromPEM(data) {
+			added++
+		}
+	}
+	return added
 }
 
 // Project 返回当前项目路径。

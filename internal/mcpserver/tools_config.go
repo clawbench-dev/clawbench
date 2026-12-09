@@ -49,9 +49,15 @@ type updateMCPServersArgs struct {
 }
 
 // updateMCPServersResult 是 update_mcp_servers 的返回值。
+//
+// 带上 Added / Removed / Changed，让模型能向用户说清「新增了 A、B，删除了 C」——
+// 确认弹窗只笼统写「各项服务配置」，具体差量只有这里有。
 type updateMCPServersResult struct {
 	Servers []mcpServerDef `json:"servers" jsonschema:"保存后的全局 MCP 服务列表；密钥值已打码"`
 	Count   int            `json:"count" jsonschema:"服务数量"`
+	Added   []string       `json:"added" jsonschema:"本次新增的服务名"`
+	Removed []string       `json:"removed" jsonschema:"本次删除的服务名（未包含在新列表里的旧条目）"`
+	Changed []string       `json:"changed" jsonschema:"本次改动过的既有服务名（新增的不算）"`
 }
 
 // maskPlaceholder 是密钥字段打码后的占位。固定值而不是随机串：模型把它原样
@@ -92,11 +98,19 @@ func toolsConfig(srv *mcp.Server, gw *Gateway) {
 			"'Add for agent X only' also needs update_agent_mcp_policy." +
 			"Destructive: requires UI confirmation (403 = declined, 409 = timed out/away; blocks up to ~2 min).",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, args updateMCPServersArgs) (*mcp.CallToolResult, any, error) {
+		old, err := fetchMCPServers(ctx, gw)
+		if err != nil {
+			return nil, nil, fmt.Errorf("读取当前 MCP 服务列表失败，配置未变更: %w", err)
+		}
 		defs, err := replaceMCPServers(ctx, gw, args.Servers)
 		if err != nil {
 			return nil, nil, err
 		}
-		res, err := textResult(updateMCPServersResult{Servers: maskMCPServers(defs), Count: len(defs)})
+		added, removed, changed := diffServers(old, defs)
+		res, err := textResult(updateMCPServersResult{
+			Servers: maskMCPServers(defs), Count: len(defs),
+			Added: added, Removed: removed, Changed: changed,
+		})
 		return res, nil, err
 	})
 }
@@ -110,69 +124,84 @@ func fetchMCPServers(ctx context.Context, gw *Gateway) ([]mcpServerDef, error) {
 	return cfg.MCP.Servers, nil
 }
 
-// replaceMCPServers 是这组工具里最需要小心的一步。
+// replaceMCPServers 改写全局 MCP 服务列表。
 //
-// PATCH /api/config 能改密码、TLS 证书、端口、TTS 与模型密钥、用户称谓等一大票
-// 东西。绝不能把「只带 mcp.servers 的请求体」直接发出去——虽然主进程目前是
-// 按键合并（未出现的键保持原值），但这条保障不该压在「服务端实现恰好是局部合并」
-// 上：上游（例如 auto-upgrade 的旧版本、或将来加的「整体替换」语义）一旦变成
-// 整份覆盖，就会把用户密码、端口、所有密钥一起清空。
+// 只发 mcp 段：`{"mcp": {"servers": [...]}}`，其余字段一个都不传。
+// PATCH /api/config 是**按键合并**（MergePatchIntoRaw），请求体里没有的键保持原值。
 //
-// 所以这里固定走「先 GET 拿完整配置快照 → 只替换 mcp.servers 这一段 → 把整份
-// 快照原样写回」：
+// 为什么不能「先 GET 整份配置再整份写回」：GET /api/config 返回的是**视图对象**，
+// 里面有 version / has_password / tls.active / fonts.dir 这类派生只读字段，它们不在
+// PATCH 白名单里，validatePatchFields 遇到任何一个就会整体 400 forbidden_field。
+// 也就是说整份回写在生产上必然失败。只发 mcp 段既不会 400，也不需要知道别的配置长什么样。
 //
-//  1. 其余字段一个字节都不改，模型根本没有机会碰它们；
-//  2. 打码的密钥在这里按旧条目还原成真实值，避免把 <redacted> 存进 config.yaml。
-//
-// 同样请不要把本函数改名成 update_config，也不要给它加一个「其余字段」的参数。
+// 同样请注意：PATCH /api/config 还能改密码、TLS、端口、TTS 与模型密钥。本函数只允许
+// 出现 mcp 这一个键，**不要**给它加一个「其余字段」参数，也不要改名成 update_config。
 func replaceMCPServers(ctx context.Context, gw *Gateway, want []mcpServerDef) ([]mcpServerDef, error) {
-	var full map[string]any
-	if err := gw.Get(ctx, "/api/config", &full); err != nil {
-		return nil, fmt.Errorf("读取当前配置失败，未做任何修改: %w", err)
+	// 还原打码密钥需要旧列表（旧 env / headers 明文）。GET 只读，不触发确认。
+	oldServers, err := fetchMCPServers(ctx, gw)
+	if err != nil {
+		return nil, fmt.Errorf("读取当前 MCP 服务列表失败，配置未变更: %w", err)
 	}
-
-	oldServers := serversFromConfig(full)
 	merged := restoreMaskedSecrets(want, oldServers)
 
-	// 只替换 mcp.servers；其余键保持 GET 返回的原值。
-	mcpSection, _ := full["mcp"].(map[string]any)
-	if mcpSection == nil {
-		mcpSection = map[string]any{}
+	body := map[string]any{
+		"mcp": map[string]any{"servers": merged},
 	}
-	mcpSection["servers"] = merged
-	full["mcp"] = mcpSection
-
-	if err := gw.Patch(ctx, "/api/config", full, nil); err != nil {
-		return nil, err
+	if err := gw.Patch(ctx, "/api/config", body, nil); err != nil {
+		// PATCH 是原子的（要么整份写入要么没写），但模型看到裸的 HTTP 400 会以为
+		// 改了一半并去重试，所以明说「配置未变更」。
+		return nil, fmt.Errorf("写入 MCP 服务列表失败，配置未变更: %w", err)
 	}
 	return merged, nil
 }
 
-// serversFromConfig 从完整配置快照里取出旧的 mcp.servers（用于还原密钥）。
-// 快照来自 GET /api/config，env / headers 是明文。
-func serversFromConfig(full map[string]any) []mcpServerDef {
-	section, _ := full["mcp"].(map[string]any)
-	if section == nil {
-		return nil
+// diffServers 算出「新增 / 删除 / 改动」三组服务名，供模型转述给用户。
+// 改动判定：同名条目的内容（transport / command / args / env / url / headers）不同。
+func diffServers(old, now []mcpServerDef) (added, removed, changed []string) {
+	oldByName := make(map[string]mcpServerDef, len(old))
+	for _, o := range old {
+		oldByName[o.Name] = o
 	}
-	rawList, _ := section["servers"].([]any)
-	out := make([]mcpServerDef, 0, len(rawList))
-	for _, item := range rawList {
-		m, ok := item.(map[string]any)
-		if !ok {
-			continue
+	seen := make(map[string]bool, len(now))
+	for _, n := range now {
+		seen[n.Name] = true
+		prev, ok := oldByName[n.Name]
+		switch {
+		case !ok:
+			added = append(added, n.Name)
+		case !sameServerDef(prev, n):
+			changed = append(changed, n.Name)
 		}
-		out = append(out, mcpServerDef{
-			Name:      strAt(m, "name"),
-			Transport: strAt(m, "transport"),
-			Command:   strAt(m, "command"),
-			Args:      strSlice(m["args"]),
-			Env:       strMap(m["env"]),
-			URL:       strAt(m, "url"),
-			Headers:   strMap(m["headers"]),
-		})
 	}
-	return out
+	for _, o := range old {
+		if !seen[o.Name] {
+			removed = append(removed, o.Name)
+		}
+	}
+	return added, removed, changed
+}
+
+// sameServerDef 比较两个服务定义是否等价（含 args 顺序、env / headers 内容）。
+func sameServerDef(a, b mcpServerDef) bool {
+	return a.Name == b.Name &&
+		a.Transport == b.Transport &&
+		a.Command == b.Command &&
+		a.URL == b.URL &&
+		strings.Join(a.Args, "\x00") == strings.Join(b.Args, "\x00") &&
+		sameStringMap(a.Env, b.Env) &&
+		sameStringMap(a.Headers, b.Headers)
+}
+
+func sameStringMap(a, b map[string]string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for k, v := range a {
+		if b[k] != v {
+			return false
+		}
+	}
+	return true
 }
 
 // restoreMaskedSecrets 把模型传回的脱敏占位还原成旧条目里的真实值。
@@ -453,39 +482,4 @@ func maskValue(v string) string {
 // isMasked 判断一个值是不是本工具产出的脱敏值。
 func isMasked(v string) bool {
 	return v == maskPlaceholder || strings.HasPrefix(v, maskPlaceholder+"…")
-}
-
-// ── map[string]any 取值小工具 ─────────────────────────────────────
-
-func strAt(m map[string]any, key string) string {
-	s, _ := m[key].(string)
-	return s
-}
-
-func strSlice(v any) []string {
-	list, ok := v.([]any)
-	if !ok {
-		return nil
-	}
-	out := make([]string, 0, len(list))
-	for _, item := range list {
-		if s, ok := item.(string); ok {
-			out = append(out, s)
-		}
-	}
-	return out
-}
-
-func strMap(v any) map[string]string {
-	m, ok := v.(map[string]any)
-	if !ok {
-		return nil
-	}
-	out := make(map[string]string, len(m))
-	for k, item := range m {
-		if s, ok := item.(string); ok {
-			out[k] = s
-		}
-	}
-	return out
 }

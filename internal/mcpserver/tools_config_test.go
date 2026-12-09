@@ -5,6 +5,9 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 
@@ -41,8 +44,19 @@ func newConfigToolEnv(t *testing.T, cfg map[string]any, agents []map[string]any)
 			var body map[string]any
 			require.NoError(t, json.NewDecoder(r.Body).Decode(&body))
 			env.patched = append(env.patched, body)
-			// 假主进程按「整份覆盖」保存，好让「请求体里缺了字段」必然暴露。
-			env.config = body
+			// 跑真实的白名单校验：任何一个 key 不在 PatchableConfigPaths（或其子路径）
+			// 里，主进程都会整体 400 forbidden_field。假主进程不跑这一步，整份回写
+			// （带着 version / has_password 这类只读字段）在测试里就是假绿的。
+			if bad := firstForbiddenPatchPath(body, ""); bad != "" {
+				w.WriteHeader(http.StatusBadRequest)
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"error":   "forbidden_field",
+					"message": "field '" + bad + "' is not allowed",
+				})
+				return
+			}
+			// 通过校验后按键合并，模拟 MergePatchIntoRaw：未出现的键保持原值。
+			mergeConfigPatch(env.config, body)
 			_ = json.NewEncoder(w).Encode(map[string]any{"needs_restart": false})
 		case r.URL.Path == "/api/agents" && r.Method == http.MethodGet:
 			_ = json.NewEncoder(w).Encode(map[string]any{"agents": env.agents})
@@ -121,11 +135,103 @@ func callConfigTool(t *testing.T, gw *Gateway, name string, args any) (map[strin
 	return decodeForTest(t, res), res
 }
 
+// ── 假主进程的 PATCH 白名单 ─────────────────────────────────────────
+//
+// mcpserver 不能 import internal/handler（会成环），所以这里复刻一份 PATCH 白名单。
+// 只需覆盖真实工具会碰到的那些键；其余键一律视为禁止——这正是 GET 视图对象里
+// version / has_password / tls.active 这类只读字段的处境。TestFakePatchWhitelistMatchesHandler
+// 负责钉住这份复刻与 handler 的真实表不漂移。
+
+// fakePatchablePaths 是 PATCH /api/config 实际接受的叶子路径。
+var fakePatchablePaths = map[string]bool{
+	"mcp.servers":             true,
+	"user.nickname":           true,
+	"user.profile":            true,
+	"default_agent":           true,
+	"chat.group_max_speeches": true,
+	"port_forward.port":       true,
+}
+
+// firstForbiddenPatchPath 按 validatePatchFields 的语义找出第一个非法路径：
+// 叶子必须是白名单路径；对象只有在下面还有白名单路径时才合法。
+func firstForbiddenPatchPath(patch map[string]any, prefix string) string {
+	for key, value := range patch {
+		path := key
+		if prefix != "" {
+			path = prefix + "." + key
+		}
+		if nested, ok := value.(map[string]any); ok {
+			if fakePatchablePaths[path] {
+				return path // 叶子收到了对象，主进程同样 400
+			}
+			if !fakeHasPatchableDescendant(path) {
+				return path
+			}
+			if bad := firstForbiddenPatchPath(nested, path); bad != "" {
+				return bad
+			}
+			continue
+		}
+		if !fakePatchablePaths[path] {
+			return path
+		}
+	}
+	return ""
+}
+
+func fakeHasPatchableDescendant(path string) bool {
+	prefix := path + "."
+	for p := range fakePatchablePaths {
+		if strings.HasPrefix(p, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+// mergeConfigPatch 按键合并，模拟 MergePatchIntoRaw（只处理到本工具用到的深度）。
+func mergeConfigPatch(dst, patch map[string]any) {
+	for k, v := range patch {
+		if nested, ok := v.(map[string]any); ok {
+			cur, _ := dst[k].(map[string]any)
+			if cur == nil {
+				cur = map[string]any{}
+			}
+			mergeConfigPatch(cur, nested)
+			dst[k] = cur
+			continue
+		}
+		dst[k] = v
+	}
+}
+
 // sampleConfig 是一份完整的 GET /api/config 快照。除了 mcp.servers，它还带着
 // 一堆「模型绝不能碰」的字段：登录密码状态、TTS 密钥、端口转发、用户称谓、
-// 群聊上限、TLS 证书目录。
+// 群聊上限、TLS 证书目录、以及 version（GET 视图里的只读派生字段，PATCH 必拒）。
+// TestFakePatchWhitelistMatchesHandler 钉住假主进程复刻的白名单与 handler 真实表一致，
+// 避免假主进程悄悄放过某个键、让 update_mcp_servers 的测试再次假绿。
+//
+// 不能 import internal/handler（会成环：handler 引 mcpserver 的构造，mcpserver 再引
+// handler）。所以直接读 settings.go 里 PatchableConfigPaths 的源码文本做比对。
+func TestFakePatchWhitelistMatchesHandler(t *testing.T) {
+	src, err := os.ReadFile(filepath.Join("..", "handler", "settings.go"))
+	require.NoError(t, err)
+	text := string(src)
+
+	for p := range fakePatchablePaths {
+		require.Contains(t, text, `"`+p+`":`, "假白名单里的 %q 在 handler 白名单中找不到", p)
+	}
+	// 负例：GET 视图里的只读字段必须两边都拒（tls.active 是派生状态，
+	// appearance.local.items / appearance.bing.file 也不在 PATCH 白名单）。
+	for _, p := range []string{"version", "has_password", "tls.active", "appearance.local.items", "appearance.bing.file"} {
+		require.NotContains(t, text, `"`+p+`":`, "handler 白名单不该含只读字段 %q", p)
+		require.Equal(t, p, firstForbiddenPatchPath(map[string]any{p: "x"}, ""), "假白名单必须拒绝 %q", p)
+	}
+}
+
 func sampleConfig() map[string]any {
 	return map[string]any{
+		"version":                 "9.9.9", // GET 视图里的只读派生字段，不在 PATCH 白名单
 		"has_password":            true,
 		"password_auto_generated": false,
 		"default_agent":           "claude",
@@ -182,20 +288,20 @@ func TestListMCPServersMasksSecrets(t *testing.T) {
 	require.EqualValues(t, 2, out["count"])
 }
 
-// TestUpdateMCPServersPreservesOtherConfig 是本组工具的核心保障：
+// TestUpdateMCPServersOnlySendsMCP 是本组工具的核心保障：
 //
-//	GET 完整配置 → 只把 mcp.servers 换成新列表 → PATCH。
+//	PATCH 请求体只含 mcp 段，绝不带其他配置。
 //
-// 断言方式：假主进程把 PATCH 请求体原样记录，并且用「整份覆盖」的方式保存。
-// 因此只要请求体里少了任何一个字段，下面逐字段的 DeepEqual 就必然失败。
-func TestUpdateMCPServersPreservesOtherConfig(t *testing.T) {
+// 假主进程会跑真实的白名单校验：GET 视图里的 version / has_password / tls 等只读字段
+// 一旦出现在请求体里就 400。所以下面第一层断言（isError==false）就证明了「没有整份回写」，
+// 第二层再逐一确认请求体里除 mcp 外一个键都没有。
+func TestUpdateMCPServersOnlySendsMCP(t *testing.T) {
 	original := sampleConfig()
 	env := newConfigToolEnv(t, original, nil)
 
 	out, res := callConfigTool(t, env.gw, "update_mcp_servers", map[string]any{
 		"servers": []any{
-			// 只留 remote，并把 fs 删掉、加一个新的 stdio —— 证明「整体替换」生效，
-			// 同时请求体里其余配置必须原样在。
+			// 只留 remote，并把 fs 删掉、加一个新的 stdio —— 证明「整体替换」生效。
 			map[string]any{
 				"name":      "remote",
 				"transport": "http",
@@ -209,16 +315,23 @@ func TestUpdateMCPServersPreservesOtherConfig(t *testing.T) {
 			},
 		},
 	})
-	require.False(t, res.IsError)
+	require.False(t, res.IsError, "PATCH 不得因只读字段被拒：%v", res.Content)
 
 	env.mu.Lock()
 	defer env.mu.Unlock()
 	require.Len(t, env.patched, 1, "只能发一次 PATCH")
 
 	sent := env.patched[0]
+	// 1) 请求体只有 mcp 一个顶层键——version / has_password / tls / user 等一概不出现。
+	require.Equal(t, []string{"mcp"}, keysOf(sent), "PATCH 请求体必须只有 mcp 段")
+	require.NotContains(t, sent, "version")
+	require.NotContains(t, sent, "has_password")
+	require.NotContains(t, sent, "tls")
+	require.NotContains(t, sent, "port_forward")
 
-	// 1) mcp.servers 被整份替换：fs 没了，git 出现了。
+	// 2) mcp.servers 被整份替换：fs 没了，git 出现了。
 	sentMCP := sent["mcp"].(map[string]any)
+	require.Equal(t, []string{"servers"}, keysOf(sentMCP), "mcp 段也必须只有 servers")
 	sentServers := sentMCP["servers"].([]any)
 	names := make([]string, 0, len(sentServers))
 	for _, s := range sentServers {
@@ -226,41 +339,77 @@ func TestUpdateMCPServersPreservesOtherConfig(t *testing.T) {
 	}
 	require.ElementsMatch(t, []string{"remote", "git"}, names, "未包含的 fs 必须被删除")
 
-	// 2) 其余每个字段逐一与原始配置比对——一个都不能少、也不能变。
-	// 走一遍 JSON 往返再比：请求体经过 HTTP 编解码后，整数会变成 float64、
-	// 嵌套对象是 map[string]any，类型与原始值不完全一致，值是同一份。
-	sentNormalized := jsonRoundTrip(t, sent)
-	for key, want := range jsonRoundTrip(t, original) {
-		if key == "mcp" {
-			continue
-		}
-		got, ok := sentNormalized[key]
-		require.True(t, ok, "PATCH 请求体丢失了顶层字段 %q —— 这就是把别的配置清空了", key)
-		require.Equal(t, want, got, "顶层字段 %q 被改动了", key)
+	// 3) 服务端按键合并后，其余配置原样还在（证明「不传=不动」）。
+	for _, key := range []string{"version", "has_password", "tls", "port_forward", "user"} {
+		require.Equal(t, original[key], env.config[key], "假主进程合并后 %q 应保持不变", key)
 	}
 
-	// 3) 顶层键集合必须完全一致（防止多塞东西，也覆盖上面的循环漏判）。
-	require.ElementsMatch(t, keysOf(original), keysOf(sent))
-
-	// 4) mcp 段里除 servers 外的其他键（将来若有）也要保留。
-	for k, want := range original["mcp"].(map[string]any) {
-		if k == "servers" {
-			continue
-		}
-		require.Equal(t, want, sentMCP[k], "mcp.%s 被改动了", k)
-	}
-
-	// 5) 未给 headers 的 remote 条目：旧密钥原样保留（不会被清成空）。
-	remote := sentServers[0].(map[string]any)
-	require.Equal(t, names[0], "remote")
-	require.Equal(t,
-		original["mcp"].(map[string]any)["servers"].([]any)[1].(map[string]any)["headers"],
-		remote["headers"], "省略 headers 应沿用旧值")
-
-	// 6) 返回值同样打码。
+	// 5) 返回值同样打码，且带上差量。
 	retBody, err := json.Marshal(out)
 	require.NoError(t, err)
 	require.NotContains(t, string(retBody), "real-bearer-abcdef")
+	require.ElementsMatch(t, []any{"git"}, out["added"])
+	require.ElementsMatch(t, []any{"fs"}, out["removed"])
+	// remote 的内容（transport / url）没变：模型没写 headers，写入补回的旧密钥与原值相同，
+	// 因此它不算「改过」。真正的「省略即保留」由 TestUpdateMCPServersOmittingHeadersKeepsOldSecret 覆盖。
+	require.Empty(t, asSlice(out["changed"]))
+}
+
+// asSlice 把 JSON 解出的数组（可能是 nil = null）规整成 []any，便于 ElementsMatch/Equal。
+func asSlice(v any) []any {
+	if v == nil {
+		return nil
+	}
+	return v.([]any)
+}
+
+// TestUpdateMCPServersOmittingHeadersKeepsOldSecret 验证：模型省略某个条目的
+// headers / env 时，写入前会补回旧值，不会把已有密钥清空。
+func TestUpdateMCPServersOmittingHeadersKeepsOldSecret(t *testing.T) {
+	env := newConfigToolEnv(t, sampleConfig(), nil)
+
+	// remote 只给 transport / url，不带 headers；fs 不带 env。
+	_, res := callConfigTool(t, env.gw, "update_mcp_servers", map[string]any{
+		"servers": []any{
+			map[string]any{"name": "remote", "transport": "http", "url": "https://mcp.example.com/mcp"},
+			map[string]any{"name": "fs", "transport": "stdio", "command": "npx"},
+		},
+	})
+	require.False(t, res.IsError)
+
+	env.mu.Lock()
+	defer env.mu.Unlock()
+	sentServers := env.patched[0]["mcp"].(map[string]any)["servers"].([]any)
+	require.Equal(t,
+		map[string]any{"Authorization": "Bearer real-bearer-abcdef"},
+		sentServers[0].(map[string]any)["headers"], "省略 headers 必须补回旧密钥")
+	require.Equal(t,
+		map[string]any{"FS_TOKEN": "real-secret-12345678", "EMPTY": ""},
+		sentServers[1].(map[string]any)["env"], "省略 env 必须补回旧值")
+}
+
+// TestUpdateMCPServersPatchErrorSaysUnchanged 确认 PATCH 失败时错误里明说「配置未变更」。
+func TestUpdateMCPServersPatchErrorSaysUnchanged(t *testing.T) {
+	// GET 正常返回（旧列表为空），PATCH 一律 400 —— 模拟白名单拒绝。
+	dir := t.TempDir()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPatch {
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = w.Write([]byte(`{"error":"forbidden_field","message":"field 'mcp.servers[0].url' is not allowed"}`))
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"mcp": map[string]any{"servers": []any{}}})
+	}))
+	t.Cleanup(srv.Close)
+	require.NoError(t, WriteTokenFile(dir, srv.URL, "tok-config"))
+	gw := NewGateway(srv.URL, dir)
+
+	_, res := callConfigTool(t, gw, "update_mcp_servers", map[string]any{
+		"servers": []any{map[string]any{"name": "x", "transport": "stdio", "command": "true"}},
+	})
+	require.True(t, res.IsError)
+	body, _ := json.Marshal(res.Content)
+	require.Contains(t, string(body), "配置未变更")
 }
 
 // TestUpdateMCPServersRestoresMaskedSecret 验证「读到的打码值原样传回」时，
@@ -409,17 +558,6 @@ func TestConfigToolsExposeNoGenericConfigTool(t *testing.T) {
 	for _, tool := range tools.Tools {
 		require.False(t, forbidden[tool.Name], "不允许暴露通用配置工具 %q", tool.Name)
 	}
-}
-
-// jsonRoundTrip 把任意值编码成 JSON 再解成 map[string]any，消除 Go 静态类型
-// （int vs float64）与被测代码自己构造的嵌套 map 之间的差异。
-func jsonRoundTrip(t *testing.T, v any) map[string]any {
-	t.Helper()
-	raw, err := json.Marshal(v)
-	require.NoError(t, err)
-	var out map[string]any
-	require.NoError(t, json.Unmarshal(raw, &out))
-	return out
 }
 
 func keysOf(m map[string]any) []string {

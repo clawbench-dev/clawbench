@@ -58,3 +58,34 @@ func TestIsMCPTokenRequestWithoutConfiguredToken(t *testing.T) {
 	require.False(t, IsMCPTokenRequest(newMCPRequest(t, "127.0.0.1:1", "", "")),
 		"未配置令牌时一律拒绝")
 }
+
+// ClassifyMCPToken 的三值：这是确认闸区分「浏览器」和「冒充者」的依据。
+func TestClassifyMCPToken(t *testing.T) {
+	SetMCPToken(testMCPToken)
+	t.Cleanup(func() { SetMCPToken("") })
+
+	cases := []struct {
+		name       string
+		remoteAddr string
+		token      string
+		origin     string
+		want       MCPAuth
+	}{
+		{"没带令牌=浏览器", "127.0.0.1:1", "", "", MCPAuthNone},
+		{"带且正确=Valid", "127.0.0.1:1", testMCPToken, "", MCPAuthValid},
+		{"值错=Invalid", "127.0.0.1:1", "wrong", "", MCPAuthAttemptedInvalid},
+		{"Origin 错=Invalid", "127.0.0.1:1", testMCPToken, "https://evil.example.com", MCPAuthAttemptedInvalid},
+		{"远程来源=Invalid", "10.0.0.2:1", testMCPToken, "", MCPAuthAttemptedInvalid},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			require.Equal(t, tc.want, ClassifyMCPToken(newMCPRequest(t, tc.remoteAddr, tc.token, tc.origin)))
+		})
+	}
+
+	// 令牌未配置：带了令牌也算无效尝试（fail-closed），不是浏览器。
+	SetMCPToken("")
+	require.Equal(t, MCPAuthAttemptedInvalid,
+		ClassifyMCPToken(newMCPRequest(t, "127.0.0.1:1", "anything", "")),
+		"令牌没配好时，带令牌的请求必须按无效处理，不能当浏览器放行")
+}

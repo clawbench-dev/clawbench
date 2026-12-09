@@ -83,7 +83,8 @@
       <button type="button" class="fbtn" :disabled="busy" @click="emit('close')">
         {{ t('common.cancel') }}
       </button>
-      <button type="button" class="fbtn fbtn-primary" :disabled="busy || loading" @click="save">
+      <!-- 加载失败时禁保存：此时草稿可能不对应服务端状态，整份替换会误清空配置 -->
+      <button type="button" class="fbtn fbtn-primary" :disabled="busy || loading || !!loadError" @click="save">
         {{ t('common.save') }}
       </button>
     </template>
@@ -200,7 +201,10 @@ watch(
     async (val) => {
         if (!val) return
         saveError.value = ''
-        await load()
+        // 拉取失败时 tools 是空或旧数据；据此重建草稿会变成「全不选」，
+        // 用户随手点保存就会发出 enabled: [] 把配置全部关掉。所以只在成功后重建。
+        const ok = await load()
+        if (!ok) return
         resetDraft()
     },
 )

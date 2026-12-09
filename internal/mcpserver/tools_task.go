@@ -295,25 +295,31 @@ func registerCreateTask(srv *mcp.Server, gw *Gateway) {
 // ---------- update_task ----------
 
 // updateTaskArgs 全是指针：nil 表示不修改，避免把可选字段覆盖成零值。
+//
+// 注意空串语义：除 script 与 target 类字段外，后端对这些字符串字段的判断是
+// `req.X != ""` 才写（internal/plugin/tasks/scheduler.go），所以空串等于「不修改」。
+// 只有 script 用指针判断「是否提供」，空串才是真正的清除。
 type updateTaskArgs struct {
 	ID            int64   `json:"id" jsonschema:"任务 id"`
-	Name          *string `json:"name,omitempty" jsonschema:"新任务名"`
-	AgentID       *string `json:"agent_id,omitempty" jsonschema:"新的执行智能体 id"`
-	Prompt        *string `json:"prompt,omitempty" jsonschema:"新的提示词"`
-	CronExpr      *string `json:"cron_expr,omitempty" jsonschema:"新的 5 段式 cron 表达式"`
-	TriggerMode   *string `json:"trigger_mode,omitempty" jsonschema:"新的触发方式：cron / event / email"`
-	EventTypes    *string `json:"event_types,omitempty" jsonschema:"新的逗号分隔仓库事件"`
-	RepeatMode    *string `json:"repeat_mode,omitempty" jsonschema:"新的重复模式：once / limited / unlimited"`
-	MaxRuns       *int    `json:"max_runs,omitempty" jsonschema:"新的最大执行次数"`
-	Script        *string `json:"script,omitempty" jsonschema:"新的门控脚本；空串表示清除"`
-	ScriptTimeout *int    `json:"script_timeout,omitempty" jsonschema:"新的脚本超时秒数；0 表示服务端默认 300"`
+	Name          *string `json:"name,omitempty" jsonschema:"新任务名；空串视为不修改"`
+	AgentID       *string `json:"agent_id,omitempty" jsonschema:"新的执行智能体 id；空串视为不修改"`
+	Prompt        *string `json:"prompt,omitempty" jsonschema:"新的提示词；空串视为不修改"`
+	CronExpr      *string `json:"cron_expr,omitempty" jsonschema:"新的 5 段式 cron 表达式；空串视为不修改"`
+	TriggerMode   *string `json:"trigger_mode,omitempty" jsonschema:"新的触发方式：cron / event / email；空串视为不修改"`
+	EventTypes    *string `json:"event_types,omitempty" jsonschema:"新的逗号分隔仓库事件；空串视为不修改（不能借此取消全部订阅）"`
+	RepeatMode    *string `json:"repeat_mode,omitempty" jsonschema:"新的重复模式：once / limited / unlimited；空串视为不修改"`
+	MaxRuns       *int    `json:"max_runs,omitempty" jsonschema:"新的最大执行次数；不传视为不修改"`
+	Script        *string `json:"script,omitempty" jsonschema:"新的门控脚本；空串表示清除脚本，这是唯一支持清空的字段"`
+	ScriptTimeout *int    `json:"script_timeout,omitempty" jsonschema:"新的脚本超时秒数；0 表示服务端默认 300，不传视为不修改"`
 }
 
 func registerUpdateTask(srv *mcp.Server, gw *Gateway) {
 	addTool(srv, &mcp.Tool{
 		Name: "update_task",
 		Description: "修改定时任务配置（部分更新，只传要改的字段）。改已完成的（completed）任务会重新激活它。" +
-			"不含暂停/恢复/手动触发。",
+			"不含暂停/恢复/手动触发。" +
+			"空串语义：name / agent_id / prompt / cron_expr / trigger_mode / event_types / repeat_mode 传空串与不传等价，" +
+			"都表示「不修改」，不能用来清空或取消事件订阅；只有 script 支持传空串清除。",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, args updateTaskArgs) (*mcp.CallToolResult, any, error) {
 		body := map[string]any{"action": "update"}
 		putPtr(body, "name", args.Name)
@@ -372,23 +378,35 @@ func registerDeleteTask(srv *mcp.Server, gw *Gateway) {
 
 type listTaskExecutionsArgs struct {
 	ID    int64 `json:"id" jsonschema:"任务 id"`
-	Limit int   `json:"limit,omitempty" jsonschema:"最多返回多少条（按时间倒序）；留空返回全部"`
+	Limit int   `json:"limit,omitempty" jsonschema:"最多返回多少条（按时间倒序）；缺省 20，上限 100"`
 }
+
+// 执行记录分页边界：默认 20 条、最多 100 条。
+const (
+	defaultExecutionLimit = 20
+	maxExecutionLimit     = 100
+)
 
 type listTaskExecutionsResult struct {
 	Executions []executionSummary `json:"executions" jsonschema:"执行记录，按时间倒序"`
-	HasMore    bool               `json:"has_more,omitempty" jsonschema:"是否还有更早的记录（仅在指定 limit 时有意义）"`
+	HasMore    bool               `json:"has_more,omitempty" jsonschema:"是否还有更早的记录；为 true 时可再次调用来查看更早部分（当前工具暂不支持游标，仅作提示）"`
 }
 
 func registerListTaskExecutions(srv *mcp.Server, gw *Gateway) {
 	addTool(srv, &mcp.Tool{
-		Name:        "list_task_executions",
-		Description: "查看一个定时任务的执行记录（倒序）：状态、触发来源、时间、会话 id、仓库事件、脚本退出码；正文只给开头摘要。",
+		Name: "list_task_executions",
+		Description: "查看一个定时任务的执行记录（倒序）：状态、触发来源、时间、会话 id、仓库事件、脚本退出码；正文只给开头摘要。" +
+			"默认返回最近 20 条，最多 100 条；has_more 为 true 说明还有更早的记录。",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, args listTaskExecutionsArgs) (*mcp.CallToolResult, any, error) {
-		path := taskIDPath(args.ID) + "/executions"
-		if args.Limit > 0 {
-			path += "?limit=" + strconv.Itoa(args.Limit)
+		// 缺省不能拉全量：长期任务攒上千条会把模型上下文一次吃满。
+		limit := args.Limit
+		if limit <= 0 {
+			limit = defaultExecutionLimit
 		}
+		if limit > maxExecutionLimit {
+			limit = maxExecutionLimit
+		}
+		path := taskIDPath(args.ID) + "/executions?limit=" + strconv.Itoa(limit)
 		var resp struct {
 			Executions []rawExecution `json:"executions"`
 			HasMore    bool           `json:"hasMore"`

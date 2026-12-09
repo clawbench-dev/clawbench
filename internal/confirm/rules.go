@@ -37,7 +37,9 @@ var dangerousRules = []Rule{
 	{Method: http.MethodDelete, Path: "/api/tasks/", Title: "删除任务"},
 	// 智能体没有按 id 的 DELETE：删除走 DELETE /api/agents，对象 id 在 JSON 请求体里。
 	{Method: http.MethodDelete, Path: "/api/agents", Title: "删除智能体"},
-	{Method: http.MethodDelete, Path: "/api/file/delete", Title: "删除文件"},
+	// 文件删除接口是 POST（handler/file_ops.go 的 ServeFileDelete 强制 POST），
+	// 不是 DELETE——登记成 DELETE 这条规则从来没生效过。
+	{Method: http.MethodPost, Path: "/api/file/delete", Title: "删除文件"},
 	// 待办是托管应用，删除走应用代理路径；不加这条，delete_todo 就能不弹窗删掉。
 	{Method: http.MethodDelete, Path: "/api/apps/todo-app/api/todos/", Title: "删除待办"},
 
@@ -46,9 +48,8 @@ var dangerousRules = []Rule{
 
 	// —— 改配置：PATCH /api/config 能同时改密码、TLS、端口、密钥 ——
 	//
-	// 注意：MCP 侧的配置工具（update_mcp_servers 等）走的是「GET 整份快照 →
-	// 只替换自己那一段 → 整份写回」，所以这里拦到的是整份配置。详情里看不到
-	// 具体改了哪几个字段，但这是有意的保守：未知的配置写入一律要人点头。
+	// MCP 侧改服务列表现在只发 mcp.servers 一段，但同一条路由也能改别的，
+	// 所以这里拦的是整个配置写入；详情会列出 MCP 服务的增删（见 detail.go）。
 	{Method: http.MethodPatch, Path: "/api/config", Title: "修改配置"},
 
 	// 智能体的 MCP 服务列表一改，下一次会话就可能启动新的子进程，等于用户把

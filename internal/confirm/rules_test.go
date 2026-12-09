@@ -28,7 +28,8 @@ func TestMatch(t *testing.T) {
 		{http.MethodGet, "/api/config", false, ""},
 		{http.MethodPost, "/api/mail/send", true, "发送邮件"},
 		{http.MethodPost, "/api/mail/drafts", false, ""},
-		{http.MethodDelete, "/api/file/delete", true, "删除文件"},
+		{http.MethodPost, "/api/file/delete", true, "删除文件"},
+		{http.MethodDelete, "/api/file/delete", false, ""}, // 实际接口是 POST，DELETE 不算
 	}
 	for _, tc := range cases {
 		t.Run(tc.method+" "+tc.path, func(t *testing.T) {

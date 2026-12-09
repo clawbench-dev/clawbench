@@ -160,3 +160,49 @@ func TestGuardDetailDescribesMail(t *testing.T) {
 	h(rec, mcpReq(http.MethodPost, "/api/mail/send", []byte(`{"to":["a@b.c"],"subject":"周报"}`)))
 	require.Equal(t, http.StatusForbidden, rec.Code)
 }
+
+// 令牌值错误：这是冒充者，必须直接 401，绝不能当成浏览器放行。
+func TestGuardWrongTokenRejected(t *testing.T) {
+	guardEnv(t, true)
+	called := false
+	r := mcpReq(http.MethodDelete, "/api/tasks/1", nil)
+	r.Header.Set(middleware.MCPTokenHeader, "wrong-token")
+	rec := httptest.NewRecorder()
+	Guard(okHandler(&called))(rec, r)
+	require.False(t, called, "令牌错时 handler 绝不能执行")
+	require.Equal(t, http.StatusUnauthorized, rec.Code)
+}
+
+// Origin 不对：浏览器跨站伪造带令牌头，也必须拒。
+func TestGuardBadOriginRejected(t *testing.T) {
+	guardEnv(t, true)
+	called := false
+	r := mcpReq(http.MethodPost, "/api/mail/send", []byte(`{"to":["a@b.c"]}`))
+	r.Header.Set("Origin", "https://evil.example.com")
+	rec := httptest.NewRecorder()
+	Guard(okHandler(&called))(rec, r)
+	require.False(t, called)
+	require.Equal(t, http.StatusUnauthorized, rec.Code)
+}
+
+// 令牌没配好（主进程写令牌失败）：带令牌的请求 fail-closed，不当浏览器放行。
+func TestGuardUnconfiguredTokenRejected(t *testing.T) {
+	guardEnv(t, true)
+	middleware.SetMCPToken("") // 模拟未配置
+	called := false
+	rec := httptest.NewRecorder()
+	Guard(okHandler(&called))(rec, mcpReq(http.MethodDelete, "/api/tasks/1", nil))
+	require.False(t, called, "令牌没配好时不能放行危险动作")
+	require.Equal(t, http.StatusUnauthorized, rec.Code)
+}
+
+// 再确认：真浏览器（不带令牌头）的危险动作照常放行，不弹确认。
+func TestGuardNoTokenIsBrowser(t *testing.T) {
+	guardEnv(t, true)
+	called := false
+	r := mcpReq(http.MethodDelete, "/api/tasks/1", nil)
+	r.Header.Del(middleware.MCPTokenHeader)
+	rec := httptest.NewRecorder()
+	Guard(okHandler(&called))(rec, r)
+	require.True(t, called, "浏览器自己点删除不该被 token 校验拦下")
+}

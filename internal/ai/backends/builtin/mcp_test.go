@@ -42,7 +42,7 @@ func withMCP(t *testing.T, policy model.MCPServerPolicy, servers ...model.MCPSer
 	// 这些用例关心的是「用户配置的服务」，内置工具服务（指向测试二进制、
 	// 会真起进程）会干扰断言。默认关掉；需要它的用例自己打开。
 	prev := builtinMCPServerForTest
-	builtinMCPServerForTest = func() (model.MCPServer, bool) { return model.MCPServer{}, false }
+	builtinMCPServerForTest = func() (model.MCPServer, bool, string) { return model.MCPServer{}, false, "" }
 	t.Cleanup(func() {
 		builtinMCPServerForTest = prev
 		delete(model.Agents, id)
