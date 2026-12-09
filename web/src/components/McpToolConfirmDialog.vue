@@ -120,7 +120,7 @@ onBeforeUnmount(() => {
   line-height: 1.55;
   color: var(--text-primary);
   white-space: pre-wrap;
-  word-break: break-word;
+  overflow-wrap: anywhere;
 }
 
 .mcp-confirm__countdown {
