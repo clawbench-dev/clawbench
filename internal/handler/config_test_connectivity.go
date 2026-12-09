@@ -92,6 +92,8 @@ func ServeConfigTest(w http.ResponseWriter, r *http.Request) {
 		result = testDingTalk(ctx, req.Values)
 	case "feishu":
 		result = testFeishu(ctx, req.Values)
+	case "webhook":
+		result = testWebhook(ctx, req.Values)
 	case "port_forward":
 		result = testPortForward(ctx, req.Values)
 	case "tts":
@@ -1061,4 +1063,58 @@ func mcpServersFromValues(values map[string]any) ([]model.MCPServer, error) {
 	out := make([]model.MCPServer, len(saved))
 	copy(out, saved)
 	return out, nil
+}
+
+// ── Webhook ──────────────────────────────────────────────────
+
+// WebhookTestConfig mirrors model.WebhookConfig for the connectivity probe.
+//
+// The handler package declares its own type on purpose: internal/handler must
+// not import internal/push/* (the push backends call into service, and handler
+// sits on top of service). main.go adapts the real sender to this shape.
+type WebhookTestConfig struct {
+	URL            string
+	Method         string
+	Format         string
+	TitleField     string
+	BodyField      string
+	Headers        string
+	Fields         string
+	TimeoutSeconds int
+}
+
+// WebhookTester sends one probe notification, injected from main.go.
+type WebhookTester func(ctx context.Context, cfg WebhookTestConfig) error
+
+var webhookTester WebhookTester
+
+// SetWebhookTester wires the Webhook connectivity probe.
+func SetWebhookTester(t WebhookTester) { webhookTester = t }
+
+// testWebhook exercises the exact payload assembly a real notification uses,
+// with the values currently in the form (which may differ from the saved
+// config). Retries are skipped: a connectivity test should report the first
+// failure, not wait out a retry budget.
+func testWebhook(ctx context.Context, values map[string]any) ConnectivityTestResult {
+	current := model.ConfigInstance.Webhook
+	cfg := WebhookTestConfig{
+		URL:            resolveStringValue(values, "webhook.url", current.URL),
+		Method:         resolveStringValue(values, "webhook.method", current.Method),
+		Format:         resolveStringValue(values, "webhook.format", current.Format),
+		TitleField:     resolveStringValue(values, "webhook.title_field", current.TitleField),
+		BodyField:      resolveStringValue(values, "webhook.body_field", current.BodyField),
+		Headers:        resolveStringValue(values, "webhook.headers", current.Headers),
+		Fields:         resolveStringValue(values, "webhook.fields", current.Fields),
+		TimeoutSeconds: resolveIntValue(values, "webhook.timeout_seconds", current.TimeoutSeconds),
+	}
+	if cfg.URL == "" {
+		return ConnectivityTestResult{Success: false, Message: "Webhook URL is required"}
+	}
+	if webhookTester == nil {
+		return ConnectivityTestResult{Success: false, Message: "Webhook channel is not available in this build"}
+	}
+	if err := webhookTester(ctx, cfg); err != nil {
+		return ConnectivityTestResult{Success: false, Message: fmt.Sprintf("Webhook request failed: %v", err)}
+	}
+	return ConnectivityTestResult{Success: true, Message: "Webhook test notification sent"}
 }

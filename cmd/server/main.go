@@ -46,6 +46,7 @@ import (
 	"clawbench/internal/push/common"
 	"clawbench/internal/push/dingtalk"
 	"clawbench/internal/push/feishu"
+	"clawbench/internal/push/webhook"
 	"clawbench/internal/push/wechat"
 	"clawbench/internal/rag"
 	"clawbench/internal/service"
@@ -1882,6 +1883,19 @@ func main() { //nolint:gocognit,gocyclo // complex startup orchestration
 	dingtalk.RegisterClientChecker(ws.GetManager())
 	feishu.RegisterClientChecker(ws.GetManager())
 	wechat.RegisterClientChecker(ws.GetManager())
+	webhook.RegisterClientChecker(ws.GetManager())
+	handler.SetWebhookTester(func(ctx context.Context, cfg handler.WebhookTestConfig) error {
+		return webhook.TestSend(ctx, model.WebhookConfig{
+			URL:            cfg.URL,
+			Method:         cfg.Method,
+			Format:         cfg.Format,
+			TitleField:     cfg.TitleField,
+			BodyField:      cfg.BodyField,
+			Headers:        cfg.Headers,
+			Fields:         cfg.Fields,
+			TimeoutSeconds: cfg.TimeoutSeconds,
+		})
+	})
 
 	// 模型发现放到后台：探测会 fork 各家 CLI（antigravity 未登录时挂满超时），
 	// 串行约 18s。这里必须晚于 ws.InitManager，否则广播时 Manager 还没建好。

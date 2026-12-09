@@ -377,16 +377,24 @@
 
 > 界面入口：设置 → 终端（`max_line_bytes` / `max_buffer_mb` 两项只能改文件）。
 
-### 推送通知 `push_mode` / `dingtalk` / `feishu` / `wechat`
+### 推送通知 `push_mode` / `dingtalk` / `feishu` / `wechat` / `webhook`
 
 | 字段 | 默认 | 说明 |
 |---|---|---|
-| `push_mode` | `native` | 往手机和 IM 发消息走哪条：`native`（原生推送）/ `dingtalk` / `feishu` / `wechat` / `disabled`（全关） |
+| `push_mode` | `native` | 往手机和 IM 发消息走哪条：`native`（原生推送）/ `dingtalk` / `feishu` / `wechat` / `webhook` / `disabled`（全关） |
 | `dingtalk.app_key` / `app_secret` / `agent_id` | 空 | 钉钉企业应用的凭据 |
 | `dingtalk.users` | 空 | 单聊推送的 userId 列表 |
 | `feishu.app_id` / `app_secret` | 空 | 飞书企业应用凭据 |
 | `feishu.users` | 空 | 单聊推送的 open_id 列表 |
 | `wechat.bot_token` / `bot_id` / `base_url` / `user_id` | 空 | **扫码登录后自动写入**，不是手填的；令牌只写不回读 |
+| `webhook.url` | 空 | 接收通知的完整地址，例如自建 ntfy / Bark / 中继 |
+| `webhook.method` | `POST` | `POST` / `GET` / `PUT`；GET 时字段拼在 URL 上 |
+| `webhook.format` | `json` | 请求体格式：`json` 或 `form`（form-encoded） |
+| `webhook.title_field` / `body_field` | `title` / `body` | 标题和正文分别放在哪个字段 |
+| `webhook.headers` | 空 | 每行一个 `Key: Value`，例如鉴权头 |
+| `webhook.fields` | 空 | 每次请求都附带的固定字段，每行一个 `Key: Value` |
+| `webhook.timeout_seconds` | `10` | 单次请求超时（1–60 秒） |
+| `webhook.retry_count` | `0` | 网络错误或对方 5xx 时重试次数（0–3） |
 
 `dingtalk.enabled` / `feishu.enabled` 不用手写——服务端每次启动都按 `push_mode` 重新推导，手写的值会被覆盖。
 

@@ -216,6 +216,10 @@ PushTaskStarted: Task started
 PushSessionCompleted: Session completed
 PushSessionCancelled: Session cancelled
 PushActionRequired: Action requires approval
+# Probe used by the Webhook channel's connectivity test. The receiver gets the
+# same payload shape as a real notification.
+PushWebhookTestTitle: Webhook test notification
+PushWebhookTestBody: If you received this message, the Webhook channel is configured correctly.
 # New-mail notification. Title/body are rendered by the server at sync time
 # (the producer is a background goroutine with no request scope), and the
 # notification center and IM push share the same wording.

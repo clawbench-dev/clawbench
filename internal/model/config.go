@@ -294,7 +294,8 @@ type Config struct {
 	DingTalk           DingTalkConfig   `yaml:"dingtalk"`    // DingTalk enterprise bot push notifications
 	Feishu             FeishuConfig     `yaml:"feishu"`      // Feishu (飞书) enterprise bot push notifications
 	WeChat             WeChatConfig     `yaml:"wechat"`      // Personal WeChat (iLink Bot) push credentials, obtained by QR scan
-	PushMode           string           `yaml:"push_mode"`   // Push notification mode: "native" (default), "dingtalk", "feishu", "wechat", "disabled"
+	Webhook            WebhookConfig    `yaml:"webhook"`     // Generic Webhook push (self-hosted ntfy/Bark/relay endpoints)
+	PushMode           string           `yaml:"push_mode"`   // Push notification mode: "native" (default), "dingtalk", "feishu", "wechat", "webhook", "disabled"
 	FileSearch         FileSearchConfig `yaml:"file_search"` // File search configuration
 	GitHistory         GitHistoryConfig `yaml:"git_history"` // Git history page tuning
 	Forge              ForgeConfig      `yaml:"forge"`       // GitHub / GitLab integration (read-only issue & PR browsing)
@@ -926,6 +927,26 @@ type WeChatConfig struct {
 	BotID    string `yaml:"bot_id"`    // ilink_bot_id of the logged-in bot
 	BaseURL  string `yaml:"base_url"`  // Server-assigned API base URL; empty = SDK default
 	UserID   string `yaml:"user_id"`   // ilink_user_id of the account that scanned
+}
+
+// WebhookConfig is the generic Webhook push channel: one HTTP request per
+// notification to a user-supplied URL, for self-hosted services (ntfy, Bark,
+// ServerChan, a relay, Alertmanager) that the three IM channels cannot reach.
+//
+// Headers and Fields are "Key: Value" lines rather than maps: the settings
+// panel edits them through a single textarea, and a map has no editable
+// representation there. They are parsed at send time; a malformed line is
+// reported in the log and skipped, never silently folded into another field.
+type WebhookConfig struct {
+	URL            string `yaml:"url"`             // Target URL (required)
+	Method         string `yaml:"method"`          // "POST" (default), "GET", "PUT"
+	Format         string `yaml:"format"`          // "json" (default) or "form"
+	TitleField     string `yaml:"title_field"`     // Field name for the title (default "title")
+	BodyField      string `yaml:"body_field"`      // Field name for the body (default "body")
+	Headers        string `yaml:"headers"`         // Extra request headers, one "Key: Value" per line
+	Fields         string `yaml:"fields"`          // Extra constant fields, one "Key: Value" per line
+	TimeoutSeconds int    `yaml:"timeout_seconds"` // Per-attempt timeout; 0 = 10s
+	RetryCount     int    `yaml:"retry_count"`     // Retries after a network error or 5xx; 0 = none
 }
 
 // AISummaryConfig holds the shared AI model configuration used by both the
