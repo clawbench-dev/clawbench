@@ -2621,6 +2621,8 @@ export default {
       list: 'List view',
       hiddenShown: 'shown',
       hiddenHidden: 'hidden',
+      mergesHidden: 'hidden',
+      mergesShown: 'shown',
     },
     dirPreview: {
       loading: 'Loading…',

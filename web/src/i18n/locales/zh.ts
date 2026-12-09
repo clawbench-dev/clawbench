@@ -2630,6 +2630,8 @@ export default {
       list: '列表视图',
       hiddenShown: '显示中',
       hiddenHidden: '已隐藏',
+      mergesHidden: '已隐藏',
+      mergesShown: '显示中',
     },
     dirPreview: {
       loading: '加载中…',

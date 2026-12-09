@@ -189,14 +189,17 @@
           <button
             v-if="isGit && mode !== 'file' && commits.length > 0"
             class="drilldown-refresh-btn"
-            :class="{ 'is-on': hideMerges }"
+            :class="{ active: hideMerges }"
             :title="hideMerges ? t('git.commitList.showMerges') : t('git.commitList.hideMerges')"
             :aria-label="hideMerges ? t('git.commitList.showMerges') : t('git.commitList.hideMerges')"
             :aria-pressed="hideMerges"
             data-action="toggle-merge-commits"
             @click.stop="toggleHideMerges"
           >
-            <GitMerge :size="14" />
+            <!-- Icon-Filter wins over the two merge glyphs: this button filters
+                 merge COMMITS, it does not perform a merge. -->
+            <FilterX v-if="hideMerges" :size="14" />
+            <Filter v-else :size="14" />
           </button>
           <!-- No manage button here: the branch picker's menu already carries
                one, and a second entry to the same panel sat at the far end of
@@ -376,7 +379,7 @@
 </template>
 
 <script setup>
-import { FileText, GitBranch, GitCommitHorizontal, GitMerge, CloudDownload, FolderGit2, Info, MessageSquare, Search, ChevronDown, Check, Eye, Settings } from 'lucide-vue-next'
+import { FileText, GitBranch, GitCommitHorizontal, Filter, FilterX, CloudDownload, FolderGit2, Info, MessageSquare, Search, ChevronDown, Check, Eye, Settings } from 'lucide-vue-next'
 import { ref, computed, watch, onMounted, onUnmounted, nextTick } from 'vue'
 import { useI18n } from 'vue-i18n'
 import GitGraph from './GitGraph.vue'
@@ -765,12 +768,25 @@ const isSearching = computed(() => commitSearch.value.trim().length > 0)
  * temporary override for the current view; the setting is what the list opens
  * with, so flipping it in settings re-seeds an already-mounted list.
  */
-/** Merge filter: hiding rows is a view switch whose only cue is icon colour. */
+/**
+ * Merge filter: hiding rows is a view switch whose only cue is the icon.
+ *
+ * The toast names the new STATE, not "on/off": 「合并提交：已开启」 reads as
+ * "merge commits are now shown", the opposite of what the button did. Same
+ * reason the file manager says 隐藏文件：显示中 instead of 已开启.
+ *
+ * The state class is `active`, the one every ActionBar toggle uses: the shared
+ * `.ab button.active` recipe only matches that name, so an `.is-on` toggle stayed
+ * identical to its neighbours no matter what it was set to.
+ */
 function toggleHideMerges() {
   hideMerges.value = !hideMerges.value
   toast.show(
-    t(hideMerges.value ? 'file.toggleToast.on' : 'file.toggleToast.off', { name: t('file.toggleNames.mergeCommits') }),
-    { icon: hideMerges.value ? 'eye' : 'blocked', type: 'info', duration: 1800 },
+    t('file.toggleToast.onAlternate', {
+      name: t('file.toggleNames.mergeCommits'),
+      value: t(hideMerges.value ? 'file.toggleValues.mergesHidden' : 'file.toggleValues.mergesShown'),
+    }),
+    { icon: hideMerges.value ? 'blocked' : 'eye', type: 'info', duration: 1800 },
   )
 }
 

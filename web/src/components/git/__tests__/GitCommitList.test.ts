@@ -582,6 +582,38 @@ describe('GitCommitList', () => {
       const wrapper = mountList({ mode: 'file' })
       expect(wrapper.find('[data-action="toggle-merge-commits"]').exists()).toBe(false)
     })
+
+    it('names the row state it just switched to', async () => {
+      // "合并提交：已开启" reads as "merge commits are now shown" — the exact
+      // opposite of what the button did. The name is the ROW TYPE, so the value
+      // must describe those rows, and the icon follows the same direction.
+      const wrapper = mountList({ commits: MERGE_COMMITS })
+      const btn = wrapper.find('[data-action="toggle-merge-commits"]')
+
+      await btn.trigger('click')
+      expect(mockToastShow.mock.calls.at(-1)![0]).toBe('file.toggleToast.onAlternate')
+      expect(mockToastShow.mock.calls.at(-1)![1].icon).toBe('blocked')
+
+      await btn.trigger('click')
+      expect(mockToastShow.mock.calls.at(-1)![0]).toBe('file.toggleToast.onAlternate')
+      expect(mockToastShow.mock.calls.at(-1)![1].icon).toBe('eye')
+    })
+
+    it('swaps the glyph and lights up with the bar-wide active state', async () => {
+      const wrapper = mountList({ commits: MERGE_COMMITS })
+      const btn = wrapper.find('[data-action="toggle-merge-commits"]')
+
+      expect(btn.classes()).not.toContain('active')
+      // Filter / FilterX render as the funnel glyphs in this lucide version.
+      expect(btn.find('.lucide-funnel').exists()).toBe(true)
+
+      await btn.trigger('click')
+      expect(btn.classes()).toContain('active')
+      // Off and on must not render the same glyph: the colour alone was not
+      // enough to tell which way the toggle was set.
+      expect(btn.find('.lucide-funnel-x').exists()).toBe(true)
+      expect(btn.find('.lucide-funnel').exists()).toBe(false)
+    })
   })
 
   describe('lifecycle', () => {

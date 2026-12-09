@@ -148,10 +148,23 @@
     cursor: not-allowed;
 }
 
-/* Sticky "this toggle is on" state. Same colour pair as :hover so an enabled
-   filter reads as the accent without inventing a second highlight. */
-.drilldown-refresh-btn.is-on {
+/* Sticky "this toggle is on" state, for a standalone header button (no
+   ActionBar). Inside a bar this is overridden below — the bar's own recipe is
+   the one true "toggled on" colour. */
+.drilldown-refresh-btn.is-on,
+.drilldown-refresh-btn.active {
     background: var(--bg-tertiary);
+    color: var(--accent-color);
+}
+
+/* A toggle inside an ActionBar has to light up with the bar. The shared recipe
+   (`.ab button.active`, further down) only matches the class name `active`, so a
+   toggle that carried its own `.is-on` stayed indistinguishable from its
+   neighbours in both states. `:hover` is spelled out because the rule above
+   would otherwise keep the `--bg-tertiary` box under the accent tint. */
+.ab .drilldown-refresh-btn.active,
+.ab .drilldown-refresh-btn.active:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--accent-color) 14%, transparent);
     color: var(--accent-color);
 }
 
