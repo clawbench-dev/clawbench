@@ -162,14 +162,20 @@ func TestConfigOptionValue_JSONFieldNames(t *testing.T) {
 // ── SelectOptionDef ↔ ModeDef/ThinkingEffortDef/ConfigOptionValue equivalence ──
 
 func TestSelectOptionDef_ModeDefEquivalent(t *testing.T) {
-	// SelectOptionDef must have the same shape as ModeDef
-	md := ModeDef{ID: "code", Name: "Code"}
-	sod := SelectOptionDef(md)
+	// SelectOptionDef shares ModeDef's id/name shape, which is what lets a mode
+	// be carried through the generic select path. ModeDef additionally carries a
+	// permission tier, so the two structs are no longer convertible as a whole —
+	// the conversion is explicit everywhere (see NewSelectStateFromMode).
+	md := ModeDef{ID: "code", Name: "Code", Tier: 1}
+	sod := SelectOptionDef{ID: md.ID, Name: md.Name}
 	assert.Equal(t, md.ID, sod.ID)
 	assert.Equal(t, md.Name, sod.Name)
 
-	// JSON must be identical
-	mdJSON, _ := json.Marshal(md)
+	// The shared fields must serialize identically, so a mode read through the
+	// generic path and one read directly look the same on the wire. The tier is
+	// deliberately absent from the generic option: it is a property of a MODE,
+	// not of every selectable option (thinking levels have no tier).
+	mdJSON, _ := json.Marshal(ModeDef{ID: "code", Name: "Code"})
 	sodJSON, _ := json.Marshal(sod)
 	assert.Equal(t, string(mdJSON), string(sodJSON))
 }

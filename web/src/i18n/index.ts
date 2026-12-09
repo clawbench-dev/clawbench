@@ -43,8 +43,15 @@ const i18n = createI18n({
   messages: { zh, en },
 })
 
-// Set cookie on initial load so SSE connections pick up the locale
-setLocaleCookie(i18n.global.locale.value as string)
+// Set cookie on initial load so SSE connections pick up the locale.
+//
+// `locale` is reached defensively because tests stub `vue-i18n` with a minimal
+// `createI18n` (only `t`), and this line runs at import time: a missing
+// `locale` would otherwise throw while importing ANY module that transitively
+// touches i18n — a whole test file failing to load, with an error pointing at
+// i18n rather than at the stub that caused it.
+const initialLocale = i18n.global.locale?.value as string | undefined
+if (initialLocale) setLocaleCookie(initialLocale)
 
 export default i18n
 export { STORAGE_KEY }

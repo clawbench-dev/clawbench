@@ -620,7 +620,7 @@ func (r *AgentCapabilityRegistry) GetModeState(agentID, currentModeID string) *M
 		}
 		return &ModeState{
 			CurrentModeID:  current,
-			AvailableModes: agentCap.AvailableModes,
+			AvailableModes: WithModeTiers(backendIDOfAgent(agentID), agentCap.AvailableModes),
 		}
 	}
 	// ACP v2 agents (like OpenCode) report modes via ConfigOptionState
@@ -629,9 +629,20 @@ func (r *AgentCapabilityRegistry) GetModeState(agentID, currentModeID string) *M
 		if currentModeID != "" {
 			ms.CurrentModeID = currentModeID
 		}
+		ms.AvailableModes = WithModeTiers(backendIDOfAgent(agentID), ms.AvailableModes)
 		return ms
 	}
 	return nil
+}
+
+// backendIDOfAgent resolves the backend an agent runs on, for the tier table.
+// An unknown agent answers "" — ModeTier then answers TierUnknown for every
+// mode, which is the honest result.
+func backendIDOfAgent(agentID string) string {
+	if a := model.GetAgent(agentID); a != nil {
+		return a.Backend
+	}
+	return ""
 }
 
 // GetThinkingEffortState returns a ThinkingEffortState combining agent-level
@@ -1089,7 +1100,7 @@ func (r *AgentCapabilityRegistry) GetAvailableOptions(agentID, category string) 
 		}
 		opts := make([]SelectOptionDef, len(agentCap.AvailableModes))
 		for i, m := range agentCap.AvailableModes {
-			opts[i] = SelectOptionDef(m)
+			opts[i] = SelectOptionDef{ID: m.ID, Name: m.Name}
 		}
 		return opts
 	case "thought_level":
@@ -1123,7 +1134,7 @@ func (r *AgentCapabilityRegistry) UpdateAvailableOptions(agentID, category strin
 	case "mode":
 		modes := make([]ModeDef, len(opts))
 		for i, o := range opts {
-			modes[i] = ModeDef(o)
+			modes[i] = ModeDef{ID: o.ID, Name: o.Name}
 		}
 		r.UpdateModes(agentID, modes)
 	case "thought_level":
@@ -1152,7 +1163,7 @@ func (r *AgentCapabilityRegistry) HasNewAvailableOptions(agentID, category strin
 	case "mode":
 		modes := make([]ModeDef, len(newOpts))
 		for i, o := range newOpts {
-			modes[i] = ModeDef(o)
+			modes[i] = ModeDef{ID: o.ID, Name: o.Name}
 		}
 		return r.HasNewAvailableModes(agentID, modes)
 	case "thought_level":

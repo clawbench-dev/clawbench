@@ -1263,6 +1263,22 @@ export default {
     modeSwitcher: {
       title: 'Mode',
       saveFailed: "Couldn't save the mode — reverted to the previous one",
+      tiers: {
+        readOnly: 'Read only',
+        askFirst: 'Ask first',
+        autoEdit: 'Read & write',
+        fullAccess: 'Full access',
+      },
+      special: {
+        auto: 'Auto',
+        autoReview: 'Auto review',
+        guarded: 'Guarded',
+        compose: 'Compose',
+        ask: 'Ask',
+        dontAsk: "Don't ask",
+        bypass: 'Bypass approval',
+        fullAccess: 'Full access',
+      },
     },
     autoApprove: {
       title: 'Auto-Approve',

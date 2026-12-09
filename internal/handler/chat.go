@@ -1087,8 +1087,19 @@ func sessionStateSnapshot(sessionID, sessionAgentID string) sessionState {
 				if len(merged.AvailableModes) == 0 {
 					if prev, ok := st.Mode.(*ai.ModeState); ok && prev != nil {
 						for _, m := range prev.AvailableModes {
-							merged.AvailableModes = append(merged.AvailableModes, service.ModeDef{ID: m.ID, Name: m.Name})
+							merged.AvailableModes = append(merged.AvailableModes, service.ModeDef{ID: m.ID, Name: m.Name, Tier: m.Tier})
 						}
+					}
+				}
+				// A stored list written before the tier table existed carries no
+				// tier, so the drawer would name those modes by the agent's own
+				// English label. Re-derive it in place: the tier is a property of
+				// the code, not of the stored row, and this is the list the client
+				// actually receives. The persisted SHAPE is kept (the fallback's
+				// contract), only the entries gain their tier.
+				if tb := model.GetAgent(sessionAgentID); tb != nil {
+					for i := range merged.AvailableModes {
+						merged.AvailableModes[i].Tier = model.ModeTier(tb.Backend, merged.AvailableModes[i].ID)
 					}
 				}
 				st.Mode = &merged

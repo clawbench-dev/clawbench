@@ -1265,6 +1265,31 @@ export default {
     modeSwitcher: {
       title: '模式',
       saveFailed: '模式未能保存，已还原为之前的模式',
+      // 四档权限等级共用的名字：不同智能体里含义相同的模式都叫这一个。
+      // 档位由服务端给出（mode.tier），措辞在这里，所以同一个档位在中文和
+      // 英文界面各有自己的说法。
+      tiers: {
+        readOnly: '只读',
+        askFirst: '改前确认',
+        autoEdit: '允许读写',
+        fullAccess: '全部放行',
+      },
+      // 不能用四档概括的模式，按 agent 上报的名字各取一个中文名。
+      // 这几个说的是"这个模式干什么"，不是"它放宽了多少权限"。
+      //
+      // 「不问」「跳过审批」「完全放开」三个必须分开：它们都属于"基本不拦"，
+      // 但松紧不同——不问会拒绝越界动作，跳过审批不会，完全放开连边界都不管。
+      // 合成一个名字会让同一个智能体的下拉里出现两个一模一样的选项。
+      special: {
+        auto: '自动',
+        autoReview: '自动复审',
+        guarded: '审查模式',
+        compose: '写作模式',
+        ask: '问答',
+        dontAsk: '不问',
+        bypass: '跳过审批',
+        fullAccess: '完全放开',
+      },
     },
     autoApprove: {
       title: '自动批准',
@@ -5178,7 +5203,6 @@ export default {
       mcpAgentTransportUnsupported: '该智能体不支持 {transport} 型，这一项不会生效',
       mcpAgentSlowStart: '首次对话可能拿不到工具（该智能体异步挂载 MCP），再发一次即可',
       skillsSection: '技能扫描',
-
       skillsAgentSection: '技能',
       skillsAgentBuiltin: '内置技能（{count}）',
       skillsAgentBuiltinHint: '该智能体自带，不注入，不可关闭',

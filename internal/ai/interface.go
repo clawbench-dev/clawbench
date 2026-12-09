@@ -388,7 +388,7 @@ func (s SelectState) ToModeState() *ModeState {
 		AvailableModes: make([]ModeDef, len(s.Available)),
 	}
 	for i, opt := range s.Available {
-		ms.AvailableModes[i] = ModeDef(opt)
+		ms.AvailableModes[i] = ModeDef{ID: opt.ID, Name: opt.Name}
 	}
 	return ms
 }
@@ -420,7 +420,7 @@ func NewSelectStateFromMode(ms *ModeState) SelectState {
 		Category:  "mode",
 	}
 	for _, m := range ms.AvailableModes {
-		sel.Available = append(sel.Available, SelectOptionDef(m))
+		sel.Available = append(sel.Available, SelectOptionDef{ID: m.ID, Name: m.Name})
 	}
 	return sel
 }
@@ -445,6 +445,33 @@ func NewSelectStateFromThinkingEffort(tes *ThinkingEffortState) SelectState {
 type ModeDef struct {
 	ID   string `json:"id"`
 	Name string `json:"name,omitempty"`
+	// Tier places this mode on the shared four-level permission scale
+	// (model.TierReadOnly … model.TierFullAccess), or model.TierUnknown when
+	// the mode expresses something other than a permission grant.
+	//
+	// The host states the LEVEL here and nothing else: the wording of each
+	// level is the client's language file, so a Chinese and an English UI name
+	// the same rung without duplicating the mapping. `Name` keeps the agent's
+	// own label and is what the UI shows for TierUnknown modes.
+	Tier int `json:"tier,omitempty"`
+}
+
+// WithModeTiers returns a copy of modes with each entry's Tier filled in from
+// the shared scale. Ids the scale does not know keep TierUnknown.
+//
+// Applied where a list is READ rather than where it is stored: the table lives
+// in code, so a newly tiered mode appears without rewriting every persisted
+// capability snapshot.
+func WithModeTiers(backendID string, modes []ModeDef) []ModeDef {
+	if len(modes) == 0 {
+		return modes
+	}
+	out := make([]ModeDef, len(modes))
+	for i, m := range modes {
+		m.Tier = model.ModeTier(backendID, m.ID)
+		out[i] = m
+	}
+	return out
 }
 
 // ModeState carries the current and available session modes for an ACP session.
