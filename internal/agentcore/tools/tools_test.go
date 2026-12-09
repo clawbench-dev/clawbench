@@ -988,3 +988,32 @@ func TestBoundedOutputPassesSmallOutputThrough(t *testing.T) {
 		t.Fatalf("small output must pass through unchanged, got %q", got)
 	}
 }
+
+// resolveTimeout is the whole precedence rule for a bash call's budget. It was
+// lifted out of Run to keep that function's complexity in bounds, so the rule
+// itself is pinned here: a per-call timeout is an explicit instruction and must
+// beat the environment default, and an unconfigured env must not turn into a
+// zero-second (instantly-killed) command.
+func TestResolveTimeout(t *testing.T) {
+	cases := []struct {
+		name       string
+		argTimeout int
+		envTimeout int
+		want       int
+	}{
+		{"the call's own timeout wins", 5, 30, 5},
+		{"the env default applies when the call did not ask", 0, 30, 30},
+		{"a negative per-call value is not a timeout", -1, 30, 30},
+		{"both unset falls back to 120", 0, 0, 120},
+		{"a negative env is treated as unset", 0, -5, 120},
+		{"a zero env with a per-call value still honors the call", 7, 0, 7},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			if got := resolveTimeout(c.argTimeout, c.envTimeout); got != c.want {
+				t.Fatalf("resolveTimeout(%d, %d) = %d, want %d",
+					c.argTimeout, c.envTimeout, got, c.want)
+			}
+		})
+	}
+}

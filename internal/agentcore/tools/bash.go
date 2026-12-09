@@ -65,6 +65,20 @@ type bashArgs struct {
 	Timeout int    `json:"timeout"`
 }
 
+// resolveTimeout picks the budget for one call: the caller's per-call override
+// wins, otherwise the environment's default, otherwise 120s. Split out of Run
+// purely to keep that function's branch count down — the rule is simple but it
+// is two branches of a long function.
+func resolveTimeout(argTimeout, envTimeout int) int {
+	if argTimeout > 0 {
+		return argTimeout
+	}
+	if envTimeout > 0 {
+		return envTimeout
+	}
+	return 120
+}
+
 func (BashTool) Run(env Env, raw json.RawMessage) Result {
 	var args bashArgs
 	if err := decodeArgs(raw, &args); err != nil {
@@ -74,13 +88,7 @@ func (BashTool) Run(env Env, raw json.RawMessage) Result {
 		return Result{Text: "command is empty", IsError: true}
 	}
 
-	timeout := env.CommandTimeoutSec
-	if timeout <= 0 {
-		timeout = 120
-	}
-	if args.Timeout > 0 {
-		timeout = args.Timeout
-	}
+	timeout := resolveTimeout(args.Timeout, env.CommandTimeoutSec)
 
 	// The whole tool call is timed, not just the command: what the caller waits
 	// for is the sum of the command and the pipe wait below.
