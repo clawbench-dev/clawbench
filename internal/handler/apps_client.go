@@ -28,25 +28,3 @@ func ServeAppClientJS(w http.ResponseWriter, r *http.Request) {
 	}
 	_, _ = w.Write(appclient.Script())
 }
-
-// ServeAppVoiceJS 发出应用页面用的语音桥脚本。
-//
-// 与 ServeAppClientJS 同一类资源，必须**公开**：页面是 opaque origin（沙箱），
-// 它加载自己目录里的脚本时请求不带 cookie，会被 `/api/apps/` 的鉴权挡成 401、
-// 再被浏览器的 ORB 拦掉；表现是脚本加载失败，F9 在应用输入框里毫无反应。
-// 这份脚本只做"父页面 ↔ iframe"的转发，没有秘密。
-func ServeAppVoiceJS(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodGet && r.Method != http.MethodHead {
-		w.Header().Set("Allow", "GET, HEAD")
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-		return
-	}
-	w.Header().Set("Content-Type", "application/javascript; charset=utf-8")
-	// 跟着二进制走、URL 没有指纹：升级后页面必须拿到新协议，不能长期缓存。
-	w.Header().Set("Cache-Control", "no-cache")
-	w.Header().Set("X-Content-Type-Options", "nosniff")
-	if r.Method == http.MethodHead {
-		return
-	}
-	_, _ = w.Write(appclient.VoiceScript())
-}

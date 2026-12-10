@@ -31,26 +31,18 @@ func TestScriptIsGeneratedFromSDK(t *testing.T) {
 // sdkGeneratedStamp 与 scripts/sync-app-sdk.sh 里写的标记逐字相同。
 const sdkGeneratedStamp = "// Code generated from sdk/js/client.js by scripts/sync-app-sdk.sh; DO NOT EDIT."
 
-// VoiceScript is served to a sandboxed page on a hot path, so it must hand out a
-// COPY: the caller writes straight into the returned slice, and sharing the
-// embedded bytes would corrupt every later response in the process.
-func TestVoiceScript_ReturnsACopy(t *testing.T) {
-	first := VoiceScript()
+// Script 是热路径上的资源，必须交出一份 COPY：调用方直接往返回的切片里写，
+// 共享内嵌字节会污染这个进程之后所有的响应。
+func TestScript_ReturnsACopy(t *testing.T) {
+	first := Script()
 	if len(first) == 0 {
-		t.Fatal("voice script is empty")
+		t.Fatal("client script is empty")
 	}
-	if !bytes.Contains(first, []byte("__clawbenchVoice")) {
-		t.Fatal("voice script does not define the bridge the page looks for")
+	if !bytes.Contains(first, []byte("clawbench")) {
+		t.Fatal("client script does not look like the app SDK")
 	}
 
 	first[0] = 'X'
-	if again := VoiceScript(); again[0] == 'X' {
-		t.Fatal("VoiceScript handed out its internal slice")
-	}
-
-	// Same contract for the client script.
-	client := Script()
-	client[0] = 'X'
 	if again := Script(); again[0] == 'X' {
 		t.Fatal("Script handed out its internal slice")
 	}

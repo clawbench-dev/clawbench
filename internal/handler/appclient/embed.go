@@ -12,21 +12,11 @@ import (
 //go:embed client.js
 var script []byte
 
-//go:embed voice.js
-var voiceScript []byte
-
 // Script 返回客户端脚本的内容。
 //
 // 返回副本而不是内部切片：调用方若就地修改，会污染后续所有响应。
 func Script() []byte {
 	out := make([]byte, len(script))
 	copy(out, script)
-	return out
-}
-
-// VoiceScript 返回应用页面用的语音桥脚本。
-func VoiceScript() []byte {
-	out := make([]byte, len(voiceScript))
-	copy(out, voiceScript)
 	return out
 }

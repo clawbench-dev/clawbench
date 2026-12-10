@@ -16,6 +16,15 @@ import (
 // 鉴权——鉴权有它自己的测试，混在一起会让失败原因变模糊。
 func newNetFetchCall(t *testing.T, svc map[string]apphost.OutboundService, payload any) (*appCall, *httptest.ResponseRecorder) {
 	t.Helper()
+	return newNetFetchCallFor(t, "probe", svc, payload)
+}
+
+// newNetFetchCallFor 与 newNetFetchCall 相同，但指定应用 id。
+//
+// 限流桶按 appId+service 分，所以测限流时必须能用一个专属 id——否则结果取决于
+// 别的用例往同一个桶里加了多少。
+func newNetFetchCallFor(t *testing.T, appID string, svc map[string]apphost.OutboundService, payload any) (*appCall, *httptest.ResponseRecorder) {
+	t.Helper()
 	raw, err := json.Marshal(payload)
 	if err != nil {
 		t.Fatalf("marshal payload: %v", err)
@@ -24,9 +33,9 @@ func newNetFetchCall(t *testing.T, svc map[string]apphost.OutboundService, paylo
 	req := httptest.NewRequest(http.MethodPost, "/api/apps/probe/invoke", nil)
 	caps := []string{apphost.CapabilityNetFetch}
 	return &appCall{
-		AppID: "probe",
+		AppID: appID,
 		Manifest: &apphost.Manifest{
-			ID:           "probe",
+			ID:           appID,
 			Name:         "Probe",
 			Kind:         apphost.KindFrontend,
 			Capabilities: caps,
@@ -265,13 +274,21 @@ func TestNetFetchRateLimit(t *testing.T) {
 
 	svc := map[string]apphost.OutboundService{"svc": {URL: "https://api.example.com/"}}
 
-	// 前两次在突发额度内；第三次必须被拦。这里不关心请求本身去哪（会失败），
+	// 用独立的应用 id：限流桶按 appId+service 分桶，而这个桶是包级变量，
+	// 别的用例也会往里加计数——共用一个 id 会让这条测试的结果取决于执行顺序。
+	const appID = "rate-limit-probe"
+
+	// 前两次在突发额度内；第三次必须被拦。不关心请求本身去哪（会失败），
 	// 只关心限流在**发出请求之前**就已经挡住。
 	codes := make([]int, 0, 3)
 	for i := 0; i < 3; i++ {
-		c, rec := newNetFetchCall(t, svc, map[string]any{"service": "svc"})
+		c, rec := newNetFetchCallFor(t, appID, svc, map[string]any{"service": "svc"})
 		_ = execNetFetch(c)
 		codes = append(codes, rec.Code)
+	}
+	// 三条都断言：只检查 codes[2] 时，即使前两次也被误拦，这条照样绿。
+	if codes[0] == http.StatusTooManyRequests || codes[1] == http.StatusTooManyRequests {
+		t.Fatalf("前两次在突发额度内，不该被限流: %v", codes)
 	}
 	if codes[2] != http.StatusTooManyRequests {
 		t.Fatalf("第三次调用应当 429，实际 %v", codes)

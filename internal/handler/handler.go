@@ -780,7 +780,6 @@ func RegisterRoutes(mux *http.ServeMux) {
 	// 走鉴权会导致脚本 401、页面里所有能力静默失效。
 	registerPublic("/clawbench-app-client.js", ServeAppClientJS)
 	// 语音桥同样是公开资源：应用页面在沙箱里，加载自己目录的脚本不带 cookie。
-	registerPublic("/clawbench-voice.js", ServeAppVoiceJS)
 
 	// Serve static assets from frontend filesystem (disk build dir > embed fallback)
 	// http.FileServerFS internally cleans paths before Open(), preventing traversal.
