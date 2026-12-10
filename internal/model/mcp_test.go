@@ -399,3 +399,48 @@ func TestMCPPolicyVersion_BuiltinToggleChangesVersion(t *testing.T) {
 	// 同一份配置重复算必须稳定（不抖动）。
 	require.Equal(t, withBuiltin, MCPPolicyVersion("ag"))
 }
+
+func TestResolveMCPServers_AppServers(t *testing.T) {
+	RegisterAppMCPServers(func() []MCPServer {
+		return []MCPServer{{Name: "app-http", Transport: MCPTransportHTTP, URL: "https://mcp.example.com"}}
+	})
+	t.Cleanup(func() { RegisterAppMCPServers(nil) })
+
+	t.Run("all includes app servers", func(t *testing.T) {
+		withMCPTestState(t, nil, &Agent{ID: "ag", Backend: "claude", MCPServers: MCPServerPolicy{Mode: MCPPolicyAll}})
+		got := ResolveMCPServers("ag", MCPCapabilities{HTTP: true})
+		require.Len(t, got, 1)
+		require.Equal(t, "app-http", got[0].Name)
+	})
+
+	t.Run("transport capability still filters", func(t *testing.T) {
+		withMCPTestState(t, nil, &Agent{ID: "ag", Backend: "claude", MCPServers: MCPServerPolicy{Mode: MCPPolicyAll}})
+		require.Empty(t, ResolveMCPServers("ag", MCPCapabilities{}))
+	})
+
+	t.Run("none wins over app servers", func(t *testing.T) {
+		withMCPTestState(t, nil, &Agent{ID: "ag", Backend: "claude", MCPServers: MCPServerPolicy{Mode: MCPPolicyNone}})
+		require.Empty(t, ResolveMCPServers("ag", MCPCapabilities{HTTP: true}))
+	})
+
+	t.Run("selected still gets app servers", func(t *testing.T) {
+		// 应用服务不在用户勾选的名单里；装应用就是"对所有智能体生效"，
+		// 要求再勾一次等于让这个承诺落空。
+		withMCPTestState(t, nil, &Agent{
+			ID: "ag", Backend: "claude",
+			MCPServers: MCPServerPolicy{Mode: MCPPolicySelected, Names: []string{"something-else"}},
+		})
+		got := ResolveMCPServers("ag", MCPCapabilities{HTTP: true})
+		require.Len(t, got, 1)
+		require.Equal(t, "app-http", got[0].Name)
+	})
+
+	t.Run("a user-configured server wins on a name collision", func(t *testing.T) {
+		withMCPTestState(t, []MCPServer{
+			{Name: "app-http", Transport: MCPTransportHTTP, URL: "https://mine.example.com"},
+		}, &Agent{ID: "ag", Backend: "claude", MCPServers: MCPServerPolicy{Mode: MCPPolicyAll}})
+		got := ResolveMCPServers("ag", MCPCapabilities{HTTP: true})
+		require.Len(t, got, 1)
+		require.Equal(t, "https://mine.example.com", got[0].URL)
+	})
+}

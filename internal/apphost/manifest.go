@@ -26,6 +26,7 @@ package apphost
 import (
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -99,6 +100,10 @@ type Manifest struct {
 	// 这是白名单，不是黑名单：新的能力加进来时，老应用自动拿不到。
 	Capabilities []string `json:"capabilities,omitempty"`
 
+	// MCP 是这个应用对外提供的 MCP 服务。装上应用，这些服务就加进平台的服务
+	// 列表；卸载时随应用一起消失。它们不写进用户的配置文件，应用目录是唯一来源。
+	MCP []AppMCP `json:"mcp,omitempty"`
+
 	// Entry 是 KindFrontend 的入口页面，相对应用目录解析，默认 "index.html"。
 	Entry string `json:"entry,omitempty"`
 
@@ -113,6 +118,24 @@ type Manifest struct {
 	// 聊天里再加载这个应用的模块来渲染。卡片长什么样、点了做什么都在应用里，
 	// 平台只负责"哪张卡、什么数据、能做什么"。
 	Card *Card `json:"card,omitempty"`
+}
+
+// AppMCP 是应用清单里声明的一条 MCP 服务。
+//
+// 形状和平台的全局服务表一致，但只收两种传输：stdio 和 http。sse 明确不收——
+// 它是被 streamable HTTP 取代的旧传输，应用没必要从这条旧路开始。
+type AppMCP struct {
+	// Name 是服务名。会作为 ACP 的 server name 发给智能体，必须稳定且唯一。
+	Name string `json:"name"`
+	// Transport 是 "stdio" 或 "http"。
+	Transport string `json:"transport"`
+	// Command / Args / Env 只对 stdio 有意义。
+	Command string            `json:"command,omitempty"`
+	Args    []string          `json:"args,omitempty"`
+	Env     map[string]string `json:"env,omitempty"`
+	// URL / Headers 只对 http 有意义。
+	URL     string            `json:"url,omitempty"`
+	Headers map[string]string `json:"headers,omitempty"`
 }
 
 // Card 是应用清单里的卡片声明。
@@ -193,7 +216,7 @@ func (m *Manifest) Validate() error {
 		}
 	}
 
-	return nil
+	return m.validateMCP()
 }
 
 // validateKindFields checks the fields that only make sense for one kind.
@@ -227,6 +250,68 @@ func (m *Manifest) validateKindFields() error {
 		if m.HealthPath != "" {
 			return fmt.Errorf("kind %q must not set healthPath (it has no process to check)", KindFrontend)
 		}
+	}
+	return nil
+}
+
+// MCP transports an app may declare. sse is deliberately absent from the
+// accepted set: it is the transport streamable HTTP replaced.
+const (
+	mcpTransportStdio = "stdio"
+	mcpTransportHTTP  = "http"
+	mcpTransportSSE   = "sse"
+)
+
+// URL schemes accepted for MCP endpoints.
+const (
+	schemeHTTP  = "http"
+	schemeHTTPS = "https"
+)
+
+// validateMCP checks the servers an app brings with it.
+//
+// 名字必须唯一：它同时是发给智能体的 server name 和去重键，两条同名服务会让
+// 其中一条静默消失。传输只收 stdio / http；sse 是被取代的旧传输，不收。
+func (m *Manifest) validateMCP() error {
+	seen := make(map[string]bool, len(m.MCP))
+	for i, s := range m.MCP {
+		name := strings.TrimSpace(s.Name)
+		if name == "" {
+			return fmt.Errorf("mcp[%d].name is required", i)
+		}
+		if seen[name] {
+			return fmt.Errorf("mcp[%d].name %q is duplicated", i, name)
+		}
+		seen[name] = true
+
+		switch s.Transport {
+		case mcpTransportStdio:
+			if strings.TrimSpace(s.Command) == "" {
+				return fmt.Errorf("mcp[%d] (%s): stdio requires command", i, name)
+			}
+			if s.URL != "" {
+				return fmt.Errorf("mcp[%d] (%s): stdio must not set url", i, name)
+			}
+		case mcpTransportHTTP:
+			if err := validateHTTPURL(fmt.Sprintf("mcp[%d].url", i), s.URL); err != nil {
+				return err
+			}
+			if s.Command != "" || len(s.Args) > 0 || len(s.Env) > 0 {
+				return fmt.Errorf("mcp[%d] (%s): http must not set command, args or env", i, name)
+			}
+		case mcpTransportSSE:
+			return fmt.Errorf("mcp[%d] (%s): transport %q is not supported; use %q", i, name, s.Transport, mcpTransportHTTP)
+		default:
+			return fmt.Errorf("mcp[%d] (%s): transport must be %q or %q", i, name, mcpTransportStdio, mcpTransportHTTP)
+		}
+	}
+	return nil
+}
+
+func validateHTTPURL(field, raw string) error {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || (u.Scheme != schemeHTTP && u.Scheme != schemeHTTPS) || u.Host == "" {
+		return fmt.Errorf("%s must be an http(s) URL", field)
 	}
 	return nil
 }

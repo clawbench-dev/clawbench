@@ -82,6 +82,11 @@ func (r *Registry) scanSources() (map[string][]Skill, map[string][]Skipped, map[
 	// 3. Native skill directories, one scan per distinct directory.
 	scanNativeDirs(next, skipped)
 
+	// 4. Skills shipped inside installed apps. The app directory is the only
+	// source: uninstalling the app removes the directory and the next scan
+	// drops the skills with it.
+	scanAppSkillDirs(next, skipped)
+
 	stamps := make(map[string]dirStamp)
 	for _, dir := range r.sourceRoots() {
 		stamps[dir] = stampDir(dir)
@@ -131,6 +136,11 @@ func (r *Registry) sourceRoots() []string {
 	for dir := range nativeDirsByAgent() {
 		dirs = append(dirs, dir)
 	}
+	// The apps root itself is a stamp, not a scan source: installing or
+	// removing an app changes its entries, which is what tells EnsureFresh to
+	// rescan. Without it a freshly installed app's skills would wait for the
+	// periodic rescan (hours), and an uninstalled app's skills would linger.
+	dirs = append(dirs, filepath.Join(model.DataDir, "apps"))
 	sort.Strings(dirs)
 	return dirs
 }
@@ -244,6 +254,37 @@ func scanNativeDirs(next map[string][]Skill, skipped map[string][]Skipped) {
 			Dir:     dir,
 			Shared:  dir == sharedDir,
 		}
+		skills, sk := ScanDirReport(dir, src)
+		if len(skills) > 0 {
+			next[src.Key()] = skills
+		}
+		if len(sk) > 0 {
+			skipped[src.Key()] = sk
+		}
+	}
+}
+
+// scanAppSkillDirs scans {DataDir}/apps/<id>/skills for every installed app.
+//
+// 只按目录约定找，不读应用清单：技能是不是属于这个应用，由目录位置回答，
+// 不需要再和维护清单的那套逻辑耦合。卸载应用会删掉整个目录，下一次扫描
+// 自然就看不到这些技能了。
+func scanAppSkillDirs(next map[string][]Skill, skipped map[string][]Skipped) {
+	root := filepath.Join(model.DataDir, "apps")
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		return
+	}
+	for _, e := range entries {
+		if !e.IsDir() || strings.HasPrefix(e.Name(), ".") {
+			continue
+		}
+		dir := filepath.Join(root, e.Name(), "skills")
+		st, statErr := os.Stat(dir)
+		if statErr != nil || !st.IsDir() {
+			continue
+		}
+		src := Source{Kind: SourceApp, Label: "app:" + e.Name(), Dir: dir}
 		skills, sk := ScanDirReport(dir, src)
 		if len(skills) > 0 {
 			next[src.Key()] = skills
@@ -526,13 +567,13 @@ func (r *Registry) InjectedForProject(agentID, projectPath string) []Skill {
 // filterByAllow keeps only the skills whose canonical name is in the agent's
 // whitelist. An empty set allows nothing (the safe default for a value that
 // copies text into every system prompt).
+//
+// 应用带来的技能是例外：装应用就是"这个应用提供的能力对所有智能体可用"，
+// 用户不需要再逐个智能体去勾。卸载应用后目录消失，它们自然不再出现。
 func filterByAllow(skills []Skill, allow map[string]bool) []Skill {
-	if len(allow) == 0 {
-		return nil
-	}
 	out := make([]Skill, 0, len(skills))
 	for _, s := range skills {
-		if allow[canonicalName(s.Name)] {
+		if s.Source.Kind == SourceApp || allow[canonicalName(s.Name)] {
 			out = append(out, s)
 		}
 	}

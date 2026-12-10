@@ -1217,3 +1217,46 @@ func TestInjectedForProject_ProjectDirRequiresWhitelist(t *testing.T) {
 	assert.Contains(t, names, "from-dir", "a ticked project-directory skill is injected")
 	assert.NotContains(t, names, "from-tree", "an unticked working-tree skill is not")
 }
+
+// TestAppSkillsInjectedWithoutAllow pins the promise an app install makes:
+// its skills are available to every agent without ticking each one. Removing
+// the app directory takes them away again on the next scan.
+func TestAppSkillsInjectedWithoutAllow(t *testing.T) {
+	_, _, reg := setupRegistry(t)
+	appSkills := filepath.Join(model.DataDir, "apps", "demo", "skills")
+	writeSkill(t, appSkills, "hello", "---\nname: hello\ndescription: from an app\n---\nbody")
+	reg.ScanAll()
+
+	names := func(skills []Skill) []string {
+		out := make([]string, 0, len(skills))
+		for _, s := range skills {
+			out = append(out, canonicalName(s.Name))
+		}
+		return out
+	}
+
+	got := names(reg.InjectedForProject("me", ""))
+	require.Contains(t, got, "hello", "an app skill must be injected without a per-agent tick")
+
+	require.NoError(t, os.RemoveAll(filepath.Join(model.DataDir, "apps", "demo")))
+	reg.ScanAll()
+	got = names(reg.InjectedForProject("me", ""))
+	require.NotContains(t, got, "hello", "removing the app must remove its skills")
+}
+
+// TestAppSkillLosesToUserSkill pins the priority: a skill the user configured
+// themselves must not be shadowed by one that arrived with an app.
+func TestAppSkillLosesToUserSkill(t *testing.T) {
+	_, _, reg := setupRegistry(t)
+	writeSkill(t, filepath.Join(model.DataDir, "apps", "demo", "skills"), "hello",
+		"---\nname: hello\ndescription: from an app\n---\napp body")
+	writeSkill(t, filepath.Join(model.DataDir, "user"), "hello",
+		"---\nname: hello\ndescription: mine\n---\nmy body")
+	reg.ScanAll()
+	// 用户技能仍然要按智能体勾选，所以先允许它；然后看赢家是谁。
+	allowSkills(t, "hello")
+
+	got := reg.InjectedForProject("me", "")
+	require.Len(t, got, 1)
+	require.Equal(t, SourceUserDir, got[0].Source.Kind)
+}

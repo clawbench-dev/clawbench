@@ -45,6 +45,10 @@ const (
 	SourceGit SourceKind = 3
 	// SourceOtherNative is another agent's native skill directory.
 	SourceOtherNative SourceKind = 4
+	// SourceApp is a skill shipped inside an installed app
+	// ({DataDir}/apps/<id>/skills). It ranks last: a skill the user wrote or
+	// configured themselves must win over one that arrived with an app.
+	SourceApp SourceKind = 5
 )
 
 // String returns a stable identifier used by the HTTP API and tests.
@@ -60,6 +64,8 @@ func (k SourceKind) String() string {
 		return "git"
 	case SourceOtherNative:
 		return "other"
+	case SourceApp:
+		return "app"
 	default:
 		return "unknown"
 	}

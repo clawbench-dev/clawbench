@@ -21,6 +21,7 @@
 | `description` | 否 | 一句话说明 |
 | `icon` | 否 | 图标文件，相对应用目录，见下面 |
 | `capabilities` | 否 | 允许使用的平台能力，见下面 |
+| `mcp` | 否 | 这个应用提供的 MCP 服务，见下面 |
 | `hidden` | 否 | `true` 表示不进左栏。卡片专用应用用它：只负责渲染卡片，没有可打开的页签。**必须同时声明 `card`**，否则应用没有任何入口 |
 
 带后台（`hosted`）还要：
@@ -36,12 +37,40 @@
 纯前端（`frontend`）还可以写 `entry`，指定入口页，默认 `index.html`；**不能写
 `command` 和 `healthPath`**——它没有进程，写了会被当成"误会了形态"报错。
 
+## 应用带的 MCP 与技能
+
+装一个应用，等于同时装上它声明的 MCP 服务和技能；卸载时一起收回。
+
+### MCP
+
+```json
+"mcp": [
+  { "name": "search", "transport": "http", "url": "https://mcp.example.com",
+    "headers": { "Authorization": "Bearer …" } },
+  { "name": "local-tool", "transport": "stdio", "command": "bin/server", "args": ["--flag"] }
+]
+```
+
+- 只收 `http` 和 `stdio` 两种传输；`sse` 明确不支持。
+- `stdio` 的 `command` 是相对应用目录的路径时，平台按应用目录解析。
+- 名字在同一个应用里必须唯一；和用户自己配置的服务同名时，用户的那条优先。
+- 这些服务**不写进配置文件**：应用目录是唯一来源，卸载应用就消失。它们对所有
+  智能体生效，除非那个智能体整个关掉了 MCP。
+
+### 技能
+
+- 把技能目录放进应用的 `skills/`（每个技能一个目录，里面有 `SKILL.md`），不用在
+  清单里声明。
+- 装进来的技能**对所有智能体生效**，不用再逐个勾选；卸载应用时一起消失。
+- 和用户自己的技能同名时，用户的那条优先。
+
 ## 校验是严格的
 
 - **未知字段直接报错**。手写清单拼错一个字段名，如果静默忽略，你会以为它生效了。
 - **`kind` 漏写、纯前端写了 `command` / `healthPath`**：都算错。
 - **`hidden` 了却没声明 `card`**：算错——隐藏起来又没有卡片，这个应用在界面上就没有任何入口了。
 - **`APP_PORT` / `APP_WORKSPACE` 不能写在 `env` 里**：这两个由平台注入。写死一个假端口，症状是「起来了但打不通」。
+- **MCP 写了 `sse`、或者同一个应用里名字重复**：都算错。
 
 清单有问题不会让应用消失：应用中心会把它列出来，并显示坏在哪。
 
@@ -106,7 +135,10 @@
   "icon": "icon.svg",
   "command": ["go", "run", "main.go"],
   "healthPath": "/healthz",
-  "capabilities": ["ai.ask"]
+  "capabilities": ["ai.ask"],
+  "mcp": [
+    { "name": "search", "transport": "http", "url": "https://mcp.example.com" }
+  ]
 }
 ```
 

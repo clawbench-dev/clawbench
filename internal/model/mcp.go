@@ -82,6 +82,25 @@ func RegisterBuiltinServer(fn func() (MCPServer, bool)) {
 	}
 }
 
+// appServerProvider 由应用托管在装配时注册，返回"已安装应用声明的 MCP 服务"。
+//
+// 和 builtinServerProvider 同一个理由：model 不能 import apphost（会成环），
+// 所以用回调绕开依赖方向。应用目录是这些服务的唯一来源——它们不写进用户的
+// 配置文件，卸载应用就一起消失。
+var appServerProvider = func() []MCPServer { return nil }
+
+// RegisterAppMCPServers 注册应用提供的 MCP 服务。
+//
+// 传 nil 表示关掉（应用托管未启用）。回调在每轮解析时调用，装/卸应用不需要
+// 重新注册。
+func RegisterAppMCPServers(fn func() []MCPServer) {
+	if fn == nil {
+		appServerProvider = func() []MCPServer { return nil }
+		return
+	}
+	appServerProvider = fn
+}
+
 // MCPPolicyMode is how an agent decides which global servers it receives.
 type MCPPolicyMode string
 
@@ -261,6 +280,7 @@ func ResolveMCPServers(agentID string, caps MCPCapabilities) []MCPServer {
 
 	servers := MCPServersSnapshot()
 	out := make([]MCPServer, 0, len(servers)+1)
+	seen := make(map[string]bool, len(servers))
 	for _, s := range servers {
 		if policy.Mode == MCPPolicySelected && !allowed[s.Name] {
 			continue
@@ -268,6 +288,22 @@ func ResolveMCPServers(agentID string, caps MCPCapabilities) []MCPServer {
 		if !transportAllowed(s.Transport, caps) {
 			continue
 		}
+		seen[s.Name] = true
+		out = append(out, s)
+	}
+	// 应用带来的服务对所有智能体生效（除非该智能体整个关掉了 MCP）。
+	//
+	// 它刻意不看 Selected 的名单：那份名单是用户在设置里勾的，而应用服务根本
+	// 不在那张列表里，要求勾选等于让"装了应用就对所有智能体生效"落空。同名时
+	// 用户自己配置的那条优先——配置文件里的东西不该被一个应用悄悄顶掉。
+	for _, s := range appServerProvider() {
+		if seen[s.Name] {
+			continue
+		}
+		if !transportAllowed(s.Transport, caps) {
+			continue
+		}
+		seen[s.Name] = true
 		out = append(out, s)
 	}
 	// 内置服务是虚拟的：不在用户配置里，只有 all 策略或用户显式勾选它时才出现。

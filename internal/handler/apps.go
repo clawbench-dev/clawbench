@@ -35,7 +35,48 @@ type AppHostRuntime struct {
 }
 
 // SetAppHost 装配应用托管。传 nil 表示关掉这条功能。
-func SetAppHost(rt *AppHostRuntime) { appHost = rt }
+func SetAppHost(rt *AppHostRuntime) {
+	appHost = rt
+	if rt == nil {
+		model.RegisterAppMCPServers(nil)
+		return
+	}
+	// 应用声明的 MCP 服务不写进配置文件：应用目录是唯一来源，装/卸自动生效。
+	model.RegisterAppMCPServers(rt.appMCPServers)
+}
+
+// appMCPServers 把已安装应用声明的 MCP 服务转成平台的服务形状。
+//
+// stdio 的相对命令按应用目录解析：应用把可执行文件放在自己目录里是最自然的
+// 写法，而 MCP 的 command 是要交给 exec 的路径。解析不到就原样返回，让启动
+// 失败时报出那个名字，而不是悄悄换成别的东西。
+func (rt *AppHostRuntime) appMCPServers() []model.MCPServer {
+	if rt == nil || rt.Registry == nil {
+		return nil
+	}
+	var out []model.MCPServer
+	for _, m := range rt.Registry.List() {
+		for _, s := range m.MCP {
+			cmd := s.Command
+			if s.Transport == "stdio" && cmd != "" && !filepath.IsAbs(cmd) {
+				candidate := filepath.Join(rt.Registry.Dir(m.ID), cmd)
+				if st, err := os.Stat(candidate); err == nil && !st.IsDir() {
+					cmd = candidate
+				}
+			}
+			out = append(out, model.MCPServer{
+				Name:      s.Name,
+				Transport: s.Transport,
+				Command:   cmd,
+				Args:      s.Args,
+				Env:       s.Env,
+				URL:       s.URL,
+				Headers:   s.Headers,
+			})
+		}
+	}
+	return out
+}
 
 // AppHost 返回当前装配的托管器，供 cmd/server 做关闭时清理。
 func AppHost() *AppHostRuntime { return appHost }

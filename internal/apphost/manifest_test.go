@@ -267,3 +267,35 @@ func TestManifestHostedCardWithReadPath(t *testing.T) {
 		t.Fatalf("spec = %+v, ok=%v", spec, ok)
 	}
 }
+
+func TestManifestValidateAppMCP(t *testing.T) {
+	ok := func(t *testing.T, mcp []AppMCP) {
+		t.Helper()
+		m := validHosted()
+		m.MCP = mcp
+		if err := m.Validate(); err != nil {
+			t.Fatalf("expected a valid manifest, got %v", err)
+		}
+	}
+	bad := func(t *testing.T, mcp []AppMCP, want string) {
+		t.Helper()
+		m := validHosted()
+		m.MCP = mcp
+		err := m.Validate()
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Fatalf("want an error containing %q, got %v", want, err)
+		}
+	}
+
+	ok(t, []AppMCP{{Name: "local", Transport: "stdio", Command: "server"}})
+	ok(t, []AppMCP{{Name: "remote", Transport: "http", URL: "https://mcp.example.com"}})
+
+	bad(t, []AppMCP{{Name: "x", Transport: "sse", URL: "https://mcp.example.com"}}, "not supported")
+	bad(t, []AppMCP{{Name: "x", Transport: "http"}}, "http(s) URL")
+	bad(t, []AppMCP{{Name: "x", Transport: "stdio"}}, "stdio requires command")
+	bad(t, []AppMCP{{Name: "", Transport: "http", URL: "https://mcp.example.com"}}, "name is required")
+	bad(t, []AppMCP{
+		{Name: "same", Transport: "http", URL: "https://a.example.com"},
+		{Name: "same", Transport: "http", URL: "https://b.example.com"},
+	}, "duplicated")
+}
