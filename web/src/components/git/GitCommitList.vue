@@ -1006,21 +1006,43 @@ defineExpose({ observeList, unobserveList, commitSearch })
 }
 
 .git-actions {
-  /* Shrink-only, never grow. The pickers (repo + branch names) are the row's
-     identity and this toolbar prefers them intact; the icon buttons are the
-     part that folds, and ActionBar already lists everything it hides in the
-     "more" menu.
-     `flex-shrink: 1` with a content-sized basis means: on a wide screen the row
-     takes exactly the width its visible buttons need; when space runs out, the
-     row gives way DOWN TO its shared floor (one button + "more", declared per
-     size in web/css/components.css) and the rest of the buttons fold. It must
-     not be `1 1 0`: a zero basis claims no width of its own, so the browser
-     squeezes the row first and it can end up with less than the floor. */
-  flex: 0 1 auto;
+  /* The bar owns the whole remainder of the row and touches the trailing edge.
+     Its `align="end"` then puts the buttons where they belong — at the edge,
+     with the pickers and the count left-aligned. That is the entire point of
+     this declaration.
+
+     It used to be `flex: 0 1 auto`. With `justify-content: space-between` on
+     the row that claimed only the buttons' own width and parked it after the
+     count badge, so the free space was split evenly into THREE gaps: between
+     the two pickers, between the branch and the count, and between the count
+     and the buttons. The row read as four unrelated islands (and the header
+     was the only one in the app like that — the file, task, forge and kb
+     headers all let the bar fill the remainder).
+
+     Width is not a decision this declaration can get wrong any more: ActionBar
+     measures itself against `.ab--header`'s floor (one button + "more") and
+     folds whatever does not fit, so a wide bar folds nothing and a narrow one
+     folds down to the floor. That is what makes GROWING safe — the earlier
+     clipping came from the row being squeezed to the floor, not from a wide
+     measurement box. */
+  flex: 1 1 auto;
   gap: var(--space-2);
+  /* The trailing inset, on the bar rather than on the row: on a wide screen
+     the left panel shows the window controls (minimise / maximise) overlaid on
+     whatever header the current tab draws, so the header has to keep that
+     corner free or the buttons render UNDER the translucent cluster (the state
+     that produced the "toolbar is covered" report). Putting it on the bar keeps
+     the reservation with the only thing that ever reaches that edge. */
+  padding-right: 0;
 }
 
-
+/* Wide screen only: `.col-left--chrome` is what App.vue adds when those
+   controls are actually overlaid. Narrow / single-column layouts have nothing
+   to reserve and keep the full width. Two 26px cells, 1px apart, then the gap
+   the row already had. */
+:global(.col-left--chrome) .git-actions {
+  padding-right: calc(53 * var(--dp) + var(--space-2));
+}
 
 /* ActionBar's own overflow button, matched to the bar's buttons — a bare
    transparent glyph next to three filled squares reads as a different kind of
@@ -1044,8 +1066,8 @@ defineExpose({ observeList, unobserveList, commitSearch })
    `flex: none`, which made a long branch name (or a long repository name) claim
    its whole 190dp: on a phone that left the ActionBar a few pixels, and the
    buttons — search first — were clipped away entirely. The chips still start at
-   their natural width and the buttons still take their room first; only what is
-   left over comes out of the names, which ellipsize inside the chip.
+   their natural width and the buttons still get their room; only what is left
+   over comes out of the names, which ellipsize inside the chip.
 
    `min-width: 0` alone was not enough. A branch name is one unbroken token
    (`feature/very-long-branch-name-…`), so the flex item's automatic minimum is

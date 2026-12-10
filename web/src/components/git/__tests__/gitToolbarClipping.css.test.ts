@@ -85,6 +85,44 @@ describe('the git toolbar gives way instead of clipping its buttons', () => {
   })
 })
 
+describe('the toolbar reads as two groups, not four islands', () => {
+  it('lets the buttons claim the remainder so only one gap is left over', () => {
+    // `.drilldown-header` is `justify-content: space-between`. A bar that does
+    // not grow claims only its buttons' width, so the free space is split into
+    // three equal gaps: repo→branch, branch→count, count→buttons. Measured on a
+    // 1200px panel that is ~200px of air in a 36px header.
+    const decls = baseRule(commitList, 'git-actions')
+    expect(decls, '.git-actions rule must exist').not.toBeNull()
+    expect(decls, 'the bar must fill the remainder of the row').toMatch(/flex:\s*1 1 auto/)
+    expect(decls, 'the pickers already own their own spacing').not.toMatch(
+      /justify-content/,
+    )
+  })
+
+  it('keeps the wide-screen window controls from covering the buttons', () => {
+    // The controls are an overlay (App.vue `.panel-head`), so the header has to
+    // reserve their corner itself; there is no flow to push against.
+    const scoped = stripComments(commitList)
+    const m = scoped.match(
+      /:global\(\.col-left--chrome\)\s+\.git-actions\s*\{([^}]*)\}/,
+    )
+    expect(m, 'the chrome-scoped reservation must exist').not.toBeNull()
+    expect(m![1], 'reservation must cover the two control cells').toMatch(
+      /padding-right:\s*calc\(53 \* var\(--dp\) \+ var\(--space-2\)\)/,
+    )
+  })
+
+  it('reserves nothing when there are no window controls', () => {
+    // Narrow / single-column layouts never get `.col-left--chrome`, and the
+    // reservation must not leak into them: it would shift the buttons away
+    // from an edge that is free.
+    const decls = baseRule(commitList, 'git-actions')!
+    expect(decls, 'the unscoped rule must not reserve the corner').toMatch(
+      /padding-right:\s*0/,
+    )
+  })
+})
+
 describe('an ActionBar is never narrower than what it must show', () => {
   it('does not cancel the shared floor with a scoped min-width', () => {
     // The shared floor lives in css/components.css (`.ab--header` /
