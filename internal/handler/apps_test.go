@@ -862,7 +862,6 @@ func TestServeAppClientJS(t *testing.T) {
 	}
 }
 
-
 // TestServeAppsList_IncludesIcon 确认图标随列表下发（data URL），前端不用再
 // 发一次可能被沙箱拦掉的图片请求。
 func TestServeAppsList_IncludesIcon(t *testing.T) {
