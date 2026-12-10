@@ -180,7 +180,8 @@ func ServeListTree(w http.ResponseWriter, r *http.Request) {
 		}
 		rel, relErr := filepath.Rel(absPath, fullPath)
 		if relErr != nil {
-			return nil // skip entries we cannot express relative to the root
+			//nolint:nilerr // best-effort walk: an entry we cannot express relative to the root is skipped on purpose; aborting here would 500 the whole tree.
+			return nil
 		}
 		files = append(files, FileTreeEntry{
 			Rel:  filepath.ToSlash(rel),
@@ -217,6 +218,12 @@ func ServeListTree(w http.ResponseWriter, r *http.Request) {
 //   - UNC share roots "\\server\share" (the whole string IS the volume name)
 //   - the relative "." sentinel, which would otherwise walk the CWD
 func isVolumeRoot(absPath string) bool {
+	// A bare drive letter ("C:") is drive-relative, and filepath.Clean rewrites
+	// it to "C:." on Windows — which would look like a path *inside* the drive
+	// and slip past the check below. Catch the raw volume form before cleaning.
+	if vol := filepath.VolumeName(absPath); vol != "" && absPath == vol {
+		return true
+	}
 	clean := filepath.Clean(absPath)
 	if clean == string(filepath.Separator) || clean == "." {
 		return true

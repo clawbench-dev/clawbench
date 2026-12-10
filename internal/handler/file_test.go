@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"syscall"
@@ -2591,6 +2592,13 @@ func TestServeListTree(t *testing.T) {
 		if os.Geteuid() == 0 {
 			t.Skip("root bypasses directory permissions")
 		}
+		// Windows does not honour POSIX chmod 000 for directory traversal; the
+		// directory stays readable, so this permission test cannot be expressed
+		// there. The skip-on-walk-error behaviour itself is OS-independent and
+		// still covered by the other subtests on Windows.
+		if runtime.GOOS == "windows" {
+			t.Skip("Windows ignores POSIX chmod 000 on directories")
+		}
 		env, teardown := setupTestEnv(t)
 		defer teardown()
 
@@ -2653,7 +2661,13 @@ func TestServeListTree(t *testing.T) {
 
 		// Even with roots widened, a bare volume root must never be walked —
 		// that would recursively scan the whole filesystem and hang the request.
-		req := newRequest(t, http.MethodGet, "/api/file/list-tree?path="+url.QueryEscape(string(filepath.Separator)), nil)
+		// On Windows a bare "\" is root-relative (not absolute); use a real drive
+		// root so the handler actually takes the absolute-path branch.
+		volRoot := string(filepath.Separator)
+		if runtime.GOOS == "windows" {
+			volRoot = `C:\`
+		}
+		req := newRequest(t, http.MethodGet, "/api/file/list-tree?path="+url.QueryEscape(volRoot), nil)
 		withProjectCookie(req, env.ProjectDir)
 
 		w := callHandler(ServeListTree, req)
