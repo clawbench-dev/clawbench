@@ -225,6 +225,35 @@
     },
 
     /**
+     * 调一个外部服务。需要清单里声明 `net.fetch`，并在清单的 `outbound`
+     * 里为它写一条地址声明。
+     *
+     * 这里只能报**服务名**，报不出地址——地址由清单定死，所以一个应用
+     * 往哪里发数据是可以事先看清楚的。
+     *
+     *   const r = await clawbench.outbound('weather', {
+     *     method: 'GET', path: 'now', query: { city: 'beijing' },
+     *   })
+     *   // r: {status, headers, body, truncated}
+     *
+     * `body` 永远是**原始文本**，平台不解析它。把它当 HTML 塞进页面的风险
+     * 由调用方自己承担。
+     *
+     * 凭证（如 `Authorization`）要自己带，且必须先写进清单的 `headers` 白名单。
+     * 平台不保存、不注入任何凭证。
+     */
+    outbound: function (service, options) {
+      var opts = options || {}
+      var payload = { service: service }
+      if (opts.method) payload.method = opts.method
+      if (opts.path) payload.path = opts.path
+      if (opts.query) payload.query = opts.query
+      if (opts.headers) payload.headers = opts.headers
+      if (opts.body != null) payload.body = String(opts.body)
+      return request('POST', 'invoke', { capability: 'net.fetch', payload: payload })
+    },
+
+    /**
      * 列项目里的一层目录。需要清单里声明 `file.list`。
      *
      * path 相对项目根，空串表示根目录。返回 `{path, parent, items, total,

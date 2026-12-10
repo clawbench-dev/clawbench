@@ -697,6 +697,69 @@ paths:
         "403":
           $ref: "#/components/responses/Error"
 
+  /api/apps/_fetch:
+    post:
+      tags: [Apps]
+      summary: 应用按清单里声明的地址访问外部服务
+      description: |
+        地址由应用清单的 `outbound` 段定死，应用只能在声明的前缀后追加片段，
+        报不出新的主机或协议。需要在清单里声明 net.fetch。
+
+        平台刻意超出三件事：拒绝指向本机与私有网段的地址（安装时与拨号时各判一次）、
+        不跟随重定向（3xx 原样返回）、不解析响应体（一律当文本）。
+        凭证由应用自己带，平台不保存、不注入。
+      operationId: appsNetFetch
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [payload]
+              properties:
+                appId:
+                  type: string
+                  description: 应用 id。带令牌调用时可省略，身份以令牌为准。
+                payload:
+                  type: object
+                  required: [service]
+                  properties:
+                    service:
+                      type: string
+                      description: 清单 outbound 段里声明的服务名。
+                    method:
+                      type: string
+                      description: HTTP 方法，默认 GET；必须在该声明的 methods 里。
+                    path:
+                      type: string
+                      description: 追加在声明地址之后的片段；不许含点段或反斜杠。
+                    query:
+                      type: object
+                      additionalProperties:
+                        type: string
+                    headers:
+                      type: object
+                      additionalProperties:
+                        type: string
+                      description: 只有在该声明的 headers 白名单里的头才会被转发。
+                    body:
+                      type: string
+      responses:
+        "200":
+          description: 上游响应的原样结果（status / headers / body / truncated）
+        "400":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+        "413":
+          $ref: "#/components/responses/Error"
+        "429":
+          $ref: "#/components/responses/Error"
+        "502":
+          $ref: "#/components/responses/Error"
+        "504":
+          $ref: "#/components/responses/Error"
+
   /api/apps/_ask:
     post:
       tags: [Apps]

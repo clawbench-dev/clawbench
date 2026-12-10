@@ -12,19 +12,35 @@ import (
 )
 
 // TestSDKCoversEveryBackendCapability 确认能力表上"带后台应用可用"的每一项，
-// Go SDK 都有对应方法。
+// 要么 Go SDK 有对应方法，要么**明确声明了不需要**。
 //
 // 两边各写一份名单时的典型故障是"平台能做、SDK 没封装"：应用作者只好照着
 // 待办样例手拼 HTTP，于是同一件事故障点从平台挪到了每个应用里。这里直接解析
 // SDK 源码的方法集合，表改了没补方法会红。
+//
+// # 为什么允许"声明式豁免"
+//
+// 有些能力刻意不进 Go SDK：出站调用（net.fetch）就是一次普通 HTTP 请求，
+// 应用自己写三行就有；SDK 再封一层只会让作者多学一套只有它一个用户的知识。
+// 这类能力在表里把 SDKMethods 留空**并且**写进 sdkExemptCapabilities，
+// 两处缺一处都会红——豁免必须是有意的，不能是"忘了写"。
 func TestSDKCoversEveryBackendCapability(t *testing.T) {
 	methods := sdkClientMethods(t)
 	for _, spec := range CapabilitySpecs() {
 		if !spec.Backend || spec.Reserved {
 			continue
 		}
+		exempt := sdkExemptCapabilities[spec.Name]
 		if len(spec.SDKMethods) == 0 {
-			t.Fatalf("%q is callable from app backends but lists no SDK method", spec.Name)
+			if !exempt {
+				t.Fatalf("%q is callable from app backends but lists no SDK method "+
+					"(if that is deliberate, add it to sdkExemptCapabilities with a reason)", spec.Name)
+			}
+			continue
+		}
+		// 有方法名的能力不能被同时标成豁免：那会让上面那条豁免检查说不清。
+		if exempt {
+			t.Fatalf("%q is both exempt and has SDK methods; pick one", spec.Name)
 		}
 		for _, m := range spec.SDKMethods {
 			if !methods[m] {
@@ -32,6 +48,15 @@ func TestSDKCoversEveryBackendCapability(t *testing.T) {
 			}
 		}
 	}
+}
+
+// sdkExemptCapabilities 是"后端可调、但刻意不进 Go SDK"的能力。
+//
+// 每条都要写理由：豁免一旦可以随手加，这个测试就不再防任何事。
+var sdkExemptCapabilities = map[string]bool{
+	// 出站调用就是一次普通 HTTP 请求，应用自己写三行就有。见
+	// docs/plans/2026-12-10-app-outbound-fetch-design.md 第 3.5 节。
+	CapabilityNetFetch: true,
 }
 
 // sdkClientMethods 读出 sdk/go 里 (*Client) 的全部方法名。

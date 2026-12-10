@@ -168,6 +168,17 @@ var capabilitySpecs = []CapabilitySpec{
 		// 带后台应用的卡片不经过这张表：它用清单里的 readPath，由前端直接
 		// 代理到应用自己的后端。所以这里没有后端通道，也就没有 SDK 方法。
 	},
+	{
+		Name:      CapabilityNetFetch,
+		Summary:   "按清单里声明的地址访问外部服务（地址由清单定死，应用只能报名字）",
+		Transport: TransportJSON,
+		Invoke:    true,
+		Backend:   true,
+		Card:      true,
+		// 与 file.upload 同一处：不走 Go SDK。出站调用是一次普通 HTTP 请求，
+		// 应用自己写三行就有；SDK 里再封一层只会让作者多学一套东西。
+		SDKMethods: nil,
+	},
 }
 
 // ReachableFromPage 表示应用页面有没有通道能调到这项能力。

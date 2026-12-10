@@ -118,6 +118,25 @@ type Manifest struct {
 	// 聊天里再加载这个应用的模块来渲染。卡片长什么样、点了做什么都在应用里，
 	// 平台只负责"哪张卡、什么数据、能做什么"。
 	Card *Card `json:"card,omitempty"`
+
+	// Outbound 声明这个应用能访问的外部服务，键是服务名。
+	//
+	// 应用运行时只能报名字，报不出新地址——这是 net.fetch 能力的全部边界。
+	// 可以声明任意多条，但目标地址不能重复。
+	Outbound map[string]OutboundService `json:"outbound,omitempty"`
+}
+
+// OutboundService 是一条出站服务声明。
+type OutboundService struct {
+	// URL 是地址**前缀**，必须以 / 结尾。应用只能在它后面追加片段。
+	URL string `json:"url"`
+	// Methods 是允许的 HTTP 方法。留空默认只有 GET。
+	Methods []string `json:"methods,omitempty"`
+	// Headers 是允许调用方自带的请求头名（白名单）。留空表示一个都不给。
+	//
+	// 平台无关地带什么鉴权头由应用自己决定（见设计文档第五节：平台不托管
+	// 凭证），但只有这里列出的头才能出现在请求里。
+	Headers []string `json:"headers,omitempty"`
 }
 
 // AppMCP 是应用清单里声明的一条 MCP 服务。
@@ -216,7 +235,107 @@ func (m *Manifest) Validate() error {
 		}
 	}
 
+	if err := m.validateOutbound(); err != nil {
+		return err
+	}
+
 	return m.validateMCP()
+}
+
+// outboundMethodsAccepted 是允许声明的 HTTP 方法。
+//
+// CONNECT 与 TRACE 刻意不在其中：前者是建隧道（等于放开任意目标），后者是
+// 回显请求（没有任何"调服务"的用途）。
+var outboundMethodsAccepted = map[string]bool{
+	"GET": true, "POST": true, "PUT": true, "PATCH": true, "DELETE": true, "HEAD": true,
+}
+
+// outboundNamePattern 是服务名允许的字符，与能力名同一套规则。
+var outboundNamePattern = regexp.MustCompile(`^[a-z0-9]([a-z0-9.-]{0,62}[a-z0-9])?$`)
+
+// validateOutbound 校验出站声明。
+//
+// 这里的每一条都是"装的时候报错比跑起来才 403 好"：清单是人手写的，写错了
+// 却静默忽略，人会在应用跑起来之后才发现某个接口永远调不通。
+func (m *Manifest) validateOutbound() error {
+	if len(m.Outbound) == 0 {
+		return nil
+	}
+	// 声明了出站却没有能力位：两边必须一致，否则"清单写了却没权限"会让人
+	// 以为清单没生效。
+	if !m.HasCapability(CapabilityNetFetch) {
+		return fmt.Errorf("outbound is declared but capability %q is missing", CapabilityNetFetch)
+	}
+
+	seenURL := make(map[string]string, len(m.Outbound))
+	for name, svc := range m.Outbound {
+		if !outboundNamePattern.MatchString(name) {
+			return fmt.Errorf("outbound: %q is not a valid service name (lowercase letters, digits, dots and hyphens, 1-64 chars)", name)
+		}
+		field := fmt.Sprintf("outbound[%q].url", name)
+		if err := ValidateOutboundURL(field, svc.URL); err != nil {
+			return err
+		}
+		// 同一个地址挂两个名字：改一处漏一处，出问题时对不上是谁在调。
+		normalized := strings.ToLower(strings.TrimSpace(svc.URL))
+		if prev, ok := seenURL[normalized]; ok {
+			return fmt.Errorf("outbound: %q and %q point at the same url", prev, name)
+		}
+		seenURL[normalized] = name
+
+		for _, method := range svc.Methods {
+			up := strings.ToUpper(strings.TrimSpace(method))
+			if !outboundMethodsAccepted[up] {
+				return fmt.Errorf("outbound[%q].methods: %q is not allowed (allowed: GET, POST, PUT, PATCH, DELETE, HEAD)", name, method)
+			}
+		}
+		for _, h := range svc.Headers {
+			if err := validateOutboundHeader(h); err != nil {
+				return fmt.Errorf("outbound[%q].headers: %w", name, err)
+			}
+		}
+	}
+	return nil
+}
+
+// outboundHeadersDenied 是无论清单怎么写都会被剥掉的请求头。
+//
+// 它们改的是"这个请求算谁的、发到哪"：Cookie 会带上平台的登录态，Host 会换掉
+// 目标，其余几个是逐跳控制头。
+var outboundHeadersDenied = map[string]bool{
+	"host":                true,
+	"cookie":              true,
+	"origin":              true,
+	"referer":             true,
+	"connection":          true,
+	"content-length":      true,
+	"transfer-encoding":   true,
+	"keep-alive":          true,
+	"te":                  true,
+	"trailer":             true,
+	"upgrade":             true,
+	"proxy-authorization": true,
+}
+
+// headerNamePattern 是 RFC 7230 的 token 规则，收窄到常见字符。
+var headerNamePattern = regexp.MustCompile(`^[A-Za-z0-9!#$%&'*+\-.^_` + "`" + `|~]+$`)
+
+func validateOutboundHeader(h string) error {
+	name := strings.TrimSpace(h)
+	if name == "" {
+		return fmt.Errorf("empty header name")
+	}
+	if !headerNamePattern.MatchString(name) {
+		return fmt.Errorf("%q is not a valid header name", h)
+	}
+	lower := strings.ToLower(name)
+	if outboundHeadersDenied[lower] {
+		return fmt.Errorf("%q can never be forwarded", h)
+	}
+	if strings.HasPrefix(lower, "x-clawbench-") {
+		return fmt.Errorf("%q is a platform header", h)
+	}
+	return nil
 }
 
 // validateKindFields checks the fields that only make sense for one kind.
