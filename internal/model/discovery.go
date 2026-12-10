@@ -62,7 +62,17 @@ type BackendSpec struct {
 	// conversation becomes unrecoverable. Other ACP backends do not move a
 	// session on their own, so the extra RPC would buy nothing there.
 	ACPRecoversByReportedCwd bool
-	InstallCmd               string // npm/pip install command, e.g. "npm install -g @anthropic-ai/claude-code"; empty = not installable
+	// ACPUnsolicitedTurns marks an agent that may start a turn on its own
+	// AFTER session/prompt already returned end_turn (CodeBuddy's
+	// `background_drain`, see docs/dev/codebuddy_acp_extensions.md §4.3).
+	//
+	// The host cannot see the background work while it runs: the agent sends
+	// no task-lifecycle events, so the session looks idle and its connection
+	// is a normal idle-sweep candidate. Killing the process discards the
+	// agent's in-memory follow-up, and the result never arrives. The sweep
+	// therefore keeps such a connection alive for a much longer grace period.
+	ACPUnsolicitedTurns bool
+	InstallCmd          string // npm/pip install command, e.g. "npm install -g @anthropic-ai/claude-code"; empty = not installable
 	// LoginCmd is the command the user must run once in a terminal to sign this
 	// agent in, e.g. "cmdc login". Empty = the backend does not gate sessions on
 	// a sign-in, or it advertises its own instruction. Used only to render the

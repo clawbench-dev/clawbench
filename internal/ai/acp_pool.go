@@ -202,6 +202,18 @@ const (
 	// idleConnTimeout is the maximum duration a connection can be idle
 	// before it is closed and removed from the pool.
 	idleConnTimeout = 5 * time.Minute
+	// unsolicitedTurnIdleGrace replaces idleConnTimeout for a connection whose
+	// backend can start a turn on its own after session/prompt returned
+	// (BackendSpec.ACPUnsolicitedTurns, currently CodeBuddy's background_drain).
+	//
+	// Such an agent reports nothing while a background task runs: the session
+	// looks idle and the only sign of life is the announcement that arrives
+	// when the task finishes. Reaping the connection on the normal window kills
+	// the process and with it the in-memory follow-up, so the result is lost
+	// for good (the CLI does not replay it after a resume). The grace is a
+	// compromise: long enough for real background work (builds, test suites),
+	// still bounded so a forgotten session does not hold a process forever.
+	unsolicitedTurnIdleGrace = 60 * time.Minute
 	// minAliveConns is the minimum number of alive connections to keep
 	// regardless of idle timeout. Even if more connections are idle,
 	// the sweep will not kill them if only minAliveConns remain alive.
@@ -405,13 +417,14 @@ func (m *ACPConnManager) collectIdleConns() (toClose []idleEntry, aliveCount int
 		lastActivity := conn.lastActivityNano()
 		alive := conn.alive
 		routed := conn.hasStreamRouteLocked()
+		reapAfter := conn.idleReapTimeout()
 		conn.mu.Unlock()
 
 		if !alive {
 			continue // already dead, will be respawned on next use
 		}
 		aliveCount++
-		if routed || now.Sub(time.Unix(0, lastActivity)) < idleConnTimeout {
+		if routed || now.Sub(time.Unix(0, lastActivity)) < reapAfter {
 			continue // not idle enough yet
 		}
 		// Skip connections with actively running sessions
@@ -446,7 +459,7 @@ func (m *ACPConnManager) killIdleConns(toClose []idleEntry) {
 		// that may have opened since collectIdleConns.
 		conn.mu.Lock()
 		idleFor := time.Since(time.Unix(0, conn.lastActivityNano()))
-		if conn.alive && idleFor >= idleConnTimeout && !conn.hasStreamRouteLocked() {
+		if conn.alive && idleFor >= conn.idleReapTimeout() && !conn.hasStreamRouteLocked() {
 			slog.Info("acp: idle sweep killing idle connection (preserving acpSID for recovery)",
 				"clawbench_sid", sid, "idle_duration", idleFor)
 			conn.killAndMarkDeadLocked()
@@ -1401,6 +1414,21 @@ func (c *ACPConn) lastActivityNano() int64 {
 		return su
 	}
 	return lastUsedNano
+}
+
+// idleReapTimeout is how long this connection must stay silent before the idle
+// sweep may reap it. A backend that can start a turn on its own after the
+// prompt returned gets the long grace: its background work is invisible to the
+// host, and reaping the process would discard the follow-up (see
+// BackendSpec.ACPUnsolicitedTurns). c.agent is set once at spawn and never
+// mutated, so this is safe without c.mu.
+func (c *ACPConn) idleReapTimeout() time.Duration {
+	if c.agent != nil {
+		if spec := model.FindSpecByBackend(c.agent.Backend); spec != nil && spec.ACPUnsolicitedTurns {
+			return unsolicitedTurnIdleGrace
+		}
+	}
+	return idleConnTimeout
 }
 
 // stallTimeout returns the effective no-progress watchdog window.

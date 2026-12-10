@@ -23,8 +23,15 @@ func init() {
 			// test: the RPC succeeds and restores conversation context). Set true
 			// so ServeACPLoadSession allows resuming CodeBuddy sessions.
 			ACPLoadSession: true,
-			InstallCmd:     "npm install -g @tencent-ai/codebuddy-code",
-			SortOrder:      2,
+			// A background task (run_in_background Bash, a detached sub-agent)
+			// keeps running after the turn returned end_turn; the CLI then opens
+			// a new turn on its own (background_drain) and only announces it at
+			// that moment. There is no lifecycle event while the task runs, so
+			// the connection looks idle — the sweep must not reap it before the
+			// result can arrive (issue #644 follow-up).
+			ACPUnsolicitedTurns: true,
+			InstallCmd:          "npm install -g @tencent-ai/codebuddy-code",
+			SortOrder:           2,
 			// CodeBuddy's PluginManager keeps loading for ~4s after NewSession,
 			// so the command list is incomplete until then (issue #383).
 			CommandsReEmitDelay: 4 * time.Second,
