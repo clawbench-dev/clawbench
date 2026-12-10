@@ -110,7 +110,17 @@ const i18n = createI18n({
         },
         archive: { confirm: 'Archive current session? You can restore archived sessions via session search.' },
         clawbenchCommand: { chatsearchDesc: 'Search', kbsearchDesc: 'Knowledge', taskDesc: 'Task', usageDesc: 'Usage', btwDesc: 'Side question' },
-        btw: { title: 'By the way', answering: 'Answering…', failed: 'Failed' },
+        btw: {
+          title: 'By the way',
+          answering: 'Answering…',
+          failed: 'Failed',
+          quickEntry: 'Ask by the way',
+          quickEntryNoSession: 'Start a conversation first',
+          quickEntryPrompt: 'What do you want to ask on the side?',
+          quickEntryPlaceholder: 'For example: what does that mean?',
+          quickEntryConfirm: 'Ask',
+          quickEntryHint: 'You can also type /btw in the composer — same result.',
+        },
         slashCommand: { title: 'Slash' },
         completion: {
           source: {
@@ -372,10 +382,11 @@ vi.mock('@/utils/fileIcon.ts', () => ({
   buildPathThumbUrl: () => '/thumb',
 }))
 
-// Mock useDialog with controllable confirm
+// Mock useDialog with controllable confirm/prompt
 const mockDialogConfirm = vi.fn().mockResolvedValue(false)
+const mockDialogPrompt = vi.fn().mockResolvedValue(null)
 vi.mock('@/composables/useDialog.ts', () => ({
-  useDialog: () => ({ confirm: mockDialogConfirm }),
+  useDialog: () => ({ confirm: mockDialogConfirm, prompt: mockDialogPrompt }),
 }))
 
 // Mock useChatKeyboard
@@ -5135,6 +5146,97 @@ describe('ChatInputBar', () => {
       const wrapper = mountBar({ currentSessionId: 's1' })
       await wrapper.find('.chat-textarea').setValue('   ')
       expect(wrapper.find('.chat-schedule-btn').attributes('disabled')).toBeDefined()
+    })
+  })
+
+  // The "ask by the way" toolbar entry. It lives on the everyday action row, so
+  // unlike a mid-reply shortcut it has to work both while the agent is replying
+  // and after a finished answer — a completed paragraph raises just as many
+  // questions as one still being written.
+  describe('ask-by-the-way button', () => {
+    beforeEach(() => {
+      mockDialogPrompt.mockReset()
+    })
+
+    it('is on the toolbar and opens the question dialog', async () => {
+      mockDialogPrompt.mockResolvedValue(null)
+      const wrapper = mountBar({ currentSessionId: 's1' })
+
+      const btn = wrapper.find('[data-action="btw"]')
+      expect(btn.exists()).toBe(true)
+      expect(btn.attributes('title')).toBe('Ask by the way')
+
+      await btn.trigger('click')
+      await flushPromises()
+      expect(mockDialogPrompt).toHaveBeenCalledTimes(1)
+      wrapper.unmount()
+    })
+
+    it('asks for a multi-line question where Enter breaks the line', async () => {
+      mockDialogPrompt.mockResolvedValue(null)
+      const wrapper = mountBar({ currentSessionId: 's1' })
+
+      await wrapper.find('[data-action="btw"]').trigger('click')
+      await flushPromises()
+
+      // A side question is free text: Enter must insert a newline (Ctrl/Cmd+Enter
+      // submits), otherwise a second line is impossible to type.
+      const opts = mockDialogPrompt.mock.calls[0][1] as { enterInsertsNewline?: boolean; singleLine?: boolean }
+      expect(opts.enterInsertsNewline).toBe(true)
+      expect(opts.singleLine).toBeFalsy()
+      wrapper.unmount()
+    })
+
+    it('tells the user the /btw command does the same thing', async () => {
+      mockDialogPrompt.mockResolvedValue(null)
+      const wrapper = mountBar({ currentSessionId: 's1' })
+
+      await wrapper.find('[data-action="btw"]').trigger('click')
+      await flushPromises()
+
+      // The hint rides on the prompt call, so it reaches the shared dialog
+      // without that dialog having to know what /btw is.
+      const opts = mockDialogPrompt.mock.calls[0][1]
+      expect(opts.hint).toContain('/btw')
+      wrapper.unmount()
+    })
+
+    it('emits the trimmed question on the same event the /btw command uses', async () => {
+      mockDialogPrompt.mockResolvedValue('  what did that paragraph mean?  ')
+      const wrapper = mountBar({ currentSessionId: 's1' })
+
+      await wrapper.find('[data-action="btw"]').trigger('click')
+      await flushPromises()
+
+      expect(wrapper.emitted('btw')).toEqual([['what did that paragraph mean?']])
+      wrapper.unmount()
+    })
+
+    it('sends nothing when the dialog is cancelled or left blank', async () => {
+      const wrapper = mountBar({ currentSessionId: 's1' })
+
+      mockDialogPrompt.mockResolvedValue(null)
+      await wrapper.find('[data-action="btw"]').trigger('click')
+      await flushPromises()
+
+      mockDialogPrompt.mockResolvedValue('   ')
+      await wrapper.find('[data-action="btw"]').trigger('click')
+      await flushPromises()
+
+      expect(wrapper.emitted('btw')).toBeUndefined()
+      wrapper.unmount()
+    })
+
+    it('is disabled without a session, since there is nothing to ask about', async () => {
+      const wrapper = mountBar({ currentSessionId: '' })
+
+      const btn = wrapper.find('[data-action="btw"]')
+      expect(btn.attributes('disabled')).toBeDefined()
+      // Clicking a disabled button must not reach the dialog either.
+      await btn.trigger('click')
+      await flushPromises()
+      expect(mockDialogPrompt).not.toHaveBeenCalled()
+      wrapper.unmount()
     })
   })
 

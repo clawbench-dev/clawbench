@@ -38,6 +38,17 @@
             @beforeinput="onBeforeInput"
             @input="onInput"
           ></textarea>
+          <!-- Per-call aside (e.g. /btw pointing at the slash-command form).
+               Only rendered when the caller supplies one; this dialog is shared
+               by every prompt in the app.
+
+               Styled as a tinted strip rather than a bare line of text: the
+               hint is advice, not part of the question, and running it in the
+               same voice as the message made it read as another instruction. -->
+          <div v-if="dlg.state.value.hint" class="dlg-hint">
+            <Info :size="14" class="dlg-hint-icon" aria-hidden="true" />
+            <span>{{ dlg.state.value.hint }}</span>
+          </div>
           <div class="dlg-actions">
             <button
               v-if="dlg.state.value.type === 'prompt' && dlg.state.value.generateText"
@@ -283,6 +294,36 @@ onBeforeUnmount(() => {
 
 .dlg-input:focus {
   border-color: var(--accent-color, #0066cc);
+}
+
+.dlg-hint {
+  display: flex;
+  align-items: flex-start;
+  gap: calc(7 * var(--dp));
+  padding: calc(8 * var(--dp)) calc(10 * var(--dp));
+  border-radius: var(--radius-sm);
+  /* A tinted well, not a bordered box: the strip must read as "aside", so it is
+     quieter than the input above it and never competes with the buttons. */
+  background: var(--bg-tertiary, rgba(0, 0, 0, 0.04));
+  color: var(--text-muted, var(--text-secondary, #666));
+  font-size: var(--font-size-sm);
+  line-height: var(--line-height-normal);
+  margin-top: calc(2 * var(--dp));
+  margin-bottom: calc(12 * var(--dp));
+  overflow-wrap: break-word;
+}
+
+/* The icon sits on the first line of text, not centred against a wrapped
+   block — a three-line hint would leave it floating in the middle. */
+.dlg-hint-icon {
+  flex-shrink: 0;
+  margin-top: calc(3 * var(--dp));
+}
+
+/* The hint replaces the input's own bottom margin as the gap to the buttons, so
+   the two never double up. */
+.dlg-input + .dlg-hint {
+  margin-top: calc(-10 * var(--dp));
 }
 
 .dlg-actions {

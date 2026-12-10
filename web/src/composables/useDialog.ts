@@ -40,6 +40,16 @@ interface DialogState {
    * Ctrl/Cmd+Enter still confirms.
    */
   enterInsertsNewline: boolean
+  /**
+   * A short line shown between the input and the action buttons, for a
+   * call-specific aside that does not belong in the question text (where /btw
+   * also explains that the same thing can be typed into the composer).
+   *
+   * Deliberately per-call rather than a global footer: this dialog is shared by
+   * every rename/confirm/prompt in the app, and a hint that only makes sense for
+   * one caller would be wrong everywhere else.
+   */
+  hint: string
   resolve: ((v: string | boolean | null) => void) | null
 }
 
@@ -60,6 +70,7 @@ const state = ref<DialogState>({
   onGenerate: null,
   singleLine: false,
   enterInsertsNewline: false,
+  hint: '',
   resolve: null,
 })
 
@@ -77,6 +88,7 @@ function open(type: DialogState['type'], message: string, opts: {
   onGenerate?: () => Promise<string | null>
   singleLine?: boolean
   enterInsertsNewline?: boolean
+  hint?: string
 } = {}): Promise<string | boolean | null> {
   return new Promise(resolve => {
     // Resolve the previous dialog as cancelled before replacing it,
@@ -108,6 +120,7 @@ function open(type: DialogState['type'], message: string, opts: {
       onGenerate: opts.onGenerate ?? null,
       singleLine: opts.singleLine ?? false,
       enterInsertsNewline: opts.enterInsertsNewline ?? false,
+      hint: opts.hint || '',
       resolve,
     }
   })
@@ -117,7 +130,7 @@ function confirm(message: string, opts?: Parameters<typeof open>[2]): Promise<bo
   return open('confirm', message, opts) as Promise<boolean>
 }
 
-function prompt(message: string, opts?: { value?: string; placeholder?: string; title?: string; confirmText?: string; cancelText?: string; dangerous?: boolean; generateText?: string; onGenerate?: () => Promise<string | null>; singleLine?: boolean; enterInsertsNewline?: boolean }): Promise<string | null> {
+function prompt(message: string, opts?: { value?: string; placeholder?: string; title?: string; confirmText?: string; cancelText?: string; dangerous?: boolean; generateText?: string; onGenerate?: () => Promise<string | null>; singleLine?: boolean; enterInsertsNewline?: boolean; hint?: string }): Promise<string | null> {
   return open('prompt', message, opts) as Promise<string | null>
 }
 

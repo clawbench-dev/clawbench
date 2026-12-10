@@ -1105,7 +1105,7 @@ export default {
       stopUnknownMember: '成员',
     },
     clawbenchCommand: {
-      btwDesc: '顺便问一句（用摘要模型回答，不打扰当前会话）',
+      btwDesc: '顺便问一句（内置智能体作答，不打扰当前会话）',
     },
     btw: {
       title: '顺便问一句',
@@ -1115,6 +1115,11 @@ export default {
       anchorLabel: '顺便问过',
       anchorTitle: '查看在这里问的旁路问题',
       close: '关闭',
+      quickEntry: '顺便问问',
+      quickEntryPrompt: '想顺便问什么？（不打扰当前会话，回答另起一处）',
+      quickEntryPlaceholder: '比如：上面那段什么意思？',
+      quickEntryConfirm: '提问',
+      quickEntryHint: '也可以在输入框直接输入 /btw 加问题，效果一样。',
     },
     slashCommand: {
       title: '命令',

@@ -1103,7 +1103,7 @@ export default {
       stopUnknownMember: 'Member',
     },
     clawbenchCommand: {
-      btwDesc: 'Ask a side question (answered by the summary model, without disturbing this session)',
+      btwDesc: 'Ask a side question (answered by the built-in agent, without disturbing this session)',
     },
     btw: {
       title: 'By the way',
@@ -1113,6 +1113,11 @@ export default {
       anchorLabel: 'Asked by the way',
       anchorTitle: 'View the side question asked here',
       close: 'Close',
+      quickEntry: 'Ask by the way',
+      quickEntryPrompt: 'What do you want to ask on the side? (does not interrupt this turn)',
+      quickEntryPlaceholder: 'For example: what does that paragraph mean?',
+      quickEntryConfirm: 'Ask',
+      quickEntryHint: 'You can also type /btw followed by your question in the composer — same result.',
     },
     slashCommand: {
       title: 'Commands',

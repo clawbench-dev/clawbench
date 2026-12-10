@@ -55,6 +55,7 @@ function setDialogState(overrides: Partial<{
   onGenerate: (() => Promise<string | null>) | null
   singleLine: boolean
   enterInsertsNewline: boolean
+  hint: string
   resolve: ((v: string | boolean | null) => void) | null
 }> = {}) {
   const { state } = useDialog()
@@ -72,6 +73,7 @@ function setDialogState(overrides: Partial<{
     onGenerate: null,
     singleLine: false,
     enterInsertsNewline: false,
+    hint: '',
     resolve: vi.fn(),
     ...overrides,
   }
@@ -99,6 +101,42 @@ describe('DialogOverlay', () => {
     document.body.querySelectorAll('.dlg-overlay').forEach(el => el.remove())
     vi.useRealTimers()
     _resetHandlers()
+  })
+
+  // ── Per-call hint ──
+
+  // The dialog is shared by every rename/confirm in the app, so the hint is
+  // per-call: shown when the caller supplies one, and completely absent
+  // otherwise. A global footer would leak /btw's advice into "Rename file".
+  it('renders the caller-supplied hint', async () => {
+    setDialogState({
+      type: 'prompt',
+      message: 'What do you want to ask?',
+      hint: 'You can also type /btw in the composer — same result.',
+    })
+
+    wrapper = mountDialog()
+    await nextTick()
+
+    // The dialog is teleported, so its markup lands in document.body — the
+    // same lookup every other case in this file uses.
+    const hint = $('.dlg-hint')
+    expect(hint).toBeTruthy()
+    expect(hint!.textContent).toContain('/btw')
+    // It must read as an aside, not as another line of instruction: an icon
+    // marks it, and the icon is the circle-exclamation (Info) glyph.
+    const icon = hint!.querySelector('.dlg-hint-icon')
+    expect(icon).toBeTruthy()
+    expect(hint!.querySelector('svg')).toBeTruthy()
+  })
+
+  it('renders no hint element when the caller supplies none', async () => {
+    setDialogState({ type: 'prompt', message: 'Rename this file' })
+
+    wrapper = mountDialog()
+    await nextTick()
+
+    expect($('.dlg-hint')).toBeNull()
   })
 
   // ── Rendering ──

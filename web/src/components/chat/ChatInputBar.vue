@@ -25,6 +25,19 @@
         :title="t('chat.actions.actionJump')">
         <MessagesSquare :size="14" />
       </button>
+      <!-- "Ask by the way": a side question answered from this conversation's
+           snapshot, without sending it to the agent or touching the transcript.
+           It sits on the everyday action row (rather than only during a reply)
+           because the question is just as useful after a finished answer ("what
+           did that paragraph mean?"). -->
+      <button class="chat-action-btn btw-entry-btn"
+        data-action="btw"
+        :disabled="!currentSessionId"
+        @click="askByTheWay"
+        :title="currentSessionId ? t('chat.btw.quickEntry') : t('chat.btw.quickEntryNoSession')"
+        :aria-label="t('chat.btw.quickEntry')">
+        <MessageCircleQuestion :size="14" />
+      </button>
       <!-- Archive is the destructive/terminal action on the session, so it is
            separated from the navigation buttons that precede it. -->
       <button class="chat-action-btn chat-action-btn-archive" :class="{ disabled: !currentSessionId }"
@@ -407,7 +420,7 @@
 import { ref, computed, nextTick, watch, onBeforeUnmount, onMounted, defineAsyncComponent } from 'vue'
 import { pendingChatInput as pendingChatInputRef, consumePendingChatInput } from '@/utils/chatInputInjection'
 import { useI18n } from 'vue-i18n'
-import { List, Plus, Search, Archive, Trash2, Volume2, Paperclip, Inbox, Send, Square, Zap, Activity, MessagesSquare, Sparkles, ArrowRightLeft, Settings, TextCursorInput, MessageSquareShare, Check, Users, Navigation, ShieldAlert, Mic, MessageCircleMore, AudioLines, Timer, Clock, AlertTriangle } from 'lucide-vue-next'
+import { List, Plus, Search, Archive, Trash2, Volume2, Paperclip, Inbox, Send, Square, Zap, Activity, MessagesSquare, Sparkles, ArrowRightLeft, Settings, TextCursorInput, MessageSquareShare, Check, Users, Navigation, ShieldAlert, Mic, MessageCircleMore, AudioLines, Timer, Clock, AlertTriangle, MessageCircleQuestion } from 'lucide-vue-next'
 import { computeRecentReferencedFiles, isImeCompositionEvent } from '@/utils/chatInputUtils.ts'
 import { measureCaretVisualRows } from '@/utils/textareaVisualRows.ts'
 import { fuzzyMatch, parseAtQuery, parseHashQuery, parseSlashQuery, buildFileCandidates } from '@/utils/completionMatch.ts'
@@ -1165,9 +1178,9 @@ const clawbenchCommands = computed(() => [
 ])
 
 // ── /btw side question ──
-// "/btw <question>" is answered by ClawBench itself (the AI summary model) from
-// a compressed snapshot of the session — it never reaches the session's agent
-// and is never queued, so it stays available while the agent is busy.
+// "/btw <question>" is answered by ClawBench's built-in agent from a compressed
+// snapshot of the session — it never reaches the session's agent and is never
+// queued, so it stays available while the agent is busy.
 const BTW_PREFIX = '/btw'
 
 /** Returns the question text when text is a /btw invocation, else null. */
@@ -1176,6 +1189,30 @@ function parseBtwCommand(text) {
   if (trimmed === BTW_PREFIX) return ''
   if (trimmed.startsWith(BTW_PREFIX + ' ')) return trimmed.slice(BTW_PREFIX.length).trim()
   return null
+}
+
+/**
+ * Ask a side question from the toolbar button.
+ *
+ * The dialog collects the question; the result is handed to the SAME 'btw'
+ * event the "/btw <question>" command emits, so both entries share one server
+ * call, one anchor and one drawer. Available whether or not the agent is
+ * replying — a finished answer is just as likely to raise a question about it.
+ */
+async function askByTheWay() {
+  if (!props.currentSessionId) return
+  const question = await dialog.prompt(t('chat.btw.quickEntryPrompt'), {
+    title: t('chat.btw.title'),
+    placeholder: t('chat.btw.quickEntryPlaceholder'),
+    confirmText: t('chat.btw.quickEntryConfirm'),
+    // A side question is free text and often more than one line, so Enter
+    // inserts a newline and Ctrl/Cmd+Enter submits. A bare Enter used to submit,
+    // which made a second line impossible to type.
+    enterInsertsNewline: true,
+    hint: t('chat.btw.quickEntryHint'),
+  })
+  if (!question || !question.trim()) return
+  emit('btw', question.trim())
 }
 
 // The /btw request runs entirely in the background: the composer must stay

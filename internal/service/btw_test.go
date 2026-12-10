@@ -2,7 +2,9 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -16,15 +18,26 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// withBtwSummaryModel points the shared AI summary model at a test server.
-func withBtwSummaryModel(t *testing.T, baseURL string) {
+// withBtwAgent points the built-in agent (and its provider) at a test server.
+//
+// /btw answers through RunBuiltinAgentTask, which resolves the agent's own
+// provider binding — NOT the shared summary model. The policy is empty on
+// purpose: that is what /btw asks for, and a test that granted tools here would
+// stop covering the "no tools" contract.
+func withBtwAgent(t *testing.T, baseURL string) {
 	t.Helper()
-	prev := model.ConfigInstance.AISummary
-	model.ConfigInstance.AISummary = model.AISummaryConfig{
-		Format: "openai",
-		API:    model.APIConfig{BaseURL: baseURL, Key: "test-key"},
-	}
-	t.Cleanup(func() { model.ConfigInstance.AISummary = prev })
+	withBuiltinAgent(t, baseURL, model.ToolPolicy{})
+}
+
+// sseAnswer is a one-round SSE reply in the OpenAI streaming format, which is
+// what the built-in agent's client reads.
+func sseAnswer(w http.ResponseWriter, text string) {
+	w.Header().Set("Content-Type", "text/event-stream")
+	payload, _ := json.Marshal(map[string]any{
+		"choices": []any{map[string]any{"delta": map[string]any{"content": text}}},
+	})
+	_, _ = io.WriteString(w, "data: "+string(payload)+"\n\n")
+	_, _ = io.WriteString(w, "data: [DONE]\n\n")
 }
 
 // The /btw budget targets 100K tokens at ~80% using the most conservative
@@ -128,12 +141,40 @@ func TestAnswerBtwQuestion_EmptyQuestion(t *testing.T) {
 func TestAnswerBtwQuestion_ModelNotConfigured(t *testing.T) {
 	_, cleanup := setupRecommendTest(t)
 	defer cleanup()
-	prev := model.ConfigInstance.AISummary
-	model.ConfigInstance.AISummary = model.AISummaryConfig{}
-	t.Cleanup(func() { model.ConfigInstance.AISummary = prev })
+	withAgentMap(t)
 
+	// No agent row at all: there is no endpoint to ask.
 	_, err := AnswerBtwQuestion(context.Background(), "sess", "why?")
-	assert.ErrorIs(t, err, ErrSummaryModelNotConfigured)
+	require.Error(t, err)
+	// The question is still recorded, with the reason in the row, so the chat
+	// list can render its marker.
+	rec := lastBtwRecord(t, "sess")
+	assert.NotEmpty(t, rec.Error)
+	assert.Empty(t, rec.Answer)
+}
+
+// A built-in agent with no provider bound cannot run either: /btw must report
+// that rather than hanging on an empty URL.
+func TestAnswerBtwQuestion_AgentWithoutProvider(t *testing.T) {
+	_, cleanup := setupRecommendTest(t)
+	defer cleanup()
+	withAgentMap(t)
+	model.Agents[BuiltinAgentID] = &model.Agent{
+		ID: BuiltinAgentID, Name: "Btw No Provider", Backend: builtinAgentBackendID,
+	}
+
+	_, err := AnswerBtwQuestion(context.Background(), "sess-noprovider", "why?")
+	require.Error(t, err)
+	assert.NotEmpty(t, lastBtwRecord(t, "sess-noprovider").Error)
+}
+
+// lastBtwRecord returns the only stored question for a session.
+func lastBtwRecord(t *testing.T, sessionID string) BtwQuestion {
+	t.Helper()
+	stored, err := ListBtwQuestions(sessionID)
+	require.NoError(t, err)
+	require.Len(t, stored, 1)
+	return stored[0]
 }
 
 func TestAnswerBtwQuestion_Success(t *testing.T) {
@@ -142,14 +183,12 @@ func TestAnswerBtwQuestion_Success(t *testing.T) {
 
 	var capturedBody string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		buf := make([]byte, r.ContentLength)
-		_, _ = r.Body.Read(buf)
-		capturedBody = string(buf)
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"  连接池只有 2 个连接。  "}}]}`))
+		body, _ := io.ReadAll(r.Body)
+		capturedBody = string(body)
+		sseAnswer(w, "  连接池只有 2 个连接。  ")
 	}))
 	defer srv.Close()
-	withBtwSummaryModel(t, srv.URL)
+	withBtwAgent(t, srv.URL)
 
 	insertSessionWithTitle(t, "sess-answer", "t", TitleSourcePlaceholder)
 	insertAutoRenameUserMessage(t, 301, "sess-answer", "上下文里的一句话")
@@ -160,7 +199,12 @@ func TestAnswerBtwQuestion_Success(t *testing.T) {
 	assert.Equal(t, "连接池只有 2 个连接。", rec.Answer)
 	assert.Contains(t, capturedBody, "上下文里的一句话")
 	assert.Contains(t, capturedBody, "连接池是多大？")
+	// The question comes AFTER the history: the compressed conversation is the
+	// prefix, the question is the tail.
+	assert.Less(t, strings.Index(capturedBody, "上下文里的一句话"), strings.Index(capturedBody, "连接池是多大？"))
 	assert.Contains(t, capturedBody, "8192")
+	// The record names the agent's own model, not the shared summary model.
+	assert.Equal(t, "test-model", rec.Model)
 	// The record is persisted with the anchor at the last message (301).
 	assert.NotZero(t, rec.ID, "record must be persisted")
 	assert.Equal(t, int64(301), rec.AnchorMessageID)
@@ -176,6 +220,40 @@ func TestAnswerBtwQuestion_Success(t *testing.T) {
 	assert.Equal(t, int64(301), stored[0].AnchorMessageID)
 }
 
+// /btw must declare NO tools: a side question is asked mid-reply, and an agent
+// that wanders the project before answering makes the user wait for work they
+// did not ask for.
+func TestAnswerBtwQuestion_DeclaresNoTools(t *testing.T) {
+	_, cleanup := setupRecommendTest(t)
+	defer cleanup()
+
+	var declared []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var sent struct {
+			Tools []struct {
+				Function struct {
+					Name string `json:"name"`
+				} `json:"function"`
+			} `json:"tools"`
+		}
+		body, _ := io.ReadAll(r.Body)
+		_ = json.Unmarshal(body, &sent)
+		for _, tool := range sent.Tools {
+			declared = append(declared, tool.Function.Name)
+		}
+		sseAnswer(w, "答案")
+	}))
+	defer srv.Close()
+	withBtwAgent(t, srv.URL)
+
+	insertSessionWithTitle(t, "sess-notools", "t", TitleSourcePlaceholder)
+	insertAutoRenameUserMessage(t, 401, "sess-notools", "问一句")
+
+	_, err := AnswerBtwQuestion(context.Background(), "sess-notools", "为什么？")
+	require.NoError(t, err)
+	assert.Empty(t, declared, "a /btw run must be offered no tools at all")
+}
+
 // A model failure is still recorded: the user asked the question, so the anchor
 // must exist and the drawer must be able to explain why it failed.
 func TestAnswerBtwQuestion_FailureIsPersisted(t *testing.T) {
@@ -186,7 +264,7 @@ func TestAnswerBtwQuestion_FailureIsPersisted(t *testing.T) {
 		w.WriteHeader(http.StatusUnauthorized)
 	}))
 	defer srv.Close()
-	withBtwSummaryModel(t, srv.URL)
+	withBtwAgent(t, srv.URL)
 
 	insertSessionWithTitle(t, "sess-fail", "t", TitleSourcePlaceholder)
 	insertAutoRenameUserMessage(t, 501, "sess-fail", "一句话")
@@ -211,11 +289,10 @@ func TestAnswerBtwQuestion_NoMessagesAnchorsToZero(t *testing.T) {
 	defer cleanup()
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"ok"}}]}`))
+		sseAnswer(w, "ok")
 	}))
 	defer srv.Close()
-	withBtwSummaryModel(t, srv.URL)
+	withBtwAgent(t, srv.URL)
 
 	insertSessionWithTitle(t, "sess-empty", "t", TitleSourcePlaceholder)
 
@@ -333,7 +410,7 @@ func TestAnswerBtwQuestion_ModelFailure(t *testing.T) {
 		w.WriteHeader(http.StatusUnauthorized)
 	}))
 	defer srv.Close()
-	withBtwSummaryModel(t, srv.URL)
+	withBtwAgent(t, srv.URL)
 
 	_, err := AnswerBtwQuestion(context.Background(), "sess", "why?")
 	if err == nil {
