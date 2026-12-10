@@ -501,6 +501,7 @@ function createSessionInternal(currentSessionIdOverride?: Ref<string>) {
     onConnectStream: vi.fn(),
     onDisconnectStream: vi.fn(),
     onResubscribeStream: vi.fn(),
+    onBeforeRebuild: vi.fn(),
     onOpen: vi.fn(),
     onEnsureStreamingPlaceholder: vi.fn(),
   }
@@ -1705,13 +1706,50 @@ describe('onSessionEvent', () => {
 // viewing it. The completion paths deliberately skip mark-read while
 // backgrounded (so the floating window can show the badge); the foreground
 // transition is where the badge must finally be cleared.
+//
+// The other job — re-syncing the list — is split: Android (and every host that
+// really left the background, now including desktop tabs) runs the same
+// destructive reopen as the refresh button; a resume with no background round
+// trip behind it (e.g. a notification click on an open window) only repairs the
+// subscription and refreshes the list.
 
 describe('foreground return marks current session read', () => {
+  let removeResumeListener: (() => void) | null = null
+  let restoreHidden = false
+  // What the server says about the current session's running state; lists and
+  // history responses served by `createForegroundTestSession` read it.
+  let mockServerRunning: { value: boolean } = { value: false }
+
+  // Flips Page Visibility and notifies the page. Never dispatched from a test:
+  // useGlobalEvents#handleVisibilityChange is registered module-wide and would
+  // fire a real background/resume round before the test sets up.
+  function setHidden(hidden: boolean) {
+    const value = hidden ? 'hidden' : 'visible'
+    Object.defineProperty(document, 'visibilityState', { configurable: true, value, writable: true })
+  }
+
   beforeEach(() => {
     resetMockState()
     resetChatSessionState()
     resetAdditionalMocks()
     mockOnAppResume.mockClear()
+    mockServerRunning = { value: false }
+    // Start each test in an open, visible window: no resume is a round trip
+    // unless the test says so.
+    setHidden(false)
+  })
+
+  // Detach THIS test's resume listener — the composable registers one per
+  // module instance, and modules are only reset between files, so a listener
+  // (and its fetch calls) would otherwise survive into the next test.
+  afterEach(() => {
+    removeResumeListener?.()
+    removeResumeListener = null
+    // Hand jsdom's own value back to every later test and file.
+    if (restoreHidden) {
+      Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible', writable: true })
+      restoreHidden = false
+    }
   })
 
   // Helper: capture the onAppResume callback registered by useChatSession.
@@ -1723,14 +1761,16 @@ describe('foreground return marks current session read', () => {
   }
 
   function createForegroundTestSession() {
-    globalThis.fetch = vi.fn().mockResolvedValue({
+    const running = mockServerRunning
+    globalThis.fetch = vi.fn().mockImplementation((url: unknown) => Promise.resolve({
       ok: true,
-      json: () => Promise.resolve({
-        sessionId: 'current-s1', messages: [], total: 0, running: false,
-      }),
-    })
+      json: () => Promise.resolve(String(url).includes('/api/ai/sessions')
+        ? { sessions: [{ id: 'current-s1', running: running.value }], totalCount: 1 }
+        : { sessionId: 'current-s1', messages: [], total: 0, running: running.value }),
+    }))
     const session = createSession()
     mockState.currentSessionId = 'current-s1'
+    removeResumeListener = session.removeForegroundReadListener
     return session
   }
 
@@ -1977,16 +2017,121 @@ describe('foreground return marks current session read', () => {
     expect(options.messages.value).toHaveLength(1)
   })
 
-  // ── Browser / Electron: resume must NOT rebuild the session ──
+  // ── Browser / Electron: rebuild after a real background round trip ──
+  //
+  // A hidden tab is not frozen, but nothing kept its DOM current either: a
+  // reply that completed while it was away is only in the DB. The in-place
+  // reload cannot be relied on to fetch it promptly (it is queued behind any
+  // in-flight load and skips unchanged snapshots), so the reader watched the
+  // list fill in afterwards (issue #805). The rebuild is the same authoritative
+  // one the Android path and the refresh button use — minus the running case,
+  // where the live turn is already on screen and the reader keeps their place.
 
-  it('does not rebuild the message list on resume in a browser tab (keeps the reading position)', async () => {
-    // Regression (issue #580): a desktop tab is never frozen. The WS stays
-    // connected and the DOM already holds every message, so clearing and
-    // refetching repaired nothing — it only forced the list back to the bottom,
-    // losing the reader's position on every tab switch. `v-show` preserves
-    // scrollTop natively; the rebuild was the one thing defeating it.
+  it('rebuilds the message list after a real background round trip on desktop (issue #805)', async () => {
     mockAppMode.isAppMode = false
     mockAppMode.isDesktopApp = false
+    setHidden(true)
+    const session = createForegroundTestSession()
+    // The document listener collects the hide, exactly like the real app.
+    document.dispatchEvent(new Event('visibilitychange'))
+    const options = lastSessionOptions!
+    const onResubscribeStream = options.onResubscribeStream as ReturnType<typeof vi.fn>
+    const onBeforeRebuild = options.onBeforeRebuild as ReturnType<typeof vi.fn>
+    // A reply that landed while the tab was hidden exists only in the DB.
+    mockUtilsFns.parseMessages.mockReturnValue([
+      { id: 'm2', role: 'assistant', blocks: [], content: 'arrived while hidden' },
+    ])
+    mockUtilsFns.buildMessageSnapshot.mockReturnValue('snap-after')
+    options.messages.value = [{ role: 'user', id: 7, content: 'kept', blocks: [] }] as never
+
+    const handlers = captureForegroundHandlers()
+    handlers[handlers.length - 1]()
+
+    await vi.waitFor(() => {
+      expect(options.messages.value).toHaveLength(1)
+      expect(options.messages.value[0].content).toBe('arrived while hidden')
+    })
+    // The reader's place is handed to the rebuild (a same-id rebuild never
+    // triggers the list's own save), and the subscription is repaired.
+    expect(onBeforeRebuild).toHaveBeenCalled()
+    await vi.waitFor(() => {
+      expect(onResubscribeStream).toHaveBeenCalledWith('current-s1')
+    })
+    expect(session.currentSessionId.value).toBe('current-s1')
+  })
+
+  it('does not rebuild after a background round trip while the set says a turn is running', async () => {
+    // The live turn is already being written into its bubble, so there is
+    // nothing to heal — and a rebuild would park the reader at the bottom of
+    // history they were deliberately re-reading mid-turn.
+    mockAppMode.isAppMode = false
+    mockAppMode.isDesktopApp = false
+    setHidden(true)
+    mockState.runningSessions.add('current-s1')
+    const session = createForegroundTestSession()
+    document.dispatchEvent(new Event('visibilitychange'))
+    const options = lastSessionOptions!
+    const onBeforeRebuild = options.onBeforeRebuild as ReturnType<typeof vi.fn>
+    const onResubscribeStream = options.onResubscribeStream as ReturnType<typeof vi.fn>
+    const existing = [{ role: 'user', id: 7, content: 'kept', blocks: [] }]
+    options.messages.value = existing as never
+    const fetchBefore = (globalThis.fetch as ReturnType<typeof vi.fn>).mock.calls.length
+
+    const handlers = captureForegroundHandlers()
+    handlers[handlers.length - 1]()
+
+    await vi.waitFor(() => {
+      expect(onResubscribeStream).toHaveBeenCalledWith('current-s1')
+    })
+    expect(onBeforeRebuild).not.toHaveBeenCalled()
+    expect(options.messages.value[0].content).toBe('kept')
+    const historyFetches = (globalThis.fetch as ReturnType<typeof vi.fn>).mock.calls
+      .slice(fetchBefore)
+      .filter((c: unknown[]) => String(c[0]).includes('/api/ai/chat?session_id=current-s1'))
+    expect(historyFetches).toHaveLength(0)
+    expect(session.currentSessionId.value).toBe('current-s1')
+  })
+
+  it('does not rebuild after a background round trip while a turn is still running', async () => {
+    // The live turn is already being written into its bubble, so there is
+    // nothing to heal — and a rebuild would park the reader at the bottom of
+    // history they were deliberately re-reading mid-turn.
+    mockAppMode.isAppMode = false
+    mockAppMode.isDesktopApp = false
+    setHidden(true)
+    mockState.runningSessions.add('current-s1')
+    const session = createForegroundTestSession()
+    document.dispatchEvent(new Event('visibilitychange'))
+    const options = lastSessionOptions!
+    const onBeforeRebuild = options.onBeforeRebuild as ReturnType<typeof vi.fn>
+    const onResubscribeStream = options.onResubscribeStream as ReturnType<typeof vi.fn>
+    const existing = [{ role: 'user', id: 7, content: 'kept', blocks: [] }]
+    options.messages.value = existing as never
+    const fetchBefore = (globalThis.fetch as ReturnType<typeof vi.fn>).mock.calls.length
+
+    const handlers = captureForegroundHandlers()
+    handlers[handlers.length - 1]()
+
+    await vi.waitFor(() => {
+      expect(onResubscribeStream).toHaveBeenCalledWith('current-s1')
+    })
+    expect(onBeforeRebuild).not.toHaveBeenCalled()
+    expect(options.messages.value[0].content).toBe('kept')
+    const historyFetches = (globalThis.fetch as ReturnType<typeof vi.fn>).mock.calls
+      .slice(fetchBefore)
+      .filter((c: unknown[]) => String(c[0]).includes('/api/ai/chat?session_id=current-s1'))
+    expect(historyFetches).toHaveLength(0)
+    expect(session.currentSessionId.value).toBe('current-s1')
+  })
+
+  it('does not rebuild when the resume followed no background round trip', async () => {
+    // A resume that arrives while the page was never hidden (e.g. a
+    // notification click on an open window) finds a complete DOM — rebuilding
+    // would only refetch and force-scroll, throwing the reader's position away
+    // (issue #580).
+    mockAppMode.isAppMode = false
+    mockAppMode.isDesktopApp = false
+    setHidden(false)
     const session = createForegroundTestSession()
     const options = lastSessionOptions!
     const existing = [{ role: 'user', id: 7, content: 'kept', blocks: [] }]
@@ -1996,47 +2141,14 @@ describe('foreground return marks current session read', () => {
     const handlers = captureForegroundHandlers()
     handlers[handlers.length - 1]()
 
-    // The array must be the SAME object — not merely equal content, which would
-    // also pass if the reopen refetched and rebuilt an identical list.
     await vi.waitFor(() => {
       expect(globalThis.fetch).toHaveBeenCalledWith(
         expect.stringContaining('/api/ai/chat/read?session_id=current-s1'),
         expect.objectContaining({ method: 'POST' })
       )
     })
-    // The array must survive untouched. Content equality alone would also pass
-    // if the reopen refetched and rebuilt an identical list, so the decisive
-    // assertion is the history-fetch count below.
-    expect(options.messages.value).toHaveLength(1)
-    expect(options.messages.value[0].content).toBe('kept')
-    const historyFetches = (globalThis.fetch as ReturnType<typeof vi.fn>).mock.calls
-      .slice(fetchBefore)
-      .filter((c: unknown[]) => String(c[0]).includes('/api/ai/chat?session_id=current-s1'))
-    expect(historyFetches).toHaveLength(0)
-  })
-
-  it('does not rebuild on resume in the Electron shell either', async () => {
-    // Electron reports isAppMode=true too, but its window merely minimizes and
-    // keeps running — same reasoning as the browser, and the same predicate as
-    // App.vue's syncToNative gate.
-    mockAppMode.isAppMode = true
-    mockAppMode.isDesktopApp = true
-    const session = createForegroundTestSession()
-    const options = lastSessionOptions!
-    const existing = [{ role: 'user', id: 9, content: 'kept', blocks: [] }]
-    options.messages.value = existing as never
-    const fetchBefore = (globalThis.fetch as ReturnType<typeof vi.fn>).mock.calls.length
-
-    const handlers = captureForegroundHandlers()
-    handlers[handlers.length - 1]()
-
-    await vi.waitFor(() => {
-      expect(globalThis.fetch).toHaveBeenCalledWith(
-        expect.stringContaining('/api/ai/chat/read?session_id=current-s1'),
-        expect.objectContaining({ method: 'POST' })
-      )
-    })
-    expect(options.messages.value).toHaveLength(1)
+    // Change detection replaces the array only when the snapshot changes, which
+    // a rebuild always would. The decisive assertion is the history-fetch count.
     expect(options.messages.value[0].content).toBe('kept')
     const historyFetches = (globalThis.fetch as ReturnType<typeof vi.fn>).mock.calls
       .slice(fetchBefore)
@@ -2045,10 +2157,39 @@ describe('foreground return marks current session read', () => {
     expect(session.currentSessionId.value).toBe('current-s1')
   })
 
+  it('rebuilds on an Electron resume after a background round trip', async () => {
+    // Electron reports isAppMode=true, but its window merely minimizes and
+    // keeps running; it is still a desktop host, and its WS is closed while
+    // hidden exactly like a browser tab's. Same predicate as App.vue's
+    // syncToNative gate.
+    mockAppMode.isAppMode = true
+    mockAppMode.isDesktopApp = true
+    setHidden(true)
+    const session = createForegroundTestSession()
+    document.dispatchEvent(new Event('visibilitychange'))
+    mockUtilsFns.parseMessages.mockReturnValue([
+      { id: 'm2', role: 'assistant', blocks: [], content: 'arrived while hidden' },
+    ])
+    mockUtilsFns.buildMessageSnapshot.mockReturnValue('snap-electron')
+    const options = lastSessionOptions!
+    options.messages.value = [{ role: 'user', id: 9, content: 'kept', blocks: [] }] as never
+
+    const handlers = captureForegroundHandlers()
+    handlers[handlers.length - 1]()
+
+    await vi.waitFor(() => {
+      expect(options.messages.value).toHaveLength(1)
+      expect(options.messages.value[0].content).toBe('arrived while hidden')
+    })
+    expect(session.currentSessionId.value).toBe('current-s1')
+  })
+
   it('still refreshes the session list on a desktop resume (unread badge must clear)', async () => {
     // Mark-read alone would leave the badge counters stale until something else
-    // refetched the list. The desktop path must keep BOTH jobs.
+    // refetched the list. The desktop path must keep BOTH jobs. Uses the
+    // no-round-trip resume so the path under test is the in-place one.
     mockAppMode.isAppMode = false
+    setHidden(false)
     const session = createForegroundTestSession()
     const fetchBefore = (globalThis.fetch as ReturnType<typeof vi.fn>).mock.calls.length
 
@@ -2076,6 +2217,9 @@ describe('foreground return marks current session read', () => {
     // to finish, so the read response is held open here and the list must not
     // have been requested while it is pending.
     mockAppMode.isAppMode = false
+    // The desktop path that awaits the read; a background round trip would take
+    // the rebuild instead, whose read is issued inside switchSession.
+    setHidden(false)
     let releaseRead: (() => void) | null = null
     const readGate = new Promise<void>((resolve) => { releaseRead = resolve })
     globalThis.fetch = vi.fn().mockImplementation((url: unknown) => {
@@ -2118,6 +2262,9 @@ describe('foreground return marks current session read', () => {
     // would then go nowhere until the user switched away and back. Re-subscribing
     // is the non-destructive half of the old reopen, so it must survive the split.
     mockAppMode.isAppMode = false
+    // No background round trip behind this resume — the subscription was lost
+    // by the socket hiccuping, not by a hide.
+    setHidden(false)
     mockState.runningSessions.add('current-s1')
     const session = createForegroundTestSession()
     const onResubscribeStream = lastSessionOptions!.onResubscribeStream as ReturnType<typeof vi.fn>
