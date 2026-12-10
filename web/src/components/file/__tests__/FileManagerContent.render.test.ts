@@ -1049,17 +1049,206 @@ describe('FileManagerContent — grid view', () => {
     expect(wrapper.vm.ctxMenu.entry?.path).toBe('test.ts')
   })
 
-  it('view toggle button switches between list and grid', async () => {
+  it('view toggle button cycles through grid, tree and list', async () => {
     const wrapper = mountContent()
     const btns = wrapper.findAll('.toolbar-btn')
-    const toggleBtn = btns.find(b => b.attributes('title') === '网格' || b.attributes('title') === '列表')
+    // Title now names the CURRENT view (the icon previews the next one), so
+    // match any of the three view titles rather than just list/grid.
+    const toggleBtn = btns.find(b =>
+      ['网格', '列表', '树状视图', 'Grid view', 'List view', 'Tree view'].includes(b.attributes('title') || ''))
     expect(toggleBtn).toBeTruthy()
+    // The cycle is tree -> list -> grid -> tree; from the default list the
+    // sequence is grid -> tree -> list.
+    expect(wrapper.vm.viewMode).toBe('list')
     await toggleBtn!.trigger('click')
     await nextTick()
     expect(wrapper.vm.viewMode).toBe('grid')
     await toggleBtn!.trigger('click')
     await nextTick()
+    expect(wrapper.vm.viewMode).toBe('tree')
+    await toggleBtn!.trigger('click')
+    await nextTick()
     expect(wrapper.vm.viewMode).toBe('list')
+  })
+})
+
+describe('FileManagerContent — tree view interactions', () => {
+  async function mountTreeView() {
+    vi.stubGlobal('fetch', vi.fn(async () => ({
+      ok: true,
+      json: async () => ({ files: [
+        { rel: 'web/src/main.ts', size: 10 },
+        { rel: 'README.md', size: 5 },
+      ] }),
+    })))
+    mocks.mockLocalConfig.fileView = 'tree'
+    const wrapper = mountContent()
+    await flushPromises()
+    return wrapper
+  }
+
+  it('moves a tree leaf when it is dropped on a directory row', async () => {
+    const wrapper = await mountTreeView()
+    const tree = wrapper.find('.file-tree')
+    expect(tree.exists()).toBe(true)
+    expect(tree.attributes('draggable')).toBeUndefined() // container is a drop zone, not draggable
+
+    const leaf = wrapper.find('.file-tree .ft-leaf[data-path="README.md"]')
+    expect(leaf.attributes('draggable')).toBe('true')
+    await leaf.trigger('dragstart')
+    expect(wrapper.vm.dragSourcePaths).toContain('README.md')
+
+    const dir = wrapper.find('.file-tree .ftv-dir-row[data-path="web"]')
+    expect(dir.exists()).toBe(true)
+    await dir.trigger('dragover')
+    expect(wrapper.vm.dropTargetPath).toBe('web')
+    await dir.trigger('drop')
+    await flushPromises()
+
+    const moveCalls = vi.mocked(fetch).mock.calls.filter(c => c[0] === '/api/file/move')
+    expect(moveCalls.length).toBeGreaterThan(0)
+    expect(JSON.parse(String(moveCalls[0][1]?.body))).toMatchObject({ path: 'README.md', dest: 'web/README.md' })
+    wrapper.unmount()
+    vi.unstubAllGlobals()
+  })
+
+  it('reloads the directory tree after a search query is cleared', async () => {
+    const wrapper = await mountTreeView()
+    expect(wrapper.findAll('.file-tree .ft-leaf').map(l => l.attributes('data-path'))).toContain('README.md')
+
+    wrapper.vm._setSearchQuery('main')
+    await flushPromises()
+    wrapper.vm._setSearchQuery('')
+    await flushPromises()
+
+    expect(wrapper.findAll('.file-tree .ft-leaf').map(l => l.attributes('data-path'))).toContain('README.md')
+    wrapper.unmount()
+    vi.unstubAllGlobals()
+  })
+
+  it('points the breadcrumb at a directory focused in the tree', async () => {
+    const wrapper = await mountTreeView()
+    const crumb = () => wrapper.find('.dir-breadcrumb-stub').attributes('data-path')
+    expect(crumb()).toBe('')
+
+    const dir = wrapper.find('.file-tree .ftv-dir-row[data-path="web"]')
+    await dir.trigger('click')
+    expect(crumb()).toBe('web')
+    wrapper.unmount()
+    vi.unstubAllGlobals()
+  })
+
+  it('range selection uses tree leaf paths, not the flat directory listing', async () => {
+    const wrapper = await mountTreeView()
+    // `web/src/main.ts` is a tree leaf path but not a path in props.entries;
+    // the range helper must still consider it a valid anchor.
+    const paths = wrapper.vm.rangePaths()
+    expect(paths).toContain('web/src/main.ts')
+    expect(paths).toContain('README.md')
+    wrapper.unmount()
+    vi.unstubAllGlobals()
+  })
+
+  it('tree mode renders search results as a tree and restores the directory tree on clear', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => ({
+      ok: true,
+      json: async () => ({ files: [{ rel: 'local.ts', size: 3 }] }),
+    })))
+    mocks.mockLocalConfig.fileView = 'tree'
+    const wrapper = mountContent()
+    await flushPromises()
+    expect(wrapper.vm.treeIsSearch).toBe(false)
+    expect(wrapper.find('.file-tree .ft-leaf').attributes('data-path')).toBe('local.ts')
+
+    // Live search: results are folded into the tree even though their paths
+    // live outside the browsed directory.
+    mocks.searchState.query = 'main'
+    mocks.searchState.results = [
+      { name: 'main.go', path: 'cmd/main.go', type: 'file', matchedIndices: [0, 1] },
+      { name: 'other.go', path: 'cmd/deep/other.go', type: 'file', matchedIndices: [] },
+    ]
+    await nextTick()
+    expect(wrapper.vm.treeIsSearch).toBe(true)
+    const leafPaths = wrapper.findAll('.file-tree .ft-leaf').map(l => l.attributes('data-path'))
+    expect(leafPaths).toContain('cmd/main.go')
+    // Matching fragment is highlighted with <mark> from highlightName.
+    expect(wrapper.find('.file-tree .ft-leaf .file-name').html()).toContain('<mark>')
+
+    // Clearing the query restores the browsed directory tree (async reload).
+    mocks.searchState.query = ''
+    mocks.searchState.results = []
+    await flushPromises()
+    expect(wrapper.vm.treeIsSearch).toBe(false)
+    expect(wrapper.find('.file-tree .ft-leaf').attributes('data-path')).toBe('local.ts')
+    wrapper.unmount()
+    vi.unstubAllGlobals()
+  })
+
+  it('a tree leaf dragstart arms the internal move payload', async () => {
+    const wrapper = await mountTreeView()
+    const leaf = wrapper.find('.file-tree .ft-leaf')
+    await leaf.trigger('dragstart')
+    // wrapper.vm exposes the unwrapped ref value in <script setup> components.
+    expect((wrapper.vm.dragSourcePaths as string[] | null)?.length).toBeGreaterThan(0)
+    wrapper.unmount()
+    vi.unstubAllGlobals()
+  })
+
+  it('breadcrumb follows the focused path in tree mode but stays on currentDir in list mode', async () => {
+    const wrapper = await mountTreeView()
+    const crumb = () => wrapper.find('.dir-breadcrumb-stub').attributes('data-path')
+
+    // No focus yet: tree mode falls back to the browsed directory.
+    expect(crumb()).toBe('')
+
+    // Focus a file deep in the tree: the crumb points at its parent, while
+    // currentDir stays put (no tree reload, no navigateDir emit).
+    ;(wrapper.vm as unknown as { selectedPath: string }).selectedPath = 'web/src/main.ts'
+    await nextTick()
+    expect(crumb()).toBe('web/src')
+    expect(wrapper.vm.currentDir).toBe('')
+    expect(wrapper.emitted('navigateDir')).toBeUndefined()
+
+    // Focus a directory via its tree row: the crumb points at the directory
+    // itself without touching selection or navigating into it.
+    const dir = wrapper.find('.file-tree .ftv-dir-row[data-path="web"]')
+    await dir.trigger('click')
+    expect(crumb()).toBe('web')
+    expect(wrapper.emitted('navigateDir')).toBeUndefined()
+
+    wrapper.unmount()
+    vi.unstubAllGlobals()
+  })
+
+  it('list mode breadcrumb stays bound to currentDir regardless of selection', async () => {
+    mocks.mockLocalConfig.fileView = 'list'
+    const wrapper = mountContent({ currentDir: 'src' })
+    const crumb = () => wrapper.find('.dir-breadcrumb-stub').attributes('data-path')
+    expect(crumb()).toBe('src')
+    const row = wrapper.findAll('.file-item').find(r => r.attributes('data-path') === 'src/test.ts')!
+    await row.trigger('click')
+    expect(crumb()).toBe('src')
+    wrapper.unmount()
+  })
+
+  it('reveal-in-tree expands ancestors and scrolls without changing the browse root', async () => {
+    const wrapper = await mountTreeView()
+    const loadSpy = vi.mocked(globalThis.fetch)
+    const callsBefore = loadSpy.mock.calls.length
+
+    window.dispatchEvent(new CustomEvent('highlight-file-item', { detail: { path: 'web/src/main.ts' } }))
+    await flushPromises()
+
+    // Browse root is untouched — no re-load of the tree was triggered.
+    expect(loadSpy.mock.calls.length).toBe(callsBefore)
+    expect(wrapper.emitted('navigateDir')).toBeUndefined()
+    // The reveal expands the ancestors: the deep leaf becomes rendered, which
+    // it was not before (web/src is collapsed by default at depth >= 1).
+    expect(wrapper.findAll('.file-tree .ft-leaf').map(l => l.attributes('data-path'))).toContain('web/src/main.ts')
+    // And the crumb follows the revealed file's parent.
+    expect(wrapper.find('.dir-breadcrumb-stub').attributes('data-path')).toBe('web/src')
+    wrapper.unmount()
+    vi.unstubAllGlobals()
   })
 })
 
@@ -2146,6 +2335,129 @@ describe('FileManagerContent — switch click feedback', () => {
     await nextTick()
 
     expect(titleOf(mocks.mockToastShow.mock.calls)).toBe('file.toggleToast.onAlternate')
+    wrapper.unmount()
+  })
+})
+
+// ── Tree mode: click-to-content + wide left/right columns ──────────────────
+// Mirrors the project-history interaction: clicking a file in the tree opens
+// its contents directly (no separate preview switch), and a wide-enough panel
+// shows the tree on the left and the content on the right (gitHistorySplit).
+describe('FileManagerContent — tree click-to-content columns', () => {
+  async function mountTreeWithFetch() {
+    vi.stubGlobal('fetch', vi.fn(async () => ({
+      ok: true,
+      json: async () => ({ files: [
+        { rel: 'web/src/main.ts', size: 10 },
+        { rel: 'README.md', size: 5 },
+      ] }),
+    })))
+    mocks.mockLocalConfig.fileView = 'tree'
+    // The preview switch is OFF — tree mode must still preview on click.
+    mocks.mockLocalConfig.filePreviewMode = false
+    const wrapper = mountContent()
+    await flushPromises()
+    return wrapper
+  }
+
+  it('preview mode field stays off while tree mode still allows previews', async () => {
+    const wrapper = await mountTreeWithFetch()
+    expect((wrapper.vm as unknown as { previewActive: boolean }).previewActive).toBe(true)
+    wrapper.unmount()
+    vi.unstubAllGlobals()
+  })
+
+  it('a single click on a tree file opens the docked preview without the preview switch', async () => {
+    const wrapper = await mountTreeWithFetch()
+    const leaf = wrapper.find('.file-tree .ft-leaf[data-path="README.md"]')
+    expect(leaf.exists()).toBe(true)
+
+    await leaf.trigger('click')
+    await nextTick()
+
+    expect(mocks.mockShowPreview).toHaveBeenCalledTimes(1)
+    const [target, mode] = mocks.mockShowPreview.mock.calls[0]
+    expect(target.filePath).toBe('README.md')
+    expect(mode).toBe('docked')
+    // Preview replaced plain selection: no full-screen viewer emit.
+    expect(wrapper.emitted('selectFile')).toBeFalsy()
+    wrapper.unmount()
+    vi.unstubAllGlobals()
+  })
+
+  it('a tree directory row still expands in place and never previews', async () => {
+    const wrapper = await mountTreeWithFetch()
+    const dir = wrapper.find('.file-tree .ftv-dir-row[data-path="web"]')
+    expect(dir.exists()).toBe(true)
+
+    await dir.trigger('click')
+    await nextTick()
+
+    expect(mocks.mockShowPreview).not.toHaveBeenCalled()
+    expect(wrapper.emitted('navigateDir')).toBeFalsy()
+    wrapper.unmount()
+    vi.unstubAllGlobals()
+  })
+
+  it('list mode keeps requiring the preview switch (unchanged)', async () => {
+    mocks.mockLocalConfig.fileView = 'list'
+    mocks.mockLocalConfig.filePreviewMode = false
+    const wrapper = mountContent()
+    await wrapper.find('.file-item[data-path="test.ts"]').trigger('click')
+    await nextTick()
+    expect(mocks.mockShowPreview).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('stays stacked when the panel is narrow, even in tree preview', async () => {
+    const wrapper = await mountTreeWithFetch()
+    await wrapper.find('.file-tree .ft-leaf[data-path="README.md"]').trigger('click')
+    await nextTick()
+    // jsdom has no ResizeObserver / layout, so width stays 0 — the narrow case.
+    expect((wrapper.vm as unknown as { treeColumnSplit: boolean }).treeColumnSplit).toBe(false)
+    expect(wrapper.find('.split-view--vertical').exists()).toBe(true)
+    expect(wrapper.find('.split-view--horizontal').exists()).toBe(false)
+    wrapper.unmount()
+    vi.unstubAllGlobals()
+  })
+
+  it('uses left/right columns when tree preview is open and the panel is wide', async () => {
+    const wrapper = await mountTreeWithFetch()
+    // Simulate a panel measured wide enough for two readable columns.
+    ;(wrapper.vm as unknown as { _setPanelWidth: (w: number) => void })._setPanelWidth(900)
+    await wrapper.find('.file-tree .ft-leaf[data-path="README.md"]').trigger('click')
+    // showPreview is mocked, so drive the visible flag the composable would set.
+    mocks.mockPreviewRefs.visible!.value = true
+    mocks.mockPreviewRefs.mode!.value = 'docked'
+    await nextTick()
+
+    const vm = wrapper.vm as unknown as { treeColumnSplit: boolean; previewPaneEnabled: boolean }
+    expect(vm.previewPaneEnabled).toBe(true)
+    expect(vm.treeColumnSplit).toBe(true)
+    expect(wrapper.find('.split-view--horizontal').exists()).toBe(true)
+    expect(wrapper.find('.split-view--vertical').exists()).toBe(false)
+    expect(wrapper.find('.fm-split--tree-columns').exists()).toBe(true)
+    // Both panes render simultaneously so content updates in place as files
+    // are clicked — the reason the project-history split mounts both panes.
+    expect(wrapper.find('.file-tree').exists()).toBe(true)
+    wrapper.unmount()
+    vi.unstubAllGlobals()
+  })
+
+  it('a directory preview never becomes two columns even when wide', async () => {
+    // Two columns are reserved for FILE content; a directory listing preview
+    // keeps the bottom pane in every view and every width.
+    mocks.mockLocalConfig.fileView = 'list'
+    mocks.mockLocalConfig.filePreviewMode = true
+    const wrapper = mountContent()
+    ;(wrapper.vm as unknown as { _setPanelWidth: (w: number) => void })._setPanelWidth(900)
+    const dir = wrapper.find('.dir-item[data-path="src"]')
+    await dir.trigger('click')
+    mocks.mockPreviewRefs.visible!.value = true
+    await nextTick()
+    // Flat views never ask for the tree columns even on a wide panel.
+    expect((wrapper.vm as unknown as { treeColumnSplit: boolean }).treeColumnSplit).toBe(false)
+    expect(wrapper.find('.split-view--vertical').exists()).toBe(true)
     wrapper.unmount()
   })
 })

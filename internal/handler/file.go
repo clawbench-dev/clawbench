@@ -95,6 +95,13 @@ type FileTreeEntry struct {
 	Size int64  `json:"size"`
 }
 
+// FileTreeDirEntry is a directory seen while walking the tree. The file
+// manager's tree view needs these to show branches that contain only empty
+// sub-directories; the `files` array alone cannot represent them.
+type FileTreeDirEntry struct {
+	Rel string `json:"rel"`
+}
+
 // ServeListTree handles GET /api/file/list-tree?path=<rel>
 // Recursively lists every file under the queried directory (relative to the
 // current project). Each file's `rel` is its path relative to the queried
@@ -138,11 +145,12 @@ func ServeListTree(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var files []FileTreeEntry
+	dirs := []FileTreeDirEntry{}
 
 	// If the queried path is itself a file, return just that file.
 	if info, statErr := os.Stat(absPath); statErr == nil && !info.IsDir() {
 		files = append(files, FileTreeEntry{Rel: filepath.Base(absPath), Size: info.Size()})
-		writeJSON(w, http.StatusOK, map[string]interface{}{"files": files})
+		writeJSON(w, http.StatusOK, map[string]interface{}{"files": files, "dirs": dirs})
 		return
 	}
 
@@ -160,6 +168,14 @@ func ServeListTree(w http.ResponseWriter, r *http.Request) {
 			return nil // skip this one entry, continue the walk
 		}
 		if info.IsDir() {
+			// The queried root is the tree's origin, not a child node.
+			if fullPath == absPath {
+				return nil
+			}
+			rel, relErr := filepath.Rel(absPath, fullPath)
+			if relErr == nil {
+				dirs = append(dirs, FileTreeDirEntry{Rel: filepath.ToSlash(rel)})
+			}
 			return nil
 		}
 		rel, relErr := filepath.Rel(absPath, fullPath)
@@ -184,8 +200,11 @@ func ServeListTree(w http.ResponseWriter, r *http.Request) {
 	sort.Slice(files, func(i, j int) bool {
 		return files[i].Rel < files[j].Rel
 	})
+	sort.Slice(dirs, func(i, j int) bool {
+		return dirs[i].Rel < dirs[j].Rel
+	})
 
-	writeJSON(w, http.StatusOK, map[string]interface{}{"files": files})
+	writeJSON(w, http.StatusOK, map[string]interface{}{"files": files, "dirs": dirs})
 }
 
 // isVolumeRoot reports whether absPath is a filesystem volume root. Walking a

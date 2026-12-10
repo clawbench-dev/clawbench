@@ -2478,6 +2478,37 @@ func TestServeListTree(t *testing.T) {
 		assert.Empty(t, result.Files)
 	})
 
+	t.Run("includes directories so empty branches stay visible", func(t *testing.T) {
+		env, teardown := setupTestEnv(t)
+		defer teardown()
+
+		root := filepath.Join(env.ProjectDir, "src")
+		require.NoError(t, os.MkdirAll(filepath.Join(root, "empty", "deeper"), 0o755))
+		createTestFile(t, root, "main.go", "package main")
+
+		req := newRequest(t, http.MethodGet, "/api/file/list-tree?path=src", nil)
+		withProjectCookie(req, env.ProjectDir)
+
+		w := callHandler(ServeListTree, req)
+		assertOK(t, w)
+
+		var result struct {
+			Files []struct {
+				Rel string `json:"rel"`
+			} `json:"files"`
+			Dirs []struct {
+				Rel string `json:"rel"`
+			} `json:"dirs"`
+		}
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &result))
+		assert.Equal(t, []string{"main.go"}, []string{result.Files[0].Rel})
+		rels := make([]string, 0, len(result.Dirs))
+		for _, d := range result.Dirs {
+			rels = append(rels, d.Rel)
+		}
+		assert.Equal(t, []string{"empty", "empty/deeper"}, rels)
+	})
+
 	t.Run("single_file_path_returns_itself_at_root", func(t *testing.T) {
 		env, teardown := setupTestEnv(t)
 		defer teardown()

@@ -85,6 +85,7 @@ export type PanelId =
   | 'mailSplitRatio'
   | 'kbSplitRatio'
   | 'gitFileViewMode'
+  | 'fileTreeExpanded'
   | 'gitBranchCollapsed'
   | 'gitWorktreeCollapsed'
   | 'gitManageTab'
@@ -467,6 +468,14 @@ const entries: PanelEntry<unknown>[] = [
     id: 'gitFileViewMode', key: 'git-file-view-mode', scope: 'global',
     followsLayoutMemory: false, default: DEFAULT_GIT_FILE_VIEW_MODE,
     ...stringCodec(DEFAULT_GIT_FILE_VIEW_MODE),
+  },
+  {
+    // File-manager tree: which directories the user has expanded. Keyed by
+    // project-relative path so it survives refreshes; device-level preference
+    // outside the layout-memory switch, like gitFileViewMode.
+    id: 'fileTreeExpanded', key: 'file-tree-expanded', scope: 'global',
+    followsLayoutMemory: false, default: [],
+    ...stringArrayCodec([]),
   },
   // Dock plugin manager. These three are GLOBAL and deliberately do not follow
   // the layout-memory switch: the plugin profile is a device-level preference

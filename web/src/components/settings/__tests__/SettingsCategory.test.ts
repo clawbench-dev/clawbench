@@ -320,6 +320,7 @@ const i18n = createI18n({
           stickyScrollDesc: '粘性滚动',
           fileView: '视图模式',
           fileViewDesc: '视图模式',
+          fileViewTree: '树状',
           fileViewList: '列表',
           fileViewGrid: '网格',
           recentFilesCount: '最近文件数量',
