@@ -1,0 +1,537 @@
+package workflow
+
+import (
+	"errors"
+	"log/slog"
+	"net/http"
+	"strings"
+
+	"clawbench/internal/httpx"
+	"clawbench/internal/model"
+	"clawbench/internal/plugins"
+	"clawbench/internal/store"
+)
+
+// routes.go 是插件的 HTTP 接口（规格 13）。
+//
+// 路径（前端 web/src/components/workflow/api.ts 一一对应）：
+//
+//	GET    /api/workflows
+//	POST   /api/workflows
+//	GET    /api/workflows/{id}
+//	PUT    /api/workflows/{id}
+//	PATCH  /api/workflows/{id}        只改名字
+//	DELETE /api/workflows/{id}
+//	GET    /api/workflows/{id}/check  结构 + 配置缺失清单
+//	POST   /api/workflows/{id}/run    建运行并异步启动
+//	GET    /api/workflow-runs         workflowId / sessionId 过滤
+//	GET    /api/workflow-runs/{id}    详情（含节点记录）
+//	POST   /api/workflow-runs/{id}/cancel
+//	POST   /api/workflow-runs/{id}/resume
+//	POST   /api/workflow-runs/{id}/nodes/{nodeId}/retry
+//	POST   /api/workflow-runs/{id}/answer
+//	POST   /api/workflow-runs/{id}/confirm
+//
+// 所有接口都按 cookie 里的项目归属隔离：读别的项目的流程 403，运行同理。
+// 错误体统一 {error, code, details:[{nodeId, edgeId, message}]}。
+
+const (
+	workflowsPrefix    = "/api/workflows"
+	workflowRunsPrefix = "/api/workflow-runs"
+)
+
+// workflowSummary 是列表行。
+type workflowSummary struct {
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	Description string `json:"description"`
+	NodeCount   int    `json:"nodeCount"`
+	CreatedAt   string `json:"createdAt"`
+	UpdatedAt   string `json:"updatedAt"`
+}
+
+// workflowDetail 是单个流程（含图）。
+type workflowDetail struct {
+	ID          string   `json:"id"`
+	Name        string   `json:"name"`
+	Description string   `json:"description"`
+	Graph       Graph    `json:"graph"`
+	NodeCount   int      `json:"nodeCount"`
+	Agents      []string `json:"agents"`
+	CreatedAt   string   `json:"createdAt"`
+	UpdatedAt   string   `json:"updatedAt"`
+}
+
+// runSummary 是运行列表行。
+type runSummary struct {
+	ID           string `json:"id"`
+	WorkflowID   string `json:"workflowId"`
+	WorkflowName string `json:"workflowName"`
+	SessionID    string `json:"sessionId"`
+	Status       string `json:"status"`
+	Trigger      string `json:"trigger"`
+	TotalNodes   int    `json:"totalNodes"`
+	DoneNodes    int    `json:"doneNodes"`
+	SkippedNodes int    `json:"skippedNodes"`
+	CurrentNode  string `json:"currentNode"`
+	Round        int    `json:"round"`
+	Error        string `json:"error"`
+	StartedAt    string `json:"startedAt"`
+	FinishedAt   string `json:"finishedAt"`
+}
+
+// runDetail 是运行详情；nodes 用 RunNode 自己的 camelCase JSON 标签。
+type runDetail struct {
+	runSummary
+	Input string     `json:"input"`
+	Nodes []*RunNode `json:"nodes"`
+}
+
+// MountWorkflowRoutes 把工作流接口挂到插件路由表。
+func MountWorkflowRoutes(m plugins.Mount) {
+	// 注意顺序：更长的前缀先匹配，否则 /api/workflows/{id} 会吃掉 /check、/run。
+	m.Auth(workflowsPrefix+"/", handleWorkflowByID)
+	m.Auth(workflowsPrefix, handleWorkflowCollection)
+	m.Auth(workflowRunsPrefix+"/", handleRunByID)
+	m.Auth(workflowRunsPrefix, handleRunCollection)
+}
+
+// ---------------------------------------------------------------------------
+// 流程（workflows）
+// ---------------------------------------------------------------------------
+
+func handleWorkflowCollection(w http.ResponseWriter, r *http.Request) {
+	project, ok := httpx.RequireProject(w, r)
+	if !ok {
+		return
+	}
+	switch r.Method {
+	case http.MethodGet:
+		listWorkflowSummaries(w, r, project)
+	case http.MethodPost:
+		createWorkflowRoute(w, r, project)
+	default:
+		httpx.WriteLocalizedErrorf(w, r, http.StatusMethodNotAllowed, "MethodNotAllowed")
+	}
+}
+
+func listWorkflowSummaries(w http.ResponseWriter, r *http.Request, project string) {
+	projectID, err := store.ProjectIDForPath(project)
+	if err != nil {
+		writeWorkflowError(w, r, err)
+		return
+	}
+	wfs, err := listWorkflows(projectID)
+	if err != nil {
+		writeWorkflowError(w, r, err)
+		return
+	}
+	out := make([]workflowSummary, 0, len(wfs))
+	for _, wf := range wfs {
+		out = append(out, workflowSummary{
+			ID: wf.ID, Name: wf.Name, Description: wf.Description,
+			NodeCount: len(wf.Graph.Nodes), CreatedAt: wf.CreatedAt, UpdatedAt: wf.UpdatedAt,
+		})
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"workflows": out})
+}
+
+type workflowInput struct {
+	Name        *string `json:"name"`
+	Description *string `json:"description"`
+	Graph       *Graph  `json:"graph"`
+}
+
+func createWorkflowRoute(w http.ResponseWriter, r *http.Request, project string) {
+	var in workflowInput
+	if !httpx.DecodeJSON(w, r, &in) {
+		return
+	}
+	if in.Name == nil || strings.TrimSpace(*in.Name) == "" {
+		writeWorkflowError(w, r, errInvalidGraph(Issue{Message: "流程名不能为空"}))
+		return
+	}
+	if in.Graph == nil {
+		writeWorkflowError(w, r, errInvalidGraph(Issue{Message: "缺少图"}))
+		return
+	}
+	g := in.Graph.normalized()
+	if issues := validateGraph(g); len(issues) > 0 {
+		writeWorkflowError(w, r, errInvalidGraph(issues...))
+		return
+	}
+	projectID, err := store.ProjectIDForPath(project)
+	if err != nil {
+		writeWorkflowError(w, r, err)
+		return
+	}
+	desc := ""
+	if in.Description != nil {
+		desc = *in.Description
+	}
+	wf := &Workflow{ID: newID("wf"), ProjectID: projectID, Name: strings.TrimSpace(*in.Name), Description: desc, Graph: g}
+	if err := insertWorkflow(wf); err != nil {
+		writeWorkflowError(w, r, err)
+		return
+	}
+	writeWorkflowDetail(w, wf)
+}
+
+func handleWorkflowByID(w http.ResponseWriter, r *http.Request) {
+	project, ok := httpx.RequireProject(w, r)
+	if !ok {
+		return
+	}
+	rest := strings.TrimPrefix(r.URL.Path, workflowsPrefix+"/")
+	id, sub, _ := strings.Cut(rest, "/")
+	if id == "" {
+		writeWorkflowError(w, r, &GraphError{Status: http.StatusNotFound, Msg: "workflow not found"})
+		return
+	}
+	wf, ok := loadOwnedWorkflow(w, r, project, id)
+	if !ok {
+		return
+	}
+	if sub != "" {
+		handleWorkflowSub(w, r, project, wf, sub)
+		return
+	}
+	switch r.Method {
+	case http.MethodGet:
+		writeWorkflowDetail(w, wf)
+	case http.MethodPut:
+		updateWorkflowRoute(w, r, wf, true)
+	case http.MethodPatch:
+		updateWorkflowRoute(w, r, wf, false)
+	case http.MethodDelete:
+		if err := deleteWorkflow(wf.ID); err != nil {
+			writeWorkflowError(w, r, err)
+			return
+		}
+		httpx.WriteJSON(w, http.StatusOK, map[string]any{"ok": true})
+	default:
+		httpx.WriteLocalizedErrorf(w, r, http.StatusMethodNotAllowed, "MethodNotAllowed")
+	}
+}
+
+func handleWorkflowSub(w http.ResponseWriter, r *http.Request, project string, wf *Workflow, sub string) {
+	switch sub {
+	case "check":
+		if r.Method != http.MethodGet {
+			httpx.WriteLocalizedErrorf(w, r, http.StatusMethodNotAllowed, "MethodNotAllowed")
+			return
+		}
+		issues := append(validateGraph(wf.Graph), checkGraphConfig(wf.Graph)...)
+		httpx.WriteJSON(w, http.StatusOK, map[string]any{"issues": issues, "runnable": len(issues) == 0})
+	case "run":
+		if r.Method != http.MethodPost {
+			httpx.WriteLocalizedErrorf(w, r, http.StatusMethodNotAllowed, "MethodNotAllowed")
+			return
+		}
+		startWorkflowRun(w, r, project, wf)
+	default:
+		writeWorkflowError(w, r, &GraphError{Status: http.StatusNotFound, Msg: "not found"})
+	}
+}
+
+func updateWorkflowRoute(w http.ResponseWriter, r *http.Request, wf *Workflow, replaceGraph bool) {
+	var in workflowInput
+	if !httpx.DecodeJSON(w, r, &in) {
+		return
+	}
+	name, desc, g := wf.Name, wf.Description, wf.Graph
+	if in.Name != nil {
+		if strings.TrimSpace(*in.Name) == "" {
+			writeWorkflowError(w, r, errInvalidGraph(Issue{Message: "流程名不能为空"}))
+			return
+		}
+		name = strings.TrimSpace(*in.Name)
+	}
+	if in.Description != nil {
+		desc = *in.Description
+	}
+	if in.Graph != nil {
+		g = in.Graph.normalized()
+		if issues := validateGraph(g); len(issues) > 0 {
+			writeWorkflowError(w, r, errInvalidGraph(issues...))
+			return
+		}
+	} else if replaceGraph {
+		// PUT 是整体替换：没带图就保留原图（前端 PUT 总是带图，这里只是宽容）。
+		g = wf.Graph
+	}
+	if err := updateWorkflow(wf.ID, name, desc, g); err != nil {
+		writeWorkflowError(w, r, err)
+		return
+	}
+	got, err := getWorkflow(wf.ID)
+	if err != nil || got == nil {
+		writeWorkflowError(w, r, err)
+		return
+	}
+	writeWorkflowDetail(w, got)
+}
+
+func startWorkflowRun(w http.ResponseWriter, r *http.Request, project string, wf *Workflow) {
+	var in struct {
+		Input string `json:"input"`
+	}
+	if err := httpx.DecodeOptionalJSON(r, &in); err != nil {
+		httpx.WriteLocalizedErrorf(w, r, http.StatusBadRequest, "InvalidRequestBody")
+		return
+	}
+	run, err := CreateRun(StartParams{ProjectPath: project, WorkflowID: wf.ID, Input: in.Input, Trigger: TriggerManual})
+	if err != nil {
+		writeWorkflowError(w, r, err)
+		return
+	}
+	StartRun(run)
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"runId": run.ID, "sessionId": run.SessionID})
+}
+
+// loadOwnedWorkflow 读到流程并核对项目归属（不存在 404，别的项目 403）。
+func loadOwnedWorkflow(w http.ResponseWriter, r *http.Request, project, id string) (*Workflow, bool) {
+	wf, err := getWorkflow(id)
+	if err != nil {
+		writeWorkflowError(w, r, err)
+		return nil, false
+	}
+	if wf == nil {
+		writeWorkflowError(w, r, &GraphError{Status: http.StatusNotFound, Msg: "workflow not found"})
+		return nil, false
+	}
+	projectID, err := store.ProjectIDForPath(project)
+	if err != nil {
+		writeWorkflowError(w, r, err)
+		return nil, false
+	}
+	if wf.ProjectID != projectID {
+		writeWorkflowError(w, r, &GraphError{Status: http.StatusForbidden, Msg: "workflow belongs to another project"})
+		return nil, false
+	}
+	return wf, true
+}
+
+func writeWorkflowDetail(w http.ResponseWriter, wf *Workflow) {
+	httpx.WriteJSON(w, http.StatusOK, toWorkflowDetail(wf))
+}
+
+func toWorkflowDetail(wf *Workflow) workflowDetail {
+	seen := map[string]bool{}
+	var agents []string
+	for _, n := range wf.Graph.Nodes {
+		if n.Type != NodeTypeAgent || n.AgentID == "" || seen[n.AgentID] {
+			continue
+		}
+		seen[n.AgentID] = true
+		agents = append(agents, n.AgentID)
+	}
+	return workflowDetail{
+		ID: wf.ID, Name: wf.Name, Description: wf.Description, Graph: wf.Graph,
+		NodeCount: len(wf.Graph.Nodes), Agents: agents, CreatedAt: wf.CreatedAt, UpdatedAt: wf.UpdatedAt,
+	}
+}
+
+// ---------------------------------------------------------------------------
+// 运行（workflow-runs）
+// ---------------------------------------------------------------------------
+
+func handleRunCollection(w http.ResponseWriter, r *http.Request) {
+	project, ok := httpx.RequireProject(w, r)
+	if !ok {
+		return
+	}
+	if r.Method != http.MethodGet {
+		httpx.WriteLocalizedErrorf(w, r, http.StatusMethodNotAllowed, "MethodNotAllowed")
+		return
+	}
+	projectID, err := store.ProjectIDForPath(project)
+	if err != nil {
+		writeWorkflowError(w, r, err)
+		return
+	}
+	q := r.URL.Query()
+	f := runFilter{ProjectID: &projectID, WorkflowID: q.Get("workflowId"), SessionID: q.Get("sessionId")}
+	if s := q.Get("status"); s != "" {
+		for _, part := range strings.Split(s, ",") {
+			if part = strings.TrimSpace(part); part != "" {
+				f.Statuses = append(f.Statuses, RunStatus(part))
+			}
+		}
+	}
+	runs, err := listRuns(f)
+	if err != nil {
+		writeWorkflowError(w, r, err)
+		return
+	}
+	out := make([]runSummary, 0, len(runs))
+	for _, run := range runs {
+		out = append(out, toRunSummary(run))
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"runs": out})
+}
+
+func handleRunByID(w http.ResponseWriter, r *http.Request) {
+	project, ok := httpx.RequireProject(w, r)
+	if !ok {
+		return
+	}
+	rest := strings.TrimPrefix(r.URL.Path, workflowRunsPrefix+"/")
+	id, sub, _ := strings.Cut(rest, "/")
+	if id == "" {
+		writeWorkflowError(w, r, &GraphError{Status: http.StatusNotFound, Msg: "run not found"})
+		return
+	}
+	run, ok := loadOwnedRun(w, r, project, id)
+	if !ok {
+		return
+	}
+	if sub == "" {
+		if r.Method != http.MethodGet {
+			httpx.WriteLocalizedErrorf(w, r, http.StatusMethodNotAllowed, "MethodNotAllowed")
+			return
+		}
+		nodes, err := listRunNodes(run.ID)
+		if err != nil {
+			writeWorkflowError(w, r, err)
+			return
+		}
+		httpx.WriteJSON(w, http.StatusOK, runDetail{runSummary: toRunSummary(run), Input: run.Input, Nodes: nodes})
+		return
+	}
+	if r.Method != http.MethodPost {
+		httpx.WriteLocalizedErrorf(w, r, http.StatusMethodNotAllowed, "MethodNotAllowed")
+		return
+	}
+	handleRunAction(w, r, run, sub)
+}
+
+func handleRunAction(w http.ResponseWriter, r *http.Request, run *Run, sub string) {
+	switch sub {
+	case "cancel":
+		if err := CancelRun(run.ID); err != nil {
+			writeWorkflowError(w, r, err)
+			return
+		}
+	case "resume":
+		if _, err := ResumeRun(run.ID); err != nil {
+			writeWorkflowError(w, r, err)
+			return
+		}
+	case "answer":
+		var in struct {
+			NodeID string `json:"nodeId"`
+			Answer string `json:"answer"`
+		}
+		if !httpx.DecodeJSON(w, r, &in) {
+			return
+		}
+		if _, err := AnswerQuestion(run.ID, in.NodeID, in.Answer); err != nil {
+			writeWorkflowError(w, r, err)
+			return
+		}
+	case "confirm":
+		var in struct {
+			NodeID      string            `json:"nodeId"`
+			Action      string            `json:"action"`
+			Comment     string            `json:"comment"`
+			Attachments []model.FileEntry `json:"attachments"`
+		}
+		if !httpx.DecodeJSON(w, r, &in) {
+			return
+		}
+		if _, err := ConfirmNode(run.ID, in.NodeID, in.Action, in.Comment, in.Attachments); err != nil {
+			writeWorkflowError(w, r, err)
+			return
+		}
+	default:
+		// nodes/{nodeId}/retry
+		if nodeID, ok := retryNodeID(sub); ok {
+			if _, err := RetryNode(run.ID, nodeID); err != nil {
+				writeWorkflowError(w, r, err)
+				return
+			}
+			break
+		}
+		writeWorkflowError(w, r, &GraphError{Status: http.StatusNotFound, Msg: "not found"})
+		return
+	}
+	httpx.WriteJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+// retryNodeID 从 "nodes/{nodeId}/retry" 里取节点 id。
+func retryNodeID(sub string) (string, bool) {
+	rest, ok := strings.CutPrefix(sub, "nodes/")
+	if !ok {
+		return "", false
+	}
+	nodeID, tail, _ := strings.Cut(rest, "/")
+	if nodeID == "" || tail != "retry" {
+		return "", false
+	}
+	return nodeID, true
+}
+
+// loadOwnedRun 读到运行并核对项目归属。
+func loadOwnedRun(w http.ResponseWriter, r *http.Request, project, id string) (*Run, bool) {
+	run, err := getRun(id)
+	if err != nil {
+		writeWorkflowError(w, r, err)
+		return nil, false
+	}
+	if run == nil {
+		writeWorkflowError(w, r, &GraphError{Status: http.StatusNotFound, Msg: "run not found"})
+		return nil, false
+	}
+	projectID, err := store.ProjectIDForPath(project)
+	if err != nil {
+		writeWorkflowError(w, r, err)
+		return nil, false
+	}
+	if run.ProjectID != projectID {
+		writeWorkflowError(w, r, &GraphError{Status: http.StatusForbidden, Msg: "run belongs to another project"})
+		return nil, false
+	}
+	return run, true
+}
+
+func toRunSummary(run *Run) runSummary {
+	return runSummary{
+		ID: run.ID, WorkflowID: run.WorkflowID, WorkflowName: run.WorkflowName,
+		SessionID: run.SessionID, Status: string(run.Status), Trigger: run.Trigger,
+		TotalNodes: run.TotalNodes, DoneNodes: run.DoneNodes, SkippedNodes: run.SkippedNodes,
+		CurrentNode: run.CurrentNode, Round: run.Round, Error: run.Error,
+		StartedAt: run.StartedAt, FinishedAt: run.FinishedAt,
+	}
+}
+
+// ---------------------------------------------------------------------------
+// 错误
+// ---------------------------------------------------------------------------
+
+// writeWorkflowError 把带定位信息的错误写成 {error, code, details}。
+func writeWorkflowError(w http.ResponseWriter, r *http.Request, err error) {
+	if err == nil {
+		httpx.WriteLocalizedErrorf(w, r, http.StatusInternalServerError, "InternalError")
+		return
+	}
+	var ge *GraphError
+	if errors.As(err, &ge) {
+		status := ge.Status
+		if status == 0 {
+			status = http.StatusInternalServerError
+		}
+		details := ge.Issues
+		if len(details) == 0 {
+			details = []Issue{{Message: ge.Error()}}
+		}
+		httpx.WriteJSON(w, status, map[string]any{"error": ge.Error(), "code": status, "details": details})
+		return
+	}
+	if errors.Is(err, errNotFound) {
+		httpx.WriteJSON(w, http.StatusNotFound, map[string]any{"error": "not found", "code": http.StatusNotFound})
+		return
+	}
+	slog.Warn("workflow: route failed", "path", r.URL.Path, "err", err)
+	httpx.WriteJSON(w, http.StatusInternalServerError, map[string]any{"error": err.Error(), "code": http.StatusInternalServerError})
+}

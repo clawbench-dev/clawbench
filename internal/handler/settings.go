@@ -447,6 +447,16 @@ type configResponse struct {
 	MCP                   configMCP            `json:"mcp"`
 	ShellEnv              configShellEnv       `json:"shell_env"`
 	Drawio                configDrawio         `json:"drawio"`
+	Workflow              configWorkflow       `json:"workflow"`
+}
+
+// configWorkflow exposes the workflow engine's limits. The settings page reads
+// these back to show what the engine is actually using; without this section a
+// saved value would look empty on the next open (the PATCH still applied).
+type configWorkflow struct {
+	Concurrency        int `json:"concurrency"`
+	RunTimeoutMin      int `json:"run_timeout_min"`
+	CronWaitTimeoutMin int `json:"cron_wait_timeout_min"`
 }
 
 // configDrawio is where the on-demand draw.io editor is downloaded from.
@@ -1906,10 +1916,15 @@ func serveConfigGet(w http.ResponseWriter, _ *http.Request) {
 		Fonts: configFonts{
 			Dir: cfg.ResolveFontsDir(),
 		},
-		Skills:     buildConfigSkills(cfg),
-		MCP:        buildConfigMCP(cfg),
-		ShellEnv:   configShellEnv{Inherit: cfg.ShellEnv.Inherit},
-		Drawio:     configDrawio{DownloadURL: cfg.Drawio.DownloadURL},
+		Skills:   buildConfigSkills(cfg),
+		MCP:      buildConfigMCP(cfg),
+		ShellEnv: configShellEnv{Inherit: cfg.ShellEnv.Inherit},
+		Drawio:   configDrawio{DownloadURL: cfg.Drawio.DownloadURL},
+		Workflow: configWorkflow{
+			Concurrency:        cfg.Workflow.Concurrency,
+			RunTimeoutMin:      cfg.Workflow.RunTimeoutMin,
+			CronWaitTimeoutMin: cfg.Workflow.CronWaitTimeoutMin,
+		},
 		Appearance: buildConfigAppearance(cfg),
 		Forge:      buildConfigForge(cfg),
 		Mail: configMail{

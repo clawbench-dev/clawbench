@@ -5,7 +5,7 @@ RAG：同一数据库文件，独立连接池
 
 > 项目身份统一为整数 `project_id`（`projects` 表），所有项目作用域表存 id 而非路径——改名/移动目录只需一条 UPDATE。`project_id=0` 是保留哨兵（全局标签、无法归属的分享），故不声明外键。
 >
-> 本文档按**全新安装**跑完 `db.InitDB()` 后的实际 schema 描述（`sqlite_master` + `pragma_table_info` 实测），共 **69 张表**（含迁移台账 `schema_migrations`、凭证库 `secrets`、分享访问记录 `share_views`）。RAG 的三张表与知识库的五张表由各自的连接池创建，单列于文末。
+> 本文档按**全新安装**跑完 `db.InitDB()` 后的实际 schema 描述（`sqlite_master` + `pragma_table_info` 实测），共 **73 张表**（含迁移台账 `schema_migrations`、凭证库 `secrets`、分享访问记录 `share_views`）。RAG 的三张表与知识库的五张表由各自的连接池创建，单列于文末。
 >
 > 升级路径上的列由 `database.go` 的 `ALTER TABLE ... ADD COLUMN` 补齐（102 条），最终形状与本文件一致；但 `CREATE TABLE IF NOT EXISTS` 对已存在的表是空操作，**所以老库不会自动获得新列，只能靠 ALTER**。改 schema 时必须两条路一起改。
 
@@ -236,6 +236,79 @@ UNIQUE：`(message_id)`
 | summary | TEXT | | — | 执行摘要 |
 
 索引：`idx_executions_session(session_id)`、`idx_executions_task(task_id, created_at DESC)`
+
+### workflows（工作流定义）
+
+图（节点 + 连线 + 画布坐标）存成一列 JSON：保存是单行更新，运行时快照是拷贝，给节点加字段不需要迁移。
+
+| 列名 | 类型 | 约束 | 默认值 | 说明 |
+|---|---|---|---|---|
+| id | TEXT | PRIMARY KEY | — | `wf_` 前缀 |
+| project_id | INTEGER | NOT NULL | `0` | 所属项目（逻辑关联 `projects.id`，无 DB 外键） |
+| name | TEXT | NOT NULL | — | 流程名 |
+| description | TEXT | NOT NULL | `''` | 描述 |
+| graph_json | TEXT | NOT NULL | — | `{version, nodes, edges}`；节点/边字段见 `internal/plugin/workflow/types.go` |
+| created_at | DATETIME | | CURRENT_TIMESTAMP | |
+| updated_at | DATETIME | | CURRENT_TIMESTAMP | |
+
+索引：`idx_workflows_project(project_id, updated_at DESC)`
+
+### workflow_runs（工作流运行）
+
+一次运行一行。`snapshot_json` 在启动时冻结整张图（之后改流程不影响这次运行）；进度列是冗余，供会话列表直接展示、不必数节点。
+
+| 列名 | 类型 | 约束 | 默认值 | 说明 |
+|---|---|---|---|---|
+| id | TEXT | PRIMARY KEY | — | `wfr_` 前缀 |
+| workflow_id | TEXT | NOT NULL | — | 所属流程（逻辑关联 `workflows.id`） |
+| workflow_name | TEXT | NOT NULL | `''` | 流程名快照 |
+| project_id | INTEGER | NOT NULL | `0` | 所属项目 |
+| snapshot_json | TEXT | NOT NULL | — | 启动时冻结的图 |
+| state_json | TEXT | NOT NULL | `'{}'` | 引擎账本：边计数、返工计数、边判定、轮次、节点状态、已计数节点、等待/计时锚点、提问次数 |
+| input | TEXT | NOT NULL | `''` | 手动运行或定时任务传入的输入 |
+| status | TEXT | NOT NULL | — | pending / running / waiting_input / waiting_approval / succeeded / failed / cancelled / interrupted |
+| wait_reason | TEXT | NOT NULL | `''` | 等待原因（展示用） |
+| trigger | TEXT | NOT NULL | `'manual'` | manual / cron / event |
+| trigger_ref | TEXT | NOT NULL | `''` | 触发来源：定时任务 id 等 |
+| session_id | TEXT | NOT NULL | `''` | 运行会话（`chat_sessions.id`，会话列表里那一行） |
+| total_nodes | INTEGER | NOT NULL | `0` | 进度分母（快照节点数） |
+| done_nodes | INTEGER | NOT NULL | `0` | 进度分子（成功 + 跳过 + 失败，只增不减） |
+| skipped_nodes | INTEGER | NOT NULL | `0` | 其中跳过的节点数 |
+| current_node | TEXT | NOT NULL | `''` | 当前执行/等待的节点名 |
+| round | INTEGER | NOT NULL | `0` | 循环轮次 |
+| error | TEXT | NOT NULL | `''` | 失败原因 |
+| started_at | DATETIME | | CURRENT_TIMESTAMP | |
+| finished_at | TEXT | NOT NULL | `''` | 终态时间 |
+| updated_at | DATETIME | | CURRENT_TIMESTAMP | |
+
+索引：`idx_wf_runs_workflow(workflow_id, started_at DESC)`、`idx_wf_runs_session(session_id)`、`idx_wf_runs_trigger(trigger_ref, status)`
+
+### workflow_run_nodes（节点执行记录）
+
+一次节点执行一行。`exec_seq` 是写回围栏：超时 / 重试 / 重启续跑替换掉的旧执行，结果晚到时条件 UPDATE 会拦住，不覆盖新结果。打回时旧记录标 `stale` 而不是删除。
+
+| 列名 | 类型 | 约束 | 默认值 | 说明 |
+|---|---|---|---|---|
+| id | TEXT | PRIMARY KEY | — | `wfn_` 前缀 |
+| run_id | TEXT | NOT NULL | — | 所属运行（逻辑关联 `workflow_runs.id`） |
+| node_id | TEXT | NOT NULL | — | 图里的节点 id |
+| node_name | TEXT | NOT NULL | `''` | 节点名快照（打回后改名也能对上） |
+| node_type | TEXT | NOT NULL | `'agent'` | agent / script |
+| agent_id | TEXT | NOT NULL | `''` | 执行它的智能体 |
+| model | TEXT | NOT NULL | `''` | 模型覆盖 |
+| iteration | INTEGER | NOT NULL | `0` | 第几轮（回边激活 +1） |
+| attempt | INTEGER | NOT NULL | `0` | 第几次尝试（重试） |
+| exec_seq | INTEGER | NOT NULL | `0` | 同一节点同一轮内的执行序号（写回围栏） |
+| status | TEXT | NOT NULL | — | pending / running / waiting_input / waiting_approval / succeeded / failed / skipped / stale / interrupted |
+| session_id | TEXT | NOT NULL | `''` | 节点会话（隐藏的 `chat_sessions` 行，不存消息） |
+| message_id | INTEGER | NOT NULL | `0` | 这次执行在运行会话里写下的助手消息 id |
+| input_prompt | TEXT | NOT NULL | `''` | 替换变量后的提示词 |
+| output | TEXT | NOT NULL | `''` | 节点产出（正文） |
+| error | TEXT | NOT NULL | `''` | 失败原因 |
+| started_at | DATETIME | NOT NULL | `''` | |
+| finished_at | DATETIME | NOT NULL | `''` | |
+
+索引：`idx_wf_run_nodes_run(run_id, node_id, iteration)`、`idx_wf_run_nodes_session(session_id)`
 
 ### agents（专家）
 

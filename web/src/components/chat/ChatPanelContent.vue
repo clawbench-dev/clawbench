@@ -7,6 +7,11 @@
     <BusyBar :visible="busy !== null" :label="busyLabel" />
 
     <!-- Messages -->
+    <!-- Workflow runs: the run panel (status bar + structure view + footer hint)
+         wraps the SAME message list, so node speakers render through the ordinary
+         pipeline. The run panel hides the composer's job — see the input bar's
+         `v-else-if` below — because answers to a workflow go on the cards. -->
+    <WorkflowRunPanel v-if="isWorkflowSession" ref="runPanelRef" :session-id="identity.currentSessionId.value" :active="props.active" @refresh-history="onWorkflowRunStatusChanged">
     <ChatMessageList
       ref="messageListRef"
       :messages="renderedMessages"
@@ -18,8 +23,8 @@
       :isGroupSession="isGroupSession"
       :groupMembers="props.groupMembers"
       :groupMode="props.groupMode"
-      :resolveSpeaker="props.resolveGroupSpeaker"
-      :resolveSpeakerByName="props.resolveGroupSpeakerByName"
+      :resolveSpeaker="resolveSpeakerForSession"
+      :resolveSpeakerByName="resolveSpeakerByNameForSession"
       :hostMemberId="props.groupHostMemberId"
       :userNickname="userNickname"
       :currentSessionId="identity.currentSessionId.value"
@@ -46,10 +51,12 @@
       @render-flush="handleRenderFlush"
       @resume-session="handleResumeSession"
       @reset-session="handleResetSession"
+      @workflow-confirm-submitted="onWorkflowConfirmSubmitted"
       @fork-from-message="handleForkFromMessage"
       @rewind-from-message="handleRewindFromMessage"
       @open-agent-config="(agentId) => $emit('open-agent-config', agentId)"
     />
+    </WorkflowRunPanel>
 
     <KBCollectionPickerDialog
       :open="kbPickerOpen"
@@ -79,8 +86,10 @@
       </div>
     </Transition>
 
-    <!-- Plan progress panel -->
+    <!-- Plan progress panel. 工作流运行会话不显示：运行有自己的进度条与状态条，
+         节点自己的计划 chip 挤在运行底部提示下面，看着像输入框。 -->
     <PlanPanel
+      v-if="!isWorkflowSession"
       :entries="planEntries"
       :collapsed="planCollapsed"
       :has-update="planHasUpdate"
@@ -230,7 +239,7 @@
 
     <!-- Unified input container — hidden when no agents configured -->
     <ChatInputBar
-      v-if="agentsList.length > 0"
+      v-if="agentsList.length > 0 && !isWorkflowSession"
       ref="inputBarRef"
       :inputDisabled="effectiveInputDisabled"
       :loading="loading"
@@ -448,7 +457,7 @@
 </template>
 
 <script setup>
-import { ref, computed, watch, onUnmounted, onMounted, inject, provide, toRef, nextTick } from 'vue'
+import { ref, computed, watch, onUnmounted, onMounted, inject, provide, toRef, nextTick, defineAsyncComponent } from 'vue'
 import CardDialogOverlay from '@/components/chat/CardDialogOverlay.vue'
 import { useI18n } from 'vue-i18n'
 import { appLog } from '@/utils/appLog'
@@ -460,7 +469,10 @@ import { resolveMentionDisplayName, GROUP_USER_TARGET_NAME } from '@/utils/group
 import { apiGet, apiPost, apiPatch } from '@/utils/api'
 import { gt } from '@/composables/useLocale'
 import { useTabDrawer } from '@/composables/useTabDrawer'
+import { buildAsyncComponentOptions } from '@/composables/useAsyncComponent'
+
 import ChatMetadataModal from './ChatMetadataModal.vue'
+
 import ToolDetailDrawer from './ToolDetailDrawer.vue'
 import QuoteDetailDrawer from './QuoteDetailDrawer.vue'
 import BtwAnswerDrawer from './BtwAnswerDrawer.vue'
@@ -479,6 +491,17 @@ import TeamPanel from './TeamPanel.vue'
 import GroupMemberPanel from './GroupMemberPanel.vue'
 import BusyBar from '@/components/common/BusyBar.vue'
 import LoadingIndicator from '@/components/common/LoadingIndicator.vue'
+/**
+ * The workflow run panel is lazy: it is only rendered for `session_type ===
+ * 'workflow'`, and almost every chat is not a workflow. A static import would put
+ * the run poller in the first-screen graph for everyone.
+ */
+import { resolveWorkflowAskTarget, normalizeAskAnswer } from '@/components/workflow/askRouting'
+import { answerQuestion } from '@/components/workflow/api'
+
+const WorkflowRunPanel = defineAsyncComponent(
+  buildAsyncComponentOptions({ loader: () => import('@/components/workflow/WorkflowRunPanel.vue') }),
+)
 import { usePlanProgress } from '@/composables/usePlanProgress'
 import { useChatRender } from '@/composables/useChatRender.ts'
 import { formatToolOutput } from '@/utils/renderToolDetail.ts'
@@ -558,6 +581,11 @@ const props = defineProps({
     groupHostMemberId: { type: String, default: '' },
     resolveGroupSpeaker: { type: Function, default: null },
     resolveGroupSpeakerByName: { type: Function, default: null },
+    /** 工作流运行会话的节点发言人解析（节点会话 id → 节点名 + 智能体），由
+     *  App.vue 按 run 的节点记录构造。工作流不是群聊，群那套 resolver 查不到
+     *  节点会话，所以单独一个口子。 */
+    resolveWorkflowSpeaker: { type: Function, default: null },
+    resolveWorkflowSpeakerByName: { type: Function, default: null },
     /** The group's auto-cruise switch value (owned by App's useGroupMembers).
      *  Forwarded to ChatInputBar's session-info bar chip; the toggle is emitted
      *  back up so App owns the PATCH + roster refresh. */
@@ -790,6 +818,23 @@ const effectiveInputDisabled = computed(() => inputDisabled.value || modelInitPe
  *  is only used to render members. Drives the suppression of single-agent-only
  *  controls in the message list and input bar. */
 const isGroupSession = computed(() => identity.currentSessionType.value === 'group')
+
+/** A workflow RUN session (`session_type = 'workflow'`). It renders the run panel
+ *  instead of the composer: the only way to interact is the cards in the stream,
+ *  so a text box would be a box that cannot send (spec 7.5 / 12.6). */
+const isWorkflowSession = computed(() => identity.currentSessionType.value === 'workflow')
+
+/**
+ * 按会话类型选解析器，不能 `||` 串联：App 对群聊也总是传 resolveGroupSpeaker，
+ * 串联时工作流会话永远走群聊那一份——节点会话不在群成员名单里，返回 null，
+ * 气泡就退回 sessionSpeaker（运行会话自己，空的）⇒ 节点发言没有名字/头像。
+ */
+const resolveSpeakerForSession = computed(() =>
+  isWorkflowSession.value ? props.resolveWorkflowSpeaker : props.resolveGroupSpeaker,
+)
+const resolveSpeakerByNameForSession = computed(() =>
+  isWorkflowSession.value ? props.resolveWorkflowSpeakerByName : props.resolveGroupSpeakerByName,
+)
 
 /**
  * Who is speaking RIGHT NOW — the stop menu's list. The derivation (streaming
@@ -3231,8 +3276,39 @@ async function sendMessageNow(text, filePaths, files) {
 
 /** Handle a tool-triggered message send (a tool renderer's action emits one).
  *  If the AI stream is still running, enqueues the message for delivery after stream ends. */
+/**
+ * 工作流确认卡片处理完后刷新运行态。卡片自己已经打了接口，这里只负责让
+ * 「列表行进度 / 状态条」跟着变——运行状态不是 WS 推送的，必须重拉一次。
+ *
+ * 同时重拉一次消息：卡片是否已处理以落库的 output 为准（confirmCard.ts），
+ * 不重拉的话卡片会一直停在「等你确认」，直到切走再切回。
+ */
+function onWorkflowConfirmSubmitted() {
+    if (!runPanelRef.value) return
+    void runPanelRef.value.reload(true)
+    void session.loadHistory(false, false, true)
+}
+
+/**
+ * 运行状态变化时重放一次消息：刚切到运行会话时订阅可能还没建好，卡片/节点
+ * 气泡的 WS 事件会被丢掉。状态轮询是可靠信号，用它兜底（见 WorkflowRunPanel）。
+ */
+function onWorkflowRunStatusChanged() {
+    void session.loadHistory(false, false, true)
+}
+
+const runPanelRef = ref(null)
+
+/** 当前运行在等回答的节点：提问卡片的答案要喂回它（见 handleToolSendMessage）。 */
+function currentWorkflowAnswerTarget() {
+    return runPanelRef.value?.waitingAnswerTarget() ?? null
+}
+
 async function handleToolSendMessage(text) {
     if (!text) return
+    // 工作流运行会话：提问卡片的答案不是聊天消息，必须送回引擎那一轮。
+    // 返回 false 表示不是卡片答案，照常走下面的聊天发送。
+    if (await routeWorkflowAskAnswer(text)) return
     if (loading.value) {
       // Shared with the normal input path: push an optimistic queue entry and
       // enqueue it. The backend's self-heal handles the session-ended race.
@@ -3251,6 +3327,25 @@ async function handleToolSendMessage(text) {
       }
     } else {
       await sendMessage(text)
+    }
+}
+
+/**
+ * 工作流会话里把卡片答案送回引擎。返回 true 表示已由这条路径处理。
+ *
+ * 失败时把卡片恢复成可再答（同普通发送失败的处理），并提示一句——否则卡片
+ * 已经锁死、用户不知道为什么运行还停在「等你回答」。
+ */
+async function routeWorkflowAskAnswer(text) {
+    const target = resolveWorkflowAskTarget(isWorkflowSession.value, currentWorkflowAnswerTarget(), text)
+    if (!target) return false
+    try {
+        await answerQuestion(target.runId, target.nodeId, normalizeAskAnswer(text))
+        return true
+    } catch (err) {
+        appLog.w('ChatPanel', 'workflow answer failed', err)
+        toast.show(t('workflow.ask.submitFailed'), { type: 'error', icon: 'error' })
+        return false
     }
 }
 

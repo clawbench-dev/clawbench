@@ -783,3 +783,79 @@ CREATE TABLE IF NOT EXISTS device_connection_events (
 CREATE INDEX IF NOT EXISTS idx_device_connection_events_device ON device_connection_events(device_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_device_connection_events_project ON device_connection_events(project_id, created_at);
 `
+
+// WorkflowsDDL is the workflow definition. The graph (nodes + edges + canvas
+// coordinates) is one JSON column: saving is a single-row update, a run
+// snapshot is a copy, and adding a node field never needs a migration.
+const WorkflowsDDL = `
+CREATE TABLE IF NOT EXISTS workflows (
+    id          TEXT PRIMARY KEY,
+    project_id  INTEGER NOT NULL DEFAULT 0,
+    name        TEXT NOT NULL,
+    description TEXT NOT NULL DEFAULT '',
+    graph_json  TEXT NOT NULL,
+    created_at  DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at  DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_workflows_project ON workflows(project_id, updated_at DESC);
+`
+
+// WorkflowRunsDDL is one execution of a workflow. snapshot_json freezes the
+// graph at start; the progress columns are denormalized so the session list can
+// show a row without counting nodes.
+const WorkflowRunsDDL = `
+CREATE TABLE IF NOT EXISTS workflow_runs (
+    id            TEXT PRIMARY KEY,
+    workflow_id   TEXT NOT NULL,
+    workflow_name TEXT NOT NULL DEFAULT '',
+    project_id    INTEGER NOT NULL DEFAULT 0,
+    snapshot_json TEXT NOT NULL,
+    state_json    TEXT NOT NULL DEFAULT '{}',
+    input         TEXT NOT NULL DEFAULT '',
+    status        TEXT NOT NULL,
+    wait_reason   TEXT NOT NULL DEFAULT '',
+    trigger       TEXT NOT NULL DEFAULT 'manual',
+    trigger_ref   TEXT NOT NULL DEFAULT '',
+    session_id    TEXT NOT NULL DEFAULT '',
+    total_nodes   INTEGER NOT NULL DEFAULT 0,
+    done_nodes    INTEGER NOT NULL DEFAULT 0,
+    skipped_nodes INTEGER NOT NULL DEFAULT 0,
+    current_node  TEXT NOT NULL DEFAULT '',
+    round         INTEGER NOT NULL DEFAULT 0,
+    error         TEXT NOT NULL DEFAULT '',
+    started_at    DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    finished_at   DATETIME NOT NULL DEFAULT '',
+    updated_at    DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_wf_runs_workflow ON workflow_runs(workflow_id, started_at DESC);
+CREATE INDEX IF NOT EXISTS idx_wf_runs_session ON workflow_runs(session_id);
+CREATE INDEX IF NOT EXISTS idx_wf_runs_trigger ON workflow_runs(trigger_ref, status);
+`
+
+// WorkflowRunNodesDDL is one node execution inside a run. exec_seq fences a
+// late write from an execution that has already been replaced (timeout, retry,
+// restart+resume).
+const WorkflowRunNodesDDL = `
+CREATE TABLE IF NOT EXISTS workflow_run_nodes (
+    id           TEXT PRIMARY KEY,
+    run_id       TEXT NOT NULL,
+    node_id      TEXT NOT NULL,
+    node_name    TEXT NOT NULL DEFAULT '',
+    node_type    TEXT NOT NULL DEFAULT 'agent',
+    agent_id     TEXT NOT NULL DEFAULT '',
+    model        TEXT NOT NULL DEFAULT '',
+    iteration    INTEGER NOT NULL DEFAULT 0,
+    attempt      INTEGER NOT NULL DEFAULT 0,
+    exec_seq     INTEGER NOT NULL DEFAULT 0,
+    status       TEXT NOT NULL,
+    session_id   TEXT NOT NULL DEFAULT '',
+    message_id   INTEGER NOT NULL DEFAULT 0,
+    input_prompt TEXT NOT NULL DEFAULT '',
+    output       TEXT NOT NULL DEFAULT '',
+    error        TEXT NOT NULL DEFAULT '',
+    started_at   DATETIME NOT NULL DEFAULT '',
+    finished_at  DATETIME NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_wf_run_nodes_run ON workflow_run_nodes(run_id, node_id, iteration);
+CREATE INDEX IF NOT EXISTS idx_wf_run_nodes_session ON workflow_run_nodes(session_id);
+`

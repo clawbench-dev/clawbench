@@ -426,6 +426,14 @@ func TestNoNewHardcodedUserVisibleCJK(t *testing.T) {
 			return nil
 		}
 
+		// 工作流引擎整类，不是逐个文件：这里的文案分三种——给模型看的提示词
+		// （路由标签说明、自查模板）、写进 chat_history 的节点时间线系统消息
+		// （「第 2 步 · 评审」）、以及校验问题清单（保存/运行前展示）。时间线
+		// 是运行当时落库的，按查看时的语言再翻译需要另一套存储结构；本地化
+		// 与 mcpserver / confirm 一样作为独立事项待定。这是有意的产品决策。
+		if strings.HasPrefix(rel, "internal/plugin/workflow/") {
+			return nil
+		}
 		b, err := os.ReadFile(path)
 		if err != nil {
 			return nil //nolint:nilerr // unreadable file is skipped, not a scan failure
@@ -537,6 +545,15 @@ func TestNoNewHardcodedUserVisibleCJKFrontend(t *testing.T) {
 		"composables/useBrowserPanel.ts":      "browser tool results/errors fed to the model (same audience as internal/mcpserver)",
 		"utils/browserScripts.ts":             "injected page-script results/errors fed to the model (same audience as internal/mcpserver)",
 		"utils/androidBrowserBridge.ts":       "Android browser bridge error text fed to the model (same audience as internal/mcpserver)",
+		// Workflow template CONTENT, not UI chrome: the node names and prompts
+		// that pre-fill a new flow. They are Chinese-authored instructions to
+		// the model, like every other AI prompt in this repo; the surrounding
+		// editor UI is fully keyed. Localization of template content is part of
+		// the same pending decision as the backend timeline (see the Go guard).
+		"components/workflow/templates.ts": "workflow template content (pre-filled node names + AI prompts)",
+		// The "check before finishing" prompt that a new agent node starts with
+		// (also workflow content, not UI copy).
+		"components/workflow/graphAdapter.ts": "default self-check AI prompt for a new agent node",
 	}
 
 	var offenders []string

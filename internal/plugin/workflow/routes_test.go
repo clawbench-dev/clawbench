@@ -1,0 +1,325 @@
+package workflow
+
+import (
+	"bytes"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"testing"
+
+	"clawbench/internal/model"
+	"clawbench/internal/plugins"
+	"clawbench/internal/store"
+
+	"github.com/stretchr/testify/require"
+)
+
+// routes_test.go 验证 HTTP 形状（路径、请求/响应字段、错误体）与项目归属。
+// 运行/取消这些会碰会话的路径不在这里（见 engine 测试与 E2E）。
+
+// router 把 Mount 收到的路由存起来，按方法+路径手动分发。
+type router struct{ routes map[string]http.HandlerFunc }
+
+func newRouter() *router { return &router{routes: map[string]http.HandlerFunc{}} }
+
+// mount 实现 plugins.Mount（测试只关心 Auth）。
+func (r *router) mount() plugins.Mount {
+	return plugins.Mount{
+		Auth:   func(pattern string, h http.HandlerFunc) { r.routes[pattern] = h },
+		Public: func(pattern string, h http.HandlerFunc) { r.routes[pattern] = h },
+		Raw:    func(pattern string, h http.HandlerFunc) { r.routes[pattern] = h },
+	}
+}
+
+// serve 找到匹配的 handler（精确或前缀）并执行。
+func (r *router) serve(t *testing.T, req *http.Request) *httptest.ResponseRecorder {
+	t.Helper()
+	h, ok := r.routes[req.URL.Path]
+	if !ok {
+		// 前缀路由
+		best := ""
+		for pattern := range r.routes {
+			if len(pattern) < len(req.URL.Path) && req.URL.Path[:len(pattern)] == pattern && len(pattern) > len(best) {
+				best = pattern
+				h = r.routes[pattern]
+				ok = true
+			}
+		}
+	}
+	require.True(t, ok, "no route for %s %s", req.Method, req.URL.Path)
+	w := httptest.NewRecorder()
+	h(w, req)
+	return w
+}
+
+func newReq(t *testing.T, method, target, projectPath string, body any) *http.Request {
+	t.Helper()
+	var r *http.Request
+	if body != nil {
+		r = httptest.NewRequest(method, target, jsonBody(t, body))
+		r.Header.Set("Content-Type", "application/json")
+	} else {
+		r = httptest.NewRequest(method, target, http.NoBody)
+	}
+	if projectPath != "" {
+		r.AddCookie(&http.Cookie{Name: model.ScopedCookieName("clawbench_project"), Value: projectPath})
+	}
+	return r
+}
+
+func jsonBody(t *testing.T, v any) io.Reader {
+	b, err := json.Marshal(v)
+	require.NoError(t, err)
+	return bytes.NewReader(b)
+}
+
+// workflowGraph 三节点直线图。
+func workflowGraph() Graph {
+	return lineGraph("a", "b", "c").normalized()
+}
+
+// useRouteFixtureDB 给路由测试准备一个真实 store 连接。
+//
+// 路由处理函数走 httpx.RequireProject → store.ProjectIDForPath，读的是 store
+// 的全局连接；useFixtureDB 的内存库只替换本包的 dbHooks，store 仍然没初始化，
+// 于是每个请求都 500。这里用临时文件把 store 打开，并让本包的钩子指向同一份
+// 连接，两边看到同一张 projects 表。
+func useRouteFixtureDB(t *testing.T) {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "wf-routes.db")
+	require.NoError(t, store.Open(path))
+	_, err := store.WriteExec(workflowFixtureSchema)
+	require.NoError(t, err)
+	old := dbHooks
+	dbHooks.read = func() dbReader { return store.ReadDB() }
+	dbHooks.write = func() dbWriter { return store.WriteDB() }
+	t.Cleanup(func() {
+		dbHooks = old
+		store.Close()
+	})
+}
+
+// newProjectDir 造一个临时项目目录（规范化为真实路径，与 store 的规范化一致）。
+// macOS 的 /var → /private/var 是符号链接，EvalSymlinks 让断言拿到服务端实际
+// 存下来的那个路径。
+func newProjectDir(t *testing.T) string {
+	t.Helper()
+	resolved, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+	return resolved
+}
+
+func TestRoutes_WorkflowCRUD(t *testing.T) {
+	useRouteFixtureDB(t)
+	project := newProjectDir(t)
+	r := newRouter()
+	MountWorkflowRoutes(r.mount())
+
+	// 新建
+	w := r.serve(t, newReq(t, http.MethodPost, "/api/workflows", project, map[string]any{
+		"name":  "评审",
+		"graph": workflowGraph(),
+	}))
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	var created workflowDetail
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &created))
+	require.NotEmpty(t, created.ID)
+	require.Equal(t, 3, created.NodeCount)
+	require.Equal(t, []string{"claude"}, created.Agents)
+
+	// 列表
+	w = r.serve(t, newReq(t, http.MethodGet, "/api/workflows", project, nil))
+	require.Equal(t, http.StatusOK, w.Code)
+	var list struct {
+		Workflows []workflowSummary `json:"workflows"`
+	}
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &list))
+	require.Len(t, list.Workflows, 1)
+
+	// 详情
+	w = r.serve(t, newReq(t, http.MethodGet, "/api/workflows/"+created.ID, project, nil))
+	require.Equal(t, http.StatusOK, w.Code)
+	var detail workflowDetail
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &detail))
+	require.Len(t, detail.Graph.Nodes, 3)
+
+	// PATCH 改名
+	w = r.serve(t, newReq(t, http.MethodPatch, "/api/workflows/"+created.ID, project, map[string]any{"name": "改名后"}))
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	var renamed workflowDetail
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &renamed))
+	require.Equal(t, "改名后", renamed.Name)
+
+	// 检查清单
+	w = r.serve(t, newReq(t, http.MethodGet, "/api/workflows/"+created.ID+"/check", project, nil))
+	require.Equal(t, http.StatusOK, w.Code)
+	var chk struct {
+		Issues   []Issue `json:"issues"`
+		Runnable bool    `json:"runnable"`
+	}
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &chk))
+	require.Empty(t, chk.Issues)
+	require.True(t, chk.Runnable)
+
+	// 保存（PUT）
+	w = r.serve(t, newReq(t, http.MethodPut, "/api/workflows/"+created.ID, project, map[string]any{
+		"name":  "改名后",
+		"graph": lineGraph("x", "y"),
+	}))
+	require.Equal(t, http.StatusOK, w.Code)
+
+	// 删除
+	w = r.serve(t, newReq(t, http.MethodDelete, "/api/workflows/"+created.ID, project, nil))
+	require.Equal(t, http.StatusOK, w.Code)
+
+	w = r.serve(t, newReq(t, http.MethodGet, "/api/workflows/"+created.ID, project, nil))
+	require.Equal(t, http.StatusNotFound, w.Code)
+}
+
+func TestRoutes_WorkflowValidationErrorShape(t *testing.T) {
+	useRouteFixtureDB(t)
+	project := newProjectDir(t)
+	r := newRouter()
+	MountWorkflowRoutes(r.mount())
+
+	// 缺入口的环图：400 + details 带 nodeId。
+	bad := Graph{Version: 1, Nodes: []Node{node("a", NodeTypeAgent), node("b", NodeTypeAgent)}}
+	bad.Edges = []Edge{edge("e1", "a", "b"), edge("e2", "b", "a")}
+	w := r.serve(t, newReq(t, http.MethodPost, "/api/workflows", project, map[string]any{
+		"name": "环", "graph": bad.normalized(),
+	}))
+	require.Equal(t, http.StatusBadRequest, w.Code)
+	var body struct {
+		Error   string  `json:"error"`
+		Code    int     `json:"code"`
+		Details []Issue `json:"details"`
+	}
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &body))
+	require.NotEmpty(t, body.Error)
+	require.Equal(t, http.StatusBadRequest, body.Code)
+	require.NotEmpty(t, body.Details)
+}
+
+func TestRoutes_ProjectIsolation(t *testing.T) {
+	useRouteFixtureDB(t)
+	dirA, dirB := newProjectDir(t), newProjectDir(t)
+	r := newRouter()
+	MountWorkflowRoutes(r.mount())
+
+	w := r.serve(t, newReq(t, http.MethodPost, "/api/workflows", dirA, map[string]any{"name": "A", "graph": workflowGraph()}))
+	require.Equal(t, http.StatusOK, w.Code)
+	var created workflowDetail
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &created))
+
+	// 另一个项目读不到。
+	w = r.serve(t, newReq(t, http.MethodGet, "/api/workflows/"+created.ID, dirB, nil))
+	require.Equal(t, http.StatusForbidden, w.Code)
+
+	// 列表也按项目隔离。
+	w = r.serve(t, newReq(t, http.MethodGet, "/api/workflows", dirB, nil))
+	require.Equal(t, http.StatusOK, w.Code)
+	var list struct {
+		Workflows []workflowSummary `json:"workflows"`
+	}
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &list))
+	require.Empty(t, list.Workflows)
+}
+
+func TestRoutes_RunsListAndDetail(t *testing.T) {
+	useRouteFixtureDB(t)
+	project := newProjectDir(t)
+	projectID, err := projectIDFor(t, project)
+	require.NoError(t, err)
+
+	run := &Run{
+		ID: "wfr_1", WorkflowID: "wf", WorkflowName: "评审", ProjectID: projectID,
+		Snapshot: lineGraph("a", "b").normalized(), Status: RunSucceeded,
+		SessionID: "sess_1", Trigger: TriggerManual, TotalNodes: 2, DoneNodes: 2,
+	}
+	require.NoError(t, insertRun(run))
+	require.NoError(t, insertRunNode(&RunNode{
+		RunID: "wfr_1", NodeID: "a", NodeName: "方案", NodeType: "agent", SessionID: "node_sess_1", Status: NodeSucceeded,
+	}))
+
+	r := newRouter()
+	MountWorkflowRoutes(r.mount())
+
+	// 列表：按 sessionId 过滤（前端会话行用）。
+	w := r.serve(t, newReq(t, http.MethodGet, "/api/workflow-runs?sessionId=sess_1", project, nil))
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	var list struct {
+		Runs []runSummary `json:"runs"`
+	}
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &list))
+	require.Len(t, list.Runs, 1)
+	require.Equal(t, "wfr_1", list.Runs[0].ID)
+
+	w = r.serve(t, newReq(t, http.MethodGet, "/api/workflow-runs?sessionId=other", project, nil))
+	require.Equal(t, http.StatusOK, w.Code)
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &list))
+	require.Empty(t, list.Runs)
+
+	// 详情：节点字段是 camelCase，nodeName / sessionId 必须有。
+	w = r.serve(t, newReq(t, http.MethodGet, "/api/workflow-runs/wfr_1", project, nil))
+	require.Equal(t, http.StatusOK, w.Code)
+	var detail map[string]any
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &detail))
+	nodes, ok := detail["nodes"].([]any)
+	require.True(t, ok)
+	require.Len(t, nodes, 1)
+	nodeMap := nodes[0].(map[string]any)
+	require.Equal(t, "a", nodeMap["nodeId"])
+	require.Equal(t, "方案", nodeMap["nodeName"])
+	require.Equal(t, "node_sess_1", nodeMap["sessionId"])
+	require.Equal(t, "succeeded", nodeMap["status"])
+	_, hasPascal := nodeMap["SessionID"]
+	require.False(t, hasPascal, "不能出现 PascalCase 字段")
+
+	// 跨项目访问被拒。
+	other := newProjectDir(t)
+	w = r.serve(t, newReq(t, http.MethodGet, "/api/workflow-runs/wfr_1", other, nil))
+	require.Equal(t, http.StatusForbidden, w.Code)
+}
+
+func TestRoutes_RunRequiresConfig(t *testing.T) {
+	useRouteFixtureDB(t)
+	project := newProjectDir(t)
+	r := newRouter()
+	MountWorkflowRoutes(r.mount())
+
+	// 空提示词的 agent 节点：能保存（结构合法），但运行前检查应报配置缺失。
+	g := Graph{Version: 1, Nodes: []Node{{ID: "a", Type: NodeTypeAgent, Name: "a", AgentID: "claude"}}}
+	w := r.serve(t, newReq(t, http.MethodPost, "/api/workflows", project, map[string]any{"name": "空", "graph": g.normalized()}))
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+	var created workflowDetail
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &created))
+
+	w = r.serve(t, newReq(t, http.MethodGet, "/api/workflows/"+created.ID+"/check", project, nil))
+	require.Equal(t, http.StatusOK, w.Code)
+	var chk struct {
+		Issues   []Issue `json:"issues"`
+		Runnable bool    `json:"runnable"`
+	}
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &chk))
+	require.False(t, chk.Runnable)
+	require.NotEmpty(t, chk.Issues)
+
+	// 运行被拦（400 + details）。
+	w = r.serve(t, newReq(t, http.MethodPost, "/api/workflows/"+created.ID+"/run", project, map[string]any{}))
+	require.Equal(t, http.StatusBadRequest, w.Code)
+}
+
+// projectIDFor 建项目行并返回 id（httpx.RequireProject 走 cookie，不建行也能读，
+// 但 workflow 的 project_id 来自 ProjectIDForPath，所以这里显式建）。
+func projectIDFor(t *testing.T, dir string) (int64, error) {
+	t.Helper()
+	_, err := writeExec(`INSERT INTO projects (path, name) VALUES (?, ?)`, dir, "p")
+	if err != nil {
+		return 0, err
+	}
+	var id int64
+	err = readDB().QueryRow(`SELECT id FROM projects WHERE path = ?`, dir).Scan(&id)
+	return id, err
+}

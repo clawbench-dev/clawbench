@@ -125,6 +125,10 @@ type TurnResult struct {
 	CancelReason string
 	Err          string
 	Empty        bool
+	// Asked is true when the turn emitted a question card and is therefore
+	// waiting for the user's answer. The workflow engine maps it to
+	// waiting_input; a normal completion leaves it false.
+	Asked bool
 
 	// ReceivedTerminal is true when the backend sent a terminal event
 	// (done/error). False means the event channel closed without one — the
@@ -465,6 +469,7 @@ func (at *activeTurn) runTurnFinalize() TurnResult {
 	result := TurnResult{
 		CancelReason:     runResult.CancelReason,
 		ReceivedTerminal: runResult.ReceivedTerminal,
+		Asked:            runResult.Asked,
 		MsgID:            at.msgID,
 	}
 	// A reason the executor recorded on purpose passes through verbatim; only a

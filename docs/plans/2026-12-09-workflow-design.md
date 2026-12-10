@@ -617,9 +617,13 @@ WHERE id=? AND exec_seq=? AND status IN ('running','waiting_input','waiting_appr
 
 **确认卡片存什么**：它是一条消息里的 `tool_use` 块，`Name="WorkflowConfirm"`：
 
-- `Input`：`{runId, nodeId, title, preview}`
+- `Input`：`{runId, nodeId, title, preview, rejectTo, kind}`
+  - `rejectTo` 是打回目标节点的**名字**（没有目标时为空），卡片上写「将打回到「X」」
+  - `kind`：`"confirm"` 是首次确认；`"budget"` 是返工次数用完后的第二张卡（标题「返工次数已用完，放行还是中止？」），此时「通过」= 人工放行一次、不消耗预算，「打回」= 运行直接失败
 - `Output`：空 = 待处理；处理完写 `{"action":"approve|reject|abort","comment":"…"}`
+- 落库必须用对象信封 `{"blocks":[…]}`：裸数组会被前端当正文渲染，刷新后卡片消失（已踩过）
 - 处理时先做状态机校验（只有 `waiting_approval` 能处理），再改写这条消息的块（`UpdateMessageContent`）；刷新后按 `Output` 渲染成「已通过 / 已打回」，按钮不再可点
+- `Output` 在工具块里是 **JSON 字符串**，前端解析时先 `JSON.parse`（对象也认），否则卡片永远停在「等你确认」（已踩过）
 - 只处理一次：重复点击要么被状态机拒绝，要么看到已处理
 
 **超时**：

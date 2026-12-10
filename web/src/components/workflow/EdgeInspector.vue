@@ -1,0 +1,248 @@
+<template>
+  <aside class="wf-inspector">
+    <div class="wf-inspector-head">
+      <span class="wf-inspector-title">
+        <GitBranch :size="14" />
+        {{ t('workflow.edge.title') }}
+      </span>
+      <button class="wf-inspector-delete" :title="t('workflow.edge.delete')" @click="$emit('delete')">
+        <Trash2 :size="14" />
+      </button>
+    </div>
+
+    <div class="wf-field">
+      <label class="wf-label">{{ t('workflow.edge.fromTo') }}</label>
+      <div class="wf-readonly">{{ fromName }} → {{ toName }}</div>
+    </div>
+
+    <div class="wf-field">
+      <label class="wf-label">{{ t('workflow.edge.when') }}</label>
+      <SegmentedTabs
+        :model-value="edge.when || 'success'"
+        :options="[
+          { value: 'success', label: t('workflow.edge.whenSuccess') },
+          { value: 'failure', label: t('workflow.edge.whenFailure') },
+          { value: 'always', label: t('workflow.edge.whenAlways') },
+        ]"
+        @update:model-value="(v: string) => (edge.when = v as EdgeWhen)"
+      />
+    </div>
+
+    <div class="wf-field">
+      <label class="wf-label">{{ t('workflow.edge.condition') }}</label>
+      <MenuSelect
+        :model-value="edge.condition.type"
+        :options="[
+          { value: 'none', label: t('workflow.edge.condNone') },
+          { value: 'route', label: t('workflow.edge.condRoute') },
+        ]"
+        block
+        :disabled="readonly"
+        @update:model-value="onConditionChange"
+      />
+      <input
+        v-if="edge.condition.type === 'route'"
+        :value="(edge.condition.values || []).join(',')"
+        class="wf-input"
+        :disabled="readonly"
+        :placeholder="t('workflow.edge.condRoutePlaceholder')"
+        @input="onRouteInput"
+      />
+      <p v-if="edge.condition.type === 'route'" class="wf-hint">{{ t('workflow.edge.condRouteHint') }}</p>
+    </div>
+
+    <label class="wf-switch-row">
+      <span class="wf-switch">
+        <input v-model="edge.default" type="checkbox" :disabled="readonly" />
+        <span class="wf-switch-track"></span>
+      </span>
+      <span class="wf-switch-label">{{ t('workflow.edge.isDefault') }}</span>
+    </label>
+    <p class="wf-hint">{{ t('workflow.edge.isDefaultHint') }}</p>
+
+    <div class="wf-field">
+      <label class="wf-label">{{ t('workflow.edge.label') }}</label>
+      <input v-model="edge.label" class="wf-input" :disabled="readonly" :placeholder="t('workflow.edge.labelPlaceholder')" />
+    </div>
+
+    <div v-if="isBackEdge" class="wf-field">
+      <label class="wf-label">{{ t('workflow.edge.maxLoops') }}</label>
+      <input v-model.number="edge.maxLoops" type="number" class="wf-input" min="1" max="20" :disabled="readonly" />
+      <p class="wf-hint">{{ t('workflow.edge.maxLoopsHint') }}</p>
+    </div>
+    <p v-else-if="!edge.default" class="wf-hint wf-hint-warn">{{ t('workflow.edge.notBackEdge') }}</p>
+  </aside>
+</template>
+
+<script setup lang="ts">
+/**
+ * Right-hand panel for the selected edge. Same in-place editing model as the
+ * node inspector; the canvas owns persistence and validation.
+ */
+import { computed } from 'vue'
+import { useI18n } from 'vue-i18n'
+import { GitBranch, Trash2 } from 'lucide-vue-next'
+import MenuSelect from '@/components/common/MenuSelect.vue'
+import SegmentedTabs from '@/components/common/SegmentedTabs.vue'
+import type { EdgeWhen, WorkflowEdge } from './api'
+
+const props = defineProps<{
+  edge: WorkflowEdge
+  fromName: string
+  toName: string
+  /** 目标在上游 ⇒ 回边，才显示循环上限。 */
+  isBackEdge: boolean
+  readonly: boolean
+}>()
+
+defineEmits<{ delete: [] }>()
+
+const { t } = useI18n()
+
+const edge = computed(() => props.edge)
+
+function onConditionChange(v: unknown) {
+  props.edge.condition.type = String(v) === 'route' ? 'route' : 'none'
+  if (props.edge.condition.type === 'none') props.edge.condition.values = []
+}
+
+function onRouteInput(e: Event) {
+  const raw = (e.target as HTMLInputElement).value
+  props.edge.condition.values = raw
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean)
+}
+</script>
+
+<style scoped>
+.wf-inspector {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-3);
+  overflow-y: auto;
+  height: 100%;
+}
+
+.wf-inspector-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.wf-inspector-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-semibold);
+  color: var(--text-primary);
+}
+
+.wf-inspector-delete {
+  border: none;
+  background: none;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.wf-inspector-delete:hover {
+  color: var(--color-danger, #d33);
+}
+
+.wf-field {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.wf-label {
+  font-size: var(--font-size-xs);
+  color: var(--text-secondary);
+}
+
+.wf-readonly {
+  font-size: var(--font-size-xs);
+  color: var(--text-primary);
+  padding: calc(4 * var(--dp)) var(--space-3);
+  border-radius: var(--radius-sm);
+  background: var(--bg-hover);
+}
+
+.wf-input {
+  width: 100%;
+  box-sizing: border-box;
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+  background: var(--bg-primary);
+  color: var(--text-primary);
+  font-size: var(--font-size-xs);
+  padding: calc(4 * var(--dp)) var(--space-3);
+}
+
+.wf-switch-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.wf-switch {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+}
+
+.wf-switch input {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  margin: 0;
+  cursor: pointer;
+}
+
+.wf-switch-track {
+  width: calc(30 * var(--dp));
+  height: calc(17 * var(--dp));
+  border-radius: var(--radius-full);
+  background: var(--border-color);
+  position: relative;
+  transition: background var(--duration-base);
+}
+
+.wf-switch-track::after {
+  content: '';
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: calc(13 * var(--dp));
+  height: calc(13 * var(--dp));
+  border-radius: 50%;
+  background: #fff;
+  transition: transform var(--duration-base);
+}
+
+.wf-switch input:checked + .wf-switch-track {
+  background: var(--accent-color);
+}
+
+.wf-switch input:checked + .wf-switch-track::after {
+  transform: translateX(calc(13 * var(--dp)));
+}
+
+.wf-switch-label {
+  font-size: var(--font-size-xs);
+  color: var(--text-primary);
+}
+
+.wf-hint {
+  margin: 0;
+  font-size: calc(10 * var(--dp));
+  color: var(--text-muted);
+}
+
+.wf-hint-warn {
+  color: var(--color-warning, #e08a00);
+}
+</style>

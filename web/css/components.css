@@ -1995,7 +1995,11 @@
     .stats-tab-bar,
     .terminal-tab-bar,
     .terminal-empty-header,
-    .browser-header
+    .browser-header,
+    /* Workflow: the library header and the canvas header. Both draw their own
+       glyph + title, and both are reached from the dock like any other panel. */
+    .wf-list-header,
+    .wf-canvas-header
 ) {
     /* ONE row height for every panel header, in BOTH layouts. It used to be
        declared wide-screen only, so narrow screens fell back to each panel's

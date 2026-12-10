@@ -22,6 +22,7 @@ export const TEST_DOCK_TAB_IDS: readonly string[] = [
   'forge',
   'browser',
   'tasks',
+  'workflow',
   'terminal',
   'stats',
   'mail',

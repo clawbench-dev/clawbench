@@ -1395,6 +1395,8 @@ CREATE TABLE IF NOT EXISTS scheduled_tasks (
 	session_id TEXT,
 	app_id TEXT NOT NULL DEFAULT '',
 	target_session_id TEXT NOT NULL DEFAULT '',
+	target_kind TEXT NOT NULL DEFAULT 'prompt',
+	workflow_id TEXT NOT NULL DEFAULT '',
 	status TEXT NOT NULL DEFAULT 'active',
 	repeat_mode TEXT NOT NULL DEFAULT 'unlimited',
 	max_runs INTEGER DEFAULT 0,

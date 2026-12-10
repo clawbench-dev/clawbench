@@ -606,7 +606,7 @@ func TestServeTaskByID_Executions(t *testing.T) {
 		Prompt:      "Test",
 		RepeatMode:  "unlimited",
 	}
-	_ = s.AddTask(task)
+	require.NoError(t, s.AddTask(task))
 
 	// Create a scheduled session + messages + task_execution
 	sessionID, err := service.CreateSession(env.ProjectDir, "claude", "Exec Task", "coder", "", "default", "scheduled")

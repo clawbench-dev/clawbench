@@ -1,0 +1,101 @@
+/**
+ * 模板：新建流程时预填的节点、提示词和位置（规格 12.2）。
+ *
+ * 模板只是预填，机制上仍是普通节点——不引入「模板类型」。
+ */
+import type { WorkflowGraph, WorkflowNode, WorkflowEdge } from './api'
+import { SELF_CHECK_TEMPLATE } from './graphAdapter'
+
+export type TemplateId = 'blank' | 'makerReviewer' | 'parallelReview'
+
+export interface TemplateOption {
+  id: TemplateId
+  titleKey: string
+  descKey: string
+}
+
+export const TEMPLATE_OPTIONS: TemplateOption[] = [
+  { id: 'makerReviewer', titleKey: 'workflow.list.tplMakerReviewer', descKey: 'workflow.list.tplMakerReviewerDesc' },
+  { id: 'parallelReview', titleKey: 'workflow.list.tplParallelReview', descKey: 'workflow.list.tplParallelReviewDesc' },
+  { id: 'blank', titleKey: 'workflow.list.tplBlank', descKey: 'workflow.list.tplBlankDesc' },
+]
+
+let seq = 0
+function nid(prefix: string): string {
+  seq += 1
+  return `${prefix}${Date.now().toString(36)}${seq}`
+}
+
+function agentNode(id: string, name: string, x: number, y: number, prompt: string): WorkflowNode {
+  return {
+    id,
+    type: 'agent',
+    name,
+    x,
+    y,
+    agentId: '',
+    model: '',
+    prompt,
+    allowQuestion: false,
+    maxRetries: 0,
+    retryDelaySec: 2,
+    timeoutSec: 1800,
+    confirm: { enabled: false, rejectTo: '', maxReworks: 2 },
+  }
+}
+
+function edge(from: string, to: string, label = ''): WorkflowEdge {
+  return { id: nid('e'), from, to, when: 'success', condition: { type: 'none' }, default: false, label, maxLoops: 3 }
+}
+
+const REVIEW_PROMPT = `只挑问题，不要重写。逐条列出：问题是什么、为什么是问题、建议怎么改。
+
+待评审内容：
+{{prev}}
+
+${SELF_CHECK_TEMPLATE}`
+
+/** 按模板生成一张新图。 */
+export function buildTemplateGraph(id: TemplateId): WorkflowGraph {
+  switch (id) {
+    case 'makerReviewer': {
+      const a = nid('n')
+      const b = nid('n')
+      return {
+        version: 1,
+        nodes: [
+          agentNode(a, '执行', 40, 60, `根据下面的输入完成任务，给出完整产出。\n\n{{input}}`),
+          agentNode(b, '评审', 260, 60, REVIEW_PROMPT),
+        ],
+        edges: [edge(a, b)],
+      }
+    }
+    case 'parallelReview': {
+      const prepare = nid('n')
+      const r1 = nid('n')
+      const r2 = nid('n')
+      const r3 = nid('n')
+      const sum = nid('n')
+      return {
+        version: 1,
+        nodes: [
+          agentNode(prepare, '准备', 40, 140, `根据下面的输入整理一份待评审的材料。\n\n{{input}}`),
+          agentNode(r1, '评审 · 正确性', 220, 20, REVIEW_PROMPT),
+          agentNode(r2, '评审 · 完整性', 220, 140, REVIEW_PROMPT),
+          agentNode(r3, '评审 · 可维护性', 220, 260, REVIEW_PROMPT),
+          agentNode(sum, '汇总意见', 400, 140, `综合下面几路评审意见，给出最终结论和修改清单（按优先级排序）。\n\n{{prev}}`),
+        ],
+        edges: [edge(prepare, r1), edge(prepare, r2), edge(prepare, r3), edge(r1, sum), edge(r2, sum), edge(r3, sum)],
+      }
+    }
+    case 'blank':
+    default: {
+      const a = nid('n')
+      return {
+        version: 1,
+        nodes: [agentNode(a, '开始', 40, 60, `{{input}}`)],
+        edges: [],
+      }
+    }
+  }
+}

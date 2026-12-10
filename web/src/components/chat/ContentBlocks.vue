@@ -328,6 +328,16 @@
       </template>
       <!-- Tool use block -->
       <template v-else-if="block.type === 'tool_use'">
+        <!-- Workflow 「需确认」: the engine parks a node on this tool call; the
+             answer goes back through the run API, not as a chat message. -->
+        <WorkflowConfirmCard
+          v-if="isWorkflowConfirmTool(block.name)"
+          class="chat-workflow-confirm"
+          :input="block.input"
+          :output="block.output"
+          :read-only="readOnly"
+          @submitted="$emit('workflow-confirm-submitted', $event)"
+        />
         <!-- Inline-declared tools: unified interactive card (status strip + body
              in one box). An app's `toolRenderers[]` entry that asked for
              `inline` draws its body with its own module; the platform has no
@@ -337,7 +347,7 @@
              `inline` is the DECLARATION's presentation, not a name list: the
              single resolution entry in utils/renderers.ts is the only place
              that says how a tool appears (design: 「呈现方式」「解析与优先级」). -->
-        <div v-if="isInlinePresentationTool(block.name)" class="tool-detail chat-inline-card" :class="!block.done ? 'is-pending' : ''" :data-tool-name="block.name" :data-category="getToolIcon(block.name).category" :data-session-id="sessionId" :data-tool-call-id="block.id" @click="handleToolDetailClick">
+        <div v-else-if="isInlinePresentationTool(block.name)" class="tool-detail chat-inline-card" :class="!block.done ? 'is-pending' : ''" :data-tool-name="block.name" :data-category="getToolIcon(block.name).category" :data-session-id="sessionId" :data-tool-call-id="block.id" @click="handleToolDetailClick">
           <div class="chat-card-strip" @click.stop="handleToolClick(block, key(bi), absIdx(bi))">
             <component :is="getToolIcon(block.name).icon" :size="12" class="tool-icon" />
             <span class="tool-name">{{ toolDisplayName(block.name, block.input, block.display_name) }}</span>
@@ -578,6 +588,8 @@ import { Brain, ChevronDown, ChevronUp, AlertCircle, AlertTriangle, XCircle, Che
 import RichTextBlock from '@/components/chat/RichTextBlock.vue'
 import CardHost from '@/components/chat/CardHost.vue'
 import ToolRenderHost from '@/components/chat/ToolRenderHost.vue'
+import WorkflowConfirmCard from '@/components/workflow/WorkflowConfirmCard.vue'
+import { isWorkflowConfirmTool } from '@/components/workflow/confirmCard'
 import LoginCommandButton from '@/components/chat/LoginCommandButton.vue'
 import LoginQRButton from '@/components/chat/LoginQRButton.vue'
 import LoadingIndicator from '@/components/common/LoadingIndicator.vue'
@@ -1122,7 +1134,7 @@ const props = defineProps({
   role: { type: String, default: '' },
 })
 
-const emit = defineEmits(['toggle-tool', 'show-tool-detail', 'task-card-click', 'open-app', 'send-message', 'render-flush', 'resume-session', 'reset-session'])
+const emit = defineEmits(['toggle-tool', 'show-tool-detail', 'task-card-click', 'open-app', 'send-message', 'render-flush', 'resume-session', 'reset-session', 'workflow-confirm-submitted'])
 
 // A live tool turns done later (the component is already mounted, so onMounted
 // never fires again): re-run the inline-detail trigger whenever the set of

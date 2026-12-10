@@ -502,8 +502,9 @@ func (s *Scheduler) LoadTasksFromDB(projectPath string) error {
 		if task.IsEventTriggered() {
 			continue
 		}
-		// Validate agent_id against loaded agents
-		if !model.HasAgent(task.AgentID) {
+		// Validate agent_id against loaded agents. A workflow task has no agent
+		// of its own (each node carries one), so it must not be skipped here.
+		if task.TargetKind != "workflow" && !model.HasAgent(task.AgentID) {
 			// Skip registration but do NOT pause — the agent may not be loaded yet
 			// (e.g., if agents haven't been loaded yet). The task stays active in DB and
 			// will be registered on next restart when agents are available.
@@ -1230,34 +1231,44 @@ func (s *Scheduler) executeTask(task *model.ScheduledTask, projectPath string, t
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	agent := model.GetAgent(task.AgentID)
-	if agent == nil {
-		slog.Error(
-			"agent not found for task, pausing",
-			slog.String("agent_id", task.AgentID),
-			slog.Int64("task_id", task.ID),
-			slog.String("name", task.Name),
-		)
-		s.PauseTask(task.ID)
-		return
-	}
+	// A workflow task has no agent of its own: the nodes carry their own. Skip
+	// the agent/backend checks for it (they would PauseTask on the empty
+	// agent_id), run the same pre-AI gate below, and branch after it. The
+	// branch must stay before the AI path because GetAgent runs before the
+	// gate — putting the branch after the gate would never be reached.
+	isWorkflow := task.TargetKind == "workflow"
+	var agent *model.Agent
+	var backendName string
+	if !isWorkflow {
+		agent = model.GetAgent(task.AgentID)
+		if agent == nil {
+			slog.Error(
+				"agent not found for task, pausing",
+				slog.String("agent_id", task.AgentID),
+				slog.Int64("task_id", task.ID),
+				slog.String("name", task.Name),
+			)
+			s.PauseTask(task.ID)
+			return
+		}
 
-	// An agent with no backend cannot run a turn: the backend name selects the
-	// AI implementation, the session row's backend column and every per-backend
-	// branch downstream. This used to fall back to a literal "codebuddy", which
-	// silently ran the task under an unrelated backend and wrote the resulting
-	// session under that name — the failure then looked like a codebuddy bug.
-	// Such a row should not exist; if it does, stop and say so.
-	backendName := agent.Backend
-	if backendName == "" {
-		slog.Error(
-			"task run aborted: agent has no backend",
-			slog.String("agent_id", agent.ID),
-			slog.Int64("task_id", task.ID),
-			slog.String("name", task.Name),
-		)
-		s.PauseTask(task.ID)
-		return
+		// An agent with no backend cannot run a turn: the backend name selects the
+		// AI implementation, the session row's backend column and every per-backend
+		// branch downstream. This used to fall back to a literal "codebuddy", which
+		// silently ran the task under an unrelated backend and wrote the resulting
+		// session under that name — the failure then looked like a codebuddy bug.
+		// Such a row should not exist; if it does, stop and say so.
+		backendName = agent.Backend
+		if backendName == "" {
+			slog.Error(
+				"task run aborted: agent has no backend",
+				slog.String("agent_id", agent.ID),
+				slog.Int64("task_id", task.ID),
+				slog.String("name", task.Name),
+			)
+			s.PauseTask(task.ID)
+			return
+		}
 	}
 
 	// ── Pre-AI gating script phase ───────────────────────────────────────
@@ -1337,6 +1348,14 @@ func (s *Scheduler) executeTask(task *model.ScheduledTask, projectPath string, t
 			// A gate-closed run emits nothing: it is a deliberate no-op.
 			return
 		}
+	}
+
+	// Workflow tasks: the gate above has passed, so create the run and return.
+	// The run continues in the plugin's engine; SettleWorkflowTaskRun settles
+	// the execution row and the notification when it ends.
+	if isWorkflow {
+		s.startWorkflowTask(ctx, task, projectPath, triggerType)
+		return
 	}
 
 	// Where this run's conversation comes from: an existing conversation the
@@ -2151,7 +2170,7 @@ func truncateScriptOutput(s string, truncated bool) string {
 // taskFullColumns is the full SELECT list (28 columns + unread_count) scanned
 // by scanScheduledTask. Kept in one place so every full-row read lists the
 // columns in the same order the scanner expects.
-const taskFullColumns = `s.id, COALESCE(p.path, ''), s.name, s.cron_expr, s.agent_id, s.prompt, s.script, s.script_timeout, s.session_id, s.target_session_id,
+const taskFullColumns = `s.id, COALESCE(p.path, ''), s.name, s.cron_expr, s.agent_id, s.prompt, s.script, s.script_timeout, s.session_id, s.target_session_id, s.target_kind, s.workflow_id,
 	s.trigger_mode, s.event_types,
 	s.mail_account_id, s.mail_folder, s.mail_from, s.mail_subject, s.mail_body, s.mail_has_attachment, s.app_id,
 	s.status, s.repeat_mode, s.max_runs, s.last_run_at, s.next_run_at, s.run_count,
@@ -2164,7 +2183,7 @@ const taskFullColumns = `s.id, COALESCE(p.path, ''), s.name, s.cron_expr, s.agen
 func scanScheduledTask(t *model.ScheduledTask, scan func(dest ...any) error) error {
 	var lastRun, nextRun, lastRead sql.NullTime
 	var hasAttachment int
-	if err := scan(&t.ID, &t.ProjectPath, &t.Name, &t.CronExpr, &t.AgentID, &t.Prompt, &t.Script, &t.ScriptTimeout, &t.SessionID, &t.TargetSessionID, &t.TriggerMode, &t.EventTypes,
+	if err := scan(&t.ID, &t.ProjectPath, &t.Name, &t.CronExpr, &t.AgentID, &t.Prompt, &t.Script, &t.ScriptTimeout, &t.SessionID, &t.TargetSessionID, &t.TargetKind, &t.WorkflowID, &t.TriggerMode, &t.EventTypes,
 		&t.MailAccountID, &t.MailFolder, &t.MailFrom, &t.MailSubject, &t.MailBody, &hasAttachment, &t.AppID, &t.Status, &t.RepeatMode, &t.MaxRuns, &lastRun, &nextRun, &t.RunCount, &lastRead, &t.CreatedAt, &t.UpdatedAt, &t.UnreadCount); err != nil {
 		return err
 	}
@@ -2188,6 +2207,7 @@ func GetTasks(projectPath string) ([]model.ScheduledTask, error) {
 	var args []interface{}
 
 	if projectPath == "" {
+
 		query = `SELECT ` + taskFullColumns + `
 			FROM scheduled_tasks s
 			LEFT JOIN projects p ON p.id = s.project_id
@@ -2197,6 +2217,7 @@ func GetTasks(projectPath string) ([]model.ScheduledTask, error) {
 		if idErr != nil {
 			return nil, idErr
 		}
+
 		query = `SELECT ` + taskFullColumns + `
 			FROM scheduled_tasks s
 			LEFT JOIN projects p ON p.id = s.project_id
@@ -2212,6 +2233,7 @@ func GetTasks(projectPath string) ([]model.ScheduledTask, error) {
 
 	for rows.Next() {
 		var t model.ScheduledTask
+
 		if err := scanScheduledTask(&t, rows.Scan); err != nil {
 			return nil, err
 		}
@@ -2223,6 +2245,7 @@ func GetTasks(projectPath string) ([]model.ScheduledTask, error) {
 // GetTaskByID retrieves a single task by its ID.
 func GetTaskByID(id int64) (*model.ScheduledTask, error) {
 	var t model.ScheduledTask
+
 	row := store.ReadDB().QueryRow(
 		`SELECT `+taskFullColumns+`
 		FROM scheduled_tasks s
@@ -2243,11 +2266,11 @@ func insertTask(task *model.ScheduledTask) error {
 		return idErr
 	}
 	result, err := store.WriteExec(
-		`INSERT INTO scheduled_tasks (project_id, name, cron_expr, agent_id, prompt, script, script_timeout, session_id, target_session_id, trigger_mode, event_types,
+		`INSERT INTO scheduled_tasks (project_id, name, cron_expr, agent_id, prompt, script, script_timeout, session_id, target_session_id, target_kind, workflow_id, trigger_mode, event_types,
 			mail_account_id, mail_folder, mail_from, mail_subject, mail_body, mail_has_attachment, app_id,
 			status, repeat_mode, max_runs, next_run_at, run_count, created_at, updated_at)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		projectID, task.Name, task.CronExpr, task.AgentID, task.Prompt, task.Script, task.ScriptTimeout, task.SessionID, task.TargetSessionID, triggerModeOrDefault(task), task.EventTypes,
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		projectID, task.Name, task.CronExpr, task.AgentID, task.Prompt, task.Script, task.ScriptTimeout, task.SessionID, task.TargetSessionID, targetKindOrDefault(task), task.WorkflowID, triggerModeOrDefault(task), task.EventTypes,
 		task.MailAccountID, task.MailFolder, task.MailFrom, task.MailSubject, task.MailBody, boolInt(task.MailHasAttachment), task.AppID,
 		task.Status, task.RepeatMode, task.MaxRuns, task.NextRunAt, task.RunCount, task.CreatedAt, task.UpdatedAt,
 	)
@@ -2265,10 +2288,10 @@ func insertTask(task *model.ScheduledTask) error {
 // updateTask updates an existing task in the database.
 func updateTask(task *model.ScheduledTask) error {
 	_, err := store.WriteExec(
-		`UPDATE scheduled_tasks SET name=?, cron_expr=?, agent_id=?, prompt=?, script=?, script_timeout=?, session_id=?, target_session_id=?, trigger_mode=?, event_types=?,
+		`UPDATE scheduled_tasks SET name=?, cron_expr=?, agent_id=?, prompt=?, script=?, script_timeout=?, session_id=?, target_session_id=?, target_kind=?, workflow_id=?, trigger_mode=?, event_types=?,
 			mail_account_id=?, mail_folder=?, mail_from=?, mail_subject=?, mail_body=?, mail_has_attachment=?,
 			status=?, repeat_mode=?, max_runs=?, next_run_at=?, run_count=?, updated_at=CURRENT_TIMESTAMP WHERE id=?`,
-		task.Name, task.CronExpr, task.AgentID, task.Prompt, task.Script, task.ScriptTimeout, task.SessionID, task.TargetSessionID, triggerModeOrDefault(task), task.EventTypes,
+		task.Name, task.CronExpr, task.AgentID, task.Prompt, task.Script, task.ScriptTimeout, task.SessionID, task.TargetSessionID, targetKindOrDefault(task), task.WorkflowID, triggerModeOrDefault(task), task.EventTypes,
 		task.MailAccountID, task.MailFolder, task.MailFrom, task.MailSubject, task.MailBody, boolInt(task.MailHasAttachment),
 		task.Status, task.RepeatMode, task.MaxRuns, task.NextRunAt, task.RunCount, task.ID,
 	)
@@ -2653,6 +2676,15 @@ func triggerModeOrDefault(task *model.ScheduledTask) string {
 		return "cron"
 	}
 	return task.TriggerMode
+}
+
+// targetKindOrDefault normalizes the execution target. An empty value is the
+// schema default "prompt"; only an explicit "workflow" takes the other path.
+func targetKindOrDefault(task *model.ScheduledTask) string {
+	if task.TargetKind == "" {
+		return "prompt"
+	}
+	return task.TargetKind
 }
 
 // —— 应用自建任务的按归属查询 ——

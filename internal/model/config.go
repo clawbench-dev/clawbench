@@ -328,7 +328,8 @@ type Config struct {
 	PdfTrans PdfTransConfig `yaml:"pdftrans"`
 	// Browser 是客户端内嵌浏览器页签的总开关（AI 通过内置 MCP 的
 	// browser_* 工具驱动它）。默认开，见 internal/plugin/config/browser.go。
-	Browser BrowserConfig `yaml:"browser"`
+	Browser  BrowserConfig  `yaml:"browser"`
+	Workflow WorkflowConfig `yaml:"workflow"` // Workflow engine limits (concurrency, run timeout, cron wait timeout)
 	// MCP is the global MCP server list shared by every ACP agent. Agents only
 	// store a policy (all / none / selected), never the definitions — see
 	// internal/model/mcp.go. CLI backends ignore it: they have no mcpServers
@@ -1655,4 +1656,16 @@ func (c *Config) SetForgePlatform(host, platform string) {
 		c.Forge.Platforms = make(map[string]string)
 	}
 	c.Forge.Platforms[host] = platform
+}
+
+// WorkflowConfig 是工作流引擎的运行上限（workflow.concurrency 等）。
+//
+// 这些值决定引擎怎么跑，不是某个设备的显示偏好，所以只放服务端配置。
+type WorkflowConfig struct {
+	// Concurrency 是同时执行的节点数上限。
+	Concurrency int `yaml:"concurrency"`
+	// RunTimeoutMin 是单次运行的总时长上限（分钟）；只统计非等待时间。
+	RunTimeoutMin int `yaml:"run_timeout_min"`
+	// CronWaitTimeoutMin 是定时触发时停在提问/确认上的最长时间（分钟）。
+	CronWaitTimeoutMin int `yaml:"cron_wait_timeout_min"`
 }

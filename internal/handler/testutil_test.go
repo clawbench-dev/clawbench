@@ -224,6 +224,8 @@ func setupTestEnv(t *testing.T) (*testEnv, func()) {
 			script_timeout INTEGER NOT NULL DEFAULT 0,
 			session_id TEXT,
 			target_session_id TEXT NOT NULL DEFAULT '',
+			target_kind TEXT NOT NULL DEFAULT 'prompt',
+			workflow_id TEXT NOT NULL DEFAULT '',
 			trigger_mode TEXT NOT NULL DEFAULT 'cron',
 			event_types TEXT NOT NULL DEFAULT '',
 			mail_account_id INTEGER NOT NULL DEFAULT 0,
@@ -258,6 +260,7 @@ func setupTestEnv(t *testing.T) (*testEnv, func()) {
 			script_stdout TEXT NOT NULL DEFAULT '',
 			script_stderr TEXT NOT NULL DEFAULT '',
 			script_duration_ms INTEGER NOT NULL DEFAULT 0,
+			workflow_run_id TEXT NOT NULL DEFAULT '',
 			message_id INTEGER NOT NULL DEFAULT 0,
 			created_at DATETIME DEFAULT CURRENT_TIMESTAMP
 		);

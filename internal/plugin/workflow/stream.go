@@ -1,0 +1,190 @@
+package workflow
+
+import (
+	"fmt"
+	"log/slog"
+
+	"clawbench/internal/ai"
+	"clawbench/internal/model"
+	"clawbench/internal/service"
+	"clawbench/internal/ws"
+)
+
+// stream.go 往运行会话写消息（规格 11.2）。
+//
+// AddSystemMessage 只落库、不广播；每条系统消息都要配一次 ws.EmitToSession，
+// 否则用户要刷新才看得到（执行器里也是两步）。
+
+// streamHooks 是本包写运行会话的接缝。生产直接调 service；测试换成假实现，
+// 免得引擎用例依赖 chat_history / 会话表 / WS。每次都读，不缓存旧值。
+var streamHooks = struct {
+	system func(projectPath, sessionID, text string)
+	user   func(projectPath, sessionID, text string)
+	done   func(sessionID string)
+	finup  func(sessionID string, msgID int64)
+	card   func(projectPath, sessionID string, block model.ContentBlock) (int64, error)
+}{
+	system: defaultSystemMessage,
+	user:   defaultUserMessage,
+	done: func(sessionID string) {
+		if sessionID != "" {
+			ws.EmitToSession(sessionID, ai.StreamEvent{Type: "done"})
+		}
+	},
+	finup: defaultNodeFinalize,
+	card:  defaultCardMessage,
+}
+
+// emitSystem 写一条 system 消息并实时广播到运行会话。
+func emitSystem(projectPath, runSessionID, text string) {
+	streamHooks.system(projectPath, runSessionID, text)
+}
+
+// emitUser 写一条用户消息（运行输入 / 回答 / 打回意见）并广播。
+func emitUser(projectPath, runSessionID, text string) {
+	if text == "" {
+		return
+	}
+	streamHooks.user(projectPath, runSessionID, text)
+}
+
+func defaultSystemMessage(projectPath, runSessionID, text string) {
+	id, err := service.AddSystemMessage(projectPath, runSessionID, text)
+	if err != nil {
+		slog.Warn("workflow: write system message failed", "session", runSessionID, "err", err)
+		return
+	}
+	ws.EmitToSession(runSessionID, ai.StreamEvent{
+		Type:          "system_message",
+		SystemMessage: &ai.SystemMessageData{MessageID: id, Content: text},
+	})
+}
+
+func defaultUserMessage(projectPath, runSessionID, text string) {
+	id, err := service.AddChatMessage(projectPath, "workflow", runSessionID, "user", text, nil, false, "")
+	if err != nil {
+		slog.Warn("workflow: write user message failed", "session", runSessionID, "err", err)
+		return
+	}
+	ws.EmitToSession(runSessionID, ai.StreamEvent{
+		Type:        "user_message",
+		UserMessage: &ai.UserMessageData{MessageID: id, Content: text},
+	})
+}
+
+// streamStepStart 写「第 N 步 · 节点名 · 智能体」分隔行。
+func (e *engine) streamStepStart(run *Run, n Node) {
+	agent := agentDisplay(n.AgentID)
+	e.sys(run, fmt.Sprintf("第 %d 步 · %s · %s", e.stepIndex(n.ID), n.Name, agent))
+}
+
+// streamSkipped 写「已跳过」。
+func (e *engine) streamSkipped(run *Run, n Node) {
+	e.sys(run, fmt.Sprintf("第 %d 步 · %s 已跳过（分支未选中）", e.stepIndex(n.ID), n.Name))
+}
+
+// streamEdgeTaken 写边判定留痕：只写走了的那条（规格 11.2 / 吸收第 3 条）。
+func (e *engine) streamEdgeTaken(run *Run, from Node, e2 *Edge, to Node) {
+	label := e2.Label
+	if label == "" {
+		label = e2.ID
+	}
+	e.sys(run, fmt.Sprintf("「%s」走「%s」→「%s」", from.Name, label, to.Name))
+}
+
+// streamScriptMessage 写一条脚本节点的结果消息（命令、退出码、输出摘要）。
+func (e *engine) streamScriptMessage(st nodeStart, exitCode int, detail string) {
+	run := &Run{SessionID: st.RunSessionID}
+	head := fmt.Sprintf("脚本「%s」退出码 %d", st.Node.Name, exitCode)
+	if exitCode < 0 {
+		head = fmt.Sprintf("脚本「%s」未正常结束", st.Node.Name)
+	}
+	if detail != "" {
+		head += "\n" + clipText(detail, 1000)
+	}
+	e.sys(run, head)
+}
+
+// streamRunEnd 写运行结束的说明。
+func (e *engine) streamRunEnd(run *Run, summary string) {
+	e.sys(run, summary)
+}
+
+// sys 是 streamStepStart 等的底层：写一条系统消息。
+func (e *engine) sys(run *Run, text string) {
+	emitSystem(e.projectPath, run.SessionID, text)
+}
+
+// stepIndex 返回节点在快照里的 1-based 序号（展示用）。
+func (e *engine) stepIndex(nodeID string) int {
+	if e.idx == nil {
+		return 0
+	}
+	for i, id := range e.idx.nodeID {
+		if id == nodeID {
+			return i + 1
+		}
+	}
+	return 0
+}
+
+// agentDisplay 返回智能体的展示名。
+func agentDisplay(agentID string) string {
+	if agentID == "" {
+		return "脚本"
+	}
+	if a := model.GetAgent(agentID); a != nil && a.Name != "" {
+		return a.Name
+	}
+	return agentID
+}
+
+// ---- 确认卡片 / 提问卡片 ----
+
+// CardKind 是卡片工具的块名。前端按这个 name 渲染确认卡。
+const (
+	confirmToolName = "WorkflowConfirm"
+	askToolName     = "AskUserQuestion"
+)
+
+// confirmCardInput 是 WorkflowConfirm 块的 input（前端契约）。
+type confirmCardInput struct {
+	RunID    string `json:"runId"`
+	NodeID   string `json:"nodeId"`
+	Title    string `json:"title"`
+	Preview  string `json:"preview"`
+	RejectTo string `json:"rejectTo,omitempty"`
+	// Kind 区分「首次确认」与「返工次数用完后的放行确认」。
+	Kind string `json:"kind,omitempty"`
+}
+
+// writeCardMessage 往运行会话写一条只含一张卡片的 assistant 消息，并实时广播
+// 成一个新气泡（stream_start → final_blocks → stream_finalize），与群聊成员
+// 开新气泡的链路一致。
+func writeCardMessage(projectPath, runSessionID string, block model.ContentBlock) (int64, error) {
+	return streamHooks.card(projectPath, runSessionID, block)
+}
+
+func defaultCardMessage(projectPath, sessionID string, block model.ContentBlock) (int64, error) {
+	// 落库用对象信封（{"blocks":[…]}）：裸数组是早期形状，前端把整段 JSON 当
+	// 正文渲染，卡片在刷新后会消失。信封里没有 metadata——卡片消息不是模型
+	// 回复，没有生成信息可带。
+	content, err := marshalBlocks([]model.ContentBlock{block}, `{"blocks":[]}`)
+	if err != nil {
+		return 0, err
+	}
+	id, err := service.AddChatMessage(projectPath, "workflow", sessionID, "assistant", content, nil, false, "")
+	if err != nil {
+		return 0, err
+	}
+	ws.EmitToSession(sessionID, ai.StreamEvent{
+		Type:        "stream_start",
+		StreamStart: &ai.StreamStartData{MessageID: id},
+	})
+	ws.EmitToSession(sessionID, ai.StreamEvent{Type: "final_blocks", Blocks: []model.ContentBlock{block}})
+	ws.EmitToSession(sessionID, ai.StreamEvent{
+		Type:         "stream_finalize",
+		StreamFinish: &ai.StreamFinishData{MessageID: id},
+	})
+	return id, nil
+}

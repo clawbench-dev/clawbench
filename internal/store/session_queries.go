@@ -45,6 +45,13 @@ const (
 	// SessionTypeScheduled is one task execution's session; listed only via
 	// the explicit "task" type filter, never alongside conversations.
 	SessionTypeScheduled = "scheduled"
+	// SessionTypeWorkflow is one workflow run's visible timeline. It aggregates
+	// the node speeches and is listed alongside conversations.
+	SessionTypeWorkflow = "workflow"
+	// SessionTypeWorkflowNode is a HIDDEN chat_sessions row that owns one
+	// workflow node's backend connection (and its external session id). It
+	// stores no messages; the run timeline does. Must never surface in a list.
+	SessionTypeWorkflowNode = "workflow_node"
 )
 
 // VisibleSessionTypeInClause is the SQL IN-list of user-visible session types
@@ -53,13 +60,13 @@ const (
 // literals: a whitelist here is fail-closed (a new session_type is invisible
 // until added), whereas a `!= 'group_member'` blacklist silently starts
 // leaking it. Keep in sync with visibleSessionTypes.
-const VisibleSessionTypeInClause = "'" + SessionTypeChat + "', '" + SessionTypeGroup + "'"
+const VisibleSessionTypeInClause = "'" + SessionTypeChat + "', '" + SessionTypeGroup + "', '" + SessionTypeWorkflow + "'"
 
 // visibleSessionTypes is VisibleSessionTypeInClause as a slice: the DB types
 // selected by the "all" type filter, returned by SessionTypeFilterTypes and
 // bound as parameters by the Go-side query builders. Keep in sync with the
 // clause.
-var visibleSessionTypes = []string{SessionTypeChat, SessionTypeGroup}
+var visibleSessionTypes = []string{SessionTypeChat, SessionTypeGroup, SessionTypeWorkflow}
 
 // NormalizeSessionArchiveFilter maps a raw filter string to a known value,
 // defaulting to "all" for empty/unknown input.

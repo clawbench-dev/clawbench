@@ -273,6 +273,11 @@ type RunResult struct {
 	CancelReason string
 	// Empty is true if the AI produced no content blocks.
 	Empty bool
+	// Asked is true when this turn emitted a question card (the model used the
+	// ask-question tag and the interactive conversion produced a card). The
+	// workflow engine uses it to move the node into waiting_input instead of
+	// treating the turn as a normal completion.
+	Asked bool
 	// ReceivedTerminal is true if a "done" or "error" event was received from
 	// the backend. False indicates the channel closed without a terminal event,
 	// which typically means the CLI process crashed (OOM, SIGKILL).
@@ -317,6 +322,9 @@ type SessionExecutor struct {
 	blocks           []model.ContentBlock
 	responseMetadata *ai.Metadata
 	receivedTerminal bool
+	// asked records that the turn emitted a question card. Set by
+	// postProcessBlocks (interactive mode only) and copied to RunResult.Asked.
+	asked bool
 	// terminalReason is why the backend ended the turn when it did not end on
 	// its own (a done event's Reason). Empty for an ordinary completion. It
 	// becomes a warning block so the reply is not presented as whole.
@@ -1115,6 +1123,20 @@ func (e *SessionExecutor) postProcessBlocks(blocks []model.ContentBlock, allowCa
 		blocks = ai.ConvertCardBlocks(blocks, e.cardIDPrefix)
 	}
 
+	// Ask detection (interactive mode only): a turn that produced an
+	// answerable ask card is waiting for the user's answer. The workflow engine
+	// maps it to waiting_input instead of treating the turn as a completion.
+	// A card written by a sub-agent is not the main answer asking the user.
+	if e.cfg.Mode == ModeInteractive {
+		for i := range blocks {
+			b := &blocks[i]
+			if b.ParentToolCallID == "" && b.Type == "card" && b.Name == "ask" {
+				e.asked = true
+				break
+			}
+		}
+	}
+
 	// Common block post-processing (idempotent, cheap)
 	blocks = ai.RemoveRejectedToolBlocks(blocks)
 	blocks = ai.MergeConsecutiveThinkingBlocks(blocks)
@@ -1222,6 +1244,7 @@ func (e *SessionExecutor) buildResult(receivedTerminal bool, wallStart time.Time
 		ReceivedTerminal: receivedTerminal,
 		CancelReason:     cancelReason,
 		Empty:            empty,
+		Asked:            e.asked,
 		Blocks:           blocks,
 		Metadata:         e.responseMetadata,
 		WallMs:           wallMs,
@@ -2325,6 +2348,7 @@ func (e *SessionExecutor) Finalize(result RunResult, eventCh <-chan ai.StreamEve
 	result.Blocks = blocks
 	result.Metadata = responseMetadata
 	result.MsgID = msgID
+	result.Asked = e.asked
 
 	// The reply was split at a mid-turn injection, so the user is provably
 	// looking at this session. The split re-anchored last_read_at for the

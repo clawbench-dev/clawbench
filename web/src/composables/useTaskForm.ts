@@ -65,6 +65,10 @@ export function useTaskForm(options: UseTaskFormOptions) {
     // In-chat mode: run inside this existing conversation instead of creating
     // a "⏰ <task name>" session per run. Empty = standalone (the default).
     targetSessionId: '',
+    // 执行内容（规格 7.4 / 12.9）：'prompt' 沿用现有路径，'workflow' 交给工作流
+    // 引擎。工作流任务不填智能体、也不绑会话——由流程的节点自己决定。
+    targetKind: 'prompt' as 'prompt' | 'workflow',
+    workflowId: '',
   })
 
   const errors = ref<Record<string, string>>({})
@@ -96,6 +100,8 @@ export function useTaskForm(options: UseTaskFormOptions) {
         // (with the 300s placeholder) rather than a literal "0".
         scriptTimeout: (taskData.scriptTimeout as number) || '',
         targetSessionId: (taskData.targetSessionId as string) || '',
+        targetKind: (taskData.targetKind as string) === 'workflow' ? 'workflow' : 'prompt',
+        workflowId: (taskData.workflowId as string) || '',
       }
     } else {
       form.value = {
@@ -117,6 +123,8 @@ export function useTaskForm(options: UseTaskFormOptions) {
         script: '',
         scriptTimeout: '',
         targetSessionId: '',
+        targetKind: 'prompt',
+        workflowId: '',
       }
     }
   }
@@ -124,8 +132,14 @@ export function useTaskForm(options: UseTaskFormOptions) {
   function validate(): boolean {
     const e: Record<string, string> = {}
     if (!form.value.name.trim()) e.name = 'task.form.nameRequired'
-    if (!form.value.agentId) e.agentId = 'task.form.agentRequired'
-    if (!form.value.prompt.trim()) e.prompt = 'task.form.promptRequired'
+    if (form.value.targetKind === 'workflow') {
+      // A workflow task has no agent; it must name an existing flow instead.
+      if (!form.value.workflowId) e.workflowId = 'task.form.workflowRequired'
+    } else if (!form.value.agentId) {
+      e.agentId = 'task.form.agentRequired'
+    }
+    // For a workflow task the prompt is the run's {{input}} and may be empty.
+    if (form.value.targetKind !== 'workflow' && !form.value.prompt.trim()) e.prompt = 'task.form.promptRequired'
     // A timeout is only meaningful as a non-negative whole number of seconds;
     // a negative or fractional value would be rejected (or silently truncated)
     // by the backend, so catch it here instead. An empty input coerces to 0,
@@ -152,8 +166,10 @@ export function useTaskForm(options: UseTaskFormOptions) {
       // An event task has no cron schedule; send an empty expression so the
       // server does not synthesize a meaningless one.
       cron_expr: isEvent || isEmail ? '' : (form.value.cronExpr || '0 9 * * *'),
-      agent_id: form.value.agentId,
+      agent_id: form.value.targetKind === 'workflow' ? '' : form.value.agentId,
       prompt: form.value.prompt,
+      target_kind: form.value.targetKind,
+      workflow_id: form.value.targetKind === 'workflow' ? form.value.workflowId : '',
       repeat_mode: form.value.repeatMode,
       max_runs: form.value.maxRuns,
       trigger_mode: form.value.triggerMode,

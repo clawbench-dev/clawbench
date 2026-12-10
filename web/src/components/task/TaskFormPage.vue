@@ -21,8 +21,48 @@
           <div v-if="errors.name" class="form-error">{{ errors.name }}</div>
         </div>
 
-        <!-- Agent -->
+        <!-- 执行内容：一段提示词 / 一条工作流（规格 12.9）。
+             工作流任务不填智能体——由流程里的每个节点自己决定用谁。 -->
         <div class="form-group">
+          <label class="form-label">{{ t('task.form.targetKindLabel') }}</label>
+          <div class="execution-mode-cards">
+            <button
+              type="button"
+              class="execution-mode-card"
+              :class="{ active: form.targetKind !== 'workflow' }"
+              data-target-kind="prompt"
+              @click="usePromptTarget"
+            >
+              <span class="execution-mode-title">{{ t('task.form.targetKindPrompt') }}</span>
+              <span class="execution-mode-desc">{{ t('task.form.targetKindPromptDesc') }}</span>
+            </button>
+            <button
+              type="button"
+              class="execution-mode-card"
+              :class="{ active: form.targetKind === 'workflow' }"
+              data-target-kind="workflow"
+              :disabled="!workflowOptions.length"
+              @click="useWorkflowTarget"
+            >
+              <span class="execution-mode-title">{{ t('task.form.targetKindWorkflow') }}</span>
+              <span class="execution-mode-desc">{{ workflowOptions.length ? t('task.form.targetKindWorkflowDesc') : t('task.form.targetKindWorkflowEmpty') }}</span>
+            </button>
+          </div>
+          <div v-if="form.targetKind === 'workflow'" class="form-group">
+            <label class="form-label">{{ t('task.form.workflowSelect') }} <span class="required">*</span></label>
+            <MenuSelect
+              :model-value="form.workflowId"
+              :options="workflowOptions"
+              block
+              :placeholder="t('task.form.workflowSelect')"
+              @update:model-value="(v) => (form.workflowId = String(v))"
+            />
+            <div v-if="errors.workflowId" class="form-error">{{ errors.workflowId }}</div>
+          </div>
+        </div>
+
+        <!-- Agent（工作流任务不需要） -->
+        <div v-if="form.targetKind !== 'workflow'" class="form-group">
           <label class="form-label">{{ t('task.form.executeAgent') }} <span class="required">*</span></label>
           <button class="agent-display" :disabled="agentLockedByTarget" @click="openAgentSelector">
             <template v-if="form.agentId && selectedAgent">
@@ -53,7 +93,8 @@
              up in the list. The explanation has to be on the card, not in a
              hint that only appears after selecting. -->
         <div class="form-group">
-          <div class="execution-mode-cards">
+          <div v-if="form.targetKind === 'workflow'" class="form-hint">{{ t('task.form.workflowExecutionHint') }}</div>
+          <div v-else class="execution-mode-cards">
             <button
               type="button"
               class="execution-mode-card"
@@ -75,7 +116,7 @@
           </div>
         </div>
 
-        <div v-if="form.targetSessionId" class="form-group">
+        <div v-if="form.targetSessionId && form.targetKind !== 'workflow'" class="form-group">
           <label class="form-label">{{ t('task.form.targetSession') }}</label>
           <MenuSelect
             :model-value="form.targetSessionId"
@@ -390,10 +431,14 @@
       </div>
 
       <div class="form-section flex-fill">
-        <h3 class="section-title">{{ t('task.form.promptInfo') }}</h3>
+        <h3 class="section-title">{{ form.targetKind === 'workflow' ? t('task.form.workflowInputTitle') : t('task.form.promptInfo') }}</h3>
         <!-- Prompt -->
         <div class="form-group prompt-group">
-          <textarea class="form-textarea prompt-textarea" v-model="form.prompt" :placeholder="t('task.form.promptPlaceholder')"></textarea>
+          <textarea
+            class="form-textarea prompt-textarea"
+            v-model="form.prompt"
+            :placeholder="form.targetKind === 'workflow' ? t('task.form.workflowInputPlaceholder') : t('task.form.promptPlaceholder')"
+          ></textarea>
           <div v-if="errors.prompt" class="form-error">{{ errors.prompt }}</div>
         </div>
       </div>
@@ -441,6 +486,7 @@ import { apiGet } from '@/utils/api'
 import { appLog } from '@/utils/appLog'
 import { useAgents } from '@/composables/useAgents'
 import { useTaskForm } from '@/composables/useTaskForm.ts'
+import { listWorkflows } from '@/components/workflow/api'
 import { useForgeBinding } from '@/composables/useForgeBinding'
 import { FORGE_EVENT_TRANSITIONS, FORGE_REPO_TARGETED_TRANSITIONS, splitEventTypes, offeredEventValues, eventKindLabel, eventTransitionLabel, transitionOfEventKey } from '@/utils/forgeEventLabels' 
 import { eventContextTemplateText, isRepoTargetedOnly } from '@/utils/forgeEventContextVars'
@@ -565,6 +611,37 @@ const { form, errors, formError, saving, submit: _submit, init } = useTaskForm({
   mode: computed(() => props.mode),
   onSuccess: (taskId) => emit('saved', taskId),
 })
+
+// ── 工作流目标（规格 12.9）──
+// 只列同项目的流程：后端在触发时也校验项目归属，这里先挡一层，避免存下一个
+// 注定触发失败的任务。
+const workflows = ref([])
+const workflowOptions = computed(() => workflows.value.map((w) => ({ value: w.id, label: w.name })))
+
+async function loadWorkflows() {
+  try {
+    workflows.value = await listWorkflows()
+  } catch (err) {
+    appLog.w('TaskForm', 'load workflows failed', err)
+    workflows.value = []
+  }
+}
+
+onMounted(() => {
+  void loadWorkflows()
+})
+
+function usePromptTarget() {
+  form.value.targetKind = 'prompt'
+  form.value.workflowId = ''
+}
+
+function useWorkflowTarget() {
+  form.value.targetKind = 'workflow'
+  if (!form.value.workflowId && workflowOptions.value.length) {
+    form.value.workflowId = String(workflowOptions.value[0].value)
+  }
+}
 
 // ── Email trigger configuration ──
 // The mailbox list is global (not project-scoped), so it is loaded lazily the

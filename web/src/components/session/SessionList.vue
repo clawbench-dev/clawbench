@@ -104,6 +104,13 @@
                 <div class="session-item-info">
                   <div class="session-item-header">
                     <span class="session-item-title">{{ row.session.title }}</span>
+                    <!-- Workflow runs are sessions with a fixed icon + a tag: the
+                         run's identity is the flow, not an agent, so the agent
+                         chip below is skipped and this line carries the type. -->
+                    <span v-if="row.session.sessionType === 'workflow'" class="session-item-workflow">
+                      <Workflow :size="12" />
+                      {{ t('session.workflowTag') }}
+                    </span>
                     <!-- Generation chip, shown from the SECOND generation on.
                          A direct fork (depth 1) needs no label: the indent, the
                          tree rail and the anchor's "N forks" count already say
@@ -118,11 +125,21 @@
                     <!-- Group rows swap the single-agent chip for a group glyph
                          plus a stacked member preview: a group's agentId is its
                          HOST, so the agent chip would read as a 1:1 chat. -->
+                    <span v-if="workflowRows[row.session.id]" class="session-item-workflow-meta" :data-tone="runStatusTone(workflowRows[row.session.id].status)">
+                      <span class="session-wf-dot"></span>
+                      {{ workflowStatusLabel(row.session.id) }}
+                      <template v-if="workflowRows[row.session.id].totalNodes">
+                        · {{ t('workflow.run.steps', { done: workflowRows[row.session.id].doneNodes, total: workflowRows[row.session.id].totalNodes }) }}
+                      </template>
+                      <template v-if="workflowRows[row.session.id].round > 0">
+                        · {{ t('workflow.run.round', { n: workflowRows[row.session.id].round }) }}
+                      </template>
+                    </span>
                     <span v-if="row.session.sessionType === 'group'" class="session-item-group">
                       <Users :size="12" />
                       <GroupMemberStack :members="row.session.groupMembers || []" />
                     </span>
-                    <span v-else class="session-item-agent"><AgentIcon :backend="sessionAgentBackend(row.session)" :name="sessionAgentName(row.session)" :avatar="sessionAgentAvatar(row.session)" size="sm" /> {{ sessionAgentName(row.session) }}</span>
+                    <span v-else-if="row.session.sessionType !== 'workflow'" class="session-item-agent"><AgentIcon :backend="sessionAgentBackend(row.session)" :name="sessionAgentName(row.session)" :avatar="sessionAgentAvatar(row.session)" size="sm" /> {{ sessionAgentName(row.session) }}</span>
                     <!-- Group mode: an independent tag with its own glyph, so it
                          reads as metadata about the group rather than a suffix
                          of the member stack. Omitted when the mode is unknowable
@@ -134,7 +151,7 @@
                     <!-- A group's `model` is the HOST's model, not a property of
                          the group; showing it beside the member stack reads as
                          "the group runs on one model". Suppressed for groups. -->
-                    <span v-if="row.session.model && row.session.sessionType !== 'group'" class="session-item-model">{{ sessionModelLabel(row.session) }}</span>
+                    <span v-if="row.session.model && row.session.sessionType !== 'group' && row.session.sessionType !== 'workflow'" class="session-item-model">{{ sessionModelLabel(row.session) }}</span>
                   </div>
                   <!-- Fork-group toggle, inlined on the anchor row itself.
                        A separate header row made the group read as "a session,
@@ -160,6 +177,12 @@
                     <Split :size="11" />
                     <span>{{ t('session.forkCount', { n: row.childCount }) }}</span>
                   </button>
+                  <div v-if="workflowRows[row.session.id] && workflowRows[row.session.id].totalNodes" class="session-wf-progress" :data-tone="runStatusTone(workflowRows[row.session.id].status)">
+                    <div
+                      class="session-wf-progress-fill"
+                      :style="{ width: workflowPercent(row.session.id) + '%' }"
+                    ></div>
+                  </div>
                   <div v-if="row.session.tags && row.session.tags.length" class="session-item-tags">
                     <span
                       v-for="tag in row.session.tags"
@@ -318,6 +341,8 @@ import SessionMoveDialog from '@/components/session/SessionMoveDialog.vue'
 import SessionShareDialog from '@/components/session/SessionShareDialog.vue'
 import SessionTagFilterBar from '@/components/session/SessionTagFilterBar.vue'
 import AgentIcon from '@/components/common/AgentIcon.vue'
+import { Workflow } from 'lucide-vue-next'
+import { getRunBySession, runStatusKey, runStatusTone } from '@/components/workflow/api'
 import GroupMemberStack from '@/components/session/GroupMemberStack.vue'
 import { tagAccentStyle } from '@/utils/tagColor.ts'
 import { useAgents } from '@/composables/useAgents'
@@ -550,6 +575,11 @@ function deliverQuoteToSession(payload, sessionId) {
 // `membersByAnchor` and are rendered right after it. Dragging therefore moves
 // the whole group, and a group can never be split by a drag.
 const sessions = ref([])
+
+// Workflow run rows (declared after `sessions`: refreshWorkflowRows reads it).
+const workflowRows = ref({})
+let workflowFetchSeq = 0
+let workflowRefreshTimer = null
 // anchorId → its group members (shallowest generation first), and every session
 // by id (members included). Both are rebuilt from the server response; the
 // `byId` map is what the row menu resolves against, since a group member is not
@@ -691,6 +721,45 @@ function sessionModelLabel(session) {
  * hidden — that keeps the draggable index arithmetic and the keyboard nav
  * index working on exactly the set of visible rows.
  */
+// ── Workflow run rows ──
+// A run IS a session (`session_type = 'workflow'`); its progress lives on the
+// run, not the session, so the row asks the workflow API for it. Kept per-session
+// and refreshed on the same debounced reload as the session list (runs only
+// change while the list is being refreshed anyway).
+async function refreshWorkflowRows() {
+  const ids = sessions.value
+    .filter((s) => s.sessionType === 'workflow')
+    .map((s) => s.id)
+  // A run that finished (or vanished) must not keep a stale progress chip.
+  const next = {}
+  for (const id of ids) {
+    if (workflowRows.value[id]) next[id] = workflowRows.value[id]
+  }
+  workflowRows.value = next
+  if (ids.length === 0) return
+  const seq = ++workflowFetchSeq
+  const results = await Promise.all(ids.map((id) => getRunBySession(id).catch(() => null)))
+  // A newer refresh started while this one was in flight: its result wins.
+  if (seq !== workflowFetchSeq) return
+  const merged = {}
+  results.forEach((run, i) => {
+    if (run) merged[ids[i]] = run
+  })
+  workflowRows.value = merged
+}
+
+function workflowStatusLabel(sessionId) {
+  const run = workflowRows.value[sessionId]
+  if (!run) return ''
+  return t(`workflow.status.${runStatusKey(run.status)}`)
+}
+
+function workflowPercent(sessionId) {
+  const run = workflowRows.value[sessionId]
+  if (!run || !run.totalNodes) return 0
+  return Math.min(100, Math.round((run.doneNodes / run.totalNodes) * 100))
+}
+
 const visibleRows = computed(() => {
   void runningSessionsVersion.value
   const out = []
@@ -1193,6 +1262,36 @@ useListKeys({
 
 watch(visibleRows, () => listNav.reset())
 
+// Workflow progress chips: refresh whenever the session list is (re)built, so a
+// run's status and step count travel with the row instead of needing a timer.
+// The list's own lifecycle (WS running/completed, periodic reload) is the only
+// signal we need; a run cannot advance while its session is not being refreshed.
+watch(
+  () => sessions.value.map((s) => s.id + ':' + s.sessionType).join(','),
+  () => {
+    if (workflowRefreshTimer) clearTimeout(workflowRefreshTimer)
+    workflowRefreshTimer = setTimeout(() => {
+      workflowRefreshTimer = null
+      void refreshWorkflowRows()
+    }, 300)
+  },
+  { immediate: true },
+)
+
+// 运行推进不会改变会话列表的 id/type，但会改变这一行的进度与状态（运行面板在
+// 每次状态跃迁时 bump 这个版本号）。只看 id/type 会让行永远停在「Running 0/2」，
+// 哪怕状态条已经是 Completed。这里按同一个防抖再拉一次进度。
+watch(
+  () => store.state.sessionListVersion,
+  () => {
+    if (workflowRefreshTimer) clearTimeout(workflowRefreshTimer)
+    workflowRefreshTimer = setTimeout(() => {
+      workflowRefreshTimer = null
+      void refreshWorkflowRows()
+    }, 300)
+  },
+)
+
 // Reset the project-scoped state whenever the current project changes: the
 // session we just opened belongs to the (new) current project, and a tag filter
 // or a share badge carried across the switch would describe the old one.
@@ -1333,6 +1432,7 @@ onMounted(() => {
   })
 })
 onUnmounted(() => {
+  if (workflowRefreshTimer) clearTimeout(workflowRefreshTimer)
   window.removeEventListener(ITEM_POINTER_DRAG_EVENT, onItemPointerDrag)
   removeEventHandler?.()
   removeEventHandler = null
@@ -2036,6 +2136,88 @@ onUnmounted(() => {
   background: rgba(100, 100, 100, 0.08);
   color: var(--text-muted, #999);
   white-space: nowrap;
+}
+
+.session-item-workflow {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex-shrink: 0;
+  font-size: var(--font-size-2xs);
+  padding: 1px var(--space-2);
+  border-radius: var(--radius-xs);
+  background: color-mix(in srgb, var(--accent-color) 12%, transparent);
+  color: var(--accent-color);
+  white-space: nowrap;
+}
+
+/* Run status line: dot + text, coloured by the run's state. Kept on its own
+   line under the time so a long "4/5 步 · 第 2 轮 · 1 步跳过" never squeezes the
+   title or the agent chips. */
+.session-item-workflow-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: var(--font-size-2xs);
+  color: var(--text-muted, #999);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.session-item-workflow-meta[data-tone='running'],
+.session-item-workflow-meta[data-tone='waiting'] {
+  color: var(--color-warning, #e08a00);
+}
+
+.session-item-workflow-meta[data-tone='ok'] {
+  color: var(--color-success, #2f9e44);
+}
+
+.session-item-workflow-meta[data-tone='bad'] {
+  color: var(--color-danger, #d33);
+}
+
+.session-wf-dot {
+  width: calc(6 * var(--dp));
+  height: calc(6 * var(--dp));
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.session-wf-progress {
+  height: calc(3 * var(--dp));
+  margin-top: 3px;
+  border-radius: var(--radius-full);
+  background: rgba(100, 100, 100, 0.12);
+  overflow: hidden;
+}
+
+.session-wf-progress-fill {
+  height: 100%;
+  border-radius: var(--radius-full);
+  background: var(--accent-color);
+  transition: width var(--duration-slow);
+}
+
+.session-wf-progress[data-tone='ok'] .session-wf-progress-fill {
+  background: var(--color-success, #2f9e44);
+}
+
+.session-wf-progress[data-tone='bad'] .session-wf-progress-fill {
+  background: var(--color-danger, #d33);
+}
+
+/* 运行中的不确定进度。不用 CSS 动画：这个文件的 prefers-reduced-motion 守卫
+   故意禁止状态槽 opt-out（动效是状态信道，见 sessionStatusSlot.css.test），
+   而工作流进度不靠动画区分状态——文字已经写了「运行中 · 3/5 步」。所以给
+   progressbar 一个静态的 35% 宽度＋条纹底色表示「在推进」，不消耗动效信道。 */
+.session-wf-progress[data-tone='running'] .session-wf-progress-fill,
+.session-wf-progress[data-tone='waiting'] .session-wf-progress-fill {
+  background: repeating-linear-gradient(
+    -45deg,
+    var(--accent-color) 0 calc(4 * var(--dp)),
+    color-mix(in srgb, var(--accent-color) 55%, transparent) calc(4 * var(--dp)) calc(8 * var(--dp))
+  );
 }
 
 .session-item-model {

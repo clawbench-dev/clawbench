@@ -1,0 +1,397 @@
+// Package workflow 是「工作流」功能：把一张节点图按服务端调度跑成一条会话流。
+//
+// 三条边界（规格第 6 节）：
+//   - 本包**不自己执行 AI**，只调 internal/service 的会话入口；
+//   - 运行态只有一份，在 workflow_runs + workflow_run_nodes 里；
+//   - 会话消息只在 chat_history 里，本包不复制。
+//
+// 包内分工：graph.go 是纯函数（校验、边判定、就绪判定），store.go 管三张表，
+// engine.go 是调度循环，runner.go 执行单个节点，stream.go 往运行会话写消息，
+// routes.go 是 HTTP。
+//
+// 方向约束：本包可以引 internal/service（tasks 插件先例），service 不许引本包。
+package workflow
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+)
+
+// ---------------------------------------------------------------------------
+// 图 JSON（规格 7.3）
+// ---------------------------------------------------------------------------
+
+// GraphVersion 是 graph_json 的版本号。目前只有 1。
+const GraphVersion = 1
+
+// NodeType 是节点类型。只有两种。
+type NodeType string
+
+const (
+	NodeTypeAgent  NodeType = "agent"
+	NodeTypeScript NodeType = "script"
+)
+
+// EdgeWhen 是边对源节点结果的要求。
+type EdgeWhen string
+
+const (
+	WhenSuccess EdgeWhen = "success"
+	WhenFailure EdgeWhen = "failure"
+	WhenAlways  EdgeWhen = "always"
+)
+
+// ConditionType 是边的附加条件类型。
+type ConditionType string
+
+const (
+	ConditionNone  ConditionType = "none"
+	ConditionRoute ConditionType = "route"
+)
+
+// Graph 是 graph_json 的顶层结构。
+type Graph struct {
+	Version int    `json:"version"`
+	Nodes   []Node `json:"nodes"`
+	Edges   []Edge `json:"edges"`
+}
+
+// Node 是一个步骤。
+type Node struct {
+	ID   string   `json:"id"`
+	Type NodeType `json:"type"`
+	Name string   `json:"name"`
+	X    float64  `json:"x"`
+	Y    float64  `json:"y"`
+
+	// agent 节点。
+	AgentID       string `json:"agentId,omitempty"`
+	Model         string `json:"model,omitempty"`
+	Prompt        string `json:"prompt,omitempty"`
+	AllowQuestion bool   `json:"allowQuestion,omitempty"`
+
+	// script 节点。
+	ScriptLanguage string `json:"scriptLanguage,omitempty"`
+	Script         string `json:"script,omitempty"`
+
+	// 通用执行参数。0 表示「用默认值」，见 normalize。
+	MaxRetries    int `json:"maxRetries,omitempty"`
+	RetryDelaySec int `json:"retryDelaySec,omitempty"`
+	TimeoutSec    int `json:"timeoutSec,omitempty"`
+
+	Confirm ConfirmConfig `json:"confirm"`
+}
+
+// ConfirmConfig 是节点上的确认点开关。
+type ConfirmConfig struct {
+	Enabled    bool   `json:"enabled"`
+	RejectTo   string `json:"rejectTo,omitempty"`
+	MaxReworks int    `json:"maxReworks,omitempty"`
+}
+
+// Edge 是从 From 到 To 的连线。
+type Edge struct {
+	ID        string    `json:"id"`
+	From      string    `json:"from"`
+	To        string    `json:"to"`
+	When      EdgeWhen  `json:"when,omitempty"`
+	Condition Condition `json:"condition"`
+	Default   bool      `json:"default,omitempty"`
+	Label     string    `json:"label,omitempty"`
+	MaxLoops  int       `json:"maxLoops,omitempty"`
+}
+
+// Condition 是边的附加条件。
+type Condition struct {
+	Type   ConditionType `json:"type"`
+	Values []string      `json:"values,omitempty"`
+}
+
+// 默认值与上限（规格 7.3 / 9.7）。
+const (
+	DefaultMaxRetries    = 0
+	DefaultRetryDelaySec = 2
+	DefaultTimeoutSec    = 1800
+	DefaultMaxLoops      = 3
+	DefaultMaxReworks    = 2
+
+	MaxRetriesLimit    = 5
+	MaxRetryDelaySec   = 60
+	MinTimeoutSec      = 60
+	MaxTimeoutSec      = 7200
+	MinMaxLoops        = 1
+	MaxMaxLoops        = 20
+	MaxMaxReworks      = 5
+	MaxNodesPerGraph   = 50
+	MaxEdgesPerGraph   = 100
+	DefaultConcurrency = 3
+)
+
+// normalize 把缺省值补齐，返回补齐后的节点副本（不修改原节点）。
+func (n Node) normalize() Node {
+	if n.MaxRetries < 0 {
+		n.MaxRetries = DefaultMaxRetries
+	}
+	if n.RetryDelaySec == 0 {
+		n.RetryDelaySec = DefaultRetryDelaySec
+	}
+	if n.TimeoutSec == 0 {
+		n.TimeoutSec = DefaultTimeoutSec
+	}
+	if n.Confirm.MaxReworks == 0 {
+		n.Confirm.MaxReworks = DefaultMaxReworks
+	}
+	return n
+}
+
+// normalize 把缺省值补齐，返回补齐后的边副本。
+// MaxLoops 的「0 → 3」只在**回边**上由调用方决定；普通边不参与循环计数，
+// 这里统一补齐也无害（没有回边时计数永远不会到上限）。
+func (e Edge) normalize() Edge {
+	if e.When == "" {
+		e.When = WhenSuccess
+	}
+	if e.Condition.Type == "" {
+		e.Condition.Type = ConditionNone
+	}
+	if e.MaxLoops == 0 {
+		e.MaxLoops = DefaultMaxLoops
+	}
+	return e
+}
+
+// parseGraph 解析并补齐缺省值。
+//
+// 未知字段直接拒绝（规格 8.7：「拼错的字段名不要静默忽略」）。这里不用
+// encoding/json 的 DisallowUnknownFields：它按大小写不敏感匹配 Go 字段名，
+// 但**不同 Go 版本行为不一致**（实测 Node 的 "agentID" 在 1.26 的 v2 引擎下
+// 不报错，而同样代码的匿名结构会报），也不能保证 CLI/浏览器发来的键与结构体
+// 标签逐字一致。改为逐层比对手写键清单，行为与版本无关。
+func parseGraph(raw []byte) (Graph, error) {
+	var top map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &top); err != nil {
+		return Graph{}, fmt.Errorf("invalid graph json: %w", err)
+	}
+	if err := rejectUnknownKeys(top, "graph", "version", "nodes", "edges"); err != nil {
+		return Graph{}, err
+	}
+	var g Graph
+	if v, ok := top["version"]; ok {
+		if err := json.Unmarshal(v, &g.Version); err != nil {
+			return Graph{}, fmt.Errorf("invalid graph json: version: %w", err)
+		}
+	}
+	if err := decodeStrictList(top["nodes"], "node", nodeKeys, func(raw json.RawMessage) (Node, error) {
+		var n Node
+		err := json.Unmarshal(raw, &n)
+		return n, err
+	}, func(n Node) { g.Nodes = append(g.Nodes, n) }); err != nil {
+		return Graph{}, err
+	}
+	if err := decodeStrictList(top["edges"], "edge", edgeKeys, func(raw json.RawMessage) (Edge, error) {
+		var e Edge
+		err := json.Unmarshal(raw, &e)
+		return e, err
+	}, func(e Edge) { g.Edges = append(g.Edges, e) }); err != nil {
+		return Graph{}, err
+	}
+	return g.normalized(), nil
+}
+
+var nodeKeys = []string{
+	"id", "type", "name", "x", "y", "agentId", "model", "prompt",
+	"allowQuestion", "scriptLanguage", "script", "maxRetries", "retryDelaySec",
+	"timeoutSec", "confirm",
+}
+
+var edgeKeys = []string{"id", "from", "to", "when", "condition", "default", "label", "maxLoops"}
+
+var confirmKeys = []string{"enabled", "rejectTo", "maxReworks"}
+
+var conditionKeys = []string{"type", "values"}
+
+// decodeStrictList 逐项核对未知键后解码一个数组。
+func decodeStrictList[T any](raw json.RawMessage, kind string, keys []string, decode func(json.RawMessage) (T, error), add func(T)) error {
+	if len(raw) == 0 {
+		return nil
+	}
+	var items []json.RawMessage
+	if err := json.Unmarshal(raw, &items); err != nil {
+		return fmt.Errorf("invalid graph json: %s: %w", kind, err)
+	}
+	for _, item := range items {
+		var obj map[string]json.RawMessage
+		if err := json.Unmarshal(item, &obj); err != nil {
+			return fmt.Errorf("invalid graph json: %s: %w", kind, err)
+		}
+		if err := rejectUnknownKeys(obj, kind, keys...); err != nil {
+			return err
+		}
+		if kind == "node" {
+			if err := rejectNested(obj["confirm"], "confirm", confirmKeys); err != nil {
+				return err
+			}
+		}
+		if kind == "edge" {
+			if err := rejectNested(obj["condition"], "condition", conditionKeys); err != nil {
+				return err
+			}
+		}
+		v, err := decode(item)
+		if err != nil {
+			return fmt.Errorf("invalid graph json: %s: %w", kind, err)
+		}
+		add(v)
+	}
+	return nil
+}
+
+// rejectNested 对嵌套对象做同样的未知键检查。
+func rejectNested(raw json.RawMessage, kind string, keys []string) error {
+	if len(raw) == 0 {
+		return nil
+	}
+	var obj map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &obj); err != nil {
+		return fmt.Errorf("invalid graph json: %s: %w", kind, err)
+	}
+	return rejectUnknownKeys(obj, kind, keys...)
+}
+
+// rejectUnknownKeys 报告对象里不在清单内的键。
+func rejectUnknownKeys(obj map[string]json.RawMessage, kind string, keys ...string) error {
+	allowed := make(map[string]bool, len(keys))
+	for _, k := range keys {
+		allowed[k] = true
+	}
+	for k := range obj {
+		if !allowed[k] {
+			return fmt.Errorf("invalid graph json: unknown field %q in %s", k, kind)
+		}
+	}
+	return nil
+}
+
+// normalized 返回补齐缺省值后的图副本。
+func (g Graph) normalized() Graph {
+	out := Graph{Version: g.Version, Nodes: make([]Node, len(g.Nodes)), Edges: make([]Edge, len(g.Edges))}
+	for i, n := range g.Nodes {
+		out.Nodes[i] = n.normalize()
+	}
+	for i, e := range g.Edges {
+		out.Edges[i] = e.normalize()
+	}
+	return out
+}
+
+// ---------------------------------------------------------------------------
+// 运行 / 节点状态（规格 9.1）
+// ---------------------------------------------------------------------------
+
+// RunStatus 是 workflow_runs.status 的取值。
+type RunStatus string
+
+const (
+	RunPending         RunStatus = "pending"
+	RunRunning         RunStatus = "running"
+	RunWaitingInput    RunStatus = "waiting_input"
+	RunWaitingApproval RunStatus = "waiting_approval"
+	RunSucceeded       RunStatus = "succeeded"
+	RunFailed          RunStatus = "failed"
+	RunCancelled       RunStatus = "cancelled"
+	RunInterrupted     RunStatus = "interrupted"
+)
+
+// IsTerminal 报告运行是否已结束。
+func (s RunStatus) IsTerminal() bool {
+	switch s {
+	case RunSucceeded, RunFailed, RunCancelled:
+		return true
+	}
+	return false
+}
+
+// IsWaiting 报告运行是否在等人。
+func (s RunStatus) IsWaiting() bool {
+	return s == RunWaitingInput || s == RunWaitingApproval
+}
+
+// NodeStatus 是 workflow_run_nodes.status 的取值。
+type NodeStatus string
+
+const (
+	NodePending         NodeStatus = "pending"
+	NodeRunning         NodeStatus = "running"
+	NodeWaitingInput    NodeStatus = "waiting_input"
+	NodeWaitingApproval NodeStatus = "waiting_approval"
+	NodeSucceeded       NodeStatus = "succeeded"
+	NodeFailed          NodeStatus = "failed"
+	NodeSkipped         NodeStatus = "skipped"
+	NodeStale           NodeStatus = "stale"
+	NodeInterrupted     NodeStatus = "interrupted"
+)
+
+// IsFinished 报告节点是否算「已结束」（进度分子只数这三种，规格 10.1）。
+func (s NodeStatus) IsFinished() bool {
+	return s == NodeSucceeded || s == NodeSkipped || s == NodeFailed
+}
+
+// IsSettled 报告节点本轮是否已有结论（成功 / 失败 / 跳过）。
+//
+// IsFinished 只含进度分子那三种（它本身就是 success/skip/fail），两者等价；
+// 保留这个名字是为了让「就绪 / 跳过传播」的调用点读起来是结论而不是进度。
+func (s NodeStatus) IsSettled() bool { return s.IsFinished() }
+
+// Exists 报告状态是否属于已定义的枚举（空串不算）。
+func (s NodeStatus) Exists() bool { return s != "" }
+
+// CanWriteBack 报告该状态是否允许被一次执行写回（规格 9.3 的条件 UPDATE）。
+func (s NodeStatus) CanWriteBack() bool {
+	return s == NodeRunning || s == NodeWaitingInput || s == NodeWaitingApproval
+}
+
+// TriggerKind 是工作流的创建来源。
+const (
+	TriggerManual = "manual"
+	TriggerCron   = "cron"
+)
+
+// ---------------------------------------------------------------------------
+// 错误（规格 13：{error, code, details:[{nodeId, edgeId, message}]}）
+// ---------------------------------------------------------------------------
+
+// Issue 是校验/运行错误里一条可定位的问题。
+type Issue struct {
+	NodeID  string `json:"nodeId,omitempty"`
+	EdgeID  string `json:"edgeId,omitempty"`
+	Message string `json:"message"`
+}
+
+// GraphError 是带定位信息的错误（校验失败、没有命中出边、循环超限等）。
+// Error() 只返回第一条问题的描述，details 由 HTTP 层展开。
+type GraphError struct {
+	Status int
+	Msg    string
+	Issues []Issue
+}
+
+func (e *GraphError) Error() string {
+	if e.Msg != "" {
+		return e.Msg
+	}
+	if len(e.Issues) > 0 {
+		return e.Issues[0].Message
+	}
+	return "workflow error"
+}
+
+// errInvalidGraph 构造 400 + 问题清单。
+func errInvalidGraph(issues ...Issue) *GraphError {
+	return &GraphError{Status: http.StatusBadRequest, Msg: "graph validation failed", Issues: issues}
+}
+
+// errRunError 构造带节点定位的 409（运行态不允许该操作）。
+func errRunError(status int, msg, nodeID string) *GraphError {
+	return &GraphError{Status: status, Msg: msg, Issues: []Issue{{NodeID: nodeID, Message: msg}}}
+}

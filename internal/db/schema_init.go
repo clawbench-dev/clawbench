@@ -604,6 +604,7 @@ func InitDB(runFromServer ...bool) error { //nolint:gocognit,gocyclo // multi-ta
 		for _, col := range []struct{ name, ddl string }{
 			{"session_id", "ALTER TABLE task_executions ADD COLUMN session_id TEXT NOT NULL DEFAULT ''"},
 			{"status", "ALTER TABLE task_executions ADD COLUMN status TEXT NOT NULL DEFAULT 'completed'"},
+			{"workflow_run_id", "ALTER TABLE task_executions ADD COLUMN workflow_run_id TEXT NOT NULL DEFAULT ''"},
 		} {
 			var hasCol int
 			_ = store.ReadDB().QueryRow("SELECT COUNT(*) FROM pragma_table_info('task_executions') WHERE name=?", col.name).Scan(&hasCol)
@@ -754,6 +755,10 @@ func InitDB(runFromServer ...bool) error { //nolint:gocognit,gocyclo // multi-ta
 			script_timeout INTEGER NOT NULL DEFAULT 0,
 			session_id TEXT DEFAULT '',
 			target_session_id TEXT NOT NULL DEFAULT '',
+			-- workflow tasks: target_kind='workflow' runs a workflow instead of
+			-- a prompt; workflow_id is required in that case.
+			target_kind TEXT NOT NULL DEFAULT 'prompt',
+			workflow_id TEXT NOT NULL DEFAULT '',
 			status TEXT DEFAULT 'active',
 			repeat_mode TEXT DEFAULT 'unlimited',
 			max_runs INTEGER DEFAULT 0,
@@ -778,6 +783,10 @@ func InitDB(runFromServer ...bool) error { //nolint:gocognit,gocyclo // multi-ta
 			script_stderr TEXT NOT NULL DEFAULT '',
 			script_duration_ms INTEGER NOT NULL DEFAULT 0,
 			restart_interrupted INTEGER NOT NULL DEFAULT 0,
+			-- links a task execution to the workflow run it started (empty for
+			-- prompt tasks). The workflow engine settles the row and sends the
+			-- notification, because the trigger returns before the run ends.
+			workflow_run_id TEXT NOT NULL DEFAULT '',
 			-- message_id pins this run to the assistant reply it produced. Without
 			-- it, every run in the same conversation resolves to the LATEST
 			-- assistant message, so an in-chat task's whole history shows the
@@ -1498,6 +1507,13 @@ func InitDB(runFromServer ...bool) error { //nolint:gocognit,gocyclo // multi-ta
 			return fmt.Errorf("failed to create forge sync tables: %w", err)
 		}
 	}
+	// Workflow definitions, runs and per-node execution records. The graph is
+	// one JSON column (see docs/plans/2026-12-09-workflow-design.md §7).
+	for _, ddl := range []string{dbschema.WorkflowsDDL, dbschema.WorkflowRunsDDL, dbschema.WorkflowRunNodesDDL} {
+		if _, err := store.WriteExec(ddl); err != nil {
+			return fmt.Errorf("failed to create workflow tables: %w", err)
+		}
+	}
 	// forge_sync_state split the single `watermark` column into one cursor per
 	// item type. The split is what stops the PR half of a sync (which cannot be
 	// time-filtered on GitHub and therefore walks the whole history every pass)
@@ -1690,6 +1706,8 @@ func InitDB(runFromServer ...bool) error { //nolint:gocognit,gocyclo // multi-ta
 		// In-chat mode: the existing conversation the task posts into. Empty is
 		// the classic standalone behavior, so old rows need no backfill.
 		{"target_session_id", "ALTER TABLE scheduled_tasks ADD COLUMN target_session_id TEXT NOT NULL DEFAULT ''"},
+		{"target_kind", "ALTER TABLE scheduled_tasks ADD COLUMN target_kind TEXT NOT NULL DEFAULT 'prompt'"},
+		{"workflow_id", "ALTER TABLE scheduled_tasks ADD COLUMN workflow_id TEXT NOT NULL DEFAULT ''"},
 	} {
 		var exists int
 		_ = store.ReadDB().QueryRow("SELECT COUNT(*) FROM pragma_table_info('scheduled_tasks') WHERE name=?", col.name).Scan(&exists)

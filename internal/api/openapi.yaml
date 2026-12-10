@@ -15564,6 +15564,133 @@ paths:
         "200": { description: 连接器二进制 }
         "404": { description: 该平台程序不存在 }
 
+  /api/workflows:
+    get:
+      tags: [Workflows]
+      summary: 工作流列表
+      operationId: workflowsList
+      responses:
+        "200":
+          description: 工作流列表
+    post:
+      tags: [Workflows]
+      summary: 新建工作流
+      operationId: workflowsCreate
+      responses:
+        "200":
+          description: 新建成功
+  /api/workflows/{id}:
+    get:
+      tags: [Workflows]
+      summary: 工作流详情（含图）
+      operationId: workflowsGet
+      responses:
+        "200":
+          description: 工作流详情
+    put:
+      tags: [Workflows]
+      summary: 保存整张图
+      operationId: workflowsSave
+      description: |
+        保存前跑结构校验（入口、可达、边、回边、规模、未知字段）。
+        配置缺失（智能体被删、模型不可用）不拦保存，由运行前检查拦。
+      responses:
+        "200":
+          description: 保存成功
+        "400":
+          description: 图不合法，details 带节点/边 id
+    patch:
+      tags: [Workflows]
+      summary: 局部更新（改名 / 改描述 / 带图时保存图）
+      operationId: workflowsPatch
+      description: |
+        与 PUT 相同的请求体，但只更新传了的字段；不带 graph 时不动图。
+        设置页/列表行的「重命名」走这里，不必先读回整张图。
+      responses:
+        "200":
+          description: 更新后的流程详情
+        "400":
+          description: 名称/图不合法
+    delete:
+      tags: [Workflows]
+      summary: 删除工作流
+      operationId: workflowsDelete
+      responses:
+        "200":
+          description: 删除成功
+  /api/workflows/{id}/check:
+    get:
+      tags: [Workflows]
+      summary: 检查清单（结构 + 配置缺失）
+      operationId: workflowsCheck
+      responses:
+        "200":
+          description: 问题清单
+  /api/workflows/{id}/run:
+    post:
+      tags: [Workflows]
+      summary: 手动运行
+      operationId: workflowsRun
+      responses:
+        "200":
+          description: 运行已创建（runId + sessionId）
+  /api/workflow-runs:
+    get:
+      tags: [Workflows]
+      summary: 运行列表
+      operationId: workflowRunsList
+      responses:
+        "200":
+          description: 运行列表
+  /api/workflow-runs/{id}:
+    get:
+      tags: [Workflows]
+      summary: 运行详情（含节点记录与进度分解）
+      operationId: workflowRunsGet
+      responses:
+        "200":
+          description: 运行详情
+  /api/workflow-runs/{id}/cancel:
+    post:
+      tags: [Workflows]
+      summary: 取消运行
+      operationId: workflowRunsCancel
+      responses:
+        "200":
+          description: 已取消
+  /api/workflow-runs/{id}/resume:
+    post:
+      tags: [Workflows]
+      summary: 中断后继续
+      operationId: workflowRunsResume
+      responses:
+        "200":
+          description: 已继续
+  /api/workflow-runs/{id}/answer:
+    post:
+      tags: [Workflows]
+      summary: 回答节点提问
+      operationId: workflowRunsAnswer
+      responses:
+        "200":
+          description: 已回答
+  /api/workflow-runs/{id}/confirm:
+    post:
+      tags: [Workflows]
+      summary: 通过 / 打回 / 终止
+      operationId: workflowRunsConfirm
+      responses:
+        "200":
+          description: 已处理
+  /api/workflow-runs/{id}/nodes/{nodeId}/retry:
+    post:
+      tags: [Workflows]
+      summary: 重跑单个节点
+      operationId: workflowRunsRetryNode
+      responses:
+        "200":
+          description: 已重跑
+
 components:
   securitySchemes:
     DeviceBearer:

@@ -1,0 +1,533 @@
+package workflow
+
+import (
+	"context"
+	"database/sql"
+	"sync"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+	_ "modernc.org/sqlite"
+)
+
+// store_test.go 用内存 SQLite 建三张表，验证读写与条件写回。
+//
+// dbHooks 是本包自己的接缝（见 dbio.go）：:memory: 每个连接一份库，读池与
+// 写池必须是同一个连接，所以这里直接换读写实现，而不是依赖 store 的全局。
+
+const workflowFixtureSchema = `
+CREATE TABLE IF NOT EXISTS projects (
+	id INTEGER PRIMARY KEY AUTOINCREMENT,
+	path TEXT NOT NULL UNIQUE,
+	name TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS workflows (
+	id TEXT PRIMARY KEY, project_id INTEGER NOT NULL DEFAULT 0,
+	name TEXT NOT NULL, description TEXT NOT NULL DEFAULT '', graph_json TEXT NOT NULL,
+	created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE IF NOT EXISTS workflow_runs (
+	id TEXT PRIMARY KEY, workflow_id TEXT NOT NULL, workflow_name TEXT NOT NULL DEFAULT '',
+	project_id INTEGER NOT NULL DEFAULT 0, snapshot_json TEXT NOT NULL, state_json TEXT NOT NULL DEFAULT '{}',
+	input TEXT NOT NULL DEFAULT '', status TEXT NOT NULL, wait_reason TEXT NOT NULL DEFAULT '',
+	trigger TEXT NOT NULL DEFAULT 'manual', trigger_ref TEXT NOT NULL DEFAULT '', session_id TEXT NOT NULL DEFAULT '',
+	total_nodes INTEGER NOT NULL DEFAULT 0, done_nodes INTEGER NOT NULL DEFAULT 0, skipped_nodes INTEGER NOT NULL DEFAULT 0,
+	current_node TEXT NOT NULL DEFAULT '', round INTEGER NOT NULL DEFAULT 0, error TEXT NOT NULL DEFAULT '',
+	started_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP, finished_at TEXT NOT NULL DEFAULT '',
+	updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE IF NOT EXISTS workflow_run_nodes (
+	id TEXT PRIMARY KEY, run_id TEXT NOT NULL, node_id TEXT NOT NULL, node_name TEXT NOT NULL DEFAULT '',
+	node_type TEXT NOT NULL DEFAULT 'agent', agent_id TEXT NOT NULL DEFAULT '', model TEXT NOT NULL DEFAULT '',
+	iteration INTEGER NOT NULL DEFAULT 0, attempt INTEGER NOT NULL DEFAULT 0, exec_seq INTEGER NOT NULL DEFAULT 0,
+	status TEXT NOT NULL, session_id TEXT NOT NULL DEFAULT '', message_id INTEGER NOT NULL DEFAULT 0,
+	input_prompt TEXT NOT NULL DEFAULT '', output TEXT NOT NULL DEFAULT '', error TEXT NOT NULL DEFAULT '',
+	started_at DATETIME NOT NULL DEFAULT '', finished_at TEXT NOT NULL DEFAULT ''
+);
+`
+
+// useFixtureDB 建一个内存库并切到本包的 db 钩子上。
+func useFixtureDB(t *testing.T) *sql.DB {
+	t.Helper()
+	db, err := sql.Open("sqlite", ":memory:")
+	require.NoError(t, err)
+	db.SetMaxOpenConns(1)
+	_, err = db.Exec(workflowFixtureSchema)
+	require.NoError(t, err)
+
+	old := dbHooks
+	dbHooks.read = func() dbReader { return db }
+	dbHooks.write = func() dbWriter { return db }
+	t.Cleanup(func() {
+		dbHooks = old
+		_ = db.Close()
+	})
+	return db
+}
+
+func TestStore_WorkflowCRUD(t *testing.T) {
+	useFixtureDB(t)
+
+	wf := &Workflow{
+		ID:        "wf_1",
+		ProjectID: 7,
+		Name:      "评审",
+		Graph:     lineGraph("a", "b", "c").normalized(),
+	}
+	require.NoError(t, insertWorkflow(wf))
+
+	got, err := getWorkflow("wf_1")
+	require.NoError(t, err)
+	require.NotNil(t, got)
+	require.Equal(t, "评审", got.Name)
+	require.Len(t, got.Graph.Nodes, 3)
+	require.Equal(t, DefaultTimeoutSec, got.Graph.Nodes[0].TimeoutSec, "图从库里读回时缺省值仍在")
+
+	list, err := listWorkflows(7)
+	require.NoError(t, err)
+	require.Len(t, list, 1)
+	other, err := listWorkflows(8)
+	require.NoError(t, err)
+	require.Empty(t, other, "按项目过滤")
+
+	require.NoError(t, updateWorkflow("wf_1", "改名", "d", lineGraph("x").normalized()))
+	got, _ = getWorkflow("wf_1")
+	require.Equal(t, "改名", got.Name)
+	require.Len(t, got.Graph.Nodes, 1)
+
+	require.NoError(t, deleteWorkflow("wf_1"))
+	got, _ = getWorkflow("wf_1")
+	require.Nil(t, got)
+	require.ErrorIs(t, deleteWorkflow("wf_1"), errNotFound)
+}
+
+func TestStore_NodeWriteBackFencesStaleExecution(t *testing.T) {
+	useFixtureDB(t)
+
+	row := &RunNode{RunID: "r1", NodeID: "a", NodeName: "a", NodeType: "agent", ExecSeq: 0, Status: NodeRunning}
+	require.NoError(t, insertRunNode(row))
+
+	// 正常写回。
+	ok, err := writeBackNode(row.ID, 0, NodeSucceeded, "out", "", 11)
+	require.NoError(t, err)
+	require.True(t, ok)
+
+	// 同一 exec_seq 再写：状态已不是执行中，被条件 UPDATE 拦住。
+	ok, err = writeBackNode(row.ID, 0, NodeFailed, "late", "late", 12)
+	require.NoError(t, err)
+	require.False(t, ok, "已完成节点的晚到结果必须被丢弃")
+
+	latest, err := latestRunNode("r1", "a", 0)
+	require.NoError(t, err)
+	require.Equal(t, NodeSucceeded, latest.Status)
+	require.Equal(t, "out", latest.Output)
+
+	// exec_seq 不匹配（新执行已开）也丢弃。
+	next := &RunNode{RunID: "r1", NodeID: "a", ExecSeq: 1, Status: NodeRunning}
+	require.NoError(t, insertRunNode(next))
+	ok, _ = writeBackNode(row.ID, 0, NodeFailed, "stale", "stale", 0)
+	require.False(t, ok, "旧 exec_seq 的结果必须被丢弃")
+}
+
+func TestStore_StateRoundTrip(t *testing.T) {
+	useFixtureDB(t)
+
+	run := &Run{
+		ID: "r1", WorkflowID: "wf", Snapshot: lineGraph("a", "b").normalized(),
+		Status: RunRunning, Trigger: TriggerManual, TotalNodes: 2,
+	}
+	run.State.EdgeCounts = map[string]int{"e1": 2}
+	run.State.Reworks = map[string]int{"a": 1}
+	run.State.Counted = map[string]bool{"a": true}
+	require.NoError(t, insertRun(run))
+
+	got, err := getRun("r1")
+	require.NoError(t, err)
+	require.Equal(t, 2, got.State.EdgeCounts["e1"])
+	require.Equal(t, 1, got.State.Reworks["a"])
+	require.True(t, got.State.Counted["a"])
+	require.NotNil(t, got.State.Verdicts, "空账本读回时 map 已初始化")
+}
+
+func TestStore_SetRunStatusIf(t *testing.T) {
+	useFixtureDB(t)
+
+	run := &Run{ID: "r1", WorkflowID: "wf", Snapshot: lineGraph("a").normalized(), Status: RunRunning}
+	require.NoError(t, insertRun(run))
+
+	ok, err := setRunStatusIf("r1", []RunStatus{RunRunning}, RunWaitingInput, runUpdate{})
+	require.NoError(t, err)
+	require.True(t, ok)
+
+	ok, err = setRunStatusIf("r1", []RunStatus{RunRunning}, RunSucceeded, runUpdate{})
+	require.NoError(t, err)
+	require.False(t, ok, "状态机不允许 running→succeeded 越过 waiting")
+
+	got, _ := getRun("r1")
+	require.Equal(t, RunWaitingInput, got.Status)
+}
+
+func TestStore_ActiveRunForTask(t *testing.T) {
+	useFixtureDB(t)
+
+	for _, st := range []RunStatus{RunSucceeded, RunRunning} {
+		run := &Run{ID: "r_" + string(st), WorkflowID: "wf", Snapshot: lineGraph("a").normalized(), Status: st, Trigger: TriggerCron, TriggerRef: "42"}
+		require.NoError(t, insertRun(run))
+	}
+	n, err := activeRunsForTask("42")
+	require.NoError(t, err)
+	require.Equal(t, 1, n)
+}
+
+// ---------------------------------------------------------------------------
+// engine 用假执行器（不起任何 CLI）
+// ---------------------------------------------------------------------------
+
+// fakeExec 按节点 id 预置结局。
+//
+// 引擎并发执行时 run 会在多个协程里同时调用，calls 必须加锁（-race 会抓到）。
+type fakeExec struct {
+	mu      sync.Mutex
+	results map[string]nodeOutcome
+	calls   []string
+}
+
+func (f *fakeExec) run(_ context.Context, st nodeStart) nodeOutcome {
+	f.mu.Lock()
+	f.calls = append(f.calls, st.Node.ID)
+	f.mu.Unlock()
+	res, ok := f.results[st.Node.ID]
+	if !ok {
+		return nodeOutcome{Status: NodeSucceeded, Output: "out-" + st.Node.ID}
+	}
+	if res.Output == "" && res.Status == NodeSucceeded {
+		res.Output = "out-" + st.Node.ID
+	}
+	return res
+}
+
+// called 返回已调用节点（副本；并发用例在 drive 返回后读）。
+func (f *fakeExec) called() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]string(nil), f.calls...)
+}
+
+// quietStreams 把运行会话的写入换成空实现（进度断言只看账本，不看广播）。
+func quietStreams(t *testing.T) {
+	t.Helper()
+	old := streamHooks
+	streamHooks.system = func(_, _, _ string) {}
+	streamHooks.user = func(_, _, _ string) {}
+	streamHooks.done = func(string) {}
+	streamHooks.finup = func(string, int64) {}
+	t.Cleanup(func() { streamHooks = old })
+}
+
+// newFakeEngine 建一个引擎并换掉 execute。
+//
+// 既有用例都按串行断言调用顺序（例如「汇聚节点最后执行」），所以这里固定
+// concurrency=1；并发用例用 newFakeEngineAt 显式给上限。
+func newFakeEngine(t *testing.T, run *Run, exec *fakeExec) *engine {
+	t.Helper()
+	return newFakeEngineAt(t, run, exec, 1)
+}
+
+func newFakeEngineAt(t *testing.T, run *Run, exec *fakeExec, concurrency int) *engine {
+	t.Helper()
+	quietStreams(t)
+	e := newEngine(run, "/tmp/proj", "sess-run")
+	e.execute = exec.run
+	e.concurrency = concurrency
+	e.mu.Lock()
+	e.state = &run.State
+	e.mu.Unlock()
+	run.State.ensure()
+	return e
+}
+
+func TestEngine_LinearRunSucceeds(t *testing.T) {
+	useFixtureDB(t)
+
+	run := &Run{ID: "r1", WorkflowID: "wf", WorkflowName: "线性", Snapshot: lineGraph("a", "b", "c").normalized(), Status: RunRunning, TotalNodes: 3}
+	require.NoError(t, insertRun(run))
+	exec := &fakeExec{results: map[string]nodeOutcome{}}
+	e := newFakeEngine(t, run, exec)
+
+	res := e.drive(context.Background(), run)
+	require.Equal(t, RunSucceeded, res.status)
+	require.Equal(t, []string{"a", "b", "c"}, exec.called())
+
+	got, _ := getRun("r1")
+	require.Equal(t, 3, got.DoneNodes)
+	require.Equal(t, NodeSucceeded, got.State.NodeStatuses["a"])
+}
+
+func TestEngine_BranchSkipsOtherPath(t *testing.T) {
+	useFixtureDB(t)
+
+	// a 成功；两条出边：ok（when=success）→ b；fail（when=failure）→ c。
+	g := Graph{Version: 1, Nodes: []Node{node("a", NodeTypeAgent), node("b", NodeTypeAgent), node("c", NodeTypeAgent)}}
+	g.Edges = []Edge{
+		{ID: "ok", From: "a", To: "b", When: WhenSuccess},
+		{ID: "fail", From: "a", To: "c", When: WhenFailure},
+	}
+	g = g.normalized()
+	run := &Run{ID: "r2", WorkflowID: "wf", Snapshot: g, Status: RunRunning, TotalNodes: 3}
+	require.NoError(t, insertRun(run))
+	exec := &fakeExec{results: map[string]nodeOutcome{}}
+	e := newFakeEngine(t, run, exec)
+
+	res := e.drive(context.Background(), run)
+	require.Equal(t, RunSucceeded, res.status)
+	require.Equal(t, []string{"a", "b"}, exec.called())
+	require.Equal(t, NodeSkipped, run.State.NodeStatuses["c"])
+	require.Equal(t, 1, run.SkippedNodes)
+	require.Equal(t, 3, run.DoneNodes, "跳过也计入分子")
+}
+
+func TestEngine_NoMatchingEdgeFailsWhenNoFailureBranch(t *testing.T) {
+	useFixtureDB(t)
+
+	// a 失败，唯一出边是 success 边 ⇒ 没有可走的失败分支：运行失败。
+	run := &Run{ID: "r3", WorkflowID: "wf", Snapshot: lineGraph("a", "b").normalized(), Status: RunRunning, TotalNodes: 2}
+	require.NoError(t, insertRun(run))
+	exec := &fakeExec{results: map[string]nodeOutcome{"a": {Status: NodeFailed, Error: "boom"}}}
+	e := newFakeEngine(t, run, exec)
+
+	res := e.drive(context.Background(), run)
+	require.Equal(t, RunFailed, res.status)
+	require.Contains(t, res.errMsg, "没有可走的失败分支")
+	require.Equal(t, NodeFailed, run.State.NodeStatuses["a"], "失败节点保持 failed")
+	require.Contains(t, nodeError(t, "a"), "没有命中")
+}
+
+func TestEngine_FailureBranchTaken(t *testing.T) {
+	useFixtureDB(t)
+
+	g := Graph{Version: 1, Nodes: []Node{node("a", NodeTypeAgent), node("b", NodeTypeAgent), node("c", NodeTypeAgent)}}
+	g.Edges = []Edge{
+		{ID: "ok", From: "a", To: "b", When: WhenSuccess},
+		{ID: "fail", From: "a", To: "c", When: WhenFailure},
+	}
+	g = g.normalized()
+	run := &Run{ID: "r4", WorkflowID: "wf", Snapshot: g, Status: RunRunning, TotalNodes: 3}
+	require.NoError(t, insertRun(run))
+	exec := &fakeExec{results: map[string]nodeOutcome{"a": {Status: NodeFailed, Error: "boom"}}}
+	e := newFakeEngine(t, run, exec)
+
+	res := e.drive(context.Background(), run)
+	require.Equal(t, RunSucceeded, res.status, "失败分支跑完，整体算成功")
+	require.Equal(t, []string{"a", "c"}, exec.called())
+}
+
+func TestEngine_LoopRespectsMaxLoops(t *testing.T) {
+	useFixtureDB(t)
+
+	// 入口 s → a → b → a（回边 e_loop，上限 1）。第二轮回边超限 → 运行失败。
+	g := Graph{Version: 1, Nodes: []Node{node("s", NodeTypeAgent), node("a", NodeTypeAgent), node("b", NodeTypeAgent)}}
+	g.Edges = []Edge{edge("es", "s", "a"), edge("e1", "a", "b"), {ID: "e_loop", From: "b", To: "a", MaxLoops: 1}}
+	g = g.normalized()
+	run := &Run{ID: "r5", WorkflowID: "wf", Snapshot: g, Status: RunRunning, TotalNodes: len(g.Nodes)}
+	require.NoError(t, insertRun(run))
+	exec := &fakeExec{results: map[string]nodeOutcome{}}
+	e := newFakeEngine(t, run, exec)
+
+	res := e.drive(context.Background(), run)
+	require.Equal(t, RunFailed, res.status)
+	require.Contains(t, res.errMsg, "循环上限")
+	// a, b, a, b … 直到超限。
+	require.GreaterOrEqual(t, len(exec.called()), 4)
+}
+
+func TestEngine_ConvergeWaitsForAll(t *testing.T) {
+	useFixtureDB(t)
+
+	// 并行分支串行跑：a → b、a → c、b→d、c→d。d 两个上游都到齐才跑。
+	g := Graph{Version: 1, Nodes: []Node{node("a", NodeTypeAgent), node("b", NodeTypeAgent), node("c", NodeTypeAgent), node("d", NodeTypeAgent)}}
+	g.Edges = []Edge{edge("e1", "a", "b"), edge("e2", "a", "c"), edge("e3", "b", "d"), edge("e4", "c", "d")}
+	g = g.normalized()
+	run := &Run{ID: "r6", WorkflowID: "wf", Snapshot: g, Status: RunRunning, TotalNodes: 4}
+	require.NoError(t, insertRun(run))
+	exec := &fakeExec{results: map[string]nodeOutcome{}}
+	e := newFakeEngine(t, run, exec)
+
+	res := e.drive(context.Background(), run)
+	require.Equal(t, RunSucceeded, res.status)
+	require.Equal(t, "d", exec.called()[len(exec.called())-1], "汇聚节点在两条上游都跑完后才执行")
+	require.Len(t, exec.called(), 4)
+}
+
+func TestEngine_WaitingInputStopsWithoutAdvancing(t *testing.T) {
+	useFixtureDB(t)
+
+	run := &Run{ID: "r7", WorkflowID: "wf", Snapshot: lineGraph("a", "b").normalized(), Status: RunRunning, TotalNodes: 2}
+	require.NoError(t, insertRun(run))
+	exec := &fakeExec{results: map[string]nodeOutcome{"a": {Status: NodeWaitingInput}}}
+	e := newFakeEngine(t, run, exec)
+
+	res := e.drive(context.Background(), run)
+	require.Equal(t, RunWaitingInput, res.status)
+	require.Equal(t, []string{"a"}, exec.called(), "停在提问上时不推进下游")
+	require.Equal(t, NodeWaitingInput, run.State.NodeStatuses["a"])
+}
+
+func TestEngine_CancelStopsScheduling(t *testing.T) {
+	useFixtureDB(t)
+
+	run := &Run{ID: "r8", WorkflowID: "wf", Snapshot: lineGraph("a", "b", "c").normalized(), Status: RunRunning, TotalNodes: 3}
+	require.NoError(t, insertRun(run))
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel() // 一开始就取消
+	exec := &fakeExec{results: map[string]nodeOutcome{}}
+	e := newFakeEngine(t, run, exec)
+	res := e.drive(ctx, run)
+	require.Equal(t, RunCancelled, res.status)
+	require.Empty(t, exec.called())
+}
+
+func TestEngine_SkipPropagatesDownstream(t *testing.T) {
+	useFixtureDB(t)
+
+	// a 成功但只走了 ok→b；c 只能从 fail→c 来 ⇒ c 跳过；c→d ⇒ d 也跳过。
+	g := Graph{Version: 1, Nodes: []Node{node("a", NodeTypeAgent), node("b", NodeTypeAgent), node("c", NodeTypeAgent), node("d", NodeTypeAgent)}}
+	g.Edges = []Edge{
+		{ID: "ok", From: "a", To: "b", When: WhenSuccess},
+		{ID: "fail", From: "a", To: "c", When: WhenFailure},
+		edge("e3", "c", "d"),
+	}
+	g = g.normalized()
+	run := &Run{ID: "r9", WorkflowID: "wf", Snapshot: g, Status: RunRunning, TotalNodes: 4}
+	require.NoError(t, insertRun(run))
+	exec := &fakeExec{results: map[string]nodeOutcome{}}
+	e := newFakeEngine(t, run, exec)
+
+	res := e.drive(context.Background(), run)
+	require.Equal(t, RunSucceeded, res.status)
+	require.Equal(t, NodeSkipped, run.State.NodeStatuses["c"])
+	require.Equal(t, NodeSkipped, run.State.NodeStatuses["d"])
+}
+
+func TestEngine_ProgressNeverDecreases(t *testing.T) {
+	useFixtureDB(t)
+
+	run := &Run{ID: "r10", WorkflowID: "wf", Snapshot: lineGraph("a", "b").normalized(), Status: RunRunning, TotalNodes: 2}
+	require.NoError(t, insertRun(run))
+	exec := &fakeExec{results: map[string]nodeOutcome{}}
+	e := newFakeEngine(t, run, exec)
+	require.Equal(t, RunSucceeded, e.drive(context.Background(), run).status)
+	done := run.DoneNodes
+
+	// 人为把 a 改回 pending 再跑一遍：分子不能回退。
+	run.State.NodeStatuses["a"] = NodePending
+	exec.mu.Lock()
+	exec.calls = nil
+	exec.mu.Unlock()
+	require.Equal(t, RunSucceeded, e.drive(context.Background(), run).status)
+	require.GreaterOrEqual(t, run.DoneNodes, done)
+}
+
+// ---------------------------------------------------------------------------
+// 变量替换
+// ---------------------------------------------------------------------------
+
+func TestResolvePrompt(t *testing.T) {
+	g := lineGraph("a", "b").normalized()
+	idx := newNodeIndex(g)
+
+	out, err := resolvePrompt("输入：{{input}}\n\n{{prev}}\n\n参考：{{step:a}}", varResolver{
+		idx:      idx,
+		input:    "做评审",
+		outputs:  map[string]string{"a": "A 的产出"},
+		incoming: []string{"a"},
+	})
+	require.NoError(t, err)
+	require.Contains(t, out, "做评审")
+	require.Contains(t, out, "A 的产出")
+	require.Equal(t, 2, stringsCount(out, "A 的产出"), "{{prev}} 与 {{step:a}} 各拼一次")
+}
+
+func TestResolvePrompt_UnknownNodeFails(t *testing.T) {
+	idx := newNodeIndex(lineGraph("a").normalized())
+	_, err := resolvePrompt("{{step:ghost}}", varResolver{idx: idx, outputs: map[string]string{}})
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "ghost")
+}
+
+func TestResolvePrompt_Truncates(t *testing.T) {
+	idx := newNodeIndex(lineGraph("a").normalized())
+	long := ""
+	for range maxStepChars + 50 {
+		long += "字"
+	}
+	out, err := resolvePrompt("{{step:a}}", varResolver{idx: idx, outputs: map[string]string{"a": long}})
+	require.NoError(t, err)
+	require.Contains(t, out, "已截断")
+	require.Less(t, len([]rune(out)), len([]rune(long))+100)
+}
+
+func TestResolvePrompt_ManualAppendedOnce(t *testing.T) {
+	idx := newNodeIndex(lineGraph("a").normalized())
+	out, err := resolvePrompt("做事", varResolver{idx: idx, outputs: map[string]string{}, manual: "请再检查一遍"})
+	require.NoError(t, err)
+	require.Contains(t, out, "人工补充：")
+	require.Equal(t, 1, stringsCount(out, "请再检查一遍"))
+}
+
+// ---------------------------------------------------------------------------
+// 测试辅助
+// ---------------------------------------------------------------------------
+
+func stringsCount(s, sub string) int {
+	n, i := 0, 0
+	for {
+		j := indexFrom(s, sub, i)
+		if j < 0 {
+			return n
+		}
+		n++
+		i = j + len(sub)
+	}
+}
+
+func indexFrom(s, sub string, from int) int {
+	if from >= len(s) {
+		return -1
+	}
+	for i := from; i+len(sub) <= len(s); i++ {
+		if s[i:i+len(sub)] == sub {
+			return i
+		}
+	}
+	return -1
+}
+
+// nodeError 取某节点最新记录的 error 列（断言「没有命中出边」这类细节）。
+func nodeError(t *testing.T, nodeID string) string {
+	t.Helper()
+	n, err := latestRunNode("r3", nodeID, 0)
+	require.NoError(t, err)
+	require.NotNil(t, n)
+	return n.Error
+}
+
+// 人工补充（回答提问 / 打回意见）必须拼进被打回节点下一轮的提示词。
+// 以前 buildPrompt 根本没把 run.Manual 传给变量解析器，回答后重跑看到的
+// 还是原提示词——节点会再问一遍，永远推进不下去。
+func TestBuildPrompt_IncludesManual(t *testing.T) {
+	useFixtureDB(t)
+	g := lineGraph("a").normalized()
+	run := &Run{ID: "rm", WorkflowID: "wf", Snapshot: g, Status: RunRunning}
+	run.Manual = map[string]string{"a": "按 A 方案做"}
+	e := newEngine(run, "/tmp/proj", "sess")
+	run.State.ensure()
+
+	prompt, err := e.buildNodePrompt(run, e.nodeByID["a"], &run.State)
+	require.NoError(t, err)
+	require.Contains(t, prompt, "人工补充：")
+	require.Contains(t, prompt, "按 A 方案做")
+
+	// 没有补充的节点不受影响。
+	require.NotContains(t, prompt, "人工补充：\n\n")
+}

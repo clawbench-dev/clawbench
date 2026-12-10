@@ -522,6 +522,7 @@
                       :group-cruise="groupCruise"
                       :resolve-group-speaker="resolveGroupSpeaker"
                       :resolve-group-speaker-by-name="resolveGroupSpeakerByName"
+                      :resolve-workflow-speaker="resolveWorkflowSpeaker"
                       @open="switchTab('chat')"
                       @task-card-click="onTaskCardClick"
                       @open-app="onOpenApp"
@@ -2135,7 +2136,8 @@ provide('toast', toast)
 const { downloadVisible, downloadFileName, downloadReceived, downloadTotal, downloadSpeed, cancelDownload } = useDownloadProgress()
 
 const sessionIdentity = useSessionIdentity()
-const { getAgentBackend, getAgentName, getAgentAvatar, agents: allAgents } = useAgents()
+const { getAgent, getAgentBackend, getAgentName, getAgentAvatar, agents: allAgents } = useAgents()
+import { createWorkflowSpeakerResolver } from '@/components/workflow/speakers'
 
 /**
  * "The chat panel just became visible showing the current session" ⇒ mark it
@@ -2205,6 +2207,28 @@ const {
   refresh: refreshGroupMembers,
 } = useGroupMembers(sessionIdentity.currentSessionId)
 const isGroupSession = computed(() => sessionIdentity.currentSessionType.value === 'group')
+
+/**
+ * 工作流运行会话的发言人：消息上的 `agentId` 是节点会话 id，群成员名单里没有
+ * 它，只能按 run 的节点记录映射成「节点名 + 智能体」（见 components/workflow/
+ * speakers.ts）。非工作流会话返回 null，什么都不解析。
+ */
+const workflowSpeakerResolver = computed(() => {
+  const sid = sessionIdentity.currentSessionId.value
+  if (sessionIdentity.currentSessionType.value !== 'workflow' || !sid) return null
+  return createWorkflowSpeakerResolver(sid, (agentId) => {
+    const agent = getAgent(agentId)
+    return {
+      backend: agent ? getAgentBackend(agentId) : '',
+      avatar: agent ? getAgentAvatar(agentId) : '',
+      name: agent ? getAgentName(agentId) : agentId,
+    }
+  })
+})
+
+function resolveWorkflowSpeaker(speakerId: string) {
+  return workflowSpeakerResolver.value ? workflowSpeakerResolver.value(speakerId) : null
+}
 // Auto-approve for the group's member sheet. The ref is the shared session
 // identity state (loaded from the group session's GET /api/ai/chat response,
 // which the backend keeps in sync with the member rows — decision #61).

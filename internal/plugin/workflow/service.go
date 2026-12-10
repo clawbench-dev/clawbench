@@ -1,0 +1,806 @@
+package workflow
+
+import (
+	"context"
+	"fmt"
+	"log/slog"
+	"strings"
+	"sync"
+
+	"clawbench/internal/ai"
+	"clawbench/internal/model"
+	"clawbench/internal/service"
+	"clawbench/internal/store"
+)
+
+// service.go 是本插件的全局入口：创建运行、取消、继续、重试、回答、确认。
+//
+// 运行态只有一份（三张表），这里只持有「正在跑的调度协程」的内存句柄——
+// 用来取消与避免同一运行被调度两次；重启后内存句柄为空，运行按 interrupted
+// 处理，等人工继续（规格 9.6）。
+
+// engineRegistry 持有正在跑的调度协程。
+var engineRegistry = struct {
+	sync.Mutex
+	runs map[string]*runHandle
+}{runs: map[string]*runHandle{}}
+
+// runHandle 是一次运行的内存句柄。
+type runHandle struct {
+	cancel context.CancelFunc
+	done   chan struct{}
+}
+
+// startupOnce 让发布恢复只跑一次。
+var startupOnce sync.Once
+
+// PrepareStartup 在服务启动时调用：把 running 的运行标 interrupted。
+//
+// 规格 9.6：进程重启时 running 的运行标 interrupted，不自动续跑。启动恢复
+// 只扫 chat / group，workflow / workflow_node 天然被跳过。
+func PrepareStartup() {
+	startupOnce.Do(func() {
+		n, err := markRunningRunsInterrupted()
+		if err != nil {
+			slog.Warn("workflow: mark interrupted runs failed", "err", err)
+		}
+		if n > 0 {
+			slog.Info("workflow: marked runs interrupted after restart", "count", n)
+		}
+	})
+}
+
+// StartParams 创建一个运行的输入。
+type StartParams struct {
+	ProjectPath string
+	WorkflowID  string
+	Input       string
+	Trigger     string
+	TriggerRef  string
+}
+
+// CreateRun 校验、快照、建运行会话与节点记录，返回运行。
+//
+// 只做到「运行已创建、会话已建」，不启动调度——启动由 StartRun 负责，这样
+// HTTP 层可以先返回 runId 再异步跑，定时触发也能复用同一段。
+func CreateRun(p StartParams) (*Run, error) {
+	wf, err := getWorkflow(p.WorkflowID)
+	if err != nil {
+		return nil, err
+	}
+	if wf == nil {
+		return nil, fmt.Errorf("workflow not found")
+	}
+	if strings.TrimSpace(p.Trigger) == "" {
+		p.Trigger = TriggerManual
+	}
+
+	// 运行前校验：结构 + 配置缺失。
+	if issues := checkGraphConfig(wf.Graph); len(issues) > 0 {
+		return nil, errInvalidGraph(issues...)
+	}
+
+	projectID, err := store.ProjectIDForPath(p.ProjectPath)
+	if err != nil {
+		return nil, err
+	}
+	if wf.ProjectID != projectID {
+		return nil, &GraphError{Status: 403, Msg: "workflow belongs to another project"}
+	}
+
+	run := &Run{
+		ID:           newID("wfr"),
+		ProjectPath:  p.ProjectPath,
+		WorkflowID:   wf.ID,
+		WorkflowName: wf.Name,
+		ProjectID:    projectID,
+		Snapshot:     wf.Graph,
+		State:        RunState{},
+		Input:        p.Input,
+		Status:       RunPending,
+		Trigger:      p.Trigger,
+		TriggerRef:   p.TriggerRef,
+		TotalNodes:   len(wf.Graph.Nodes),
+	}
+	run.State.ensure()
+	startRunClock(&run.State)
+
+	// 运行会话：可见的那条 timeline。
+	title := fmt.Sprintf("%s · 第 %d 次", wf.Name, countRuns(wf.ID)+1)
+	sessID, err := service.CreateSessionWithLockedTitle(p.ProjectPath, "workflow", title, "", "", "workflow", store.SessionTypeWorkflow)
+	if err != nil {
+		return nil, fmt.Errorf("create run session: %w", err)
+	}
+	run.SessionID = sessID
+	run.StartedAt = now()
+	if err := insertRun(run); err != nil {
+		return nil, err
+	}
+	return run, nil
+}
+
+// countRuns 返回某流程已有的运行次数（标题「第 N 次」用）。
+func countRuns(workflowID string) int {
+	var n int
+	if err := readDB().QueryRow(`SELECT COUNT(*) FROM workflow_runs WHERE workflow_id = ?`, workflowID).Scan(&n); err != nil {
+		return 0
+	}
+	return n
+}
+
+// StartRun 启动调度协程。同一运行重复调用是空操作（返回当前是否在跑）。
+func StartRun(run *Run) {
+	if run == nil || run.SessionID == "" {
+		return
+	}
+	engineRegistry.Lock()
+	if _, ok := engineRegistry.runs[run.ID]; ok {
+		engineRegistry.Unlock()
+		return
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	h := &runHandle{cancel: cancel, done: make(chan struct{})}
+	engineRegistry.runs[run.ID] = h
+	engineRegistry.Unlock()
+
+	// 写「运行开始」与用户输入，标 running。人工放行 / 打回后重新进调度时
+	// 再写一遍「运行开始」只会刷屏，所以只在首次启动（还没写过输入）时写。
+	if !emitInputOnce(run) {
+		if strings.TrimSpace(run.Input) == "" {
+			emitSystem(runProjectPath(run), run.SessionID, "运行开始")
+		} else {
+			emitSystem(runProjectPath(run), run.SessionID, fmt.Sprintf("运行开始 · 输入「%s」", clipText(run.Input, 200)))
+			emitUser(runProjectPath(run), run.SessionID, run.Input)
+		}
+	}
+	stopWaitTimeout(run.ID)
+	resumeClock(run)
+	running := RunRunning
+	if _, err := setRunStatusIf(run.ID, []RunStatus{RunPending, RunInterrupted, RunWaitingInput, RunWaitingApproval}, running, runUpdate{}); err != nil {
+		slog.Warn("workflow: mark running failed", "run", run.ID, "err", err)
+	}
+	run.Status = running
+
+	go func() {
+		defer close(h.done)
+		defer func() {
+			engineRegistry.Lock()
+			delete(engineRegistry.runs, run.ID)
+			engineRegistry.Unlock()
+		}()
+		executeRun(ctx, run)
+	}()
+}
+
+// leaveWait 在运行重新进入调度前清掉等待锚点（active 计时从这一刻续上）。
+func resumeClock(run *Run) {
+	leaveWait(&run.State, clockNow())
+}
+
+// emitInputOnce 报告本次运行的输入是否已经写过（写过的返回 true）。
+//
+// 用账本而不是内存标记：进程重启后「继续」也不能重复写一遍输入。
+func emitInputOnce(run *Run) bool {
+	run.State.ensure()
+	if run.State.InputEmitted {
+		return true
+	}
+	run.State.InputEmitted = true
+	if err := updateRun(run.ID, runUpdate{State: &run.State}); err != nil {
+		slog.Warn("workflow: persist input-emitted flag failed", "run", run.ID, "err", err)
+	}
+	return false
+}
+
+// executeRun 是调度协程主体。
+func executeRun(ctx context.Context, run *Run) {
+	projectPath := runProjectPath(run)
+	e := newEngine(run, projectPath, run.SessionID)
+	e.mu.Lock()
+	e.state = &run.State
+	e.mu.Unlock()
+
+	res := e.drive(ctx, run)
+
+	// 取消：不管是协程发现 ctx 被取消，还是外部置 cancelled，都落 cancelled。
+	if ctx.Err() != nil && !res.status.IsTerminal() {
+		res = runResult{status: RunCancelled}
+	}
+
+	e.persistProgress(run, &run.State)
+	switch res.status {
+	case RunCancelled:
+		e.streamRunEnd(run, "运行已取消")
+	case RunFailed:
+		msg := res.errMsg
+		if msg == "" {
+			msg = "运行失败"
+		}
+		e.streamRunEnd(run, "运行失败 · "+msg)
+		res.errMsg = msg
+	case RunSucceeded:
+		e.streamRunEnd(run, fmt.Sprintf("运行完成 · %d 个节点执行 · %d 步跳过",
+			run.DoneNodes-run.SkippedNodes, run.SkippedNodes))
+	case RunWaitingInput, RunWaitingApproval:
+		// 等待态不结束；状态由 handleAnswer/confirm 推进。
+		reason := "等你回答"
+		if res.status == RunWaitingApproval {
+			reason = "待你确认"
+		}
+		e.streamRunEnd(run, reason+" · "+run.CurrentNode)
+		finishWaitingRun(run, res.status, reason)
+		return
+	}
+	stopWaitTimeout(run.ID)
+	finishEngineRun(run, res)
+	notifyTaskSettled(run, res)
+}
+
+// finishWaitingRun 把运行落成等待态（不算终态、不发 done）。
+func finishWaitingRun(run *Run, status RunStatus, reason string) {
+	up := runUpdate{Status: &status, WaitReason: &reason, State: &run.State}
+	if err := updateRun(run.ID, up); err != nil {
+		slog.Warn("workflow: mark waiting failed", "run", run.ID, "err", err)
+	}
+	run.Status = status
+	run.WaitReason = reason
+	scheduleWaitTimeout(run)
+}
+
+// notifyTaskSettled 定时运行时回写执行记录（规格 7.4）。
+func notifyTaskSettled(run *Run, res runResult) {
+	if run.Trigger != TriggerCron {
+		return
+	}
+	status := "completed"
+	if res.status == RunFailed {
+		status = "failed"
+	}
+	service.SettleWorkflowTaskRun(run.ID, status, res.errMsg)
+}
+
+// runProjectPath 取运行所属项目的路径。
+func runProjectPath(run *Run) string {
+	if run.ProjectPath != "" {
+		return run.ProjectPath
+	}
+	p, ok, err := store.ProjectPathForID(run.ProjectID)
+	if err != nil || !ok {
+		return ""
+	}
+	return p
+}
+
+// CancelRun 取消一次运行：先停调度，再逐个取消节点会话。
+func CancelRun(runID string) error {
+	run, err := getRun(runID)
+	if err != nil {
+		return err
+	}
+	if run == nil {
+		return errNotFound
+	}
+	if run.Status.IsTerminal() {
+		return &GraphError{Status: 409, Msg: "run already finished"}
+	}
+	if run.Status == RunWaitingInput || run.Status == RunWaitingApproval {
+		// 等待态没有调度协程：直接落 cancelled 并发一次 done。
+		ok, setErr := setRunStatusIf(run.ID, []RunStatus{RunWaitingInput, RunWaitingApproval, RunInterrupted, RunPending}, RunCancelled, runUpdate{})
+		if setErr != nil {
+			return setErr
+		}
+		if ok {
+			emitSystem(runProjectPath(run), run.SessionID, "运行已取消")
+			emitRunDone(run.SessionID)
+			notifyTaskSettled(run, runResult{status: RunCancelled})
+		}
+		return nil
+	}
+
+	engineRegistry.Lock()
+	h := engineRegistry.runs[run.ID]
+	engineRegistry.Unlock()
+	if h != nil {
+		// 先停调度，再取消节点会话（会话的 ctx 是调度 ctx 的子）。
+		h.cancel()
+		for _, n := range mustNodesWithSession(run.ID) {
+			service.CancelSession(n.SessionID)
+		}
+		<-h.done
+		return nil
+	}
+	// 没有调度协程（重启后）：直接把未结束节点会话取消并落 cancelled。
+	for _, n := range mustNodesWithSession(run.ID) {
+		service.CancelSession(n.SessionID)
+	}
+	ok, err := setRunStatusIf(run.ID, []RunStatus{RunPending, RunRunning, RunInterrupted}, RunCancelled, runUpdate{})
+	if err != nil {
+		return err
+	}
+	if ok {
+		emitSystem(runProjectPath(run), run.SessionID, "运行已取消")
+		emitRunDone(run.SessionID)
+		notifyTaskSettled(run, runResult{status: RunCancelled})
+	}
+	return nil
+}
+
+func mustNodesWithSession(runID string) []*RunNode {
+	nodes, err := nodesWithSession(runID)
+	if err != nil {
+		slog.Warn("workflow: list session nodes failed", "run", runID, "err", err)
+		return nil
+	}
+	return nodes
+}
+
+// ResumeRun 继续一次中断/等待中的运行（规格 9.6）。
+//
+// 只重跑 pending / interrupted / stale 的节点；已成功的复用产出；边计数与
+// 返工计数保留。
+func ResumeRun(runID string) (*Run, error) {
+	run, err := getRun(runID)
+	if err != nil {
+		return nil, err
+	}
+	if run == nil {
+		return nil, errNotFound
+	}
+	if run.Status.IsTerminal() {
+		return nil, &GraphError{Status: 409, Msg: "run already finished"}
+	}
+	// 把没跑完的节点回 pending（成功/跳过的保留）。
+	var reset []string
+	for _, id := range newNodeIndex(run.Snapshot).nodeID {
+		switch run.State.NodeStatuses[id] {
+		case NodePending, NodeInterrupted, NodeStale, "":
+			reset = append(reset, id)
+			run.State.NodeStatuses[id] = NodePending
+		}
+	}
+	if len(reset) > 0 {
+		if it, ok := maxIteration(run.State, reset); ok {
+			if err := resetNodesPending(run.ID, reset, it); err != nil {
+				slog.Warn("workflow: reset nodes failed", "run", run.ID, "err", err)
+			}
+		}
+	}
+	run.State.ensure()
+	if err := updateRun(run.ID, runUpdate{State: &run.State}); err != nil {
+		return nil, err
+	}
+	StartRun(run)
+	return run, nil
+}
+
+// maxIteration 返回给定节点的最大轮次（重置记录用当前轮）。
+func maxIteration(state RunState, ids []string) (int, bool) {
+	it, ok := 0, false
+	for _, id := range ids {
+		if r, exists := state.Rounds[id]; exists {
+			it = r
+			ok = true
+		}
+	}
+	return it, ok
+}
+
+// RetryNode 重跑单个节点（规格 12.6「重跑这一步」）。
+//
+// 仅对成功/失败/跳过/中断的节点有效；节点及其下游回到 pending，然后继续运行。
+func RetryNode(runID, nodeID string) (*Run, error) {
+	run, err := getRun(runID)
+	if err != nil {
+		return nil, err
+	}
+	if run == nil {
+		return nil, errNotFound
+	}
+	if run.Status.IsTerminal() && run.Status != RunSucceeded && run.Status != RunFailed {
+		return nil, &GraphError{Status: 409, Msg: "run is not runnable"}
+	}
+	idx := newNodeIndex(run.Snapshot)
+	if _, ok := idx.byID[nodeID]; !ok {
+		return nil, errRunError(404, "node not found", nodeID)
+	}
+	// 取消还在跑的旧执行。
+	for _, n := range mustNodesWithSession(run.ID) {
+		if n.NodeID == nodeID {
+			service.CancelSession(n.SessionID)
+		}
+	}
+	desc := descendants(idx, nodeID)
+	desc = append(desc, nodeID)
+	for _, id := range desc {
+		run.State.NodeStatuses[id] = NodePending
+		// 下游的入边判定要清掉，否则旧判定会让下游立刻「就绪」。
+		for _, edge := range idx.in[id] {
+			delete(run.State.Verdicts, edge.ID)
+		}
+	}
+	run.State.ensure()
+	run.Status = RunRunning
+	if err := updateRun(run.ID, runUpdate{State: &run.State}); err != nil {
+		return nil, err
+	}
+	// 清掉终端态，让调度可以重新开始。
+	if _, err := writeExec(`UPDATE workflow_runs SET status = 'running', finished_at = '', error = '' WHERE id = ?`, run.ID); err != nil {
+		return nil, err
+	}
+	StartRun(run)
+	return run, nil
+}
+
+// descendants 返回 nodeID 的所有后代（不含自身）。
+func descendants(idx *graphIndex, nodeID string) []string {
+	seen := map[string]bool{nodeID: true}
+	var out []string
+	queue := []string{nodeID}
+	for len(queue) > 0 {
+		cur := queue[0]
+		queue = queue[1:]
+		for _, edge := range idx.out[cur] {
+			if !seen[edge.To] {
+				seen[edge.To] = true
+				out = append(out, edge.To)
+				queue = append(queue, edge.To)
+			}
+		}
+	}
+	return out
+}
+
+// AnswerQuestion 回答节点的提问（规格 9.5）。
+//
+// 答案只写运行会话（作为用户消息）；续跑时新起一轮，提示词里带上「原问题 +
+// 你的回答 + 继续完成这一步」。
+func AnswerQuestion(runID, nodeID, answer string) (*Run, error) {
+	run, err := getRun(runID)
+	if err != nil {
+		return nil, err
+	}
+	if run == nil {
+		return nil, errNotFound
+	}
+	if run.Status != RunWaitingInput {
+		return nil, &GraphError{Status: 409, Msg: "run is not waiting for an answer"}
+	}
+	if run.State.NodeStatuses[nodeID] != NodeWaitingInput {
+		return nil, errRunError(409, "node is not waiting for an answer", nodeID)
+	}
+	if strings.TrimSpace(answer) == "" {
+		return nil, &GraphError{Status: 400, Msg: "answer is empty"}
+	}
+	emitUser(runProjectPath(run), run.SessionID, answer)
+	// 把节点当前轮标记回 pending，人工补充进下一轮提示词。
+	appendManual(run, nodeID, answer)
+	run.State.NodeStatuses[nodeID] = NodePending
+	run.State.ensure()
+	if err := updateRun(run.ID, runUpdate{State: &run.State}); err != nil {
+		return nil, err
+	}
+	StartRun(run)
+	return run, nil
+}
+
+// ConfirmNode 处理确认点（规格 9.5）。
+//
+// 三种动作：approve（放行）、reject（打回上游重做）、abort（中止）。
+// 「返工次数已用完」那张卡（kind=budget）的 approve 语义是人工放行一次：
+// 把 target 及其后代重置后重跑，不再消耗返工预算。
+func ConfirmNode(runID, nodeID, action, comment string, attachments []model.FileEntry) (*Run, error) {
+	run, err := loadApprovalRun(runID, nodeID, action)
+	if err != nil {
+		return nil, err
+	}
+	validateReject := func() error {
+		if strings.TrimSpace(comment) == "" {
+			return &GraphError{Status: 400, Msg: "reject requires a comment"}
+		}
+		if targetOf(run.Snapshot, nodeID) == "" {
+			// 没有配置打回目标：拒绝没有意义，直接告诉用户。
+			return &GraphError{Status: 400, Msg: "this confirm point has no reject target"}
+		}
+		return nil
+	}
+	if action == "reject" {
+		if err := validateReject(); err != nil {
+			return nil, err
+		}
+		if budgetExhausted(run, nodeID) {
+			// 已经因为预算用尽转过人工、再打回一次：直接失败，不再写卡（规格 9.5）。
+			writeConfirmResult(run, nodeID, action, comment)
+			return failOverRework(run, nodeID)
+		}
+	}
+
+	writeConfirmResult(run, nodeID, action, comment)
+	run.State.ensure()
+
+	switch action {
+	case "abort":
+		// 先落卡片结果，再走取消（取消会发 done）。
+		if err := CancelRun(runID); err != nil {
+			return nil, err
+		}
+		return run, nil
+	case "approve":
+		applyApprove(run, nodeID, comment)
+	case "reject":
+		if err := applyReject(run, nodeID, comment); err != nil {
+			return nil, err
+		}
+	}
+
+	run.State.ensure()
+	if err := updateRun(run.ID, runUpdate{State: &run.State}); err != nil {
+		return nil, err
+	}
+	StartRun(run)
+	return run, nil
+}
+
+// loadApprovalRun 读出运行并校验「这个运行/节点确实停在确认点、动作合法」。
+func loadApprovalRun(runID, nodeID, action string) (*Run, error) {
+	run, err := getRun(runID)
+	if err != nil {
+		return nil, err
+	}
+	if run == nil {
+		return nil, errNotFound
+	}
+	if run.Status != RunWaitingApproval {
+		return nil, &GraphError{Status: 409, Msg: "run is not waiting for approval"}
+	}
+	if run.State.NodeStatuses[nodeID] != NodeWaitingApproval {
+		return nil, errRunError(409, "node is not waiting for approval", nodeID)
+	}
+	if err := validateConfirmAction(run, nodeID, action); err != nil {
+		return nil, err
+	}
+	return run, nil
+}
+
+// validateConfirmAction 校验动作本身与它的必填项。
+func validateConfirmAction(_ *Run, _ string, action string) error {
+	switch action {
+	case "approve", "reject", "abort":
+		return nil
+	default:
+		return &GraphError{Status: 400, Msg: "unknown action: " + action}
+	}
+}
+
+// applyApprove 放行：预算用尽时按「人工放行一次」重置上游，否则正常续跑出边。
+func applyApprove(run *Run, nodeID, comment string) {
+	if budgetExhausted(run, nodeID) {
+		resetForRework(run, nodeID, targetOf(run.Snapshot, nodeID), comment)
+		return
+	}
+	resumeAfterApproval(run, nodeID)
+}
+
+// applyReject 打回：记一次返工并重置上游；超过上限直接失败。
+func applyReject(run *Run, nodeID, comment string) error {
+	if strings.TrimSpace(comment) == "" {
+		return &GraphError{Status: 400, Msg: "reject requires a comment"}
+	}
+	target := targetOf(run.Snapshot, nodeID)
+	if target == "" {
+		// 没有配置打回目标：拒绝没有意义，直接告诉用户。
+		return &GraphError{Status: 400, Msg: "this confirm point has no reject target"}
+	}
+	emitUser(runProjectPath(run), run.SessionID, comment)
+	run.State.Reworks[target]++
+	if run.State.Reworks[target] > maxReworksFor(run.Snapshot, nodeID) {
+		// 再打回一次：运行失败（规格 9.5），不再写卡。
+		_, err := failOverRework(run, nodeID)
+		return err
+	}
+	resetForRework(run, nodeID, target, comment)
+	return nil
+}
+
+// resumeAfterApproval 放行：节点成功，判定它的出边并走通（可能激活下游）。
+func resumeAfterApproval(run *Run, nodeID string) {
+	idx := newNodeIndex(run.Snapshot)
+	state := &run.State
+	state.ensure()
+	n, ok := idx.byID[nodeID]
+	if !ok {
+		return
+	}
+	status := RunRunning
+	state.NodeStatuses[nodeID] = NodeSucceeded
+	if err := updateRun(run.ID, runUpdate{Status: &status, WaitReason: strPtr(""), State: state}); err != nil {
+		slog.Warn("workflow: resume after approval failed", "run", run.ID, "err", err)
+	}
+	run.Status = RunRunning
+
+	e := newEngine(run, runProjectPath(run), run.SessionID)
+	e.mu.Lock()
+	e.state = &run.State
+	e.mu.Unlock()
+	e.countNode(state, nodeID)
+
+	// 放行后节点记录也要从 waiting_approval 变成 succeeded。
+	if row, err := latestRunNode(run.ID, nodeID, state.Rounds[nodeID]); err == nil && row != nil {
+		if _, err := writeExec(
+			`UPDATE workflow_run_nodes SET status = 'succeeded', finished_at = ? WHERE id = ? AND exec_seq = ? AND status = 'waiting_approval'`,
+			now(), row.ID, row.ExecSeq,
+		); err != nil {
+			slog.Warn("workflow: mark node approved failed", "err", err)
+		}
+	}
+
+	out := nodeOutcome{Status: NodeSucceeded}
+	if !hasOutbound(idx, nodeID) {
+		if res, end := e.tryEnd(state); end && e.terminal == nil {
+			e.terminal = &res
+		}
+		return
+	}
+	if end, res := e.takeEdges(run, state, *n, nil, out); end && e.terminal == nil {
+		e.terminal = &res
+	}
+}
+
+// resetForRework 把打回目标及其所有后代重新置为待跑（规格 8.5）。
+//
+// 做了四件事：取消这些节点的旧会话；节点记录标 stale 并重置 pending；清掉
+// 这些节点**出边**的判定（否则上一轮走过的旁支这次仍算「走了」，两条分支
+// 会同时跑）；把人工意见拼进目标节点的下一轮提示词。边计数不动——回边预算
+// 与返工无关。
+func resetForRework(run *Run, confirmNodeID, target, comment string) {
+	idx := newNodeIndex(run.Snapshot)
+	state := &run.State
+	state.ensure()
+	ids := append([]string{target}, descendants(idx, target)...)
+	iter := state.Rounds[target]
+
+	// 确认节点本身既不在 target 子树里（它在上游方向），也要回到 pending。
+	ids = append(ids, confirmNodeID)
+
+	// 取消仍在跑的旧会话（只针对要重置的子树 + 确认节点）。
+	reset := map[string]bool{}
+	for _, id := range ids {
+		reset[id] = true
+	}
+	for _, n := range mustNodesWithSession(run.ID) {
+		if reset[n.NodeID] {
+			service.CancelSession(n.SessionID)
+		}
+	}
+
+	_ = markNodesStale(run.ID, ids, iter)
+	_ = resetNodesPending(run.ID, ids, iter)
+	for _, id := range ids {
+		state.NodeStatuses[id] = NodePending
+		for _, edge := range idx.out[id] {
+			delete(state.Verdicts, edge.ID)
+		}
+	}
+	if note := comment; note != "" {
+		appendManual(run, target, note)
+	}
+	if run.Status != RunRunning {
+		run.Status = RunRunning
+	}
+	if err := writeExec1(`UPDATE workflow_runs SET status = 'running', finished_at = '', error = '', wait_reason = '' WHERE id = ?`, run.ID); err != nil {
+		slog.Warn("workflow: clear run terminal state failed", "run", run.ID, "err", err)
+	}
+}
+
+// failOverRework 返工次数用尽后再打回：运行直接失败（规格 9.5）。
+func failOverRework(run *Run, nodeID string) (*Run, error) {
+	run.State.NodeStatuses[nodeID] = NodeFailed
+	msg := fmt.Sprintf("「%s」的返工次数已用完（超过 %d 次），运行失败", nodeByName(run.Snapshot, nodeID), maxReworksFor(run.Snapshot, nodeID))
+	status := RunFailed
+	fin := now()
+	if err := updateRun(run.ID, runUpdate{Status: &status, Error: &msg, FinishedAt: &fin, State: &run.State}); err != nil {
+		return nil, err
+	}
+	run.Status = RunFailed
+	run.Error = msg
+	emitSystem(runProjectPath(run), run.SessionID, msg)
+	emitRunDone(run.SessionID)
+	notifyTaskSettled(run, runResult{status: RunFailed, errMsg: msg})
+	return run, nil
+}
+
+// budgetExhausted 报告该确认点的打回目标是否已用完返工预算。
+func budgetExhausted(run *Run, nodeID string) bool {
+	target := targetOf(run.Snapshot, nodeID)
+	if target == "" {
+		return false
+	}
+	return run.State.Reworks[target] >= maxReworksFor(run.Snapshot, nodeID)
+}
+
+// targetOf 返回确认点配置的打回目标 id。
+func targetOf(g Graph, nodeID string) string {
+	if n := nodeByID(g, nodeID); n != nil {
+		return n.Confirm.RejectTo
+	}
+	return ""
+}
+
+// maxReworksFor 返回确认点配置的最多返工次数。
+func maxReworksFor(g Graph, nodeID string) int {
+	if n := nodeByID(g, nodeID); n != nil && n.Confirm.MaxReworks > 0 {
+		return n.Confirm.MaxReworks
+	}
+	return DefaultMaxReworks
+}
+
+// nodeByName 返回节点名（缺省用 id）。
+func nodeByName(g Graph, nodeID string) string {
+	if n := nodeByID(g, nodeID); n != nil && n.Name != "" {
+		return n.Name
+	}
+	return nodeID
+}
+
+// strPtr 返回字符串指针（runUpdate 用）。
+func strPtr(s string) *string { return &s }
+
+// appendManual 记录人工补充（拼进下一轮提示词）。
+func appendManual(run *Run, nodeID, text string) {
+	if run.Manual == nil {
+		run.Manual = map[string]string{}
+	}
+	run.Manual[nodeID] = text
+}
+
+// nodeByID 从快照找节点。
+func nodeByID(g Graph, id string) *Node {
+	for i := range g.Nodes {
+		if g.Nodes[i].ID == id {
+			return &g.Nodes[i]
+		}
+	}
+	return nil
+}
+
+// modelAvailableForAgent 判断模型能否在该智能体上运行。
+//
+// 智能体自带的模型列表（agent.Models）是冷启动就能用的口径；ACP 运行时才发现的
+// 模型在能力注册表里。两者任一认它即可——注册表没有条目（能力未提取）时只能信
+// 智能体自己的列表，不能因此把合法模型判成缺失。
+func modelAvailableForAgent(agentID string, agent *model.Agent, modelID string) bool {
+	for _, m := range agent.Models {
+		if m.ID == modelID {
+			return true
+		}
+	}
+	return ai.GetAgentCapabilityRegistry().IsModelAvailable(agentID, modelID)
+}
+
+// checkGraphConfig 校验「运行前」的配置缺失（规格 8.7）。
+func checkGraphConfig(g Graph) []Issue {
+	var issues []Issue
+	for _, n := range g.Nodes {
+		switch n.Type {
+		case NodeTypeAgent:
+			if strings.TrimSpace(n.AgentID) == "" {
+				issues = append(issues, Issue{NodeID: n.ID, Message: "未选智能体"})
+			}
+			if strings.TrimSpace(n.Prompt) == "" {
+				issues = append(issues, Issue{NodeID: n.ID, Message: "提示词为空"})
+			}
+			if agent := model.GetAgent(n.AgentID); n.AgentID != "" && model.AgentSetLoaded() && agent == nil {
+				issues = append(issues, Issue{NodeID: n.ID, Message: "智能体不存在：" + n.AgentID})
+			} else if agent != nil && n.Model != "" && !modelAvailableForAgent(n.AgentID, agent, n.Model) {
+				issues = append(issues, Issue{NodeID: n.ID, Message: "模型不在该智能体的可用列表里：" + n.Model})
+			}
+		case NodeTypeScript:
+			if n.ScriptLanguage != "shell" && n.ScriptLanguage != "python" {
+				issues = append(issues, Issue{NodeID: n.ID, Message: "脚本语言只能是 shell / python"})
+			}
+			if strings.TrimSpace(n.Script) == "" {
+				issues = append(issues, Issue{NodeID: n.ID, Message: "脚本为空"})
+			}
+		}
+	}
+	return issues
+}

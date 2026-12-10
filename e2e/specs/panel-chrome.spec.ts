@@ -168,6 +168,11 @@ test.describe('the panel title bar is a row of its own', () => {
         .map(b => b.getAttribute('data-tab') as string),
     )
     expect(tabs.length, 'the wide dock should expose its tabs').toBeGreaterThan(5)
+    // The workflow editor + list draw their own right-aligned buttons (Run /
+    // Save / New flow): the exact shape that was once painted over by the
+    // window-control cluster. Pin the tab so a future dock-layout change cannot
+    // silently drop the coverage with the loop still "passing".
+    expect(tabs, 'workflow must be covered by this guard').toContain('workflow')
 
     for (const tab of tabs) {
       await openDockTab(page, tab)
@@ -202,6 +207,50 @@ test.describe('the panel title bar is a row of its own', () => {
     await expect(glyph).toBeVisible({ timeout: 10000 })
     const display = await glyph.evaluate((el) => getComputedStyle(el).display)
     expect(display, '窄屏下面板头里的页签图标必须显示出来').not.toBe('none')
+  })
+
+  test('workflow canvas and list headers', async ({ page }) => {
+    // Stub the workflow API so both headers render without a backend: the list
+    // needs one card, the canvas needs one workflow to open.
+    const graph = {
+      version: 1,
+      nodes: [
+        {
+          id: 'n1',
+          type: 'agent',
+          name: '执行',
+          x: 120,
+          y: 120,
+          agentId: '',
+          prompt: 'do it',
+          confirm: { enabled: false, rejectTo: '', maxReworks: 2 },
+        },
+      ],
+      edges: [],
+    }
+    await page.route('**/api/workflow**', (route) => {
+      const path = new URL(route.request().url()).pathname
+      const json = (body: unknown) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) })
+      if (path === '/api/workflows') {
+        return json({ workflows: [{ id: 'wf-e2e', name: 'E2E 流程', description: '', nodeCount: 1, edgeCount: 0, agents: [], updatedAt: '2026-12-09T09:00:00Z' }] })
+      }
+      if (path === '/api/workflows/wf-e2e') return json({ id: 'wf-e2e', name: 'E2E 流程', description: '', nodeCount: 1, edgeCount: 0, agents: [], updatedAt: '2026-12-09T09:00:00Z', graph })
+      if (path === '/api/workflow-runs') return json({ runs: [] })
+      return json({})
+    })
+
+    await openDockTab(page, 'workflow')
+    await expect(page.locator('.wf-list-header')).toBeVisible({ timeout: 10000 })
+    await expectTitleBarOwnRow(page, '工作流列表头')
+
+    await page.locator('.workflow-card').first().click()
+    await expect(page.locator('.wf-canvas-header')).toBeVisible({ timeout: 10000 })
+    // The actual defect that stopped the P1 E2E: Run sat under the cluster and
+    // the click landed on "Minimize panel".
+    const run = page.locator('[data-action="workflow-run"]')
+    await expect(run).toBeVisible()
+    await run.click({ trial: true })
+    await expectTitleBarOwnRow(page, '工作流画布头')
   })
 
   test('forge issue/PR drill-down header', async ({ page }) => {

@@ -154,6 +154,26 @@ const acpMockBlankThinkingMarker = "[mock:blank-thinking]"
 // "the reply above the question card is rendered twice after answering".
 const acpMockAskMarker = "[mock:ask]"
 
+// acpMockRoutePrefix makes that turn end with a workflow route tag, e.g.
+// "[mock:route:pass]" replies `<clawbench-route value="pass"/>`. The workflow
+// engine reads the tag to pick a branch; without it the mock's fixed greeting
+// carries no tag and every route edge is a miss.
+const acpMockRoutePrefix = "[mock:route:"
+
+// routeTagValue returns the workflow route label requested by the prompt.
+func routeTagValue(prompt string) string {
+	i := strings.Index(prompt, acpMockRoutePrefix)
+	if i < 0 {
+		return ""
+	}
+	rest := prompt[i+len(acpMockRoutePrefix):]
+	end := strings.IndexByte(rest, ']')
+	if end <= 0 {
+		return ""
+	}
+	return rest[:end]
+}
+
 // slowReplyDelayMs reports the per-turn reply delay requested by the prompt.
 func slowReplyDelayMs(prompt string) (int, bool) {
 	i := strings.Index(prompt, acpMockSlowReplyPrefix)
@@ -715,7 +735,11 @@ func (a *mockACPAgent) simulateTurn(ctx context.Context, sid string, params acp.
 	// then NO result for the call (the user's answer arrives as a chat message,
 	// so the tool never completes). Mirrors the shape the bug report describes:
 	// text above the card, and the agent waiting for the answer.
-	if strings.Contains(userText, acpMockAskMarker) {
+	//
+	// Workflow answers are replayed as a fresh prompt carrying the user's text
+	// under 「人工补充：」. Asking again on that turn would park the node in a
+	// loop forever, so the marker only asks while that section is absent.
+	if strings.Contains(userText, acpMockAskMarker) && !strings.Contains(userText, "人工补充：") {
 		if err := a.conn.SessionUpdate(ctx, acp.SessionNotification{
 			SessionId: acp.SessionId(sid),
 			Update:    acp.UpdateAgentMessageText("I looked at the request. Before I start, one thing to settle."),
@@ -774,6 +798,9 @@ func (a *mockACPAgent) simulateTurn(ctx context.Context, sid string, params acp.
 		}
 	}
 	response := "Hello! I am a mock ACP agent for E2E testing. I received your message and processed it successfully."
+	if v := routeTagValue(userText); v != "" {
+		response = "Done.\n\n<clawbench-route value=\"" + v + "\"/>"
+	}
 	if strings.Contains(userText, acpMockLongReplyMarker) {
 		response = strings.Repeat("The quick brown fox jumps over the lazy dog. ", 80)
 	}
