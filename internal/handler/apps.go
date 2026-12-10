@@ -311,14 +311,13 @@ func ServeAppUI(w http.ResponseWriter, r *http.Request) {
 	if rel == "" {
 		rel = m.EntryFile()
 	}
-	// Both kinds serve static files: a frontend app's page, and a hosted app's
-	// card module (a plain .js file, not part of its backend).
-	if m.Kind != apphost.KindFrontend && !strings.HasSuffix(rel, ".js") {
-		writeJSON(w, http.StatusBadRequest, map[string]string{
-			"error": "hosted apps serve only .js modules under /ui/",
-		})
-		return
-	}
+	// 页面一律由平台从应用目录发出，**有没有后端都一样**。
+	//
+	// 过去带后台的应用在这里只能取 .js（卡片模块），页面必须由它自己的进程发。
+	// 那条限制让"页面从哪来"变成了一个随形态变化的问题，作者于是必须知道
+	// 自己是哪种。现在进程只提供接口（/api/...），页面统一走这里。
+	//
+	// 代价是"让后端动态生成 HTML"这条路没有了；静态页与 SPA 不受影响。
 	appDir := appHost.Registry.Dir(id)
 	// 符号链接也要挡：应用目录是外来的数据，里面放一个指向 /etc 的链接，
 	// 词法上完全合法的路径也能把外面的文件发出去。

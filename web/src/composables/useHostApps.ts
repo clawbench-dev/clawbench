@@ -220,8 +220,14 @@ function applyRuntime(runtime: HostAppRuntime): void {
  * 用户看到的是"装好了、启动了，点进去什么都没有"。
  */
 export function hostAppURL(app: Pick<HostApp, 'id' | 'kind'>): string {
-  const base = `/api/apps/${encodeURIComponent(app.id)}/`
-  return app.kind === 'frontend' ? `${base}ui/` : base
+  // 页面一律走 /ui/，由平台从应用目录发出——**有没有后端都一样**。
+  //
+  // 过去带后台的应用在这里拼 `/`，页面由它自己的进程发。那条分叉让"页面从
+  // 哪来"随形态变化，于是写页面的人必须先知道自己是哪种。现在进程只提供
+  // 接口，页面统一由平台发。
+  //
+  // kind 参数保留：坏的清单里 kind 可能是空串，调用方仍然要按 id 拼地址。
+  return `/api/apps/${encodeURIComponent(app.id)}/ui/`
 }
 
 /**

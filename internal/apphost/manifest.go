@@ -205,9 +205,11 @@ func (m *Manifest) Validate() error {
 	if !idPattern.MatchString(m.ID) {
 		return fmt.Errorf("id %q is invalid: use lowercase letters, digits and hyphens, 1-64 chars, not starting or ending with a hyphen", m.ID)
 	}
-	if !m.Kind.Valid() {
-		// 零值（漏写 kind）落在这一支，报错信息要直接点出"你没写"。
-		return fmt.Errorf("kind %q is invalid: must be %q or %q", m.Kind, KindHosted, KindFrontend)
+	// Kind 可以从 command 推导，所以它不再是作者必须回答的问题：
+	// 写了 command 就是带后台，没写就是纯前端。显式写 kind 也接受，但必须
+	// 与 command 自洽——不一致时按错处理，而不是静默选其中一个。
+	if err := m.deriveKind(); err != nil {
+		return err
 	}
 	if strings.TrimSpace(m.Name) == "" {
 		return fmt.Errorf("name is required")
@@ -334,6 +336,37 @@ func validateOutboundHeader(h string) error {
 	}
 	if strings.HasPrefix(lower, "x-clawbench-") {
 		return fmt.Errorf("%q is a platform header", h)
+	}
+	return nil
+}
+
+// deriveKind 从 command 推导形态，并校验显式写下的 kind 与之自洽。
+//
+// 为什么把 kind 变成推导而不是继续必填：写应用的人要回答的第一个问题是
+// "我这个应用算哪种"，而这个问题的答案其实只有一个事实来源——有没有要启动的
+// 进程。两个来源（kind 与 command）能表达同一件事，就必然会有人写得不一致，
+// 而无论平台选哪一个，另一个人都会觉得"我明明写了"。
+func (m *Manifest) deriveKind() error {
+	hasCommand := len(m.Command) > 0
+	switch m.Kind {
+	case "":
+		// 没写：按事实推断。
+		if hasCommand {
+			m.Kind = KindHosted
+		} else {
+			m.Kind = KindFrontend
+		}
+		return nil
+	case KindHosted:
+		if !hasCommand {
+			return fmt.Errorf("kind %q requires command: a hosted app is one that runs a process", KindHosted)
+		}
+	case KindFrontend:
+		if hasCommand {
+			return fmt.Errorf("kind %q must not set command (it has no process); drop kind or drop command", KindFrontend)
+		}
+	default:
+		return fmt.Errorf("kind %q is invalid: must be %q or %q", m.Kind, KindHosted, KindFrontend)
 	}
 	return nil
 }

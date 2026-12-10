@@ -29,6 +29,21 @@ describe('card capabilities', () => {
     expect(h.readCard).toHaveBeenCalledTimes(1)
   })
 
+  it('passes an outbound call through as net.fetch with the service name only', async () => {
+    const h = host()
+    const caps = createCardCapabilities(h, () => true)
+
+    await caps.outbound('weather', { method: 'GET', path: 'now', query: { city: 'beijing' } })
+
+    // 卡片只能报服务名，报不出地址——地址在清单里，平台按名字查。
+    expect(h.invoke).toHaveBeenCalledWith('net.fetch', {
+      service: 'weather',
+      method: 'GET',
+      path: 'now',
+      query: { city: 'beijing' },
+    })
+  })
+
   it('refuses a capability the app never declared, without calling the host', async () => {
     const h = host()
     const caps = createCardCapabilities(h, (name) => name === 'file.read')
@@ -47,7 +62,7 @@ describe('card capabilities', () => {
     // 与 internal/apphost 能力表的 Card 列一致：两边各写一份时最容易漂移的
     // 就是这张清单，测试把它钉住。
     expect([...CARD_CAPABILITIES].sort()).toEqual(
-      ['ai.ask', 'app.self', 'card.read', 'file.list', 'file.read', 'notify.write'],
+      ['ai.ask', 'app.self', 'card.read', 'file.list', 'file.read', 'net.fetch', 'notify.write'],
     )
   })
 })

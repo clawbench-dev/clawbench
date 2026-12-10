@@ -29,7 +29,11 @@ func TestManifestValidate(t *testing.T) {
 		}, ""},
 
 		// 零值必须被拒绝，不能悄悄当成某种形态跑起来。
-		{"漏写 kind 被拒绝", func(m *Manifest) { m.Kind = "" }, "kind"},
+		// kind 不再必填：它由 command 推导（见 deriveKind）。所以这条从
+		// "必须写"变成"写了不许与 command 打架"——两件事，后者才是现在的约束。
+		{"kind 说有后端但没有 command", func(m *Manifest) { m.Kind = KindHosted; m.Command = nil }, "requires command"},
+		{"kind 说前端但有 command", func(m *Manifest) { m.Command = []string{}; m.Kind = KindFrontend; m.Command = []string{"./run"} }, "must not set command"},
+		{"kind 写了个不认识的", func(m *Manifest) { m.Kind = "server" }, "invalid"},
 		{"乱写 kind 被拒绝", func(m *Manifest) { m.Kind = "server" }, "kind"},
 
 		{"缺 id", func(m *Manifest) { m.ID = "" }, "id is required"},
@@ -298,4 +302,44 @@ func TestManifestValidateAppMCP(t *testing.T) {
 		{Name: "same", Transport: "http", URL: "https://a.example.com"},
 		{Name: "same", Transport: "http", URL: "https://b.example.com"},
 	}, "duplicated")
+}
+
+// TestKindIsDerivedFromCommand 钉住"作者不用回答我是哪种"这件事。
+//
+// 它同时说明另一点：kind 与 command 只能有一个事实来源。两个都写且不一致时
+// 必须报错——静默选一个会让作者以为自己的声明生效了。
+func TestKindIsDerivedFromCommand(t *testing.T) {
+	t.Run("只写页面：推导成不带后端", func(t *testing.T) {
+		m := &Manifest{ID: "lite", Name: "Lite"}
+		if err := m.Validate(); err != nil {
+			t.Fatalf("不写 kind 也不写 command 应当合法: %v", err)
+		}
+		if m.Kind != KindFrontend {
+			t.Fatalf("推导结果 = %q, want %q", m.Kind, KindFrontend)
+		}
+	})
+
+	t.Run("只写 command：推导成带后端", func(t *testing.T) {
+		m := &Manifest{ID: "full", Name: "Full", Command: []string{"./run"}}
+		if err := m.Validate(); err != nil {
+			t.Fatalf("不写 kind 但写了 command 应当合法: %v", err)
+		}
+		if m.Kind != KindHosted {
+			t.Fatalf("推导结果 = %q, want %q", m.Kind, KindHosted)
+		}
+	})
+
+	t.Run("显式写且一致：通过", func(t *testing.T) {
+		m := &Manifest{ID: "full", Name: "Full", Kind: KindHosted, Command: []string{"./run"}}
+		if err := m.Validate(); err != nil {
+			t.Fatalf("显式且一致应当通过: %v", err)
+		}
+	})
+
+	t.Run("显式写但不一致：报错", func(t *testing.T) {
+		m := &Manifest{ID: "full", Name: "Full", Kind: KindFrontend, Command: []string{"./run"}}
+		if err := m.Validate(); err == nil {
+			t.Fatal("kind 说没有后端却写了 command，应当报错而不是静默选一个")
+		}
+	})
 }

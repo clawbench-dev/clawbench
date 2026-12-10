@@ -73,9 +73,10 @@ func appReq(t *testing.T, method, target string, body string) *http.Request {
 // TestServeAppsList_IncludesBroken 确认坏掉的应用仍然出现在列表里并带原因。
 func TestServeAppsList_IncludesBroken(t *testing.T) {
 	_, reg := setupAppHost(t)
-	putApp(t, reg, "good", `{"id":"good","name":"Good","kind":"frontend"}`)
-	// 缺 kind，读不起来。
-	putApp(t, reg, "bad", `{"id":"bad","name":"Bad"}`)
+	putApp(t, reg, "good", `{"id":"good","name":"Good"}`)
+	// id 与目录名不一致，读不起来。以前这里用"缺 kind"制造坏应用，但 kind
+	// 现在由 command 推导，缺它不再算错——所以换一个真正不成立的条件。
+	putApp(t, reg, "bad", `{"id":"mismatch","name":"Bad"}`)
 
 	w := httptest.NewRecorder()
 	ServeAppsList(w, appReq(t, http.MethodGet, "/api/apps", ""))
@@ -346,15 +347,30 @@ func TestServeAppUI(t *testing.T) {
 	}
 }
 
-// TestServeAppUI_HostedRejected 确认带后台的应用不走页面直发。
-func TestServeAppUI_HostedRejected(t *testing.T) {
+// TestServeAppUI_HostedServedByPlatform 确认带后台的应用页面也由平台发。
+//
+// 与 apps_paths_test.go 的 TestServeAppUI_ServesPagesForBothKinds 同一件事，
+// 这里从"应用没跑起来"的角度再确认一次：页面不再依赖进程是否在跑——页面是
+// 平台从目录里读出来的，进程只提供接口。
+func TestServeAppUI_HostedServedByPlatform(t *testing.T) {
 	_, reg := setupAppHost(t)
-	putApp(t, reg, "hosted", `{"id":"hosted","name":"H","kind":"hosted","command":["true"]}`)
+	putApp(t, reg, "hosted", `{"id":"hosted","name":"H","command":["true"]}`)
+	dir := reg.Dir("hosted")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "index.html"), []byte("<p>hi</p>"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 
+	// 进程没在跑，页面照样发得出来。
 	w := httptest.NewRecorder()
 	ServeAppUI(w, appReq(t, http.MethodGet, "/api/apps/hosted/ui/", ""))
-	if w.Code != http.StatusBadRequest {
-		t.Fatalf("status %d, want 400", w.Code)
+	if w.Code != http.StatusOK {
+		t.Fatalf("status %d, want 200（页面由平台发，不该等进程）", w.Code)
+	}
+	if !strings.Contains(w.Body.String(), "hi") {
+		t.Fatalf("body %q", w.Body.String())
 	}
 }
 

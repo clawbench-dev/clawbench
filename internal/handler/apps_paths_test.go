@@ -129,43 +129,48 @@ func TestServeAppUI_ServesFrontendEntry(t *testing.T) {
 	}
 }
 
-func TestServeAppUI_HostedServesCardModuleOnly(t *testing.T) {
+// TestServeAppUI_ServesPagesForBothKinds 是统一模型的核心断言：
+// 同一个页面文件，带不带后端都从 /ui/ 发得出来。
+//
+// 以前带后台的应用在这里只能取 .js（卡片模块），页面必须由它自己的进程发——
+// 于是"页面从哪来"随形态变化，写页面的人必须先知道自己是哪种。
+func TestServeAppUI_ServesPagesForBothKinds(t *testing.T) {
 	_, reg := setupAppHost(t)
-	putApp(t, reg, "hosted", `{"id":"hosted","name":"H","kind":"hosted","command":["true"]}`)
+	putApp(t, reg, "hosted", `{"id":"hosted","name":"H","command":["true"]}`)
 	dir := reg.Dir("hosted")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "card.js"), []byte("export function mount(){}\n"), 0o644); err != nil {
-		t.Fatal(err)
+	for name, body := range map[string]string{
+		"index.html": "<p>page of a hosted app</p>",
+		"card.js":    "export function mount(){}\n",
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
 	}
 
+	for _, path := range []string{"/api/apps/hosted/ui/", "/api/apps/hosted/ui/index.html"} {
+		w := httptest.NewRecorder()
+		ServeAppUI(w, httptest.NewRequest(http.MethodGet, path, http.NoBody))
+		if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "page of a hosted app") {
+			t.Fatalf("%s: status %d, body %q", path, w.Code, w.Body.String())
+		}
+	}
+
+	// 卡片模块照旧可取。
 	w := httptest.NewRecorder()
 	ServeAppUI(w, httptest.NewRequest(http.MethodGet, "/api/apps/hosted/ui/card.js", http.NoBody))
 	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "export function mount") {
-		t.Fatalf("status %d, body %q", w.Code, w.Body.String())
-	}
-
-	// The page belongs to the app's own backend, not this endpoint.
-	w = httptest.NewRecorder()
-	ServeAppUI(w, httptest.NewRequest(http.MethodGet, "/api/apps/hosted/ui/index.html", http.NoBody))
-	if w.Code != http.StatusBadRequest {
-		t.Fatalf("status %d, want 400 for a hosted page", w.Code)
+		t.Fatalf("card.js: status %d, body %q", w.Code, w.Body.String())
 	}
 }
 
-func TestServeAppUI_RejectsHostedAndEscaping(t *testing.T) {
+func TestServeAppUI_RejectsEscapingPath(t *testing.T) {
 	_, reg := setupAppHost(t)
-	putApp(t, reg, "hosted", `{"id":"hosted","name":"H","kind":"hosted","command":["true"]}`)
 	frontendApp(t, reg, "")
 
 	w := httptest.NewRecorder()
-	ServeAppUI(w, httptest.NewRequest(http.MethodGet, "/api/apps/hosted/ui/index.html", http.NoBody))
-	if w.Code != http.StatusBadRequest {
-		t.Fatalf("status %d, want 400 for a hosted app", w.Code)
-	}
-
-	w = httptest.NewRecorder()
 	ServeAppUI(w, httptest.NewRequest(http.MethodGet, "/api/apps/lite/ui/../../etc/passwd", http.NoBody))
 	if w.Code != http.StatusForbidden && w.Code != http.StatusNotFound {
 		t.Fatalf("status %d, want 403/404 for an escaping path", w.Code)
