@@ -1758,7 +1758,10 @@ const stream = useChatStream({
   loading,
   onRenderNeeded: (forceFull) => render.updateRenderedContents(forceFull),
   onScrollBottom: (force) => scrollBottom(force),
-  onLoadHistory: () => session.loadHistory(false),
+  // `silent` = converge only if the DB snapshot actually differs. The timer-based
+  // recovery paths pass it, so a silently-running turn no longer re-renders the
+  // whole conversation every 30 seconds.
+  onLoadHistory: (opts) => session.loadHistory(false, false, opts?.silent === true),
   onMessage: () => emit('message'),
   onOpen: () => emit('open'),
   isOpen: toRef(props, 'active'),

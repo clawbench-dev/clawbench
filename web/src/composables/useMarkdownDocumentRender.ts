@@ -26,6 +26,7 @@ import { renderMermaidInElement } from './useMarkdownRenderer.ts'
 import { useWideScreenLayout } from './useWideScreenLayout.ts'
 import { stampSvgFigures } from '@/utils/svgMediaFit.ts'
 import { store } from '@/stores/app.ts'
+import { beginHeavyOp, endHeavyOp } from '@/utils/jankMonitor.ts'
 
 export interface MarkdownDocumentRenderOptions {
   /** Project root used to resolve project-relative paths. Defaults to the store. */
@@ -82,14 +83,25 @@ export function useMarkdownDocumentRender() {
       return
     }
 
-    const result = buildMarkdownPreviewDom(
-      { content, path, projectRoot, homeDir },
-      {
-        isWideScreen: isWideScreen.value,
-        imageTimestamp: Date.now(),
-        sanitize: options.sanitize ?? false,
-      },
-    )
+    // The whole preview pipeline (markdown + path annotation + media blocks) is
+    // one synchronous call, so a stall that lands inside it is reported as an
+    // OPEN op — the strongest hint a jank line can carry. It also feeds the
+    // per-report tally, which is what catches a burst of medium-sized renders.
+    const result = (() => {
+      beginHeavyOp('previewRender', path || '-')
+      try {
+        return buildMarkdownPreviewDom(
+          { content, path, projectRoot, homeDir },
+          {
+            isWideScreen: isWideScreen.value,
+            imageTimestamp: Date.now(),
+            sanitize: options.sanitize ?? false,
+          },
+        )
+      } finally {
+        endHeavyOp('previewRender', `len=${content.length}`)
+      }
+    })()
     if (seq !== renderSeq) return
 
     html.value = result.html

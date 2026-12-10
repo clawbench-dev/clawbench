@@ -7,6 +7,7 @@ import { clearThinkingCache } from '@/composables/useThinkingContent.ts'
 import { store } from '@/stores/app.ts'
 import { apiGet } from '@/utils/api'
 import { appLog } from '@/utils/appLog.ts'
+import { jankMark } from '@/utils/jankMonitor.ts'
 import { createTaskBlockStore } from '@/utils/taskBlockStore.ts'
 import { isShareMode } from '@/share/shareMode'
 import { renderMentionChips } from '@/utils/groupRouting.ts'
@@ -117,6 +118,7 @@ export function useChatRender(options: {
   watch(theme, () => {
     staticBlockCache.clear()
     updateRenderedContents(true)
+    jankMark('cacheClear', 'theme')
   })
 
   // A lazily-loaded syntax grammar just arrived: blocks rendered before it did
@@ -126,6 +128,12 @@ export function useChatRender(options: {
   watch(languageVersion, () => {
     staticBlockCache.clear()
     updateRenderedContents(true)
+    // Any surface can bump this — including the file preview or the meeting
+    // minutes, not just chat. When it fires, every block of the conversation is
+    // re-rendered from scratch on the next pass, which is a multi-second cost on
+    // a big session. Recording it makes that cross-surface coupling visible in a
+    // jank report instead of looking like an unexplained chat stall.
+    jankMark('cacheClear', 'lang')
   })
 
   // Session switches must NOT clear the rendered-block cache.
@@ -165,6 +173,7 @@ export function useChatRender(options: {
   // a language change misses on its own. Adding a watcher would be redundant.
   watch(() => store.state.projectRoot, () => {
     staticBlockCache.clear()
+    jankMark('cacheClear', 'project')
   })
 
   // The group roster changing changes how mention targets render (a row id

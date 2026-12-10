@@ -61,7 +61,16 @@ export interface UseChatStreamOptions {
   loading: Ref<boolean>
   onRenderNeeded: (forceFull?: boolean) => void
   onScrollBottom: (force?: boolean) => void
-  onLoadHistory: () => Promise<void>
+  /**
+   * Re-read the session from the DB.
+   *
+   * `silent` means "converge only if something actually changed": the reload
+   * compares a message snapshot and skips the UI refresh when it matches.
+   * Recovery paths that fire on a timer (stall watchdog, stream-gap repair) must
+   * pass it — otherwise every 30s of a silently-running turn re-renders the
+   * whole conversation for nothing, which is what the jank log showed.
+   */
+  onLoadHistory: (opts?: { silent?: boolean }) => Promise<void>
   onMessage: () => void
   onOpen: () => void
   isOpen: Ref<boolean>
@@ -275,7 +284,7 @@ export function useChatStream(options: UseChatStreamOptions) {
       // stallRecoveryInFlight stuck true and permanently disarming the watchdog.
     }
     Promise.resolve()
-      .then(() => onLoadHistory())
+      .then(() => onLoadHistory({ silent: true }))
       .catch(() => { /* non-critical: the subscription repair already happened */ })
       .finally(() => { stallRecoveryInFlight = false })
   }
@@ -555,8 +564,11 @@ export function useChatStream(options: UseChatStreamOptions) {
     if (now - streamGapReloadAt < STREAM_GAP_RELOAD_COOLDOWN_MS) return
     streamGapReloadAt = now
     appLog.w(TAG, `stream gap detected (session ${sessionId}) — reloading history to recover the missing stretch`)
+    // Silent: the missed stretch means the DB snapshot DOES differ, so the
+    // reload still applies; when it does not differ there is nothing to repair
+    // and re-rendering the whole conversation would be pure waste.
     Promise.resolve()
-      .then(() => onLoadHistory())
+      .then(() => onLoadHistory({ silent: true }))
       .catch(() => { /* the re-render from DB is best-effort */ })
   }
 
@@ -1026,6 +1038,10 @@ export function useChatStream(options: UseChatStreamOptions) {
 
       case 'done': {
         if (sessionChanged()) return
+        // Users report the freeze as "the instant the AI output ends". Marking
+        // it means a jank line can confirm or rule that out at a glance instead
+        // of being matched to a wall-clock time by hand.
+        jankMark('turnEnd', 'done')
         // Caught-up history, not a live completion: the frame came from the
         // server's reconnect buffer, so this turn ended while the client was
         // away. The host suppresses the announcement (chime / read-aloud /

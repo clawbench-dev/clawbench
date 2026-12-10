@@ -607,6 +607,7 @@ import { blockWrapVersion } from '@/utils/blockWrapPref.ts'
 import { buildToolCallGroups, type ToolCallGroup } from '@/utils/toolCallGroups'
 import { isToolInterrupted } from '@/utils/toolStatus'
 import { localConfig } from '@/composables/useSettingsConfig'
+import { recordSlowOp } from '@/utils/jankMonitor.ts'
 // Footer pill buttons (.fbtn) — the PermissionApproval card buttons share this
 // language, so the styles must be present wherever the chat surfaces render.
 import '@/assets/modal-footer-btn.css'
@@ -2523,6 +2524,7 @@ function flushBlockHtml() {
   // Schedule the actual work in the next rAF to coalesce with
   // other streaming updates (debouncedRender, scrollTick).
   _blockFlushScheduler.schedule('flush', () => {
+    const flushStartedAt = performance.now()
     const prevCache = blockHtmlCache.value
     const newCache = new Map<string, string>()
     // Rebuilt in the same pass so entries for blocks that disappeared
@@ -2579,6 +2581,10 @@ function flushBlockHtml() {
     // without a corresponding onScrollBottom call from the stream handler. Notify the parent
     // so it can re-sync the scroll position if the user is at the bottom.
     emit('render-flush')
+    // A streaming turn re-runs this every ~300ms; if each pass is expensive the
+    // throttle never gets a quiet frame and the thread stays blocked. Naming it
+    // separates "the stream is heavy" from "one huge block was rendered".
+    recordSlowOp('streamFlush', performance.now() - flushStartedAt, `blocks=${newCache.size}`)
   })
 }
 

@@ -35,6 +35,22 @@ const DEDUPE_MS = 2000
 /** Marks included in a report — the tail is what matters. */
 const MARKS_IN_REPORT = 8
 /**
+ * A completed routine at least this slow is tallied for the next report.
+ *
+ * The ring buffer alone cannot answer "where did 15 seconds go": it keeps only
+ * the last few marks, so a stall made of twenty 700ms renders shows nothing.
+ * The tally is per name (total ms + count) since the last report, which names
+ * the culprit without flooding the ring.
+ */
+const SLOW_OP_MS = 40
+/**
+ * ...and at least this slow is also pushed into the ring buffer, so its
+ * neighbours (what ran just before/after) are preserved. Kept well above
+ * SLOW_OP_MS: every 100ms block of a big render would otherwise evict the
+ * loadHistory/session-switch marks that say which session this was.
+ */
+const MARK_SLOW_OP_MS = 200
+/**
  * A gap this large is not a busy thread: a main thread blocked for minutes
  * would almost certainly have been killed. It is a machine suspend, a closed
  * lid or a frozen renderer — worth telling apart so the report is not read as
@@ -53,6 +69,14 @@ interface Mark {
 
 const marks: Mark[] = []
 const openOps = new Map<string, { at: number; detail?: string }>()
+/**
+ * Total time spent per expensive routine since the last report.
+ *
+ * Deliberately a plain Map (not reactive, not cleared on every mark): it is a
+ * stopwatch for "how much of the blocked time was this", summed across a stall
+ * that may contain dozens of calls.
+ */
+const slowTotals = new Map<string, { ms: number; n: number }>()
 
 let installed = false
 let tickHandle: ReturnType<typeof setInterval> | null = null
@@ -87,7 +111,40 @@ export function beginHeavyOp(name: string, detail?: string): void {
 export function endHeavyOp(name: string, detail?: string): void {
   const started = openOps.get(name)
   openOps.delete(name)
-  push({ at: now(), name: `${name}:end`, detail, ms: started ? now() - started.at : undefined })
+  const ms = started ? now() - started.at : undefined
+  push({ at: now(), name: `${name}:end`, detail, ms })
+  // A wrapped routine is also a candidate for the per-report tally: a stall
+  // made of a few slow loadHistory/preview calls should name them too.
+  if (ms !== undefined) tally(name, ms)
+}
+
+/** Add a completed routine's duration to the per-report tally. */
+function tally(name: string, ms: number): void {
+  if (!(ms >= SLOW_OP_MS)) return
+  const cur = slowTotals.get(name)
+  if (cur) {
+    cur.ms += ms
+    cur.n += 1
+  } else {
+    slowTotals.set(name, { ms, n: 1 })
+  }
+}
+
+/**
+ * Record how long a routine that runs many times per frame took.
+ *
+ * `beginHeavyOp`/`endHeavyOp` are wrong for these: the op is synchronous and
+ * finishes inside the same task, so it is never "open" when a stall is
+ * reported, and one ring entry per call would evict everything else. This
+ * accumulates into a per-report tally instead ("markdown 23×15800ms"), and only
+ * pushes a ring mark for the genuinely expensive calls.
+ *
+ * Cheap enough to wrap anything: a call under SLOW_OP_MS costs one comparison.
+ */
+export function recordSlowOp(name: string, ms: number, detail?: string): void {
+  if (!(ms >= SLOW_OP_MS)) return
+  tally(name, ms)
+  if (ms >= MARK_SLOW_OP_MS) push({ at: now(), name, detail, ms })
 }
 
 function heapLine(): string {
@@ -118,6 +175,15 @@ export function describeJank(at: number = now()): string {
   })
   if (open.length) parts.push(`open: ${open.join(', ')}`)
 
+  // Where the blocked time actually went, largest first. This is the only
+  // signal that survives when a stall is a long series of medium-sized calls.
+  if (slowTotals.size) {
+    const slow = [...slowTotals.entries()]
+      .sort((a, b) => b[1].ms - a[1].ms)
+      .map(([name, t]) => `${name} ${t.n}×${Math.round(t.ms)}ms`)
+    parts.push(`slow: ${slow.join(', ')}`)
+  }
+
   const recent = marks.slice(-MARKS_IN_REPORT).map((m) => {
     const ago = Math.round(at - m.at)
     const dur = m.ms !== undefined ? ` ${Math.round(m.ms)}ms` : ''
@@ -133,6 +199,8 @@ function report(kind: string, ms: number, extra?: string): void {
   if (at - lastReportAt < DEDUPE_MS) return
   lastReportAt = at
   const text = `${kind} ${Math.round(ms)}ms${extra ? ` (${extra})` : ''} — ${describeJank(at)}`
+  // The tally describes THIS report; the next stall starts from zero.
+  slowTotals.clear()
   appLog.w(TAG, text)
   // `logCapture` is off by default, so appLog.w alone would never reach
   // {data-dir}/logs/client.log — the file a freeze report is read from later.
@@ -171,7 +239,18 @@ export function installJankMonitor(): void {
       try {
         observer = new PerformanceObserver((list) => {
           for (const entry of list.getEntries()) {
-            if (entry.duration >= REPORT_MS) report('main-thread task', entry.duration, entry.name)
+            if (entry.duration < REPORT_MS) continue
+            // Delivery can lag well behind the task: the observer callback is
+            // itself a task, so it only runs once the thread is free again. The
+            // duration alone made the ring-buffer offsets look impossible (marks
+            // recorded "2s ago" beside a 14s task) and hid whether one 14s block
+            // or a burst of smaller ones happened. Report when it STARTED.
+            const startedAgo = typeof entry.startTime === 'number' ? now() - entry.startTime : null
+            report(
+              'main-thread task',
+              entry.duration,
+              startedAgo === null ? entry.name : `${entry.name}, started ${Math.round(startedAgo)}ms ago`,
+            )
           }
         })
         observer.observe({ entryTypes: ['longtask'] })
@@ -210,6 +289,7 @@ export function _resetJankMonitorForTest(): void {
   installed = false
   marks.length = 0
   openOps.clear()
+  slowTotals.clear()
   lastTickAt = 0
   lastReportAt = -Infinity
 }
