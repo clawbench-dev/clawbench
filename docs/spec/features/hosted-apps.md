@@ -175,8 +175,9 @@ sequenceDiagram
 - **依赖方向单向**：平台内嵌 SDK 的脚本，SDK 不引用平台代码。平台内嵌副本在 `internal/handler/appclient/client.js`，与 `sdk/js/client.js` 逐字节比对。
 - 发布方式见 [`sdk/README.md`](../../../sdk/README.md)。
 
-示例 `examples/todo-app` 的后端和页面都已经用 SDK。目录带 `go.mod`，Go SDK 只依赖
-标准库，拷到数据目录后不需要联网也能编译。
+示例 `examples/todo-app` 的**页面**用前端 SDK；**后端不依赖 Go SDK**——它只用标准库
+自己发 HTTP，正好演示"能力调用就是一次普通请求"。目录带 `go.mod`，拷到数据目录后
+不需要联网也能编译。
 
 `sdk/README.md` 还写了发布方式：**SDK 版本永远等于本体版本**，推本体标签 `vX.Y.Z` 时流水线先打 `sdk/go/vX.Y.Z` 再发 npm `@xulongzhe/clawbench-app-sdk@X.Y.Z`，各有一步可单独重跑。因为 Go 子模块标签也以 `v` 开头，所有取版本号的地方都要限定只认本体标签（见 [版本号策略](../infra/versioning.md)），否则构建出来的版本号会变成 `sdk/go/...`。
 
