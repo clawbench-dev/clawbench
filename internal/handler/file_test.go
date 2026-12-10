@@ -2592,9 +2592,9 @@ func TestServeListTree(t *testing.T) {
 		if os.Geteuid() == 0 {
 			t.Skip("root bypasses directory permissions")
 		}
-		// Windows does not honour POSIX chmod 000 for directory traversal; the
+		// Windows does not honor POSIX chmod 000 for directory traversal; the
 		// directory stays readable, so this permission test cannot be expressed
-		// there. The skip-on-walk-error behaviour itself is OS-independent and
+		// there. The skip-on-walk-error behavior itself is OS-independent and
 		// still covered by the other subtests on Windows.
 		if runtime.GOOS == "windows" {
 			t.Skip("Windows ignores POSIX chmod 000 on directories")
