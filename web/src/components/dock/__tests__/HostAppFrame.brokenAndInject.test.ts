@@ -496,3 +496,84 @@ describe('HostAppFrame 页面挂不出来的兜底', () => {
     wrapper.unmount()
   })
 })
+
+/**
+ * 应用跑起来之后自己抛的错。
+ *
+ * 同页渲染之后，应用脚本的未捕获错误会冒到 window 上，和主界面自己的错误混在
+ * 一起。这里钉两件事：来自本应用的错误要看得见；主界面自己的错误不能被误报成
+ * 应用的。
+ */
+describe('HostAppFrame 运行期错误', () => {
+  it('应用脚本抛错时显示提示，页面仍然保留', async () => {
+    const wrapper = mountFrame({})
+    await flush()
+
+    window.dispatchEvent(new ErrorEvent('error', {
+      message: 'boom from app',
+      filename: 'http://localhost/api/apps/demo/app.js',
+    }))
+    await flush()
+
+    expect(wrapper.find('.host-app-runtime-error').exists()).toBe(true)
+    expect(wrapper.text()).toContain('boom from app')
+    // 运行期出错不该把应用整个换掉——它还在跑，只是某次操作失败了。
+    expect(wrapper.find('.host-app-page').exists()).toBe(true)
+    wrapper.unmount()
+  })
+
+  it('主界面自己的错误不会被算到应用头上', async () => {
+    const wrapper = mountFrame({})
+    await flush()
+
+    window.dispatchEvent(new ErrorEvent('error', {
+      message: 'unrelated failure',
+      filename: 'http://localhost/assets/index-abc123.js',
+    }))
+    await flush()
+
+    expect(wrapper.find('.host-app-runtime-error').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('重试会清掉运行期错误', async () => {
+    const wrapper = mountFrame({})
+    await flush()
+
+    window.dispatchEvent(new ErrorEvent('error', {
+      message: 'boom again',
+      filename: 'http://localhost/api/apps/demo/app.js',
+    }))
+    await flush()
+    expect(wrapper.find('.host-app-runtime-error').exists()).toBe(true)
+
+    // 运行期错误时页面还在，错误页的重试按钮不在；用暴露的 reload 走同一条清空路径。
+    ;(wrapper.vm as unknown as { reload: () => void }).reload()
+    await flush()
+    expect(wrapper.find('.host-app-runtime-error').exists()).toBe(false)
+    wrapper.unmount()
+  })
+})
+
+/**
+ * 页面把 `<script>` 放在 `<head>` 里是很常见的写法（尤其 `<script defer>`）。
+ * 注入时只搬 body 的脚本会让这类页面静默不工作——不报错，就是没反应。
+ */
+describe('HostAppFrame 脚本位置', () => {
+  it('head 里的脚本会被搬进来，不是丢掉', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(
+      '<html><head><script>window.__headScriptRan = true</script></head><body><p>app</p></body></html>',
+      { status: 200 },
+    )))
+
+    const wrapper = mountFrame({})
+    await flush()
+
+    // jsdom 不执行注入的内联脚本，所以断言"节点被搬进来了"而不是"它跑过了"。
+    // body 里没有脚本，这里能找到一个就说明 head 那个没被漏掉。
+    const scripts = wrapper.findAll('.host-app-page script')
+    expect(scripts.length).toBe(1)
+    expect(scripts[0].text()).toContain('__headScriptRan')
+    wrapper.unmount()
+  })
+})

@@ -52,9 +52,9 @@
         单独给图标做脉冲肉眼看不出来）。
 
         三种场合共用这一块，只有文案不同：
-          - 启动进程的那几秒（还没有 iframe）；
-          - 页面在 iframe 里加载的那几秒（盖在 iframe 上）——这一段常常比启动还长，
-            因为它要跑应用自己的后端；
+          - 启动进程的那几秒（页面还没开始取）；
+          - 页面取回来、注入进去的那几秒——这一段常常比启动还长，
+            因为带后台的应用要等它自己的后端起来；
           - 服务端已经报 starting（别处发起的启动）。
       -->
       <div
@@ -138,6 +138,17 @@
         别人写的应用，必须先在这里加回隔离。
       -->
       <!--
+        应用跑起来之后自己抛的错。
+
+        与上面的 `mountError` 分开：那是"页面根本挂不上"，整块换成错误页是对的；
+        这里是"页面在跑，但某次操作炸了"，把应用整个换掉反而更糟。所以只加一条
+        横幅，页面照常留着，用户可以重试或继续用别的功能。
+      -->
+      <div v-if="!mountError && runtimeError" class="host-app-runtime-error">
+        <WarningBanner :title="t('hostApps.runtimeErrorTitle')" :text="runtimeError" />
+      </div>
+
+      <!--
         页面挂不出来：取不到 HTML、注入时抛错。
 
         同页渲染之后，应用坏掉的表现是"这一块是空的"——没有任何报错，用户只能猜。
@@ -160,7 +171,7 @@
       </EmptyState>
 
       <div
-        v-if="!app.broken && !needsStart"
+        v-else-if="!app.broken && !needsStart"
         :key="reloadKey"
         ref="frameRef"
         class="host-app-page"
@@ -226,17 +237,24 @@ const uiScale = useUiScale()
 const busy = ref(false)
 /** 这一次启动失败的原因。props 里的 runtime 是打开那一刻的快照，装不下它。 */
 const startError = ref<string | null>(null)
-/** 起停后换 key 强制重建 iframe，否则页面还停在启动前的失败态。 */
+/** 起停后换 key 强制重新挂载页面，否则还停在启动前的失败态。 */
 const reloadKey = ref(0)
 /**
- * iframe 里的页面加载完了没有。
+ * 页面挂进去了没有。
  *
- * 从 false 开始：应用在跑的时候这一段也是空白——页面要由应用自己的后端吐出来，
+ * 从 false 开始：应用在跑的时候这一段也是空白——页面要从应用目录取回来再注入，
  * 不给占位就是一片纯白，用户分不清"在加载"和"没有内容"。
  */
 const frameReady = ref(false)
 /** 页面挂载失败的原因（取不到 HTML、注入时抛错）。空串表示没问题。 */
 const mountError = ref('')
+/**
+ * 应用跑起来之后自己抛的错。
+ *
+ * 与 `mountError` 分开：挂载失败整块换成错误页；运行期出错只加一条横幅，页面
+ * 照常留着——一次请求失败不该让整个应用消失。
+ */
+const runtimeError = ref('')
 const frameRef = ref<HTMLDivElement | null>(null)
 /** 已注入到这个容器里的脚本与样式，卸载时一并清掉。 */
 let injectedNodes: HTMLElement[] = []
@@ -346,7 +364,7 @@ const hostAppContext = computed<HostAppContext>(() => ({
   uiScale: uiScale.value,
 }))
 
-/** 把当前上下文推给页面；iframe 还没加载时什么也不做。 */
+/** 把当前上下文推给页面；应用脚本还没执行时什么也不做。 */
 function postContext(): void {
   // 同页之后不再走 postMessage：SDK 把接收入口挂在 window.clawbench 上。
   // 应用脚本可能还没执行，所以拿不到就跳过——它初始化后会主动要一次。
@@ -461,14 +479,37 @@ function normalizeInjectFiles(raw: unknown): string[] {
 }
 
 
+/**
+ * 这个错误是不是本应用的页面抛的。
+ *
+ * 同页渲染之后，应用脚本的未捕获错误会冒到 window 上，和主界面自己的错误混在
+ * 一起。只能靠 `filename`（出错脚本的地址）区分：外链脚本的地址在
+ * `/api/apps/<id>/` 下面，主界面的脚本不在。
+ *
+ * 内联脚本的 `filename` 是当前文档地址，归因不出来——这类错误跳过，不误报成
+ * 应用的问题。
+ */
+function isOwnAppError(filename: string): boolean {
+  if (!filename) return false
+  return filename.includes(`/api/apps/${encodeURIComponent(props.app.id)}/`)
+}
+
+/** 应用脚本运行期抛的错：记下来，给用户一句提示。 */
+function onWindowError(ev: ErrorEvent): void {
+  if (!isOwnAppError(ev.filename)) return
+  runtimeError.value = ev.message || t('hostApps.opFailedGeneric')
+}
+
 onMounted(() => {
   window.addEventListener('clawbench-theme-change', onThemeChange)
+  window.addEventListener('error', onWindowError)
   // 冷启动恢复出来的页签、以及第一次点开：都在这里起。
   void maybeAutoStart()
 })
 
 onBeforeUnmount(() => {
   window.removeEventListener('clawbench-theme-change', onThemeChange)
+  window.removeEventListener('error', onWindowError)
   // 同页渲染：样式挂在文档 head 上，不随组件一起消失，必须自己收。
   clearInjectedNodes()
 })
@@ -492,8 +533,11 @@ async function mountAppPage(): Promise<void> {
   clearInjectedNodes()
   container.replaceChildren()
   frameReady.value = false
+  // 重新挂载等于重新开始：上一次的运行期错误不再成立。
+  runtimeError.value = ''
 
-  let html = ''
+  // 只在这里赋值一次：下面的 catch 会 return，所以离开 try 时一定有值。
+  let html: string
   try {
     const res = await fetch(src.value, { credentials: 'same-origin' })
     if (!res.ok) throw new Error(`HTTP ${res.status}`)
@@ -521,8 +565,13 @@ async function mountAppPage(): Promise<void> {
       container.appendChild(document.importNode(node, true))
     }
 
-    // 脚本：重建节点才会执行。按文档顺序执行，保持应用自己的先后依赖。
-    const scripts = Array.from(doc.body.querySelectorAll('script'))
+    // 脚本：重建节点才会执行。**head 里的也要跑**——很多人习惯把 `<script defer>`
+    // 放 head，只搬 body 会让这类页面静默不工作。顺序按文档顺序：head 先、body 后，
+    // 且都在正文节点插入之后执行（脚本要能拿到 DOM）。
+    const scripts = [
+      ...Array.from(doc.head.querySelectorAll('script')),
+      ...Array.from(doc.body.querySelectorAll('script')),
+    ]
     for (const old of scripts) {
       await runScript(old as HTMLScriptElement, container)
     }
@@ -642,7 +691,7 @@ watch(
   },
 )
 
-// 换 key 就是重建 iframe：新页面从零开始加载，占位块要跟着回来。
+// 换 key 就是重新挂载：新页面从零开始加载，占位块要跟着回来。
 /**
  * 容器出现、以及每次重建时，把页面挂进去。
  *
@@ -664,11 +713,13 @@ watch(reloadKey, () => {
 /** 挂载失败后点"重试"：换 key 走一次完整重建，顺带清掉上次的注入。 */
 function reloadFromError(): void {
   mountError.value = ''
+  runtimeError.value = ''
   reloadKey.value++
 }
 
 defineExpose({
-  reload: () => { reloadKey.value++ },
+  // 重新加载就是重新开始：上一次的运行期错误不该跟着带过来。
+  reload: () => { runtimeError.value = ''; reloadKey.value++ },
   /** 供 App.vue 转交"应用要求把文字/图片放进聊天框"。 */
   injectChat: (text: string, files: string[] = []) =>
     emit('inject-chat', { text, files: normalizeInjectFiles(files) }),
@@ -769,11 +820,21 @@ defineExpose({
   flex-direction: column;
 }
 
-.host-app-iframe {
+/* 应用运行期出错的横幅：不占满，也不把页面挤走。 */
+.host-app-runtime-error {
+  flex: none;
+  padding: calc(8 * var(--dp)) calc(12 * var(--dp)) 0;
+}
+
+/* 应用页面（同页渲染，不再是 iframe）。
+   几何与旧的 iframe 一致：撑满内容区、自己承担滚动。少了 `flex: 1` 它会塌成
+   内容高度，页面里任何 `height: 100%` 都跟着失效；少了 `overflow: auto`，
+   页面比内容区高时会顶出面板。 */
+.host-app-page {
   flex: 1;
   width: 100%;
   min-height: 0;
-  border: 0;
+  overflow: auto;
   background: var(--bg-primary, #fff);
 }
 
@@ -795,7 +856,7 @@ defineExpose({
   padding: calc(24 * var(--dp));
 }
 
-/* 盖在 iframe 上：页面加载的那几秒里 iframe 已经在 DOM 里了（不然它不会开始
+/* 盖在应用页面之上：页面加载的那几秒里容器已经在 DOM 里了（不然它不会开始
    加载），所以占位只能叠在它上面，不能在它旁边。它挂在 `.host-app-body` 里，
    所以 `inset: 0` 盖的是内容区，头部照常显示——加载那几秒里用户仍然看得到
    自己打开的是哪个应用。 */

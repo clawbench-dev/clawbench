@@ -3666,6 +3666,7 @@ export default {
     startTitle: 'This app is not running',
     startFailed: 'Could not start',
     loadFailed: 'This app could not be opened',
+    runtimeErrorTitle: 'The app hit an error',
     retry: 'Retry',
     notRunning: 'This app is not running yet.',
     start: 'Start',
