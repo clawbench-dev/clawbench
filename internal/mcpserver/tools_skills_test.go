@@ -141,6 +141,7 @@ func TestUpdateSkillDirsProject(t *testing.T) {
 	require.Empty(t, host.patched, "project 不该写全局配置")
 	require.Len(t, host.puts, 1)
 	require.Equal(t, "/api/skills/project-dirs", host.puts[0].Path)
+	require.Equal(t, []any{"skills"}, host.puts[0].Body["dirs"])
 }
 
 func TestUpdateSkillDirsRejectsRelativeGlobal(t *testing.T) {
@@ -171,6 +172,7 @@ func TestUpdateSkillReposGlobal(t *testing.T) {
 	repos := host.patched[0]["skills"].(map[string]any)["repos"].([]any)
 	require.Len(t, repos, 1)
 	require.Equal(t, "https://example.com/a.git", repos[0].(map[string]any)["url"])
+	require.NotContains(t, repos[0].(map[string]any), "token", "令牌绝不能作为工具参数传给主进程")
 }
 
 func TestUpdateSkillReposProject(t *testing.T) {
@@ -186,6 +188,10 @@ func TestUpdateSkillReposProject(t *testing.T) {
 	require.Empty(t, host.patched)
 	require.Len(t, host.puts, 1)
 	require.Equal(t, "/api/skills/project-repos", host.puts[0].Path)
+	repos := host.puts[0].Body["repos"].([]any)
+	require.Len(t, repos, 1)
+	require.Equal(t, "https://example.com/b.git", repos[0].(map[string]any)["url"])
+	require.NotContains(t, repos[0].(map[string]any), "token")
 }
 
 func TestUpdateSkillReposRejectsBadURL(t *testing.T) {

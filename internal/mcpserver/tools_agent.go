@@ -396,6 +396,8 @@ func toolUpdateAgent(srv *mcp.Server, gw *Gateway) {
 			return nil, nil, err
 		}
 		res, err := textResult(UpdateAgentResult{
+			// PATCH /api/agents 回的是完整的 model.Agent（不是差量），所以这里
+			// 直接展示它；若将来改成只回改动字段，必须改成回读一次列表。
 			Agent:    agentDetail(updated),
 			NextStep: "Call self_test_agent with this id to confirm the agent still works, then report what changed.",
 		})

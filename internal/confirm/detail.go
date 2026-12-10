@@ -238,7 +238,10 @@ func describeProjectSkillRepos(r *http.Request) string {
 			urls = append(urls, repo.URL)
 		}
 	}
-	return fmt.Sprintf("项目技能仓库：%d 个（%s）", len(req.Repos), strings.Join(urls, "、"))
+	if len(urls) == 0 {
+		return "清空项目技能仓库"
+	}
+	return fmt.Sprintf("项目技能仓库：%d 个（%s）", len(urls), strings.Join(urls, "、"))
 }
 
 // describeMCPServers 列出 MCP 服务的增删：整段替换，没列出的会被删掉。
