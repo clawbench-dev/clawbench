@@ -248,7 +248,7 @@ async function selectAndReveal(path) {
 }
 
 async function doNewFolder() {
-    const name = await dialog.prompt(t('projectDialog.promptFolderName'))
+    const name = await dialog.prompt(t('projectDialog.promptFolderName'), { singleLine: true })
     if (!name || !name.trim()) return
     const dir = browsePath.value
     try {
@@ -271,7 +271,7 @@ async function doNewFolder() {
 }
 
 async function doRename(item) {
-    const newName = await dialog.prompt(t('projectDialog.promptNewName'), { value: item.name })
+    const newName = await dialog.prompt(t('projectDialog.promptNewName'), { value: item.name, singleLine: true })
     if (!newName || newName === item.name) return
     try {
         const resp = await fetch('/api/file/rename', {

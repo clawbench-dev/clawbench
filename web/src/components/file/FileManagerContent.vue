@@ -2551,7 +2551,7 @@ function doNewFile() {
 
 /** Create a folder inside `dir` (prompts for the name, then refreshes). */
 async function createFolderIn(dir) {
-    const name = await dialog.prompt(t('file.prompt.folderName'))
+    const name = await dialog.prompt(t('file.prompt.folderName'), { singleLine: true })
     if (!name || !name.trim()) return
     // The results layer cannot show the new entry, so collapse it before the
     // refresh + selection.
@@ -2972,7 +2972,7 @@ function doOpenTerminal() {
 
 async function doRename() {
     const entry = ctxMenu.entry
-    const newName = await dialog.prompt(t('file.prompt.newName'), { value: entry.name })
+    const newName = await dialog.prompt(t('file.prompt.newName'), { value: entry.name, singleLine: true })
     if (!newName || newName === entry.name) { closeCtxMenu(); return }
     emit('rename', { path: entry.path, name: newName })
     closeCtxMenu()
@@ -3417,7 +3417,7 @@ async function handleKeydown(e) {
         if (path) {
             e.preventDefault()
             const oldName = path.split('/').pop() || path
-            const newName = await dialog.prompt(t('file.prompt.newName'), { value: oldName })
+            const newName = await dialog.prompt(t('file.prompt.newName'), { value: oldName, singleLine: true })
             if (!newName || newName === oldName) return
             emit('rename', { path, name: newName })
         }

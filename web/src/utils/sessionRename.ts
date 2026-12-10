@@ -25,6 +25,9 @@ export function buildRenameGenerateOptions(sessionId: string) {
 
   const toast = useToast()
   return {
+    // A session title is one line by definition; both rename entry points take
+    // this options object, so the field type is declared once here.
+    singleLine: true,
     generateText: gt('chat.sessionRename.generate'),
     onGenerate: async () => {
       const title = await generateSessionTitle(sessionId)

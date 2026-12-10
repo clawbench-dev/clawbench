@@ -341,6 +341,8 @@ async function handleFormat(kind) {
         const href = await dialog.prompt(t('file.editor.format.linkPrompt'), {
             title: t('file.editor.format.link'),
             value: 'https://',
+            // A URL is a single token; the 3-row textarea invited a stray newline.
+            singleLine: true,
         })
         if (!href) return
         editor.value.action(callCommand(toggleLinkCommand.key, { href }))
