@@ -6702,6 +6702,11 @@ export default {
   },
   mcpConfirm: {
     title: '需要你确认',
+    aboutToDelete: '即将删除',
+    aboutToSend: '即将发送',
+    aboutToChange: '即将修改',
+    aboutToRun: '即将执行',
+    irreversible: '此操作不可撤销',
     countdown: '{seconds} 秒后自动拒绝',
     expired: '已超时，操作已取消',
     allow: '允许',

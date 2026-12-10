@@ -44,6 +44,11 @@ const i18n = createI18n({
     en: {
       mcpConfirm: {
         title: 'Confirm this action',
+        aboutToDelete: 'About to delete',
+        aboutToSend: 'About to send',
+        aboutToChange: 'About to change',
+        aboutToRun: 'About to run',
+        irreversible: 'This cannot be undone',
         countdown: 'Rejecting in {seconds}s',
         expired: 'Timed out — action cancelled',
         allow: 'Allow',
@@ -220,5 +225,47 @@ describe('McpToolConfirmDialog', () => {
 
     enqueue(req({ id: 'a' }))
     expect(queue.value).toHaveLength(0)
+  })
+
+  it('对象放进独立块，倒计时收成胶囊，旁边写明不可撤销', async () => {
+    const { enqueue } = useMcpConfirm()
+    enqueue(req({ id: 'a', detail: '任务「每日备份」每天 18:00' }))
+
+    const wrapper = mountDialog()
+    await nextTick()
+
+    expect(wrapper.find('.mcp-confirm__target').text()).toContain('任务「每日备份」每天 18:00')
+    expect(wrapper.find('.mcp-confirm__chip').text()).toContain('Rejecting in')
+    expect(wrapper.find('.mcp-confirm__warn').text()).toBe('This cannot be undone')
+  })
+
+  it('小标签按标题里的动词走，认不出来退回中性说法', async () => {
+    const { enqueue, queue } = useMcpConfirm()
+    const wrapper = mountDialog()
+    const cases: Array<[string, string]> = [
+      ['删除任务', 'About to delete'],
+      ['发送邮件', 'About to send'],
+      ['修改配置', 'About to change'],
+      ['其他动作', 'About to run'],
+    ]
+    for (const [title, expected] of cases) {
+      enqueue(req({ id: title, title }))
+      await nextTick()
+      expect(wrapper.find('.mcp-confirm__label').text()).toBe(expected)
+      // 清空队列，让下一条接上（同一实例，避免重复挂载）
+      queue.value.splice(0)
+      await nextTick()
+    }
+  })
+
+  it('没有过期时间时不显示倒计时胶囊，但不可撤销提示仍在', async () => {
+    const { enqueue } = useMcpConfirm()
+    enqueue(req({ id: 'a', expires_at: 0 }))
+
+    const wrapper = mountDialog()
+    await nextTick()
+
+    expect(wrapper.find('.mcp-confirm__chip').exists()).toBe(false)
+    expect(wrapper.find('.mcp-confirm__warn').text()).toBe('This cannot be undone')
   })
 })

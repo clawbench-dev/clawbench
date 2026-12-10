@@ -6706,6 +6706,11 @@ export default {
   },
   mcpConfirm: {
     title: 'Confirm this action',
+    aboutToDelete: 'About to delete',
+    aboutToSend: 'About to send',
+    aboutToChange: 'About to change',
+    aboutToRun: 'About to run',
+    irreversible: 'This cannot be undone',
     countdown: 'Rejecting in {seconds}s',
     expired: 'Timed out — action cancelled',
     allow: 'Allow',
