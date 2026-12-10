@@ -6,6 +6,10 @@
 
 ## 先选路线
 
+> **不想看这些，直接复制脚手架**：[`scaffold/app`](../../scaffold/app) 是一个能直接装上的
+> 最小应用，附带一份规约 [`scaffold/AGENTS.md`](../../scaffold/AGENTS.md)。复制过去改个名字
+> 就能跑。
+
 | | 带后台（`hosted`） | 只有页面（`frontend`） |
 |---|---|---|
 | 你要写 | 一个 HTTP 服务 + 页面 | 一个网页 |

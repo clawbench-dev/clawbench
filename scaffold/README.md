@@ -1,0 +1,34 @@
+# 应用脚手架
+
+复制一份，改成你自己的。
+
+```bash
+cp -r scaffold/app ~/.clawbench/apps/my-app
+```
+
+然后把 `manifest.json` 里的 `id` 改成 `my-app`（**必须和目录名完全一样**），`name`
+改成你想要的名字，就可以在「设置 → 功能编排 → 应用中心」里刷新看到它了。
+
+## 里面有什么
+
+| 文件 | 说明 |
+|---|---|
+| `AGENTS.md` | **规约**。写应用之前先读，也用 AI 写应用时一并交给它 |
+| `app/manifest.json` | 清单：id、名称、能力声明 |
+| `app/index.html` | 页面入口，引了平台的客户端脚本 |
+| `app/app.js` | 逻辑，演示了调平台能力 + 接收宿主环境 |
+| `app/style.css` | 样式，带"别外泄"的注释和配色变量 |
+| `app/icon.svg` | 左栏显示的小图标 |
+
+## 这个脚手架不做的事
+
+- **不带后端**。要后端才加：清单里写 `command`，目录里放你自己的服务。
+  **页面代码不用改。**
+- **不用构建工具**。没有 npm、没有打包，直接是浏览器能跑的静态文件。
+  想用 Vue/React 自己加构建，只要产物是静态文件就能放进来。
+
+## 下一步
+
+- 完整文档：[`docs/app-dev/`](../docs/app-dev/README.md)
+- 平台规格：[`docs/spec/features/hosted-apps.md`](../docs/spec/features/hosted-apps.md)
+- 两个完整例子：[`examples/`](../examples/)

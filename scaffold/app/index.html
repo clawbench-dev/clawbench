@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>我的应用</title>
+  <!-- 平台下发的样式变量（主题色、字号、圆角）都在这里，不引就跟着系统走 -->
+  <link rel="stylesheet" href="./style.css">
+</head>
+<body>
+  <main class="app">
+    <header class="app-header">
+      <h1 class="app-title">我的应用</h1>
+      <p class="app-hint">这是一个脚手架。改这里开始写你自己的。</p>
+    </header>
+
+    <button id="ask" class="btn" type="button">问 AI 一句话</button>
+    <pre id="out" class="out"></pre>
+  </main>
+
+  <!-- 平台提供的客户端脚本，必须在任何 clawbench 调用之前加载 -->
+  <script src="/clawbench-app-client.js"></script>
+  <script src="./app.js"></script>
+</body>
+</html>

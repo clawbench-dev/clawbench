@@ -1,0 +1,10 @@
+{
+  "id": "my-app",
+  "name": "我的应用",
+  "kind": "frontend",
+  "description": "一句话说明这个应用是做什么的",
+  "icon": "icon.svg",
+  "capabilities": [
+    "app.self"
+  ]
+}
