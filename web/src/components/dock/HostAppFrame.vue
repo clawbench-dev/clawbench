@@ -137,6 +137,28 @@
         前两条靠 `scaffold/AGENTS.md` 的约定 + 下面的错误兜底；将来若要允许装
         别人写的应用，必须先在这里加回隔离。
       -->
+      <!--
+        页面挂不出来：取不到 HTML、注入时抛错。
+
+        同页渲染之后，应用坏掉的表现是"这一块是空的"——没有任何报错，用户只能猜。
+        所以这里必须显式说一句。复用整页提示的形状（与"清单读不起来"同一套），
+        因为对用户来说它们是同一件事：这个应用现在打不开。
+      -->
+      <EmptyState
+        v-if="!app.broken && !needsStart && mountError"
+        :title="t('hostApps.loadFailed')"
+      >
+        <template #icon>
+          <Boxes class="empty-state__icon" aria-hidden="true" />
+        </template>
+        <template #desc>
+          <WarningBanner :title="t('hostApps.loadFailed')" :text="mountError" />
+        </template>
+        <template #action>
+          <button class="fbtn" @click="reloadFromError">{{ t('hostApps.retry') }}</button>
+        </template>
+      </EmptyState>
+
       <div
         v-if="!app.broken && !needsStart"
         :key="reloadKey"
@@ -172,18 +194,19 @@ import { appDataScope, bumpDataRevision, dataRevision } from '@/composables/useD
  * 它只管"把页面显示出来"和"带后台的应用还没启动时先启动"，不关心应用里
  * 是什么。这是刻意的：应用是数据，容器不该认识任何一个具体应用。
  *
- * # 平台给应用的三样"接入"
+ * # 平台还在替应用做哪几件事（2026-12-10 之后）
  *
- * 除了页面本身，这里还负责另外三件事——它们都必须在**父文档**这一侧做，
- * 因为应用没有同源权限，做不到也看不见：
+ * 页面改同页渲染之后，原来"因为应用没有同源权限，所以必须由父文档代办"的那些事
+ * 大多消失了：语音可以直接进同一个文档、拖拽是普通 HTML5 拖拽、宿主环境的 CSS
+ * 变量直接就可用。这里只剩三件：
  *
- *   - **语音输入**：给 iframe 挂一条桥（`voiceBridge.ts`），否则语音永远进不了
- *     它内部的输入框（父文档只看到"那个 iframe 有焦点"）。
- *   - **拖拽**：站在 iframe 外面接住拖动，把路径/引用转成聊天区认的格式。
- *     应用内部可以有拖拽，但跨出 iframe 边界必须有外面帮忙。
- *   - **往聊天区塞文字**：由容器转交给 App.vue。
- *   - **宿主环境**：主题、语言、界面缩放。iframe 是独立文档，不继承主站的
- *     `data-theme` 和根字号；不主动告诉它，应用界面就会和平台两张皮。
+ *   - **把页面取回来并挂进去**：页面由平台从应用目录发出，这里 fetch 之后按节点
+ *     注入（不能一把 innerHTML：那样插进去的 <script> 不会执行）。
+ *   - **装宿主接口**：`window.__clawbenchHostApp`，SDK 用它通知"数据变了 / 要往
+ *     聊天区塞文字 / 拖了一条东西出来"。注入时把 appId 闭包进去，一个应用因此
+ *     调不到另一个应用的回调。
+ *   - **推宿主环境**：主题、语言、缩放。虽然是同一个文档，应用的 CSS 变量也能用，
+ *     但它自己的配色要跟着深浅切换，仍然得知道当前是哪种。
  */
 const props = defineProps<{
   app: HostApp
@@ -637,6 +660,12 @@ watch(
 watch(reloadKey, () => {
   frameReady.value = false
 })
+
+/** 挂载失败后点"重试"：换 key 走一次完整重建，顺带清掉上次的注入。 */
+function reloadFromError(): void {
+  mountError.value = ''
+  reloadKey.value++
+}
 
 defineExpose({
   reload: () => { reloadKey.value++ },

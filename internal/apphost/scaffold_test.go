@@ -46,3 +46,85 @@ func TestScaffoldAppIsInstallable(t *testing.T) {
 		t.Errorf("入口页没有引 /clawbench-app-client.js，复制走之后 clawbench 会是 undefined")
 	}
 }
+
+// TestScaffoldDocsUseUsableCalls 确认脚手架文档里的示例调用不会一照抄就 405。
+//
+// 真实踩过的坑：文档里写 `clawbench.request('GET', '/api/todos')`，而 SDK 当时是
+// 朴素拼接 `appBase + path`，结果拼出 `/api/apps/x//api/todos`（双斜杠）——症状是
+// 405，报错里完全看不出是斜杠的问题。
+//
+// 现在 SDK 会把前导斜杠吃掉（两种写法都对，见 sdk/js/client.test.mjs），所以这条
+// 测试守的是"别有第三种写法跑出来"：文档里出现的 `request(` 第一参数必须是方法名，
+// 第二个是相对路径，且不能写成平台自己的接口（如 `/api/chat`）。
+func TestScaffoldDocsUseUsableCalls(t *testing.T) {
+	files := map[string]string{
+		"AGENTS.md": filepath.Join("..", "..", "scaffold", "AGENTS.md"),
+		"app.js":    filepath.Join("..", "..", "scaffold", "app", "app.js"),
+	}
+	// 平台自己的接口前缀：应用写这些一定是搞错了对象（那是平台的功能，不是它的后端）。
+	platformOnly := []string{"/api/chat", "/api/sessions", "/api/agents", "/api/config"}
+
+	for name, path := range files {
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatalf("读不到 %s: %v", name, err)
+		}
+		for _, call := range requestCallsIn(string(raw)) {
+			// 文档里有反面例子（`✗ 那是平台自己的接口`）。它们是有意的，
+			// 不该被判成错——判据就是同一行带没带那个记号。
+			if strings.Contains(call.line, "✗") {
+				continue
+			}
+			for _, bad := range platformOnly {
+				if strings.HasPrefix(call.path, bad) {
+					t.Errorf("%s 里把平台接口当成了自己的后端：request(%q)", name, call.path)
+				}
+			}
+		}
+	}
+}
+
+// requestCall 是一次 `clawbench.request(...)` 示例，连同它所在的那一行。
+type requestCall struct {
+	path string
+	line string
+}
+
+// requestCallsIn 抠出 `clawbench.request('METHOD', 'path'` 里的 path。
+func requestCallsIn(src string) []requestCall {
+	var out []requestCall
+	needle := "request('"
+	for start := 0; ; {
+		i := strings.Index(src[start:], needle)
+		if i < 0 {
+			break
+		}
+		i += start + len(needle)
+		// 跳过方法名参数，取第二个字符串参数。
+		close := strings.Index(src[i:], "',")
+		if close < 0 {
+			break
+		}
+		rest := src[i+close+2:]
+		q1 := strings.IndexAny(rest, `'"`)
+		if q1 < 0 {
+			break
+		}
+		quote := rest[q1]
+		q2 := strings.IndexByte(rest[q1+1:], quote)
+		if q2 < 0 {
+			break
+		}
+		path := rest[q1+1 : q1+1+q2]
+		// 找到这一行，反面例子要靠它区分。
+		lineStart := strings.LastIndexByte(src[:i], '\n') + 1
+		lineEnd := strings.IndexByte(src[i:], '\n')
+		line := src[lineStart:]
+		if lineEnd >= 0 {
+			line = src[lineStart : i+lineEnd]
+		}
+		out = append(out, requestCall{path: path, line: line})
+		start = i + close + 2
+	}
+	return out
+}

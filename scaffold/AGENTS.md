@@ -55,7 +55,7 @@
 ```js
 // 对
 await clawbench.invoke('ai.ask', { prompt: '...' })
-await clawbench.request('GET', '/api/todos')
+await clawbench.request('GET', 'api/todos')      // 相对这个应用自己的前缀
 await clawbench.outbound('weather', { path: 'now' })
 
 // 错——不要这样
@@ -221,6 +221,14 @@ await clawbench.invoke('notify.write', { title: '好了', body: '处理完了' }
 await clawbench.invoke('chat.inject', { text: '待办 #12' })
 ```
 
+**路径怎么写**：`request` 的路径是**相对这个应用自己的**，别写成一整条平台地址。
+
+```js
+await clawbench.request('GET', 'api/todos')       // ✓ 拼成 /api/apps/<id>/api/todos
+await clawbench.request('GET', '/api/todos')      // ✓ 也对，前导斜杠会被吃掉
+await clawbench.request('GET', '/api/chat')       // ✗ 那是平台自己的接口，不是你的
+```
+
 **错误处理**：失败时抛出的 `err.message` 是平台整理过的，可以直接给用户看。
 不要自己拼一句「操作失败」——用户需要知道是哪一步、哪个文件。
 
@@ -236,7 +244,10 @@ await clawbench.invoke('chat.inject', { text: '待办 #12' })
 - 它和聊天**同页运行**，所以**第七节那三条规矩同样适用**（样式别外泄、别挂 window）；
 - 卡片默认折叠：一条历史消息里几十张卡，用户点开之前一个模块都不会加载。**这是这套
   方案能用的前提**，别在模块顶层做重活；
-- 卡片里可以调 `host.readCard()` 取数据、`host.open()` 请求跳转。
+- 卡片模块的 `mount(el, ctx)` 收到一个 `ctx`，里面有两套东西：
+  - `ctx.capabilities.*` —— 调平台能力（和页面里的 `clawbench.*` 是一回事，只是换了包装）；
+  - `ctx.host.*` —— **只有卡片才有**：`readCard()` 按 id 取数据、`open()` 请求跳转、
+    `onTheme()` 订阅主题。页面里没有 `host`，用的是 `window.clawbench`。
 
 细节见 [`docs/app-dev/cards.md`](../../docs/app-dev/cards.md)。
 

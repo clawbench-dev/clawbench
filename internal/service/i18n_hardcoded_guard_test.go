@@ -53,7 +53,7 @@ var allowedCJKFiles = map[string]string{
 	// Its Chinese is that sample's own copy — a notification body, an empty
 	// state, and an AI prompt. Translating it here would mean translating a
 	// demo's source code, which is not what these tables are for.
-	"internal/apphost/builtin/todo-app/main.go": "bundled sample app's own copy (standalone program, no access to platform locales)",
+	"examples/todo-app/main.go": "the sample app's own copy (standalone program, no access to platform locales)",
 
 	// DingTalk QR-onboarding failures are classified by matching the Chinese
 	// substrings the external DingTalk API returns (未加入组织, 权限, 创建应用 …).

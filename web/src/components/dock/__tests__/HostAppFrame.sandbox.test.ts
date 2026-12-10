@@ -28,8 +28,14 @@ describe('HostAppFrame 运行方式', () => {
   })
 
   it('挂载失败要有兜底：不能让整个界面白掉', () => {
-    // 同页渲染之后应用抛的错会冒到主界面，所以必须有显式的错误状态与渲染。
+    // 这条只做"结构存在"的粗查——真正的行为断言在
+    // HostAppFrame.brokenAndInject.test.ts 的「页面挂不出来的兜底」里：
+    // 那些用例会真的让 fetch 失败，然后断言屏幕上出现了提示和重试按钮。
+    //
+    // 为什么两条都要：只查源码字符串挡不住"变量赋值了但模板没渲染"——
+    // 这个 bug 真实发生过一次，当时这条字符串断言照样是绿的。
     expect(source).toContain('mountError')
+    expect(source).toMatch(/v-if="[^"]*mountError/)
   })
 
   it('注入的样式与脚本必须能被收回去', () => {
@@ -38,8 +44,10 @@ describe('HostAppFrame 运行方式', () => {
   })
 
   it('代价要写在代码里，别让后来人以为是遗漏', () => {
-    // 这几条是拆掉隔离换来的，写清楚比"看起来没问题"重要。
+    // 这是文档性断言（查注释里的词），故意保留：拆掉隔离的代价必须有记录，
+    // 否则下一个人会以为"既然能同页，那就是没问题"。
     expect(source).toContain('卡死')
     expect(source).toContain('白屏')
+    expect(source).toContain('登录态')
   })
 })

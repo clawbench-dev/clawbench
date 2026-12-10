@@ -130,55 +130,42 @@ func handleSummarize(w http.ResponseWriter, r *http.Request) {
 
 ## 4. 能调什么
 
-每个方法和清单里的一项能力对应；没声明就调用会得到 403。返回值形状与页面
-SDK 一致，写页面和写后端时可以对照着看。
+**SDK 不再为每个能力提供封装方法**（2026-12-10 起）。每个能力接口都只是一次
+普通 HTTP POST，用 `client.Call` 直接发就行——比记十几个方法名更省事，也不会
+出现"SDK 有但接口改了"这种漂移。
 
 ```go
-// 我是谁：当前项目、有哪些能力
-info, err := client.Self(ctx)
-
-// 读项目里的一个文件（最多 256KB），listFiles 列一层目录
-file, err := client.ReadFile(ctx, "TODO.md")
-list, err := client.ListFiles(ctx, "src")
-
-// 问 AI，不建会话、不写历史；AskStream 每段文本回调一次
-result, err := client.Ask(ctx, "用一句话总结这段文字")
-res, err := client.AskStream(ctx, "写一段介绍", func(delta string) {
-	fmt.Print(delta)
-})
-
-// 往通知中心写一条；同一个 EventID 重发不会留两条
-err = client.Notify(ctx, app.Notification{Title: "导出完成", Body: "report.pdf 已经生成"})
-
-// 给自己的文件生成免登录链接
-link, err := client.Share(ctx, "out/report.pdf")
-
-// 在自己的目录里跑脚本（注意：不是沙箱）
-script, err := client.RunScript(ctx, "ls -la", 10*time.Second)
-
-// 把文字放进聊天输入框，不发送；带图先 UploadImage 拿路径
-up, err := client.UploadImage(ctx, "shot.png", imageBytes)
-err = client.InjectChatWithFiles(ctx, "这张图有问题", []string{up.Path})
-
-// 定时任务（只能跑脚本）
-task, err := client.CreateTask(ctx, app.TaskSpec{
-	Name: "每天清理临时文件", Cron: "0 9 * * *", Script: "rm -f tmp/*",
-})
+var info struct {
+	ProjectPath  string   `json:"projectPath"`
+	Capabilities []string `json:"capabilities"`
+}
+err := client.Call(ctx, http.MethodPost, "/api/apps/_self", nil, &info)
 ```
 
-这些能力都要先在清单里声明，否则会返回 403。哪些能力对后端开放、哪些只有页面
-能用，见 [清单里的能力表](manifest.md#能力)。
+`Call` 替你做了三件事，这也是还想用 SDK 而不是自己拼 `http.Client` 的全部理由：
 
-**不要手拼 HTTP。** 平台地址、令牌、项目都来自平台注入的头，SDK 已经替你处理好
-"缺头就报错"和"平台地址换了怎么办"。自己拼的话，一旦漏掉某个头，症状是"应用
-能起来但一调平台就超时"，很难查。
+| 它做的事 | 不这么做会怎样 |
+|---|---|
+| 把平台地址、作用域令牌、项目拼到请求头 | 漏一个头 → 应用能起来但一调平台就 401/超时，很难查 |
+| 只允许打 `/api/apps/` 开头的路径 | 拿着应用令牌打平台其它接口（越权） |
+| 4xx/5xx 变成 `*app.Error`，带上平台给的文案 | 把失败当成功、或者只剩一句 `HTTP 403` |
 
-`AskStream` 忽略 `Client.HTTP` 的总超时（流式回答不该被一个固定时长截断），
-取消用 `ctx`。如果要把增量转给页面，把每个 delta 写成 `event: delta` 的 SSE
-帧即可，页面用 `requestStream` 读（见 [前端 SDK](frontend.md)）。示例见
-[`examples/demo-app`](../../examples/demo-app) 的 `/api/ask/stream`。
+能力接口一览（都在 `/api/apps/` 下，形状见 [清单里的能力表](manifest.md#能力)）：
 
-失败返回 `*app.Error`，带状态码和平台给的文案：
+| 能力 | 接口 | 请求体 |
+|---|---|---|
+| `app.self` | `_self` | 无 |
+| `file.read` | `_read` | `{"path":"a.md"}` |
+| `file.list` | `_list` | `{"path":"src"}` |
+| `ai.ask` | `_ask` | `{"prompt":"..."}`（`"stream":true` 走 SSE） |
+| `notify.write` | `_notify` | `{"title":"...","body":"...","eventType":"..."}` |
+| `share.link` | `_share` | `{"path":"out/a.pdf"}` |
+| `script.run` | `_script` | `{"script":"ls","timeout":10}` |
+| `chat.inject` | `_chat/inject` | `{"text":"...","files":[{"path":"..."}]}` |
+| `task.write` | `_task` | `{"name":"...","cron":"0 9 * * *","script":"..."}` |
+| `net.fetch` | `_fetch` | `{"payload":{"service":"weather","path":"now"}}` |
+
+失败统一是 `*app.Error`：
 
 ```go
 var appErr *app.Error
@@ -189,7 +176,14 @@ if errors.As(err, &appErr) && appErr.IsForbidden() {
 
 ## 5. 页面怎么调你的接口
 
-页面由你的服务提供（上面是 `index.html`），但它跑在平台的沙箱里，**不能直接 fetch**。用平台脚本：
+**页面由平台发，不是你的服务发。** 你的后端只提供接口：
+
+| 谁 | 做什么 |
+|---|---|
+| 平台 | 从应用目录把 `index.html` 发出去（`/api/apps/<id>/ui/`） |
+| 你的后端 | 提供 `/api/apps/<id>/api/...` 这类接口，被平台转发进来 |
+
+页面里用 SDK 调你的接口（**同页运行，不再有 iframe**）：
 
 ```html
 <script src="/clawbench-app-client.js"></script>
@@ -200,9 +194,12 @@ if errors.As(err, &appErr) && appErr.IsForbidden() {
 </script>
 ```
 
-`api/summarize` 是相对路径：实际请求 `/api/apps/summarizer/api/summarize`，平台转发到你的服务。
+`api/summarize` 是**相对这个应用前缀**的路径：实际请求 `/api/apps/summarizer/api/summarize`，
+平台转发到你的服务。带不带前导斜杠都行（`'/api/summarize'` 也对），但别写成平台的
+接口路径——那是平台自己的，不是你的。
 
-页面也可以直接调平台能力（`window.clawbench.invoke('ai.ask', ...)`），但把 AI 调用放在后端更合适：密钥、日志、重试都在你手里。
+页面也可以直接调平台能力（`window.clawbench.invoke('ai.ask', ...)`）。要在后端做还是
+页面做，看哪边方便；后端的好处是能重试、能记日志。
 
 ## 6. 开发与打包
 

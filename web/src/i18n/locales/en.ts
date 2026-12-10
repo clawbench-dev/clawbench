@@ -3665,6 +3665,8 @@ export default {
   hostApps: {
     startTitle: 'This app is not running',
     startFailed: 'Could not start',
+    loadFailed: 'This app could not be opened',
+    retry: 'Retry',
     notRunning: 'This app is not running yet.',
     start: 'Start',
     stop: 'Stop',

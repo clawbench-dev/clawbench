@@ -99,6 +99,13 @@
    *   - 'invoke' 是平台的能力代发入口（清单里声明过才放行）；
    *   - 'api/...' 是这个应用自己的后端；
    *   - '_upload' 是图片上传入口。
+   *
+   * 前导斜杠会被吃掉：`'/api/todos'` 与 `'api/todos'` 等价。
+   *
+   * 为什么要容错而不是只认一种：写成 `'/api/todos'` 是很自然的手感（看起来像
+   * 绝对路径），但拼上去会变成 `/api/apps/x//api/todos`——双斜杠会走到平台的
+   * 别处，症状是 405，且报错里看不出是斜杠的问题。让两种写法都对，比在文档里
+   * 反复强调一种更可靠。
    */
   function send(method, path, body, options) {
     if (!appBase) return Promise.reject(notHostedError())
@@ -140,7 +147,8 @@
       }, TIMEOUT_MS)
     }
 
-    return fetch(appBase + path, init).then(
+    var rel = String(path == null ? '' : path).replace(/^\/+/, '')
+    return fetch(appBase + rel, init).then(
       function (res) {
         if (timer) clearTimeout(timer)
         return readBody(res).then(function (read) {

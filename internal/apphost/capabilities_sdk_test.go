@@ -11,52 +11,33 @@ import (
 	"testing"
 )
 
-// TestSDKCoversEveryBackendCapability 确认能力表上"带后台应用可用"的每一项，
-// 要么 Go SDK 有对应方法，要么**明确声明了不需要**。
+// TestSDKDoesNotWrapCapabilities 确认 Go SDK **不再为任何能力提供封装方法**。
 //
-// 两边各写一份名单时的典型故障是"平台能做、SDK 没封装"：应用作者只好照着
-// 待办样例手拼 HTTP，于是同一件事故障点从平台挪到了每个应用里。这里直接解析
-// SDK 源码的方法集合，表改了没补方法会红。
+// # 方向变了（2026-12-10）
 //
-// # 为什么允许"声明式豁免"
+// 这条测试以前是反过来的：它要求"能力表里每个后端可用的能力，SDK 都要有方法"，
+// 理由是"平台能做、SDK 没封装，作者只好手拼 HTTP"。后来发现那个理由站不住——
+// 每个封装方法都只是一次普通 HTTP POST，应用自己写三行就有；而 SDK 里塞十几个
+// 方法，等于让作者多学一套只有它一个用户的知识。
 //
-// 有些能力刻意不进 Go SDK：出站调用（net.fetch）就是一次普通 HTTP 请求，
-// 应用自己写三行就有；SDK 再封一层只会让作者多学一套只有它一个用户的知识。
-// 这类能力在表里把 SDKMethods 留空**并且**写进 sdkExemptCapabilities，
-// 两处缺一处都会红——豁免必须是有意的，不能是"忘了写"。
-func TestSDKCoversEveryBackendCapability(t *testing.T) {
+// 所以 SDK 缩到"怎么找到平台 + 怎么发一次请求 + 怎么解析错误"。这条测试现在钉的是
+// **不要再长回去**：能力表里的 SDKMethods 必须全部为空，sdk/go 里也不许出现封装方法。
+//
+// 这是一条顺手会被破坏的约束（"就加一个方便的方法嘛"），所以用测试钉住。
+func TestSDKDoesNotWrapCapabilities(t *testing.T) {
+	// 表里已经没有 SDKMethods 这个字段了——那是刻意的，见 capabilities.go 的注释。
+	// 所以这里直接钉源码：能力封装方法一旦被加回来就会红。
 	methods := sdkClientMethods(t)
-	for _, spec := range CapabilitySpecs() {
-		if !spec.Backend || spec.Reserved {
-			continue
-		}
-		exempt := sdkExemptCapabilities[spec.Name]
-		if len(spec.SDKMethods) == 0 {
-			if !exempt {
-				t.Fatalf("%q is callable from app backends but lists no SDK method "+
-					"(if that is deliberate, add it to sdkExemptCapabilities with a reason)", spec.Name)
-			}
-			continue
-		}
-		// 有方法名的能力不能被同时标成豁免：那会让上面那条豁免检查说不清。
-		if exempt {
-			t.Fatalf("%q is both exempt and has SDK methods; pick one", spec.Name)
-		}
-		for _, m := range spec.SDKMethods {
-			if !methods[m] {
-				t.Fatalf("%q maps to SDK method %s, which does not exist", spec.Name, m)
-			}
+	for _, name := range []string{
+		"Ask", "AskStream", "Notify", "Self", "ReadFile", "ListFiles",
+		"Share", "RunScript", "InjectChat", "InjectChatWithFiles",
+		"UploadImage", "CreateTask", "Outbound",
+	} {
+		if methods[name] {
+			t.Fatalf("(*Client).%s is back: capability wrappers were removed on purpose, "+
+				"apps should build the request themselves", name)
 		}
 	}
-}
-
-// sdkExemptCapabilities 是"后端可调、但刻意不进 Go SDK"的能力。
-//
-// 每条都要写理由：豁免一旦可以随手加，这个测试就不再防任何事。
-var sdkExemptCapabilities = map[string]bool{
-	// 出站调用就是一次普通 HTTP 请求，应用自己写三行就有。见
-	// docs/plans/2026-12-10-app-outbound-fetch-design.md 第 3.5 节。
-	CapabilityNetFetch: true,
 }
 
 // sdkClientMethods 读出 sdk/go 里 (*Client) 的全部方法名。

@@ -95,6 +95,15 @@ let installedFocusBroadcast = false
 
 /**
  * 给一个 iframe 装上语音桥。返回卸载函数。
+ *
+ * **2026-12-10 之后没有调用方了。** 应用页面改同页渲染，页面里的输入框和平台的
+ * 语音浮层在同一个文档里，不再需要父页面代问"那个 iframe 里有没有焦点、光标在
+ * 哪"。
+ *
+ * 保留而不是删除的理由：页面脚本 `/clawbench-voice.js` 仍在对外提供（应用按
+ * 文档引它），而它转发上来的快捷键仍然靠这里的 `VOICE_SHORTCUT_EVENT` 协议被
+ * `VoiceOverlay` 接住。删掉这段之前要先确认页面侧那条路真的不需要桥了——那是
+ * 另一件事，不在本次重构范围里。
  */
 export function attachVoiceBridge(frame: HTMLIFrameElement): () => void {
   const existing = bridges.get(frame)

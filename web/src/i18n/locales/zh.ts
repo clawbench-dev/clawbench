@@ -3664,6 +3664,8 @@ export default {
   hostApps: {
     startTitle: '应用没有在运行',
     startFailed: '启动失败',
+    loadFailed: '这个应用打不开',
+    retry: '重试',
     notRunning: '这个应用还没有启动。',
     start: '启动',
     stop: '停止',

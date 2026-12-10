@@ -446,3 +446,53 @@ describe('HostAppFrame chat.inject', () => {
     wrapper.unmount()
   })
 })
+
+describe('HostAppFrame 页面挂不出来的兜底', () => {
+  /**
+   * 同页渲染之后，应用坏掉的表现是"这一块是空的"——没有报错、没有红字，用户
+   * 只能猜。所以这条要测的是**屏幕上真的出现了提示**，而不是源码里有个变量名。
+   *
+   * 反例提醒：之前 `mountError` 赋值了但模板从没渲染它，一条 `toContain('mountError')`
+   * 的字符串断言照样绿。那次教训就是这条用例存在的理由。
+   */
+  it('取页面失败时显示原因和重试按钮', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('nope', { status: 503 })))
+    const wrapper = mountFrame({})
+    await flush()
+
+    // 不能是空白容器：用户得看到"打不开"和为什么。
+    expect(wrapper.text()).toContain('hostApps.loadFailed')
+    expect(wrapper.text()).toContain('HTTP 503')
+    // 重试按钮要能点。
+    const retry = wrapper.findAll('button').find((b) => b.text().includes('hostApps.retry'))
+    expect(retry).toBeTruthy()
+    wrapper.unmount()
+  })
+
+  it('重试会重新取一次页面', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(new Response('nope', { status: 500 }))
+      .mockResolvedValueOnce(new Response('<p>ok now</p>', { status: 200 }))
+    vi.stubGlobal('fetch', fetchMock)
+
+    const wrapper = mountFrame({})
+    await flush()
+    expect(wrapper.text()).toContain('hostApps.loadFailed')
+
+    const retry = wrapper.findAll('button').find((b) => b.text().includes('hostApps.retry'))
+    await retry!.trigger('click')
+    await flush()
+
+    expect(fetchMock.mock.calls.length).toBeGreaterThanOrEqual(2)
+    expect(wrapper.text()).not.toContain('hostApps.loadFailed')
+    wrapper.unmount()
+  })
+
+  it('正常加载时不显示失败提示', async () => {
+    const wrapper = mountFrame({})
+    await flush()
+    expect(wrapper.text()).not.toContain('hostApps.loadFailed')
+    wrapper.unmount()
+  })
+})

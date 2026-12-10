@@ -44,13 +44,19 @@
 6. [给聊天加一张卡片](cards.md) — 标签、模块契约、用户动作
 7. [常见问题](faq.md) — 报错对照表
 
-## 两个可以直接抄的完整示例
 
-- [`examples/demo-app`](../../examples/demo-app)：带后台，Go 写的，演示全部能力
-- [`examples/demo-app-lite`](../../examples/demo-app-lite)：只有页面，演示平台代发
-- [`internal/apphost/builtin/todo-app`](../../internal/apphost/builtin/todo-app)：带后台 + 左栏页面 + 聊天卡片 + 互动的完整样例
 
-两个示例都用 SDK 写成：后端用 Go SDK，页面用前端 SDK。想看清每一步实际发了什么，SDK 源码和平台规格里都有。
+## 一个完整示例
+
+- [`examples/todo-app`](../../examples/todo-app)：带后端 + 左栏页面 + 聊天卡片 + 自带 MCP 服务的完整样例
+
+**它不随安装包分发**：装上程序之后左栏里是空的（这是有意的——示例的作用是"照着写"，不是占着左栏）。想跑它就把目录拷进数据目录：
+
+```bash
+cp -r examples/todo-app ~/.clawbench/apps/
+```
+
+想看最小的起点，用 [`scaffold/app`](../../scaffold/app)，规约在 [`scaffold/AGENTS.md`](../../scaffold/AGENTS.md)。
 
 ## 版本对应关系
 
