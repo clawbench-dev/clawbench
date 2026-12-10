@@ -3,14 +3,9 @@ import { mount } from '@vue/test-utils'
 import { createI18n } from 'vue-i18n'
 
 vi.mock('@/composables/useHostApps', () => ({
-  hostAppURL: (app: { id: string; kind: string }) =>
-    app.kind === 'frontend' ? `/api/apps/${app.id}/ui/` : `/api/apps/${app.id}/`,
+  hostAppURL: (app: { id: string }) => `/api/apps/${app.id}/ui/`,
   isHostAppOpenable: () => true,
   startHostApp: vi.fn(async () => ({ runtime: null, error: null })),
-}))
-
-vi.mock('@/utils/voiceBridge', () => ({
-  attachVoiceBridge: () => () => {},
 }))
 
 import HostAppFrame from '../HostAppFrame.vue'
@@ -28,6 +23,24 @@ const i18n = createI18n({
   messages: { zh: { hostApps: {} } },
 })
 
+/**
+ * "数据变了"的通知。
+ *
+ * 以前走 postMessage 推给 iframe。同页渲染之后，平台把接收入口挂在
+ * `window.clawbench.__hostDataChanged` 上，宿主直接调它。
+ */
+
+function fakeSdk() {
+  const state = { dataChanged: 0 }
+  ;(window as unknown as { clawbench?: unknown }).clawbench = {
+    __hostSetContext: () => {},
+    __hostDataChanged: () => {
+      state.dataChanged++
+    },
+  }
+  return state
+}
+
 function mountFrame() {
   return mount(HostAppFrame, {
     props: {
@@ -44,62 +57,60 @@ function mountFrame() {
   })
 }
 
-function fakeContentWindow(wrapper: ReturnType<typeof mountFrame>) {
-  const frame = wrapper.find('iframe').element as HTMLIFrameElement
-  const win = { postMessage: vi.fn() } as unknown as Window
-  Object.defineProperty(frame, 'contentWindow', { value: win, configurable: true })
-  return win
-}
-
 async function flush() {
   await new Promise((r) => setTimeout(r, 0))
-}
-
-function kindsPosted(win: Window): unknown[] {
-  return vi.mocked(win.postMessage).mock.calls.map((c) => (c[0] as Record<string, unknown>).__clawbenchHostApp)
 }
 
 describe('HostAppFrame 数据变化', () => {
   beforeEach(() => {
     resetDataRevisionForTest()
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('<p>app</p>', { status: 200 })))
   })
 
   it('项目数据变了就通知页面重新取数', async () => {
+    const sdk = fakeSdk()
     const wrapper = mountFrame()
-    const win = fakeContentWindow(wrapper)
     await flush()
+    const before = sdk.dataChanged
 
     bumpDataRevision('project')
     await flush()
 
-    expect(kindsPosted(win)).toContain('dataChanged')
+    expect(sdk.dataChanged).toBeGreaterThan(before)
+    wrapper.unmount()
   })
 
   it('只通知自己那个应用的变化，别人的数据变了不打扰它', async () => {
+    const sdk = fakeSdk()
     const wrapper = mountFrame()
-    const win = fakeContentWindow(wrapper)
     await flush()
+    const before = sdk.dataChanged
 
     bumpDataRevision(appDataScope('other-app'))
     await flush()
 
-    expect(kindsPosted(win)).not.toContain('dataChanged')
+    expect(sdk.dataChanged).toBe(before)
+    wrapper.unmount()
   })
 
   it('页面自己上报变化后不会把同一条提示推回给它', async () => {
+    const sdk = fakeSdk()
     const wrapper = mountFrame()
-    const win = fakeContentWindow(wrapper)
     await flush()
 
-    window.dispatchEvent(new MessageEvent('message', {
-      data: { __clawbenchHostApp: 'dataChanged' },
-      source: win,
-    }))
+    // 应用通过宿主接口报"我改了自己的数据"。
+    const host = (window as unknown as {
+      __clawbenchHostApp?: { dataChanged?: () => void }
+    }).__clawbenchHostApp
+    expect(host?.dataChanged).toBeTypeOf('function')
+    const before = sdk.dataChanged
+    host!.dataChanged!()
     await flush()
 
-    // 应用自己改的数据：总线要记一笔（同应用的卡片据此刷新）……
+    // 总线要记一笔（同应用的卡片据此刷新）……
     expect(dataRevision(appDataScope('demo'))).toBe(1)
     // ……但不能回推给发起者，否则页面会自己触发自己无限刷新。
-    expect(kindsPosted(win)).not.toContain('dataChanged')
+    expect(sdk.dataChanged).toBe(before)
+    wrapper.unmount()
   })
 })

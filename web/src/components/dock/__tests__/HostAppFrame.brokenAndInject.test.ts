@@ -10,11 +10,6 @@ vi.mock('@/composables/useHostApps', () => ({
   startHostApp: (...a: unknown[]) => startMock(...a),
 }))
 
-const attachMock = vi.fn(() => () => {})
-vi.mock('@/utils/voiceBridge', () => ({
-  attachVoiceBridge: (...a: unknown[]) => attachMock(...a),
-}))
-
 import HostAppFrame from '../HostAppFrame.vue'
 
 /** 让 handler 里的 await 链与 Vue 的更新都跑完。 */
@@ -23,13 +18,14 @@ async function flush() {
 }
 
 /**
- * 容器的三种形态与两条消息通道：
+ * 容器的几种形态与聊天注入：
  *
  *   1. 坏应用在左栏有点，点进去必须看到"坏在哪"——不能给一张 404 页面，更不能
  *      什么都没有；
  *   2. 带后台但没启动：先给按钮，别让用户撞上转发层的 409；
- *   3. 应用调完 `chat.inject` 后要把文字交给父文档，父文档必须认，且只认自己
- *      那个 iframe 发来的。
+ *   3. 应用调完 `chat.inject` 后要把文字交给宿主（同页之后经
+ *      `window.__clawbenchHostApp`，不再经 postMessage）；
+ *   4. 页面挂载失败要有提示，不能整块白掉。
  */
 /** 共享一个 i18n 实例：每条用例现建会让 `app.use` 启一串从不结束的 devtools promise。 */
 const i18n = createI18n({
@@ -54,11 +50,17 @@ function mountFrame(app: Record<string, unknown>) {
   })
 }
 
+beforeEach(() => {
+  // 页面现在由平台发、组件用 fetch 取回再注入。测试里给一个固定页面，
+  // 让"取页面"这一步不成为噪音。
+  vi.stubGlobal('fetch', vi.fn(async () => new Response('<p>app</p>', { status: 200 })))
+})
+
 describe('HostAppFrame 坏应用', () => {
   it('显示坏在哪，而不是渲染一个打不开的 iframe', () => {
     const wrapper = mountFrame({ broken: 'manifest.json: id 与目录名不一致', kind: '' })
 
-    expect(wrapper.find('iframe').exists()).toBe(false)
+    expect(wrapper.find('.host-app-page').exists()).toBe(false)
     expect(wrapper.text()).toContain('manifest.json: id 与目录名不一致')
   })
 })
@@ -88,7 +90,7 @@ describe('HostAppFrame 未启动', () => {
     await flush()
 
     expect(wrapper.text()).toContain('hostApps.starting')
-    expect(wrapper.find('iframe').exists()).toBe(false)
+    expect(wrapper.find('.host-app-page').exists()).toBe(false)
     // 占位是骨架（有扫光），不是一个转圈：转圈只说"在等"，说不出"要来一块内容"。
     expect(wrapper.find('.host-app-tile.skeleton-block').exists()).toBe(true)
     expect(wrapper.find('.fbtn').exists()).toBe(false)
@@ -173,7 +175,7 @@ describe('HostAppFrame 未启动', () => {
     })
     await flush()
 
-    expect(wrapper.find('iframe').exists()).toBe(false)
+    expect(wrapper.find('.host-app-page').exists()).toBe(false)
     // 全站空状态只有一种形状，容器类由共享组件提供。
     expect(wrapper.find('.empty-state').exists()).toBe(true)
     expect(wrapper.find('.empty-state__icon').exists()).toBe(true)
@@ -240,7 +242,7 @@ describe('HostAppFrame 未启动', () => {
     expect(wrapper.emitted('runtime-changed')).toHaveLength(2)
     // 重建之后 App.vue 会用新清单重挂这个组件；本次渲染里 props 还是旧的，所以
     // iframe 不一定在这一帧出现——这里钉的是"确实走了重建那条路"。
-    expect(wrapper.find('iframe').exists()).toBe(false)
+    expect(wrapper.find('.host-app-page').exists()).toBe(false)
     wrapper.unmount()
   })
 
@@ -252,7 +254,7 @@ describe('HostAppFrame 未启动', () => {
     await wrapper.find('.fbtn').trigger('click')
     await flush()
 
-    expect(wrapper.find('iframe').exists()).toBe(false)
+    expect(wrapper.find('.host-app-page').exists()).toBe(false)
     expect(wrapper.find('.fbtn').attributes('disabled')).toBeUndefined()
     wrapper.unmount()
   })
@@ -265,24 +267,22 @@ describe('HostAppFrame 未启动', () => {
     await wrapper.find('.fbtn').trigger('click')
     await flush()
 
-    expect(wrapper.find('iframe').exists()).toBe(false)
+    expect(wrapper.find('.host-app-page').exists()).toBe(false)
     expect(wrapper.find('.fbtn').attributes('disabled')).toBeUndefined()
     wrapper.unmount()
   })
 })
 
 describe('HostAppFrame 页面加载占位', () => {
-  it('页面加载完之前盖一块骨架，load 之后撤掉', async () => {
+  it('页面挂载完之前盖一块骨架，挂载之后撤掉', async () => {
     const wrapper = mountFrame({})
-    // iframe 必须已经在 DOM 里（不在就不会开始加载），占位是叠在它上面的。
-    expect(wrapper.find('iframe').exists()).toBe(true)
-    expect(wrapper.find('.host-app-wait-cover').exists()).toBe(true)
-    expect(wrapper.find('.host-app-tile.skeleton-block').exists()).toBe(true)
-    expect(wrapper.text()).toContain('common.loading')
+    await flush()
+    // 同页渲染之后不再有 iframe 的 load 事件，"加载完"等于页面被注入到容器里。
+    expect(wrapper.find('.host-app-page').exists()).toBe(true)
 
-    await wrapper.find('iframe').trigger('load')
-
+    // 挂载完成后占位撤掉、页面内容出现。
     expect(wrapper.find('.host-app-wait').exists()).toBe(false)
+    expect(wrapper.find('.host-app-page').text()).toContain('app')
     wrapper.unmount()
   })
 
@@ -375,77 +375,47 @@ describe('HostAppFrame 面板头部', () => {
   })
 })
 
-describe('HostAppFrame 语音桥', () => {
-  beforeEach(() => attachMock.mockClear())
-
-  it('iframe 加载后挂桥，重建时先卸旧的', async () => {
-    const wrapper = mountFrame({})
-    const detach = vi.fn()
-    attachMock.mockReturnValue(detach)
-
-    await wrapper.find('iframe').trigger('load')
-    expect(attachMock).toHaveBeenCalledTimes(1)
-    expect(detach).not.toHaveBeenCalled()
-
-    // 再加载一次（重新打开面板 / 重试）：旧桥必须先卸掉，否则监听越积越多。
-    await wrapper.find('iframe').trigger('load')
-    expect(detach).toHaveBeenCalledTimes(1)
-    expect(attachMock).toHaveBeenCalledTimes(2)
-
-    wrapper.unmount()
-    expect(detach).toHaveBeenCalledTimes(2)
-  })
-
-  it('expanded reload 换 key 时重新挂桥', async () => {
-    const wrapper = mountFrame({})
-    await wrapper.find('iframe').trigger('load')
-    expect(attachMock).toHaveBeenCalledTimes(1)
-
-    ;(wrapper.vm as unknown as { reload: () => void }).reload()
-    await wrapper.vm.$nextTick()
-    await wrapper.find('iframe').trigger('load')
-    expect(attachMock).toHaveBeenCalledTimes(2)
-    wrapper.unmount()
-  })
-})
-
 describe('HostAppFrame chat.inject', () => {
-  it('把 iframe 推来的文字转交出去', () => {
-    const wrapper = mountFrame({})
-    const win = wrapper.find('iframe').element.contentWindow
+  /**
+   * 应用把文字与图片交给宿主、由宿主放进待发送区。
+   *
+   * 同页渲染之后不再经 postMessage：SDK 直接调 `window.__clawbenchHostApp.injectChat`。
+   * 那条路径没有"窗口身份"可校验了，但**附件路径仍然要在这里挡一次**——应用不能
+   * 把项目里的任意文件塞进待发送区（用户只看到"应用要发消息"，看不到夹带了什么）。
+   */
+  function hostBridge() {
+    return (window as unknown as {
+      __clawbenchHostApp: { injectChat: (p: { text?: string; files?: unknown }) => void }
+    }).__clawbenchHostApp
+  }
 
-    window.dispatchEvent(new MessageEvent('message', {
-      data: { __clawbenchHostApp: 'injectChat', text: '放进输入框的话' },
-      source: win,
-    }))
+  it('把文字转交出去', async () => {
+    const wrapper = mountFrame({})
+    await flush()
+    hostBridge().injectChat({ text: '放进输入框的话' })
 
     expect(wrapper.emitted('inject-chat')?.[0]).toEqual([{ text: '放进输入框的话', files: [] }])
     wrapper.unmount()
   })
 
-  it('把附件路径一起转交出去（字符串与 {path} 两种形态都认）', () => {
+  it('把附件路径一起转交出去（字符串与 {path} 两种形态都认）', async () => {
     const wrapper = mountFrame({})
-    const win = wrapper.find('iframe').element.contentWindow
-
-    window.dispatchEvent(new MessageEvent('message', {
-      data: {
-        __clawbenchHostApp: 'injectChat',
-        text: '',
-        files: [
-          `.clawbench/uploads/${'a'.repeat(64)}.png`,
-          { path: `.clawbench/uploads/${'b'.repeat(64)}.jpg` },
-          '',
-          7,
-          // 不在上传目录 / 不是图片 / 不是平台分配的哈希名：纯前端注入不经过
-          // 服务端，必须在这里挡掉。`image_1.png` 是用户粘贴上传的旧文件。
-          'secret.png',
-          '.clawbench/uploads/../../secret.png',
-          '.clawbench/uploads/a.svg',
-          '.clawbench/uploads/image_1.png',
-        ],
-      },
-      source: win,
-    }))
+    await flush()
+    hostBridge().injectChat({
+      text: '',
+      files: [
+        `.clawbench/uploads/${'a'.repeat(64)}.png`,
+        { path: `.clawbench/uploads/${'b'.repeat(64)}.jpg` },
+        '',
+        7,
+        // 不在上传目录 / 不是图片 / 不是平台分配的哈希名：必须挡掉。
+        // `image_1.png` 是用户自己粘贴上传的旧文件，同样不该被应用引用。
+        'secret.png',
+        '.clawbench/uploads/../../secret.png',
+        '.clawbench/uploads/a.svg',
+        '.clawbench/uploads/image_1.png',
+      ],
+    })
 
     expect(wrapper.emitted('inject-chat')?.[0]).toEqual([{
       text: '',
@@ -454,62 +424,25 @@ describe('HostAppFrame chat.inject', () => {
     wrapper.unmount()
   })
 
-  it('不认别的窗口发来的同格式消息', () => {
+  it('空文本且无附件时不转交（避免弹出一个空的待发送区）', async () => {
     const wrapper = mountFrame({})
-    const other = document.createElement('iframe')
-    document.body.appendChild(other)
-
-    window.dispatchEvent(new MessageEvent('message', {
-      data: { __clawbenchHostApp: 'injectChat', text: '伪造的' },
-      source: other.contentWindow,
-    }))
-
-    expect(wrapper.emitted('inject-chat')).toBeUndefined()
-    other.remove()
-    wrapper.unmount()
-  })
-
-  it('不认别的消息类型', () => {
-    const wrapper = mountFrame({})
-    const win = wrapper.find('iframe').element.contentWindow
-
-    window.dispatchEvent(new MessageEvent('message', {
-      data: { __clawbenchHostApp: 'somethingElse', text: 'x' },
-      source: win,
-    }))
+    await flush()
+    hostBridge().injectChat({ text: '   ' })
+    hostBridge().injectChat({})
+    hostBridge().injectChat({ text: '', files: [] })
 
     expect(wrapper.emitted('inject-chat')).toBeUndefined()
     wrapper.unmount()
   })
 
-  it('畸形消息（null / 非字符串文本 / 空文本）都不转交', () => {
+  it('形态不对的载荷不崩', async () => {
     const wrapper = mountFrame({})
-    const win = wrapper.find('iframe').element.contentWindow
-    const send = (data: unknown) => window.dispatchEvent(
-      new MessageEvent('message', { data, source: win }),
-    )
-
+    await flush()
+    const bridge = hostBridge()
     expect(() => {
-      send(null)
-      send('not an object')
-      send({ __clawbenchHostApp: 'injectChat', text: 42 })
-      send({ __clawbenchHostApp: 'injectChat', text: '' })
+      bridge.injectChat({ text: undefined, files: 'not-an-array' as never })
+      bridge.injectChat({ text: 123 as never, files: null as never })
     }).not.toThrow()
-
-    expect(wrapper.emitted('inject-chat')).toBeUndefined()
     wrapper.unmount()
-  })
-
-  it('卸载后不再理会消息', () => {
-    const wrapper = mountFrame({})
-    const win = wrapper.find('iframe').element.contentWindow
-    wrapper.unmount()
-
-    window.dispatchEvent(new MessageEvent('message', {
-      data: { __clawbenchHostApp: 'injectChat', text: 'late' },
-      source: win,
-    }))
-
-    expect(wrapper.emitted('inject-chat')).toBeUndefined()
   })
 })

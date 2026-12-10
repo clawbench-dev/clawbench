@@ -120,46 +120,29 @@
       </EmptyState>
 
       <!--
-        拖拽时跟手的标签。
+        应用页面（同页渲染）。
 
-        为什么由父页面画：应用页在 iframe 里，它自己画的东西出不了 iframe 的边界，
-        拖到聊天区的路上就"消失"了。标签由父页面按页面坐标定位，跨出边界仍然看得见。
-        纯装饰：不接收指针事件，否则它会挡住 elementFromPoint 的落点判定。
+        它不再是一个隔离的 iframe：应用页面直接挂在这个容器里，和主界面同一个
+        文档。这个决定的前提是**做应用的是自己人**——不需要防应用作恶。
+
+        拆掉跨源隔断换来的东西：页面里的请求就是同源请求，SDK 不再需要经父页面
+        转交；语音桥、拖拽坐标回传这些"因为跨源才需要"的中间层都不必要了。
+
+        代价（在方案文档里记明了，这里再写一遍免得后来人以为是遗漏）：
+        - 一个应用死循环会让主界面一起卡死，刷新才恢复；
+        - 一个应用写坏 CSS 可能让整个 ClawBench 白屏；
+        - 两个应用往 window 上挂同名东西会互相覆盖；
+        - 应用页面能读到主界面的内容与登录态。
+
+        前两条靠 `scaffold/AGENTS.md` 的约定 + 下面的错误兜底；将来若要允许装
+        别人写的应用，必须先在这里加回隔离。
       -->
       <div
-        v-if="dragGhost"
-        class="host-app-drag-ghost"
-        :style="{ left: dragGhost.x + 'px', top: dragGhost.y + 'px' }"
-        aria-hidden="true"
-      >
-        <Boxes class="host-app-drag-ghost-icon" />
-        <span class="host-app-drag-ghost-title">{{ dragGhost.title }}</span>
-      </div>
-
-      <!--
-        应用页面。
-
-        沙箱刻意**没有** allow-same-origin：有它，页面就和主站同源，能读登录态、
-        能发任意请求。不给它，页面就是一个真正的外来者——它拿不到 cookie，
-        所有能力必须走 /invoke 由平台代发。这条是这个功能的安全底线，任何
-        "让它好用一点"的改动都不能把它加回来。
-
-        allow-forms 是给应用里自己的表单用的（登录别人的服务不算：那个需要联网，
-        而这里没有 allow-same-origin，跨站请求会被 CORS 挡下）。
-
-        没有 allow-popups：应用不需要开新窗口，而一旦能开，它就能把 `opener` 交给
-        一个外站页面；那个页面发回来的 postMessage，其 `source` 同样是这个 iframe
-        的窗口，父侧按窗口身份认人的校验便形同虚设。要开窗先改这条。
-      -->
-      <iframe
         v-if="!app.broken && !needsStart"
         :key="reloadKey"
         ref="frameRef"
-        class="host-app-iframe"
-        :src="src"
-        sandbox="allow-scripts allow-forms"
-        :title="app.name"
-        @load="onFrameLoad"
+        class="host-app-page"
+        :data-host-app="app.id"
       />
     </div>
   </div>
@@ -177,7 +160,6 @@ import ActionBar from '@/components/common/ActionBar.vue'
 import '@/assets/modal-footer-btn.css'
 import { localConfig } from '@/composables/useSettingsConfig'
 import { useUiScale } from '@/composables/useUiScale'
-import { attachVoiceBridge } from '@/utils/voiceBridge'
 import { isDarkTheme } from '@/utils/themeMeta'
 import { ATTACH_DRAG_MIME, attachDragTargets, readAttachDragData } from '@/utils/attachDrag'
 import { QUOTE_DRAG_MIME, readQuoteDragData } from '@/utils/quoteDrag'
@@ -230,8 +212,11 @@ const reloadKey = ref(0)
  * 不给占位就是一片纯白，用户分不清"在加载"和"没有内容"。
  */
 const frameReady = ref(false)
-const frameRef = ref<HTMLIFrameElement | null>(null)
-let detachBridge: (() => void) | null = null
+/** 页面挂载失败的原因（取不到 HTML、注入时抛错）。空串表示没问题。 */
+const mountError = ref('')
+const frameRef = ref<HTMLDivElement | null>(null)
+/** 已注入到这个容器里的脚本与样式，卸载时一并清掉。 */
+let injectedNodes: HTMLElement[] = []
 /**
  * 这一次打开是否已经自动启动过。
  *
@@ -295,18 +280,15 @@ async function onStart(): Promise<void> {
 /**
  * 应用请求"把这段文字放进聊天输入框"。
  *
- * 应用在沙箱里，父文档只看到"那个 iframe 有焦点"，它自己没法把文字送到聊天区。
- * 所以走 postMessage：应用调完 `/invoke` 的 `chat.inject` 后，把返回的文字原样
- * 推过来，这里转交给 App.vue。
+ * 应用调完 `/invoke` 的 `chat.inject` 之后，把返回的文字原样交给宿主——它自己不
+ * 知道待发送区在哪，也不该知道。
  *
- * 和语音桥一样按**来源窗口 identity** 认人。为什么不能用 `event.origin`：iframe 是
- * 不带 `allow-same-origin` 的沙箱，它文档的 origin 是 **opaque**（序列化成字符串
- * "null"），每个沙箱 iframe 都是 "null"，既区分不了窗口也校验不了任何东西。
- * `event.source === frame.contentWindow` 是唯一可靠的身份判据——它由浏览器在投递
- * 时填好，页面无法伪造。**这类校验成立的前提正是没有 allow-same-origin**：加了它，
- * 页面就与主站同源，能读登录态、能发任意请求，这个功能的安全底线也就没了。
+ * 同页运行之后这条不再经 postMessage：SDK 的 `notifyHost('injectChat', …)` 直接
+ * 调用 `installHostBridge` 挂在 window 上的回调。**没有窗口身份可校验了，也不
+ * 需要**——每个应用页面独占一个容器，注入脚本时把 appId 作为闭包变量传进去，
+ * 一个应用因此调不到另一个应用的回调。附件路径仍然要在这里再挡一次（见
+ * `normalizeInjectFiles`）：应用不能把项目里的任意文件塞进待发送区。
  */
-const HOST_APP_MESSAGE_KEY = '__clawbenchHostApp'
 
 /**
  * 当前生效的主题 id。
@@ -343,9 +325,10 @@ const hostAppContext = computed<HostAppContext>(() => ({
 
 /** 把当前上下文推给页面；iframe 还没加载时什么也不做。 */
 function postContext(): void {
-  const win = frameRef.value?.contentWindow
-  if (!win) return
-  win.postMessage({ [HOST_APP_MESSAGE_KEY]: 'context', context: hostAppContext.value }, '*')
+  // 同页之后不再走 postMessage：SDK 把接收入口挂在 window.clawbench 上。
+  // 应用脚本可能还没执行，所以拿不到就跳过——它初始化后会主动要一次。
+  const api = (window as unknown as { clawbench?: { __hostSetContext?: (c: unknown) => void } }).clawbench
+  api?.__hostSetContext?.(hostAppContext.value)
 }
 
 function onThemeChange(ev: Event): void {
@@ -372,9 +355,8 @@ function onAppDataChanged(): void {
 
 /** 把"数据可能变了"推给应用页面；页面用 `clawbench.onDataChange` 接。 */
 function postDataChanged(): void {
-  const win = frameRef.value?.contentWindow
-  if (!win) return
-  win.postMessage({ [HOST_APP_MESSAGE_KEY]: 'dataChanged' }, '*')
+  const api = (window as unknown as { clawbench?: { __hostDataChanged?: () => void } }).clawbench
+  api?.__hostDataChanged?.()
 }
 
 /** 已经推给页面的版本号：只在总线真的变了时才推，避免重复通知。 */
@@ -393,51 +375,35 @@ watch(
   { immediate: true },
 )
 
-function onWindowMessage(ev: MessageEvent): void {
-  if (!frameRef.value || ev.source !== frameRef.value.contentWindow) return
-  const data = ev.data as Record<string, unknown> | null
-  if (!data) return
-  const kind = data[HOST_APP_MESSAGE_KEY]
-  if (kind === 'contextRequest') {
-    postContext()
-    return
+/**
+ * 宿主交给应用页面的接口：SDK 里的 `notifyHost` 会调这里。
+ *
+ * 同页之后不再需要"按窗口身份认人"——没有第二个窗口了。取而代之的是**每个
+ * 应用页面独占一个容器**，容器上带着 `data-host-app`，注入脚本时把它作为
+ * 闭包变量传进去，所以一个应用调不到另一个应用的回调。
+ */
+function installHostBridge(appId: string): void {
+  const host = {
+    dataChanged: () => onAppDataChanged(),
+    injectChat: (payload: { text?: string; files?: unknown }) => {
+      const text = typeof payload?.text === 'string' ? payload.text : ''
+      const files = normalizeInjectFiles(payload?.files)
+      if (!text.trim() && !files.length) return
+      emitInjectChat(text, files)
+    },
+    // 拖拽：同页之后主界面直接读 dataTransfer，这两条只是为了让旧写法不报错。
+    dragItem: (payload: { item?: Record<string, unknown> }) => {
+      setPendingItemDrag(useAppScopedItem(itemEntryFromPayload(payload?.item), appId))
+    },
+    dragItemEnd: () => setPendingItemDrag(null),
   }
-  if (kind === 'request') {
-    void handleAppRequest(ev.source as Window, data)
-    return
-  }
-  if (kind === 'stream') {
-    void handleAppStream(ev.source as Window, data)
-    return
-  }
-  if (kind === 'dataChanged') {
-    onAppDataChanged()
-    return
-  }
-  if (kind === 'streamCancel') {
-    const id = typeof data.id === 'string' ? data.id : ''
-    if (id) activeStreams.get(id)?.abort()
-    return
-  }
-  if (kind === 'itemDragStart' || kind === 'itemDragMove' || kind === 'itemDragEnd' || kind === 'itemDragCancel') {
-    onItemPointerDrag(kind, data)
-    return
-  }
-  if (kind === 'dragItem') {
-    // 应用开始拖一条内容出来（HTML5 那条路）。沙箱 iframe 与主页面跨源，浏览器
-    // 不会把拖拽事件投递给父页面，所以这条路只在未沙箱时有意义；载荷照样先收下，
-    // 落点时先读 dataTransfer、读不到再用这一份。
-    setPendingItemDrag(useAppScopedItem(itemEntryFromPayload(data.item), props.app.id))
-    return
-  }
-  if (kind === 'dragItemEnd') {
-    setPendingItemDrag(null)
-    return
-  }
-  if (kind !== 'injectChat') return
-  const text = typeof data.text === 'string' ? data.text : ''
-  const files = normalizeInjectFiles(data.files)
-  if (text || files.length > 0) emit('inject-chat', { text, files })
+  ;(window as unknown as { __clawbenchHostApp?: unknown }).__clawbenchHostApp = host
+}
+
+
+/** 把应用要注入的文字与图片交给界面（App.vue 接 `inject-chat`）。 */
+function emitInjectChat(text: string, files: string[]): void {
+  emit('inject-chat', { text, files })
 }
 
 /**
@@ -450,74 +416,6 @@ function onWindowMessage(ev: MessageEvent): void {
  * 只放行平台上传接口分配的那种路径：`.clawbench/uploads/<64 位内容哈希>.<图片扩展名>`。
  * 不能放宽成"uploads 目录下的任意文件名"：那里还有用户自己粘贴上传的文件。
  */
-/**
- * 应用页用指针驱动的一次拖拽。
- *
- * 为什么不是 HTML5 拖拽：应用页在沙箱 iframe 里（origin 是 opaque），对主界面
- * 来说是跨源文档，浏览器**根本不把拖拽事件投递给父页面**——实测同源 iframe 父页面
- * 能收到 dragenter/dragover，沙箱 iframe 一个都收不到，于是"松手落在聊天区"永远
- * 不会发生。指针事件没有这个限制：按住时事件仍回到按下它的元素（哪怕指针已经
- * 离开 iframe）。
- *
- * 所以坐标由应用报上来（iframe 内的 clientX/clientY），这里加上 iframe 在页面里的
- * 位置换成页面坐标，再广播给界面自己判断落点。落点判定不在这里做：哪个元素算
- * "聊天区"、哪些算"会话行"是界面的知识，不是应用容器的。
- */
-const ITEM_POINTER_DRAG_EVENT = 'clawbench-item-pointer-drag'
-
-interface DragGhostState {
-  title: string
-  x: number
-  y: number
-}
-
-const dragGhost = ref<DragGhostState | null>(null)
-
-/** 应用报上来的 iframe 内坐标 → 页面坐标。拿不到 iframe 或坐标不合法时返回 null。 */
-function toPageCoords(data: Record<string, unknown>): { x: number; y: number } | null {
-  const frame = frameRef.value
-  if (!frame) return null
-  const x = typeof data.x === 'number' ? data.x : Number.NaN
-  const y = typeof data.y === 'number' ? data.y : Number.NaN
-  if (!Number.isFinite(x) || !Number.isFinite(y)) return null
-  const rect = frame.getBoundingClientRect()
-  return { x: rect.left + x, y: rect.top + y }
-}
-
-function onItemPointerDrag(kind: string, data: Record<string, unknown>): void {
-  if (kind === 'itemDragStart') {
-    // 来源应用由这里盖章：只有容器知道这次拖拽来自哪个 iframe。
-    const entry = useAppScopedItem(itemEntryFromPayload(data.item), props.app.id)
-    // 校验不过（比如图片指向项目里任意文件）就当这次拖拽不存在：界面不该为一条
-    // 落不了地的拖拽亮起落点提示。
-    if (!entry) return
-    setPendingItemDrag(entry)
-    const pos = toPageCoords(data)
-    dragGhost.value = { title: entry.title || entry.text || '', x: pos?.x ?? 0, y: pos?.y ?? 0 }
-    return
-  }
-
-  if (kind === 'itemDragMove') {
-    const pos = toPageCoords(data)
-    if (!pos) return
-    if (dragGhost.value) dragGhost.value = { ...dragGhost.value, x: pos.x, y: pos.y }
-    window.dispatchEvent(new CustomEvent(ITEM_POINTER_DRAG_EVENT, {
-      detail: { phase: 'move', x: pos.x, y: pos.y },
-    }))
-    return
-  }
-
-  dragGhost.value = null
-  const pos = toPageCoords(data)
-  const entry = takePendingItemDrag()
-  if (kind === 'itemDragEnd' && pos && entry) {
-    window.dispatchEvent(new CustomEvent(ITEM_POINTER_DRAG_EVENT, {
-      detail: { phase: 'end', x: pos.x, y: pos.y, item: entry },
-    }))
-    return
-  }
-  window.dispatchEvent(new CustomEvent(ITEM_POINTER_DRAG_EVENT, { detail: { phase: 'cancel' } }))
-}
 
 const INJECT_FILE_RE = /^\.clawbench\/uploads\/[0-9a-f]{64}\.(?:png|jpe?g|gif|webp)$/
 const INJECT_MAX_FILES = 4
@@ -539,399 +437,107 @@ function normalizeInjectFiles(raw: unknown): string[] {
   return out
 }
 
-/** 应用请求的默认上限：60 秒，够一次 AI 问答，又不会永远挂着。 */
-const APP_REQUEST_TIMEOUT_MS = 60_000
-/** 请求体上限，防止应用把主页面内存撑爆。 */
-const APP_REQUEST_MAX_BODY = 1 << 20
-/**
- * 图片上传的上限。与服务端单张 2MB 对齐，多出来的余量留给 multipart 头部。
- * 上传走 FormData 而不是 JSON，所以不受 APP_REQUEST_MAX_BODY 约束。
- */
-const APP_UPLOAD_MAX_BYTES = 2 << 20
-const APP_REQUEST_METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE']
-
-/**
- * 流式响应的空闲超时：不是“总共只能跑 120 秒”，而是“120 秒没有任何新帧
- * 才断开”。长答案可以一直流；卡死的上游不会永远占着这条连接。
- */
-const STREAM_IDLE_TIMEOUT_MS = 120_000
-/** 单次流式回答的累计文本上限，防止上游失控把主页面内存撑爆。 */
-const STREAM_MAX_TEXT = 256 * 1024
-/** 正在进行的流：id → 取消句柄。页面发 streamCancel 时按 id 找。 */
-const activeStreams = new Map<string, AbortController>()
-
-/**
- * 校验应用要访问的路径。
- *
- * 返回 null 表示拒绝。规则：
- *   - 只能是相对路径（不能以 `/` 开头、不能有 `..`、不能有 `//`），否则可以
- *     拼出 `/api/apps/别的应用/...` 甚至平台其它接口；
- *   - **纯前端应用只允许 `invoke`**。它是平台代发的唯一入口，能力白名单在那
- *     里校验；放开别的路径等于让页面绕过清单直接打 `_share`/`_script`。
- *     带后台的应用可以访问自己前缀下的任意路径（平台接口仍会校验能力）。
- */
-function normalizeAppRequestPath(raw: unknown, kind: HostApp['kind']): string | null {
-  if (typeof raw !== 'string') return null
-  const path = raw.trim()
-  if (!path || path.length > 2048) return null
-  if (path.startsWith('/') || path.includes('\\') || path.includes('..') || path.includes('//')) return null
-  // 百分号编码的 `.` / `/` / `\` 会被 URL 解析器还原成点段（`%2e%2e` → `..`），
-  // 上面那几项字面检查就形同虚设：`%2e%2e/_script` 会被拼成 `/api/apps/_script`，
-  // 直接打到平台能力接口。只看路径部分（查询串里的编码是应用自己的事），
-  // 相对路径不需要编码这些字符，一律拒绝。
-  const pathname = path.split(/[?#]/, 1)[0]
-  if (/%2e|%2f|%5c/i.test(pathname)) return null
-  // 纯前端应用只放开两个平台代发入口：`invoke`（能力调用）和 `_upload`
-  // （图片上传，能力白名单在服务端校验）。其余路径仍然一律拒绝。
-  if (kind === 'frontend') return path === 'invoke' || path === '_upload' ? path : null
-  return path
-}
-
-/** 应用请求里与“怎么发”无关的部分：路径、方法、请求体。 */
-interface PreparedBridgeRequest {
-  id: string
-  path: string
-  method: string
-  body: string | FormData | undefined
-  contentType: string | undefined
-}
-
-/** 准备失败时返回的原因；id 为空表示连回包都不该发（畸形消息）。 */
-interface BridgePrepareError {
-  id: string
-  error: string
-}
-
-/**
- * 校验并组装一次应用请求。普通请求与流式请求共用它，避免两边在路径白名单、
- * 方法白名单、1MB 请求体上限上各写一份、迟早分叉。
- */
-function prepareBridgeRequest(data: Record<string, unknown>): PreparedBridgeRequest | BridgePrepareError {
-  const id = typeof data.id === 'string' ? data.id : ''
-  if (!id) return { id: '', error: 'missing request id' }
-
-  const path = normalizeAppRequestPath(data.path, props.app.kind)
-  if (!path) return { id, error: 'invalid request path' }
-
-  const method = typeof data.method === 'string' ? data.method.toUpperCase() : 'GET'
-  if (!APP_REQUEST_METHODS.includes(method)) return { id, error: 'invalid request method' }
-
-  // 上传走 multipart：应用把 File/Blob 放进 `file`，父页面负责拼表单。
-  // 不把图片转成 base64 塞 JSON——那会膨胀三分之一，还会被 1MB 的桥上限挡住。
-  let body: string | FormData | undefined
-  let contentType: string | undefined
-  if (data.file instanceof Blob) {
-    if (path !== '_upload' || method !== 'POST') {
-      return { id, error: 'file payloads are only accepted on POST _upload' }
-    }
-    if (data.file.size > APP_UPLOAD_MAX_BYTES) {
-      return { id, error: 'file is too large' }
-    }
-    const form = new FormData()
-    const filename = typeof data.filename === 'string' && data.filename ? data.filename : 'image'
-    form.append('file', data.file, filename)
-    body = form
-  } else if (data.body !== undefined && data.body !== null) {
-    let json: string
-    try {
-      json = JSON.stringify(data.body)
-    } catch {
-      return { id, error: 'request body is not serializable' }
-    }
-    if (json.length > APP_REQUEST_MAX_BODY) {
-      return { id, error: 'request body is too large' }
-    }
-    body = json
-    contentType = 'application/json'
-  }
-  return { id, path, method, body, contentType }
-}
-
-function isBridgePrepareError(
-  value: PreparedBridgeRequest | BridgePrepareError,
-): value is BridgePrepareError {
-  return 'error' in value
-}
-
-function appFetchURL(path: string): string {
-  return `/api/apps/${encodeURIComponent(props.app.id)}/${path}`
-}
-
-function postBridge(target: Window, kind: string, payload: Record<string, unknown>): void {
-  target.postMessage({ ...payload, [HOST_APP_MESSAGE_KEY]: kind }, '*')
-}
-
-function isEventStream(contentType: string | null): boolean {
-  return !!contentType && contentType.toLowerCase().startsWith('text/event-stream')
-}
-
-/**
- * 替应用页面发一次请求。
- *
- * 应用页面在沙箱里是 opaque origin，自己 fetch 一定是跨站、一定被拦（表现为
- * "Failed to fetch"）。这里用平台自己的同源身份发出去，再把结果原样送回。
- * 应用看不到 cookie，也拿不到登录态，只能拿到这一次请求的响应。
- */
-async function handleAppRequest(target: Window, data: Record<string, unknown>): Promise<void> {
-  const prepared = prepareBridgeRequest(data)
-  if (isBridgePrepareError(prepared)) {
-    if (prepared.id) {
-      postBridge(target, 'response', { id: prepared.id, ok: false, status: 0, error: prepared.error })
-    }
-    return
-  }
-  const { id, path, method, body, contentType } = prepared
-
-  const controller = new AbortController()
-  const timer = setTimeout(() => controller.abort(), APP_REQUEST_TIMEOUT_MS)
-  try {
-    const resp = await fetch(appFetchURL(path), {
-      method,
-      credentials: 'same-origin',
-      headers: {
-        ...(contentType ? { 'Content-Type': contentType } : {}),
-        'X-Locale': locale.value,
-      },
-      body,
-      signal: controller.signal,
-    })
-    const text = await resp.text()
-    let parsed: unknown = text
-    try {
-      parsed = JSON.parse(text)
-    } catch {
-      // 不是 JSON 就原样给回文本（应用自己的后端可能就返回纯文本）。
-    }
-    postBridge(target, 'response', { id, ok: resp.ok, status: resp.status, body: parsed })
-  } catch (err) {
-    postBridge(target, 'response', {
-      id,
-      ok: false,
-      status: 0,
-      error: err instanceof Error ? err.message : String(err),
-    })
-  } finally {
-    clearTimeout(timer)
-  }
-}
-
-/**
- * 替应用页面发一次**流式**请求。
- *
- * 父页面自己解析 SSE，只把 delta 文本转发给页面：页面不该知道 SSE 的帧格式，
- * 也不该自己维护“半行”缓冲。done 帧带完整答案，页面可以用它校正中途丢弃的块。
- *
- * 帧边界与网络 chunk 边界无关：一个 data 行可能被劈成两个 chunk，一个 chunk
- * 里也可能有好几个完整帧。所以这里按行缓冲、空行分帧；TextDecoder 必须带
- * `{stream:true}` 并在结束时 flush，否则中文尾巴会丢。
- */
-async function handleAppStream(target: Window, data: Record<string, unknown>): Promise<void> {
-  const prepared = prepareBridgeRequest(data)
-  if (isBridgePrepareError(prepared)) {
-    if (prepared.id) {
-      postBridge(target, 'streamEnd', {
-        id: prepared.id,
-        ok: false,
-        status: 0,
-        error: prepared.error,
-      })
-    }
-    return
-  }
-  const { id, path, method, body, contentType } = prepared
-
-  const controller = new AbortController()
-  activeStreams.set(id, controller)
-  let idleTimer: ReturnType<typeof setTimeout> | undefined
-  const armIdleTimer = (): void => {
-    if (idleTimer) clearTimeout(idleTimer)
-    idleTimer = setTimeout(() => controller.abort(), STREAM_IDLE_TIMEOUT_MS)
-  }
-  armIdleTimer()
-
-  let text = ''
-  try {
-    const resp = await fetch(appFetchURL(path), {
-      method,
-      credentials: 'same-origin',
-      headers: {
-        ...(contentType ? { 'Content-Type': contentType } : {}),
-        'X-Locale': locale.value,
-        Accept: 'text/event-stream',
-      },
-      body,
-      signal: controller.signal,
-    })
-
-    // 服务端在流开始前就能拒绝（400/403/409），此时响应是普通 JSON。
-    if (!resp.ok || !isEventStream(resp.headers.get('content-type'))) {
-      const raw = await resp.text()
-      let message = raw
-      try {
-        const parsed = JSON.parse(raw) as { error?: unknown }
-        if (parsed && typeof parsed.error === 'string') message = parsed.error
-      } catch {
-        // 非 JSON 错误体（反代 HTML、空响应）原样带回去。
-      }
-      postBridge(target, 'streamEnd', {
-        id,
-        ok: false,
-        status: resp.status,
-        error: message || `HTTP ${resp.status}`,
-      })
-      return
-    }
-
-    const reader = resp.body?.getReader()
-    if (!reader) throw new Error('response has no body')
-
-    const decoder = new TextDecoder()
-    let buffer = ''
-    let event = ''
-    let payload = ''
-    let finished = false
-
-    const dispatch = (): boolean => {
-      if (!event && !payload) return true
-      const frameEvent = event
-      const frameData = payload
-      event = ''
-      payload = ''
-
-      if (frameEvent === 'delta') {
-        const parsed = JSON.parse(frameData) as { text?: unknown }
-        const delta = typeof parsed.text === 'string' ? parsed.text : ''
-        if (!delta) return true
-        text += delta
-        if (text.length > STREAM_MAX_TEXT) throw new Error('stream text is too large')
-        postBridge(target, 'streamChunk', { id, text: delta })
-        return true
-      }
-      if (frameEvent === 'done') {
-        const parsed = JSON.parse(frameData) as {
-          text?: unknown
-          truncated?: unknown
-          finishReason?: unknown
-        }
-        if (typeof parsed.text === 'string' && parsed.text) text = parsed.text
-        postBridge(target, 'streamEnd', {
-          id,
-          ok: true,
-          status: resp.status,
-          text,
-          truncated: parsed.truncated === true,
-          finishReason: typeof parsed.finishReason === 'string' ? parsed.finishReason : '',
-        })
-        finished = true
-        return false
-      }
-      if (frameEvent === 'error') {
-        const parsed = JSON.parse(frameData) as { error?: unknown; status?: unknown }
-        postBridge(target, 'streamEnd', {
-          id,
-          ok: false,
-          status: typeof parsed.status === 'number' ? parsed.status : 0,
-          error: typeof parsed.error === 'string' ? parsed.error : 'stream failed',
-        })
-        finished = true
-        return false
-      }
-      // start 以及未知事件：忽略。
-      return true
-    }
-
-    const consumeLines = (): void => {
-      let newline = buffer.indexOf('\n')
-      while (newline >= 0) {
-        const line = buffer.slice(0, newline).replace(/\r$/, '')
-        buffer = buffer.slice(newline + 1)
-        if (line === '') {
-          if (!dispatch()) return
-        } else if (line.startsWith('event:')) {
-          event = line.slice('event:'.length).trim()
-        } else if (line.startsWith('data:')) {
-          const chunk = line.slice('data:'.length).trimStart()
-          payload += payload ? `\n${chunk}` : chunk
-        }
-        newline = buffer.indexOf('\n')
-      }
-    }
-
-    for (;;) {
-      const { done, value } = await reader.read()
-      if (done) break
-      armIdleTimer()
-      buffer += decoder.decode(value, { stream: true })
-      consumeLines()
-      if (finished) break
-    }
-
-    if (!finished) {
-      buffer += decoder.decode()
-      // 流结束时最后一帧可能没有换行结尾：补一个，让它走同一套分帧逻辑。
-      if (buffer && !buffer.endsWith('\n')) buffer += '\n'
-      consumeLines()
-      // 没有空行结尾的帧还留在 event/payload 里，最后再收一次。
-      if (!finished && !dispatch()) finished = true
-      if (!finished) {
-        postBridge(target, 'streamEnd', {
-          id,
-          ok: false,
-          status: 0,
-          error: 'stream ended without a final frame',
-        })
-      }
-    }
-  } catch (err) {
-    postBridge(target, 'streamEnd', {
-      id,
-      ok: false,
-      status: 0,
-      error: controller.signal.aborted
-        ? 'stream aborted'
-        : err instanceof Error ? err.message : String(err),
-      aborted: controller.signal.aborted,
-    })
-  } finally {
-    if (idleTimer) clearTimeout(idleTimer)
-    activeStreams.delete(id)
-  }
-}
 
 onMounted(() => {
-  window.addEventListener('message', onWindowMessage)
   window.addEventListener('clawbench-theme-change', onThemeChange)
   // 冷启动恢复出来的页签、以及第一次点开：都在这里起。
   void maybeAutoStart()
 })
 
 onBeforeUnmount(() => {
-  window.removeEventListener('message', onWindowMessage)
   window.removeEventListener('clawbench-theme-change', onThemeChange)
-  // 组件没了，没人收流了：把还在跑的请求一起掐掉，别让它在后台继续烧模型。
-  for (const controller of activeStreams.values()) controller.abort()
-  activeStreams.clear()
+  // 同页渲染：样式挂在文档 head 上，不随组件一起消失，必须自己收。
+  clearInjectedNodes()
 })
 
 /**
- * iframe 加载完成后挂上语音桥。
+ * 把应用页面挂到容器里。
  *
- * 必须在 load 之后：桥要往 `contentWindow` 发消息，加载前那个窗口还不存在。
- * 每次换 key 重建 iframe 都要重挂，所以要先把上一条卸掉。
+ * 步骤：取回页面 HTML → 清掉上一次注入的节点 → 装宿主接口 → 按顺序插入
+ * 样式与脚本 → 把宿主环境推给它。
+ *
+ * 为什么不用 `innerHTML` 一把塞进去：那样塞进来的 `<script>` **不会执行**
+ * （HTML 规范如此），而应用页面全靠脚本动起来。所以这里逐个建节点。
+ *
+ * 出错要兜住：同页运行之后，应用抛出的错误会冒到主界面。这里至少保证
+ * "这个应用打不开"这件事有话说，而不是整块白掉。
  */
-function onFrameLoad(): void {
-  frameReady.value = true
-  detachBridge?.()
-  detachBridge = null
-  // 页面被重建了：旧页面收不到任何东西，继续跑只是白烧模型。
-  for (const controller of activeStreams.values()) controller.abort()
-  activeStreams.clear()
-  if (frameRef.value) {
-    detachBridge = attachVoiceBridge(frameRef.value)
-    // 页面刚加载完就把宿主环境给它；SDK 也会自己发一次 contextRequest，
-    // 两条路互为兜底（脚本可能比 load 晚执行）。
-    postContext()
+async function mountAppPage(): Promise<void> {
+  const container = frameRef.value
+  if (!container) return
+
+  clearInjectedNodes()
+  container.replaceChildren()
+  frameReady.value = false
+
+  let html = ''
+  try {
+    const res = await fetch(src.value, { credentials: 'same-origin' })
+    if (!res.ok) throw new Error(`HTTP ${res.status}`)
+    html = await res.text()
+  } catch (err) {
+    mountError.value = err instanceof Error ? err.message : String(err)
+    return
   }
+
+  mountError.value = ''
+  try {
+    const doc = new DOMParser().parseFromString(html, 'text/html')
+    installHostBridge(props.app.id)
+
+    // 样式：把 <link rel=stylesheet> 与 <style> 搬进来。
+    for (const node of Array.from(doc.head.querySelectorAll('link[rel="stylesheet"], style'))) {
+      const el = node.cloneNode(true) as HTMLElement
+      document.head.appendChild(el)
+      injectedNodes.push(el)
+    }
+
+    // 正文：只搬 body 里的元素，脚本单独处理。
+    for (const node of Array.from(doc.body.children)) {
+      if (node.tagName === 'SCRIPT') continue
+      container.appendChild(document.importNode(node, true))
+    }
+
+    // 脚本：重建节点才会执行。按文档顺序执行，保持应用自己的先后依赖。
+    const scripts = Array.from(doc.body.querySelectorAll('script'))
+    for (const old of scripts) {
+      await runScript(old as HTMLScriptElement, container)
+    }
+
+    frameReady.value = true
+    postContext()
+  } catch (err) {
+    mountError.value = err instanceof Error ? err.message : String(err)
+  }
+}
+
+/** 执行一个页面里的 `<script>`，支持外链与内联两种。 */
+function runScript(old: HTMLScriptElement, container: HTMLElement): Promise<void> {
+  const el = document.createElement('script')
+  for (const attr of Array.from(old.attributes)) {
+    el.setAttribute(attr.name, attr.value)
+  }
+  const srcUrl = old.getAttribute('src')
+  if (!srcUrl) {
+    el.textContent = old.textContent
+    container.appendChild(el)
+    injectedNodes.push(el)
+    return Promise.resolve()
+  }
+  // 外链脚本等它真的加载完，后面的脚本才按顺序跑。
+  return new Promise<void>((resolve) => {
+    el.addEventListener('load', () => resolve(), { once: true })
+    el.addEventListener('error', () => resolve(), { once: true })
+    el.src = srcUrl
+    container.appendChild(el)
+    injectedNodes.push(el)
+  })
+}
+
+/** 清掉上一次注入到文档里的节点（样式挂在 head 上，不随容器一起消失）。 */
+function clearInjectedNodes(): void {
+  for (const node of injectedNodes) node.remove()
+  injectedNodes = []
 }
 
 /**
@@ -1014,13 +620,22 @@ watch(
 )
 
 // 换 key 就是重建 iframe：新页面从零开始加载，占位块要跟着回来。
+/**
+ * 容器出现、以及每次重建时，把页面挂进去。
+ *
+ * 用 `flush: 'post'`：要等 DOM 真的把容器渲染出来，否则 `frameRef` 还是 null。
+ */
+watch(
+  [frameRef, reloadKey, needsStart, () => props.app.broken],
+  () => {
+    if (props.app.broken || needsStart.value) return
+    void mountAppPage()
+  },
+  { immediate: true, flush: 'post' },
+)
+
 watch(reloadKey, () => {
   frameReady.value = false
-})
-
-onBeforeUnmount(() => {
-  detachBridge?.()
-  detachBridge = null
 })
 
 defineExpose({
