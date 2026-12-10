@@ -1,0 +1,234 @@
+package mcpserver
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"sync"
+	"testing"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/stretchr/testify/require"
+)
+
+// skillsHost 是技能相关接口的假主进程。
+type skillsHost struct {
+	mu      sync.Mutex
+	config  map[string]any
+	patched []map[string]any
+	puts    []recordedCall
+	posts   []recordedCall
+}
+
+func newSkillsHost(t *testing.T) (*skillsHost, *Gateway) {
+	t.Helper()
+	h := &skillsHost{config: map[string]any{
+		"skills": map[string]any{"dirs": []any{"/old/skills"}, "repos": []any{}},
+	}}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		raw, _ := io.ReadAll(r.Body)
+		var body map[string]any
+		if len(raw) > 0 {
+			require.NoError(t, json.Unmarshal(raw, &body))
+		}
+		switch {
+		case r.URL.Path == "/api/skills" && r.Method == http.MethodGet:
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"dirs":          []any{"/old/skills"},
+				"project_dirs":  []any{"/proj/skills"},
+				"repos":         []any{map[string]any{"url": "https://example.com/skills.git", "slug": "skills", "has_token": true}},
+				"project_repos": []any{},
+				"skills": []any{
+					map[string]any{"name": "deploy", "description": "部署", "source": "用户目录", "path": "/old/skills/deploy/SKILL.md"},
+				},
+				"refresh_hours": 24,
+				"project_path":  "/proj",
+			})
+		case r.URL.Path == "/api/config" && r.Method == http.MethodGet:
+			_ = json.NewEncoder(w).Encode(h.config)
+		case r.URL.Path == "/api/config" && r.Method == http.MethodPatch:
+			h.patched = append(h.patched, body)
+			if bad := firstForbiddenPatchPath(body, ""); bad != "" {
+				w.WriteHeader(http.StatusBadRequest)
+				_ = json.NewEncoder(w).Encode(map[string]any{"error": "forbidden_field", "message": bad})
+				return
+			}
+			mergeConfigPatch(h.config, body)
+			_ = json.NewEncoder(w).Encode(map[string]any{"needs_restart": false})
+		case r.URL.Path == "/api/skills/project-dirs" && r.Method == http.MethodPut:
+			h.puts = append(h.puts, recordedCall{Method: r.Method, Path: r.URL.Path, Body: body})
+			_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "dirs": body["dirs"]})
+		case r.URL.Path == "/api/skills/project-repos" && r.Method == http.MethodPut:
+			h.puts = append(h.puts, recordedCall{Method: r.Method, Path: r.URL.Path, Body: body})
+			_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "repos": body["repos"]})
+		case r.URL.Path == "/api/skills/rescan" && r.Method == http.MethodPost:
+			h.posts = append(h.posts, recordedCall{Method: r.Method, Path: r.URL.Path})
+			_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "skill_count": 3})
+		case r.URL.Path == "/api/skills/refresh" && r.Method == http.MethodPost:
+			h.posts = append(h.posts, recordedCall{Method: r.Method, Path: r.URL.Path + "?" + r.URL.RawQuery})
+			_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "skill_count": 4, "errors": map[string]string{}})
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	dir := t.TempDir()
+	require.NoError(t, WriteTokenFile(dir, srv.URL, "tok"))
+	return h, NewGateway(srv.URL, dir)
+}
+
+func connectSkills(t *testing.T, gw *Gateway) *mcp.ClientSession {
+	t.Helper()
+	srv := mcp.NewServer(&mcp.Implementation{Name: "clawbench", Version: "test"}, nil)
+	toolsSkills(srv, gw)
+	st, ct := mcp.NewInMemoryTransports()
+	ctx := context.Background()
+	go func() { _ = srv.Run(ctx, st) }()
+	client := mcp.NewClient(&mcp.Implementation{Name: "test-client", Version: "0"}, nil)
+	session, err := client.Connect(ctx, ct, nil)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = session.Close() })
+	return session
+}
+
+func TestListSkills(t *testing.T) {
+	_, gw := newSkillsHost(t)
+	session := connectSkills(t, gw)
+
+	out := callOK(t, session, "list_skills", nil)
+	require.EqualValues(t, 1, out["count"])
+	require.Equal(t, "/proj", out["project_path"])
+	repos := out["repos"].([]any)
+	require.True(t, repos[0].(map[string]any)["has_token"].(bool))
+	// 令牌值本身永远不出现（假主进程也不返回它）。
+	raw, _ := json.Marshal(out)
+	require.NotContains(t, string(raw), "secret-token")
+}
+
+func TestUpdateSkillDirsGlobal(t *testing.T) {
+	host, gw := newSkillsHost(t)
+	session := connectSkills(t, gw)
+
+	out := callOK(t, session, "update_skill_dirs", map[string]any{
+		"scope": "global",
+		"dirs":  []any{"/new/skills"},
+	})
+	require.Equal(t, []any{"/new/skills"}, out["dirs"])
+
+	host.mu.Lock()
+	defer host.mu.Unlock()
+	require.Len(t, host.patched, 1)
+	require.Equal(t, []string{"skills"}, keysOf(host.patched[0]))
+	skills := host.patched[0]["skills"].(map[string]any)
+	require.Equal(t, []string{"dirs"}, keysOf(skills), "只改 dirs，不能顺手带上 repos")
+	require.Empty(t, host.puts, "global 不该走项目端点")
+}
+
+func TestUpdateSkillDirsProject(t *testing.T) {
+	host, gw := newSkillsHost(t)
+	session := connectSkills(t, gw)
+
+	callOK(t, session, "update_skill_dirs", map[string]any{
+		"scope": "project",
+		"dirs":  []any{"skills"},
+	})
+	host.mu.Lock()
+	defer host.mu.Unlock()
+	require.Empty(t, host.patched, "project 不该写全局配置")
+	require.Len(t, host.puts, 1)
+	require.Equal(t, "/api/skills/project-dirs", host.puts[0].Path)
+}
+
+func TestUpdateSkillDirsRejectsRelativeGlobal(t *testing.T) {
+	host, gw := newSkillsHost(t)
+	session := connectSkills(t, gw)
+
+	msg := callErr(t, session, "update_skill_dirs", map[string]any{
+		"scope": "global",
+		"dirs":  []any{"relative/dir"},
+	})
+	require.Contains(t, msg, "绝对路径")
+	host.mu.Lock()
+	defer host.mu.Unlock()
+	require.Empty(t, host.patched)
+}
+
+func TestUpdateSkillReposGlobal(t *testing.T) {
+	host, gw := newSkillsHost(t)
+	session := connectSkills(t, gw)
+
+	callOK(t, session, "update_skill_repos", map[string]any{
+		"scope": "global",
+		"repos": []any{map[string]any{"url": "https://example.com/a.git"}},
+	})
+	host.mu.Lock()
+	defer host.mu.Unlock()
+	require.Len(t, host.patched, 1)
+	repos := host.patched[0]["skills"].(map[string]any)["repos"].([]any)
+	require.Len(t, repos, 1)
+	require.Equal(t, "https://example.com/a.git", repos[0].(map[string]any)["url"])
+}
+
+func TestUpdateSkillReposProject(t *testing.T) {
+	host, gw := newSkillsHost(t)
+	session := connectSkills(t, gw)
+
+	callOK(t, session, "update_skill_repos", map[string]any{
+		"scope": "project",
+		"repos": []any{map[string]any{"url": "https://example.com/b.git"}},
+	})
+	host.mu.Lock()
+	defer host.mu.Unlock()
+	require.Empty(t, host.patched)
+	require.Len(t, host.puts, 1)
+	require.Equal(t, "/api/skills/project-repos", host.puts[0].Path)
+}
+
+func TestUpdateSkillReposRejectsBadURL(t *testing.T) {
+	host, gw := newSkillsHost(t)
+	session := connectSkills(t, gw)
+
+	msg := callErr(t, session, "update_skill_repos", map[string]any{
+		"scope": "global",
+		"repos": []any{map[string]any{"url": "not a url"}},
+	})
+	require.Contains(t, msg, "不是合法地址")
+	host.mu.Lock()
+	defer host.mu.Unlock()
+	require.Empty(t, host.patched)
+}
+
+func TestRefreshSkillsRescanAndSync(t *testing.T) {
+	host, gw := newSkillsHost(t)
+	session := connectSkills(t, gw)
+
+	out := callOK(t, session, "refresh_skills", map[string]any{"rescan": true})
+	require.Equal(t, "rescan", out["mode"])
+	require.EqualValues(t, 3, out["skill_count"])
+
+	out = callOK(t, session, "refresh_skills", map[string]any{"scope": "project"})
+	require.Equal(t, "sync", out["mode"])
+	require.EqualValues(t, 4, out["skill_count"])
+
+	host.mu.Lock()
+	defer host.mu.Unlock()
+	require.Len(t, host.posts, 2)
+	require.Equal(t, "/api/skills/rescan", host.posts[0].Path)
+	require.Equal(t, "/api/skills/refresh?scope=project", host.posts[1].Path)
+}
+
+func TestSkillToolsRejectBadScope(t *testing.T) {
+	_, gw := newSkillsHost(t)
+	session := connectSkills(t, gw)
+
+	msg := callErr(t, session, "update_skill_dirs", map[string]any{"scope": "everywhere", "dirs": []any{}})
+	require.Contains(t, msg, "scope")
+	msg = callErr(t, session, "update_skill_repos", map[string]any{"scope": "everywhere", "repos": []any{}})
+	require.Contains(t, msg, "scope")
+	msg = callErr(t, session, "refresh_skills", map[string]any{"scope": "everywhere"})
+	require.Contains(t, msg, "scope")
+}

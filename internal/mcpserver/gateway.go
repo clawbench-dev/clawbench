@@ -236,6 +236,11 @@ func (g *Gateway) Patch(ctx context.Context, path string, body, out any) error {
 	return g.do(ctx, http.MethodPatch, path, body, out)
 }
 
+// Put 发送 PUT 请求。
+func (g *Gateway) Put(ctx context.Context, path string, body, out any) error {
+	return g.do(ctx, http.MethodPut, path, body, out)
+}
+
 // Delete 发送 DELETE 请求。
 func (g *Gateway) Delete(ctx context.Context, path string, out any) error {
 	return g.do(ctx, http.MethodDelete, path, nil, out)

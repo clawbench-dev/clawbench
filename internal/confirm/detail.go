@@ -2,6 +2,7 @@ package confirm
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"strings"
 
@@ -105,32 +106,148 @@ func peekAgent(r *http.Request) *model.Agent {
 	return model.GetAgent(req.ID)
 }
 
-// describeConfig 在改配置时列出 MCP 服务的增删。
+// describeConfig 在改配置时列出具体改的是哪一段。
 //
-// 改配置是整段替换 mcp.servers，没列出的服务会被删掉——只说「各项服务配置」
-// 用户根本不知道会少哪个，所以这里把差量写出来。
+// 只说「各项服务配置」用户根本不知道会动什么：MCP 服务是整段替换（没列出
+// 的会被删），身份与技能也会从同一个接口写进来。所以这里按请求体里出现的
+// 段分别描述，能说清数量与对象名的就说清。
 func describeConfig(r *http.Request) []string {
 	raw, err := readAndRestoreBody(r)
 	if err != nil {
 		return []string{"各项服务配置"}
 	}
 	var req struct {
-		MCP struct {
-			Servers []struct {
+		MCP *struct {
+			Servers *[]struct {
 				Name string `json:"name"`
 			} `json:"servers"`
 		} `json:"mcp"`
+		User *struct {
+			Nickname *string `json:"nickname"`
+			Profile  *string `json:"profile"`
+		} `json:"user"`
+		Skills *struct {
+			Dirs  *[]string `json:"dirs"`
+			Repos *[]struct {
+				URL string `json:"url"`
+			} `json:"repos"`
+		} `json:"skills"`
+		DefaultAgent *string `json:"default_agent"`
 	}
 	if err := json.Unmarshal(raw, &req); err != nil {
 		return []string{"各项服务配置"}
 	}
-	// 请求里没带 mcp.servers，说明改的是别的东西，按原样描述。
-	if req.MCP.Servers == nil {
+
+	var parts []string
+	if req.User != nil {
+		parts = append(parts, describeUser(req.User.Nickname, req.User.Profile)...)
+	}
+	if req.Skills != nil {
+		if req.Skills.Dirs != nil {
+			parts = append(parts, fmt.Sprintf("技能目录：%d 个", len(*req.Skills.Dirs)))
+		}
+		if req.Skills.Repos != nil {
+			parts = append(parts, fmt.Sprintf("技能仓库：%d 个", len(*req.Skills.Repos)))
+		}
+	}
+	if req.DefaultAgent != nil {
+		parts = append(parts, "默认智能体改为「"+*req.DefaultAgent+"」")
+	}
+	if req.MCP != nil && req.MCP.Servers != nil {
+		parts = append(parts, describeMCPServers(*req.MCP.Servers)...)
+	}
+	if len(parts) == 0 {
 		return []string{"各项服务配置"}
 	}
+	return parts
+}
 
-	newNames := make([]string, 0, len(req.MCP.Servers))
-	for _, s := range req.MCP.Servers {
+// describeUser 只报「改了什么」，不回显自我介绍正文（可能很长，也可能含隐私）。
+func describeUser(nickname, profile *string) []string {
+	var parts []string
+	if nickname != nil {
+		if *nickname == "" {
+			parts = append(parts, "清空称谓")
+		} else {
+			parts = append(parts, "称谓改为「"+*nickname+"」")
+		}
+	}
+	if profile != nil {
+		if *profile == "" {
+			parts = append(parts, "清空自我介绍")
+		} else {
+			parts = append(parts, fmt.Sprintf("自我介绍改为 %d 字", len([]rune(*profile))))
+		}
+	}
+	return parts
+}
+
+// describeMCPToolSwitches 说明会启用哪些内置工具。
+func describeMCPToolSwitches(r *http.Request) string {
+	raw, err := readAndRestoreBody(r)
+	if err != nil {
+		return ""
+	}
+	var req struct {
+		Enabled []string `json:"enabled"`
+	}
+	if err := json.Unmarshal(raw, &req); err != nil {
+		return ""
+	}
+	if len(req.Enabled) == 0 {
+		return "关闭全部内置工具"
+	}
+	return fmt.Sprintf("启用 %d 个工具：%s", len(req.Enabled), strings.Join(req.Enabled, "、"))
+}
+
+// describeProjectSkillDirs 说明项目技能目录的数量。
+func describeProjectSkillDirs(r *http.Request) string {
+	raw, err := readAndRestoreBody(r)
+	if err != nil {
+		return ""
+	}
+	var req struct {
+		Dirs []string `json:"dirs"`
+	}
+	if err := json.Unmarshal(raw, &req); err != nil {
+		return ""
+	}
+	return fmt.Sprintf("项目技能目录：%d 个", len(req.Dirs))
+}
+
+// describeProjectSkillRepos 说明项目技能仓库的数量与地址。
+func describeProjectSkillRepos(r *http.Request) string {
+	raw, err := readAndRestoreBody(r)
+	if err != nil {
+		return ""
+	}
+	var req struct {
+		Repos []struct {
+			URL string `json:"url"`
+		} `json:"repos"`
+	}
+	if err := json.Unmarshal(raw, &req); err != nil {
+		return ""
+	}
+	if len(req.Repos) == 0 {
+		return "清空项目技能仓库"
+	}
+	urls := make([]string, 0, len(req.Repos))
+	for _, repo := range req.Repos {
+		if repo.URL != "" {
+			urls = append(urls, repo.URL)
+		}
+	}
+	return fmt.Sprintf("项目技能仓库：%d 个（%s）", len(req.Repos), strings.Join(urls, "、"))
+}
+
+// describeMCPServers 列出 MCP 服务的增删：整段替换，没列出的会被删掉。
+func describeMCPServers(servers []struct {
+	Name string `json:"name"`
+},
+) []string {
+	newNames := make([]string, 0, len(servers))
+	for _, s := range servers {
 		if s.Name != "" {
 			newNames = append(newNames, s.Name)
 		}
@@ -141,17 +258,16 @@ func describeConfig(r *http.Request) []string {
 	}
 
 	added, removed := diffNames(oldNames, newNames)
-	var parts []string
 	switch {
 	case len(added) == 0 && len(removed) == 0:
-		parts = append(parts, "MCP 服务列表无变化")
-	default:
-		if len(added) > 0 {
-			parts = append(parts, "新增 MCP 服务："+strings.Join(added, "、"))
-		}
-		if len(removed) > 0 {
-			parts = append(parts, "删除 MCP 服务："+strings.Join(removed, "、"))
-		}
+		return []string{"MCP 服务列表无变化"}
+	}
+	var parts []string
+	if len(added) > 0 {
+		parts = append(parts, "新增 MCP 服务："+strings.Join(added, "、"))
+	}
+	if len(removed) > 0 {
+		parts = append(parts, "删除 MCP 服务："+strings.Join(removed, "、"))
 	}
 	return parts
 }

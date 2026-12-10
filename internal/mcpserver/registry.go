@@ -218,12 +218,25 @@ var toolMetas = map[string]toolMeta{
 	"delete_agent":         {Label: "删除智能体", Group: GroupAgent, Dangerous: true},
 	"self_test_agent":      {Label: "智能体自检", Group: GroupAgent},
 	"deep_self_test_agent": {Label: "智能体深度自检", Group: GroupAgent},
+	"set_default_agent":    {Label: "设置默认智能体", Group: GroupAgent, Dangerous: true},
+	"refresh_agent_models": {Label: "刷新智能体模型", Group: GroupAgent},
+
+	// 技能
+	"list_skills":        {Label: "列出技能", Group: GroupAgent, ReadOnly: true},
+	"update_skill_dirs":  {Label: "修改技能目录", Group: GroupAgent, Dangerous: true},
+	"update_skill_repos": {Label: "修改技能仓库", Group: GroupAgent, Dangerous: true},
+	"refresh_skills":     {Label: "同步或重扫技能", Group: GroupAgent},
 
 	// 配置
 	"list_mcp_servers":        {Label: "列出 MCP 服务", Group: GroupConfig, ReadOnly: true},
 	"update_mcp_servers":      {Label: "修改 MCP 服务列表", Group: GroupConfig, Dangerous: true},
 	"get_agent_mcp_policy":    {Label: "查看智能体的 MCP 策略", Group: GroupConfig, ReadOnly: true},
 	"update_agent_mcp_policy": {Label: "修改智能体的 MCP 策略", Group: GroupConfig, Dangerous: true},
+	"list_mcp_tools":          {Label: "列出内置工具开关", Group: GroupConfig, ReadOnly: true},
+	"update_mcp_tools":        {Label: "修改内置工具开关", Group: GroupConfig, Dangerous: true},
+	"get_user_profile":        {Label: "查看身份与偏好", Group: GroupConfig, ReadOnly: true},
+	"update_user_profile":     {Label: "修改身份与偏好", Group: GroupConfig, Dangerous: true},
+	"list_model_providers":    {Label: "列出模型提供商", Group: GroupConfig, ReadOnly: true},
 
 	// 待办
 	"list_todos":  {Label: "列出待办", Group: GroupTodo, ReadOnly: true},

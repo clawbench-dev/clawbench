@@ -126,6 +126,63 @@ func TestDescribeConfigShowsMCPDiff(t *testing.T) {
 	require.Equal(t, "各项服务配置", Describe(rule, other))
 }
 
+// TestDescribeConfigNamesIdentitySkillsAndDefault 确认同一接口上的新写入也会说清
+// 改的是什么，而不是笼统的「各项服务配置」。
+func TestDescribeConfigNamesIdentitySkillsAndDefault(t *testing.T) {
+	rule, ok := Match(http.MethodPatch, "/api/config")
+	require.True(t, ok)
+
+	identity := httptest.NewRequest(http.MethodPatch, "/api/config",
+		strings.NewReader(`{"user":{"nickname":"阿泽","profile":"产品经理"}}`))
+	got := Describe(rule, identity)
+	require.Contains(t, got, "称谓改为「阿泽」")
+	require.Contains(t, got, "自我介绍改为 4 字")
+	require.NotContains(t, got, "产品经理", "自我介绍正文不回显（可能很长或含隐私）")
+
+	cleared := httptest.NewRequest(http.MethodPatch, "/api/config",
+		strings.NewReader(`{"user":{"nickname":"","profile":""}}`))
+	got = Describe(rule, cleared)
+	require.Contains(t, got, "清空称谓")
+	require.Contains(t, got, "清空自我介绍")
+
+	skills := httptest.NewRequest(http.MethodPatch, "/api/config",
+		strings.NewReader(`{"skills":{"dirs":["/a","/b"],"repos":[{"url":"https://x"}]}}`))
+	got = Describe(rule, skills)
+	require.Contains(t, got, "技能目录：2 个")
+	require.Contains(t, got, "技能仓库：1 个")
+
+	def := httptest.NewRequest(http.MethodPatch, "/api/config",
+		strings.NewReader(`{"default_agent":"claude"}`))
+	require.Contains(t, Describe(rule, def), "默认智能体改为「claude」")
+}
+
+// TestDescribeToolSwitchesAndProjectSkills 确认走独立端点的写入也会说清对象。
+func TestDescribeToolSwitchesAndProjectSkills(t *testing.T) {
+	rule, ok := Match(http.MethodPut, "/api/mcp/tools")
+	require.True(t, ok)
+	got := Describe(rule, httptest.NewRequest(http.MethodPut, "/api/mcp/tools",
+		strings.NewReader(`{"enabled":["list_tasks","delete_task"]}`)))
+	require.Contains(t, got, "启用 2 个工具")
+	require.Contains(t, got, "delete_task")
+
+	got = Describe(rule, httptest.NewRequest(http.MethodPut, "/api/mcp/tools",
+		strings.NewReader(`{"enabled":[]}`)))
+	require.Contains(t, got, "关闭全部内置工具")
+
+	rule, ok = Match(http.MethodPut, "/api/skills/project-dirs")
+	require.True(t, ok)
+	got = Describe(rule, httptest.NewRequest(http.MethodPut, "/api/skills/project-dirs",
+		strings.NewReader(`{"dirs":["a","b"]}`)))
+	require.Contains(t, got, "项目技能目录：2 个")
+
+	rule, ok = Match(http.MethodPut, "/api/skills/project-repos")
+	require.True(t, ok)
+	got = Describe(rule, httptest.NewRequest(http.MethodPut, "/api/skills/project-repos",
+		strings.NewReader(`{"repos":[{"url":"https://example.com/x.git"}]}`)))
+	require.Contains(t, got, "项目技能仓库：1 个")
+	require.Contains(t, got, "example.com")
+}
+
 func TestReadAndRestoreBodyTooLarge(t *testing.T) {
 	big := strings.Repeat("a", maxPeekBody+10)
 	r := httptest.NewRequest(http.MethodPost, "/x", strings.NewReader(big))

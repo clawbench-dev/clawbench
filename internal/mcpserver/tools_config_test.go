@@ -150,6 +150,8 @@ var fakePatchablePaths = map[string]bool{
 	"default_agent":           true,
 	"chat.group_max_speeches": true,
 	"port_forward.port":       true,
+	"skills.dirs":             true,
+	"skills.repos":            true,
 }
 
 // firstForbiddenPatchPath 按 validatePatchFields 的语义找出第一个非法路径：

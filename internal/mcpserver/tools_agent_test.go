@@ -119,6 +119,11 @@ func agentListPayload() map[string]any {
 				"preferredModel": "gpt-5",
 				"models":         []any{map[string]any{"id": "gpt-5"}, map[string]any{"id": "claude-4"}},
 				"disabled":       false,
+				"skillAllow":     []any{"deploy", "review"},
+				"toolPolicy":     map[string]any{"allow": []any{"fs.read"}, "maxRounds": 5, "restrictToWorkDir": true},
+				"providerId":     7,
+				"avatarStyle":    "bottts",
+				"avatar":         "<svg></svg>",
 			},
 			map[string]any{
 				"id": "mine", "name": "My Trae", "backend": "custom-acp",

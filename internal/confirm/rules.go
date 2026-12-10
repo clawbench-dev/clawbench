@@ -49,8 +49,14 @@ var dangerousRules = []Rule{
 	// —— 改配置：PATCH /api/config 能同时改密码、TLS、端口、密钥 ——
 	//
 	// MCP 侧改服务列表现在只发 mcp.servers 一段，但同一条路由也能改别的，
-	// 所以这里拦的是整个配置写入；详情会列出 MCP 服务的增删（见 detail.go）。
+	// 所以这里拦的是整个配置写入；详情会列出具体改的是哪一段（见 detail.go）。
 	{Method: http.MethodPatch, Path: "/api/config", Title: "修改配置"},
+
+	// 内置工具开关与项目技能来源走自己的端点，不在 /api/config 上；不登记
+	// 就等于这些写入不弹窗。全局技能来源仍走 PATCH /api/config，已被上面拦住。
+	{Method: http.MethodPut, Path: "/api/mcp/tools", Title: "修改内置工具开关", Describe: describeMCPToolSwitches},
+	{Method: http.MethodPut, Path: "/api/skills/project-dirs", Title: "修改项目技能目录", Describe: describeProjectSkillDirs},
+	{Method: http.MethodPut, Path: "/api/skills/project-repos", Title: "修改项目技能仓库", Describe: describeProjectSkillRepos},
 
 	// 智能体的 MCP 服务列表一改，下一次会话就可能启动新的子进程，等于用户把
 	// 机器交给模型去配置。创建智能体不在内（那是显式动作，参数在界面上

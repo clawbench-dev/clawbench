@@ -9,6 +9,9 @@ import (
 	"strings"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"clawbench/internal/avatar"
+	"clawbench/internal/model"
 )
 
 // 智能体管理工具：列表、查看、创建（克隆 / 自定义 ACP）、修改、删除、两级自检。
@@ -27,6 +30,17 @@ func init() {
 }
 
 // ── 共享响应结构 ──
+
+// ToolPolicyView 是内置智能体工具授权的可读形状（与 model.ToolPolicy 的
+// JSON 字段一致）。零值表示什么工具都不给。
+type ToolPolicyView struct {
+	Allow             []string `json:"allow"`
+	MaxRounds         int      `json:"maxRounds,omitempty"`
+	MaxToolCalls      int      `json:"maxToolCalls,omitempty"`
+	MaxSubagents      int      `json:"maxSubagents,omitempty"`
+	BashTimeoutSec    int      `json:"bashTimeoutSec,omitempty"`
+	RestrictToWorkDir bool     `json:"restrictToWorkDir,omitempty"`
+}
 
 // agentRecord 是 GET /api/agents 里单个智能体的原始记录，只保留工具需要的字段。
 // 模型价格、ACP 缓存、派生能力位由前端消费，这里不取。
@@ -52,7 +66,15 @@ type agentRecord struct {
 	// default 字段（顶层 defaultAgent 才是权威），fetchAgentList 读取后回填。
 	Default    bool      `json:"-"`
 	ProjectID  *int64    `json:"projectId"`
+	ProviderID *int64    `json:"providerId"`
 	MCPServers mcpPolicy `json:"mcpServers"`
+	// SkillAllow 是这个智能体自动带上（注入系统提示词）的技能名。
+	SkillAllow []string `json:"skillAllow"`
+	// ToolPolicy 是内置智能体的工具授权；外部 CLI 忽略它。
+	ToolPolicy ToolPolicyView `json:"toolPolicy"`
+	// AvatarStyle 只用来告诉模型「头像是什么风格」；头像原始 SVG 不返回。
+	AvatarStyle string `json:"avatarStyle"`
+	Avatar      string `json:"avatar"`
 }
 
 // modelIDs 把模型列表压成 id 数组。
@@ -184,20 +206,51 @@ type GetAgentArgs struct {
 // AgentDetail 是 get_agent 的返回值：比列表多出用户可改的配置项，
 // 但不含头像原始数据、模型价格与派生能力位。
 type AgentDetail struct {
-	ID                      string   `json:"id" jsonschema:"智能体 ID"`
-	Name                    string   `json:"name" jsonschema:"显示名"`
-	Specialty               string   `json:"specialty,omitempty" jsonschema:"专长描述"`
-	Backend                 string   `json:"backend" jsonschema:"后端类型"`
-	Transport               string   `json:"transport" jsonschema:"传输方式：acp-stdio 或 in-process"`
-	AcpCommand              string   `json:"acpCommand,omitempty" jsonschema:"ACP 启动命令（仅自定义 ACP 智能体可改）"`
-	Models                  []string `json:"models,omitempty" jsonschema:"可用模型 ID"`
-	PreferredModel          string   `json:"preferredModel,omitempty" jsonschema:"默认模型"`
-	PreferredMode           string   `json:"preferredMode,omitempty" jsonschema:"默认 ACP 模式，空表示用智能体默认"`
-	PreferredThinkingEffort string   `json:"preferredThinkingEffort,omitempty" jsonschema:"默认思考深度"`
-	CustomSystemPrompt      string   `json:"customSystemPrompt,omitempty" jsonschema:"用户追加的系统提示词"`
-	Disabled                bool     `json:"disabled" jsonschema:"是否已停用"`
-	Default                 bool     `json:"default" jsonschema:"是否为默认智能体（默认智能体不能删除、不能停用、不能限定项目）"`
-	ProjectScoped           bool     `json:"projectScoped" jsonschema:"是否只在本项目可见"`
+	ID                      string         `json:"id" jsonschema:"智能体 ID"`
+	Name                    string         `json:"name" jsonschema:"显示名"`
+	Specialty               string         `json:"specialty,omitempty" jsonschema:"专长描述"`
+	Backend                 string         `json:"backend" jsonschema:"后端类型"`
+	Transport               string         `json:"transport" jsonschema:"传输方式：acp-stdio 或 in-process"`
+	AcpCommand              string         `json:"acpCommand,omitempty" jsonschema:"ACP 启动命令（仅自定义 ACP 智能体可改）"`
+	Models                  []string       `json:"models,omitempty" jsonschema:"可用模型 ID"`
+	PreferredModel          string         `json:"preferredModel,omitempty" jsonschema:"默认模型"`
+	PreferredMode           string         `json:"preferredMode,omitempty" jsonschema:"默认 ACP 模式，空表示用智能体默认"`
+	PreferredThinkingEffort string         `json:"preferredThinkingEffort,omitempty" jsonschema:"默认思考深度"`
+	CustomSystemPrompt      string         `json:"customSystemPrompt,omitempty" jsonschema:"用户追加的系统提示词"`
+	Disabled                bool           `json:"disabled" jsonschema:"是否已停用"`
+	Default                 bool           `json:"default" jsonschema:"是否为默认智能体（默认智能体不能删除、不能停用、不能限定项目）"`
+	ProjectScoped           bool           `json:"projectScoped" jsonschema:"是否只在本项目可见"`
+	ProviderID              *int64         `json:"providerId,omitempty" jsonschema:"绑定的模型提供商 ID；空表示不绑定"`
+	SkillAllow              []string       `json:"skillAllow" jsonschema:"自动带上（注入系统提示词）的技能名"`
+	ToolPolicy              ToolPolicyView `json:"toolPolicy" jsonschema:"内置智能体的工具授权；外部 CLI 忽略"`
+	AvatarStyle             string         `json:"avatarStyle,omitempty" jsonschema:"头像风格；空表示默认"`
+	HasAvatar               bool           `json:"hasAvatar" jsonschema:"是否设置过头像（原始图片不返回）"`
+}
+
+// agentDetail 把原始记录转成对外详情；get_agent 与 update_agent 共用，
+// 免得两处字段一多一少。
+func agentDetail(r agentRecord) AgentDetail {
+	return AgentDetail{
+		ID:                      r.ID,
+		Name:                    r.Name,
+		Specialty:               r.Specialty,
+		Backend:                 r.Backend,
+		Transport:               r.Transport,
+		AcpCommand:              r.AcpCommand,
+		Models:                  r.modelIDs(),
+		PreferredModel:          r.PreferredModel,
+		PreferredMode:           r.PreferredMode,
+		PreferredThinkingEffort: r.PreferredThinkingEffort,
+		CustomSystemPrompt:      r.CustomSystemPrompt,
+		Disabled:                r.Disabled,
+		Default:                 r.Default,
+		ProjectScoped:           r.ProjectID != nil,
+		ProviderID:              r.ProviderID,
+		SkillAllow:              r.SkillAllow,
+		ToolPolicy:              r.ToolPolicy,
+		AvatarStyle:             r.AvatarStyle,
+		HasAvatar:               r.Avatar != "",
+	}
 }
 
 func toolGetAgent(srv *mcp.Server, gw *Gateway) {
@@ -213,22 +266,7 @@ func toolGetAgent(srv *mcp.Server, gw *Gateway) {
 		if err != nil {
 			return nil, nil, err
 		}
-		res, err := textResult(AgentDetail{
-			ID:                      r.ID,
-			Name:                    r.Name,
-			Specialty:               r.Specialty,
-			Backend:                 r.Backend,
-			Transport:               r.Transport,
-			AcpCommand:              r.AcpCommand,
-			Models:                  r.modelIDs(),
-			PreferredModel:          r.PreferredModel,
-			PreferredMode:           r.PreferredMode,
-			PreferredThinkingEffort: r.PreferredThinkingEffort,
-			CustomSystemPrompt:      r.CustomSystemPrompt,
-			Disabled:                r.Disabled,
-			Default:                 r.Default,
-			ProjectScoped:           r.ProjectID != nil,
-		})
+		res, err := textResult(agentDetail(r))
 		return res, nil, err
 	})
 }
@@ -296,27 +334,43 @@ func toolCreateAgent(srv *mcp.Server, gw *Gateway) {
 
 // ── update_agent ──
 
+// ToolPolicyPatch 是 update_agent 里 tool_policy 的入参：只有传了的字段会变，
+// 其余沿用当前值（主进程的 PATCH 是整份替换，合并必须在这里做，否则改一个
+// 字段会把预算和沙箱开关一起清零）。
+type ToolPolicyPatch struct {
+	Allow             *[]string `json:"allow,omitempty" jsonschema:"授予的能力：fs.read / fs.write / exec；exec 隐含另外两项"`
+	MaxRounds         *int      `json:"maxRounds,omitempty" jsonschema:"每回合最多几轮模型往返，0 = 不限"`
+	MaxToolCalls      *int      `json:"maxToolCalls,omitempty" jsonschema:"每回合最多几次工具调用，0 = 不限"`
+	MaxSubagents      *int      `json:"maxSubagents,omitempty" jsonschema:"每回合最多几个子智能体，0 = 不限"`
+	BashTimeoutSec    *int      `json:"bashTimeoutSec,omitempty" jsonschema:"单条命令超时（秒），0 = 默认"`
+	RestrictToWorkDir *bool     `json:"restrictToWorkDir,omitempty" jsonschema:"true = 文件工具只能在工作目录内"`
+}
+
 // UpdateAgentArgs 是 update_agent 的参数。指针字段表示「是否修改」：
 // nil 表示不改，非 nil 表示写入该值（包括空串、false）。
 type UpdateAgentArgs struct {
-	AgentID                 string  `json:"agent_id" jsonschema:"要修改的智能体 ID"`
-	Name                    *string `json:"name,omitempty" jsonschema:"新显示名，全局唯一"`
-	Specialty               *string `json:"specialty,omitempty" jsonschema:"专长描述"`
-	PreferredModel          *string `json:"preferred_model,omitempty" jsonschema:"默认模型，须为 models 里的 id；空串交给智能体决定"`
-	PreferredMode           *string `json:"preferred_mode,omitempty" jsonschema:"默认 ACP 模式，必须是该智能体上报过的模式"`
-	PreferredThinkingEffort *string `json:"preferred_thinking_effort,omitempty" jsonschema:"默认思考深度（low / medium / high），须为支持的等级"`
-	CustomSystemPrompt      *string `json:"custom_system_prompt,omitempty" jsonschema:"用户追加的系统提示词"`
-	AcpCommand              *string `json:"acp_command,omitempty" jsonschema:"ACP 启动命令，仅自定义 ACP 智能体（backend=custom-acp）可改；内置后端改会报错"`
-	Disabled                *bool   `json:"disabled,omitempty" jsonschema:"是否停用；默认智能体不能停用"`
-	AutoApprove             *bool   `json:"auto_approve,omitempty" jsonschema:"新会话是否默认自动批准工具调用"`
-	ProjectScope            *bool   `json:"project_scope,omitempty" jsonschema:"true 只在本项目可见，false 恢复全局；默认智能体不能限定"`
-	SortOrder               *int    `json:"sort_order,omitempty" jsonschema:"排序号，0 起，越小越靠前"`
+	AgentID                 string           `json:"agent_id" jsonschema:"要修改的智能体 ID"`
+	Name                    *string          `json:"name,omitempty" jsonschema:"新显示名，全局唯一"`
+	Specialty               *string          `json:"specialty,omitempty" jsonschema:"专长描述"`
+	PreferredModel          *string          `json:"preferred_model,omitempty" jsonschema:"默认模型，须为 models 里的 id；空串交给智能体决定"`
+	PreferredMode           *string          `json:"preferred_mode,omitempty" jsonschema:"默认 ACP 模式，必须是该智能体上报过的模式"`
+	PreferredThinkingEffort *string          `json:"preferred_thinking_effort,omitempty" jsonschema:"默认思考深度（low / medium / high），须为支持的等级"`
+	CustomSystemPrompt      *string          `json:"custom_system_prompt,omitempty" jsonschema:"用户追加的系统提示词"`
+	AcpCommand              *string          `json:"acp_command,omitempty" jsonschema:"ACP 启动命令，仅自定义 ACP 智能体（backend=custom-acp）可改；内置后端改会报错"`
+	Disabled                *bool            `json:"disabled,omitempty" jsonschema:"是否停用；默认智能体不能停用"`
+	AutoApprove             *bool            `json:"auto_approve,omitempty" jsonschema:"新会话是否默认自动批准工具调用"`
+	ProjectScope            *bool            `json:"project_scope,omitempty" jsonschema:"true 只在本项目可见，false 恢复全局；默认智能体不能限定"`
+	SortOrder               *int             `json:"sort_order,omitempty" jsonschema:"排序号，0 起，越小越靠前"`
+	SkillAllow              *[]string        `json:"skill_allow,omitempty" jsonschema:"自动带上的技能名（完整替换，不是增量）；空数组表示不带任何跨智能体技能"`
+	ToolPolicy              *ToolPolicyPatch `json:"tool_policy,omitempty" jsonschema:"内置智能体的工具授权；只改传了的字段，其余保持当前值"`
+	ProviderID              *int64           `json:"provider_id,omitempty" jsonschema:"绑定的模型提供商 ID（先用 list_model_providers 查）；0 表示解绑"`
+	Avatar                  *string          `json:"avatar,omitempty" jsonschema:"头像原始 SVG 或 data:image URI；一般让用户在设置页挑选，不要自己画"`
 }
 
 // UpdateAgentResult 是 update_agent 的返回值。
 type UpdateAgentResult struct {
-	Agent    AgentSummary `json:"agent" jsonschema:"修改后的智能体"`
-	NextStep string       `json:"nextStep" jsonschema:"下一步建议"`
+	Agent    AgentDetail `json:"agent" jsonschema:"修改后的智能体（含技能白名单与工具授权）"`
+	NextStep string      `json:"nextStep" jsonschema:"下一步建议"`
 }
 
 func toolUpdateAgent(srv *mcp.Server, gw *Gateway) {
@@ -330,7 +384,7 @@ func toolUpdateAgent(srv *mcp.Server, gw *Gateway) {
 		if strings.TrimSpace(args.AgentID) == "" {
 			return nil, nil, fmt.Errorf("agent_id 不能为空")
 		}
-		body, err := buildAgentPatch(args)
+		body, err := buildAgentPatch(ctx, gw, args)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -342,7 +396,7 @@ func toolUpdateAgent(srv *mcp.Server, gw *Gateway) {
 			return nil, nil, err
 		}
 		res, err := textResult(UpdateAgentResult{
-			Agent:    summarizeAgent(updated),
+			Agent:    agentDetail(updated),
 			NextStep: "Call self_test_agent with this id to confirm the agent still works, then report what changed.",
 		})
 		return res, nil, err
@@ -351,40 +405,160 @@ func toolUpdateAgent(srv *mcp.Server, gw *Gateway) {
 
 // buildAgentPatch 把参数压成 PATCH /api/agents 的 body。nil 指针不写入，
 // 这样「不改」与「改成零值」不会混淆。
-func buildAgentPatch(args UpdateAgentArgs) (map[string]any, error) {
+//
+// tool_policy 需要先读当前值：主进程对它是整份替换，只传一个字段会把其余
+// 字段清零（预算变成不限、沙箱开关关掉），所以合并只能在这里做。
+func buildAgentPatch(ctx context.Context, gw *Gateway, args UpdateAgentArgs) (map[string]any, error) {
 	body := map[string]any{"id": args.AgentID}
-	setString := func(key string, v *string) {
+	if err := applyAgentScalars(body, args); err != nil {
+		return nil, err
+	}
+	if args.SkillAllow != nil {
+		// 空数组是合法值（不带任何跨智能体技能），不能当成「没传」。
+		body["skill_allow"] = *args.SkillAllow
+	}
+	if err := applyToolPolicyPatch(ctx, gw, body, args); err != nil {
+		return nil, err
+	}
+	if err := applyProviderPatch(body, args.ProviderID); err != nil {
+		return nil, err
+	}
+	if err := applyAvatarPatch(body, args.Avatar); err != nil {
+		return nil, err
+	}
+	return body, nil
+}
+
+// applyAgentScalars 处理所有「传了就写、没传就不写」的普通字段。
+func applyAgentScalars(body map[string]any, args UpdateAgentArgs) error {
+	// name 传了空串是非法值（服务端会拒）；本地先说清楚，省一次往返。
+	if args.Name != nil && strings.TrimSpace(*args.Name) == "" {
+		return fmt.Errorf("name 不能为空")
+	}
+	for key, v := range map[string]*string{
+		"name":                      args.Name,
+		"specialty":                 args.Specialty,
+		"preferred_model":           args.PreferredModel,
+		"preferred_mode":            args.PreferredMode,
+		"preferred_thinking_effort": args.PreferredThinkingEffort,
+		"custom_system_prompt":      args.CustomSystemPrompt,
+		"acp_command":               args.AcpCommand,
+	} {
 		if v != nil {
 			body[key] = *v
 		}
 	}
-	// name 传了空串是非法值（服务端会拒）；本地先说清楚，省一次往返。
-	if args.Name != nil && strings.TrimSpace(*args.Name) == "" {
-		return nil, fmt.Errorf("name 不能为空")
-	}
-	setString("name", args.Name)
-	setString("specialty", args.Specialty)
-	setString("preferred_model", args.PreferredModel)
-	setString("preferred_mode", args.PreferredMode)
-	setString("preferred_thinking_effort", args.PreferredThinkingEffort)
-	setString("custom_system_prompt", args.CustomSystemPrompt)
-	setString("acp_command", args.AcpCommand)
-	if args.Disabled != nil {
-		body["disabled"] = *args.Disabled
-	}
-	if args.AutoApprove != nil {
-		body["auto_approve"] = *args.AutoApprove
-	}
-	if args.ProjectScope != nil {
-		body["project_scope"] = *args.ProjectScope
+	for key, v := range map[string]*bool{
+		"disabled":      args.Disabled,
+		"auto_approve":  args.AutoApprove,
+		"project_scope": args.ProjectScope,
+	} {
+		if v != nil {
+			body[key] = *v
+		}
 	}
 	if args.SortOrder != nil {
 		if *args.SortOrder < 0 {
-			return nil, fmt.Errorf("sort_order 不能为负数")
+			return fmt.Errorf("sort_order 不能为负数")
 		}
 		body["sort_order"] = *args.SortOrder
 	}
-	return body, nil
+	return nil
+}
+
+// applyToolPolicyPatch 读当前授权再合并，避免整份替换把没传的字段清零。
+func applyToolPolicyPatch(ctx context.Context, gw *Gateway, body map[string]any, args UpdateAgentArgs) error {
+	if args.ToolPolicy == nil {
+		return nil
+	}
+	current, err := fetchAgentByID(ctx, gw, args.AgentID)
+	if err != nil {
+		return err
+	}
+	merged, err := mergeToolPolicy(current.ToolPolicy, *args.ToolPolicy)
+	if err != nil {
+		return err
+	}
+	body["tool_policy"] = merged
+	return nil
+}
+
+// applyProviderPatch 处理提供商绑定：0 = 解绑（发 null），正数 = 绑定。
+func applyProviderPatch(body map[string]any, id *int64) error {
+	if id == nil {
+		return nil
+	}
+	switch {
+	case *id < 0:
+		return fmt.Errorf("provider_id 不能为负数")
+	case *id == 0:
+		// null = 解绑，回到 CLI 自己的配置。
+		body["provider_id"] = nil
+	default:
+		body["provider_id"] = *id
+	}
+	return nil
+}
+
+// applyAvatarPatch 只做格式预检；空串表示清空头像。
+func applyAvatarPatch(body map[string]any, value *string) error {
+	if value == nil {
+		return nil
+	}
+	if *value != "" && !avatar.Validate([]byte(*value)) {
+		return fmt.Errorf("avatar 不是合法的 SVG 或 data:image URI（大小/格式不合规）")
+	}
+	body["avatar"] = *value
+	return nil
+}
+
+// mergeToolPolicy 用当前值补齐没传的字段，并校验枚举与负数。
+func mergeToolPolicy(cur ToolPolicyView, patch ToolPolicyPatch) (map[string]any, error) {
+	allow := cur.Allow
+	if patch.Allow != nil {
+		allow = make([]string, 0, len(*patch.Allow))
+		for _, c := range *patch.Allow {
+			c = strings.TrimSpace(c)
+			switch c {
+			case model.CapFSRead, model.CapFSWrite, model.CapExec:
+				allow = append(allow, c)
+			default:
+				return nil, fmt.Errorf("tool_policy.allow 只接受 %s / %s / %s，收到 %q",
+					model.CapFSRead, model.CapFSWrite, model.CapExec, c)
+			}
+		}
+	}
+	maxRounds := pickInt(patch.MaxRounds, cur.MaxRounds)
+	maxToolCalls := pickInt(patch.MaxToolCalls, cur.MaxToolCalls)
+	maxSubagents := pickInt(patch.MaxSubagents, cur.MaxSubagents)
+	bashTimeoutSec := pickInt(patch.BashTimeoutSec, cur.BashTimeoutSec)
+	for name, v := range map[string]int{
+		"maxRounds": maxRounds, "maxToolCalls": maxToolCalls,
+		"maxSubagents": maxSubagents, "bashTimeoutSec": bashTimeoutSec,
+	} {
+		if v < 0 {
+			return nil, fmt.Errorf("tool_policy.%s 不能为负数", name)
+		}
+	}
+	restrict := cur.RestrictToWorkDir
+	if patch.RestrictToWorkDir != nil {
+		restrict = *patch.RestrictToWorkDir
+	}
+	return map[string]any{
+		"allow":             allow,
+		"maxRounds":         maxRounds,
+		"maxToolCalls":      maxToolCalls,
+		"maxSubagents":      maxSubagents,
+		"bashTimeoutSec":    bashTimeoutSec,
+		"restrictToWorkDir": restrict,
+	}, nil
+}
+
+func pickInt(v *int, fallback int) int {
+	if v != nil {
+		return *v
+	}
+	return fallback
 }
 
 // ── delete_agent ──

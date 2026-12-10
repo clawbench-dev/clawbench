@@ -68,8 +68,8 @@ func TestCatalogMatchesRegisteredTools(t *testing.T) {
 	sort.Strings(metas)
 	require.Equal(t, registered, metas, "metas 里不能多出或缺少工具")
 
-	// 业务工具数量固定为 33（不含已删除的 ping 验证工具）。
-	require.Len(t, registered, 33)
+	// 业务工具数量固定为 44（不含已删除的 ping 验证工具）。
+	require.Len(t, registered, 44)
 }
 
 func TestCatalogShape(t *testing.T) {
