@@ -1,6 +1,9 @@
 # OS
 .DS_Store
 
+# WorkBuddy local session data (memory, logs, project notes)
+.workbuddy/
+
 # Configuration files (keep local config private)
 # `**/` 而非裸 `config/config.yaml`：writeConfigYAML 按进程 CWD 解析路径，
 # `go test ./internal/handler`（CWD=该包目录）会写入 internal/handler/config/。

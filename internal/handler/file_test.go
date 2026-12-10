@@ -2545,7 +2545,7 @@ func TestServeListTree(t *testing.T) {
 		assertStatus(t, w, http.StatusForbidden)
 	})
 
-	t.Run("nonexistent_path_returns_internal_error", func(t *testing.T) {
+	t.Run("nonexistent_path_returns_not_found", func(t *testing.T) {
 		env, teardown := setupTestEnv(t)
 		defer teardown()
 
@@ -2553,7 +2553,41 @@ func TestServeListTree(t *testing.T) {
 		withProjectCookie(req, env.ProjectDir)
 
 		w := callHandler(ServeListTree, req)
-		assertStatus(t, w, http.StatusInternalServerError)
+		assertStatus(t, w, http.StatusNotFound)
+	})
+
+	t.Run("unreadable_subdirectory_is_skipped_not_fatal", func(t *testing.T) {
+		if os.Geteuid() == 0 {
+			t.Skip("root bypasses directory permissions")
+		}
+		env, teardown := setupTestEnv(t)
+		defer teardown()
+
+		// A tree walk must survive one unreadable sub-directory. The old code
+		// returned the walk error as a 500 and killed the whole listing.
+		readable := filepath.Join(env.ProjectDir, "readable")
+		blocked := filepath.Join(env.ProjectDir, "blocked")
+		require.NoError(t, os.MkdirAll(readable, 0o755))
+		require.NoError(t, os.MkdirAll(blocked, 0o755))
+		createTestFile(t, readable, "ok.txt", "data")
+		createTestFile(t, blocked, "hidden.txt", "data")
+		require.NoError(t, os.Chmod(blocked, 0o000))
+		t.Cleanup(func() { _ = os.Chmod(blocked, 0o755) })
+
+		req := newRequest(t, http.MethodGet, "/api/file/list-tree", nil)
+		withProjectCookie(req, env.ProjectDir)
+
+		w := callHandler(ServeListTree, req)
+		assertOK(t, w)
+
+		var result struct {
+			Files []struct {
+				Rel string `json:"rel"`
+			} `json:"files"`
+		}
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &result))
+		require.Len(t, result.Files, 1)
+		assert.Equal(t, "readable/ok.txt", result.Files[0].Rel)
 	})
 
 	t.Run("absolute_path_under_root_is_listed", func(t *testing.T) {
@@ -2580,6 +2614,38 @@ func TestServeListTree(t *testing.T) {
 		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &result))
 		require.Len(t, result.Files, 1)
 		assert.Equal(t, "a.txt", result.Files[0].Rel)
+	})
+
+	t.Run("absolute_volume_root_is_rejected", func(t *testing.T) {
+		env, teardown := setupTestEnv(t)
+		defer teardown()
+
+		// Even with roots widened, a bare volume root must never be walked —
+		// that would recursively scan the whole filesystem and hang the request.
+		req := newRequest(t, http.MethodGet, "/api/file/list-tree?path="+url.QueryEscape(string(filepath.Separator)), nil)
+		withProjectCookie(req, env.ProjectDir)
+
+		w := callHandler(ServeListTree, req)
+		assertStatus(t, w, http.StatusForbidden)
+	})
+
+	t.Run("is_volume_root_covers_all_root_shapes", func(t *testing.T) {
+		sep := string(filepath.Separator)
+		assert.True(t, isVolumeRoot(sep), "POSIX / or Windows \\")
+		assert.True(t, isVolumeRoot("."), "relative sentinel")
+		assert.False(t, isVolumeRoot(sep+"tmp"+sep), "a real directory under the root is not a volume root")
+		// Windows drive/UNC roots only exist as roots where filepath recognizes
+		// a volume. On POSIX VolumeName is always empty, so those inputs are
+		// relative paths and must NOT be reported as roots.
+		if vol := filepath.VolumeName("C:" + sep); vol != "" {
+			assert.True(t, isVolumeRoot("C:"+sep), "drive root")
+			assert.True(t, isVolumeRoot(vol), "drive root without separator")
+		}
+		unc := sep + sep + "server" + sep + "share"
+		if filepath.VolumeName(unc) != "" {
+			assert.True(t, isVolumeRoot(unc), "UNC share root")
+			assert.False(t, isVolumeRoot(unc+sep+"sub"), "UNC subdirectory")
+		}
 	})
 
 	t.Run("absolute_path_outside_every_root_returns_forbidden", func(t *testing.T) {

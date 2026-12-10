@@ -16,11 +16,14 @@ vi.mock('vue-i18n', () => ({
   }),
 }))
 
-const { mockGitFetch, mockNavigateToCommit, mockHandleDrillBackToCommits, mockRevealInFileManager } = vi.hoisted(() => ({
+const { mockGitFetch, mockNavigateToCommit, mockHandleDrillBackToCommits, mockRevealInFileManager, mockBackHandler } = vi.hoisted(() => ({
   mockGitFetch: vi.fn(),
   mockNavigateToCommit: vi.fn(),
   mockHandleDrillBackToCommits: vi.fn(),
   mockRevealInFileManager: vi.fn(),
+  // Captures the registered back callback so tests can simulate a hardware /
+  // edge-swipe Back press while in the transient browse view.
+  mockBackHandler: { canHandle: vi.fn(), run: vi.fn() },
 }))
 
 // Spy on the origin-recording reveal helper: the host's job is to call it with
@@ -52,7 +55,10 @@ vi.mock('@/stores/app.ts', () => ({
 }))
 
 vi.mock('@/composables/useEdgeSwipeBack', () => ({
-  useFeatureBackHandler: vi.fn(),
+  useFeatureBackHandler: (_id: string, canHandle: () => boolean, run: () => void) => {
+    mockBackHandler.canHandle = canHandle
+    mockBackHandler.run = run
+  },
   PRIORITY_OVERLAY: 50,
 }))
 
@@ -166,6 +172,10 @@ vi.mock('lucide-vue-next', () => ({
   GitBranch: { template: '<svg />' },
   Plus: { template: '<svg />' },
   Minus: { template: '<svg />' },
+  ChevronRight: { template: '<svg />' },
+  Folder: { template: '<svg />' },
+  FolderSearch: { template: '<svg />' },
+  ChevronLeft: { template: '<svg />' },
   LoaderCircle: { template: '<svg />' },
   RefreshCw: { template: '<svg />' },
   RotateCw: { template: '<svg />' },
@@ -366,13 +376,23 @@ describe('GitHistoryDrawer — files view rendering', () => {
     return wrapper
   }
 
-  it('renders files view when currentView=files and files present', async () => {
+  it('renders files view as a directory tree when currentView=files and files present', async () => {
     const wrapper = await showCommitFiles([{ path: 'src/foo.ts', type: 'M', staged: false }])
     expect(wrapper.find('.drilldown-page').exists()).toBe(true)
-    // Two-line item: bare name on top, parent directory (no file name) below.
-    const item = wrapper.find('.drilldown-item')
+    // Top-level directory is open; the file leaf shows its bare name. The
+    // parent is now a foldable directory row, not a grey sub-line of the file.
+    expect(wrapper.find('.gft-dir-name').text()).toBe('src')
+    const item = wrapper.find('.gft-file')
     expect(item.find('.git-file-name').text()).toBe('foo.ts')
-    expect(item.find('.git-file-dir').text()).toBe('src')
+    expect(item.text()).not.toContain('src/foo.ts')
+  })
+
+  it('renders untracked files with a text badge, as before the color-dot change', async () => {
+    const wrapper = await showCommitFiles([{ path: 'notes.txt', type: '?', staged: false }])
+    const item = wrapper.find('.gft-file')
+    expect(item.find('.git-file-type-badge').exists()).toBe(true)
+    expect(item.text()).toContain('untracked')
+    expect(item.find('.gft-untracked-dot').exists()).toBe(false)
   })
 
   // A commit message can be dozens of lines. The meta panel is `flex-shrink: 0`
@@ -391,15 +411,20 @@ describe('GitHistoryDrawer — files view rendering', () => {
     expect(outside.some(el => el.classList.contains('git-commit-meta-stub'))).toBe(false)
   })
 
-  it('renders merge-group files as two-line items', async () => {
+  it('renders merge-group files as a directory tree', async () => {
     const wrapper = await showCommitFiles({
       merge: true,
       groups: [{ label: 'main', files: [{ path: 'web/src/a.ts', type: 'M' }] }],
     })
-    const item = wrapper.find('.merge-group .drilldown-item')
-    expect(item.find('.git-file-name').text()).toBe('a.ts')
-    expect(item.find('.git-file-dir').text()).toBe('web/src')
-    expect(item.text()).not.toContain('web/src/a.ts')
+    // Top-level 'web' opens, deeper 'src' folds by default; the directory
+    // row is the user's expand affordance instead of a grey sub-line.
+    const dirs = wrapper.findAll('.merge-group .gft-dir-name')
+    expect(dirs.map(n => n.text())).toContain('web')
+    expect(wrapper.find('.merge-group .gft-dir').exists()).toBe(true)
+    // Expand the folded 'src' node to reach the file leaf.
+    const srcRow = wrapper.findAll('.merge-group .gft-dir-row').find(r => r.text().includes('src'))
+    await srcRow!.trigger('click')
+    expect(wrapper.find('.merge-group .gft-file .git-file-name').text()).toBe('a.ts')
   })
 
   it('shows empty state when no file changes', async () => {
@@ -501,7 +526,7 @@ describe('GitHistoryDrawer — working tree view stays fresh', () => {
     wt.files = [{ path: 'new.ts', type: 'A', staged: false }]
     await selectWorkingTree(wrapper)
 
-    expect(wrapper.find('.drilldown-item .git-file-name').text()).toBe('new.ts')
+    expect(wrapper.find('.gft-file .git-file-name').text()).toBe('new.ts')
     wrapper.unmount()
   })
 
@@ -509,7 +534,7 @@ describe('GitHistoryDrawer — working tree view stays fresh', () => {
     const wt = { files: [{ path: 'old.ts', type: 'M', staged: false }] }
     const wrapper = await mountAndOpen(wt)
     await selectWorkingTree(wrapper)
-    expect(wrapper.find('.drilldown-item .git-file-name').text()).toBe('old.ts')
+    expect(wrapper.find('.gft-file .git-file-name').text()).toBe('old.ts')
 
     // Close, change the workspace, re-open.
     await wrapper.setProps({ open: false })
@@ -518,7 +543,7 @@ describe('GitHistoryDrawer — working tree view stays fresh', () => {
     await flushPromises()
 
     expect(wrapper.find('.git-history-empty').exists()).toBe(false)
-    expect(wrapper.find('.drilldown-item .git-file-name').text()).toBe('changed.ts')
+    expect(wrapper.find('.gft-file .git-file-name').text()).toBe('changed.ts')
     wrapper.unmount()
   })
 
@@ -587,7 +612,160 @@ describe('GitHistoryDrawer — files view refresh button', () => {
     await wrapper.find('.drilldown-header .drilldown-refresh-btn').trigger('click')
     await flushPromises()
 
-    expect(wrapper.find('.drilldown-item .git-file-name').text()).toBe('b.ts')
+    expect(wrapper.find('.gft-file .git-file-name').text()).toBe('b.ts')
+    wrapper.unmount()
+  })
+})
+
+describe('GitHistoryDrawer — file browse view', () => {
+  beforeEach(() => {
+    mockGitFetch.mockReset()
+  })
+
+  function mountFileDrawer() {
+    return mountDrawer({ mode: 'file', file: { path: 'README.md', name: 'README.md' } })
+  }
+
+  it('shows a project file tree and switches file history on selection', async () => {
+    const historyCalls: string[] = []
+    mockGitFetch.mockImplementation((url: string) => {
+      if (url.startsWith('/api/file/list-tree')) {
+        return Promise.resolve(okJson({ files: [{ rel: 'src/main.ts', size: 10 }, { rel: 'README.md', size: 5 }] }))
+      }
+      if (url.startsWith('/api/git/history')) {
+        historyCalls.push(url)
+        return Promise.resolve(okJson({ isGit: true, commits: [{ sha: 'a1', msg: 'm', date: '', author: '' }] }))
+      }
+      if (url.startsWith('/api/git/working-tree')) return Promise.resolve(okJson({ hasUncommitted: false }))
+      return Promise.resolve(okJson({}))
+    })
+
+    const wrapper = mountFileDrawer()
+    await flushPromises()
+    const vm = wrapper.vm as any
+    expect(vm.currentView).toBe('commits')
+
+    await vm.openBrowse()
+    await flushPromises()
+    expect(vm.currentView).toBe('browse')
+    expect(wrapper.find('.gbt-dir-name').text()).toBe('src')
+    expect(vm.browseFiles).toHaveLength(2)
+
+    // Pick a nested file: the browse tree folds 'src' at depth 0? It is open.
+    const mainFile = wrapper.findAll('.gbt-file').find(f => f.text().includes('main.ts'))
+    expect(mainFile).toBeDefined()
+    await mainFile!.trigger('click')
+    await flushPromises()
+
+    expect(vm.currentView).toBe('commits')
+    expect(vm.activeFilePath).toBe('src/main.ts')
+    expect(historyCalls.some(u => u.includes('src%2Fmain.ts'))).toBe(true)
+    wrapper.unmount()
+  })
+
+  it('back gesture in browse only flips the view, without clearing drill-down state', async () => {
+    mockGitFetch.mockImplementation((url: string) => {
+      if (url.startsWith('/api/file/list-tree')) return Promise.resolve(okJson({ files: [{ rel: 'src/main.ts', size: 10 }] }))
+      return Promise.resolve(okJson({}))
+    })
+    const wrapper = mountDrawer({ mode: 'file', file: { path: 'README.md', name: 'README.md' } })
+    await flushPromises()
+    const vm = wrapper.vm as any
+    // Simulate being drilled into a file's diff before opening browse.
+    vm.selectedSHA = 'abc123'
+    vm.selectedFilePath = 'README.md'
+    vm.currentView = 'diff'
+    await vm.openBrowse()
+    await flushPromises()
+    expect(vm.currentView).toBe('browse')
+    expect(mockBackHandler.canHandle()).toBe(true)
+
+    // Back while browsing must behave exactly like closeBrowse(): only flip
+    // the view. It must NOT call drillBack('commits'), which would wipe the
+    // selected SHA/path and fire the commit-nav hook.
+    mockHandleDrillBackToCommits.mockClear()
+    mockBackHandler.run()
+    expect(vm.currentView).toBe('commits')
+    expect(vm.selectedSHA).toBe('abc123')
+    expect(vm.selectedFilePath).toBe('README.md')
+    expect(mockHandleDrillBackToCommits).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('returns to the current file history from browse', async () => {
+    mockGitFetch.mockImplementation((url: string) => {
+      if (url.startsWith('/api/file/list-tree')) return Promise.resolve(okJson({ files: [{ rel: 'README.md', size: 5 }] }))
+      return Promise.resolve(okJson({}))
+    })
+    const wrapper = mountFileDrawer()
+    await flushPromises()
+    const vm = wrapper.vm as any
+    await vm.openBrowse()
+    await flushPromises()
+    expect(vm.currentView).toBe('browse')
+    await wrapper.find('.browse-back').trigger('click')
+    expect(vm.currentView).toBe('commits')
+    wrapper.unmount()
+  })
+})
+
+// Regression: the browse picker changes `activeFilePath` locally while the
+// host keeps showing the original file underneath. When the host later switches
+// `file` to a different path, reopening must reset `activeFilePath` to the new
+// prop — otherwise filePath() keeps returning the previously browsed path and
+// the WRONG file's history is loaded.
+describe('GitHistoryDrawer — activeFilePath follows external file switch', () => {
+  it('reloads the NEW file history after a browse pick then an external file change', async () => {
+    const historyCalls: string[] = []
+    mockGitFetch.mockImplementation((url: string) => {
+      if (url.startsWith('/api/file/list-tree')) {
+        return Promise.resolve(okJson({
+          files: [{ rel: 'README.md', size: 5 }, { rel: 'src/main.ts', size: 10 }],
+        }))
+      }
+      if (url.startsWith('/api/git/history')) {
+        historyCalls.push(url)
+        return Promise.resolve(okJson({ isGit: true, commits: [{ sha: 'a1', msg: 'm', date: '', author: '' }] }))
+      }
+      if (url.startsWith('/api/git/working-tree')) return Promise.resolve(okJson({ hasUncommitted: false }))
+      return Promise.resolve(okJson({}))
+    })
+
+    // Mount closed and open: mirrors production, where the host renders the
+    // drawer with :open="fileHistoryOpen" (false until the user requests it).
+    const wrapper = mountDrawer({
+      open: false,
+      mode: 'file',
+      file: { path: 'README.md', name: 'README.md' },
+    })
+    await flushPromises()
+    await wrapper.setProps({ open: true })
+    await flushPromises()
+    const vm = wrapper.vm as any
+    expect(vm.activeFilePath).toBe('README.md')
+
+    // User browses to a different file inside the still-open drawer.
+    await vm.openBrowse()
+    await flushPromises()
+    const mainFile = wrapper.findAll('.gbt-file').find(f => f.text().includes('main.ts'))
+    expect(mainFile).toBeDefined()
+    await mainFile!.trigger('click')
+    await flushPromises()
+    expect(vm.activeFilePath).toBe('src/main.ts')
+
+    // Host switches to a DIFFERENT file: close, swap the prop, reopen.
+    // Clear the record first so the assertions below only cover the reload
+    // triggered by the external switch, not the earlier browse pick.
+    historyCalls.length = 0
+    await wrapper.setProps({ open: false })
+    await wrapper.setProps({ file: { path: 'CHANGELOG.md', name: 'CHANGELOG.md' } })
+    await wrapper.setProps({ open: true })
+    await flushPromises()
+
+    expect(vm.activeFilePath).toBe('CHANGELOG.md')
+    expect(historyCalls.some(u => u.includes('CHANGELOG.md'))).toBe(true)
+    // The previously browsed path must not leak into the new file's history.
+    expect(historyCalls.some(u => u.includes('src%2Fmain.ts'))).toBe(false)
     wrapper.unmount()
   })
 })

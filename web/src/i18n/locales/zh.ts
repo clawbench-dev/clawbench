@@ -3245,6 +3245,12 @@ export default {
       refresh: '刷新变更列表',
       prevFile: '上一个文件',
       nextFile: '下一个文件',
+      browseFiles: '选择文件',
+      backToFileHistory: '返回文件历史',
+      noFiles: '项目中没有文件',
+      fileViewMode: '文件列表视图',
+      treeView: '树状视图',
+      listView: '平铺视图',
     },
     breadcrumb: {
       fileHistory: '文件历史',

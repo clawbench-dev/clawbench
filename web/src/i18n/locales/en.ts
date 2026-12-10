@@ -3249,6 +3249,12 @@ export default {
       refresh: 'Refresh change list',
       prevFile: 'Previous file',
       nextFile: 'Next file',
+      browseFiles: 'Choose a file',
+      backToFileHistory: 'Back to file history',
+      noFiles: 'No files in this project',
+      fileViewMode: 'File list view',
+      treeView: 'Tree view',
+      listView: 'Flat list',
     },
     breadcrumb: {
       fileHistory: 'File History',
