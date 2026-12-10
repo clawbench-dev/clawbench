@@ -1713,11 +1713,13 @@ func main() { //nolint:gocognit,gocyclo // complex startup orchestration
 	// 令牌签发器起不来（拿不到随机数）时整条功能不启用：没有令牌，应用就无法
 	// 证明"我是谁"，转发出去只会得到一堆 401。宁可整块关掉，也不留半个。
 	appsDir := filepath.Join(model.DataDir, "apps")
-	// 第一次运行把内置示例应用放进去，用户装好就有可用的卡片。已有的目录
-	// 永远优先：用户改过的、或故意删掉的，不会被重启覆盖回来。
-	if err := apphost.SeedBuiltinApps(appsDir); err != nil {
-		slog.Warn("seed builtin apps failed", slog.String("err", err.Error()))
-	}
+	// **不再随安装包分发任何示例应用。**
+	//
+	// 以前首次启动会把内置的待办样例拷进 apps/，让用户一装上就有一张能用的
+	// 卡片。现在收回这条：示例的作用是"照着写"，而不是"占着左栏"。它留在仓库
+	// 的 examples/todo-app，需要的人自己拷进数据目录。
+	//
+	// 已经装过的人不受影响：apps/ 里那份是他自己目录里的数据，平台不该删。
 	appReg := apphost.NewRegistry(appsDir)
 	if err := appReg.Reload(); err != nil {
 		slog.Warn("app registry load failed", slog.String("err", err.Error()))

@@ -15,14 +15,14 @@ import (
 	"testing"
 )
 
-// TestDemoAppBuildsFromTrackedFiles 把「git 跟踪的 examples/demo-app」复制到一个
+// TestTodoAppBuildsFromTrackedFiles 把「git 跟踪的 examples/todo-app」复制到一个
 // 干净目录里编译并跑测试。
 //
 // 曾经的失败：.gitignore 里有一条未锚定的 `clawbench-dev`，把
 // `vendor/github.com/clawbench-dev/...` 一起忽略了，结果只有 `vendor/modules.txt`
 // 进了仓库。本地一切正常，克隆下来 `go build` 直接报
 // "cannot find module providing package ... import lookup disabled by -mod=vendor"。
-func TestDemoAppBuildsFromTrackedFiles(t *testing.T) {
+func TestTodoAppBuildsFromTrackedFiles(t *testing.T) {
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git not available")
 	}
@@ -40,24 +40,25 @@ func TestDemoAppBuildsFromTrackedFiles(t *testing.T) {
 	}
 
 	tmp := t.TempDir()
-	appDir := copyTrackedDir(t, root, "examples/demo-app", tmp)
+	appDir := copyTrackedDir(t, root, "examples/todo-app", tmp)
 
-	// GOWORK=off：避免被仓库外的 go.work 接管；-mod=vendor 强制走 vendor，
-	// 和用户拷走后的行为一致（那时 ../../sdk/go 并不存在）。
-	env := append(os.Environ(), "GOWORK=off", "GOFLAGS=-mod=vendor")
+	// GOWORK=off：避免被仓库外的 go.work 接管。
+	// 待办只用标准库，没有 vendor 目录，所以不强制 -mod=vendor——但正因为它
+	// 没有依赖，这个测试验证的是"拷走之后 go run 得起来"这件事本身。
+	env := append(os.Environ(), "GOWORK=off")
 
 	build := exec.Command("go", "build", "./...")
 	build.Dir = appDir
 	build.Env = env
 	if out, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("examples/demo-app does not build from tracked files: %v\n%s", err, out)
+		t.Fatalf("examples/todo-app does not build from tracked files: %v\n%s", err, out)
 	}
 
 	test := exec.Command("go", "test", "./...")
 	test.Dir = appDir
 	test.Env = env
 	if out, err := test.CombinedOutput(); err != nil {
-		t.Fatalf("examples/demo-app tests fail from tracked files: %v\n%s", err, out)
+		t.Fatalf("examples/todo-app tests fail from tracked files: %v\n%s", err, out)
 	}
 }
 

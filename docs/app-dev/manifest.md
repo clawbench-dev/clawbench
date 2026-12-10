@@ -17,14 +17,15 @@
 |---|---|---|
 | `id` | 是 | 唯一标识，同时是目录名 |
 | `name` | 是 | 左栏和应用中心里显示的名字 |
-| `kind` | 是 | `hosted`（带后台）或 `frontend`（只有页面） |
+| `kind` | 否 | **可省略**：由有没有 `command` 推导。写了要与之一致，不一致按错处理（已弃用） |
 | `description` | 否 | 一句话说明 |
 | `icon` | 否 | 图标文件，相对应用目录，见下面 |
 | `capabilities` | 否 | 允许使用的平台能力，见下面 |
 | `mcp` | 否 | 这个应用提供的 MCP 服务，见下面 |
 | `hidden` | 否 | `true` 表示不进左栏。卡片专用应用用它：只负责渲染卡片，没有可打开的页签。**必须同时声明 `card`**，否则应用没有任何入口 |
+| `outbound` | 否 | 允许访问的外部服务，见下面。声明了它就必须同时声明 `net.fetch` 能力 |
 
-带后台（`hosted`）还要：
+要一个后端时再加（加了这些，这个应用就是"带后台"的应用）：
 
 | 字段 | 必填 | 说明 |
 |---|---|---|
@@ -34,8 +35,39 @@
 | `healthPath` | 否 | 健康检查路径，比如 `/healthz`；返回 2xx 才算启动成功 |
 | `restartOnFailure` | 否 | 进程异常退出（非零退出码或被杀）时自动重启。默认不管；`true` 时连续最多重启 3 次，跑满一分钟后再崩算新一轮 |
 
-纯前端（`frontend`）还可以写 `entry`，指定入口页，默认 `index.html`；**不能写
-`command` 和 `healthPath`**——它没有进程，写了会被当成"误会了形态"报错。
+没有后端时还可以写 `entry`，指定入口页，默认 `index.html`；**不能写 `command`
+和 `healthPath`**——没有进程时写这些会被当成"误会了形态"报错。
+
+## 外部服务（`outbound`）
+
+应用要调第三方接口时，把地址写在清单里，**代码里只出现名字**。
+
+```json
+"capabilities": ["net.fetch"],
+"outbound": {
+  "weather": { "url": "https://api.example.com/v1/", "methods": ["GET"], "headers": ["Authorization"] },
+  "github":  { "url": "https://api.github.com/", "methods": ["GET"], "headers": ["Authorization"] }
+}
+```
+
+```js
+const r = await clawbench.outbound('weather', { path: 'now', query: { city: 'beijing' } })
+```
+
+| 字段 | 说明 |
+|---|---|
+| `url` | 地址**前缀**，必须以 `/` 结尾。应用只能在它后面追加片段 |
+| `methods` | 允许的方法，默认只有 `GET` |
+| `headers` | 允许页面自带的请求头名，默认一个都没有 |
+
+可以写任意多条，名字随便起；但**目标地址不能重复**（同一个地址挂两个名字，改一处
+漏一处）。
+
+**装的时候会校验**：地址不能指向本机或内网（否则应用能借平台去碰你的路由器、
+公司内网、云厂商元数据），不能内嵌账号密码，不能带查询串。
+
+**凭证由你自己带**（比如 `Authorization`），平台不保存、不注入。这也意味着：写在
+页面里的 key 是公开的，只适合"每个用户填自己的 key"，不适合"我一份 key 给大家用"。
 
 ## 应用带的 MCP 与技能
 

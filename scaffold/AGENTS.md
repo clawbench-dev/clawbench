@@ -35,6 +35,17 @@
 
 需要的时候再加，加的方式是清单里多一行 `command`——**页面代码一个字都不用改**。
 
+```json
+"command": ["go", "run", "main.go"],
+"healthPath": "/healthz"
+```
+
+平台会：分配一个端口（`APP_PORT`）、给你一个私有目录（`APP_WORKSPACE`）、等
+`healthPath` 返回 2xx 才算启动成功。
+
+**进程只管接口，不负责发页面。** 页面永远由平台从应用目录发出；你的后端提供
+`/api/...` 这样的接口，页面通过 `clawbench.request(...)` 调它们。
+
 ---
 
 ## 三、五条规矩（违反会出事）
@@ -45,7 +56,7 @@
 // 对
 await clawbench.invoke('ai.ask', { prompt: '...' })
 await clawbench.request('GET', '/api/todos')
-await clawbench.outbound('weather', { path: 'now' })  // 尚未实现
+await clawbench.outbound('weather', { path: 'now' })
 
 // 错——不要这样
 await fetch('/api/chat')              // 绕过平台的校验
@@ -68,8 +79,8 @@ body { background: #000; }     /* 主界面跟着变黑 */
 .my-app { background: var(--app-bg); }
 ```
 
-应用和主界面在**同一个页面**里（不是 iframe），你的样式会漏出去。全部样式都应当挂在
-你自己的一层根元素下面，或者用 Vue 的 `<style scoped>`。
+应用和主界面在**同一个页面**里跑（没有 iframe 隔着），你的样式会漏出去。全部样式都
+应当挂在你自己的那一层根元素下面，或者用 Vue 的 `<style scoped>`。
 
 ### 规矩 3：不要往 `window` 上挂东西
 
@@ -88,10 +99,10 @@ const state = { ... }
 
 ### 规矩 4：外部地址只能写进清单，不能写在代码里
 
-> **注意：`net.fetch` 能力与 `clawbench.outbound` 尚未实现**（平台侧排期中）。
-> 现在写应用时这一条先别用；等平台版本更新后会在这里标注可用版本。
-> 这一条写在这里，是为了实现之前大家就别养成"往代码里写死地址"的习惯——那个习惯
-> 一旦形成，后面很难收回来。
+> **为什么地址不能写在代码里**：一旦地址由代码决定，就没有人能事先看清一个应用会
+> 往哪里发数据。写在清单里，装之前就能读到；写在代码里，只能靠读代码。
+>
+> 清单里写几条都行（天气一条、GitHub 一条、某个模型服务一条），代码里用名字区分。
 
 ```json
 "outbound": {
@@ -133,7 +144,7 @@ await clawbench.outbound('weather', { path: 'now', query: { city: 'beijing' } })
 | `notify.write` | 写一条通知 | 可以 |
 | `chat.inject` | 把文字放进聊天输入框（不发送） | 可以 |
 | `file.upload` | 传一张图，拿到路径 | 可以（走 `/_upload`） |
-| `net.fetch` | 按清单声明的地址访问外部服务（**尚未实现**） | 可以 |
+| `net.fetch` | 按清单声明的地址访问外部服务 | 可以 |
 | `share.link` | 给自己的文件生成免登录链接 | **要**（没有私有目录） |
 | `script.run` | 在自己的目录里跑一小段命令 | **要** |
 | `file.write` | 预留，目前没有任何通道能调 | — |

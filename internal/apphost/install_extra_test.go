@@ -226,65 +226,6 @@ func TestCleanupRemovesTheStagingDirectory(t *testing.T) {
 }
 
 // --- built-in seeding -------------------------------------------------------
-
-func TestSeedBuiltinAppsCopiesOnceAndKeepsUserEdits(t *testing.T) {
-	root := t.TempDir()
-	if err := SeedBuiltinApps(root); err != nil {
-		t.Fatalf("seed: %v", err)
-	}
-	if _, err := os.Stat(filepath.Join(root, builtinMarker)); err != nil {
-		t.Fatalf("marker missing: %v", err)
-	}
-	entries, err := os.ReadDir(root)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var seeded string
-	for _, e := range entries {
-		if e.IsDir() {
-			seeded = e.Name()
-			break
-		}
-	}
-	if seeded == "" {
-		t.Fatal("no sample app was copied")
-	}
-
-	// A user edit survives a second run, and a deleted app stays deleted
-	// because the marker is present.
-	edited := filepath.Join(root, seeded, "user-note.txt")
-	if err := os.WriteFile(edited, []byte("mine"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := SeedBuiltinApps(root); err != nil {
-		t.Fatalf("second seed: %v", err)
-	}
-	if _, err := os.Stat(edited); err != nil {
-		t.Fatalf("the user's file was overwritten: %v", err)
-	}
-	if err := os.RemoveAll(filepath.Join(root, seeded)); err != nil {
-		t.Fatal(err)
-	}
-	if err := SeedBuiltinApps(root); err != nil {
-		t.Fatalf("third seed: %v", err)
-	}
-	if _, err := os.Stat(filepath.Join(root, seeded)); !os.IsNotExist(err) {
-		t.Fatalf("a deleted sample app must stay deleted, got %v", err)
-	}
-}
-
-func TestSeedBuiltinAppsReportsAnUnusableRoot(t *testing.T) {
-	blocker := filepath.Join(t.TempDir(), "file")
-	if err := os.WriteFile(blocker, []byte("x"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := SeedBuiltinApps(filepath.Join(blocker, "apps")); err == nil {
-		t.Fatal("a root under a regular file must fail")
-	}
-}
-
-// --- card declarations ------------------------------------------------------
-
 func TestValidateCardReadPathRejectsEscapes(t *testing.T) {
 	cases := map[string]bool{
 		"/api/todos/{{id}}":     true,
