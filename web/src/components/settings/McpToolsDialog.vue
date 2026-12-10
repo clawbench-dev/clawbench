@@ -111,8 +111,8 @@ const emit = defineEmits<{ (e: 'close'): void; (e: 'saved'): void }>()
 const { t } = useI18n()
 const { tools, loading, loadError, load, save: saveTools } = useMcpTools()
 
-/** 分组展示顺序：与需求里的五组一致，其他兜底组放最后。 */
-const GROUP_ORDER: McpToolGroup[] = ['search', 'task', 'agent', 'config', 'todo', 'other']
+/** 分组展示顺序：与后端的四组一致，其他兜底组放最后。 */
+const GROUP_ORDER: McpToolGroup[] = ['search', 'task', 'agent', 'config', 'other']
 
 /** 本地草稿：工具名 → 是否勾选。保存前只改这里，不动服务端。 */
 const draft = reactive<Record<string, boolean>>({})

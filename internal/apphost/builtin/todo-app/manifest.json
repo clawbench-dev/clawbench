@@ -6,6 +6,9 @@
   "icon": "icon.svg",
   "command": ["go", "run", "main.go"],
   "healthPath": "/healthz",
+  "mcp": [
+    { "name": "todo", "transport": "stdio", "command": "go", "args": ["run", "{{APP_DIR}}/mcp/main.go"] }
+  ],
   "capabilities": ["ai.ask", "file.read", "file.upload", "share.link", "task.write", "notify.write", "chat.inject"],
   "card": {
     "tag": "todo",

@@ -45,30 +45,45 @@ func SetAppHost(rt *AppHostRuntime) {
 	model.RegisterAppMCPServers(rt.appMCPServers)
 }
 
+// appDirArgPlaceholder 是应用 MCP 参数里的「应用目录」占位。
+//
+// 应用带来的 stdio MCP 进程由智能体启动，工作目录是**项目**而不是应用目录；
+// 需要跑应用目录里的脚本时（如 go run {{APP_DIR}}/mcp/main.go），必须把
+// 绝对路径写进参数。平台在这里替换，应用清单不必知道数据目录在哪。
+const appDirArgPlaceholder = "{{APP_DIR}}"
+
 // appMCPServers 把已安装应用声明的 MCP 服务转成平台的服务形状。
 //
 // stdio 的相对命令按应用目录解析：应用把可执行文件放在自己目录里是最自然的
 // 写法，而 MCP 的 command 是要交给 exec 的路径。解析不到就原样返回，让启动
 // 失败时报出那个名字，而不是悄悄换成别的东西。
+//
+// 参数里的 {{APP_DIR}} 同样按应用目录替换：MCP 进程的工作目录是项目，直接写
+// 相对路径会找不到应用自己的文件。
 func (rt *AppHostRuntime) appMCPServers() []model.MCPServer {
 	if rt == nil || rt.Registry == nil {
 		return nil
 	}
 	var out []model.MCPServer
 	for _, m := range rt.Registry.List() {
+		appDir := rt.Registry.Dir(m.ID)
 		for _, s := range m.MCP {
 			cmd := s.Command
 			if s.Transport == "stdio" && cmd != "" && !filepath.IsAbs(cmd) {
-				candidate := filepath.Join(rt.Registry.Dir(m.ID), cmd)
+				candidate := filepath.Join(appDir, cmd)
 				if st, err := os.Stat(candidate); err == nil && !st.IsDir() {
 					cmd = candidate
 				}
+			}
+			args := make([]string, len(s.Args))
+			for i, a := range s.Args {
+				args[i] = strings.ReplaceAll(a, appDirArgPlaceholder, appDir)
 			}
 			out = append(out, model.MCPServer{
 				Name:      s.Name,
 				Transport: s.Transport,
 				Command:   cmd,
-				Args:      s.Args,
+				Args:      args,
 				Env:       s.Env,
 				URL:       s.URL,
 				Headers:   s.Headers,

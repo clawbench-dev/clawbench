@@ -68,8 +68,8 @@ func TestCatalogMatchesRegisteredTools(t *testing.T) {
 	sort.Strings(metas)
 	require.Equal(t, registered, metas, "metas 里不能多出或缺少工具")
 
-	// 业务工具数量固定为 44（不含已删除的 ping 验证工具）。
-	require.Len(t, registered, 44)
+	// 业务工具数量固定为 39（不含已删除的 ping 验证工具）。
+	require.Len(t, registered, 39)
 }
 
 func TestCatalogShape(t *testing.T) {
@@ -79,7 +79,7 @@ func TestCatalogShape(t *testing.T) {
 		groups[g] = true
 	}
 	for _, e := range entries {
-		require.True(t, groups[e.Group], "%s 的分组 %q 不在固定五类里", e.Name, e.Group)
+		require.True(t, groups[e.Group], "%s 的分组 %q 不在固定分组里", e.Name, e.Group)
 		require.NotEmpty(t, e.Label)
 		require.Greater(t, e.Bytes, 0, "%s 的定义字节数应为正", e.Name)
 	}
@@ -92,7 +92,7 @@ func TestCatalogShape(t *testing.T) {
 	require.True(t, isReadOnly("read_user_guide"))
 	require.True(t, isReadOnly("list_task_executions"))
 	require.True(t, isReadOnly("get_forge_binding"))
-	for _, name := range []string{"delete_task", "delete_agent", "delete_todo", "update_mcp_servers", "update_agent_mcp_policy", "update_agent"} {
+	for _, name := range []string{"delete_task", "delete_agent", "update_mcp_servers", "update_agent_mcp_policy", "update_agent"} {
 		m := toolMetas[name]
 		require.True(t, m.Dangerous, "%s 应为危险操作", name)
 		require.False(t, m.ReadOnly, "%s 不应同时标为只读", name)

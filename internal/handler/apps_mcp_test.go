@@ -26,7 +26,8 @@ func TestAppMCPServersFromManifests(t *testing.T) {
 		"kind": "frontend",
 		"mcp": [
 			{"name": "remote", "transport": "http", "url": "https://mcp.example.com"},
-			{"name": "local", "transport": "stdio", "command": "bin/server"}
+			{"name": "local", "transport": "stdio", "command": "bin/server"},
+			{"name": "go-run", "transport": "stdio", "command": "go", "args": ["run", "{{APP_DIR}}/mcp/main.go"]}
 		]
 	}`
 	if err := os.WriteFile(filepath.Join(dir, "manifest.json"), []byte(manifest), 0o644); err != nil {
@@ -38,12 +39,20 @@ func TestAppMCPServersFromManifests(t *testing.T) {
 
 	rt := &AppHostRuntime{Registry: reg}
 	got := rt.appMCPServers()
-	if len(got) != 2 {
-		t.Fatalf("got %d servers, want 2", len(got))
+	if len(got) != 3 {
+		t.Fatalf("got %d servers, want 3", len(got))
 	}
-	byName := make(map[string]struct{ cmd, url string }, len(got))
+	byName := make(map[string]struct {
+		cmd  string
+		url  string
+		args []string
+	}, len(got))
 	for _, s := range got {
-		byName[s.Name] = struct{ cmd, url string }{s.Command, s.URL}
+		byName[s.Name] = struct {
+			cmd  string
+			url  string
+			args []string
+		}{s.Command, s.URL, s.Args}
 	}
 	if byName["remote"].url != "https://mcp.example.com" {
 		t.Fatalf("http server url = %q", byName["remote"].url)
@@ -53,5 +62,10 @@ func TestAppMCPServersFromManifests(t *testing.T) {
 	}
 	if want := filepath.Join(dir, "bin", "server"); byName["local"].cmd != want {
 		t.Fatalf("stdio command = %q, want %q", byName["local"].cmd, want)
+	}
+	// {{APP_DIR}} 必须换成应用绝对目录：MCP 进程的工作目录是项目，不是应用目录。
+	wantArg := filepath.Join(dir, "mcp", "main.go")
+	if got := byName["go-run"].args[1]; got != wantArg {
+		t.Fatalf("arg = %q, want %q", got, wantArg)
 	}
 }

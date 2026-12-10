@@ -172,12 +172,11 @@ const (
 	GroupTask   = "task"
 	GroupAgent  = "agent"
 	GroupConfig = "config"
-	GroupTodo   = "todo"
 )
 
 // Groups 返回分组顺序。
 func Groups() []string {
-	return []string{GroupSearch, GroupTask, GroupAgent, GroupConfig, GroupTodo}
+	return []string{GroupSearch, GroupTask, GroupAgent, GroupConfig}
 }
 
 // toolMetas 是工具的静态分类表：中文标签、分组、是否只读、是否危险。
@@ -237,13 +236,6 @@ var toolMetas = map[string]toolMeta{
 	"get_user_profile":        {Label: "查看身份与偏好", Group: GroupConfig, ReadOnly: true},
 	"update_user_profile":     {Label: "修改身份与偏好", Group: GroupConfig, Dangerous: true},
 	"list_model_providers":    {Label: "列出模型提供商", Group: GroupConfig, ReadOnly: true},
-
-	// 待办
-	"list_todos":  {Label: "列出待办", Group: GroupTodo, ReadOnly: true},
-	"get_todo":    {Label: "查看待办", Group: GroupTodo, ReadOnly: true},
-	"create_todo": {Label: "新建待办", Group: GroupTodo},
-	"toggle_todo": {Label: "切换待办完成状态", Group: GroupTodo},
-	"delete_todo": {Label: "删除待办", Group: GroupTodo, Dangerous: true},
 }
 
 // ToolInfo 是 GET/PUT /api/mcp/tools 里描述一个工具的形状。

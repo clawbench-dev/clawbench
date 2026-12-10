@@ -31,6 +31,89 @@ func TestSeedBuiltinApps(t *testing.T) {
 	if m.Hidden {
 		t.Fatal("the sample app must stay visible in the dock")
 	}
+	// The app owns its MCP server: the platform no longer ships todo tools.
+	if len(m.MCP) != 1 || m.MCP[0].Name != "todo" || m.MCP[0].Transport != "stdio" {
+		t.Fatalf("todo-app must declare its stdio MCP server, got %+v", m.MCP)
+	}
+	if _, err := os.Stat(filepath.Join(root, "todo-app", "mcp", "main.go")); err != nil {
+		t.Fatalf("the seeded app is missing its MCP server: %v", err)
+	}
+}
+
+// TestSeedUpgradesExistingTodoApp 模拟老安装：应用目录和 .builtin-seeded 都在，
+// 但没有 mcp/ 与清单里的 mcp 段。升级只补这两样，用户改过的文件不动。
+func TestSeedUpgradesExistingTodoApp(t *testing.T) {
+	root := t.TempDir()
+	appDir := filepath.Join(root, "todo-app")
+	if err := os.MkdirAll(appDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, builtinMarker), []byte("1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(appDir, "main.go"), []byte("package main\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	oldManifest := `{
+  "id": "todo-app",
+  "name": "待办",
+  "kind": "hosted",
+  "command": ["go", "run", "main.go"],
+  "healthPath": "/healthz",
+  "card": {"tag": "todo", "title": "待办", "fallback": "待办 #{{id}}", "attributes": [{"name": "id", "required": true, "type": "number"}],
+           "prompt": "创建待办后输出：<todo id=\"编号\" />", "promptScope": "command:cb-todo"}
+}`
+	if err := os.WriteFile(filepath.Join(appDir, "manifest.json"), []byte(oldManifest), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := SeedBuiltinApps(root); err != nil {
+		t.Fatalf("upgrade: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(appDir, "mcp", "main.go")); err != nil {
+		t.Fatalf("MCP server was not added: %v", err)
+	}
+	m, err := LoadManifest(filepath.Join(appDir, ManifestFileName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(m.MCP) != 1 || m.MCP[0].Name != "todo" {
+		t.Fatalf("manifest was not upgraded: %+v", m.MCP)
+	}
+	// 用户自己的文件不被重写。
+	if got, _ := os.ReadFile(filepath.Join(appDir, "main.go")); string(got) != "package main\n" {
+		t.Fatalf("user file was overwritten: %q", got)
+	}
+}
+
+// TestSeedLeavesCustomTodoAppAlone 确认一个被换掉的同名应用不会被塞进 MCP。
+func TestSeedLeavesCustomTodoAppAlone(t *testing.T) {
+	root := t.TempDir()
+	appDir := filepath.Join(root, "todo-app")
+	if err := os.MkdirAll(appDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, builtinMarker), []byte("1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	custom := `{"id":"todo-app","name":"我的待办","kind":"hosted","command":["node","server.js"],"healthPath":"/healthz"}`
+	if err := os.WriteFile(filepath.Join(appDir, "manifest.json"), []byte(custom), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := SeedBuiltinApps(root); err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(appDir, "mcp", "main.go")); !os.IsNotExist(err) {
+		t.Fatal("a custom todo-app must not receive the sample MCP server")
+	}
+	m, err := LoadManifest(filepath.Join(appDir, ManifestFileName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(m.MCP) != 0 {
+		t.Fatalf("a custom todo-app must not receive an mcp entry: %+v", m.MCP)
+	}
 }
 
 func TestSeedBuiltinAppsKeepsUserEditsAndDeletions(t *testing.T) {

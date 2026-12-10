@@ -361,7 +361,7 @@ Use these receipts instead of the earlier card when describing progress.
 清单里的 `mcp` 数组，形状与全局服务表一致，但只收两种传输：
 
 - `http`：网址型。
-- `stdio`：命令型；相对 `command` 按应用目录解析。
+- `stdio`：命令型；相对 `command` 按应用目录解析，`args` 里的 `{{APP_DIR}}` 也换成应用绝对目录（MCP 进程的工作目录是项目，不是应用目录）。
 - `sse` 明确拒绝——它已被 streamable HTTP 取代。
 
 这些服务**不写进 `config.yaml`**。应用目录是唯一来源：`model.RegisterAppMCPServers`
@@ -373,6 +373,10 @@ Use these receipts instead of the earlier card when describing progress.
   等于让"装了就能用"落空）；只有 `MCPPolicyNone` 能整个关掉。
 - 同名时用户自己配置的那条优先。
 - 传输能力位照旧过滤：不支持 http 的后端不会收到它。
+
+内置待办是第一个吃这套机制的应用：它的 `mcp/main.go` 通过平台的应用代理调用
+自己的后端，因此「应用没启动先拉起」「删除要确认」这些平台行为照旧；工具定义
+随应用走，不再占内置 MCP 的工具位。
 
 ### 2. 应用带的技能
 
