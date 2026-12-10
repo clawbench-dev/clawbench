@@ -9,6 +9,8 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+
+	"clawbench/internal/model"
 )
 
 // TokenFileName 是令牌文件在数据目录里的文件名。
@@ -23,6 +25,9 @@ type TokenFile struct {
 	Token string `json:"token"`
 	// BaseURL 是主进程的 HTTP 基址，如 http://127.0.0.1:20000。
 	BaseURL string `json:"base_url"`
+	// ProjectCookie 是项目 cookie 的实际名字（非默认端口会带 cb<port>_ 前缀）。
+	// 应用自带的 MCP 进程拿它设 cookie，不必自己从端口推算。
+	ProjectCookie string `json:"project_cookie,omitempty"`
 }
 
 // TokenPath 返回给定数据目录下的令牌文件路径。
@@ -53,7 +58,11 @@ func WriteTokenFile(dataDir, baseURL, token string) error {
 	if err := os.MkdirAll(dataDir, 0o700); err != nil {
 		return fmt.Errorf("创建数据目录失败: %w", err)
 	}
-	data, err := json.Marshal(TokenFile{Token: token, BaseURL: baseURL})
+	data, err := json.Marshal(TokenFile{
+		Token:         token,
+		BaseURL:       baseURL,
+		ProjectCookie: model.ScopedCookieName("clawbench_project"),
+	})
 	if err != nil {
 		return fmt.Errorf("序列化令牌文件失败: %w", err)
 	}

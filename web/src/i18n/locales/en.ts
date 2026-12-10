@@ -5181,7 +5181,6 @@ export default {
         task: 'Tasks',
         agent: 'Agents',
         config: 'Config',
-        todo: 'Todos',
         other: 'Other',
       },
       mcpAgentSection: 'MCP Servers',

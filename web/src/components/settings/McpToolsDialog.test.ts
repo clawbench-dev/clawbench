@@ -221,10 +221,10 @@ describe('McpToolsDialog', () => {
   })
 
   it('useMcpTools：字段缺失按安全默认，缺 group 落「其他」', async () => {
-    apiGet.mockResolvedValueOnce({ tools: [{ name: 'delete_todo' }], enabledCount: 0, totalCount: 1 })
+    apiGet.mockResolvedValueOnce({ tools: [{ name: 'delete_task' }], enabledCount: 0, totalCount: 1 })
     const { load, tools } = useMcpTools()
     await load()
-    expect(tools.value[0]).toMatchObject({ name: 'delete_todo', enabled: false, dangerous: false, readOnly: false })
+    expect(tools.value[0]).toMatchObject({ name: 'delete_task', enabled: false, dangerous: false, readOnly: false })
     // 后端不会缺 group（缺元数据启动即 panic），兜底统一归「其他」
     expect(tools.value[0].group).toBe('other')
   })

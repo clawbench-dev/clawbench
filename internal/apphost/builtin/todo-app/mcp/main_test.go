@@ -374,7 +374,7 @@ func TestLoadToken(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, tokenFileName), []byte(body), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	tf, err := loadToken(appDir)
+	tf, err := loadToken(root)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -598,14 +598,32 @@ func TestFailCallsExit(t *testing.T) {
 	}
 }
 
-func TestAppDirFromEnv(t *testing.T) {
+func TestResolveAppDirPrefersEnv(t *testing.T) {
 	t.Setenv("CLAWBENCH_APP_DIR", " /tmp/app ")
-	if got, err := appDirFromEnv(); err != nil || got != "/tmp/app" {
+	if got, err := resolveAppDir(); err != nil || got != "/tmp/app" {
 		t.Fatalf("got %q, %v", got, err)
 	}
-	t.Setenv("CLAWBENCH_APP_DIR", "")
-	if _, err := appDirFromEnv(); err == nil {
-		t.Fatal("an empty env var must be an error")
+}
+
+func TestResolveDataDir(t *testing.T) {
+	t.Setenv("CLAWBENCH_DATA_DIR", " /tmp/data ")
+	if got := resolveDataDir("/x/apps/todo-app"); got != "/tmp/data" {
+		t.Fatalf("got %q", got)
+	}
+	t.Setenv("CLAWBENCH_DATA_DIR", "")
+	if got := resolveDataDir("/x/apps/todo-app"); got != "/x" {
+		t.Fatalf("fallback = %q", got)
+	}
+}
+
+func TestProjectPath(t *testing.T) {
+	t.Setenv("CLAWBENCH_PROJECT", " /proj ")
+	if got, err := projectPath(); err != nil || got != "/proj" {
+		t.Fatalf("got %q, %v", got, err)
+	}
+	t.Setenv("CLAWBENCH_PROJECT", "")
+	if got, err := projectPath(); err != nil || got == "" {
+		t.Fatalf("cwd fallback = %q, %v", got, err)
 	}
 }
 

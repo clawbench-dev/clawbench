@@ -5188,7 +5188,6 @@ export default {
         task: '任务',
         agent: '智能体',
         config: '配置',
-        todo: '待办',
         other: '其他',
       },
       mcpAgentSection: 'MCP 服务',

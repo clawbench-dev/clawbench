@@ -46,13 +46,15 @@ func TestAppMCPServersFromManifests(t *testing.T) {
 		cmd  string
 		url  string
 		args []string
+		env  map[string]string
 	}, len(got))
 	for _, s := range got {
 		byName[s.Name] = struct {
 			cmd  string
 			url  string
 			args []string
-		}{s.Command, s.URL, s.Args}
+			env  map[string]string
+		}{s.Command, s.URL, s.Args, s.Env}
 	}
 	if byName["remote"].url != "https://mcp.example.com" {
 		t.Fatalf("http server url = %q", byName["remote"].url)
@@ -67,5 +69,9 @@ func TestAppMCPServersFromManifests(t *testing.T) {
 	wantArg := filepath.Join(dir, "mcp", "main.go")
 	if got := byName["go-run"].args[1]; got != wantArg {
 		t.Fatalf("arg = %q, want %q", got, wantArg)
+	}
+	// 应用 MCP 进程拿不到主进程的变量，平台必须把应用目录写进 env。
+	if got := byName["go-run"].env["CLAWBENCH_APP_DIR"]; got != dir {
+		t.Fatalf("CLAWBENCH_APP_DIR = %q, want %q", got, dir)
 	}
 }

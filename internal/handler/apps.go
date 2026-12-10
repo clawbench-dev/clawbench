@@ -52,6 +52,13 @@ func SetAppHost(rt *AppHostRuntime) {
 // 绝对路径写进参数。平台在这里替换，应用清单不必知道数据目录在哪。
 const appDirArgPlaceholder = "{{APP_DIR}}"
 
+// 应用 MCP 进程由智能体启动，拿不到主进程的变量。平台在注入服务时把这两个
+// 路径写进 env：应用目录用于定位自己的文件，数据目录用于读 mcp-gateway.json。
+const (
+	appMCPAppDirEnv  = "CLAWBENCH_APP_DIR"
+	appMCPDataDirEnv = "CLAWBENCH_DATA_DIR"
+)
+
 // appMCPServers 把已安装应用声明的 MCP 服务转成平台的服务形状。
 //
 // stdio 的相对命令按应用目录解析：应用把可执行文件放在自己目录里是最自然的
@@ -79,12 +86,20 @@ func (rt *AppHostRuntime) appMCPServers() []model.MCPServer {
 			for i, a := range s.Args {
 				args[i] = strings.ReplaceAll(a, appDirArgPlaceholder, appDir)
 			}
+			env := make(map[string]string, len(s.Env)+2)
+			for k, v := range s.Env {
+				env[k] = v
+			}
+			env[appMCPAppDirEnv] = appDir
+			if model.DataDir != "" {
+				env[appMCPDataDirEnv] = model.DataDir
+			}
 			out = append(out, model.MCPServer{
 				Name:      s.Name,
 				Transport: s.Transport,
 				Command:   cmd,
 				Args:      args,
-				Env:       s.Env,
+				Env:       env,
 				URL:       s.URL,
 				Headers:   s.Headers,
 			})

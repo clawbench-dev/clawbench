@@ -58,8 +58,9 @@ const (
 
 // tokenFile 是 {数据目录}/mcp-gateway.json 的结构。
 type tokenFile struct {
-	Token   string `json:"token"`
-	BaseURL string `json:"base_url"`
+	Token         string `json:"token"`
+	BaseURL       string `json:"base_url"`
+	ProjectCookie string `json:"project_cookie,omitempty"`
 }
 
 // todo 是待办后端返回的精简形状。
@@ -81,24 +82,43 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	tf, err := loadToken(appDir)
+	dataDir := resolveDataDir(appDir)
+	tf, err := loadToken(dataDir)
 	if err != nil {
 		return err
 	}
-	project, err := os.Getwd()
+	project, err := projectPath()
 	if err != nil {
-		return fmt.Errorf("cannot determine the project directory: %w", err)
+		return err
 	}
 
+	cookieName := tf.ProjectCookie
+	if cookieName == "" {
+		// 老令牌文件没有这个字段：按端口推算，与主进程同口径。
+		cookieName = projectCookieName(tf.BaseURL)
+	}
 	api := &apiClient{
 		baseURL:    strings.TrimRight(tf.BaseURL, "/"),
 		token:      tf.Token,
 		project:    project,
-		cookieName: projectCookieName(tf.BaseURL),
-		client:     newHTTPClient(tf.BaseURL, filepath.Dir(filepath.Dir(appDir))),
+		cookieName: cookieName,
+		client:     newHTTPClient(tf.BaseURL, dataDir),
 	}
 	srv := &server{api: api, cardPrompt: readCardPrompt(appDir)}
 	return srv.serve(os.Stdin, os.Stdout)
+}
+
+// projectPath 优先用平台注入的项目路径：后台回合（任务、听记、/btw）没有工作
+// 目录，cwd 不可靠；cwd 只作为外部 CLI 启动时的兜底。
+func projectPath() (string, error) {
+	if p := strings.TrimSpace(os.Getenv("CLAWBENCH_PROJECT")); p != "" {
+		return p, nil
+	}
+	project, err := os.Getwd()
+	if err != nil {
+		return "", fmt.Errorf("cannot determine the project directory: %w", err)
+	}
+	return project, nil
 }
 
 // exitProcess 让测试可以拦下退出，而不是真的结束测试进程。
@@ -113,24 +133,26 @@ func fail(err error) {
 // 的绝对路径（平台把 {{APP_DIR}} 换成了绝对路径），所以从 mcp/main.go 往上
 // 两层就是应用目录。
 func resolveAppDir() (string, error) {
-	if _, file, _, ok := runtime.Caller(0); ok && file != "" {
-		return filepath.Dir(filepath.Dir(file)), nil
-	}
-	return appDirFromEnv()
-}
-
-// appDirFromEnv 是 resolveAppDir 的兜底：源码路径拿不到时读环境变量。
-func appDirFromEnv() (string, error) {
+	// 平台注入的路径最可靠；runtime.Caller 只在手动运行时兜底。
 	if dir := strings.TrimSpace(os.Getenv("CLAWBENCH_APP_DIR")); dir != "" {
 		return dir, nil
+	}
+	if _, file, _, ok := runtime.Caller(0); ok && file != "" {
+		return filepath.Dir(filepath.Dir(file)), nil
 	}
 	return "", errors.New("cannot locate the app directory")
 }
 
+// resolveDataDir 优先用平台注入的数据目录；手动运行时从应用目录往上两层。
+func resolveDataDir(appDir string) string {
+	if dir := strings.TrimSpace(os.Getenv("CLAWBENCH_DATA_DIR")); dir != "" {
+		return dir
+	}
+	return filepath.Dir(filepath.Dir(appDir))
+}
+
 // loadToken 读取主进程写在 {数据目录}/mcp-gateway.json 的回调凭证。
-// 应用目录是 {数据目录}/apps/todo-app，往上两层就是数据目录。
-func loadToken(appDir string) (tokenFile, error) {
-	dataDir := filepath.Dir(filepath.Dir(appDir))
+func loadToken(dataDir string) (tokenFile, error) {
 	path := filepath.Join(dataDir, tokenFileName)
 	raw, err := os.ReadFile(path)
 	if err != nil {

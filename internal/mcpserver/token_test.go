@@ -28,6 +28,7 @@ func TestWriteReadTokenFile(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, token, tf.Token)
 	require.Equal(t, "http://127.0.0.1:20000", tf.BaseURL)
+	require.NotEmpty(t, tf.ProjectCookie, "项目 cookie 名要写进令牌文件，应用 MCP 进程直接用它")
 }
 
 func TestWriteTokenFileOverwrites(t *testing.T) {
