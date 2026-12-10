@@ -284,7 +284,7 @@ func ServeAppStatus(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, appHost.Supervisor.Runtime(id))
 }
 
-// ServeAppUI 把纯前端应用的页面发出去。
+// ServeAppUI 把应用的页面发出去——带不带后台都一样。
 //
 // 路径形态：/api/apps/<id>/ui/<相对路径>。只允许读应用目录里的文件，越界一律拒。
 func ServeAppUI(w http.ResponseWriter, r *http.Request) {
@@ -340,8 +340,8 @@ func ServeAppUI(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// 纯前端页面必须能在没有同源权限的沙箱里跑，所以响应头里给足信息：
-	// 页面自己不携带任何长期凭证。
+	// 页面由平台发出，不给它任何长期凭证：登录态在 cookie 里，页面拿到的只是
+	// 平台按用户身份代发的结果。`nosniff` 防止按内容猜类型执行。
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	http.ServeContent(w, r, filepath.Base(full), st.ModTime(), f)
 }

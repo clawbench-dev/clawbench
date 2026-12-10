@@ -230,7 +230,9 @@ func TestServeAppInvoke_ErrorPaths(t *testing.T) {
 		// 令牌与清单声明先于"应用是否存在"检查：代发入口的身份由登录态决定，
 		// 应用后端拿令牌进来一律拒绝，不回答"这个应用在不在"。
 		{"token identity", http.MethodPost, "/api/apps/lite/invoke", `{"capability":"app.self"}`, "yes", http.StatusForbidden},
-		{"hosted app", http.MethodPost, "/api/apps/hosted/invoke", `{"capability":"app.self"}`, "", http.StatusBadRequest},
+		// 带后台应用的**页面**也能用代发：页面一律由平台发出，两种应用在这里
+		// 没有区别。被拒的是它的**后端**（上一条），不是页面。
+		{"hosted app page", http.MethodPost, "/api/apps/hosted/invoke", `{"capability":"app.self"}`, "", http.StatusOK},
 		{"bad json", http.MethodPost, "/api/apps/lite/invoke", "not json", "", http.StatusBadRequest},
 		{"missing capability", http.MethodPost, "/api/apps/lite/invoke", `{}`, "", http.StatusBadRequest},
 		{"unknown app", http.MethodPost, "/api/apps/ghost/invoke", `{"capability":"app.self"}`, "", http.StatusNotFound},
