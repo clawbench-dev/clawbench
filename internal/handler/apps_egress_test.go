@@ -30,7 +30,7 @@ func newNetFetchCallFor(t *testing.T, appID string, svc map[string]apphost.Outbo
 		t.Fatalf("marshal payload: %v", err)
 	}
 	rec := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodPost, "/api/apps/probe/invoke", nil)
+	req := httptest.NewRequest(http.MethodPost, "/api/apps/probe/invoke", http.NoBody)
 	caps := []string{apphost.CapabilityNetFetch}
 	return &appCall{
 		AppID: appID,
@@ -281,7 +281,7 @@ func TestNetFetchRateLimit(t *testing.T) {
 	// 前两次在突发额度内；第三次必须被拦。不关心请求本身去哪（会失败），
 	// 只关心限流在**发出请求之前**就已经挡住。
 	codes := make([]int, 0, 3)
-	for i := 0; i < 3; i++ {
+	for range 3 {
 		c, rec := newNetFetchCallFor(t, appID, svc, map[string]any{"service": "svc"})
 		_ = execNetFetch(c)
 		codes = append(codes, rec.Code)

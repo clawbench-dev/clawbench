@@ -49,17 +49,39 @@ type outboundRequest struct {
 	Body    string            `json:"body"`
 }
 
+// outboundPlan 是一次出站请求的全部已校验参数。
+//
+// 把"校验"与"发出去"分成两步，是为了让每一步都能单独读：哪一条不合法、
+// 为什么拒，都集中在 resolveOutbound 里；真正的网络交互只在 doOutbound 里。
+type outboundPlan struct {
+	service string
+	method  string
+	target  *url.URL
+	headers map[string]string
+	body    string
+}
+
 // execNetFetch 按清单里声明的地址发出一次请求，把结果原样带回。
 func execNetFetch(c *appCall) error {
 	var p outboundRequest
 	if !decodeCapabilityPayload(c, &p) {
 		return nil
 	}
+	plan, ok := resolveOutbound(c, p)
+	if !ok {
+		return nil
+	}
+	return doOutbound(c, plan)
+}
 
+// resolveOutbound 把调用参数按清单校验一遍，产出一份可以直接发出去的请求描述。
+//
+// 任何一条不合法都直接写响应并返回 false——调用方只需要判断"还该不该继续"。
+func resolveOutbound(c *appCall, p outboundRequest) (outboundPlan, bool) {
 	service := strings.TrimSpace(p.Service)
 	if service == "" {
 		writeLocalizedErrorf(c.Response, c.Request, http.StatusBadRequest, "MissingOutboundService")
-		return nil
+		return outboundPlan{}, false
 	}
 
 	// 清单里没有这个名字就是 403：与"能力没声明"同一套口径，不区分
@@ -67,60 +89,65 @@ func execNetFetch(c *appCall) error {
 	svc, ok := lookupOutbound(c.Manifest, service)
 	if !ok {
 		writeJSON(c.Response, http.StatusForbidden, map[string]string{
-			"error": fmt.Sprintf("service %q is not declared in the app manifest outbound section", service),
+			strReqError: fmt.Sprintf("service %q is not declared in the app manifest outbound section", service),
 		})
-		return nil
+		return outboundPlan{}, false
 	}
 
 	method, ok := outboundMethod(svc, p.Method)
 	if !ok {
 		writeJSON(c.Response, http.StatusForbidden, map[string]string{
-			"error": fmt.Sprintf("method %q is not allowed for service %q (allowed: %s)",
+			strReqError: fmt.Sprintf("method %q is not allowed for service %q (allowed: %s)",
 				p.Method, service, strings.Join(effectiveMethods(svc), ", ")),
 		})
-		return nil
+		return outboundPlan{}, false
 	}
 
 	target, err := buildOutboundURL(svc, p.Path, p.Query)
 	if err != nil {
-		writeJSON(c.Response, http.StatusForbidden, map[string]string{"error": err.Error()})
-		return nil
+		writeJSON(c.Response, http.StatusForbidden, map[string]string{strReqError: err.Error()})
+		return outboundPlan{}, false
 	}
 
 	headers, err := allowedOutboundHeaders(svc, p.Headers)
 	if err != nil {
-		writeJSON(c.Response, http.StatusForbidden, map[string]string{"error": err.Error()})
-		return nil
+		writeJSON(c.Response, http.StatusForbidden, map[string]string{strReqError: err.Error()})
+		return outboundPlan{}, false
 	}
 
 	if len(p.Body) > outboundRequestBodyLimit {
 		writeJSON(c.Response, http.StatusRequestEntityTooLarge, map[string]string{
-			"error": fmt.Sprintf("request body exceeds %d bytes", outboundRequestBodyLimit),
+			strReqError: fmt.Sprintf("request body exceeds %d bytes", outboundRequestBodyLimit),
 		})
-		return nil
+		return outboundPlan{}, false
 	}
 
 	if !outboundLimiter.allow(c.AppID, service) {
 		c.Response.Header().Set("Retry-After", "60")
 		writeJSON(c.Response, http.StatusTooManyRequests, map[string]string{
-			"error": "too many outbound calls; retry later",
+			strReqError: "too many outbound calls; retry later",
 		})
-		return nil
+		return outboundPlan{}, false
 	}
 
+	return outboundPlan{service: service, method: method, target: target, headers: headers, body: p.Body}, true
+}
+
+// doOutbound 发出请求并把状态码 / 响应头 / 响应体原样写回。
+func doOutbound(c *appCall, plan outboundPlan) error {
 	ctx, cancel := context.WithTimeout(c.Request.Context(), outboundTimeout)
 	defer cancel()
 
 	var bodyReader io.Reader
-	if p.Body != "" {
-		bodyReader = strings.NewReader(p.Body)
+	if plan.body != "" {
+		bodyReader = strings.NewReader(plan.body)
 	}
-	req, err := http.NewRequestWithContext(ctx, method, target.String(), bodyReader)
+	req, err := http.NewRequestWithContext(ctx, plan.method, plan.target.String(), bodyReader)
 	if err != nil {
-		writeJSON(c.Response, http.StatusBadRequest, map[string]string{"error": "cannot build request: " + err.Error()})
+		writeJSON(c.Response, http.StatusBadRequest, map[string]string{strReqError: "cannot build request: " + err.Error()})
 		return nil
 	}
-	for k, v := range headers {
+	for k, v := range plan.headers {
 		req.Header.Set(k, v)
 	}
 	// 平台自己的身份头一律不带出去：那是"平台"跟应用说的话，
@@ -132,12 +159,12 @@ func execNetFetch(c *appCall) error {
 		// 超时与"连不上"分开报：应用要能告诉用户"对方太慢"还是"它拒绝了我"。
 		if errors.Is(err, context.DeadlineExceeded) || isTimeout(err) {
 			writeJSON(c.Response, http.StatusGatewayTimeout, map[string]string{
-				"error": fmt.Sprintf("service %q did not answer within %s", service, outboundTimeout),
+				strReqError: fmt.Sprintf("service %q did not answer within %s", plan.service, outboundTimeout),
 			})
 			return nil
 		}
 		writeJSON(c.Response, http.StatusBadGateway, map[string]string{
-			"error": fmt.Sprintf("service %q is unreachable: %v", service, err),
+			strReqError: fmt.Sprintf("service %q is unreachable: %v", plan.service, err),
 		})
 		return nil
 	}
@@ -146,7 +173,7 @@ func execNetFetch(c *appCall) error {
 	data, err := io.ReadAll(io.LimitReader(resp.Body, outboundResponseBodyLimit+1))
 	if err != nil {
 		writeJSON(c.Response, http.StatusBadGateway, map[string]string{
-			"error": "failed reading the response: " + err.Error(),
+			strReqError: "failed reading the response: " + err.Error(),
 		})
 		return nil
 	}
@@ -159,10 +186,10 @@ func execNetFetch(c *appCall) error {
 	// 响应原样返回，平台不解析。应用把它当 HTML 塞进页面的风险由应用自己承担——
 	// 这条写进了开发文档。
 	writeJSON(c.Response, http.StatusOK, map[string]any{
-		"status":    resp.StatusCode,
-		"headers":   flattenHeaders(resp.Header),
-		"body":      string(data),
-		"truncated": truncated,
+		jsonKeyStatus: resp.StatusCode,
+		"headers":     flattenHeaders(resp.Header),
+		"body":        string(data),
+		"truncated":   truncated,
 	})
 	return nil
 }
