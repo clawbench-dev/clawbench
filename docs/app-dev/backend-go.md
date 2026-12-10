@@ -111,7 +111,6 @@ func handleSummarize(w http.ResponseWriter, r *http.Request) {
 {
   "id": "summarizer",
   "name": "一句话总结",
-  "kind": "hosted",
   "command": ["go", "run", "main.go"],
   "healthPath": "/healthz",
   "capabilities": ["ai.ask"]

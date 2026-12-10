@@ -25,18 +25,24 @@ import (
 //
 // 这是一条顺手会被破坏的约束（"就加一个方便的方法嘛"），所以用测试钉住。
 func TestSDKDoesNotWrapCapabilities(t *testing.T) {
-	// 表里已经没有 SDKMethods 这个字段了——那是刻意的，见 capabilities.go 的注释。
-	// 所以这里直接钉源码：能力封装方法一旦被加回来就会红。
+	// 正面白名单，而不是"点名禁用几个方法"：黑名单只挡得住已经想到的名字，
+	// 下一个人加 `Ask2` / `Fetch` 照样溜过去。这里反过来——`(*Client)` 上
+	// **只允许**这三个方法，多一个就红，加什么名字都没用。
+	allowed := map[string]bool{
+		"Call":       true, // 唯一的导出方法：发一次请求
+		"httpClient": true, // 内部：拿 http.Client
+		"do":         true, // 内部：Call 的实现
+	}
 	methods := sdkClientMethods(t)
-	for _, name := range []string{
-		"Ask", "AskStream", "Notify", "Self", "ReadFile", "ListFiles",
-		"Share", "RunScript", "InjectChat", "InjectChatWithFiles",
-		"UploadImage", "CreateTask", "Outbound",
-	} {
-		if methods[name] {
-			t.Fatalf("(*Client).%s is back: capability wrappers were removed on purpose, "+
-				"apps should build the request themselves", name)
+	for name := range methods {
+		if !allowed[name] {
+			t.Fatalf("(*Client).%s appeared: the Go SDK must expose only Call "+
+				"(apps build capability requests themselves); if this is a real "+
+				"need, change the design note in docs/plans first", name)
 		}
+	}
+	if !methods["Call"] {
+		t.Fatal("(*Client).Call is gone: it is the only exported method apps need")
 	}
 }
 

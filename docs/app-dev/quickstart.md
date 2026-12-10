@@ -19,7 +19,6 @@ cd ~/.clawbench/apps/hello
 {
   "id": "hello",
   "name": "你好",
-  "kind": "frontend",
   "description": "一个最小的示例：点一下，问 AI 一句话",
   "capabilities": ["ai.ask"]
 }

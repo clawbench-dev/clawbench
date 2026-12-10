@@ -105,7 +105,8 @@ const r = await clawbench.outbound('weather', { path: 'now', query: { city: 'bei
 ## 校验是严格的
 
 - **未知字段直接报错**。手写清单拼错一个字段名，如果静默忽略，你会以为它生效了。
-- **`kind` 漏写、纯前端写了 `command` / `healthPath`**：都算错。
+- **`kind` 与 `command` 不一致**（写了 `frontend` 又有 `command`，或写了 `hosted` 没有 `command`）：算错。
+- **没有后端却写了 `command` / `healthPath`**：算错。
 - **`hidden` 了却没声明 `card`**：算错——隐藏起来又没有卡片，这个应用在界面上就没有任何入口了。
 - **`APP_PORT` / `APP_WORKSPACE` 不能写在 `env` 里**：这两个由平台注入。写死一个假端口，症状是「起来了但打不通」。
 - **MCP 写了 `sse`、或者同一个应用里名字重复**：都算错。
@@ -149,7 +150,6 @@ const r = await clawbench.outbound('weather', { path: 'now', query: { city: 'bei
 {
   "id": "hello",
   "name": "你好",
-  "kind": "frontend",
   "icon": "icon.svg"
 }
 ```
@@ -169,7 +169,6 @@ const r = await clawbench.outbound('weather', { path: 'now', query: { city: 'bei
 {
   "id": "summarizer",
   "name": "一句话总结",
-  "kind": "hosted",
   "description": "把一段文字压缩成一句话",
   "icon": "icon.svg",
   "command": ["go", "run", "main.go"],
@@ -187,7 +186,6 @@ const r = await clawbench.outbound('weather', { path: 'now', query: { city: 'bei
 {
   "id": "hello",
   "name": "你好",
-  "kind": "frontend",
   "description": "点一下，问 AI 一句话",
   "capabilities": ["ai.ask"]
 }

@@ -6,7 +6,10 @@
 
 ## 两种形态
 
-应用清单里必填一个 `kind`，决定它走哪条路：
+应用清单里 `kind` **可以省略**：写了 `command` 就是带后台，没写就是纯前端。
+显式写 `kind` 也接受，但必须与 `command` 一致（不一致按错处理）——两个来源能表达
+同一件事，就一定会有人写得不一致，所以宁可当场报错。界面不再按形态分类，只显示
+运行态（跑着 / 没跑 / 起不来）。
 
 | | **带后台**（`hosted`） | **纯前端**（`frontend`） |
 |---|---|---|
@@ -24,7 +27,7 @@
 ```mermaid
 sequenceDiagram
     participant U as 用户
-    participant UI as 左栏 / iframe
+    participant UI as 左栏面板（同页）
     participant P as 平台 (handler)
     participant A as 应用进程
     participant API as 平台业务接口
@@ -34,7 +37,7 @@ sequenceDiagram
     UI->>P: POST /api/apps/{id}/start
     P->>A: 分配端口、起进程（注入 APP_PORT / APP_WORKSPACE）
     P->>A: 轮询 healthPath
-    UI->>P: iframe 加载 /api/apps/{id}/
+    UI->>P: 取页面 /api/apps/{id}/ui/
     P->>A: 转发请求（去掉 cookie，附上作用域令牌头）
     A->>API: 凭令牌回调平台接口
     API-->>A: 按令牌的项目与能力作答
@@ -47,7 +50,7 @@ sequenceDiagram
 
 ```mermaid
 sequenceDiagram
-    participant Page as 应用页面（沙箱 iframe）
+    participant Page as 应用页面（同页）
     participant P as 平台
     participant API as 平台业务接口
 
@@ -129,22 +132,15 @@ sequenceDiagram
 
 上面几节写的是第一批的形态；之后又改了三处，以本节为准。
 
-### 1. 页面请求改由父页面代发
+### 1. 页面请求（已失效，见文末）
 
-沙箱 iframe 的文档 origin 是 opaque（`"null"`），页面里任何 fetch 在浏览器看来都是跨站：预检被拒、响应没有 CORS 头，结果统一是 `TypeError: Failed to fetch`。所以**页面不再直接 POST `/invoke`**，而是加载平台提供的公开脚本 `/clawbench-app-client.js`：
-
-```js
-await window.clawbench.invoke(capability, payload)   // 纯前端：能力代发
-await window.clawbench.request(method, path, body)   // 带后台：访问自己的接口
-```
-
-父页面（`HostAppFrame.vue`）用平台自己的同源身份发出去，再把结果送回。三条约束：
-
-- 路径必须是相对路径，不能有 `..` / `//` / 反斜杠（含 `%2e` / `%2f` / `%5c` 这类百分号编码形式——URL 解析器会把它们还原成点段），否则能拼出别的应用甚至平台接口；
-- **纯前端应用只允许 `invoke`**（能力白名单在平台侧校验），放开别的路径等于绕过清单；
-- 请求体上限 1MB、超时 60 秒；只认自己 iframe 发来的消息（按来源窗口身份，不按 origin——origin 是 `"null"`）。
-
-带后台应用的页面如果要用平台语音输入，还要额外引一行 `/clawbench-voice.js`（平台公开资源；父侧问、子侧答，见 `web/src/utils/voiceBridge.ts`）。**不能由应用自己托管**：沙箱 iframe 加载应用目录里的脚本时不带登录 cookie，会被鉴权挡成 401、再被 ORB 拦掉。不引就没有语音，其他能力照常。
+> **这一小节描述的是沙箱 iframe 时代的「父页面代发」。2026-12-10 应用页面改同页
+> 渲染之后，页面里的请求就是同源请求，SDK 直接发，不再经父页面转交。**
+> 现状见文末「渲染方式（2026-12-10）」。语音桥（`/clawbench-voice.js`）随之删除。
+>
+> 当时的三条约束记录了为什么必须有那一层，留作历史：路径不许逃出应用前缀、
+> 纯前端只许走能力代发、请求体有上限——同页之后前两条仍由平台的能力入口校验，
+> 但不再靠"父页面拦"来实现。
 
 **平台报给应用的「回调地址」是回环，不是用户当前用的域名**：带后台应用拿 `X-ClawBench-Platform` 决定往哪打平台接口，应用侧有一条安全校验——只允许回调本机（`localhost` / 回环 IP / 本机网卡地址），否则一个应用就能被指向任意地址。用域名打开界面时，域名解析到的是路由器对外的公网 IP（NAT），不在本机任何网卡上，应用于是判成「不是本机」并拒绝，AI、导入、分享、通知全部失败——而用户明明是从自己机器打开的。所以平台**一律报 `127.0.0.1` + 自己的真实端口**：应用和平台在同一台机器上，回环永远可达，不依赖 DNS 与路由器是否支持 NAT 回环；端口取启动时记下的那个，不取请求里的（前面挂反向代理时请求端口是 443，拼回环会连到代理）。**分享链接不能用这个地址拼**——它是给人用的，后端只回 `/share/<token>`，由页面用 `location.origin` 补全，只有浏览器知道用户此刻用的是域名还是内网 IP。
 
@@ -168,14 +164,19 @@ await window.clawbench.request(method, path, body)   // 带后台：访问自己
 | SDK | 位置 | 包 |
 |---|---|---|
 | Go（应用后端） | `sdk/go` | `github.com/clawbench-dev/clawbench/sdk/go` |
-| 前端（应用页面） | `sdk/js` | npm `@xulongzhe/clawbench-app-sdk` |
+| 前端（应用页面 / 卡片） | `sdk/js` | npm `@xulongzhe/clawbench-app-sdk` |
 
-- Go SDK 只依赖标准库：读 `APP_PORT` / `APP_WORKSPACE`、从请求头取平台地址与令牌、封装平台能力端点——问 `_ask`（`Ask`；`AskStream` 是同一端点带 `stream:true`）/ 通知 `_notify` / 自身 `_self` / 读文件 `_read` / 列目录 `_list` / 分享 `_share` / 脚本 `_script` / 注入 `_chat/inject`（`InjectChatWithFiles` 带图）/ 上传 `_upload`（`UploadImage`）/ 任务 `_task`（只有 `CreateTask`）；失败是 `*Error`（状态码 + 文案 + MsgKey，403 = 清单没声明）。
+- **Go SDK 只做三件事**：读启动信息（`Port` / `Workspace` / `AppID` / `Project`）、
+  发一次请求（`Call`）、把错误结构化（`*Error`）。**不再封装任何平台能力**——每个
+  能力都只是一次普通 HTTP POST，应用自己写三行就有；SDK 里塞十几个方法，等于让
+  作者多学一套只有它一个用户的知识。这条有测试钉住（`capabilities_sdk_test.go`
+  的 `TestSDKDoesNotWrapCapabilities`），把能力封装加回去会红。
 - 前端 SDK 的 `client.js` 就是平台发出的那份脚本；`index.mjs` + `index.d.ts` 给打包器用。
 - **依赖方向单向**：平台内嵌 SDK 的脚本，SDK 不引用平台代码。平台内嵌副本在 `internal/handler/appclient/client.js`，与 `sdk/js/client.js` 逐字节比对。
 - 发布方式见 [`sdk/README.md`](../../../sdk/README.md)。
 
-示例 `examples/demo-app` 的后端和页面都已经用 SDK。目录带 `go.mod` + `vendor/`：SDK 打进 vendor，拷到数据目录后不需要联网也能编译；`replace` 只在仓库内开发时指向 `sdk/go`。
+示例 `examples/todo-app` 的后端和页面都已经用 SDK。目录带 `go.mod`，Go SDK 只依赖
+标准库，拷到数据目录后不需要联网也能编译。
 
 `sdk/README.md` 还写了发布方式：**SDK 版本永远等于本体版本**，推本体标签 `vX.Y.Z` 时流水线先打 `sdk/go/vX.Y.Z` 再发 npm `@xulongzhe/clawbench-app-sdk@X.Y.Z`，各有一步可单独重跑。因为 Go 子模块标签也以 `v` 开头，所有取版本号的地方都要限定只认本体标签（见 [版本号策略](../infra/versioning.md)），否则构建出来的版本号会变成 `sdk/go/...`。
 
@@ -195,7 +196,7 @@ await window.clawbench.request(method, path, body)   // 带后台：访问自己
 
 ### 2. 宿主环境
 
-iframe 不继承主站 CSS。父页面通过 `__clawbenchHostApp: 'context'` 把 `{theme, themeBase, themeValue, locale, uiScale}` 推给页面，并在主题/语言/缩放变化时重推；页面加载后也可以发 `contextRequest` 主动要一次（脚本可能晚于 load 执行）。SDK 暴露 `getContext()`（同步）与 `onContext(fn)`（注册即回调）。
+**同页之后 CSS 直接继承主站**（2026-12-10 起）：应用的样式和主界面在同一个文档里，平台的主题变量、字号、圆角不需要再传一遍。仍然要推的是**当前值**——主题可以切、语言可以换、缩放可以调，应用自己的配色和文案得跟着变。SDK 暴露 `getContext()`（同步）与 `onContext(fn)`（注册即回调），平台在变化时推送；页面加载后也可以主动要一次（脚本可能晚于 load 执行）。
 
 **不塞进 `app.self`**：那是“应用身份”，而主题/语言/缩放是会变的宿主环境，两个来源会打架。
 
@@ -213,14 +214,14 @@ event: error   data: {"error":"...","status":504}
 - `start` 必须首帧，`done` / `error` 互斥且必须末帧。
 - 流开始**之前**的拒绝（prompt 为空、能力没声明）仍是普通 JSON 状态码；没配模型、上游失败、超时只能放进 `error` 帧（此时 HTTP 200 已经发出去了）。
 - 传输走 SSE over POST，不复用平台 WS：两个入口本来就是“一次请求 = 一次能力调用”，鉴权与取消（断开连接）都已就位。
-- 父页面桥负责解析 SSE，只把 `delta` 文本转发给 iframe；`done` 带完整答案。页面不需要理解帧格式。
+- **同页之后不再经父页面桥**（2026-12-10 起）：SDK 直接读响应流，`delta` 逐段回调、`done` 带完整答案。页面仍然不需要理解帧格式。
 - 前端 SDK：`invokeStream(capability, payload, onDelta, {signal})`、`requestStream(method, path, body, onDelta, {signal})`。流式调用没有固定总超时，取消用 `AbortSignal`。
 - Go SDK：`AskStream(ctx, prompt, onDelta)`，忽略 `Client.HTTP` 的总超时。带后台应用的页面走“页面 → 自己的后端 → 平台 `_ask`（令牌）→ SSE 回传”。
 - `stream` 缺省 false，老应用/老 SDK 行为不变。
 
 ### 4. 令牌路径的能力校验
 
-`_ask` / `_notify` / `_chat/inject` 之前没有校验清单能力位，与“白名单”的承诺不符。现在**凭令牌调用**时必须声明对应能力（浏览器登录态请求保持原状）；`examples/demo-app` 的清单已补上 `ai.ask` / `notify.write`。
+`_ask` / `_notify` / `_chat/inject` 之前没有校验清单能力位，与“白名单”的承诺不符。现在**凭令牌调用**时必须声明对应能力（浏览器登录态请求保持原状）；当时的样例清单已补上 `ai.ask` / `notify.write`（样例现在只有 `examples/todo-app`）。
 
 ## 卡片：同页模块（2026-12-03）
 

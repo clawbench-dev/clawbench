@@ -16,7 +16,6 @@
 {
   "id": "my-card",
   "name": "我的卡片",
-  "kind": "frontend",
   "hidden": true,
   "card": {
     "tag": "my-card",
@@ -110,13 +109,12 @@ export async function mount(el, ctx) {
 
 ## 六、带后台的卡片最小骨架
 
-清单里 `kind` 写 `hosted`，卡片只带 id，后端提供一条按 id 取数的接口：
+清单里写了 `command`（就是带后台），卡片只带 id，后端提供一条按 id 取数的接口：
 
 ```json
 {
   "id": "todo-app",
   "name": "待办",
-  "kind": "hosted",
   "command": ["go", "run", "main.go"],
   "healthPath": "/healthz",
   "card": {
