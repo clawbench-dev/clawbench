@@ -181,10 +181,18 @@ export function humanizeCron(expr: string): string {
         return i18n.global.t('cron.daily', { time: timeStr })
     }
     // Weekly: M H * * DOW
-    const weekdayNames = i18n.global.t('cron.weekdayNames') as unknown as string[]
+    // Day names are literals, not the `cron.weekdayNames` message: that array
+    // is compiled by @intlify/unplugin-vue-i18n at build time, so in the
+    // shipped bundle `t()` hands back node objects and the hint reads
+    // "undefined" / `{"t":0,...}`. Same trap as the day header above.
     if (isNumeric(min) && isNumeric(hour) && day === '*' && month === '*') {
         if (weekday === '1-5') return i18n.global.t('cron.weekdays', { time: timeStr })
-        if (isNumeric(weekday)) return i18n.global.t('cron.weekly', { day: weekdayNames[parseInt(weekday)], time: timeStr })
+        if (isNumeric(weekday)) {
+            const names = localeTag() === 'zh-CN'
+                ? ['日', '一', '二', '三', '四', '五', '六']
+                : ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
+            return i18n.global.t('cron.weekly', { day: names[parseInt(weekday)] ?? weekday, time: timeStr })
+        }
     }
     // Monthly: M H D * *
     if (isNumeric(min) && isNumeric(hour) && isNumeric(day) && month === '*' && weekday === '*') {

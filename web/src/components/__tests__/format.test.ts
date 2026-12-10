@@ -64,6 +64,7 @@ import {
   formatFullTimestamp,
   startOfLocalDay,
 } from '@/utils/format.ts'
+import i18n from '@/i18n'
 
 describe('formatDuration', () => {
   it('formats sub-second values as whole milliseconds', () => {
@@ -344,6 +345,35 @@ describe('humanizeCron', () => {
 
   it('parses weekly schedule with specific weekday', () => {
     expect(humanizeCron('0 9 * * 3')).toBe('Wed at 9:00')
+  })
+
+  // The char-by-char rendering came from reading `cron.weekdayNames` (an array
+  // message). In the built app that array is compiled to node objects, so the
+  // hint showed `undefined` / `{"t":0,...}` while this mock's plain array made
+  // the test pass. Pin the label to the literal, not to the message table.
+  it('names the weekday without reading the array message', () => {
+    const t = (i18n as any).global.t
+    const spy = vi.spyOn(i18n.global, 't' as never)
+    humanizeCron('0 9 * * 1')
+    expect(t).toBeTypeOf('function')
+    const keys = (spy as any).mock.calls.map((c: any[]) => c[0])
+    expect(keys).not.toContain('cron.weekdayNames')
+    spy.mockRestore()
+  })
+
+  it('labels every weekday 0-6 in English', () => {
+    expect(humanizeCron('0 9 * * 0')).toBe('Sun at 9:00')
+    expect(humanizeCron('0 9 * * 1')).toBe('Mon at 9:00')
+    expect(humanizeCron('0 9 * * 6')).toBe('Sat at 9:00')
+  })
+
+  it('labels weekdays in Chinese when the locale is zh', () => {
+    i18n.global.locale.value = 'zh'
+    try {
+      expect(humanizeCron('0 9 * * 1')).toBe('一 at 9:00')
+    } finally {
+      i18n.global.locale.value = 'en'
+    }
   })
 
   it('parses monthly schedule', () => {
