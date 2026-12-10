@@ -69,7 +69,12 @@ cd ~/.clawbench/apps/hello
 
 ## 为什么不能直接 fetch
 
-页面跑在沙箱里，自己发请求一定会报 `Failed to fetch`。`/clawbench-app-client.js` 负责把请求交给平台界面代发。这就是为什么上面那行 `<script>` 不能省。
+页面和主界面在同一样页面里跑，技术上能自己 `fetch`——但别这么做：
+
+- 平台改一个接口的字段名，经 SDK 调的应用不受影响，裸 `fetch` 会静默失效（没报错、就是没数据）；
+- 清单的能力白名单判在能力入口上，绕过它就等于没有白名单。
+
+`/clawbench-app-client.js` 提供 `window.clawbench`，所有平台调用都从这里走。这就是为什么上面那行 `<script>` 不能省。
 
 ## 下一步
 

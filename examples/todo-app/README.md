@@ -6,7 +6,7 @@
 |---|---|
 | 左栏入口 | 装好后左栏出现「待办」，点开就是应用页面 |
 | 带后台 | `main.go` 自己起 HTTP 服务，平台分配端口、托管起停 |
-| 应用页面 | `index.html` 在沙箱 iframe 里，通过 `window.clawbench.request` 调自己的后端 |
+| 应用页面 | `index.html` 与主界面同页运行，通过 `window.clawbench.request` 调自己的后端 |
 | 聊天卡片 | 清单里的 `card` 声明 `<todo id="..." />`，`card.js` 在聊天里渲染 |
 | 卡片读数据 | `readPath` 指向 `/api/todos/{{id}}`，平台代理到本应用后端 |
 | 卡片互动 | 完成 / 重新打开会改后端，并给模型留一条回执 |

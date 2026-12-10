@@ -5,7 +5,7 @@
 | SDK | 给谁用 | 包 |
 |---|---|---|
 | Go SDK | 带后台的应用（自己的 HTTP 服务） | `github.com/clawbench-dev/clawbench/sdk/go` |
-| 前端 SDK | 应用页面（跑在平台的沙箱 iframe 里） | npm `@xulongzhe/clawbench-app-sdk` |
+| 前端 SDK | 应用页面（与主界面同页运行） | npm `@xulongzhe/clawbench-app-sdk` |
 
 > 完整的应用开发教程（从建目录、写清单，到打包安装）见 [`docs/app-dev/`](../docs/app-dev/README.md)。这里只讲两个包本身。
 
@@ -45,30 +45,35 @@ func main() {
         client, err := app.FromRequest(r) // 平台地址、令牌、项目都在这条请求的头里
         if err != nil { http.Error(w, err.Error(), 500); return }
 
-        result, err := client.Ask(r.Context(), "用一句话总结这段文字")
+        var out struct {
+            Text string `json:"text"`
+        }
+        err = client.Call(r.Context(), http.MethodPost, "/api/apps/_ask",
+            map[string]any{"prompt": "用一句话总结这段文字"}, &out)
         if err != nil { http.Error(w, err.Error(), 502); return }
-        _, _ = w.Write([]byte(result.Text))
+        _, _ = w.Write([]byte(out.Text))
     })
 
     log.Fatal(http.ListenAndServe(":"+strconv.Itoa(port), nil))
 }
 ```
 
-### 能力
+### 能做什么
 
-| 方法 | 清单里要声明 | 说明 |
-|---|---|---|
-| `Ask` / `AskStream` | `ai.ask` | 一次性问答，不建会话、不写历史；`AskStream` 边收边给 `onDelta` |
-| `Notify` | `notify.write` | 往通知中心写一条 |
-| `Self` | `app.self` | 问平台「我是谁、在哪个项目、有哪些能力」 |
-| `ReadFile` | `file.read` | 读当前项目里的一个文件（最多 256KB） |
-| `ListFiles` | `file.list` | 列当前项目里的一层目录 |
-| `Share` | `share.link` | 给 workspace 里的文件生成只读链接 |
-| `RunScript` | `script.run` | 在 workspace 里跑脚本（**不是沙箱**） |
-| `UploadImage` | `file.upload` | 上传一张图片（2MB、图片白名单、按内容哈希去重） |
-| `InjectChat` / `InjectChatWithFiles` | `chat.inject` | 把文字（可带图片）放进聊天输入框，不发送 |
-| `CreateTask` | `task.write` | 只跑脚本的定时任务 |
-| `Call` | — | 兜底：自己拼路径和请求体 |
+**SDK 不封装能力**（2026-12-10 起）。每个能力接口都只是一次普通 HTTP POST，用
+`Call` 直接发就行——比记十几个方法名更省事，也不会出现"SDK 有但接口改了"这种漂移。
+
+```go
+var out struct {
+	Text string `json:"text"`
+}
+err := client.Call(ctx, http.MethodPost, "/api/apps/_ask",
+	map[string]any{"prompt": "用一句话总结这段文字"}, &out)
+```
+
+`Call` 替你做了三件事：把平台地址 / 作用域令牌 / 项目拼到请求头；只允许打
+`/api/apps/` 开头的路径（拿着应用令牌打平台其它接口是越权）；把 4xx/5xx 变成
+`*app.Error`。能力接口一览见 [`docs/app-dev/backend-go.md`](../docs/app-dev/backend-go.md)。
 
 失败返回 `*app.Error`，带 HTTP 状态码、文案和 `MsgKey`；403 表示清单里没声明这项
 能力（`err.IsForbidden()`）。
@@ -110,17 +115,18 @@ npm install @xulongzhe/clawbench-app-sdk
 </script>
 ```
 
-### 为什么不能自己 fetch
+### 为什么仍然要走 SDK
 
-应用页面跑在不带 `allow-same-origin` 的沙箱 iframe 里，文档 origin 是 opaque
-（`"null"`）。在浏览器看来，页面里任何请求都是跨站：预检被拒、响应没有 CORS 头，
-结果统一是 `TypeError: Failed to fetch`。
+应用页面与主界面**同页运行**（不再有 iframe），所以页面里的请求就是同源请求，
+SDK 直接发出去。既然技术上能自己 `fetch`，为什么还要走 SDK：
 
-所以 SDK 把请求交给**父页面**（平台界面），由它用平台自己的同源身份发出去。页面
-拿不到 cookie，也不能指定任意路径：
+- **平台改一个接口的字段名**，经 SDK 调的应用不受影响，裸 `fetch` 会静默失效——
+  没报错、就是没数据，最难查的一类问题；
+- **清单的能力白名单**判在能力入口上，绕过 `/invoke` 就等于没有白名单；
+- **外部地址写在清单里**、由平台按名字查，裸 `fetch` 外部地址绕过了那张表。
 
-- 纯前端应用只允许 `invoke`（平台的能力代发入口，按清单校验）；
-- 带后台的应用可以用 `request` 访问自己前缀下的接口。
+这条靠约定，平台不做机制拦截。规矩的完整版本见
+[`scaffold/AGENTS.md`](../scaffold/AGENTS.md)。
 
 ### API
 
@@ -133,13 +139,8 @@ dragItem(event: DragEvent, item: ClawbenchDragItem): boolean
 getClient(): ClawbenchClient
 ```
 
-⚠️ **`dragItem` 在沙箱页面里不生效。** 页面跑在不带 `allow-same-origin` 的
-iframe 里，对主界面来说是跨源文档，浏览器不会把拖拽事件投递给父页面（同源 iframe
-能，沙箱 iframe 一个都收不到），因此"松手落在聊天区"永远不会发生。要真正实现这个
-交互，用指针事件自己驱动：`pointerdown` + `setPointerCapture`，在
-`pointermove` / `pointerup` 里把坐标用 `postMessage` 交给父页面
-（`{ __clawbenchHostApp: 'itemDragStart' | 'itemDragMove' | 'itemDragEnd', item, x, y }`）。
-完整实现见内置样例 `todo-app` 的 `index.html`（搜 `attachPointerDrag`）。
+同页运行之后拖拽就是**普通 HTML5 拖拽**：主界面能直接读那个事件的 `dataTransfer`，
+不再需要指针事件或 postMessage 坐标回传。
 
 `dragItem` 用来把应用里的一条东西写成拖拽载荷：在页面自己的 `dragstart` 里调用，
 `item` 是 `{ title, subtitle, text, images }`，落到聊天区是**一张**附件卡片（左侧
@@ -212,5 +213,5 @@ npm publish --access public
 逐字节相同，`internal/handler/appclient/client_test.go` 会盯着。改完 SDK 记得：
 
 ```bash
-cp sdk/js/client.js internal/handler/appclient/client.js
+./scripts/sync-app-sdk.sh      # 不要用 cp：会抹掉副本的生成标记
 ```

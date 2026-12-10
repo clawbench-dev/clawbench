@@ -1,12 +1,14 @@
 # @xulongzhe/clawbench-app-sdk
 
-ClawBench 应用页面用的浏览器 SDK：让跑在沙箱 iframe 里的页面能调用平台能力。
+ClawBench 应用页面用的浏览器 SDK：让应用页面调用平台能力（页面与主界面同页运行）。
 
 ## 为什么需要它
 
-应用页面跑在不带同源权限的沙箱里，文档来源是「不透明」的（浏览器把它当成一个陌生站点）。页面里**自己发任何请求都会被拦**，报 `TypeError: Failed to fetch`——这不是网络问题，是沙箱的必然结果。
+应用页面与主界面**同页运行**，所以页面里的请求就是同源请求，SDK 直接发出去。
 
-这个 SDK 把请求交给父页面（ClawBench 界面），由它用平台自己的身份发出去，再把结果送回来。
+那为什么仍然要走 SDK、不直接 `fetch`：平台改一个接口的字段名，经 SDK 调的应用不受影响，
+裸 `fetch` 会静默失效（没报错、就是没数据）；清单的能力白名单判在能力入口上，绕过它就
+等于没有白名单。规矩的完整版本见 `scaffold/AGENTS.md`。
 
 ## 用法
 
@@ -56,7 +58,7 @@ getClient(): ClawbenchClient
 - `injectChat`：把文字和/或图片放进聊天输入框，**不发送**。`files` 是 `upload` 返回的路径。
 - `getContext` / `onContext`：拿宿主环境（`theme`、`themeBase`、`themeValue`、`locale`、`uiScale`）。`getContext` 同步返回缓存；`onContext` 注册即回调一次，返回取消订阅函数。
 
-失败会抛出 `Error`，带 `status`（HTTP 状态码，父页面没拿到响应时为 0）和 `body`。
+失败会抛出 `Error`，带 `status`（HTTP 状态码）和 `body`。
 
 ## 类型
 

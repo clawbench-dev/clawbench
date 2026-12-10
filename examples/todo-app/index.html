@@ -606,8 +606,9 @@
 <script>
   const $ = (id) => document.getElementById(id)
 
-  // images[id] 是这条待办图片的 data URL。页面在沙箱 iframe 里，对平台的子资源
-  // 请求带不上登录态，<img src="平台地址"> 一律 401，所以只能经桥取字节自己渲染。
+  // images[id] 是这条待办图片的 data URL。同页运行之后其实可以直接用
+  // <img src="平台地址">（子资源请求带得上登录态），但这里保留 data URL：
+  // 图片要随拖拽载荷交出去，而载荷里只能放平台分配的路径，读成 data URL 更省事。
   // focusId：当前选中的那条待办 —— 按 Ctrl+V 贴图会贴到它身上。
   // uploadingId：正在上传图片的那条，用来在它原来的缩略图位置显示转圈。
   const state = { todos: [], images: {}, filter: 'all', focusId: 0, uploadingId: 0 }
@@ -707,7 +708,7 @@
     const li = document.createElement('li')
     li.className = 'row' + (todo.done ? ' is-done' : '') + (state.focusId === todo.id ? ' is-focus' : '')
     li.dataset.todoId = String(todo.id)
-    attachPointerDrag(li, todo)
+    attachDrag(li, todo)
 
     // 勾选
     const check = document.createElement('button')
@@ -832,91 +833,30 @@
   }
 
   // ── 图片 ──────────────────────────────────────────────────────
-  // ── 拖到聊天区：用指针事件，不用 HTML5 draggable ────────────────────
+  // ── 拖到聊天区：普通 HTML5 拖拽 ──────────────────────────────────────
   //
-  // 为什么不用 draggable：应用页跑在沙箱 iframe 里（origin 是 opaque），对主界面
-  // 来说是跨源文档。浏览器的 HTML5 拖拽在这种关系下**完全不把拖拽事件投递给父
-  // 页面**——实测同源 iframe 父页面能收到 dragenter/dragover，沙箱 iframe 一个都
-  // 收不到，所以"松手落在聊天区"这个动作永远不会发生。
+  // 应用页面与主界面同页运行，所以按住一条拖出去时，主界面能直接读这个事件的
+  // dataTransfer——不再需要指针事件配合 postMessage 回传坐标（那是页面还在沙箱
+  // iframe 里时唯一可行的绕法，2026-12-10 之后不存在了）。
   //
-  // 指针事件没有这个限制：按住不放时，即使指针已经离开 iframe，事件仍然回到按下
-  // 的那个元素。于是拖拽由页面自己驱动，坐标经 postMessage 交给主界面，由它判断
-  // 落点在不在聊天区。
-  const DRAG_THRESHOLD = 5
+  // 载荷用 SDK 的 dragItem 写：它同时写自定义 MIME 和 text/plain，落到聊天区是
+  // 一张附件卡片（缩略图取 images[0]）。
+  function attachDrag(li, todo) {
+    li.draggable = true
 
-  /** 把一次指针事件的位置报给主界面。 */
-  function postDrag(kind, detail) {
-    const target = window.parent
-    if (!target || target === window) return
-    try {
-      target.postMessage({
-        __clawbenchHostApp: kind,
-        item: detail.item,
-        x: detail.x,
-        y: detail.y,
-      }, '*')
-    } catch (err) {
-      // postMessage 失败就当拖拽不可用：页面其余功能不受影响。
-    }
-  }
-
-  function attachPointerDrag(li, todo) {
-    let down = false
-    let dragging = false
-    let pointerId = 0
-    let startX = 0
-    let startY = 0
-    // 载荷只在开始时算一次：每次移动都重算会白搭字符串。
-    let payload = null
-
-    li.addEventListener('pointerdown', (e) => {
-      // 只认鼠标左键。触摸不参与：手指按下就该能滚动列表。
-      if (e.pointerType !== 'mouse' || e.button !== 0) return
-      // 行内的按钮（勾选 / 加图 / 删除）不触发拖拽。
-      if (e.target.closest('button')) return
-      down = true
-      dragging = false
-      pointerId = e.pointerId
-      startX = e.clientX
-      startY = e.clientY
-      try { li.setPointerCapture(e.pointerId) } catch (err) { /* 捕获失败也能走 */ }
+    li.addEventListener('dragstart', (e) => {
+      // 载荷构造复用 todoPayload：卡片上和拖出去的内容必须一致，
+      // 两处各写一份迟早会漂。
+      if (!window.clawbench.dragItem(e, todoPayload(todo))) {
+        // 没有 dataTransfer（合成事件）时别开始一次空拖拽。
+        e.preventDefault()
+      }
     })
 
-    li.addEventListener('pointermove', (e) => {
-      if (!down) return
-      if (!dragging) {
-        const movedX = Math.abs(e.clientX - startX)
-        const movedY = Math.abs(e.clientY - startY)
-        // 没超过阈值的移动还是"点一下"，不能当成拖拽。
-        if (movedX < DRAG_THRESHOLD && movedY < DRAG_THRESHOLD) return
-        dragging = true
-        payload = todoPayload(todo)
-        li.classList.add('is-dragging')
-        setFocus(todo.id)
-        postDrag('itemDragStart', { item: payload, x: e.clientX, y: e.clientY })
-        return
-      }
-      postDrag('itemDragMove', { item: payload, x: e.clientX, y: e.clientY })
+    li.addEventListener('dragend', () => {
+      window.clawbench.dragItemEnd()
     })
-
-    function finish(e, cancelled) {
-      if (!down) return
-      down = false
-      try { li.releasePointerCapture(pointerId) } catch (err) { /* 已释放 */ }
-      if (!dragging) {
-        // 没拖动过 = 点了一下：选中它（之后 Ctrl+V 就贴给它）。
-        setFocus(todo.id)
-        return
-      }
-      dragging = false
-      li.classList.remove('is-dragging')
-      postDrag(cancelled ? 'itemDragCancel' : 'itemDragEnd', { item: payload, x: e.clientX, y: e.clientY })
-    }
-
-    li.addEventListener('pointerup', (e) => finish(e, false))
-    li.addEventListener('pointercancel', (e) => finish(e, true))
   }
-
   /** 选中某一条（贴图的目标）。只切 class，不重绘整页 —— 重绘会打断正在输入的文字。 */
   function setFocus(id) {
     if (state.focusId === id) return

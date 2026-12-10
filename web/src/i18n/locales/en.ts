@@ -3673,7 +3673,7 @@ export default {
     starting: 'Starting…',
     broken: 'installed incorrectly',
     manageEmpty: 'No apps installed yet',
-    manageEmptyHint: 'Installing does not require changing the program: upload an archive under “Install an app” below, or put the app directory into the apps folder.',
+    manageEmptyHint: 'The dock starts out empty (samples no longer ship with the installer). To start from a template, copy scaffold/app from the program directory; for a full example, copy examples/todo-app into the apps folder. You can also upload an archive under “Install an app” below.',
     refresh: 'Refresh',
     remove: 'Remove',
     removeConfirm: 'Remove the app "{name}"? Its directory is deleted too, including any files it wrote.',

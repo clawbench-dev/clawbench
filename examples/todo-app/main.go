@@ -307,7 +307,11 @@ func handleSetImage(w http.ResponseWriter, r *http.Request) {
 
 // handleGetImage 把待办的图作为 data URL 返回。
 //
-// 为什么不直接给一个图片地址：页面跑在沙箱 iframe 里（不带同源），它对平台的
+// 为什么这里仍然返回 base64：页面要拿这张图去做拖拽载荷，而载荷里只能放平台
+// 分配的路径；直接给地址的话页面还得再取一次字节。同页运行之后 <img src="平台地址">
+// 本身是能用的，上面那种取法只是这个样例的选择，不是限制。
+//
+// 历史：页面跑在沙箱 iframe 里（不带同源），它对平台的
 // 子资源请求带不上登录态，`<img src="/api/fs/raw...">` 一律 401。走页面已有的桥
 // （`clawbench.request`）把字节取成 base64，再塞进 `<img src>`，是唯一稳的路子。
 func handleGetImage(w http.ResponseWriter, r *http.Request) {

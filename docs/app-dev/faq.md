@@ -8,7 +8,7 @@
 <script src="/clawbench-app-client.js"></script>
 ```
 
-它必须在调用 `window.clawbench` 之前加载。这不是网络问题：沙箱页面自己发请求一定会被浏览器拦掉。
+它必须在调用 `window.clawbench` 之前加载。不引它，`window.clawbench` 就是 undefined；引了却直接 `fetch`，平台改接口时会静默失效。
 
 ## 返回 403
 
@@ -67,7 +67,7 @@ APP_PORT=30001 APP_WORKSPACE=/tmp/ws go run main.go
 <script src="/clawbench-voice.js"></script>
 ```
 
-不要写 `type="module"`（沙箱里模块脚本按跨站请求处理，会加载失败），也不要把脚本放进应用目录（沙箱加载它时不带 cookie，会被鉴权挡掉）。只有页面聚焦在输入框里时才会出现麦克风按钮；手机上还需要系统允许麦克风权限。
+它没有 import/export，所以用普通 `<script>` 引，不要写成 `type="module"`。只有焦点在输入框里时才会出现麦克风按钮；手机上还需要系统允许麦克风权限。
 
 ## `script.run` 安全吗
 

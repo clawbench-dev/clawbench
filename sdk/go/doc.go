@@ -12,7 +12,9 @@
 //	func handleAsk(w http.ResponseWriter, r *http.Request) {
 //	    client, err := app.FromRequest(r)
 //	    if err != nil { ... }
-//	    result, err := client.Ask(r.Context(), "用一句话总结这段文字")
+//	    var out struct{ Text string `json:"text"` }
+//	    err = client.Call(r.Context(), http.MethodPost, "/api/apps/_ask",
+//	        map[string]any{"prompt": "用一句话总结这段文字"}, &out)
 //	    ...
 //	}
 //

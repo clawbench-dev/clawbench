@@ -3672,7 +3672,7 @@ export default {
     starting: '正在启动…',
     broken: '装得不对',
     manageEmpty: '还没有安装任何应用',
-    manageEmptyHint: '装应用不用改程序：在下面的「安装应用」里上传压缩包，或者把应用目录放进应用目录。',
+    manageEmptyHint: '装好之后左栏本来是空的（示例不再随安装包分发）。想照着写，复制程序目录里的 scaffold/app；想看一个完整的，把 examples/todo-app 拷进应用目录。也可以在下面「安装应用」里上传压缩包。',
     refresh: '刷新',
     remove: '删除',
     removeConfirm: '删除应用“{name}”？它的目录会一起被删掉，包括它自己写过的文件。',

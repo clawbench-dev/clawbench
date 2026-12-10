@@ -1,7 +1,6 @@
 {
   "id": "todo-app",
   "name": "待办",
-  "kind": "hosted",
   "description": "带后台、左栏页面、聊天卡片和互动的完整样例",
   "icon": "icon.svg",
   "command": ["go", "run", "main.go"],

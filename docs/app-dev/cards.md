@@ -72,7 +72,7 @@ export function mount(el, ctx) {
 | `ctx.theme` | `light` 或 `dark` |
 | `ctx.locale` | 当前语言 |
 | `ctx.uiScale` | 界面缩放倍数 |
-| `ctx.capabilities` | 和页面、后端同一套能力名：`readFile` / `listFiles` / `ask` / `notify` / `readRecord` / `self`。只对清单里声明过的生效，没声明的调用会直接报错 |
+| `ctx.capabilities` | 和页面、后端同一套能力名：`readFile` / `listFiles` / `ask` / `notify` / `readRecord` / `self` / `outbound`。只对清单里声明过的生效，没声明的调用会直接报错 |
 | `ctx.host.readCard()` | 按 id 取卡片数据；带后台走 `readPath`，纯前端走 `dataSource` |
 | `ctx.host.request(method, path, body)` | 带后台应用：请求自己的后端（经平台代理） |
 | `ctx.host.invoke(capability, payload)` | 纯前端应用：调平台能力 |
