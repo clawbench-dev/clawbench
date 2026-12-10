@@ -113,6 +113,18 @@ describe('AgentMCPSection', () => {
     expect(selected.findAll('input[type="checkbox"]')).toHaveLength(2)
   })
 
+  it('starts from an empty list when switching from none to selected', async () => {
+    // 之前是「全部禁用」，切到「只选这几个」就该是空的，不能凭空勾上东西。
+    const wrapper = mountSection({ id: 'a', backend: 'claude', mcpServers: { mode: 'none' } }, [
+      { name: 'x', transport: 'stdio' },
+    ])
+    await wrapper.findAll('input[type="radio"]')[2].trigger('change')
+    await wrapper.vm.$nextTick()
+
+    const saved = mockPatchAgentField.mock.calls.at(-1)?.[2] as { mode: string; names: string[] }
+    expect(saved).toEqual({ mode: 'selected', names: [] })
+  })
+
   it('disables and grays out an SSE server on a backend that rejects SSE', () => {
     // Such a backend fails session/new outright on an sse server, so a tick that
     // cannot work must not be tickable. Flag-driven, not backend-id-driven.
@@ -150,7 +162,9 @@ describe('AgentMCPSection', () => {
     expect(mockPatchAgentField).toHaveBeenCalledWith('agent-1', 'mcp_servers', { mode: 'none', names: [] })
   })
 
-  it('keeps the existing selection when switching to selected mode', async () => {
+  it('seeds the full selection when switching from all to selected', async () => {
+    // 「全部启用」时每个服务都是开着的，切到「只选这几个」必须保持这个状态，
+    // 否则用户一按就变成「一个都不选」，把所有 MCP 一起关掉。
     const wrapper = mountSection(
       { id: 'agent-1', backend: 'claude', mcpServers: { mode: 'all', names: ['x'] } },
       [{ name: 'x', transport: 'stdio' }],
@@ -158,7 +172,7 @@ describe('AgentMCPSection', () => {
     await wrapper.findAll('input[type="radio"]')[2].trigger('change')
     expect(mockPatchAgentField).toHaveBeenCalledWith('agent-1', 'mcp_servers', {
       mode: 'selected',
-      names: ['x'],
+      names: ['x', 'clawbench'],
     })
   })
 

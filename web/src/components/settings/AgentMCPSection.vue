@@ -170,9 +170,13 @@ async function save(policy: { mode: string; names: string[] }) {
 }
 
 function setMode(next: string) {
-  // Keep the existing selection when switching to `selected`, so toggling away
-  // and back does not lose the user's ticks.
-  void save({ mode: next, names: selectedNames.value })
+  // 从「全部启用」切到「只选这几个」时，把当前全部服务预勾上：否则一按就变成
+  // 「一个都不选」，等于把所有 MCP（含内置那条）一起关掉。从「关闭」切过来
+  // 则保持空选——本来就是全关。
+  const names = next === 'selected' && mode.value === 'all'
+    ? servers.value.map((s) => s.name)
+    : selectedNames.value
+  void save({ mode: next, names })
 }
 
 function toggle(name: string, checked: boolean) {
