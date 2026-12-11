@@ -1,11 +1,13 @@
 <template>
-  <button
+  <div
     class="file-tree-dir-row file-item"
     :class="[
       `file-tree-dir-row--${variant}`,
       prefix && `${prefix}-dir-row`,
       { 'drag-target': isDropTarget },
     ]"
+    role="button"
+    tabindex="0"
     :style="{ paddingLeft: treeIndent(depth, TREE_INDENT_STEP) }"
     :aria-expanded="expanded"
     :data-action="'dir'"
@@ -13,6 +15,8 @@
     :draggable="draggable"
     @dragstart="$emit('dragstart', $event)"
     @click="onClick"
+    @keydown.enter.prevent="onClick"
+    @keydown.space.prevent="onClick"
   >
     <ChevronRight
       class="ftdr-chevron"
@@ -29,7 +33,8 @@
     />
     <span class="ftdr-dir-name" :class="prefix && `${prefix}-dir-name`" :title="node.path">{{ node.name }}</span>
     <span v-if="node.count != null" class="ftdr-dir-count" :class="prefix && `${prefix}-dir-count`">{{ node.count }}</span>
-  </button>
+    <slot name="trailing" />
+  </div>
 </template>
 
 <script setup>
@@ -47,6 +52,11 @@ import { TREE_INDENT_STEP, treeIndent } from '@/utils/fileTree'
  * `prefix` re-exposes the host's historic class names (e.g. `gft` -> .gft-dir-name)
  * so existing tests and scoped styles keep working after the extraction.
  * File rows stay host-specific — only this directory chrome is common.
+ *
+ * The root is a `div` with role="button", not a real `<button>`: hosts put
+ * their own per-row controls in the `trailing` slot (the file manager's
+ * bookmark star), and interactive content inside a button is invalid. Click
+ * and Enter/Space keep the button behaviour.
  *
  * The folder glyph is the SAME material icon the list/grid views use
  * (FileIcon with isDir), sized to match the host's file rows, so a folder

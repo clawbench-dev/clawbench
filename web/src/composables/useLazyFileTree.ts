@@ -22,8 +22,11 @@ export interface LazyTreeNode {
   loaded: boolean
   /** Directories only: a fetch is in flight. */
   loading: boolean
+  /** Last-modified timestamp, same shape the flat listing shows. Directories
+   *  carry it too so a tree row can state when the folder changed. */
+  modified?: string
   /** Present on file nodes. */
-  file?: { path: string; size?: number; type?: string }
+  file?: { path: string; size?: number; type?: string; modified?: string }
 }
 
 /** Noise directories that never help browsing and can make a tree huge. */
@@ -39,6 +42,7 @@ interface DirItem {
   name?: string
   type?: string
   size?: number
+  modified?: string
 }
 
 export interface LazyFileTree {
@@ -100,7 +104,8 @@ export function useLazyFileTree(showHidden: Ref<boolean>): LazyFileTree {
         children: [],
         loaded: !isDir,
         loading: false,
-        file: isDir ? undefined : { path, size: it.size, type: it.type },
+        modified: it.modified,
+        file: isDir ? undefined : { path, size: it.size, type: it.type, modified: it.modified },
       })
     }
     return out
@@ -130,22 +135,34 @@ export function useLazyFileTree(showHidden: Ref<boolean>): LazyFileTree {
     return rootTask
   }
 
+  // One in-flight fetch per node, shared by every caller. Returning early
+  // while `loading` was true made bulk callers (expand-all) believe the folder
+  // was ready and walk on, so the late children appeared already collapsed.
+  const inflight = new WeakMap<LazyTreeNode, Promise<void>>()
+
   async function ensureLoaded(node: LazyTreeNode): Promise<void> {
     // Only directories explicitly marked unloaded (lazy nodes) are fetched.
     // `loaded === undefined` marks a non-lazy tree (e.g. git change list) and
     // is left alone.
-    if (!node.isDir || node.loaded !== false || node.loading) return
+    if (!node.isDir || node.loaded !== false) return
+    const pending = inflight.get(node)
+    if (pending) return pending
     node.loading = true
-    try {
-      const abs = rootDir ? joinPath(rootDir, node.path) : node.path
-      node.children = await fetchLevel(abs, node.path)
-      node.loaded = true
-    } catch (e) {
-      // Leave unloaded; collapsing then expanding retries the fetch.
-      appLog.w('lazyTree', `load children failed: ${node.path}`, e)
-    } finally {
-      node.loading = false
-    }
+    const task = (async () => {
+      try {
+        const abs = rootDir ? joinPath(rootDir, node.path) : node.path
+        node.children = await fetchLevel(abs, node.path)
+        node.loaded = true
+      } catch (e) {
+        // Leave unloaded; collapsing then expanding retries the fetch.
+        appLog.w('lazyTree', `load children failed: ${node.path}`, e)
+      } finally {
+        node.loading = false
+        inflight.delete(node)
+      }
+    })()
+    inflight.set(node, task)
+    return task
   }
 
   function clear(): void {

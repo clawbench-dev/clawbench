@@ -95,4 +95,25 @@ describe('FileTreeDirRow — shared directory chrome', () => {
     expect(wrapper.classes()).not.toContain('file-tree-dir-row--default')
     wrapper.unmount()
   })
+
+  it('renders host content in the trailing slot, after the count badge', () => {
+    const wrapper = mount(FileTreeDirRow, {
+      props: { node, depth: 0, expanded: false },
+      slots: { trailing: '<span class="host-trailing">03/04</span>' },
+    })
+    const trailing = wrapper.find('.host-trailing')
+    expect(trailing.exists()).toBe(true)
+    expect(trailing.element.previousElementSibling?.className).toContain('ftdr-dir-count')
+    wrapper.unmount()
+  })
+
+  it('stays keyboard-operable: Enter and Space toggle the folder', async () => {
+    const wrapper = mountRow()
+    expect(wrapper.attributes('role')).toBe('button')
+    expect(wrapper.attributes('tabindex')).toBe('0')
+    await wrapper.trigger('keydown', { key: 'Enter' })
+    await wrapper.trigger('keydown', { key: ' ' })
+    expect(wrapper.emitted('toggle')).toHaveLength(2)
+    wrapper.unmount()
+  })
 })

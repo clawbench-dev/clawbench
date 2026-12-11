@@ -4,13 +4,14 @@ import { useTreeExpansion } from '@/composables/useTreeExpansion'
 import { isDirCollapsedByDefault } from '@/utils/fileTree'
 
 describe('useTreeExpansion', () => {
-  it('applies the injected collapse policy by depth, once per path', () => {
+  it('applies the injected collapse policy, once per path', () => {
     const files = ref(['a.ts'])
     const tree = useTreeExpansion(files, { isCollapsedByDefault: isDirCollapsedByDefault })
     const top = { path: 'web' }
     const deep = { path: 'web/src' }
-    expect(tree.isExpanded(top, 0)).toBe(true)   // top level open
-    expect(tree.isExpanded(deep, 1)).toBe(false)  // deeper folded
+    // Every folder starts folded, at any depth.
+    expect(tree.isExpanded(top, 0)).toBe(false)
+    expect(tree.isExpanded(deep, 1)).toBe(false)
   })
 
   it('toggle flips a node and remembers it across calls', () => {
@@ -66,6 +67,32 @@ describe('useTreeExpansion', () => {
       { path: 'web', isDir: true, children: [{ path: 'web/src', isDir: true, children: [] }] },
     ])
     expect([...stored.value].sort()).toEqual(['web', 'web/src'])
+  })
+
+  it('collapseAll(nodes) records an explicit closed state even when the policy is "open"', () => {
+    // Search trees open every folder by default; clearing the map alone would
+    // fall back to that default and make "collapse all" a no-op.
+    const tree = useTreeExpansion(ref([]), { isCollapsedByDefault: () => false })
+    const nodes = [
+      { path: 'web', isDir: true, children: [{ path: 'web/src', isDir: true, children: [] }] },
+    ]
+    expect(tree.isExpanded({ path: 'web' }, 0)).toBe(true)
+    tree.collapseAll(nodes)
+    expect(tree.isExpanded({ path: 'web' }, 0)).toBe(false)
+    expect(tree.isExpanded({ path: 'web/src' }, 1)).toBe(false)
+  })
+
+  it('expandAll skips folders the host marks as too large to render', () => {
+    const tree = useTreeExpansion(ref([]), { isCollapsedByDefault: () => true })
+    const nodes = [
+      { path: 'a', isDir: true, children: [] },
+      { path: 'big', isDir: true, children: [{ path: 'big/x', isDir: true, children: [] }] },
+    ]
+    tree.expandAll(nodes, new Set(['big']))
+    expect(tree.isExpanded({ path: 'a' }, 0)).toBe(true)
+    // The skipped folder stays folded, and so does everything inside it.
+    expect(tree.isExpanded({ path: 'big' }, 0)).toBe(false)
+    expect(tree.isExpanded({ path: 'big/x' }, 1)).toBe(false)
   })
 
   it('reveal opens ancestor paths and persists them', () => {

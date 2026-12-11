@@ -14,7 +14,11 @@
           :draggable="draggable"
           @dragstart="$emit('dragstart', { node, path: leafPath(node) }, $event)"
           @toggle="toggle(node, depth)"
-        />
+        >
+          <template #trailing>
+            <slot name="dir-trailing" :node="node" :path="leafPath(node)" :depth="depth" />
+          </template>
+        </FileTreeDirRow>
         <FileTreeView
           v-if="isExpanded(node, depth)"
           :nodes="node.children"
@@ -35,6 +39,9 @@
         >
           <template #leaf="slotProps">
             <slot name="leaf" v-bind="slotProps" />
+          </template>
+          <template #dir-trailing="slotProps">
+            <slot name="dir-trailing" v-bind="slotProps" />
           </template>
         </FileTreeView>
       </div>
@@ -205,11 +212,19 @@ if (isRootTree) {
   watch(() => props.rootDir, () => expansion.reset())
 
   const treeCommand = inject('fileTreeCommand', ref(null))
+  // Directories the host's "expand all" deliberately left folded (too many
+  // entries to render). They count as "already handled" for the button state,
+  // otherwise the toolbar would keep offering "expand all" after it finished.
+  const skippedPaths = ref(new Set())
   watch(treeCommand, cmd => {
     if (!cmd) return
-    if (cmd.type === 'collapse') expansion.collapseAll()
-    else if (cmd.type === 'expand') expansion.expandAll(props.nodes)
-    else if (cmd.type === 'reveal') expansion.reveal(cmd.paths || [])
+    if (cmd.type === 'collapse') {
+      skippedPaths.value = new Set()
+      expansion.collapseAll(props.nodes)
+    } else if (cmd.type === 'expand') {
+      skippedPaths.value = new Set(cmd.skip || [])
+      expansion.expandAll(props.nodes, skippedPaths.value)
+    } else if (cmd.type === 'reveal') expansion.reveal(cmd.paths || [])
   })
 
   function collectDirPaths(nodes, out = []) {
@@ -222,7 +237,7 @@ if (isRootTree) {
   }
   const allDirsExpanded = computed(() => {
     const paths = collectDirPaths(props.nodes)
-    return paths.length > 0 && paths.every(p => expanded.get(p) === true)
+    return paths.length > 0 && paths.every(p => expanded.get(p) === true || skippedPaths.value.has(p))
   })
   watch(allDirsExpanded, v => emit('expansion-change', v))
   onMounted(() => emit('expansion-change', allDirsExpanded.value))

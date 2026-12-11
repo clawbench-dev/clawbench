@@ -520,6 +520,8 @@ export const i18n = createI18n({
         viewList: '列表',
         viewGrid: '网格',
         viewTree: '树状视图',
+        viewSwitchTo: '切换到{view}',
+        toggleValues: { tree: '树状视图', grid: '图标视图', list: '列表视图' },
         treeExpandAll: '展开全部目录',
         treeCollapseAll: '折叠全部目录',
         treeLoadError: '目录树加载失败',
