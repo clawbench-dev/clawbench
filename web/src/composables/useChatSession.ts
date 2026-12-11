@@ -1051,25 +1051,13 @@ export function useChatSession(options: UseChatSessionOptions) {
   // them — whichever arrives first wins, so a "native" flag would be dropped
   // at random and the Android rebuild would silently stop running.
   //
-  // "Did the page actually go away since the last resume?" is a separate
-  // question, and `appInForeground` cannot answer it on desktop: a hide/show
-  // pair inside the 1s dedupe never reaches anyone. A visibilitychange handler
-  // of OUR OWN sees it regardless (listener order among the page's handlers is
-  // not meaningful for a 1s round trip) and needs no state from useAppForeground.
-  let hiddenSinceLastResume = false
-  const onHiddenForResume = () => {
-    if (document.visibilityState !== 'hidden') return
-    hiddenSinceLastResume = true
-  }
-  document.addEventListener('visibilitychange', onHiddenForResume)
-  const removeHiddenListener = () => document.removeEventListener('visibilitychange', onHiddenForResume)
-
-  const removeForegroundReadListener = onAppResume(() => {
-    // Claimed synchronously, before the synchronous part of the work below.
-    // The cost of losing it (flag left set) is one extra rebuild on the next
-    // resume with nothing hidden — harmless.
-    const afterHide = hiddenSinceLastResume
-    hiddenSinceLastResume = false
+  // "Did the page actually go away since the last resume?" is answered by
+  // useAppForeground, which owns the visibility signal: it reports `afterHide`
+  // on the resume itself, so a hide/show pair inside its 1s dedupe still reaches
+  // us on the next resume that fires. Tracking it here would mean a second
+  // listener on the same signal, disagreeing with the first whenever the dedupe
+  // swallowed a round trip.
+  const removeForegroundReadListener = onAppResume(({ afterHide }) => {
     const sid = currentSessionId.value
     if (!sid) return
     if (isAppMode.value && !isDesktopApp.value) {
@@ -2178,10 +2166,7 @@ export function useChatSession(options: UseChatSessionOptions) {
     // Unsubscribes the foreground-transition mark-read listener. Must be
     // called when the hosting component unmounts (SPA project switch) so the
     // module-level foregroundListeners array does not grow stale closures.
-    removeForegroundReadListener: () => {
-      removeForegroundReadListener()
-      removeHiddenListener()
-    },
+    removeForegroundReadListener,
     // Agent helpers — delegate to singleton
     getAgentBackend,
     getAgentName,

@@ -10,12 +10,27 @@ let initialized = false
 // signal was lost (see notifyAppResume below). A consumer that must re-sync on
 // return (e.g. reload the current session) cannot rely on a state transition,
 // which is why this is a separate signal from the `appInForeground` ref.
-const resumeListeners: Array<() => void> = []
+export interface AppResumeInfo {
+  /** True when the page actually went to the background since the previous
+   *  resume. Consumers use it to tell a real hide/show round trip (whose DOM may
+   *  have gone stale) from a no-op resume — a notification click on an open
+   *  window — where the DOM is complete and re-syncing would only cost the
+   *  reader their place (issue #580). */
+  afterHide: boolean
+}
+
+const resumeListeners: Array<(info: AppResumeInfo) => void> = []
 
 /**
  * Subscribe to app-resume events. The callback fires every time the app enters
- * the foreground, with no arguments and with no dedup against the previous
- * state. Returns an unsubscribe function.
+ * the foreground, with no dedup against the previous state. Returns an
+ * unsubscribe function.
+ *
+ * The callback receives whether the page had really gone to the background
+ * since the last resume. That flag cannot be recovered from `appInForeground`
+ * on desktop: a hide/show pair inside RESUME_DEDUPE_MS never reaches a listener
+ * at all, so a consumer tracking it itself would get a different answer
+ * depending on timing.
  *
  * This is the correct signal for "re-sync the current session" work, because
  * the foreground state may never have flipped to background: Android WebView
@@ -30,7 +45,7 @@ const resumeListeners: Array<() => void> = []
  * there is deliberately no state-transition listener anymore (the one
  * consumer, the chat session re-sync, needs the unconditional signal).
  */
-export function onAppResume(cb: () => void): () => void {
+export function onAppResume(cb: (info: AppResumeInfo) => void): () => void {
   resumeListeners.push(cb)
   return () => {
     const idx = resumeListeners.indexOf(cb)
@@ -46,7 +61,16 @@ export function onAppResume(cb: () => void): () => void {
 const RESUME_DEDUPE_MS = 1000
 let lastResumeAt = 0
 
+// Set when the page is known to have gone to the background since the last
+// resume. Deliberately OUTSIDE the dedupe: the dedupe governs firing resumes,
+// while a hide/show pair inside RESUME_DEDUPE_MS is still a real round trip and
+// must be reported on the NEXT resume that does fire. Also set from the native
+// pause hook, which is the reliable background signal on Android (the WebView
+// often fails to flip document.visibilityState on onPause).
+let hiddenSinceLastResume = false
+
 function setForeground(fg: boolean) {
+  if (!fg) hiddenSinceLastResume = true
   if (appInForeground.value === fg) {
     // Logged even when nothing changes: "the signal arrived but was a no-op" is
     // exactly what a lost-background-signal report looks like from inside, and
@@ -56,6 +80,13 @@ function setForeground(fg: boolean) {
   }
   appLog.i('AppForeground', `setAppForeground(${fg}) — ${appInForeground.value} → ${fg}`)
   appInForeground.value = fg
+}
+
+/** The page went to the background. Recorded even when the foreground state is
+ *  already false, because the hide is what consumers act on at the next resume. */
+function markHidden() {
+  hiddenSinceLastResume = true
+  setForeground(false)
 }
 
 function fireResume() {
@@ -72,10 +103,15 @@ function fireResume() {
     return
   }
   lastResumeAt = now
-  appLog.i('AppForeground', `resume firing → ${resumeListeners.length} listener(s)`)
+  // Claimed here, not by the listener: a suppressed resume must still reset the
+  // flag, otherwise the next resume reports a stale hide that a consumer already
+  // reacted to.
+  const afterHide = hiddenSinceLastResume
+  hiddenSinceLastResume = false
+  appLog.i('AppForeground', `resume firing → ${resumeListeners.length} listener(s) (afterHide=${afterHide})`)
   for (const cb of resumeListeners) {
     try {
-      cb()
+      cb({ afterHide })
     } catch {
       // A listener error must never break the resume signal chain.
     }
@@ -136,7 +172,7 @@ export function useAppForeground() {
     document.addEventListener('visibilitychange', () => {
       appLog.i('AppForeground', `visibilitychange → ${document.visibilityState}`)
       if (document.visibilityState === 'visible') notifyAppResume()
-      else setForeground(false)
+      else markHidden()
     })
     appLog.i('AppForeground', 'native hooks installed (__setAppForeground / __clawbenchAppResume)')
   }

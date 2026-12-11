@@ -65,7 +65,7 @@ const { mockState, resetMockState } = vi.hoisted(() => {
   return { mockState, resetMockState }
 })
 
-const { mockIdentity, mockToastFn, mockAgentFns, mockUtilsFns, mockIdentityFns, mockGroupChatFns, mockForceCleanupStreamingState, mockOnAppResume, resetAdditionalMocks } = vi.hoisted(() => {
+const { mockIdentity, mockToastFn, mockAgentFns, mockUtilsFns, mockIdentityFns, mockGroupChatFns, mockForceCleanupStreamingState, mockOnAppResume, resetAdditionalMocks, hiddenState } = vi.hoisted(() => {
   const mockIdentity: Record<string, string | boolean> = {
     currentSessionTitle: '',
     currentBackend: '',
@@ -118,8 +118,12 @@ const { mockIdentity, mockToastFn, mockAgentFns, mockUtilsFns, mockIdentityFns, 
   // onResume). Deliberately NOT the state-transition listener: the resume
   // signal fires even when the foreground state never changed (the WebView was
   // frozen while paused so the onPause notification was dropped).
-  const resumeHandlers: Array<() => void> = []
-  const mockOnAppResume = vi.fn((cb: () => void) => {
+  const resumeHandlers: Array<(info: { afterHide: boolean }) => void> = []
+  // Mirrors useAppForeground: records whether the page really went hidden since
+  // the last resume, independently of the resume dedupe. Kept in an object
+  // because the tests that set it live outside this hoisted factory.
+  const hiddenState = { sinceLastResume: false }
+  const mockOnAppResume = vi.fn((cb: (info: { afterHide: boolean }) => void) => {
     resumeHandlers.push(cb)
     return () => {
       const idx = resumeHandlers.indexOf(cb)
@@ -161,7 +165,7 @@ const { mockIdentity, mockToastFn, mockAgentFns, mockUtilsFns, mockIdentityFns, 
     // that leaves it "hidden" would gate out every later test's read calls.
     _resetChatPanelVisibilityForTest()
   }
-  return { mockIdentity, mockToastFn, mockAgentFns, mockUtilsFns, mockForceCleanupStreamingState, mockIdentityFns, mockGroupChatFns, mockOnAppResume, resetAdditionalMocks }
+  return { mockIdentity, mockToastFn, mockAgentFns, mockUtilsFns, mockForceCleanupStreamingState, mockIdentityFns, mockGroupChatFns, mockOnAppResume, resetAdditionalMocks, hiddenState }
 })
 
 // ── Mocks ──
@@ -1726,6 +1730,8 @@ describe('foreground return marks current session read', () => {
   function setHidden(hidden: boolean) {
     const value = hidden ? 'hidden' : 'visible'
     Object.defineProperty(document, 'visibilityState', { configurable: true, value, writable: true })
+    // useAppForeground records the hide itself, outside the resume dedupe.
+    if (hidden) hiddenState.sinceLastResume = true
   }
 
   beforeEach(() => {
@@ -1757,7 +1763,16 @@ describe('foreground return marks current session read', () => {
   // re-sync — it must fire even when the foreground state never changed.
   function captureForegroundHandlers() {
     const calls = mockOnAppResume.mock.calls
-    return calls.map(c => c[0]) as Array<() => void>
+    return calls.map(c => c[0]) as Array<(info: { afterHide: boolean }) => void>
+  }
+
+  // Fire the resume the way useAppForeground would: it claims the hide flag
+  // before notifying, so one resume can only report a round trip once.
+  function fireResume() {
+    const afterHide = hiddenState.sinceLastResume
+    hiddenState.sinceLastResume = false
+    const handlers = captureForegroundHandlers()
+    handlers[handlers.length - 1]({ afterHide })
   }
 
   function createForegroundTestSession() {
@@ -1776,11 +1791,10 @@ describe('foreground return marks current session read', () => {
 
   it('marks the current session read when the app returns to the foreground', async () => {
     const session = createForegroundTestSession()
-    const handlers = captureForegroundHandlers()
-    expect(handlers.length).toBeGreaterThan(0)
+    expect(captureForegroundHandlers().length).toBeGreaterThan(0)
 
     // Simulate the app returning to the foreground (Android onResume).
-    handlers[handlers.length - 1]()
+    fireResume()
 
     await vi.waitFor(() => {
       expect(globalThis.fetch).toHaveBeenCalledWith(
@@ -1800,9 +1814,8 @@ describe('foreground return marks current session read', () => {
     mockAppMode.isAppMode = true
     mockAppInForeground.value = true
     const session = createForegroundTestSession()
-    const handlers = captureForegroundHandlers()
 
-    handlers[handlers.length - 1]()
+    fireResume()
 
     await vi.waitFor(() => {
       const chatFetches = (globalThis.fetch as ReturnType<typeof vi.fn>).mock.calls.filter(
@@ -1819,9 +1832,8 @@ describe('foreground return marks current session read', () => {
     })
     const { session, options } = createSessionInternal()
     options.currentSessionId.value = ''
-    const handlers = captureForegroundHandlers()
 
-    handlers[handlers.length - 1]()
+    fireResume()
 
     await new Promise(r => setTimeout(r, 50))
     const readCalls = (globalThis.fetch as ReturnType<typeof vi.fn>).mock.calls.filter(
@@ -1838,9 +1850,8 @@ describe('foreground return marks current session read', () => {
     // the current session must be re-synced (loadHistory) here.
     mockAppMode.isAppMode = true
     const session = createForegroundTestSession()
-    const handlers = captureForegroundHandlers()
 
-    handlers[handlers.length - 1]()
+    fireResume()
 
     // Foreground return now uses the manual-refresh path
     // (handleManualRefresh → syncSessionOnReconnect(true)): an authoritative
@@ -1876,7 +1887,6 @@ describe('foreground return marks current session read', () => {
     const { session, options } = createSessionInternal()
     mockState.currentSessionId = 'current-s1'
     options.loading.value = false // idle session
-    const handlers = captureForegroundHandlers()
 
     // Baseline loadHistory establishes the snapshot so the foreground call sees
     // newSnapshot === lastMessageSnapshot ('snap-a').
@@ -1885,7 +1895,7 @@ describe('foreground return marks current session read', () => {
     const fetchCountBefore = (globalThis.fetch as ReturnType<typeof vi.fn>).mock.calls.length
 
     // App returns to foreground.
-    handlers[handlers.length - 1]()
+    fireResume()
 
     // Even with an unchanged snapshot the forced reload must fetch history —
     // the lightweight WS-reconnect path (skipIfUnchanged=true) would have
@@ -1941,9 +1951,8 @@ describe('foreground return marks current session read', () => {
       blocks: [{ type: 'thinking', text: 'stale reasoning', think_id: 'th_stale' }],
       createdAt: '2026-01-01T00:00:00Z',
     }]
-    const handlers = captureForegroundHandlers()
 
-    handlers[handlers.length - 1]()
+    fireResume()
 
     await vi.waitFor(() => {
       expect(options.messages.value).toHaveLength(0)
@@ -1955,9 +1964,8 @@ describe('foreground return marks current session read', () => {
     mockAppMode.isAppMode = true
     const session = createForegroundTestSession()
     const onResubscribeStream = lastSessionOptions!.onResubscribeStream as ReturnType<typeof vi.fn>
-    const handlers = captureForegroundHandlers()
 
-    handlers[handlers.length - 1]()
+    fireResume()
 
     await vi.waitFor(() => {
       expect(onResubscribeStream).toHaveBeenCalledWith('current-s1')
@@ -1999,8 +2007,7 @@ describe('foreground return marks current session read', () => {
       })
     })
 
-    const handlers = captureForegroundHandlers()
-    handlers[handlers.length - 1]()
+    fireResume()
 
     // The reopen failed at the transport layer — no toast, empty list.
     await vi.waitFor(() => {
@@ -2044,8 +2051,7 @@ describe('foreground return marks current session read', () => {
     mockUtilsFns.buildMessageSnapshot.mockReturnValue('snap-after')
     options.messages.value = [{ role: 'user', id: 7, content: 'kept', blocks: [] }] as never
 
-    const handlers = captureForegroundHandlers()
-    handlers[handlers.length - 1]()
+    fireResume()
 
     await vi.waitFor(() => {
       expect(options.messages.value).toHaveLength(1)
@@ -2077,8 +2083,7 @@ describe('foreground return marks current session read', () => {
     options.messages.value = existing as never
     const fetchBefore = (globalThis.fetch as ReturnType<typeof vi.fn>).mock.calls.length
 
-    const handlers = captureForegroundHandlers()
-    handlers[handlers.length - 1]()
+    fireResume()
 
     await vi.waitFor(() => {
       expect(onResubscribeStream).toHaveBeenCalledWith('current-s1')
@@ -2109,8 +2114,7 @@ describe('foreground return marks current session read', () => {
     options.messages.value = existing as never
     const fetchBefore = (globalThis.fetch as ReturnType<typeof vi.fn>).mock.calls.length
 
-    const handlers = captureForegroundHandlers()
-    handlers[handlers.length - 1]()
+    fireResume()
 
     await vi.waitFor(() => {
       expect(onResubscribeStream).toHaveBeenCalledWith('current-s1')
@@ -2138,8 +2142,7 @@ describe('foreground return marks current session read', () => {
     options.messages.value = existing as never
     const fetchBefore = (globalThis.fetch as ReturnType<typeof vi.fn>).mock.calls.length
 
-    const handlers = captureForegroundHandlers()
-    handlers[handlers.length - 1]()
+    fireResume()
 
     await vi.waitFor(() => {
       expect(globalThis.fetch).toHaveBeenCalledWith(
@@ -2174,8 +2177,7 @@ describe('foreground return marks current session read', () => {
     const options = lastSessionOptions!
     options.messages.value = [{ role: 'user', id: 9, content: 'kept', blocks: [] }] as never
 
-    const handlers = captureForegroundHandlers()
-    handlers[handlers.length - 1]()
+    fireResume()
 
     await vi.waitFor(() => {
       expect(options.messages.value).toHaveLength(1)
@@ -2193,8 +2195,7 @@ describe('foreground return marks current session read', () => {
     const session = createForegroundTestSession()
     const fetchBefore = (globalThis.fetch as ReturnType<typeof vi.fn>).mock.calls.length
 
-    const handlers = captureForegroundHandlers()
-    handlers[handlers.length - 1]()
+    fireResume()
 
     await vi.waitFor(() => {
       const listFetches = (globalThis.fetch as ReturnType<typeof vi.fn>).mock.calls
@@ -2236,8 +2237,7 @@ describe('foreground return marks current session read', () => {
     mockState.currentSessionId = 'current-s1'
     void session
 
-    const handlers = captureForegroundHandlers()
-    handlers[handlers.length - 1]()
+    fireResume()
 
     // Give the microtask queue room: a concurrent implementation would have
     // requested the list by now.
@@ -2272,8 +2272,7 @@ describe('foreground return marks current session read', () => {
     const existing = [{ role: 'user', id: 11, content: 'kept', blocks: [] }]
     options.messages.value = existing as never
 
-    const handlers = captureForegroundHandlers()
-    handlers[handlers.length - 1]()
+    fireResume()
 
     await vi.waitFor(() => {
       expect(onResubscribeStream).toHaveBeenCalledWith('current-s1')
