@@ -1,28 +1,16 @@
 <template>
-  <div class="git-browse-tree">
-    <template v-for="(node, idx) in displayed" :key="`${node.path}-${idx}`">
-      <div v-if="node.isDir" class="gbt-dir">
-        <FileTreeDirRow
-          :node="node"
-          :depth="depth"
-          :expanded="isExpanded(node, depth)"
-          prefix="gbt"
-          variant="compact"
-          @toggle="toggle(node, depth)"
-        />
-        <GitFileBrowseTree
-          v-if="isExpanded(node, depth)"
-          :nodes="node.children"
-          :depth="depth + 1"
-          :selected-path="selectedPath"
-          @select="(p) => $emit('select', p)"
-        />
-      </div>
+  <FileTreeView
+    class="git-browse-tree"
+    :nodes="treeNodes"
+    prefix="gbt"
+    variant="compact"
+    :icon-size="14"
+    :persist="false"
+  >
+    <template #leaf="{ node }">
       <button
-        v-else
         class="gbt-file"
         :class="{ selected: selectedPath === node.path }"
-        :style="{ paddingLeft: `calc(${depth * 14 + 28} * var(--dp))` }"
         :title="node.path"
         @click="$emit('select', node.path)"
       >
@@ -30,39 +18,30 @@
         <span class="gbt-file-name">{{ node.name }}</span>
       </button>
     </template>
-  </div>
+  </FileTreeView>
 </template>
 
 <script setup>
 import { computed } from 'vue'
+import FileTreeView from '@/components/file/FileTreeView.vue'
 import FileIcon from '@/components/common/FileIcon.vue'
-import FileTreeDirRow from '@/components/common/FileTreeDirRow.vue'
-import { useTreeExpansion } from '@/composables/useTreeExpansion'
-import { buildFilePathTree, isDirCollapsedByDefault } from '@/utils/fileTree'
+import { buildFilePathTree } from '@/utils/fileTree'
 
 defineOptions({ name: 'GitFileBrowseTree' })
 
 const props = defineProps({
-  /** Flat file list (root instance): [{ rel, size }]. */
+  /** Flat file list: [{ rel, size }]. Folded into a tree here; the shared
+   *  skeleton owns recursion, expansion and row geometry. */
   files: { type: Array, default: null },
-  /** Pre-built nodes (recursive instances). */
-  nodes: { type: Array, default: null },
-  depth: { type: Number, default: 0 },
   selectedPath: { type: String, default: '' },
 })
 
 defineEmits(['select'])
 
-const rootNodes = computed(() =>
+const treeNodes = computed(() =>
   buildFilePathTree((props.files || [])
     .filter(f => f?.rel)
     .map(f => ({ path: f.rel, type: 'M' }))),
-)
-const displayed = computed(() => props.nodes?.length ? props.nodes : rootNodes.value)
-
-const { isExpanded, toggle } = useTreeExpansion(
-  () => props.files,
-  { isCollapsedByDefault: isDirCollapsedByDefault },
 )
 </script>
 

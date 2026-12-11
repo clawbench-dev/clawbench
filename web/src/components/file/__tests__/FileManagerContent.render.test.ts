@@ -1234,13 +1234,18 @@ describe('FileManagerContent — tree view interactions', () => {
   it('reveal-in-tree expands ancestors and scrolls without changing the browse root', async () => {
     const wrapper = await mountTreeView()
     const loadSpy = vi.mocked(globalThis.fetch)
-    const callsBefore = loadSpy.mock.calls.length
+    // Count ONLY tree loads: rendering the material folder/file icons also
+    // issues /material-icons/*.svg requests, which must not be mistaken for a
+    // tree reload.
+    const treeLoads = () =>
+      loadSpy.mock.calls.filter(c => String(c[0]).includes('/api/file/list-tree')).length
+    const callsBefore = treeLoads()
 
     window.dispatchEvent(new CustomEvent('highlight-file-item', { detail: { path: 'web/src/main.ts' } }))
     await flushPromises()
 
     // Browse root is untouched — no re-load of the tree was triggered.
-    expect(loadSpy.mock.calls.length).toBe(callsBefore)
+    expect(treeLoads()).toBe(callsBefore)
     expect(wrapper.emitted('navigateDir')).toBeUndefined()
     // The reveal expands the ancestors: the deep leaf becomes rendered, which
     // it was not before (web/src is collapsed by default at depth >= 1).

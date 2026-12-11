@@ -1,13 +1,15 @@
 <template>
   <div class="file-tree-view">
-    <template v-for="node in sortedNodes" :key="node.path">
-      <div v-if="node.isDir" class="ftv-dir">
+    <template v-for="(node, idx) in sortedNodes" :key="`${node.path}#${idx}`">
+      <div v-if="node.isDir" class="ftv-dir" :class="prefix && `${prefix}-dir`">
         <FileTreeDirRow
           :node="node"
           :node-path="leafPath(node)"
           :depth="depth"
           :expanded="isExpanded(node, depth)"
-          prefix="ftv"
+          :prefix="prefix"
+          :variant="variant"
+          :icon-size="iconSize"
           :is-drop-target="dropTargetPath === leafPath(node)"
           :draggable="draggable"
           @dragstart="$emit('dragstart', { node, path: leafPath(node) }, $event)"
@@ -18,6 +20,10 @@
           :nodes="node.children"
           :depth="depth + 1"
           :root-dir="rootDir"
+          :prefix="prefix"
+          :variant="variant"
+          :icon-size="iconSize"
+          :persist="persist"
           :drop-target-path="dropTargetPath"
           :draggable="draggable"
           :sort-field="sortField"
@@ -34,7 +40,7 @@
       <div
         v-else
         class="ftv-leaf-slot"
-        :style="{ paddingLeft: `calc(${depth * 14 + 14} * var(--dp))` }"
+        :style="{ paddingLeft: treeIndent(depth, TREE_INDENT_STEP) }"
       >
         <slot name="leaf" :node="node" :path="leafPath(node)" :depth="depth" />
       </div>
@@ -47,7 +53,7 @@ import { computed, inject, onMounted, provide, ref, watch } from 'vue'
 import FileTreeDirRow from '@/components/common/FileTreeDirRow.vue'
 import { useTreeExpansion } from '@/composables/useTreeExpansion'
 import { readPanelState, writePanelState } from '@/utils/panelState'
-import { isDirCollapsedByDefault } from '@/utils/fileTree'
+import { isDirCollapsedByDefault, TREE_INDENT_STEP, treeIndent } from '@/utils/fileTree'
 import { joinPath } from '@/utils/path'
 
 defineOptions({ name: 'FileTreeView' })
@@ -58,6 +64,15 @@ const props = defineProps({
   depth: { type: Number, default: 0 },
   /** The directory the tree was loaded from, used to build leaf paths. */
   rootDir: { type: String, default: '' },
+  /** Host-specific alias class prefix (e.g. `gft` -> .gft-dir-name). */
+  prefix: { type: String, default: 'ftv' },
+  /** Row density: `default` (bordered) or `compact` (browse picker). */
+  variant: { type: String, default: 'default' },
+  /** Folder glyph size — must match the host's file-row icon size. */
+  iconSize: { type: Number, default: 14 },
+  /** Persist expansion state to panel storage (file manager) or keep it
+   *  in-memory only (git trees, whose roots share the default scope). */
+  persist: { type: Boolean, default: true },
   /** Currently hovered drop target (full path) for internal move drags. */
   dropTargetPath: { type: String, default: '' },
   /** Whether directory rows are draggable (wide screen only). */
@@ -119,19 +134,25 @@ if (isRootTree) {
     () => props.nodes,
     {
       isCollapsedByDefault: isDirCollapsedByDefault,
-      storage: {
-        read: () => (readPanelState('fileTreeExpanded') || [])
-          .filter(p => p.startsWith(scopeKey.value))
-          .map(p => p.slice(scopeKey.value.length)),
-        write: (paths) => {
-          const others = (readPanelState('fileTreeExpanded') || [])
-            .filter(p => !p.startsWith(scopeKey.value))
-          writePanelState('fileTreeExpanded', [
-            ...others,
-            ...paths.map(p => scopeKey.value + p),
-          ])
-        },
-      },
+      // Git trees pass persist=false: they share the default scope with the
+      // file manager's root tree, so writing here would clobber its state.
+      ...(props.persist
+        ? {
+            storage: {
+              read: () => (readPanelState('fileTreeExpanded') || [])
+                .filter(p => p.startsWith(scopeKey.value))
+                .map(p => p.slice(scopeKey.value.length)),
+              write: (paths) => {
+                const others = (readPanelState('fileTreeExpanded') || [])
+                  .filter(p => !p.startsWith(scopeKey.value))
+                writePanelState('fileTreeExpanded', [
+                  ...others,
+                  ...paths.map(p => scopeKey.value + p),
+                ])
+              },
+            },
+          }
+        : {}),
     },
   )
   provide('fileTreeExpansion', expansion)

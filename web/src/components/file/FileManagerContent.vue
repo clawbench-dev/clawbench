@@ -223,6 +223,7 @@
         <FileTreeView
           :nodes="activeTreeRoots"
           :root-dir="treeIsSearch ? '' : (props.currentDir || '')"
+          :icon-size="28"
           :drop-target-path="dropTargetPath || ''"
           :draggable="isWideScreen"
           :sort-field="sortField || ''"

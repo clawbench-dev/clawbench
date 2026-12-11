@@ -5,7 +5,15 @@ import FileTreeDirRow from '@/components/common/FileTreeDirRow.vue'
 
 vi.mock('lucide-vue-next', () => ({
   ChevronRight: { template: '<svg class="chevron" />' },
-  Folder: { template: '<svg class="folder" />' },
+}))
+
+// The folder glyph is now the shared material-icon FileIcon (same as the
+// list/grid views). It loads its <img> asynchronously, so stub it here.
+vi.mock('@/components/common/FileIcon.vue', () => ({
+  default: {
+    props: ['path', 'isDir', 'isDirOpen', 'size'],
+    template: '<img class="file-icon-stub" :data-size="size" :data-dir="isDir" :data-path="path" />',
+  },
 }))
 
 const node = { path: 'web/src', name: 'src', isDir: true, count: 3, children: [] }
@@ -20,6 +28,22 @@ describe('FileTreeDirRow — shared directory chrome', () => {
     expect(wrapper.find('.ftdr-dir-name').text()).toBe('src')
     expect(wrapper.find('.ftdr-dir-count').text()).toBe('3')
     expect(wrapper.find('.ftdr-dir-icon').exists()).toBe(true)
+    wrapper.unmount()
+  })
+
+  it('uses the shared material folder icon at the host-requested size', () => {
+    // The folder glyph must be the SAME FileIcon the list/grid views use,
+    // sized to match the host's file rows — otherwise a folder looks
+    // different (and a different size) inside a tree.
+    const wrapper = mountRow({ iconSize: 28 })
+    const icon = wrapper.find('.ftdr-dir-icon')
+    expect(icon.exists()).toBe(true)
+    expect(icon.attributes('data-dir')).toBe('true')
+    expect(icon.attributes('data-size')).toBe('28')
+    // Looked up by the folder NAME (basename), not the full path: the
+    // material-icon manifest keys bespoke folder glyphs by name, so a nested
+    // folder (`web/src`) must resolve as `src` to keep its own icon.
+    expect(icon.attributes('data-path')).toBe('src')
     wrapper.unmount()
   })
 

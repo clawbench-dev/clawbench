@@ -135,3 +135,15 @@ export function buildFilePathTree<T extends TreeFile>(
 export function isDirCollapsedByDefault(depth: number): boolean {
   return depth >= 1
 }
+
+/** Horizontal step (in design px) applied for each nesting level. */
+export const TREE_INDENT_STEP = 14
+
+/**
+ * Left padding for a tree row at `depth`, as a CSS `calc()` string. The
+ * directory row, the leaf slot and every host derive their indent from this
+ * one helper so the levels never drift apart.
+ */
+export function treeIndent(depth: number, extra = 0): string {
+  return `calc(${depth * TREE_INDENT_STEP + extra} * var(--dp))`
+}

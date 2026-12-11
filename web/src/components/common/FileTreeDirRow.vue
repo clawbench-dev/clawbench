@@ -6,7 +6,7 @@
       prefix && `${prefix}-dir-row`,
       { 'drag-target': isDropTarget },
     ]"
-    :style="{ paddingLeft: `calc(${depth * 14 + 14} * var(--dp))` }"
+    :style="{ paddingLeft: treeIndent(depth, TREE_INDENT_STEP) }"
     :aria-expanded="expanded"
     :data-action="'dir'"
     :data-path="nodePath || node.path"
@@ -19,10 +19,13 @@
       :class="[prefix && `${prefix}-chevron`, { expanded }]"
       :size="14"
     />
-    <Folder
+    <FileIcon
       class="ftdr-dir-icon"
       :class="prefix && `${prefix}-dir-icon`"
-      :size="14"
+      :path="node.name"
+      :is-dir="true"
+      :is-dir-open="expanded"
+      :size="iconSize"
     />
     <span class="ftdr-dir-name" :class="prefix && `${prefix}-dir-name`" :title="node.path">{{ node.name }}</span>
     <span class="ftdr-dir-count" :class="prefix && `${prefix}-dir-count`">{{ node.count }}</span>
@@ -30,7 +33,9 @@
 </template>
 
 <script setup>
-import { ChevronRight, Folder } from 'lucide-vue-next'
+import { ChevronRight } from 'lucide-vue-next'
+import FileIcon from '@/components/common/FileIcon.vue'
+import { TREE_INDENT_STEP, treeIndent } from '@/utils/fileTree'
 
 /**
  * The directory row of a file tree, shared by the git history trees and the
@@ -42,6 +47,13 @@ import { ChevronRight, Folder } from 'lucide-vue-next'
  * `prefix` re-exposes the host's historic class names (e.g. `gft` -> .gft-dir-name)
  * so existing tests and scoped styles keep working after the extraction.
  * File rows stay host-specific — only this directory chrome is common.
+ *
+ * The folder glyph is the SAME material icon the list/grid views use
+ * (FileIcon with isDir), sized to match the host's file rows, so a folder
+ * looks identical whether it appears flat or inside a tree. It is keyed by
+ * the folder NAME (not the full path): the material-icon manifest maps folder
+ * names (`android`, `src`, `api`, …) to bespoke glyphs, so a nested folder
+ * must be looked up by its basename or it falls back to the generic folder.
  */
 defineProps({
   node: { type: Object, required: true },
@@ -49,6 +61,8 @@ defineProps({
   expanded: { type: Boolean, default: false },
   variant: { type: String, default: 'default' },
   prefix: { type: String, default: '' },
+  /** Folder glyph size — must match the host's file-row icon size. */
+  iconSize: { type: Number, default: 14 },
   /** Full path for drop-target identity (tree nodes are relative to rootDir). */
   nodePath: { type: String, default: '' },
   /** Whether this directory is the current internal-move drop target. */
