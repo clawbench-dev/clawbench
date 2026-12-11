@@ -13,11 +13,11 @@ import (
 // 他复制过去之后会在应用中心里看到一个"坏应用"，而原因与他无关。所以这里用
 // 平台自己的 LoadManifest 校验它，而不是另写一套断言。
 func TestScaffoldAppIsInstallable(t *testing.T) {
-	dir := filepath.Join("..", "..", "scaffold", "app")
+	dir := filepath.Join("..", "..", "hosted-apps-dev", "scaffold")
 
 	m, err := LoadManifest(filepath.Join(dir, "manifest.json"))
 	if err != nil {
-		t.Fatalf("scaffold/app/manifest.json 通不过平台校验: %v", err)
+		t.Fatalf("hosted-apps-dev/scaffold/manifest.json 通不过平台校验: %v", err)
 	}
 
 	// 脚手架刻意不带进程：复制走的人绝大多数不需要后端，而有后端的复杂度
@@ -58,8 +58,8 @@ func TestScaffoldAppIsInstallable(t *testing.T) {
 // 第二个是相对路径，且不能写成平台自己的接口（如 `/api/chat`）。
 func TestScaffoldDocsUseUsableCalls(t *testing.T) {
 	files := map[string]string{
-		"AGENTS.md": filepath.Join("..", "..", "scaffold", "AGENTS.md"),
-		"app.js":    filepath.Join("..", "..", "scaffold", "app", "app.js"),
+		"AGENTS.md": filepath.Join("..", "..", "hosted-apps-dev", "AGENTS.md"),
+		"app.js":    filepath.Join("..", "..", "hosted-apps-dev", "scaffold", "app.js"),
 	}
 	// 平台自己的接口前缀：应用写这些一定是搞错了对象（那是平台的功能，不是它的后端）。
 	platformOnly := []string{"/api/chat", "/api/sessions", "/api/agents", "/api/config"}

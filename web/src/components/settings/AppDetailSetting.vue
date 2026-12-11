@@ -1,0 +1,731 @@
+<template>
+  <!-- 应用已经没了（删掉、或者目录被手动移走）。和智能体详情页同一条规矩：
+       深层链接和导航栈里可能残留一个已不存在的 id，不能渲染成一张空白页。 -->
+  <div v-if="missing" class="acd acd--missing">
+    <Boxes :size="32" class="acd__missing-icon" />
+    <span class="acd__missing-title">{{ t('appCenter.detail.notFound') }}</span>
+    <span class="acd__missing-hint">{{ t('appCenter.detail.notFoundHint') }}</span>
+    <button class="fbtn fbtn-primary" @click="emit('back')">
+      <ArrowLeft :size="14" />
+      <span>{{ t('appCenter.detail.back') }}</span>
+    </button>
+  </div>
+
+  <div v-else class="acd">
+    <!-- ── 概览 ── -->
+    <SettingsCard :title="t('appCenter.detail.overviewTitle')">
+      <template #actions>
+        <RefreshButton
+          class="refresh-btn"
+          :loading="loading"
+          :disabled="loading"
+          :title="t('hostApps.refresh')"
+          @click="refreshAll"
+        />
+      </template>
+
+      <div class="acd-head">
+        <img v-if="detail?.icon" class="acd-head__icon" :src="detail.icon" alt="" aria-hidden="true" />
+        <Boxes v-else class="acd-head__icon acd-head__icon--default" :size="36" />
+        <div class="acd-head__text">
+          <div class="acd-head__name">
+            {{ detail?.name || appId }}
+            <!-- 版本紧跟名字：问「我装的是哪一版」时第一眼就要看到。 -->
+            <span v-if="detail?.version" class="acd-version">v{{ detail.version }}</span>
+          </div>
+          <p v-if="detail?.description" class="acd-head__desc">{{ detail.description }}</p>
+          <p v-if="detail?.author" class="acd-head__author">{{ t('appCenter.detail.author', { author: detail.author }) }}</p>
+          <div class="acd-head__tags">
+            <span class="acd-tag">{{ kindLabel }}</span>
+            <span v-if="detail?.kind === 'hosted'" class="acd-tag">{{ stateLabel }}</span>
+            <span v-if="detail?.hidden" class="acd-tag">{{ t('appCenter.hiddenTag') }}</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- 坏在哪：原样显示，和列表页同一条规矩——用户不需要自己去翻日志。 -->
+      <p v-if="detail?.broken" class="acd-reason">{{ detail.broken }}</p>
+
+      <div class="acd-actions">
+        <button
+          v-if="detail?.kind === 'hosted' && detail.runtime.state !== 'running'"
+          class="fbtn"
+          :disabled="busy"
+          @click="onStart"
+        >{{ t('hostApps.start') }}</button>
+        <button
+          v-if="detail?.kind === 'hosted' && detail.runtime.state === 'running'"
+          class="fbtn"
+          :disabled="busy"
+          @click="onStop"
+        >{{ t('hostApps.stop') }}</button>
+        <button class="fbtn fbtn-danger" :disabled="busy" @click="onDelete">
+          {{ t('hostApps.remove') }}
+        </button>
+      </div>
+    </SettingsCard>
+
+    <!-- ── 运行状态（只有带后台的应用有） ── -->
+    <SettingsCard v-if="detail?.kind === 'hosted'" :title="t('appCenter.detail.runtimeTitle')">
+      <dl class="acd-kv">
+        <dt>{{ t('appCenter.detail.port') }}</dt>
+        <dd>{{ detail.runtime.port || '—' }}</dd>
+
+        <dt>{{ t('appCenter.detail.pid') }}</dt>
+        <dd>{{ detail.runtime.pid || '—' }}</dd>
+
+        <dt>{{ t('appCenter.detail.uptime') }}</dt>
+        <dd>{{ uptimeText }}</dd>
+
+        <dt>{{ t('appCenter.detail.healthCheck') }}</dt>
+        <dd>
+          <template v-if="detail.healthPath">{{ detail.healthPath }}</template>
+          <span v-else class="acd-dim">{{ t('appCenter.detail.healthCheckNone') }}</span>
+        </dd>
+
+        <!-- 进程守护：这一行直接回答"它挂了会不会自己起来"。 -->
+        <dt>{{ t('appCenter.detail.restartOnFailure') }}</dt>
+        <dd>
+          <template v-if="detail.restartOnFailure">{{ t('appCenter.detail.on') }}</template>
+          <span v-else class="acd-dim">{{ t('appCenter.detail.off') }}</span>
+        </dd>
+      </dl>
+
+      <p v-if="detail.runtime.lastError" class="acd-reason">{{ detail.runtime.lastError }}</p>
+    </SettingsCard>
+
+    <!-- ── 配置：清单原文 ── -->
+    <SettingsCard :title="t('appCenter.detail.configTitle')">
+      <div class="acd-block">
+        <div class="acd-block__label">{{ t('appCenter.detail.dir') }}</div>
+        <div class="acd-pathrow">
+          <code class="acd-code">{{ detail?.dir || '—' }}</code>
+          <button type="button" class="fbtn" @click="copy(detail?.dir, 'dir')">
+            {{ copied === 'dir' ? t('appCenter.install.copied') : t('appCenter.install.copy') }}
+          </button>
+        </div>
+      </div>
+
+      <div v-if="detail?.kind === 'hosted'" class="acd-block">
+        <div class="acd-block__label">{{ t('appCenter.detail.command') }}</div>
+        <code class="acd-code">{{ commandText }}</code>
+      </div>
+
+      <div v-if="detail?.workingDir" class="acd-block">
+        <div class="acd-block__label">{{ t('appCenter.detail.workingDir') }}</div>
+        <code class="acd-code">{{ detail.workingDir }}</code>
+      </div>
+
+      <div v-if="envRows.length" class="acd-block">
+        <div class="acd-block__label">{{ t('appCenter.detail.env') }}</div>
+        <dl class="acd-kv">
+          <template v-for="row in envRows" :key="row.key">
+            <dt><code>{{ row.key }}</code></dt>
+            <dd><code>{{ row.value }}</code></dd>
+          </template>
+        </dl>
+      </div>
+
+      <div v-if="detail?.capabilities?.length" class="acd-block">
+        <div class="acd-block__label">{{ t('appCenter.detail.capabilities') }}</div>
+        <p class="acd-note">{{ t('appCenter.detail.capabilitiesHint') }}</p>
+        <div class="acd-chips">
+          <span v-for="cap in detail.capabilities" :key="cap" class="acd-chip">{{ cap }}</span>
+        </div>
+      </div>
+
+      <div v-if="detail?.mcp?.length" class="acd-block">
+        <div class="acd-block__label">{{ t('appCenter.detail.mcp') }}</div>
+        <p class="acd-note">{{ t('appCenter.detail.mcpHint') }}</p>
+        <dl class="acd-kv">
+          <template v-for="s in detail.mcp" :key="s.name">
+            <dt><code>{{ s.name }}</code></dt>
+            <dd>{{ s.transport }}</dd>
+          </template>
+        </dl>
+      </div>
+
+      <!-- 卡片可以有多张：一张一块，标签就是它们的名字。 -->
+      <div v-if="detail?.cards?.length" class="acd-block">
+        <div class="acd-block__label">
+          {{ t('appCenter.detail.cards') }}
+          <span class="acd-count">{{ detail.cards.length }}</span>
+        </div>
+        <p class="acd-note">{{ t('appCenter.detail.cardsHint') }}</p>
+        <div v-for="c in detail.cards" :key="c.tag" class="acd-carditem">
+          <code class="acd-carditem__tag">&lt;{{ c.tag }} /&gt;</code>
+          <span v-if="c.title" class="acd-carditem__title">{{ c.title }}</span>
+          <span v-if="c.entry" class="acd-carditem__entry">{{ c.entry }}</span>
+        </div>
+      </div>
+
+      <!-- 技能：装完应用顺带获得的「模型知道怎么做这件事」。
+           它不在清单里，是 skills/ 目录里放进去就被扫到的。 -->
+      <div v-if="detail?.skills?.length" class="acd-block">
+        <div class="acd-block__label">
+          {{ t('appCenter.detail.skills') }}
+          <span class="acd-count">{{ detail.skills.length }}</span>
+        </div>
+        <p class="acd-note">{{ t('appCenter.detail.skillsHint') }}</p>
+        <div v-for="sk in detail.skills" :key="sk.name" class="acd-skill">
+          <div class="acd-skill__head">
+            <code class="acd-skill__name">{{ sk.name }}</code>
+            <!-- 名字和目录名不一致：平台仍会注入，但不能当斜杠命令用。 -->
+            <span v-if="sk.nameMismatch" class="acd-skill__warn">{{ t('appCenter.detail.skillNameMismatch') }}</span>
+          </div>
+          <p v-if="sk.description" class="acd-skill__desc">{{ sk.description }}</p>
+        </div>
+      </div>
+    </SettingsCard>
+
+    <!-- ── 日志 ── -->
+    <SettingsCard v-if="detail?.kind === 'hosted'" :title="t('appCenter.detail.logTitle')">
+      <template #actions>
+        <RefreshButton
+          class="refresh-btn"
+          :loading="logLoading"
+          :disabled="logLoading"
+          :title="t('hostApps.refresh')"
+          @click="reloadLog"
+        />
+      </template>
+
+      <div class="acd-block">
+        <div class="acd-pathrow">
+          <code class="acd-code">{{ detail.logPath || '—' }}</code>
+          <button type="button" class="fbtn" @click="copy(detail.logPath, 'log')">
+            {{ copied === 'log' ? t('appCenter.install.copied') : t('appCenter.install.copy') }}
+          </button>
+        </div>
+      </div>
+
+      <div class="acd-block">
+        <pre v-if="logLines.length" class="acd-log" data-app-log>{{ logText }}</pre>
+        <p v-else class="acd-note">
+          {{ logError || t('appCenter.detail.logEmpty') }}
+        </p>
+        <p v-if="logLines.length" class="acd-hint">{{ t('appCenter.detail.logTailHint', { n: logLines.length }) }}</p>
+      </div>
+    </SettingsCard>
+  </div>
+</template>
+
+<script setup lang="ts">
+import { computed, onMounted, ref, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
+import { ArrowLeft, Boxes } from 'lucide-vue-next'
+import SettingsCard from './SettingsCard.vue'
+import RefreshButton from '@/components/common/RefreshButton.vue'
+import { useDialog } from '@/composables/useDialog'
+import { useToast } from '@/composables/useToast'
+import {
+  deleteHostApp,
+  loadHostAppDetail,
+  loadHostAppLog,
+  startHostApp,
+  stopHostApp,
+  useHostApps,
+  type HostAppDetail,
+} from '@/composables/useHostApps'
+
+/**
+ * 应用详情页——应用中心里点一行进来的那一页。
+ *
+ * 为什么值得单独一页：列表每行只能回答"叫什么、带不带后台、在不在跑"。而用户
+ * 真需要应用中心的时候，问的是另外几个问题——「它为什么起不来」「它到底能调
+ * 平台哪些能力」「端口是几号、我要不要自己去 curl 一下」「崩了会不会自己起来」。
+ * 这些答案一半在清单里、一半在运行态里，只有摊开成一页才看得清。
+ *
+ * 它**只读**：改配置仍然要改 manifest.json（清单是唯一来源，见 apphost 包注释）。
+ * 这里给的是"看得见"，不是"能改"——在界面上改清单等于让目录和数据库两份真相打架。
+ */
+const props = defineProps<{ appId: string }>()
+const emit = defineEmits<{
+  (e: 'back'): void
+  (e: 'deleted'): void
+}>()
+
+const { t } = useI18n()
+const dialog = useDialog()
+const toast = useToast()
+const { reload: reloadList, apps, broken, loaded } = useHostApps()
+
+const detail = ref<HostAppDetail | null>(null)
+const loading = ref(false)
+const busy = ref(false)
+/** 详情确实查不到（404）。和"请求失败"分开：前者该显示"没了"，后者该重试。 */
+const missing = ref(false)
+const logLines = ref<string[]>([])
+const logLoading = ref(false)
+const logError = ref<string | null>(null)
+const copied = ref('')
+
+/** 列表已经拉过、而这个 id 在好坏两边都不在——说明它真的没了。 */
+const missingFromList = computed(() => {
+  if (!loaded.value) return false
+  return !apps.value.some(a => a.id === props.appId) && !broken.value.some(b => b.id === props.appId)
+})
+
+async function loadDetail(): Promise<void> {
+  loading.value = true
+  try {
+    detail.value = await loadHostAppDetail(props.appId)
+    missing.value = false
+  } catch {
+    // 404 和网络错误的区别只在"还值不值得重试"，对用户来说都是"打不开"。
+    // 用列表的结论做判据：列表里也没有它 → 已删除；列表里有它 → 请求失败。
+    detail.value = null
+    missing.value = missingFromList.value
+  } finally {
+    loading.value = false
+  }
+}
+
+async function reloadLog(): Promise<void> {
+  // 不看 detail 是否已经就位：refreshAll 是并发拉详情和日志的，先等详情会让
+  // 日志白白晚一轮；而"这个应用到底有没有日志"由服务端说了算（纯前端应用
+  // 返回空数组），前端多拉一次不会有副作用。
+  logLoading.value = true
+  try {
+    const res = await loadHostAppLog(props.appId)
+    logLines.value = res.lines
+    logError.value = res.error
+  } finally {
+    logLoading.value = false
+  }
+}
+
+async function refreshAll(): Promise<void> {
+  await Promise.all([loadDetail(), reloadLog(), reloadList()])
+}
+
+const kindLabel = computed(() => {
+  const k = detail.value?.kind
+  if (k === 'hosted') return t('hostApps.kindHosted')
+  if (k === 'frontend') return t('hostApps.kindFrontend')
+  return ''
+})
+
+const stateLabel = computed(() => {
+  switch (detail.value?.runtime.state) {
+    case 'running': return t('hostApps.stateRunning')
+    case 'starting': return t('hostApps.stateStarting')
+    case 'failed': return t('hostApps.stateFailed')
+    default: return t('hostApps.stateStopped')
+  }
+})
+
+/** 启动命令拼成一行：用户要核对的就是"我写的那行对不对"。 */
+const commandText = computed(() => {
+  const cmd = detail.value?.command
+  return cmd?.length ? cmd.join(' ') : '—'
+})
+
+const envRows = computed(() => {
+  const env = detail.value?.env
+  if (!env) return []
+  return Object.keys(env).sort().map(key => ({ key, value: env[key] }))
+})
+
+const logText = computed(() => logLines.value.join('\n'))
+
+/**
+ * 已经跑了多久。
+ *
+ * 只在 running 且有 startedAt 时算：一个停了的应用显示"已运行 3 小时"是撒谎。
+ * 用 detail 里的 startedAt 而不是本地计时器——进程重启后本地那份就错了。
+ */
+const uptimeText = computed(() => {
+  const d = detail.value
+  if (!d || d.runtime.state !== 'running' || !d.runtime.startedAt) return '—'
+  const secs = Math.max(0, Math.floor(Date.now() / 1000 - d.runtime.startedAt))
+  if (secs < 60) return t('appCenter.detail.uptimeSeconds', { n: secs })
+  if (secs < 3600) return t('appCenter.detail.uptimeMinutes', { n: Math.floor(secs / 60) })
+  if (secs < 86400) return t('appCenter.detail.uptimeHours', { n: Math.floor(secs / 3600) })
+  return t('appCenter.detail.uptimeDays', { n: Math.floor(secs / 86400) })
+})
+
+async function copy(text: string | undefined, which: string): Promise<void> {
+  if (!text) return
+  try {
+    await navigator.clipboard.writeText(text)
+    copied.value = which
+    setTimeout(() => { if (copied.value === which) copied.value = '' }, 1500)
+  } catch {
+    copied.value = ''
+  }
+}
+
+async function onStart(): Promise<void> {
+  busy.value = true
+  try {
+    const res = await startHostApp(props.appId)
+    if (!res.runtime) {
+      toast.show(t('hostApps.opFailed', { error: res.error || t('hostApps.opFailedGeneric') }), {
+        type: 'error', duration: 4000,
+      })
+      return
+    }
+    await loadDetail()
+    await reloadLog()
+  } finally {
+    busy.value = false
+  }
+}
+
+async function onStop(): Promise<void> {
+  busy.value = true
+  try {
+    const res = await stopHostApp(props.appId)
+    if (!res.runtime) {
+      toast.show(t('hostApps.opFailed', { error: res.error || t('hostApps.opFailedGeneric') }), {
+        type: 'error', duration: 4000,
+      })
+      return
+    }
+    await loadDetail()
+  } finally {
+    busy.value = false
+  }
+}
+
+async function onDelete(): Promise<void> {
+  const name = detail.value?.name || props.appId
+  const ok = await dialog.confirm(t('hostApps.removeConfirm', { name }), {
+    title: t('hostApps.remove'),
+    confirmText: t('hostApps.remove'),
+    dangerous: true,
+  })
+  if (!ok) return
+  busy.value = true
+  try {
+    const removed = await deleteHostApp(props.appId)
+    if (!removed.ok) {
+      toast.show(t('hostApps.removeFailed', { error: removed.error || t('hostApps.opFailedGeneric') }), {
+        type: 'error', duration: 4000,
+      })
+      return
+    }
+    await reloadList()
+    emit('deleted')
+  } finally {
+    busy.value = false
+  }
+}
+
+// 换一个应用（导航栈里点了另一行）要重新拉，而不是复用上一条。
+watch(() => props.appId, () => { void refreshAll() }, { immediate: true })
+
+onMounted(() => { void refreshAll() })
+</script>
+
+<style scoped>
+.acd {
+  display: flex;
+  flex-direction: column;
+  padding: var(--space-4);
+  background: var(--panel-page-bg);
+  min-height: 100%;
+}
+
+.acd > :deep(.settings-card:last-child) {
+  margin-bottom: 0;
+}
+
+/* ── 找不到 ── */
+
+.acd--missing {
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-3);
+  text-align: center;
+}
+
+.acd__missing-icon {
+  color: var(--text-muted);
+}
+
+.acd__missing-title {
+  font-size: var(--font-size-md);
+  font-weight: var(--font-weight-semibold);
+  color: var(--text-primary);
+}
+
+.acd__missing-hint {
+  font-size: var(--font-size-sm);
+  color: var(--text-muted);
+}
+
+/* ── 概览 ── */
+
+.acd-head {
+  display: flex;
+  gap: var(--space-4);
+  align-items: flex-start;
+  padding: var(--space-4) var(--space-7);
+}
+
+.acd-head__icon {
+  flex: none;
+  width: calc(40 * var(--dp));
+  height: calc(40 * var(--dp));
+  object-fit: contain;
+  border-radius: var(--radius-sm);
+}
+
+.acd-head__icon--default {
+  color: var(--text-muted);
+}
+
+.acd-head__text {
+  flex: 1;
+  min-width: 0;
+}
+
+.acd-head__name {
+  font-size: var(--font-size-lg);
+  font-weight: var(--font-weight-semibold);
+  color: var(--text-primary);
+}
+
+.acd-head__desc {
+  margin: var(--space-2) 0 0;
+  font-size: var(--font-size-sm);
+  color: var(--text-secondary);
+  line-height: 1.6;
+}
+
+.acd-head__tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-top: var(--space-3);
+}
+
+.acd-tag {
+  padding: 0 var(--space-3);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-full);
+  font-size: var(--font-size-2xs, 11px);
+  color: var(--text-muted);
+}
+
+.acd-reason {
+  margin: 0;
+  padding: 0 var(--space-7) var(--space-3);
+  font-size: var(--font-size-sm);
+  color: #ef4444;
+  word-break: break-all;
+}
+
+.acd-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  padding: 0 var(--space-7) var(--space-4);
+}
+
+/* ── 分段与键值 ── */
+
+.acd-block {
+  padding: var(--space-4) var(--space-7);
+  border-top: 0.5px solid var(--border-color);
+}
+
+.acd-block:first-child {
+  border-top: 0;
+}
+
+.acd-block__label {
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-semibold);
+  color: var(--text-primary);
+  margin-bottom: var(--space-2);
+}
+
+.acd-kv {
+  display: grid;
+  grid-template-columns: minmax(calc(90 * var(--dp)), auto) 1fr;
+  gap: var(--space-2) var(--space-4);
+  margin: 0;
+  padding: var(--space-4) var(--space-7);
+}
+
+.acd-block .acd-kv {
+  padding: 0;
+}
+
+.acd-kv dt {
+  font-size: var(--font-size-sm);
+  color: var(--text-muted);
+}
+
+.acd-kv dd {
+  margin: 0;
+  font-size: var(--font-size-sm);
+  color: var(--text-primary);
+  word-break: break-all;
+}
+
+.acd-dim {
+  color: var(--text-muted);
+}
+
+.acd-note {
+  margin: 0 0 var(--space-3);
+  font-size: var(--font-size-sm);
+  color: var(--text-muted);
+  line-height: 1.6;
+}
+
+.acd-hint {
+  margin: var(--space-2) 0 0;
+  font-size: var(--font-size-2xs, 11px);
+  color: var(--text-muted);
+}
+
+.acd-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.acd-chip {
+  padding: 2px var(--space-3);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+  background: var(--bg-secondary);
+  font-family: var(--font-mono);
+  font-size: var(--font-size-2xs, 11px);
+  color: var(--text-primary);
+}
+
+.acd-pathrow {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+}
+
+.acd-code {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: block;
+  padding: var(--space-2) var(--space-4);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+  font-size: var(--font-size-sm);
+  overflow-x: auto;
+  white-space: nowrap;
+}
+
+.acd-version {
+  margin-left: var(--space-2);
+  font-size: var(--font-size-sm);
+  font-weight: normal;
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+}
+
+.acd-head__author {
+  margin: var(--space-2) 0 0;
+  font-size: var(--font-size-2xs, 11px);
+  color: var(--text-muted);
+}
+
+/* 卡片 / 技能条目的计数：一屏里一眼看出"它声明了几个"。 */
+.acd-count {
+  margin-left: var(--space-2);
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-full);
+  background: var(--bg-secondary);
+  font-size: var(--font-size-2xs, 11px);
+  font-weight: normal;
+  color: var(--text-muted);
+}
+
+.acd-carditem {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+  padding: var(--space-2) 0;
+  border-top: 0.5px solid var(--border-color);
+}
+
+.acd-carditem:first-of-type {
+  border-top: 0;
+}
+
+.acd-carditem__tag {
+  font-family: var(--font-mono);
+  font-size: var(--font-size-sm);
+  color: var(--text-primary);
+}
+
+.acd-carditem__title {
+  font-size: var(--font-size-sm);
+  color: var(--text-secondary);
+}
+
+.acd-carditem__entry {
+  font-family: var(--font-mono);
+  font-size: var(--font-size-2xs, 11px);
+  color: var(--text-muted);
+}
+
+.acd-skill {
+  padding: var(--space-3) 0;
+  border-top: 0.5px solid var(--border-color);
+}
+
+.acd-skill:first-of-type {
+  border-top: 0;
+}
+
+.acd-skill__head {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+}
+
+.acd-skill__name {
+  font-family: var(--font-mono);
+  font-size: var(--font-size-sm);
+  color: var(--text-primary);
+}
+
+.acd-skill__warn {
+  font-size: var(--font-size-2xs, 11px);
+  color: #d97706;
+}
+
+.acd-skill__desc {
+  margin: var(--space-2) 0 0;
+  font-size: var(--font-size-sm);
+  color: var(--text-secondary);
+  line-height: 1.6;
+}
+
+/* 日志区：高度有上限，否则一大段日志会把整页挤成一根长条。
+   等宽 + 保留换行是硬要求——日志的缩进和栈对齐本身就是信息。 */
+.acd-log {
+  margin: 0;
+  max-height: calc(320 * var(--dp));
+  overflow: auto;
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+  font-size: var(--font-size-2xs, 11px);
+  line-height: 1.5;
+  white-space: pre;
+  tab-size: 4;
+}
+</style>

@@ -885,6 +885,48 @@ paths:
         "404":
           description: 应用不存在
 
+  /api/apps/{id}/detail:
+    get:
+      tags: [Apps]
+      summary: 某个应用的完整信息（应用中心详情页）
+      description: >
+        比 /status 更全：返回清单原文（command、env、healthPath、
+        restartOnFailure、version、author）、能力白名单、MCP 服务、**全部**
+        卡片声明（应用可以声明多张）、应用目录与日志路径、从 skills/ 目录扫到的
+        技能，以及运行态快照。清单读不起来的应用也能查，此时只有 id、name、dir 和 broken 有值。
+      operationId: appsDetail
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: 应用详情
+        "404":
+          description: 应用不存在
+
+  /api/apps/{id}/log:
+    get:
+      tags: [Apps]
+      summary: 应用日志的尾部（最多 200 行）
+      description: >
+        读应用目录下的 app.log，只从末尾读（最多 256KB）。路径由平台自己
+        拼出来，不接受任何路径参数。只有页面的应用（无进程）返回空数组。
+      operationId: appsLog
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          description: 日志行
+        "404":
+          description: 应用不存在
+
   /api/apps/{id}/invoke:
     post:
       tags: [Apps]

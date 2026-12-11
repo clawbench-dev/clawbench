@@ -67,6 +67,22 @@ type Manifest struct {
 	// Description 一句话说明，显示在应用列表里。
 	Description string `json:"description,omitempty"`
 
+	// Version 是应用自己的版本号，如 "1.0.2"。
+	//
+	// 可选。平台**不做任何比较**：装同名应用就是整个覆盖，不看谁是新的。
+	// 写它是因为"我现在装的是哪一版"这件事本身要有个答案——详情页会显示它，
+	// 应用市场那类功能将来也要靠它，但那是后来的事。
+	//
+	// 只校验形状（点分数字），不校验大小关系：手写清单里写 "1.0.2-beta" 这类
+	// 预发布标记是合理的，而要求平台理解语义化版本就超出它的职责了。
+	Version string `json:"version,omitempty"`
+
+	// Author 是作者/发布者，用于在详情页说清"这是谁做的"。
+	//
+	// 自由文本：可以是名字、组织名，也可以是仓库地址。平台不解析它，也不据此
+	// 做任何权限判断——**它只是展示信息，不能当成可信来源**。
+	Author string `json:"author,omitempty"`
+
 	// Icon 是应用自己的图标，相对应用目录的路径（如 "icon.svg"）。
 	//
 	// 读不起来或格式不认时**不影响应用可用**，只是退回默认图标：图标是装饰，
@@ -111,13 +127,29 @@ type Manifest struct {
 	// 它只负责在聊天里渲染卡片，作为一个可打开的页签没有意义。
 	Hidden bool `json:"hidden,omitempty"`
 
-	// Card 把这个应用声明成一种聊天卡片。两种形态都可以声明：卡片是一个同页
-	// 模块，不需要进程；带后台的应用可以让模块通过 request 读自己的后端。
+	// Cards 是这个应用声明的聊天卡片，**可以声明多张**。
+	//
+	// 两种形态都可以声明：卡片是一个同页模块，不需要进程；带后台的应用可以让
+	// 模块通过 request 读自己的后端。
 	//
 	// 声明之后，模型按 Prompt 的格式输出标签，平台在回合结束时把标签换成卡片块，
 	// 聊天里再加载这个应用的模块来渲染。卡片长什么样、点了做什么都在应用里，
 	// 平台只负责"哪张卡、什么数据、能做什么"。
-	Card *Card `json:"card,omitempty"`
+	//
+	// JSON 里写成 `"cards": [...]`。**旧的单张写法 `"card": {...}` 仍然接受**，
+	// 读进来当成只有一张——已有应用不用改，也不该因为一次结构升级就装不上了。
+	Cards []Card `json:"cards,omitempty"`
+
+	// LegacyCard 承接旧的单张写法 `"card": {...}`。
+	//
+	// 必须是导出字段：encoding/json 看不见非导出字段，写成小写会让旧清单直接
+	// 撞上 DisallowUnknownFields（现象是"以前能装的应用现在装不上"）。
+	// 代码一律用 Cards，这个字段只在读 JSON 的那一瞬间有意义。
+	LegacyCard *Card `json:"card,omitempty"`
+
+	// conflictLegacyAndCards 记下"两种写法同时出现"。放在结构体里是因为
+	// normalizeCards 没法把错误返回给调用方，而校验顺序又不能提前。
+	conflictLegacyAndCards bool
 
 	// Outbound 声明这个应用能访问的外部服务，键是服务名。
 	//
@@ -197,6 +229,12 @@ type CardAttribute struct {
 // 路由片段和令牌里的一个字段，放宽任何一个字符都要在三个地方同时防注入。
 var idPattern = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,62}[a-z0-9])?$`)
 
+// versionPattern 是版本号允许的形状：点分数字，可带预发布和构建标记。
+//
+// 刻意**不**追求完整的语义化版本规范：第几段有多少位、预发布怎么排序，对
+// "显示给人看"都没有意义。挡住的只是明显写错的东西——空串、纯文字、带空格。
+var versionPattern = regexp.MustCompile(`^[0-9]+(\.[0-9]+)*([-+][0-9A-Za-z.-]+)?$`)
+
 // Validate 校验清单是否可用。返回的错误是给用户看的，要说清哪个字段不对。
 func (m *Manifest) Validate() error {
 	if m.ID == "" {
@@ -214,12 +252,33 @@ func (m *Manifest) Validate() error {
 	if strings.TrimSpace(m.Name) == "" {
 		return fmt.Errorf("name is required")
 	}
+	// 版本号：可选，写了就得像个版本号。空格是最常见的误输入（"1.0.0 "），
+	// 那种值在详情页上看着正常，实际却对不上任何东西。
+	if v := strings.TrimSpace(m.Version); v != "" {
+		if !versionPattern.MatchString(v) {
+			return fmt.Errorf("version %q is invalid: use numbers separated by dots, e.g. \"1.0.2\"", m.Version)
+		}
+		m.Version = v
+	}
+	// 作者：可选，只去掉首尾空白。长度挡一下，免得一篇文章塞进清单。
+	if a := strings.TrimSpace(m.Author); a != "" {
+		if len([]rune(a)) > 200 {
+			return fmt.Errorf("author is too long: keep it under 200 characters")
+		}
+		m.Author = a
+	}
 
 	if err := m.validateKindFields(); err != nil {
 		return err
 	}
 
-	if m.Hidden && m.Card == nil {
+	// 旧写法先并进新字段，之后所有判断只看 Cards。
+	m.normalizeCards()
+	if m.conflictLegacyAndCards {
+		return fmt.Errorf(`declare either "cards" or the legacy "card", not both`)
+	}
+
+	if m.Hidden && len(m.Cards) == 0 {
 		return fmt.Errorf("hidden requires a card declaration: a hidden app with no card is unreachable")
 	}
 
@@ -231,8 +290,8 @@ func (m *Manifest) Validate() error {
 		}
 	}
 
-	if m.Card != nil {
-		if err := m.validateCard(); err != nil {
+	if len(m.Cards) > 0 {
+		if err := m.validateCards(); err != nil {
 			return err
 		}
 	}
@@ -468,32 +527,64 @@ func validateHTTPURL(field, raw string) error {
 	return nil
 }
 
-func (m *Manifest) validateCard() error {
-	spec, _ := m.CardSpec()
-	if err := cardkit.Validate(spec); err != nil {
-		return err
+// normalizeCards 把旧的单张 `card` 并进 `cards`，并清空旧字段。
+//
+// 两边都写是错的：那说明作者以为自己在加一张，实际得到两张或者一张被忽略。
+// 与其猜，不如让它当场失败。
+func (m *Manifest) normalizeCards() {
+	if m.LegacyCard != nil && len(m.Cards) > 0 {
+		// 标记出来，由 Validate 统一报错（这里没法把错误返回给调用方）。
+		// **不清空 LegacyCard**：清掉之后 Validate 就再也看不出冲突了。
+		m.conflictLegacyAndCards = true
+		return
 	}
-	// An id-only card cannot render without a reader, and a reader is a
-	// capability. Requiring the declaration here turns "the card silently
-	// shows nothing" into a manifest error at install time.
-	if m.Card.DataSource != "" {
-		if m.Kind != KindFrontend {
-			return fmt.Errorf("card dataSource %q requires kind %q: hosted apps use readPath", m.Card.DataSource, KindFrontend)
+	if m.LegacyCard != nil {
+		m.Cards = []Card{*m.LegacyCard}
+	}
+	m.LegacyCard = nil
+}
+
+func (m *Manifest) validateCards() error {
+	for i := range m.Cards {
+		c := &m.Cards[i]
+		spec := m.cardSpecOf(*c)
+		// 报错要能定位到是哪一张：一个应用可以声明好几张，只说"卡片不合法"
+		// 等于让作者自己挨个试。
+		if err := cardkit.Validate(spec); err != nil {
+			return fmt.Errorf("cards[%d] (%s): %w", i, c.Tag, err)
 		}
-		if !m.HasCapability(CapabilityCardRead) {
-			return fmt.Errorf("card dataSource %q requires capability %q", m.Card.DataSource, CapabilityCardRead)
+		// An id-only card cannot render without a reader, and a reader is a
+		// capability. Requiring the declaration here turns "the card silently
+		// shows nothing" into a manifest error at install time.
+		if c.DataSource != "" {
+			if m.Kind != KindFrontend {
+				return fmt.Errorf("cards[%d] dataSource %q requires kind %q: hosted apps use readPath", i, c.DataSource, KindFrontend)
+			}
+			if !m.HasCapability(CapabilityCardRead) {
+				return fmt.Errorf("cards[%d] dataSource %q requires capability %q", i, c.DataSource, CapabilityCardRead)
+			}
+		}
+		if c.ReadPath != "" {
+			if m.Kind != KindHosted {
+				return fmt.Errorf("cards[%d] readPath requires kind %q: only a hosted app has a backend to read", i, KindHosted)
+			}
+			if c.DataSource != "" {
+				return fmt.Errorf("cards[%d] cannot set both readPath and dataSource", i)
+			}
+			if err := validateCardReadPath(c.ReadPath); err != nil {
+				return fmt.Errorf("cards[%d]: %w", i, err)
+			}
 		}
 	}
-	if m.Card.ReadPath != "" {
-		if m.Kind != KindHosted {
-			return fmt.Errorf("card readPath requires kind %q: only a hosted app has a backend to read", KindHosted)
+
+	// 标签名是模型侧的全局命名空间：同一份清单里重名，两张卡会互相覆盖，
+	// 而且现象是"其中一张永远不出现"，极难排查。
+	seen := make(map[string]int, len(m.Cards))
+	for i, c := range m.Cards {
+		if prev, dup := seen[c.Tag]; dup {
+			return fmt.Errorf("cards[%d] and cards[%d] share the tag %q", prev, i, c.Tag)
 		}
-		if m.Card.DataSource != "" {
-			return fmt.Errorf("card cannot set both readPath and dataSource")
-		}
-		if err := validateCardReadPath(m.Card.ReadPath); err != nil {
-			return err
-		}
+		seen[c.Tag] = i
 	}
 	return nil
 }
@@ -519,12 +610,34 @@ func validateCardReadPath(path string) error {
 
 // CardSpec returns this app's card declaration in the form the card registry
 // consumes.
+func (m *Manifest) CardSpecs() []cardkit.Spec {
+	// 旧单张写法要在这里也并一次，而不是只在 Validate 里：注册表、卡片列表
+	// 这些读路径拿到的是同一个 *Manifest，它们的调用方不一定刚走过校验。
+	m.normalizeCards()
+	if len(m.Cards) == 0 {
+		return nil
+	}
+	out := make([]cardkit.Spec, 0, len(m.Cards))
+	for _, c := range m.Cards {
+		out = append(out, m.cardSpecOf(c))
+	}
+	return out
+}
+
+// CardSpec 是只关心"这应用有没有卡片"的调用方的便利方法：返回第一张。
+// 需要全部时用 CardSpecs。
 func (m *Manifest) CardSpec() (cardkit.Spec, bool) {
-	if m.Card == nil {
+	specs := m.CardSpecs()
+	if len(specs) == 0 {
 		return cardkit.Spec{}, false
 	}
-	attrs := make([]cardkit.Attr, 0, len(m.Card.Attributes))
-	for _, a := range m.Card.Attributes {
+	return specs[0], true
+}
+
+// cardSpecOf 把一条声明转成卡片注册表要的形状。
+func (m *Manifest) cardSpecOf(c Card) cardkit.Spec {
+	attrs := make([]cardkit.Attr, 0, len(c.Attributes))
+	for _, a := range c.Attributes {
 		typ := cardkit.AttrType(a.Type)
 		if typ == "" {
 			typ = cardkit.AttrString
@@ -532,20 +645,20 @@ func (m *Manifest) CardSpec() (cardkit.Spec, bool) {
 		attrs = append(attrs, cardkit.Attr{Name: a.Name, Required: a.Required, Type: typ})
 	}
 	return cardkit.Spec{
-		Tag:          m.Card.Tag,
+		Tag:          c.Tag,
 		App:          m.ID,
-		Title:        m.Card.Title,
-		Fallback:     m.Card.Fallback,
+		Title:        c.Title,
+		Fallback:     c.Fallback,
 		Attributes:   attrs,
-		DataSource:   m.Card.DataSource,
-		ReadPath:     m.Card.ReadPath,
+		DataSource:   c.DataSource,
+		ReadPath:     c.ReadPath,
 		Kind:         string(m.Kind),
-		Icon:         m.Card.Icon,
-		Entry:        m.Card.Entry,
-		Prompt:       m.Card.Prompt,
-		PromptScope:  m.Card.PromptScope,
+		Icon:         c.Icon,
+		Entry:        c.Entry,
+		Prompt:       c.Prompt,
+		PromptScope:  c.PromptScope,
 		Capabilities: m.Capabilities,
-	}, true
+	}
 }
 
 // envAppPort 是平台分配给应用进程的端口变量名。

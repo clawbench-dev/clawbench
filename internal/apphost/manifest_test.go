@@ -1,6 +1,7 @@
 package apphost
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -172,7 +173,7 @@ func validCardManifest() *Manifest {
 		Name:         "任务卡",
 		Kind:         KindFrontend,
 		Capabilities: []string{CapabilityCardRead},
-		Card: &Card{
+		Cards: []Card{{
 			Tag:         "scheduled-task",
 			Title:       "定时任务",
 			Fallback:    "已创建定时任务 #{{id}}",
@@ -180,7 +181,7 @@ func validCardManifest() *Manifest {
 			Prompt:      `After creating a task emit <scheduled-task id="task-id" />`,
 			PromptScope: "command:cb-task",
 			DataSource:  "task",
-		},
+		}},
 	}
 }
 
@@ -193,22 +194,22 @@ func TestManifestValidateCard(t *testing.T) {
 		{"完整卡片清单通过", func(*Manifest) {}, ""},
 		{"hosted 卡片不能用平台 dataSource", func(m *Manifest) {
 			*m = *validHosted()
-			m.Card = validCardManifest().Card
+			m.Cards = validCardManifest().Cards
 		}, "requires kind \"frontend\""},
-		{"标签名必须小写", func(m *Manifest) { m.Card.Tag = "Scheduled-Task" }, "invalid"},
-		{"缺 prompt 被拒绝", func(m *Manifest) { m.Card.Prompt = " " }, "prompt is required"},
-		{"作用域必须合法", func(m *Manifest) { m.Card.PromptScope = "sometimes" }, "promptScope"},
+		{"标签名必须小写", func(m *Manifest) { m.Cards[0].Tag = "Scheduled-Task" }, "invalid"},
+		{"缺 prompt 被拒绝", func(m *Manifest) { m.Cards[0].Prompt = " " }, "prompt is required"},
+		{"作用域必须合法", func(m *Manifest) { m.Cards[0].PromptScope = "sometimes" }, "promptScope"},
 		{"title 和 fallback 至少要有一个", func(m *Manifest) {
-			m.Card.Title = ""
-			m.Card.Fallback = ""
+			m.Cards[0].Title = ""
+			m.Cards[0].Fallback = ""
 		}, "title or fallback"},
 		{"只带 id 却没声明读能力被拒绝", func(m *Manifest) {
 			m.Capabilities = nil
 		}, "requires capability"},
-		{"属性类型必须合法", func(m *Manifest) { m.Card.Attributes[0].Type = "bool" }, "unknown type"},
-		{"隐藏但没有卡片被拒绝", func(m *Manifest) { m.Card = nil; m.Hidden = true }, "hidden requires"},
-		{"卡片模块必须是 js", func(m *Manifest) { m.Card.Entry = "card.html" }, ".js module"},
-		{"readPath 必须带 id 占位", func(m *Manifest) { m.Card.ReadPath = "/api/todos" }, "{{id}}"},
+		{"属性类型必须合法", func(m *Manifest) { m.Cards[0].Attributes[0].Type = "bool" }, "unknown type"},
+		{"隐藏但没有卡片被拒绝", func(m *Manifest) { m.Cards = nil; m.Hidden = true }, "hidden requires"},
+		{"卡片模块必须是 js", func(m *Manifest) { m.Cards[0].Entry = "card.html" }, ".js module"},
+		{"readPath 必须带 id 占位", func(m *Manifest) { m.Cards[0].ReadPath = "/api/todos" }, "{{id}}"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -260,9 +261,9 @@ func TestValidateCardReadPath(t *testing.T) {
 
 func TestManifestHostedCardWithReadPath(t *testing.T) {
 	m := validHosted()
-	m.Card = validCardManifest().Card
-	m.Card.DataSource = ""
-	m.Card.ReadPath = "/api/todos/{{id}}"
+	m.Cards = append([]Card(nil), validCardManifest().Cards...)
+	m.Cards[0].DataSource = ""
+	m.Cards[0].ReadPath = "/api/todos/{{id}}"
 	if err := m.Validate(); err != nil {
 		t.Fatalf("hosted card rejected: %v", err)
 	}
@@ -342,4 +343,175 @@ func TestKindIsDerivedFromCommand(t *testing.T) {
 			t.Fatal("kind 说没有后端却写了 command，应当报错而不是静默选一个")
 		}
 	})
+}
+
+// 一个应用可以声明多张卡片。这条守的是"清单结构本身支持"，不是某一种卡片的细节。
+func TestManifestMultipleCards(t *testing.T) {
+	m := &Manifest{
+		ID:   "multi",
+		Name: "多卡片",
+		Kind: KindFrontend,
+		Cards: []Card{
+			{Tag: "a-card", Title: "A", Prompt: `emit <a-card />`, PromptScope: "always"},
+			{Tag: "b-card", Title: "B", Prompt: `emit <b-card />`, PromptScope: "always"},
+		},
+	}
+	if err := m.Validate(); err != nil {
+		t.Fatalf("两张卡片应当通过校验: %v", err)
+	}
+	specs := m.CardSpecs()
+	if len(specs) != 2 {
+		t.Fatalf("CardSpecs 回了 %d 张，want 2", len(specs))
+	}
+	if specs[0].Tag != "a-card" || specs[1].Tag != "b-card" {
+		t.Fatalf("标签 = %q/%q", specs[0].Tag, specs[1].Tag)
+	}
+	// 两张都归属同一个应用。
+	for _, s := range specs {
+		if s.App != "multi" {
+			t.Errorf("卡片 %q 的 app = %q", s.Tag, s.App)
+		}
+	}
+}
+
+// 同一份清单里两张卡片重名是硬错：模型侧标签是全局命名空间，
+// 重名会让其中一张永远不出现，而且看不出原因。
+func TestManifestRejectsDuplicateCardTags(t *testing.T) {
+	m := &Manifest{
+		ID:   "dup",
+		Name: "重名",
+		Kind: KindFrontend,
+		Cards: []Card{
+			{Tag: "same", Title: "A", Prompt: "p", PromptScope: "always"},
+			{Tag: "same", Title: "B", Prompt: "p", PromptScope: "always"},
+		},
+	}
+	err := m.Validate()
+	if err == nil {
+		t.Fatal("标签重名应当被拒绝")
+	}
+	if !strings.Contains(err.Error(), "share the tag") {
+		t.Fatalf("报错没说清是重名: %v", err)
+	}
+}
+
+// 报错要能指出是第几张：一个应用有多张卡片时，"卡片不合法"等于让作者挨个试。
+func TestManifestCardErrorNamesTheIndex(t *testing.T) {
+	m := &Manifest{
+		ID:   "idx",
+		Name: "定位",
+		Kind: KindFrontend,
+		Cards: []Card{
+			{Tag: "ok-card", Title: "A", Prompt: "p", PromptScope: "always"},
+			{Tag: "Bad-Tag", Title: "B", Prompt: "p", PromptScope: "always"},
+		},
+	}
+	err := m.Validate()
+	if err == nil {
+		t.Fatal("非法标签应当被拒绝")
+	}
+	if !strings.Contains(err.Error(), "cards[1]") {
+		t.Fatalf("报错没有指向第 2 张: %v", err)
+	}
+}
+
+// 旧的单张写法必须继续能装：升级平台不该让已经装好的应用装不回去。
+func TestManifestAcceptsLegacySingleCard(t *testing.T) {
+	raw := `{"id":"old","name":"旧写法","kind":"frontend",
+		"card":{"tag":"old-card","title":"旧","prompt":"p","promptScope":"always"}}`
+	var m Manifest
+	dec := json.NewDecoder(strings.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&m); err != nil {
+		t.Fatalf("旧的 card 写法被当成未知字段: %v", err)
+	}
+	if err := m.Validate(); err != nil {
+		t.Fatalf("旧写法校验失败: %v", err)
+	}
+	if len(m.Cards) != 1 || m.Cards[0].Tag != "old-card" {
+		t.Fatalf("旧写法没有并进 Cards: %+v", m.Cards)
+	}
+	if m.LegacyCard != nil {
+		t.Error("并进 Cards 之后必须清掉 LegacyCard，否则后续读取会看到两份")
+	}
+}
+
+// 两种写法同时出现是错：作者以为自己多加了一张，实际是不确定的合并。
+func TestManifestRejectsCardAndCardsTogether(t *testing.T) {
+	raw := `{"id":"both","name":"两种都写","kind":"frontend",
+		"cards":[{"tag":"new-card","title":"新","prompt":"p","promptScope":"always"}],
+		"card":{"tag":"old-card","title":"旧","prompt":"p","promptScope":"always"}}`
+	var m Manifest
+	dec := json.NewDecoder(strings.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&m); err != nil {
+		t.Fatal(err)
+	}
+	err := m.Validate()
+	if err == nil {
+		t.Fatal("同时写 card 和 cards 应当被拒绝")
+	}
+	if !strings.Contains(err.Error(), "not both") {
+		t.Fatalf("报错没说清冲突: %v", err)
+	}
+}
+
+// 版本号是可选的展示信息：写对了要通过，写歪了要当场报错。
+// 平台不做任何比较——这里只守"形状看得过去"。
+func TestManifestVersionField(t *testing.T) {
+	base := func() *Manifest {
+		return &Manifest{ID: "v", Name: "版本", Kind: KindFrontend}
+	}
+
+	valid := []string{"1", "1.0", "1.0.2", "0.0.1", "2.10.3-beta.1", "1.0.0+build.5"}
+	for _, v := range valid {
+		m := base()
+		m.Version = v
+		if err := m.Validate(); err != nil {
+			t.Errorf("版本 %q 应当通过: %v", v, err)
+		}
+	}
+
+	invalid := []string{"abc", "1.0.0 rc1", "1..2", "v1.0"}
+	for _, v := range invalid {
+		m := base()
+		m.Version = v
+		if err := m.Validate(); err == nil {
+			t.Errorf("版本 %q 应当被拒绝", v)
+		}
+	}
+
+	// 首尾空格是手写清单最常见的误输入，要顺手抹掉而不是判错。
+	m := base()
+	m.Version = "  1.2.3  "
+	if err := m.Validate(); err != nil {
+		t.Fatalf("带空格的版本应当被接受并trim: %v", err)
+	}
+	if m.Version != "1.2.3" {
+		t.Errorf("版本没有 trim: %q", m.Version)
+	}
+
+	// 不写就是没写，不能因为空串就判错。
+	m = base()
+	m.Version = ""
+	if err := m.Validate(); err != nil {
+		t.Errorf("空版本应当被接受: %v", err)
+	}
+}
+
+// 作者是自由文本：名字、组织名、仓库地址都合法。
+func TestManifestAuthorField(t *testing.T) {
+	m := &Manifest{ID: "a", Name: "作者", Kind: KindFrontend, Author: " 泷泽 "}
+	if err := m.Validate(); err != nil {
+		t.Fatalf("作者应当通过: %v", err)
+	}
+	if m.Author != "泷泽" {
+		t.Errorf("作者没有 trim: %q", m.Author)
+	}
+
+	// 挡一下超长：清单是手写的配置，不是文章。
+	m = &Manifest{ID: "a", Name: "作者", Kind: KindFrontend, Author: strings.Repeat("字", 201)}
+	if err := m.Validate(); err == nil {
+		t.Error("超长作者应当被拒绝")
+	}
 }

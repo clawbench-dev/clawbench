@@ -20,9 +20,9 @@ import (
 // `.app body` 这种后代选择器（虽然没意义）不算。
 func TestSampleAppsDoNotLeakGlobalStyles(t *testing.T) {
 	targets := []string{
-		filepath.Join("..", "..", "scaffold", "app", "style.css"),
-		filepath.Join("..", "..", "scaffold", "app", "index.html"),
-		filepath.Join("..", "..", "examples", "todo-app", "index.html"),
+		filepath.Join("..", "..", "hosted-apps-dev", "scaffold", "style.css"),
+		filepath.Join("..", "..", "hosted-apps-dev", "scaffold", "index.html"),
+		filepath.Join("..", "..", "hosted-apps-dev", "todo-app", "index.html"),
 	}
 
 	// 行首的裸全局选择器。

@@ -2,6 +2,8 @@
   "id": "todo-app",
   "name": "待办",
   "description": "带后台、左栏页面、聊天卡片和互动的完整样例",
+  "version": "1.0.0",
+  "author": "ClawBench",
   "icon": "icon.svg",
   "command": ["go", "run", "main.go"],
   "healthPath": "/healthz",

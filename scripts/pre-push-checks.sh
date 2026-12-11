@@ -99,10 +99,10 @@ fi
 # 示例应用也是独立模块：根目录的 go test 不会进去，但它是 SDK 的唯一端到端
 # 使用者，坏了说明 SDK 的接口或文档已经对不上。
 #
-# 只剩 examples/todo-app：demo-app 与 demo-app-lite 已删除。留着两个功能重叠的
+# 只剩 hosted-apps-dev/todo-app：demo-app 与 demo-app-lite 已删除。留着两个功能重叠的
 # 示例，代价是每次改 SDK 都要改三处，而它们教的东西脚手架已经覆盖了。
-if [ -f "$ROOT_DIR/examples/todo-app/go.mod" ]; then
-    run_check "Test (todo example)" bash -c 'cd "$1" && go test -count=1 ./...' _ "$ROOT_DIR/examples/todo-app"
+if [ -f "$ROOT_DIR/hosted-apps-dev/todo-app/go.mod" ]; then
+    run_check "Test (todo example)" bash -c 'cd "$1" && go test -count=1 ./...' _ "$ROOT_DIR/hosted-apps-dev/todo-app"
 fi
 
 # ─── 3. Go build ───

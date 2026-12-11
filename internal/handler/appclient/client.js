@@ -16,7 +16,7 @@
  *  - 平台改一个接口的字段名，经 SDK 调的应用不受影响，裸 fetch 的会静默失效；
  *  - 清单的能力白名单是加在能力入口上的，绕过它就等于没有白名单；
  *  - 出站地址写在清单里、由平台按名字查，裸 fetch 外部地址绕过了那张表。
- * 规则写在 `scaffold/AGENTS.md`，靠约定，没有机制拦截。
+ * 规则写在 `hosted-apps-dev/AGENTS.md`，靠约定，没有机制拦截。
  *
  * 这段文件同时是 npm 包 `@xulongzhe/clawbench-app-sdk` 的浏览器入口，和平台内置的那份
  * 逐字节相同（仓库里有测试盯着，见 internal/handler/appclient）。

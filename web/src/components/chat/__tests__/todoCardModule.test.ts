@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from 'vitest'
 /** The built-in todo card is plain browser JavaScript served from the app dir. */
 async function loadModule(): Promise<any> {
   return await import(
-    /* @vite-ignore */ '../../../../../examples/todo-app/card.js'
+    /* @vite-ignore */ '../../../../../hosted-apps-dev/todo-app/card.js'
   )
 }
 

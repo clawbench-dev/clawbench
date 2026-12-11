@@ -126,7 +126,7 @@ SDK 直接发出去。既然技术上能自己 `fetch`，为什么还要走 SDK�
 - **外部地址写在清单里**、由平台按名字查，裸 `fetch` 外部地址绕过了那张表。
 
 这条靠约定，平台不做机制拦截。规矩的完整版本见
-[`scaffold/AGENTS.md`](../scaffold/AGENTS.md)。
+[`hosted-apps-dev/AGENTS.md`](../hosted-apps-dev/AGENTS.md)。
 
 ### API
 

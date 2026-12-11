@@ -10,24 +10,42 @@
 
 ## 一、清单
 
-在应用目录的 `manifest.json` 里加一个 `card` 段：
+在应用目录的 `manifest.json` 里加一个 `cards` 段。**它是一个列表，一个应用可以声明多张卡片**：
 
 ```json
 {
-  "id": "my-card",
-  "name": "我的卡片",
+  "id": "my-app",
+  "name": "我的应用",
   "hidden": true,
-  "card": {
-    "tag": "my-card",
-    "title": "我的卡片",
-    "fallback": "已创建 {{title}}",
-    "attributes": [{ "name": "title", "required": true, "type": "string" }],
-    "entry": "card.js",
-    "prompt": "当用户需要时，在回答里输出：<my-card title=\"标题\" />",
-    "promptScope": "always"
-  }
+  "cards": [
+    {
+      "tag": "my-card",
+      "title": "我的卡片",
+      "fallback": "已创建 {{title}}",
+      "attributes": [{ "name": "title", "required": true, "type": "string" }],
+      "entry": "card.js",
+      "prompt": "当用户需要时，在回答里输出：<my-card title=\"标题\" />",
+      "promptScope": "always"
+    },
+    {
+      "tag": "my-digest",
+      "title": "我的汇总",
+      "fallback": "汇总",
+      "entry": "digest.js",
+      "prompt": "生成汇总时输出：<my-digest />",
+      "promptScope": "always"
+    }
+  ]
 }
 ```
+
+- **每张卡片的 `tag` 必须唯一**（同一份清单内）。重名是安装期错误：模型侧标签是全局命名空间，
+  重名会让其中一张永远不出现。
+- 每张卡片可以有自己的 `entry`，也可以是同一个文件按 `tag` 分支渲染。
+- 报错会指到第几张（`cards[1] (my-digest): ...`），多卡片时不用挨个试。
+
+> **旧的单张写法 `"card": {...}` 仍然可用**，平台读进来当成只有一张。
+> 但不要同时写 `card` 和 `cards`——那是安装期错误，不猜你的意图。
 
 - `tag`：模型要写的标签名。
 - `attributes`：标签允许带的属性。多写、漏写、类型不对，标签不会变成卡片。
@@ -119,15 +137,17 @@ export async function mount(el, ctx) {
   "name": "待办",
   "command": ["go", "run", "main.go"],
   "healthPath": "/healthz",
-  "card": {
-    "tag": "todo",
-    "title": "待办",
-    "fallback": "待办 #{{id}}",
-    "attributes": [{ "name": "id", "required": true, "type": "number" }],
-    "readPath": "/api/todos/{{id}}",
-    "prompt": "创建待办后输出：<todo id=\"编号\" />",
-    "promptScope": "command:cb-todo"
-  }
+  "cards": [
+    {
+      "tag": "todo",
+      "title": "待办",
+      "fallback": "待办 #{{id}}",
+      "attributes": [{ "name": "id", "required": true, "type": "number" }],
+      "readPath": "/api/todos/{{id}}",
+      "prompt": "创建待办后输出：<todo id=\"编号\" />",
+      "promptScope": "command:cb-todo"
+    }
+  ]
 }
 ```
 

@@ -6,10 +6,10 @@
 
 ## 直接开始
 
-> **复制脚手架**：[`scaffold/app`](../../scaffold/app) 是一个能直接装上的最小应用，
-> 附带一份规约 [`scaffold/AGENTS.md`](../../scaffold/AGENTS.md)。复制过去改个名字就能跑。
+> **复制脚手架**：[`hosted-apps-dev/scaffold`](../../hosted-apps-dev/scaffold) 是一个能直接装上的最小应用，
+> 附带一份规约 [`hosted-apps-dev/AGENTS.md`](../../hosted-apps-dev/AGENTS.md)。复制过去改个名字就能跑。
 >
-> **看一个完整的**：[`examples/todo-app`](../../examples/todo-app) 是有后端、有左栏页面、
+> **看一个完整的**：[`hosted-apps-dev/todo-app`](../../hosted-apps-dev/todo-app) 是有后端、有左栏页面、
 > 有聊天卡片的完整样例。它不随安装包分发，想跑就自己拷进数据目录。
 
 ## 什么时候需要一个后端
@@ -48,15 +48,15 @@
 
 ## 一个完整示例
 
-- [`examples/todo-app`](../../examples/todo-app)：带后端 + 左栏页面 + 聊天卡片 + 自带 MCP 服务的完整样例
+- [`hosted-apps-dev/todo-app`](../../hosted-apps-dev/todo-app)：带后端 + 左栏页面 + 聊天卡片 + 自带 MCP 服务的完整样例
 
 **它不随安装包分发**：装上程序之后左栏里是空的（这是有意的——示例的作用是"照着写"，不是占着左栏）。想跑它就把目录拷进数据目录：
 
 ```bash
-cp -r examples/todo-app ~/.clawbench/apps/
+cp -r hosted-apps-dev/todo-app ~/.clawbench/apps/
 ```
 
-想看最小的起点，用 [`scaffold/app`](../../scaffold/app)，规约在 [`scaffold/AGENTS.md`](../../scaffold/AGENTS.md)。
+想看最小的起点，用 [`hosted-apps-dev/scaffold`](../../hosted-apps-dev/scaffold)，规约在 [`hosted-apps-dev/AGENTS.md`](../../hosted-apps-dev/AGENTS.md)。
 
 ## 版本对应关系
 

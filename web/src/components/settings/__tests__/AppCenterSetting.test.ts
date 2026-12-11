@@ -98,6 +98,9 @@ const i18n = createI18n({
           failed: '安装失败：{error}',
           hiddenNote: '在「功能编排」里可以重新显示',
         },
+        detail: {
+          open: '详情',
+        },
       },
     },
   },
@@ -160,16 +163,19 @@ describe('AppCenterSetting', () => {
   })
 
   it('starts and stops a hosted app', async () => {
+    // 按文案找按钮，不按下标：一行里的按钮会随功能增减（"详情"就是这么加进来的），
+    // 用 buttons[0] 会让这条测试在无关改动下红掉，而它真正想断言的是"点启动会调启动"。
+    const byText = (root: ReturnType<typeof mountPage>, label: string) =>
+      root.findAll('.fbtn').find(b => b.text() === label)!
+
     apps.value = [app('hosted-one', 'hosted')]
     const w = mountPage()
-
-    await w.find('[data-app-id="hosted-one"] .fbtn').trigger('click')
+    await byText(w, '启动').trigger('click')
     expect(startHostApp).toHaveBeenCalledWith('hosted-one')
 
     apps.value = [app('hosted-one', 'hosted', { runtime: { appId: 'hosted-one', state: 'running' } })]
     const running = mountPage()
-    const buttons = running.find('[data-app-id="hosted-one"]').findAll('.fbtn')
-    await buttons[0].trigger('click')
+    await byText(running, '停止').trigger('click')
     expect(stopHostApp).toHaveBeenCalledWith('hosted-one')
   })
 
@@ -242,5 +248,35 @@ describe('AppCenterSetting', () => {
     // 手动放目录那条路：只说"放进 apps 文件夹"等于让用户自己去找数据目录。
     expect(w.find('[data-apps-dir]').text()).toBe('/home/me/.clawbench/apps')
     expect(w.find('[data-install-copy]').exists()).toBe(true)
+  })
+})
+
+
+// 详情页的入口必须真的存在：应用中心是唯一的管理入口，如果这一页不能进详情，
+// 用户就只剩"改目录里的 json"这一条路。
+describe('进入应用详情', () => {
+  beforeEach(() => {
+    apps.value = []
+    broken.value = []
+  })
+
+  it('点应用名字发出 open 事件，带上应用 id', async () => {
+    apps.value = [app('todo-app', 'hosted')]
+    const wrapper = mountPage()
+    await wrapper.find('[data-app-open="todo-app"]').trigger('click')
+    expect(wrapper.emitted('open')).toEqual([['todo-app']])
+  })
+
+  it('坏掉的应用也能进详情——那里才看得到坏在哪', async () => {
+    broken.value = [{ ...app('bad', ''), broken: 'manifest.json: id 和目录名不一致' } as HostApp]
+    const wrapper = mountPage()
+    await wrapper.find('[data-app-open="bad"]').trigger('click')
+    expect(wrapper.emitted('open')).toEqual([['bad']])
+  })
+
+  it('列表里显示应用简介，让人不用点进去就知道它是干什么的', () => {
+    apps.value = [app('todo-app', 'hosted', { description: '一个能加待办的小应用' })]
+    const wrapper = mountPage()
+    expect(wrapper.text()).toContain('一个能加待办的小应用')
   })
 })

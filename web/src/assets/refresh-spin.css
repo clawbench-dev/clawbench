@@ -57,9 +57,13 @@
 }
 
 /* Header icon-button chrome for the shared "refresh everything the agent
-   offers" action. One class, not one per surface: the chat session sheet and
-   the agent settings card must look identical (24dp among other 24dp header
-   affordances, accent tinted on hover). */
+   offers" action. One class, not one per surface: the chat session sheet, the
+   agent settings card, the app center and the app detail page must look
+   identical — a 24dp icon among other 24dp header affordances.
+
+   中性色，不用主题强调色：刷新是辅助动作，主题色只该出现在主操作上。
+   以前这里写的是 var(--accent-color)，结果是每张卡片头上都有一个彩色图标，
+   一屏里看着像有四个主按钮。悬停同样走中性灰，不再给强调色底。 */
 .refresh-btn {
     display: flex;
     align-items: center;
@@ -69,7 +73,7 @@
     border: none;
     border-radius: var(--radius-xs);
     background: none;
-    color: var(--accent-color, #0066cc);
+    color: var(--text-secondary);
     cursor: pointer;
     flex-shrink: 0;
     transition: background var(--duration-base), color var(--duration-base);
@@ -77,7 +81,8 @@
 
 @media (hover: hover) {
     .refresh-btn:hover:not(:disabled) {
-        background: color-mix(in srgb, var(--accent-color, #0066cc) 12%, transparent);
+        background: var(--bg-hover, color-mix(in srgb, var(--text-primary) 8%, transparent));
+        color: var(--text-primary);
     }
 }
 

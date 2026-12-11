@@ -64,6 +64,7 @@ import { useDialog } from '@/composables/useDialog'
 import { useFeatureBackHandler, PRIORITY_PAGE } from '@/composables/useEdgeSwipeBack'
 import { isSubPageRoute, getSubPageTitleKey } from './settingsFieldMap'
 import { dockCategoryTitleKey } from '@/composables/dockPluginRuntime'
+import { useHostApps } from '@/composables/useHostApps'
 
 const props = defineProps<{
   active?: boolean
@@ -182,6 +183,15 @@ function labelForCategory(cat: string): string {
   // "项目详情" rather than the project name, which is shown inside the page.
   if (cat.startsWith('project:')) {
     return t('settings.items.projectDetailTitle')
+  }
+  // 应用详情（appcenter:<id>）：像 agents:<id> 一样显示名字而不是 id。
+  // 名字来自应用列表（响应式）；找不到时给固定标签，绝不能把 id 当标题——
+  // 那会渲染出 "settings.categories.appcenter:todo-app" 这种字面量。
+  if (cat.startsWith('appcenter:')) {
+    const { apps, broken } = useHostApps()
+    const id = cat.slice('appcenter:'.length)
+    const app = apps.value.find(a => a.id === id) ?? broken.value.find(b => b.id === id)
+    return app?.name || t('appCenter.detail.notFound')
   }
   return t(dockCategoryTitleKey(cat) ?? `settings.categories.${cat}`)
 }

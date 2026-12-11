@@ -665,6 +665,13 @@ func serveAppSuffixRoute(w http.ResponseWriter, r *http.Request, path string) {
 		ServeAppStop(w, r)
 	case strings.HasSuffix(path, "/status"):
 		ServeAppStatus(w, r)
+	// 详情与日志：应用中心的详情页用。它们必须在 /invoke 与默认转发之前匹配，
+	// 否则会被当成应用自己的后端路径转发过去（症状是详情页一直转圈：
+	// 应用没在跑，转发无处可去）。
+	case strings.HasSuffix(path, "/detail"):
+		ServeAppDetail(w, r)
+	case strings.HasSuffix(path, "/log"):
+		ServeAppLog(w, r)
 	case strings.HasSuffix(path, "/invoke"):
 		ServeAppInvoke(w, r)
 	// `_upload` 是平台保留路径：应用页面（沙箱里的纯前端，或带后台应用的页面）

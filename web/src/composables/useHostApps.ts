@@ -352,3 +352,75 @@ export function hostAppStatusLabel(app: HostApp): string {
   if (app.kind === 'frontend') return 'frontend'
   return app.runtime.state
 }
+
+/**
+ * 详情页的形状：`appEntry` 的字段 + 清单原文 + 目录/logPath。
+ *
+ * 与 `HostApp` 分开而不是"在原类型上多几个可选字段"：列表接口不返回这些（它会
+ * 被轮询），把它们挂到 HostApp 上会让读代码的人以为列表里也有。
+ */
+export interface HostAppDetail {
+  id: string
+  name: string
+  description?: string
+  /** 应用自己的版本号。没写就是空串——平台不比较它。 */
+  version?: string
+  /** 作者/发布者。自由文本，仅展示。 */
+  author?: string
+  kind: HostAppKind | ''
+  icon?: string
+  hidden?: boolean
+  capabilities?: string[]
+  mcp?: Array<{ name: string; transport: string }>
+  /** 这个应用声明的全部聊天卡片。一个应用可以有多张。 */
+  cards?: Array<{
+    tag: string
+    title?: string
+    /** 数据来源：卡片只带 id 时，平台按它去读。 */
+    dataSource?: string
+    /** 卡片模块文件，默认 card.js。 */
+    entry?: string
+  }>
+  /**
+   * 从应用目录 skills/ 里扫到的技能。
+   *
+   * 清单里没有这个字段：技能是放进去就被扫到的数据，所以详情页要从接口拿。
+   */
+  skills?: Array<{ name: string; description?: string; nameMismatch?: boolean }>
+  /** 启动命令原文，只有带后台的应用有。 */
+  command?: string[]
+  workingDir?: string
+  env?: Record<string, string>
+  /** 空串表示没配健康检查。 */
+  healthPath?: string
+  /** 崩了会不会自动重启。 */
+  restartOnFailure: boolean
+  /** 应用目录的绝对路径。 */
+  dir: string
+  /** app.log 的位置；只有页面的应用没有。 */
+  logPath?: string
+  runtime: HostAppRuntime
+  broken?: string
+}
+
+/** 读一个应用的详情。失败抛错——详情页自己决定怎么显示。 */
+export async function loadHostAppDetail(id: string): Promise<HostAppDetail> {
+  return await apiGet<HostAppDetail>(`/api/apps/${encodeURIComponent(id)}/detail`)
+}
+
+/**
+ * 读应用日志的尾部。
+ *
+ * 只返回行，不返回"有没有更多"：日志是 append-only 的，用户要的是"最后发生了什么"，
+ * 不是分页浏览。读失败不抛，返回空数组加错误——日志读不到不该把详情页整块变红。
+ */
+export async function loadHostAppLog(id: string): Promise<{ lines: string[]; error: string | null }> {
+  try {
+    const data = await apiGet<{ lines?: string[] }>(`/api/apps/${encodeURIComponent(id)}/log`)
+    return { lines: data.lines ?? [], error: null }
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err)
+    appLog.w(TAG, `load log failed: ${message}`)
+    return { lines: [], error: message }
+  }
+}

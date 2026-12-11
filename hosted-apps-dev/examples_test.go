@@ -1,10 +1,10 @@
-// Package examples 只放针对仓库内示例应用的守卫测试。
+// Package hostedappsdev 只放针对仓库内示例应用的守卫测试。
 //
 // 示例是「拷到数据目录就能跑」的承诺，所以它必须**只靠 git 里跟踪的文件**就能
 // 编译——vendor 少提交一个文件、go.mod 写错、replace 指到仓库外的路径，用户
 // 拷走以后才会发现。这类问题在本地跑 `go build` 是看不出来的（工作区里那些
 // 文件确实存在，只是没进 git），根模块的 `go test ./...` 也不会进子模块。
-package examples
+package hostedappsdev
 
 import (
 	"bytes"
@@ -15,7 +15,7 @@ import (
 	"testing"
 )
 
-// TestTodoAppBuildsFromTrackedFiles 把「git 跟踪的 examples/todo-app」复制到一个
+// TestTodoAppBuildsFromTrackedFiles 把「git 跟踪的 hosted-apps-dev/todo-app」复制到一个
 // 干净目录里编译并跑测试。
 //
 // 曾经的失败：.gitignore 里有一条未锚定的 `clawbench-dev`，把
@@ -40,7 +40,7 @@ func TestTodoAppBuildsFromTrackedFiles(t *testing.T) {
 	}
 
 	tmp := t.TempDir()
-	appDir := copyTrackedDir(t, root, "examples/todo-app", tmp)
+	appDir := copyTrackedDir(t, root, "hosted-apps-dev/todo-app", tmp)
 
 	// GOWORK=off：避免被仓库外的 go.work 接管。
 	// 待办只用标准库，没有 vendor 目录，所以不强制 -mod=vendor——但正因为它
@@ -51,14 +51,14 @@ func TestTodoAppBuildsFromTrackedFiles(t *testing.T) {
 	build.Dir = appDir
 	build.Env = env
 	if out, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("examples/todo-app does not build from tracked files: %v\n%s", err, out)
+		t.Fatalf("hosted-apps-dev/todo-app does not build from tracked files: %v\n%s", err, out)
 	}
 
 	test := exec.Command("go", "test", "./...")
 	test.Dir = appDir
 	test.Env = env
 	if out, err := test.CombinedOutput(); err != nil {
-		t.Fatalf("examples/todo-app tests fail from tracked files: %v\n%s", err, out)
+		t.Fatalf("hosted-apps-dev/todo-app tests fail from tracked files: %v\n%s", err, out)
 	}
 }
 

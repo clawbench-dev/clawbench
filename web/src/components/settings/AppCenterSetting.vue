@@ -26,18 +26,33 @@
           <Boxes v-else class="ac-icon ac-icon--default" :size="24" />
 
           <div class="ac-main">
+            <!-- 名字是一颗按钮：点它进详情页。整行不做点击区——行内还有起停和
+                 删除按钮，整行可点会让"点空白处"和"点删除"只差几个像素。 -->
             <div class="ac-line">
-              <span class="ac-name">{{ item.name }}</span>
+              <button
+                class="ac-name ac-name--link"
+                :data-app-open="item.id"
+                @click="emit('open', item.id)"
+              >{{ item.name }}</button>
               <span class="ac-meta">{{ metaFor(item) }}</span>
               <span v-if="item.broken" class="ac-bad">{{ t('hostApps.broken') }}</span>
               <span v-else-if="isHidden(item.id)" class="ac-chip">{{ t('appCenter.hiddenTag') }}</span>
             </div>
+
+            <!-- 简介：列表里也该能看出来"这个应用是干什么的"，而不是让人
+                 点进去才知道。没有简介的（多数脚手架应用）不显示空行。 -->
+            <p v-if="!item.broken && item.description" class="ac-desc">{{ item.description }}</p>
 
             <!-- 坏在哪：原样显示，用户不需要自己去翻日志。 -->
             <p v-if="item.broken" class="ac-reason">{{ item.broken }}</p>
             <p v-else-if="isHidden(item.id)" class="ac-note">{{ t('appCenter.install.hiddenNote') }}</p>
 
             <div class="ac-actions">
+              <button
+                class="fbtn"
+                :data-app-detail="item.id"
+                @click="emit('open', item.id)"
+              >{{ t('appCenter.detail.open') }}</button>
               <button
                 v-if="item.kind === 'hosted' && item.runtime.state !== 'running'"
                 class="fbtn"
@@ -150,6 +165,12 @@ const { t } = useI18n()
 const dialog = useDialog()
 const toast = useToast()
 const { apps, broken, loading, appsDir, isHidden, reload } = useHostApps()
+
+/**
+ * 进详情页。由 SettingsCategory 接过去压一层导航栈——应用中心自己不做路由，
+ * 它和智能体列表同一个形状：列表页只负责"往外发一个 id"。
+ */
+const emit = defineEmits<{ (e: 'open', appId: string): void }>()
 
 const fileInput = ref<HTMLInputElement | null>(null)
 /** 安装进行中：上传和解压都要等一会儿，按钮不能重复点。 */
@@ -348,6 +369,29 @@ onMounted(() => {
   font-size: var(--font-size-md);
   font-weight: var(--font-weight-semibold);
   color: var(--text-primary);
+}
+
+/* 名字当链接用：去掉按钮的默认外观，但保留键盘可达（真按钮，不是 span + click）。
+   悬停时下划线是唯一的"这里能点"信号——按设计规范，不给它换颜色，否则一处
+   蓝色会和左栏的选中态抢注意力。 */
+.ac-name--link {
+  padding: 0;
+  border: 0;
+  background: none;
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.ac-name--link:hover {
+  text-decoration: underline;
+}
+
+.ac-desc {
+  margin: var(--space-2) 0 0;
+  font-size: var(--font-size-sm);
+  color: var(--text-secondary);
+  line-height: 1.5;
 }
 
 .ac-meta {

@@ -1717,7 +1717,7 @@ func main() { //nolint:gocognit,gocyclo // complex startup orchestration
 	//
 	// 以前首次启动会把内置的待办样例拷进 apps/，让用户一装上就有一张能用的
 	// 卡片。现在收回这条：示例的作用是"照着写"，而不是"占着左栏"。它留在仓库
-	// 的 examples/todo-app，需要的人自己拷进数据目录。
+	// 的 hosted-apps-dev/todo-app，需要的人自己拷进数据目录。
 	//
 	// 已经装过的人不受影响：apps/ 里那份是他自己目录里的数据，平台不该删。
 	appReg := apphost.NewRegistry(appsDir)
