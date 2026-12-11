@@ -25,6 +25,14 @@
   background: var(--app-bg);
 }
 
+.app[data-theme="dark"] {
+  --app-fg: #e8ebf0;
+  --app-fg-dim: #a6aeba;
+  --app-bg: #161a20;
+  --app-border: #333b47;
+  --app-accent: #6f9bff;
+}
+
 .app-header {
   margin-bottom: 16px;
 }

@@ -30,6 +30,9 @@ $ask.addEventListener('click', async () => {
  * getContext() 是同步的，但脚本可能晚于平台注入，所以注册 onContext 更可靠。
  */
 window.clawbench.onContext((ctx) => {
-  document.documentElement.dataset.theme = ctx.theme
-  document.documentElement.lang = ctx.locale
+  // 只改应用自己的根容器。改 document.documentElement 等于改主界面的主题。
+  const root = document.querySelector('.app')
+  if (!root) return
+  root.dataset.theme = ctx.themeBase
+  root.lang = ctx.locale
 })
