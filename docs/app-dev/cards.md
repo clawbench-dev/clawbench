@@ -34,7 +34,9 @@
 - `fallback`：模块加载失败时显示的纯文本，`{{id}}` 会被属性值替换。
 - `entry`：模块文件，默认 `card.js`。
 - `icon`：卡片头部图标，目前支持 `"clock"`；不写就用通用卡片图标。
-- `prompt` / `promptScope`：提示词片段，以及它出现在哪里（`always` 或 `command:<命令名>`）。
+- `prompt` / `promptScope`：提示词片段，以及它出现在哪里。**平台不再按命令自动注入**
+  （`/cb-todo` 这类内置命令已经删了）；`command:<名字>` 现在只是应用自己的 MCP 用来
+  匹配清单的标记，`always` 也没有自动注入。字段暂时保留，校验仍要求填写。
 - `dataSource`：非空表示卡片只带 id，数据由平台按 id 取；必须同时声明 `card.read`。目前内置的读取只有任务（`"task"`）；其他数据请写进 `attributes`，或用应用已声明的能力自己取。只给纯前端应用用。
 - `readPath`：带后台应用用。相对路径模板，例如 `"/api/todos/{{id}}"`；模块的 `readCard()` 会经平台代理请求应用自己的后端。不能和 `dataSource` 同时写。
 - `idField`：`details` 里表示记录 id 的字段，默认 `id`。
@@ -128,6 +130,9 @@ export async function mount(el, ctx) {
   }
 }
 ```
+
+> `promptScope` 里的 `command:cb-todo` 只是给这个应用的 MCP 做匹配用，不是平台在
+> 敲命令时注入（那条命令已经删了）。
 
 `card.js` 里用 `readCard()` 取数据，用 `request()` 改数据，改完调 `dataChanged()`：
 

@@ -71,9 +71,9 @@ sequenceDiagram
 
 一个应用就是一个目录 `{data-dir}/apps/<id>/`，里面一份 `manifest.json`：
 
-- `id`（同时是目录名与路由片段，只有小写字母、数字、连字符）、`name`、`kind`、`description`
+- `id`（同时是目录名与路由片段，只有小写字母、数字、连字符）、`name`、`description`
 - 带后台独有：`command`、`workingDir`、`env`、`healthPath`、`restartOnFailure`
-- 两种形态共用：`capabilities`（能力白名单）、`entry`（纯前端的入口页，默认 `index.html`）、`hidden`（不进左栏，必须同时声明 `card`）、`card`
+- 两种形态共用：`capabilities`（能力白名单）、`entry`（入口页，默认 `index.html`）、`hidden`（不进左栏，必须同时声明 `card`）、`card`
 
 校验是严格的：未知字段直接报错（手写清单拼错一个字段名，静默忽略会让人以为生效了）；`kind` 可省略（由有没有 `command` 推导，显式写了就必须一致）、没有进程却写了 `healthPath`、`hidden` 了却没声明 `card` 都按错处理；`APP_PORT` / `APP_WORKSPACE` 由平台注入，清单里写了也算错——照着假端口起服务，症状是"起来了但打不通"。
 
@@ -235,7 +235,6 @@ event: error   data: {"error":"...","status":504}
 两种形态都可以多一个 `card` 段。带后台示例（`todo-app` 就是这么写的）：
 
 ```json
-"kind": "hosted",
 "card": {
   "tag": "todo",
   "title": "待办",
@@ -246,6 +245,9 @@ event: error   data: {"error":"...","status":504}
   "promptScope": "command:cb-todo"
 }
 ```
+
+> `promptScope` 现在只是应用自己的 MCP 用来匹配清单的标记——平台不再按命令注入
+> 提示词（`/cb-todo` 这类内置命令已经删了）。字段暂时保留，校验仍要求填写。
 
 纯前端应用没有后端，两种写法：把字段全写进 `attributes`（常用），或者只带 id 用 `dataSource` 让平台代读：
 
@@ -308,7 +310,7 @@ export function mount(el, ctx) {
 
 ### 一条消息的生命周期
 
-1. 提示词从清单取（`/cb-todo` 的卡片说明就是 `todo-app` 提供的）。
+1. 提示词从清单取（`todo-app` 的 MCP 工具建完待办后，会把清单里那段提示交给模型）。
 2. 模型输出 `<todo id="42" />`。
 3. **回合结束时**（不是流式）`internal/cardkit` 解析标签，`ai.ConvertCardBlocks` 把文本拆成“文字 + 卡片块”。卡片块只存 `{type:"card", name, input, text}`，原文标签删掉。
 4. 前端 `CardHost` 默认展开并加载 `card.js`，把模块挂到聊天里；折叠时只保留标题条。
