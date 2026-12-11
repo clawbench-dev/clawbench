@@ -187,6 +187,7 @@ import { useI18n } from 'vue-i18n'
 import { Boxes } from 'lucide-vue-next'
 import type { HostApp } from '@/composables/useHostApps'
 import { hostAppURL, isHostAppOpenable, startHostApp } from '@/composables/useHostApps'
+import { scopeAppCss } from '@/utils/styleScope'
 import EmptyState from '@/components/common/EmptyState.vue'
 import WarningBanner from '@/components/common/WarningBanner.vue'
 import ActionBar from '@/components/common/ActionBar.vue'
@@ -267,6 +268,8 @@ let injectedNodes: HTMLElement[] = []
 let autoStarted = false
 
 const src = computed(() => hostAppURL(props.app))
+/** 应用样式的作用域：容器自己。见 utils/styleScope.ts。 */
+const styleScope = computed(() => `.host-app-page[data-host-app="${props.app.id}"]`)
 const needsStart = computed(() => props.app.kind === 'hosted' && !isHostAppOpenable(props.app))
 
 /**
@@ -515,6 +518,27 @@ onBeforeUnmount(() => {
 })
 
 /**
+ * 取一段样式的文本：`<style>` 直接读，`<link>` 先按页面地址解析再取。
+ *
+ * 取不到返回 null——调用方保留原 `<link>`，宁可样式漏出去一点，也不要让它
+ * 完全失效。相对地址必须基于**应用页面**解析（`/api/apps/<id>/ui/`），基于
+ * 主文档会指到平台根目录。
+ */
+async function readStyleText(node: HTMLElement, pageUrl: string): Promise<string | null> {
+  if (node.tagName === 'STYLE') return node.textContent ?? ''
+  const href = node.getAttribute('href')
+  if (!href) return null
+  try {
+    const url = new URL(href, new URL(pageUrl, location.href)).href
+    const res = await fetch(url, { credentials: 'same-origin' })
+    if (!res.ok) return null
+    return await res.text()
+  } catch {
+    return null
+  }
+}
+
+/**
  * 把应用页面挂到容器里。
  *
  * 步骤：取回页面 HTML → 清掉上一次注入的节点 → 装宿主接口 → 按顺序插入
@@ -552,9 +576,22 @@ async function mountAppPage(): Promise<void> {
     const doc = new DOMParser().parseFromString(html, 'text/html')
     installHostBridge(props.app.id)
 
-    // 样式：把 <link rel=stylesheet> 与 <style> 搬进来。
-    for (const node of Array.from(doc.head.querySelectorAll('link[rel="stylesheet"], style'))) {
-      const el = node.cloneNode(true) as HTMLElement
+    // 样式：**先加作用域再注入**。同页渲染下应用样式直接进主界面 head，
+    // 不限定就会改到整个 ClawBench（一句 body{} 就能改掉全站字体和背景）。
+    for (const node of Array.from(doc.querySelectorAll('style, link[rel="stylesheet"]'))) {
+      const cssText = await readStyleText(node as HTMLElement, src.value)
+      if (cssText === null) {
+        // 取不到（跨域 / 404）：保留原 link，样式照旧生效，只是没法加作用域。
+        const el = node.cloneNode(true) as HTMLElement
+        document.head.appendChild(el)
+        injectedNodes.push(el)
+        continue
+      }
+      const el = document.createElement('style')
+      el.textContent = scopeAppCss(cssText, {
+        scope: styleScope.value,
+        keyframesPrefix: `${props.app.id}-`,
+      })
       document.head.appendChild(el)
       injectedNodes.push(el)
     }

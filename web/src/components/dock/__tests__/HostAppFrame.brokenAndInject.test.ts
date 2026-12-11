@@ -577,3 +577,33 @@ describe('HostAppFrame 脚本位置', () => {
     wrapper.unmount()
   })
 })
+
+/**
+ * 应用样式不许漏到主界面。
+ *
+ * 同页渲染之后应用的 `<style>` 会进主界面的 head。待办样例就是因为写了
+ * `body { ... }` / `:root { ... }`，把 ClawBench 的字体、颜色、背景全改了。
+ * 这里钉的是平台那层兜底：无论应用怎么写，注入的规则都只能命中容器内部。
+ */
+describe('HostAppFrame 样式作用域', () => {
+  it('应用里的 body / :root 规则不会落到主界面', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(
+      '<html><head><style>body { background: rgb(1, 2, 3) } :root { --x: 1 } .btn { color: red }</style></head><body><button class="btn">app</button></body></html>',
+      { status: 200 },
+    )))
+
+    const wrapper = mountFrame({})
+    await flush()
+
+    const injected = Array.from(document.head.querySelectorAll('style'))
+      .map((s) => s.textContent ?? '')
+      .join('\n')
+    expect(injected).toContain('.host-app-page[data-host-app="demo"]')
+    // 注入的文本里不能再有"裸"的 body / :root 选择器。
+    expect(injected).not.toMatch(/(^|\n|\})\s*(body|html|:root)\s*\{/)
+    // 主界面的 body 没有被改成应用的背景色。
+    expect(document.body.style.backgroundColor).toBe('')
+
+    wrapper.unmount()
+  })
+})
