@@ -60,8 +60,16 @@ func TestTokens_TamperedRejected(t *testing.T) {
 		t.Fatal("tampered token accepted")
 	}
 
-	// 只改签名。
-	if _, _, err := tk.Verify(token[:len(token)-2] + "ff"); err == nil {
+	// 只改签名。签名是十六进制串，硬编码一个替换值有可能恰好等于原值
+	// （末两位本来就是 "ff" 的概率 1/256），那样令牌根本没被改动，Verify
+	// 正常通过会让测试随机误报失败。把末位按十六进制取反，保证一定不同。
+	last := token[len(token)-1]
+	replacement := byte('f')
+	if last == 'f' {
+		replacement = '0'
+	}
+	forgedSig := token[:len(token)-1] + string(replacement)
+	if _, _, err := tk.Verify(forgedSig); err == nil {
 		t.Fatal("tampered signature accepted")
 	}
 

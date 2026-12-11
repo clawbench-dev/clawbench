@@ -82,9 +82,14 @@ vi.mock('@/components/git/GitCommitMeta.vue', () => ({
   default: {
     props: ['commit', 'isWorkingTree', 'filePath'],
     emits: ['open-file', 'reveal-file'],
+    // Mirror the real component: file actions only exist when a path is given.
+    // In split view both panes mount at once; the files pane has no path, so
+    // without this guard it would render a second, duplicate pair of buttons.
     template: '<div class="commit-meta-stub">'
+      + '<template v-if="filePath">'
       + '<button class="meta-open-file" @click="$emit(\'open-file\', filePath)" />'
       + '<button class="meta-reveal-file" @click="$emit(\'reveal-file\', filePath)" />'
+      + '</template>'
       + '</div>',
   },
 }))
@@ -103,13 +108,18 @@ vi.mock('@/components/common/FileIcon.vue', () => ({
 vi.mock('lucide-vue-next', () => ({
   Plus: { template: '<div />' },
   Minus: { template: '<div />' },
+  ChevronRight: { template: '<div />' },
+  Folder: { template: '<div />' },
   ChevronUp: { template: '<div />' },
   ChevronDown: { template: '<div />' },
   LoaderCircle: { template: '<div />' },
+  FileText: { template: '<div />' },
   RefreshCw: { template: '<svg />' },
   RotateCw: { template: '<svg />' },
   RotateCcw: { template: '<svg />' },
   CheckCircle2: { template: '<svg />' },
+  Network: { template: '<svg />' },
+  List: { template: '<svg />' },
 }))
 vi.mock('@/composables/useEdgeSwipeBack', () => ({
   useFeatureBackHandler: vi.fn(),
@@ -439,12 +449,16 @@ describe('GitHistoryContent — files view rendering', () => {
     return wrapper
   }
 
-  it('renders each change file as a two-line item: bare name + parent directory', async () => {
+  it('renders each change file as a tree with foldable directories', async () => {
     const wrapper = await showFilesView([{ path: 'web/src/foo.ts', type: 'M', staged: false }])
-    const item = wrapper.find('.drilldown-item')
+    // Top-level 'web' opens; deeper 'src' is folded by default. Expand it to
+    // reach the file leaf, whose bare name replaces the old two-line layout.
+    expect(wrapper.find('.gft-dir-name').text()).toBe('web')
+    const srcRow = wrapper.findAll('.gft-dir-row').find(r => r.text().includes('src'))
+    await srcRow!.trigger('click')
+    const item = wrapper.find('.gft-file')
     expect(item.find('.git-file-name').text()).toBe('foo.ts')
-    expect(item.find('.git-file-dir').text()).toBe('web/src')
-    expect(item.text()).not.toContain('web/src/foo.ts')
+    expect(wrapper.text()).not.toContain('web/src/foo.ts')
     wrapper.unmount()
   })
 
@@ -460,11 +474,113 @@ describe('GitHistoryContent — files view rendering', () => {
     wrapper.unmount()
   })
 
-  it('omits the directory line for a root-level file', async () => {
+  it('renders a root-level file as a bare leaf node', async () => {
     const wrapper = await showFilesView([{ path: 'README.md', type: 'A', staged: false }])
-    const item = wrapper.find('.drilldown-item')
+    expect(wrapper.find('.gft-dir').exists()).toBe(false)
+    const item = wrapper.find('.gft-file')
     expect(item.find('.git-file-name').text()).toBe('README.md')
-    expect(item.find('.git-file-dir').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('shows an untracked file with a text badge, as before the color-dot change', async () => {
+    const wrapper = await showFilesView([{ path: 'scratch.txt', type: '?', staged: false }])
+    const item = wrapper.find('.gft-file')
+    expect(item.find('.git-file-type-badge').exists()).toBe(true)
+    expect(wrapper.text()).toContain('git.fileType.untracked')
+    expect(item.find('.gft-untracked-dot').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('renders a tree/flat view toggle and defaults to the tree', async () => {
+    const wrapper = await showFilesView([{ path: 'web/src/foo.ts', type: 'M', staged: false }])
+    const toggle = wrapper.find('.ghs-view-toggle')
+    expect(toggle.exists()).toBe(true)
+    expect((wrapper.vm as any).isTreeView).toBe(true)
+    expect(toggle.findAll('.ghs-view-btn').length).toBe(2)
+    expect(toggle.findAll('.ghs-view-btn')[0].classes()).toContain('active')
+    // Tree mode folds shared directories.
+    expect(wrapper.find('.gft-dir').exists()).toBe(true)
+    wrapper.unmount()
+  })
+
+  it('switches to the flat list: bare rows with a directory line, no tree nodes', async () => {
+    const wrapper = await showFilesView([{ path: 'web/src/foo.ts', type: 'M', staged: false }])
+    const flatBtn = wrapper.findAll('.ghs-view-btn')[1]
+    await flatBtn.trigger('click')
+    await flushPromises()
+
+    const vm = wrapper.vm as any
+    expect(vm.isTreeView).toBe(false)
+    expect(wrapper.find('.gft-dir').exists()).toBe(false)
+    const row = wrapper.find('.gft-file')
+    expect(row.exists()).toBe(true)
+    // Flat rows keep the shared row component but show the directory as a
+    // second line instead of folding it into tree nodes.
+    expect(row.find('.git-file-name').text()).toBe('foo.ts')
+    expect(row.find('.git-file-dir').text()).toBe('web/src')
+    wrapper.unmount()
+  })
+
+  it('switches back to the tree and persists the choice', async () => {
+    const wrapper = await showFilesView([{ path: 'web/src/foo.ts', type: 'M', staged: false }])
+    await wrapper.findAll('.ghs-view-btn')[1].trigger('click')
+    await flushPromises()
+    await wrapper.findAll('.ghs-view-btn')[0].trigger('click')
+    await flushPromises()
+
+    const vm = wrapper.vm as any
+    expect(vm.isTreeView).toBe(true)
+    expect(wrapper.find('.gft-dir').exists()).toBe(true)
+    wrapper.unmount()
+  })
+})
+
+describe('GitHistoryContent — split file list + diff (project mode)', () => {
+  async function showFilesView(files: Array<{ path: string; type: string; staged?: boolean }>) {
+    const wrapper = mount(GitHistoryContent, {
+      props: { mode: 'project', active: true },
+      global: { stubs: { Teleport: { template: '<div><slot /></div>' } } },
+    })
+    await flushPromises()
+    const vm = wrapper.vm as any
+    vm.error = ''
+    vm.loading = false
+    vm.selectedSHA = 'abc123'
+    vm.currentView = 'files'
+    vm.files = files
+    vm.mergeGroups = []
+    await flushPromises()
+    return wrapper
+  }
+
+  it('renders both panes simultaneously so a wide panel can show them side by side', async () => {
+    const wrapper = await showFilesView([{ path: 'web/src/foo.ts', type: 'M', staged: false }])
+    const detail = wrapper.find('.git-history-detail')
+    expect(detail.exists()).toBe(true)
+    expect(detail.classes()).toContain('is-project-mode')
+    expect(detail.classes()).toContain('show-files')
+    // Both panes are mounted; CSS (container query) decides whether they sit
+    // side by side or one at a time. This keeps the same DOM in both layouts.
+    expect(wrapper.find('.ghs-files').exists()).toBe(true)
+    expect(wrapper.find('.ghs-diff').exists()).toBe(true)
+    wrapper.unmount()
+  })
+
+  it('loads a diff and highlights the picked file without leaving the files view', async () => {
+    const wrapper = await showFilesView([
+      { path: 'a.ts', type: 'M', staged: false },
+      { path: 'b.ts', type: 'M', staged: false },
+    ])
+    const files = wrapper.findAll('.gft-file')
+    expect(files.length).toBe(2)
+    await files[1].trigger('click')
+    await flushPromises()
+
+    const vm = wrapper.vm as any
+    expect(vm.selectedFilePath).toBe('b.ts')
+    expect(wrapper.find('.gft-file.is-selected .git-file-name').text()).toBe('b.ts')
+    expect(wrapper.find('.git-history-detail').classes()).toContain('show-diff')
+    expect(wrapper.find('.ghs-diff').exists()).toBe(true)
     wrapper.unmount()
   })
 })
@@ -494,7 +610,7 @@ describe('GitHistoryContent — working tree view stays fresh', () => {
 
     expect(vm.currentView).toBe('files')
     expect(vm.files.map((f: any) => f.path)).toEqual(['new.ts'])
-    expect(wrapper.find('.drilldown-item .git-file-name').text()).toBe('new.ts')
+    expect(wrapper.find('.gft-file .git-file-name').text()).toBe('new.ts')
     wrapper.unmount()
   })
 
@@ -520,7 +636,7 @@ describe('GitHistoryContent — working tree view stays fresh', () => {
     expect(vm.files.map((f: any) => f.path)).toEqual(['changed.ts'])
     // The list is rendered, not the empty state.
     expect(wrapper.find('.git-history-empty').exists()).toBe(false)
-    expect(wrapper.find('.drilldown-item .git-file-name').text()).toBe('changed.ts')
+    expect(wrapper.find('.gft-file .git-file-name').text()).toBe('changed.ts')
     wrapper.unmount()
   })
 
@@ -587,7 +703,7 @@ describe('GitHistoryContent — files view refresh button', () => {
     await flushPromises()
 
     expect(vm.files.map((f: any) => f.path)).toEqual(['b.ts'])
-    expect(wrapper.find('.drilldown-item .git-file-name').text()).toBe('b.ts')
+    expect(wrapper.find('.gft-file .git-file-name').text()).toBe('b.ts')
     wrapper.unmount()
   })
 
@@ -619,7 +735,7 @@ describe('GitHistoryContent — files view refresh button', () => {
     const btn = wrapper.find('.drilldown-header .drilldown-refresh-btn')
     expect(btn.attributes('disabled')).toBeDefined()
     // The existing list stays on screen during the refresh (no empty state).
-    expect(wrapper.find('.drilldown-item').exists()).toBe(true)
+    expect(wrapper.find('.gft-file').exists()).toBe(true)
 
     release(null)
     await flushPromises()

@@ -95,6 +95,13 @@ type FileTreeEntry struct {
 	Size int64  `json:"size"`
 }
 
+// FileTreeDirEntry is a directory seen while walking the tree. The file
+// manager's tree view needs these to show branches that contain only empty
+// sub-directories; the `files` array alone cannot represent them.
+type FileTreeDirEntry struct {
+	Rel string `json:"rel"`
+}
+
 // ServeListTree handles GET /api/file/list-tree?path=<rel>
 // Recursively lists every file under the queried directory (relative to the
 // current project). Each file's `rel` is its path relative to the queried
@@ -121,7 +128,11 @@ func ServeListTree(w http.ResponseWriter, r *http.Request) {
 	var absPath string
 	if filepath.IsAbs(rawPath) {
 		absPath, err = filepath.Abs(rawPath)
-		if err != nil || !isPathUnderAnyRoot(absPath) {
+		// A bare volume root ("/", "C:\\") is never a useful tree target: even
+		// when the operator widened the roots to "/", walking it recursively
+		// would scan the entire filesystem and hang the request for minutes.
+		// Reject it as out of scope rather than starting that walk.
+		if err != nil || isVolumeRoot(absPath) || !isPathUnderAnyRoot(absPath) {
 			writeLocalizedError(w, r, model.Forbidden(nil, "AccessDenied"))
 			return
 		}
@@ -134,24 +145,43 @@ func ServeListTree(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var files []FileTreeEntry
+	dirs := []FileTreeDirEntry{}
 
 	// If the queried path is itself a file, return just that file.
 	if info, statErr := os.Stat(absPath); statErr == nil && !info.IsDir() {
 		files = append(files, FileTreeEntry{Rel: filepath.Base(absPath), Size: info.Size()})
-		writeJSON(w, http.StatusOK, map[string]interface{}{"files": files})
+		writeJSON(w, http.StatusOK, map[string]interface{}{"files": files, "dirs": dirs})
 		return
 	}
 
+	// A tree listing is best-effort: one unreadable sub-directory or a broken
+	// symlink somewhere deep in the tree must not nuke the whole request with a
+	// 500 (the "choose a file" browse view walks the entire project, which
+	// routinely contains .git, node_modules and platform-specific entries).
+	// Skip the offending entry and keep the rest of the tree.
 	err = filepath.Walk(absPath, func(fullPath string, info os.FileInfo, walkErr error) error {
 		if walkErr != nil {
-			return walkErr
+			if os.IsNotExist(walkErr) {
+				// The root itself disappeared between the Stat above and here.
+				return walkErr
+			}
+			return nil // skip this one entry, continue the walk
 		}
 		if info.IsDir() {
+			// The queried root is the tree's origin, not a child node.
+			if fullPath == absPath {
+				return nil
+			}
+			rel, relErr := filepath.Rel(absPath, fullPath)
+			if relErr == nil {
+				dirs = append(dirs, FileTreeDirEntry{Rel: filepath.ToSlash(rel)})
+			}
 			return nil
 		}
 		rel, relErr := filepath.Rel(absPath, fullPath)
 		if relErr != nil {
-			return relErr
+			//nolint:nilerr // best-effort walk: an entry we cannot express relative to the root is skipped on purpose; aborting here would 500 the whole tree.
+			return nil
 		}
 		files = append(files, FileTreeEntry{
 			Rel:  filepath.ToSlash(rel),
@@ -160,15 +190,52 @@ func ServeListTree(w http.ResponseWriter, r *http.Request) {
 		return nil
 	})
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "Cannot access directory"})
+		if os.IsNotExist(err) {
+			writeLocalizedError(w, r, model.NotFound(nil, "DirectoryNotFound"))
+			return
+		}
+		writeLocalizedError(w, r, model.Internal(err))
 		return
 	}
 
 	sort.Slice(files, func(i, j int) bool {
 		return files[i].Rel < files[j].Rel
 	})
+	sort.Slice(dirs, func(i, j int) bool {
+		return dirs[i].Rel < dirs[j].Rel
+	})
 
-	writeJSON(w, http.StatusOK, map[string]interface{}{"files": files})
+	writeJSON(w, http.StatusOK, map[string]interface{}{"files": files, "dirs": dirs})
+}
+
+// isVolumeRoot reports whether absPath is a filesystem volume root. Walking a
+// volume root would recursively scan the entire disk (or an entire network
+// share) — never a legitimate directory-tree listing target.
+//
+// It covers:
+//   - POSIX "/" (clean == separator)
+//   - Windows drive roots "C:\" and "C:" (volume + optional separator)
+//   - UNC share roots "\\server\share" (the whole string IS the volume name)
+//   - the relative "." sentinel, which would otherwise walk the CWD
+func isVolumeRoot(absPath string) bool {
+	// A bare drive letter ("C:") is drive-relative, and filepath.Clean rewrites
+	// it to "C:." on Windows — which would look like a path *inside* the drive
+	// and slip past the check below. Catch the raw volume form before cleaning.
+	if vol := filepath.VolumeName(absPath); vol != "" && absPath == vol {
+		return true
+	}
+	clean := filepath.Clean(absPath)
+	if clean == string(filepath.Separator) || clean == "." {
+		return true
+	}
+	vol := filepath.VolumeName(clean)
+	if vol == "" {
+		return false
+	}
+	// Everything after the volume is either empty, a bare separator, or the
+	// UNC prefix itself — no path components below the volume.
+	rest := strings.TrimPrefix(clean, vol)
+	return rest == "" || rest == string(filepath.Separator) || rest == string(filepath.Separator)+string(filepath.Separator)
 }
 
 // resolveFilePath determines the absolute path and whether it's external to the

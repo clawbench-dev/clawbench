@@ -5431,6 +5431,25 @@ paths:
       responses:
         "200":
           description: 树形条目
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  files:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        rel: { type: string }
+                        size: { type: integer, format: int64 }
+                  dirs:
+                    type: array
+                    description: 遍历到的目录（含只有空子目录的分支），rel 相对查询目录
+                    items:
+                      type: object
+                      properties:
+                        rel: { type: string }
 
   /api/fs/thumb:
     get:

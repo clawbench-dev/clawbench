@@ -1,5 +1,5 @@
 <template>
-  <div class="file-manager-content" @paste="onPaste">
+  <div ref="rootEl" class="file-manager-content" @paste="onPaste">
     <!-- Dir nav -->
     <div id="dirNav" class="dir-nav">
       <!-- Top toolbar. Shows the browse toolbar, or the multi-select toolbar
@@ -95,9 +95,14 @@
           <button class="toolbar-btn" @click="openContentSearch()" :title="t('file.contentSearch.button')">
             <SearchCode :size="16" />
           </button>
-          <button class="toolbar-btn" @click="toggleViewMode" :title="viewMode === 'grid' ? t('file.viewList') : t('file.viewGrid')">
-            <LayoutGrid v-if="viewMode === 'list'" :size="16" />
+          <button class="toolbar-btn" @click="toggleViewMode" :title="viewMode === 'tree' ? t('file.viewList') : viewMode === 'list' ? t('file.viewGrid') : t('file.viewTree')">
+            <Network v-if="viewMode === 'list'" :size="16" />
+            <LayoutGrid v-else-if="viewMode === 'tree'" :size="16" />
             <LayoutList v-else :size="16" />
+          </button>
+          <button v-if="viewMode === 'tree'" class="toolbar-btn" :disabled="treeExpandAllLoading" :title="treeAllExpanded ? t('file.treeCollapseAll') : t('file.treeExpandAll')" @click="toggleTreeExpandAll">
+            <ChevronsDownUp v-if="treeAllExpanded" :size="16" />
+            <ChevronsUpDown v-else :size="16" />
           </button>
           <button class="toolbar-btn" :class="{ active: filePreviewMode }" @click="togglePreviewMode()" :title="filePreviewMode ? t('file.previewModeOff') : t('file.previewModeOn')">
             <ScanEye :size="16" />
@@ -128,7 +133,7 @@
         >
           <ArrowLeft :size="14" />
         </button>
-        <DirBreadcrumb :path="currentDir" @navigate="$emit('navigateDir', $event)" />
+        <DirBreadcrumb :path="breadcrumbPath" @navigate="$emit('navigateDir', $event)" />
         <!-- "Go to a path" lives here, not in the toolbar: it acts on the location
              the breadcrumb states, and in the toolbar it was one more icon button
              competing for a slot that keeps folding it into the "more" menu.
@@ -161,20 +166,30 @@
       @cancel="cancelDirUpload"
     />
 
-    <!-- File list + (optional) docked preview pane. When preview mode is on
-         and a file is open, this becomes a draggable top/bottom split; when
-         off, the wrappers are display:contents so the list fills as before. -->
+    <!-- File list + (optional) docked preview pane. When preview is on and a
+         file is open this becomes a draggable split. Flat views split top/bottom
+         (list above, content below); TREE mode splits left/right when the panel
+         is wide enough — the same left-file / right-content arrangement as the
+         project-history panel (see gitHistorySplit.css.test.ts). A narrow panel
+         keeps the original top/bottom split, so two cramped columns never show.
+         When preview is off the wrappers are display:contents and the list
+         fills as before. -->
     <SplitView
       class="fm-split"
-      orientation="vertical"
+      :class="{ 'fm-split--tree-columns': treeColumnSplit }"
+      :orientation="treeColumnSplit ? 'horizontal' : 'vertical'"
       :enabled="previewPaneEnabled"
       :ratio="previewSplitRatio"
-      :min-left="previewPaneMinTop"
-      :min-right="previewPaneMinBottom"
+      :min-left="treeColumnSplit ? treePaneMinWidth : previewPaneMinTop"
+      :min-right="treeColumnSplit ? contentPaneMinWidth : previewPaneMinBottom"
       :title="t('file.previewPaneResize')"
       @update:ratio="onPreviewRatioChange"
     >
-      <template #top>
+      <!-- Dynamic slot names: Vue 3.5 binds #[expr] at runtime, so one copy of
+           each pane serves both axes — SplitView only renders #top/#bottom or
+           #left/#right depending on orientation. Duplicating the ~400-line
+           file list would drift the moment either view changed. -->
+      <template #[firstPaneSlot]>
     <!-- File list / grid area wrapper — non-scrolling, so overlays (loading,
          paste) stay fixed over the visible viewport instead of scrolling away
          with the list content -->
@@ -185,8 +200,80 @@
     <div v-if="searchHasQuery && search.state.total > 0 && !(search.state.searching && search.state.results.length === 0)" class="fs-results-count">
       {{ search.state.truncated ? t('file.search.resultCountPlus', { limit: search.getDisplayLimit() }) : t('file.search.resultCount', { count: search.state.total }) }}
     </div>
+    <!-- File tree (whole-directory tree, same skeleton as project history) -->
+    <div v-if="effectiveView === 'tree'" class="file-tree" ref="fileTreeRef"
+      @click="handleItemClick"
+      @dblclick="handleItemDblClick"
+      @contextmenu.prevent="handleCtxMenu"
+      v-long-press="onContainerLongPress"
+      @dragenter.prevent="onDragEnter"
+      @dragover.prevent="onContainerDragOver"
+      @dragleave="onDragLeave"
+      @drop.prevent="onDrop"
+      @dragend="onDragEnd"
+    >
+      <div v-if="activeTreeLoading" class="ft-loading">{{ t('common.loading') }}</div>
+      <div v-else-if="activeTreeError" class="ft-error">
+        <span>{{ t('file.treeLoadError') }}</span>
+        <button class="fbtn" @click="fileTree.loadRoot(props.currentDir || '')">{{ t('common.retry') }}</button>
+      </div>
+      <EmptyState v-else-if="!activeTreeRoots.length" :icon="FolderOpen" :title="t('file.noFiles')" />
+      <template v-else>
+        <FileTreeView
+          :nodes="activeTreeRoots"
+          :root-dir="treeIsSearch ? '' : (props.currentDir || '')"
+          :icon-size="28"
+          :load-children="treeIsSearch ? null : fileTree.ensureLoaded"
+          :drop-target-path="dropTargetPath || ''"
+          :draggable="isWideScreen"
+          :sort-field="sortField || ''"
+          :sort-dir="sortDir || 'asc'"
+          :search-mode="treeIsSearch"
+          @dragstart="({ node, path }, ev) => onItemDragStart({ name: node.name, type: 'dir', path }, ev)"
+          @dir-focus="treeFocusPath = $event"
+          @expansion-change="treeAllExpanded = $event"
+        >
+          <template #leaf="{ node, path }">
+            <div
+              class="file-item ft-leaf"
+              :draggable="isWideScreen"
+              @dragstart="onItemDragStart({ name: node.name, type: node.file?.type === 'dir' ? 'dir' : 'file', path, size: node.file?.size }, $event)"
+              :class="{
+                active: multiSelect.active ? multiSelect.selected.has(path) : selectedPath === path,
+                'ctx-highlight': ctxMenu.visible && ctxMenu.entry?.path === path,
+                'cut-item': isCutItem(path),
+              }"
+              :data-action="node.file?.type === 'dir' ? 'dir' : 'file'"
+              :data-path="path"
+              :title="path"
+            >
+              <div class="file-icon-wrap">
+                <FileIcon :path="node.path" :is-dir="node.file?.type === 'dir'" :size="28" class="file-icon" />
+              </div>
+              <div class="file-info">
+                <span class="file-name" v-if="node.file?.matchedIndices" v-html="highlightName(node.name, node.file.matchedIndices)"></span>
+                <span class="file-name" v-else>{{ node.name }}</span>
+                <span v-if="showResultPath && node.file?.parentDir" class="file-parent-dir" :title="node.file.parentDir">{{ node.file.parentDir }}</span>
+              </div>
+              <span class="file-meta">{{ node.file?.size != null ? formatFileSize(node.file.size) : '' }}</span>
+              <button
+                class="file-fav-btn"
+                :class="{ active: isFavorited(path) }"
+                :data-fav-path="path"
+                :title="isFavorited(path)
+                  ? t(node.file?.type === 'dir' ? 'file.favorite.removeTitle' : 'file.favorite.removeFile')
+                  : t(node.file?.type === 'dir' ? 'file.favorite.add' : 'file.favorite.addFile')"
+                @click.stop="toggleRowFavorite({ name: node.name, type: node.file?.type === 'dir' ? 'dir' : 'file', path })"
+              >
+                <Star :size="14" :fill="isFavorited(path) ? 'currentColor' : 'none'" />
+              </button>
+            </div>
+          </template>
+        </FileTreeView>
+      </template>
+    </div>
     <!-- File list -->
-    <div v-if="viewMode === 'list'" class="file-list" ref="fileListRef"
+    <div v-else-if="effectiveView === 'list'" class="file-list" ref="fileListRef"
       @click="handleItemClick"
       @dblclick="handleItemDblClick"
       @contextmenu.prevent="handleCtxMenu"
@@ -498,7 +585,7 @@
     />
       </template>
 
-      <template #bottom>
+      <template #[secondPaneSlot]>
         <div v-if="previewPaneVisible" class="fm-preview-pane">
           <!-- Directory target: list its contents instead of previewing a file. -->
           <DirPreviewBody
@@ -750,7 +837,7 @@ import LoadingIndicator from '@/components/common/LoadingIndicator.vue'
 import PanelSkeleton from '@/components/common/PanelSkeleton.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
 import RefreshButton from '@/components/common/RefreshButton.vue'
-import { ref, computed, reactive, inject, nextTick, onMounted, onUnmounted, watch } from 'vue'
+import { ref, computed, reactive, inject, provide, nextTick, onMounted, onUnmounted, watch, toRef } from 'vue'
 import { isRefreshing } from '@/composables/useFileRefresh'
 import { useI18n } from 'vue-i18n'
 import { appLog } from '@/utils/appLog'
@@ -761,7 +848,10 @@ import { skipReasonHint } from '@/utils/kbFormat'
 import { readPanelState, writePanelState, layoutEpoch, DEFAULT_FM_PREVIEW_RATIO } from '@/utils/panelState'
 import { useDirPreview } from '@/composables/useDirPreview'
 import { mediaVersionFor } from '@/composables/useMediaWatch.ts'
-import { FileText, ArrowDownAz, ArrowUpZa, ChevronDown, ChevronUp, Clock, HardDrive, Eye, EyeOff, Copy, Scissors, ClipboardPaste, FilePlus, FolderPlus, FolderUp, Pencil, Download, Trash2, FolderOpen, Terminal as TerminalIcon, CheckSquare, X, LayoutList, LayoutGrid, Package, Upload, Paperclip, Share2, ScreenShare, FileX, LocateFixed, FolderDown, FolderSearch, Link2, ScanEye, ArrowLeft, SearchCode, Mail, BookOpen, Globe, CornerUpRight, Star } from 'lucide-vue-next'
+import { FileText, ArrowDownAz, ArrowUpZa, ChevronDown, ChevronUp, Clock, HardDrive, Eye, EyeOff, Copy, Scissors, ClipboardPaste, FilePlus, FolderPlus, FolderUp, Pencil, Download, Trash2, FolderOpen, Terminal as TerminalIcon, CheckSquare, X, LayoutList, LayoutGrid, Network, ChevronsDownUp, ChevronsUpDown, Package, Upload, Paperclip, Share2, ScreenShare, FileX, LocateFixed, FolderDown, FolderSearch, Link2, ScanEye, ArrowLeft, SearchCode, Mail, BookOpen, Globe, CornerUpRight, Star } from 'lucide-vue-next'
+import FileTreeView from '@/components/file/FileTreeView.vue'
+import { useLazyFileTree } from '@/composables/useLazyFileTree'
+import { buildFilePathTree } from '@/utils/fileTree'
 import KBCollectionPickerDialog from '@/components/kb/KBCollectionPickerDialog.vue'
 import { kbAddByPath, kbImportDirectory, kbPreviewDirectory } from '@/composables/useKnowledgeBase'
 import { startKBIndexWatch } from '@/composables/useKBIndexStatus'
@@ -779,6 +869,7 @@ import { useTerminalStatus } from '@/composables/useTerminalStatus.ts'
 import { useFeatureFlags, useShareKindAllowed, notifyFeatureDisabled } from '@/composables/useFeatureFlags'
 import { useFileUpload } from '@/composables/useFileUpload.ts'
 import { useWideScreenLayout } from '@/composables/useWideScreenLayout'
+import { readAppliedUIScale, UI_SCALE_EVENT } from '@/utils/uiScale'
 import { usePlatformDetect } from '@/composables/usePlatformDetect'
 import { startAttachDrag, hasAttachDragData, cleanupDragGhost } from '@/utils/attachDrag'
 import { downloadFileByPath, postForBlobWithProgress } from '@/utils/download.ts'
@@ -1143,10 +1234,88 @@ watch(sortMenuOpen, (open) => {
 const dirToolbarRef = ref(null)
 const browseToolbarRef = ref(null)
 
-// ── View mode (list / grid) from settings config ──
-const viewMode = ref(localConfig.fileView || 'list')
+// ── View mode (tree / list / grid) from settings config ──
+const VIEW_MODES = ['tree', 'list', 'grid']
+const viewMode = ref(VIEW_MODES.includes(localConfig.fileView) ? localConfig.fileView : 'list')
 watch(viewMode, v => setLocalConfig('fileView', v))
+// Search results are now tree-shaped too (searchResultTree), so tree mode stays
+// active while searching. The flat list/grid views still show results as-is.
+const effectiveView = computed(() => viewMode.value)
 
+/** Which tree the tree view renders: live search results or the browsed directory. */
+const treeIsSearch = computed(() => viewMode.value === 'tree' && searchHasQuery.value)
+const activeTreeRoots = computed(() => treeIsSearch.value ? searchResultTree.value : treeRoots.value)
+const activeTreeLoading = computed(() => !treeIsSearch.value && treeLoading.value)
+const activeTreeError = computed(() => !treeIsSearch.value ? treeError.value : '')
+
+// Tree data for the tree view, loaded lazily one directory at a time: entering
+// tree mode fetches only the first level, and expanding a folder fetches just
+// that folder. Cleared when leaving tree mode so we never hold a stale tree.
+const showHiddenRef = toRef(props, 'showHidden')
+const fileTree = useLazyFileTree(showHiddenRef)
+const { roots: treeRoots, loading: treeLoading, error: treeError } = fileTree
+// Expand-all / collapse-all command shared with FileTreeView via provide/inject.
+const treeCommand = ref(null)
+provide('fileTreeCommand', treeCommand)
+// Driven by the tree's own expansion state, not toggled optimistically here:
+// manual folder toggles and data swaps can change the answer independently.
+const treeAllExpanded = ref(false)
+const treeExpandAllLoading = ref(false)
+// "Expand all" is inherently anti-lazy: it must pull every directory so the
+// whole tree can open. This runs only on an explicit user click, never during
+// normal browsing, so a big project still opens instantly. Loads level by
+// level with bounded concurrency, and aborts if the tree was swapped (dir
+// change / search) mid-way — otherwise a slow bulk load would keep firing
+// requests into a tree the user already navigated away from.
+async function loadAllTreeDirs(roots, epoch) {
+  const CONCURRENCY = 6
+  let level = (roots || []).filter(n => n.isDir)
+  while (level.length) {
+    if (epoch !== fileTree.currentEpoch()) return
+    for (let i = 0; i < level.length; i += CONCURRENCY) {
+      if (epoch !== fileTree.currentEpoch()) return
+      await Promise.all(level.slice(i, i + CONCURRENCY).map(n => fileTree.ensureLoaded(n)))
+    }
+    level = level.flatMap(n => n.children.filter(c => c.isDir))
+  }
+}
+async function toggleTreeExpandAll() {
+  if (treeExpandAllLoading.value) return
+  const willExpand = !treeAllExpanded.value
+  if (!willExpand) {
+    treeCommand.value = { type: 'collapse', seq: Date.now() }
+    return
+  }
+  treeExpandAllLoading.value = true
+  const epoch = fileTree.currentEpoch()
+  try {
+    await loadAllTreeDirs(treeRoots.value, epoch)
+    // Only expand if the tree was not swapped mid-load.
+    if (epoch === fileTree.currentEpoch()) {
+      treeCommand.value = { type: 'expand', seq: Date.now() }
+    }
+  } finally {
+    treeExpandAllLoading.value = false
+  }
+}
+
+/**
+ * All currently visible tree-leaf paths, in display order. Shift+click range
+ * selection and anchor validation must use these in tree mode: `displayEntries`
+ * only holds the current directory's flat listing, so a tree path like
+ * `web/src/foo.ts` would never resolve against it and ranges would collapse
+ * into single selections.
+ */
+function collectTreeLeafPaths(nodes, root, out = []) {
+    for (const n of nodes) {
+        if (n.isDir) collectTreeLeafPaths(n.children, root, out)
+        else out.push(joinPath(root, n.path))
+    }
+    return out
+}
+const treeLeafPaths = computed(() =>
+    collectTreeLeafPaths(activeTreeRoots.value, treeIsSearch.value ? '' : (props.currentDir || '').replace(/\/+$/, '')),
+)
 // ── Preview mode: single-click a file to open the quick preview card ──
 // Desktop-only (touch keeps its existing tap-to-open-the-full-viewer flow).
 // The card itself is the shared CodeLinkPreview surface, anchored at the row.
@@ -1155,6 +1324,14 @@ watch(filePreviewMode, v => setLocalConfig('filePreviewMode', v))
 // FileManagerContent is kept alive (v-show) across tab switches, so it never
 // remounts to pick up a change made from the Settings drawer. Mirror it.
 watch(() => localConfig.filePreviewMode, v => { filePreviewMode.value = v === true })
+
+/**
+ * Tree mode previews unconditionally; list/grid only when the preview switch
+ * is on. Shared by the composable gate, the pane gate and the click paths so
+ * they can never disagree about whether a preview is active.
+ */
+const previewActive = computed(() => filePreviewMode.value || effectiveView.value === 'tree')
+
 function togglePreviewMode() {
     filePreviewMode.value = !filePreviewMode.value
     toast?.show(
@@ -1163,13 +1340,14 @@ function togglePreviewMode() {
     )
 }
 
-/** Grid/list switch: the icon swaps, but "which one am I in" needs saying. */
+/** Tree/list/grid cycle: the icon swaps, and "which one am I in" needs saying. */
 function toggleViewMode() {
-    viewMode.value = viewMode.value === 'grid' ? 'list' : 'grid'
+    const i = VIEW_MODES.indexOf(viewMode.value)
+    viewMode.value = VIEW_MODES[(i + 1) % VIEW_MODES.length]
     toast?.show(
         t('file.toggleToast.onAlternate', {
             name: t('file.toggleNames.viewMode'),
-            value: t(viewMode.value === 'grid' ? 'file.toggleValues.grid' : 'file.toggleValues.list'),
+            value: t(`file.toggleValues.${viewMode.value}`),
         }),
         { icon: 'eye', type: 'info', duration: 1800 },
     )
@@ -1192,9 +1370,10 @@ function toggleHiddenWithToast() {
 }
 
 const codeLinkPreview = useCodeLinkPreview({
-    // Gate on the file manager's own preview-mode toggle rather than the global
-    // markdown-link-preview preference.
-    enabled: computed(() => filePreviewMode.value),
+    // Tree mode previews on every file click without the display-mode toggle;
+    // list/grid keep the user's explicit preview-mode choice. Either way this
+    // gates on the file manager's own setting, not the global markdown-link one.
+    enabled: previewActive,
     outsideClickIgnoreSelector: '.file-item, .grid-item',
     source: 'browse',
 })
@@ -1237,7 +1416,7 @@ function onPreviewRatioChange(ratio) {
 /** Split only when preview mode is on and something is previewed, and the pane
  *  isn't collapsed. A directory target counts (its listing is the preview). */
 const previewPaneEnabled = computed(() =>
-    filePreviewMode.value && previewPaneOpen.value && previewTargetActive.value,
+    previewActive.value && previewPaneOpen.value && previewTargetActive.value,
 )
 
 /** True when the pane has content to show — either a file preview or a
@@ -1276,16 +1455,69 @@ const dirPreviewName = computed(() => {
 const previewPaneMinTop = computed(() => (isTouchPrimary.value ? 120 : 160))
 const previewPaneMinBottom = computed(() => (isTouchPrimary.value ? 140 : 200))
 
+// ── Tree mode: left tree / right content columns ──────────────────────────
+// The project-history panel switches to two columns when it is wide enough
+// (container query at 40rem = tree 16rem + content 24rem). SplitView's axis is
+// a JS prop, so the same decision is made here from the panel's own measured
+// width — NOT the viewport: in a docked layout the panel is only part of the
+// window, and a viewport query would claim two columns fit when they do not.
+const TREE_COLUMN_MIN_WIDTH = 40 * 16  // 40rem at the 16px design base, in design px
+const TREE_PANE_MIN_WIDTH = 16 * 16    // 16rem, min readable width of the tree
+const CONTENT_PANE_MIN_WIDTH = 24 * 16 // 24rem, min readable width of the content
+const treePaneMinWidth = TREE_PANE_MIN_WIDTH
+const contentPaneMinWidth = CONTENT_PANE_MIN_WIDTH
+
+const rootEl = ref(null)
+// Design px (CSS px divided by the applied UI scale), so the threshold means
+// the same thing at every zoom level — matching how rem-based CSS sees it.
+const panelWidthDesignPx = ref(0)
+let panelResizeObserver = null
+
+function measurePanelWidth() {
+    const el = rootEl.value
+    if (!el || typeof el.getBoundingClientRect !== 'function') return
+    const cssWidth = el.getBoundingClientRect().width
+    if (cssWidth > 0) panelWidthDesignPx.value = cssWidth / readAppliedUIScale()
+}
+
+function onPanelScaleChange() { measurePanelWidth() }
+
+/** Tree mode shows two columns only while a file is previewed AND the panel is
+ *  wide enough for both readable minimums. Flat views keep the bottom pane. */
+const treeColumnSplit = computed(() =>
+    effectiveView.value === 'tree' && previewPaneEnabled.value && !previewShowsDir.value
+    && panelWidthDesignPx.value >= TREE_COLUMN_MIN_WIDTH,
+)
+
+// SplitView names its slots by axis: #top/#bottom stacked, #left/#right side
+// by side. One copy of each pane serves both through these runtime names.
+const firstPaneSlot = computed(() => treeColumnSplit.value ? 'left' : 'top')
+const secondPaneSlot = computed(() => treeColumnSplit.value ? 'right' : 'bottom')
+
 function collapsePreviewPane() {
     previewPaneOpen.value = false
     writePanelState('fmPreviewOpen', false)
 }
 
-/** Whether a single click should open the quick preview instead of only
- *  selecting. Files preview their contents; directories preview their listing
- *  (both in the docked pane, and both on desktop and touch). */
+/**
+ * Whether a single click opens the docked preview instead of only selecting.
+ *
+ * Tree mode ALWAYS previews a file on click — the same drill-in behaviour as
+ * the project-history file tree, which needs no separate "preview mode"
+ * switch. That switch only governs the flat list/grid views, where a click is
+ * traditionally a plain selection. Directories are the exception everywhere:
+ * a tree directory row expands in place (its own handler stops propagation),
+ * and a list/grid directory click navigates — neither previews a directory.
+ *
+ * Keeping this as the single gate (rather than inlining a tree check in every
+ * click path) means multi-select / shift-click / drag still take precedence.
+ */
 function shouldPreviewOnClick(action, path) {
-    return filePreviewMode.value && !!path && (action === 'file' || action === 'dir')
+    if (!path) return false
+    if (action === 'file') return previewActive.value
+    // Directory preview is opt-in via the preview switch, and only in the flat
+    // views: in tree mode a directory row is an expander, not a target.
+    return filePreviewMode.value && effectiveView.value !== 'tree' && action === 'dir'
 }
 
 /** Show a directory's listing in the pane. Clears any file preview so the two
@@ -1356,7 +1588,9 @@ watch(() => props.currentDir, () => {
 // Turning preview mode off collapses the pane too (the composable closes its
 // own state via the enabled-watch; this drops the split back to a full list).
 watch(filePreviewMode, on => {
-    if (!on) {
+    // Tree mode previews regardless of this switch, so turning it off there
+    // must not collapse a pane the user opened by clicking a file.
+    if (!on && effectiveView.value !== 'tree') {
         previewPaneOpen.value = false
         dirPreviewPath.value = ''
     }
@@ -1364,6 +1598,14 @@ watch(filePreviewMode, on => {
 
 // ── Unified selection for both files and directories ──
 const selectedPath = ref('')
+/**
+ * Directory focused by a tree-row click. Kept separate from `selectedPath`:
+ * expanding a directory must not change selection/preview state, but the
+ * breadcrumb should point at the directory the user is looking at.
+ */
+const treeFocusPath = ref('')
+watch(selectedPath, () => { treeFocusPath.value = '' })
+watch([() => props.currentDir, viewMode], () => { treeFocusPath.value = '' })
 /**
  * PC Shift+click anchor — the last plainly-clicked entry. Shift+click selects
  * the contiguous range from this anchor to the clicked entry (inclusive), in
@@ -1384,6 +1626,104 @@ function clearRangeAnchor() {
 // Directory changes clear `selectedPath` on their own (see the currentDir
 // watcher), so a null here never needs to clear it.
 watch(() => props.currentFile?.path ?? '', p => { if (p) selectedPath.value = p })
+
+/**
+ * Breadcrumb location shown in the nav row.
+ *
+ * list/grid and search stay bound to the browsed directory (`currentDir`) —
+ * that is the location those views represent. Tree mode instead follows the
+ * focused item: clicking a file points the crumb trail at the file's parent,
+ * clicking a directory points it at that directory. Crucially this is a
+ * DISPLAY-only binding: it never writes `currentDir`, so the tree is not
+ * reloaded and the user's expanded folders are preserved (the two-state model
+ * shared with VS Code / JetBrains — focus vs. browse root stay separate).
+ */
+const breadcrumbPath = computed(() => {
+    if (viewMode.value !== 'tree' || treeIsSearch.value) return props.currentDir
+    // A directory click publishes treeFocusPath without touching selection.
+    if (treeFocusPath.value) return treeFocusPath.value
+    if (!selectedPath.value) return props.currentDir
+    // Lazy tree: a deeply selected file may not be loaded yet, so we can't
+    // check treeLeafPaths membership here. Showing its parent directory is
+    // correct whether or not that folder is currently expanded.
+    return dirName(selectedPath.value)
+})
+
+/**
+ * Reveal a focused path inside the tree WITHOUT changing `currentDir`: expand
+ * every ancestor directory (the recursive FileTreeView instances each open
+ * the ones they own via the shared command), then scroll the target row into
+ * view once it renders. This is the "focus vs. browse root" split — external
+ * file opens scroll/highlight but never reload the tree.
+ *
+ * `paths` are node-relative (tree nodes are keyed relative to rootDir), while
+ * `selectedPath` uses the host's absolute/project path shape. Strip rootDir
+ * before feeding the command so the two path spaces line up.
+ */
+/** Find a node by its tree-relative path (used by reveal to load ancestors). */
+function findTreeNode(nodes, path) {
+    for (const n of nodes || []) {
+        if (n.path === path) return n
+        if (n.isDir && path.startsWith(n.path + '/')) {
+            const found = findTreeNode(n.children, path)
+            if (found) return found
+        }
+    }
+    return null
+}
+
+let revealRetryTimer = null
+async function revealInTree(path) {
+    if (viewMode.value !== 'tree' || !path) return
+    const root = (props.currentDir || '').replace(/\/+$/, '')
+    let rel = path
+    if (root && rel.startsWith(root + '/')) rel = rel.slice(root.length + 1)
+    // Ancestor directory paths of the target, relative to the tree root.
+    const parts = rel.split('/').filter(Boolean)
+    const ancestors = []
+    for (let i = 0; i < parts.length - 1; i++) ancestors.push(parts.slice(0, i + 1).join('/'))
+
+    // Lazy tree: wait for the first level before resolving ancestors. On a
+    // cold open the root fetch is still in flight, so findTreeNode would miss
+    // every ancestor and the reveal would silently do nothing.
+    if (!treeIsSearch.value) {
+        if (!treeRoots.value.length && !treeLoading.value) {
+            await fileTree.loadRoot(props.currentDir || '')
+        } else {
+            await fileTree.whenReady()
+        }
+    }
+
+    // Lazy tree: load each ancestor level top-down so the target row can exist.
+    // (Search results are pre-built, so ensureLoaded is a no-op there.)
+    for (const anc of ancestors) {
+        const node = findTreeNode(treeRoots.value, anc)
+        if (node) await fileTree.ensureLoaded(node)
+    }
+
+    if (revealRetryTimer) { clearTimeout(revealRetryTimer); revealRetryTimer = null }
+    const issue = () => {
+        if (ancestors.length) {
+            treeCommand.value = { type: 'reveal', paths: ancestors, seq: Date.now() }
+        }
+        nextTick(() => {
+            const c = fileTreeRef.value
+            if (!c) return
+            for (const el of c.querySelectorAll('[data-path]')) {
+                if (el.getAttribute('data-path') === path) {
+                    if (typeof el.scrollIntoView === 'function') el.scrollIntoView({ block: 'nearest' })
+                    return
+                }
+            }
+            // The tree may still be loading; retry briefly until the row lands.
+            if ((Date.now() - revealStart) < 2000) {
+                revealRetryTimer = setTimeout(issue, 100)
+            }
+        })
+    }
+    const revealStart = Date.now()
+    issue()
+}
 
 // ── Thumbnail loading errors ──
 const thumbErrors = reactive(new Set())
@@ -1547,6 +1887,7 @@ function closeDropdowns(e) {
 let highlightRetryTimer = null
 const fileListRef = ref(null)
 const fileGridRef = ref(null)
+const fileTreeRef = ref(null)
 
 // ── Resident search ──
 // The search bar is always visible; typing filters the listing into search
@@ -1558,6 +1899,39 @@ const searchDockRef = ref(null)
 
 /** True while the search box has a non-empty query (results view). */
 const searchHasQuery = computed(() => !!search.state.query.trim())
+
+// Entering tree mode, changing directory and clearing a search query all need
+// the tree's first level. searchHasQuery must be a watch dependency (and the
+// watch must live after its declaration) or the tree stays empty after search.
+watch(
+    [viewMode, () => props.currentDir, showHiddenRef, searchHasQuery],
+    ([mode, dir]) => {
+        if (mode !== 'tree' || searchHasQuery.value) { fileTree.clear(); return }
+        fileTree.loadRoot(dir || '')
+    },
+)
+
+/**
+ * Search results (<=500, each with a full path) folded into the SAME tree
+ * skeleton used by browse mode. Building 500 nodes is <1ms, so no virtual
+ * scrolling or incremental construction is needed — just reuse the shared
+ * builder. Kept separate from `displayEntries` so the flat list/grid views
+ * are untouched.
+ */
+const searchResultTree = computed(() => {
+    if (!searchHasQuery.value) return []
+    return buildFilePathTree(
+        search.state.results.map(r => ({
+            path: r.path,
+            name: r.name,
+            type: r.type === 'dir' ? 'dir' : 'file',
+            parentDir: r.path.includes('/') ? r.path.slice(0, r.path.lastIndexOf('/')) : '',
+            matchedIndices: r.matchedIndices,
+            size: r.size,
+            modified: r.modified,
+        })),
+    )
+})
 
 /** Global scope searches from the project root and always recurses. */
 const isGlobalScope = computed(() => search.state.scope === 'global')
@@ -1828,8 +2202,9 @@ function scrollToEntryAndSelect(path, { openFile = false } = {}) {
 
   if (highlightRetryTimer) { clearTimeout(highlightRetryTimer); highlightRetryTimer = null }
 
-  // The listing container must already be rendered for a scroll to apply
-  const container = fileListRef.value || fileGridRef.value
+  // The listing container must already be rendered for a scroll to apply.
+  // In tree mode the root is the tree wrapper, not fileListRef/fileGridRef.
+  const container = fileTreeRef.value || fileListRef.value || fileGridRef.value
   if (!container) return
 
   // navigateToDir / the post-create refresh is async (API call + DOM render), so
@@ -1880,18 +2255,36 @@ function handleHighlightFileItem(e) {
   // listing — clear any active search first so the entry can be shown.
   exitSearch()
   scrollToEntryAndSelect(e.detail?.path, { openFile: true })
+  // In tree mode also expand + scroll to the focused row; this never touches
+  // currentDir, so the browse root and the user's folded folders are intact.
+  revealInTree(e.detail?.path)
 }
 
 onMounted(() => {
   document.addEventListener('click', closeDropdowns)
   document.addEventListener('keydown', handleKeydown)
   window.addEventListener('highlight-file-item', handleHighlightFileItem)
+  // Initial load when the persisted view is already `tree` (no viewMode
+  // change would fire the watcher in that case).
+  if (viewMode.value === 'tree' && !searchHasQuery.value) fileTree.loadRoot(props.currentDir || '')
+
+  // Track the panel's own width for the tree left/right column decision.
+  measurePanelWidth()
+  if (typeof ResizeObserver !== 'undefined' && rootEl.value) {
+    panelResizeObserver = new ResizeObserver(measurePanelWidth)
+    panelResizeObserver.observe(rootEl.value)
+  }
+  window.addEventListener(UI_SCALE_EVENT, onPanelScaleChange)
 })
 onUnmounted(() => {
   document.removeEventListener('click', closeDropdowns)
   document.removeEventListener('keydown', handleKeydown)
   window.removeEventListener('highlight-file-item', handleHighlightFileItem)
+  window.removeEventListener(UI_SCALE_EVENT, onPanelScaleChange)
+  panelResizeObserver?.disconnect()
+  panelResizeObserver = null
   if (highlightRetryTimer) { clearTimeout(highlightRetryTimer); highlightRetryTimer = null }
+  if (revealRetryTimer) { clearTimeout(revealRetryTimer); revealRetryTimer = null }
   if (pasteOverlayTimer) { clearTimeout(pasteOverlayTimer); pasteOverlayTimer = null }
   thumbVisibilityObserver?.disconnect()
   thumbVisibilityObserver = null
@@ -2068,7 +2461,10 @@ defineExpose({
     // not a separate mode — back-navigation dismisses it by clearing the query.
     searchActive: searchHasQuery,
     _setViewMode(val) { viewMode.value = val },
+    _setPanelWidth(val) { panelWidthDesignPx.value = val },
+    treeColumnSplit,
     _setSelectedPath(val) { selectedPath.value = val },
+    _setSearchQuery(val) { search.state.query = val },
     _getSelectedPath() { return selectedPath.value },
     _getFilteredEntries() { return filteredEntries.value },
     _setIsDragOver(val) { isDragOver.value = val },
@@ -2712,16 +3108,23 @@ const gridIsEmpty = computed(() =>
         : filteredEntries.value.length === 0 && !props.dirLoading,
 )
 
+/** Paths participating in range selection for the active view. */
+function rangePaths() {
+    return viewMode.value === 'tree'
+        ? treeLeafPaths.value
+        : displayEntries.value.map(en => pathOf(en))
+}
+
 /** Add every entry between two paths (inclusive) to the multi-selection. */
 function selectRange(fromPath, toPath) {
-    const entries = displayEntries.value
-    const from = entries.findIndex(en => pathOf(en) === fromPath)
-    const to = entries.findIndex(en => pathOf(en) === toPath)
+    const paths = rangePaths()
+    const from = paths.indexOf(fromPath)
+    const to = paths.indexOf(toPath)
     if (from === -1 || to === -1) return
     const lo = Math.min(from, to)
     const hi = Math.max(from, to)
     for (let i = lo; i <= hi; i++) {
-        multiSelect.selected.add(pathOf(entries[i]))
+        multiSelect.selected.add(paths[i])
     }
 }
 
@@ -2752,9 +3155,9 @@ function extendRangeTo(path) {
     selectedPath.value = path
 }
 
-/** True while the recorded anchor still exists in the current display list. */
+/** True while the recorded anchor still exists in the active view's paths. */
 function isRangeAnchorValid() {
-    return displayEntries.value.some(en => pathOf(en) === rangeAnchorPath.value)
+    return rangePaths().includes(rangeAnchorPath.value)
 }
 
 function handleItemClick(e) {
@@ -2804,7 +3207,7 @@ function handleItemClick(e) {
     // synthesize `dblclick`, and a timing window silently fails slow tappers.
     // "Tap the selected item again" has no timing constraint and matches the
     // iOS Files / Google Drive convention.
-    if (isTouchPrimary.value && filePreviewMode.value) {
+    if (isTouchPrimary.value && previewActive.value) {
         const alreadySelected = selectedPath.value === path
         selectedPath.value = path
         setRangeAnchor(path)
@@ -3623,6 +4026,14 @@ function scrollSelectedIntoView(path) {
   overflow: hidden;
 }
 
+/* Tree columns: override the base column direction with higher specificity
+   than SplitView's scoped `.split-view--horizontal.split-view--active` rule
+   (same specificity there, so load order alone would be fragile). The panes
+   themselves are sized by SplitView via its inline width style. */
+.fm-split.fm-split--tree-columns {
+  flex-direction: row;
+}
+
 /* The docked preview pane fills its half of the split. No top border: the
    SplitView divider directly above already draws the 1px separator, and both
    are shown/hidden by the same `previewPaneEnabled` — a border here stacked a
@@ -3966,6 +4377,45 @@ function scrollSelectedIntoView(path) {
     display: flex;
     flex-direction: column;
 }
+
+/* ── Tree view ──
+   Same container geometry as the list; the skeleton (directory rows + expansion
+   state) is the shared FileTreeView, while leaves keep the `.file-item` hooks
+   so the existing click/dblclick/context-menu/drag delegation works unchanged. */
+.file-tree {
+    position: relative;
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    padding: var(--space-2) var(--space-3);
+    display: flex;
+    flex-direction: column;
+}
+.file-tree .ft-loading,
+.file-tree .ft-error {
+    padding: var(--space-4);
+    color: var(--text-muted, #999);
+    font-size: var(--font-size-md);
+}
+.file-tree .ft-error { display: flex; flex-direction: column; align-items: flex-start; gap: var(--space-3); }
+.file-tree .ft-truncated {
+    padding: var(--space-2) var(--space-3);
+    color: var(--text-muted, #999);
+    font-size: var(--font-size-xs);
+}
+/* Tree leaves are compact: a 28dp icon would dwarf the 14dp directory rows,
+   so shrink it and tighten the padding while keeping all data-* hooks. */
+.file-tree .ft-leaf {
+    min-height: calc(30 * var(--dp));
+    padding-top: calc(5 * var(--dp));
+    padding-bottom: calc(5 * var(--dp));
+    gap: var(--space-3);
+}
+.file-tree .ft-leaf .file-icon-wrap :deep(.file-icon) {
+    width: calc(18 * var(--dp));
+    height: calc(18 * var(--dp));
+}
+.file-tree .ft-leaf .file-name { font-size: var(--font-size-md); }
 
 /* Size, radius, colour and hover come from the shared ActionBar row rules
    (size="bar"); this block keeps only what is specific to this toolbar.
