@@ -98,7 +98,14 @@ func ServeAgentSkills(w http.ResponseWriter, r *http.Request) {
 		row := agentSkillRow(s, false, locked)
 		row.Selected = allow[model.CanonicalSkillName(s.Name)]
 		if s.Source.Kind == skill.SourceApp {
-			if skill.AppAgentScoped(s.Source.AppID) && agent.SourceApp != s.Source.AppID {
+			if agent.SourceApp != "" {
+				// An app agent sees only its own app's built-in skills. Legacy
+				// apps' global skills and another app's scoped skills are not
+				// its built-in and are excluded from injection too.
+				if s.Source.AppID != agent.SourceApp {
+					continue
+				}
+			} else if skill.AppAgentScoped(s.Source.AppID) {
 				// 这个应用的技能只属于它自己的智能体；别的智能体用不上，
 				// 列出来只会让人以为勾上就能用。
 				continue

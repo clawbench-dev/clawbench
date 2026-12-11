@@ -555,7 +555,7 @@ func (r *Registry) InjectedForProject(agentID, projectPath string) []Skill {
 	// Dedupe ONCE, after every source is in the list: deduping the global set
 	// first would drop an own-native winner and let a same-named project copy
 	// sneak back in.
-	injected := filterByAllow(dedupe(candidates, ownDirs, autoLoads), agent.SkillAllowSet(), agent)
+	injected := filterByAllow(dedupeForAgent(candidates, ownDirs, autoLoads, agent), agent.SkillAllowSet(), agent)
 
 	r.mu.Lock()
 	r.injectedProject[cacheKey] = injected
@@ -574,9 +574,22 @@ func (r *Registry) InjectedForProject(agentID, projectPath string) []Skill {
 //   - 应用声明了 agents：技能只属于这些智能体，必须出现在该智能体的白名单里。
 //     别的智能体拿不到，否则"每个智能体绑定自己的 Skill"就不成立。
 func filterByAllow(skills []Skill, allow map[string]bool, agent *model.Agent) []Skill {
+	appAgent := agent != nil && agent.SourceApp != ""
 	out := make([]Skill, 0, len(skills))
 	for _, s := range skills {
 		if s.Source.Kind == SourceApp {
+			if appAgent {
+				// An app agent only gets its OWN app's built-in skills. Legacy
+				// apps' skills (global for ordinary agents) and another app's
+				// scoped skills are not "its built-in" and must not leak in.
+				if s.Source.AppID != agent.SourceApp {
+					continue
+				}
+				if allow[canonicalName(s.Name)] {
+					out = append(out, s)
+				}
+				continue
+			}
 			if !AppAgentScoped(s.Source.AppID) || allow[canonicalName(s.Name)] {
 				out = append(out, s)
 			}
@@ -653,6 +666,19 @@ func isUnderAny(path string, dirs []string) bool {
 // dedupeWinners groups candidates by canonical name and keeps the
 // highest-priority entry per name, sorted by name then path.
 func dedupeWinners(candidates []Skill) []Skill {
+	return dedupeWinnersForAgent(candidates, nil)
+}
+
+// dedupeWinnersForAgent is dedupeWinners with one extra rule for an app-provided
+// agent: a skill shipped by THAT agent's own app outranks every other source
+// with the same name (including the user's own copy). The user's rule for app
+// agents is "only the app's built-in skills by default; on a name clash the
+// app's copy wins". Normal agents keep the global order (user > project > app).
+func dedupeWinnersForAgent(candidates []Skill, agent *model.Agent) []Skill {
+	appID := ""
+	if agent != nil {
+		appID = agent.SourceApp
+	}
 	best := make(map[string]Skill, len(candidates))
 	for _, s := range candidates {
 		key := canonicalName(s.Name)
@@ -660,7 +686,7 @@ func dedupeWinners(candidates []Skill) []Skill {
 			continue
 		}
 		cur, exists := best[key]
-		if !exists || sourceLess(s.Source, cur.Source) {
+		if !exists || (appID != "" && appSkillLess(s, cur, appID)) || (appID == "" && sourceLess(s.Source, cur.Source)) {
 			best[key] = s
 		}
 	}
@@ -678,6 +704,17 @@ func dedupeWinners(candidates []Skill) []Skill {
 	return out
 }
 
+// appSkillLess reports whether a should replace b for an app agent. The own
+// app's skill always wins; among the rest the normal source order applies.
+func appSkillLess(a, b Skill, appID string) bool {
+	aOwn := a.Source.Kind == SourceApp && a.Source.AppID == appID
+	bOwn := b.Source.Kind == SourceApp && b.Source.AppID == appID
+	if aOwn != bOwn {
+		return aOwn
+	}
+	return sourceLess(a.Source, b.Source)
+}
+
 // dedupe is dedupeWinners plus the injection rule.
 //
 // The agent's OWN dot-directory is never injected: the agent already has those
@@ -689,7 +726,14 @@ func dedupeWinners(candidates []Skill) []Skill {
 // backend that really does read .agents/skills from receiving a second copy,
 // while a backend that does not read it can still get the skill by whitelist.
 func dedupe(candidates []Skill, ownDirs []string, autoLoads bool) []Skill {
-	winners := dedupeWinners(candidates)
+	return dedupeForAgent(candidates, ownDirs, autoLoads, nil)
+}
+
+// dedupeForAgent is dedupe with the app-agent name-collision rule. The
+// own-native exclusion is unchanged: it is about the backend loading its own
+// directory, not about app ownership.
+func dedupeForAgent(candidates []Skill, ownDirs []string, autoLoads bool, agent *model.Agent) []Skill {
+	winners := dedupeWinnersForAgent(candidates, agent)
 	out := make([]Skill, 0, len(winners))
 	for _, s := range winners {
 		if s.Source.Kind == SourceOwnNative && isUnderAny(s.Path, ownDirs) {
@@ -802,7 +846,7 @@ func (r *Registry) CatalogFor(agentID, projectPath string) Catalog {
 	candidates = append(candidates, project.dirSkills...)
 
 	out := Catalog{AutoLoads: spec != nil && spec.AutoLoadsNativeSkills}
-	for _, s := range dedupeWinners(candidates) {
+	for _, s := range dedupeWinnersForAgent(candidates, agent) {
 		if s.Source.Kind == SourceOwnNative && !s.Source.Shared {
 			out.Builtin = append(out.Builtin, s)
 			continue

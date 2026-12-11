@@ -1283,3 +1283,38 @@ func TestFilterByAllow_AppScope(t *testing.T) {
 	}
 	require.Equal(t, []string{"legacy-skill", "scoped-skill", "user-skill"}, names)
 }
+
+// TestAppAgentSkillCollision pins the app-agent rule: the app's own built-in
+// skill beats the user's same-named skill, and legacy apps' global skills do
+// not leak into an app agent. Ordinary agents keep "user wins".
+func TestAppAgentSkillCollision(t *testing.T) {
+	old := appAgentScopeFn
+	RegisterAppAgentScope(func(id string) bool { return id == "scoped" })
+	t.Cleanup(func() { appAgentScopeFn = old })
+
+	skills := []Skill{
+		{Name: "shared", Source: Source{Kind: SourceUserDir, Dir: "/user"}},
+		{Name: "shared", Source: Source{Kind: SourceApp, AppID: "scoped", Dir: "/scoped"}},
+		{Name: "shared", Source: Source{Kind: SourceApp, AppID: "legacy", Dir: "/legacy"}},
+	}
+	allow := map[string]bool{"shared": true}
+
+	appAgent := &model.Agent{ID: "app-agent", SourceApp: "scoped", SkillAllow: []string{"shared"}}
+	got := filterByAllow(dedupeForAgent(skills, nil, false, appAgent), allow, appAgent)
+	require.Len(t, got, 1)
+	require.Equal(t, SourceApp, got[0].Source.Kind)
+	require.Equal(t, "scoped", got[0].Source.AppID, "the app's own skill must win")
+
+	normal := &model.Agent{ID: "normal", SkillAllow: []string{"shared"}}
+	got = filterByAllow(dedupeForAgent(skills, nil, false, normal), allow, normal)
+	require.Len(t, got, 1)
+	require.Equal(t, SourceUserDir, got[0].Source.Kind, "ordinary agents keep user-wins")
+
+	legacyOnly := []Skill{{Name: "legacy-only", Source: Source{Kind: SourceApp, AppID: "legacy", Dir: "/legacy"}}}
+	got = filterByAllow(dedupeForAgent(legacyOnly, nil, false, appAgent), map[string]bool{"legacy-only": true}, appAgent)
+	require.Empty(t, got, "a legacy app's global skill is not an app agent's built-in")
+
+	userOnly := []Skill{{Name: "mine", Source: Source{Kind: SourceUserDir, Dir: "/user"}}}
+	got = filterByAllow(dedupeForAgent(userOnly, nil, false, appAgent), map[string]bool{"mine": true}, appAgent)
+	require.Len(t, got, 1, "a user skill explicitly ticked is still allowed")
+}

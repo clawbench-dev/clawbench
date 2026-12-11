@@ -482,3 +482,59 @@ func TestResolveMCPServers_AppScoping(t *testing.T) {
 	require.Equal(t, []string{"legacy"}, namesOf(ResolveMCPServers("normal", MCPCapabilities{})))
 	require.Equal(t, []string{"mine"}, namesOf(ResolveMCPServers("app-agent", MCPCapabilities{})))
 }
+
+// TestResolveMCPServers_AppAgentCollision pins the app-agent MCP rule: by
+// default only the app's own servers are present, and a same-named user server
+// cannot shadow the app's copy. Ordinary agents keep "user wins".
+func TestResolveMCPServers_AppAgentCollision(t *testing.T) {
+	old := appServerProvider
+	appServerProvider = func() []MCPServer {
+		return []MCPServer{
+			{Name: "todo", Transport: MCPTransportStdio, AppID: "my-app", AppScoped: true, Command: "app-todo"},
+			{Name: "app-only", Transport: MCPTransportStdio, AppID: "my-app", AppScoped: true, Command: "app-only"},
+		}
+	}
+	t.Cleanup(func() { appServerProvider = old })
+
+	withMCPTestState(t, []MCPServer{
+		{Name: "todo", Transport: MCPTransportStdio, Command: "user-todo"},
+		{Name: "user-only", Transport: MCPTransportStdio, Command: "user-only"},
+	},
+		&Agent{
+			ID:         "app-agent",
+			Backend:    "x",
+			SourceApp:  "my-app",
+			MCPServers: MCPServerPolicy{Mode: MCPPolicySelected, Names: []string{"todo"}},
+		},
+		&Agent{
+			ID:         "app-all",
+			Backend:    "x",
+			SourceApp:  "my-app",
+			MCPServers: MCPServerPolicy{Mode: MCPPolicyAll},
+		},
+		&Agent{ID: "normal", Backend: "x"},
+	)
+
+	got := ResolveMCPServers("app-agent", MCPCapabilities{})
+	require.Len(t, got, 1)
+	require.Equal(t, "my-app", got[0].AppID, "the app's server must win the name")
+	require.Equal(t, "app-todo", got[0].Command)
+
+	// `all` is an explicit user choice: it may add the user's servers, but the
+	// same-named one still loses to the app's copy.
+	all := ResolveMCPServers("app-all", MCPCapabilities{})
+	names := make(map[string]string, len(all))
+	for _, s := range all {
+		names[s.Name] = s.AppID
+	}
+	require.Equal(t, "my-app", names["todo"])
+	require.Equal(t, "my-app", names["app-only"])
+	require.Equal(t, "", names["user-only"])
+	require.NotContains(t, names, "user-todo")
+
+	normal := ResolveMCPServers("normal", MCPCapabilities{})
+	require.Len(t, normal, 2)
+	for _, s := range normal {
+		require.Empty(t, s.AppID, "scoped app servers must not reach an ordinary agent")
+	}
+}

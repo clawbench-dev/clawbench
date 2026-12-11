@@ -289,44 +289,67 @@ func ResolveMCPServers(agentID string, caps MCPCapabilities) []MCPServer {
 	}
 
 	servers := MCPServersSnapshot()
+	appServers := appServerProvider()
 	out := make([]MCPServer, 0, len(servers)+1)
 	seen := make(map[string]bool, len(servers))
-	for _, s := range servers {
-		if policy.Mode == MCPPolicySelected && !allowed[s.Name] {
-			continue
-		}
-		if !transportAllowed(s.Transport, caps) {
-			continue
-		}
-		seen[s.Name] = true
-		out = append(out, s)
-	}
-	// 应用带来的服务：
-	//   - 应用智能体：只拿自己应用的服务，且只拿被点名的那些（策略是 selected）；
-	//     用户把策略改成 all 时，拿自己应用的全部服务，但绝不拿别的应用的。
-	//   - 普通智能体：只有没声明 agents 的老应用仍然对所有智能体生效；声明了
-	//     agents 的应用，服务只给它的智能体。
-	//
-	// 同名时用户自己配置的那条优先——配置文件里的东西不该被一个应用悄悄顶掉。
-	for _, s := range appServerProvider() {
-		if seen[s.Name] {
-			continue
-		}
-		if agent.SourceApp != "" {
+	if agent.SourceApp != "" {
+		// App agent: its own app's servers come FIRST, so a same-named user
+		// server cannot shadow the app's built-in one. The default policy is
+		// `selected` with only the app's names, so user servers are not included
+		// at all; `all` is an explicit user choice and may add theirs (except
+		// where the app already won the name).
+		for _, s := range appServers {
 			if s.AppID != agent.SourceApp {
 				continue
 			}
 			if policy.Mode == MCPPolicySelected && !allowed[s.Name] {
 				continue
 			}
-		} else if s.AppScoped {
-			continue
+			if !transportAllowed(s.Transport, caps) {
+				continue
+			}
+			seen[s.Name] = true
+			out = append(out, s)
 		}
-		if !transportAllowed(s.Transport, caps) {
-			continue
+		for _, s := range servers {
+			if policy.Mode == MCPPolicySelected && !allowed[s.Name] {
+				continue
+			}
+			if seen[s.Name] {
+				continue
+			}
+			if !transportAllowed(s.Transport, caps) {
+				continue
+			}
+			seen[s.Name] = true
+			out = append(out, s)
 		}
-		seen[s.Name] = true
-		out = append(out, s)
+	} else {
+		for _, s := range servers {
+			if policy.Mode == MCPPolicySelected && !allowed[s.Name] {
+				continue
+			}
+			if !transportAllowed(s.Transport, caps) {
+				continue
+			}
+			seen[s.Name] = true
+			out = append(out, s)
+		}
+		// 应用带来的服务：普通智能体只拿没声明 agents 的老应用的服务；
+		// 同名时用户自己配置的那条优先。
+		for _, s := range appServers {
+			if seen[s.Name] {
+				continue
+			}
+			if s.AppScoped {
+				continue
+			}
+			if !transportAllowed(s.Transport, caps) {
+				continue
+			}
+			seen[s.Name] = true
+			out = append(out, s)
+		}
 	}
 	// 内置服务是虚拟的：不在用户配置里，只有 all 策略或用户显式勾选它时才出现。
 	// 它是 stdio，永远满足传输能力门。

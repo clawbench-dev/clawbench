@@ -93,7 +93,7 @@ const r = await clawbench.outbound('weather', { path: 'now', query: { city: 'bei
 - 平台会给 stdio MCP 进程注入 `CLAWBENCH_APP_DIR`（应用目录）与
   `CLAWBENCH_DATA_DIR`（数据目录）；内部客户端启动时还会带 `CLAWBENCH_PROJECT`
   （当前项目）。应用据此定位自己的文件、令牌与按项目分开的数据。
-- 名字在同一个应用里必须唯一；和用户自己配置的服务同名时，用户的那条优先。
+- 名字在同一个应用里必须唯一；和用户自己配置的服务同名时：普通智能体用户的那条优先，应用智能体应用的那条优先。
 - 这些服务**不写进配置文件**：应用目录是唯一来源，卸载应用就消失。它们对所有
   智能体生效，除非那个智能体整个关掉了 MCP。
 - 设置 → MCP 里能看到它们（只读，标注「来自应用」和应用名）。那里只显示名字和
@@ -109,7 +109,7 @@ const r = await clawbench.outbound('weather', { path: 'now', query: { city: 'bei
   名字，别的智能体拿不到。
 - 设置页会把来源显示成「应用 · 你的应用名」；智能体详情里是选中且锁定的，不能
   单独关掉。
-- 和用户自己的技能同名时，用户的那条优先。
+- 和用户自己的技能同名时：普通智能体用户的那条优先；应用智能体反过来，应用带的那条优先。
 - 现成样例：`hosted-apps-dev/todo-app/skills/todo-tasks/`、
   `hosted-apps-dev/expert-app/skills/expert-voice/`。
 
@@ -158,6 +158,10 @@ const r = await clawbench.outbound('weather', { path: 'now', query: { city: 'bei
   也收不回，这三个开关**静默忽略**——不提示、不报错。
 - 装完之后，用户可以在智能体详情页**自由改**这三个开关；应用升级只在用户没改过
   时跟随清单。
+
+**默认只启用它自己的 Skill 和 MCP**：应用智能体不会自动拿到用户自己配的技能或
+MCP。和用户的东西同名时，应用的优先；用户明确把 MCP 策略改成 `all` 时才会加上
+用户自己配的服务。
 
 一个应用最多 20 个智能体。智能体重名、技能目录不存在、MCP 名字不在 `mcp[]` 里、
 `prompt` 和 `promptFile` 同时写或都不写，都会让安装失败。
