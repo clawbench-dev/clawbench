@@ -28,6 +28,13 @@ describe('terminal pending command hand-off', () => {
     expect(panel).not.toMatch(/sendInput\(props\.pendingCommand/)
   })
 
+  it('always opens a new tab instead of typing into the active one', () => {
+    // The active tab may have a foreground process; a fresh tab guarantees a
+    // prompt. Reusing it would feed the login command to that process.
+    expect(panel).toMatch(/const tab = tabManager\.createTab\(\)/)
+    expect(panel).not.toMatch(/let tab = activeTab\.value/)
+  })
+
   it('flushes both on mount and when the panel becomes active', () => {
     expect(panel).toMatch(/void runPendingCommand\(\)/)
     expect(panel).toMatch(/\[\(\) => props\.pendingCommand, \(\) => props\.active\]/)

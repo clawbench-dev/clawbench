@@ -1749,16 +1749,20 @@ async function runPendingCommand() {
   if (runningPendingCommand) return
   runningPendingCommand = true
   try {
-    let tab = activeTab.value
-    if (!tab) {
-      if (!canCreateMore.value) return
-      tab = tabManager.createTab()
-      await nextTick()
-      const container = tabContainerRefs.get(tab.id)
-      if (container && !tab.container) mountTabToContainer(tab, container)
-      // Fit before connect so the PTY starts at the right size.
-      try { tab.fitAddon?.fit() } catch { /* ignore */ }
+    // Always a FRESH tab: the active tab may have a long-running foreground
+    // process, and feeding the login command into it would send the text to
+    // that process instead of a shell prompt. A new tab also guarantees the
+    // shell starts at its prompt.
+    if (!canCreateMore.value) {
+      toast.show(t('terminal.tabLimitReached'), { icon: 'warning', type: 'error', duration: 2500 })
+      return
     }
+    const tab = tabManager.createTab()
+    await nextTick()
+    const container = tabContainerRefs.get(tab.id)
+    if (container && !tab.container) mountTabToContainer(tab, container)
+    // Fit before connect so the PTY starts at the right size.
+    try { tab.fitAddon?.fit() } catch { /* ignore */ }
     if (await waitForConnected(tab)) inputToTerminal(command)
   } finally {
     runningPendingCommand = false
