@@ -133,6 +133,13 @@ export interface ClawbenchClient {
   dragItemEnd(): void
   /** 把文字和/或图片放进聊天输入框（只放进去，不发送）。 */
   injectChat(text: string, files?: Array<string | { path: string }>): void
+  /**
+   * 打开本应用自己的某个智能体的聊天。
+   *
+   * `agent` 可以是清单里的 id，也可以是 `app.self` 返回的 `agentId`；宿主会
+   * 校验它属于当前应用。`text` 只放进输入框，不自动发送。
+   */
+  openChat(payload: { agent: string; text?: string }): void
 }
 
 declare global {
@@ -167,6 +174,7 @@ export declare function request<T = unknown>(method: string, path: string, body?
 export declare function dragItem(event: DragEvent, item: ClawbenchDragItem): boolean
 export declare function dragItemEnd(): void
 export declare function injectChat(text: string, files?: Array<string | { path: string }>): void
+export declare function openChat(payload: { agent: string; text?: string }): void
 export declare function upload<T = { path: string; name: string; size: number; deduped: boolean }>(
   file: Blob,
   filename?: string,
@@ -186,6 +194,7 @@ declare const _default: {
   dragItem: typeof dragItem
   dragItemEnd: typeof dragItemEnd
   injectChat: typeof injectChat
+  openChat: typeof openChat
   upload: typeof upload
 }
 export default _default

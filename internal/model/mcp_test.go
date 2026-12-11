@@ -444,3 +444,41 @@ func TestResolveMCPServers_AppServers(t *testing.T) {
 		require.Equal(t, "https://mine.example.com", got[0].URL)
 	})
 }
+
+// TestResolveMCPServers_AppScoping pins the ownership rule:
+//   - an app that declares agents only gives its MCP to those agents;
+//   - an app agent only gets its own app's servers, and only the named ones;
+//   - a legacy app (no agents) keeps the old "everyone gets it" behavior.
+func TestResolveMCPServers_AppScoping(t *testing.T) {
+	old := appServerProvider
+	appServerProvider = func() []MCPServer {
+		return []MCPServer{
+			{Name: "legacy", Transport: MCPTransportStdio, AppID: "old-app"},
+			{Name: "scoped", Transport: MCPTransportStdio, AppID: "new-app", AppScoped: true},
+			{Name: "mine", Transport: MCPTransportStdio, AppID: "my-app", AppScoped: true},
+			{Name: "other", Transport: MCPTransportStdio, AppID: "other-app", AppScoped: true},
+		}
+	}
+	t.Cleanup(func() { appServerProvider = old })
+
+	withMCPTestState(t, nil,
+		&Agent{ID: "normal", Backend: "x"},
+		&Agent{
+			ID:         "app-agent",
+			Backend:    "x",
+			SourceApp:  "my-app",
+			MCPServers: MCPServerPolicy{Mode: MCPPolicySelected, Names: []string{"mine"}},
+		},
+	)
+
+	namesOf := func(servers []MCPServer) []string {
+		out := make([]string, 0, len(servers))
+		for _, s := range servers {
+			out = append(out, s.Name)
+		}
+		return out
+	}
+
+	require.Equal(t, []string{"legacy"}, namesOf(ResolveMCPServers("normal", MCPCapabilities{})))
+	require.Equal(t, []string{"mine"}, namesOf(ResolveMCPServers("app-agent", MCPCapabilities{})))
+}

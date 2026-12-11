@@ -464,6 +464,19 @@
       }
       notifyHost('injectChat', { text: String(text || ''), files: list })
     },
+
+    /**
+     * 打开本应用自己的某个智能体的聊天。
+     *
+     * `agent` 可以是清单里的 id，也可以是 app.self 返回的 agentId。宿主会校验
+     * 它确实属于当前应用；`text` 只放进输入框，不自动发送。
+     */
+    openChat: function (payload) {
+      var agent = typeof payload === 'string' ? payload : (payload && payload.agent)
+      var text = payload && typeof payload === 'object' && typeof payload.text === 'string' ? payload.text : ''
+      if (!agent) return
+      notifyHost('openChat', { agent: String(agent), text: text })
+    },
   }
 
   /**

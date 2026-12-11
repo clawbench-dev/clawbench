@@ -8697,6 +8697,14 @@ paths:
         GET 子路径：`/api/agents/{id}/acp-sessions`、`/api/agents/{id}/sessions`。
         （`/api/agents/{id}/refresh-models` 与 `/api/agents/rescan` 只接受 POST。）
 
+        **`POST /api/agents/{id}/switch-backend`** 换 AI 后端，body
+        `{backend, acp_command?}`（`custom-acp` 必须带命令）。原地更新，id、名称、
+        人设、技能、MCP、工具授权和应用来源都不变；清空模型列表、默认模型、思考强度
+        和全部 ACP 探测状态，并把该智能体所有会话的 `backend` / `model` /
+        `external_session_id` / `context_state`（mode、thinkingEffort、usage）重置，
+        下一轮从 `chat_history` 重建上下文。有正在跑的会话时返回 409
+        `AgentHasRunningSessions`，事务内会再检查一次。
+
         **`/api/agents/{id}/sessions`** 列出使用了该 agent 的会话：单聊、它作为
         成员的群、以及它作为**主持人**的群。作用域与设置页展示的「会话数」完全
         一致——**跨全部项目**、**含已归档的单聊**、**不含已离开（archived）的群

@@ -29,6 +29,8 @@ func setupTestDBForAgents(t *testing.T) *sql.DB {
 	// Use the production DDL so the fixture cannot drift from the real schema.
 	_, err = db.Exec(dbschema.AgentDDL)
 	require.NoError(t, err)
+	_, err = db.Exec(dbschema.AgentSourceIndexDDL)
+	require.NoError(t, err)
 
 	// Save and replace global DB
 	cleanup := store.SetDBForTest(db, db)
@@ -329,7 +331,13 @@ func TestAgentSchemaMatchesProduction(t *testing.T) {
 		// Per-agent opt-out of project context files (AGENTS.md / CLAUDE.md).
 		// Built-in backend only: an external CLI discovers those itself.
 		"skip_project_context": true,
-		"created_at":           true, "updated_at": true,
+		// Installed app that materialized this agent (empty = ordinary agent).
+		"source_app": true,
+		"source_key": true,
+		// 1 = the user changed the three tool grants; app sync must not
+		// overwrite them.
+		"tool_policy_custom": true,
+		"created_at":         true, "updated_at": true,
 	}
 
 	rows, err := db.Query("SELECT name FROM pragma_table_info('agents')")
@@ -359,6 +367,7 @@ func TestAgentIndexes(t *testing.T) {
 	expectedIndexes := map[string]bool{
 		"idx_agents_backend": true,
 		"idx_agents_sort":    true,
+		"idx_agents_source":  true,
 	}
 
 	rows, err := db.Query("SELECT name FROM sqlite_master WHERE type='index' AND name LIKE 'idx_agent%'")

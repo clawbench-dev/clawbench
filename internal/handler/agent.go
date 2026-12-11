@@ -79,6 +79,12 @@ func ServeAgentSubRoutes(w http.ResponseWriter, r *http.Request) {
 		ServeACPSessions(w, r)
 		return
 	}
+	// Changing the AI backend is a dedicated action, not a PATCH: it resets
+	// backend-specific state and every conversation's native session.
+	if strings.HasSuffix(path, "/switch-backend") {
+		serveAgentSwitchBackend(w, r)
+		return
+	}
 	// The per-agent skill catalog for the settings panel. Forwarded regardless
 	// of method so a wrong one answers 405 instead of 404 (same rationale as the
 	// self-test routes below).
@@ -1003,6 +1009,26 @@ func serveAgentsPatch(w http.ResponseWriter, r *http.Request) { //nolint:gocogni
 		return
 	}
 
+	// An app-provided agent's persona, skills and MCP bindings are owned by the
+	// app: the next manifest sync would overwrite them, so accepting the edit
+	// would be a lie. Backend/model/provider/effort/tools/auto-approve/disabled
+	// remain the user's. The app's own page never sends these fields; this
+	// guard is for the API.
+	if agent.SourceApp != "" {
+		for _, field := range []string{
+			"name", "specialty", "custom_system_prompt", "avatar", "avatar_style", "avatar_seed",
+			"skill_allow", "mcp_servers", "acp_command",
+		} {
+			if _, exists := patch[field]; exists {
+				writeJSON(w, http.StatusConflict, map[string]string{
+					strReqError: "this field is provided by the app and cannot be edited here",
+					"field":     field,
+				})
+				return
+			}
+		}
+	}
+
 	// A changed ACP command invalidates its running processes: they were
 	// spawned with the previous one. Closing the connections happens only after
 	// the new command is published, so no concurrent turn can observe the old
@@ -1367,6 +1393,13 @@ func serveAgentsPatch(w http.ResponseWriter, r *http.Request) { //nolint:gocogni
 		}
 		normalized := policy.Normalized()
 		ap.ToolPolicy = &normalized
+		// The three allow bits are app-owned until the user changes them. Only
+		// a change to those bits counts; a budget or work-dir edit must not
+		// stop a later app upgrade from updating the grants.
+		if !agent.ToolPolicy.AllowEqual(normalized) {
+			custom := true
+			ap.ToolPolicyCustom = &custom
+		}
 	}
 
 	// Skill whitelist: the names this agent may have injected automatically.
@@ -1682,21 +1715,7 @@ func serveAgentsPatch(w http.ResponseWriter, r *http.Request) { //nolint:gocogni
 // comprehensive security boundary — the actual safety boundary is enforced by
 // the AI model itself at inference time.
 func containsPromptOverride(prompt string) bool {
-	lower := strings.ToLower(prompt)
-	overridePatterns := []string{
-		"ignore previous instructions",
-		"ignore all previous",
-		"ignore above instructions",
-		"disregard all previous",
-		"disregard all above",
-		"forget all previous instructions",
-	}
-	for _, pattern := range overridePatterns {
-		if strings.Contains(lower, pattern) {
-			return true
-		}
-	}
-	return false
+	return model.PromptLooksLikeOverride(prompt)
 }
 
 // ServeAgentRefreshModels handles POST /api/agents/{id}/refresh-models — triggers a

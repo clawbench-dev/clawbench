@@ -87,7 +87,8 @@ func LoadAgentsFromDB() ([]*model.Agent, error) {
 			sort_order,
 			acp_command, auto_approve, disabled, project_id,
 			provider_id, thinking_effort_by_model, preferred_config_options, mcp_servers, tool_policy,
-			skill_allow, skip_project_context, acp_initialized
+			skill_allow, skip_project_context, acp_initialized,
+			source_app, source_key, tool_policy_custom
 		FROM agents ORDER BY id
 	`)
 	if err != nil {
@@ -99,7 +100,7 @@ func LoadAgentsFromDB() ([]*model.Agent, error) {
 	for rows.Next() {
 		a := &model.Agent{}
 		var modelsJSON, levelsJSON, effortByModelJSON, configOptionsJSON, mcpServersJSON, toolPolicyJSON, skillAllowJSON string
-		var modelsAutoDetected, autoApprove, disabled, skipProjectContext, acpInitialized int
+		var modelsAutoDetected, autoApprove, disabled, skipProjectContext, acpInitialized, toolPolicyCustom int
 		var projectID, providerID sql.NullInt64
 
 		err := rows.Scan(
@@ -111,12 +112,14 @@ func LoadAgentsFromDB() ([]*model.Agent, error) {
 			&a.AcpCommand, &autoApprove, &disabled, &projectID,
 			&providerID, &effortByModelJSON, &configOptionsJSON, &mcpServersJSON, &toolPolicyJSON,
 			&skillAllowJSON, &skipProjectContext, &acpInitialized,
+			&a.SourceApp, &a.SourceKey, &toolPolicyCustom,
 		)
 		if err != nil {
 			return nil, fmt.Errorf("scan agent: %w", err)
 		}
 
 		a.ACPInitialized = acpInitialized == 1
+		a.ToolPolicyCustom = toolPolicyCustom == 1
 
 		a.ModelsAutoDetected = modelsAutoDetected == 1
 		a.AutoApprove = autoApprove == 1
@@ -222,8 +225,8 @@ func SaveAgent(db dbutil.Writer, agent *model.Agent) error {
 			sort_order,
 			acp_command, auto_approve, disabled, project_id,
 			provider_id, thinking_effort_by_model, preferred_config_options, mcp_servers, tool_policy,
-			skill_allow, skip_project_context)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			skill_allow, skip_project_context, source_app, source_key, tool_policy_custom)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(id) DO UPDATE SET
 			name = excluded.name,
 			specialty = excluded.specialty,
@@ -251,6 +254,9 @@ func SaveAgent(db dbutil.Writer, agent *model.Agent) error {
 			tool_policy = excluded.tool_policy,
 			skill_allow = excluded.skill_allow,
 			skip_project_context = excluded.skip_project_context,
+			source_app = excluded.source_app,
+			source_key = excluded.source_key,
+			tool_policy_custom = excluded.tool_policy_custom,
 			updated_at = CURRENT_TIMESTAMP
 	`, agentInsertArgs(agent, cols)...)
 	if err != nil {
@@ -259,8 +265,121 @@ func SaveAgent(db dbutil.Writer, agent *model.Agent) error {
 	return nil
 }
 
-// agentJSONColumns holds the JSON-encoded agent columns as the exact strings to
-// bind.
+// UpdateAppAgentFields writes only the columns an installed app owns.
+//
+// The full SaveAgent upsert would clobber backend/model/provider the moment a
+// user changed them while an app was being synced. This narrow UPDATE is the
+// sync's only write path for an existing row: persona, skills, MCP and (when
+// the user has not touched them) the three tool grants.
+func UpdateAppAgentFields(id, name, specialty, prompt, avatar string, skillAllow []string, mcp model.MCPServerPolicy) error {
+	if err := ensureAgentNameFree(id, name); err != nil {
+		return err
+	}
+	mcpJSON, err := encodeMCPPolicy(mcp)
+	if err != nil {
+		return err
+	}
+	skillJSON, err := json.Marshal(model.NormalizeSkillNames(skillAllow))
+	if err != nil {
+		return fmt.Errorf("marshal skill_allow: %w", err)
+	}
+
+	sets := []string{
+		"name = ?", "specialty = ?", "custom_system_prompt = ?", "avatar = ?",
+		"skill_allow = ?", "mcp_servers = ?",
+	}
+	args := []any{name, specialty, prompt, avatar, string(skillJSON), mcpJSON}
+	sets = append(sets, "updated_at = CURRENT_TIMESTAMP")
+	args = append(args, id)
+
+	if _, err := store.WriteExec("UPDATE agents SET "+strings.Join(sets, ", ")+" WHERE id = ?", args...); err != nil {
+		return fmt.Errorf("update app agent %s: %w", id, err)
+	}
+	return nil
+}
+
+// UpdateAppAgentToolPolicy writes the three app-owned tool grants only while
+// the user has not taken them over. The condition is in the SQL, not a Go-side
+// read: a PATCH can land between the sync's read and this write, and the user's
+// choice must win.
+func UpdateAppAgentToolPolicy(id string, policy model.ToolPolicy) error {
+	encoded, err := model.EncodeToolPolicy(policy)
+	if err != nil {
+		return err
+	}
+	if _, err := store.WriteExec(
+		"UPDATE agents SET tool_policy = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ? AND tool_policy_custom = 0",
+		encoded, id,
+	); err != nil {
+		return fmt.Errorf("update app agent %s tool policy: %w", id, err)
+	}
+	return nil
+}
+
+// SetAgentDisabled flips the disabled flag without touching anything else.
+// Used by the app sync for an agent the manifest no longer provides.
+func SetAgentDisabled(id string, disabled bool) error {
+	if _, err := store.WriteExec(
+		"UPDATE agents SET disabled = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+		boolToInt(disabled), id,
+	); err != nil {
+		return fmt.Errorf("set agent %s disabled=%v: %w", id, disabled, err)
+	}
+	return nil
+}
+
+// AppAgentFields holds the app-owned columns the sync needs to compare against
+// the live row before deciding to write. Keeping this as a value (not a DB
+// read) lets the sync skip no-op writes on every app-list refresh.
+type AppAgentFields struct {
+	Name             string
+	Specialty        string
+	CustomPrompt     string
+	Avatar           string
+	SkillAllow       []string
+	MCPServers       model.MCPServerPolicy
+	ToolPolicy       model.ToolPolicy
+	ToolPolicyCustom bool
+}
+
+// Matches reports whether the live agent already carries exactly these
+// app-owned values. Disabled is deliberately excluded: an agent the app still
+// provides is re-enabled by the sync, and that is not a "no-op" decision.
+func (f AppAgentFields) Matches(a *model.Agent) bool {
+	if a == nil {
+		return false
+	}
+	if a.Name != f.Name || a.Specialty != f.Specialty || a.CustomSystemPrompt != f.CustomPrompt || a.Avatar != f.Avatar {
+		return false
+	}
+	if !sameStrings(a.SkillAllow, f.SkillAllow) {
+		return false
+	}
+	if a.MCPServers.Normalized().Mode != f.MCPServers.Normalized().Mode ||
+		!sameStrings(a.MCPServers.Normalized().Names, f.MCPServers.Normalized().Names) {
+		return false
+	}
+	// Only the three allow bits are app-owned. Budgets and the work-dir
+	// restriction stay whatever the user set, so they are not part of the
+	// comparison.
+	if !a.ToolPolicy.AllowEqual(f.ToolPolicy) {
+		return false
+	}
+	return a.ToolPolicyCustom == f.ToolPolicyCustom
+}
+
+func sameStrings(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}
+
 type agentJSONColumns struct {
 	models        string
 	levels        string
@@ -346,6 +465,7 @@ func agentInsertArgs(agent *model.Agent, cols agentJSONColumns) []any {
 		agent.AcpCommand, boolToInt(agent.AutoApprove), boolToInt(agent.Disabled),
 		nullableIDArg(agent.ProjectID), nullableIDArg(agent.ProviderID), cols.effortByModel, cols.configOptions,
 		cols.mcpServers, cols.toolPolicy, cols.skillAllow, boolToInt(agent.SkipProjectContext),
+		agent.SourceApp, agent.SourceKey, boolToInt(agent.ToolPolicyCustom),
 	}
 }
 
@@ -571,6 +691,10 @@ type AgentPatch struct {
 	MCPServers *model.MCPServerPolicy
 	// ToolPolicy replaces the agent's tool grant (built-in backend only).
 	ToolPolicy *model.ToolPolicy
+	// ToolPolicyCustom records whether the user changed the three tool grants.
+	// The handler sets it only when the fs.read/fs.write/exec set changes;
+	// work-dir restrictions and budgets are user-owned and never affect it.
+	ToolPolicyCustom *bool
 	// SkillAllow replaces the agent's skill whitelist (canonical names). Nil
 	// leaves it untouched; an empty slice clears it (inject nothing).
 	SkillAllow *[]string
@@ -672,6 +796,9 @@ func buildAgentSetClauses(id string, patch AgentPatch) ([]string, []any, error) 
 	}
 	if patch.SkipProjectContext != nil {
 		addSet("skip_project_context", boolToInt(*patch.SkipProjectContext))
+	}
+	if patch.ToolPolicyCustom != nil {
+		addSet("tool_policy_custom", boolToInt(*patch.ToolPolicyCustom))
 	}
 	policySets, policyArgs, err := agentPolicySetClauses(patch)
 	if err != nil {
@@ -944,6 +1071,10 @@ func readEffortByModel(tx *sql.Tx, id string) (map[string]string, error) {
 	return byModel, nil
 }
 
+// NextSortOrder exposes the append position to callers outside this package
+// (the app sync creates agents from a manifest).
+func NextSortOrder() int { return nextAgentSortOrder() }
+
 // nextAgentSortOrder returns one past the highest current sort_order, so a
 // newly created agent lands at the end of the list rather than at 0 (where it
 // would tie with every never-reordered agent and be ordered by its random ID).
@@ -1119,6 +1250,12 @@ func DuplicateAgent(sourceID, newName string) (*model.Agent, error) {
 		// backend+agent may use, and a duplicate is meant to behave like the
 		// original (same reasoning as the per-model effort picks below).
 		SkillAllow: append([]string(nil), source.SkillAllow...),
+		// The MCP policy and tool grant describe the same backend+persona, so
+		// the copy keeps them. SourceApp/SourceKey are deliberately NOT copied:
+		// a duplicate is an ordinary agent the user owns outright.
+		MCPServers:         source.MCPServers,
+		ToolPolicy:         source.ToolPolicy,
+		SkipProjectContext: source.SkipProjectContext,
 	}
 	copy(clone.ThinkingEffortLevels, source.ThinkingEffortLevels)
 	// Per-model effort picks ARE copied: they describe this backend+model pair

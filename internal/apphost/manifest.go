@@ -31,8 +31,10 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"unicode/utf8"
 
 	"clawbench/internal/cardkit"
+	"clawbench/internal/model"
 )
 
 // Kind 是应用的形态。零值不是任何一种合法形态，故意如此：
@@ -120,6 +122,10 @@ type Manifest struct {
 	// 列表；卸载时随应用一起消失。它们不写进用户的配置文件，应用目录是唯一来源。
 	MCP []AppMCP `json:"mcp,omitempty"`
 
+	// Agents 是这个应用提供的智能体。装上应用时，平台按这里的人设创建真智能体；
+	// 卸载时一起收回。技能和 MCP 只写名字，内容仍然留在应用目录里。
+	Agents []AppAgent `json:"agents,omitempty"`
+
 	// Entry 是 KindFrontend 的入口页面，相对应用目录解析，默认 "index.html"。
 	Entry string `json:"entry,omitempty"`
 
@@ -189,7 +195,41 @@ type AppMCP struct {
 	Headers map[string]string `json:"headers,omitempty"`
 }
 
-// Card 是应用清单里的卡片声明。
+// AppAgent 是应用清单里声明的一个智能体。
+//
+// 它只描述「人设」和「这个专家要用应用里的哪些工具」：名称、描述、头像、
+// 提示词、技能名、MCP 名、三个工具开关。用哪个 AI 后端、哪个模型由平台在
+// 安装时从默认智能体复制，用户之后可以改。
+type AppAgent struct {
+	// ID 是应用内的稳定标识，同时拼进平台智能体 id（app.<应用id>.<id>）。
+	ID string `json:"id"`
+	// Name 是显示名，必须全局唯一。
+	Name string `json:"name"`
+	// Description 是给用户看的一句话，对应智能体的「专长」。
+	Description string `json:"description,omitempty"`
+	// Avatar 是相对应用目录的图片。不写、读不到、格式不认都退回应用图标。
+	Avatar string `json:"avatar,omitempty"`
+	// Prompt / PromptFile 二选一：提示词正文，或相对应用目录的提示词文件。
+	Prompt     string `json:"prompt,omitempty"`
+	PromptFile string `json:"promptFile,omitempty"`
+	// Skills 是 apps/<应用id>/skills/ 下的目录名。
+	Skills []string `json:"skills,omitempty"`
+	// MCP 是清单 mcp[] 里的服务名。
+	MCP []string `json:"mcp,omitempty"`
+	// Tools 是三个工具开关。不写 = 三个都关。
+	Tools *AppAgentTools `json:"tools,omitempty"`
+}
+
+// AppAgentTools 是应用给智能体声明的三个工具开关。
+//
+// 只对内置智能体生效；外部 CLI 的工具是它自己带的，平台静默忽略。exec 包含
+// write 和 read，write 包含 read，和内置智能体的 ToolPolicy 规则一致。
+type AppAgentTools struct {
+	Read  bool `json:"read,omitempty"`
+	Write bool `json:"write,omitempty"`
+	Exec  bool `json:"exec,omitempty"`
+}
+
 type Card struct {
 	// Tag 是模型要输出的标签名，如 "scheduled-task"。
 	Tag string `json:"tag"`
@@ -297,6 +337,10 @@ func (m *Manifest) Validate() error {
 	}
 
 	if err := m.validateOutbound(); err != nil {
+		return err
+	}
+
+	if err := m.validateAgents(); err != nil {
 		return err
 	}
 
@@ -519,6 +563,146 @@ func (m *Manifest) validateMCP() error {
 	return nil
 }
 
+// agentKeyPattern 是应用内智能体 id 的规则。比应用 id 短：它会被拼进
+// app.<应用id>.<key>，而智能体 id 的总长度上限是 128。
+var agentKeyPattern = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,46}[a-z0-9])?$`)
+
+const (
+	maxAppAgents           = 20
+	MaxAppAgentPromptBytes = 32 * 1024
+	maxAgentDescRunes      = 512
+	maxAgentNameRunes      = 64
+)
+
+// validateAgents checks the persona declarations. File existence is checked
+// separately in ValidateFiles: this function must stay pure so it can run on a
+// manifest before the app directory exists (archive staging).
+func (m *Manifest) validateAgents() error {
+	if len(m.Agents) > maxAppAgents {
+		return fmt.Errorf("agents: at most %d agents per app", maxAppAgents)
+	}
+
+	mcpNames := make(map[string]bool, len(m.MCP))
+	for _, s := range m.MCP {
+		mcpNames[s.Name] = true
+	}
+	seenID := make(map[string]bool, len(m.Agents))
+	seenName := make(map[string]bool, len(m.Agents))
+
+	for i := range m.Agents {
+		a := &m.Agents[i]
+		field := fmt.Sprintf("agents[%d]", i)
+
+		if !agentKeyPattern.MatchString(a.ID) {
+			return fmt.Errorf("%s: id %q is invalid: lowercase letters, digits and hyphens, 1-48 chars, not starting or ending with a hyphen", field, a.ID)
+		}
+		if seenID[a.ID] {
+			return fmt.Errorf("%s: id %q is duplicated", field, a.ID)
+		}
+		seenID[a.ID] = true
+
+		name := strings.TrimSpace(a.Name)
+		if name == "" {
+			return fmt.Errorf("%s (%s): name is required", field, a.ID)
+		}
+		if utf8.RuneCountInString(name) > maxAgentNameRunes {
+			return fmt.Errorf("%s (%s): name is longer than %d characters", field, a.ID, maxAgentNameRunes)
+		}
+		if seenName[name] {
+			return fmt.Errorf("%s: name %q is duplicated inside this app", field, name)
+		}
+		seenName[name] = true
+
+		if utf8.RuneCountInString(a.Description) > maxAgentDescRunes {
+			return fmt.Errorf("%s (%s): description is longer than %d characters", field, a.ID, maxAgentDescRunes)
+		}
+
+		hasPrompt := strings.TrimSpace(a.Prompt) != ""
+		hasFile := strings.TrimSpace(a.PromptFile) != ""
+		if hasPrompt == hasFile {
+			return fmt.Errorf(`%s (%s): declare exactly one of "prompt" and "promptFile"`, field, a.ID)
+		}
+		if hasPrompt {
+			if len(a.Prompt) > MaxAppAgentPromptBytes {
+				return fmt.Errorf("%s (%s): prompt is larger than 32KB", field, a.ID)
+			}
+			if model.PromptLooksLikeOverride(a.Prompt) {
+				return fmt.Errorf("%s (%s): prompt tries to override the platform instructions", field, a.ID)
+			}
+		}
+		if hasFile && !safeAppRelPath(a.PromptFile) {
+			return fmt.Errorf("%s (%s): promptFile %q must be a relative path inside the app", field, a.ID, a.PromptFile)
+		}
+		if a.Avatar != "" && !safeAppRelPath(a.Avatar) {
+			return fmt.Errorf("%s (%s): avatar %q must be a relative path inside the app", field, a.ID, a.Avatar)
+		}
+
+		for _, skill := range a.Skills {
+			if !safeAppRelPath(skill) {
+				return fmt.Errorf("%s (%s): skill %q is not a valid directory name", field, a.ID, skill)
+			}
+		}
+		for _, name := range a.MCP {
+			if !mcpNames[name] {
+				return fmt.Errorf("%s (%s): mcp %q is not declared in this app's mcp list", field, a.ID, name)
+			}
+		}
+	}
+	return nil
+}
+
+// ValidateFiles checks the things that need the app directory: the prompt file
+// exists and is readable, and every declared skill directory has a SKILL.md.
+// Avatar problems are deliberately not errors — an unreadable avatar falls back
+// to the app icon, and decoration must not block an install.
+func (m *Manifest) ValidateFiles(appDir string) error {
+	for i := range m.Agents {
+		a := &m.Agents[i]
+		if a.PromptFile != "" {
+			p, err := ResolveExistingPath(appDir, a.PromptFile)
+			if err != nil {
+				return fmt.Errorf("agents[%d] (%s): promptFile: %w", i, a.ID, err)
+			}
+			data, err := os.ReadFile(p)
+			if err != nil {
+				return fmt.Errorf("agents[%d] (%s): read promptFile: %w", i, a.ID, err)
+			}
+			if len(data) > MaxAppAgentPromptBytes {
+				return fmt.Errorf("agents[%d] (%s): promptFile is larger than 32KB", i, a.ID)
+			}
+			if !utf8.Valid(data) {
+				return fmt.Errorf("agents[%d] (%s): promptFile is not UTF-8", i, a.ID)
+			}
+			if model.PromptLooksLikeOverride(string(data)) {
+				return fmt.Errorf("agents[%d] (%s): promptFile tries to override the platform instructions", i, a.ID)
+			}
+		}
+		for _, skill := range a.Skills {
+			p := filepath.Join(appDir, "skills", skill, "SKILL.md")
+			st, err := os.Stat(p)
+			if err != nil || st.IsDir() {
+				return fmt.Errorf("agents[%d] (%s): skill %q has no SKILL.md", i, a.ID, skill)
+			}
+		}
+	}
+	return nil
+}
+
+// safeAppRelPath keeps a declared path inside the app directory. It rejects
+// absolute paths, Windows separators, empty segments and "..".
+func safeAppRelPath(p string) bool {
+	p = strings.TrimSpace(p)
+	if p == "" || filepath.IsAbs(p) || strings.Contains(p, "\\") {
+		return false
+	}
+	for _, part := range strings.Split(p, "/") {
+		if part == "" || part == "." || part == ".." {
+			return false
+		}
+	}
+	return true
+}
+
 func validateHTTPURL(field, raw string) error {
 	u, err := url.Parse(strings.TrimSpace(raw))
 	if err != nil || (u.Scheme != schemeHTTP && u.Scheme != schemeHTTPS) || u.Host == "" {
@@ -701,6 +885,9 @@ func LoadManifest(path string) (*Manifest, error) {
 		return nil, fmt.Errorf("parse %s: %w", filepath.Base(path), err)
 	}
 	if err := m.Validate(); err != nil {
+		return nil, fmt.Errorf("%s: %w", filepath.Base(path), err)
+	}
+	if err := m.ValidateFiles(filepath.Dir(path)); err != nil {
 		return nil, fmt.Errorf("%s: %w", filepath.Base(path), err)
 	}
 	return &m, nil

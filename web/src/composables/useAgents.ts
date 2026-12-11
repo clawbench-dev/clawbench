@@ -239,6 +239,10 @@ interface AgentRecord {
    * one-click install, so both surfaces run the exact same command.
    */
   installCmd?: string
+  /** Installed app that provides this agent; empty = ordinary agent. */
+  sourceApp?: string
+  /** The agent's key inside that app's manifest. */
+  sourceKey?: string
 }
 
 const agents = ref<AgentRecord[]>([])

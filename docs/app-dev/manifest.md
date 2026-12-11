@@ -103,11 +103,69 @@ const r = await clawbench.outbound('weather', { path: 'now', query: { city: 'bei
 
 - 把技能目录放进应用的 `skills/`（每个技能一个目录，里面有 `SKILL.md`），不用在
   清单里声明。
-- 装进来的技能**对所有智能体生效**，不用再逐个勾选；卸载应用时一起消失。
+- 应用**没声明 `agents`** 时，技能对所有智能体生效，不用再逐个勾选；卸载应用时
+  一起消失。
+- 应用**声明了 `agents`** 时，技能只属于这些智能体：在 `agents[].skills` 里写
+  名字，别的智能体拿不到。
 - 设置页会把来源显示成「应用 · 你的应用名」；智能体详情里是选中且锁定的，不能
   单独关掉。
 - 和用户自己的技能同名时，用户的那条优先。
-- 现成样例：`hosted-apps-dev/todo-app/skills/todo-tasks/`。
+- 现成样例：`hosted-apps-dev/todo-app/skills/todo-tasks/`、
+  `hosted-apps-dev/expert-app/skills/expert-voice/`。
+
+## 应用带的智能体
+
+应用可以在清单里定义多个「专家」。装应用时，平台把它们写成真智能体：用当前
+默认 AI 的后端和模型，用户可以之后换模型、提供商，也可以换 AI 后端。
+
+```json
+"agents": [
+  {
+    "id": "copywriter",
+    "name": "文案专家",
+    "description": "写标题、卖点和短文案",
+    "avatar": "avatars/copywriter.svg",
+    "prompt": "你是一位中文文案专家……",
+    "skills": ["expert-voice"],
+    "mcp": ["poster-tools"],
+    "tools": { "read": true, "write": false, "exec": false }
+  },
+  {
+    "id": "reviewer",
+    "name": "审稿专家",
+    "description": "挑毛病、给修改意见",
+    "promptFile": "prompts/reviewer.md"
+  }
+]
+```
+
+| 字段 | 必填 | 说明 |
+|---|---|---|
+| `id` | 是 | 应用内唯一。小写字母、数字、连字符，1~48 个字符。 |
+| `name` | 是 | 显示名，全局唯一，≤64 字。 |
+| `description` | 否 | 一句话说明，≤512 字。 |
+| `avatar` | 否 | 相对应用目录的图片。不写、读不到都退回应用图标。 |
+| `prompt` / `promptFile` | 二选一 | 提示词正文或文件，≤32KB。 |
+| `skills` | 否 | `skills/` 下的目录名；只给这个智能体用。 |
+| `mcp` | 否 | 清单 `mcp[]` 里的服务名；只给这个智能体用。 |
+| `tools` | 否 | 三个工具开关，见下。不写 = 三个都关。 |
+
+**工具开关**对应内置智能体的三个权限位：`read`（读文件）、`write`（写文件）、
+`exec`（执行命令）。`exec` 包含 `write` 和 `read`，`write` 包含 `read`。
+
+- **内置智能体**：三个开关真正生效。
+- **外部 CLI**（CodeBuddy、Claude Code 等）：工具是 CLI 自己带的，平台既给不了
+  也收不回，这三个开关**静默忽略**——不提示、不报错。
+- 装完之后，用户可以在智能体详情页**自由改**这三个开关；应用升级只在用户没改过
+  时跟随清单。
+
+一个应用最多 20 个智能体。智能体重名、技能目录不存在、MCP 名字不在 `mcp[]` 里、
+`prompt` 和 `promptFile` 同时写或都不写，都会让安装失败。
+
+页面怎么用：`app.self` 会返回这个应用的 `agents` 摘要（`id` / `agentId` /
+`name` / `description` / `avatar`），页面据此渲染专家卡片；点击时调
+`clawbench.openChat({ agent: id, text })`，宿主会打开这个智能体的聊天，把
+`text` 放进输入框（不自动发送）。见 `hosted-apps-dev/expert-app/`。
 
 ## 校验是严格的
 

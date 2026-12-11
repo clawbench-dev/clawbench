@@ -355,6 +355,26 @@ type Agent struct {
 	// Zero value means "inject", i.e. the pi-compatible default: a row written
 	// before this column existed must not lose its project rules.
 	SkipProjectContext bool `json:"skipProjectContext"`
+
+	// SourceApp / SourceKey mark an agent that was materialized from an
+	// installed app's manifest. Empty means an ordinary agent.
+	//
+	// SourceApp is the app id (the directory name), SourceKey is the agent id
+	// inside that app's manifest. The pair is the only ownership key: a
+	// backend switch keeps both, so app upgrades and uninstalls still find the
+	// row even though its backend changed.
+	SourceApp string `json:"sourceApp,omitempty"`
+	SourceKey string `json:"sourceKey,omitempty"`
+
+	// ToolPolicyCustom records that the user changed the three tool grants
+	// (fs.read / fs.write / exec) after the app created this agent.
+	//
+	// The app's manifest only seeds those three bits. A later app upgrade
+	// re-applies the manifest value only while this is false; once the user
+	// has touched them, their choice wins. The other ToolPolicy fields
+	// (work-dir restriction, budgets) are always user-owned and never affect
+	// this flag.
+	ToolPolicyCustom bool `json:"-"`
 }
 
 // SkillAllowSet returns the canonical names in this agent's skill whitelist as

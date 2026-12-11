@@ -373,6 +373,7 @@
                     :app="app"
                     :active="panelIsActive(hostAppTabId(app.id))"
                     @inject-chat="onHostAppInjectChat"
+                    @open-chat="onHostAppOpenChat"
                     @runtime-changed="loadHostApps"
                   />
                 </TabPanel>
@@ -1479,6 +1480,34 @@ function onHostAppInjectChat(payload: { text?: string; files?: string[] } | null
 }
 
 /**
+ * 应用页面请求「打开某个专家的聊天」。
+ *
+ * 只允许打开这个应用自己的智能体：页面拿到的 agent 引用可能来自 app.self，
+ * 也可能被改过，所以按 sourceApp 再校验一次，避免一个应用把用户带到任意
+ * 智能体上。停用的不打开。
+ */
+async function onHostAppOpenChat(payload: { appId?: string; agent?: string; text?: string } | null): Promise<void> {
+  const appId = typeof payload?.appId === 'string' ? payload.appId : ''
+  const ref = typeof payload?.agent === 'string' ? payload.agent : ''
+  if (!appId || !ref) return
+  const target = allAgents.value.find(a => a.sourceApp === appId && (a.sourceKey === ref || a.id === ref))
+  if (!target) {
+    toast.show(t('hostApps.openChatAgentMissing'), { icon: 'warning', type: 'error', duration: 3000 })
+    return
+  }
+  if (target.disabled) {
+    toast.show(t('hostApps.openChatAgentDisabled'), { icon: 'warning', type: 'error', duration: 3000 })
+    return
+  }
+  if (sessionIdentity.currentAgentId.value !== target.id) {
+    await sessionIdentity.createSession(target.id)
+  }
+  switchTab('chat')
+  const text = typeof payload?.text === 'string' ? payload.text : ''
+  if (text.trim()) injectChatInput(text, [])
+}
+
+/**
  * 应用从 iframe 里拖出来的东西，落到聊天区。
  *
  * `HostAppFrame` 接住 drop、解析好后派发这个事件（它自己够不到聊天区的落点）。
@@ -2035,7 +2064,7 @@ provide('toast', toast)
 const { downloadVisible, downloadFileName, downloadReceived, downloadTotal, downloadSpeed, cancelDownload } = useDownloadProgress()
 
 const sessionIdentity = useSessionIdentity()
-const { getAgentBackend, getAgentName, getAgentAvatar } = useAgents()
+const { getAgentBackend, getAgentName, getAgentAvatar, agents: allAgents } = useAgents()
 
 /**
  * "The chat panel just became visible showing the current session" ⇒ mark it

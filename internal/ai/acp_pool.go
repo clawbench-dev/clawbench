@@ -827,7 +827,9 @@ func (m *ACPConnManager) CloseConnsByAgentID(agentID string) {
 	m.mu.Lock()
 	var toClose []*ACPConn
 	for sid, conn := range m.conns {
-		if conn.agent != nil && conn.agent.ID == agentID {
+		// conn can be nil in tests that inject a placeholder; dereferencing it
+		// would panic the whole process over a bookkeeping map.
+		if conn != nil && conn.agent != nil && conn.agent.ID == agentID {
 			delete(m.conns, sid)
 			toClose = append(toClose, conn)
 		}

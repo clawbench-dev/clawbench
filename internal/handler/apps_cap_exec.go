@@ -9,6 +9,7 @@ import (
 	"os"
 	"strings"
 
+	"clawbench/internal/appagents"
 	"clawbench/internal/apphost"
 	"clawbench/internal/model"
 	"clawbench/internal/service"
@@ -45,6 +46,9 @@ func execAppSelf(c *appCall) error {
 		// 纯前端没有目录，如实回答"没有"，而不是给一个空字符串让人以为
 		// 是"暂时没内容"。
 		"workspace": workspace,
+		// 这个应用自己的专家。页面据此渲染专家卡片，不用把名字写死；
+		// 只给摘要，不给提示词。停用的不出现。
+		"agents": appagents.Summaries(c.AppID),
 	})
 	return nil
 }

@@ -78,8 +78,13 @@ export function injectChat(text, files) {
   return getClient().injectChat(text, files)
 }
 
+/** 打开本应用自己的某个智能体的聊天。text 只放进输入框，不自动发送。 */
+export function openChat(payload) {
+  return getClient().openChat(payload)
+}
+
 export function upload(file, filename) {
   return getClient().upload(file, filename)
 }
 
-export default { getClient, invoke, list, getContext, onContext, onDataChange, dataChanged, invokeStream, requestStream, request, dragItem, dragItemEnd, injectChat, upload }
+export default { getClient, invoke, list, getContext, onContext, onDataChange, dataChanged, invokeStream, requestStream, request, dragItem, dragItemEnd, injectChat, openChat, upload }

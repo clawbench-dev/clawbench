@@ -284,7 +284,7 @@ func scanAppSkillDirs(next map[string][]Skill, skipped map[string][]Skipped) {
 		if statErr != nil || !st.IsDir() {
 			continue
 		}
-		src := Source{Kind: SourceApp, Label: "app:" + e.Name(), Dir: dir}
+		src := Source{Kind: SourceApp, Label: "app:" + e.Name(), Dir: dir, AppID: e.Name()}
 		skills, sk := ScanDirReport(dir, src)
 		if len(skills) > 0 {
 			next[src.Key()] = skills
@@ -555,7 +555,7 @@ func (r *Registry) InjectedForProject(agentID, projectPath string) []Skill {
 	// Dedupe ONCE, after every source is in the list: deduping the global set
 	// first would drop an own-native winner and let a same-named project copy
 	// sneak back in.
-	injected := filterByAllow(dedupe(candidates, ownDirs, autoLoads), agent.SkillAllowSet())
+	injected := filterByAllow(dedupe(candidates, ownDirs, autoLoads), agent.SkillAllowSet(), agent)
 
 	r.mu.Lock()
 	r.injectedProject[cacheKey] = injected
@@ -568,16 +568,48 @@ func (r *Registry) InjectedForProject(agentID, projectPath string) []Skill {
 // whitelist. An empty set allows nothing (the safe default for a value that
 // copies text into every system prompt).
 //
-// 应用带来的技能是例外：装应用就是"这个应用提供的能力对所有智能体可用"，
-// 用户不需要再逐个智能体去勾。卸载应用后目录消失，它们自然不再出现。
-func filterByAllow(skills []Skill, allow map[string]bool) []Skill {
+// 应用带来的技能分两种：
+//   - 应用没声明 agents（老应用）：对所有智能体放行，装应用就是"这个应用提供
+//     的技能对所有智能体可用"，用户不需要逐个勾。
+//   - 应用声明了 agents：技能只属于这些智能体，必须出现在该智能体的白名单里。
+//     别的智能体拿不到，否则"每个智能体绑定自己的 Skill"就不成立。
+func filterByAllow(skills []Skill, allow map[string]bool, agent *model.Agent) []Skill {
 	out := make([]Skill, 0, len(skills))
 	for _, s := range skills {
-		if s.Source.Kind == SourceApp || allow[canonicalName(s.Name)] {
+		if s.Source.Kind == SourceApp {
+			if !AppAgentScoped(s.Source.AppID) || allow[canonicalName(s.Name)] {
+				out = append(out, s)
+			}
+			continue
+		}
+		if allow[canonicalName(s.Name)] {
 			out = append(out, s)
 		}
 	}
 	return out
+}
+
+// appAgentScopeFn reports whether an installed app declares its own agents.
+// Wired by handler.SetAppHost; false means "legacy app, its skills are global".
+var appAgentScopeFn = func(appID string) bool { return false }
+
+// RegisterAppAgentScope installs the "does this app declare agents?" lookup.
+// Pass nil to restore the legacy behavior (every app skill is global).
+func RegisterAppAgentScope(fn func(appID string) bool) {
+	if fn == nil {
+		appAgentScopeFn = func(string) bool { return false }
+		return
+	}
+	appAgentScopeFn = fn
+}
+
+// AppAgentScoped reports whether appID declares its own agents. The handler
+// also uses it to decide which app skills to show on an agent's settings page.
+func AppAgentScoped(appID string) bool {
+	if appID == "" {
+		return false
+	}
+	return appAgentScopeFn(appID)
 }
 
 // candidatesFor collects every skill entry visible to an agent, re-tagging the

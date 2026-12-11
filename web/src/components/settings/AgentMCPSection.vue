@@ -9,6 +9,24 @@
        Entries that cannot work are grayed out AND disabled rather than left
        tickable: a tick that silently does nothing is worse than a disabled one. -->
   <div class="agent-mcp">
+    <!-- App-provided agent: the MCP servers come from the app's manifest and
+         are fixed by it. Showing the global checklist would imply the user can
+         change them; the sync would overwrite the change on the next scan. -->
+    <template v-if="agent?.sourceApp">
+      <div class="agent-mcp__app-note">
+        {{ t('settings.items.agentAppManaged', { app: appName }) }}
+      </div>
+      <div v-if="appMcp.length === 0" class="agent-mcp__hint">
+        {{ t('settings.items.agentAppNoMcp') }}
+      </div>
+      <div v-else class="agent-mcp__app-list">
+        <div v-for="s in appMcp" :key="s.name" class="agent-mcp__app-row">
+          <span class="agent-mcp__name">{{ s.name }}</span>
+          <span class="agent-mcp__transport">{{ s.transport }}</span>
+        </div>
+      </div>
+    </template>
+    <template v-else>
     <div v-if="unsupportedBackend" class="agent-mcp__warn">
       <AlertCircle :size="13" />
       <span>{{ t('settings.items.mcpAgentUnsupported') }}</span>
@@ -70,6 +88,7 @@
         <span>{{ error }}</span>
       </div>
     </template>
+    </template>
   </div>
 </template>
 
@@ -78,6 +97,7 @@ import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { AlertCircle } from 'lucide-vue-next'
 import { useSettingsConfig } from '@/composables/useSettingsConfig'
+import { useHostApps } from '@/composables/useHostApps'
 import { appLog } from '@/utils/appLog'
 
 interface AgentLike {
@@ -85,6 +105,8 @@ interface AgentLike {
   backend: string
   transport?: string
   mcpServers?: { mode?: string; names?: string[] }
+  /** Installed app that owns this agent; empty for ordinary agents. */
+  sourceApp?: string
   /**
    * Server-computed MCP facts for this agent's backend. They used to be three
    * hard-coded lists of backend ids here, which meant every new backend had to
@@ -108,6 +130,20 @@ const BUILTIN_MCP_NAME = 'clawbench'
 const props = defineProps<{ agent: AgentLike | null }>()
 const { t } = useI18n()
 const { getServerValue, patchAgentField } = useSettingsConfig()
+const hostApps = useHostApps()
+
+const appName = computed(() => {
+  const id = props.agent?.sourceApp
+  if (!id) return ''
+  return hostApps.apps.value.find(a => a.id === id)?.name || id
+})
+
+/** The MCP servers the app's manifest gives this agent (read-only here). */
+const appMcp = computed(() => {
+  const id = props.agent?.sourceApp
+  if (!id) return []
+  return hostApps.apps.value.find(a => a.id === id)?.mcp ?? []
+})
 
 const error = ref('')
 const saving = ref(false)
@@ -222,6 +258,24 @@ watch(
 }
 .agent-mcp__warn {
   color: var(--color-orange);
+}
+.agent-mcp__app-note {
+  font-size: var(--font-size-sm);
+  color: var(--text-secondary);
+  margin-bottom: var(--space-2);
+}
+.agent-mcp__app-list {
+  display: flex;
+  flex-direction: column;
+  gap: calc(4 * var(--dp));
+}
+.agent-mcp__app-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: calc(5 * var(--dp)) 0;
+  font-size: var(--font-size-sm);
+  color: var(--text-primary);
 }
 .agent-mcp__error {
   color: var(--color-red);

@@ -16,10 +16,12 @@ import (
 	"strings"
 	"time"
 
+	"clawbench/internal/appagents"
 	"clawbench/internal/apphost"
 	"clawbench/internal/middleware"
 	"clawbench/internal/model"
 	"clawbench/internal/service"
+	"clawbench/internal/skill"
 )
 
 // appHost 是全局的应用托管器。由 cmd/server 在启动时装配，未装配时应用相关
@@ -39,10 +41,23 @@ func SetAppHost(rt *AppHostRuntime) {
 	appHost = rt
 	if rt == nil {
 		model.RegisterAppMCPServers(nil)
+		skill.RegisterAppAgentScope(nil)
 		return
 	}
 	// 应用声明的 MCP 服务不写进配置文件：应用目录是唯一来源，装/卸自动生效。
 	model.RegisterAppMCPServers(rt.appMCPServers)
+	// 技能过滤要知道「这个应用有没有声明 agents」：声明了，它的技能只给这些
+	// 智能体；没声明，保持对所有智能体可用。
+	skill.RegisterAppAgentScope(rt.appHasAgents)
+}
+
+// appHasAgents reports whether the installed app declares its own agents.
+func (rt *AppHostRuntime) appHasAgents(appID string) bool {
+	if rt == nil || rt.Registry == nil {
+		return false
+	}
+	m, ok := rt.Registry.Get(appID)
+	return ok && len(m.Agents) > 0
 }
 
 // appDirArgPlaceholder 是应用 MCP 参数里的「应用目录」占位。
@@ -102,6 +117,8 @@ func (rt *AppHostRuntime) appMCPServers() []model.MCPServer {
 				Env:       env,
 				URL:       s.URL,
 				Headers:   s.Headers,
+				AppID:     m.ID,
+				AppScoped: len(m.Agents) > 0,
 			})
 		}
 	}
@@ -162,6 +179,11 @@ type appEntry struct {
 	// 只给名字和传输方式：command/url/env 可能带凭证，设置页不需要，也不该
 	// 把它们送到前端。
 	MCP []appMCPEntry `json:"mcp,omitempty"`
+	// Agents 是这个应用提供的智能体摘要。应用中心用它显示「提供 N 个专家」。
+	Agents []appagents.Summary `json:"agents,omitempty"`
+	// AgentTools 是这些智能体请求的工具权限并集（fs.read / fs.write / exec），
+	// 让用户在装之前就能看到这个应用要什么。
+	AgentTools []string `json:"agentTools,omitempty"`
 }
 
 // appMCPEntry 是应用 MCP 服务在列表里的摘要。
@@ -186,6 +208,11 @@ func ServeAppsList(w http.ResponseWriter, r *http.Request) {
 	// 才能看见。扫盘只读 manifest（数量是个位数到几十），比"改了目录却不知道
 	// 为什么没生效"便宜得多。坏清单不会让整次扫描失败，它照旧进 broken 列表。
 	_ = appHost.Registry.Reload()
+	// 清单变了（装、删、手动改、坏掉）就对一次账。Sync 只写应用拥有的列，
+	// 幂等；失败只记日志，不能让应用列表整个 500——用户要先能看见应用本身。
+	if err := appagents.Sync(appHost.Registry); err != nil {
+		slog.Warn("app agents sync failed", "error", err)
+	}
 
 	list := appHost.Registry.List()
 	entries := make([]appEntry, 0, len(list))
@@ -204,6 +231,8 @@ func ServeAppsList(w http.ResponseWriter, r *http.Request) {
 			Icon:         appHost.Registry.IconDataURL(m.ID),
 			Hidden:       m.Hidden,
 			MCP:          mcp,
+			Agents:       appagents.Summaries(m.ID),
+			AgentTools:   appAgentTools(m),
 		})
 	}
 
@@ -225,6 +254,34 @@ func ServeAppsList(w http.ResponseWriter, r *http.Request) {
 		// 本来就只有登录用户拿得到，而字体设置已经在返回服务器目录了。
 		"appsDir": appHost.Registry.Root(),
 	})
+}
+
+// appAgentTools returns the union of the tool grants the app's agents request.
+// It is a display summary only: the actual grant lives on each agent row and is
+// still filtered by the backend (external CLIs ignore it).
+func appAgentTools(m *apphost.Manifest) []string {
+	seen := map[string]bool{}
+	for _, a := range m.Agents {
+		if a.Tools == nil {
+			continue
+		}
+		if a.Tools.Exec {
+			seen[model.CapExec] = true
+		}
+		if a.Tools.Write {
+			seen[model.CapFSWrite] = true
+		}
+		if a.Tools.Read {
+			seen[model.CapFSRead] = true
+		}
+	}
+	out := make([]string, 0, len(seen))
+	for _, c := range []string{model.CapFSRead, model.CapFSWrite, model.CapExec} {
+		if seen[c] {
+			out = append(out, c)
+		}
+	}
+	return out
 }
 
 // ServeAppStart 启动一个应用（幂等）。
@@ -710,6 +767,14 @@ func ServeAppDelete(w http.ResponseWriter, r *http.Request) {
 
 	// 幂等停：没在跑、或者根本没有这个应用，都不该挡删除。
 	_, _ = appHost.Supervisor.Stop(r.Context(), id)
+
+	// 先收回这个应用的智能体，再删目录。反过来会留下「目录没了、智能体还在、
+	// 技能 / MCP 全失效」的半坏状态；而删智能体失败（有会话在跑、它正好是默认）
+	// 时目录还在，用户可以处理完再删。
+	if err := appagents.DeleteForApp(id); err != nil {
+		writeJSON(w, http.StatusConflict, map[string]string{"error": err.Error()})
+		return
+	}
 
 	if err := appHost.Registry.Remove(id); err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{

@@ -519,11 +519,22 @@ CREATE TABLE IF NOT EXISTS agents (
 	tool_policy TEXT NOT NULL DEFAULT '{"allow":[]}',  -- tool grant for the built-in backend (see model.ToolPolicy); empty = no tools
 	skill_allow TEXT NOT NULL DEFAULT '[]',  -- per-agent skill whitelist (canonical names); empty = inject no cross-agent skills
 	skip_project_context INTEGER NOT NULL DEFAULT 0,  -- 1 = do not inject AGENTS.md/CLAUDE.md (built-in backend only)
+	source_app TEXT NOT NULL DEFAULT '',  -- installed app id; empty = ordinary agent
+	source_key TEXT NOT NULL DEFAULT '',  -- agent id inside that app's manifest
+	tool_policy_custom INTEGER NOT NULL DEFAULT 0,  -- 1 = user changed the three tool grants; app sync must not overwrite them
 	created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
 	updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
 );
 CREATE INDEX IF NOT EXISTS idx_agents_backend ON agents(backend);
 CREATE INDEX IF NOT EXISTS idx_agents_sort ON agents(sort_order);
+`
+
+// AgentSourceIndexDDL is kept OUT of AgentDDL: an old data dir already has an
+// agents table without source_app/source_key, so running the index as part of
+// the CREATE TABLE batch would fail before the ALTERs get a chance to add the
+// columns. InitDB runs it after the column migrations.
+const AgentSourceIndexDDL = `
+CREATE UNIQUE INDEX IF NOT EXISTS idx_agents_source ON agents(source_app, source_key) WHERE source_app <> '';
 `
 
 const BtwQuestionsDDL = `

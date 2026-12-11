@@ -15,6 +15,19 @@
     </button>
   </div>
   <div v-else class="settings-agent-detail">
+    <!-- App-provided agent: its persona/skills/MCP are owned by the app, so the
+         page says where they come from and which fields the user still owns. -->
+    <div v-if="isAppAgent" class="settings-agent-detail__app-banner">
+      <AppWindow :size="18" class="settings-agent-detail__app-banner-icon" />
+      <div class="settings-agent-detail__app-banner-text">
+        <div class="settings-agent-detail__app-banner-title">
+          {{ t('settings.items.agentAppManaged', { app: sourceAppName }) }}
+        </div>
+        <div class="settings-agent-detail__app-banner-desc">
+          {{ t('settings.items.agentAppManagedDesc') }}
+        </div>
+      </div>
+    </div>
     <SettingsCard
       v-for="group in groups"
       :key="group.key"
@@ -39,7 +52,7 @@
              It leads the Identity card so the avatar sits with the name. -->
         <div v-if="item.type === 'avatar'" class="settings-agent-detail__avatar-row">
           <AgentIcon :backend="agent?.backend || ''" :name="agent?.name" :avatar="agent?.avatar" size="xl" />
-          <button class="fbtn settings-agent-detail__avatar-btn" @click="avatarPickerOpen = true">
+          <button v-if="!isAppAgent" class="fbtn settings-agent-detail__avatar-btn" @click="avatarPickerOpen = true">
             {{ t('settings.items.agentAvatarChange') }}
           </button>
         </div>
@@ -107,6 +120,14 @@
       {{ t('settings.items.agentReinstallHint') }}
     </div>
     <div class="settings-agent-detail__actions">
+      <button
+        class="fbtn settings-agent-detail__action-btn"
+        data-action="agent-switch-backend"
+        @click="openSwitchBackend"
+      >
+        <Cpu :size="16" class="settings-agent-detail__action-icon" />
+        <span>{{ t('settings.items.agentSwitchBackend') }}</span>
+      </button>
       <button class="fbtn settings-agent-detail__action-btn" @click="startCopy">
         <Copy :size="16" class="settings-agent-detail__action-icon" />
         <span>{{ t('settings.items.agentCopy') }}</span>
@@ -135,10 +156,13 @@
         <component :is="agent?.disabled ? Play : Ban" :size="16" class="settings-agent-detail__action-icon" />
         <span>{{ agent?.disabled ? t('settings.items.agentEnable') : t('settings.items.agentDisable') }}</span>
       </button>
-      <button class="fbtn fbtn-danger settings-agent-detail__delete-btn" @click="handleDelete">
+      <button v-if="!isAppAgent" class="fbtn fbtn-danger settings-agent-detail__delete-btn" @click="handleDelete">
         <Trash2 :size="16" class="settings-agent-detail__delete-icon" />
         <span>{{ t('settings.items.agentDelete') }}</span>
       </button>
+    </div>
+    <div v-if="isAppAgent" class="settings-agent-detail__uninstall-hint">
+      {{ t('settings.items.agentAppUninstallHint', { app: sourceAppName }) }}
     </div>
     <!-- Integration self-test. Runs the backend's checks against this agent's
          real configuration and prints one row per check, so a broken setup is
@@ -217,6 +241,13 @@
         </ul>
       </div>
     </div>
+    <SwitchBackendDialog
+      :open="switchBackendOpen"
+      :current-backend="agent?.backend ?? ''"
+      :error-message="switchBackendError"
+      @close="switchBackendOpen = false"
+      @confirmed="handleSwitchBackend"
+    />
     <CopyAgentDialog
       :open="copying"
       :source-name="agent?.name ?? ''"
@@ -248,7 +279,7 @@
 
 <script setup lang="ts">
 import { computed, ref, onMounted } from 'vue'
-import { Activity, ArrowLeft, Ban, ChevronRight, Copy, PackagePlus, Play, Trash2, UserX, Zap } from 'lucide-vue-next'
+import { Activity, AppWindow, ArrowLeft, Ban, ChevronRight, Copy, Cpu, PackagePlus, Play, Trash2, UserX, Zap } from 'lucide-vue-next'
 import { useI18n } from 'vue-i18n'
 import SettingsItem from './SettingsItem.vue'
 import { CUSTOM_OPTION_VALUE } from './settingsFieldMap'
@@ -257,6 +288,7 @@ import AgentSkillsSection from './AgentSkillsSection.vue'
 import AgentToolPolicySection from './AgentToolPolicySection.vue'
 import SettingsCard from './SettingsCard.vue'
 import CopyAgentDialog from './CopyAgentDialog.vue'
+import SwitchBackendDialog from './SwitchBackendDialog.vue'
 import AgentAvatarPicker from './AgentAvatarPicker.vue'
 import AgentInstallDialog from '@/components/AgentInstallDialog.vue'
 import AgentIcon from '@/components/common/AgentIcon.vue'
@@ -267,7 +299,8 @@ import { useAgents, populateACPStateFromCache } from '@/composables/useAgents'
 import { useAgentRefresh } from '@/composables/useAgentRefresh'
 import { patchAgentField, patchAgentFields } from '@/composables/useSettingsConfig'
 import type { AvatarSaveSpec } from '@/utils/avatarPolicy'
-import { apiGet, apiPatch } from '@/utils/api'
+import { apiGet, apiPatch, apiPost } from '@/utils/api'
+import { useHostApps } from '@/composables/useHostApps'
 import type { ModelPrice } from '@/utils/modelPrice'
 import { useToast } from '@/composables/useToast'
 import { useDialog } from '@/composables/useDialog'
@@ -337,6 +370,7 @@ const providers = ref<ProviderOption[]>([])
 
 onMounted(async () => {
   await loadAgents(true)
+  if (agent.value?.sourceApp && !hostApps.loaded.value) void hostApps.reload()
   // Merge ACP-reported models into agent.models so the preferred-model selector
   // shows the same stable list as the chat model drawer (Issue #404). Without
   // this, /api/agents now returns the pure CLI list and ACP-only models would
@@ -352,6 +386,18 @@ onMounted(async () => {
 })
 
 const agent = computed(() => getAgent(props.agentId))
+
+const hostApps = useHostApps()
+const isAppAgent = computed(() => !!agent.value?.sourceApp)
+const sourceAppName = computed(() => {
+  const id = agent.value?.sourceApp
+  if (!id) return ''
+  return hostApps.apps.value.find(a => a.id === id)?.name || id
+})
+
+const switchBackendOpen = ref(false)
+const switchBackendError = ref('')
+const switchingBackend = ref(false)
 
 // Whether this is the global default agent. The default agent can neither be
 // deleted nor disabled (the backend refuses both), so the disable button is
@@ -454,15 +500,15 @@ const items = computed<AgentItem[]>(() => {
   result.push({
     key: 'name',
     label: t('settings.items.agentName'),
-    type: 'text',
-    patchField: 'name',
+    type: isAppAgent.value ? 'info' : 'text',
+    patchField: isAppAgent.value ? undefined : 'name',
   })
 
   result.push({
     key: 'specialty',
     label: t('settings.items.agentSpecialty'),
-    type: 'text',
-    patchField: 'specialty',
+    type: isAppAgent.value ? 'info' : 'text',
+    patchField: isAppAgent.value ? undefined : 'specialty',
   })
 
   // System Prompt: editable for every agent. An ACP agent has its own prompt,
@@ -473,10 +519,10 @@ const items = computed<AgentItem[]>(() => {
     key: 'custom_system_prompt',
     label: t('settings.items.agentSystemPrompt'),
     description: t('settings.items.agentSystemPromptDesc'),
-    note: t('settings.items.agentSystemPromptNote'),
-    type: 'textarea',
-    warning: t('settings.items.agentSystemPromptWarning'),
-    patchField: 'custom_system_prompt',
+    note: isAppAgent.value ? t('settings.items.agentAppManagedDesc') : t('settings.items.agentSystemPromptNote'),
+    type: isAppAgent.value ? 'info' : 'textarea',
+    warning: isAppAgent.value ? undefined : t('settings.items.agentSystemPromptWarning'),
+    patchField: isAppAgent.value ? undefined : 'custom_system_prompt',
   })
 
   // -- Preference section --
@@ -749,7 +795,7 @@ const items = computed<AgentItem[]>(() => {
   // a custom ACP agent) are not touched by that sync, and the API accepts the
   // PATCH for them, so the field stays editable there.
   if (a.acpCommand || isCustomAcpAgent.value) {
-    const editable = !hasBackendSpec.value
+    const editable = !hasBackendSpec.value && !isAppAgent.value
     result.push({
       key: 'acp_command',
       label: t('settings.items.agentAcpCommand'),
@@ -1045,6 +1091,45 @@ function selfTestStatusLabel(status: AgentSelfTestCheck['status']): string {
   }
 }
 
+function openSwitchBackend() {
+  switchBackendError.value = ''
+  switchBackendOpen.value = true
+}
+
+async function handleSwitchBackend(payload: { backend: string; acpCommand: string }) {
+  const a = agent.value
+  if (!a || switchingBackend.value) return
+  switchingBackend.value = true
+  switchBackendError.value = ''
+  try {
+    await apiPost(`/api/agents/${encodeURIComponent(a.id)}/switch-backend`, {
+      backend: payload.backend,
+      acp_command: payload.acpCommand,
+    })
+    switchBackendOpen.value = false
+    await loadAgents(true)
+    const name = payload.backend === 'custom-acp'
+      ? t('settings.items.agentBackendCustom')
+      : payload.backend
+    toast.show(t('settings.items.agentSwitchBackendSuccess', { backend: name }), {
+      icon: 'success',
+      type: 'success',
+      duration: 3000,
+    })
+  } catch (err) {
+    const e = err as { msgKey?: string; message?: string } | null
+    if (e?.msgKey === 'AgentHasRunningSessions') {
+      switchBackendError.value = t('settings.items.agentSwitchBackendRunning')
+    } else {
+      switchBackendError.value = t('settings.items.agentSwitchBackendFailed', {
+        error: e?.message || '',
+      })
+    }
+  } finally {
+    switchingBackend.value = false
+  }
+}
+
 async function handleDelete() {
   const a = agent.value
   if (!a) return
@@ -1232,6 +1317,49 @@ async function handleDelete() {
   margin-bottom: var(--space-2);
   font-size: var(--font-size-sm);
   color: var(--text-hint);
+}
+
+.settings-agent-detail__app-banner {
+  display: flex;
+  align-items: flex-start;
+  gap: calc(10 * var(--dp));
+  margin-bottom: var(--space-4);
+  padding: calc(11 * var(--dp)) calc(13 * var(--dp));
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-md);
+  background: var(--bg-secondary);
+}
+
+.settings-agent-detail__app-banner-icon {
+  flex-shrink: 0;
+  margin-top: 1px;
+  color: var(--text-secondary);
+}
+
+.settings-agent-detail__app-banner-text {
+  display: flex;
+  flex-direction: column;
+  gap: calc(3 * var(--dp));
+  min-width: 0;
+}
+
+.settings-agent-detail__app-banner-title {
+  font-size: var(--font-size-sm);
+  font-weight: var(--font-weight-semibold);
+  color: var(--text-primary);
+}
+
+.settings-agent-detail__app-banner-desc {
+  font-size: var(--font-size-xs);
+  line-height: 1.5;
+  color: var(--text-secondary);
+}
+
+.settings-agent-detail__uninstall-hint {
+  margin-top: calc(-1 * var(--space-2));
+  margin-bottom: var(--space-4);
+  font-size: var(--font-size-xs);
+  color: var(--text-secondary);
 }
 
 .settings-agent-detail__actions {

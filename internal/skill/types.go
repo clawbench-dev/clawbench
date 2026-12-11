@@ -91,6 +91,9 @@ type Source struct {
 	// but they are always generic/shared skills. Consumers use this to label
 	// them by what they are rather than by which agent happened to declare it.
 	Shared bool
+	// AppID is the installed app that ships this skill (SourceApp only). It
+	// decides which app's agents may receive it once the app declares agents.
+	AppID string
 }
 
 // Key returns the registry map key for this source. It is stable across scans

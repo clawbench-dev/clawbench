@@ -98,9 +98,14 @@ func ServeAgentSkills(w http.ResponseWriter, r *http.Request) {
 		row := agentSkillRow(s, false, locked)
 		row.Selected = allow[model.CanonicalSkillName(s.Name)]
 		if s.Source.Kind == skill.SourceApp {
-			// App skills are injected regardless of the whitelist
-			// (filterByAllow always lets SourceApp through), so showing an
-			// unchecked box here would claim the skill is off while it is on.
+			if skill.AppAgentScoped(s.Source.AppID) && agent.SourceApp != s.Source.AppID {
+				// 这个应用的技能只属于它自己的智能体；别的智能体用不上，
+				// 列出来只会让人以为勾上就能用。
+				continue
+			}
+			// App skills are injected regardless of the whitelist for a legacy
+			// app, and are fixed for the app's own agents. Showing an unchecked
+			// box would claim the skill is off while it is on.
 			row.Selected = true
 			row.Locked = true
 		}
