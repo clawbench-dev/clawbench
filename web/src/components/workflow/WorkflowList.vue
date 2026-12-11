@@ -1,7 +1,10 @@
 <template>
   <div class="workflow-list">
     <div class="panel-head wf-list-header">
+      <Workflow :size="14" class="panel-header-icon" />
       <span class="workflow-list-title">{{ t('workflow.list.title') }}</span>
+      <span v-if="items.length" class="count-badge wf-list-count">{{ t('workflow.list.count', { n: items.length }) }}</span>
+      <span class="wf-list-spacer" />
       <button
         class="workflow-new-btn"
         data-action="workflow-new"
@@ -37,8 +40,9 @@
         :data-workflow-id="wf.id"
         @click="$emit('open', wf.id)"
       >
-        <div class="workflow-card-head">
-          <span class="workflow-card-name">{{ wf.name }}</span>
+        <div class="workflow-card-top">
+          <span class="workflow-card-icon" aria-hidden="true"><Workflow :size="15" /></span>
+          <span class="workflow-card-name" :title="wf.name">{{ wf.name }}</span>
           <button
             class="workflow-card-more"
             :title="t('common.moreActions')"
@@ -47,18 +51,40 @@
             <MoreVertical :size="14" />
           </button>
         </div>
-        <div class="workflow-card-meta">
-          <span class="workflow-card-stat">
-            <Network :size="12" />
+
+        <p class="workflow-card-desc" :class="{ 'is-empty': !wf.description }">
+          {{ wf.description || t('workflow.list.noDescription') }}
+        </p>
+
+        <div v-if="wf.preview" class="workflow-card-shape">
+          <WorkflowShape :nodes="wf.preview.nodes" :edges="wf.preview.edges" />
+        </div>
+
+        <div class="workflow-card-facts">
+          <span class="wf-fact">
+            <Network :size="11" />
             {{ t('workflow.list.nodeCount', { n: wf.nodeCount }) }}
           </span>
-          <span v-if="agentNames(wf).length" class="workflow-card-stat">
-            <Bot :size="12" />
-            {{ agentNames(wf).join(t('common.listSeparator')) }}
+          <span v-if="wf.edgeCount" class="wf-fact">
+            <GitBranch :size="11" />
+            {{ t('workflow.list.edgeCount', { n: wf.edgeCount }) }}
+          </span>
+          <span
+            v-if="agentNames(wf).length"
+            class="wf-fact wf-fact-agents"
+            :title="agentNames(wf).join(t('common.listSeparator'))"
+          >
+            <Bot :size="11" />
+            <span class="wf-fact-text">{{ agentNames(wf).join(t('common.listSeparator')) }}</span>
           </span>
         </div>
+
         <div class="workflow-card-foot">
-          <span class="workflow-card-run" data-tone="muted">
+          <span class="workflow-card-run" :data-tone="runTone(wf)">
+            <span class="workflow-dot" />
+            {{ runLabel(wf) }}
+          </span>
+          <span class="workflow-card-time">
             {{ t('workflow.list.updatedAt', { time: formatRelativeTime(wf.updatedAt) }) }}
           </span>
         </div>
@@ -67,19 +93,36 @@
 
     <!-- Template picker -->
     <ModalDialog :open="pickerOpen" :title="t('workflow.list.new')" @close="pickerOpen = false">
-      <div class="workflow-template-list">
-        <button
-          v-for="opt in TEMPLATE_OPTIONS"
-          :key="opt.id"
-          type="button"
-          class="workflow-template-card"
-          :data-template="opt.id"
-          :disabled="creating"
-          @click="createFromTemplate(opt.id)"
-        >
-          <span class="workflow-template-title">{{ t(opt.titleKey) }}</span>
-          <span class="workflow-template-desc">{{ t(opt.descKey) }}</span>
-        </button>
+      <div class="workflow-template-picker">
+        <p class="workflow-template-intro">{{ t('workflow.list.tplIntro') }}</p>
+        <div class="workflow-template-list">
+          <button
+            v-for="opt in templateCards"
+            :key="opt.id"
+            type="button"
+            class="workflow-template-card"
+            :data-template="opt.id"
+            :disabled="creating"
+            @click="createFromTemplate(opt.id)"
+          >
+            <span class="workflow-template-icon" :data-template="opt.id">
+              <component :is="opt.icon" :size="17" />
+            </span>
+            <span class="workflow-template-main">
+              <span class="workflow-template-head">
+                <span class="workflow-template-title">{{ t(opt.titleKey) }}</span>
+                <span class="workflow-template-badge">
+                  {{ t('workflow.list.tplMeta', { n: opt.nodes.length, shape: t(opt.shapeKey) }) }}
+                </span>
+              </span>
+              <span class="workflow-template-desc">{{ t(opt.descKey) }}</span>
+              <span class="workflow-template-shape">
+                <WorkflowShape :nodes="opt.nodes" :edges="opt.edges" size="md" />
+              </span>
+            </span>
+            <ChevronRight :size="14" class="workflow-template-arrow" />
+          </button>
+        </div>
       </div>
     </ModalDialog>
 
@@ -139,10 +182,11 @@
  */
 import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { Bot, MoreVertical, Network, Plus, Workflow } from 'lucide-vue-next'
+import { Bot, ChevronRight, GitBranch, MoreVertical, Network, Plus, Workflow } from 'lucide-vue-next'
 import PanelSkeleton from '@/components/common/PanelSkeleton.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
 import ModalDialog from '@/components/common/ModalDialog.vue'
+import WorkflowShape from '@/components/workflow/WorkflowShape.vue'
 import { appLog } from '@/utils/appLog'
 import { formatRelativeTime } from '@/utils/format'
 import {
@@ -182,6 +226,39 @@ const { getAgent, getAgentName } = useAgents()
 
 /** Agent ids → display names. Unknown ids (deleted agent) show the raw id. */
 const agentNames = (wf: WorkflowSummary): string[] => wf.agents.slice(0, 3).map((id) => (getAgent(id) ? getAgentName(id) : id))
+
+/** 模板卡片：节点数、形状标签与缩略图都从同一份模板图里算，不会和真实预填对不上。 */
+const templateCards = computed(() =>
+  TEMPLATE_OPTIONS.map((opt) => {
+    const graph = buildTemplateGraph(opt.id)
+    return { ...opt, nodes: graph.nodes, edges: graph.edges }
+  }),
+)
+
+/** 运行状态 → 卡片上的颜色（成功绿、失败红、跑着/等人橙、其余灰）。 */
+function runTone(wf: WorkflowSummary): 'ok' | 'bad' | 'running' | 'waiting' | 'muted' {
+  const status = wf.lastRun?.status
+  if (!status) return 'muted'
+  if (status === 'succeeded') return 'ok'
+  if (status === 'failed') return 'bad'
+  if (status === 'running') return 'running'
+  if (status.startsWith('waiting')) return 'waiting'
+  return 'muted'
+}
+
+/** `waiting_approval` → `waitingApproval`，对齐 workflow.status.* 的键。 */
+function statusKey(status: string): string {
+  return status.replace(/_([a-z])/g, (_, c: string) => c.toUpperCase())
+}
+
+function runLabel(wf: WorkflowSummary): string {
+  const last = wf.lastRun
+  if (!last) return t('workflow.list.neverRun')
+  const name = t(`workflow.status.${statusKey(last.status)}`)
+  const inFlight = last.status === 'running' || last.status.startsWith('waiting')
+  if (inFlight && last.totalNodes > 0) return `${name} ${last.doneNodes}/${last.totalNodes}`
+  return name
+}
 
 async function load() {
   loading.value = true
@@ -348,39 +425,65 @@ defineExpose({ reload: load })
   flex: 1;
 }
 
+.wf-list-spacer {
+  flex: 1;
+}
+
+.wf-list-count {
+  flex: none;
+}
+
 .workflow-cards {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(calc(200 * var(--dp)), 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(calc(260 * var(--dp)), 1fr));
   gap: var(--space-2);
 }
 
 .workflow-card {
   display: flex;
   flex-direction: column;
-  gap: calc(6 * var(--dp));
+  gap: calc(7 * var(--dp));
   border: 1px solid var(--border-color);
   border-radius: var(--radius-md);
   background: var(--bg-secondary);
   padding: var(--space-3);
   cursor: pointer;
-  transition: border-color var(--duration-base), background var(--duration-base);
+  transition:
+    border-color var(--duration-base),
+    background var(--duration-base),
+    box-shadow var(--duration-base);
 }
 
 .workflow-card:hover {
-  border-color: var(--accent-color);
+  border-color: color-mix(in srgb, var(--accent-color) 55%, var(--border-color));
   background: var(--bg-hover);
+  box-shadow: var(--shadow-sm);
 }
 
-.workflow-card-head {
+.workflow-card-top {
   display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: var(--space-2);
+  align-items: center;
+  gap: calc(7 * var(--dp));
+  min-width: 0;
+}
+
+.workflow-card-icon {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: calc(26 * var(--dp));
+  height: calc(26 * var(--dp));
+  border-radius: calc(7 * var(--dp));
+  background: color-mix(in srgb, var(--accent-color) 14%, transparent);
+  color: var(--accent-color);
 }
 
 .workflow-card-name {
+  flex: 1;
+  min-width: 0;
   font-size: var(--font-size-sm);
-  font-weight: var(--font-weight-medium);
+  font-weight: var(--font-weight-semibold);
   color: var(--text-primary);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -397,30 +500,90 @@ defineExpose({ reload: load })
   line-height: 1;
 }
 
-.workflow-card-meta {
+.workflow-card-more:hover {
+  color: var(--text-primary);
+}
+
+/* 描述最多两行：卡片高度靠它拉开层次，但不能被长描述撑开。 */
+.workflow-card-desc {
+  margin: 0;
+  font-size: var(--font-size-xs);
+  line-height: 1.5;
+  color: var(--text-secondary);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.workflow-card-desc.is-empty {
+  color: var(--text-muted);
+  opacity: 0.75;
+}
+
+.workflow-card-facts {
   display: flex;
   flex-wrap: wrap;
-  gap: var(--space-2);
+  gap: 4px 10px;
   font-size: var(--font-size-xs);
   color: var(--text-muted);
 }
 
-.workflow-card-stat {
+.wf-fact {
   display: inline-flex;
   align-items: center;
   gap: 3px;
   min-width: 0;
 }
 
+.wf-fact-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 形状条：按层压扁的节点串。宽度随内容收缩，别让一张只画一个方块的图
+   在整行宽的框里空着。 */
+.workflow-card-shape {
+  display: inline-flex;
+  align-self: flex-start;
+  max-width: 100%;
+  box-sizing: border-box;
+  min-height: calc(22 * var(--dp));
+  padding: calc(3 * var(--dp)) calc(7 * var(--dp));
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+  background: var(--bg-primary);
+}
+
 .workflow-card-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  margin-top: auto;
+  padding-top: calc(6 * var(--dp));
+  border-top: 1px solid var(--border-color);
+}
+
+.workflow-card-time {
   font-size: var(--font-size-xs);
   color: var(--text-muted);
+  white-space: nowrap;
 }
 
 .workflow-card-run {
   display: inline-flex;
   align-items: center;
   gap: 5px;
+  padding: 1px 7px 1px 6px;
+  border-radius: 999px;
+  background: var(--bg-primary);
+  font-size: var(--font-size-xs);
+  color: var(--text-muted);
+  white-space: nowrap;
 }
 
 .workflow-dot {
@@ -432,18 +595,29 @@ defineExpose({ reload: load })
 
 .workflow-card-run[data-tone='running'],
 .workflow-card-run[data-tone='waiting'] {
-  color: var(--color-warning, #e08a00);
+  color: var(--color-yellow, #a16207);
+  background: color-mix(in srgb, var(--color-yellow, #a16207) 12%, transparent);
 }
 
 .workflow-card-run[data-tone='ok'] {
   color: var(--color-success, #2f9e44);
+  background: color-mix(in srgb, var(--color-success, #2f9e44) 12%, transparent);
 }
 
 .workflow-card-run[data-tone='bad'] {
-  color: var(--color-danger, #d33);
+  color: var(--color-red, #d33);
+  background: color-mix(in srgb, var(--color-red, #d33) 12%, transparent);
 }
 
-.workflow-card-run[data-tone='muted'] {
+/* ── 新建流程：模板选择 ── */
+.workflow-template-picker {
+  padding: var(--space-3) var(--space-4) var(--space-4);
+}
+
+.workflow-template-intro {
+  margin: 0 0 var(--space-3);
+  font-size: var(--font-size-xs);
+  line-height: 1.5;
   color: var(--text-muted);
 }
 
@@ -451,35 +625,116 @@ defineExpose({ reload: load })
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
-  padding: var(--space-3);
 }
 
 .workflow-template-card {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
+  --tpl-color: var(--accent-color);
+
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: start;
+  gap: var(--space-3);
+  width: 100%;
   text-align: left;
   border: 1px solid var(--border-color);
   border-radius: var(--radius-md);
   background: var(--bg-secondary);
   padding: var(--space-3);
   cursor: pointer;
+  transition:
+    border-color var(--duration-base),
+    background var(--duration-base);
+}
+
+.workflow-template-card[data-template='parallelReview'] {
+  --tpl-color: var(--color-purple, #7c3aed);
+}
+
+.workflow-template-card[data-template='blank'] {
+  --tpl-color: var(--text-secondary);
 }
 
 .workflow-template-card:hover:not(:disabled) {
-  border-color: var(--accent-color);
+  border-color: color-mix(in srgb, var(--tpl-color) 60%, var(--border-color));
   background: var(--bg-hover);
+}
+
+.workflow-template-card:hover:not(:disabled) .workflow-template-arrow {
+  transform: translateX(2px);
+  opacity: 1;
+}
+
+.workflow-template-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: calc(32 * var(--dp));
+  height: calc(32 * var(--dp));
+  border-radius: calc(9 * var(--dp));
+  color: var(--tpl-color);
+  background: color-mix(in srgb, var(--tpl-color) 14%, transparent);
+}
+
+.workflow-template-main {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.workflow-template-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
 }
 
 .workflow-template-title {
   font-size: var(--font-size-sm);
   font-weight: var(--font-weight-medium);
   color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.workflow-template-badge {
+  flex: none;
+  padding: 0 6px;
+  border: 1px solid var(--border-color);
+  border-radius: 999px;
+  background: var(--bg-primary);
+  font-size: calc(10 * var(--dp));
+  line-height: calc(16 * var(--dp));
+  color: var(--text-muted);
+  white-space: nowrap;
 }
 
 .workflow-template-desc {
   font-size: var(--font-size-xs);
+  line-height: 1.45;
   color: var(--text-muted);
+}
+
+.workflow-template-shape {
+  display: inline-flex;
+  align-self: flex-start;
+  box-sizing: border-box;
+  min-height: calc(26 * var(--dp));
+  margin-top: calc(4 * var(--dp));
+  padding: calc(4 * var(--dp)) calc(8 * var(--dp));
+  border: 1px solid var(--border-color);
+  border-radius: var(--radius-sm);
+  background: var(--bg-primary);
+}
+
+.workflow-template-arrow {
+  align-self: center;
+  color: var(--text-muted);
+  opacity: 0.5;
+  transition:
+    transform var(--duration-base),
+    opacity var(--duration-base);
 }
 
 .workflow-rename-input {

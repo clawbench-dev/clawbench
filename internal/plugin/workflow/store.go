@@ -272,6 +272,42 @@ func getRun(id string) (*Run, error) {
 	return scanRun(row)
 }
 
+// runBrief 是「最近一次运行」的摘要（列表卡片用）：状态、进度、开始时间。
+type runBrief struct {
+	Status     string `json:"status"`
+	DoneNodes  int    `json:"doneNodes"`
+	TotalNodes int    `json:"totalNodes"`
+	StartedAt  string `json:"startedAt"`
+}
+
+// latestRuns 取每个流程最近一次运行，按 workflow_id 索引。
+//
+// SQLite 的裸列语义：查询里只有一个 max() 聚合时，其余裸列取自那一行，
+// 所以一条语句就能拿到「每组最新一行」。
+func latestRuns(projectID int64) (map[string]runBrief, error) {
+	rows, err := readDB().Query(
+		`SELECT workflow_id, status, done_nodes, total_nodes, started_at, MAX(started_at)
+		 FROM workflow_runs WHERE project_id = ? GROUP BY workflow_id`,
+		projectID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	out := map[string]runBrief{}
+	for rows.Next() {
+		var wfID string
+		var b runBrief
+		var started, latest string
+		if err := rows.Scan(&wfID, &b.Status, &b.DoneNodes, &b.TotalNodes, &started, &latest); err != nil {
+			return nil, err
+		}
+		b.StartedAt = started
+		out[wfID] = b
+	}
+	return out, rows.Err()
+}
+
 // runFilter 是运行列表的过滤条件。
 type runFilter struct {
 	ProjectID  *int64

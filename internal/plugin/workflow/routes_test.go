@@ -137,6 +137,34 @@ func TestRoutes_WorkflowCRUD(t *testing.T) {
 	}
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &list))
 	require.Len(t, list.Workflows, 1)
+	// 列表行要带够卡片上显示的东西：连线数、用到的智能体、缩略图。
+	row := list.Workflows[0]
+	require.Equal(t, 2, row.EdgeCount)
+	require.Equal(t, []string{"claude"}, row.Agents)
+	require.NotNil(t, row.Preview)
+	require.Len(t, row.Preview.Nodes, 3)
+	require.Len(t, row.Preview.Edges, 2)
+	require.Equal(t, "agent", row.Preview.Nodes[0].Type)
+	require.Nil(t, row.LastRun, "没跑过的流程不带最近运行")
+
+	// 最近运行取开始时间最晚的那条。
+	projectID, err := store.ProjectIDForPath(project)
+	require.NoError(t, err)
+	require.NoError(t, insertRun(&Run{
+		ID: "r_old", WorkflowID: created.ID, ProjectID: projectID,
+		Snapshot: workflowGraph(), Status: RunFailed, TotalNodes: 3, StartedAt: "2026-01-01 10:00:00",
+	}))
+	require.NoError(t, insertRun(&Run{
+		ID: "r_new", WorkflowID: created.ID, ProjectID: projectID,
+		Snapshot: workflowGraph(), Status: RunSucceeded, TotalNodes: 3, DoneNodes: 3, StartedAt: "2026-01-02 10:00:00",
+	}))
+	w = r.serve(t, newReq(t, http.MethodGet, "/api/workflows", project, nil))
+	require.Equal(t, http.StatusOK, w.Code)
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &list))
+	require.NotNil(t, list.Workflows[0].LastRun)
+	require.Equal(t, "succeeded", list.Workflows[0].LastRun.Status)
+	require.Equal(t, 3, list.Workflows[0].LastRun.DoneNodes)
+	require.Contains(t, list.Workflows[0].LastRun.StartedAt, "2026-01-02")
 
 	// 详情
 	w = r.serve(t, newReq(t, http.MethodGet, "/api/workflows/"+created.ID, project, nil))

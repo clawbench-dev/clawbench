@@ -3,6 +3,8 @@
  *
  * 模板只是预填，机制上仍是普通节点——不引入「模板类型」。
  */
+import type { Component } from 'vue'
+import { FilePlus2, GitFork, SquarePen } from 'lucide-vue-next'
 import type { WorkflowGraph, WorkflowNode, WorkflowEdge } from './api'
 import { SELF_CHECK_TEMPLATE } from './graphAdapter'
 
@@ -12,12 +14,34 @@ export interface TemplateOption {
   id: TemplateId
   titleKey: string
   descKey: string
+  /** 卡片左上角的图标（与形状对应：单线 / 分叉 / 空白）。 */
+  icon: Component
+  /** 形状标签（串行 / 并行 / 单步）。 */
+  shapeKey: string
 }
 
 export const TEMPLATE_OPTIONS: TemplateOption[] = [
-  { id: 'makerReviewer', titleKey: 'workflow.list.tplMakerReviewer', descKey: 'workflow.list.tplMakerReviewerDesc' },
-  { id: 'parallelReview', titleKey: 'workflow.list.tplParallelReview', descKey: 'workflow.list.tplParallelReviewDesc' },
-  { id: 'blank', titleKey: 'workflow.list.tplBlank', descKey: 'workflow.list.tplBlankDesc' },
+  {
+    id: 'makerReviewer',
+    titleKey: 'workflow.list.tplMakerReviewer',
+    descKey: 'workflow.list.tplMakerReviewerDesc',
+    icon: SquarePen,
+    shapeKey: 'workflow.list.tplShapeLinear',
+  },
+  {
+    id: 'parallelReview',
+    titleKey: 'workflow.list.tplParallelReview',
+    descKey: 'workflow.list.tplParallelReviewDesc',
+    icon: GitFork,
+    shapeKey: 'workflow.list.tplShapeParallel',
+  },
+  {
+    id: 'blank',
+    titleKey: 'workflow.list.tplBlank',
+    descKey: 'workflow.list.tplBlankDesc',
+    icon: FilePlus2,
+    shapeKey: 'workflow.list.tplShapeSingle',
+  },
 ]
 
 let seq = 0

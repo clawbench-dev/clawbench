@@ -40,14 +40,68 @@ const (
 	workflowRunsPrefix = "/api/workflow-runs"
 )
 
-// workflowSummary 是列表行。
+// workflowSummary 是列表行。卡片上要显示流程的形状与最近一次运行，所以除了
+// 名字/节点数还带上缩略图、连线数、用到的智能体与最近运行。
 type workflowSummary struct {
-	ID          string `json:"id"`
-	Name        string `json:"name"`
-	Description string `json:"description"`
-	NodeCount   int    `json:"nodeCount"`
-	CreatedAt   string `json:"createdAt"`
-	UpdatedAt   string `json:"updatedAt"`
+	ID          string        `json:"id"`
+	Name        string        `json:"name"`
+	Description string        `json:"description"`
+	NodeCount   int           `json:"nodeCount"`
+	EdgeCount   int           `json:"edgeCount"`
+	Agents      []string      `json:"agents"`
+	Preview     *graphPreview `json:"preview,omitempty"`
+	LastRun     *runBrief     `json:"lastRun,omitempty"`
+	CreatedAt   string        `json:"createdAt"`
+	UpdatedAt   string        `json:"updatedAt"`
+}
+
+// graphPreview 是列表卡片的形状图：按「第几层」把节点压成一组小方块，
+// 不带坐标（缩略图不按坐标缩放，复杂图会缩到看不清）。
+type graphPreview struct {
+	Nodes []previewNode `json:"nodes"`
+	Edges []previewEdge `json:"edges"`
+}
+
+type previewNode struct {
+	ID   string `json:"id"`
+	Type string `json:"type"`
+}
+
+type previewEdge struct {
+	From string `json:"from"`
+	To   string `json:"to"`
+}
+
+// previewOf 把图压成形状图：节点只留 id 与类型，连线只留首尾。
+func previewOf(g Graph) *graphPreview {
+	if len(g.Nodes) == 0 {
+		return nil
+	}
+	p := &graphPreview{
+		Nodes: make([]previewNode, 0, len(g.Nodes)),
+		Edges: make([]previewEdge, 0, len(g.Edges)),
+	}
+	for _, n := range g.Nodes {
+		p.Nodes = append(p.Nodes, previewNode{ID: n.ID, Type: string(n.Type)})
+	}
+	for _, e := range g.Edges {
+		p.Edges = append(p.Edges, previewEdge{From: e.From, To: e.To})
+	}
+	return p
+}
+
+// graphAgents 按出现顺序去重图里用到的智能体 id。
+func graphAgents(g Graph) []string {
+	seen := map[string]bool{}
+	out := make([]string, 0, 2)
+	for _, n := range g.Nodes {
+		if n.Type != NodeTypeAgent || n.AgentID == "" || seen[n.AgentID] {
+			continue
+		}
+		seen[n.AgentID] = true
+		out = append(out, n.AgentID)
+	}
+	return out
 }
 
 // workflowDetail 是单个流程（含图）。
@@ -126,12 +180,24 @@ func listWorkflowSummaries(w http.ResponseWriter, r *http.Request, project strin
 		writeWorkflowError(w, r, err)
 		return
 	}
+	lastRuns, err := latestRuns(projectID)
+	if err != nil {
+		writeWorkflowError(w, r, err)
+		return
+	}
 	out := make([]workflowSummary, 0, len(wfs))
 	for _, wf := range wfs {
-		out = append(out, workflowSummary{
+		s := workflowSummary{
 			ID: wf.ID, Name: wf.Name, Description: wf.Description,
-			NodeCount: len(wf.Graph.Nodes), CreatedAt: wf.CreatedAt, UpdatedAt: wf.UpdatedAt,
-		})
+			NodeCount: len(wf.Graph.Nodes), EdgeCount: len(wf.Graph.Edges),
+			Agents: graphAgents(wf.Graph), Preview: previewOf(wf.Graph),
+			CreatedAt: wf.CreatedAt, UpdatedAt: wf.UpdatedAt,
+		}
+		if rb, ok := lastRuns[wf.ID]; ok {
+			brief := rb
+			s.LastRun = &brief
+		}
+		out = append(out, s)
 	}
 	httpx.WriteJSON(w, http.StatusOK, map[string]any{"workflows": out})
 }
@@ -317,18 +383,10 @@ func writeWorkflowDetail(w http.ResponseWriter, wf *Workflow) {
 }
 
 func toWorkflowDetail(wf *Workflow) workflowDetail {
-	seen := map[string]bool{}
-	var agents []string
-	for _, n := range wf.Graph.Nodes {
-		if n.Type != NodeTypeAgent || n.AgentID == "" || seen[n.AgentID] {
-			continue
-		}
-		seen[n.AgentID] = true
-		agents = append(agents, n.AgentID)
-	}
 	return workflowDetail{
 		ID: wf.ID, Name: wf.Name, Description: wf.Description, Graph: wf.Graph,
-		NodeCount: len(wf.Graph.Nodes), Agents: agents, CreatedAt: wf.CreatedAt, UpdatedAt: wf.UpdatedAt,
+		NodeCount: len(wf.Graph.Nodes), Agents: graphAgents(wf.Graph),
+		CreatedAt: wf.CreatedAt, UpdatedAt: wf.UpdatedAt,
 	}
 }
 

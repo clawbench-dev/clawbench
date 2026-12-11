@@ -155,6 +155,25 @@ export interface WorkflowRun {
 }
 
 /** 流程列表项。字段以 `internal/plugin/workflow/routes.go` 的 `workflowSummary` 为准。 */
+/** 列表卡片的形状图：节点（类型）与连线，不含坐标——卡片上按层压扁显示。 */
+export interface WorkflowPreviewNode {
+  id: string
+  type: string
+}
+
+export interface WorkflowPreviewEdge {
+  from: string
+  to: string
+}
+
+/** 最近一次运行的摘要（卡片上显示状态与进度）。 */
+export interface WorkflowLastRun {
+  status: string
+  doneNodes: number
+  totalNodes: number
+  startedAt: string
+}
+
 export interface WorkflowSummary {
   id: string
   name: string
@@ -163,6 +182,8 @@ export interface WorkflowSummary {
   edgeCount: number
   /** 图里用到的智能体 id（去重）。 */
   agents: string[]
+  preview?: { nodes: WorkflowPreviewNode[]; edges: WorkflowPreviewEdge[] }
+  lastRun?: WorkflowLastRun
   updatedAt: string
 }
 
@@ -202,7 +223,18 @@ function summarize(detail: Record<string, unknown>): WorkflowSummary {
     agents: Array.isArray(detail.agents)
       ? (detail.agents as string[])
       : [...new Set(graphNodes.filter((n) => n.type === 'agent' && n.agentId).map((n) => n.agentId as string))],
+    preview: (detail.preview as WorkflowSummary['preview']) ?? previewFromGraph(graph),
+    lastRun: (detail.lastRun as WorkflowLastRun) ?? undefined,
     updatedAt: String(detail.updatedAt ?? ''),
+  }
+}
+
+/** 详情接口不带形状图（它本来就有整张图），按图现压一份，卡片与列表共用同一渲染。 */
+function previewFromGraph(graph: WorkflowGraph | null): WorkflowSummary['preview'] {
+  if (!graph || graph.nodes.length === 0) return undefined
+  return {
+    nodes: graph.nodes.map((n) => ({ id: n.id, type: n.type })),
+    edges: graph.edges.map((e) => ({ from: e.from, to: e.to })),
   }
 }
 
