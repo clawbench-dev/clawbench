@@ -6,7 +6,7 @@
          a More menu. -->
     <ActionBar class="proxy-header" mode="menu" size="header">
       <div class="proxy-header-leading">
-        <NetworkIcon :size="14" class="panel-header-icon" />
+        <PortForwardIcon :size="14" class="panel-header-icon" />
         <span class="proxy-header-title">{{ t('nav.portForward') }}</span>
       </div>
       <RefreshButton
@@ -189,7 +189,7 @@
           <!-- Empty state -->
           <EmptyState
             v-else
-            :icon="NetworkIcon"
+            :icon="PortForwardIcon"
             :title="t('proxy.noPorts')"
             :desc="t('proxy.emptyHint')"
           >
@@ -330,7 +330,7 @@
 </template>
 
 <script setup>
-import { XCircle, AlertTriangle, Info, Plus, Search, Lock, Smartphone, ChevronDown, Network as NetworkIcon, Server, CircleAlert, Settings as SettingsIcon } from 'lucide-vue-next'
+import { XCircle, AlertTriangle, Info, Plus, Search, Lock, Smartphone, ChevronDown, Cable as PortForwardIcon, Server, CircleAlert, Settings as SettingsIcon } from 'lucide-vue-next'
 import { ref, computed, nextTick, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import ProxyPortItem from './ProxyPortItem.vue'

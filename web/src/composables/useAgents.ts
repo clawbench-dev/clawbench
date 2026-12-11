@@ -122,6 +122,12 @@ interface AgentRecord {
    */
   loginHint?: string
   /**
+   * Backend-declared sign-in COMMAND (e.g. "cmdc login"), the structured twin
+   * of `loginHint`. The failure banner offers "run in terminal" from it instead
+   * of scraping the command out of the prose.
+   */
+  loginCmd?: string
+  /**
    * A capability probe is running for this agent right now, so its model / mode
    * / thinking lists are on their way.
    *
@@ -842,6 +848,13 @@ function agentLoginHint(agentId: string): string {
     return agent?.loginHint || ''
 }
 
+/** The backend-declared sign-in command for this agent (e.g. "cmdc login"), or ''. */
+function agentLoginCmd(agentId: string): string {
+    if (!agentId) return ''
+    const agent = agents.value.find(a => a.id === agentId)
+    return agent?.loginCmd || ''
+}
+
 /**
  * Whether this agent is being synced RIGHT NOW — a capability probe is running
  * and its model / mode / thinking lists have not arrived yet
@@ -1129,6 +1142,7 @@ export function useAgents() {
         canRefreshModels,
         supportsQRLogin,
         agentLoginHint,
+        agentLoginCmd,
         canRefreshAgentState,
         isAgentModelInitPending,
         agentModelSyncError,

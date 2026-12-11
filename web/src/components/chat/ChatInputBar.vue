@@ -466,6 +466,7 @@ import { useShareKindAllowed, notifyFeatureDisabled } from '@/composables/useFea
 import { ensureSkillsLoaded, skillMenuRows } from '@/composables/useSkillsState'
 import { useChatContext } from '@/composables/useChatContext'
 import { setChatDraft, getChatDraft, hasChatDraft, deleteChatDraft } from '@/utils/chatDraftStore.ts'
+import { exceedsPasteLimit, pastedTextToFile } from '@/utils/pasteToAttach.ts'
 import { useCompletionMenu } from '@/composables/useCompletionMenu'
 import { useSelectAllDeleteRecovery } from '@/composables/useSelectAllDeleteRecovery'
 import { useRecentFiles } from '@/composables/useRecentFiles'
@@ -1898,6 +1899,13 @@ function onTextareaKeydown(e) {
  * one submitted with Enter).
  */
 function dispatchSend(text) {
+  // 超量正文统一在这里拦：发送按钮、Enter、快捷菜单都汇到这一个函数，分散在
+  // 各入口判断迟早会漏一条（Enter 就差点漏了）。
+  // 快捷命令（/btw …）本来就走文本协议、不是消息正文，不拦。
+  if (exceedsPasteLimit(text) && parseBtwCommand(text) === null) {
+    void confirmSendTooLarge()
+    return
+  }
   const btwQuestion = parseBtwCommand(text)
   if (btwQuestion !== null) {
     // A bare "/btw" carries no question; leave it in the input so the user can
@@ -2329,7 +2337,48 @@ function onPaste(e) {
         isPasteOver.value = false
       }, 200)
     })
+    return
   }
+
+  // 5. 纯文本超过阈值 → 询问是否转成附件。
+  //
+  // 「不拦截」不是选项：这条文本一旦成为消息正文，显示时会在整段上跑路径
+  // 标注并往 DOM 里插大量可点击标签，实测 30 万字符要 7 秒、3MB 单行会把
+  // 内存撑爆。附件走的是同一条上传通道，模型拿到的内容完全一样，只是不再
+  // 需要把它当正文渲染。
+  //
+  // 放在图片/文件分支之后：从浏览器或编辑器复制时，剪贴板往往同时带着
+  // text/html 和 text/plain 两份，先把真文件挑出去，再判文本。
+  const plainText = typeof clipboardData.getData === 'function'
+    ? clipboardData.getData('text/plain')
+    : ''
+  if (exceedsPasteLimit(plainText)) {
+    lastPasteTimestamp = now
+    if (e.cancelable) e.preventDefault()
+    if (typeof e.stopPropagation === 'function') e.stopPropagation()
+    if (typeof e.stopImmediatePropagation === 'function') e.stopImmediatePropagation()
+    void confirmPasteToAttach(plainText)
+  }
+}
+
+/**
+ * 询问是否把一段超大文本转成附件，确认则直接上传。
+ *
+ * 取消就什么都不做：用户想直接发长文并在输入框里看到全文，是他的选择，
+ * 强转会把正常内容变成他不认识的附件。这也是量级阈值宁可定得保守
+ * （8 万字符）的原因——越界时先问，而不是先动手。
+ */
+async function confirmPasteToAttach(text) {
+  const ok = await dialog.confirm(
+    t('upload.pasteTooLargeMessage', { size: text.length.toLocaleString() }),
+    {
+      title: t('upload.pasteTooLargeTitle'),
+      confirmText: t('upload.pasteTooLargeConfirm'),
+      cancelText: t('upload.pasteTooLargeCancel'),
+    },
+  )
+  if (!ok) return
+  await uploadAndAttach([pastedTextToFile(text)])
 }
 
 function dataUrlToFile(dataUrl, filename) {
@@ -2452,6 +2501,31 @@ function handleSendClick() {
   } else {
     toggleQuickMenu()
   }
+}
+
+/**
+ * 发送前发现正文超量：问一次，确认则把这段正文清空并转成附件再发。
+ *
+ * 走 dispatchSend 而不是直接 emit('send', '')：快捷命令（/btw）等文本协议
+ * 分支必须与普通发送一致，否则「转附件」会绕开它们。
+ */
+async function confirmSendTooLarge() {
+  const text = inputText.value.trim()
+  const ok = await dialog.confirm(
+    t('upload.pasteTooLargeMessage', { size: text.length.toLocaleString() }),
+    {
+      title: t('upload.pasteTooLargeTitle'),
+      confirmText: t('upload.pasteTooLargeConfirm'),
+      cancelText: t('upload.pasteTooLargeCancel'),
+    },
+  )
+  if (!ok) return
+  await uploadAndAttach([pastedTextToFile(text)])
+  // 附件已经挂上去了，正文必须清掉——否则用户会发出「全文 + 附件」两份。
+  // 草稿同清，不然重进会话这段巨文本又回来了。
+  if (props.currentSessionId) deleteChatDraft(props.currentSessionId)
+  inputText.value = ''
+  emit('send', '')
 }
 
 // — Quick-send actions →

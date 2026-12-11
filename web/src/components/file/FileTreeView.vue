@@ -14,7 +14,11 @@
           :draggable="draggable"
           @dragstart="$emit('dragstart', { node, path: leafPath(node) }, $event)"
           @toggle="toggle(node, depth)"
-        />
+        >
+          <template #trailing>
+            <slot name="dir-trailing" :node="node" :path="leafPath(node)" :depth="depth" />
+          </template>
+        </FileTreeDirRow>
         <FileTreeView
           v-if="isExpanded(node, depth)"
           :nodes="node.children"
@@ -35,6 +39,9 @@
         >
           <template #leaf="slotProps">
             <slot name="leaf" v-bind="slotProps" />
+          </template>
+          <template #dir-trailing="slotProps">
+            <slot name="dir-trailing" v-bind="slotProps" />
           </template>
         </FileTreeView>
       </div>
@@ -74,6 +81,10 @@ const props = defineProps({
   /** Persist expansion state to panel storage (file manager) or keep it
    *  in-memory only (git trees, whose roots share the default scope). */
   persist: { type: Boolean, default: true },
+  /** Default expansion policy override: true opens every folder up front.
+   *  For trees whose whole content is already known and small (a commit's
+   *  change list); the file manager stays folded per isDirCollapsedByDefault. */
+  defaultExpanded: { type: Boolean, default: false },
   /** Optional lazy loader: called with a directory node the first time it is
    *  expanded, so its children can be fetched on demand. Omit for trees whose
    *  nodes are already fully built (git change list, search results). */
@@ -138,7 +149,11 @@ if (isRootTree) {
   expansion = useTreeExpansion(
     () => props.nodes,
     {
-      isCollapsedByDefault: isDirCollapsedByDefault,
+      // Browsed trees fold every folder. Search results and small, fully-known
+      // trees (a commit's change list) open fully — collapsing search results
+      // hides the matches, and folding a handful of changed files is just noise.
+      isCollapsedByDefault: (depth) =>
+        props.searchMode || props.defaultExpanded ? false : isDirCollapsedByDefault(depth),
       // Git trees pass persist=false: they share the default scope with the
       // file manager's root tree, so writing here would clobber its state.
       ...(props.persist
@@ -197,11 +212,19 @@ if (isRootTree) {
   watch(() => props.rootDir, () => expansion.reset())
 
   const treeCommand = inject('fileTreeCommand', ref(null))
+  // Directories the host's "expand all" deliberately left folded (too many
+  // entries to render). They count as "already handled" for the button state,
+  // otherwise the toolbar would keep offering "expand all" after it finished.
+  const skippedPaths = ref(new Set())
   watch(treeCommand, cmd => {
     if (!cmd) return
-    if (cmd.type === 'collapse') expansion.collapseAll()
-    else if (cmd.type === 'expand') expansion.expandAll(props.nodes)
-    else if (cmd.type === 'reveal') expansion.reveal(cmd.paths || [])
+    if (cmd.type === 'collapse') {
+      skippedPaths.value = new Set()
+      expansion.collapseAll(props.nodes)
+    } else if (cmd.type === 'expand') {
+      skippedPaths.value = new Set(cmd.skip || [])
+      expansion.expandAll(props.nodes, skippedPaths.value)
+    } else if (cmd.type === 'reveal') expansion.reveal(cmd.paths || [])
   })
 
   function collectDirPaths(nodes, out = []) {
@@ -214,7 +237,7 @@ if (isRootTree) {
   }
   const allDirsExpanded = computed(() => {
     const paths = collectDirPaths(props.nodes)
-    return paths.length > 0 && paths.every(p => expanded.get(p) === true)
+    return paths.length > 0 && paths.every(p => expanded.get(p) === true || skippedPaths.value.has(p))
   })
   watch(allDirsExpanded, v => emit('expansion-change', v))
   onMounted(() => emit('expansion-change', allDirsExpanded.value))

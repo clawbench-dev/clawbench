@@ -148,7 +148,7 @@ func TestLoadAgentsIntoMemoryFromDB_SortsBySortOrder(t *testing.T) {
 func TestLoadAgentsIntoMemoryFromDB_SetsSupportsQRLogin(t *testing.T) {
 	db := setupTestDBForDiscovery(t)
 	isolateAgentGlobals(t)
-	withBackendSpec(t, BackendSpec{Backend: "qr-backend", QRLoginCmd: "x login --qr=png", LoginHint: "运行 x login"})
+	withBackendSpec(t, BackendSpec{Backend: "qr-backend", QRLoginCmd: "x login --qr=png", LoginHint: "运行 x login", LoginCmd: "x login"})
 	withBackendSpec(t, BackendSpec{Backend: "plain-backend"})
 
 	_, err := db.Exec(`INSERT INTO agents (id, name, backend) VALUES
@@ -161,9 +161,12 @@ func TestLoadAgentsIntoMemoryFromDB_SetsSupportsQRLogin(t *testing.T) {
 	require.NotNil(t, qr)
 	assert.True(t, qr.SupportsQRLogin, "a backend with QRLoginCmd must surface the capability")
 	assert.Equal(t, "运行 x login", qr.LoginHint, "the backend's login hint must reach the agent record")
+	assert.Equal(t, "x login", qr.LoginCmd,
+		"the structured login command must reach the agent record too, so the client can offer \"run in terminal\"")
 	plain := GetAgent("plain")
 	require.NotNil(t, plain)
 	assert.False(t, plain.SupportsQRLogin, "a backend without one must not offer the action")
+	assert.Empty(t, plain.LoginCmd, "a backend without a declared command must not invent one")
 }
 
 // TestSortAgentsByOrder pins the shared comparator used by BOTH the DB load

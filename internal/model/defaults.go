@@ -152,8 +152,13 @@ func ApplyDefaults(cfg *Config, presence map[string]bool) string { //nolint:goco
 	}
 
 	// --- Upload ---
+	// 1 GB, not 100 MB: the chat composer turns oversized pasted text into an
+	// attachment (see PASTE_TO_ATTACH_CHARS in the web client), and a 100 MB
+	// ceiling would reject exactly the payloads that flow was built for.
+	// An existing config.yaml keeps whatever it already pins — this is only the
+	// value used when the key is absent.
 	if cfg.Upload.MaxSizeMB <= 0 {
-		cfg.Upload.MaxSizeMB = 100
+		cfg.Upload.MaxSizeMB = 1024
 	}
 	if cfg.Upload.MaxFiles <= 0 {
 		cfg.Upload.MaxFiles = 20

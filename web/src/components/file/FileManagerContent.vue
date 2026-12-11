@@ -95,13 +95,18 @@
           <button class="toolbar-btn" @click="openContentSearch()" :title="t('file.contentSearch.button')">
             <SearchCode :size="16" />
           </button>
-          <button class="toolbar-btn" @click="toggleViewMode" :title="viewMode === 'tree' ? t('file.viewList') : viewMode === 'list' ? t('file.viewGrid') : t('file.viewTree')">
-            <Network v-if="viewMode === 'list'" :size="16" />
-            <LayoutGrid v-else-if="viewMode === 'tree'" :size="16" />
-            <LayoutList v-else :size="16" />
+          <!-- The glyph states which mode is ON (the same convention as the
+               preview / multi-select toggles beside it); the title names the
+               mode a click switches to. Showing the NEXT mode's glyph made the
+               button look like it was describing a state it was not in. -->
+          <button class="toolbar-btn" :data-view-mode="viewMode" @click="toggleViewMode" :title="viewSwitchTitle" :aria-label="viewSwitchTitle">
+            <Network v-if="viewMode === 'tree'" :size="16" />
+            <LayoutList v-else-if="viewMode === 'list'" :size="16" />
+            <LayoutGrid v-else :size="16" />
           </button>
-          <button v-if="viewMode === 'tree'" class="toolbar-btn" :disabled="treeExpandAllLoading" :title="treeAllExpanded ? t('file.treeCollapseAll') : t('file.treeExpandAll')" @click="toggleTreeExpandAll">
-            <ChevronsDownUp v-if="treeAllExpanded" :size="16" />
+          <button v-if="viewMode === 'tree'" class="toolbar-btn" :disabled="treeExpandAllLoading" :title="treeExpandAllLoading ? t('file.treeExpanding') : treeAllExpanded ? t('file.treeCollapseAll') : t('file.treeExpandAll')" @click="toggleTreeExpandAll">
+            <LoadingIndicator v-if="treeExpandAllLoading" size="sm" inline />
+            <ChevronsDownUp v-else-if="treeAllExpanded" :size="16" />
             <ChevronsUpDown v-else :size="16" />
           </button>
           <button class="toolbar-btn" :class="{ active: filePreviewMode }" @click="togglePreviewMode()" :title="filePreviewMode ? t('file.previewModeOff') : t('file.previewModeOn')">
@@ -166,22 +171,22 @@
       @cancel="cancelDirUpload"
     />
 
-    <!-- File list + (optional) docked preview pane. When preview is on and a
-         file is open this becomes a draggable split. Flat views split top/bottom
-         (list above, content below); TREE mode splits left/right when the panel
-         is wide enough — the same left-file / right-content arrangement as the
-         project-history panel (see gitHistorySplit.css.test.ts). A narrow panel
-         keeps the original top/bottom split, so two cramped columns never show.
-         When preview is off the wrappers are display:contents and the list
-         fills as before. -->
+    <!-- File listing + (optional) docked preview pane. When the preview switch
+         is on and a file is open this becomes a draggable split. The axis is
+         decided by the panel's WIDTH alone, for tree / list / grid alike: a
+         wide panel puts the preview on the right (the same left-file /
+         right-content arrangement as the project-history panel), a narrow one
+         keeps the pane below so two cramped columns never show. When preview
+         is off the wrappers are display:contents and the listing fills the
+         panel as before. -->
     <SplitView
       class="fm-split"
-      :class="{ 'fm-split--tree-columns': treeColumnSplit }"
-      :orientation="treeColumnSplit ? 'horizontal' : 'vertical'"
+      :class="{ 'fm-split--columns': previewColumnSplit }"
+      :orientation="previewColumnSplit ? 'horizontal' : 'vertical'"
       :enabled="previewPaneEnabled"
       :ratio="previewSplitRatio"
-      :min-left="treeColumnSplit ? treePaneMinWidth : previewPaneMinTop"
-      :min-right="treeColumnSplit ? contentPaneMinWidth : previewPaneMinBottom"
+      :min-left="previewColumnSplit ? listPaneMinWidth : previewPaneMinTop"
+      :min-right="previewColumnSplit ? contentPaneMinWidth : previewPaneMinBottom"
       :title="t('file.previewPaneResize')"
       @update:ratio="onPreviewRatioChange"
     >
@@ -255,7 +260,7 @@
                 <span class="file-name" v-else>{{ node.name }}</span>
                 <span v-if="showResultPath && node.file?.parentDir" class="file-parent-dir" :title="node.file.parentDir">{{ node.file.parentDir }}</span>
               </div>
-              <span class="file-meta">{{ node.file?.size != null ? formatFileSize(node.file.size) : '' }}</span>
+              <span class="file-meta">{{ treeMetaText(node) }}</span>
               <button
                 class="file-fav-btn"
                 :class="{ active: isFavorited(path) }"
@@ -268,6 +273,21 @@
                 <Star :size="14" :fill="isFavorited(path) ? 'currentColor' : 'none'" />
               </button>
             </div>
+          </template>
+          <!-- Directory rows carry the same right-hand columns as the list view:
+               last-modified time and the bookmark star. Without them a folder
+               lost both affordances the moment the user switched to the tree. -->
+          <template #dir-trailing="{ node, path }">
+            <span v-if="node.modified" class="file-meta">{{ formatDate(node.modified) }}</span>
+            <button
+              class="file-fav-btn"
+              :class="{ active: isFavorited(path) }"
+              :data-fav-path="path"
+              :title="isFavorited(path) ? t('file.favorite.removeTitle') : t('file.favorite.add')"
+              @click.stop="toggleRowFavorite({ name: node.name, type: 'dir', path })"
+            >
+              <Star :size="14" :fill="isFavorited(path) ? 'currentColor' : 'none'" />
+            </button>
           </template>
         </FileTreeView>
       </template>
@@ -1261,38 +1281,68 @@ provide('fileTreeCommand', treeCommand)
 // manual folder toggles and data swaps can change the answer independently.
 const treeAllExpanded = ref(false)
 const treeExpandAllLoading = ref(false)
-// "Expand all" is inherently anti-lazy: it must pull every directory so the
-// whole tree can open. This runs only on an explicit user click, never during
-// normal browsing, so a big project still opens instantly. Loads level by
-// level with bounded concurrency, and aborts if the tree was swapped (dir
-// change / search) mid-way — otherwise a slow bulk load would keep firing
-// requests into a tree the user already navigated away from.
-async function loadAllTreeDirs(roots, epoch) {
+// "Expand all" is inherently anti-lazy: it has to pull every directory so the
+// whole tree can open. Two things keep it honest on a big tree:
+//   • it expands what is already known FIRST and re-expands after every loaded
+//     level, so the click has a visible effect immediately instead of leaving
+//     the panel frozen until the whole walk finishes;
+//   • a folder with an enormous number of entries is left folded — opening it
+//     would render tens of thousands of rows and freeze (or crash) the page;
+//   • the walk stops at a cap — a home directory or a whole repo can hold
+//     thousands of folders, and expanding every row would tie up the browser
+//     and the server long after the user moved on.
+// Aborts if the tree was swapped (dir change / search) mid-way.
+const TREE_EXPAND_MAX_DIRS = 1000
+const TREE_EXPAND_MAX_ROWS = 5000
+const TREE_EXPAND_MAX_CHILDREN = 500
+async function loadAllTreeDirs(roots, epoch, onLevel) {
   const CONCURRENCY = 6
   let level = (roots || []).filter(n => n.isDir)
+  let visitedDirs = 0
+  let visitedRows = 0
+  // Folders left folded on purpose (too many entries to render).
+  const skipped = new Set()
   while (level.length) {
-    if (epoch !== fileTree.currentEpoch()) return
+    if (epoch !== fileTree.currentEpoch()) return 'aborted'
     for (let i = 0; i < level.length; i += CONCURRENCY) {
-      if (epoch !== fileTree.currentEpoch()) return
+      if (epoch !== fileTree.currentEpoch()) return 'aborted'
       await Promise.all(level.slice(i, i + CONCURRENCY).map(n => fileTree.ensureLoaded(n)))
     }
-    level = level.flatMap(n => n.children.filter(c => c.isDir))
+    for (const n of level) {
+      visitedDirs++
+      visitedRows += n.children.length
+      if (n.children.length > TREE_EXPAND_MAX_CHILDREN) skipped.add(n.path)
+    }
+    onLevel?.(skipped)
+    if (visitedDirs > TREE_EXPAND_MAX_DIRS || visitedRows > TREE_EXPAND_MAX_ROWS) return 'capped'
+    level = level.flatMap(n => (skipped.has(n.path) ? [] : n.children.filter(c => c.isDir)))
   }
+  return 'done'
 }
 async function toggleTreeExpandAll() {
   if (treeExpandAllLoading.value) return
-  const willExpand = !treeAllExpanded.value
-  if (!willExpand) {
+  if (treeAllExpanded.value) {
     treeCommand.value = { type: 'collapse', seq: Date.now() }
     return
   }
   treeExpandAllLoading.value = true
   const epoch = fileTree.currentEpoch()
   try {
-    await loadAllTreeDirs(treeRoots.value, epoch)
-    // Only expand if the tree was not swapped mid-load.
-    if (epoch === fileTree.currentEpoch()) {
-      treeCommand.value = { type: 'expand', seq: Date.now() }
+    // Expand the folders we already know right away — the click must show an
+    // effect before the (possibly long) walk below finishes.
+    treeCommand.value = { type: 'expand', seq: Date.now() }
+    // Search trees are built in full from the results: nothing to load.
+    if (treeIsSearch.value) return
+    const outcome = await loadAllTreeDirs(treeRoots.value, epoch, (skipped) => {
+      if (epoch === fileTree.currentEpoch()) {
+        treeCommand.value = { type: 'expand', seq: Date.now(), skip: [...skipped] }
+      }
+    })
+    if (outcome === 'capped') {
+      toast?.show(
+        t('file.treeExpandCapped'),
+        { icon: 'warning', type: 'info', duration: 4000 },
+      )
     }
   } finally {
     treeExpandAllLoading.value = false
@@ -1317,8 +1367,9 @@ const treeLeafPaths = computed(() =>
     collectTreeLeafPaths(activeTreeRoots.value, treeIsSearch.value ? '' : (props.currentDir || '').replace(/\/+$/, '')),
 )
 // ── Preview mode: single-click a file to open the quick preview card ──
-// Desktop-only (touch keeps its existing tap-to-open-the-full-viewer flow).
 // The card itself is the shared CodeLinkPreview surface, anchored at the row.
+// Touch uses the same switch: first tap previews, tapping the selected row
+// again enters it (viewer / navigate).
 const filePreviewMode = ref(localConfig.filePreviewMode === true)
 watch(filePreviewMode, v => setLocalConfig('filePreviewMode', v))
 // FileManagerContent is kept alive (v-show) across tab switches, so it never
@@ -1326,11 +1377,11 @@ watch(filePreviewMode, v => setLocalConfig('filePreviewMode', v))
 watch(() => localConfig.filePreviewMode, v => { filePreviewMode.value = v === true })
 
 /**
- * Tree mode previews unconditionally; list/grid only when the preview switch
- * is on. Shared by the composable gate, the pane gate and the click paths so
- * they can never disagree about whether a preview is active.
+ * One gate for every view mode: the preview switch alone decides whether a
+ * click previews. Tree / list / grid must behave identically — tree mode used
+ * to preview regardless of the switch, which made the toolbar toggle a lie.
  */
-const previewActive = computed(() => filePreviewMode.value || effectiveView.value === 'tree')
+const previewActive = computed(() => filePreviewMode.value)
 
 function togglePreviewMode() {
     filePreviewMode.value = !filePreviewMode.value
@@ -1340,10 +1391,17 @@ function togglePreviewMode() {
     )
 }
 
-/** Tree/list/grid cycle: the icon swaps, and "which one am I in" needs saying. */
+/** Tree/list/grid cycle: the glyph shows the mode currently on, and the title
+ *  says which one a click moves to — the glyph used to show the NEXT mode,
+ *  which read as "the button is in a state the view is not". */
+const nextViewMode = computed(
+    () => VIEW_MODES[(VIEW_MODES.indexOf(viewMode.value) + 1) % VIEW_MODES.length],
+)
+const viewSwitchTitle = computed(() =>
+    t('file.viewSwitchTo', { view: t(`file.toggleValues.${nextViewMode.value}`) }),
+)
 function toggleViewMode() {
-    const i = VIEW_MODES.indexOf(viewMode.value)
-    viewMode.value = VIEW_MODES[(i + 1) % VIEW_MODES.length]
+    viewMode.value = nextViewMode.value
     toast?.show(
         t('file.toggleToast.onAlternate', {
             name: t('file.toggleNames.viewMode'),
@@ -1370,15 +1428,13 @@ function toggleHiddenWithToast() {
 }
 
 const codeLinkPreview = useCodeLinkPreview({
-    // Tree mode previews on every file click without the display-mode toggle;
-    // list/grid keep the user's explicit preview-mode choice. Either way this
-    // gates on the file manager's own setting, not the global markdown-link one.
+    // Gates on the file manager's own preview switch, in every view mode.
     enabled: previewActive,
     outsideClickIgnoreSelector: '.file-item, .grid-item',
     source: 'browse',
 })
 
-// ── Docked preview pane (bottom of a top/bottom split) ──────────────────────
+// ── Docked preview pane (below on narrow panels, right on wide ones) ───────
 // The pane is visible while preview mode is on AND a file is open; the close
 // button collapses it without turning preview mode off, so the list fills the
 // panel until the next single-click re-opens it.
@@ -1455,16 +1511,17 @@ const dirPreviewName = computed(() => {
 const previewPaneMinTop = computed(() => (isTouchPrimary.value ? 120 : 160))
 const previewPaneMinBottom = computed(() => (isTouchPrimary.value ? 140 : 200))
 
-// ── Tree mode: left tree / right content columns ──────────────────────────
+// ── Wide panel: files on the left / preview on the right ──────────────────
 // The project-history panel switches to two columns when it is wide enough
-// (container query at 40rem = tree 16rem + content 24rem). SplitView's axis is
+// (container query at 40rem = list 16rem + content 24rem). SplitView's axis is
 // a JS prop, so the same decision is made here from the panel's own measured
 // width — NOT the viewport: in a docked layout the panel is only part of the
 // window, and a viewport query would claim two columns fit when they do not.
-const TREE_COLUMN_MIN_WIDTH = 40 * 16  // 40rem at the 16px design base, in design px
-const TREE_PANE_MIN_WIDTH = 16 * 16    // 16rem, min readable width of the tree
-const CONTENT_PANE_MIN_WIDTH = 24 * 16 // 24rem, min readable width of the content
-const treePaneMinWidth = TREE_PANE_MIN_WIDTH
+// The axis depends on width alone, never on the file display mode.
+const PREVIEW_COLUMN_MIN_WIDTH = 40 * 16  // 40rem at the 16px design base, in design px
+const LIST_PANE_MIN_WIDTH = 16 * 16       // 16rem, min readable width of the listing
+const CONTENT_PANE_MIN_WIDTH = 24 * 16    // 24rem, min readable width of the content
+const listPaneMinWidth = LIST_PANE_MIN_WIDTH
 const contentPaneMinWidth = CONTENT_PANE_MIN_WIDTH
 
 const rootEl = ref(null)
@@ -1482,17 +1539,18 @@ function measurePanelWidth() {
 
 function onPanelScaleChange() { measurePanelWidth() }
 
-/** Tree mode shows two columns only while a file is previewed AND the panel is
- *  wide enough for both readable minimums. Flat views keep the bottom pane. */
-const treeColumnSplit = computed(() =>
-    effectiveView.value === 'tree' && previewPaneEnabled.value && !previewShowsDir.value
-    && panelWidthDesignPx.value >= TREE_COLUMN_MIN_WIDTH,
+/** Two columns only while a FILE is previewed and the panel is wide enough for
+ *  both readable minimums. Narrow panels stack the pane below; a directory
+ *  listing always stays in the bottom pane. View mode plays no part. */
+const previewColumnSplit = computed(() =>
+    previewPaneEnabled.value && !previewShowsDir.value
+    && panelWidthDesignPx.value >= PREVIEW_COLUMN_MIN_WIDTH,
 )
 
 // SplitView names its slots by axis: #top/#bottom stacked, #left/#right side
 // by side. One copy of each pane serves both through these runtime names.
-const firstPaneSlot = computed(() => treeColumnSplit.value ? 'left' : 'top')
-const secondPaneSlot = computed(() => treeColumnSplit.value ? 'right' : 'bottom')
+const firstPaneSlot = computed(() => previewColumnSplit.value ? 'left' : 'top')
+const secondPaneSlot = computed(() => previewColumnSplit.value ? 'right' : 'bottom')
 
 function collapsePreviewPane() {
     previewPaneOpen.value = false
@@ -1502,22 +1560,19 @@ function collapsePreviewPane() {
 /**
  * Whether a single click opens the docked preview instead of only selecting.
  *
- * Tree mode ALWAYS previews a file on click — the same drill-in behaviour as
- * the project-history file tree, which needs no separate "preview mode"
- * switch. That switch only governs the flat list/grid views, where a click is
- * traditionally a plain selection. Directories are the exception everywhere:
- * a tree directory row expands in place (its own handler stops propagation),
- * and a list/grid directory click navigates — neither previews a directory.
+ * The preview switch is the only gate, in every view mode. Directories are the
+ * exception: a tree directory row expands in place (its own handler stops
+ * propagation), and a list/grid directory click may preview its listing when
+ * the switch is on.
  *
- * Keeping this as the single gate (rather than inlining a tree check in every
- * click path) means multi-select / shift-click / drag still take precedence.
+ * Keeping this as the single gate (rather than inlining a view-mode check in
+ * every click path) means multi-select / shift-click / drag still take
+ * precedence.
  */
 function shouldPreviewOnClick(action, path) {
     if (!path) return false
     if (action === 'file') return previewActive.value
-    // Directory preview is opt-in via the preview switch, and only in the flat
-    // views: in tree mode a directory row is an expander, not a target.
-    return filePreviewMode.value && effectiveView.value !== 'tree' && action === 'dir'
+    return filePreviewMode.value && action === 'dir'
 }
 
 /** Show a directory's listing in the pane. Clears any file preview so the two
@@ -1587,10 +1642,9 @@ watch(() => props.currentDir, () => {
 
 // Turning preview mode off collapses the pane too (the composable closes its
 // own state via the enabled-watch; this drops the split back to a full list).
+// No view-mode exception: the switch owns the pane in tree mode as well.
 watch(filePreviewMode, on => {
-    // Tree mode previews regardless of this switch, so turning it off there
-    // must not collapse a pane the user opened by clicking a file.
-    if (!on && effectiveView.value !== 'tree') {
+    if (!on) {
         previewPaneOpen.value = false
         dirPreviewPath.value = ''
     }
@@ -2462,7 +2516,7 @@ defineExpose({
     searchActive: searchHasQuery,
     _setViewMode(val) { viewMode.value = val },
     _setPanelWidth(val) { panelWidthDesignPx.value = val },
-    treeColumnSplit,
+    previewColumnSplit,
     _setSelectedPath(val) { selectedPath.value = val },
     _setSearchQuery(val) { search.state.query = val },
     _getSelectedPath() { return selectedPath.value },
@@ -3314,6 +3368,15 @@ function metaText(entry) {
     return formatDate(entry.modified)
 }
 
+/** Same right-hand text as a list row, for a tree leaf node. Search results
+ *  carry their metadata on `file`; lazily loaded nodes keep it on the node. */
+function treeMetaText(node) {
+    const size = node.file?.size
+    const date = formatDate(node.modified || node.file?.modified)
+    if (size == null) return date
+    return date ? `${formatFileSize(size)} · ${date}` : formatFileSize(size)
+}
+
 // Clamp menu position to stay within viewport on all sides.
 //
 // `offsetHeight` is read AFTER the menu is painted, and the CSS caps it at the
@@ -4026,11 +4089,11 @@ function scrollSelectedIntoView(path) {
   overflow: hidden;
 }
 
-/* Tree columns: override the base column direction with higher specificity
+/* Preview columns: override the base column direction with higher specificity
    than SplitView's scoped `.split-view--horizontal.split-view--active` rule
    (same specificity there, so load order alone would be fragile). The panes
    themselves are sized by SplitView via its inline width style. */
-.fm-split.fm-split--tree-columns {
+.fm-split.fm-split--columns {
   flex-direction: row;
 }
 

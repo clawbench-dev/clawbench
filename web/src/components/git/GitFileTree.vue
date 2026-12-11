@@ -5,6 +5,7 @@
     prefix="gft"
     :icon-size="14"
     :persist="false"
+    :default-expanded="true"
   >
     <!-- File node: render the SAME row component as flat mode so the icon,
          badge, font sizes and spacing cannot drift between the two views.

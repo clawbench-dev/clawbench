@@ -216,11 +216,11 @@ describe('useSettingsConfig', () => {
     expect(localConfig.markdownCodeLinkPreview).toBe(true)
   })
 
-  it('localConfig has filePreviewMode defaulting to false', () => {
+  it('localConfig has filePreviewMode defaulting to true', () => {
     const { localConfig } = useSettingsConfig()
     localStorage.removeItem('clawbench-settings-filePreviewMode')
     expect('filePreviewMode' in localConfig).toBe(true)
-    expect(localConfig.filePreviewMode).toBe(false)
+    expect(localConfig.filePreviewMode).toBe(true)
   })
 
   it('setLocalConfig persists filePreviewMode to localStorage', () => {

@@ -132,6 +132,34 @@ describe('useLazyFileTree', () => {
     expect(tree.roots.value.map(n => n.name)).toEqual(['a'])
   })
 
+  it('shares one in-flight fetch between concurrent expand requests', async () => {
+    let resolveFetch!: (v: unknown) => void
+    const calls: string[] = []
+    vi.stubGlobal('fetch', vi.fn((url: string) => {
+      calls.push(String(url))
+      if (String(url).endsWith('path=')) {
+        return Promise.resolve({ ok: true, json: async () => ({ items: [{ name: 'web', type: 'dir' }] }) })
+      }
+      return new Promise(r => { resolveFetch = r })
+    }))
+    const tree = useLazyFileTree(ref(true))
+    await tree.loadRoot('')
+    const web = tree.roots.value[0]
+    const first = tree.ensureLoaded(web)
+    // A second caller (the bulk expand walk) must wait for the same request,
+    // not resolve early with an empty `children` and move on.
+    const second = tree.ensureLoaded(web)
+    let secondDone = false
+    second.then(() => { secondDone = true })
+    await Promise.resolve()
+    expect(secondDone).toBe(false)
+    expect(calls.filter(c => c.includes('path=web')).length).toBe(1)
+    resolveFetch({ ok: true, json: async () => ({ items: [{ name: 'src', type: 'dir' }] }) })
+    await Promise.all([first, second])
+    expect(web.loaded).toBe(true)
+    expect(web.children.map(n => n.name)).toEqual(['src'])
+  })
+
   it('currentEpoch advances on loadRoot and clear (bulk loads can abort)', async () => {
     mockDir({ '': [] })
     const tree = useLazyFileTree(ref(true))

@@ -379,8 +379,8 @@ describe('GitHistoryDrawer — files view rendering', () => {
   it('renders files view as a directory tree when currentView=files and files present', async () => {
     const wrapper = await showCommitFiles([{ path: 'src/foo.ts', type: 'M', staged: false }])
     expect(wrapper.find('.drilldown-page').exists()).toBe(true)
-    // Top-level directory is open; the file leaf shows its bare name. The
-    // parent is now a foldable directory row, not a grey sub-line of the file.
+    // The change list opens fully (small, known set); the file leaf shows its
+    // bare name and the directory row is still the fold affordance.
     expect(wrapper.find('.gft-dir-name').text()).toBe('src')
     const item = wrapper.find('.gft-file')
     expect(item.find('.git-file-name').text()).toBe('foo.ts')
@@ -416,14 +416,10 @@ describe('GitHistoryDrawer — files view rendering', () => {
       merge: true,
       groups: [{ label: 'main', files: [{ path: 'web/src/a.ts', type: 'M' }] }],
     })
-    // Top-level 'web' opens, deeper 'src' folds by default; the directory
-    // row is the user's expand affordance instead of a grey sub-line.
+    // The change list opens fully; the directory row stays as the fold affordance.
     const dirs = wrapper.findAll('.merge-group .gft-dir-name')
     expect(dirs.map(n => n.text())).toContain('web')
     expect(wrapper.find('.merge-group .gft-dir').exists()).toBe(true)
-    // Expand the folded 'src' node to reach the file leaf.
-    const srcRow = wrapper.findAll('.merge-group .gft-dir-row').find(r => r.text().includes('src'))
-    await srcRow!.trigger('click')
     expect(wrapper.find('.merge-group .gft-file .git-file-name').text()).toBe('a.ts')
   })
 
@@ -651,7 +647,8 @@ describe('GitHistoryDrawer — file browse view', () => {
     expect(wrapper.find('.gbt-dir-name').text()).toBe('src')
     expect(vm.browseFiles).toHaveLength(2)
 
-    // Pick a nested file: the browse tree folds 'src' at depth 0? It is open.
+    // Pick a nested file: every folder starts folded, so open 'src' first.
+    await wrapper.find('.gbt-dir-row').trigger('click')
     const mainFile = wrapper.findAll('.gbt-file').find(f => f.text().includes('main.ts'))
     expect(mainFile).toBeDefined()
     await mainFile!.trigger('click')
@@ -747,6 +744,8 @@ describe('GitHistoryDrawer — activeFilePath follows external file switch', () 
     // User browses to a different file inside the still-open drawer.
     await vm.openBrowse()
     await flushPromises()
+    // Every folder starts folded: open 'src' before picking main.ts.
+    await wrapper.find('.gbt-dir-row').trigger('click')
     const mainFile = wrapper.findAll('.gbt-file').find(f => f.text().includes('main.ts'))
     expect(mainFile).toBeDefined()
     await mainFile!.trigger('click')

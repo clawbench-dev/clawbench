@@ -449,7 +449,10 @@ const localDefaults: Record<string, string | boolean | number | null> = {
   lineNumbers: false,
   stickyScroll: true,
   fileView: 'list',
-  filePreviewMode: false,
+  // Single-click preview is ON out of the box: the pane is the default way to
+  // read a file without leaving the listing. A user who turned it off keeps
+  // their stored `false`.
+  filePreviewMode: true,
   // Remote images inside an email body load by default (设置 → 邮件 → 邮件阅读).
   // On, a newsletter renders as its sender intended; off, every picture stays
   // blocked until the reader asks for it in that one message. Per device: it is

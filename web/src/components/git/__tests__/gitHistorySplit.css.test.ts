@@ -85,8 +85,10 @@ describe('project history split view', () => {
     expect(container, 'the container-query block must exist').not.toBeNull()
     const block = container![0]
     expect(block).toMatch(/flex-direction:\s*row/)
-    expect(block, 'file list keeps a readable minimum, not a bare percentage')
-      .toMatch(/\.ghs-files[\s\S]*?flex:\s*0 0 max\(38%,\s*var\(--ghs-files-min\)\)/)
+    expect(block, 'file list width is draggable via the ratio variable, not a fixed percentage')
+      .toMatch(/\.ghs-files[\s\S]*?flex:\s*0 0 var\(--ghs-files-ratio, 38%\)/)
+    expect(block, 'file list keeps its readable minimum while dragging')
+      .toMatch(/\.ghs-files[\s\S]*?min-width:\s*var\(--ghs-files-min\)/)
     expect(block, 'diff takes the rest but never below its own minimum')
       .toMatch(/\.ghs-diff[\s\S]*?flex:\s*1 1 var\(--ghs-diff-min\)/)
     expect(block, 'both panes must be visible in wide mode').toMatch(/show-files \.ghs-diff[\s\S]*?display:\s*flex/)
@@ -108,5 +110,27 @@ describe('project history split view', () => {
     for (const t of trees) {
       expect(t, 'each tree needs the selected path').toMatch(/:selected-path="selectedFilePath \|\| ''"/)
     }
+  })
+
+  it('hides the empty diff pane until a file is picked', () => {
+    // Before a file is clicked there is nothing to show on the right; an empty
+    // column would just be dead space. The list takes the full width instead.
+    expect(src).toMatch(/mode === 'project' && !selectedFilePath \? 'no-diff-selected'/)
+    const css = stripComments(src)
+    expect(css).toMatch(/\.is-project-mode\.no-diff-selected \.ghs-diff[^{]*\{[^}]*display:\s*none/)
+    expect(css).toMatch(/\.is-project-mode\.no-diff-selected \.ghs-files\s*\{[^}]*flex:\s*1 1 auto/)
+  })
+
+  it('uses the shared draggable divider between the panes', () => {
+    // Same SplitDivider the file manager / mail split uses — one drag feel,
+    // hit area and hover highlight across the app.
+    expect(src).toMatch(/import SplitDivider from '@\/components\/common\/SplitDivider\.vue'/)
+    expect(src).toMatch(/<SplitDivider[\s\S]*?@dragmove="onSplitMove"/)
+    expect(src).toMatch(/readPanelState\('gitSplitRatio'\)/)
+    expect(src).toMatch(/writePanelState\('gitSplitRatio'/)
+    const css = stripComments(src)
+    // Hidden in the narrow drill-down; shown only in the wide two-pane layout.
+    expect(css).toMatch(/\.ghs-divider\s*\{[^}]*display:\s*none/)
+    expect(css).toMatch(/\.is-project-mode \.ghs-divider\s*\{[^}]*display:\s*block/)
   })
 })

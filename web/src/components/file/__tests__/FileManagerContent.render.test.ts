@@ -1051,22 +1051,24 @@ describe('FileManagerContent — grid view', () => {
 
   it('view toggle button cycles through grid, tree and list', async () => {
     const wrapper = mountContent()
-    const btns = wrapper.findAll('.toolbar-btn')
-    // Title now names the CURRENT view (the icon previews the next one), so
-    // match any of the three view titles rather than just list/grid.
-    const toggleBtn = btns.find(b =>
-      ['网格', '列表', '树状视图', 'Grid view', 'List view', 'Tree view'].includes(b.attributes('title') || ''))
-    expect(toggleBtn).toBeTruthy()
+    // The glyph names the CURRENT view and the title the next one, so the
+    // button itself is identified by the state attribute it exposes.
+    const toggleBtn = wrapper.find('.toolbar-btn[data-view-mode]')
+    expect(toggleBtn.exists()).toBe(true)
+    expect(toggleBtn.attributes('data-view-mode')).toBe('list')
+    expect(toggleBtn.attributes('title')).toContain('图标视图')
     // The cycle is tree -> list -> grid -> tree; from the default list the
     // sequence is grid -> tree -> list.
     expect(wrapper.vm.viewMode).toBe('list')
-    await toggleBtn!.trigger('click')
+    await toggleBtn.trigger('click')
     await nextTick()
     expect(wrapper.vm.viewMode).toBe('grid')
-    await toggleBtn!.trigger('click')
+    expect(toggleBtn.attributes('data-view-mode')).toBe('grid')
+    await toggleBtn.trigger('click')
     await nextTick()
     expect(wrapper.vm.viewMode).toBe('tree')
-    await toggleBtn!.trigger('click')
+    expect(toggleBtn.attributes('data-view-mode')).toBe('tree')
+    await toggleBtn.trigger('click')
     await nextTick()
     expect(wrapper.vm.viewMode).toBe('list')
   })
@@ -1211,7 +1213,9 @@ describe('FileManagerContent — tree view interactions', () => {
     const leafPaths = wrapper.findAll('.file-tree .ft-leaf').map(l => l.attributes('data-path'))
     expect(leafPaths).toContain('cmd/main.go')
     // Matching fragment is highlighted with <mark> from highlightName.
-    expect(wrapper.find('.file-tree .ft-leaf .file-name').html()).toContain('<mark>')
+    const mainLeaf = wrapper.findAll('.file-tree .ft-leaf')
+      .find(l => l.attributes('data-path') === 'cmd/main.go')
+    expect(mainLeaf!.find('.file-name').html()).toContain('<mark>')
 
     // Clearing the query restores the browsed directory tree (async reload).
     mocks.searchState.query = ''
@@ -2372,10 +2376,9 @@ describe('FileManagerContent — switch click feedback', () => {
     const wrapper = mountContent()
     await nextTick()
 
-    const view = wrapper.findAll('.dir-toolbar-btns button')
-      .find(b => (b.attributes('title') ?? '') === '网格')
-    expect(view, 'the view switch must exist').toBeTruthy()
-    await view!.trigger('click')
+    const view = wrapper.find('.dir-toolbar-btns .toolbar-btn[data-view-mode]')
+    expect(view.exists(), 'the view switch must exist').toBe(true)
+    await view.trigger('click')
     await nextTick()
 
     expect(titleOf(mocks.mockToastShow.mock.calls)).toBe('file.toggleToast.onAlternate')
@@ -2383,12 +2386,12 @@ describe('FileManagerContent — switch click feedback', () => {
   })
 })
 
-// ── Tree mode: click-to-content + wide left/right columns ──────────────────
-// Mirrors the project-history interaction: clicking a file in the tree opens
-// its contents directly (no separate preview switch), and a wide-enough panel
-// shows the tree on the left and the content on the right (gitHistorySplit).
-describe('FileManagerContent — tree click-to-content columns', () => {
-  async function mountTreeWithFetch() {
+// ── Preview pane: one switch, axis decided by panel width only ────────────
+// Tree / list / grid must behave identically: the preview switch alone decides
+// whether a click previews, and the panel's own width decides whether the pane
+// sits on the right (wide) or below (narrow).
+describe('FileManagerContent — preview pane', () => {
+  async function mountTreeWithFetch(previewMode = true) {
     const files = ['web/src/main.ts', 'README.md']
     const items = (path: string) => {
       const prefix = path ? path + '/' : ''
@@ -2413,21 +2416,30 @@ describe('FileManagerContent — tree click-to-content columns', () => {
       return { ok: true, json: async () => ({ files: files.map(rel => ({ rel, size: 10 })) }) }
     }))
     mocks.mockLocalConfig.fileView = 'tree'
-    // The preview switch is OFF — tree mode must still preview on click.
-    mocks.mockLocalConfig.filePreviewMode = false
+    mocks.mockLocalConfig.filePreviewMode = previewMode
     const wrapper = mountContent()
     await flushPromises()
     return wrapper
   }
 
-  it('preview mode field stays off while tree mode still allows previews', async () => {
-    const wrapper = await mountTreeWithFetch()
-    expect((wrapper.vm as unknown as { previewActive: boolean }).previewActive).toBe(true)
+  /** The mocked composable never flips its own visible flag; drive it. */
+  function showDockedPreview() {
+    mocks.mockPreviewRefs.visible!.value = true
+    mocks.mockPreviewRefs.mode!.value = 'docked'
+  }
+
+  it('does not preview a tree file while the preview switch is off', async () => {
+    const wrapper = await mountTreeWithFetch(false)
+    expect((wrapper.vm as unknown as { previewActive: boolean }).previewActive).toBe(false)
+    await wrapper.find('.file-tree .ft-leaf[data-path="README.md"]').trigger('click')
+    await nextTick()
+    expect(mocks.mockShowPreview).not.toHaveBeenCalled()
+    expect(wrapper.find('.split-view--active').exists()).toBe(false)
     wrapper.unmount()
     vi.unstubAllGlobals()
   })
 
-  it('a single click on a tree file opens the docked preview without the preview switch', async () => {
+  it('a single click on a tree file opens the docked preview when the switch is on', async () => {
     const wrapper = await mountTreeWithFetch()
     const leaf = wrapper.find('.file-tree .ft-leaf[data-path="README.md"]')
     expect(leaf.exists()).toBe(true)
@@ -2459,7 +2471,7 @@ describe('FileManagerContent — tree click-to-content columns', () => {
     vi.unstubAllGlobals()
   })
 
-  it('list mode keeps requiring the preview switch (unchanged)', async () => {
+  it('list mode keeps plain selection while the preview switch is off', async () => {
     mocks.mockLocalConfig.fileView = 'list'
     mocks.mockLocalConfig.filePreviewMode = false
     const wrapper = mountContent()
@@ -2469,40 +2481,61 @@ describe('FileManagerContent — tree click-to-content columns', () => {
     wrapper.unmount()
   })
 
-  it('stays stacked when the panel is narrow, even in tree preview', async () => {
+  it('stacks the pane below when the panel is narrow', async () => {
     const wrapper = await mountTreeWithFetch()
     await wrapper.find('.file-tree .ft-leaf[data-path="README.md"]').trigger('click')
+    showDockedPreview()
     await nextTick()
     // jsdom has no ResizeObserver / layout, so width stays 0 — the narrow case.
-    expect((wrapper.vm as unknown as { treeColumnSplit: boolean }).treeColumnSplit).toBe(false)
+    expect((wrapper.vm as unknown as { previewColumnSplit: boolean }).previewColumnSplit).toBe(false)
     expect(wrapper.find('.split-view--vertical').exists()).toBe(true)
     expect(wrapper.find('.split-view--horizontal').exists()).toBe(false)
     wrapper.unmount()
     vi.unstubAllGlobals()
   })
 
-  it('uses left/right columns when tree preview is open and the panel is wide', async () => {
+  it('uses left/right columns in tree mode when the panel is wide', async () => {
     const wrapper = await mountTreeWithFetch()
     // Simulate a panel measured wide enough for two readable columns.
     ;(wrapper.vm as unknown as { _setPanelWidth: (w: number) => void })._setPanelWidth(900)
     await wrapper.find('.file-tree .ft-leaf[data-path="README.md"]').trigger('click')
-    // showPreview is mocked, so drive the visible flag the composable would set.
-    mocks.mockPreviewRefs.visible!.value = true
-    mocks.mockPreviewRefs.mode!.value = 'docked'
+    showDockedPreview()
     await nextTick()
 
-    const vm = wrapper.vm as unknown as { treeColumnSplit: boolean; previewPaneEnabled: boolean }
+    const vm = wrapper.vm as unknown as { previewColumnSplit: boolean; previewPaneEnabled: boolean }
     expect(vm.previewPaneEnabled).toBe(true)
-    expect(vm.treeColumnSplit).toBe(true)
+    expect(vm.previewColumnSplit).toBe(true)
     expect(wrapper.find('.split-view--horizontal').exists()).toBe(true)
     expect(wrapper.find('.split-view--vertical').exists()).toBe(false)
-    expect(wrapper.find('.fm-split--tree-columns').exists()).toBe(true)
+    expect(wrapper.find('.fm-split--columns').exists()).toBe(true)
     // Both panes render simultaneously so content updates in place as files
     // are clicked — the reason the project-history split mounts both panes.
     expect(wrapper.find('.file-tree').exists()).toBe(true)
     wrapper.unmount()
     vi.unstubAllGlobals()
   })
+
+  // The axis is a function of width alone — a wide panel gives the same
+  // left/right split no matter which display mode produced the listing.
+  for (const [view, selector] of [
+    ['list', '.file-item[data-path="test.ts"]'],
+    ['grid', '.grid-item[data-path="test.ts"]'],
+  ] as const) {
+    it(`uses left/right columns in ${view} mode when the panel is wide`, async () => {
+      mocks.mockLocalConfig.fileView = view
+      mocks.mockLocalConfig.filePreviewMode = true
+      const wrapper = mountContent()
+      ;(wrapper.vm as unknown as { _setPanelWidth: (w: number) => void })._setPanelWidth(900)
+      await wrapper.find(selector).trigger('click')
+      showDockedPreview()
+      await nextTick()
+
+      expect((wrapper.vm as unknown as { previewColumnSplit: boolean }).previewColumnSplit).toBe(true)
+      expect(wrapper.find('.split-view--horizontal').exists()).toBe(true)
+      expect(wrapper.find('.split-view--vertical').exists()).toBe(false)
+      wrapper.unmount()
+    })
+  }
 
   it('a directory preview never becomes two columns even when wide', async () => {
     // Two columns are reserved for FILE content; a directory listing preview
@@ -2513,11 +2546,25 @@ describe('FileManagerContent — tree click-to-content columns', () => {
     ;(wrapper.vm as unknown as { _setPanelWidth: (w: number) => void })._setPanelWidth(900)
     const dir = wrapper.find('.dir-item[data-path="src"]')
     await dir.trigger('click')
-    mocks.mockPreviewRefs.visible!.value = true
+    showDockedPreview()
     await nextTick()
-    // Flat views never ask for the tree columns even on a wide panel.
-    expect((wrapper.vm as unknown as { treeColumnSplit: boolean }).treeColumnSplit).toBe(false)
+    expect((wrapper.vm as unknown as { previewColumnSplit: boolean }).previewColumnSplit).toBe(false)
     expect(wrapper.find('.split-view--vertical').exists()).toBe(true)
     wrapper.unmount()
+  })
+
+  it('turning the preview switch off collapses the pane in tree mode too', async () => {
+    const wrapper = await mountTreeWithFetch()
+    await wrapper.find('.file-tree .ft-leaf[data-path="README.md"]').trigger('click')
+    showDockedPreview()
+    await nextTick()
+    expect(wrapper.find('.split-view--active').exists()).toBe(true)
+
+    // Mutate the reactive proxy so the component's own watcher fires.
+    mocks.mockLocalConfigProxy.current!.filePreviewMode = false
+    await nextTick()
+    expect(wrapper.find('.split-view--active').exists()).toBe(false)
+    wrapper.unmount()
+    vi.unstubAllGlobals()
   })
 })

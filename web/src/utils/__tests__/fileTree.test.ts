@@ -89,8 +89,8 @@ describe('buildFilePathTree (generic)', () => {
 })
 
 describe('isDirCollapsedByDefault', () => {
-  it('opens top-level directories and folds deeper ones', () => {
-    expect(isDirCollapsedByDefault(0)).toBe(false)
+  it('folds every directory, at any depth', () => {
+    expect(isDirCollapsedByDefault(0)).toBe(true)
     expect(isDirCollapsedByDefault(1)).toBe(true)
     expect(isDirCollapsedByDefault(2)).toBe(true)
   })

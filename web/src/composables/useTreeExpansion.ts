@@ -46,19 +46,55 @@ export function useTreeExpansion(
     if (storage) for (const p of storage.read()) expanded.set(p, true)
   }
 
-  function expandAll(nodes: { path: string; isDir?: boolean; children: unknown[] }[]): void {
+  /**
+   * Open every directory, except the ones the caller lists in `skip`.
+   *
+   * The skip set carries the folders that are deliberately left folded (a
+   * directory with thousands of entries would blow the page up when rendered),
+   * so the host can tell "open everything" apart from "open everything except
+   * the unmanageable bits".
+   */
+  function expandAll(
+    nodes: { path: string; isDir?: boolean; children: unknown[] }[],
+    skip?: Set<string>,
+  ): void {
     for (const n of nodes) {
       // Only directories can be expanded; storing file paths as "open" would
       // pollute the persisted set without affecting rendering.
-      if (n.isDir) expanded.set(n.path, true)
-      expandAll((n.children || []) as { path: string; isDir?: boolean; children: unknown[] }[])
+      if (n.isDir) {
+        if (skip?.has(n.path)) continue
+        expanded.set(n.path, true)
+      }
+      expandAll((n.children || []) as { path: string; isDir?: boolean; children: unknown[] }[], skip)
     }
     persist()
   }
 
-  function collapseAll(): void {
+  function collapseAll(nodes?: { path: string; isDir?: boolean; children: unknown[] }[]): void {
+    // Collapse must record an explicit CLOSED state for the directories the
+    // host knows about. Only clearing the map makes every row fall back to its
+    // default — and for search trees that default is "open", so the button
+    // looked dead there.
+    if (!nodes) {
+      expanded.clear()
+      persist()
+      return
+    }
     expanded.clear()
+    for (const dir of dirPaths(nodes)) expanded.set(dir, false)
     persist()
+  }
+
+  function dirPaths(
+    nodes: { path: string; isDir?: boolean; children: unknown[] }[],
+    out: string[] = [],
+  ): string[] {
+    for (const n of nodes) {
+      if (!n.isDir) continue
+      out.push(n.path)
+      dirPaths((n.children || []) as { path: string; isDir?: boolean; children: unknown[] }[], out)
+    }
+    return out
   }
 
   function persist(): void {
