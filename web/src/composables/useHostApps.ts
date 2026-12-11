@@ -1,5 +1,5 @@
 import { computed, ref } from 'vue'
-import { apiDelete, apiGet, apiPost, apiPostForm } from '@/utils/api'
+import { apiDelete, apiGet, apiPatch, apiPost, apiPostForm } from '@/utils/api'
 import { appLog } from '@/utils/appLog'
 import { invalidateCardSpecs } from '@/utils/cardSpecs'
 
@@ -415,6 +415,11 @@ export interface HostAppDetail {
 }
 
 /** 读一个应用的详情。失败抛错——详情页自己决定怎么显示。 */
+/** Toggle auto-restart for a hosted app. Writes the manifest and applies now. */
+export async function setHostAppRestartOnFailure(id: string, on: boolean): Promise<void> {
+  await apiPatch(`/api/apps/${encodeURIComponent(id)}/restart-on-failure`, { restartOnFailure: on })
+}
+
 export async function loadHostAppDetail(id: string): Promise<HostAppDetail> {
   return await apiGet<HostAppDetail>(`/api/apps/${encodeURIComponent(id)}/detail`)
 }

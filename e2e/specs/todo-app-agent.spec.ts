@@ -92,6 +92,22 @@ test.describe.serial('Todo sample: app-provided agent', () => {
     expect(written).toContain('# 待办')
   })
 
+  test('the detail page has a working auto-restart switch', async ({ page }) => {
+    await page.locator('.dock-overflow-btn').first().click().catch(() => {})
+    await page.locator('.dock-overflow-item').filter({ hasText: /settings|设置/i }).first().click()
+    await expect(page.locator('.settings-page')).toBeVisible({ timeout: 15000 })
+    await page.locator('.settings-index__row').filter({ hasText: /app center|应用中心/i }).first().click()
+    await page.locator('[data-app-detail="todo-app"]').click()
+
+    const cell = page.locator('.acd-switch-cell')
+    const track = cell.locator('.settings-item__switch-track')
+    await expect(cell.locator('input')).toBeChecked({ timeout: 10000 })
+    await track.click()
+    await expect(cell).toContainText(/关|Off/)
+    await track.click()
+    await expect(cell).toContainText(/开|On/)
+  })
+
   test('uninstalling removes the butler', async ({ page }) => {
     const del = await page.request.delete('/api/apps/todo-app')
     expect(del.ok()).toBeTruthy()

@@ -85,9 +85,18 @@
 
         <!-- 进程守护：这一行直接回答"它挂了会不会自己起来"。 -->
         <dt>{{ t('appCenter.detail.restartOnFailure') }}</dt>
-        <dd>
-          <template v-if="detail.restartOnFailure">{{ t('appCenter.detail.on') }}</template>
-          <span v-else class="acd-dim">{{ t('appCenter.detail.off') }}</span>
+        <dd class="acd-switch-cell">
+          <label class="settings-item__switch">
+            <input
+              type="checkbox"
+              class="settings-item__switch-input"
+              :checked="detail.restartOnFailure"
+              :disabled="busy"
+              @change="toggleRestart(($event.target as HTMLInputElement).checked)"
+            />
+            <span class="settings-item__switch-track"></span>
+          </label>
+          <span class="acd-dim">{{ detail.restartOnFailure ? t('appCenter.detail.on') : t('appCenter.detail.off') }}</span>
         </dd>
       </dl>
 
@@ -133,14 +142,22 @@
           <span class="acd-count">{{ detail.agents.length }}</span>
         </div>
         <p class="acd-note">{{ t('appCenter.detail.agentsHint') }}</p>
-        <div v-for="a in detail.agents" :key="a.id" class="acd-agent">
+        <button
+          v-for="a in detail.agents"
+          :key="a.id"
+          type="button"
+          class="acd-agent acd-agent--link"
+          :title="t('appCenter.detail.openAgent')"
+          @click="emit('openAgent', a.agentId)"
+        >
           <img v-if="a.avatar" class="acd-agent__avatar" :src="a.avatar" alt="" />
           <Boxes v-else class="acd-agent__avatar acd-agent__avatar--default" :size="20" />
           <div class="acd-agent__body">
             <div class="acd-agent__name">{{ a.name }}</div>
             <p v-if="a.description" class="acd-agent__desc">{{ a.description }}</p>
           </div>
-        </div>
+          <ChevronRight :size="14" class="acd-agent__chevron" />
+        </button>
         <div v-if="detail.agentTools?.length" class="acd-agent__tools">
           <span class="acd-note">{{ t('appCenter.detail.agentTools') }}</span>
           <span v-for="tool in detail.agentTools" :key="tool" class="acd-chip">{{ tool }}</span>
@@ -234,7 +251,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { ArrowLeft, Boxes } from 'lucide-vue-next'
+import { ArrowLeft, Boxes, ChevronRight } from 'lucide-vue-next'
 import SettingsCard from './SettingsCard.vue'
 import RefreshButton from '@/components/common/RefreshButton.vue'
 import { useDialog } from '@/composables/useDialog'
@@ -242,6 +259,7 @@ import { useToast } from '@/composables/useToast'
 import {
   deleteHostApp,
   loadHostAppDetail,
+  setHostAppRestartOnFailure,
   loadHostAppLog,
   startHostApp,
   stopHostApp,
@@ -257,13 +275,15 @@ import {
  * 平台哪些能力」「端口是几号、我要不要自己去 curl 一下」「崩了会不会自己起来」。
  * 这些答案一半在清单里、一半在运行态里，只有摊开成一页才看得清。
  *
- * 它**只读**：改配置仍然要改 manifest.json（清单是唯一来源，见 apphost 包注释）。
- * 这里给的是"看得见"，不是"能改"——在界面上改清单等于让目录和数据库两份真相打架。
+ * 除了「崩溃自动重启」这个开关（写回 manifest.json，清单仍是唯一来源），其余**只读**：
+ * 改配置仍然要改 manifest.json（见 apphost 包注释）。在界面上改清单等于让目录和
+ * 数据库两份真相打架，所以只把这一项运行期最常用的开关放出来。
  */
 const props = defineProps<{ appId: string }>()
 const emit = defineEmits<{
   (e: 'back'): void
   (e: 'deleted'): void
+  (e: 'openAgent', agentId: string): void
 }>()
 
 const { t } = useI18n()
@@ -374,6 +394,21 @@ async function copy(text: string | undefined, which: string): Promise<void> {
     setTimeout(() => { if (copied.value === which) copied.value = '' }, 1500)
   } catch {
     copied.value = ''
+  }
+}
+
+async function toggleRestart(on: boolean): Promise<void> {
+  if (!detail.value || busy.value) return
+  busy.value = true
+  try {
+    await setHostAppRestartOnFailure(detail.value.id, on)
+    detail.value.restartOnFailure = on
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err)
+    toast.show(t('hostApps.opFailed', { error: message }), { type: 'error', duration: 4000 })
+    await loadDetail()
+  } finally {
+    busy.value = false
   }
 }
 
@@ -724,7 +759,39 @@ onMounted(() => { void refreshAll() })
 }
 
 .acd-agent__body {
+  flex: 1;
   min-width: 0;
+}
+
+.acd-agent--link {
+  width: 100%;
+  border: 0;
+  border-top: 0.5px solid var(--border-color);
+  background: none;
+  font: inherit;
+  text-align: left;
+  color: inherit;
+  cursor: pointer;
+}
+
+.acd-agent--link:first-of-type {
+  border-top: 0;
+}
+
+.acd-agent--link:hover .acd-agent__name {
+  color: var(--accent-color);
+}
+
+.acd-agent__chevron {
+  flex: none;
+  align-self: center;
+  color: var(--text-muted);
+}
+
+.acd-switch-cell {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
 }
 
 .acd-agent__name {

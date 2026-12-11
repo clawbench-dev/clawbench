@@ -3759,6 +3759,7 @@ export default {
       agents: '自带的智能体',
       agentsHint: '装好这个应用后，聊天和智能体列表里会多出这些专家。',
       agentTools: '请求的工具权限：',
+      openAgent: '打开智能体配置',
       mcp: '自带的 MCP 服务',
       mcpHint: '装上这个应用，这些服务就出现在平台的 MCP 列表里；删掉应用它们一起消失。',
       cards: '聊天卡片',

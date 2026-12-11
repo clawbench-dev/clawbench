@@ -3760,6 +3760,7 @@ export default {
       agents: 'Built-in agents',
       agentsHint: 'Installing this app adds these experts to the chat and agent list.',
       agentTools: 'Requested tool grants:',
+      openAgent: 'Open agent settings',
       mcp: 'Bundled MCP servers',
       mcpHint: 'Installing this app adds these servers to the platform MCP list; removing it takes them away.',
       cards: 'Chat cards',

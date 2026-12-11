@@ -918,6 +918,38 @@ paths:
         "404":
           description: 应用不存在
 
+  /api/apps/{id}/restart-on-failure:
+    patch:
+      tags: [Apps]
+      summary: 开关崩溃自动重启
+      description: |
+        写回 manifest.json 的 `restartOnFailure`，并立即作用于下一次崩溃（运行中的
+        实例拿的是启动时的清单快照，平台会同时更新内存里的开关）。只对带后台的应用
+        有效；纯前端没有进程，返回 400。
+      operationId: appsRestartOnFailure
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                restartOnFailure:
+                  type: boolean
+      responses:
+        "200":
+          description: ok 与新的开关值
+        "400":
+          description: 纯前端应用或请求体不合法
+        "404":
+          description: 应用不存在
+
   /api/apps/{id}/detail:
     get:
       tags: [Apps]
@@ -925,8 +957,8 @@ paths:
       description: >
         比 /status 更全：返回清单原文（command、env、healthPath、
         restartOnFailure、version、author）、能力白名单、MCP 服务、**全部**
-        卡片声明（应用可以声明多张）、应用目录与日志路径、从 skills/ 目录扫到的
-        技能，以及运行态快照。清单读不起来的应用也能查，此时只有 id、name、dir 和 broken 有值。
+        卡片声明（应用可以声明多张）、自带智能体摘要与工具权限、应用目录与日志
+        路径、从 skills/ 目录扫到的技能，以及运行态快照。清单读不起来的应用也能查，此时只有 id、name、dir 和 broken 有值。
       operationId: appsDetail
       parameters:
         - name: id

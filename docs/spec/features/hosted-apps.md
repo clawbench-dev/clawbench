@@ -72,7 +72,7 @@ sequenceDiagram
 一个应用就是一个目录 `{data-dir}/apps/<id>/`，里面一份 `manifest.json`：
 
 - `id`（同时是目录名与路由片段，只有小写字母、数字、连字符）、`name`、`description`
-- 带后台独有：`command`、`workingDir`、`env`、`healthPath`、`restartOnFailure`（默认开，写 `false` 才关）
+- 带后台独有：`command`、`workingDir`、`env`、`healthPath`、`restartOnFailure`（默认开，写 `false` 才关；应用详情页也能开关）
 - 两种形态共用：`capabilities`（能力白名单）、`entry`（入口页，默认 `index.html`）、`hidden`（不进左栏，必须同时声明 `cards`）、`cards`（一个应用可声明多张）
 
 校验是严格的：未知字段直接报错（手写清单拼错一个字段名，静默忽略会让人以为生效了）；`kind` 可省略（由有没有 `command` 推导，显式写了就必须一致）、没有进程却写了 `healthPath`、`hidden` 了却没声明 `cards`、`cards` 里标签重名、同时写 `card` 和 `cards` 都按错处理；`APP_PORT` / `APP_WORKSPACE` 由平台注入，清单里写了也算错——照着假端口起服务，症状是"起来了但打不通"。
@@ -557,4 +557,4 @@ MCP、技能和「待办管家」智能体；`hosted-apps-dev/expert-app` 是纯
 - 智能体详情页：来源横幅；名称、描述、头像、提示词、技能、MCP 只读；模型、提供商、
   思考强度、自动批准、工具授权、停用、项目范围可改；删除按钮换成「卸载应用以移除」；
   保留「复制为普通智能体」。
-- 应用中心：列表显示「提供 N 个智能体」和它们请求的工具权限；详情页也列出这些智能体（头像、名字、说明）和工具权限。卸载确认写明会删掉它们。
+- 应用中心：列表显示「提供 N 个智能体」和它们请求的工具权限；详情页也列出这些智能体（头像、名字、说明）和工具权限，点一个跳到它的智能体配置页。详情页的「崩溃自动重启」是开关，其余只读。卸载确认写明会删掉它们。

@@ -729,6 +729,8 @@ func serveAppSuffixRoute(w http.ResponseWriter, r *http.Request, path string) {
 		ServeAppDetail(w, r)
 	case strings.HasSuffix(path, "/log"):
 		ServeAppLog(w, r)
+	case strings.HasSuffix(path, "/restart-on-failure"):
+		ServeAppRestartOnFailure(w, r)
 	case strings.HasSuffix(path, "/invoke"):
 		ServeAppInvoke(w, r)
 	// `_upload` 是平台保留路径：应用页面（沙箱里的纯前端，或带后台应用的页面）

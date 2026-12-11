@@ -174,6 +174,11 @@ test.describe.serial('App-provided agents', () => {
     await expect(page.locator('.acd-agent__name').first()).toContainText('文案专家', { timeout: 10000 })
     await expect(page.locator('.acd-agent__name').nth(1)).toHaveText('审稿专家')
     await expect(page.locator('.acd-agent__tools')).toContainText('fs.read')
+
+    // Clicking an agent opens its own configuration page.
+    await page.locator('.acd-agent--link').first().click()
+    await expect(page.locator('.settings-agent-detail')).toBeVisible({ timeout: 10000 })
+    await expect(page.locator('.settings-agent-detail')).toContainText('文案专家')
   })
 
   test('uninstalling removes the experts', async ({ page }) => {

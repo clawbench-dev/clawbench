@@ -126,7 +126,7 @@ func ServeAppDetail(w http.ResponseWriter, r *http.Request) {
 		WorkingDir:       m.WorkingDir,
 		Env:              m.Env,
 		HealthPath:       m.HealthPath,
-		RestartOnFailure: m.Supervised(),
+		RestartOnFailure: appHost.Supervisor.RestartOnFailure(m.ID),
 		Dir:              dir,
 		Runtime:          appHost.Supervisor.Runtime(m.ID),
 	}

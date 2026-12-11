@@ -436,6 +436,7 @@ const specialPage = computed<SpecialSettingsPage | null>(() => {
       on: {
         deleted: (() => emit('deleted', 'appcenter')),
         back: (() => emit('back', 'appcenter')),
+        openAgent: ((agentId: string) => emit('navigate', `agents:${agentId}`)),
       },
     } as SpecialSettingsPage
   }

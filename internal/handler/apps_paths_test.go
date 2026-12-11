@@ -60,6 +60,7 @@ func TestServeAppPrefix_DispatchesSuffixRoutes(t *testing.T) {
 		{http.MethodPost, "/api/apps/ghost/start", http.StatusNotFound},
 		{http.MethodPost, "/api/apps/ghost/stop", http.StatusOK},
 		{http.MethodGet, "/api/apps/ghost/status", http.StatusNotFound},
+		{http.MethodPatch, "/api/apps/ghost/restart-on-failure", http.StatusNotFound},
 		// 代发入口先认"应用是否存在"（身份决定能不能代发），应用不存在就是 404。
 		{http.MethodPost, "/api/apps/ghost/invoke", http.StatusNotFound},
 		{http.MethodPost, "/api/apps/ghost/_upload", http.StatusNotFound},
