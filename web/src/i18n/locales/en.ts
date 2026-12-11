@@ -1729,6 +1729,7 @@ export default {
       retry: 'Retry',
       continue: 'Continue',
       resetSession: 'Retry',
+      runLoginCmd: 'Run in terminal',
       copyLoginCmd: 'Copy login command',
       qrLogin: 'Scan to sign in',
       loginCmdCopied: 'Copied',

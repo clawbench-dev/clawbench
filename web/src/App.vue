@@ -2805,6 +2805,9 @@ const disposeAndroidBackPress = useAndroidBackPress({
 useF5Reload()
 window.addEventListener('clawbench-reconnect', handleReconnect)
 const terminalRequestedCwd = ref<string | null>(null)
+// A command handed to the terminal panel by the chat panel (the auth_required
+// banner's "run in terminal" action). Cleared by the panel once it has sent it.
+const terminalPendingCommand = ref<string | null>(null)
 
 // Terminal keyboard height for detecting when soft keyboard is open in terminal tab.
 // Detection is driven by useTerminalViewport (the terminal container
@@ -3928,6 +3931,8 @@ const dockPanelExtras: DockPanelHostExtrasContext = {
   terminal: {
     get requestedCwd() { return terminalRequestedCwd.value },
     clearCwd: () => { terminalRequestedCwd.value = null },
+    get pendingCommand() { return terminalPendingCommand.value },
+    clearCommand: () => { terminalPendingCommand.value = null },
     get platformUnsupported() { return isPlatformUnsupported.value },
   },
   task: {
@@ -4767,6 +4772,22 @@ function handleOpenTerminal(cwd?: string | null) {
     switchTab('terminal')
 }
 
+/**
+ * Run a command in the left-dock terminal — the auth_required banner's
+ * "run in terminal" action. The terminal panel sends it once its shell is
+ * connected and reports back through `command-handled`.
+ *
+ * No-op when the terminal tab is not offered at all (runtime disabled, host
+ * unsupported, or hidden by the dock preset): the caller hides the button in
+ * that case, so this only guards against a stale click.
+ */
+function runTerminalCommand(command: string) {
+    if (!command) return
+    if (!visibleDockTabs.value.includes('terminal')) return
+    terminalPendingCommand.value = command
+    switchTab('terminal')
+}
+
 let activeLineScrollCancel: (() => void) | null = null
 let lineScrollRequestId = 0
 
@@ -4902,6 +4923,13 @@ function dismissSplash() {
 provide('theme', theme)
 provide('activeTab', activeTab)
 provide('switchTab', switchTab)
+// The auth_required banner offers "run in terminal"; both the action and the
+// availability gate come from here because only App knows the dock's visible
+// tab set (runtime support + preset hiding).
+provide('terminalCommand', {
+  available: computed(() => visibleDockTabs.value.includes('terminal')),
+  run: runTerminalCommand,
+})
 provide('hotSwitchProject', hotSwitchProject)
 
 // Lightbox — expose open/openMdImages/openSvg via ref and provide at App level

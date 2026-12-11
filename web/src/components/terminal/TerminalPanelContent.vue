@@ -399,11 +399,14 @@ const props = defineProps<{
   requestedCwd?: string | null
   active?: boolean
   platformUnsupported?: boolean
+  /** A command to type + submit once a shell is connected (auth banner action). */
+  pendingCommand?: string | null
 }>()
 
 const emit = defineEmits<{
   open: []
   'cwd-handled': []
+  'command-handled': []
 }>()
 
 const { t } = useI18n()
@@ -1705,6 +1708,71 @@ watch(() => props.requestedCwd, async (cwd) => {
   emit('cwd-handled')
 })
 
+// ── Command handed over by the chat panel (auth_required banner) ──────────────
+//
+// `sendInput` silently drops while the socket is not open, so the command must
+// wait for a real connection instead of racing the activation watcher (which
+// connects the tab when the panel becomes active). Sending it early would look
+// like the button did nothing.
+let runningPendingCommand = false
+
+function waitForConnected(tab: TerminalTab): Promise<boolean> {
+  const state = () => tab.session.connectionState as unknown as string
+  if (state() === 'connected') return Promise.resolve(true)
+  if (state() === 'disconnected' || state() === 'error') {
+    return tab.session.connect().then(() => {
+      tabManager.syncTabSessionId(tab.id)
+      return true
+    }).catch(() => false)
+  }
+  // Already connecting/reconnecting: wait for that attempt, do not open a
+  // second socket.
+  return new Promise<boolean>((resolve) => {
+    const timer = setTimeout(() => { stop(); resolve(false) }, 15000)
+    const stop = watch(() => tab.session.connectionState as unknown as string, (s) => {
+      if (s === 'connected') {
+        clearTimeout(timer)
+        stop()
+        resolve(true)
+      } else if (s === 'error' || s === 'disconnected') {
+        clearTimeout(timer)
+        stop()
+        resolve(false)
+      }
+    })
+  })
+}
+
+async function runPendingCommand() {
+  const command = props.pendingCommand
+  if (!command || !props.active || !isMounted.value || props.platformUnsupported) return
+  if (runningPendingCommand) return
+  runningPendingCommand = true
+  try {
+    let tab = activeTab.value
+    if (!tab) {
+      if (!canCreateMore.value) return
+      tab = tabManager.createTab()
+      await nextTick()
+      const container = tabContainerRefs.get(tab.id)
+      if (container && !tab.container) mountTabToContainer(tab, container)
+      // Fit before connect so the PTY starts at the right size.
+      try { tab.fitAddon?.fit() } catch { /* ignore */ }
+    }
+    if (await waitForConnected(tab)) inputToTerminal(command)
+  } finally {
+    runningPendingCommand = false
+    // Whether it ran or not, the request is spent — leaving it set would replay
+    // the command on the next activation.
+    emit('command-handled')
+  }
+}
+
+watch(
+  [() => props.pendingCommand, () => props.active],
+  () => { void runPendingCommand() },
+)
+
 // Theme observer
 let themeObserver: MutationObserver | null = null
 
@@ -1760,6 +1828,11 @@ onMounted(async () => {
       focusTerminalOnDesktop()
     }
   }
+
+  // The panel may mount *because* the chat panel asked to run a login command
+  // (the terminal tab is rendered lazily), so the pending request is already
+  // set when the watcher is installed. Flush it after the connect above.
+  void runPendingCommand()
 })
 
 onBeforeUnmount(() => {

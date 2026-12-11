@@ -1743,6 +1743,7 @@ export default {
       retry: '重试',
       continue: '继续',
       resetSession: '重试',
+      runLoginCmd: '在终端运行',
       copyLoginCmd: '复制登录命令',
       qrLogin: '扫码登录',
       loginCmdCopied: '已复制',

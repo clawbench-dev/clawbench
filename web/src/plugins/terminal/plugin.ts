@@ -43,7 +43,11 @@ export default {
     props: (_host, extras) => ({
       requestedCwd: extras.terminal.requestedCwd,
       platformUnsupported: extras.terminal.platformUnsupported,
+      pendingCommand: extras.terminal.pendingCommand,
     }),
-    on: (_host, extras) => ({ 'cwd-handled': extras.terminal.clearCwd }),
+    on: (_host, extras) => ({
+      'cwd-handled': extras.terminal.clearCwd,
+      'command-handled': extras.terminal.clearCommand,
+    }),
   },
 } satisfies DockPlugin
