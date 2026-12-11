@@ -235,11 +235,18 @@ describe('model-init failure reporting', () => {
     // A backend with an in-app sign-in (doubao) must not send the user to a
     // terminal command on a device that has none: the banner reuses the same
     // button as the auth_required card.
-    expect(PANEL).toMatch(/v-if="modelInitFailureNeedsLogin && supportsQRLogin\(/)
-    expect(PANEL).toMatch(/<LoginQRButton :backend="currentAgent\?\.backend \|\| ''"/)
+    expect(PANEL).toMatch(/v-if="modelInitFailureNeedsLogin && \([\s\S]{0,120}supportsQRLogin\(/)
+    expect(PANEL).toMatch(/<LoginQRButton[\s\S]{0,80}:backend="currentAgent\?\.backend \|\| ''"/)
     // A completed scan makes the "not signed in" verdict stale — the banner
     // must clear itself instead of telling the user to do what they just did.
     expect(PANEL).toMatch(/@success="onQRLoginSuccess"/)
+  })
+
+  it('offers "run in terminal" from the structured login command', () => {
+    // The command is a backend capability (BackendSpec.LoginCmd → Agent.loginCmd),
+    // not something scraped out of the prose hint or a backend-id table.
+    expect(PANEL).toMatch(/v-if="modelInitFailureNeedsLogin && \(agentLoginCmd\(/)
+    expect(PANEL).toMatch(/<LoginCommandButton[\s\S]{0,80}:command="agentLoginCmd\(/)
   })
 
   it('keeps a failure up until the user closes it', () => {

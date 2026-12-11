@@ -132,6 +132,12 @@ type Agent struct {
 	// without the client keeping a backend-id table. Runtime-only.
 	LoginHint string `json:"loginHint,omitempty"`
 
+	// LoginCmd is the backend-declared sign-in command (BackendSpec.LoginCmd),
+	// e.g. "cmdc login". It travels NEXT TO LoginHint so the client can offer
+	// "run in terminal" without scraping the command out of localized prose.
+	// Runtime-only.
+	LoginCmd string `json:"loginCmd,omitempty"`
+
 	// ModelsSyncing reports that a capability probe is running for this agent
 	// right now, i.e. the model / mode / thinking lists are being fetched.
 	//

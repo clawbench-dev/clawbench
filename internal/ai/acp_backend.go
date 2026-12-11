@@ -653,10 +653,7 @@ func acpLoginCommand(agent *model.Agent) string {
 	if agent == nil {
 		return ""
 	}
-	if spec := model.FindSpecByBackend(agent.Backend); spec != nil {
-		return spec.LoginCmd
-	}
-	return ""
+	return model.BackendLoginCmd(agent.Backend)
 }
 
 // acpLoginQRSupported reports whether the backend can sign in from inside the

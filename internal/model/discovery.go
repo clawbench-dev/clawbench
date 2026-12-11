@@ -307,6 +307,18 @@ func BackendLoginHint(backend string) string {
 	return spec.LoginHint
 }
 
+// BackendLoginCmd returns the backend's declared sign-in command (e.g.
+// "cmdc login"), or "" when it needs no sign-in. It travels alongside the
+// prose hint as a STRUCTURED field so the client can offer "run in terminal"
+// without scraping the command back out of localized prose.
+func BackendLoginCmd(backend string) string {
+	spec := FindSpecByBackend(backend)
+	if spec == nil {
+		return ""
+	}
+	return spec.LoginCmd
+}
+
 // FindBackendSpecByDefaultCmd resolves a backend by the command it is detected
 // with.
 //

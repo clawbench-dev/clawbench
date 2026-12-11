@@ -173,16 +173,24 @@
         >
           {{ t('chat.modelInit.loginHint', { hint: agentLoginHint(identity.currentAgentId.value) }) }}
         </div>
-        <!-- Scan to sign in. The agent's prose names a terminal command, but on
+        <!-- Sign-in actions. The agent's prose names a terminal command, but on
              a device without a terminal (phone, tablet) the QR is the only
              action the user can complete — and for doubao it is the ONLY way in
-             at all. Same button as the auth_required error card, so the two
-             entry points cannot drift. -->
+             at all. Both buttons are the same components as the auth_required
+             error card, so the two entry points cannot drift. -->
         <div
-          v-if="modelInitFailureNeedsLogin && supportsQRLogin(identity.currentAgentId.value)"
+          v-if="modelInitFailureNeedsLogin && (agentLoginCmd(identity.currentAgentId.value) || supportsQRLogin(identity.currentAgentId.value))"
           class="model-init-error-actions"
         >
-          <LoginQRButton :backend="currentAgent?.backend || ''" @success="onQRLoginSuccess" />
+          <LoginCommandButton
+            v-if="agentLoginCmd(identity.currentAgentId.value)"
+            :command="agentLoginCmd(identity.currentAgentId.value)"
+          />
+          <LoginQRButton
+            v-if="supportsQRLogin(identity.currentAgentId.value)"
+            :backend="currentAgent?.backend || ''"
+            @success="onQRLoginSuccess"
+          />
         </div>
       </div>
       <button
@@ -455,6 +463,7 @@ import ScheduledMessageBar from './ScheduledMessageBar.vue'
 import { useScheduledMessages } from '@/composables/useScheduledMessages'
 import RetryNotice from './RetryNotice.vue'
 import LoginQRButton from './LoginQRButton.vue'
+import LoginCommandButton from './LoginCommandButton.vue'
 import QueuedMessageEditSheet from './QueuedMessageEditSheet.vue'
 import PlanPanel from './PlanPanel.vue'
 import TeamPanel from './TeamPanel.vue'
@@ -551,7 +560,7 @@ const emit = defineEmits(['open', 'message', 'task-card-click', 'open-app', 'ope
 // ── Singletons ──
 const identity = useSessionIdentity()
 const agentsComposable = useAgents()
-const { agents: agentsList, getAgent, getAgentBackend, getAgentName, getAgentAvatar, isAgentModelInitPending, agentModelSyncError, agentModelSyncAttempt, supportsQRLogin, agentLoginHint } = agentsComposable
+const { agents: agentsList, getAgent, getAgentBackend, getAgentName, getAgentAvatar, isAgentModelInitPending, agentModelSyncError, agentModelSyncAttempt, supportsQRLogin, agentLoginHint, agentLoginCmd } = agentsComposable
 
 /** Whether the current agent's backend can join a running turn. Drives the
  *  queued bubble's single action: "insert into the current reply" vs
@@ -3832,12 +3841,17 @@ defineExpose({
 }
 
 .model-init-error-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
   margin-top: calc(8 * var(--dp));
 }
 
-/* The shared button's margin is for a horizontal error card; here it sits under
-   the text, so drop the indent without restyling the button itself. */
-.model-init-error-actions :deep(.warning-qr-btn) {
+/* The shared buttons' margins are for a horizontal error card; here they sit
+   under the text, so drop the indent without restyling the buttons themselves. */
+.model-init-error-actions :deep(.warning-qr-btn),
+.model-init-error-actions :deep(.warning-login-actions) {
   margin-left: 0;
 }
 
