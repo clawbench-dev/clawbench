@@ -77,6 +77,11 @@ test.describe.serial('Todo sample: app-provided agent', () => {
     await expect(chat.textarea).toBeVisible({ timeout: 15000 })
     await expect(chat.textarea).toHaveValue('看看我现在有哪些待办，帮我挑一件最该先做的。')
     await expect(page.getByText('待办管家').first()).toBeVisible({ timeout: 10000 })
+
+    // The script.run demo: the backend runs a command in its workspace and the
+    // page shows the timestamp it wrote into last-backup.txt.
+    await page.locator('#backup').click()
+    await expect(page.locator('#hint')).toContainText('last-backup.txt', { timeout: 15000 })
   })
 
   test('uninstalling removes the butler', async ({ page }) => {

@@ -120,6 +120,7 @@ func newMux() *http.ServeMux {
 	mux.HandleFunc("POST /api/import", handleImport)
 	mux.HandleFunc("POST /api/share", handleShare)
 	mux.HandleFunc("POST /api/remind", handleRemind)
+	mux.HandleFunc("POST /api/backup", handleBackup)
 	return mux
 }
 
@@ -681,6 +682,44 @@ func handleRemind(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"created": true, "taskId": out.Task.ID})
+}
+
+// handleBackup 演示 script.run：在应用的私有目录里跑一小段命令。
+//
+// 写一个时间戳文件，再把时间回给页面。这个应用自己有进程、本来就能写文件；
+// 这条演示的是"经平台执行"的通道（纯前端应用没有目录，只有带后台的应用能用）。
+func handleBackup(w http.ResponseWriter, r *http.Request) {
+	const script = `ts=$(date -u +%Y-%m-%dT%H:%M:%SZ); printf '%s\n' "$ts" > last-backup.txt; printf '%s' "$ts"`
+	raw, err := callPlatform(r, "/api/apps/_script", map[string]any{
+		"script":    script,
+		"timeoutMs": 5000,
+	})
+	if err != nil {
+		writeErr(w, http.StatusBadGateway, err)
+		return
+	}
+	var out struct {
+		Outcome  string `json:"outcome"`
+		ExitCode int    `json:"exitCode"`
+		Stdout   string `json:"stdout"`
+		Stderr   string `json:"stderr"`
+	}
+	if err := json.Unmarshal(raw, &out); err != nil {
+		writeErr(w, http.StatusBadGateway, err)
+		return
+	}
+	if out.ExitCode != 0 {
+		msg := strings.TrimSpace(out.Stderr)
+		if msg == "" {
+			msg = "脚本退出码 " + strconv.Itoa(out.ExitCode)
+		}
+		writeErr(w, http.StatusBadGateway, errors.New(msg))
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"time": strings.TrimSpace(out.Stdout),
+		keyPath: "last-backup.txt",
+	})
 }
 
 func parseTodoLines(content string) []Todo {

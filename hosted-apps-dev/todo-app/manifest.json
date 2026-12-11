@@ -7,6 +7,7 @@
   "icon": "icon.svg",
   "command": ["go", "run", "main.go"],
   "healthPath": "/healthz",
+  "restartOnFailure": true,
   "mcp": [
     { "name": "todo", "transport": "stdio", "command": "go", "args": ["run", "{{APP_DIR}}/mcp/main.go"] }
   ],
@@ -20,7 +21,8 @@
     "task.write",
     "notify.write",
     "chat.inject",
-    "net.fetch"
+    "net.fetch",
+    "script.run"
   ],
   "outbound": {
     "github": { "url": "https://api.github.com/", "methods": ["GET"] }
