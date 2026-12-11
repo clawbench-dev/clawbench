@@ -51,7 +51,7 @@ const result = await invoke('ai.ask', { prompt: '用一句话介绍你自己' })
 
 打包器只负责把 `index.mjs` 打进去；`window.clawbench` 仍然来自上面那行 `<script>`。少了它，SDK 会直接告诉你「脚本没加载」。
 
-## 3. 两个调用方式
+## 3. 三个调用方式
 
 ### `invoke`：调平台能力
 
@@ -61,7 +61,7 @@ await invoke('file.list', { path: 'src' })
 await invoke('notify.write', { title: '完成', body: '导出好了' })
 ```
 
-清单里没声明的能力会失败（403）。**纯前端应用只能用这个**。
+清单里没声明的能力会失败（403）。**带不带后台的页面都能用这个**——页面一律由平台发出，两种应用没有区别。
 
 `file.list` 列项目里的一层目录，返回 `{ path, parent, items, total, truncated }`；`items` 的形状和文件管理器一致（`name`、`type: 'dir' | 'file' | 'image'`、`size`、`modified` 等）。默认最多 500 条，`truncated: true` 表示后面还有。
 
@@ -76,6 +76,23 @@ const data = await request('POST', 'api/summarize', { text: '...' })
 路径相对于应用前缀：`api/summarize` 实际请求 `/api/apps/<你的应用 id>/api/summarize`。
 
 平台对路径有约束：不能以 `/` 开头、不能有 `..`、不能有 `//`，**百分号编码写成的点段 / 斜杠 / 反斜杠（`%2e`、`%2f`、`%5c`）也一样拒绝**——浏览器地址解析会把它们还原成 `..`，只挡字面写法的检查挡不住。这是为了防止页面借平台的身份去打别的接口。请求体有大小上限（转发 1MB，平台能力接口 4MB），超时 60 秒。
+
+### `outbound`：调外部服务
+
+地址写在清单里，代码里只出现**服务名**（清单怎么写见 [manifest](manifest.md) 的「外部服务」）：
+
+```js
+const r = await outbound('weather', { path: 'now', query: { city: 'beijing' } })
+// r = { status, headers, body, truncated }
+```
+
+- 只有清单 `outbound` 里声明过的服务名能用，写别的名字会 403；
+- 地址是清单里写的前缀，你只能在它后面追加片段，改不了主机；
+- 响应体是**文本**，平台不解析——JSON 自己 `JSON.parse`；
+- 超过 1MB 会截断，`truncated: true`；
+- 清单里的服务声明了哪些请求头，`headers` 里才能带哪些。
+
+需要清单同时声明 `net.fetch` 能力。
 
 ## 4. 流式调用
 
@@ -116,7 +133,12 @@ const ctx = window.clawbench.getContext()
 
 // 订阅变化；注册时如果已经有值会立刻回调一次
 const off = window.clawbench.onContext((ctx) => {
-  document.documentElement.style.colorScheme = ctx.themeBase // 'dark' | 'light'
+  // 只改应用自己的根容器。document.documentElement 是主界面的根，改它等于
+  // 改整个 ClawBench 的主题。
+  const root = document.querySelector('.app')
+  if (!root) return
+  root.dataset.theme = ctx.themeBase // 'dark' | 'light'
+  root.style.colorScheme = ctx.themeBase
   console.log(ctx.theme, ctx.themeValue, ctx.locale, ctx.uiScale)
 })
 ```
@@ -204,6 +226,58 @@ try {
 带后台的应用，它的进程只提供接口（`/api/apps/<id>/api/...`），不负责发页面。
 
 两种都由平台转发，浏览器不会直连应用端口。
+
+## 11. 页面会被反复挂载
+
+切走再切回应用时，平台会**重新加载页面**：脚本从头执行一遍，页面里的临时状态（输入框内容、滚动位置、变量）不会保留。
+
+所以：
+
+- 要留住的数据存到后端（带后台）或 `localStorage` / `IndexedDB`（纯前端），不要只放在页面变量里；
+- 初始化逻辑要能重复执行。平台会把脚本包进函数作用域，所以顶层的 `const` 不会冲突；但你自己往 `window` 上挂的东西会累积，**别往 `window` 上挂**（见 AGENTS.md 规矩 3）。
+
+**为什么不把页面留在后台**：两个应用的页面同时挂在文档里会互相覆盖（SDK 是全局的），所以平台同一时刻只保留一个应用页面。
+
+## 12. 页面能做的其他事
+
+这几件事不在 `invoke` / `request` 的常规调用里，但页面常要用到。
+
+### 列目录 `list(path)`
+
+```js
+const dir = await list('src')   // 需要清单声明 file.list
+// { path, parent, items, total, truncated }
+```
+
+等价于 `invoke('file.list', { path })`，只是少写一层。
+
+### 上传图片 `upload(file)`
+
+```js
+const { path } = await upload(fileInput.files[0])   // 需要 file.upload
+```
+
+返回平台分配的路径（`.clawbench/uploads/<哈希>.png`）。单张 2MB，只收 PNG / JPEG /
+GIF / WebP（按内容判断，不看扩展名）。**这个路径只用在 `injectChat` 的 files 里**。
+
+### 放进聊天框 `injectChat(text, files)`
+
+```js
+await injectChat('这段字放进输入框', [uploadedPath])   // 需要 chat.inject
+```
+
+只放进去、**不发送**——发送是用户按回车。
+
+### 拖进聊天区 `dragItem(event, item)`
+
+```js
+row.addEventListener('dragstart', (e) => {
+  dragItem(e, { title: '一条待办', subtitle: '待办 · 未完成', text: '待办 #12', images: [uploadedPath] })
+})
+```
+
+元素要写 `draggable="true"`。文字和图片是**同一条附件**，落到聊天区是一张卡片，不是
+"一张图 + 一段字"两条。`images` 只能用 `upload()` 返回的路径。不需要清单声明能力。
 
 ## 下一步
 

@@ -39,7 +39,7 @@
 1. [快速开始](quickstart.md) — 十分钟做一个能跑的最小应用
 2. [应用清单](manifest.md) — `manifest.json` 每个字段、能力怎么声明、图标
 3. [后端（Go SDK）](backend-go.md) — 装包、起服务、调平台能力
-4. [页面（前端 SDK）](frontend.md) — 装包、调能力、调自己的接口、语音输入
+4. [页面（前端 SDK）](frontend.md) — 装包、调能力、调自己的接口、调外部服务、语音输入
 5. [打包与安装](package-and-install.md) — 目录怎么放、怎么启动、出问题看哪里
 6. [给聊天加一张卡片](cards.md) — 标签、模块契约、用户动作
 7. [常见问题](faq.md) — 报错对照表
