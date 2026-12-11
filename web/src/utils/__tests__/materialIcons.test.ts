@@ -8,7 +8,9 @@ import {
   getFolderIconName,
   getIconUrl,
   getFileIconUrl,
+  getFileIconUrlSync,
   getFolderIconUrl,
+  getFolderIconUrlSync,
   EXT_ICON_ALIASES,
 } from '@/utils/materialIcons'
 
@@ -330,6 +332,23 @@ describe('getFolderIconUrl', () => {
     const openUrl = await getFolderIconUrl('dist', true)
     expect(closedUrl).toBe('/material-icons/folder-dist.svg')
     expect(openUrl).toBe('/material-icons/folder-dist-open.svg')
+  })
+})
+
+describe('cache-only icon lookups', () => {
+  // Big trees mount thousands of icons at once; the sync variant lets a row
+  // that reuses an already-resolved icon paint in its first render.
+  it('answers synchronously only after the async lookup cached the icon', async () => {
+    stubFetch(true)
+    expect(getFileIconUrlSync('main.zig')).toBeUndefined()
+    await getFileIconUrl('main.zig')
+    expect(getFileIconUrlSync('main.zig')).toBe('/material-icons/zig.svg')
+  })
+
+  it('resolves folder icons from the cache too', async () => {
+    stubFetch(true)
+    await getFolderIconUrl('no-such-folder-name', false)
+    expect(getFolderIconUrlSync('no-such-folder-name', false)).toBe('/material-icons/folder.svg')
   })
 })
 

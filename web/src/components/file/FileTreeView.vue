@@ -212,32 +212,36 @@ if (isRootTree) {
   watch(() => props.rootDir, () => expansion.reset())
 
   const treeCommand = inject('fileTreeCommand', ref(null))
-  // Directories the host's "expand all" deliberately left folded (too many
-  // entries to render). They count as "already handled" for the button state,
-  // otherwise the toolbar would keep offering "expand all" after it finished.
-  const skippedPaths = ref(new Set())
   watch(treeCommand, cmd => {
     if (!cmd) return
-    if (cmd.type === 'collapse') {
-      skippedPaths.value = new Set()
-      expansion.collapseAll(props.nodes)
-    } else if (cmd.type === 'expand') {
-      skippedPaths.value = new Set(cmd.skip || [])
-      expansion.expandAll(props.nodes, skippedPaths.value)
-    } else if (cmd.type === 'reveal') expansion.reveal(cmd.paths || [])
+    if (cmd.type === 'collapse') expansion.collapseAll(props.nodes)
+    else if (cmd.type === 'expand') expansion.expandAll(props.nodes)
+    else if (cmd.type === 'reveal') expansion.reveal(cmd.paths || [])
   })
 
-  function collectDirPaths(nodes, out = []) {
-    for (const n of nodes || []) {
-      if (!n.isDir) continue
-      out.push(n.path)
-      collectDirPaths(n.children, out)
+  /**
+   * Every directory open? Short-circuits on the first closed folder: the naive
+   * "collect every path, then every()" walked the whole tree on every expansion
+   * change, and the tree can be thousands of rows.
+   */
+  function dirsAllOpen(nodes) {
+    let any = false
+    const walk = (list) => {
+      for (const n of list || []) {
+        if (!n.isDir) continue
+        any = true
+        if (expanded.get(n.path) !== true) return false
+        if (!walk(n.children)) return false
+      }
+      return true
     }
-    return out
+    // Evaluate the walk BEFORE reading `any` — it is set inside the walk.
+    const open = walk(nodes)
+    return { any, open }
   }
   const allDirsExpanded = computed(() => {
-    const paths = collectDirPaths(props.nodes)
-    return paths.length > 0 && paths.every(p => expanded.get(p) === true || skippedPaths.value.has(p))
+    const { any, open } = dirsAllOpen(props.nodes)
+    return any && open
   })
   watch(allDirsExpanded, v => emit('expansion-change', v))
   onMounted(() => emit('expansion-change', allDirsExpanded.value))

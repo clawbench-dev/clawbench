@@ -22,6 +22,10 @@ export default [
       { labelKey: 'settings.items.fileViewList', value: 'list' },
       { labelKey: 'settings.items.fileViewGrid', value: 'grid' },
     ]}},
+    // "Expand all" loads the whole tree in one go; this is the ceiling on how
+    // many entries it will open. Above it the button is disabled instead of
+    // freezing the panel. Per device: it depends on how fast this screen is.
+    { type: 'item', spec: { labelKey: 'settings.items.fileTreeExpandLimit', descriptionKey: 'settings.items.fileTreeExpandLimitDesc', key: 'fileTreeExpandLimit', type: 'number', source: 'local', min: 50, max: 20000, step: 50, sectionHeader: 'settings.items.fileDisplaySection' } },
     { type: 'item', spec: { labelKey: 'settings.items.sortField', descriptionKey: 'settings.items.sortFieldDesc', key: 'sortField', type: 'select', source: 'local', sectionHeader: 'settings.items.fileDisplaySection', options: [
       { labelKey: 'settings.items.sortFieldDefault', value: null },
       { labelKey: 'settings.items.sortFieldName', value: 'name' },

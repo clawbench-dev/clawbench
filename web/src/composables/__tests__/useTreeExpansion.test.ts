@@ -82,19 +82,6 @@ describe('useTreeExpansion', () => {
     expect(tree.isExpanded({ path: 'web/src' }, 1)).toBe(false)
   })
 
-  it('expandAll skips folders the host marks as too large to render', () => {
-    const tree = useTreeExpansion(ref([]), { isCollapsedByDefault: () => true })
-    const nodes = [
-      { path: 'a', isDir: true, children: [] },
-      { path: 'big', isDir: true, children: [{ path: 'big/x', isDir: true, children: [] }] },
-    ]
-    tree.expandAll(nodes, new Set(['big']))
-    expect(tree.isExpanded({ path: 'a' }, 0)).toBe(true)
-    // The skipped folder stays folded, and so does everything inside it.
-    expect(tree.isExpanded({ path: 'big' }, 0)).toBe(false)
-    expect(tree.isExpanded({ path: 'big/x' }, 1)).toBe(false)
-  })
-
   it('reveal opens ancestor paths and persists them', () => {
     const stored = ref<string[]>([])
     const tree = useTreeExpansion(ref([]), {

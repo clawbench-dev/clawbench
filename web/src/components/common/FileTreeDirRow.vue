@@ -113,6 +113,12 @@ function onClick(e) {
   font-size: var(--font-size-md);
   font-family: inherit;
   transition: background var(--duration-base);
+  /* A big expanded tree is thousands of rows; without this the browser lays
+     out and paints every one of them on each scroll and each expansion.
+     `auto <size>` remembers the real height once a row has been painted, so
+     the scrollbar and scrollIntoView stay honest for rows never shown yet. */
+  content-visibility: auto;
+  contain-intrinsic-size: auto calc(36 * var(--dp));
 }
 
 .file-tree-dir-row--default {

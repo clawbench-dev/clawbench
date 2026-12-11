@@ -104,9 +104,9 @@
             <LayoutList v-else-if="viewMode === 'list'" :size="16" />
             <LayoutGrid v-else :size="16" />
           </button>
-          <button v-if="viewMode === 'tree'" class="toolbar-btn" :disabled="treeExpandAllLoading" :title="treeExpandAllLoading ? t('file.treeExpanding') : treeAllExpanded ? t('file.treeCollapseAll') : t('file.treeExpandAll')" @click="toggleTreeExpandAll">
+          <button v-if="viewMode === 'tree'" class="toolbar-btn" :disabled="treeExpandButtonDisabled" :title="treeExpandButtonTitle" @click="toggleTreeExpandAll">
             <LoadingIndicator v-if="treeExpandAllLoading" size="sm" inline />
-            <ChevronsDownUp v-else-if="treeAllExpanded" :size="16" />
+            <ChevronsDownUp v-else-if="treeShowsCollapse" :size="16" />
             <ChevronsUpDown v-else :size="16" />
           </button>
           <button class="toolbar-btn" :class="{ active: filePreviewMode }" @click="togglePreviewMode()" :title="filePreviewMode ? t('file.previewModeOff') : t('file.previewModeOn')">
@@ -1280,70 +1280,95 @@ provide('fileTreeCommand', treeCommand)
 // Driven by the tree's own expansion state, not toggled optimistically here:
 // manual folder toggles and data swaps can change the answer independently.
 const treeAllExpanded = ref(false)
+/**
+ * "Expand all" was applied. Kept alongside the tree's own report so the button
+ * flips the moment the action finishes, even before the expansion state has
+ * been re-emitted; switching directory / view resets it.
+ */
+const treeExpandAllApplied = ref(false)
+const treeShowsCollapse = computed(() => treeAllExpanded.value || treeExpandAllApplied.value)
 const treeExpandAllLoading = ref(false)
-// "Expand all" is inherently anti-lazy: it has to pull every directory so the
-// whole tree can open. Two things keep it honest on a big tree:
-//   • it expands what is already known FIRST and re-expands after every loaded
-//     level, so the click has a visible effect immediately instead of leaving
-//     the panel frozen until the whole walk finishes;
-//   • a folder with an enormous number of entries is left folded — opening it
-//     would render tens of thousands of rows and freeze (or crash) the page;
-//   • the walk stops at a cap — a home directory or a whole repo can hold
-//     thousands of folders, and expanding every row would tie up the browser
-//     and the server long after the user moved on.
-// Aborts if the tree was swapped (dir change / search) mid-way.
-const TREE_EXPAND_MAX_DIRS = 1000
-const TREE_EXPAND_MAX_ROWS = 5000
-const TREE_EXPAND_MAX_CHILDREN = 500
-async function loadAllTreeDirs(roots, epoch, onLevel) {
-  const CONCURRENCY = 6
-  let level = (roots || []).filter(n => n.isDir)
-  let visitedDirs = 0
-  let visitedRows = 0
-  // Folders left folded on purpose (too many entries to render).
-  const skipped = new Set()
-  while (level.length) {
-    if (epoch !== fileTree.currentEpoch()) return 'aborted'
-    for (let i = 0; i < level.length; i += CONCURRENCY) {
-      if (epoch !== fileTree.currentEpoch()) return 'aborted'
-      await Promise.all(level.slice(i, i + CONCURRENCY).map(n => fileTree.ensureLoaded(n)))
-    }
-    for (const n of level) {
-      visitedDirs++
-      visitedRows += n.children.length
-      if (n.children.length > TREE_EXPAND_MAX_CHILDREN) skipped.add(n.path)
-    }
-    onLevel?.(skipped)
-    if (visitedDirs > TREE_EXPAND_MAX_DIRS || visitedRows > TREE_EXPAND_MAX_ROWS) return 'capped'
-    level = level.flatMap(n => (skipped.has(n.path) ? [] : n.children.filter(c => c.isDir)))
+/**
+ * How many entries "expand all" may open. Past a few thousand rendered rows the
+ * panel starts dropping frames, so the whole tree is fetched once in the
+ * background: at or under the limit the click expands it in one go, above it
+ * the button is simply not offered. The number is a setting (设置 → 文件 →
+ * 全部展开上限), default 500; counting on the server keeps this from being a
+ * walk of one request per folder.
+ */
+const DEFAULT_TREE_EXPAND_LIMIT = 500
+const treeExpandLimit = computed(() => {
+  const n = Number(localConfig.fileTreeExpandLimit)
+  return Number.isFinite(n) && n >= 1 ? Math.floor(n) : DEFAULT_TREE_EXPAND_LIMIT
+})
+const treeBulk = ref(null)
+const treeBulkLoading = ref(false)
+let treeBulkSeq = 0
+const treeExpandAllowed = computed(() => !!treeBulk.value && !treeBulk.value.truncated)
+const treeExpandButtonTitle = computed(() => {
+  if (treeExpandAllLoading.value) return t('file.treeExpanding')
+  if (treeBulkLoading.value) return t('file.treeCounting')
+  if (!treeShowsCollapse.value && !treeExpandAllowed.value) {
+    return t('file.treeTooLarge', { limit: treeExpandLimit.value })
   }
-  return 'done'
+  return treeShowsCollapse.value ? t('file.treeCollapseAll') : t('file.treeExpandAll')
+})
+const treeExpandButtonDisabled = computed(() =>
+  treeExpandAllLoading.value || treeBulkLoading.value || (!treeShowsCollapse.value && !treeExpandAllowed.value),
+)
+
+/**
+ * Fetch the whole subtree in the background so the button knows — before the
+ * user clicks — whether expanding is affordable. The response doubles as the
+ * expand-all payload, so the click itself does no walking.
+ */
+async function probeTreeSize() {
+  const seq = ++treeBulkSeq
+  treeBulk.value = null
+  if (viewMode.value !== 'tree' || searchHasQuery.value) {
+    treeBulkLoading.value = false
+    return
+  }
+  treeBulkLoading.value = true
+  try {
+    const result = await fileTree.fetchFullTree(treeExpandLimit.value)
+    if (seq === treeBulkSeq) treeBulk.value = { epoch: fileTree.currentEpoch(), ...result }
+  } catch (e) {
+    if (seq === treeBulkSeq) treeBulk.value = null
+    appLog.w('fileManager', 'tree size probe failed', e)
+  } finally {
+    if (seq === treeBulkSeq) treeBulkLoading.value = false
+  }
 }
+
+// The limit lives in Settings; changing it while the tree is open must re-count
+// so the button's availability follows immediately (this component is kept
+// alive across tab switches and never remounts).
+watch(() => localConfig.fileTreeExpandLimit, () => {
+  if (viewMode.value === 'tree') probeTreeSize()
+})
+
 async function toggleTreeExpandAll() {
-  if (treeExpandAllLoading.value) return
-  if (treeAllExpanded.value) {
+  if (treeExpandButtonDisabled.value) return
+  if (treeShowsCollapse.value) {
+    treeExpandAllApplied.value = false
     treeCommand.value = { type: 'collapse', seq: Date.now() }
     return
   }
+  const bulk = treeBulk.value
+  if (!bulk || bulk.truncated) return
   treeExpandAllLoading.value = true
-  const epoch = fileTree.currentEpoch()
   try {
-    // Expand the folders we already know right away — the click must show an
-    // effect before the (possibly long) walk below finishes.
-    treeCommand.value = { type: 'expand', seq: Date.now() }
-    // Search trees are built in full from the results: nothing to load.
-    if (treeIsSearch.value) return
-    const outcome = await loadAllTreeDirs(treeRoots.value, epoch, (skipped) => {
-      if (epoch === fileTree.currentEpoch()) {
-        treeCommand.value = { type: 'expand', seq: Date.now(), skip: [...skipped] }
-      }
-    })
-    if (outcome === 'capped') {
-      toast?.show(
-        t('file.treeExpandCapped'),
-        { icon: 'warning', type: 'info', duration: 4000 },
-      )
+    // Search trees are already complete; only the browse tree is swapped.
+    if (!treeIsSearch.value) {
+      if (bulk.epoch !== fileTree.currentEpoch()) return
+      fileTree.replaceRoots(bulk.nodes)
+      // Let the tree's data-swap reset run first, then open everything: the
+      // reset clears expansion, so expanding in the same tick would be undone.
+      await nextTick()
     }
+    treeCommand.value = { type: 'expand', seq: Date.now() }
+    treeExpandAllApplied.value = true
   } finally {
     treeExpandAllLoading.value = false
   }
@@ -1960,8 +1985,18 @@ const searchHasQuery = computed(() => !!search.state.query.trim())
 watch(
     [viewMode, () => props.currentDir, showHiddenRef, searchHasQuery],
     ([mode, dir]) => {
-        if (mode !== 'tree' || searchHasQuery.value) { fileTree.clear(); return }
+        // A different tree is a different expansion state; the "expand all was
+        // applied" flag must not leak into it.
+        treeExpandAllApplied.value = false
+        if (mode !== 'tree' || searchHasQuery.value) {
+            fileTree.clear()
+            probeTreeSize()
+            return
+        }
         fileTree.loadRoot(dir || '')
+        // Count (and pre-fetch) the whole subtree in the background so the
+        // expand-all button already knows whether it is affordable.
+        probeTreeSize()
     },
 )
 
@@ -2320,7 +2355,10 @@ onMounted(() => {
   window.addEventListener('highlight-file-item', handleHighlightFileItem)
   // Initial load when the persisted view is already `tree` (no viewMode
   // change would fire the watcher in that case).
-  if (viewMode.value === 'tree' && !searchHasQuery.value) fileTree.loadRoot(props.currentDir || '')
+  if (viewMode.value === 'tree' && !searchHasQuery.value) {
+    fileTree.loadRoot(props.currentDir || '')
+    probeTreeSize()
+  }
 
   // Track the panel's own width for the tree left/right column decision.
   measurePanelWidth()
@@ -4473,6 +4511,9 @@ function scrollSelectedIntoView(path) {
     padding-top: calc(5 * var(--dp));
     padding-bottom: calc(5 * var(--dp));
     gap: var(--space-3);
+    /* Same offscreen skip as the directory rows (see FileTreeDirRow). */
+    content-visibility: auto;
+    contain-intrinsic-size: auto calc(30 * var(--dp));
 }
 .file-tree .ft-leaf .file-icon-wrap :deep(.file-icon) {
     width: calc(18 * var(--dp));

@@ -528,6 +528,7 @@ func RegisterRoutes(mux *http.ServeMux) {
 	register("/api/skills/project-dirs", ServeSkillsProjectDirs)
 
 	register("/api/dir", ListDir)
+	register("/api/dir/tree", ServeDirTree)
 	register("/api/file/list-tree", ServeListTree)
 	register("/api/fs/thumb", FileThumb)
 	register("/api/fs/file/", GetFile)

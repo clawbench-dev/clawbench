@@ -216,6 +216,27 @@ export async function getFileIconUrl(path: string): Promise<string> {
 }
 
 /**
+ * Cache-only variant of `getFileIconUrl` / `getFolderIconUrl`.
+ *
+ * A big tree mounts thousands of FileIcon instances in one render; going
+ * through the async path made every one of them paint empty and then re-render
+ * a tick later. Icons repeat heavily (every `.ts` file shares one), so after
+ * the first few rows the URL is already cached and can be used synchronously —
+ * the async path stays for the first lookup, which needs the existence check.
+ */
+export function getFileIconUrlSync(path: string): string | undefined {
+  const { defaultFileIcon } = getManifestMaps()
+  return iconUrlCache.get(getFileIconName(path)) ?? iconUrlCache.get(defaultFileIcon)
+}
+
+export function getFolderIconUrlSync(name: string, open = false): string | undefined {
+  const maps = getManifestMaps()
+  const iconName = getFolderIconName(name, open)
+  return iconUrlCache.get(iconName)
+    ?? iconUrlCache.get(open ? maps.defaultFolderOpenIcon : maps.defaultFolderIcon)
+}
+
+/**
  * Get the full URL for a folder's icon (async).
  * Falls back to the default folder icon URL.
  */

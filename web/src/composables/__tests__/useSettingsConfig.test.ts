@@ -223,6 +223,13 @@ describe('useSettingsConfig', () => {
     expect(localConfig.filePreviewMode).toBe(true)
   })
 
+  it('localConfig has fileTreeExpandLimit defaulting to 500', () => {
+    const { localConfig } = useSettingsConfig()
+    localStorage.removeItem('clawbench-settings-fileTreeExpandLimit')
+    expect('fileTreeExpandLimit' in localConfig).toBe(true)
+    expect(localConfig.fileTreeExpandLimit).toBe(500)
+  })
+
   it('setLocalConfig persists filePreviewMode to localStorage', () => {
     const { localConfig, setLocalConfig } = useSettingsConfig()
 

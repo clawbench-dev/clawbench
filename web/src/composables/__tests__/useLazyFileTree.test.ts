@@ -160,6 +160,41 @@ describe('useLazyFileTree', () => {
     expect(web.children.map(n => n.name)).toEqual(['src'])
   })
 
+  it('fetchFullTree returns the whole subtree with every folder already loaded', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      if (String(url).startsWith('/api/dir/tree?')) {
+        return {
+          ok: true,
+          json: async () => ({
+            items: [
+              { name: 'web', type: 'dir', children: [
+                { name: 'src', type: 'dir', children: [{ name: 'main.ts', type: 'file', size: 3 }] },
+              ] },
+              { name: 'README.md', type: 'file', size: 5 },
+            ],
+            count: 4,
+            truncated: false,
+          }),
+        }
+      }
+      return { ok: true, json: async () => ({ items: [{ name: 'web', type: 'dir' }] }) }
+    }))
+    const tree = useLazyFileTree(ref(true))
+    await tree.loadRoot('docs')
+    const bulk = await tree.fetchFullTree(3000)
+    expect(bulk.count).toBe(4)
+    expect(bulk.truncated).toBe(false)
+    const web = bulk.nodes[0]
+    expect(web.path).toBe('web')
+    expect(web.loaded).toBe(true)
+    expect(web.children[0].path).toBe('web/src')
+    expect(web.children[0].children[0].path).toBe('web/src/main.ts')
+    expect(bulk.nodes[1].loaded).toBe(true)
+
+    tree.replaceRoots(bulk.nodes)
+    expect(tree.roots.value.map(n => n.path)).toEqual(['web', 'README.md'])
+  })
+
   it('currentEpoch advances on loadRoot and clear (bulk loads can abort)', async () => {
     mockDir({ '': [] })
     const tree = useLazyFileTree(ref(true))

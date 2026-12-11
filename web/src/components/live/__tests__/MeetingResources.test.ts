@@ -38,7 +38,9 @@ vi.mock('@/composables/useToast', () => ({
 // material icons for types, `/api/fs/thumb` for raster images. Stub the icon
 // resolver so the `img` exists in jsdom without a HEAD request per icon.
 vi.mock('@/utils/materialIcons', () => ({
+  getFileIconUrlSync: () => undefined,
   getFileIconUrl: (path: string) => Promise.resolve(`/material-icons/${path}.svg`),
+  getFolderIconUrlSync: () => undefined,
   getFolderIconUrl: (path: string) => Promise.resolve(`/material-icons/folder-${path}.svg`),
 }))
 

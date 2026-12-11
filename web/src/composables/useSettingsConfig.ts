@@ -453,6 +453,9 @@ const localDefaults: Record<string, string | boolean | number | null> = {
   // read a file without leaving the listing. A user who turned it off keeps
   // their stored `false`.
   filePreviewMode: true,
+  // How many entries "expand all" may open at once (设置 → 文件 → 显示).
+  // Above this the toolbar button is disabled instead of freezing the panel.
+  fileTreeExpandLimit: 500,
   // Remote images inside an email body load by default (设置 → 邮件 → 邮件阅读).
   // On, a newsletter renders as its sender intended; off, every picture stays
   // blocked until the reader asks for it in that one message. Per device: it is

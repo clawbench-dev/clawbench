@@ -67,6 +67,117 @@ func ListDir(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// Dir-tree budget for the file manager's "expand all". The client asks for the
+// whole subtree in one request; a tree bigger than `max` entries is refused
+// (`truncated: true`) instead of streamed, because rendering it would freeze
+// the panel. The client passes its own limit and this is only the ceiling.
+const (
+	defaultDirTreeMax = 3000
+	hardDirTreeMax    = 20000
+)
+
+// treePrunedDirs mirrors PRUNED_DIRS in web/src/composables/useLazyFileTree.ts.
+// The count must match what the client would actually render: node_modules in a
+// normal project would otherwise mark every tree as "too large".
+var treePrunedDirs = map[string]struct{}{
+	"node_modules": {}, ".git": {}, "dist": {}, "coverage": {}, ".clawbench-web": {},
+}
+
+func treePrunesName(name string, showHidden bool) bool {
+	if _, ok := treePrunedDirs[name]; ok {
+		return true
+	}
+	return !showHidden && strings.HasPrefix(name, ".")
+}
+
+// DirTreeNode is one entry of the bulk tree, with its children inlined.
+type DirTreeNode struct {
+	filex.DirEntry
+	Children []DirTreeNode `json:"children,omitempty"`
+}
+
+// ServeDirTree returns a directory subtree in a single response.
+//
+// The file manager uses it for "expand all": it needs the whole tree up front
+// to decide whether expanding is affordable, and fetching it directory by
+// directory (one /api/dir per folder) both flooded the server and made the
+// panel re-render on every level. Symlinked directories are listed but not
+// descended into — following them could loop or leave the project root.
+func ServeDirTree(w http.ResponseWriter, r *http.Request) {
+	projectPath, ok := requireProject(w, r)
+	if !ok {
+		return
+	}
+	basePath, err := filepath.Abs(projectPath)
+	if err != nil {
+		slog.Error("failed to resolve project path", slog.String("path", projectPath), slog.String("err", err.Error()))
+		model.WriteError(w, model.Internal(err))
+		return
+	}
+
+	relPath := strings.TrimPrefix(r.URL.Query().Get("path"), "/")
+	absPath, ok := validateAndResolveReadPath(w, r, basePath, relPath)
+	if !ok {
+		return
+	}
+	if info, statErr := os.Stat(absPath); statErr != nil || !info.IsDir() {
+		writeLocalizedErrorf(w, r, http.StatusBadRequest, "NotADirectory")
+		return
+	}
+
+	max := defaultDirTreeMax
+	if raw := r.URL.Query().Get("max"); raw != "" {
+		if n, convErr := strconv.Atoi(raw); convErr == nil && n > 0 {
+			max = min(n, hardDirTreeMax)
+		}
+	}
+	showHidden := r.URL.Query().Get("hidden") == "1"
+
+	budget := max
+	truncated := false
+	within := func(abs string) bool { return isPathUnderBase(abs, basePath) }
+	items := buildDirTree(absPath, within, showHidden, &budget, &truncated)
+
+	writeJSON(w, http.StatusOK, map[string]interface{}{
+		"items":     items,
+		"count":     max - budget,
+		"truncated": truncated,
+	})
+}
+
+// buildDirTree walks one directory level and recurses into real directories,
+// stopping as soon as the shared budget runs out.
+func buildDirTree(absDir string, within func(string) bool, showHidden bool, budget *int, truncated *bool) []DirTreeNode {
+	entries, err := os.ReadDir(absDir)
+	if err != nil {
+		// Best effort, same as /api/file/list-tree: one unreadable folder must
+		// not sink the whole tree.
+		return nil
+	}
+	items := buildDirEntries(absDir, entries, within, gitignore.ForDir(absDir))
+	out := make([]DirTreeNode, 0, len(items))
+	for _, item := range items {
+		if treePrunesName(item.Name, showHidden) {
+			continue
+		}
+		if *budget <= 0 {
+			*truncated = true
+			return out
+		}
+		*budget--
+		node := DirTreeNode{DirEntry: item}
+		// Symlinked directories are shown but not descended into.
+		if item.Type == "dir" && !item.Symlink {
+			node.Children = buildDirTree(filepath.Join(absDir, item.Name), within, showHidden, budget, truncated)
+		}
+		out = append(out, node)
+		if *truncated {
+			return out
+		}
+	}
+	return out
+}
+
 // projectDirMeta 把绝对目录换算成“相对项目根的路径 + 上一级”。
 //
 // 抽出来是为了让文件管理器（ListDir）和托管应用的 file.list 给出同一套

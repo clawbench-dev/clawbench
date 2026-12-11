@@ -25,9 +25,39 @@ function dirItems(path: string) {
   return items
 }
 
-function stubTreeFetch() {
+/** The whole subtree as `/api/dir/tree` returns it (children inlined). */
+const BULK_ITEMS = [
+  {
+    name: 'web',
+    type: 'dir',
+    modified: MODIFIED,
+    children: [
+      {
+        name: 'src',
+        type: 'dir',
+        modified: MODIFIED,
+        children: [{ name: 'main.ts', type: 'file', size: 10, modified: MODIFIED }],
+      },
+    ],
+  },
+  { name: 'README.md', type: 'file', size: 10, modified: MODIFIED },
+]
+
+function stubTreeFetch(bulk: { truncated: boolean; count?: number } = { truncated: false }) {
   vi.stubGlobal('fetch', vi.fn(async (url) => {
     const u = String(url)
+    if (u.startsWith('/api/dir/tree?')) {
+      const max = Number((u.split('max=')[1] || '').split('&')[0]) || 0
+      const count = bulk.count ?? (bulk.truncated ? 3000 : 4)
+      return {
+        ok: true,
+        json: async () => ({
+          items: bulk.truncated || (max > 0 && count > max) ? [] : BULK_ITEMS,
+          count,
+          truncated: bulk.truncated || (max > 0 && count > max),
+        }),
+      }
+    }
     if (u.startsWith('/api/dir?')) {
       const p = decodeURIComponent((u.split('path=')[1] || ''))
       return { ok: true, json: async () => ({ items: dirItems(p) }) }
@@ -36,8 +66,8 @@ function stubTreeFetch() {
   }))
 }
 
-async function mountTreeView() {
-  stubTreeFetch()
+async function mountTreeView(bulk?: { truncated: boolean; count?: number }) {
+  stubTreeFetch(bulk)
   mocks.mockLocalConfig.fileView = 'tree'
   const wrapper = mountContent()
   await flushPromises()
@@ -83,7 +113,7 @@ describe('FileManagerContent — tree row columns', () => {
     vi.unstubAllGlobals()
   })
 
-  it('the expand-all button opens every folder, including lazily loaded ones', async () => {
+  it('the expand-all button opens every folder and then offers collapse', async () => {
     const wrapper = await mountTreeView()
     expect(wrapper.find('.file-tree .ftv-dir-row[data-path="web"]').attributes('aria-expanded')).toBe('false')
     const btn = wrapper.findAll('.toolbar-btn')
@@ -91,8 +121,49 @@ describe('FileManagerContent — tree row columns', () => {
     expect(btn, 'expand-all button must exist in tree mode').toBeTruthy()
     await btn!.trigger('click')
     await flushPromises()
+    await flushPromises()
     expect(wrapper.find('.file-tree .ftv-dir-row[data-path="web"]').attributes('aria-expanded')).toBe('true')
     expect(wrapper.find('.file-tree .ftv-dir-row[data-path="web/src"]').attributes('aria-expanded')).toBe('true')
+
+    const collapse = wrapper.findAll('.toolbar-btn')
+      .find(b => (b.attributes('title') || '') === '折叠全部目录')
+    expect(collapse, 'button must offer collapse after expanding').toBeTruthy()
+    await collapse!.trigger('click')
+    await flushPromises()
+    expect(wrapper.find('.file-tree .ftv-dir-row[data-path="web"]').attributes('aria-expanded')).toBe('false')
+    expect(wrapper.findAll('.toolbar-btn').some(b => (b.attributes('title') || '') === '展开全部目录')).toBe(true)
+    wrapper.unmount()
+    vi.unstubAllGlobals()
+  })
+
+  it('disables expand-all when the tree is bigger than the limit', async () => {
+    const wrapper = await mountTreeView({ truncated: true, count: 500 })
+    const btn = wrapper.findAll('.toolbar-btn')
+      .find(b => (b.attributes('title') || '') === '文件太多（超过 500 项），不能全部展开')
+    expect(btn, 'blocked button must explain why').toBeTruthy()
+    expect(btn!.attributes('disabled')).toBeDefined()
+    await btn!.trigger('click')
+    await flushPromises()
+    // Nothing expanded, nothing fetched beyond the probe.
+    expect(wrapper.find('.file-tree .ftv-dir-row[data-path="web"]').attributes('aria-expanded')).toBe('false')
+    // The probe asks the server for the configured limit (default 500).
+    const probe = vi.mocked(fetch).mock.calls.map(c => String(c[0])).find(u => u.startsWith('/api/dir/tree?'))
+    expect(probe).toContain('max=500')
+    wrapper.unmount()
+    vi.unstubAllGlobals()
+  })
+
+  it('re-probes and blocks when the limit setting is lowered', async () => {
+    const wrapper = await mountTreeView()
+    expect(wrapper.findAll('.toolbar-btn').some(b => (b.attributes('title') || '') === '展开全部目录')).toBe(true)
+
+    // The limit is a setting; the open tree must follow it without a reload.
+    mocks.mockLocalConfigProxy.current!.fileTreeExpandLimit = 2
+    await flushPromises()
+    const blocked = wrapper.findAll('.toolbar-btn')
+      .find(b => (b.attributes('title') || '') === '文件太多（超过 2 项），不能全部展开')
+    expect(blocked, 'button must follow the configured limit').toBeTruthy()
+    expect(blocked!.attributes('disabled')).toBeDefined()
     wrapper.unmount()
     vi.unstubAllGlobals()
   })

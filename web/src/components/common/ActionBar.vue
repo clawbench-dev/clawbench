@@ -181,6 +181,8 @@ interface HiddenItem {
 }
 
 const hiddenItems = ref<HiddenItem[]>([])
+/** Buttons currently folded into the menu — the menu rows are read from them. */
+let hiddenEls: HTMLElement[] = []
 /** The row whose second level is on screen, or null for the first level. */
 const activeSub = ref<HiddenItem | null>(null)
 const menuItemCount = computed(() =>
@@ -188,9 +190,11 @@ const menuItemCount = computed(() =>
 )
 
 // Reopening the menu must start at the first level, never on the language
-// list the user happened to open last time.
+// list the user happened to open last time. Opening also re-reads the labels:
+// a folded button's wording can change while it sits in the menu.
 watch(menuOpen, (open) => {
-  if (!open) activeSub.value = null
+  if (open) syncHiddenItems()
+  else activeSub.value = null
 })
 
 let stopDrag: (() => void) | null = null
@@ -404,29 +408,47 @@ function measure(): void {
     lastFoldCount = visibleCount
   }
   const hidden = kids.slice(visibleCount)
+  hiddenEls = hidden
+  syncHiddenItems()
 
   pinned.forEach(({ el, prev }) => { el.style.flex = prev })
 
-  // ── 2. Menu items + scroll affordances ──
-  // The menu entry's text is the button's own `title` / `aria-label`: with no
-  // visible label anywhere, that is the only place the wording lives, and the
-  // menu is where the user needs it spelled out.
-  hiddenItems.value = hidden
+  updateScrollState()
+}
+
+/**
+ * Rebuild the menu rows from the folded buttons.
+ *
+ * The menu entry's text is the button's own `title` / `aria-label`: with no
+ * visible label anywhere, that is the only place the wording lives. That
+ * wording can change while the button is folded (a toggle that says "expand
+ * all" and later "collapse all"), so the rows cannot be a snapshot taken at
+ * the last measure — they are re-read whenever the menu opens and whenever a
+ * folded button's title/disabled state changes.
+ */
+function syncHiddenItems(): void {
+  const next = hiddenEls
     .filter(el => el.getAttribute('title') || el.getAttribute('aria-label'))
     .map((el, i) => {
-    const children = props.submenu?.(el) || undefined
-    return {
-      key: i,
-      label: el.getAttribute('title') || el.getAttribute('aria-label') || '',
-      iconHtml: el.querySelector('svg')?.outerHTML || '',
-      disabled: (el as HTMLButtonElement).disabled === true,
-      run: () => el.click(),
-      ...(children && children.length > 0 ? { children } : {}),
-    }
+      const children = props.submenu?.(el) || undefined
+      return {
+        key: i,
+        label: el.getAttribute('title') || el.getAttribute('aria-label') || '',
+        iconHtml: el.querySelector('svg')?.outerHTML || '',
+        disabled: (el as HTMLButtonElement).disabled === true,
+        run: () => el.click(),
+        ...(children && children.length > 0 ? { children } : {}),
+      }
+    })
+  // Skip the assignment when nothing visible changed: the attribute observer
+  // fires on every Vue patch of these buttons, and rewriting the array would
+  // re-render the open menu for nothing.
+  const unchanged = next.length === hiddenItems.value.length && next.every((item, i) => {
+    const prev = hiddenItems.value[i]
+    return item.label === prev.label && item.iconHtml === prev.iconHtml && item.disabled === prev.disabled
   })
+  if (!unchanged) hiddenItems.value = next
   if (hiddenItems.value.length === 0 && !props.alwaysMore) menuOpen.value = false
-
-  updateScrollState()
 }
 
 function updateScrollState(): void {
@@ -541,6 +563,16 @@ onMounted(() => {
   if (typeof MutationObserver !== 'undefined' && rootRef.value) {
     childObserver = new MutationObserver(() => schedule())
     childObserver.observe(rootRef.value, { childList: true })
+    // A folded button's title / disabled state can change while it is out of
+    // sight; the open menu must follow instead of keeping the old wording.
+    labelObserver = new MutationObserver(() => {
+      if (hiddenEls.length) syncHiddenItems()
+    })
+    labelObserver.observe(rootRef.value, {
+      attributes: true,
+      subtree: true,
+      attributeFilter: ['title', 'aria-label', 'disabled'],
+    })
   }
 })
 
@@ -549,6 +581,8 @@ onBeforeUnmount(() => {
   observer = null
   childObserver?.disconnect()
   childObserver = null
+  labelObserver?.disconnect()
+  labelObserver = null
   if (frame) cancelAnimationFrame(frame)
   stopDrag?.()
   stopDrag = null
@@ -563,6 +597,7 @@ onBeforeUnmount(() => {
 // not work either: reading the DOM inside the getter tracks nothing reactive.
 // A MutationObserver is what actually sees the slot content change.
 let childObserver: MutationObserver | null = null
+let labelObserver: MutationObserver | null = null
 </script>
 
 <style scoped>

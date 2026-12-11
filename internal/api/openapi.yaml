@@ -5292,6 +5292,37 @@ paths:
         "200":
           description: 目录条目（items 为 DirEntry 数组）
 
+  /api/dir/tree:
+    get:
+      tags: [Files]
+      summary: 一次取回整棵目录树
+      description: |
+        文件管理器「全部展开」用：一次返回 `path` 下整棵子树（`children` 内联），
+        省掉逐目录请求。条目与 `/api/dir` 相同，但按客户端同样的规则剪掉噪声目录
+        （node_modules/.git/dist/coverage/.clawbench-web）和隐藏项（`hidden=0` 时）。
+
+        `max` 是条目预算：超过就停止并返回 `truncated: true`（`items` 为已走到的部分），
+        客户端据此禁止「全部展开」，而不是渲染一棵过大的树。目录符号链接会列出但不深入。
+      operationId: dirTree
+      parameters:
+        - name: path
+          in: query
+          schema:
+            type: string
+        - name: max
+          in: query
+          schema:
+            type: integer
+            default: 3000
+        - name: hidden
+          in: query
+          schema:
+            type: string
+            enum: ["0", "1"]
+      responses:
+        "200":
+          description: items（DirTreeNode 数组）、count（已计数条目）、truncated（是否超出预算）
+
   /api/dir/create:
     post:
       tags: [Files]

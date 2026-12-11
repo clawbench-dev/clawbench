@@ -15,7 +15,9 @@ vi.mock('vue-i18n', async (importOriginal) => {
 
 vi.mock('@/utils/fileIcon', () => ({
   buildPathThumbUrl: (path: string) => `http://localhost/thumb/${path}`,
+  getFileIconUrlSync: () => undefined,
   getFileIconUrl: vi.fn().mockResolvedValue('http://localhost/icon.svg'),
+  getFolderIconUrlSync: () => undefined,
   getFolderIconUrl: vi.fn().mockResolvedValue('http://localhost/folder.svg'),
 }))
 

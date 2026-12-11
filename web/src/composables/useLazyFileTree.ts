@@ -45,6 +45,20 @@ interface DirItem {
   modified?: string
 }
 
+/** One node of the bulk `/api/dir/tree` response (children inlined). */
+interface TreeItem extends DirItem {
+  children?: TreeItem[]
+}
+
+export interface BulkTreeResult {
+  /** The whole subtree, every directory already `loaded`. */
+  nodes: LazyTreeNode[]
+  /** Entries counted (files + directories, after pruning). */
+  count: number
+  /** True when the server stopped at `max` — the tree is bigger than that. */
+  truncated: boolean
+}
+
 export interface LazyFileTree {
   roots: Ref<LazyTreeNode[]>
   loading: Ref<boolean>
@@ -59,6 +73,10 @@ export interface LazyFileTree {
   /** Monotonic id bumped on every root load / clear. Long-running bulk loads
    *  (expand-all) compare against it to abort when the tree was swapped. */
   currentEpoch: () => number
+  /** Whole subtree in one request. Returns `truncated` when it exceeds `max`. */
+  fetchFullTree: (max: number) => Promise<BulkTreeResult>
+  /** Swap the roots for a fully loaded tree (expand-all's one-shot load). */
+  replaceRoots: (nodes: LazyTreeNode[]) => void
   clear: () => void
 }
 
@@ -165,6 +183,44 @@ export function useLazyFileTree(showHidden: Ref<boolean>): LazyFileTree {
     return task
   }
 
+  function toNodes(items: TreeItem[], base: string): LazyTreeNode[] {
+    const out: LazyTreeNode[] = []
+    for (const it of items || []) {
+      const name = it?.name
+      if (!name) continue
+      const isDir = it.type === 'dir'
+      const path = base ? joinPath(base, name) : name
+      out.push({
+        path,
+        name,
+        isDir,
+        children: isDir ? toNodes(it.children || [], path) : [],
+        // The bulk endpoint already delivered the whole subtree.
+        loaded: true,
+        loading: false,
+        modified: it.modified,
+        file: isDir ? undefined : { path, size: it.size, type: it.type, modified: it.modified },
+      })
+    }
+    return out
+  }
+
+  async function fetchFullTree(max: number): Promise<BulkTreeResult> {
+    const query = `path=${encodeURIComponent(rootDir)}&max=${max}&hidden=${showHidden.value ? 1 : 0}`
+    const resp = await fetch('/api/dir/tree?' + query)
+    if (!resp.ok) throw new Error('tree fetch failed')
+    const data = await resp.json()
+    return {
+      nodes: toNodes(Array.isArray(data.items) ? data.items : [], ''),
+      count: typeof data.count === 'number' ? data.count : 0,
+      truncated: data.truncated === true,
+    }
+  }
+
+  function replaceRoots(nodes: LazyTreeNode[]): void {
+    roots.value = nodes
+  }
+
   function clear(): void {
     requestSeq++
     epoch++
@@ -174,5 +230,5 @@ export function useLazyFileTree(showHidden: Ref<boolean>): LazyFileTree {
     rootDir = ''
   }
 
-  return { roots, loading, error, loadRoot, ensureLoaded, whenReady, currentEpoch, clear }
+  return { roots, loading, error, loadRoot, ensureLoaded, whenReady, currentEpoch, fetchFullTree, replaceRoots, clear }
 }

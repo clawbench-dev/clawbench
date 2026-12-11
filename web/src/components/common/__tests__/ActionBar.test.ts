@@ -225,6 +225,41 @@ describe('ActionBar — folding (menu mode)', () => {
     expect(texts.some(t => t.includes('Delete'))).toBe(true)
   })
 
+  it('re-reads a folded entry’s text when the button’s title changes', async () => {
+    // The file manager's expand-all button says "expand all" and later
+    // "collapse all". Folded into the menu, the open menu must follow the
+    // button instead of keeping the wording it had at the last measure.
+    const title = ref('Expand all')
+    const barRef = ref<{ measure: () => void } | null>(null)
+    const Comp = defineComponent({
+      render: () => h(ActionBar, { ref: barRef }, {
+        default: () => h('button', { class: 'btn', title: title.value }, [h('span', { class: 'icon' })]),
+      }),
+    })
+    const wrapper = mount(Comp, { global: { plugins: [i18n] }, attachTo: document.body })
+    const bar = wrapper.element as HTMLElement
+    Object.defineProperty(bar, 'clientWidth', { configurable: true, value: 40 })
+    const btn = bar.querySelector('button.btn') as HTMLElement
+    btn.getBoundingClientRect = () => ({
+      width: 300, left: 0, right: 300, top: 0, bottom: 0, height: 0, x: 0, y: 0, toJSON: () => ({}),
+    }) as DOMRect
+
+    barRef.value!.measure()
+    await nextTick()
+    await wrapper.find('[data-ab-more]').trigger('click')
+    await flushPromises()
+    const texts = () => Array.from(document.body.querySelectorAll('.ab-menu-item'))
+      .map(el => el.textContent ?? '')
+    expect(texts().some(t => t.includes('Expand all'))).toBe(true)
+
+    title.value = 'Collapse all'
+    await nextTick()
+    await flushPromises()
+    expect(texts().some(t => t.includes('Collapse all'))).toBe(true)
+    expect(texts().some(t => t.includes('Expand all'))).toBe(false)
+    wrapper.unmount()
+  })
+
   it('shows the more button even with nothing folded when the host owns menu entries', async () => {
     const { wrapper, measure } = mountBar({ count: 2, sizes: { icon: 60, available: 500 }, alwaysMore: true })
     measure()
