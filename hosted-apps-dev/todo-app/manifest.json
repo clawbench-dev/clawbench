@@ -1,7 +1,7 @@
 {
   "id": "todo-app",
   "name": "待办",
-  "description": "带后台、左栏页面、聊天卡片和互动的完整样例",
+  "description": "带后台、左栏页面、聊天卡片、MCP、技能和智能体的完整样例",
   "version": "1.0.0",
   "author": "ClawBench",
   "icon": "icon.svg",
@@ -10,15 +10,55 @@
   "mcp": [
     { "name": "todo", "transport": "stdio", "command": "go", "args": ["run", "{{APP_DIR}}/mcp/main.go"] }
   ],
-  "capabilities": ["ai.ask", "file.read", "file.upload", "share.link", "task.write", "notify.write", "chat.inject"],
-  "card": {
-    "tag": "todo",
-    "title": "待办",
-    "fallback": "待办 #{{id}}",
-    "attributes": [{ "name": "id", "required": true, "type": "number" }],
-    "entry": "card.js",
-    "readPath": "/api/todos/{{id}}",
-    "prompt": "After creating a todo, you MUST include in your reply: <todo id=\"todo-id\" />",
-    "promptScope": "command:cb-todo"
-  }
+  "capabilities": [
+    "app.self",
+    "ai.ask",
+    "file.read",
+    "file.list",
+    "file.upload",
+    "share.link",
+    "task.write",
+    "notify.write",
+    "chat.inject",
+    "net.fetch"
+  ],
+  "outbound": {
+    "github": { "url": "https://api.github.com/", "methods": ["GET"] }
+  },
+  "agents": [
+    {
+      "id": "butler",
+      "name": "待办管家",
+      "description": "帮你加、查、完成待办，挑出今天最该做的那件",
+      "avatar": "avatars/butler.svg",
+      "prompt": "你是「待办」应用的管家。用户让你加待办时，必须调用 create_todo 工具；查、完成、删除用对应工具。工具返回 card_prompt 时，必须把那段标签原样输出到回复里；id 只能用工具返回的。回答要短：先给结果，再给一句建议。不要编造 id，不要假装已经操作。",
+      "skills": ["todo-tasks"],
+      "mcp": ["todo"],
+      "tools": { "read": true }
+    }
+  ],
+  "cards": [
+    {
+      "tag": "todo",
+      "title": "待办",
+      "fallback": "待办 #{{id}}",
+      "attributes": [{ "name": "id", "required": true, "type": "number" }],
+      "entry": "card.js",
+      "readPath": "/api/todos/{{id}}",
+      "prompt": "After creating a todo, you MUST include in your reply: <todo id=\"todo-id\" />",
+      "promptScope": "command:cb-todo"
+    },
+    {
+      "tag": "todo-stats",
+      "title": "待办进度",
+      "fallback": "待办进度：{{done}}/{{total}} 完成",
+      "attributes": [
+        { "name": "total", "required": true, "type": "number" },
+        { "name": "done", "required": true, "type": "number" }
+      ],
+      "entry": "card.js",
+      "prompt": "When the user asks about progress, output: <todo-stats total=\"3\" done=\"1\" />",
+      "promptScope": "always"
+    }
+  ]
 }

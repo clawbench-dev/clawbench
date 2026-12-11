@@ -418,26 +418,34 @@ func friendly(err error) error {
 
 // readCardPrompt 取清单里给 cb-todo 作用域声明的卡片提示。
 //
-// 与主进程 cardkit.PromptsFor 同一来源（应用自己的 manifest.json），新建待办
-// 后原样交给模型，前端才能把 <todo id="..." /> 渲染成卡片。
+// 与主进程 cardkit 同一来源（应用自己的 manifest.json），新建待办后原样交给
+// 模型，前端才能把 <todo id="..." /> 渲染成卡片。清单现在用 cards 数组；旧的
+// 单张 card 写法仍然读，避免样例回退时静默失效。
 func readCardPrompt(appDir string) string {
 	raw, err := os.ReadFile(filepath.Join(appDir, "manifest.json"))
 	if err != nil {
 		return ""
 	}
+	type cardDecl struct {
+		Prompt      string `json:"prompt"`
+		PromptScope string `json:"promptScope"`
+	}
 	var m struct {
-		Card *struct {
-			Prompt      string `json:"prompt"`
-			PromptScope string `json:"promptScope"`
-		} `json:"card"`
+		Card  *cardDecl  `json:"card"`
+		Cards []cardDecl `json:"cards"`
 	}
-	if err := json.Unmarshal(raw, &m); err != nil || m.Card == nil {
+	if err := json.Unmarshal(raw, &m); err != nil {
 		return ""
 	}
-	if m.Card.PromptScope != cardScope {
-		return ""
+	if m.Card != nil && m.Card.PromptScope == cardScope {
+		return strings.TrimSpace(m.Card.Prompt)
 	}
-	return strings.TrimSpace(m.Card.Prompt)
+	for _, c := range m.Cards {
+		if c.PromptScope == cardScope {
+			return strings.TrimSpace(c.Prompt)
+		}
+	}
+	return ""
 }
 
 // ── MCP stdio 协议 ────────────────────────────────────────────────
@@ -560,7 +568,20 @@ func (s *server) listTodos(ctx context.Context, id json.RawMessage) rpcResponse 
 	if resp.Todos == nil {
 		resp.Todos = []todo{}
 	}
-	return toolJSON(id, map[string]any{"todos": resp.Todos})
+	out := map[string]any{"todos": resp.Todos}
+	// The progress card carries its numbers in the tag attributes, so the tool
+	// can hand the model an exact tag instead of asking it to count.
+	done := 0
+	for _, t := range resp.Todos {
+		if t.Done {
+			done++
+		}
+	}
+	out["card_prompt"] = fmt.Sprintf(
+		"如果用户在问进度或完成情况，输出：<todo-stats total=\"%d\" done=\"%d\" />",
+		len(resp.Todos), done,
+	)
+	return toolJSON(id, out)
 }
 
 func (s *server) createTodo(ctx context.Context, id json.RawMessage, args json.RawMessage) rpcResponse {
