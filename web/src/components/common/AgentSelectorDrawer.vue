@@ -61,9 +61,6 @@
             <span class="wf-pick-desc">{{ wf.description || t('workflow.list.noDescription') }}</span>
             <span class="wf-pick-meta">{{ t('workflow.list.nodeCount', { n: wf.nodeCount }) }}</span>
           </span>
-          <span v-if="wf.preview" class="wf-pick-shape">
-            <WorkflowShape :nodes="wf.preview.nodes" :edges="wf.preview.edges" />
-          </span>
           <ChevronRight :size="14" class="wf-pick-arrow" />
         </button>
         <div v-if="workflows.length === 0" class="wf-pick-empty">
@@ -218,7 +215,6 @@ import AgentIcon from '@/components/common/AgentIcon.vue'
 import PanelSkeleton from '@/components/common/PanelSkeleton.vue'
 import GroupModeHint from '@/components/common/GroupModeHint.vue'
 import SegmentedTabs from '@/components/common/SegmentedTabs.vue'
-import WorkflowShape from '@/components/workflow/WorkflowShape.vue'
 import { listWorkflows, type WorkflowSummary } from '@/components/workflow/api'
 import { useListNav } from '@/composables/useListNav'
 import { useListKeys } from '@/composables/useListKeys'
@@ -1006,17 +1002,6 @@ watch(() => props.open, async (val) => {
 .wf-pick-meta {
   font-size: var(--font-size-2xs);
   color: var(--text-muted, #999);
-}
-
-.wf-pick-shape {
-  flex: none;
-  display: inline-flex;
-  align-items: center;
-  max-width: calc(120 * var(--dp));
-  padding: calc(3 * var(--dp)) calc(6 * var(--dp));
-  border: 1px solid var(--border-color, #e5e5e5);
-  border-radius: var(--radius-sm);
-  background: var(--bg-primary);
 }
 
 .wf-pick-arrow {

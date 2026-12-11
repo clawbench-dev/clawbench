@@ -177,11 +177,22 @@
                     <Split :size="11" />
                     <span>{{ t('session.forkCount', { n: row.childCount }) }}</span>
                   </button>
-                  <div v-if="workflowRows[row.session.id] && workflowRows[row.session.id].totalNodes" class="session-wf-progress" :data-tone="runStatusTone(workflowRows[row.session.id].status)">
-                    <div
-                      class="session-wf-progress-fill"
-                      :style="{ width: workflowPercent(row.session.id) + '%' }"
-                    ></div>
+                  <!-- 运行进度：一步一个点、点之间连线。状态文字在下一行已经
+                       写了「运行中 · 3/5 步」，所以这里纯装饰，不再重复朗读。 -->
+                  <div
+                    v-if="workflowTracks[row.session.id]?.length"
+                    class="session-wf-track"
+                    :data-tone="runStatusTone(workflowRows[row.session.id].status)"
+                    aria-hidden="true"
+                  >
+                    <template v-for="(step, i) in workflowTracks[row.session.id]" :key="i">
+                      <span
+                        v-if="i > 0"
+                        class="session-wf-link"
+                        :class="{ done: workflowTracks[row.session.id][i - 1].state === 'done' }"
+                      />
+                      <span class="session-wf-node" :data-state="step.state" />
+                    </template>
                   </div>
                   <div v-if="row.session.tags && row.session.tags.length" class="session-item-tags">
                     <span
@@ -343,6 +354,7 @@ import SessionTagFilterBar from '@/components/session/SessionTagFilterBar.vue'
 import AgentIcon from '@/components/common/AgentIcon.vue'
 import { Workflow } from 'lucide-vue-next'
 import { getRunBySession, runStatusKey, runStatusTone } from '@/components/workflow/api'
+import { buildRunTrack } from '@/components/workflow/runTrack'
 import GroupMemberStack from '@/components/session/GroupMemberStack.vue'
 import { tagAccentStyle } from '@/utils/tagColor.ts'
 import { useAgents } from '@/composables/useAgents'
@@ -754,11 +766,14 @@ function workflowStatusLabel(sessionId) {
   return t(`workflow.status.${runStatusKey(run.status)}`)
 }
 
-function workflowPercent(sessionId) {
-  const run = workflowRows.value[sessionId]
-  if (!run || !run.totalNodes) return 0
-  return Math.min(100, Math.round((run.doneNodes / run.totalNodes) * 100))
-}
+/** 每个运行会话一条进度轨道（点的状态见 buildRunTrack）。 */
+const workflowTracks = computed(() => {
+  const out = {}
+  for (const [sessionId, run] of Object.entries(workflowRows.value)) {
+    out[sessionId] = buildRunTrack(run)
+  }
+  return out
+})
 
 const visibleRows = computed(() => {
   void runningSessionsVersion.value
@@ -2184,40 +2199,60 @@ onUnmounted(() => {
   background: currentColor;
 }
 
-.session-wf-progress {
-  height: calc(3 * var(--dp));
-  margin-top: 3px;
-  border-radius: var(--radius-full);
-  background: rgba(100, 100, 100, 0.12);
+/* 运行进度轨道：一个点代表一步，点之间用短线连起来。
+   不做动画——「在推进」已经由状态文字和行底部的光带表达，这里只画到哪一步了。 */
+.session-wf-track {
+  display: flex;
+  align-items: center;
+  margin-top: calc(4 * var(--dp));
+  max-width: 100%;
   overflow: hidden;
 }
 
-.session-wf-progress-fill {
-  height: 100%;
-  border-radius: var(--radius-full);
+.session-wf-node {
+  flex: none;
+  width: calc(6 * var(--dp));
+  height: calc(6 * var(--dp));
+  box-sizing: border-box;
+  border: calc(1.5 * var(--dp)) solid var(--border-color, #ccc);
+  border-radius: 50%;
+  background: transparent;
+}
+
+.session-wf-node[data-state='done'] {
+  border-color: var(--accent-color);
   background: var(--accent-color);
-  transition: width var(--duration-slow);
 }
 
-.session-wf-progress[data-tone='ok'] .session-wf-progress-fill {
-  background: var(--color-success, #2f9e44);
+.session-wf-node[data-state='active'] {
+  border-color: var(--accent-color);
+  /* 当前这一步：空心点外面加一圈淡光，和「已完成」区分开，又不需要动画。 */
+  box-shadow: 0 0 0 calc(2 * var(--dp)) color-mix(in srgb, var(--accent-color) 28%, transparent);
 }
 
-.session-wf-progress[data-tone='bad'] .session-wf-progress-fill {
+.session-wf-node[data-state='failed'] {
+  border-color: var(--color-danger, #d33);
   background: var(--color-danger, #d33);
 }
 
-/* 运行中的不确定进度。不用 CSS 动画：这个文件的 prefers-reduced-motion 守卫
-   故意禁止状态槽 opt-out（动效是状态信道，见 sessionStatusSlot.css.test），
-   而工作流进度不靠动画区分状态——文字已经写了「运行中 · 3/5 步」。所以给
-   progressbar 一个静态的 35% 宽度＋条纹底色表示「在推进」，不消耗动效信道。 */
-.session-wf-progress[data-tone='running'] .session-wf-progress-fill,
-.session-wf-progress[data-tone='waiting'] .session-wf-progress-fill {
-  background: repeating-linear-gradient(
-    -45deg,
-    var(--accent-color) 0 calc(4 * var(--dp)),
-    color-mix(in srgb, var(--accent-color) 55%, transparent) calc(4 * var(--dp)) calc(8 * var(--dp))
-  );
+.session-wf-track[data-tone='ok'] .session-wf-node[data-state='done'] {
+  border-color: var(--color-success, #2f9e44);
+  background: var(--color-success, #2f9e44);
+}
+
+.session-wf-link {
+  flex: none;
+  width: calc(8 * var(--dp));
+  height: calc(1.5 * var(--dp));
+  background: var(--border-color, #ccc);
+}
+
+.session-wf-link.done {
+  background: var(--accent-color);
+}
+
+.session-wf-track[data-tone='ok'] .session-wf-link.done {
+  background: var(--color-success, #2f9e44);
 }
 
 .session-item-model {

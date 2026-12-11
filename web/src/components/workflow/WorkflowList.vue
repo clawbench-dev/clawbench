@@ -56,10 +56,6 @@
           {{ wf.description || t('workflow.list.noDescription') }}
         </p>
 
-        <div v-if="wf.preview" class="workflow-card-shape">
-          <WorkflowShape :nodes="wf.preview.nodes" :edges="wf.preview.edges" />
-        </div>
-
         <div class="workflow-card-facts">
           <span class="wf-fact">
             <Network :size="11" />
@@ -555,20 +551,6 @@ defineExpose({ reload: load })
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-/* 形状条：按层压扁的节点串。宽度随内容收缩，别让一张只画一个方块的图
-   在整行宽的框里空着。 */
-.workflow-card-shape {
-  display: inline-flex;
-  align-self: flex-start;
-  max-width: 100%;
-  box-sizing: border-box;
-  min-height: calc(22 * var(--dp));
-  padding: calc(3 * var(--dp)) calc(7 * var(--dp));
-  border: 1px solid var(--border-color);
-  border-radius: var(--radius-sm);
-  background: var(--bg-primary);
 }
 
 .workflow-card-foot {
