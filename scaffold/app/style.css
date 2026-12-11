@@ -6,18 +6,17 @@
  *   2. 颜色和字号尽量用下面这些变量，主题切换时才能跟着变。
  */
 
-:root {
-  /* 平台注入的变量名以 index.html 里 style.css 的注入说明为准；
-     这里给的是兜底值，平台没注入时也不会变成黑底白字。 */
+.app {
+  /* 变量定义在自己的根元素上，不写 :root——同页渲染下 :root 就是 ClawBench 的
+     根，变量名撞了会改到主界面。平台注入的变量名以 index.html 里的注入说明
+     为准；这里给的是兜底值，平台没注入时也不会变成黑底白字。 */
   --app-fg: #1f2328;
   --app-fg-dim: #656d76;
   --app-bg: #ffffff;
   --app-border: #d0d7de;
   --app-accent: #2f81f7;
   --app-radius: 8px;
-}
 
-.app {
   box-sizing: border-box;
   padding: 16px;
   font-size: 14px;

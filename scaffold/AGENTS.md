@@ -72,15 +72,21 @@ await fetch('https://api.xxx.com')    // 绕过出站白名单
 
 ```css
 /* 错 */
-body { background: #000; }     /* 主界面跟着变黑 */
-* { font-family: 'Comic Sans'; } /* 整个 ClawBench 变样 */
+body { background: #000; }        /* 主界面跟着变黑 */
+* { font-family: 'Comic Sans'; }  /* 整个 ClawBench 变样 */
+html, body { height: 100%; }      /* 改的是主界面的高度 */
+:root { --bg: #000; }             /* 撞上平台的同名变量，整站配色跟着变 */
 
 /* 对 */
-.my-app { background: var(--app-bg); }
+.my-app {
+  --my-bg: #000;                  /* 变量定义在自己的根元素上 */
+  background: var(--my-bg);
+}
 ```
 
 应用和主界面在**同一个页面**里跑（没有 iframe 隔着），你的样式会漏出去。全部样式都
-应当挂在你自己的那一层根元素下面，或者用 Vue 的 `<style scoped>`。
+应当挂在你自己的那一层根元素下面，或者用 Vue 的 `<style scoped>`。**变量也不要写在
+`:root`**——那等于定义在主界面的根上。
 
 ### 规矩 3：不要往 `window` 上挂东西
 

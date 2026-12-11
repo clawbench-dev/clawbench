@@ -7,7 +7,9 @@
 <style>
   /* 配色与度量都收敛在这里：页面跑在平台左栏里，宽度常常只有 380-480，
      所以字号/间距按"窄面板"设计，宽度够时才往上加留白。 */
-  :root {
+  /* 变量定义在应用根容器上，不写 :root：同页渲染下 :root 就是 ClawBench 的
+     根，写在这里会覆盖平台的同名变量。 */
+  .app {
     color-scheme: light;
     --bg: #f7f8fa;
     --surface: #ffffff;
@@ -32,7 +34,7 @@
     --radius-md: 12px;
     --radius-lg: 16px;
   }
-  html[data-theme="dark"] {
+  .app[data-theme="dark"] {
     color-scheme: dark;
     --bg: #0e1116;
     --surface: #161a20;
@@ -55,18 +57,17 @@
     --shadow-md: 0 1px 2px rgba(0, 0, 0, .35), 0 14px 28px -12px rgba(0, 0, 0, .6);
   }
 
-  * { box-sizing: border-box; }
-  html, body { height: 100%; }
-  body {
-    margin: 0;
-    background: var(--bg);
+  /* 所有选择器都限定在 .app 内：同页渲染下应用样式和主界面在同一个文档里，
+     裸写 * / body / button 会改到整个 ClawBench。 */
+  .app, .app * { box-sizing: border-box; }
+  .app {
     color: var(--text);
     font: 14px/1.55 ui-sans-serif, system-ui, -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
     -webkit-font-smoothing: antialiased;
   }
-  button, input { font: inherit; color: inherit; }
-  button { cursor: pointer; }
-  :focus-visible { outline: none; box-shadow: var(--ring); }
+  .app button, .app input { font: inherit; color: inherit; }
+  .app button { cursor: pointer; }
+  .app :focus-visible { outline: none; box-shadow: var(--ring); }
 
   .app {
     max-width: 780px;
@@ -1127,8 +1128,11 @@
 
   // ── 事件绑定 ──────────────────────────────────────────────────
   window.clawbench.onContext((ctx) => {
-    document.documentElement.dataset.theme = ctx.themeBase
-    document.documentElement.style.colorScheme = ctx.themeBase
+    // 只改应用自己的根容器。改 document.documentElement 等于改主界面的主题。
+    const root = document.querySelector('.app')
+    if (!root) return
+    root.dataset.theme = ctx.themeBase
+    root.style.colorScheme = ctx.themeBase
   })
 
   // AI 每完成一轮对话、或聊天卡片改过数据，平台都会说一声"可能变了"。
