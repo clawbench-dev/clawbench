@@ -105,7 +105,7 @@
             :disabled="creating"
             @click="createFromTemplate(opt.id)"
           >
-            <span class="workflow-template-icon" :data-template="opt.id">
+            <span class="workflow-template-icon">
               <component :is="opt.icon" :size="17" />
             </span>
             <span class="workflow-template-main">
@@ -295,8 +295,12 @@ async function createFromTemplate(id: TemplateId) {
   if (creating.value) return
   creating.value = true
   try {
+    const opt = TEMPLATE_OPTIONS.find((o) => o.id === id)
     const detail = await createWorkflow({
       name: defaultTemplateName(id),
+      // 模板的说明先当描述用：新建完的流程在列表里就能看出它是干什么的，
+      // 用户在画布里随时可以改写。
+      description: opt ? t(opt.descKey) : '',
       graph: buildTemplateGraph(id),
     })
     pickerOpen.value = false
