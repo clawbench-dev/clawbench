@@ -260,15 +260,62 @@ func TestServeAppInvoke_ErrorPaths(t *testing.T) {
 	}
 }
 
-func TestServeAppInvoke_RejectsFileWrite(t *testing.T) {
+// TestServeAppInvoke_FileWriteEscapesProject pins the write-side path guard:
+// lexical traversal, a missing parent, and both kinds of symlink escape.
+func TestServeAppInvoke_FileWriteEscapesProject(t *testing.T) {
 	_, reg := setupAppHost(t)
 	frontendApp(t, reg, `["file.write"]`)
 
-	w := httptest.NewRecorder()
-	ServeAppInvoke(w, httptest.NewRequest(http.MethodPost, "/api/apps/lite/invoke",
-		strings.NewReader(`{"capability":"file.write","payload":{}}`)))
-	if w.Code != http.StatusForbidden {
-		t.Fatalf("status %d, want 403 (frontend apps have no workspace): %s", w.Code, w.Body.String())
+	projectDir := t.TempDir()
+	outsideDir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(projectDir, "docs"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	invoke := func(path, content string) *httptest.ResponseRecorder {
+		r := withProjectCookie(httptest.NewRequest(http.MethodPost, "/api/apps/lite/invoke",
+			strings.NewReader(`{"capability":"file.write","payload":{"path":"`+path+`","content":"`+content+`"}}`)), projectDir)
+		w := httptest.NewRecorder()
+		testRouter(r).ServeHTTP(w, r)
+		return w
+	}
+
+	if w := invoke("docs/ok.md", "ok"); w.Code != http.StatusOK {
+		t.Fatalf("in-project write: %d %s", w.Code, w.Body.String())
+	}
+	if data, err := os.ReadFile(filepath.Join(projectDir, "docs", "ok.md")); err != nil || string(data) != "ok" {
+		t.Fatalf("in-project content = %q, err = %v", data, err)
+	}
+
+	if w := invoke("../outside.txt", "x"); w.Code != http.StatusForbidden {
+		t.Fatalf("lexical escape: %d, want 403", w.Code)
+	}
+	if w := invoke("missing/a.txt", "x"); w.Code != http.StatusForbidden {
+		t.Fatalf("missing parent: %d, want 403", w.Code)
+	}
+
+	// A symlinked directory inside the project must not let a NEW file land
+	// outside: the parent's real path is what gets checked.
+	if err := os.Symlink(outsideDir, filepath.Join(projectDir, "link")); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	if w := invoke("link/evil.txt", "x"); w.Code != http.StatusForbidden {
+		t.Fatalf("symlinked parent: %d, want 403", w.Code)
+	}
+	if _, err := os.Stat(filepath.Join(outsideDir, "evil.txt")); !os.IsNotExist(err) {
+		t.Fatal("a file escaped through a symlinked parent")
+	}
+
+	// An existing symlink file is refused even if its target is inside, because
+	// following it would write somewhere other than the named path.
+	if err := os.WriteFile(filepath.Join(projectDir, "real.md"), []byte("real"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(projectDir, "real.md"), filepath.Join(projectDir, "alias.md")); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	if w := invoke("alias.md", "changed"); w.Code != http.StatusForbidden {
+		t.Fatalf("symlinked target: %d, want 403", w.Code)
 	}
 }
 

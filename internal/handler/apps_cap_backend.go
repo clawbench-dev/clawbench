@@ -342,6 +342,23 @@ func ServeAppFileRead(w http.ResponseWriter, r *http.Request) {
 	_ = executeCapability(c)
 }
 
+// ServeAppFileWrite 处理 POST /api/apps/_write：写当前项目里的一个文件。
+func ServeAppFileWrite(w http.ResponseWriter, r *http.Request) {
+	if !requireMethod(w, r, http.MethodPost) {
+		return
+	}
+	req, ok := readAppPayload(w, r)
+	if !ok {
+		return
+	}
+	c, ok := newBackendCall(w, r, req.AppID, apphost.CapabilityFileWrite)
+	if !ok {
+		return
+	}
+	c.Payload = req.Payload
+	_ = executeCapability(c)
+}
+
 // appWorkspaceDir 返回一个带后台应用的 workspace；纯前端或目录缺失时为空串。
 func appWorkspaceDir(id string) string {
 	m, ok := appHost.Registry.Get(id)

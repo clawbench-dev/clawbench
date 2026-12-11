@@ -187,7 +187,7 @@ const r = await clawbench.outbound('weather', { path: 'now', query: { city: 'bei
 | `app.self` | 我是谁：当前项目、有哪些能力 | 是 | 是 | 是 |
 | `file.read` | 读项目里的文件（最多 256KB） | 是 | 是 | 是 |
 | `file.list` | 列项目里的一层目录 | 是 | 是 | 是 |
-| `file.write` | 写自己的私有目录 | 否 | 预留（尚未接线） | 否 |
+| `file.write` | 写项目里的文件（相对项目根，父目录必须已存在） | 是 | 是 | 否 |
 | `file.upload` | 上传一张图片，拿回相对路径（multipart，不是 JSON） | 否（走 `/_upload` 表单） | 是（表单上传） | 否 |
 | `ai.ask` | 问一句 AI，**不建会话、不写对话历史** | 是 | 是 | 是 |
 | `notify.write` | 往通知中心写一条 | 是 | 是 | 是 |

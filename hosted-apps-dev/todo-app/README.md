@@ -22,6 +22,7 @@
 | 粘贴贴图 | 点一条待办（选中），然后 Ctrl+V —— 剪贴板里的截图直接贴进这一条 |
 | 拖进聊天 | 按住一条待办拖到聊天区：`clawbench.dragItem` 把标题、正文和图片写成**一条**附件 |
 | 访问外部 | 「今日一句」经 `net.fetch` 访问清单 `outbound` 里声明的 GitHub zen 接口 |
+| 写项目文件 | 「写入项目」经 `file.write` 把清单写成项目根目录的 `todo-list.md` |
 | 跑命令 | 「备份时间」经 `_script` 在应用私有目录里执行命令，写 `last-backup.txt` |
 | 崩溃重启 | 清单里的 `restartOnFailure` 打开：进程异常退出时平台最多自动重启 3 次 |
 

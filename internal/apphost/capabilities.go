@@ -81,16 +81,14 @@ var capabilitySpecs = []CapabilitySpec{
 	},
 	{
 		Name:      CapabilityFileWrite,
-		Summary:   "写文件（预留：目前没有任何通道能调它）",
-		Transport: TransportNone,
-		Invoke:    false,
-		Backend:   false,
-		Card:      false,
-		// No entry exposes file.write yet. A hosted app writes its own workspace
-		// with ordinary file I/O; the platform channel exists for a future
-		// project-write capability with its own permission model. Unknown names
-		// are still rejected; this one is deliberately declared-but-unwired.
-		Reserved: true,
+		Summary:   "写当前项目里的一个文件（相对项目根，父目录必须已存在）",
+		Transport: TransportJSON,
+		Invoke:    true,
+		Backend:   true,
+		// Cards stay read-only: a card can read its data, but writing project
+		// files is an app-page action. Keeping Card=false also means the card
+		// host's capability list does not need to grow for a write it never does.
+		Card: false,
 	},
 	{
 		Name:      CapabilityFileUpload,

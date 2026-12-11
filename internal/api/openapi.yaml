@@ -509,6 +509,39 @@ paths:
         "404":
           $ref: "#/components/responses/Error"
 
+  /api/apps/_write:
+    post:
+      tags: [Apps]
+      summary: 写当前项目里的一个文件
+      description: |
+        带后台应用凭令牌调用，页面也可经 `/api/apps/{id}/invoke` 代发。路径相对当前
+        项目根，父目录必须已存在；越出项目、穿过符号链接或目标是目录一律 403。
+        写入是原子的（同目录临时文件再改名）。
+      operationId: appsWrite
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                appId:
+                  type: string
+                payload:
+                  type: object
+                  properties:
+                    path:
+                      type: string
+                    content:
+                      type: string
+      responses:
+        "200":
+          description: ok 与 path
+        "400":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+
   /api/apps/_share:
     post:
       tags: [Apps]

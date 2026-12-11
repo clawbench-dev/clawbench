@@ -560,6 +560,19 @@
       <div class="tool-row">
         <span class="tool-icon" aria-hidden="true">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M14 3v5h5"/><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h9l5 5v11a2 2 0 0 1-2 2z"/><path d="M8 13h8"/><path d="M8 17h5"/>
+          </svg>
+        </span>
+        <div class="tool-body">
+          <div class="tool-name">写入项目</div>
+          <div class="tool-desc">把当前清单写成项目根目录的 todo-list.md</div>
+        </div>
+        <button class="btn btn-sm" id="writeProject" type="button">写入</button>
+      </div>
+
+      <div class="tool-row">
+        <span class="tool-icon" aria-hidden="true">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
             <path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7"/><path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/>
           </svg>
         </span>
@@ -1230,6 +1243,21 @@
     }
   }
 
+  // ── 写入项目（file.write） ───────────────────────────────────
+  function todosMarkdown() {
+    const lines = state.todos.map((t) => '- [' + (t.done ? 'x' : ' ') + '] ' + t.title)
+    return '# 待办\n\n' + lines.join('\n') + '\n'
+  }
+
+  async function writeProject() {
+    try {
+      await window.clawbench.writeFile('todo-list.md', todosMarkdown())
+      setHint('已写入项目根目录的 todo-list.md。', 'ok')
+    } catch (err) {
+      setHint(String(err && err.message ? err.message : err), 'error')
+    }
+  }
+
   // ── 备份时间（script.run） ───────────────────────────────────
   async function backup() {
     try {
@@ -1275,6 +1303,7 @@
   $('browse').onclick = browseFiles
   $('zen').onclick = zen
   $('backup').onclick = backup
+  $('writeProject').onclick = writeProject
 
   setFilter('all')
   load()

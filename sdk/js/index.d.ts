@@ -85,6 +85,8 @@ export interface ClawbenchClient {
   invoke<T = unknown>(capability: string, payload?: unknown): Promise<T>
   /** 列项目里的一层目录；需要清单里声明 `file.list`。 */
   list(path?: string): Promise<ClawbenchDirListing>
+  /** 写当前项目里的一个文件；需要清单里声明 `file.write`。 */
+  writeFile(path: string, content: string): Promise<{ ok: boolean; path: string }>
   /** 最近一次收到的宿主环境；还没收到时返回 null。 */
   getContext(): ClawbenchContext | null
   /** 订阅宿主环境变化；注册时已有值会立刻回调一次，返回取消订阅函数。 */
@@ -153,6 +155,7 @@ declare global {
 export declare function getClient(): ClawbenchClient
 export declare function invoke<T = unknown>(capability: string, payload?: unknown): Promise<T>
 export declare function list(path?: string): Promise<ClawbenchDirListing>
+export declare function writeFile(path: string, content: string): Promise<{ ok: boolean; path: string }>
 export declare function getContext(): ClawbenchContext | null
 export declare function onContext(fn: (ctx: ClawbenchContext) => void): () => void
 export declare function onDataChange(fn: () => void): () => void
@@ -184,6 +187,7 @@ declare const _default: {
   getClient: typeof getClient
   invoke: typeof invoke
   list: typeof list
+  writeFile: typeof writeFile
   getContext: typeof getContext
   onContext: typeof onContext
   onDataChange: typeof onDataChange

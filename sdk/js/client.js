@@ -298,6 +298,19 @@
     },
 
     /**
+     * 写当前项目里的一个文件。需要清单里声明 `file.write`。
+     *
+     * 路径相对项目根；父目录必须已经存在，不能越出项目，也不能穿过符号链接。
+     * 写入是原子的（先写临时文件再改名）。
+     */
+    writeFile: function (path, content) {
+      return request('POST', 'invoke', {
+        capability: 'file.write',
+        payload: { path: String(path || ''), content: String(content == null ? '' : content) },
+      })
+    },
+
+    /**
      * 流式调平台代发的能力。onDelta 每收到一段文本调用一次，返回
      * `{text, truncated, finishReason}`。目前只有 `ai.ask` 支持流式。
      *

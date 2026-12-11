@@ -17,6 +17,7 @@
     "file.read",
     "file.list",
     "file.upload",
+    "file.write",
     "share.link",
     "task.write",
     "notify.write",

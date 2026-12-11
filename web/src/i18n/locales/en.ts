@@ -3747,7 +3747,7 @@ export default {
       workingDir: 'Working dir',
       env: 'Environment',
       capabilities: 'Platform capabilities',
-      capabilitiesHint: 'What platform features this app may use. Anything not listed is refused.',
+      capabilitiesHint: 'What platform features this app may use. Anything not listed is refused. file.write can change files in your project, so only install apps you trust.',
       mcp: 'Bundled MCP servers',
       mcpHint: 'Installing this app adds these servers to the platform MCP list; removing it takes them away.',
       cards: 'Chat cards',

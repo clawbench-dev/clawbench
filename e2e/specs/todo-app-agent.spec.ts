@@ -29,6 +29,8 @@ test.describe.serial('Todo sample: app-provided agent', () => {
 
   test.afterAll(async () => {
     rmSync(join(appsDir, 'todo-app'), { recursive: true, force: true })
+    // The file.write demo writes into the E2E project root (the repo); clean it.
+    rmSync(join(process.cwd(), 'todo-list.md'), { force: true })
   })
 
   test('the todo app brings one butler bound to its MCP and skill', async ({ page }) => {
@@ -82,6 +84,12 @@ test.describe.serial('Todo sample: app-provided agent', () => {
     // page shows the timestamp it wrote into last-backup.txt.
     await page.locator('#backup').click()
     await expect(page.locator('#hint')).toContainText('last-backup.txt', { timeout: 15000 })
+
+    // The file.write demo: the page writes todo-list.md into the project root.
+    await page.locator('#writeProject').click()
+    await expect(page.locator('#hint')).toContainText('todo-list.md', { timeout: 15000 })
+    const written = readFileSync(join(process.cwd(), 'todo-list.md'), 'utf8')
+    expect(written).toContain('# 待办')
   })
 
   test('uninstalling removes the butler', async ({ page }) => {

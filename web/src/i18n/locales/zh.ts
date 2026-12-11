@@ -3746,7 +3746,7 @@ export default {
       workingDir: '工作目录',
       env: '环境变量',
       capabilities: '平台能力',
-      capabilitiesHint: '这个应用能用哪些平台功能。没列出来的一律调不通。',
+      capabilitiesHint: '这个应用能用哪些平台功能。没列出来的一律调不通。其中 file.write 能改你项目里的文件，装之前确认这个应用可信。',
       mcp: '自带的 MCP 服务',
       mcpHint: '装上这个应用，这些服务就出现在平台的 MCP 列表里；删掉应用它们一起消失。',
       cards: '聊天卡片',

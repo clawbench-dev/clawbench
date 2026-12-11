@@ -258,16 +258,28 @@ func TestServeAppInvoke_Self(t *testing.T) {
 	}
 }
 
-// TestServeAppInvoke_FileWriteRejected 确认纯前端请求写文件被拒（它没有目录）。
-func TestServeAppInvoke_FileWriteRejected(t *testing.T) {
+// TestServeAppInvoke_FileWrite 确认纯前端应用也能写当前项目里的文件。
+func TestServeAppInvoke_FileWrite(t *testing.T) {
 	_, reg := setupAppHost(t)
 	putApp(t, reg, "lite", `{"id":"lite","name":"L","kind":"frontend","capabilities":["file.write"]}`)
 
+	projectDir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(projectDir, "notes"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	r := withProjectCookie(appReq(t, http.MethodPost, "/api/apps/lite/invoke",
+		`{"capability":"file.write","payload":{"path":"notes/a.md","content":"hello"}}`), projectDir)
 	w := httptest.NewRecorder()
-	ServeAppInvoke(w, appReq(t, http.MethodPost, "/api/apps/lite/invoke",
-		`{"capability":"file.write","payload":{"path":"a.txt","content":"x"}}`))
-	if w.Code != http.StatusForbidden {
-		t.Fatalf("status %d, want 403", w.Code)
+	ServeAppInvoke(w, r)
+	if w.Code != http.StatusOK {
+		t.Fatalf("status %d, want 200: %s", w.Code, w.Body.String())
+	}
+	data, err := os.ReadFile(filepath.Join(projectDir, "notes", "a.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(data) != "hello" {
+		t.Fatalf("content = %q, want hello", data)
 	}
 }
 
