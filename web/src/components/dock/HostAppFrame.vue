@@ -171,7 +171,7 @@
       </EmptyState>
 
       <div
-        v-else-if="!app.broken && !needsStart"
+        v-else-if="!app.broken && !needsStart && active"
         :key="reloadKey"
         ref="frameRef"
         class="host-app-page"
@@ -515,6 +515,8 @@ onBeforeUnmount(() => {
   window.removeEventListener('error', onWindowError)
   // 同页渲染：样式挂在文档 head 上，不随组件一起消失，必须自己收。
   clearInjectedNodes()
+  const w = window as unknown as { __clawbenchAppId?: string }
+  if (w.__clawbenchAppId === props.app.id) delete w.__clawbenchAppId
 })
 
 /**
@@ -574,6 +576,9 @@ async function mountAppPage(): Promise<void> {
   mountError.value = ''
   try {
     const doc = new DOMParser().parseFromString(html, 'text/html')
+    // 页面被注入主文档，location 是主界面的地址，SDK 解析不出应用 id。
+    // 这里在它执行之前告诉它——SDK 的 appBase 优先读这个。
+    ;(window as unknown as { __clawbenchAppId?: string }).__clawbenchAppId = props.app.id
     installHostBridge(props.app.id)
 
     // 样式：**先加作用域再注入**。同页渲染下应用样式直接进主界面 head，
@@ -735,8 +740,18 @@ watch(
  * 用 `flush: 'post'`：要等 DOM 真的把容器渲染出来，否则 `frameRef` 还是 null。
  */
 watch(
-  [frameRef, reloadKey, needsStart, () => props.app.broken],
+  [frameRef, reloadKey, needsStart, () => props.app.broken, () => props.active],
   () => {
+    // 容器没了（切走 / 坏了 / 还没启动）：把注入到 head 的节点收回来，并清掉
+    // 全局的 app id——同页渲染下页面脚本与 SDK 都是全局的，两个应用同时挂在
+    // 文档里会互相覆盖（后挂的 window.clawbench 盖掉前挂的），所以同一时刻
+    // 只允许一个应用页面在文档里。
+    if (!frameRef.value) {
+      clearInjectedNodes()
+      const w = window as unknown as { __clawbenchAppId?: string }
+      if (w.__clawbenchAppId === props.app.id) delete w.__clawbenchAppId
+      return
+    }
     if (props.app.broken || needsStart.value) return
     void mountAppPage()
   },

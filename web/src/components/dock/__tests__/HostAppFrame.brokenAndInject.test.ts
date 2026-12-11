@@ -607,3 +607,26 @@ describe('HostAppFrame 样式作用域', () => {
     wrapper.unmount()
   })
 })
+
+/**
+ * 同页渲染下页面脚本与 SDK 都是全局的：两个应用同时挂在文档里，后挂的
+ * `window.clawbench` 会盖掉前挂的，调用会串到另一个应用的后端。
+ *
+ * 这里钉两件事：挂载时把 app id 告诉 SDK（它从地址栏拿不到），切走时把注入的
+ * 节点和全局 id 一起收掉。
+ */
+describe('HostAppFrame 同页挂载边界', () => {
+  it('挂载时把应用 id 告诉页面，切走时收干净', async () => {
+    const wrapper = mountFrame({})
+    await flush()
+    expect((window as unknown as { __clawbenchAppId?: string }).__clawbenchAppId).toBe('demo')
+    expect(wrapper.find('.host-app-page').exists()).toBe(true)
+
+    await wrapper.setProps({ active: false })
+    await flush()
+
+    expect(wrapper.find('.host-app-page').exists()).toBe(false)
+    expect((window as unknown as { __clawbenchAppId?: string }).__clawbenchAppId).toBeUndefined()
+    wrapper.unmount()
+  })
+})

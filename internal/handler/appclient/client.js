@@ -45,6 +45,14 @@
    * 此时所有平台调用都会给一句说得清的错误，而不是发到一个不存在的地址上。
    */
   var appBase = (function () {
+    // 同页渲染之后页面是被**注入主文档**的，location 还是主界面的地址
+    // （`/`），从路径里解析不出应用 id。平台在挂载每个应用前把 id 写进
+    // `window.__clawbenchAppId`，优先用它。
+    var injected = window.__clawbenchAppId
+    if (typeof injected === 'string' && injected) {
+      return '/api/apps/' + encodeURIComponent(injected) + '/'
+    }
+    // 回退：页面确实是从 /api/apps/<id>/ui/ 单独打开的（调试、旧版 iframe）。
     var m = /^\/api\/apps\/([^/]+)\//.exec(window.location.pathname || '')
     return m ? '/api/apps/' + m[1] + '/' : null
   })()

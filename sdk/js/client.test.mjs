@@ -29,6 +29,8 @@ function setup(options = {}) {
   }
 
   fakeWindow.location = { pathname: options.pathname || '/api/apps/demo/ui/' }
+  // 同页渲染下平台会在挂载每个应用前写入 id；SDK 优先用它。
+  if (options.appId) fakeWindow.__clawbenchAppId = options.appId
 
   const context = {
     window: fakeWindow,
@@ -290,4 +292,19 @@ test('dragItem 什么都不带时返回 false，不写脏载荷', () => {
 test('dragItem 没有 dataTransfer 时安静失败', () => {
   const { api } = setup()
   assert.equal(api.dragItem({}, { title: 'x' }), false)
+})
+
+test('同页渲染：优先用平台注入的 app id，不依赖地址栏', async () => {
+  // 页面被注入主文档，地址栏是主界面的 `/`，从路径解析不出应用 id。
+  const { api, fetched } = setup({ pathname: '/', appId: 'todo-app' })
+  await api.request('GET', 'api/todos')
+  await tick()
+  assert.equal(fetched[0].url, '/api/apps/todo-app/api/todos')
+})
+
+test('没有注入 id 时回退到地址栏（直接打开 /ui/ 的场景）', async () => {
+  const { api, fetched } = setup({ pathname: '/api/apps/demo/ui/' })
+  await api.request('GET', 'api/todos')
+  await tick()
+  assert.equal(fetched[0].url, '/api/apps/demo/api/todos')
 })
