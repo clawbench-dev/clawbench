@@ -110,6 +110,7 @@ const r = await clawbench.outbound('weather', { path: 'now', query: { city: 'bei
 - 设置页会把来源显示成「应用 · 你的应用名」；智能体详情里是选中且锁定的，不能
   单独关掉。
 - 和用户自己的技能同名时：普通智能体用户的那条优先；应用智能体反过来，应用带的那条优先。
+- 智能体自己带的（内置）技能去不掉，设置页照常列出；它们不经过应用的技能表。
 - 现成样例：`hosted-apps-dev/todo-app/skills/todo-tasks/`、
   `hosted-apps-dev/expert-app/skills/expert-voice/`。
 

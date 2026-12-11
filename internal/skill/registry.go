@@ -846,10 +846,33 @@ func (r *Registry) CatalogFor(agentID, projectPath string) Catalog {
 	candidates = append(candidates, project.dirSkills...)
 
 	out := Catalog{AutoLoads: spec != nil && spec.AutoLoadsNativeSkills}
-	for _, s := range dedupeWinnersForAgent(candidates, agent) {
+	// Built-in skills are shown unconditionally: the agent loads them itself and
+	// the user cannot remove them. Dedupe them only among themselves so an app
+	// skill with the same name cannot hide the built-in row — otherwise the
+	// page looks like the agent has only the app's skills.
+	var builtins, rest []Skill
+	builtinNames := make(map[string]bool)
+	for _, s := range candidates {
 		if s.Source.Kind == SourceOwnNative && !s.Source.Shared {
-			out.Builtin = append(out.Builtin, s)
+			builtins = append(builtins, s)
+			builtinNames[canonicalName(s.Name)] = true
 			continue
+		}
+		rest = append(rest, s)
+	}
+	for _, s := range dedupeWinners(builtins) {
+		out.Builtin = append(out.Builtin, s)
+	}
+	for _, s := range dedupeWinnersForAgent(rest, agent) {
+		// A same-named non-builtin row is shown only when it is the app agent's
+		// own skill (that is the copy actually injected). Otherwise the built-in
+		// wins injection and the extra row would claim a switch that does
+		// nothing.
+		if builtinNames[canonicalName(s.Name)] {
+			ownApp := agent != nil && s.Source.Kind == SourceApp && s.Source.AppID == agent.SourceApp
+			if !ownApp {
+				continue
+			}
 		}
 		out.Others = append(out.Others, s)
 	}

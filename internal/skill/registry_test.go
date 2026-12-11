@@ -1318,3 +1318,27 @@ func TestAppAgentSkillCollision(t *testing.T) {
 	got = filterByAllow(dedupeForAgent(userOnly, nil, false, appAgent), map[string]bool{"mine": true}, appAgent)
 	require.Len(t, got, 1, "a user skill explicitly ticked is still allowed")
 }
+
+// TestCatalogFor_AppAgentKeepsBuiltinOnNameCollision pins the display rule:
+// the agent's built-in skill cannot be removed, so it must stay in the catalog
+// even when the app ships a same-named skill. The app's copy is the injected
+// one and stays in Others; both are visible.
+func TestCatalogFor_AppAgentKeepsBuiltinOnNameCollision(t *testing.T) {
+	ownDir, _, reg := setupRegistry(t)
+
+	writeSkill(t, ownDir, "shared", "---\nname: shared\ndescription: builtin\n---\n")
+	appSkills := filepath.Join(model.DataDir, "apps", "todo-app", "skills")
+	writeSkill(t, appSkills, "shared", "---\nname: shared\ndescription: app\n---\n")
+
+	model.AddAgent(&model.Agent{ID: "app-agent", Backend: "me", SourceApp: "todo-app"})
+	reg.ScanAll()
+
+	cat := reg.CatalogFor("app-agent", "")
+	require.Len(t, cat.Builtin, 1, "the built-in must stay visible")
+	require.Equal(t, "shared", cat.Builtin[0].Name)
+	require.Equal(t, SourceOwnNative, cat.Builtin[0].Source.Kind)
+
+	require.Len(t, cat.Others, 1)
+	require.Equal(t, SourceApp, cat.Others[0].Source.Kind)
+	require.Equal(t, "todo-app", cat.Others[0].Source.AppID)
+}

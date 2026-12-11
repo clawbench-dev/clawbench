@@ -415,6 +415,7 @@ Use these receipts instead of the earlier card when describing progress.
 - **声明了 `agents` 的应用**：技能只属于这些智能体，必须出现在
   `agents[].skills` 里（落到智能体的 `skill_allow`）；别的智能体拿不到，设置页也
   不显示。应用智能体默认只启用自己应用的技能；和用户自己的技能同名时，应用的优先。
+  智能体自己带的（内置）技能去不掉，设置页照常列出，不经过应用的技能表。
 - 卸载应用删掉目录，下一次扫描就看不到这些技能了。`sourceRoots` 把 `apps/` 本身
   也当一个指纹：装/卸应用会改变它的条目，`EnsureFresh` 因此会重扫，不必等定时任务。
 - 设置页的技能列表把来源显示为「应用 · <应用名>」（服务端把扫描器写的
