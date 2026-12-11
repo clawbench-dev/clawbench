@@ -379,6 +379,10 @@ export interface HostAppDetail {
   hidden?: boolean
   capabilities?: string[]
   mcp?: Array<{ name: string; transport: string }>
+  /** 这个应用自带的智能体；详情页也要展示，不能只在列表里出现。 */
+  agents?: Array<{ id: string; agentId: string; name: string; description?: string; avatar?: string }>
+  /** 这些智能体请求的工具权限并集。 */
+  agentTools?: string[]
   /** 这个应用声明的全部聊天卡片。一个应用可以有多张。 */
   cards?: Array<{
     tag: string

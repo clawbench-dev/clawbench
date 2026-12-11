@@ -126,6 +126,27 @@
         </dl>
       </div>
 
+      <!-- 应用自带的智能体：装完会多出哪些专家，详情页也要能看见。 -->
+      <div v-if="detail?.agents?.length" class="acd-block">
+        <div class="acd-block__label">
+          {{ t('appCenter.detail.agents') }}
+          <span class="acd-count">{{ detail.agents.length }}</span>
+        </div>
+        <p class="acd-note">{{ t('appCenter.detail.agentsHint') }}</p>
+        <div v-for="a in detail.agents" :key="a.id" class="acd-agent">
+          <img v-if="a.avatar" class="acd-agent__avatar" :src="a.avatar" alt="" />
+          <Boxes v-else class="acd-agent__avatar acd-agent__avatar--default" :size="20" />
+          <div class="acd-agent__body">
+            <div class="acd-agent__name">{{ a.name }}</div>
+            <p v-if="a.description" class="acd-agent__desc">{{ a.description }}</p>
+          </div>
+        </div>
+        <div v-if="detail.agentTools?.length" class="acd-agent__tools">
+          <span class="acd-note">{{ t('appCenter.detail.agentTools') }}</span>
+          <span v-for="tool in detail.agentTools" :key="tool" class="acd-chip">{{ tool }}</span>
+        </div>
+      </div>
+
       <div v-if="detail?.capabilities?.length" class="acd-block">
         <div class="acd-block__label">{{ t('appCenter.detail.capabilities') }}</div>
         <p class="acd-note">{{ t('appCenter.detail.capabilitiesHint') }}</p>
@@ -675,6 +696,56 @@ onMounted(() => { void refreshAll() })
   font-family: var(--font-mono);
   font-size: var(--font-size-2xs, 11px);
   color: var(--text-muted);
+}
+
+.acd-agent {
+  display: flex;
+  gap: var(--space-3);
+  padding: var(--space-3) 0;
+  border-top: 0.5px solid var(--border-color);
+}
+
+.acd-agent:first-of-type {
+  border-top: 0;
+}
+
+.acd-agent__avatar {
+  width: 32px;
+  height: 32px;
+  flex: none;
+  border-radius: 8px;
+  object-fit: cover;
+  background: var(--bg-secondary);
+}
+
+.acd-agent__avatar--default {
+  padding: 6px;
+  color: var(--text-secondary);
+}
+
+.acd-agent__body {
+  min-width: 0;
+}
+
+.acd-agent__name {
+  font-size: var(--font-size-sm);
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.acd-agent__desc {
+  margin: 2px 0 0;
+  font-size: var(--font-size-sm);
+  color: var(--text-secondary);
+  line-height: 1.6;
+}
+
+.acd-agent__tools {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+  margin-top: var(--space-3);
 }
 
 .acd-skill {

@@ -168,6 +168,12 @@ test.describe.serial('App-provided agents', () => {
     await expect(row).toContainText(/2 (个智能体|agents)/)
     await expect(row).toContainText(/读取文件|Read files/)
     await expect(row).toContainText('文案专家')
+
+    // The detail page shows the app's built-in agents too, not just the row.
+    await page.locator('[data-app-detail="expert-app"]').click()
+    await expect(page.locator('.acd-agent__name').first()).toContainText('文案专家', { timeout: 10000 })
+    await expect(page.locator('.acd-agent__name').nth(1)).toHaveText('审稿专家')
+    await expect(page.locator('.acd-agent__tools')).toContainText('fs.read')
   })
 
   test('uninstalling removes the experts', async ({ page }) => {

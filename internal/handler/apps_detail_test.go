@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"clawbench/internal/apphost"
+	"clawbench/internal/model"
 )
 
 // 详情接口要回答的是"这个应用是什么、怎么配的"，不是"在不在跑"——后者是
@@ -355,5 +356,56 @@ func TestServeAppDetail_NoSkillsIsFine(t *testing.T) {
 	}
 	if len(got.Skills) != 0 || len(got.Cards) != 0 {
 		t.Fatalf("应当既无卡片也无技能: skills=%+v cards=%+v", got.Skills, got.Cards)
+	}
+}
+
+// The detail page must show the app's built-in agents too, not just the list.
+func TestServeAppDetail_CarriesAgents(t *testing.T) {
+	dir := t.TempDir()
+	appDir := filepath.Join(dir, "with-agent")
+	if err := os.MkdirAll(appDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	manifest := `{
+		"id":"with-agent","name":"带智能体","kind":"frontend",
+		"agents":[{"id":"butler","name":"管家","description":"帮你干活","prompt":"help","tools":{"read":true}}]
+	}`
+	if err := os.WriteFile(filepath.Join(appDir, "manifest.json"), []byte(manifest), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	reg := apphost.NewRegistry(dir)
+	if err := reg.Reload(); err != nil {
+		t.Fatal(err)
+	}
+	setAppHostForTest(t, &AppHostRuntime{Registry: reg, Supervisor: apphost.NewSupervisor(reg)})
+
+	old := model.GetAgentList()
+	model.ReplaceAgents(
+		map[string]*model.Agent{"app.with-agent.butler": {
+			ID: "app.with-agent.butler", Name: "管家", Specialty: "帮你干活",
+			SourceApp: "with-agent", SourceKey: "butler",
+		}},
+		[]*model.Agent{{
+			ID: "app.with-agent.butler", Name: "管家", Specialty: "帮你干活",
+			SourceApp: "with-agent", SourceKey: "butler",
+		}},
+	)
+	t.Cleanup(func() { model.ReplaceAgents(nil, old) })
+
+	rec := httptest.NewRecorder()
+	ServeAppDetail(rec, httptest.NewRequest(http.MethodGet, "/api/apps/with-agent/detail", http.NoBody))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	var got appDetail
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatalf("decode: %v (body %s)", err, rec.Body.String())
+	}
+	if len(got.Agents) != 1 || got.Agents[0].Name != "管家" {
+		t.Fatalf("agents = %+v", got.Agents)
+	}
+	if len(got.AgentTools) != 1 || got.AgentTools[0] != model.CapFSRead {
+		t.Fatalf("agentTools = %v", got.AgentTools)
 	}
 }

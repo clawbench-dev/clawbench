@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"clawbench/internal/appagents"
 	"clawbench/internal/apphost"
 	"clawbench/internal/skill"
 )
@@ -31,6 +32,11 @@ type appDetail struct {
 
 	Capabilities []string      `json:"capabilities,omitempty"`
 	MCP          []appMCPEntry `json:"mcp,omitempty"`
+	// Agents 是这个应用自带的智能体。详情页要展示它们，用户才知道装完应用
+	// 会多出哪些专家；实际智能体仍然在 agents 表里，这里只是摘要。
+	Agents []appagents.Summary `json:"agents,omitempty"`
+	// AgentTools 是这些智能体请求的工具权限并集（fs.read / fs.write / exec）。
+	AgentTools []string `json:"agentTools,omitempty"`
 	// Cards 是这个应用声明的全部聊天卡片。一个应用可以有多张。
 	Cards []apphost.Card `json:"cards,omitempty"`
 	// Skills 是这个应用目录下 skills/ 里被平台扫到的技能。
@@ -111,6 +117,8 @@ func ServeAppDetail(w http.ResponseWriter, r *http.Request) {
 		Icon:             appHost.Registry.IconDataURL(m.ID),
 		Hidden:           m.Hidden,
 		Capabilities:     m.Capabilities,
+		Agents:           appagents.Summaries(m.ID),
+		AgentTools:       appAgentTools(m),
 		Cards:            m.Cards,
 		Skills:           appSkillsOf(dir),
 		Command:          m.Command,
