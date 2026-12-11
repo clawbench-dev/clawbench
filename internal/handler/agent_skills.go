@@ -97,6 +97,13 @@ func ServeAgentSkills(w http.ResponseWriter, r *http.Request) {
 		locked := s.Source.Kind == skill.SourceOwnNative && catalog.AutoLoads
 		row := agentSkillRow(s, false, locked)
 		row.Selected = allow[model.CanonicalSkillName(s.Name)]
+		if s.Source.Kind == skill.SourceApp {
+			// App skills are injected regardless of the whitelist
+			// (filterByAllow always lets SourceApp through), so showing an
+			// unchecked box here would claim the skill is off while it is on.
+			row.Selected = true
+			row.Locked = true
+		}
 		resp.Others = append(resp.Others, row)
 	}
 
@@ -112,7 +119,7 @@ func agentSkillRow(s skill.Skill, builtin, locked bool) agentSkillJSON {
 		Description:  s.Description,
 		Path:         s.Path,
 		SourceKind:   s.Source.Kind.String(),
-		SourceLabel:  s.Source.Label,
+		SourceLabel:  skillSourceLabel(s),
 		Backends:     backendsFor(s.Source),
 		Shared:       s.Source.Shared,
 		NameMismatch: s.NameMismatch,

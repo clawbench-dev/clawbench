@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"clawbench/internal/apphost"
 	"clawbench/internal/model"
 	"clawbench/internal/service"
 	"clawbench/internal/skill"
@@ -210,4 +211,39 @@ func TestServeAgentSkills_UnknownAgent(t *testing.T) {
 	req = withAuthCookie(req, model.SessionToken)
 	w := callHandler(ServeAgentSubRoutes, req)
 	assert.Equal(t, http.StatusNotFound, w.Code)
+}
+
+// 应用带的技能对所有智能体生效（filterByAllow 直接放行），所以智能体详情里
+// 这一行必须是"已选中且锁定"：显示成未勾选等于告诉用户它没生效。
+func TestServeAgentSkills_AppSkillIsSelectedAndLocked(t *testing.T) {
+	defer setupAgentTestEnv(t)()
+	setupAgentSkillEnv(t)
+
+	appDir := filepath.Join(model.DataDir, "apps", "todo-app")
+	require.NoError(t, os.MkdirAll(filepath.Join(appDir, "skills"), 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(appDir, apphost.ManifestFileName),
+		[]byte(`{"id":"todo-app","name":"待办"}`), 0o644))
+	writeHandlerSkill(t, filepath.Join(appDir, "skills"), "todo-guide")
+
+	attachAppHost(t, filepath.Join(model.DataDir, "apps"))
+	skill.ResetForTest()
+	skill.Global().ScanAll()
+
+	req := httptest.NewRequest(http.MethodGet, "/api/agents/me/skills", http.NoBody)
+	req = withAuthCookie(req, model.SessionToken)
+	w := callHandler(ServeAgentSubRoutes, req)
+	require.Equal(t, http.StatusOK, w.Code, w.Body.String())
+
+	var resp agentSkillsResponse
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
+	byName := map[string]agentSkillJSON{}
+	for _, s := range resp.Others {
+		byName[s.Name] = s
+	}
+	require.Contains(t, byName, "todo-guide")
+	row := byName["todo-guide"]
+	assert.Equal(t, "app", row.SourceKind)
+	assert.Equal(t, "待办", row.SourceLabel)
+	assert.True(t, row.Selected, "app skills are injected regardless of the whitelist")
+	assert.True(t, row.Locked, "there is no per-agent switch for an app skill")
 }

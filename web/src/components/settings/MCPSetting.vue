@@ -7,7 +7,7 @@
     <div class="mcp-hint">{{ t('settings.items.mcpDesc') }}</div>
 
     <div class="mcp-list settings-scroll-list">
-      <div v-if="servers.length === 0 && !builtinReady" class="mcp-empty">
+      <div v-if="servers.length === 0 && !builtinReady && appServers.length === 0" class="mcp-empty">
         {{ t('settings.items.mcpEmpty') }}
       </div>
 
@@ -28,6 +28,19 @@
         </div>
         <div class="mcp-progress" :title="`${enabledCount}/${totalCount}`">
           <div class="mcp-progress-bar" :style="{ width: builtinRatio }" />
+        </div>
+      </div>
+
+      <!-- 应用自带的 MCP：定义不在 config.yaml 里，改不了也删不掉，
+           只能展示"来自哪个应用"。卸载应用后这一行自然消失。 -->
+      <div v-for="srv in appServers" :key="srv.appId + '/' + srv.name" class="mcp-row mcp-row--app">
+        <div class="mcp-row-head">
+          <span class="mcp-name">{{ srv.name }}</span>
+          <span class="mcp-badge">{{ t('settings.items.mcpFromAppBadge') }}</span>
+          <span class="mcp-transport">{{ srv.transport }}</span>
+        </div>
+        <div class="mcp-summary">
+          {{ t('settings.items.mcpFromAppSummary', { app: srv.appName }) }}
         </div>
       </div>
 
@@ -138,6 +151,7 @@ import '@/assets/modal-footer-btn.css'
 import { useSettingsConfig } from '@/composables/useSettingsConfig'
 import { useConnectivityTest } from '@/composables/useConnectivityTest'
 import { useMcpTools } from '@/composables/useMcpTools'
+import { useHostApps } from '@/composables/useHostApps'
 import McpImportDialog from '@/components/settings/McpImportDialog.vue'
 import McpToolsDialog from '@/components/settings/McpToolsDialog.vue'
 import type { McpImportServer } from '@/utils/mcpImport'
@@ -175,6 +189,20 @@ const servers = computed<McpServer[]>(() => {
   // 免得同一个服务出现两遍。
   return list.filter((s) => s.name !== BUILTIN_MCP_NAME)
 })
+
+const { apps, reload: reloadApps } = useHostApps()
+
+/**
+ * 应用带来的 MCP 服务。
+ *
+ * 它们的定义在应用清单里，不写进 config.yaml——设置页只能从应用列表拿到
+ * "有哪些、来自哪个应用"。只读：没有删除/测试按钮，卸载应用就一起消失。
+ */
+const appServers = computed(() =>
+  apps.value.flatMap((a) =>
+    (a.mcp ?? []).map((m) => ({ ...m, appId: a.id, appName: a.name })),
+  ),
+)
 
 const draft = reactive({
   name: '',
@@ -376,6 +404,8 @@ onMounted(() => {
   // current.
   void loadConfig()
   void refreshTools()
+  // 应用列表也重新取一次：装/卸应用后回到这一页，应用带来的服务必须跟着变。
+  void reloadApps()
 })
 </script>
 

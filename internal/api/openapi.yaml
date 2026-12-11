@@ -314,6 +314,9 @@ paths:
         包含读不起来的应用（broken 字段给出原因），不隐藏它们。
         响应里的 `appsDir` 是应用目录本身，设置页把它显示给用户
         （手动放目录是最后一条安装路径）。
+        每个应用的 `mcp` 是它带的 MCP 服务摘要（`name` + `transport`）；
+        设置页的 MCP 列表靠它展示"哪些服务来自哪个应用"。定义不在
+        config.yaml 里，command/url/env 不下发。
       operationId: appsList
       responses:
         "200":

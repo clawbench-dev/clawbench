@@ -60,6 +60,14 @@ export interface HostApp {
   icon?: string
   /** 卡片专用应用：只在聊天里出现，不进左栏。 */
   hidden?: boolean
+  /**
+   * 这个应用带的 MCP 服务摘要。
+   *
+   * 服务定义本身不在 config.yaml 里（应用目录是唯一来源），所以设置页只能
+   * 从这里知道"哪些 MCP 来自哪个应用"。只有名字和传输方式——command/url/env
+   * 可能带凭证，服务端不下发。
+   */
+  mcp?: Array<{ name: string; transport: string }>
 }
 
 /** 读不起来的应用。它就是 `HostApp` 里 `broken` 有值的那些。 */

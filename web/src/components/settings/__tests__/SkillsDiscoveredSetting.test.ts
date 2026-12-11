@@ -51,6 +51,7 @@ const i18n = createI18n({
           skillsSourceUser: 'User directory',
           skillsSourceGit: 'Repository {name}',
           skillsSourceOther: 'Agent {agent}',
+          skillsSourceApp: 'App · {name}',
           skillsSourceShared: 'Generic',
           skillsOpenPath: 'Open in file manager',
           skillsPathMissing: 'File does not exist',
@@ -154,6 +155,19 @@ describe('SkillsDiscoveredSetting', () => {
 
     expect(wrapper.text()).toContain('Agent opencode')
     expect(wrapper.text()).not.toContain('Generic')
+  })
+
+  // The scanner labels app skills "app:<id>"; the server resolves that to the
+  // app's display name, and the UI must say which app shipped it.
+  it('labels a skill shipped by an app with the app name', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => skillsResponse([
+      row({ source_kind: 'app', source_label: '待办', agent_id: undefined }),
+    ])))
+    const wrapper = mountCard()
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('App · 待办')
+    expect(wrapper.text()).not.toContain('app:')
   })
 
   it('flags a name/directory mismatch', async () => {

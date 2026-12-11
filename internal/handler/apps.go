@@ -156,6 +156,18 @@ type appEntry struct {
 	// Hidden marks a card-only app: it belongs to the chat, not the dock. It is
 	// still listed here so the management panel can show and delete it.
 	Hidden bool `json:"hidden,omitempty"`
+	// MCP 是这个应用带的 MCP 服务摘要。设置页的 MCP 列表用它展示"哪些服务
+	// 来自哪个应用"——这些服务不写进 config.yaml，只靠这里能看到。
+	//
+	// 只给名字和传输方式：command/url/env 可能带凭证，设置页不需要，也不该
+	// 把它们送到前端。
+	MCP []appMCPEntry `json:"mcp,omitempty"`
+}
+
+// appMCPEntry 是应用 MCP 服务在列表里的摘要。
+type appMCPEntry struct {
+	Name      string `json:"name"`
+	Transport string `json:"transport"`
 }
 
 // ServeAppsList 列出全部应用（可用 + 坏的）。
@@ -178,6 +190,10 @@ func ServeAppsList(w http.ResponseWriter, r *http.Request) {
 	list := appHost.Registry.List()
 	entries := make([]appEntry, 0, len(list))
 	for _, m := range list {
+		var mcp []appMCPEntry
+		for _, s := range m.MCP {
+			mcp = append(mcp, appMCPEntry{Name: s.Name, Transport: s.Transport})
+		}
 		entries = append(entries, appEntry{
 			ID:           m.ID,
 			Name:         m.Name,
@@ -187,6 +203,7 @@ func ServeAppsList(w http.ResponseWriter, r *http.Request) {
 			Capabilities: m.Capabilities,
 			Icon:         appHost.Registry.IconDataURL(m.ID),
 			Hidden:       m.Hidden,
+			MCP:          mcp,
 		})
 	}
 

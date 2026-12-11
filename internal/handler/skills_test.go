@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -14,6 +15,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"clawbench/internal/apphost"
 	"clawbench/internal/model"
 	"clawbench/internal/service"
 	"clawbench/internal/skill"
@@ -1201,4 +1203,58 @@ func TestServeSkillsRefresh_ProjectScopeRequiresProject(t *testing.T) {
 // so the test spells it out instead of importing the unexported helper.
 func repoSyncKeyForTest(projectID int64, slug string) string {
 	return "p" + strconv.FormatInt(projectID, 10) + "/" + slug
+}
+
+// attachAppHost 把应用托管指向指定目录，测试结束恢复。
+//
+// 这里不复用 setupAppHost：那个助手自己建一个临时 apps 目录，而技能扫描读的是
+// {DataDir}/apps，两者必须是同一个目录，应用名才解析得到。
+func attachAppHost(t *testing.T, appsDir string) {
+	t.Helper()
+	reg := apphost.NewRegistry(appsDir)
+	require.NoError(t, reg.Reload())
+	tokens, err := apphost.NewTokens()
+	require.NoError(t, err)
+	sup := apphost.NewSupervisor(reg, 20000, 20001)
+	prev := appHost
+	SetAppHost(&AppHostRuntime{Supervisor: sup, Registry: reg, Tokens: tokens})
+	t.Cleanup(func() {
+		sup.StopAll(context.Background())
+		SetAppHost(prev)
+	})
+}
+
+// 装应用等于装它带的技能：列表要报 source_kind=app，并把扫描器写的
+// "app:<id>" 换成用户认得的应用名（设置页显示「应用 · 待办」）。
+func TestServeSkills_AppSkillUsesAppName(t *testing.T) {
+	setupSkillsEnv(t)
+
+	appDir := filepath.Join(model.DataDir, "apps", "todo-app")
+	require.NoError(t, os.MkdirAll(appDir, 0o755))
+	require.NoError(t, os.WriteFile(filepath.Join(appDir, apphost.ManifestFileName),
+		[]byte(`{"id":"todo-app","name":"待办"}`), 0o644))
+	writeSkillMD(t, filepath.Join(appDir, "skills", "todo-guide"), "todo-guide")
+
+	attachAppHost(t, filepath.Join(model.DataDir, "apps"))
+	skill.ResetForTest()
+	skill.Global().ScanAll()
+
+	req := httptest.NewRequest(http.MethodGet, "/api/skills", http.NoBody)
+	withAuthCookie(req, model.SessionToken)
+	w := callHandler(ServeSkills, req)
+	require.Equal(t, http.StatusOK, w.Code)
+
+	var resp skillsListResponse
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
+	var found bool
+	for _, s := range resp.Skills {
+		if s.Name != "todo-guide" {
+			continue
+		}
+		found = true
+		assert.Equal(t, "app", s.SourceKind)
+		assert.Equal(t, "待办", s.SourceLabel,
+			"the listing must name the installed app, not its internal id")
+	}
+	assert.True(t, found, "app skill missing from the listing")
 }

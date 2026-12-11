@@ -903,3 +903,38 @@ func notifyFixture(t *testing.T) {
 	_, reg := setupAppHost(t)
 	putApp(t, reg, "notify-app", `{"id":"notify-app","name":"N","kind":"hosted","command":["true"],"capabilities":["notify.write"]}`)
 }
+
+// 应用自带的 MCP 服务不在 config.yaml 里，设置页只能从应用列表看到它们。
+// 列表只该给出"有哪些、来自哪个应用"所需的最小信息：command/url 可能带
+// 凭证，env/headers 更是，绝不能下发。
+func TestServeAppsList_ExposesAppMCPWithoutSecrets(t *testing.T) {
+	_, reg := setupAppHost(t)
+	putApp(t, reg, "todo", `{"id":"todo","name":"待办","mcp":[
+		{"name":"todo","transport":"stdio","command":"go","args":["run","{{APP_DIR}}/mcp/main.go"],"env":{"API_KEY":"secret-env-value"}},
+		{"name":"remote","transport":"http","url":"https://mcp.example.com","headers":{"Authorization":"Bearer secret-header-value"}}
+	]}`)
+
+	w := httptest.NewRecorder()
+	ServeAppsList(w, appReq(t, http.MethodGet, "/api/apps", ""))
+	if w.Code != http.StatusOK {
+		t.Fatalf("status %d", w.Code)
+	}
+	var resp struct {
+		Apps []appEntry `json:"apps"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if len(resp.Apps) != 1 || len(resp.Apps[0].MCP) != 2 {
+		t.Fatalf("expected two app MCP servers, got %+v", resp.Apps)
+	}
+	if resp.Apps[0].MCP[0].Name != "todo" || resp.Apps[0].MCP[0].Transport != "stdio" {
+		t.Fatalf("unexpected first entry: %+v", resp.Apps[0].MCP[0])
+	}
+	body := w.Body.String()
+	for _, leaked := range []string{"secret-env-value", "secret-header-value", "mcp.example.com", "{{APP_DIR}}"} {
+		if strings.Contains(body, leaked) {
+			t.Fatalf("list response leaked %q: %s", leaked, body)
+		}
+	}
+}
