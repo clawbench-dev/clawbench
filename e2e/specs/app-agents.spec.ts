@@ -1,5 +1,5 @@
 import { test, expect } from '../fixtures'
-import { cpSync, readFileSync, rmSync } from 'fs'
+import { cpSync, readFileSync, rmSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import { tmpdir } from 'os'
 import { ChatPage } from '../pages/chat.page'
@@ -131,6 +131,31 @@ test.describe.serial('App-provided agents', () => {
     expect(switched!.id).toBe(agent!.id)
     expect(switched!.name).toBe('文案专家')
     expect(switched!.backend).toBe('custom-acp')
+  })
+
+  test('upgrading the app updates app-owned fields but keeps the chosen backend', async ({ page }) => {
+    const manifestPath = join(appsDir, 'expert-app', 'manifest.json')
+    const manifest = JSON.parse(readFileSync(manifestPath, 'utf8')) as {
+      agents: Array<{ id: string; name: string; prompt?: string }>
+    }
+    const writer = manifest.agents.find(a => a.id === 'copywriter')!
+    writer.name = '文案专家（升级）'
+    writer.prompt = '升级后的提示词'
+    writeFileSync(manifestPath, JSON.stringify(manifest, null, 2))
+
+    // The app list is what triggers Reload + Sync.
+    await page.request.get('/api/apps')
+
+    const agentsResp = await page.request.get('/api/agents')
+    const body = await agentsResp.json() as {
+      agents: Array<{ name: string; backend: string; customSystemPrompt?: string; sourceApp?: string; sourceKey?: string }>
+    }
+    const updated = body.agents.find(a => a.sourceApp === 'expert-app' && a.sourceKey === 'copywriter')
+    expect(updated).toBeTruthy()
+    expect(updated!.name).toBe('文案专家（升级）')
+    expect(updated!.customSystemPrompt).toBe('升级后的提示词')
+    // The backend was changed by the user, so the app upgrade must not reset it.
+    expect(updated!.backend).toBe('custom-acp')
   })
 
   test('the app center shows the experts and the tools they request', async ({ page }) => {
