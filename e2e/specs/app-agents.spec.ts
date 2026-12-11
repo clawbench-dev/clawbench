@@ -53,13 +53,15 @@ test.describe.serial('App-provided agents', () => {
 
     const agentsResp = await page.request.get('/api/agents')
     const body = await agentsResp.json() as {
-      agents: Array<{ id: string; name: string; backend: string; sourceApp?: string; sourceKey?: string }>
+      agents: Array<{ id: string; name: string; backend: string; sourceApp?: string; sourceKey?: string; toolPolicy?: { allow?: string[] } }>
     }
     const mine = body.agents.filter(a => a.sourceApp === 'expert-app')
     expect(mine).toHaveLength(2)
     expect(mine.map(a => a.sourceKey).sort()).toEqual(['copywriter', 'reviewer'])
     // The default AI in the E2E config is acp-mock, so the experts inherit it.
     for (const a of mine) expect(a.backend).toBe('acp-mock')
+    // The manifest asks for read only; write/exec must not be granted.
+    for (const a of mine) expect(a.toolPolicy?.allow).toEqual(['fs.read'])
   })
 
   test('the app page lists its experts and opens a chat', async ({ page }) => {
@@ -122,7 +124,7 @@ test.describe.serial('App-provided agents', () => {
 
     const afterResp = await page.request.get('/api/agents')
     const after = await afterResp.json() as {
-      agents: Array<{ id: string; name: string; backend: string; sourceApp?: string; sourceKey?: string }>
+      agents: Array<{ id: string; name: string; backend: string; sourceApp?: string; sourceKey?: string; toolPolicy?: { allow?: string[] } }>
     }
     const switched = after.agents.find(a => a.sourceApp === 'expert-app' && a.sourceKey === 'copywriter')
     expect(switched).toBeTruthy()
