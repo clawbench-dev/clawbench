@@ -630,3 +630,25 @@ describe('HostAppFrame 同页挂载边界', () => {
     wrapper.unmount()
   })
 })
+
+/**
+ * 页面会被反复挂载（切走卸载、切回重挂），脚本也要重新执行。顶层 `const` /
+ * `let` 第二次执行会报"已声明"，整个脚本不跑（待办的数据空、主题没设就是这么
+ * 来的）。平台把脚本包进函数作用域，重复执行才安全。
+ */
+describe('HostAppFrame 脚本重复执行', () => {
+  it('注入的脚本包了函数作用域', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(
+      '<html><body><div class="app"></div><script>const x = 1</script></body></html>',
+      { status: 200 },
+    )))
+    const wrapper = mountFrame({})
+    await flush()
+
+    const scripts = wrapper.findAll('.host-app-page script')
+    expect(scripts.length).toBe(1)
+    expect(scripts[0].text()).toContain('(function')
+    expect(scripts[0].text()).toContain('const x = 1')
+    wrapper.unmount()
+  })
+})

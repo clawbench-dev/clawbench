@@ -520,18 +520,19 @@ onBeforeUnmount(() => {
 })
 
 /**
- * 取一段样式的文本：`<style>` 直接读，`<link>` 先按页面地址解析再取。
+ * 取一段资源的文本：`<style>` 直接读，`<link href>` / `<script src>` 先按页面
+ * 地址解析再取。
  *
- * 取不到返回 null——调用方保留原 `<link>`，宁可样式漏出去一点，也不要让它
- * 完全失效。相对地址必须基于**应用页面**解析（`/api/apps/<id>/ui/`），基于
- * 主文档会指到平台根目录。
+ * 取不到返回 null——调用方保留原节点，宁可少一层作用域，也不要让它完全失效。
+ * 相对地址必须基于**应用页面**解析（`/api/apps/<id>/ui/`），基于主文档会指到
+ * 平台根目录。
  */
-async function readStyleText(node: HTMLElement, pageUrl: string): Promise<string | null> {
+async function readAssetText(node: HTMLElement, pageUrl: string): Promise<string | null> {
   if (node.tagName === 'STYLE') return node.textContent ?? ''
-  const href = node.getAttribute('href')
-  if (!href) return null
+  const ref = node.getAttribute('href') || node.getAttribute('src')
+  if (!ref) return null
   try {
-    const url = new URL(href, new URL(pageUrl, location.href)).href
+    const url = new URL(ref, new URL(pageUrl, location.href)).href
     const res = await fetch(url, { credentials: 'same-origin' })
     if (!res.ok) return null
     return await res.text()
@@ -584,7 +585,7 @@ async function mountAppPage(): Promise<void> {
     // 样式：**先加作用域再注入**。同页渲染下应用样式直接进主界面 head，
     // 不限定就会改到整个 ClawBench（一句 body{} 就能改掉全站字体和背景）。
     for (const node of Array.from(doc.querySelectorAll('style, link[rel="stylesheet"]'))) {
-      const cssText = await readStyleText(node as HTMLElement, src.value)
+      const cssText = await readAssetText(node as HTMLElement, src.value)
       if (cssText === null) {
         // 取不到（跨域 / 404）：保留原 link，样式照旧生效，只是没法加作用域。
         const el = node.cloneNode(true) as HTMLElement
@@ -615,7 +616,7 @@ async function mountAppPage(): Promise<void> {
       ...Array.from(doc.body.querySelectorAll('script')),
     ]
     for (const old of scripts) {
-      await runScript(old as HTMLScriptElement, container)
+      await runScript(old as HTMLScriptElement, container, src.value)
     }
 
     frameReady.value = true
@@ -625,27 +626,41 @@ async function mountAppPage(): Promise<void> {
   }
 }
 
-/** 执行一个页面里的 `<script>`，支持外链与内联两种。 */
-function runScript(old: HTMLScriptElement, container: HTMLElement): Promise<void> {
-  const el = document.createElement('script')
-  for (const attr of Array.from(old.attributes)) {
-    el.setAttribute(attr.name, attr.value)
-  }
+/** 执行一个页面里的 `<script>`。内联与外链都包函数作用域——见下。 */
+async function runScript(old: HTMLScriptElement, container: HTMLElement, pageUrl: string): Promise<void> {
   const srcUrl = old.getAttribute('src')
-  if (!srcUrl) {
-    el.textContent = old.textContent
-    container.appendChild(el)
+  const isModule = (old.getAttribute('type') || '').toLowerCase() === 'module'
+
+  const el = document.createElement('script')
+  const text = srcUrl ? await readAssetText(old, pageUrl) : (old.textContent ?? '')
+
+  if (text === null) {
+    // 取不到文本（跨域 / 404）：只能保留 src，浏览器自己加载。这是唯一漏掉的
+    // 场景——脚本会在异步加载后执行，平台推送 context 可能跑在它前面。
+    el.setAttribute('src', srcUrl ?? '')
+    for (const attr of Array.from(old.attributes)) {
+      if (attr.name.toLowerCase() !== 'src') el.setAttribute(attr.name, attr.value)
+    }
     injectedNodes.push(el)
-    return Promise.resolve()
+    return new Promise<void>((resolve) => {
+      el.addEventListener('load', () => resolve(), { once: true })
+      el.addEventListener('error', () => resolve(), { once: true })
+      container.appendChild(el)
+    })
   }
-  // 外链脚本等它真的加载完，后面的脚本才按顺序跑。
-  return new Promise<void>((resolve) => {
-    el.addEventListener('load', () => resolve(), { once: true })
-    el.addEventListener('error', () => resolve(), { once: true })
-    el.src = srcUrl
-    container.appendChild(el)
-    injectedNodes.push(el)
-  })
+
+  // 只复制非 src 属性，内容改成**内联执行**：内联普通脚本是同步的，平台推送
+  // context 一定跑在脚本之后。保留 src 会变成异步加载，推送可能跑在前面——
+  // 待办的主题就是这么丢的。
+  for (const attr of Array.from(old.attributes)) {
+    if (attr.name.toLowerCase() !== 'src') el.setAttribute(attr.name, attr.value)
+  }
+  // 包一层函数作用域：页面会被反复挂载（切走卸载、切回重挂），脚本里顶层的
+  // `const` / `let` 第二次执行会报"已声明"，整个脚本不跑——待办就栽在这。
+  // 模块脚本自带作用域，不包。
+  el.textContent = isModule ? text : `(function () {\n${text}\n})()`
+  injectedNodes.push(el)
+  container.appendChild(el)
 }
 
 /** 清掉上一次注入到文档里的节点（样式挂在 head 上，不随容器一起消失）。 */
