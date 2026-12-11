@@ -215,15 +215,15 @@
       <div v-if="activeTreeLoading" class="ft-loading">{{ t('common.loading') }}</div>
       <div v-else-if="activeTreeError" class="ft-error">
         <span>{{ t('file.treeLoadError') }}</span>
-        <button class="fbtn" @click="fileTree.load(props.currentDir || '')">{{ t('common.retry') }}</button>
+        <button class="fbtn" @click="fileTree.loadRoot(props.currentDir || '')">{{ t('common.retry') }}</button>
       </div>
       <EmptyState v-else-if="!activeTreeRoots.length" :icon="FolderOpen" :title="t('file.noFiles')" />
       <template v-else>
-        <div v-if="!treeIsSearch && treeTruncated" class="ft-truncated">{{ t('file.treeTruncated') }}</div>
         <FileTreeView
           :nodes="activeTreeRoots"
           :root-dir="treeIsSearch ? '' : (props.currentDir || '')"
           :icon-size="28"
+          :load-children="treeIsSearch ? null : fileTree.ensureLoaded"
           :drop-target-path="dropTargetPath || ''"
           :draggable="isWideScreen"
           :sort-field="sortField || ''"
@@ -850,7 +850,7 @@ import { useDirPreview } from '@/composables/useDirPreview'
 import { mediaVersionFor } from '@/composables/useMediaWatch.ts'
 import { FileText, ArrowDownAz, ArrowUpZa, ChevronDown, ChevronUp, Clock, HardDrive, Eye, EyeOff, Copy, Scissors, ClipboardPaste, FilePlus, FolderPlus, FolderUp, Pencil, Download, Trash2, FolderOpen, Terminal as TerminalIcon, CheckSquare, X, LayoutList, LayoutGrid, Network, ChevronsDownUp, ChevronsUpDown, Package, Upload, Paperclip, Share2, ScreenShare, FileX, LocateFixed, FolderDown, FolderSearch, Link2, ScanEye, ArrowLeft, SearchCode, Mail, BookOpen, Globe, CornerUpRight, Star } from 'lucide-vue-next'
 import FileTreeView from '@/components/file/FileTreeView.vue'
-import { useFileTreeData } from '@/composables/useFileTreeData'
+import { useLazyFileTree } from '@/composables/useLazyFileTree'
 import { buildFilePathTree } from '@/utils/fileTree'
 import KBCollectionPickerDialog from '@/components/kb/KBCollectionPickerDialog.vue'
 import { kbAddByPath, kbImportDirectory, kbPreviewDirectory } from '@/composables/useKnowledgeBase'
@@ -1212,20 +1212,32 @@ const activeTreeRoots = computed(() => treeIsSearch.value ? searchResultTree.val
 const activeTreeLoading = computed(() => !treeIsSearch.value && treeLoading.value)
 const activeTreeError = computed(() => !treeIsSearch.value ? treeError.value : '')
 
-// Whole-tree data for the tree view. Loaded lazily on first entry into tree
-// mode and whenever the browsed directory changes while tree mode is active;
-// cleared when leaving tree mode so we never hold a stale/oversized tree.
+// Tree data for the tree view, loaded lazily one directory at a time: entering
+// tree mode fetches only the first level, and expanding a folder fetches just
+// that folder. Cleared when leaving tree mode so we never hold a stale tree.
 const showHiddenRef = toRef(props, 'showHidden')
-const fileTree = useFileTreeData(showHiddenRef)
-const { roots: treeRoots, loading: treeLoading, error: treeError, truncated: treeTruncated } = fileTree
+const fileTree = useLazyFileTree(showHiddenRef)
+const { roots: treeRoots, loading: treeLoading, error: treeError } = fileTree
 // Expand-all / collapse-all command shared with FileTreeView via provide/inject.
 const treeCommand = ref(null)
 provide('fileTreeCommand', treeCommand)
 // Driven by the tree's own expansion state, not toggled optimistically here:
 // manual folder toggles and data swaps can change the answer independently.
 const treeAllExpanded = ref(false)
-function toggleTreeExpandAll() {
-  treeCommand.value = { type: treeAllExpanded.value ? 'collapse' : 'expand', seq: Date.now() }
+// "Expand all" is inherently anti-lazy: it must pull every directory so the
+// whole tree can open. This runs only on an explicit user click, never during
+// normal browsing, so a big project still opens instantly.
+async function loadAllTreeDirs(nodes) {
+  for (const n of nodes || []) {
+    if (!n.isDir) continue
+    await fileTree.ensureLoaded(n)
+    await loadAllTreeDirs(n.children)
+  }
+}
+async function toggleTreeExpandAll() {
+  const willExpand = !treeAllExpanded.value
+  if (willExpand) await loadAllTreeDirs(treeRoots.value)
+  treeCommand.value = { type: willExpand ? 'expand' : 'collapse', seq: Date.now() }
 }
 
 /**
@@ -1572,9 +1584,10 @@ const breadcrumbPath = computed(() => {
     // A directory click publishes treeFocusPath without touching selection.
     if (treeFocusPath.value) return treeFocusPath.value
     if (!selectedPath.value) return props.currentDir
-    return treeLeafPaths.value.includes(selectedPath.value)
-        ? dirName(selectedPath.value)
-        : props.currentDir
+    // Lazy tree: a deeply selected file may not be loaded yet, so we can't
+    // check treeLeafPaths membership here. Showing its parent directory is
+    // correct whether or not that folder is currently expanded.
+    return dirName(selectedPath.value)
 })
 
 /**
@@ -1588,8 +1601,20 @@ const breadcrumbPath = computed(() => {
  * `selectedPath` uses the host's absolute/project path shape. Strip rootDir
  * before feeding the command so the two path spaces line up.
  */
+/** Find a node by its tree-relative path (used by reveal to load ancestors). */
+function findTreeNode(nodes, path) {
+    for (const n of nodes || []) {
+        if (n.path === path) return n
+        if (n.isDir && path.startsWith(n.path + '/')) {
+            const found = findTreeNode(n.children, path)
+            if (found) return found
+        }
+    }
+    return null
+}
+
 let revealRetryTimer = null
-function revealInTree(path) {
+async function revealInTree(path) {
     if (viewMode.value !== 'tree' || !path) return
     const root = (props.currentDir || '').replace(/\/+$/, '')
     let rel = path
@@ -1598,6 +1623,13 @@ function revealInTree(path) {
     const parts = rel.split('/').filter(Boolean)
     const ancestors = []
     for (let i = 0; i < parts.length - 1; i++) ancestors.push(parts.slice(0, i + 1).join('/'))
+
+    // Lazy tree: load each ancestor level top-down so the target row can exist.
+    // (Search results are pre-built, so ensureLoaded is a no-op there.)
+    for (const anc of ancestors) {
+        const node = findTreeNode(treeRoots.value, anc)
+        if (node) await fileTree.ensureLoaded(node)
+    }
 
     if (revealRetryTimer) { clearTimeout(revealRetryTimer); revealRetryTimer = null }
     const issue = () => {
@@ -1799,13 +1831,13 @@ const searchDockRef = ref(null)
 const searchHasQuery = computed(() => !!search.state.query.trim())
 
 // Entering tree mode, changing directory and clearing a search query all need
-// the whole-tree listing. searchHasQuery must be a watch dependency (and the
+// the tree's first level. searchHasQuery must be a watch dependency (and the
 // watch must live after its declaration) or the tree stays empty after search.
 watch(
     [viewMode, () => props.currentDir, showHiddenRef, searchHasQuery],
     ([mode, dir]) => {
         if (mode !== 'tree' || searchHasQuery.value) { fileTree.clear(); return }
-        fileTree.load(dir || '')
+        fileTree.loadRoot(dir || '')
     },
 )
 
@@ -2164,7 +2196,7 @@ onMounted(() => {
   window.addEventListener('highlight-file-item', handleHighlightFileItem)
   // Initial load when the persisted view is already `tree` (no viewMode
   // change would fire the watcher in that case).
-  if (viewMode.value === 'tree' && !searchHasQuery.value) fileTree.load(props.currentDir || '')
+  if (viewMode.value === 'tree' && !searchHasQuery.value) fileTree.loadRoot(props.currentDir || '')
 
   // Track the panel's own width for the tree left/right column decision.
   measurePanelWidth()

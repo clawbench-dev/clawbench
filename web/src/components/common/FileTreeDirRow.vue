@@ -28,7 +28,7 @@
       :size="iconSize"
     />
     <span class="ftdr-dir-name" :class="prefix && `${prefix}-dir-name`" :title="node.path">{{ node.name }}</span>
-    <span class="ftdr-dir-count" :class="prefix && `${prefix}-dir-count`">{{ node.count }}</span>
+    <span v-if="node.count != null" class="ftdr-dir-count" :class="prefix && `${prefix}-dir-count`">{{ node.count }}</span>
   </button>
 </template>
 

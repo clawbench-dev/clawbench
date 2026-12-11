@@ -1073,18 +1073,52 @@ describe('FileManagerContent — grid view', () => {
 })
 
 describe('FileManagerContent — tree view interactions', () => {
+  const TREE_FILES = ['web/src/main.ts', 'README.md']
+  // The tree loads lazily, one directory per /api/dir call: answer each path
+  // with that directory's direct children derived from TREE_FILES.
+  function dirItems(path: string) {
+    const prefix = path ? path + '/' : ''
+    const items: Array<{ name: string; type: string; size: number }> = []
+    const seen = new Set<string>()
+    for (const f of TREE_FILES) {
+      if (!f.startsWith(prefix)) continue
+      const rest = f.slice(prefix.length)
+      const seg = rest.split('/')[0]
+      if (seen.has(seg)) continue
+      seen.add(seg)
+      items.push({ name: seg, type: rest.includes('/') ? 'dir' : 'file', size: 10 })
+    }
+    return items
+  }
   async function mountTreeView() {
-    vi.stubGlobal('fetch', vi.fn(async () => ({
-      ok: true,
-      json: async () => ({ files: [
-        { rel: 'web/src/main.ts', size: 10 },
-        { rel: 'README.md', size: 5 },
-      ] }),
-    })))
+    vi.stubGlobal('fetch', vi.fn(async (url) => {
+      const u = String(url)
+      if (u.startsWith('/api/dir?')) {
+        const p = decodeURIComponent((u.split('path=')[1] || ''))
+        return { ok: true, json: async () => ({ items: dirItems(p) }) }
+      }
+      return { ok: true, json: async () => ({ files: TREE_FILES.map(rel => ({ rel, size: 10 })) }) }
+    }))
     mocks.mockLocalConfig.fileView = 'tree'
     const wrapper = mountContent()
     await flushPromises()
     return wrapper
+  }
+
+  /** Expand every collapsed directory row so deep leaves render (lazy loads). */
+  async function expandAllRows(wrapper: ReturnType<typeof mountContent>) {
+    for (let pass = 0; pass < 8; pass++) {
+      const rows = wrapper.findAll('.ftv-dir-row')
+      let clicked = false
+      for (const row of rows) {
+        if (row.attributes('aria-expanded') === 'false') {
+          await row.trigger('click')
+          await flushPromises()
+          clicked = true
+        }
+      }
+      if (!clicked) break
+    }
   }
 
   it('moves a tree leaf when it is dropped on a directory row', async () => {
@@ -1140,6 +1174,8 @@ describe('FileManagerContent — tree view interactions', () => {
 
   it('range selection uses tree leaf paths, not the flat directory listing', async () => {
     const wrapper = await mountTreeView()
+    // Lazy tree: expand so the deep leaf is actually loaded/visible.
+    await expandAllRows(wrapper)
     // `web/src/main.ts` is a tree leaf path but not a path in props.entries;
     // the range helper must still consider it a valid anchor.
     const paths = wrapper.vm.rangePaths()
@@ -1150,10 +1186,13 @@ describe('FileManagerContent — tree view interactions', () => {
   })
 
   it('tree mode renders search results as a tree and restores the directory tree on clear', async () => {
-    vi.stubGlobal('fetch', vi.fn(async () => ({
-      ok: true,
-      json: async () => ({ files: [{ rel: 'local.ts', size: 3 }] }),
-    })))
+    vi.stubGlobal('fetch', vi.fn(async (url) => {
+      const u = String(url)
+      if (u.startsWith('/api/dir?')) {
+        return { ok: true, json: async () => ({ items: [{ name: 'local.ts', type: 'file', size: 3 }] }) }
+      }
+      return { ok: true, json: async () => ({ files: [{ rel: 'local.ts', size: 3 }] }) }
+    }))
     mocks.mockLocalConfig.fileView = 'tree'
     const wrapper = mountContent()
     await flushPromises()
@@ -2350,13 +2389,29 @@ describe('FileManagerContent — switch click feedback', () => {
 // shows the tree on the left and the content on the right (gitHistorySplit).
 describe('FileManagerContent — tree click-to-content columns', () => {
   async function mountTreeWithFetch() {
-    vi.stubGlobal('fetch', vi.fn(async () => ({
-      ok: true,
-      json: async () => ({ files: [
-        { rel: 'web/src/main.ts', size: 10 },
-        { rel: 'README.md', size: 5 },
-      ] }),
-    })))
+    const files = ['web/src/main.ts', 'README.md']
+    const items = (path: string) => {
+      const prefix = path ? path + '/' : ''
+      const out: Array<{ name: string; type: string; size: number }> = []
+      const seen = new Set<string>()
+      for (const f of files) {
+        if (!f.startsWith(prefix)) continue
+        const rest = f.slice(prefix.length)
+        const seg = rest.split('/')[0]
+        if (seen.has(seg)) continue
+        seen.add(seg)
+        out.push({ name: seg, type: rest.includes('/') ? 'dir' : 'file', size: 10 })
+      }
+      return out
+    }
+    vi.stubGlobal('fetch', vi.fn(async (url) => {
+      const u = String(url)
+      if (u.startsWith('/api/dir?')) {
+        const p = decodeURIComponent(u.split('path=')[1] || '')
+        return { ok: true, json: async () => ({ items: items(p) }) }
+      }
+      return { ok: true, json: async () => ({ files: files.map(rel => ({ rel, size: 10 })) }) }
+    }))
     mocks.mockLocalConfig.fileView = 'tree'
     // The preview switch is OFF — tree mode must still preview on click.
     mocks.mockLocalConfig.filePreviewMode = false

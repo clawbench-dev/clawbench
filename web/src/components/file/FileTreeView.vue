@@ -24,6 +24,7 @@
           :variant="variant"
           :icon-size="iconSize"
           :persist="persist"
+          :load-children="loadChildren"
           :drop-target-path="dropTargetPath"
           :draggable="draggable"
           :sort-field="sortField"
@@ -49,7 +50,7 @@
 </template>
 
 <script setup>
-import { computed, inject, onMounted, provide, ref, watch } from 'vue'
+import { computed, inject, onMounted, provide, ref, watch, watchEffect } from 'vue'
 import FileTreeDirRow from '@/components/common/FileTreeDirRow.vue'
 import { useTreeExpansion } from '@/composables/useTreeExpansion'
 import { readPanelState, writePanelState } from '@/utils/panelState'
@@ -59,7 +60,7 @@ import { joinPath } from '@/utils/path'
 defineOptions({ name: 'FileTreeView' })
 
 const props = defineProps({
-  /** Pre-built tree nodes (see useFileTreeData / buildFilePathTree). */
+  /** Pre-built tree nodes (see useLazyFileTree / buildFilePathTree). */
   nodes: { type: Array, required: true },
   depth: { type: Number, default: 0 },
   /** The directory the tree was loaded from, used to build leaf paths. */
@@ -73,6 +74,10 @@ const props = defineProps({
   /** Persist expansion state to panel storage (file manager) or keep it
    *  in-memory only (git trees, whose roots share the default scope). */
   persist: { type: Boolean, default: true },
+  /** Optional lazy loader: called with a directory node the first time it is
+   *  expanded, so its children can be fetched on demand. Omit for trees whose
+   *  nodes are already fully built (git change list, search results). */
+  loadChildren: { type: Function, default: null },
   /** Currently hovered drop target (full path) for internal move drags. */
   dropTargetPath: { type: String, default: '' },
   /** Whether directory rows are draggable (wide screen only). */
@@ -163,11 +168,29 @@ if (isRootTree) {
 const { expanded, isExpanded, toggle: expandToggle } = expansion
 
 function toggle(node, depth) {
+  const expanding = !isExpanded(node, depth)
   expandToggle(node, depth)
   // Directory rows deliberately stop the host's item-click handler so they
   // can expand in place; publish the focused directory for the breadcrumb.
   emit('dir-focus', leafPath(node))
+  // Lazy tree: fetch this directory's children the first time it opens.
+  // `loaded === false` marks a lazy node; non-lazy trees leave it undefined.
+  if (expanding && props.loadChildren && node.isDir && node.loaded === false) {
+    props.loadChildren(node)
+  }
 }
+
+// A directory that STARTS expanded (top level) never goes through `toggle`, so
+// its lazy children must be requested on render or it would stay empty forever.
+// Deferred to a microtask so the fetch's synchronous `loading = true` does not
+// re-enter this effect while it is running.
+watchEffect(() => {
+  if (!props.loadChildren) return
+  const pending = props.nodes.filter(
+    n => n.isDir && n.loaded === false && !n.loading && isExpanded(n, props.depth),
+  )
+  if (pending.length) queueMicrotask(() => pending.forEach(n => props.loadChildren(n)))
+})
 
 if (isRootTree) {
   // Keep the stored scope aligned with the directory the tree now represents.

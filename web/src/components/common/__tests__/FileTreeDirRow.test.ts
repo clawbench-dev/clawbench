@@ -47,6 +47,14 @@ describe('FileTreeDirRow — shared directory chrome', () => {
     wrapper.unmount()
   })
 
+  it('hides the count badge when the count is unknown (lazy directories)', () => {
+    // Lazy trees can't know a folder's recursive file count before loading it;
+    // an empty badge would otherwise render as a stray pill.
+    const wrapper = mountRow({ node: { path: 'a', name: 'a', isDir: true, children: [] } })
+    expect(wrapper.find('.ftdr-dir-count').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
   it('rotates the chevron and reflects aria-expanded when expanded', () => {
     const wrapper = mountRow({ expanded: true })
     expect(wrapper.find('.ftdr-chevron').classes()).toContain('expanded')

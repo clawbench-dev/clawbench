@@ -1,0 +1,119 @@
+import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { ref } from 'vue'
+import { useLazyFileTree } from '@/composables/useLazyFileTree'
+
+interface Item {
+  name: string
+  type: string
+  size?: number
+}
+
+/** Stub /api/dir so each ?path= returns the mapped direct children. */
+function mockDir(map: Record<string, Item[]>, ok = true) {
+  const calls: string[] = []
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+    calls.push(String(url))
+    const p = decodeURIComponent(String(url).split('path=')[1] || '')
+    return { ok, json: async () => ({ items: map[p] || [] }) }
+  }))
+  return calls
+}
+
+describe('useLazyFileTree', () => {
+  beforeEach(() => vi.unstubAllGlobals())
+
+  it('loads only the first level; directories start unloaded', async () => {
+    mockDir({
+      '': [
+        { name: 'web', type: 'dir' },
+        { name: 'README.md', type: 'file', size: 5 },
+      ],
+    })
+    const tree = useLazyFileTree(ref(true))
+    await tree.loadRoot('')
+    expect(tree.roots.value.map(n => n.name)).toEqual(['web', 'README.md'])
+    const web = tree.roots.value[0]
+    expect(web.isDir).toBe(true)
+    expect(web.loaded).toBe(false)
+    expect(web.children).toEqual([])
+    expect(tree.roots.value[1].loaded).toBe(true) // files are "loaded" leaves
+    expect(tree.loading.value).toBe(false)
+    expect(tree.error.value).toBe('')
+  })
+
+  it('fetches children on demand and keys paths relative to the tree root', async () => {
+    const calls = mockDir({
+      '': [{ name: 'web', type: 'dir' }],
+      web: [{ name: 'src', type: 'dir' }],
+      'web/src': [{ name: 'main.ts', type: 'file', size: 1 }],
+    })
+    const tree = useLazyFileTree(ref(true))
+    await tree.loadRoot('')
+    const web = tree.roots.value[0]
+    await tree.ensureLoaded(web)
+    expect(web.loaded).toBe(true)
+    expect(web.children.map(n => n.name)).toEqual(['src'])
+    expect(web.children[0].path).toBe('web/src')
+    // Idempotent: a second expand must not re-fetch.
+    await tree.ensureLoaded(web)
+    expect(calls.filter(c => c.endsWith('path=web')).length).toBe(1)
+  })
+
+  it('joins the tree root when a sub-tree directory is expanded', async () => {
+    const calls = mockDir({
+      docs: [{ name: 'guide', type: 'dir' }],
+      'docs/guide': [{ name: 'intro.md', type: 'file', size: 2 }],
+    })
+    const tree = useLazyFileTree(ref(true))
+    await tree.loadRoot('docs')
+    const guide = tree.roots.value[0]
+    expect(guide.path).toBe('guide')
+    await tree.ensureLoaded(guide)
+    // Request path is rootDir-joined, while the node path stays relative.
+    expect(calls.some(c => c.includes('path=docs%2Fguide'))).toBe(true)
+    expect(guide.children[0].path).toBe('guide/intro.md')
+  })
+
+  it('prunes noise directories and hidden entries when hidden is off', async () => {
+    mockDir({
+      '': [
+        { name: 'node_modules', type: 'dir' },
+        { name: '.git', type: 'dir' },
+        { name: '.env', type: 'file' },
+        { name: 'src', type: 'dir' },
+      ],
+    })
+    const tree = useLazyFileTree(ref(false))
+    await tree.loadRoot('')
+    expect(tree.roots.value.map(n => n.name)).toEqual(['src'])
+  })
+
+  it('ignores non-lazy nodes (loaded is undefined)', async () => {
+    const calls = mockDir({ '': [] })
+    const tree = useLazyFileTree(ref(true))
+    const plain = { path: 'x', name: 'x', isDir: true, children: [], loading: false }
+    await tree.ensureLoaded(plain as never)
+    expect(calls.length).toBe(0)
+  })
+
+  it('leaves a directory unloaded (and not stuck loading) when the fetch fails', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      if (String(url).includes('path=web')) return { ok: false, json: async () => ({}) }
+      return { ok: true, json: async () => ({ items: [{ name: 'web', type: 'dir' }] }) }
+    }))
+    const tree = useLazyFileTree(ref(true))
+    await tree.loadRoot('')
+    const web = tree.roots.value[0]
+    await tree.ensureLoaded(web)
+    expect(web.loaded).toBe(false)
+    expect(web.loading).toBe(false)
+  })
+
+  it('clear resets the roots', async () => {
+    mockDir({ '': [{ name: 'a', type: 'dir' }] })
+    const tree = useLazyFileTree(ref(true))
+    await tree.loadRoot('')
+    tree.clear()
+    expect(tree.roots.value).toEqual([])
+  })
+})
