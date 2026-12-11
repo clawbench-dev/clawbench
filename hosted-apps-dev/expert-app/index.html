@@ -1,0 +1,155 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>专家工作室</title>
+<style>
+  /* 样式只写在应用根容器里：同页渲染下 :root 就是 ClawBench 的根。 */
+  .expert-app {
+    box-sizing: border-box;
+    min-height: 100%;
+    padding: 18px;
+    color: #16191d;
+    background: #f7f8fa;
+    font-family: system-ui, -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  }
+  .expert-app__head {
+    margin-bottom: 16px;
+  }
+  .expert-app__title {
+    margin: 0;
+    font-size: 18px;
+    font-weight: 650;
+  }
+  .expert-app__lead {
+    margin: 6px 0 0;
+    font-size: 13px;
+    line-height: 1.6;
+    color: #545c68;
+  }
+  .expert-app__grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+    gap: 12px;
+  }
+  .expert-app__card {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 6px;
+    padding: 16px;
+    border: 1px solid #e6e8ec;
+    border-radius: 14px;
+    background: #fff;
+    text-align: left;
+    cursor: pointer;
+    transition: border-color .15s, box-shadow .15s, transform .15s;
+  }
+  .expert-app__card:hover {
+    border-color: #c7d2fe;
+    box-shadow: 0 8px 22px -14px rgba(37, 99, 235, .55);
+    transform: translateY(-1px);
+  }
+  .expert-app__card:focus-visible {
+    outline: none;
+    box-shadow: 0 0 0 3px rgba(37, 99, 235, .25);
+  }
+  .expert-app__avatar {
+    width: 40px;
+    height: 40px;
+    border-radius: 12px;
+    background: #eef3ff;
+  }
+  .expert-app__name {
+    font-size: 15px;
+    font-weight: 650;
+  }
+  .expert-app__desc {
+    font-size: 12.5px;
+    line-height: 1.5;
+    color: #545c68;
+  }
+  .expert-app__hint {
+    margin: 16px 0 0;
+    font-size: 12px;
+    color: #8b929c;
+  }
+  .expert-app__empty {
+    padding: 18px;
+    border: 1px dashed #d9dce2;
+    border-radius: 12px;
+    font-size: 13px;
+    color: #545c68;
+  }
+  @media (prefers-color-scheme: dark) {
+    .expert-app { color: #e6e8ec; background: #0e1116; }
+    .expert-app__lead, .expert-app__desc { color: #a8b0bd; }
+    .expert-app__card { background: #161a20; border-color: #2a303a; }
+    .expert-app__avatar { background: #1e2736; }
+    .expert-app__hint { color: #7c8492; }
+    .expert-app__empty { border-color: #2a303a; color: #a8b0bd; }
+  }
+</style>
+</head>
+<body>
+<div class="expert-app">
+  <header class="expert-app__head">
+    <h1 class="expert-app__title">专家工作室</h1>
+    <p class="expert-app__lead">这个应用带了两个专家。点一个，会在聊天里打开它；每个专家有自己的提示词、技能和工具权限。</p>
+  </header>
+  <div id="agents" class="expert-app__grid"></div>
+  <div id="empty" class="expert-app__empty" hidden>这个应用还没有可用的专家。</div>
+  <p class="expert-app__hint">提示：专家打开后，你可以直接在输入框里改要说的话。</p>
+</div>
+<script src="/clawbench-app-client.js"></script>
+<script>
+  (async function () {
+    var list = document.getElementById('agents')
+    var empty = document.getElementById('empty')
+    try {
+      var self = await window.clawbench.invoke('app.self')
+      var agents = self.agents || []
+      if (!agents.length) {
+        empty.hidden = false
+        return
+      }
+      for (var i = 0; i < agents.length; i++) {
+        var a = agents[i]
+        var card = document.createElement('button')
+        card.type = 'button'
+        card.className = 'expert-app__card'
+        card.setAttribute('data-agent', a.id)
+
+        var img = document.createElement('img')
+        img.className = 'expert-app__avatar'
+        img.src = a.avatar || ''
+        img.alt = ''
+        var name = document.createElement('strong')
+        name.className = 'expert-app__name'
+        name.textContent = a.name
+        var desc = document.createElement('span')
+        desc.className = 'expert-app__desc'
+        desc.textContent = a.description || ''
+
+        card.appendChild(img)
+        card.appendChild(name)
+        card.appendChild(desc)
+        card.addEventListener('click', (function (agent) {
+          return function () {
+            window.clawbench.openChat({
+              agent: agent.id,
+              text: '你好，请用一句话介绍你能帮我做什么。',
+            })
+          }
+        })(a))
+        list.appendChild(card)
+      }
+    } catch (err) {
+      empty.hidden = false
+      empty.textContent = '加载专家失败：' + (err && err.message ? err.message : String(err))
+    }
+  })()
+</script>
+</body>
+</html>

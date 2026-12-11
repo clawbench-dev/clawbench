@@ -33,6 +33,11 @@ const CSS = `
 .todo-card .tc-act:disabled { opacity: .55; cursor: default; }
 .todo-card .tc-out { margin: 0 11px 10px; padding: 8px 10px; background: var(--bg-secondary, #f9fafb); border: 1px solid var(--border-color, #e5e7eb); border-radius: 7px; color: var(--text-secondary, #6b7280); font-size: 12px; white-space: pre-wrap; max-height: 120px; overflow: auto; }
 .todo-card .tc-out a { color: var(--accent-color, #2563eb); }
+.todo-stats { font: inherit; color: var(--text-primary, #1f2328); }
+.todo-stats .ts-head { display: flex; align-items: center; gap: 8px; padding: 9px 11px; font-weight: 600; }
+.todo-stats .ts-bar { height: 8px; margin: 0 11px; border-radius: 999px; background: var(--bg-secondary, #f0f1f3); overflow: hidden; }
+.todo-stats .ts-fill { display: block; height: 100%; border-radius: inherit; background: var(--accent-color, #2563eb); transition: width .2s ease; }
+.todo-stats .ts-line { padding: 7px 11px 10px; font-size: 12px; color: var(--text-secondary, #6b7280); }
 `
 
 function ensureStyle() {
@@ -53,12 +58,42 @@ function el(tag, cls, text) {
 function labels(locale) {
   const zh = String(locale || '').toLowerCase().indexOf('zh') === 0
   return zh
-    ? { open: '打开待办', complete: '完成', reopen: '重新打开', done: '已完成', pending: '待办中', deleted: '待办已删除', failed: '卡片加载失败', loading: '加载中…', summary: 'AI 总结', import: '导入 TODO.md', share: '导出分享', remind: '每天提醒', working: '处理中…' }
-    : { open: 'Open todos', complete: 'Complete', reopen: 'Reopen', done: 'Done', pending: 'To do', deleted: 'Todo deleted', failed: 'Card failed to load', loading: 'Loading…', summary: 'AI summary', import: 'Import TODO.md', share: 'Export & share', remind: 'Daily reminder', working: 'Working…' }
+    ? { open: '打开待办', complete: '完成', reopen: '重新打开', done: '已完成', pending: '待办中', deleted: '待办已删除', failed: '卡片加载失败', loading: '加载中…', summary: 'AI 总结', import: '导入 TODO.md', share: '导出分享', remind: '每天提醒', working: '处理中…', stats: '待办进度' }
+    : { open: 'Open todos', complete: 'Complete', reopen: 'Reopen', done: 'Done', pending: 'To do', deleted: 'Todo deleted', failed: 'Card failed to load', loading: 'Loading…', summary: 'AI summary', import: 'Import TODO.md', share: 'Export & share', remind: 'Daily reminder', working: 'Working…', stats: 'Todo progress' }
+}
+
+/**
+ * The progress card carries its numbers in the tag attributes, so it needs no
+ * backend read. It exists to demonstrate that one app can declare several
+ * cards and one module can mount more than one shape.
+ */
+function mountStats(root, ctx) {
+  const L = labels(ctx.locale)
+  const total = Math.max(0, Number(ctx.data && ctx.data.total) || 0)
+  const done = Math.min(total, Math.max(0, Number(ctx.data && ctx.data.done) || 0))
+  const pct = total > 0 ? Math.round((done * 100) / total) : 0
+
+  root.classList.add('todo-stats')
+  root.textContent = ''
+  root.appendChild(el('div', 'ts-head', (ctx.card && ctx.card.title) || L.stats))
+  const bar = el('div', 'ts-bar')
+  const fill = el('span', 'ts-fill')
+  fill.style.width = pct + '%'
+  bar.appendChild(fill)
+  root.appendChild(bar)
+  root.appendChild(el('div', 'ts-line', done + ' / ' + total + ' ' + L.done))
+
+  return function unmount() {
+    root.classList.remove('todo-stats')
+    root.textContent = ''
+  }
 }
 
 export function mount(root, ctx) {
   ensureStyle()
+  if (ctx.data && ctx.data.total != null && ctx.data.id == null) {
+    return mountStats(root, ctx)
+  }
   root.classList.add('todo-card')
   const L = labels(ctx.locale)
   let disposed = false

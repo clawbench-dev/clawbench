@@ -521,6 +521,19 @@
       <div class="tool-row">
         <span class="tool-icon" aria-hidden="true">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="4" y="7" width="16" height="13" rx="3"/><path d="M12 3v4"/><circle cx="9" cy="13" r="1"/><circle cx="15" cy="13" r="1"/><path d="M9.5 17h5"/>
+          </svg>
+        </span>
+        <div class="tool-body">
+          <div class="tool-name" id="agentName">待办管家</div>
+          <div class="tool-desc" id="agentDesc">让它帮你加、查、完成待办</div>
+        </div>
+        <button class="btn btn-sm" id="askAgent" type="button">聊一聊</button>
+      </div>
+
+      <div class="tool-row">
+        <span class="tool-icon" aria-hidden="true">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
             <path d="M12 3v3"/><path d="M12 18v3"/><path d="M5.6 5.6l2.1 2.1"/><path d="m16.3 16.3 2.1 2.1"/><path d="M3 12h3"/><path d="M18 12h3"/><path d="m5.6 18.4 2.1-2.1"/><path d="m16.3 7.7 2.1-2.1"/>
           </svg>
         </span>
@@ -538,8 +551,23 @@
             <path d="M8 13h8"/><path d="M8 17h5"/>
           </svg>
         </span>
-        <input id="importPath" type="text" value="TODO.md" placeholder="相对项目根的路径，如 docs/plan.md" autocomplete="off" aria-label="要导入的项目文件路径" title="填相对项目根目录的路径，文件必须真实存在">
+        <input id="importPath" type="text" list="projectFiles" value="TODO.md" placeholder="相对项目根的路径，如 docs/plan.md" autocomplete="off" aria-label="要导入的项目文件路径" title="填相对项目根目录的路径，文件必须真实存在">
+        <datalist id="projectFiles"></datalist>
+        <button class="btn btn-sm" id="browse" type="button">浏览</button>
         <button class="btn btn-sm" id="import" type="button">导入</button>
+      </div>
+
+      <div class="tool-row">
+        <span class="tool-icon" aria-hidden="true">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M14 3v5h5"/><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h9l5 5v11a2 2 0 0 1-2 2z"/><path d="M8 13h8"/><path d="M8 17h5"/>
+          </svg>
+        </span>
+        <div class="tool-body">
+          <div class="tool-name">写入项目</div>
+          <div class="tool-desc">把当前清单写成项目根目录的 todo-list.md</div>
+        </div>
+        <button class="btn btn-sm" id="writeProject" type="button">写入</button>
       </div>
 
       <div class="tool-row">
@@ -594,11 +622,37 @@
         <button class="btn btn-sm" id="notify" type="button">发送</button>
       </div>
 
+      <div class="tool-row">
+        <span class="tool-icon" aria-hidden="true">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="9"/><path d="M3 12h18"/><path d="M12 3a15 15 0 0 1 0 18"/><path d="M12 3a15 15 0 0 0 0 18"/>
+          </svg>
+        </span>
+        <div class="tool-body">
+          <div class="tool-name">今日一句</div>
+          <div class="tool-desc">按清单声明的地址访问 GitHub 的 zen 接口</div>
+        </div>
+        <button class="btn btn-sm" id="zen" type="button">获取</button>
+      </div>
+
+      <div class="tool-row">
+        <span class="tool-icon" aria-hidden="true">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M21 12a9 9 0 1 1-3.2-6.9"/><path d="M21 3v5h-5"/><path d="M12 7v5l3 2"/>
+          </svg>
+        </span>
+        <div class="tool-body">
+          <div class="tool-name">备份时间</div>
+          <div class="tool-desc">经平台在私有目录里跑命令，写 last-backup.txt</div>
+        </div>
+        <button class="btn btn-sm" id="backup" type="button">执行</button>
+      </div>
+
       <pre class="out" id="capOut">点上面的「生成」「导入」试试。</pre>
     </div>
   </section>
 
-  <p class="foot">页面、聊天卡片和后端共用同一份数据。在聊天里让我加一条待办也行（走应用带的 MCP 工具）。</p>
+  <p class="foot">页面、聊天卡片和后端共用同一份数据。点上面的「聊一聊」找待办管家加一条待办也行（走应用带的 MCP 工具）。</p>
 </div>
 
 <input type="file" id="imagePicker" accept="image/*" hidden>
@@ -1126,6 +1180,94 @@
     }
   }
 
+  // ── 待办管家（app.self + openChat） ───────────────────────────
+  // 清单里声明了一个智能体；app.self 返回它的摘要，页面不用把名字写死。
+  let appAgent = null
+
+  async function loadSelf() {
+    try {
+      const self = await window.clawbench.invoke('app.self')
+      appAgent = (self.agents || [])[0] || null
+      if (appAgent) {
+        $('agentName').textContent = appAgent.name
+        $('agentDesc').textContent = appAgent.description || '让它帮你加、查、完成待办'
+        return
+      }
+      $('askAgent').disabled = true
+      $('agentDesc').textContent = '这个应用没有配置智能体'
+    } catch (err) {
+      $('askAgent').disabled = true
+      $('agentDesc').textContent = '智能体暂时不可用'
+    }
+  }
+
+  function askAgent() {
+    if (!appAgent) return
+    window.clawbench.openChat({
+      agent: appAgent.id,
+      text: '看看我现在有哪些待办，帮我挑一件最该先做的。',
+    })
+  }
+
+  // ── 浏览项目文件（file.list） ─────────────────────────────────
+  async function browseFiles() {
+    try {
+      const res = await window.clawbench.list('')
+      const files = (res.items || []).filter((it) => it.type === 'file' && /\.(md|markdown|txt)$/i.test(it.name))
+      const list = $('projectFiles')
+      list.textContent = ''
+      for (const f of files.slice(0, 200)) {
+        const opt = document.createElement('option')
+        opt.value = f.name
+        list.appendChild(opt)
+      }
+      if (!files.length) {
+        setHint('项目根目录没有 Markdown / 文本文件。', 'error')
+        return
+      }
+      $('importPath').focus()
+      setHint('找到 ' + files.length + ' 个文件，点输入框选一个。', 'ok')
+    } catch (err) {
+      setHint(String(err && err.message ? err.message : err), 'error')
+    }
+  }
+
+  // ── 今日一句（net.fetch + outbound） ──────────────────────────
+  async function zen() {
+    try {
+      const res = await window.clawbench.outbound('github', { path: 'zen' })
+      const text = String((res && res.body) || '').trim()
+      setHint(text || '没有拿到内容。', text ? 'ok' : 'error')
+    } catch (err) {
+      setHint(String(err && err.message ? err.message : err), 'error')
+    }
+  }
+
+  // ── 写入项目（file.write） ───────────────────────────────────
+  function todosMarkdown() {
+    const lines = state.todos.map((t) => '- [' + (t.done ? 'x' : ' ') + '] ' + t.title)
+    return '# 待办\n\n' + lines.join('\n') + '\n'
+  }
+
+  async function writeProject() {
+    try {
+      await window.clawbench.writeFile('todo-list.md', todosMarkdown())
+      setHint('已写入项目根目录的 todo-list.md。', 'ok')
+    } catch (err) {
+      setHint(String(err && err.message ? err.message : err), 'error')
+    }
+  }
+
+  // ── 备份时间（script.run） ───────────────────────────────────
+  async function backup() {
+    try {
+      const res = await window.clawbench.request('POST', 'api/backup')
+      setHint('已写入私有目录的 ' + (res.file || 'last-backup.txt') + '：' + (res.time || ''), 'ok')
+    } catch (err) {
+      setHint(String(err && err.message ? err.message : err), 'error')
+    }
+  }
+
   // ── 事件绑定 ──────────────────────────────────────────────────
   window.clawbench.onContext((ctx) => {
     // 只改应用自己的根容器。改 document.documentElement 等于改主界面的主题。
@@ -1157,9 +1299,15 @@
   $('remind').onclick = remind
   $('inject').onclick = inject
   $('notify').onclick = notify
+  $('askAgent').onclick = askAgent
+  $('browse').onclick = browseFiles
+  $('zen').onclick = zen
+  $('backup').onclick = backup
+  $('writeProject').onclick = writeProject
 
   setFilter('all')
   load()
+  void loadSelf()
 </script>
 </body>
 </html>

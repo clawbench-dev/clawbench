@@ -156,6 +156,7 @@ err := client.Call(ctx, http.MethodPost, "/api/apps/_self", nil, &info)
 | `app.self` | `_self` | 无 |
 | `file.read` | `_read` | `{"path":"a.md"}` |
 | `file.list` | `_list` | `{"path":"src"}` |
+| `file.write` | `_write` | `{"path":"TODO.md","content":"..."}` |
 | `ai.ask` | `_ask` | `{"prompt":"..."}`（`"stream":true` 走 SSE） |
 | `notify.write` | `_notify` | `{"title":"...","body":"...","eventType":"..."}` |
 | `share.link` | `_share` | `{"path":"out/a.pdf"}` |

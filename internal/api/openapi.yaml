@@ -509,6 +509,39 @@ paths:
         "404":
           $ref: "#/components/responses/Error"
 
+  /api/apps/_write:
+    post:
+      tags: [Apps]
+      summary: 写当前项目里的一个文件
+      description: |
+        带后台应用凭令牌调用，页面也可经 `/api/apps/{id}/invoke` 代发。路径相对当前
+        项目根，父目录必须已存在；越出项目、穿过符号链接或目标是目录一律 403。
+        写入是原子的（同目录临时文件再改名）。
+      operationId: appsWrite
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                appId:
+                  type: string
+                payload:
+                  type: object
+                  properties:
+                    path:
+                      type: string
+                    content:
+                      type: string
+      responses:
+        "200":
+          description: ok 与 path
+        "400":
+          $ref: "#/components/responses/Error"
+        "403":
+          $ref: "#/components/responses/Error"
+
   /api/apps/_share:
     post:
       tags: [Apps]
@@ -8696,6 +8729,14 @@ paths:
       description: |
         GET 子路径：`/api/agents/{id}/acp-sessions`、`/api/agents/{id}/sessions`。
         （`/api/agents/{id}/refresh-models` 与 `/api/agents/rescan` 只接受 POST。）
+
+        **`POST /api/agents/{id}/switch-backend`** 换 AI 后端，body
+        `{backend, acp_command?}`（`custom-acp` 必须带命令）。原地更新，id、名称、
+        人设、技能、MCP、工具授权和应用来源都不变；清空模型列表、默认模型、思考强度
+        和全部 ACP 探测状态，并把该智能体所有会话的 `backend` / `model` /
+        `external_session_id` / `context_state`（mode、thinkingEffort、usage）重置，
+        下一轮从 `chat_history` 重建上下文。有正在跑的会话时返回 409
+        `AgentHasRunningSessions`，事务内会再检查一次。
 
         **`/api/agents/{id}/sessions`** 列出使用了该 agent 的会话：单聊、它作为
         成员的群、以及它作为**主持人**的群。作用域与设置页展示的「会话数」完全

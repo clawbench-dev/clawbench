@@ -56,6 +56,7 @@
           <span class="agent-option-specialty">{{ agent.specialty }}</span>
           <div class="agent-option-tags">
             <span class="agent-tag backend-tag">{{ agent.backend }}</span>
+            <span v-if="agent.sourceApp" class="agent-tag app-tag">{{ t('settings.items.agentFromApp', { app: sourceAppName(agent.sourceApp) }) }}</span>
             <span v-if="defaultModelName(agent.id)" class="agent-tag model-tag">{{ defaultModelName(agent.id) }}</span>
           </div>
         </div>
@@ -173,6 +174,7 @@ import SegmentedTabs from '@/components/common/SegmentedTabs.vue'
 import { useListNav } from '@/composables/useListNav'
 import { useListKeys } from '@/composables/useListKeys'
 import { useAgents } from '@/composables/useAgents'
+import { useHostApps } from '@/composables/useHostApps'
 import { setPendingSettingsCategory } from '@/composables/useSettingsNavigation'
 // The confirm button uses the shared .fbtn language; import it directly rather
 // than relying on BottomSheet happening to load it (design-guide rule).
@@ -250,6 +252,12 @@ const emit = defineEmits<{
 }>()
 
 const { selectableAgents, loadAgents, isDefaultAgent, getAgentDefaultModelName, setDefaultAgent } = useAgents()
+const hostApps = useHostApps()
+
+/** Display name of the app that provides an agent; falls back to its id. */
+function sourceAppName(id: string): string {
+  return hostApps.apps.value.find(a => a.id === id)?.name || id
+}
 
 // Guard against accidental clicks right after opening the agent selector
 let openTime = 0
@@ -453,6 +461,7 @@ watch(() => props.open, async (val) => {
     if (props.multiple) {
       selectedIds.value = Array.isArray(props.modelValue) ? [...props.modelValue] : []
     }
+    if (!hostApps.loaded.value) void hostApps.reload()
     agentsLoading.value = true
     try {
       await loadAgents()
@@ -636,6 +645,15 @@ watch(() => props.open, async (val) => {
   background: rgba(0, 102, 204, 0.1);
   color: var(--accent-color, #0066cc);
   text-transform: lowercase;
+}
+
+.app-tag {
+  background: rgba(127, 127, 127, 0.12);
+  color: var(--text-secondary, #666);
+  max-width: calc(150 * var(--dp));
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .model-tag {

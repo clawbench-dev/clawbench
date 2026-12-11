@@ -51,6 +51,16 @@ type MCPServer struct {
 	URL string `yaml:"url,omitempty"`
 	// Headers are request headers for http / sse (typically auth tokens).
 	Headers map[string]string `yaml:"headers,omitempty"`
+
+	// AppID / AppScoped are internal routing metadata for a server that came
+	// from an installed app. They are never sent to an agent (ACP has no such
+	// fields) and never persisted in config.yaml.
+	//
+	// AppScoped marks an app that declares its own agents: its MCP servers are
+	// only for those agents. A legacy app (no agents) keeps the old "available
+	// to every agent" behavior.
+	AppID     string `yaml:"-" json:"-"`
+	AppScoped bool   `yaml:"-" json:"-"`
 }
 
 // MCP transport names.
@@ -291,13 +301,25 @@ func ResolveMCPServers(agentID string, caps MCPCapabilities) []MCPServer {
 		seen[s.Name] = true
 		out = append(out, s)
 	}
-	// 应用带来的服务对所有智能体生效（除非该智能体整个关掉了 MCP）。
+	// 应用带来的服务：
+	//   - 应用智能体：只拿自己应用的服务，且只拿被点名的那些（策略是 selected）；
+	//     用户把策略改成 all 时，拿自己应用的全部服务，但绝不拿别的应用的。
+	//   - 普通智能体：只有没声明 agents 的老应用仍然对所有智能体生效；声明了
+	//     agents 的应用，服务只给它的智能体。
 	//
-	// 它刻意不看 Selected 的名单：那份名单是用户在设置里勾的，而应用服务根本
-	// 不在那张列表里，要求勾选等于让"装了应用就对所有智能体生效"落空。同名时
-	// 用户自己配置的那条优先——配置文件里的东西不该被一个应用悄悄顶掉。
+	// 同名时用户自己配置的那条优先——配置文件里的东西不该被一个应用悄悄顶掉。
 	for _, s := range appServerProvider() {
 		if seen[s.Name] {
+			continue
+		}
+		if agent.SourceApp != "" {
+			if s.AppID != agent.SourceApp {
+				continue
+			}
+			if policy.Mode == MCPPolicySelected && !allowed[s.Name] {
+				continue
+			}
+		} else if s.AppScoped {
 			continue
 		}
 		if !transportAllowed(s.Transport, caps) {
@@ -377,10 +399,31 @@ func MCPPolicyVersion(agentID string) string {
 
 	servers := MCPServersSnapshot()
 	selected := make([]MCPServer, 0, len(servers)+1)
+	seen := make(map[string]bool, len(servers))
 	for _, s := range servers {
 		if policy.Mode == MCPPolicySelected && !allowed[s.Name] {
 			continue
 		}
+		seen[s.Name] = true
+		selected = append(selected, s)
+	}
+	// 应用服务也要进版本号，否则装 / 卸应用、改绑定不会触发重连，工具一直不出现。
+	// 过滤规则必须和 ResolveMCPServers 完全一致，否则版本号说"没变"而实际列表变了。
+	for _, s := range appServerProvider() {
+		if seen[s.Name] {
+			continue
+		}
+		if agent.SourceApp != "" {
+			if s.AppID != agent.SourceApp {
+				continue
+			}
+			if policy.Mode == MCPPolicySelected && !allowed[s.Name] {
+				continue
+			}
+		} else if s.AppScoped {
+			continue
+		}
+		seen[s.Name] = true
 		selected = append(selected, s)
 	}
 	// 内置服务的勾选状态必须进版本号，否则用户勾上/取消后版本不变、会话不重建。
@@ -415,12 +458,21 @@ func stableServersJSON(servers []MCPServer) string {
 		Headers   map[string]string `json:"headers,omitempty"`
 	}
 	// encoding/json sorts map keys, which is exactly the determinism we need.
+	// AppID/AppScoped are deliberately excluded: they are routing metadata, not
+	// part of what the agent receives, and a change in them must not force a
+	// reconnect. The field-by-field copy is explicit so a future MCPServer field
+	// cannot silently leak into (or out of) the hash.
 	stable := make([]stableServer, 0, len(servers))
 	for _, s := range servers {
-		// The two structs are field-for-field identical apart from tags; a
-		// conversion is the single place that mapping is expressed, so a new
-		// field cannot be added to one side and silently dropped from the hash.
-		stable = append(stable, stableServer(s))
+		stable = append(stable, stableServer{
+			Name:      s.Name,
+			Transport: s.Transport,
+			Command:   s.Command,
+			Args:      s.Args,
+			Env:       s.Env,
+			URL:       s.URL,
+			Headers:   s.Headers,
+		})
 	}
 	b, err := json.Marshal(stable)
 	if err != nil {

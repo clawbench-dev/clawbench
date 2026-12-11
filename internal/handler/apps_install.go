@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 
+	"clawbench/internal/appagents"
 	"clawbench/internal/apphost"
 )
 
@@ -87,6 +88,28 @@ func commitAppInstall(w http.ResponseWriter, r *http.Request, staged *apphost.St
 		writeJSON(w, http.StatusInternalServerError, map[string]string{strReqError: err.Error()})
 		return
 	}
+
+	// Materialize the agents the manifest declares. SyncApp is the authority on
+	// name collisions and the default AI, so a new install that cannot create
+	// its agents is rolled back; an upgrade keeps the new directory (the old one
+	// is already gone) and the next app-list scan retries.
+	if err := appagents.SyncApp(appHost.Registry, staged.ID); err != nil {
+		if !staged.Replaced {
+			_ = appHost.Registry.Remove(staged.ID)
+			writeJSON(w, http.StatusBadRequest, map[string]string{strReqError: err.Error()})
+			return
+		}
+		slog.Warn("app upgrade: agents were not synced", "app", staged.ID, "error", err)
+		writeJSON(w, http.StatusOK, map[string]any{
+			"id":             staged.ID,
+			"name":           staged.Name,
+			"kind":           staged.Kind,
+			"replaced":       true,
+			"agentSyncError": err.Error(),
+		})
+		return
+	}
+
 	writeJSON(w, http.StatusOK, map[string]any{
 		"id":       staged.ID,
 		"name":     staged.Name,

@@ -58,6 +58,7 @@ const result = await invoke('ai.ask', { prompt: '用一句话介绍你自己' })
 ```js
 await invoke('file.read', { path: 'README.md' })
 await invoke('file.list', { path: 'src' })
+await invoke('file.write', { path: 'TODO.md', content: '# 待办\n' })
 await invoke('notify.write', { title: '完成', body: '导出好了' })
 ```
 
@@ -185,7 +186,7 @@ try {
 }
 ```
 
-`share.link`、`script.run`、`file.write` 三项页面调不到（会被 403），别拿
+`share.link`、`script.run` 两项页面调不到（会被 403），别拿
 它们当示例——它们需要私有目录，只有带后台的应用能用。
 
 ## 7. 类型
@@ -250,6 +251,15 @@ const dir = await list('src')   // 需要清单声明 file.list
 ```
 
 等价于 `invoke('file.list', { path })`，只是少写一层。
+
+### 写文件 `writeFile(path, content)`
+
+```js
+await writeFile('TODO.md', '# 待办\n')   // 需要清单声明 file.write
+```
+
+等价于 `invoke('file.write', { path, content })`。路径相对项目根，父目录必须已经存在；
+不能越出项目，也不能穿过符号链接。写入是原子的（同目录临时文件再改名）。
 
 ### 上传图片 `upload(file)`
 

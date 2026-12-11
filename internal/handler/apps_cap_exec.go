@@ -4,11 +4,14 @@ package handler
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io/fs"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strings"
 
+	"clawbench/internal/appagents"
 	"clawbench/internal/apphost"
 	"clawbench/internal/model"
 	"clawbench/internal/service"
@@ -45,6 +48,9 @@ func execAppSelf(c *appCall) error {
 		// 纯前端没有目录，如实回答"没有"，而不是给一个空字符串让人以为
 		// 是"暂时没内容"。
 		"workspace": workspace,
+		// 这个应用自己的专家。页面据此渲染专家卡片，不用把名字写死；
+		// 只给摘要，不给提示词。停用的不出现。
+		"agents": appagents.Summaries(c.AppID),
 	})
 	return nil
 }
@@ -119,6 +125,110 @@ func execFileList(c *appCall) error {
 		return nil
 	}
 	serveProjectFileList(c.Response, projectPath, p.Path, p.Limit)
+	return nil
+}
+
+// execFileWrite 写当前项目里的一个文件。
+//
+// 路径按项目根解析，不允许越界；父目录必须已经存在（平台不替应用建目录）。
+// 写入是原子的：先写同目录的临时文件再 rename，避免写到一半崩溃留下半个文件。
+//
+// 符号链接要单独防：`filepath.EvalSymlinks` 对"还不存在的目标"会返回
+// IsNotExist，若只看目标本身，项目里放一个 `link -> /etc` 再写 `link/passwd`
+// 就会写到项目外。所以校验的是**父目录**的真实路径；目标本身若是链接也拒绝。
+func execFileWrite(c *appCall) error {
+	var p struct {
+		Path    string `json:"path"`
+		Content string `json:"content"`
+	}
+	if !decodeCapabilityPayload(c, &p) {
+		return nil
+	}
+	projectPath, ok := requireCallProject(c)
+	if !ok {
+		return nil
+	}
+	p.Path = strings.TrimSpace(p.Path)
+	if p.Path == "" {
+		writeLocalizedErrorf(c.Response, c.Request, http.StatusBadRequest, "MissingPath")
+		return nil
+	}
+	abs, err := resolveAppWritePath(projectPath, p.Path)
+	if err != nil {
+		writeJSON(c.Response, http.StatusForbidden, map[string]string{"error": err.Error()})
+		return nil
+	}
+	if err := writeFileAtomic(abs, p.Content); err != nil {
+		switch {
+		case errors.Is(err, fs.ErrNotExist):
+			writeLocalizedErrorf(c.Response, c.Request, http.StatusBadRequest, "MissingPath", map[string]any{i18nParamPath: p.Path})
+		case errors.Is(err, fs.ErrPermission):
+			writeLocalizedErrorf(c.Response, c.Request, http.StatusForbidden, "AccessDenied")
+		default:
+			writeJSON(c.Response, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		}
+		return nil
+	}
+	writeJSON(c.Response, http.StatusOK, map[string]any{"ok": true, "path": p.Path})
+	return nil
+}
+
+// resolveAppWritePath 把项目内的相对路径解析成可写的绝对路径。
+func resolveAppWritePath(projectPath, rel string) (string, error) {
+	abs, err := apphost.ResolveWorkspacePath(projectPath, rel)
+	if err != nil {
+		return "", err
+	}
+	realRoot, err := filepath.EvalSymlinks(projectPath)
+	if err != nil {
+		return "", fmt.Errorf("project root is not accessible")
+	}
+	parent := filepath.Dir(abs)
+	realParent, err := filepath.EvalSymlinks(parent)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return "", fmt.Errorf("parent directory does not exist")
+		}
+		return "", err
+	}
+	relParent, err := filepath.Rel(realRoot, realParent)
+	if err != nil || relParent == ".." || strings.HasPrefix(relParent, ".."+string(filepath.Separator)) {
+		return "", fmt.Errorf("path escapes the project")
+	}
+	if info, err := os.Lstat(abs); err == nil {
+		if info.Mode()&os.ModeSymlink != 0 {
+			return "", fmt.Errorf("refusing to write through a symlink")
+		}
+		if info.IsDir() {
+			return "", fmt.Errorf("path is a directory")
+		}
+	} else if !os.IsNotExist(err) {
+		return "", err
+	}
+	return abs, nil
+}
+
+// writeFileAtomic 写临时文件再改名，避免半截内容。
+func writeFileAtomic(abs, content string) error {
+	dir := filepath.Dir(abs)
+	tmp, err := os.CreateTemp(dir, ".clawbench-app-write-*")
+	if err != nil {
+		return err
+	}
+	tmpName := tmp.Name()
+	if _, err := tmp.WriteString(content); err != nil {
+		_ = tmp.Close()
+		_ = os.Remove(tmpName)
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		_ = os.Remove(tmpName)
+		return err
+	}
+	if err := os.Rename(tmpName, abs); err != nil {
+		_ = os.Remove(tmpName)
+		return err
+	}
 	return nil
 }
 

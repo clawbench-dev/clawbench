@@ -32,6 +32,11 @@ export function list(path) {
   return getClient().list(path)
 }
 
+/** 写当前项目里的一个文件（需要清单声明 `file.write`）。 */
+export function writeFile(path, content) {
+  return getClient().writeFile(path, content)
+}
+
 /** 最近一次收到的宿主环境（主题/语言/缩放）。 */
 export function getContext() {
   return getClient().getContext()
@@ -78,8 +83,13 @@ export function injectChat(text, files) {
   return getClient().injectChat(text, files)
 }
 
+/** 打开本应用自己的某个智能体的聊天。text 只放进输入框，不自动发送。 */
+export function openChat(payload) {
+  return getClient().openChat(payload)
+}
+
 export function upload(file, filename) {
   return getClient().upload(file, filename)
 }
 
-export default { getClient, invoke, list, getContext, onContext, onDataChange, dataChanged, invokeStream, requestStream, request, dragItem, dragItemEnd, injectChat, upload }
+export default { getClient, invoke, list, writeFile, getContext, onContext, onDataChange, dataChanged, invokeStream, requestStream, request, dragItem, dragItemEnd, injectChat, openChat, upload }

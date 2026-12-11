@@ -299,6 +299,19 @@
     },
 
     /**
+     * 写当前项目里的一个文件。需要清单里声明 `file.write`。
+     *
+     * 路径相对项目根；父目录必须已经存在，不能越出项目，也不能穿过符号链接。
+     * 写入是原子的（先写临时文件再改名）。
+     */
+    writeFile: function (path, content) {
+      return request('POST', 'invoke', {
+        capability: 'file.write',
+        payload: { path: String(path || ''), content: String(content == null ? '' : content) },
+      })
+    },
+
+    /**
      * 流式调平台代发的能力。onDelta 每收到一段文本调用一次，返回
      * `{text, truncated, finishReason}`。目前只有 `ai.ask` 支持流式。
      *
@@ -463,6 +476,19 @@
         }
       }
       notifyHost('injectChat', { text: String(text || ''), files: list })
+    },
+
+    /**
+     * 打开本应用自己的某个智能体的聊天。
+     *
+     * `agent` 可以是清单里的 id，也可以是 app.self 返回的 agentId。宿主会校验
+     * 它确实属于当前应用；`text` 只放进输入框，不自动发送。
+     */
+    openChat: function (payload) {
+      var agent = typeof payload === 'string' ? payload : (payload && payload.agent)
+      var text = payload && typeof payload === 'object' && typeof payload.text === 'string' ? payload.text : ''
+      if (!agent) return
+      notifyHost('openChat', { agent: String(agent), text: text })
     },
   }
 

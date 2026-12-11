@@ -1260,3 +1260,26 @@ func TestAppSkillLosesToUserSkill(t *testing.T) {
 	require.Len(t, got, 1)
 	require.Equal(t, SourceUserDir, got[0].Source.Kind)
 }
+
+// TestFilterByAllow_AppScope pins the two app-skill modes:
+//   - a legacy app (no agents) still reaches every agent;
+//   - an app that declares agents only reaches the agents whose whitelist
+//     names the skill.
+func TestFilterByAllow_AppScope(t *testing.T) {
+	old := appAgentScopeFn
+	RegisterAppAgentScope(func(id string) bool { return id == "scoped" })
+	t.Cleanup(func() { appAgentScopeFn = old })
+
+	skills := []Skill{
+		{Name: "legacy-skill", Source: Source{Kind: SourceApp, AppID: "legacy"}},
+		{Name: "scoped-skill", Source: Source{Kind: SourceApp, AppID: "scoped"}},
+		{Name: "other-skill", Source: Source{Kind: SourceApp, AppID: "scoped"}},
+		{Name: "user-skill", Source: Source{Kind: SourceUserDir}},
+	}
+	got := filterByAllow(skills, map[string]bool{"scoped-skill": true, "user-skill": true}, &model.Agent{ID: "a"})
+	names := make([]string, 0, len(got))
+	for _, s := range got {
+		names = append(names, s.Name)
+	}
+	require.Equal(t, []string{"legacy-skill", "scoped-skill", "user-skill"}, names)
+}

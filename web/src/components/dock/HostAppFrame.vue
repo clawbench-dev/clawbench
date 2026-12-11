@@ -230,6 +230,8 @@ const emit = defineEmits<{
   (e: 'runtime-changed'): void
   /** 应用请求把文字/图片放进聊天输入框（不发送）。 */
   (e: 'inject-chat', payload: { text: string; files: string[] }): void
+  /** 应用请求打开它自己的某个智能体的聊天。 */
+  (e: 'open-chat', payload: { appId: string; agent: string; text: string }): void
 }>()
 
 const { t, locale } = useI18n()
@@ -434,6 +436,17 @@ function installHostBridge(appId: string): void {
       const files = normalizeInjectFiles(payload?.files)
       if (!text.trim() && !files.length) return
       emitInjectChat(text, files)
+    },
+    // 应用页面请求打开自己的某个智能体。只带应用 id + 清单里的 key 或平台
+    // agent id；真正的归属校验在 App.vue（它能看到完整的智能体列表）。
+    openChat: (payload: { agent?: string; text?: string }) => {
+      const agent = typeof payload?.agent === 'string' ? payload.agent : ''
+      if (!agent) return
+      emit('open-chat', {
+        appId,
+        agent,
+        text: typeof payload?.text === 'string' ? payload.text : '',
+      })
     },
     // 拖拽：同页之后主界面直接读 dataTransfer，这两条只是为了让旧写法不报错。
     dragItem: (payload: { item?: Record<string, unknown> }) => {

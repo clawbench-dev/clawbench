@@ -68,6 +68,13 @@ export interface HostApp {
    * 可能带凭证，服务端不下发。
    */
   mcp?: Array<{ name: string; transport: string }>
+  /**
+   * Agents this app provides. The app center shows them so a user can see what
+   * installing the app adds; the actual agents live in the agents table.
+   */
+  agents?: Array<{ id: string; agentId: string; name: string; description?: string; avatar?: string }>
+  /** Union of the tool grants the app's agents request (fs.read / fs.write / exec). */
+  agentTools?: string[]
 }
 
 /** 读不起来的应用。它就是 `HostApp` 里 `broken` 有值的那些。 */

@@ -43,6 +43,16 @@
                  点进去才知道。没有简介的（多数脚手架应用）不显示空行。 -->
             <p v-if="!item.broken && item.description" class="ac-desc">{{ item.description }}</p>
 
+            <!-- 这个应用带的智能体：装之前就能看到会多出哪些专家，以及它们
+                 请求了什么工具权限。 -->
+            <div v-if="!item.broken && item.agents?.length" class="ac-agents">
+              <span class="ac-agents__label">{{ t('settings.items.appAgentsCount', { count: item.agents.length }) }}</span>
+              <span v-for="a in item.agents" :key="a.id" class="ac-agents__chip">{{ a.name }}</span>
+            </div>
+            <p v-if="!item.broken && item.agentTools?.length" class="ac-note">
+              {{ t('settings.items.appAgentToolsSection') }}: {{ toolLabels(item.agentTools) }}
+            </p>
+
             <!-- 坏在哪：原样显示，用户不需要自己去翻日志。 -->
             <p v-if="item.broken" class="ac-reason">{{ item.broken }}</p>
             <p v-else-if="isHidden(item.id)" class="ac-note">{{ t('appCenter.install.hiddenNote') }}</p>
@@ -68,7 +78,7 @@
               <button
                 class="fbtn fbtn-danger"
                 :disabled="busy === item.id"
-                @click="onDelete(item.id, item.name)"
+                @click="onDelete(item.id, item.name, item.agents?.length ?? 0)"
               >{{ t('hostApps.remove') }}</button>
             </div>
           </div>
@@ -198,6 +208,19 @@ function stateLabel(app: HostApp): string {
   }
 }
 
+/** Map the server's capability names to the same labels the tool-grant editor
+ *  uses, so the app center and the agent page describe the same grant. */
+function toolLabels(tools: string[]): string {
+  return tools.map((c) => {
+    switch (c) {
+      case 'fs.read': return t('settings.items.toolPolicyRead')
+      case 'fs.write': return t('settings.items.toolPolicyWrite')
+      case 'exec': return t('settings.items.toolPolicyExec')
+      default: return c
+    }
+  }).join(t('common.listSeparator'))
+}
+
 function opFailedToast(error: string | null): string {
   return t('hostApps.opFailed', { error: error || t('hostApps.opFailedGeneric') })
 }
@@ -224,8 +247,11 @@ function onStop(id: string): Promise<void> {
   return runOp(() => stopHostApp(id), id)
 }
 
-async function onDelete(id: string, name: string): Promise<void> {
-  const ok = await dialog.confirm(t('hostApps.removeConfirm', { name }), {
+async function onDelete(id: string, name: string, agentsCount = 0): Promise<void> {
+  const message = agentsCount > 0
+    ? t('hostApps.removeConfirmWithAgents', { name, count: agentsCount })
+    : t('hostApps.removeConfirm', { name })
+  const ok = await dialog.confirm(message, {
     title: t('hostApps.remove'),
     confirmText: t('hostApps.remove'),
     dangerous: true,
@@ -392,6 +418,28 @@ onMounted(() => {
   font-size: var(--font-size-sm);
   color: var(--text-secondary);
   line-height: 1.5;
+}
+
+.ac-agents {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: calc(5 * var(--dp));
+  margin-top: var(--space-2);
+}
+
+.ac-agents__label {
+  font-size: var(--font-size-xs);
+  color: var(--text-secondary);
+}
+
+.ac-agents__chip {
+  font-size: var(--font-size-2xs);
+  line-height: 1;
+  padding: calc(3 * var(--dp)) calc(6 * var(--dp));
+  border-radius: var(--radius-xs);
+  background: var(--bg-secondary);
+  color: var(--text-secondary);
 }
 
 .ac-meta {
