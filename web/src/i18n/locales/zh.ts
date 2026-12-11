@@ -1952,6 +1952,7 @@ export default {
     selectAgent: '选择专家',
     singleChat: '单聊',
     groupChat: '群聊',
+    workflowChat: '工作流',
     // 会话列表里工作流运行的标签（按 session_type 特判，不按 backend 找智能体）
     workflowTag: '工作流',
     setAsDefaultAgent: '设为默认专家',
@@ -8036,6 +8037,9 @@ export default {
       tplMakerReviewerDesc: '一个执行节点，一个评审节点（只挑问题，不重写）。',
       tplParallelReview: '并行评审',
       tplParallelReviewDesc: '一个准备节点，三路评审并行，最后一个汇总。',
+      pickTitle: '选择流程',
+      pickCreate: '新建流程',
+      pickCreateDesc: '从模板开始，建好就能运行',
       tplIntro: '选一个起点。节点、提示词、连线建好后都能改。',
       tplMeta: '{n} 步 · {shape}',
       tplShapeLinear: '串行',

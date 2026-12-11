@@ -1,0 +1,53 @@
+import { describe, expect, it, vi, beforeEach } from 'vitest'
+import { mount } from '@vue/test-utils'
+import WorkflowRunPanel from '@/components/workflow/WorkflowRunPanel.vue'
+
+/**
+ * 消息列表是面板的默认插槽，所以组件必须始终渲染——以前外层用
+ * `v-if="isWorkflowSession"` 包着它，普通单聊/群聊的消息列表跟着一起消失
+ * （群聊 e2e 的「发一条消息没有气泡」就是这么红的）。
+ */
+// 只替换 useI18n；createI18n 等仍用真实实现——@/i18n 模块初始化要用它。
+vi.mock('vue-i18n', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('vue-i18n')>()
+  return { ...actual, useI18n: () => ({ t: (key: string) => key }) }
+})
+
+const { mockGetRunBySession } = vi.hoisted(() => ({
+  mockGetRunBySession: vi.fn(),
+}))
+vi.mock('@/components/workflow/api', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/components/workflow/api')>()
+  return { ...actual, getRunBySession: mockGetRunBySession }
+})
+
+function mountPanel(props: Record<string, unknown>) {
+  return mount(WorkflowRunPanel, {
+    props: { sessionId: 's1', active: true, ...props },
+    slots: { default: '<div class="messages-stub">messages</div>' },
+  })
+}
+
+describe('WorkflowRunPanel', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    mockGetRunBySession.mockResolvedValue(null)
+  })
+
+  it('renders the message slot without any run chrome when disabled', () => {
+    const wrapper = mountPanel({ enabled: false })
+    expect(wrapper.find('.messages-stub').exists()).toBe(true)
+    expect(wrapper.find('[data-role="workflow-statusbar"]').exists()).toBe(false)
+    expect(wrapper.find('[data-role="workflow-run-footer"]').exists()).toBe(false)
+    // 非运行会话不该去查运行详情。
+    expect(mockGetRunBySession).not.toHaveBeenCalled()
+  })
+
+  it('shows the status bar and footer for a run session', () => {
+    const wrapper = mountPanel({ enabled: true })
+    expect(wrapper.find('.messages-stub').exists()).toBe(true)
+    expect(wrapper.find('[data-role="workflow-statusbar"]').exists()).toBe(true)
+    expect(wrapper.find('[data-role="workflow-run-footer"]').exists()).toBe(true)
+    expect(mockGetRunBySession).toHaveBeenCalledWith('s1')
+  })
+})

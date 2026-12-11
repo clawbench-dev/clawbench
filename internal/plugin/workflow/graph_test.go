@@ -279,7 +279,8 @@ func TestCheckGraphConfig(t *testing.T) {
 		{ID: "s", Type: NodeTypeScript, ScriptLanguage: "ruby", Script: "x"},
 	}}
 	issues := checkGraphConfig(g.normalized())
-	assert.Contains(t, msgs(issues), "未选智能体")
+	// 报错要带节点名：会话选择器里起运行失败时，用户只看到这一句。
+	assert.Contains(t, msgs(issues), "节点「a」还没有选择智能体")
 	assert.Contains(t, msgs(issues), "shell / python")
 }
 

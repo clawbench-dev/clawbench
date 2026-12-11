@@ -666,6 +666,7 @@
         @select="handleSessionSelect"
         @create="handleSessionCreate"
         @create-group="handleGroupCreate"
+        @create-workflow="handleWorkflowCreate"
         @archive="handleSessionArchive"
         @destroy="handleSessionDestroy"
         @open-session-search="sessionSearchDrawer.open()"
@@ -1038,6 +1039,7 @@ import {
   setActivePane,
   resolveActivePaneOnEnter,
   switchLeftTab,
+  showDockTab,
   setSplitRatio,
   setLeftCollapsed,
   setChatCollapsed,
@@ -2138,6 +2140,7 @@ const { downloadVisible, downloadFileName, downloadReceived, downloadTotal, down
 const sessionIdentity = useSessionIdentity()
 const { getAgent, getAgentBackend, getAgentName, getAgentAvatar, agents: allAgents } = useAgents()
 import { createWorkflowSpeakerResolver } from '@/components/workflow/speakers'
+import { requestNewWorkflow } from '@/components/workflow/newRequest'
 
 /**
  * "The chat panel just became visible showing the current session" ⇒ mark it
@@ -3194,6 +3197,12 @@ async function handleSessionCreate(agentId: string) {
   }
   sessionSidebar.addSessionLocally(session)
   sessionIdentity.sessionDrawer.close()
+}
+
+/** 抽屉里选「新建流程」：打开工作流页签，并让它直接弹出模板选择。 */
+function handleWorkflowCreate() {
+  showDockTab('workflow')
+  requestNewWorkflow()
 }
 
 // handleGroupCreate creates a group with the chosen host and members in one

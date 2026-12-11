@@ -11,7 +11,13 @@
          wraps the SAME message list, so node speakers render through the ordinary
          pipeline. The run panel hides the composer's job — see the input bar's
          `v-else-if` below — because answers to a workflow go on the cards. -->
-    <WorkflowRunPanel v-if="isWorkflowSession" ref="runPanelRef" :session-id="identity.currentSessionId.value" :active="props.active" @refresh-history="onWorkflowRunStatusChanged">
+    <WorkflowRunPanel
+      ref="runPanelRef"
+      :session-id="identity.currentSessionId.value"
+      :active="props.active"
+      :enabled="isWorkflowSession"
+      @refresh-history="onWorkflowRunStatusChanged"
+    >
     <ChatMessageList
       ref="messageListRef"
       :messages="renderedMessages"

@@ -88,6 +88,13 @@ vi.mock('@/composables/useSettingsNavigation', () => ({
 }))
 const mockSwitchTab = vi.fn()
 
+const { mockListWorkflows } = vi.hoisted(() => ({
+  mockListWorkflows: vi.fn(),
+}))
+vi.mock('@/components/workflow/api', () => ({
+  listWorkflows: mockListWorkflows,
+}))
+
 import AgentSelectorDrawer from '@/components/common/AgentSelectorDrawer.vue'
 
 function mountDrawer(props = {}, opts: Record<string, any> = {}) {
@@ -113,6 +120,24 @@ describe('AgentSelectorDrawer', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     vi.useFakeTimers()
+    mockListWorkflows.mockResolvedValue([
+      {
+        id: 'wf_1',
+        name: '需求评审',
+        description: '收集需求并评审',
+        nodeCount: 3,
+        edgeCount: 2,
+        agents: [],
+        preview: {
+          nodes: [
+            { id: 'a', type: 'agent' },
+            { id: 'b', type: 'agent' },
+          ],
+          edges: [{ from: 'a', to: 'b' }],
+        },
+        updatedAt: '',
+      },
+    ])
   })
 
   afterEach(() => {
@@ -522,7 +547,7 @@ describe('AgentSelectorDrawer', () => {
 
   // Single vs group creation share one page; the segmented switch in the header
   // flips between them. Only the create page opts in (showModeSwitch).
-  describe('mode switch (single | group)', () => {
+  describe('mode switch (single | group | workflow)', () => {
     it('does not render the switch unless showModeSwitch is set', async () => {
       const wrapper = mountDrawer({ multiple: true, modelValue: [] })
       await flushPromises()
@@ -538,7 +563,9 @@ describe('AgentSelectorDrawer', () => {
 
       const sw = wrapper.find('.segmented-tabs')
       expect(sw.exists()).toBe(true)
-      expect(sw.findAll('.segmented-tab').length).toBe(2)
+      // 三段：单聊 / 群聊 / 工作流。
+      expect(sw.findAll('.segmented-tab').length).toBe(3)
+      expect(sw.find('[data-mode="workflow"]').exists()).toBe(true)
       // Single mode -> the single tab is active.
       expect(sw.find('[data-mode="single"]').classes()).toContain('active')
       expect(sw.find('[data-mode="group"]').classes()).not.toContain('active')
@@ -583,7 +610,7 @@ describe('AgentSelectorDrawer', () => {
 
         const sw = wrapper.find('.segmented-tabs')
         expect(sw.exists()).toBe(true)
-        expect(sw.findAll('.segmented-tab').length).toBe(2)
+        expect(sw.findAll('.segmented-tab').length).toBe(3)
       } finally {
         mockAgents.splice(0, mockAgents.length, ...original)
       }
@@ -1154,5 +1181,73 @@ describe('AgentSelectorDrawer instance limit', () => {
     const children = actions.element.children
     expect(children[0].classList.contains('agent-stepper')).toBe(true)
     expect(children[1].classList.contains('agent-host-btn')).toBe(true)
+  })
+})
+
+describe('AgentSelectorDrawer — workflow mode', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    vi.useFakeTimers()
+    mockListWorkflows.mockResolvedValue([
+      {
+        id: 'wf_1',
+        name: '需求评审',
+        description: '收集需求并评审',
+        nodeCount: 3,
+        edgeCount: 2,
+        agents: [],
+        preview: {
+          nodes: [
+            { id: 'a', type: 'agent' },
+            { id: 'b', type: 'agent' },
+          ],
+          edges: [{ from: 'a', to: 'b' }],
+        },
+        updatedAt: '',
+      },
+    ])
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it('offers the third segment and lists flows instead of agents', async () => {
+    const wrapper = mountDrawer({ workflowMode: true, showModeSwitch: true })
+    await flushPromises()
+
+    // 三段式：单聊 / 群聊 / 工作流。
+    expect(wrapper.text()).toContain('session.workflowChat')
+    expect(wrapper.findAll('.agent-option')).toHaveLength(0)
+    expect(wrapper.text()).toContain('需求评审')
+    expect(wrapper.text()).toContain('workflow.list.nodeCount(n=3)')
+  })
+
+  it('emits pick-workflow when a flow row is clicked', async () => {
+    const wrapper = mountDrawer({ workflowMode: true })
+    await flushPromises()
+    vi.advanceTimersByTime(500)
+
+    const rows = wrapper.findAll('.wf-pick-row')
+    // 第一行永远是「新建流程」，流程从第二行开始。
+    expect(rows).toHaveLength(2)
+    await rows[1].trigger('click')
+    expect(wrapper.emitted('pick-workflow')).toEqual([['wf_1']])
+  })
+
+  it('emits create-workflow from the top row', async () => {
+    const wrapper = mountDrawer({ workflowMode: true })
+    await flushPromises()
+    vi.advanceTimersByTime(500)
+
+    await wrapper.find('.wf-pick-create').trigger('click')
+    expect(wrapper.emitted('create-workflow')).toHaveLength(1)
+  })
+
+  it('shows the empty hint when there are no flows', async () => {
+    mockListWorkflows.mockResolvedValue([])
+    const wrapper = mountDrawer({ workflowMode: true })
+    await flushPromises()
+    expect(wrapper.find('.wf-pick-empty').exists()).toBe(true)
   })
 })

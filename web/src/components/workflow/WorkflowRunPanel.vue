@@ -1,7 +1,7 @@
 <template>
   <div class="wf-run-panel">
-    <!-- 吸顶状态条 -->
-    <div class="wf-run-statusbar" data-role="workflow-statusbar" :data-tone="runStatusTone(status)">
+    <!-- 吸顶状态条（非运行会话不显示，见 enabled） -->
+    <div v-if="enabled" class="wf-run-statusbar" data-role="workflow-statusbar" :data-tone="runStatusTone(status)">
       <span class="wf-run-dot" :class="{ pulse: isWaiting }"></span>
       <span class="wf-run-status-text">{{ statusLabel }}</span>
       <template v-if="run">
@@ -18,7 +18,7 @@
 
     <!-- 结构视图 -->
     <RunStructure
-      v-if="structureOpen && run"
+      v-if="enabled && structureOpen && run"
       class="wf-run-structure"
       :run="run"
       :active="isActive"
@@ -32,7 +32,7 @@
     </div>
 
     <!-- 底部：隐藏输入框，换成等待提示 -->
-    <div v-if="!structureOpen" class="wf-run-footer" data-role="workflow-run-footer">
+    <div v-if="enabled && !structureOpen" class="wf-run-footer" data-role="workflow-run-footer">
       <template v-if="waitingHint">
         <MessageCircleQuestion v-if="isWaiting" :size="14" class="wf-run-footer-icon" />
         <span class="wf-run-footer-text">{{ waitingHint }}</span>
@@ -92,6 +92,14 @@ const props = defineProps<{
   sessionId: string
   /** 面板是否可见；不可见时不轮询。 */
   active?: boolean
+  /**
+   * 这个会话是不是工作流运行。
+   *
+   * 消息列表是这里的默认插槽，所以组件必须**始终**渲染（不能在外面 v-if），
+   * 否则普通单聊/群聊会连消息一起消失。不是运行会话时只透传插槽，状态条、
+   * 底部提示、轮询全部关掉。
+   */
+  enabled?: boolean
 }>()
 
 /**
@@ -115,7 +123,7 @@ const resolveError = ref(false)
 async function resolveRun(sessionId: string) {
   runId.value = null
   resolveError.value = false
-  if (!sessionId) return
+  if (!props.enabled || !sessionId) return
   try {
     const found = await getRunBySession(sessionId)
     runId.value = found?.id ?? null
@@ -126,8 +134,8 @@ async function resolveRun(sessionId: string) {
 }
 
 watch(
-  () => props.sessionId,
-  (sid) => {
+  [() => props.sessionId, () => props.enabled],
+  ([sid]) => {
     void resolveRun(sid)
   },
   { immediate: true },

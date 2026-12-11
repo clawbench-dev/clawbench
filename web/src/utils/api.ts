@@ -95,9 +95,12 @@ export async function apiPost<T = unknown>(url: string, body: unknown, opts: Api
         const data = await resp.json().catch(() => ({})) as Record<string, unknown>
         if (!resp.ok) {
             const err = new Error(data.error ? String(data.error) : resp.statusText)
-            const typedErr = err as Error & { msgKey?: string; detail?: unknown }
+            const typedErr = err as Error & { msgKey?: string; detail?: unknown; details?: unknown }
             if (data.msgKey) typedErr.msgKey = String(data.msgKey)
             if (data.detail) typedErr.detail = data.detail
+            // 工作流这类接口把问题清单放在 details（数组）里，逐条带节点定位；
+            // 只留 error 会把「节点 X 还没选智能体」压成一句通用报错。
+            if (data.details) typedErr.details = data.details
             throw err
         }
         return data as T

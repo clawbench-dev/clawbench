@@ -180,7 +180,7 @@
  * is never useful, but the template only PREFILLS; the graph it produces is an
  * ordinary graph with no template marker.
  */
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Bot, ChevronRight, GitBranch, MoreVertical, Network, Plus, Workflow } from 'lucide-vue-next'
 import PanelSkeleton from '@/components/common/PanelSkeleton.vue'
@@ -198,6 +198,7 @@ import {
   type WorkflowSummary,
 } from './api'
 import { buildTemplateGraph, TEMPLATE_OPTIONS, type TemplateId } from './templates'
+import { newWorkflowRequest } from './newRequest'
 import { useAgents } from '@/composables/useAgents'
 
 const { t } = useI18n()
@@ -275,6 +276,14 @@ async function load() {
 onMounted(() => {
   void load()
 })
+
+// 从「新建会话 → 工作流 → 新建流程」过来：页签可能是刚挂载的，请求早就在
+// 计数里了，immediate 保证不会错过。
+watch(newWorkflowRequest, (n) => {
+  if (!n) return
+  newWorkflowRequest.value = 0
+  pickerOpen.value = true
+}, { immediate: true })
 
 function openTemplatePicker() {
   pickerOpen.value = true

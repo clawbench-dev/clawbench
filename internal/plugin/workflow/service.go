@@ -783,10 +783,10 @@ func checkGraphConfig(g Graph) []Issue {
 		switch n.Type {
 		case NodeTypeAgent:
 			if strings.TrimSpace(n.AgentID) == "" {
-				issues = append(issues, Issue{NodeID: n.ID, Message: "未选智能体"})
+				issues = append(issues, Issue{NodeID: n.ID, Message: fmt.Sprintf("节点「%s」还没有选择智能体", n.Name)})
 			}
 			if strings.TrimSpace(n.Prompt) == "" {
-				issues = append(issues, Issue{NodeID: n.ID, Message: "提示词为空"})
+				issues = append(issues, Issue{NodeID: n.ID, Message: fmt.Sprintf("节点「%s」的提示词是空的", n.Name)})
 			}
 			if agent := model.GetAgent(n.AgentID); n.AgentID != "" && model.AgentSetLoaded() && agent == nil {
 				issues = append(issues, Issue{NodeID: n.ID, Message: "智能体不存在：" + n.AgentID})
