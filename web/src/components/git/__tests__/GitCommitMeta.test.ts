@@ -41,7 +41,41 @@ describe('GitCommitMeta — file path rows', () => {
     expect(fileRow.find('.diff-meta-value').text()).toBe('foo.ts')
     expect(pathRow.find('.diff-meta-label').text()).toBe('git.commitMeta.path')
     expect(pathRow.find('.diff-meta-value').text()).toBe('web/src/foo.ts')
+    // Default panel still carries the commit identity (the change list keeps
+    // it); only the diff header opts out via showCommitInfo=false.
     expect(rows[2].find('.diff-meta-label').text()).toBe('SHA')
+  })
+
+  it('hides the commit identity in the diff header (showCommitInfo=false)', () => {
+    const wrapper = mountMeta({
+      commit: { sha: 'abc1234567', author: 'me', date: new Date().toISOString(), msg: 'fix' },
+      filePath: 'web/src/foo.ts',
+      showCommitInfo: false,
+    })
+    const rows = wrapper.findAll('.diff-meta-row')
+    expect(rows).toHaveLength(2) // file + path only
+    expect(wrapper.text()).not.toContain('SHA')
+  })
+
+  it('renders nothing in the diff header before a file is selected', () => {
+    const wrapper = mountMeta({
+      commit: { sha: 'abc1234567', author: 'me', date: new Date().toISOString(), msg: 'fix' },
+      showCommitInfo: false,
+    })
+    expect(wrapper.find('.diff-meta-panel').exists()).toBe(false)
+  })
+
+  it('shows the commit identity on the change list (no file selected)', () => {
+    const wrapper = mountMeta({
+      commit: { sha: 'abc1234567', author: 'me', date: new Date().toISOString(), msg: 'fix' },
+    })
+    const labels = wrapper.findAll('.diff-meta-label').map(l => l.text())
+    expect(labels).toEqual([
+      'SHA',
+      'git.commitMeta.author',
+      'git.commitMeta.time',
+      'git.commitMeta.description',
+    ])
   })
 
   it('shows file rows for working-tree meta too', () => {

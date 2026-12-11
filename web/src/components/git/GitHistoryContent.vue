@@ -58,9 +58,14 @@
     >
       <div
         class="git-history-detail"
+        ref="detailRef"
+        :style="{ '--ghs-files-ratio': `${(splitRatio * 100).toFixed(2)}%` }"
         :class="[
           mode === 'project' ? 'is-project-mode' : 'is-file-mode',
           currentView === 'diff' ? 'show-diff' : 'show-files',
+          // Nothing picked yet: keep the list full-width instead of showing an
+          // empty diff column on the right.
+          mode === 'project' && !selectedFilePath ? 'no-diff-selected' : '',
         ]"
       >
         <!-- Left pane: changed files (project mode only) -->
@@ -194,6 +199,18 @@
           </div>
         </div>
 
+        <!-- Draggable divider between the list and the diff. Same component
+             (SplitDivider) the file manager / mail split uses, so the drag
+             feel, hit area and hover highlight are identical. Only mounted
+             when there is a right pane to resize; CSS hides it when narrow. -->
+        <SplitDivider
+          v-if="mode === 'project'"
+          class="ghs-divider"
+          orientation="horizontal"
+          :title="t('common.dragToResize')"
+          @dragmove="onSplitMove"
+        />
+
         <!-- Right pane: the selected file's diff -->
         <div class="ghs-diff drilldown-page">
           <div class="drilldown-header">
@@ -226,7 +243,7 @@
             </div>
           </div>
           <div class="drilldown-body">
-            <GitCommitMeta :commit="selectedCommit" :is-working-tree="isWorkingTree" :file-path="mode === 'file' ? file?.path : selectedFilePath" :disable-file-actions="isOtherBranch" @open-file="onOpenFile" @reveal-file="onRevealFile" />
+            <GitCommitMeta :commit="selectedCommit" :is-working-tree="isWorkingTree" :file-path="mode === 'file' ? file?.path : selectedFilePath" :show-commit-info="false" :disable-file-actions="isOtherBranch" @open-file="onOpenFile" @reveal-file="onRevealFile" />
             <GitDiffView
               :loading="diffState.loading"
               :empty="diffState.empty"
@@ -264,6 +281,8 @@ import GitDiffView from './GitDiffView.vue'
 import GitBreadcrumb from './GitBreadcrumb.vue'
 import GitManageContent from './GitManageContent.vue'
 import RefreshButton from '@/components/common/RefreshButton.vue'
+import SplitDivider from '@/components/common/SplitDivider.vue'
+import { readAppliedUIScale } from '@/utils/uiScale'
 import { store } from '@/stores/app.ts'
 import { consumePendingCommitNav, pendingCommitNav, consumePendingManageNavigation, pendingManageView } from '@/composables/useCommitNavigation.ts'
 import { useDiffNavigation } from '@/composables/useDiffNavigation.ts'
@@ -630,6 +649,32 @@ const diffNavIndex = diffNav.index
 // the tree adds directory folding + indentation, the flat list shows the dir.
 const fileViewMode = ref(readPanelState('gitFileViewMode') || DEFAULT_GIT_FILE_VIEW_MODE)
 
+// ─── Split ratio: list | diff ──────────────────────────────────────────────
+// The divider between the panes is draggable (shared SplitDivider). The ratio
+// is persisted per device like the mail split, and clamped to each pane's
+// readable minimum (16rem list / 24rem diff, matching the CSS thresholds).
+const detailRef = ref(null)
+const GIT_SPLIT_MIN_LIST = 16
+const GIT_SPLIT_MIN_DIFF = 24
+function clampGitSplitRatio(value) {
+  const n = Number(value)
+  if (!Number.isFinite(n)) return 0.38
+  return Math.min(Math.max(n, 0.2), 0.8)
+}
+const splitRatio = ref(clampGitSplitRatio(readPanelState('gitSplitRatio')))
+function onSplitMove(clientX) {
+  const el = detailRef.value
+  if (!el) return
+  const rect = el.getBoundingClientRect()
+  if (rect.width <= 0) return
+  const scale = readAppliedUIScale()
+  const minLeft = (GIT_SPLIT_MIN_LIST * scale) / rect.width
+  const minRight = (GIT_SPLIT_MIN_DIFF * scale) / rect.width
+  const ratio = Math.min(Math.max((clientX - rect.left) / rect.width, minLeft), 1 - minRight)
+  splitRatio.value = ratio
+  writePanelState('gitSplitRatio', ratio)
+}
+
 watch(layoutEpoch, () => {
   fileViewMode.value = readPanelState('gitFileViewMode') || DEFAULT_GIT_FILE_VIEW_MODE
 })
@@ -902,6 +947,11 @@ onMounted(async () => {
    --ghs-files-min, and the diff takes the rest but never less than
    --ghs-diff-min — so on a very wide panel the diff is not starved and on a
    just-over-threshold panel neither column collapses below readable width. */
+/* The draggable divider only exists in the wide two-pane layout. */
+.ghs-divider {
+  display: none;
+}
+
 @container git-history-detail (min-width: 40rem) {
   .git-history-detail.is-project-mode {
     flex-direction: row;
@@ -910,13 +960,14 @@ onMounted(async () => {
   .git-history-detail.is-project-mode .ghs-files,
   .git-history-detail.is-project-mode .ghs-diff {
     display: flex;
-    flex: 1;
     flex-direction: column;
   }
 
   .git-history-detail.is-project-mode .ghs-files {
-    flex: 0 0 max(38%, var(--ghs-files-min));
-    border-right: 1px solid var(--border-color, #dee2e6);
+    /* Draggable width (set from the shared SplitDivider drag), clamped in JS
+       to both panes' readable minimums. */
+    flex: 0 0 var(--ghs-files-ratio, 38%);
+    min-width: var(--ghs-files-min);
   }
 
   .git-history-detail.is-project-mode .ghs-diff {
@@ -927,6 +978,22 @@ onMounted(async () => {
   .git-history-detail.is-project-mode.show-files .ghs-diff,
   .git-history-detail.is-project-mode.show-diff .ghs-files {
     display: flex; /* override the narrow single-pane rule above */
+  }
+
+  /* The draggable line replaces the old static border. */
+  .git-history-detail.is-project-mode .ghs-divider {
+    display: block;
+  }
+
+  /* No file picked yet: the list owns the full width. An empty diff pane would
+     just be a blank right column above an empty area. */
+  .git-history-detail.is-project-mode.no-diff-selected .ghs-diff,
+  .git-history-detail.is-project-mode.no-diff-selected .ghs-divider {
+    display: none;
+  }
+
+  .git-history-detail.is-project-mode.no-diff-selected .ghs-files {
+    flex: 1 1 auto;
   }
 }
 

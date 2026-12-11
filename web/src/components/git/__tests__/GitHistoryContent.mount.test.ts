@@ -451,11 +451,10 @@ describe('GitHistoryContent — files view rendering', () => {
 
   it('renders each change file as a tree with foldable directories', async () => {
     const wrapper = await showFilesView([{ path: 'web/src/foo.ts', type: 'M', staged: false }])
-    // Top-level 'web' opens; deeper 'src' is folded by default. Expand it to
-    // reach the file leaf, whose bare name replaces the old two-line layout.
+    // The change list opens FULLY by default: only a handful of files are in
+    // play, so folding them would just be noise. The leaf's bare name replaces
+    // the old two-line layout.
     expect(wrapper.find('.gft-dir-name').text()).toBe('web')
-    const srcRow = wrapper.findAll('.gft-dir-row').find(r => r.text().includes('src'))
-    await srcRow!.trigger('click')
     const item = wrapper.find('.gft-file')
     expect(item.find('.git-file-name').text()).toBe('foo.ts')
     expect(wrapper.text()).not.toContain('web/src/foo.ts')

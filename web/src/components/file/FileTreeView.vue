@@ -74,6 +74,10 @@ const props = defineProps({
   /** Persist expansion state to panel storage (file manager) or keep it
    *  in-memory only (git trees, whose roots share the default scope). */
   persist: { type: Boolean, default: true },
+  /** Default expansion policy override: true opens every folder up front.
+   *  For trees whose whole content is already known and small (a commit's
+   *  change list); the file manager stays folded per isDirCollapsedByDefault. */
+  defaultExpanded: { type: Boolean, default: false },
   /** Optional lazy loader: called with a directory node the first time it is
    *  expanded, so its children can be fetched on demand. Omit for trees whose
    *  nodes are already fully built (git change list, search results). */
@@ -138,7 +142,11 @@ if (isRootTree) {
   expansion = useTreeExpansion(
     () => props.nodes,
     {
-      isCollapsedByDefault: isDirCollapsedByDefault,
+      // Browsed trees fold every folder. Search results and small, fully-known
+      // trees (a commit's change list) open fully — collapsing search results
+      // hides the matches, and folding a handful of changed files is just noise.
+      isCollapsedByDefault: (depth) =>
+        props.searchMode || props.defaultExpanded ? false : isDirCollapsedByDefault(depth),
       // Git trees pass persist=false: they share the default scope with the
       // file manager's root tree, so writing here would clobber its state.
       ...(props.persist

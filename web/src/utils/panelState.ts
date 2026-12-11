@@ -84,6 +84,7 @@ export type PanelId =
   | 'fmPreviewOpen'
   | 'mailSplitRatio'
   | 'kbSplitRatio'
+  | 'gitSplitRatio'
   | 'gitFileViewMode'
   | 'fileTreeExpanded'
   | 'gitBranchCollapsed'
@@ -434,6 +435,12 @@ const entries: PanelEntry<unknown>[] = [
   {
     id: 'kbSplitRatio', key: 'kb-split-ratio', scope: 'global', default: DEFAULT_KB_SPLIT_RATIO,
     ...numberCodec(DEFAULT_KB_SPLIT_RATIO),
+  },
+  // Git history: changed-file list vs. the file diff. Only the wide two-pane
+  // layout reads it; the narrow drill-down never does.
+  {
+    id: 'gitSplitRatio', key: 'git-split-ratio', scope: 'global', default: 0.38,
+    ...numberCodec(0.38),
   },
   // Whether the docked preview pane is expanded. Distinct from
   // `fmPreviewRatio` (how the split is divided) and from the `filePreviewMode`

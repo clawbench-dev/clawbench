@@ -132,8 +132,13 @@ export function buildFilePathTree<T extends TreeFile>(
  * Whether a directory node starts collapsed under the "deep folders folded"
  * policy: top-level directories are open, deeper ones start closed.
  */
-export function isDirCollapsedByDefault(depth: number): boolean {
-  return depth >= 1
+/**
+ * Every directory starts folded, regardless of depth. Users open the folders
+ * they care about; nothing is expanded behind their back (this also keeps the
+ * lazy tree from fetching child levels until the user actually asks).
+ */
+export function isDirCollapsedByDefault(_depth: number): boolean {
+  return true
 }
 
 /** Horizontal step (in design px) applied for each nesting level. */
