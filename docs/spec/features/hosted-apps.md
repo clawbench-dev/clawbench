@@ -72,7 +72,7 @@ sequenceDiagram
 一个应用就是一个目录 `{data-dir}/apps/<id>/`，里面一份 `manifest.json`：
 
 - `id`（同时是目录名与路由片段，只有小写字母、数字、连字符）、`name`、`description`
-- 带后台独有：`command`、`workingDir`、`env`、`healthPath`、`restartOnFailure`
+- 带后台独有：`command`、`workingDir`、`env`、`healthPath`、`restartOnFailure`（默认开，写 `false` 才关）
 - 两种形态共用：`capabilities`（能力白名单）、`entry`（入口页，默认 `index.html`）、`hidden`（不进左栏，必须同时声明 `cards`）、`cards`（一个应用可声明多张）
 
 校验是严格的：未知字段直接报错（手写清单拼错一个字段名，静默忽略会让人以为生效了）；`kind` 可省略（由有没有 `command` 推导，显式写了就必须一致）、没有进程却写了 `healthPath`、`hidden` 了却没声明 `cards`、`cards` 里标签重名、同时写 `card` 和 `cards` 都按错处理；`APP_PORT` / `APP_WORKSPACE` 由平台注入，清单里写了也算错——照着假端口起服务，症状是"起来了但打不通"。

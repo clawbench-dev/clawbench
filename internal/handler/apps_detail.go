@@ -56,7 +56,8 @@ type appDetail struct {
 	Env        map[string]string `json:"env,omitempty"`
 	// HealthPath 为空表示这个应用没配健康检查，平台只能看进程活没活。
 	HealthPath string `json:"healthPath,omitempty"`
-	// RestartOnFailure 就是这个应用有没有进程守护。零值 false = 崩了不自动起。
+	// RestartOnFailure 就是这个应用有没有进程守护。带后台的应用默认开，
+	// 清单里显式写 false 才关。
 	RestartOnFailure bool `json:"restartOnFailure"`
 
 	// Dir 是应用目录的绝对路径。排查问题时用户要自己去这个目录看东西。
@@ -125,7 +126,7 @@ func ServeAppDetail(w http.ResponseWriter, r *http.Request) {
 		WorkingDir:       m.WorkingDir,
 		Env:              m.Env,
 		HealthPath:       m.HealthPath,
-		RestartOnFailure: m.RestartOnFailure,
+		RestartOnFailure: m.Supervised(),
 		Dir:              dir,
 		Runtime:          appHost.Supervisor.Runtime(m.ID),
 	}

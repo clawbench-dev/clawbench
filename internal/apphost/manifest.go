@@ -109,8 +109,10 @@ type Manifest struct {
 	// 返回 2xx 才算启动成功。留空表示只看进程是否活着。
 	HealthPath string `json:"healthPath,omitempty"`
 
-	// RestartOnFailure 表示进程异常退出时是否自动重启一次。
-	RestartOnFailure bool `json:"restartOnFailure,omitempty"`
+	// RestartOnFailure 表示进程异常退出时是否自动重启。nil 表示用默认值：
+	// 带后台的应用默认开（守护是运行期应用的基本要求，不该让每个应用自己
+	// 记得写），纯前端没有进程，这个字段无意义。显式写 false 才关掉。
+	RestartOnFailure *bool `json:"restartOnFailure,omitempty"`
 
 	// —— 以下字段两种形态都有意义 ——
 
@@ -276,6 +278,18 @@ var idPattern = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,62}[a-z0-9])?$`)
 var versionPattern = regexp.MustCompile(`^[0-9]+(\.[0-9]+)*([-+][0-9A-Za-z.-]+)?$`)
 
 // Validate 校验清单是否可用。返回的错误是给用户看的，要说清哪个字段不对。
+// Supervised reports whether the supervisor should restart this app after an
+// unexpected exit. Hosted apps default to true; an explicit false opts out.
+func (m *Manifest) Supervised() bool {
+	if m.Kind != KindHosted {
+		return false
+	}
+	if m.RestartOnFailure == nil {
+		return true
+	}
+	return *m.RestartOnFailure
+}
+
 func (m *Manifest) Validate() error {
 	if m.ID == "" {
 		return fmt.Errorf("id is required")

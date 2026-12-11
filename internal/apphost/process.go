@@ -343,7 +343,7 @@ func (s *Supervisor) watch(inst *instance, exited chan struct{}) {
 
 	// 自动重启要有上限：应用反复崩时无限重启会把机器拖垮。
 	// 跑够久再崩不算"连续"——那说明它本来能工作，给一轮新的额度。
-	if err != nil && !stoppedOnPurpose && inst.app.RestartOnFailure {
+	if err != nil && !stoppedOnPurpose && inst.app.Supervised() {
 		s.mu.Lock()
 		if !inst.started.IsZero() && time.Since(inst.started) > autoRestartResetAfter {
 			s.restarts[inst.app.ID] = 0

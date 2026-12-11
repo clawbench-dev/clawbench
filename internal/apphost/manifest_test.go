@@ -622,3 +622,32 @@ func TestManifestAgentsFiles(t *testing.T) {
 		t.Error("missing promptFile should be rejected")
 	}
 }
+
+// TestManifestSupervisedDefault pins the runtime default: a hosted app is
+// supervised unless it explicitly opts out. A provider should not have to
+// remember a field that every long-running app needs.
+func TestManifestSupervisedDefault(t *testing.T) {
+	var hosted Manifest
+	if err := json.Unmarshal([]byte(`{"id":"a","name":"A","kind":"hosted","command":["./a"]}`), &hosted); err != nil {
+		t.Fatal(err)
+	}
+	if !hosted.Supervised() {
+		t.Fatal("hosted app must default to supervised")
+	}
+
+	var optedOut Manifest
+	if err := json.Unmarshal([]byte(`{"id":"a","name":"A","kind":"hosted","command":["./a"],"restartOnFailure":false}`), &optedOut); err != nil {
+		t.Fatal(err)
+	}
+	if optedOut.Supervised() {
+		t.Fatal("an explicit false must opt out")
+	}
+
+	var frontend Manifest
+	if err := json.Unmarshal([]byte(`{"id":"a","name":"A","kind":"frontend"}`), &frontend); err != nil {
+		t.Fatal(err)
+	}
+	if frontend.Supervised() {
+		t.Fatal("frontend apps have no process to supervise")
+	}
+}

@@ -28,7 +28,6 @@ func TestServeAppDetail_HostedCarriesManifest(t *testing.T) {
 		"workingDir":"backend",
 		"env":{"TODO_ENV":"prod"},
 		"healthPath":"/healthz",
-		"restartOnFailure":true,
 		"capabilities":["ai.ask","notify.write"]
 	}`
 	if err := os.WriteFile(filepath.Join(appDir, "manifest.json"), []byte(manifest), 0o644); err != nil {
@@ -73,9 +72,9 @@ func TestServeAppDetail_HostedCarriesManifest(t *testing.T) {
 	if got.HealthPath != "/healthz" {
 		t.Errorf("healthPath = %q", got.HealthPath)
 	}
-	// 进程守护的开关必须读到：详情页拿它回答"崩了会不会自己起来"。
+	// 带后台的应用默认开守护：清单没写也应该是 true，详情页不能显示「关」。
 	if !got.RestartOnFailure {
-		t.Error("restartOnFailure 丢了：详情页会一直显示「关」")
+		t.Error("hosted app must default to supervised")
 	}
 	if len(got.Capabilities) != 2 {
 		t.Errorf("capabilities = %v", got.Capabilities)

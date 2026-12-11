@@ -7,7 +7,6 @@
   "icon": "icon.svg",
   "command": ["go", "run", "main.go"],
   "healthPath": "/healthz",
-  "restartOnFailure": true,
   "mcp": [
     { "name": "todo", "transport": "stdio", "command": "go", "args": ["run", "{{APP_DIR}}/mcp/main.go"] }
   ],
