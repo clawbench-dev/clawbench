@@ -116,4 +116,30 @@ describe('useLazyFileTree', () => {
     tree.clear()
     expect(tree.roots.value).toEqual([])
   })
+
+  it('whenReady resolves only after the in-flight root load finishes', async () => {
+    let resolveFetch!: (v: unknown) => void
+    vi.stubGlobal('fetch', vi.fn(() => new Promise(r => { resolveFetch = r })))
+    const tree = useLazyFileTree(ref(true))
+    const load = tree.loadRoot('')
+    let ready = false
+    const waited = tree.whenReady().then(() => { ready = true })
+    expect(ready).toBe(false)
+    resolveFetch({ ok: true, json: async () => ({ items: [{ name: 'a', type: 'dir' }] }) })
+    await load
+    await waited
+    expect(ready).toBe(true)
+    expect(tree.roots.value.map(n => n.name)).toEqual(['a'])
+  })
+
+  it('currentEpoch advances on loadRoot and clear (bulk loads can abort)', async () => {
+    mockDir({ '': [] })
+    const tree = useLazyFileTree(ref(true))
+    const e0 = tree.currentEpoch()
+    await tree.loadRoot('')
+    const e1 = tree.currentEpoch()
+    expect(e1).toBeGreaterThan(e0)
+    tree.clear()
+    expect(tree.currentEpoch()).toBeGreaterThan(e1)
+  })
 })

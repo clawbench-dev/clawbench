@@ -1,5 +1,6 @@
 import { ref, type Ref } from 'vue'
 import { joinPath } from '@/utils/path'
+import { appLog } from '@/utils/appLog'
 
 /**
  * One node of a lazily-loaded file tree.
@@ -48,6 +49,12 @@ export interface LazyFileTree {
   loadRoot: (rootDir: string) => Promise<void>
   /** Fetch a directory's direct children once (no-op if already loaded). */
   ensureLoaded: (node: LazyTreeNode) => Promise<void>
+  /** Resolves when the in-flight (or last) root load finishes. Lets callers
+   *  (e.g. reveal) wait for the first level before resolving ancestor paths. */
+  whenReady: () => Promise<void>
+  /** Monotonic id bumped on every root load / clear. Long-running bulk loads
+   *  (expand-all) compare against it to abort when the tree was swapped. */
+  currentEpoch: () => number
   clear: () => void
 }
 
@@ -64,6 +71,16 @@ export function useLazyFileTree(showHidden: Ref<boolean>): LazyFileTree {
   const error = ref('')
   let rootDir = ''
   let requestSeq = 0
+  let epoch = 0
+  let rootTask: Promise<void> = Promise.resolve()
+
+  function currentEpoch(): number {
+    return epoch
+  }
+
+  function whenReady(): Promise<void> {
+    return rootTask
+  }
 
   async function fetchLevel(dirPath: string, basePath: string): Promise<LazyTreeNode[]> {
     const resp = await fetch('/api/dir?path=' + encodeURIComponent(dirPath))
@@ -89,21 +106,28 @@ export function useLazyFileTree(showHidden: Ref<boolean>): LazyFileTree {
     return out
   }
 
-  async function loadRoot(dir: string): Promise<void> {
+  function loadRoot(dir: string): Promise<void> {
     const seq = ++requestSeq
+    epoch++
     rootDir = dir || ''
     loading.value = true
     error.value = ''
     roots.value = []
-    try {
-      const nodes = await fetchLevel(rootDir, '')
-      if (seq !== requestSeq) return
-      roots.value = nodes
-    } catch {
-      if (seq === requestSeq) error.value = 'loadError'
-    } finally {
-      if (seq === requestSeq) loading.value = false
-    }
+    rootTask = (async () => {
+      try {
+        const nodes = await fetchLevel(rootDir, '')
+        if (seq !== requestSeq) return
+        roots.value = nodes
+      } catch (e) {
+        if (seq === requestSeq) {
+          error.value = 'loadError'
+          appLog.w('lazyTree', 'load root failed', e)
+        }
+      } finally {
+        if (seq === requestSeq) loading.value = false
+      }
+    })()
+    return rootTask
   }
 
   async function ensureLoaded(node: LazyTreeNode): Promise<void> {
@@ -116,8 +140,9 @@ export function useLazyFileTree(showHidden: Ref<boolean>): LazyFileTree {
       const abs = rootDir ? joinPath(rootDir, node.path) : node.path
       node.children = await fetchLevel(abs, node.path)
       node.loaded = true
-    } catch {
+    } catch (e) {
       // Leave unloaded; collapsing then expanding retries the fetch.
+      appLog.w('lazyTree', `load children failed: ${node.path}`, e)
     } finally {
       node.loading = false
     }
@@ -125,11 +150,12 @@ export function useLazyFileTree(showHidden: Ref<boolean>): LazyFileTree {
 
   function clear(): void {
     requestSeq++
+    epoch++
     roots.value = []
     loading.value = false
     error.value = ''
     rootDir = ''
   }
 
-  return { roots, loading, error, loadRoot, ensureLoaded, clear }
+  return { roots, loading, error, loadRoot, ensureLoaded, whenReady, currentEpoch, clear }
 }

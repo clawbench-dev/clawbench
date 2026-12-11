@@ -100,7 +100,7 @@
             <LayoutGrid v-else-if="viewMode === 'tree'" :size="16" />
             <LayoutList v-else :size="16" />
           </button>
-          <button v-if="viewMode === 'tree'" class="toolbar-btn" :title="treeAllExpanded ? t('file.treeCollapseAll') : t('file.treeExpandAll')" @click="toggleTreeExpandAll">
+          <button v-if="viewMode === 'tree'" class="toolbar-btn" :disabled="treeExpandAllLoading" :title="treeAllExpanded ? t('file.treeCollapseAll') : t('file.treeExpandAll')" @click="toggleTreeExpandAll">
             <ChevronsDownUp v-if="treeAllExpanded" :size="16" />
             <ChevronsUpDown v-else :size="16" />
           </button>
@@ -1224,20 +1224,43 @@ provide('fileTreeCommand', treeCommand)
 // Driven by the tree's own expansion state, not toggled optimistically here:
 // manual folder toggles and data swaps can change the answer independently.
 const treeAllExpanded = ref(false)
+const treeExpandAllLoading = ref(false)
 // "Expand all" is inherently anti-lazy: it must pull every directory so the
 // whole tree can open. This runs only on an explicit user click, never during
-// normal browsing, so a big project still opens instantly.
-async function loadAllTreeDirs(nodes) {
-  for (const n of nodes || []) {
-    if (!n.isDir) continue
-    await fileTree.ensureLoaded(n)
-    await loadAllTreeDirs(n.children)
+// normal browsing, so a big project still opens instantly. Loads level by
+// level with bounded concurrency, and aborts if the tree was swapped (dir
+// change / search) mid-way — otherwise a slow bulk load would keep firing
+// requests into a tree the user already navigated away from.
+async function loadAllTreeDirs(roots, epoch) {
+  const CONCURRENCY = 6
+  let level = (roots || []).filter(n => n.isDir)
+  while (level.length) {
+    if (epoch !== fileTree.currentEpoch()) return
+    for (let i = 0; i < level.length; i += CONCURRENCY) {
+      if (epoch !== fileTree.currentEpoch()) return
+      await Promise.all(level.slice(i, i + CONCURRENCY).map(n => fileTree.ensureLoaded(n)))
+    }
+    level = level.flatMap(n => n.children.filter(c => c.isDir))
   }
 }
 async function toggleTreeExpandAll() {
+  if (treeExpandAllLoading.value) return
   const willExpand = !treeAllExpanded.value
-  if (willExpand) await loadAllTreeDirs(treeRoots.value)
-  treeCommand.value = { type: willExpand ? 'expand' : 'collapse', seq: Date.now() }
+  if (!willExpand) {
+    treeCommand.value = { type: 'collapse', seq: Date.now() }
+    return
+  }
+  treeExpandAllLoading.value = true
+  const epoch = fileTree.currentEpoch()
+  try {
+    await loadAllTreeDirs(treeRoots.value, epoch)
+    // Only expand if the tree was not swapped mid-load.
+    if (epoch === fileTree.currentEpoch()) {
+      treeCommand.value = { type: 'expand', seq: Date.now() }
+    }
+  } finally {
+    treeExpandAllLoading.value = false
+  }
 }
 
 /**
@@ -1623,6 +1646,17 @@ async function revealInTree(path) {
     const parts = rel.split('/').filter(Boolean)
     const ancestors = []
     for (let i = 0; i < parts.length - 1; i++) ancestors.push(parts.slice(0, i + 1).join('/'))
+
+    // Lazy tree: wait for the first level before resolving ancestors. On a
+    // cold open the root fetch is still in flight, so findTreeNode would miss
+    // every ancestor and the reveal would silently do nothing.
+    if (!treeIsSearch.value) {
+        if (!treeRoots.value.length && !treeLoading.value) {
+            await fileTree.loadRoot(props.currentDir || '')
+        } else {
+            await fileTree.whenReady()
+        }
+    }
 
     // Lazy tree: load each ancestor level top-down so the target row can exist.
     // (Search results are pre-built, so ensureLoaded is a no-op there.)
