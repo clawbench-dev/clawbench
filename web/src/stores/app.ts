@@ -215,7 +215,7 @@ const state = reactive<AppState>({
     homeDir: '',
 
     // Upload config
-    uploadMaxSizeMB: 100,
+    uploadMaxSizeMB: 1024,
     uploadMaxFiles: 20,
 
     // Chat UI config
@@ -375,7 +375,7 @@ function resetProjectState(): void {
     state.portForwardEnabledCount = 0
     state.tasks = []
     // Config defaults
-    state.uploadMaxSizeMB = 100
+    state.uploadMaxSizeMB = 1024
     state.uploadMaxFiles = 20
     state.chatInitialMessages = 20
     state.chatPageSize = 20

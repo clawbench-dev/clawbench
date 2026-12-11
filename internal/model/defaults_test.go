@@ -128,8 +128,8 @@ func TestApplyDefaultsEmptyConfig(t *testing.T) {
 	if cfg.LogMaxDays != 7 {
 		t.Errorf("LogMaxDays = %d, want 7", cfg.LogMaxDays)
 	}
-	if cfg.Upload.MaxSizeMB != 100 {
-		t.Errorf("Upload.MaxSizeMB = %d, want 100", cfg.Upload.MaxSizeMB)
+	if cfg.Upload.MaxSizeMB != 1024 {
+		t.Errorf("Upload.MaxSizeMB = %d, want 1024", cfg.Upload.MaxSizeMB)
 	}
 	if cfg.Upload.MaxFiles != 20 {
 		t.Errorf("Upload.MaxFiles = %d, want 20", cfg.Upload.MaxFiles)

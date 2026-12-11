@@ -162,7 +162,7 @@ type Config struct {
 	} `yaml:"fonts"`
 	Appearance AppearanceConfig `yaml:"appearance"`
 	Upload     struct {
-		MaxSizeMB int `yaml:"max_size_mb"` // Maximum file upload size in MB (default: 100)
+		MaxSizeMB int `yaml:"max_size_mb"` // Maximum file upload size in MB (default: 1024)
 		MaxFiles  int `yaml:"max_files"`   // Maximum number of files per upload (default: 20)
 		// RetentionEnabled enables periodic deletion of upload files that no
 		// message references any more (default: false). Attachments are
@@ -1231,7 +1231,7 @@ var (
 	Language string
 
 	// Upload limits (set from config, with defaults)
-	UploadMaxSizeMB int // Default: 100
+	UploadMaxSizeMB int // Default: 1024
 	UploadMaxFiles  int // Default: 20
 
 	// Chat UI config (set from config, with defaults)
