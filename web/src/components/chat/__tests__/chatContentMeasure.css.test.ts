@@ -273,6 +273,19 @@ describe('every content box spends the shared gutter', () => {
     }
   })
 
+  it('the sync-failure banner is inset by it', () => {
+    // Reported as a wide-screen bug: the banner ran the full pane width while
+    // the message column and the composer were centred, so its edges cut across
+    // theirs. Same slot as the queued cards, so same card gutter.
+    const rule = decls(PANEL, '.model-init-error')
+    expect(rule, 'the banner must use the shared card gutter').toMatch(
+      /margin:[^;]*var\(--chat-content-card-gutter\)/,
+    )
+    expect(rule, 'a literal side inset cannot follow the measure').not.toMatch(
+      /margin:[^;]*calc\(\d+\s*\*\s*var\(--dp\)\)\s+calc\(\d+\s*\*\s*var\(--dp\)\)\s+0/,
+    )
+  })
+
   it('no consumer re-derives the centring formula by hand', () => {
     // The drift this prevents: five copies of `(100% - 900px) / 2` that stop
     // agreeing the day the measure changes.

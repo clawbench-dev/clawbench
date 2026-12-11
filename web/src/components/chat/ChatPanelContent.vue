@@ -3771,7 +3771,10 @@ defineExpose({
   display: flex;
   align-items: flex-start;
   gap: calc(10 * var(--dp));
-  margin: calc(8 * var(--dp)) calc(12 * var(--dp)) 0;
+  /* Same slot and same centring as RetryNotice: the shared card gutter keeps
+     the banner's edges on the message column's vertical lines in the wide
+     layout instead of running the full pane width. */
+  margin: calc(8 * var(--dp)) var(--chat-content-card-gutter) var(--space-3);
   padding: calc(11 * var(--dp)) calc(12 * var(--dp)) calc(11 * var(--dp)) calc(13 * var(--dp));
   border-radius: calc(10 * var(--dp));
   border: 1px solid color-mix(in srgb, var(--color-yellow) 35%, var(--border-color));
