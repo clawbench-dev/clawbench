@@ -69,6 +69,16 @@
         <span class="wf-switch-label">{{ t('workflow.node.allowQuestion') }}</span>
       </label>
       <p class="wf-hint">{{ t('workflow.node.allowQuestionHint') }}</p>
+
+      <!-- 入口澄清：一般只开在第一步。开了它就不需要运行前填输入，开跑先聊。 -->
+      <label class="wf-switch-row">
+        <span class="wf-switch">
+          <input v-model="node.clarify" type="checkbox" :disabled="readonly" data-role="node-clarify" />
+          <span class="wf-switch-track"></span>
+        </span>
+        <span class="wf-switch-label">{{ t('workflow.node.clarify') }}</span>
+      </label>
+      <p class="wf-hint">{{ t('workflow.node.clarifyHint') }}</p>
     </template>
 
     <template v-else>

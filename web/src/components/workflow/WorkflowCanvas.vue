@@ -499,11 +499,17 @@ async function save(): Promise<boolean> {
   }
 }
 
-const runDialogOpen = ref(false)
-const runInput = ref('')
 const starting = ref(false)
 
-async function openRunDialog() {
+/**
+ * 点「运行」直接开始：不再弹输入框。
+ *
+ * 工作流跑起来就是一条会话，入口节点会先开口问你要什么，输入是聊出来的，
+ * 不是填表填出来的（规格 9.5.1）。不需要澄清的流程（第一步不是澄清节点）
+ * 也就没有输入这回事，直接跑。
+ */
+async function startRunFromCanvas() {
+  if (starting.value) return
   await refreshIssues()
   if (!canRun.value) {
     issuesOpen.value = true
@@ -512,16 +518,9 @@ async function openRunDialog() {
     return
   }
   if (dirty.value && !(await save())) return
-  runInput.value = ''
-  runDialogOpen.value = true
-}
-
-async function startRunNow() {
-  if (starting.value) return
   starting.value = true
   try {
-    const { sessionId } = await startRun(props.workflowId, runInput.value)
-    runDialogOpen.value = false
+    const { sessionId } = await startRun(props.workflowId, '')
     dirty.value = false
     emit('run-started', sessionId)
   } catch (err) {
@@ -599,7 +598,7 @@ function onDrop(e: DragEvent) {
             data-action="workflow-run"
             :disabled="saving"
             :title="runBlockedHint"
-            @click="openRunDialog"
+            @click="startRunFromCanvas"
           >
             <Play :size="13" />
             <span>{{ t('workflow.canvas.run') }}</span>
@@ -690,18 +689,6 @@ function onDrop(e: DragEvent) {
       @close="issuesOpen = false"
       @locate="locateIssue"
     />
-
-    <!-- Run dialog -->
-    <ModalDialog :open="runDialogOpen" :title="t('workflow.canvas.run')" @close="runDialogOpen = false">
-      <div class="wf-run-dialog">
-        <label class="wf-label">{{ t('workflow.canvas.runInput') }}</label>
-        <textarea v-model="runInput" class="wf-textarea" rows="5" :placeholder="t('workflow.canvas.runInputPlaceholder')"></textarea>
-      </div>
-      <template #footer>
-        <button class="fbtn" @click="runDialogOpen = false">{{ t('common.cancel') }}</button>
-        <button class="fbtn fbtn-primary" data-action="workflow-run-start" :disabled="starting" @click="startRunNow">{{ t('workflow.canvas.startRun') }}</button>
-      </template>
-    </ModalDialog>
 
     <!-- Unsaved-changes guard -->
     <ModalDialog :open="leaveDialogOpen" :title="t('workflow.canvas.unsavedTitle')" @close="leaveDialogOpen = false">
@@ -917,30 +904,6 @@ function onDrop(e: DragEvent) {
   font-size: var(--font-size-xs);
   color: var(--text-muted);
   line-height: 1.6;
-}
-
-.wf-run-dialog {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-  padding: var(--space-4);
-}
-
-.wf-label {
-  font-size: var(--font-size-xs);
-  color: var(--text-secondary);
-}
-
-.wf-textarea {
-  width: 100%;
-  box-sizing: border-box;
-  border: 1px solid var(--border-color);
-  border-radius: var(--radius-sm);
-  background: var(--bg-primary);
-  color: var(--text-primary);
-  font-size: var(--font-size-xs);
-  padding: var(--space-2) var(--space-3);
-  resize: vertical;
 }
 
 .wf-dialog-text {

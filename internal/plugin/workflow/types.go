@@ -70,6 +70,9 @@ type Node struct {
 	Model         string `json:"model,omitempty"`
 	Prompt        string `json:"prompt,omitempty"`
 	AllowQuestion bool   `json:"allowQuestion,omitempty"`
+	// Clarify 让入口节点在运行开始时先跟用户聊清楚（规格 9.5.1）：
+	// 可以连续追问，聊够了输出结束标记才往下走；定时触发时自动失效。
+	Clarify bool `json:"clarify,omitempty"`
 
 	// script 节点。
 	ScriptLanguage string `json:"scriptLanguage,omitempty"`
@@ -201,7 +204,7 @@ func parseGraph(raw []byte) (Graph, error) {
 
 var nodeKeys = []string{
 	"id", "type", "name", "x", "y", "agentId", "model", "prompt",
-	"allowQuestion", "scriptLanguage", "script", "maxRetries", "retryDelaySec",
+	"allowQuestion", "clarify", "scriptLanguage", "script", "maxRetries", "retryDelaySec",
 	"timeoutSec", "confirm",
 }
 

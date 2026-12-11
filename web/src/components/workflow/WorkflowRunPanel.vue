@@ -32,7 +32,7 @@
     </div>
 
     <!-- 底部：隐藏输入框，换成等待提示 -->
-    <div v-if="enabled && !structureOpen" class="wf-run-footer" data-role="workflow-run-footer">
+    <div v-if="enabled && !structureOpen && !waitingInput" class="wf-run-footer" data-role="workflow-run-footer">
       <template v-if="waitingHint">
         <MessageCircleQuestion v-if="isWaiting" :size="14" class="wf-run-footer-icon" />
         <span class="wf-run-footer-text">{{ waitingHint }}</span>
@@ -110,7 +110,7 @@ const props = defineProps<{
  * 丢掉。只靠 WS 的话卡片会「有时出现、有时要切走再切回」；状态变化是一次
  * 可靠的轮询结果，用它兜底重放历史。
  */
-const emit = defineEmits<{ 'refresh-history': [] }>()
+const emit = defineEmits<{ 'refresh-history': []; 'waiting-change': [boolean] }>()
 
 const { t } = useI18n()
 const TAG = 'WorkflowRunPanel'
@@ -144,6 +144,10 @@ watch(
 // 轮询只在「面板可见 + 拿到 runId」时跑；结构视图也要它，所以不按视图切换 gate。
 const pollEnabled = computed(() => props.active !== false && !!runId.value)
 const { run, loading, reload } = useRunPolling(runId, pollEnabled)
+
+/** 正在等用户回答（入口澄清 / 提问）。宿主据此决定是否放出输入框。 */
+const waitingInput = computed(() => run.value?.status === 'waiting_input')
+watch(waitingInput, (v) => emit('waiting-change', v), { immediate: true })
 
 // 把 run 详情里的节点记录交给发言人缓存：运行会话里所有消息的 speaker 都是
 // 节点会话 id，只有这张表能把它们翻成节点名 + 智能体（见 speakers.ts）。

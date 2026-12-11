@@ -3,6 +3,8 @@ package workflow
 import (
 	"testing"
 
+	"clawbench/internal/model"
+
 	"github.com/stretchr/testify/require"
 )
 
@@ -34,4 +36,61 @@ func TestMarshalBlocks_PreservesMetadata(t *testing.T) {
 	require.NotContains(t, out, routeTagOpen)
 	require.Contains(t, out, `"metadata"`)
 	require.Contains(t, out, "mock-pro")
+}
+
+// 落库消息里的引擎标记必须真的被删掉。
+//
+// 回归：以前先对原始 JSON 做 strings.Contains(content, "<clawbench-…")，而
+// json.Marshal 会把 `<` `>` 转义成 \u003c / \u003e —— 检查永远为假，标记就
+// 一直留在气泡里（入口澄清的结束标记就是这么漏出来的）。
+func TestStripTagFromMessage_EscapedJSON(t *testing.T) {
+	db := useFixtureDB(t)
+
+	_, err := db.Exec(`CREATE TABLE chat_history (
+		id INTEGER PRIMARY KEY AUTOINCREMENT, session_id TEXT NOT NULL,
+		content TEXT NOT NULL, created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP)`)
+	require.NoError(t, err)
+
+	blocks := []model.ContentBlock{{Type: "text", Text: "好的。\n<clawbench-clarify-done/>"}}
+	content, err := marshalBlocks(blocks, `{"blocks":[]}`)
+	require.NoError(t, err)
+	require.Contains(t, content, `\u003c`, "落库形状确实是转义过的")
+
+	res, err := db.Exec(`INSERT INTO chat_history (session_id, content) VALUES ('s', ?)`, content)
+	require.NoError(t, err)
+	msgID, err := res.LastInsertId()
+	require.NoError(t, err)
+
+	stripClarifyFromMessage(msgID)
+
+	var got string
+	require.NoError(t, db.QueryRow(`SELECT content FROM chat_history WHERE id = ?`, msgID).Scan(&got))
+	require.NotContains(t, got, "clawbench-clarify-done")
+	require.Contains(t, got, "好的。")
+}
+
+// cleanNodeOutput 是节点写回前的统一收尾：真实路径（runner）用它删标记。
+func TestCleanNodeOutput_StripsClarifyFromMessage(t *testing.T) {
+	db := useFixtureDB(t)
+	_, err := db.Exec(`CREATE TABLE chat_history (
+		id INTEGER PRIMARY KEY AUTOINCREMENT, session_id TEXT NOT NULL,
+		content TEXT NOT NULL, created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP)`)
+	require.NoError(t, err)
+
+	blocks := []model.ContentBlock{{Type: "text", Text: "好的。\n<clawbench-clarify-done/>"}}
+	content, err := marshalBlocks(blocks, `{"blocks":[]}`)
+	require.NoError(t, err)
+	res, err := db.Exec(`INSERT INTO chat_history (session_id, content) VALUES ('s', ?)`, content)
+	require.NoError(t, err)
+	msgID, err := res.LastInsertId()
+	require.NoError(t, err)
+
+	e := newEngine(&Run{ID: "r"}, "/tmp/proj", "s")
+	out := e.cleanNodeOutput(nodeOutcome{Status: NodeSucceeded, Output: "好的。\n<clawbench-clarify-done/>", MsgID: msgID})
+	require.True(t, out.ClarifyDone)
+	require.Equal(t, "好的。", out.Output)
+
+	var got string
+	require.NoError(t, db.QueryRow(`SELECT content FROM chat_history WHERE id = ?`, msgID).Scan(&got))
+	require.NotContains(t, got, "clawbench-clarify-done")
 }

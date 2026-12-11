@@ -104,7 +104,6 @@ test.describe('Workflow P1 — linear run', () => {
 
     // Run through the UI: open the input dialog, start.
     await page.locator('[data-action="workflow-run"]').click()
-    await page.locator('[data-action="workflow-run-start"]').click()
 
     // The run session opens in the chat panel; the run panel wraps it.
     await expect(page.locator('.wf-run-panel')).toBeVisible({ timeout: 20000 })
@@ -195,7 +194,6 @@ test.describe('Workflow P2 — branch + script', () => {
     await page.locator('[data-tab="workflow"]').click()
     await page.locator('.workflow-card').filter({ hasText: name }).first().click()
     await page.locator('[data-action="workflow-run"]').click()
-    await page.locator('[data-action="workflow-run-start"]').click()
 
     await expect(page.locator('.wf-run-panel')).toBeVisible({ timeout: 20000 })
     await expect(page.locator('.wf-run-status-text')).toHaveText(/Completed|已完成/, { timeout: 60000 })
@@ -241,7 +239,6 @@ test.describe('Workflow P4 — parallel fan-out and join', () => {
     await page.locator('[data-tab="workflow"]').click()
     await page.locator('.workflow-card').filter({ hasText: name }).first().click()
     await page.locator('[data-action="workflow-run"]').click()
-    await page.locator('[data-action="workflow-run-start"]').click()
 
     await expect(page.locator('.wf-run-panel')).toBeVisible({ timeout: 20000 })
     await expect(page.locator('.wf-run-status-text')).toHaveText(/Completed|已完成/, { timeout: 60000 })
@@ -277,7 +274,6 @@ test.describe('Workflow P5 — mid-run question', () => {
     await page.locator('[data-tab="workflow"]').click()
     await page.locator('.workflow-card').filter({ hasText: name }).first().click()
     await page.locator('[data-action="workflow-run"]').click()
-    await page.locator('[data-action="workflow-run-start"]').click()
 
     await expect(page.locator('.wf-run-panel')).toBeVisible({ timeout: 20000 })
     // Parked on the question: status text flips to waiting, card is on screen.
@@ -329,7 +325,6 @@ async function startFlow(page, name: string) {
   await page.locator('[data-tab="workflow"]').click()
   await page.locator('.workflow-card').filter({ hasText: name }).first().click()
   await page.locator('[data-action="workflow-run"]').click()
-  await page.locator('[data-action="workflow-run-start"]').click()
   await expect(page.locator('.wf-run-panel')).toBeVisible({ timeout: 20000 })
 }
 
@@ -407,5 +402,45 @@ test.describe('Workflow P3 — loop cap', () => {
 
     await expect(page.locator('.wf-run-status-text')).toHaveText(/Failed|失败/, { timeout: 60000 })
     await expect(page.getByText(/超过循环上限 1 次/).first()).toBeVisible({ timeout: 10000 })
+  })
+})
+
+/**
+ * Workflow P6 — 入口澄清。
+ *
+ * 点「运行」不再填输入框：第一步开了「先聊清楚再开工」，它先开口问，
+ * 用户直接在会话输入框里回，聊够了（模型给结束标记）才往下走。
+ */
+const CLARIFY_GRAPH: Graph = {
+  version: 1,
+  nodes: [
+    { ...agentNode('q1', '澄清', 80, '先问清楚要做什么。\n\n[mock:clarify]\n\n{{input}}'), clarify: true },
+    agentNode('q2', '执行', 360, '按确认的目标执行。\n\n{{prev}}'),
+  ],
+  edges: [edge('e1', 'q1', 'q2')],
+}
+
+test.describe('Workflow P6 — entry clarification', () => {
+  test('asks first, takes the answer from the composer, then continues', async ({ page }) => {
+    const name = `E2E 澄清 ${Date.now()}`
+    await createFlow(name, CLARIFY_GRAPH)
+    await startFlow(page, name)
+
+    // 它先开口问：运行停在等你回答，输入框放出来了。
+    await expect(page.locator('.wf-run-status-text')).toHaveText(/等你回答|Waiting for your answer/i, { timeout: 40000 })
+    // 用聊天输入框（提问卡片里也有一个 textarea，别抓错）。
+    const composer = page.locator('.chat-textarea')
+    await expect(composer).toBeVisible({ timeout: 10000 })
+    await expect(page.getByText('What should I do with this?').first()).toBeVisible({ timeout: 15000 })
+
+    // 直接打字回答（不是点卡片），走的是同一套「回答」通道。
+    await composer.fill('写一份报告')
+    await composer.press('Enter')
+
+    // 模型给结束标记后自动往下走，第二步跑完。
+    await expect(page.locator('.wf-run-status-text')).toHaveText(/Completed|已完成/, { timeout: 60000 })
+    await expect(page.getByText('执行', { exact: true }).first()).toBeVisible({ timeout: 10000 })
+    // 结束标记是引擎标记，不能漏进气泡。
+    await expect(page.getByText('<clawbench-clarify-done').first()).toHaveCount(0)
   })
 })

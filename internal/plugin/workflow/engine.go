@@ -255,6 +255,7 @@ func (e *engine) launch(ctx context.Context, run *Run, state *runState, nodeID s
 		WorkflowName: run.WorkflowName,
 		ProjectPath:  e.projectPath,
 		Prompt:       prompt,
+		Interactive:  n.AllowQuestion || (n.Clarify && run.Trigger == TriggerManual),
 	}
 	e.running[nodeID] = row
 	// 先完成所有会改账本的写入，再放协程：协程只把结局塞回 channel。
@@ -350,9 +351,17 @@ func (e *engine) finishNode(run *Run, state *runState, n Node, iter int, row *Ru
 	state.NodeStatuses[n.ID] = out.Status
 	state.Rounds[n.ID] = iter
 	// 提问卡片：模型提问时节点停在这里，等人回答（规格 9.5）。
-	if out.Status == NodeWaitingInput || (out.Status == NodeSucceeded && out.Asked && n.AllowQuestion) {
-		return true, e.enterAskCard(run, state, n, row, out), false
+	if nodeAsked(n, run, out) {
+		// 入口澄清可以多轮，但到上限还在追问就强制收尾（规格 9.5.1）。
+		if n.Clarify && run.Trigger == TriggerManual && state.AskCounts[n.ID] >= maxClarifyRounds-1 {
+			forceFinishClarify(run, state, n, row, &out)
+		} else {
+			return true, e.enterAskCard(run, state, n, row, out), false
+		}
 	}
+
+	// 入口澄清：模型说够了 → 这一步的产出就是材料（规格 9.5.1）。
+	applyClarifyOutput(run, n, &out)
 
 	// 确认点：节点成功结束且开了确认，先不判出边，等人工放行 / 打回（规格 9.5）。
 	if out.Status == NodeSucceeded && n.Confirm.Enabled {
@@ -767,7 +776,13 @@ func (e *engine) buildNodePrompt(run *Run, n Node, state *runState) (string, err
 	if err != nil {
 		return "", err
 	}
-	return injectRouteLabels(prompt, e.routeLabels(n.ID)), nil
+	prompt = injectRouteLabels(prompt, e.routeLabels(n.ID))
+	// 入口澄清只对手动运行生效：定时跑没人回答，按普通节点一次跑完（9.5.1）。
+	if n.Clarify && run.Trigger == TriggerManual {
+		round := state.AskCounts[n.ID] + 1
+		prompt = injectClarifyInstruction(prompt, round >= maxClarifyRounds)
+	}
+	return prompt, nil
 }
 
 // startNodeRow 为一次节点执行分配 exec_seq 并插入记录。
@@ -912,4 +927,43 @@ func startRunClock(state *runState) {
 	if state.WaitStartedAt == "" {
 		state.WaitStartedAt = time.Now().UTC().Format(time.RFC3339)
 	}
+}
+
+// nodeAsked 报告这一轮是否停在提问上。
+//
+// allowQuestion 的节点一直算；入口澄清只在手动运行时算——定时跑没人回答，
+// 提问会被忽略（规格 9.5.1）。
+func nodeAsked(n Node, run *Run, out nodeOutcome) bool {
+	if out.Status == NodeWaitingInput {
+		return true
+	}
+	if out.Status != NodeSucceeded || !out.Asked {
+		return false
+	}
+	return n.AllowQuestion || (n.Clarify && run.Trigger == TriggerManual)
+}
+
+// forceFinishClarify 在问满轮次还在追问时收尾：用用户说过的话当材料，
+// 节点算成功、继续往下走，而不是让整条运行失败。
+func forceFinishClarify(run *Run, state *runState, n Node, row *RunNode, out *nodeOutcome) {
+	out.Status = NodeSucceeded
+	out.Asked = false
+	state.NodeStatuses[n.ID] = NodeSucceeded
+	out.Output = clarifyMaterialFromManual(run.Manual[n.ID])
+	applyClarifyMaterial(run, out.Output)
+	if _, err := writeBackNode(row.ID, row.ExecSeq, NodeSucceeded, out.Output, "", out.MsgID); err != nil {
+		slog.Warn("workflow: force-finish clarify node failed", "node_row", row.ID, "err", err)
+	}
+}
+
+// applyClarifyOutput 把「够了」的结论写进运行输入，下游 {{input}} 与 {{prev}}
+// 拿到的是同一份材料。真实执行器已在 cleanNodeOutput 里删过标记；这里再兜一次，
+// 假执行器和以后新增的执行路径都能走通。
+func applyClarifyOutput(run *Run, n Node, out *nodeOutcome) {
+	if !n.Clarify || (!out.ClarifyDone && !hasClarifyDone(out.Output)) {
+		return
+	}
+	out.ClarifyDone = true
+	out.Output = stripClarifyDone(out.Output)
+	applyClarifyMaterial(run, out.Output)
 }

@@ -881,6 +881,7 @@ watch(placeholderHints, () => {
 const isTextareaFocused = ref(false)
 
 const dynamicPlaceholder = computed(() => {
+  if (props.placeholderOverride) return props.placeholderOverride
   if (props.loading) return t('chat.input.placeholderQueue')
   if (isTextareaFocused.value) return t('chat.input.placeholder')
   // Unfocused & empty: cycle through hints
@@ -889,6 +890,8 @@ const dynamicPlaceholder = computed(() => {
 
 const props = defineProps({
   inputDisabled: Boolean,
+  /** 固定占位文案（工作流运行会话用它说明「这里是在回答澄清」）。空 = 用轮换提示。 */
+  placeholderOverride: { type: String, default: '' },
   loading: Boolean,
   currentFile: Object,
   currentDir: String,

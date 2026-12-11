@@ -17,6 +17,7 @@
       :active="props.active"
       :enabled="isWorkflowSession"
       @refresh-history="onWorkflowRunStatusChanged"
+      @waiting-change="workflowWaiting = $event"
     >
     <ChatMessageList
       ref="messageListRef"
@@ -245,7 +246,7 @@
 
     <!-- Unified input container — hidden when no agents configured -->
     <ChatInputBar
-      v-if="agentsList.length > 0 && !isWorkflowSession"
+      v-if="agentsList.length > 0 && (!isWorkflowSession || workflowWaiting)"
       ref="inputBarRef"
       :inputDisabled="effectiveInputDisabled"
       :loading="loading"
@@ -279,7 +280,8 @@
       :groupCruise="props.groupCruise"
       :groupParallelDefault="props.groupParallelDefault"
       :groupMode="props.groupMode"
-      @send="sendMessage"
+      :placeholderOverride="isWorkflowSession ? t('workflow.run.clarifyPlaceholder') : ''"
+      @send="onComposerSend"
       @schedule-send="scheduleMessage"
       @btw="handleBtw"
       @cancel="stream.cancelStream"
@@ -829,6 +831,8 @@ const isGroupSession = computed(() => identity.currentSessionType.value === 'gro
  *  instead of the composer: the only way to interact is the cards in the stream,
  *  so a text box would be a box that cannot send (spec 7.5 / 12.6). */
 const isWorkflowSession = computed(() => identity.currentSessionType.value === 'workflow')
+// 工作流运行是否停在「等你回答」（入口澄清 / 提问）。只有这时才放出输入框。
+const workflowWaiting = ref(false)
 
 /**
  * 按会话类型选解析器，不能 `||` 串联：App 对群聊也总是传 resolveGroupSpeaker，
@@ -3004,6 +3008,39 @@ async function scheduleMessage(sendAtISO) {
   toast.show(t('chat.schedule.created'), { type: 'info' })
   await refreshScheduled(sid)
   return true
+}
+
+/**
+ * 输入栏发送的唯一入口：工作流运行会话里的文字是在回答澄清，不是聊天消息。
+ * 普通会话照旧走 sendMessage。
+ */
+function onComposerSend(text) {
+  if (isWorkflowSession.value) {
+    void sendWorkflowAnswer(text)
+    return
+  }
+  void sendMessage(text)
+}
+
+/**
+ * 把输入框里的回答送回引擎那一轮。
+ *
+ * 复用卡片答案走的同一个接口（POST /answer）：消息由服务端写进运行会话，
+ * 节点续跑；失败时只提示，不清空输入框，用户能直接重发。
+ */
+async function sendWorkflowAnswer(text) {
+  const raw = String(text ?? '').trim()
+  if (!raw) return
+  const target = currentWorkflowAnswerTarget()
+  if (!target) return
+  try {
+    await answerQuestion(target.runId, target.nodeId, raw)
+    inputBarRef.value?.clearAll?.()
+    scrollBottom(true)
+  } catch (err) {
+    appLog.w('ChatPanel', 'workflow clarify answer failed', err)
+    toast.show(t('workflow.ask.submitFailed'), { type: 'error', icon: 'error' })
+  }
 }
 
 async function sendMessage(text) {

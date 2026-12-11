@@ -50,6 +50,11 @@ function nid(prefix: string): string {
   return `${prefix}${Date.now().toString(36)}${seq}`
 }
 
+/** 入口澄清节点的开场提示词：先问清楚，再给结论（协议说明由引擎追加）。 */
+const CLARIFY_PROMPT = `先别动手，把这次要做的事问清楚。
+一次只问最关键的 2-3 个问题：目标、范围、验收标准、明确不做什么。
+信息够了就给出结论（目标、范围、约束、不做什么），交给后面的步骤。`
+
 function agentNode(id: string, name: string, x: number, y: number, prompt: string): WorkflowNode {
   return {
     id,
@@ -83,41 +88,55 @@ ${SELF_CHECK_TEMPLATE}`
 export function buildTemplateGraph(id: TemplateId): WorkflowGraph {
   switch (id) {
     case 'makerReviewer': {
+      const c = nid('n')
       const a = nid('n')
       const b = nid('n')
+      const clarify = agentNode(c, '澄清', 40, 60, CLARIFY_PROMPT)
+      clarify.clarify = true
       return {
         version: 1,
         nodes: [
-          agentNode(a, '执行', 40, 60, `根据下面的输入完成任务，给出完整产出。\n\n{{input}}`),
-          agentNode(b, '评审', 260, 60, REVIEW_PROMPT),
+          clarify,
+          agentNode(a, '执行', 260, 60, `按上一步确认的目标和范围完成任务，给出完整产出。\n\n{{prev}}`),
+          agentNode(b, '评审', 480, 60, REVIEW_PROMPT),
         ],
-        edges: [edge(a, b)],
+        edges: [edge(c, a), edge(a, b)],
       }
     }
     case 'parallelReview': {
+      const c = nid('n')
       const prepare = nid('n')
       const r1 = nid('n')
       const r2 = nid('n')
       const r3 = nid('n')
       const sum = nid('n')
+      const clarify = agentNode(c, '澄清', 40, 160, CLARIFY_PROMPT)
+      clarify.clarify = true
       return {
         version: 1,
         nodes: [
-          agentNode(prepare, '准备', 40, 140, `根据下面的输入整理一份待评审的材料。\n\n{{input}}`),
-          agentNode(r1, '评审 · 正确性', 220, 20, REVIEW_PROMPT),
-          agentNode(r2, '评审 · 完整性', 220, 140, REVIEW_PROMPT),
-          agentNode(r3, '评审 · 可维护性', 220, 260, REVIEW_PROMPT),
-          agentNode(sum, '汇总意见', 400, 140, `综合下面几路评审意见，给出最终结论和修改清单（按优先级排序）。\n\n{{prev}}`),
+          clarify,
+          agentNode(prepare, '准备', 220, 160, `按上一步确认的目标整理一份待评审的材料。\n\n{{prev}}`),
+          agentNode(r1, '评审 · 正确性', 400, 20, REVIEW_PROMPT),
+          agentNode(r2, '评审 · 完整性', 400, 160, REVIEW_PROMPT),
+          agentNode(r3, '评审 · 可维护性', 400, 300, REVIEW_PROMPT),
+          agentNode(sum, '汇总意见', 580, 160, `综合下面几路评审意见，给出最终结论和修改清单（按优先级排序）。\n\n{{prev}}`),
         ],
-        edges: [edge(prepare, r1), edge(prepare, r2), edge(prepare, r3), edge(r1, sum), edge(r2, sum), edge(r3, sum)],
+        edges: [
+          edge(c, prepare),
+          edge(prepare, r1), edge(prepare, r2), edge(prepare, r3),
+          edge(r1, sum), edge(r2, sum), edge(r3, sum),
+        ],
       }
     }
     case 'blank':
     default: {
       const a = nid('n')
+      const clarify = agentNode(a, '澄清', 40, 60, CLARIFY_PROMPT)
+      clarify.clarify = true
       return {
         version: 1,
-        nodes: [agentNode(a, '开始', 40, 60, `{{input}}`)],
+        nodes: [clarify],
         edges: [],
       }
     }

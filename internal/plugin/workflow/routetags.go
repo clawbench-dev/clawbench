@@ -103,6 +103,13 @@ func stripRouteTags(text string) string {
 // cleanNodeOutput 是 agent 节点写回前的统一收尾：解析标签填进 Routes、从产出
 // 里删掉标签、再把落库消息里的标签抹掉（气泡正文不该出现引擎标记）。
 func (e *engine) cleanNodeOutput(out nodeOutcome) nodeOutcome {
+	// 入口澄清的结束标记和路由标签一样是引擎标记：先读出来当信号，再从正文
+	// 和落库消息里删掉。
+	if hasClarifyDone(out.Output) {
+		out.ClarifyDone = true
+		out.Output = stripClarifyDone(out.Output)
+		stripClarifyFromMessage(out.MsgID)
+	}
 	if out.Output == "" || !strings.Contains(out.Output, routeTagOpen) {
 		return out
 	}
@@ -119,24 +126,36 @@ func (e *engine) cleanNodeOutput(out nodeOutcome) nodeOutcome {
 // 之间有别人改了这条消息（极少见）时就不写，留给下次重建。消息定稿后内容
 // 不再变化，所以这不是一个会覆盖新结果的竞态。
 func stripRoutesFromMessage(msgID int64) {
+	stripTagFromMessage(msgID, routeTagOpen, stripRouteTags)
+}
+
+// stripClarifyFromMessage 删掉落库消息里的入口澄清结束标记。
+func stripClarifyFromMessage(msgID int64) {
+	stripTagFromMessage(msgID, clarifyDoneTagOpen, stripClarifyDone)
+}
+
+// stripTagFromMessage 把一条已落库消息里的某类引擎标记删掉。
+func stripTagFromMessage(msgID int64, tagOpen string, strip func(string) string) {
 	if msgID <= 0 {
 		return
 	}
 	var content string
 	err := readDB().QueryRow(`SELECT content FROM chat_history WHERE id = ?`, msgID).Scan(&content)
-	if err != nil || !strings.Contains(content, routeTagOpen) {
+	if err != nil {
 		return
 	}
+	// 不能先对原始 JSON 做 Contains：落库时 `json.Marshal` 会把 `<` `>` 转成
+	// `\u003c` / `\u003e`，标记在原始串里根本找不到。解码成块之后再比。
 	blocks, ok := parseContentBlocks(content)
 	if !ok {
 		return
 	}
 	changed := false
 	for i := range blocks {
-		if blocks[i].Type != "text" || !strings.Contains(blocks[i].Text, routeTagOpen) {
+		if blocks[i].Type != "text" || !strings.Contains(blocks[i].Text, tagOpen) {
 			continue
 		}
-		blocks[i].Text = stripRouteTags(blocks[i].Text)
+		blocks[i].Text = strip(blocks[i].Text)
 		changed = true
 	}
 	if !changed {
@@ -144,14 +163,14 @@ func stripRoutesFromMessage(msgID int64) {
 	}
 	raw, err := marshalBlocks(blocks, content)
 	if err != nil {
-		slog.Warn("workflow: marshal message for route strip failed", "msg", msgID, "err", err)
+		slog.Warn("workflow: marshal message for tag strip failed", "msg", msgID, "err", err)
 		return
 	}
 	if _, err := writeExec(
 		`UPDATE chat_history SET content = ? WHERE id = ? AND content = ?`,
 		raw, msgID, content,
 	); err != nil {
-		slog.Warn("workflow: strip route tag from message failed", "msg", msgID, "err", err)
+		slog.Warn("workflow: strip tag from message failed", "msg", msgID, "err", err)
 	}
 }
 

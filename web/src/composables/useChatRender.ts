@@ -11,6 +11,7 @@ import { jankMark, recordSlowOp } from '@/utils/jankMonitor.ts'
 import { createTaskBlockStore } from '@/utils/taskBlockStore.ts'
 import { isShareMode } from '@/share/shareMode'
 import { renderMentionChips } from '@/utils/groupRouting.ts'
+import { stripEngineTags } from '@/utils/engineTags'
 import { languageVersion } from '@/utils/highlight'
 import {
   taskChanged,
@@ -305,6 +306,9 @@ export function useChatRender(options: {
     // streaming pass (observed 41× in client.log alongside the blank-bubble
     // TypeError for message 65835).
     text = text ?? ''
+    // 引擎标记（路由 / 澄清结束 / 群聊结束）在服务端会被删掉，但流式那一段
+    // 和旧数据还会带过来；渲染前统一抹掉，气泡里永远不出现这些标签。
+    text = stripEngineTags(text)
     // Rewrite group-chat mention tags BEFORE either path. A well-formed public
     // mention becomes an inline "@name" chip (its body survives); a private note
     // is dropped (fail-closed — it is not addressed to the reader, and DOMPurify

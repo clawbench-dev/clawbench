@@ -1,3 +1,5 @@
+import { stripEngineTags } from './engineTags'
+
 /**
  * Extracts plain text from user message content.
  *
@@ -171,9 +173,13 @@ function blocksText(blocks?: Array<{ type?: string; text?: string }>): string {
  * turn).
  */
 export function assistantIndexText(msg: { preview?: string; content?: string; blocks?: Array<{ type?: string; text?: string }> }): string {
-  return extractPlainText(msg.preview || '')
+  // 索引预览也要抹掉引擎标记：路由 / 入口澄清结束 / 群聊结束这些标签是给引擎
+  // 看的，出现在目录里既难看又会被搜索命中。
+  return stripEngineTags(
+    extractPlainText(msg.preview || '')
     || extractPlainText(msg.content || '')
-    || blocksText(msg.blocks)
+    || blocksText(msg.blocks),
+  )
 }
 
 /**

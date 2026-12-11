@@ -34,6 +34,8 @@ export interface WorkflowNode {
   model?: string
   prompt?: string
   allowQuestion?: boolean
+  /** 入口澄清：运行开始时先跟用户聊清楚再往下走（规格 9.5.1）。 */
+  clarify?: boolean
   // ── script ──
   scriptLanguage?: ScriptLanguage
   script?: string

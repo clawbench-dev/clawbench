@@ -156,7 +156,6 @@ const openFlow = async (name) => {
 }
 const startRun = async () => {
   await page.locator('[data-action="workflow-run"]').click()
-  await page.locator('[data-action="workflow-run-start"]').click()
   await page.locator('.wf-run-panel').waitFor({ state: 'visible', timeout: 20000 })
 }
 
@@ -206,9 +205,6 @@ try {
   step('08-11 run')
   await openFlow('长任务演示')
   await page.locator('[data-action="workflow-run"]').click()
-  await page.locator('[data-action="workflow-run-start"]').waitFor({ state: 'visible' })
-  await shot('08-run-dialog')
-  await page.locator('[data-action="workflow-run-start"]').click()
   await page.locator('.wf-run-panel').waitFor({ state: 'visible', timeout: 20000 })
   await page.waitForTimeout(1200)
   await shot('09-run-running')

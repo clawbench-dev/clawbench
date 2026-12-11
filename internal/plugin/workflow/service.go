@@ -745,9 +745,16 @@ func nodeByName(g Graph, nodeID string) string {
 func strPtr(s string) *string { return &s }
 
 // appendManual 记录人工补充（拼进下一轮提示词）。
+//
+// 入口澄清会来回好几轮，所以这里是累加而不是覆盖：每一轮的补充都留着，
+// 下一轮的提示词里能看到前面说过什么。
 func appendManual(run *Run, nodeID, text string) {
 	if run.Manual == nil {
 		run.Manual = map[string]string{}
+	}
+	if prev := run.Manual[nodeID]; prev != "" {
+		run.Manual[nodeID] = prev + "\n\n" + text
+		return
 	}
 	run.Manual[nodeID] = text
 }

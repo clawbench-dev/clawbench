@@ -402,7 +402,8 @@ import { formatModelIdForDisplay } from '@/utils/modelDisplay.ts'
 import { escapeHtml } from '@/utils/html.ts'
 import { extractSpeakableText } from '@/composables/useAutoSpeech.ts'
 import { extractFileChanges } from '@/utils/chatStreamUtils.ts'
-import { parseGroupRouting, stripGroupProtocolTags, GROUP_USER_TARGET_NAME, resolveMentionDisplayName, stripGoalSatisfiedTag } from '@/utils/groupRouting.ts'
+import { parseGroupRouting, stripGroupProtocolTags, GROUP_USER_TARGET_NAME, resolveMentionDisplayName } from '@/utils/groupRouting.ts'
+import { stripEngineTags } from '@/utils/engineTags'
 import { useFeatureFlag } from '@/composables/useFeatureFlags'
 import { quotableMessageText, buildMessageQuote } from '@/utils/quoteItem.ts'
 import { startQuoteDrag } from '@/utils/quoteDrag'
@@ -607,14 +608,17 @@ const msgText = computed(() => {
 // single chat's reply that merely DISCUSSES the tag syntax must not be
 // truncated by a literal (unclosed) tag in its prose (regression, msg 58879).
 //
-// Single chat still removes the auto-cruise completion signal — it is a
-// self-closing, content-free tag the AI was instructed to emit, never part of
-// the reply's prose, so stripping it loses nothing (and it must not be read
-// aloud/copied/quoted). stripGoalSatisfiedTag does ONLY that; it never touches
-// mention-like prose, so 58879 cannot recur.
+// Single chat still removes the engine markers — self-closing, content-free
+// tags the AI was instructed to emit (auto-cruise completion, workflow route,
+// entry-clarification done). They are never part of the reply's prose, so
+// stripping them loses nothing (and they must not be read aloud/copied/quoted).
+// stripEngineTags only matches those exact tag names; mention-like prose is
+// untouched, so 58879 cannot recur.
 const speakableText = computed(() => {
   if (props.isGroupSession) return stripGroupProtocolTags(msgText.value)
-  return stripGoalSatisfiedTag(msgText.value)
+  // 单聊/工作流：把引擎标记都抹掉（完成信号、路由标签、入口澄清的结束标记）。
+  // 这些是给引擎看的，不该被读出来、复制走或出现在无障碍名字里。
+  return stripEngineTags(msgText.value)
 })
 
 /**

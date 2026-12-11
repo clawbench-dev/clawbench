@@ -189,14 +189,24 @@ func TestStore_ActiveRunForTask(t *testing.T) {
 type fakeExec struct {
 	mu      sync.Mutex
 	results map[string]nodeOutcome
-	calls   []string
+	// seq 按调用顺序返回同一节点的不同结局（入口澄清的多轮）。
+	seq   map[string][]nodeOutcome
+	calls []string
 }
 
 func (f *fakeExec) run(_ context.Context, st nodeStart) nodeOutcome {
 	f.mu.Lock()
 	f.calls = append(f.calls, st.Node.ID)
+	var res nodeOutcome
+	var ok bool
+	if q := f.seq[st.Node.ID]; len(q) > 0 {
+		res = q[0]
+		f.seq[st.Node.ID] = q[1:]
+		ok = true
+	} else {
+		res, ok = f.results[st.Node.ID]
+	}
 	f.mu.Unlock()
-	res, ok := f.results[st.Node.ID]
 	if !ok {
 		return nodeOutcome{Status: NodeSucceeded, Output: "out-" + st.Node.ID}
 	}

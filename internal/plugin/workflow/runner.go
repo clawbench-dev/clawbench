@@ -43,6 +43,9 @@ type nodeStart struct {
 
 	// Prompt 是替换变量后的提示词。
 	Prompt string
+	// Interactive 表示这一轮要用交互模式跑（提问才会被识别成卡片）。
+	// allowQuestion 的节点一直是；入口澄清只在手动运行时才是（定时没人回答）。
+	Interactive bool
 }
 
 // nodeOutcome 是一次节点执行的结局。
@@ -54,6 +57,9 @@ type nodeOutcome struct {
 	Routes []string
 	// Asked 表示这一轮里模型提了问（提问卡片），仅 nodeOutcome 内部使用。
 	Asked bool
+	// ClarifyDone 表示入口澄清节点这一轮给了结束标记（规格 9.5.1）。
+	// 标记已经从正文里删掉，这里只留信号给引擎判定「可以往下走了」。
+	ClarifyDone bool
 }
 
 // executeNode 按节点类型执行一次。
@@ -139,7 +145,7 @@ func (e *engine) runAgentNode(ctx context.Context, st nodeStart) nodeOutcome {
 	defer service.FinishClaimedSessionRun(claimed, nodeSess)
 
 	mode := service.ModeScheduled
-	if st.Node.AllowQuestion {
+	if st.Interactive {
 		mode = service.ModeInteractive
 	}
 

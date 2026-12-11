@@ -363,6 +363,7 @@ func listRuns(f runFilter) ([]*Run, error) {
 // runUpdate 是一次运行行的增量更新（只写非零字段）。
 type runUpdate struct {
 	Status       *RunStatus
+	Input        *string
 	WaitReason   *string
 	CurrentNode  *string
 	Round        *int
@@ -381,6 +382,10 @@ func updateRun(id string, u runUpdate) error {
 	if u.Status != nil {
 		sets = append(sets, "status = ?")
 		args = append(args, string(*u.Status))
+	}
+	if u.Input != nil {
+		sets = append(sets, "input = ?")
+		args = append(args, *u.Input)
 	}
 	if u.WaitReason != nil {
 		sets = append(sets, "wait_reason = ?")
@@ -425,6 +430,11 @@ func updateRun(id string, u runUpdate) error {
 	args = append(args, id)
 	_, err := writeExec(`UPDATE workflow_runs SET `+joinComma(sets)+` WHERE id = ?`, args...)
 	return err
+}
+
+// setRunInput 写运行输入（入口澄清的结论就是它）。
+func setRunInput(runID, input string) error {
+	return updateRun(runID, runUpdate{Input: &input})
 }
 
 // setRunStatusIf 是带前置状态的条件更新（状态机守卫）。
