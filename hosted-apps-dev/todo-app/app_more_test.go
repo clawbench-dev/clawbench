@@ -742,15 +742,34 @@ func TestStoreForToleratesACorruptFile(t *testing.T) {
 	ws := t.TempDir()
 	t.Setenv("APP_WORKSPACE", ws)
 	resetStores()
-	if err := os.WriteFile(filepath.Join(ws, "todos.json"), []byte("{not json"), 0o644); err != nil {
+	r := httptest.NewRequest(http.MethodGet, "/", http.NoBody)
+	r.Header.Set(headerProject, "/tmp/todo-project")
+	if err := os.WriteFile(filepath.Join(ws, "todos-"+projectKey(r)+".json"), []byte("{not json"), 0o644); err != nil {
 		t.Fatalf("write: %v", err)
 	}
-	s, err := storeFor(httptest.NewRequest(http.MethodGet, "/", http.NoBody))
+	s, err := storeFor(r)
 	if err != nil {
 		t.Fatalf("store: %v", err)
 	}
 	if len(s.Todos) != 0 {
 		t.Fatalf("a corrupt file must start empty, got %+v", s.Todos)
+	}
+}
+
+// 没有项目归属就没有可以安全写入的地方。以前会退回 todos.json 这个公共档，
+// 结果是条目写进去、界面按项目读却看不见，看起来像"没存上"。
+func TestStoreForRejectsRequestsWithoutAProject(t *testing.T) {
+	t.Setenv("APP_WORKSPACE", t.TempDir())
+	resetStores()
+	r := httptest.NewRequest(http.MethodGet, "/", http.NoBody)
+	if _, err := storeFor(r); !errors.Is(err, errNoProject) {
+		t.Fatalf("err = %v, want errNoProject", err)
+	}
+
+	w := httptest.NewRecorder()
+	writeErr(w, http.StatusInternalServerError, errNoProject)
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d, want 400", w.Code)
 	}
 }
 

@@ -55,8 +55,8 @@
       "title": "待办进度",
       "fallback": "待办进度：{{done}}/{{total}} 完成",
       "attributes": [
-        { "name": "total", "required": true, "type": "number" },
-        { "name": "done", "required": true, "type": "number" }
+        { "name": "total", "required": true, "type": "string" },
+        { "name": "done", "required": true, "type": "string" }
       ],
       "entry": "card.js",
       "prompt": "When the user asks about progress, output: <todo-stats total=\"3\" done=\"1\" />",

@@ -775,16 +775,21 @@ func projectKey(r *http.Request) string {
 	return hex.EncodeToString(sum[:6])
 }
 
+// errNoProject 表示请求没有项目归属。待办按项目分开存（todos-<项目哈希>.json），
+// 没有项目就没有可以安全写入的地方：退回一个公共文件会让不同项目的待办混在
+// 一起，而且界面按项目读，写进去的条目谁也看不见——看起来就像"没存上"。
+var errNoProject = errors.New("todo data is per project: X-ClawBench-Project is required")
+
 func storeFor(r *http.Request) (*store, error) {
 	ws := strings.TrimSpace(os.Getenv("APP_WORKSPACE"))
 	if ws == "" {
 		return nil, fmt.Errorf("APP_WORKSPACE is not set")
 	}
-	name := "todos.json"
-	if key := projectKey(r); key != "" {
-		name = "todos-" + key + ".json"
+	key := projectKey(r)
+	if key == "" {
+		return nil, errNoProject
 	}
-	path := filepath.Join(ws, name)
+	path := filepath.Join(ws, "todos-"+key+".json")
 
 	stores.Lock()
 	defer stores.Unlock()
@@ -1006,5 +1011,10 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 }
 
 func writeErr(w http.ResponseWriter, status int, err error) {
+	// 缺项目归属是调用方的问题，不是服务端故障：回 400 才能让调用方看懂
+	// "我这条请求少了项目"，而不是以为应用崩了。
+	if errors.Is(err, errNoProject) {
+		status = http.StatusBadRequest
+	}
 	writeJSON(w, status, map[string]any{"error": err.Error()})
 }
