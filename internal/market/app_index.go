@@ -97,10 +97,16 @@ func (appIndexAdapter) Detail(src Source, id string) (*Detail, error) {
 		}
 		it := itemFromApp(src.ID, a)
 		d := &Detail{Item: it, Homepage: a.Homepage}
+		// capabilities is optional in the index; the wire shape must still be
+		// an array so clients can read its length without a null check.
+		caps := a.Capabilities
+		if caps == nil {
+			caps = []string{}
+		}
 		d.App = &AppDetail{
 			Size:               a.Size,
 			SHA256:             a.SHA256,
-			Capabilities:       a.Capabilities,
+			Capabilities:       caps,
 			MinPlatformVersion: a.MinPlatformVersion,
 		}
 		// The manifest inside the archive is the authority on agents / mcp /

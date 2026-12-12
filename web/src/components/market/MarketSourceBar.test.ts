@@ -94,6 +94,23 @@ describe('MarketSourceBar', () => {
     expect(wrapper.emitted('updates')?.[0][0]).toHaveLength(2)
   })
 
+  it('drops one entry after a successful update so the counter matches the rows', async () => {
+    mockCheckUpdates.mockResolvedValue([
+      { kind: 'mcp', local_key: 'github', name: 'github', source_id: 'official', item_id: 'x', current_version: '1', latest_version: '2' },
+    ])
+    const wrapper = mountBar('mcp')
+    await flushPromises()
+    await wrapper.find('[data-market-check-updates]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-market-update-count]').text()).toContain('1')
+
+    ;(wrapper.vm as unknown as { markUpdated: (k: string) => void }).markUpdated('GitHub')
+    await flushPromises()
+
+    expect(wrapper.find('[data-market-update-count]').exists()).toBe(false)
+    expect(wrapper.emitted('updates')?.at(-1)?.[0]).toHaveLength(0)
+  })
+
   it('says "all up to date" only after a successful check, and shows the error otherwise', async () => {
     const wrapper = mountBar('mcp')
     await flushPromises()

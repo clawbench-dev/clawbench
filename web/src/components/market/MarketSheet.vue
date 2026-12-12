@@ -3,9 +3,7 @@
        the same sheet; the source manager is a fourth. Desktop gets a source
        rail on the left, the phone a horizontal chip strip — the views and their
        data are identical, only the layout adapts. -->
-  <!-- Capture phase: Escape inside a form field would otherwise fall through
-       to the sheet's own handler and close it mid-edit. -->
-  <div class="market-sheet-host" @keydown.esc.capture="onEscape">
+  <div class="market-sheet-host">
   <BottomSheet
     :open="open"
     :title="sheetTitle"
@@ -17,7 +15,7 @@
     @close="closeSheet"
     @back="handleBack"
   >
-    <div class="market-sheet__body">
+    <div class="market-sheet__body" data-market-sheet>
       <!-- ── Browse ── -->
       <template v-if="view === 'browse'">
         <div v-if="!enabledSources.length" class="market-sheet__centered">
@@ -219,7 +217,11 @@
                 <section v-if="kind === 'skills' && detail.skill" class="market-section">
                   <div class="market-section__label">{{ t('settings.items.marketSkillInstallsTo') }}</div>
                   <div class="market-code">{{ detail.skill.install_dir }}</div>
-                  <div class="market-section__hint">{{ t('settings.items.marketSkillHint', { count: detail.skill.files }) }}</div>
+                  <div class="market-section__hint">
+                    {{ detail.skill.files > 0
+                      ? t('settings.items.marketSkillHint', { count: detail.skill.files })
+                      : t('settings.items.marketSkillHintNoCount') }}
+                  </div>
                   <div v-if="detail.skill.preview" class="market-section__label">SKILL.md</div>
                   <pre v-if="detail.skill.preview" class="market-code market-code--pre">{{ detail.skill.preview }}</pre>
                 </section>
@@ -228,12 +230,12 @@
                   <div class="market-section__label">{{ t('settings.items.marketAppCapabilities') }}</div>
                   <div class="market-chiplist">
                     <span
-                      v-for="c in detail.app.capabilities"
+                      v-for="c in appCapabilities"
                       :key="c"
                       class="market-tag"
                       :class="{ 'market-tag--warn': isRiskyCapability(c) }"
                     >{{ capabilityLabel(c) }}</span>
-                    <span v-if="!detail.app.capabilities.length" class="market-tag">{{ t('settings.items.marketNoCapabilities') }}</span>
+                    <span v-if="!appCapabilities.length" class="market-tag">{{ t('settings.items.marketNoCapabilities') }}</span>
                   </div>
                   <div class="market-section__hint">{{ t('settings.items.marketAppCapabilityHint') }}</div>
                   <div class="market-kv">
@@ -489,7 +491,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, reactive, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
   CircleAlert,
@@ -517,6 +519,7 @@ import {
   fetchMarketItem,
   fetchMarketItems,
   installMarketItem,
+  isMarketTimeout,
   marketErrorMessage,
   updateMarketSource,
   useMarkets,
@@ -572,6 +575,14 @@ const loading = ref(false)
 const loadingMore = ref(false)
 const loadError = ref('')
 let browseSeq = 0
+/** Typing filters after a pause; Enter still fires immediately. */
+let queryTimer: ReturnType<typeof setTimeout> | undefined
+watch(query, () => {
+  if (!props.open || view.value !== 'browse') return
+  clearTimeout(queryTimer)
+  queryTimer = setTimeout(() => void reload(true), 300)
+})
+onBeforeUnmount(() => clearTimeout(queryTimer))
 
 const installedSet = computed(() => new Set(props.installedNames.map((n) => n.trim().toLowerCase())))
 
@@ -711,6 +722,9 @@ const detailInitial = computed(() =>
   (detail.value?.icon || detail.value?.name || '?').slice(0, 1).toUpperCase(),
 )
 
+/** An index entry may omit capabilities; the wire value is then null. */
+const appCapabilities = computed(() => detail.value?.app?.capabilities ?? [])
+
 const mcpCommand = computed(() => {
   const m = detail.value?.mcp
   if (!m) return ''
@@ -788,7 +802,12 @@ const confirmRows = computed<[string, string][]>(() => {
   if (props.kind === 'skills' && d.skill) {
     return [
       [t('settings.items.marketConfirmDir'), d.skill.install_dir],
-      [t('settings.items.marketConfirmContent'), t('settings.items.marketConfirmContentValue', { count: d.skill.files })],
+      [
+        t('settings.items.marketConfirmContent'),
+        d.skill.files > 0
+          ? t('settings.items.marketConfirmContentValue', { count: d.skill.files })
+          : t('settings.items.marketConfirmContentUnknown'),
+      ],
       [t('settings.items.marketConfirmScope'), t('settings.items.marketScopeAllAgents')],
     ]
   }
@@ -796,7 +815,7 @@ const confirmRows = computed<[string, string][]>(() => {
     return [
       [t('settings.items.marketConfirmDownload'), d.homepage || `${sourceName(d.source_id)} · ${d.name}`],
       [t('settings.items.marketConfirmCheck'), t('settings.items.marketConfirmCheckValue')],
-      [t('settings.items.marketConfirmCaps'), capabilityList(d.app.capabilities)],
+      [t('settings.items.marketConfirmCaps'), capabilityList(d.app.capabilities ?? [])],
     ]
   }
   return []
@@ -926,6 +945,8 @@ async function doInstall() {
         name: suggested,
       })
       suggestedName.value = suggested
+    } else if (isMarketTimeout(err)) {
+      installError.value = t('settings.items.marketInstallTimeout')
     } else {
       installError.value = marketErrorMessage(err, String(err))
     }
@@ -1093,12 +1114,27 @@ function closeSheet() {
   emit('close')
 }
 
-/** Escape inside a field only leaves the field; outside it steps back a view. */
-function onEscape(e: KeyboardEvent) {
-  const tag = (e.target as HTMLElement | null)?.tagName
-  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return
+/** Escape inside a field only leaves the field; outside it steps back a view.
+ *  The listener lives on document because BottomSheet teleports its panel to
+ *  <body> — a handler on this host would never see the key. Capture phase and
+ *  stopPropagation keep the shell's own Esc handler from closing the whole
+ *  sheet at the same time. */
+function onDocumentEscape(e: KeyboardEvent) {
+  if (!props.open || e.key !== 'Escape') return
+  const el = e.target as HTMLElement | null
+  const tag = el?.tagName
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || el?.isContentEditable) return
+  // Another dialog on top owns the key; so does a sheet above this one.
+  if (document.querySelector('.dlg-overlay, .modal-overlay')) return
+  const overlays = document.querySelectorAll('.bs-overlay')
+  const mine = document.querySelector('[data-market-sheet]')?.closest('.bs-overlay')
+  if (mine && overlays[overlays.length - 1] !== mine) return
+  e.stopPropagation()
   handleBack()
 }
+
+onMounted(() => document.addEventListener('keydown', onDocumentEscape, true))
+onBeforeUnmount(() => document.removeEventListener('keydown', onDocumentEscape, true))
 
 /** Back from the source manager: show the (possibly changed) browse list. */
 function leaveSources() {

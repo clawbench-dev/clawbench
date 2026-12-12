@@ -114,9 +114,20 @@ onMounted(() => {
   void refresh()
 })
 
+/** Drop one resolved entry after the page updated it, so the "N 个可更新"
+ *  counter matches the rows that still show a badge. */
+function markUpdated(localKey: string) {
+  const key = localKey.toLowerCase()
+  const next = updates.value.filter((u) => u.local_key.toLowerCase() !== key)
+  if (next.length === updates.value.length) return
+  updates.value = next
+  emit('updates', next)
+}
+
 /** Called by the page after the sheet changed a source list. */
 defineExpose({
   reload: refresh,
+  markUpdated,
 })
 </script>
 

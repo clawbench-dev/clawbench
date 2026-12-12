@@ -23,7 +23,7 @@ const (
 	// misconfigured or hostile; either way we stop.
 	maxRedirects = 5
 	// downloadTimeout bounds a whole package download (apps can be 50MB).
-	downloadTimeout = 2 * time.Minute
+	downloadTimeout = 5 * time.Minute
 	// maxAppBytes is the hard download cap, matching apphost's 50MB install
 	// limit (plus room for the index to overstate the size slightly).
 	maxAppBytes = 60 << 20

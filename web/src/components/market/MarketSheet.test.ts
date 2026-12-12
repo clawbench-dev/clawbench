@@ -361,6 +361,89 @@ describe('MarketSheet', () => {
     expect(url).toContain('source=official')
     expect(url).toContain('id=io.github.modelcontextprotocol')
   })
+
+  it('renders an app detail whose index entry omits capabilities', async () => {
+    routeGet({
+      items: [item({ id: 'demo-app', name: '演示应用', source_id: 'official' })],
+      detail: {
+        ...item({ id: 'demo-app', name: '演示应用', source_id: 'official' }),
+        app: { size: 444, sha256: 'x', capabilities: null, agents: 0, mcp: 0, skills: 0, min_platform_version: '0.100.0' },
+      },
+    })
+    const base = mockApiGet.getMockImplementation()!
+    mockApiGet.mockImplementation((url: string, ...rest: unknown[]) => {
+      if (url === '/api/markets') {
+        return Promise.resolve({ mcp: { sources: [] }, skills: { sources: [] }, apps: { sources: SOURCES } })
+      }
+      return base(url, ...rest)
+    })
+    const wrapper = mountSheet({ kind: 'apps' })
+    await flushPromises()
+    await wrapper.find('[data-item-id="demo-app"]').trigger('click')
+    await flushPromises()
+
+    // A null capabilities array must read as "no extra capability", not crash
+    // the render (the server used to send null for an omitted index field).
+    expect(wrapper.text()).toContain(i18n.global.t('settings.items.marketNoCapabilities'))
+  })
+
+  it('does not claim a skill has zero files before it is installed', async () => {
+    routeGet({
+      items: [item({ id: 'vercel-labs/skills/find-skills', name: 'find-skills', source_id: 'official' })],
+      detail: {
+        ...item({ id: 'vercel-labs/skills/find-skills', name: 'find-skills', source_id: 'official' }),
+        skill: { files: 0, preview: '# find-skills', install_dir: '/tmp/skills/find-skills' },
+      },
+    })
+    const base = mockApiGet.getMockImplementation()!
+    mockApiGet.mockImplementation((url: string, ...rest: unknown[]) => {
+      if (url === '/api/markets') {
+        return Promise.resolve({ mcp: { sources: [] }, skills: { sources: SOURCES }, apps: { sources: [] } })
+      }
+      return base(url, ...rest)
+    })
+    const wrapper = mountSheet({ kind: 'skills' })
+    await flushPromises()
+    await wrapper.find('[data-item-id="vercel-labs/skills/find-skills"]').trigger('click')
+    await flushPromises()
+
+    const text = wrapper.text()
+    expect(text).toContain(i18n.global.t('settings.items.marketSkillHintNoCount'))
+    expect(text).not.toContain('共 0 个文件')
+  })
+
+  it('steps back one view on Escape, and closes only from the list', async () => {
+    const wrapper = mountSheet()
+    await flushPromises()
+    await wrapper.find('[data-item-id="io.github.modelcontextprotocol/filesystem"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-detail-install]').exists()).toBe(true)
+
+    document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    await flushPromises()
+    expect(wrapper.findAll('.market-row')).toHaveLength(1)
+
+    document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+    await flushPromises()
+    expect(wrapper.emitted('close')).toHaveLength(1)
+    wrapper.unmount()
+  })
+
+  it('filters as the user types, without waiting for Enter', async () => {
+    vi.useFakeTimers()
+    const wrapper = mountSheet()
+    await flushPromises()
+    const search = wrapper.find('input')
+    await search.setValue('file')
+    await vi.advanceTimersByTimeAsync(350)
+    await flushPromises()
+
+    const last = mockApiGet.mock.calls.at(-1)![0] as string
+    expect(last).toContain('/items?')
+    expect(last).toContain('q=file')
+    wrapper.unmount()
+    vi.useRealTimers()
+  })
 })
 
 describe('MarketSheet phone row menu', () => {

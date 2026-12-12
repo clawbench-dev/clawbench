@@ -16,7 +16,7 @@ import (
 
 // gitTimeout bounds a single clone/fetch. A hung remote must not wedge the
 // sync worker.
-const gitTimeout = 2 * time.Minute
+const gitTimeout = 5 * time.Minute
 
 // maxRepoBytes is a post-clone size cap. It exists so that a mistaken or
 // hostile remote cannot fill the data disk or wedge the sync worker; 5 GiB

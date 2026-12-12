@@ -390,7 +390,15 @@ internal/market/
 - 源令牌只写不回显；内置源只能停用，不能删；自定义源停用即删除（UI 只给内置源开关，自定义源给编辑/删除）。
 - 「全部来源」默认聚合所有启用源；每行标出来源。第三方 MCP 目录仍未接。
 
-验证：`go build ./...`；`go test ./internal/market/... ./internal/skill/... ./internal/model/ ./internal/db/`；`go test ./internal/handler/ -run 'Market|AppInstall|OpenAPI'`；`npm run typecheck`；市场 / 技能 / 设置页的 vitest 104 项全过。真实接口手测：官方 MCP 注册表列表、skills.sh 列表/详情/安装、假 app index 的下载+sha256+落位、MCP 与应用更新。
+浏览器实测（2026-12-12，桌面 1440 + 手机 390，假市场 + 官方注册表 + skills.sh）后补的四处修复：
+
+1. **应用详情空能力崩溃**：index 里省略 capabilities 时 wire 值是 null，详情页直接渲染会把整个抽屉卸掉。后端把缺省归一成 `[]`，前端 `?? []` 兜底；AppDetail 渲染正常显示「不需要额外能力」。
+2. **技能详情「共 0 个文件」误导**：skills.sh 的详情在装之前不知道文件数。files ≤ 0 时换成不带数字的文案（详情和确认页两处）。
+3. **安装超时**：大仓库克隆（agent-browser 43MB）撞上客户端 120s / git 120s 双重上限。客户端安装与更新放宽到 330s，`gitTimeout` 与应用包 `downloadTimeout` 放宽到 5 分钟；客户端超时改说人话（重试或换小技能）。
+4. **Esc 与搜索**：Esc 处理挪到 document 级（BottomSheet 会 teleport 到 body，宿主上的 capture 永远收不到键），输入框里先失焦再返回；搜索加 300ms 防抖，不用等回车。更新完成后来源栏的「N 个可更新」同步清掉，不再残留。
+
+
+验证：`go build ./...`；`go test ./internal/market/... ./internal/skill/... ./internal/model/ ./internal/db/`；`go test ./internal/handler/ -run 'Market|AppInstall|OpenAPI'`；`npm run typecheck`；市场 / 技能 / 设置页的 vitest 109 项全过（含本轮补的回归）。真实接口手测：官方 MCP 注册表列表、skills.sh 列表/详情/安装、假 app index 的下载+sha256+落位、MCP 与应用更新。
 
 ## 测试计划
 

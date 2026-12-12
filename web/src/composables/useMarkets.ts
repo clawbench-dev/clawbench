@@ -192,7 +192,9 @@ export function fetchMarketItem(kind: MarketKind, sourceId: string, id: string):
 }
 
 export function installMarketItem(kind: MarketKind, req: MarketInstallRequest): Promise<MarketInstallResult> {
-  return apiPost<MarketInstallResult>(`/api/markets/${kind}/install`, req, { timeoutMs: 120_000 })
+  // Cloning a large skill repository can take minutes on a slow link; the
+  // server bounds the clone itself, so the client waits past that bound.
+  return apiPost<MarketInstallResult>(`/api/markets/${kind}/install`, req, { timeoutMs: 330_000 })
 }
 
 /** The server's own text for a failed call; never replaced by a generic one. */
@@ -225,7 +227,13 @@ export async function checkMarketUpdates(): Promise<MarketUpdate[]> {
 }
 
 export function updateMarketItem(kind: MarketKind, localKey: string): Promise<MarketInstallResult> {
-  return apiPost<MarketInstallResult>(`/api/markets/${kind}/update`, { local_key: localKey }, { timeoutMs: 120_000 })
+  return apiPost<MarketInstallResult>(`/api/markets/${kind}/update`, { local_key: localKey }, { timeoutMs: 330_000 })
+}
+
+/** True when the request was aborted by our own client timeout. */
+export function isMarketTimeout(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err ?? '')
+  return /timed out|timeout/i.test(msg)
 }
 
 /** Test hook: module-level state must not leak between cases. */

@@ -699,3 +699,26 @@ func TestMCPReplaceRemoteKeepsHeaders(t *testing.T) {
 		t.Fatalf("replace = %+v", got)
 	}
 }
+
+func TestAppDetailCapabilitiesAreNeverNull(t *testing.T) {
+	marketTestEnv(t)
+	idxSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"schemaVersion":1,"apps":[{"id":"x","name":"X","version":"1.0.0",` +
+			`"zipUrl":"https://e.example/x.zip","sha256":"` + strings.Repeat("0", 64) + `"}]}`))
+	}))
+	t.Cleanup(idxSrv.Close)
+	src := addFakeSource(t, KindApps, TypeAppIndex, idxSrv.URL)
+
+	d, err := GetDetail(KindApps, src.ID, "x")
+	if err != nil {
+		t.Fatalf("detail: %v", err)
+	}
+	if d.App == nil {
+		t.Fatal("detail has no app section")
+	}
+	// An index entry may omit capabilities; the wire value must still be an
+	// array so clients can read its length without a null check.
+	if d.App.Capabilities == nil {
+		t.Fatal("capabilities must be an empty array, never null")
+	}
+}

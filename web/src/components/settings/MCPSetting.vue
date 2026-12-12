@@ -390,8 +390,10 @@ async function updateServer(srv: McpServer) {
       icon: 'success',
       type: 'success',
     })
-    // Drop the resolved badge: the ledger now holds the new version.
+    // Drop the resolved badge (and the bar's counter): the ledger now holds
+    // the new version.
     marketUpdates.value = marketUpdates.value.filter((u) => u.local_key.toLowerCase() !== srv.name.toLowerCase())
+    sourceBar.value?.markUpdated(srv.name)
     await loadConfig()
   } catch (err) {
     // Verbatim: "item disappeared from the source" (404) is a different fix

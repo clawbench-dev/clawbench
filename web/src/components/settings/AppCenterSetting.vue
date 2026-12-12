@@ -276,6 +276,7 @@ async function onUpdate(item: HostApp): Promise<void> {
     const result = await updateMarketItem('apps', item.id)
     announceInstall(result.name, true)
     marketUpdates.value = marketUpdates.value.filter((u) => u.local_key.toLowerCase() !== item.id.toLowerCase())
+    marketBar.value?.markUpdated(item.id)
     await reload()
   } catch (err) {
     toast.show(t('appCenter.install.failed', { error: err instanceof Error ? err.message : String(err) }), {
