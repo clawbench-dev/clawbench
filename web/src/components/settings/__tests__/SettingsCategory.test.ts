@@ -1241,12 +1241,15 @@ describe('SettingsCategory', () => {
       wrapper.vm.$forceUpdate()
       await wrapper.vm.$nextTick()
 
-      expect(document.body.querySelector('.modal-overlay')).toBeTruthy()
+      const overlay = document.body.querySelector('.modal-overlay')
+      expect(overlay).toBeTruthy()
 
       // Click the cancel button — PasswordChangeDialog handleClose emits close,
       // SettingsCategory flips showPasswordDialog to false, and ModalDialog
-      // v-show-hides the overlay.
-      const cancelBtn = document.body.querySelector('.fbtn') as HTMLElement | null
+      // v-show-hides the overlay. Scoped to THIS overlay: `body .fbtn` also
+      // matches pills left behind by earlier `attach: true` mounts, so the
+      // first one in the document was not necessarily this dialog's cancel.
+      const cancelBtn = overlay!.querySelector('.fbtn') as HTMLElement | null
       if (cancelBtn) {
         cancelBtn.dispatchEvent(new MouseEvent('click', { bubbles: true }))
         await nextTick()

@@ -140,6 +140,7 @@ import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { Eye, EyeOff } from 'lucide-vue-next'
 import { useLiveSFUConfig } from '@/composables/useLiveSFUConfig'
+import '@/assets/modal-footer-btn.css'
 
 const { t } = useI18n()
 const { state, busy, load, reveal, saveAndTest } = useLiveSFUConfig()

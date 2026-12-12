@@ -125,11 +125,11 @@
         data-action="agent-switch-backend"
         @click="openSwitchBackend"
       >
-        <Cpu :size="16" class="settings-agent-detail__action-icon" />
+        <Cpu :size="14" class="settings-agent-detail__action-icon" />
         <span>{{ t('settings.items.agentSwitchBackend') }}</span>
       </button>
       <button class="fbtn settings-agent-detail__action-btn" @click="startCopy">
-        <Copy :size="16" class="settings-agent-detail__action-icon" />
+        <Copy :size="14" class="settings-agent-detail__action-icon" />
         <span>{{ t('settings.items.agentCopy') }}</span>
       </button>
       <!-- One-click install / reinstall. Same command the welcome panel runs
@@ -142,7 +142,7 @@
         data-action="agent-install"
         @click="installDialogOpen = true"
       >
-        <PackagePlus :size="16" class="settings-agent-detail__action-icon" />
+        <PackagePlus :size="14" class="settings-agent-detail__action-icon" />
         <span>{{ t('settings.items.agentReinstall') }}</span>
       </button>
       <!-- Disable / enable toggle. The default agent cannot be disabled (the
@@ -153,11 +153,11 @@
         :title="isDefaultAgentValue ? t('settings.items.agentCannotDisableDefault') : undefined"
         @click="handleToggleDisabled"
       >
-        <component :is="agent?.disabled ? Play : Ban" :size="16" class="settings-agent-detail__action-icon" />
+        <component :is="agent?.disabled ? Play : Ban" :size="14" class="settings-agent-detail__action-icon" />
         <span>{{ agent?.disabled ? t('settings.items.agentEnable') : t('settings.items.agentDisable') }}</span>
       </button>
       <button v-if="!isAppAgent" class="fbtn fbtn-danger settings-agent-detail__delete-btn" @click="handleDelete">
-        <Trash2 :size="16" class="settings-agent-detail__delete-icon" />
+        <Trash2 :size="14" class="settings-agent-detail__delete-icon" />
         <span>{{ t('settings.items.agentDelete') }}</span>
       </button>
     </div>
@@ -176,7 +176,7 @@
           :disabled="selfTest.testing.value"
           @click="handleSelfTest"
         >
-          <Activity :size="16" class="settings-agent-detail__action-icon" />
+          <Activity :size="14" class="settings-agent-detail__action-icon" />
           <span>{{ selfTest.testing.value ? t('settings.items.agentSelfTestRunning') : t('settings.items.agentSelfTest') }}</span>
         </button>
         <!-- Opt-in real turn. Separate button because it costs tokens: a user
@@ -187,7 +187,7 @@
           :title="t('settings.items.agentSelfTestDeepHint')"
           @click="handleSelfTestDeep"
         >
-          <Zap :size="16" class="settings-agent-detail__action-icon" />
+          <Zap :size="14" class="settings-agent-detail__action-icon" />
           <span>{{ t('settings.items.agentSelfTestDeep') }}</span>
         </button>
       </div>
@@ -1364,13 +1364,17 @@ async function handleDelete() {
 
 .settings-agent-detail__actions {
   display: flex;
+  flex-wrap: wrap;
   gap: var(--space-4);
   margin-bottom: var(--space-4);
 }
 
+/* Natural width, like every other settings action row (the app detail page's
+   start/stop/delete row is the reference). Equal-width stretching used to make
+   five labels share one line and overflow on phones. */
 .settings-agent-detail__action-btn,
 .settings-agent-detail__delete-btn {
-  flex: 1;
+  flex: 0 0 auto;
 }
 
 .settings-agent-detail__action-icon,
@@ -1386,11 +1390,12 @@ async function handleDelete() {
 
 .settings-agent-detail__selftest-actions {
   display: flex;
+  flex-wrap: wrap;
   gap: var(--space-4);
 }
 
 .settings-agent-detail__selftest-btn {
-  flex: 1;
+  flex: 0 0 auto;
 }
 
 .settings-agent-detail__selftest-deep {

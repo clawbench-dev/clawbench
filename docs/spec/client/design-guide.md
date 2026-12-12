@@ -371,13 +371,18 @@ html  { font-size: calc(15px * var(--ui-scale, 1)); }
   scoped 块里只留布局（`flex-shrink` / `flex` / `margin`），形状与配色全交给 `.fbtn`。
   **组件若独立使用 `.fbtn`（而非经 ModalDialog 继承），必须自己 `import '@/assets/modal-footer-btn.css'`**，
   不能依赖祖先恰好导入过。
+- **正文里的动作行**（设置卡片里那一排，不是固定高度的页脚）：`display: flex` + `flex-wrap: wrap` + `gap: var(--space-4)`，按钮按文字宽度从左排，主操作在最后、破坏性最后。
+  **必须允许换行，且按钮不能 `flex: 1`**：换行是按基础宽度判定的，`flex: 1` 等于 `flex-basis: 0%`，每个按钮都算 0 宽，于是永远挤在一行、顶出右边（手机上智能体详情页的删除按钮就被切掉了）。要撑满就用 `flex: 1 1 auto`。正文行可以纵向长高，所以换行；固定高度的页脚才用横滑（见下）。
+  设置页的这套规则由 `settings/__tests__/settingsButtonLanguage.css.test.ts` 钉住。
+- **行内图标按钮**（列表行里的测试 / 删除 / 齿轮）：`.icon-btn`（`css/components.css`，30dp 见方、透明、hover 才出底），破坏性用 `.icon-btn--danger`。不要按页面各写一份 26 / 28 / 32dp 的复制品。
+- **二选一 / 三选一的分段控件**：`.seg` + `.seg-btn`（同样在 `css/components.css`，30dp 高、选中实心强调色），需要平分宽度加 `.seg--fill`（长文案走省略号）。`SegmentedTabs` 是页头那种更小的页签，不要拿它当设置页的分段控件。
 
 **页签/面板底部的动作条（`*.vue` 里的 footer 动作区）也是同一套药丸按钮**，不要为某个页签另造按钮形状。定时任务的任务详情动作条（`.detail-actions`）与任务表单页脚（`.form-footer`）是基准，会议页签的列表 / 创建 / 加入 / 会议中 / 详情五个页脚照此办理。
 
 - **条本身**：`display: flex` + `gap: var(--space-3)` + `padding: var(--space-3) var(--space-4)` + `border-top: 1px solid var(--border-color)` + `background: var(--bg-primary)` + `flex-shrink: 0`。
   底色**跟面板一致**（`--bg-primary`），不要铺 `--bg-secondary`：页脚是被一条发丝线分开的操作区，不是第二种底色（会议页签曾铺 `--bg-secondary`，看起来像另一块面板）。
   对齐方式由页签自己定：左对齐（任务详情，动作按重要性排列）、右对齐（表单类，取消在左、确认在右）、或用 spacer 两端分列（会议详情，删除在左、复制/打开在右）。
-  **放不下时左右滚动，不要换行**：`flex-wrap: nowrap` + `overflow-x: auto`（左栏最窄 320px，三个药丸按钮就放不下了）。右对齐的条用 `justify-content: safe flex-end`：放得下时贴右，溢出时自动退回起点，最左边那个按钮仍能滚动到；只写 `flex-end` 会让溢出的一侧落在滚动起点之外，最左按钮永久不可达。`.fbtn` 自带 `flex-shrink: 0`，按钮保持自身宽度，由条来滚。**滚动条本身不显示**：`scrollbar-width: none` + `::-webkit-scrollbar { display: none }`（集中在 `modal-footer-btn.css` 的 footer 选择器列表里），否则经典滚动条会吃掉 Footer 高度、看起来像多出来的一排控件。
+  **放不下时左右滚动，不要换行**：`flex-wrap: nowrap` + `overflow-x: auto`（左栏最窄 320px，三个药丸按钮就放不下了）。这条只管**固定高度的页脚**；设置页正文里的动作行反过来，换行不横滑（页脚高度被撑高会顶掉内容，正文只是变长）。右对齐的条用 `justify-content: safe flex-end`：放得下时贴右，溢出时自动退回起点，最左边那个按钮仍能滚动到；只写 `flex-end` 会让溢出的一侧落在滚动起点之外，最左按钮永久不可达。`.fbtn` 自带 `flex-shrink: 0`，按钮保持自身宽度，由条来滚。**滚动条本身不显示**：`scrollbar-width: none` + `::-webkit-scrollbar { display: none }`（集中在 `modal-footer-btn.css` 的 footer 选择器列表里），否则经典滚动条会吃掉 Footer 高度、看起来像多出来的一排控件。
 - **按钮**：主操作 `.fbtn fbtn-primary`、破坏性 `.fbtn fbtn-danger`、其余 `.fbtn`；页脚按钮里的图标用 14px。**不要新建 `.xxx-btn` 局部类**——会议页签曾各写一份 28px / 圆角 6 的 `.meeting-btn`，和任务页签的药丸按钮并排就是两套语言。
 - **只有正文里的行内小动作**才允许更小的局部类（会议详情的「复制路径」、共享面板的「静音」）：**页脚里不放小按钮，正文里不放 `.fbtn` 大按钮**。
 - 守卫：`components/live/__tests__/meetingFooterButtons.test.ts`（页脚条逐声明对比任务动作条、页脚里只能是 `.fbtn`、组件自己 import 样式表）。

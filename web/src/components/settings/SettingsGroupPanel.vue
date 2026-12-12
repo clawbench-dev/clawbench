@@ -1597,6 +1597,7 @@ watch(localValues, () => {
 
 .group-panel__save-row {
   display: flex;
+  flex-wrap: wrap;
   gap: var(--space-4);
 }
 
@@ -1609,8 +1610,11 @@ watch(localValues, () => {
   flex-wrap: wrap;
 }
 
+/* `flex: 1` would set a 0% basis, and wrapping is decided from the basis —
+   three buttons would then never break onto a second line and instead push
+   the panel wider than the viewport. */
 .group-panel__rag-actions .fbtn {
-  flex: 1;
+  flex: 1 1 auto;
 }
 
 /* Live progress for the running rebuild, e.g. "12300/44434 · 28%". Takes its own
@@ -1696,9 +1700,10 @@ watch(localValues, () => {
   flex-shrink: 0;
 }
 
-/* Layout only — visuals come from the shared .fbtn pills. */
+/* Layout only — visuals come from the shared .fbtn pills. `auto` basis so the
+   row can wrap instead of overflowing when the panel is narrow. */
 .group-panel__save-btn {
-  flex: 1;
+  flex: 1 1 auto;
 }
 
 /* Test results */

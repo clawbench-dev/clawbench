@@ -31,26 +31,26 @@
         </div>
       </div>
       <div class="settings-item__right">
-        <div class="wallpaper-mode">
+        <div class="seg">
           <button
-            class="wallpaper-mode__btn"
-            :class="{ 'wallpaper-mode__btn--active': mode === 'local' }"
+            class="seg-btn"
+            :class="{ active: mode === 'local' }"
             :disabled="!enabled || busy"
             @click.stop="onSelectMode('local')"
           >
             {{ t('settings.items.wallpaperModeLocal') }}
           </button>
           <button
-            class="wallpaper-mode__btn"
-            :class="{ 'wallpaper-mode__btn--active': mode === 'bing' }"
+            class="seg-btn"
+            :class="{ active: mode === 'bing' }"
             :disabled="!enabled || busy"
             @click.stop="onSelectMode('bing')"
           >
             {{ t('settings.items.wallpaperModeBing') }}
           </button>
           <button
-            class="wallpaper-mode__btn"
-            :class="{ 'wallpaper-mode__btn--active': mode === 'wave' }"
+            class="seg-btn"
+            :class="{ active: mode === 'wave' }"
             :disabled="!enabled || busy"
             @click.stop="onSelectMode('wave')"
           >
@@ -72,12 +72,12 @@
           </div>
         </div>
         <div class="settings-item__right">
-          <div class="wallpaper-mode">
+          <div class="seg">
             <button
               v-for="s in animatedStyles"
               :key="s.id"
-              class="wallpaper-mode__btn"
-              :class="{ 'wallpaper-mode__btn--active': s.id === animatedStyleId }"
+              class="seg-btn"
+              :class="{ active: s.id === animatedStyleId }"
               :disabled="!enabled"
               @click.stop="onSelectAnimatedStyle(s.id)"
             >
@@ -430,6 +430,7 @@ import {
 } from '@/composables/useAnimatedWallpaperParams'
 import { useSettingsConfig } from '@/composables/useSettingsConfig'
 import { appLog } from '@/utils/appLog'
+import '@/assets/modal-footer-btn.css'
 
 defineProps<{ description?: string }>()
 
@@ -1045,40 +1046,6 @@ onUnmounted(() => {
   color: var(--text-muted);
   line-height: var(--line-height-normal);
   overflow-wrap: break-word;
-}
-
-/* ── Source mode segmented control ─────────────────────────────── */
-.wallpaper-mode {
-  display: inline-flex;
-  border: 1px solid var(--border-color);
-  border-radius: var(--radius-sm);
-  overflow: hidden;
-}
-
-/* Joined segmented group: the container supplies the outer radius, so these
-   keep square corners and only carry the shared 30px control height. */
-.wallpaper-mode__btn {
-  display: inline-flex;
-  align-items: center;
-  height: calc(30 * var(--dp));
-  padding: 0 var(--space-6);
-  border: none;
-  background: var(--bg-tertiary);
-  color: var(--text-primary);
-  font-size: var(--font-size-md);
-  cursor: pointer;
-  white-space: nowrap;
-}
-.wallpaper-mode__btn + .wallpaper-mode__btn {
-  border-left: 1px solid var(--border-color);
-}
-.wallpaper-mode__btn--active {
-  background: var(--accent-color);
-  color: #fff;
-}
-.wallpaper-mode__btn:disabled {
-  opacity: var(--opacity-muted);
-  cursor: not-allowed;
 }
 
 /* ── Gallery grid ──────────────────────────────────────────────── */

@@ -31,7 +31,7 @@
         <span class="skills-scope-label">{{ t('settings.items.skillsDirProjectOnly') }}</span>
       </label>
       <button class="fbtn" @click="removeRow(row)">
-        <Trash2 :size="13" />
+        <Trash2 :size="14" />
         {{ t('settings.items.skillsRepoRemove') }}
       </button>
     </div>

@@ -19,7 +19,7 @@
           <span class="mcp-badge">{{ t('settings.items.mcpBuiltIn') }}</span>
           <span class="mcp-transport">stdio</span>
           <button class="fbtn" @click="toolsOpen = true">
-            <ListChecks :size="13" />
+            <ListChecks :size="14" />
             {{ t('settings.items.mcpToolsConfigure') }}
           </button>
         </div>
@@ -57,11 +57,11 @@
             :title="t('settings.items.mcpTestHint')"
             @click="testServer(srv)"
           >
-            <component :is="testingName === srv.name ? Loader2 : PlugZap" :size="13" :class="{ 'mcp-spin': testingName === srv.name }" />
+            <component :is="testingName === srv.name ? Loader2 : PlugZap" :size="14" :class="{ 'mcp-spin': testingName === srv.name }" />
             {{ testingName === srv.name ? t('settings.items.mcpTesting') : t('settings.items.mcpTest') }}
           </button>
           <button class="fbtn" @click="removeServer(idx)">
-            <Trash2 :size="13" />
+            <Trash2 :size="14" />
             {{ t('settings.items.mcpRemove') }}
           </button>
         </div>
@@ -115,7 +115,7 @@
              less error-prone than retyping every field, and it is the reason
              most people open this page in the first place. -->
         <button class="fbtn" :disabled="saving" @click="openImport">
-          <FileJson :size="13" />
+          <FileJson :size="14" />
           {{ t('settings.items.mcpImport') }}
         </button>
       </div>
@@ -530,7 +530,8 @@ onMounted(() => {
 /* Add + import sit side by side; the form fields above stay full width. */
 .mcp-add-actions {
   display: flex;
-  gap: var(--space-3);
+  flex-wrap: wrap;
+  gap: var(--space-4);
 }
 /* Input geometry follows the settings-panel convention (30px control height).
  *

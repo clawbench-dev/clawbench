@@ -482,7 +482,7 @@ onMounted(() => {
 .ac-actions {
   display: flex;
   flex-wrap: wrap;
-  gap: var(--space-3);
+  gap: var(--space-4);
   margin-top: var(--space-3);
 }
 

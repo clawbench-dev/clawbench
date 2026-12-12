@@ -111,6 +111,7 @@ import { Eye, EyeOff } from 'lucide-vue-next'
 import LoadingIndicator from '@/components/common/LoadingIndicator.vue'
 import ModalDialog from '@/components/common/ModalDialog.vue'
 import { registerBackHandler, PRIORITY_OVERLAY } from '@/composables/useBackHandler'
+import '@/assets/modal-footer-btn.css'
 
 const props = defineProps<{
   open: boolean

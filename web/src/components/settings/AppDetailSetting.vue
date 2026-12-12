@@ -269,6 +269,7 @@ import {
   useHostApps,
   type HostAppDetail,
 } from '@/composables/useHostApps'
+import '@/assets/modal-footer-btn.css'
 
 /**
  * 应用详情页——应用中心里点一行进来的那一页。
@@ -580,7 +581,7 @@ onMounted(() => { void refreshAll() })
 .acd-actions {
   display: flex;
   flex-wrap: wrap;
-  gap: var(--space-3);
+  gap: var(--space-4);
   padding: 0 var(--space-7) var(--space-4);
 }
 

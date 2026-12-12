@@ -9,12 +9,12 @@
            installed CLIs, this one adds a tool that has no built-in backend. -->
       <div class="settings-agents-index__action-row" data-action="agent-create" @click="openCreate">
         <span class="settings-agents-index__action-label">{{ t('settings.items.agentCreateAcp') }}</span>
-        <Plus :size="16" class="settings-agents-index__action-icon" />
+        <Plus :size="14" class="settings-agents-index__action-icon" />
       </div>
       <!-- Rescan row -->
       <div class="settings-agents-index__action-row refresh-spin" data-action="agent-rescan" :class="{ 'settings-agents-index__action-row--disabled': rescanning, 'refresh-spin--active': rescanning }" @click="handleRescan">
         <span class="settings-agents-index__action-label">{{ rescanning ? t('settings.items.agentRescanning') : t('settings.items.agentRescan') }}</span>
-        <RefreshCw :size="16" class="settings-agents-index__action-icon" />
+        <RefreshCw :size="14" class="settings-agents-index__action-icon" />
       </div>
     </SettingsCard>
 

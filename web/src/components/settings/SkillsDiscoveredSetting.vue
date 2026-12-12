@@ -16,9 +16,13 @@
       </div>
       <!-- Pure-local rescan (no git IO). The git card owns "sync now"; this
            card owns "re-read the filesystem" — they are different actions. -->
-      <button class="fbtn skills-discovered__rescan" :disabled="rescanning" @click="rescan">
-        <LoadingIndicator v-if="rescanning" size="sm" inline class="skills-spin" />
-        <RefreshCw v-else :size="13" />
+      <button
+        class="fbtn refresh-spin skills-discovered__rescan"
+        :class="{ 'refresh-spin--active': rescanning }"
+        :disabled="rescanning"
+        @click="rescan"
+      >
+        <RefreshCw :size="14" />
         {{ rescanning ? t('settings.items.skillsRescanning') : t('settings.items.skillsRescan') }}
       </button>
     </div>
@@ -114,7 +118,6 @@ import { useI18n } from 'vue-i18n'
 import { AlertTriangle, ChevronRight, FolderOpen, RefreshCw } from 'lucide-vue-next'
 import SearchInput from '@/components/common/SearchInput.vue'
 import AgentIcon from '@/components/common/AgentIcon.vue'
-import LoadingIndicator from '@/components/common/LoadingIndicator.vue'
 import '@/assets/modal-footer-btn.css'
 import {
   useSkillsState,
@@ -245,10 +248,6 @@ function openPath(p: string) {
   display: inline-flex;
   align-items: center;
   gap: var(--space-3);
-}
-/* Keep the inline spinner the button's own colour. */
-.skills-spin {
-  --li-color: currentColor;
 }
 /* The rows live in one scroll container (see .settings-scroll-list in
    components.css); this only supplies their stacking/spacing, so the head

@@ -109,6 +109,7 @@ import SearchInput from '@/components/common/SearchInput.vue'
 import { apiGet, apiPost } from '@/utils/api'
 import { appLog } from '@/utils/appLog'
 import type { ModelPrice } from '@/utils/modelPrice'
+import '@/assets/modal-footer-btn.css'
 
 const props = defineProps<{
   /** Whether this panel is the visible view of the form dialog. Loading and

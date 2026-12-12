@@ -143,6 +143,7 @@ import {
 } from '@/utils/avatarPolicy'
 import { fileToAvatarDataUri, AvatarImageError } from '@/utils/avatarImage'
 import { appLog } from '@/utils/appLog'
+import '@/assets/modal-footer-btn.css'
 
 const props = defineProps<{
   open: boolean

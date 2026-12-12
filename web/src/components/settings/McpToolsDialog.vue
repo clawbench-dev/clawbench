@@ -34,7 +34,7 @@
           <div class="mcp-tools__group-top">
             <input
               type="checkbox"
-              class="mcp-tools__group-check"
+              class="settings-item__choice"
               :checked="allIn(g.items)"
               :indeterminate="someIn(g.items)"
               :disabled="busy"
@@ -57,6 +57,7 @@
             <label v-for="tool in g.items" :key="tool.name" class="mcp-tools__row">
               <input
                 type="checkbox"
+                class="settings-item__choice"
                 :checked="!!draft[tool.name]"
                 :disabled="busy"
                 @change="setTool(tool.name, ($event.target as HTMLInputElement).checked)"
@@ -97,6 +98,7 @@ import { useI18n } from 'vue-i18n'
 import { ChevronRight } from 'lucide-vue-next'
 import ModalDialog from '@/components/common/ModalDialog.vue'
 import { useMcpTools, type McpTool, type McpToolGroup } from '@/composables/useMcpTools'
+import '@/assets/modal-footer-btn.css'
 
 /**
  * ClawBench 内置 MCP 工具勾选弹窗。
@@ -256,14 +258,6 @@ watch(
   display: flex;
   align-items: center;
   gap: var(--space-2);
-}
-.mcp-tools__group-check {
-  flex: none;
-  width: 15px;
-  height: 15px;
-  margin: 0;
-  cursor: pointer;
-  accent-color: var(--accent-color);
 }
 .mcp-tools__group-head {
   display: flex;

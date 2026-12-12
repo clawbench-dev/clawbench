@@ -39,7 +39,7 @@
           <span class="skills-scope-label">{{ t('settings.items.skillsRepoProjectOnly') }}</span>
         </label>
         <button class="fbtn" @click="removeRow(row)">
-          <Trash2 :size="13" />
+          <Trash2 :size="14" />
           {{ t('settings.items.skillsRepoRemove') }}
         </button>
       </div>
@@ -115,9 +115,13 @@
          at: with a project selected it pulls that project's repos too (and
          reports only their failures); otherwise it pulls the global ones. -->
     <div class="skills-sync">
-      <button class="fbtn" :disabled="refreshing" @click="refresh">
-        <LoadingIndicator v-if="refreshing" size="sm" inline class="skills-spin" />
-        <RefreshCw v-else :size="13" />
+      <button
+        class="fbtn refresh-spin"
+        :class="{ 'refresh-spin--active': refreshing }"
+        :disabled="refreshing"
+        @click="refresh"
+      >
+        <RefreshCw :size="14" />
         {{ refreshing ? t('settings.items.skillsRefreshing') : t('settings.items.skillsRefresh') }}
       </button>
       <span v-if="lastSyncText" class="skills-sync-meta">{{ lastSyncText }}</span>
@@ -134,7 +138,6 @@
 import { ref, computed, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { AlertCircle, KeyRound, RefreshCw, Trash2 } from 'lucide-vue-next'
-import LoadingIndicator from '@/components/common/LoadingIndicator.vue'
 import '@/assets/modal-footer-btn.css'
 import { useSettingsConfig } from '@/composables/useSettingsConfig'
 import {
@@ -495,10 +498,6 @@ onMounted(load)
   outline: none;
   border-color: var(--accent-color);
   box-shadow: 0 0 0 calc(2 * var(--dp)) var(--focus-ring);
-}
-/* Keep the inline spinner the button's own colour. */
-.skills-spin {
-  --li-color: currentColor;
 }
 .skills-repo-error,
 .skills-error {

@@ -104,6 +104,7 @@ import LoadingIndicator from '@/components/common/LoadingIndicator.vue'
 import { setForgeToken, deleteForgeToken, verifyForgeToken, ForgeApiError } from '@/utils/forgeApi'
 import { appLog } from '@/utils/appLog'
 import { isOfficialForgeHost } from '@/utils/forgeHost'
+import '@/assets/modal-footer-btn.css'
 
 defineProps<{ description?: string }>()
 

@@ -223,7 +223,7 @@ describe('DockPluginSetting', () => {
     // 一个点了没反应的控件。
     expect(appCenterRow.find('.plugin-switch').exists()).toBe(false)
     // 但它是进设置页的唯一入口，所以齿轮必须在。
-    expect(appCenterRow.find('.plugin-gear').exists()).toBe(true)
+    expect(appCenterRow.find('.icon-btn').exists()).toBe(true)
   })
 
   // A backend-only feature has no tab, so the visibility half of the switch
@@ -483,7 +483,7 @@ describe('DockPluginSetting', () => {
 
   it('emits navigate from the gear button of an enabled feature', async () => {
     const wrapper = mountSetting()
-    const gear = row(wrapper, 'mail').find('.plugin-gear')
+    const gear = row(wrapper, 'mail').find('.icon-btn')
     expect(gear.attributes('aria-label')).toBe('功能设置')
     await gear.trigger('click')
     expect(wrapper.emitted('navigate')).toEqual([['mail']])
@@ -502,7 +502,7 @@ describe('DockPluginSetting', () => {
         `${tab.id} → ${tab.settingsCategory} is not a settings category`,
       ).toBeTruthy()
       expect(
-        row(wrapper, tab.id).find('.plugin-gear').exists(),
+        row(wrapper, tab.id).find('.icon-btn').exists(),
         `${tab.id} declares a settings page but has no gear`,
       ).toBe(true)
     }
@@ -510,14 +510,14 @@ describe('DockPluginSetting', () => {
 
   it('reaches the git history page from its row', async () => {
     const wrapper = mountSetting()
-    await row(wrapper, 'history').find('.plugin-gear').trigger('click')
+    await row(wrapper, 'history').find('.icon-btn').trigger('click')
     expect(wrapper.emitted('navigate')).toEqual([['gitHistory']])
   })
 
   it('hides the config entry when the feature is switched off', () => {
     setServerConfig({ mail: { enabled: false } })
     const wrapper = mountSetting()
-    expect(row(wrapper, 'mail').find('.plugin-gear').exists()).toBe(false)
+    expect(row(wrapper, 'mail').find('.icon-btn').exists()).toBe(false)
   })
 
   describe('orphan tab ids', () => {
@@ -635,7 +635,7 @@ describe('DockPluginSetting — installed apps', () => {
     list.value = [{ id: 'todo-app', name: '待办', kind: 'frontend', runtime: { appId: 'todo-app', state: 'stopped' } }]
 
     const wrapper = mountSetting()
-    await wrapper.find('[data-dock-plugin="app:todo-app"] .plugin-gear').trigger('click')
+    await wrapper.find('[data-dock-plugin="app:todo-app"] .icon-btn').trigger('click')
     expect(wrapper.emitted('navigate')).toEqual([['appcenter']])
   })
 })

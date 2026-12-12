@@ -73,6 +73,7 @@ import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import ModalDialog from '@/components/common/ModalDialog.vue'
 import { useBackendCatalog } from '@/composables/useBackendCatalog'
+import '@/assets/modal-footer-btn.css'
 
 const CUSTOM_ACP = 'custom-acp'
 

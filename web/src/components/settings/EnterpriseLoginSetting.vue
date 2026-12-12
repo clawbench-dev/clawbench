@@ -39,16 +39,22 @@
 
     <div class="ent-panel__field">
       <label class="ent-panel__label">{{ t('settings.items.enterpriseKind') }}</label>
-      <div class="ent-segmented">
+      <div class="seg ent-panel__kind" role="tablist">
         <button
           type="button"
+          class="seg-btn"
           :class="{ active: form.kind === 'ldap' }"
+          role="tab"
+          :aria-selected="form.kind === 'ldap'"
           data-action="ent-kind-ldap"
           @click="form.kind = 'ldap'"
         >{{ t('settings.items.enterpriseKindLdap') }}</button>
         <button
           type="button"
+          class="seg-btn"
           :class="{ active: form.kind === 'oidc' }"
+          role="tab"
+          :aria-selected="form.kind === 'oidc'"
           data-action="ent-kind-oidc"
           @click="form.kind = 'oidc'"
         >{{ t('settings.items.enterpriseKindOidc') }}</button>
@@ -182,11 +188,11 @@
     </div>
 
     <div class="ent-panel__actions">
-      <button type="button" class="ent-btn" :disabled="saving" data-action="ent-save" @click="save">
-        {{ saving ? t('common.saving') : t('common.save') }}
-      </button>
-      <button type="button" class="ent-btn ent-btn--ghost" :disabled="testing" data-action="ent-test" @click="test">
+      <button type="button" class="fbtn" :disabled="testing" data-action="ent-test" @click="test">
         {{ testing ? t('settings.items.entTesting') : t('settings.items.entTest') }}
+      </button>
+      <button type="button" class="fbtn fbtn-primary" :disabled="saving" data-action="ent-save" @click="save">
+        {{ saving ? t('common.saving') : t('common.save') }}
       </button>
     </div>
     <div v-if="testSample && form.kind === 'ldap'" class="ent-panel__field">
@@ -205,6 +211,7 @@ import { computed, onMounted, reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { apiGet, apiPost, apiPut } from '@/utils/api'
 import { appLog } from '@/utils/appLog'
+import '@/assets/modal-footer-btn.css'
 
 interface LdapForm {
   url: string
@@ -506,53 +513,14 @@ onMounted(load)
 
 .ent-panel__actions {
   display: flex;
+  flex-wrap: wrap;
   gap: var(--space-4);
 }
 
-.ent-btn {
-  padding: var(--space-3) var(--space-6);
-  border: none;
-  border-radius: var(--radius-sm);
-  background: var(--accent-color);
-  color: #fff;
-  font-size: var(--font-size-md);
-  cursor: pointer;
-}
-
-.ent-btn--ghost {
-  background: transparent;
-  border: 1px solid var(--border-color);
-  color: var(--text-primary);
-}
-
-.ent-btn:disabled {
-  opacity: var(--opacity-muted);
-  cursor: default;
-}
-
-.ent-segmented {
-  display: inline-flex;
-  padding: 2px;
-  border: 1px solid var(--border-color);
-  border-radius: var(--radius-sm);
-  background: var(--bg-primary);
+/* Layout only — the group itself is `.seg` (css/components.css). The field is a
+   flex column, so without this the control stretches to the panel width. */
+.ent-panel__kind {
   align-self: flex-start;
-}
-
-.ent-segmented button {
-  padding: var(--space-2) var(--space-5);
-  border: none;
-  border-radius: calc(var(--radius-sm) - 1px);
-  background: transparent;
-  color: var(--text-secondary);
-  font-size: var(--font-size-sm);
-  cursor: pointer;
-}
-
-.ent-segmented button.active {
-  background: var(--bg-secondary);
-  color: var(--text-primary);
-  box-shadow: var(--shadow-sm);
 }
 
 /* Layout only. The switch's shape, colours, disabled dimming and focus ring are
