@@ -195,14 +195,14 @@ func TestClaudeMarketplaceListAndDetail(t *testing.T) {
 	})
 	manifest := `{"name":"mp","owner":{"name":"team"},"plugins":[
 		{"name":"toolkit","description":"two skills","version":"1.2.0","author":"Alice",
-		 "keywords":["dev"],"source":{"source":"git","url":"` + pluginRepo + `"}},
+		 "keywords":["dev"],"source":{"source":"git","url":"` + localFileURL(t, pluginRepo) + `"}},
 		{"name":"rel","description":"a relative plugin","version":"0.1.0","source":"plugins/rel"}
 	]}`
 	marketRepo := fakeGitRepo(t, map[string]string{
 		".claude-plugin/marketplace.json":   manifest,
 		"plugins/rel/skills/gamma/SKILL.md": "---\nname: gamma\n---\n# gamma body",
 	})
-	src := Source{ID: "mp", Type: TypeClaudeMarketplace, URL: "file://" + marketRepo, Enabled: true}
+	src := Source{ID: "mp", Type: TypeClaudeMarketplace, URL: localFileURL(t, marketRepo), Enabled: true}
 
 	res, err := (claudeMarketAdapter{}).List(src, Cursor{}, 0)
 	if err != nil {
@@ -350,7 +350,7 @@ func TestInstallSkillsShClonesAndCopies(t *testing.T) {
 		"skills/find-skills/run.sh":   "echo hi",
 	})
 	t.Setenv("GIT_CONFIG_COUNT", "1")
-	t.Setenv("GIT_CONFIG_KEY_0", "url.file://"+repo+".insteadOf")
+	t.Setenv("GIT_CONFIG_KEY_0", "url."+localFileURL(t, repo)+".insteadOf")
 	t.Setenv("GIT_CONFIG_VALUE_0", "https://github.com/vercel-labs/skills")
 
 	body := fixture(t, "detail.html")

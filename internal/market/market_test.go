@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -589,6 +590,18 @@ func fakeGitRepo(t *testing.T, files map[string]string) string {
 	return work
 }
 
+// localFileURL renders an absolute path as a file:// URL that git, AddSource
+// and normalizeGitURL all accept on POSIX and Windows (a raw Windows path
+// contains backslashes, which are invalid in both JSON and a URL).
+func localFileURL(t *testing.T, p string) string {
+	t.Helper()
+	abs, err := filepath.Abs(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return (&url.URL{Scheme: "file", Path: filepath.ToSlash(abs)}).String()
+}
+
 func TestMarketplaceInstallWritesLedgerPerSkill(t *testing.T) {
 	ledgerEnv(t)
 	pluginRepo := fakeGitRepo(t, map[string]string{
@@ -597,9 +610,9 @@ func TestMarketplaceInstallWritesLedgerPerSkill(t *testing.T) {
 		"commands/x.md":         "not a skill",
 	})
 	manifest := `{"name":"mp","owner":{"name":"team"},"plugins":[
-		{"name":"toolkit","description":"two skills","version":"1.2.0","source":{"source":"git","url":"` + pluginRepo + `"}}]}`
+		{"name":"toolkit","description":"two skills","version":"1.2.0","source":{"source":"git","url":"` + localFileURL(t, pluginRepo) + `"}}]}`
 	marketRepo := fakeGitRepo(t, map[string]string{".claude-plugin/marketplace.json": manifest})
-	src, err := AddSource(KindSkills, NewSourceRequest{Name: "mp", Type: TypeClaudeMarketplace, URL: "file://" + marketRepo})
+	src, err := AddSource(KindSkills, NewSourceRequest{Name: "mp", Type: TypeClaudeMarketplace, URL: localFileURL(t, marketRepo)})
 	if err != nil {
 		t.Fatal(err)
 	}
