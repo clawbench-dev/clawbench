@@ -60,6 +60,17 @@ vi.mock('@/components/common/RefreshButton.vue', () => ({
   default: { name: 'RefreshButton', template: '<button />' },
 }))
 
+// 预览会把卡片模块真的挂上来。单测不加载应用里的真实模块（那要起应用和
+// 浏览器），只验证"详情页确实按 demo 数据调用了 mount"。
+vi.mock('@/utils/cardModule', () => ({
+  loadCardModule: vi.fn(async () => ({
+    mount(el: HTMLElement, ctx: { card: { action: string }; data: Record<string, unknown> }) {
+      el.textContent = `card:${ctx.card.action}:${JSON.stringify(ctx.data)}`
+      return () => { el.textContent = '' }
+    },
+  })),
+}))
+
 const i18n = createI18n({
   legacy: false,
   locale: 'zh',
@@ -112,6 +123,9 @@ const i18n = createI18n({
           mcpHint: '删掉应用它们一起消失。',
           cards: '聊天卡片',
           cardsHint: '输出任一标签都会渲染成卡片。',
+          cardDemoBadge: '示例',
+          cardDemoMissing: '应用没有提供预览数据，下面是模块的默认渲染。',
+          cardDemoLoading: '正在加载预览…',
           skills: '自带的技能',
           skillsHint: '装好之后交给模型。',
           skillNameMismatch: '名字和目录不一致',
@@ -323,6 +337,36 @@ describe('多张卡片与自带技能', () => {
     expect(text).toContain('digest.js')
     // 计数徽标：一眼看出声明了几张。
     expect(text).toContain('2')
+  })
+
+  it('每张卡片都渲染一个样例，带 demo 时用 demo 的属性', async () => {
+    detailRef.value = hostedDetail({
+      cards: [{
+        tag: 'todo',
+        title: '待办',
+        entry: 'card.js',
+        attributes: [{ name: 'id', required: true, type: 'number' }],
+        demo: { attributes: { id: '1' }, data: { id: 1, title: '样例' } },
+      }],
+    })
+    const w = mountPage()
+    await flushPromises()
+    await flushPromises()
+
+    const demo = w.find('[data-card-demo="todo"]')
+    expect(demo.exists()).toBe(true)
+    // 模块收到的 ctx.data 就是 demo.attributes，不是标签里随便猜的。
+    expect(demo.text()).toContain('card:todo')
+    expect(demo.text()).toContain('"id":1')
+  })
+
+  it('应用没给 demo 时说明这是模块的默认渲染', async () => {
+    detailRef.value = hostedDetail({
+      cards: [{ tag: 'plain-card', title: '普通卡', entry: 'card.js' }],
+    })
+    const w = mountPage()
+    await flushPromises()
+    expect(w.find('[data-card-demo="plain-card"]').text()).toContain('没有提供预览数据')
   })
 
   it('没有卡片的应用不显示卡片那一块', async () => {

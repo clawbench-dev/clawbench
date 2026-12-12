@@ -47,6 +47,16 @@
       "attributes": [{ "name": "id", "required": true, "type": "number" }],
       "entry": "card.js",
       "readPath": "/api/todos/{{id}}",
+      "demo": {
+        "attributes": { "id": "1" },
+        "data": {
+          "id": 1,
+          "title": "整理本周发布清单",
+          "done": false,
+          "createdAt": "2026-12-12T09:00:00+08:00",
+          "updatedAt": "2026-12-12T09:00:00+08:00"
+        }
+      },
       "prompt": "After creating a todo, you MUST include in your reply: <todo id=\"todo-id\" />",
       "promptScope": "command:cb-todo"
     },
@@ -59,6 +69,9 @@
         { "name": "done", "required": true, "type": "string" }
       ],
       "entry": "card.js",
+      "demo": {
+        "attributes": { "total": "8", "done": "5" }
+      },
       "prompt": "When the user asks about progress, output: <todo-stats total=\"3\" done=\"1\" />",
       "promptScope": "always"
     }

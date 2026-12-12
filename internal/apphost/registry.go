@@ -132,14 +132,14 @@ func (r *Registry) CardSpecs() []cardkit.Spec {
 	defer r.mu.RUnlock()
 	out := make([]cardkit.Spec, 0)
 	for _, m := range r.apps {
-		spec, ok := m.CardSpec()
-		if !ok {
-			continue
+		// 一个应用可以声明多张卡片（见 Manifest.Cards）。这里必须遍历全部，
+		// 只取第一张会让同一份清单里的其它标签在聊天里永远渲染不出来。
+		for _, spec := range m.CardSpecs() {
+			if info, err := os.Stat(filepath.Join(r.Dir(m.ID), spec.EntryFile())); err == nil {
+				spec.Version = strconv.FormatInt(info.ModTime().UnixNano(), 10)
+			}
+			out = append(out, spec)
 		}
-		if info, err := os.Stat(filepath.Join(r.Dir(m.ID), spec.EntryFile())); err == nil {
-			spec.Version = strconv.FormatInt(info.ModTime().UnixNano(), 10)
-		}
-		out = append(out, spec)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Tag < out[j].Tag })
 	return out
