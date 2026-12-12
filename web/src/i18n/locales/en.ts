@@ -2955,6 +2955,7 @@ export default {
       backToNotifications: 'Back to Notification Center',
       backToMeeting: 'Back to Meeting',
       backToShare: 'Back to Sharing',
+      backToApp: 'Back to App',
       back: 'Back',
       parentDir: 'Up one level',
       projectRoot: 'Project root',

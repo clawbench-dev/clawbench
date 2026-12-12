@@ -204,6 +204,48 @@ test('没有宿主时 injectChat / dataChanged 静默无害', () => {
   // 页面被单独打开时没有宿主；这几个动作不该抛。
   assert.doesNotThrow(() => api.injectChat('x', []))
   assert.doesNotThrow(() => api.dataChanged())
+  assert.doesNotThrow(() => api.openFile('README.md'))
+})
+
+test('openFile 只把路径交给宿主，不发请求', () => {
+  const got = []
+  const { api, fetched } = setup({
+    host: {
+      dataChanged: () => {},
+      injectChat: () => {},
+      dragItem: () => {},
+      dragItemEnd: () => {},
+      openFile: (p) => got.push(p),
+    },
+  })
+
+  api.openFile('docs/方案.docx')
+
+  // 路径原样转交：改写（trim、拼前缀）会让含空格的合法文件名打不开。
+  assert.equal(JSON.stringify(got[0]), JSON.stringify({ path: 'docs/方案.docx' }))
+  // 打开查看器是界面动作，不该产生一次网络请求。
+  assert.equal(fetched.length, 0)
+})
+
+test('openFile 的路径不是非空字符串时不惊动宿主', () => {
+  const got = []
+  const { api } = setup({
+    host: {
+      dataChanged: () => {},
+      injectChat: () => {},
+      dragItem: () => {},
+      dragItemEnd: () => {},
+      openFile: (p) => got.push(p),
+    },
+  })
+
+  api.openFile('')
+  api.openFile('   ')
+  api.openFile(undefined)
+  api.openFile(42)
+  api.openFile({ path: 'a.md' })
+
+  assert.deepEqual(got, [])
 })
 
 test('upload 走 _upload，multipart，不带 Content-Type', async () => {

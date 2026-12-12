@@ -289,6 +289,21 @@ row.addEventListener('dragstart', (e) => {
 元素要写 `draggable="true"`。文字和图片是**同一条附件**，落到聊天区是一张卡片，不是
 "一张图 + 一段字"两条。`images` 只能用 `upload()` 返回的路径。不需要清单声明能力。
 
+### 用平台查看器打开文件 `openFile(path)`
+
+```js
+openFile('docs/方案.docx')            // 相对项目根
+openFile('/Users/me/Downloads/a.pdf') // 项目外的绝对路径也可以
+```
+
+和用户在文件管理器里双击一个文件完全一致：平台查看器认的格式都能看——文本、
+Markdown、图片、PDF、Office（docx / xlsx / pptx）、drawio、excalidraw、音视频。
+**不用自己实现预览**，也不用先 `file.read`。路径是目录时会跳到文件管理器。
+
+应用拿不到文件内容，这是「让用户看」而不是「给应用读」——要内容用
+`invoke('file.read', { path })`。查看器里点返回会回到你的应用页签。
+不需要清单声明能力。
+
 ## 下一步
 
 - [打包与安装](package-and-install.md)

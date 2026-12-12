@@ -232,6 +232,8 @@ const emit = defineEmits<{
   (e: 'inject-chat', payload: { text: string; files: string[] }): void
   /** 应用请求打开它自己的某个智能体的聊天。 */
   (e: 'open-chat', payload: { appId: string; agent: string; text: string }): void
+  /** 应用请求用平台的文件查看器打开一个文件。 */
+  (e: 'open-file', payload: { path: string }): void
 }>()
 
 const { t, locale } = useI18n()
@@ -453,6 +455,16 @@ function installHostBridge(appId: string): void {
       setPendingItemDrag(useAppScopedItem(itemEntryFromPayload(payload?.item), appId))
     },
     dragItemEnd: () => setPendingItemDrag(null),
+    // 应用请求"用平台查看器打开这个文件"。
+    //
+    // 与 openChat 同一条路子：真正能打开什么由主界面决定（它持有项目路径、
+    // 查看器与返回目标）。这里只把载荷收成"一个非空字符串路径"，别的形态一律
+    // 丢掉——应用是外来代码，不该让一个对象/数组一路流到导航层。
+    openFile: (payload: { path?: unknown }) => {
+      const path = typeof payload?.path === 'string' ? payload.path : ''
+      if (!path.trim()) return
+      emit('open-file', { path })
+    },
   }
   ;(window as unknown as { __clawbenchHostApp?: unknown }).__clawbenchHostApp = host
 }
