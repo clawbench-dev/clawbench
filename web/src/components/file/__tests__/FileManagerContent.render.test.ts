@@ -2494,6 +2494,21 @@ describe('FileManagerContent — preview pane', () => {
     vi.unstubAllGlobals()
   })
 
+  it('does not split at a width that only fits the bare pane minimums', async () => {
+    // 16rem + 24rem = 40rem is where both panes stop collapsing, not where two
+    // columns start looking right. The threshold keeps slack above it, so a
+    // panel at 700 design px still stacks instead of showing two cramped panes.
+    const wrapper = await mountTreeWithFetch()
+    ;(wrapper.vm as unknown as { _setPanelWidth: (w: number) => void })._setPanelWidth(700)
+    await wrapper.find('.file-tree .ft-leaf[data-path="README.md"]').trigger('click')
+    showDockedPreview()
+    await nextTick()
+    expect((wrapper.vm as unknown as { previewColumnSplit: boolean }).previewColumnSplit).toBe(false)
+    expect(wrapper.find('.split-view--vertical').exists()).toBe(true)
+    wrapper.unmount()
+    vi.unstubAllGlobals()
+  })
+
   it('uses left/right columns in tree mode when the panel is wide', async () => {
     const wrapper = await mountTreeWithFetch()
     // Simulate a panel measured wide enough for two readable columns.

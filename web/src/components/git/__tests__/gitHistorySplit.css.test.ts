@@ -61,17 +61,22 @@ describe('project history split view', () => {
     )
   })
 
-  it('derives the split threshold from the two panes minimum readable widths', () => {
+  it('derives the split threshold from the two panes minimum widths plus slack', () => {
     const css = stripComments(src)
-    // Not a magic number: the threshold must equal files-min + diff-min, so a
-    // change to either pane's readable floor forces an explicit decision here.
+    // Not a magic number: the threshold must equal files-min + diff-min + the
+    // documented slack, so a change to either pane's readable floor (or to the
+    // breathing room that stops the pair from sitting at its floor) forces an
+    // explicit decision here.
     const filesMin = css.match(/--ghs-files-min:\s*(\d+(?:\.\d+)?)rem/)
     const diffMin = css.match(/--ghs-diff-min:\s*(\d+(?:\.\d+)?)rem/)
+    const slack = css.match(/--ghs-split-slack:\s*(\d+(?:\.\d+)?)rem/)
     expect(filesMin, 'files pane declares a minimum readable width').not.toBeNull()
     expect(diffMin, 'diff pane declares a minimum readable width').not.toBeNull()
+    expect(slack, 'the split keeps slack above the bare minimums').not.toBeNull()
     const threshold = css.match(/@container\s+git-history-detail\s*\(min-width:\s*(\d+(?:\.\d+)?)rem\)/)
     expect(threshold, 'split condition must be in rem').not.toBeNull()
-    expect(Number(threshold![1])).toBe(Number(filesMin![1]) + Number(diffMin![1]))
+    expect(Number(threshold![1])).toBe(Number(filesMin![1]) + Number(diffMin![1]) + Number(slack![1]))
+    expect(Number(slack![1])).toBeGreaterThanOrEqual(4)
   })
 
   it('shows one pane narrow and both wide, keeping the file list on the left', () => {

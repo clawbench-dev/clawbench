@@ -904,13 +904,15 @@ onMounted(async () => {
 .git-history-detail-container {
   /* Minimum readable widths (design px) of each pane when they sit side by
      side: the file tree needs room for name + status badge, the diff needs
-     room to read a line of code. The split threshold is their SUM
-     (16rem + 24rem = 40rem) — below it the diff would be too cramped, so the
-     panel stays in drill-down mode.
+     room to read a line of code. The split threshold is their SUM plus a
+     deliberate slack (16 + 24 + 10 = 50rem): at the bare sum both columns sit
+     at their absolute floor and the pair reads cramped, so two columns only
+     appear when the panel is genuinely wide.
      @container conditions cannot use var()/calc(), so the threshold is a
      literal below; gitHistorySplit.css.test.ts guards the derivation. */
   --ghs-files-min: 16rem;
   --ghs-diff-min: 24rem;
+  --ghs-split-slack: 10rem;
   container-type: inline-size;
   container-name: git-history-detail;
   display: flex;
@@ -952,7 +954,7 @@ onMounted(async () => {
   display: none;
 }
 
-@container git-history-detail (min-width: 40rem) {
+@container git-history-detail (min-width: 50rem) {
   .git-history-detail.is-project-mode {
     flex-direction: row;
   }

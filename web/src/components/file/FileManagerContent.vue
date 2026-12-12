@@ -1543,7 +1543,10 @@ const previewPaneMinBottom = computed(() => (isTouchPrimary.value ? 140 : 200))
 // width — NOT the viewport: in a docked layout the panel is only part of the
 // window, and a viewport query would claim two columns fit when they do not.
 // The axis depends on width alone, never on the file display mode.
-const PREVIEW_COLUMN_MIN_WIDTH = 40 * 16  // 40rem at the 16px design base, in design px
+// 16rem listing + 24rem content are the readable floors; the extra 10rem is
+// deliberate breathing room, so the split only appears when the panel is
+// genuinely wide instead of squeezing both columns to their minimum.
+const PREVIEW_COLUMN_MIN_WIDTH = (16 + 24 + 10) * 16  // 50rem at the 16px design base
 const LIST_PANE_MIN_WIDTH = 16 * 16       // 16rem, min readable width of the listing
 const CONTENT_PANE_MIN_WIDTH = 24 * 16    // 24rem, min readable width of the content
 const listPaneMinWidth = LIST_PANE_MIN_WIDTH
