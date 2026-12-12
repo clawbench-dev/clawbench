@@ -20,8 +20,8 @@ package push
 import (
 	"clawbench/internal/push/dingtalk"
 	"clawbench/internal/push/feishu"
-	"clawbench/internal/push/wechat"
 	"clawbench/internal/push/webhook"
+	"clawbench/internal/push/wechat"
 )
 
 // channel is one IM backend's three notification shapes. All three have the

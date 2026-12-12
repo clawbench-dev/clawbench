@@ -286,11 +286,9 @@ func UpdateAppAgentFields(id, name, specialty, prompt, avatar string, skillAllow
 
 	sets := []string{
 		"name = ?", "specialty = ?", "custom_system_prompt = ?", "avatar = ?",
-		"skill_allow = ?", "mcp_servers = ?",
+		"skill_allow = ?", "mcp_servers = ?", "updated_at = CURRENT_TIMESTAMP",
 	}
-	args := []any{name, specialty, prompt, avatar, string(skillJSON), mcpJSON}
-	sets = append(sets, "updated_at = CURRENT_TIMESTAMP")
-	args = append(args, id)
+	args := []any{name, specialty, prompt, avatar, string(skillJSON), mcpJSON, id}
 
 	if _, err := store.WriteExec("UPDATE agents SET "+strings.Join(sets, ", ")+" WHERE id = ?", args...); err != nil {
 		return fmt.Errorf("update app agent %s: %w", id, err)

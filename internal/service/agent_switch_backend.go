@@ -43,45 +43,20 @@ func SwitchAgentBackend(ctx context.Context, in SwitchBackendInput) (*model.Agen
 	}
 
 	// No-op when the target is already in effect.
-	if agent.Backend == backend && (backend != model.CustomACPBackend || agent.AcpCommand == strings.TrimSpace(in.AcpCommand)) {
+	if isSameBackend(agent, backend, in.AcpCommand) {
 		return agent, nil
 	}
 
-	spec := model.FindSpecByBackend(backend)
-	if spec == nil && backend != model.CustomACPBackend {
-		return nil, fmt.Errorf("unknown backend %q", backend)
+	acpCommand, builtin, hasSpec, err := switchTarget(backend, in.AcpCommand)
+	if err != nil {
+		return nil, err
 	}
 
-	acpCommand := ""
-	builtin := false
-	if spec != nil {
-		acpCommand = spec.AcpCommand
-		builtin = spec.Builtin
-	} else {
-		acpCommand = strings.TrimSpace(in.AcpCommand)
-		if acpCommand == "" {
-			return nil, fmt.Errorf("custom ACP backend requires a command")
-		}
-		if len(acpCommand) > 4096 {
-			return nil, fmt.Errorf("ACP command is too long")
-		}
-	}
-
-	// Keep the provider binding only when the new backend can use the same
-	// endpoint protocol. Otherwise the agent would point at a provider that
-	// injects the wrong environment variables.
-	var providerID *int64
-	if agent.ProviderID != nil {
-		if p := model.GetProvider(*agent.ProviderID); p != nil && model.ProviderEnvSupportedProvider(backend, p) {
-			providerID = agent.ProviderID
-		} else {
-			slog.Info("switch backend: clearing incompatible provider", "agent", agent.ID, "backend", backend, "provider", *agent.ProviderID)
-		}
-	}
+	providerID := retainedProviderID(agent, backend)
 
 	// Cheap check before taking the write lock; re-checked inside the tx.
-	if running, err := AgentHasRunningSessions(agent.ID); err != nil {
-		return nil, err
+	if running, runErr := AgentHasRunningSessions(agent.ID); runErr != nil {
+		return nil, runErr
 	} else if running {
 		return nil, ErrAgentHasRunningSessions
 	}
@@ -166,7 +141,7 @@ func SwitchAgentBackend(ctx context.Context, in SwitchBackendInput) (*model.Agen
 		a.PreferredMode = ""
 		a.ACPInitialized = false
 		a.BuiltinBackend = builtin
-		a.BackendHasSpec = spec != nil
+		a.BackendHasSpec = hasSpec
 		a.SupportsMidTurn = model.BackendSupportsMidTurn(backend)
 		a.SupportsQRLogin = model.BackendSupportsQRLogin(backend)
 		a.LoginHint = model.BackendLoginHint(backend)
@@ -175,4 +150,49 @@ func SwitchAgentBackend(ctx context.Context, in SwitchBackendInput) (*model.Agen
 	})
 	slog.Info("agent backend switched", "agent", agent.ID, "from", agent.Backend, "to", backend)
 	return updated, nil
+}
+
+// isSameBackend reports whether the requested backend is already in effect.
+func isSameBackend(agent *model.Agent, backend, acpCmd string) bool {
+	if agent.Backend != backend {
+		return false
+	}
+	if backend != model.CustomACPBackend {
+		return true
+	}
+	return agent.AcpCommand == strings.TrimSpace(acpCmd)
+}
+
+// switchTarget resolves the command a backend runs on, and whether it is the
+// in-process backend and has a registered spec.
+func switchTarget(backend, acpCmd string) (acpCommand string, builtin, hasSpec bool, err error) {
+	spec := model.FindSpecByBackend(backend)
+	if spec == nil && backend != model.CustomACPBackend {
+		return "", false, false, fmt.Errorf("unknown backend %q", backend)
+	}
+	if spec != nil {
+		return spec.AcpCommand, spec.Builtin, true, nil
+	}
+	cmd := strings.TrimSpace(acpCmd)
+	if cmd == "" {
+		return "", false, false, fmt.Errorf("custom ACP backend requires a command")
+	}
+	if len(cmd) > 4096 {
+		return "", false, false, fmt.Errorf("ACP command is too long")
+	}
+	return cmd, false, false, nil
+}
+
+// retainedProviderID keeps the provider binding only when the new backend can
+// use the same endpoint protocol. Otherwise the agent would point at a provider
+// that injects the wrong environment variables.
+func retainedProviderID(agent *model.Agent, backend string) *int64 {
+	if agent.ProviderID == nil {
+		return nil
+	}
+	if p := model.GetProvider(*agent.ProviderID); p != nil && model.ProviderEnvSupportedProvider(backend, p) {
+		return agent.ProviderID
+	}
+	slog.Info("switch backend: clearing incompatible provider", "agent", agent.ID, "backend", backend, "provider", *agent.ProviderID)
+	return nil
 }

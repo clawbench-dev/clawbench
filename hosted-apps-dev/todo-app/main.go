@@ -717,7 +717,7 @@ func handleBackup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"time": strings.TrimSpace(out.Stdout),
+		"time":  strings.TrimSpace(out.Stdout),
 		keyPath: "last-backup.txt",
 	})
 }

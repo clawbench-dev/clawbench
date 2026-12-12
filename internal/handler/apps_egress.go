@@ -189,7 +189,7 @@ func doOutbound(c *appCall, plan outboundPlan) error {
 		jsonKeyStatus: resp.StatusCode,
 		"headers":     flattenHeaders(resp.Header),
 		"body":        string(data),
-		"truncated":   truncated,
+		jsonTruncated: truncated,
 	})
 	return nil
 }

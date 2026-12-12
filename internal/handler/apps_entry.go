@@ -38,7 +38,7 @@ func newUserCall(w http.ResponseWriter, r *http.Request, rawCapability string, p
 	}
 	m, ok := appHost.Registry.Get(id)
 	if !ok {
-		writeJSON(w, http.StatusNotFound, map[string]string{strReqError: "app not found"})
+		writeJSON(w, http.StatusNotFound, map[string]string{strReqError: errAppNotFound})
 		return nil, false
 	}
 	spec := apphost.CapabilitySpec{}

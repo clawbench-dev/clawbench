@@ -280,76 +280,13 @@ func ResolveMCPServers(agentID string, caps MCPCapabilities) []MCPServer {
 	if policy.Mode == MCPPolicyNone {
 		return nil
 	}
-
-	allowed := map[string]bool{}
-	if policy.Mode == MCPPolicySelected {
-		for _, n := range policy.Names {
-			allowed[n] = true
-		}
-	}
-
-	servers := MCPServersSnapshot()
-	appServers := appServerProvider()
-	out := make([]MCPServer, 0, len(servers)+1)
-	seen := make(map[string]bool, len(servers))
+	allowed := allowedSet(policy)
+	seen := make(map[string]bool)
+	var out []MCPServer
 	if agent.SourceApp != "" {
-		// App agent: its own app's servers come FIRST, so a same-named user
-		// server cannot shadow the app's built-in one. The default policy is
-		// `selected` with only the app's names, so user servers are not included
-		// at all; `all` is an explicit user choice and may add theirs (except
-		// where the app already won the name).
-		for _, s := range appServers {
-			if s.AppID != agent.SourceApp {
-				continue
-			}
-			if policy.Mode == MCPPolicySelected && !allowed[s.Name] {
-				continue
-			}
-			if !transportAllowed(s.Transport, caps) {
-				continue
-			}
-			seen[s.Name] = true
-			out = append(out, s)
-		}
-		for _, s := range servers {
-			if policy.Mode == MCPPolicySelected && !allowed[s.Name] {
-				continue
-			}
-			if seen[s.Name] {
-				continue
-			}
-			if !transportAllowed(s.Transport, caps) {
-				continue
-			}
-			seen[s.Name] = true
-			out = append(out, s)
-		}
+		out = appAgentServers(agent.SourceApp, appServerProvider(), MCPServersSnapshot(), policy, allowed, caps, seen)
 	} else {
-		for _, s := range servers {
-			if policy.Mode == MCPPolicySelected && !allowed[s.Name] {
-				continue
-			}
-			if !transportAllowed(s.Transport, caps) {
-				continue
-			}
-			seen[s.Name] = true
-			out = append(out, s)
-		}
-		// 应用带来的服务：普通智能体只拿没声明 agents 的老应用的服务；
-		// 同名时用户自己配置的那条优先。
-		for _, s := range appServers {
-			if seen[s.Name] {
-				continue
-			}
-			if s.AppScoped {
-				continue
-			}
-			if !transportAllowed(s.Transport, caps) {
-				continue
-			}
-			seen[s.Name] = true
-			out = append(out, s)
-		}
+		out = userServers(MCPServersSnapshot(), appServerProvider(), policy, allowed, caps, seen)
 	}
 	// 内置服务是虚拟的：不在用户配置里，只有 all 策略或用户显式勾选它时才出现。
 	// 它是 stdio，永远满足传输能力门。
@@ -359,6 +296,75 @@ func ResolveMCPServers(agentID string, caps MCPCapabilities) []MCPServer {
 		}
 	}
 	return out
+}
+
+// appAgentServers resolves the list for an app agent: its own app's servers
+// come FIRST, so a same-named user server cannot shadow the app's built-in one.
+// The default policy is `selected` with only the app's names, so user servers
+// are not included at all; `all` is an explicit user choice and may add theirs
+// (except where the app already won the name).
+func appAgentServers(appID string, appServers, servers []MCPServer, policy MCPServerPolicy, allowed map[string]bool, caps MCPCapabilities, seen map[string]bool) []MCPServer {
+	out := make([]MCPServer, 0, len(servers)+1)
+	for _, s := range appServers {
+		if s.AppID != appID {
+			continue
+		}
+		if policy.Mode == MCPPolicySelected && !allowed[s.Name] {
+			continue
+		}
+		if !transportAllowed(s.Transport, caps) {
+			continue
+		}
+		seen[s.Name] = true
+		out = append(out, s)
+	}
+	for _, s := range servers {
+		if policy.Mode == MCPPolicySelected && !allowed[s.Name] {
+			continue
+		}
+		if seen[s.Name] || !transportAllowed(s.Transport, caps) {
+			continue
+		}
+		seen[s.Name] = true
+		out = append(out, s)
+	}
+	return out
+}
+
+// userServers resolves the list for an ordinary agent: its configured servers
+// first, then servers brought by legacy apps that declare no agents of their
+// own. A same-named user server wins.
+func userServers(servers, appServers []MCPServer, policy MCPServerPolicy, allowed map[string]bool, caps MCPCapabilities, seen map[string]bool) []MCPServer {
+	out := make([]MCPServer, 0, len(servers)+1)
+	for _, s := range servers {
+		if policy.Mode == MCPPolicySelected && !allowed[s.Name] {
+			continue
+		}
+		if !transportAllowed(s.Transport, caps) {
+			continue
+		}
+		seen[s.Name] = true
+		out = append(out, s)
+	}
+	for _, s := range appServers {
+		if seen[s.Name] || s.AppScoped || !transportAllowed(s.Transport, caps) {
+			continue
+		}
+		seen[s.Name] = true
+		out = append(out, s)
+	}
+	return out
+}
+
+// allowedSet turns a `selected` policy's names into a lookup set.
+func allowedSet(policy MCPServerPolicy) map[string]bool {
+	allowed := map[string]bool{}
+	if policy.Mode == MCPPolicySelected {
+		for _, n := range policy.Names {
+			allowed[n] = true
+		}
+	}
+	return allowed
 }
 
 // appendBuiltin 判断内置虚拟服务是否应该出现在这个策略下。
@@ -413,13 +419,22 @@ func MCPPolicyVersion(agentID string) string {
 		return ""
 	}
 
-	allowed := map[string]bool{}
-	if policy.Mode == MCPPolicySelected {
-		for _, n := range policy.Names {
-			allowed[n] = true
-		}
+	selected := versionServers(agent, policy, allowedSet(policy))
+	if len(selected) == 0 {
+		return ""
 	}
 
+	// Sorting is load-bearing. Env and Headers are maps, and Go randomizes map
+	// iteration order, so an unsorted encoding would produce a different hash
+	// on every call — turning the version check into "reconnect every turn".
+	sum := sha256.Sum256([]byte(stableServersJSON(selected)))
+	return hex.EncodeToString(sum[:8])
+}
+
+// versionServers builds the list whose hash is the policy version. Its filter
+// rules must match ResolveMCPServers exactly (minus capabilities), otherwise the
+// version would claim "unchanged" while the actual list changed.
+func versionServers(agent *Agent, policy MCPServerPolicy, allowed map[string]bool) []MCPServer {
 	servers := MCPServersSnapshot()
 	selected := make([]MCPServer, 0, len(servers)+1)
 	seen := make(map[string]bool, len(servers))
@@ -431,19 +446,8 @@ func MCPPolicyVersion(agentID string) string {
 		selected = append(selected, s)
 	}
 	// 应用服务也要进版本号，否则装 / 卸应用、改绑定不会触发重连，工具一直不出现。
-	// 过滤规则必须和 ResolveMCPServers 完全一致，否则版本号说"没变"而实际列表变了。
 	for _, s := range appServerProvider() {
-		if seen[s.Name] {
-			continue
-		}
-		if agent.SourceApp != "" {
-			if s.AppID != agent.SourceApp {
-				continue
-			}
-			if policy.Mode == MCPPolicySelected && !allowed[s.Name] {
-				continue
-			}
-		} else if s.AppScoped {
+		if !includeAppServerInVersion(agent, s, policy, allowed, seen) {
 			continue
 		}
 		seen[s.Name] = true
@@ -457,15 +461,21 @@ func MCPPolicyVersion(agentID string) string {
 			selected = append(selected, s)
 		}
 	}
-	if len(selected) == 0 {
-		return ""
-	}
+	return selected
+}
 
-	// Sorting is load-bearing. Env and Headers are maps, and Go randomizes map
-	// iteration order, so an unsorted encoding would produce a different hash
-	// on every call — turning the version check into "reconnect every turn".
-	sum := sha256.Sum256([]byte(stableServersJSON(selected)))
-	return hex.EncodeToString(sum[:8])
+// includeAppServerInVersion applies the app-server filter for the version hash.
+func includeAppServerInVersion(agent *Agent, s MCPServer, policy MCPServerPolicy, allowed, seen map[string]bool) bool {
+	if seen[s.Name] {
+		return false
+	}
+	if agent.SourceApp != "" {
+		if s.AppID != agent.SourceApp {
+			return false
+		}
+		return policy.Mode != MCPPolicySelected || allowed[s.Name]
+	}
+	return !s.AppScoped
 }
 
 // stableServersJSON renders servers deterministically: slices in their declared

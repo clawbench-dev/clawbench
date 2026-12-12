@@ -392,8 +392,8 @@ func toolUpdateAgent(srv *mcp.Server, gw *Gateway) {
 			return nil, nil, fmt.Errorf("没有要修改的字段")
 		}
 		var updated agentRecord
-		if err := gw.Patch(ctx, "/api/agents", body, &updated); err != nil {
-			return nil, nil, err
+		if patchErr := gw.Patch(ctx, "/api/agents", body, &updated); patchErr != nil {
+			return nil, nil, patchErr
 		}
 		res, err := textResult(UpdateAgentResult{
 			// PATCH /api/agents 回的是完整的 model.Agent（不是差量），所以这里

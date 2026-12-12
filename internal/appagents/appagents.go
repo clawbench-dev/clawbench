@@ -154,12 +154,12 @@ func syncOne(reg *apphost.Registry, m *apphost.Manifest, a *apphost.AppAgent, ap
 
 	existing := findBySource(m.ID, a.ID)
 	if existing == nil {
-		return createAgent(reg, m, a, prompt, av, skills, mcp, manifestTools)
+		return createAgent(m, a, prompt, av, skills, mcp, manifestTools)
 	}
 	return updateAgent(existing, a, prompt, av, skills, mcp, manifestTools)
 }
 
-func createAgent(reg *apphost.Registry, m *apphost.Manifest, a *apphost.AppAgent, prompt, av string, skills []string, mcp model.MCPServerPolicy, manifestTools model.ToolPolicy) error {
+func createAgent(m *apphost.Manifest, a *apphost.AppAgent, prompt, av string, skills []string, mcp model.MCPServerPolicy, manifestTools model.ToolPolicy) error {
 	def := model.GetAgent(model.GetDefaultAgentID())
 	if def == nil {
 		return ErrNoDefaultAgent

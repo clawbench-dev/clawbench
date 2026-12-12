@@ -715,7 +715,7 @@ func appSkillLess(a, b Skill, appID string) bool {
 	return sourceLess(a.Source, b.Source)
 }
 
-// dedupe is dedupeWinners plus the injection rule.
+// dedupeForAgent is dedupeWinners plus the injection rule.
 //
 // The agent's OWN dot-directory is never injected: the agent already has those
 // skills, and re-injecting would duplicate the table it built itself.
@@ -725,13 +725,10 @@ func appSkillLess(a, b Skill, appID string) bool {
 // that directory itself (AutoLoadsNativeSkills). That flag is what keeps a
 // backend that really does read .agents/skills from receiving a second copy,
 // while a backend that does not read it can still get the skill by whitelist.
-func dedupe(candidates []Skill, ownDirs []string, autoLoads bool) []Skill {
-	return dedupeForAgent(candidates, ownDirs, autoLoads, nil)
-}
-
-// dedupeForAgent is dedupe with the app-agent name-collision rule. The
-// own-native exclusion is unchanged: it is about the backend loading its own
-// directory, not about app ownership.
+//
+// It also carries the app-agent name-collision rule. The own-native exclusion
+// is unchanged: it is about the backend loading its own directory, not about
+// app ownership.
 func dedupeForAgent(candidates []Skill, ownDirs []string, autoLoads bool, agent *model.Agent) []Skill {
 	winners := dedupeWinnersForAgent(candidates, agent)
 	out := make([]Skill, 0, len(winners))
@@ -860,16 +857,14 @@ func (r *Registry) CatalogFor(agentID, projectPath string) Catalog {
 		}
 		rest = append(rest, s)
 	}
-	for _, s := range dedupeWinners(builtins) {
-		out.Builtin = append(out.Builtin, s)
-	}
+	out.Builtin = append(out.Builtin, dedupeWinners(builtins)...)
 	for _, s := range dedupeWinnersForAgent(rest, agent) {
 		// A same-named non-builtin row is shown only when it is the app agent's
 		// own skill (that is the copy actually injected). Otherwise the built-in
 		// wins injection and the extra row would claim a switch that does
 		// nothing.
 		if builtinNames[canonicalName(s.Name)] {
-			ownApp := agent != nil && s.Source.Kind == SourceApp && s.Source.AppID == agent.SourceApp
+			ownApp := s.Source.Kind == SourceApp && s.Source.AppID == agent.SourceApp
 			if !ownApp {
 				continue
 			}

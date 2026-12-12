@@ -921,7 +921,7 @@ func main() { //nolint:gocognit,gocyclo // complex startup orchestration
 		fmt.Println("                    embedding program owns the binary)")
 		fmt.Println("  --mcp-server      Run as a stdio MCP server that forwards tool calls")
 		fmt.Println("                    to a running ClawBench (started by AI agents;")
-		fmt.Println("                    honours --data-dir)")
+		fmt.Println("                    honors --data-dir)")
 		fmt.Println("  --gen-cert        Generate a self-signed HTTPS certificate and exit")
 		fmt.Println("                    (add --host IP[,IP] for addresses to cover)")
 		fmt.Println("  --version         Print version and exit")

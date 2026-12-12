@@ -261,8 +261,7 @@ func describeMCPServers(servers []struct {
 	}
 
 	added, removed := diffNames(oldNames, newNames)
-	switch {
-	case len(added) == 0 && len(removed) == 0:
+	if len(added) == 0 && len(removed) == 0 {
 		return []string{"MCP 服务列表无变化"}
 	}
 	var parts []string

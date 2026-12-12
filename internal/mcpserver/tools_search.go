@@ -123,12 +123,12 @@ func (e toolEnv) gwFor(p projectArgs) *Gateway {
 }
 
 // clip 截断过长文本，避免一条命中就吃满上下文。
-func clip(s string, max int) string {
+func clip(s string, limit int) string {
 	r := []rune(s)
-	if max <= 0 || len(r) <= max {
+	if limit <= 0 || len(r) <= limit {
 		return s
 	}
-	return string(r[:max]) + "…"
+	return string(r[:limit]) + "…"
 }
 
 // formatTime 把时间格式化成 UTC 的 RFC3339；零值返回空串。
@@ -702,7 +702,7 @@ func (e toolEnv) queryUsage(ctx context.Context, _ *mcp.CallToolRequest, in quer
 
 	scope := "project"
 	if in.scopeAll() {
-		scope = "all"
+		scope = projectAll
 	}
 	q := url.Values{}
 	q.Set("start", start.Format(time.RFC3339))
@@ -742,7 +742,7 @@ func (e toolEnv) queryUsage(ctx context.Context, _ *mcp.CallToolRequest, in quer
 			MessageCnt int64             `json:"messageCnt"`
 		} `json:"rows"`
 	}
-	if err := e.gwFor(in.projectArgs).Get(ctx, "/api/usage/stats?"+q.Encode(), &raw); err != nil {
+	if err = e.gwFor(in.projectArgs).Get(ctx, "/api/usage/stats?"+q.Encode(), &raw); err != nil {
 		return nil, nil, errFromGateway(err)
 	}
 
@@ -861,8 +861,8 @@ func readUserGuide(_ context.Context, _ *mcp.CallToolRequest, in readUserGuideAr
 		chapters = filterChapters(chapters, topic)
 		if len(chapters) == 0 {
 			out.Note = fmt.Sprintf("no chapter matched %q; call again without topic to list every chapter", topic)
-			res, err := textResult(out)
-			return res, nil, err
+			res, resErr := textResult(out)
+			return res, nil, resErr
 		}
 	}
 	out.Chapters = chapters

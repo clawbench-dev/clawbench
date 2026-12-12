@@ -285,13 +285,14 @@ func catalogEntries() []catalogEntry {
 	catalogEntryOnce.Do(func() {
 		// 先清空：缓存被测试冲掉后会重跑，而下面是 append，
 		// 不清就会把每个工具记两遍（目录里出现重复项）。
-		catalog = nil
+		defs := collectAll()
+		catalog = make([]catalogEntry, 0, len(defs))
 		readOnlyNames = nil
 		groupOrder := map[string]int{}
 		for i, g := range Groups() {
 			groupOrder[g] = i
 		}
-		for _, d := range collectAll() {
+		for _, d := range defs {
 			name := d.tool.Name
 			if _, ok := toolMetas[name]; !ok {
 				// 有工具没登记元数据：宁可在启动期炸掉，也不要悄悄少一个工具

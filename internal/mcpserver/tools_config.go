@@ -15,6 +15,14 @@ import (
 // 里 CommandMCP 的注释：PATCH /api/config 同时能改密码、TLS 证书、端口、TTS 与
 // 模型密钥……一个通用「改配置」工具等于把这些钥匙一起交给模型。
 // 后续任何人想「顺手」把它扩成通用工具，请先回去读那段注释。
+
+// MCP 启用策略的三种取值（与主进程 MCPServerPolicy.Mode 同口径）。
+const (
+	mcpModeAll      = "all"
+	mcpModeNone     = "none"
+	mcpModeSelected = "selected"
+)
+
 func init() {
 	register(toolsConfig)
 	register(toolsAgentMCPPolicy)
@@ -242,8 +250,8 @@ func mergeSecretMap(incoming, prev map[string]string) map[string]string {
 	out := make(map[string]string, len(incoming))
 	for k, v := range incoming {
 		if isMasked(v) {
-			if real, ok := prev[k]; ok {
-				out[k] = real
+			if prevVal, ok := prev[k]; ok {
+				out[k] = prevVal
 				continue
 			}
 		}
@@ -316,7 +324,7 @@ func toolsAgentMCPPolicy(srv *mcp.Server, gw *Gateway) {
 		}
 
 		// 先核对智能体存在，否则主进程的 404 文本对模型不够直观。
-		if _, err := fetchAgentByID(ctx, gw, args.AgentID); err != nil {
+		if _, err = fetchAgentByID(ctx, gw, args.AgentID); err != nil {
 			return nil, nil, err
 		}
 		all, err := fetchMCPServers(ctx, gw)
@@ -328,7 +336,7 @@ func toolsAgentMCPPolicy(srv *mcp.Server, gw *Gateway) {
 		for _, n := range names {
 			known[n] = true
 		}
-		if normalized.Mode == "selected" {
+		if normalized.Mode == mcpModeSelected {
 			if len(normalized.Names) == 0 {
 				return nil, nil, fmt.Errorf("mode=selected 时 names 不能为空；要关闭 MCP 请用 mode=none")
 			}
@@ -346,8 +354,8 @@ func toolsAgentMCPPolicy(srv *mcp.Server, gw *Gateway) {
 		var resp agentRecord
 		// 修改智能体的唯一端点是 PATCH /api/agents，id 在 body 里
 		// （/api/agents/{id} 只有子路由，没有自身的 PATCH）。
-		if err := gw.Patch(ctx, "/api/agents", body, &resp); err != nil {
-			return nil, nil, err
+		if patchErr := gw.Patch(ctx, "/api/agents", body, &resp); patchErr != nil {
+			return nil, nil, patchErr
 		}
 		res, err := textResult(buildAgentMCPPolicyResult(resp, names))
 		return res, nil, err
@@ -366,11 +374,11 @@ func serverNames(defs []mcpServerDef) []string {
 // normalizePolicy 校验并归一化策略。
 func normalizePolicy(p mcpPolicy) (mcpPolicy, error) {
 	switch p.Mode {
-	case "", "all":
-		return mcpPolicy{Mode: "all"}, nil
-	case "none":
-		return mcpPolicy{Mode: "none"}, nil
-	case "selected":
+	case "", mcpModeAll:
+		return mcpPolicy{Mode: mcpModeAll}, nil
+	case mcpModeNone:
+		return mcpPolicy{Mode: mcpModeNone}, nil
+	case mcpModeSelected:
 		// 去重 + 去空白，顺序按调用方给的顺序。
 		seen := make(map[string]bool, len(p.Names))
 		names := make([]string, 0, len(p.Names))
@@ -382,7 +390,7 @@ func normalizePolicy(p mcpPolicy) (mcpPolicy, error) {
 			seen[n] = true
 			names = append(names, n)
 		}
-		return mcpPolicy{Mode: "selected", Names: names}, nil
+		return mcpPolicy{Mode: mcpModeSelected, Names: names}, nil
 	default:
 		return mcpPolicy{}, fmt.Errorf("policy.mode 必须是 all、none 或 selected，收到 %q", p.Mode)
 	}
@@ -409,21 +417,21 @@ func buildAgentMCPPolicyResult(agent agentRecord, globalNames []string) agentMCP
 // MCPServerPolicy.Normalized 同口径（零值不能等于 none）。
 func normalizeOrAll(p mcpPolicy) mcpPolicy {
 	switch p.Mode {
-	case "none":
-		return mcpPolicy{Mode: "none"}
-	case "selected":
-		return mcpPolicy{Mode: "selected", Names: p.Names}
+	case mcpModeNone:
+		return mcpPolicy{Mode: mcpModeNone}
+	case mcpModeSelected:
+		return mcpPolicy{Mode: mcpModeSelected, Names: p.Names}
 	default:
-		return mcpPolicy{Mode: "all"}
+		return mcpPolicy{Mode: mcpModeAll}
 	}
 }
 
 // resolveAllowedServers 按策略过滤全局服务名（保持全局列表顺序）。
 func resolveAllowedServers(policy mcpPolicy, globalNames []string) []string {
 	switch policy.Mode {
-	case "none":
+	case mcpModeNone:
 		return []string{}
-	case "selected":
+	case mcpModeSelected:
 		selected := make(map[string]bool, len(policy.Names))
 		for _, n := range policy.Names {
 			selected[n] = true

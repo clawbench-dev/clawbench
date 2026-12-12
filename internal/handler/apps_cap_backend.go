@@ -69,7 +69,7 @@ func decodePlatformRequest(w http.ResponseWriter, r *http.Request, req *appPlatf
 	if tokenID, _, ok := appTokenIdentity(r); ok {
 		if req.AppID != "" && req.AppID != tokenID {
 			writeJSON(w, http.StatusForbidden, map[string]string{
-				"error": "app token does not match appId",
+				strReqError: "app token does not match appId",
 			})
 			return false
 		}
@@ -127,7 +127,7 @@ func appRequestAllowed(w http.ResponseWriter, r *http.Request) bool {
 		// 没有项目就不知道它要动谁的数据。项目由令牌决定，请求头说了不算。
 		if project == "" {
 			writeJSON(w, http.StatusForbidden, map[string]string{
-				"error": "an app token must be used with a project context",
+				strReqError: "an app token must be used with a project context",
 			})
 			return false
 		}
@@ -203,24 +203,24 @@ func shareWorkspaceFile(c *appCall, rel string) error {
 	}
 	if ws == "" {
 		writeJSON(c.Response, http.StatusBadRequest, map[string]string{
-			"error": "this app has no workspace: share links point inside it",
+			strReqError: "this app has no workspace: share links point inside it",
 		})
 		return nil
 	}
 	abs, err := apphost.ResolveExistingPath(ws, rel)
 	if err != nil {
 		writeJSON(c.Response, http.StatusForbidden, map[string]string{
-			"error": "path escapes the app workspace",
+			strReqError: "path escapes the app workspace",
 		})
 		return nil //nolint:nilerr // the failure is already written as the response
 	}
 	if st, statErr := os.Stat(abs); statErr != nil || st.IsDir() {
-		writeJSON(c.Response, http.StatusNotFound, map[string]string{"error": "not a shareable file"})
+		writeJSON(c.Response, http.StatusNotFound, map[string]string{strReqError: "not a shareable file"})
 		return nil //nolint:nilerr // the failure is already written as the response
 	}
 	token, _, err := service.UpsertFileShare(abs, filepath.Base(abs), filepath.Dir(abs), c.ProjectPath)
 	if err != nil {
-		writeJSON(c.Response, http.StatusInternalServerError, map[string]string{"error": "cannot create share link"})
+		writeJSON(c.Response, http.StatusInternalServerError, map[string]string{strReqError: "cannot create share link"})
 		return nil //nolint:nilerr // the failure is already written as the response
 	}
 	writeJSON(c.Response, http.StatusOK, map[string]any{"token": token, "url": "/share/" + token})
@@ -248,11 +248,11 @@ func ServeAppScript(w http.ResponseWriter, r *http.Request) {
 // runWorkspaceScript 是脚本能力的唯一实现。
 func runWorkspaceScript(c *appCall, script string, timeoutMs int) error {
 	if strings.TrimSpace(script) == "" {
-		writeJSON(c.Response, http.StatusBadRequest, map[string]string{"error": "script is empty"})
+		writeJSON(c.Response, http.StatusBadRequest, map[string]string{strReqError: "script is empty"})
 		return nil
 	}
 	if len(script) > appScriptMaxScript {
-		writeJSON(c.Response, http.StatusBadRequest, map[string]string{"error": "script is too long"})
+		writeJSON(c.Response, http.StatusBadRequest, map[string]string{strReqError: "script is too long"})
 		return nil
 	}
 	timeout := appScriptDefaultTimeout
@@ -268,7 +268,7 @@ func runWorkspaceScript(c *appCall, script string, timeoutMs int) error {
 	}
 	if ws == "" {
 		writeJSON(c.Response, http.StatusBadRequest, map[string]string{
-			"error": "this app has no workspace: scripts run there",
+			strReqError: "this app has no workspace: scripts run there",
 		})
 		return nil
 	}

@@ -320,6 +320,48 @@ func (m *Manifest) Validate() error {
 	if err := m.deriveKind(); err != nil {
 		return err
 	}
+	if err := m.normalizeMetadata(); err != nil {
+		return err
+	}
+
+	if err := m.validateKindFields(); err != nil {
+		return err
+	}
+
+	// 旧写法先并进新字段，之后所有判断只看 Cards。
+	m.normalizeCards()
+	if m.conflictLegacyAndCards {
+		return fmt.Errorf(`declare either "cards" or the legacy "card", not both`)
+	}
+
+	if m.Hidden && len(m.Cards) == 0 {
+		return fmt.Errorf("hidden requires a card declaration: a hidden app with no card is unreachable")
+	}
+
+	if err := m.validateCapabilities(); err != nil {
+		return err
+	}
+
+	if len(m.Cards) > 0 {
+		if err := m.validateCards(); err != nil {
+			return err
+		}
+	}
+
+	if err := m.validateOutbound(); err != nil {
+		return err
+	}
+
+	if err := m.validateAgents(); err != nil {
+		return err
+	}
+
+	return m.validateMCP()
+}
+
+// normalizeMetadata validates and trims the free-text fields (name, version,
+// author) that every app carries.
+func (m *Manifest) normalizeMetadata() error {
 	if strings.TrimSpace(m.Name) == "" {
 		return fmt.Errorf("name is required")
 	}
@@ -338,44 +380,19 @@ func (m *Manifest) Validate() error {
 		}
 		m.Author = a
 	}
+	return nil
+}
 
-	if err := m.validateKindFields(); err != nil {
-		return err
-	}
-
-	// 旧写法先并进新字段，之后所有判断只看 Cards。
-	m.normalizeCards()
-	if m.conflictLegacyAndCards {
-		return fmt.Errorf(`declare either "cards" or the legacy "card", not both`)
-	}
-
-	if m.Hidden && len(m.Cards) == 0 {
-		return fmt.Errorf("hidden requires a card declaration: a hidden app with no card is unreachable")
-	}
-
-	// 能力名必须出现在能力表里。写错一个字母时，应用会在第一次调用才 403；
-	// 这里在装的时候就报出来，并告诉它有哪些可选。
+// validateCapabilities rejects capability names that are not in the table.
+// 写错一个字母时，应用会在第一次调用才 403；这里在装的时候就报出来，并告诉
+// 它有哪些可选。
+func (m *Manifest) validateCapabilities() error {
 	for _, name := range m.Capabilities {
 		if !IsKnownCapability(name) {
 			return fmt.Errorf("capabilities: %q is unknown (known: %s)", name, strings.Join(KnownCapabilities(), ", "))
 		}
 	}
-
-	if len(m.Cards) > 0 {
-		if err := m.validateCards(); err != nil {
-			return err
-		}
-	}
-
-	if err := m.validateOutbound(); err != nil {
-		return err
-	}
-
-	if err := m.validateAgents(); err != nil {
-		return err
-	}
-
-	return m.validateMCP()
+	return nil
 }
 
 // outboundMethodsAccepted 是允许声明的 HTTP 方法。
@@ -621,62 +638,86 @@ func (m *Manifest) validateAgents() error {
 	seenName := make(map[string]bool, len(m.Agents))
 
 	for i := range m.Agents {
-		a := &m.Agents[i]
-		field := fmt.Sprintf("agents[%d]", i)
+		if err := validateAgent(i, &m.Agents[i], mcpNames, seenID, seenName); err != nil {
+			return err
+		}
+	}
+	return nil
+}
 
-		if !agentKeyPattern.MatchString(a.ID) {
-			return fmt.Errorf("%s: id %q is invalid: lowercase letters, digits and hyphens, 1-48 chars, not starting or ending with a hyphen", field, a.ID)
-		}
-		if seenID[a.ID] {
-			return fmt.Errorf("%s: id %q is duplicated", field, a.ID)
-		}
-		seenID[a.ID] = true
+// validateAgent checks one persona declaration and records its id and name in
+// the per-manifest sets used for duplicate detection.
+func validateAgent(i int, a *AppAgent, mcpNames, seenID, seenName map[string]bool) error {
+	field := fmt.Sprintf("agents[%d]", i)
 
-		name := strings.TrimSpace(a.Name)
-		if name == "" {
-			return fmt.Errorf("%s (%s): name is required", field, a.ID)
-		}
-		if utf8.RuneCountInString(name) > maxAgentNameRunes {
-			return fmt.Errorf("%s (%s): name is longer than %d characters", field, a.ID, maxAgentNameRunes)
-		}
-		if seenName[name] {
-			return fmt.Errorf("%s: name %q is duplicated inside this app", field, name)
-		}
-		seenName[name] = true
+	if !agentKeyPattern.MatchString(a.ID) {
+		return fmt.Errorf("%s: id %q is invalid: lowercase letters, digits and hyphens, 1-48 chars, not starting or ending with a hyphen", field, a.ID)
+	}
+	if seenID[a.ID] {
+		return fmt.Errorf("%s: id %q is duplicated", field, a.ID)
+	}
+	seenID[a.ID] = true
 
-		if utf8.RuneCountInString(a.Description) > maxAgentDescRunes {
-			return fmt.Errorf("%s (%s): description is longer than %d characters", field, a.ID, maxAgentDescRunes)
-		}
+	name := strings.TrimSpace(a.Name)
+	if name == "" {
+		return fmt.Errorf("%s (%s): name is required", field, a.ID)
+	}
+	if utf8.RuneCountInString(name) > maxAgentNameRunes {
+		return fmt.Errorf("%s (%s): name is longer than %d characters", field, a.ID, maxAgentNameRunes)
+	}
+	if seenName[name] {
+		return fmt.Errorf("%s: name %q is duplicated inside this app", field, name)
+	}
+	seenName[name] = true
 
-		hasPrompt := strings.TrimSpace(a.Prompt) != ""
-		hasFile := strings.TrimSpace(a.PromptFile) != ""
-		if hasPrompt == hasFile {
-			return fmt.Errorf(`%s (%s): declare exactly one of "prompt" and "promptFile"`, field, a.ID)
-		}
-		if hasPrompt {
-			if len(a.Prompt) > MaxAppAgentPromptBytes {
-				return fmt.Errorf("%s (%s): prompt is larger than 32KB", field, a.ID)
-			}
-			if model.PromptLooksLikeOverride(a.Prompt) {
-				return fmt.Errorf("%s (%s): prompt tries to override the platform instructions", field, a.ID)
-			}
-		}
-		if hasFile && !safeAppRelPath(a.PromptFile) {
-			return fmt.Errorf("%s (%s): promptFile %q must be a relative path inside the app", field, a.ID, a.PromptFile)
-		}
-		if a.Avatar != "" && !safeAppRelPath(a.Avatar) {
-			return fmt.Errorf("%s (%s): avatar %q must be a relative path inside the app", field, a.ID, a.Avatar)
-		}
+	if utf8.RuneCountInString(a.Description) > maxAgentDescRunes {
+		return fmt.Errorf("%s (%s): description is longer than %d characters", field, a.ID, maxAgentDescRunes)
+	}
 
-		for _, skill := range a.Skills {
-			if !safeAppRelPath(skill) {
-				return fmt.Errorf("%s (%s): skill %q is not a valid directory name", field, a.ID, skill)
-			}
+	if err := validateAgentPrompt(field, a); err != nil {
+		return err
+	}
+	if err := validateAgentAssets(field, a); err != nil {
+		return err
+	}
+	for _, name := range a.MCP {
+		if !mcpNames[name] {
+			return fmt.Errorf("%s (%s): mcp %q is not declared in this app's mcp list", field, a.ID, name)
 		}
-		for _, name := range a.MCP {
-			if !mcpNames[name] {
-				return fmt.Errorf("%s (%s): mcp %q is not declared in this app's mcp list", field, a.ID, name)
-			}
+	}
+	return nil
+}
+
+// validateAgentPrompt enforces "exactly one of prompt and promptFile" plus the
+// size and injection guards on an inline prompt.
+func validateAgentPrompt(field string, a *AppAgent) error {
+	hasPrompt := strings.TrimSpace(a.Prompt) != ""
+	hasFile := strings.TrimSpace(a.PromptFile) != ""
+	if hasPrompt == hasFile {
+		return fmt.Errorf(`%s (%s): declare exactly one of "prompt" and "promptFile"`, field, a.ID)
+	}
+	if hasPrompt {
+		if len(a.Prompt) > MaxAppAgentPromptBytes {
+			return fmt.Errorf("%s (%s): prompt is larger than 32KB", field, a.ID)
+		}
+		if model.PromptLooksLikeOverride(a.Prompt) {
+			return fmt.Errorf("%s (%s): prompt tries to override the platform instructions", field, a.ID)
+		}
+	}
+	if hasFile && !safeAppRelPath(a.PromptFile) {
+		return fmt.Errorf("%s (%s): promptFile %q must be a relative path inside the app", field, a.ID, a.PromptFile)
+	}
+	return nil
+}
+
+// validateAgentAssets checks the avatar and skill paths stay inside the app.
+func validateAgentAssets(field string, a *AppAgent) error {
+	if a.Avatar != "" && !safeAppRelPath(a.Avatar) {
+		return fmt.Errorf("%s (%s): avatar %q must be a relative path inside the app", field, a.ID, a.Avatar)
+	}
+	for _, skill := range a.Skills {
+		if !safeAppRelPath(skill) {
+			return fmt.Errorf("%s (%s): skill %q is not a valid directory name", field, a.ID, skill)
 		}
 	}
 	return nil

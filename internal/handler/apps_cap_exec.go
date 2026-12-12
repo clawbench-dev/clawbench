@@ -77,7 +77,7 @@ func execFileRead(c *appCall) error {
 	}
 	abs, err := apphost.ResolveExistingPath(projectPath, p.Path)
 	if err != nil {
-		writeJSON(c.Response, 403, map[string]string{"error": "path escapes the project"})
+		writeJSON(c.Response, 403, map[string]string{strReqError: "path escapes the project"})
 		return nil //nolint:nilerr // the failure is already written as the response
 	}
 	data, err := os.ReadFile(abs)
@@ -155,7 +155,8 @@ func execFileWrite(c *appCall) error {
 	}
 	abs, err := resolveAppWritePath(projectPath, p.Path)
 	if err != nil {
-		writeJSON(c.Response, http.StatusForbidden, map[string]string{"error": err.Error()})
+		writeJSON(c.Response, http.StatusForbidden, map[string]string{strReqError: err.Error()})
+		//nolint:nilerr // 错误已经写进 HTTP 响应，能力调用不再向平台冒泡
 		return nil
 	}
 	if err := writeFileAtomic(abs, p.Content); err != nil {
@@ -165,7 +166,7 @@ func execFileWrite(c *appCall) error {
 		case errors.Is(err, fs.ErrPermission):
 			writeLocalizedErrorf(c.Response, c.Request, http.StatusForbidden, "AccessDenied")
 		default:
-			writeJSON(c.Response, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			writeJSON(c.Response, http.StatusInternalServerError, map[string]string{strReqError: err.Error()})
 		}
 		return nil
 	}
@@ -344,7 +345,7 @@ func execFileUpload(c *appCall) error {
 func execTaskWrite(c *appCall) error {
 	if c.Manifest.Kind != apphost.KindHosted {
 		writeJSON(c.Response, 400, map[string]string{
-			"error": "frontend apps cannot register tasks: their scripts would have nowhere to run",
+			strReqError: "frontend apps cannot register tasks: their scripts would have nowhere to run",
 		})
 		return nil
 	}
@@ -389,27 +390,27 @@ func createAppTask(c *appCall, name, cron, script string, timeout int) error {
 	name = strings.TrimSpace(name)
 	script = strings.TrimSpace(script)
 	if name == "" {
-		writeJSON(c.Response, 400, map[string]string{"error": "name is required"})
+		writeJSON(c.Response, 400, map[string]string{strReqError: "name is required"})
 		return nil
 	}
 	if cron == "" {
-		writeJSON(c.Response, 400, map[string]string{"error": "cron is required"})
+		writeJSON(c.Response, 400, map[string]string{strReqError: "cron is required"})
 		return nil
 	}
 	if script == "" {
-		writeJSON(c.Response, 400, map[string]string{"error": "script is required: app-created tasks may only run a script"})
+		writeJSON(c.Response, 400, map[string]string{strReqError: "script is required: app-created tasks may only run a script"})
 		return nil
 	}
 	if len(script) > appTaskMaxScript {
-		writeJSON(c.Response, 400, map[string]string{"error": "script is too long"})
+		writeJSON(c.Response, 400, map[string]string{strReqError: "script is too long"})
 		return nil
 	}
 	if strings.TrimSpace(c.ProjectPath) == "" {
-		writeJSON(c.Response, 400, map[string]string{"error": "no project selected"})
+		writeJSON(c.Response, 400, map[string]string{strReqError: "no project selected"})
 		return nil
 	}
 	if service.GlobalScheduler == nil {
-		writeJSON(c.Response, 503, map[string]string{"error": "scheduler is not running"})
+		writeJSON(c.Response, 503, map[string]string{strReqError: "scheduler is not running"})
 		return nil
 	}
 	task := &model.ScheduledTask{
@@ -425,7 +426,7 @@ func createAppTask(c *appCall, name, cron, script string, timeout int) error {
 		Status:        "active",
 	}
 	if err := service.GlobalScheduler.AddTask(task); err != nil {
-		writeJSON(c.Response, 400, map[string]string{"error": err.Error()})
+		writeJSON(c.Response, 400, map[string]string{strReqError: err.Error()})
 		return nil //nolint:nilerr // the failure is already written as the response
 	}
 	writeJSON(c.Response, 200, map[string]any{"task": task})

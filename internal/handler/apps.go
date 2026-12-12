@@ -152,7 +152,7 @@ const appPrefixPath = "/api/apps/"
 func requireAppHost(w http.ResponseWriter) bool {
 	if appHost == nil {
 		writeJSON(w, http.StatusServiceUnavailable, map[string]string{
-			"error": "app hosting is not enabled",
+			strReqError: "app hosting is not enabled",
 		})
 		return false
 	}
@@ -304,13 +304,13 @@ func ServeAppStart(w http.ResponseWriter, r *http.Request) {
 		// 是服务端故障，报 500。一律 400 会让用户以为是自己写错了请求。
 		switch {
 		case errors.Is(err, apphost.ErrAppNotFound):
-			writeJSON(w, http.StatusNotFound, map[string]string{"error": err.Error()})
+			writeJSON(w, http.StatusNotFound, map[string]string{strReqError: err.Error()})
 		case errors.Is(err, apphost.ErrNoProcess):
-			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			writeJSON(w, http.StatusBadRequest, map[string]string{strReqError: err.Error()})
 		case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
-			writeJSON(w, http.StatusRequestTimeout, map[string]string{"error": err.Error()})
+			writeJSON(w, http.StatusRequestTimeout, map[string]string{strReqError: err.Error()})
 		default:
-			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			writeJSON(w, http.StatusInternalServerError, map[string]string{strReqError: err.Error()})
 		}
 		return
 	}
@@ -332,7 +332,7 @@ func ServeAppStop(w http.ResponseWriter, r *http.Request) {
 	}
 	rt, err := appHost.Supervisor.Stop(r.Context(), id)
 	if err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		writeJSON(w, http.StatusBadRequest, map[string]string{strReqError: err.Error()})
 		return
 	}
 	writeJSON(w, http.StatusOK, rt)
@@ -352,7 +352,7 @@ func ServeAppStatus(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if _, ok := appHost.Registry.Get(id); !ok {
-		writeJSON(w, http.StatusNotFound, map[string]string{"error": "app not found"})
+		writeJSON(w, http.StatusNotFound, map[string]string{strReqError: errAppNotFound})
 		return
 	}
 	writeJSON(w, http.StatusOK, appHost.Supervisor.Runtime(id))
@@ -397,7 +397,7 @@ func ServeAppUI(w http.ResponseWriter, r *http.Request) {
 	// 词法上完全合法的路径也能把外面的文件发出去。
 	full, err := apphost.ResolveExistingPath(appDir, rel)
 	if err != nil {
-		writeJSON(w, http.StatusForbidden, map[string]string{"error": "path escapes the app directory"})
+		writeJSON(w, http.StatusForbidden, map[string]string{strReqError: "path escapes the app directory"})
 		return
 	}
 
@@ -445,13 +445,13 @@ func ServeAppProxy(w http.ResponseWriter, r *http.Request) {
 
 	m, ok := appHost.Registry.Get(id)
 	if !ok {
-		writeJSON(w, http.StatusNotFound, map[string]string{"error": "app not found"})
+		writeJSON(w, http.StatusNotFound, map[string]string{strReqError: errAppNotFound})
 		return
 	}
 	if m.Kind != apphost.KindHosted {
 		// 纯前端应用没有端口可转发；它的页面走 /ui/，数据走 /invoke。
 		writeJSON(w, http.StatusBadRequest, map[string]string{
-			"error": "app has no backend to proxy to",
+			strReqError: "app has no backend to proxy to",
 		})
 		return
 	}
@@ -459,8 +459,8 @@ func ServeAppProxy(w http.ResponseWriter, r *http.Request) {
 	rt := appHost.Supervisor.Runtime(id)
 	if rt.State != apphost.StateRunning || rt.Port == 0 {
 		writeJSON(w, http.StatusConflict, map[string]any{
-			"error":   "app is not running",
-			"runtime": rt,
+			strReqError: "app is not running",
+			"runtime":   rt,
 		})
 		return
 	}
@@ -571,7 +571,7 @@ func appProxyFor(r *http.Request, id string, port int, token string) *httputil.R
 		},
 		ErrorHandler: func(w http.ResponseWriter, req *http.Request, err error) {
 			writeJSON(w, http.StatusBadGateway, map[string]string{
-				"error": "app did not respond: " + err.Error(),
+				strReqError: "app did not respond: " + err.Error(),
 			})
 		},
 	}
@@ -631,7 +631,7 @@ func ServeAppInvoke(w http.ResponseWriter, r *http.Request) {
 	spec, ok := capabilityName(req.Capability)
 	if !ok || !spec.Invoke {
 		writeJSON(w, http.StatusForbidden, map[string]string{
-			"error": "capability " + req.Capability + " is not available to frontend apps",
+			strReqError: "capability " + req.Capability + " is not available to frontend apps",
 		})
 		return
 	}
@@ -643,7 +643,7 @@ func ServeAppInvoke(w http.ResponseWriter, r *http.Request) {
 	// 清单里没声明一律拒绝：白名单，不是黑名单。
 	if !c.Manifest.HasCapability(c.Capability.Name) {
 		writeJSON(w, http.StatusForbidden, map[string]string{
-			"error": "capability " + c.Capability.Name + " is not declared in the app manifest",
+			strReqError: "capability " + c.Capability.Name + " is not declared in the app manifest",
 		})
 		return
 	}
@@ -774,13 +774,13 @@ func ServeAppDelete(w http.ResponseWriter, r *http.Request) {
 	// 技能 / MCP 全失效」的半坏状态；而删智能体失败（有会话在跑、它正好是默认）
 	// 时目录还在，用户可以处理完再删。
 	if err := appagents.DeleteForApp(id); err != nil {
-		writeJSON(w, http.StatusConflict, map[string]string{"error": err.Error()})
+		writeJSON(w, http.StatusConflict, map[string]string{strReqError: err.Error()})
 		return
 	}
 
 	if err := appHost.Registry.Remove(id); err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{
-			"error": err.Error(),
+			strReqError: err.Error(),
 		})
 		return
 	}

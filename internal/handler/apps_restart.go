@@ -30,11 +30,11 @@ func ServeAppRestartOnFailure(w http.ResponseWriter, r *http.Request) {
 	}
 	m, ok := appHost.Registry.Get(id)
 	if !ok {
-		writeJSON(w, http.StatusNotFound, map[string]string{"error": "app not found"})
+		writeJSON(w, http.StatusNotFound, map[string]string{strReqError: errAppNotFound})
 		return
 	}
 	if m.Kind != apphost.KindHosted {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "frontend apps have no process"})
+		writeJSON(w, http.StatusBadRequest, map[string]string{strReqError: "frontend apps have no process"})
 		return
 	}
 
@@ -50,7 +50,7 @@ func ServeAppRestartOnFailure(w http.ResponseWriter, r *http.Request) {
 	}
 
 	if err := writeManifestRestartOnFailure(appHost.Registry.Dir(id), *req.RestartOnFailure); err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		writeJSON(w, http.StatusInternalServerError, map[string]string{strReqError: err.Error()})
 		return
 	}
 	// The on-disk manifest changed: reload so the next Start sees it, and keep
@@ -71,7 +71,7 @@ func writeManifestRestartOnFailure(dir string, on bool) error {
 		return err
 	}
 	var doc map[string]json.RawMessage
-	if err := json.Unmarshal(raw, &doc); err != nil {
+	if err = json.Unmarshal(raw, &doc); err != nil {
 		return fmt.Errorf("manifest.json: %w", err)
 	}
 	doc["restartOnFailure"], err = json.Marshal(on)

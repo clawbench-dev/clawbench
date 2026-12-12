@@ -73,17 +73,17 @@ var modeTierByID = map[string]map[string]int{
 		// "auto" has no tier, for the same reason as claude's.
 	},
 	"codex": {
-		"readonly":       TierReadOnly,
-		"workspacewrite": TierAutoEdit,
+		"readonly":        TierReadOnly,
+		"workspacewrite":  TierAutoEdit,
 		"agentfullaccess": TierFullAccess,
 		// "agent" is Codex's own review loop, not a permission level.
 	},
 	"commandcode": {
-		"plan":        TierReadOnly,
-		"default":     TierAskFirst,
+		"plan":       TierReadOnly,
+		"default":    TierAskFirst,
 		"autoaccept": TierAutoEdit,
 		"dontask":    TierFullAccess,
-		"bypass":      TierFullAccess,
+		"bypass":     TierFullAccess,
 	},
 	"copilot": {},
 	"cursor": {
@@ -96,14 +96,14 @@ var modeTierByID = map[string]map[string]int{
 		// and keeps its own name.
 	},
 	"doubao": {
-		"plan":               TierReadOnly,
-		"default":            TierAskFirst,
+		"plan":              TierReadOnly,
+		"default":           TierAskFirst,
 		"bypasspermissions": TierFullAccess,
 	},
-	"dsh":       {},
-	"grok":      {},
+	"dsh":  {},
+	"grok": {},
 	"hermes": {
-		"default":      TierAskFirst,
+		"default":     TierAskFirst,
 		"acceptedits": TierAutoEdit,
 		"dontask":     TierFullAccess,
 	},
@@ -118,7 +118,7 @@ var modeTierByID = map[string]map[string]int{
 		"plan":  TierReadOnly,
 		// "compose" is a MiMo-specific authoring mode, not a permission level.
 	},
-	"minimax": {},
+	"minimax":  {},
 	"openclaw": {},
 	"opencode": {
 		"build": TierAutoEdit,
@@ -131,15 +131,15 @@ var modeTierByID = map[string]map[string]int{
 		"bypasspermissions": TierFullAccess,
 		"plan":              TierReadOnly,
 	},
-	"qodercn":   {},
-	"qwen":      {},
-	"trae":      {},
+	"qodercn": {},
+	"qwen":    {},
+	"trae":    {},
 	"zcode": {
-		"plan":    TierReadOnly,
-		"build":   TierAutoEdit,
-		"edit":    TierAskFirst,
-		"yolo":    TierFullAccess,
-		// "guarded" adds a review gate on top of the agent's own behaviour; it
+		"plan":  TierReadOnly,
+		"build": TierAutoEdit,
+		"edit":  TierAskFirst,
+		"yolo":  TierFullAccess,
+		// "guarded" adds a review gate on top of the agent's own behavior; it
 		// is not a rung on the permission scale.
 	},
 }
@@ -160,7 +160,7 @@ func ModeTier(backendID, modeID string) int {
 // underscore split ("dontAsk" / "dont-ask" / "dont_ask").
 func normalizeModeID(id string) string {
 	out := make([]byte, 0, len(id))
-	for i := 0; i < len(id); i++ {
+	for i := range len(id) {
 		c := id[i]
 		switch c {
 		case '-', '_', ' ':

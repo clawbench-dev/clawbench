@@ -106,7 +106,7 @@ func ServeAppDetail(w http.ResponseWriter, r *http.Request) {
 		// 它不在 apps 里，只在 broken 里。
 		reason, isBroken := appHost.Registry.Broken()[id]
 		if !isBroken {
-			writeJSON(w, http.StatusNotFound, map[string]string{"error": "app not found"})
+			writeJSON(w, http.StatusNotFound, map[string]string{strReqError: errAppNotFound})
 			return
 		}
 		writeJSON(w, http.StatusOK, appDetail{
@@ -189,7 +189,7 @@ func ServeAppLog(w http.ResponseWriter, r *http.Request) {
 	}
 	m, ok := appHost.Registry.Get(id)
 	if !ok {
-		writeJSON(w, http.StatusNotFound, map[string]string{"error": "app not found"})
+		writeJSON(w, http.StatusNotFound, map[string]string{strReqError: errAppNotFound})
 		return
 	}
 	if m.Kind != apphost.KindHosted {
@@ -207,7 +207,7 @@ func ServeAppLog(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusOK, map[string]any{"lines": []string{}})
 			return
 		}
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		writeJSON(w, http.StatusInternalServerError, map[string]string{strReqError: err.Error()})
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"lines": lines})
@@ -221,7 +221,7 @@ func tailLines(path string, maxLines, maxBytes int) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 
 	st, err := f.Stat()
 	if err != nil {
