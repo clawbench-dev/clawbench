@@ -493,6 +493,34 @@ SDK、语音桥、拖拽坐标回传全是为这一个限制服务的。
 - 智能体重名、技能目录不存在、MCP 名字不在 `mcp[]` 里、提示词文件和正文同时写或
   都不写，都会让安装失败。一个应用最多 20 个智能体。
 
+### 智能体的空状态页（2026-12-12）
+
+智能体自己可以带一个欢迎模块：新建会话、一条消息都没有时，平台把聊天区那块
+空状态交给它画。
+
+- **清单**：`agents[].welcome`，相对应用目录的 JS 文件，导出 `mount(root, ctx)`
+  并返回卸载函数。契约与聊天卡片相同，宿主是 `AppWelcomeHost.vue`，模块加载、
+  缓存、主题 / 语言重挂都复用卡片那套。
+- **多智能体**：字段在**每个智能体**上，不是应用级。平台按
+  `(source_app, source_key)` 精确解析（`web/src/utils/appWelcome.ts`），不会把
+  A 的页面给 B；两个智能体可以指向同一个文件，模块用 `ctx.agent.key` 区分。
+- **入口怎么到前端**：`/api/apps` 的智能体摘要带 `welcome`（`appagents.SummariesFor`
+  从清单拼，**不落库**）；应用列表同时带 `version`，模块地址用它做缓存失效。
+- **什么时候挂**：单聊、无消息、当前智能体来自已安装应用且声明了 `welcome`、
+  不是只读分享页。群聊的空状态解释 host / free 两种路由，不参与。
+- **降级**：文件 404、没有 `mount`、`mount` 抛错、8 秒超时，都退回平台默认卡
+  （默认卡同时是加载期间的占位，不会先白一屏）。
+- **上下文**：卡片的 `ctx` 去掉 `readCard` / `act`，加 `agent` 与
+  `host.injectChat(text, files?)`。快捷问题只填进输入框，不自动发送——复用
+  `chatInputInjection`，与应用页面的 `chat.inject` 同一语义。
+- **布局**：平台给宽度上限（560dp）和滚动，模块只填内容区；不能用
+  `justify-content: center` 做居中（内容超高会裁掉顶部），外壳用滚动 + `margin: auto`。
+- **安装校验**：路径必须在应用内、文件必须存在、≤256KB，否则安装失败。缺文件
+  静默退回默认卡会让作者以为自己的页面生效了。
+
+开发文档见 [`docs/app-dev/welcome.md`](../../app-dev/welcome.md)，样例见
+`hosted-apps-dev/todo-app/welcome.js`。
+
 ### 技能 / MCP 作用域
 
 应用声明了 `agents`，它的技能和 MCP 就只给这些智能体；没声明 `agents` 的老应用

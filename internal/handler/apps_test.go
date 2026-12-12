@@ -143,6 +143,23 @@ func TestServeAppsList_RescansDisk(t *testing.T) {
 	}
 }
 
+// TestServeAppsList_IncludesVersion: the app version travels with the list so
+// the chat can bust the welcome module cache after an upgrade without asking
+// for the detail endpoint.
+func TestServeAppsList_IncludesVersion(t *testing.T) {
+	_, reg := setupAppHost(t)
+	putApp(t, reg, "ver", `{"id":"ver","name":"Ver","kind":"frontend","version":"2.3.4"}`)
+
+	w := httptest.NewRecorder()
+	ServeAppsList(w, appReq(t, http.MethodGet, "/api/apps", ""))
+	if w.Code != http.StatusOK {
+		t.Fatalf("status %d", w.Code)
+	}
+	if !strings.Contains(w.Body.String(), `"version":"2.3.4"`) {
+		t.Fatalf("app version missing from the list: %s", w.Body.String())
+	}
+}
+
 // TestServeAppStart_FrontendRejected 确认纯前端应用起停报 400。
 func TestServeAppStart_FrontendRejected(t *testing.T) {
 	_, reg := setupAppHost(t)

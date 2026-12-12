@@ -51,6 +51,10 @@ type Summary struct {
 	Name        string `json:"name"`
 	Description string `json:"description,omitempty"`
 	Avatar      string `json:"avatar,omitempty"`
+	// Welcome is the per-agent empty-state module from the manifest, relative
+	// to the app directory. It is display configuration, not row data: it is
+	// filled from the manifest on every read and never stored in the table.
+	Welcome string `json:"welcome,omitempty"`
 }
 
 // Sync reconciles every installed app's manifest against the agents table.
@@ -320,12 +324,26 @@ func Resolve(appID, ref string) *model.Agent {
 	return nil
 }
 
-// Summaries returns the enabled agents an app page can offer. Order follows the
-// agent list (sort_order), so the app shows the same order as the picker.
-func Summaries(appID string) []Summary {
+// SummariesFor is what an app page sees about its own agents: the active rows
+// plus the per-agent welcome module from the manifest. Order follows the agent
+// list (sort_order), so the app shows the same order as the picker.
+//
+// It takes the manifest rather than an app id on purpose. The welcome page is
+// per agent and lives in the manifest, not on the row; a caller that only has
+// an id would silently return summaries without it.
+func SummariesFor(m *apphost.Manifest) []Summary {
+	if m == nil {
+		return nil
+	}
+	welcome := make(map[string]string, len(m.Agents))
+	for _, a := range m.Agents {
+		if a.Welcome != "" {
+			welcome[a.ID] = a.Welcome
+		}
+	}
 	out := make([]Summary, 0)
 	for _, a := range model.GetAgentList() {
-		if a.SourceApp != appID || a.Disabled {
+		if a.SourceApp != m.ID || a.Disabled {
 			continue
 		}
 		out = append(out, Summary{
@@ -334,6 +352,7 @@ func Summaries(appID string) []Summary {
 			Name:        a.Name,
 			Description: a.Specialty,
 			Avatar:      avatarSrc(a.Avatar),
+			Welcome:     welcome[a.SourceKey],
 		})
 	}
 	return out

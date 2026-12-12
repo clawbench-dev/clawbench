@@ -1,6 +1,7 @@
 package apphost
 
 import (
+	"bytes"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -692,6 +693,58 @@ func TestManifestAgentsFiles(t *testing.T) {
 // TestManifestSupervisedDefault pins the runtime default: a hosted app is
 // supervised unless it explicitly opts out. A provider should not have to
 // remember a field that every long-running app needs.
+// TestManifestAgentWelcome pins the welcome module contract: the path must stay
+// inside the app, and a declared file must really exist. Falling back silently
+// would let an author ship a broken welcome page and never notice.
+func TestManifestAgentWelcome(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "welcome.js"), []byte("export function mount() {}"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(dir, "folder.js"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	ok := appWithAgents(AppAgent{ID: "writer", Name: "Writer", Prompt: "x", Welcome: "welcome.js"})
+	if err := ok.Validate(); err != nil {
+		t.Fatalf("valid welcome rejected: %v", err)
+	}
+	if err := ok.ValidateFiles(dir); err != nil {
+		t.Fatalf("existing welcome rejected: %v", err)
+	}
+
+	// A path outside the app is a manifest error, caught before the directory
+	// is even needed.
+	for _, bad := range []string{"../welcome.js", "/etc/welcome.js", "a/../../welcome.js", `a\b.js`} {
+		m := appWithAgents(AppAgent{ID: "writer", Name: "Writer", Prompt: "x", Welcome: bad})
+		if err := m.Validate(); err == nil {
+			t.Errorf("welcome %q should be rejected", bad)
+		}
+	}
+
+	// Declared but missing: the install must fail.
+	missing := appWithAgents(AppAgent{ID: "writer", Name: "Writer", Prompt: "x", Welcome: "nope.js"})
+	if err := missing.ValidateFiles(dir); err == nil {
+		t.Error("missing welcome module should be rejected")
+	}
+
+	// A directory is not a module.
+	isDir := appWithAgents(AppAgent{ID: "writer", Name: "Writer", Prompt: "x", Welcome: "folder.js"})
+	if err := isDir.ValidateFiles(dir); err == nil {
+		t.Error("welcome pointing at a directory should be rejected")
+	}
+
+	// Oversized modules are almost always a mis-packaged build.
+	big := filepath.Join(dir, "big.js")
+	if err := os.WriteFile(big, bytes.Repeat([]byte("x"), MaxAppAgentWelcomeBytes+1), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	tooBig := appWithAgents(AppAgent{ID: "writer", Name: "Writer", Prompt: "x", Welcome: "big.js"})
+	if err := tooBig.ValidateFiles(dir); err == nil {
+		t.Error("oversized welcome module should be rejected")
+	}
+}
+
 func TestManifestSupervisedDefault(t *testing.T) {
 	var hosted Manifest
 	if err := json.Unmarshal([]byte(`{"id":"a","name":"A","kind":"hosted","command":["./a"]}`), &hosted); err != nil {

@@ -1,19 +1,25 @@
 import type { CardCapabilities } from './cardCapabilities'
 
 /**
- * Loads one card module by URL.
+ * Loads one app module by URL.
  *
- * A card module is plain browser JavaScript served from its app directory:
+ * A module is plain browser JavaScript served from its app directory:
  *
  *   export function mount(el, ctx) { … return () => { … } }
  *
- * The module runs in the page, not in a sandbox. That is a deliberate trust
- * decision: card apps are written and installed by the user, like a plugin.
- * The model's payload is still untrusted and must be treated as data.
+ * It runs in the page, not in a sandbox. That is a deliberate trust decision:
+ * app modules are written and installed by the user, like a plugin. The model's
+ * payload is still untrusted and must be treated as data.
+ *
+ * Cards and agent welcome pages share this loader and the `mount` shape; only
+ * the context differs. One cache means the same file is fetched and evaluated
+ * once even when several cards or several agents point at it.
  */
-export interface CardModule {
-  mount: (el: HTMLElement, ctx: CardContext) => void | (() => void)
+export interface MountableModule<C> {
+  mount: (el: HTMLElement, ctx: C) => void | (() => void)
 }
+
+export type CardModule = MountableModule<CardContext>
 
 export interface CardContext {
   /** The app that declared this card. */
@@ -65,17 +71,59 @@ export interface CardContext {
   }
 }
 
-const cache = new Map<string, Promise<CardModule>>()
+/** The agent whose new session is showing this welcome page. */
+export interface WelcomeAgent {
+  /** Platform agent id: app.<app id>.<manifest key>. */
+  id: string
+  /** The manifest key (agents[].id); stable across renames. */
+  key: string
+  name: string
+  description: string
+}
 
-export function loadCardModule(url: string): Promise<CardModule> {
+/**
+ * What a welcome module gets. It is the card context minus the card record
+ * (a welcome page has none) plus `injectChat`, which is how a suggested
+ * question reaches the chat input.
+ */
+export interface WelcomeContext {
+  app: string
+  kind: string
+  agent: WelcomeAgent
+  theme: 'dark' | 'light'
+  locale: string
+  uiScale: number
+  capabilities: CardCapabilities
+  host: Omit<CardContext['host'], 'readCard' | 'act'> & {
+    /**
+     * Put text (and optional project-relative attachment paths) into the chat
+     * input. It does NOT send: the user can edit and confirm.
+     */
+    injectChat: (text: string, files?: string[]) => void
+  }
+}
+
+export type WelcomeModule = MountableModule<WelcomeContext>
+
+const cache = new Map<string, Promise<unknown>>()
+
+/**
+ * Loads an app module and casts it to the caller's context type. The URL is the
+ * cache key; a failed load is not cached, because the app may be fixed without
+ * a page reload.
+ */
+export function loadAppModule<C>(url: string): Promise<MountableModule<C>> {
   let pending = cache.get(url)
   if (!pending) {
-    pending = import(/* @vite-ignore */ url) as Promise<CardModule>
+    pending = import(/* @vite-ignore */ url)
     cache.set(url, pending)
-    // A failed load is not cached: the app may be fixed without a reload.
     pending.catch(() => cache.delete(url))
   }
-  return pending
+  return pending as Promise<MountableModule<C>>
+}
+
+export function loadCardModule(url: string): Promise<CardModule> {
+  return loadAppModule<CardContext>(url)
 }
 
 /** Test helper: drop loaded modules so each case starts clean. */

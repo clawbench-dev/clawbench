@@ -68,40 +68,25 @@
           </template>
         </EmptyState>
 
-        <EmptyState v-else-if="currentAgent && !isGroupSession" :title="currentAgent.name">
-          <!-- The glyph is the entry point to this agent's config page (same
-               target as the speaker avatar on a bubble and the header icon).
-               Only when the agent carries a real id: without one the page has
-               nothing to open, and a button that does nothing is worse than a
-               plain icon. -->
-          <template #icon>
-            <button
-              v-if="currentAgent.id"
-              type="button"
-              class="agent-welcome-icon agent-welcome-icon-btn"
-              :title="t('session.configAgent')"
-              :aria-label="t('session.configAgent')"
-              @click="emit('open-agent-config', currentAgent.id)"
-            >
-              <AgentIcon :backend="currentAgent.backend" :name="currentAgent.name" :avatar="currentAgent.avatar" size="xxl" />
-            </button>
-            <span v-else class="agent-welcome-icon">
-              <AgentIcon :backend="currentAgent.backend" :name="currentAgent.name" :avatar="currentAgent.avatar" size="xxl" />
-            </span>
-          </template>
-          <template #desc>
-            <span class="agent-welcome-specialty">{{ currentAgent.specialty }}</span>
-            <div class="agent-welcome-tags">
-              <!-- The bare backend id ("opencode", "claude") reads as an
-                   unexplained word, so the tag says what the value is. -->
-              <span class="agent-welcome-tag agent-welcome-backend">
-                <span class="agent-welcome-tag-label">{{ t('chat.messageList.backendTag') }}</span>{{ currentAgent.backend }}
-              </span>
-              <span v-if="currentAgent.model" class="agent-welcome-tag agent-welcome-model"><ProviderIcon :model-name="currentAgent.model" :size="11" />{{ currentAgent.model }}</span>
-            </div>
-            <div class="agent-welcome-hint">{{ t('chat.messageList.startConversation') }}</div>
-          </template>
-        </EmptyState>
+        <template v-else-if="currentAgent && !isGroupSession">
+          <!-- An app may replace the default card with its own page for this
+               agent. The card is also the fallback: AppWelcomeHost renders its
+               slot until the module is ready, and keeps it when the module is
+               missing or broken. -->
+          <AppWelcomeHost
+            v-if="agentWelcome"
+            :welcome="agentWelcome"
+            :agent="{ id: currentAgent.id, name: currentAgent.name, description: currentAgent.specialty || '' }"
+            @open-app="emit('open-app', $event)"
+          >
+            <AgentWelcomeCard :agent="currentAgent" @open-agent-config="emit('open-agent-config', $event)" />
+          </AppWelcomeHost>
+          <AgentWelcomeCard
+            v-else
+            :agent="currentAgent"
+            @open-agent-config="emit('open-agent-config', $event)"
+          />
+        </template>
 
         <EmptyState
           v-else
@@ -283,11 +268,11 @@ import { ref, nextTick, inject, computed, watch, onMounted, onBeforeUnmount } fr
 import { useI18n } from 'vue-i18n'
 import { ChevronUp, ChevronsUp, ArrowUp, ChevronsDown, ArrowDown, Bot, Settings, MessageCircleQuestion, Crown, AtSign } from 'lucide-vue-next'
 import ChatMessageItem from './ChatMessageItem.vue'
-import AgentIcon from '@/components/common/AgentIcon.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
 import LoadingIndicator from '@/components/common/LoadingIndicator.vue'
 import ChatSkeleton from './ChatSkeleton.vue'
-import ProviderIcon from '@/components/common/ProviderIcon.vue'
+import AgentWelcomeCard from './AgentWelcomeCard.vue'
+import AppWelcomeHost from './AppWelcomeHost.vue'
 import UserMsgIndexDrawer from './UserMsgIndexDrawer.vue'
 import { GROUP_USER_TARGET_NAME } from '@/utils/groupRouting.ts'
 import { listNeedsRebuild } from '@/utils/chatListIdentity.ts'
@@ -310,6 +295,8 @@ import { isUserScrolling, shouldPin, isUserAwayFromBottom, shouldLoadOlderHistor
 import { saveChatScrollPosition, clearChatScrollPosition, getChatScrollPosition, hasChatScrollPosition } from '@/utils/chatScrollMemory'
 import { runningSessions } from '@/composables/useSessionIdentity'
 import { flashElement } from '@/utils/domFlash'
+import { useHostApps } from '@/composables/useHostApps'
+import { resolveAgentWelcome } from '@/utils/appWelcome'
 
 const { t } = useI18n()
 
@@ -366,6 +353,19 @@ const props = defineProps({
 const emit = defineEmits(['toggle-tool', 'show-tool-detail', 'show-metadata', 'file-tag-click', 'quote-message', 'save-to-kb', 'file-open', 'load-more', 'task-card-click', 'open-app', 'send-message', 'render-flush', 'resume-session', 'fork-from-message', 'rewind-from-message', 'reset-session', 'open-btw', 'open-agent-config'])
 
 const messagesRef = ref(null)
+
+// A custom empty state is declared by the app that owns the agent. The app list
+// is shared and usually already loaded; fetch it on demand when the user opens
+// an app agent first (for example from a deep link).
+const hostApps = useHostApps()
+const agentWelcome = computed(() => resolveAgentWelcome(props.currentAgent, hostApps.apps.value))
+watch(
+  () => props.currentAgent?.sourceApp,
+  (appId) => {
+    if (appId && !hostApps.loaded.value) void hostApps.reload()
+  },
+  { immediate: true },
+)
 
 /** Stable accessor for consumers that only need the scroll container element
  *  (the message rail measures its gutter and forwards leftover wheel delta).
@@ -2250,99 +2250,6 @@ defineExpose({
   border-radius: 50%;
   background: currentColor;
   opacity: var(--opacity-muted);
-}
-
-/* Same size as every other empty-state glyph (see --empty-icon-size): the
-   group welcome, the "no agents" welcome and this one are the same block, so a
-   smaller tile here would read as a different kind of thing. */
-.agent-welcome-icon {
-  flex-shrink: 0;
-  width: var(--empty-icon-size);
-  height: var(--empty-icon-size);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background: var(--bg-tertiary);
-  border-radius: var(--radius-md);
-}
-
-/* Same tile, made a button (opens the agent's config page). The tile keeps its
-   geometry — only the affordances are added, so the empty state looks identical
-   whether or not the agent id can be resolved. */
-.agent-welcome-icon-btn {
-  padding: 0;
-  border: none;
-  cursor: pointer;
-  transition: background var(--duration-base);
-}
-@media (hover: hover) {
-  .agent-welcome-icon-btn:hover {
-    background: var(--bg-hover, rgba(0, 0, 0, 0.06));
-  }
-}
-.agent-welcome-icon-btn:active {
-  opacity: 0.7;
-}
-
-.agent-welcome-specialty {
-  font-size: var(--font-size-xs);
-  color: var(--text-secondary);
-  line-height: var(--line-height-snug);
-  text-align: center;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-}
-
-.agent-welcome-tags {
-  display: flex;
-  justify-content: center;
-  flex-wrap: wrap;
-  gap: var(--space-2);
-  margin-top: var(--space-3);
-}
-
-.agent-welcome-tag {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1);
-  font-size: var(--font-size-2xs);
-  padding: 1px var(--space-3);
-  border-radius: var(--radius-xs);
-  font-weight: var(--font-weight-medium);
-  flex-shrink: 0;
-}
-
-/* "后端" in front of the id: the value alone does not say what it is. Muted so
-   the id stays the thing you read. */
-.agent-welcome-tag-label {
-  opacity: var(--opacity-soft);
-  font-weight: var(--font-weight-normal);
-}
-
-.agent-welcome-backend {
-  background: rgba(0, 102, 204, 0.1);
-  color: var(--accent-color);
-}
-
-.agent-welcome-model {
-  background: rgba(100, 100, 100, 0.08);
-  color: var(--text-muted);
-  max-width: calc(120 * var(--dp));
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-/* The closing line ("send a message to start") is a different kind of statement
-   from the facts above it, so it gets its own air instead of stacking into the
-   same block — that density is what made the bottom half read as cramped. */
-.agent-welcome-hint {
-    margin-top: var(--space-6);
-    font-size: var(--font-size-sm);
-    color: color-mix(in srgb, var(--text-muted) 70%, transparent);
 }
 
 /* No agents empty state: the action uses the shared `.fbtn` pill, so nothing

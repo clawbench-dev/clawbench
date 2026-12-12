@@ -212,6 +212,16 @@ type AppAgent struct {
 	Description string `json:"description,omitempty"`
 	// Avatar 是相对应用目录的图片。不写、读不到、格式不认都退回应用图标。
 	Avatar string `json:"avatar,omitempty"`
+	// Welcome 是相对应用目录的 JS 模块，用来画这个智能体新会话的空状态。
+	// 导出 mount(root, ctx)，返回卸载函数；契约与聊天卡片一致。
+	//
+	// 每个智能体各自声明：一个应用可以有多个智能体，它们的开场白和快捷
+	// 问题本来就不同。两个智能体指向同一个文件也可以，模块按 ctx.agent.key
+	// 区分。
+	//
+	// 不写就继续用平台默认的空状态卡。文件必须存在（ValidateFiles 检查），
+	// 缺文件会让安装失败——静默退回默认卡会让作者以为自己的欢迎页生效了。
+	Welcome string `json:"welcome,omitempty"`
 	// Prompt / PromptFile 二选一：提示词正文，或相对应用目录的提示词文件。
 	Prompt     string `json:"prompt,omitempty"`
 	PromptFile string `json:"promptFile,omitempty"`
@@ -618,8 +628,11 @@ var agentKeyPattern = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,46}[a-z0-9])?$`)
 const (
 	maxAppAgents           = 20
 	MaxAppAgentPromptBytes = 32 * 1024
-	maxAgentDescRunes      = 512
-	maxAgentNameRunes      = 64
+	// MaxAppAgentWelcomeBytes 是欢迎模块的大小上限。它是一段要跑在聊天首屏
+	// 的脚本，不是数据文件；超过这个量级多半是把别的东西打包进来了。
+	MaxAppAgentWelcomeBytes = 256 * 1024
+	maxAgentDescRunes       = 512
+	maxAgentNameRunes       = 64
 )
 
 // validateAgents checks the persona declarations. File existence is checked
@@ -710,10 +723,14 @@ func validateAgentPrompt(field string, a *AppAgent) error {
 	return nil
 }
 
-// validateAgentAssets checks the avatar and skill paths stay inside the app.
+// validateAgentAssets checks the avatar, welcome module and skill paths stay
+// inside the app.
 func validateAgentAssets(field string, a *AppAgent) error {
 	if a.Avatar != "" && !safeAppRelPath(a.Avatar) {
 		return fmt.Errorf("%s (%s): avatar %q must be a relative path inside the app", field, a.ID, a.Avatar)
+	}
+	if a.Welcome != "" && !safeAppRelPath(a.Welcome) {
+		return fmt.Errorf("%s (%s): welcome %q must be a relative path inside the app", field, a.ID, a.Welcome)
 	}
 	for _, skill := range a.Skills {
 		if !safeAppRelPath(skill) {
@@ -724,38 +741,82 @@ func validateAgentAssets(field string, a *AppAgent) error {
 }
 
 // ValidateFiles checks the things that need the app directory: the prompt file
-// exists and is readable, and every declared skill directory has a SKILL.md.
-// Avatar problems are deliberately not errors — an unreadable avatar falls back
-// to the app icon, and decoration must not block an install.
+// exists and is readable, every declared skill directory has a SKILL.md, and the
+// welcome module really exists. Avatar problems are deliberately not errors —
+// an unreadable avatar falls back to the app icon, and decoration must not block
+// an install.
 func (m *Manifest) ValidateFiles(appDir string) error {
 	for i := range m.Agents {
-		a := &m.Agents[i]
-		if a.PromptFile != "" {
-			p, err := ResolveExistingPath(appDir, a.PromptFile)
-			if err != nil {
-				return fmt.Errorf("agents[%d] (%s): promptFile: %w", i, a.ID, err)
-			}
-			data, err := os.ReadFile(p)
-			if err != nil {
-				return fmt.Errorf("agents[%d] (%s): read promptFile: %w", i, a.ID, err)
-			}
-			if len(data) > MaxAppAgentPromptBytes {
-				return fmt.Errorf("agents[%d] (%s): promptFile is larger than 32KB", i, a.ID)
-			}
-			if !utf8.Valid(data) {
-				return fmt.Errorf("agents[%d] (%s): promptFile is not UTF-8", i, a.ID)
-			}
-			if model.PromptLooksLikeOverride(string(data)) {
-				return fmt.Errorf("agents[%d] (%s): promptFile tries to override the platform instructions", i, a.ID)
-			}
+		if err := validateAgentFiles(i, &m.Agents[i], appDir); err != nil {
+			return err
 		}
-		for _, skill := range a.Skills {
-			p := filepath.Join(appDir, "skills", skill, "SKILL.md")
-			st, err := os.Stat(p)
-			if err != nil || st.IsDir() {
-				return fmt.Errorf("agents[%d] (%s): skill %q has no SKILL.md", i, a.ID, skill)
-			}
+	}
+	return nil
+}
+
+// validateAgentFiles checks the files one agent references.
+func validateAgentFiles(i int, a *AppAgent, appDir string) error {
+	if err := validateAgentPromptFile(i, a, appDir); err != nil {
+		return err
+	}
+	for _, skill := range a.Skills {
+		p := filepath.Join(appDir, "skills", skill, "SKILL.md")
+		st, err := os.Stat(p)
+		if err != nil || st.IsDir() {
+			return fmt.Errorf("agents[%d] (%s): skill %q has no SKILL.md", i, a.ID, skill)
 		}
+	}
+	// The welcome module is functional, not decoration: a declared but missing
+	// file would silently fall back to the default card and the author would
+	// think their page works. Fail the install instead.
+	if a.Welcome != "" {
+		return validateAgentWelcomeFile(i, a, appDir)
+	}
+	return nil
+}
+
+// validateAgentPromptFile checks the prompt file's size, encoding and override
+// guard.
+func validateAgentPromptFile(i int, a *AppAgent, appDir string) error {
+	if a.PromptFile == "" {
+		return nil
+	}
+	p, err := ResolveExistingPath(appDir, a.PromptFile)
+	if err != nil {
+		return fmt.Errorf("agents[%d] (%s): promptFile: %w", i, a.ID, err)
+	}
+	data, err := os.ReadFile(p)
+	if err != nil {
+		return fmt.Errorf("agents[%d] (%s): read promptFile: %w", i, a.ID, err)
+	}
+	if len(data) > MaxAppAgentPromptBytes {
+		return fmt.Errorf("agents[%d] (%s): promptFile is larger than 32KB", i, a.ID)
+	}
+	if !utf8.Valid(data) {
+		return fmt.Errorf("agents[%d] (%s): promptFile is not UTF-8", i, a.ID)
+	}
+	if model.PromptLooksLikeOverride(string(data)) {
+		return fmt.Errorf("agents[%d] (%s): promptFile tries to override the platform instructions", i, a.ID)
+	}
+	return nil
+}
+
+// validateAgentWelcomeFile checks that the declared welcome module is a regular
+// file inside the app and small enough to be a module rather than a bundle.
+func validateAgentWelcomeFile(i int, a *AppAgent, appDir string) error {
+	p, err := ResolveExistingPath(appDir, a.Welcome)
+	if err != nil {
+		return fmt.Errorf("agents[%d] (%s): welcome: %w", i, a.ID, err)
+	}
+	st, err := os.Stat(p)
+	if err != nil {
+		return fmt.Errorf("agents[%d] (%s): welcome module: %w", i, a.ID, err)
+	}
+	if !st.Mode().IsRegular() {
+		return fmt.Errorf("agents[%d] (%s): welcome %q is not a file", i, a.ID, a.Welcome)
+	}
+	if st.Size() > MaxAppAgentWelcomeBytes {
+		return fmt.Errorf("agents[%d] (%s): welcome module is larger than 256KB", i, a.ID)
 	}
 	return nil
 }
