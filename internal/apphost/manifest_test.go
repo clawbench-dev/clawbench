@@ -436,6 +436,72 @@ func TestManifestAcceptsLegacySingleCard(t *testing.T) {
 	}
 }
 
+// 预览样例是给详情页直接渲染的，写错不会有人当场发现——安装时就挡住。
+func TestManifestCardDemoMustMatchDeclaredAttributes(t *testing.T) {
+	base := func(demo *CardDemo) *Manifest {
+		return &Manifest{
+			ID:   "demo",
+			Name: "预览",
+			Kind: KindFrontend,
+			Cards: []Card{{
+				Tag:         "demo-card",
+				Title:       "预览卡",
+				Prompt:      "p",
+				PromptScope: "always",
+				Attributes: []CardAttribute{
+					{Name: "id", Required: true, Type: "number"},
+					{Name: "note", Type: "string"},
+				},
+				Demo: demo,
+			}},
+		}
+	}
+
+	if err := base(&CardDemo{Attributes: map[string]string{"id": "1", "note": "示例"}}).Validate(); err != nil {
+		t.Fatalf("合法的预览样例被拒绝: %v", err)
+	}
+
+	cases := []struct {
+		name string
+		demo *CardDemo
+		want string
+	}{
+		{"缺少必填属性", &CardDemo{Attributes: map[string]string{"note": "x"}}, "id is required"},
+		{"多写了没声明的属性", &CardDemo{Attributes: map[string]string{"id": "1", "extra": "x"}}, "not a declared attribute"},
+		{"数字属性不是正整数", &CardDemo{Attributes: map[string]string{"id": "zero"}}, "positive integer"},
+	}
+	for _, tc := range cases {
+		err := base(tc.demo).Validate()
+		if err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s: err = %v, want containing %q", tc.name, err, tc.want)
+		}
+	}
+}
+
+// demo 是清单里的新字段，必须能通过 DisallowUnknownFields 的解析。
+func TestManifestDecodesCardDemo(t *testing.T) {
+	raw := `{"id":"demo","name":"预览","kind":"frontend","cards":[{
+		"tag":"demo-card","title":"预览卡","prompt":"p","promptScope":"always",
+		"attributes":[{"name":"id","required":true,"type":"number"}],
+		"demo":{"attributes":{"id":"1"},"data":{"id":1,"title":"样例"}}
+	}]}`
+	var m Manifest
+	dec := json.NewDecoder(strings.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&m); err != nil {
+		t.Fatalf("demo 被当成未知字段: %v", err)
+	}
+	if err := m.Validate(); err != nil {
+		t.Fatalf("校验失败: %v", err)
+	}
+	if m.Cards[0].Demo == nil || m.Cards[0].Demo.Attributes["id"] != "1" {
+		t.Fatalf("demo 没有解出来: %+v", m.Cards[0].Demo)
+	}
+	if !strings.Contains(string(m.Cards[0].Demo.Data), `"title":"样例"`) {
+		t.Fatalf("demo.data 没有原样保留: %s", m.Cards[0].Demo.Data)
+	}
+}
+
 // 两种写法同时出现是错：作者以为自己多加了一张，实际是不确定的合并。
 func TestManifestRejectsCardAndCardsTogether(t *testing.T) {
 	raw := `{"id":"both","name":"两种都写","kind":"frontend",

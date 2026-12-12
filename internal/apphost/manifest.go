@@ -30,6 +30,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 
@@ -258,6 +259,22 @@ type Card struct {
 	// "/api/todos/{{id}}"。设置后卡片模块的 readCard() 会通过平台代理请求
 	// 应用自己的后端；纯前端应用没有后端，改用 DataSource。
 	ReadPath string `json:"readPath,omitempty"`
+	// Demo 是应用详情页预览这张卡片时用的样例数据。
+	//
+	// 它只影响详情页的"看一眼长什么样"，不影响聊天：聊天里的数据始终来自
+	// 模型输出的标签和真实后端。没有它，详情页只能用属性默认值猜一个样例，
+	// 靠 readPath 取数的卡片会停在"加载失败"。
+	Demo *CardDemo `json:"demo,omitempty"`
+}
+
+// CardDemo 是一张卡片的预览样例。
+//
+// Attributes 是样例标签携带的属性（也就是聊天里模型会写的那些值）；
+// Data 是 readCard() 在预览里返回的数据。带 readPath/dataSource 的卡片
+// 必须给 Data，否则模块拿不到记录，只能显示自己的失败态。
+type CardDemo struct {
+	Attributes map[string]string `json:"attributes,omitempty"`
+	Data       json.RawMessage   `json:"data,omitempty"`
 }
 
 // CardAttribute 声明一个标签属性。
@@ -751,6 +768,9 @@ func (m *Manifest) validateCards() error {
 		if err := cardkit.Validate(spec); err != nil {
 			return fmt.Errorf("cards[%d] (%s): %w", i, c.Tag, err)
 		}
+		if err := validateCardDemo(*c); err != nil {
+			return fmt.Errorf("cards[%d] (%s): %w", i, c.Tag, err)
+		}
 		// An id-only card cannot render without a reader, and a reader is a
 		// capability. Requiring the declaration here turns "the card silently
 		// shows nothing" into a manifest error at install time.
@@ -783,6 +803,41 @@ func (m *Manifest) validateCards() error {
 			return fmt.Errorf("cards[%d] and cards[%d] share the tag %q", prev, i, c.Tag)
 		}
 		seen[c.Tag] = i
+	}
+	return nil
+}
+
+// validateCardDemo 检查预览样例和声明的属性对得上。
+//
+// 样例是给详情页直接渲染的，写错了不会有人当场发现：页面只是显示一个空卡片，
+// 作者会以为"卡片模块没加载"。在安装时校验，错误就能指到哪张卡、哪个属性。
+func validateCardDemo(c Card) error {
+	if c.Demo == nil {
+		return nil
+	}
+	declared := make(map[string]CardAttribute, len(c.Attributes))
+	for _, a := range c.Attributes {
+		declared[a.Name] = a
+	}
+	for name, value := range c.Demo.Attributes {
+		attr, ok := declared[name]
+		if !ok {
+			return fmt.Errorf("demo.attributes.%s is not a declared attribute", name)
+		}
+		if attr.Type == "number" {
+			n, err := strconv.Atoi(value)
+			if err != nil || n <= 0 {
+				return fmt.Errorf("demo.attributes.%s must be a positive integer", name)
+			}
+		}
+	}
+	for _, a := range c.Attributes {
+		if !a.Required {
+			continue
+		}
+		if _, ok := c.Demo.Attributes[a.Name]; !ok {
+			return fmt.Errorf("demo.attributes.%s is required", a.Name)
+		}
 	}
 	return nil
 }

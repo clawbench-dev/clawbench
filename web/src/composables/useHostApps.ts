@@ -366,6 +366,33 @@ export function hostAppStatusLabel(app: HostApp): string {
  * 与 `HostApp` 分开而不是"在原类型上多几个可选字段"：列表接口不返回这些（它会
  * 被轮询），把它们挂到 HostApp 上会让读代码的人以为列表里也有。
  */
+/** 应用详情里的一张聊天卡片。字段与后端 appDetail.Cards 对齐。 */
+export interface HostAppCard {
+  tag: string
+  title?: string
+  /** 模块加载失败时显示的纯文本模板，{{name}} 会被属性值替换。 */
+  fallback?: string
+  /** 数据来源：卡片只带 id 时，平台按它去读。 */
+  dataSource?: string
+  /** 带后台应用的按 id 取数路径。 */
+  readPath?: string
+  /** 卡片模块文件，默认 card.js。 */
+  entry?: string
+  icon?: string
+  idField?: string
+  /** 模块文件的修改时间，用于给预览的模块 URL 换缓存。 */
+  version?: string
+  attributes?: Array<{ name: string; required?: boolean; type?: string }>
+  /**
+   * 详情页预览用的样例数据。没有它，靠 readPath 取数的卡片在预览里只能
+   * 显示自己的失败态；有它就能直接渲染成聊天里的样子。
+   */
+  demo?: {
+    attributes?: Record<string, string>
+    data?: unknown
+  }
+}
+
 export interface HostAppDetail {
   id: string
   name: string
@@ -384,14 +411,7 @@ export interface HostAppDetail {
   /** 这些智能体请求的工具权限并集。 */
   agentTools?: string[]
   /** 这个应用声明的全部聊天卡片。一个应用可以有多张。 */
-  cards?: Array<{
-    tag: string
-    title?: string
-    /** 数据来源：卡片只带 id 时，平台按它去读。 */
-    dataSource?: string
-    /** 卡片模块文件，默认 card.js。 */
-    entry?: string
-  }>
+  cards?: HostAppCard[]
   /**
    * 从应用目录 skills/ 里扫到的技能。
    *

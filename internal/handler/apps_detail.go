@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 
 	"clawbench/internal/appagents"
 	"clawbench/internal/apphost"
@@ -38,7 +39,7 @@ type appDetail struct {
 	// AgentTools 是这些智能体请求的工具权限并集（fs.read / fs.write / exec）。
 	AgentTools []string `json:"agentTools,omitempty"`
 	// Cards 是这个应用声明的全部聊天卡片。一个应用可以有多张。
-	Cards []apphost.Card `json:"cards,omitempty"`
+	Cards []appCardEntry `json:"cards,omitempty"`
 	// Skills 是这个应用目录下 skills/ 里被平台扫到的技能。
 	//
 	// 清单里**没有**这个字段：技能是放进去就被扫到的数据
@@ -70,6 +71,15 @@ type appDetail struct {
 	// Broken 非空表示这个应用的清单读不起来。此时上面的字段大多为零值，
 	// 只有 ID、Name（等于目录名）、Dir 和 Broken 有意义。
 	Broken string `json:"broken,omitempty"`
+}
+
+// appCardEntry 是详情页里的一张卡片：清单原文，加上模块文件的版本。
+//
+// 版本用于详情页预览时给模块 URL 加 ?v=：作者改了 card.js 后，浏览器不会
+// 继续跑缓存里的旧模块。聊天侧用的是同一份修改时间（见 apphost.Registry）。
+type appCardEntry struct {
+	apphost.Card
+	Version string `json:"version,omitempty"`
 }
 
 // ServeAppDetail 返回单个应用的完整信息：GET /api/apps/<id>/detail。
@@ -120,7 +130,6 @@ func ServeAppDetail(w http.ResponseWriter, r *http.Request) {
 		Capabilities:     m.Capabilities,
 		Agents:           appagents.Summaries(m.ID),
 		AgentTools:       appAgentTools(m),
-		Cards:            m.Cards,
 		Skills:           appSkillsOf(dir),
 		Command:          m.Command,
 		WorkingDir:       m.WorkingDir,
@@ -132,6 +141,18 @@ func ServeAppDetail(w http.ResponseWriter, r *http.Request) {
 	}
 	for _, s := range m.MCP {
 		d.MCP = append(d.MCP, appMCPEntry{Name: s.Name, Transport: s.Transport})
+	}
+	for _, c := range m.Cards {
+		entry := appCardEntry{Card: c}
+		// 卡片模块的版本就是文件的修改时间；读不到就不带版本，前端仍能加载。
+		entryFile := c.Entry
+		if entryFile == "" {
+			entryFile = "card.js"
+		}
+		if info, err := os.Stat(filepath.Join(dir, entryFile)); err == nil {
+			entry.Version = strconv.FormatInt(info.ModTime().UnixNano(), 10)
+		}
+		d.Cards = append(d.Cards, entry)
 	}
 	// 只有带后台的应用才会写 app.log（见 apphost.buildCommand）。
 	if m.Kind == apphost.KindHosted {

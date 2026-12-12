@@ -92,12 +92,23 @@ test.describe.serial('Todo sample: app-provided agent', () => {
     expect(written).toContain('# 待办')
   })
 
-  test('the detail page has a working auto-restart switch', async ({ page }) => {
+  test('the detail page renders both card demos and has a working auto-restart switch', async ({ page }) => {
     await page.locator('.dock-overflow-btn').first().click().catch(() => {})
     await page.locator('.dock-overflow-item').filter({ hasText: /settings|设置/i }).first().click()
     await expect(page.locator('.settings-page')).toBeVisible({ timeout: 15000 })
     await page.locator('.settings-index__row').filter({ hasText: /app center|应用中心/i }).first().click()
     await page.locator('[data-app-detail="todo-app"]').click()
+
+    // Both declared cards are previewed with the manifest's demo data. The
+    // first one only carries an id, so this also proves readCard() is served
+    // from demo.data rather than hitting the app backend (which may be down).
+    const todoDemo = page.locator('[data-card-demo="todo"]')
+    await expect(todoDemo.locator('.todo-card')).toBeVisible({ timeout: 15000 })
+    await expect(todoDemo).toContainText('整理本周发布清单')
+
+    const statsDemo = page.locator('[data-card-demo="todo-stats"]')
+    await expect(statsDemo.locator('.todo-stats')).toBeVisible({ timeout: 15000 })
+    await expect(statsDemo).toContainText('5 / 8')
 
     const cell = page.locator('.acd-switch-cell')
     const track = cell.locator('.settings-item__switch-track')

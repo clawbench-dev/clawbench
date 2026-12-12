@@ -290,11 +290,16 @@ func TestServeAppDetail_MultipleCardsAndSkills(t *testing.T) {
 	manifest := `{
 		"id":"rich","name":"丰富","kind":"frontend","hidden":true,
 		"cards":[
-			{"tag":"todo","title":"待办","prompt":"p","promptScope":"always","fallback":"待办 #{{id}}"},
+			{"tag":"todo","title":"待办","prompt":"p","promptScope":"always","fallback":"待办 #{{id}}",
+			 "attributes":[{"name":"id","required":true,"type":"number"}],
+			 "demo":{"attributes":{"id":"1"},"data":{"id":1,"title":"样例"}}},
 			{"tag":"todo-digest","title":"汇总","prompt":"p","promptScope":"always","fallback":"汇总"}
 		]
 	}`
 	if err := os.WriteFile(filepath.Join(appDir, "manifest.json"), []byte(manifest), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(appDir, "card.js"), []byte("export function mount() {}"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -318,6 +323,16 @@ func TestServeAppDetail_MultipleCardsAndSkills(t *testing.T) {
 	}
 	if got.Cards[0].Tag != "todo" || got.Cards[1].Tag != "todo-digest" {
 		t.Errorf("卡片标签 = %q/%q", got.Cards[0].Tag, got.Cards[1].Tag)
+	}
+	// 详情页直接拿 demo 渲染样例；模块版本用于给 URL 加 ?v=，避免跑旧缓存。
+	if got.Cards[0].Demo == nil || got.Cards[0].Demo.Attributes["id"] != "1" {
+		t.Fatalf("demo 没带出来: %+v", got.Cards[0].Demo)
+	}
+	if len(got.Cards[0].Demo.Data) == 0 {
+		t.Fatal("demo.data 没带出来")
+	}
+	if got.Cards[0].Version == "" {
+		t.Error("卡片版本应当来自模块文件的修改时间")
 	}
 	if len(got.Skills) != 1 || got.Skills[0].Name != "todo-tasks" {
 		t.Fatalf("技能 = %+v", got.Skills)

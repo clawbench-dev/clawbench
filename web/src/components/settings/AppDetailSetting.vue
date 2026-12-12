@@ -164,6 +164,30 @@
       </div>
     </SettingsCard>
 
+    <!-- ── 聊天卡片 ── -->
+    <SettingsCard v-if="detail?.cards?.length" :title="t('appCenter.detail.cards')">
+      <template #actions>
+        <span class="acd-count">{{ detail.cards.length }}</span>
+      </template>
+      <div class="acd-block acd-block--plain">
+        <p class="acd-note">{{ t('appCenter.detail.cardsHint') }}</p>
+        <div v-for="c in detail.cards" :key="c.tag" class="acd-carditem">
+          <div class="acd-carditem__head">
+            <code class="acd-carditem__tag">&lt;{{ c.tag }} /&gt;</code>
+            <span v-if="c.title" class="acd-carditem__title">{{ c.title }}</span>
+            <span v-if="c.entry" class="acd-carditem__entry">{{ c.entry }}</span>
+            <span class="acd-carditem__demo">{{ t('appCenter.detail.cardDemoBadge') }}</span>
+          </div>
+          <CardDemoPreview
+            :app="detail.id"
+            :card="c"
+            :kind="detail.kind"
+            :capabilities="detail.capabilities"
+          />
+        </div>
+      </div>
+    </SettingsCard>
+
     <!-- ── 配置：清单原文 ── -->
     <SettingsCard :title="t('appCenter.detail.configTitle')">
       <div class="acd-block">
@@ -204,19 +228,6 @@
         </div>
       </div>
 
-      <!-- 卡片可以有多张：一张一块，标签就是它们的名字。 -->
-      <div v-if="detail?.cards?.length" class="acd-block">
-        <div class="acd-block__label">
-          {{ t('appCenter.detail.cards') }}
-          <span class="acd-count">{{ detail.cards.length }}</span>
-        </div>
-        <p class="acd-note">{{ t('appCenter.detail.cardsHint') }}</p>
-        <div v-for="c in detail.cards" :key="c.tag" class="acd-carditem">
-          <code class="acd-carditem__tag">&lt;{{ c.tag }} /&gt;</code>
-          <span v-if="c.title" class="acd-carditem__title">{{ c.title }}</span>
-          <span v-if="c.entry" class="acd-carditem__entry">{{ c.entry }}</span>
-        </div>
-      </div>
     </SettingsCard>
 
     <!-- ── 日志 ── -->
@@ -256,6 +267,7 @@ import { computed, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { ArrowLeft, Boxes, ChevronRight } from 'lucide-vue-next'
 import SettingsCard from './SettingsCard.vue'
+import CardDemoPreview from './CardDemoPreview.vue'
 import RefreshButton from '@/components/common/RefreshButton.vue'
 import { useDialog } from '@/composables/useDialog'
 import { useToast } from '@/composables/useToast'
@@ -712,16 +724,28 @@ onMounted(() => { void refreshAll() })
 }
 
 .acd-carditem {
-  display: flex;
-  align-items: baseline;
-  gap: var(--space-3);
-  flex-wrap: wrap;
-  padding: var(--space-2) 0;
+  padding: var(--space-3) 0;
   border-top: 0.5px solid var(--border-color);
 }
 
 .acd-carditem:first-of-type {
   border-top: 0;
+}
+
+.acd-carditem__head {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+}
+
+.acd-carditem__demo {
+  margin-left: auto;
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-full);
+  background: var(--bg-secondary);
+  font-size: var(--font-size-2xs, 11px);
+  color: var(--text-muted);
 }
 
 .acd-carditem__tag {
