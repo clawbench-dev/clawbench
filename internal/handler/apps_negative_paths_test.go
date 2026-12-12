@@ -71,7 +71,7 @@ func TestAppHostHelpers(t *testing.T) {
 		s := servers[0]
 		assert.Equal(t, "todo", s.Name)
 		assert.Equal(t, filepath.Join(appDir, "bin", "srv"), s.Command, "a relative command is resolved inside the app dir")
-		assert.Equal(t, []string{"--dir", filepath.Join(appDir, "data")}, s.Args)
+		assert.Equal(t, []string{"--dir", appDir + "/data"}, s.Args, "the author's separator is kept")
 		assert.Equal(t, appDir, s.Env["CLAWBENCH_APP_DIR"])
 		assert.Equal(t, "/tmp/data", s.Env["CLAWBENCH_DATA_DIR"])
 		assert.Equal(t, "v", s.Env["K"])

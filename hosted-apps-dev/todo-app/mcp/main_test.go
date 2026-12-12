@@ -611,7 +611,10 @@ func TestResolveDataDir(t *testing.T) {
 		t.Fatalf("got %q", got)
 	}
 	t.Setenv("CLAWBENCH_DATA_DIR", "")
-	if got := resolveDataDir("/x/apps/todo-app"); got != "/x" {
+	// Two levels up from {data}/apps/<id> is the data dir. Build the fixture
+	// with filepath.Join so the expectation is the same shape on Windows.
+	appDir := filepath.Join("x", "apps", "todo-app")
+	if got := resolveDataDir(appDir); got != "x" {
 		t.Fatalf("fallback = %q", got)
 	}
 }

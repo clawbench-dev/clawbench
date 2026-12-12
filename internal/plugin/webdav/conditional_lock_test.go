@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 
@@ -147,6 +148,13 @@ func TestETagLockSystem_NotConditionFailsOnMatch(t *testing.T) {
 // 条件没法判定，普通条件和 Not 条件都必须失败——把这类错误当成"不存在"会让
 // Not 条件静默放行。
 func TestETagLockSystem_StatErrorBranches(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		// The fixture relies on POSIX ENOTDIR (a path whose parent is a regular
+		// file). Windows reports "path not found", i.e. fs.ErrNotExist, so the
+		// not-exist branch runs instead and there is no portable way to produce
+		// a different stat error without fault injection.
+		t.Skip("ENOTDIR does not exist on Windows")
+	}
 	root := tempRoot(t)
 	if err := os.WriteFile(filepath.Join(root, "blocker"), []byte("x"), 0o644); err != nil {
 		t.Fatal(err)

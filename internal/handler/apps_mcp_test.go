@@ -66,7 +66,9 @@ func TestAppMCPServersFromManifests(t *testing.T) {
 		t.Fatalf("stdio command = %q, want %q", byName["local"].cmd, want)
 	}
 	// {{APP_DIR}} 必须换成应用绝对目录：MCP 进程的工作目录是项目，不是应用目录。
-	wantArg := filepath.Join(dir, "mcp", "main.go")
+	// The placeholder is substituted into the author's string as-is, so the
+	// separator after {{APP_DIR}} stays "/" on every platform.
+	wantArg := dir + "/mcp/main.go"
 	if got := byName["go-run"].args[1]; got != wantArg {
 		t.Fatalf("arg = %q, want %q", got, wantArg)
 	}

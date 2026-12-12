@@ -113,11 +113,14 @@ func TestUpdateSkillDirsGlobal(t *testing.T) {
 	host, gw := newSkillsHost(t)
 	session := connectSkills(t, gw)
 
+	// Global dirs must be absolute; t.TempDir() is absolute on every platform
+	// (a literal "/new/skills" is not on Windows).
+	dir := t.TempDir()
 	out := callOK(t, session, "update_skill_dirs", map[string]any{
 		"scope": "global",
-		"dirs":  []any{"/new/skills"},
+		"dirs":  []any{dir},
 	})
-	require.Equal(t, []any{"/new/skills"}, out["dirs"])
+	require.Equal(t, []any{dir}, out["dirs"])
 
 	host.mu.Lock()
 	defer host.mu.Unlock()
