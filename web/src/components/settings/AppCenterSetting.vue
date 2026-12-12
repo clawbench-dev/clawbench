@@ -14,6 +14,24 @@
         />
       </template>
 
+      <!-- The app market: source bar + entry. Apps have no official market, so
+           "no sources" is the normal first state and the bar says how to add one. -->
+      <div class="ac-market">
+        <MarketSourceBar
+          ref="marketBar"
+          kind="apps"
+          @open="openMarket"
+          @manage="openMarketSources"
+          @updates="marketUpdates = $event"
+        />
+        <div class="ac-market__actions">
+          <button type="button" class="fbtn fbtn-primary" data-market-open @click="openMarket()">
+            <Store :size="14" />
+            {{ t('settings.items.marketOpen') }}
+          </button>
+        </div>
+      </div>
+
       <div v-if="items.length" class="ac-list">
         <div
           v-for="item in items"
@@ -35,6 +53,12 @@
                 @click="emit('open', item.id)"
               >{{ item.name }}</button>
               <span class="ac-meta">{{ metaFor(item) }}</span>
+              <span v-if="rowUpdate(item.id)" class="ac-update" data-app-update>
+                <CircleArrowUp :size="12" />
+                {{ rowUpdate(item.id)
+                  ? t('settings.items.marketUpdateAvailable', { version: rowUpdate(item.id) })
+                  : t('settings.items.marketUpdateAvailableNoVersion') }}
+              </span>
               <span v-if="item.broken" class="ac-bad">{{ t('hostApps.broken') }}</span>
               <span v-else-if="isHidden(item.id)" class="ac-chip">{{ t('appCenter.hiddenTag') }}</span>
             </div>
@@ -75,6 +99,15 @@
                 :disabled="busy === item.id"
                 @click="onStop(item.id)"
               >{{ t('hostApps.stop') }}</button>
+              <!-- Same-app-id reinstall is how an app upgrades; the confirm
+                   shows the same capability list the market would. -->
+              <button
+                v-if="rowUpdate(item.id)"
+                class="fbtn ac-update-btn"
+                :disabled="busy === item.id"
+                data-app-update-action
+                @click="onUpdate(item)"
+              >{{ busy === item.id ? t('settings.items.marketUpdating') : t('settings.items.marketUpdate') }}</button>
               <button
                 class="fbtn fbtn-danger"
                 :disabled="busy === item.id"
@@ -135,16 +168,31 @@
         </div>
       </div>
     </SettingsCard>
+
+    <MarketSheet
+      :open="marketOpen"
+      :initial-source="marketInitialSource"
+      :start-view="marketStartView"
+      kind="apps"
+      :installed-names="installedNames"
+      :updates="marketUpdates"
+      @close="marketOpen = false"
+      @installed="onMarketInstalled"
+      @sources-changed="marketBar?.reload()"
+    />
   </div>
 </template>
 
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { Boxes } from 'lucide-vue-next'
+import { CircleArrowUp, Boxes, Store } from 'lucide-vue-next'
 import SettingsCard from './SettingsCard.vue'
 import RefreshButton from '@/components/common/RefreshButton.vue'
 import EmptyState from '@/components/common/EmptyState.vue'
+import MarketSourceBar from '@/components/market/MarketSourceBar.vue'
+import MarketSheet from '@/components/market/MarketSheet.vue'
+import { updateMarketItem, type MarketUpdate } from '@/composables/useMarkets'
 import '@/assets/modal-footer-btn.css'
 import { useDialog } from '@/composables/useDialog'
 import { useToast } from '@/composables/useToast'
@@ -181,6 +229,63 @@ const { apps, broken, loading, appsDir, isHidden, reload } = useHostApps()
  * 它和智能体列表同一个形状：列表页只负责"往外发一个 id"。
  */
 const emit = defineEmits<{ (e: 'open', appId: string): void }>()
+
+// ── Market ──
+//
+// The market's app source is our own index.json, so "installed" compares the
+// market item id with the app id the installed list already uses.
+const marketOpen = ref(false)
+const marketInitialSource = ref<string>()
+const marketStartView = ref<'browse' | 'sources'>('browse')
+const marketUpdates = ref<MarketUpdate[]>([])
+const marketBar = ref<InstanceType<typeof MarketSourceBar> | null>(null)
+
+const installedNames = computed(() => items.value.map((a) => a.id))
+
+function openMarket(sourceId?: string) {
+  marketInitialSource.value = sourceId
+  marketStartView.value = 'browse'
+  marketOpen.value = true
+}
+
+function openMarketSources() {
+  marketInitialSource.value = undefined
+  marketStartView.value = 'sources'
+  marketOpen.value = true
+}
+
+async function onMarketInstalled(): Promise<void> {
+  // The market install goes through the same stage/commit path as an upload;
+  // reloading is what surfaces the new app (or the replaced one) here.
+  await reload()
+}
+
+function rowUpdate(appId: string): string {
+  const u = marketUpdates.value.find((x) => x.kind === 'apps' && x.local_key.toLowerCase() === appId.toLowerCase())
+  return u?.latest_version ?? ''
+}
+
+async function onUpdate(item: HostApp): Promise<void> {
+  const ok = await dialog.confirm(
+    t('settings.items.marketAppUpdateConfirm', { name: item.name, version: rowUpdate(item.id) }),
+    { title: t('settings.items.marketUpdate'), confirmText: t('settings.items.marketUpdate') },
+  )
+  if (!ok) return
+  busy.value = item.id
+  try {
+    const result = await updateMarketItem('apps', item.id)
+    announceInstall(result.name, true)
+    marketUpdates.value = marketUpdates.value.filter((u) => u.local_key.toLowerCase() !== item.id.toLowerCase())
+    await reload()
+  } catch (err) {
+    toast.show(t('appCenter.install.failed', { error: err instanceof Error ? err.message : String(err) }), {
+      type: 'error',
+      duration: 6000,
+    })
+  } finally {
+    busy.value = ''
+  }
+}
 
 const fileInput = ref<HTMLInputElement | null>(null)
 /** 安装进行中：上传和解压都要等一会儿，按钮不能重复点。 */
@@ -484,6 +589,43 @@ onMounted(() => {
   flex-wrap: wrap;
   gap: var(--space-4);
   margin-top: var(--space-3);
+}
+
+/* ── 市场 ── */
+
+.ac-market {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-4) var(--space-7);
+  border-bottom: 0.5px solid var(--border-color);
+}
+
+.ac-market__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-4);
+}
+
+.ac-market__actions .fbtn {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.ac-update {
+  display: inline-flex;
+  align-items: center;
+  gap: calc(3 * var(--dp));
+  font-size: var(--font-size-xs);
+  padding: 0 var(--space-3);
+  border-radius: var(--radius-full);
+  color: var(--color-yellow);
+  border: 1px solid color-mix(in srgb, var(--color-yellow) 35%, transparent);
+}
+
+.ac-update-btn {
+  color: var(--color-yellow);
 }
 
 /* ── 安装 ── */

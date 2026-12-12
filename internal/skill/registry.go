@@ -82,6 +82,22 @@ func (r *Registry) scanSources() (map[string][]Skill, map[string][]Skipped, map[
 	// 3. Native skill directories, one scan per distinct directory.
 	scanNativeDirs(next, skipped)
 
+	// 3b. Skills installed from a market ({DataDir}/skills/market/<source>/...
+	// assembled by internal/market). ScanDirReport recurses, so the nested
+	// source/owner/repo/skill tree is found in one pass.
+	if marketRoot := MarketSkillsRoot(); marketRoot != "" {
+		if st, statErr := os.Stat(marketRoot); statErr == nil && st.IsDir() {
+			src := Source{Kind: SourceMarket, Label: "market", Dir: marketRoot}
+			skills, sk := ScanDirReport(marketRoot, src)
+			if len(skills) > 0 {
+				next[src.Key()] = skills
+			}
+			if len(sk) > 0 {
+				skipped[src.Key()] = sk
+			}
+		}
+	}
+
 	// 4. Skills shipped inside installed apps. The app directory is the only
 	// source: uninstalling the app removes the directory and the next scan
 	// drops the skills with it.
@@ -92,6 +108,15 @@ func (r *Registry) scanSources() (map[string][]Skill, map[string][]Skipped, map[
 		stamps[dir] = stampDir(dir)
 	}
 	return next, skipped, stamps
+}
+
+// MarketSkillsRoot is the root the market installs skills into:
+// {DataDir}/skills/market. Empty when no data directory is configured.
+func MarketSkillsRoot() string {
+	if model.DataDir == "" {
+		return ""
+	}
+	return filepath.Join(model.DataDir, "skills", "market")
 }
 
 // nativeDirsByAgent returns every native skill directory mapped to the agents
@@ -135,6 +160,11 @@ func (r *Registry) sourceRoots() []string {
 	}
 	for dir := range nativeDirsByAgent() {
 		dirs = append(dirs, dir)
+	}
+	// The market root, like the apps root, is a stamp: installing a skill
+	// adds an entry under it, which is what tells EnsureFresh to rescan.
+	if marketRoot := MarketSkillsRoot(); marketRoot != "" {
+		dirs = append(dirs, marketRoot)
 	}
 	// The apps root itself is a stamp, not a scan source: installing or
 	// removing an app changes its entries, which is what tells EnsureFresh to
