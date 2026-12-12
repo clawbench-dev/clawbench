@@ -33,18 +33,19 @@
       :key="group.key"
       :title="group.title"
     >
-      <!-- Refresh-all for the lists this page picks from (models, thinking
-           levels, modes). Lives on the preference card's header — the same
-           place and the same behaviour as the chat session sheet's refresh,
-           because it refreshes every list that card shows. -->
-      <template v-if="group.key === 'header-preference'" #actions>
+      <!-- Refresh-all for the lists this card picks from (models, thinking
+           levels, modes, agent config options). It sits on the AI backend
+           card's header because every one of those lists is reported by that
+           backend — the same place and behaviour as the chat session sheet's
+           refresh. -->
+      <template v-if="group.key === 'header-backend'" #actions>
         <RefreshButton
           v-if="canRefresh"
           class="refresh-btn"
           :loading="refreshing"
           :disabled="refreshing"
           :title="t('chat.sessionSetting.refresh')"
-          @click.stop="refresh"
+          @click.stop="refresh()"
         />
       </template>
       <template v-for="item in group.items" :key="item.key">
@@ -73,9 +74,32 @@
             <ChevronRight :size="14" class="settings-agent-detail__nav-chevron" />
           </span>
         </button>
+        <!-- Which AI this agent runs on, with the agent's own mark. The switch
+             action lives on this row rather than in the page's bottom action
+             row: changing the AI is an edit of this card, not an operation on
+             the agent. -->
+        <div v-else-if="item.type === 'backend'" class="settings-agent-detail__backend-row">
+          <AgentIcon :backend="agent?.backend || ''" size="lg" />
+          <span class="settings-agent-detail__backend-name">{{ backendDisplayName }}</span>
+          <button
+            class="fbtn settings-agent-detail__backend-change"
+            data-action="agent-switch-backend"
+            :disabled="switchingBackend || syncingBackend"
+            @click="openSwitchBackend"
+          >
+            <Cpu :size="14" class="settings-agent-detail__action-icon" />
+            <span>{{ t('settings.items.agentBackendChange') }}</span>
+          </button>
+        </div>
+        <!-- Post-switch placeholder: the new backend's lists are being fetched,
+             so the rows that show them stay hidden until the probe answers. -->
+        <div v-else-if="item.type === 'sync'" class="settings-agent-detail__sync-row">
+          <LoadingIndicator size="sm" inline />
+          <span class="settings-agent-detail__sync-text">{{ t('settings.items.agentBackendSyncing') }}</span>
+        </div>
         <SettingsItem
           v-else
-          :label="item.label"
+          :label="item.label || ''"
           :description="item.description"
           :note="item.note"
           :type="item.type"
@@ -120,14 +144,6 @@
       {{ t('settings.items.agentReinstallHint') }}
     </div>
     <div class="settings-agent-detail__actions">
-      <button
-        class="fbtn settings-agent-detail__action-btn"
-        data-action="agent-switch-backend"
-        @click="openSwitchBackend"
-      >
-        <Cpu :size="14" class="settings-agent-detail__action-icon" />
-        <span>{{ t('settings.items.agentSwitchBackend') }}</span>
-      </button>
       <button class="fbtn settings-agent-detail__action-btn" @click="startCopy">
         <Copy :size="14" class="settings-agent-detail__action-icon" />
         <span>{{ t('settings.items.agentCopy') }}</span>
@@ -292,8 +308,10 @@ import SwitchBackendDialog from './SwitchBackendDialog.vue'
 import AgentAvatarPicker from './AgentAvatarPicker.vue'
 import AgentInstallDialog from '@/components/AgentInstallDialog.vue'
 import AgentIcon from '@/components/common/AgentIcon.vue'
+import LoadingIndicator from '@/components/common/LoadingIndicator.vue'
 import RefreshButton from '@/components/common/RefreshButton.vue'
 import { bareModelId } from '@/utils/modelSelection'
+import { getBackendDisplayName } from '@/utils/backendNames'
 import { modeDisplayName } from '@/utils/modeDisplay'
 import { useAgents, populateACPStateFromCache } from '@/composables/useAgents'
 import { useAgentRefresh } from '@/composables/useAgentRefresh'
@@ -399,6 +417,18 @@ const switchBackendOpen = ref(false)
 const switchBackendError = ref('')
 const switchingBackend = ref(false)
 
+/**
+ * True from the moment a switch succeeds until the new backend has reported
+ * its lists. The model / mode / thinking rows are hidden during that window:
+ * they belong to the previous AI (the switch cleared them server-side), and
+ * an empty picker reads as "this agent has no models" rather than "still
+ * loading".
+ */
+const syncingBackend = ref(false)
+
+/** The AI this agent runs on, as a product name rather than the wire id. */
+const backendDisplayName = computed(() => getBackendDisplayName(agent.value?.backend || ''))
+
 // Whether this is the global default agent. The default agent can neither be
 // deleted nor disabled (the backend refuses both), so the disable button is
 // inert for it.
@@ -435,11 +465,12 @@ const isBuiltinBackend = computed(() => agent.value?.builtinBackend === true)
 
 interface AgentItem {
   key: string
-  label: string
+  /** Unset on rows that render their own content (the backend row). */
+  label?: string
   description?: string
   /** Caveat about when an edit takes effect (see SettingsItem's `note`). */
   note?: string
-  type: 'switch' | 'select' | 'number' | 'text' | 'slider' | 'action' | 'info' | 'header' | 'password' | 'textarea' | 'avatar' | 'nav'
+  type: 'switch' | 'select' | 'number' | 'text' | 'slider' | 'action' | 'info' | 'header' | 'password' | 'textarea' | 'avatar' | 'nav' | 'backend' | 'sync'
   options?: { label: string; value: unknown; groupKey?: string }[]
   warning?: string
   value?: unknown
@@ -525,16 +556,20 @@ const items = computed<AgentItem[]>(() => {
     patchField: isAppAgent.value ? undefined : 'custom_system_prompt',
   })
 
-  // -- Preference section --
-  result.push({ key: 'header-preference', label: t('settings.items.agentSectionPreference'), type: 'header' })
+  // -- AI backend section: everything that describes the AI this agent runs
+  // on. These fields all change together when the backend is switched, and the
+  // card's header refresh reloads exactly the lists shown here, so they share
+  // one card instead of being split across "preference" and "information".
+  result.push({ key: 'header-backend', label: t('settings.items.agentSectionBackend'), type: 'header' })
 
-  // Set as Default Agent
-  result.push({
-    key: 'is_default_agent',
-    label: t('settings.items.agentIsDefault'),
-    description: t('settings.items.agentIsDefaultDesc'),
-    type: 'switch',
-  })
+  // Which AI: its mark and product name, with the switch action on the row.
+  result.push({ key: 'backend', type: 'backend' })
+
+  // After a switch the lists below are being fetched from the new backend, so
+  // they are hidden until it answers; this row says why they are gone.
+  if (syncingBackend.value) {
+    result.push({ key: 'backend_syncing', type: 'sync' })
+  }
 
   // Preferred Model. Before an ACP agent reports its list there is nothing to
   // pick from, so the authoritative catalogue stands in — clearly marked, since
@@ -561,7 +596,9 @@ const items = computed<AgentItem[]>(() => {
   // user's own configuration, so showing that note about them would be wrong.
   const usingCatalogModels = modelChoices.length > 0 && !hasProviderModels
     && (!a.models || a.models.length === 0)
-  if (modelChoices.length > 0) {
+  // Hidden while a switch is being synced: the list belongs to the previous
+  // backend, and an empty picker would read as "no models" instead of "loading".
+  if (!syncingBackend.value && modelChoices.length > 0) {
     result.push({
       key: 'preferred_model',
       label: t('settings.items.agentPreferredModel'),
@@ -646,7 +683,7 @@ const items = computed<AgentItem[]>(() => {
   }
 
   // Preferred Thinking Effort
-  if (a.thinkingEffortLevels && a.thinkingEffortLevels.length > 0) {
+  if (!syncingBackend.value && a.thinkingEffortLevels && a.thinkingEffortLevels.length > 0) {
     result.push({
       key: 'preferred_thinking_effort',
       label: t('settings.items.agentPreferredThinkingEffort'),
@@ -664,7 +701,7 @@ const items = computed<AgentItem[]>(() => {
   // acpStates cache, so the picker is driven by "what the server reported",
   // not by "does this agent have an acp_command".
   const availableModes = getAgentAvailableModes(a.id)
-  if (availableModes.length > 0) {
+  if (!syncingBackend.value && availableModes.length > 0) {
     result.push({
       key: 'preferred_mode',
       label: t('settings.items.agentPreferredMode'),
@@ -680,7 +717,9 @@ const items = computed<AgentItem[]>(() => {
   // Agent-declared config options (issue #746): the defaults new sessions on
   // this agent's default model start with. Labels and choices come straight
   // from the agent, so only the boolean pair is translated.
-  for (const opt of getAgentAvailableConfigOptions(a.id)) {
+  //
+  // Also backend-reported, so hidden while a switch is being synced.
+  for (const opt of (syncingBackend.value ? [] : getAgentAvailableConfigOptions(a.id))) {
     // Only the user's remembered pick counts. The value the agent reported is
     // NOT a default we should display as selected: it is whatever the last
     // session happened to run, and saving it silently would pin the agent's
@@ -721,66 +760,6 @@ const items = computed<AgentItem[]>(() => {
     })
   }
 
-  // New-session auto-approve default
-  result.push({
-    key: 'auto_approve',
-    label: t('settings.items.agentAutoApprove'),
-    description: t('settings.items.agentAutoApproveDesc'),
-    type: 'switch',
-    patchField: 'auto_approve',
-  })
-
-  // Scope: 仅当前项目 (only visible in the current project). The default agent
-  // cannot be scoped (the backend refuses it too), so its switch is disabled
-  // with a tooltip — mirroring the disable-default rule.
-  result.push({
-    key: 'project_scope',
-    label: t('settings.items.agentProjectOnly'),
-    description: t('settings.items.agentProjectOnlyDesc'),
-    type: 'switch',
-    patchField: 'project_scope',
-    warning: isDefaultAgentValue.value ? t('settings.items.agentCannotScopeDefault') : undefined,
-    disabled: isDefaultAgentValue.value,
-  })
-
-  // -- Information section --
-  result.push({ key: 'header-info', label: t('settings.items.agentSectionInfo'), type: 'header' })
-
-  result.push({
-    key: 'backend',
-    label: t('settings.items.agentBackend'),
-    type: 'info',
-  })
-
-  const modelCount = a.models?.length ?? 0
-  result.push({
-    key: 'models_count',
-    label: t('settings.items.agentModels'),
-    type: 'info',
-    value: t('settings.items.agentModelCount', { count: modelCount }),
-  })
-
-  // Usage counts: interactive sessions (archived included) and tasks bound to
-  // this agent. Both are derived server-side and gate the delete button.
-  //
-  // The session row is a DRILL-DOWN: the number alone cannot answer "which
-  // conversations?", and the answer spans projects, so it opens a paged page.
-  result.push({
-    key: 'session_count',
-    label: t('settings.items.agentSessionCountLabel'),
-    description: t('settings.items.agentSessionCountDesc'),
-    type: 'nav',
-    value: t('settings.items.agentSessionCount', { count: a.sessionCount ?? 0 }),
-  })
-
-  result.push({
-    key: 'task_count',
-    label: t('settings.items.agentTaskCountLabel'),
-    description: t('settings.items.agentTaskCountDesc'),
-    type: 'info',
-    value: t('settings.items.agentTaskCount', { count: a.taskCount ?? 0 }),
-  })
-
   // ACP command. Editable for any agent whose command is NOT owned by
   // auto-discovery.
   //
@@ -813,6 +792,64 @@ const items = computed<AgentItem[]>(() => {
     })
   }
 
+  // -- Usage preference section: how this agent behaves when it is picked,
+  // nothing about the AI that runs it.
+  result.push({ key: 'header-preference', label: t('settings.items.agentSectionPreference'), type: 'header' })
+
+  // Set as Default Agent
+  result.push({
+    key: 'is_default_agent',
+    label: t('settings.items.agentIsDefault'),
+    description: t('settings.items.agentIsDefaultDesc'),
+    type: 'switch',
+  })
+
+  // New-session auto-approve default
+  result.push({
+    key: 'auto_approve',
+    label: t('settings.items.agentAutoApprove'),
+    description: t('settings.items.agentAutoApproveDesc'),
+    type: 'switch',
+    patchField: 'auto_approve',
+  })
+
+  // Scope: 仅当前项目 (only visible in the current project). The default agent
+  // cannot be scoped (the backend refuses it too), so its switch is disabled
+  // with a tooltip — mirroring the disable-default rule.
+  result.push({
+    key: 'project_scope',
+    label: t('settings.items.agentProjectOnly'),
+    description: t('settings.items.agentProjectOnlyDesc'),
+    type: 'switch',
+    patchField: 'project_scope',
+    warning: isDefaultAgentValue.value ? t('settings.items.agentCannotScopeDefault') : undefined,
+    disabled: isDefaultAgentValue.value,
+  })
+
+  // -- Information section --
+  result.push({ key: 'header-info', label: t('settings.items.agentSectionInfo'), type: 'header' })
+
+  // Usage counts: interactive sessions (archived included) and tasks bound to
+  // this agent. Both are derived server-side and gate the delete button.
+  //
+  // The session row is a DRILL-DOWN: the number alone cannot answer "which
+  // conversations?", and the answer spans projects, so it opens a paged page.
+  result.push({
+    key: 'session_count',
+    label: t('settings.items.agentSessionCountLabel'),
+    description: t('settings.items.agentSessionCountDesc'),
+    type: 'nav',
+    value: t('settings.items.agentSessionCount', { count: a.sessionCount ?? 0 }),
+  })
+
+  result.push({
+    key: 'task_count',
+    label: t('settings.items.agentTaskCountLabel'),
+    description: t('settings.items.agentTaskCountDesc'),
+    type: 'info',
+    value: t('settings.items.agentTaskCount', { count: a.taskCount ?? 0 }),
+  })
+
   return result
 })
 
@@ -823,7 +860,7 @@ const groups = computed<{ key: string; title: string; items: AgentItem[] }[]>(()
   for (const item of items.value) {
     if (item.type === 'header') {
       if (cur) out.push(cur)
-      cur = { key: item.key, title: item.label, items: [] }
+      cur = { key: item.key, title: item.label || '', items: [] }
     } else {
       if (!cur) cur = { key: 'header-preference', title: t('settings.items.agentSectionPreference'), items: [] }
       cur.items.push(item)
@@ -1096,7 +1133,7 @@ function openSwitchBackend() {
   switchBackendOpen.value = true
 }
 
-async function handleSwitchBackend(payload: { backend: string; acpCommand: string }) {
+async function handleSwitchBackend(payload: { backend: string }) {
   const a = agent.value
   if (!a || switchingBackend.value) return
   switchingBackend.value = true
@@ -1104,18 +1141,24 @@ async function handleSwitchBackend(payload: { backend: string; acpCommand: strin
   try {
     await apiPost(`/api/agents/${encodeURIComponent(a.id)}/switch-backend`, {
       backend: payload.backend,
-      acp_command: payload.acpCommand,
     })
     switchBackendOpen.value = false
+    // The switch cleared every list the new backend reports (models, modes,
+    // thinking levels, config options). Probe for them right away and keep the
+    // backend-dependent rows hidden while that runs — otherwise the panel
+    // shows empty pickers (or values that belong to the previous AI) until the
+    // user presses refresh by hand.
+    syncingBackend.value = true
     await loadAgents(true)
-    const name = payload.backend === 'custom-acp'
-      ? t('settings.items.agentBackendCustom')
-      : payload.backend
+    const name = getBackendDisplayName(payload.backend)
     toast.show(t('settings.items.agentSwitchBackendSuccess', { backend: name }), {
       icon: 'success',
       type: 'success',
       duration: 3000,
     })
+    // Silent: the switch toast above already confirmed the action, and this
+    // probe can take minutes for a slow CLI. Failures still surface.
+    if (canRefresh.value) await refresh({ silent: true })
   } catch (err) {
     const e = err as { msgKey?: string; message?: string } | null
     if (e?.msgKey === 'AgentHasRunningSessions') {
@@ -1126,6 +1169,7 @@ async function handleSwitchBackend(payload: { backend: string; acpCommand: strin
       })
     }
   } finally {
+    syncingBackend.value = false
     switchingBackend.value = false
   }
 }
@@ -1236,6 +1280,55 @@ async function handleDelete() {
   right: 0;
   height: 0.5px;
   background: var(--border-color);
+}
+
+/* Which AI this agent runs on. Same geometry, surface and hairline as the
+   SettingsItem rows it sits between, plus a mark and a button the generic row
+   cannot express. */
+.settings-agent-detail__backend-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  padding: var(--space-6) var(--space-7);
+  background: var(--bg-primary);
+  position: relative;
+}
+
+.settings-agent-detail__backend-row::after,
+.settings-agent-detail__sync-row::after {
+  content: '';
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  height: 0.5px;
+  background: var(--border-color);
+}
+
+.settings-agent-detail__backend-name {
+  flex: 1;
+  min-width: 0;
+  font-size: var(--font-size-md);
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.settings-agent-detail__backend-change {
+  flex: 0 0 auto;
+}
+
+/* Stand-in for the backend-reported rows while a switch is being synced. */
+.settings-agent-detail__sync-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-6) var(--space-7);
+  background: var(--bg-primary);
+  font-size: var(--font-size-sm);
+  color: var(--text-secondary);
+  position: relative;
 }
 
 .settings-agent-detail__nav-row:active {

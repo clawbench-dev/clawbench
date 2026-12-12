@@ -50,6 +50,32 @@ describe('useAgentRefresh', () => {
     expect(AGENT_REFRESH_TIMEOUT_MS).toBeGreaterThan(60_000)
   })
 
+  it('stays quiet on success when asked to (the post-switch probe)', async () => {
+    mockApiPost.mockResolvedValue({ models: [{ id: 'm', name: 'M' }] })
+    const { refresh } = useAgentRefresh(() => 'codebuddy')
+    await refresh({ silent: true })
+
+    // The lists still land — silence is about the toast, not the work.
+    expect(mockApplyModels).toHaveBeenCalledWith('codebuddy', [{ id: 'm', name: 'M' }])
+    expect(mockToastShow).not.toHaveBeenCalled()
+  })
+
+  it('still reports a failure when silent, so empty pickers are explained', async () => {
+    mockApiPost.mockRejectedValue({ msgKey: 'ModelDiscoveryFailed' })
+    const { refresh } = useAgentRefresh(() => 'codebuddy')
+    await refresh({ silent: true })
+
+    expect(mockToastShow).toHaveBeenCalledWith('chat.sessionSetting.discoveryFailed', expect.any(Object))
+  })
+
+  it('treats "this backend reports nothing" as an answer when silent', async () => {
+    mockApiPost.mockRejectedValue({ msgKey: 'ModelDiscoveryNotSupported' })
+    const { refresh } = useAgentRefresh(() => 'codebuddy')
+    await refresh({ silent: true })
+
+    expect(mockToastShow).not.toHaveBeenCalled()
+  })
+
   it('applies an EMPTY model list, because "the agent offers nothing" is a real answer', async () => {
     mockApiPost.mockResolvedValue({ models: [] })
     const { refresh } = useAgentRefresh(() => 'codebuddy')

@@ -44,7 +44,15 @@ export function useAgentRefresh(agentId: () => string) {
   const refreshing = ref(false)
   const canRefresh = computed(() => canRefreshAgentState(agentId()))
 
-  async function refresh() {
+  /**
+   * `silent` is for the automatic probe that runs right after a backend switch:
+   * the user already got a "switched to X" confirmation, so a second toast
+   * minutes later (when a CLI takes its time to start) would read as an
+   * unrelated event. It suppresses the success toast and the "this backend has
+   * no list to report" outcome; real failures still speak — a silent failure
+   * would leave empty pickers with no explanation.
+   */
+  async function refresh(opts: { silent?: boolean } = {}) {
     if (refreshing.value) return
     const id = agentId()
     if (!id) return
@@ -64,14 +72,22 @@ export function useAgentRefresh(agentId: () => string) {
       if (data?.acpState) {
         applyRefreshedACPState(id, data.acpState)
       }
-      toast.show(t('chat.sessionSetting.refreshSuccess'), { icon: 'success', type: 'success', duration: 2000 })
+      if (!opts.silent) {
+        toast.show(t('chat.sessionSetting.refreshSuccess'), { icon: 'success', type: 'success', duration: 2000 })
+      }
     } catch (err) {
       const e = err as RefreshError | undefined
       const msgKey = e?.msgKey
       if (msgKey === 'CLINotFound') {
         toast.show(t('chat.sessionSetting.cliNotFound'), { icon: 'warning', type: 'error', duration: 4000 })
       } else if (msgKey === 'ModelDiscoveryNotSupported') {
-        toast.show(t('chat.sessionSetting.discoveryNotSupported'), { icon: 'warning', type: 'error', duration: 4000 })
+        // A silent probe (right after a backend switch) treats "this backend has
+        // no list to report" as an answer, not a failure: nothing is broken and
+        // there is nothing to do, so a red toast would read as "the switch
+        // failed". A manual refresh still says why it did nothing.
+        if (!opts.silent) {
+          toast.show(t('chat.sessionSetting.discoveryNotSupported'), { icon: 'warning', type: 'error', duration: 4000 })
+        }
       } else if (msgKey === 'ModelDiscoveryFailed') {
         // Show the backend's reason (e.g. which paths were probed) when
         // available, so users can tell an unsupported install layout from a
