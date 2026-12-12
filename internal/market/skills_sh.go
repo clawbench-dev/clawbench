@@ -1,6 +1,7 @@
 package market
 
 import (
+	"encoding/json"
 	"net/url"
 	"regexp"
 	"strconv"
@@ -22,7 +23,11 @@ import (
 //
 // Install does not fetch anything per file: it clones the repository the page
 // names and picks the SKILL.md whose directory (or frontmatter name) matches.
-// The site has no JSON search endpoint, so q filters the first page locally.
+//
+// Search uses the site's own UI endpoint, GET /api/search?q=... (no auth). It
+// covers the whole index (thousands of skills, with install counts), unlike
+// filtering the homepage, which only ever sees the first ~200 rows. /api/v1/*
+// stays off-limits: it answers 401 without a Vercel OIDC token.
 //
 // The API path stays available when a source carries a token (a private
 // deployment), but the default built-in source never needs one.
@@ -34,6 +39,10 @@ const skillsShMaxRows = 200
 var skillsShItemPath = regexp.MustCompile(`^/[^/]+/[^/]+/[^/]+/?$`)
 
 func (skillsShAdapter) List(src Source, q Cursor, limit int) (ListResult, error) {
+	needle := strings.ToLower(strings.TrimSpace(q.Query))
+	if needle != "" {
+		return listSkillsShSearch(src, needle, limit)
+	}
 	pagePath := "/"
 	if q.After != "" {
 		// The adapter's cursor is the page path itself ("/", "/trending",
@@ -48,12 +57,8 @@ func (skillsShAdapter) List(src Source, q Cursor, limit int) (ListResult, error)
 	if err != nil {
 		return ListResult{}, newErr(ErrSource, src.ID, "could not parse the skills.sh page: %v", err)
 	}
-	needle := strings.ToLower(strings.TrimSpace(q.Query))
 	out := ListResult{Items: []Item{}}
 	for _, r := range rows {
-		if needle != "" && !strings.Contains(strings.ToLower(r.Name+" "+r.Publisher), needle) {
-			continue
-		}
 		out.Items = append(out.Items, Item{
 			SourceID:    src.ID,
 			ID:          r.ID,
@@ -64,6 +69,56 @@ func (skillsShAdapter) List(src Source, q Cursor, limit int) (ListResult, error)
 		if limit > 0 && len(out.Items) >= limit {
 			break
 		}
+	}
+	return out, nil
+}
+
+// skillsShSearchResp is the shape of GET /api/search: the site's own search
+// (Algolia-backed) returns a flat skills list, already ordered by relevance.
+type skillsShSearchResp struct {
+	Skills []skillsShSearchSkill `json:"skills"`
+}
+
+type skillsShSearchSkill struct {
+	ID       string `json:"id"`
+	Source   string `json:"source"`
+	Name     string `json:"name"`
+	Installs int64  `json:"installs"`
+}
+
+// listSkillsShSearch asks the site for matches instead of filtering a page.
+// A result id that is not owner/repo/skill is dropped: it would only fail
+// later, when the detail or install path validates the same shape.
+func listSkillsShSearch(src Source, needle string, limit int) (ListResult, error) {
+	params := map[string]string{"q": needle}
+	if limit > 0 {
+		params["limit"] = strconv.Itoa(limit)
+	}
+	u, err := withQuery(joinURL(src.URL, "/api/search"), params)
+	if err != nil {
+		return ListResult{}, newErr(ErrSource, src.ID, "bad url: %v", err)
+	}
+	body, err := getBytes(src, u, maxListBytes)
+	if err != nil {
+		return ListResult{}, err
+	}
+	var parsed skillsShSearchResp
+	if err := json.Unmarshal(body, &parsed); err != nil {
+		return ListResult{}, newErr(ErrSource, src.ID, "the skills.sh search returned invalid JSON: %v", err)
+	}
+	out := ListResult{Items: make([]Item, 0, len(parsed.Skills))}
+	for _, s := range parsed.Skills {
+		if len(splitItemID(s.ID)) != 3 {
+			continue
+		}
+		out.Items = append(out.Items, Item{
+			SourceID:    src.ID,
+			ID:          s.ID,
+			Name:        s.Name,
+			Publisher:   s.Source,
+			Installs:    s.Installs,
+			InstallName: s.Name,
+		})
 	}
 	return out, nil
 }

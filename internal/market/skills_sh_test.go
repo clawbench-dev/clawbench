@@ -1,6 +1,8 @@
 package market
 
 import (
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
@@ -130,5 +132,57 @@ func TestSkillsShItemIDsAreValidated(t *testing.T) {
 	}
 	if safeSegment("..") || safeSegment("a/b") {
 		t.Fatal("unsafe segment accepted")
+	}
+}
+
+// The site's UI search covers the whole index; filtering the homepage would
+// miss anything below the first page (a real "playwright" query does).
+func TestSkillsShSearchUsesSiteSearchEndpoint(t *testing.T) {
+	marketTestEnv(t)
+	var gotQuery, gotLimit string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/search" {
+			http.NotFound(w, r)
+			return
+		}
+		gotQuery = r.URL.Query().Get("q")
+		gotLimit = r.URL.Query().Get("limit")
+		_, _ = w.Write([]byte(`{"query":"playwright","count":3,"skills":[
+			{"id":"microsoft/playwright-cli/playwright-cli","source":"microsoft/playwright-cli","skillId":"playwright-cli","name":"playwright-cli","installs":242464},
+			{"id":"currents-dev/playwright-best-practices-skill/playwright-best-practices","source":"currents-dev/playwright-best-practices-skill","skillId":"playwright-best-practices","name":"playwright-best-practices","installs":119501},
+			{"id":"broken-id","source":"x","name":"broken","installs":1}
+		]}`))
+	}))
+	t.Cleanup(srv.Close)
+	src := Source{ID: "skillssh", Type: TypeSkillsSh, URL: srv.URL, Enabled: true}
+
+	res, err := skillsShAdapter{}.List(src, Cursor{Query: "playwright"}, 10)
+	if err != nil {
+		t.Fatalf("search: %v", err)
+	}
+	if gotQuery != "playwright" || gotLimit != "10" {
+		t.Fatalf("upstream saw q=%q limit=%q", gotQuery, gotLimit)
+	}
+	// The malformed id is dropped instead of failing the whole search.
+	if len(res.Items) != 2 {
+		t.Fatalf("items = %d, want 2", len(res.Items))
+	}
+	first := res.Items[0]
+	if first.ID != "microsoft/playwright-cli/playwright-cli" || first.Name != "playwright-cli" ||
+		first.Publisher != "microsoft/playwright-cli" || first.Installs != 242464 || first.InstallName != "playwright-cli" {
+		t.Fatalf("first item = %+v", first)
+	}
+}
+
+func TestSkillsShSearchRejectsBadPayload(t *testing.T) {
+	marketTestEnv(t)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`<html>not json</html>`))
+	}))
+	t.Cleanup(srv.Close)
+	src := Source{ID: "skillssh", Type: TypeSkillsSh, URL: srv.URL, Enabled: true}
+
+	if _, err := (skillsShAdapter{}).List(src, Cursor{Query: "x"}, 10); err == nil {
+		t.Fatal("a non-JSON search response must be an error")
 	}
 }

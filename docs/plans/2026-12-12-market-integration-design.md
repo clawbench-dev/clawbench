@@ -157,9 +157,10 @@ markets:
 
 ### 技能：skills.sh
 
-**实测结论（2026-12-12）：skills.sh 的 JSON 接口匿名不可用。** `GET https://skills.sh/api/v1/skills` 返回 401 `authentication_required`，要求 Vercel OIDC 令牌；带浏览器 UA 也不行。所以内置技能源走**服务端渲染的网页 + git 安装**：
+**实测结论（2026-12-12）：skills.sh 的正式 JSON 接口（`/api/v1/skills`）匿名不可用**（401，要求 Vercel OIDC 令牌），但**站点自己的搜索接口 `GET https://www.skills.sh/api/search?q=...` 匿名可用**（Algolia 后端，带安装量，支持 `limit`，无 offset/翻页）。所以内置技能源走**网页 + 搜索接口 + git 安装**：
 
-- 列表：抓 `https://www.skills.sh/`（`skills.sh` 会 308 到 `www`），解析每行 `<a href="/owner/repo/skill">`、`<h3>` 技能名、`<p>owner/repo`。`q` 在本地过滤（站点没有 JSON 搜索）；游标就是页面路径（`/`、`/trending`、`/hot`），可切换排序。
+- 列表：抓 `https://www.skills.sh/`（`skills.sh` 会 308 到 `www`），解析每行 `<a href="/owner/repo/skill">`、`<h3>` 技能名、`<p>owner/repo`。游标就是页面路径（`/`、`/trending`、`/hot`），可切换排序。
+- 搜索：`q` 非空时改走 `/api/search?q=<词>&limit=<页大小>`，返回全站匹配（带 `installs`），不再只在首页两百行里过滤——首页根本没有 `playwright`（它在 /trending 页），之前本地过滤会误报「没有匹配」。结果里不合法的 id 丢弃，坏响应按源错误上报。
 - 详情：抓 `https://www.skills.sh/owner/repo/skill`，解析 `<meta name="description">`、JSON-LD 里的 `userInteractionCount`（安装量）和页面上的 `npx skills add <repo> --skill <name>`。
 - 安装：按命令里的仓库地址克隆（`https://github.com/<owner>/<repo>.git` 兜底），在克隆里找目录名或 frontmatter `name` 匹配的那个 `SKILL.md`，复制到 `{DataDir}/skills/market/skills-sh/<owner>/<repo>/<skill>`。
 - **路径安全**：`owner` / `repo` / `skill` 都必须先过「单段路径」校验（不能含 `/`、`\`、`..`），再拼目录。
@@ -397,6 +398,8 @@ internal/market/
 3. **安装超时**：大仓库克隆（agent-browser 43MB）撞上客户端 120s / git 120s 双重上限。客户端安装与更新放宽到 330s，`gitTimeout` 与应用包 `downloadTimeout` 放宽到 5 分钟；客户端超时改说人话（重试或换小技能）。
 4. **Esc 与搜索**：Esc 处理挪到 document 级（BottomSheet 会 teleport 到 body，宿主上的 capture 永远收不到键），输入框里先失焦再返回；搜索加 300ms 防抖，不用等回车。更新完成后来源栏的「N 个可更新」同步清掉，不再残留。
 
+
+**搜索接口补充（2026-12-12 第二轮实测）**：技能搜索原设计只在首页行里本地过滤，实测暴露两个问题：搜 `playwright` 返回 0（该技能在 /trending 页，不在首页）；搜索框暗示全站搜索但只覆盖当前页。后来发现站点的 UI 搜索接口 `/api/search` 匿名开放，改为：`q` 非空走该接口（带安装量、覆盖全站约一万个技能），`q` 为空仍用首页行；坏 JSON 按源错误上报，非法 id 丢弃。MCP 官方注册表的 `search` 参数已直传（注册表自己的模糊匹配会把 README 提到关键词的条目也排进来，属上游行为）。
 
 验证：`go build ./...`；`go test ./internal/market/... ./internal/skill/... ./internal/model/ ./internal/db/`；`go test ./internal/handler/ -run 'Market|AppInstall|OpenAPI'`；`npm run typecheck`；市场 / 技能 / 设置页的 vitest 109 项全过（含本轮补的回归）。真实接口手测：官方 MCP 注册表列表、skills.sh 列表/详情/安装、假 app index 的下载+sha256+落位、MCP 与应用更新。
 
