@@ -65,6 +65,9 @@ func setupTestDBForDiscovery(t *testing.T) *sql.DB {
 			mcp_servers TEXT NOT NULL DEFAULT '{"mode":"all","names":[]}',
 			tool_policy TEXT NOT NULL DEFAULT '{"allow":[]}',
 			skill_allow TEXT NOT NULL DEFAULT '[]',
+			source_app TEXT NOT NULL DEFAULT '',
+			source_key TEXT NOT NULL DEFAULT '',
+			tool_policy_custom INTEGER NOT NULL DEFAULT 0,
 			skip_project_context INTEGER NOT NULL DEFAULT 0,
 			created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
 			updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
@@ -1286,4 +1289,25 @@ func TestLoadYamlAgents_InsertFailureIsSkipped(t *testing.T) {
 	inserted := LoadYamlAgents(db, configDir)
 
 	assert.Equal(t, []string{"ok"}, inserted)
+}
+
+// TestLoadAgentsIntoMemoryFromDB_KeepsAppSource pins the app-agent identity
+// fields. Dropping source_app/source_key from the loader made every app agent
+// look orphaned after a restart: the sync tried to create an agent whose id
+// already existed, and the app page showed no agents.
+func TestLoadAgentsIntoMemoryFromDB_KeepsAppSource(t *testing.T) {
+	db := setupTestDBForDiscovery(t)
+	isolateAgentGlobals(t)
+
+	_, err := db.Exec(`INSERT INTO agents
+		(id, name, backend, source_app, source_key, tool_policy_custom)
+		VALUES ('app.demo.butler', 'Butler', 'x', 'demo', 'butler', 1)`)
+	require.NoError(t, err)
+
+	require.NoError(t, LoadAgentsIntoMemoryFromDB(db))
+	a := GetAgent("app.demo.butler")
+	require.NotNil(t, a)
+	assert.Equal(t, "demo", a.SourceApp)
+	assert.Equal(t, "butler", a.SourceKey)
+	assert.True(t, a.ToolPolicyCustom)
 }

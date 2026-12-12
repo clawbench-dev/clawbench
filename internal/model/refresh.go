@@ -740,7 +740,8 @@ func loadAgentsFromDBRows(db dbutil.Reader) ([]*Agent, error) {
 		custom_system_prompt, avatar, avatar_style, avatar_seed, models, models_auto_detected, sort_order,
 		acp_command, auto_approve, disabled, project_id,
 		provider_id, thinking_effort_by_model, preferred_config_options, mcp_servers, tool_policy,
-		skill_allow, skip_project_context, acp_initialized
+		skill_allow, skip_project_context, acp_initialized,
+		source_app, source_key, tool_policy_custom
 		FROM agents ORDER BY id`)
 	if err != nil {
 		return nil, err
@@ -763,7 +764,7 @@ func scanAgentRow(rows *sql.Rows) (*Agent, error) {
 	agent := &Agent{}
 	var modelsJSON, levelsJSON, effortByModelJSON, configOptionsJSON, mcpServersJSON, toolPolicyJSON string
 	var skillAllowJSON string
-	var autoDetected, autoApprove, disabled, skipProjectContext, acpInitialized int
+	var autoDetected, autoApprove, disabled, skipProjectContext, acpInitialized, toolPolicyCustom int
 	var projectID, providerID sql.NullInt64
 
 	if err := rows.Scan(&agent.ID, &agent.Name, &agent.Specialty,
@@ -772,11 +773,13 @@ func scanAgentRow(rows *sql.Rows) (*Agent, error) {
 		&agent.CustomSystemPrompt, &agent.Avatar, &agent.AvatarStyle, &agent.AvatarSeed, &modelsJSON, &autoDetected,
 		&agent.SortOrder, &agent.AcpCommand, &autoApprove, &disabled, &projectID,
 		&providerID, &effortByModelJSON, &configOptionsJSON, &mcpServersJSON, &toolPolicyJSON,
-		&skillAllowJSON, &skipProjectContext, &acpInitialized); err != nil {
+		&skillAllowJSON, &skipProjectContext, &acpInitialized,
+		&agent.SourceApp, &agent.SourceKey, &toolPolicyCustom); err != nil {
 		return nil, err
 	}
 
 	agent.ACPInitialized = acpInitialized == 1
+	agent.ToolPolicyCustom = toolPolicyCustom == 1
 
 	agent.ModelsAutoDetected = autoDetected == 1
 	agent.AutoApprove = autoApprove == 1
