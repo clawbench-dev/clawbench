@@ -31,6 +31,7 @@
             :disabled="b.id === currentBackend"
             @change="selected = b.id"
           />
+          <AgentIcon :backend="b.id" size="lg" />
           <span class="switch-backend-dialog__text">
             <span class="switch-backend-dialog__name">{{ b.name }}</span>
             <span v-if="b.specialty" class="switch-backend-dialog__desc">{{ b.specialty }}</span>
@@ -39,17 +40,6 @@
             {{ t('settings.items.agentSwitchBackendCurrent') }}
           </span>
         </label>
-      </div>
-
-      <div v-if="selected === CUSTOM_ACP" class="switch-backend-dialog__field">
-        <label class="switch-backend-dialog__label">{{ t('settings.items.agentSwitchBackendCustom') }}</label>
-        <input
-          v-model="acpCommand"
-          type="text"
-          class="switch-backend-dialog__input"
-          :placeholder="t('settings.items.agentSwitchBackendCustomPlaceholder')"
-          @keydown.enter="submit"
-        />
       </div>
 
       <div v-if="error" class="switch-backend-dialog__error">{{ error }}</div>
@@ -71,10 +61,15 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
+import AgentIcon from '@/components/common/AgentIcon.vue'
 import ModalDialog from '@/components/common/ModalDialog.vue'
 import { useBackendCatalog } from '@/composables/useBackendCatalog'
+import { getBackendDisplayName } from '@/utils/backendNames'
 
-const CUSTOM_ACP = 'custom-acp'
+/** The in-process backend. It has no CLI to install, so `/api/backends` (the
+ *  installable catalogue) leaves it out; it is still a valid switch target,
+ *  and every agent in this list is named after the AI it will run on. */
+const BUILTIN_BACKEND = 'builtin'
 
 const props = defineProps<{
   open: boolean
@@ -84,29 +79,31 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   close: []
-  confirmed: [payload: { backend: string; acpCommand: string }]
+  confirmed: [payload: { backend: string }]
 }>()
 
 const { t } = useI18n()
 const { backends: catalog, loading, load } = useBackendCatalog()
 
 const selected = ref('')
-const acpCommand = ref('')
 const error = ref('')
 
 const backends = computed(() => {
   const list = catalog.value.map(b => ({ id: b.id, name: b.name, specialty: b.specialty }))
-  // custom-acp has no registry spec, so it is not in the catalogue. It is a
-  // first-class target: the user supplies the spawn command.
-  if (!list.some(b => b.id === CUSTOM_ACP)) {
-    list.push({ id: CUSTOM_ACP, name: t('settings.items.agentBackendCustom'), specialty: '' })
+  // The built-in agent is the server process itself: no CLI, hence absent from
+  // the catalogue. Prepend it so an agent can be moved back onto it.
+  if (!list.some(b => b.id === BUILTIN_BACKEND)) {
+    list.unshift({
+      id: BUILTIN_BACKEND,
+      name: getBackendDisplayName(BUILTIN_BACKEND),
+      specialty: t('settings.items.agentBackendBuiltinSpecialty'),
+    })
   }
   return list
 })
 
 const canSubmit = computed(() => {
   if (!selected.value || selected.value === props.currentBackend) return false
-  if (selected.value === CUSTOM_ACP) return acpCommand.value.trim().length > 0
   return true
 })
 
@@ -114,7 +111,6 @@ watch(() => props.open, (open) => {
   if (!open) return
   error.value = props.errorMessage ?? ''
   selected.value = ''
-  acpCommand.value = ''
   void load()
 }, { immediate: true })
 
@@ -125,7 +121,7 @@ watch(() => props.errorMessage, (msg) => {
 function submit() {
   if (!canSubmit.value) return
   error.value = ''
-  emit('confirmed', { backend: selected.value, acpCommand: acpCommand.value.trim() })
+  emit('confirmed', { backend: selected.value })
 }
 
 function handleClose() {
@@ -164,6 +160,14 @@ function handleClose() {
   cursor: pointer;
 }
 
+/* The backend's own mark, so a row is recognisable at a glance. AgentIcon
+   already sizes itself; only the flex shrink needs pinning. */
+.switch-backend-dialog__row :deep(.agent-icon-svg),
+.switch-backend-dialog__row :deep(.agent-icon-img),
+.switch-backend-dialog__row :deep(.agent-icon-initial) {
+  flex-shrink: 0;
+}
+
 .switch-backend-dialog__row:hover {
   background: var(--bg-secondary);
 }
@@ -193,28 +197,6 @@ function handleClose() {
   margin-left: auto;
   font-size: var(--font-size-2xs);
   color: var(--text-secondary);
-}
-
-.switch-backend-dialog__field {
-  display: flex;
-  flex-direction: column;
-  gap: calc(4 * var(--dp));
-}
-
-.switch-backend-dialog__label {
-  font-size: var(--font-size-sm);
-  color: var(--text-primary);
-}
-
-.switch-backend-dialog__input {
-  width: 100%;
-  box-sizing: border-box;
-  padding: calc(7 * var(--dp)) calc(9 * var(--dp));
-  border: 1px solid var(--border-color);
-  border-radius: var(--radius-sm);
-  background: var(--bg-primary);
-  color: var(--text-primary);
-  font-size: var(--font-size-sm);
 }
 
 .switch-backend-dialog__hint {

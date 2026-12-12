@@ -294,6 +294,7 @@ import AgentInstallDialog from '@/components/AgentInstallDialog.vue'
 import AgentIcon from '@/components/common/AgentIcon.vue'
 import RefreshButton from '@/components/common/RefreshButton.vue'
 import { bareModelId } from '@/utils/modelSelection'
+import { getBackendDisplayName } from '@/utils/backendNames'
 import { modeDisplayName } from '@/utils/modeDisplay'
 import { useAgents, populateACPStateFromCache } from '@/composables/useAgents'
 import { useAgentRefresh } from '@/composables/useAgentRefresh'
@@ -1096,7 +1097,7 @@ function openSwitchBackend() {
   switchBackendOpen.value = true
 }
 
-async function handleSwitchBackend(payload: { backend: string; acpCommand: string }) {
+async function handleSwitchBackend(payload: { backend: string }) {
   const a = agent.value
   if (!a || switchingBackend.value) return
   switchingBackend.value = true
@@ -1104,13 +1105,10 @@ async function handleSwitchBackend(payload: { backend: string; acpCommand: strin
   try {
     await apiPost(`/api/agents/${encodeURIComponent(a.id)}/switch-backend`, {
       backend: payload.backend,
-      acp_command: payload.acpCommand,
     })
     switchBackendOpen.value = false
     await loadAgents(true)
-    const name = payload.backend === 'custom-acp'
-      ? t('settings.items.agentBackendCustom')
-      : payload.backend
+    const name = getBackendDisplayName(payload.backend)
     toast.show(t('settings.items.agentSwitchBackendSuccess', { backend: name }), {
       icon: 'success',
       type: 'success',

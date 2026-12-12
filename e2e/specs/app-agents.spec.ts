@@ -89,15 +89,14 @@ test.describe.serial('App-provided agents', () => {
   })
 
   test('settings shows the app banner, read-only persona and changes the backend', async ({ page }) => {
-    // Find the current app agent: its acpCommand is the mock binary the switch
-    // dialog will reuse for the custom-acp target.
+    // Find the current app agent so the assertions below can prove the switch
+    // kept its identity.
     const beforeResp = await page.request.get('/api/agents')
     const before = await beforeResp.json() as {
       agents: Array<{ id: string; name: string; backend: string; acpCommand?: string; sourceApp?: string; sourceKey?: string }>
     }
     const agent = before.agents.find(a => a.sourceApp === 'expert-app' && a.sourceKey === 'copywriter')
     expect(agent).toBeTruthy()
-    expect(agent!.acpCommand).toBeTruthy()
 
     const settingsBtn = page.locator('.dock-btn[data-tab="settings"]').first()
     if (await settingsBtn.isVisible().catch(() => false)) {
@@ -116,8 +115,9 @@ test.describe.serial('App-provided agents', () => {
 
     await page.locator('[data-action="agent-switch-backend"]').click()
     await expect(page.locator('.switch-backend-dialog__body')).toBeVisible()
-    await page.locator('.switch-backend-dialog__row').filter({ hasText: /自定义 ACP|Custom ACP/ }).click()
-    await page.locator('.switch-backend-dialog__input').fill(agent!.acpCommand!)
+    // The built-in backend is not in /api/backends (it has no CLI to install);
+    // the dialog synthesises its own row for it, which this click also covers.
+    await page.locator('.switch-backend-dialog__row').filter({ hasText: /ClawBench Agent/ }).first().click()
     await page.getByRole('button', { name: /确认更换|Switch backend/ }).last().click()
 
     await expect(page.locator('.switch-backend-dialog__body')).toBeHidden({ timeout: 15000 })
@@ -130,7 +130,7 @@ test.describe.serial('App-provided agents', () => {
     expect(switched).toBeTruthy()
     expect(switched!.id).toBe(agent!.id)
     expect(switched!.name).toBe('文案专家')
-    expect(switched!.backend).toBe('custom-acp')
+    expect(switched!.backend).toBe('builtin')
   })
 
   test('upgrading the app updates app-owned fields but keeps the chosen backend', async ({ page }) => {
@@ -155,7 +155,7 @@ test.describe.serial('App-provided agents', () => {
     expect(updated!.name).toBe('文案专家（升级）')
     expect(updated!.customSystemPrompt).toBe('升级后的提示词')
     // The backend was changed by the user, so the app upgrade must not reset it.
-    expect(updated!.backend).toBe('custom-acp')
+    expect(updated!.backend).toBe('builtin')
   })
 
   test('the app center shows the experts and the tools they request', async ({ page }) => {
