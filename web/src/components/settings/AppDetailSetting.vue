@@ -103,6 +103,67 @@
       <p v-if="detail.runtime.lastError" class="acd-reason">{{ detail.runtime.lastError }}</p>
     </SettingsCard>
 
+    <!-- ── 自带的智能体 ── -->
+    <SettingsCard v-if="detail?.agents?.length" :title="t('appCenter.detail.agents')">
+      <template #actions>
+        <span class="acd-count">{{ detail.agents.length }}</span>
+      </template>
+      <div class="acd-block acd-block--plain">
+        <p class="acd-note">{{ t('appCenter.detail.agentsHint') }}</p>
+        <button
+          v-for="a in detail.agents"
+          :key="a.id"
+          type="button"
+          class="acd-agent acd-agent--link"
+          :title="t('appCenter.detail.openAgent')"
+          @click="emit('openAgent', a.agentId)"
+        >
+          <img v-if="a.avatar" class="acd-agent__avatar" :src="a.avatar" alt="" />
+          <Boxes v-else class="acd-agent__avatar acd-agent__avatar--default" :size="20" />
+          <div class="acd-agent__body">
+            <div class="acd-agent__name">{{ a.name }}</div>
+            <p v-if="a.description" class="acd-agent__desc">{{ a.description }}</p>
+          </div>
+          <ChevronRight :size="14" class="acd-agent__chevron" />
+        </button>
+        <div v-if="detail.agentTools?.length" class="acd-agent__tools">
+          <span class="acd-note">{{ t('appCenter.detail.agentTools') }}</span>
+          <span v-for="tool in detail.agentTools" :key="tool" class="acd-chip">{{ tool }}</span>
+        </div>
+      </div>
+    </SettingsCard>
+
+    <!-- ── 自带的 MCP 服务 ── -->
+    <SettingsCard v-if="detail?.mcp?.length" :title="t('appCenter.detail.mcp')">
+      <div class="acd-block acd-block--plain">
+        <p class="acd-note">{{ t('appCenter.detail.mcpHint') }}</p>
+        <dl class="acd-kv">
+          <template v-for="s in detail.mcp" :key="s.name">
+            <dt><code>{{ s.name }}</code></dt>
+            <dd>{{ s.transport }}</dd>
+          </template>
+        </dl>
+      </div>
+    </SettingsCard>
+
+    <!-- ── 自带的技能 ── -->
+    <SettingsCard v-if="detail?.skills?.length" :title="t('appCenter.detail.skills')">
+      <template #actions>
+        <span class="acd-count">{{ detail.skills.length }}</span>
+      </template>
+      <div class="acd-block acd-block--plain">
+        <p class="acd-note">{{ t('appCenter.detail.skillsHint') }}</p>
+        <div v-for="sk in detail.skills" :key="sk.name" class="acd-skill">
+          <div class="acd-skill__head">
+            <code class="acd-skill__name">{{ sk.name }}</code>
+            <!-- 名字和目录名不一致：平台仍会注入，但不能当斜杠命令用。 -->
+            <span v-if="sk.nameMismatch" class="acd-skill__warn">{{ t('appCenter.detail.skillNameMismatch') }}</span>
+          </div>
+          <p v-if="sk.description" class="acd-skill__desc">{{ sk.description }}</p>
+        </div>
+      </div>
+    </SettingsCard>
+
     <!-- ── 配置：清单原文 ── -->
     <SettingsCard :title="t('appCenter.detail.configTitle')">
       <div class="acd-block">
@@ -135,52 +196,12 @@
         </dl>
       </div>
 
-      <!-- 应用自带的智能体：装完会多出哪些专家，详情页也要能看见。 -->
-      <div v-if="detail?.agents?.length" class="acd-block">
-        <div class="acd-block__label">
-          {{ t('appCenter.detail.agents') }}
-          <span class="acd-count">{{ detail.agents.length }}</span>
-        </div>
-        <p class="acd-note">{{ t('appCenter.detail.agentsHint') }}</p>
-        <button
-          v-for="a in detail.agents"
-          :key="a.id"
-          type="button"
-          class="acd-agent acd-agent--link"
-          :title="t('appCenter.detail.openAgent')"
-          @click="emit('openAgent', a.agentId)"
-        >
-          <img v-if="a.avatar" class="acd-agent__avatar" :src="a.avatar" alt="" />
-          <Boxes v-else class="acd-agent__avatar acd-agent__avatar--default" :size="20" />
-          <div class="acd-agent__body">
-            <div class="acd-agent__name">{{ a.name }}</div>
-            <p v-if="a.description" class="acd-agent__desc">{{ a.description }}</p>
-          </div>
-          <ChevronRight :size="14" class="acd-agent__chevron" />
-        </button>
-        <div v-if="detail.agentTools?.length" class="acd-agent__tools">
-          <span class="acd-note">{{ t('appCenter.detail.agentTools') }}</span>
-          <span v-for="tool in detail.agentTools" :key="tool" class="acd-chip">{{ tool }}</span>
-        </div>
-      </div>
-
       <div v-if="detail?.capabilities?.length" class="acd-block">
         <div class="acd-block__label">{{ t('appCenter.detail.capabilities') }}</div>
         <p class="acd-note">{{ t('appCenter.detail.capabilitiesHint') }}</p>
         <div class="acd-chips">
           <span v-for="cap in detail.capabilities" :key="cap" class="acd-chip">{{ cap }}</span>
         </div>
-      </div>
-
-      <div v-if="detail?.mcp?.length" class="acd-block">
-        <div class="acd-block__label">{{ t('appCenter.detail.mcp') }}</div>
-        <p class="acd-note">{{ t('appCenter.detail.mcpHint') }}</p>
-        <dl class="acd-kv">
-          <template v-for="s in detail.mcp" :key="s.name">
-            <dt><code>{{ s.name }}</code></dt>
-            <dd>{{ s.transport }}</dd>
-          </template>
-        </dl>
       </div>
 
       <!-- 卡片可以有多张：一张一块，标签就是它们的名字。 -->
@@ -194,24 +215,6 @@
           <code class="acd-carditem__tag">&lt;{{ c.tag }} /&gt;</code>
           <span v-if="c.title" class="acd-carditem__title">{{ c.title }}</span>
           <span v-if="c.entry" class="acd-carditem__entry">{{ c.entry }}</span>
-        </div>
-      </div>
-
-      <!-- 技能：装完应用顺带获得的「模型知道怎么做这件事」。
-           它不在清单里，是 skills/ 目录里放进去就被扫到的。 -->
-      <div v-if="detail?.skills?.length" class="acd-block">
-        <div class="acd-block__label">
-          {{ t('appCenter.detail.skills') }}
-          <span class="acd-count">{{ detail.skills.length }}</span>
-        </div>
-        <p class="acd-note">{{ t('appCenter.detail.skillsHint') }}</p>
-        <div v-for="sk in detail.skills" :key="sk.name" class="acd-skill">
-          <div class="acd-skill__head">
-            <code class="acd-skill__name">{{ sk.name }}</code>
-            <!-- 名字和目录名不一致：平台仍会注入，但不能当斜杠命令用。 -->
-            <span v-if="sk.nameMismatch" class="acd-skill__warn">{{ t('appCenter.detail.skillNameMismatch') }}</span>
-          </div>
-          <p v-if="sk.description" class="acd-skill__desc">{{ sk.description }}</p>
         </div>
       </div>
     </SettingsCard>
@@ -589,6 +592,10 @@ onMounted(() => { void refreshAll() })
 }
 
 .acd-block:first-child {
+  border-top: 0;
+}
+
+.acd-block--plain {
   border-top: 0;
 }
 
