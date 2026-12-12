@@ -194,6 +194,11 @@ export interface UseChatSessionOptions {
    *  return) that must repair a server-side-dropped subscription needs this
    *  force re-subscribe instead. */
   onResubscribeStream?: (sessionId: string) => void
+  /** Called right before a resume-driven rebuild of the CURRENT session, while
+   *  the old list is still on screen. The owner saves the reading position here
+   *  (ChatMessageList only saves on a session change, and a rebuild keeps the
+   *  id), so the rebuilt list returns the reader to where they were. */
+  onBeforeRebuild?: () => void
 }
 
 export function useChatSession(options: UseChatSessionOptions) {
@@ -213,15 +218,17 @@ export function useChatSession(options: UseChatSessionOptions) {
     onDisconnectStream,
     onEnsureStreamingPlaceholder,
     onResubscribeStream,
+    onBeforeRebuild,
   } = options
 
   const toast = useToast()
   const dialog = useDialog()
 
-  // HOST axis. The resume handler rebuilds the session ONLY on Android, where
-  // the OS freezes the WebView while paused (see the resume listener below).
-  // Same predicate as App.vue's syncToNative gate: isAppMode alone is also true
-  // in the Electron shell, whose window merely minimizes and keeps running.
+  // HOST axis. On Android a resume ALWAYS rebuilds the session, because the OS
+  // froze the WebView while paused (see the resume listener below). Same
+  // predicate as App.vue's syncToNative gate: isAppMode alone is also true in
+  // the Electron shell, whose window merely minimizes and keeps running —
+  // desktop rebuilds only what a hide actually left stale.
   //
   // The foreground signal itself is no longer read here: every "may I clear the
   // badge" decision moved into sessionReadGate, which consults it alongside the
@@ -1021,7 +1028,7 @@ export function useChatSession(options: UseChatSessionOptions) {
   //    while the app was hidden must not leave its unread badge lit forever.
   //
   // 2. The destructive reopen (reopenCurrentSession: clear the message array,
-  //    refetch the whole window, force-scroll to the bottom) — needed ONLY on
+  //    refetch the whole window, restore the reading position) — ALWAYS on
   //    Android. There the OS freezes the WebView while paused: events raised in
   //    the background are lost and the WS is dropped, so nothing else repairs
   //    the list, and only a full rebuild also clears frontend-only state the DB
@@ -1029,20 +1036,28 @@ export function useChatSession(options: UseChatSessionOptions) {
   //
   //    A browser tab / the Electron window is NOT frozen — its WS stays
   //    connected (useGlobalEvents deliberately keeps it alive so background
-  //    notifications still arrive) and its DOM already holds every message. The
-  //    rebuild therefore repairs nothing there; its only visible effect is to
-  //    wipe the message array and force-scroll to the bottom, throwing away the
-  //    reader's position on every tab switch. v-show already preserves
-  //    scrollTop natively — the rebuild was the one thing defeating it. Real
-  //    connection losses on desktop are covered by `clawbench-reconnect` →
-  //    handleWsReconnect (lightweight, scrollBottom=false).
+  //    notifications still arrive), so nothing looks broken on return. But
+  //    nothing kept the DOM current while it was hidden either: a reply that
+  //    completed meanwhile is only in the DB until some later fetch happens to
+  //    land. So desktop rebuilds after a real hide/show too, EXCEPT while a
+  //    turn is running (its live bubble is already current) and on a resume
+  //    with nothing hidden behind it (a notification click on an open window),
+  //    where the DOM is complete and a rebuild would only cost the reader's
+  //    place (issue #580). The rebuild saves and restores that place.
   //
   // The host test must live HERE rather than being a source flag on the resume
   // signal: Android emits BOTH the native resume hook and a visibilitychange
   // for one physical resume, and the 1s dedupe in useAppForeground collapses
   // them — whichever arrives first wins, so a "native" flag would be dropped
   // at random and the Android rebuild would silently stop running.
-  const removeForegroundReadListener = onAppResume(() => {
+  //
+  // "Did the page actually go away since the last resume?" is answered by
+  // useAppForeground, which owns the visibility signal: it reports `afterHide`
+  // on the resume itself, so a hide/show pair inside its 1s dedupe still reaches
+  // us on the next resume that fires. Tracking it here would mean a second
+  // listener on the same signal, disagreeing with the first whenever the dedupe
+  // swallowed a round trip.
+  const removeForegroundReadListener = onAppResume(({ afterHide }) => {
     const sid = currentSessionId.value
     if (!sid) return
     if (isAppMode.value && !isDesktopApp.value) {
@@ -1057,14 +1072,58 @@ export function useChatSession(options: UseChatSessionOptions) {
       reopenCurrentSession().catch(() => {})
       return
     }
+    // Snapshot taken before anything the rebuild/refresh awaits touches the
+    // set: a turn known to be running on either side that work is still running.
+    const wasRunning = runningSessions.value.has(sid)
     void (async () => {
-      // Snapshot BEFORE the refresh: `reconcileRunningSessions` replaces the
-      // whole set from the API response, so a failed/empty response would erase
-      // a turn that is genuinely still running and the subscription would never
-      // be repaired (there is no `clawbench-reconnect` on desktop to do it
-      // later). A turn known to be running on either side of the refresh is
-      // still running.
-      const wasRunning = runningSessions.value.has(sid)
+      // A real background round trip (issue #805): the tab kept its WS alive,
+      // so nothing looks broken on return — but nothing kept the DOM current
+      // either, and the gap must be filled by a fetch. The in-place reload
+      // below cannot be relied on to do it promptly: it is QUEUED behind any
+      // in-flight load (pendingReload) and runs with skipIfUnchanged, so the
+      // reloads both read at resume time can agree on a snapshot that is still
+      // missing the same messages, and the reader watches the tail fill in one
+      // reconnect/refresh at a time ("每次都要加载一会儿"). The reopen the
+      // refresh button and the Android path already run rebuilds the whole
+      // window from the DB in one go.
+      //
+      // Collapses inside reopenCurrentSession: a reconnect landing mid-fetch
+      // runs switchSession(immediate) → ++loadHistorySeq, and this rebuild's
+      // own reload is dropped as stale (a replay is repeated on resubscribe).
+      //
+      // No rebuild on a resume where nothing was ever hidden (a notification
+      // click on an open window): the DOM is already complete and a rebuild
+      // would only throw away the reader's position (issue #580).
+      //
+      // The rebuild is measured by what is left to HEAL, not by the reason for
+      // returning: a turn in flight is already being written into the live
+      // bubble, so a returning reader keeps their place; a finished session
+      // shows the newest reply once, rebuilt, instead of filling in later.
+      if (afterHide && !wasRunning) {
+        // switchSession restores a saved reading position on the way in, but a
+        // resume never saves one (ChatMessageList only does that on a session
+        // change): hand it the current place so the rebuild does not park the
+        // reader at the bottom (issue #580).
+        onBeforeRebuild?.()
+        await reopenCurrentSession().catch(() => {})
+        // The set this branch decided on may be stale (a turn that ended while
+        // hidden leaves its entry behind when the terminal event is dropped), so
+        // refresh it from the list — otherwise a finished conversation keeps a
+        // stop button until something else happens to refresh. The running
+        // branch below cannot run on this path, so repair the subscription of a
+        // turn that turns out to still be running here; re-subscribing is
+        // harmless (the server re-emits the stream state).
+        await loadSessionsOnce().catch(() => {})
+        if (currentSessionId.value === sid && runningSessions.value.has(sid)) {
+          onResubscribeStream?.(sid)
+        }
+        return
+      }
+      // `wasRunning` (snapshotted above) covers the same hazard the old
+      // in-place snapshot did: `reconcileRunningSessions` replaces the whole set from
+      // the API response, so a failed/empty response would erase a turn that is
+      // genuinely still running and its subscription would never be repaired.
+      //
       // Same gate as every other inferred read: foreground + chat panel on
       // screen. A desktop resume that lands on the file manager must leave the
       // badge alone — it is still telling the truth.
@@ -1074,13 +1133,14 @@ export function useChatSession(options: UseChatSessionOptions) {
       // A gated-out read still needs the list refreshed (running state, badges
       // of OTHER sessions), so this is unconditional — unlike the read above.
       await loadSessionsOnce().catch(() => {})
-      // Repair a subscription the server may have dropped while the tab was
-      // hidden. Without the rebuild there is no other repair path on desktop:
-      // the WS itself usually stays connected (useGlobalEvents keeps it alive
+      // Repair a subscription the server may have dropped at any point (a
+      // no_subscribers drop while the tab was open, not hidden — the hidden
+      // case above takes the rebuild). Without this there is no other repair
+      // path on desktop: the WS stays connected (useGlobalEvents keeps it alive
       // so background notifications arrive), so no `clawbench-reconnect` fires,
-      // and a server-side no_subscribers drop would leave a live turn's events
-      // going nowhere until the user switched away and back. Re-subscribing is
-      // destructive to nothing — it does not clear the array or move the viewport.
+      // and a live turn's events would go nowhere until the user switched away
+      // and back. Re-subscribing is destructive to nothing — it does not clear
+      // the array or move the viewport.
       if (currentSessionId.value === sid && (wasRunning || runningSessions.value.has(sid))) {
         onResubscribeStream?.(sid)
       }

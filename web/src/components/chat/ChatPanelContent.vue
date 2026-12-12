@@ -1380,6 +1380,10 @@ const session = useChatSession({
   onStreamDone: playNotificationSound,
   onEnsureStreamingPlaceholder: () => stream.ensureStreamingPlaceholder({ reuseExistingStreaming: true }),
   onResubscribeStream: (sid) => stream.resubscribe(sid),
+  // A resume-driven rebuild keeps the session id, so the list's own save (which
+  // only runs on a session change) would miss it — hand it the reading position
+  // while the old list is still mounted.
+  onBeforeRebuild: () => messageListRef.value?.savePositionNow(),
 })
 
 // onTurnBoundary: a producer turn just ended for the current session, which
