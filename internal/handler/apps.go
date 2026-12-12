@@ -161,10 +161,13 @@ func requireAppHost(w http.ResponseWriter) bool {
 
 // appEntry 是列表里的一项。
 type appEntry struct {
-	ID           string          `json:"id"`
-	Name         string          `json:"name"`
-	Description  string          `json:"description,omitempty"`
-	Kind         apphost.Kind    `json:"kind"`
+	ID          string       `json:"id"`
+	Name        string       `json:"name"`
+	Description string       `json:"description,omitempty"`
+	Kind        apphost.Kind `json:"kind"`
+	// Version 是应用自己的版本号。前端拿它给欢迎模块的地址加版本参数，
+	// 升级后不会继续用浏览器里缓存的旧模块。
+	Version      string          `json:"version,omitempty"`
 	Runtime      apphost.Runtime `json:"runtime"`
 	Capabilities []string        `json:"capabilities,omitempty"`
 	// Icon 是应用自定义图标的 data URL；没配就是空串，前端退回默认图标。
@@ -226,12 +229,13 @@ func ServeAppsList(w http.ResponseWriter, r *http.Request) {
 			Name:         m.Name,
 			Description:  m.Description,
 			Kind:         m.Kind,
+			Version:      m.Version,
 			Runtime:      appHost.Supervisor.Runtime(m.ID),
 			Capabilities: m.Capabilities,
 			Icon:         appHost.Registry.IconDataURL(m.ID),
 			Hidden:       m.Hidden,
 			MCP:          mcp,
-			Agents:       appagents.Summaries(m.ID),
+			Agents:       appagents.SummariesFor(m),
 			AgentTools:   appAgentTools(m),
 		})
 	}

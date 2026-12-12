@@ -33,6 +33,7 @@
       "name": "待办管家",
       "description": "帮你加、查、完成待办，挑出今天最该做的那件",
       "avatar": "avatars/butler.svg",
+      "welcome": "welcome.js",
       "prompt": "你是「待办」应用的管家。用户让你加待办时，必须调用 create_todo 工具；查、完成、删除用对应工具。工具返回 card_prompt 时，必须把那段标签原样输出到回复里；id 只能用工具返回的。回答要短：先给结果，再给一句建议。不要编造 id，不要假装已经操作。",
       "skills": ["todo-tasks"],
       "mcp": ["todo"],

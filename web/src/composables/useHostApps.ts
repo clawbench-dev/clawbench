@@ -52,6 +52,8 @@ export interface HostApp {
   description?: string
   /** 坏应用为空串。 */
   kind: HostAppKind | ''
+  /** 应用自己的版本号；空串表示清单没写。 */
+  version?: string
   runtime: HostAppRuntime
   capabilities: string[]
   /** 非空表示清单读不起来，内容是原因。 */
@@ -72,7 +74,7 @@ export interface HostApp {
    * Agents this app provides. The app center shows them so a user can see what
    * installing the app adds; the actual agents live in the agents table.
    */
-  agents?: Array<{ id: string; agentId: string; name: string; description?: string; avatar?: string }>
+  agents?: Array<{ id: string; agentId: string; name: string; description?: string; avatar?: string; welcome?: string }>
   /** Union of the tool grants the app's agents request (fs.read / fs.write / exec). */
   agentTools?: string[]
 }
@@ -407,7 +409,7 @@ export interface HostAppDetail {
   capabilities?: string[]
   mcp?: Array<{ name: string; transport: string }>
   /** 这个应用自带的智能体；详情页也要展示，不能只在列表里出现。 */
-  agents?: Array<{ id: string; agentId: string; name: string; description?: string; avatar?: string }>
+  agents?: Array<{ id: string; agentId: string; name: string; description?: string; avatar?: string; welcome?: string }>
   /** 这些智能体请求的工具权限并集。 */
   agentTools?: string[]
   /** 这个应用声明的全部聊天卡片。一个应用可以有多张。 */

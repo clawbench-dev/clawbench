@@ -39,6 +39,7 @@ function stripComments(src: string): string {
 describe('group speaker → agent config wiring', () => {
   const item = stripComments(read('components/chat/ChatMessageItem.vue'))
   const list = stripComments(read('components/chat/ChatMessageList.vue'))
+  const welcomeCard = stripComments(read('components/chat/AgentWelcomeCard.vue'))
   const panel = stripComments(read('components/chat/ChatPanelContent.vue'))
   const app = stripComments(read('App.vue'))
 
@@ -49,7 +50,8 @@ describe('group speaker → agent config wiring', () => {
 
   it('ChatMessageList re-emits open-agent-config', () => {
     expect(list).toMatch(/defineEmits\(\[[^\]]*'open-agent-config'/)
-    expect(list).toMatch(/@open-agent-config="\$emit\('open-agent-config',\s*\$event\)"/)
+    // The default card and the app welcome host both forward the id upward.
+    expect(list).toMatch(/@open-agent-config="(?:emit|\$emit)\('open-agent-config',\s*\$event\)"/)
   })
 
   it('ChatPanelContent re-emits open-agent-config', () => {
@@ -88,6 +90,7 @@ describe('group speaker → agent config wiring', () => {
 describe('header icon / empty-state glyph → agent config wiring', () => {
   const app = stripComments(read('App.vue'))
   const list = stripComments(read('components/chat/ChatMessageList.vue'))
+  const welcomeCard = stripComments(read('components/chat/AgentWelcomeCard.vue'))
 
   it('the chat header agent icon AND name open the config page for the session agent', () => {
     // Scoped to the single-agent header branch: a bare `openAgentConfig(` search
@@ -128,9 +131,9 @@ describe('header icon / empty-state glyph → agent config wiring', () => {
   })
 
   it('the empty-state glyph emits open-agent-config with the agent id', () => {
-    expect(list).toMatch(/@click="emit\('open-agent-config',\s*currentAgent\.id\)"/)
+    expect(welcomeCard).toMatch(/@click="\$emit\('open-agent-config',\s*agent\.id\)"/)
     // Without an id there is no page to open — the tile must stay inert rather
     // than become a button that does nothing.
-    expect(list).toMatch(/v-if="currentAgent\.id"[\s\S]{0,400}agent-welcome-icon-btn/)
+    expect(welcomeCard).toMatch(/v-if="agent\.id"[\s\S]{0,400}agent-welcome-icon-btn/)
   })
 })

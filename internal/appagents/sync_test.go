@@ -200,14 +200,42 @@ func TestResolveAndSummaries(t *testing.T) {
 	assert.Nil(t, appagents.Resolve("todo", "other"))
 	assert.Nil(t, appagents.Resolve("other-app", "helper"))
 
-	sums := appagents.Summaries("todo")
+	m, ok := reg.Get("todo")
+	require.True(t, ok)
+	sums := appagents.SummariesFor(m)
 	require.Len(t, sums, 1)
 	assert.Equal(t, "helper", sums[0].ID)
 	assert.Equal(t, "app.todo.helper", sums[0].AgentID)
 
 	// A disabled agent is not offered by the app page.
 	model.UpdateAgent("app.todo.helper", func(a *model.Agent) { a.Disabled = true })
-	assert.Empty(t, appagents.Summaries("todo"))
+	assert.Empty(t, appagents.SummariesFor(m))
+}
+
+// TestSummariesFor_WelcomePerAgent: the welcome module belongs to one agent,
+// not to the app. Two agents in the same app must each get their own entry, and
+// an agent that declares none must stay empty instead of inheriting a sibling's.
+func TestSummariesFor_WelcomePerAgent(t *testing.T) {
+	reg, appsDir := setupSyncEnv(t)
+	const twoAgents = `{"id":"todo","name":"Todo","kind":"frontend","agents":[
+	  {"id":"helper","name":"Helper","prompt":"x","welcome":"w1.js"},
+	  {"id":"reviewer","name":"Reviewer","prompt":"x","welcome":"w2.js"},
+	  {"id":"plain","name":"Plain","prompt":"x"}]}`
+	writeApp(t, reg, appsDir, twoAgents, map[string]string{"w1.js": "export function mount() {}", "w2.js": "export function mount() {}"})
+	require.NoError(t, appagents.SyncApp(reg, "todo"))
+
+	m, ok := reg.Get("todo")
+	require.True(t, ok)
+	sums := appagents.SummariesFor(m)
+	require.Len(t, sums, 3)
+
+	byKey := make(map[string]string, len(sums))
+	for _, s := range sums {
+		byKey[s.ID] = s.Welcome
+	}
+	assert.Equal(t, "w1.js", byKey["helper"])
+	assert.Equal(t, "w2.js", byKey["reviewer"])
+	assert.Empty(t, byKey["plain"])
 }
 
 // TestDeleteForApp removes the app's rows, handing conversations to the default
