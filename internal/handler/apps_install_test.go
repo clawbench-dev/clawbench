@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"encoding/json"
+	"errors"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
@@ -12,6 +13,7 @@ import (
 	"testing"
 
 	"clawbench/internal/apphost"
+	"clawbench/internal/model"
 )
 
 // withInstallHost 装配一个只带清单注册表的应用托管（起停器为空——安装流程
@@ -205,5 +207,104 @@ func TestInstallRoutesReachThePlatformHandler(t *testing.T) {
 	// 应用）或 409（没在跑），都不是这个码。
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+}
+
+// withoutAgents clears the agent list for the duration of the test, so an app
+// that declares agents fails SyncApp with ErrNoDefaultAgent.
+func withoutAgents(t *testing.T) {
+	t.Helper()
+	origList := model.GetAgentList()
+	origMap := make(map[string]*model.Agent, len(origList))
+	for _, a := range origList {
+		origMap[a.ID] = a
+	}
+	model.ReplaceAgents(nil, nil)
+	t.Cleanup(func() { model.ReplaceAgents(origMap, origList) })
+}
+
+const agentAppManifest = `{"id":"hello","name":"Hello","kind":"frontend","entry":"index.html","agents":[
+	{"id":"a1","name":"Agent One","prompt":"you are the app agent"}]}`
+
+func TestServeAppInstallNewAgentSyncFailureRollsBack(t *testing.T) {
+	reg := withInstallHost(t)
+	withoutAgents(t)
+	form, ct := zipBody(t, map[string]string{
+		"hello/manifest.json": agentAppManifest,
+		"hello/index.html":    "<h1>hi</h1>",
+	})
+	rec := postInstall(t, form, ct)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	if _, ok := reg.Get("hello"); ok {
+		t.Fatal("a new install whose agents cannot be created must be rolled back")
+	}
+	if _, err := os.Stat(filepath.Join(reg.Root(), "hello")); err == nil {
+		t.Fatal("the app directory must be removed on rollback")
+	}
+}
+
+func TestServeAppInstallUpgradeAgentSyncFailureIsWarning(t *testing.T) {
+	reg := withInstallHost(t)
+	form, ct := zipBody(t, map[string]string{
+		"hello/manifest.json": testAppManifest,
+		"hello/index.html":    "v1",
+	})
+	if rec := postInstall(t, form, ct); rec.Code != http.StatusOK {
+		t.Fatalf("first install: %d %s", rec.Code, rec.Body.String())
+	}
+
+	withoutAgents(t)
+	form2, ct2 := zipBody(t, map[string]string{
+		"hello/manifest.json": agentAppManifest,
+		"hello/index.html":    "v2",
+	})
+	rec := postInstall(t, form2, ct2)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("upgrade status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	var body struct {
+		Replaced       bool   `json:"replaced"`
+		AgentSyncError string `json:"agentSyncError"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &body)
+	if !body.Replaced || body.AgentSyncError == "" {
+		t.Fatalf("upgrade body = %+v", body)
+	}
+	// The new directory is kept: the old one is already gone, and the next
+	// scan retries the agent sync.
+	if _, err := os.Stat(filepath.Join(reg.Root(), "hello", "index.html")); err != nil {
+		t.Fatalf("upgrade must keep the committed directory: %v", err)
+	}
+}
+
+func TestInstallErrorClassification(t *testing.T) {
+	if !isNewInstallAgentSync(&newInstallSyncErr{err: errors.New("x")}) {
+		t.Fatal("newInstallSyncErr must be recognized")
+	}
+	if isNewInstallAgentSync(errors.New("x")) {
+		t.Fatal("a plain error is not a new-install sync error")
+	}
+	syncErr := &agentSyncErr{err: errors.New("boom")}
+	if syncErr.Error() != "boom" || syncErr.Unwrap() == nil {
+		t.Fatalf("agentSyncErr = %v", syncErr)
+	}
+	newErr := &newInstallSyncErr{err: errors.New("boom")}
+	if newErr.Error() != "boom" || newErr.Unwrap() == nil {
+		t.Fatalf("newInstallSyncErr = %v", newErr)
+	}
+
+	w := callHandler(func(w http.ResponseWriter, r *http.Request) {
+		writeInstallError(w, apphost.ErrNotAnApp)
+	}, newRequest(t, http.MethodPost, "/api/apps/_install", nil))
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("ErrNotAnApp status = %d", w.Code)
+	}
+	w = callHandler(func(w http.ResponseWriter, r *http.Request) {
+		writeInstallError(w, errors.New("disk full"))
+	}, newRequest(t, http.MethodPost, "/api/apps/_install", nil))
+	if w.Code != http.StatusInternalServerError {
+		t.Fatalf("plain error status = %d", w.Code)
 	}
 }

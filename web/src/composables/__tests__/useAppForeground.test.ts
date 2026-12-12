@@ -189,6 +189,100 @@ describe('useAppForeground', () => {
     expect(resumes).toBe(1)
   })
 
+  it('reports afterHide for a resume that follows a real background round trip', async () => {
+    // The chat session keys its rebuild on this: a resume behind a real hide
+    // means the DOM may have gone stale while the page was away.
+    let visibilityHandler: (() => void) | null = null
+    document.addEventListener = vi.fn((type: string, handler: EventListenerOrEventListenerObject) => {
+      if (type === 'visibilitychange') visibilityHandler = handler as () => void
+    }) as typeof document.addEventListener
+
+    const { useAppForeground: useFG, onAppResume } = await import('../useAppForeground')
+    useFG()
+
+    const seen: boolean[] = []
+    onAppResume(({ afterHide }) => { seen.push(afterHide) })
+
+    Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true })
+    visibilityHandler?.()
+    Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true })
+    visibilityHandler?.()
+
+    expect(seen).toEqual([true])
+  })
+
+  it('reports afterHide=false when nothing was ever hidden (a notification click on an open window)', async () => {
+    const { useAppForeground: useFG, onAppResume } = await import('../useAppForeground')
+    useFG()
+
+    const seen: boolean[] = []
+    onAppResume(({ afterHide }) => { seen.push(afterHide) })
+
+    const resumeBridge = (window as unknown as { __clawbenchAppResume: () => void }).__clawbenchAppResume
+    resumeBridge()
+    expect(seen).toEqual([false])
+
+    // Once reported, the flag is cleared — the next resume with nothing hidden
+    // behind it must not claim a round trip it already reported.
+    nowSpy.mockReturnValue(Date.now() + 5000)
+    resumeBridge()
+    expect(seen).toEqual([false, false])
+  })
+
+  it('does not lose a hide/show pair that fits inside the resume dedupe window', async () => {
+    // The whole reason the flag lives in this composable instead of in a
+    // consumer: a round trip faster than RESUME_DEDUPE_MS never fires a resume
+    // of its own, so a consumer tracking visibility itself would get a different
+    // answer depending on how fast the user switched away and back. The hide is
+    // still reported on the next resume that does fire.
+    let visibilityHandler: (() => void) | null = null
+    document.addEventListener = vi.fn((type: string, handler: EventListenerOrEventListenerObject) => {
+      if (type === 'visibilitychange') visibilityHandler = handler as () => void
+    }) as typeof document.addEventListener
+
+    const { useAppForeground: useFG, onAppResume } = await import('../useAppForeground')
+    useFG()
+
+    const seen: boolean[] = []
+    onAppResume(({ afterHide }) => { seen.push(afterHide) })
+
+    // First resume: no hide behind it.
+    const resumeBridge = (window as unknown as { __clawbenchAppResume: () => void }).__clawbenchAppResume
+    resumeBridge()
+    expect(seen).toEqual([false])
+
+    // Hide + show immediately, all inside the 1s window: the resume itself is
+    // suppressed, but the hide must survive.
+    Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true })
+    visibilityHandler?.()
+    Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true })
+    nowSpy.mockReturnValue(Date.now() + 500)
+    visibilityHandler?.()
+    expect(seen).toEqual([false])
+
+    // The next resume past the window carries the missed round trip.
+    nowSpy.mockReturnValue(Date.now() + 5000)
+    resumeBridge()
+    expect(seen).toEqual([false, true])
+  })
+
+  it('treats the native background bridge as a real hide (Android WebView does not flip visibilityState)', async () => {
+    const { useAppForeground: useFG, onAppResume } = await import('../useAppForeground')
+    useFG()
+
+    const seen: boolean[] = []
+    onAppResume(({ afterHide }) => { seen.push(afterHide) })
+
+    const bridge = (window as unknown as { __setAppForeground: (fg: boolean) => void }).__setAppForeground
+    const resumeBridge = (window as unknown as { __clawbenchAppResume: () => void }).__clawbenchAppResume
+    bridge(false)
+    // onResume is the separate native hook — setAppForeground(true) only flips
+    // the state and fires nothing.
+    nowSpy.mockReturnValue(Date.now() + 5000)
+    resumeBridge()
+    expect(seen).toEqual([true])
+  })
+
   it('unsubscribed resume listeners stop receiving notifications', async () => {
     const { useAppForeground: useFG, onAppResume } = await import('../useAppForeground')
     useFG()

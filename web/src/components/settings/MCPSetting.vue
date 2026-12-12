@@ -6,6 +6,23 @@
   <div class="mcp-setting">
     <div class="mcp-hint">{{ t('settings.items.mcpDesc') }}</div>
 
+    <!-- Which markets are connected, and the door into them. The manual form
+         below stays: the market only fills the same fields for you. -->
+    <MarketSourceBar
+      ref="sourceBar"
+      kind="mcp"
+      @open="openMarket"
+      @manage="openMarketSources"
+      @updates="marketUpdates = $event"
+    />
+
+    <div class="mcp-toolbar">
+      <button type="button" class="fbtn fbtn-primary" data-market-open @click="openMarket()">
+        <Store :size="14" />
+        {{ t('settings.items.marketOpen') }}
+      </button>
+    </div>
+
     <div class="mcp-list settings-scroll-list">
       <div v-if="servers.length === 0 && !builtinReady && appServers.length === 0" class="mcp-empty">
         {{ t('settings.items.mcpEmpty') }}
@@ -48,6 +65,24 @@
         <div class="mcp-row-head">
           <span class="mcp-name">{{ srv.name }}</span>
           <span class="mcp-transport">{{ srv.transport }}</span>
+          <span v-if="rowUpdate(srv.name)" class="mcp-update-badge" data-mcp-update>
+            <CircleArrowUp :size="12" />
+            {{ rowUpdate(srv.name)
+              ? t('settings.items.marketUpdateAvailable', { version: rowUpdate(srv.name) })
+              : t('settings.items.marketUpdateAvailableNoVersion') }}
+          </span>
+          <!-- Only the server that a market source installed can be updated;
+               the ledger is what knows where it came from. -->
+          <button
+            v-if="rowUpdate(srv.name)"
+            class="fbtn mcp-update-btn"
+            :disabled="updatingName !== null"
+            data-mcp-update-action
+            @click="updateServer(srv)"
+          >
+            <component :is="updatingName === srv.name ? LoaderCircle : CircleArrowUp" :size="14" :class="{ 'mcp-spin': updatingName === srv.name }" />
+            {{ updatingName === srv.name ? t('settings.items.marketUpdating') : t('settings.items.marketUpdate') }}
+          </button>
           <!-- Test runs the real MCP handshake (initialize + tools/list), which
                is the only check that distinguishes a working server from one
                that merely starts. Saving a definition does not prove it works. -->
@@ -57,7 +92,7 @@
             :title="t('settings.items.mcpTestHint')"
             @click="testServer(srv)"
           >
-            <component :is="testingName === srv.name ? Loader2 : PlugZap" :size="14" :class="{ 'mcp-spin': testingName === srv.name }" />
+            <component :is="testingName === srv.name ? LoaderCircle : PlugZap" :size="14" :class="{ 'mcp-spin': testingName === srv.name }" />
             {{ testingName === srv.name ? t('settings.items.mcpTesting') : t('settings.items.mcpTest') }}
           </button>
           <button class="fbtn" @click="removeServer(idx)">
@@ -71,7 +106,7 @@
           class="mcp-test-result"
           :class="testResults[srv.name].success ? 'mcp-test-result--ok' : 'mcp-test-result--fail'"
         >
-          <component :is="testResults[srv.name].success ? CheckCircle2 : AlertCircle" :size="13" />
+          <component :is="testResults[srv.name].success ? CircleCheck : CircleAlert" :size="13" />
           <span>{{ testResults[srv.name].message }}</span>
         </div>
       </div>
@@ -122,7 +157,7 @@
     </div>
 
     <div v-if="error" class="mcp-error">
-      <AlertCircle :size="13" />
+      <CircleAlert :size="13" />
       <span>{{ error }}</span>
     </div>
 
@@ -140,13 +175,25 @@
       @close="toolsOpen = false"
       @saved="onToolsSaved"
     />
+
+    <MarketSheet
+      :open="marketOpen"
+      :initial-source="marketInitialSource"
+      kind="mcp"
+      :installed-names="installedNames"
+      :updates="marketUpdates"
+      @close="marketOpen = false"
+      :start-view="marketStartView"
+      @installed="onMarketInstalled"
+      @sources-changed="sourceBar?.reload()"
+    />
   </div>
 </template>
 
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { AlertCircle, CheckCircle2, FileJson, ListChecks, Loader2, PlugZap, Trash2 } from 'lucide-vue-next'
+import { CircleAlert, CircleArrowUp, CircleCheck, FileJson, ListChecks, LoaderCircle, PlugZap, Store, Trash2 } from 'lucide-vue-next'
 import '@/assets/modal-footer-btn.css'
 import { useSettingsConfig } from '@/composables/useSettingsConfig'
 import { useConnectivityTest } from '@/composables/useConnectivityTest'
@@ -154,6 +201,10 @@ import { useMcpTools } from '@/composables/useMcpTools'
 import { useHostApps } from '@/composables/useHostApps'
 import McpImportDialog from '@/components/settings/McpImportDialog.vue'
 import McpToolsDialog from '@/components/settings/McpToolsDialog.vue'
+import MarketSourceBar from '@/components/market/MarketSourceBar.vue'
+import MarketSheet from '@/components/market/MarketSheet.vue'
+import { updateMarketItem, type MarketUpdate } from '@/composables/useMarkets'
+import { useToast } from '@/composables/useToast'
 import type { McpImportServer } from '@/utils/mcpImport'
 import { appLog } from '@/utils/appLog'
 
@@ -291,6 +342,69 @@ async function removeServer(idx: number) {
   if (removed) delete testResults.value[removed]
 }
 
+// ── Market ──
+//
+// The market only fills in a definition; what it writes is the same
+// mcp.servers list this page edits, which is why a successful install reloads
+// the config instead of appending locally (the server resolved name clashes).
+const marketOpen = ref(false)
+const marketInitialSource = ref<string>()
+const marketUpdates = ref<MarketUpdate[]>([])
+const marketStartView = ref<'browse' | 'sources'>('browse')
+const updatingName = ref<string | null>(null)
+const sourceBar = ref<InstanceType<typeof MarketSourceBar> | null>(null)
+const toast = useToast()
+
+/** Names the sheet compares against, so an installed server shows as such. */
+const installedNames = computed(() => servers.value.map((s) => s.name))
+
+function openMarket(sourceId?: string) {
+  marketInitialSource.value = sourceId
+  marketStartView.value = 'browse'
+  marketOpen.value = true
+}
+
+function openMarketSources() {
+  marketInitialSource.value = undefined
+  marketStartView.value = 'sources'
+  marketOpen.value = true
+}
+
+async function onMarketInstalled() {
+  await loadConfig()
+}
+
+/** The update row for a server name, from the last 检查更新. */
+function rowUpdate(name: string): string {
+  const u = marketUpdates.value.find((x) => x.kind === 'mcp' && x.local_key.toLowerCase() === name.toLowerCase())
+  return u?.latest_version ?? ''
+}
+
+async function updateServer(srv: McpServer) {
+  if (updatingName.value !== null) return
+  updatingName.value = srv.name
+  error.value = ''
+  try {
+    const result = await updateMarketItem('mcp', srv.name)
+    toast.show(t('settings.items.marketUpdatedToast', { name: result.name, version: result.version }), {
+      icon: 'success',
+      type: 'success',
+    })
+    // Drop the resolved badge (and the bar's counter): the ledger now holds
+    // the new version.
+    marketUpdates.value = marketUpdates.value.filter((u) => u.local_key.toLowerCase() !== srv.name.toLowerCase())
+    sourceBar.value?.markUpdated(srv.name)
+    await loadConfig()
+  } catch (err) {
+    // Verbatim: "item disappeared from the source" (404) is a different fix
+    // from a network failure, and the server's text says which.
+    error.value = err instanceof Error ? err.message : String(err)
+    appLog.w('MCPSetting', 'market update failed', err)
+  } finally {
+    updatingName.value = null
+  }
+}
+
 const importOpen = ref(false)
 /** Rejection text from the last import attempt; shown inside the dialog. */
 const importError = ref('')
@@ -416,6 +530,28 @@ onMounted(() => {
   display: flex;
   flex-direction: column;
   gap: var(--space-4);
+}
+/* Market toolbar: the market entry sits above the list, next to the source bar
+   it belongs to, and never replaces the manual form below. */
+.mcp-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+}
+.mcp-toolbar .fbtn {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.mcp-update-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: calc(3 * var(--dp));
+  font-size: var(--font-size-xs);
+  padding: 0 var(--space-3);
+  border-radius: var(--radius-full);
+  color: var(--color-yellow);
+  border: 1px solid color-mix(in srgb, var(--color-yellow) 35%, transparent);
 }
 .mcp-list {
   display: flex;

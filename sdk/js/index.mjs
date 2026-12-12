@@ -88,8 +88,13 @@ export function openChat(payload) {
   return getClient().openChat(payload)
 }
 
+/** 用平台的文件查看器打开一个文件（路径相对项目根，或项目外的绝对路径）。 */
+export function openFile(path) {
+  return getClient().openFile(path)
+}
+
 export function upload(file, filename) {
   return getClient().upload(file, filename)
 }
 
-export default { getClient, invoke, list, writeFile, getContext, onContext, onDataChange, dataChanged, invokeStream, requestStream, request, dragItem, dragItemEnd, injectChat, openChat, upload }
+export default { getClient, invoke, list, writeFile, getContext, onContext, onDataChange, dataChanged, invokeStream, requestStream, request, dragItem, dragItemEnd, injectChat, openChat, openFile, upload }

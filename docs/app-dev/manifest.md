@@ -126,6 +126,7 @@ const r = await clawbench.outbound('weather', { path: 'now', query: { city: 'bei
     "name": "文案专家",
     "description": "写标题、卖点和短文案",
     "avatar": "avatars/copywriter.svg",
+    "welcome": "welcome.js",
     "prompt": "你是一位中文文案专家……",
     "skills": ["expert-voice"],
     "mcp": ["poster-tools"],
@@ -146,6 +147,7 @@ const r = await clawbench.outbound('weather', { path: 'now', query: { city: 'bei
 | `name` | 是 | 显示名，全局唯一，≤64 字。 |
 | `description` | 否 | 一句话说明，≤512 字。 |
 | `avatar` | 否 | 相对应用目录的图片。不写、读不到都退回应用图标。 |
+| `welcome` | 否 | 相对应用目录的 JS 模块，画这个智能体新会话的空状态。见 [欢迎页](welcome.md)。 |
 | `prompt` / `promptFile` | 二选一 | 提示词正文或文件，≤32KB。 |
 | `skills` | 否 | `skills/` 下的目录名；只给这个智能体用。 |
 | `mcp` | 否 | 清单 `mcp[]` 里的服务名；只给这个智能体用。 |
@@ -165,10 +167,10 @@ MCP。和用户的东西同名时，应用的优先；用户明确把 MCP 策略
 用户自己配的服务。
 
 一个应用最多 20 个智能体。智能体重名、技能目录不存在、MCP 名字不在 `mcp[]` 里、
-`prompt` 和 `promptFile` 同时写或都不写，都会让安装失败。
+`prompt` 和 `promptFile` 同时写或都不写、`welcome` 指向的文件不存在，都会让安装失败。
 
 页面怎么用：`app.self` 会返回这个应用的 `agents` 摘要（`id` / `agentId` /
-`name` / `description` / `avatar`），页面据此渲染专家卡片；点击时调
+`name` / `description` / `avatar` / `welcome`），页面据此渲染专家卡片；点击时调
 `clawbench.openChat({ agent: id, text })`，宿主会打开这个智能体的聊天，把
 `text` 放进输入框（不自动发送）。见 `hosted-apps-dev/expert-app/`。
 

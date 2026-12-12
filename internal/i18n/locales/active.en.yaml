@@ -700,3 +700,7 @@ ScheduledSending: This scheduled message is being sent right now and cannot be c
 VoiceprintModelMissing: The voiceprint model is not ready yet
 VoiceprintTooShort: Recording is too short; please read for at least 5 seconds
 VoiceprintEmbedFailed: Could not compute the voiceprint; please try again
+
+# Market
+MarketSourceOfficialMCP: Official MCP Registry
+MarketCategoryRemote: Remote

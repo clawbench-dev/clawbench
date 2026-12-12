@@ -311,6 +311,9 @@ type Config struct {
 	// internal/model/mcp.go. CLI backends ignore it: they have no mcpServers
 	// parameter and read their own config files.
 	MCP MCPConfig `yaml:"mcp"`
+	// Markets holds the market source list (MCP / skills / apps). Built-in
+	// sources are code constants; only user-added sources live here.
+	Markets MarketsConfig `yaml:"markets"`
 	// ShellEnv controls what environment a spawned agent process starts from.
 	ShellEnv ShellEnvConfig `yaml:"shell_env"`
 }

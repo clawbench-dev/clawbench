@@ -27,6 +27,25 @@
       </button>
     </div>
 
+    <!-- The skills market, next to the listing it fills: browse / install and
+         the market sources, without leaving the page that shows what is
+         installed. Source configuration stays in its own card below. -->
+    <div class="skills-discovered__market">
+      <MarketSourceBar
+        ref="bar"
+        kind="skills"
+        @open="openMarket"
+        @manage="openMarketSources"
+        @updates="marketUpdates = $event"
+      />
+      <div class="skills-discovered__market-actions">
+        <button type="button" class="fbtn fbtn-primary" data-market-open @click="openMarket()">
+          <Store :size="14" />
+          {{ t('settings.items.marketOpen') }}
+        </button>
+      </div>
+    </div>
+
     <div class="skills-discovered__list settings-scroll-list">
       <div v-if="!skills.length" class="skills-discovered__empty">
         {{ t('settings.items.skillsEmpty') }}
@@ -61,6 +80,12 @@
           <!-- Two skills can share a name; the listing shows both, but only the
                winner is what "#name" resolves to. Without this label the two rows
                look identical and the user cannot tell which one is live. -->
+          <!-- Skills have no version: an update is "the source's content hash
+               changed", so the badge says so without inventing a number. -->
+          <span v-if="rowUpdate(s.name)" class="skills-item-update" data-skill-update>
+            <CircleArrowUp :size="12" />
+            {{ t('settings.items.marketUpdateAvailableNoVersion') }}
+          </span>
           <span
             v-if="s.shadowed_by"
             class="skills-item-shadowed"
@@ -78,6 +103,18 @@
           </span>
         </div>
         <div class="skills-item-desc">{{ s.description }}</div>
+        <div v-if="rowUpdate(s.name)" class="skills-item-update-action">
+          <button
+            type="button"
+            class="fbtn"
+            :disabled="updatingName !== null"
+            data-skill-update-action
+            @click="updateSkill(s.name)"
+          >
+            <component :is="updatingName === s.name ? LoaderCircle : CircleArrowUp" :size="13" :class="{ 'skills-spin': updatingName === s.name }" />
+            {{ updatingName === s.name ? t('settings.items.marketUpdating') : t('settings.items.marketUpdate') }}
+          </button>
+        </div>
         <!-- Jump affordance, same contract as chat path annotations: the path
              verifies asynchronously, is clickable only when it exists, and the
              jump records a return origin so Back comes back to this page. -->
@@ -93,6 +130,18 @@
         </button>
       </div>
     </div>
+
+    <MarketSheet
+      :open="marketOpen"
+      :initial-source="marketInitialSource"
+      :start-view="marketStartView"
+      kind="skills"
+      :installed-names="installedNames"
+      :updates="marketUpdates"
+      @close="marketOpen = false"
+      @installed="onMarketInstalled"
+      @sources-changed="bar?.reload()"
+    />
 
     <!-- Directories that look like a skill (they contain SKILL.md) but failed
          to load. Collapsed by default: it is a diagnostic, not the main list,
@@ -115,9 +164,14 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { AlertTriangle, ChevronRight, FolderOpen, RefreshCw } from 'lucide-vue-next'
+import { AlertTriangle, ChevronRight, CircleArrowUp, FolderOpen, LoaderCircle, RefreshCw, Store } from 'lucide-vue-next'
 import SearchInput from '@/components/common/SearchInput.vue'
 import AgentIcon from '@/components/common/AgentIcon.vue'
+import MarketSourceBar from '@/components/market/MarketSourceBar.vue'
+import MarketSheet from '@/components/market/MarketSheet.vue'
+import { updateMarketItem, type MarketUpdate } from '@/composables/useMarkets'
+import { useToast } from '@/composables/useToast'
+import { appLog } from '@/utils/appLog'
 import '@/assets/modal-footer-btn.css'
 import {
   useSkillsState,
@@ -131,6 +185,65 @@ import { revealInFileManager, verifyFilePaths } from '@/composables/useFilePathA
 
 const { t } = useI18n()
 const { skills, skipped, rescanning } = useSkillsState()
+
+// ── Market ──
+//
+// The sheet compares the market's skill names against what the scanner found;
+// after an install it calls loadSkills, which is what this list renders.
+const marketOpen = ref(false)
+const marketInitialSource = ref<string>()
+const marketStartView = ref<'browse' | 'sources'>('browse')
+const bar = ref<InstanceType<typeof MarketSourceBar> | null>(null)
+const marketUpdates = ref<MarketUpdate[]>([])
+const updatingName = ref<string | null>(null)
+const toast = useToast()
+
+const installedNames = computed(() => skills.value.map((s) => s.name))
+
+function openMarket(sourceId?: string) {
+  marketInitialSource.value = sourceId
+  marketStartView.value = 'browse'
+  marketOpen.value = true
+}
+
+function openMarketSources() {
+  marketInitialSource.value = undefined
+  marketStartView.value = 'sources'
+  marketOpen.value = true
+}
+
+async function onMarketInstalled() {
+  await loadSkills()
+}
+
+/** True when 检查更新 flagged this skill (ledger key = the skill's name). */
+function rowUpdate(name: string): boolean {
+  return marketUpdates.value.some((u) => u.kind === 'skills' && u.local_key.toLowerCase() === name.toLowerCase())
+}
+
+async function updateSkill(name: string) {
+  if (updatingName.value !== null) return
+  updatingName.value = name
+  try {
+    await updateMarketItem('skills', name)
+    toast.show(t('settings.items.marketUpdatedToast', { name, version: '' }).trim(), {
+      icon: 'success',
+      type: 'success',
+    })
+    marketUpdates.value = marketUpdates.value.filter((u) => u.local_key.toLowerCase() !== name.toLowerCase())
+    await loadSkills()
+  } catch (err) {
+    // Verbatim: "gone from the source" and a network failure need different
+    // fixes, and the server's text says which.
+    toast.show(t('settings.items.marketUpdateFailed', { error: err instanceof Error ? err.message : String(err) }), {
+      type: 'error',
+      duration: 6000,
+    })
+    appLog.w('SkillsDiscoveredSetting', 'market update failed', err)
+  } finally {
+    updatingName.value = null
+  }
+}
 
 const searchQuery = ref('')
 const showSkipped = ref(false)
@@ -252,6 +365,25 @@ function openPath(p: string) {
 /* The rows live in one scroll container (see .settings-scroll-list in
    components.css); this only supplies their stacking/spacing, so the head
    (count, search, rescan) stays visible while the list scrolls. */
+/* The market strip sits between the head (count/search/rescan) and the list: it
+   is about getting skills, the list is about what is already there. */
+.skills-discovered__market {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-7) var(--space-4);
+  border-bottom: 1px solid var(--border-color);
+}
+.skills-discovered__market-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-4);
+}
+.skills-discovered__market-actions .fbtn {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+}
 .skills-discovered__list {
   display: flex;
   flex-direction: column;
@@ -367,6 +499,41 @@ function openPath(p: string) {
 }
 .skills-item-path__icon {
   flex-shrink: 0;
+}
+/* Market-installed skills: the badge sits with the other row labels, the action
+   under the description so the row keeps a single line of controls. */
+.skills-item-update {
+  display: inline-flex;
+  align-items: center;
+  gap: calc(3 * var(--dp));
+  font-size: var(--font-size-xs);
+  padding: 0 var(--space-3);
+  border-radius: var(--radius-full);
+  color: var(--color-yellow);
+  border: 1px solid color-mix(in srgb, var(--color-yellow) 35%, transparent);
+}
+.skills-item-update-action {
+  display: flex;
+  gap: var(--space-3);
+}
+.skills-item-update-action .fbtn {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--color-yellow);
+}
+.skills-spin {
+  animation: skills-spin 1s linear infinite;
+}
+@keyframes skills-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .skills-spin {
+    animation-duration: 3s;
+  }
 }
 /* A shadowed row stays in the list (the user needs to see everything that is
    installed) but is dimmed: "#name" resolves to a different copy. */

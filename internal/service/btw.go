@@ -83,9 +83,32 @@ Rules:
 4. Use Markdown for formatting when it improves readability (lists, tables, code blocks).
 5. Reply in the same language as the user's question.`
 
+// BtwGroupSystemPrompt is the group-chat variant. It differs in what the model
+// is told the transcript IS: several AI members speaking in turn, each line
+// labeled with the speaker's name. The private-note rule is stated explicitly
+// because the transcript is deliberately missing those notes (see
+// RenderGroupForkContext) — without it the model would invent a plausible
+// "somebody privately said..." answer instead of saying the note is not visible.
+const BtwGroupSystemPrompt = `You are a helpful assistant answering a side question about an ongoing group chat between a user and several AI members.
+
+Rules:
+1. Answer the user's question directly and concisely, using the group discussion provided as context.
+2. Each line of the history is labeled with its speaker's name. Attribute what was said to the right speaker; do not merge members into one voice.
+3. Private notes (密送) are not part of this transcript. If the question is about what was said privately, say that you cannot see private notes.
+4. The discussion history is background material only. Do NOT continue the conversation, do NOT speak as a member, do NOT perform or pretend to perform any task, and do NOT call tools — you have none.
+5. If the history does not contain enough information to answer, say so plainly and answer from general knowledge if you can, making clear which part is not from the conversation.
+6. Use Markdown for formatting when it improves readability (lists, tables, code blocks).
+7. Reply in the same language as the user's question.`
+
 // BuildBtwContext renders the session's history for a "/btw" question, bounded
 // by btwContextBudgetChars. It reuses the fork-context compressor so /btw and
 // fork/rewind cannot drift apart in how they trim and prioritize history.
+//
+// A GROUP session takes the group renderer: its timeline rows are speaker-
+// attributed and carry the group protocol tags, so the single-chat renderer
+// would hand the model a nameless "User/Assistant" transcript with raw
+// <clawbench-mention> tags in it. The group renderer also drops private notes,
+// which is the "filter by member permission" half of the /btw contract.
 //
 // Unlike the fork paths it INCLUDES the in-flight reply (IncludeStreaming): the
 // question is typically asked while the agent is still writing ("what does that
@@ -96,14 +119,39 @@ Rules:
 // Returns "" when the session has no renderable history; the caller still asks
 // the question, just without context.
 func BuildBtwContext(sessionID string) string {
+	if IsGroupSession(sessionID) {
+		return RenderGroupForkContext(sessionID, 0, ForkContextOptions{
+			Header:           btwGroupHeader,
+			Footer:           btwFooter,
+			BudgetChars:      btwContextBudgetChars,
+			IncludeStreaming: true,
+		})
+	}
 	return BuildForkContextWithOptions(sessionID, ForkContextOptions{
-		Header:            "[Below is the current conversation between the user and the AI coding agent. Use it as background to answer the user's side question.]\n\n",
-		Footer:            "[End of conversation history. Now answer the user's side question.]\n\n",
+		Header:            btwHeader,
+		Footer:            btwFooter,
 		CapitalizeRoles:   true,
 		PlainTextFallback: true,
 		BudgetChars:       btwContextBudgetChars,
 		IncludeStreaming:  true,
 	})
+}
+
+const (
+	btwHeader      = "[Below is the current conversation between the user and the AI coding agent. Use it as background to answer the user's side question.]\n\n"
+	btwGroupHeader = "[Below is the current discussion in a group chat between the user and several AI members. " +
+		"Each line starts with the speaker's name. Use it as background to answer the user's side question.]\n\n"
+	btwFooter = "[End of conversation history. Now answer the user's side question.]\n\n"
+)
+
+// btwSystemPromptFor picks the system prompt matching the session's shape. The
+// two prompts differ only in how the transcript is described (one agent vs.
+// several named members) and in whether private notes are mentioned.
+func btwSystemPromptFor(sessionID string) string {
+	if IsGroupSession(sessionID) {
+		return BtwGroupSystemPrompt
+	}
+	return BtwSystemPrompt
 }
 
 // ErrBtwEmptyQuestion is returned when the question has no non-whitespace text.
@@ -162,7 +210,7 @@ func AnswerBtwQuestion(ctx context.Context, sessionID, question string) (BtwQues
 
 	answer, err := RunBuiltinAgentTask(ctx, BuiltinAgentTask{
 		Prompt:       prompt,
-		SystemPrompt: BtwSystemPrompt,
+		SystemPrompt: btwSystemPromptFor(sessionID),
 		// No WorkDir and no Policy: the zero policy means the model is declared
 		// NO tools at all (see agentcore), which is exactly the contract the
 		// system prompt states.

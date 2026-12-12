@@ -43,12 +43,17 @@ const (
 	// SourceGit is a skill repository cloned from a remote git URL
 	// (config skills.repos).
 	SourceGit SourceKind = 3
+	// SourceMarket is a skill installed from a market into
+	// {DataDir}/skills/market/<source>/... . It ranks below the user's own
+	// directories, project and git repos (those are deliberate choices the user
+	// still manages by hand) and above another agent's native directory.
+	SourceMarket SourceKind = 4
 	// SourceOtherNative is another agent's native skill directory.
-	SourceOtherNative SourceKind = 4
+	SourceOtherNative SourceKind = 5
 	// SourceApp is a skill shipped inside an installed app
 	// ({DataDir}/apps/<id>/skills). It ranks last: a skill the user wrote or
 	// configured themselves must win over one that arrived with an app.
-	SourceApp SourceKind = 5
+	SourceApp SourceKind = 6
 )
 
 // String returns a stable identifier used by the HTTP API and tests.
@@ -62,6 +67,8 @@ func (k SourceKind) String() string {
 		return "user"
 	case SourceGit:
 		return "git"
+	case SourceMarket:
+		return "market"
 	case SourceOtherNative:
 		return "other"
 	case SourceApp:

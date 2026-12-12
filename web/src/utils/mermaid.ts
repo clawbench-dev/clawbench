@@ -5,6 +5,7 @@ import { isDarkTheme } from './themeMeta'
 import { isShareMode } from '@/share/shareMode'
 import { armMermaidFigure } from '@/utils/mediaBlockFactory.ts'
 import { stampSvgFigure } from '@/utils/svgMediaFit.ts'
+import { recordSlowOp } from '@/utils/jankMonitor.ts'
 // Global `t` rather than `useI18n()`: this module builds markup OUTSIDE any
 // component (a plain string assigned to innerHTML), so there is no setup
 // context to call it from — the same reason mediaBlockFactory.ts uses it.
@@ -63,6 +64,23 @@ function restoreZoom(): void {
 
 let _initialized = false
 let _initPromise: Promise<void> | null = null
+
+/**
+ * Test hook — do not use in production code.
+ *
+ * `_initialized` is module-level state, so without this every test in a file
+ * shares whatever the previous test left behind: `ensureInit` returns early,
+ * `initialize()` never runs, and a test asserting on it passes or fails purely
+ * by position in the file. Resetting per test (see `_resetMermaidStateForTest`)
+ * makes each one observe its own setup instead. Same shape as
+ * `_resetJankMonitorForTest` in `jankMonitor.ts`.
+ */
+export function _resetMermaidStateForTest(): void {
+    _initialized = false
+    _initPromise = null
+    _zoomSuspendDepth = 0
+    _savedZoom = null
+}
 
 /** Build mermaid initialize config for current theme */
 function mermaidConfig() {
@@ -298,6 +316,15 @@ export async function renderMermaidInElement(
     // Suspend the app's CSS UI zoom while mermaid measures label widths — the
     // zoom would otherwise break its exact-width wrap decision (see above).
     suspendZoom()
+    // Wall-clock for the stall watchdog. Everything inside this window is main
+    // thread: the zoom toggle forces a full reflow of the conversation (bubble
+    // widths depend on the root size), and every `mermaid.render` measures and
+    // lays out its own diagram synchronously. `loadHistory` ends with a
+    // forceFullRender that re-enters here for the WHOLE conversation, so a
+    // freezes-right-after-a-reload report needs this tally to name (or clear)
+    // Mermaid as the cause.
+    const startedAt = performance.now()
+    let rendered = 0
     try {
         const renderPromises = containers.map(async ({ container, source }) => {
             // Use a separate render ID (different from container.id) so that
@@ -306,6 +333,7 @@ export async function renderMermaidInElement(
             try {
                 const result = await mermaid.render(renderId, source)
                 container.innerHTML = result.svg
+                rendered++
                 // Uniform bordered figure: header view button always; attach
                 // button only inside a file-preview markdown body.
                 armMermaidFigureForContext(container)
@@ -340,6 +368,7 @@ export async function renderMermaidInElement(
         await Promise.all(renderPromises)
     } finally {
         restoreZoom()
+        recordSlowOp('mermaid', performance.now() - startedAt, `blocks=${containers.length} rendered=${rendered}`)
     }
 }
 
@@ -354,6 +383,11 @@ export async function reRenderMermaid(): Promise<void> {
     // Same CSS-zoom suspension as renderMermaidInElement — theme re-renders
     // re-measure label widths and would hit the same nowrap freeze under zoom.
     suspendZoom()
+    // Tallied too: a theme switch re-renders EVERY diagram on screen, and the
+    // zoom toggle around it reflows the whole conversation. Same reasoning as
+    // renderMermaidInElement — without this, a stall during a theme switch has
+    // no way to be attributed.
+    const startedAt = performance.now()
     try {
         await Promise.all(containers.map(async (container) => {
             const source = container.dataset.mermaid
@@ -384,5 +418,6 @@ export async function reRenderMermaid(): Promise<void> {
         }))
     } finally {
         restoreZoom()
+        recordSlowOp('mermaid', performance.now() - startedAt, `blocks=${containers.length} rerender`)
     }
 }

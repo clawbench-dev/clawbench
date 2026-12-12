@@ -135,6 +135,7 @@ invoke<T>(capability: string, payload?: unknown): Promise<T>
 request<T>(method: string, path: string, body?: unknown): Promise<T>
 upload(file: Blob, filename?: string): Promise<{ path: string }>
 injectChat(text: string, files?: Array<string | { path: string }>): void
+openFile(path: string): void
 dragItem(event: DragEvent, item: ClawbenchDragItem): boolean
 getClient(): ClawbenchClient
 ```

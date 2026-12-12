@@ -113,7 +113,7 @@ interface AgentSkillRow {
   name: string
   description: string
   path: string
-  source_kind: 'own' | 'user' | 'project' | 'git' | 'other' | 'app'
+  source_kind: 'own' | 'user' | 'project' | 'git' | 'market' | 'other' | 'app'
   source_label: string
   shared?: boolean
   selected?: boolean
@@ -179,6 +179,8 @@ function sourceLabel(s: AgentSkillRow): string {
       return t('settings.items.skillsSourceProject')
     case 'git':
       return t('settings.items.skillsSourceGit', { name: s.source_label })
+    case 'market':
+      return t('settings.items.skillsSourceMarket')
     case 'app':
       return t('settings.items.skillsSourceApp', { name: s.source_label })
     case 'other':

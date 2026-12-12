@@ -50,7 +50,7 @@ func execAppSelf(c *appCall) error {
 		"workspace": workspace,
 		// 这个应用自己的专家。页面据此渲染专家卡片，不用把名字写死；
 		// 只给摘要，不给提示词。停用的不出现。
-		"agents": appagents.Summaries(c.AppID),
+		"agents": appagents.SummariesFor(c.Manifest),
 	})
 	return nil
 }

@@ -2,11 +2,31 @@ import { describe, expect, it, vi, beforeEach } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
 import { createI18n } from 'vue-i18n'
 import SkillsDiscoveredSetting from '@/components/settings/SkillsDiscoveredSetting.vue'
-import { loadSkills } from '@/composables/useSkillsState'
+import { loadSkills, useSkillsState } from '@/composables/useSkillsState'
+
+// The listing renders from this shared state; the badge test asserts the
+// update path reloads it.
+const skillsState = useSkillsState()
 
 vi.mock('@/utils/appLog', () => ({
   appLog: { d: vi.fn(), i: vi.fn(), w: vi.fn(), e: vi.fn() },
 }))
+
+// The source bar's update check is the only thing this file needs from the
+// market: it answers with one skill so the badge/action wiring is observable.
+const mockCheckUpdates = vi.fn().mockResolvedValue([])
+const mockUpdateItem = vi.fn()
+vi.mock('@/composables/useMarkets', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/composables/useMarkets')>()
+  return {
+    ...actual,
+    useMarkets: () => ({ sources: { value: [] }, enabledSources: { value: [] }, loaded: { value: true }, load: vi.fn() }),
+    checkMarketUpdates: (...a: unknown[]) => mockCheckUpdates(...a),
+    updateMarketItem: (...a: unknown[]) => mockUpdateItem(...a),
+  }
+})
+
+vi.mock('@/composables/useToast', () => ({ useToast: () => ({ show: vi.fn() }) }))
 
 vi.mock('@/composables/useSettingsConfig', () => ({
   useSettingsConfig: () => ({
@@ -374,5 +394,48 @@ describe('SkillsDiscoveredSetting', () => {
     expect(list.findAll('.skills-item')).toHaveLength(2)
     // The search/rescan bar stays outside so it remains visible while scrolling.
     expect(wrapper.find('.skills-discovered__head').element.contains(list.element)).toBe(false)
+  })
+})
+
+// ── Market update badges ─────────────────────────────────────────────────
+
+describe('SkillsDiscoveredSetting market updates', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    mockCheckUpdates.mockResolvedValue([])
+  })
+
+  it('offers an update action only for the skill the source bar flagged', async () => {
+    // The ledger key is the skill name; a skill has no version (its "latest
+    // version" is a content hash), so the badge must not print one.
+    // The list renders from the shared skills state; give it the skill the
+    // update check will name.
+    vi.stubGlobal('fetch', vi.fn(async () => skillsResponse([row({ name: 'alpha' })])))
+    const { resetSkillsCache } = await import('@/composables/useSkillsState')
+    resetSkillsCache()
+    const w = mount(SkillsDiscoveredSetting, { global: { plugins: [i18n] } })
+    await flushPromises()
+
+    // No check has run yet: nothing is marked.
+    expect(w.findAll('[data-skill-update]')).toHaveLength(0)
+
+    mockCheckUpdates.mockResolvedValue([
+      { kind: 'skills', local_key: 'alpha', name: 'alpha', source_id: 'skillssh', item_id: 'a', current_version: '', latest_version: '' },
+    ])
+    await w.find('[data-market-check-updates]').trigger('click')
+    await flushPromises()
+
+    expect(w.findAll('[data-skill-update]')).toHaveLength(1)
+    const buttons = w.findAll('[data-skill-update-action]')
+    expect(buttons).toHaveLength(1)
+
+    mockUpdateItem.mockResolvedValueOnce({ ok: true, name: 'alpha', version: '', replaced: true })
+    await buttons[0].trigger('click')
+    await flushPromises()
+    expect(mockUpdateItem).toHaveBeenCalledWith('skills', 'alpha')
+    // The badge disappears once the update landed.
+    expect(w.findAll('[data-skill-update]')).toHaveLength(0)
+    // The list reloaded: the shared state now reflects the updated skill.
+    expect(skillsState.skills.value.some((x) => x.name === 'alpha')).toBe(true)
   })
 })

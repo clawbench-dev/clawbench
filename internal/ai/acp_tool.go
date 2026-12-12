@@ -216,11 +216,19 @@ func mapACPToolCallUpdate(tcu acp.SessionToolCallUpdate, backendID string, conn 
 //
 // The link comes from the backend's frame-attribution hook: a backend whose
 // members carry no parentToolCallId resolves one from its own join key there.
+//
+// A link pointing at the tool's OWN id is dropped. Agent Team members resolve
+// their link through the name → spawn-call join, whose only join key is the
+// member name — and the spawning Agent card carries that same name. So the card
+// stamps ITSELF as its own parent (measured on real data: both members of a team
+// had parent_tool_call_id == their own id). The frontend renders a block under
+// its parent and skips it in the flat loop, so such a card — and every member
+// block grouped beneath it — disappeared from the transcript entirely.
 func attachParentToolCallIDToTool(tool *ToolCall, attr *FrameAttribution) {
 	if tool == nil || attr == nil {
 		return
 	}
-	if attr.ParentToolCallID != "" {
+	if attr.ParentToolCallID != "" && attr.ParentToolCallID != tool.ID {
 		tool.ParentToolCallID = attr.ParentToolCallID
 	}
 }

@@ -87,3 +87,53 @@ describe('chat message quote routing', () => {
     expect(body).toMatch(/removeAllRanges\s*\(/)
   })
 })
+
+/**
+ * The quote bar's 讨论 (comment) send path — `enqueueToSession`.
+ *
+ * Reported: sending a comment into the conversation on screen while it was
+ * generating showed no queued entry at all; the card only appeared after
+ * switching away and back. The cause is a pair of behaviours that are each
+ * correct alone:
+ *
+ *  - the backend's `queue_added` broadcast names the sender's clientId, and the
+ *    WS handler SKIPS its own echo (that is what stops a duplicate), so this
+ *    client learns about the message from nowhere else;
+ *  - the registered `enqueueToSession` used to be a bare `enqueueMessage` POST
+ *    with no optimistic queue push.
+ *
+ * Nothing therefore reached the queue panel until some later loadHistory
+ * rebuilt it. The fix is to route this path through the same orchestration the
+ * composer uses.
+ */
+describe('quote bar comment send (enqueueToSession)', () => {
+  const source = readFileSync(
+    join(__dirname, '..', 'ChatPanelContent.vue'),
+    'utf8',
+  )
+
+  /** The registered `enqueueToSession: ...` expression, up to the next action. */
+  function enqueueToSessionBody(): string {
+    const start = source.indexOf('enqueueToSession:')
+    expect(start, 'enqueueToSession must be registered').toBeGreaterThanOrEqual(0)
+    const end = source.indexOf('openChatPanel:', start)
+    expect(end, 'the registration must be followed by openChatPanel').toBeGreaterThan(start)
+    return source.slice(start, end)
+  }
+
+  it('pushes an optimistic queue entry instead of posting directly', () => {
+    // This is the regression. `manager.enqueueMessage(...)` alone returns only
+    // after the POST, and the backend's echo is suppressed for this device —
+    // so a bare call leaves the queue panel empty for the whole turn.
+    const body = enqueueToSessionBody()
+    expect(body).toMatch(/enqueueAndMaybeStart\s*\(/)
+  })
+
+  it('reports failure as false so the picker can fall back', () => {
+    // dispatchToTarget treats a `false` return as "nothing was delivered" and
+    // re-opens the picker rather than dropping the payload. A rejected promise
+    // would surface as an unhandled rejection instead.
+    const body = enqueueToSessionBody()
+    expect(body, 'the failure branch must resolve to false').toMatch(/\(\)\s*=>\s*false/)
+  })
+})

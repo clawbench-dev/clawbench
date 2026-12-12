@@ -110,7 +110,9 @@ describe('the empty-state glyph is one size, declared once', () => {
     // The single-chat welcome puts an agent avatar where the glyph would go.
     // It used to be a 40dp tile of its own, so the same surface drew two
     // different sizes depending on whether it was a chat or a group.
-    const src = stripComments(read('src/components/chat/ChatMessageList.vue'))
+    // The single-chat card lives in AgentWelcomeCard so the same card can be
+    // the fallback slot of an app's custom welcome page.
+    const src = stripComments(read('src/components/chat/AgentWelcomeCard.vue'))
     const box = ruleDecls(src, '.agent-welcome-icon')
     expect(box, '.agent-welcome-icon must exist').not.toBeNull()
     expect(box!).toMatch(/width:\s*var\(--empty-icon-size\)/)

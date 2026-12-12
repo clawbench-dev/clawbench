@@ -374,6 +374,7 @@
                     :active="panelIsActive(hostAppTabId(app.id))"
                     @inject-chat="onHostAppInjectChat"
                     @open-chat="onHostAppOpenChat"
+                    @open-file="onHostAppOpenFile"
                     @runtime-changed="loadHostApps"
                   />
                 </TabPanel>
@@ -1505,6 +1506,19 @@ async function onHostAppOpenChat(payload: { appId?: string; agent?: string; text
   switchTab('chat')
   const text = typeof payload?.text === 'string' ? payload.text : ''
   if (text.trim()) injectChatInput(text, [])
+}
+
+/**
+ * 应用页面请求「用平台的文件查看器打开这个文件」。
+ *
+ * 走的是和文件管理器双击同一条流水线（`openFilePath`）：先判断目录 / 文件 /
+ * 不存在，再取内容、开查看器。source 传 `app` 让导航层记下"从哪个页签跳来的"，
+ * 查看器里的返回按钮因此能回到应用，而不是掉到文件管理器。
+ */
+function onHostAppOpenFile(payload: { path?: string } | null): void {
+  const path = typeof payload?.path === 'string' ? payload.path : ''
+  if (!path.trim()) return
+  void openFilePath(path, undefined, undefined, 'app')
 }
 
 /**

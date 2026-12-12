@@ -1380,6 +1380,10 @@ const session = useChatSession({
   onStreamDone: playNotificationSound,
   onEnsureStreamingPlaceholder: () => stream.ensureStreamingPlaceholder({ reuseExistingStreaming: true }),
   onResubscribeStream: (sid) => stream.resubscribe(sid),
+  // A resume-driven rebuild keeps the session id, so the list's own save (which
+  // only runs on a session change) would miss it — hand it the reading position
+  // while the old list is still mounted.
+  onBeforeRebuild: () => messageListRef.value?.savePositionNow(),
 })
 
 // onTurnBoundary: a producer turn just ended for the current session, which
@@ -1878,8 +1882,26 @@ manager.registerIdentityActions({
   // quotes and the current session id), so the session picker routes through
   // the shared enqueue path instead: the backend starts a turn for an idle
   // session or hands the message to the running drain loop.
+  //
+  // Goes through `enqueueAndMaybeStart` rather than a bare `manager.enqueueMessage`
+  // POST. This path routinely targets the session already on screen (the quote
+  // bar's 讨论 button delivers to the active conversation by default), and the
+  // backend's `queue_added` broadcast for it is suppressed here — the event names
+  // our own clientId so other devices render it and this one does not echo it.
+  // Without the optimistic entry the queue panel therefore stayed EMPTY while the
+  // turn kept running, and the entry only appeared after a session switch
+  // reloaded the queue snapshot. The optimistic push is what makes the send
+  // visible the moment it happens, for the active session and for any other.
   enqueueToSession: (sessionId, text, entries, queueId) =>
-    manager.enqueueMessage(sessionId, text, entries, [], queueId),
+    enqueueAndMaybeStart({
+      sessionId,
+      text,
+      attachedFiles: entries,
+      pendingFiles: [],
+      queueId,
+      onPendingRendered: () => { render.updateRenderedContents(); scrollBottom(true) },
+      enqueue: (sid, msg, attached, pending, qid) => manager.enqueueMessage(sid, msg, attached, pending, qid),
+    }).then(() => true, () => false),
   openChatPanel: () => emit('open'),
 })
 

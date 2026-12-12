@@ -128,7 +128,7 @@ func ServeAppDetail(w http.ResponseWriter, r *http.Request) {
 		Icon:             appHost.Registry.IconDataURL(m.ID),
 		Hidden:           m.Hidden,
 		Capabilities:     m.Capabilities,
-		Agents:           appagents.Summaries(m.ID),
+		Agents:           appagents.SummariesFor(m),
 		AgentTools:       appAgentTools(m),
 		Skills:           appSkillsOf(dir),
 		Command:          m.Command,

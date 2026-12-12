@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
-import { mount } from '@vue/test-utils'
+import { flushPromises, mount } from '@vue/test-utils'
 import { createI18n } from 'vue-i18n'
-import { defineComponent, h, ref } from 'vue'
+import { defineComponent, h, ref, type Ref } from 'vue'
 
 // ── Empty-state agent glyph → agent config page ──
 // The big glyph in a single-chat empty state is a BUTTON, not decoration: it
@@ -107,6 +107,38 @@ vi.mock('@/stores/app.ts', () => ({ store: { state: {} } }))
 vi.mock('@/utils/appLog', () => ({ appLog: { w: vi.fn(), e: vi.fn(), i: vi.fn() } }))
 vi.mock('@/utils/domFlash', () => ({ flashElement: vi.fn() }))
 
+// The app list is the source of "which agent declared a welcome page". Two
+// agents in the same app: one declares it, one does not. The refs live in a
+// hoisted object so a test can uninstall the app and watch the card come back.
+const { hostApps } = vi.hoisted(() => ({ hostApps: {} as Record<string, unknown> }))
+vi.mock('@/composables/useHostApps', async () => {
+  const { ref } = await import('vue')
+  hostApps.apps = ref([
+    {
+      id: 'todo-app',
+      name: 'Todo',
+      kind: 'hosted',
+      runtime: { appId: 'todo-app', state: 'running' },
+      capabilities: [],
+      version: '1.0.0',
+      agents: [
+        { id: 'butler', agentId: 'app.todo-app.butler', name: 'Butler', welcome: 'welcome.js' },
+        { id: 'reviewer', agentId: 'app.todo-app.reviewer', name: 'Reviewer' },
+      ],
+    },
+  ])
+  hostApps.loaded = ref(true)
+  hostApps.loading = ref(false)
+  hostApps.reload = vi.fn()
+  return { useHostApps: () => hostApps }
+})
+
+// Loading the real module URL inside jsdom would fail anyway; make the fallback
+// path explicit and deterministic.
+vi.mock('@/utils/cardModule', () => ({
+  loadAppModule: vi.fn().mockRejectedValue(new Error('module not available in test')),
+}))
+
 import ChatMessageList from '../ChatMessageList.vue'
 
 const i18n = createI18n({
@@ -183,6 +215,36 @@ describe('ChatMessageList — empty-state agent glyph opens the agent config', (
     expect(wrapper.find('.agent-welcome-icon').exists()).toBe(true)
     expect(wrapper.find('.agent-welcome-icon-btn').exists()).toBe(false)
     expect(wrapper.emitted('open-agent-config')).toBeUndefined()
+  })
+
+  it('lets the app replace the empty state for the agent that declared one', async () => {
+    const appAgent = { ...AGENT, id: 'app.todo-app.butler', sourceApp: 'todo-app', sourceKey: 'butler' }
+    const wrapper = mountEmpty({ currentAgent: appAgent, agents: [appAgent] })
+    await flushPromises()
+    expect(wrapper.find('.app-welcome').exists()).toBe(true)
+    // The default card is still the fallback while the module loads (and after
+    // it fails here), so it must be inside the host rather than gone.
+    expect(wrapper.find('.app-welcome .agent-welcome-icon-btn').exists()).toBe(true)
+  })
+
+  it('keeps the default card for a sibling agent that declared none', async () => {
+    const reviewer = { ...AGENT, id: 'app.todo-app.reviewer', sourceApp: 'todo-app', sourceKey: 'reviewer', name: 'Reviewer' }
+    const wrapper = mountEmpty({ currentAgent: reviewer, agents: [reviewer] })
+    await flushPromises()
+    expect(wrapper.find('.app-welcome').exists()).toBe(false)
+    expect(wrapper.find('.agent-welcome-icon-btn').exists()).toBe(true)
+  })
+
+  it('falls back to the default card when the app is uninstalled', async () => {
+    const appAgent = { ...AGENT, id: 'app.todo-app.butler', sourceApp: 'todo-app', sourceKey: 'butler' }
+    const wrapper = mountEmpty({ currentAgent: appAgent, agents: [appAgent] })
+    await flushPromises()
+    expect(wrapper.find('.app-welcome').exists()).toBe(true)
+
+    ;(hostApps.apps as Ref<unknown[]>).value = []
+    await flushPromises()
+    expect(wrapper.find('.app-welcome').exists()).toBe(false)
+    expect(wrapper.find('.agent-welcome-icon-btn').exists()).toBe(true)
   })
 
   it('keeps the glyph out of the group empty state (a group has no single agent to configure)', () => {

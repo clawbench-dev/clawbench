@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -1341,4 +1342,78 @@ func TestCatalogFor_AppAgentKeepsBuiltinOnNameCollision(t *testing.T) {
 	require.Len(t, cat.Others, 1)
 	require.Equal(t, SourceApp, cat.Others[0].Source.Kind)
 	require.Equal(t, "todo-app", cat.Others[0].Source.AppID)
+}
+
+// TestMarketSkillsAreScanned pins that {DataDir}/skills/market is a scan
+// source: market installs write there, and without this step the files exist
+// but the page never lists them.
+func TestMarketSkillsAreScanned(t *testing.T) {
+	_, _, reg := setupRegistry(t)
+
+	marketDir := filepath.Join(MarketSkillsRoot(), "skillssh", "owner", "repo", "demo")
+	writeSkill(t, marketDir, "", "---\nname: demo\ndescription: Market skill\n---\nBody")
+	reg.ScanAll()
+
+	var found *Skill
+	for i := range reg.All() {
+		if reg.All()[i].Name == "demo" {
+			s := reg.All()[i]
+			found = &s
+		}
+	}
+	if found == nil {
+		t.Fatal("a skill under {DataDir}/skills/market was not scanned")
+	}
+	if found.Source.Kind != SourceMarket || found.Source.Kind.String() != "market" {
+		t.Fatalf("source kind = %v/%q", found.Source.Kind, found.Source.Kind.String())
+	}
+
+	// A user-directory skill of the same name wins the dedup.
+	userDir := filepath.Join(model.DataDir, "mine")
+	writeSkill(t, userDir, "demo", "---\nname: demo\ndescription: Mine\n---\nMine")
+	model.ConfigInstance.Skills.Dirs = []string{userDir}
+	reg.ScanAll()
+	winners := dedupeWinners(reg.All())
+	found = nil
+	for i := range winners {
+		if winners[i].Name == "demo" {
+			found = &winners[i]
+		}
+	}
+	if found == nil || found.Source.Kind != SourceUserDir {
+		t.Fatalf("user dir must win the dedup, got %+v", found)
+	}
+
+	// InstallSkill calls ScanAll explicitly after writing, so a nested install
+	// is visible on the next scan. (EnsureFresh only stamps the market root's
+	// immediate children, so a nested o/r/later does NOT change that stamp.)
+	writeSkill(t, filepath.Join(MarketSkillsRoot(), "skillssh", "o", "r", "later"), "",
+		"---\nname: later\ndescription: L\n---\nL")
+	reg.ScanAll()
+	names := map[string]bool{}
+	for _, s := range reg.All() {
+		names[s.Name] = true
+	}
+	if !names["later"] {
+		t.Fatal("a new market install is not listed after a rescan")
+	}
+
+	// A whole new SOURCE directory under the market root is an immediate child,
+	// which is what the freshness stamp watches.
+	prevInterval := freshCheckInterval
+	freshCheckInterval = 0
+	reg.mu.Lock()
+	reg.lastFreshCheck = time.Time{}
+	reg.mu.Unlock()
+	t.Cleanup(func() { freshCheckInterval = prevInterval })
+	writeSkill(t, filepath.Join(MarketSkillsRoot(), "other-source", "x", "SKILL.md"), "",
+		"---\nname: from-other-source\ndescription: O\n---\nO")
+	reg.EnsureFresh()
+	names = map[string]bool{}
+	for _, s := range reg.All() {
+		names[s.Name] = true
+	}
+	if !names["from-other-source"] {
+		t.Fatal("EnsureFresh did not notice a new source directory under the market root")
+	}
 }

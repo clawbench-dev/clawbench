@@ -16,7 +16,7 @@ import (
 
 // gitTimeout bounds a single clone/fetch. A hung remote must not wedge the
 // sync worker.
-const gitTimeout = 2 * time.Minute
+const gitTimeout = 5 * time.Minute
 
 // maxRepoBytes is a post-clone size cap. It exists so that a mistaken or
 // hostile remote cannot fill the data disk or wedge the sync worker; 5 GiB
@@ -87,6 +87,35 @@ func cloneRepo(repo model.SkillRepo, dir string) error {
 	}
 	_ = os.RemoveAll(backup)
 	slog.Info("skill: cloned repo", "url", repo.URL, "dir", dir)
+	return nil
+}
+
+// CloneRepoURL clones url into dir with the same depth / auth / size rules as
+// EnsureRepo, for callers that need a checkout OUTSIDE the skills tree (the
+// market clones a marketplace repository into its own cache so the skill
+// scanner does not walk it). The checkout is staged in a sibling temp dir and
+// renamed into place, so a failed clone never leaves a half checkout.
+func CloneRepoURL(url, token, dir string) error {
+	repo := model.SkillRepo{URL: url, Token: token}
+	if err := os.MkdirAll(filepath.Dir(dir), 0o755); err != nil {
+		return fmt.Errorf("skill: create clone parent: %w", err)
+	}
+	_ = os.RemoveAll(dir + ".old")
+	tmp, err := os.MkdirTemp(filepath.Dir(dir), ".tmp-clone-")
+	if err != nil {
+		return fmt.Errorf("skill: create temp clone dir: %w", err)
+	}
+	_ = os.Remove(tmp)
+	defer func() { _ = os.RemoveAll(tmp) }()
+	if err := runGit("", "clone", "--depth", "1", authURL(repo), tmp); err != nil {
+		return fmt.Errorf("skill: clone %s: %w", url, err)
+	}
+	if err := checkRepoSize(tmp); err != nil {
+		return err
+	}
+	if err := os.Rename(tmp, dir); err != nil {
+		return fmt.Errorf("skill: install clone: %w", err)
+	}
 	return nil
 }
 

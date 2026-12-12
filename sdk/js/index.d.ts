@@ -142,6 +142,13 @@ export interface ClawbenchClient {
    * 校验它属于当前应用。`text` 只放进输入框，不自动发送。
    */
   openChat(payload: { agent: string; text?: string }): void
+  /**
+   * 用平台的文件查看器打开一个文件（与在文件管理器里双击完全一致）。
+   *
+   * `path` 相对项目根，也接受项目外的绝对路径。应用拿不到文件内容——要看内容用
+   * `invoke('file.read', { path })`。
+   */
+  openFile(path: string): void
 }
 
 declare global {
@@ -178,6 +185,8 @@ export declare function dragItem(event: DragEvent, item: ClawbenchDragItem): boo
 export declare function dragItemEnd(): void
 export declare function injectChat(text: string, files?: Array<string | { path: string }>): void
 export declare function openChat(payload: { agent: string; text?: string }): void
+/** 用平台的文件查看器打开一个文件（路径相对项目根，或项目外的绝对路径）。 */
+export declare function openFile(path: string): void
 export declare function upload<T = { path: string; name: string; size: number; deduped: boolean }>(
   file: Blob,
   filename?: string,
@@ -199,6 +208,7 @@ declare const _default: {
   dragItemEnd: typeof dragItemEnd
   injectChat: typeof injectChat
   openChat: typeof openChat
+  openFile: typeof openFile
   upload: typeof upload
 }
 export default _default

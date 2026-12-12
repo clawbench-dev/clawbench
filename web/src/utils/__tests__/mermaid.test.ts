@@ -29,19 +29,48 @@ vi.mock('@/utils/svgMediaFit.ts', () => ({
     stampSvgFigure: (figure: Element) => mockStampSvgFigure(figure),
 }))
 
-// Import module under test — note: _initialized is module-level state
-// that persists across tests. Tests are designed to work with this constraint.
-import { initMermaid, renderMermaidInElement, reRenderMermaid } from '../mermaid.ts'
+// The stall watchdog is stubbed so the timing tally below is observable.
+const mockRecordSlowOp = vi.fn()
+vi.mock('@/utils/jankMonitor.ts', () => ({
+    recordSlowOp: (...args: unknown[]) => mockRecordSlowOp(...args),
+}))
+
+// Import module under test.
+//
+// `_initialized` is module-level state shared by the whole file, so it is reset
+// before every test (see beforeEach). WITHOUT that reset a test's outcome
+// depended on which test happened to run first: once any test had initialized
+// mermaid, `ensureInit` short-circuited and the "should initialize" assertion
+// below saw zero calls — it passed only when run alone, or when an earlier test
+// had force-failed initialization and left `_initialized` false.
+import {
+    initMermaid,
+    renderMermaidInElement,
+    reRenderMermaid,
+    _resetMermaidStateForTest,
+} from '../mermaid.ts'
 import { appLog } from '@/utils/appLog'
 
 describe('mermaid', () => {
     // Track DOM elements added to document.body for cleanup
     const addedElements: HTMLElement[] = []
 
+    /** A detached host element containing one <pre class="mermaid"> source. */
+    function mermaidHost(source: string): HTMLElement {
+        const el = document.createElement('div')
+        const pre = document.createElement('pre')
+        pre.className = 'mermaid'
+        pre.textContent = source
+        el.appendChild(pre)
+        return el
+    }
+
     beforeEach(() => {
+        _resetMermaidStateForTest()
         mockInitialize.mockReset()
         mockRender.mockReset()
         mockStampSvgFigure.mockReset().mockReturnValue(true)
+        mockRecordSlowOp.mockReset()
         vi.mocked(appLog.i).mockReset()
         vi.mocked(appLog.w).mockReset()
     })
@@ -58,8 +87,12 @@ describe('mermaid', () => {
 
     describe('initMermaid', () => {
         it('should be a no-op when mermaid has not been loaded yet (_initialized=false)', async () => {
-            // initMermaid should not throw regardless of _initialized state
+            // No diagram has rendered in this test (state is reset by
+            // beforeEach), so _initialized is false and the theme-change hook
+            // must not pay for loading mermaid.
+            mockInitialize.mockClear()
             await expect(initMermaid()).resolves.toBeUndefined()
+            expect(mockInitialize).not.toHaveBeenCalled()
         })
     })
 
@@ -71,6 +104,54 @@ describe('mermaid', () => {
             el.innerHTML = '<p>No mermaid here</p>'
             await renderMermaidInElement(el)
             expect(mockRender).not.toHaveBeenCalled()
+            // Nothing was attempted, so nothing is tallied — the watchdog must
+            // not learn about work that never happened.
+            expect(mockRecordSlowOp).not.toHaveBeenCalled()
+        })
+
+        it('tallies the whole pass so a chat stall can name mermaid', async () => {
+            mockRender.mockResolvedValue({ svg: '<svg>test</svg>' })
+
+            const el = document.createElement('div')
+            for (const src of ['graph TD; A-->B', 'graph TD; C-->D']) {
+                const pre = document.createElement('pre')
+                pre.className = 'mermaid'
+                pre.textContent = src
+                el.appendChild(pre)
+            }
+
+            await renderMermaidInElement(el)
+
+            // blocks = how many diagrams the pass was asked to draw;
+            // rendered = how many actually got an SVG (a failed one is counted
+            // in blocks only, which is the difference the report needs).
+            expect(mockRecordSlowOp).toHaveBeenCalledWith(
+                'mermaid',
+                expect.any(Number),
+                'blocks=2 rendered=2',
+            )
+        })
+
+        it('counts a failed diagram as a block but not as rendered', async () => {
+            mockRender
+                .mockResolvedValueOnce({ svg: '<svg>ok</svg>' })
+                .mockRejectedValueOnce(new Error('bad diagram'))
+
+            const el = document.createElement('div')
+            for (const src of ['graph TD; A-->B', 'not a diagram']) {
+                const pre = document.createElement('pre')
+                pre.className = 'mermaid'
+                pre.textContent = src
+                el.appendChild(pre)
+            }
+
+            await renderMermaidInElement(el)
+
+            expect(mockRecordSlowOp).toHaveBeenCalledWith(
+                'mermaid',
+                expect.any(Number),
+                'blocks=2 rendered=1',
+            )
         })
 
         it('should initialize and render mermaid blocks', async () => {
@@ -91,6 +172,7 @@ describe('mermaid', () => {
             )
             expect(mockRender).toHaveBeenCalled()
         })
+
 
         it('should suspend CSS zoom during render and restore after (nowrap freeze fix)', async () => {
             // Regression: the app's appearance "缩放" sets CSS zoom on <html>.
@@ -689,7 +771,21 @@ describe('mermaid', () => {
     // ── reRenderMermaid ──
 
     describe('reRenderMermaid', () => {
+        /**
+         * Bring the module to the state this API is used in ("mermaid already
+         * loaded"). `reRenderMermaid` returns early when nothing has been
+         * initialized, and these tests used to inherit that state from an
+         * earlier test in the file — so they asserted nothing at all once run
+         * on their own. Load it explicitly, then clear the spy so each test
+         * only observes its own renders.
+         */
+        async function loadMermaid() {
+            await renderMermaidInElement(mermaidHost('graph TD; A-->B'))
+            mockRender.mockClear()
+        }
+
         it('should re-render existing mermaid diagrams on the page', async () => {
+            await loadMermaid()
             mockRender.mockResolvedValue({ svg: '<svg>rerendered</svg>' })
 
             const container = document.createElement('div')
@@ -702,10 +798,13 @@ describe('mermaid', () => {
 
             await reRenderMermaid()
 
-            expect(mockRender).toHaveBeenCalled()
+            expect(mockRender).toHaveBeenCalledWith(expect.any(String), 'graph TD; A-->B')
+            expect(container.innerHTML).toBe('<svg>rerendered</svg>')
         })
 
         it('should skip mermaid containers without data-mermaid attribute', async () => {
+            await loadMermaid()
+
             const container = document.createElement('div')
             container.className = 'mermaid'
             container.id = 'test-no-data'
@@ -713,15 +812,14 @@ describe('mermaid', () => {
             document.body.appendChild(container)
             addedElements.push(container)
 
-            const renderCallCount = mockRender.mock.calls.length
             await reRenderMermaid()
 
             // Should not call render for containers without data-mermaid
-            expect(mockRender).toHaveBeenCalledTimes(renderCallCount)
+            expect(mockRender).not.toHaveBeenCalled()
         })
 
         it('should skip error containers during re-render', async () => {
-            mockRender.mockResolvedValue({ svg: '<svg>rerendered</svg>' })
+            await loadMermaid()
 
             const errorContainer = document.createElement('div')
             errorContainer.className = 'mermaid'
@@ -732,11 +830,10 @@ describe('mermaid', () => {
             document.body.appendChild(errorContainer)
             addedElements.push(errorContainer)
 
-            const renderCallCount = mockRender.mock.calls.length
             await reRenderMermaid()
 
             // Should not call render for error containers
-            expect(mockRender).toHaveBeenCalledTimes(renderCallCount)
+            expect(mockRender).not.toHaveBeenCalled()
         })
     })
 
@@ -744,14 +841,27 @@ describe('mermaid', () => {
 
     describe('initMermaid after mermaid is loaded', () => {
         it('should re-initialize mermaid when _initialized is true', async () => {
+            // Bring the module to "already loaded" first. This test used to
+            // assert only `if (mockInitialize.mock.calls.length > 0)`, so it
+            // passed vacuously whenever no prior test had initialized.
+            await renderMermaidInElement(mermaidHost('graph TD; A-->B'))
+            expect(mockInitialize).toHaveBeenCalledTimes(1)
+
+            mockInitialize.mockClear()
             await initMermaid()
 
-            // If _initialized was set by prior tests, initialize was called
-            if (mockInitialize.mock.calls.length > 0) {
-                expect(mockInitialize).toHaveBeenCalledWith(
-                    expect.objectContaining({ startOnLoad: false, securityLevel: 'loose' })
-                )
-            }
+            expect(mockInitialize, 'an already-loaded mermaid must re-initialize').toHaveBeenCalledWith(
+                expect.objectContaining({ startOnLoad: false, securityLevel: 'loose' })
+            )
+        })
+
+        it('should be a no-op when mermaid has not been loaded yet', async () => {
+            // `_initialized` is false here (reset in beforeEach), which is the
+            // state the app is in before the first diagram renders.
+            mockInitialize.mockClear()
+            await initMermaid()
+
+            expect(mockInitialize).not.toHaveBeenCalled()
         })
     })
 })

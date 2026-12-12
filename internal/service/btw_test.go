@@ -448,3 +448,122 @@ func TestBuildBtwContext_OmissionNoticeOnOverflow(t *testing.T) {
 	// The rendered context stays within the /btw budget.
 	assert.LessOrEqual(t, len([]rune(out)), btwContextBudgetChars)
 }
+
+// ── group chats ──────────────────────────────────────────────────────────────
+
+// insertBtwGroup creates a group timeline row plus one member row per name and
+// returns name -> member row id (the speaker id chat_history.agent_id carries).
+func insertBtwGroup(t *testing.T, groupID string, names ...string) map[string]string {
+	t.Helper()
+	ensureTestProject(t)
+	_, err := store.WriteExec(
+		`INSERT INTO chat_sessions (id, project_id, backend, title, session_type) VALUES (?, ?, 'claude', '群', ?)`,
+		groupID, testProjectID, groupSessionType,
+	)
+	require.NoError(t, err)
+
+	ids := make(map[string]string, len(names))
+	for i, name := range names {
+		memberID := groupID + "-m" + string(rune('1'+i))
+		_, err := store.WriteExec(
+			`INSERT INTO chat_sessions (id, project_id, backend, title, agent_name, agent_id, session_type, group_id)
+			 VALUES (?, ?, 'claude', '', ?, 'claude', ?, ?)`,
+			memberID, testProjectID, name, groupMemberSessionType, groupID,
+		)
+		require.NoError(t, err)
+		ids[name] = memberID
+	}
+	return ids
+}
+
+// insertBtwGroupRow appends one timeline row. agentID is the speaker's member
+// row id for assistant rows and "" otherwise.
+func insertBtwGroupRow(t *testing.T, id int64, groupID, role, agentID, content string, streaming int) {
+	t.Helper()
+	_, err := store.WriteExec(
+		`INSERT INTO chat_history (id, project_id, role, content, session_id, streaming, agent_id)
+		 VALUES (?, ?, ?, ?, ?, ?, ?)`,
+		id, testProjectID, role, content, groupID, streaming, agentID,
+	)
+	require.NoError(t, err)
+}
+
+// A group /btw must read the group timeline, not the single-chat view: speaker
+// names are the whole point ("what did 阿岚 mean?"), orchestration rows are
+// noise, and a private note (密送) addressed to one member must never enter the
+// model's context.
+func TestBuildBtwContext_GroupUsesSpeakerNamesAndDropsPrivateNotes(t *testing.T) {
+	_, cleanup := setupRecommendTest(t)
+	defer cleanup()
+
+	ids := insertBtwGroup(t, "grp-btw", "阿岚", "小舟")
+	insertBtwGroupRow(t, 801, "grp-btw", "system", "", "轮到用户发言", 0)
+	insertBtwGroupRow(t, 802, "grp-btw", "user", "", `{"blocks":[{"type":"text","text":"<clawbench-mention targets=\"阿岚\" private>只给阿岚的秘密</clawbench-mention>大家看这个方案"}]}`, 0)
+	insertBtwGroupRow(t, 803, "grp-btw", "assistant", ids["阿岚"], `{"blocks":[{"type":"text","text":"我觉得可以，先做缓存层"}]}`, 0)
+	insertBtwGroupRow(t, 804, "grp-btw", "assistant", ids["小舟"], `{"blocks":[{"type":"text","text":"缓存层要定失效策略"}]}`, 0)
+
+	out := BuildBtwContext("grp-btw")
+	require.NotEmpty(t, out)
+
+	// Speaker attribution: each member's speech is labeled with its own name.
+	assert.Contains(t, out, "阿岚: ")
+	assert.Contains(t, out, "小舟: ")
+	assert.Contains(t, out, "我觉得可以，先做缓存层")
+	// The user's public prose survives, the private note does not.
+	assert.Contains(t, out, "大家看这个方案")
+	assert.NotContains(t, out, "只给阿岚的秘密", "a private note must not reach the model")
+	// Orchestration rows are not conversation.
+	assert.NotContains(t, out, "轮到用户发言")
+	// The envelope says this is a group discussion, not a 1:1 coding session.
+	assert.Contains(t, out, "group chat")
+	assert.Contains(t, out, "speaker's name")
+}
+
+// /btw is asked while members are still speaking, so an in-flight speech row is
+// part of the context — and must be marked partial so the model does not read a
+// half sentence as a finished position.
+func TestBuildBtwContext_GroupIncludesStreamingSpeechMarkedPartial(t *testing.T) {
+	_, cleanup := setupRecommendTest(t)
+	defer cleanup()
+
+	ids := insertBtwGroup(t, "grp-live", "阿岚")
+	insertBtwGroupRow(t, 901, "grp-live", "user", "", `{"blocks":[{"type":"text","text":"先讨论一下"}]}`, 0)
+	insertBtwGroupRow(t, 902, "grp-live", "assistant", ids["阿岚"], `{"blocks":[{"type":"text","text":"我的想法是先"}]}`, 1)
+
+	out := BuildBtwContext("grp-live")
+	assert.Contains(t, out, "我的想法是先")
+	assert.Contains(t, out, forkStreamingSuffix)
+}
+
+// The group prompt tells the model the transcript is a multi-member discussion
+// and that private notes are absent — otherwise it invents a plausible "someone
+// said privately..." answer instead of saying the note is not visible.
+func TestAnswerBtwQuestion_GroupUsesGroupSystemPrompt(t *testing.T) {
+	_, cleanup := setupRecommendTest(t)
+	defer cleanup()
+
+	var capturedBody string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		capturedBody = string(body)
+		sseAnswer(w, "阿岚想先做缓存层。")
+	}))
+	defer srv.Close()
+	withBtwAgent(t, srv.URL)
+
+	ids := insertBtwGroup(t, "grp-answer", "阿岚")
+	insertBtwGroupRow(t, 1001, "grp-answer", "user", "", `{"blocks":[{"type":"text","text":"这个方案怎么定"}]}`, 0)
+	insertBtwGroupRow(t, 1002, "grp-answer", "assistant", ids["阿岚"], `{"blocks":[{"type":"text","text":"先做缓存层"}]}`, 0)
+
+	rec, err := AnswerBtwQuestion(context.Background(), "grp-answer", "阿岚是什么意思？")
+	require.NoError(t, err)
+	assert.Equal(t, "阿岚想先做缓存层。", rec.Answer)
+
+	assert.Contains(t, capturedBody, "several AI members")
+	assert.Contains(t, capturedBody, "Private notes")
+	assert.Contains(t, capturedBody, "阿岚: ")
+	assert.Contains(t, capturedBody, "阿岚是什么意思？")
+	// The anchor is still the last timeline row of the GROUP session.
+	assert.Equal(t, int64(1002), rec.AnchorMessageID)
+	assert.Equal(t, "grp-answer", rec.SessionID)
+}
