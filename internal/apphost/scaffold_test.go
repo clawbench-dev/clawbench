@@ -101,11 +101,11 @@ func requestCallsIn(src string) []requestCall {
 		}
 		i += start + len(needle)
 		// 跳过方法名参数，取第二个字符串参数。
-		close := strings.Index(src[i:], "',")
-		if close < 0 {
+		end := strings.Index(src[i:], "',")
+		if end < 0 {
 			break
 		}
-		rest := src[i+close+2:]
+		rest := src[i+end+2:]
 		q1 := strings.IndexAny(rest, `'"`)
 		if q1 < 0 {
 			break
@@ -124,7 +124,7 @@ func requestCallsIn(src string) []requestCall {
 			line = src[lineStart : i+lineEnd]
 		}
 		out = append(out, requestCall{path: path, line: line})
-		start = i + close + 2
+		start = i + end + 2
 	}
 	return out
 }

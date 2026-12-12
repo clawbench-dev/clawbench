@@ -1436,7 +1436,7 @@ func TestAccumulateBlock_ParentLinkIsNotOverwritten(t *testing.T) {
 }
 
 func TestAccumulateBlock_OrdinarySubagentLinkFromFirstFrame(t *testing.T) {
-	// The pre-existing behaviour for ordinary sub-agents must be untouched: a
+	// The pre-existing behavior for ordinary sub-agents must be untouched: a
 	// link present on the OPENING frame is stored immediately, with no member
 	// attribution involved at all (this is the non-team path).
 	blocks := []model.ContentBlock{}

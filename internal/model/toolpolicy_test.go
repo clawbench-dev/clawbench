@@ -251,3 +251,32 @@ func TestBuiltinModes_AreOrderedByPrivilege(t *testing.T) {
 	modes[0].ID = "mutated"
 	assert.Equal(t, ModeRead, BuiltinModes()[0].ID, "BuiltinModes must return a copy")
 }
+
+// TestToolPolicy_Equal covers the comparison the app sync and the agent PATCH
+// use to skip no-op writes. Normalization runs first, so two spellings of the
+// same grant compare equal, while any budget or the work-dir switch breaks it.
+func TestToolPolicy_Equal(t *testing.T) {
+	base := ToolPolicy{Allow: []string{CapExec}, MaxRounds: 3}
+
+	require.True(t, base.Equal(ToolPolicy{Allow: []string{CapFSRead, CapFSWrite, CapExec}, MaxRounds: 3}),
+		"implications close before comparison")
+	require.True(t, ToolPolicy{}.Equal(ToolPolicy{Allow: []string{}}), "nil and empty allow are the same grant")
+
+	require.False(t, base.Equal(ToolPolicy{Allow: []string{CapExec}}), "different round budget")
+	require.False(t, base.Equal(ToolPolicy{Allow: []string{CapFSRead}, MaxRounds: 3}), "different grant")
+	require.False(t, base.Equal(ToolPolicy{Allow: []string{CapExec}, MaxRounds: 3, MaxToolCalls: 1}), "different tool budget")
+	require.False(t, base.Equal(ToolPolicy{Allow: []string{CapExec}, MaxRounds: 3, MaxSubagents: 1}), "different subagent budget")
+	require.False(t, base.Equal(ToolPolicy{Allow: []string{CapExec}, MaxRounds: 3, BashTimeoutSec: 10}), "different bash timeout")
+	require.False(t, base.Equal(ToolPolicy{Allow: []string{CapExec}, MaxRounds: 3, RestrictToWorkDir: true}), "different work-dir switch")
+}
+
+// TestToolPolicy_AllowEqual is the "did the user touch the three switches?"
+// question: budgets and the work-dir switch are deliberately ignored.
+func TestToolPolicy_AllowEqual(t *testing.T) {
+	require.True(t, ToolPolicy{Allow: []string{CapExec}, MaxRounds: 3}.
+		AllowEqual(ToolPolicy{Allow: []string{CapFSRead, CapFSWrite, CapExec}, MaxRounds: 99, RestrictToWorkDir: true}),
+		"same grant, different budgets and switch")
+	require.False(t, ToolPolicy{Allow: []string{CapFSRead}}.
+		AllowEqual(ToolPolicy{Allow: []string{CapFSRead, CapFSWrite}}))
+	require.True(t, ToolPolicy{}.AllowEqual(ToolPolicy{Allow: []string{}}))
+}

@@ -463,6 +463,17 @@ func TestNoNewHardcodedUserVisibleCJKFrontend(t *testing.T) {
 		// or "120元" is treated as a number; nothing here is ever rendered — the
 		// cell keeps whatever text the file had.
 		"utils/csvTable.ts": "numeric-cell parser: fullwidth digits and Chinese unit suffixes (matched, not displayed)",
+		// Weekday names are written as literals instead of read from the locale
+		// table: @intlify/unplugin-vue-i18n compiles array messages at build time,
+		// so `tm()` hands back node objects in the shipped bundle while unit tests
+		// see plain strings — the UI then renders `{"t":0,...}`. Seven short labels
+		// are cheaper than a lookup with different behavior per environment.
+		"components/task/TaskFormPage.vue": "weekday label literals (array i18n messages break at build time)",
+		"utils/format.ts":                  "weekday label literals for the cron hint (same array-message trap)",
+		// Not copy: the dialog picks a friendlier label by matching Chinese verbs
+		// in the title the BACKEND supplies (删除 / 发送 / 修改). These are parser
+		// patterns against external data, never strings of our own.
+		"components/McpToolConfirmDialog.vue": "matches Chinese verbs in backend-supplied titles (parser, not UI copy)",
 	}
 
 	var offenders []string

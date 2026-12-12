@@ -49,7 +49,7 @@ func TestSampleAppsDoNotLeakGlobalStyles(t *testing.T) {
 			continue
 		}
 		css = comment.ReplaceAllString(css, "")
-		if m := leak.FindString(string(css)); m != "" {
+		if m := leak.FindString(css); m != "" {
 			t.Errorf("%s 里有会外泄的全局样式 %q：同页渲染下它会改到主界面，"+
 				"把它挪到应用自己的根元素下面（变量也别写 :root）", path, strings.TrimSpace(m))
 		}

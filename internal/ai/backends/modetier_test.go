@@ -101,15 +101,15 @@ func TestKnownUntieredModesStayUntiered(t *testing.T) {
 	}
 }
 
-// TestModeTierUnknownInputs pins the fail-open-to-unknown behaviour every
-// caller relies on: an unrecognised input answers TierUnknown, never a tier.
+// TestModeTierUnknownInputs pins the fail-open-to-unknown behavior every
+// caller relies on: an unrecognized input answers TierUnknown, never a tier.
 func TestModeTierUnknownInputs(t *testing.T) {
 	cases := []struct{ backend, modeID string }{
-		{"", "plan"},              // no backend
-		{"claude", ""},            // no id
-		{"claude", "brand-new"},   // backend known, id not
-		{"nope", "plan"},          // backend not in the table
-		{"claude", "  PLAN  "},    // space, still tiered
+		{"", "plan"},            // no backend
+		{"claude", ""},          // no id
+		{"claude", "brand-new"}, // backend known, id not
+		{"nope", "plan"},        // backend not in the table
+		{"claude", "  PLAN  "},  // space, still tiered
 	}
 	wantTiers := []int{model.TierUnknown, model.TierUnknown, model.TierUnknown, model.TierUnknown, model.TierReadOnly}
 	for i, c := range cases {

@@ -37,13 +37,13 @@ func newToolsTestServer(t *testing.T, routes map[string]http.HandlerFunc) (*mcp.
 		}
 		h(w, r)
 	})
-	cs, _ := connectTools(t, gw)
+	cs := connectTools(t, gw)
 	return cs, fg
 }
 
 // connectTools 把工具注册到真实 SDK server 上，并通过内存传输接一个客户端。
 // 这样入参校验、出参 schema 校验与 JSON 序列化都走 SDK 的真实路径。
-func connectTools(t *testing.T, gw *Gateway) (*mcp.ClientSession, *fakeToolGateway) {
+func connectTools(t *testing.T, gw *Gateway) *mcp.ClientSession {
 	t.Helper()
 	srv := mcp.NewServer(&mcp.Implementation{Name: "t", Version: "0"}, nil)
 	toolsSearch(srv, gw)
@@ -58,7 +58,7 @@ func connectTools(t *testing.T, gw *Gateway) (*mcp.ClientSession, *fakeToolGatew
 	cs, err := client.Connect(ctx, clientT, nil)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = cs.Close() })
-	return cs, nil
+	return cs
 }
 
 // callTool 调一个工具并把结构化输出解成 map，便于逐字段断言。
@@ -81,7 +81,7 @@ func callToolJSON(t *testing.T, cs *mcp.ClientSession, name string, args map[str
 }
 
 func TestToolsSearchRegisteredAll(t *testing.T) {
-	cs, _ := connectTools(t, &Gateway{})
+	cs := connectTools(t, &Gateway{})
 
 	// 从客户端看到的就是模型看到的工具清单：名字、描述与参数说明都要到位。
 	listed, err := cs.ListTools(context.Background(), nil)
@@ -430,7 +430,7 @@ func TestReadUserGuideListsAndFilters(t *testing.T) {
 	t.Cleanup(func() { userguide.SetDir(orig) })
 	userguide.SetDir(dir)
 
-	cs, _ := connectTools(t, &Gateway{})
+	cs := connectTools(t, &Gateway{})
 
 	out, err := callToolJSON(t, cs, "read_user_guide", nil)
 	require.NoError(t, err)
@@ -464,7 +464,7 @@ func TestReadUserGuideUnavailable(t *testing.T) {
 	t.Cleanup(func() { userguide.SetDir(orig) })
 	userguide.SetDir("")
 
-	cs, _ := connectTools(t, &Gateway{})
+	cs := connectTools(t, &Gateway{})
 	_, err := callToolJSON(t, cs, "read_user_guide", nil)
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "not available")

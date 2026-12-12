@@ -2,6 +2,7 @@ package service_test
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"clawbench/internal/model"
@@ -115,4 +116,81 @@ func TestSwitchAgentBackend_RequiresCommandForCustomACP(t *testing.T) {
 		Backend: model.CustomACPBackend,
 	})
 	require.Error(t, err)
+}
+
+// TestSwitchAgentBackend_InputValidation covers the early rejections: they run
+// before any DB work, so they must be pure errors rather than half-applied
+// switches.
+func TestSwitchAgentBackend_InputValidation(t *testing.T) {
+	db := setupDB(t)
+	_, err := db.Exec(service.AgentDDL)
+	require.NoError(t, err)
+
+	agent := &model.Agent{ID: "a", Name: "A", Backend: "claude", AcpCommand: "claude --acp"}
+	installTestAgent(t, agent)
+
+	ctx := context.Background()
+
+	_, err = service.SwitchAgentBackend(ctx, service.SwitchBackendInput{AgentID: "missing", Backend: "codex"})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "not found")
+
+	_, err = service.SwitchAgentBackend(ctx, service.SwitchBackendInput{AgentID: "a", Backend: "  "})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "backend is required")
+
+	_, err = service.SwitchAgentBackend(ctx, service.SwitchBackendInput{AgentID: "a", Backend: "no-such-backend"})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "unknown backend")
+
+	_, err = service.SwitchAgentBackend(ctx, service.SwitchBackendInput{
+		AgentID:    "a",
+		Backend:    model.CustomACPBackend,
+		AcpCommand: strings.Repeat("x", 4097),
+	})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "too long")
+}
+
+// TestSwitchAgentBackend_SameBackendIsNoOp pins the short circuit: asking for
+// the backend already in effect must not touch the row (and must not clear the
+// model list). For custom ACP the command is part of "same".
+func TestSwitchAgentBackend_SameBackendIsNoOp(t *testing.T) {
+	db := setupDB(t)
+	_, err := db.Exec(service.AgentDDL)
+	require.NoError(t, err)
+	_, err = db.Exec(`INSERT INTO agents (id, name, backend, acp_command, models, preferred_model)
+		VALUES ('a', 'A', 'claude', '', '[{"id":"sonnet","name":"Sonnet","default":true}]', 'sonnet')`)
+	require.NoError(t, err)
+
+	agent := &model.Agent{
+		ID: "a", Name: "A", Backend: "claude",
+		Models:         []model.AgentModel{{ID: "sonnet", Name: "Sonnet", Default: true}},
+		PreferredModel: "sonnet",
+	}
+	installTestAgent(t, agent)
+
+	got, err := service.SwitchAgentBackend(context.Background(), service.SwitchBackendInput{AgentID: "a", Backend: "claude"})
+	require.NoError(t, err)
+	require.NotNil(t, got)
+	assert.Equal(t, "sonnet", got.PreferredModel, "a no-op must not clear the model list")
+
+	var modelJSON string
+	require.NoError(t, db.QueryRow(`SELECT models FROM agents WHERE id = 'a'`).Scan(&modelJSON))
+	assert.Contains(t, modelJSON, "sonnet")
+
+	// Custom ACP with the SAME command is also a no-op.
+	agent.Backend = model.CustomACPBackend
+	agent.AcpCommand = "my-agent --acp"
+	got, err = service.SwitchAgentBackend(context.Background(), service.SwitchBackendInput{
+		AgentID: "a", Backend: model.CustomACPBackend, AcpCommand: " my-agent --acp ",
+	})
+	require.NoError(t, err)
+	assert.Equal(t, model.CustomACPBackend, got.Backend)
+
+	// A different command is a real switch.
+	_, err = service.SwitchAgentBackend(context.Background(), service.SwitchBackendInput{
+		AgentID: "a", Backend: model.CustomACPBackend, AcpCommand: "other --acp",
+	})
+	require.NoError(t, err)
 }

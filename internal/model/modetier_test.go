@@ -1,6 +1,10 @@
 package model
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/stretchr/testify/require"
+)
 
 // The mode-tier table is the app's answer to "is this agent's mode the same
 // grant as that one?". Two functions carry the whole contract and neither had a
@@ -112,4 +116,17 @@ func TestModeTierTableOnlyUsesDefinedTiers(t *testing.T) {
 			}
 		}
 	}
+}
+
+// TestTieredModeIDs pins the listing helper: it reports every mode that HAS a
+// tier for a known backend, and nothing for an unknown one (so the pinning test
+// in the backend packages fails loudly instead of silently passing empty).
+func TestTieredModeIDs(t *testing.T) {
+	ids := TieredModeIDs("codex")
+	require.ElementsMatch(t, []string{"readonly", "workspacewrite", "agentfullaccess"}, ids)
+
+	require.Empty(t, TieredModeIDs("no-such-backend"))
+
+	// A backend with an empty tier map is known but has no tiered modes.
+	require.Empty(t, TieredModeIDs("copilot"))
 }

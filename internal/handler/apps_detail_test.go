@@ -134,6 +134,7 @@ func TestServeAppDetail_BrokenAppStillOpens(t *testing.T) {
 	}
 	// 未知字段：清单对拼错的字段名零容忍（DisallowUnknownFields），这类
 	// 清单会整条落进 broken。这正是用户最常踩的一种——手写完拼错一个键。
+	//nolint:misspell // 故意拼错：这条用例验证的就是未知字段被拒绝
 	if err := os.WriteFile(filepath.Join(appDir, "manifest.json"), []byte(`{"id":"bad","name":"坏","kind":"hosted","capabilites":["ai.ask"]}`), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -187,7 +188,7 @@ func TestServeAppLog_ReturnsTailOnly(t *testing.T) {
 	}
 	// 写 500 行，只该回最后 200 行。
 	var sb strings.Builder
-	for i := 0; i < 500; i++ {
+	for i := range 500 {
 		sb.WriteString("line-")
 		sb.WriteString(strings.Repeat("x", 0))
 		sb.WriteString(itoa(i))

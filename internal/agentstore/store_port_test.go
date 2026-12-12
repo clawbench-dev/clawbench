@@ -1482,3 +1482,141 @@ func TestPatchAgentFields_ConfigOptionsForModel(t *testing.T) {
 	assert.Nil(t, agents[0].ConfigOptionsForModel("m1"))
 	assert.Equal(t, "off", agents[0].ConfigOptionsForModel("m2")["fast-mode"])
 }
+
+// TestUpdateAppAgentFields covers the app sync's narrow write path: it must
+// change only the app-owned columns (persona, skills, MCP) and leave the
+// backend/model/provider the user may have switched in the meantime alone.
+func TestUpdateAppAgentFields(t *testing.T) {
+	db := setupTestDBForAgents(t)
+	agent := &model.Agent{
+		ID:             "app.demo.writer",
+		Name:           "Writer",
+		Backend:        "codex",
+		PreferredModel: "gpt-5",
+		SourceApp:      "demo",
+		SourceKey:      "writer",
+	}
+	require.NoError(t, agentstore.SaveAgent(db, agent))
+
+	err := agentstore.UpdateAppAgentFields("app.demo.writer", "Writer 2", "copywriter",
+		"write things", "avatar.png",
+		[]string{"summarize", "translate"},
+		model.MCPServerPolicy{Mode: model.MCPPolicySelected, Names: []string{"todo"}})
+	require.NoError(t, err)
+
+	loaded, err := agentstore.LoadAgentsFromDB()
+	require.NoError(t, err)
+	require.Len(t, loaded, 1)
+	got := loaded[0]
+	assert.Equal(t, "Writer 2", got.Name)
+	assert.Equal(t, "copywriter", got.Specialty)
+	assert.Equal(t, "write things", got.CustomSystemPrompt)
+	assert.Equal(t, "avatar.png", got.Avatar)
+	assert.Equal(t, []string{"summarize", "translate"}, got.SkillAllow)
+	assert.Equal(t, model.MCPPolicySelected, got.MCPServers.Mode)
+	assert.Equal(t, []string{"todo"}, got.MCPServers.Names)
+	assert.Equal(t, "codex", got.Backend, "backend is not app-owned")
+	assert.Equal(t, "gpt-5", got.PreferredModel, "model choice is not app-owned")
+
+	var count int
+	require.NoError(t, db.QueryRow(`SELECT COUNT(*) FROM agents WHERE id = 'app.demo.writer'`).Scan(&count))
+	assert.Equal(t, 1, count, "an update must not insert a second row")
+}
+
+// TestUpdateAppAgentToolPolicy respects the user's takeover: the SQL only writes
+// while tool_policy_custom = 0, so a policy the user edited is never overwritten
+// by a later app sync.
+func TestUpdateAppAgentToolPolicy(t *testing.T) {
+	db := setupTestDBForAgents(t)
+	require.NoError(t, agentstore.SaveAgent(db, &model.Agent{ID: "app.demo.writer", Name: "Writer"}))
+
+	appPolicy := model.ToolPolicy{Allow: []string{model.CapFSRead}}
+	require.NoError(t, agentstore.UpdateAppAgentToolPolicy("app.demo.writer", appPolicy))
+
+	loaded, err := agentstore.LoadAgentsFromDB()
+	require.NoError(t, err)
+	require.Len(t, loaded, 1)
+	assert.True(t, loaded[0].ToolPolicy.Has(model.CapFSRead))
+
+	// Simulate the user taking over the three switches.
+	_, err = db.Exec(`UPDATE agents SET tool_policy_custom = 1 WHERE id = 'app.demo.writer'`)
+	require.NoError(t, err)
+
+	require.NoError(t, agentstore.UpdateAppAgentToolPolicy("app.demo.writer", model.ToolPolicy{Allow: []string{model.CapExec}}))
+	loaded, err = agentstore.LoadAgentsFromDB()
+	require.NoError(t, err)
+	assert.False(t, loaded[0].ToolPolicy.Has(model.CapExec), "a user-owned policy must not be overwritten")
+}
+
+// TestSetAgentDisabled flips only the flag, leaving the rest of the row intact.
+func TestSetAgentDisabled(t *testing.T) {
+	db := setupTestDBForAgents(t)
+	require.NoError(t, agentstore.SaveAgent(db, &model.Agent{ID: "app.demo.writer", Name: "Writer", Backend: "codex"}))
+
+	require.NoError(t, agentstore.SetAgentDisabled("app.demo.writer", true))
+	loaded, err := agentstore.LoadAgentsFromDB()
+	require.NoError(t, err)
+	require.Len(t, loaded, 1)
+	assert.True(t, loaded[0].Disabled)
+	assert.Equal(t, "Writer", loaded[0].Name)
+	assert.Equal(t, "codex", loaded[0].Backend)
+
+	require.NoError(t, agentstore.SetAgentDisabled("app.demo.writer", false))
+	loaded, err = agentstore.LoadAgentsFromDB()
+	require.NoError(t, err)
+	assert.False(t, loaded[0].Disabled)
+}
+
+// TestAppAgentFields_Matches pins the no-op decision the app sync makes on every
+// refresh: it must compare every app-owned field (persona, avatar, skills, MCP
+// after normalization, the three grants, the takeover flag) and ignore budgets
+// and the work-dir switch, which the user owns.
+func TestAppAgentFields_Matches(t *testing.T) {
+	base := agentstore.AppAgentFields{
+		Name:             "Writer",
+		Specialty:        "copy",
+		CustomPrompt:     "write",
+		Avatar:           "a.png",
+		SkillAllow:       []string{"summarize"},
+		MCPServers:       model.MCPServerPolicy{Mode: model.MCPPolicySelected, Names: []string{"todo"}},
+		ToolPolicy:       model.ToolPolicy{Allow: []string{model.CapFSRead}},
+		ToolPolicyCustom: false,
+	}
+	live := func() *model.Agent {
+		return &model.Agent{
+			Name:               "Writer",
+			Specialty:          "copy",
+			CustomSystemPrompt: "write",
+			Avatar:             "a.png",
+			SkillAllow:         []string{"summarize"},
+			MCPServers:         model.MCPServerPolicy{Mode: model.MCPPolicySelected, Names: []string{"todo"}},
+			ToolPolicy:         model.ToolPolicy{Allow: []string{model.CapFSRead}, MaxRounds: 9, RestrictToWorkDir: true},
+		}
+	}
+
+	assert.True(t, base.Matches(live()), "budgets and the work-dir switch are not app-owned")
+	assert.False(t, base.Matches(nil))
+
+	for name, mutate := range map[string]func(*model.Agent){
+		"name":      func(a *model.Agent) { a.Name = "Other" },
+		"specialty": func(a *model.Agent) { a.Specialty = "other" },
+		"prompt":    func(a *model.Agent) { a.CustomSystemPrompt = "other" },
+		"avatar":    func(a *model.Agent) { a.Avatar = "b.png" },
+		"skills":    func(a *model.Agent) { a.SkillAllow = []string{"translate"} },
+		"skill len": func(a *model.Agent) { a.SkillAllow = []string{"summarize", "translate"} },
+		"mcp mode":  func(a *model.Agent) { a.MCPServers = model.MCPServerPolicy{Mode: model.MCPPolicyAll} },
+		"mcp names": func(a *model.Agent) {
+			a.MCPServers = model.MCPServerPolicy{Mode: model.MCPPolicySelected, Names: []string{"search"}}
+		},
+		"grants": func(a *model.Agent) {
+			a.ToolPolicy = model.ToolPolicy{Allow: []string{model.CapFSRead, model.CapFSWrite}}
+		},
+		"takeover": func(a *model.Agent) { a.ToolPolicyCustom = true },
+	} {
+		t.Run(name, func(t *testing.T) {
+			a := live()
+			mutate(a)
+			assert.False(t, base.Matches(a))
+		})
+	}
+}
