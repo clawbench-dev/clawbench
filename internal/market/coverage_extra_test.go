@@ -1,6 +1,7 @@
 package market
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -73,7 +74,7 @@ func TestDownloadToFileVerifiesAndReports(t *testing.T) {
 	if sum != hex.EncodeToString(want[:]) || size != int64(len(payload)) {
 		t.Fatalf("sum=%s size=%d", sum, size)
 	}
-	if got, err := os.ReadFile(path); err != nil || string(got) != string(payload) {
+	if got, err := os.ReadFile(path); err != nil || !bytes.Equal(got, payload) {
 		t.Fatalf("file = %q err=%v", got, err)
 	}
 	if _, _, err := downloadToFile(Source{ID: "s"}, srv.URL+"/fail", path); err == nil {
@@ -180,13 +181,13 @@ func TestInstallAppErrorPaths(t *testing.T) {
 
 func TestFetchClientRedirectPolicy(t *testing.T) {
 	via := make([]*http.Request, maxRedirects)
-	if err := fetchClient.CheckRedirect(httptest.NewRequest(http.MethodGet, "https://x/y", nil), via); err == nil {
+	if err := fetchClient.CheckRedirect(httptest.NewRequest(http.MethodGet, "https://x/y", http.NoBody), via); err == nil {
 		t.Fatal("too many redirects must stop")
 	}
-	if err := fetchClient.CheckRedirect(httptest.NewRequest(http.MethodGet, "ftp://x/y", nil), nil); err == nil {
+	if err := fetchClient.CheckRedirect(httptest.NewRequest(http.MethodGet, "ftp://x/y", http.NoBody), nil); err == nil {
 		t.Fatal("a non-http(s) redirect target must be refused")
 	}
-	if err := fetchClient.CheckRedirect(httptest.NewRequest(http.MethodGet, "https://x/y", nil), nil); err != nil {
+	if err := fetchClient.CheckRedirect(httptest.NewRequest(http.MethodGet, "https://x/y", http.NoBody), nil); err != nil {
 		t.Fatalf("a normal redirect must pass: %v", err)
 	}
 }
