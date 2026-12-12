@@ -46,6 +46,15 @@ describe('buildRenameGenerateOptions', () => {
     expect(typeof opts.onGenerate).toBe('function')
   })
 
+  it('offers the generate button with a one-line field and Enter-to-submit', () => {
+    holder.serverConfig.value = { ai_summary: { provider_id: 7 } }
+    const opts = buildRenameGenerateOptions('s1')
+    // A session title is one line: the field must be a single-line input, and a
+    // bare Enter submits (the default) rather than inserting a newline.
+    expect(opts.singleLine).toBe(true)
+    expect(opts.enterInsertsNewline).toBeUndefined()
+  })
+
   it('resolves the generated title for the requested session', async () => {
     holder.serverConfig.value = { ai_summary: { provider_id: 7 } }
     holder.generateSessionTitle.mockResolvedValue('Generated Title')
