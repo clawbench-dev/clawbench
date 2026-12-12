@@ -20,7 +20,7 @@ vi.mock('@/utils/api', async (importOriginal) => {
   }
 })
 
-const { mockGetAgent, mockLoadAgents, mockPatchAgentField, mockPatchAgentFields, mockToastShow, mockDeleteAgent, mockDuplicateAgent, mockDefaultAgentId, mockPopulateACPStateFromCache, mockAgentsLoaded, mockGetServerValue, mockConfigOptions, mockCanRefreshAgentState, mockApplyRefreshedModelList, mockApplyRefreshedACPState } = vi.hoisted(() => ({
+const { mockGetAgent, mockLoadAgents, mockPatchAgentField, mockPatchAgentFields, mockToastShow, mockDeleteAgent, mockDuplicateAgent, mockDefaultAgentId, mockPopulateACPStateFromCache, mockAgentsLoaded, mockGetServerValue, mockConfigOptions, mockAvailableModes, mockCanRefreshAgentState, mockApplyRefreshedModelList, mockApplyRefreshedACPState } = vi.hoisted(() => ({
   mockGetAgent: vi.fn(),
   mockLoadAgents: vi.fn().mockResolvedValue(undefined),
   mockPatchAgentField: vi.fn().mockResolvedValue(undefined),
@@ -37,6 +37,7 @@ const { mockGetAgent, mockLoadAgents, mockPatchAgentField, mockPatchAgentFields,
   // Agent-declared config options for the default model (issue #746). Mutable
   // per test; the factory below reads through the holder.
   mockConfigOptions: { value: [] as Array<Record<string, unknown>> },
+  mockAvailableModes: { value: [] as Array<{ id: string; name: string }> },
   // Shared refresh action (useAgentRefresh).
   mockCanRefreshAgentState: vi.fn(() => false),
   mockApplyRefreshedModelList: vi.fn(),
@@ -56,6 +57,7 @@ vi.mock('vue-i18n', async (importOriginal) => {
         'settings.items.agentModelsGroupProvider': 'Model provider',
         'settings.items.agentModelsGroupAgent': 'Agent defaults',
         'settings.items.agentPreferredThinkingEffort': 'Thinking Effort',
+        'settings.items.agentPreferredMode': 'Preferred Mode',
         'settings.items.agentAutoApprove': 'Auto-Approve by Default',
         'settings.items.agentAutoApproveDesc': 'New sessions use this',
         'settings.items.agentProjectOnly': 'Only This Project',
@@ -70,9 +72,9 @@ vi.mock('vue-i18n', async (importOriginal) => {
         'settings.items.agentSystemPromptNote': 'May not apply mid-session',
         'settings.items.agentSystemPromptWarning': 'Warning',
         'settings.items.agentSectionInfo': 'Info',
-        'settings.items.agentBackend': 'Backend',
-        'settings.items.agentModels': 'Models',
-        'settings.items.agentModelCount': `${params?.count ?? 0} models`,
+        'settings.items.agentSectionBackend': 'AI backend',
+        'settings.items.agentBackendChange': 'Change',
+        'settings.items.agentBackendSyncing': 'Fetching models and modes from the new backend',
         'settings.items.agentSessionCountLabel': 'Sessions',
         'settings.items.agentSessionCountDesc': 'Conversations using this agent',
         'settings.items.agentSessionCount': `${params?.count ?? 0} sessions`,
@@ -123,7 +125,6 @@ vi.mock('vue-i18n', async (importOriginal) => {
       if (key === 'settings.items.agentSelfTestSummary' && params) {
         return `${params.passed} passed, ${params.warned} warning(s), ${params.failed} failed`
       }
-      if (key === 'settings.items.agentModelCount' && params) return `${params.count} models`
       return map[key] ?? key
     },
   }),
@@ -147,9 +148,9 @@ vi.mock('@/composables/useAgents', async () => {
       deleteAgent: mockDeleteAgent,
       duplicateAgent: mockDuplicateAgent,
       defaultAgentId: mockDefaultAgentId,
-      // The mode picker asks the acpStates cache; the mock reports no modes so
-      // the row is simply absent (the tests that need it can override).
-      getAgentAvailableModes: () => [],
+      // The mode picker asks the acpStates cache; the mock reports no modes by
+      // default so the row is absent unless a test populates the holder.
+      getAgentAvailableModes: () => mockAvailableModes.value,
       getAgentAvailableConfigOptions: () => mockConfigOptions.value,
       // The shared refresh action (useAgentRefresh) reads this off the
       // useAgents() return value; tests opt in per case.
@@ -357,10 +358,12 @@ describe('SettingsAgentDetail', () => {
       expect(headers).not.toContain('Advanced')
     })
 
-    it('renders the Preference card after the Identity card', () => {
+    it('orders the cards Identity → AI backend → Preference → Info', () => {
       const wrapper = mountDetail()
       const headers = wrapper.findAll('.settings-card__header').map(h => h.text())
-      expect(headers.indexOf('Preference')).toBeGreaterThan(headers.indexOf('Identity'))
+      expect(headers.indexOf('AI backend')).toBeGreaterThan(headers.indexOf('Identity'))
+      expect(headers.indexOf('Preference')).toBeGreaterThan(headers.indexOf('AI backend'))
+      expect(headers.indexOf('Info')).toBeGreaterThan(headers.indexOf('Preference'))
     })
   })
 
@@ -1548,14 +1551,14 @@ describe('SettingsAgentDetail — preference refresh', () => {
     mockApiPost.mockReset()
   })
 
-  it('shows the refresh button on the preference card for a refreshable agent', () => {
+  it('shows the refresh button on the AI backend card for a refreshable agent', () => {
     mockCanRefreshAgentState.mockReturnValue(true)
     const wrapper = mountDetail()
 
-    const prefCard = wrapper.findAll('.settings-card')
-      .find(card => card.find('.settings-card__header').text() === 'Preference')
-    expect(prefCard, 'preference card must exist').toBeTruthy()
-    expect(prefCard!.find('.settings-card__header-actions .refresh-btn').exists()).toBe(true)
+    const backendCard = wrapper.findAll('.settings-card')
+      .find(card => card.find('.settings-card__header').text() === 'AI backend')
+    expect(backendCard, 'AI backend card must exist').toBeTruthy()
+    expect(backendCard!.find('.settings-card__header-actions .refresh-btn').exists()).toBe(true)
   })
 
   it('hides the refresh button when the agent cannot refresh its state', () => {
@@ -1586,5 +1589,102 @@ describe('SettingsAgentDetail — preference refresh', () => {
     await flushPromises()
 
     expect(mockToastShow).toHaveBeenCalledWith('chat.sessionSetting.refreshFailed', expect.any(Object))
+  })
+})
+
+// The AI backend card groups everything that describes the AI this agent runs
+// on. Those fields all change together when the backend is switched, so they
+// share one card instead of being split across "preference" and "information".
+describe('SettingsAgentDetail — AI backend card', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    mockGetAgent.mockReturnValue(baseAgent)
+    mockAgentsLoaded.value = true
+    mockConfigOptions.value = []
+    mockAvailableModes.value = []
+    mockApiGet.mockResolvedValue({ providers: [] })
+    mockCanRefreshAgentState.mockReturnValue(false)
+    mockApiPost.mockReset()
+    mockLoadAgents.mockResolvedValue(undefined)
+  })
+
+  function cardByTitle(wrapper: ReturnType<typeof mountDetail>, title: string) {
+    return wrapper.findAll('.settings-card')
+      .find(card => card.find('.settings-card__header').text() === title)
+  }
+
+  function itemLabels(card: { findAllComponents: (q: { name: string }) => Array<{ props: (k: string) => unknown }> }): unknown[] {
+    return card.findAllComponents({ name: 'SettingsItem' }).map(it => it.props('label'))
+  }
+
+  it('shows the backend mark and product name, with the switch action on the row', () => {
+    const wrapper = mountDetail({ backend: 'claude' })
+    const row = wrapper.find('.settings-agent-detail__backend-row')
+    expect(row.exists()).toBe(true)
+    expect(row.text()).toContain('Claude')
+    // AgentIcon is stubbed in this file; the stub still receives the backend,
+    // which is what picks the mark.
+    expect(row.findComponent({ name: 'AgentIcon' }).props('backend')).toBe('claude')
+    expect(row.find('[data-action="agent-switch-backend"]').exists()).toBe(true)
+  })
+
+  it('keeps model, mode, thinking effort and the ACP command inside the AI backend card', () => {
+    mockAvailableModes.value = [{ id: 'acceptEdits', name: 'Accept Edits' }]
+    const wrapper = mountDetail({
+      acpCommand: 'claude --acp',
+      thinkingEffortLevels: ['low', 'high'],
+    })
+
+    const backendCard = cardByTitle(wrapper, 'AI backend')
+    expect(backendCard, 'AI backend card must exist').toBeTruthy()
+    expect(itemLabels(backendCard!)).toEqual(expect.arrayContaining([
+      'Preferred Model', 'Preferred Mode', 'Thinking Effort', 'ACP Command',
+    ]))
+
+    // …and they left the usage-preference card.
+    const prefCard = cardByTitle(wrapper, 'Preference')
+    expect(prefCard, 'preference card must exist').toBeTruthy()
+    expect(itemLabels(prefCard!)).not.toContain('Preferred Model')
+  })
+
+  it('probes the new backend after a switch and hides the stale rows meanwhile', async () => {
+    mockCanRefreshAgentState.mockReturnValue(true)
+    let resolveRefresh: (value: unknown) => void = () => {}
+    const refreshPending = new Promise((resolve) => { resolveRefresh = resolve })
+    mockApiPost.mockImplementation((url: string) =>
+      url.includes('switch-backend') ? Promise.resolve({}) : refreshPending)
+
+    const wrapper = mountDetail()
+    wrapper.findComponent({ name: 'SwitchBackendDialog' }).vm.$emit('confirmed', { backend: 'kiro' })
+    await flushPromises()
+
+    // The switch landed; the probe is still in flight, so the rows that show
+    // the new backend's lists give way to the status row.
+    expect(mockApiPost).toHaveBeenCalledWith('/api/agents/test-agent/switch-backend', { backend: 'kiro' })
+    expect(wrapper.find('.settings-agent-detail__sync-row').exists()).toBe(true)
+    expect(itemLabels(cardByTitle(wrapper, 'AI backend')!)).not.toContain('Preferred Model')
+
+    resolveRefresh({ models: [] })
+    await flushPromises()
+
+    expect(wrapper.find('.settings-agent-detail__sync-row').exists()).toBe(false)
+    expect(itemLabels(cardByTitle(wrapper, 'AI backend')!)).toContain('Preferred Model')
+    // The automatic probe is silent: the switch toast is the only confirmation.
+    expect(mockToastShow).not.toHaveBeenCalledWith(
+      'Refreshed models, thinking levels, modes and slash commands',
+      expect.anything(),
+    )
+  })
+
+  it('skips the automatic probe for a backend that cannot report its lists', async () => {
+    mockApiPost.mockResolvedValue({})
+
+    const wrapper = mountDetail()
+    wrapper.findComponent({ name: 'SwitchBackendDialog' }).vm.$emit('confirmed', { backend: 'kiro' })
+    await flushPromises()
+
+    expect(mockApiPost).toHaveBeenCalledTimes(1)
+    expect(mockApiPost).toHaveBeenCalledWith('/api/agents/test-agent/switch-backend', { backend: 'kiro' })
+    expect(wrapper.find('.settings-agent-detail__sync-row').exists()).toBe(false)
   })
 })
