@@ -29,9 +29,15 @@ func setupTestDBForRecommend(t *testing.T) (*sql.DB, func()) {
 			backend TEXT NOT NULL,
 			title TEXT NOT NULL,
 			agent_name TEXT NOT NULL DEFAULT '',
+			agent_id TEXT DEFAULT '',
+			agent_avatar TEXT NOT NULL DEFAULT '',
 			title_source TEXT NOT NULL DEFAULT '',
-			archived INTEGER NOT NULL DEFAULT 0,
 			session_type TEXT NOT NULL DEFAULT 'chat',
+			group_id TEXT NOT NULL DEFAULT '',
+			disabled INTEGER NOT NULL DEFAULT 0,
+			removed INTEGER NOT NULL DEFAULT 0,
+			archived INTEGER NOT NULL DEFAULT 0,
+			created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
 			updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
 		);
 	`)

@@ -81,7 +81,8 @@ type ForkContextOptions struct {
 	// instead of dropping them. Only "/btw" sets it: the question is asked while
 	// the agent is still replying, so the half-written reply IS the subject.
 	// Every other caller leaves it false — a fork/rewind point or a first
-	// message of a forked session must only see completed history.
+	// message of a forked session must only see completed history. The group
+	// renderer honors it too (a group turn writes a streaming row per member).
 	IncludeStreaming bool
 }
 
@@ -154,8 +155,21 @@ func BuildForkContextWithOptions(sessionID string, o ForkContextOptions) string 
 // the next assistant reply: a group "answer" to one user message is a multi-
 // member discussion with no single reply to include, so extending would
 // arbitrarily keep only the first speaker and drop the rest.
+//
+// Private notes (密送) never reach the rendered text: renderMentionsReadable
+// drops a private mention span whole. That is the group contract — members
+// exchange public speech only — and it is why "/btw" in a group cannot leak a
+// note addressed to somebody else into the model's context.
 func RenderGroupForkContext(groupID string, cutoff int64, o ForkContextOptions) string {
-	msgs, err := GetMessagesBySessionIDRaw(groupID)
+	var (
+		msgs []model.ChatMessage
+		err  error
+	)
+	if o.IncludeStreaming {
+		msgs, err = GetMessagesBySessionIDRawIncludingStreaming(groupID)
+	} else {
+		msgs, err = GetMessagesBySessionIDRaw(groupID)
+	}
 	if err != nil || len(msgs) == 0 {
 		return ""
 	}
@@ -192,7 +206,10 @@ func groupSpeakerNames(groupID string) map[string]string {
 //
 // System rows ("轮到用户发言" and membership changes) are skipped: they are
 // orchestration events, not conversation. An entry whose body ends up empty is
-// skipped too, so a tool-only or thinking-only reply adds no blank line.
+// skipped too, so a tool-only or thinking-only reply adds no blank line. A row
+// still being written is marked partial, exactly like the single-chat renderer:
+// "/btw" is asked mid-discussion, so the half-written speech is often the
+// subject of the question.
 func renderGroupForkEntries(msgs []model.ChatMessage, names map[string]string) []ForkContextMessage {
 	entries := make([]ForkContextMessage, 0, len(msgs))
 	for _, m := range msgs {
@@ -202,6 +219,9 @@ func renderGroupForkEntries(msgs []model.ChatMessage, names map[string]string) [
 		body := groupForkBody(m, names)
 		if body == "" {
 			continue
+		}
+		if m.Streaming {
+			body += forkStreamingSuffix
 		}
 		entries = append(entries, ForkContextMessage{Role: groupForkRole(m, names), Body: body, IsUser: m.Role == roleUser})
 	}
