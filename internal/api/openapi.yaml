@@ -78,12 +78,318 @@ tags:
     description: 应用托管（应用列表、起停、转发、纯前端代发）
   - name: Drawio
     description: 按需下载的 draw.io 编辑器
+  - name: Markets
+    description: 市场（MCP / 技能 / 应用的源管理、浏览、详情与安装）
 
 security:
   - cookieAuth: []
   - aiToken: []
 
 paths:
+  # ── Markets ───────────────────────────────────────────────────────────────
+  /api/markets:
+    get:
+      tags: [Markets]
+      summary: 列出三类市场源
+      operationId: marketsList
+      description: |
+        返回 `mcp` / `skills` / `apps` 三组源。内置源是代码常量（MCP 官方注册表、
+        skills.sh），不能删、只能停用；`builtin` 标记它们，`enabled` 反映停用状态。
+        令牌只写不回显：`has_token` 只表示是否配置了令牌。
+      responses:
+        "200":
+          description: 三组源
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties:
+                  type: object
+                  properties:
+                    sources:
+                      type: array
+                      items:
+                        $ref: "#/components/schemas/MarketSource"
+
+  /api/markets/updates:
+    get:
+      tags: [Markets]
+      summary: 检查已安装条目的更新
+      operationId: marketsUpdates
+      description: >
+        只检查来源账本里、且对应源仍启用的条目。MCP 比版本号、技能比内容 hash、
+        应用比版本号。整次调用有总时限，单个源超时或出错就跳过它，不让整个响应失败。
+      responses:
+        "200":
+          description: 可更新的条目（`updates` 为空表示全部是最新）
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  updates:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/MarketUpdate"
+
+  /api/markets/{kind}/sources:
+    parameters:
+      - $ref: "#/components/parameters/MarketKind"
+    get:
+      tags: [Markets]
+      summary: 列出某一类市场的源
+      operationId: marketSourcesList
+      responses:
+        "200":
+          description: 源列表
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  sources:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/MarketSource"
+    post:
+      tags: [Markets]
+      summary: 添加自定义源
+      operationId: marketSourceAdd
+      description: |
+        `id` 由服务端生成（`custom-` + 随机串）。两个源可以指向同一地址。
+        `type` 必须属于该类：mcp 只认 `mcp-registry`；skills 认 `claude-marketplace`
+        （`skills-sh` 是内置源，不新建）；apps 认 `clawbench-app-index`。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, type, url]
+              properties:
+                name: { type: string }
+                type: { type: string }
+                url: { type: string, description: "http(s) 地址" }
+                token: { type: string, description: "私有源令牌，只写不回显" }
+      responses:
+        "201":
+          description: 已添加
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  source:
+                    $ref: "#/components/schemas/MarketSource"
+        "400":
+          $ref: "#/components/responses/Error"
+
+  /api/markets/{kind}/sources/{id}:
+    parameters:
+      - $ref: "#/components/parameters/MarketKind"
+      - name: id
+        in: path
+        required: true
+        schema: { type: string }
+    patch:
+      tags: [Markets]
+      summary: 修改源（改名、换地址、换令牌、启停）
+      operationId: marketSourceUpdate
+      description: |
+        内置源只接受 `enabled`（写进该类的 `disabled` 列表）。自定义源接受
+        `name` / `url` / `token` / `enabled`；`token` 传空串表示保留原值。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                name: { type: string }
+                url: { type: string }
+                token: { type: string }
+                enabled: { type: boolean }
+      responses:
+        "200":
+          description: 修改后的源
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  source:
+                    $ref: "#/components/schemas/MarketSource"
+        "400":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+    delete:
+      tags: [Markets]
+      summary: 删除自定义源
+      operationId: marketSourceDelete
+      description: 内置源拒绝（400）；删除源不会卸载已安装的条目。
+      responses:
+        "204":
+          description: 已删除
+        "400":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+
+  /api/markets/{kind}/items:
+    parameters:
+      - $ref: "#/components/parameters/MarketKind"
+    get:
+      tags: [Markets]
+      summary: 浏览 / 搜索某一类市场的条目
+      operationId: marketItems
+      description: |
+        `source` 默认 `all`：合并该类所有启用源（取各源第一页，`next_cursor` 为空）。
+        单源时 `cursor` 是适配器内部的不透明翻页标记（MCP 为注册表 cursor，skills.sh 为页码）。
+      parameters:
+        - name: source
+          in: query
+          schema: { type: string, default: all }
+        - name: q
+          in: query
+          schema: { type: string }
+        - name: cursor
+          in: query
+          schema: { type: string }
+        - name: limit
+          in: query
+          schema: { type: integer, default: 50, maximum: 100 }
+      responses:
+        "200":
+          description: 一页条目
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/MarketItem"
+                  next_cursor: { type: string }
+        "404":
+          $ref: "#/components/responses/Error"
+        "502":
+          $ref: "#/components/responses/Error"
+
+  /api/markets/{kind}/item:
+    parameters:
+      - $ref: "#/components/parameters/MarketKind"
+    get:
+      tags: [Markets]
+      summary: 条目详情
+      operationId: marketItem
+      description: |
+        条目 id 可能包含 `/`（MCP 反向域名、技能 `owner/repo/slug`），所以走查询参数
+        而不是路径段。返回通用字段加且仅加对应类型的那一组（`mcp` / `skill` / `app`）。
+      parameters:
+        - name: source
+          in: query
+          required: true
+          schema: { type: string }
+        - name: id
+          in: query
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: 详情
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MarketDetail"
+        "404":
+          $ref: "#/components/responses/Error"
+        "502":
+          $ref: "#/components/responses/Error"
+
+  /api/markets/{kind}/install:
+    parameters:
+      - $ref: "#/components/parameters/MarketKind"
+    post:
+      tags: [Markets]
+      summary: 从市场安装
+      operationId: marketInstall
+      description: |
+        MCP 合并进 `mcp.servers`（名字冲突且未 `replace` 时 409 并给 `suggested_name`）；
+        技能写到 `{DataDir}/skills/market/<source>/...` 后触发扫描；应用先校验 sha256
+        再走 StageArchive → 停旧进程 → Commit。失败信息说明是哪个源、哪一步。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [source_id, id]
+              properties:
+                source_id: { type: string }
+                id: { type: string }
+                env:
+                  type: object
+                  additionalProperties: { type: string }
+                headers:
+                  type: object
+                  additionalProperties: { type: string }
+                name: { type: string, description: MCP 服务名（可选，用来解决冲突） }
+                replace: { type: boolean }
+      responses:
+        "200":
+          description: 安装结果
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  ok: { type: boolean }
+                  name: { type: string }
+                  version: { type: string }
+                  replaced: { type: boolean }
+        "400":
+          $ref: "#/components/responses/Error"
+        "404":
+          $ref: "#/components/responses/Error"
+        "409":
+          description: MCP 名字冲突（带 `suggested_name`）
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error: { type: string }
+                  suggested_name: { type: string }
+        "502":
+          $ref: "#/components/responses/Error"
+        "503":
+          description: 应用托管未启用
+
+  /api/markets/{kind}/update:
+    parameters:
+      - $ref: "#/components/parameters/MarketKind"
+    post:
+      tags: [Markets]
+      summary: 按账本重新安装（更新）
+      operationId: marketUpdate
+      description: 按 `local_key` 查来源账本，用 `replace=true` 重装并更新账本；源里已经没有该条目时返回 404。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [local_key]
+              properties:
+                local_key: { type: string }
+      responses:
+        "200":
+          description: 更新结果（同安装响应）
+        "404":
+          $ref: "#/components/responses/Error"
+
   # ── Auth ──────────────────────────────────────────────────────────────────
   /login:
     get:
@@ -12942,6 +13248,14 @@ components:
         地址与签名须同时成立。地址单独不再放行。
 
   parameters:
+    MarketKind:
+      name: kind
+      in: path
+      required: true
+      description: 市场类型
+      schema:
+        type: string
+        enum: [mcp, skills, apps]
     Id:
       name: id
       in: path
@@ -12975,6 +13289,94 @@ components:
             $ref: "#/components/schemas/ErrorResponse"
 
   schemas:
+    MarketSource:
+      type: object
+      properties:
+        id: { type: string }
+        name: { type: string }
+        type: { type: string }
+        url: { type: string }
+        builtin: { type: boolean }
+        enabled: { type: boolean }
+        has_token: { type: boolean, description: 是否配置了令牌（值不回显） }
+    MarketItem:
+      type: object
+      properties:
+        source_id: { type: string }
+        id: { type: string, description: "不透明 id，可能含 /" }
+        name: { type: string }
+        publisher: { type: string }
+        description: { type: string }
+        version: { type: string }
+        icon: { type: string }
+        installs: { type: integer }
+        verified: { type: boolean }
+        categories:
+          type: array
+          items: { type: string }
+    MarketDetail:
+      allOf:
+        - $ref: "#/components/schemas/MarketItem"
+        - type: object
+          properties:
+            homepage: { type: string }
+            license: { type: string }
+            mcp:
+              type: object
+              properties:
+                transport: { type: string }
+                command: { type: string }
+                args:
+                  type: array
+                  items: { type: string }
+                url: { type: string }
+                env:
+                  type: array
+                  items: { $ref: "#/components/schemas/MarketInput" }
+                headers:
+                  type: array
+                  items: { $ref: "#/components/schemas/MarketInput" }
+                tools: { type: integer }
+                tool_names:
+                  type: array
+                  items: { type: string }
+                suggested_name: { type: string }
+            skill:
+              type: object
+              properties:
+                files: { type: integer }
+                preview: { type: string }
+                install_dir: { type: string }
+            app:
+              type: object
+              properties:
+                size: { type: integer }
+                sha256: { type: string }
+                capabilities:
+                  type: array
+                  items: { type: string }
+                agents: { type: integer }
+                mcp: { type: integer }
+                skills: { type: integer }
+                min_platform_version: { type: string }
+    MarketInput:
+      type: object
+      properties:
+        name: { type: string }
+        required: { type: boolean }
+        secret: { type: boolean }
+        description: { type: string }
+        default: { type: string }
+    MarketUpdate:
+      type: object
+      properties:
+        kind: { type: string, enum: [mcp, skills, apps] }
+        local_key: { type: string }
+        name: { type: string }
+        source_id: { type: string }
+        item_id: { type: string }
+        current_version: { type: string }
+        latest_version: { type: string }
     MCPTools:
       type: object
       required: [tools, enabledCount, totalCount]

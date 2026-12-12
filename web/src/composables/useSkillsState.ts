@@ -9,7 +9,7 @@ export interface SkillRow {
   name: string
   description: string
   path: string
-  source_kind: 'own' | 'project' | 'user' | 'git' | 'other' | 'app'
+  source_kind: 'own' | 'project' | 'user' | 'git' | 'market' | 'other' | 'app'
   source_label: string
   agent_id?: string
   /**
@@ -156,6 +156,10 @@ export function skillSourceLabel(
       return t('settings.items.skillsSourceUser')
     case 'git':
       return t('settings.items.skillsSourceGit', { name: s.source_label })
+    case 'market':
+      // Installed from a market source: its own origin, distinct from a repo
+      // the user added by hand.
+      return t('settings.items.skillsSourceMarket')
     case 'app':
       // The server already resolved the app id to its display name; without
       // one (app removed or broken) the label is the bare id.
@@ -386,11 +390,15 @@ export async function ensureSkillsLoaded(): Promise<void> {
  * since the menu only inserts the name (the server re-resolves it on send), the
  * difference is limited to which description is displayed.
  */
+// Which row wins when two copies share a name. A market-installed skill ranks
+// just under the hand-added repo: a copy the user placed themselves should win,
+// but it still beats whatever an agent or app ships.
 export const SOURCE_KIND_PRIORITY: SkillRow['source_kind'][] = [
   'own',
   'user',
   'project',
   'git',
+  'market',
   'other',
   'app',
 ]

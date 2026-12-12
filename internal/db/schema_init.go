@@ -1220,6 +1220,23 @@ func InitDB(runFromServer ...bool) error { //nolint:gocognit,gocyclo // multi-ta
 		);
 		CREATE INDEX IF NOT EXISTS idx_file_shares_path ON file_shares(path);
 		CREATE INDEX IF NOT EXISTS idx_file_shares_project ON file_shares(project_id);
+
+		-- market_installs records where an installed market entry came from
+		-- (source + item + version/hash), so an update check can tell whether a
+		-- newer version exists. It is provenance only: the real state is the MCP
+		-- config / skill directory / app directory. A missing row just means
+		-- "installed before markets existed" or "added by hand".
+		CREATE TABLE IF NOT EXISTS market_installs (
+			kind TEXT NOT NULL,
+			local_key TEXT NOT NULL,
+			source_id TEXT NOT NULL,
+			item_id TEXT NOT NULL,
+			version TEXT NOT NULL DEFAULT '',
+			hash TEXT NOT NULL DEFAULT '',
+			installed_at INTEGER NOT NULL,
+			checked_at INTEGER NOT NULL DEFAULT 0,
+			PRIMARY KEY (kind, local_key)
+		);
 	`)
 	if err != nil {
 		return fmt.Errorf("failed to create tables: %w", err)

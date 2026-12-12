@@ -543,6 +543,33 @@
 
 > 界面入口：设置 → MCP 服务，每条可以点「测试」真的握一次手。智能体那一侧只存「用全部 / 全不用 / 只用这几个」的策略。
 
+### 市场源 `markets`
+
+MCP 服务、技能、应用三个配置页里「从市场添加」用到的源。只存**用户自己加的源**和**停用了哪些内置源**——内置源是程序里的常量，不会因为手改配置而消失。三个类型各有一块（`markets.mcp` / `markets.skills` / `markets.apps`），结构相同：
+
+| 字段 | 说明 |
+|---|---|
+| `markets.mcp.disabled` | 停用了哪些内置源。MCP 内置 `official`，技能内置 `skillssh`，应用没有内置源 |
+| `markets.mcp.sources.id` | 自己加的源（服务端生成，不要手改）；同一项还有 `name`、`type`、`url`、`token` |
+| `markets.mcp.sources.name` | 显示名 |
+| `markets.mcp.sources.type` | MCP 只用 `mcp-registry`；技能用 `claude-marketplace`；应用用 `clawbench-app-index` |
+| `markets.mcp.sources.url` | 源地址（http/https） |
+| `markets.mcp.sources.token` | 私有源令牌，只写不回显 |
+| `markets.skills.disabled` | 停用了哪些内置的技能源（只有 `skillssh`） |
+| `markets.skills.sources.id` | 自己加的技能市场（git 仓库）；同一项还有 `name`、`type`、`url`、`token` |
+| `markets.skills.sources.name` | 显示名 |
+| `markets.skills.sources.type` | 技能市场只用 `claude-marketplace`（根目录有 `.claude-plugin/marketplace.json` 的 git 仓库） |
+| `markets.skills.sources.url` | 仓库地址 |
+| `markets.skills.sources.token` | 私有仓库令牌，只写不回显 |
+| `markets.apps.disabled` | 预留给内置应用源；目前应用没有内置源，通常为空 |
+| `markets.apps.sources.id` | 自己加的应用市场（`index.json` 地址）；同一项还有 `name`、`type`、`url`、`token` |
+| `markets.apps.sources.name` | 显示名 |
+| `markets.apps.sources.type` | 应用市场只用 `clawbench-app-index` |
+| `markets.apps.sources.url` | `index.json` 的地址 |
+| `markets.apps.sources.token` | 私有市场令牌，只写不回显 |
+
+> 界面入口：三个配置页顶部的「市场源」条。一般不用手改，从这里加、改、删最省事。
+
 ### 智能体进程环境 `shell_env`
 
 | 字段 | 默认 | 说明 |

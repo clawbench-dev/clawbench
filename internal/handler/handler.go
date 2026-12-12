@@ -776,6 +776,12 @@ func RegisterRoutes(mux *http.ServeMux) {
 	}
 	register("/api/apps/", ServeAppPrefix)
 
+	// Market browse / detail / install are fixed paths; source CRUD is a
+	// subtree with the kind (and source id) in the path.
+	register("/api/markets", ServeMarkets)
+	register("/api/markets/updates", ServeMarketUpdates)
+	register("/api/markets/", ServeMarketPrefix)
+
 	// 应用页面用的客户端脚本。**公开**：页面是 opaque origin（沙箱），加载脚本时
 	// 不一定带 cookie；这段脚本只是"把请求交给父页面"的协议代码，没有秘密。
 	// 走鉴权会导致脚本 401、页面里所有能力静默失效。
