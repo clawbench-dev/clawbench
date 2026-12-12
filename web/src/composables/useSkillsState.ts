@@ -392,6 +392,7 @@ export const SOURCE_KIND_PRIORITY: SkillRow['source_kind'][] = [
   'project',
   'git',
   'other',
+  'app',
 ]
 
 function sourceRank(kind: SkillRow['source_kind']): number {

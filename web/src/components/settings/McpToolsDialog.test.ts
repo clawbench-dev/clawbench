@@ -145,7 +145,7 @@ describe('McpToolsDialog', () => {
     await wrapper.setProps({ open: true })
     await flush()
 
-    const heads = wrapper.findAll('.mcp-tools__group-check')
+    const heads = wrapper.findAll('.mcp-tools__group-top input[type="checkbox"]')
     expect(heads).toHaveLength(2)
 
     // search 组两个都启用 → 组头选中；task 组未启用 → 未选中

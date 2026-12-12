@@ -266,6 +266,6 @@ const previewLanguage = computed(() =>
 
 .wt-note {
   font-size: var(--font-size-xs);
-  color: var(--warning-color, var(--text-muted));
+  color: var(--color-yellow);
 }
 </style>

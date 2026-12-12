@@ -73,7 +73,7 @@ function demoAttributes(): Record<string, unknown> {
       else if (name.includes('done') || name.includes('finish')) raw[attr.name] = '5'
       else if (name.includes('date') || name.includes('time')) raw[attr.name] = '2026-01-01'
       else if (name.includes('url') || name.includes('link')) raw[attr.name] = 'https://example.com'
-      else raw[attr.name] = '示例'
+      else raw[attr.name] = t('appCenter.detail.cardDemoSampleValue')
     }
   }
   // 和聊天里一致：number 类型的属性在 ctx.data 里是数字，不是字符串。

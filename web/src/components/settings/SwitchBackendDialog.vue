@@ -207,6 +207,6 @@ function handleClose() {
 
 .switch-backend-dialog__error {
   font-size: var(--font-size-sm);
-  color: var(--danger-color, #d33);
+  color: var(--color-red);
 }
 </style>

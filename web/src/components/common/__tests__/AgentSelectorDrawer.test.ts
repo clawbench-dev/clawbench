@@ -4,18 +4,22 @@ import { ref, computed, nextTick } from 'vue'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 
-vi.mock('vue-i18n', () => ({
-  // Return the key, but interpolate named params so assertions on counts
-  // (e.g. "已添加 {count}/{max} 个") can check real values. Param names are
-  // preserved in the output via `key(param=value)`.
-  useI18n: () => ({
-    t: (key: string, params?: Record<string, unknown>) => {
-      if (!params) return key
-      const parts = Object.entries(params).map(([k, v]) => `${k}=${v}`).join(',')
-      return `${key}(${parts})`
-    },
-  }),
-}))
+vi.mock('vue-i18n', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('vue-i18n')>()
+  return {
+    ...actual,
+    // Return the key, but interpolate named params so assertions on counts
+    // (e.g. "已添加 {count}/{max} 个") can check real values. Param names are
+    // preserved in the output via `key(param=value)`.
+    useI18n: () => ({
+      t: (key: string, params?: Record<string, unknown>) => {
+        if (!params) return key
+        const parts = Object.entries(params).map(([k, v]) => `${k}=${v}`).join(',')
+        return `${key}(${parts})`
+      },
+    }),
+  }
+})
 
 vi.mock('@/utils/appLog', () => ({
   appLog: { d: vi.fn(), i: vi.fn(), w: vi.fn(), e: vi.fn() },

@@ -66,8 +66,8 @@ describe('skill source priority parity with internal/skill/types.go', () => {
     expect(SOURCE_KIND_PRIORITY).toEqual(goSourcePriority())
   })
 
-  it('covers exactly the five source kinds, with no duplicates', () => {
+  it('covers exactly the six source kinds, with no duplicates', () => {
     expect(new Set(SOURCE_KIND_PRIORITY).size).toBe(SOURCE_KIND_PRIORITY.length)
-    expect([...SOURCE_KIND_PRIORITY].sort()).toEqual(['git', 'other', 'own', 'project', 'user'])
+    expect([...SOURCE_KIND_PRIORITY].sort()).toEqual(['app', 'git', 'other', 'own', 'project', 'user'])
   })
 })
