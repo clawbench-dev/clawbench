@@ -360,9 +360,13 @@ const messagesRef = ref(null)
 const hostApps = useHostApps()
 const agentWelcome = computed(() => resolveAgentWelcome(props.currentAgent, hostApps.apps.value))
 watch(
-  () => props.currentAgent?.sourceApp,
-  (appId) => {
-    if (appId && !hostApps.loaded.value) void hostApps.reload()
+  // The key is the pair, not just the app: switching from app agent A to a
+  // non-app agent and back to A must still get a chance to load the list if the
+  // first attempt failed.
+  () => `${props.currentAgent?.sourceApp || ''}|${props.currentAgent?.sourceKey || ''}`,
+  () => {
+    const appId = props.currentAgent?.sourceApp
+    if (appId && !hostApps.loaded.value && !hostApps.loading.value) void hostApps.reload()
   },
   { immediate: true },
 )

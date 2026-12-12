@@ -65,17 +65,19 @@ export function mount(root, ctx) {
 | `theme` | `dark` 或 `light` |
 | `locale` | 当前语言，如 `zh-CN` |
 | `uiScale` | 界面缩放倍数 |
-| `capabilities` | 应用声明的平台能力，和卡片同一套（`readFile`、`ask`、`notify`、`outbound` 等） |
+| `capabilities` | 应用声明的平台能力，和卡片同一套（`readFile`、`ask`、`notify`、`outbound` 等）。**`injectChat` 不在这里**，见下 |
 | `host.request(method, path, body?)` | 请求你自己的后端（只有 `hosted` 能用） |
 | `host.invoke(capability, payload?)` | 调平台能力（只有 `frontend` 能用） |
-| `host.injectChat(text, files?)` | **把文字（和可选附件路径）填进聊天输入框**。不会自动发送，用户可以改 |
+| `host.injectChat(text, files?)` | **把文字（和可选附件路径）填进聊天输入框**。不会自动发送，用户可以改。**无条件可用，不需要在 `capabilities` 里声明** |
 | `host.open({ app })` | 切到左栏的应用页面 |
 | `host.onTheme(fn)` | 主题变化回调 |
 | `host.onDataChange(fn)` | 应用的数据可能变了（AI 一轮结束、左栏页面改过东西），重新取数 |
 | `host.dataChanged()` | 反过来告诉平台「我刚改了应用的数据」 |
 | `host.isVisible()` / `host.onVisible(fn)` | 当前是否可见。空状态挂载时一定可见 |
 
-没有 `readCard` / `act`：欢迎页背后没有一条卡片记录。
+没有 `readCard` / `act`：欢迎页背后没有一条卡片记录。调 `capabilities.readRecord()` 会得到一句 `a welcome page has no card record`，不会返回假数据。
+
+`injectChat` 是宿主直接给的动作，和卡片的 `host.request` 一样不经过 `capabilities` 白名单；`capabilities` 里只放卡片能用的那七项。`chat.inject` 是**应用页面 / 后端**用的能力，跟欢迎页无关——样例清单里声明它是因为待办应用自己的页面在用。
 
 ## 四、布局与尺寸
 
@@ -93,7 +95,7 @@ export function mount(root, ctx) {
 | 文件 404、import 失败 | 退回默认卡 |
 | 模块没有 `mount` | 退回默认卡 |
 | `mount` 抛错 | 清掉残留节点，退回默认卡 |
-| 8 秒还没挂上 | 退回默认卡 |
+| 8 秒还没挂上 | 退回默认卡（文件仍会在后台加载完成并缓存，下次进入不再等 8 秒） |
 | 挂上之后你自己异步失败 | 你自己画错误态，平台不管 |
 
 所以模块里的异步请求（比如读后端列表）失败时，别把整块清空：标题和快捷问题通常还能用。

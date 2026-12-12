@@ -145,18 +145,36 @@ func TestServeAppsList_RescansDisk(t *testing.T) {
 
 // TestServeAppsList_IncludesVersion: the app version travels with the list so
 // the chat can bust the welcome module cache after an upgrade without asking
-// for the detail endpoint.
+// for the detail endpoint. Decode the entry by id — a bare substring match
+// would also pass if the version ended up on the wrong app or field.
 func TestServeAppsList_IncludesVersion(t *testing.T) {
 	_, reg := setupAppHost(t)
 	putApp(t, reg, "ver", `{"id":"ver","name":"Ver","kind":"frontend","version":"2.3.4"}`)
+	putApp(t, reg, "plain", `{"id":"plain","name":"Plain","kind":"frontend"}`)
 
 	w := httptest.NewRecorder()
 	ServeAppsList(w, appReq(t, http.MethodGet, "/api/apps", ""))
 	if w.Code != http.StatusOK {
 		t.Fatalf("status %d", w.Code)
 	}
-	if !strings.Contains(w.Body.String(), `"version":"2.3.4"`) {
-		t.Fatalf("app version missing from the list: %s", w.Body.String())
+	var body struct {
+		Apps []struct {
+			ID      string `json:"id"`
+			Version string `json:"version"`
+		} `json:"apps"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	got := map[string]string{}
+	for _, a := range body.Apps {
+		got[a.ID] = a.Version
+	}
+	if got["ver"] != "2.3.4" {
+		t.Fatalf("version for ver = %q, want 2.3.4 (body %s)", got["ver"], w.Body.String())
+	}
+	if got["plain"] != "" {
+		t.Fatalf("plain should have no version, got %q", got["plain"])
 	}
 }
 

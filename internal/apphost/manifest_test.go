@@ -743,6 +743,17 @@ func TestManifestAgentWelcome(t *testing.T) {
 	if err := tooBig.ValidateFiles(dir); err == nil {
 		t.Error("oversized welcome module should be rejected")
 	}
+
+	// With several agents the error must name the one that declared the bad
+	// file, or the author edits the wrong agent's page.
+	two := appWithAgents(
+		AppAgent{ID: "writer", Name: "Writer", Prompt: "x"},
+		AppAgent{ID: "editor", Name: "Editor", Prompt: "x", Welcome: "nope.js"},
+	)
+	err := two.ValidateFiles(dir)
+	if err == nil || !strings.Contains(err.Error(), "agents[1] (editor)") {
+		t.Fatalf("error should point at agents[1] (editor), got %v", err)
+	}
 }
 
 func TestManifestSupervisedDefault(t *testing.T) {

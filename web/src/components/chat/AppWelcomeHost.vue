@@ -58,7 +58,11 @@ let themeListeners: Array<(theme: 'dark' | 'light') => void> = []
 
 const moduleUrl = computed(() => {
   const version = props.welcome.version ? `?v=${encodeURIComponent(props.welcome.version)}` : ''
-  return `/api/apps/${encodeURIComponent(props.welcome.appId)}/ui/${props.welcome.entry}${version}`
+  // Encode per segment: the manifest guarantees the path stays inside the app
+  // but not that a segment has no "#", "?" or space, which would otherwise
+  // truncate or reshape the URL.
+  const entry = props.welcome.entry.split('/').map(encodeURIComponent).join('/')
+  return `/api/apps/${encodeURIComponent(props.welcome.appId)}/ui/${entry}${version}`
 })
 
 const transport = createAppTransport({
@@ -151,21 +155,27 @@ function withTimeout<T>(p: Promise<T>, ms: number): Promise<T> {
 
 async function mountModule(): Promise<void> {
   const mine = ++token
-  ready.value = false
-  clearModule()
   try {
     const mod = await withTimeout(loadAppModule<WelcomeContext>(moduleUrl.value), 8000)
     if (mine !== token) return
     if (!mod || typeof mod.mount !== 'function') throw new Error('welcome module has no mount()')
-    ready.value = true
-    await nextTick()
+    // Only the FIRST mount starts from the default card. A re-mount (theme,
+    // locale, scale, app upgrade) keeps the current page on screen until the
+    // new module is ready, so the fallback never flashes on every change.
+    if (!ready.value) {
+      ready.value = true
+      await nextTick()
+    }
     if (mine !== token) return
     const el = mountEl.value
     if (!el) throw new Error('welcome container is missing')
+    clearModule()
     el.textContent = ''
     cleanup = mod.mount(el, buildContext())
   } catch {
     if (mine !== token) return
+    // First load failed: show the default card. A re-mount that failed after a
+    // successful mount also falls back — an empty box would be worse.
     clearModule()
     ready.value = false
   }
@@ -183,7 +193,7 @@ function onThemeChange(ev: Event): void {
 // page: tear the old one down instead of showing agent A's content under
 // agent B's name.
 watch(
-  () => `${props.welcome.appId}|${props.welcome.entry}|${props.welcome.agentKey}|${props.agent.id}`,
+  () => `${props.welcome.appId}|${props.welcome.entry}|${props.welcome.version}|${props.welcome.agentKey}|${props.agent.id}`,
   () => void mountModule(),
 )
 
